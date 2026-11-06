@@ -41,7 +41,10 @@ esac
 # -nostdlibinc: no host headers; only the compiler's own freestanding
 # <stdint.h> and <stddef.h> are reachable.
 COMMON="-std=c11 -ffreestanding -nostdlib -nostdlibinc -fno-builtin -fno-stack-protector -fno-pic -O2 -Wall -Wextra -Werror -I."
-CELL_TARGET="--target=aarch64-unknown-none-elf"
+# The ISA baseline every cell is compiled for (docs/m1.md 2.6): the
+# Cortex-A76 feature set, so the same images run on the Pi 5. No fused
+# multiply-add the compiler did not write, for the same result everywhere.
+CELL_TARGET="--target=aarch64-unknown-none-elf -march=armv8.2-a+fp16+dotprod+rcpc+crypto -ffp-contract=off"
 SV_TARGET="--target=aarch64-linux-gnu"
 
 # compile <flags> <source> <object>
