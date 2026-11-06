@@ -4,10 +4,14 @@
 #   _build/sv                host supervisor, a static aarch64 Linux binary
 #                            (_build/ because sv/ is the source directory)
 #   apps/<name>/<name>.bin   flat cell images
+#   _build/initramfs.cpio    sv as /init plus the images: the Garden image's
+#                            root file system (macOS only, see below)
+#   _build/vzrun             the Virtualization.framework runner (macOS only)
 #
-# Everything builds anywhere with clang, lld and llvm-objcopy (Homebrew LLVM
-# on macOS): sv includes no host headers. Only running sv needs Linux with
-# /dev/kvm. Intermediates go to _build/.
+# sv and the images build anywhere with clang, lld and llvm-objcopy (Homebrew
+# LLVM on macOS): sv includes no host headers. The kernel they boot on comes
+# from linux/build.sh, which this script runs when the kernel is missing or
+# linux/garden.config changed. Intermediates go to _build/.
 set -eu
 cd "$(dirname "$0")"
 
@@ -128,3 +132,42 @@ if [ -n "$undef" ]; then
   exit 1
 fi
 echo "built _build/sv ($(wc -c < _build/sv | tr -d ' ') bytes, static, no interpreter)"
+
+# ---- the Garden image: initramfs and the VZ runner (macOS only) ------------
+if [ "$(uname -s)" != Darwin ]; then
+  echo "build.sh: not macOS: skipping _build/initramfs.cpio and _build/vzrun"
+  exit 0
+fi
+# The kernel, and the initramfs writer with it, are linux/build.sh's: the one
+# script that knows about the kernel (docs/m1.md 1.1).
+if [ ! -x _build/linux/gen_init_cpio ] || [ ! -f _build/linux/Image ] \
+  || [ linux/garden.config -nt _build/linux/Image ]; then
+  echo "build.sh: no kernel, or linux/garden.config changed: running linux/build.sh"
+  linux/build.sh
+fi
+# /init is sv; the images are under /apps; the two device nodes are static
+# because the kernel mounts no devtmpfs for an initramfs (docs/m1.md 1.2).
+{
+  echo "dir /dev 0755 0 0"
+  echo "nod /dev/console 0600 0 0 c 5 1"
+  echo "nod /dev/kvm 0666 0 0 c 10 232"
+  echo "dir /apps 0755 0 0"
+  echo "file /init _build/sv 0755 0 0"
+  for bin in apps/*/*.bin; do
+    echo "file /apps/$(basename "$bin") $bin 0644 0 0"
+  done
+} > _build/initramfs.list
+_build/linux/gen_init_cpio _build/initramfs.list > _build/initramfs.cpio
+echo "built _build/initramfs.cpio ($(wc -c < _build/initramfs.cpio | tr -d ' ') bytes)"
+# Rebuilt only when its source changed: swiftc takes seconds. Ad-hoc signed
+# with the virtualization entitlement, without which the framework refuses.
+if [ ! -x _build/vzrun ] || [ tools/vzrun.swift -nt _build/vzrun ] \
+  || [ tools/vzrun.entitlements -nt _build/vzrun ]; then
+  if ! command -v swiftc >/dev/null; then
+    echo "build.sh: swiftc not found (xcode-select --install)" >&2
+    exit 1
+  fi
+  swiftc -O tools/vzrun.swift -o _build/vzrun
+  codesign --force --sign - --entitlements tools/vzrun.entitlements _build/vzrun
+  echo "built _build/vzrun"
+fi
