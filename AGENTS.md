@@ -206,7 +206,10 @@ anywhere: no packages, no init system, no shell inside the image.
   and a reported deadlock once nothing else can run), `apps/channel`
   (Channels end to end in one cell; beside `apps/wait` its knock on the
   boot Channel wakes the other cell), `apps/readonly` (a write through a
-  READ-only capability: a permission fault, the run ends).
+  READ-only capability: a permission fault, the run ends), `apps/ping`
+  with `apps/pong` (a capability and 64 KiB cross between two cells, then
+  1,000 message round trips, timed), `apps/idregs` (the ID registers a
+  cell sees, checked against the ISA baseline in `cell/sys.h`).
 - **Measure:** `apps/hello` prints the synchronous and batched round-trip
   numbers. Record them per section 2.5, naming the Garden image as the host
   and the kernel's page size (4 KiB on the Mac; the Pi uses 16 KiB).

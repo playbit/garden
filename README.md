@@ -12,11 +12,11 @@ both its users and its developers.
 - [docs/m1.md](docs/m1.md): the next milestone.
 - [docs/measurements.md](docs/measurements.md): the numbers.
 
-Status: M0 is done (one cell, one ring, five operations, measured). M1 is
-under way: the Garden image, our own Linux kernel and an initramfs with
-`sv` as init, boots on the Mac under Virtualization.framework and runs
-cells (steps 1 to 3); capabilities, memory objects, channels and the
-scheduler come next.
+Status: M0 and M1 are done. The Garden image, our own Linux kernel and an
+initramfs with `sv` as init, boots on the Mac under Virtualization.framework
+and runs cells with capabilities, Memory objects, Channels, a round-robin
+scheduler and a blocking `WAIT`, all measured (docs/measurements.md). M2,
+persistence, is next.
 
 Build and run on a Mac with Homebrew LLVM (AGENTS.md section 4 has the
 details and the build dependencies):
