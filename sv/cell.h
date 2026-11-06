@@ -19,11 +19,11 @@ struct cell {
     uint32_t                  index;
     const char*               path; /* the image, for messages */
     enum cell_state           state;
-    uint64_t                  wait_handle; /* CELL_WAITING: the endpoint, 0 for any */
     struct vm                 vm;
     uint8_t*                  ram;          /* host view of the cell's RAM */
     volatile struct sys_ring* ring;         /* inside ram, at SYS_RING_IPA */
     uint32_t                  ring_tail;    /* sv's own tail; the cell may not write it */
+    uint32_t                  cq_head;      /* sv's own CQ head; the cell may not write it */
     uint64_t                  exit_count;   /* vCPU exits of every kind */
     int64_t                   exit_code;    /* when CELL_DONE */
     struct cap_table          caps;         /* docs/m1.md 2.1 */

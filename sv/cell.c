@@ -4,8 +4,6 @@
  * checked, every op validated, every unknown value rejected. */
 #include "sv/cell.h"
 
-#include <stddef.h>
-
 #include "sv/mem.h"
 #include "sv/print.h"
 #include "sv/linux.h"
@@ -108,7 +106,10 @@ static void write_boot_state(struct cell* c) {
     c->ring->slot_count = SYS_RING_SLOT_COUNT;
     c->ring->head = 0;
     c->ring->tail = 0;
+    c->ring->cq_head = 0;
+    c->ring->cq_tail = 0;
     c->ring_tail = 0;
+    c->cq_head = 0;
 }
 
 void cell_create(struct cell* c, uint32_t index, const char* path) {
@@ -289,16 +290,8 @@ static int64_t op_channel_create(struct cell* c, const struct sys_slot* s) {
     return h0;
 }
 
-/* Is the cell inside a WAIT that a message at endpoint object would end:
- * a WAIT on that endpoint, or on any endpoint it holds RECV on? */
-static int cell_waits_for(struct cell* c, uint32_t object) {
-    if (c->state != CELL_WAITING) {
-        return 0;
-    }
-    if (c->wait_handle != 0) {
-        struct cap* k = cap_lookup(&c->caps, c->wait_handle, SYS_OBJ_CHANNEL);
-        return k != NULL && k->object == object;
-    }
+/* Does the cell hold RECV on endpoint object? */
+static int cell_holds_recv(const struct cell* c, uint32_t object) {
     for (uint32_t i = 1; i < SYS_CAP_SLOTS; i++) {
         const struct cap* k = &c->caps.slots[i];
         if (k->generation != 0 && k->object == object && (k->rights & SYS_RIGHT_RECV) != 0) {
@@ -308,10 +301,76 @@ static int cell_waits_for(struct cell* c, uint32_t object) {
     return 0;
 }
 
+/* The oldest message queued at any endpoint the cell holds RECV on, and
+ * the slot it holds that endpoint through (the first in table order when
+ * two name it). NULL when there is none. */
+static struct message* oldest_queued(struct cell* c, struct cap** holder) {
+    struct message* best = NULL;
+    *holder = NULL;
+    for (uint32_t i = 1; i < SYS_CAP_SLOTS; i++) {
+        struct cap* k = &c->caps.slots[i];
+        if (k->generation == 0 || (k->rights & SYS_RIGHT_RECV) == 0
+            || object_at(k->object)->kind != SYS_OBJ_CHANNEL)
+        {
+            continue;
+        }
+        struct message* m = queue_peek(object_queue(k->object));
+        if (m != NULL && (best == NULL || m->seq < best->seq)) {
+            best = m;
+            *holder = k;
+        }
+    }
+    return best;
+}
+
+/* Appends queued messages to the cell's CQ, oldest first, while it has
+ * room (cell/sys.h, "Protocol"). The cell's cq_tail moves only while the
+ * cell runs, and the cell is stopped whenever sv runs, so one read of it
+ * is the truth. A capability that came along gets a slot here; a full
+ * table ends the cell. */
+static void deliver(struct cell* c) {
+    volatile struct sys_ring* ring = c->ring;
+    uint32_t                  tail = ring->cq_tail;
+    if (c->cq_head - tail > SYS_CQ_ENTRIES) {
+        cell_dead(c, "cell moved cq_tail past cq_head");
+    }
+    /* Bound: room is at most SYS_CQ_ENTRIES. */
+    for (uint32_t room = SYS_CQ_ENTRIES - (c->cq_head - tail); room > 0; room--) {
+        struct cap*     holder;
+        struct message* m = oldest_queued(c, &holder);
+        if (m == NULL) {
+            break;
+        }
+        uint64_t cap = 0;
+        if (m->cap_rights != 0) {
+            int64_t h = cap_alloc(&c->caps, m->cap_object, m->cap_rights);
+            if (h < 0) {
+                cell_dead(c, "capability table full while receiving a capability");
+            }
+            cap = (uint64_t)h;
+        }
+        struct sys_event* e = (struct sys_event*)ram_at(
+            c, SYS_CQ_IPA + (uint64_t)(c->cq_head % SYS_CQ_ENTRIES) * SYS_PAGE_SIZE);
+        e->endpoint = (uint64_t)cap_handle(&c->caps, holder);
+        e->cap = cap;
+        e->size = (uint32_t)m->size;
+        e->kind = SYS_EVENT_MESSAGE;
+        e->seq = m->seq;
+        if (m->size != 0) {
+            memcpy(e->payload, m->payload, m->size);
+        }
+        queue_pop(object_queue(holder->object));
+        c->cq_head++;
+    }
+    ring->cq_head = c->cq_head;
+    __asm__ volatile("dmb ish" ::: "memory"); /* the entries before the head the cell reads */
+}
+
 /* MSG_SEND: the payload at b (c bytes) and, with d, a copy of that
  * capability with the rights e names (a nonzero subset of what the sender
- * holds: rights never grow) queue at the peer endpoint. A holder waiting
- * for it is made runnable; it finishes its WAIT when it is run next. */
+ * holds: rights never grow) queue at the peer endpoint, and go on to the
+ * CQ of every cell holding RECV on it that has room. A holder stopped in
+ * WAIT becomes runnable and completes it when it is run next. */
 static int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
     if (s->f != 0) {
         return SYS_E_INVALID;
@@ -350,77 +409,31 @@ static int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
         return SYS_E_FULL;
     }
     for (uint32_t i = 0; i < sv_cell_count; i++) {
-        if (cell_waits_for(&sv_cells[i], peer)) {
-            sv_cells[i].state = CELL_RUNNABLE; /* cell_run finishes its drain */
+        struct cell* k = &sv_cells[i];
+        if (!cell_holds_recv(k, peer)) {
+            continue;
+        }
+        deliver(k);
+        if (k->state == CELL_WAITING && k->cq_head != k->ring->cq_tail) {
+            k->state = CELL_RUNNABLE; /* cell_run finishes its drain */
         }
     }
     return 0;
 }
 
-/* The message becomes the event at event_ipa: the endpoint it arrived on
- * as the cell's handle, a new slot for the capability that came with it
- * (if any), and the payload. */
-static void deliver(struct cell* c, int64_t handle, const struct message* m, uint64_t event_ipa) {
-    uint64_t cap = 0;
-    if (m->cap_rights != 0) {
-        int64_t h = cap_alloc(&c->caps, m->cap_object, m->cap_rights);
-        if (h < 0) {
-            cell_dead(c, "capability table full while receiving a capability");
-        }
-        cap = (uint64_t)h;
-    }
-    uint64_t header[2] = { (uint64_t)handle, cap };
-    memcpy(ram_at(c, event_ipa), header, sizeof header);
-    if (m->size != 0) {
-        memcpy(ram_at(c, event_ipa + offsetof(struct sys_event, payload)), m->payload, m->size);
-    }
-}
-
-/* WAIT: arguments first. Then the oldest message queued at the endpoint
- * (or, for 0, at any endpoint the cell holds RECV on; ties by slot order)
- * completes the slot at once: 1, with the result set. With nothing queued
- * the cell waits: 0, the slot stays pending. A bad argument: the error. */
+/* WAIT: completes with the number of unread events when the CQ is not
+ * empty: 1, with the result set. Otherwise the cell waits: 0, the slot
+ * stays pending. A bad argument: the error. */
 static int64_t op_wait(struct cell* c, const struct sys_slot* s, volatile struct sys_slot* slot) {
-    if ((s->c | s->d | s->e | s->f) != 0) {
+    if ((s->a | s->b | s->c | s->d | s->e | s->f) != 0) {
         return SYS_E_INVALID;
     }
-    if (!in_ram(s->b, sizeof(struct sys_event))) {
-        return SYS_E_BOUNDS;
-    }
-    struct cap*     best = NULL;
-    struct message* best_m = NULL;
-    if (s->a != 0) {
-        best = cap_lookup(&c->caps, s->a, SYS_OBJ_CHANNEL);
-        if (best == NULL) {
-            return SYS_E_INVALID;
-        }
-        if ((best->rights & SYS_RIGHT_RECV) == 0) {
-            return SYS_E_RIGHTS;
-        }
-        best_m = queue_peek(object_queue(best->object));
-    } else {
-        for (uint32_t i = 1; i < SYS_CAP_SLOTS; i++) {
-            struct cap* k = &c->caps.slots[i];
-            if (k->generation == 0 || (k->rights & SYS_RIGHT_RECV) == 0
-                || object_at(k->object)->kind != SYS_OBJ_CHANNEL)
-            {
-                continue;
-            }
-            struct message* m = queue_peek(object_queue(k->object));
-            if (m != NULL && (best_m == NULL || m->seq < best_m->seq)) {
-                best = k;
-                best_m = m;
-            }
-        }
-    }
-    if (best_m == NULL) {
-        c->wait_handle = s->a;
+    uint32_t unread = c->cq_head - c->ring->cq_tail;
+    if (unread == 0) {
         c->state = CELL_WAITING;
         return 0;
     }
-    deliver(c, cap_handle(&c->caps, best), best_m, s->b);
-    slot->result = (int64_t)best_m->size;
-    queue_pop(object_queue(best->object));
+    slot->result = (int64_t)unread;
     return 1;
 }
 
@@ -490,9 +503,9 @@ static uint32_t ring_next(uint32_t pos) {
 
 /* Serves the pending slots in order and publishes the tail. The vCPU is
  * stopped while this runs, so the ring cannot change under us; each slot is
- * still copied out before validation. Serving stops at a WAIT with good
- * arguments and no message (the cell waits, tail at that slot) and after an
- * EXIT (the cell is done). */
+ * still copied out before validation. Serving stops at a WAIT with an empty
+ * CQ (the cell waits, tail at that slot) and after an EXIT (the cell is
+ * done). */
 static void serve(struct cell* c) {
     volatile struct sys_ring* ring = c->ring;
     uint32_t                  head = ring->head;
@@ -502,6 +515,10 @@ static void serve(struct cell* c) {
     if (ring->tail != c->ring_tail) {
         cell_dead(c, "cell wrote ring tail");
     }
+    if (ring->cq_head != c->cq_head) {
+        cell_dead(c, "cell wrote cq_head");
+    }
+    deliver(c); /* the cell may have released CQ entries since its last doorbell */
     uint32_t pos = c->ring_tail;
     uint32_t n = head >= pos ? head - pos : head + SYS_RING_SLOT_COUNT - pos;
     for (uint32_t i = 0; i < n; i++) {
@@ -519,7 +536,7 @@ static void serve(struct cell* c) {
         if (s.op == SYS_OP_WAIT && s.flags == 0) {
             int64_t r = op_wait(c, &s, slot);
             if (r == 0) {
-                break; /* waiting: this slot completes when a message arrives */
+                break; /* waiting: this slot completes when an event arrives */
             }
             if (r < 0) {
                 slot->result = r;
