@@ -16,7 +16,10 @@
 #define LINUX_NR_read          63
 #define LINUX_NR_write         64
 #define LINUX_NR_exit_group    94
+#define LINUX_NR_timer_create  107
+#define LINUX_NR_timer_settime 110
 #define LINUX_NR_clock_gettime 113
+#define LINUX_NR_rt_sigaction  134
 #define LINUX_NR_reboot        142
 #define LINUX_NR_getpid        172
 #define LINUX_NR_mmap          222
@@ -31,6 +34,8 @@
 #define LINUX_MAP_PRIVATE     2       /* <linux/mman.h> */
 #define LINUX_MAP_ANONYMOUS   0x20    /* <asm-generic/mman-common.h> */
 #define LINUX_CLOCK_MONOTONIC 1       /* <linux/time.h> */
+#define LINUX_SIGALRM         14      /* <asm-generic/signal.h> */
+#define LINUX_SIGEV_SIGNAL    0       /* <asm-generic/siginfo.h>: notify by signal */
 #define LINUX_EINTR           4       /* <asm-generic/errno-base.h> */
 #define LINUX_ENOEXEC         8       /* <asm-generic/errno-base.h> */
 #define LINUX_EFAULT          14      /* <asm-generic/errno-base.h> */
@@ -46,6 +51,33 @@ struct linux_timespec { /* struct __kernel_timespec, <linux/time_types.h> */
     int64_t sec;
     int64_t nsec;
 };
+
+struct linux_itimerspec { /* struct __kernel_itimerspec, <linux/time_types.h> */
+    struct linux_timespec interval;
+    struct linux_timespec value;
+};
+
+/* struct sigaction, <asm-generic/signal.h>. arm64 defines SA_RESTORER, so
+ * the restorer field is present; with the flag clear the kernel returns
+ * from the handler through its own vDSO trampoline. The mask is one 64-bit
+ * word (_NSIG 64), and that is the sigsetsize rt_sigaction takes. */
+struct linux_sigaction {
+    void (*handler)(int);
+    uint64_t flags;
+    void (*restorer)(void);
+    uint64_t mask;
+};
+
+struct linux_sigevent { /* sigevent_t, <asm-generic/siginfo.h>: 64 bytes */
+    uint64_t value;     /* sigval_t */
+    int32_t  signo;
+    int32_t  notify;  /* LINUX_SIGEV_* */
+    int32_t  pad[12]; /* the thread and thread-id members, unused */
+};
+
+_Static_assert(sizeof(struct linux_sigaction) == 32, "sigaction is 32 bytes on arm64");
+_Static_assert(sizeof(struct linux_sigevent) == 64, "sigevent is 64 bytes");
+_Static_assert(sizeof(struct linux_itimerspec) == 32, "itimerspec is 32 bytes");
 
 /* The AArch64 Linux syscall convention: number in x8, arguments in x0..x5,
  * result in x0, nothing else clobbered. */
@@ -102,6 +134,23 @@ static inline int64_t linux_mount(
         (int64_t)flags,
         (int64_t)(uintptr_t)data,
         0);
+}
+
+/* Installs act for sig; the old action is not wanted. */
+static inline int64_t linux_rt_sigaction(int64_t sig, const struct linux_sigaction* act) {
+    return linux_call6(
+        LINUX_NR_rt_sigaction, sig, (int64_t)(uintptr_t)act, 0, sizeof(uint64_t), 0, 0);
+}
+
+/* A per-process timer on clock, notifying as ev says; its id is written at id. */
+static inline int64_t linux_timer_create(int64_t clock, struct linux_sigevent* ev, int32_t* id) {
+    return linux_call6(
+        LINUX_NR_timer_create, clock, (int64_t)(uintptr_t)ev, (int64_t)(uintptr_t)id, 0, 0, 0);
+}
+
+/* Arms timer id with relative times; the old setting is not wanted. */
+static inline int64_t linux_timer_settime(int32_t id, const struct linux_itimerspec* its) {
+    return linux_call6(LINUX_NR_timer_settime, id, 0, (int64_t)(uintptr_t)its, 0, 0, 0);
 }
 
 static inline int64_t linux_getpid(void) {

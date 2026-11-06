@@ -1,0 +1,42 @@
+/* sv/cell.h: one cell: its VM, RAM, ring, capabilities and state.
+ * docs/m1.md 1.2 (lifecycle), 2.3 (WAIT) and 2.4 (scheduling). */
+#ifndef SV_CELL_H
+#define SV_CELL_H
+
+#include <stdint.h>
+
+#include "cell/sys.h"
+#include "sv/cap.h"
+#include "sv/vm.h"
+
+enum cell_state {
+    CELL_RUNNABLE, /* run it when its turn comes */
+    CELL_WAITING,  /* inside WAIT: not run until a message completes the slot */
+    CELL_DONE,     /* exited; exit_code says how */
+};
+
+struct cell {
+    uint32_t                  index;
+    const char*               path; /* the image, for messages */
+    enum cell_state           state;
+    struct vm                 vm;
+    uint8_t*                  ram;          /* host view of the cell's RAM */
+    volatile struct sys_ring* ring;         /* inside ram, at SYS_RING_IPA */
+    uint32_t                  ring_tail;    /* sv's own tail; the cell may not write it */
+    uint64_t                  exit_count;   /* vCPU exits of every kind */
+    int64_t                   exit_code;    /* when CELL_DONE */
+    struct cap_table          caps;         /* docs/m1.md 2.1 */
+    uint32_t                  next_memslot; /* 0 is RAM; one per MEM_MAP */
+    uint64_t                  window_next;  /* next free IPA in the window */
+};
+
+/* Creates the VM, loads the image, writes the boot state and readies the
+ * vCPU at the entry point. Terminates sv with a message when it cannot. */
+void cell_create(struct cell* c, uint32_t index, const char* path);
+
+/* Runs the cell until a signal interrupts KVM_RUN (its timeslice is over),
+ * it enters WAIT, or it exits; the state says which. A fault or a protocol
+ * error prints the record and terminates sv. */
+void cell_run(struct cell* c);
+
+#endif /* SV_CELL_H */
