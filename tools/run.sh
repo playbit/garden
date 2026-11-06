@@ -12,17 +12,5 @@
 # exits 0 whenever the guest powered off.
 set -eu
 cd "$(dirname "$0")/.."
-if [ $# -eq 0 ]; then
-  echo "usage: tools/run.sh <image.bin>..." >&2
-  exit 1
-fi
 ./build.sh
-cmdline="console=hvc0 share=garden --"
-for img; do
-  if [ ! -f "$img" ]; then
-    echo "tools/run.sh: $img: no such file" >&2
-    exit 1
-  fi
-  cmdline="$cmdline /garden/$img"
-done
-exec _build/vzrun _build/linux/Image _build/initramfs.cpio "$cmdline" 1024 4 "$PWD"
+exec sh run.sh "$@"

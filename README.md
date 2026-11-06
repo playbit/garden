@@ -22,7 +22,8 @@ Build and run on a Mac with Homebrew LLVM (AGENTS.md section 4 has the
 details and the build dependencies):
 
 ```sh
-tools/run.sh apps/hello/hello.bin   # build everything, boot the Garden image, run the cell
+./build.sh
+./run.sh apps/hello/hello.bin
 ```
 
 ## clangd
