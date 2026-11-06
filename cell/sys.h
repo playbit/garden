@@ -52,9 +52,17 @@
  * from the ring on any host page size. */
 #define SYS_BOOT_INFO_IPA (SYS_CELL_RAM_END - SYS_U64(0x20000)) /* 0x43FE0000 */
 
-/* Stack: grows down from the boot info page; set by the cell's _start.
- * 16-byte aligned, as AAPCS64 and SCTLR_EL1.SA require. */
-#define SYS_STACK_TOP SYS_BOOT_INFO_IPA
+/* The completion queue (CQ): the 64 KiB below the boot info, SYS_CQ_ENTRIES
+ * events of one page each (struct sys_event), written by sv as messages
+ * arrive for the cell and read by the cell in place. The counters are in
+ * the ring header. */
+#define SYS_CQ_IPA     (SYS_CELL_RAM_END - SYS_U64(0x30000)) /* 0x43FD0000 */
+#define SYS_CQ_SIZE    SYS_U64(0x10000)
+#define SYS_CQ_ENTRIES 16
+
+/* Stack: grows down from the CQ; set by the cell's _start. 16-byte aligned,
+ * as AAPCS64 and SCTLR_EL1.SA require. */
+#define SYS_STACK_TOP SYS_CQ_IPA
 
 /* sv aligns the host address of every memslot to this, so one binary works on
  * 4 KiB, 16 KiB and 64 KiB host kernels. */
@@ -96,10 +104,9 @@
 
 /* ---- Messages (docs/m1.md 2.2, 2.3) ----------------------------------- */
 
-/* Payload bytes per message, and the room a struct sys_event has for them:
- * SYS_PAGE_SIZE minus the event's 16-byte header, so that an event is
- * exactly one page and never straddles two. */
-#define SYS_MSG_MAX 4080
+/* Payload bytes per message: SYS_PAGE_SIZE minus the 32-byte header of a
+ * struct sys_event, so that an event, a CQ entry, is exactly one page. */
+#define SYS_MSG_MAX 4064
 
 /* Messages an endpoint holds for its owner before MSG_SEND to it returns
  * SYS_E_FULL. Nothing in sv ever waits for room. */
@@ -200,15 +207,17 @@
 #define SYS_RING_SLOT_COUNT  1023
 
 /* Offsets used by assembly. The C side pairs each with a static assertion. */
-#define SYS_RING_HEAD_OFFSET  8
-#define SYS_RING_TAIL_OFFSET  12
-#define SYS_FAULT_ESR_OFFSET  0
-#define SYS_FAULT_ELR_OFFSET  8
-#define SYS_FAULT_FAR_OFFSET  16
-#define SYS_FAULT_SPSR_OFFSET 24
-#define SYS_FAULT_X_OFFSET    32
-#define SYS_FAULT_SP_OFFSET   280
-#define SYS_FAULT_SIZE        288
+#define SYS_RING_HEAD_OFFSET    8
+#define SYS_RING_TAIL_OFFSET    12
+#define SYS_RING_CQ_HEAD_OFFSET 16
+#define SYS_RING_CQ_TAIL_OFFSET 20
+#define SYS_FAULT_ESR_OFFSET    0
+#define SYS_FAULT_ELR_OFFSET    8
+#define SYS_FAULT_FAR_OFFSET    16
+#define SYS_FAULT_SPSR_OFFSET   24
+#define SYS_FAULT_X_OFFSET      32
+#define SYS_FAULT_SP_OFFSET     280
+#define SYS_FAULT_SIZE          288
 
 /* "CELLBOOT" and "RING" read as little-endian integers. */
 #define SYS_BOOT_MAGIC SYS_U64(0x544F4F424C4C4543)
@@ -216,9 +225,23 @@
 
 /* Protocol.
  *
- * head and tail are slot positions in [0, SYS_RING_SLOT_COUNT). The pending
- * slots are [tail, head) modulo the slot count, so at most 1022 can be
- * pending at once. head is written only by the cell, tail only by sv.
+ * Two queues share the ring header. The submission queue is the slots: head
+ * and tail are slot positions in [0, SYS_RING_SLOT_COUNT), the pending slots
+ * are [tail, head) modulo the slot count, so at most 1022 can be pending at
+ * once; head is written only by the cell, tail only by sv. The completion
+ * queue is the SYS_CQ_ENTRIES pages at SYS_CQ_IPA: cq_head and cq_tail are
+ * free-running counters, entry i lives at page i % SYS_CQ_ENTRIES, the
+ * unread events are [cq_tail, cq_head), and cq_head - cq_tail never exceeds
+ * SYS_CQ_ENTRIES; cq_head is written only by sv, cq_tail only by the cell.
+ *
+ * sv appends an event when a message is queued for an endpoint the cell
+ * holds RECV on and the CQ has room: at the send, and at the cell's next
+ * doorbell once it has released entries by advancing cq_tail. Events arrive
+ * in send order across every endpoint. Messages for which there is no room
+ * wait in sv's per-endpoint queue, SYS_CHANNEL_DEPTH deep; a sender sees
+ * SYS_E_FULL only when that is full too. WAIT completes once the CQ is not
+ * empty, with the number of unread events; the cell reads them in place and
+ * releases each by advancing cq_tail, oldest first.
  *
  * The cell writes its slots, advances head, executes "dmb ish", then stores
  * to the doorbell. sv drains every pending slot before it resumes the vCPU,
@@ -267,18 +290,14 @@
                                 /* message queues at the peer endpoint for   */
                                 /* its holder. result = 0, SYS_E_FULL,       */
                                 /* SYS_E_RIGHTS or SYS_E_BOUNDS.             */
-#define SYS_OP_WAIT 9           /* a = endpoint handle (RECV), or 0 for any  */
-                                /* endpoint the cell holds RECV on; b = IPA  */
-                                /* of a struct sys_event. The one op that    */
-                                /* does not complete inside the doorbell: if */
-                                /* no message is queued the cell stops with  */
-                                /* its tail at this slot, and when one       */
-                                /* arrives sv writes the event, sets result  */
-                                /* = payload size, serves the slots after it */
-                                /* and resumes the cell. With "any", the     */
-                                /* oldest queued message wins. Arguments are */
-                                /* checked first; a bad one completes at     */
-                                /* once with the error.                      */
+#define SYS_OP_WAIT 9           /* no args. result = the number of unread    */
+                                /* events on the CQ, at least 1. The one op  */
+                                /* that does not complete inside the         */
+                                /* doorbell: with the CQ empty the cell      */
+                                /* stops with its tail at this slot, and     */
+                                /* when sv appends an event it sets the      */
+                                /* result, serves the slots after this one   */
+                                /* and resumes the cell.                     */
 #define SYS_OP_CAP_DROP 10      /* a = handle. result = 0; the slot's        */
                                 /* generation is retired and the handle is   */
                                 /* invalid from now on. A Memory mapping     */
@@ -325,7 +344,9 @@ struct sys_ring {               /* 64-byte header, then slots */
     uint32_t        slot_count; /* SYS_RING_SLOT_COUNT, written by sv before boot */
     uint32_t        head;       /* written by the cell: slots [tail, head) are pending */
     uint32_t        tail;       /* written by sv after processing */
-    uint8_t         pad[48];
+    uint32_t        cq_head;    /* written by sv: events [cq_tail, cq_head) are unread */
+    uint32_t        cq_tail;    /* written by the cell after reading an event */
+    uint8_t         pad[40];
     struct sys_slot slots[];
 };
 
@@ -343,19 +364,27 @@ struct sys_mem_info {
     uint64_t rights; /* the SYS_RIGHT_* bits the mapping has */
 };
 
-/* Written by sv at the IPA SYS_OP_WAIT's b names when a message arrives;
- * the slot's result is the number of payload bytes. */
+/* One CQ entry: a message that arrived for the cell, written by sv at
+ * SYS_CQ_IPA + (i % SYS_CQ_ENTRIES) * SYS_PAGE_SIZE for event number i. The
+ * cell reads it in place and must not write it. */
 struct sys_event {
     uint64_t endpoint;             /* the cell's handle of the endpoint it arrived on */
     uint64_t cap;                  /* the handle of the capability that came with it, or 0 */
+    uint32_t size;                 /* payload bytes, 0..SYS_MSG_MAX */
+    uint32_t kind;                 /* SYS_EVENT_*: what the entry is */
+    uint64_t seq;                  /* send order across every endpoint of every cell */
     uint8_t  payload[SYS_MSG_MAX]; /* the sender's bytes */
 };
+
+    #define SYS_EVENT_MESSAGE 1 /* a message from a Channel; the only kind in M1 */
 
 _Static_assert(sizeof(struct sys_boot_info) == 64, "boot info is 64 bytes");
 _Static_assert(sizeof(struct sys_slot) == SYS_SLOT_SIZE, "slot is 64 bytes");
 _Static_assert(sizeof(struct sys_ring) == SYS_RING_HEADER_SIZE, "ring header is 64 bytes");
 _Static_assert(offsetof(struct sys_ring, head) == SYS_RING_HEAD_OFFSET, "head offset");
 _Static_assert(offsetof(struct sys_ring, tail) == SYS_RING_TAIL_OFFSET, "tail offset");
+_Static_assert(offsetof(struct sys_ring, cq_head) == SYS_RING_CQ_HEAD_OFFSET, "cq_head offset");
+_Static_assert(offsetof(struct sys_ring, cq_tail) == SYS_RING_CQ_TAIL_OFFSET, "cq_tail offset");
 _Static_assert(SYS_RING_HEADER_SIZE + SYS_RING_SLOT_COUNT * SYS_SLOT_SIZE == SYS_RING_SIZE,
                "header plus slots fill the ring exactly");
 _Static_assert(sizeof(struct sys_fault) == SYS_FAULT_SIZE, "fault record is 288 bytes");
@@ -369,11 +398,15 @@ _Static_assert(SYS_RING_IPA + SYS_RING_SIZE == SYS_CELL_RAM_END, "ring is the la
 _Static_assert(
     SYS_BOOT_INFO_IPA + SYS_U64(0x10000) == SYS_RING_IPA, "boot info is the 64 KiB below the ring");
 _Static_assert(
+    SYS_CQ_IPA + SYS_CQ_SIZE == SYS_BOOT_INFO_IPA, "the CQ is the 64 KiB below the boot info");
+_Static_assert(SYS_CQ_ENTRIES* SYS_PAGE_SIZE == SYS_CQ_SIZE, "the CQ is SYS_CQ_ENTRIES pages");
+_Static_assert(
     SYS_CELL_RAM_IPA % SYS_MEMSLOT_ALIGN == 0 && SYS_CELL_RAM_SIZE % SYS_MEMSLOT_ALIGN == 0,
     "RAM memslot is 64 KiB aligned");
 _Static_assert(SYS_DOORBELL_IPA + SYS_DOORBELL_SIZE <= SYS_CELL_RAM_IPA, "doorbell is below RAM");
 _Static_assert(sizeof(struct sys_mem_info) == 16, "mem info is 16 bytes");
-_Static_assert(sizeof(struct sys_event) == SYS_PAGE_SIZE, "an event is exactly one page");
+_Static_assert(
+    sizeof(struct sys_event) == SYS_PAGE_SIZE, "an event, a CQ entry, is exactly one page");
 _Static_assert(SYS_MEMORY_POOL_SIZE % SYS_MEMSLOT_ALIGN == 0, "pool is whole memslot units");
 _Static_assert(SYS_WINDOW_IPA >= SYS_CELL_RAM_END, "window is above RAM");
 _Static_assert(SYS_WINDOW_IPA % SYS_U64(0x40000000) == 0 && SYS_WINDOW_SIZE <= SYS_U64(0x40000000),
