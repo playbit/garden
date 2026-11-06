@@ -75,5 +75,6 @@ the device (a 200 ms grace period in `vzrun` after the guest stopped did not
 recover it). `sv`'s line is written synchronously before the `reboot` call
 and arrived in every run.
 
-A second `linux/build.sh` with the tree present and nothing changed takes
-1.8 s wall and rebuilds nothing.
+`linux/build.sh` from a clean tree (after `make mrproper`, tarball present)
+takes 21 s wall on this machine; a second run with nothing changed takes
+1.8 s and rebuilds nothing.
