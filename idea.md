@@ -121,8 +121,7 @@ flowchart TB
    by AI like everything else.
 8. **Two halves of the address space: volatile and persistent.** See section 5.
    Direction, not M0.
-9. **Language for the core: strict C11 (clang + lld). Decided.** `abi/`,
-   `sv/` and `cell/` are C11 and assembly. One toolchain, and the ABI is
+9. **Language for the core: strict C11 (clang + lld). Decided.** `sv/` and `cell/` are C11 and assembly. One toolchain, and the ABI is
    literally C structs. The supervisor's untrusted-input parsing is the place
    where a safer language would pay off; that gets fuzzing and sanitizers in
    process mode rather than a second language. The app language is open and
@@ -142,13 +141,14 @@ ring, five operations, and a number.
 ### Components
 
 ```
-os/
+garden/
   AGENTS.md
   idea.md               this file
   docs/concurrency.md   many cores, migration, replication, placement
-  abi/abi.h             the ABI, single source of truth, shared by sv and cell
+  cell/sys.h             the ABI, single source of truth, shared by sv and cell
   sv/                   host supervisor for Linux/KVM, freestanding C + asm
-  cell/                 cell runtime, freestanding C + asm, linker script
+  cell/                 cell runtime, freestanding C + asm, linker script;
+                        cell/sys.h is the interface shared with sv
   apps/hello/           first app, links against cell/
   build.sh              clang + lld, produces sv and apps/hello/hello.bin
   docs/measurements.md  numbers, with machine and mode
@@ -168,31 +168,31 @@ entry           CELL_RAM_IPA         image loaded at RAM base, _start is the fir
 At entry: EL1h, MMU off, caches off, x0 = BOOT_INFO_IPA, DAIF masked.
 
 ```c
-struct abi_boot_info {
-  uint64_t magic;              // ABI_BOOT_MAGIC
+struct sys_boot_info {
+  uint64_t magic;              // SYS_BOOT_MAGIC
   uint64_t ram_ipa, ram_size;
   uint64_t ring_ipa, ring_size;
   uint64_t doorbell_ipa;
   uint64_t reserved[2];
 };
 
-struct abi_slot {              // 64 bytes
+struct sys_slot {              // 64 bytes
   uint32_t op;
   uint32_t flags;              // 0 for now
   uint64_t a, b, c, d, e, f;   // scalar args, pointers are IPAs into the cell's RAM
   int64_t  result;             // >= 0 ok or handle, < 0 error
 };
 
-struct abi_ring {              // 64-byte header, then slots
+struct sys_ring {              // 64-byte header, then slots
   uint32_t magic;
   uint32_t slot_count;
   uint32_t head;               // written by the cell: slots [tail, head) are pending
   uint32_t tail;               // written by sv after processing
   uint8_t  pad[48];
-  struct abi_slot slots[];
+  struct sys_slot slots[];
 };
 
-struct abi_fault {             // written by the cell's exception handler
+struct sys_fault {             // written by the cell's exception handler
   uint64_t esr, elr, far, spsr;
   uint64_t x[31];
   uint64_t sp;
@@ -207,7 +207,7 @@ Operations for M0:
 | 1 | WRITE | a = IPA of bytes, b = length | bytes written to sv's stdout, or negative error |
 | 2 | EXIT | a = exit code | does not return |
 | 3 | CLOCK | — | host CLOCK_MONOTONIC in nanoseconds |
-| 4 | PANIC | a = IPA of `abi_fault` | sv prints the record and terminates the cell |
+| 4 | PANIC | a = IPA of `sys_fault` | sv prints the record and terminates the cell |
 
 Every IPA argument is bounds-checked by `sv` against the RAM memslot before use.
 Unknown ops return a negative `Unsupported` error. Unused slots must be zero.
@@ -242,12 +242,12 @@ ioctl numbers and structs; the target state is copies of the needed definitions
 in `sv/kvm_abi.h` and `-nostdinc`.
 
 1. `sv <image.bin>`; read the image.
-2. `open("/dev/kvm")`, `KVM_GET_API_VERSION` must be 12, `KVM_CREATE_VM(0)`.
+2. `open("/tools/kvm")`, `KVM_GET_API_VERSION` must be 12, `KVM_CREATE_VM(0)`.
 3. `mmap` RAM (anonymous, private), `KVM_SET_USER_MEMORY_REGION` slot 0 at
    `CELL_RAM_IPA`. Align every memslot to 64 KiB so it works on 4K, 16K and
    64K host kernels (Raspberry Pi OS's default `kernel_2712.img` uses 16 KiB
    pages).
-4. Copy the image to RAM base. Write `abi_boot_info` and the ring header.
+4. Copy the image to RAM base. Write `sys_boot_info` and the ring header.
 5. `KVM_CREATE_VCPU(0)`, `mmap` the `kvm_run` area (`KVM_GET_VCPU_MMAP_SIZE`),
    `KVM_ARM_PREFERRED_TARGET` on the VM fd, then `KVM_ARM_VCPU_INIT` on the
    vCPU fd with that target and no features.
@@ -277,7 +277,7 @@ that puts `_start` at the first byte, then `llvm-objcopy -O binary`.
 2. Install the exception vector table (`VBAR_EL1`, 2 KiB aligned, 16 entries of
    0x80 bytes). Every synchronous exception or SError from the current EL saves
    `x0..x30`, `sp`, `ESR_EL1`, `ELR_EL1`, `FAR_EL1`, `SPSR_EL1` into an
-   `abi_fault`, submits `PANIC`, then loops in `wfi`.
+   `sys_fault`, submits `PANIC`, then loops in `wfi`.
 3. Enable the MMU with an identity map. With the MMU off, memory is treated as
    Device memory: unaligned accesses fault and nothing is cached, which makes the
    benchmark meaningless. Two 1 GiB block entries at level 1 are enough:
@@ -323,7 +323,7 @@ uint64_t cell_ticks_per_second(void);              // CNTFRQ_EL0
 
 `cell/` and `apps/` need no Linux headers, so they build on macOS directly with
 Homebrew LLVM (`clang`, `lld`, `llvm-objcopy`). Only `sv` needs `<linux/kvm.h>`
-and `/dev/kvm`, so it builds and runs inside the Linux dev VM (or on the Pi).
+and `/tools/kvm`, so it builds and runs inside the Linux dev VM (or on the Pi).
 `build.sh` builds whatever the current machine can and says what it skipped.
 
 ### Acceptance
@@ -433,7 +433,7 @@ granularity.
 - **App language.** Apps are written and compiled on another computer (macOS)
   for now; self-hosting a toolchain on the OS is not a near-term goal. The OS
   fixes only the contract: a flat aarch64 image, the cell runtime's C API, and
-  `abi/abi.h`. Any language that can emit freestanding aarch64 code against a
+  `cell/sys.h`. Any language that can emit freestanding aarch64 code against a
   C ABI qualifies. Candidates: plain C11; HopHop (`rsms/hophop`, which already
   emits C11, so an aarch64 target is clang against the cell runtime as long as
   the emitted code's runtime needs stay libc-free); a new LLM-native language
@@ -473,7 +473,7 @@ granularity.
 ## 9) Dev environment
 
 - **Mac (M3 or later, macOS 15 or later), M0:** the `garden` Lima VM
-  (`dev/lima.yaml`, `dev/lima-up.sh`): Ubuntu arm64 with `vmType: vz` and
+  (`tools/lima.yaml`, `tools/lima-up.sh`): Ubuntu arm64 with `vmType: vz` and
   `nestedVirtualization: true`, `~/playbit/garden` mounted, `sv` built and run
   inside. Cell images build on the Mac itself. Scaffolding only.
 - **Mac, from M1:** our own kernel + initramfs booted directly by
@@ -481,7 +481,7 @@ granularity.
   no disk image. `sv` is cross-compiled on the Mac; it includes no host
   headers once `sv/kvm_abi.h` carries its own ioctl definitions.
 - **Raspberry Pi 5, M0:** Raspberry Pi OS 64-bit. The default kernel
-  (`kernel_2712.img`) uses 16 KiB pages; KVM is enabled. Verify `/dev/kvm`
+  (`kernel_2712.img`) uses 16 KiB pages; KVM is enabled. Verify `/tools/kvm`
   exists. NVMe via the PCIe connector for the persistence work later.
 - **Raspberry Pi 5, from M1:** our kernel + initramfs on the SD card, named
   in `config.txt` (`kernel=` and `initramfs ... followkernel`), built from

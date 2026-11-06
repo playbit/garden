@@ -1,22 +1,22 @@
 /* sv/print.c: see sv/print.h. */
 #include "sv/print.h"
 
-#include "sv/sys.h"
+#include "sv/linux.h"
 
 int64_t write_all(int64_t fd, const void *buf, uint64_t n) {
   const uint8_t *p = buf;
   uint64_t done = 0;
   /* Bound: every iteration either makes progress on n bytes or returns. */
   while (done < n) {
-    int64_t r = sys_write(fd, p + done, n - done);
-    if (r == -SYS_EINTR) {
+    int64_t r = linux_write(fd, p + done, n - done);
+    if (r == -LINUX_EINTR) {
       continue;
     }
     if (r < 0) {
       return r;
     }
     if (r == 0) {
-      return -SYS_EFAULT; /* no progress on a positive count: treat as failure */
+      return -LINUX_EFAULT; /* no progress on a positive count: treat as failure */
     }
     done += (uint64_t)r;
   }
@@ -25,7 +25,7 @@ int64_t write_all(int64_t fd, const void *buf, uint64_t n) {
 
 static void print_or_die(int64_t fd, const char *buf, uint64_t n) {
   if (write_all(fd, buf, n) < 0) {
-    sys_exit_group(2);
+    linux_exit_group(2);
   }
 }
 

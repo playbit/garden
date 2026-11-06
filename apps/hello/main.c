@@ -27,7 +27,7 @@ static void put_u64(uint64_t v) {
 }
 
 static int64_t clock_ns(void) {
-  return hcall(ABI_OP_CLOCK, 0, 0, 0, 0, 0, 0);
+  return hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
 }
 
 /* ticks * 1e9 / freq without overflowing 64 bits. */
@@ -59,7 +59,7 @@ static void fail(const char *what) {
   cell_exit(1);
 }
 
-void cell_main(const struct abi_boot_info *boot) {
+void cell_main(const struct sys_boot_info *boot) {
   (void)boot;
   put_str("hello from cell\n");
   uint64_t freq = cell_ticks_per_second();
@@ -71,7 +71,7 @@ void cell_main(const struct abi_boot_info *boot) {
   int64_t c0 = clock_ns();
   uint64_t t0 = cell_ticks();
   for (uint64_t i = 0; i < SYNC_CALLS; i++) {
-    if (hcall(ABI_OP_NOP, 0, 0, 0, 0, 0, 0) != 0) {
+    if (hcall(SYS_OP_NOP, 0, 0, 0, 0, 0, 0) != 0) {
       fail("NOP returned an error");
     }
   }
@@ -84,7 +84,7 @@ void cell_main(const struct abi_boot_info *boot) {
   t0 = cell_ticks();
   for (uint64_t b = 0; b < BATCHES; b++) {
     for (uint64_t i = 0; i < BATCH_SIZE; i++) {
-      hcall_push(ABI_OP_NOP, 0, 0, 0, 0, 0, 0);
+      hcall_push(SYS_OP_NOP, 0, 0, 0, 0, 0, 0);
     }
     hcall_flush();
   }

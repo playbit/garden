@@ -31,9 +31,10 @@ part of the system.
 Repository layout:
 
 ```
-abi/abi.h             the ABI between sv and cells, single source of truth
-sv/                   host supervisor (Linux/KVM)
-cell/                 cell runtime linked into every app
+cell/sys.h             the ABI between sv and cells, single source of truth
+sv/                   host supervisor (Linux/KVM); sv/linux.h is its syscall layer
+cell/                 cell runtime linked into every app; cell/sys.h is the
+                      interface between sv and cells, single source of truth
 apps/<name>/          apps, each a flat binary image
 build.sh              builds everything, nothing else does
 docs/                 maintained documentation and measurements
@@ -63,8 +64,8 @@ These are implementation constraints, not suggestions.
 
 - Duplicate small local logic when it preserves clarity.
 - Extract shared helpers only after the third repetition of a stable pattern.
-- `abi/abi.h` is the one shared thing by design. Both `sv` and `cell` include
-  it; neither redefines anything in it.
+- `cell/sys.h` is the one shared thing by design. Both `sv` and the cell
+  runtime include it; neither redefines anything in it.
 
 ### 2.4 Fail fast, explicit errors
 
@@ -110,7 +111,7 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
 
 ## 3) Agent workflow (required)
 
-1. **Read before write.** Read `idea.md`, `abi/abi.h` and the code you are
+1. **Read before write.** Read `idea.md`, `cell/sys.h` and the code you are
    changing before editing. Read the relevant Arm ARM or KVM API section
    before touching MMU, exception or KVM code; cite the section in a comment.
 2. **Scope.** One concern per change. Name the milestone (M0, M1, ...) and the
@@ -142,7 +143,7 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
    screenshots or other execution artifacts unless asked. Summarize results
    in `docs/measurements.md` (numbers) or the PR description (everything
    else). Check the staged diff for artifacts before committing.
-9. **High blast radius.** `abi/abi.h`, the guest memory map, the exception
+9. **High blast radius.** `cell/sys.h`, the guest memory map, the exception
    vectors, the MMU setup and anything that decides what a cell may touch are
    high blast radius. Flag changes to them clearly in the PR description with
    links to the exact lines, and ask for human review.
@@ -152,7 +153,7 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
 ## 4) Building and running
 
 `cell/` and `apps/` build on macOS directly with Homebrew LLVM. `sv` needs
-`<linux/kvm.h>` to build and `/dev/kvm` to run, so it builds and runs inside a
+`<linux/kvm.h>` to build and `/tools/kvm` to run, so it builds and runs inside a
 Linux VM on the Mac or natively on a Raspberry Pi 5. Apps are written and
 compiled on the Mac; nothing compiles on the OS itself for now.
 
@@ -162,20 +163,20 @@ dependencies on the distribution: no packages beyond the toolchain, no
 scripts that assume Ubuntu paths or services.
 
 - **Mac (M3 or later, macOS 15 or later): the `garden` Lima VM.** Config is
-  `dev/lima.yaml`: Ubuntu 24.04 arm64, `vmType: vz`,
+  `tools/lima.yaml`: Ubuntu 24.04 arm64, `vmType: vz`,
   `nestedVirtualization: true`, `~/playbit/garden` mounted writable at the same
   path as on the Mac, `clang`/`lld`/`llvm`/`linux-libc-dev` installed by the
-  provision script, `/dev/kvm` world-accessible.
-  - Create or start it and verify KVM: `dev/lima-up.sh`
+  provision script, `/tools/kvm` world-accessible.
+  - Create or start it and verify KVM: `tools/lima-up.sh`
   - Run a command inside it, from the repo directory:
     `limactl shell garden -- <command>` (the shell starts in the same directory
     because the mount path is identical on both sides)
   - Build and run: `limactl shell garden -- ./build.sh`, then
-    `limactl shell garden -- ./build/sv apps/hello/hello.bin`
+    `limactl shell garden -- ./_build/sv apps/hello/hello.bin`
   - Stop: `limactl stop garden`
   - The kernel inside the VM uses 4 KiB pages; the Pi uses 16 KiB. Record
     which one a measurement came from.
-  - If `/dev/kvm` is missing inside the VM, nested virtualization is off or
+  - If `/tools/kvm` is missing inside the VM, nested virtualization is off or
     unsupported (needs M3+, macOS 15+, Lima 1.0+). Fix that before touching
     code; it is not a code problem.
   - Cell images build on the Mac with a clang that has `lld` and the
@@ -183,10 +184,10 @@ scripts that assume Ubuntu paths or services.
     clang has no `lld`). They also build inside the VM, which is fine.
 - **Raspberry Pi 5.** Raspberry Pi OS 64-bit; the default kernel uses 16 KiB
   pages and has KVM. Same build commands.
-- **Build:** `./build.sh`. It produces `build/sv` (Linux only; `sv/` is the
+- **Build:** `./build.sh`. It produces `_build/sv` (Linux only; `sv/` is the
   source directory, so the binary cannot be `./sv`) and `apps/*/<name>.bin`
   (anywhere clang and lld are installed). No make, cmake or cargo.
-- **Run:** `./build/sv apps/hello/hello.bin`.
+- **Run:** `./_build/sv apps/hello/hello.bin`.
 - **Measure:** `apps/hello` prints the synchronous and batched round-trip
   numbers. Record them per section 2.5.
 
@@ -202,7 +203,7 @@ can read in one sitting to a dependency.
 - The cell runtime is compiled with `-mgeneral-regs-only`; apps may use SIMD.
 - Code that runs before the MMU is on is written in assembly or compiled with
   `-mstrict-align` in its own file.
-- All constants of the guest memory map and the ring live in `abi/abi.h` with
+- All constants of the guest memory map and the ring live in `cell/sys.h` with
   a comment saying why the value is what it is.
 - Pointers crossing the cell boundary are IPAs, carried as `uint64_t`, never
   as C pointers, and are bounds-checked by `sv` before use.

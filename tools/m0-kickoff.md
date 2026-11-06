@@ -1,9 +1,9 @@
 You are implementing milestone M0 of a new operating system. The repository is
-`~/playbit/os` on this Mac (Apple M5). Nothing exists yet except the documents.
+`~/playbit/garden` on this Mac (Apple M5). Nothing exists yet except the documents.
 
 Read, in this order, before planning anything:
-1. `~/playbit/os/AGENTS.md`: how to work in this repo. It is normative.
-2. `~/playbit/os/idea.md`: all of it once, then section 4 (M0) again, slowly.
+1. `~/playbit/garden/AGENTS.md`: how to work in this repo. It is normative.
+2. `~/playbit/garden/idea.md`: all of it once, then section 4 (M0) again, slowly.
    Section 4 is the spec you are implementing.
 
 Environment:
@@ -45,7 +45,7 @@ buildable at every step and committing after each step:
 3. `sv/`: KVM setup and the exit loop; run hello end to end inside the VM
 4. the deliberate-fault test (acceptance 3)
 5. the two benchmarks and `docs/measurements.md` (acceptance 2 and 5)
-Initialize git in `~/playbit/os` if it is not a repository. Small commits
+Initialize git in `~/playbit/garden` if it is not a repository. Small commits
 with plain messages. Do not push.
 
 References, for reading only, never for copying:

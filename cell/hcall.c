@@ -1,21 +1,21 @@
 /* cell/hcall.c: the ring and the doorbell, and the runtime's C entry points.
- * Protocol in abi/abi.h; idea.md section 4 "Protocol".
+ * Protocol in cell/sys.h; idea.md section 4 "Protocol".
  */
 #include "cell/cell.h"
 
 /* The ring and the doorbell are ABI constants, so nothing here needs
  * initialization: the fault path works from the first instruction of
  * _start. cell_init checks that the boot info sv wrote agrees. */
-static volatile struct abi_ring *const ring = (volatile struct abi_ring *)ABI_RING_IPA;
-static volatile uint32_t *const doorbell = (volatile uint32_t *)ABI_DOORBELL_IPA;
+static volatile struct sys_ring *const ring = (volatile struct sys_ring *)SYS_RING_IPA;
+static volatile uint32_t *const doorbell = (volatile uint32_t *)SYS_DOORBELL_IPA;
 
 uint32_t cell_fault_depth;                       /* read by cell/vectors.S */
-_Alignas(16) struct abi_fault cell_fault_record; /* written by cell/vectors.S */
+_Alignas(16) struct sys_fault cell_fault_record; /* written by cell/vectors.S */
 
 extern uint8_t __image_start[]; /* cell/cell.ld */
 
 /* A failed runtime assertion is a fault: brk #0 enters cell_vectors with
- * ELR at this instruction, and the record reaches sv as ABI_OP_PANIC. */
+ * ELR at this instruction, and the record reaches sv as SYS_OP_PANIC. */
 static inline void cell_assert(int ok) {
   if (!ok) {
     __asm__ volatile("brk #0");
@@ -23,13 +23,13 @@ static inline void cell_assert(int ok) {
 }
 
 static uint32_t ring_next(uint32_t pos) {
-  return (pos + 1 == ABI_RING_SLOT_COUNT) ? 0 : pos + 1;
+  return (pos + 1 == SYS_RING_SLOT_COUNT) ? 0 : pos + 1;
 }
 
 static void ring_doorbell(void) {
   /* Every slot and head write reaches memory before the doorbell store. */
   __asm__ volatile("dmb ish" ::: "memory");
-  /* A single-register store, the only form KVM can decode (abi/abi.h). It
+  /* A single-register store, the only form KVM can decode (cell/sys.h). It
    * traps synchronously; when execution resumes sv has drained the ring.
    * The exception discards younger speculative loads, so only a compiler
    * barrier is needed between this store and the loads of the results. */
@@ -42,13 +42,13 @@ static uint32_t ring_enqueue(uint32_t op, uint64_t a, uint64_t b, uint64_t c, ui
                              uint64_t f) {
   uint32_t head = ring->head;
   uint32_t tail = ring->tail;
-  cell_assert(head < ABI_RING_SLOT_COUNT);
-  cell_assert(tail < ABI_RING_SLOT_COUNT);
+  cell_assert(head < SYS_RING_SLOT_COUNT);
+  cell_assert(tail < SYS_RING_SLOT_COUNT);
   if (ring_next(head) == tail) { /* full: 1022 pending */
     ring_doorbell();
     cell_assert(ring->tail == head);
   }
-  volatile struct abi_slot *s = &ring->slots[head];
+  volatile struct sys_slot *s = &ring->slots[head];
   s->op = op;
   s->flags = 0;
   s->a = a;
@@ -82,12 +82,12 @@ void hcall_flush(void) {
 }
 
 void cell_write(const void *p, uint64_t n) {
-  int64_t r = hcall(ABI_OP_WRITE, (uint64_t)(uintptr_t)p, n, 0, 0, 0, 0);
+  int64_t r = hcall(SYS_OP_WRITE, (uint64_t)(uintptr_t)p, n, 0, 0, 0, 0);
   cell_assert(r == (int64_t)n);
 }
 
 _Noreturn void cell_exit(int64_t code) {
-  (void)hcall(ABI_OP_EXIT, (uint64_t)code, 0, 0, 0, 0, 0);
+  (void)hcall(SYS_OP_EXIT, (uint64_t)code, 0, 0, 0, 0, 0);
   for (;;) {
     __asm__ volatile("wfi");
   }
@@ -107,25 +107,25 @@ uint64_t cell_ticks_per_second(void) {
 
 /* Called from cell/start.S once the MMU is on and .bss is zero. Pairs with
  * what sv wrote before boot (sv/main.c). */
-void cell_init(const struct abi_boot_info *boot) {
-  cell_assert((uint64_t)(uintptr_t)boot == ABI_BOOT_INFO_IPA);
-  cell_assert(boot->magic == ABI_BOOT_MAGIC);
-  cell_assert(boot->ram_ipa == ABI_CELL_RAM_IPA);
-  cell_assert(boot->ram_size == ABI_CELL_RAM_SIZE);
-  cell_assert(boot->ring_ipa == ABI_RING_IPA);
-  cell_assert(boot->ring_size == ABI_RING_SIZE);
-  cell_assert(boot->doorbell_ipa == ABI_DOORBELL_IPA);
-  cell_assert(ring->magic == ABI_RING_MAGIC);
-  cell_assert(ring->slot_count == ABI_RING_SLOT_COUNT);
+void cell_init(const struct sys_boot_info *boot) {
+  cell_assert((uint64_t)(uintptr_t)boot == SYS_BOOT_INFO_IPA);
+  cell_assert(boot->magic == SYS_BOOT_MAGIC);
+  cell_assert(boot->ram_ipa == SYS_CELL_RAM_IPA);
+  cell_assert(boot->ram_size == SYS_CELL_RAM_SIZE);
+  cell_assert(boot->ring_ipa == SYS_RING_IPA);
+  cell_assert(boot->ring_size == SYS_RING_SIZE);
+  cell_assert(boot->doorbell_ipa == SYS_DOORBELL_IPA);
+  cell_assert(ring->magic == SYS_RING_MAGIC);
+  cell_assert(ring->slot_count == SYS_RING_SLOT_COUNT);
   cell_assert(ring->head == 0);
   cell_assert(ring->tail == 0);
-  cell_assert((uint64_t)(uintptr_t)__image_start == ABI_CELL_RAM_IPA); /* link address */
+  cell_assert((uint64_t)(uintptr_t)__image_start == SYS_CELL_RAM_IPA); /* link address */
 }
 
 /* Called from cell/vectors.S with the record filled in. */
-_Noreturn void cell_fault(const struct abi_fault *fault) {
+_Noreturn void cell_fault(const struct sys_fault *fault) {
   cell_fault_depth = 1;
-  (void)hcall(ABI_OP_PANIC, (uint64_t)(uintptr_t)fault, 0, 0, 0, 0, 0); /* sv terminates the cell */
+  (void)hcall(SYS_OP_PANIC, (uint64_t)(uintptr_t)fault, 0, 0, 0, 0, 0); /* sv terminates the cell */
   for (;;) {
     __asm__ volatile("wfi");
   }

@@ -22,7 +22,7 @@
  *     Contiguous[52], PXN[53], UXN[54].
  *   MAIR_EL1, TCR_EL1, TTBR0_EL1, SCTLR_EL1 register descriptions.
  */
-#include "abi/abi.h"
+#include "cell/sys.h"
 
 #define D_TABLE 0x3                  // bits[1:0]: next-level table
 #define D_BLOCK 0x1                  // bits[1:0]: block, levels 1 and 2
@@ -41,13 +41,13 @@
 #define DEV_PAGE (D_PAGE | D_ATTR_DEVICE | D_AP_RW_EL1 | D_AF | D_PXN | D_UXN)
 
 // The table layout below hardcodes these indices.
-.if ABI_DOORBELL_IPA != 72 * 0x200000
+.if SYS_DOORBELL_IPA != 72 * 0x200000
   .error "doorbell is not the first page of 2 MiB region 72"
 .endif
-.if ABI_DOORBELL_SIZE != 0x1000
+.if SYS_DOORBELL_SIZE != 0x1000
   .error "doorbell is not one 4 KiB page"
 .endif
-.if ABI_CELL_RAM_IPA != 0x40000000 || ABI_CELL_RAM_SIZE != 32 * 0x200000
+.if SYS_CELL_RAM_IPA != 0x40000000 || SYS_CELL_RAM_SIZE != 32 * 0x200000
   .error "RAM is not 32 x 2 MiB at 1 GiB"
 .endif
 
@@ -72,13 +72,13 @@ cell_l2_dev:                         // level 2 for 0..1 GiB, 2 MiB per entry
 
   .balign 4096
 cell_l3_dev:                         // level 3 for region 72, 4 KiB per entry
-  .quad ABI_DOORBELL_IPA + DEV_PAGE  // [0]: the doorbell page
+  .quad SYS_DOORBELL_IPA + DEV_PAGE  // [0]: the doorbell page
   .fill 511, 8, 0
 
   .balign 4096
 cell_l2_ram:                         // level 2 for 1..2 GiB, 2 MiB per entry
-  .set block, ABI_CELL_RAM_IPA
-  .rept 32                           // [0..31]: 32 x 2 MiB = ABI_CELL_RAM_SIZE
+  .set block, SYS_CELL_RAM_IPA
+  .rept 32                           // [0..31]: 32 x 2 MiB = SYS_CELL_RAM_SIZE
   .quad block + RAM_BLOCK
   .set block, block + 0x200000
   .endr

@@ -32,7 +32,7 @@ struct vm_exit {
 };
 
 int64_t vm_create(struct vm *vm);
-/* One memslot at ipa. *host receives the host mapping, aligned to ABI_MEMSLOT_ALIGN. */
+/* One memslot at ipa. *host receives the host mapping, aligned to SYS_MEMSLOT_ALIGN. */
 int64_t vm_map_ram(struct vm *vm, uint64_t ipa, uint64_t size, uint8_t **host);
 int64_t vm_vcpu_create(struct vm *vm);
 int64_t vm_set_entry(struct vm *vm, uint64_t pc, uint64_t x0);

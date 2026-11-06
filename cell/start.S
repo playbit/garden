@@ -1,8 +1,8 @@
 /* cell/start.S: cell entry. idea.md section 4, "_start".
  *
  * Entry state (sv sets it through KVM_ARM_VCPU_INIT and KVM_SET_ONE_REG):
- * EL1h, MMU and caches off, DAIF masked, x0 = ABI_BOOT_INFO_IPA,
- * pc = ABI_CELL_ENTRY_IPA.
+ * EL1h, MMU and caches off, DAIF masked, x0 = SYS_BOOT_INFO_IPA,
+ * pc = SYS_CELL_ENTRY_IPA.
  *
  * Nothing here touches memory before the MMU is on. With stage 1 disabled,
  * data accesses are Device-nGnRnE and bypass the caches (Arm ARM, "Behavior
@@ -12,7 +12,7 @@
  * translation tables are therefore constants in the image (cell/mmu.S) and
  * .bss is zeroed after the MMU is on.
  */
-#include "abi/abi.h"
+#include "cell/sys.h"
 
   .section .text._start, "ax"
   .globl _start
@@ -21,7 +21,7 @@ _start:
   mov x19, x0                        // boot info, kept for cell_init and cell_main
 
   // Stack top as an immediate (one movz), not a literal-pool load.
-  mov x1, #ABI_STACK_TOP
+  mov x1, #SYS_STACK_TOP
   mov sp, x1
 
   // CPACR_EL1.FPEN[21:20] = 0b11: FP/SIMD instructions do not trap at EL1

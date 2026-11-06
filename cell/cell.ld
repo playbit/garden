@@ -1,8 +1,8 @@
 /* cell/cell.ld: one flat image, _start at its first byte.
  *
- * The two numbers below mirror abi/abi.h: 0x40000000 is ABI_CELL_RAM_IPA
+ * The two numbers below mirror cell/sys.h: 0x40000000 is SYS_CELL_RAM_IPA
  * (cell_init checks at boot that the link address and the boot info agree)
- * and 0x43FE0000 is ABI_STACK_TOP.
+ * and 0x43FE0000 is SYS_STACK_TOP.
  */
 ENTRY(_start)
 SECTIONS {
@@ -30,6 +30,6 @@ SECTIONS {
   }
   /DISCARD/ : { *(.eh_frame) *(.note.*) *(.comment) }
   ASSERT(SIZEOF(.got) == 0, "the image must not need a GOT (-fno-pic)")
-  /* Leave at least 1 MiB of stack between the end of .bss and ABI_STACK_TOP. */
+  /* Leave at least 1 MiB of stack between the end of .bss and SYS_STACK_TOP. */
   ASSERT(__bss_end <= 0x43FE0000 - 0x100000, "image + .bss leave less than 1 MiB of stack")
 }

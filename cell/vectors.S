@@ -7,8 +7,8 @@
  * live one. All 16 go to the same handler: any exception ends the cell.
  *
  * The handler saves x0..x30, sp, ESR_EL1, ELR_EL1, FAR_EL1 and SPSR_EL1 into
- * cell_fault_record (a struct abi_fault in .bss), moves to its own stack and
- * calls cell_fault, which submits ABI_OP_PANIC; sv prints the record and
+ * cell_fault_record (a struct sys_fault in .bss), moves to its own stack and
+ * calls cell_fault, which submits SYS_OP_PANIC; sv prints the record and
  * terminates the cell.
  *
  * If the fault path itself faults (cell_fault_depth is already nonzero), the
@@ -16,9 +16,9 @@
  * doorbell, which sv treats as a protocol error and answers with a register
  * dump and termination. The first record is left intact.
  */
-#include "abi/abi.h"
+#include "cell/sys.h"
 
-#define X(n) (ABI_FAULT_X_OFFSET + (n) * 8)
+#define X(n) (SYS_FAULT_X_OFFSET + (n) * 8)
 
   .section .text.vectors, "ax"
   .balign 2048
@@ -58,13 +58,13 @@ cell_fault_entry:
   mrs x1, tpidr_el1
   str x1, [x0, #X(0)]
   mov x1, sp                         // SP_EL1, the stack at the fault
-  str x1, [x0, #ABI_FAULT_SP_OFFSET]
+  str x1, [x0, #SYS_FAULT_SP_OFFSET]
   mrs x1, esr_el1
   mrs x2, elr_el1
-  stp x1, x2, [x0, #ABI_FAULT_ESR_OFFSET]
+  stp x1, x2, [x0, #SYS_FAULT_ESR_OFFSET]
   mrs x1, far_el1
   mrs x2, spsr_el1
-  stp x1, x2, [x0, #ABI_FAULT_FAR_OFFSET]
+  stp x1, x2, [x0, #SYS_FAULT_FAR_OFFSET]
 
   adrp x1, cell_fault_stack_top      // the faulting code's stack may be the problem
   add x1, x1, :lo12:cell_fault_stack_top
@@ -72,11 +72,11 @@ cell_fault_entry:
   bl cell_fault                      // cell/hcall.c, never returns
 
 1:
-  mov x0, #ABI_RING_IPA
-  ldr w1, [x0, #ABI_RING_TAIL_OFFSET]
-  str w1, [x0, #ABI_RING_HEAD_OFFSET]   // nothing pending
+  mov x0, #SYS_RING_IPA
+  ldr w1, [x0, #SYS_RING_TAIL_OFFSET]
+  str w1, [x0, #SYS_RING_HEAD_OFFSET]   // nothing pending
   dmb ish
-  mov x0, #ABI_DOORBELL_IPA
+  mov x0, #SYS_DOORBELL_IPA
   str wzr, [x0]                      // empty doorbell: sv terminates the cell
 2:
   wfi

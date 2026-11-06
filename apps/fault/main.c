@@ -4,7 +4,7 @@
  * load and sv must print it and exit non-zero. */
 #include "cell/cell.h"
 
-void cell_main(const struct abi_boot_info *boot) {
+void cell_main(const struct sys_boot_info *boot) {
   (void)boot;
   cell_write("fault: loading from address 0\n", 30);
   volatile uint64_t *p = (volatile uint64_t *)0;
