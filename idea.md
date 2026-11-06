@@ -242,7 +242,7 @@ ioctl numbers and structs; the target state is copies of the needed definitions
 in `sv/kvm_abi.h` and `-nostdinc`.
 
 1. `sv <image.bin>`; read the image.
-2. `open("/tools/kvm")`, `KVM_GET_API_VERSION` must be 12, `KVM_CREATE_VM(0)`.
+2. `open("/dev/kvm")`, `KVM_GET_API_VERSION` must be 12, `KVM_CREATE_VM(0)`.
 3. `mmap` RAM (anonymous, private), `KVM_SET_USER_MEMORY_REGION` slot 0 at
    `CELL_RAM_IPA`. Align every memslot to 64 KiB so it works on 4K, 16K and
    64K host kernels (Raspberry Pi OS's default `kernel_2712.img` uses 16 KiB
@@ -262,9 +262,8 @@ in `sv/kvm_abi.h` and `-nostdinc`.
 8. On `EXIT`: print exit count and wall time, exit with the cell's code.
 
 Not in M0: in-kernel GIC, timers, interrupts into the cell, more than one vCPU,
-more than one cell, persistence, process mode. (Note for M1: the Pi 5 has a
-GIC-400, so the in-kernel vGIC must be created as v3 under a Mac VM and v2 on
-the Pi.)
+more than one cell, persistence, process mode. (M1 delivers events to cells
+through the ring and a blocking `WAIT`, with no vGIC; see docs/m1.md.)
 
 ### `cell` (cell runtime) and `apps/hello`
 
@@ -323,7 +322,7 @@ uint64_t cell_ticks_per_second(void);              // CNTFRQ_EL0
 
 `cell/` and `apps/` need no Linux headers, so they build on macOS directly with
 Homebrew LLVM (`clang`, `lld`, `llvm-objcopy`). Only `sv` needs `<linux/kvm.h>`
-and `/tools/kvm`, so it builds and runs inside the Linux dev VM (or on the Pi).
+and `/dev/kvm`, so it builds and runs inside the Linux dev VM (or on the Pi).
 `build.sh` builds whatever the current machine can and says what it skipped.
 
 ### Acceptance
@@ -399,22 +398,17 @@ granularity.
 
 ## 6) Milestones after M0
 
-1. **M1** Two things:
-   - **Host image.** A custom-built minimal Linux kernel, no module loading,
-     only the drivers needed compiled in, plus an initramfs holding `sv` as
-     `/init` and the cell images. Starting point: the Playbit OS kernel build
-     in `~/playbit/playbit/src/kernel` (Linux 6.8.9 built with `LLVM=1`;
-     `aarch64-virt.conf` already has `CONFIG_KVM=y`, no modules, 4 KiB pages,
-     virtio, PL011 console, NVMe; the resulting kernel image is about
-     10 MiB). On the Mac it boots as kernel + initrd under
-     Virtualization.framework with nested virtualization on (extend the VZ
-     host tool in `~/playbit/dev-vms`: `VZLinuxBootLoader`,
-     `nestedVirtualizationEnabled`). On the Pi 5 it needs the Raspberry Pi
-     kernel tree and a second config (BCM2712, GIC-400, RP1, PCIe for NVMe,
-     vc4/v3d). The Ubuntu Lima VM is retired once this boots.
-   - **Cells talking.** Two cells, Channel with capability transfer, Signal
-     into a cell (in-kernel vGIC, v3 under a Mac VM, v2 on the Pi), a shared
-     Memory object between the cells.
+1. **M1** Garden boots on its own and cells talk. Mac only: a kernel we
+   build (stable Linux, from `tinyconfig`, built on the Mac by
+   `linux/build.sh`) plus an initramfs with `sv` as `/init`, booted by
+   Virtualization.framework with nested virtualization; the Ubuntu Lima VM
+   is retired once that runs `apps/hello`. Then two cells: a capability
+   table, Memory objects mapped by both, Channels that carry payloads and
+   capabilities, and a `WAIT` operation so a cell sleeps until an event
+   arrives. No vGIC and no interrupts into cells: every event enters through
+   the ring. `sv` stays single-threaded. The full specification, acceptance
+   criteria and order of work are in [docs/m1.md](docs/m1.md). The
+   Raspberry Pi 5 is a later milestone.
 2. **M2** Persistent objects: TTBR1 half, two allocators in the cell runtime,
    commit via dirty logging, reboot and the state is still there.
 3. **M3** Scene graph compositor on DRM/KMS; cells submit nodes over the ring.
@@ -476,16 +470,17 @@ granularity.
   (`tools/lima.yaml`, `tools/lima-up.sh`): Ubuntu arm64 with `vmType: vz` and
   `nestedVirtualization: true`, `~/playbit/garden` mounted, `sv` built and run
   inside. Cell images build on the Mac itself. Scaffolding only.
-- **Mac, from M1:** our own kernel + initramfs booted directly by
-  Virtualization.framework with nested virtualization on. No distribution,
-  no disk image. `sv` is cross-compiled on the Mac; it includes no host
-  headers once `sv/kvm_abi.h` carries its own ioctl definitions.
+- **Mac, from M1:** our own kernel (stable Linux, built on the Mac by
+  `linux/build.sh`) + initramfs booted directly by Virtualization.framework
+  with nested virtualization on. No distribution, no disk image. `sv` is
+  cross-compiled on the Mac; it includes no host headers once `sv/kvm_abi.h`
+  carries its own ioctl definitions.
 - **Raspberry Pi 5, M0:** Raspberry Pi OS 64-bit. The default kernel
-  (`kernel_2712.img`) uses 16 KiB pages; KVM is enabled. Verify `/tools/kvm`
+  (`kernel_2712.img`) uses 16 KiB pages; KVM is enabled. Verify `/dev/kvm`
   exists. NVMe via the PCIe connector for the persistence work later.
-- **Raspberry Pi 5, from M1:** our kernel + initramfs on the SD card, named
+- **Raspberry Pi 5, later:** our kernel + initramfs on the SD card, named
   in `config.txt` (`kernel=` and `initramfs ... followkernel`), built from
-  the Raspberry Pi kernel tree with our own config.
+  the Raspberry Pi kernel tree with our own config. Not before M1 is done.
 - **Toolchain:** clang, lld, llvm-objcopy. Nothing else.
 
 ## 10) Precedents and references
