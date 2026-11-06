@@ -85,15 +85,25 @@
 #define SYS_HANDLE_INDEX(h)           ((h) & SYS_U64(0xffffffff))
 #define SYS_HANDLE_GENERATION(h)      ((h) >> 32)
 
-#define SYS_OBJ_MEMORY 1 /* host pages a cell maps (docs/m1.md 2.2) */
+#define SYS_OBJ_MEMORY  1 /* host pages a cell maps (docs/m1.md 2.2)            */
+#define SYS_OBJ_CHANNEL 2 /* one endpoint of a Channel: messages queue here for */
+                          /* the holder, and go to the peer endpoint when sent  */
 
-#define SYS_RIGHT_READ  0x1 /* Memory: the cell may read the pages */
-#define SYS_RIGHT_WRITE 0x2 /* Memory: the cell may write them     */
+#define SYS_RIGHT_READ  0x1 /* Memory: the cell may read the pages        */
+#define SYS_RIGHT_WRITE 0x2 /* Memory: the cell may write them            */
+#define SYS_RIGHT_SEND  0x4 /* Channel endpoint: the cell may MSG_SEND on it */
+#define SYS_RIGHT_RECV  0x8 /* Channel endpoint: the cell may WAIT on it     */
 
 /* ---- Messages (docs/m1.md 2.2, 2.3) ----------------------------------- */
 
-/* Payload bytes per message, and the room a struct sys_event has for them. */
-#define SYS_MSG_MAX 4096
+/* Payload bytes per message, and the room a struct sys_event has for them:
+ * SYS_PAGE_SIZE minus the event's 16-byte header, so that an event is
+ * exactly one page and never straddles two. */
+#define SYS_MSG_MAX 4080
+
+/* Messages an endpoint holds for its owner before MSG_SEND to it returns
+ * SYS_E_FULL. Nothing in sv ever waits for room. */
+#define SYS_CHANNEL_DEPTH 16
 
 /* ---- Memory objects and the window region ----------------------------- */
 
@@ -163,31 +173,48 @@
 
 /* ---- Operations ------------------------------------------------------- */
 
-#define SYS_OP_NOP   0      /* no args. result 0. The round-trip benchmark.       */
-#define SYS_OP_WRITE 1      /* a = IPA of bytes, b = length. result = bytes       */
-                            /* written to sv's stdout, or a negative error.       */
-#define SYS_OP_EXIT  2      /* a = exit code. Does not return.                    */
-#define SYS_OP_CLOCK 3      /* no args. result = host CLOCK_MONOTONIC in ns.      */
-#define SYS_OP_PANIC 4      /* a = IPA of a struct sys_fault. sv prints the       */
-                            /* record and terminates the cell. Does not return.   */
-#define SYS_OP_MEM_CREATE 5 /* a = size, a multiple of SYS_PAGE_SIZE.        */
-                            /* result = a Memory handle with READ and WRITE. */
-#define SYS_OP_MEM_MAP 6    /* a = Memory handle, b = IPA of a struct        */
-                            /* sys_mem_info that sv fills. result = IPA of   */
-                            /* the window the object is now visible at, with */
-                            /* the handle's rights. Mapping a handle again   */
-                            /* returns the same IPA.                         */
-#define SYS_OP_WAIT 9       /* a = Channel handle, or 0 for any endpoint the */
-                            /* cell holds RECV on; b = IPA of a struct       */
-                            /* sys_event. The one op that does not complete  */
-                            /* inside the doorbell: the cell stops, the tail */
-                            /* stays at this slot, and when a message        */
-                            /* arrives sv writes the event, sets result =    */
-                            /* payload size, serves the slots after it and   */
-                            /* resumes the cell. Arguments are checked       */
-                            /* first; a bad one completes at once with the   */
-                            /* error. Until Channels exist (M1 step 6)       */
-                            /* nothing ever arrives.                         */
+#define SYS_OP_NOP   0          /* no args. result 0. The round-trip benchmark.       */
+#define SYS_OP_WRITE 1          /* a = IPA of bytes, b = length. result = bytes       */
+                                /* written to sv's stdout, or a negative error.       */
+#define SYS_OP_EXIT  2          /* a = exit code. Does not return.                    */
+#define SYS_OP_CLOCK 3          /* no args. result = host CLOCK_MONOTONIC in ns.      */
+#define SYS_OP_PANIC 4          /* a = IPA of a struct sys_fault. sv prints the       */
+                                /* record and terminates the cell. Does not return.   */
+#define SYS_OP_MEM_CREATE 5     /* a = size, a multiple of SYS_PAGE_SIZE.        */
+                                /* result = a Memory handle with READ and WRITE. */
+#define SYS_OP_MEM_MAP 6        /* a = Memory handle, b = IPA of a struct        */
+                                /* sys_mem_info that sv fills. result = IPA of   */
+                                /* the window the object is now visible at, with */
+                                /* the handle's rights. Mapping a handle again   */
+                                /* returns the same IPA.                         */
+#define SYS_OP_CHANNEL_CREATE 7 /* a = IPA of a uint64_t. result = handle of */
+                                /* endpoint 0 with SEND and RECV; endpoint   */
+                                /* 1's handle, same rights, is written at a. */
+#define SYS_OP_MSG_SEND 8       /* a = endpoint handle (SEND), b = payload   */
+                                /* IPA, c = payload size (0..SYS_MSG_MAX),   */
+                                /* d = a capability handle to send or 0,     */
+                                /* e = the rights it arrives with (a subset  */
+                                /* of the sender's, nonzero) or 0 with d.    */
+                                /* The payload is copied at once; the       */
+                                /* message queues at the peer endpoint for   */
+                                /* its holder. result = 0, SYS_E_FULL,       */
+                                /* SYS_E_RIGHTS or SYS_E_BOUNDS.             */
+#define SYS_OP_WAIT 9           /* a = endpoint handle (RECV), or 0 for any  */
+                                /* endpoint the cell holds RECV on; b = IPA  */
+                                /* of a struct sys_event. The one op that    */
+                                /* does not complete inside the doorbell: if */
+                                /* no message is queued the cell stops with  */
+                                /* its tail at this slot, and when one       */
+                                /* arrives sv writes the event, sets result  */
+                                /* = payload size, serves the slots after it */
+                                /* and resumes the cell. With "any", the     */
+                                /* oldest queued message wins. Arguments are */
+                                /* checked first; a bad one completes at     */
+                                /* once with the error.                      */
+#define SYS_OP_CAP_DROP 10      /* a = handle. result = 0; the slot's        */
+                                /* generation is retired and the handle is   */
+                                /* invalid from now on. A Memory mapping     */
+                                /* made from it stays until M2 unmaps.       */
 
 /* ---- Errors (negative results) ---------------------------------------- */
 
@@ -197,8 +224,11 @@
 #define SYS_E_UNSUPPORTED (-2) /* unknown op                                   */
 #define SYS_E_BOUNDS      (-3) /* an IPA range is not inside the cell's RAM    */
 #define SYS_E_IO          (-4) /* the host write failed                        */
-#define SYS_E_FULL        (-5) /* no free slot, object, pool space or window;  */
-                               /* nothing in sv ever waits for one             */
+#define SYS_E_FULL        (-5) /* no free slot, object, pool space, window or  */
+                               /* queue room; nothing in sv ever waits for one */
+#define SYS_E_RIGHTS (-6)      /* the handle lacks the right the op needs, or  */
+                               /* a sent capability is given rights its sender */
+                               /* does not hold                                */
 
 #ifndef __ASSEMBLER__
 
@@ -211,7 +241,8 @@ struct sys_boot_info {
     uint64_t ram_ipa, ram_size;
     uint64_t ring_ipa, ring_size;
     uint64_t doorbell_ipa;
-    uint64_t reserved[2];
+    uint64_t boot_cap; /* the Channel endpoint sv gave this cell at boot, 0 if none */
+    uint64_t reserved;
 };
 
 struct sys_slot { /* 64 bytes */
@@ -274,7 +305,7 @@ _Static_assert(
     "RAM memslot is 64 KiB aligned");
 _Static_assert(SYS_DOORBELL_IPA + SYS_DOORBELL_SIZE <= SYS_CELL_RAM_IPA, "doorbell is below RAM");
 _Static_assert(sizeof(struct sys_mem_info) == 16, "mem info is 16 bytes");
-_Static_assert(sizeof(struct sys_event) == 16 + SYS_MSG_MAX, "event is a header and the payload");
+_Static_assert(sizeof(struct sys_event) == SYS_PAGE_SIZE, "an event is exactly one page");
 _Static_assert(SYS_MEMORY_POOL_SIZE % SYS_MEMSLOT_ALIGN == 0, "pool is whole memslot units");
 _Static_assert(SYS_WINDOW_IPA >= SYS_CELL_RAM_END, "window is above RAM");
 _Static_assert(SYS_WINDOW_IPA % SYS_U64(0x40000000) == 0 && SYS_WINDOW_SIZE <= SYS_U64(0x40000000),
