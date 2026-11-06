@@ -1,13 +1,13 @@
 #!/bin/sh
 # build.sh: builds everything; nothing else does. See AGENTS.md section 4.
 #
-#   _build/sv                 host supervisor. Linux only: needs <linux/kvm.h>.
+#   _build/sv                host supervisor, a static aarch64 Linux binary
 #                            (_build/ because sv/ is the source directory)
-#   apps/<name>/<name>.bin   flat cell images. Anywhere with clang, lld and
-#                            llvm-objcopy (Homebrew LLVM on macOS).
+#   apps/<name>/<name>.bin   flat cell images
 #
-# Intermediates go to _build/. Run it on the Mac for the cell images, and
-# inside the Linux VM for everything: limactl shell garden -- ./build.sh
+# Everything builds anywhere with clang, lld and llvm-objcopy (Homebrew LLVM
+# on macOS): sv includes no host headers. Only running sv needs Linux with
+# /dev/kvm. Intermediates go to _build/.
 set -eu
 cd "$(dirname "$0")"
 
@@ -34,7 +34,9 @@ esac
 
 # Flags from idea.md section 4 "Build". -fno-pic: the images are linked at a
 # fixed address and sv is a static non-PIE executable; no GOT anywhere.
-COMMON="-std=c11 -ffreestanding -nostdlib -fno-builtin -fno-stack-protector -fno-pic -O2 -Wall -Wextra -Werror -I."
+# -nostdlibinc: no host headers; only the compiler's own freestanding
+# <stdint.h> and <stddef.h> are reachable.
+COMMON="-std=c11 -ffreestanding -nostdlib -nostdlibinc -fno-builtin -fno-stack-protector -fno-pic -O2 -Wall -Wextra -Werror -I."
 CELL_TARGET="--target=aarch64-unknown-none-elf"
 SV_TARGET="--target=aarch64-linux-gnu"
 
@@ -103,10 +105,6 @@ for dir in apps/*/; do
 done
 
 # ---- sv ------------------------------------------------------------------
-if [ "$(uname -s)" != Linux ] || [ ! -r /usr/include/linux/kvm.h ]; then
-  echo "skipped sv: needs Linux with <linux/kvm.h>; run inside the VM: limactl shell garden -- ./build.sh"
-  exit 0
-fi
 SV_OBJS=""
 for src in sv/*.c sv/*.S; do
   [ -e "$src" ] || continue
@@ -114,10 +112,6 @@ for src in sv/*.c sv/*.S; do
   compile "$SV_TARGET $COMMON" "$src" "$obj"
   SV_OBJS="$SV_OBJS $obj"
 done
-if [ -z "$SV_OBJS" ]; then
-  echo "skipped sv: no sources in sv/ yet"
-  exit 0
-fi
 # Static, non-PIE, no interpreter. --no-pie is lld's default, spelled out
 # because clang's own -no-pie trips -Wunused-command-line-argument.
 # shellcheck disable=SC2086

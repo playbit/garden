@@ -22,8 +22,11 @@ change on the cell-to-sv path gets a new entry (AGENTS.md section 2.5).
 |---|---|---|---|---|---|
 | 1 | 33,220 | 33,220 ms for 1,000,000 | 35 | 1,001,033 | 33,258 ms |
 | 2 | 33,680 | 33,680 ms for 1,000,000 | 35 | 1,001,033 | 33,719 ms |
+| 3 | 33,436 | 33,436 ms for 1,000,000 | 35 | 1,001,033 | 33,475 ms |
 
-Batched is about 950 times cheaper per op than synchronous. The spec asked
+Runs 1 and 2 used an `sv` built inside the VM with Ubuntu clang 18; run 3
+used the `sv` built on the Mac with Homebrew clang 22 and no host headers
+(M1 step 1, `sv/kvm_abi.h`), on the same VM. Batched is about 950 times cheaper per op than synchronous. The spec asked
 for two orders of magnitude.
 
 Baseline for the synchronous number: a four-instruction guest looping on a

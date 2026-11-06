@@ -1,27 +1,19 @@
 /* sv/vm_kvm.c: sv/vm.h on Linux KVM. idea.md section 4, "sv", steps 2 to 7.
  *
- * <linux/kvm.h> is the Linux UAPI header: ioctl numbers and structs only
- * (allowed for M0; sv/kvm_abi.h replaces it later). References: the KVM API
- * document (Documentation/virt/kvm/api.rst) sections KVM_CREATE_VM (arm64
- * IPA size), KVM_SET_USER_MEMORY_REGION, KVM_ARM_PREFERRED_TARGET,
- * KVM_ARM_VCPU_INIT, KVM_SET_ONE_REG (arm64 core register ids), KVM_RUN and
- * "The kvm_run structure".
+ * The KVM definitions come from sv/kvm_abi.h, our mirror of the UAPI
+ * headers; no host header is included. References: the KVM API document
+ * (Documentation/virt/kvm/api.rst) sections KVM_CREATE_VM (arm64 IPA size),
+ * KVM_SET_USER_MEMORY_REGION, KVM_ARM_PREFERRED_TARGET, KVM_ARM_VCPU_INIT,
+ * KVM_SET_ONE_REG (arm64 core register ids), KVM_RUN and "The kvm_run
+ * structure".
  */
 #include "sv/vm.h"
 
-#include <linux/kvm.h>
-
 #include "cell/sys.h"
+#include "sv/kvm_abi.h"
 #include "sv/mem.h"
 #include "sv/print.h"
 #include "sv/linux.h"
-
-/* arm64 core register ids: KVM_REG_ARM64 | KVM_REG_SIZE_U64 | KVM_REG_ARM_CORE
- * | offset of the field in struct kvm_regs in 32-bit units. X0 is ...0000, PC
- * ...0040, PSTATE ...0042, SP_EL1 ...0044 (api.rst, KVM_SET_ONE_REG). */
-#define REG_CORE(field) \
-    (KVM_REG_ARM64 | KVM_REG_SIZE_U64 | KVM_REG_ARM_CORE | KVM_REG_ARM_CORE_REG(field))
-#define REG_X(n) (REG_CORE(regs.regs[0]) + 2 * (uint64_t)(n))
 
 static void fail(const char* what, int64_t err) {
     print_str(SV_STDERR, "sv: ");
@@ -145,12 +137,12 @@ int64_t vm_vcpu_create(struct vm* vm) {
 }
 
 int64_t vm_set_entry(struct vm* vm, uint64_t pc, uint64_t x0) {
-    int64_t r = set_reg(vm, REG_CORE(regs.pc), pc);
+    int64_t r = set_reg(vm, KVM_REG_ARM_CORE_PC, pc);
     if (r < 0) {
         fail("KVM_SET_ONE_REG pc", r);
         return -1;
     }
-    r = set_reg(vm, REG_X(0), x0);
+    r = set_reg(vm, KVM_REG_ARM_CORE_X(0), x0);
     if (r < 0) {
         fail("KVM_SET_ONE_REG x0", r);
         return -1;
@@ -247,15 +239,15 @@ void vm_dump_regs(struct vm* vm) {
         "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30"
     };
     print_str(SV_STDERR, "sv: registers:\n  ");
-    dump_one(vm, "pc", REG_CORE(regs.pc));
+    dump_one(vm, "pc", KVM_REG_ARM_CORE_PC);
     print_str(SV_STDERR, " ");
-    dump_one(vm, "sp_el1", REG_CORE(sp_el1));
+    dump_one(vm, "sp_el1", KVM_REG_ARM_CORE_SP_EL1);
     print_str(SV_STDERR, " ");
-    dump_one(vm, "pstate", REG_CORE(regs.pstate));
+    dump_one(vm, "pstate", KVM_REG_ARM_CORE_PSTATE);
     print_str(SV_STDERR, "\n");
     for (uint64_t i = 0; i < 31; i++) {
         print_str(SV_STDERR, i % 4 == 0 ? "  " : " ");
-        dump_one(vm, names[i], REG_X(i));
+        dump_one(vm, names[i], KVM_REG_ARM_CORE_X(i));
         if (i % 4 == 3 || i == 30) {
             print_str(SV_STDERR, "\n");
         }

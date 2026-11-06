@@ -15,14 +15,13 @@ both its users and its developers.
 Status: M0 is done (one cell, one ring, five operations, measured). M1 is
 being planned.
 
-Build and run, on a Mac with Homebrew LLVM. The host supervisor needs Linux
-with KVM, which for now is the `garden` Lima VM:
+Build on a Mac with Homebrew LLVM; running the host supervisor needs Linux
+with KVM, for now the `garden` Lima VM:
 
 ```sh
-./build.sh                                             # cell images, on the Mac
-tools/lima-up.sh                                       # create or start the VM
-limactl shell garden -- ./build.sh                     # everything, in the VM
-limactl shell garden -- ./_build/sv apps/hello/hello.bin
+./build.sh                                                 # everything, on the Mac
+tools/lima-up.sh                                           # create or start the VM
+limactl shell garden -- ./_build/sv apps/hello/hello.bin   # run it there
 ```
 
 ## clangd

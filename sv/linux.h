@@ -1,7 +1,7 @@
 /* sv/linux.h: raw aarch64 Linux system calls and the few constants sv needs.
  *
- * Syscall numbers come from <asm/unistd.h> (Linux UAPI). The constants below
- * mirror the UAPI headers named next to them; they are interface, not code.
+ * Everything here mirrors the Linux UAPI header named next to it; nothing is
+ * included from the host. Interfaces are not code (AGENTS.md section 1).
  * Every call returns the kernel's result: >= 0 on success, -errno on error.
  */
 #ifndef SV_LINUX_H
@@ -9,7 +9,14 @@
 
 #include <stdint.h>
 
-#include <asm/unistd.h>
+/* <asm-generic/unistd.h>: the arm64 system call numbers. */
+#define LINUX_NR_ioctl         29
+#define LINUX_NR_openat        56
+#define LINUX_NR_read          63
+#define LINUX_NR_write         64
+#define LINUX_NR_exit_group    94
+#define LINUX_NR_clock_gettime 113
+#define LINUX_NR_mmap          222
 
 #define LINUX_AT_FDCWD        (-100)  /* <linux/fcntl.h> */
 #define LINUX_O_RDONLY        0       /* <asm-generic/fcntl.h> */
@@ -51,32 +58,32 @@ static inline int64_t linux_call6(
 }
 
 static inline int64_t linux_openat(int64_t dirfd, const char* path, int64_t flags) {
-    return linux_call6(__NR_openat, dirfd, (int64_t)(uintptr_t)path, flags, 0, 0, 0);
+    return linux_call6(LINUX_NR_openat, dirfd, (int64_t)(uintptr_t)path, flags, 0, 0, 0);
 }
 
 static inline int64_t linux_read(int64_t fd, void* buf, uint64_t n) {
-    return linux_call6(__NR_read, fd, (int64_t)(uintptr_t)buf, (int64_t)n, 0, 0, 0);
+    return linux_call6(LINUX_NR_read, fd, (int64_t)(uintptr_t)buf, (int64_t)n, 0, 0, 0);
 }
 
 static inline int64_t linux_write(int64_t fd, const void* buf, uint64_t n) {
-    return linux_call6(__NR_write, fd, (int64_t)(uintptr_t)buf, (int64_t)n, 0, 0, 0);
+    return linux_call6(LINUX_NR_write, fd, (int64_t)(uintptr_t)buf, (int64_t)n, 0, 0, 0);
 }
 
 static inline int64_t linux_ioctl(int64_t fd, uint64_t request, void* arg) {
-    return linux_call6(__NR_ioctl, fd, (int64_t)request, (int64_t)(uintptr_t)arg, 0, 0, 0);
+    return linux_call6(LINUX_NR_ioctl, fd, (int64_t)request, (int64_t)(uintptr_t)arg, 0, 0, 0);
 }
 
 /* Returns the address (never negative for user mappings) or -errno. */
 static inline int64_t linux_mmap(uint64_t len, int64_t prot, int64_t flags, int64_t fd) {
-    return linux_call6(__NR_mmap, 0, (int64_t)len, prot, flags, fd, 0);
+    return linux_call6(LINUX_NR_mmap, 0, (int64_t)len, prot, flags, fd, 0);
 }
 
 static inline int64_t linux_clock_gettime(int64_t clock, struct linux_timespec* ts) {
-    return linux_call6(__NR_clock_gettime, clock, (int64_t)(uintptr_t)ts, 0, 0, 0, 0);
+    return linux_call6(LINUX_NR_clock_gettime, clock, (int64_t)(uintptr_t)ts, 0, 0, 0, 0);
 }
 
 static inline _Noreturn void linux_exit_group(int64_t code) {
-    (void)linux_call6(__NR_exit_group, code, 0, 0, 0, 0, 0);
+    (void)linux_call6(LINUX_NR_exit_group, code, 0, 0, 0, 0, 0);
     for (;;) {}
 }
 

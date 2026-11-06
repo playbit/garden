@@ -237,9 +237,9 @@ before resuming the vCPU, so there is no ordering subtlety beyond the `dmb`.
 
 Freestanding static aarch64 Linux binary. `_start` in assembly, raw `svc #0`
 syscalls (`openat`, `read`, `write`, `mmap`, `ioctl`, `clock_gettime`,
-`exit_group`). No libc, no dynamic linker. M0 may include `<linux/kvm.h>` for
-ioctl numbers and structs; the target state is copies of the needed definitions
-in `sv/kvm_abi.h` and `-nostdinc`.
+`exit_group`). No libc, no dynamic linker, no host headers: `sv/kvm_abi.h` and `sv/linux.h`
+carry copies of the needed definitions and the build uses `-nostdlibinc`.
+(M0 included `<linux/kvm.h>`; M1 step 1 removed it.)
 
 1. `sv <image.bin>`; read the image.
 2. `open("/dev/kvm")`, `KVM_GET_API_VERSION` must be 12, `KVM_CREATE_VM(0)`.
@@ -320,10 +320,9 @@ uint64_t cell_ticks_per_second(void);              // CNTFRQ_EL0
   -Wextra -Werror -fuse-ld=lld -T cell/cell.ld`, then `llvm-objcopy -O binary`.
 - `build.sh` builds both and nothing else. No make, no cmake, no cargo.
 
-`cell/` and `apps/` need no Linux headers, so they build on macOS directly with
-Homebrew LLVM (`clang`, `lld`, `llvm-objcopy`). Only `sv` needs `<linux/kvm.h>`
-and `/dev/kvm`, so it builds and runs inside the Linux dev VM (or on the Pi).
-`build.sh` builds whatever the current machine can and says what it skipped.
+Everything builds on macOS directly with Homebrew LLVM (`clang`, `lld`,
+`llvm-objcopy`); nothing includes a host header. Only running `sv` needs
+`/dev/kvm`, inside the Linux dev VM (or on the Pi, later).
 
 ### Acceptance
 
@@ -473,8 +472,8 @@ granularity.
 - **Mac, from M1:** our own kernel (stable Linux, built on the Mac by
   `linux/build.sh`) + initramfs booted directly by Virtualization.framework
   with nested virtualization on. No distribution, no disk image. `sv` is
-  cross-compiled on the Mac; it includes no host headers once `sv/kvm_abi.h`
-  carries its own ioctl definitions.
+  cross-compiled on the Mac and includes no host headers (`sv/kvm_abi.h`,
+  `sv/linux.h`).
 - **Raspberry Pi 5, M0:** Raspberry Pi OS 64-bit. The default kernel
   (`kernel_2712.img`) uses 16 KiB pages; KVM is enabled. Verify `/dev/kvm`
   exists. NVMe via the PCIe connector for the persistence work later.

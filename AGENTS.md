@@ -152,10 +152,12 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
 
 ## 4) Building and running
 
-`cell/` and `apps/` build on macOS directly with Homebrew LLVM. `sv` needs
-`<linux/kvm.h>` to build and `/dev/kvm` to run, so it builds and runs inside a
-Linux VM on the Mac or natively on a Raspberry Pi 5. Apps are written and
-compiled on the Mac; nothing compiles on the OS itself for now.
+Everything builds on macOS with Homebrew LLVM: the cell images for
+`aarch64-unknown-none-elf`, and `sv` as a static `aarch64-linux-gnu` binary
+that includes no host headers (`sv/kvm_abi.h` and `sv/linux.h` mirror what it
+needs from the Linux UAPI). Only running `sv` needs Linux with `/dev/kvm`: the
+Linux VM on the Mac for now, a Raspberry Pi 5 natively later. Apps are
+written and compiled on the Mac; nothing compiles on the OS itself for now.
 
 The Ubuntu VM below is M0 scaffolding. M1 replaces it with a kernel we build
 plus an initramfs with `sv` as init (idea.md section 6). Do not grow
@@ -171,8 +173,9 @@ scripts that assume Ubuntu paths or services.
   - Run a command inside it, from the repo directory:
     `limactl shell garden -- <command>` (the shell starts in the same directory
     because the mount path is identical on both sides)
-  - Build and run: `limactl shell garden -- ./build.sh`, then
+  - Build on the Mac with `./build.sh`, then run in the VM:
     `limactl shell garden -- ./_build/sv apps/hello/hello.bin`
+    (`limactl shell garden -- ./build.sh` builds there too, with its clang)
   - Stop: `limactl stop garden`
   - The kernel inside the VM uses 4 KiB pages; the Pi uses 16 KiB. Record
     which one a measurement came from.
@@ -184,10 +187,10 @@ scripts that assume Ubuntu paths or services.
     clang has no `lld`). They also build inside the VM, which is fine.
 - **Raspberry Pi 5.** Raspberry Pi OS 64-bit; the default kernel uses 16 KiB
   pages and has KVM. Same build commands.
-- **Build:** `./build.sh`. It produces `_build/sv` (Linux only; `sv/` is the
-  source directory, so the binary cannot be `./sv`) and `apps/*/<name>.bin`
-  (anywhere clang and lld are installed). No make, cmake or cargo.
-- **Run:** `./_build/sv apps/hello/hello.bin`.
+- **Build:** `./build.sh`, anywhere clang and lld are installed. It produces
+  `_build/sv` (`sv/` is the source directory, so the binary cannot be `./sv`)
+  and `apps/*/<name>.bin`. No make, cmake or cargo.
+- **Run:** `./_build/sv apps/hello/hello.bin`, on Linux with `/dev/kvm`.
 - **Measure:** `apps/hello` prints the synchronous and batched round-trip
   numbers. Record them per section 2.5.
 
