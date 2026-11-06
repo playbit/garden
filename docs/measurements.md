@@ -149,3 +149,15 @@ wall time of the run is one hello, not two, because the batched phase and
 the exits are the same work serialized. A cell that only waits costs two
 exits in total (its greeting and the `WAIT` itself) and is never run again:
 docs/m1.md section 3, "WAIT cost", and acceptance 6.
+
+## 2026-11-06, M1 step 6, Channels
+
+Same machine and image as the step 5 section. Nothing on the doorbell path
+changed; `sv`'s dispatch gained three ops and the drain a delivery path.
+
+| Run | Result |
+|---|---|
+| `apps/hello` alone | 28,963 ns per sync round trip, 31 ns batched, 1,001,033 exits: unchanged |
+| `apps/channel` alone | the whole suite in 59 exits and 4 ms |
+| `apps/channel` beside `apps/wait` | channel 61 exits; wait woke on the knock and exited 0 after 4 exits (greeting, WAIT, the wake-up line, EXIT) |
+| `apps/readonly` | a level-3 permission fault at the second window, the run ends |

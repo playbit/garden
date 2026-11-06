@@ -35,10 +35,19 @@ uint64_t       cell_ticks_per_second(void);           /* CNTFRQ_EL0 */
 int64_t cell_mem_create(uint64_t size);
 void*   cell_mem_map(int64_t handle, struct sys_mem_info* info);
 
-/* WAIT (docs/m1.md 2.3): stops the cell until a message arrives on endpoint,
- * or on any endpoint it holds RECV on when endpoint is 0. The payload size,
- * with the event filled in; or a negative SYS_E_* error at once. */
+/* Channels (docs/m1.md 2.2, 2.3), each one hcall; results as cell/sys.h
+ * says. cell_channel_create: endpoint 0's handle, endpoint 1's at
+ * *endpoint1, both with SEND and RECV. cell_msg_send: size payload bytes
+ * and, with cap, a copy of that capability with rights (a nonzero subset
+ * of the sender's), to the peer of endpoint. cell_wait: stops the cell
+ * until a message arrives on endpoint, or on any endpoint it holds RECV on
+ * when endpoint is 0; the payload size, with the event filled in, or a
+ * negative error at once. cell_cap_drop: retires the handle. */
+int64_t cell_channel_create(int64_t* endpoint1);
+int64_t cell_msg_send(
+    int64_t endpoint, const void* payload, uint64_t size, int64_t cap, uint64_t rights);
 int64_t cell_wait(int64_t endpoint, struct sys_event* event);
+int64_t cell_cap_drop(int64_t handle);
 
 /* Every app defines this. Runs once after the runtime is up; if it returns
  * the cell exits with code 0. */

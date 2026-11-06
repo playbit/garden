@@ -203,7 +203,10 @@ anywhere: no packages, no init system, no shell inside the image.
   apps/wait/wait.bin`. The other tests: `apps/fault` (a fault record, the
   run ends), `apps/memory` (a Memory object created, mapped, written and
   read), `apps/wait` (a cell that only waits: not run while others work,
-  and a reported deadlock once nothing else can run).
+  and a reported deadlock once nothing else can run), `apps/channel`
+  (Channels end to end in one cell; beside `apps/wait` its knock on the
+  boot Channel wakes the other cell), `apps/readonly` (a write through a
+  READ-only capability: a permission fault, the run ends).
 - **Measure:** `apps/hello` prints the synchronous and batched round-trip
   numbers. Record them per section 2.5, naming the Garden image as the host
   and the kernel's page size (4 KiB on the Mac; the Pi uses 16 KiB).

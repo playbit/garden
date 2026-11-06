@@ -86,6 +86,26 @@ _Noreturn void cell_exit(int64_t code) {
     }
 }
 
+int64_t cell_channel_create(int64_t* endpoint1) {
+    return hcall(SYS_OP_CHANNEL_CREATE, (uint64_t)(uintptr_t)endpoint1, 0, 0, 0, 0, 0);
+}
+
+int64_t cell_msg_send(
+    int64_t endpoint, const void* payload, uint64_t size, int64_t cap, uint64_t rights) {
+    return hcall(
+        SYS_OP_MSG_SEND,
+        (uint64_t)endpoint,
+        (uint64_t)(uintptr_t)payload,
+        size,
+        (uint64_t)cap,
+        rights,
+        0);
+}
+
+int64_t cell_cap_drop(int64_t handle) {
+    return hcall(SYS_OP_CAP_DROP, (uint64_t)handle, 0, 0, 0, 0, 0);
+}
+
 int64_t cell_wait(int64_t endpoint, struct sys_event* event) {
     return hcall(SYS_OP_WAIT, (uint64_t)endpoint, (uint64_t)(uintptr_t)event, 0, 0, 0, 0);
 }
