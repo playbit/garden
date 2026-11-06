@@ -24,3 +24,8 @@ tools/lima-up.sh                                       # create or start the VM
 limactl shell garden -- ./build.sh                     # everything, in the VM
 limactl shell garden -- ./_build/sv apps/hello/hello.bin
 ```
+
+## clangd
+
+Enable clangd support with `touch .clangd && ./build.sh`
+(build.sh will update it with the template `tools/clangd.yaml`)

@@ -45,6 +45,28 @@ compile() {
   $CC $1 -c "$2" -o "$3"
 }
 
+# ---- clangd --------------------------------------------------------------
+# Update .clangd if installed and changed
+if [ -f .clangd ]; then
+  mkdir -p _build
+  sed -e "s@\${REPO}@$PWD@g" \
+      -e "s@\${CC}@$CC@g" \
+      tools/clangd.yaml > _build/clangd.yaml
+  cmp --silent .clangd _build/clangd.yaml || {
+    mv _build/clangd.yaml .clangd
+    echo "Updated .clangd"
+  }
+fi
+
+# ---- format code ---------------------------------------------------------
+# Run clang-format when available and source is managed by git.
+# Note: check .git as any file, not just dir, to support worktrees.
+[ -e .git ] && command -v clang-format >/dev/null && {
+  printf "%s" "Running tools/format.sh ... "
+  bash tools/format.sh
+  echo "done."
+}
+
 # ---- cell runtime --------------------------------------------------------
 # The runtime is built with -mgeneral-regs-only (no FP/SIMD in the runtime,
 # AGENTS.md section 5); apps are not, they may use SIMD.
