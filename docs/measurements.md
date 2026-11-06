@@ -11,7 +11,7 @@ change on the cell-to-sv path gets a new entry (AGENTS.md section 2.5).
 
 | Item | Value |
 |---|---|
-| Machine | Apple M5 Max; Lima VM `os` (`vmType: vz`, nested virtualization on), 4 vCPUs, 6 GiB |
+| Machine | Apple M5 Max; Lima VM `garden`, named `os` at the time (`vmType: vz`, nested virtualization on), 4 vCPUs, 6 GiB |
 | Host kernel | Ubuntu 24.04, Linux 6.8.0-147-generic, **4 KiB pages** |
 | Nested | **yes**: macOS Virtualization.framework, then Linux KVM, then the cell |
 | KVM | API 12, IPA size limit 40 bits, preferred target 5 (generic v8) |

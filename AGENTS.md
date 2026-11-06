@@ -161,18 +161,18 @@ plus an initramfs with `sv` as init (idea.md section 6). Do not grow
 dependencies on the distribution: no packages beyond the toolchain, no
 scripts that assume Ubuntu paths or services.
 
-- **Mac (M3 or later, macOS 15 or later): the `os` Lima VM.** Config is
+- **Mac (M3 or later, macOS 15 or later): the `garden` Lima VM.** Config is
   `dev/lima.yaml`: Ubuntu 24.04 arm64, `vmType: vz`,
-  `nestedVirtualization: true`, `~/playbit/os` mounted writable at the same
+  `nestedVirtualization: true`, `~/playbit/garden` mounted writable at the same
   path as on the Mac, `clang`/`lld`/`llvm`/`linux-libc-dev` installed by the
   provision script, `/dev/kvm` world-accessible.
   - Create or start it and verify KVM: `dev/lima-up.sh`
   - Run a command inside it, from the repo directory:
-    `limactl shell os -- <command>` (the shell starts in the same directory
+    `limactl shell garden -- <command>` (the shell starts in the same directory
     because the mount path is identical on both sides)
-  - Build and run: `limactl shell os -- ./build.sh`, then
-    `limactl shell os -- ./build/sv apps/hello/hello.bin`
-  - Stop: `limactl stop os`
+  - Build and run: `limactl shell garden -- ./build.sh`, then
+    `limactl shell garden -- ./build/sv apps/hello/hello.bin`
+  - Stop: `limactl stop garden`
   - The kernel inside the VM uses 4 KiB pages; the Pi uses 16 KiB. Record
     which one a measurement came from.
   - If `/dev/kvm` is missing inside the VM, nested virtualization is off or
@@ -206,5 +206,5 @@ can read in one sitting to a dependency.
   a comment saying why the value is what it is.
 - Pointers crossing the cell boundary are IPAs, carried as `uint64_t`, never
   as C pointers, and are bounds-checked by `sv` before use.
-- The project is named Garden. The repository directory and the Lima VM are
-  still called `os`; leave them, renaming them is churn.
+- The project is named Garden, and so are the repository directory
+  (`~/playbit/garden`) and the Lima VM.

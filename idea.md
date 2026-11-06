@@ -1,8 +1,7 @@
 # Garden — idea and plan
 
 Status: idea, M0 in progress. Date: 2026-11-05, updated 2026-11-06. Owner:
-Rasmus. Repository: `~/playbit/os` (the directory and the dev VM keep the old
-working name `os`).
+Rasmus. Repository: `~/playbit/garden`; the dev VM is named `garden` too.
 
 Garden is a clean-slate operating system for aarch64 (Raspberry Pi 5, and virtualized on
 Apple silicon) in which every app is a hardware virtual machine, the kernel is
@@ -473,9 +472,9 @@ granularity.
 
 ## 9) Dev environment
 
-- **Mac (M3 or later, macOS 15 or later), M0:** the `os` Lima VM
+- **Mac (M3 or later, macOS 15 or later), M0:** the `garden` Lima VM
   (`dev/lima.yaml`, `dev/lima-up.sh`): Ubuntu arm64 with `vmType: vz` and
-  `nestedVirtualization: true`, `~/playbit/os` mounted, `sv` built and run
+  `nestedVirtualization: true`, `~/playbit/garden` mounted, `sv` built and run
   inside. Cell images build on the Mac itself. Scaffolding only.
 - **Mac, from M1:** our own kernel + initramfs booted directly by
   Virtualization.framework with nested virtualization on. No distribution,

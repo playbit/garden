@@ -1,4 +1,4 @@
-# Lima VM "os": Linux with KVM, for building and running sv.
+# Lima VM "garden": Linux with KVM, for building and running sv.
 # Needs Apple silicon M3 or later, macOS 15 or later, Lima 1.0 or later.
 # Create/start/verify with dev/lima-up.sh. See AGENTS.md section 4.
 vmType: vz
@@ -12,10 +12,10 @@ images:
   - location: https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-arm64.img
     arch: aarch64
 
-# The repo is mounted at the same path as on the Mac, so `limactl shell os`
+# The repo is mounted at the same path as on the Mac, so `limactl shell garden`
 # started from the repo directory lands in the repo directory.
 mounts:
-  - location: ~/playbit/os
+  - location: ~/playbit/garden
     writable: true
 
 provision:

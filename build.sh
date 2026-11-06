@@ -7,7 +7,7 @@
 #                            llvm-objcopy (Homebrew LLVM on macOS).
 #
 # Intermediates go to build/. Run it on the Mac for the cell images, and
-# inside the Linux VM for everything: limactl shell os -- ./build.sh
+# inside the Linux VM for everything: limactl shell garden -- ./build.sh
 set -eu
 cd "$(dirname "$0")"
 
@@ -82,7 +82,7 @@ done
 
 # ---- sv ------------------------------------------------------------------
 if [ "$(uname -s)" != Linux ] || [ ! -r /usr/include/linux/kvm.h ]; then
-  echo "skipped sv: needs Linux with <linux/kvm.h>; run inside the VM: limactl shell os -- ./build.sh"
+  echo "skipped sv: needs Linux with <linux/kvm.h>; run inside the VM: limactl shell garden -- ./build.sh"
   exit 0
 fi
 SV_OBJS=""

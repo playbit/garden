@@ -1,5 +1,5 @@
 #!/bin/sh
-# Create or start the "os" Lima VM and verify that KVM works inside it.
+# Create or start the "garden" Lima VM and verify that KVM works inside it.
 set -eu
 cd "$(dirname "$0")/.."
 if ! command -v limactl >/dev/null 2>&1; then
@@ -7,13 +7,13 @@ if ! command -v limactl >/dev/null 2>&1; then
   exit 1
 fi
 echo "lima: $(limactl --version)"
-if limactl list -q 2>/dev/null | grep -qx os; then
-  limactl start os
+if limactl list -q 2>/dev/null | grep -qx garden; then
+  limactl start garden
 else
-  limactl start --tty=false --name=os dev/lima.yaml
+  limactl start --tty=false --name=garden dev/lima.yaml
 fi
 echo "--- inside the VM:"
-limactl shell os -- sh -c '
+limactl shell garden -- sh -c '
   set -e
   echo "kernel:   $(uname -r)"
   echo "pagesize: $(getconf PAGESIZE)"
@@ -25,4 +25,4 @@ limactl shell os -- sh -c '
 '
 echo
 echo "ok. Run commands inside the VM from this directory with:"
-echo "  limactl shell os -- <command>"
+echo "  limactl shell garden -- <command>"
