@@ -228,9 +228,11 @@ can read in one sitting to a dependency.
     shipped with the Xcode Command Line Tools; `curl`, `shasum` and
     `hdiutil` from macOS. Homebrew LLVM 22 ships lld as its own formula
     (`lld`). The kernel's host programs also include three libc headers
-    macOS lacks, which `linux/host/` provides (`elf.h`, mirrored from the
-    ELF ABI; `byteswap.h`; `endian.h`), plus four host-only defines on
-    `HOSTCFLAGS` explained in the script. No patch to the kernel.
+    macOS lacks, which `linux/host/` provides: `byteswap.h`, `endian.h`,
+    and an `elf.h` that is the kernel's own UAPI `<linux/elf.h>` plus the
+    few names it lacks (the tree's `include/uapi` is on `HOSTCFLAGS` for
+    it), plus four host-only defines explained in the script. No patch to
+    the kernel.
   - For the VZ runner (`build.sh`): `swiftc` and `codesign` from the Xcode
     Command Line Tools.
   - Nothing else.

@@ -26,8 +26,9 @@
 # uses GNU sed's \+ and BSD sed silently generates a wrong header); flex and
 # bison as shipped with the Xcode Command Line Tools; curl, shasum and
 # hdiutil from macOS. The kernel's own host programs include three libc
-# headers macOS lacks, elf.h, byteswap.h and endian.h; linux/host/ holds our
-# own and HOSTCFLAGS points at it.
+# headers macOS lacks: linux/host/ provides byteswap.h and endian.h, and an
+# elf.h that is the kernel's own UAPI <linux/elf.h> plus the few names it
+# lacks; HOSTCFLAGS points at both.
 set -eu
 cd "$(dirname "$0")/.."
 REPO="$PWD"
@@ -113,7 +114,10 @@ fi
 cd "$TREE"
 # LLVM=1: clang, ld.lld, llvm-objcopy and the rest from PATH, for the kernel
 # and for its host programs alike. HOSTCFLAGS, for the host programs only:
-# linux/host (see above); two macOS SDK guard macros, because
+# linux/host (see above) and the tree's include/uapi behind it, for the
+# <linux/elf.h> our elf.h includes (not the tree's include/, which would
+# expose kernel-internal headers to host programs); two macOS SDK guard
+# macros, because
 # scripts/mod/file2alias.c defines its own uuid_t, which <unistd.h> would
 # otherwise also typedef (_UUID_T) and use in the gethostuuid prototype
 # (__GETHOSTUUID_H); and two Linux-only names in usr/gen_init_cpio.c:
@@ -121,7 +125,7 @@ cd "$TREE"
 # a shortcut it falls back from to read and write when it fails (-1).
 # All three variables reach make through the environment.
 export ARCH=arm64 LLVM=1
-export HOSTCFLAGS="-I$REPO/linux/host -D_UUID_T -D__GETHOSTUUID_H -DO_LARGEFILE=0 -D'copy_file_range(in,inoff,out,outoff,len,flags)=(-1)'"
+export HOSTCFLAGS="-I$REPO/linux/host -I$TREE/include/uapi -D_UUID_T -D__GETHOSTUUID_H -DO_LARGEFILE=0 -D'copy_file_range(in,inoff,out,outoff,len,flags)=(-1)'"
 MAKE="make -j$(sysctl -n hw.ncpu)"
 if [ ! -f .config ] || [ "$REPO/linux/garden.config" -nt .config ]; then
   # `make tinyconfig` is allnoconfig seeded with kernel/configs/tiny-base.config
