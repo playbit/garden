@@ -155,12 +155,26 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
 Linux VM on the Mac or natively on a Raspberry Pi 5. Apps are written and
 compiled on the Mac; nothing compiles on the OS itself for now.
 
-- **Mac (M3 or later, macOS 15 or later).** A Linux VM with nested
-  virtualization enabled, for example Lima with `vmType: vz` and
-  `nestedVirtualization: true`, mounting `~/playbit/os` writable. Inside the
-  VM: `clang`, `lld`, `llvm`, `linux-libc-dev` (for `<linux/kvm.h>`). Verify
-  `ls -l /dev/kvm` and `dmesg | grep -i kvm` before blaming the code. Edit on
-  the Mac, build and run in the VM.
+- **Mac (M3 or later, macOS 15 or later): the `os` Lima VM.** Config is
+  `dev/lima.yaml`: Ubuntu 24.04 arm64, `vmType: vz`,
+  `nestedVirtualization: true`, `~/playbit/os` mounted writable at the same
+  path as on the Mac, `clang`/`lld`/`llvm`/`linux-libc-dev` installed by the
+  provision script, `/dev/kvm` world-accessible.
+  - Create or start it and verify KVM: `dev/lima-up.sh`
+  - Run a command inside it, from the repo directory:
+    `limactl shell os -- <command>` (the shell starts in the same directory
+    because the mount path is identical on both sides)
+  - Build and run: `limactl shell os -- ./build.sh`, then
+    `limactl shell os -- ./sv apps/hello/hello.bin`
+  - Stop: `limactl stop os`
+  - The kernel inside the VM uses 4 KiB pages; the Pi uses 16 KiB. Record
+    which one a measurement came from.
+  - If `/dev/kvm` is missing inside the VM, nested virtualization is off or
+    unsupported (needs M3+, macOS 15+, Lima 1.0+). Fix that before touching
+    code; it is not a code problem.
+  - Cell images build on the Mac with a clang that has `lld` and the
+    `aarch64-unknown-none-elf` target (Homebrew LLVM does; Apple's Xcode
+    clang has no `lld`). They also build inside the VM, which is fine.
 - **Raspberry Pi 5.** Raspberry Pi OS 64-bit; the default kernel uses 16 KiB
   pages and has KVM. Same build commands.
 - **Build:** `./build.sh`. It produces `sv` (Linux only) and
