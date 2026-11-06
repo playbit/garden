@@ -17,7 +17,7 @@ limactl shell garden -- sh -c '
   set -e
   echo "kernel:   $(uname -r)"
   echo "pagesize: $(getconf PAGESIZE)"
-  ls -l /tools/kvm
+  ls -l /dev/kvm
   sudo dmesg 2>/tools/null | grep -i kvm | head -5 || true
   clang --version | head -1
   ld.lld --version | head -1

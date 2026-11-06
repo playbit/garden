@@ -153,7 +153,7 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
 ## 4) Building and running
 
 `cell/` and `apps/` build on macOS directly with Homebrew LLVM. `sv` needs
-`<linux/kvm.h>` to build and `/tools/kvm` to run, so it builds and runs inside a
+`<linux/kvm.h>` to build and `/dev/kvm` to run, so it builds and runs inside a
 Linux VM on the Mac or natively on a Raspberry Pi 5. Apps are written and
 compiled on the Mac; nothing compiles on the OS itself for now.
 
@@ -166,7 +166,7 @@ scripts that assume Ubuntu paths or services.
   `tools/lima.yaml`: Ubuntu 24.04 arm64, `vmType: vz`,
   `nestedVirtualization: true`, `~/playbit/garden` mounted writable at the same
   path as on the Mac, `clang`/`lld`/`llvm`/`linux-libc-dev` installed by the
-  provision script, `/tools/kvm` world-accessible.
+  provision script, `/dev/kvm` world-accessible.
   - Create or start it and verify KVM: `tools/lima-up.sh`
   - Run a command inside it, from the repo directory:
     `limactl shell garden -- <command>` (the shell starts in the same directory
@@ -176,7 +176,7 @@ scripts that assume Ubuntu paths or services.
   - Stop: `limactl stop garden`
   - The kernel inside the VM uses 4 KiB pages; the Pi uses 16 KiB. Record
     which one a measurement came from.
-  - If `/tools/kvm` is missing inside the VM, nested virtualization is off or
+  - If `/dev/kvm` is missing inside the VM, nested virtualization is off or
     unsupported (needs M3+, macOS 15+, Lima 1.0+). Fix that before touching
     code; it is not a code problem.
   - Cell images build on the Mac with a clang that has `lld` and the
