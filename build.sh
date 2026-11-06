@@ -1,7 +1,8 @@
 #!/bin/sh
 # build.sh: builds everything; nothing else does. See AGENTS.md section 4.
 #
-#   sv                       host supervisor. Linux only: needs <linux/kvm.h>.
+#   build/sv                 host supervisor. Linux only: needs <linux/kvm.h>.
+#                            (build/ because sv/ is the source directory)
 #   apps/<name>/<name>.bin   flat cell images. Anywhere with clang, lld and
 #                            llvm-objcopy (Homebrew LLVM on macOS).
 #
@@ -50,7 +51,7 @@ compile() {
 CELL_OBJS=""
 for src in cell/*.c cell/*.S; do
   [ -e "$src" ] || continue
-  obj="build/${src%.*}.o"
+  obj="build/obj/${src%.*}.o"
   compile "$CELL_TARGET $COMMON -mgeneral-regs-only" "$src" "$obj"
   CELL_OBJS="$CELL_OBJS $obj"
 done
@@ -62,11 +63,11 @@ for dir in apps/*/; do
   APP_OBJS=""
   for src in "$dir"*.c; do
     [ -e "$src" ] || continue
-    obj="build/${src%.*}.o"
+    obj="build/obj/${src%.*}.o"
     compile "$CELL_TARGET $COMMON" "$src" "$obj"
     APP_OBJS="$APP_OBJS $obj"
   done
-  elf="build/apps/$name/$name.elf"
+  elf="build/$name.elf"
   # shellcheck disable=SC2086
   $CC $CELL_TARGET -nostdlib -fuse-ld=lld -T cell/cell.ld $CELL_OBJS $APP_OBJS -o "$elf"
   # _start must be the first byte of the image (idea.md: entry = CELL_RAM_IPA).
@@ -87,7 +88,7 @@ fi
 SV_OBJS=""
 for src in sv/*.c sv/*.S; do
   [ -e "$src" ] || continue
-  obj="build/${src%.*}.o"
+  obj="build/obj/${src%.*}.o"
   compile "$SV_TARGET $COMMON" "$src" "$obj"
   SV_OBJS="$SV_OBJS $obj"
 done
@@ -98,16 +99,16 @@ fi
 # Static, non-PIE, no interpreter. --no-pie is lld's default, spelled out
 # because clang's own -no-pie trips -Wunused-command-line-argument.
 # shellcheck disable=SC2086
-$CC $SV_TARGET -nostdlib -static -fuse-ld=lld -Wl,--no-pie $SV_OBJS -o sv
+$CC $SV_TARGET -nostdlib -static -fuse-ld=lld -Wl,--no-pie $SV_OBJS -o build/sv
 # Acceptance 4: static, no undefined symbols, no interpreter.
-if $READELF -l sv | grep -q -E 'INTERP|DYNAMIC'; then
+if $READELF -l build/sv | grep -q -E 'INTERP|DYNAMIC'; then
   echo "build.sh: sv has an interpreter or dynamic section" >&2
   exit 1
 fi
-undef="$($NM -u sv)"
+undef="$($NM -u build/sv)"
 if [ -n "$undef" ]; then
   echo "build.sh: sv has undefined symbols:" >&2
   echo "$undef" >&2
   exit 1
 fi
-echo "built sv ($(wc -c < sv | tr -d ' ') bytes, static, no interpreter)"
+echo "built build/sv ($(wc -c < build/sv | tr -d ' ') bytes, static, no interpreter)"

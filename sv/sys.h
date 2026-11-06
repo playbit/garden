@@ -1,0 +1,83 @@
+/* sv/sys.h: raw aarch64 Linux system calls and the few constants sv needs.
+ *
+ * Syscall numbers come from <asm/unistd.h> (Linux UAPI). The constants below
+ * mirror the UAPI headers named next to them; they are interface, not code.
+ * Every call returns the kernel's result: >= 0 on success, -errno on error.
+ */
+#ifndef SV_SYS_H
+#define SV_SYS_H
+
+#include <stdint.h>
+
+#include <asm/unistd.h>
+
+#define SYS_AT_FDCWD (-100)    /* <linux/fcntl.h> */
+#define SYS_O_RDONLY 0         /* <asm-generic/fcntl.h> */
+#define SYS_O_RDWR 2           /* <asm-generic/fcntl.h> */
+#define SYS_O_CLOEXEC 0x80000  /* <asm-generic/fcntl.h>, 02000000 octal */
+#define SYS_PROT_READ 1        /* <asm-generic/mman-common.h> */
+#define SYS_PROT_WRITE 2       /* <asm-generic/mman-common.h> */
+#define SYS_MAP_SHARED 1       /* <linux/mman.h> */
+#define SYS_MAP_PRIVATE 2      /* <linux/mman.h> */
+#define SYS_MAP_ANONYMOUS 0x20 /* <asm-generic/mman-common.h> */
+#define SYS_CLOCK_MONOTONIC 1  /* <linux/time.h> */
+#define SYS_EINTR 4            /* <asm-generic/errno-base.h> */
+#define SYS_ENOEXEC 8          /* <asm-generic/errno-base.h> */
+#define SYS_EFAULT 14          /* <asm-generic/errno-base.h> */
+#define SYS_ENOSYS 38          /* <asm-generic/errno.h> */
+
+struct sys_timespec { /* struct __kernel_timespec, <linux/time_types.h> */
+  int64_t sec;
+  int64_t nsec;
+};
+
+/* The AArch64 Linux syscall convention: number in x8, arguments in x0..x5,
+ * result in x0, nothing else clobbered. */
+static inline int64_t sys_call6(int64_t nr, int64_t a0, int64_t a1, int64_t a2, int64_t a3, int64_t a4,
+                                int64_t a5) {
+  register int64_t x8 __asm__("x8") = nr;
+  register int64_t x0 __asm__("x0") = a0;
+  register int64_t x1 __asm__("x1") = a1;
+  register int64_t x2 __asm__("x2") = a2;
+  register int64_t x3 __asm__("x3") = a3;
+  register int64_t x4 __asm__("x4") = a4;
+  register int64_t x5 __asm__("x5") = a5;
+  __asm__ volatile("svc #0"
+                   : "+r"(x0)
+                   : "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5), "r"(x8)
+                   : "memory", "cc");
+  return x0;
+}
+
+static inline int64_t sys_openat(int64_t dirfd, const char *path, int64_t flags) {
+  return sys_call6(__NR_openat, dirfd, (int64_t)(uintptr_t)path, flags, 0, 0, 0);
+}
+
+static inline int64_t sys_read(int64_t fd, void *buf, uint64_t n) {
+  return sys_call6(__NR_read, fd, (int64_t)(uintptr_t)buf, (int64_t)n, 0, 0, 0);
+}
+
+static inline int64_t sys_write(int64_t fd, const void *buf, uint64_t n) {
+  return sys_call6(__NR_write, fd, (int64_t)(uintptr_t)buf, (int64_t)n, 0, 0, 0);
+}
+
+static inline int64_t sys_ioctl(int64_t fd, uint64_t request, void *arg) {
+  return sys_call6(__NR_ioctl, fd, (int64_t)request, (int64_t)(uintptr_t)arg, 0, 0, 0);
+}
+
+/* Returns the address (never negative for user mappings) or -errno. */
+static inline int64_t sys_mmap(uint64_t len, int64_t prot, int64_t flags, int64_t fd) {
+  return sys_call6(__NR_mmap, 0, (int64_t)len, prot, flags, fd, 0);
+}
+
+static inline int64_t sys_clock_gettime(int64_t clock, struct sys_timespec *ts) {
+  return sys_call6(__NR_clock_gettime, clock, (int64_t)(uintptr_t)ts, 0, 0, 0, 0);
+}
+
+static inline _Noreturn void sys_exit_group(int64_t code) {
+  (void)sys_call6(__NR_exit_group, code, 0, 0, 0, 0, 0);
+  for (;;) {
+  }
+}
+
+#endif /* SV_SYS_H */

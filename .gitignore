@@ -1,5 +1,4 @@
 build/
-/sv
 *.o
 *.elf
 *.bin

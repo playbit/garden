@@ -170,7 +170,7 @@ scripts that assume Ubuntu paths or services.
     `limactl shell os -- <command>` (the shell starts in the same directory
     because the mount path is identical on both sides)
   - Build and run: `limactl shell os -- ./build.sh`, then
-    `limactl shell os -- ./sv apps/hello/hello.bin`
+    `limactl shell os -- ./build/sv apps/hello/hello.bin`
   - Stop: `limactl stop os`
   - The kernel inside the VM uses 4 KiB pages; the Pi uses 16 KiB. Record
     which one a measurement came from.
@@ -182,10 +182,10 @@ scripts that assume Ubuntu paths or services.
     clang has no `lld`). They also build inside the VM, which is fine.
 - **Raspberry Pi 5.** Raspberry Pi OS 64-bit; the default kernel uses 16 KiB
   pages and has KVM. Same build commands.
-- **Build:** `./build.sh`. It produces `sv` (Linux only) and
-  `apps/*/<name>.bin` (anywhere clang and lld are installed). No make, cmake
-  or cargo.
-- **Run:** `./sv apps/hello/hello.bin`.
+- **Build:** `./build.sh`. It produces `build/sv` (Linux only; `sv/` is the
+  source directory, so the binary cannot be `./sv`) and `apps/*/<name>.bin`
+  (anywhere clang and lld are installed). No make, cmake or cargo.
+- **Run:** `./build/sv apps/hello/hello.bin`.
 - **Measure:** `apps/hello` prints the synchronous and batched round-trip
   numbers. Record them per section 2.5.
 
