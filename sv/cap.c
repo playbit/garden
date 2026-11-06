@@ -1,6 +1,7 @@
 /* sv/cap.c: see sv/cap.h. */
 #include "sv/cap.h"
 
+#include "sv/mem.h"
 #include "sv/print.h"
 #include "sv/linux.h"
 #include "sv/vm.h"
@@ -18,12 +19,7 @@ static _Noreturn void bug(const char* what) {
 }
 
 void cap_table_init(struct cap_table* t) {
-    for (uint32_t i = 0; i < SYS_CAP_SLOTS; i++) {
-        t->slots[i].generation = 0;
-        t->slots[i].object = 0;
-        t->slots[i].rights = 0;
-        t->slots[i].mapped_ipa = 0;
-    }
+    memset(t, 0, sizeof *t); /* every slot free: generation 0 */
     t->next_generation = 1;
 }
 
