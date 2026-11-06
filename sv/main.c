@@ -280,7 +280,7 @@ static void drain(void) {
 /* PID 1 never returns: the kernel panics if init exits. Powering off is the
  * only way out, and the result of a run is what was printed before it. */
 static _Noreturn void init_power_off(void) {
-    print_str(SV_STDERR, "sv: init: no images, powering off\n");
+    print_str(SV_STDERR, "sv: init: boot ok, no cell image given, powering off\n");
     (void)linux_reboot_power_off();
     die("reboot(POWER_OFF) returned");
 }
