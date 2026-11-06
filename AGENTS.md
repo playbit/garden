@@ -119,8 +119,8 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
    patches.
 3. **Minimal patch.** Apply KISS, YAGNI and the rule of three explicitly.
 4. **Test.** The test is running it: build, run `apps/hello` on the Garden
-   image (`tools/run.sh apps/hello/hello.bin`; and on the Pi when
-   available), check the acceptance criteria in idea.md.
+   image (`./build.sh` then `./run.sh apps/hello/hello.bin`; and on the Pi
+   when available), check the acceptance criteria in idea.md.
    Add a test only when the confidence gained justifies its ongoing cost; a
    deliberate-fault app is a test, a unit-test framework is not (yet). Remove
    obsolete tests when removing behavior. Do not add tests whose only purpose
@@ -164,12 +164,13 @@ or a Raspberry Pi 5 natively later. Apps are written and compiled on the
 Mac; nothing compiles on the OS itself for now. There is no distribution
 anywhere: no packages, no init system, no shell inside the image.
 
-- **Mac (M3 or later, macOS 15 or later).** The dev loop is one command:
-  `tools/run.sh apps/hello/hello.bin` builds everything, boots the image
-  with this repository shared over virtio-fs as `garden`, and has `sv` run
-  the images from the share. It ends when `sv` powers the VM off, and the
-  result of a run is what was printed: `_build/vzrun` exits 0 whenever the
-  guest powered off and does not parse the console.
+- **Mac (M3 or later, macOS 15 or later).** The dev loop is two commands:
+  `./build.sh` builds everything, and `./run.sh apps/hello/hello.bin` boots
+  the image with this repository shared over virtio-fs as `garden` and has
+  `sv` run the images from the share (`tools/run.sh` does both). A run ends
+  when `sv` powers the VM off, and the result of a run is what was printed:
+  `_build/vzrun` exits 0 whenever the guest powered off and does not parse
+  the console.
   - `linux/build.sh` builds the kernel (`_build/linux/Image`) from the
     stable tarball with `linux/garden.config` on top of `tinyconfig`, on a
     case-sensitive volume it creates under `_build/`. `./build.sh` runs it
@@ -197,7 +198,9 @@ anywhere: no packages, no init system, no shell inside the image.
   `_build/sv` (`sv/` is the source directory, so the binary cannot be `./sv`)
   and `apps/*/<name>.bin`; on macOS also the initramfs and `vzrun`. No make,
   cmake or cargo of ours (the kernel's own build uses GNU make).
-- **Run:** `tools/run.sh apps/hello/hello.bin` on the Mac.
+- **Run:** `./run.sh apps/hello/hello.bin` on the Mac, after `./build.sh`.
+  `apps/fault` (a fault record, exit non-zero) and `apps/memory` (a Memory
+  object created, mapped, written and read) are the other two tests.
 - **Measure:** `apps/hello` prints the synchronous and batched round-trip
   numbers. Record them per section 2.5, naming the Garden image as the host
   and the kernel's page size (4 KiB on the Mac; the Pi uses 16 KiB).

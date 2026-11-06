@@ -1,0 +1,98 @@
+/* apps/memory: the M1 step 4 test (docs/m1.md section 5). One cell creates
+ * a Memory object, maps it, writes every word, reads every word back, maps
+ * the same handle again and gets the same address, and checks that sv
+ * refuses what it should: an unaligned size, a stale handle, handle 0, and
+ * more than the pool holds. */
+#include "cell/cell.h"
+
+#define SIZE (1024 * 1024) /* 1 MiB: 256 pages in one level-3 table */
+
+static void put_str(const char* s) {
+    uint64_t n = 0;
+    while (s[n] != 0) {
+        n++;
+    }
+    cell_write(s, n);
+}
+
+static void put_u64(uint64_t v) {
+    char     buf[20];
+    uint64_t i = sizeof buf;
+    do {
+        buf[--i] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v != 0);
+    cell_write(buf + i, sizeof buf - i);
+}
+
+static void put_hex(uint64_t v) {
+    static const char digits[] = "0123456789abcdef";
+    char              buf[18] = "0x";
+    for (uint64_t i = 0; i < 16; i++) {
+        buf[2 + i] = digits[(v >> (60 - 4 * i)) & 0xf];
+    }
+    cell_write(buf, sizeof buf);
+}
+
+static void fail(const char* what) {
+    put_str("memory: ");
+    put_str(what);
+    put_str("\n");
+    cell_exit(1);
+}
+
+static uint64_t pattern(uint64_t i, uint64_t salt) {
+    return (i * 0x9E3779B97F4A7C15ull) ^ salt; /* neither zero nor the index */
+}
+
+void cell_main(const struct sys_boot_info* boot) {
+    (void)boot;
+    int64_t h = cell_mem_create(SIZE);
+    if (h <= 0) {
+        fail("MEM_CREATE failed");
+    }
+    struct sys_mem_info info;
+    volatile uint64_t*  p = cell_mem_map(h, &info);
+    if (p == NULL) {
+        fail("MEM_MAP failed");
+    }
+    if (info.size != SIZE || info.rights != (SYS_RIGHT_READ | SYS_RIGHT_WRITE)) {
+        fail("MEM_MAP reported the wrong size or rights");
+    }
+    put_str("memory: ");
+    put_u64(SIZE);
+    put_str(" bytes, handle ");
+    put_hex((uint64_t)h);
+    put_str(", mapped at ");
+    put_hex((uint64_t)(uintptr_t)p);
+    put_str("\n");
+
+    uint64_t words = SIZE / sizeof(uint64_t);
+    for (uint64_t i = 0; i < words; i++) {
+        p[i] = pattern(i, (uint64_t)h);
+    }
+    for (uint64_t i = 0; i < words; i++) {
+        if (p[i] != pattern(i, (uint64_t)h)) {
+            fail("read back the wrong value");
+        }
+    }
+    put_str("memory: wrote and read back every word\n");
+
+    if (cell_mem_map(h, NULL) != (void*)p) {
+        fail("a second MEM_MAP gave another address");
+    }
+    if (cell_mem_create(SIZE + 1) != SYS_E_INVALID) {
+        fail("MEM_CREATE took a size that is not whole pages");
+    }
+    if (cell_mem_create(SYS_MEMORY_POOL_SIZE) != SYS_E_FULL) {
+        fail("MEM_CREATE took more than the pool has left");
+    }
+    if (cell_mem_map(h + (1ll << 32), NULL) != NULL) {
+        fail("MEM_MAP took a handle with a generation that never was");
+    }
+    if (cell_mem_map(0, NULL) != NULL) {
+        fail("MEM_MAP took handle 0");
+    }
+    put_str("memory: ok\n");
+    cell_exit(0);
+}
