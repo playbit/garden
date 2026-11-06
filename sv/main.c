@@ -1,4 +1,4 @@
-/* sv/main.c: the M0 supervisor. idea.md section 4, "sv".
+/* sv/main.c: the supervisor. idea.md section 4, "sv"; docs/m1.md 1.2.
  *
  *   sv <image.bin>
  *
@@ -6,16 +6,20 @@
  * ring header, boots one vCPU at the image and serves the ring on every
  * doorbell until the cell exits or dies.
  *
- * As PID 1 of the Garden image (docs/m1.md 1.2) with no image on the command
- * line, it says so and powers the machine off: enough to prove the boot. The
- * init lifecycle proper (images from argv, the share, power-off after the
- * last cell) is M1 step 3.
+ * As PID 1 of the Garden image it is init: the image path comes from the
+ * kernel command line (the kernel passes the words it does not recognise as
+ * arguments, key=value words as environment); with share=<tag> in the
+ * environment it first mounts that virtio-fs share at /garden. Init never
+ * returns: every way out powers the machine off, and the result of a run is
+ * what was printed. With no image it says so and powers off. One cell at a
+ * time until the scheduler (M1 step 5).
  *
  * Everything read from the cell's RAM is untrusted: every IPA is bounds
  * checked, every op validated, every unknown value rejected.
  *
- * Exit status: the cell's EXIT code (0..255); 1 when the cell faulted, broke
- * the protocol or could not be run; 2 when sv itself could not start.
+ * Exit status when not init: the cell's EXIT code (0..255); 1 when the cell
+ * faulted, broke the protocol or could not be run; 2 when sv itself could
+ * not start.
  */
 #include "cell/sys.h"
 #include "sv/mem.h"
@@ -32,12 +36,23 @@ static volatile struct sys_ring* ring;       /* inside ram, at SYS_RING_IPA */
 static uint32_t                  ring_tail;  /* sv's own tail; the cell may not write it */
 static uint64_t                  exit_count; /* vCPU exits of every kind */
 static uint64_t                  start_ns;
+static int                       is_init; /* PID 1 of the Garden image */
+
+/* Every way out. Init never returns (the kernel panics if it does): the
+ * machine powers off and the result of a run is what was printed. */
+static _Noreturn void sv_exit(int64_t code) {
+    if (is_init) {
+        (void)linux_reboot_power_off();
+        print_str(SV_STDERR, "sv: reboot(POWER_OFF) returned\n");
+    }
+    linux_exit_group(code);
+}
 
 static _Noreturn void die(const char* msg) {
     print_str(SV_STDERR, "sv: ");
     print_str(SV_STDERR, msg);
     print_str(SV_STDERR, "\n");
-    linux_exit_group(EXIT_SV_ERROR);
+    sv_exit(EXIT_SV_ERROR);
 }
 
 /* The cell did something it may not do. Registers, then out. */
@@ -46,7 +61,7 @@ static _Noreturn void cell_dead(const char* why) {
     print_str(SV_STDERR, why);
     print_str(SV_STDERR, "\n");
     vm_dump_regs(&vm);
-    linux_exit_group(EXIT_CELL_DEAD);
+    sv_exit(EXIT_CELL_DEAD);
 }
 
 static uint64_t now_ns(void) {
@@ -185,9 +200,9 @@ static _Noreturn void op_exit(const struct sys_slot* s) {
     print_str(SV_STDERR, " ms\n");
     if (code < 0 || code > 255) {
         print_str(SV_STDERR, "sv: exit code out of range, exiting 255\n");
-        linux_exit_group(255);
+        sv_exit(255);
     }
-    linux_exit_group(code);
+    sv_exit(code);
 }
 
 static _Noreturn void op_panic(const struct sys_slot* s) {
@@ -197,7 +212,7 @@ static _Noreturn void op_panic(const struct sys_slot* s) {
     struct sys_fault f;
     memcpy(&f, ram_at(s->a), sizeof f); /* a copy: the cell's memory is untrusted */
     print_fault(&f);
-    linux_exit_group(EXIT_CELL_DEAD);
+    sv_exit(EXIT_CELL_DEAD);
 }
 
 /* Every op defines a subset of a..f; the rest must be zero (cell/sys.h). */
@@ -277,12 +292,31 @@ static void drain(void) {
     __asm__ volatile("dmb ish" ::: "memory"); /* results and tail before the vCPU resumes */
 }
 
-/* PID 1 never returns: the kernel panics if init exits. Powering off is the
- * only way out, and the result of a run is what was printed before it. */
-static _Noreturn void init_power_off(void) {
-    print_str(SV_STDERR, "sv: init: boot ok, no cell image given, powering off\n");
-    (void)linux_reboot_power_off();
-    die("reboot(POWER_OFF) returned");
+/* share=<tag> in init's environment: mount that virtio-fs share at /garden
+ * (a directory the initramfs carries) before any image is opened, so that
+ * images can come from the shared repository (docs/m1.md 1.2, 1.3). */
+static void mount_share(const char** envp) {
+    static const char key[] = "share=";
+    /* Bound: the kernel gives init at most a few dozen variables; 64 is a
+     * cap, the NULL is the real end. */
+    for (uint64_t i = 0; i < 64 && envp[i] != NULL; i++) {
+        const char* e = envp[i];
+        uint64_t    k = 0;
+        while (k < sizeof key - 1 && e[k] == key[k]) {
+            k++;
+        }
+        if (k != sizeof key - 1) {
+            continue;
+        }
+        const char* tag = e + k;
+        if (linux_mount(tag, "/garden", "virtiofs", 0, NULL) < 0) {
+            die("cannot mount the share at /garden");
+        }
+        print_str(SV_STDERR, "sv: mounted share ");
+        print_str(SV_STDERR, tag);
+        print_str(SV_STDERR, " at /garden\n");
+        return;
+    }
 }
 
 _Noreturn void sv_main(uint64_t* initial_sp);
@@ -290,25 +324,32 @@ _Noreturn void sv_main(uint64_t* initial_sp);
 _Noreturn void sv_main(uint64_t* initial_sp) {
     uint64_t     argc = initial_sp[0];
     const char** argv = (const char**)(initial_sp + 1);
-    if (argc == 1 && linux_getpid() == 1) {
-        init_power_off();
+    const char** envp = argv + argc + 1; /* after argv's NULL */
+    is_init = linux_getpid() == 1;
+    if (is_init) {
+        mount_share(envp);
+        if (argc == 1) {
+            print_str(SV_STDERR, "sv: init: boot ok, no cell image given, powering off\n");
+            sv_exit(0);
+        }
     }
     if (argc != 2) {
-        die("usage: sv <image.bin>");
+        die(is_init ? "one image at a time until the scheduler (M1 step 5)"
+                    : "usage: sv <image.bin>");
     }
     if (vm_create(&vm) < 0) {
-        linux_exit_group(EXIT_SV_ERROR);
+        sv_exit(EXIT_SV_ERROR);
     }
     if (vm_map_ram(&vm, SYS_CELL_RAM_IPA, SYS_CELL_RAM_SIZE, &ram) < 0) {
-        linux_exit_group(EXIT_SV_ERROR);
+        sv_exit(EXIT_SV_ERROR);
     }
     load_image(argv[1]);
     write_boot_state();
     if (vm_vcpu_create(&vm) < 0) {
-        linux_exit_group(EXIT_SV_ERROR);
+        sv_exit(EXIT_SV_ERROR);
     }
     if (vm_set_entry(&vm, SYS_CELL_ENTRY_IPA, SYS_BOOT_INFO_IPA) < 0) {
-        linux_exit_group(EXIT_SV_ERROR);
+        sv_exit(EXIT_SV_ERROR);
     }
     start_ns = now_ns();
     /* The one unbounded loop: it ends when the cell exits or dies. */

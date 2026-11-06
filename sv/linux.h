@@ -11,6 +11,7 @@
 
 /* <asm-generic/unistd.h>: the arm64 system call numbers. */
 #define LINUX_NR_ioctl         29
+#define LINUX_NR_mount         40
 #define LINUX_NR_openat        56
 #define LINUX_NR_read          63
 #define LINUX_NR_write         64
@@ -88,6 +89,19 @@ static inline int64_t linux_mmap(uint64_t len, int64_t prot, int64_t flags, int6
 
 static inline int64_t linux_clock_gettime(int64_t clock, struct linux_timespec* ts) {
     return linux_call6(LINUX_NR_clock_gettime, clock, (int64_t)(uintptr_t)ts, 0, 0, 0, 0);
+}
+
+/* mount(2): source, target, file system type, flags, type-specific data. */
+static inline int64_t linux_mount(
+    const char* source, const char* target, const char* fstype, uint64_t flags, const void* data) {
+    return linux_call6(
+        LINUX_NR_mount,
+        (int64_t)(uintptr_t)source,
+        (int64_t)(uintptr_t)target,
+        (int64_t)(uintptr_t)fstype,
+        (int64_t)flags,
+        (int64_t)(uintptr_t)data,
+        0);
 }
 
 static inline int64_t linux_getpid(void) {

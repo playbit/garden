@@ -145,12 +145,14 @@ if [ ! -x _build/linux/gen_init_cpio ] || [ ! -f _build/linux/Image ] \
   echo "build.sh: no kernel, or linux/garden.config changed: running linux/build.sh"
   linux/build.sh
 fi
-# /init is sv; the images are under /apps; the two device nodes are static
-# because the kernel mounts no devtmpfs for an initramfs (docs/m1.md 1.2).
+# /init is sv; the images are under /apps; /garden is where sv mounts the
+# virtio-fs share; the two device nodes are static because the kernel mounts
+# no devtmpfs for an initramfs (docs/m1.md 1.2).
 {
   echo "dir /dev 0755 0 0"
   echo "nod /dev/console 0600 0 0 c 5 1"
   echo "nod /dev/kvm 0666 0 0 c 10 232"
+  echo "dir /garden 0755 0 0"
   echo "dir /apps 0755 0 0"
   echo "file /init _build/sv 0755 0 0"
   for bin in apps/*/*.bin; do
