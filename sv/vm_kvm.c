@@ -59,37 +59,54 @@ int64_t vm_create(struct vm* vm) {
     return 0;
 }
 
-int64_t vm_map_ram(struct vm* vm, uint64_t ipa, uint64_t size, uint8_t** host) {
-    if (ipa % SYS_MEMSLOT_ALIGN != 0 || size % SYS_MEMSLOT_ALIGN != 0 || size == 0) {
-        print_str(SV_STDERR, "sv: memslot is not 64 KiB aligned\n");
+int64_t vm_alloc_host(uint64_t size, uint8_t** host) {
+    if (size == 0 || size % SYS_MEMSLOT_ALIGN != 0) {
+        print_str(SV_STDERR, "sv: host allocation is not whole 64 KiB units\n");
         return -1;
     }
     /* mmap returns host-page-aligned memory; over-allocate and round up so the
-     * memslot is 64 KiB aligned on 4 KiB, 16 KiB and 64 KiB host kernels. */
+     * result is 64 KiB aligned on 4 KiB, 16 KiB and 64 KiB host kernels. */
     int64_t p = linux_mmap(
         size + SYS_MEMSLOT_ALIGN,
         LINUX_PROT_READ | LINUX_PROT_WRITE,
         LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS,
         -1);
     if (p < 0) {
-        fail("mmap RAM", p);
+        fail("mmap", p);
         return -1;
     }
-    uint64_t base = ((uint64_t)p + SYS_MEMSLOT_ALIGN - 1) & ~(SYS_MEMSLOT_ALIGN - 1);
+    *host = (uint8_t*)(uintptr_t)(((uint64_t)p + SYS_MEMSLOT_ALIGN - 1) & ~(SYS_MEMSLOT_ALIGN - 1));
+    return 0;
+}
+
+int64_t vm_map(
+    struct vm* vm, uint32_t slot, uint64_t ipa, uint64_t size, uint8_t* host, int writable) {
+    if (ipa % SYS_MEMSLOT_ALIGN != 0 || size % SYS_MEMSLOT_ALIGN != 0 || size == 0
+        || (uint64_t)(uintptr_t)host % SYS_MEMSLOT_ALIGN != 0)
+    {
+        print_str(SV_STDERR, "sv: memslot is not 64 KiB aligned\n");
+        return -1;
+    }
     struct kvm_userspace_memory_region region = {
-        .slot = 0,
-        .flags = 0,
+        .slot = slot,
+        .flags = writable ? 0 : KVM_MEM_READONLY,
         .guest_phys_addr = ipa,
         .memory_size = size,
-        .userspace_addr = base,
+        .userspace_addr = (uint64_t)(uintptr_t)host,
     };
     int64_t r = linux_ioctl(vm->vm_fd, KVM_SET_USER_MEMORY_REGION, &region);
     if (r < 0) {
         fail("KVM_SET_USER_MEMORY_REGION", r);
         return -1;
     }
-    *host = (uint8_t*)(uintptr_t)base;
     return 0;
+}
+
+int64_t vm_map_ram(struct vm* vm, uint64_t ipa, uint64_t size, uint8_t** host) {
+    if (vm_alloc_host(size, host) < 0) {
+        return -1;
+    }
+    return vm_map(vm, 0, ipa, size, *host, 1);
 }
 
 int64_t vm_vcpu_create(struct vm* vm) {

@@ -22,6 +22,7 @@
  * not start.
  */
 #include "cell/sys.h"
+#include "sv/cap.h"
 #include "sv/mem.h"
 #include "sv/print.h"
 #include "sv/linux.h"
@@ -36,7 +37,10 @@ static volatile struct sys_ring* ring;       /* inside ram, at SYS_RING_IPA */
 static uint32_t                  ring_tail;  /* sv's own tail; the cell may not write it */
 static uint64_t                  exit_count; /* vCPU exits of every kind */
 static uint64_t                  start_ns;
-static int                       is_init; /* PID 1 of the Garden image */
+static int                       is_init;                      /* PID 1 of the Garden image */
+static struct cap_table          caps;                         /* this cell's capabilities */
+static uint32_t                  next_memslot = 1;             /* 0 is RAM; one per MEM_MAP */
+static uint64_t                  window_next = SYS_WINDOW_IPA; /* next free IPA in the window */
 
 /* Every way out. Init never returns (the kernel panics if it does): the
  * machine powers off and the result of a run is what was printed. */
@@ -215,6 +219,55 @@ static _Noreturn void op_panic(const struct sys_slot* s) {
     sv_exit(EXIT_CELL_DEAD);
 }
 
+/* MEM_CREATE: a Memory object of a pages from the pool, and a capability to
+ * it with READ and WRITE (docs/m1.md 2.3). */
+static int64_t op_mem_create(const struct sys_slot* s) {
+    if ((s->b | s->c | s->d | s->e | s->f) != 0) {
+        return SYS_E_INVALID;
+    }
+    if (s->a == 0 || s->a % SYS_PAGE_SIZE != 0 || s->a > SYS_MEMORY_POOL_SIZE) {
+        return SYS_E_INVALID;
+    }
+    int64_t object = object_create_memory(s->a);
+    if (object < 0) {
+        return object;
+    }
+    return cap_alloc(&caps, (uint32_t)object, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+}
+
+/* MEM_MAP: the object behind a becomes visible at an IPA in the window, as a
+ * memslot with the capability's rights; size and rights are written at b for
+ * the cell runtime. A handle already mapped gets its IPA again. */
+static int64_t op_mem_map(const struct sys_slot* s) {
+    if ((s->c | s->d | s->e | s->f) != 0) {
+        return SYS_E_INVALID;
+    }
+    struct cap* c = cap_lookup(&caps, s->a, SYS_OBJ_MEMORY);
+    if (c == NULL) {
+        return SYS_E_INVALID;
+    }
+    if (!in_ram(s->b, sizeof(struct sys_mem_info))) {
+        return SYS_E_BOUNDS;
+    }
+    struct object* o = object_at(c->object);
+    if (c->mapped_ipa == 0) {
+        uint64_t span = (o->size + SYS_MEMSLOT_ALIGN - 1) & ~(SYS_MEMSLOT_ALIGN - 1);
+        if (span > SYS_WINDOW_IPA + SYS_WINDOW_SIZE - window_next) {
+            return SYS_E_FULL;
+        }
+        int writable = (c->rights & SYS_RIGHT_WRITE) != 0;
+        if (vm_map(&vm, next_memslot, window_next, span, o->host, writable) < 0) {
+            die("cannot map a Memory object into the cell");
+        }
+        c->mapped_ipa = window_next;
+        window_next += span;
+        next_memslot++;
+    }
+    struct sys_mem_info info = { .size = o->size, .rights = c->rights };
+    memcpy(ram_at(s->b), &info, sizeof info);
+    return (int64_t)c->mapped_ipa;
+}
+
 /* Every op defines a subset of a..f; the rest must be zero (cell/sys.h). */
 static int64_t dispatch(const struct sys_slot* s) {
     if (s->flags != 0) {
@@ -252,7 +305,9 @@ static int64_t dispatch(const struct sys_slot* s) {
                 cell_dead("PANIC with nonzero unused arguments");
             }
             op_panic(s);
-        default: return SYS_E_UNSUPPORTED;
+        case SYS_OP_MEM_CREATE: return op_mem_create(s);
+        case SYS_OP_MEM_MAP:    return op_mem_map(s);
+        default:                return SYS_E_UNSUPPORTED;
     }
 }
 
@@ -343,6 +398,10 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     if (vm_map_ram(&vm, SYS_CELL_RAM_IPA, SYS_CELL_RAM_SIZE, &ram) < 0) {
         sv_exit(EXIT_SV_ERROR);
     }
+    if (objects_init() < 0) {
+        sv_exit(EXIT_SV_ERROR);
+    }
+    cap_table_init(&caps);
     load_image(argv[1]);
     write_boot_state();
     if (vm_vcpu_create(&vm) < 0) {
@@ -372,7 +431,10 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
                 print_str(SV_STDERR, " len ");
                 print_u64(SV_STDERR, e.len);
                 print_str(SV_STDERR, "\n");
-                cell_dead("access outside RAM and the doorbell");
+                if (e.addr >= SYS_WINDOW_IPA && e.addr < window_next) {
+                    cell_dead("write to a read-only mapping");
+                }
+                cell_dead("access outside RAM, the doorbell and the mappings");
             case VM_EXIT_INTR:         break;
             case VM_EXIT_SYSTEM_EVENT: cell_dead("system event");
             case VM_EXIT_FAILED:       cell_dead("the vCPU could not be run");

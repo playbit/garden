@@ -27,7 +27,9 @@
 /* api.rst 4.1: the stable API version. */
 #define KVM_API_VERSION 12
 
-/* api.rst 4.35 KVM_SET_USER_MEMORY_REGION. */
+/* api.rst 4.35 KVM_SET_USER_MEMORY_REGION. With KVM_MEM_READONLY in flags
+ * the guest may read the slot and every write leaves as KVM_EXIT_MMIO. */
+#define KVM_MEM_READONLY (1u << 1)
 struct kvm_userspace_memory_region {
     uint32_t slot;
     uint32_t flags;

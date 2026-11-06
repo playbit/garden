@@ -32,7 +32,14 @@ struct vm_exit {
 };
 
 int64_t vm_create(struct vm* vm);
-/* One memslot at ipa. *host receives the host mapping, aligned to SYS_MEMSLOT_ALIGN. */
+/* size bytes of zeroed host memory aligned to SYS_MEMSLOT_ALIGN, for memslots. */
+int64_t vm_alloc_host(uint64_t size, uint8_t** host);
+/* Memslot number slot: host memory from vm_alloc_host (or a SYS_MEMSLOT_ALIGN
+ * aligned part of it) visible at ipa, writable or read-only to the guest.
+ * ipa and size are multiples of SYS_MEMSLOT_ALIGN. */
+int64_t vm_map(
+    struct vm* vm, uint32_t slot, uint64_t ipa, uint64_t size, uint8_t* host, int writable);
+/* RAM: slot 0, fresh host memory, writable. *host receives the host mapping. */
 int64_t vm_map_ram(struct vm* vm, uint64_t ipa, uint64_t size, uint8_t** host);
 int64_t vm_vcpu_create(struct vm* vm);
 int64_t vm_set_entry(struct vm* vm, uint64_t pc, uint64_t x0);
