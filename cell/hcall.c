@@ -14,14 +14,6 @@ _Alignas(16) struct sys_fault cell_fault_record; /* written by cell/vectors.S */
 
 extern uint8_t __image_start[]; /* cell/cell.ld */
 
-/* A failed runtime assertion is a fault: brk #0 enters cell_vectors with
- * ELR at this instruction, and the record reaches sv as SYS_OP_PANIC. */
-static inline void cell_assert(int ok) {
-    if (!ok) {
-        __asm__ volatile("brk #0");
-    }
-}
-
 static uint32_t ring_next(uint32_t pos) {
     return (pos + 1 == SYS_RING_SLOT_COUNT) ? 0 : pos + 1;
 }

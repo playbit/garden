@@ -25,6 +25,16 @@ _Noreturn void cell_exit(int64_t code);               /* SYS_OP_EXIT */
 uint64_t       cell_ticks(void);                      /* CNTVCT_EL0, with an isb before the read */
 uint64_t       cell_ticks_per_second(void);           /* CNTFRQ_EL0 */
 
+/* Memory objects (docs/m1.md 2.2, 2.5; cell/window.c). cell_mem_create: a
+ * Memory object of size bytes, a multiple of SYS_PAGE_SIZE; its handle, or
+ * a negative SYS_E_* error. cell_mem_map: the object appears in the window
+ * region with the capability's rights and its pages are installed; the
+ * address, or NULL when sv refused the handle. The same handle maps to the
+ * same address every time. info, when not NULL, receives the size and
+ * rights sv reported. */
+int64_t cell_mem_create(uint64_t size);
+void*   cell_mem_map(int64_t handle, struct sys_mem_info* info);
+
 /* Every app defines this. Runs once after the runtime is up; if it returns
  * the cell exits with code 0. */
 void cell_main(const struct sys_boot_info* boot);
@@ -32,5 +42,14 @@ void cell_main(const struct sys_boot_info* boot);
 /* Internal, called from cell/start.S and cell/vectors.S. */
 void           cell_init(const struct sys_boot_info* boot);
 _Noreturn void cell_fault(const struct sys_fault* fault);
+
+/* Internal. A failed runtime assertion is a fault: brk #0 enters
+ * cell_vectors with ELR at this instruction, and the record reaches sv as
+ * SYS_OP_PANIC. */
+static inline void cell_assert(int ok) {
+    if (!ok) {
+        __asm__ volatile("brk #0");
+    }
+}
 
 #endif /* CELL_H */

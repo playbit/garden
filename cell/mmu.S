@@ -1,44 +1,37 @@
-/* cell/mmu.S: the stage-1 identity map and the MMU enable sequence.
+/* cell/mmu.S: the stage-1 map and the MMU enable sequence.
  *
- * The map has exactly two things in it and nothing else:
+ * The map has exactly three things in it and nothing else:
  *   0x09000000..0x09000FFF  the doorbell page, Device-nGnRnE, no execute
  *   0x40000000..0x43FFFFFF  RAM, Normal write-back, RWX at EL1
+ *   0x80000000..0x83FFFFFF  the window region: Memory objects, installed as
+ *                           4 KiB Normal pages at run time by cell/window.c
  * Every other address is invalid and faults inside the cell, so a wild
  * access produces a fault record rather than an MMIO exit (acceptance 3).
  *
- * The tables are constants in the image, written by sv's image copy, never
- * by the cell. KVM cleans and invalidates each page to the point of
- * coherency when it first maps it at stage 2, so the walker (which uses the
- * cacheable attributes from TCR_EL1.IRGN0/ORGN0) and Device reads before
- * the MMU is on both see what sv wrote.
+ * The tables down to the window's level-2 table are constants in the image,
+ * written by sv's image copy, never by the cell. The window's level-2 table
+ * and its pool of level-3 tables are zero in .bss (sv's RAM is zero-filled
+ * and nothing in the window is touched before cell/window.c fills them).
+ * KVM cleans and invalidates each page to the point of coherency when it
+ * first maps it at stage 2, so the walker (which uses the cacheable
+ * attributes from TCR_EL1.IRGN0/ORGN0) and Device reads before the MMU is
+ * on both see what sv wrote.
  *
  * Arm Architecture Reference Manual (DDI 0487) references:
  *   "VMSAv8-64 translation table descriptor formats": table descriptor
  *     bits[1:0] = 0b11 with the next-level address in bits[47:12]; block
  *     descriptor bits[1:0] = 0b01 (2 MiB at level 2 with a 4 KiB granule);
  *     page descriptor bits[1:0] = 0b11 at level 3.
- *   "Attribute fields in stage 1 VMSAv8-64 Block and Page descriptors":
- *     AttrIndx[4:2], NS[5], AP[7:6], SH[9:8], AF[10], nG[11],
- *     Contiguous[52], PXN[53], UXN[54].
+ *   The attribute bits are in cell/pgtable.h.
  *   MAIR_EL1, TCR_EL1, TTBR0_EL1, SCTLR_EL1 register descriptions.
  */
+#include "cell/pgtable.h"
 #include "cell/sys.h"
 
-#define D_TABLE 0x3                  // bits[1:0]: next-level table
-#define D_BLOCK 0x1                  // bits[1:0]: block, levels 1 and 2
-#define D_PAGE 0x3                   // bits[1:0]: page, level 3
-#define D_ATTR_DEVICE (0 << 2)       // AttrIndx 0: MAIR Attr0, Device-nGnRnE
-#define D_ATTR_NORMAL (1 << 2)       // AttrIndx 1: MAIR Attr1, Normal write-back
-#define D_AP_RW_EL1 (0 << 6)         // AP[2:1] = 00: read/write at EL1, no EL0 access
-#define D_SH_INNER (3 << 8)          // Inner Shareable (Device memory ignores SH)
-#define D_AF (1 << 10)               // access flag set; no hardware updates (TCR.HA = 0)
-#define D_PXN (1 << 53)              // no execute at EL1
-#define D_UXN (1 << 54)              // no execute at EL0 (there is no EL0)
-
 // 0x0040000000000705 plus the block address.
-#define RAM_BLOCK (D_BLOCK | D_ATTR_NORMAL | D_AP_RW_EL1 | D_SH_INNER | D_AF | D_UXN)
+#define RAM_BLOCK (PT_BLOCK | PT_ATTR_NORMAL | PT_AP_RW_EL1 | PT_SH_INNER | PT_AF | PT_UXN)
 // 0x0060000000000403 plus the page address.
-#define DEV_PAGE (D_PAGE | D_ATTR_DEVICE | D_AP_RW_EL1 | D_AF | D_PXN | D_UXN)
+#define DEV_PAGE (PT_PAGE | PT_ATTR_DEVICE | PT_AP_RW_EL1 | PT_AF | PT_PXN | PT_UXN)
 
 // The table layout below hardcodes these indices.
 .if SYS_DOORBELL_IPA != 72 * 0x200000
@@ -50,24 +43,28 @@
 .if SYS_CELL_RAM_IPA != 0x40000000 || SYS_CELL_RAM_SIZE != 32 * 0x200000
   .error "RAM is not 32 x 2 MiB at 1 GiB"
 .endif
+.if SYS_WINDOW_IPA != 2 * 0x40000000 || SYS_WINDOW_SIZE != SYS_WINDOW_TABLES * 0x200000
+  .error "window is not SYS_WINDOW_TABLES x 2 MiB at 2 GiB"
+.endif
 
   .section .rodata.pgtable, "a"
 
   .balign 4096
 cell_l0:                             // level 0, 512 GiB per entry
-  .quad cell_l1 + D_TABLE            // [0]: 0..512 GiB
+  .quad cell_l1 + PT_TABLE            // [0]: 0..512 GiB
   .fill 511, 8, 0
 
   .balign 4096
 cell_l1:                             // level 1, 1 GiB per entry
-  .quad cell_l2_dev + D_TABLE        // [0]: 0..1 GiB, holds the doorbell
-  .quad cell_l2_ram + D_TABLE        // [1]: 1..2 GiB, holds RAM
-  .fill 510, 8, 0
+  .quad cell_l2_dev + PT_TABLE       // [0]: 0..1 GiB, holds the doorbell
+  .quad cell_l2_ram + PT_TABLE       // [1]: 1..2 GiB, holds RAM
+  .quad cell_l2_window + PT_TABLE    // [2]: 2..3 GiB, the window region (below, in .bss)
+  .fill 509, 8, 0
 
   .balign 4096
 cell_l2_dev:                         // level 2 for 0..1 GiB, 2 MiB per entry
   .fill 72, 8, 0                     // [0..71]: invalid, 0..0x08FFFFFF (address 0 faults here)
-  .quad cell_l3_dev + D_TABLE        // [72]: 0x09000000..0x091FFFFF
+  .quad cell_l3_dev + PT_TABLE       // [72]: 0x09000000..0x091FFFFF
   .fill 439, 8, 0                    // [73..511]: invalid
 
   .balign 4096
@@ -83,6 +80,18 @@ cell_l2_ram:                         // level 2 for 1..2 GiB, 2 MiB per entry
   .set block, block + 0x200000
   .endr
   .fill 480, 8, 0                    // [32..511]: invalid, nothing above RAM
+
+  // The window's tables: zero until cell/window.c installs pages. Level 2
+  // covers 2..3 GiB; entries [0..SYS_WINDOW_TABLES) each get one table from
+  // the level-3 pool, the rest stay invalid.
+  .section .bss.pgtable, "aw", %nobits
+  .balign 4096
+  .globl cell_l2_window
+cell_l2_window:
+  .skip 4096
+  .globl cell_l3_window
+cell_l3_window:
+  .skip SYS_WINDOW_TABLES * 4096
 
   .text
   .globl cell_mmu_enable
