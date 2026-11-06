@@ -1,9 +1,10 @@
-os (working name) is a clean-slate operating system for aarch64 in which every
-app is a hardware virtual machine, the kernel is capability-based like the
+Garden is a clean-slate operating system for aarch64 in which every app is a
+hardware virtual machine, the kernel is capability-based like the
 Playbit runtime, the whole desktop is a queryable graph, and the software is
 written by AI tools for people who are both its users and its developers.
 Read [idea.md](idea.md) first. It is the design and the plan; this file is how
-to work on it.
+to work on it. [docs/concurrency.md](docs/concurrency.md) holds the invariants
+that keep cells movable between machines; M1 and later must respect them.
 
 > **Delete superseded unreleased shapes.** Nothing is released yet, so there
 > are no compatibility obligations. When a shape (an op, a struct, a layout, a
@@ -205,4 +206,5 @@ can read in one sitting to a dependency.
   a comment saying why the value is what it is.
 - Pointers crossing the cell boundary are IPAs, carried as `uint64_t`, never
   as C pointers, and are bounds-checked by `sv` before use.
-- The working name is `os`. Do not spend time on a name before M1.
+- The project is named Garden. The repository directory and the Lima VM are
+  still called `os`; leave them, renaming them is churn.

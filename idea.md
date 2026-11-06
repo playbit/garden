@@ -1,8 +1,10 @@
-# os (working name) — idea and plan
+# Garden — idea and plan
 
-Status: idea, pre-M0. Date: 2026-11-05. Owner: Rasmus.
+Status: idea, M0 in progress. Date: 2026-11-05, updated 2026-11-06. Owner:
+Rasmus. Repository: `~/playbit/os` (the directory and the dev VM keep the old
+working name `os`).
 
-A clean-slate operating system for aarch64 (Raspberry Pi 5, and virtualized on
+Garden is a clean-slate operating system for aarch64 (Raspberry Pi 5, and virtualized on
 Apple silicon) in which every app is a hardware virtual machine, the kernel is
 capability-based in the same way as the Playbit runtime, the whole desktop is a
 queryable graph rather than pixels, and the software is written by AI tools for
@@ -144,6 +146,7 @@ ring, five operations, and a number.
 os/
   AGENTS.md
   idea.md               this file
+  docs/concurrency.md   many cores, migration, replication, placement
   abi/abi.h             the ABI, single source of truth, shared by sv and cell
   sv/                   host supervisor for Linux/KVM, freestanding C + asm
   cell/                 cell runtime, freestanding C + asm, linker script
@@ -442,9 +445,10 @@ granularity.
   fights the persistent-memory model (ownership assumes one process lifetime).
   Zig's explicit allocators fit the two-allocator model well but the language
   still moves. Not before M1, and only with evidence from fuzzing.
-- **Name.** Not yet. Do not bikeshed before M1.
 - **Persistent VA allocation across devices.** See section 5.
-- **Multiple vCPUs per cell** or single vCPU with async rings. Start single.
+- **Multiple vCPUs per cell** or single vCPU with async rings. Start single;
+  see `docs/concurrency.md` for why and for what must stay true so that cells
+  can move between machines.
 - **Where the compositor and GPU service live**: host processes, or
   privileged cells. Host processes first.
 

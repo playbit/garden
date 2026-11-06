@@ -1,0 +1,256 @@
+# Concurrency, placement and movement
+
+Status: design direction, 2026-11-06. Nothing in this document is built. The
+items marked **invariant** bind every milestone from M1 on, because they are
+cheap to keep from the start and expensive to retrofit.
+
+## Summary
+
+- Many cores: one vCPU per cell, many cells. Parallel work that needs shared
+  memory is several cells mapping one Memory object. Data-parallel work goes
+  to GPU compute. No SMP inside a cell for now.
+- A cell's complete state is registers, its RAM, its capability table, its
+  ring, and the ids of the persistent objects it maps. Nothing else. That is
+  what makes a cell movable.
+- One mechanism, the dirty-page log, gives snapshot, commit, migration,
+  fork-to-another-machine and crash recovery.
+- Remote display falls out of the scene graph: the compositor can be on
+  another machine, including a phone that cannot run cells at all.
+- "Mirrored" means replicated *data*, not replicated execution: the same code
+  on every device, each cell running locally, persistent objects converging by
+  sync. This is what Playbit Archipelago already does with kvdb, and Garden
+  does the same.
+- Deterministic replay is a secondary tool (debugging, simulation testing,
+  recovery), kept possible by routing all nondeterminism through the ring.
+
+## 1) Many cores
+
+A cell has one vCPU. The host scheduler spreads vCPU threads across cores, so
+parallelism is many cells, the way it is many processes in Erlang or many
+renderers in Chrome. Concurrency inside a cell is asynchronous: it reads
+messages from its ring and never blocks on another cell.
+
+Shared-memory parallelism exists without threads: an app spawns worker cells
+and hands each a capability to the same Memory object. Those cells are threads
+in every way that matters (same pages, ordinary atomics and barriers on them)
+and separate in every way that helps (own address space, own stack, own fault
+domain, own ring). A worker that crashes takes nothing but itself.
+
+Bulk numeric work goes to the GPU through the WebGPU subset's compute
+pipelines, which is also where it belongs on a Raspberry Pi.
+
+Multi-vCPU cells are not ruled out. A cell could ask for N vCPUs at creation
+and get per-vCPU rings. The cell runtime would then need per-CPU stacks,
+locks, TLB maintenance and PSCI `CPU_ON` handling, and snapshots would need to
+quiesce every vCPU consistently. None of that is wanted until a measurement
+shows a single vCPU plus worker cells losing to it.
+
+## 2) What a cell is, so that it can move
+
+Unix processes are hard to migrate because they are entangled with their
+host: file descriptors, sockets, pids, `/proc`, System V shared memory, signal
+state. A cell has none of that. Its state is:
+
+| Part | Lives in | Serialized as |
+|---|---|---|
+| vCPU registers, system registers | KVM | `KVM_GET_ONE_REG` dump |
+| RAM | a Memory object | pages, by dirty log |
+| Capability table | `sv` | list of (slot, generation, object id, rights) |
+| Ring | inside RAM | nothing extra |
+| Mapped persistent objects | the object store | ids plus IPA windows |
+| Counter offset | KVM `CNTVOFF` | one integer |
+
+**Invariant: a cell never holds host state that is not a named object behind a
+capability.** No host file descriptor, socket, thread, GPU handle or timer is
+ever owned by a cell directly. Anything with host identity is an object with
+an id that `sv` can re-resolve on another host.
+
+GPU resources are the one exception, handled by the API: they are a cache.
+WebGPU already defines device loss, and a cell that migrates receives exactly
+that. It re-creates its pipelines and textures on the new host.
+
+## 3) One mechanism
+
+M2's `commit(object)` reads the KVM dirty-page log for the object's memslot,
+appends the dirty pages to the object's log, syncs, and advances the root.
+If a cell's RAM is a Memory object like any other, the same call snapshots
+the cell.
+
+```mermaid
+flowchart LR
+  D["dirty-page log<br/>(KVM_GET_DIRTY_LOG)"] --> S["snapshot:<br/>pages + registers + cap table"]
+  S --> C["commit<br/>(persistent objects)"]
+  S --> M["migrate:<br/>resume on another host"]
+  S --> F["fork:<br/>resume on two hosts"]
+  S --> R["recover:<br/>resume from last snapshot"]
+```
+
+Migration is KVM live migration in miniature: pre-copy while the cell runs,
+then stop, copy the last dirty set and the registers, resume there. The
+counter offset is set so the cell's clock continues monotonically. Persistent
+objects are not copied with the cell; the destination maps them by id from its
+own replica, and fetches missing pages on demand from any host that has them
+(post-copy, which works because objects are addressed by id, not by location).
+
+Fork-to-production is the same snapshot resumed somewhere else while the
+original keeps running. Capabilities to host-local things (a camera, the
+local display) are resolved by the destination's policy: deny, stub or proxy
+back to the origin. That is a policy table in `sv`, not an architecture
+problem.
+
+## 4) Remote display
+
+Apps never own pixels. They submit scene-graph diffs over a ring, so the
+compositor does not have to be on the same machine: the ring goes over the
+network, input comes back the other way. Bandwidth is diffs, not frames.
+
+The phone is the important case. iOS cannot run virtual machines, so an iPhone
+never runs a cell. It runs a native Playbit shell that composites scene graphs
+from wherever cells live. Under this design that is not a special mode; it is
+the ordinary path with a longer ring.
+
+Two things to build into the scene graph early so that network latency stays
+out of the parts people feel:
+
+- Declarative animations and scrolling executed by the compositor, so a 50 ms
+  round trip shows up in content updates, not in motion.
+- Resources (images, glyph atlases, GPU surfaces' presented textures)
+  referenced by content hash and transferred once.
+
+**Invariant: the scene-graph protocol is self-contained messages.** It never
+depends on shared memory existing between app and compositor; shared memory
+is an optimization of the transport, not part of the protocol.
+
+## 5) Replication: data, not execution
+
+Two ways to have "the same program on several devices":
+
+### 5.1 Replicated data (the Playbit way; primary)
+
+Playbit Archipelago already runs N distinct processes, one per device, each
+working locally and offline, with state converging through data
+synchronization in kvdb: a local-first key-value store with a CRDT layer,
+hybrid logical clocks, a Merkle-ized prolly tree so sync cost is proportional
+to the difference, last-writer-wins with a pluggable resolver, and a
+`no_std`, sans-io core. Garden does the same thing one level down:
+
+- A "mirrored" app is the same code on every device, with one cell per device,
+  each running independently.
+- The persistent objects the cells share converge by sync. Nothing about
+  execution is replicated.
+- Works offline, reconciles when reconnected, and no two devices need to agree
+  on timing, scheduling or input order.
+
+The consequence for the persistent-memory design (idea.md section 5): raw
+pages have no merge semantics. A page edited on two devices cannot be
+reconciled. So persistent objects come in two kinds:
+
+| Kind | Contents | Writers | Sync |
+|---|---|---|---|
+| Structured | records with clocks, kvdb-style, inside the object | any device | merges by record |
+| Raw | pages | one device at a time (single-writer, ownership transfers with a lease) | whole-object, last committed generation wins |
+
+Document state that several devices edit is structured. Caches, indices,
+decoded media and anything one device owns are raw. The sync engine for
+structured objects can run inside the cell that owns the document (kvdb's core
+is `no_std + alloc` and sans-io, so it can run in a cell as app-level code, or
+its design can be reimplemented in C11 if it needs to be in the foundation).
+Which of those is the right split is an open question for M2.
+
+### 5.2 Replicated execution (deterministic replay; secondary)
+
+A single-vCPU cell whose only inputs are ring messages is a deterministic
+state machine. Record the input ring and the cell can be replayed anywhere:
+time-travel debugging, deterministic simulation testing in the Tiger Style
+sense, crash recovery by replaying from the last snapshot, and forking a cell
+to another machine with its input log. This is not how Garden keeps devices in
+sync (5.1 is), but it is too useful to preclude.
+
+**Invariant: all nondeterminism enters a cell through the ring.** Time is a
+value `sv` writes, randomness is an operation, input is messages. The one
+known leak is reading `CNTVCT_EL0` directly, which M0's benchmark does for
+good reason; the app-facing time API goes through `sv`. Nothing enforces
+determinism yet; the ABI just does not prevent it.
+
+```mermaid
+flowchart TB
+  subgraph phone["iPhone"]
+    SH["shell + compositor (viewer only)"]
+  end
+  subgraph mac["Mac"]
+    A1["doc X cell"] --- O1["object X replica"]
+  end
+  subgraph pi["Raspberry Pi"]
+    A2["doc X cell"] --- O2["object X replica"]
+  end
+  subgraph cloud["hosted VM"]
+    A3["batch cell (forked)"] --- O3["object X replica"]
+  end
+  O1 <-. "sync (structured records)" .-> O2
+  O2 <-. "sync" .-> O3
+  O1 <-. "sync" .-> O3
+  A1 -- "scene graph" --> SH
+  A2 -- "scene graph" --> SH
+```
+
+## 6) Placement
+
+Sharded is the default: each cell runs in exactly one place, and a small
+placement policy decides where. Inputs to that policy, in rough priority:
+
+1. Where the input is. Latency-sensitive cells follow attention: the cell
+   moves to the device whose screen and hands it is interacting with. This is
+   the inversion that "seamless movement" buys: compute follows the user, not
+   the data.
+2. Where the data is. A cell that touches a large raw object runs where the
+   object's pages are.
+3. Capacity and power. Nothing heavy runs on a battery when a wall-powered
+   host is reachable.
+4. Capabilities. A cell that needs the camera runs where the camera is.
+
+The unit of placement and migration is a **cell group** (the process tree):
+cells that share Memory objects or Channels move together, so machine-local
+capabilities between them stay valid. Network-transparent Channels between
+groups come later, if a use case needs them; the group invariant keeps the
+first version simple.
+
+The control plane is a directory: object id → replicas, cell group → host.
+Its natural home is the account's sync service, which already knows every
+device the account is signed in to.
+
+## 7) Portability constraints
+
+- **ISA baseline.** aarch64 everywhere (Pi 5, Apple silicon VMs, Graviton or
+  Ampere hosted VMs) but feature sets differ: SVE, PAC, MTE, LSE atomics. Cells
+  are compiled for ARMv8.2-A with no optional features, and `sv` masks the
+  CPU ID registers so a cell never observes more than the baseline. KVM
+  supports writing the ID registers per VM. **Invariant from M1**, when `sv`
+  first configures a vCPU for real.
+- **Page size.** The dirty log is 4 KiB-granular on the Mac VM and 16 KiB on
+  the Pi. The snapshot format is 4 KiB-granular; a 16 KiB host records four
+  subpages per dirty page.
+- **Floating point** is deterministic across these hosts for the same ISA
+  baseline; fused and unfused sequences must be fixed by the compiler flags,
+  not left to the backend.
+- **Endianness** is little-endian everywhere.
+
+## 8) What each milestone must respect
+
+| Milestone | Obligation |
+|---|---|
+| M0 | None. Reading `CNTVCT_EL0` in the benchmark is fine. |
+| M1 | ID-register masking to the baseline. Cell state is only named objects: Channels and Signals are objects with ids, not host handles. |
+| M2 | A cell's RAM is a Memory object. Snapshot and commit are one code path. Persistent objects declare themselves structured or raw. |
+| M3 | Scene-graph protocol is self-contained messages with content-addressed resources. Compositor-side animation and scroll. |
+| Later | Time and randomness through the ring; placement policy; cell-group migration; sync engine for structured objects. |
+
+## 9) Open questions
+
+- Conflict semantics for app state beyond last-writer-wins: per record type,
+  by the app, or by the schema?
+- Whether the structured-object sync engine runs in the owning cell or in
+  `sv`. In the cell keeps `sv` small and lets the app choose; in `sv` lets it
+  run while the app is not.
+- Whether a single-writer raw object's lease should be a capability (it
+  probably should: holding the write capability is holding the lease).
+- How much of placement is automatic versus explicit ("run this on the Pi").
