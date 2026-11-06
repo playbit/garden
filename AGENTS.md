@@ -118,8 +118,9 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
    acceptance criterion the change serves. No mixed feature + refactor + infra
    patches.
 3. **Minimal patch.** Apply KISS, YAGNI and the rule of three explicitly.
-4. **Test.** The test is running it: build, run `apps/hello` in the Linux VM
-   (and on the Pi when available), check the acceptance criteria in idea.md.
+4. **Test.** The test is running it: build, run `apps/hello` on the Garden
+   image (`tools/run.sh apps/hello/hello.bin`; and on the Pi when
+   available), check the acceptance criteria in idea.md.
    Add a test only when the confidence gained justifies its ongoing cost; a
    deliberate-fault app is a test, a unit-test framework is not (yet). Remove
    obsolete tests when removing behavior. Do not add tests whose only purpose
@@ -153,60 +154,53 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
 ## 4) Building and running
 
 Everything builds on macOS with Homebrew LLVM: the cell images for
-`aarch64-unknown-none-elf`, and `sv` as a static `aarch64-linux-gnu` binary
+`aarch64-unknown-none-elf`, `sv` as a static `aarch64-linux-gnu` binary
 that includes no host headers (`sv/kvm_abi.h` and `sv/linux.h` mirror what it
-needs from the Linux UAPI). Only running `sv` needs Linux with `/dev/kvm`: the
-Linux VM on the Mac for now, a Raspberry Pi 5 natively later. Apps are
-written and compiled on the Mac; nothing compiles on the OS itself for now.
+needs from the Linux UAPI), and the Garden image they run on: a Linux kernel
+built from pristine stable sources with our own configuration, and an
+initramfs with `sv` as `/init`. Only running needs `/dev/kvm`: the Garden
+image under Virtualization.framework on the Mac, with nested virtualization,
+or a Raspberry Pi 5 natively later. Apps are written and compiled on the
+Mac; nothing compiles on the OS itself for now. There is no distribution
+anywhere: no packages, no init system, no shell inside the image.
 
-The Ubuntu VM below is M0 scaffolding. M1 replaces it with a kernel we build
-plus an initramfs with `sv` as init (docs/m1.md section 1); as of M1 step 2
-that image boots and `sv` runs as init, and step 3 moves the cells onto it
-and retires the Lima VM. Do not grow dependencies on the distribution: no
-packages beyond the toolchain, no scripts that assume Ubuntu paths or
-services.
-
-- **The Garden image (M1).** `linux/build.sh` builds the kernel
-  (`_build/linux/Image`) from the pristine stable tarball with
-  `linux/garden.config` on top of `tinyconfig`, on a case-sensitive volume
-  it creates under `_build/`; `./build.sh` runs it when the kernel is
-  missing or the configuration changed, and writes `_build/initramfs.cpio`
-  (`sv` as `/init`, the images under `/apps`) and `_build/vzrun`. Boot:
-  `_build/vzrun _build/linux/Image _build/initramfs.cpio "console=hvc0" 1024 4`
-  (kernel, initramfs, command line, MiB, CPUs, optional directory to share
-  as virtio-fs tag `garden`). `vzrun` exits 0 when the guest powers off and
-  does not parse the console. Until step 3, `sv` as init prints one line and
-  powers off; the cells still run in the Lima VM below.
-
-- **Mac (M3 or later, macOS 15 or later): the `garden` Lima VM.** Config is
-  `tools/lima.yaml`: Ubuntu 24.04 arm64, `vmType: vz`,
-  `nestedVirtualization: true`, `~/playbit/garden` mounted writable at the same
-  path as on the Mac, `clang`/`lld`/`llvm`/`linux-libc-dev` installed by the
-  provision script, `/dev/kvm` world-accessible.
-  - Create or start it and verify KVM: `tools/lima-up.sh`
-  - Run a command inside it, from the repo directory:
-    `limactl shell garden -- <command>` (the shell starts in the same directory
-    because the mount path is identical on both sides)
-  - Build on the Mac with `./build.sh`, then run in the VM:
-    `limactl shell garden -- ./_build/sv apps/hello/hello.bin`
-    (`limactl shell garden -- ./build.sh` builds there too, with its clang)
-  - Stop: `limactl stop garden`
-  - The kernel inside the VM uses 4 KiB pages; the Pi uses 16 KiB. Record
-    which one a measurement came from.
-  - If `/dev/kvm` is missing inside the VM, nested virtualization is off or
-    unsupported (needs M3+, macOS 15+, Lima 1.0+). Fix that before touching
-    code; it is not a code problem.
-  - Cell images build on the Mac with a clang that has `lld` and the
-    `aarch64-unknown-none-elf` target (Homebrew LLVM does; Apple's Xcode
-    clang has no `lld`). They also build inside the VM, which is fine.
+- **Mac (M3 or later, macOS 15 or later).** The dev loop is one command:
+  `tools/run.sh apps/hello/hello.bin` builds everything, boots the image
+  with this repository shared over virtio-fs as `garden`, and has `sv` run
+  the images from the share. It ends when `sv` powers the VM off, and the
+  result of a run is what was printed: `_build/vzrun` exits 0 whenever the
+  guest powered off and does not parse the console.
+  - `linux/build.sh` builds the kernel (`_build/linux/Image`) from the
+    stable tarball with `linux/garden.config` on top of `tinyconfig`, on a
+    case-sensitive volume it creates under `_build/`. `./build.sh` runs it
+    when the kernel is missing or the configuration changed, writes
+    `_build/initramfs.cpio` (`sv` as `/init`, the images under `/apps`, the
+    `/garden` mount point, static `/dev/console` and `/dev/kvm`) and builds
+    `_build/vzrun`. The first build downloads 160 MB and takes about a
+    minute; after that the kernel is a no-op unless its configuration
+    changes.
+  - Boot by hand: `_build/vzrun <Image> <initramfs.cpio> "<command line>"
+    <MiB> <CPUs> [<directory to share>]`. The shipped form, with no share:
+    `_build/vzrun _build/linux/Image _build/initramfs.cpio "console=hvc0 -- /apps/hello.bin" 1024 4`.
+    Image paths go after `--`, which the kernel passes to init verbatim;
+    `share=garden` before it makes `sv` mount the share at `/garden` first.
+  - Nested virtualization must be available to Virtualization.framework;
+    `vzrun` refuses with a message when it is not. That is a machine
+    problem, not a code problem.
+  - The console shows the kernel's messages from about 16 ms on (the
+    virtio console drops the earlier backlog) and never the kernel's own
+    power-off line; `sv`'s lines always arrive.
 - **Raspberry Pi 5.** Raspberry Pi OS 64-bit; the default kernel uses 16 KiB
-  pages and has KVM. Same build commands.
+  pages and has KVM. `sv` runs there as a normal process:
+  `./_build/sv apps/hello/hello.bin`. Not exercised since M0.
 - **Build:** `./build.sh`, anywhere clang and lld are installed. It produces
   `_build/sv` (`sv/` is the source directory, so the binary cannot be `./sv`)
-  and `apps/*/<name>.bin`. No make, cmake or cargo.
-- **Run:** `./_build/sv apps/hello/hello.bin`, on Linux with `/dev/kvm`.
+  and `apps/*/<name>.bin`; on macOS also the initramfs and `vzrun`. No make,
+  cmake or cargo of ours (the kernel's own build uses GNU make).
+- **Run:** `tools/run.sh apps/hello/hello.bin` on the Mac.
 - **Measure:** `apps/hello` prints the synchronous and batched round-trip
-  numbers. Record them per section 2.5.
+  numbers. Record them per section 2.5, naming the Garden image as the host
+  and the kernel's page size (4 KiB on the Mac; the Pi uses 16 KiB).
 
 Keep the codebase small, direct and easy to audit. Prefer a hundred lines you
 can read in one sitting to a dependency.
@@ -244,4 +238,4 @@ can read in one sitting to a dependency.
 - Pointers crossing the cell boundary are IPAs, carried as `uint64_t`, never
   as C pointers, and are bounds-checked by `sv` before use.
 - The project is named Garden, and so are the repository directory
-  (`~/playbit/garden`) and the Lima VM.
+  (`~/playbit/garden`) and the virtio-fs share tag.

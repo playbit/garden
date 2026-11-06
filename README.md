@@ -13,18 +13,16 @@ both its users and its developers.
 - [docs/measurements.md](docs/measurements.md): the numbers.
 
 Status: M0 is done (one cell, one ring, five operations, measured). M1 is
-under way: our own Linux kernel and initramfs boot on the Mac under
-Virtualization.framework with `sv` as init (step 2); the cells move onto
-that image next (step 3).
+under way: the Garden image, our own Linux kernel and an initramfs with
+`sv` as init, boots on the Mac under Virtualization.framework and runs
+cells (steps 1 to 3); capabilities, memory objects, channels and the
+scheduler come next.
 
-Build on a Mac with Homebrew LLVM. The cells still run in the `garden` Lima
-VM until step 3:
+Build and run on a Mac with Homebrew LLVM (AGENTS.md section 4 has the
+details and the build dependencies):
 
 ```sh
-./build.sh                                                 # everything, on the Mac
-_build/vzrun _build/linux/Image _build/initramfs.cpio "console=hvc0" 1024 4   # boot the Garden image
-tools/lima-up.sh                                           # create or start the VM
-limactl shell garden -- ./_build/sv apps/hello/hello.bin   # run a cell there
+tools/run.sh apps/hello/hello.bin   # build everything, boot the Garden image, run the cell
 ```
 
 ## clangd

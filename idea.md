@@ -465,10 +465,10 @@ granularity.
 
 ## 9) Dev environment
 
-- **Mac (M3 or later, macOS 15 or later), M0:** the `garden` Lima VM
-  (`tools/lima.yaml`, `tools/lima-up.sh`): Ubuntu arm64 with `vmType: vz` and
-  `nestedVirtualization: true`, `~/playbit/garden` mounted, `sv` built and run
-  inside. Cell images build on the Mac itself. Scaffolding only.
+- **Mac (M3 or later, macOS 15 or later), M0:** the `garden` Lima VM:
+  Ubuntu arm64 with `vmType: vz` and `nestedVirtualization: true`,
+  `~/playbit/garden` mounted, `sv` built and run inside. Cell images built
+  on the Mac itself. Scaffolding only; retired in M1 step 3.
 - **Mac, from M1:** our own kernel (stable Linux, built on the Mac by
   `linux/build.sh`) + initramfs booted directly by Virtualization.framework
   with nested virtualization on. No distribution, no disk image. `sv` is
