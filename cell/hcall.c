@@ -86,6 +86,10 @@ _Noreturn void cell_exit(int64_t code) {
     }
 }
 
+int64_t cell_wait(int64_t endpoint, struct sys_event* event) {
+    return hcall(SYS_OP_WAIT, (uint64_t)endpoint, (uint64_t)(uintptr_t)event, 0, 0, 0, 0);
+}
+
 uint64_t cell_ticks(void) {
     uint64_t v;
     __asm__ volatile("isb\n\tmrs %0, cntvct_el0" : "=r"(v) : : "memory");

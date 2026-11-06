@@ -199,8 +199,11 @@ anywhere: no packages, no init system, no shell inside the image.
   and `apps/*/<name>.bin`; on macOS also the initramfs and `vzrun`. No make,
   cmake or cargo of ours (the kernel's own build uses GNU make).
 - **Run:** `./run.sh apps/hello/hello.bin` on the Mac, after `./build.sh`.
-  `apps/fault` (a fault record, exit non-zero) and `apps/memory` (a Memory
-  object created, mapped, written and read) are the other two tests.
+  Several images run as several cells: `./run.sh apps/hello/hello.bin
+  apps/wait/wait.bin`. The other tests: `apps/fault` (a fault record, the
+  run ends), `apps/memory` (a Memory object created, mapped, written and
+  read), `apps/wait` (a cell that only waits: not run while others work,
+  and a reported deadlock once nothing else can run).
 - **Measure:** `apps/hello` prints the synchronous and batched round-trip
   numbers. Record them per section 2.5, naming the Garden image as the host
   and the kernel's page size (4 KiB on the Mac; the Pi uses 16 KiB).

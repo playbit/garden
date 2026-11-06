@@ -35,6 +35,11 @@ uint64_t       cell_ticks_per_second(void);           /* CNTFRQ_EL0 */
 int64_t cell_mem_create(uint64_t size);
 void*   cell_mem_map(int64_t handle, struct sys_mem_info* info);
 
+/* WAIT (docs/m1.md 2.3): stops the cell until a message arrives on endpoint,
+ * or on any endpoint it holds RECV on when endpoint is 0. The payload size,
+ * with the event filled in; or a negative SYS_E_* error at once. */
+int64_t cell_wait(int64_t endpoint, struct sys_event* event);
+
 /* Every app defines this. Runs once after the runtime is up; if it returns
  * the cell exits with code 0. */
 void cell_main(const struct sys_boot_info* boot);
