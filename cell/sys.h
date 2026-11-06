@@ -60,6 +60,15 @@
  * 4 KiB, 16 KiB and 64 KiB host kernels. */
 #define SYS_MEMSLOT_ALIGN SYS_U64(0x10000)
 
+/* ---- Cells and scheduling (docs/m1.md 2.4) ---------------------------- */
+
+/* How many cells sv runs at once; its tables are sized for this at startup. */
+#define SYS_CELLS_MAX 4
+
+/* How long a cell runs before the next runnable one gets its turn: a
+ * periodic timer signal makes KVM_RUN return, nothing else preempts. */
+#define SYS_TIMESLICE_NS 10000000 /* 10 ms */
+
 /* ---- Capabilities (docs/m1.md 2.1) ------------------------------------ */
 
 /* Slots per cell, and objects in all of sv; both tables are allocated at
@@ -80,6 +89,11 @@
 
 #define SYS_RIGHT_READ  0x1 /* Memory: the cell may read the pages */
 #define SYS_RIGHT_WRITE 0x2 /* Memory: the cell may write them     */
+
+/* ---- Messages (docs/m1.md 2.2, 2.3) ----------------------------------- */
+
+/* Payload bytes per message, and the room a struct sys_event has for them. */
+#define SYS_MSG_MAX 4096
 
 /* ---- Memory objects and the window region ----------------------------- */
 
@@ -163,6 +177,17 @@
                             /* the window the object is now visible at, with */
                             /* the handle's rights. Mapping a handle again   */
                             /* returns the same IPA.                         */
+#define SYS_OP_WAIT 9       /* a = Channel handle, or 0 for any endpoint the */
+                            /* cell holds RECV on; b = IPA of a struct       */
+                            /* sys_event. The one op that does not complete  */
+                            /* inside the doorbell: the cell stops, the tail */
+                            /* stays at this slot, and when a message        */
+                            /* arrives sv writes the event, sets result =    */
+                            /* payload size, serves the slots after it and   */
+                            /* resumes the cell. Arguments are checked       */
+                            /* first; a bad one completes at once with the   */
+                            /* error. Until Channels exist (M1 step 6)       */
+                            /* nothing ever arrives.                         */
 
 /* ---- Errors (negative results) ---------------------------------------- */
 
@@ -219,6 +244,14 @@ struct sys_mem_info {
     uint64_t rights; /* the SYS_RIGHT_* bits the mapping has */
 };
 
+/* Written by sv at the IPA SYS_OP_WAIT's b names when a message arrives;
+ * the slot's result is the number of payload bytes. */
+struct sys_event {
+    uint64_t endpoint;             /* the cell's handle of the endpoint it arrived on */
+    uint64_t cap;                  /* the handle of the capability that came with it, or 0 */
+    uint8_t  payload[SYS_MSG_MAX]; /* the sender's bytes */
+};
+
 _Static_assert(sizeof(struct sys_boot_info) == 64, "boot info is 64 bytes");
 _Static_assert(sizeof(struct sys_slot) == SYS_SLOT_SIZE, "slot is 64 bytes");
 _Static_assert(sizeof(struct sys_ring) == SYS_RING_HEADER_SIZE, "ring header is 64 bytes");
@@ -241,6 +274,7 @@ _Static_assert(
     "RAM memslot is 64 KiB aligned");
 _Static_assert(SYS_DOORBELL_IPA + SYS_DOORBELL_SIZE <= SYS_CELL_RAM_IPA, "doorbell is below RAM");
 _Static_assert(sizeof(struct sys_mem_info) == 16, "mem info is 16 bytes");
+_Static_assert(sizeof(struct sys_event) == 16 + SYS_MSG_MAX, "event is a header and the payload");
 _Static_assert(SYS_MEMORY_POOL_SIZE % SYS_MEMSLOT_ALIGN == 0, "pool is whole memslot units");
 _Static_assert(SYS_WINDOW_IPA >= SYS_CELL_RAM_END, "window is above RAM");
 _Static_assert(SYS_WINDOW_IPA % SYS_U64(0x40000000) == 0 && SYS_WINDOW_SIZE <= SYS_U64(0x40000000),
