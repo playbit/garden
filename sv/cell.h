@@ -19,6 +19,7 @@ struct cell {
     uint32_t                  index;
     const char*               path; /* the image, for messages */
     enum cell_state           state;
+    uint64_t                  wait_handle; /* CELL_WAITING: the endpoint, 0 for any */
     struct vm                 vm;
     uint8_t*                  ram;          /* host view of the cell's RAM */
     volatile struct sys_ring* ring;         /* inside ram, at SYS_RING_IPA */
@@ -33,6 +34,10 @@ struct cell {
 /* Creates the VM, loads the image, writes the boot state and readies the
  * vCPU at the entry point. Terminates sv with a message when it cannot. */
 void cell_create(struct cell* c, uint32_t index, const char* path);
+
+/* Writes the handle of the Channel endpoint the cell gets at boot into its
+ * boot info (docs/m1.md 2.1, boot_cap). Before the cell runs. */
+void cell_set_boot_cap(struct cell* c, int64_t handle);
 
 /* Runs the cell until a signal interrupts KVM_RUN (its timeslice is over),
  * it enters WAIT, or it exits; the state says which. A fault or a protocol

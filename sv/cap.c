@@ -7,9 +7,11 @@
 #include "sv/vm.h"
 
 static struct object objects[SYS_OBJECTS_MAX];
+static struct queue  queues[SYS_OBJECTS_MAX]; /* one per object; only endpoints use theirs */
 static uint32_t      object_count;
-static uint8_t*      pool;      /* SYS_MEMORY_POOL_SIZE bytes */
-static uint64_t      pool_used; /* bytes handed out, a multiple of SYS_MEMSLOT_ALIGN */
+static uint64_t      message_seq; /* the last sequence number handed out */
+static uint8_t*      pool;        /* SYS_MEMORY_POOL_SIZE bytes */
+static uint64_t      pool_used;   /* bytes handed out, a multiple of SYS_MEMSLOT_ALIGN */
 
 static _Noreturn void bug(const char* what) {
     print_str(SV_STDERR, "sv: bug: ");
@@ -21,6 +23,16 @@ static _Noreturn void bug(const char* what) {
 void cap_table_init(struct cap_table* t) {
     memset(t, 0, sizeof *t); /* every slot free: generation 0 */
     t->next_generation = 1;
+}
+
+uint32_t cap_free_count(const struct cap_table* t) {
+    uint32_t n = 0;
+    for (uint32_t i = 1; i < SYS_CAP_SLOTS; i++) {
+        if (t->slots[i].generation == 0) {
+            n++;
+        }
+    }
+    return n;
 }
 
 int64_t cap_alloc(struct cap_table* t, uint32_t object, uint32_t rights) {
@@ -59,10 +71,25 @@ struct cap* cap_lookup(struct cap_table* t, uint64_t handle, uint32_t kind) {
     if (c->generation != generation) {
         return NULL; /* free, or retired and reallocated since */
     }
-    if (objects[c->object].kind != kind) {
+    if (kind != 0 && objects[c->object].kind != kind) {
         return NULL;
     }
     return c;
+}
+
+int64_t cap_handle(const struct cap_table* t, const struct cap* c) {
+    uint64_t index = (uint64_t)(c - t->slots);
+    if (index == 0 || index >= SYS_CAP_SLOTS || c->generation == 0) {
+        bug("cap_handle of a slot that is not in use");
+    }
+    return (int64_t)SYS_HANDLE(c->generation, index);
+}
+
+void cap_drop(struct cap* c) {
+    if (c->generation == 0) {
+        bug("cap_drop of a free slot");
+    }
+    c->generation = 0; /* the next allocation of this slot gets a new generation */
 }
 
 int64_t objects_init(void) {
@@ -85,11 +112,35 @@ int64_t object_create_memory(uint64_t size) {
     }
     struct object* o = &objects[object_count];
     o->kind = SYS_OBJ_MEMORY;
-    o->unused = 0;
+    o->peer = 0;
     o->size = size;
     o->host = pool + pool_used;
     pool_used += span;
     return (int64_t)object_count++;
+}
+
+uint32_t objects_free_count(void) {
+    return SYS_OBJECTS_MAX - object_count;
+}
+
+void object_create_channel(uint32_t* endpoint0, uint32_t* endpoint1) {
+    if (objects_free_count() < 2) {
+        bug("object_create_channel without room, not checked by the caller");
+    }
+    uint32_t e0 = object_count++;
+    uint32_t e1 = object_count++;
+    objects[e0].kind = SYS_OBJ_CHANNEL;
+    objects[e0].peer = e1;
+    objects[e0].size = 0;
+    objects[e0].host = NULL;
+    objects[e1].kind = SYS_OBJ_CHANNEL;
+    objects[e1].peer = e0;
+    objects[e1].size = 0;
+    objects[e1].host = NULL;
+    memset(&queues[e0], 0, sizeof queues[e0]);
+    memset(&queues[e1], 0, sizeof queues[e1]);
+    *endpoint0 = e0;
+    *endpoint1 = e1;
 }
 
 struct object* object_at(uint32_t index) {
@@ -97,4 +148,45 @@ struct object* object_at(uint32_t index) {
         bug("object_at with no such object");
     }
     return &objects[index];
+}
+
+struct queue* object_queue(uint32_t index) {
+    if (index >= object_count || objects[index].kind != SYS_OBJ_CHANNEL) {
+        bug("object_queue of something that is not an endpoint");
+    }
+    return &queues[index];
+}
+
+int64_t queue_push(
+    struct queue*  q,
+    const uint8_t* payload,
+    uint64_t       size,
+    uint32_t       cap_object,
+    uint32_t       cap_rights) {
+    if (size > SYS_MSG_MAX) {
+        bug("queue_push of more than SYS_MSG_MAX, not checked by the caller");
+    }
+    if (q->count == SYS_CHANNEL_DEPTH) {
+        return -1;
+    }
+    struct message* m = &q->msgs[(q->head + q->count) % SYS_CHANNEL_DEPTH];
+    m->seq = ++message_seq;
+    m->size = size;
+    m->cap_object = cap_object;
+    m->cap_rights = cap_rights;
+    memcpy(m->payload, payload, size);
+    q->count++;
+    return 0;
+}
+
+struct message* queue_peek(struct queue* q) {
+    return q->count == 0 ? NULL : &q->msgs[q->head];
+}
+
+void queue_pop(struct queue* q) {
+    if (q->count == 0) {
+        bug("queue_pop of an empty queue");
+    }
+    q->head = (q->head + 1) % SYS_CHANNEL_DEPTH;
+    q->count--;
 }

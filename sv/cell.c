@@ -4,6 +4,8 @@
  * checked, every op validated, every unknown value rejected. */
 #include "sv/cell.h"
 
+#include <stddef.h>
+
 #include "sv/mem.h"
 #include "sv/print.h"
 #include "sv/linux.h"
@@ -99,8 +101,8 @@ static void write_boot_state(struct cell* c) {
     boot->ring_ipa = SYS_RING_IPA;
     boot->ring_size = SYS_RING_SIZE;
     boot->doorbell_ipa = SYS_DOORBELL_IPA;
-    boot->reserved[0] = 0;
-    boot->reserved[1] = 0;
+    boot->boot_cap = 0; /* cell_set_boot_cap, when there is one */
+    boot->reserved = 0;
     c->ring = (volatile struct sys_ring*)ram_at(c, SYS_RING_IPA);
     c->ring->magic = SYS_RING_MAGIC;
     c->ring->slot_count = SYS_RING_SLOT_COUNT;
@@ -131,6 +133,11 @@ void cell_create(struct cell* c, uint32_t index, const char* path) {
     if (vm_set_entry(&c->vm, SYS_CELL_ENTRY_IPA, SYS_BOOT_INFO_IPA) < 0) {
         sv_exit(SV_EXIT_SV_ERROR);
     }
+}
+
+void cell_set_boot_cap(struct cell* c, int64_t handle) {
+    struct sys_boot_info* boot = (struct sys_boot_info*)ram_at(c, SYS_BOOT_INFO_IPA);
+    boot->boot_cap = (uint64_t)handle;
 }
 
 static const char* esr_class_name(uint64_t esr) {
@@ -254,19 +261,180 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
     return (int64_t)cap->mapped_ipa;
 }
 
-/* WAIT's arguments: 0 when the cell may stop on this slot, else the error
- * the slot completes with at once. No Channel exists yet (M1 step 6), so
- * only "any endpoint" is accepted, and nothing will ever arrive. */
-static int64_t op_wait_check(const struct sys_slot* s) {
-    if ((s->c | s->d | s->e | s->f) != 0) {
+/* ---- Channels (docs/m1.md 2.2, 2.3) ----------------------------------- */
+
+/* CHANNEL_CREATE: two endpoint objects, each the other's peer; the cell
+ * holds both with SEND and RECV. Endpoint 0's handle is the result,
+ * endpoint 1's is written at a. */
+static int64_t op_channel_create(struct cell* c, const struct sys_slot* s) {
+    if ((s->b | s->c | s->d | s->e | s->f) != 0) {
         return SYS_E_INVALID;
     }
-    if (s->a != 0) {
+    if (!in_ram(s->a, sizeof(uint64_t))) {
+        return SYS_E_BOUNDS;
+    }
+    if (cap_free_count(&c->caps) < 2 || objects_free_count() < 2) {
+        return SYS_E_FULL;
+    }
+    uint32_t e0;
+    uint32_t e1;
+    object_create_channel(&e0, &e1);
+    int64_t h0 = cap_alloc(&c->caps, e0, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    int64_t h1 = cap_alloc(&c->caps, e1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    if (h0 < 0 || h1 < 0) {
+        sv_die("bug: capability slots counted free were not");
+    }
+    uint64_t v = (uint64_t)h1;
+    memcpy(ram_at(c, s->a), &v, sizeof v);
+    return h0;
+}
+
+/* Is the cell inside a WAIT that a message at endpoint object would end:
+ * a WAIT on that endpoint, or on any endpoint it holds RECV on? */
+static int cell_waits_for(struct cell* c, uint32_t object) {
+    if (c->state != CELL_WAITING) {
+        return 0;
+    }
+    if (c->wait_handle != 0) {
+        struct cap* k = cap_lookup(&c->caps, c->wait_handle, SYS_OBJ_CHANNEL);
+        return k != NULL && k->object == object;
+    }
+    for (uint32_t i = 1; i < SYS_CAP_SLOTS; i++) {
+        const struct cap* k = &c->caps.slots[i];
+        if (k->generation != 0 && k->object == object && (k->rights & SYS_RIGHT_RECV) != 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* MSG_SEND: the payload at b (c bytes) and, with d, a copy of that
+ * capability with the rights e names (a nonzero subset of what the sender
+ * holds: rights never grow) queue at the peer endpoint. A holder waiting
+ * for it is made runnable; it finishes its WAIT when it is run next. */
+static int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
+    if (s->f != 0) {
+        return SYS_E_INVALID;
+    }
+    struct cap* ep = cap_lookup(&c->caps, s->a, SYS_OBJ_CHANNEL);
+    if (ep == NULL) {
+        return SYS_E_INVALID;
+    }
+    if ((ep->rights & SYS_RIGHT_SEND) == 0) {
+        return SYS_E_RIGHTS;
+    }
+    if (s->c > SYS_MSG_MAX) {
+        return SYS_E_INVALID;
+    }
+    if (s->c == 0 ? s->b != 0 : !in_ram(s->b, s->c)) {
+        return s->c == 0 ? SYS_E_INVALID : SYS_E_BOUNDS;
+    }
+    uint32_t cap_object = 0;
+    uint32_t cap_rights = 0;
+    if (s->d != 0) {
+        struct cap* sent = cap_lookup(&c->caps, s->d, 0);
+        if (sent == NULL) {
+            return SYS_E_INVALID;
+        }
+        if (s->e == 0 || (s->e & ~(uint64_t)sent->rights) != 0) {
+            return SYS_E_RIGHTS;
+        }
+        cap_object = sent->object;
+        cap_rights = (uint32_t)s->e;
+    } else if (s->e != 0) {
+        return SYS_E_INVALID;
+    }
+    uint32_t       peer = object_at(ep->object)->peer;
+    const uint8_t* payload = s->c == 0 ? NULL : ram_at(c, s->b);
+    if (queue_push(object_queue(peer), payload, s->c, cap_object, cap_rights) < 0) {
+        return SYS_E_FULL;
+    }
+    for (uint32_t i = 0; i < sv_cell_count; i++) {
+        if (cell_waits_for(&sv_cells[i], peer)) {
+            sv_cells[i].state = CELL_RUNNABLE; /* cell_run finishes its drain */
+        }
+    }
+    return 0;
+}
+
+/* The message becomes the event at event_ipa: the endpoint it arrived on
+ * as the cell's handle, a new slot for the capability that came with it
+ * (if any), and the payload. */
+static void deliver(struct cell* c, int64_t handle, const struct message* m, uint64_t event_ipa) {
+    uint64_t cap = 0;
+    if (m->cap_rights != 0) {
+        int64_t h = cap_alloc(&c->caps, m->cap_object, m->cap_rights);
+        if (h < 0) {
+            cell_dead(c, "capability table full while receiving a capability");
+        }
+        cap = (uint64_t)h;
+    }
+    uint64_t header[2] = { (uint64_t)handle, cap };
+    memcpy(ram_at(c, event_ipa), header, sizeof header);
+    if (m->size != 0) {
+        memcpy(ram_at(c, event_ipa + offsetof(struct sys_event, payload)), m->payload, m->size);
+    }
+}
+
+/* WAIT: arguments first. Then the oldest message queued at the endpoint
+ * (or, for 0, at any endpoint the cell holds RECV on; ties by slot order)
+ * completes the slot at once: 1, with the result set. With nothing queued
+ * the cell waits: 0, the slot stays pending. A bad argument: the error. */
+static int64_t op_wait(struct cell* c, const struct sys_slot* s, volatile struct sys_slot* slot) {
+    if ((s->c | s->d | s->e | s->f) != 0) {
         return SYS_E_INVALID;
     }
     if (!in_ram(s->b, sizeof(struct sys_event))) {
         return SYS_E_BOUNDS;
     }
+    struct cap*     best = NULL;
+    struct message* best_m = NULL;
+    if (s->a != 0) {
+        best = cap_lookup(&c->caps, s->a, SYS_OBJ_CHANNEL);
+        if (best == NULL) {
+            return SYS_E_INVALID;
+        }
+        if ((best->rights & SYS_RIGHT_RECV) == 0) {
+            return SYS_E_RIGHTS;
+        }
+        best_m = queue_peek(object_queue(best->object));
+    } else {
+        for (uint32_t i = 1; i < SYS_CAP_SLOTS; i++) {
+            struct cap* k = &c->caps.slots[i];
+            if (k->generation == 0 || (k->rights & SYS_RIGHT_RECV) == 0
+                || object_at(k->object)->kind != SYS_OBJ_CHANNEL)
+            {
+                continue;
+            }
+            struct message* m = queue_peek(object_queue(k->object));
+            if (m != NULL && (best_m == NULL || m->seq < best_m->seq)) {
+                best = k;
+                best_m = m;
+            }
+        }
+    }
+    if (best_m == NULL) {
+        c->wait_handle = s->a;
+        c->state = CELL_WAITING;
+        return 0;
+    }
+    deliver(c, cap_handle(&c->caps, best), best_m, s->b);
+    slot->result = (int64_t)best_m->size;
+    queue_pop(object_queue(best->object));
+    return 1;
+}
+
+/* CAP_DROP: the slot is retired; the handle is invalid from now on. A
+ * Memory mapping made from it stays (nothing is unmapped in M1). */
+static int64_t op_cap_drop(struct cell* c, const struct sys_slot* s) {
+    if ((s->b | s->c | s->d | s->e | s->f) != 0) {
+        return SYS_E_INVALID;
+    }
+    struct cap* k = cap_lookup(&c->caps, s->a, 0);
+    if (k == NULL) {
+        return SYS_E_INVALID;
+    }
+    cap_drop(k);
     return 0;
 }
 
@@ -307,9 +475,12 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
                 cell_dead(c, "PANIC with nonzero unused arguments");
             }
             op_panic(c, s);
-        case SYS_OP_MEM_CREATE: return op_mem_create(c, s);
-        case SYS_OP_MEM_MAP:    return op_mem_map(c, s);
-        default:                return SYS_E_UNSUPPORTED;
+        case SYS_OP_MEM_CREATE:     return op_mem_create(c, s);
+        case SYS_OP_MEM_MAP:        return op_mem_map(c, s);
+        case SYS_OP_CHANNEL_CREATE: return op_channel_create(c, s);
+        case SYS_OP_MSG_SEND:       return op_msg_send(c, s);
+        case SYS_OP_CAP_DROP:       return op_cap_drop(c, s);
+        default:                    return SYS_E_UNSUPPORTED;
     }
 }
 
@@ -317,12 +488,12 @@ static uint32_t ring_next(uint32_t pos) {
     return (pos + 1 == SYS_RING_SLOT_COUNT) ? 0 : pos + 1;
 }
 
-/* The doorbell: serve the pending slots in order, then publish tail. The
- * vCPU is stopped while this runs, so the ring cannot change under us; each
- * slot is still copied out before validation. Serving stops at a WAIT whose
- * arguments are good (the cell stops with its tail at that slot) and after
- * an EXIT (the cell is done). */
-static void cell_drain(struct cell* c) {
+/* Serves the pending slots in order and publishes the tail. The vCPU is
+ * stopped while this runs, so the ring cannot change under us; each slot is
+ * still copied out before validation. Serving stops at a WAIT with good
+ * arguments and no message (the cell waits, tail at that slot) and after an
+ * EXIT (the cell is done). */
+static void serve(struct cell* c) {
     volatile struct sys_ring* ring = c->ring;
     uint32_t                  head = ring->head;
     if (head >= SYS_RING_SLOT_COUNT) {
@@ -331,12 +502,8 @@ static void cell_drain(struct cell* c) {
     if (ring->tail != c->ring_tail) {
         cell_dead(c, "cell wrote ring tail");
     }
-    uint32_t tail = c->ring_tail;
-    uint32_t n = head >= tail ? head - tail : head + SYS_RING_SLOT_COUNT - tail;
-    if (n == 0) {
-        cell_dead(c, "doorbell with nothing pending");
-    }
-    uint32_t pos = tail;
+    uint32_t pos = c->ring_tail;
+    uint32_t n = head >= pos ? head - pos : head + SYS_RING_SLOT_COUNT - pos;
     for (uint32_t i = 0; i < n; i++) {
         volatile struct sys_slot* slot = &ring->slots[pos];
         struct sys_slot           s;
@@ -350,12 +517,13 @@ static void cell_drain(struct cell* c) {
         s.f = slot->f;
         s.result = 0;
         if (s.op == SYS_OP_WAIT && s.flags == 0) {
-            int64_t err = op_wait_check(&s);
-            if (err == 0) {
-                c->state = CELL_WAITING; /* this slot completes when a message arrives */
-                break;
+            int64_t r = op_wait(c, &s, slot);
+            if (r == 0) {
+                break; /* waiting: this slot completes when a message arrives */
             }
-            slot->result = err;
+            if (r < 0) {
+                slot->result = r;
+            }
         } else {
             slot->result = dispatch(c, &s);
         }
@@ -369,7 +537,23 @@ static void cell_drain(struct cell* c) {
     __asm__ volatile("dmb ish" ::: "memory"); /* results and tail before the vCPU resumes */
 }
 
+/* The doorbell: something must be pending. */
+static void cell_drain(struct cell* c) {
+    if (c->ring->head == c->ring_tail) {
+        cell_dead(c, "doorbell with nothing pending");
+    }
+    serve(c);
+}
+
 void cell_run(struct cell* c) {
+    /* A cell made runnable by a message first finishes the drain that stopped
+     * at its WAIT: the message is there now, or it waits again. */
+    if (c->ring->head != c->ring_tail) {
+        serve(c);
+        if (c->state != CELL_RUNNABLE) {
+            return;
+        }
+    }
     /* Bound: each iteration is one KVM_RUN; it ends at the first timer tick
      * (VM_EXIT_INTR), WAIT or EXIT. A cell that only computes runs until the
      * tick. */

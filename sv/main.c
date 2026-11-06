@@ -25,10 +25,10 @@
 #include "sv/linux.h"
 #include "sv/sv.h"
 
-static struct cell cells[SYS_CELLS_MAX];
-static uint32_t    cell_count;
-static int         is_init; /* PID 1 of the Garden image */
-uint64_t           sv_start_ns;
+struct cell sv_cells[SYS_CELLS_MAX];
+uint32_t    sv_cell_count;
+static int  is_init; /* PID 1 of the Garden image */
+uint64_t    sv_start_ns;
 
 _Noreturn void sv_exit(int64_t code) {
     if (is_init) {
@@ -115,11 +115,11 @@ static void timer_start(void) {
 static _Noreturn void finish(void) {
     uint32_t waiting = 0;
     int64_t  code = 0;
-    for (uint32_t i = 0; i < cell_count; i++) {
-        if (cells[i].state == CELL_WAITING) {
+    for (uint32_t i = 0; i < sv_cell_count; i++) {
+        if (sv_cells[i].state == CELL_WAITING) {
             waiting++;
         } else if (code == 0) {
-            code = cells[i].exit_code;
+            code = sv_cells[i].exit_code;
         }
     }
     if (waiting == 0) {
@@ -127,16 +127,16 @@ static _Noreturn void finish(void) {
         sv_exit(code);
     }
     print_str(SV_STDERR, "sv: deadlock: every live cell is waiting and no message is pending\n");
-    for (uint32_t i = 0; i < cell_count; i++) {
-        if (cells[i].state != CELL_WAITING) {
+    for (uint32_t i = 0; i < sv_cell_count; i++) {
+        if (sv_cells[i].state != CELL_WAITING) {
             continue;
         }
         print_str(SV_STDERR, "  cell ");
         print_u64(SV_STDERR, i);
         print_str(SV_STDERR, " (");
-        print_str(SV_STDERR, cells[i].path);
+        print_str(SV_STDERR, sv_cells[i].path);
         print_str(SV_STDERR, "): exits=");
-        print_u64(SV_STDERR, cells[i].exit_count);
+        print_u64(SV_STDERR, sv_cells[i].exit_count);
         print_str(SV_STDERR, "\n");
     }
     sv_exit(SV_EXIT_CELL_DEAD);
@@ -165,22 +165,39 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     if (objects_init() < 0) {
         sv_exit(SV_EXIT_SV_ERROR);
     }
-    cell_count = (uint32_t)(argc - 1);
-    for (uint32_t i = 0; i < cell_count; i++) {
-        cell_create(&cells[i], i, argv[1 + i]);
+    sv_cell_count = (uint32_t)(argc - 1);
+    for (uint32_t i = 0; i < sv_cell_count; i++) {
+        cell_create(&sv_cells[i], i, argv[1 + i]);
     }
-    if (cell_count > 1) {
+    if (sv_cell_count >= 2) {
+        /* The boot Channel (docs/m1.md 2.1, section 3): cell 0 holds
+         * endpoint 0 and cell 1 endpoint 1, each with SEND and RECV. */
+        if (objects_free_count() < 2) {
+            sv_die("no room for the boot channel");
+        }
+        uint32_t e0;
+        uint32_t e1;
+        object_create_channel(&e0, &e1);
+        int64_t h0 = cap_alloc(&sv_cells[0].caps, e0, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+        int64_t h1 = cap_alloc(&sv_cells[1].caps, e1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+        if (h0 < 0 || h1 < 0) {
+            sv_die("no room for the boot channel capabilities");
+        }
+        cell_set_boot_cap(&sv_cells[0], h0);
+        cell_set_boot_cap(&sv_cells[1], h1);
+        print_str(
+            SV_STDERR, "sv: boot channel: cell 0 holds endpoint 0, cell 1 holds endpoint 1\n");
         timer_start(); /* alone, a cell has nobody to give its turn to */
     }
     sv_start_ns = sv_now_ns();
 
     /* The one unbounded loop: it ends when no cell can run. Round robin
      * from the cell after the one that ran last. */
-    uint32_t last = cell_count - 1;
+    uint32_t last = sv_cell_count - 1;
     for (;;) {
         struct cell* c = NULL;
-        for (uint32_t i = 1; i <= cell_count; i++) {
-            struct cell* k = &cells[(last + i) % cell_count];
+        for (uint32_t i = 1; i <= sv_cell_count; i++) {
+            struct cell* k = &sv_cells[(last + i) % sv_cell_count];
             if (k->state == CELL_RUNNABLE) {
                 c = k;
                 break;

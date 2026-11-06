@@ -12,10 +12,25 @@
 #include "cell/sys.h"
 
 struct object {
-    uint32_t kind;   /* SYS_OBJ_* */
-    uint32_t unused; /* keep the layout obvious */
-    uint64_t size;   /* Memory: bytes, a multiple of SYS_PAGE_SIZE */
-    uint8_t* host;   /* Memory: the pages, SYS_MEMSLOT_ALIGN aligned */
+    uint32_t kind; /* SYS_OBJ_* */
+    uint32_t peer; /* Channel: the index of the other endpoint */
+    uint64_t size; /* Memory: bytes, a multiple of SYS_PAGE_SIZE */
+    uint8_t* host; /* Memory: the pages, SYS_MEMSLOT_ALIGN aligned */
+};
+
+/* A message queued at an endpoint for its holder (docs/m1.md 2.2). */
+struct message {
+    uint64_t seq;        /* send order across every endpoint: "any" picks the lowest */
+    uint64_t size;       /* payload bytes, 0..SYS_MSG_MAX */
+    uint32_t cap_object; /* the capability that came with it: its object... */
+    uint32_t cap_rights; /* ...and rights; 0 rights means no capability */
+    uint8_t  payload[SYS_MSG_MAX];
+};
+
+struct queue {
+    struct message msgs[SYS_CHANNEL_DEPTH];
+    uint32_t       head;  /* the oldest message, when count > 0 */
+    uint32_t       count; /* 0..SYS_CHANNEL_DEPTH */
 };
 
 struct cap {
@@ -31,18 +46,43 @@ struct cap_table {
 };
 
 void cap_table_init(struct cap_table* t);
+/* Free slots left. */
+uint32_t cap_free_count(const struct cap_table* t);
 /* A free slot naming object with rights: its handle, or SYS_E_FULL. */
 int64_t cap_alloc(struct cap_table* t, uint32_t object, uint32_t rights);
 /* The slot a handle names, if the handle is well formed, current and names
- * an object of the given kind. NULL otherwise. */
+ * an object of the given kind (0: any kind). NULL otherwise. */
 struct cap* cap_lookup(struct cap_table* t, uint64_t handle, uint32_t kind);
+/* The handle of a slot of t. */
+int64_t cap_handle(const struct cap_table* t, const struct cap* c);
+/* Retires the slot: its generation is never used again. */
+void cap_drop(struct cap* c);
 
 /* Maps the Memory pool. -1 after printing why, if the host refuses. */
 int64_t objects_init(void);
 /* A Memory object of size bytes (a multiple of SYS_PAGE_SIZE, checked by the
  * caller) carved from the pool: its index, or SYS_E_FULL. */
 int64_t object_create_memory(uint64_t size);
+/* Free objects left. */
+uint32_t objects_free_count(void);
+/* Two Channel endpoint objects, each the other's peer, with empty queues;
+ * the caller checked objects_free_count() >= 2. */
+void object_create_channel(uint32_t* endpoint0, uint32_t* endpoint1);
 /* The object at a valid index (one that cap_alloc was given). */
 struct object* object_at(uint32_t index);
+/* The queue of messages waiting at a Channel endpoint object. */
+struct queue* object_queue(uint32_t index);
+
+/* Appends a message: the payload is copied now. -1 when the queue is full. */
+int64_t queue_push(
+    struct queue*  q,
+    const uint8_t* payload,
+    uint64_t       size,
+    uint32_t       cap_object,
+    uint32_t       cap_rights);
+/* The oldest message, or NULL when empty. */
+struct message* queue_peek(struct queue* q);
+/* Removes the oldest message; the queue was not empty. */
+void queue_pop(struct queue* q);
 
 #endif /* SV_CAP_H */

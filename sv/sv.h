@@ -13,6 +13,10 @@ _Noreturn void sv_die(const char* msg);
 uint64_t sv_now_ns(void);
 /* When the cells started running: the wall clock in every cell's summary. */
 extern uint64_t sv_start_ns;
+/* Every cell, for delivery: a send looks for the holder that is waiting. */
+struct cell;
+extern struct cell sv_cells[];
+extern uint32_t    sv_cell_count;
 
 #define SV_EXIT_CELL_DEAD 1
 #define SV_EXIT_SV_ERROR  2
