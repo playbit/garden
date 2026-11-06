@@ -4,11 +4,11 @@
  * load and sv must print it and exit non-zero. */
 #include "cell/cell.h"
 
-void cell_main(const struct sys_boot_info *boot) {
-  (void)boot;
-  cell_write("fault: loading from address 0\n", 30);
-  volatile uint64_t *p = (volatile uint64_t *)0;
-  uint64_t v = *p;
-  cell_write("not reached\n", 12);
-  cell_exit((int64_t)v);
+void cell_main(const struct sys_boot_info* boot) {
+    (void)boot;
+    cell_write("fault: loading from address 0\n", 30);
+    volatile uint64_t* p = (volatile uint64_t*)0;
+    uint64_t           v = *p;
+    cell_write("not reached\n", 12);
+    cell_exit((int64_t)v);
 }
