@@ -16,6 +16,8 @@
 #define LINUX_NR_write         64
 #define LINUX_NR_exit_group    94
 #define LINUX_NR_clock_gettime 113
+#define LINUX_NR_reboot        142
+#define LINUX_NR_getpid        172
 #define LINUX_NR_mmap          222
 
 #define LINUX_AT_FDCWD        (-100)  /* <linux/fcntl.h> */
@@ -32,6 +34,12 @@
 #define LINUX_ENOEXEC         8       /* <asm-generic/errno-base.h> */
 #define LINUX_EFAULT          14      /* <asm-generic/errno-base.h> */
 #define LINUX_ENOSYS          38      /* <asm-generic/errno.h> */
+
+/* <linux/reboot.h>: the two magic words every reboot call carries (the
+ * kernel rejects the call without them) and the one command sv uses. */
+#define LINUX_REBOOT_MAGIC1        0xfee1dead
+#define LINUX_REBOOT_MAGIC2        672274793
+#define LINUX_REBOOT_CMD_POWER_OFF 0x4321FEDC
 
 struct linux_timespec { /* struct __kernel_timespec, <linux/time_types.h> */
     int64_t sec;
@@ -80,6 +88,22 @@ static inline int64_t linux_mmap(uint64_t len, int64_t prot, int64_t flags, int6
 
 static inline int64_t linux_clock_gettime(int64_t clock, struct linux_timespec* ts) {
     return linux_call6(LINUX_NR_clock_gettime, clock, (int64_t)(uintptr_t)ts, 0, 0, 0, 0);
+}
+
+static inline int64_t linux_getpid(void) {
+    return linux_call6(LINUX_NR_getpid, 0, 0, 0, 0, 0, 0);
+}
+
+/* Powers the machine off; returns only on failure, with -errno. */
+static inline int64_t linux_reboot_power_off(void) {
+    return linux_call6(
+        LINUX_NR_reboot,
+        LINUX_REBOOT_MAGIC1,
+        LINUX_REBOOT_MAGIC2,
+        LINUX_REBOOT_CMD_POWER_OFF,
+        0,
+        0,
+        0);
 }
 
 static inline _Noreturn void linux_exit_group(int64_t code) {

@@ -6,6 +6,11 @@
  * ring header, boots one vCPU at the image and serves the ring on every
  * doorbell until the cell exits or dies.
  *
+ * As PID 1 of the Garden image (docs/m1.md 1.2) with no image on the command
+ * line, it says so and powers the machine off: enough to prove the boot. The
+ * init lifecycle proper (images from argv, the share, power-off after the
+ * last cell) is M1 step 3.
+ *
  * Everything read from the cell's RAM is untrusted: every IPA is bounds
  * checked, every op validated, every unknown value rejected.
  *
@@ -272,11 +277,22 @@ static void drain(void) {
     __asm__ volatile("dmb ish" ::: "memory"); /* results and tail before the vCPU resumes */
 }
 
+/* PID 1 never returns: the kernel panics if init exits. Powering off is the
+ * only way out, and the result of a run is what was printed before it. */
+static _Noreturn void init_power_off(void) {
+    print_str(SV_STDERR, "sv: init: no images, powering off\n");
+    (void)linux_reboot_power_off();
+    die("reboot(POWER_OFF) returned");
+}
+
 _Noreturn void sv_main(uint64_t* initial_sp);
 
 _Noreturn void sv_main(uint64_t* initial_sp) {
     uint64_t     argc = initial_sp[0];
     const char** argv = (const char**)(initial_sp + 1);
+    if (argc == 1 && linux_getpid() == 1) {
+        init_power_off();
+    }
     if (argc != 2) {
         die("usage: sv <image.bin>");
     }
