@@ -221,11 +221,14 @@ device the account is signed in to.
 ## 7) Portability constraints
 
 - **ISA baseline.** aarch64 everywhere (Pi 5, Apple silicon VMs, Graviton or
-  Ampere hosted VMs) but feature sets differ: SVE, PAC, MTE, LSE atomics. Cells
-  are compiled for ARMv8.2-A with no optional features, and `sv` masks the
-  CPU ID registers so a cell never observes more than the baseline. KVM
-  supports writing the ID registers per VM. **Invariant from M1**, when `sv`
-  first configures a vCPU for real.
+  Ampere hosted VMs) but feature sets differ: SVE, PAC, BTI, MTE. (LSE
+  atomics are ARMv8.1 and present on every target named.) Cells are
+  compiled for the Cortex-A76 feature set, ARMv8.2-A plus FP16, dot
+  product, RCpc, CRC32, LSE and the AES/SHA1/SHA2 extensions, the most
+  generous baseline that still includes the Pi 5 (docs/m1.md section 2.6),
+  and `sv` masks the CPU ID registers so a cell never observes more than
+  the baseline. KVM supports writing the ID registers per VM. **Invariant
+  from M1**, when `sv` first configures a vCPU for real.
 - **Page size.** The dirty log is 4 KiB-granular on the Mac VM and 16 KiB on
   the Pi. The snapshot format is 4 KiB-granular; a 16 KiB host records four
   subpages per dirty page.

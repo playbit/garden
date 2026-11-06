@@ -200,6 +200,11 @@ can read in one sitting to a dependency.
   `-ffreestanding -nostdlib -fno-builtin -fno-stack-protector`. No libc, no
   compiler-rt, no third-party code. If a builtin like `memcpy` is needed, write
   it in `cell/` or `sv/`.
+- Build dependencies beyond clang, lld and llvm-objcopy, accepted for now
+  and to be replaced by tools we build ourselves: the Linux kernel's own
+  host tools (GNU make, flex, bison and whatever `linux/build.sh` checks
+  for), from Homebrew; and on the Mac, `swiftc` for the VZ runner and
+  `hdiutil` for the kernel's case-sensitive build volume. Nothing else.
 - The cell runtime is compiled with `-mgeneral-regs-only`; apps may use SIMD.
 - Code that runs before the MMU is on is written in assembly or compiled with
   `-mstrict-align` in its own file.
