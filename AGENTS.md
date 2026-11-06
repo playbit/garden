@@ -160,9 +160,23 @@ Linux VM on the Mac for now, a Raspberry Pi 5 natively later. Apps are
 written and compiled on the Mac; nothing compiles on the OS itself for now.
 
 The Ubuntu VM below is M0 scaffolding. M1 replaces it with a kernel we build
-plus an initramfs with `sv` as init (idea.md section 6). Do not grow
-dependencies on the distribution: no packages beyond the toolchain, no
-scripts that assume Ubuntu paths or services.
+plus an initramfs with `sv` as init (docs/m1.md section 1); as of M1 step 2
+that image boots and `sv` runs as init, and step 3 moves the cells onto it
+and retires the Lima VM. Do not grow dependencies on the distribution: no
+packages beyond the toolchain, no scripts that assume Ubuntu paths or
+services.
+
+- **The Garden image (M1).** `linux/build.sh` builds the kernel
+  (`_build/linux/Image`) from the pristine stable tarball with
+  `linux/garden.config` on top of `tinyconfig`, on a case-sensitive volume
+  it creates under `_build/`; `./build.sh` runs it when the kernel is
+  missing or the configuration changed, and writes `_build/initramfs.cpio`
+  (`sv` as `/init`, the images under `/apps`) and `_build/vzrun`. Boot:
+  `_build/vzrun _build/linux/Image _build/initramfs.cpio "console=hvc0" 1024 4`
+  (kernel, initramfs, command line, MiB, CPUs, optional directory to share
+  as virtio-fs tag `garden`). `vzrun` exits 0 when the guest powers off and
+  does not parse the console. Until step 3, `sv` as init prints one line and
+  powers off; the cells still run in the Lima VM below.
 
 - **Mac (M3 or later, macOS 15 or later): the `garden` Lima VM.** Config is
   `tools/lima.yaml`: Ubuntu 24.04 arm64, `vmType: vz`,
@@ -204,10 +218,22 @@ can read in one sitting to a dependency.
   compiler-rt, no third-party code. If a builtin like `memcpy` is needed, write
   it in `cell/` or `sv/`.
 - Build dependencies beyond clang, lld and llvm-objcopy, accepted for now
-  and to be replaced by tools we build ourselves: the Linux kernel's own
-  host tools (GNU make, flex, bison and whatever `linux/build.sh` checks
-  for), from Homebrew; and on the Mac, `swiftc` for the VZ runner and
-  `hdiutil` for the kernel's case-sensitive build volume. Nothing else.
+  and to be replaced by tools we build ourselves. All on the Mac, all
+  checked up front by the script that needs them, which names the package
+  when one is missing:
+  - For the kernel (`linux/build.sh`): GNU make and GNU sed from Homebrew
+    (`make`, `gnu-sed`; macOS ships make 3.81 where the kernel needs 4, and
+    the kernel's `arch/arm64/tools/gen-kernel-hwcaps.sh` uses GNU sed's `\+`,
+    which BSD sed turns into a silently wrong header); flex and bison as
+    shipped with the Xcode Command Line Tools; `curl`, `shasum` and
+    `hdiutil` from macOS. Homebrew LLVM 22 ships lld as its own formula
+    (`lld`). The kernel's host programs also include three libc headers
+    macOS lacks, which `linux/host/` provides (`elf.h`, mirrored from the
+    ELF ABI; `byteswap.h`; `endian.h`), plus four host-only defines on
+    `HOSTCFLAGS` explained in the script. No patch to the kernel.
+  - For the VZ runner (`build.sh`): `swiftc` and `codesign` from the Xcode
+    Command Line Tools.
+  - Nothing else.
 - The cell runtime is compiled with `-mgeneral-regs-only`; apps may use SIMD.
 - Code that runs before the MMU is on is written in assembly or compiled with
   `-mstrict-align` in its own file.
