@@ -1,0 +1,189 @@
+os (working name) is a clean-slate operating system for aarch64 in which every
+app is a hardware virtual machine, the kernel is capability-based like the
+Playbit runtime, the whole desktop is a queryable graph, and the software is
+written by AI tools for people who are both its users and its developers.
+Read [idea.md](idea.md) first. It is the design and the plan; this file is how
+to work on it.
+
+> **Delete superseded unreleased shapes.** Nothing is released yet, so there
+> are no compatibility obligations. When a shape (an op, a struct, a layout, a
+> script) is superseded, remove it and its tests, docs and constants in the
+> same change. Do not keep aliases, fallbacks or migration code for abandoned
+> shapes. The exception is data a person has stored: once persistent objects
+> exist (M2), their on-disk formats get a written compatibility contract before
+> anyone keeps data in them.
+
+## 1) Project overview
+
+The system is a host **supervisor** (`sv`) that owns **cells**: one hardware VM
+per app, running at EL1 with its own stage-1 page tables, talking to `sv` only
+through shared-memory rings and a doorbell. Capabilities, memory objects,
+channels, the scene graph and persistence all live in `sv`. The host is Linux
+with KVM today; the design keeps that behind a thin layer so it can be replaced.
+
+Everything at the foundation is ours: freestanding C and assembly, no libc, no
+third-party code. Interfaces are not code: Linux UAPI headers, the Arm
+Architecture Reference Manual and the KVM API document are fine to read and
+mirror. The toolchain (clang, lld, llvm-objcopy) is a build dependency, not
+part of the system.
+
+Repository layout:
+
+```
+abi/abi.h             the ABI between sv and cells, single source of truth
+sv/                   host supervisor (Linux/KVM)
+cell/                 cell runtime linked into every app
+apps/<name>/          apps, each a flat binary image
+build.sh              builds everything, nothing else does
+docs/                 maintained documentation and measurements
+```
+
+## 2) Engineering principles (normative)
+
+These are implementation constraints, not suggestions.
+
+### 2.1 KISS
+
+- Prefer straight-line control flow over cleverness. No metaprogramming, no
+  macro DSLs, no X-macros unless a table is the only honest representation.
+- Prefer explicit `switch` on an enum and typed structs over dynamic behavior.
+- Keep error paths obvious and localized.
+
+### 2.2 YAGNI
+
+- Do not add ops, flags, config, command-line arguments or features without a
+  concrete caller in the same change.
+- No speculative abstractions. The layer that hides KVM exists because idea.md
+  names a second host; nothing else gets a layer until it has two users.
+- Unsupported paths are explicit: return a negative error or terminate with a
+  message. Never a silent no-op.
+
+### 2.3 DRY and the rule of three
+
+- Duplicate small local logic when it preserves clarity.
+- Extract shared helpers only after the third repetition of a stable pattern.
+- `abi/abi.h` is the one shared thing by design. Both `sv` and `cell` include
+  it; neither redefines anything in it.
+
+### 2.4 Fail fast, explicit errors
+
+- `sv` treats everything it reads from a cell as untrusted input: bounds-check
+  every IPA, validate every op, reject unknown flags, never trust a length.
+- A bug in `sv` terminates `sv` with a message. A bug in a cell terminates
+  that cell with a printed fault record. Neither continues in a broken state.
+- Never silently broaden what a cell can do.
+
+### 2.5 Measurement is part of the work
+
+- Any change on the cell-to-`sv` path (ring, doorbell, exit handling, MMU
+  setup) is measured with `apps/hello` before and after, and the numbers go in
+  `docs/measurements.md` with machine, kernel, host page size and whether the
+  host was nested.
+- Never label an unmeasured path as fast. Never relax a budget silently.
+
+### 2.6 Tiger Style
+
+The supervisor and the cell runtime follow TigerBeetle's
+[TIGER_STYLE](https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/TIGER_STYLE.md),
+which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
+
+- **Tiers.** Tier A: `abi/`, `sv/`, `cell/` (a violated invariant means a cell
+  escapes, data is corrupted, or authority is bypassed). Tier B: `build.sh`,
+  `docs/`, tooling. Tier C and exempt: `apps/` and examples; write those in
+  plain idiomatic code without assertions or limits added just to satisfy this
+  section.
+- **Simple, explicit control flow.** No recursion. Every loop has an obvious
+  bound. No function longer than about 70 lines.
+- **Fixed limits, static allocation.** Every queue, table and buffer in `sv`
+  and `cell` has a compile-time maximum. Allocate at startup; no allocation in
+  steady state on the cell-to-`sv` path.
+- **Assert.** Assert preconditions and postconditions. Pair assertions across
+  a boundary (what the writer guaranteed, what the reader checks). An
+  assertion failure terminates; it is never caught.
+- **Handle every error.** Every syscall and ioctl result is checked. There is
+  no `unwrap` in C; do not reinvent one with a macro that ignores results.
+- **No undefined behavior as a feature.** `-Wall -Wextra -Werror`. Build with
+  UBSan and ASan whenever process mode exists.
+- **Names and sizes.** Sizes in bytes unless the name says otherwise. Fixed
+  width integers everywhere. No implicit narrowing.
+
+## 3) Agent workflow (required)
+
+1. **Read before write.** Read `idea.md`, `abi/abi.h` and the code you are
+   changing before editing. Read the relevant Arm ARM or KVM API section
+   before touching MMU, exception or KVM code; cite the section in a comment.
+2. **Scope.** One concern per change. Name the milestone (M0, M1, ...) and the
+   acceptance criterion the change serves. No mixed feature + refactor + infra
+   patches.
+3. **Minimal patch.** Apply KISS, YAGNI and the rule of three explicitly.
+4. **Test.** The test is running it: build, run `apps/hello` in the Linux VM
+   (and on the Pi when available), check the acceptance criteria in idea.md.
+   Add a test only when the confidence gained justifies its ongoing cost; a
+   deliberate-fault app is a test, a unit-test framework is not (yet). Remove
+   obsolete tests when removing behavior. Do not add tests whose only purpose
+   is to keep deleted code absent.
+5. **Incremental.** The program works at every step. A change that leaves
+   `./build.sh` or `apps/hello` broken is not done.
+6. **Version control.**
+   - Commit messages state what changed and why in plain language.
+   - Put the URI of the agent chat used for the change in every PR
+     description as inline code.
+   - Before committing, `./build.sh` passes with `-Werror` and `apps/hello`
+     runs. Before pushing or opening a PR, every failure is fixed.
+   - Serialize git index writes: never run `git add`, `git commit`, `git rm`,
+     `git mv` or similar in parallel.
+7. **Diagrams.** Include Mermaid diagrams in design documents and PR
+   descriptions whenever there is a mechanism to explain: memory maps,
+   protocols, exit handling, state transitions. Keep them consistent with the
+   prose and update them when the design changes. Use `#59;` instead of `;`
+   in edge labels.
+8. **Keep task records local.** Do not commit run logs, benchmark dumps,
+   screenshots or other execution artifacts unless asked. Summarize results
+   in `docs/measurements.md` (numbers) or the PR description (everything
+   else). Check the staged diff for artifacts before committing.
+9. **High blast radius.** `abi/abi.h`, the guest memory map, the exception
+   vectors, the MMU setup and anything that decides what a cell may touch are
+   high blast radius. Flag changes to them clearly in the PR description with
+   links to the exact lines, and ask for human review.
+10. **Screenshots.** Once there is a compositor, include before/after
+    screenshots for any change to what is drawn.
+
+## 4) Building and running
+
+`cell/` and `apps/` build on macOS directly with Homebrew LLVM. `sv` needs
+`<linux/kvm.h>` to build and `/dev/kvm` to run, so it builds and runs inside a
+Linux VM on the Mac or natively on a Raspberry Pi 5. Apps are written and
+compiled on the Mac; nothing compiles on the OS itself for now.
+
+- **Mac (M3 or later, macOS 15 or later).** A Linux VM with nested
+  virtualization enabled, for example Lima with `vmType: vz` and
+  `nestedVirtualization: true`, mounting `~/playbit/os` writable. Inside the
+  VM: `clang`, `lld`, `llvm`, `linux-libc-dev` (for `<linux/kvm.h>`). Verify
+  `ls -l /dev/kvm` and `dmesg | grep -i kvm` before blaming the code. Edit on
+  the Mac, build and run in the VM.
+- **Raspberry Pi 5.** Raspberry Pi OS 64-bit; the default kernel uses 16 KiB
+  pages and has KVM. Same build commands.
+- **Build:** `./build.sh`. It produces `sv` (Linux only) and
+  `apps/*/<name>.bin` (anywhere clang and lld are installed). No make, cmake
+  or cargo.
+- **Run:** `./sv apps/hello/hello.bin`.
+- **Measure:** `apps/hello` prints the synchronous and batched round-trip
+  numbers. Record them per section 2.5.
+
+Keep the codebase small, direct and easy to audit. Prefer a hundred lines you
+can read in one sitting to a dependency.
+
+## 5) Code constraints
+
+- Strict C11 (`-std=c11`, freestanding) and aarch64 assembly.
+  `-ffreestanding -nostdlib -fno-builtin -fno-stack-protector`. No libc, no
+  compiler-rt, no third-party code. If a builtin like `memcpy` is needed, write
+  it in `cell/` or `sv/`.
+- The cell runtime is compiled with `-mgeneral-regs-only`; apps may use SIMD.
+- Code that runs before the MMU is on is written in assembly or compiled with
+  `-mstrict-align` in its own file.
+- All constants of the guest memory map and the ring live in `abi/abi.h` with
+  a comment saying why the value is what it is.
+- Pointers crossing the cell boundary are IPAs, carried as `uint64_t`, never
+  as C pointers, and are bounds-checked by `sv` before use.
+- The working name is `os`. Do not spend time on a name before M1.

@@ -1,0 +1,481 @@
+# os (working name) — idea and plan
+
+Status: idea, pre-M0. Date: 2026-11-05. Owner: Rasmus.
+
+A clean-slate operating system for aarch64 (Raspberry Pi 5, and virtualized on
+Apple silicon) in which every app is a hardware virtual machine, the kernel is
+capability-based in the same way as the Playbit runtime, the whole desktop is a
+queryable graph rather than pixels, and the software is written by AI tools for
+people who are both the users and the developers.
+
+## 1) Goals and constraints
+
+- Clean slate. No existing software runs on it, nothing needs to be compatible.
+- Developers and users are the same people. Everyone is expected to make or
+  modify software for it, mostly by asking an AI.
+- Built for AI tools: the entire desktop environment is inspectable as a graph
+  or tree of typed information, not just pixels.
+- Apps are plain aarch64 (AAPCS) code. Isolation is hardware virtualization
+  including the MMU (stage-2 translation), not Wasm or a software sandbox.
+- Minimal or zero third-party code at the foundation. No GNU userland, no
+  libc. Small, focused, auditable.
+- Capability-based kernel, like Playbit's runtime (handle tables, rights masks,
+  one scalar call convention, explicit errors).
+- Runs on a Raspberry Pi 5 (BCM2712, Cortex-A76, GIC-400, VideoCore VII) and
+  as a VM on a Mac.
+- GPU API: a WebGPU-shaped API (or something custom) over Vulkan 1.3.
+- Apps can interoperate. Apps hot reload.
+
+## 2) Architecture
+
+```mermaid
+flowchart TB
+  subgraph host["Host: today Linux + KVM at EL2. Later: own EL2 hypervisor or seL4 with Linux caged as a driver domain"]
+    SV["sv — supervisor, no libc<br/>capability tables, memory objects, channels, scheduling policy, inspector"]
+    SCENE["scene graph compositor (DRM/KMS)"]
+    GPU["GPU service (WebGPU subset over Vulkan)"]
+    STORE["persistent object store (NVMe)"]
+  end
+  subgraph cells["Cells — one hardware VM each, EL1, own stage-1 page tables"]
+    A["app A<br/>cell runtime + app code"]
+    B["app B"]
+    T["toolchain cell (later)"]
+  end
+  A -- "rings + doorbell" --> SV
+  B -- "rings + doorbell" --> SV
+  T -- "rings + doorbell" --> SV
+  SV --> SCENE
+  SV --> GPU
+  SV --> STORE
+  A <-. "shared Memory object (capability)" .-> B
+```
+
+### Vocabulary
+
+- **Cell**: one app instance = one hardware VM with one or more vCPUs. Runs at
+  EL1 "flat" (no EL0 inside the cell to start with). Contains the *cell
+  runtime* (exception vectors, stage-1 page tables, allocators, the hypercall
+  shim, ~1-2k lines) plus the app's code.
+- **Supervisor (`sv`)**: the host program that owns all cells. It is the kernel
+  from the app's point of view: it holds every capability table, every memory
+  object, every channel. On Linux it is a single static no-libc process that
+  drives KVM. It parses memory written by cells, so everything it reads from a
+  cell is untrusted input.
+- **Capability**: a slot in a cell's handle table that names an object with a
+  rights mask. Handle encoding is Playbit's: opaque positive 63-bit integer,
+  slot index in bits 0..31, reuse generation in bits 32..62, bit 63 zero, index
+  zero and generation zero invalid. Generations never wrap. Object kinds to
+  start: Memory (mappable region with rights), Channel (messages that carry
+  capabilities), Signal (doorbell into a cell), Timer, and service
+  capabilities (scene, gpu, input, inspector).
+- **Memory object**: host-owned pages that a cell maps into its guest-physical
+  (IPA) space via a capability. Sharing a Memory object between two cells is
+  the interop primitive: `sv` maps the same host pages into both stage-2
+  tables. A "file" is a Memory object backed by storage.
+- **Ring + doorbell**: how a cell talks to `sv`. A cell writes operation slots
+  into a shared ring and writes to a doorbell address, which traps. One
+  doorbell can carry many operations. This mirrors `pb_syscall(ctx, op,
+  a..f) -> i64`: positive handle, zero for status-only success, negative error.
+- **Scene graph**: apps never own pixels. An app owns a subtree of a retained
+  scene graph (rects, text, images, GPU-surface nodes) submitted over its ring.
+  The compositor renders. The scene graph *is* the desktop, so inspection is
+  free. (Precedents: Fuchsia Scenic, Core Animation render server.)
+- **Inspector**: a capability that lets AI tools read the capability graph,
+  memory objects, and the scene tree as one uniform tree of typed records with
+  stable IDs.
+
+## 3) Decisions (with the one reason that matters)
+
+1. **One level of virtualization.** The OS runs at EL2, cells at EL1. The Pi 5
+   boots the kernel at EL2 and KVM works there. Cortex-A76 has no FEAT_NV so
+   nothing can nest *on* the Pi, and nothing needs to. "Nested" only comes up
+   when the whole OS runs as a VM on a Mac (M3 or later, macOS 15 or later).
+2. **Linux + KVM as the host now; Linux caged later.** seL4 has Pi 5 support
+   (kernel, Microkit, hyp mode) but no SMMU support and no display/GPU drivers,
+   so Linux would run as a driver VM anyway. Make Linux the host today and keep
+   every KVM/DRM/input call behind a thin layer (`vm_create`, `vm_map`,
+   `vm_run`, `present`, `input_poll`) so that moving to seL4 or an own EL2
+   hypervisor with Linux as a caged driver domain is a port of that layer.
+   Android's AVF/pKVM is the production precedent for the end state.
+3. **Rings, not calls.** A VM exit costs microseconds (more when nested). Every
+   interface is shared-memory ring + doorbell so that work batches. Scene-graph
+   diffs and GPU command buffers batch naturally.
+4. **Cells run EL1-flat.** No EL0 inside the cell for now. The hardware boundary
+   is the sandbox; the cell runtime is a library, not a kernel.
+5. **Scene graph, not pixels.** See vocabulary. GPU-heavy apps get a surface
+   node that references a texture they render into.
+6. **WebGPU-shaped GPU API over Vulkan.** WebGPU was designed to be remoted
+   across a privilege boundary (Chrome encodes in the renderer, executes in the
+   GPU process over `dawn_wire`), which is exactly cell to host GPU service.
+   Implement a subset: buffers, textures, bind groups, render and compute
+   pipelines, WGSL. V3DV exposes Vulkan 1.3 on the Pi 5 (Mesa 24.3+). Mesa is
+   the one chunk of third-party code that cannot be avoided; cage it in the
+   GPU service and do not let it shape the system.
+7. **Hot reload = state/code split.** A cell is a durable state Memory object
+   plus a transient code image. Reload tears the VM down, boots a new one and
+   maps the same state back. Schema migration when layouts change is written
+   by AI like everything else.
+8. **Two halves of the address space: volatile and persistent.** See section 5.
+   Direction, not M0.
+9. **Language for the core: strict C11 (clang + lld). Decided.** `abi/`,
+   `sv/` and `cell/` are C11 and assembly. One toolchain, and the ABI is
+   literally C structs. The supervisor's untrusted-input parsing is the place
+   where a safer language would pay off; that gets fuzzing and sanitizers in
+   process mode rather than a second language. The app language is open and
+   is a separate question (section 7); for now apps are cross-compiled on
+   macOS, and nothing in the OS depends on which language produced them.
+10. **Third-party code policy.** None at the foundation. Interfaces are not
+    code: Linux UAPI headers for ioctl numbers and structs, the Arm ARM, the
+    KVM API document. The toolchain (clang, lld, llvm-objcopy) is a build
+    dependency, not part of the system.
+
+## 4) M0 — the smallest piece that proves the bet
+
+M0 proves that "every app is a hardware VM and the whole ABI is hypercalls" is
+viable, and measures the cost. It is one host program, one cell image, one
+ring, five operations, and a number.
+
+### Components
+
+```
+os/
+  AGENTS.md
+  idea.md               this file
+  abi/abi.h             the ABI, single source of truth, shared by sv and cell
+  sv/                   host supervisor for Linux/KVM, freestanding C + asm
+  cell/                 cell runtime, freestanding C + asm, linker script
+  apps/hello/           first app, links against cell/
+  build.sh              clang + lld, produces sv and apps/hello/hello.bin
+  docs/measurements.md  numbers, with machine and mode
+```
+
+### Guest memory map (IPA)
+
+```
+CELL_RAM_IPA    0x4000_0000          RAM memslot, CELL_RAM_SIZE = 64 MiB (M0 constant)
+DOORBELL_IPA    0x0900_0000          no memslot, any write exits to sv (KVM_EXIT_MMIO)
+BOOT_INFO_IPA   RAM end - 0x20000    one page, written by sv before boot
+RING_IPA        RAM end - 0x10000    64 KiB: 64-byte header + 1023 slots
+STACK_TOP       BOOT_INFO_IPA        grows down, set by cell _start
+entry           CELL_RAM_IPA         image loaded at RAM base, _start is the first byte
+```
+
+At entry: EL1h, MMU off, caches off, x0 = BOOT_INFO_IPA, DAIF masked.
+
+```c
+struct abi_boot_info {
+  uint64_t magic;              // ABI_BOOT_MAGIC
+  uint64_t ram_ipa, ram_size;
+  uint64_t ring_ipa, ring_size;
+  uint64_t doorbell_ipa;
+  uint64_t reserved[2];
+};
+
+struct abi_slot {              // 64 bytes
+  uint32_t op;
+  uint32_t flags;              // 0 for now
+  uint64_t a, b, c, d, e, f;   // scalar args, pointers are IPAs into the cell's RAM
+  int64_t  result;             // >= 0 ok or handle, < 0 error
+};
+
+struct abi_ring {              // 64-byte header, then slots
+  uint32_t magic;
+  uint32_t slot_count;
+  uint32_t head;               // written by the cell: slots [tail, head) are pending
+  uint32_t tail;               // written by sv after processing
+  uint8_t  pad[48];
+  struct abi_slot slots[];
+};
+
+struct abi_fault {             // written by the cell's exception handler
+  uint64_t esr, elr, far, spsr;
+  uint64_t x[31];
+  uint64_t sp;
+};
+```
+
+Operations for M0:
+
+| op | name | args | result |
+|---|---|---|---|
+| 0 | NOP | — | 0 (used for the round-trip benchmark) |
+| 1 | WRITE | a = IPA of bytes, b = length | bytes written to sv's stdout, or negative error |
+| 2 | EXIT | a = exit code | does not return |
+| 3 | CLOCK | — | host CLOCK_MONOTONIC in nanoseconds |
+| 4 | PANIC | a = IPA of `abi_fault` | sv prints the record and terminates the cell |
+
+Every IPA argument is bounds-checked by `sv` against the RAM memslot before use.
+Unknown ops return a negative `Unsupported` error. Unused slots must be zero.
+
+### Protocol
+
+```mermaid
+sequenceDiagram
+  participant C as cell (EL1 guest)
+  participant K as KVM
+  participant S as sv (host userspace)
+  C->>C: write slot at head, head = head + 1, dmb ish
+  C->>K: str to DOORBELL_IPA
+  K->>S: KVM_RUN returns KVM_EXIT_MMIO (is_write, phys_addr in doorbell page)
+  S->>S: for each slot in [tail, head): validate, perform, write result
+  S->>S: tail = head
+  S->>K: KVM_RUN
+  K->>C: resume after the str
+  C->>C: read result from the slot
+```
+
+Synchronous use: one slot, one doorbell. Batched use: many slots, one doorbell.
+Same ring, same code. Nothing in M0 is asynchronous: `sv` drains the whole ring
+before resuming the vCPU, so there is no ordering subtlety beyond the `dmb`.
+
+### `sv` (host supervisor)
+
+Freestanding static aarch64 Linux binary. `_start` in assembly, raw `svc #0`
+syscalls (`openat`, `read`, `write`, `mmap`, `ioctl`, `clock_gettime`,
+`exit_group`). No libc, no dynamic linker. M0 may include `<linux/kvm.h>` for
+ioctl numbers and structs; the target state is copies of the needed definitions
+in `sv/kvm_abi.h` and `-nostdinc`.
+
+1. `sv <image.bin>`; read the image.
+2. `open("/dev/kvm")`, `KVM_GET_API_VERSION` must be 12, `KVM_CREATE_VM(0)`.
+3. `mmap` RAM (anonymous, private), `KVM_SET_USER_MEMORY_REGION` slot 0 at
+   `CELL_RAM_IPA`. Align every memslot to 64 KiB so it works on 4K, 16K and
+   64K host kernels (Raspberry Pi OS's default `kernel_2712.img` uses 16 KiB
+   pages).
+4. Copy the image to RAM base. Write `abi_boot_info` and the ring header.
+5. `KVM_CREATE_VCPU(0)`, `mmap` the `kvm_run` area (`KVM_GET_VCPU_MMAP_SIZE`),
+   `KVM_ARM_PREFERRED_TARGET` on the VM fd, then `KVM_ARM_VCPU_INIT` on the
+   vCPU fd with that target and no features.
+6. `KVM_SET_ONE_REG`: `pc = CELL_RAM_IPA`, `x0 = BOOT_INFO_IPA`.
+7. Loop on `KVM_RUN`, switch on `exit_reason`:
+   - `KVM_EXIT_MMIO` write inside the doorbell page: drain the ring. Reads
+     return zero. Anything else: print and terminate.
+   - `KVM_EXIT_SYSTEM_EVENT`: terminate.
+   - `KVM_EXIT_INTR` / `EINTR`: continue.
+   - `KVM_EXIT_FAIL_ENTRY`, `KVM_EXIT_INTERNAL_ERROR`, unknown: dump
+     `pc`, `x0..x30`, `sp`, `pstate` via `KVM_GET_ONE_REG` and terminate.
+8. On `EXIT`: print exit count and wall time, exit with the cell's code.
+
+Not in M0: in-kernel GIC, timers, interrupts into the cell, more than one vCPU,
+more than one cell, persistence, process mode. (Note for M1: the Pi 5 has a
+GIC-400, so the in-kernel vGIC must be created as v3 under a Mac VM and v2 on
+the Pi.)
+
+### `cell` (cell runtime) and `apps/hello`
+
+Freestanding C and assembly for `aarch64-unknown-none-elf`, compiled with
+`-mgeneral-regs-only` (no FP/SIMD in the runtime), linked with a linker script
+that puts `_start` at the first byte, then `llvm-objcopy -O binary`.
+
+`_start`:
+1. Keep x0 (boot info). Set `sp = STACK_TOP`. Zero `.bss`.
+2. Install the exception vector table (`VBAR_EL1`, 2 KiB aligned, 16 entries of
+   0x80 bytes). Every synchronous exception or SError from the current EL saves
+   `x0..x30`, `sp`, `ESR_EL1`, `ELR_EL1`, `FAR_EL1`, `SPSR_EL1` into an
+   `abi_fault`, submits `PANIC`, then loops in `wfi`.
+3. Enable the MMU with an identity map. With the MMU off, memory is treated as
+   Device memory: unaligned accesses fault and nothing is cached, which makes the
+   benchmark meaningless. Two 1 GiB block entries at level 1 are enough:
+   `0x0000_0000..0x3FFF_FFFF` as Device-nGnRnE (covers the doorbell) and
+   `0x4000_0000..0x7FFF_FFFF` as Normal write-back. One level-0 table pointing
+   at one level-1 table, `TTBR0_EL1` only, `TTBR1` disabled (`EPD1`),
+   `T0SZ = 16`, 4 KiB granule, `IPS` = 40 bits, `MAIR_EL1` with attr 0 =
+   `0x00` (Device) and attr 1 = `0xFF` (Normal WB). `tlbi vmalle1`, `dsb sy`,
+   `isb`, then `SCTLR_EL1 |= M | C | I`, `isb`. The table-building code runs
+   before the MMU is on, so write it in assembly or compile that one file with
+   `-mstrict-align`.
+4. Call `cell_main(boot_info)`. If it returns, submit `EXIT(0)`.
+
+Runtime API for apps (all in `cell/cell.h`):
+
+```c
+int64_t hcall(uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f); // one slot, one doorbell
+void    hcall_push(uint32_t op, uint64_t a, ...);  // enqueue without ringing
+void    hcall_flush(void);                        // one doorbell for everything queued
+void    cell_write(const void* p, uint64_t n);     // WRITE
+void    cell_exit(int64_t code);                   // EXIT
+uint64_t cell_ticks(void);                         // CNTVCT_EL0 (isb before the read)
+uint64_t cell_ticks_per_second(void);              // CNTFRQ_EL0
+```
+
+`apps/hello/main.c`:
+1. `cell_write("hello from cell\n")`.
+2. Synchronous benchmark: 1,000,000 × `hcall(NOP)`. Report ns per round trip.
+3. Batched benchmark: 1,000 batches of 1,000 pushed `NOP`s, one flush each.
+   Report ns per operation.
+4. Cross-check elapsed time against two `CLOCK` calls.
+5. `cell_exit(0)`.
+
+### Build
+
+- `sv`: `clang --target=aarch64-linux-gnu -ffreestanding -nostdlib -static
+  -fno-stack-protector -fno-builtin -fno-pic -no-pie -O2 -Wall -Wextra -Werror
+  -fuse-ld=lld`.
+- `cell` + app: `clang --target=aarch64-unknown-none-elf -ffreestanding
+  -nostdlib -fno-builtin -fno-stack-protector -mgeneral-regs-only -O2 -Wall
+  -Wextra -Werror -fuse-ld=lld -T cell/cell.ld`, then `llvm-objcopy -O binary`.
+- `build.sh` builds both and nothing else. No make, no cmake, no cargo.
+
+`cell/` and `apps/` need no Linux headers, so they build on macOS directly with
+Homebrew LLVM (`clang`, `lld`, `llvm-objcopy`). Only `sv` needs `<linux/kvm.h>`
+and `/dev/kvm`, so it builds and runs inside the Linux dev VM (or on the Pi).
+`build.sh` builds whatever the current machine can and says what it skipped.
+
+### Acceptance
+
+1. `./build.sh` succeeds with `-Werror`.
+2. `./sv apps/hello/hello.bin` prints the greeting, both latency numbers and
+   exits 0, in the Linux VM on the Mac (nested) and on a Pi 5 (native).
+3. A deliberate fault in the app (load from address 0) prints a fault record
+   with a sensible `ELR` and exits non-zero.
+4. `sv` is static with no undefined symbols and no interpreter.
+5. The numbers are recorded in `docs/measurements.md` with machine, kernel,
+   host page size, and whether nested.
+
+Expected order of magnitude: single-digit microseconds per synchronous round
+trip on the A76 natively, more under nested virtualization on the Mac. The
+batched number should be two orders of magnitude lower per operation. If it
+is not, the ABI design changes before anything else is built.
+
+## 5) Direction: volatile and persistent halves of the address space
+
+Not in M0. Written down now because it shapes the cell runtime (two
+allocators, two page-table roots) and it is the least understood piece.
+
+aarch64 already splits the virtual address space in two: `TTBR0_EL1` translates
+`0x0000_0000_0000_0000..0x0000_FFFF_FFFF_FFFF` and `TTBR1_EL1` translates
+`0xFFFF_0000_0000_0000..0xFFFF_FFFF_FFFF_FFFF` (48-bit VA, two separate page
+table roots). Addresses like `0x1000_0000_0000_0000` are not valid VAs on this
+architecture (bits 48..63 must be all zero or all one), so the split is:
+
+- **Low half, TTBR0: volatile.** Code, stacks, scratch heaps, caches, decoded
+  images, GPU staging. Rebuilt on every boot and every hot reload.
+- **High half, TTBR1: persistent.** The app's document: the state that makes it
+  a living document. Survives reboots. Mapped to NVMe.
+- Test for "is this pointer persistent" is the sign bit: one instruction.
+
+Design, as currently intended:
+
+- A **persistent object** has a 128-bit ID and a fixed virtual address range in
+  the high half, assigned once by `sv` and never reused. The same object has
+  the same VA in every cell that maps it (a single address space for the
+  persistent half, like Opal/Mungi, but only for that half). Raw pointers from
+  one persistent object into another are therefore valid forever, with no
+  swizzling and no relocation.
+- Objects are backed by files on NVMe (a directory of files at first, a custom
+  layout later) and mapped lazily through the host page cache. A cell maps an
+  object by capability; `sv` maps the host pages into the cell's stage-2 at an
+  IPA window and the cell runtime maps that window in its TTBR1 tables.
+- **Commit, not msync.** Persistence is explicit: `commit(object)` on request,
+  on quiesce, before hot reload. `sv` reads the KVM dirty-page log for the
+  object's memslot (`KVM_MEM_LOG_DIRTY_PAGES` / `KVM_GET_DIRTY_LOG`), appends
+  the dirty pages to the object's log, `fsync`s, then atomically advances the
+  object's root. Readers after a crash see the last committed generation,
+  never a torn page. Copy-on-commit, like LMDB or ZFS, at host page
+  granularity.
+- **Rules for persistent memory**: no pointers into the volatile half, no
+  function pointers. Use type IDs and offsets; the runtime resolves. In debug
+  builds the commit scans dirty pages for aligned words that look like volatile
+  pointers into mapped regions and refuses the commit.
+- Persistent objects are **typed records with a schema**, which makes them
+  inspectable by the same inspector that reads the scene graph, and lets the
+  commit-time check and schema migration be precise instead of conservative.
+- Kept in reserve: Twizzler-style invariant pointers (per-object foreign object
+  table, pointers as `(table index, offset)`) if sharing objects across devices
+  with independent VA allocation turns out to matter more than raw pointers.
+  A cheaper middle ground is to partition the high half by device so that VA
+  assignment is local and pointers still travel with replication.
+
+Constraints that bound this: the KVM IPA space defaults to 40 bits (1 TiB), so
+the amount of persistent data *mapped at once* per cell is bounded even though
+the global persistent VA space is 47 bits; the host page size (16 KiB on
+Raspberry Pi OS by default) is the dirty-log and write-amplification
+granularity.
+
+## 6) Milestones after M0
+
+1. **M1** Two cells, Channel with capability transfer, Signal into a cell
+   (in-kernel vGIC, v3 under a Mac VM, v2 on the Pi), a shared Memory object
+   between the cells.
+2. **M2** Persistent objects: TTBR1 half, two allocators in the cell runtime,
+   commit via dirty logging, reboot and the state is still there.
+3. **M3** Scene graph compositor on DRM/KMS; cells submit nodes over the ring.
+4. **M4** Input routing by capability.
+5. **M5** Inspector: one query API over capabilities, memory objects, scene
+   tree.
+6. **M6** GPU surface nodes with the WebGPU subset over host Vulkan; WGSL
+   compiler.
+7. **Process mode** for the cell ABI (same binary runs as a host process with
+   a trampoline instead of a doorbell) when CI or non-nesting Macs need it.
+8. **Later, maybe:** a toolchain cell, compiling apps on the OS itself. Not a
+   goal for now; apps are cross-compiled.
+
+## 7) Open questions
+
+- **App language.** Apps are written and compiled on another computer (macOS)
+  for now; self-hosting a toolchain on the OS is not a near-term goal. The OS
+  fixes only the contract: a flat aarch64 image, the cell runtime's C API, and
+  `abi/abi.h`. Any language that can emit freestanding aarch64 code against a
+  C ABI qualifies. Candidates: plain C11; HopHop (`rsms/hophop`, which already
+  emits C11, so an aarch64 target is clang against the cell runtime as long as
+  the emitted code's runtime needs stay libc-free); a new LLM-native language
+  designed for this OS; OCaml (precedent: MirageOS unikernels run OCaml on a
+  small freestanding C runtime). Decide when there is a second app.
+- **Rust or Zig for `sv` later?** Rust (`no_std`, zero crates) would pay off
+  on untrusted-input parsing in `sv` and on typed persistent pointers, and
+  fights the persistent-memory model (ownership assumes one process lifetime).
+  Zig's explicit allocators fit the two-allocator model well but the language
+  still moves. Not before M1, and only with evidence from fuzzing.
+- **Name.** Not yet. Do not bikeshed before M1.
+- **Persistent VA allocation across devices.** See section 5.
+- **Multiple vCPUs per cell** or single vCPU with async rings. Start single.
+- **Where the compositor and GPU service live**: host processes, or
+  privileged cells. Host processes first.
+
+## 8) Risks
+
+- A chatty ABI makes everything slow. Rings and batching are the design
+  answer; M0's numbers are the test.
+- Nested virtualization on the Mac adds exit overhead and needs M3+ with macOS
+  15+. Process mode is the fallback for dev machines that cannot nest.
+- The GPU driver is the one place that cannot be clean-slate. Isolate it.
+- Persistent memory without a crash-consistency story is corruption waiting to
+  happen. Commit via dirty logging is the answer; it must land with M2, not
+  after.
+- The scene graph can become a second DOM that AI cannot fit in context. Keep
+  node types few and boring.
+- Agent-written C silently corrupting persistent data. Debug-build commit
+  checks, sanitizers in process mode, fuzzing of everything `sv` parses.
+
+## 9) Dev environment
+
+- **Mac (M3 or later, macOS 15 or later):** a Linux VM with nested
+  virtualization so that KVM works inside it. Lima with the `vz` backend and
+  `nestedVirtualization: true` is the straightforward path. Mount `~/playbit/os`
+  into the VM, build `sv` and run there. Verify with `ls -l /dev/kvm` and
+  `dmesg | grep -i kvm` inside the VM. Cell images build on the Mac itself.
+- **Raspberry Pi 5:** Raspberry Pi OS 64-bit. The default kernel
+  (`kernel_2712.img`) uses 16 KiB pages; KVM is enabled. Verify `/dev/kvm`
+  exists. NVMe via the PCIe connector for the persistence work later.
+- **Toolchain:** clang, lld, llvm-objcopy. Nothing else.
+
+## 10) Precedents and references
+
+- Android Virtualization Framework / pKVM / microdroid: apps as VMs in
+  production, Linux as a driver domain under a small EL2 hypervisor.
+- seL4 + Microkit + libvmm: a verified capability microkernel with VM support
+  on the Pi 5; the candidate for the caged-Linux end state.
+- Fuchsia Scenic, Apple's Core Animation render server: retained scene graph
+  across a privilege boundary.
+- Chrome's `dawn_wire`: WebGPU as a remote protocol.
+- Solo5 (`hvt` tender on KVM, MMIO hypercalls on aarch64, unikernels as
+  guests): the closest existing analog to `sv` plus the cell runtime, and what
+  MirageOS uses to run OCaml without an OS underneath.
+- Twizzler (UC Santa Cruz): objects with 128-bit IDs, invariant pointers,
+  persistent memory as the primary abstraction.
+- Opal, Mungi, Nemesis: single-address-space operating systems.
+- Playbit runtime: `docs/runtime-capabilities.md` and
+  `docs/internal/native-syscall-abi.md` in `~/playbit/archipelago` for the
+  capability table and the scalar syscall contract this design reuses.
+- TigerBeetle TIGER_STYLE and NASA/JPL "The Power of Ten" for how the
+  supervisor and cell runtime are written (see AGENTS.md).
