@@ -60,6 +60,46 @@
  * 4 KiB, 16 KiB and 64 KiB host kernels. */
 #define SYS_MEMSLOT_ALIGN SYS_U64(0x10000)
 
+/* ---- Capabilities (docs/m1.md 2.1) ------------------------------------ */
+
+/* Slots per cell, and objects in all of sv; both tables are allocated at
+ * startup and nothing is freed in M1. */
+#define SYS_CAP_SLOTS   64
+#define SYS_OBJECTS_MAX 64
+
+/* A handle names a slot of the cell's table: the index in bits 0..31, the
+ * slot's generation in bits 32..62, bit 63 zero so that a handle is a
+ * positive int64_t result. Index 0 and generation 0 are invalid. A slot's
+ * generation changes every time it is allocated and is never reused, so a
+ * handle to a retired slot stays invalid forever. */
+#define SYS_HANDLE(generation, index) (((generation) << 32) | (index))
+#define SYS_HANDLE_INDEX(h)           ((h) & SYS_U64(0xffffffff))
+#define SYS_HANDLE_GENERATION(h)      ((h) >> 32)
+
+#define SYS_OBJ_MEMORY 1 /* host pages a cell maps (docs/m1.md 2.2) */
+
+#define SYS_RIGHT_READ  0x1 /* Memory: the cell may read the pages */
+#define SYS_RIGHT_WRITE 0x2 /* Memory: the cell may write them     */
+
+/* ---- Memory objects and the window region ----------------------------- */
+
+/* Object sizes are multiples of the smallest page any host has. */
+#define SYS_PAGE_SIZE SYS_U64(0x1000)
+
+/* The pool sv maps at startup and carves Memory objects from, never freed in
+ * M1. Each object takes a whole number of SYS_MEMSLOT_ALIGN units so that it
+ * can be a memslot on any host page size, like RAM above. */
+#define SYS_MEMORY_POOL_SIZE SYS_U64(0x4000000) /* 64 MiB */
+
+/* Where mapped objects appear inside a cell: 64 MiB at 2 GiB, above RAM and
+ * below the 40-bit IPA limit, one whole level-1 entry of the cell's stage-1
+ * map. sv picks each object's IPA inside it, SYS_MEMSLOT_ALIGN aligned; the
+ * cell runtime installs the pages from a static pool of one level-3 table
+ * per 2 MiB (docs/m1.md 2.5). */
+#define SYS_WINDOW_IPA    SYS_U64(0x80000000)
+#define SYS_WINDOW_SIZE   SYS_U64(0x4000000)
+#define SYS_WINDOW_TABLES 32
+
 /* ---- Ring layout ------------------------------------------------------ */
 
 /* 64-byte header, then 64-byte slots: (64 KiB - 64) / 64 = 1023 slots. */
@@ -109,20 +149,31 @@
 
 /* ---- Operations ------------------------------------------------------- */
 
-#define SYS_OP_NOP   0 /* no args. result 0. The round-trip benchmark.       */
-#define SYS_OP_WRITE 1 /* a = IPA of bytes, b = length. result = bytes       */
-                       /* written to sv's stdout, or a negative error.       */
-#define SYS_OP_EXIT  2 /* a = exit code. Does not return.                    */
-#define SYS_OP_CLOCK 3 /* no args. result = host CLOCK_MONOTONIC in ns.      */
-#define SYS_OP_PANIC 4 /* a = IPA of a struct sys_fault. sv prints the       */
-                       /* record and terminates the cell. Does not return.   */
+#define SYS_OP_NOP   0      /* no args. result 0. The round-trip benchmark.       */
+#define SYS_OP_WRITE 1      /* a = IPA of bytes, b = length. result = bytes       */
+                            /* written to sv's stdout, or a negative error.       */
+#define SYS_OP_EXIT  2      /* a = exit code. Does not return.                    */
+#define SYS_OP_CLOCK 3      /* no args. result = host CLOCK_MONOTONIC in ns.      */
+#define SYS_OP_PANIC 4      /* a = IPA of a struct sys_fault. sv prints the       */
+                            /* record and terminates the cell. Does not return.   */
+#define SYS_OP_MEM_CREATE 5 /* a = size, a multiple of SYS_PAGE_SIZE.        */
+                            /* result = a Memory handle with READ and WRITE. */
+#define SYS_OP_MEM_MAP 6    /* a = Memory handle, b = IPA of a struct        */
+                            /* sys_mem_info that sv fills. result = IPA of   */
+                            /* the window the object is now visible at, with */
+                            /* the handle's rights. Mapping a handle again   */
+                            /* returns the same IPA.                         */
 
 /* ---- Errors (negative results) ---------------------------------------- */
 
-#define SYS_E_INVALID     (-1) /* nonzero flags, or a nonzero undefined arg */
-#define SYS_E_UNSUPPORTED (-2) /* unknown op                                */
-#define SYS_E_BOUNDS      (-3) /* an IPA range is not inside the cell's RAM */
-#define SYS_E_IO          (-4) /* the host write failed                     */
+#define SYS_E_INVALID (-1)     /* nonzero flags, a nonzero undefined arg, a bad */
+                               /* size, or a handle that is not valid, current */
+                               /* and of the kind the op wants                 */
+#define SYS_E_UNSUPPORTED (-2) /* unknown op                                   */
+#define SYS_E_BOUNDS      (-3) /* an IPA range is not inside the cell's RAM    */
+#define SYS_E_IO          (-4) /* the host write failed                        */
+#define SYS_E_FULL        (-5) /* no free slot, object, pool space or window;  */
+                               /* nothing in sv ever waits for one             */
 
 #ifndef __ASSEMBLER__
 
@@ -161,6 +212,13 @@ struct sys_fault {
     uint64_t sp;
 };
 
+/* Written by sv at the IPA SYS_OP_MEM_MAP's b names: what the cell runtime
+ * needs to install the pages. */
+struct sys_mem_info {
+    uint64_t size;   /* bytes, a multiple of SYS_PAGE_SIZE */
+    uint64_t rights; /* the SYS_RIGHT_* bits the mapping has */
+};
+
 _Static_assert(sizeof(struct sys_boot_info) == 64, "boot info is 64 bytes");
 _Static_assert(sizeof(struct sys_slot) == SYS_SLOT_SIZE, "slot is 64 bytes");
 _Static_assert(sizeof(struct sys_ring) == SYS_RING_HEADER_SIZE, "ring header is 64 bytes");
@@ -182,6 +240,15 @@ _Static_assert(
     SYS_CELL_RAM_IPA % SYS_MEMSLOT_ALIGN == 0 && SYS_CELL_RAM_SIZE % SYS_MEMSLOT_ALIGN == 0,
     "RAM memslot is 64 KiB aligned");
 _Static_assert(SYS_DOORBELL_IPA + SYS_DOORBELL_SIZE <= SYS_CELL_RAM_IPA, "doorbell is below RAM");
+_Static_assert(sizeof(struct sys_mem_info) == 16, "mem info is 16 bytes");
+_Static_assert(SYS_MEMORY_POOL_SIZE % SYS_MEMSLOT_ALIGN == 0, "pool is whole memslot units");
+_Static_assert(SYS_WINDOW_IPA >= SYS_CELL_RAM_END, "window is above RAM");
+_Static_assert(SYS_WINDOW_IPA % SYS_U64(0x40000000) == 0 && SYS_WINDOW_SIZE <= SYS_U64(0x40000000),
+               "window is inside one level-1 entry of the cell's map");
+_Static_assert(SYS_WINDOW_SIZE == SYS_WINDOW_TABLES * SYS_U64(0x200000),
+               "one level-3 table per 2 MiB of window");
+_Static_assert(
+    SYS_WINDOW_IPA + SYS_WINDOW_SIZE <= SYS_U64(1) << 40, "window is inside the 40-bit IPA space");
 
 #endif /* __ASSEMBLER__ */
 #endif /* CELL_SYS_H */
