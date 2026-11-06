@@ -1,0 +1,6 @@
+build/
+/sv
+*.o
+*.elf
+*.bin
+.DS_Store
