@@ -1,5 +1,5 @@
 /* cell/pgtable.h: stage-1 descriptor bits, shared by cell/mmu.S (the constant
- * tables) and cell/window.c (the pages installed at run time) so that the
+ * tables) and cell/mmu_window.c (the pages installed at run time) so that the
  * two cannot disagree. Usable from assembly and C.
  *
  * Arm Architecture Reference Manual (DDI 0487), "VMSAv8-64 translation table

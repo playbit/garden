@@ -25,7 +25,7 @@ _Noreturn void cell_exit(int64_t code);               /* SYS_OP_EXIT */
 uint64_t       cell_ticks(void);                      /* CNTVCT_EL0, with an isb before the read */
 uint64_t       cell_ticks_per_second(void);           /* CNTFRQ_EL0 */
 
-/* Memory objects (docs/m1.md 2.2, 2.5; cell/window.c). cell_mem_create: a
+/* Memory objects (docs/m1.md 2.2, 2.5; cell/mmu_window.c). cell_mem_create: a
  * Memory object of size bytes, a multiple of SYS_PAGE_SIZE; its handle, or
  * a negative SYS_E_* error. cell_mem_map: the object appears in the window
  * region with the capability's rights and its pages are installed; the
@@ -39,15 +39,24 @@ void*   cell_mem_map(int64_t handle, struct sys_mem_info* info);
  * says. cell_channel_create: endpoint 0's handle, endpoint 1's at
  * *endpoint1, both with SEND and RECV. cell_msg_send: size payload bytes
  * and, with cap, a copy of that capability with rights (a nonzero subset
- * of the sender's), to the peer of endpoint. cell_wait: stops the cell
- * until a message arrives on endpoint, or on any endpoint it holds RECV on
- * when endpoint is 0; the payload size, with the event filled in, or a
- * negative error at once. cell_cap_drop: retires the handle. */
+ * of the sender's), to the peer of endpoint. cell_cap_drop: retires the
+ * handle. */
 int64_t cell_channel_create(int64_t* endpoint1);
 int64_t cell_msg_send(
     int64_t endpoint, const void* payload, uint64_t size, int64_t cap, uint64_t rights);
-int64_t cell_wait(int64_t endpoint, struct sys_event* event);
 int64_t cell_cap_drop(int64_t handle);
+
+/* Events (cell/sys.h, "Protocol"): messages for the cell arrive on its
+ * completion queue, in send order, one page each, read in place.
+ * cell_event_next: the oldest unread event, or NULL. cell_event_done:
+ * releases the oldest unread event, so that sv may reuse its page; the
+ * pointer from cell_event_next is dead after it. cell_wait: stops the cell
+ * until at least one unread event exists and returns how many there are.
+ * cell_event_wait: the oldest unread event, waiting for one if needed. */
+const struct sys_event* cell_event_next(void);
+void                    cell_event_done(void);
+int64_t                 cell_wait(void);
+const struct sys_event* cell_event_wait(void);
 
 /* Every app defines this. Runs once after the runtime is up; if it returns
  * the cell exits with code 0. */

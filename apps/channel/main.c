@@ -1,10 +1,11 @@
-/* apps/channel: the M1 step 6 test. One cell exercises Channels end to end:
+/* apps/channel: the Channel test. One cell exercises Channels end to end:
  * create one, send a payload and a READ-only capability to a Memory object
- * over it, receive both with WAIT, map the received capability and read the
- * pattern through it, then the refusals (rights that would grow, a RECV-only
- * endpoint sending, a full endpoint), arrival order across endpoints for an
- * any-endpoint WAIT, and CAP_DROP. With a boot Channel it knocks on it
- * last, so beside apps/wait it also shows a message waking another cell. */
+ * over it, receive both as an event, map the received capability and read
+ * the pattern through it, then the refusals (rights that would grow, a
+ * RECV-only endpoint sending, a full endpoint), several events from one
+ * WAIT in send order across endpoints, and CAP_DROP. With a boot Channel it
+ * knocks on it last, so beside apps/wait it also shows a message waking
+ * another cell. */
 #include "cell/cell.h"
 
 #define SAY(s)   cell_write(s, sizeof s - 1)
@@ -15,8 +16,6 @@
             fail(what);    \
         }                  \
     } while (0)
-
-static struct sys_event event;
 
 static void fail(const char* what) {
     SAY("channel: FAILED: ");
@@ -57,14 +56,14 @@ void cell_main(const struct sys_boot_info* boot) {
     EXPECT(
         cell_msg_send(a, text, sizeof text, mem, SYS_RIGHT_READ) == 0,
         "MSG_SEND with a capability");
-    int64_t n = cell_wait(b, &event);
-    EXPECT(n == (int64_t)sizeof text, "WAIT returned the wrong size");
-    EXPECT(event.endpoint == (uint64_t)b, "the event names the wrong endpoint");
-    EXPECT(
-        event.cap != 0 && same(event.payload, text, sizeof text),
-        "the event's payload or capability");
+    const struct sys_event* e = cell_event_wait();
+    EXPECT(e->kind == SYS_EVENT_MESSAGE && e->size == sizeof text, "the event's kind or size");
+    EXPECT(e->endpoint == (uint64_t)b, "the event names the wrong endpoint");
+    EXPECT(e->cap != 0 && same(e->payload, text, sizeof text), "the event's payload or capability");
+    int64_t rc = (int64_t)e->cap;
+    cell_event_done();
     struct sys_mem_info info;
-    volatile uint64_t*  q = cell_mem_map((int64_t)event.cap, &info);
+    volatile uint64_t*  q = cell_mem_map(rc, &info);
     EXPECT(q != NULL && q != p, "mapping the received capability");
     EXPECT(
         info.size == MEM_SIZE && info.rights == SYS_RIGHT_READ,
@@ -76,38 +75,50 @@ void cell_main(const struct sys_boot_info* boot) {
 
     /* Rights never grow: the READ-only copy cannot be sent on with WRITE.
      * An endpoint sent with RECV only cannot send. */
-    int64_t rc = (int64_t)event.cap;
     EXPECT(cell_msg_send(a, text, sizeof text, rc, SYS_RIGHT_WRITE) == SYS_E_RIGHTS, "rights grew");
     EXPECT(cell_msg_send(a, NULL, 0, b, SYS_RIGHT_RECV) == 0, "sending an endpoint");
-    EXPECT(cell_wait(b, &event) == 0 && event.cap != 0, "receiving the endpoint");
-    int64_t rb = (int64_t)event.cap;
+    e = cell_event_wait();
+    EXPECT(e->size == 0 && e->cap != 0, "receiving the endpoint");
+    int64_t rb = (int64_t)e->cap;
+    cell_event_done();
     EXPECT(cell_msg_send(rb, NULL, 0, 0, 0) == SYS_E_RIGHTS, "a RECV-only endpoint sent");
     SAY("channel: rights are enforced\n");
 
-    /* Full: SYS_CHANNEL_DEPTH signals fit, one more does not; then drain. */
-    for (uint64_t i = 0; i < SYS_CHANNEL_DEPTH; i++) {
+    /* Full: the CQ takes SYS_CQ_ENTRIES signals and the endpoint's queue
+     * SYS_CHANNEL_DEPTH more; one more does not fit. Then drain them all:
+     * the queued ones move to the CQ as entries are released. */
+    for (uint64_t i = 0; i < SYS_CQ_ENTRIES + SYS_CHANNEL_DEPTH; i++) {
         EXPECT(cell_msg_send(a, NULL, 0, 0, 0) == 0, "a signal did not fit");
     }
     EXPECT(cell_msg_send(a, NULL, 0, 0, 0) == SYS_E_FULL, "one message too many fit");
-    for (uint64_t i = 0; i < SYS_CHANNEL_DEPTH; i++) {
-        EXPECT(cell_wait(b, &event) == 0 && event.cap == 0, "draining a signal");
+    EXPECT(cell_event_next() != NULL && cell_wait() == SYS_CQ_ENTRIES, "the CQ is not full");
+    for (uint64_t i = 0; i < SYS_CQ_ENTRIES + SYS_CHANNEL_DEPTH; i++) {
+        e = cell_event_wait();
+        EXPECT(e->size == 0 && e->cap == 0, "draining a signal");
+        cell_event_done();
     }
+    EXPECT(cell_event_next() == NULL, "events left over");
     SAY("channel: a full endpoint refuses, then drains\n");
 
-    /* Arrival order for "any": the oldest message first, whichever endpoint. */
+    /* Several events from one WAIT, in send order whichever endpoint. */
     EXPECT(cell_msg_send(a, "1", 1, 0, 0) == 0, "sending 1");
     EXPECT(cell_msg_send(b, "2", 1, 0, 0) == 0, "sending 2");
     EXPECT(cell_msg_send(a, "3", 1, 0, 0) == 0, "sending 3");
+    EXPECT(cell_wait() == 3, "WAIT did not report three events");
+    e = cell_event_next();
     EXPECT(
-        cell_wait(0, &event) == 1 && event.payload[0] == '1' && event.endpoint == (uint64_t)b,
-        "message 1");
+        e != NULL && e->size == 1 && e->payload[0] == '1' && e->endpoint == (uint64_t)b, "event 1");
+    cell_event_done();
+    e = cell_event_next();
     EXPECT(
-        cell_wait(0, &event) == 1 && event.payload[0] == '2' && event.endpoint == (uint64_t)a,
-        "message 2");
+        e != NULL && e->size == 1 && e->payload[0] == '2' && e->endpoint == (uint64_t)a, "event 2");
+    cell_event_done();
+    e = cell_event_next();
     EXPECT(
-        cell_wait(0, &event) == 1 && event.payload[0] == '3' && event.endpoint == (uint64_t)b,
-        "message 3");
-    SAY("channel: an any-endpoint WAIT delivers in arrival order\n");
+        e != NULL && e->size == 1 && e->payload[0] == '3' && e->endpoint == (uint64_t)b, "event 3");
+    cell_event_done();
+    EXPECT(cell_event_next() == NULL, "a fourth event");
+    SAY("channel: one WAIT, three events, in send order\n");
 
     /* CAP_DROP retires the slot: the handle is dead for every later use. */
     EXPECT(cell_cap_drop(rb) == 0, "CAP_DROP");

@@ -10,8 +10,6 @@
 #define MEM_SIZE    65536
 #define ROUND_TRIPS 1000
 
-static struct sys_event event;
-
 static void put_u64(uint64_t v) {
     char     buf[20];
     uint64_t i = sizeof buf;
@@ -63,9 +61,11 @@ void cell_main(const struct sys_boot_info* boot) {
     if (cell_msg_send(ep, greeting, sizeof greeting - 1, mem, SYS_RIGHT_READ) != 0) {
         fail("sending the capability");
     }
-    if (cell_wait(ep, &event) != 1 || event.payload[0] != 'p') {
+    const struct sys_event* e = cell_event_wait();
+    if (e->size != 1 || e->payload[0] != 'p') {
         fail("pong's first reply");
     }
+    cell_event_done();
     SAY("ping: pong has the pattern\n");
 
     uint64_t freq = cell_ticks_per_second();
@@ -74,9 +74,11 @@ void cell_main(const struct sys_boot_info* boot) {
         if (cell_msg_send(ep, "p", 1, 0, 0) != 0) {
             fail("send in the loop");
         }
-        if (cell_wait(ep, &event) != 1) {
+        e = cell_event_wait();
+        if (e->size != 1) {
             fail("reply in the loop");
         }
+        cell_event_done();
     }
     uint64_t t1 = cell_ticks();
     uint64_t ns = ticks_to_ns(t1 - t0, freq);

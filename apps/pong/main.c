@@ -9,8 +9,6 @@
 #define SAY(s)   cell_write(s, sizeof s - 1)
 #define MEM_SIZE 65536
 
-static struct sys_event event;
-
 static void fail(const char* what) {
     SAY("pong: FAILED: ");
     uint64_t n = 0;
@@ -32,18 +30,20 @@ void cell_main(const struct sys_boot_info* boot) {
     if (ep == 0) {
         fail("no boot Channel: run ping and pong together");
     }
-    int64_t n = cell_wait(ep, &event);
-    if (n != 16 || event.cap == 0) {
+    const struct sys_event* e = cell_event_wait();
+    if (e->size != 16 || e->cap == 0) {
         fail("the first message");
     }
     static const char greeting[] = "ping to pong 16B"; /* 16 bytes sent, no terminator */
     for (uint64_t i = 0; i < sizeof greeting - 1; i++) {
-        if (event.payload[i] != (uint8_t)greeting[i]) {
+        if (e->payload[i] != (uint8_t)greeting[i]) {
             fail("the greeting");
         }
     }
+    int64_t rc = (int64_t)e->cap;
+    cell_event_done();
     struct sys_mem_info info;
-    volatile uint64_t*  p = cell_mem_map((int64_t)event.cap, &info);
+    volatile uint64_t*  p = cell_mem_map(rc, &info);
     if (p == NULL || info.size != MEM_SIZE || info.rights != SYS_RIGHT_READ) {
         fail("mapping the received capability");
     }
@@ -57,11 +57,10 @@ void cell_main(const struct sys_boot_info* boot) {
         fail("the first reply");
     }
     for (;;) {
-        n = cell_wait(ep, &event);
-        if (n < 0) {
-            fail("WAIT in the loop");
-        }
-        if (n == 0) {
+        e = cell_event_wait();
+        uint32_t size = e->size;
+        cell_event_done();
+        if (size == 0) {
             break; /* ping is done */
         }
         if (cell_msg_send(ep, "p", 1, 0, 0) != 0) {

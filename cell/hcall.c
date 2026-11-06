@@ -6,8 +6,9 @@
 /* The ring and the doorbell are ABI constants, so nothing here needs
  * initialization: the fault path works from the first instruction of
  * _start. cell_init checks that the boot info sv wrote agrees. */
-static volatile struct sys_ring* const ring = (volatile struct sys_ring*)SYS_RING_IPA;
-static volatile uint32_t* const        doorbell = (volatile uint32_t*)SYS_DOORBELL_IPA;
+static volatile struct sys_ring* const  ring = (volatile struct sys_ring*)SYS_RING_IPA;
+static volatile uint32_t* const         doorbell = (volatile uint32_t*)SYS_DOORBELL_IPA;
+static volatile struct sys_event* const cq = (volatile struct sys_event*)SYS_CQ_IPA;
 
 uint32_t cell_fault_depth;                       /* read by cell/vectors.S */
 _Alignas(16) struct sys_fault cell_fault_record; /* written by cell/vectors.S */
@@ -106,8 +107,37 @@ int64_t cell_cap_drop(int64_t handle) {
     return hcall(SYS_OP_CAP_DROP, (uint64_t)handle, 0, 0, 0, 0, 0);
 }
 
-int64_t cell_wait(int64_t endpoint, struct sys_event* event) {
-    return hcall(SYS_OP_WAIT, (uint64_t)endpoint, (uint64_t)(uintptr_t)event, 0, 0, 0, 0);
+/* sv writes events only while the cell is stopped, so everything behind
+ * cq_head is already in memory when the cell reads the counter. */
+const struct sys_event* cell_event_next(void) {
+    uint32_t head = ring->cq_head;
+    uint32_t tail = ring->cq_tail;
+    cell_assert(head - tail <= SYS_CQ_ENTRIES);
+    if (head == tail) {
+        return NULL;
+    }
+    return (const struct sys_event*)&cq[tail % SYS_CQ_ENTRIES];
+}
+
+void cell_event_done(void) {
+    cell_assert(ring->cq_head != ring->cq_tail);
+    ring->cq_tail = ring->cq_tail + 1;
+}
+
+int64_t cell_wait(void) {
+    int64_t n = hcall(SYS_OP_WAIT, 0, 0, 0, 0, 0, 0);
+    cell_assert(n > 0); /* sv completes a WAIT only with an event to show */
+    return n;
+}
+
+const struct sys_event* cell_event_wait(void) {
+    const struct sys_event* e = cell_event_next();
+    if (e == NULL) {
+        (void)cell_wait();
+        e = cell_event_next();
+        cell_assert(e != NULL);
+    }
+    return e;
 }
 
 uint64_t cell_ticks(void) {
@@ -136,6 +166,10 @@ void cell_init(const struct sys_boot_info* boot) {
     cell_assert(ring->slot_count == SYS_RING_SLOT_COUNT);
     cell_assert(ring->head == 0);
     cell_assert(ring->tail == 0);
+    /* Events may already be waiting: a peer can send before this cell's
+     * first instruction. Nothing has been released yet. */
+    cell_assert(ring->cq_tail == 0);
+    cell_assert(ring->cq_head <= SYS_CQ_ENTRIES);
     cell_assert((uint64_t)(uintptr_t)__image_start == SYS_CELL_RAM_IPA); /* link address */
 }
 

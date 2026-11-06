@@ -4,14 +4,14 @@
  *   0x09000000..0x09000FFF  the doorbell page, Device-nGnRnE, no execute
  *   0x40000000..0x43FFFFFF  RAM, Normal write-back, RWX at EL1
  *   0x80000000..0x83FFFFFF  the window region: Memory objects, installed as
- *                           4 KiB Normal pages at run time by cell/window.c
+ *                           4 KiB Normal pages at run time by cell/mmu_window.c
  * Every other address is invalid and faults inside the cell, so a wild
  * access produces a fault record rather than an MMIO exit (acceptance 3).
  *
  * The tables down to the window's level-2 table are constants in the image,
  * written by sv's image copy, never by the cell. The window's level-2 table
  * and its pool of level-3 tables are zero in .bss (sv's RAM is zero-filled
- * and nothing in the window is touched before cell/window.c fills them).
+ * and nothing in the window is touched before cell/mmu_window.c fills them).
  * KVM cleans and invalidates each page to the point of coherency when it
  * first maps it at stage 2, so the walker (which uses the cacheable
  * attributes from TCR_EL1.IRGN0/ORGN0) and Device reads before the MMU is
@@ -81,7 +81,7 @@ cell_l2_ram:                         // level 2 for 1..2 GiB, 2 MiB per entry
   .endr
   .fill 480, 8, 0                    // [32..511]: invalid, nothing above RAM
 
-  // The window's tables: zero until cell/window.c installs pages. Level 2
+  // The window's tables: zero until cell/mmu_window.c installs pages. Level 2
   // covers 2..3 GiB; entries [0..SYS_WINDOW_TABLES) each get one table from
   // the level-3 pool, the rest stay invalid.
   .section .bss.pgtable, "aw", %nobits

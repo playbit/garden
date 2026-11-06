@@ -1,4 +1,4 @@
-/* cell/window.c: Memory objects in the window region. docs/m1.md 2.2, 2.5.
+/* cell/mmu_window.c: Memory objects in the window region. docs/m1.md 2.2, 2.5.
  *
  * The constant tables (cell/mmu.S) point level-1 entry 2 at cell_l2_window,
  * a zero level-2 table in .bss, and cell_l3_window is a pool of one zero
