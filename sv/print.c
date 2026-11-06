@@ -57,7 +57,7 @@ void print_i64(int64_t fd, int64_t v) {
 }
 
 void print_hex(int64_t fd, uint64_t v) {
-    static const char digits[16] = "0123456789abcdef";
+    static const char digits[] = "0123456789abcdef"; /* 17 with the terminator */
     char              buf[18] = "0x";
     for (uint64_t i = 0; i < 16; i++) {
         buf[17 - i] = digits[v & 0xf];
