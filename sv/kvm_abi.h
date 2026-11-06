@@ -138,6 +138,26 @@ _Static_assert(sizeof(struct kvm_run) == 32 + 256, "the prefix of kvm_run sv use
 #define KVM_REG_ARM_CORE_PSTATE (KVM_REG_ARM_CORE_BASE | 0x42)
 #define KVM_REG_ARM_CORE_SP_EL1 (KVM_REG_ARM_CORE_BASE | 0x44)
 
+/* System registers (api.rst 4.68, "arm64 system registers"): KVM_REG_ARM64 |
+ * KVM_REG_SIZE_U64 | KVM_REG_ARM64_SYSREG | op0 << 14 | op1 << 11 | crn << 7
+ * | crm << 3 | op2. The ID registers sv writes to the baseline are the
+ * op0 = 3, op1 = 0, crn = 0 group: crm 4 (PFR), 6 (ISAR), 7 (MMFR). */
+#define KVM_REG_ARM64_SYSREG 0x0000000000130000ULL /* coproc 0x0013 << 16 */
+#define KVM_REG_ARM64_SYS(op0, op1, crn, crm, op2)                                     \
+    (KVM_REG_ARM64 | KVM_REG_SIZE_U64 | KVM_REG_ARM64_SYSREG | ((uint64_t)(op0) << 14) \
+     | ((uint64_t)(op1) << 11) | ((uint64_t)(crn) << 7) | ((uint64_t)(crm) << 3)       \
+     | (uint64_t)(op2))
+#define KVM_REG_ID_AA64PFR0_EL1  KVM_REG_ARM64_SYS(3, 0, 0, 4, 0)
+#define KVM_REG_ID_AA64PFR1_EL1  KVM_REG_ARM64_SYS(3, 0, 0, 4, 1)
+#define KVM_REG_ID_AA64ISAR0_EL1 KVM_REG_ARM64_SYS(3, 0, 0, 6, 0)
+#define KVM_REG_ID_AA64ISAR1_EL1 KVM_REG_ARM64_SYS(3, 0, 0, 6, 1)
+#define KVM_REG_ID_AA64ISAR2_EL1 KVM_REG_ARM64_SYS(3, 0, 0, 6, 2)
+#define KVM_REG_ID_AA64MMFR0_EL1 KVM_REG_ARM64_SYS(3, 0, 0, 7, 0)
+#define KVM_REG_ID_AA64MMFR1_EL1 KVM_REG_ARM64_SYS(3, 0, 0, 7, 1)
+#define KVM_REG_ID_AA64MMFR2_EL1 KVM_REG_ARM64_SYS(3, 0, 0, 7, 2)
+
+_Static_assert(KVM_REG_ID_AA64PFR0_EL1 == 0x603000000013C020ULL, "ID_AA64PFR0_EL1 id");
+_Static_assert(KVM_REG_ID_AA64MMFR2_EL1 == 0x603000000013C03AULL, "ID_AA64MMFR2_EL1 id");
 _Static_assert(KVM_REG_ARM_CORE_X(0) == 0x6030000000100000ULL, "X0 id");
 _Static_assert(KVM_REG_ARM_CORE_X(30) == 0x603000000010003CULL, "X30 id");
 _Static_assert(KVM_REG_ARM_CORE_PC == 0x6030000000100040ULL, "PC id");

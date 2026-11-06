@@ -124,6 +124,74 @@
 #define SYS_WINDOW_SIZE   SYS_U64(0x4000000)
 #define SYS_WINDOW_TABLES 32
 
+/* ---- The ISA baseline (docs/m1.md 2.6, docs/concurrency.md 7) --------- */
+
+/* What a cell sees in its ID registers: the Cortex-A76 feature set, ARMv8.2-A
+ * with FP16, dot product, RCpc, CRC32, LSE and the AES, SHA1 and SHA2
+ * extensions, so that the same images run unchanged on the Pi 5. sv writes
+ * each register before the vCPU first runs as (host & ~MASK) | VALUE: the
+ * fields in MASK are set to the baseline, every other field stays what the
+ * host reports (KVM does not let a VM write them, or they describe the MMU
+ * the cell runtime does not depend on). A field can only be lowered; a host
+ * that lacks a baseline feature cannot run cells and sv says so. Field
+ * positions: Arm ARM, "ID_AA64*_EL1". Four bits per field; a comment per
+ * field names what the baseline value means.
+ */
+
+/* ID_AA64PFR0_EL1: DIT[51:48] = 0 (no data-independent timing). EL0..EL3,
+ * FP and AdvSIMD (1: FP16), GIC, RAS, SVE (0), CSV2, CSV3 stay the host's. */
+#define SYS_ID_AA64PFR0_MASK  SYS_U64(0x000F000000000000)
+#define SYS_ID_AA64PFR0_VALUE SYS_U64(0)
+
+/* ID_AA64PFR1_EL1: BT[3:0] = 0 (no BTI), SSBS[7:4] = 0. MTE and the rest
+ * stay the host's (0 here). */
+#define SYS_ID_AA64PFR1_MASK  SYS_U64(0x00000000000000FF)
+#define SYS_ID_AA64PFR1_VALUE SYS_U64(0)
+
+/* ID_AA64ISAR0_EL1, every field: AES[7:4] = 2 (AES and PMULL), SHA1[11:8]
+ * = 1, SHA2[15:12] = 1 (SHA256, no SHA512), CRC32[19:16] = 1, Atomic[23:20]
+ * = 2 (LSE), TME[27:24] = 0, RDM[31:28] = 1 (ARMv8.1 RDMA), SHA3[35:32] = 0,
+ * SM3[39:36] = 0, SM4[43:40] = 0, DP[47:44] = 1 (dot product), FHM[51:48] =
+ * 0, TS[55:52] = 0 (no flag manipulation), TLB[59:56] = 0 (no TLB range),
+ * RNDR[63:60] = 0. */
+#define SYS_ID_AA64ISAR0_MASK  SYS_U64(0xFFFFFFFFFFFFFFF0)
+#define SYS_ID_AA64ISAR0_VALUE SYS_U64(0x0000100010211120)
+
+/* ID_AA64ISAR1_EL1: DPB[3:0] = 1 (DC CVAP), JSCVT[15:12] = 0, FCMA[19:16]
+ * = 0, LRCPC[23:20] = 1 (RCpc loads), FRINTTS[35:32] = 0, SB[39:36] = 0,
+ * SPECRES[43:40] = 0, BF16[47:44] = 0, DGH[51:48] = 0, I8MM[55:52] = 0,
+ * XS[59:56] = 0, LS64[63:60] = 0. The pointer authentication fields APA,
+ * API, GPA, GPI are KVM's: 0 unless the vCPU asks for PAC, which it does
+ * not. */
+#define SYS_ID_AA64ISAR1_MASK  SYS_U64(0xFFFFFFFF00FFF00F)
+#define SYS_ID_AA64ISAR1_VALUE SYS_U64(0x0000000000100001)
+
+/* ID_AA64ISAR2_EL1: every ARMv8.7 and later feature here is 0: WFxT[3:0],
+ * RPRES[7:4], MOPS[19:16], BC[23:20], PAC_frac, CLRBHB and the rest. GPA3
+ * and APA3 (PAC) are KVM's, 0. */
+#define SYS_ID_AA64ISAR2_MASK  SYS_U64(0xFFFFFFFFFFFF00FF)
+#define SYS_ID_AA64ISAR2_VALUE SYS_U64(0)
+
+/* ID_AA64MMFR0_EL1: FGT[59:56] = 0, ECV[63:60] = 0 (ARMv8.6). The page
+ * sizes, PARange (KVM: the VM's IPA size) and the rest stay the host's. */
+#define SYS_ID_AA64MMFR0_MASK  SYS_U64(0xFF00000000000000)
+#define SYS_ID_AA64MMFR0_VALUE SYS_U64(0)
+
+/* ID_AA64MMFR1_EL1: PAN[23:20] = 2 (PAN with ATS1E1), TWED[35:32] = 0,
+ * ETS[39:36] = 0, HCX[43:40] = 0, AFP[47:44] = 0, nTLBPA[51:48] = 0,
+ * TIDCP1[55:52] = 0, CMOW[59:56] = 0, ECBHB[63:60] = 0. HAFDBS, VMIDBits,
+ * VH, HPDS, LO and XNX stay the host's, and so does SpecSEI[27:24]: KVM
+ * treats it as a field that may only rise. */
+#define SYS_ID_AA64MMFR1_MASK  SYS_U64(0xFFFFFFFF00F00000)
+#define SYS_ID_AA64MMFR1_VALUE SYS_U64(0x0000000000200000)
+
+/* ID_AA64MMFR2_EL1: LSM[11:8] = 0, VARange[19:16] = 0 (48-bit VA),
+ * ST[31:28] = 0, AT[35:32] = 0 (no LSE2 unaligned atomics), TTL[51:48] =
+ * 0, BBM[55:52] = 0, E0PD[63:60] = 0. CnP, UAO, IESB, CCIDX, NV, IDS, FWB
+ * and EVT stay the host's. */
+#define SYS_ID_AA64MMFR2_MASK  SYS_U64(0xF0FF000FF00F0F00)
+#define SYS_ID_AA64MMFR2_VALUE SYS_U64(0)
+
 /* ---- Ring layout ------------------------------------------------------ */
 
 /* 64-byte header, then 64-byte slots: (64 KiB - 64) / 64 = 1023 slots. */

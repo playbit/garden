@@ -23,6 +23,8 @@ static void fail(const char* what, int64_t err) {
     print_str(SV_STDERR, "\n");
 }
 
+static int64_t set_id_regs(struct vm* vm);
+
 static int64_t set_reg(struct vm* vm, uint64_t id, uint64_t value) {
     struct kvm_one_reg reg = { .id = id, .addr = (uint64_t)(uintptr_t)&value };
     return linux_ioctl(vm->vcpu_fd, KVM_SET_ONE_REG, &reg);
@@ -149,6 +151,81 @@ int64_t vm_vcpu_create(struct vm* vm) {
     if (r < 0) {
         fail("KVM_ARM_VCPU_INIT", r);
         return -1;
+    }
+    return set_id_regs(vm);
+}
+
+/* The ID registers a cell sees are the baseline (cell/sys.h, docs/m1.md
+ * 2.6): each is written as (host & ~mask) | value before the vCPU runs
+ * (writable since Linux 6.7, api.rst 4.68: a VM may lower a feature, never
+ * raise one), and read back to be sure the host took it. */
+static int64_t set_id_regs(struct vm* vm) {
+    static const struct {
+        const char* name;
+        uint64_t    id;
+        uint64_t    mask;
+        uint64_t    value;
+    } regs[] = {
+        { "ID_AA64PFR0_EL1", KVM_REG_ID_AA64PFR0_EL1, SYS_ID_AA64PFR0_MASK, SYS_ID_AA64PFR0_VALUE },
+        { "ID_AA64PFR1_EL1", KVM_REG_ID_AA64PFR1_EL1, SYS_ID_AA64PFR1_MASK, SYS_ID_AA64PFR1_VALUE },
+        { "ID_AA64ISAR0_EL1",
+          KVM_REG_ID_AA64ISAR0_EL1,
+          SYS_ID_AA64ISAR0_MASK,
+          SYS_ID_AA64ISAR0_VALUE },
+        { "ID_AA64ISAR1_EL1",
+          KVM_REG_ID_AA64ISAR1_EL1,
+          SYS_ID_AA64ISAR1_MASK,
+          SYS_ID_AA64ISAR1_VALUE },
+        { "ID_AA64ISAR2_EL1",
+          KVM_REG_ID_AA64ISAR2_EL1,
+          SYS_ID_AA64ISAR2_MASK,
+          SYS_ID_AA64ISAR2_VALUE },
+        { "ID_AA64MMFR0_EL1",
+          KVM_REG_ID_AA64MMFR0_EL1,
+          SYS_ID_AA64MMFR0_MASK,
+          SYS_ID_AA64MMFR0_VALUE },
+        { "ID_AA64MMFR1_EL1",
+          KVM_REG_ID_AA64MMFR1_EL1,
+          SYS_ID_AA64MMFR1_MASK,
+          SYS_ID_AA64MMFR1_VALUE },
+        { "ID_AA64MMFR2_EL1",
+          KVM_REG_ID_AA64MMFR2_EL1,
+          SYS_ID_AA64MMFR2_MASK,
+          SYS_ID_AA64MMFR2_VALUE },
+    };
+    for (uint64_t i = 0; i < sizeof regs / sizeof regs[0]; i++) {
+        uint64_t host = 0;
+        int64_t  r = get_reg(vm, regs[i].id, &host);
+        if (r < 0) {
+            fail(regs[i].name, r);
+            return -1;
+        }
+        uint64_t want = (host & ~regs[i].mask) | regs[i].value;
+        if (want == host) {
+            continue;
+        }
+        r = set_reg(vm, regs[i].id, want);
+        uint64_t got = 0;
+        if (r >= 0) {
+            r = get_reg(vm, regs[i].id, &got);
+        }
+        if (r < 0 || got != want) {
+            print_str(SV_STDERR, "sv: the host cannot give a cell the ISA baseline: ");
+            print_str(SV_STDERR, regs[i].name);
+            print_str(SV_STDERR, " is ");
+            print_hex(SV_STDERR, host);
+            print_str(SV_STDERR, ", wanted ");
+            print_hex(SV_STDERR, want);
+            if (r < 0) {
+                print_str(SV_STDERR, ", KVM_SET_ONE_REG errno ");
+                print_i64(SV_STDERR, -r);
+            } else {
+                print_str(SV_STDERR, ", got ");
+                print_hex(SV_STDERR, got);
+            }
+            print_str(SV_STDERR, "\n");
+            return -1;
+        }
     }
     return 0;
 }
