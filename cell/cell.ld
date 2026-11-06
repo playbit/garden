@@ -1,0 +1,35 @@
+/* cell/cell.ld: one flat image, _start at its first byte.
+ *
+ * The two numbers below mirror abi/abi.h: 0x40000000 is ABI_CELL_RAM_IPA
+ * (cell_init checks at boot that the link address and the boot info agree)
+ * and 0x43FE0000 is ABI_STACK_TOP.
+ */
+ENTRY(_start)
+SECTIONS {
+  . = 0x40000000;
+  __image_start = .;
+  .text : {
+    KEEP(*(.text._start))   /* first byte of the image */
+    *(.text.vectors)        /* 2 KiB aligned by its own .balign */
+    *(.text .text.*)
+  }
+  .rodata : {
+    *(.rodata.pgtable)      /* 4 KiB aligned translation tables */
+    *(.rodata .rodata.*)
+  }
+  .got : { *(.got .got.plt) }
+  .data : { *(.data .data.*) }
+  __image_end = .;
+  .bss (NOLOAD) : {
+    . = ALIGN(16);
+    __bss_start = .;
+    *(.bss .bss.*)
+    *(COMMON)
+    . = ALIGN(16);
+    __bss_end = .;
+  }
+  /DISCARD/ : { *(.eh_frame) *(.note.*) *(.comment) }
+  ASSERT(SIZEOF(.got) == 0, "the image must not need a GOT (-fno-pic)")
+  /* Leave at least 1 MiB of stack between the end of .bss and ABI_STACK_TOP. */
+  ASSERT(__bss_end <= 0x43FE0000 - 0x100000, "image + .bss leave less than 1 MiB of stack")
+}
