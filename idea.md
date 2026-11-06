@@ -96,7 +96,10 @@ flowchart TB
    every KVM/DRM/input call behind a thin layer (`vm_create`, `vm_map`,
    `vm_run`, `present`, `input_poll`) so that moving to seL4 or an own EL2
    hypervisor with Linux as a caged driver domain is a port of that layer.
-   Android's AVF/pKVM is the production precedent for the end state.
+   Android's AVF/pKVM is the production precedent for the end state. The
+   host Linux is a kernel we build (no modules, only the drivers we need)
+   with `sv` as init, never a distribution; the Ubuntu VM in M0 is
+   scaffolding and goes away in M1.
 3. **Rings, not calls.** A VM exit costs microseconds (more when nested). Every
    interface is shared-memory ring + doorbell so that work batches. Scene-graph
    diffs and GPU command buffers batch naturally.
@@ -394,9 +397,22 @@ granularity.
 
 ## 6) Milestones after M0
 
-1. **M1** Two cells, Channel with capability transfer, Signal into a cell
-   (in-kernel vGIC, v3 under a Mac VM, v2 on the Pi), a shared Memory object
-   between the cells.
+1. **M1** Two things:
+   - **Host image.** A custom-built minimal Linux kernel, no module loading,
+     only the drivers needed compiled in, plus an initramfs holding `sv` as
+     `/init` and the cell images. Starting point: the Playbit OS kernel build
+     in `~/playbit/playbit/src/kernel` (Linux 6.8.9 built with `LLVM=1`;
+     `aarch64-virt.conf` already has `CONFIG_KVM=y`, no modules, 4 KiB pages,
+     virtio, PL011 console, NVMe; the resulting kernel image is about
+     10 MiB). On the Mac it boots as kernel + initrd under
+     Virtualization.framework with nested virtualization on (extend the VZ
+     host tool in `~/playbit/dev-vms`: `VZLinuxBootLoader`,
+     `nestedVirtualizationEnabled`). On the Pi 5 it needs the Raspberry Pi
+     kernel tree and a second config (BCM2712, GIC-400, RP1, PCIe for NVMe,
+     vc4/v3d). The Ubuntu Lima VM is retired once this boots.
+   - **Cells talking.** Two cells, Channel with capability transfer, Signal
+     into a cell (in-kernel vGIC, v3 under a Mac VM, v2 on the Pi), a shared
+     Memory object between the cells.
 2. **M2** Persistent objects: TTBR1 half, two allocators in the cell runtime,
    commit via dirty logging, reboot and the state is still there.
 3. **M3** Scene graph compositor on DRM/KMS; cells submit nodes over the ring.
@@ -446,17 +462,27 @@ granularity.
   node types few and boring.
 - Agent-written C silently corrupting persistent data. Debug-build commit
   checks, sanitizers in process mode, fuzzing of everything `sv` parses.
+- Pi 5 support in mainline Linux is incomplete (RP1, PCIe, display), so the
+  Pi kernel is built from the Raspberry Pi tree. Still Linux, so the
+  third-party policy is unchanged, but it is a second kernel config to keep
+  in step with the Mac one.
 
 ## 9) Dev environment
 
-- **Mac (M3 or later, macOS 15 or later):** a Linux VM with nested
-  virtualization so that KVM works inside it. Lima with the `vz` backend and
-  `nestedVirtualization: true` is the straightforward path. Mount `~/playbit/os`
-  into the VM, build `sv` and run there. Verify with `ls -l /dev/kvm` and
-  `dmesg | grep -i kvm` inside the VM. Cell images build on the Mac itself.
-- **Raspberry Pi 5:** Raspberry Pi OS 64-bit. The default kernel
+- **Mac (M3 or later, macOS 15 or later), M0:** the `os` Lima VM
+  (`dev/lima.yaml`, `dev/lima-up.sh`): Ubuntu arm64 with `vmType: vz` and
+  `nestedVirtualization: true`, `~/playbit/os` mounted, `sv` built and run
+  inside. Cell images build on the Mac itself. Scaffolding only.
+- **Mac, from M1:** our own kernel + initramfs booted directly by
+  Virtualization.framework with nested virtualization on. No distribution,
+  no disk image. `sv` is cross-compiled on the Mac; it includes no host
+  headers once `sv/kvm_abi.h` carries its own ioctl definitions.
+- **Raspberry Pi 5, M0:** Raspberry Pi OS 64-bit. The default kernel
   (`kernel_2712.img`) uses 16 KiB pages; KVM is enabled. Verify `/dev/kvm`
   exists. NVMe via the PCIe connector for the persistence work later.
+- **Raspberry Pi 5, from M1:** our kernel + initramfs on the SD card, named
+  in `config.txt` (`kernel=` and `initramfs ... followkernel`), built from
+  the Raspberry Pi kernel tree with our own config.
 - **Toolchain:** clang, lld, llvm-objcopy. Nothing else.
 
 ## 10) Precedents and references

@@ -155,6 +155,11 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
 Linux VM on the Mac or natively on a Raspberry Pi 5. Apps are written and
 compiled on the Mac; nothing compiles on the OS itself for now.
 
+The Ubuntu VM below is M0 scaffolding. M1 replaces it with a kernel we build
+plus an initramfs with `sv` as init (idea.md section 6). Do not grow
+dependencies on the distribution: no packages beyond the toolchain, no
+scripts that assume Ubuntu paths or services.
+
 - **Mac (M3 or later, macOS 15 or later): the `os` Lima VM.** Config is
   `dev/lima.yaml`: Ubuntu 24.04 arm64, `vmType: vz`,
   `nestedVirtualization: true`, `~/playbit/os` mounted writable at the same
