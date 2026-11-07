@@ -131,6 +131,12 @@
 #define SYS_WINDOW_SIZE   SYS_U64(0x4000000)
 #define SYS_WINDOW_TABLES 32
 
+/* ---- Persistent spaces (docs/m2.md) ----------------------------------- */
+
+/* The block: 2 MiB, so that one block is one level-2 block entry in a cell's
+ * tables, one memslot, one revision on disk and one hash (docs/m2.md 9). */
+#define SYS_BLOCK_SIZE SYS_U64(0x200000)
+
 /* ---- The ISA baseline (docs/m1.md 2.6, docs/concurrency.md 7) --------- */
 
 /* What a cell sees in its ID registers: the Cortex-A76 feature set, ARMv8.2-A

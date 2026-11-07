@@ -83,6 +83,23 @@ static void mount_share(const char** envp) {
     }
 }
 
+/* AT_HWCAP from the auxiliary vector, the (type, value) pairs after envp's
+ * NULL (<linux/auxvec.h>). Bounds: an environment has at most a few
+ * thousand variables and the kernel passes a few dozen auxiliary pairs. */
+static uint64_t auxv_hwcap(const char** envp) {
+    uint64_t i = 0;
+    while (i < 4096 && envp[i] != NULL) {
+        i++;
+    }
+    const uint64_t* aux = (const uint64_t*)(envp + i + 1);
+    for (uint64_t k = 0; k < 64 && aux[2 * k] != LINUX_AT_NULL; k++) {
+        if (aux[2 * k] == LINUX_AT_HWCAP) {
+            return aux[2 * k + 1];
+        }
+    }
+    return 0;
+}
+
 /* The device nodes. The kernel mounts no devtmpfs for an initramfs boot, so
  * init does; a static node would need virtio-blk's major, which is dynamic
  * (docs/m2.md 8, step 1). Open descriptors to the static /dev/console are
@@ -164,7 +181,7 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     if (is_init) {
         mount_share(envp);
         mount_dev();
-        store_open("/dev/vda"); /* the disk vzrun attaches (docs/m2.md 2) */
+        store_open("/dev/vda", auxv_hwcap(envp)); /* the disk vzrun attaches (docs/m2.md 2) */
         if (argc == 1) {
             print_str(SV_STDERR, "sv: init: boot ok, no cell image given, powering off\n");
             sv_exit(0);

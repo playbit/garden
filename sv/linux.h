@@ -15,6 +15,9 @@
 #define LINUX_NR_openat        56
 #define LINUX_NR_read          63
 #define LINUX_NR_write         64
+#define LINUX_NR_pread64       67
+#define LINUX_NR_pwrite64      68
+#define LINUX_NR_fsync         82
 #define LINUX_NR_exit_group    94
 #define LINUX_NR_timer_create  107
 #define LINUX_NR_timer_settime 110
@@ -42,6 +45,11 @@
 #define LINUX_ENOSYS          38      /* <asm-generic/errno.h> */
 /* <linux/fs.h>: _IOR(0x12, 114, size_t), a block device's size in bytes. */
 #define LINUX_BLKGETSIZE64 0x80081272
+/* The auxiliary vector after envp's NULL: (type, value) pairs ending at
+ * AT_NULL. <linux/auxvec.h>, and <asm/hwcap.h> for the HWCAP bits. */
+#define LINUX_AT_NULL    0
+#define LINUX_AT_HWCAP   16
+#define LINUX_HWCAP_SHA2 (1 << 6) /* FEAT_SHA256: the SHA256H family */
 
 /* <linux/reboot.h>: the two magic words every reboot call carries (the
  * kernel rejects the call without them) and the one command sv uses. */
@@ -110,6 +118,20 @@ static inline int64_t linux_read(int64_t fd, void* buf, uint64_t n) {
 
 static inline int64_t linux_write(int64_t fd, const void* buf, uint64_t n) {
     return linux_call6(LINUX_NR_write, fd, (int64_t)(uintptr_t)buf, (int64_t)n, 0, 0, 0);
+}
+
+static inline int64_t linux_pread64(int64_t fd, void* buf, uint64_t n, uint64_t offset) {
+    return linux_call6(
+        LINUX_NR_pread64, fd, (int64_t)(uintptr_t)buf, (int64_t)n, (int64_t)offset, 0, 0);
+}
+
+static inline int64_t linux_pwrite64(int64_t fd, const void* buf, uint64_t n, uint64_t offset) {
+    return linux_call6(
+        LINUX_NR_pwrite64, fd, (int64_t)(uintptr_t)buf, (int64_t)n, (int64_t)offset, 0, 0);
+}
+
+static inline int64_t linux_fsync(int64_t fd) {
+    return linux_call6(LINUX_NR_fsync, fd, 0, 0, 0, 0, 0);
 }
 
 static inline int64_t linux_ioctl(int64_t fd, uint64_t request, void* arg) {

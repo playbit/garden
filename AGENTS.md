@@ -12,7 +12,7 @@ that keep cells movable between machines; M1 and later must respect them.
 > same change. Do not keep aliases, fallbacks or migration code for abandoned
 > shapes. The exception is data a person has stored: once persistent objects
 > exist (M2), their on-disk formats get a written compatibility contract before
-> anyone keeps data in them.
+> anyone keeps data in them. That contract is [docs/store.md](docs/store.md).
 
 ## 1) Project overview
 
