@@ -10,7 +10,10 @@
  * that alone with SYNC: one block. */
 #include "cell/cell.h"
 
-#define PHOTO_BLOCKS 32 /* 64 MiB */
+#define PHOTO_BLOCKS 32  /* 64 MiB */
+#define THUMB        64  /* the thumbnail's side */
+#define ROW_H        72  /* a message's row in the view */
+#define VIEW_FRAMES  180 /* three seconds of frames to look at it */
 #define PHOTO_WORDS  (PHOTO_BLOCKS * SYS_BLOCK_SIZE / 2)
 #define SAY(s)       cell_write(s, sizeof s - 1)
 
@@ -60,6 +63,138 @@ static void wait_durable(int64_t tx) {
             return;
         }
     }
+}
+
+/* A text node of a and b joined, at (x, y) in parent, in color. */
+static void text_line(
+    uint32_t       id,
+    uint32_t       parent,
+    int32_t        x,
+    int32_t        y,
+    uint32_t       color,
+    const uint8_t* font,
+    const char*    a,
+    const char*    b) {
+    struct {
+        struct scene_node n;
+        char              text[SCENE_TEXT_MAX];
+    } line;
+    memset(&line.n, 0, sizeof line.n);
+    line.n.id = id;
+    line.n.parent = parent;
+    line.n.kind = SCENE_NODE_TEXT;
+    line.n.x = x;
+    line.n.y = y;
+    line.n.color = color;
+    memcpy(line.n.resource, font, sizeof line.n.resource);
+    uint32_t n = 0;
+    for (const char* s = a; *s != 0 && n < SCENE_TEXT_MAX; s++) {
+        line.text[n++] = *s;
+    }
+    for (const char* s = b; *s != 0 && n < SCENE_TEXT_MAX; s++) {
+        line.text[n++] = *s;
+    }
+    line.n.text_size = n;
+    cell_assert(cell_node_put(&line.n) > 0);
+}
+
+/* The message's thumbnail: the first block of its photo, a word per
+ * pixel, into a Memory object sent as an image resource; the same bytes
+ * give the same hash on every boot. */
+static void thumbnail(const struct message* m, struct scene_resource* r) {
+    static uint8_t  pixels[THUMB * THUMB * 4];
+    int64_t         p = cell_space_open(m->photo);
+    const uint16_t* words = cell_space_map(p, 0, 1);
+    cell_assert(p > 0 && words != NULL);
+    for (uint32_t i = 0; i < THUMB * THUMB; i++) {
+        uint16_t w = words[i];
+        pixels[i * 4] = (uint8_t)w;
+        pixels[i * 4 + 1] = (uint8_t)(w >> 4);
+        pixels[i * 4 + 2] = (uint8_t)(128 + (w >> 8) / 2);
+        pixels[i * 4 + 3] = 255;
+    }
+    cell_assert(cell_space_close(p) == 0);
+    memset(r, 0, sizeof *r);
+    r->kind = SCENE_RESOURCE_IMAGE;
+    r->w = THUMB;
+    r->h = THUMB;
+    r->size = sizeof pixels;
+    cell_assert(cell_resource_put(r, pixels) == 0);
+}
+
+/* The view (docs/m4.md 6): a title, then every message newest first in
+ * a clipping list, each a line of text and its photo's thumbnail; shown
+ * for three seconds of frames. Without a compositor there is no view. */
+static void view(const struct sys_boot_info* boot, struct board* b) {
+    struct scene_msg_info info;
+    if (cell_scene_open(boot, &info) != 0) {
+        SAY("board: no compositor: no view\n");
+        return;
+    }
+    const uint8_t*    font = cell_font();
+    struct scene_node n;
+    memset(&n, 0, sizeof n);
+    n.id = 1; /* the background */
+    n.kind = SCENE_NODE_RECT;
+    n.w = info.w;
+    n.h = info.h;
+    n.color = 0xFF181C20u;
+    cell_assert(cell_node_put(&n) > 0);
+    char     count[24] = "board: ";
+    char*    d = count + 7;
+    uint64_t v = b->messages;
+    char     digits[20];
+    uint32_t k = 0;
+    do {
+        digits[k++] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v != 0);
+    while (k != 0) {
+        *d++ = digits[--k];
+    }
+    *d = 0;
+    text_line(2, 0, 16, 12, 0xFFFFFFFFu, font, count, " messages, newest first");
+    memset(&n, 0, sizeof n);
+    n.id = 3; /* the list: a clipping group */
+    n.kind = SCENE_NODE_GROUP;
+    n.x = 16;
+    n.y = 44;
+    n.w = info.w - 32;
+    n.h = info.h - 60;
+    cell_assert(cell_node_put(&n) > 0);
+    uint32_t              i = 0;
+    struct scene_resource r;
+    for (const struct message* m = b->newest; m != NULL && i < 64; m = m->next, i++) {
+        thumbnail(m, &r);
+        memset(&n, 0, sizeof n);
+        n.id = 10 + i * 2;
+        n.parent = 3;
+        n.kind = SCENE_NODE_IMAGE;
+        n.y = (int32_t)(i * ROW_H);
+        n.w = THUMB;
+        n.h = THUMB;
+        n.src_w = THUMB;
+        n.src_h = THUMB;
+        memcpy(n.resource, r.hash, sizeof n.resource);
+        cell_assert(cell_node_put(&n) > 0);
+        text_line(
+            11 + i * 2,
+            3,
+            THUMB + 16,
+            (int32_t)(i * ROW_H + 24),
+            0xFFE0E0E0u,
+            font,
+            m->by->name,
+            ": from the camera");
+    }
+    for (uint32_t f = 0; f < VIEW_FRAMES; f++) {
+        cell_assert(cell_present() == 0);
+        union scene_reply reply;
+        cell_assert(cell_scene_event(&reply) == SCENE_MSG_FRAME);
+    }
+    SAY("board: the view was up for ");
+    put_u64(VIEW_FRAMES);
+    SAY(" frames\n");
 }
 
 void cell_main(const struct sys_boot_info* boot) {
@@ -145,4 +280,5 @@ void cell_main(const struct sys_boot_info* boot) {
         cell_assert(tx > 0 && cell_space_close(p) == 0);
         SAY("board: one byte of the oldest photo edited and committed with SYNC\n");
     }
+    view(boot, b);
 }

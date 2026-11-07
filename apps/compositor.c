@@ -31,8 +31,9 @@ struct node {
     int32_t           cur_sx, cur_sy; /* the scroll likewise */
     int32_t           from_x, from_y; /* where the motion started */
     int32_t           from_sx, from_sy;
-    uint64_t          start_frame; /* the frame before the motion's first */
-    uint32_t          frames;      /* the motion's length */
+    uint64_t          start_frame;          /* the frame before the motion's first */
+    uint32_t          frames;               /* the motion's length */
+    uint8_t           text[SCENE_TEXT_MAX]; /* TEXT: the record's text, n.text_size bytes */
 };
 
 struct resource {
@@ -375,15 +376,15 @@ static void free_subtree(struct client* c, uint32_t id) {
     }
 }
 
-/* A put: 0, or the SCENE_REASON_* it is refused for, the tree untouched. */
-static uint32_t node_put(struct client* c, const struct scene_node* r) {
+/* A put, with the record's text after it: 0, or the SCENE_REASON_* it is
+ * refused for, the tree untouched. */
+static uint32_t node_put(struct client* c, const struct scene_node* r, const uint8_t* text) {
     if (r->id == 0 || r->id > SCENE_NODE_MAX) {
         return SCENE_REASON_ID;
     }
-    if (r->kind == SCENE_NODE_TEXT) {
-        return SCENE_REASON_RESOURCE; /* no font is held before step 7 */
-    }
-    if (r->kind != SCENE_NODE_GROUP && r->kind != SCENE_NODE_RECT && r->kind != SCENE_NODE_IMAGE) {
+    if (r->kind != SCENE_NODE_GROUP && r->kind != SCENE_NODE_RECT && r->kind != SCENE_NODE_IMAGE
+        && r->kind != SCENE_NODE_TEXT)
+    {
         return SCENE_REASON_KIND;
     }
     uint32_t resource = 0;
@@ -400,10 +401,18 @@ static uint32_t node_put(struct client* c, const struct scene_node* r) {
         }
         resource = (uint32_t)(res - resources) + 1;
     }
+    if (r->kind == SCENE_NODE_TEXT) {
+        const struct resource* res = resource_of(r->resource);
+        if (res == NULL || res->r.kind != SCENE_RESOURCE_FONT) {
+            return SCENE_REASON_RESOURCE; /* a hash nobody sent, or an image where a font is wanted
+                                           */
+        }
+        resource = (uint32_t)(res - resources) + 1;
+    }
     if ((r->flags & ~(uint32_t)SCENE_NODE_ANIMATE) != 0 || r->easing > SCENE_EASE_OUT) {
         return SCENE_REASON_KIND;
     }
-    if (r->text_size != 0) {
+    if (r->text_size > SCENE_TEXT_MAX || (r->kind != SCENE_NODE_TEXT && r->text_size != 0)) {
         return SCENE_REASON_TEXT;
     }
     if (r->parent == r->id || (r->parent != 0 && node_of(c, r->parent) == NULL)) {
@@ -442,6 +451,7 @@ static uint32_t node_put(struct client* c, const struct scene_node* r) {
     }
     n->n = *r;
     n->resource = (uint16_t)resource;
+    memcpy(n->text, text, r->text_size);
     n->used = 1;
     link_node(c, r->id);
     return 0;
@@ -486,7 +496,7 @@ static void apply_record(struct client* c, const struct scene_record* r, const u
                 refuse(c, SCENE_REFUSED_RECORD, r->seq, SCENE_REASON_TEXT);
                 return;
             }
-            uint32_t reason = node_put(c, &n);
+            uint32_t reason = node_put(c, &n, body + sizeof n);
             if (reason != 0) {
                 refuse(c, SCENE_REFUSED_RECORD, r->seq, reason);
             }
@@ -640,6 +650,83 @@ static void blit(
     }
 }
 
+/* The code point at text[i], UTF-8, and how many bytes it took; a byte
+ * that starts no sequence, or a sequence cut short, is one byte of the
+ * glyph the font lacks. */
+static uint32_t code_point(const uint8_t* text, uint32_t size, uint32_t i, uint32_t* len) {
+    uint8_t  b = text[i];
+    uint32_t n =
+        b < 0x80             ? 1
+        : (b & 0xE0) == 0xC0 ? 2
+        : (b & 0xF0) == 0xE0 ? 3
+        : (b & 0xF8) == 0xF0
+            ? 4
+            : 0;
+    if (n == 0 || i + n > size) {
+        *len = 1;
+        return 0xFFFFFFFFu;
+    }
+    uint32_t cp = n == 1 ? b : n == 2 ? b & 0x1F : n == 3 ? b & 0x0F : b & 0x07;
+    for (uint32_t k = 1; k < n; k++) {
+        if ((text[i + k] & 0xC0) != 0x80) {
+            *len = 1;
+            return 0xFFFFFFFFu;
+        }
+        cp = (cp << 6) | (text[i + k] & 0x3F);
+    }
+    *len = n;
+    return cp;
+}
+
+/* The node's text, one glyph per code point from the font's atlas, cell
+ * after cell from (x, y), each tinted by the node's color: the glyph's
+ * alpha is the color's coverage. A code point the font lacks is its last
+ * glyph. */
+static void draw_text(
+    uint32_t*              px,
+    const struct clip*     k,
+    int64_t                x,
+    int64_t                y,
+    const struct node*     nd,
+    const struct resource* font) {
+    const struct scene_resource* f = &font->r;
+    uint32_t                     stride = mode.pitch / 4;
+    uint32_t                     color = nd->n.color;
+    uint32_t                     ca = color >> 24;
+    int64_t                      gx = x;
+    for (uint32_t i = 0; i < nd->n.text_size;) { /* Bound: the text */
+        uint32_t len;
+        uint32_t cp = code_point(nd->text, nd->n.text_size, i, &len);
+        i += len;
+        uint32_t g = cp >= f->first && cp - f->first < f->count ? cp - f->first : f->count - 1;
+        int64_t  x0 = max64(gx, k->x0);
+        int64_t  y0 = max64(y, k->y0);
+        int64_t  x1 = min64(gx + f->cell_w, k->x1);
+        int64_t  y1 = min64(y + f->cell_h, k->y1);
+        for (int64_t yy = y0; yy < y1; yy++) {
+            const uint8_t* src = font->bytes + (((uint64_t)(yy - y) * f->w) + g * f->cell_w) * 4;
+            uint32_t*      row = px + (uint64_t)yy * stride;
+            for (int64_t xx = x0; xx < x1; xx++) {
+                uint32_t ga = src[(xx - gx) * 4 + 3];
+                if (ga == 0) {
+                    continue;
+                }
+                uint32_t a = ca * ga / 255;
+                uint32_t ia = 255 - a;
+                uint32_t d = row[xx];
+                uint32_t r =
+                    ((color >> 16) & 0xff) * ga / 255 + (((d >> 16) & 0xff) * ia + 127) / 255;
+                uint32_t gg =
+                    ((color >> 8) & 0xff) * ga / 255 + (((d >> 8) & 0xff) * ia + 127) / 255;
+                uint32_t b = (color & 0xff) * ga / 255 + ((d & 0xff) * ia + 127) / 255;
+                row[xx] = 0xFF000000u | ((uint32_t)min64(r, 255) << 16)
+                        | ((uint32_t)min64(gg, 255) << 8) | (uint32_t)min64(b, 255);
+            }
+        }
+        gx += f->cell_w;
+    }
+}
+
 /* One client's tree into its tile: depth first with an explicit stack,
  * a node before its children, the children in order, then the next
  * sibling; a group moves and scrolls its children and clips them when
@@ -660,6 +747,8 @@ static void walk(struct client* c, uint32_t* px, const struct clip* tile) {
             fill(px, &e.k, x, y, nd->n.w, nd->n.h, nd->n.color);
         } else if (nd->n.kind == SCENE_NODE_IMAGE) {
             blit(px, &e.k, x, y, &nd->n, &resources[nd->resource - 1]);
+        } else if (nd->n.kind == SCENE_NODE_TEXT) {
+            draw_text(px, &e.k, x, y, nd, &resources[nd->resource - 1]);
         }
         cell_assert(sp + 2 <= sizeof stack / sizeof stack[0]);
         stack[sp++] = (struct walk_entry){ nd->next_sibling, e.ox, e.oy, e.k };

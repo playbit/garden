@@ -13,6 +13,17 @@ static uint8_t*                    ring_data;     /* after the header */
 static uint64_t                    ring_capacity; /* SCENE_RING_SIZE minus the header */
 static uint64_t                    seq;           /* records written so far */
 
+/* The next message from the compositor; an event that is not one is released. */
+static const struct sys_event* compositor_event(void) {
+    for (;;) { /* Bound: the compositor answers every present */
+        const struct sys_event* e = cell_event_wait();
+        if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)compositor) {
+            return e;
+        }
+        cell_event_done();
+    }
+}
+
 int64_t cell_scene_open(const struct sys_boot_info* boot, struct scene_msg_info* info) {
     cell_assert(ring == NULL); /* once */
     compositor = (int64_t)boot->boot_cap;
@@ -47,9 +58,8 @@ int64_t cell_scene_open(const struct sys_boot_info* boot, struct scene_msg_info*
         return r;
     }
     /* The reply is the compositor's first message to this cell. */
-    const struct sys_event* e = cell_event_wait();
-    if (e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)compositor || e->size != sizeof q)
-    {
+    const struct sys_event* e = compositor_event();
+    if (e->size != sizeof q) {
         return SYS_E_INVALID;
     }
     memcpy(info, e->payload, sizeof *info);
@@ -126,8 +136,7 @@ int64_t cell_resource_put(struct scene_resource* r, const void* bytes) {
 
 uint32_t cell_scene_event(union scene_reply* reply) {
     cell_assert(ring != NULL);
-    const struct sys_event* e = cell_event_wait();
-    cell_assert(e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)compositor);
+    const struct sys_event* e = compositor_event();
     cell_assert(e->size >= sizeof(uint32_t) && e->size <= sizeof *reply);
     memset(reply, 0, sizeof *reply);
     memcpy(reply, e->payload, e->size);

@@ -176,13 +176,19 @@ union scene_reply {
  * same for a delete. cell_present: the doorbell. cell_resource_put: the
  * bytes in a Memory object of their own, hashed into r->hash, sent with
  * r; 0, or an error. cell_scene_event: the next message from the
- * compositor, a frame or a refusal, copied into reply; its kind. */
+ * compositor, a frame or a refusal, copied into reply; its kind. Both
+ * waits release an event that is not the compositor's message, such as
+ * a COMMITTED of the cell's own commits: a cell that wants those reads
+ * them before it talks to the compositor. */
 int64_t  cell_scene_open(const struct sys_boot_info* boot, struct scene_msg_info* info);
 int64_t  cell_node_put(const struct scene_node* n);
 int64_t  cell_node_delete(uint32_t id);
 int64_t  cell_present(void);
 int64_t  cell_resource_put(struct scene_resource* r, const void* bytes);
 uint32_t cell_scene_event(union scene_reply* reply);
+/* The runtime's font (cell/font.c), sent as a resource the first time: the
+ * hash text nodes name, 32 bytes. After cell_scene_open. */
+const uint8_t* cell_font(void);
 
 _Static_assert(sizeof(struct scene_node) == 112, "a node record is 112 bytes");
 _Static_assert(sizeof(struct scene_ring) == 64, "the ring header is 64 bytes");

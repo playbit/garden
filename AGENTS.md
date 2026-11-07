@@ -265,10 +265,13 @@ anywhere: no packages, no init system, no shell inside the image.
   sender's images the compositor holds already, and `frames=<n>` gives
   the PNGs and hashes to compare (docs/measurements.md, M4 steps 4 and
   5). `apps/slide` beside the compositor: a rect crosses the tile in a
-  second and twenty lines scroll inside a clipping group for two, the
-  compositor drawing every frame in between; it checks 120 frame
-  messages' numbers and times, then shows the end without motion for
-  the hash to compare (docs/m4.md 8 step 6). `apps/badring` beside them corrupts
+  second and twenty lines of text scroll inside a clipping group for
+  two, the compositor drawing every frame in between; it checks 120
+  frame messages' numbers and times, then shows the end without motion
+  for the hash to compare (docs/m4.md 8 step 6). `apps/board` beside
+  the compositor also shows its view for three seconds: a line of text
+  and a thumbnail per message, in the runtime's font (cell/font.c),
+  which `frames=3` captures as M4's screenshot (docs/m4.md 8 step 7). `apps/badring` beside them corrupts
   its ring's header and is dropped, the others untouched. The compositor
   exits when its last client is gone.
   `tools/corrupt.sh extent <n>` and `tools/corrupt.sh super <A|B|newer>`

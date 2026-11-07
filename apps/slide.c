@@ -95,6 +95,7 @@ void cell_main(const struct sys_boot_info* boot) {
     g.w = list_w;
     g.h = LIST_H;
     put(&g);
+    const uint8_t* font = cell_font();
     for (uint32_t i = 0; i < LINES; i++) {
         rect(
             10 + i,
@@ -104,6 +105,21 @@ void cell_main(const struct sys_boot_info* boot) {
             list_w,
             24,
             i % 2 == 0 ? 0xFF4060A0u : 0xFF6080C0u);
+        struct {
+            struct scene_node n;
+            char              text[SCENE_TEXT_MAX];
+        } line;
+        node(&line.n, 40 + i, 3, SCENE_NODE_TEXT);
+        line.n.x = 8;
+        line.n.y = (int32_t)(i * LINE_H + 4);
+        line.n.color = 0xFFFFFFFFu;
+        memcpy(line.n.resource, font, sizeof line.n.resource);
+        memcpy(line.text, "Line ", 5);
+        line.text[5] = (char)('0' + (i + 1) / 10);
+        line.text[6] = (char)('0' + (i + 1) % 10);
+        memcpy(line.text + 7, " of twenty, scrolling up over two seconds", 41);
+        line.n.text_size = 48;
+        put(&line.n);
     }
     uint64_t at_rest = present_and_wait();
     SAY("slide: at rest in frame ");
