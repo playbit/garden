@@ -16,8 +16,10 @@ for img; do
 done
 
 args="_build/vzrun _build/linux/Image _build/initramfs.cpio"
-for f in $args; do
+for f in $args _build/store.img; do
     [ -f "$f" ] || _err "$f: no such file"
 done
 
-exec $args "$cmdline" 1024 4 "$PWD"
+# 2 GiB: sv's block pool is 1 GiB (docs/m2.md 5). The repository is the share
+# and _build/store.img the store.
+exec $args "$cmdline" 2048 4 "share=$PWD" disk=_build/store.img

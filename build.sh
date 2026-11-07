@@ -161,12 +161,13 @@ if [ ! -x _build/linux/gen_init_cpio ] || [ ! -f _build/linux/Image ] \
   linux/build.sh
 fi
 # /init is sv; the images are under /apps; /garden is where sv mounts the
-# virtio-fs share; the two device nodes are static because the kernel mounts
-# no devtmpfs for an initramfs (docs/m1.md 1.2).
+# virtio-fs share. /dev/console is static because the kernel opens it for
+# init before anything is mounted; every other node comes from the devtmpfs
+# sv mounts on /dev, since the kernel mounts none for an initramfs
+# (docs/m1.md 1.2, docs/m2.md 8).
 {
   echo "dir /dev 0755 0 0"
   echo "nod /dev/console 0600 0 0 c 5 1"
-  echo "nod /dev/kvm 0666 0 0 c 10 232"
   echo "dir /garden 0755 0 0"
   echo "dir /apps 0755 0 0"
   echo "file /init _build/sv 0755 0 0"
@@ -187,4 +188,12 @@ if [ ! -x _build/vzrun ] || [ tools/vzrun.swift -nt _build/vzrun ] \
   swiftc -O tools/vzrun.swift -o _build/vzrun
   codesign --force --sign - --entitlements tools/vzrun.entitlements _build/vzrun
   echo "built _build/vzrun"
+fi
+# The store: a sparse disk image that vzrun attaches as a virtio-blk device
+# and sv keeps its own layout on (docs/m2.md 2): 8193 extents of 2 MiB, the
+# first for metadata. Created empty once; sv formats it on the first boot;
+# deleting it wipes the store.
+if [ ! -f _build/store.img ]; then
+  dd if=/dev/zero of=_build/store.img bs=2097152 count=0 seek=8193 2>/dev/null
+  echo "created _build/store.img (sparse, 8193 extents of 2 MiB)"
 fi

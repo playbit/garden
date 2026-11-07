@@ -12,10 +12,11 @@
  *
  * As PID 1 of the Garden image it is init: the image paths come from the
  * kernel command line (the words after "--"), share=<tag> in the environment
- * makes it mount that virtio-fs share at /garden first, and every way out
- * powers the machine off: the result of a run is what was printed. With no
- * image it says so and powers off. Run as a normal process it exits with
- * the first non-zero cell exit code, or 0.
+ * makes it mount that virtio-fs share at /garden first, it mounts devtmpfs
+ * on /dev and opens the store at /dev/vda, and every way out powers the
+ * machine off: the result of a run is what was printed. With no image it
+ * says so and powers off. Run as a normal process it exits with the first
+ * non-zero cell exit code, or 0.
  */
 #include "cell/sys.h"
 #include "sv/cap.h"
@@ -23,6 +24,7 @@
 #include "sv/mem.h"
 #include "sv/print.h"
 #include "sv/linux.h"
+#include "sv/store.h"
 #include "sv/sv.h"
 
 struct cell sv_cells[SYS_CELLS_MAX];
@@ -78,6 +80,16 @@ static void mount_share(const char** envp) {
         print_str(SV_STDERR, tag);
         print_str(SV_STDERR, " at /garden\n");
         return;
+    }
+}
+
+/* The device nodes. The kernel mounts no devtmpfs for an initramfs boot, so
+ * init does; a static node would need virtio-blk's major, which is dynamic
+ * (docs/m2.md 8, step 1). Open descriptors to the static /dev/console are
+ * unaffected. */
+static void mount_dev(void) {
+    if (linux_mount("devtmpfs", "/dev", "devtmpfs", 0, NULL) < 0) {
+        sv_die("cannot mount devtmpfs at /dev");
     }
 }
 
@@ -151,6 +163,8 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     is_init = linux_getpid() == 1;
     if (is_init) {
         mount_share(envp);
+        mount_dev();
+        store_open("/dev/vda"); /* the disk vzrun attaches (docs/m2.md 2) */
         if (argc == 1) {
             print_str(SV_STDERR, "sv: init: boot ok, no cell image given, powering off\n");
             sv_exit(0);

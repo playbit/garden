@@ -176,21 +176,26 @@ anywhere: no packages, no init system, no shell inside the image.
     case-sensitive volume it creates under `_build/`. `./build.sh` runs it
     when the kernel is missing or the configuration changed, writes
     `_build/initramfs.cpio` (`sv` as `/init`, the images under `/apps`, the
-    `/garden` mount point, static `/dev/console` and `/dev/kvm`) and builds
-    `_build/vzrun`. The first build downloads 160 MB and takes about a
-    minute; after that the kernel is a no-op unless its configuration
+    `/garden` mount point, a static `/dev/console`; `sv` mounts devtmpfs on
+    `/dev` for every other node), creates the sparse store image
+    `_build/store.img` when it is missing (deleting it wipes the store) and
+    builds `_build/vzrun`. The first build downloads 160 MB and takes about
+    a minute; after that the kernel is a no-op unless its configuration
     changes.
   - Boot by hand: `_build/vzrun <Image> <initramfs.cpio> "<command line>"
-    <MiB> <CPUs> [<directory to share>]`. The shipped form, with no share:
-    `_build/vzrun _build/linux/Image _build/initramfs.cpio "console=hvc0 -- /apps/hello.bin" 1024 4`.
+    <MiB> <CPUs> [share=<directory>] [disk=<image>]`. The shipped form, with
+    no share:
+    `_build/vzrun _build/linux/Image _build/initramfs.cpio "console=hvc0 -- /apps/hello.bin" 2048 4 disk=_build/store.img`.
     Image paths go after `--`, which the kernel passes to init verbatim;
     `share=garden` before it makes `sv` mount the share at `/garden` first.
+    `sv` opens the store at `/dev/vda` and refuses to run without it.
   - Nested virtualization must be available to Virtualization.framework;
     `vzrun` refuses with a message when it is not. That is a machine
     problem, not a code problem.
-  - The console shows the kernel's messages from about 16 ms on (the
-    virtio console drops the earlier backlog) and never the kernel's own
-    power-off line; `sv`'s lines always arrive.
+  - The console shows the kernel's messages from about 30 ms on (the
+    virtio console drops the earlier backlog, and every virtio device
+    attached delays the console by about 8.5 ms of probing) and never the
+    kernel's own power-off line; `sv`'s lines always arrive.
 - **Raspberry Pi 5.** Raspberry Pi OS 64-bit; the default kernel uses 16 KiB
   pages and has KVM. `sv` runs there as a normal process:
   `./_build/sv apps/hello/hello.bin`. Not exercised since M0.

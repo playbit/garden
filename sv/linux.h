@@ -40,6 +40,8 @@
 #define LINUX_ENOEXEC         8       /* <asm-generic/errno-base.h> */
 #define LINUX_EFAULT          14      /* <asm-generic/errno-base.h> */
 #define LINUX_ENOSYS          38      /* <asm-generic/errno.h> */
+/* <linux/fs.h>: _IOR(0x12, 114, size_t), a block device's size in bytes. */
+#define LINUX_BLKGETSIZE64 0x80081272
 
 /* <linux/reboot.h>: the two magic words every reboot call carries (the
  * kernel rejects the call without them) and the one command sv uses. */
