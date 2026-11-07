@@ -763,4 +763,13 @@ is small: the kernel's timestamps put the driver's probe at 51 ms and
 `init` at 53 ms, a millisecond for virtio-gpu, so the rest is the Mac's
 side, the application, its window and the scanout, which this step does
 not split further. The kernel grew from 4,188,168 to 4,651,016 bytes for
-DRM. `sv` is 51208 bytes. Nothing on the ring path changed.
+DRM. `sv` is 51,208 bytes. Nothing on the ring path changed.
+
+The same day the modeset became atomic and `sv`'s main thread an `epoll`
+loop at `SCHED_FIFO`'s highest priority, the flush tick a timerfd and the
+POSIX timer gone from the kernel (docs/m4.md 2, decisions 8, 9 and 16).
+The display line gained the plane, `plane 35`; `apps/space`'s flush came
+13.6 ms after a commit at the wait and 23.2 ms at the tick, as before;
+`apps/hello` with the display up 30,133 ns per sync round trip;
+`apps/ping` with `apps/pong` 103,714 ns per round trip. `sv` is 56,016
+bytes and the kernel 4,585,480.

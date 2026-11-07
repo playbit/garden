@@ -10,47 +10,51 @@
 #include <stdint.h>
 
 /* <asm-generic/unistd.h>: the arm64 system call numbers. */
-#define LINUX_NR_ioctl          29
-#define LINUX_NR_mount          40
-#define LINUX_NR_openat         56
-#define LINUX_NR_read           63
-#define LINUX_NR_write          64
-#define LINUX_NR_pread64        67
-#define LINUX_NR_pwrite64       68
-#define LINUX_NR_fsync          82
-#define LINUX_NR_exit           93
-#define LINUX_NR_exit_group     94
-#define LINUX_NR_futex          98
-#define LINUX_NR_timer_create   107
-#define LINUX_NR_timer_settime  110
-#define LINUX_NR_clock_gettime  113
-#define LINUX_NR_rt_sigsuspend  133
-#define LINUX_NR_rt_sigaction   134
-#define LINUX_NR_rt_sigprocmask 135
-#define LINUX_NR_reboot         142
-#define LINUX_NR_getpid         172
-#define LINUX_NR_clone          220 /* sv/start.S, linux_clone_thread */
-#define LINUX_NR_mmap           222
-#define LINUX_NR_getrandom      278
+#define LINUX_NR_epoll_create1          20
+#define LINUX_NR_epoll_ctl              21
+#define LINUX_NR_epoll_pwait            22
+#define LINUX_NR_ioctl                  29
+#define LINUX_NR_mount                  40
+#define LINUX_NR_openat                 56
+#define LINUX_NR_read                   63
+#define LINUX_NR_write                  64
+#define LINUX_NR_pread64                67
+#define LINUX_NR_pwrite64               68
+#define LINUX_NR_fsync                  82
+#define LINUX_NR_timerfd_create         85
+#define LINUX_NR_timerfd_settime        86
+#define LINUX_NR_exit                   93
+#define LINUX_NR_exit_group             94
+#define LINUX_NR_futex                  98
+#define LINUX_NR_clock_gettime          113
+#define LINUX_NR_sched_setscheduler     119
+#define LINUX_NR_sched_get_priority_max 125
+#define LINUX_NR_reboot                 142
+#define LINUX_NR_getpid                 172
+#define LINUX_NR_clone                  220 /* sv/start.S, linux_clone_thread */
+#define LINUX_NR_mmap                   222
+#define LINUX_NR_getrandom              278
 
-#define LINUX_AT_FDCWD        (-100)  /* <linux/fcntl.h> */
-#define LINUX_O_RDONLY        0       /* <asm-generic/fcntl.h> */
-#define LINUX_O_RDWR          2       /* <asm-generic/fcntl.h> */
-#define LINUX_O_CLOEXEC       0x80000 /* <asm-generic/fcntl.h>, 02000000 octal */
-#define LINUX_PROT_READ       1       /* <asm-generic/mman-common.h> */
-#define LINUX_PROT_WRITE      2       /* <asm-generic/mman-common.h> */
-#define LINUX_MAP_SHARED      1       /* <linux/mman.h> */
-#define LINUX_MAP_PRIVATE     2       /* <linux/mman.h> */
-#define LINUX_MAP_ANONYMOUS   0x20    /* <asm-generic/mman-common.h> */
-#define LINUX_MAP_FIXED       0x10    /* <asm-generic/mman-common.h>: exactly at addr */
-#define LINUX_CLOCK_MONOTONIC 1       /* <linux/time.h> */
-#define LINUX_SIGALRM         14      /* <asm-generic/signal.h> */
-#define LINUX_SIGEV_SIGNAL    0       /* <asm-generic/siginfo.h>: notify by signal */
-#define LINUX_SIG_BLOCK       0       /* <asm-generic/signal-defs.h>: rt_sigprocmask's how */
-#define LINUX_FUTEX_WAIT      0       /* <linux/futex.h> */
-#define LINUX_FUTEX_WAKE      1       /* <linux/futex.h> */
-#define LINUX_FUTEX_PRIVATE   128     /* <linux/futex.h>: FUTEX_PRIVATE_FLAG, this process only */
-#define LINUX_CLONE_VM        0x100   /* <linux/sched.h>: the flags that make a thread */
+#define LINUX_AT_FDCWD        (-100)          /* <linux/fcntl.h> */
+#define LINUX_O_RDONLY        0               /* <asm-generic/fcntl.h> */
+#define LINUX_O_RDWR          2               /* <asm-generic/fcntl.h> */
+#define LINUX_O_CLOEXEC       0x80000         /* <asm-generic/fcntl.h>, 02000000 octal */
+#define LINUX_PROT_READ       1               /* <asm-generic/mman-common.h> */
+#define LINUX_PROT_WRITE      2               /* <asm-generic/mman-common.h> */
+#define LINUX_MAP_SHARED      1               /* <linux/mman.h> */
+#define LINUX_MAP_PRIVATE     2               /* <linux/mman.h> */
+#define LINUX_MAP_ANONYMOUS   0x20            /* <asm-generic/mman-common.h> */
+#define LINUX_MAP_FIXED       0x10            /* <asm-generic/mman-common.h>: exactly at addr */
+#define LINUX_CLOCK_MONOTONIC 1               /* <linux/time.h> */
+#define LINUX_EPOLL_CLOEXEC   LINUX_O_CLOEXEC /* <linux/eventpoll.h> */
+#define LINUX_EPOLL_CTL_ADD   1               /* <linux/eventpoll.h> */
+#define LINUX_EPOLLIN         1               /* <linux/eventpoll.h>: readable */
+#define LINUX_TFD_CLOEXEC     LINUX_O_CLOEXEC /* <linux/timerfd.h> */
+#define LINUX_SCHED_FIFO      1               /* <linux/sched.h>: first in, first out, real time */
+#define LINUX_FUTEX_WAIT      0               /* <linux/futex.h> */
+#define LINUX_FUTEX_WAKE      1               /* <linux/futex.h> */
+#define LINUX_FUTEX_PRIVATE   128   /* <linux/futex.h>: FUTEX_PRIVATE_FLAG, this process only */
+#define LINUX_CLONE_VM        0x100 /* <linux/sched.h>: the flags that make a thread */
 #define LINUX_CLONE_FS        0x200
 #define LINUX_CLONE_FILES     0x400
 #define LINUX_CLONE_SIGHAND   0x800
@@ -86,27 +90,20 @@ struct linux_itimerspec { /* struct __kernel_itimerspec, <linux/time_types.h> */
     struct linux_timespec value;
 };
 
-/* struct sigaction, <asm-generic/signal.h>. arm64 defines SA_RESTORER, so
- * the restorer field is present; with the flag clear the kernel returns
- * from the handler through its own vDSO trampoline. The mask is one 64-bit
- * word (_NSIG 64), and that is the sigsetsize rt_sigaction takes. */
-struct linux_sigaction {
-    void (*handler)(int);
-    uint64_t flags;
-    void (*restorer)(void);
-    uint64_t mask;
+/* struct epoll_event, <linux/eventpoll.h>: packed on x86-64 only, so on
+ * arm64 the data word is naturally aligned and the struct is 16 bytes. */
+struct linux_epoll_event {
+    uint32_t events; /* LINUX_EPOLLIN and the rest */
+    uint32_t pad;
+    uint64_t data; /* whatever the registration said: a descriptor here */
 };
 
-struct linux_sigevent { /* sigevent_t, <asm-generic/siginfo.h>: 64 bytes */
-    uint64_t value;     /* sigval_t */
-    int32_t  signo;
-    int32_t  notify;  /* LINUX_SIGEV_* */
-    int32_t  pad[12]; /* the thread and thread-id members, unused */
+struct linux_sched_param { /* <linux/sched/types.h> */
+    int32_t priority;
 };
 
-_Static_assert(sizeof(struct linux_sigaction) == 32, "sigaction is 32 bytes on arm64");
-_Static_assert(sizeof(struct linux_sigevent) == 64, "sigevent is 64 bytes");
 _Static_assert(sizeof(struct linux_itimerspec) == 32, "itimerspec is 32 bytes");
+_Static_assert(sizeof(struct linux_epoll_event) == 16, "epoll_event is 16 bytes on arm64");
 
 /* The AArch64 Linux syscall convention: number in x8, arguments in x0..x5,
  * result in x0, nothing else clobbered. */
@@ -192,21 +189,45 @@ static inline int64_t linux_mount(
         0);
 }
 
-/* Installs act for sig; the old action is not wanted. */
-static inline int64_t linux_rt_sigaction(int64_t sig, const struct linux_sigaction* act) {
-    return linux_call6(
-        LINUX_NR_rt_sigaction, sig, (int64_t)(uintptr_t)act, 0, sizeof(uint64_t), 0, 0);
+/* epoll (docs/m4.md 2): the set, a descriptor added to it with what to
+ * wait for and the data to report, and the wait for up to count events,
+ * forever with timeout_ms -1; -EINTR when a signal cut it short. */
+static inline int64_t linux_epoll_create1(int64_t flags) {
+    return linux_call6(LINUX_NR_epoll_create1, flags, 0, 0, 0, 0, 0);
 }
 
-/* A per-process timer on clock, notifying as ev says; its id is written at id. */
-static inline int64_t linux_timer_create(int64_t clock, struct linux_sigevent* ev, int32_t* id) {
-    return linux_call6(
-        LINUX_NR_timer_create, clock, (int64_t)(uintptr_t)ev, (int64_t)(uintptr_t)id, 0, 0, 0);
+static inline int64_t linux_epoll_ctl(
+    int64_t epfd, int64_t op, int64_t fd, const struct linux_epoll_event* ev) {
+    return linux_call6(LINUX_NR_epoll_ctl, epfd, op, fd, (int64_t)(uintptr_t)ev, 0, 0);
 }
 
-/* Arms timer id with relative times; the old setting is not wanted. */
-static inline int64_t linux_timer_settime(int32_t id, const struct linux_itimerspec* its) {
-    return linux_call6(LINUX_NR_timer_settime, id, 0, (int64_t)(uintptr_t)its, 0, 0, 0);
+static inline int64_t linux_epoll_pwait(
+    int64_t epfd, struct linux_epoll_event* events, int64_t count, int64_t timeout_ms) {
+    return linux_call6(
+        LINUX_NR_epoll_pwait, epfd, (int64_t)(uintptr_t)events, count, timeout_ms, 0, 0);
+}
+
+/* A timer as a descriptor: readable, with an 8-byte count of expiries,
+ * when it fires. timerfd_settime with flags 0 takes a relative time;
+ * every field zero disarms it. */
+static inline int64_t linux_timerfd_create(int64_t clock, int64_t flags) {
+    return linux_call6(LINUX_NR_timerfd_create, clock, flags, 0, 0, 0, 0);
+}
+
+static inline int64_t linux_timerfd_settime(int64_t fd, const struct linux_itimerspec* its) {
+    return linux_call6(LINUX_NR_timerfd_settime, fd, 0, (int64_t)(uintptr_t)its, 0, 0, 0);
+}
+
+/* The scheduler: the policy and priority of thread tid (0: the caller), and
+ * the highest priority a policy has (99 for the real-time ones). */
+static inline int64_t linux_sched_setscheduler(
+    int64_t tid, int64_t policy, const struct linux_sched_param* param) {
+    return linux_call6(
+        LINUX_NR_sched_setscheduler, tid, policy, (int64_t)(uintptr_t)param, 0, 0, 0);
+}
+
+static inline int64_t linux_sched_get_priority_max(int64_t policy) {
+    return linux_call6(LINUX_NR_sched_get_priority_max, policy, 0, 0, 0, 0, 0);
 }
 
 static inline int64_t linux_getpid(void) {
@@ -237,18 +258,6 @@ static inline int64_t linux_futex_wake(volatile uint32_t* word, uint32_t count) 
         0,
         0,
         0);
-}
-
-/* The calling thread's signal mask: one 64-bit word, bit sig - 1, which is
- * the sigsetsize 8 both calls take (_NSIG 64). rt_sigsuspend sleeps with
- * mask as the thread's mask until a handled signal arrives: -EINTR. */
-static inline int64_t linux_rt_sigprocmask(int64_t how, const uint64_t* set, uint64_t* old) {
-    return linux_call6(
-        LINUX_NR_rt_sigprocmask, how, (int64_t)(uintptr_t)set, (int64_t)(uintptr_t)old, 8, 0, 0);
-}
-
-static inline int64_t linux_rt_sigsuspend(const uint64_t* mask) {
-    return linux_call6(LINUX_NR_rt_sigsuspend, (int64_t)(uintptr_t)mask, 8, 0, 0, 0, 0);
 }
 
 /* Ends the calling thread only; linux_exit_group below ends them all. */

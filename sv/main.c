@@ -9,7 +9,9 @@
  * a cell in WAIT sleeps on a futex and costs nothing. When every cell has
  * exited the run is over; when every live cell is waiting and no message
  * can arrive, that is a deadlock and sv says so and stops. The main thread
- * only flushes the store at the tick a transaction without SYNC arms.
+ * waits on every host resource sv has, in one epoll loop at real-time
+ * priority (docs/m4.md 2): the flush tick a transaction without SYNC arms,
+ * and the display's events once there is a display.
  *
  * As PID 1 of the Garden image it is init: the image paths come from the
  * kernel command line (the words after "--"), share=<tag> in the environment
@@ -182,31 +184,29 @@ int sv_locked(void) {
     return lock_owner == 1 + sv_thread();
 }
 
-/* ---- The tick and the flush (docs/m2.md 3, docs/m3.md 3) -------------- */
+/* ---- The main thread's resources, the tick and the flush ---------------- */
+/* docs/m2.md 3, docs/m3.md 3, docs/m4.md 2. */
 
-/* The one-shot tick: the latest a flush comes after a transaction without
- * SYNC, SYS_FLUSH_NS away. Only the main thread takes the signal: every
- * cell thread blocks it from birth, and sv_main sleeps in rt_sigsuspend
- * for it. The handler does nothing; the return from the sleep is the
- * news. Nothing of sv's preempts a cell: the kernel does. */
-static int32_t timer_id;
+/* The main thread waits in epoll_pwait on every host descriptor sv has to
+ * answer: the flush tick, a timerfd that a transaction without SYNC arms
+ * for SYS_FLUSH_NS, the latest its flush may come; and the display's,
+ * when there is one. Nothing of sv's preempts a cell: the kernel does. */
+static int64_t epoll_fd;
+static int64_t tick_fd;
 static int     flush_due; /* a transaction without SYNC is not on the drive yet */
 
-static void on_tick(int sig) {
-    (void)sig;
-}
-
-static void timer_init(void) {
-    struct linux_sigaction sa = { .handler = on_tick, .flags = 0, .restorer = 0, .mask = 0 };
-    if (linux_rt_sigaction(LINUX_SIGALRM, &sa) < 0) {
-        sv_die("rt_sigaction failed");
+static void resources_init(void) {
+    epoll_fd = linux_epoll_create1(LINUX_EPOLL_CLOEXEC);
+    if (epoll_fd < 0) {
+        sv_die("epoll_create1 failed (CONFIG_EPOLL?)");
     }
-    struct linux_sigevent ev;
-    memset(&ev, 0, sizeof ev);
-    ev.signo = LINUX_SIGALRM;
-    ev.notify = LINUX_SIGEV_SIGNAL;
-    if (linux_timer_create(LINUX_CLOCK_MONOTONIC, &ev, &timer_id) < 0) {
-        sv_die("timer_create failed (CONFIG_POSIX_TIMERS?)");
+    tick_fd = linux_timerfd_create(LINUX_CLOCK_MONOTONIC, LINUX_TFD_CLOEXEC);
+    if (tick_fd < 0) {
+        sv_die("timerfd_create failed (CONFIG_TIMERFD?)");
+    }
+    struct linux_epoll_event ev = { .events = LINUX_EPOLLIN, .pad = 0, .data = (uint64_t)tick_fd };
+    if (linux_epoll_ctl(epoll_fd, LINUX_EPOLL_CTL_ADD, tick_fd, &ev) < 0) {
+        sv_die("epoll_ctl failed");
     }
 }
 
@@ -216,8 +216,37 @@ static void timer_arm(void) {
         .interval = { .sec = 0, .nsec = 0 },
         .value = { .sec = 0, .nsec = SYS_FLUSH_NS },
     };
-    if (linux_timer_settime(timer_id, &its) < 0) {
-        sv_die("timer_settime failed");
+    if (linux_timerfd_settime(tick_fd, &its) < 0) {
+        sv_die("timerfd_settime failed");
+    }
+}
+
+/* The tick fired: its count read, so that the descriptor is quiet again. */
+static void on_tick(void) {
+    uint64_t expiries;
+    if (linux_read(tick_fd, &expiries, sizeof expiries) != sizeof expiries) {
+        sv_die("the tick could not be read");
+    }
+    sv_lock();
+    if (flush_due) {
+        sv_flush();
+    }
+    sv_unlock();
+}
+
+/* The main thread at the real-time scheduler's highest priority
+ * (SCHED_FIFO: deterministic, unlike SCHED_RR), so that it answers a
+ * descriptor the moment it is readable whatever the cells are doing; the
+ * cell threads keep the default policy. After the threads are made, since
+ * a thread inherits the policy it is made under. */
+static void main_thread_priority(void) {
+    int64_t max = linux_sched_get_priority_max(LINUX_SCHED_FIFO);
+    if (max < 0) {
+        sv_die("sched_get_priority_max failed");
+    }
+    struct linux_sched_param param = { .priority = (int32_t)max };
+    if (linux_sched_setscheduler(0, LINUX_SCHED_FIFO, &param) < 0) {
+        sv_die("sched_setscheduler failed");
     }
 }
 
@@ -329,7 +358,7 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
         sv_exit(SV_EXIT_SV_ERROR);
     }
     space_init();
-    timer_init();
+    resources_init();
     /* fork=<cell>: that cell runs on a copy-on-write fork of its image's heap
      * instead of the heap itself (docs/m2.md 1, "Spawn chooses the heap"). */
     const char* fork_word = env_value(envp, "fork=");
@@ -375,27 +404,30 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     }
     sv_start_ns = sv_now_ns();
 
-    /* The cell threads block the tick's signal from birth, since the mask
-     * is inherited at clone; the main thread takes it in rt_sigsuspend
-     * below. No thread runs a cell before every thread exists. */
-    uint64_t alarm = SYS_U64(1) << (LINUX_SIGALRM - 1);
-    if (linux_rt_sigprocmask(LINUX_SIG_BLOCK, &alarm, NULL) < 0) {
-        sv_die("rt_sigprocmask failed");
-    }
+    /* No thread runs a cell before every thread exists. */
     for (uint32_t i = 0; i < sv_cell_count; i++) {
         cell_thread_start(&sv_cells[i]);
     }
+    main_thread_priority();
     sv_unlock(); /* held since the setup began: the cells run from here */
 
-    /* The one unbounded loop: one sleep per tick, until a cell's thread
-     * ends the run. */
-    uint64_t none = 0;
+    /* The one unbounded loop: a wait for the next readable descriptor,
+     * until a cell's thread ends the run. */
     for (;;) {
-        (void)linux_rt_sigsuspend(&none); /* -EINTR: the tick */
-        sv_lock();
-        if (flush_due) {
-            sv_flush();
+        struct linux_epoll_event events[4];
+        int64_t                  n = linux_epoll_pwait(epoll_fd, events, 4, -1);
+        if (n == -LINUX_EINTR) {
+            continue;
         }
-        sv_unlock();
+        if (n < 0) {
+            sv_die("epoll_pwait failed");
+        }
+        for (int64_t i = 0; i < n; i++) {
+            if (events[i].data == (uint64_t)tick_fd) {
+                on_tick();
+            } else {
+                sv_die("bug: an event from a descriptor sv did not register");
+            }
+        }
     }
 }
