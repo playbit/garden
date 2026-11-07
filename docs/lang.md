@@ -322,11 +322,13 @@ fn main = {
 
 A program has the native call stack, static data and N data stacks, where
 the compiler computes N over the call graph. A data stack is a region of
-address space with a bump pointer: at most one resizable value is live on
-it and it is always on top, so growth is a bump with no capacity check,
-nothing ever moves, and a scope's exit frees everything it built with one
-store. References carry a static root and may not outlive it. That is the
-whole of memory safety: no annotations, no `unsafe`.
+address space holding one value, at its base, so the value's length is
+the stack's top: growth writes past the length and adds one, with no
+capacity check, nothing ever moves, a scope's exit stores nothing, since
+the next value on the stack starts at the base again, and `trim` is the
+explicit call that gives a stack's pages back. References carry a static
+root and may not outlive it. That is the whole of memory safety: no
+annotations, no `unsafe`.
 
 A cell owns its stage-1 page tables, so address space is free and RAM is
 the budget:
@@ -361,7 +363,8 @@ flowchart TB
   [docs/stacks.md](stacks.md); the constants are `SYS_DATA_STACK_*` in
   `cell/sys.h`.
 - **Growth is a stage-1 fault handled inside the cell.** Generated code
-  bumps a stack's top and writes, with no check. The first touch of an
+  writes past a value's length and adds one, which moves the stack's top,
+  with no check. The first touch of an
   unmapped page takes the synchronous exception from the current EL to
   `cell/vectors.S`, which ended the cell on every exception before B1.
   Now, when `ESR_EL1` says Data Abort from the current EL with a

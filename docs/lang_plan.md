@@ -272,7 +272,8 @@ sections cited in the code.
   pre-population by `sv` would only move to startup, so `sv` is
   unchanged and `SYS_DATA_STACK_PAGES_PER_FAULT` is 1. hello is within
   noise. What A5 emits: the symbol, bases from the two constants, and
-  `cell_stack_trim(k, top)` where a scope gives its pages back.
+  `cell_stack_trim(k, top)` for the explicit `trim` only, since a scope's
+  exit stores nothing.
 
 ### A5 Growable values
 
@@ -282,8 +283,10 @@ sections cited in the code.
   and their removal where a linear fact proves them, the stack-count
   symbol B1 reads, `cell_stack_count`, defined from `st->count`, with
   stack k at `SYS_DATA_STACK_VA + k * SYS_DATA_STACK_STRIDE` and
-  `cell_stack_trim` where a scope gives pages back. Generated code bumps
-  a stack's top and writes, with no check: B1's handler makes that safe.
+  `cell_stack_trim` for the explicit `trim`; a scope's exit stores
+  nothing, since each stack holds one value at its base and its length
+  is the top. Generated code writes past the length and adds one, with
+  no check: B1's handler makes that safe.
 - **Observable:** the binary tree of lang.md in `apps/tree`, with an
   in-order walk that checks the order; `apps/memory` and `apps/readonly`
   in the language, `map` returning a `view byte` rooted at the handle.

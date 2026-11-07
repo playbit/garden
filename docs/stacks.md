@@ -226,8 +226,9 @@ flowchart TB
 In `cell/cell.h`, implemented in `cell/stack.c`:
 
 - **`const uint32_t cell_stack_count`**: how many stacks the program
-  uses, 0 to `SYS_DATA_STACKS_MAX`. A program defines it; the A5 emitter
-  will define it from the count `lang/stacks.c` computes. **Decision:**
+  uses, 0 to `SYS_DATA_STACKS_MAX`. A program defines it; the emitter
+  defines it from the count `lang/stacks.c` computes (A5, `lang/emit.c`).
+  **Decision:**
   `cell/stack.c` defines it weak with the value 0, so that a C app that
   declares no stacks changes nothing and every existing C app builds and
   runs as it did; an app that defines the symbol overrides the weak
