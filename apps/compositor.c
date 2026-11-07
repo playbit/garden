@@ -84,8 +84,11 @@ static uint32_t                composited; /* frames composited so far */
 static uint8_t                 in_flight;  /* a present not yet on screen */
 static uint8_t                 dirty;      /* something changed since the last composite */
 static uint32_t                refusals;
-static uint32_t                still_moving; /* nodes whose motion goes on after this frame */
-static struct stat             composite_us;
+static uint32_t                still_moving;       /* nodes whose motion goes on after this frame */
+static uint64_t                frame_composite_ns; /* what the frame in flight took to draw */
+static struct stat turn_us; /* from a vblank to the compositor running: the priority's number */
+static uint32_t    turn_bins[5]; /* turns under 0.5, 1, 2, 4 ms, and from 4 ms */
+static struct stat composite_us;
 
 static void put_u64(uint64_t v) {
     char     buf[20];
@@ -841,6 +844,7 @@ static void composite(void) {
         }
     }
     uint64_t us = (t1 - t0) * 1000000 / cell_ticks_per_second();
+    frame_composite_ns = (t1 - t0) * 1000000000 / cell_ticks_per_second();
     stat_add(&composite_us, us);
     if (composited <= REPORTED) {
         SAY("compositor: frame ");
@@ -857,6 +861,10 @@ static void composite(void) {
 static void on_frame(const struct sys_event* e) {
     uint64_t v[3];
     memcpy(v, e->payload, sizeof v);
+    uint64_t now = (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
+    uint64_t turn = now > v[1] ? (now - v[1]) / 1000 : 0;
+    stat_add(&turn_us, turn);
+    turn_bins[turn < 500 ? 0 : turn < 1000 ? 1 : turn < 2000 ? 2 : turn < 4000 ? 3 : 4]++;
     in_flight = 0;
     struct scene_msg_frame f;
     memset(&f, 0, sizeof f);
@@ -864,6 +872,7 @@ static void on_frame(const struct sys_event* e) {
     f.frame = v[0];
     f.shown_ns = v[1];
     f.period_ns = v[2];
+    f.composite_ns = frame_composite_ns;
     for (uint32_t i = 0; i < SCENE_CLIENTS_MAX; i++) {
         if (clients[i].in_frame) {
             clients[i].in_frame = 0;
@@ -1013,7 +1022,21 @@ static void summary(void) {
     put_u64(composite_us.n == 0 ? 0 : composite_us.sum / composite_us.n);
     SAY(", max ");
     put_u64(composite_us.max);
-    SAY(" us; ");
+    SAY(" us; turns after a vblank: min ");
+    put_u64(turn_us.min);
+    SAY(", mean ");
+    put_u64(turn_us.n == 0 ? 0 : turn_us.sum / turn_us.n);
+    SAY(", max ");
+    put_u64(turn_us.max);
+    SAY(" us (under 0.5, 1, 2, 4 ms and from 4: ");
+    for (uint32_t i = 0; i < 5; i++) {
+        put_u64(turn_bins[i]);
+        if (i == 4) {
+            SAY("); ");
+        } else {
+            SAY(", ");
+        }
+    }
     put_u64(refusals);
     SAY(" refusals, ");
     put_u64(resource_count);

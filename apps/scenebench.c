@@ -1,0 +1,229 @@
+/* apps/scenebench: the compositor's numbers (docs/m4.md 7, acceptance 10
+ * and 11). Beside the compositor it shows five scenes in turn, twenty
+ * frames each: nothing, 100 rects, 1,000 rects, an image the size of its
+ * tile, 50 lines of text; the frame messages say what each composite
+ * cost, and the clock before each present against the frame's shown
+ * time says how long a present takes to reach the screen. It also times
+ * 1,000 puts into the ring. With apps/hello beside it as a busy cell, or
+ * two of them, the same numbers under load:
+ *   ./run.sh compositor=0 _build/apps/compositor.bin _build/apps/scenebench.bin
+ *   ./run.sh compositor=0 _build/apps/compositor.bin _build/apps/scenebench.bin
+ * _build/apps/hello.bin */
+#include "cell/cell.h"
+
+#define SAY(s)   cell_write(s, sizeof s - 1)
+#define FRAMES   20 /* presents per scene */
+#define LINES    50
+#define GLYPHS   48
+#define RECT_MAX 1000
+
+struct stat {
+    uint64_t min, max, sum, n;
+};
+
+static struct scene_msg_info info;
+static uint8_t*              image; /* the tile's size, RGBA */
+static struct scene_resource image_r;
+
+static void put_u64(uint64_t v) {
+    char     buf[20];
+    uint64_t i = sizeof buf;
+    do {
+        buf[--i] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v != 0);
+    cell_write(buf + i, sizeof buf - i);
+}
+
+static void say(const char* s) {
+    uint64_t n = 0;
+    while (s[n] != 0) {
+        n++;
+    }
+    cell_write(s, n);
+}
+
+static void fail(const char* what) {
+    SAY("scenebench: FAILED: ");
+    say(what);
+    SAY("\n");
+    cell_exit(1);
+}
+
+static void stat_add(struct stat* s, uint64_t v) {
+    if (s->n == 0 || v < s->min) {
+        s->min = v;
+    }
+    if (v > s->max) {
+        s->max = v;
+    }
+    s->sum += v;
+    s->n++;
+}
+
+static void stat_say(const char* what, const struct stat* s) {
+    say(what);
+    SAY(" min ");
+    put_u64(s->min);
+    SAY(", mean ");
+    put_u64(s->n == 0 ? 0 : s->sum / s->n);
+    SAY(", max ");
+    put_u64(s->max);
+    SAY(" us");
+}
+
+static void node(struct scene_node* n, uint32_t id, uint32_t kind) {
+    memset(n, 0, sizeof *n);
+    n->id = id;
+    n->kind = kind;
+}
+
+static void put(const struct scene_node* n) {
+    if (cell_node_put(n) <= 0) {
+        fail("NODE_PUT into the ring");
+    }
+}
+
+/* count rects of 40 x 40 spread over the tile, every other one half transparent. */
+static void rects(uint32_t count) {
+    for (uint32_t i = 0; i < count; i++) {
+        struct scene_node n;
+        node(&n, 100 + i, SCENE_NODE_RECT);
+        n.x = (int32_t)((i * 37) % (info.w - 40));
+        n.y = (int32_t)((i * 53) % (info.h - 40));
+        n.w = 40;
+        n.h = 40;
+        n.color = i % 2 == 0 ? 0xFF000000u | ((i * 0x9E3779B1u) >> 8) : 0x80404040u;
+        put(&n);
+    }
+}
+
+static void clear_rects(uint32_t count) {
+    for (uint32_t i = 0; i < count; i++) {
+        if (cell_node_delete(100 + i) <= 0) {
+            fail("NODE_DELETE");
+        }
+    }
+}
+
+/* The scene as it stands presented FRAMES times; what each frame cost
+ * and how long a present took to be shown. */
+static void measure(const char* what) {
+    struct stat composite = { 0, 0, 0, 0 };
+    struct stat to_shown = { 0, 0, 0, 0 };
+    for (uint32_t f = 0; f < FRAMES; f++) {
+        uint64_t before = (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
+        if (cell_present() != 0) {
+            fail("PRESENT");
+        }
+        union scene_reply reply;
+        if (cell_scene_event(&reply) != SCENE_MSG_FRAME) {
+            fail("the compositor refused something");
+        }
+        stat_add(&composite, reply.frame.composite_ns / 1000);
+        stat_add(
+            &to_shown, reply.frame.shown_ns > before ? (reply.frame.shown_ns - before) / 1000 : 0);
+    }
+    SAY("scenebench: ");
+    say(what);
+    SAY(": composite ");
+    stat_say("", &composite);
+    SAY("; present to shown ");
+    stat_say("", &to_shown);
+    SAY("\n");
+}
+
+void cell_main(const struct sys_boot_info* boot) {
+    if (cell_scene_open(boot, &info) != 0) {
+        fail("opening the scene: run with compositor=0 and the compositor first");
+    }
+    /* 1. Nothing: the tile as the compositor clears it. */
+    measure("an empty frame");
+    /* 2 and 3. Rects, with the time of their puts: the first thousand
+     * touch the ring's pages, the second thousand are the number. */
+    rects(100);
+    measure("100 rects");
+    clear_rects(100);
+    uint64_t t0 = cell_ticks();
+    rects(RECT_MAX);
+    uint64_t t1 = cell_ticks();
+    clear_rects(RECT_MAX);
+    uint64_t t2 = cell_ticks();
+    rects(RECT_MAX);
+    uint64_t t3 = cell_ticks();
+    SAY("scenebench: NODE_PUT: ");
+    put_u64((t3 - t2) * 1000000000 / cell_ticks_per_second() / RECT_MAX);
+    SAY(" ns per node over 1,000, after ");
+    put_u64((t1 - t0) * 1000000000 / cell_ticks_per_second() / RECT_MAX);
+    SAY(" for the first 1,000 on fresh pages; NODE_DELETE ");
+    put_u64((t2 - t1) * 1000000000 / cell_ticks_per_second() / RECT_MAX);
+    SAY(" ns per node\n");
+    measure("1,000 rects");
+    clear_rects(RECT_MAX);
+    /* 4. An image the size of the tile, drawn at its size. */
+    uint64_t size = (uint64_t)info.w * info.h * 4;
+    int64_t  object = cell_mem_create((size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
+    if (object <= 0) {
+        fail("MEM_CREATE for the image's pixels");
+    }
+    image = cell_mem_map(
+        object, NULL); /* the pixels are made here, then copied into the resource */
+    if (image == NULL) {
+        fail("MEM_MAP");
+    }
+    for (uint32_t y = 0; y < info.h; y++) {
+        for (uint32_t x = 0; x < info.w; x++) {
+            uint8_t* p = image + ((uint64_t)y * info.w + x) * 4;
+            p[0] = (uint8_t)(x * 255 / info.w);
+            p[1] = (uint8_t)(y * 255 / info.h);
+            p[2] = 96;
+            p[3] = 255;
+        }
+    }
+    memset(&image_r, 0, sizeof image_r);
+    image_r.kind = SCENE_RESOURCE_IMAGE;
+    image_r.w = info.w;
+    image_r.h = info.h;
+    image_r.size = size;
+    t0 = cell_ticks();
+    if (cell_resource_put(&image_r, image) != 0) {
+        fail("RESOURCE");
+    }
+    SAY("scenebench: RESOURCE of ");
+    put_u64(size / 1024);
+    SAY(" KiB sent in ");
+    put_u64((cell_ticks() - t0) * 1000000 / cell_ticks_per_second());
+    SAY(" us\n");
+    struct scene_node n;
+    node(&n, 2, SCENE_NODE_IMAGE);
+    n.w = info.w;
+    n.h = info.h;
+    n.src_w = info.w;
+    n.src_h = info.h;
+    memcpy(n.resource, image_r.hash, sizeof n.resource);
+    put(&n);
+    measure("a full-tile image");
+    if (cell_node_delete(2) <= 0) {
+        fail("NODE_DELETE of the image");
+    }
+    /* 5. Fifty lines of text. */
+    const uint8_t* font = cell_font();
+    for (uint32_t i = 0; i < LINES; i++) {
+        struct {
+            struct scene_node n;
+            char              text[SCENE_TEXT_MAX];
+        } line;
+        node(&line.n, 1000 + i, SCENE_NODE_TEXT);
+        line.n.x = 8;
+        line.n.y = (int32_t)(4 + i * 14);
+        line.n.color = 0xFFFFFFFFu;
+        memcpy(line.n.resource, font, sizeof line.n.resource);
+        for (uint32_t k = 0; k < GLYPHS; k++) {
+            line.text[k] = (char)(33 + (i + k) % 94);
+        }
+        line.n.text_size = GLYPHS;
+        put(&line.n);
+    }
+    measure("50 lines of 48 glyphs");
+    SAY("scenebench: done\n");
+}

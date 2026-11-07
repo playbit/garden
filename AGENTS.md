@@ -271,7 +271,14 @@ anywhere: no packages, no init system, no shell inside the image.
   for the hash to compare (docs/m4.md 8 step 6). `apps/board` beside
   the compositor also shows its view for three seconds: a line of text
   and a thumbnail per message, in the runtime's font (cell/font.c),
-  which `frames=3` captures as M4's screenshot (docs/m4.md 8 step 7). `apps/badring` beside them corrupts
+  which `frames=3` captures as M4's screenshot (docs/m4.md 8 step 7).
+  `apps/scenebench` beside the compositor, alone or with one or two
+  `apps/hello` as busy cells, prints what an empty frame, 100 and 1,000
+  rects, a full-tile image and 50 lines of text cost to composite, how
+  long a present takes to be shown, and the time of a put; the
+  compositor's last line has its turns after a vblank. The budget is
+  1,000 rects within 4 ms (docs/m4.md 7, acceptance 11; the numbers in
+  docs/measurements.md, M4 step 8). `apps/badring` beside them corrupts
   its ring's header and is dropped, the others untouched. The compositor
   exits when its last client is gone.
   `tools/corrupt.sh extent <n>` and `tools/corrupt.sh super <A|B|newer>`

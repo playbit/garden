@@ -408,6 +408,7 @@ void sv_cell_stopped(void) {
             return;
         }
         if (waiting == 0) {
+            display_report();
             print_str(SV_STDERR, "sv: all cells exited\n");
             sv_exit(code);
         }

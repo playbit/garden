@@ -37,6 +37,9 @@ int64_t display_fd(void);
 uint64_t display_shown(uint64_t* when_ns);
 /* The last frame shown and when; 0 before the first. */
 uint64_t display_frame(uint64_t* when_ns);
+/* At the end of a run: how late after their vblank the frame events were
+ * read, min, mean and max, on the console (docs/measurements.md, M4 step 8). */
+void display_report(void);
 
 /* The host's device, for sv/display.c only. drm_display_open: 1 with the
  * device opened, its mode found and its two scanout buffers made, the

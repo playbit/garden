@@ -26,6 +26,10 @@ static uint64_t            presented; /* frames presented so far: the last one's
 static uint64_t            in_flight; /* presented and not yet on screen; 0 for none */
 static uint64_t            shown;     /* the last frame on screen */
 static uint64_t            shown_ns;
+static uint64_t            late_min_ns; /* how late after the vblank its event was read */
+static uint64_t            late_max_ns;
+static uint64_t            late_sum_ns;
+static uint64_t            late_count;
 static int64_t             vblank_fd;     /* the memory display's timerfd */
 static uint64_t            vblank_epoch;  /* the memory display's grid starts here */
 static uint64_t            vblank_due_ns; /* when the frame in flight is shown */
@@ -218,7 +222,32 @@ uint64_t display_shown(uint64_t* when_ns) {
     in_flight = 0;
     shown = n;
     shown_ns = *when_ns;
+    uint64_t now = sv_now_ns();
+    uint64_t late = now > *when_ns ? now - *when_ns : 0;
+    if (late_count == 0 || late < late_min_ns) {
+        late_min_ns = late;
+    }
+    if (late > late_max_ns) {
+        late_max_ns = late;
+    }
+    late_sum_ns += late;
+    late_count++;
     return n;
+}
+
+void display_report(void) {
+    if (late_count == 0) {
+        return;
+    }
+    print_str(SV_STDERR, "sv: display: ");
+    print_u64(SV_STDERR, late_count);
+    print_str(SV_STDERR, " frame events read after their vblank by min ");
+    print_u64(SV_STDERR, late_min_ns / 1000);
+    print_str(SV_STDERR, ", mean ");
+    print_u64(SV_STDERR, late_sum_ns / late_count / 1000);
+    print_str(SV_STDERR, ", max ");
+    print_u64(SV_STDERR, late_max_ns / 1000);
+    print_str(SV_STDERR, " us\n");
 }
 
 uint64_t display_frame(uint64_t* when_ns) {

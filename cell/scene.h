@@ -135,6 +135,7 @@ struct scene_msg_frame {
     uint64_t frame;    /* the frame's number */
     uint64_t shown_ns; /* when it reached the screen, CLOCK_MONOTONIC */
     uint64_t period_ns;
+    uint64_t composite_ns; /* what the compositor spent drawing it: the budget's number */
 };
 
 #define SCENE_REFUSED_RECORD   1 /* seq names the record; reason the field */
@@ -194,6 +195,6 @@ _Static_assert(sizeof(struct scene_node) == 112, "a node record is 112 bytes");
 _Static_assert(sizeof(struct scene_ring) == 64, "the ring header is 64 bytes");
 _Static_assert(sizeof(struct scene_record) == 16, "a record header is 16 bytes");
 _Static_assert(sizeof(struct scene_resource) == 72, "a resource is 72 bytes");
-_Static_assert(sizeof(struct scene_msg_frame) == 32, "a frame message is 32 bytes");
+_Static_assert(sizeof(struct scene_msg_frame) == 40, "a frame message is 40 bytes");
 
 #endif /* CELL_SCENE_H */
