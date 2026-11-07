@@ -174,3 +174,76 @@ standard library, and the same convention for apps.
 - The three stack measurements named in lang.md section 3: one page-in
   fault, a first touch that also faults at stage 2 with and without
   pre-population, growing a `vec byte` to 1 MiB.
+
+## 8) Low-level code: what was weighed
+
+What `cell/` needs that a safe language cannot say, counted in its sources
+on 2026-11-06: `msr`/`mrs` on seven system registers, `dmb`/`dsb`/`isb`
+and `tlbi` in four places, `eret` and `wfi`, three volatile pointers at
+constant addresses (ring, doorbell, completion queue), five casts between
+integers and pointers, seven alignment directives (4 KiB tables, the 2 KiB
+vector table, 0x80-byte entries) and four section placements. `start.S`,
+`vectors.S` and the table constants in `mmu.S` are the assembly; the rest
+is C.
+
+- **An assembler of our own, as Go has.** Go wrote one because it had its
+  own ABI and toolchain and wanted the runtime portable across them. We
+  have clang's integrated assembler and lld as build dependencies already,
+  the language emits C, and the ABI is C's. An own assembler becomes
+  necessary only when a compiler runs inside a toolchain cell, which is
+  not a first-version goal. Rejected for now.
+- **Keep the runtime in C and assembly** and use the language for apps
+  only. The fallback, and what idea.md decision 9 says today. Nothing in
+  the OS depends on the app language, so it stays true until the compiler
+  exists and the `raw` subset is measured against the C it replaces.
+- **A `raw` subset emitted as the C compiler's inline assembly**, as Rust
+  and Zig do with `asm!` and `unsafe`: chosen as the design. It is cheap
+  to implement (the emitted C is the C `cell/` already contains), it is
+  quarantined by package and named in certificates, and it leaves the
+  first instructions and the vector table in `.S`, where no language
+  guarantee can hold anyway.
+- Tokens: `raw fn flush = asm "dsb ishst";` is 11; `let r = at 0x43FF0000
+  Ring;` is 13 against 20 for C's `volatile struct sys_ring* r = (volatile
+  struct sys_ring*)0x43FF0000;`.
+
+## 9) Concurrency: what was weighed
+
+- **Stackful fibers** (Go's goroutines, Lua's coroutines): rejected. A
+  suspended function would have to keep its data stacks, and each fiber
+  would need a block of stack regions of its own; the one-resizable-on-top
+  rule cannot hold with two fibers interleaving growth on one stack.
+- **Stackless state machines** (Rust, C#, Kotlin, C++): chosen. The
+  frame is a fixed-size value, and the rule that no growable local lives
+  across a suspension point is the recursion rule the memory model already
+  has. Goose's own coroutine design note reaches the same place for the
+  same reason.
+- **A marker on suspending functions** (`async`, `suspend`) versus
+  inference: inferred, as the user's sketch has it. The suspension points
+  in a body are words, so a reader of the body sees them; a reader of a
+  signature does not, and `check` says it. The alternative is one more
+  word per such function. Settled as inferred on 2026-11-06.
+- **One channel kind or two.** One: a `chan T` is an `sv` Channel end
+  whether its peer is a coroutine in this cell or another cell. The cost
+  is a ring op per in-cell message, batched by the compiler; an in-cell
+  fast path is an optimization once measured, not a second kind with its
+  own rules. Two ends rather than Go's one shared object, because that is
+  what `CHANNEL_CREATE` makes and it keeps who-can-receive explicit.
+- **Failure.** `try send ch 3;` is 6 tokens against 7 for Rust's
+  `send(ch, 3)?;`; `if let n = recv ch then f n else break;` is 12 against
+  15 for a `match` on the option and 16 for Rust's. The rule that a `bool`
+  or `opt` result cannot be discarded is the whole of "error handling must
+  be explicit": one rule, checked everywhere, no annotation.
+- **Starting work.** `let a = go fetch url;` is 8 tokens; Go's bare `go
+  fetch(url)` is 4 but returns nothing to await, which is the footgun
+  structured concurrency exists to close.
+- **Comments.** `--` and `//` both cost one token; `--` is the sketch's
+  convention and the language has no `--` operator, so the only cost is a
+  space in `a - -b`.
+- **Backpressure.** `MSG_SEND` returns `SYS_E_FULL` and nothing in `sv`
+  waits; the ABI has no event for an endpoint being drained. A suspended
+  `send` therefore retries when the scheduler next runs on any event.
+  Correct, not exact; an event would fix it.
+- **Shared persistent memory between a cell and the one it spawns** was
+  the sketch's intent and is the one data race the model would allow.
+  Taken out: a spawned cell gets what it is passed, and write rights to
+  an object are exclusive, which `sv` must enforce.

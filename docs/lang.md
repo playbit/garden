@@ -33,11 +33,12 @@ statement boundaries with two-space indentation.
 - Words: `[a-z][a-z0-9]*` for values, functions and primitive types;
   `[A-Z][a-z0-9A-Z]*` for user types and variant constructors.
 - Keywords: `fn type rec enum global persist let var ref copy if then else
-  for in loop while break continue return from match assert panic`.
+  for in loop while break continue return from match assert panic try go
+  await spawn raw asm at align section`.
 - Literals: integers and decimals with no suffix, typed by context, so a
   float written `0` is fine; `"..."` is an `arr byte`; `true`, `false`.
-- Comments: `// ...` to end of line. In the store a comment is a field of
-  the definition it precedes.
+- Comments: `-- ...` to end of line (so `a - -b` needs its space). In the
+  store a comment is a field of the definition it precedes.
 - Names: one word where possible. The standard library's are.
 
 ### Types
@@ -72,8 +73,9 @@ and indexable.
 A function is `fn name params -> type = expr;`. A parameter is `name type`
 and parameters are separated by commas: Go's parameter list without the
 parentheses. A record's fields and a variant's fields are written the same
-way. The result type follows `->` and is omitted when there is none. The
-body is always one expression after `=`. The renderer puts a record of
+way. The result type follows `->` and is omitted when there is none; two
+results are `-> int, int` and are bound with `let a, b = f;`. The body is
+always one expression after `=`. The renderer puts a record of
 more than three fields one field per line.
 
 ```
@@ -108,6 +110,10 @@ xs[i]  s.w  0..n  xs[i..n]   index, field, range, slice
 Item { 1, 0 }           construction, positional; Item { id = 1, w = 0 } named
 Circle { 1 }  Dot       variants;  Some e  None  for opt
 if c then e1 else e2;   branches are expressions and a block is one; else is optional
+if let x = e then e1 else e2;   e is opt T; x is T in e1
+try e;                  e is opt T or bool: its value, or panic on None or false
+go f a b;  await t;     start a coroutine; wait for it (section 4)
+send ch v;  recv ch;    bool, and opt T (section 4)
 for x in xs { };  for i in 0..n { };  loop { break; };  while c { };
 match e { Pat a b => e; ... };
 return e;  return e from outer;      the latter returns from an enclosing call, checked statically
@@ -187,13 +193,51 @@ emits the `sys` surface, one function per op, with the ring behind it:
 | `MEM_CREATE` | `fn memcreate size int -> cap Memory;` |
 | `MEM_MAP` | `fn map m cap Memory -> view byte;` rooted at the handle |
 | `CHANNEL_CREATE` | `fn channel -> Ends;` with `type Ends = rec a cap Channel, b cap Channel;` |
-| `MSG_SEND` | `fn send ch cap Channel, msg view byte, gift opt cap Any;` |
-| `WAIT` | `fn wait ch opt cap Channel -> Event;` with `type Event = rec from cap Channel, gift opt cap Any, payload arr byte;` |
+| `MSG_SEND` | behind `send` on a `chan T` (section 4); the raw form is `fn sendraw ch cap Channel, msg view byte, gift opt cap Any -> bool;` |
+| `WAIT` | the scheduler's (section 4); programs `recv` and `await` |
 | `CAP_DROP` | `fn drop c cap Any;` |
 
 Consecutive `sys` calls whose results the program does not read before the
 next are pushed and flushed with one doorbell, which is what `hcall_push`
 and `hcall_flush` do by hand today.
+
+### Raw code
+
+The cell runtime does seven things a safe language cannot say: system
+registers (`msr`, `mrs`); barriers (`dmb`, `dsb`, `isb`); TLB maintenance
+(`tlbi`); stores to Device memory at a constant address (the doorbell);
+memory that `sv` reads and writes behind the program's back (the ring,
+the completion queue); data at an alignment and in a section (page tables
+at 4 KiB, the vector table at 2 KiB); and code that runs before there is
+a stack or an MMU. The language has a `raw` subset for the first six,
+and the seventh stays in assembly.
+
+- `raw fn` marks a function that may use the forms below. A `raw fn` is
+  the trusted base: every certificate that depends on one names it. The
+  compiler refuses `raw` outside the runtime package, so an app cannot
+  write one.
+- `asm "..."` with operands bound by name: `asm "msr sctlr_el1, {v}" v;`.
+  Emitted as the C compiler's inline assembly, which is what `cell/` uses
+  today. The mnemonics are the architecture's, not a dialect of ours.
+- `at addr T` treats an integer address as a place of type `T`. Every
+  access through it is volatile and unchecked; it is how the ring, the
+  doorbell and the completion queue are reached.
+- `align 4096` and `section "..."` on a `global`, for page tables and
+  anything the linker script places.
+- A `raw fn` uses only fixed-size values: it may run before any data
+  stack exists.
+- `_start` and the exception vector table stay in `.S`: the first
+  instructions run with the MMU off, no stack and an exact register
+  state, and a vector entry must save registers before it touches any.
+  The language's guarantees begin after them. That is about 150 lines
+  today, and it does not grow.
+
+Nothing changes in the toolchain: the language emits C, clang's
+integrated assembler assembles the `.S` files as it does now, and lld
+links. An assembler of our own, as Go has, buys nothing until a compiler
+runs inside a toolchain cell. `sv` in the language is the same subset plus
+`svc`, and is where the root checker would pay most, on untrusted input;
+idea.md decision 9 holds until the compiler exists.
 
 ### Two programs
 
@@ -217,14 +261,12 @@ A cell that answers messages, the M1 shape:
 type Msg = enum Ping n int | Pong n int;
 
 fn main = {
-  let ch = endpoint ();                     the endpoint sv handed this cell at boot
+  let ch = endpoint Msg;                    -- the endpoint sv handed this cell at boot, typed
   loop {
-    let ev = wait (Some ch);
-    match (decode Msg ev.payload) {         decode verifies the bytes before they are a value
-      None => panic "malformed message";
-      Some (Ping n) => send ch (bytes (Pong { n + 1 })) None;
-      Some (Pong n) => { print "pong " n "\n"; exit 0; };
-    };
+    if let m = recv ch then match m {       -- recv verifies the bytes before they are a value
+      Ping n => try send ch (Pong { n + 1 });
+      Pong n => { print "pong " n "\n"; exit 0; };
+    } else exit 1;                          -- None: the channel is closed
   };
 };
 ```
@@ -327,11 +369,96 @@ flowchart TB
   hash of each persistent root's schema in the object; a new image whose
   hash differs must define `migrate` from the old type to the new, which
   the compiler demands by name.
-- **One vCPU, no threads.** There is no thread model in the language: a
-  worker is another cell, values cross through Channels as flat messages,
-  and `spawn` is a `sys` op when a milestone adds it.
+- **One vCPU, no threads.** Concurrency inside a cell is coroutines and
+  across cells is actors; section 4.
 
-## 4) What the compiler proves and says
+## 4) Concurrency: coroutines in a cell, actors across cells
+
+A cell is an actor: one vCPU, its own memory, messages in and out through
+Channels. Inside a cell, concurrency is coroutines: cooperative,
+single-threaded, scheduled by the runtime on the completion queue. There
+are no threads, locks or atomics, and no data races: nothing runs at the
+same time inside a cell, and nothing is shared between cells except a
+Memory object passed by capability.
+
+```
+fn main = {
+  let a = go fetch "info_a";             -- start a coroutine; a is a task arr byte
+  let b = go fetch "info_b";
+  let x, y = await a, b;                 -- suspend until both are done
+  ...
+};
+
+fn fetch name view byte -> arr byte = {  -- suspends inside; the signature does not say so
+  let ch = open name;                    -- a call that suspends is written as a call
+  try recv ch;
+};
+
+fn actors = {
+  let a, b = channel int;                -- a Channel pair; each end is a chan int
+  let w = spawn worker b 3;              -- a new cell from this image, running worker; b moves
+  try send a 3;                          -- try: panic on failure
+  let r = try recv a;
+  assert r == 30;
+};                                       -- w drops here: the cell ends if still running
+
+fn worker ch chan int, n int = {
+  while n > 0 {
+    if let v = recv ch then try send ch (v * 10) else n = 0;   -- None: canceled or closed
+    n = n - 1;
+  };
+};
+```
+
+- **Coroutines.** `go f args` starts `f` as a coroutine and returns a
+  `task T`; `await t` suspends until it finishes and yields its result,
+  and `await a, b` waits for several. A function that contains a
+  suspension point, or calls one that does, is a coroutine; nothing in
+  its signature says so, and `check f` reports it. Called directly, a
+  coroutine runs to completion inside its caller; `go` is what makes it
+  concurrent.
+- **Suspension points are words.** Only `await`, `recv`, `send`, `sleep`
+  and calls to functions that contain them suspend. Everything else runs
+  to completion, so a reader sees every point where another coroutine
+  may have run in between.
+- **Frames are fixed-size values.** A coroutine compiles to a state
+  machine whose frame holds its parameters and the locals live across a
+  suspension point. No growable local may be live across one (a compile
+  error, the same rule as for recursion): growable data lives in a pool,
+  a global or the resumer. The frames of every coroutine in a program
+  form a `packed` enum the compiler generates, held in the scheduler's
+  `vec`; there are no function pointers anywhere.
+- **Structured.** A `task` dropped at scope exit cancels its coroutine; a
+  `cell` handle dropped ends its cell. Cancellation is a value: `recv`,
+  `await` and `sleep` return `None` to a canceled coroutine, which then
+  returns like any other. There are no asynchronous exceptions.
+- **Failure is explicit.** `recv ch` is `opt T`; `send ch v` is `bool`,
+  false when the channel is closed. A `bool` or `opt` result cannot be
+  discarded: `try e` panics on `false` or `None`, `if let` and `match`
+  handle it, `let` keeps it. `send ch v;` alone is a compile error.
+- **Channels.** `channel T` creates a pair of ends; `chan T` is one end,
+  a capability, with `send` and `recv` on each end and messages crossing
+  to the other. The payload is flat (section 3) and may carry a
+  capability. `recv` verifies a message before it is a value; a
+  malformed one is dropped and counted, never a panic, since a peer must
+  not be able to end this cell. One kind of channel everywhere: between
+  coroutines in one cell and between cells, the same words, through
+  `sv`; an in-cell fast path is an optimization to measure, not a second
+  kind. `send` suspends while the channel is full.
+- **Actors.** `spawn f args` starts a new cell from the same image with
+  `f` as its `main` and the arguments as its first message, and returns
+  a `cell` handle. Capability arguments move: the caller's handle is
+  gone after the call (`dup` it first to keep one). Nothing else is
+  shared: not globals, not the persistent root. Sharing is a capability
+  passed on purpose, with rights, and write rights to an object are
+  exclusive, which `sv` enforces. `spawn` needs a `SPAWN` op; it is not
+  in M1.
+- **The scheduler** is runtime code generated per program: a run queue
+  of frames, `WAIT` once every coroutine is suspended, and each
+  completion-queue event handed to the coroutine waiting on that
+  endpoint. `main` is the root coroutine and `exit` ends the cell.
+
+## 5) What the compiler proves and says
 
 Everything is whole-program and deterministic. The checks: roots (no
 reference outlives its root), bounds (every index checked, checks removed
@@ -351,7 +478,7 @@ E012 area:1 NonExhaustive Shape missing Dot
 code, definition and statement index, kind, details. A definition can be
 checked alone (`check add`), since the store knows its dependencies.
 
-## 5) The store and the projection
+## 6) The store and the projection
 
 The source of truth is a graph, not files:
 
@@ -375,24 +502,27 @@ The source of truth is a graph, not files:
   tree (idea.md, M5), so the desktop graph and the code graph are one
   graph. SQLite does not pass the third-party policy and is not needed.
 
-## 6) Scope for a first version
+## 7) Scope for a first version
 
 In: the types of section 2; `rec`, `enum` and `packed`; `fn` with generic
 parameters and trailing blocks; `if`, `for`, `loop`, `while`, `match`,
-`return from`, `assert`, `panic`; globals; one `persist` root; the `sys`
-surface generated from `cell/sys.h`; `bytes` and `decode`; `print`.
+`return from`, `assert`, `panic`, `try`, `if let`; two results; globals;
+one `persist` root; the `sys` surface generated from `cell/sys.h`;
+`channel`, `chan`, `send`, `recv`, `go`, `await`; `print`; the `raw`
+subset for the runtime.
 
 Out, until an app needs it: `stack T` (grow-shrink), slot and slice pools
 as a library, strings beyond `arr byte` and `print`, read-only references,
-threads, modules beyond one program, traits or interfaces (ADTs are the
-only dispatch), operator overloading, closures (never).
+`spawn` (needs a `SPAWN` op), `sleep` and timers, `select` over several
+channels, modules beyond one program, traits or interfaces (ADTs are the
+only dispatch), operator overloading, threads and closures (never).
 
 The compiler is C11 on the Mac, emitting C11 against `cell/`, so it is
 clang and lld to the end and nothing on the OS changes. A compiler in the
 language itself, running in a toolchain cell, is a later bet, not a
 first-version goal.
 
-## 7) Open questions
+## 8) Open questions
 
 - A guard page under the native stack needs the RAM identity map split
   into 4 KiB pages around the stack's bottom. It is independent of the
@@ -403,6 +533,11 @@ first-version goal.
   are the object's, is M2's call.
 - How `persist` roots get their object and VA from `sv` at boot, and what
   `commit` costs with dirty logging, is M2's question (idea.md section 5).
+- Backpressure: the ABI has no event for "the peer drained this
+  endpoint", so a `send` suspended on a full channel retries when the
+  scheduler next runs. An event would make it exact.
+- Exclusive write rights per Memory object are a requirement on `sv`
+  that nothing enforces yet.
 - Whether the canonical rendering should put every statement on its own
   line after all, trading one token a line for the diff readability a
   reviewer wants. The store makes this a renderer flag, not a language
