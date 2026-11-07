@@ -104,7 +104,8 @@
 #define SYS_OBJ_MEMORY  1 /* host pages a cell maps (docs/m1.md 2.2)            */
 #define SYS_OBJ_CHANNEL 2 /* one endpoint of a Channel: messages queue here for */
                           /* the holder, and go to the peer endpoint when sent  */
-#define SYS_OBJ_SPACE 3   /* a persistent space: blocks on the store (docs/m2.md 1) */
+#define SYS_OBJ_SPACE   3 /* a persistent space: blocks on the store (docs/m2.md 1) */
+#define SYS_OBJ_DISPLAY 4 /* the display: a mode, two frame buffers, presents (docs/m4.md 2) */
 
 #define SYS_RIGHT_READ  0x1 /* Memory, space: the cell may read the pages */
 #define SYS_RIGHT_WRITE 0x2 /* Memory, space: the cell may write them     */
@@ -332,7 +333,9 @@
  * SYS_E_FULL only when that is full too. A COMMITTED event (docs/m2.md 3)
  * is appended the same way, before any message, when the flush that made
  * the cell's transactions durable is done; a later flush before it is read
- * replaces its generation. WAIT completes once the CQ is not empty, with
+ * replaces its generation. A FRAME event (docs/m4.md 2) likewise, after a
+ * COMMITTED one, when a present of the cell's is on screen; a later frame
+ * before it is read replaces it. WAIT completes once the CQ is not empty, with
  * the number of unread events; the cell reads them in place and releases
  * each by advancing cq_tail, oldest first.
  *
@@ -363,80 +366,103 @@
 
 /* ---- Operations ------------------------------------------------------- */
 
-#define SYS_OP_NOP   0          /* no args. result 0. The round-trip benchmark.       */
-#define SYS_OP_WRITE 1          /* a = IPA of bytes, b = length. result = bytes       */
-                                /* written to sv's stdout, or a negative error. A     */
-                                /* line goes out whole, at its newline.               */
-#define SYS_OP_EXIT  2          /* a = exit code. Does not return.                    */
-#define SYS_OP_CLOCK 3          /* no args. result = host CLOCK_MONOTONIC in ns.      */
-#define SYS_OP_PANIC 4          /* a = IPA of a struct sys_fault. sv prints the       */
-                                /* record and terminates the cell. Does not return.   */
-#define SYS_OP_MEM_CREATE 5     /* a = size, a multiple of SYS_PAGE_SIZE.        */
-                                /* result = a Memory handle with READ and WRITE. */
-#define SYS_OP_MEM_MAP 6        /* a = Memory handle, b = IPA of a struct        */
-                                /* sys_mem_info that sv fills. result = IPA of   */
-                                /* the window the object is now visible at, with */
-                                /* the handle's rights. Mapping a handle again   */
-                                /* returns the same IPA.                         */
-#define SYS_OP_CHANNEL_CREATE 7 /* a = IPA of a uint64_t. result = handle of */
-                                /* endpoint 0 with SEND and RECV; endpoint   */
-                                /* 1's handle, same rights, is written at a. */
-#define SYS_OP_MSG_SEND 8       /* a = endpoint handle (SEND), b = payload   */
-                                /* IPA, c = payload size (0..SYS_MSG_MAX),   */
-                                /* d = a capability handle to send or 0,     */
-                                /* e = the rights it arrives with (a subset  */
-                                /* of the sender's, nonzero) or 0 with d.    */
-                                /* The payload is copied at once; the       */
-                                /* message queues at the peer endpoint for   */
-                                /* its holder. result = 0, SYS_E_FULL,       */
-                                /* SYS_E_RIGHTS or SYS_E_BOUNDS.             */
-#define SYS_OP_WAIT 9           /* no args. result = the number of unread    */
-                                /* events on the CQ, at least 1. The one op  */
-                                /* that does not complete inside the         */
-                                /* doorbell: with the CQ empty the cell      */
-                                /* stops with its tail at this slot, and     */
-                                /* when sv appends an event it sets the      */
-                                /* result, serves the slots after this one   */
-                                /* and resumes the cell.                     */
-#define SYS_OP_CAP_DROP 10      /* a = handle. result = 0; the slot's        */
-                                /* generation is retired and the handle is   */
-                                /* invalid from now on. Every mapping made   */
-                                /* from it is removed: an access to it after */
-                                /* that is a fault that ends the cell.       */
-#define SYS_OP_SPACE_CREATE 11  /* a = blocks, 1..SYS_SPACE_BLOCKS_MAX; b =   */
-                                /* SYS_SPACE_* flags; c = IPA of a uint64_t   */
-                                /* id[2] that sv fills. result = a handle    */
-                                /* with READ and WRITE to a new space, every */
-                                /* block zero, at generation 0.              */
-#define SYS_OP_SPACE_OPEN 12    /* a = id low, b = id high. result = a handle */
-                                /* with READ and WRITE, or SYS_E_INVALID     */
-                                /* when no space has that id.                */
-#define SYS_OP_SPACE_MAP 13     /* a = handle, b = first block, c = count,   */
-                                /* d = IPA of a struct sys_space_info that   */
-                                /* sv fills. result = IPA of the first of    */
-                                /* count windows, back to back, with the     */
-                                /* handle's rights; SYS_E_INVALID when the   */
-                                /* handle already maps one of the blocks or  */
-                                /* the range is outside the space; SYS_E_IO  */
-                                /* when a block's revisions fail their hash. */
-#define SYS_OP_SPACE_GROW 14    /* a = handle (WRITE), b = blocks to add, at */
-                                /* least 1. result = the new block count, or */
-                                /* SYS_E_FULL past SYS_SPACE_BLOCKS_MAX.     */
-#define SYS_OP_COMMIT 15        /* a = IPA of an int64_t handles[count],     */
-                                /* b = count, 1..SYS_TX_SPACES_MAX; flags =  */
-                                /* SYS_COMMIT_SYNC or 0. Every dirty block of */
-                                /* each space becomes a revision, all in one */
-                                /* transaction. result = the generation now  */
-                                /* current (unchanged when nothing was       */
-                                /* dirty); SYS_E_RIGHTS when a handle lacks  */
-                                /* WRITE, before anything is written;        */
-                                /* SYS_E_FULL when the store lacks entries   */
-                                /* or extents, likewise before. With SYNC    */
-                                /* the transaction is on the drive when the  */
-                                /* doorbell returns; without, it is written  */
-                                /* and the flush follows within SYS_FLUSH_NS */
-                                /* or as soon as no cell can run, and the    */
-                                /* cell gets SYS_EVENT_COMMITTED.            */
+#define SYS_OP_NOP   0            /* no args. result 0. The round-trip benchmark.       */
+#define SYS_OP_WRITE 1            /* a = IPA of bytes, b = length. result = bytes       */
+                                  /* written to sv's stdout, or a negative error. A     */
+                                  /* line goes out whole, at its newline.               */
+#define SYS_OP_EXIT  2            /* a = exit code. Does not return.                    */
+#define SYS_OP_CLOCK 3            /* no args. result = host CLOCK_MONOTONIC in ns.      */
+#define SYS_OP_PANIC 4            /* a = IPA of a struct sys_fault. sv prints the       */
+                                  /* record and terminates the cell. Does not return.   */
+#define SYS_OP_MEM_CREATE 5       /* a = size, a multiple of SYS_PAGE_SIZE.        */
+                                  /* result = a Memory handle with READ and WRITE. */
+#define SYS_OP_MEM_MAP 6          /* a = Memory handle, b = IPA of a struct        */
+                                  /* sys_mem_info that sv fills. result = IPA of   */
+                                  /* the window the object is now visible at, with */
+                                  /* the handle's rights. Mapping a handle again   */
+                                  /* returns the same IPA.                         */
+#define SYS_OP_CHANNEL_CREATE 7   /* a = IPA of a uint64_t. result = handle of */
+                                  /* endpoint 0 with SEND and RECV; endpoint   */
+                                  /* 1's handle, same rights, is written at a. */
+#define SYS_OP_MSG_SEND 8         /* a = endpoint handle (SEND), b = payload   */
+                                  /* IPA, c = payload size (0..SYS_MSG_MAX),   */
+                                  /* d = a capability handle to send or 0,     */
+                                  /* e = the rights it arrives with (a subset  */
+                                  /* of the sender's, nonzero) or 0 with d.    */
+                                  /* The payload is copied at once; the       */
+                                  /* message queues at the peer endpoint for   */
+                                  /* its holder. result = 0, SYS_E_FULL,       */
+                                  /* SYS_E_RIGHTS or SYS_E_BOUNDS.             */
+#define SYS_OP_WAIT 9             /* no args. result = the number of unread    */
+                                  /* events on the CQ, at least 1. The one op  */
+                                  /* that does not complete inside the         */
+                                  /* doorbell: with the CQ empty the cell      */
+                                  /* stops with its tail at this slot, and     */
+                                  /* when sv appends an event it sets the      */
+                                  /* result, serves the slots after this one   */
+                                  /* and resumes the cell.                     */
+#define SYS_OP_CAP_DROP 10        /* a = handle. result = 0; the slot's        */
+                                  /* generation is retired and the handle is   */
+                                  /* invalid from now on. Every mapping made   */
+                                  /* from it is removed: an access to it after */
+                                  /* that is a fault that ends the cell.       */
+#define SYS_OP_SPACE_CREATE 11    /* a = blocks, 1..SYS_SPACE_BLOCKS_MAX; b =   */
+                                  /* SYS_SPACE_* flags; c = IPA of a uint64_t   */
+                                  /* id[2] that sv fills. result = a handle    */
+                                  /* with READ and WRITE to a new space, every */
+                                  /* block zero, at generation 0.              */
+#define SYS_OP_SPACE_OPEN 12      /* a = id low, b = id high. result = a handle */
+                                  /* with READ and WRITE, or SYS_E_INVALID     */
+                                  /* when no space has that id.                */
+#define SYS_OP_SPACE_MAP 13       /* a = handle, b = first block, c = count,   */
+                                  /* d = IPA of a struct sys_space_info that   */
+                                  /* sv fills. result = IPA of the first of    */
+                                  /* count windows, back to back, with the     */
+                                  /* handle's rights; SYS_E_INVALID when the   */
+                                  /* handle already maps one of the blocks or  */
+                                  /* the range is outside the space; SYS_E_IO  */
+                                  /* when a block's revisions fail their hash. */
+#define SYS_OP_SPACE_GROW 14      /* a = handle (WRITE), b = blocks to add, at */
+                                  /* least 1. result = the new block count, or */
+                                  /* SYS_E_FULL past SYS_SPACE_BLOCKS_MAX.     */
+#define SYS_OP_COMMIT 15          /* a = IPA of an int64_t handles[count],     */
+                                  /* b = count, 1..SYS_TX_SPACES_MAX; flags =  */
+                                  /* SYS_COMMIT_SYNC or 0. Every dirty block of */
+                                  /* each space becomes a revision, all in one */
+                                  /* transaction. result = the generation now  */
+                                  /* current (unchanged when nothing was       */
+                                  /* dirty); SYS_E_RIGHTS when a handle lacks  */
+                                  /* WRITE, before anything is written;        */
+                                  /* SYS_E_FULL when the store lacks entries   */
+                                  /* or extents, likewise before. With SYNC    */
+                                  /* the transaction is on the drive when the  */
+                                  /* doorbell returns; without, it is written  */
+                                  /* and the flush follows within SYS_FLUSH_NS */
+                                  /* or as soon as no cell can run, and the    */
+                                  /* cell gets SYS_EVENT_COMMITTED.            */
+#define SYS_OP_DISPLAY_INFO 16    /* a = Display handle, b = IPA of a struct    */
+                                  /* sys_display_info that sv fills. result = 0 */
+#define SYS_OP_DISPLAY_MAP 17     /* a = Display handle (WRITE), b = buffer, 0  */
+                                  /* or 1, c = IPA of a struct sys_mem_info     */
+                                  /* that sv fills. result = IPA of the buffer  */
+                                  /* in the Memory window region, writable; the */
+                                  /* same IPA again for a buffer already mapped.*/
+#define SYS_OP_DISPLAY_PRESENT 18 /* a = Display handle (WRITE), b = buffer,  */
+                                  /* 0 or 1. result = the number of the frame   */
+                                  /* the buffer becomes, at the next vblank;    */
+                                  /* SYS_E_FULL while the previous present is   */
+                                  /* not on screen yet. SYS_EVENT_FRAME comes   */
+                                  /* when it is (docs/m4.md 2).                 */
+
+/* ---- The display (docs/m4.md 2) ---------------------------------------- */
+
+/* The one pixel format of a frame buffer, in struct sys_display_info: 4
+ * bytes per pixel, in memory B, G, R and a byte nothing reads. */
+#define SYS_DISPLAY_XRGB8888 1
+/* What a message sv itself sends on a cell's boot endpoint says, in its
+ * struct sys_boot_message: the first on the compositor's carries the
+ * Display as its capability, with READ and WRITE. */
+#define SYS_BOOT_DISPLAY 1
 
 /* ---- Errors (negative results) ---------------------------------------- */
 
@@ -509,6 +535,21 @@ struct sys_space_info {
     uint64_t flags;      /* SYS_SPACE_SYNCED or 0 */
 };
 
+/* Written by sv at the IPA SYS_OP_DISPLAY_INFO's b names. */
+struct sys_display_info {
+    uint32_t w, h;      /* the mode */
+    uint32_t pitch;     /* bytes per row of a buffer, at least w * 4 */
+    uint32_t format;    /* SYS_DISPLAY_XRGB8888 */
+    uint64_t period_ns; /* the frame period */
+    uint64_t frame;     /* the last frame shown, 0 before the first */
+    uint64_t frame_ns;  /* when it was shown, CLOCK_MONOTONIC */
+};
+
+/* The payload of a message sv sends on a cell's boot endpoint. */
+struct sys_boot_message {
+    uint32_t kind; /* SYS_BOOT_* */
+};
+
 /* One CQ entry: a message that arrived for the cell, written by sv at
  * SYS_CQ_IPA + (i % SYS_CQ_ENTRIES) * SYS_PAGE_SIZE for event number i. The
  * cell reads it in place and must not write it. */
@@ -526,6 +567,10 @@ struct sys_event {
     #define SYS_EVENT_COMMITTED 2 /* a flush made the cell's transactions durable: */
                                   /* endpoint and cap 0, size 8, the payload a    */
                                   /* uint64_t, the flushed generation              */
+    #define SYS_EVENT_FRAME 3     /* a frame the cell presented is on screen       */
+                                  /* (docs/m4.md 2): endpoint and cap 0, size 24,  */
+                                  /* the payload three uint64_t: the frame, when   */
+                                  /* it was shown (CLOCK_MONOTONIC), the period    */
 
 _Static_assert(sizeof(struct sys_boot_info) == 64, "boot info is 64 bytes");
 _Static_assert(sizeof(struct sys_slot) == SYS_SLOT_SIZE, "slot is 64 bytes");

@@ -32,10 +32,11 @@
 #include "sv/store.h"
 #include "sv/sv.h"
 
-struct cell sv_cells[SYS_CELLS_MAX];
-uint32_t    sv_cell_count;
-static int  is_init; /* PID 1 of the Garden image */
-uint64_t    sv_start_ns;
+struct cell  sv_cells[SYS_CELLS_MAX];
+uint32_t     sv_cell_count;
+struct cell* sv_display_holder;
+static int   is_init; /* PID 1 of the Garden image */
+uint64_t     sv_start_ns;
 
 _Noreturn void sv_exit(int64_t code) {
     if (code != SV_EXIT_SV_ERROR) { /* not after a bug in sv: its table may be the bug */
@@ -195,6 +196,14 @@ static int64_t epoll_fd;
 static int64_t tick_fd;
 static int     flush_due; /* a transaction without SYNC is not on the drive yet */
 
+/* fd joins the main thread's wait, reported by its own number. */
+static void watch(int64_t fd) {
+    struct linux_epoll_event ev = { .events = LINUX_EPOLLIN, .pad = 0, .data = (uint64_t)fd };
+    if (linux_epoll_ctl(epoll_fd, LINUX_EPOLL_CTL_ADD, fd, &ev) < 0) {
+        sv_die("epoll_ctl failed");
+    }
+}
+
 static void resources_init(void) {
     epoll_fd = linux_epoll_create1(LINUX_EPOLL_CLOEXEC);
     if (epoll_fd < 0) {
@@ -204,9 +213,63 @@ static void resources_init(void) {
     if (tick_fd < 0) {
         sv_die("timerfd_create failed (CONFIG_TIMERFD?)");
     }
-    struct linux_epoll_event ev = { .events = LINUX_EPOLLIN, .pad = 0, .data = (uint64_t)tick_fd };
-    if (linux_epoll_ctl(epoll_fd, LINUX_EPOLL_CTL_ADD, tick_fd, &ev) < 0) {
-        sv_die("epoll_ctl failed");
+    watch(tick_fd);
+}
+
+/* The display's descriptor is readable: a present is on screen, and the
+ * Display's holder gets its frame event (docs/m4.md 2). */
+static void on_display(void) {
+    sv_lock();
+    uint64_t when;
+    uint64_t frame = display_shown(&when);
+    if (frame != 0 && sv_display_holder != NULL) {
+        cell_frame(sv_display_holder, frame, when);
+    }
+    sv_unlock();
+}
+
+/* The Display to cell c (docs/m4.md 3): a boot endpoint whose other end sv
+ * keeps, and on it one message, SYS_BOOT_DISPLAY, carrying the Display
+ * with READ and WRITE, which the cell finds waiting when it starts. */
+static void give_display(struct cell* c) {
+    if (objects_free_count() < 3 || cap_free_count(&c->caps) < 2) {
+        sv_die("no room for the Display");
+    }
+    int64_t display = object_create_display();
+    if (display < 0) {
+        sv_die("no room for the Display");
+    }
+    uint32_t e0;
+    uint32_t e1;
+    object_create_channel(&e0, &e1);
+    int64_t h = cap_alloc(&c->caps, e1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    if (h < 0) {
+        sv_die("no room for the Display's boot endpoint");
+    }
+    cell_set_boot_cap(c, h);
+    struct sys_boot_message m = { .kind = SYS_BOOT_DISPLAY };
+    if (queue_push(
+            object_queue(e1),
+            (const uint8_t*)&m,
+            sizeof m,
+            (uint32_t)display,
+            SYS_RIGHT_READ | SYS_RIGHT_WRITE)
+        < 0)
+    {
+        sv_die("bug: the Display's boot message does not fit an empty queue");
+    }
+    sv_display_holder = c;
+    print_str(SV_STDERR, "sv: cell ");
+    print_u64(SV_STDERR, c->index);
+    print_str(SV_STDERR, " holds the display\n");
+}
+
+/* The Display's holder at SCHED_FIFO's lowest priority: above every cell
+ * on the default policy, below the main thread (docs/m4.md 2). */
+static void holder_priority(struct cell* c) {
+    struct linux_sched_param param = { .priority = 1 };
+    if (linux_sched_setscheduler(c->tid, LINUX_SCHED_FIFO, &param) < 0) {
+        sv_die("sched_setscheduler of the display's holder failed");
     }
 }
 
@@ -308,6 +371,9 @@ void sv_cell_stopped(void) {
             sv_flush(); /* its event may be what a waiter waits for */
             continue;
         }
+        if (display_busy()) {
+            return; /* the main thread delivers the frame event when it is on screen */
+        }
         print_str(
             SV_STDERR, "sv: deadlock: every live cell is waiting and no message is pending\n");
         for (uint32_t i = 0; i < sv_cell_count; i++) {
@@ -339,7 +405,6 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
         mount_share(envp);
         mount_dev();
         store_open("/dev/vda", auxv_get(envp, LINUX_AT_HWCAP)); /* the disk vzrun attaches */
-        (void)display_open(); /* the graphics device, when vzrun attached one (docs/m4.md 2) */
         if (argc == 1) {
             print_str(SV_STDERR, "sv: init: boot ok, no cell image given, powering off\n");
             sv_exit(0);
@@ -359,6 +424,11 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     }
     space_init();
     resources_init();
+    /* The display (docs/m4.md 2): the device when there is one, memory
+     * otherwise; frames=<n> dumps the first n presented frames. */
+    const char* frames_word = env_value(envp, "frames=");
+    display_open(frames_word == NULL ? 0 : parse_u64(frames_word, "frames="));
+    watch(display_fd());
     /* fork=<cell>: that cell runs on a copy-on-write fork of its image's heap
      * instead of the heap itself (docs/m2.md 1, "Spawn chooses the heap"). */
     const char* fork_word = env_value(envp, "fork=");
@@ -374,6 +444,13 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     if (snapshot_word != NULL && snapshot_cell >= argc - 1) {
         sv_die("snapshot=: no such cell");
     }
+    /* compositor=<cell>: that cell holds the Display (docs/m4.md 2, 3). */
+    const char* compositor_word = env_value(envp, "compositor=");
+    uint64_t    compositor_cell =
+        compositor_word == NULL ? UINT64_MAX : parse_u64(compositor_word, "compositor=");
+    if (compositor_word != NULL && compositor_cell >= argc - 1) {
+        sv_die("compositor=: no such cell");
+    }
     sv_cell_count = (uint32_t)(argc - 1);
     for (uint32_t i = 0; i < sv_cell_count; i++) {
         cell_create(&sv_cells[i], i, argv[1 + i]);
@@ -382,8 +459,11 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
             sv_cells[i].snapshot = 1;
             space_snapshot_check(&sv_cells[i]);
         }
+        if (compositor_cell == i) {
+            give_display(&sv_cells[i]);
+        }
     }
-    if (sv_cell_count >= 2) {
+    if (sv_cell_count >= 2 && compositor_word == NULL) {
         /* The boot Channel (docs/m1.md 2.1, section 3): cell 0 holds
          * endpoint 0 and cell 1 endpoint 1, each with SEND and RECV. */
         if (objects_free_count() < 2) {
@@ -408,6 +488,9 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     for (uint32_t i = 0; i < sv_cell_count; i++) {
         cell_thread_start(&sv_cells[i]);
     }
+    if (sv_display_holder != NULL) {
+        holder_priority(sv_display_holder);
+    }
     main_thread_priority();
     sv_unlock(); /* held since the setup began: the cells run from here */
 
@@ -425,6 +508,8 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
         for (int64_t i = 0; i < n; i++) {
             if (events[i].data == (uint64_t)tick_fd) {
                 on_tick();
+            } else if (events[i].data == (uint64_t)display_fd()) {
+                on_display();
             } else {
                 sv_die("bug: an event from a descriptor sv did not register");
             }

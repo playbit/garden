@@ -242,7 +242,12 @@ anywhere: no packages, no init system, no shell inside the image.
   on `run.sh`'s line are `sv`'s options and go before the images, except
   `display=1` (or `display=<W>x<H>`), which is `vzrun`'s: the VM gets a
   display and a window on the Mac, and `sv` puts its first frame up
-  (docs/m4.md 2).
+  (docs/m4.md 2). `compositor=<cell>` gives that cell the Display, which
+  it finds in the first message on its boot endpoint, and `frames=<n>`
+  writes the first n presented frames to `_build/frames/<n>.png` with
+  their hashes on the console. `apps/fb` with `compositor=0` presents
+  sixty frames of a moving gradient and prints when each was shown, with
+  `display=1` in the window, without it on the memory display.
   `tools/corrupt.sh extent <n>` and `tools/corrupt.sh super <A|B|newer>`
   break a revision or a superblock copy of `_build/store.img` between
   boots, so that the next boot has to recover: the counter then prints

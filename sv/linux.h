@@ -16,6 +16,7 @@
 #define LINUX_NR_ioctl                  29
 #define LINUX_NR_mount                  40
 #define LINUX_NR_openat                 56
+#define LINUX_NR_close                  57
 #define LINUX_NR_read                   63
 #define LINUX_NR_write                  64
 #define LINUX_NR_pread64                67
@@ -38,6 +39,9 @@
 #define LINUX_AT_FDCWD        (-100)          /* <linux/fcntl.h> */
 #define LINUX_O_RDONLY        0               /* <asm-generic/fcntl.h> */
 #define LINUX_O_RDWR          2               /* <asm-generic/fcntl.h> */
+#define LINUX_O_WRONLY        1               /* <asm-generic/fcntl.h> */
+#define LINUX_O_CREAT         0x40            /* <asm-generic/fcntl.h>, 0100 octal */
+#define LINUX_O_TRUNC         0x200           /* <asm-generic/fcntl.h>, 01000 octal */
 #define LINUX_O_CLOEXEC       0x80000         /* <asm-generic/fcntl.h>, 02000000 octal */
 #define LINUX_PROT_READ       1               /* <asm-generic/mman-common.h> */
 #define LINUX_PROT_WRITE      2               /* <asm-generic/mman-common.h> */
@@ -126,6 +130,22 @@ static inline int64_t linux_call6(
 
 static inline int64_t linux_openat(int64_t dirfd, const char* path, int64_t flags) {
     return linux_call6(LINUX_NR_openat, dirfd, (int64_t)(uintptr_t)path, flags, 0, 0, 0);
+}
+
+/* A file made anew at path, for writing, with mode: its descriptor. */
+static inline int64_t linux_openat_create(const char* path, int64_t mode) {
+    return linux_call6(
+        LINUX_NR_openat,
+        LINUX_AT_FDCWD,
+        (int64_t)(uintptr_t)path,
+        LINUX_O_WRONLY | LINUX_O_CREAT | LINUX_O_TRUNC | LINUX_O_CLOEXEC,
+        mode,
+        0,
+        0);
+}
+
+static inline int64_t linux_close(int64_t fd) {
+    return linux_call6(LINUX_NR_close, fd, 0, 0, 0, 0, 0);
 }
 
 static inline int64_t linux_read(int64_t fd, void* buf, uint64_t n) {

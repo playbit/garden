@@ -36,6 +36,11 @@ struct cell {
                                 /* its thread sleeps on it in WAIT (docs/m3.md 2) */
     uint8_t  line[256];         /* its stdout up to the next newline: a line goes out whole */
     uint32_t line_len;
+    uint64_t frame_pending;    /* the frame a FRAME event must name; 0 for none */
+    uint64_t frame_pending_ns; /* when it was shown */
+    int64_t  tid;              /* its thread's id, for the scheduler */
+    uint64_t display_ipa[2];   /* the Display's buffers in its window region; 0 until mapped */
+    uint32_t display_memslot[2];
 };
 
 /* Creates the VM, loads the image, writes the boot state and readies the
@@ -75,5 +80,9 @@ void cell_thread_start(struct cell* c);
  * SYS_EVENT_COMMITTED event, on the CQ when it has room, and a cell in WAIT
  * becomes runnable (docs/m2.md 3). Nothing for a cell that has exited. */
 void cell_committed(struct cell* c, uint64_t generation);
+
+/* A frame the cell presented is on screen (docs/m4.md 2): the
+ * SYS_EVENT_FRAME event, like cell_committed. */
+void cell_frame(struct cell* c, uint64_t frame, uint64_t when_ns);
 
 #endif /* SV_CELL_H */

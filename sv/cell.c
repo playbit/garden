@@ -4,6 +4,7 @@
  * checked, every op validated, every unknown value rejected. */
 #include "sv/cell.h"
 
+#include "sv/display.h"
 #include "sv/mem.h"
 #include "sv/print.h"
 #include "sv/linux.h"
@@ -378,6 +379,18 @@ static void deliver(struct cell* c) {
             c->cq_head++;
             continue;
         }
+        if (c->frame_pending != 0) { /* after a COMMITTED one, before any message */
+            uint64_t v[3] = { c->frame_pending, c->frame_pending_ns, display_mode()->period_ns };
+            e->endpoint = 0;
+            e->cap = 0;
+            e->size = sizeof v;
+            e->kind = SYS_EVENT_FRAME;
+            e->seq = 0;
+            memcpy(e->payload, v, sizeof v);
+            c->frame_pending = 0;
+            c->cq_head++;
+            continue;
+        }
         struct cap*     holder;
         struct message* m = oldest_queued(c, &holder);
         if (m == NULL) {
@@ -479,6 +492,15 @@ void cell_committed(struct cell* c, uint64_t generation) {
     deliver_and_wake(c);
 }
 
+void cell_frame(struct cell* c, uint64_t frame, uint64_t when_ns) {
+    if (c->state == CELL_DONE) {
+        return;
+    }
+    c->frame_pending = frame;
+    c->frame_pending_ns = when_ns;
+    deliver_and_wake(c);
+}
+
 /* WAIT: completes with the number of unread events when the CQ is not
  * empty: 1, with the result set. Otherwise the cell waits: 0, the slot
  * stays pending. A bad argument: the error. */
@@ -518,6 +540,85 @@ static int64_t op_cap_drop(struct cell* c, const struct sys_slot* s) {
     return 0;
 }
 
+/* ---- The Display (docs/m4.md 2) ---------------------------------------- */
+
+/* DISPLAY_INFO: the mode and the last frame shown, at b. */
+static int64_t op_display_info(struct cell* c, const struct sys_slot* s) {
+    if ((s->c | s->d | s->e | s->f) != 0) {
+        return SYS_E_INVALID;
+    }
+    if (cap_lookup(&c->caps, s->a, SYS_OBJ_DISPLAY) == NULL) {
+        return SYS_E_INVALID;
+    }
+    if (!cell_in_ram(s->b, sizeof(struct sys_display_info))) {
+        return SYS_E_BOUNDS;
+    }
+    const struct display_mode* m = display_mode();
+    struct sys_display_info    info;
+    memset(&info, 0, sizeof info);
+    info.w = m->w;
+    info.h = m->h;
+    info.pitch = m->pitch;
+    info.format = SYS_DISPLAY_XRGB8888;
+    info.period_ns = m->period_ns;
+    info.frame = display_frame(&info.frame_ns);
+    memcpy(cell_ram_at(c, s->b), &info, sizeof info);
+    return 0;
+}
+
+/* DISPLAY_MAP: frame buffer b in the window region as a writable memslot,
+ * the way MEM_MAP maps a Memory object; its size and rights at c. */
+static int64_t op_display_map(struct cell* c, const struct sys_slot* s) {
+    if ((s->d | s->e | s->f) != 0 || s->b > 1) {
+        return SYS_E_INVALID;
+    }
+    struct cap* cap = cap_lookup(&c->caps, s->a, SYS_OBJ_DISPLAY);
+    if (cap == NULL) {
+        return SYS_E_INVALID;
+    }
+    if ((cap->rights & SYS_RIGHT_WRITE) == 0) {
+        return SYS_E_RIGHTS;
+    }
+    if (!cell_in_ram(s->c, sizeof(struct sys_mem_info))) {
+        return SYS_E_BOUNDS;
+    }
+    uint32_t b = (uint32_t)s->b;
+    uint64_t span = display_buffer_size();
+    if (c->display_ipa[b] == 0) {
+        if (span > SYS_WINDOW_IPA + SYS_WINDOW_SIZE - c->window_next) {
+            return SYS_E_FULL;
+        }
+        if (vm_map(&c->vm, c->next_memslot, c->window_next, span, display_buffer(b), 1) < 0) {
+            sv_die("cannot map a frame buffer into a cell");
+        }
+        c->display_ipa[b] = c->window_next;
+        c->display_memslot[b] = c->next_memslot;
+        c->window_next += span;
+        c->next_memslot++;
+    }
+    struct sys_mem_info info = { .size = span, .rights = SYS_RIGHT_READ | SYS_RIGHT_WRITE };
+    memcpy(cell_ram_at(c, s->c), &info, sizeof info);
+    return (int64_t)c->display_ipa[b];
+}
+
+/* DISPLAY_PRESENT: buffer b at the next vblank; one present in flight. */
+static int64_t op_display_present(struct cell* c, const struct sys_slot* s) {
+    if ((s->c | s->d | s->e | s->f) != 0 || s->b > 1) {
+        return SYS_E_INVALID;
+    }
+    struct cap* cap = cap_lookup(&c->caps, s->a, SYS_OBJ_DISPLAY);
+    if (cap == NULL) {
+        return SYS_E_INVALID;
+    }
+    if ((cap->rights & SYS_RIGHT_WRITE) == 0) {
+        return SYS_E_RIGHTS;
+    }
+    if (display_busy()) {
+        return SYS_E_FULL;
+    }
+    return (int64_t)display_present((uint32_t)s->b);
+}
+
 /* Every op defines a subset of a..f; the rest must be zero (cell/sys.h). */
 static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
     if (s->flags != 0 && s->op != SYS_OP_COMMIT) { /* COMMIT checks its own */
@@ -552,17 +653,20 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
                 cell_dead(c, "PANIC with nonzero unused arguments");
             }
             op_panic(c, s);
-        case SYS_OP_MEM_CREATE:     return op_mem_create(c, s);
-        case SYS_OP_MEM_MAP:        return op_mem_map(c, s);
-        case SYS_OP_CHANNEL_CREATE: return op_channel_create(c, s);
-        case SYS_OP_MSG_SEND:       return op_msg_send(c, s);
-        case SYS_OP_CAP_DROP:       return op_cap_drop(c, s);
-        case SYS_OP_SPACE_CREATE:   return space_op_create(c, s);
-        case SYS_OP_SPACE_OPEN:     return space_op_open(c, s);
-        case SYS_OP_SPACE_MAP:      return space_op_map(c, s);
-        case SYS_OP_SPACE_GROW:     return space_op_grow(c, s);
-        case SYS_OP_COMMIT:         return space_op_commit(c, s);
-        default:                    return SYS_E_UNSUPPORTED;
+        case SYS_OP_MEM_CREATE:      return op_mem_create(c, s);
+        case SYS_OP_MEM_MAP:         return op_mem_map(c, s);
+        case SYS_OP_CHANNEL_CREATE:  return op_channel_create(c, s);
+        case SYS_OP_MSG_SEND:        return op_msg_send(c, s);
+        case SYS_OP_CAP_DROP:        return op_cap_drop(c, s);
+        case SYS_OP_SPACE_CREATE:    return space_op_create(c, s);
+        case SYS_OP_SPACE_OPEN:      return space_op_open(c, s);
+        case SYS_OP_SPACE_MAP:       return space_op_map(c, s);
+        case SYS_OP_SPACE_GROW:      return space_op_grow(c, s);
+        case SYS_OP_COMMIT:          return space_op_commit(c, s);
+        case SYS_OP_DISPLAY_INFO:    return op_display_info(c, s);
+        case SYS_OP_DISPLAY_MAP:     return op_display_map(c, s);
+        case SYS_OP_DISPLAY_PRESENT: return op_display_present(c, s);
+        default:                     return SYS_E_UNSUPPORTED;
     }
 }
 
@@ -744,4 +848,5 @@ void cell_thread_start(struct cell* c) {
     if (r < 0) {
         sv_die("clone failed");
     }
+    c->tid = r;
 }

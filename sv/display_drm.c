@@ -1,14 +1,12 @@
-/* sv/display_drm.c: sv/display.h on Linux DRM/KMS, atomic modesetting with
- * dumb buffers (docs/m4.md 2). The DRM definitions come from sv/drm_abi.h.
- * References: Documentation/gpu/drm-uapi.rst and drm-kms.rst, "Atomic
- * Mode Setting", and the UAPI headers they describe; the two-call shape
- * of GETRESOURCES and GETCONNECTOR, the counts first and then the arrays,
- * is theirs, and so is finding the properties a commit sets by their
- * names. The first process to open the device is its master, which a
- * commit needs. */
+/* sv/display_drm.c: the host's device for sv/display.h, Linux DRM/KMS with
+ * atomic modesetting and dumb buffers (docs/m4.md 2). The DRM definitions
+ * come from sv/drm_abi.h. References: Documentation/gpu/drm-uapi.rst and
+ * drm-kms.rst, "Atomic Mode Setting", and the UAPI headers they describe;
+ * the two-call shape of GETRESOURCES and GETCONNECTOR, the counts first
+ * and then the arrays, is theirs, and so is finding the properties a
+ * commit sets by their names. The first process to open the device is its
+ * master, which a commit needs. */
 #include "sv/display.h"
-
-#include "cell/sys.h"
 #include "sv/drm_abi.h"
 #include "sv/linux.h"
 #include "sv/mem.h"
@@ -30,7 +28,7 @@ static uint32_t                 plane_id;
 static struct drm_mode_modeinfo mode;
 static uint32_t                 mode_blob;
 static uint32_t                 pitch;       /* bytes per row of a buffer */
-static uint64_t                 buffer_size; /* bytes mapped per buffer */
+static uint64_t                 buffer_size; /* bytes mapped per scanout buffer */
 static uint32_t                 fb_id[BUFFERS];
 static uint8_t*                 pixels[BUFFERS];
 
@@ -276,10 +274,8 @@ static void find_plane_and_props(void) {
 
 /* ---- Buffers ------------------------------------------------------------ */
 
-/* Buffer i: a dumb buffer of the mode's size, mapped at a 2 MiB-aligned
- * host address (a region reserved first, the buffer mapped over its
- * aligned part), so that it can be a memslot like any other (docs/m4.md
- * 2), and a framebuffer over it. */
+/* Scanout buffer i: a dumb buffer of the mode's size, mapped for the copy,
+ * and a framebuffer over it. */
 static void make_buffer(uint32_t i) {
     struct drm_mode_create_dumb create;
     memset(&create, 0, sizeof create);
@@ -297,22 +293,8 @@ static void make_buffer(uint32_t i) {
     memset(&map, 0, sizeof map);
     map.handle = create.handle;
     drm("MAP_DUMB", DRM_IOCTL_MODE_MAP_DUMB, &map);
-    int64_t region = linux_mmap(
-        buffer_size + SYS_BLOCK_SIZE,
-        LINUX_PROT_READ | LINUX_PROT_WRITE,
-        LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS,
-        -1);
-    if (region < 0) {
-        fail("mmap of the region", region);
-    }
-    uint64_t aligned = ((uint64_t)region + SYS_BLOCK_SIZE - 1) & ~(SYS_BLOCK_SIZE - 1);
-    int64_t  p = linux_mmap_at(
-        aligned,
-        buffer_size,
-        LINUX_PROT_READ | LINUX_PROT_WRITE,
-        LINUX_MAP_SHARED | LINUX_MAP_FIXED,
-        fd,
-        map.offset);
+    int64_t p = linux_mmap_at(
+        0, buffer_size, LINUX_PROT_READ | LINUX_PROT_WRITE, LINUX_MAP_SHARED, fd, map.offset);
     if (p < 0) {
         fail("mmap of the buffer", p);
     }
@@ -413,10 +395,11 @@ static void modeset(void) {
     commit_do(&c, DRM_MODE_ATOMIC_ALLOW_MODESET, 0);
 }
 
-int64_t display_open(void) {
+/* ---- The layer's device side (sv/display.h) ----------------------------- */
+
+int64_t drm_display_open(struct display_mode* m) {
     fd = linux_openat(LINUX_AT_FDCWD, "/dev/dri/card0", LINUX_O_RDWR | LINUX_O_CLOEXEC);
     if (fd == -LINUX_ENOENT) {
-        print_str(SV_STDERR, "sv: display: none\n");
         return 0;
     }
     if (fd < 0) {
@@ -447,5 +430,37 @@ int64_t display_open(void) {
     print_str(SV_STDERR, "sv: display: two buffers of pitch ");
     print_u64(SV_STDERR, pitch);
     print_str(SV_STDERR, ", the first frame is on screen\n");
+    m->w = mode.hdisplay;
+    m->h = mode.vdisplay;
+    m->pitch = pitch;
+    m->period_ns = mode.vrefresh == 0 ? 16666667 : 1000000000u / mode.vrefresh;
     return 1;
+}
+
+/* A present: the frame copied into scanout buffer i, which the plane shows
+ * from the next vblank, and the event with frame as its tag follows on the
+ * descriptor. */
+void drm_display_present(uint32_t i, uint64_t frame, const uint8_t* src) {
+    memcpy(pixels[i], src, (uint64_t)pitch * mode.vdisplay);
+    struct commit c;
+    memset(&c, 0, sizeof c);
+    commit_set(&c, plane_id, prop.fb, fb_id[i]);
+    commit_do(&c, DRM_MODE_PAGE_FLIP_EVENT | DRM_MODE_ATOMIC_NONBLOCK, frame);
+}
+
+int64_t drm_display_fd(void) {
+    return fd;
+}
+
+uint64_t drm_display_shown(uint64_t* when_ns) {
+    struct drm_event_vblank ev;
+    int64_t                 r = linux_read(fd, &ev, sizeof ev);
+    if (r < 0) {
+        fail("reading the flip event", r);
+    }
+    if (r != sizeof ev || ev.type != DRM_EVENT_FLIP_COMPLETE || ev.length != sizeof ev) {
+        sv_die("display: an event that is not a flip's");
+    }
+    *when_ns = (uint64_t)ev.tv_sec * 1000000000u + (uint64_t)ev.tv_usec * 1000u;
+    return ev.user_data;
 }

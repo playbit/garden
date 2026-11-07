@@ -153,6 +153,17 @@ int64_t object_create_space(uint32_t space) {
     return (int64_t)object_count++;
 }
 
+int64_t object_create_display(void) {
+    locked();
+    if (object_count == SYS_OBJECTS_MAX) {
+        return SYS_E_FULL;
+    }
+    struct object* o = &objects[object_count];
+    memset(o, 0, sizeof *o);
+    o->kind = SYS_OBJ_DISPLAY;
+    return (int64_t)object_count++;
+}
+
 uint32_t objects_free_count(void) {
     return SYS_OBJECTS_MAX - object_count;
 }

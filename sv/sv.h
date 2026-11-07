@@ -18,6 +18,8 @@ extern uint64_t sv_start_ns;
 /* Every cell, for delivery: a send looks for the holder that is waiting. */
 extern struct cell sv_cells[];
 extern uint32_t    sv_cell_count;
+/* The cell that holds the Display, compositor=<cell>; NULL for none (docs/m4.md 2). */
+extern struct cell* sv_display_holder;
 /* The flush (docs/m2.md 3): sv_flush makes every transaction durable now,
  * gives each cell with one unflushed its COMMITTED event, and returns the
  * generation on the drive, which a flush of table changes alone bumps.

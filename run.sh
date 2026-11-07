@@ -18,6 +18,9 @@ display=""
 for arg; do
   case "$arg" in
   display=*) display="$arg" ;;
+  frames=*) # sv writes the first frames here (docs/m4.md 2)
+    mkdir -p _build/frames && rm -f _build/frames/*.png
+    options="$options $arg" ;;
   *=*) options="$options $arg" ;;
   *)
     [ -f "$arg" ] || _err "$arg: no such file"

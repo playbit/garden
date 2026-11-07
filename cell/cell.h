@@ -51,6 +51,18 @@ uint64_t       cell_ticks_per_second(void); /* CNTFRQ_EL0 */
 int64_t cell_mem_create(uint64_t size);
 void*   cell_mem_map(int64_t handle, struct sys_mem_info* info);
 
+/* The Display (docs/m4.md 2; cell/mmu_window.c), held by the cell that
+ * compositor= names, which finds it as the capability in the first message
+ * on its boot endpoint, a struct sys_boot_message of kind SYS_BOOT_DISPLAY.
+ * cell_display_info: the mode and the last frame shown. cell_display_map:
+ * frame buffer 0 or 1 in the window region, writable, its pages installed;
+ * the address, or NULL when sv refused. cell_display_present: the buffer
+ * at the next vblank; the frame's number, or SYS_E_FULL while the previous
+ * one is not on screen, which SYS_EVENT_FRAME announces. */
+int64_t cell_display_info(int64_t handle, struct sys_display_info* info);
+void*   cell_display_map(int64_t handle, uint32_t buffer, struct sys_mem_info* info);
+int64_t cell_display_present(int64_t handle, uint32_t buffer);
+
 /* Channels (docs/m1.md 2.2, 2.3), each one hcall; results as cell/sys.h
  * says. cell_channel_create: endpoint 0's handle, endpoint 1's at
  * *endpoint1, both with SEND and RECV. cell_msg_send: size payload bytes
