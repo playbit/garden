@@ -3,15 +3,25 @@
 # programs"). Run by build.sh after _build/lang is built; a failing test
 # fails the build.
 #
-#   lang/test/<name>.g   a program and, in "-- expect:" comments at its
-#                        top, what the compiler must do with it:
-#     -- expect: ok      it parses and its rendering is a fixed point
-#     -- expect: same    it parses and renders to exactly itself
-#     -- expect: <line>  the diagnostic lines, in order, and nothing else
+#   lang/test/<name>.g   a program and, in comments at its top, what the
+#                        compiler must do with it, one of:
+#     -- expect: ok      `lang check` is silent and the rendering is a fixed point
+#     -- expect: same    `lang check` is silent and the file is its own rendering
+#     -- expect: <line>  `lang check` prints exactly these lines, in order
+#     -- fmt: ok         the rendering is a fixed point; check is not run
+#     -- fmt: same       the file is its own rendering; check is not run
+#                        and, beside "-- expect:", optionally
+#     -- only: <name>    check runs as `lang check file.g <name>`: that
+#                        definition and what it depends on
 #   docs/lang.md, docs/lang_research.md
 #                        every fenced code example (a block with no info
 #                        string whose first line begins a definition or a
-#                        comment) parses and its rendering is a fixed point
+#                        comment) checks clean and renders as a fixed point
+#
+# Why two markers: "-- expect:" is what `lang check` does with a program,
+# the parser's errors included, since check parses first. The renderer's
+# own tests are shapes of syntax whose names resolve to nothing, and
+# "-- fmt:" keeps them out of check.
 #
 # Intermediates go to _build/lang-test/.
 set -eu
@@ -40,30 +50,52 @@ fixed_point() {
   fi
 }
 
+# render <test> <file> <ok|same>: the file renders, as a fixed point or to itself
+render() {
+  if ! "$LANG" fmt "$2" > "$OUT/$1.out" 2> "$OUT/$1.err"; then
+    cat "$OUT/$1.err" >&2
+    fail "$1" "does not render"
+  elif [ "$3" = same ] && ! cmp -s "$2" "$OUT/$1.out"; then
+    diff "$2" "$OUT/$1.out" >&2 || true
+    fail "$1" "expected the file to be its own rendering"
+  else
+    fixed_point "$1" "$OUT/$1.out"
+  fi
+}
+
+# clean <test> <file> [<name>]: check is silent
+clean() {
+  if ! "$LANG" check "$2" ${3:-} > /dev/null 2> "$OUT/$1.check" || [ -s "$OUT/$1.check" ]; then
+    cat "$OUT/$1.check" >&2
+    fail "$1" "expected check to be silent"
+    return 1
+  fi
+  passed=$((passed + 1))
+}
+
 for file in lang/test/*.g; do
   name="$(basename "$file" .g)"
   expect="$(sed -n 's/^-- expect: //p' "$file")"
-  if [ -z "$expect" ]; then
-    fail "$name" "no -- expect: line"
+  fmt="$(sed -n 's/^-- fmt: //p' "$file")"
+  only="$(sed -n 's/^-- only: //p' "$file")"
+  if [ -n "$fmt" ] && [ -z "$expect" ]; then
+    render "$name" "$file" "$fmt"
     continue
   fi
-  status=0
-  "$LANG" fmt "$file" > "$OUT/$name.out" 2> "$OUT/$name.err" || status=$?
+  if [ -z "$expect" ] || [ -n "$fmt" ]; then
+    fail "$name" "needs one of -- expect: and -- fmt:"
+    continue
+  fi
   case "$expect" in
   ok | same)
-    if [ "$status" != 0 ]; then
-      cat "$OUT/$name.err" >&2
-      fail "$name" "expected $expect, got exit status $status"
-    elif [ "$expect" = same ] && ! cmp -s "$file" "$OUT/$name.out"; then
-      diff "$file" "$OUT/$name.out" >&2 || true
-      fail "$name" "expected the file to be its own rendering"
-    else
-      fixed_point "$name" "$OUT/$name.out"
-    fi
+    clean "$name" "$file" "$only" && render "$name" "$file" "$expect"
     ;;
   *)
     printf '%s\n' "$expect" > "$OUT/$name.expect"
+    status=0
+    "$LANG" check "$file" $only > /dev/null 2> "$OUT/$name.err" || status=$?
     if [ "$status" != 1 ]; then
+      cat "$OUT/$name.err" >&2
       fail "$name" "expected exit status 1, got $status"
     elif ! cmp -s "$OUT/$name.expect" "$OUT/$name.err"; then
       diff "$OUT/$name.expect" "$OUT/$name.err" >&2 || true
@@ -96,12 +128,7 @@ done
 for file in "$OUT"/doc_*.g; do
   [ -e "$file" ] || continue
   name="$(basename "$file" .g)"
-  if ! "$LANG" fmt "$file" > "$file.out" 2> "$file.err"; then
-    cat "$file.err" >&2
-    fail "$name" "does not parse"
-  else
-    fixed_point "$name" "$file.out"
-  fi
+  clean "$name" "$file" && render "$name" "$file" ok
 done
 
 if [ "$failed" != 0 ]; then

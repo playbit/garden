@@ -1,4 +1,4 @@
--- expect: same
+-- fmt: same
 -- Expressions (lang.md 2, "Expressions and statements"), and the parentheses
 -- precedence puts back: operators, application, construction, blocks.
 fn ops a int, b int, c int -> bool = a * b / c % 2 + a - b == c && !(a < b) || a >= b;

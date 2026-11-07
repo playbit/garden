@@ -1,0 +1,310 @@
+/* lang/check.h: the checker of the Garden app language (docs/lang_plan.md
+ * A2): what the passes after the parser share. lang/names.c resolves the
+ * top-level names and keeps the scope chain; lang/types.c interns types and
+ * decides what fits what; lang/sys.c holds the sys surface and the
+ * builtins; lang/check.c, lang/expr.c and lang/call.c walk the definitions
+ * and apply the rules of lang.md sections 2 and 4, printing the
+ * diagnostics of section 5.
+ * Everything lives in one struct checker that main.c carves from the arena,
+ * so a compile allocates nothing after it starts. */
+#ifndef LANG_CHECK_H
+#define LANG_CHECK_H
+
+#include "lang/ast.h"
+
+/* ---- limits ----------------------------------------------------------- */
+
+#define DEFS_MAX      (1u << 16)            /* definitions and variants of one program */
+#define NAMES_MAX     (1u << 17)            /* hash slots: at most half full */
+#define TYPES_MAX     (1u << 16)            /* distinct types of one program */
+#define SCOPE_MAX     4096u                 /* bindings visible at one point */
+#define GNODES_MAX    (1u << 16)            /* function instances and blocks */
+#define EDGES_MAX     (1u << 18)            /* calls between them */
+#define FRAMES_MAX    (PARSE_DEPTH_MAX + 1) /* a block is a nested expression */
+#define FN_VARS_MAX   8u                    /* type variables of one function */
+#define FN_PARAMS_MAX 32u                   /* parameters of one function */
+#define FN_BLOCKS_MAX 4u                    /* block parameters of one function */
+#define VARIANTS_MAX  256u                  /* variants of one enum, and arms of one match */
+#define SYS_MAX       32u                   /* builtins, lang/sys.c */
+#define TYPE_STR_MAX  256u                  /* a type in a message */
+
+/* ---- types (lang/types.c) --------------------------------------------- */
+
+enum type_kind {
+    TY_NONE,  /* 0: no type, or no expectation */
+    TY_ERR,   /* the type of what already failed: fits everything, so one error is reported */
+    TY_UNIT,  /* no value */
+    TY_NEVER, /* return, break, continue, panic: fits everything */
+    TY_INT,
+    TY_BYTE,
+    TY_FLOAT,
+    TY_BOOL,
+    TY_I8,
+    TY_I16,
+    TY_I32,
+    TY_U16,
+    TY_U32,
+    TY_U64,
+    TY_F32,
+    TY_CELL,  /* the kinds up to here are interned first, so a scalar's id is its kind */
+    TY_REC,   /* a = the definition */
+    TY_ENUM,  /* a = the definition */
+    TY_FIX,   /* a = element, b = count */
+    TY_ARR,   /* a = element */
+    TY_BOUND, /* a = element, b = capacity */
+    TY_VEC,
+    TY_VIEW,
+    TY_REF,
+    TY_LINK,
+    TY_OPT,
+    TY_PACKED,
+    TY_CHAN,
+    TY_TASK,  /* a = element; task of a function without a result has TY_UNIT */
+    TY_CAP,   /* a = enum cap_kind */
+    TY_FN,    /* a = parameter list, b = result list */
+    TY_TUPLE, /* a = list: the two or more results of a function */
+    TY_LIST,  /* a = head, b = tail: a cons cell of a type list; 0 is the empty list */
+    TY_RANGE, /* 0..n */
+    TY_VAR,   /* a = the variable's index in its function or builtin */
+    TY_KIND_COUNT
+};
+
+enum cap_kind { CAP_MEMORY, CAP_CHANNEL, CAP_ANY };
+
+struct type {
+    uint8_t  kind;
+    uint8_t  has_var; /* a TY_VAR somewhere inside */
+    uint32_t a;
+    uint32_t b;
+    uint32_t chain; /* the next type in the same hash bucket */
+};
+
+/* ---- definitions and scopes (lang/names.c) ---------------------------- */
+
+enum def_kind { D_NONE, D_TYPE, D_FN, D_GLOBAL, D_PERSIST, D_VARIANT };
+enum def_state { DS_NEW, DS_CHECKING, DS_DONE };
+
+struct def {
+    uint8_t kind;
+    uint8_t state;
+    uint8_t
+        nvars; /* D_FN: type variables: the letters of the signature and the untyped parameters */
+    uint8_t  rooted; /* D_FN: an instance with no bindings was made as a root */
+    uint32_t node;   /* the definition node; a variant's N_VARIANT */
+    uint32_t owner;  /* D_VARIANT: the enum's definition */
+    uint32_t tok;    /* the name */
+    uint32_t type;   /* D_TYPE: TY_REC or TY_ENUM; D_GLOBAL, D_PERSIST: the type; D_FN: the TY_FN
+                        signature, with TY_VARs; TY_ERR when it failed */
+    uint32_t
+        vars[FN_VARS_MAX]; /* D_FN: each variable's token: a letter, or the untyped parameter */
+};
+
+enum bind_kind {
+    B_LET,    /* immutable: let, a block's parameter, a match or select binding, for, if let */
+    B_VAR,    /* mutable */
+    B_PARAM,  /* a function parameter: immutable; a fn-typed one is a block */
+    B_NARROW, /* an opt narrowed by if or assert: node = the binding it narrows */
+};
+
+struct bind {
+    uint8_t     kind;
+    uint32_t    tok;  /* the name, or 0 when word names it */
+    const char* word; /* a name no token spells: "it", a block's implicit parameter */
+    uint32_t    type;
+    uint32_t    node; /* B_NARROW: the index of the narrowed binding; B_PARAM: the block node for a
+                         fn-typed parameter, else 0 */
+};
+
+/* ---- instances and the call graph (lang/check.c) ---------------------- */
+
+enum gnode_kind { G_FN, G_BLOCK };
+
+struct gnode {
+    uint8_t  kind;
+    uint8_t  color; /* the cycle search: 0 white, 1 gray, 2 black */
+    uint8_t  nblocks;
+    uint8_t  checked; /* G_FN: the body was checked, or waits in the worklist */
+    uint32_t def;     /* G_FN: the definition; G_BLOCK: the N_BLOCK */
+    uint32_t bindings[FN_VARS_MAX];
+    uint32_t blocks[FN_BLOCKS_MAX]; /* the block filling each fn-typed parameter, in order */
+    uint32_t edges;                 /* head of the edge list */
+    uint32_t chain;                 /* the next gnode in the same hash bucket */
+};
+
+struct edge {
+    uint32_t to;
+    uint32_t stmt; /* the statement index of the call, for the Recursion message */
+    uint32_t next;
+};
+
+enum frame_kind { FR_FN, FR_BLOCK };
+
+/* What return, break and continue refer to: a function body or a block that
+ * is a function value. */
+struct frame {
+    uint8_t   kind;
+    uint32_t  result;   /* the result type, a pattern when bindings is set */
+    uint32_t* bindings; /* FR_BLOCK: the call's bindings, which the result may bind */
+    uint32_t  bind_def; /* FR_BLOCK: the definition whose variables they bind, 0 for a builtin */
+    uint32_t  loops;    /* ck->loop_count when the frame was entered */
+};
+
+/* ---- the checker -------------------------------------------------------- */
+
+struct checker {
+    struct unit* u;
+    /* names */
+    struct def defs[DEFS_MAX];
+    uint32_t   def_count;
+    uint32_t   names[NAMES_MAX]; /* open addressing: a definition index, 0 empty */
+    /* types */
+    struct type types[TYPES_MAX];
+    uint32_t    type_count;
+    uint32_t    type_buckets[TYPES_MAX];
+    uint32_t    sys_sig[SYS_MAX]; /* the TY_FN of each builtin that has one */
+    uint32_t    conflict;         /* unify: the variable bound twice, plus one; 0 for none */
+    uint32_t var_def; /* type_str: the definition whose variables TY_VAR names, 0 for a builtin */
+    /* scopes and frames */
+    struct bind  scope[SCOPE_MAX];
+    uint32_t     scope_len;
+    struct frame frames[FRAMES_MAX];
+    uint32_t     frame_count;
+    uint8_t      loops[PARSE_DEPTH_MAX]; /* one per enclosing loop: whether a break targets it */
+    uint32_t     loop_count;
+    /* instances and the call graph */
+    struct gnode gnodes[GNODES_MAX];
+    uint32_t     gnode_count;
+    uint32_t     gnode_buckets[GNODES_MAX];
+    struct edge  edges[EDGES_MAX];
+    uint32_t     edge_count;
+    uint32_t     work[GNODES_MAX]; /* instances whose bodies wait to be checked */
+    uint32_t     work_head;
+    uint32_t     work_tail;
+    uint32_t ntype[AST_NODES_MAX]; /* the type of each expression and type node, as last checked */
+    /* the context */
+    uint32_t def;   /* the definition being checked, for messages */
+    uint32_t stmt;  /* its statement index, for messages */
+    uint32_t sigfn; /* the function whose signature is being resolved: letters are its variables */
+    uint32_t inst;  /* the instance whose body is being checked: letters are its bindings */
+    uint32_t gnode; /* where calls are attributed: the instance, or the block being checked */
+    uint32_t depth; /* nested definition checks */
+    uint32_t errors;
+};
+
+/* ---- lang/check.c ----------------------------------------------------- */
+
+/* Checks the unit: every definition, or with a name, that definition and
+ * what it depends on. Returns the error count, having printed one line per
+ * error in the format of lang.md section 5. */
+uint32_t check(struct checker* ck, struct unit* u, const char* only, uint32_t only_len);
+
+/* One diagnostic line: E<code> <definition>:<statement> <kind> <details>. */
+void check_error(struct checker* ck, int code, const char* kind, const char* fmt, ...);
+
+/* The text of a token, for messages: at most 32 characters. */
+int         tok_len(const struct checker* ck, uint32_t tok);
+const char* tok_text(const struct checker* ck, uint32_t tok);
+int         tok_is(const struct checker* ck, uint32_t tok, const char* word);
+int         tok_eq(const struct checker* ck, uint32_t a, uint32_t b);
+int         tok_u64(const struct checker* ck, uint32_t tok, uint64_t* v);
+
+/* The definition's checks: fields of a type, a global's initializer, a
+ * function's signature and, for one without variables, its instance. */
+void     check_def(struct checker* ck, uint32_t d);
+uint32_t fn_sig(struct checker* ck, uint32_t d);
+uint32_t field_type(struct checker* ck, uint32_t param);
+uint32_t instance_get(
+    struct checker* ck,
+    uint32_t        d,
+    const uint32_t* bindings,
+    const uint32_t* blocks,
+    uint32_t        nblocks);
+uint32_t block_gnode(struct checker* ck, uint32_t block);
+void     edge_add(struct checker* ck, uint32_t from, uint32_t to);
+
+/* ---- lang/expr.c ------------------------------------------------------ */
+
+/* What an expression is as a place: something that can be assigned to or
+ * referenced, and whether writing to it is allowed. */
+struct place {
+    uint32_t bind;     /* the binding at its root, or 0 */
+    uint32_t def;      /* the global or persist at its root, or 0 */
+    uint8_t  is_place; /* a name, a field, an index, an at */
+    uint8_t  writable; /* a var, a global, or reached through a reference */
+};
+
+#define X_STMT 1u /* the value is unused: a bool or opt here is an error */
+#define X_TOP  2u /* a definition's outermost block: its statements are numbered */
+
+uint32_t check_expr(
+    struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags, struct place* pl);
+uint32_t check_stmts(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags);
+uint32_t join_types(struct checker* ck, uint32_t a, uint32_t b);
+uint32_t read_type(struct checker* ck, uint32_t t);
+void     type_error(struct checker* ck, uint32_t expected, uint32_t got);
+void     immutable_error(struct checker* ck, const struct place* pl);
+
+/* ---- lang/call.c ------------------------------------------------------ */
+
+uint32_t check_call(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags);
+uint32_t check_start(struct checker* ck, uint32_t n, int spawn);
+uint32_t check_cons(struct checker* ck, uint32_t n);
+uint32_t count_list(const struct checker* ck, uint32_t n);
+uint32_t count_types(const struct checker* ck, uint32_t l);
+
+/* ---- lang/names.c ----------------------------------------------------- */
+
+void     names_build(struct checker* ck);
+uint32_t names_lookup(struct checker* ck, uint32_t tok);
+uint32_t scope_find(struct checker* ck, uint32_t tok);
+uint32_t scope_bind(struct checker* ck, uint8_t kind, uint32_t tok, uint32_t type, uint32_t node);
+uint32_t scope_bind_word(struct checker* ck, uint8_t kind, const char* word, uint32_t type);
+void     scope_narrow(struct checker* ck, uint32_t bind, uint32_t type);
+void     scope_pop(struct checker* ck, uint32_t mark);
+
+/* ---- lang/types.c ----------------------------------------------------- */
+
+void     types_init(struct checker* ck);
+uint32_t type_new(struct checker* ck, uint8_t kind, uint32_t a, uint32_t b);
+uint32_t type_list(struct checker* ck, const uint32_t* items, uint32_t count);
+uint32_t type_of_def(struct checker* ck, uint32_t d);
+uint32_t resolve_type(struct checker* ck, uint32_t n);
+uint32_t resolve_type_name(struct checker* ck, uint32_t tok);
+uint32_t resolve_cap_name(struct checker* ck, uint32_t tok);
+uint32_t type_through(const struct checker* ck, uint32_t t);
+uint32_t type_results(struct checker* ck, uint32_t list);
+int      type_is_integer(uint32_t t);
+int      type_is_float(uint32_t t);
+int      type_is_numeric(uint32_t t);
+int      type_is_sized(const struct checker* ck, uint32_t t);
+int      type_is_reference(const struct checker* ck, uint32_t t);
+int      type_is_bool_or_opt(const struct checker* ck, uint32_t t);
+int      type_fits(struct checker* ck, uint32_t from, uint32_t to, int is_place);
+int type_unify(struct checker* ck, uint32_t pat, uint32_t actual, uint32_t* bindings, int is_place);
+uint32_t    type_subst(struct checker* ck, uint32_t t, const uint32_t* bindings);
+const char* type_str(struct checker* ck, uint32_t t, char* buf);
+
+/* ---- lang/sys.c ------------------------------------------------------- */
+
+enum sys_special {
+    SB_NONE,
+    SB_PRINT,
+    SB_PUSH,
+    SB_TRIM,
+    SB_CHANNEL,
+    SB_ENDPOINT,
+    SB_DECODE,
+    SB_EMPTY
+};
+
+struct builtin {
+    const char* name;
+    const char* sig; /* the signature as in lang.md's ABI table, without the names */
+    uint8_t     special;
+};
+
+void                  sys_init(struct checker* ck);
+uint32_t              sys_lookup(const char* s, uint32_t len); /* index plus one, or 0 */
+const struct builtin* sys_at(uint32_t i);
+
+#endif

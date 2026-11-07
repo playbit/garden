@@ -1,11 +1,13 @@
 # The Garden app language
 
-Status: sketch, 2026-11-06. Nothing is implemented and the language has no
-name yet. idea.md section 7 keeps the app language open until there is a
-second app; this is what that language is if it is ours. This file states
-the language; the measurements and the reasons behind each choice are in
-[docs/lang_research.md](lang_research.md), and the order in which it gets
-built is in [docs/lang_plan.md](lang_plan.md).
+Status: sketch, 2026-11-06. The language's working name is glang; the
+tool is `lang/`, built to `_build/lang`, and a source file ends in `.g`.
+The front end, the renderer and the checker exist (lang_plan.md A1 and
+A2); nothing runs yet. idea.md section 7 keeps the app language open until
+there is a second app; this is what that language is if it is ours. This
+file states the language; the measurements and the reasons behind each
+choice are in [docs/lang_research.md](lang_research.md), and the order in
+which it gets built is in [docs/lang_plan.md](lang_plan.md).
 
 ## 1) Principles
 
@@ -83,6 +85,7 @@ more than three fields one field per line.
 type Item = rec id int, w float;
 type Todo = rec done bool, text bound 64 byte;
 type Shape = enum Circle r float | Rect w float, h float | Dot;
+type Doc = rec items vec Todo;
 
 fn mul a int, b int -> int = a * b;
 fn area s Shape -> float = match s { Circle r => 3.14 * r * r; Rect w h => w * h; Dot => 0; };
@@ -404,6 +407,7 @@ fn fetch name view byte -> arr byte = {  -- suspends inside; the signature does 
   let ch = open name;                    -- a call that suspends is written as a call
   try recv ch;
 };
+fn open name view byte -> chan arr byte; -- declared here, defined elsewhere
 
 fn actors = {
   let jobs = channel int;                -- unbuffered: a send completes when a recv takes it

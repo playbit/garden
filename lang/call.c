@@ -1,0 +1,669 @@
+/* lang/call.c: the calls of the Garden app language (docs/lang.md section
+ * 2, "Definitions" and "Expressions and statements"): a function of the
+ * program, instantiated per distinct use with its type variables bound by
+ * the arguments and its block parameters filled by trailing blocks; a call
+ * through a fn-typed parameter; the builtins and the sys surface of
+ * lang/sys.c; go and spawn; and construction, "Item { 1, 0 }". A type
+ * written where an expression is ("channel int", "vec Item") is read here
+ * too. Decisions where lang.md leaves a rule open are marked "Decision:". */
+#include <stdio.h>
+#include <string.h>
+#include "lang/check.h"
+
+#define FIELDS_MAX 256u /* fields of one rec or variant */
+
+static const struct node* at(const struct checker* ck, uint32_t n) {
+    return &ck->u->nodes[n];
+}
+
+static int is_upper(const struct checker* ck, uint32_t tok) {
+    return ck->u->toks[tok].kind == T_UPPER;
+}
+
+/* ---- types written as expressions ------------------------------------- */
+
+/* A type written where an expression is, as the argument of channel,
+ * endpoint and decode, or the empty value "vec Item": a run of name atoms
+ * read with the type grammar. c is the current node of the argument list. */
+static uint32_t type_from_exprs(struct checker* ck, uint32_t* c) {
+    uint32_t n = *c;
+    if (n == 0 || at(ck, n)->kind != N_NAME) {
+        check_error(ck, 8, "Type", "expected a type");
+        return TY_ERR;
+    }
+    *c = at(ck, n)->next;
+    uint32_t tok = at(ck, n)->tok;
+    if (is_upper(ck, tok)) {
+        return resolve_type_name(ck, tok);
+    }
+    static const struct {
+        const char* word;
+        uint8_t     kind;
+    } cons[] = {
+        { "arr", TY_ARR },       { "vec", TY_VEC },   { "view", TY_VIEW },
+        { "ref", TY_REF },       { "link", TY_LINK }, { "opt", TY_OPT },
+        { "packed", TY_PACKED }, { "chan", TY_CHAN }, { "task", TY_TASK },
+    };
+    for (uint32_t i = 0; i < sizeof cons / sizeof cons[0]; i++) {
+        if (tok_is(ck, tok, cons[i].word)) {
+            return type_new(ck, cons[i].kind, type_from_exprs(ck, c), 0);
+        }
+    }
+    if (tok_is(ck, tok, "fix") || tok_is(ck, tok, "bound")) {
+        uint64_t count = 0;
+        if (*c == 0 || at(ck, *c)->kind != N_INT || !tok_u64(ck, at(ck, *c)->tok, &count)
+            || count == 0 || count > UINT32_MAX)
+        {
+            check_error(
+                ck, 10, "Literal", "%s needs a count", tok_is(ck, tok, "fix") ? "fix" : "bound");
+            return TY_ERR;
+        }
+        *c = at(ck, *c)->next;
+        uint32_t elem = type_from_exprs(ck, c);
+        return type_new(ck, tok_is(ck, tok, "fix") ? TY_FIX : TY_BOUND, elem, (uint32_t)count);
+    }
+    if (tok_is(ck, tok, "cap")) {
+        uint32_t k = *c;
+        if (k == 0 || at(ck, k)->kind != N_NAME) {
+            check_error(ck, 5, "UnknownType", "cap takes Memory, Channel or Any");
+            return TY_ERR;
+        }
+        *c = at(ck, k)->next;
+        return resolve_cap_name(ck, at(ck, k)->tok);
+    }
+    return resolve_type_name(ck, tok);
+}
+
+/* ---- calls --------------------------------------------------------------- */
+
+uint32_t count_list(const struct checker* ck, uint32_t n) {
+    uint32_t count = 0;
+    for (; n != 0; n = at(ck, n)->next) {
+        count++;
+    }
+    return count;
+}
+
+uint32_t count_types(const struct checker* ck, uint32_t l) {
+    uint32_t count = 0;
+    for (; l != 0; l = ck->types[l].b) {
+        count++;
+    }
+    return count;
+}
+
+/* One argument against its parameter's type, which may hold the callee's
+ * variables: unification binds them. */
+static void check_arg(struct checker* ck, uint32_t arg, uint32_t pat, uint32_t* bindings) {
+    uint32_t     ps = type_subst(ck, pat, bindings);
+    struct place pl;
+    if (at(ck, arg)->kind == N_BLOCK) {
+        char buf[TYPE_STR_MAX];
+        check_error(ck, 8, "Type", "expected %s, got a block", type_str(ck, ps, buf));
+        return;
+    }
+    /* What is bound so far is the context a literal takes its type from. */
+    uint32_t t = check_expr(ck, arg, ck->types[ps].has_var ? 0 : ps, 0, &pl);
+    ck->conflict = 0;
+    if (!type_unify(ck, pat, t, bindings, pl.is_place)) {
+        if (ck->conflict != 0) {
+            uint32_t k = ck->conflict - 1;
+            char     x[TYPE_STR_MAX];
+            char     y[TYPE_STR_MAX];
+            char     v[TYPE_STR_MAX];
+            type_str(ck, type_new(ck, TY_VAR, k, 0), v);
+            check_error(
+                ck,
+                11,
+                "Generic",
+                "%s is %s and %s",
+                v,
+                type_str(ck, bindings[k], x),
+                type_str(ck, t, y));
+        } else {
+            type_error(ck, type_subst(ck, pat, bindings), t);
+        }
+        return;
+    }
+    /* An argument referenced implicitly at a ref parameter is written
+     * through it (lang.md 2: "References are read-write"), so it must be
+     * writable. */
+    if (ck->types[ps].kind == TY_REF && ck->types[t].kind != TY_REF && t != TY_ERR && !pl.writable)
+    {
+        immutable_error(ck, &pl);
+    }
+}
+
+/* A block filling a fn-typed parameter (lang.md 2: a trailing block is a
+ * function value that cannot escape). Checked here, in the scope it is
+ * written in, with its parameters typed by the fn type; its calls are the
+ * block's own edges in the call graph. Decision: a block with no names
+ * binds "it" when the fn type has one parameter, as in "filter xs { it > 0;
+ * }"; otherwise it names as many as the fn type has. */
+static void check_block_arg(
+    struct checker* ck, uint32_t block, uint32_t pat, uint32_t* bindings, uint32_t bind_def) {
+    const struct node* b = at(ck, block);
+    uint32_t           fn = type_subst(ck, pat, bindings);
+    uint32_t           params = ck->types[fn].a;
+    uint32_t           nparams = count_types(ck, params);
+    uint32_t           nnames = count_list(ck, b->a);
+    if (ck->types[params].has_var) {
+        char buf[TYPE_STR_MAX];
+        check_error(ck, 11, "Generic", "%s is not known before the block", type_str(ck, fn, buf));
+        return;
+    }
+    if (nnames == 0 && nparams == 1) {
+        nnames = 1;
+    } else if (nnames != nparams) {
+        check_error(ck, 9, "Arity", "the block takes %u names, got %u", nparams, nnames);
+        return;
+    }
+    uint32_t mark = ck->scope_len;
+    uint32_t l = params;
+    if (b->a == 0 && nparams == 1) {
+        scope_bind_word(ck, B_LET, "it", ck->types[l].a);
+    } else {
+        for (uint32_t p = b->a; p != 0; p = at(ck, p)->next, l = ck->types[l].b) {
+            scope_bind(ck, B_LET, at(ck, p)->tok, ck->types[l].a, 0);
+        }
+    }
+    uint32_t saved_gnode = ck->gnode;
+    ck->gnode = block_gnode(ck, block);
+    struct frame* fr = &ck->frames[ck->frame_count++];
+    fr->kind = FR_BLOCK;
+    fr->result = type_results(ck, ck->types[pat].b);
+    fr->bindings = bindings;
+    fr->bind_def = bind_def;
+    fr->loops = ck->loop_count;
+    uint32_t result = type_results(ck, ck->types[fn].b);
+    uint32_t t;
+    if (result == TY_UNIT) {
+        t = check_stmts(ck, block, 0, X_STMT);
+    } else {
+        t = check_stmts(ck, block, ck->types[result].has_var ? 0 : result, 0);
+        ck->conflict = 0;
+        if (!type_unify(ck, fr->result, t, bindings, 0)) {
+            type_error(ck, type_subst(ck, fr->result, bindings), t);
+        }
+    }
+    ck->frame_count--;
+    ck->gnode = saved_gnode;
+    scope_pop(ck, mark);
+}
+
+/* The arguments of a call against the parameters of sig: values first,
+ * then the blocks, so that a block's parameter types are bound by the
+ * arguments before it. blocks collects the block nodes for the instance
+ * key; NULL where the callee cannot take one. Returns whether every
+ * argument fit. */
+static int check_args(
+    struct checker* ck,
+    uint32_t        args,
+    uint32_t        sig,
+    uint32_t*       bindings,
+    uint32_t*       blocks,
+    uint32_t*       nblocks,
+    uint32_t        name,
+    uint32_t        bind_def) {
+    uint32_t params = ck->types[sig].a;
+    uint32_t np = count_types(ck, params);
+    uint32_t na = count_list(ck, args);
+    uint32_t errors = ck->errors;
+    if (np != na) {
+        check_error(
+            ck,
+            9,
+            "Arity",
+            "%.*s takes %u arguments, got %u",
+            tok_len(ck, name),
+            tok_text(ck, name),
+            np,
+            na);
+        return 0;
+    }
+    uint32_t a = args;
+    for (uint32_t l = params; l != 0; l = ck->types[l].b, a = at(ck, a)->next) {
+        if (ck->types[ck->types[l].a].kind != TY_FN) {
+            check_arg(ck, a, ck->types[l].a, bindings);
+        }
+    }
+    a = args;
+    for (uint32_t l = params; l != 0; l = ck->types[l].b, a = at(ck, a)->next) {
+        uint32_t pt = ck->types[l].a;
+        if (ck->types[pt].kind != TY_FN) {
+            continue;
+        }
+        if (at(ck, a)->kind != N_BLOCK) {
+            char buf[TYPE_STR_MAX];
+            check_error(ck, 8, "Type", "expected a block for %s", type_str(ck, pt, buf));
+            continue;
+        }
+        if (blocks == NULL) {
+            /* Decision: a fn-typed parameter is only called, never passed
+             * on, until a caller needs that. */
+            check_error(ck, 15, "Escape", "a block's parameter is a value, not a block");
+            continue;
+        }
+        if (*nblocks == FN_BLOCKS_MAX) {
+            check_error(ck, 4, "Limit", "more than %u block parameters", FN_BLOCKS_MAX);
+            continue;
+        }
+        blocks[(*nblocks)++] = a;
+        check_block_arg(ck, a, pt, bindings, bind_def);
+    }
+    return ck->errors == errors;
+}
+
+/* The result of a call once its arguments bound the variables: an unbound
+ * one may still be bound by what the call's context expects. */
+static uint32_t call_result(
+    struct checker* ck, uint32_t sig, uint32_t* bindings, uint32_t expected, uint32_t name) {
+    uint32_t result = type_results(ck, ck->types[sig].b);
+    uint32_t r = type_subst(ck, result, bindings);
+    if (ck->types[r].has_var && expected != 0) {
+        ck->conflict = 0;
+        type_unify(ck, result, expected, bindings, 0);
+        r = type_subst(ck, result, bindings);
+    }
+    if (ck->types[r].has_var) {
+        check_error(
+            ck,
+            11,
+            "Generic",
+            "the result of %.*s is not determined by the arguments",
+            tok_len(ck, name),
+            tok_text(ck, name));
+        return TY_ERR;
+    }
+    return r;
+}
+
+/* A call of a function of the program: its instance for these bindings and
+ * blocks, and an edge to it. spawn adds no edge, since the function runs in
+ * another cell. */
+static uint32_t call_fn(
+    struct checker* ck, uint32_t d, uint32_t args, uint32_t expected, int spawn) {
+    uint32_t sig = fn_sig(ck, d);
+    if (sig == TY_ERR) {
+        for (uint32_t a = args; a != 0; a = at(ck, a)->next) {
+            if (at(ck, a)->kind != N_BLOCK) {
+                check_expr(ck, a, 0, 0, NULL);
+            }
+        }
+        return TY_ERR;
+    }
+    uint32_t bindings[FN_VARS_MAX] = { 0 };
+    uint32_t blocks[FN_BLOCKS_MAX] = { 0 };
+    uint32_t nblocks = 0;
+    uint32_t name = ck->defs[d].tok;
+    uint32_t saved_var_def = ck->var_def;
+    ck->var_def = d;
+    int      ok = check_args(ck, args, sig, bindings, blocks, &nblocks, name, d);
+    uint32_t r = call_result(ck, sig, bindings, expected, name);
+    ck->var_def = saved_var_def;
+    for (uint32_t k = 0; k < ck->defs[d].nvars; k++) {
+        if (bindings[k] == 0 || bindings[k] == TY_ERR) {
+            ok = 0; /* reported: nothing to instantiate */
+        }
+    }
+    if (!ok) {
+        return r;
+    }
+    uint32_t g = instance_get(ck, d, bindings, blocks, nblocks);
+    if (!spawn) {
+        edge_add(ck, ck->gnode, g);
+    }
+    return r;
+}
+
+/* A call through a fn-typed parameter: the block bound to it in this
+ * instance is what runs, so the edge goes to the block. */
+static uint32_t call_param(struct checker* ck, uint32_t b, uint32_t args, uint32_t name) {
+    uint32_t sig = ck->scope[b].type;
+    uint32_t none[FN_VARS_MAX] = { 0 };
+    check_args(ck, args, sig, none, NULL, NULL, name, 0);
+    if (ck->scope[b].node != 0) {
+        edge_add(ck, ck->gnode, block_gnode(ck, ck->scope[b].node));
+    }
+    return type_results(ck, ck->types[sig].b);
+}
+
+/* Decision: print takes numbers, bools and bytes (anything a view byte
+ * takes), each argument on its own. */
+static int is_printable(struct checker* ck, uint32_t t) {
+    uint32_t through = type_through(ck, t);
+    return type_is_numeric(through) || through == TY_BOOL
+        || type_fits(ck, t, type_new(ck, TY_VIEW, TY_BYTE, 0), 0);
+}
+
+static uint32_t call_builtin(
+    struct checker* ck, uint32_t s, uint32_t n, uint32_t expected, uint32_t flags) {
+    const struct builtin* bi = sys_at(s);
+    uint32_t              args = at(ck, n)->b;
+    uint32_t              name = at(ck, at(ck, n)->a)->tok;
+    char                  buf[TYPE_STR_MAX];
+    switch (bi->special) {
+        case SB_NONE: {
+            uint32_t bindings[FN_VARS_MAX] = { 0 };
+            uint32_t saved_var_def = ck->var_def;
+            ck->var_def = 0;
+            check_args(ck, args, ck->sys_sig[s - 1], bindings, NULL, NULL, name, 0);
+            uint32_t r = call_result(ck, ck->sys_sig[s - 1], bindings, expected, name);
+            ck->var_def = saved_var_def;
+            return r;
+        }
+        case SB_PRINT:
+            if (!(flags & X_STMT)) {
+                check_error(ck, 8, "Type", "print is a statement");
+            }
+            for (uint32_t a = args; a != 0; a = at(ck, a)->next) {
+                uint32_t t = check_expr(ck, a, 0, 0, NULL);
+                if (t != TY_ERR && !is_printable(ck, t)) {
+                    check_error(ck, 8, "Type", "cannot print %s", type_str(ck, t, buf));
+                }
+            }
+            return TY_UNIT;
+        case SB_PUSH:
+        case SB_TRIM: {
+            uint32_t want = bi->special == SB_PUSH ? 2 : 1;
+            if (count_list(ck, args) != want) {
+                check_error(
+                    ck,
+                    9,
+                    "Arity",
+                    "%s takes %u arguments, got %u",
+                    bi->name,
+                    want,
+                    count_list(ck, args));
+                return TY_ERR;
+            }
+            struct place pl;
+            uint32_t     xs = check_expr(ck, args, 0, 0, &pl);
+            uint32_t     through = type_through(ck, xs);
+            if (xs == TY_ERR) {
+                return TY_ERR;
+            }
+            if (ck->types[through].kind != TY_VEC && ck->types[through].kind != TY_BOUND) {
+                check_error(
+                    ck,
+                    8,
+                    "Type",
+                    "%s needs a vec or bound, got %s",
+                    bi->name,
+                    type_str(ck, xs, buf));
+                return TY_ERR;
+            }
+            if (through == xs && !pl.writable) {
+                immutable_error(ck, &pl);
+            }
+            if (bi->special == SB_TRIM) {
+                return TY_UNIT;
+            }
+            uint32_t     elem = ck->types[through].a;
+            struct place vp;
+            uint32_t     v = check_expr(ck, at(ck, args)->next, elem, 0, &vp);
+            if (!type_fits(ck, v, elem, 0)) {
+                type_error(ck, elem, v);
+            }
+            return type_new(ck, TY_REF, elem, 0);
+        }
+        case SB_CHANNEL:
+        case SB_ENDPOINT:
+        case SB_DECODE:   {
+            uint32_t c = args;
+            uint32_t t = type_from_exprs(ck, &c);
+            if (bi->special == SB_CHANNEL && c != 0) {
+                struct place np;
+                uint32_t     cnt = check_expr(ck, c, TY_INT, 0, &np);
+                if (!type_fits(ck, cnt, TY_INT, 0)) {
+                    type_error(ck, TY_INT, cnt);
+                }
+                c = at(ck, c)->next;
+            }
+            if (bi->special == SB_DECODE) {
+                if (c == 0) {
+                    check_error(ck, 9, "Arity", "decode takes a type and the bytes");
+                    return TY_ERR;
+                }
+                struct place bp;
+                uint32_t     view = type_new(ck, TY_VIEW, TY_BYTE, 0);
+                uint32_t     bt = check_expr(ck, c, view, 0, &bp);
+                if (!type_fits(ck, bt, view, 0)) {
+                    type_error(ck, view, bt);
+                }
+                c = at(ck, c)->next;
+            }
+            if (c != 0) {
+                check_error(ck, 9, "Arity", "%s has too many arguments", bi->name);
+            }
+            if (t == TY_ERR) {
+                return TY_ERR;
+            }
+            return bi->special == SB_DECODE
+                     ? type_new(ck, TY_OPT, t, 0)
+                     : type_new(ck, TY_CHAN, t, 0);
+        }
+        case SB_EMPTY: {
+            /* Decision: a vec, bound or fix type written as a value is its
+             * empty or zero value, as "var items = vec Item;" in
+             * lang_research.md. */
+            uint32_t c = args;
+            uint32_t t;
+            if (tok_is(ck, name, "vec")) {
+                t = type_new(ck, TY_VEC, type_from_exprs(ck, &c), 0);
+            } else {
+                uint64_t count = 0;
+                if (c == 0 || at(ck, c)->kind != N_INT || !tok_u64(ck, at(ck, c)->tok, &count)
+                    || count == 0 || count > UINT32_MAX)
+                {
+                    check_error(ck, 10, "Literal", "%s needs a count", bi->name);
+                    return TY_ERR;
+                }
+                c = at(ck, c)->next;
+                uint32_t elem = type_from_exprs(ck, &c);
+                t = type_new(
+                    ck, tok_is(ck, name, "fix") ? TY_FIX : TY_BOUND, elem, (uint32_t)count);
+            }
+            if (c != 0) {
+                check_error(ck, 9, "Arity", "%s has too many arguments", bi->name);
+            }
+            return t;
+        }
+        default: return TY_ERR;
+    }
+}
+
+/* Decision: the head of a call is a name: a function of the program, a
+ * fn-typed parameter, a builtin or Some. */
+uint32_t check_call(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
+    const struct node* e = at(ck, n);
+    if (at(ck, e->a)->kind != N_NAME) {
+        check_error(ck, 8, "Type", "the head of a call is a name");
+        return TY_ERR;
+    }
+    uint32_t    tok = at(ck, e->a)->tok;
+    int         len = tok_len(ck, tok);
+    const char* text = tok_text(ck, tok);
+    if (is_upper(ck, tok)) {
+        if (tok_is(ck, tok, "Some")) {
+            if (count_list(ck, e->b) != 1) {
+                check_error(ck, 9, "Arity", "Some takes 1 argument, got %u", count_list(ck, e->b));
+                return TY_ERR;
+            }
+            uint32_t inner = ck->types[expected].kind == TY_OPT ? ck->types[expected].a : 0;
+            uint32_t t = check_expr(ck, e->b, inner, 0, NULL);
+            if (t == TY_UNIT) {
+                check_error(ck, 8, "Type", "Some of no value");
+                return TY_ERR;
+            }
+            return type_new(ck, TY_OPT, t, 0);
+        }
+        uint32_t d = names_lookup(ck, tok);
+        if (d == 0) {
+            check_error(ck, 7, "Unresolved", "%.*s", len, text);
+        } else if (ck->defs[d].kind == D_VARIANT) {
+            check_error(ck, 8, "Type", "%.*s is constructed with { }", len, text);
+        } else {
+            check_error(ck, 8, "Type", "%.*s is a type, not a function", len, text);
+        }
+        return TY_ERR;
+    }
+    uint32_t b = scope_find(ck, tok);
+    if (b != 0) {
+        if (ck->types[ck->scope[b].type].kind == TY_FN) {
+            return call_param(ck, b, e->b, tok);
+        }
+        check_error(ck, 8, "Type", "%.*s is not a function", len, text);
+        return TY_ERR;
+    }
+    uint32_t d = names_lookup(ck, tok);
+    if (d != 0) {
+        if (ck->defs[d].kind == D_FN) {
+            return call_fn(ck, d, e->b, expected, 0);
+        }
+        check_error(ck, 8, "Type", "%.*s is not a function", len, text);
+        return TY_ERR;
+    }
+    uint32_t s = sys_lookup(text, (uint32_t)len);
+    if (s != 0) {
+        return call_builtin(ck, s, n, expected, flags);
+    }
+    check_error(ck, 7, "Unresolved", "%.*s", len, text);
+    return TY_ERR;
+}
+
+/* go f a b and spawn f a b: f is a function of the program. Decision: a
+ * bare f is the call with no arguments, since the word says it is started. */
+uint32_t check_start(struct checker* ck, uint32_t n, int spawn) {
+    const struct node* e = at(ck, n);
+    uint32_t           head = at(ck, e->a)->kind == N_CALL ? at(ck, e->a)->a : e->a;
+    uint32_t           args = at(ck, e->a)->kind == N_CALL ? at(ck, e->a)->b : 0;
+    uint32_t           d = at(ck, head)->kind == N_NAME ? names_lookup(ck, at(ck, head)->tok) : 0;
+    if (d == 0 || ck->defs[d].kind != D_FN) {
+        check_error(ck, 8, "Type", "%s starts a function of the program", spawn ? "spawn" : "go");
+        return TY_ERR;
+    }
+    uint32_t r = call_fn(ck, d, args, 0, spawn);
+    if (r == TY_ERR) {
+        return TY_ERR;
+    }
+    return spawn ? TY_CELL : type_new(ck, TY_TASK, r, 0);
+}
+
+/* ---- construction ------------------------------------------------------- */
+
+uint32_t check_cons(struct checker* ck, uint32_t n) {
+    const struct node* e = at(ck, n);
+    int                len = tok_len(ck, e->tok);
+    const char*        text = tok_text(ck, e->tok);
+    uint32_t           d = names_lookup(ck, e->tok);
+    uint32_t           fields;
+    uint32_t           result;
+    if (d == 0) {
+        check_error(ck, 7, "Unresolved", "%.*s", len, text);
+        return TY_ERR;
+    }
+    if (ck->defs[d].kind == D_VARIANT) {
+        check_def(ck, ck->defs[d].owner);
+        fields = at(ck, ck->defs[d].node)->a;
+        result = type_of_def(ck, ck->defs[d].owner);
+    } else if (ck->defs[d].kind == D_TYPE) {
+        check_def(ck, d);
+        const struct node* body = at(ck, at(ck, ck->defs[d].node)->a);
+        if (body->kind != N_REC) {
+            check_error(ck, 8, "Type", "%.*s is an enum: construct one of its variants", len, text);
+            return TY_ERR;
+        }
+        fields = body->a;
+        result = type_of_def(ck, d);
+    } else {
+        check_error(ck, 8, "Type", "%.*s is not a type", len, text);
+        return TY_ERR;
+    }
+    uint32_t nf = count_list(ck, fields);
+    uint32_t na = count_list(ck, e->a);
+    uint32_t named = 0;
+    for (uint32_t a = e->a; a != 0; a = at(ck, a)->next) {
+        named += at(ck, a)->kind == N_NAMED;
+    }
+    if (nf > FIELDS_MAX) {
+        check_error(ck, 4, "Limit", "more than %u fields", FIELDS_MAX);
+        return TY_ERR;
+    }
+    if (named != 0 && named != na) {
+        check_error(ck, 8, "Type", "%.*s mixes named and positional fields", len, text);
+        return TY_ERR;
+    }
+    if (named == 0) {
+        /* Decision: a construction gives every field, positionally or by
+         * name; there are no defaults. */
+        if (na != nf) {
+            check_error(ck, 9, "Arity", "%.*s takes %u fields, got %u", len, text, nf, na);
+            return TY_ERR;
+        }
+        uint32_t f = fields;
+        for (uint32_t a = e->a; a != 0; a = at(ck, a)->next, f = at(ck, f)->next) {
+            uint32_t     ft = field_type(ck, f);
+            struct place pl;
+            uint32_t     t = check_expr(ck, a, ft, 0, &pl);
+            if (!type_fits(ck, t, ft, 0)) {
+                type_error(ck, ft, t);
+            }
+        }
+        return result;
+    }
+    uint8_t given[FIELDS_MAX];
+    memset(given, 0, sizeof given);
+    for (uint32_t a = e->a; a != 0; a = at(ck, a)->next) {
+        uint32_t tok = at(ck, a)->tok;
+        uint32_t i = 0;
+        uint32_t f = fields;
+        for (; f != 0 && !tok_eq(ck, at(ck, f)->tok, tok); f = at(ck, f)->next) {
+            i++;
+        }
+        if (f == 0) {
+            check_error(
+                ck,
+                8,
+                "Type",
+                "no field %.*s in %.*s",
+                tok_len(ck, tok),
+                tok_text(ck, tok),
+                len,
+                text);
+            continue;
+        }
+        if (given[i]) {
+            check_error(
+                ck,
+                6,
+                "Duplicate",
+                "field %.*s is given twice",
+                tok_len(ck, tok),
+                tok_text(ck, tok));
+            continue;
+        }
+        given[i] = 1;
+        uint32_t     ft = field_type(ck, f);
+        struct place pl;
+        uint32_t     t = check_expr(ck, at(ck, a)->a, ft, 0, &pl);
+        if (!type_fits(ck, t, ft, 0)) {
+            type_error(ck, ft, t);
+        }
+    }
+    uint32_t i = 0;
+    for (uint32_t f = fields; f != 0; f = at(ck, f)->next, i++) {
+        if (!given[i]) {
+            check_error(
+                ck,
+                9,
+                "Arity",
+                "%.*s needs field %.*s",
+                len,
+                text,
+                tok_len(ck, at(ck, f)->tok),
+                tok_text(ck, at(ck, f)->tok));
+        }
+    }
+    return result;
+}

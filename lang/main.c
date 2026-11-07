@@ -1,19 +1,21 @@
 /* lang/main.c: the commands of the Garden app language's compiler
- * (docs/lang_plan.md 2). Today one command:
+ * (docs/lang_plan.md 2):
  *
- *   lang fmt file.g    prints the canonical rendering of the file
+ *   lang fmt file.g           prints the canonical rendering of the file
+ *   lang check file.g         checks every definition: silent when clean
+ *   lang check file.g name    checks one definition and what it depends on
  *
- * A syntax error is one line on stderr in the format of lang.md section 5
- * and the exit status is 1; a problem with the file or the command is a
- * message on stderr and status 2. Everything a compile needs is one
- * allocation, released at exit. */
+ * A syntax or check error is one line on stderr in the format of lang.md
+ * section 5 and the exit status is 1; a problem with the file or the
+ * command is a message on stderr and status 2. Everything a compile needs
+ * is one allocation, released at exit. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "lang/ast.h"
+#include "lang/check.h"
 
 static int usage(void) {
-    fputs("usage: lang fmt file.g\n", stderr);
+    fputs("usage: lang fmt file.g | lang check file.g [name]\n", stderr);
     return 2;
 }
 
@@ -38,13 +40,31 @@ static int read_file(const char* path, char* buf, uint32_t max, uint32_t* len) {
     return 1;
 }
 
+static int do_fmt(struct unit* u, const char* path) {
+    fmt_unit(u);
+    if (u->out_overflow) {
+        fprintf(stderr, "lang: the rendering of %s does not fit %u bytes\n", path, OUT_MAX);
+        return 2;
+    }
+    if (fwrite(u->out, 1, u->out_len, stdout) != u->out_len) {
+        fputs("lang: cannot write the rendering\n", stderr);
+        return 2;
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
-    if (argc != 3 || strcmp(argv[1], "fmt") != 0) {
+    int fmt = argc == 3 && strcmp(argv[1], "fmt") == 0;
+    int chk = (argc == 3 || argc == 4) && strcmp(argv[1], "check") == 0;
+    if (!fmt && !chk) {
         return usage();
     }
-    /* One arena: the source, the tokens, the nodes and the rendering. */
-    size_t size = (size_t)SRC_MAX + 1 + (size_t)LEX_TOKENS_MAX * sizeof(struct tok)
+    /* One arena: the source, the tokens, the nodes, the rendering and the
+     * checker's tables. */
+    size_t text = (size_t)SRC_MAX + 1 + (size_t)LEX_TOKENS_MAX * sizeof(struct tok)
                 + (size_t)AST_NODES_MAX * sizeof(struct node) + OUT_MAX;
+    text = (text + 15) & ~(size_t)15;
+    size_t size = text + (chk ? sizeof(struct checker) : 0);
     char*  arena = malloc(size);
     if (arena == NULL) {
         fputs("lang: out of memory\n", stderr);
@@ -65,15 +85,13 @@ int main(int argc, char** argv) {
         status = 2;
     } else if (parse(&u) != 0) {
         status = 1;
+    } else if (fmt) {
+        status = do_fmt(&u, argv[2]);
     } else {
-        fmt_unit(&u);
-        if (u.out_overflow) {
-            fprintf(stderr, "lang: the rendering of %s does not fit %u bytes\n", argv[2], OUT_MAX);
-            status = 2;
-        } else if (fwrite(u.out, 1, u.out_len, stdout) != u.out_len) {
-            fputs("lang: cannot write the rendering\n", stderr);
-            status = 2;
-        }
+        struct checker* ck = (struct checker*)(void*)(arena + text);
+        const char*     only = argc == 4 ? argv[3] : NULL;
+        uint32_t        errors = check(ck, &u, only, only != NULL ? (uint32_t)strlen(only) : 0);
+        status = errors == UINT32_MAX ? 2 : errors != 0 ? 1 : 0;
     }
     free(arena);
     return status;

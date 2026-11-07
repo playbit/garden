@@ -1,4 +1,4 @@
--- expect: same
+-- fmt: same
 -- Definitions (lang.md 2, "Definitions"): type, fn, global, persist, raw fn.
 type Item = rec id int, w float;
 type Todo = rec done bool, text bound 64 byte;

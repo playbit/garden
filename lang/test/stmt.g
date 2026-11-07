@@ -1,4 +1,4 @@
--- expect: same
+-- fmt: same
 -- Statements (lang.md 2): let, var, assignment, if, if let, loops, match,
 -- return, return from, assert, panic, print, and then-branches that are
 -- statements.

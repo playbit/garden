@@ -16,8 +16,9 @@ Settled here unless marked as open.
   third-party code, one arena per compile released at exit, and ASan and
   UBSan on under the tests. It is Tier B (AGENTS.md 2.6): plain code with
   bounded recursion rather than none. A compiler in the language, running
-  in a toolchain cell, is a later bet (lang.md 7). Open: the directory
-  and binary name, and `.g` as the source extension; the plan uses these.
+  in a toolchain cell, is a later bet (lang.md 7). Settled 2026-11-06:
+  the directory is `lang/`, the binary `_build/lang`, the source extension
+  `.g`, and the language's working name is glang.
 - **It emits one C11 file per program** against `cell/`, compiled with the
   cell flags and linked with `cell/*.o` and `cell/cell.ld` as a C app is
   today. The C compiler is trusted. The emitted C has no undefined

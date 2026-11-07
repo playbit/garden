@@ -1,4 +1,4 @@
--- expect: ok
+-- fmt: ok
 -- The snippets of lang_research.md in the chosen syntax, as definitions.
 fn mul bob int, cat int -> int = bob * cat;
 fn send ch cap Channel, msg view byte, gift opt cap Any;

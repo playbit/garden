@@ -1,4 +1,4 @@
--- expect: same
+-- fmt: same
 -- Wrapping (lang.md 2, "Syntax"): one line up to 100 columns, else broken
 -- at statement boundaries, each statement flat if it fits.
 fn fits a int, b int, c int, d int, e int, f int, g int, h int -> int = a + b + c + d + e + f + g;

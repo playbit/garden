@@ -36,6 +36,7 @@ sv/                   host supervisor (Linux/KVM); sv/linux.h is its syscall lay
 cell/                 cell runtime linked into every app; cell/sys.h is the
                       interface between sv and cells, single source of truth
 apps/<name>/          apps, each a flat binary image
+lang/                 the app language's compiler, a Mac tool (docs/lang.md)
 build.sh              builds everything, nothing else does
 docs/                 maintained documentation and measurements
 ```
@@ -218,6 +219,10 @@ anywhere: no packages, no init system, no shell inside the image.
 - **Measure:** `apps/hello` prints the synchronous and batched round-trip
   numbers. Record them per section 2.5, naming the Garden image as the host
   and the kernel's page size (4 KiB on the Mac; the Pi uses 16 KiB).
+- **The app language:** `./build.sh` also builds `_build/lang` from `lang/`
+  with the host clang and runs `lang/test.sh`, whose programs in
+  `lang/test/` and the examples in `docs/lang.md` say what `lang fmt` and
+  `lang check` must do; a compiler that fails them builds no app.
 
 Keep the codebase small, direct and easy to audit. Prefer a hundred lines you
 can read in one sitting to a dependency.

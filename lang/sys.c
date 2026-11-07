@@ -1,0 +1,159 @@
+/* lang/sys.c: the sys surface of the Garden app language, one function per
+ * op of cell/sys.h (docs/lang.md section 2, "The ABI, generated"), and the
+ * language's own builtins beside it: the words that are calls rather than
+ * syntax. A table from name to signature; the checker resolves a name here
+ * after the program's own definitions. Every number stays in cell/sys.h:
+ * the emitter (A4) names the ops, this file only types them. */
+#include <string.h>
+#include "lang/check.h"
+
+/* The signature is written as in lang.md's table, without the names: the
+ * parameter types separated by commas, then "->" and the result. T and U
+ * are type variables. The ones that a signature cannot say are special. */
+static const struct builtin builtins[] = {
+    /* the sys surface */
+    { "write", "view byte", SB_NONE },
+    { "exit", "int", SB_NONE },
+    { "clock", "-> int", SB_NONE },
+    { "nop", "", SB_NONE },
+    { "ticks", "-> int", SB_NONE },
+    { "hz", "-> int", SB_NONE },
+    { "memcreate", "int -> cap Memory", SB_NONE },
+    { "map", "cap Memory -> view byte", SB_NONE },
+    { "drop", "cap Any", SB_NONE },
+    { "sendraw", "cap Channel, view byte, opt cap Any -> bool", SB_NONE },
+    /* channels (lang.md 4) */
+    { "send", "chan T, T -> bool", SB_NONE },
+    { "recv", "chan T -> opt T", SB_NONE },
+    { "close", "chan T", SB_NONE },
+    { "channel", "", SB_CHANNEL },   /* channel T, channel T n -> chan T */
+    { "endpoint", "", SB_ENDPOINT }, /* endpoint T -> chan T: the boot channel, typed */
+    /* values (lang.md 2 and 3) */
+    { "print", "", SB_PRINT },   /* the one variadic builtin, a statement */
+    { "push", "", SB_PUSH },     /* push xs v -> ref T, xs a vec T or bound n T */
+    { "trim", "", SB_TRIM },     /* trim xs: gives the pages above its top back */
+    { "decode", "", SB_DECODE }, /* decode T bytes -> opt T */
+    { "vec", "", SB_EMPTY },     /* a type written as a value is its empty value */
+    { "bound", "", SB_EMPTY },
+    { "fix", "", SB_EMPTY },
+};
+
+#define BUILTIN_COUNT (sizeof builtins / sizeof builtins[0])
+
+uint32_t sys_lookup(const char* s, uint32_t len) {
+    for (uint32_t i = 0; i < BUILTIN_COUNT; i++) {
+        if (strlen(builtins[i].name) == len && memcmp(builtins[i].name, s, len) == 0) {
+            return i + 1;
+        }
+    }
+    return 0;
+}
+
+const struct builtin* sys_at(uint32_t i) {
+    return &builtins[i - 1];
+}
+
+/* ---- the signature strings -------------------------------------------- */
+
+/* The next word of a signature: letters, or "->", or ","; empty at the end. */
+static uint32_t sig_word(const char** s, const char** word) {
+    while (**s == ' ') {
+        (*s)++;
+    }
+    *word = *s;
+    while (**s != 0 && **s != ' ' && **s != ',') {
+        (*s)++;
+    }
+    uint32_t len = (uint32_t)(*s - *word);
+    if (len == 0 && **s == ',') {
+        (*s)++;
+        return 1; /* the comma itself */
+    }
+    return len;
+}
+
+static int word_is(const char* word, uint32_t len, const char* what) {
+    return strlen(what) == len && memcmp(word, what, len) == 0;
+}
+
+/* One type of a signature, a prefix word and its argument. Bounded by the
+ * length of the string. */
+static uint32_t sig_type(struct checker* ck, const char** s) {
+    static const char* const scalars[] = {
+        "int", "byte", "float", "bool", "i8", "i16", "i32", "u16", "u32", "u64", "f32", "cell"
+    };
+    static const struct {
+        const char* word;
+        uint8_t     kind;
+    } cons[] = {
+        { "view", TY_VIEW }, { "arr", TY_ARR },   { "vec", TY_VEC },   { "ref", TY_REF },
+        { "opt", TY_OPT },   { "link", TY_LINK }, { "chan", TY_CHAN }, { "task", TY_TASK },
+    };
+    const char* word;
+    uint32_t    len = sig_word(s, &word);
+    for (uint32_t i = 0; i < sizeof scalars / sizeof scalars[0]; i++) {
+        if (word_is(word, len, scalars[i])) {
+            return TY_INT + i;
+        }
+    }
+    for (uint32_t i = 0; i < sizeof cons / sizeof cons[0]; i++) {
+        if (word_is(word, len, cons[i].word)) {
+            return type_new(ck, cons[i].kind, sig_type(ck, s), 0);
+        }
+    }
+    if (word_is(word, len, "cap")) {
+        len = sig_word(s, &word);
+        uint32_t kind =
+            word_is(word, len, "Memory") ? CAP_MEMORY
+            : word_is(word, len, "Channel")
+                ? CAP_CHANNEL
+                : CAP_ANY;
+        return type_new(ck, TY_CAP, kind, 0);
+    }
+    if (word_is(word, len, "T")) {
+        return type_new(ck, TY_VAR, 0, 0);
+    }
+    if (word_is(word, len, "U")) {
+        return type_new(ck, TY_VAR, 1, 0);
+    }
+    return TY_ERR; /* a typo in this file; the table is checked by the tests */
+}
+
+/* The signature types of the builtins, into ck->sys_sig. */
+void sys_init(struct checker* ck) {
+    for (uint32_t i = 0; i < BUILTIN_COUNT; i++) {
+        const char* s = builtins[i].sig;
+        uint32_t    items[FN_PARAMS_MAX];
+        uint32_t    count = 0;
+        uint32_t    params = 0;
+        ck->sys_sig[i] = 0;
+        if (builtins[i].special != SB_NONE) {
+            continue;
+        }
+        /* Bound: every turn consumes a word. */
+        while (*s != 0) {
+            const char* word;
+            const char* at = s;
+            uint32_t    len = sig_word(&at, &word);
+            if (len == 0) {
+                break;
+            }
+            if (word_is(word, len, ",")) {
+                s = at;
+                continue;
+            }
+            if (word_is(word, len, "->")) {
+                params = type_list(ck, items, count);
+                count = 0;
+                s = at;
+                continue;
+            }
+            items[count++] = sig_type(ck, &s);
+        }
+        if (strstr(builtins[i].sig, "->") != NULL) {
+            ck->sys_sig[i] = type_new(ck, TY_FN, params, type_list(ck, items, count));
+        } else {
+            ck->sys_sig[i] = type_new(ck, TY_FN, type_list(ck, items, count), 0);
+        }
+    }
+}

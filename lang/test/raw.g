@@ -1,4 +1,4 @@
--- expect: same
+-- fmt: same
 -- The raw subset (lang.md 2, "Raw code"): asm, at, align, section.
 raw fn flush = asm "dsb ishst";
 raw fn sctlr v int = asm "msr sctlr_el1, {v}" v;

@@ -1,4 +1,4 @@
--- expect: same
+-- fmt: same
 -- Concurrency (lang.md 4): go, await, spawn, channels, select.
 fn tasks -> arr byte = {
   let a = go fetch "info_a";

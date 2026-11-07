@@ -1,0 +1,1091 @@
+/* lang/expr.c: the expressions of the Garden app language (docs/lang.md
+ * section 2, "Expressions and statements" and "Binding and references",
+ * section 4 for the coroutine forms). check_expr types one expression
+ * against what its context expects, so that a literal takes the type of
+ * its place and "0" is a float where a float is expected; it reports what
+ * is a place and whether writing to it is allowed, which is what
+ * assignment, "ref" and a ref parameter need. Statement position (X_STMT)
+ * is where a bool or opt may not be dropped (lang.md 4, "Failure is
+ * explicit"). The coroutine forms are typed and not analyzed: suspension is
+ * A6. Decisions where lang.md leaves a rule open are marked "Decision:". */
+#include <stdio.h>
+#include <string.h>
+#include "lang/check.h"
+
+static const struct node* at(const struct checker* ck, uint32_t n) {
+    return &ck->u->nodes[n];
+}
+
+static uint8_t tok_kind(const struct checker* ck, uint32_t tok) {
+    return ck->u->toks[tok].kind;
+}
+
+static int is_upper(const struct checker* ck, uint32_t tok) {
+    return tok_kind(ck, tok) == T_UPPER;
+}
+
+void type_error(struct checker* ck, uint32_t expected, uint32_t got) {
+    if (expected == TY_ERR || got == TY_ERR) {
+        return; /* reported where it failed */
+    }
+    char x[TYPE_STR_MAX];
+    char y[TYPE_STR_MAX];
+    check_error(
+        ck, 8, "Type", "expected %s, got %s", type_str(ck, expected, x), type_str(ck, got, y));
+}
+
+/* Why a place may not be written: the binding at its root. */
+void immutable_error(struct checker* ck, const struct place* pl) {
+    if (pl->bind == 0) {
+        check_error(ck, 14, "Immutable", "not writable");
+        return;
+    }
+    const struct bind* b = &ck->scope[pl->bind];
+    const char*        what = b->kind == B_PARAM ? "a parameter" : "a let";
+    check_error(ck, 14, "Immutable", "%.*s is %s", tok_len(ck, b->tok), tok_text(ck, b->tok), what);
+}
+
+/* ---- literals ---------------------------------------------------------- */
+
+/* An integer or decimal literal, with or without a minus (lang.md 2,
+ * "Lexical": typed by context). */
+static int is_literal(const struct checker* ck, uint32_t n) {
+    const struct node* e = at(ck, n);
+    if (e->kind == N_INT || e->kind == N_DEC) {
+        return 1;
+    }
+    return e->kind == N_UNARY && tok_kind(ck, e->tok) == T_MINUS && is_literal(ck, e->a);
+}
+
+/* The type a literal takes from what is expected: through an opt, since a
+ * T is an opt T; none when nothing numeric is expected. Decision: with no
+ * context an integer literal is an int and a decimal a float. */
+static uint32_t literal_target(const struct checker* ck, uint32_t expected) {
+    if (ck->types[expected].kind == TY_OPT) {
+        expected = ck->types[expected].a;
+    }
+    return type_is_numeric(expected) ? expected : 0;
+}
+
+static int int_fits(uint32_t t, int negative, uint64_t mag) {
+    switch (t) {
+        case TY_INT:  return negative ? mag <= (1ull << 63) : mag <= INT64_MAX;
+        case TY_BYTE: return !negative && mag <= 255;
+        case TY_I8:   return negative ? mag <= 128 : mag <= 127;
+        case TY_I16:  return negative ? mag <= 32768 : mag <= 32767;
+        case TY_I32:  return negative ? mag <= 2147483648ull : mag <= 2147483647ull;
+        case TY_U16:  return !negative && mag <= 65535;
+        case TY_U32:  return !negative && mag <= 4294967295ull;
+        case TY_U64:  return !negative;
+        default:      return 1; /* a float takes any integer */
+    }
+}
+
+static uint32_t check_literal(struct checker* ck, uint32_t n, uint32_t expected, int negative) {
+    const struct node* e = at(ck, n);
+    uint32_t           t = literal_target(ck, expected);
+    const char*        text = tok_text(ck, e->tok);
+    int                len = tok_len(ck, e->tok);
+    if (e->kind == N_DEC) {
+        if (t == 0 || type_is_float(t)) {
+            return t == 0 ? TY_FLOAT : t;
+        }
+        char buf[TYPE_STR_MAX];
+        check_error(
+            ck,
+            10,
+            "Literal",
+            "%s%.*s is not %s",
+            negative ? "-" : "",
+            len,
+            text,
+            type_str(ck, t, buf));
+        return TY_ERR;
+    }
+    uint64_t mag = 0;
+    if (t == 0) {
+        t = TY_INT;
+    }
+    if (!tok_u64(ck, e->tok, &mag) || !int_fits(t, negative, mag)) {
+        char buf[TYPE_STR_MAX];
+        check_error(
+            ck,
+            10,
+            "Literal",
+            "%s%.*s does not fit %s",
+            negative ? "-" : "",
+            len,
+            text,
+            type_str(ck, t, buf));
+        return TY_ERR;
+    }
+    return t;
+}
+
+/* ---- names, fields, indexes --------------------------------------------- */
+
+static uint32_t check_name(struct checker* ck, uint32_t n, uint32_t expected, struct place* pl) {
+    uint32_t    tok = at(ck, n)->tok;
+    int         len = tok_len(ck, tok);
+    const char* text = tok_text(ck, tok);
+    if (is_upper(ck, tok)) {
+        if (tok_is(ck, tok, "None")) {
+            if (ck->types[expected].kind == TY_OPT) {
+                return expected;
+            }
+            if (expected != TY_ERR) {
+                check_error(ck, 10, "Literal", "None fits no context");
+            }
+            return TY_ERR;
+        }
+        uint32_t d = names_lookup(ck, tok);
+        if (d == 0) {
+            check_error(ck, 7, "Unresolved", "%.*s", len, text);
+            return TY_ERR;
+        }
+        if (ck->defs[d].kind == D_VARIANT) {
+            check_def(ck, ck->defs[d].owner);
+            if (at(ck, ck->defs[d].node)->a != 0) {
+                check_error(ck, 8, "Type", "%.*s is constructed with { }", len, text);
+                return TY_ERR;
+            }
+            return type_of_def(ck, ck->defs[d].owner);
+        }
+        check_error(ck, 8, "Type", "%.*s is a type, not a value", len, text);
+        return TY_ERR;
+    }
+    uint32_t b = scope_find(ck, tok);
+    if (b != 0) {
+        uint32_t root = ck->scope[b].kind == B_NARROW ? ck->scope[b].node : b;
+        uint32_t t = ck->scope[b].type;
+        if (ck->types[t].kind == TY_FN) {
+            check_error(ck, 15, "Escape", "%.*s is a function, not a value", len, text);
+            return TY_ERR;
+        }
+        pl->bind = root;
+        pl->is_place = 1;
+        pl->writable = ck->scope[root].kind == B_VAR || type_is_reference(ck, t);
+        return t;
+    }
+    uint32_t d = names_lookup(ck, tok);
+    if (d != 0) {
+        switch (ck->defs[d].kind) {
+            case D_GLOBAL:
+            case D_PERSIST:
+                check_def(ck, d);
+                pl->def = d;
+                pl->is_place = 1;
+                pl->writable = 1;
+                return ck->defs[d].type;
+            case D_FN:
+                check_error(ck, 15, "Escape", "%.*s is a function, not a value", len, text);
+                return TY_ERR;
+            default:
+                check_error(ck, 8, "Type", "%.*s is a type, not a value", len, text);
+                return TY_ERR;
+        }
+    }
+    if (sys_lookup(text, (uint32_t)len) != 0) {
+        check_error(ck, 15, "Escape", "%.*s is a function, not a value", len, text);
+        return TY_ERR;
+    }
+    check_error(ck, 7, "Unresolved", "%.*s", len, text);
+    return TY_ERR;
+}
+
+/* The field of a rec with this name, or 0. */
+static uint32_t find_field(const struct checker* ck, uint32_t fields, uint32_t tok) {
+    for (uint32_t p = fields; p != 0; p = at(ck, p)->next) {
+        if (tok_eq(ck, at(ck, p)->tok, tok)) {
+            return p;
+        }
+    }
+    return 0;
+}
+
+/* What reading a field gives: a link reads as a ref (lang.md 2). */
+uint32_t read_type(struct checker* ck, uint32_t t) {
+    const struct type* ty = &ck->types[t];
+    if (ty->kind == TY_LINK) {
+        return type_new(ck, TY_REF, ty->a, 0);
+    }
+    if (ty->kind == TY_OPT && ck->types[ty->a].kind == TY_LINK) {
+        return type_new(ck, TY_OPT, type_new(ck, TY_REF, ck->types[ty->a].a, 0), 0);
+    }
+    return t;
+}
+
+static uint32_t check_field(struct checker* ck, uint32_t n, struct place* pl) {
+    const struct node* e = at(ck, n);
+    struct place       bp;
+    uint32_t           base = check_expr(ck, e->a, 0, 0, &bp);
+    if (base == TY_ERR) {
+        return TY_ERR;
+    }
+    uint32_t through = type_through(ck, base);
+    int      via_ref = through != base;
+    char     buf[TYPE_STR_MAX];
+    /* Decision: the length of a sized value is its field "len", as the
+     * tree example reads pool.len; there is no len function. */
+    if (type_is_sized(ck, through) && tok_is(ck, e->tok, "len")) {
+        return TY_INT;
+    }
+    if (ck->types[through].kind != TY_REC) {
+        check_error(
+            ck,
+            8,
+            "Type",
+            "no field %.*s in %s",
+            tok_len(ck, e->tok),
+            tok_text(ck, e->tok),
+            type_str(ck, through, buf));
+        return TY_ERR;
+    }
+    uint32_t d = ck->types[through].a;
+    uint32_t f = find_field(ck, at(ck, at(ck, ck->defs[d].node)->a)->a, e->tok);
+    if (f == 0) {
+        check_error(
+            ck,
+            8,
+            "Type",
+            "no field %.*s in %s",
+            tok_len(ck, e->tok),
+            tok_text(ck, e->tok),
+            type_str(ck, through, buf));
+        return TY_ERR;
+    }
+    *pl = bp;
+    pl->is_place = 1;
+    pl->writable = bp.writable || via_ref;
+    return read_type(ck, field_type(ck, f));
+}
+
+static uint32_t check_index(struct checker* ck, uint32_t n, struct place* pl) {
+    const struct node* e = at(ck, n);
+    struct place       bp;
+    uint32_t           base = check_expr(ck, e->a, 0, 0, &bp);
+    if (base == TY_ERR) {
+        return TY_ERR;
+    }
+    uint32_t through = type_through(ck, base);
+    if (!type_is_sized(ck, through)) {
+        char buf[TYPE_STR_MAX];
+        check_error(ck, 8, "Type", "cannot index %s", type_str(ck, through, buf));
+        return TY_ERR;
+    }
+    uint32_t elem = ck->types[through].a;
+    if (at(ck, e->b)->kind == N_RANGE) {
+        check_expr(ck, e->b, 0, 0, NULL);
+        return type_new(ck, TY_VIEW, elem, 0);
+    }
+    struct place ip;
+    uint32_t     i = check_expr(ck, e->b, TY_INT, 0, &ip);
+    if (!type_fits(ck, i, TY_INT, 0)) {
+        type_error(ck, TY_INT, i);
+    }
+    *pl = bp;
+    pl->is_place = 1;
+    pl->writable = bp.writable || through != base;
+    return read_type(ck, elem);
+}
+
+/* ---- blocks, branches, loops ------------------------------------------- */
+
+/* The statements of a block, in a scope of their own; the last one is the
+ * block's value and gets what the block's context expects. */
+uint32_t check_stmts(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
+    const struct node* b = at(ck, n);
+    uint32_t           mark = ck->scope_len;
+    uint32_t           t = TY_UNIT;
+    uint32_t           i = 0;
+    for (uint32_t s = b->b; s != 0; s = at(ck, s)->next) {
+        i++;
+        if (flags & X_TOP) {
+            ck->stmt = i;
+        }
+        if (at(ck, s)->next == 0) {
+            t = check_expr(ck, s, expected, flags & X_STMT, NULL);
+        } else {
+            check_expr(ck, s, 0, X_STMT, NULL);
+        }
+    }
+    scope_pop(ck, mark);
+    return t;
+}
+
+static uint32_t check_block(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
+    if (at(ck, n)->a != 0) {
+        check_error(
+            ck,
+            15,
+            "Escape",
+            "a block with parameters is a function value, which is only an argument");
+        return TY_ERR;
+    }
+    return check_stmts(ck, n, expected, flags);
+}
+
+/* The condition of an if or assert: a bool, or an opt, which narrows the
+ * let or parameter it names in what the condition guards. Decision: a var
+ * is not narrowed, since the branch could reassign it; use if let. Returns
+ * the narrowed binding, or 0. */
+static uint32_t check_cond(struct checker* ck, uint32_t n, uint32_t* elem) {
+    struct place pl;
+    uint32_t     c = check_expr(ck, n, 0, 0, &pl);
+    *elem = 0;
+    if (c == TY_BOOL || c == TY_ERR) {
+        return 0;
+    }
+    if (ck->types[c].kind != TY_OPT) {
+        char buf[TYPE_STR_MAX];
+        check_error(ck, 8, "Type", "expected bool or opt, got %s", type_str(ck, c, buf));
+        return 0;
+    }
+    if (at(ck, n)->kind == N_NAME && pl.bind != 0 && ck->scope[pl.bind].kind != B_VAR) {
+        *elem = ck->types[c].a;
+        return pl.bind;
+    }
+    return 0;
+}
+
+static uint32_t check_if(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
+    const struct node* e = at(ck, n);
+    uint32_t           mark = ck->scope_len;
+    uint32_t           stmt = flags & X_STMT;
+    if (e->kind == N_IFLET) {
+        uint32_t v = check_expr(ck, e->a, 0, 0, NULL);
+        uint32_t x = TY_ERR;
+        if (ck->types[v].kind == TY_OPT) {
+            x = ck->types[v].a;
+        } else if (v != TY_ERR) {
+            char buf[TYPE_STR_MAX];
+            check_error(ck, 8, "Type", "if let needs an opt, got %s", type_str(ck, v, buf));
+        }
+        scope_bind(ck, B_LET, e->tok, x, 0);
+    } else {
+        uint32_t elem;
+        uint32_t narrowed = check_cond(ck, e->a, &elem);
+        if (narrowed != 0) {
+            scope_narrow(ck, narrowed, elem);
+        }
+    }
+    uint32_t tt = check_expr(ck, e->b, expected, e->c == 0 ? X_STMT : stmt, NULL);
+    scope_pop(ck, mark);
+    if (e->c == 0) {
+        return TY_UNIT;
+    }
+    uint32_t et = check_expr(ck, e->c, expected != 0 ? expected : stmt ? 0 : tt, stmt, NULL);
+    return stmt ? TY_UNIT : join_types(ck, tt, et);
+}
+
+/* One arm's bound names against the fields of a variant, or of Some. */
+static void bind_arm(struct checker* ck, uint32_t names, uint32_t fields, uint32_t opt_elem) {
+    uint32_t nn = count_list(ck, names);
+    uint32_t nf = opt_elem != 0 ? 1 : count_list(ck, fields);
+    if (nn != nf) {
+        check_error(ck, 9, "Arity", "the arm binds %u names, the variant has %u fields", nn, nf);
+        return;
+    }
+    uint32_t f = fields;
+    for (uint32_t p = names; p != 0; p = at(ck, p)->next) {
+        uint32_t t = opt_elem != 0 ? opt_elem : read_type(ck, field_type(ck, f));
+        scope_bind(ck, B_LET, at(ck, p)->tok, t, 0);
+        if (opt_elem == 0) {
+            f = at(ck, f)->next;
+        }
+    }
+}
+
+static uint32_t check_match(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
+    const struct node* e = at(ck, n);
+    uint32_t           stmt = flags & X_STMT;
+    uint32_t           s = type_through(ck, check_expr(ck, e->a, 0, 0, NULL));
+    char               buf[TYPE_STR_MAX];
+    if (ck->types[s].kind == TY_PACKED) {
+        s = ck->types[s].a;
+    }
+    uint32_t variants = 0;
+    uint32_t opt_elem = 0;
+    if (ck->types[s].kind == TY_ENUM) {
+        variants = at(ck, at(ck, ck->defs[ck->types[s].a].node)->a)->a;
+    } else if (ck->types[s].kind == TY_OPT) {
+        opt_elem = ck->types[s].a;
+    } else {
+        if (s != TY_ERR) {
+            check_error(ck, 8, "Type", "match on %s", type_str(ck, s, buf));
+        }
+        return TY_ERR;
+    }
+    uint8_t covered[VARIANTS_MAX];
+    memset(covered, 0, sizeof covered);
+    uint32_t result = TY_NONE;
+    for (uint32_t arm = e->b; arm != 0; arm = at(ck, arm)->next) {
+        const struct node* a = at(ck, arm);
+        uint32_t           mark = ck->scope_len;
+        uint32_t           i = 0;
+        uint32_t           v = 0;
+        if (opt_elem != 0) {
+            i = tok_is(ck, a->tok, "Some") ? 0 : tok_is(ck, a->tok, "None") ? 1 : 2;
+            if (i == 2) {
+                check_error(
+                    ck,
+                    8,
+                    "Type",
+                    "%.*s is not Some or None",
+                    tok_len(ck, a->tok),
+                    tok_text(ck, a->tok));
+            }
+        } else {
+            for (v = variants; v != 0 && !tok_eq(ck, at(ck, v)->tok, a->tok); v = at(ck, v)->next) {
+                i++;
+            }
+            if (v == 0) {
+                check_error(
+                    ck,
+                    8,
+                    "Type",
+                    "%.*s is not a variant of %s",
+                    tok_len(ck, a->tok),
+                    tok_text(ck, a->tok),
+                    type_str(ck, s, buf));
+                i = VARIANTS_MAX;
+            }
+        }
+        if (i < VARIANTS_MAX && (opt_elem == 0 || i < 2)) {
+            if (covered[i]) {
+                check_error(
+                    ck,
+                    6,
+                    "Duplicate",
+                    "%.*s is matched twice",
+                    tok_len(ck, a->tok),
+                    tok_text(ck, a->tok));
+            }
+            covered[i] = 1;
+            if (opt_elem != 0 && i == 1) {
+                if (a->a != 0) {
+                    check_error(ck, 9, "Arity", "None binds no name");
+                }
+            } else {
+                bind_arm(ck, a->a, v != 0 ? at(ck, v)->a : 0, opt_elem);
+            }
+        }
+        uint32_t t = check_expr(ck, a->b, expected != 0 ? expected : stmt ? 0 : result, stmt, NULL);
+        scope_pop(ck, mark);
+        if (!stmt) {
+            result = join_types(ck, result, t);
+        }
+    }
+    /* Exhaustive (lang.md 4): every variant has an arm. */
+    char     missing[TYPE_STR_MAX];
+    uint32_t len = 0;
+    if (opt_elem != 0) {
+        if (!covered[0]) {
+            len += (uint32_t)snprintf(missing + len, sizeof missing - len, "Some");
+        }
+        if (!covered[1]) {
+            len += (uint32_t)snprintf(
+                missing + len, sizeof missing - len, "%sNone", len ? ", " : "");
+        }
+    } else {
+        uint32_t i = 0;
+        for (uint32_t v = variants; v != 0; v = at(ck, v)->next, i++) {
+            if (!covered[i] && len < sizeof missing - 40) {
+                len += (uint32_t)snprintf(
+                    missing + len,
+                    sizeof missing - len,
+                    "%s%.*s",
+                    len ? ", " : "",
+                    tok_len(ck, at(ck, v)->tok),
+                    tok_text(ck, at(ck, v)->tok));
+            }
+        }
+    }
+    if (len != 0) {
+        check_error(ck, 12, "NonExhaustive", "%s missing %s", type_str(ck, s, buf), missing);
+    }
+    return stmt ? TY_UNIT : result == TY_NONE ? TY_UNIT : result;
+}
+
+/* select { recv a v => e; send b x => e; default => e; }: cases typed like
+ * recv and send (lang.md 4). */
+static uint32_t check_select(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
+    uint32_t stmt = flags & X_STMT;
+    uint32_t result = TY_NONE;
+    char     buf[TYPE_STR_MAX];
+    for (uint32_t c = at(ck, n)->a; c != 0; c = at(ck, c)->next) {
+        const struct node* cs = at(ck, c);
+        uint32_t           mark = ck->scope_len;
+        if (cs->a != 0) {
+            uint32_t ch = check_expr(ck, cs->a, 0, 0, NULL);
+            uint32_t elem = TY_ERR;
+            if (ck->types[ch].kind == TY_CHAN) {
+                elem = ck->types[ch].a;
+            } else if (ch != TY_ERR) {
+                check_error(
+                    ck,
+                    8,
+                    "Type",
+                    "%.*s on %s",
+                    tok_len(ck, cs->tok),
+                    tok_text(ck, cs->tok),
+                    type_str(ck, ch, buf));
+            }
+            if (tok_is(ck, cs->tok, "recv")) {
+                scope_bind(ck, B_LET, at(ck, cs->b)->tok, elem, 0);
+            } else {
+                uint32_t v = check_expr(ck, cs->b, elem, 0, NULL);
+                if (!type_fits(ck, v, elem, 0)) {
+                    type_error(ck, elem, v);
+                }
+            }
+        }
+        uint32_t t = check_expr(
+            ck,
+            cs->c,
+            expected != 0 ? expected
+            : stmt        ? 0
+                          : result,
+            stmt,
+            NULL);
+        scope_pop(ck, mark);
+        if (!stmt) {
+            result = join_types(ck, result, t);
+        }
+    }
+    return stmt ? TY_UNIT : result == TY_NONE ? TY_UNIT : result;
+}
+
+static int loop_enter(struct checker* ck) {
+    if (ck->loop_count == PARSE_DEPTH_MAX) {
+        check_error(ck, 4, "Limit", "loops nest deeper than %u", PARSE_DEPTH_MAX);
+        return 0;
+    }
+    ck->loops[ck->loop_count++] = 0;
+    return 1;
+}
+
+static uint32_t check_loop(struct checker* ck, uint32_t n) {
+    const struct node* e = at(ck, n);
+    if (!loop_enter(ck)) {
+        return TY_ERR;
+    }
+    uint32_t mark = ck->scope_len;
+    if (e->kind == N_WHILE) {
+        uint32_t c = check_expr(ck, e->a, TY_BOOL, 0, NULL);
+        if (!type_fits(ck, c, TY_BOOL, 0)) {
+            type_error(ck, TY_BOOL, c);
+        }
+    } else if (e->kind == N_FOR) {
+        uint32_t it = check_expr(ck, e->a, 0, 0, NULL);
+        uint32_t through = type_through(ck, it);
+        uint32_t x = TY_ERR;
+        /* Decision: for binds each element by value, each received value,
+         * or each int of a range. */
+        if (ck->types[it].kind == TY_RANGE) {
+            x = TY_INT;
+        } else if (ck->types[it].kind == TY_CHAN) {
+            x = ck->types[it].a;
+        } else if (type_is_sized(ck, through)) {
+            x = read_type(ck, ck->types[through].a);
+        } else if (it != TY_ERR) {
+            char buf[TYPE_STR_MAX];
+            check_error(ck, 8, "Type", "for over %s", type_str(ck, it, buf));
+        }
+        scope_bind(ck, B_LET, e->tok, x, 0);
+    }
+    check_expr(ck, e->kind == N_LOOP ? e->a : e->b, 0, X_STMT, NULL);
+    scope_pop(ck, mark);
+    int broke = ck->loops[--ck->loop_count];
+    return e->kind == N_LOOP && !broke ? TY_NEVER : TY_UNIT;
+}
+
+/* ---- statements --------------------------------------------------------- */
+
+static uint32_t check_let(struct checker* ck, uint32_t n) {
+    const struct node* e = at(ck, n);
+    uint8_t            kind = tok_kind(ck, e->tok) == T_VAR ? B_VAR : B_LET;
+    uint32_t           names = count_list(ck, e->a);
+    struct place       pl;
+    uint32_t           v = check_expr(ck, e->b, 0, 0, &pl);
+    uint32_t           values = ck->types[v].kind == TY_TUPLE ? count_types(ck, ck->types[v].a) : 1;
+    if (v == TY_UNIT || v == TY_NEVER) {
+        check_error(
+            ck,
+            8,
+            "Type",
+            "%.*s has no value",
+            tok_len(ck, at(ck, e->a)->tok),
+            tok_text(ck, at(ck, e->a)->tok));
+        v = TY_ERR;
+    } else if (ck->types[v].kind == TY_RANGE) {
+        check_error(ck, 8, "Type", "a range is not a value");
+        v = TY_ERR;
+    } else if (values != names) {
+        check_error(
+            ck,
+            9,
+            "Arity",
+            "%u value%s for %u name%s",
+            values,
+            values == 1 ? "" : "s",
+            names,
+            names == 1 ? "" : "s");
+        v = TY_ERR;
+    }
+    uint32_t l = ck->types[v].kind == TY_TUPLE ? ck->types[v].a : 0;
+    for (uint32_t p = e->a; p != 0; p = at(ck, p)->next) {
+        uint32_t t = v;
+        if (l != 0) {
+            t = ck->types[l].a;
+            l = ck->types[l].b;
+        }
+        scope_bind(ck, kind, at(ck, p)->tok, t, 0);
+    }
+    return TY_UNIT;
+}
+
+/* x = e, x.f = e, xs[i] = e (lang.md 2, "Binding and references"). A var of
+ * reference type retargets when e is a reference and writes through when
+ * e is a value; a let reference writes through and is never retargeted;
+ * anything else needs a writable place and a value that fits. */
+static uint32_t check_assign(struct checker* ck, uint32_t n) {
+    const struct node* e = at(ck, n);
+    struct place       pl;
+    uint32_t           pt = check_expr(ck, e->a, 0, 0, &pl);
+    if (pt == TY_ERR) {
+        check_expr(ck, e->b, 0, 0, NULL);
+        return TY_UNIT;
+    }
+    if (!pl.is_place) {
+        check_error(ck, 19, "Place", "not a place");
+        check_expr(ck, e->b, 0, 0, NULL);
+        return TY_UNIT;
+    }
+    if (at(ck, e->a)->kind == N_NAME && pl.bind != 0
+        && type_is_reference(ck, ck->scope[pl.bind].type))
+    {
+        const struct bind* b = &ck->scope[pl.bind];
+        uint32_t           bt = b->type;
+        uint32_t           target = ck->types[bt].kind == TY_REF ? ck->types[bt].a : 0;
+        struct place       vp;
+        if (target != 0 && is_literal(ck, e->b)) {
+            uint32_t v = check_expr(ck, e->b, target, 0, &vp);
+            if (!type_fits(ck, v, target, 0)) {
+                type_error(ck, target, v);
+            }
+            return TY_UNIT;
+        }
+        uint32_t v = check_expr(ck, e->b, 0, 0, &vp);
+        if (v == TY_ERR) {
+            return TY_UNIT;
+        }
+        if (type_is_reference(ck, v)) {
+            if (b->kind != B_VAR) {
+                const char* what = b->kind == B_PARAM ? "a parameter" : "a let reference";
+                check_error(
+                    ck,
+                    14,
+                    "Immutable",
+                    "%.*s is %s",
+                    tok_len(ck, b->tok),
+                    tok_text(ck, b->tok),
+                    what);
+            } else if (!type_fits(ck, v, bt, 0)) {
+                type_error(ck, bt, v);
+            }
+            return TY_UNIT;
+        }
+        if (target == 0) {
+            type_error(ck, bt, v);
+        } else if (!type_fits(ck, v, target, 0)) {
+            type_error(ck, target, v);
+        }
+        return TY_UNIT;
+    }
+    if (!pl.writable) {
+        immutable_error(ck, &pl);
+    }
+    struct place vp;
+    uint32_t     v = check_expr(ck, e->b, pt, 0, &vp);
+    if (!type_fits(ck, v, pt, 0)) {
+        type_error(ck, pt, v);
+    }
+    return TY_UNIT;
+}
+
+/* return e, return e from f (lang.md 2). Decision: a return in a block
+ * returns from the block; from names the enclosing definition, the one
+ * whose body holds the block, which is the call the block is part of. */
+static uint32_t check_return(struct checker* ck, uint32_t n) {
+    const struct node* e = at(ck, n);
+    if (ck->frame_count == 0) {
+        check_error(ck, 20, "Flow", "return outside a function");
+        return TY_NEVER;
+    }
+    struct frame* fr = &ck->frames[ck->frame_count - 1];
+    if (e->b != 0) {
+        uint32_t tok = at(ck, e->b)->tok;
+        if (fr->kind != FR_BLOCK) {
+            check_error(ck, 16, "ReturnFrom", "not inside a block");
+        } else if (ck->inst == 0 || !tok_eq(ck, tok, ck->defs[ck->gnodes[ck->inst].def].tok)) {
+            check_error(
+                ck,
+                16,
+                "ReturnFrom",
+                "%.*s is not the enclosing function",
+                tok_len(ck, tok),
+                tok_text(ck, tok));
+        }
+        fr = &ck->frames[0];
+    }
+    uint32_t result = fr->bindings != NULL ? type_subst(ck, fr->result, fr->bindings) : fr->result;
+    if (e->a == 0) {
+        if (result != TY_UNIT && result != TY_ERR) {
+            char buf[TYPE_STR_MAX];
+            check_error(ck, 8, "Type", "expected %s, got no value", type_str(ck, result, buf));
+        }
+        return TY_NEVER;
+    }
+    uint32_t v = check_expr(ck, e->a, ck->types[result].has_var ? 0 : result, 0, NULL);
+    if (result == TY_UNIT) {
+        if (v != TY_UNIT && v != TY_NEVER) {
+            type_error(ck, TY_UNIT, v);
+        }
+        return TY_NEVER;
+    }
+    uint32_t saved_var_def = ck->var_def;
+    ck->var_def = fr->bind_def;
+    ck->conflict = 0;
+    if (fr->bindings != NULL
+            ? !type_unify(ck, fr->result, v, fr->bindings, 0)
+            : !type_fits(ck, v, result, 0))
+    {
+        type_error(ck, result, v);
+    }
+    ck->var_def = saved_var_def;
+    return TY_NEVER;
+}
+
+/* Decision: break and continue do not leave a block that is a function
+ * value; they need a loop of their own. */
+static uint32_t check_jump(struct checker* ck, uint32_t n) {
+    int      is_break = at(ck, n)->kind == N_BREAK;
+    uint32_t base = ck->frame_count != 0 ? ck->frames[ck->frame_count - 1].loops : 0;
+    if (ck->loop_count <= base) {
+        check_error(ck, 20, "Flow", "%s outside a loop", is_break ? "break" : "continue");
+        return TY_NEVER;
+    }
+    if (is_break) {
+        ck->loops[ck->loop_count - 1] = 1;
+    }
+    return TY_NEVER;
+}
+
+/* ---- the prefix words ---------------------------------------------------- */
+
+static uint32_t check_prefix(struct checker* ck, uint32_t n, struct place* pl) {
+    const struct node* e = at(ck, n);
+    char               buf[TYPE_STR_MAX];
+    switch (tok_kind(ck, e->tok)) {
+        case T_TRY: {
+            /* Decision: try on a bool has no value, since it consumes the
+             * bool (lang.md 4); try on an opt T is the T. */
+            uint32_t v = check_expr(ck, e->a, 0, 0, NULL);
+            if (v == TY_BOOL) {
+                return TY_UNIT;
+            }
+            if (ck->types[v].kind == TY_OPT) {
+                return ck->types[v].a;
+            }
+            if (v != TY_ERR) {
+                check_error(ck, 8, "Type", "try takes a bool or opt, got %s", type_str(ck, v, buf));
+            }
+            return TY_ERR;
+        }
+        case T_REF: {
+            struct place vp;
+            uint32_t     v = check_expr(ck, e->a, 0, 0, &vp);
+            if (v == TY_ERR) {
+                return TY_ERR;
+            }
+            if (ck->types[v].kind == TY_REF) {
+                *pl = vp;
+                return v; /* the reference itself */
+            }
+            if (!vp.is_place) {
+                check_error(ck, 19, "Place", "ref needs a place");
+                return TY_ERR;
+            }
+            /* Decision: a reference is read-write (lang.md 2), so it is
+             * taken of a writable place: a var, a global, or through a
+             * reference; a let value and a parameter are not referenced,
+             * and their fields are not written. */
+            if (!vp.writable) {
+                immutable_error(ck, &vp);
+            }
+            return type_new(ck, TY_REF, v, 0);
+        }
+        case T_COPY: {
+            /* Decision: copy of a view is an arr of its elements. */
+            uint32_t v = check_expr(ck, e->a, 0, 0, NULL);
+            if (ck->types[v].kind == TY_REF) {
+                return ck->types[v].a;
+            }
+            if (ck->types[v].kind == TY_VIEW) {
+                return type_new(ck, TY_ARR, ck->types[v].a, 0);
+            }
+            if (v != TY_ERR) {
+                check_error(ck, 8, "Type", "copy takes a reference, got %s", type_str(ck, v, buf));
+            }
+            return TY_ERR;
+        }
+        case T_GO:    return check_start(ck, n, 0);
+        case T_SPAWN: return check_start(ck, n, 1);
+        default:      return TY_ERR;
+    }
+}
+
+static uint32_t check_await(struct checker* ck, uint32_t n) {
+    uint32_t items[FN_PARAMS_MAX];
+    uint32_t count = 0;
+    char     buf[TYPE_STR_MAX];
+    for (uint32_t a = at(ck, n)->a; a != 0; a = at(ck, a)->next) {
+        uint32_t t = check_expr(ck, a, 0, 0, NULL);
+        if (count == FN_PARAMS_MAX) {
+            check_error(ck, 4, "Limit", "await of more than %u tasks", FN_PARAMS_MAX);
+            return TY_ERR;
+        }
+        if (ck->types[t].kind == TY_TASK) {
+            items[count++] = ck->types[t].a;
+        } else {
+            if (t != TY_ERR) {
+                check_error(ck, 8, "Type", "await takes a task, got %s", type_str(ck, t, buf));
+            }
+            items[count++] = TY_ERR;
+        }
+    }
+    if (count == 1) {
+        return items[0];
+    }
+    return type_new(ck, TY_TUPLE, type_list(ck, items, count), 0);
+}
+
+/* ---- operators ----------------------------------------------------------- */
+
+static uint32_t check_binary(struct checker* ck, uint32_t n, uint32_t expected) {
+    const struct node* e = at(ck, n);
+    uint8_t            op = tok_kind(ck, e->tok);
+    char               buf[TYPE_STR_MAX];
+    if (op == T_ANDAND || op == T_OROR) {
+        uint32_t l = check_expr(ck, e->a, TY_BOOL, 0, NULL);
+        uint32_t r = check_expr(ck, e->b, TY_BOOL, 0, NULL);
+        if (!type_fits(ck, l, TY_BOOL, 0)) {
+            type_error(ck, TY_BOOL, l);
+        }
+        if (!type_fits(ck, r, TY_BOOL, 0)) {
+            type_error(ck, TY_BOOL, r);
+        }
+        return TY_BOOL;
+    }
+    int arith = op == T_PLUS || op == T_MINUS || op == T_STAR || op == T_SLASH || op == T_PERCENT;
+    uint32_t hint = arith && type_is_numeric(expected) ? expected : 0;
+    uint32_t l;
+    uint32_t r;
+    /* The literal side takes the other side's type (lang.md 2, "Lexical"). */
+    if (is_literal(ck, e->a) && !is_literal(ck, e->b)) {
+        r = check_expr(ck, e->b, hint, 0, NULL);
+        l = check_expr(ck, e->a, r, 0, NULL);
+    } else {
+        l = check_expr(ck, e->a, hint, 0, NULL);
+        r = check_expr(ck, e->b, l, 0, NULL);
+    }
+    if (l == TY_ERR || r == TY_ERR) {
+        return arith ? TY_ERR : TY_BOOL;
+    }
+    int ok = type_is_numeric(l) || (!arith && l == TY_BOOL && (op == T_EQEQ || op == T_NE));
+    if (!ok) {
+        check_error(
+            ck,
+            8,
+            "Type",
+            "%.*s on %s",
+            tok_len(ck, e->tok),
+            tok_text(ck, e->tok),
+            type_str(ck, l, buf));
+        return arith ? TY_ERR : TY_BOOL;
+    }
+    if (r != l) {
+        type_error(ck, l, r);
+    }
+    return arith ? l : TY_BOOL;
+}
+
+static uint32_t check_unary(struct checker* ck, uint32_t n, uint32_t expected) {
+    const struct node* e = at(ck, n);
+    char               buf[TYPE_STR_MAX];
+    if (tok_kind(ck, e->tok) == T_BANG) {
+        uint32_t v = check_expr(ck, e->a, TY_BOOL, 0, NULL);
+        if (!type_fits(ck, v, TY_BOOL, 0)) {
+            type_error(ck, TY_BOOL, v);
+        }
+        return TY_BOOL;
+    }
+    if (is_literal(ck, e->a)) {
+        uint32_t inner = e->a;
+        int      negative = 1;
+        /* Bound: a literal nests at most as deep as the parser allowed. */
+        while (at(ck, inner)->kind == N_UNARY) {
+            negative = !negative;
+            inner = at(ck, inner)->a;
+        }
+        return check_literal(ck, inner, expected, negative);
+    }
+    uint32_t v = check_expr(ck, e->a, type_is_numeric(expected) ? expected : 0, 0, NULL);
+    if (v != TY_ERR && !type_is_numeric(v)) {
+        check_error(ck, 8, "Type", "- on %s", type_str(ck, v, buf));
+        return TY_ERR;
+    }
+    return v;
+}
+
+/* ---- the walk ------------------------------------------------------------ */
+
+static uint32_t check_multi(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
+    uint32_t items[FN_PARAMS_MAX];
+    uint32_t count = 0;
+    uint32_t l = ck->types[expected].kind == TY_TUPLE ? ck->types[expected].a : 0;
+    for (uint32_t a = at(ck, n)->a; a != 0; a = at(ck, a)->next) {
+        if (count == FN_PARAMS_MAX) {
+            check_error(ck, 4, "Limit", "more than %u values", FN_PARAMS_MAX);
+            return TY_ERR;
+        }
+        uint32_t want = l != 0 ? ck->types[l].a : 0;
+        items[count++] = check_expr(ck, a, want, flags & X_STMT, NULL);
+        if (l != 0) {
+            l = ck->types[l].b;
+        }
+    }
+    return type_new(ck, TY_TUPLE, type_list(ck, items, count), 0);
+}
+
+/* Decision: at addr T is a ref T, since a place reached by address is
+ * read and written through, never copied by a let. */
+static uint32_t check_at(struct checker* ck, uint32_t n, struct place* pl) {
+    const struct node* e = at(ck, n);
+    uint32_t           addr = check_expr(ck, e->a, TY_INT, 0, NULL);
+    if (!type_fits(ck, addr, TY_INT, 0)) {
+        type_error(ck, TY_INT, addr);
+    }
+    uint32_t t = resolve_type(ck, e->b);
+    pl->is_place = 1;
+    pl->writable = 1;
+    return type_new(ck, TY_REF, t, 0);
+}
+
+static uint32_t check_asm(struct checker* ck, uint32_t n) {
+    for (uint32_t a = at(ck, n)->b; a != 0; a = at(ck, a)->next) {
+        check_expr(ck, a, 0, 0, NULL);
+    }
+    return TY_UNIT;
+}
+
+static uint32_t check_assert(struct checker* ck, uint32_t n) {
+    uint32_t elem;
+    uint32_t narrowed = check_cond(ck, at(ck, n)->a, &elem);
+    if (narrowed != 0) {
+        scope_narrow(ck, narrowed, elem); /* until the enclosing block ends */
+    }
+    return TY_UNIT;
+}
+
+static uint32_t check_panic(struct checker* ck, uint32_t n) {
+    uint32_t view = type_new(ck, TY_VIEW, TY_BYTE, 0);
+    uint32_t m = check_expr(ck, at(ck, n)->a, view, 0, NULL);
+    if (!type_fits(ck, m, view, 0)) {
+        type_error(ck, view, m);
+    }
+    return TY_NEVER;
+}
+
+/* Whether a form passes statement position on to its branches, which then
+ * report a dropped bool or opt themselves. */
+static int propagates(uint8_t kind) {
+    return kind == N_IF || kind == N_IFLET || kind == N_MATCH || kind == N_SELECT || kind == N_BLOCK
+        || kind == N_MULTI;
+}
+
+uint32_t check_expr(
+    struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags, struct place* pl) {
+    struct place local;
+    if (pl == NULL) {
+        pl = &local;
+    }
+    memset(pl, 0, sizeof *pl);
+    const struct node* e = at(ck, n);
+    uint32_t           t;
+    switch (e->kind) {
+        case N_INT:
+        case N_DEC:   t = check_literal(ck, n, expected, 0); break;
+        case N_STR:   t = type_new(ck, TY_ARR, TY_BYTE, 0); break;
+        case N_BOOL:  t = TY_BOOL; break;
+        case N_NAME:  t = check_name(ck, n, expected, pl); break;
+        case N_MULTI: t = check_multi(ck, n, expected, flags); break;
+        case N_FIELD: t = check_field(ck, n, pl); break;
+        case N_INDEX: t = check_index(ck, n, pl); break;
+        case N_RANGE: {
+            uint32_t lo = check_expr(ck, e->a, TY_INT, 0, NULL);
+            uint32_t hi = check_expr(ck, e->b, TY_INT, 0, NULL);
+            if (!type_fits(ck, lo, TY_INT, 0)) {
+                type_error(ck, TY_INT, lo);
+            }
+            if (!type_fits(ck, hi, TY_INT, 0)) {
+                type_error(ck, TY_INT, hi);
+            }
+            t = type_new(ck, TY_RANGE, 0, 0);
+            break;
+        }
+        case N_CALL:     t = check_call(ck, n, expected, flags); break;
+        case N_CONS:     t = check_cons(ck, n); break;
+        case N_BLOCK:    t = check_block(ck, n, expected, flags); break;
+        case N_UNARY:    t = check_unary(ck, n, expected); break;
+        case N_BINARY:   t = check_binary(ck, n, expected); break;
+        case N_PREFIX:   t = check_prefix(ck, n, pl); break;
+        case N_AWAIT:    t = check_await(ck, n); break;
+        case N_AT:       t = check_at(ck, n, pl); break;
+        case N_ASM:      t = check_asm(ck, n); break;
+        case N_IF:
+        case N_IFLET:    t = check_if(ck, n, expected, flags); break;
+        case N_MATCH:    t = check_match(ck, n, expected, flags); break;
+        case N_SELECT:   t = check_select(ck, n, expected, flags); break;
+        case N_LOOP:
+        case N_WHILE:
+        case N_FOR:      t = check_loop(ck, n); break;
+        case N_LET:      t = check_let(ck, n); break;
+        case N_ASSIGN:   t = check_assign(ck, n); break;
+        case N_RETURN:   t = check_return(ck, n); break;
+        case N_BREAK:
+        case N_CONTINUE: t = check_jump(ck, n); break;
+        case N_ASSERT:   t = check_assert(ck, n); break;
+        case N_PANIC:    t = check_panic(ck, n); break;
+        default:
+            check_error(ck, 8, "Type", "not an expression");
+            t = TY_ERR;
+            break;
+    }
+    /* A bool or opt result cannot be discarded (lang.md 4). */
+    if ((flags & X_STMT) && !propagates(e->kind)) {
+        uint32_t dropped = type_is_bool_or_opt(ck, t) ? t : 0;
+        if (ck->types[t].kind == TY_TUPLE) {
+            for (uint32_t l = ck->types[t].a; l != 0 && dropped == 0; l = ck->types[l].b) {
+                dropped = type_is_bool_or_opt(ck, ck->types[l].a) ? ck->types[l].a : 0;
+            }
+        }
+        if (dropped != 0) {
+            char buf[TYPE_STR_MAX];
+            check_error(ck, 13, "Discarded", "%s", type_str(ck, dropped, buf));
+        }
+    }
+    ck->ntype[n] = t;
+    return t;
+}

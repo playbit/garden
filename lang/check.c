@@ -1,0 +1,642 @@
+/* lang/check.c: the checker of the Garden app language (docs/lang_plan.md
+ * A2): the definitions, their signatures, the instances of generic
+ * functions and the call graph. lang/expr.c holds the expressions. The
+ * rules are those of lang.md section 2 ("Binding and references") and 4;
+ * the diagnostics are lang.md section 5's, one line each, E<code>
+ * <definition>:<statement> <Kind> <details>, with the codes continuing from
+ * the parser's E005. Decisions where lang.md leaves a rule open are marked
+ * "Decision:".
+ *
+ * Checking is demand-driven: a root is every definition of the unit, or the
+ * one named on the command line, and a definition is checked when it is a
+ * root or when something checked refers to it. A function without type
+ * variables or block parameters is one instance; one with them is an
+ * instance per distinct use, keyed by the types bound and the blocks
+ * passed, each checked once (monomorphization, lang.md 2). Instances and
+ * blocks are the nodes of the call graph, where a cycle is an error since
+ * there is no recursion (lang.md 3).
+ *
+ * Bounded recursion (Tier B): check_def nests at most PARSE_DEPTH_MAX deep
+ * through types, and the expression walk as deep as the tree the parser
+ * bounded. */
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#include "lang/check.h"
+
+/* ---- tokens and messages ---------------------------------------------- */
+
+int tok_len(const struct checker* ck, uint32_t tok) {
+    uint32_t len = ck->u->toks[tok].len;
+    return (int)(len < 32 ? len : 32);
+}
+
+const char* tok_text(const struct checker* ck, uint32_t tok) {
+    return ck->u->src + ck->u->toks[tok].off;
+}
+
+int tok_is(const struct checker* ck, uint32_t tok, const char* word) {
+    const struct tok* t = &ck->u->toks[tok];
+    return t->len == strlen(word) && memcmp(ck->u->src + t->off, word, t->len) == 0;
+}
+
+int tok_eq(const struct checker* ck, uint32_t a, uint32_t b) {
+    const struct tok* x = &ck->u->toks[a];
+    const struct tok* y = &ck->u->toks[b];
+    return x->len == y->len && memcmp(ck->u->src + x->off, ck->u->src + y->off, x->len) == 0;
+}
+
+/* The value of an integer literal, decimal or 0x. 0 when it overflows. */
+int tok_u64(const struct checker* ck, uint32_t tok, uint64_t* v) {
+    const struct tok* t = &ck->u->toks[tok];
+    const char*       s = ck->u->src + t->off;
+    uint64_t          x = 0;
+    if (t->len > 2 && s[0] == '0' && s[1] == 'x') {
+        for (uint32_t i = 2; i < t->len; i++) {
+            char     c = s[i];
+            uint64_t d =
+                c <= '9'   ? (uint64_t)(c - '0')
+                : c <= 'F' ? (uint64_t)(c - 'A' + 10)
+                           : (uint64_t)(c - 'a' + 10);
+            if (x >> 60) {
+                return 0;
+            }
+            x = x * 16 + d;
+        }
+    } else {
+        for (uint32_t i = 0; i < t->len; i++) {
+            uint64_t d = (uint64_t)(s[i] - '0');
+            if (x > (UINT64_MAX - d) / 10) {
+                return 0;
+            }
+            x = x * 10 + d;
+        }
+    }
+    *v = x;
+    return 1;
+}
+
+void check_error(struct checker* ck, int code, const char* kind, const char* fmt, ...) {
+    ck->errors++;
+    fprintf(stderr, "E%03d ", code);
+    if (ck->def != 0) {
+        uint32_t tok = ck->defs[ck->def].tok;
+        fprintf(stderr, "%.*s", tok_len(ck, tok), tok_text(ck, tok));
+    } else {
+        fputs("?", stderr);
+    }
+    fprintf(stderr, ":%u %s ", ck->stmt, kind);
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    fputc('\n', stderr);
+}
+
+/* ---- definitions ------------------------------------------------------ */
+
+/* The type of a field or parameter node, resolved once and cached on the
+ * node. Fields are resolved by check_def of their type, outside any
+ * instance, so a letter in one is an unknown type. */
+uint32_t field_type(struct checker* ck, uint32_t param) {
+    uint32_t tn = ck->u->nodes[param].a;
+    if (tn == 0) {
+        return TY_ERR;
+    }
+    if (ck->ntype[tn] == 0) {
+        uint32_t inst = ck->inst;
+        uint32_t sigfn = ck->sigfn;
+        ck->inst = 0;
+        ck->sigfn = 0;
+        ck->ntype[tn] = resolve_type(ck, tn);
+        ck->inst = inst;
+        ck->sigfn = sigfn;
+    }
+    return ck->ntype[tn];
+}
+
+/* The fields of a rec or a variant: each type resolved, each name once. */
+static void check_fields(struct checker* ck, uint32_t fields) {
+    for (uint32_t p = fields; p != 0; p = ck->u->nodes[p].next) {
+        field_type(ck, p);
+        for (uint32_t q = fields; q != p; q = ck->u->nodes[q].next) {
+            if (tok_eq(ck, ck->u->nodes[q].tok, ck->u->nodes[p].tok)) {
+                uint32_t tok = ck->u->nodes[p].tok;
+                check_error(
+                    ck,
+                    6,
+                    "Duplicate",
+                    "field %.*s is defined twice",
+                    tok_len(ck, tok),
+                    tok_text(ck, tok));
+                break;
+            }
+        }
+    }
+}
+
+static void check_type_def(struct checker* ck, uint32_t d) {
+    const struct node* body = &ck->u->nodes[ck->u->nodes[ck->defs[d].node].a];
+    if (body->kind == N_REC) {
+        check_fields(ck, body->a);
+        return;
+    }
+    uint32_t count = 0;
+    for (uint32_t v = body->a; v != 0; v = ck->u->nodes[v].next) {
+        if (++count > VARIANTS_MAX) {
+            check_error(ck, 4, "Limit", "more than %u variants", VARIANTS_MAX);
+            return;
+        }
+        check_fields(ck, ck->u->nodes[v].a);
+    }
+}
+
+/* A function's signature as a TY_FN whose variables are the letters of its
+ * signature and its untyped parameters, in order of appearance. */
+uint32_t fn_sig(struct checker* ck, uint32_t d) {
+    struct def* def = &ck->defs[d];
+    if (def->type != 0) {
+        return def->type;
+    }
+    uint32_t saved_def = ck->def;
+    uint32_t saved_stmt = ck->stmt;
+    uint32_t saved_inst = ck->inst;
+    ck->def = d;
+    ck->stmt = 0;
+    ck->inst = 0;
+    ck->sigfn = d;
+    const struct node* fn = &ck->u->nodes[def->node];
+    uint32_t           items[FN_PARAMS_MAX];
+    uint32_t           count = 0;
+    uint32_t           failed = 0;
+    for (uint32_t p = fn->a; p != 0; p = ck->u->nodes[p].next) {
+        if (count == FN_PARAMS_MAX) {
+            check_error(ck, 4, "Limit", "more than %u parameters", FN_PARAMS_MAX);
+            failed = 1;
+            break;
+        }
+        const struct node* param = &ck->u->nodes[p];
+        for (uint32_t q = fn->a; q != p; q = ck->u->nodes[q].next) {
+            if (tok_eq(ck, ck->u->nodes[q].tok, param->tok)) {
+                check_error(
+                    ck,
+                    6,
+                    "Duplicate",
+                    "parameter %.*s is defined twice",
+                    tok_len(ck, param->tok),
+                    tok_text(ck, param->tok));
+                failed = 1;
+            }
+        }
+        uint32_t t;
+        if (param->a == 0) {
+            /* An untyped parameter is a generic one (lang.md 2): a variable
+             * of its own, named after it for messages. */
+            if (def->nvars == FN_VARS_MAX) {
+                check_error(ck, 4, "Limit", "more than %u type variables", FN_VARS_MAX);
+                failed = 1;
+                t = TY_ERR;
+            } else {
+                def->vars[def->nvars] = param->tok;
+                t = type_new(ck, TY_VAR, def->nvars++, 0);
+            }
+        } else {
+            t = resolve_type(ck, param->a);
+        }
+        ck->ntype[p] = t;
+        items[count++] = t;
+        if (t == TY_ERR) {
+            failed = 1;
+        }
+    }
+    uint32_t params = type_list(ck, items, count);
+    count = 0;
+    for (uint32_t r = fn->b; r != 0; r = ck->u->nodes[r].next) {
+        if (count == FN_PARAMS_MAX) {
+            check_error(ck, 4, "Limit", "more than %u results", FN_PARAMS_MAX);
+            failed = 1;
+            break;
+        }
+        items[count++] = resolve_type(ck, r);
+        if (items[count - 1] == TY_ERR) {
+            failed = 1;
+        }
+    }
+    uint32_t results = type_list(ck, items, count);
+    def->type = failed ? TY_ERR : type_new(ck, TY_FN, params, results);
+    ck->sigfn = 0;
+    ck->def = saved_def;
+    ck->stmt = saved_stmt;
+    ck->inst = saved_inst;
+    return def->type;
+}
+
+/* Whether a parameter of the signature is a block: one with a fn type. */
+static uint32_t sig_blocks(const struct checker* ck, uint32_t sig) {
+    uint32_t n = 0;
+    if (sig == TY_ERR) {
+        return 0;
+    }
+    for (uint32_t l = ck->types[sig].a; l != 0; l = ck->types[l].b) {
+        if (ck->types[ck->types[l].a].kind == TY_FN) {
+            n++;
+        }
+    }
+    return n;
+}
+
+static void check_global(struct checker* ck, uint32_t d) {
+    const struct node* g = &ck->u->nodes[ck->defs[d].node];
+    uint32_t           t = resolve_type(ck, g->a);
+    ck->defs[d].type = t;
+    if (g->b == 0 || t == TY_ERR) {
+        return;
+    }
+    ck->stmt = 1;
+    struct place pl;
+    uint32_t     v = check_expr(ck, g->b, t, 0, &pl);
+    if (!type_fits(ck, v, t, 0)) {
+        char x[TYPE_STR_MAX];
+        char y[TYPE_STR_MAX];
+        check_error(ck, 8, "Type", "expected %s, got %s", type_str(ck, t, x), type_str(ck, v, y));
+    }
+}
+
+static void check_persist(struct checker* ck, uint32_t d) {
+    const struct node* p = &ck->u->nodes[ck->defs[d].node];
+    uint32_t           t = resolve_type(ck, p->a);
+    if (t != TY_ERR && ck->types[t].kind != TY_REC) {
+        char x[TYPE_STR_MAX];
+        check_error(ck, 8, "Type", "a persistent root is a rec, not %s", type_str(ck, t, x));
+        t = TY_ERR;
+    }
+    ck->defs[d].type = t;
+}
+
+/* Checks a definition once: a type's fields, a global's initializer, a
+ * persistent root's type, a function's signature and, when it has no
+ * variables and no block parameters, its one instance. */
+void check_def(struct checker* ck, uint32_t d) {
+    struct def* def = &ck->defs[d];
+    if (def->state != DS_NEW) {
+        return;
+    }
+    if (ck->depth == PARSE_DEPTH_MAX) {
+        check_error(ck, 4, "Limit", "definitions nest deeper than %u", PARSE_DEPTH_MAX);
+        return;
+    }
+    def->state = DS_CHECKING;
+    uint32_t saved_def = ck->def;
+    uint32_t saved_stmt = ck->stmt;
+    uint32_t saved_inst = ck->inst;
+    uint32_t saved_gnode = ck->gnode;
+    uint32_t saved_sigfn = ck->sigfn;
+    uint32_t saved_scope = ck->scope_len;
+    uint32_t saved_frames = ck->frame_count;
+    uint32_t saved_loops = ck->loop_count;
+    ck->depth++;
+    ck->def = d;
+    ck->stmt = 0;
+    ck->inst = 0;
+    ck->gnode = 0;
+    ck->sigfn = 0;
+    ck->scope_len = 1; /* a global's initializer sees no locals, frames or loops */
+    ck->frame_count = 0;
+    ck->loop_count = 0;
+    switch (def->kind) {
+        case D_TYPE:    check_type_def(ck, d); break;
+        case D_GLOBAL:  check_global(ck, d); break;
+        case D_PERSIST: check_persist(ck, d); break;
+        case D_FN:      {
+            /* Decision: a function with type variables or block parameters
+             * is checked once per use, as an instance, so one never called
+             * is not checked; a function without a body is a declaration,
+             * which check accepts and A4 will want defined. */
+            uint32_t sig = fn_sig(ck, d);
+            if (sig != TY_ERR && def->nvars == 0 && sig_blocks(ck, sig) == 0
+                && ck->u->nodes[def->node].c != 0)
+            {
+                uint32_t none[FN_VARS_MAX] = { 0 };
+                def->rooted = 1;
+                instance_get(ck, d, none, NULL, 0);
+            }
+            break;
+        }
+        case D_VARIANT: check_def(ck, def->owner); break;
+        default:        break;
+    }
+    ck->depth--;
+    ck->loop_count = saved_loops;
+    ck->frame_count = saved_frames;
+    ck->scope_len = saved_scope;
+    ck->sigfn = saved_sigfn;
+    ck->gnode = saved_gnode;
+    ck->inst = saved_inst;
+    ck->stmt = saved_stmt;
+    ck->def = saved_def;
+    def->state = DS_DONE;
+}
+
+/* ---- instances and the call graph ------------------------------------- */
+
+static uint32_t gnode_new(struct checker* ck) {
+    if (ck->gnode_count == GNODES_MAX) {
+        check_error(ck, 4, "Limit", "more than %u instances", GNODES_MAX);
+        return 0;
+    }
+    uint32_t      g = ck->gnode_count++;
+    struct gnode* gn = &ck->gnodes[g];
+    memset(gn, 0, sizeof *gn);
+    return g;
+}
+
+/* The instance of d with these bindings and blocks, made when new and, when
+ * the function has a body, queued for its check. */
+uint32_t instance_get(
+    struct checker* ck,
+    uint32_t        d,
+    const uint32_t* bindings,
+    const uint32_t* blocks,
+    uint32_t        nblocks) {
+    uint32_t h = d * 2654435761u;
+    for (uint32_t k = 0; k < FN_VARS_MAX; k++) {
+        h = (h ^ bindings[k]) * 16777619u;
+    }
+    for (uint32_t k = 0; k < nblocks; k++) {
+        h = (h ^ blocks[k]) * 16777619u;
+    }
+    h &= GNODES_MAX - 1;
+    for (uint32_t g = ck->gnode_buckets[h]; g != 0; g = ck->gnodes[g].chain) {
+        const struct gnode* gn = &ck->gnodes[g];
+        if (gn->kind == G_FN && gn->def == d && gn->nblocks == nblocks
+            && memcmp(gn->bindings, bindings, sizeof gn->bindings) == 0
+            && memcmp(gn->blocks, blocks, nblocks * sizeof blocks[0]) == 0)
+        {
+            return g;
+        }
+    }
+    uint32_t g = gnode_new(ck);
+    if (g == 0) {
+        return 0;
+    }
+    struct gnode* gn = &ck->gnodes[g];
+    gn->kind = G_FN;
+    gn->def = d;
+    gn->nblocks = (uint8_t)nblocks;
+    memcpy(gn->bindings, bindings, sizeof gn->bindings);
+    memcpy(gn->blocks, blocks, nblocks * sizeof blocks[0]);
+    gn->chain = ck->gnode_buckets[h];
+    ck->gnode_buckets[h] = g;
+    if (ck->u->nodes[ck->defs[d].node].c != 0) {
+        ck->work[ck->work_tail++] = g; /* bounded by GNODES_MAX: one entry per instance */
+    }
+    return g;
+}
+
+/* The graph node of a block that is a function value: the calls inside it
+ * are its edges, and the instance that calls the block has an edge to it. */
+uint32_t block_gnode(struct checker* ck, uint32_t block) {
+    uint32_t h = (block * 2246822519u) & (GNODES_MAX - 1);
+    for (uint32_t g = ck->gnode_buckets[h]; g != 0; g = ck->gnodes[g].chain) {
+        if (ck->gnodes[g].kind == G_BLOCK && ck->gnodes[g].def == block) {
+            return g;
+        }
+    }
+    uint32_t g = gnode_new(ck);
+    if (g == 0) {
+        return 0;
+    }
+    ck->gnodes[g].kind = G_BLOCK;
+    ck->gnodes[g].def = block;
+    ck->gnodes[g].chain = ck->gnode_buckets[h];
+    ck->gnode_buckets[h] = g;
+    return g;
+}
+
+void edge_add(struct checker* ck, uint32_t from, uint32_t to) {
+    if (from == 0 || to == 0) {
+        return; /* a failed node: already reported */
+    }
+    if (ck->edge_count == EDGES_MAX) {
+        check_error(ck, 4, "Limit", "more than %u calls", EDGES_MAX);
+        return;
+    }
+    uint32_t     e = ck->edge_count++;
+    struct edge* ed = &ck->edges[e];
+    ed->to = to;
+    ed->stmt = ck->stmt;
+    ed->next = ck->gnodes[from].edges;
+    ck->gnodes[from].edges = e;
+}
+
+/* Checks the body of an instance: its parameters bound with the instance's
+ * types, the body against the result. */
+static void check_instance(struct checker* ck, uint32_t g) {
+    struct gnode* gn = &ck->gnodes[g];
+    uint32_t      d = gn->def;
+    uint32_t      sig = ck->defs[d].type;
+    if (sig == TY_ERR) {
+        return;
+    }
+    ck->def = d;
+    ck->stmt = 0;
+    ck->inst = g;
+    ck->gnode = g;
+    ck->sigfn = 0;
+    ck->scope_len = 1;
+    ck->frame_count = 0;
+    ck->loop_count = 0;
+    const struct node* fn = &ck->u->nodes[ck->defs[d].node];
+    uint32_t           result = type_subst(ck, type_results(ck, ck->types[sig].b), gn->bindings);
+    uint32_t           blocks = 0;
+    uint32_t           l = ck->types[sig].a;
+    for (uint32_t p = fn->a; p != 0; p = ck->u->nodes[p].next, l = ck->types[l].b) {
+        uint32_t t = type_subst(ck, ck->types[l].a, gn->bindings);
+        uint32_t block = 0;
+        if (ck->types[t].kind == TY_FN) {
+            block = gn->blocks[blocks++];
+        }
+        scope_bind(ck, B_PARAM, ck->u->nodes[p].tok, t, block);
+    }
+    struct frame* fr = &ck->frames[ck->frame_count++];
+    fr->kind = FR_FN;
+    fr->result = result;
+    fr->bindings = NULL;
+    fr->bind_def = 0;
+    fr->loops = 0;
+    ck->stmt = 1;
+    /* Decision: the body of a function without a result is in statement
+     * position: its value is dropped, so a bool or opt there is an error. */
+    struct place pl;
+    uint32_t     t = check_expr(
+        ck, fn->c, result == TY_UNIT ? 0 : result, result == TY_UNIT ? X_STMT | X_TOP : X_TOP, &pl);
+    if (result != TY_UNIT && !type_fits(ck, t, result, 0)) {
+        char x[TYPE_STR_MAX];
+        char y[TYPE_STR_MAX];
+        check_error(
+            ck, 8, "Type", "expected %s, got %s", type_str(ck, result, x), type_str(ck, t, y));
+    }
+    ck->frame_count = 0;
+    ck->scope_len = 1;
+    ck->inst = 0;
+    ck->gnode = 0;
+}
+
+/* Checks every instance queued so far, and those their bodies queue. */
+static void drain(struct checker* ck) {
+    uint32_t saved_def = ck->def;
+    uint32_t saved_stmt = ck->stmt;
+    /* Bound: each instance is queued once. */
+    while (ck->work_head < ck->work_tail) {
+        uint32_t g = ck->work[ck->work_head++];
+        if (!ck->gnodes[g].checked) {
+            ck->gnodes[g].checked = 1;
+            check_instance(ck, g);
+        }
+    }
+    ck->def = saved_def;
+    ck->stmt = saved_stmt;
+}
+
+/* A cycle in the call graph is recursion, which the memory model forbids
+ * (lang.md 3). Depth-first over the graph nodes in creation order, with an
+ * explicit stack; a back edge is a cycle, reported at the first function
+ * of the cycle and the statement where it calls the next. Decision: a
+ * function started with "go" is on the graph, since its frames would grow
+ * without bound; one started with "spawn" is not, since it runs in another
+ * cell. */
+static void report_cycle(
+    struct checker* ck, const uint32_t* stack, const uint32_t* via, uint32_t from, uint32_t to) {
+    char     msg[512];
+    uint32_t len = 0;
+    uint32_t first = 0;
+    uint32_t first_stmt = 0;
+    for (uint32_t i = from; i <= to; i++) {
+        const struct gnode* gn = &ck->gnodes[stack[i]];
+        if (gn->kind != G_FN) {
+            continue;
+        }
+        if (first == 0) {
+            first = gn->def;
+            first_stmt = ck->edges[via[i]].stmt;
+        }
+        uint32_t tok = ck->defs[gn->def].tok;
+        int      n = snprintf(
+            msg + len,
+            sizeof msg - len,
+            "%s%.*s",
+            len == 0 ? "" : " -> ",
+            tok_len(ck, tok),
+            tok_text(ck, tok));
+        if (n < 0 || (uint32_t)n >= sizeof msg - len) {
+            break;
+        }
+        len += (uint32_t)n;
+    }
+    if (first == 0) {
+        return; /* blocks alone: cannot happen, a block is called by an instance */
+    }
+    uint32_t tok = ck->defs[first].tok;
+    ck->def = first;
+    ck->stmt = first_stmt;
+    check_error(ck, 17, "Recursion", "%s -> %.*s", msg, tok_len(ck, tok), tok_text(ck, tok));
+}
+
+static void check_cycles(struct checker* ck) {
+    uint32_t* stack = ck->work; /* the worklist is drained: its array is free */
+    uint32_t* via = ck->work + GNODES_MAX / 2;
+    for (uint32_t root = 1; root < ck->gnode_count; root++) {
+        if (ck->gnodes[root].color != 0) {
+            continue;
+        }
+        uint32_t top = 0;
+        stack[0] = root;
+        via[0] = ck->gnodes[root].edges;
+        ck->gnodes[root].color = 1;
+        /* Bound: every turn advances one node's edge cursor or pops it. */
+        while (top != UINT32_MAX) {
+            uint32_t e = via[top];
+            if (e == 0) {
+                ck->gnodes[stack[top]].color = 2;
+                top--;
+                continue;
+            }
+            uint32_t to = ck->edges[e].to;
+            if (ck->gnodes[to].color == 0) {
+                if (top + 1 == GNODES_MAX / 2) {
+                    check_error(ck, 4, "Limit", "the call graph is deeper than %u", GNODES_MAX / 2);
+                    return;
+                }
+                top++;
+                stack[top] = to;
+                via[top] = ck->gnodes[to].edges;
+                ck->gnodes[to].color = 1;
+                continue;
+            }
+            if (ck->gnodes[to].color == 1) {
+                uint32_t from = top;
+                while (stack[from] != to) {
+                    from--;
+                }
+                report_cycle(ck, stack, via, from, top);
+            }
+            via[top] = ck->edges[e].next;
+        }
+    }
+}
+
+/* ---- the driver ------------------------------------------------------- */
+
+uint32_t check(struct checker* ck, struct unit* u, const char* only, uint32_t only_len) {
+    ck->u = u;
+    ck->errors = 0;
+    ck->def_count = 0;
+    ck->gnode_count = 1; /* index 0 is none */
+    memset(&ck->gnodes[0], 0, sizeof ck->gnodes[0]);
+    memset(ck->gnode_buckets, 0, sizeof ck->gnode_buckets);
+    ck->edge_count = 1; /* index 0 ends a list */
+    ck->work_head = 0;
+    ck->work_tail = 0;
+    ck->scope_len = 1;
+    ck->frame_count = 0;
+    ck->loop_count = 0;
+    ck->def = 0;
+    ck->stmt = 0;
+    ck->sigfn = 0;
+    ck->inst = 0;
+    ck->gnode = 0;
+    ck->depth = 0;
+    ck->var_def = 0;
+    ck->conflict = 0;
+    memset(ck->ntype, 0, sizeof(uint32_t) * u->node_count);
+    types_init(ck);
+    sys_init(ck);
+    names_build(ck);
+    if (only != NULL) {
+        uint32_t d = 0;
+        for (uint32_t i = 1; i < ck->def_count; i++) {
+            uint32_t tok = ck->defs[i].tok;
+            if (ck->defs[i].kind != D_VARIANT && u->toks[tok].len == only_len
+                && memcmp(u->src + u->toks[tok].off, only, only_len) == 0)
+            {
+                d = i;
+                break;
+            }
+        }
+        if (d == 0) {
+            fprintf(stderr, "lang: no definition named %.*s\n", (int)only_len, only);
+            return UINT32_MAX;
+        }
+        check_def(ck, d);
+        drain(ck);
+    } else {
+        for (uint32_t d = 1; d < ck->def_count; d++) {
+            if (ck->defs[d].kind != D_VARIANT) {
+                check_def(ck, d);
+                drain(ck);
+            }
+        }
+    }
+    check_cycles(ck);
+    return ck->errors;
+}
