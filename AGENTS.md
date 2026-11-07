@@ -264,7 +264,11 @@ anywhere: no packages, no init system, no shell inside the image.
   (acceptance 7) and exits; two of them are two tiles whose second
   sender's images the compositor holds already, and `frames=<n>` gives
   the PNGs and hashes to compare (docs/measurements.md, M4 steps 4 and
-  5). `apps/badring` beside them corrupts
+  5). `apps/slide` beside the compositor: a rect crosses the tile in a
+  second and twenty lines scroll inside a clipping group for two, the
+  compositor drawing every frame in between; it checks 120 frame
+  messages' numbers and times, then shows the end without motion for
+  the hash to compare (docs/m4.md 8 step 6). `apps/badring` beside them corrupts
   its ring's header and is dropped, the others untouched. The compositor
   exits when its last client is gone.
   `tools/corrupt.sh extent <n>` and `tools/corrupt.sh super <A|B|newer>`

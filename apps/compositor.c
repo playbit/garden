@@ -26,6 +26,13 @@ struct node {
     uint16_t          next_sibling; /* the id of the sibling after it, 0 for none */
     uint16_t          resource;     /* IMAGE: its index in resources, plus one */
     uint8_t           used;
+    uint8_t           moving;         /* a motion runs: cur goes from from to the record's */
+    int32_t           cur_x, cur_y;   /* the position the last frame showed */
+    int32_t           cur_sx, cur_sy; /* the scroll likewise */
+    int32_t           from_x, from_y; /* where the motion started */
+    int32_t           from_sx, from_sy;
+    uint64_t          start_frame; /* the frame before the motion's first */
+    uint32_t          frames;      /* the motion's length */
 };
 
 struct resource {
@@ -40,6 +47,7 @@ struct client {
     uint8_t  dropped;   /* its ring was corrupt: the tree is gone, messages ignored */
     uint8_t  presented; /* a PRESENT applied since the last composite */
     uint8_t  in_frame;  /* its present is in the frame in flight */
+    uint8_t  moved;     /* a node of its moved in the frame composited */
     uint32_t cell;
     int64_t  endpoint;
     volatile struct scene_ring* ring;
@@ -75,6 +83,7 @@ static uint32_t                composited; /* frames composited so far */
 static uint8_t                 in_flight;  /* a present not yet on screen */
 static uint8_t                 dirty;      /* something changed since the last composite */
 static uint32_t                refusals;
+static uint32_t                still_moving; /* nodes whose motion goes on after this frame */
 static struct stat             composite_us;
 
 static void put_u64(uint64_t v) {
@@ -391,8 +400,8 @@ static uint32_t node_put(struct client* c, const struct scene_node* r) {
         }
         resource = (uint32_t)(res - resources) + 1;
     }
-    if (r->flags != 0 || r->easing > SCENE_EASE_OUT) {
-        return SCENE_REASON_KIND; /* motion comes with step 6 */
+    if ((r->flags & ~(uint32_t)SCENE_NODE_ANIMATE) != 0 || r->easing > SCENE_EASE_OUT) {
+        return SCENE_REASON_KIND;
     }
     if (r->text_size != 0) {
         return SCENE_REASON_TEXT;
@@ -413,6 +422,23 @@ static uint32_t node_put(struct client* c, const struct scene_node* r) {
     }
     if (n->used) {
         unlink_node(c, r->id);
+    }
+    uint64_t frames = ((uint64_t)r->duration_ms * 1000000 + mode.period_ns - 1) / mode.period_ns;
+    if (n->used && (r->flags & SCENE_NODE_ANIMATE) != 0 && frames != 0) {
+        /* From what the last frame showed to the record's, from the next frame on. */
+        n->from_x = n->cur_x;
+        n->from_y = n->cur_y;
+        n->from_sx = n->cur_sx;
+        n->from_sy = n->cur_sy;
+        n->start_frame = composited;
+        n->frames = (uint32_t)frames;
+        n->moving = 1;
+    } else { /* a new node, or no motion: the record's values at once */
+        n->cur_x = r->x;
+        n->cur_y = r->y;
+        n->cur_sx = r->scroll_x;
+        n->cur_sy = r->scroll_y;
+        n->moving = 0;
     }
     n->n = *r;
     n->resource = (uint16_t)resource;
@@ -628,8 +654,8 @@ static void walk(struct client* c, uint32_t* px, const struct clip* tile) {
             continue;
         }
         const struct node* nd = &c->nodes[e.id - 1];
-        int64_t            x = e.ox + nd->n.x;
-        int64_t            y = e.oy + nd->n.y;
+        int64_t            x = e.ox + nd->cur_x;
+        int64_t            y = e.oy + nd->cur_y;
         if (nd->n.kind == SCENE_NODE_RECT) {
             fill(px, &e.k, x, y, nd->n.w, nd->n.h, nd->n.color);
         } else if (nd->n.kind == SCENE_NODE_IMAGE) {
@@ -645,23 +671,63 @@ static void walk(struct client* c, uint32_t* px, const struct clip* tile) {
                 k.x1 = min64(k.x1, x + nd->n.w);
                 k.y1 = min64(k.y1, y + nd->n.h);
             }
-            stack[sp++] =
-                (struct walk_entry){ nd->first_child, x + nd->n.scroll_x, y + nd->n.scroll_y, k };
+            stack[sp++] = (struct walk_entry){ nd->first_child, x + nd->cur_sx, y + nd->cur_sy, k };
         }
     }
 }
 
-/* The whole frame: black, then every client's root in its tile, the
- * tiles side by side in the order the clients appeared. */
-static void render(uint32_t* px) {
+/* Where t of the motion is, in 16.16: linear, or ease-out, 1 - (1 - t)^2. */
+static int64_t eased(uint32_t easing, uint64_t t) {
+    if (easing == SCENE_EASE_OUT) {
+        return 65536 - (int64_t)((65536 - t) * (65536 - t) / 65536);
+    }
+    return (int64_t)t;
+}
+
+static int32_t between(int32_t from, int32_t to, int64_t e) {
+    return (int32_t)(from + ((int64_t)to - from) * e / 65536);
+}
+
+/* Every moving node of the client at frame f: its position and scroll
+ * from where the motion started towards the record's, by the easing;
+ * at the motion's last frame they are the record's exactly, and the
+ * motion is over. Frames are the clock, so a boot draws the same frames. */
+static void advance_motion(struct client* c, uint64_t f) {
+    for (uint32_t i = 0; i < SCENE_NODE_MAX; i++) { /* Bound: the table */
+        struct node* n = &c->nodes[i];
+        if (!n->used || !n->moving) {
+            continue;
+        }
+        uint64_t t = (f - n->start_frame) * 65536 / n->frames;
+        if (t >= 65536) {
+            t = 65536;
+            n->moving = 0;
+        } else {
+            still_moving++;
+        }
+        int64_t e = eased(n->n.easing, t);
+        n->cur_x = between(n->from_x, n->n.x, e);
+        n->cur_y = between(n->from_y, n->n.y, e);
+        n->cur_sx = between(n->from_sx, n->n.scroll_x, e);
+        n->cur_sy = between(n->from_sy, n->n.scroll_y, e);
+        c->moved = 1;
+    }
+}
+
+/* The whole frame f: black, then every client's root in its tile, the
+ * tiles side by side in the order the clients appeared, its motions
+ * advanced to f first. */
+static void render(uint32_t* px, uint64_t f) {
     memset(px, 0, (uint64_t)mode.pitch * mode.h);
     uint32_t tiles = seen == 0 ? 1 : seen;
     uint32_t tile_w = mode.w / tiles;
+    still_moving = 0;
     for (uint32_t i = 0; i < SCENE_CLIENTS_MAX; i++) {
         struct client* c = &clients[i];
         if (!c->used || c->gone || c->dropped) {
             continue;
         }
+        advance_motion(c, f);
         struct clip tile = { (int64_t)i * tile_w, 0, (int64_t)(i + 1) * tile_w, mode.h };
         walk(c, px, &tile);
     }
@@ -670,17 +736,18 @@ static void render(uint32_t* px) {
 static void composite(void) {
     uint32_t b = composited % BUFFERS;
     uint64_t t0 = cell_ticks();
-    render(buf[b]);
+    render(buf[b], composited + 1);
     uint64_t t1 = cell_ticks();
     if (cell_display_present(display, b) <= 0) {
         fail("DISPLAY_PRESENT");
     }
     composited++;
     in_flight = 1;
-    dirty = 0;
+    dirty = still_moving != 0; /* a motion keeps the scene dirty until its last frame */
     for (uint32_t i = 0; i < SCENE_CLIENTS_MAX; i++) {
-        if (clients[i].presented) {
+        if (clients[i].presented || clients[i].moved) {
             clients[i].presented = 0;
+            clients[i].moved = 0;
             clients[i].in_frame = 1;
         }
     }
@@ -720,9 +787,12 @@ static void on_frame(const struct sys_event* e) {
 static void boot_message(const struct sys_event* e) {
     struct sys_boot_message m;
     if (e->size != sizeof m) {
-        fail("a boot message of the wrong size");
+        fail("a message on the boot endpoint that is not sv's: run with compositor=<this cell>");
     }
     memcpy(&m, e->payload, sizeof m);
+    if (display == 0 && m.kind != SYS_BOOT_DISPLAY) {
+        fail("the first boot message is not the Display: run with compositor=<this cell>");
+    }
     switch (m.kind) {
         case SYS_BOOT_DISPLAY:
             display = (int64_t)e->cap;
