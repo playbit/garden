@@ -65,7 +65,7 @@ static void wait_durable(int64_t tx) {
     }
 }
 
-/* A text node of a and b joined, at (x, y) in parent, in color. */
+/* A text node of a, b and c joined, at (x, y) in parent, in color. */
 static void text_line(
     uint32_t       id,
     uint32_t       parent,
@@ -74,7 +74,8 @@ static void text_line(
     uint32_t       color,
     const uint8_t* font,
     const char*    a,
-    const char*    b) {
+    const char*    b,
+    const char*    c) {
     struct {
         struct scene_node n;
         char              text[SCENE_TEXT_MAX];
@@ -94,23 +95,28 @@ static void text_line(
     for (const char* s = b; *s != 0 && n < SCENE_TEXT_MAX; s++) {
         line.text[n++] = *s;
     }
+    for (const char* s = c; *s != 0 && n < SCENE_TEXT_MAX; s++) {
+        line.text[n++] = *s;
+    }
     line.n.text_size = n;
     cell_assert(cell_node_put(&line.n) > 0);
 }
 
 /* The message's thumbnail: the first block of its photo, a word per
- * pixel, into a Memory object sent as an image resource; the same bytes
- * give the same hash on every boot. */
+ * pixel, red by the word's ramp, green by its slower one, blue the post's
+ * own tint, into a Memory object sent as an image resource; the same
+ * bytes give the same hash on every boot. */
 static void thumbnail(const struct message* m, struct scene_resource* r) {
     static uint8_t  pixels[THUMB * THUMB * 4];
     int64_t         p = cell_space_open(m->photo);
     const uint16_t* words = cell_space_map(p, 0, 1);
     cell_assert(p > 0 && words != NULL);
+    uint8_t tint = (uint8_t)(80 + (words[0] * 53) % 128); /* words[0] is the post's number */
     for (uint32_t i = 0; i < THUMB * THUMB; i++) {
         uint16_t w = words[i];
-        pixels[i * 4] = (uint8_t)w;
-        pixels[i * 4 + 1] = (uint8_t)(w >> 4);
-        pixels[i * 4 + 2] = (uint8_t)(128 + (w >> 8) / 2);
+        pixels[i * 4] = (uint8_t)((w >> 7) & 0xff);
+        pixels[i * 4 + 1] = (uint8_t)(48 + (w >> 9));
+        pixels[i * 4 + 2] = tint;
         pixels[i * 4 + 3] = 255;
     }
     cell_assert(cell_space_close(p) == 0);
@@ -153,7 +159,7 @@ static void view(const struct sys_boot_info* boot, struct board* b) {
         *d++ = digits[--k];
     }
     *d = 0;
-    text_line(2, 0, 16, 12, 0xFFFFFFFFu, font, count, " messages, newest first");
+    text_line(2, 0, 16, 12, 0xFFFFFFFFu, font, count, " messages, newest first", "");
     memset(&n, 0, sizeof n);
     n.id = 3; /* the list: a clipping group */
     n.kind = SCENE_NODE_GROUP;
@@ -185,7 +191,8 @@ static void view(const struct sys_boot_info* boot, struct board* b) {
             0xFFE0E0E0u,
             font,
             m->by->name,
-            ": from the camera");
+            ": ",
+            m->text);
     }
     for (uint32_t f = 0; f < VIEW_FRAMES; f++) {
         cell_assert(cell_present() == 0);
@@ -221,7 +228,7 @@ void cell_main(const struct sys_boot_info* boot) {
     b->newest = m;
     b->owner->latest = m;
     memcpy(m->photo, id, sizeof id);
-    memcpy(m->text, "from the camera", 16);
+    memcpy(m->text, "a 64 MiB test pattern", 22);
     b->messages++;
 
     /* Board and photo together, or neither. Without SYNC the doorbell
