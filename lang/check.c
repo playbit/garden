@@ -430,8 +430,10 @@ void edge_add(struct checker* ck, uint32_t from, uint32_t to) {
 }
 
 /* Checks the body of an instance: its parameters bound with the instance's
- * types, the body against the result. */
-static void check_instance(struct checker* ck, uint32_t g) {
+ * types, the body against the result. Also what the stacks pass calls to
+ * refresh ntype for a generic instance before walking it: on a clean unit
+ * it reports nothing and adds no instance. */
+void check_instance(struct checker* ck, uint32_t g) {
     struct gnode* gn = &ck->gnodes[g];
     uint32_t      d = gn->def;
     uint32_t      sig = ck->defs[d].type;
@@ -609,6 +611,7 @@ uint32_t check(struct checker* ck, struct unit* u, const char* only, uint32_t on
     ck->var_def = 0;
     ck->conflict = 0;
     memset(ck->ntype, 0, sizeof(uint32_t) * u->node_count);
+    memset(ck->ninst, 0, sizeof(uint32_t) * u->node_count);
     types_init(ck);
     sys_init(ck);
     names_build(ck);

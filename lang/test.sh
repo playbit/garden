@@ -13,6 +13,9 @@
 #                        and, beside "-- expect:", optionally
 #     -- only: <name>    check runs as `lang check file.g <name>`: that
 #                        definition and what it depends on
+#     -- stacks: <line>  the stack report `lang check` prints on stdout when
+#                        the program is clean (lang.md 5) is exactly these
+#                        lines, in order; without the marker it is ignored
 #   docs/lang.md, docs/lang_research.md
 #                        every fenced code example (a block with no info
 #                        string whose first line begins a definition or a
@@ -63,9 +66,11 @@ render() {
   fi
 }
 
-# clean <test> <file> [<name>]: check is silent
+# clean <test> <file> [<name>]: check is silent on stderr; the report on
+# stdout is kept in $OUT/<test>.stacks for the -- stacks: lines
 clean() {
-  if ! "$LANG" check "$2" ${3:-} > /dev/null 2> "$OUT/$1.check" || [ -s "$OUT/$1.check" ]; then
+  if ! "$LANG" check "$2" ${3:-} > "$OUT/$1.stacks" 2> "$OUT/$1.check" || [ -s "$OUT/$1.check" ]
+  then
     cat "$OUT/$1.check" >&2
     fail "$1" "expected check to be silent"
     return 1
@@ -73,11 +78,23 @@ clean() {
   passed=$((passed + 1))
 }
 
+# stacks <test> <expected lines>: the report is exactly these lines
+stacks() {
+  printf '%s\n' "$2" > "$OUT/$1.stacks.expect"
+  if ! cmp -s "$OUT/$1.stacks.expect" "$OUT/$1.stacks"; then
+    diff "$OUT/$1.stacks.expect" "$OUT/$1.stacks" >&2 || true
+    fail "$1" "the stack report differs from the -- stacks: lines"
+  else
+    passed=$((passed + 1))
+  fi
+}
+
 for file in lang/test/*.g; do
   name="$(basename "$file" .g)"
   expect="$(sed -n 's/^-- expect: //p' "$file")"
   fmt="$(sed -n 's/^-- fmt: //p' "$file")"
   only="$(sed -n 's/^-- only: //p' "$file")"
+  report="$(sed -n 's/^-- stacks: //p' "$file")"
   if [ -n "$fmt" ] && [ -z "$expect" ]; then
     render "$name" "$file" "$fmt"
     continue
@@ -88,7 +105,10 @@ for file in lang/test/*.g; do
   fi
   case "$expect" in
   ok | same)
-    clean "$name" "$file" "$only" && render "$name" "$file" "$expect"
+    if clean "$name" "$file" "$only"; then
+      [ -z "$report" ] || stacks "$name" "$report"
+      render "$name" "$file" "$expect"
+    fi
     ;;
   *)
     printf '%s\n' "$expect" > "$OUT/$name.expect"

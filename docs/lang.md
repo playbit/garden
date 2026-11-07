@@ -385,6 +385,40 @@ flowchart TB
   the compiler demands by name.
 - **One vCPU, no threads.** Concurrency inside a cell is coroutines and
   across cells is actors; section 4.
+- **What the compiler settles (lang_plan.md A3, 2026-11-06).** The rules
+  above held on every example; these are the choices made where they
+  left room, each marked `Decision:` in `lang/stacks.c` and
+  `lang/roots.c`. A value is fixed-size, sized (`arr`, `packed`, anything
+  holding one: sized at construction, then frozen) or growable (`vec`,
+  anything holding one); a `rec` holds at most one growable part, no
+  element of a `vec`, `arr` or `fix` grows, and a `bound`'s element is
+  fixed-size. Every variable-size local, parameter copied in and
+  temporary has a data stack of its own while it is live, the sized ones
+  too, so that any of them can be assigned a new value of another size
+  by resetting its stack; two growable locals live at once are two
+  stacks, never a refusal. A function's variable-size result is left on
+  a stack of the callee and the caller copies it into its binding, which
+  is what `let` does with a value; building it in the caller's stack in
+  place is an optimization for A5 to measure. An instance's stacks are
+  numbered from its base, every callee's base is above everything its
+  callers hold at once, and the count is the highest base plus need; a
+  fixed-size global is static data, a variable-size one and every
+  persistent root a stack of their own. Roots are ranked by lifetime: a
+  reference may be bound or stored only where its root lives at least as
+  long, returned only when rooted in a `ref` or `view` parameter, static
+  data or a definition, and a `var` reference keeps the root it was
+  bound with. A value that holds references is a root of its own; a
+  reference read out of a container is rooted in the container. A value
+  that holds links is read and written in place: a copy of it, by `let`,
+  `for`, an arm or a parameter, is pinned, so its links are not read and
+  it is not stored, pushed, sent or returned. A persistent root's type
+  holds no `ref` or `view`, so the only reference into it is a `link`
+  rooted in it. A message's capabilities lie at fixed offsets, in a
+  `rec` or `fix` and before any variable-size field, never inside a
+  variant, `arr`, `vec`, `packed` or `bound`; the layout is C's with
+  natural alignment, an enum a byte tag then its largest variant, a
+  handle 8 bytes, a `link` a 4-byte offset with 0 for `None`, a `view`
+  16 bytes.
 
 ## 4) Concurrency: coroutines in a cell, actors across cells
 
@@ -501,12 +535,56 @@ a checker instead of a program.
 Diagnostics are one line each, machine-first:
 
 ```
-E041 add:2 RootEscapes text -> doc.items
+E021 add:2 RootEscapes text -> doc.items
 E012 area:1 NonExhaustive Shape missing Dot
 ```
 
 code, definition and statement index, kind, details. A definition can be
 checked alone (`check add`), since the store knows its dependencies.
+
+The codes, by the step that reports them: the front end's `E001
+Unexpected`, `E002 Lexical`, `E003 Nesting`, `E004 Limit`; the checker's
+`E005 UnknownType`, `E006 Duplicate`, `E007 Unresolved`, `E008 Type`,
+`E009 Arity`, `E010 Literal`, `E011 Generic`, `E012 NonExhaustive`,
+`E013 Discarded`, `E014 Immutable`, `E015 Escape`, `E016 ReturnFrom`,
+`E017 Recursion`, `E019 Place`, `E020 Flow`; the memory model's `E021
+RootEscapes` (a reference returned, bound or stored past its root, or a
+`var` reference retargeted to a shorter-lived one: `root -> where`),
+`E022 Shrunk` (a `trim` or `drop` under a live reference: `what under
+binding`), `E023 Link` (a link target in another array or pool, a link
+read from a copy, a copy that holds links stored, a construction holding
+a link kept elsewhere), `E024 NotFlat` (a message or persistent root type
+holding a `ref` or `view`), `E025 Schema` (a type with no layout: one that
+holds itself, a `bound` of a variable-size element, a capability without
+a fixed offset in a message), `E026 Stacks` (more than 64 stacks, a value
+with two growable parts, a growable element).
+
+### The stack report
+
+When a program is clean, `lang check file.g` prints its stacks on stdout,
+one line per item, deterministic:
+
+```
+stacks 5
+root doc 0
+global log 1
+fn main 2..3 xs=2 name=3
+block main:4 none
+fn filter T=int {main:4} 4..4 out=4
+```
+
+The program's stack count; each persistent root and each variable-size
+global with its stack, in definition order; then each function instance
+and each block in the order the checker made them, with the stacks it
+uses (`none`, or a range from its base) and what is on them: a local or
+parameter copied in by name, a temporary as `tmp`, in the order they are
+made. An instance is named by its function, the type bound to each of its
+type variables and, for each block it takes, the definition and statement
+the block is written in (`.2` for the second block of a statement); a
+block by that place. Stacks are numbered from the roots and globals up; a
+callee's begin above everything its callers hold at once, so sibling
+callees share numbers. `lang/test.sh` compares the report with a test's
+`-- stacks:` lines when it has them.
 
 ## 6) The store and the projection
 

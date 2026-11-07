@@ -181,6 +181,8 @@ struct checker {
     uint32_t     work_head;
     uint32_t     work_tail;
     uint32_t ntype[AST_NODES_MAX]; /* the type of each expression and type node, as last checked */
+    uint32_t
+        ninst[AST_NODES_MAX]; /* the instance a call, go or spawn node calls, as last checked */
     /* the context */
     uint32_t def;   /* the definition being checked, for messages */
     uint32_t stmt;  /* its statement index, for messages */
@@ -221,6 +223,7 @@ uint32_t instance_get(
     uint32_t        nblocks);
 uint32_t block_gnode(struct checker* ck, uint32_t block);
 void     edge_add(struct checker* ck, uint32_t from, uint32_t to);
+void     check_instance(struct checker* ck, uint32_t g);
 
 /* ---- lang/expr.c ------------------------------------------------------ */
 

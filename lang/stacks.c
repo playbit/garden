@@ -1,0 +1,659 @@
+/* lang/stacks.c: the memory model of the Garden app language, the static
+ * half of docs/lang.md section 3 (docs/lang_plan.md A3). It runs after
+ * check, on a clean unit, and applies four rules of lang.md 2 and 3:
+ *
+ *  - Stacks. A value is fixed-size, sized (arr, packed: sized at
+ *    construction, then frozen) or growable (vec). Every variable-size
+ *    local, parameter copied in and temporary has a data stack of its own
+ *    while it is live, so the growable one on it is always on top. An
+ *    instance's stacks are numbered from its base, its callees' bases
+ *    start above everything it uses, and the program's count is computed
+ *    over the call graph. At most 64 (STACKS_MAX).
+ *  - Roots. Every reference has a root: the binding or definition that
+ *    bounds its target's lifetime. A reference may not be returned past
+ *    its root, bound or stored where it would outlive it, or kept across
+ *    the trim or drop of its root.
+ *  - Links. A reference stored into a link field must share the root of
+ *    the field's own storage, and a value that holds links is read and
+ *    written in place: a copy of it is pinned, its links are not read and
+ *    it goes nowhere.
+ *  - Flatness. A message type holds no ref or view at any depth and its
+ *    capabilities lie at fixed offsets, which are its descriptor; a
+ *    persistent root's type holds no ref or view.
+ *
+ * This file holds the shape of each type, the message types and their
+ * descriptors, the definitions, the order and bases over the call graph
+ * and the report; lang/roots.c walks one instance for its stacks, roots
+ * and links. Diagnostics are lang.md section 5's, E021 to E026, in the
+ * format of check_error. Decisions where lang.md leaves a rule open are
+ * marked "Decision:". */
+#include <string.h>
+#include "lang/stacks.h"
+
+static const struct node* at(const struct stacks* st, uint32_t n) {
+    return &st->ck->u->nodes[n];
+}
+
+static const struct type* ty(const struct stacks* st, uint32_t t) {
+    return &st->ck->types[t];
+}
+
+/* ---- the shape of a type ------------------------------------------------- */
+
+static uint32_t roundup(uint32_t x, uint32_t a) {
+    return a == 0 ? x : (x + a - 1) / a * a;
+}
+
+struct tinfo* tinfo_get(struct stacks* st, uint32_t t, uint32_t depth);
+
+/* The fields of a rec, or of one variant, laid out as C lays out a struct:
+ * each at the next multiple of its alignment, the whole padded to the
+ * largest. Merges the flags into info and returns the growable parts. */
+static uint32_t tinfo_fields(
+    struct stacks* st, struct tinfo* info, uint32_t fields, uint32_t depth) {
+    uint32_t grows = 0;
+    for (uint32_t p = fields; p != 0; p = at(st, p)->next) {
+        uint32_t            ft = field_type(st->ck, p);
+        const struct tinfo* fi = tinfo_get(st, ft, depth + 1);
+        info->has_ref |= fi->has_ref;
+        info->has_link |= fi->has_link;
+        info->has_cap |= fi->has_cap;
+        if (fi->shape > info->shape) {
+            info->shape = fi->shape;
+        }
+        if (fi->shape == SH_GROW) {
+            grows++;
+        }
+        if (fi->align > info->align) {
+            info->align = fi->align;
+        }
+        info->size = roundup(info->size, fi->align) + fi->size;
+    }
+    info->size = roundup(info->size, info->align);
+    return grows;
+}
+
+static void tinfo_scalar(struct tinfo* info, uint32_t size) {
+    info->shape = SH_FIXED;
+    info->size = size;
+    info->align = size;
+}
+
+static void tinfo_error(
+    struct stacks* st, int code, const char* kind, uint32_t t, const char* why) {
+    char buf[TYPE_STR_MAX];
+    check_error(st->ck, code, kind, "%s %s", type_str(st->ck, t, buf), why);
+}
+
+/* A rec: its fields as a struct. An enum: a byte tag, then the largest
+ * variant at the variants' alignment. Each holds at most one growable
+ * part. */
+static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_t depth) {
+    const struct node* body = at(st, at(st, st->ck->defs[ty(st, t)->a].node)->a);
+    uint32_t           size = 0;
+    info->shape = SH_FIXED;
+    info->align = 1;
+    if (body->kind == N_REC) {
+        if (tinfo_fields(st, info, body->a, depth) > 1) {
+            tinfo_error(st, E_STACKS, "Stacks", t, "has two growable parts");
+        }
+        return;
+    }
+    for (uint32_t v = body->a; v != 0; v = at(st, v)->next) {
+        struct tinfo vi;
+        memset(&vi, 0, sizeof vi);
+        vi.align = 1;
+        if (tinfo_fields(st, &vi, at(st, v)->a, depth) > 1) {
+            tinfo_error(st, E_STACKS, "Stacks", t, "has two growable parts");
+        }
+        info->has_ref |= vi.has_ref;
+        info->has_link |= vi.has_link;
+        info->has_cap |= vi.has_cap;
+        if (vi.shape > info->shape) {
+            info->shape = vi.shape;
+        }
+        if (vi.align > info->align) {
+            info->align = vi.align;
+        }
+        if (vi.size > size) {
+            size = vi.size;
+        }
+    }
+    info->size = roundup(roundup(1, info->align) + size, info->align);
+}
+
+/* The shape, flags and fixed layout of t, computed once. Decision: the
+ * layout is C's with natural alignment, an enum is a byte tag followed by
+ * the largest variant at the variants' alignment, an opt of a value is a
+ * byte tag and the value, an opt of a reference is the reference with 0
+ * for None; a handle (cap, chan, cell, task) is 8 bytes as cell/sys.h
+ * defines one; a link is a 4-byte offset; a view is 16 bytes. A4 emits C
+ * that matches, and the message descriptors below are offsets in it.
+ * Decision: a vec, arr or bound element may not grow (a value grows only
+ * on top of its stack), a rec or variant holds at most one growable part,
+ * and a bound's element is fixed-size, since its capacity is inline. */
+static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uint32_t depth) {
+    const struct type*  ty_ = ty(st, t);
+    const struct tinfo* in;
+    switch (ty_->kind) {
+        case TY_INT:
+        case TY_FLOAT:
+        case TY_U64:
+        case TY_CELL:  tinfo_scalar(info, 8); break;
+        case TY_I32:
+        case TY_U32:
+        case TY_F32:   tinfo_scalar(info, 4); break;
+        case TY_I16:
+        case TY_U16:   tinfo_scalar(info, 2); break;
+        case TY_BYTE:
+        case TY_BOOL:
+        case TY_I8:    tinfo_scalar(info, 1); break;
+        case TY_CAP:
+        case TY_CHAN:
+            tinfo_scalar(info, 8);
+            info->has_cap = 1;
+            break;
+        case TY_TASK: tinfo_scalar(info, 8); break;
+        case TY_REF:
+            tinfo_scalar(info, 8);
+            info->has_ref = 1;
+            break;
+        case TY_VIEW:
+            tinfo_scalar(info, 8);
+            info->size = 16;
+            info->has_ref = 1;
+            break;
+        case TY_LINK:
+            tinfo_scalar(info, 4);
+            info->has_link = 1;
+            break;
+        case TY_OPT:
+            in = tinfo_get(st, ty_->a, depth + 1);
+            *info = *in;
+            if (ty(st, ty_->a)->kind != TY_REF && ty(st, ty_->a)->kind != TY_LINK
+                && ty(st, ty_->a)->kind != TY_VIEW)
+            {
+                info->align = in->align > 1 ? in->align : 1;
+                info->size = roundup(info->align + in->size, info->align);
+            }
+            break;
+        case TY_FIX:
+            in = tinfo_get(st, ty_->a, depth + 1);
+            *info = *in;
+            info->size = in->size * ty_->b;
+            if (in->shape == SH_GROW) {
+                tinfo_error(st, E_STACKS, "Stacks", t, "has growable elements");
+            }
+            break;
+        case TY_BOUND:
+            in = tinfo_get(st, ty_->a, depth + 1);
+            *info = *in;
+            if (in->shape != SH_FIXED) {
+                tinfo_error(st, E_SCHEMA, "Schema", t, "has no inline size");
+            }
+            info->align = in->align > 8 ? in->align : 8;
+            info->size = roundup(8 + in->size * ty_->b, info->align);
+            info->shape = SH_FIXED;
+            break;
+        case TY_ARR:
+        case TY_VEC:
+            in = tinfo_get(st, ty_->a, depth + 1);
+            info->has_ref = in->has_ref;
+            info->has_cap = in->has_cap;
+            info->shape = ty_->kind == TY_VEC ? SH_GROW : SH_SIZED;
+            if (in->shape == SH_GROW) {
+                tinfo_error(st, E_STACKS, "Stacks", t, "has growable elements");
+            }
+            break;
+        case TY_PACKED:
+            in = tinfo_get(st, ty_->a, depth + 1);
+            *info = *in;
+            info->shape = in->shape == SH_GROW ? SH_GROW : SH_SIZED;
+            info->size = 0;
+            info->align = 0;
+            break;
+        case TY_REC:
+        case TY_ENUM: tinfo_def(st, info, t, depth); break;
+        default:
+            tinfo_scalar(info, 0);
+            info->align = 1;
+            break;
+    }
+    if (info->shape != SH_FIXED) {
+        info->size = 0;
+        info->align = 0;
+    }
+}
+
+/* Bounded by TINFO_DEPTH_MAX through definitions; a type that holds
+ * itself without a link or vec between has no layout and is reported. */
+struct tinfo* tinfo_get(struct stacks* st, uint32_t t, uint32_t depth) {
+    struct tinfo* info = &st->tinfo[t];
+    if (info->state == 2) {
+        return info;
+    }
+    if (info->state == 1 || depth > TINFO_DEPTH_MAX) {
+        if (info->state == 1) {
+            tinfo_error(st, E_SCHEMA, "Schema", t, "contains itself");
+        } else {
+            check_error(st->ck, 4, "Limit", "types nest deeper than %u", TINFO_DEPTH_MAX);
+        }
+        info->state = 2;
+        tinfo_scalar(info, 0);
+        info->align = 1;
+        return info;
+    }
+    info->state = 1;
+    struct tinfo computed;
+    memset(&computed, 0, sizeof computed);
+    tinfo_compute(st, &computed, t, depth);
+    computed.state = 2;
+    *info = computed;
+    return info;
+}
+
+int is_varsize(struct stacks* st, uint32_t t) {
+    return tinfo_get(st, t, 0)->shape != SH_FIXED;
+}
+
+int has_ref(struct stacks* st, uint32_t t) {
+    return tinfo_get(st, t, 0)->has_ref;
+}
+
+int has_link(struct stacks* st, uint32_t t) {
+    return tinfo_get(st, t, 0)->has_link;
+}
+
+/* ---- messages: flatness and descriptors ----------------------------------- */
+
+/* The first ref or view among fields; 0 when there is none. */
+static uint32_t first_ref(struct stacks* st, uint32_t t, uint32_t depth);
+
+static uint32_t first_ref_fields(struct stacks* st, uint32_t fields, uint32_t depth) {
+    for (uint32_t p = fields; p != 0; p = at(st, p)->next) {
+        uint32_t r = first_ref(st, field_type(st->ck, p), depth + 1);
+        if (r != 0) {
+            return r;
+        }
+    }
+    return 0;
+}
+
+/* The first ref or view inside t, for the message; 0 when flat. */
+static uint32_t first_ref(struct stacks* st, uint32_t t, uint32_t depth) {
+    const struct type* x = ty(st, t);
+    if (depth > TINFO_DEPTH_MAX || !has_ref(st, t)) {
+        return 0;
+    }
+    switch (x->kind) {
+        case TY_REF:
+        case TY_VIEW: return t;
+        case TY_REC:
+            return first_ref_fields(st, at(st, at(st, st->ck->defs[x->a].node)->a)->a, depth);
+        case TY_ENUM: {
+            const struct node* body = at(st, at(st, st->ck->defs[x->a].node)->a);
+            for (uint32_t v = body->a; v != 0; v = at(st, v)->next) {
+                uint32_t r = first_ref_fields(st, at(st, v)->a, depth);
+                if (r != 0) {
+                    return r;
+                }
+            }
+            return 0;
+        }
+        default: return first_ref(st, x->a, depth + 1);
+    }
+}
+
+/* The capability offsets of t at base, into m. A capability counts only at
+ * a fixed offset: in a rec, a fix, an opt cap, before any variable-size
+ * field. Decision: one inside an enum, arr, vec, packed or bound is
+ * refused, since sv reads the descriptor without reading the value. */
+static void desc_walk(
+    struct stacks* st, struct msg* m, uint32_t msgt, uint32_t t, uint32_t base, uint32_t depth) {
+    const struct type*  x = ty(st, t);
+    const struct tinfo* info = tinfo_get(st, t, 0);
+    char                buf[TYPE_STR_MAX];
+    if (!info->has_cap || depth > TINFO_DEPTH_MAX) {
+        return;
+    }
+    switch (x->kind) {
+        case TY_CAP:
+        case TY_CHAN:
+            if (m->ncaps == CAPS_MAX) {
+                check_error(st->ck, 4, "Limit", "more than %u capabilities in a message", CAPS_MAX);
+                return;
+            }
+            m->caps[m->ncaps++] = base;
+            return;
+        case TY_OPT:
+            if (ty(st, x->a)->kind == TY_CAP || ty(st, x->a)->kind == TY_CHAN) {
+                desc_walk(st, m, msgt, x->a, base, depth + 1);
+                return;
+            }
+            break;
+        case TY_FIX: {
+            const struct tinfo* ei = tinfo_get(st, x->a, 0);
+            for (uint32_t i = 0; i < x->b; i++) {
+                desc_walk(st, m, msgt, x->a, base + i * ei->size, depth + 1);
+            }
+            return;
+        }
+        case TY_REC: {
+            const struct node* body = at(st, at(st, st->ck->defs[x->a].node)->a);
+            uint32_t           off = 0;
+            int                moving = 0;
+            int                late = 0;
+            for (uint32_t p = body->a; p != 0 && !late; p = at(st, p)->next) {
+                uint32_t            ft = field_type(st->ck, p);
+                const struct tinfo* fi = tinfo_get(st, ft, 0);
+                late = fi->has_cap && moving;
+                off = roundup(off, fi->align);
+                if (!late) {
+                    desc_walk(st, m, msgt, ft, base + off, depth + 1);
+                }
+                off += fi->size;
+                moving |= fi->shape != SH_FIXED;
+            }
+            if (!late) {
+                return;
+            }
+            break;
+        }
+        default: break;
+    }
+    check_error(
+        st->ck,
+        E_SCHEMA,
+        "Schema",
+        "a capability in %s has no fixed offset",
+        type_str(st->ck, msgt, buf));
+}
+
+/* A message type, the T of a chan T or of decode T: flat, and its
+ * descriptor computed, once per type. */
+void msg_check(struct stacks* st, uint32_t t) {
+    if (t == TY_ERR || st->msg_seen[t]) {
+        return;
+    }
+    st->msg_seen[t] = 1;
+    uint32_t r = first_ref(st, t, 0);
+    if (r != 0) {
+        char x[TYPE_STR_MAX];
+        char y[TYPE_STR_MAX];
+        check_error(
+            st->ck,
+            E_NOTFLAT,
+            "NotFlat",
+            "%s holds %s",
+            type_str(st->ck, t, x),
+            type_str(st->ck, r, y));
+        return;
+    }
+    if (st->msg_count == MSGS_MAX) {
+        check_error(st->ck, 4, "Limit", "more than %u message types", MSGS_MAX);
+        return;
+    }
+    struct msg* m = &st->msgs[st->msg_count++];
+    memset(m, 0, sizeof *m);
+    m->type = t;
+    desc_walk(st, m, t, t, 0, 0);
+}
+
+/* A chan type met anywhere: its element is a message type. */
+void chan_check(struct stacks* st, uint32_t t) {
+    if (t != TY_ERR && ty(st, t)->kind == TY_CHAN) {
+        msg_check(st, ty(st, t)->a);
+    }
+}
+
+/* ---- definitions --------------------------------------------------------------- */
+
+/* Every type's shape, reported at its definition; chan fields are message
+ * types; a persistent root is flat and a stack; a variable-size global is
+ * a stack. Decision: a fixed-size global is static data and takes no
+ * stack; a persistent root always takes one, since its blob is its stack
+ * (lang.md 3), whether or not its type grows; a persistent root's type
+ * holds no ref or view, since links are the only references inside
+ * persistent data, so the rule that a value stored there holds no
+ * volatile-rooted ref is the link rule. */
+static void walk_defs(struct stacks* st) {
+    struct checker* ck = st->ck;
+    for (uint32_t d = 1; d < ck->def_count; d++) {
+        const struct def* def = &ck->defs[d];
+        st->global_stack[d] = NO_STACK;
+        if (def->state != DS_DONE) {
+            continue; /* not reached under "check file name" */
+        }
+        ck->def = d;
+        ck->stmt = 0;
+        switch (def->kind) {
+            case D_TYPE: {
+                uint32_t t = type_of_def(ck, d);
+                tinfo_get(st, t, 0);
+                const struct node* body = at(st, at(st, def->node)->a);
+                for (uint32_t v = body->a; v != 0; v = at(st, v)->next) {
+                    uint32_t fields = body->kind == N_REC ? v : at(st, v)->a;
+                    for (uint32_t p = fields; p != 0; p = at(st, p)->next) {
+                        chan_check(st, field_type(ck, p));
+                    }
+                    if (body->kind == N_REC) {
+                        break;
+                    }
+                }
+                break;
+            }
+            case D_GLOBAL:
+                if (def->type != TY_ERR) {
+                    chan_check(st, def->type);
+                    if (is_varsize(st, def->type)) {
+                        st->global_stack[d] = st->globals++;
+                    }
+                }
+                break;
+            case D_PERSIST:
+                if (def->type != TY_ERR) {
+                    uint32_t r = first_ref(st, def->type, 0);
+                    if (r != 0) {
+                        char x[TYPE_STR_MAX];
+                        char y[TYPE_STR_MAX];
+                        check_error(
+                            ck,
+                            E_NOTFLAT,
+                            "NotFlat",
+                            "%s holds %s",
+                            type_str(ck, def->type, x),
+                            type_str(ck, r, y));
+                    }
+                    st->global_stack[d] = st->globals++;
+                }
+                break;
+            default: break;
+        }
+    }
+    ck->def = 0;
+}
+
+/* ---- the graph ------------------------------------------------------------------- */
+
+/* The graph nodes in post-order: every callee before its callers, so a
+ * callee's result roots are known when a call is walked, and the reverse
+ * is a topological order for the bases. An explicit stack, as the cycle
+ * search of lang/check.c. */
+static void graph_order(struct stacks* st) {
+    struct checker* ck = st->ck;
+    uint32_t*       stack = st->gstack;
+    uint32_t*       via = ck->work; /* drained after check: free */
+    st->order_count = 0;
+    for (uint32_t root = 1; root < ck->gnode_count; root++) {
+        if (st->ginfo[root].state != 0) {
+            continue;
+        }
+        uint32_t top = 0;
+        stack[0] = root;
+        via[0] = ck->gnodes[root].edges;
+        st->ginfo[root].state = 1;
+        /* Bound: every turn advances one node's edge cursor or pops it. */
+        while (top != UINT32_MAX) {
+            uint32_t e = via[top];
+            if (e == 0) {
+                st->ginfo[stack[top]].state = 2;
+                st->order[st->order_count++] = stack[top];
+                top--;
+                continue;
+            }
+            uint32_t to = ck->edges[e].to;
+            via[top] = ck->edges[e].next;
+            if (st->ginfo[to].state == 0) {
+                top++;
+                stack[top] = to;
+                via[top] = ck->gnodes[to].edges;
+                st->ginfo[to].state = 1;
+            }
+        }
+    }
+}
+
+/* Each callee's base is above everything its callers use at once; the
+ * program's count is the highest base plus need. */
+static void graph_bases(struct stacks* st) {
+    struct checker* ck = st->ck;
+    for (uint32_t i = 1; i < ck->gnode_count; i++) {
+        st->ginfo[i].base = st->globals;
+    }
+    st->count = st->globals;
+    st->count_at = 0;
+    for (uint32_t i = st->order_count; i > 0; i--) {
+        uint32_t            g = st->order[i - 1];
+        const struct ginfo* gi = &st->ginfo[g];
+        for (uint32_t e = ck->gnodes[g].edges; e != 0; e = ck->edges[e].next) {
+            uint32_t to = ck->edges[e].to;
+            if (gi->base + gi->need > st->ginfo[to].base) {
+                st->ginfo[to].base = gi->base + gi->need;
+            }
+        }
+        if (gi->base + gi->need > st->count) {
+            st->count = gi->base + gi->need;
+            st->count_at = g;
+        }
+    }
+    if (st->count > STACKS_MAX) {
+        uint32_t g = st->count_at;
+        ck->def = ck->gnodes[g].kind == G_FN ? ck->gnodes[g].def : st->ginfo[g].bdef;
+        ck->stmt = 0;
+        check_error(ck, E_STACKS, "Stacks", "%u stacks, the limit is %u", st->count, STACKS_MAX);
+        ck->def = 0;
+    }
+}
+
+/* ---- the report -------------------------------------------------------------------- */
+
+static void report_name(struct stacks* st, FILE* out, uint32_t g) {
+    struct checker*     ck = st->ck;
+    const struct gnode* gn = &ck->gnodes[g];
+    const struct ginfo* gi = &st->ginfo[g];
+    char                buf[TYPE_STR_MAX];
+    if (gn->kind == G_BLOCK) {
+        uint32_t tok = ck->defs[gi->bdef].tok;
+        fprintf(out, "block %.*s:%u", tok_len(ck, tok), tok_text(ck, tok), gi->bstmt);
+        if (gi->bord > 1) {
+            fprintf(out, ".%u", gi->bord);
+        }
+        return;
+    }
+    const struct def* def = &ck->defs[gn->def];
+    fprintf(out, "fn %.*s", tok_len(ck, def->tok), tok_text(ck, def->tok));
+    for (uint32_t k = 0; k < def->nvars; k++) {
+        fprintf(
+            out,
+            " %.*s=%s",
+            tok_len(ck, def->vars[k]),
+            tok_text(ck, def->vars[k]),
+            type_str(ck, gn->bindings[k], buf));
+    }
+    for (uint32_t k = 0; k < gn->nblocks; k++) {
+        const struct ginfo* bi = &st->ginfo[block_gnode(ck, gn->blocks[k])];
+        uint32_t            tok = ck->defs[bi->bdef].tok;
+        fprintf(out, " {%.*s:%u", tok_len(ck, tok), tok_text(ck, tok), bi->bstmt);
+        if (bi->bord > 1) {
+            fprintf(out, ".%u", bi->bord);
+        }
+        fputs("}", out);
+    }
+}
+
+/* One line per item: the count, each global and root on a stack, each
+ * instance and block with its stacks and what is on them (lang.md 5).
+ * Decision: an instance is named by its function, each type variable's
+ * binding and the definition and statement each of its blocks is written
+ * in; a block by that place; the items in the order the walk met them. */
+static void report(struct stacks* st, FILE* out) {
+    struct checker* ck = st->ck;
+    fprintf(out, "stacks %u\n", st->count);
+    for (uint32_t d = 1; d < ck->def_count; d++) {
+        if (st->global_stack[d] != NO_STACK) {
+            uint32_t tok = ck->defs[d].tok;
+            fprintf(
+                out,
+                "%s %.*s %u\n",
+                ck->defs[d].kind == D_PERSIST ? "root" : "global",
+                tok_len(ck, tok),
+                tok_text(ck, tok),
+                st->global_stack[d]);
+        }
+    }
+    for (uint32_t g = 1; g < ck->gnode_count; g++) {
+        const struct ginfo* gi = &st->ginfo[g];
+        if (!gi->walked) {
+            continue; /* a declaration, or a block never walked */
+        }
+        report_name(st, out, g);
+        if (gi->need == 0) {
+            fputs(" none\n", out);
+            continue;
+        }
+        fprintf(out, " %u..%u", gi->base, gi->base + gi->need - 1);
+        for (uint32_t i = gi->items; i != 0; i = st->items[i].next) {
+            const struct item* it = &st->items[i];
+            if (it->stack == NO_STACK) {
+                continue;
+            }
+            if (it->tok != 0) {
+                fprintf(
+                    out,
+                    " %.*s=%u",
+                    tok_len(ck, it->tok),
+                    tok_text(ck, it->tok),
+                    gi->base + it->stack);
+            } else {
+                fprintf(out, " tmp=%u", gi->base + it->stack);
+            }
+        }
+        fputc('\n', out);
+    }
+}
+
+/* ---- the driver -------------------------------------------------------------------- */
+
+uint32_t stacks(struct stacks* st, struct checker* ck, FILE* out) {
+    uint32_t errors = ck->errors;
+    st->ck = ck;
+    memset(st->tinfo, 0, sizeof(struct tinfo) * ck->type_count);
+    memset(st->ginfo, 0, sizeof(struct ginfo) * ck->gnode_count);
+    memset(st->msg_seen, 0, sizeof(uint8_t) * ck->type_count);
+    st->item_count = 1; /* index 0 ends a list */
+    st->msg_count = 0;
+    st->globals = 0;
+    walk_defs(st);
+    graph_order(st);
+    for (uint32_t i = 0; i < st->order_count; i++) {
+        uint32_t g = st->order[i];
+        if (ck->gnodes[g].kind == G_FN) {
+            walk_instance(st, g);
+        }
+    }
+    graph_bases(st);
+    if (ck->errors == errors) {
+        report(st, out);
+    }
+    return ck->errors - errors;
+}

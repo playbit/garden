@@ -280,9 +280,9 @@ static uint32_t call_result(
 
 /* A call of a function of the program: its instance for these bindings and
  * blocks, and an edge to it. spawn adds no edge, since the function runs in
- * another cell. */
+ * another cell. The instance is kept on the call node for the stacks pass. */
 static uint32_t call_fn(
-    struct checker* ck, uint32_t d, uint32_t args, uint32_t expected, int spawn) {
+    struct checker* ck, uint32_t n, uint32_t d, uint32_t args, uint32_t expected, int spawn) {
     uint32_t sig = fn_sig(ck, d);
     if (sig == TY_ERR) {
         for (uint32_t a = args; a != 0; a = at(ck, a)->next) {
@@ -310,6 +310,7 @@ static uint32_t call_fn(
         return r;
     }
     uint32_t g = instance_get(ck, d, bindings, blocks, nblocks);
+    ck->ninst[n] = g;
     if (!spawn) {
         edge_add(ck, ck->gnode, g);
     }
@@ -519,7 +520,7 @@ uint32_t check_call(struct checker* ck, uint32_t n, uint32_t expected, uint32_t 
     uint32_t d = names_lookup(ck, tok);
     if (d != 0) {
         if (ck->defs[d].kind == D_FN) {
-            return call_fn(ck, d, e->b, expected, 0);
+            return call_fn(ck, n, d, e->b, expected, 0);
         }
         check_error(ck, 8, "Type", "%.*s is not a function", len, text);
         return TY_ERR;
@@ -543,7 +544,7 @@ uint32_t check_start(struct checker* ck, uint32_t n, int spawn) {
         check_error(ck, 8, "Type", "%s starts a function of the program", spawn ? "spawn" : "go");
         return TY_ERR;
     }
-    uint32_t r = call_fn(ck, d, args, 0, spawn);
+    uint32_t r = call_fn(ck, n, d, args, 0, spawn);
     if (r == TY_ERR) {
         return TY_ERR;
     }

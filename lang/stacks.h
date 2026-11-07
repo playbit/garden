@@ -1,0 +1,169 @@
+/* lang/stacks.h: the memory model of the Garden app language, the static
+ * half of docs/lang.md section 3 (docs/lang_plan.md A3): which values are
+ * fixed-size and which grow, the data stack of every growable value, the
+ * root of every reference, the flatness of messages and persistent roots,
+ * and the descriptor of each message type. lang/stacks.c runs after check
+ * on the checker's arena and reads what it left: the types of every node,
+ * the instances and the call graph. Everything lives in one struct stacks
+ * that main.c carves from the arena beside the checker. */
+#ifndef LANG_STACKS_H
+#define LANG_STACKS_H
+
+#include <stdio.h>
+#include "lang/check.h"
+
+/* ---- limits ----------------------------------------------------------- */
+
+#define STACKS_MAX      64u        /* data stacks of one program (lang.md 3, "Fixed limits") */
+#define ITEMS_MAX       (1u << 16) /* variable-size locals and temporaries of all instances */
+#define MSGS_MAX        256u       /* message types of one program */
+#define CAPS_MAX        16u        /* capability fields of one message type */
+#define TINFO_DEPTH_MAX 64u        /* types nested through definitions */
+
+/* ---- the shape of a type ---------------------------------------------- */
+
+enum shape {
+    SH_FIXED, /* a compile-time size: scalars, handles, references, recs of these */
+    SH_SIZED, /* sized at construction, then frozen: arr, packed, anything holding one */
+    SH_GROW,  /* grows after construction: vec, anything holding one */
+};
+
+struct tinfo {
+    uint8_t  state;    /* 0 new, 1 being computed, 2 done */
+    uint8_t  shape;    /* enum shape */
+    uint8_t  has_ref;  /* a ref or view at any depth: not flat */
+    uint8_t  has_link; /* a link not under a vec or arr: only valid in place */
+    uint8_t  has_cap;  /* a cap or chan at any depth */
+    uint32_t size;     /* bytes, SH_FIXED only; the layout A4's C must reproduce */
+    uint32_t align;
+};
+
+/* ---- roots -------------------------------------------------------------- */
+
+/* The root of a reference: what bounds its target's lifetime (lang.md 2,
+ * "Binding and references"). Ranked by lifetime: 0 lives for the program,
+ * 1 is a parameter, 2 the body's block, deeper blocks deeper, and a
+ * temporary one deeper than the block it is made in. */
+enum root_kind {
+    R_NONE,   /* not a reference, nothing to root */
+    R_STATIC, /* static data, a handle, or raw memory */
+    R_DEF,    /* id = a global or persistent root */
+    R_BIND,   /* id = a binding of the walk: a parameter or local */
+    R_TEMP,   /* id = the rank: a value that dies with its statement */
+};
+
+struct root {
+    uint8_t  kind;
+    uint32_t id;
+};
+
+/* ---- the walk's bindings ------------------------------------------------- */
+
+enum wbind_kind {
+    WB_PARAM_REF, /* a ref or view parameter: its target is the caller's */
+    WB_PARAM_VAL, /* a parameter copied in: a local that dies at return */
+    WB_BLOCK,     /* a fn-typed parameter: only called */
+    WB_LOCAL,     /* let, var, for, if let, an arm, a case, a block's parameter */
+};
+
+struct wbind {
+    uint8_t     kind;
+    uint8_t     pinned; /* a copy of a value that holds links: its links are stale */
+    uint8_t     depth;  /* the scope that ends it: its rank as a root */
+    uint8_t     param;  /* WB_PARAM_*: the index in the parameter list */
+    uint32_t    tok;    /* the name, or 0 when word names it */
+    const char* word;
+    uint32_t    type;
+    uint32_t    stack; /* the stack of a variable-size value, UINT32_MAX for none */
+    struct root root;  /* a reference's root; a value's own binding when it holds references */
+};
+
+/* ---- what an instance and a message type come out as --------------------- */
+
+/* One variable-size local or temporary and its stack, relative to the
+ * instance's base. A4 reads these per instance. */
+struct item {
+    uint32_t tok;   /* the name, or 0 for a temporary */
+    uint32_t node;  /* the binding's name node, or the temporary's expression */
+    uint32_t stack; /* relative to the instance's base */
+    uint32_t next;  /* the instance's next item, 0 at the end */
+};
+
+struct ginfo {
+    uint8_t  state;  /* the post-order search: 0 white, 1 gray, 2 black */
+    uint8_t  walked; /* items are recorded once per graph node */
+    uint8_t  res_static;
+    uint32_t res_mask; /* the ref parameters a returned reference may be rooted in */
+    uint32_t res_def;  /* the global or persistent root one may be rooted in */
+    uint32_t base;     /* the first stack of the instance */
+    uint32_t need;     /* how many it uses at once */
+    uint32_t items;    /* head and tail of its item list */
+    uint32_t items_tail;
+    uint32_t bdef; /* G_BLOCK: the definition and statement the block is written in */
+    uint32_t bstmt;
+    uint32_t bord; /* G_BLOCK: its number among the blocks of that statement, from 1 */
+};
+
+/* The descriptor of a message type: where its capabilities are, in bytes
+ * from the start of the value, for sv to move them (lang.md 3, "Messages
+ * are flat"). */
+struct msg {
+    uint32_t type;
+    uint32_t ncaps;
+    uint32_t caps[CAPS_MAX];
+};
+
+struct stacks {
+    struct checker* ck;
+    struct tinfo    tinfo[TYPES_MAX];
+    struct ginfo    ginfo[GNODES_MAX];
+    struct item     items[ITEMS_MAX];
+    uint32_t        item_count;
+    struct msg      msgs[MSGS_MAX];
+    uint32_t        msg_count;
+    uint8_t         msg_seen[TYPES_MAX]; /* each message type is checked once */
+    uint32_t        order[GNODES_MAX];   /* the graph nodes, callees before callers */
+    uint32_t        order_count;
+    uint32_t        gstack[GNODES_MAX];     /* the search's explicit stack */
+    uint32_t        global_stack[DEFS_MAX]; /* the stack of a global or root, or UINT32_MAX */
+    /* the walk of one instance */
+    struct wbind binds[SCOPE_MAX];
+    uint32_t     bind_count;
+    uint32_t     depth;          /* the scope depth: 1 for parameters, 2 for the body */
+    uint32_t     gnode;          /* the graph node whose stacks are being assigned */
+    uint64_t     used;           /* its stacks holding a live value, one bit each */
+    uint64_t     temps;          /* those holding a temporary of the current statement */
+    uint32_t     need;           /* the highest stack it used, plus one */
+    uint32_t     blocks_in_stmt; /* blocks met in the current statement, for their names */
+    uint32_t     fn_result;      /* the result type of the instance being walked */
+    /* results */
+    uint32_t globals;  /* stacks taken by globals and persistent roots */
+    uint32_t count;    /* the program's stack count */
+    uint32_t count_at; /* the graph node that reaches the count */
+};
+
+/* ---- between lang/stacks.c and lang/roots.c ------------------------------- */
+
+#define NO_STACK  UINT32_MAX /* a binding or item with no stack */
+#define E_ROOT    21         /* RootEscapes */
+#define E_SHRUNK  22         /* Shrunk */
+#define E_LINK    23         /* Link */
+#define E_NOTFLAT 24         /* NotFlat */
+#define E_SCHEMA  25         /* Schema */
+#define E_STACKS  26         /* Stacks */
+
+struct tinfo* tinfo_get(struct stacks* st, uint32_t t, uint32_t depth);
+int           is_varsize(struct stacks* st, uint32_t t);
+int           has_ref(struct stacks* st, uint32_t t);
+int           has_link(struct stacks* st, uint32_t t);
+void          msg_check(struct stacks* st, uint32_t t);  /* a message type: flat, described */
+void          chan_check(struct stacks* st, uint32_t t); /* a chan T met anywhere */
+void          walk_instance(struct stacks* st, uint32_t g);
+
+/* Runs the pass over a checked, clean unit: reports every violation of
+ * lang.md section 3 as a diagnostic in the format of lang.md section 5 and
+ * returns the error count; when it is zero, prints the stack report to out
+ * (lang.md 5, "The stack report"). */
+uint32_t stacks(struct stacks* st, struct checker* ck, FILE* out);
+
+#endif

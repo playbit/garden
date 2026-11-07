@@ -2,7 +2,8 @@
  * (docs/lang_plan.md 2):
  *
  *   lang fmt file.g           prints the canonical rendering of the file
- *   lang check file.g         checks every definition: silent when clean
+ *   lang check file.g         checks every definition: the stack report
+ *                             on stdout when clean (lang.md 5)
  *   lang check file.g name    checks one definition and what it depends on
  *
  * A syntax or check error is one line on stderr in the format of lang.md
@@ -12,7 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "lang/check.h"
+#include "lang/stacks.h"
 
 static int usage(void) {
     fputs("usage: lang fmt file.g | lang check file.g [name]\n", stderr);
@@ -64,7 +65,7 @@ int main(int argc, char** argv) {
     size_t text = (size_t)SRC_MAX + 1 + (size_t)LEX_TOKENS_MAX * sizeof(struct tok)
                 + (size_t)AST_NODES_MAX * sizeof(struct node) + OUT_MAX;
     text = (text + 15) & ~(size_t)15;
-    size_t size = text + (chk ? sizeof(struct checker) : 0);
+    size_t size = text + (chk ? sizeof(struct checker) + sizeof(struct stacks) : 0);
     char*  arena = malloc(size);
     if (arena == NULL) {
         fputs("lang: out of memory\n", stderr);
@@ -90,7 +91,11 @@ int main(int argc, char** argv) {
     } else {
         struct checker* ck = (struct checker*)(void*)(arena + text);
         const char*     only = argc == 4 ? argv[3] : NULL;
+        struct stacks*  st = (struct stacks*)(void*)(ck + 1);
         uint32_t        errors = check(ck, &u, only, only != NULL ? (uint32_t)strlen(only) : 0);
+        if (errors == 0) {
+            errors = stacks(st, ck, stdout);
+        }
         status = errors == UINT32_MAX ? 2 : errors != 0 ? 1 : 0;
     }
     free(arena);

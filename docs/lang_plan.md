@@ -87,7 +87,8 @@ lang/fmt.c        the renderer: one definition per unit, 100 columns, two-space 
 lang/names.c      resolution of top-level names and the hash of each definition
 lang/types.c      types interned in a table; literals typed by context; monomorphization
 lang/check.c      the rules of lang.md 2 and the diagnostics of lang.md 5
-lang/stacks.c     the memory model of lang.md 3: stacks, roots, flatness, descriptors
+lang/stacks.c     the memory model of lang.md 3: shapes, flatness, descriptors, the count
+lang/roots.c      its walk of one instance: stacks assigned, roots, links, shrinking
 lang/co.c         the coroutines of lang.md 4: which functions suspend, their frames
 lang/emit.c       C emission, the sys surface, the generated scheduler
 lang/sys.c        the sys surface: op name to signature
@@ -160,23 +161,30 @@ observed when it is done, what is measured, and what it deletes.
 
 ### A3 Stacks and roots
 
-- **Builds:** the static half of lang.md 3. Which values are fixed-size
-  and which grow; the assignment of every growable value to a data stack
-  so that at most one resizable value is live on a stack and it is on
-  top, with the count computed over the call graph; the 64-stack limit;
-  every reference's root and the rule that a reference may not outlive
-  its root or be stored where it would; a `link` target in the same
-  array or pool; flatness of message types and of values stored into
-  persistent places; the descriptor of each message type.
-- **Observable:** `check` reports, per program, the stack count and per
-  function its stacks. The corpus has the binary tree of lang.md, a
-  reference returned past its root, a reference stored into a value that
-  outlives it, a growable value shrunk under a live reference, two
-  growable locals that would share a stack, a message with a `view` in
-  it.
+- **Builds:** the static half of lang.md 3. Which values are fixed-size,
+  sized and growable; the assignment of every variable-size value to a
+  data stack of its own while it is live, so that the growable one on a
+  stack is on top, with each instance's stacks numbered from a base above
+  its callers' and the count computed over the call graph; the 64-stack
+  limit; every reference's root and the rule that a reference may not
+  outlive its root, be stored where it would, or be kept across a trim
+  of it; a `link` target in the same array or pool, and a copy of a value
+  with links pinned; flatness of message types and of persistent roots;
+  the descriptor of each message type, its capabilities' offsets.
+- **Observable:** `check` prints, when the program is clean, the stack
+  report of lang.md 5 on stdout: the program's count, each root and
+  global's stack, each instance's stacks and what is on them. The corpus
+  has the binary tree of lang.md with its report, a reference returned
+  past its root, a reference stored into a value that outlives it, a
+  growable value shrunk under a live reference, two growable locals live
+  at once (two stacks), a message with a `view` in it, a link across
+  arrays, a volatile reference linked from a persistent root, a program
+  over the stack limit.
 - **Why it is its own step:** this is where the memory model meets real
   programs. If the one-resizable-on-top rule rejects programs the examples
-  need, the design changes here, before any code is emitted.
+  need, the design changes here, before any code is emitted. Done
+  2026-11-06: the rules held on every example; what they left open is
+  settled in lang.md 3, "What the compiler settles".
 
 ### A4 C emission and hello
 
