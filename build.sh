@@ -47,6 +47,24 @@ COMMON="-std=c11 -ffreestanding -nostdlib -nostdlibinc -fno-builtin -fno-stack-p
 CELL_TARGET="--target=aarch64-unknown-none-elf -march=armv8.2-a+fp16+dotprod+rcpc+crypto -ffp-contract=off"
 SV_TARGET="--target=aarch64-linux-gnu"
 
+LOG_LABEL=
+_begin() {
+  SECONDS=0
+  LOG_LABEL="$*"
+  [ -t 1 ] && printf ">> %s ... " "$LOG_LABEL" || echo ">> $LOG_LABEL"
+}
+_end() {
+  [ -t 1 ] || return 0;
+  [ $# -eq 0 ] || LOG_LABEL="$*";
+  local x=; [ $SECONDS -eq 0 ] || x=" ($SECONDS s)";
+  printf "\r\033[K>> %s$x ✓\n" "$LOG_LABEL";
+}
+
+_filesize() {
+  # printf "%s B" $(wc -c < "$1" | tr -d ' ');
+  ls -lh "$1" | awk '{print $5}'
+}
+
 # compile <flags> <source> <object>
 compile() {
   mkdir -p "$(dirname "$3")"
@@ -75,37 +93,45 @@ fi
 # cell flags, which they take from CELL_CC.
 mkdir -p _build
 # shellcheck disable=SC2046
-$CC -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+_begin "build _build/lang"
+$CC -std=c11 -O1 -g -Wall -Wextra -Werror \
+  -fsanitize=address,undefined -fno-sanitize-recover=all \
   -I. $(ls lang/*.c) -o _build/lang
-echo "built _build/lang"
+_end "built _build/lang ($(_filesize _build/lang))"
+
+_begin "test _build/lang"
 CELL_CC="$CC $CELL_TARGET $COMMON" lang/test.sh
+_end
 
 # ---- format code ---------------------------------------------------------
 # Run clang-format when available and source is managed by git.
 # Note: check .git as any file, not just dir, to support worktrees.
 [ -e .git ] && command -v clang-format >/dev/null && {
-  printf "%s" "Running tools/format.sh ... "
+  _begin "tools/format.sh"
   bash tools/format.sh
-  echo "done."
+  _end
 }
 
 # ---- cell runtime --------------------------------------------------------
 # The runtime is built with -mgeneral-regs-only (no FP/SIMD in the runtime,
 # AGENTS.md section 5); apps are not, they may use SIMD.
 CELL_OBJS=""
+_begin "compile cell runtime objects"
 for src in cell/*.c cell/*.S; do
   [ -e "$src" ] || continue
   obj="_build/obj/${src%.*}.o"
   compile "$CELL_TARGET $COMMON -mgeneral-regs-only" "$src" "$obj"
   CELL_OBJS="$CELL_OBJS $obj"
 done
+_end
 
 # ---- apps ----------------------------------------------------------------
 # One source file per app, apps/<name>.c, linked with the runtime.
 # link_app <name> <object>: the image _build/apps/<name>.bin from the object
 # and the runtime.
 link_app() {
-  elf="_build/$1.elf"
+  local elf="_build/$1.elf"
+  local exe="$3"
   # shellcheck disable=SC2086
   $CC $CELL_TARGET -nostdlib -fuse-ld=lld -T cell/cell.ld $CELL_OBJS "$2" -o "$elf"
   # _start must be the first byte of the image (idea.md: entry = CELL_RAM_IPA).
@@ -115,16 +141,20 @@ link_app() {
     exit 1
   fi
   mkdir -p _build/apps
-  $OBJCOPY -O binary "$elf" "_build/apps/$1.bin"
-  echo "built _build/apps/$1.bin ($(wc -c < "_build/apps/$1.bin" | tr -d ' ') bytes)"
+  $OBJCOPY -O binary "$elf" "$exe"
 }
+
 for src in apps/*.c; do
   [ -e "$src" ] || continue
   name="$(basename "$src" .c)"
+  exe="_build/apps/$name.bin"
+  _begin "build $exe"
   obj="_build/obj/apps/$name.o"
   compile "$CELL_TARGET $COMMON" "$src" "$obj"
-  link_app "$name" "$obj"
+  link_app "$name" "$obj" "$exe"
+  _end "built $exe ($(_filesize "$exe"))"
 done
+
 # An app in the app language, apps/<name>.g, through its C in
 # _build/obj/apps/<name>.g.c to _build/apps/<name>.g.bin (docs/lang_plan.md
 # A4): the image keeps the .g, so that a C app and its twin in the
@@ -132,14 +162,18 @@ done
 for src in apps/*.g; do
   [ -e "$src" ] || continue
   name="$(basename "$src" .g).g"
+  exe="_build/apps/$name.bin"
+  _begin "build $exe"
   mkdir -p _build/obj/apps
   _build/lang build "$src" > "_build/obj/apps/$name.c"
   obj="_build/obj/apps/$name.o"
   compile "$CELL_TARGET $COMMON" "_build/obj/apps/$name.c" "$obj"
-  link_app "$name" "$obj"
+  link_app "$name" "$obj" "$exe"
+  _end "built $exe ($(_filesize "$exe"))"
 done
 
 # ---- sv ------------------------------------------------------------------
+_begin "build _build/sv"
 SV_OBJS=""
 for src in sv/*.c sv/*.S; do
   [ -e "$src" ] || continue
@@ -162,13 +196,15 @@ if [ -n "$undef" ]; then
   echo "$undef" >&2
   exit 1
 fi
-echo "built _build/sv ($(wc -c < _build/sv | tr -d ' ') bytes, static, no interpreter)"
+_end "built _build/sv ($(_filesize _build/sv))"
 
 # ---- the Garden image: initramfs and the VZ runner (macOS only) ------------
+
 if [ "$(uname -s)" != Darwin ]; then
-  echo "build.sh: not macOS: skipping _build/initramfs.cpio and _build/vzrun"
+  echo "$0: not macOS: skipping _build/initramfs.cpio and _build/vzrun"
   exit 0
 fi
+
 # The kernel, and the initramfs writer with it, are linux/build.sh's: the one
 # script that knows about the kernel (docs/m1.md 1.1).
 if [ ! -x _build/linux/gen_init_cpio ] || [ ! -f _build/linux/Image ] \
@@ -176,11 +212,13 @@ if [ ! -x _build/linux/gen_init_cpio ] || [ ! -f _build/linux/Image ] \
   echo "build.sh: no kernel, or linux/garden.config changed: running linux/build.sh"
   linux/build.sh
 fi
+
 # /init is sv; the images are under /apps; /garden is where sv mounts the
 # virtio-fs share. /dev/console is static because the kernel opens it for
 # init before anything is mounted; every other node comes from the devtmpfs
 # sv mounts on /dev, since the kernel mounts none for an initramfs
 # (docs/m1.md 1.2, docs/m2.md 8).
+_begin "build _build/initramfs.cpio"
 {
   echo "dir /dev 0755 0 0"
   echo "nod /dev/console 0600 0 0 c 5 1"
@@ -192,7 +230,8 @@ fi
   done
 } > _build/initramfs.list
 _build/linux/gen_init_cpio _build/initramfs.list > _build/initramfs.cpio
-echo "built _build/initramfs.cpio ($(wc -c < _build/initramfs.cpio | tr -d ' ') bytes)"
+_end "built _build/initramfs.cpio ($(_filesize _build/initramfs.cpio))"
+
 # Rebuilt only when its source changed: swiftc takes seconds. Ad-hoc signed
 # with the virtualization entitlement, without which the framework refuses.
 if [ ! -x _build/vzrun ] || [ tools/vzrun.swift -nt _build/vzrun ] \
@@ -201,15 +240,18 @@ if [ ! -x _build/vzrun ] || [ tools/vzrun.swift -nt _build/vzrun ] \
     echo "build.sh: swiftc not found (xcode-select --install)" >&2
     exit 1
   fi
+  _begin "build _build/vzrun"
   swiftc -O tools/vzrun.swift -o _build/vzrun
   codesign --force --sign - --entitlements tools/vzrun.entitlements _build/vzrun
-  echo "built _build/vzrun"
+  _end "built _build/vzrun ($(_filesize _build/vzrun))"
 fi
+
 # The store: a sparse disk image that vzrun attaches as a virtio-blk device
 # and sv keeps its own layout on (docs/m2.md 2): 8193 extents of 2 MiB, the
 # first for metadata. Created empty once; sv formats it on the first boot;
 # deleting it wipes the store.
 if [ ! -f _build/store.img ]; then
+  _begin "create _build/store.img"
   dd if=/dev/zero of=_build/store.img bs=2097152 count=0 seek=8193 2>/dev/null
-  echo "created _build/store.img (sparse, 8193 extents of 2 MiB)"
+  _end "created _build/store.img (sparse, 8193 extents of 2 MiB)"
 fi
