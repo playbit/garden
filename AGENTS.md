@@ -245,7 +245,7 @@ anywhere: no packages, no init system, no shell inside the image.
   (docs/m4.md 2). `compositor=<cell>` gives that cell the Display, which
   it finds in the first message on its boot endpoint, and `frames=<n>`
   writes the first n presented frames to `_build/frames/<n>.png` with
-  their hashes on the console. `apps/fb` with `compositor=0` presents
+  their hashes on the console. `apps/framebuffer` with `compositor=0` presents
   sixty frames of a moving gradient and prints when each was shown, with
   `display=1` in the window, without it on the memory display.
   `tools/corrupt.sh extent <n>` and `tools/corrupt.sh super <A|B|newer>`
@@ -303,8 +303,9 @@ can read in one sitting to a dependency.
     the kernel's `arch/arm64/tools/gen-kernel-hwcaps.sh` uses GNU sed's `\+`,
     which BSD sed turns into a silently wrong header); flex and bison as
     shipped with the Xcode Command Line Tools; `curl`, `shasum` and
-    `hdiutil` from macOS. Homebrew LLVM 22 ships lld as its own formula
-    (`lld`). The kernel's host programs also include three libc headers
+    `hdiutil` from macOS. Homebrew LLVM ships lld as its own formula
+    (`lld`), which has to be the same version: a `brew upgrade` of one
+    without the other leaves `ld.lld` unable to load. The kernel's host programs also include three libc headers
     macOS lacks, which `linux/host/` provides: `byteswap.h`, `endian.h`,
     and an `elf.h` that is the kernel's own UAPI `<linux/elf.h>` plus the
     few names it lacks (the tree's `include/uapi` is on `HOSTCFLAGS` for

@@ -774,9 +774,9 @@ The display line gained the plane, `plane 35`; `apps/space`'s flush came
 `apps/ping` with `apps/pong` 103,714 ns per round trip. `sv` is 56,016
 bytes and the kernel 4,585,480.
 
-## 2026-11-07, M4 step 2, the Display object and apps/fb
+## 2026-11-07, M4 step 2, the Display object and apps/framebuffer
 
-`compositor=0` gives `apps/fb` the Display as the capability in the first
+`compositor=0` gives `apps/framebuffer` the Display as the capability in the first
 message on its boot endpoint; it maps both frame buffers, paints a moving
 gradient into the one the display is not showing, presents it and waits
 for `SYS_EVENT_FRAME`, sixty times; `frames=3` makes `sv` write the first
@@ -794,7 +794,7 @@ image as step 1; the Garden kernel with epoll and timerfd.
 | the first paint of a buffer | 2.5 to 2.9 ms with the buffers in whole blocks; 15 and 28 ms when the memslot ended inside a block |
 | a later paint of 1280 × 800 | 0.25 to 2.5 ms |
 | the dumped frames' hashes | `8f5b8ab82faca18a`, `aa3bf43029438a4b`, `78acfeba66dbff0f`, the same headless, on the device and over three boots |
-| `apps/fb` | sixty frames in 1.02 to 1.08 s, exit 0, 672 exits (789 with the dumps) |
+| `apps/framebuffer` | sixty frames in 1.02 to 1.08 s, exit 0, 672 exits (789 with the dumps) |
 | `apps/hello`, `apps/ping` with `apps/pong`, `apps/space`, `apps/board`, `apps/channel` with `apps/wait`, `apps/race` | 30,109 ns per sync round trip; 102,389 ns per round trip; the rest unchanged |
 
 The first form of this step mapped the device's dumb buffers into the
