@@ -1,0 +1,436 @@
+%YAML 1.2
+---
+# The Garden app language, glang (docs/lang.md). The words, literals and
+# punctuation follow lang/lex.c exactly; the type words follow lang/sys.c
+# and lang/types.c, the builtins the table at the top of lang/sys.c.
+# syntax_test_glang.g beside this file is the test.
+name: glang
+scope: source.glang
+version: 2
+
+file_extensions:
+  - g
+
+variables:
+  lower: '[a-z][a-z0-9]*'
+  upper: '[A-Z][A-Za-z0-9]*'
+  wordend: '(?![A-Za-z0-9])'
+  primitive: '(?:int|byte|float|bool|i8|i16|i32|u16|u32|u64|f32|cell)'
+  typector: '(?:fix|arr|bound|vec|view|link|opt|packed|cap|chan|task)'
+  builtin: >-
+    (?x:write|exit|clock|nop|ticks|hz|memcreate|map|drop|trunc|sendraw
+    |send|recv|close|channel|endpoint|print|push|trim|decode|commit)
+
+contexts:
+  prototype:
+    - include: comments
+
+  main:
+    - include: definitions
+    - include: expressions
+
+  comments:
+    - match: '--'
+      scope: punctuation.definition.comment.glang
+      push:
+        - meta_include_prototype: false
+        - meta_scope: comment.line.double-dash.glang
+        - match: '$\n?'
+          pop: 1
+
+  ## Definitions: fn, type, global, persist
+
+  definitions:
+    - match: '\braw{{wordend}}'
+      scope: storage.modifier.raw.glang
+    - match: '\b(fn)\s+({{lower}}){{wordend}}'
+      captures:
+        1: keyword.declaration.function.glang
+        2: entity.name.function.glang
+      push: fn-param-name
+    - match: '\b(type)\s+({{upper}})'
+      captures:
+        1: keyword.declaration.type.glang
+        2: entity.name.type.glang
+      push: type-def
+    - match: '\b(global|persist)\s+({{lower}}){{wordend}}'
+      captures:
+        1: keyword.declaration.variable.glang
+        2: entity.name.variable.glang
+      push: global-def
+
+  # fn name a int, b int -> int = body;
+  # A parameter is a name and an optional type; parameters end at "->",
+  # at "=" before the body, or at ";" for a declaration without one.
+  fn-param-name:
+    - meta_scope: meta.function.glang
+    - include: fn-signature-end
+    - match: '{{lower}}{{wordend}}'
+      scope: variable.parameter.glang
+      set: fn-param-type
+    - include: invalid-words
+
+  fn-param-type:
+    - meta_scope: meta.function.glang
+    - include: fn-signature-end
+    - match: ','
+      scope: punctuation.separator.parameters.glang
+      set: fn-param-name
+    - include: types
+
+  fn-result:
+    - meta_scope: meta.function.glang
+    - match: '(?==)'
+      pop: 1
+    - match: ';'
+      scope: punctuation.terminator.glang
+      pop: 1
+    - match: ','
+      scope: punctuation.separator.results.glang
+    - include: types
+
+  fn-signature-end:
+    - match: '->'
+      scope: punctuation.separator.result.glang
+      set: fn-result
+    - match: '(?==)'
+      pop: 1
+    - match: ';'
+      scope: punctuation.terminator.glang
+      pop: 1
+
+  # type Name = rec a int, b float;
+  # type Name = enum A x int | B | C y float, z float;
+  type-def:
+    - meta_scope: meta.type.glang
+    - match: '='
+      scope: keyword.operator.assignment.glang
+    - match: '\brec{{wordend}}'
+      scope: keyword.declaration.struct.glang
+      set: rec-field-name
+    - match: '\benum{{wordend}}'
+      scope: keyword.declaration.enum.glang
+      set: enum-variant
+    - match: ';'
+      scope: punctuation.terminator.glang
+      pop: 1
+    - include: types
+
+  rec-field-name:
+    - meta_scope: meta.type.glang meta.struct.glang
+    - match: ';'
+      scope: punctuation.terminator.glang
+      pop: 1
+    - match: '{{lower}}{{wordend}}'
+      scope: variable.other.member.glang
+      set: rec-field-type
+    - include: invalid-words
+
+  rec-field-type:
+    - meta_scope: meta.type.glang meta.struct.glang
+    - match: ';'
+      scope: punctuation.terminator.glang
+      pop: 1
+    - match: ','
+      scope: punctuation.separator.fields.glang
+      set: rec-field-name
+    - include: types
+
+  enum-variant:
+    - meta_scope: meta.type.glang meta.enum.glang
+    - match: ';'
+      scope: punctuation.terminator.glang
+      pop: 1
+    - match: '{{upper}}'
+      scope: entity.name.constant.variant.glang
+      set: variant-field-name
+    - include: invalid-words
+
+  variant-field-name:
+    - meta_scope: meta.type.glang meta.enum.glang
+    - include: variant-end
+    - match: '{{lower}}{{wordend}}'
+      scope: variable.other.member.glang
+      set: variant-field-type
+    - include: invalid-words
+
+  variant-field-type:
+    - meta_scope: meta.type.glang meta.enum.glang
+    - include: variant-end
+    - match: ','
+      scope: punctuation.separator.fields.glang
+      set: variant-field-name
+    - include: types
+
+  variant-end:
+    - match: ';'
+      scope: punctuation.terminator.glang
+      pop: 1
+    - match: '\|'
+      scope: punctuation.separator.variants.glang
+      set: enum-variant
+
+  # global count int = 0;  persist doc Doc 4;
+  global-def:
+    - meta_scope: meta.variable.glang
+    - match: '(?==)'
+      pop: 1
+    - match: ';'
+      scope: punctuation.terminator.glang
+      pop: 1
+    - match: '\b(?:align|section){{wordend}}'
+      scope: storage.modifier.glang
+    - include: strings
+    - include: numbers
+    - include: types
+
+  ## Types
+
+  types:
+    - match: '\b{{primitive}}{{wordend}}'
+      scope: storage.type.primitive.glang
+    - match: '\bref{{wordend}}'
+      scope: storage.modifier.reference.glang
+    - match: '\b{{typector}}{{wordend}}'
+      scope: storage.type.glang
+    - match: '{{upper}}'
+      scope: support.type.glang
+    - include: numbers
+    # (fn T -> bool): the type of a parameter that receives a block
+    - match: '\('
+      scope: punctuation.section.parens.begin.glang
+      push: fn-type
+    - include: invalid-words
+
+  fn-type:
+    - meta_scope: meta.function-type.glang
+    - match: '\)'
+      scope: punctuation.section.parens.end.glang
+      pop: 1
+    - include: unclosed
+    - match: '\bfn{{wordend}}'
+      scope: keyword.declaration.function.glang
+    - match: '->'
+      scope: punctuation.separator.result.glang
+    - match: ','
+      scope: punctuation.separator.glang
+    - include: types
+
+  ## Expressions and statements
+
+  expressions:
+    - include: strings
+    - include: numbers
+    - include: bindings
+    - include: asm
+    - include: keywords
+    - include: types-in-expressions
+    - include: constants
+    - include: words
+    - include: operators
+    - include: punctuation
+    - include: blocks
+    - match: '\S'
+      scope: invalid.illegal.character.glang
+
+  # let x = e;  var x = e;  let a, b = f;  if let x = e then ...
+  bindings:
+    - match: '\b(let|var){{wordend}}'
+      scope: keyword.declaration.variable.glang
+      push: binding-names
+
+  binding-names:
+    - match: '{{lower}}{{wordend}}'
+      scope: variable.other.readwrite.glang
+    - match: ','
+      scope: punctuation.separator.glang
+    - match: '(?=\S)'
+      pop: 1
+
+  keywords:
+    - match: '\b(?:if|then|else|for|in|loop|while|match|select|default){{wordend}}'
+      scope: keyword.control.conditional.glang
+    - match: '\b(?:break|continue|return|from){{wordend}}'
+      scope: keyword.control.flow.glang
+    - match: '\b(?:try|go|await|spawn){{wordend}}'
+      scope: keyword.control.flow.glang
+    - match: '\b(?:assert|panic){{wordend}}'
+      scope: keyword.other.glang
+    - match: '\bcopy{{wordend}}'
+      scope: keyword.operator.word.glang
+    - match: '\b(?:raw|at|align|section){{wordend}}'
+      scope: storage.modifier.glang
+    - match: '\bfn{{wordend}}'
+      scope: keyword.declaration.function.glang
+    - match: '\btype{{wordend}}'
+      scope: keyword.declaration.type.glang
+    - match: '\brec{{wordend}}'
+      scope: keyword.declaration.struct.glang
+    - match: '\benum{{wordend}}'
+      scope: keyword.declaration.enum.glang
+    - match: '\b(?:global|persist){{wordend}}'
+      scope: keyword.declaration.variable.glang
+
+  # A type word written as a value: vec Node is an empty vec, fix 4 int an
+  # array of zeros, ref place a reference.
+  types-in-expressions:
+    - match: '\b{{primitive}}{{wordend}}'
+      scope: storage.type.primitive.glang
+    - match: '\bref{{wordend}}'
+      scope: storage.modifier.reference.glang
+    - match: '\b{{typector}}{{wordend}}'
+      scope: storage.type.glang
+
+  constants:
+    - match: '\b(?:true|false){{wordend}}'
+      scope: constant.language.boolean.glang
+    - match: '\b(?:Some|None){{wordend}}'
+      scope: constant.language.option.glang
+    - match: '\bit{{wordend}}'
+      scope: variable.language.glang
+
+  words:
+    - include: invalid-words
+    - match: '\b{{builtin}}{{wordend}}'
+      scope: support.function.builtin.glang
+    - match: '(\.)({{lower}}){{wordend}}'
+      captures:
+        1: punctuation.accessor.glang
+        2: variable.other.member.glang
+    - match: '\b{{upper}}'
+      scope: support.type.glang
+    - match: '\b{{lower}}{{wordend}}'
+      scope: variable.other.glang
+
+  # The lexer refuses a lower word with a capital in it.
+  invalid-words:
+    - match: '\b[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*'
+      scope: invalid.illegal.name.glang
+
+  operators:
+    - match: '=>'
+      scope: punctuation.separator.arm.glang
+    - match: '->'
+      scope: punctuation.separator.result.glang
+    - match: '\.\.'
+      scope: keyword.operator.range.glang
+    - match: '==|!=|<=|>=|<|>'
+      scope: keyword.operator.comparison.glang
+    - match: '&&|\|\||!'
+      scope: keyword.operator.logical.glang
+    - match: '='
+      scope: keyword.operator.assignment.glang
+    - match: '[-+*/%]'
+      scope: keyword.operator.arithmetic.glang
+    - match: '\|'
+      scope: punctuation.separator.variants.glang
+
+  punctuation:
+    - match: ';'
+      scope: punctuation.terminator.glang
+    - match: ','
+      scope: punctuation.separator.glang
+    - match: '\.'
+      scope: punctuation.accessor.glang
+    - match: '\('
+      scope: punctuation.section.parens.begin.glang
+      push: parens
+    - match: '\)'
+      scope: invalid.illegal.stray.glang
+    - match: '\['
+      scope: punctuation.section.brackets.begin.glang
+      push: brackets
+    - match: '\]'
+      scope: invalid.illegal.stray.glang
+
+  parens:
+    - meta_scope: meta.group.glang
+    - match: '\)'
+      scope: punctuation.section.parens.end.glang
+      pop: 1
+    - include: unclosed
+    - include: expressions
+
+  brackets:
+    - meta_scope: meta.brackets.glang
+    - match: '\]'
+      scope: punctuation.section.brackets.end.glang
+      pop: 1
+    - include: unclosed
+
+  # A ";" never stands directly inside parentheses or brackets (one inside
+  # a block there is the block's), so one that does ends the unclosed group
+  # and the statement goes on being highlighted as one.
+  unclosed:
+    - match: '(?=;)'
+      pop: 1
+    - include: expressions
+
+  blocks:
+    - match: '\{'
+      scope: punctuation.section.block.begin.glang
+      push: block
+    - match: '\}'
+      scope: invalid.illegal.stray.glang
+
+  block:
+    - meta_scope: meta.block.glang
+    - match: '\}'
+      scope: punctuation.section.block.end.glang
+      pop: 1
+    - include: expressions
+
+  ## Literals
+
+  numbers:
+    - match: '\b(0x)([0-9a-fA-F]+){{wordend}}'
+      scope: constant.numeric.integer.hexadecimal.glang
+      captures:
+        1: constant.numeric.base.glang
+    - match: '\b\d+\.\d+{{wordend}}'
+      scope: constant.numeric.float.decimal.glang
+    - match: '\b\d+{{wordend}}'
+      scope: constant.numeric.integer.decimal.glang
+    # 12ab, 0x, 1.5x: a number run into letters is one lexical error.
+    - match: '\b\d[A-Za-z0-9]*(?:\.\d[A-Za-z0-9]*)?'
+      scope: invalid.illegal.numeric.glang
+
+  strings:
+    - match: '"'
+      scope: punctuation.definition.string.begin.glang
+      push: string
+
+  string:
+    - meta_include_prototype: false
+    - meta_scope: string.quoted.double.glang
+    - match: '"'
+      scope: punctuation.definition.string.end.glang
+      pop: 1
+    - match: '\\.'
+      scope: constant.character.escape.glang
+    # A line end before the closing quote is a lexical error.
+    - match: '$\n?'
+      scope: invalid.illegal.unterminated-string.glang
+      pop: 1
+
+  # asm "msr sctlr_el1, {v}" v;  operands are bound by name
+  asm:
+    - match: '\b(asm)\s*(")'
+      captures:
+        1: keyword.other.asm.glang
+        2: punctuation.definition.string.begin.glang
+      push: asm-string
+
+  asm-string:
+    - meta_include_prototype: false
+    - meta_scope: string.quoted.double.glang
+    - match: '"'
+      scope: punctuation.definition.string.end.glang
+      pop: 1
+    - match: '\\.'
+      scope: constant.character.escape.glang
+    - match: '\{[a-z][a-z0-9]*\}'
+      scope: constant.other.placeholder.glang
+    - match: '$\n?'
+      scope: invalid.illegal.unterminated-string.glang
+      pop: 1

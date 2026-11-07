@@ -1,0 +1,7 @@
+// The renderer's layout (docs/lang.md 2): two-space indentation, lines up
+// to 100 columns.
+{
+    "tab_size": 2,
+    "translate_tabs_to_spaces": true,
+    "rulers": [100],
+}

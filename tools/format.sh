@@ -32,7 +32,8 @@ clang-format \
     $(listfiles '*.c' '*.h')
 
 # .g files take their canonical rendering (docs/lang.md 2, "Syntax"), except
-# the compiler's tests, whose shapes are the point.
+# the compiler's tests and the editor syntax's test, whose shapes are the
+# point.
 dry=0
 verbose=0
 for arg in "$@"; do
@@ -40,7 +41,7 @@ for arg in "$@"; do
   [ "$arg" = --verbose ] && verbose=1
 done
 status=0
-for f in $(listfiles '*.g' ':!lang/test/*'); do
+for f in $(listfiles '*.g' ':!lang/test/*' ':!tools/sublime-text/*'); do
   if [ ! -x _build/lang ]; then
     echo "$0: warning: no _build/lang to format glang files (run ./build.sh) -- skipping glang files" >&2
     break

@@ -1,0 +1,150 @@
+-- SYNTAX TEST "Packages/Garden/glang.sublime-syntax"
+-- The scopes of tools/sublime-text/glang.sublime-syntax on every kind of
+-- token of lang/lex.c: each line is followed by the scopes its tokens get.
+-- Not canonical glang, and not meant to be: tools/format.sh leaves it alone.
+
+-- a comment, with fn and 12ab in it
+-- <- comment.line.double-dash.glang
+--                 ^^ comment.line.double-dash.glang
+type Item = rec id int, w float;
+-- <- keyword.declaration.type.glang
+--   ^^^^ entity.name.type.glang
+--          ^^^ keyword.declaration.struct.glang
+--              ^^ variable.other.member.glang
+--                 ^^^ storage.type.primitive.glang
+--                    ^ punctuation.separator.fields.glang
+--                      ^ variable.other.member.glang
+--                        ^^^^^ storage.type.primitive.glang
+--                             ^ punctuation.terminator.glang
+type Node = rec key int, left opt link Node, right opt link Node;
+--                       ^^^^ variable.other.member.glang
+--                            ^^^ storage.type.glang
+--                                ^^^^ storage.type.glang
+--                                     ^^^^ support.type.glang
+type Shape = enum Circle r float | Rect w float, h float | Dot;
+--           ^^^^ keyword.declaration.enum.glang
+--                ^^^^^^ entity.name.constant.variant.glang
+--                       ^ variable.other.member.glang
+--                               ^ punctuation.separator.variants.glang
+--                                 ^^^^ entity.name.constant.variant.glang
+--                                               ^ variable.other.member.glang
+--                                                         ^^^ entity.name.constant.variant.glang
+--                                                            ^ punctuation.terminator.glang
+fn mul a int, b int -> int = a * b;
+-- <- keyword.declaration.function.glang
+-- ^^^ entity.name.function.glang
+--     ^ variable.parameter.glang
+--            ^ variable.parameter.glang
+--                  ^^ punctuation.separator.result.glang
+--                         ^ keyword.operator.assignment.glang
+--                             ^ keyword.operator.arithmetic.glang
+fn send ch cap Channel, msg view byte, gift opt cap Any;
+--      ^^ variable.parameter.glang
+--         ^^^ storage.type.glang
+--             ^^^^^^^ support.type.glang
+--                      ^^^ variable.parameter.glang
+--                          ^^^^ storage.type.glang
+--                               ^^^^ storage.type.primitive.glang
+--                                     ^^^^ variable.parameter.glang
+--                                                     ^ punctuation.terminator.glang
+fn filter xs view T, keep (fn T -> bool) -> vec T;
+--                   ^^^^ variable.parameter.glang
+--                        ^ punctuation.section.parens.begin.glang
+--                         ^^ keyword.declaration.function.glang
+--                                 ^^^^ storage.type.primitive.glang
+--                                     ^ punctuation.section.parens.end.glang
+--                                          ^^^ storage.type.glang
+fn same x, y = x == y;
+--      ^ variable.parameter.glang
+--         ^ variable.parameter.glang
+--               ^^ keyword.operator.comparison.glang
+global count int = 0;
+-- <- keyword.declaration.variable.glang
+--     ^^^^^ entity.name.variable.glang
+--                 ^ constant.numeric.integer.decimal.glang
+persist doc Doc 4;
+-- <- keyword.declaration.variable.glang
+--      ^^^ entity.name.variable.glang
+--          ^^^ support.type.glang
+--              ^ constant.numeric.integer.decimal.glang
+raw fn barrier = asm "dsb sy; msr x, {v}\n" v;
+-- <- storage.modifier.raw.glang
+--     ^^^^^^^ entity.name.function.glang
+--               ^^^ keyword.other.asm.glang
+--                   ^^^^ string.quoted.double.glang
+--                                   ^^^ constant.other.placeholder.glang
+--                                      ^^ constant.character.escape.glang
+fn main = {
+-- ^^^^ entity.name.function.glang
+--        ^ punctuation.section.block.begin.glang
+  let a, b = f 0x1F 2.5;
+--^^^ keyword.declaration.variable.glang
+--    ^ variable.other.readwrite.glang
+--       ^ variable.other.readwrite.glang
+--             ^^ constant.numeric.base.glang
+--               ^^ constant.numeric.integer.hexadecimal.glang
+--                  ^^^ constant.numeric.float.decimal.glang
+  var pool = vec Node;
+--^^^ keyword.declaration.variable.glang
+--    ^^^^ variable.other.readwrite.glang
+--           ^^^ storage.type.glang
+--               ^^^^ support.type.glang
+  var cur = ref pool[0];
+--          ^^^ storage.modifier.reference.glang
+--                  ^ punctuation.section.brackets.begin.glang
+--                   ^ meta.brackets.glang constant.numeric.integer.decimal.glang
+  for i in 0..n { push pool Node { i, None, None }; };
+--^^^ keyword.control.conditional.glang
+--      ^^ keyword.control.conditional.glang
+--          ^^ keyword.operator.range.glang
+--                ^^^^ support.function.builtin.glang
+--                                    ^^^^ constant.language.option.glang
+--                               ^ meta.block.glang meta.block.glang punctuation.section.block.begin.glang
+  if let x = recv ch then print "got " x.len "\n" else exit 1;
+--^^ keyword.control.conditional.glang
+--   ^^^ keyword.declaration.variable.glang
+--       ^ variable.other.readwrite.glang
+--           ^^^^ support.function.builtin.glang
+--                   ^^^^ keyword.control.conditional.glang
+--                        ^^^^^ support.function.builtin.glang
+--                              ^^^^^^ string.quoted.double.glang
+--                                      ^ punctuation.accessor.glang
+--                                       ^^^ variable.other.member.glang
+--                                                     ^^^^ support.function.builtin.glang
+  match s { Circle r => 3.14 * r * r; Dot => 0; };
+--^^^^^ keyword.control.conditional.glang
+--          ^^^^^^ support.type.glang
+--                   ^^ punctuation.separator.arm.glang
+  assert x > 0 && true || !false; panic "no";
+--^^^^^^ keyword.other.glang
+--             ^^ keyword.operator.logical.glang
+--                ^^^^ constant.language.boolean.glang
+--                        ^ keyword.operator.logical.glang
+--                                ^^^^^ keyword.other.glang
+  try send ch (Pong { n + 1 }); return n from outer;
+--^^^ keyword.control.flow.glang
+--            ^ punctuation.section.parens.begin.glang
+--             ^^^^ meta.group.glang support.type.glang
+--                              ^^^^^^ keyword.control.flow.glang
+--                                       ^^^^ keyword.control.flow.glang
+  filter xs { it > 0; }; let c = copy r;
+--            ^^ variable.language.glang
+--                               ^^^^ keyword.operator.word.glang
+  a - -b; x = 12ab + 0x; fooBar & y;
+--    ^ keyword.operator.arithmetic.glang
+--            ^^^^ invalid.illegal.numeric.glang
+--                   ^^ invalid.illegal.numeric.glang
+--                       ^^^^^^ invalid.illegal.name.glang
+--                              ^ invalid.illegal.character.glang
+  write "unterminated
+--      ^^^^^^^^^^^^^ string.quoted.double.glang
+};
+-- <- punctuation.section.block.end.glang
+)
+-- <- invalid.illegal.stray.glang
+fn f a (fn int;
+--            ^ punctuation.terminator.glang - meta.function-type
+fn g = a[(b;
+--         ^ punctuation.terminator.glang - meta.group - meta.brackets
+fn h = 1;
+-- <- keyword.declaration.function.glang

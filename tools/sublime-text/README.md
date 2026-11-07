@@ -1,0 +1,39 @@
+# Garden for Sublime Text
+
+Syntax highlighting for the app language, glang (`.g` files,
+[docs/lang.md](../../docs/lang.md)), plus its comment toggle (`--`),
+indentation, two-space tabs, a ruler at the renderer's 100 columns, and the
+symbol list (Goto Symbol shows every `fn`, `type`, `global` and `persist`).
+
+Install it by linking this directory into Sublime Text's packages as
+`Garden`, the name the syntax test expects:
+
+```bash
+ln -s "$PWD/tools/sublime-text" ~/Library/Application\ Support/Sublime\ Text/Packages/Garden
+```
+
+## What it follows
+
+- **Words, literals and punctuation** follow `lang/lex.c` exactly: a lower
+  word with a capital in it (`fooBar`), a number run into letters (`12ab`,
+  `0x`), a string with no closing quote on its line and any character that
+  begins no token (`_`, `&`, `@`) are marked invalid, since the lexer
+  refuses them.
+- **Type words** follow `lang/sys.c`: the primitives (`int byte float bool
+  i8 ... f32 cell`) and the type constructors (`fix arr bound vec view ref
+  link opt packed cap chan task`), also where they are written as values
+  (`vec Node` is an empty vec).
+- **Builtins** are the table at the top of `lang/sys.c` (`write exit print
+  push trim recv send ...`) and `commit` from docs/lang.md section 3.
+- **Definitions** are scoped for the symbol list: a function's parameters
+  and its parameter types, a record's fields, an enum's variants and their
+  fields.
+
+When the lexer, the keywords or the builtins change, change
+`glang.sublime-syntax` with them and add a line to `syntax_test_glang.g`.
+
+## Testing
+
+Open `syntax_test_glang.g` in Sublime Text with the package installed and
+run Tools > Build (the "Syntax Tests" build system). The file is not
+canonical glang, and `tools/format.sh` leaves it alone.
