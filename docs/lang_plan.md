@@ -52,11 +52,13 @@ Settled here unless marked as open.
 - **Persistent roots wait for M2** and follow its model: a root is a blob
   of declared capacity, named from the root block, mapped where the
   runtime chooses (lang.md 3).
-- **Superseded shapes go.** `apps/hello/main.c` is deleted when
-  `apps/hello/hello.g` prints the same lines and measures the same; every
-  other C app goes the same way when its twin matches; each `cell/` C
-  file goes when it is rewritten. The C API in `cell/cell.h` lasts as
-  long as the last C app.
+- **Superseded shapes go, once the language is stable.** A C app and its
+  twin in the language build side by side (`apps/hello.c` and
+  `apps/hello.g`, to `_build/apps/hello.bin` and `_build/apps/hello.g.bin`),
+  so that nothing in the OS waits on the language; the C apps go together
+  when the language is stable, not one by one as their twins land
+  (settled 2026-11-07). Each `cell/` C file goes when it is rewritten.
+  The C API in `cell/cell.h` lasts as long as the last C app.
 
 ## 2) The compiler
 
@@ -90,7 +92,9 @@ lang/check.c      the rules of lang.md 2 and the diagnostics of lang.md 5
 lang/stacks.c     the memory model of lang.md 3: shapes, flatness, descriptors, the count
 lang/roots.c      its walk of one instance: stacks assigned, roots, links, shrinking
 lang/co.c         the coroutines of lang.md 4: which functions suspend, their frames
-lang/emit.c       C emission, the sys surface, the generated scheduler
+lang/emit.c       C emission: the types, the instances, the scopes and frames; later the scheduler
+lang/cexpr.c      the expressions and statements as C
+lang/ccall.c      the calls, the inlined blocks, the builtins and the sys surface
 lang/sys.c        the sys surface: op name to signature
 lang/lib/prelude.g   what print expands to, and what the third app needs
 lang/test.sh      runs lang/test/*.g
@@ -197,19 +201,34 @@ observed when it is done, what is measured, and what it deletes.
   `cell/sys.h` with pushed calls flushed by one doorbell as `hcall_push`
   and `hcall_flush` do; `ticks` and `hz` as the runtime's counter reads;
   `print` by expansion into the prelude's functions; string literals as
-  static `arr byte`. `build.sh` builds `_build/lang`, runs the check
-  tests, then builds each `apps/<name>/<name>.g` through
-  `_build/obj/apps/<name>/<name>.c` with the cell flags and links it as a
-  C app is linked.
-- **Observable:** `apps/hello/hello.g` prints the lines `main.c` prints.
+  static `arr byte`. `build.sh` builds `_build/lang`, runs the tests,
+  which compile the C of every clean program with the cell flags, then
+  builds each `apps/<name>.g` through `_build/obj/apps/<name>.g.c` with
+  the cell flags and links it as a C app is linked, to
+  `_build/apps/<name>.g.bin`.
+- **Observable:** `apps/hello.g` prints the lines `apps/hello.c` prints.
   `apps/panic` in the language ends with a fault record whose ELR is the
   `panic`, after its message. `apps/fault` stays in C: a load from
   address 0 has no form in the language until A9, where it becomes a
   test of the runtime package.
-- **Measured:** hello's synchronous and batched numbers, three runs,
-  against `main.c` on the same boot, recorded in measurements.md. Within
-  noise is the acceptance; the generated ring code is on the path.
-- **Deletes:** `apps/hello/main.c` once its twin matches.
+- **Measured:** hello's synchronous and batched numbers, three boots
+  each, against `apps/hello.c` on the same machine and kernel, recorded
+  in measurements.md. Within noise is the acceptance; the generated ring
+  code is on the path.
+- **Deletes:** nothing: `apps/hello.c` stays beside its twin (section 1).
+- **Done 2026-11-07:** everything above, with `lang build file.g`
+  printing the C and the refusals `E027` to `E032` of lang.md 5 for what
+  is a later step's. Each instance of a function is a C function, except
+  one with block parameters, which is inlined at its one call site with
+  its blocks inlined where it calls them, so a block reads the caller's
+  locals as C variables. Views of a `fix`, slices and `for` over them
+  came with it, since `write` takes a view and the prelude's printers
+  write a slice of a digit buffer; `nop` returns the slot's result, so
+  that a program can read it and make the call synchronous; `trunc` is
+  the one numeric conversion, for the float printer. What A5 needs from
+  here: the item table of `struct stacks` is unread, the stack count is
+  not yet a symbol, and the C of a growable local is where B1's stacks
+  meet `declare_local` in `lang/cexpr.c`.
 
 ### B1 Data stacks in the cell runtime
 

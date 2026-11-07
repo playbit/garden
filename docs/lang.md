@@ -2,8 +2,10 @@
 
 Status: sketch, 2026-11-06. The language's working name is glang; the
 tool is `lang/`, built to `_build/lang`, and a source file ends in `.g`.
-The front end, the renderer and the checker exist (lang_plan.md A1 and
-A2); nothing runs yet. idea.md section 7 keeps the app language open until
+The front end, the renderer, the checker, the memory model's checks and
+the C emission of everything fixed-size exist (lang_plan.md A1 to A4):
+`apps/hello.g` runs beside its C twin; growable values are A5. idea.md
+section 7 keeps the app language open until
 there is a second app; this is what that language is if it is ours. This
 file states the language; the measurements and the reasons behind each
 choice are in [docs/lang_research.md](lang_research.md), and the order in
@@ -125,6 +127,7 @@ assert c;               a fact the compiler may use and a check the program keep
 panic "message";        ends the cell with a message, through SYS_OP_PANIC
 filter xs { it > 0; }   a trailing block is a function value; params: { a b => a + b; }
 print "n = " n "\n";    print is the one variadic builtin, statement only
+trunc x                 the integer part of a float, toward zero; the one conversion
 ```
 
 Operators and precedence are C's minus the bit-twiddling surprises:
@@ -193,6 +196,7 @@ function per op, with the ring behind it:
 
 | op | signature |
 |---|---|
+| `NOP` | `fn nop -> int;` the slot's result, 0 |
 | `WRITE` | `fn write b view byte;` |
 | `EXIT` | `fn exit code int;` |
 | `CLOCK` | `fn clock -> int;` |
@@ -205,7 +209,24 @@ function per op, with the ring behind it:
 
 Consecutive `sys` calls whose results the program does not read before the
 next are pushed and flushed with one doorbell, which is what `hcall_push`
-and `hcall_flush` do by hand today.
+and `hcall_flush` do by hand today: two or more such calls in a row in one
+block, or a loop whose body is only such calls without a `view` argument,
+with the flush after the loop. A call alone, or one whose result is read,
+is one slot and one doorbell with its result checked. `ticks` and `hz`
+read the counter and are not ops.
+
+The emitted C (lang_plan.md A4) is one file against `cell/`: a `rec` is a
+struct, an `enum` a byte tag and a union, an `opt` of a value a tag and
+the value, an `opt` of a reference the pointer with null for `None`, a
+`fix` a struct around the array, a `view` a pointer and a length, two
+results a struct; each function instance is a C function, except one with
+block parameters, which is inlined at its one call site with its blocks
+inlined where it calls them. Integer arithmetic is checked with the
+compiler's overflow builtins, a divisor and every index are checked, and
+a failed check writes `<fn>:<statement> <what>` and takes the `brk #0`
+path `panic` takes, so the fault record names the site. `print` expands
+to the prelude's printers (`lang/lib/prelude.g`), which every program
+has; a string literal is static, writable data.
 
 ### Raw code
 
@@ -247,16 +268,19 @@ idea.md decision 9 holds until the compiler exists.
 
 ### Two programs
 
-`apps/hello` as it is today:
+The shape of `apps/hello.g` (the file holds the whole benchmark): a `nop`
+whose result is read is synchronous, a loop of bare `nop`s is pushed and
+flushed once.
 
 ```
 fn main = {
   write "hello from cell\n";
   let n = 1000000;
   let t0 = ticks ();
-  for i in 0..n { nop (); };
+  for i in 0..n { assert nop () == 0; };
   let t1 = ticks ();
   print "sync " ((t1 - t0) * 1000000000 / (hz () * n)) " ns per round trip\n";
+  for b in 0..1000 { for i in 0..1000 { nop (); }; };
   exit 0;
 };
 ```
@@ -557,7 +581,15 @@ a link kept elsewhere), `E024 NotFlat` (a message or persistent root type
 holding a `ref` or `view`), `E025 Schema` (a type with no layout: one that
 holds itself, a `bound` of a variable-size element, a capability without
 a fixed offset in a message), `E026 Stacks` (more than 64 stacks, a value
-with two growable parts, a growable element).
+with two growable parts, a growable element); the emitter's refusals of
+what a later step brings, each naming the construct and the step: `E027
+Growable` (`vec`, `arr` beyond a literal, `bound`, `packed`, `link`,
+`push`, `trim`, `map`: A5), `E028 Coroutine` (`go`, `await`, `task`,
+`channel`, `chan`, `send`, `recv`, `close`, `select`: A6), `E029 Actor`
+(`spawn`, `cell`, `endpoint`, `sendraw`, `decode`: A7), `E030
+Persistent` (`persist`: A8), `E031 Raw` (`raw fn`, `asm`, `at`, `align`,
+`section`: A9), and `E032 Undefined` (a function declared without a body
+is called).
 
 ### The stack report
 

@@ -162,8 +162,8 @@ void          walk_instance(struct stacks* st, uint32_t g);
 
 /* Runs the pass over a checked, clean unit: reports every violation of
  * lang.md section 3 as a diagnostic in the format of lang.md section 5 and
- * returns the error count; when it is zero, prints the stack report to out
- * (lang.md 5, "The stack report"). */
+ * returns the error count; when it is zero and out is not NULL, prints the
+ * stack report to out (lang.md 5, "The stack report"). */
 uint32_t stacks(struct stacks* st, struct checker* ck, FILE* out);
 
 #endif

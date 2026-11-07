@@ -102,6 +102,7 @@ struct node {
 struct unit {
     char*        src;
     uint32_t     src_len;
+    uint32_t     user_len; /* the program's bytes of src; what follows is the prelude */
     struct tok*  toks;
     uint32_t     tok_count;
     struct node* nodes;

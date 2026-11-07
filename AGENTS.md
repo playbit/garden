@@ -36,6 +36,8 @@ sv/                   host supervisor (Linux/KVM); sv/linux.h is its syscall lay
 cell/                 cell runtime linked into every app; cell/sys.h is the
                       interface between sv and cells, single source of truth
 apps/<name>.c         apps, one source file each, each a flat binary image
+apps/<name>.g         apps in the app language, compiled to C by lang build;
+                      the image is _build/apps/<name>.g.bin
 lang/                 the app language's compiler, a Mac tool (docs/lang.md)
 build.sh              builds everything, nothing else does
 docs/                 maintained documentation and measurements
@@ -250,8 +252,16 @@ anywhere: no packages, no init system, no shell inside the image.
   and the kernel's page size (4 KiB on the Mac; the Pi uses 16 KiB).
 - **The app language:** `./build.sh` also builds `_build/lang` from `lang/`
   with the host clang and runs `lang/test.sh`, whose programs in
-  `lang/test/` and the examples in `docs/lang.md` say what `lang fmt` and
-  `lang check` must do; a compiler that fails them builds no app.
+  `lang/test/` and the examples in `docs/lang.md` say what `lang fmt`,
+  `lang check` and `lang build` must do, the C of every clean program
+  compiled with the cell flags; a compiler that fails them builds no app.
+  An app written in the language, `apps/<name>.g`, is built through
+  `_build/obj/apps/<name>.g.c` and linked as a C app is, to
+  `_build/apps/<name>.g.bin`. `apps/hello.g` is the twin of `apps/hello.c`
+  and prints the same lines (`./run.sh _build/apps/hello.g.bin`);
+  `apps/panic.g` ends with a fault record whose ELR is the `panic`. The
+  C apps stay beside their twins until the language is stable, so that
+  nothing in the OS waits on it.
 
 Keep the codebase small, direct and easy to audit. Prefer a hundred lines you
 can read in one sitting to a dependency.

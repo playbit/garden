@@ -1,25 +1,35 @@
 #!/bin/sh
 # lang/test.sh: the compiler's tests (docs/lang_plan.md 1, "Tests are
-# programs"). Run by build.sh after _build/lang is built; a failing test
-# fails the build.
+# programs"). Run by build.sh after _build/lang is built, with CELL_CC set
+# to the cell compiler and its flags; a failing test fails the build.
 #
 #   lang/test/<name>.g   a program and, in comments at its top, what the
 #                        compiler must do with it, one of:
-#     -- expect: ok      `lang check` is silent and the rendering is a fixed point
-#     -- expect: same    `lang check` is silent and the file is its own rendering
+#     -- expect: ok      `lang check` is silent, the rendering is a fixed
+#                        point and `lang build` emits C that compiles with
+#                        the cell flags and -Werror
+#     -- expect: same    the same, and the file is its own rendering
 #     -- expect: <line>  `lang check` prints exactly these lines, in order
 #     -- fmt: ok         the rendering is a fixed point; check is not run
 #     -- fmt: same       the file is its own rendering; check is not run
 #                        and, beside "-- expect:", optionally
 #     -- only: <name>    check runs as `lang check file.g <name>`: that
-#                        definition and what it depends on
+#                        definition and what it depends on; build is not run
 #     -- stacks: <line>  the stack report `lang check` prints on stdout when
 #                        the program is clean (lang.md 5) is exactly these
 #                        lines, in order; without the marker it is ignored
+#     -- build: <line>   with "-- expect: ok": `lang build` prints exactly
+#                        these lines, the refusals of lang.md 5 (E027 and
+#                        up), instead of emitting C
+#     -- run: <line>     what the program prints on the Garden image; not
+#                        checked here, since running is a boot
 #   docs/lang.md, docs/lang_research.md
 #                        every fenced code example (a block with no info
 #                        string whose first line begins a definition or a
-#                        comment) checks clean and renders as a fixed point
+#                        comment) checks clean and renders as a fixed point;
+#                        one that defines main also builds, to C that
+#                        compiles, unless build refuses it with nothing but
+#                        the refusals of a later step
 #
 # Why two markers: "-- expect:" is what `lang check` does with a program,
 # the parser's errors included, since check parses first. The renderer's
@@ -31,6 +41,7 @@ set -eu
 cd "$(dirname "$0")/.."
 LANG=_build/lang
 OUT=_build/lang-test
+: "${CELL_CC:?lang/test.sh: CELL_CC is the cell compiler and its flags (run build.sh)}"
 mkdir -p "$OUT"
 failed=0
 passed=0
@@ -89,12 +100,48 @@ stacks() {
   fi
 }
 
+# compiles <test>: the C in $OUT/<test>.c compiles with the cell flags
+compiles() {
+  # shellcheck disable=SC2086
+  if ! $CELL_CC -c "$OUT/$1.c" -o "$OUT/$1.o" 2> "$OUT/$1.cc"; then
+    cat "$OUT/$1.cc" >&2
+    fail "$1" "its C does not compile with the cell flags"
+  else
+    passed=$((passed + 1))
+  fi
+}
+
+# builds <test> <file> [<refusal lines>]: build emits C that compiles, or
+# prints exactly the refusal lines
+builds() {
+  status=0
+  "$LANG" build "$2" > "$OUT/$1.c" 2> "$OUT/$1.build" || status=$?
+  if [ -n "${3:-}" ]; then
+    printf '%s\n' "$3" > "$OUT/$1.build.expect"
+    if [ "$status" != 1 ]; then
+      cat "$OUT/$1.build" >&2
+      fail "$1" "expected build to refuse with status 1, got $status"
+    elif ! cmp -s "$OUT/$1.build.expect" "$OUT/$1.build"; then
+      diff "$OUT/$1.build.expect" "$OUT/$1.build" >&2 || true
+      fail "$1" "the refusals differ from the -- build: lines"
+    else
+      passed=$((passed + 1))
+    fi
+  elif [ "$status" != 0 ] || [ -s "$OUT/$1.build" ]; then
+    cat "$OUT/$1.build" >&2
+    fail "$1" "expected build to be silent"
+  else
+    compiles "$1"
+  fi
+}
+
 for file in lang/test/*.g; do
   name="$(basename "$file" .g)"
   expect="$(sed -n 's/^-- expect: //p' "$file")"
   fmt="$(sed -n 's/^-- fmt: //p' "$file")"
   only="$(sed -n 's/^-- only: //p' "$file")"
   report="$(sed -n 's/^-- stacks: //p' "$file")"
+  refusals="$(sed -n 's/^-- build: //p' "$file")"
   if [ -n "$fmt" ] && [ -z "$expect" ]; then
     render "$name" "$file" "$fmt"
     continue
@@ -108,6 +155,7 @@ for file in lang/test/*.g; do
     if clean "$name" "$file" "$only"; then
       [ -z "$report" ] || stacks "$name" "$report"
       render "$name" "$file" "$expect"
+      [ -n "$only" ] || builds "$name" "$file" "$refusals"
     fi
     ;;
   *)
@@ -148,7 +196,18 @@ done
 for file in "$OUT"/doc_*.g; do
   [ -e "$file" ] || continue
   name="$(basename "$file" .g)"
-  clean "$name" "$file" && render "$name" "$file" ok
+  clean "$name" "$file" && render "$name" "$file" ok || continue
+  grep -q '^fn main' "$file" || continue
+  status=0
+  "$LANG" build "$file" > "$OUT/$name.c" 2> "$OUT/$name.build" || status=$?
+  if [ "$status" = 0 ] && [ ! -s "$OUT/$name.build" ]; then
+    compiles "$name"
+  elif [ "$status" = 1 ] && ! grep -q -v '^E0\(2[7-9]\|3[0-2]\) ' "$OUT/$name.build"; then
+    passed=$((passed + 1)) # refused by a later step, every line a refusal
+  else
+    cat "$OUT/$name.build" >&2
+    fail "$name" "expected build to emit C or to refuse with a later step's lines"
+  fi
 done
 
 if [ "$failed" != 0 ]; then

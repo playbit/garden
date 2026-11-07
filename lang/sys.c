@@ -15,12 +15,16 @@ static const struct builtin builtins[] = {
     { "write", "view byte", SB_NONE },
     { "exit", "int", SB_NONE },
     { "clock", "-> int", SB_NONE },
-    { "nop", "", SB_NONE },
+    { "nop", "-> int", SB_NONE }, /* Decision: the slot's result, 0, so that a program can read
+                                     it, which makes the call synchronous (lang/ccall.c) */
     { "ticks", "-> int", SB_NONE },
     { "hz", "-> int", SB_NONE },
     { "memcreate", "int -> cap Memory", SB_NONE },
     { "map", "cap Memory -> view byte", SB_NONE },
     { "drop", "cap Any", SB_NONE },
+    { "trunc", "float -> int", SB_NONE }, /* Decision: the one numeric conversion, the integer part
+                                             toward zero, since the prelude's float printer needs
+                                             it; out of range ends the cell */
     { "sendraw", "cap Channel, view byte, opt cap Any -> bool", SB_NONE },
     /* channels (lang.md 4) */
     { "send", "chan T, T -> bool", SB_NONE },

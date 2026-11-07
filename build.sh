@@ -71,13 +71,14 @@ fi
 # lang/ is a Mac tool on the host's libc (docs/lang_plan.md 1): the host
 # clang, ASan and UBSan on, and its tests on every build, so that a compiler
 # that fails them builds nothing. Built before the formatter, which uses it
-# on .g files.
+# on .g files. The tests compile the C of every clean program with the
+# cell flags, which they take from CELL_CC.
 mkdir -p _build
 # shellcheck disable=SC2046
 $CC -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
   -I. $(ls lang/*.c) -o _build/lang
 echo "built _build/lang"
-lang/test.sh
+CELL_CC="$CC $CELL_TARGET $COMMON" lang/test.sh
 
 # ---- format code ---------------------------------------------------------
 # Run clang-format when available and source is managed by git.
@@ -101,14 +102,12 @@ done
 
 # ---- apps ----------------------------------------------------------------
 # One source file per app, apps/<name>.c, linked with the runtime.
-for src in apps/*.c; do
-  [ -e "$src" ] || continue
-  name="$(basename "$src" .c)"
-  obj="_build/obj/apps/$name.o"
-  compile "$CELL_TARGET $COMMON" "$src" "$obj"
-  elf="_build/$name.elf"
+# link_app <name> <object>: the image _build/apps/<name>.bin from the object
+# and the runtime.
+link_app() {
+  elf="_build/$1.elf"
   # shellcheck disable=SC2086
-  $CC $CELL_TARGET -nostdlib -fuse-ld=lld -T cell/cell.ld $CELL_OBJS "$obj" -o "$elf"
+  $CC $CELL_TARGET -nostdlib -fuse-ld=lld -T cell/cell.ld $CELL_OBJS "$2" -o "$elf"
   # _start must be the first byte of the image (idea.md: entry = CELL_RAM_IPA).
   start="$($NM "$elf" | awk '$3 == "_start" { print $1 }')"
   if [ "$start" != "0000000040000000" ]; then
@@ -116,8 +115,28 @@ for src in apps/*.c; do
     exit 1
   fi
   mkdir -p _build/apps
-  $OBJCOPY -O binary "$elf" "_build/apps/$name.bin"
-  echo "built _build/apps/$name.bin ($(wc -c < "_build/apps/$name.bin" | tr -d ' ') bytes)"
+  $OBJCOPY -O binary "$elf" "_build/apps/$1.bin"
+  echo "built _build/apps/$1.bin ($(wc -c < "_build/apps/$1.bin" | tr -d ' ') bytes)"
+}
+for src in apps/*.c; do
+  [ -e "$src" ] || continue
+  name="$(basename "$src" .c)"
+  obj="_build/obj/apps/$name.o"
+  compile "$CELL_TARGET $COMMON" "$src" "$obj"
+  link_app "$name" "$obj"
+done
+# An app in the app language, apps/<name>.g, through its C in
+# _build/obj/apps/<name>.g.c to _build/apps/<name>.g.bin (docs/lang_plan.md
+# A4): the image keeps the .g, so that a C app and its twin in the
+# language build side by side until the language is stable.
+for src in apps/*.g; do
+  [ -e "$src" ] || continue
+  name="$(basename "$src" .g).g"
+  mkdir -p _build/obj/apps
+  _build/lang build "$src" > "_build/obj/apps/$name.c"
+  obj="_build/obj/apps/$name.o"
+  compile "$CELL_TARGET $COMMON" "_build/obj/apps/$name.c" "$obj"
+  link_app "$name" "$obj"
 done
 
 # ---- sv ------------------------------------------------------------------
