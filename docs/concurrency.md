@@ -87,6 +87,8 @@ flowchart LR
 
 Migration is KVM live migration in miniature: pre-copy while the cell runs,
 then stop, copy the last dirty set and the registers, resume there. The
+protocol, the lease, and the guarantee that a moved cell sees its objects at
+the same revisions it was frozen with are in [hypercell.md](hypercell.md). The
 counter offset is set so the cell's clock continues monotonically. Persistent
 objects are not copied with the cell; the destination maps them by id from its
 own replica, and fetches missing pages on demand from any host that has them
@@ -208,9 +210,10 @@ placement policy decides where. Inputs to that policy, in rough priority:
    host is reachable.
 4. Capabilities. A cell that needs the camera runs where the camera is.
 
-The unit of placement and migration is a **cell group** (the process tree):
-cells that share Memory objects or Channels move together, so machine-local
-capabilities between them stay valid. Network-transparent Channels between
+The unit of placement and migration is a **hypercell** (the process tree;
+naming in [hypercell.md](hypercell.md) section 1): cells that share Memory
+objects or Channels move together, so machine-local capabilities between
+them stay valid. Network-transparent Channels between
 groups come later, if a use case needs them; the group invariant keeps the
 first version simple.
 
