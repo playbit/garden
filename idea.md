@@ -343,8 +343,8 @@ is not, the ABI design changes before anything else is built.
 
 ## 5) Direction: volatile and persistent halves of the address space
 
-Not in M0. Written down now because it shapes the cell runtime (two
-allocators, two page-table roots) and it is the least understood piece.
+M2 builds it (docs/m2.md). Written down here because it shapes the cell
+runtime (two allocators, two page-table roots).
 
 aarch64 already splits the virtual address space in two: `TTBR0_EL1` translates
 `0x0000_0000_0000_0000..0x0000_FFFF_FFFF_FFFF` and `TTBR1_EL1` translates
@@ -360,40 +360,49 @@ architecture (bits 48..63 must be all zero or all one), so the split is:
 
 Design, as currently intended:
 
-- A **persistent object** has a 128-bit ID and a fixed virtual address range in
-  the high half, assigned once by `sv` and never reused. The same object has
-  the same VA in every cell that maps it (a single address space for the
-  persistent half, like Opal/Mungi, but only for that half). Raw pointers from
-  one persistent object into another are therefore valid forever, with no
-  swizzling and no relocation.
-- Objects are backed by files on NVMe (a directory of files at first, a custom
-  layout later) and mapped lazily through the host page cache. A cell maps an
-  object by capability; `sv` maps the host pages into the cell's stage-2 at an
-  IPA window and the cell runtime maps that window in its TTBR1 tables.
-- **Commit, not msync.** Persistence is explicit: `commit(object)` on request,
-  on quiesce, before hot reload. `sv` reads the KVM dirty-page log for the
-  object's memslot (`KVM_MEM_LOG_DIRTY_PAGES` / `KVM_GET_DIRTY_LOG`), appends
-  the dirty pages to the object's log, `fsync`s, then atomically advances the
-  object's root. Readers after a crash see the last committed generation,
-  never a torn page. Copy-on-commit, like LMDB or ZFS, at host page
-  granularity.
-- **Rules for persistent memory**: no pointers into the volatile half, no
-  function pointers. Use type IDs and offsets; the runtime resolves. In debug
-  builds the commit scans dirty pages for aligned words that look like volatile
-  pointers into mapped regions and refuses the commit.
-- Persistent objects are **typed records with a schema**, which makes them
-  inspectable by the same inspector that reads the scene graph, and lets the
-  commit-time check and schema migration be precise instead of conservative.
-- Kept in reserve: Twizzler-style invariant pointers (per-object foreign object
-  table, pointers as `(table index, offset)`) if sharing objects across devices
-  with independent VA allocation turns out to matter more than raw pointers.
-  A cheaper middle ground is to partition the high half by device so that VA
-  assignment is local and pointers still travel with replication.
+- A **persistent block** is 2 MiB of bytes with a 128-bit id that `sv`
+  assigns and a cell never makes up, so that `sv` owns the namespace and can
+  renumber a block and tell its holders if two stores ever meet with the same
+  id. A cell maps a block by capability: `sv` maps the block's pages into the
+  cell's stage 2 at a 2 MiB IPA window and the cell runtime maps that window
+  with one level-2 block entry in its TTBR1 tables, at an address the runtime
+  chooses for that cell. Identity is the id, not the address. References
+  inside a blob are offsets from its base and references between blobs are
+  (id, offset), resolved by mapping. No pointers live in persistent memory, so
+  there is nothing to swizzle and no address space for cells or devices to
+  agree on. This is the Twizzler end of the trade between invariant references
+  and a shared address space, chosen because blobs need their blocks back to
+  back in one cell and because sync needs no agreement on addresses.
+- **Blobs** of any size are arrays of blocks that the runtime maps back to
+  back; a blob's header block holds its size and its blocks' ids. Every app
+  has a **root block**, handed to its cell at boot, where it keeps the ids of
+  everything else.
+- Blocks live in `sv`'s own layout on a block device (a virtio-blk image now,
+  NVMe later): two superblocks, a table with the current and the parent
+  revision of every block, each an extent named by its SHA-256, and 2 MiB
+  extents. Read eagerly at first, lazily through the host page cache later.
+- **Commit, not msync.** Persistence is explicit: `COMMIT(blocks)` on request,
+  on quiesce, before hot reload. `sv` reads the KVM dirty-page log for each
+  block's memslot (`KVM_MEM_LOG_DIRTY_PAGES` / `KVM_GET_DIRTY_LOG`), writes a
+  new revision for every dirty block, then flips the superblock. Any set of
+  blocks is a transaction: after a crash all of it is there or none of it,
+  never a torn block. Durable before the call returns with `SYNC`, at the next
+  flush otherwise, with an event when it is. Copy-on-commit at block
+  granularity, like LMDB or ZFS at page granularity; page-granular revisions
+  inside a block are a later format version.
+- **Rules for persistent memory**: no pointers, no function pointers. Offsets,
+  ids and type ids; the runtime resolves. In debug builds the commit scans
+  dirty pages for aligned words that look like addresses into mapped regions
+  and refuses the commit (later).
+- Blocks are bytes first. **Typed records with a schema** come on top, which
+  makes them inspectable by the same inspector that reads the scene graph, and
+  lets the commit-time check and schema migration be precise instead of
+  conservative. A block says whether it is local to the device or synced.
 
 Constraints that bound this: the KVM IPA space defaults to 40 bits (1 TiB), so
-the amount of persistent data *mapped at once* per cell is bounded even though
-the global persistent VA space is 47 bits; the host page size (16 KiB on
-Raspberry Pi OS by default) is the dirty-log and write-amplification
+the amount of persistent data *mapped at once* per cell is bounded (4 GiB of
+block windows in M2); the host page size (16 KiB on Raspberry Pi OS by
+default) is the dirty-log granularity, and 2 MiB, the block, is the write
 granularity.
 
 ## 6) Milestones after M0
@@ -409,8 +418,9 @@ granularity.
    the ring. `sv` stays single-threaded. The full specification, acceptance
    criteria and order of work are in [docs/m1.md](docs/m1.md). The
    Raspberry Pi 5 is a later milestone.
-2. **M2** Persistent objects: TTBR1 half, two allocators in the cell runtime,
-   commit via dirty logging, reboot and the state is still there.
+2. **M2** Persistent blocks: TTBR1 half, a block store on virtio-blk,
+   commit via dirty logging in transactions, reboot and the state is still
+   there. The specification is in [docs/m2.md](docs/m2.md).
 3. **M3** Scene graph compositor on DRM/KMS; cells submit nodes over the ring.
 4. **M4** Input routing by capability.
 5. **M5** Inspector: one query API over capabilities, memory objects, scene
