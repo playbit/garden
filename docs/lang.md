@@ -34,7 +34,7 @@ statement boundaries with two-space indentation.
   `[A-Z][a-z0-9A-Z]*` for user types and variant constructors.
 - Keywords: `fn type rec enum global persist let var ref copy if then else
   for in loop while break continue return from match assert panic try go
-  await spawn raw asm at align section`.
+  await spawn select default raw asm at align section`.
 - Literals: integers and decimals with no suffix, typed by context, so a
   float written `0` is fine; `"..."` is an `arr byte`; `true`, `false`.
 - Comments: `-- ...` to end of line (so `a - -b` needs its space). In the
@@ -113,7 +113,7 @@ if c then e1 else e2;   branches are expressions and a block is one; else is opt
 if let x = e then e1 else e2;   e is opt T; x is T in e1
 try e;                  e is opt T or bool: its value, or panic on None or false
 go f a b;  await t;     start a coroutine; wait for it (section 4)
-send ch v;  recv ch;    bool, and opt T (section 4)
+send ch v;  recv ch;    bool, and opt T; close ch;  for v in ch { };  select { ... }; (section 4)
 for x in xs { };  for i in 0..n { };  loop { break; };  while c { };
 match e { Pat a b => e; ... };
 return e;  return e from outer;      the latter returns from an enclosing call, checked statically
@@ -395,18 +395,17 @@ fn fetch name view byte -> arr byte = {  -- suspends inside; the signature does 
 };
 
 fn actors = {
-  let a, b = channel int;                -- a Channel pair; each end is a chan int
-  let w = spawn worker b 3;              -- a new cell from this image, running worker; b moves
-  try send a 3;                          -- try: panic on failure
-  let r = try recv a;
+  let jobs = channel int;                -- unbuffered: a send completes when a recv takes it
+  let results = channel int 16;          -- buffered: a send completes while there is room
+  let w = spawn worker jobs results;     -- a new cell from this image; it shares both channels
+  try send jobs 3;                       -- try: panic if jobs is closed
+  let r = try recv results;              -- try: panic if results is closed and empty
   assert r == 30;
+  close jobs;                            -- the worker's loop ends
 };                                       -- w drops here: the cell ends if still running
 
-fn worker ch chan int, n int = {
-  while n > 0 {
-    if let v = recv ch then try send ch (v * 10) else n = 0;   -- None: canceled or closed
-    n = n - 1;
-  };
+fn worker jobs chan int, results chan int = {
+  for v in jobs { try send results (v * 10); };   -- each value once, until jobs is closed
 };
 ```
 
@@ -436,23 +435,39 @@ fn worker ch chan int, n int = {
   false when the channel is closed. A `bool` or `opt` result cannot be
   discarded: `try e` panics on `false` or `None`, `if let` and `match`
   handle it, `let` keeps it. `send ch v;` alone is a compile error.
-- **Channels.** `channel T` creates a pair of ends; `chan T` is one end,
-  a capability, with `send` and `recv` on each end and messages crossing
-  to the other. The payload is flat (section 3) and may carry a
-  capability. `recv` verifies a message before it is a value; a
-  malformed one is dropped and counted, never a panic, since a peer must
-  not be able to end this cell. One kind of channel everywhere: between
-  coroutines in one cell and between cells, the same words, through
-  `sv`; an in-cell fast path is an optimization to measure, not a second
-  kind. `send` suspends while the channel is full.
+- **Channels are Go's, with values copied.** `channel T` makes one
+  unbuffered channel, `channel T n` one with a buffer of `n`; a `chan T`
+  is a capability to it, and any holder may send or receive. A `send` on
+  an unbuffered channel completes when a `recv` takes the value, on a
+  buffered one when there is room; a `recv` completes when a value is
+  there. Each value is received exactly once, in the order one sender
+  sent it. `close ch` is the sender's: after it, `recv` drains what was
+  buffered and then returns `None`, `send` returns `false` (`try send`
+  panics, which is Go's behavior), and a second `close` panics. `for v
+  in ch { }` receives until the channel is closed. `select { recv a v =>
+  e; send b x => e; default => e; }` runs the first case that is ready,
+  in source order, so it is deterministic; without `default` it
+  suspends until one is. The one difference from Go: a value is copied
+  on send, never shared, so it must be flat (section 3); it may carry a
+  capability. A `transfer` that hands the pages of a value from one
+  coroutine or cell to another without a copy is for later. `recv`
+  verifies a message before it is a value; a malformed one is dropped
+  and counted, never a panic, since a peer must not be able to end this
+  cell. One kind of channel everywhere, between coroutines in one cell
+  and between cells, through `sv`; an in-cell fast path is an
+  optimization to measure, not a second kind. These semantics need
+  `sv`'s Channel to be one queue with any number of senders and
+  receivers, a mailbox, where M1 has an endpoint pair; that is an ABI
+  change for M1's successor.
 - **Actors.** `spawn f args` starts a new cell from the same image with
   `f` as its `main` and the arguments as its first message, and returns
-  a `cell` handle. Capability arguments move: the caller's handle is
-  gone after the call (`dup` it first to keep one). Nothing else is
-  shared: not globals, not the persistent root. Sharing is a capability
-  passed on purpose, with rights, and write rights to an object are
-  exclusive, which `sv` enforces. `spawn` needs a `SPAWN` op; it is not
-  in M1.
+  a `cell` handle. A `chan` argument is shared with the new cell, as
+  Go's channels are; a writable Memory capability moves, since write
+  rights to an object are exclusive, and the caller's handle is gone
+  after the call. Nothing else is shared: not globals, not the
+  persistent root. Sharing is a capability passed on purpose, with
+  rights, which `sv` enforces. `spawn` needs a `SPAWN` op; it is not in
+  M1.
 - **The scheduler** is runtime code generated per program: a run queue
   of frames, `WAIT` once every coroutine is suspended, and each
   completion-queue event handed to the coroutine waiting on that
@@ -508,13 +523,13 @@ In: the types of section 2; `rec`, `enum` and `packed`; `fn` with generic
 parameters and trailing blocks; `if`, `for`, `loop`, `while`, `match`,
 `return from`, `assert`, `panic`, `try`, `if let`; two results; globals;
 one `persist` root; the `sys` surface generated from `cell/sys.h`;
-`channel`, `chan`, `send`, `recv`, `go`, `await`; `print`; the `raw`
-subset for the runtime.
+`channel`, `chan`, `send`, `recv`, `close`, `select`, `go`, `await`;
+`print`; the `raw` subset for the runtime.
 
 Out, until an app needs it: `stack T` (grow-shrink), slot and slice pools
 as a library, strings beyond `arr byte` and `print`, read-only references,
-`spawn` (needs a `SPAWN` op), `sleep` and timers, `select` over several
-channels, modules beyond one program, traits or interfaces (ADTs are the
+`spawn` (needs a `SPAWN` op), `sleep` and timers, `transfer` (hand over
+memory without a copy), modules beyond one program, traits or interfaces (ADTs are the
 only dispatch), operator overloading, threads and closures (never).
 
 The compiler is C11 on the Mac, emitting C11 against `cell/`, so it is
@@ -533,9 +548,12 @@ first-version goal.
   are the object's, is M2's call.
 - How `persist` roots get their object and VA from `sv` at boot, and what
   `commit` costs with dirty logging, is M2's question (idea.md section 5).
-- Backpressure: the ABI has no event for "the peer drained this
-  endpoint", so a `send` suspended on a full channel retries when the
-  scheduler next runs. An event would make it exact.
+- The ABI's Channel is an endpoint pair with a depth of 16 and no event
+  for a value being taken. Go's semantics need a mailbox (one queue, any
+  number of holders), a buffer size set at creation, and a "taken"
+  event for an unbuffered send and for `select` on a send to complete
+  exactly across cells. Inside one cell the scheduler has all of this
+  without `sv`.
 - Exclusive write rights per Memory object are a requirement on `sv`
   that nothing enforces yet.
 - Whether the canonical rendering should put every statement on its own

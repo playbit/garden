@@ -222,12 +222,23 @@ is C.
   in a body are words, so a reader of the body sees them; a reader of a
   signature does not, and `check` says it. The alternative is one more
   word per such function. Settled as inferred on 2026-11-06.
-- **One channel kind or two.** One: a `chan T` is an `sv` Channel end
-  whether its peer is a coroutine in this cell or another cell. The cost
-  is a ring op per in-cell message, batched by the compiler; an in-cell
-  fast path is an optimization once measured, not a second kind with its
-  own rules. Two ends rather than Go's one shared object, because that is
-  what `CHANNEL_CREATE` makes and it keeps who-can-receive explicit.
+- **One channel kind or two.** One: a `chan T` is a capability to an
+  `sv` Channel whether its peer is a coroutine in this cell or another
+  cell. The cost is a ring op per in-cell message, batched by the
+  compiler; an in-cell fast path is an optimization once measured, not a
+  second kind with its own rules.
+- **Go's semantics, decided 2026-11-06.** A first draft gave `channel T`
+  two ends, because that is what `CHANNEL_CREATE` makes. Replaced by
+  Go's one shared object with any number of senders and receivers,
+  unbuffered rendezvous or a buffer set at creation, `close`, `range`
+  and `select`, with one difference: a value is copied on send. The
+  reasons: the semantics are the most widely known of any channel
+  model, so every model's prior is right; one object avoids the pairing
+  mistakes of ends; and copying is the memory model's rule anyway. A
+  `transfer` that moves a value's pages without copying is noted for
+  later. The ABI consequence: `sv`'s Channel becomes a mailbox (one
+  queue, N holders, buffer size at creation, a "taken" event), which
+  nothing released depends on yet.
 - **Failure.** `try send ch 3;` is 6 tokens against 7 for Rust's
   `send(ch, 3)?;`; `if let n = recv ch then f n else break;` is 12 against
   15 for a `match` on the option and 16 for Rust's. The rule that a `bool`
