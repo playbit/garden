@@ -13,6 +13,9 @@ brew install llvm
 ./run.sh _build/apps/hello.bin
 ```
 
+- Run work-in-progress GUI compositor with `./run.sh compositor=0 display=800x600 _build/apps/compositor.bin _build/apps/rects.bin` (`compositor=0` means "give cell #0 the capability to control displays")
+- Run display framebuffer test with `./run.sh compositor=0 display=800x600 _build/apps/framebuffer.bin`
+
 Note: [AGENTS.md section 4](AGENTS.md#4-building-and-running) has the details and the build dependencies):
 
 ## clangd
