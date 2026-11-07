@@ -430,8 +430,8 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
    kernel across the cores, one lock in `sv`. The specification is in
    [docs/m3.md](docs/m3.md).
 4. **M4** Scene graph compositor as a cell holding the display, on DRM/KMS;
-   apps submit nodes over rings. The first draft, with the compositor
-   still inside `sv`, is in [docs/m4.md](docs/m4.md).
+   apps submit nodes over rings. The specification is in
+   [docs/m4.md](docs/m4.md).
 5. **M5** Input routing by capability.
 6. **M6** Inspector: one query API over capabilities, memory objects, scene
    tree.
