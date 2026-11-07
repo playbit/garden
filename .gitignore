@@ -1,7 +1,6 @@
 /_*
 *.o
 *.elf
-*.bin
 *.bak
 .DS_Store
 .clangd

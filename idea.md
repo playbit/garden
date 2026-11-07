@@ -151,7 +151,7 @@ garden/
   cell/                 cell runtime, freestanding C + asm, linker script;
                         cell/sys.h is the interface shared with sv
   apps/hello/           first app, links against cell/
-  build.sh              clang + lld, produces sv and apps/hello/hello.bin
+  build.sh              clang + lld, produces sv and _build/apps/hello.bin
   docs/measurements.md  numbers, with machine and mode
 ```
 

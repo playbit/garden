@@ -120,7 +120,7 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
    patches.
 3. **Minimal patch.** Apply KISS, YAGNI and the rule of three explicitly.
 4. **Test.** The test is running it: build, run `apps/hello` on the Garden
-   image (`./build.sh` then `./run.sh apps/hello/hello.bin`; and on the Pi
+   image (`./build.sh` then `./run.sh _build/apps/hello.bin`; and on the Pi
    when available), check the acceptance criteria in idea.md.
    Add a test only when the confidence gained justifies its ongoing cost; a
    deliberate-fault app is a test, a unit-test framework is not (yet). Remove
@@ -166,7 +166,7 @@ Mac; nothing compiles on the OS itself for now. There is no distribution
 anywhere: no packages, no init system, no shell inside the image.
 
 - **Mac (M3 or later, macOS 15 or later).** The dev loop is two commands:
-  `./build.sh` builds everything, and `./run.sh apps/hello/hello.bin` boots
+  `./build.sh` builds everything, and `./run.sh _build/apps/hello.bin` boots
   the image with this repository shared over virtio-fs as `garden` and has
   `sv` run the images from the share (`tools/run.sh` does both). A run ends
   when `sv` powers the VM off, and the result of a run is what was printed:
@@ -199,14 +199,14 @@ anywhere: no packages, no init system, no shell inside the image.
     kernel's own power-off line; `sv`'s lines always arrive.
 - **Raspberry Pi 5.** Raspberry Pi OS 64-bit; the default kernel uses 16 KiB
   pages and has KVM. `sv` runs there as a normal process:
-  `./_build/sv apps/hello/hello.bin`. Not exercised since M0.
+  `./_build/sv _build/apps/hello.bin`. Not exercised since M0.
 - **Build:** `./build.sh`, anywhere clang and lld are installed. It produces
   `_build/sv` (`sv/` is the source directory, so the binary cannot be `./sv`)
-  and `apps/*/<name>.bin`; on macOS also the initramfs and `vzrun`. No make,
+  and `_build/apps/<name>.bin`; on macOS also the initramfs and `vzrun`. No make,
   cmake or cargo of ours (the kernel's own build uses GNU make).
-- **Run:** `./run.sh apps/hello/hello.bin` on the Mac, after `./build.sh`.
-  Several images run as several cells: `./run.sh apps/hello/hello.bin
-  apps/wait/wait.bin`. The other tests: `apps/fault` (a fault record, the
+- **Run:** `./run.sh _build/apps/hello.bin` on the Mac, after `./build.sh`.
+  Several images run as several cells: `./run.sh _build/apps/hello.bin
+  _build/apps/wait.bin`. The other tests: `apps/fault` (a fault record, the
   run ends), `apps/memory` (a Memory object created, mapped, written and
   read), `apps/wait` (a cell that only waits: not run while others work,
   and a reported deadlock once nothing else can run), `apps/channel`

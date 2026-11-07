@@ -3,7 +3,7 @@
 #
 #   _build/sv                host supervisor, a static aarch64 Linux binary
 #                            (_build/ because sv/ is the source directory)
-#   apps/<name>/<name>.bin   flat cell images
+#   _build/apps/<name>.bin   flat cell images
 #   _build/initramfs.cpio    sv as /init plus the images: the Garden image's
 #                            root file system (macOS only, see below)
 #   _build/vzrun             the Virtualization.framework runner (macOS only)
@@ -119,8 +119,9 @@ for dir in apps/*/; do
     echo "build.sh: $elf: _start is at 0x$start, not 0x40000000" >&2
     exit 1
   fi
-  $OBJCOPY -O binary "$elf" "$dir$name.bin"
-  echo "built $dir$name.bin ($(wc -c < "$dir$name.bin" | tr -d ' ') bytes)"
+  mkdir -p _build/apps
+  $OBJCOPY -O binary "$elf" "_build/apps/$name.bin"
+  echo "built _build/apps/$name.bin ($(wc -c < "_build/apps/$name.bin" | tr -d ' ') bytes)"
 done
 
 # ---- sv ------------------------------------------------------------------
@@ -171,7 +172,7 @@ fi
   echo "dir /garden 0755 0 0"
   echo "dir /apps 0755 0 0"
   echo "file /init _build/sv 0755 0 0"
-  for bin in apps/*/*.bin; do
+  for bin in _build/apps/*.bin; do
     echo "file /apps/$(basename "$bin") $bin 0644 0 0"
   done
 } > _build/initramfs.list

@@ -23,7 +23,7 @@ details and the build dependencies):
 
 ```sh
 ./build.sh
-./run.sh apps/hello/hello.bin
+./run.sh _build/apps/hello.bin
 ```
 
 ## clangd
