@@ -22,7 +22,9 @@ for arg; do
   esac
 done
 [ -n "$images" ] || _err "no image to run"
-cmdline="console=hvc0 share=garden$options --$images"
+# thp_anon=2M:always: anonymous huge pages for sv's pools, so that KVM maps
+# a block as one stage-2 entry (linux/garden.config, the last section).
+cmdline="console=hvc0 share=garden thp_anon=2M:always$options --$images"
 
 args="_build/vzrun _build/linux/Image _build/initramfs.cpio"
 for f in $args _build/store.img; do

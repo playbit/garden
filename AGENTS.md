@@ -186,7 +186,10 @@ anywhere: no packages, no init system, no shell inside the image.
   - Boot by hand: `_build/vzrun <Image> <initramfs.cpio> "<command line>"
     <MiB> <CPUs> [share=<directory>] [disk=<image>]`. The shipped form, with
     no share:
-    `_build/vzrun _build/linux/Image _build/initramfs.cpio "console=hvc0 -- /apps/hello.bin" 2048 4 disk=_build/store.img`.
+    `_build/vzrun _build/linux/Image _build/initramfs.cpio "console=hvc0 thp_anon=2M:always -- /apps/hello.bin" 2048 4 disk=_build/store.img`.
+    `thp_anon=2M:always` gives `sv`'s pools huge pages, so that a cell's
+    first touch of a block is one nested fault instead of 512
+    (linux/garden.config, the last section).
     Image paths go after `--`, which the kernel passes to init verbatim;
     `share=garden` before it makes `sv` mount the share at `/garden` first.
     `sv` opens the store at `/dev/vda` and refuses to run without it.

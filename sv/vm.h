@@ -32,7 +32,7 @@ struct vm_exit {
 };
 
 int64_t vm_create(struct vm* vm);
-/* size bytes of zeroed host memory aligned to SYS_MEMSLOT_ALIGN, for memslots. */
+/* size bytes of zeroed host memory aligned to a block, SYS_BLOCK_SIZE, for memslots. */
 int64_t vm_alloc_host(uint64_t size, uint8_t** host);
 /* Memslot number slot: host memory from vm_alloc_host (or a SYS_MEMSLOT_ALIGN
  * aligned part of it) visible at ipa, writable or read-only to the guest,

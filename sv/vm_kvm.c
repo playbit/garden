@@ -66,10 +66,13 @@ int64_t vm_alloc_host(uint64_t size, uint8_t** host) {
         print_str(SV_STDERR, "sv: host allocation is not whole 64 KiB units\n");
         return -1;
     }
-    /* mmap returns host-page-aligned memory; over-allocate and round up so the
-     * result is 64 KiB aligned on 4 KiB, 16 KiB and 64 KiB host kernels. */
+    /* mmap returns host-page-aligned memory; over-allocate and round up to a
+     * block, 2 MiB: a multiple of SYS_MEMSLOT_ALIGN on 4 KiB, 16 KiB and 64
+     * KiB host kernels, and the alignment at which KVM maps a 2 MiB-aligned
+     * IPA as one stage-2 block when the host backs it with a huge page
+     * (docs/measurements.md, M2 step 8). */
     int64_t p = linux_mmap(
-        size + SYS_MEMSLOT_ALIGN,
+        size + SYS_BLOCK_SIZE,
         LINUX_PROT_READ | LINUX_PROT_WRITE,
         LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS,
         -1);
@@ -77,7 +80,7 @@ int64_t vm_alloc_host(uint64_t size, uint8_t** host) {
         fail("mmap", p);
         return -1;
     }
-    *host = (uint8_t*)(uintptr_t)(((uint64_t)p + SYS_MEMSLOT_ALIGN - 1) & ~(SYS_MEMSLOT_ALIGN - 1));
+    *host = (uint8_t*)(uintptr_t)(((uint64_t)p + SYS_BLOCK_SIZE - 1) & ~(SYS_BLOCK_SIZE - 1));
     return 0;
 }
 
