@@ -89,8 +89,23 @@ void hcall_flush(void) {
 }
 
 void cell_write(const void* p, uint64_t n) {
-    int64_t r = hcall(SYS_OP_WRITE, (uint64_t)(uintptr_t)p, n, 0, 0, 0, 0);
-    cell_assert(r == (int64_t)n);
+    if ((int64_t)(uintptr_t)p >= 0) { /* in RAM: the pointer is the IPA */
+        int64_t r = hcall(SYS_OP_WRITE, (uint64_t)(uintptr_t)p, n, 0, 0, 0, 0);
+        cell_assert(r == (int64_t)n);
+        return;
+    }
+    /* In the high half, the heap or a space: sv takes IPAs in RAM only, so
+     * the bytes go through a buffer here. Bound: n / sizeof bounce rounds. */
+    static uint8_t bounce[SYS_PAGE_SIZE];
+    const uint8_t* src = p;
+    while (n > 0) {
+        uint64_t k = n < sizeof bounce ? n : sizeof bounce;
+        memcpy(bounce, src, k);
+        int64_t r = hcall(SYS_OP_WRITE, (uint64_t)(uintptr_t)bounce, k, 0, 0, 0, 0);
+        cell_assert(r == (int64_t)k);
+        src += k;
+        n -= k;
+    }
 }
 
 _Noreturn void cell_exit(int64_t code) {

@@ -10,6 +10,11 @@
 
 #include "cell/sys.h"
 
+/* The two builtins the compiler may call in freestanding code, and apps
+ * may too (cell/mem.c). */
+void* memset(void* dst, int c, size_t n);
+void* memcpy(void* restrict dst, const void* restrict src, size_t n);
+
 /* One slot, one doorbell. Returns the slot's result (cell/sys.h). */
 int64_t hcall(uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f);
 /* The same with the slot's flags set: COMMIT's SYS_COMMIT_SYNC. */
@@ -30,10 +35,11 @@ void hcall_push(
 /* One doorbell for everything queued. Nothing queued, nothing rung. */
 void hcall_flush(void);
 
-void           cell_write(const void* p, uint64_t n); /* SYS_OP_WRITE: n bytes to sv's stdout */
-_Noreturn void cell_exit(int64_t code);               /* SYS_OP_EXIT */
-uint64_t       cell_ticks(void);                      /* CNTVCT_EL0, with an isb before the read */
-uint64_t       cell_ticks_per_second(void);           /* CNTFRQ_EL0 */
+/* SYS_OP_WRITE: n bytes to sv's stdout, from RAM or from the high half. */
+void           cell_write(const void* p, uint64_t n);
+_Noreturn void cell_exit(int64_t code);     /* SYS_OP_EXIT */
+uint64_t       cell_ticks(void);            /* CNTVCT_EL0, with an isb before the read */
+uint64_t       cell_ticks_per_second(void); /* CNTFRQ_EL0 */
 
 /* Memory objects (docs/m1.md 2.2, 2.5; cell/mmu_window.c). cell_mem_create: a
  * Memory object of size bytes, a multiple of SYS_PAGE_SIZE; its handle, or

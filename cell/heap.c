@@ -19,8 +19,6 @@ struct heap_header {
 };
 _Static_assert(sizeof(struct heap_header) == 64, "the heap header is 64 bytes (docs/store.md)");
 
-void* memset(void* dst, int c, size_t n); /* cell/mem.c */
-
 static struct heap_header* const heap = (struct heap_header*)SYS_HEAP_VA;
 
 int64_t         cell_heap;   /* the handle, READ and WRITE */

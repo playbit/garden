@@ -232,7 +232,14 @@ anywhere: no packages, no init system, no shell inside the image.
   break a revision or a superblock copy of `_build/store.img` between
   boots, so that the next boot has to recover: the counter then prints
   its previous value again, from the parent revision or the older
-  superblock (docs/m2.md 7, acceptance 4 and 5).
+  superblock (docs/m2.md 7, acceptance 4 and 5). `apps/board` (a graph
+  of records in the heap and a 64 MiB photo space per post, committed
+  together without `SYNC`; every boot posts one, waits for the event,
+  opens every photo and refuses a READ-only commit; after a broken
+  superblock a post and its photo are gone together), `apps/bench` (the
+  M2 numbers of docs/m2.md 7, acceptance 9; each run adds 576 MiB of
+  revisions to the store image, which deleting `_build/store.img`
+  wipes).
 - **Measure:** `apps/hello` prints the synchronous and batched round-trip
   numbers. Record them per section 2.5, naming the Garden image as the host
   and the kernel's page size (4 KiB on the Mac; the Pi uses 16 KiB).
