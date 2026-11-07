@@ -424,16 +424,20 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
 2. **M2** Persistent blocks: TTBR1 half, a block store on virtio-blk,
    commit via write protection in transactions, reboot and the state is still
    there. The specification is in [docs/m2.md](docs/m2.md).
-3. **M3** Scene graph compositor on DRM/KMS; cells submit nodes over the ring.
-   The specification is in [docs/m3.md](docs/m3.md).
-4. **M4** Input routing by capability.
-5. **M5** Inspector: one query API over capabilities, memory objects, scene
+3. **M3** Cells on host threads: one thread per cell, scheduled by the
+   kernel across the cores, one lock in `sv`. The specification is in
+   [docs/m3.md](docs/m3.md).
+4. **M4** Scene graph compositor as a cell holding the display, on DRM/KMS;
+   apps submit nodes over rings. The first draft, with the compositor
+   still inside `sv`, is in [docs/m4.md](docs/m4.md).
+5. **M5** Input routing by capability.
+6. **M6** Inspector: one query API over capabilities, memory objects, scene
    tree.
-6. **M6** GPU surface nodes with the WebGPU subset over host Vulkan; WGSL
+7. **M7** GPU surface nodes with the WebGPU subset over host Vulkan; WGSL
    compiler.
-7. **Process mode** for the cell ABI (same binary runs as a host process with
+8. **Process mode** for the cell ABI (same binary runs as a host process with
    a trampoline instead of a doorbell) when CI or non-nesting Macs need it.
-8. **Later, maybe:** a toolchain cell, compiling apps on the OS itself. Not a
+9. **Later, maybe:** a toolchain cell, compiling apps on the OS itself. Not a
    goal for now; apps are cross-compiled.
 
 ## 7) Open questions

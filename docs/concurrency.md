@@ -247,7 +247,8 @@ device the account is signed in to.
 | M0 | None. Reading `CNTVCT_EL0` in the benchmark is fine. |
 | M1 | ID-register masking to the baseline. Cell state is only named objects: Channels and Signals are objects with ids, not host handles. |
 | M2 | A cell's RAM is a space. Snapshot and commit are one code path. Spaces are raw bytes; the structured flag comes with the schema. |
-| M3 | Scene-graph protocol is self-contained messages with content-addressed resources. Compositor-side animation and scroll. |
+| M3 | One host thread per cell and one lock in `sv`; the completion queue is written under a running cell with release and acquire, and the ring protocol is otherwise unchanged. |
+| M4 | Scene-graph protocol is self-contained messages with content-addressed resources. Compositor-side animation and scroll. The compositor is a cell. |
 | Later | Time and randomness through the ring; placement policy; cell-group migration; sync engine for structured objects. |
 
 ## 9) Open questions
