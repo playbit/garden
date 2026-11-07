@@ -36,7 +36,7 @@ Everything else in extent 0 is zero.
 |---|---|---|---|
 | 0 | 8 | magic | the bytes `GRDNSTOR`, which is the integer `0x524F54534E445247` |
 | 8 | 8 | version | 1 |
-| 16 | 8 | generation | the number of transactions flushed, at least 1 |
+| 16 | 8 | generation | the store's generation: greater than the previous flush's whenever anything changed, at least 1 |
 | 24 | 8 | table_slot | 0 or 1: the table slot this superblock names |
 | 32 | 8 | spaces | space entries in use in that slot, 0 to 256 |
 | 40 | 8 | blocks | block entries in use in that slot, 0 to 4,096 |
@@ -115,10 +115,13 @@ all zero.
 Formatting writes table slot 0 with no entries, then both superblock copies
 at generation 1, naming slot 0.
 
-A **flush** makes the transactions since the last one durable, in this
-order: the table to the slot the current superblock does not name; `fsync`;
-the superblock to the copy that is not current, naming that slot and the
-new generation; `fsync`. An extent in use by the superblock on disk is
+A **flush** makes the transactions and table changes since the last one
+durable, in this order: the table to the slot the current superblock does
+not name; `fsync`; the superblock to the copy that is not current, naming
+that slot and the new generation; `fsync`. Every transaction takes the
+next generation when it starts; a flush of table changes with no
+transaction takes the next one itself, so that two superblocks at one
+generation always name the same content. An extent in use by the superblock on disk is
 never overwritten; an extent that stops being in use is written again only
 after the flush that made it stop.
 

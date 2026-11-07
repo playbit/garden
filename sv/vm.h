@@ -46,6 +46,9 @@ int64_t vm_map(
     uint8_t*   host,
     int        writable,
     int        log_dirty);
+/* Removes memslot slot: the guest faults on its IPAs from now on. A logged
+ * slot's dirty log goes with it, so the caller reads it first. */
+int64_t vm_unmap(struct vm* vm, uint32_t slot);
 /* RAM: slot 0, fresh host memory, writable, logged: a cell's RAM is a space
  * (docs/m2.md 1). *host receives the host mapping. */
 int64_t vm_map_ram(struct vm* vm, uint64_t ipa, uint64_t size, uint8_t** host);

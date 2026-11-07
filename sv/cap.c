@@ -52,6 +52,7 @@ int64_t cap_alloc(struct cap_table* t, uint32_t object, uint32_t rights) {
         c->object = object;
         c->rights = rights;
         c->mapped_ipa = 0;
+        c->memslot = 0;
         int64_t handle = (int64_t)SYS_HANDLE(c->generation, (uint64_t)i);
         if (handle <= 0) {
             bug("handle is not positive");
@@ -116,6 +117,26 @@ int64_t object_create_memory(uint64_t size) {
     o->size = size;
     o->host = pool + pool_used;
     pool_used += span;
+    return (int64_t)object_count++;
+}
+
+int64_t object_find_space(uint32_t space) {
+    for (uint32_t i = 0; i < object_count; i++) {
+        if (objects[i].kind == SYS_OBJ_SPACE && objects[i].space == space) {
+            return (int64_t)i;
+        }
+    }
+    return -1;
+}
+
+int64_t object_create_space(uint32_t space) {
+    if (object_count == SYS_OBJECTS_MAX) {
+        return SYS_E_FULL;
+    }
+    struct object* o = &objects[object_count];
+    memset(o, 0, sizeof *o);
+    o->kind = SYS_OBJ_SPACE;
+    o->space = space;
     return (int64_t)object_count++;
 }
 

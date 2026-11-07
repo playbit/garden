@@ -198,8 +198,10 @@ anywhere: no packages, no init system, no shell inside the image.
     attached delays the console by about 8.5 ms of probing) and never the
     kernel's own power-off line; `sv`'s lines always arrive.
 - **Raspberry Pi 5.** Raspberry Pi OS 64-bit; the default kernel uses 16 KiB
-  pages and has KVM. `sv` runs there as a normal process:
-  `./_build/sv _build/apps/hello.bin`. Not exercised since M0.
+  pages and has KVM. `sv` ran there as a normal process in M0; since M2
+  step 4 it refuses to run cells without a store, because every cell gets
+  a heap, and it refuses a 16 KiB host page size. The Pi gets a device
+  path and the 16 KiB dirty log with its own milestone.
 - **Build:** `./build.sh`, anywhere clang and lld are installed. It produces
   `_build/sv` (`sv/` is the source directory, so the binary cannot be `./sv`)
   and `_build/apps/<name>.bin`; on macOS also the initramfs and `vzrun`. No make,
@@ -215,7 +217,10 @@ anywhere: no packages, no init system, no shell inside the image.
   READ-only capability: a permission fault, the run ends), `apps/ping`
   with `apps/pong` (a capability and 64 KiB cross between two cells, then
   1,000 message round trips, timed), `apps/idregs` (the ID registers a
-  cell sees, checked against the ISA baseline in `cell/sys.h`).
+  cell sees, checked against the ISA baseline in `cell/sys.h`),
+  `apps/space` (the space ops through the raw ring and their refusals;
+  every boot adds a space to the store, which the next boot's store line
+  shows).
 - **Measure:** `apps/hello` prints the synchronous and batched round-trip
   numbers. Record them per section 2.5, naming the Garden image as the host
   and the kernel's page size (4 KiB on the Mac; the Pi uses 16 KiB).

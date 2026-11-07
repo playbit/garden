@@ -26,6 +26,7 @@
 #define LINUX_NR_reboot        142
 #define LINUX_NR_getpid        172
 #define LINUX_NR_mmap          222
+#define LINUX_NR_getrandom     278
 
 #define LINUX_AT_FDCWD        (-100)  /* <linux/fcntl.h> */
 #define LINUX_O_RDONLY        0       /* <asm-generic/fcntl.h> */
@@ -129,6 +130,11 @@ static inline int64_t linux_pread64(int64_t fd, void* buf, uint64_t n, uint64_t 
 static inline int64_t linux_pwrite64(int64_t fd, const void* buf, uint64_t n, uint64_t offset) {
     return linux_call6(
         LINUX_NR_pwrite64, fd, (int64_t)(uintptr_t)buf, (int64_t)n, (int64_t)offset, 0, 0);
+}
+
+/* Random bytes from the kernel's generator; blocks until it is seeded. */
+static inline int64_t linux_getrandom(void* buf, uint64_t n) {
+    return linux_call6(LINUX_NR_getrandom, (int64_t)(uintptr_t)buf, (int64_t)n, 0, 0, 0, 0);
 }
 
 static inline int64_t linux_fsync(int64_t fd) {

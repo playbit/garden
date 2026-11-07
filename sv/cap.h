@@ -12,10 +12,11 @@
 #include "cell/sys.h"
 
 struct object {
-    uint32_t kind; /* SYS_OBJ_* */
-    uint32_t peer; /* Channel: the index of the other endpoint */
-    uint64_t size; /* Memory: bytes, a multiple of SYS_PAGE_SIZE */
-    uint8_t* host; /* Memory: the pages, SYS_MEMSLOT_ALIGN aligned */
+    uint32_t kind;  /* SYS_OBJ_* */
+    uint32_t peer;  /* Channel: the index of the other endpoint */
+    uint64_t size;  /* Memory: bytes, a multiple of SYS_PAGE_SIZE */
+    uint8_t* host;  /* Memory: the pages, SYS_MEMSLOT_ALIGN aligned */
+    uint32_t space; /* Space: the store's index of it (sv/store.h) */
 };
 
 /* A message queued at an endpoint for its holder (docs/m1.md 2.2). */
@@ -38,6 +39,7 @@ struct cap {
     uint32_t object;     /* index into the object table */
     uint32_t rights;     /* SYS_RIGHT_* */
     uint64_t mapped_ipa; /* Memory: where MEM_MAP put it in this cell, 0 if not yet */
+    uint32_t memslot;    /* Memory: the memslot of that mapping */
 };
 
 struct cap_table {
@@ -68,6 +70,11 @@ uint32_t objects_free_count(void);
 /* Two Channel endpoint objects, each the other's peer, with empty queues;
  * the caller checked objects_free_count() >= 2. */
 void object_create_channel(uint32_t* endpoint0, uint32_t* endpoint1);
+/* The one object for a space (a store index), shared by every open of it
+ * in the run: its index, or -1 when it has none yet. */
+int64_t object_find_space(uint32_t space);
+/* A new object for a space: its index, or SYS_E_FULL. */
+int64_t object_create_space(uint32_t space);
 /* The object at a valid index (one that cap_alloc was given). */
 struct object* object_at(uint32_t index);
 /* The queue of messages waiting at a Channel endpoint object. */

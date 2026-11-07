@@ -121,6 +121,23 @@ int64_t vm_map_ram(struct vm* vm, uint64_t ipa, uint64_t size, uint8_t** host) {
     return vm_map(vm, 0, ipa, size, *host, 1, 1);
 }
 
+int64_t vm_unmap(struct vm* vm, uint32_t slot) {
+    /* api.rst 4.35: a region of size 0 deletes the slot. */
+    struct kvm_userspace_memory_region region = {
+        .slot = slot,
+        .flags = 0,
+        .guest_phys_addr = 0,
+        .memory_size = 0,
+        .userspace_addr = 0,
+    };
+    int64_t r = linux_ioctl(vm->vm_fd, KVM_SET_USER_MEMORY_REGION, &region);
+    if (r < 0) {
+        fail("KVM_SET_USER_MEMORY_REGION (delete)", r);
+        return -1;
+    }
+    return 0;
+}
+
 int64_t vm_dirty_pages(struct vm* vm, uint32_t slot, uint64_t* bitmap, uint64_t size) {
     memset(bitmap, 0, size);
     struct kvm_dirty_log log = {

@@ -1,7 +1,6 @@
-/* sv/store.c: the store on a block device: the superblocks, the table and
- * the flush. docs/store.md is the format, docs/m2.md 2 and 3 the reasons.
- * M2 step 2: format, open and flush. Spaces, blocks and commits come with
- * the ops (step 4); until then the table stays empty. */
+/* sv/store.c: the store on a block device: the superblocks, the table, the
+ * spaces and blocks in it, transactions and the flush. docs/store.md is the
+ * format, docs/m2.md 2 and 3 the reasons. */
 #include "sv/store.h"
 
 #include "cell/sys.h"
@@ -70,6 +69,10 @@ static uint64_t table_offset(uint32_t slot) {
     return slot == 0 ? 0x40000 : 0x100000;
 }
 
+static uint64_t extent_offset(uint32_t extent) {
+    return (uint64_t)extent * SYS_BLOCK_SIZE;
+}
+
 /* ---- State ------------------------------------------------------------ */
 
 static int64_t           fd = -1;
@@ -79,8 +82,20 @@ static uint32_t          sb_copy; /* 0 = A, 1 = B: the copy sb is */
 static uint32_t          space_count;
 static uint32_t          block_count;
 static uint64_t          generation; /* transactions so far; sb.generation is what is flushed */
-static uint16_t          extent_refs[STORE_EXTENTS_MAX + 1]; /* entries naming each extent */
-static uint32_t          free_extents;
+static uint16_t          extent_refs[STORE_EXTENTS_MAX + 1];    /* entries naming each extent */
+static uint8_t           extent_pending[STORE_EXTENTS_MAX + 1]; /* released, not durable yet */
+static uint32_t          extent_next = 1;                       /* where extent_alloc looks first */
+static int               table_changed; /* something for the flush to write */
+static int               tx_open;       /* a transaction is being built */
+static uint64_t          tx_generation; /* its number: generation + 1 */
+static uint32_t          tx_blocks;
+static uint32_t          tx_first_extent;
+
+static void require_store(void) {
+    if (fd < 0) {
+        sv_die("store: no store is open");
+    }
+}
 
 /* ---- The device ------------------------------------------------------- */
 
@@ -175,8 +190,15 @@ static void sb_fill(struct superblock* s, uint32_t slot) {
 
 /* docs/store.md, "Writing": the table to the slot the superblock does not
  * name, fsync, the superblock to the copy that is not current, fsync. After
- * it sb is what is on disk and every transaction so far is durable. */
+ * it sb is what is on disk, every transaction so far is durable, and the
+ * extents released by them are free. */
 static void flush(void) {
+    if (tx_open) {
+        sv_die("store: flush inside a transaction");
+    }
+    if (generation == sb.generation) { /* table changes alone: a generation of their own */
+        generation++;
+    }
     uint32_t slot = (uint32_t)(sb.table_slot ^ 1);
     uint32_t copy = sb_copy ^ 1;
     write_at(table_offset(slot), &table, sizeof table);
@@ -187,6 +209,8 @@ static void flush(void) {
     sync_device();
     memcpy(&sb, &next, sizeof sb);
     sb_copy = copy;
+    memset(extent_pending, 0, sizeof extent_pending);
+    table_changed = 0;
 }
 
 /* An all-zero device: an empty table in slot 0, both superblock copies at
@@ -204,6 +228,12 @@ static void format(void) {
     sync_device();
 }
 
+void store_flush(void) {
+    if (fd >= 0 && table_changed) {
+        flush();
+    }
+}
+
 /* ---- Opening ---------------------------------------------------------- */
 
 static _Noreturn void die_entry(const char* kind, uint32_t i) {
@@ -213,6 +243,16 @@ static _Noreturn void die_entry(const char* kind, uint32_t i) {
     print_u64(SV_STDERR, i);
     print_str(SV_STDERR, " is out of range\n");
     sv_exit(SV_EXIT_SV_ERROR);
+}
+
+static uint32_t free_extent_count(void) {
+    uint32_t n = 0;
+    for (uint32_t e = 1; e <= STORE_EXTENTS_MAX; e++) {
+        if (extent_refs[e] == 0 && !extent_pending[e]) {
+            n++;
+        }
+    }
+    return n;
 }
 
 /* docs/store.md, "Reading" 3: every entry in range, the unused ones zero,
@@ -249,12 +289,6 @@ static void table_check(void) {
             (STORE_BLOCKS_MAX - block_count) * sizeof(struct block_entry)))
     {
         sv_die("store: an unused table entry is not zero");
-    }
-    free_extents = 0;
-    for (uint32_t e = 1; e <= STORE_EXTENTS_MAX; e++) {
-        if (extent_refs[e] == 0) {
-            free_extents++;
-        }
     }
 }
 
@@ -344,6 +378,263 @@ void store_open(const char* path, uint64_t hwcap) {
     print_str(SV_STDERR, " spaces, ");
     print_u64(SV_STDERR, block_count);
     print_str(SV_STDERR, " blocks, ");
-    print_u64(SV_STDERR, free_extents);
+    print_u64(SV_STDERR, free_extent_count());
     print_str(SV_STDERR, " extents free\n");
+}
+
+/* ---- Spaces ----------------------------------------------------------- */
+
+int64_t store_space_find(const uint64_t id[2]) {
+    require_store();
+    for (uint32_t i = 0; i < space_count; i++) {
+        if (table.spaces[i].id[0] == id[0] && table.spaces[i].id[1] == id[1]) {
+            return (int64_t)i;
+        }
+    }
+    return -1;
+}
+
+int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags) {
+    require_store();
+    if ((id[0] == 0 && id[1] == 0) || blocks == 0 || blocks > SYS_SPACE_BLOCKS_MAX
+        || (flags & ~(uint64_t)SYS_SPACE_SYNCED) != 0)
+    {
+        sv_die("store: space_create arguments not checked by the caller");
+    }
+    if (space_count == STORE_SPACES_MAX) {
+        return SYS_E_FULL;
+    }
+    struct space_entry* s = &table.spaces[space_count];
+    memset(s, 0, sizeof *s);
+    s->id[0] = id[0];
+    s->id[1] = id[1];
+    s->flags = flags;
+    s->blocks = blocks;
+    table_changed = 1;
+    return (int64_t)space_count++;
+}
+
+int64_t store_space_fork(uint32_t parent, const uint64_t id[2]) {
+    require_store();
+    if (parent >= space_count || (id[0] == 0 && id[1] == 0)) {
+        sv_die("store: space_fork arguments not checked by the caller");
+    }
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < block_count; i++) {
+        n += table.blocks[i].space == parent;
+    }
+    if (space_count == STORE_SPACES_MAX || n > STORE_BLOCKS_MAX - block_count) {
+        return SYS_E_FULL;
+    }
+    const struct space_entry* p = &table.spaces[parent];
+    struct space_entry*       s = &table.spaces[space_count];
+    memset(s, 0, sizeof *s);
+    s->id[0] = id[0];
+    s->id[1] = id[1];
+    s->flags = p->flags;
+    s->blocks = p->blocks;
+    s->generation = p->generation;
+    uint32_t child = space_count++;
+    uint32_t end = block_count; /* the entries before the copies */
+    for (uint32_t i = 0; i < end; i++) {
+        const struct block_entry* b = &table.blocks[i];
+        if (b->space != parent) {
+            continue;
+        }
+        struct block_entry* f = &table.blocks[block_count++];
+        memset(f, 0, sizeof *f);
+        f->space = child;
+        f->index = b->index;
+        f->generation = b->generation;
+        f->extent = b->extent;
+        memcpy(f->hash, b->hash, SHA256_SIZE);
+        extent_refs[b->extent]++;
+    }
+    table_changed = 1;
+    return (int64_t)child;
+}
+
+int64_t store_space_grow(uint32_t space, uint64_t blocks) {
+    require_store();
+    if (space >= space_count || blocks == 0) {
+        sv_die("store: space_grow arguments not checked by the caller");
+    }
+    struct space_entry* s = &table.spaces[space];
+    if (blocks > SYS_SPACE_BLOCKS_MAX - s->blocks) {
+        return SYS_E_FULL;
+    }
+    s->blocks += blocks;
+    table_changed = 1;
+    return (int64_t)s->blocks;
+}
+
+void store_space_info(
+    uint32_t space, uint64_t id[2], uint64_t* blocks, uint64_t* generation_out, uint64_t* flags) {
+    require_store();
+    if (space >= space_count) {
+        sv_die("store: space_info of no such space");
+    }
+    const struct space_entry* s = &table.spaces[space];
+    id[0] = s->id[0];
+    id[1] = s->id[1];
+    *blocks = s->blocks;
+    *generation_out = s->generation;
+    *flags = s->flags;
+}
+
+/* ---- Blocks ----------------------------------------------------------- */
+
+static struct block_entry* block_find(uint32_t space, uint32_t index) {
+    for (uint32_t i = 0; i < block_count; i++) {
+        if (table.blocks[i].space == space && table.blocks[i].index == index) {
+            return &table.blocks[i];
+        }
+    }
+    return NULL;
+}
+
+int store_block_has(uint32_t space, uint32_t index) {
+    require_store();
+    return block_find(space, index) != NULL;
+}
+
+/* Reads the revision at extent into dst: 1 when its hash matches. */
+static int revision_read(uint32_t extent, const uint8_t hash[SHA256_SIZE], uint8_t* dst) {
+    read_at(extent_offset(extent), dst, SYS_BLOCK_SIZE);
+    uint8_t h[SHA256_SIZE];
+    sha256(dst, SYS_BLOCK_SIZE, h);
+    return memcmp(h, hash, SHA256_SIZE) == 0;
+}
+
+static void say_block(uint32_t space, uint32_t index) {
+    print_str(SV_STDERR, "sv: store: space ");
+    print_u64(SV_STDERR, space);
+    print_str(SV_STDERR, " block ");
+    print_u64(SV_STDERR, index);
+}
+
+int64_t store_block_read(uint32_t space, uint32_t index, uint8_t* dst) {
+    require_store();
+    if (space >= space_count || index >= table.spaces[space].blocks) {
+        sv_die("store: block_read arguments not checked by the caller");
+    }
+    const struct block_entry* b = block_find(space, index);
+    if (b == NULL) {
+        memset(dst, 0, SYS_BLOCK_SIZE);
+        return 0;
+    }
+    if (revision_read(b->extent, b->hash, dst)) {
+        return 0;
+    }
+    say_block(space, index);
+    print_str(SV_STDERR, ": the revision at extent ");
+    print_u64(SV_STDERR, b->extent);
+    print_str(
+        SV_STDERR,
+        b->parent_extent != 0
+            ? " fails its hash, using the parent\n"
+            : " fails its hash and it has no parent\n");
+    if (b->parent_extent != 0 && revision_read(b->parent_extent, b->parent_hash, dst)) {
+        return 0;
+    }
+    say_block(space, index);
+    print_str(SV_STDERR, ": no revision verifies\n");
+    return -1;
+}
+
+/* ---- Transactions ----------------------------------------------------- */
+
+/* A free extent, round robin so that a freed one is not rewritten at once:
+ * its number, or SYS_E_FULL. */
+static int64_t extent_alloc(void) {
+    for (uint32_t n = 0; n < STORE_EXTENTS_MAX; n++) {
+        uint32_t e = extent_next;
+        extent_next = extent_next == STORE_EXTENTS_MAX ? 1 : extent_next + 1;
+        if (extent_refs[e] == 0 && !extent_pending[e]) {
+            return (int64_t)e;
+        }
+    }
+    return SYS_E_FULL;
+}
+
+/* One reference fewer; the last one makes the extent pending until the
+ * flush, so that the superblock on disk never names an overwritten one. */
+static void extent_release(uint32_t e) {
+    if (extent_refs[e] == 0) {
+        sv_die("store: releasing an extent nothing references");
+    }
+    if (--extent_refs[e] == 0) {
+        extent_pending[e] = 1;
+    }
+}
+
+int store_tx_room(uint32_t new_entries, uint32_t revisions) {
+    require_store();
+    return new_entries <= STORE_BLOCKS_MAX - block_count && revisions <= free_extent_count();
+}
+
+int64_t store_tx_write(uint32_t space, uint32_t index, const uint8_t* src) {
+    require_store();
+    if (space >= space_count || index >= table.spaces[space].blocks) {
+        sv_die("store: tx_write arguments not checked by the caller");
+    }
+    int64_t e = extent_alloc();
+    if (e < 0) {
+        return SYS_E_FULL;
+    }
+    struct block_entry* b = block_find(space, index);
+    if (b == NULL) {
+        if (block_count == STORE_BLOCKS_MAX) {
+            return SYS_E_FULL;
+        }
+        b = &table.blocks[block_count++];
+        memset(b, 0, sizeof *b);
+        b->space = space;
+        b->index = index;
+    }
+    if (!tx_open) {
+        tx_open = 1;
+        tx_generation = generation + 1;
+        tx_blocks = 0;
+        tx_first_extent = (uint32_t)e;
+    }
+    uint8_t hash[SHA256_SIZE];
+    sha256(src, SYS_BLOCK_SIZE, hash);
+    write_at(extent_offset((uint32_t)e), src, SYS_BLOCK_SIZE);
+    if (b->extent != 0) { /* the current revision becomes the parent */
+        if (b->parent_extent != 0) {
+            extent_release(b->parent_extent);
+        }
+        b->parent_extent = b->extent;
+        b->parent_generation = b->generation;
+        memcpy(b->parent_hash, b->hash, SHA256_SIZE);
+    }
+    b->extent = (uint32_t)e;
+    b->generation = tx_generation;
+    memcpy(b->hash, hash, SHA256_SIZE);
+    extent_refs[e] = 1;
+    table.spaces[space].generation = tx_generation;
+    tx_blocks++;
+    table_changed = 1;
+    return 0;
+}
+
+int64_t store_tx_end(int sync) {
+    require_store();
+    if (tx_open) {
+        generation = tx_generation;
+        tx_open = 0;
+        print_str(SV_STDERR, "sv: commit ");
+        print_u64(SV_STDERR, generation);
+        print_str(SV_STDERR, ": ");
+        print_u64(SV_STDERR, tx_blocks);
+        print_str(
+            SV_STDERR, tx_blocks == 1 ? " block, at extent " : " blocks, the first at extent ");
+        print_u64(SV_STDERR, tx_first_extent);
+        print_str(SV_STDERR, "\n");
+    }
+    if (sync) {
+        store_flush();
+    }
+    return (int64_t)generation;
 }

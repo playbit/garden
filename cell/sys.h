@@ -80,9 +80,11 @@
 /* ---- Capabilities (docs/m1.md 2.1) ------------------------------------ */
 
 /* Slots per cell, and objects in all of sv; both tables are allocated at
- * startup and nothing is freed in M1. */
-#define SYS_CAP_SLOTS   64
-#define SYS_OBJECTS_MAX 64
+ * startup. A slot is retired by CAP_DROP and never reused; an object lives
+ * for the run. 256 and 512: spaces are few even when blocks are many
+ * (docs/m2.md 5), and every cell may hold a handle to each. */
+#define SYS_CAP_SLOTS   256
+#define SYS_OBJECTS_MAX 512
 
 /* A handle names a slot of the cell's table: the index in bits 0..31, the
  * slot's generation in bits 32..62, bit 63 zero so that a handle is a
@@ -96,9 +98,10 @@
 #define SYS_OBJ_MEMORY  1 /* host pages a cell maps (docs/m1.md 2.2)            */
 #define SYS_OBJ_CHANNEL 2 /* one endpoint of a Channel: messages queue here for */
                           /* the holder, and go to the peer endpoint when sent  */
+#define SYS_OBJ_SPACE 3   /* a persistent space: blocks on the store (docs/m2.md 1) */
 
-#define SYS_RIGHT_READ  0x1 /* Memory: the cell may read the pages        */
-#define SYS_RIGHT_WRITE 0x2 /* Memory: the cell may write them            */
+#define SYS_RIGHT_READ  0x1 /* Memory, space: the cell may read the pages */
+#define SYS_RIGHT_WRITE 0x2 /* Memory, space: the cell may write them     */
 #define SYS_RIGHT_SEND  0x4 /* Channel endpoint: the cell may MSG_SEND on it */
 #define SYS_RIGHT_RECV  0x8 /* Channel endpoint: the cell may WAIT on it     */
 
@@ -136,6 +139,28 @@
 /* The block: 2 MiB, so that one block is one level-2 block entry in a cell's
  * tables, one memslot, one revision on disk and one hash (docs/m2.md 9). */
 #define SYS_BLOCK_SIZE SYS_U64(0x200000)
+
+/* A space is an array of blocks with an id sv assigns (docs/m2.md 1). The
+ * one flag at SPACE_CREATE: stored for sync (docs/store.md); nothing reads
+ * it in M2. */
+#define SYS_SPACE_SYNCED 0x1
+/* The largest space a cell may map at once: every window it has. */
+#define SYS_SPACE_BLOCKS_MAX 2048
+/* Where mapped blocks appear in a cell: 2048 windows of one block from 4 GiB,
+ * above the Memory window region and below the 40-bit IPA limit, one memslot
+ * each, allocated in runs for a SPACE_MAP so that a run is one array. */
+#define SYS_SPACE_WINDOW_IPA SYS_U64(0x100000000)
+#define SYS_SPACE_WINDOWS    2048
+/* Host memory for blocks: 1 GiB in units of one block, so that a 900 MiB
+ * blob fits M2's eager mapping. A block's pages stay in it while any cell
+ * maps the block or it holds writes not yet committed. */
+#define SYS_BLOCK_POOL_SIZE SYS_U64(0x40000000)
+/* Spaces in one COMMIT: a 512-byte list of handles in the cell's RAM. */
+#define SYS_TX_SPACES_MAX 64
+/* COMMIT's slot flag: the doorbell returns after the flush, so the
+ * revisions are on the drive. Without it, after the writes; the flush
+ * follows (docs/m2.md 3). */
+#define SYS_COMMIT_SYNC 0x1
 
 /* ---- The ISA baseline (docs/m1.md 2.6, docs/concurrency.md 7) --------- */
 
@@ -306,8 +331,38 @@
                                 /* and resumes the cell.                     */
 #define SYS_OP_CAP_DROP 10      /* a = handle. result = 0; the slot's        */
                                 /* generation is retired and the handle is   */
-                                /* invalid from now on. A Memory mapping     */
-                                /* made from it stays until M2 unmaps.       */
+                                /* invalid from now on. Every mapping made   */
+                                /* from it is removed: an access to it after */
+                                /* that is a fault that ends the cell.       */
+#define SYS_OP_SPACE_CREATE 11  /* a = blocks, 1..SYS_SPACE_BLOCKS_MAX; b =   */
+                                /* SYS_SPACE_* flags; c = IPA of a uint64_t   */
+                                /* id[2] that sv fills. result = a handle    */
+                                /* with READ and WRITE to a new space, every */
+                                /* block zero, at generation 0.              */
+#define SYS_OP_SPACE_OPEN 12    /* a = id low, b = id high. result = a handle */
+                                /* with READ and WRITE, or SYS_E_INVALID     */
+                                /* when no space has that id.                */
+#define SYS_OP_SPACE_MAP 13     /* a = handle, b = first block, c = count,   */
+                                /* d = IPA of a struct sys_space_info that   */
+                                /* sv fills. result = IPA of the first of    */
+                                /* count windows, back to back, with the     */
+                                /* handle's rights; SYS_E_INVALID when the   */
+                                /* handle already maps one of the blocks or  */
+                                /* the range is outside the space; SYS_E_IO  */
+                                /* when a block's revisions fail their hash. */
+#define SYS_OP_SPACE_GROW 14    /* a = handle (WRITE), b = blocks to add, at */
+                                /* least 1. result = the new block count, or */
+                                /* SYS_E_FULL past SYS_SPACE_BLOCKS_MAX.     */
+#define SYS_OP_COMMIT 15        /* a = IPA of an int64_t handles[count],     */
+                                /* b = count, 1..SYS_TX_SPACES_MAX; flags =  */
+                                /* SYS_COMMIT_SYNC or 0. Every dirty block of */
+                                /* each space becomes a revision, all in one */
+                                /* transaction. result = the generation now  */
+                                /* current (unchanged when nothing was       */
+                                /* dirty); SYS_E_RIGHTS when a handle lacks  */
+                                /* WRITE, before anything is written;        */
+                                /* SYS_E_FULL when the store lacks entries   */
+                                /* or extents, likewise before.              */
 
 /* ---- Errors (negative results) ---------------------------------------- */
 
@@ -316,8 +371,9 @@
                                /* and of the kind the op wants                 */
 #define SYS_E_UNSUPPORTED (-2) /* unknown op                                   */
 #define SYS_E_BOUNDS      (-3) /* an IPA range is not inside the cell's RAM    */
-#define SYS_E_IO          (-4) /* the host write failed                        */
-#define SYS_E_FULL        (-5) /* no free slot, object, pool space, window or  */
+#define SYS_E_IO          (-4) /* the host write failed, or a block's         */
+                               /* revisions both fail their hash               */
+#define SYS_E_FULL (-5)        /* no free slot, object, pool space, window or  */
                                /* queue room; nothing in sv ever waits for one */
 #define SYS_E_RIGHTS (-6)      /* the handle lacks the right the op needs, or  */
                                /* a sent capability is given rights its sender */
@@ -335,7 +391,7 @@ struct sys_boot_info {
     uint64_t ring_ipa, ring_size;
     uint64_t doorbell_ipa;
     uint64_t boot_cap; /* the Channel endpoint sv gave this cell at boot, 0 if none */
-    uint64_t reserved;
+    uint64_t heap;     /* the cell's heap space, READ and WRITE (docs/m2.md 1) */
 };
 
 struct sys_slot { /* 64 bytes */
@@ -368,6 +424,15 @@ struct sys_fault {
 struct sys_mem_info {
     uint64_t size;   /* bytes, a multiple of SYS_PAGE_SIZE */
     uint64_t rights; /* the SYS_RIGHT_* bits the mapping has */
+};
+
+/* Written by sv at the IPA SYS_OP_SPACE_MAP's d names. */
+struct sys_space_info {
+    uint64_t id[2];
+    uint64_t blocks;     /* the space's size */
+    uint64_t rights;     /* the SYS_RIGHT_* bits the mapping has */
+    uint64_t generation; /* the transaction that last changed any of its blocks; 0 for none */
+    uint64_t flags;      /* SYS_SPACE_SYNCED or 0 */
 };
 
 /* One CQ entry: a message that arrived for the cell, written by sv at
@@ -411,6 +476,13 @@ _Static_assert(
     "RAM memslot is 64 KiB aligned");
 _Static_assert(SYS_DOORBELL_IPA + SYS_DOORBELL_SIZE <= SYS_CELL_RAM_IPA, "doorbell is below RAM");
 _Static_assert(sizeof(struct sys_mem_info) == 16, "mem info is 16 bytes");
+_Static_assert(sizeof(struct sys_space_info) == 48, "space info is 48 bytes");
+_Static_assert(SYS_SPACE_WINDOW_IPA >= SYS_WINDOW_IPA + SYS_WINDOW_SIZE,
+               "space windows are above the Memory windows");
+_Static_assert(SYS_SPACE_WINDOW_IPA + SYS_SPACE_WINDOWS * SYS_BLOCK_SIZE <= SYS_U64(1) << 40,
+               "space windows are inside the 40-bit IPA space");
+_Static_assert(SYS_SPACE_WINDOWS == SYS_SPACE_BLOCKS_MAX, "a cell can map a whole space");
+_Static_assert(SYS_BLOCK_POOL_SIZE % SYS_BLOCK_SIZE == 0, "the block pool is whole blocks");
 _Static_assert(
     sizeof(struct sys_event) == SYS_PAGE_SIZE, "an event, a CQ entry, is exactly one page");
 _Static_assert(SYS_MEMORY_POOL_SIZE % SYS_MEMSLOT_ALIGN == 0, "pool is whole memslot units");

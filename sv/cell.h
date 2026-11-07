@@ -38,6 +38,25 @@ void cell_create(struct cell* c, uint32_t index, const char* path);
 /* Writes the handle of the Channel endpoint the cell gets at boot into its
  * boot info (docs/m1.md 2.1, boot_cap). Before the cell runs. */
 void cell_set_boot_cap(struct cell* c, int64_t handle);
+/* The same for the handle of the cell's heap (docs/m2.md 1, heap). */
+void cell_set_heap(struct cell* c, int64_t handle);
+
+/* Is [ipa, ipa + len) inside a cell's RAM? Overflow-safe. */
+static inline int cell_in_ram(uint64_t ipa, uint64_t len) {
+    if (ipa < SYS_CELL_RAM_IPA) {
+        return 0;
+    }
+    uint64_t off = ipa - SYS_CELL_RAM_IPA;
+    if (off > SYS_CELL_RAM_SIZE) {
+        return 0;
+    }
+    return len <= SYS_CELL_RAM_SIZE - off;
+}
+
+/* The host address of an IPA cell_in_ram accepted. */
+static inline uint8_t* cell_ram_at(struct cell* c, uint64_t ipa) {
+    return c->ram + (ipa - SYS_CELL_RAM_IPA);
+}
 
 /* Runs the cell until a signal interrupts KVM_RUN (its timeslice is over),
  * it enters WAIT, or it exits; the state says which. A fault or a protocol

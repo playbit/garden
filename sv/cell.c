@@ -7,6 +7,7 @@
 #include "sv/mem.h"
 #include "sv/print.h"
 #include "sv/linux.h"
+#include "sv/space.h"
 #include "sv/sv.h"
 
 /* "sv: cell N: " and what follows. */
@@ -25,22 +26,6 @@ static _Noreturn void cell_dead(struct cell* c, const char* why) {
     print_str(SV_STDERR, "\n");
     vm_dump_regs(&c->vm);
     sv_exit(SV_EXIT_CELL_DEAD);
-}
-
-/* Is [ipa, ipa + len) inside the cell's RAM? Overflow-safe. */
-static int in_ram(uint64_t ipa, uint64_t len) {
-    if (ipa < SYS_CELL_RAM_IPA) {
-        return 0;
-    }
-    uint64_t off = ipa - SYS_CELL_RAM_IPA;
-    if (off > SYS_CELL_RAM_SIZE) {
-        return 0;
-    }
-    return len <= SYS_CELL_RAM_SIZE - off;
-}
-
-static uint8_t* ram_at(struct cell* c, uint64_t ipa) {
-    return c->ram + (ipa - SYS_CELL_RAM_IPA);
 }
 
 static void load_image(struct cell* c) {
@@ -92,7 +77,7 @@ static void load_image(struct cell* c) {
 
 /* What the cell's cell_init checks (cell/hcall.c). */
 static void write_boot_state(struct cell* c) {
-    struct sys_boot_info* boot = (struct sys_boot_info*)ram_at(c, SYS_BOOT_INFO_IPA);
+    struct sys_boot_info* boot = (struct sys_boot_info*)cell_ram_at(c, SYS_BOOT_INFO_IPA);
     boot->magic = SYS_BOOT_MAGIC;
     boot->ram_ipa = SYS_CELL_RAM_IPA;
     boot->ram_size = SYS_CELL_RAM_SIZE;
@@ -100,8 +85,8 @@ static void write_boot_state(struct cell* c) {
     boot->ring_size = SYS_RING_SIZE;
     boot->doorbell_ipa = SYS_DOORBELL_IPA;
     boot->boot_cap = 0; /* cell_set_boot_cap, when there is one */
-    boot->reserved = 0;
-    c->ring = (volatile struct sys_ring*)ram_at(c, SYS_RING_IPA);
+    boot->heap = 0;     /* cell_set_heap, before the cell runs */
+    c->ring = (volatile struct sys_ring*)cell_ram_at(c, SYS_RING_IPA);
     c->ring->magic = SYS_RING_MAGIC;
     c->ring->slot_count = SYS_RING_SLOT_COUNT;
     c->ring->head = 0;
@@ -136,8 +121,13 @@ void cell_create(struct cell* c, uint32_t index, const char* path) {
     }
 }
 
+void cell_set_heap(struct cell* c, int64_t handle) {
+    struct sys_boot_info* boot = (struct sys_boot_info*)cell_ram_at(c, SYS_BOOT_INFO_IPA);
+    boot->heap = (uint64_t)handle;
+}
+
 void cell_set_boot_cap(struct cell* c, int64_t handle) {
-    struct sys_boot_info* boot = (struct sys_boot_info*)ram_at(c, SYS_BOOT_INFO_IPA);
+    struct sys_boot_info* boot = (struct sys_boot_info*)cell_ram_at(c, SYS_BOOT_INFO_IPA);
     boot->boot_cap = (uint64_t)handle;
 }
 
@@ -217,17 +207,18 @@ static int64_t op_exit(struct cell* c, const struct sys_slot* s) {
         say(c, "exit code out of range, taken as 255\n");
         code = 255;
     }
+    space_release_cell(c); /* its windows go; uncommitted writes stay with their blocks */
     c->state = CELL_DONE;
     c->exit_code = code;
     return 0;
 }
 
 static _Noreturn void op_panic(struct cell* c, const struct sys_slot* s) {
-    if (!in_ram(s->a, SYS_FAULT_SIZE)) {
+    if (!cell_in_ram(s->a, SYS_FAULT_SIZE)) {
         cell_dead(c, "PANIC record out of bounds");
     }
     struct sys_fault f;
-    memcpy(&f, ram_at(c, s->a), sizeof f); /* a copy: the cell's memory is untrusted */
+    memcpy(&f, cell_ram_at(c, s->a), sizeof f); /* a copy: the cell's memory is untrusted */
     print_fault(c, &f);
     sv_exit(SV_EXIT_CELL_DEAD);
 }
@@ -259,7 +250,7 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
     if (cap == NULL) {
         return SYS_E_INVALID;
     }
-    if (!in_ram(s->b, sizeof(struct sys_mem_info))) {
+    if (!cell_in_ram(s->b, sizeof(struct sys_mem_info))) {
         return SYS_E_BOUNDS;
     }
     struct object* o = object_at(cap->object);
@@ -273,11 +264,12 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
             sv_die("cannot map a Memory object into a cell");
         }
         cap->mapped_ipa = c->window_next;
+        cap->memslot = c->next_memslot;
         c->window_next += span;
         c->next_memslot++;
     }
     struct sys_mem_info info = { .size = o->size, .rights = cap->rights };
-    memcpy(ram_at(c, s->b), &info, sizeof info);
+    memcpy(cell_ram_at(c, s->b), &info, sizeof info);
     return (int64_t)cap->mapped_ipa;
 }
 
@@ -290,7 +282,7 @@ static int64_t op_channel_create(struct cell* c, const struct sys_slot* s) {
     if ((s->b | s->c | s->d | s->e | s->f) != 0) {
         return SYS_E_INVALID;
     }
-    if (!in_ram(s->a, sizeof(uint64_t))) {
+    if (!cell_in_ram(s->a, sizeof(uint64_t))) {
         return SYS_E_BOUNDS;
     }
     if (cap_free_count(&c->caps) < 2 || objects_free_count() < 2) {
@@ -305,7 +297,7 @@ static int64_t op_channel_create(struct cell* c, const struct sys_slot* s) {
         sv_die("bug: capability slots counted free were not");
     }
     uint64_t v = (uint64_t)h1;
-    memcpy(ram_at(c, s->a), &v, sizeof v);
+    memcpy(cell_ram_at(c, s->a), &v, sizeof v);
     return h0;
 }
 
@@ -368,7 +360,7 @@ static void deliver(struct cell* c) {
             }
             cap = (uint64_t)h;
         }
-        struct sys_event* e = (struct sys_event*)ram_at(
+        struct sys_event* e = (struct sys_event*)cell_ram_at(
             c, SYS_CQ_IPA + (uint64_t)(c->cq_head % SYS_CQ_ENTRIES) * SYS_PAGE_SIZE);
         e->endpoint = (uint64_t)cap_handle(&c->caps, holder);
         e->cap = cap;
@@ -404,7 +396,7 @@ static int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
     if (s->c > SYS_MSG_MAX) {
         return SYS_E_INVALID;
     }
-    if (s->c == 0 ? s->b != 0 : !in_ram(s->b, s->c)) {
+    if (s->c == 0 ? s->b != 0 : !cell_in_ram(s->b, s->c)) {
         return s->c == 0 ? SYS_E_INVALID : SYS_E_BOUNDS;
     }
     uint32_t cap_object = 0;
@@ -423,7 +415,7 @@ static int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
         return SYS_E_INVALID;
     }
     uint32_t       peer = object_at(ep->object)->peer;
-    const uint8_t* payload = s->c == 0 ? NULL : ram_at(c, s->b);
+    const uint8_t* payload = s->c == 0 ? NULL : cell_ram_at(c, s->b);
     if (queue_push(object_queue(peer), payload, s->c, cap_object, cap_rights) < 0) {
         return SYS_E_FULL;
     }
@@ -466,13 +458,22 @@ static int64_t op_cap_drop(struct cell* c, const struct sys_slot* s) {
     if (k == NULL) {
         return SYS_E_INVALID;
     }
+    /* Its mappings go with it: the cell's entries pointing at them fault
+     * from now on, as cell/sys.h says. */
+    if (object_at(k->object)->kind == SYS_OBJ_SPACE) {
+        space_release_cap(c, (uint32_t)(k - c->caps.slots));
+    } else if (k->mapped_ipa != 0) {
+        if (vm_unmap(&c->vm, k->memslot) < 0) {
+            sv_die("cannot unmap a Memory object");
+        }
+    }
     cap_drop(k);
     return 0;
 }
 
 /* Every op defines a subset of a..f; the rest must be zero (cell/sys.h). */
 static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
-    if (s->flags != 0) {
+    if (s->flags != 0 && s->op != SYS_OP_COMMIT) { /* COMMIT checks its own */
         return SYS_E_INVALID;
     }
     switch (s->op) {
@@ -485,10 +486,10 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
             if ((s->c | s->d | s->e | s->f) != 0) {
                 return SYS_E_INVALID;
             }
-            if (!in_ram(s->a, s->b)) {
+            if (!cell_in_ram(s->a, s->b)) {
                 return SYS_E_BOUNDS;
             }
-            if (write_all(SV_STDOUT, ram_at(c, s->a), s->b) < 0) {
+            if (write_all(SV_STDOUT, cell_ram_at(c, s->a), s->b) < 0) {
                 return SYS_E_IO;
             }
             return (int64_t)s->b;
@@ -512,6 +513,11 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_CHANNEL_CREATE: return op_channel_create(c, s);
         case SYS_OP_MSG_SEND:       return op_msg_send(c, s);
         case SYS_OP_CAP_DROP:       return op_cap_drop(c, s);
+        case SYS_OP_SPACE_CREATE:   return space_op_create(c, s);
+        case SYS_OP_SPACE_OPEN:     return space_op_open(c, s);
+        case SYS_OP_SPACE_MAP:      return space_op_map(c, s);
+        case SYS_OP_SPACE_GROW:     return space_op_grow(c, s);
+        case SYS_OP_COMMIT:         return space_op_commit(c, s);
         default:                    return SYS_E_UNSUPPORTED;
     }
 }

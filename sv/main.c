@@ -24,6 +24,7 @@
 #include "sv/mem.h"
 #include "sv/print.h"
 #include "sv/linux.h"
+#include "sv/space.h"
 #include "sv/store.h"
 #include "sv/sv.h"
 
@@ -33,6 +34,9 @@ static int  is_init; /* PID 1 of the Garden image */
 uint64_t    sv_start_ns;
 
 _Noreturn void sv_exit(int64_t code) {
+    if (code != SV_EXIT_SV_ERROR) { /* not after a bug in sv: its table may be the bug */
+        store_flush();
+    }
     if (is_init) {
         (void)linux_reboot_power_off();
         print_str(SV_STDERR, "sv: reboot(POWER_OFF) returned\n");
@@ -56,31 +60,53 @@ uint64_t sv_now_ns(void) {
     return (uint64_t)ts.sec * 1000000000u + (uint64_t)ts.nsec;
 }
 
-/* share=<tag> in init's environment: mount that virtio-fs share at /garden
- * (a directory the initramfs carries) before any image is opened, so that
- * images can come from the shared repository (docs/m1.md 1.2, 1.3). */
-static void mount_share(const char** envp) {
-    static const char key[] = "share=";
-    /* Bound: the kernel gives init at most a few dozen variables; 64 is a
-     * cap, the NULL is the real end. */
+/* The value of key=<value> in init's environment, which is the kernel
+ * command line's key=value words, or NULL. Bound: the kernel gives init at
+ * most a few dozen variables; 64 is a cap, the NULL is the real end. */
+static const char* env_value(const char** envp, const char* key) {
     for (uint64_t i = 0; i < 64 && envp[i] != NULL; i++) {
         const char* e = envp[i];
         uint64_t    k = 0;
-        while (k < sizeof key - 1 && e[k] == key[k]) {
+        while (key[k] != 0 && e[k] == key[k]) {
             k++;
         }
-        if (k != sizeof key - 1) {
-            continue;
+        if (key[k] == 0) {
+            return e + k;
         }
-        const char* tag = e + k;
-        if (linux_mount(tag, "/garden", "virtiofs", 0, NULL) < 0) {
-            sv_die("cannot mount the share at /garden");
-        }
-        print_str(SV_STDERR, "sv: mounted share ");
-        print_str(SV_STDERR, tag);
-        print_str(SV_STDERR, " at /garden\n");
+    }
+    return NULL;
+}
+
+/* A small decimal number, as a command line word carries it. */
+static uint64_t parse_u64(const char* s, const char* what) {
+    uint64_t v = 0;
+    uint64_t i = 0;
+    for (; i < 6 && s[i] >= '0' && s[i] <= '9'; i++) {
+        v = v * 10 + (uint64_t)(s[i] - '0');
+    }
+    if (i == 0 || s[i] != 0) {
+        print_str(SV_STDERR, "sv: ");
+        print_str(SV_STDERR, what);
+        print_str(SV_STDERR, ": not a number\n");
+        sv_exit(SV_EXIT_SV_ERROR);
+    }
+    return v;
+}
+
+/* share=<tag>: mount that virtio-fs share at /garden (a directory the
+ * initramfs carries) before any image is opened, so that images can come
+ * from the shared repository (docs/m1.md 1.2, 1.3). */
+static void mount_share(const char** envp) {
+    const char* tag = env_value(envp, "share=");
+    if (tag == NULL) {
         return;
     }
+    if (linux_mount(tag, "/garden", "virtiofs", 0, NULL) < 0) {
+        sv_die("cannot mount the share at /garden");
+    }
+    print_str(SV_STDERR, "sv: mounted share ");
+    print_str(SV_STDERR, tag);
+    print_str(SV_STDERR, " at /garden\n");
 }
 
 /* One value from the auxiliary vector, the (type, value) pairs after envp's
@@ -195,15 +221,27 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     if (argc == 1) {
         sv_die("usage: sv <image.bin>...");
     }
+    if (!is_init) {
+        sv_die("no store: a cell's heap needs the Garden image's disk (docs/m2.md 1)");
+    }
     if (argc - 1 > SYS_CELLS_MAX) {
         sv_die("more images than SYS_CELLS_MAX");
     }
     if (objects_init() < 0) {
         sv_exit(SV_EXIT_SV_ERROR);
     }
+    space_init();
+    /* fork=<cell>: that cell runs on a copy-on-write fork of its image's heap
+     * instead of the heap itself (docs/m2.md 1, "Spawn chooses the heap"). */
+    const char* fork_word = env_value(envp, "fork=");
+    uint64_t    fork_cell = fork_word == NULL ? UINT64_MAX : parse_u64(fork_word, "fork=");
+    if (fork_word != NULL && fork_cell >= argc - 1) {
+        sv_die("fork=: no such cell");
+    }
     sv_cell_count = (uint32_t)(argc - 1);
     for (uint32_t i = 0; i < sv_cell_count; i++) {
         cell_create(&sv_cells[i], i, argv[1 + i]);
+        space_heap(&sv_cells[i], argv[1 + i], fork_cell == i);
     }
     if (sv_cell_count >= 2) {
         /* The boot Channel (docs/m1.md 2.1, section 3): cell 0 holds

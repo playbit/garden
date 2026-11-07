@@ -56,7 +56,20 @@ static uint32_t ring_enqueue(
 }
 
 int64_t hcall(uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
+    return hcall_flags(op, 0, a, b, c, d, e, f);
+}
+
+int64_t hcall_flags(
+    uint32_t op,
+    uint32_t flags,
+    uint64_t a,
+    uint64_t b,
+    uint64_t c,
+    uint64_t d,
+    uint64_t e,
+    uint64_t f) {
     uint32_t pos = ring_enqueue(op, a, b, c, d, e, f);
+    ring->slots[pos].flags = flags; /* before the doorbell: sv reads the slot then */
     ring_doorbell();
     cell_assert(ring->tail == ring->head); /* sv drained everything */
     return ring->slots[pos].result;

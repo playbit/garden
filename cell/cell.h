@@ -12,6 +12,16 @@
 
 /* One slot, one doorbell. Returns the slot's result (cell/sys.h). */
 int64_t hcall(uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f);
+/* The same with the slot's flags set: COMMIT's SYS_COMMIT_SYNC. */
+int64_t hcall_flags(
+    uint32_t op,
+    uint32_t flags,
+    uint64_t a,
+    uint64_t b,
+    uint64_t c,
+    uint64_t d,
+    uint64_t e,
+    uint64_t f);
 
 /* Enqueue without ringing. If the ring is full (1022 pending) it rings first. */
 void hcall_push(
