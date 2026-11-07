@@ -881,3 +881,13 @@ in the seconds of the run) while the cell presented 60. `vzrun` itself
 commits its layer tree ten times in the run: the frames do not pass
 through it. The Metal HUD (`MTL_HUD_ENABLED`, tools/macos-metal-debug.sh)
 has nothing to attach to, since the view's layer is not a Metal layer.
+
+Two settings tried afterwards. The framework's scanout configuration
+has only a width and a height: there is no refresh rate to ask for
+(`VZVirtioGraphicsScanoutConfiguration` in the macOS 27 SDK; no
+`VZVirtioGraphicsDisplayConfiguration` exists). The view's
+`automaticallyReconfiguresDisplay` makes the guest's display the window's
+pixels, 2560 × 1600 on this screen, with the cell's frames 16,669 µs
+apart, and the window's surface still changes 30 times a second; `vzrun`
+does not set it, since `sv` reads the mode once and a live resize would
+reconfigure the display under it.
