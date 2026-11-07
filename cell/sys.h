@@ -60,9 +60,14 @@
 #define SYS_CQ_SIZE    SYS_U64(0x10000)
 #define SYS_CQ_ENTRIES 16
 
-/* Stack: grows down from the CQ; set by the cell's _start. 16-byte aligned,
- * as AAPCS64 and SCTLR_EL1.SA require. */
-#define SYS_STACK_TOP SYS_CQ_IPA
+/* The native stack: 1 MiB, growing down from the CQ; set by the cell's
+ * _start. 16-byte aligned, as AAPCS64 and SCTLR_EL1.SA require. Exactly
+ * 1 MiB, not at least, so that the page pool is every page from the end of
+ * .bss to its bottom (docs/stacks.md 3); cell/cell.ld asserts that the
+ * image and .bss leave at least SYS_POOL_MIN of pool below it. */
+#define SYS_STACK_TOP    SYS_CQ_IPA
+#define SYS_STACK_SIZE   SYS_U64(0x100000)
+#define SYS_STACK_BOTTOM (SYS_STACK_TOP - SYS_STACK_SIZE) /* 0x43ED0000 */
 
 /* sv aligns the host address of every memslot to this, so one binary works on
  * 4 KiB, 16 KiB and 64 KiB host kernels. */
@@ -176,6 +181,45 @@
  * revisions are on the drive. Without it, after the writes; the flush
  * follows (docs/m2.md 3). */
 #define SYS_COMMIT_SYNC 0x1
+
+/* ---- Data stacks and the page pool (docs/lang.md 3, docs/stacks.md) --- */
+
+/* Stack k is SYS_DATA_STACK_SIZE of virtual address space at
+ * SYS_DATA_STACK_VA + k * SYS_DATA_STACK_STRIDE in the low half, TTBR0,
+ * whose pages are RAM pages from the pool, mapped a second time on first
+ * touch by the cell's own fault handler (cell/vectors.S, cell/stack.c).
+ * These are VAs, not IPAs: the identity convention of the low half holds
+ * for RAM, the doorbell and the window region only. 4 GiB is the first
+ * level-1 entry (1 GiB each) above the window region's and the unused GiB
+ * after it, so that each stack is one level-1 entry, 4 + 2k, and the GiB
+ * above it, entry 5 + 2k, is never mapped: the guard that turns a stack
+ * overrun into a fault record. The number is SYS_SPACE_WINDOW_IPA's, an
+ * IPA that the high half's block entries point at; they share nothing
+ * else. */
+#define SYS_DATA_STACK_VA     SYS_U64(0x100000000)
+#define SYS_DATA_STACK_SIZE   SYS_U64(0x40000000) /* 1 GiB: one level-1 entry */
+#define SYS_DATA_STACK_STRIDE SYS_U64(0x80000000) /* 2 GiB: the stack, then its guard */
+/* 64: the compiler's limit (lang/stacks.h STACKS_MAX), 128 of the 512
+ * level-1 entries, and 64 level-2 tables of 4 KiB in .bss, 256 KiB. */
+#define SYS_DATA_STACKS_MAX 64
+/* Pages the handler maps per fault: the faulting page and the ones after
+ * it that are unmapped and inside the stack. 1: a page-in is about 100 ns
+ * on the Mac (docs/stacks.md 7) against about 2 us for the host's own
+ * first touch of the RAM page behind it, so fewer faults would save
+ * nothing measurable and would map memory a program never touches. */
+#define SYS_DATA_STACK_PAGES_PER_FAULT 1
+
+/* The pool: every page of RAM from the end of .bss (rounded up) to
+ * SYS_STACK_BOTTOM, as an array of 16-bit page numbers, a page's index in
+ * RAM, handed out one at a time by the handler and taken back by trim.
+ * 16,384 is every page of 64 MiB, so the array, 32 KiB of .bss, holds the
+ * pool whatever the image's size, and a page number is below 16,384,
+ * which fits 16 bits. */
+#define SYS_POOL_PAGES_MAX (SYS_CELL_RAM_SIZE / SYS_PAGE_SIZE) /* 16384 */
+/* The least the image and .bss must leave for the pool (cell/cell.ld):
+ * 256 pages, twice what 64 stacks need for a level-3 table and a page
+ * each. */
+#define SYS_POOL_MIN SYS_U64(0x100000)
 
 /* ---- The ISA baseline (docs/m1.md 2.6, docs/concurrency.md 7) --------- */
 
@@ -536,6 +580,24 @@ _Static_assert(SYS_WINDOW_SIZE == SYS_WINDOW_TABLES * SYS_U64(0x200000),
                "one level-3 table per 2 MiB of window");
 _Static_assert(
     SYS_WINDOW_IPA + SYS_WINDOW_SIZE <= SYS_U64(1) << 40, "window is inside the 40-bit IPA space");
+_Static_assert(SYS_STACK_BOTTOM > SYS_CELL_RAM_IPA && SYS_STACK_BOTTOM % SYS_PAGE_SIZE == 0,
+               "the native stack's bottom is a page boundary in RAM");
+_Static_assert(
+    SYS_DATA_STACK_VA == 4 * SYS_U64(0x40000000) && SYS_DATA_STACK_SIZE == SYS_U64(0x40000000)
+        && SYS_DATA_STACK_STRIDE == 2 * SYS_DATA_STACK_SIZE,
+    "a data stack is level-1 entry 4 + 2k and its guard entry 5 + 2k");
+_Static_assert(SYS_DATA_STACK_VA >= SYS_WINDOW_IPA + SYS_WINDOW_SIZE,
+               "the data stacks are above the window region");
+_Static_assert(SYS_DATA_STACK_VA + SYS_DATA_STACKS_MAX * SYS_DATA_STACK_STRIDE <= SYS_U64(1) << 39,
+               "the data stacks and their guards are inside level-0 entry 0, 512 GiB");
+_Static_assert(
+    SYS_DATA_STACK_PAGES_PER_FAULT >= 1
+        && SYS_DATA_STACK_PAGES_PER_FAULT <= SYS_DATA_STACK_SIZE / SYS_PAGE_SIZE,
+    "pages per fault is at least one and at most a stack");
+_Static_assert(SYS_POOL_PAGES_MAX <= 65536, "a pool page number fits 16 bits");
+_Static_assert(
+    SYS_POOL_MIN % SYS_PAGE_SIZE == 0 && SYS_POOL_MIN <= SYS_STACK_BOTTOM - SYS_CELL_RAM_IPA,
+    "the pool's minimum is whole pages below the native stack");
 
 #endif /* __ASSEMBLER__ */
 #endif /* CELL_SYS_H */

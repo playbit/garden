@@ -257,6 +257,22 @@ sections cited in the code.
   and without `sv` pre-populating the memslot; growing by 1 MiB. The
   numbers set the pages-per-fault constant. hello before and after, since
   the vectors and the MMU setup changed.
+- **Done 2026-11-07**, with [docs/stacks.md](stacks.md) as the note and
+  three changes to the shape above. The level-1 table stays a constant in
+  the image: it is on the walk of every address from the moment the MMU
+  is on, before `.bss` exists, so it cannot live there; instead its
+  entries 4 + 2k point at 64 level-2 tables in `.bss.pgtable`, 256 KiB,
+  one per possible stack, and the handler refuses an undeclared stack by
+  the count. The declaration symbol is `const uint32_t cell_stack_count`,
+  weak and 0 in `cell/stack.c`, so that no C app changed. A stack page
+  has RAM's attributes with execute never. The numbers (measurements.md,
+  "lang B1"): a page-in is 106 ns, growing by 1 MiB 23 µs, on RAM the
+  cell has touched; on fresh RAM the host's own first touch costs about
+  2 µs for every second page and 750 µs per 2 MiB block, which
+  pre-population by `sv` would only move to startup, so `sv` is
+  unchanged and `SYS_DATA_STACK_PAGES_PER_FAULT` is 1. hello is within
+  noise. What A5 emits: the symbol, bases from the two constants, and
+  `cell_stack_trim(k, top)` where a scope gives its pages back.
 
 ### A5 Growable values
 
@@ -264,8 +280,10 @@ sections cited in the code.
   `push` returning `ref T`, `len`, `trim`, `for x in xs`, `copy`, `link`
   as an offset, construction into a `vec`, bounds checks on every index
   and their removal where a linear fact proves them, the stack-count
-  symbol B1 reads. Generated code bumps a stack's top and writes, with
-  no check: B1's handler makes that safe.
+  symbol B1 reads, `cell_stack_count`, defined from `st->count`, with
+  stack k at `SYS_DATA_STACK_VA + k * SYS_DATA_STACK_STRIDE` and
+  `cell_stack_trim` where a scope gives pages back. Generated code bumps
+  a stack's top and writes, with no check: B1's handler makes that safe.
 - **Observable:** the binary tree of lang.md in `apps/tree`, with an
   in-order walk that checks the order; `apps/memory` and `apps/readonly`
   in the language, `map` returning a `view byte` rooted at the handle.
@@ -390,7 +408,7 @@ After M2 has landed; its blob library is the runtime below this step.
 
 | step | change | where | review |
 |---|---|---|---|
-| B1 | the level-1 table in `.bss`, stack entries and guards, the data-abort path, the page pool, a constant native stack | `cell/mmu.S`, `cell/vectors.S`, `cell/stack.c`, `cell/cell.ld`, `cell/sys.h` | MMU and vectors: flagged, human review |
+| B1 | stack entries and guards in the constant level-1 table, 64 level-2 tables in `.bss`, the data-abort path, the page pool, a constant native stack | `cell/mmu.S`, `cell/vectors.S`, `cell/stack.c`, `cell/cell.ld`, `cell/sys.h` | MMU and vectors: flagged, human review |
 | B2 | mailbox Channels, pull receive, the taken event, close, `SPAWN`, the Cell kind, exclusive WRITE | `cell/sys.h`, `sv/cap.c`, `sv/cell.c`, `cell/hcall.c` | ABI: its own note, flagged, human review |
 | A8 | nothing in `sv`; generated code over M2's blob library | `cell/blob.c` used, not changed | none |
 | A9 | `cell/` rewritten a file at a time | `cell/*.c` | everything a cell may touch: flagged, per file |

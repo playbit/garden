@@ -233,7 +233,11 @@ anywhere: no packages, no init system, no shell inside the image.
   second not: the next boot is one ahead, not two), `apps/race` with
   `apps/writer` (20 commits of 32 blocks with `SYNC` while the other
   cell fills them on another core; `apps/race` alone on the next boot
-  verifies every revision, docs/m3.md 6). `name=value` words
+  verifies every revision, docs/m3.md 6), `apps/stack` (two data stacks:
+  1 MiB written on one and a page on the other and read back, the first
+  trimmed to a page and grown again, then the page-in numbers of
+  docs/stacks.md 7), `apps/guard` (a write into the guard GiB above
+  stack 0: a fault record, the run ends). `name=value` words
   on `run.sh`'s line are `sv`'s options and go before the images.
   `tools/corrupt.sh extent <n>` and `tools/corrupt.sh super <A|B|newer>`
   break a revision or a superblock copy of `_build/store.img` between

@@ -1,10 +1,14 @@
 /* cell/mmu.S: the stage-1 map and the MMU enable sequence.
  *
- * The low half, TTBR0, has exactly three things in it and nothing else:
+ * The low half, TTBR0, has exactly four things in it and nothing else:
  *   0x09000000..0x09000FFF  the doorbell page, Device-nGnRnE, no execute
  *   0x40000000..0x43FFFFFF  RAM, Normal write-back, RWX at EL1
  *   0x80000000..0x83FFFFFF  the window region: Memory objects, installed as
  *                           4 KiB Normal pages at run time by cell/mmu_window.c
+ *   4 GiB + 2k GiB          data stack k, k < SYS_DATA_STACKS_MAX, 1 GiB of
+ *                           RAM pages mapped a second time, 4 KiB at a time
+ *                           on first touch by cell/stack.c (docs/stacks.md);
+ *                           the GiB above each is its guard, never mapped
  * The high half, TTBR1, is the persistent half (idea.md 5, docs/m2.md 4):
  *   SYS_HEAP_VA   the heap, SYS_HEAP_BLOCKS_MAX blocks of 2 MiB, one
  *                 level-2 block entry each, installed by cell/heap.c
@@ -16,9 +20,9 @@
  * The tables down to each level-2 table that is filled at run time are
  * constants in the image, written by sv's image copy, never by the cell.
  * The window's level-2 table and its pool of level-3 tables, the heap's
- * level-2 table and the four of the space slots are zero in .bss (sv's RAM
- * is zero-filled and nothing in those regions is touched before the runtime
- * fills them). KVM cleans and invalidates each page to the point of
+ * level-2 table, the four of the space slots and the 64 of the data stacks
+ * are zero in .bss (sv's RAM is zero-filled and nothing in those regions is
+ * touched before the runtime fills them). KVM cleans and invalidates each page to the point of
  * coherency when it first maps it at stage 2, so the walker (which uses the
  * cacheable attributes from TCR_EL1.IRGN0/ORGN0) and Device reads before the
  * MMU is on both see what sv wrote.
@@ -61,6 +65,10 @@
 .if SYS_SPACE_VA != 0xFFFF010000000000 || SYS_SPACE_SLOTS != 4 * 512
   .error "the space slots are not 4 x 512 x 2 MiB at 1 TiB above the heap"
 .endif
+.if SYS_DATA_STACK_VA != 4 * 0x40000000 || SYS_DATA_STACK_STRIDE != 2 * 0x40000000 \
+    || SYS_DATA_STACK_SIZE != 0x40000000 || SYS_DATA_STACKS_MAX != 64
+  .error "the data stacks are not 64 x (1 GiB + a 1 GiB guard) from 4 GiB"
+.endif
 
   .section .rodata.pgtable, "a"
 
@@ -74,7 +82,19 @@ cell_l1:                             // level 1, 1 GiB per entry
   .quad cell_l2_dev + PT_TABLE       // [0]: 0..1 GiB, holds the doorbell
   .quad cell_l2_ram + PT_TABLE       // [1]: 1..2 GiB, holds RAM
   .quad cell_l2_window + PT_TABLE    // [2]: 2..3 GiB, the window region (below, in .bss)
-  .fill 509, 8, 0
+  .fill 1, 8, 0                      // [3]: invalid, 3..4 GiB
+  // Decision: the data stacks' level-2 tables are in .bss (below), one per
+  // possible stack, so that this table stays a constant and the page-in
+  // handler knows the table of stack k by address (docs/stacks.md 2). A
+  // touch in an undeclared stack faults at level 2 and the handler refuses
+  // it by the count; a touch in a guard faults at level 1 here.
+  .set stack, 0
+  .rept SYS_DATA_STACKS_MAX
+  .quad cell_l2_stack + stack * 4096 + PT_TABLE  // [4 + 2k]: stack k (below, in .bss)
+  .quad 0                                        // [5 + 2k]: its guard, never mapped
+  .set stack, stack + 1
+  .endr
+  .fill 508 - 2 * SYS_DATA_STACKS_MAX, 8, 0      // [132..511]: invalid
 
   .balign 4096
 cell_l2_dev:                         // level 2 for 0..1 GiB, 2 MiB per entry
@@ -122,7 +142,9 @@ cell_l1_space:                       // level 1, 1 GiB per entry
   // The tables filled at run time, zero until then. The window's level 2
   // covers 2..3 GiB; entries [0..SYS_WINDOW_TABLES) each get one table from
   // the level-3 pool, the rest stay invalid. The heap's level 2 and the four
-  // of the space slots take one block entry per mapped block.
+  // of the space slots take one block entry per mapped block. The data
+  // stacks' level-2 tables, one per stack, get a level-3 table from the page
+  // pool per 2 MiB touched (cell/stack.c).
   .section .bss.pgtable, "aw", %nobits
   .balign 4096
   .globl cell_l2_window
@@ -137,6 +159,9 @@ cell_l2_heap:
   .globl cell_l2_space
 cell_l2_space:
   .skip 4 * 4096
+  .globl cell_l2_stack
+cell_l2_stack:
+  .skip SYS_DATA_STACKS_MAX * 4096
 
   .text
   .globl cell_mmu_enable

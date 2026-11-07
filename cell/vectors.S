@@ -1,24 +1,49 @@
-/* cell/vectors.S: the exception vector table and the fault path.
+/* cell/vectors.S: the exception vector table, the data stacks' page-in and
+ * the fault path.
  *
  * Arm ARM, "Exception vectors": VBAR_EL1 points at a 2 KiB-aligned table of
  * 16 entries of 0x80 bytes: four groups (current EL with SP_EL0, current EL
  * with SP_ELx, lower EL AArch64, lower EL AArch32), each with Synchronous,
  * IRQ, FIQ and SError entries. The cell runs EL1h, so the second group is the
- * live one. All 16 go to the same handler: any exception ends the cell.
+ * live one. All 16 go to the same handler.
  *
- * The handler saves x0..x30, sp, ESR_EL1, ELR_EL1, FAR_EL1 and SPSR_EL1 into
- * cell_fault_record (a struct sys_fault in .bss), moves to its own stack and
- * calls cell_fault, which submits SYS_OP_PANIC; sv prints the record and
- * terminates the cell.
+ * One exception continues the cell: a Data Abort from the current EL that is
+ * a translation fault at level 2 or 3 on a page of a declared data stack
+ * (docs/stacks.md 4). The handler classifies it with x0 and x1 stashed in
+ * TPIDR_EL1 and TPIDR_EL0 and nothing else touched, saves the caller-saved
+ * registers on the native stack, has cell_stack_fault (cell/stack.c) map
+ * the page from the pool, restores them and returns with eret, so that the
+ * instruction retries (Arm ARM, "Exception entry": ELR_EL1 holds the
+ * address of the instruction that faulted; "Exception return": ERET
+ * restores PC from ELR_EL1 and PSTATE, the flags included, from SPSR_EL1).
+ * x19..x29 and sp are callee-saved and come back from C as they were; the
+ * runtime is built with -mgeneral-regs-only, so the app's SIMD registers are
+ * untouched.
+ *
+ * Every other exception ends the cell. The handler saves x0..x30, sp,
+ * ESR_EL1, ELR_EL1, FAR_EL1 and SPSR_EL1 into cell_fault_record (a struct
+ * sys_fault in .bss), moves to its own stack and calls cell_fault, which
+ * submits SYS_OP_PANIC; sv prints the record and terminates the cell. The
+ * record is written through adrp addresses before sp is used, since the
+ * faulting code's stack may be the problem; the page-in's prologue uses sp,
+ * and a fault there is a second exception outside the stacks that takes
+ * this path.
  *
  * If the fault path itself faults (cell_fault_depth is already nonzero), the
  * ring may be unusable: the handler sets head = tail and rings an empty
  * doorbell, which sv treats as a protocol error and answers with a register
- * dump and termination. The first record is left intact.
+ * dump and termination. The first record is left intact. The page-in sets
+ * cell_fault_depth while it runs, so a fault inside it ends here too.
  */
 #include "cell/sys.h"
 
 #define X(n) (SYS_FAULT_X_OFFSET + (n) * 8)
+
+// The page-in's save area on the native stack: x0..x18 and x30, the
+// registers C may clobber (x16 and x17 are the linker's scratch, x18 a
+// temporary on this target, x30 what bl overwrites), 20 registers, 160
+// bytes, 16-byte aligned as SCTLR_EL1.SA requires of sp.
+#define SAVE_SIZE 160
 
   .section .text.vectors, "ax"
   .balign 2048
@@ -32,14 +57,90 @@ cell_vectors:
   .balign 0x80
   .type cell_fault_entry, %function
 cell_fault_entry:
-  msr tpidr_el1, x0                  // stash x0; TPIDR_EL1 is otherwise unused
+  msr tpidr_el1, x0                  // stash x0 and x1: TPIDR_EL1 and TPIDR_EL0 are
+  msr tpidr_el0, x1                  // otherwise unused (no EL0, no thread-local storage)
 
   adrp x0, cell_fault_depth
   ldr w0, [x0, :lo12:cell_fault_depth]
   cbnz w0, 1f                        // a fault inside the fault path
 
+  // Is it a page-in? Arm ARM, "ESR_EL1": EC[31:26] = 0b100101 is a Data
+  // Abort taken without a change in Exception level; "ISS encoding for an
+  // exception from a Data Abort": DFSC[5:0] = 0b0001LL is a Translation
+  // fault at level LL. A stack faults at level 2 (its 2 MiB has no level-3
+  // table yet) or 3 (the page is not mapped); a guard faults at level 1.
+  mrs x0, esr_el1
+  lsr x1, x0, #26
+  cmp x1, #0x25
+  b.ne 3f
+  and x1, x0, #0x3e                  // DFSC[5:1] = 0b00011: level 2 or 3
+  cmp x1, #0x6
+  b.ne 3f
+  // "FAR_EL1": the faulting VA. Stack k is at 4 GiB + 2k GiB and its guard
+  // is the odd GiB after it, so with x0 = FAR - 4 GiB, bit 30 set is a
+  // guard and x0 >> 31 is k. An address below 4 GiB wraps to a huge k and
+  // one above the last stack is k >= 64, so one unsigned compare against
+  // cell_stack_count, at most 64 (cell_init asserts it), refuses both and
+  // every undeclared stack.
+  mrs x0, far_el1
+  mov x1, #SYS_DATA_STACK_VA
+  sub x0, x0, x1
+  tbnz x0, #30, 3f
+  lsr x0, x0, #31
+  adrp x1, cell_stack_count
+  ldr w1, [x1, :lo12:cell_stack_count]
+  cmp x0, x1
+  b.hs 3f
+
+  // A page-in. The flags need no saving: eret restores PSTATE from SPSR_EL1.
+  sub sp, sp, #SAVE_SIZE
+  stp x2, x3, [sp, #16]
+  stp x4, x5, [sp, #32]
+  stp x6, x7, [sp, #48]
+  stp x8, x9, [sp, #64]
+  stp x10, x11, [sp, #80]
+  stp x12, x13, [sp, #96]
+  stp x14, x15, [sp, #112]
+  stp x16, x17, [sp, #128]
+  stp x18, x30, [sp, #144]
+  mrs x0, tpidr_el1
+  mrs x1, tpidr_el0
+  stp x0, x1, [sp, #0]
+  mrs x0, far_el1
+  bl cell_stack_fault                // cell/stack.c: 0 with the page mapped, 1 with the
+  cbnz x0, 2f                        // pool empty and the message written
+  ldp x0, x1, [sp, #0]
+  ldp x2, x3, [sp, #16]
+  ldp x4, x5, [sp, #32]
+  ldp x6, x7, [sp, #48]
+  ldp x8, x9, [sp, #64]
+  ldp x10, x11, [sp, #80]
+  ldp x12, x13, [sp, #96]
+  ldp x14, x15, [sp, #112]
+  ldp x16, x17, [sp, #128]
+  ldp x18, x30, [sp, #144]
+  add sp, sp, #SAVE_SIZE
+  eret                               // the instruction retries
+
+2:                                   // the pool is empty: the record path, with every
+  ldp x0, x1, [sp, #0]               // register as it was at the fault. ESR_EL1, ELR_EL1
+  msr tpidr_el1, x0                  // and FAR_EL1 still hold the fault: the message's
+  msr tpidr_el0, x1                  // doorbell store leaves the cell at stage 2 and
+  ldp x2, x3, [sp, #16]              // takes no EL1 exception.
+  ldp x4, x5, [sp, #32]
+  ldp x6, x7, [sp, #48]
+  ldp x8, x9, [sp, #64]
+  ldp x10, x11, [sp, #80]
+  ldp x12, x13, [sp, #96]
+  ldp x14, x15, [sp, #112]
+  ldp x16, x17, [sp, #128]
+  ldp x18, x30, [sp, #144]
+  add sp, sp, #SAVE_SIZE
+
+3:                                   // the record path: the cell ends
   adrp x0, cell_fault_record
   add x0, x0, :lo12:cell_fault_record
+  mrs x1, tpidr_el0
   stp x1, x2, [x0, #X(1)]
   stp x3, x4, [x0, #X(3)]
   stp x5, x6, [x0, #X(5)]
@@ -78,9 +179,9 @@ cell_fault_entry:
   dmb ish
   mov x0, #SYS_DOORBELL_IPA
   str wzr, [x0]                      // empty doorbell: sv terminates the cell
-2:
+4:
   wfi
-  b 2b
+  b 4b
   .size cell_fault_entry, . - cell_fault_entry
 
   .section .bss.cell_fault_stack, "aw", %nobits

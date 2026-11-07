@@ -106,13 +106,41 @@ int64_t cell_space_grow(int64_t handle, uint64_t blocks);
 int64_t cell_space_close(int64_t handle);
 int64_t cell_commit(const int64_t* handles, uint64_t count, uint32_t flags);
 
+/* Data stacks (docs/lang.md 3, docs/stacks.md; cell/stack.c). A program
+ * declares how many it uses by defining cell_stack_count, 0 to
+ * SYS_DATA_STACKS_MAX; the runtime's own definition is weak and 0. Stack k
+ * is SYS_DATA_STACK_SIZE of address space at cell_stack_base(k), whose
+ * pages the runtime maps from the page pool at the first touch, inside the
+ * cell, so a program writes anywhere in it with no call; the GiB above it
+ * is never mapped, and a touch there ends the cell with a fault record, as
+ * does a touch in an undeclared stack. cell_stack_trim: unmaps every page
+ * of stack k above top, a byte offset from the base (the page holding byte
+ * top - 1 stays; 0 unmaps all), and gives the pages back to the pool.
+ * cell_pool_free: the pages the pool has left. When the pool is empty, the
+ * next touch of an unmapped page ends the cell with a line naming the
+ * stack and the byte, then the fault record. */
+extern const uint32_t cell_stack_count;
+void*                 cell_stack_base(uint32_t k);
+void                  cell_stack_trim(uint32_t k, uint64_t top);
+uint64_t              cell_pool_free(void);
+
 /* Every app defines this. Runs once after the runtime is up; if it returns
  * the cell exits with code 0. */
 void cell_main(const struct sys_boot_info* boot);
 
-/* Internal, called from cell/start.S and cell/vectors.S. */
-void           cell_init(const struct sys_boot_info* boot);
-_Noreturn void cell_fault(const struct sys_fault* fault);
+/* Internal, called from cell/start.S and cell/vectors.S. cell_fault_depth
+ * is nonzero while the fault path or the page-in runs, so that a fault in
+ * either takes the last resort of cell/vectors.S. */
+void            cell_init(const struct sys_boot_info* boot);
+_Noreturn void  cell_fault(const struct sys_fault* fault);
+extern uint32_t cell_fault_depth;
+
+/* Internal, between cell/hcall.c, cell/vectors.S and cell/stack.c: the
+ * pool filled at init, and the page-in for a translation fault at far
+ * inside a declared stack's usable GiB, which returns 0 with the page
+ * mapped or 1 when the pool is empty, the message written. */
+void    cell_stack_init(void);
+int64_t cell_stack_fault(uint64_t far);
 
 /* Internal, between cell/hcall.c, cell/heap.c and cell/mmu_space.c: the
  * heap's handle, its mapping at init, and count blocks installed at va in

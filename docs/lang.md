@@ -336,46 +336,60 @@ flowchart TB
   VA 4 GiB + 2k GiB: entry 4 + 2k of the cell's one level-1 table, with
   entry 5 + 2k left invalid as a 1 GiB guard. The RAM identity map keeps
   its 2 MiB blocks; a stack's pages are RAM pages mapped a second time
-  with the same attributes, through one level-2 table per stack and
-  level-3 tables taken as needed, the pattern `cell/window.c` already
-  uses to install 4 KiB pages at run time.
+  with RAM's attributes and execute never, through one level-2 table per
+  stack, a constant of the level-1 table pointing at a zero table in
+  `.bss`, and level-3 tables taken from the pool as needed, the pattern
+  `cell/mmu_window.c` already uses to install 4 KiB pages at run time.
+  Built in B1 (lang_plan.md), with the reasons in
+  [docs/stacks.md](stacks.md); the constants are `SYS_DATA_STACK_*` in
+  `cell/sys.h`.
 - **Growth is a stage-1 fault handled inside the cell.** Generated code
   bumps a stack's top and writes, with no check. The first touch of an
   unmapped page takes the synchronous exception from the current EL to
-  `cell/vectors.S`, which today ends the cell on every exception. The new
-  first step: when `ESR_EL1` says Data Abort from the current EL with a
-  translation fault at level 2 or 3 and `FAR_EL1` is in a stack's usable
-  GiB, take a page from the pool (and a level-3 table page if the level-2
-  entry is invalid), write the descriptor, `dsb`, and `eret` so the
-  instruction retries; the entry goes from invalid to valid, so no
-  break-before-make. Anything else, a touch in a guard GiB included,
-  takes the existing path: fault record, `PANIC`, `sv` prints it. The
-  handler saves and restores only the registers it uses, on the native
-  stack it was entered on, and `cell_fault_depth` still catches a fault
-  inside the handler. No VM exit is involved: a stage-1 fault is resolved
-  at EL1. The first touch of each RAM page in a cell's life is a separate
-  stage-2 fault into KVM, once per page; `sv` can pre-populate the RAM
-  memslot if the measurement says it should.
+  `cell/vectors.S`, which ended the cell on every exception before B1.
+  Now, when `ESR_EL1` says Data Abort from the current EL with a
+  translation fault at level 2 or 3 and `FAR_EL1` is in a declared
+  stack's usable GiB, it takes a page from the pool (and a level-3 table
+  page if the level-2 entry is invalid), writes the descriptor, `dsb`,
+  and `eret` so the instruction retries; the entry goes from invalid to
+  valid, so no break-before-make. Anything else, a touch in a guard GiB
+  or in an undeclared stack included, takes the existing path: fault
+  record, `PANIC`, `sv` prints it. The classification is assembly with
+  two registers stashed in `TPIDR_EL1` and `TPIDR_EL0`; the page-in is C
+  (`cell/stack.c`), so the handler saves the caller-saved registers on
+  the native stack it was entered on, and `cell_fault_depth` still
+  catches a fault inside the handler. No VM exit is involved: a stage-1
+  fault is resolved at EL1. The first touch of each RAM page in a cell's
+  life is also the host's first touch of it: on the Mac, one fault per
+  2 MiB block that KVM resolves with a huge page, and one the outer
+  hypervisor resolves for about every second 4 KiB page. Measured
+  (docs/stacks.md 7), that costs twenty times the page-in and would only
+  move to startup if `sv` pre-populated the memslot, so it does not.
 - **The pool.** Free RAM is the pages from the end of `.bss` up to 1 MiB
   below `SYS_STACK_TOP`, which makes the native stack's size a fixed
-  constant rather than today's minimum; the ring and boot info sit above
-  that. A fixed array of page numbers, filled once at start, hands pages
-  out one at a time and takes them back on `trim`. One page per fault to
-  begin with; the number is one constant.
+  constant rather than the former minimum; the ring and boot info sit
+  above that. A fixed array of page numbers, filled once at start, hands
+  pages out one at a time and takes them back on `trim`. One page per
+  fault, `SYS_DATA_STACK_PAGES_PER_FAULT`, set by the measurement.
 - **Fixed limits.** At most 64 stacks per program, checked at compile
-  time; 1 GiB per stack; one level-2 table page per stack, taken at
-  start; at most 64 + 32 level-3 table pages, since 64 MiB of RAM is
-  32 x 2 MiB. Running out of pool ends the cell with the stack's index and
-  depth in the message. `trim` is an explicit call that unmaps every page
-  above a stack's top and returns it (valid to invalid, so with TLB
-  invalidation by VA). Nothing allocates after startup except these page
-  maps, and they come from a fixed pool.
+  time; 1 GiB per stack; one level-2 table per stack, 64 of them in
+  `.bss`; at most 64 + 32 level-3 table pages, since 64 MiB of RAM is
+  32 x 2 MiB, which trim keeps by giving an emptied table back. Running
+  out of pool ends the cell with the stack's index and depth in the
+  message. `trim` is an explicit call, `cell_stack_trim(k, top)`, that
+  unmaps every page above a stack's top and returns it (valid to invalid,
+  so with TLB invalidation by VA). Nothing allocates after startup except
+  these page maps, and they come from a fixed pool. A program declares
+  its count as the symbol `cell_stack_count`, which A5's emitter defines
+  from the stack report's count.
 - **Measured before it is believed** (AGENTS.md 2.5): one page-in fault
-  inside the cell; a first touch that also faults at stage 2, with and
-  without pre-population; growing a `vec byte` to 1 MiB. All with
-  `apps/hello`'s harness and recorded in `docs/measurements.md`. The
-  exception path is this design's hot path, so the numbers decide the
-  pages-per-fault constant.
+  inside the cell, 106 ns on the Mac; a first touch that also faults
+  below the cell, about 2 µs per page and 750 µs per 2 MiB block, which
+  pre-population would only move; growing by 1 MiB, 23 µs on RAM the cell
+  has touched. In `docs/measurements.md` and docs/stacks.md 7; A5 adds
+  the `vec byte` number over this one. The exception path is this
+  design's hot path, and the numbers set the pages-per-fault constant
+  to 1.
 - **Persistent roots.** `persist doc Doc 4;` declares a root whose
   growable parts live on a stack of its own, and that stack's region is a
   blob of M2 (docs/m2.md section 4): a header block and, here, four data
