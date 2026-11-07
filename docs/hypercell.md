@@ -20,7 +20,7 @@ documents, cell and hypercell.
 ## 2) The revision guarantee
 
 Normal operation already has this rule (concurrency.md section 5, and the
-persistence notes in idea.md section 5): an object a cell has mapped changes
+persistence notes in docs/project.md section 5): an object a cell has mapped changes
 revision only between the cell's turns, and only with a message on the
 cell's ring saying so. Cells rely on it: they hold raw pointers and offsets
 into a revision's layout, they keep volatile state derived from a revision

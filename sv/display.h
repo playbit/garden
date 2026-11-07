@@ -1,5 +1,5 @@
 /* sv/display.h: the thin layer over the host's display, the "present" of
- * idea.md decision 2 (docs/m4.md 2). sv/display.c keeps the frames, the
+ * docs/project.md decision 2 (docs/m4.md 2). sv/display.c keeps the frames, the
  * memory display and the dumps; sv/display_drm.c is the host's device,
  * and nothing else in sv names DRM. One display, two buffers, one present
  * in flight. Every call is under sv's lock or from the main thread. */

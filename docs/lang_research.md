@@ -213,7 +213,7 @@ is C.
   necessary only when a compiler runs inside a toolchain cell, which is
   not a first-version goal. Rejected for now.
 - **Keep the runtime in C and assembly** and use the language for apps
-  only. The fallback, and what idea.md decision 9 says today. Nothing in
+  only. The fallback, and what docs/project.md decision 9 says today. Nothing in
   the OS depends on the app language, so it stays true until the compiler
   exists and the `raw` subset is measured against the C it replaces.
 - **A `raw` subset emitted as the C compiler's inline assembly**, as Rust

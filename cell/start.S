@@ -1,4 +1,4 @@
-/* cell/start.S: cell entry. idea.md section 4, "_start".
+/* cell/start.S: cell entry. docs/project.md section 4, "_start".
  *
  * Entry state (sv sets it through KVM_ARM_VCPU_INIT and KVM_SET_ONE_REG):
  * EL1h, MMU and caches off, DAIF masked, x0 = SYS_BOOT_INFO_IPA,

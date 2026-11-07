@@ -1,4 +1,4 @@
-/* cell/cell.h: the cell runtime API for apps. See idea.md section 4.
+/* cell/cell.h: the cell runtime API for apps. See docs/project.md section 4.
  *
  * Every pointer handed to the runtime is a plain pointer into the cell's RAM;
  * the identity map makes it the IPA that crosses to sv.

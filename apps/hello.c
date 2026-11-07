@@ -1,4 +1,4 @@
-/* apps/hello: the first app and the M0 benchmark. idea.md section 4,
+/* apps/hello: the first app and the M0 benchmark. docs/project.md section 4,
  * "apps/hello/main.c": greeting, 1,000,000 synchronous NOPs, 1,000 batches
  * of 1,000 pushed NOPs with one doorbell each, both timed with CNTVCT_EL0
  * and cross-checked against the host's CLOCK, then exit 0. */

@@ -1,7 +1,7 @@
 # Implementing the Garden app language
 
 Status: plan, 2026-11-06. [docs/lang.md](lang.md) states the language; this
-file is the order in which it gets built and what each step proves. idea.md
+file is the order in which it gets built and what each step proves. docs/project.md
 section 7 keeps the app language open until there is a second app. The
 first three steps run on the Mac alone and touch nothing in the OS, so they
 are the cheap way to find out whether the language holds up before the OS
@@ -349,7 +349,7 @@ sections cited in the code.
 ### B2 Mailbox Channels and SPAWN
 
 Tier A, `cell/sys.h` and `sv`, high blast radius: the ABI. It is a
-milestone of its own in idea.md 6, placed by Rasmus, with a note like
+milestone of its own in docs/project.md 6, placed by Rasmus, with a note like
 `docs/m1.md` settled before code.
 
 - **Builds:** `sv`'s Channel becomes a mailbox: one queue, any number of
@@ -434,7 +434,7 @@ After M2 has landed; its blob library is the runtime below this step.
   changes nothing when the result fails `check`; `find` by name, by type
   and by what refers to what. On the Mac the graph is derived from the
   text in git, which stays the source; on the OS it is a blob read by the
-  inspector (idea.md, M5), and `put` into that blob replaces `put` into a
+  inspector (docs/project.md, M5), and `put` into that blob replaces `put` into a
   file. No database anywhere.
 - **Observable:** `lang find "chan int"` lists every definition that uses
   the type; `lang show insert` prints the canonical definition; a `put`
@@ -454,7 +454,7 @@ Track A's other steps change nothing below `apps/`.
 ## 5) Not in this plan
 
 A compiler in the language and a toolchain cell; `sv` in the language
-(idea.md decision 9 holds); the Pi; process mode; a database; read-only
+(docs/project.md decision 9 holds); the Pi; process mode; a database; read-only
 references; `transfer`; `sleep` and timers; modules beyond one program;
 blob growth, which is M2's successor's. Each comes with the app or the
 measurement that needs it.

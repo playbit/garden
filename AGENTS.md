@@ -2,7 +2,7 @@ Garden is a clean-slate operating system for aarch64 in which every app is a
 hardware virtual machine, the kernel is capability-based like the
 Playbit runtime, the whole desktop is a queryable graph, and the software is
 written by AI tools for people who are both its users and its developers.
-Read [idea.md](idea.md) first. It is the design and the plan; this file is how
+Read [docs/project.md](docs/project.md) first. It is the design and the plan; this file is how
 to work on it. [docs/concurrency.md](docs/concurrency.md) holds the invariants
 that keep cells movable between machines; M1 and later must respect them.
 
@@ -60,7 +60,7 @@ These are implementation constraints, not suggestions.
 
 - Do not add ops, flags, config, command-line arguments or features without a
   concrete caller in the same change.
-- No speculative abstractions. The layer that hides KVM exists because idea.md
+- No speculative abstractions. The layer that hides KVM exists because docs/project.md
   names a second host; nothing else gets a layer until it has two users.
 - Unsupported paths are explicit: return a negative error or terminate with a
   message. Never a silent no-op.
@@ -116,7 +116,7 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
 
 ## 3) Agent workflow (required)
 
-1. **Read before write.** Read `idea.md`, `cell/sys.h` and the code you are
+1. **Read before write.** Read `docs/project.md`, `cell/sys.h` and the code you are
    changing before editing. Read the relevant Arm ARM or KVM API section
    before touching MMU, exception or KVM code; cite the section in a comment.
 2. **Scope.** One concern per change. Name the milestone (M0, M1, ...) and the
@@ -125,7 +125,7 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
 3. **Minimal patch.** Apply KISS, YAGNI and the rule of three explicitly.
 4. **Test.** The test is running it: build, run `apps/hello` on the Garden
    image (`./build.sh` then `./run.sh _build/apps/hello.bin`; and on the Pi
-   when available), check the acceptance criteria in idea.md.
+   when available), check the acceptance criteria in docs/project.md.
    Add a test only when the confidence gained justifies its ongoing cost; a
    deliberate-fault app is a test, a unit-test framework is not (yet). Remove
    obsolete tests when removing behavior. Do not add tests whose only purpose

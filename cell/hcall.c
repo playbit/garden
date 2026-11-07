@@ -1,5 +1,5 @@
 /* cell/hcall.c: the ring and the doorbell, and the runtime's C entry points.
- * Protocol in cell/sys.h; idea.md section 4 "Protocol".
+ * Protocol in cell/sys.h; docs/project.md section 4 "Protocol".
  */
 #include "cell/cell.h"
 

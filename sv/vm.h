@@ -1,4 +1,4 @@
-/* sv/vm.h: the thin layer over the host's virtualization API (idea.md
+/* sv/vm.h: the thin layer over the host's virtualization API (docs/project.md
  * decision 2). Everything KVM-specific is in sv/vm_kvm.c; nothing else in sv
  * names KVM. One vCPU per VM in M0.
  *
@@ -56,7 +56,7 @@ int64_t vm_map_ram(struct vm* vm, uint64_t ipa, uint64_t size, uint8_t** host);
 int64_t vm_vcpu_create(struct vm* vm);
 int64_t vm_set_entry(struct vm* vm, uint64_t pc, uint64_t x0);
 /* Runs the vCPU until it exits and describes the exit. MMIO loads read as
- * zero (M0 policy: idea.md section 4, step 7) unless vm_load_reply says
+ * zero (M0 policy: docs/project.md section 4, step 7) unless vm_load_reply says
  * otherwise before the next run; an MMIO store's bytes are in the exit,
  * for the caller to store where it decides. */
 void vm_run(struct vm* vm, struct vm_exit* exit);

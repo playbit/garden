@@ -5,7 +5,7 @@ tool is `lang/`, built to `_build/lang`, and a source file ends in `.g`.
 The front end, the renderer, the checker, the memory model's checks and
 the C emission, of everything fixed-size and of the growable values on
 their data stacks, exist (lang_plan.md A1 to A5): `apps/hello.g`,
-`apps/tree.g` and `apps/memory.g` run beside their C twins. idea.md
+`apps/tree.g` and `apps/memory.g` run beside their C twins. docs/project.md
 section 7 keeps the app language open until
 there is a second app; this is what that language is if it is ours. This
 file states the language; the measurements and the reasons behind each
@@ -281,7 +281,7 @@ integrated assembler assembles the `.S` files as it does now, and lld
 links. An assembler of our own, as Go has, buys nothing until a compiler
 runs inside a toolchain cell. `sv` in the language is the same subset plus
 `svc`, and is where the root checker would pay most, on untrusted input;
-idea.md decision 9 holds until the compiler exists.
+docs/project.md decision 9 holds until the compiler exists.
 
 ### Two programs
 
@@ -423,7 +423,7 @@ flowchart TB
   capacity until a blob can grow, which M2 leaves out; growth past it
   ends the cell with a message. The sign bit still tells the two halves
   apart. Three rules that static roots make compile-time checks rather
-  than the debug-build commit scan idea.md plans: a value stored into a
+  than the debug-build commit scan docs/project.md plans: a value stored into a
   persistent place may hold no `ref` rooted in the volatile half; links
   inside persistent data are `link`, offsets within the blob, which is
   M2's rule for persistent memory, so an object is self-contained bytes
@@ -701,7 +701,7 @@ The source of truth is a graph, not files:
 - **Where it lives.** On the Mac, where apps are compiled today, SQLite is
   a fine prototype. On the OS the store is a persistent object with this
   schema, read by the same inspector that reads capabilities and the scene
-  tree (idea.md, M5), so the desktop graph and the code graph are one
+  tree (docs/project.md, M5), so the desktop graph and the code graph are one
   graph. SQLite does not pass the third-party policy and is not needed.
 
 ## 7) Scope for a first version

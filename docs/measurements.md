@@ -1,6 +1,6 @@
 # Measurements
 
-Numbers from `apps/hello` (idea.md section 4). Synchronous = one slot, one
+Numbers from `apps/hello` (docs/project.md section 4). Synchronous = one slot, one
 doorbell, one `KVM_RUN` return and re-entry per op. Batched = 1,000 pushed
 `NOP`s per doorbell. Both are timed with `CNTVCT_EL0` inside the cell and
 cross-checked against two host `CLOCK` calls. Every entry names the machine,
@@ -37,7 +37,7 @@ the validation and the result write add nothing measurable.
 
 ## Raspberry Pi 5, native
 
-Pending: no Pi 5 was reachable when M0 was measured. idea.md expects
+Pending: no Pi 5 was reachable when M0 was measured. docs/project.md expects
 single-digit microseconds per synchronous round trip on the Cortex-A76.
 
 ## 2026-11-06, M1 step 2, the Garden host image on the Mac
@@ -482,7 +482,7 @@ exit that marks the block dirty and remaps the window writable without
 the log, and put it back to read-only after the commit. One exit per
 block per commit instead of 512, at the cost of the per-page log that a
 later page-granular revision format would want. That is a design change
-to docs/m2.md 3 and idea.md 5 and is not made here.
+to docs/m2.md 3 and docs/project.md 5 and is not made here.
 
 ## 2026-11-07, M2 step 9, dirt per block by write protection
 

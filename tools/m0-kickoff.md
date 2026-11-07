@@ -3,7 +3,7 @@ You are implementing milestone M0 of a new operating system. The repository is
 
 Read, in this order, before planning anything:
 1. `~/playbit/garden/AGENTS.md`: how to work in this repo. It is normative.
-2. `~/playbit/garden/idea.md`: all of it once, then section 4 (M0) again, slowly.
+2. `~/playbit/garden/docs/project.md`: all of it once, then section 4 (M0) again, slowly.
    Section 4 is the spec you are implementing.
 
 Environment:
@@ -16,7 +16,7 @@ Environment:
   verifies `/dev/kvm`. Never try to build or run `sv` on macOS.
 - The VM kernel uses 4 KiB pages. Memslots are still 64 KiB aligned, per spec.
 
-Task: implement M0 exactly as specified in idea.md section 4: `abi/abi.h`,
+Task: implement M0 exactly as specified in docs/project.md section 4: `abi/abi.h`,
 `sv/`, `cell/`, `apps/hello/`, `build.sh`, `docs/measurements.md`, meeting
 all five acceptance criteria. Strict C11 and aarch64 assembly, freestanding,
 no libc, no third-party code. AGENTS.md section 2.6 (Tiger Style) binds

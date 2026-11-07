@@ -42,8 +42,8 @@ done
 status=0
 for f in $(listfiles '*.g' ':!lang/test/*'); do
   if [ ! -x _build/lang ]; then
-    echo "format.sh: no _build/lang to format $f (run ./build.sh)" >&2
-    exit 1
+    echo "$0: warning: no _build/lang to format glang files (run ./build.sh) -- skipping glang files" >&2
+    break
   fi
   [ $verbose = 1 ] && echo "Formatting $f"
   tmp="$(mktemp)"

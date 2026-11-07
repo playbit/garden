@@ -1,4 +1,4 @@
-/* sv/vm_kvm.c: sv/vm.h on Linux KVM. idea.md section 4, "sv", steps 2 to 7.
+/* sv/vm_kvm.c: sv/vm.h on Linux KVM. docs/project.md section 4, "sv", steps 2 to 7.
  *
  * The KVM definitions come from sv/kvm_abi.h, our mirror of the UAPI
  * headers; no host header is included. References: the KVM API document

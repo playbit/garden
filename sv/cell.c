@@ -1,4 +1,4 @@
-/* sv/cell.c: see sv/cell.h. The ring protocol is in cell/sys.h and idea.md
+/* sv/cell.c: see sv/cell.h. The ring protocol is in cell/sys.h and docs/project.md
  * section 4, "Protocol"; the ops in cell/sys.h and docs/m1.md 2.3.
  * Everything read from a cell's RAM is untrusted input: every IPA is bounds
  * checked, every op validated, every unknown value rejected. */

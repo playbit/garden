@@ -143,7 +143,7 @@ to the difference, last-writer-wins with a pluggable resolver, and a
 - Works offline, reconciles when reconnected, and no two devices need to agree
   on timing, scheduling or input order.
 
-The consequence for the persistent-memory design (idea.md section 5): raw
+The consequence for the persistent-memory design (docs/project.md section 5): raw
 pages have no merge semantics. A page edited on two devices cannot be
 reconciled. So persistent objects come in two kinds:
 

@@ -1,5 +1,5 @@
 -- apps/hello.g: the first app and the M0 benchmark, the twin of the C
--- apps/hello.c beside it (idea.md 4, docs/lang_plan.md A4): the greeting,
+-- apps/hello.c beside it (docs/project.md 4, docs/lang_plan.md A4): the greeting,
 -- 1,000,000 synchronous NOPs, 1,000 batches of 1,000 pushed NOPs with one
 -- doorbell each, both timed with the counter and cross-checked against
 -- the host's CLOCK, then exit 0. A NOP whose result is read is one slot

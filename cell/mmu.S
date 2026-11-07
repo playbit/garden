@@ -9,7 +9,7 @@
  *                           RAM pages mapped a second time, 4 KiB at a time
  *                           on first touch by cell/stack.c (docs/stacks.md);
  *                           the GiB above each is its guard, never mapped
- * The high half, TTBR1, is the persistent half (idea.md 5, docs/m2.md 4):
+ * The high half, TTBR1, is the persistent half (docs/project.md 5, docs/m2.md 4):
  *   SYS_HEAP_VA   the heap, SYS_HEAP_BLOCKS_MAX blocks of 2 MiB, one
  *                 level-2 block entry each, installed by cell/heap.c
  *   SYS_SPACE_VA  SYS_SPACE_SLOTS slots of one block for other spaces,

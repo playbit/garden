@@ -36,7 +36,7 @@ Darwin)
   ;;
 esac
 
-# Flags from idea.md section 4 "Build". -fno-pic: the images are linked at a
+# Flags from docs/project.md section 4 "Build". -fno-pic: the images are linked at a
 # fixed address and sv is a static non-PIE executable; no GOT anywhere.
 # -nostdlibinc: no host headers; only the compiler's own freestanding
 # <stdint.h> and <stddef.h> are reachable.
@@ -143,7 +143,7 @@ link_app() {
   local exe="$3"
   # shellcheck disable=SC2086
   $CC $CELL_TARGET -nostdlib -fuse-ld=lld -T cell/cell.ld $CELL_OBJS "$2" -o "$elf"
-  # _start must be the first byte of the image (idea.md: entry = CELL_RAM_IPA).
+  # _start must be the first byte of the image (docs/project.md: entry = CELL_RAM_IPA).
   start="$($NM "$elf" | awk '$3 == "_start" { print $1 }')"
   if [ "$start" != "0000000040000000" ]; then
     echo "build.sh: $elf: _start is at 0x$start, not 0x40000000" >&2

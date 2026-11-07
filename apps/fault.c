@@ -1,4 +1,4 @@
-/* apps/fault: the deliberate fault test (idea.md section 4, acceptance 3).
+/* apps/fault: the deliberate fault test (docs/project.md section 4, acceptance 3).
  * Loads from address 0, which the cell runtime leaves unmapped, so the
  * cell's own exception vectors must produce a fault record with ELR at the
  * load and sv must print it and exit non-zero. */

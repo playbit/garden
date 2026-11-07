@@ -143,7 +143,7 @@ ring, five operations, and a number.
 ```
 garden/
   AGENTS.md
-  idea.md               this file
+  docs/project.md               this file
   docs/concurrency.md   many cores, migration, replication, placement
   docs/hypercell.md     trees of cells that move together: names, the revision guarantee, transfer protocol
   cell/sys.h             the ABI, single source of truth, shared by sv and cell

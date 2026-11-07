@@ -1,4 +1,4 @@
-/* sv/main.c: the supervisor's entry and its scheduler. idea.md section 4,
+/* sv/main.c: the supervisor's entry and its scheduler. docs/project.md section 4,
  * "sv"; docs/m1.md 1.2 (init) and 2.4 (scheduling).
  *
  *   sv <image.bin>...
