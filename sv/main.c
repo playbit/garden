@@ -22,6 +22,7 @@
 #include "cell/sys.h"
 #include "sv/cap.h"
 #include "sv/cell.h"
+#include "sv/display.h"
 #include "sv/mem.h"
 #include "sv/print.h"
 #include "sv/linux.h"
@@ -309,6 +310,7 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
         mount_share(envp);
         mount_dev();
         store_open("/dev/vda", auxv_get(envp, LINUX_AT_HWCAP)); /* the disk vzrun attaches */
+        (void)display_open(); /* the graphics device, when vzrun attached one (docs/m4.md 2) */
         if (argc == 1) {
             print_str(SV_STDERR, "sv: init: boot ok, no cell image given, powering off\n");
             sv_exit(0);

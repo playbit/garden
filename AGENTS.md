@@ -186,8 +186,9 @@ anywhere: no packages, no init system, no shell inside the image.
     a minute; after that the kernel is a no-op unless its configuration
     changes.
   - Boot by hand: `_build/vzrun <Image> <initramfs.cpio> "<command line>"
-    <MiB> <CPUs> [share=<directory>] [disk=<image>]`. The shipped form, with
-    no share:
+    <MiB> <CPUs> [share=<directory>] [disk=<image>] [display=<W>x<H>]`.
+    `display=` attaches a virtio-gpu device of that size and shows the VM
+    in a window (docs/m4.md 2). The shipped form, with no share:
     `_build/vzrun _build/linux/Image _build/initramfs.cpio "console=hvc0 thp_anon=2M:always -- /apps/hello.bin" 2048 4 disk=_build/store.img`.
     `thp_anon=2M:always` gives `sv`'s pools huge pages, so that a cell's
     first touch of a block is one nested fault instead of 512
@@ -238,7 +239,10 @@ anywhere: no packages, no init system, no shell inside the image.
   trimmed to a page and grown again, then the page-in numbers of
   docs/stacks.md 7), `apps/guard` (a write into the guard GiB above
   stack 0: a fault record, the run ends). `name=value` words
-  on `run.sh`'s line are `sv`'s options and go before the images.
+  on `run.sh`'s line are `sv`'s options and go before the images, except
+  `display=1` (or `display=<W>x<H>`), which is `vzrun`'s: the VM gets a
+  display and a window on the Mac, and `sv` puts its first frame up
+  (docs/m4.md 2).
   `tools/corrupt.sh extent <n>` and `tools/corrupt.sh super <A|B|newer>`
   break a revision or a superblock copy of `_build/store.img` between
   boots, so that the next boot has to recover: the counter then prints

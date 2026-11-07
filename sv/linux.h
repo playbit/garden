@@ -42,6 +42,7 @@
 #define LINUX_MAP_SHARED      1       /* <linux/mman.h> */
 #define LINUX_MAP_PRIVATE     2       /* <linux/mman.h> */
 #define LINUX_MAP_ANONYMOUS   0x20    /* <asm-generic/mman-common.h> */
+#define LINUX_MAP_FIXED       0x10    /* <asm-generic/mman-common.h>: exactly at addr */
 #define LINUX_CLOCK_MONOTONIC 1       /* <linux/time.h> */
 #define LINUX_SIGALRM         14      /* <asm-generic/signal.h> */
 #define LINUX_SIGEV_SIGNAL    0       /* <asm-generic/siginfo.h>: notify by signal */
@@ -56,6 +57,7 @@
 #define LINUX_CLONE_THREAD    0x10000
 #define LINUX_CLONE_SYSVSEM   0x40000
 #define LINUX_CLONE_SETTLS    0x80000 /* TPIDR_EL0 of the child = the tls argument */
+#define LINUX_ENOENT          2       /* <asm-generic/errno-base.h> */
 #define LINUX_EINTR           4       /* <asm-generic/errno-base.h> */
 #define LINUX_ENOEXEC         8       /* <asm-generic/errno-base.h> */
 #define LINUX_EFAULT          14      /* <asm-generic/errno-base.h> */
@@ -163,6 +165,14 @@ static inline int64_t linux_ioctl(int64_t fd, uint64_t request, void* arg) {
 /* Returns the address (never negative for user mappings) or -errno. */
 static inline int64_t linux_mmap(uint64_t len, int64_t prot, int64_t flags, int64_t fd) {
     return linux_call6(LINUX_NR_mmap, 0, (int64_t)len, prot, flags, fd, 0);
+}
+
+/* mmap with every argument: at addr (exactly there with LINUX_MAP_FIXED,
+ * over whatever was mapped) and from offset into fd. */
+static inline int64_t linux_mmap_at(
+    uint64_t addr, uint64_t len, int64_t prot, int64_t flags, int64_t fd, uint64_t offset) {
+    return linux_call6(
+        LINUX_NR_mmap, (int64_t)addr, (int64_t)len, prot, flags, fd, (int64_t)offset);
 }
 
 static inline int64_t linux_clock_gettime(int64_t clock, struct linux_timespec* ts) {

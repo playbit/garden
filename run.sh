@@ -4,16 +4,20 @@ cd "$(dirname "$0")"
 _err() { echo "$0: $@ (did you run build.sh?)" >&2; exit 1; }
 
 if [ $# -eq 0 ]; then
-  echo "usage: $0 [name=value]... <image.bin>..." >&2
+  echo "usage: $0 [display=<W>x<H>|display=1] [name=value]... <image.bin>..." >&2
   exit 1
 fi
 
 # name=value words are sv's options (fork=<cell>, docs/m2.md 5) and go
-# before the --; everything else is an image to run as a cell.
+# before the --, except display=, which is vzrun's: a virtio-gpu device of
+# that size shown in a window (docs/m4.md 2). Everything else is an image to
+# run as a cell.
 options=""
 images=""
+display=""
 for arg; do
   case "$arg" in
+  display=*) display="$arg" ;;
   *=*) options="$options $arg" ;;
   *)
     [ -f "$arg" ] || _err "$arg: no such file"
@@ -33,4 +37,4 @@ done
 
 # 2 GiB: sv's block pool is 1 GiB (docs/m2.md 5). The repository is the share
 # and _build/store.img the store.
-exec $args "$cmdline" 2048 4 "share=$PWD" disk=_build/store.img
+exec $args "$cmdline" 2048 4 "share=$PWD" disk=_build/store.img $display
