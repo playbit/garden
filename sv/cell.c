@@ -18,9 +18,36 @@ static void say(const struct cell* c, const char* what) {
     print_str(SV_STDERR, what);
 }
 
+/* The cell's stdout, a line at a time (docs/m3.md 1): bytes wait in the
+ * cell's buffer until a newline, or until the buffer is full, so that the
+ * lines of cells on other threads do not interleave with a line a cell
+ * prints in several WRITEs. Bound: n is at most the cell's RAM. */
+static int64_t cell_out(struct cell* c, const uint8_t* bytes, uint64_t n) {
+    for (uint64_t i = 0; i < n; i++) {
+        c->line[c->line_len++] = bytes[i];
+        if (bytes[i] == '\n' || c->line_len == sizeof c->line) {
+            int64_t r = write_all(SV_STDOUT, c->line, c->line_len);
+            c->line_len = 0;
+            if (r < 0) {
+                return SYS_E_IO;
+            }
+        }
+    }
+    return (int64_t)n;
+}
+
+/* What the cell printed of a line so far, before sv prints about it. */
+static void cell_out_flush(struct cell* c) {
+    if (c->line_len != 0) {
+        (void)write_all(SV_STDOUT, c->line, c->line_len);
+        c->line_len = 0;
+    }
+}
+
 /* The cell did something it may not do. Registers, then out: a cell's
  * fault ends the run (docs/m1.md 1.2). */
 static _Noreturn void cell_dead(struct cell* c, const char* why) {
+    cell_out_flush(c);
     say(c, "terminated: ");
     print_str(SV_STDERR, why);
     print_str(SV_STDERR, "\n");
@@ -177,6 +204,7 @@ static void print_fault(const struct cell* c, const struct sys_fault* f) {
 static int64_t op_exit(struct cell* c, const struct sys_slot* s) {
     int64_t  code = (int64_t)s->a;
     uint64_t wall_ns = sv_now_ns() - sv_start_ns;
+    cell_out_flush(c);
     say(c, "exit ");
     print_i64(SV_STDERR, code);
     print_str(SV_STDERR, ": exits=");
@@ -203,6 +231,7 @@ static _Noreturn void op_panic(struct cell* c, const struct sys_slot* s) {
     }
     struct sys_fault f;
     memcpy(&f, cell_ram_at(c, s->a), sizeof f); /* a copy: the cell's memory is untrusted */
+    cell_out_flush(c);
     print_fault(c, &f);
     sv_exit(SV_EXIT_CELL_DEAD);
 }
@@ -320,13 +349,17 @@ static struct message* oldest_queued(struct cell* c, struct cap** holder) {
 
 /* Appends the cell's events to its CQ while it has room (cell/sys.h,
  * "Protocol"): the COMMITTED event it is owed, then queued messages,
- * oldest first. The cell's cq_tail moves only while the
- * cell runs, and the cell is stopped whenever sv runs, so one read of it
- * is the truth. A capability that came along gets a slot here; a full
- * table ends the cell. */
+ * oldest first. The cell may be running on another core (docs/m3.md 2):
+ * its cq_tail only grows, so one read of it is a safe bound, and the
+ * barriers here pair with the runtime's (cell/hcall.c). A capability that
+ * came along gets a slot here; a full table ends the cell. */
 static void deliver(struct cell* c) {
+    if (!sv_locked()) {
+        sv_die("bug: delivery without the lock");
+    }
     volatile struct sys_ring* ring = c->ring;
     uint32_t                  tail = ring->cq_tail;
+    __asm__ volatile("dmb ishld" ::: "memory"); /* the cell's reads of what it released are done */
     if (c->cq_head - tail > SYS_CQ_ENTRIES) {
         cell_dead(c, "cell moved cq_tail past cq_head");
     }
@@ -369,15 +402,21 @@ static void deliver(struct cell* c) {
         queue_pop(object_queue(holder->object));
         c->cq_head++;
     }
+    __asm__ volatile(
+        "dmb ish" ::
+            : "memory"); /* the entries are in memory before the head says so */
     ring->cq_head = c->cq_head;
-    __asm__ volatile("dmb ish" ::: "memory"); /* the entries before the head the cell reads */
 }
 
-/* k's events onto its CQ; stopped in WAIT, it runs again once it has one. */
+/* k's events onto its CQ; asleep in WAIT, its thread wakes once it has one. */
 static void deliver_and_wake(struct cell* k) {
     deliver(k);
     if (k->state == CELL_WAITING && k->cq_head != k->ring->cq_tail) {
-        k->state = CELL_RUNNABLE; /* cell_run finishes its drain */
+        k->state = CELL_RUNNABLE; /* its thread finishes the drain (cell_thread) */
+        k->wake++;
+        if (linux_futex_wake(&k->wake, 1) < 0) {
+            sv_die("futex wake failed");
+        }
     }
 }
 
@@ -497,10 +536,7 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
             if (!cell_in_ram(s->a, s->b)) {
                 return SYS_E_BOUNDS;
             }
-            if (write_all(SV_STDOUT, cell_ram_at(c, s->a), s->b) < 0) {
-                return SYS_E_IO;
-            }
-            return (int64_t)s->b;
+            return cell_out(c, cell_ram_at(c, s->a), s->b);
         case SYS_OP_EXIT:
             if ((s->b | s->c | s->d | s->e | s->f) != 0) {
                 return SYS_E_INVALID;
@@ -540,6 +576,9 @@ static uint32_t ring_next(uint32_t pos) {
  * CQ (the cell waits, tail at that slot) and after an EXIT (the cell is
  * done). */
 static void serve(struct cell* c) {
+    if (!sv_locked()) {
+        sv_die("bug: a drain without the lock");
+    }
     volatile struct sys_ring* ring = c->ring;
     uint32_t                  head = ring->head;
     if (head >= SYS_RING_SLOT_COUNT) {
@@ -597,11 +636,26 @@ static void cell_drain(struct cell* c) {
 
 /* An access, outside the doorbell, to an IPA with no memory the cell may
  * access that way: a store to a space window closed by sv (docs/m2.md 3),
- * which opens and the cell goes on, or the cell's death. data is the
- * store's bytes when the host decoded it, NULL when the store runs again. */
+ * which opens and the cell goes on; a load from a window of its own that
+ * another cell's commit was remapping at that moment (docs/m3.md 4), which
+ * completes from the block's pages now that the lock is ours; or the
+ * cell's death. data is the store's bytes when the host decoded it, NULL
+ * when the access runs again. */
 static void cell_access(struct cell* c, const struct vm_exit* e, const uint8_t* data) {
-    if (e->is_write && space_store(c, e->addr, data, data == NULL ? 0 : e->len) == 0) {
-        return;
+    if (e->is_write) {
+        if (space_store(c, e->addr, data, data == NULL ? 0 : e->len) == 0) {
+            return;
+        }
+    } else if (e->kind == VM_EXIT_FAULT) {
+        if (space_load(c, e->addr, NULL, 0) == 0) {
+            return; /* the window is mapped again: the load runs again */
+        }
+    } else {
+        uint8_t bytes[8];
+        if (space_load(c, e->addr, bytes, e->len) == 0) {
+            vm_load_reply(&c->vm, bytes, e->len);
+            return;
+        }
     }
     say(c, e->kind == VM_EXIT_MMIO ? "MMIO " : "data abort, not decoded, ");
     print_str(SV_STDERR, e->is_write ? "store" : "load");
@@ -623,42 +677,71 @@ static void cell_access(struct cell* c, const struct vm_exit* e, const uint8_t* 
     cell_dead(c, "access outside RAM, the doorbell and the mappings");
 }
 
-void cell_run(struct cell* c) {
-    /* A cell made runnable by a message first finishes the drain that stopped
-     * at its WAIT: the message is there now, or it waits again. */
-    if (c->ring->head != c->ring_tail) {
-        serve(c);
-        if (c->state != CELL_RUNNABLE) {
-            return;
-        }
-    }
-    /* Bound: each iteration is one KVM_RUN; it ends at the first tick
-     * (VM_EXIT_INTR when it lands in KVM_RUN, the flag when it lands in
-     * sv), WAIT or EXIT. A cell that only computes runs until the tick. */
+/* The cell's thread (docs/m3.md 1, 2): the lock is held except around
+ * KVM_RUN and the sleep of a WAIT. A cell woken by an event first finishes
+ * the drain that stopped at its WAIT: the event is there now, or it sleeps
+ * again. The wake counter is read under the lock and handed to the futex,
+ * so a wake between the read and the sleep is not lost. */
+static _Noreturn void cell_thread(struct cell* c) {
+    sv_lock();
+    /* Bound: each turn is one KVM_RUN or one sleep; EXIT ends it. */
     for (;;) {
-        if (sv_tick_fired) {
-            return; /* the scheduler's turn before another KVM_RUN */
+        if (c->state == CELL_RUNNABLE && c->ring->head != c->ring_tail) {
+            serve(c);
         }
+        if (c->state == CELL_DONE) {
+            sv_cell_stopped(); /* the run goes on without this cell, or ends here */
+            sv_unlock();
+            linux_exit_thread(0);
+        }
+        if (c->state == CELL_WAITING) {
+            uint32_t seen = c->wake;
+            sv_cell_stopped(); /* a due flush may wake this cell; a deadlock ends the run */
+            if (c->state == CELL_WAITING) {
+                sv_unlock();
+                (void)linux_futex_wait(&c->wake, seen); /* 0 or -EAGAIN: woken, or never asleep */
+                sv_lock();
+            }
+            continue;
+        }
+        sv_unlock();
         struct vm_exit e;
         vm_run(&c->vm, &e);
+        sv_lock();
         c->exit_count++;
         switch (e.kind) {
             case VM_EXIT_MMIO:
                 if (e.addr >= SYS_DOORBELL_IPA && e.addr < SYS_DOORBELL_IPA + SYS_DOORBELL_SIZE) {
                     if (e.is_write) {
                         cell_drain(c);
-                        if (c->state != CELL_RUNNABLE) {
-                            return;
-                        }
                     }
                     break; /* a load from the doorbell page reads as zero */
                 }
                 cell_access(c, &e, e.data);
                 break;
             case VM_EXIT_FAULT:        cell_access(c, &e, NULL); break;
-            case VM_EXIT_INTR:         return; /* the timeslice is over */
+            case VM_EXIT_INTR:         break; /* no signal reaches a cell's thread; run again */
             case VM_EXIT_SYSTEM_EVENT: cell_dead(c, "system event");
             case VM_EXIT_FAILED:       cell_dead(c, "the vCPU could not be run");
         }
+    }
+}
+
+static void cell_thread_entry(void* arg) {
+    cell_thread(arg);
+}
+
+/* 64 KiB each: sv keeps its big buffers static, and its deepest path, a
+ * commit through the store, uses a few KiB of stack. */
+#define THREAD_STACK_SIZE 65536
+static uint8_t thread_stacks[SYS_CELLS_MAX][THREAD_STACK_SIZE] __attribute__((aligned(16)));
+
+void cell_thread_start(struct cell* c) {
+    uint64_t flags = LINUX_CLONE_VM | LINUX_CLONE_FS | LINUX_CLONE_FILES | LINUX_CLONE_SIGHAND
+                   | LINUX_CLONE_THREAD | LINUX_CLONE_SYSVSEM | LINUX_CLONE_SETTLS;
+    int64_t  r = linux_clone_thread(
+        flags, thread_stacks[c->index] + THREAD_STACK_SIZE, 1 + c->index, cell_thread_entry, c);
+    if (r < 0) {
+        sv_die("clone failed");
     }
 }

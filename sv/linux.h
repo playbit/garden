@@ -10,23 +10,28 @@
 #include <stdint.h>
 
 /* <asm-generic/unistd.h>: the arm64 system call numbers. */
-#define LINUX_NR_ioctl         29
-#define LINUX_NR_mount         40
-#define LINUX_NR_openat        56
-#define LINUX_NR_read          63
-#define LINUX_NR_write         64
-#define LINUX_NR_pread64       67
-#define LINUX_NR_pwrite64      68
-#define LINUX_NR_fsync         82
-#define LINUX_NR_exit_group    94
-#define LINUX_NR_timer_create  107
-#define LINUX_NR_timer_settime 110
-#define LINUX_NR_clock_gettime 113
-#define LINUX_NR_rt_sigaction  134
-#define LINUX_NR_reboot        142
-#define LINUX_NR_getpid        172
-#define LINUX_NR_mmap          222
-#define LINUX_NR_getrandom     278
+#define LINUX_NR_ioctl          29
+#define LINUX_NR_mount          40
+#define LINUX_NR_openat         56
+#define LINUX_NR_read           63
+#define LINUX_NR_write          64
+#define LINUX_NR_pread64        67
+#define LINUX_NR_pwrite64       68
+#define LINUX_NR_fsync          82
+#define LINUX_NR_exit           93
+#define LINUX_NR_exit_group     94
+#define LINUX_NR_futex          98
+#define LINUX_NR_timer_create   107
+#define LINUX_NR_timer_settime  110
+#define LINUX_NR_clock_gettime  113
+#define LINUX_NR_rt_sigsuspend  133
+#define LINUX_NR_rt_sigaction   134
+#define LINUX_NR_rt_sigprocmask 135
+#define LINUX_NR_reboot         142
+#define LINUX_NR_getpid         172
+#define LINUX_NR_clone          220 /* sv/start.S, linux_clone_thread */
+#define LINUX_NR_mmap           222
+#define LINUX_NR_getrandom      278
 
 #define LINUX_AT_FDCWD        (-100)  /* <linux/fcntl.h> */
 #define LINUX_O_RDONLY        0       /* <asm-generic/fcntl.h> */
@@ -40,6 +45,17 @@
 #define LINUX_CLOCK_MONOTONIC 1       /* <linux/time.h> */
 #define LINUX_SIGALRM         14      /* <asm-generic/signal.h> */
 #define LINUX_SIGEV_SIGNAL    0       /* <asm-generic/siginfo.h>: notify by signal */
+#define LINUX_SIG_BLOCK       0       /* <asm-generic/signal-defs.h>: rt_sigprocmask's how */
+#define LINUX_FUTEX_WAIT      0       /* <linux/futex.h> */
+#define LINUX_FUTEX_WAKE      1       /* <linux/futex.h> */
+#define LINUX_FUTEX_PRIVATE   128     /* <linux/futex.h>: FUTEX_PRIVATE_FLAG, this process only */
+#define LINUX_CLONE_VM        0x100   /* <linux/sched.h>: the flags that make a thread */
+#define LINUX_CLONE_FS        0x200
+#define LINUX_CLONE_FILES     0x400
+#define LINUX_CLONE_SIGHAND   0x800
+#define LINUX_CLONE_THREAD    0x10000
+#define LINUX_CLONE_SYSVSEM   0x40000
+#define LINUX_CLONE_SETTLS    0x80000 /* TPIDR_EL0 of the child = the tls argument */
 #define LINUX_EINTR           4       /* <asm-generic/errno-base.h> */
 #define LINUX_ENOEXEC         8       /* <asm-generic/errno-base.h> */
 #define LINUX_EFAULT          14      /* <asm-generic/errno-base.h> */
@@ -186,6 +202,56 @@ static inline int64_t linux_timer_settime(int32_t id, const struct linux_itimers
 static inline int64_t linux_getpid(void) {
     return linux_call6(LINUX_NR_getpid, 0, 0, 0, 0, 0, 0);
 }
+
+/* A futex on word (docs/m3.md 1, 2). Wait: sleeps while *word == value;
+ * 0 when woken, -EAGAIN when the word already differed, -EINTR on a
+ * signal. Wake: wakes up to count sleepers; how many it woke. Private:
+ * the word is this process's. */
+static inline int64_t linux_futex_wait(volatile uint32_t* word, uint32_t value) {
+    return linux_call6(
+        LINUX_NR_futex,
+        (int64_t)(uintptr_t)word,
+        LINUX_FUTEX_WAIT | LINUX_FUTEX_PRIVATE,
+        value,
+        0,
+        0,
+        0);
+}
+
+static inline int64_t linux_futex_wake(volatile uint32_t* word, uint32_t count) {
+    return linux_call6(
+        LINUX_NR_futex,
+        (int64_t)(uintptr_t)word,
+        LINUX_FUTEX_WAKE | LINUX_FUTEX_PRIVATE,
+        count,
+        0,
+        0,
+        0);
+}
+
+/* The calling thread's signal mask: one 64-bit word, bit sig - 1, which is
+ * the sigsetsize 8 both calls take (_NSIG 64). rt_sigsuspend sleeps with
+ * mask as the thread's mask until a handled signal arrives: -EINTR. */
+static inline int64_t linux_rt_sigprocmask(int64_t how, const uint64_t* set, uint64_t* old) {
+    return linux_call6(
+        LINUX_NR_rt_sigprocmask, how, (int64_t)(uintptr_t)set, (int64_t)(uintptr_t)old, 8, 0, 0);
+}
+
+static inline int64_t linux_rt_sigsuspend(const uint64_t* mask) {
+    return linux_call6(LINUX_NR_rt_sigsuspend, (int64_t)(uintptr_t)mask, 8, 0, 0, 0, 0);
+}
+
+/* Ends the calling thread only; linux_exit_group below ends them all. */
+static inline _Noreturn void linux_exit_thread(int64_t code) {
+    (void)linux_call6(LINUX_NR_exit, code, 0, 0, 0, 0, 0);
+    for (;;) {}
+}
+
+/* sv/start.S: clone with flags (the LINUX_CLONE_* above), a thread of this
+ * process on stack_top (16-byte aligned) with TPIDR_EL0 = tls, running
+ * fn(arg) and ending when fn returns. The thread's id, or -errno. */
+int64_t linux_clone_thread(
+    uint64_t flags, void* stack_top, uint64_t tls, void (*fn)(void*), void* arg);
 
 /* Powers the machine off; returns only on failure, with -errno. */
 static inline int64_t linux_reboot_power_off(void) {

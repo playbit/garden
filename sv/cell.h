@@ -32,6 +32,10 @@ struct cell {
     uint32_t                  snapshot;     /* 1: its RAM is committed as a space when it exits */
     uint32_t tx_unflushed;      /* 1: a transaction of its without SYNC since the last flush */
     uint64_t committed_pending; /* the generation a COMMITTED event must carry; 0 for none */
+    volatile uint32_t wake;     /* bumped under the lock when the cell becomes runnable; */
+                                /* its thread sleeps on it in WAIT (docs/m3.md 2) */
+    uint8_t  line[256];         /* its stdout up to the next newline: a line goes out whole */
+    uint32_t line_len;
 };
 
 /* Creates the VM, loads the image, writes the boot state and readies the
@@ -61,10 +65,11 @@ static inline uint8_t* cell_ram_at(struct cell* c, uint64_t ipa) {
     return c->ram + (ipa - SYS_CELL_RAM_IPA);
 }
 
-/* Runs the cell until a tick (sv_tick_fired: the timeslice is over, or a
- * flush is due), it enters WAIT, or it exits; the state says which. A
- * fault or a protocol error prints the record and terminates sv. */
-void cell_run(struct cell* c);
+/* Starts the cell's host thread (docs/m3.md 1), which runs the cell until
+ * it exits: KVM_RUN outside the lock, every exit served under it, a WAIT a
+ * futex sleep. A fault or a protocol error prints the record and
+ * terminates sv. Called under the lock, which the thread takes first. */
+void cell_thread_start(struct cell* c);
 
 /* A flush made the cell's transactions durable up to generation: the
  * SYS_EVENT_COMMITTED event, on the CQ when it has room, and a cell in WAIT

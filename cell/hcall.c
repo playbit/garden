@@ -135,8 +135,10 @@ int64_t cell_cap_drop(int64_t handle) {
     return hcall(SYS_OP_CAP_DROP, (uint64_t)handle, 0, 0, 0, 0, 0);
 }
 
-/* sv writes events only while the cell is stopped, so everything behind
- * cq_head is already in memory when the cell reads the counter. */
+/* sv may append an event while the cell runs (cell/sys.h, "Protocol";
+ * docs/m3.md 2): it writes the entry, then publishes cq_head, and the load
+ * barrier here keeps every read of the entry after the read of the
+ * counter. */
 const struct sys_event* cell_event_next(void) {
     uint32_t head = ring->cq_head;
     uint32_t tail = ring->cq_tail;
@@ -144,11 +146,14 @@ const struct sys_event* cell_event_next(void) {
     if (head == tail) {
         return NULL;
     }
+    __asm__ volatile("dmb ishld" ::: "memory");
     return (const struct sys_event*)&cq[tail % SYS_CQ_ENTRIES];
 }
 
+/* The reads of the entry are done before sv may write its page again. */
 void cell_event_done(void) {
     cell_assert(ring->cq_head != ring->cq_tail);
+    __asm__ volatile("dmb ish" ::: "memory");
     ring->cq_tail = ring->cq_tail + 1;
 }
 

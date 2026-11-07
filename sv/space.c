@@ -416,8 +416,37 @@ int64_t space_store(struct cell* c, uint64_t ipa, const uint8_t* data, uint32_t 
     return 0;
 }
 
-/* Every open window onto these spaces closes, in every cell: the
- * revisions are fixed, so the next store to a block is an exit again. */
+int64_t space_load(struct cell* c, uint64_t ipa, uint8_t* data, uint32_t len) {
+    if (len > 8) {
+        sv_die("a decoded load wider than a register");
+    }
+    uint64_t last = len == 0 ? ipa : ipa + len - 1;
+    if (ipa < SYS_SPACE_WINDOW_IPA
+        || last - SYS_SPACE_WINDOW_IPA >= (uint64_t)SYS_SPACE_WINDOWS * SYS_BLOCK_SIZE)
+    {
+        return -1;
+    }
+    uint32_t w0 = (uint32_t)((ipa - SYS_SPACE_WINDOW_IPA) / SYS_BLOCK_SIZE);
+    uint32_t w1 = (uint32_t)((last - SYS_SPACE_WINDOW_IPA) / SYS_BLOCK_SIZE);
+    for (uint32_t w = w0; w <= w1; w++) { /* one window, two for a load across a boundary */
+        if (windows[c->index][w].unit == NONE) {
+            return -1;
+        }
+    }
+    for (uint32_t i = 0; i < len; i++) {
+        uint64_t off = ipa + i - SYS_SPACE_WINDOW_IPA;
+        uint32_t w = (uint32_t)(off / SYS_BLOCK_SIZE);
+        data[i] = unit_pages(windows[c->index][w].unit)[off % SYS_BLOCK_SIZE];
+    }
+    return 0;
+}
+
+/* Every open window onto these spaces closes, in every cell, before the
+ * blocks are hashed: a cell storing to one on another core then faults
+ * into the lock and waits for the commit (docs/m3.md 4), so a revision's
+ * bytes are the block's at the close, and the next store is an exit
+ * again. The gap between the window's old memslot and its new one is
+ * what space_load serves. */
 static void commit_close(const uint32_t* spaces, uint32_t n) {
     for (uint32_t k = 0; k < sv_cell_count; k++) {
         for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
@@ -493,14 +522,14 @@ int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
     if (r < 0) {
         return r;
     }
+    commit_close(spaces, n); /* first: nothing writes the blocks from here on */
     uint32_t revisions;
     uint32_t new_entries;
     commit_count(spaces, n, &revisions, &new_entries);
     if (!store_tx_room(new_entries, revisions)) {
-        return SYS_E_FULL; /* the dirt stays with the units, the windows open */
+        return SYS_E_FULL; /* the dirt stays with the units; the next store opens again */
     }
     commit_write(spaces, n);
-    commit_close(spaces, n);
     int64_t generation = store_tx_end();
     if ((s->flags & SYS_COMMIT_SYNC) != 0) {
         generation = (int64_t)sv_flush(); /* on the drive before the doorbell returns */

@@ -73,9 +73,10 @@
 /* How many cells sv runs at once; its tables are sized for this at startup. */
 #define SYS_CELLS_MAX 4
 
-/* How long a cell runs before the next runnable one gets its turn: a
- * periodic timer signal makes KVM_RUN return, nothing else preempts. */
-#define SYS_TIMESLICE_NS 10000000 /* 10 ms */
+/* The latest a flush comes after a COMMIT without SYNC (docs/m2.md 3): sv's
+ * one-shot tick. The host's scheduler preempts cells; nothing of sv's does
+ * (docs/m3.md 3). */
+#define SYS_FLUSH_NS 10000000 /* 10 ms */
 
 /* ---- Capabilities (docs/m1.md 2.1) ------------------------------------ */
 
@@ -291,6 +292,12 @@
  * the number of unread events; the cell reads them in place and releases
  * each by advancing cq_tail, oldest first.
  *
+ * sv may append while the cell runs (docs/m3.md 2): it writes the entries,
+ * executes "dmb ish", then writes cq_head; the cell executes "dmb ishld"
+ * after it reads cq_head and before it reads an entry, and "dmb ish"
+ * before it advances cq_tail, so that an entry is complete when the
+ * counter says so and released when the counter says so.
+ *
  * The cell writes its slots, advances head, executes "dmb ish", then stores
  * to the doorbell. sv drains every pending slot before it resumes the vCPU,
  * so after every doorbell tail == head and the cell reads its results from
@@ -314,7 +321,8 @@
 
 #define SYS_OP_NOP   0          /* no args. result 0. The round-trip benchmark.       */
 #define SYS_OP_WRITE 1          /* a = IPA of bytes, b = length. result = bytes       */
-                                /* written to sv's stdout, or a negative error.       */
+                                /* written to sv's stdout, or a negative error. A     */
+                                /* line goes out whole, at its newline.               */
 #define SYS_OP_EXIT  2          /* a = exit code. Does not return.                    */
 #define SYS_OP_CLOCK 3          /* no args. result = host CLOCK_MONOTONIC in ns.      */
 #define SYS_OP_PANIC 4          /* a = IPA of a struct sys_fault. sv prints the       */
@@ -382,7 +390,7 @@
                                 /* or extents, likewise before. With SYNC    */
                                 /* the transaction is on the drive when the  */
                                 /* doorbell returns; without, it is written  */
-                                /* and the flush follows within a timeslice  */
+                                /* and the flush follows within SYS_FLUSH_NS */
                                 /* or as soon as no cell can run, and the    */
                                 /* cell gets SYS_EVENT_COMMITTED.            */
 

@@ -4,11 +4,12 @@
  *   sv <image.bin>...
  *
  * One cell per image, each a hardware VM served through its ring by
- * sv/cell.c. One host thread runs the runnable cells round robin: a cell
- * runs until a periodic timer signal makes KVM_RUN return, until it enters
- * WAIT, or until it exits. A cell in WAIT is not run. When every cell has
+ * sv/cell.c, on a host thread of its own that the kernel schedules
+ * (docs/m3.md). One lock serializes everything sv does on a cell's behalf;
+ * a cell in WAIT sleeps on a futex and costs nothing. When every cell has
  * exited the run is over; when every live cell is waiting and no message
- * can arrive, that is a deadlock and sv says so and stops.
+ * can arrive, that is a deadlock and sv says so and stops. The main thread
+ * only flushes the store at the tick a transaction without SYNC arms.
  *
  * As PID 1 of the Garden image it is init: the image paths come from the
  * kernel command line (the words after "--"), share=<tag> in the environment
@@ -136,19 +137,62 @@ static void mount_dev(void) {
     }
 }
 
-/* The tick: the timeslice with two or more cells (docs/m1.md 2.4), and the
- * latest a flush may come after a transaction without SYNC (docs/m2.md
- * 3). The signal makes KVM_RUN return EINTR, so no SA_RESTART: the kernel
- * must not restart the ioctl; when it lands in sv instead, the flag makes
- * cell_run return at its next exit. */
-volatile uint32_t sv_tick_fired;
-static int32_t    timer_id;
-static int        timer_periodic; /* the timeslice tick runs */
-static int        flush_due;      /* a transaction without SYNC is not on the drive yet */
+/* ---- The lock (docs/m3.md 1) ------------------------------------------ */
+
+/* A mutex on a futex word: 0 free, 1 held, 2 held with a thread asleep on
+ * it (Drepper, "Futexes are tricky", the second mutex). The owner is for
+ * the assertions. */
+static volatile uint32_t lock_word;
+static uint64_t          lock_owner; /* 1 + sv_thread() of the holder; 0 when free */
+
+uint64_t sv_thread(void) {
+    uint64_t t;
+    __asm__ volatile("mrs %0, tpidr_el0" : "=r"(t));
+    return t;
+}
+
+void sv_lock(void) {
+    uint32_t c = 0;
+    if (!__atomic_compare_exchange_n(&lock_word, &c, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+        if (c != 2) {
+            c = __atomic_exchange_n(&lock_word, 2, __ATOMIC_ACQUIRE);
+        }
+        while (c != 0) { /* Bound: each turn is one sleep that an unlock ends */
+            (void)linux_futex_wait(&lock_word, 2); /* 0, -EAGAIN or -EINTR: look again */
+            c = __atomic_exchange_n(&lock_word, 2, __ATOMIC_ACQUIRE);
+        }
+    }
+    lock_owner = 1 + sv_thread();
+}
+
+void sv_unlock(void) {
+    if (lock_owner != 1 + sv_thread()) {
+        sv_die("bug: unlock by a thread that does not hold the lock");
+    }
+    lock_owner = 0;
+    if (__atomic_exchange_n(&lock_word, 0, __ATOMIC_RELEASE) == 2) {
+        if (linux_futex_wake(&lock_word, 1) < 0) {
+            sv_die("futex wake failed");
+        }
+    }
+}
+
+int sv_locked(void) {
+    return lock_owner == 1 + sv_thread();
+}
+
+/* ---- The tick and the flush (docs/m2.md 3, docs/m3.md 3) -------------- */
+
+/* The one-shot tick: the latest a flush comes after a transaction without
+ * SYNC, SYS_FLUSH_NS away. Only the main thread takes the signal: every
+ * cell thread blocks it from birth, and sv_main sleeps in rt_sigsuspend
+ * for it. The handler does nothing; the return from the sleep is the
+ * news. Nothing of sv's preempts a cell: the kernel does. */
+static int32_t timer_id;
+static int     flush_due; /* a transaction without SYNC is not on the drive yet */
 
 static void on_tick(int sig) {
     (void)sig;
-    sv_tick_fired = 1;
 }
 
 static void timer_init(void) {
@@ -165,11 +209,11 @@ static void timer_init(void) {
     }
 }
 
-/* A tick a timeslice from now, and every timeslice after it when periodic. */
-static void timer_arm(int periodic) {
+/* One tick, SYS_FLUSH_NS from now. */
+static void timer_arm(void) {
     struct linux_itimerspec its = {
-        .interval = { .sec = 0, .nsec = periodic ? SYS_TIMESLICE_NS : 0 },
-        .value = { .sec = 0, .nsec = SYS_TIMESLICE_NS },
+        .interval = { .sec = 0, .nsec = 0 },
+        .value = { .sec = 0, .nsec = SYS_FLUSH_NS },
     };
     if (linux_timer_settime(timer_id, &its) < 0) {
         sv_die("timer_settime failed");
@@ -177,6 +221,9 @@ static void timer_arm(int periodic) {
 }
 
 uint64_t sv_flush(void) {
+    if (!sv_locked()) {
+        sv_die("bug: a flush without the lock");
+    }
     uint64_t generation = store_flush();
     flush_due = 0;
     for (uint32_t i = 0; i < sv_cell_count; i++) {
@@ -189,43 +236,65 @@ uint64_t sv_flush(void) {
 }
 
 void sv_flush_later(struct cell* c) {
+    if (!sv_locked()) {
+        sv_die("bug: a transaction without the lock");
+    }
     c->tx_unflushed = 1;
-    if (!flush_due && !timer_periodic) {
-        timer_arm(0); /* alone, a cell would otherwise run on until it waits */
+    if (!flush_due) {
+        timer_arm(); /* the main thread flushes at the tick */
     }
     flush_due = 1;
 }
 
-/* No cell can run: every one has exited, or every live one is waiting and
- * no message is pending and no flush is due. */
-static _Noreturn void finish(void) {
-    uint32_t waiting = 0;
-    int64_t  code = 0;
-    for (uint32_t i = 0; i < sv_cell_count; i++) {
-        if (sv_cells[i].state == CELL_WAITING) {
-            waiting++;
-        } else if (code == 0) {
-            code = sv_cells[i].exit_code;
+void sv_cell_stopped(void) {
+    if (!sv_locked()) {
+        sv_die("bug: a cell stopped without the lock");
+    }
+    /* Bound: two looks; a flush, which clears flush_due, may make a cell
+     * runnable, so the second look is the one after a flush. */
+    for (uint32_t look = 0; look < 2; look++) {
+        uint32_t runnable = 0;
+        uint32_t waiting = 0;
+        int64_t  code = 0;
+        for (uint32_t i = 0; i < sv_cell_count; i++) {
+            switch (sv_cells[i].state) {
+                case CELL_RUNNABLE: runnable++; break;
+                case CELL_WAITING:  waiting++; break;
+                case CELL_DONE:
+                    if (code == 0) {
+                        code = sv_cells[i].exit_code;
+                    }
+                    break;
+            }
         }
-    }
-    if (waiting == 0) {
-        print_str(SV_STDERR, "sv: all cells exited\n");
-        sv_exit(code);
-    }
-    print_str(SV_STDERR, "sv: deadlock: every live cell is waiting and no message is pending\n");
-    for (uint32_t i = 0; i < sv_cell_count; i++) {
-        if (sv_cells[i].state != CELL_WAITING) {
+        if (runnable != 0) {
+            return;
+        }
+        if (waiting == 0) {
+            print_str(SV_STDERR, "sv: all cells exited\n");
+            sv_exit(code);
+        }
+        if (flush_due) {
+            sv_flush(); /* its event may be what a waiter waits for */
             continue;
         }
-        print_str(SV_STDERR, "  cell ");
-        print_u64(SV_STDERR, i);
-        print_str(SV_STDERR, " (");
-        print_str(SV_STDERR, sv_cells[i].path);
-        print_str(SV_STDERR, "): exits=");
-        print_u64(SV_STDERR, sv_cells[i].exit_count);
-        print_str(SV_STDERR, "\n");
+        print_str(
+            SV_STDERR, "sv: deadlock: every live cell is waiting and no message is pending\n");
+        for (uint32_t i = 0; i < sv_cell_count; i++) {
+            if (sv_cells[i].state != CELL_WAITING) {
+                continue;
+            }
+            print_str(SV_STDERR, "  cell ");
+            print_u64(SV_STDERR, i);
+            print_str(SV_STDERR, " (");
+            print_str(SV_STDERR, sv_cells[i].path);
+            print_str(SV_STDERR, "): exits=");
+            print_u64(SV_STDERR, sv_cells[i].exit_count);
+            print_str(SV_STDERR, "\n");
+        }
+        sv_exit(SV_EXIT_CELL_DEAD);
     }
-    sv_exit(SV_EXIT_CELL_DEAD);
+    sv_die("bug: a flush left no cell runnable and no deadlock");
 }
 
 _Noreturn void sv_main(uint64_t* initial_sp);
@@ -300,39 +369,31 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
         cell_set_boot_cap(&sv_cells[1], h1);
         print_str(
             SV_STDERR, "sv: boot channel: cell 0 holds endpoint 0, cell 1 holds endpoint 1\n");
-        timer_arm(1); /* alone, a cell has nobody to give its turn to */
-        timer_periodic = 1;
     }
     sv_start_ns = sv_now_ns();
 
-    /* The one unbounded loop: it ends when no cell can run. Round robin
-     * from the cell after the one that ran last. A flush that is due comes
-     * at a tick, or at once when nothing can run: its event may be what a
-     * waiting cell waits for. */
-    uint32_t last = sv_cell_count - 1;
+    /* The cell threads block the tick's signal from birth, since the mask
+     * is inherited at clone; the main thread takes it in rt_sigsuspend
+     * below. No thread runs a cell before every thread exists. */
+    uint64_t alarm = SYS_U64(1) << (LINUX_SIGALRM - 1);
+    if (linux_rt_sigprocmask(LINUX_SIG_BLOCK, &alarm, NULL) < 0) {
+        sv_die("rt_sigprocmask failed");
+    }
+    sv_lock();
+    for (uint32_t i = 0; i < sv_cell_count; i++) {
+        cell_thread_start(&sv_cells[i]);
+    }
+    sv_unlock();
+
+    /* The one unbounded loop: one sleep per tick, until a cell's thread
+     * ends the run. */
+    uint64_t none = 0;
     for (;;) {
-        if (sv_tick_fired) {
-            sv_tick_fired = 0;
-            if (flush_due) {
-                sv_flush();
-            }
+        (void)linux_rt_sigsuspend(&none); /* -EINTR: the tick */
+        sv_lock();
+        if (flush_due) {
+            sv_flush();
         }
-        struct cell* c = NULL;
-        for (uint32_t i = 1; i <= sv_cell_count; i++) {
-            struct cell* k = &sv_cells[(last + i) % sv_cell_count];
-            if (k->state == CELL_RUNNABLE) {
-                c = k;
-                break;
-            }
-        }
-        if (c == NULL) {
-            if (flush_due) {
-                sv_flush();
-                continue;
-            }
-            finish();
-        }
-        last = c->index;
-        cell_run(c);
+        sv_unlock();
     }
 }

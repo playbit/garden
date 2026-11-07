@@ -349,6 +349,17 @@ void vm_run(struct vm* vm, struct vm_exit* exit) {
     }
 }
 
+void vm_load_reply(struct vm* vm, const uint8_t* data, uint32_t len) {
+    struct kvm_run* run = vm->run;
+    if (run->exit_reason != KVM_EXIT_MMIO || run->mmio.is_write || len != run->mmio.len
+        || len > sizeof run->mmio.data)
+    {
+        print_str(SV_STDERR, "sv: bug: a load reply to an exit that was not that load\n");
+        linux_exit_group(2);
+    }
+    memcpy(run->mmio.data, data, len); /* KVM_RUN completes the load with these */
+}
+
 static void dump_one(struct vm* vm, const char* name, uint64_t id) {
     uint64_t value = 0;
     print_str(SV_STDERR, name);

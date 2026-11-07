@@ -22,13 +22,23 @@ extern uint32_t    sv_cell_count;
  * gives each cell with one unflushed its COMMITTED event, and returns the
  * generation on the drive, which a flush of table changes alone bumps.
  * sv_flush_later says c wrote a transaction without SYNC: the flush is due
- * at the next tick, which it arms when no timeslice tick runs, or as soon
- * as no cell can run. */
+ * at the next tick, which it arms when it is not armed, or as soon as no
+ * cell can run. Both under the lock. */
 uint64_t sv_flush(void);
 void     sv_flush_later(struct cell* c);
-/* Set by the tick's signal handler; cell_run returns at its next exit so
- * that the scheduler sees it, and the scheduler clears it. */
-extern volatile uint32_t sv_tick_fired;
+/* The one lock (docs/m3.md 1): held by whichever thread serves a cell, by
+ * the flush, and around every print. sv_locked is for assertions. */
+void sv_lock(void);
+void sv_unlock(void);
+int  sv_locked(void);
+/* The calling thread's number: 0 for the main thread, 1 + the cell's index
+ * for a cell's thread (TPIDR_EL0, set at clone). */
+uint64_t sv_thread(void);
+/* Under the lock, by the thread that took a cell out of CELL_RUNNABLE: when
+ * no cell can run, the run is over (every cell exited), a due flush is done
+ * (its event may be what a waiter waits for), or every live cell waits for
+ * a message nobody can send, a deadlock, and sv says so (docs/m3.md 2). */
+void sv_cell_stopped(void);
 
 #define SV_EXIT_CELL_DEAD 1
 #define SV_EXIT_SV_ERROR  2

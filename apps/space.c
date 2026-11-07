@@ -7,7 +7,7 @@
  * freeing windows. Then another space through the runtime: mapped at a
  * slot in the high half, written across two blocks, committed without
  * SYNC, closed, opened by id and read back; the COMMITTED event comes at
- * once when the cell waits, and within a timeslice when it stays busy.
+ * once when the cell waits, and within SYS_FLUSH_NS when it stays busy.
  * Every boot adds two spaces to the store. */
 #include "cell/cell.h"
 
@@ -135,13 +135,13 @@ static void runtime_space(int64_t gen) {
     EXPECT(w[0] == 11 && w[BLOCK_WORDS] == 22 && w[2 * BLOCK_WORDS - 1] == 33, "as committed");
 
     /* Written again and committed without SYNC while the cell keeps busy:
-     * the flush comes at the tick, a timeslice away; three are the bound
+     * the flush comes at the tick, SYS_FLUSH_NS away; three are the bound
      * for the host's jitter. */
     w[0] = 44;
     tx = cell_commit(&sp, 1, 0);
     EXPECT(tx > (int64_t)flushed, "a second commit");
     t1 = cell_ticks();
-    uint64_t slice = cell_ticks_per_second() / (1000000000 / SYS_TIMESLICE_NS);
+    uint64_t slice = cell_ticks_per_second() / (1000000000 / SYS_FLUSH_NS);
     while (cell_event_next() == NULL && cell_ticks() - t1 < 3 * slice) {}
     t2 = cell_ticks();
     EXPECT(cell_event_next() != NULL, "the flush came at the tick");

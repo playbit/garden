@@ -56,9 +56,13 @@ int64_t vm_map_ram(struct vm* vm, uint64_t ipa, uint64_t size, uint8_t** host);
 int64_t vm_vcpu_create(struct vm* vm);
 int64_t vm_set_entry(struct vm* vm, uint64_t pc, uint64_t x0);
 /* Runs the vCPU until it exits and describes the exit. MMIO loads read as
- * zero (M0 policy: idea.md section 4, step 7); an MMIO store's bytes are in
- * the exit, for the caller to store where it decides. */
+ * zero (M0 policy: idea.md section 4, step 7) unless vm_load_reply says
+ * otherwise before the next run; an MMIO store's bytes are in the exit,
+ * for the caller to store where it decides. */
 void vm_run(struct vm* vm, struct vm_exit* exit);
+/* After a VM_EXIT_MMIO load: the len bytes (the exit's len) the load
+ * completes with when the vCPU runs next, in memory order. */
+void vm_load_reply(struct vm* vm, const uint8_t* data, uint32_t len);
 /* pc, x0..x30, sp_el1 and pstate to stderr. */
 void vm_dump_regs(struct vm* vm);
 

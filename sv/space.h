@@ -27,6 +27,11 @@ int64_t space_op_commit(struct cell* c, const struct sys_slot* s);
  * the cell). -1 when the IPA is not such a window: the cell's death, which
  * the caller declares. */
 int64_t space_store(struct cell* c, uint64_t ipa, const uint8_t* data, uint32_t len);
+/* A load the cell made from a window of its own at the moment another
+ * cell's commit was remapping it (docs/m3.md 4): the bytes from the
+ * block's pages (data, len; NULL and 0 only ask whether the IPA is a
+ * window the cell maps). -1 when it is not. */
+int64_t space_load(struct cell* c, uint64_t ipa, uint8_t* data, uint32_t len);
 
 /* Unmaps every window the capability in slot cap_index of c mapped (for
  * CAP_DROP), or every window of c (when it is done). Writes through them
