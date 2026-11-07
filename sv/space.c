@@ -110,7 +110,7 @@ static void window_collect(struct cell* c, uint32_t w) {
         return;
     }
     uint64_t bits[DIRTY_WORDS];
-    if (vm_dirty_pages(&c->vm, window_slot(w), bits, sizeof bits) < 0) {
+    if (virt_dirty_pages(&c->virt, window_slot(w), bits, sizeof bits) < 0) {
         sv_die("a space window's dirty log is unreadable");
     }
     struct unit* u = &units[win->unit];
@@ -127,7 +127,7 @@ static void window_collect(struct cell* c, uint32_t w) {
 static void window_release(struct cell* c, uint32_t w) {
     struct window* win = &windows[c->index][w];
     window_collect(c, w);
-    if (vm_unmap(&c->vm, window_slot(w)) < 0) {
+    if (virt_unmap(&c->virt, window_slot(w)) < 0) {
         sv_die("cannot unmap a space window");
     }
     struct unit* u = &units[win->unit];
@@ -314,8 +314,8 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
             return err;
         }
         uint32_t w = w0 + (uint32_t)i;
-        if (vm_map(
-                &c->vm,
+        if (virt_map(
+                &c->virt,
                 window_slot(w),
                 window_ipa(w),
                 SYS_BLOCK_SIZE,

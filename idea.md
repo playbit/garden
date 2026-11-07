@@ -94,8 +94,8 @@ flowchart TB
 2. **Linux + KVM as the host now; Linux caged later.** seL4 has Pi 5 support
    (kernel, Microkit, hyp mode) but no SMMU support and no display/GPU drivers,
    so Linux would run as a driver VM anyway. Make Linux the host today and keep
-   every KVM/DRM/input call behind a thin layer (`vm_create`, `vm_map`,
-   `vm_run`, `present`, `input_poll`) so that moving to seL4 or an own EL2
+   every KVM/DRM/input call behind a thin layer (`virt_create`, `virt_map`,
+   `virt_run`, `present`, `input_poll`) so that moving to seL4 or an own EL2
    hypervisor with Linux as a caged driver domain is a port of that layer.
    Android's AVF/pKVM is the production precedent for the end state. The
    host Linux is a kernel we build (no modules, only the drivers we need)

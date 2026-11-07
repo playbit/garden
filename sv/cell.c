@@ -24,7 +24,7 @@ static _Noreturn void cell_dead(struct cell* c, const char* why) {
     say(c, "terminated: ");
     print_str(SV_STDERR, why);
     print_str(SV_STDERR, "\n");
-    vm_dump_regs(&c->vm);
+    virt_dump_regs(&c->virt);
     sv_exit(SV_EXIT_CELL_DEAD);
 }
 
@@ -105,18 +105,18 @@ void cell_create(struct cell* c, uint32_t index, const char* path) {
     c->next_memslot = 1;
     c->window_next = SYS_WINDOW_IPA;
     cap_table_init(&c->caps);
-    if (vm_create(&c->vm) < 0) {
+    if (virt_create(&c->virt) < 0) {
         sv_exit(SV_EXIT_SV_ERROR);
     }
-    if (vm_map_ram(&c->vm, SYS_CELL_RAM_IPA, SYS_CELL_RAM_SIZE, &c->ram) < 0) {
+    if (virt_map_ram(&c->virt, SYS_CELL_RAM_IPA, SYS_CELL_RAM_SIZE, &c->ram) < 0) {
         sv_exit(SV_EXIT_SV_ERROR);
     }
     load_image(c);
     write_boot_state(c);
-    if (vm_vcpu_create(&c->vm) < 0) {
+    if (virt_vcpu_create(&c->virt) < 0) {
         sv_exit(SV_EXIT_SV_ERROR);
     }
-    if (vm_set_entry(&c->vm, SYS_CELL_ENTRY_IPA, SYS_BOOT_INFO_IPA) < 0) {
+    if (virt_set_entry(&c->virt, SYS_CELL_ENTRY_IPA, SYS_BOOT_INFO_IPA) < 0) {
         sv_exit(SV_EXIT_SV_ERROR);
     }
 }
@@ -172,12 +172,12 @@ static void print_fault(const struct cell* c, const struct sys_fault* f) {
     print_str(SV_STDERR, "\n");
 }
 
-/* The pages of RAM the cell itself wrote, from the dirty log (sv/vm.h):
+/* The pages of RAM the cell itself wrote, from the dirty log (sv/virt.h):
  * what a snapshot of it would write (docs/m2.md 5). sv's own writes, the
  * image and the boot info, are not in it. */
 static uint64_t ram_dirty_pages(struct cell* c) {
     static uint64_t bitmap[SYS_CELL_RAM_SIZE / SYS_PAGE_SIZE / 64];
-    if (vm_dirty_pages(&c->vm, 0, bitmap, sizeof bitmap) < 0) {
+    if (virt_dirty_pages(&c->virt, 0, bitmap, sizeof bitmap) < 0) {
         sv_die("the dirty log of a cell's RAM is unreadable");
     }
     uint64_t n = 0;
@@ -260,7 +260,7 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
             return SYS_E_FULL;
         }
         int writable = (cap->rights & SYS_RIGHT_WRITE) != 0;
-        if (vm_map(&c->vm, c->next_memslot, c->window_next, span, o->host, writable, 0) < 0) {
+        if (virt_map(&c->virt, c->next_memslot, c->window_next, span, o->host, writable, 0) < 0) {
             sv_die("cannot map a Memory object into a cell");
         }
         cap->mapped_ipa = c->window_next;
@@ -463,7 +463,7 @@ static int64_t op_cap_drop(struct cell* c, const struct sys_slot* s) {
     if (object_at(k->object)->kind == SYS_OBJ_SPACE) {
         space_release_cap(c, (uint32_t)(k - c->caps.slots));
     } else if (k->mapped_ipa != 0) {
-        if (vm_unmap(&c->vm, k->memslot) < 0) {
+        if (virt_unmap(&c->virt, k->memslot) < 0) {
             sv_die("cannot unmap a Memory object");
         }
     }
@@ -597,14 +597,14 @@ void cell_run(struct cell* c) {
         }
     }
     /* Bound: each iteration is one KVM_RUN; it ends at the first timer tick
-     * (VM_EXIT_INTR), WAIT or EXIT. A cell that only computes runs until the
+     * (VIRT_EXIT_INTR), WAIT or EXIT. A cell that only computes runs until the
      * tick. */
     for (;;) {
-        struct vm_exit e;
-        vm_run(&c->vm, &e);
+        struct virt_exit e;
+        virt_run(&c->virt, &e);
         c->exit_count++;
         switch (e.kind) {
-            case VM_EXIT_MMIO:
+            case VIRT_EXIT_MMIO:
                 if (e.addr >= SYS_DOORBELL_IPA && e.addr < SYS_DOORBELL_IPA + SYS_DOORBELL_SIZE) {
                     if (e.is_write) {
                         cell_drain(c);
@@ -625,9 +625,9 @@ void cell_run(struct cell* c) {
                     cell_dead(c, "write to a read-only mapping");
                 }
                 cell_dead(c, "access outside RAM, the doorbell and the mappings");
-            case VM_EXIT_INTR:         return; /* the timeslice is over */
-            case VM_EXIT_SYSTEM_EVENT: cell_dead(c, "system event");
-            case VM_EXIT_FAILED:       cell_dead(c, "the vCPU could not be run");
+            case VIRT_EXIT_INTR:         return; /* the timeslice is over */
+            case VIRT_EXIT_SYSTEM_EVENT: cell_dead(c, "system event");
+            case VIRT_EXIT_FAILED:       cell_dead(c, "the vCPU could not be run");
         }
     }
 }

@@ -4,7 +4,7 @@
 #include "sv/mem.h"
 #include "sv/print.h"
 #include "sv/linux.h"
-#include "sv/vm.h"
+#include "sv/virt.h"
 
 static struct object objects[SYS_OBJECTS_MAX];
 static struct queue  queues[SYS_OBJECTS_MAX]; /* one per object; only endpoints use theirs */
@@ -94,7 +94,7 @@ void cap_drop(struct cap* c) {
 }
 
 int64_t objects_init(void) {
-    if (vm_alloc_host(SYS_MEMORY_POOL_SIZE, &pool) < 0) {
+    if (virt_alloc_host(SYS_MEMORY_POOL_SIZE, &pool) < 0) {
         return -1;
     }
     pool_used = 0;
