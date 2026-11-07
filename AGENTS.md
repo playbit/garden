@@ -244,13 +244,18 @@ anywhere: no packages, no init system, no shell inside the image.
   on `run.sh`'s line are `sv`'s options and go before the images, except
   `display=1` (or `display=<W>x<H>`), which is `vzrun`'s: the VM gets a
   display and a window on the Mac, and `sv` puts its first frame up
-  (docs/m4.md 2). `compositor=<cell>` gives that cell the Display, which
+  (docs/m4.md 2); the window shows at most 30 frames a second, which is
+  Virtualization.framework's (docs/m4.md 9, decision 17), while the
+  cell's frames are on the device at 60. `compositor=<cell>` gives that cell the Display, which
   it finds in the first message on its boot endpoint, and `frames=<n>`
   writes the first n presented frames to `_build/frames/<n>.png` with
   their hashes on the console. `apps/framebuffer` with `compositor=0` presents
   sixty frames of a moving gradient and prints when each was shown, with
   `display=1` in the window, without it on the memory display.
-  `apps/compositor` with `compositor=0` and `apps/rects` beside it: the
+  `apps/deadline` with `compositor=0 display=1` presents 120 frames at
+  each of nine delays after the vblank and counts how many made the next
+  one: how late a present can be on this host. `apps/compositor` with
+  `compositor=0` and `apps/rects` beside it: the
   compositor's stand-in holds the Display, takes `apps/rects` as a
   client, prints the five records of its ring on its present and answers
   with a frame; it exits when its last client is gone (docs/m4.md 8
