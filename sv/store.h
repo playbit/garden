@@ -59,10 +59,11 @@ int store_tx_room(uint32_t new_entries, uint32_t revisions);
  * being built (opened by the first write). 0, or SYS_E_FULL. */
 int64_t store_tx_write(uint32_t space, uint32_t index, const uint8_t* src);
 /* Closes the transaction, if one was opened: the generation now current,
- * printed as one line. With sync, flushed first. */
-int64_t store_tx_end(int sync);
+ * printed as one line. Durable at the next store_flush. */
+int64_t store_tx_end(void);
 /* Makes every transaction and table change so far durable (docs/store.md,
- * "Writing"); nothing to do when nothing changed or no store is open. */
-void store_flush(void);
+ * "Writing"); nothing to do when nothing changed or no store is open. The
+ * generation on the drive after it. */
+uint64_t store_flush(void);
 
 #endif /* SV_STORE_H */

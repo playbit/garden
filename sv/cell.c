@@ -334,8 +334,9 @@ static struct message* oldest_queued(struct cell* c, struct cap** holder) {
     return best;
 }
 
-/* Appends queued messages to the cell's CQ, oldest first, while it has
- * room (cell/sys.h, "Protocol"). The cell's cq_tail moves only while the
+/* Appends the cell's events to its CQ while it has room (cell/sys.h,
+ * "Protocol"): the COMMITTED event it is owed, then queued messages,
+ * oldest first. The cell's cq_tail moves only while the
  * cell runs, and the cell is stopped whenever sv runs, so one read of it
  * is the truth. A capability that came along gets a slot here; a full
  * table ends the cell. */
@@ -347,6 +348,19 @@ static void deliver(struct cell* c) {
     }
     /* Bound: room is at most SYS_CQ_ENTRIES. */
     for (uint32_t room = SYS_CQ_ENTRIES - (c->cq_head - tail); room > 0; room--) {
+        struct sys_event* e = (struct sys_event*)cell_ram_at(
+            c, SYS_CQ_IPA + (uint64_t)(c->cq_head % SYS_CQ_ENTRIES) * SYS_PAGE_SIZE);
+        if (c->committed_pending != 0) { /* before any message: the flush is done */
+            e->endpoint = 0;
+            e->cap = 0;
+            e->size = sizeof(uint64_t);
+            e->kind = SYS_EVENT_COMMITTED;
+            e->seq = 0;
+            memcpy(e->payload, &c->committed_pending, sizeof(uint64_t));
+            c->committed_pending = 0;
+            c->cq_head++;
+            continue;
+        }
         struct cap*     holder;
         struct message* m = oldest_queued(c, &holder);
         if (m == NULL) {
@@ -360,8 +374,6 @@ static void deliver(struct cell* c) {
             }
             cap = (uint64_t)h;
         }
-        struct sys_event* e = (struct sys_event*)cell_ram_at(
-            c, SYS_CQ_IPA + (uint64_t)(c->cq_head % SYS_CQ_ENTRIES) * SYS_PAGE_SIZE);
         e->endpoint = (uint64_t)cap_handle(&c->caps, holder);
         e->cap = cap;
         e->size = (uint32_t)m->size;
@@ -375,6 +387,14 @@ static void deliver(struct cell* c) {
     }
     ring->cq_head = c->cq_head;
     __asm__ volatile("dmb ish" ::: "memory"); /* the entries before the head the cell reads */
+}
+
+/* k's events onto its CQ; stopped in WAIT, it runs again once it has one. */
+static void deliver_and_wake(struct cell* k) {
+    deliver(k);
+    if (k->state == CELL_WAITING && k->cq_head != k->ring->cq_tail) {
+        k->state = CELL_RUNNABLE; /* cell_run finishes its drain */
+    }
 }
 
 /* MSG_SEND: the payload at b (c bytes) and, with d, a copy of that
@@ -421,15 +441,19 @@ static int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
     }
     for (uint32_t i = 0; i < sv_cell_count; i++) {
         struct cell* k = &sv_cells[i];
-        if (!cell_holds_recv(k, peer)) {
-            continue;
-        }
-        deliver(k);
-        if (k->state == CELL_WAITING && k->cq_head != k->ring->cq_tail) {
-            k->state = CELL_RUNNABLE; /* cell_run finishes its drain */
+        if (cell_holds_recv(k, peer)) {
+            deliver_and_wake(k);
         }
     }
     return 0;
+}
+
+void cell_committed(struct cell* c, uint64_t generation) {
+    if (c->state == CELL_DONE) {
+        return;
+    }
+    c->committed_pending = generation;
+    deliver_and_wake(c);
 }
 
 /* WAIT: completes with the number of unread events when the CQ is not
@@ -596,10 +620,13 @@ void cell_run(struct cell* c) {
             return;
         }
     }
-    /* Bound: each iteration is one KVM_RUN; it ends at the first timer tick
-     * (VM_EXIT_INTR), WAIT or EXIT. A cell that only computes runs until the
-     * tick. */
+    /* Bound: each iteration is one KVM_RUN; it ends at the first tick
+     * (VM_EXIT_INTR when it lands in KVM_RUN, the flag when it lands in
+     * sv), WAIT or EXIT. A cell that only computes runs until the tick. */
     for (;;) {
+        if (sv_tick_fired) {
+            return; /* the scheduler's turn before another KVM_RUN */
+        }
         struct vm_exit e;
         vm_run(&c->vm, &e);
         c->exit_count++;

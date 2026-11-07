@@ -29,6 +29,8 @@ struct cell {
     struct cap_table          caps;         /* docs/m1.md 2.1 */
     uint32_t                  next_memslot; /* 0 is RAM; one per MEM_MAP */
     uint64_t                  window_next;  /* next free IPA in the window */
+    uint32_t tx_unflushed;      /* 1: a transaction of its without SYNC since the last flush */
+    uint64_t committed_pending; /* the generation a COMMITTED event must carry; 0 for none */
 };
 
 /* Creates the VM, loads the image, writes the boot state and readies the
@@ -58,9 +60,14 @@ static inline uint8_t* cell_ram_at(struct cell* c, uint64_t ipa) {
     return c->ram + (ipa - SYS_CELL_RAM_IPA);
 }
 
-/* Runs the cell until a signal interrupts KVM_RUN (its timeslice is over),
- * it enters WAIT, or it exits; the state says which. A fault or a protocol
- * error prints the record and terminates sv. */
+/* Runs the cell until a tick (sv_tick_fired: the timeslice is over, or a
+ * flush is due), it enters WAIT, or it exits; the state says which. A
+ * fault or a protocol error prints the record and terminates sv. */
 void cell_run(struct cell* c);
+
+/* A flush made the cell's transactions durable up to generation: the
+ * SYS_EVENT_COMMITTED event, on the CQ when it has room, and a cell in WAIT
+ * becomes runnable (docs/m2.md 3). Nothing for a cell that has exited. */
+void cell_committed(struct cell* c, uint64_t generation);
 
 #endif /* SV_CELL_H */

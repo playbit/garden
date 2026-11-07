@@ -467,7 +467,13 @@ int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
         return SYS_E_FULL; /* the dirt stays with the units for a later commit */
     }
     commit_write(spaces, n);
-    return store_tx_end((s->flags & SYS_COMMIT_SYNC) != 0);
+    int64_t generation = store_tx_end();
+    if ((s->flags & SYS_COMMIT_SYNC) != 0) {
+        generation = (int64_t)sv_flush(); /* on the drive before the doorbell returns */
+    } else if (revisions != 0) {
+        sv_flush_later(c); /* written; the flush and the event follow */
+    }
+    return generation;
 }
 
 /* ---- The heap --------------------------------------------------------- */

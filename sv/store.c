@@ -141,9 +141,16 @@ static void write_at(uint64_t offset, const void* buf, uint64_t len) {
 }
 
 static void sync_device(void) {
-    if (linux_fsync(fd) < 0) {
-        sv_die("store: fsync failed");
+    for (uint32_t i = 0; i < 1024; i++) { /* a tick may land in it */
+        int64_t r = linux_fsync(fd);
+        if (r != -LINUX_EINTR) {
+            if (r < 0) {
+                sv_die("store: fsync failed");
+            }
+            return;
+        }
     }
+    sv_die("store: fsync did not finish");
 }
 
 static int is_zero(const void* p, uint64_t n) {
@@ -228,10 +235,11 @@ static void format(void) {
     sync_device();
 }
 
-void store_flush(void) {
+uint64_t store_flush(void) {
     if (fd >= 0 && table_changed) {
         flush();
     }
+    return sb.generation;
 }
 
 /* ---- Opening ---------------------------------------------------------- */
@@ -619,7 +627,7 @@ int64_t store_tx_write(uint32_t space, uint32_t index, const uint8_t* src) {
     return 0;
 }
 
-int64_t store_tx_end(int sync) {
+int64_t store_tx_end(void) {
     require_store();
     if (tx_open) {
         generation = tx_generation;
@@ -632,9 +640,6 @@ int64_t store_tx_end(int sync) {
             SV_STDERR, tx_blocks == 1 ? " block, at extent " : " blocks, the first at extent ");
         print_u64(SV_STDERR, tx_first_extent);
         print_str(SV_STDERR, "\n");
-    }
-    if (sync) {
-        store_flush();
     }
     return (int64_t)generation;
 }

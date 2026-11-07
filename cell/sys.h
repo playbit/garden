@@ -284,9 +284,12 @@
  * doorbell once it has released entries by advancing cq_tail. Events arrive
  * in send order across every endpoint. Messages for which there is no room
  * wait in sv's per-endpoint queue, SYS_CHANNEL_DEPTH deep; a sender sees
- * SYS_E_FULL only when that is full too. WAIT completes once the CQ is not
- * empty, with the number of unread events; the cell reads them in place and
- * releases each by advancing cq_tail, oldest first.
+ * SYS_E_FULL only when that is full too. A COMMITTED event (docs/m2.md 3)
+ * is appended the same way, before any message, when the flush that made
+ * the cell's transactions durable is done; a later flush before it is read
+ * replaces its generation. WAIT completes once the CQ is not empty, with
+ * the number of unread events; the cell reads them in place and releases
+ * each by advancing cq_tail, oldest first.
  *
  * The cell writes its slots, advances head, executes "dmb ish", then stores
  * to the doorbell. sv drains every pending slot before it resumes the vCPU,
@@ -376,7 +379,12 @@
                                 /* dirty); SYS_E_RIGHTS when a handle lacks  */
                                 /* WRITE, before anything is written;        */
                                 /* SYS_E_FULL when the store lacks entries   */
-                                /* or extents, likewise before.              */
+                                /* or extents, likewise before. With SYNC    */
+                                /* the transaction is on the drive when the  */
+                                /* doorbell returns; without, it is written  */
+                                /* and the flush follows within a timeslice  */
+                                /* or as soon as no cell can run, and the    */
+                                /* cell gets SYS_EVENT_COMMITTED.            */
 
 /* ---- Errors (negative results) ---------------------------------------- */
 
@@ -453,15 +461,19 @@ struct sys_space_info {
  * SYS_CQ_IPA + (i % SYS_CQ_ENTRIES) * SYS_PAGE_SIZE for event number i. The
  * cell reads it in place and must not write it. */
 struct sys_event {
-    uint64_t endpoint;             /* the cell's handle of the endpoint it arrived on */
-    uint64_t cap;                  /* the handle of the capability that came with it, or 0 */
-    uint32_t size;                 /* payload bytes, 0..SYS_MSG_MAX */
-    uint32_t kind;                 /* SYS_EVENT_*: what the entry is */
-    uint64_t seq;                  /* send order across every endpoint of every cell */
-    uint8_t  payload[SYS_MSG_MAX]; /* the sender's bytes */
+    uint64_t endpoint;            /* the cell's handle of the endpoint it arrived on */
+    uint64_t cap;                 /* the handle of the capability that came with it, or 0 */
+    uint32_t size;                /* payload bytes, 0..SYS_MSG_MAX */
+    uint32_t kind;                /* SYS_EVENT_*: what the entry is */
+    uint64_t seq;                 /* send order across every endpoint of every cell; 0 */
+                                  /* for an event that is not a message */
+    uint8_t payload[SYS_MSG_MAX]; /* the sender's bytes */
 };
 
-    #define SYS_EVENT_MESSAGE 1 /* a message from a Channel; the only kind in M1 */
+    #define SYS_EVENT_MESSAGE   1 /* a message from a Channel */
+    #define SYS_EVENT_COMMITTED 2 /* a flush made the cell's transactions durable: */
+                                  /* endpoint and cap 0, size 8, the payload a    */
+                                  /* uint64_t, the flushed generation              */
 
 _Static_assert(sizeof(struct sys_boot_info) == 64, "boot info is 64 bytes");
 _Static_assert(sizeof(struct sys_slot) == SYS_SLOT_SIZE, "slot is 64 bytes");

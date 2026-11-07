@@ -5,8 +5,10 @@
  * opened by its id, windows back to back, a grow, a READ-only capability
  * refused for GROW and COMMIT, a COMMIT with nothing dirty, and CAP_DROP
  * freeing windows. Then another space through the runtime: mapped at a
- * slot in the high half, written across two blocks, committed, closed,
- * opened by id and read back. Every boot adds two spaces to the store. */
+ * slot in the high half, written across two blocks, committed without
+ * SYNC, closed, opened by id and read back; the COMMITTED event comes at
+ * once when the cell waits, and within a timeslice when it stays busy.
+ * Every boot adds two spaces to the store. */
 #include "cell/cell.h"
 
 #define SAY(s)    cell_write(s, sizeof s - 1)
@@ -34,6 +36,22 @@ static void fail(const char* what) {
     cell_exit(1);
 }
 
+static void put_u64(uint64_t v) {
+    char     buf[20];
+    uint64_t i = sizeof buf;
+    do {
+        buf[--i] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v != 0);
+    cell_write(buf + i, sizeof buf - i);
+}
+
+/* ticks as microseconds */
+static void put_us(uint64_t ticks) {
+    put_u64(ticks * 1000000 / cell_ticks_per_second());
+    SAY(" us");
+}
+
 static int64_t map(int64_t h, uint64_t first, uint64_t count, struct sys_space_info* info) {
     return hcall(SYS_OP_SPACE_MAP, (uint64_t)h, first, count, IPA(info), 0, 0);
 }
@@ -46,9 +64,11 @@ static int64_t commit(uint32_t flags, const int64_t* handles, uint64_t count) {
  * first boot the record is allocated and the heap grows under it, blocks
  * 1 and 2 at the windows after block 0's; on the next, the runtime mapped
  * all three at init, in the same order. */
-static void heap_record(void) {
+static int heap_record(void) {
+    int       first_boot = 0;
     uint64_t* r = cell_root();
     if (r == NULL) {
+        first_boot = 1;
         r = cell_palloc(RECORD_WORDS * 8);
         EXPECT(r == (uint64_t*)(SYS_HEAP_VA + 64), "the first record right after the header");
         cell_set_root(r);
@@ -63,9 +83,28 @@ static void heap_record(void) {
     EXPECT(
         r[0] == 0x1234 && r[BLOCK_WORDS] == 0x2345 && r[RECORD_WORDS - 1] == 0x3456,
         "the record across three blocks");
+    return first_boot;
 }
 
-/* A space through the runtime: a run of slots from SYS_SPACE_VA. */
+/* The COMMITTED event for a transaction, after tx; the oldest unread event
+ * must be it. The flushed generation. */
+static uint64_t committed_event(int64_t tx) {
+    const struct sys_event* e = cell_event_next();
+    EXPECT(e != NULL, "an event");
+    EXPECT(
+        e->kind == SYS_EVENT_COMMITTED && e->size == 8 && e->endpoint == 0 && e->cap == 0
+            && e->seq == 0,
+        "the COMMITTED event's shape");
+    uint64_t flushed = *(const uint64_t*)e->payload;
+    EXPECT(flushed >= (uint64_t)tx, "the flushed generation covers the transaction");
+    cell_event_done();
+    return flushed;
+}
+
+/* A space through the runtime: a run of slots from SYS_SPACE_VA. Its
+ * commits come without SYNC: the first is flushed as soon as the cell
+ * waits, since nothing else can run, the second at the tick while the
+ * cell stays busy. */
 static void runtime_space(int64_t gen) {
     uint64_t  id[2];
     int64_t   sp = cell_space_create(2, 0, id);
@@ -75,13 +114,41 @@ static void runtime_space(int64_t gen) {
     w[0] = 11;
     w[BLOCK_WORDS] = 22;
     w[2 * BLOCK_WORDS - 1] = 33;
-    EXPECT(cell_commit(&sp, 1, SYS_COMMIT_SYNC) > gen, "a commit of two blocks");
+    uint64_t t0 = cell_ticks();
+    int64_t  tx = cell_commit(&sp, 1, 0);
+    uint64_t t1 = cell_ticks();
+    EXPECT(tx > gen, "a commit of two blocks");
+    EXPECT(cell_event_next() == NULL, "no event before the flush");
+    (void)cell_wait(); /* nothing else can run: sv flushes now */
+    uint64_t t2 = cell_ticks();
+    uint64_t flushed = committed_event(tx);
+    SAY("space: COMMIT of 2 blocks without SYNC took ");
+    put_us(t1 - t0);
+    SAY("; its event came ");
+    put_us(t2 - t1);
+    SAY(" later, at the wait\n");
     EXPECT(cell_space_close(sp) == 0, "closing the mapping");
     EXPECT(cell_space_map(sp, 0, 1) == NULL, "a closed handle");
     sp = cell_space_open(id);
     w = cell_space_map(sp, 0, 2);
     EXPECT(sp > 0 && w == (uint64_t*)SYS_SPACE_VA, "the slots free again, the blocks read back");
     EXPECT(w[0] == 11 && w[BLOCK_WORDS] == 22 && w[2 * BLOCK_WORDS - 1] == 33, "as committed");
+
+    /* Written again and committed without SYNC while the cell keeps busy:
+     * the flush comes at the tick, a timeslice away; three are the bound
+     * for the host's jitter. */
+    w[0] = 44;
+    tx = cell_commit(&sp, 1, 0);
+    EXPECT(tx > (int64_t)flushed, "a second commit");
+    t1 = cell_ticks();
+    uint64_t slice = cell_ticks_per_second() / (1000000000 / SYS_TIMESLICE_NS);
+    while (cell_event_next() == NULL && cell_ticks() - t1 < 3 * slice) {}
+    t2 = cell_ticks();
+    EXPECT(cell_event_next() != NULL, "the flush came at the tick");
+    (void)committed_event(tx);
+    SAY("space: COMMIT of 1 block without SYNC, the cell busy: its event came ");
+    put_us(t2 - t1);
+    SAY(" later, at the tick\n");
     EXPECT(cell_space_close(sp) == 0, "closing it again");
     SAY("space: a space mapped, written, committed, closed and read back\n");
 }
@@ -90,7 +157,7 @@ void cell_main(const struct sys_boot_info* boot) {
     int64_t               heap = (int64_t)boot->heap;
     struct sys_space_info info;
     EXPECT(heap > 0, "the boot info has no heap");
-    heap_record();
+    int first_boot = heap_record();
     EXPECT(
         map(heap, 0, 1, &info) == SYS_E_INVALID,
         "the heap's block, mapped by the runtime at init, mapped twice through one handle");
@@ -148,8 +215,17 @@ void cell_main(const struct sys_boot_info* boot) {
     /* The heap's three blocks, written on its first boot, are the only
      * dirty blocks there can be; after that commit nothing is dirty: no
      * transaction, the generation stays. */
-    int64_t both[2] = { heap, h };
-    int64_t gen = commit(SYS_COMMIT_SYNC, both, 2);
+    int64_t  both[2] = { heap, h };
+    uint64_t t0 = cell_ticks();
+    int64_t  gen = commit(SYS_COMMIT_SYNC, both, 2);
+    uint64_t t1 = cell_ticks();
+    SAY("space: COMMIT with SYNC took ");
+    put_us(t1 - t0);
+    if (first_boot) {
+        SAY(", 3 blocks and the flush\n");
+    } else {
+        SAY(", the flush of the table alone\n");
+    }
     EXPECT(gen >= 1 && commit(0, both, 2) == gen, "COMMIT with nothing dirty");
     EXPECT(commit(0, both, 0) == SYS_E_INVALID, "COMMIT of no spaces");
     EXPECT(commit(0, both, SYS_TX_SPACES_MAX + 1) == SYS_E_INVALID, "COMMIT of too many spaces");

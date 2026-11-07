@@ -228,6 +228,11 @@ anywhere: no packages, no init system, no shell inside the image.
   both print the same), `apps/uncommitted` (one increment committed, a
   second not: the next boot is one ahead, not two). `name=value` words
   on `run.sh`'s line are `sv`'s options and go before the images.
+  `tools/corrupt.sh extent <n>` and `tools/corrupt.sh super <A|B|newer>`
+  break a revision or a superblock copy of `_build/store.img` between
+  boots, so that the next boot has to recover: the counter then prints
+  its previous value again, from the parent revision or the older
+  superblock (docs/m2.md 7, acceptance 4 and 5).
 - **Measure:** `apps/hello` prints the synchronous and batched round-trip
   numbers. Record them per section 2.5, naming the Garden image as the host
   and the kernel's page size (4 KiB on the Mac; the Pi uses 16 KiB).

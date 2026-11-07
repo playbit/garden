@@ -35,7 +35,7 @@ uint64_t    sv_start_ns;
 
 _Noreturn void sv_exit(int64_t code) {
     if (code != SV_EXIT_SV_ERROR) { /* not after a bug in sv: its table may be the bug */
-        store_flush();
+        (void)store_flush();        /* no cell is told: the run is over */
     }
     if (is_init) {
         (void)linux_reboot_power_off();
@@ -136,14 +136,22 @@ static void mount_dev(void) {
     }
 }
 
-/* The timeslice. The signal's only job is to make KVM_RUN return EINTR, so
- * the handler does nothing, and no SA_RESTART: the kernel must not restart
- * the ioctl (docs/m1.md 2.4). */
+/* The tick: the timeslice with two or more cells (docs/m1.md 2.4), and the
+ * latest a flush may come after a transaction without SYNC (docs/m2.md
+ * 3). The signal makes KVM_RUN return EINTR, so no SA_RESTART: the kernel
+ * must not restart the ioctl; when it lands in sv instead, the flag makes
+ * cell_run return at its next exit. */
+volatile uint32_t sv_tick_fired;
+static int32_t    timer_id;
+static int        timer_periodic; /* the timeslice tick runs */
+static int        flush_due;      /* a transaction without SYNC is not on the drive yet */
+
 static void on_tick(int sig) {
     (void)sig;
+    sv_tick_fired = 1;
 }
 
-static void timer_start(void) {
+static void timer_init(void) {
     struct linux_sigaction sa = { .handler = on_tick, .flags = 0, .restorer = 0, .mask = 0 };
     if (linux_rt_sigaction(LINUX_SIGALRM, &sa) < 0) {
         sv_die("rt_sigaction failed");
@@ -152,21 +160,44 @@ static void timer_start(void) {
     memset(&ev, 0, sizeof ev);
     ev.signo = LINUX_SIGALRM;
     ev.notify = LINUX_SIGEV_SIGNAL;
-    int32_t id = 0;
-    if (linux_timer_create(LINUX_CLOCK_MONOTONIC, &ev, &id) < 0) {
+    if (linux_timer_create(LINUX_CLOCK_MONOTONIC, &ev, &timer_id) < 0) {
         sv_die("timer_create failed (CONFIG_POSIX_TIMERS?)");
     }
+}
+
+/* A tick a timeslice from now, and every timeslice after it when periodic. */
+static void timer_arm(int periodic) {
     struct linux_itimerspec its = {
-        .interval = { .sec = 0, .nsec = SYS_TIMESLICE_NS },
+        .interval = { .sec = 0, .nsec = periodic ? SYS_TIMESLICE_NS : 0 },
         .value = { .sec = 0, .nsec = SYS_TIMESLICE_NS },
     };
-    if (linux_timer_settime(id, &its) < 0) {
+    if (linux_timer_settime(timer_id, &its) < 0) {
         sv_die("timer_settime failed");
     }
 }
 
+uint64_t sv_flush(void) {
+    uint64_t generation = store_flush();
+    flush_due = 0;
+    for (uint32_t i = 0; i < sv_cell_count; i++) {
+        if (sv_cells[i].tx_unflushed) {
+            sv_cells[i].tx_unflushed = 0;
+            cell_committed(&sv_cells[i], generation);
+        }
+    }
+    return generation;
+}
+
+void sv_flush_later(struct cell* c) {
+    c->tx_unflushed = 1;
+    if (!flush_due && !timer_periodic) {
+        timer_arm(0); /* alone, a cell would otherwise run on until it waits */
+    }
+    flush_due = 1;
+}
+
 /* No cell can run: every one has exited, or every live one is waiting and
- * no message is pending (none can be, until M1 step 6). */
+ * no message is pending and no flush is due. */
 static _Noreturn void finish(void) {
     uint32_t waiting = 0;
     int64_t  code = 0;
@@ -231,6 +262,7 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
         sv_exit(SV_EXIT_SV_ERROR);
     }
     space_init();
+    timer_init();
     /* fork=<cell>: that cell runs on a copy-on-write fork of its image's heap
      * instead of the heap itself (docs/m2.md 1, "Spawn chooses the heap"). */
     const char* fork_word = env_value(envp, "fork=");
@@ -261,14 +293,23 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
         cell_set_boot_cap(&sv_cells[1], h1);
         print_str(
             SV_STDERR, "sv: boot channel: cell 0 holds endpoint 0, cell 1 holds endpoint 1\n");
-        timer_start(); /* alone, a cell has nobody to give its turn to */
+        timer_arm(1); /* alone, a cell has nobody to give its turn to */
+        timer_periodic = 1;
     }
     sv_start_ns = sv_now_ns();
 
     /* The one unbounded loop: it ends when no cell can run. Round robin
-     * from the cell after the one that ran last. */
+     * from the cell after the one that ran last. A flush that is due comes
+     * at a tick, or at once when nothing can run: its event may be what a
+     * waiting cell waits for. */
     uint32_t last = sv_cell_count - 1;
     for (;;) {
+        if (sv_tick_fired) {
+            sv_tick_fired = 0;
+            if (flush_due) {
+                sv_flush();
+            }
+        }
         struct cell* c = NULL;
         for (uint32_t i = 1; i <= sv_cell_count; i++) {
             struct cell* k = &sv_cells[(last + i) % sv_cell_count];
@@ -278,6 +319,10 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
             }
         }
         if (c == NULL) {
+            if (flush_due) {
+                sv_flush();
+                continue;
+            }
             finish();
         }
         last = c->index;
