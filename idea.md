@@ -360,50 +360,52 @@ architecture (bits 48..63 must be all zero or all one), so the split is:
 
 Design, as currently intended:
 
-- A **persistent block** is 2 MiB of bytes with a 128-bit id that `sv`
-  assigns and a cell never makes up, so that `sv` owns the namespace and can
-  renumber a block and tell its holders if two stores ever meet with the same
-  id. A cell maps a block by capability: `sv` maps the block's pages into the
-  cell's stage 2 at a 2 MiB IPA window and the cell runtime maps that window
-  with one level-2 block entry in its TTBR1 tables, at an address the runtime
-  chooses for that cell. Identity is the id, not the address. References
-  inside a blob are offsets from its base and references between blobs are
-  (id, offset), resolved by mapping. No pointers live in persistent memory, so
-  there is nothing to swizzle and no address space for cells or devices to
-  agree on. This is the Twizzler end of the trade between invariant references
-  and a shared address space, chosen because blobs need their blocks back to
-  back in one cell and because sync needs no agreement on addresses.
-- **Blobs** of any size are arrays of blocks that the runtime maps back to
-  back; a blob's header block holds its size and its blocks' ids. Every app
-  has a **root block**, handed to its cell at boot, where it keeps the ids of
-  everything else.
-- Blocks live in `sv`'s own layout on a block device (a virtio-blk image now,
-  NVMe later): two superblocks, a table with the current and the parent
-  revision of every block, each an extent named by its SHA-256, and 2 MiB
-  extents. Read eagerly at first, lazily through the host page cache later.
-- **Commit, not msync.** Persistence is explicit: `COMMIT(blocks)` on request,
-  on quiesce, before hot reload. `sv` reads the KVM dirty-page log for each
-  block's memslot (`KVM_MEM_LOG_DIRTY_PAGES` / `KVM_GET_DIRTY_LOG`), writes a
-  new revision for every dirty block, then flips the superblock. Any set of
-  blocks is a transaction: after a crash all of it is there or none of it,
-  never a torn block. Durable before the call returns with `SYNC`, at the next
-  flush otherwise, with an event when it is. Copy-on-commit at block
-  granularity, like LMDB or ZFS at page granularity; page-granular revisions
-  inside a block are a later format version.
-- **Rules for persistent memory**: no pointers, no function pointers. Offsets,
-  ids and type ids; the runtime resolves. In debug builds the commit scans
-  dirty pages for aligned words that look like addresses into mapped regions
-  and refuses the commit (later).
-- Blocks are bytes first. **Typed records with a schema** come on top, which
-  makes them inspectable by the same inspector that reads the scene graph, and
-  lets the commit-time check and schema migration be precise instead of
-  conservative. A block says whether it is local to the device or synced.
+- Everything persistent is a **space**: an array of 2 MiB blocks with a
+  128-bit id that `sv` assigns and a cell never makes up, so that `sv` owns
+  the namespace and can renumber a space and tell its holders if two stores
+  ever meet with the same id. A cell maps a space by capability: `sv` maps
+  the blocks' pages into the cell's stage 2 at 2 MiB IPA windows and the
+  cell runtime maps each window with one level-2 block entry in its TTBR1
+  tables.
+- A cell's **heap** is the space mapped at the fixed base of its high half,
+  block i at the base plus i times 2 MiB, the same in every cell and every
+  run. Pointers inside the heap are raw pointers and a graph of records is a
+  graph of pointers, with no swizzling and no relocation. A cell maps exactly
+  one heap and no pointer leaves it: other spaces hold bytes, are mapped
+  where the runtime likes, and are named from the heap by id. There is no
+  global persistent address space: the heap is the document, the image is
+  the program, and two cells share a pointer graph by sharing a heap.
+- **Spawn chooses the heap**: new, shared with another cell, or a
+  copy-on-write fork of one, which content-addressed revisions give for
+  nothing. Other spaces a child may open are capabilities granted at spawn.
+- Spaces live in `sv`'s own layout on a block device (a virtio-blk image
+  now, NVMe later): two superblocks, a table of spaces and of blocks with
+  the current and the parent revision of each, named by extent and SHA-256,
+  and 2 MiB extents. Read eagerly at first, mapped on demand later.
+- **Commit, not msync.** Persistence is explicit: `COMMIT(spaces)` on
+  request, on quiesce, before hot reload. `sv` reads the KVM dirty-page log
+  for every mapping of each block (`KVM_MEM_LOG_DIRTY_PAGES` /
+  `KVM_GET_DIRTY_LOG`), writes a new revision for every dirty block, then
+  flips the superblock. Any set of spaces is a transaction: after a crash
+  all of it is there or none of it, never a torn block. Durable before the
+  call returns with `SYNC`, at the next flush otherwise, with an event when
+  it is. Copy-on-commit at block granularity, like LMDB or ZFS at page
+  granularity; page-granular revisions inside a block are a later format
+  version.
+- **Rules for persistent memory**: no pointer leaves the heap, no pointer
+  into the volatile half, no function pointers; type ids for the runtime to
+  resolve. In debug builds the commit scans dirty pages for aligned words
+  that look like addresses outside the heap and refuses the commit (later).
+- Spaces are bytes first. **Typed records with a schema** come on top, which
+  makes them inspectable by the same inspector that reads the scene graph,
+  and lets the commit-time check and schema migration be precise instead of
+  conservative. A space says whether it is local to the device or synced.
 
-Constraints that bound this: the KVM IPA space defaults to 40 bits (1 TiB), so
-the amount of persistent data *mapped at once* per cell is bounded (4 GiB of
-block windows in M2); the host page size (16 KiB on Raspberry Pi OS by
-default) is the dirty-log granularity, and 2 MiB, the block, is the write
-granularity.
+Constraints that bound this: the KVM IPA space defaults to 40 bits (1 TiB),
+so the amount of persistent data *mapped at once* per cell is bounded (4 GiB
+of windows in M2); the high half is 47 bits per cell, of which the heap
+reserves 1 TiB; the host page size (16 KiB on Raspberry Pi OS by default) is
+the dirty-log granularity, and 2 MiB, the block, is the write granularity.
 
 ## 6) Milestones after M0
 

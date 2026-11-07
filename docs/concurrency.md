@@ -71,10 +71,10 @@ that. It re-creates its pipelines and textures on the new host.
 
 ## 3) One mechanism
 
-M2's `COMMIT(blocks)` reads the KVM dirty-page log for each block's memslot,
-writes a new revision for every dirty block, syncs, and flips the superblock.
-If a cell's RAM is a Memory object like any other, the same call snapshots
-the cell.
+M2's `COMMIT(spaces)` reads the KVM dirty-page log for every block of each
+space, writes a new revision for every dirty block, syncs, and flips the
+superblock. If a cell's RAM is a space like any other, the same call
+snapshots the cell.
 
 ```mermaid
 flowchart LR
@@ -246,7 +246,7 @@ device the account is signed in to.
 |---|---|
 | M0 | None. Reading `CNTVCT_EL0` in the benchmark is fine. |
 | M1 | ID-register masking to the baseline. Cell state is only named objects: Channels and Signals are objects with ids, not host handles. |
-| M2 | A cell's RAM is a Memory object. Snapshot and commit are one code path. Persistent blocks are raw bytes; the structured flag comes with the schema. |
+| M2 | A cell's RAM is a space. Snapshot and commit are one code path. Spaces are raw bytes; the structured flag comes with the schema. |
 | M3 | Scene-graph protocol is self-contained messages with content-addressed resources. Compositor-side animation and scroll. |
 | Later | Time and randomness through the ring; placement policy; cell-group migration; sync engine for structured objects. |
 
