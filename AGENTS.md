@@ -255,11 +255,15 @@ anywhere: no packages, no init system, no shell inside the image.
   `apps/deadline` with `compositor=0 display=1` presents 120 frames at
   each of nine delays after the vblank and counts how many made the next
   one: how late a present can be on this host. `apps/compositor` with
-  `compositor=0` and `apps/rects` beside it: the
-  compositor's stand-in holds the Display, takes `apps/rects` as a
-  client, prints the five records of its ring on its present and answers
-  with a frame; it exits when its last client is gone (docs/m4.md 8
-  step 3, the protocol in cell/scene.h).
+  `compositor=0` and `apps/rects` beside it: the compositor (docs/m4.md
+  4, in C for now) holds the Display, composites every client's tree
+  into a tile and answers each present with a frame message;
+  `apps/rects` draws a background, three rects and a clipped group, then
+  earns every refusal a record can (acceptance 7) and exits; two of them
+  are two tiles, and `frames=<n>` gives the PNGs and hashes to compare
+  (docs/measurements.md, M4 step 4). `apps/badring` beside them corrupts
+  its ring's header and is dropped, the others untouched. The compositor
+  exits when its last client is gone.
   `tools/corrupt.sh extent <n>` and `tools/corrupt.sh super <A|B|newer>`
   break a revision or a superblock copy of `_build/store.img` between
   boots, so that the next boot has to recover: the counter then prints

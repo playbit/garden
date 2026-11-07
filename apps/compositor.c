@@ -1,29 +1,70 @@
-/* apps/compositor: the compositor's first form, the stand-in of docs/m4.md 8
- * step 3, in C: it holds the Display, takes every client sv names, maps
- * each client's ring and resources, and on every PRESENT reads the ring
- * and prints the records it would apply, checks each resource's hash, and
- * answers at once with a frame message. It draws nothing; the compositor
- * proper replaces it from step 4. It exits when its last client is gone.
- *   ./run.sh compositor=0 _build/apps/compositor.bin _build/apps/rects.bin */
+/* apps/compositor: the compositor (docs/m4.md 4), in C until the app
+ * language takes it over. It holds the Display and every client's
+ * Channel and nothing else. Each client's tree is a table indexed by
+ * node id, its children in lists ordered by (order, id). On a PRESENT
+ * the client's ring is read to its head and every record applied, the
+ * bad ones refused with a message and the tree left as it was; a ring
+ * whose header or records are not what a client makes drops the client.
+ * A frame is every client's root composited into its tile of the
+ * display, side by side in the order the clients appeared, painted back
+ * to front with alpha, groups clipping their children; it is presented
+ * when something changed and the previous frame is on screen, and when
+ * it is on screen every client whose present it holds gets a frame
+ * message. Step 4: groups and rects; images, text and motion are
+ * refused until steps 5 to 7.
+ *   ./run.sh compositor=0 frames=2 _build/apps/compositor.bin _build/apps/rects.bin */
 #include "cell/cell.h"
-#include "lib/sha256.h"
 
-#define SAY(s) cell_write(s, sizeof s - 1)
+#define SAY(s)   cell_write(s, sizeof s - 1)
+#define BUFFERS  2
+#define REPORTED 3 /* frames reported one by one, the rest in the summary */
+
+struct node {
+    struct scene_node n;            /* the record as the client put it */
+    uint16_t          first_child;  /* the id of its first child in order, 0 for none */
+    uint16_t          next_sibling; /* the id of the sibling after it, 0 for none */
+    uint8_t           used;
+};
 
 struct client {
-    int64_t                     endpoint; /* the Channel to it, or 0 for a free slot */
-    uint32_t                    cell;
-    volatile struct scene_ring* ring; /* its ring, once it sent one */
+    uint8_t  used;      /* the slot is a client's, for the rest of the run */
+    uint8_t  gone;      /* sv said GONE: the tile stays, empty */
+    uint8_t  dropped;   /* its ring was corrupt: the tree is gone, messages ignored */
+    uint8_t  presented; /* a PRESENT applied since the last composite */
+    uint8_t  in_frame;  /* its present is in the frame in flight */
+    uint32_t cell;
+    int64_t  endpoint;
+    volatile struct scene_ring* ring;
     const uint8_t*              data;
     uint64_t                    capacity;
+    uint16_t                    root_first_child;      /* the root's children, in order */
+    struct node                 nodes[SCENE_NODE_MAX]; /* by id - 1 */
+};
+
+struct clip {
+    int64_t x0, y0, x1, y1; /* [x0, x1) x [y0, y1) */
+};
+
+struct walk_entry {
+    uint16_t    id;     /* the node to draw, 0 for nothing */
+    int64_t     ox, oy; /* its parent's origin, scroll included */
+    struct clip k;
+};
+
+struct stat {
+    uint64_t min, max, sum, n;
 };
 
 static struct client           clients[SCENE_CLIENTS_MAX];
-static uint32_t                seen; /* clients ever taken: the run ends when they are all gone */
-static uint32_t                present_count;
+static uint32_t                seen; /* clients that appeared: the number of tiles */
 static int64_t                 display;
 static struct sys_display_info mode;
-static uint64_t                frames; /* answered, since it draws nothing */
+static uint32_t*               buf[BUFFERS];
+static uint32_t                composited; /* frames composited so far */
+static uint8_t                 in_flight;  /* a present not yet on screen */
+static uint8_t                 dirty;      /* something changed since the last composite */
+static uint32_t                refusals;
+static struct stat             composite_us;
 
 static void put_u64(uint64_t v) {
     char     buf[20];
@@ -35,51 +76,449 @@ static void put_u64(uint64_t v) {
     cell_write(buf + i, sizeof buf - i);
 }
 
-static void put_i64(int64_t v) {
-    if (v < 0) {
-        SAY("-");
-        v = -v;
+static void say(const char* s) {
+    uint64_t n = 0;
+    while (s[n] != 0) {
+        n++;
     }
-    put_u64((uint64_t)v);
-}
-
-static void put_hex16(const uint8_t* h) {
-    static const char digits[] = "0123456789abcdef";
-    char              s[16];
-    for (uint32_t i = 0; i < 8; i++) {
-        s[2 * i] = digits[h[i] >> 4];
-        s[2 * i + 1] = digits[h[i] & 0xf];
-    }
-    cell_write(s, sizeof s);
-}
-
-static int hash_equal(const uint8_t* a, const uint8_t* b) {
-    for (uint32_t i = 0; i < SHA256_SIZE; i++) {
-        if (a[i] != b[i]) {
-            return 0;
-        }
-    }
-    return 1;
+    cell_write(s, n);
 }
 
 static void fail(const char* what) {
     SAY("compositor: FAILED: ");
-    uint64_t n = 0;
-    while (what[n] != 0) {
-        n++;
-    }
-    cell_write(what, n);
+    say(what);
     SAY("\n");
     cell_exit(1);
 }
 
+static void stat_add(struct stat* s, uint64_t v) {
+    if (s->n == 0 || v < s->min) {
+        s->min = v;
+    }
+    if (v > s->max) {
+        s->max = v;
+    }
+    s->sum += v;
+    s->n++;
+}
+
+/* ---- Clients ---------------------------------------------------------- */
+
 static struct client* client_of(int64_t endpoint) {
     for (uint32_t i = 0; i < SCENE_CLIENTS_MAX; i++) {
-        if (clients[i].endpoint == endpoint) {
+        if (clients[i].used && clients[i].endpoint == endpoint) {
             return &clients[i];
         }
     }
     return NULL;
+}
+
+static uint32_t live_clients(void) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < SCENE_CLIENTS_MAX; i++) {
+        n += clients[i].used && !clients[i].gone;
+    }
+    return n;
+}
+
+static void send_or_say(struct client* c, const void* m, uint64_t size, const char* what) {
+    if (cell_msg_send(c->endpoint, m, size, 0, 0) != 0) {
+        SAY("compositor: cell ");
+        put_u64(c->cell);
+        SAY(": ");
+        say(what);
+        SAY(" did not fit its queue\n");
+    }
+}
+
+static void refuse(struct client* c, uint32_t what, uint64_t seq, uint32_t reason) {
+    struct scene_msg_refused m;
+    memset(&m, 0, sizeof m);
+    m.kind = SCENE_MSG_REFUSED;
+    m.what = what;
+    m.seq = seq;
+    m.reason = reason;
+    refusals++;
+    send_or_say(c, &m, sizeof m, "a refusal");
+}
+
+/* ---- The tree ----------------------------------------------------------- */
+
+static struct node* node_of(struct client* c, uint32_t id) {
+    if (id == 0 || id > SCENE_NODE_MAX || !c->nodes[id - 1].used) {
+        return NULL;
+    }
+    return &c->nodes[id - 1];
+}
+
+/* The list parent's children hang from; parent 0 is the root. */
+static uint16_t* child_list(struct client* c, uint32_t parent) {
+    return parent == 0 ? &c->root_first_child : &c->nodes[parent - 1].first_child;
+}
+
+static void unlink_node(struct client* c, uint32_t id) {
+    uint16_t* p = child_list(c, c->nodes[id - 1].n.parent);
+    while (*p != 0 && *p != id) { /* Bound: the siblings */
+        p = &c->nodes[*p - 1].next_sibling;
+    }
+    if (*p == id) {
+        *p = c->nodes[id - 1].next_sibling;
+    }
+    c->nodes[id - 1].next_sibling = 0;
+}
+
+/* Into its parent's list by order, then id. */
+static void link_node(struct client* c, uint32_t id) {
+    struct node* n = &c->nodes[id - 1];
+    uint16_t*    p = child_list(c, n->n.parent);
+    while (*p != 0) { /* Bound: the siblings */
+        const struct node* s = &c->nodes[*p - 1];
+        if (s->n.order > n->n.order || (s->n.order == n->n.order && *p > id)) {
+            break;
+        }
+        p = &c->nodes[*p - 1].next_sibling;
+    }
+    n->next_sibling = *p;
+    *p = (uint16_t)id;
+}
+
+/* How many nodes from id up to a child of the root, both included: 0 for
+ * the root itself. Every chain in the tree is within SCENE_DEPTH_MAX. */
+static uint32_t depth_of(struct client* c, uint32_t id) {
+    uint32_t d = 0;
+    while (id != 0 && d <= SCENE_DEPTH_MAX) { /* Bound: the depth */
+        d++;
+        id = c->nodes[id - 1].n.parent;
+    }
+    return d;
+}
+
+/* The longest chain from id down, id included. */
+static uint32_t height_of(struct client* c, uint32_t id) {
+    static uint16_t stack[SCENE_NODE_MAX];
+    static uint16_t depth[SCENE_NODE_MAX];
+    uint32_t        sp = 0;
+    uint32_t        h = 0;
+    stack[sp] = (uint16_t)id;
+    depth[sp] = 1;
+    sp++;
+    while (sp != 0) { /* Bound: every node of the subtree once */
+        sp--;
+        uint32_t n = stack[sp];
+        uint32_t d = depth[sp];
+        if (d > h) {
+            h = d;
+        }
+        for (uint32_t ch = c->nodes[n - 1].first_child; ch != 0; ch = c->nodes[ch - 1].next_sibling)
+        {
+            cell_assert(sp < SCENE_NODE_MAX);
+            stack[sp] = (uint16_t)ch;
+            depth[sp] = (uint16_t)(d + 1);
+            sp++;
+        }
+    }
+    return h;
+}
+
+/* The subtree under id, id included, freed; id is already unlinked. */
+static void free_subtree(struct client* c, uint32_t id) {
+    static uint16_t stack[SCENE_NODE_MAX];
+    uint32_t        sp = 0;
+    stack[sp++] = (uint16_t)id;
+    while (sp != 0) { /* Bound: every node of the subtree once */
+        struct node* n = &c->nodes[stack[--sp] - 1];
+        for (uint32_t ch = n->first_child; ch != 0; ch = c->nodes[ch - 1].next_sibling) {
+            cell_assert(sp < SCENE_NODE_MAX);
+            stack[sp++] = (uint16_t)ch;
+        }
+        n->used = 0;
+        n->first_child = 0;
+        n->next_sibling = 0;
+    }
+}
+
+/* A put: 0, or the SCENE_REASON_* it is refused for, the tree untouched. */
+static uint32_t node_put(struct client* c, const struct scene_node* r) {
+    if (r->id == 0 || r->id > SCENE_NODE_MAX) {
+        return SCENE_REASON_ID;
+    }
+    if (r->kind == SCENE_NODE_IMAGE || r->kind == SCENE_NODE_TEXT) {
+        return SCENE_REASON_RESOURCE; /* no resource is held before step 5 */
+    }
+    if (r->kind != SCENE_NODE_GROUP && r->kind != SCENE_NODE_RECT) {
+        return SCENE_REASON_KIND;
+    }
+    if (r->flags != 0 || r->easing > SCENE_EASE_OUT) {
+        return SCENE_REASON_KIND; /* motion comes with step 6 */
+    }
+    if (r->text_size != 0) {
+        return SCENE_REASON_TEXT;
+    }
+    if (r->parent == r->id || (r->parent != 0 && node_of(c, r->parent) == NULL)) {
+        return SCENE_REASON_PARENT;
+    }
+    uint32_t steps = 0;
+    for (uint32_t a = r->parent; a != 0; a = c->nodes[a - 1].n.parent) { /* Bound: the depth */
+        if (a == r->id || ++steps > SCENE_DEPTH_MAX) {
+            return SCENE_REASON_PARENT; /* a cycle: the new parent is below the node */
+        }
+    }
+    struct node* n = &c->nodes[r->id - 1];
+    uint32_t     below = n->used ? height_of(c, r->id) : 1;
+    if (depth_of(c, r->parent) + below > SCENE_DEPTH_MAX) {
+        return SCENE_REASON_PARENT;
+    }
+    if (n->used) {
+        unlink_node(c, r->id);
+    }
+    n->n = *r;
+    n->used = 1;
+    link_node(c, r->id);
+    return 0;
+}
+
+static uint32_t node_delete(struct client* c, uint32_t id) {
+    if (node_of(c, id) == NULL) {
+        return SCENE_REASON_ID;
+    }
+    unlink_node(c, id);
+    free_subtree(c, id);
+    return 0;
+}
+
+/* ---- The ring ----------------------------------------------------------- */
+
+/* A ring that is not what a client makes: the client is dropped with its
+ * tree, told so, and heard no more; the other clients notice nothing. */
+static void drop_client(struct client* c) {
+    SAY("compositor: cell ");
+    put_u64(c->cell);
+    SAY(" dropped: its ring is corrupt\n");
+    refuse(c, SCENE_REFUSED_RING, 0, 0);
+    c->dropped = 1;
+    c->root_first_child = 0;
+    memset(c->nodes, 0, sizeof c->nodes);
+    dirty = 1;
+}
+
+/* One record, copied out of the ring, applied or refused. */
+static void apply_record(struct client* c, const struct scene_record* r, const uint8_t* body) {
+    uint64_t body_size = r->size - sizeof *r;
+    switch (r->type) {
+        case SCENE_RECORD_NODE_PUT: {
+            struct scene_node n;
+            if (body_size < sizeof n) {
+                refuse(c, SCENE_REFUSED_RECORD, r->seq, SCENE_REASON_TEXT);
+                return;
+            }
+            memcpy(&n, body, sizeof n);
+            if (sizeof n + n.text_size > body_size) {
+                refuse(c, SCENE_REFUSED_RECORD, r->seq, SCENE_REASON_TEXT);
+                return;
+            }
+            uint32_t reason = node_put(c, &n);
+            if (reason != 0) {
+                refuse(c, SCENE_REFUSED_RECORD, r->seq, reason);
+            }
+            return;
+        }
+        case SCENE_RECORD_NODE_DELETE: {
+            uint32_t id;
+            if (body_size < sizeof id) {
+                refuse(c, SCENE_REFUSED_RECORD, r->seq, SCENE_REASON_TEXT);
+                return;
+            }
+            memcpy(&id, body, sizeof id);
+            if (node_delete(c, id) != 0) {
+                refuse(c, SCENE_REFUSED_RECORD, r->seq, SCENE_REASON_ID);
+            }
+            return;
+        }
+        case SCENE_RECORD_PAD: return;
+        default:               refuse(c, SCENE_REFUSED_RECORD, r->seq, SCENE_REASON_KIND); return;
+    }
+}
+
+/* The client's ring read to its head: each record copied out before it
+ * is looked at, as sv copies a slot. */
+static void drain(struct client* c) {
+    if (c->ring->magic != SCENE_RING_MAGIC || c->ring->size != SCENE_RING_SIZE) {
+        drop_client(c);
+        return;
+    }
+    uint64_t head = c->ring->head;
+    __asm__ volatile("dmb ishld" ::: "memory"); /* the records are in memory before head says so */
+    uint64_t tail = c->ring->tail;
+    if (head - tail > c->capacity || (head - tail) % 16 != 0) {
+        drop_client(c);
+        return;
+    }
+    while (tail != head) { /* Bound: head - tail bytes, each record at least 16 */
+        uint64_t            at = tail % c->capacity;
+        struct scene_record r;
+        memcpy(&r, c->data + at, sizeof r);
+        if (r.size < sizeof r || r.size % 16 != 0 || r.size > head - tail
+            || at + r.size > c->capacity)
+        {
+            drop_client(c); /* a record that overruns the ring, or its end */
+            return;
+        }
+        static uint8_t body[sizeof(struct scene_node) + SCENE_TEXT_MAX];
+        uint64_t       n = r.size - sizeof r < sizeof body ? r.size - sizeof r : sizeof body;
+        memcpy(body, c->data + at + sizeof r, n);
+        apply_record(c, &r, body);
+        tail += r.size;
+    }
+    __asm__ volatile("dmb ish" ::: "memory"); /* the reads are done before the room is given back */
+    c->ring->tail = tail;
+}
+
+/* ---- The renderer ------------------------------------------------------- */
+
+static int64_t max64(int64_t a, int64_t b) {
+    return a > b ? a : b;
+}
+
+static int64_t min64(int64_t a, int64_t b) {
+    return a < b ? a : b;
+}
+
+/* A rect of premultiplied color over what is there, within the clip. */
+static void fill(
+    uint32_t*          px,
+    const struct clip* k,
+    int64_t            x,
+    int64_t            y,
+    uint32_t           w,
+    uint32_t           h,
+    uint32_t           color) {
+    int64_t  x0 = max64(x, k->x0);
+    int64_t  y0 = max64(y, k->y0);
+    int64_t  x1 = min64(x + w, k->x1);
+    int64_t  y1 = min64(y + h, k->y1);
+    uint32_t a = color >> 24;
+    if (x0 >= x1 || y0 >= y1 || a == 0) {
+        return;
+    }
+    uint32_t stride = mode.pitch / 4;
+    for (int64_t yy = y0; yy < y1; yy++) {
+        uint32_t* row = px + (uint64_t)yy * stride;
+        if (a == 255) {
+            for (int64_t xx = x0; xx < x1; xx++) {
+                row[xx] = color;
+            }
+            continue;
+        }
+        uint32_t ia = 255 - a;
+        for (int64_t xx = x0; xx < x1; xx++) {
+            uint32_t d = row[xx];
+            uint32_t r = ((color >> 16) & 0xff) + (((d >> 16) & 0xff) * ia + 127) / 255;
+            uint32_t g = ((color >> 8) & 0xff) + (((d >> 8) & 0xff) * ia + 127) / 255;
+            uint32_t b = (color & 0xff) + ((d & 0xff) * ia + 127) / 255;
+            row[xx] = 0xFF000000u | ((uint32_t)min64(r, 255) << 16) | ((uint32_t)min64(g, 255) << 8)
+                    | (uint32_t)min64(b, 255);
+        }
+    }
+}
+
+/* One client's tree into its tile: depth first with an explicit stack,
+ * a node before its children, the children in order, then the next
+ * sibling; a group moves and scrolls its children and clips them when
+ * it has a size. */
+static void walk(struct client* c, uint32_t* px, const struct clip* tile) {
+    static struct walk_entry stack[2 * (SCENE_DEPTH_MAX + 2)];
+    uint32_t                 sp = 0;
+    stack[sp++] = (struct walk_entry){ c->root_first_child, tile->x0, tile->y0, *tile };
+    while (sp != 0) { /* Bound: every node of the tree once */
+        struct walk_entry e = stack[--sp];
+        if (e.id == 0) {
+            continue;
+        }
+        const struct node* nd = &c->nodes[e.id - 1];
+        int64_t            x = e.ox + nd->n.x;
+        int64_t            y = e.oy + nd->n.y;
+        if (nd->n.kind == SCENE_NODE_RECT) {
+            fill(px, &e.k, x, y, nd->n.w, nd->n.h, nd->n.color);
+        }
+        cell_assert(sp + 2 <= sizeof stack / sizeof stack[0]);
+        stack[sp++] = (struct walk_entry){ nd->next_sibling, e.ox, e.oy, e.k };
+        if (nd->n.kind == SCENE_NODE_GROUP) {
+            struct clip k = e.k;
+            if (nd->n.w != 0 && nd->n.h != 0) {
+                k.x0 = max64(k.x0, x);
+                k.y0 = max64(k.y0, y);
+                k.x1 = min64(k.x1, x + nd->n.w);
+                k.y1 = min64(k.y1, y + nd->n.h);
+            }
+            stack[sp++] =
+                (struct walk_entry){ nd->first_child, x + nd->n.scroll_x, y + nd->n.scroll_y, k };
+        }
+    }
+}
+
+/* The whole frame: black, then every client's root in its tile, the
+ * tiles side by side in the order the clients appeared. */
+static void render(uint32_t* px) {
+    memset(px, 0, (uint64_t)mode.pitch * mode.h);
+    uint32_t tiles = seen == 0 ? 1 : seen;
+    uint32_t tile_w = mode.w / tiles;
+    for (uint32_t i = 0; i < SCENE_CLIENTS_MAX; i++) {
+        struct client* c = &clients[i];
+        if (!c->used || c->gone || c->dropped) {
+            continue;
+        }
+        struct clip tile = { (int64_t)i * tile_w, 0, (int64_t)(i + 1) * tile_w, mode.h };
+        walk(c, px, &tile);
+    }
+}
+
+static void composite(void) {
+    uint32_t b = composited % BUFFERS;
+    uint64_t t0 = cell_ticks();
+    render(buf[b]);
+    uint64_t t1 = cell_ticks();
+    if (cell_display_present(display, b) <= 0) {
+        fail("DISPLAY_PRESENT");
+    }
+    composited++;
+    in_flight = 1;
+    dirty = 0;
+    for (uint32_t i = 0; i < SCENE_CLIENTS_MAX; i++) {
+        if (clients[i].presented) {
+            clients[i].presented = 0;
+            clients[i].in_frame = 1;
+        }
+    }
+    uint64_t us = (t1 - t0) * 1000000 / cell_ticks_per_second();
+    stat_add(&composite_us, us);
+    if (composited <= REPORTED) {
+        SAY("compositor: frame ");
+        put_u64(composited);
+        SAY(" composited in ");
+        put_u64(us);
+        SAY(" us\n");
+    }
+}
+
+/* ---- Events ------------------------------------------------------------- */
+
+/* The frame in flight is on screen: every client whose present it holds hears. */
+static void on_frame(const struct sys_event* e) {
+    uint64_t v[3];
+    memcpy(v, e->payload, sizeof v);
+    in_flight = 0;
+    struct scene_msg_frame f;
+    memset(&f, 0, sizeof f);
+    f.kind = SCENE_MSG_FRAME;
+    f.frame = v[0];
+    f.shown_ns = v[1];
+    f.period_ns = v[2];
+    for (uint32_t i = 0; i < SCENE_CLIENTS_MAX; i++) {
+        if (clients[i].in_frame) {
+            clients[i].in_frame = 0;
+            send_or_say(&clients[i], &f, sizeof f, "a frame message");
+        }
+    }
 }
 
 /* A message sv sent on the boot endpoint: the Display, a client, a client gone. */
@@ -95,6 +534,12 @@ static void boot_message(const struct sys_event* e) {
             if (display == 0 || cell_display_info(display, &mode) != 0) {
                 fail("the Display");
             }
+            for (uint32_t i = 0; i < BUFFERS; i++) {
+                buf[i] = cell_display_map(display, i, NULL);
+                if (buf[i] == NULL) {
+                    fail("DISPLAY_MAP");
+                }
+            }
             SAY("compositor: the display is ");
             put_u64(mode.w);
             SAY("x");
@@ -102,14 +547,13 @@ static void boot_message(const struct sys_event* e) {
             SAY("\n");
             return;
         case SYS_BOOT_CLIENT: {
-            struct client* c = client_of(0);
-            if (c == NULL || e->cap == 0) {
+            if (seen >= SCENE_CLIENTS_MAX || e->cap == 0) {
                 fail("a client with no slot or no Channel");
             }
-            memset(c, 0, sizeof *c);
+            struct client* c = &clients[seen++]; /* slots in order of appearance: the tiles */
+            c->used = 1;
             c->endpoint = (int64_t)e->cap;
             c->cell = m.cell;
-            seen++;
             SAY("compositor: client cell ");
             put_u64(m.cell);
             SAY(", ");
@@ -121,90 +565,33 @@ static void boot_message(const struct sys_event* e) {
             SAY("\n");
             return;
         }
-        case SYS_BOOT_GONE: {
+        case SYS_BOOT_GONE:
             for (uint32_t i = 0; i < SCENE_CLIENTS_MAX; i++) {
-                if (clients[i].endpoint != 0 && clients[i].cell == m.cell) {
-                    clients[i].endpoint = 0;
+                if (clients[i].used && clients[i].cell == m.cell) {
+                    clients[i].gone = 1;
+                    clients[i].presented = 0;
                 }
             }
+            dirty = 1; /* the next frame's tile is empty */
             SAY("compositor: client cell ");
             put_u64(m.cell);
             SAY(" is gone\n");
             return;
-        }
         default: fail("a boot message of an unknown kind");
     }
 }
 
-/* One record of the client's ring, as the compositor proper would apply it. */
-static void say_record(const struct client* c, const struct scene_record* r, const uint8_t* body) {
-    SAY("compositor: cell ");
-    put_u64(c->cell);
-    SAY(" record ");
-    put_u64(r->seq);
-    if (r->type == SCENE_RECORD_NODE_PUT) {
-        struct scene_node n;
-        memcpy(&n, body, sizeof n);
-        SAY(": node ");
-        put_u64(n.id);
-        SAY(" kind ");
-        put_u64(n.kind);
-        SAY(" parent ");
-        put_u64(n.parent);
-        SAY(" at ");
-        put_i64(n.x);
-        SAY(",");
-        put_i64(n.y);
-        SAY(" size ");
-        put_u64(n.w);
-        SAY("x");
-        put_u64(n.h);
-        if (n.text_size != 0) {
-            SAY(" text \"");
-            cell_write(body + sizeof n, n.text_size);
-            SAY("\"");
-        }
-    } else if (r->type == SCENE_RECORD_NODE_DELETE) {
-        uint32_t id;
-        memcpy(&id, body, sizeof id);
-        SAY(": delete node ");
-        put_u64(id);
-    } else {
-        SAY(": padding");
-    }
-    SAY("\n");
+static void info_reply(struct client* c) {
+    struct scene_msg_info m;
+    memset(&m, 0, sizeof m);
+    m.kind = SCENE_MSG_INFO;
+    m.w = mode.w / (seen == 0 ? 1 : seen);
+    m.h = mode.h;
+    m.period_ns = mode.period_ns;
+    send_or_say(c, &m, sizeof m, "the info reply");
 }
 
-/* The client's ring read to its head, each record copied out before it is
- * looked at, as sv copies a slot. A record that does not fit its header
- * or the ring is a corrupt ring, and the client is dropped. */
-static void drain(struct client* c) {
-    uint64_t head = c->ring->head;
-    __asm__ volatile("dmb ishld" ::: "memory"); /* the records are in memory before head says so */
-    uint64_t tail = c->ring->tail;
-    if (head - tail > c->capacity) {
-        fail("a ring with more pending than it holds: the client is dropped");
-    }
-    while (tail != head) { /* Bound: head - tail bytes, each record at least 16 */
-        uint64_t            at = tail % c->capacity;
-        struct scene_record r;
-        memcpy(&r, c->data + at, sizeof r);
-        if (r.size < sizeof r || r.size % 16 != 0 || r.size > head - tail
-            || at + r.size > c->capacity)
-        {
-            fail("a record that does not fit: the client is dropped");
-        }
-        static uint8_t body[sizeof(struct scene_node) + SCENE_TEXT_MAX];
-        uint64_t       n = r.size - sizeof r < sizeof body ? r.size - sizeof r : sizeof body;
-        memcpy(body, c->data + at + sizeof r, n);
-        say_record(c, &r, body);
-        tail += r.size;
-    }
-    __asm__ volatile("dmb ish" ::: "memory"); /* the reads are done before the room is given back */
-    c->ring->tail = tail;
-}
-
-/* A client's message: its ring, a resource, a present, an info request. */
+/* A client's message: its ring, a present, an info request; resources come with step 5. */
 static void client_message(struct client* c, const struct sys_event* e) {
     uint32_t kind;
     if (e->size < sizeof kind) {
@@ -213,84 +600,68 @@ static void client_message(struct client* c, const struct sys_event* e) {
     memcpy(&kind, e->payload, sizeof kind);
     switch (kind) {
         case SCENE_MSG_RING: {
-            if (e->cap == 0 || c->ring != NULL) {
-                fail("a ring without a capability, or a second ring");
-            }
             struct sys_mem_info info;
+            if (e->cap == 0 || c->ring != NULL) {
+                refuse(
+                    c, SCENE_REFUSED_RING, 0, 0); /* a ring without its object, or a second one */
+                return;
+            }
             c->ring = cell_mem_map((int64_t)e->cap, &info);
-            if (c->ring == NULL || info.size < SCENE_RING_SIZE || c->ring->magic != SCENE_RING_MAGIC
-                || c->ring->size != SCENE_RING_SIZE)
-            {
-                fail("a ring that is not one");
+            if (c->ring == NULL || info.size < SCENE_RING_SIZE) {
+                fail("a client's ring cannot be mapped");
             }
             c->data = (const uint8_t*)c->ring + sizeof *c->ring;
             c->capacity = SCENE_RING_SIZE - sizeof *c->ring;
-            SAY("compositor: cell ");
-            put_u64(c->cell);
-            SAY(" sent its ring\n");
             return;
         }
-        case SCENE_MSG_RESOURCE: {
-            struct scene_msg_resource m;
-            if (e->size != sizeof m || e->cap == 0) {
-                fail("a resource message of the wrong size, or without its bytes");
-            }
-            memcpy(&m, e->payload, sizeof m);
-            struct sys_mem_info info;
-            const uint8_t*      bytes = cell_mem_map((int64_t)e->cap, &info);
-            if (bytes == NULL || m.resource.size > info.size) {
-                fail("a resource whose bytes cannot be mapped");
-            }
-            uint8_t hash[SHA256_SIZE];
-            sha256(bytes, m.resource.size, hash);
-            SAY("compositor: cell ");
-            put_u64(c->cell);
-            SAY(" resource ");
-            put_hex16(m.resource.hash);
-            SAY(" kind ");
-            put_u64(m.resource.kind);
-            SAY(" ");
-            put_u64(m.resource.w);
-            SAY("x");
-            put_u64(m.resource.h);
-            if (hash_equal(hash, m.resource.hash)) {
-                SAY(": the hash matches\n");
-            } else {
-                SAY(": THE HASH DOES NOT MATCH\n");
-            }
-            return;
-        }
-        case SCENE_MSG_PRESENT: {
+        case SCENE_MSG_PRESENT:
             if (c->ring == NULL) {
-                fail("a present before the ring");
+                refuse(c, SCENE_REFUSED_RING, 0, 0); /* a present before the ring */
+                return;
             }
             drain(c);
-            present_count++;
-            struct scene_msg_frame f;
-            memset(&f, 0, sizeof f);
-            f.kind = SCENE_MSG_FRAME;
-            f.frame = ++frames;
-            f.shown_ns = (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
-            f.period_ns = mode.period_ns;
-            if (cell_msg_send(c->endpoint, &f, sizeof f, 0, 0) != 0) {
-                fail("answering a present");
+            if (!c->dropped) {
+                c->presented = 1;
+                dirty = 1;
             }
             return;
-        }
-        case SCENE_MSG_INFO: {
-            struct scene_msg_info m;
-            memset(&m, 0, sizeof m);
-            m.kind = SCENE_MSG_INFO;
-            m.w = mode.w;
-            m.h = mode.h;
-            m.period_ns = mode.period_ns;
-            if (cell_msg_send(c->endpoint, &m, sizeof m, 0, 0) != 0) {
-                fail("answering an info request");
-            }
-            return;
-        }
-        default: fail("a client message of an unknown kind");
+        case SCENE_MSG_INFO:     info_reply(c); return;
+        case SCENE_MSG_RESOURCE: refuse(c, SCENE_REFUSED_RESOURCE, 0, SCENE_REASON_KIND); return;
+        default:                 fail("a client message of an unknown kind");
     }
+}
+
+static void handle(const struct sys_event* e, int64_t boot_cap) {
+    if (e->kind == SYS_EVENT_FRAME) {
+        on_frame(e);
+    } else if (e->kind != SYS_EVENT_MESSAGE) {
+        fail("an event that is neither a frame nor a message");
+    } else if (e->endpoint == (uint64_t)boot_cap) {
+        boot_message(e);
+    } else {
+        struct client* c = client_of((int64_t)e->endpoint);
+        if (c == NULL || c->gone || c->dropped) {
+            SAY("compositor: a message from a client that is gone\n");
+        } else {
+            client_message(c, e);
+        }
+    }
+}
+
+static void summary(void) {
+    SAY("compositor: ");
+    put_u64(composited);
+    SAY(" frames from ");
+    put_u64(seen);
+    SAY(" clients, all gone; composites: min ");
+    put_u64(composite_us.min);
+    SAY(", mean ");
+    put_u64(composite_us.n == 0 ? 0 : composite_us.sum / composite_us.n);
+    SAY(", max ");
+    put_u64(composite_us.max);
+    SAY(" us; ");
+    put_u64(refusals);
+    SAY(" refusals\n");
 }
 
 void cell_main(const struct sys_boot_info* boot) {
@@ -298,33 +669,19 @@ void cell_main(const struct sys_boot_info* boot) {
     if (boot_cap == 0) {
         fail("no boot endpoint: run with compositor=<this cell>");
     }
-    /* Bound: the run ends when every client has gone. */
+    /* Bound: the run ends when every client has gone and its last frame is shown. */
     for (;;) {
         const struct sys_event* e = cell_event_wait();
-        if (e->kind != SYS_EVENT_MESSAGE) {
-            fail("an event that is not a message");
+        do { /* every event that is there, before a composite */
+            handle(e, boot_cap);
+            cell_event_done();
+            e = cell_event_next();
+        } while (e != NULL);
+        if (dirty && !in_flight && display != 0) {
+            composite();
         }
-        if (e->endpoint == (uint64_t)boot_cap) {
-            boot_message(e);
-        } else {
-            struct client* c = client_of((int64_t)e->endpoint);
-            if (c != NULL) {
-                client_message(c, e);
-            } else { /* a client's last message can arrive after its GONE: the endpoints differ */
-                SAY("compositor: a message from a client that is gone\n");
-            }
-        }
-        cell_event_done();
-        uint32_t live = 0;
-        for (uint32_t i = 0; i < SCENE_CLIENTS_MAX; i++) {
-            live += clients[i].endpoint != 0;
-        }
-        if (seen != 0 && live == 0) {
-            SAY("compositor: ");
-            put_u64(present_count);
-            SAY(" presents from ");
-            put_u64(seen);
-            SAY(" clients, all gone\n");
+        if (seen != 0 && live_clients() == 0 && !dirty && !in_flight) {
+            summary();
             return;
         }
     }
