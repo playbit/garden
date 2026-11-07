@@ -5,13 +5,18 @@
  * lang/ccall.c write the bodies.
  *
  * The emitted file includes cell/sys.h and cell/cell.h, defines cell_main
- * and uses nothing the runtime does not provide: hcall, hcall_push,
- * hcall_flush, cell_ticks, cell_ticks_per_second, memset, memcpy. It has
- * no undefined behavior by construction: checked arithmetic with
- * __builtin_*_overflow, a checked divisor, every index bounds-checked,
- * every value assigned before it is read, no pointer arithmetic the
- * checker has not bounded. A failed check writes one line and takes the
- * brk #0 path cell_assert takes, so the fault record's ELR names the site.
+ * and cell_stack_count, and uses nothing the runtime does not provide:
+ * hcall, hcall_push, hcall_flush, cell_ticks, cell_ticks_per_second,
+ * cell_mem_map, cell_stack_trim, memset, memcpy. It has no undefined
+ * behavior by construction: checked arithmetic with __builtin_*_overflow,
+ * a checked divisor, every index bounds-checked, every value assigned
+ * before it is read, no pointer arithmetic the checker has not bounded.
+ * A failed check writes one line and takes the brk #0 path cell_assert
+ * takes, so the fault record's ELR names the site.
+ *
+ * A variable-size value (lang/stacks.c: sized or growable) lives on a data
+ * stack (docs/lang.md 3, docs/stacks.md) and is reached through a pointer
+ * to its fixed prefix; lang/cstack.c builds, copies and grows them.
  *
  * Names are deterministic: a type by its structure (g_opt_int,
  * g_fix4_byte, struct T_Item), an instance by its function and its number
@@ -168,7 +173,7 @@ static void sappend(char* buf, uint32_t max, const char* fmt, ...) {
  * name, a constructor word and its argument joined by "_", a fix with its
  * count, a tuple with its arity: "opt_ref_Item", "fix4_byte",
  * "tup2_int_int". Prefix words of fixed arity, so the name is unique. */
-static void tname(struct emitter* em, uint32_t t, char* buf, uint32_t max, uint32_t depth) {
+static void tname_in(struct emitter* em, uint32_t t, char* buf, uint32_t max, uint32_t depth) {
     const struct type* x = ty(em, t);
     char               tmp[40];
     if (depth > PARSE_DEPTH_MAX) {
@@ -176,17 +181,22 @@ static void tname(struct emitter* em, uint32_t t, char* buf, uint32_t max, uint3
     }
     switch (x->kind) {
         case TY_REC:
-        case TY_ENUM:  sappend(buf, max, "%s", tok_cstr(em, em->ck->defs[x->a].tok, tmp)); return;
-        case TY_OPT:   sappend(buf, max, "opt_"); break;
-        case TY_REF:   sappend(buf, max, "ref_"); break;
-        case TY_VIEW:  sappend(buf, max, "view_"); break;
-        case TY_FIX:   sappend(buf, max, "fix%u_", x->b); break;
-        case TY_CAP:   sappend(buf, max, "cap"); return;
-        case TY_TUPLE: {
+        case TY_ENUM:   sappend(buf, max, "%s", tok_cstr(em, em->ck->defs[x->a].tok, tmp)); return;
+        case TY_OPT:    sappend(buf, max, "opt_"); break;
+        case TY_REF:    sappend(buf, max, "ref_"); break;
+        case TY_LINK:   sappend(buf, max, "link_"); break;
+        case TY_VIEW:   sappend(buf, max, "view_"); break;
+        case TY_ARR:    sappend(buf, max, "arr_"); break;
+        case TY_VEC:    sappend(buf, max, "vec_"); break;
+        case TY_PACKED: sappend(buf, max, "packed_"); break;
+        case TY_FIX:    sappend(buf, max, "fix%u_", x->b); break;
+        case TY_BOUND:  sappend(buf, max, "bound%u_", x->b); break;
+        case TY_CAP:    sappend(buf, max, "cap"); return;
+        case TY_TUPLE:  {
             sappend(buf, max, "tup%u", count_types(em->ck, x->a));
             for (uint32_t l = x->a; l != 0; l = ty(em, l)->b) {
                 sappend(buf, max, "_");
-                tname(em, ty(em, l)->a, buf, max, depth + 1);
+                tname_in(em, ty(em, l)->a, buf, max, depth + 1);
             }
             return;
         }
@@ -194,31 +204,39 @@ static void tname(struct emitter* em, uint32_t t, char* buf, uint32_t max, uint3
             sappend(buf, max, "%s", x->kind <= TY_CELL ? scalar_word[x->kind] : "none");
             return;
     }
-    tname(em, x->a, buf, max, depth + 1);
+    tname_in(em, x->a, buf, max, depth + 1);
 }
 
-/* The growable and later-step types, refused where a value of one would be
- * declared, with the step that brings them (lang.md 5). */
+const char* tname(struct emitter* em, uint32_t t, char* buf) {
+    buf[0] = 0;
+    tname_in(em, t, buf, CX_MAX, 0);
+    return buf;
+}
+
+int varsize(struct emitter* em, uint32_t t) {
+    return t != TY_ERR && is_varsize(em->st, t);
+}
+
+/* The later-step types, refused where a value of one would be declared,
+ * with the step that brings them (lang.md 5). */
 int type_refused(struct emitter* em, uint32_t t) {
     const struct type* x = ty(em, t);
     char               buf[TYPE_STR_MAX];
     switch (x->kind) {
-        case TY_VEC:
-        case TY_ARR:
-        case TY_BOUND:
-        case TY_PACKED:
-        case TY_LINK:
-            refuse(em, E_GROWABLE, "Growable", "%s (A5)", type_str(em->ck, t, buf));
-            return 1;
         case TY_CHAN:
         case TY_TASK:
             refuse(em, E_COROUTINE, "Coroutine", "%s (A6)", type_str(em->ck, t, buf));
             return 1;
-        case TY_CELL: refuse(em, E_ACTOR, "Actor", "cell (A7)"); return 1;
+        case TY_CELL:   refuse(em, E_ACTOR, "Actor", "cell (A7)"); return 1;
         case TY_OPT:
         case TY_REF:
+        case TY_LINK:
         case TY_VIEW:
-        case TY_FIX:  return type_refused(em, x->a);
+        case TY_FIX:
+        case TY_ARR:
+        case TY_VEC:
+        case TY_BOUND:
+        case TY_PACKED: return type_refused(em, x->a);
         case TY_TUPLE:
             for (uint32_t l = x->a; l != 0; l = ty(em, l)->b) {
                 if (type_refused(em, ty(em, l)->a)) {
@@ -232,12 +250,93 @@ int type_refused(struct emitter* em, uint32_t t) {
 
 static void type_decl(struct emitter* em, uint32_t t);
 
+/* The last field of a field list, 0 for none. */
+static uint32_t last_field(struct emitter* em, uint32_t fields) {
+    uint32_t last = 0;
+    for (uint32_t p = fields; p != 0; p = at(em, p)->next) {
+        last = p;
+    }
+    return last;
+}
+
+/* The size function of a variable-size rec, enum or packed enum: the
+ * offset of its one variable-size part, which lang/stacks.c made the last
+ * field, plus that part's size; a packed value is the enum's layout cut at
+ * the end of the live variant (Decision: so that a packed value is read
+ * through the enum's struct, as a value of the enum is, and converted from
+ * one by a copy of this many bytes). A fixed-size variant of a variable-
+ * size enum is the whole struct, every byte of which a construction
+ * writes. */
+static void size_fn_def(struct emitter* em, uint32_t t, uint32_t e) {
+    const struct node* body = at(em, at(em, em->ck->defs[ty(em, e)->a].node)->a);
+    int                packed = t != e;
+    char               name[40];
+    char               tn[CX_MAX];
+    char               fn[CX_MAX];
+    char               vn[40];
+    tok_cstr(em, em->ck->defs[ty(em, e)->a].tok, name);
+    buf_printf(
+        &em->types,
+        "static inline __attribute__((unused)) int64_t g_size_%s(const struct T_%s* p) {\n",
+        tname(em, t, tn),
+        name);
+    if (body->kind == N_REC) {
+        uint32_t last = last_field(em, body->a);
+        buf_printf(
+            &em->types,
+            "    return (int64_t)__builtin_offsetof(struct T_%s, f_%s) + g_size_%s(&p->f_%s);\n}\n",
+            name,
+            tok_cstr(em, at(em, last)->tok, fn),
+            tname(em, field_type(em->ck, last), tn),
+            fn);
+        return;
+    }
+    buf_printf(&em->types, "    switch (p->tag) {\n");
+    uint32_t i = 0;
+    for (uint32_t v = body->a; v != 0; v = at(em, v)->next, i++) {
+        uint32_t last = last_field(em, at(em, v)->a);
+        tok_cstr(em, at(em, v)->tok, vn);
+        if (last == 0) {
+            if (packed) {
+                buf_printf(&em->types, "    case %u: return 1;\n", i);
+            }
+            continue;
+        }
+        uint32_t lt = field_type(em->ck, last);
+        tok_cstr(em, at(em, last)->tok, fn);
+        if (varsize(em, lt)) {
+            buf_printf(
+                &em->types,
+                "    case %u: return (int64_t)__builtin_offsetof(struct T_%s, u.%s.f_%s) + "
+                "g_size_%s(&p->u.%s.f_%s);\n",
+                i,
+                name,
+                vn,
+                fn,
+                tname(em, lt, tn),
+                vn,
+                fn);
+        } else if (packed) {
+            buf_printf(
+                &em->types,
+                "    case %u: return (int64_t)__builtin_offsetof(struct T_%s, u) + "
+                "(int64_t)sizeof(p->u.%s);\n",
+                i,
+                name,
+                vn);
+        }
+    }
+    buf_printf(&em->types, "    default: return (int64_t)sizeof(struct T_%s);\n    }\n}\n", name);
+}
+
 /* A rec as a struct of its fields in declaration order, an enum as a byte
  * tag and a union of its variants' fields (lang.md 3, "What the compiler
  * settles"): C's natural alignment reproduces the layout of lang/stacks.c.
  * Decision: a variant without fields has no union member, an enum whose
  * variants have none has no union, and a rec without fields gets one
- * padding byte, since C11 has no empty struct. */
+ * padding byte, since C11 has no empty struct. A variable-size field is
+ * the last and is its fixed prefix here: an arr or vec its length, with
+ * the elements following the struct in memory. */
 static void type_decl_def(struct emitter* em, uint32_t t) {
     const struct type* x = ty(em, t);
     const struct node* body = at(em, at(em, em->ck->defs[x->a].node)->a);
@@ -268,6 +367,9 @@ static void type_decl_def(struct emitter* em, uint32_t t) {
                 tok_cstr(em, at(em, p)->tok, fname));
         }
         buf_printf(&em->types, "};\n");
+        if (varsize(em, t)) {
+            size_fn_def(em, t, t);
+        }
         return;
     }
     buf_printf(&em->types, "    uint8_t tag;\n");
@@ -295,6 +397,9 @@ static void type_decl_def(struct emitter* em, uint32_t t) {
         buf_printf(&em->types, "    } u;\n");
     }
     buf_printf(&em->types, "};\n");
+    if (varsize(em, t)) {
+        size_fn_def(em, t, t);
+    }
 }
 
 /* The declaration of t, once, after those of the types it holds. */
@@ -306,8 +411,7 @@ static void type_decl(struct emitter* em, uint32_t t) {
         return;
     }
     em->tdone[t] = 1;
-    name[0] = 0;
-    tname(em, t, name, sizeof name, 0);
+    tname(em, t, name);
     switch (x->kind) {
         case TY_REC:
         case TY_ENUM: type_decl_def(em, t); return;
@@ -318,6 +422,43 @@ static void type_decl(struct emitter* em, uint32_t t) {
                 "typedef struct { uint8_t tag; %s v; } g_%s;\n",
                 ctype(em, x->a, cb),
                 name);
+            if (varsize(em, t)) {
+                char en[CX_MAX];
+                buf_printf(
+                    &em->types,
+                    "static inline __attribute__((unused)) int64_t g_size_%s(const g_%s* p) {\n"
+                    "    return (int64_t)__builtin_offsetof(g_%s, v) + g_size_%s(&p->v);\n}\n",
+                    name,
+                    name,
+                    name,
+                    tname(em, x->a, en));
+            }
+            return;
+        case TY_ARR:
+        case TY_VEC:
+            /* the length, then the elements following in memory (lang.md 3) */
+            buf_printf(
+                &em->types,
+                "typedef struct { int64_t len; } g_%s;\n"
+                "static inline __attribute__((unused)) int64_t g_size_%s(const g_%s* p) {\n"
+                "    return 8 + p->len * (int64_t)sizeof(%s);\n}\n",
+                name,
+                name,
+                name,
+                ctype(em, x->a, cb));
+            return;
+        case TY_BOUND:
+            /* the length and the capacity inline: fixed-size (lang.md 2) */
+            buf_printf(
+                &em->types,
+                "typedef struct { int64_t len; %s b[%u]; } g_%s;\n",
+                ctype(em, x->a, cb),
+                x->b,
+                name);
+            return;
+        case TY_PACKED:
+            ctype(em, x->a, cb);
+            size_fn_def(em, t, x->a);
             return;
         case TY_VIEW:
             buf_printf(
@@ -341,7 +482,7 @@ static void type_decl(struct emitter* em, uint32_t t) {
             }
             buf_printf(&em->types, "typedef struct {");
             for (uint32_t l = x->a; l != 0; l = ty(em, l)->b, i++) {
-                buf_printf(&em->types, " %s r%u;", ctype(em, ty(em, l)->a, cb), i);
+                buf_printf(&em->types, " %s r%u;", ctype_val(em, ty(em, l)->a, cb), i);
             }
             buf_printf(&em->types, " } g_%s;\n", name);
             return;
@@ -353,7 +494,9 @@ static void type_decl(struct emitter* em, uint32_t t) {
 /* The C type of t. An opt of a reference or a view is the reference or
  * view itself, with a null pointer for None (lang.md 3). Decision: bool is
  * uint8_t holding 0 or 1, a capability is its int64_t handle, a fix is a
- * struct around the array so that it is copied and returned by value. */
+ * struct around the array so that it is copied and returned by value, a
+ * link and an opt link are the int32_t offset with 0 for None, a packed
+ * enum is the enum's struct. */
 const char* ctype(struct emitter* em, uint32_t t, char* buf) {
     const struct type* x = ty(em, t);
     char               name[CX_MAX];
@@ -362,12 +505,15 @@ const char* ctype(struct emitter* em, uint32_t t, char* buf) {
         case TY_UNIT:
         case TY_NEVER: strcpy(buf, "void"); return buf;
         case TY_CAP:   strcpy(buf, "int64_t"); return buf;
+        case TY_LINK:  strcpy(buf, "int32_t"); return buf;
         case TY_REF:
             ctype(em, x->a, buf);
             strcat(buf, "*");
             return buf;
         case TY_OPT:
-            if (ty(em, x->a)->kind == TY_REF || ty(em, x->a)->kind == TY_VIEW) {
+            if (ty(em, x->a)->kind == TY_REF || ty(em, x->a)->kind == TY_VIEW
+                || ty(em, x->a)->kind == TY_LINK)
+            {
                 return ctype(em, x->a, buf);
             }
             break;
@@ -376,9 +522,13 @@ const char* ctype(struct emitter* em, uint32_t t, char* buf) {
             type_decl(em, t);
             snprintf(buf, CX_MAX, "struct T_%s", tok_cstr(em, em->ck->defs[x->a].tok, name));
             return buf;
+        case TY_PACKED: type_decl(em, t); return ctype(em, x->a, buf);
         case TY_VIEW:
         case TY_FIX:
-        case TY_TUPLE: break;
+        case TY_ARR:
+        case TY_VEC:
+        case TY_BOUND:
+        case TY_TUPLE:  break;
         default:
             if (x->kind <= TY_CELL && scalar_c[x->kind] != NULL) {
                 strcpy(buf, scalar_c[x->kind]);
@@ -393,9 +543,15 @@ const char* ctype(struct emitter* em, uint32_t t, char* buf) {
         return buf;
     }
     type_decl(em, t);
-    name[0] = 0;
-    tname(em, t, name, sizeof name, 0);
-    snprintf(buf, CX_MAX, "g_%s", name);
+    snprintf(buf, CX_MAX, "g_%s", tname(em, t, name));
+    return buf;
+}
+
+const char* ctype_val(struct emitter* em, uint32_t t, char* buf) {
+    ctype(em, t, buf);
+    if (varsize(em, t)) {
+        strcat(buf, "*");
+    }
     return buf;
 }
 
@@ -404,14 +560,14 @@ const char* ctype(struct emitter* em, uint32_t t, char* buf) {
 const char* temp_new(struct emitter* em, uint32_t t, char* buf) {
     char cb[CX_MAX];
     snprintf(buf, CX_MAX, "t%u", ++em->temps);
-    eline(em, "%s %s;", ctype(em, t, cb), buf);
+    eline(em, "%s %s;", ctype_val(em, t, cb), buf);
     return buf;
 }
 
 const char* temp_init(struct emitter* em, uint32_t t, const char* init, char* buf) {
     char cb[CX_MAX];
     snprintf(buf, CX_MAX, "t%u", ++em->temps);
-    eline(em, "%s %s = %s;", ctype(em, t, cb), buf, init);
+    eline(em, "%s %s = %s;", ctype_val(em, t, cb), buf, init);
     return buf;
 }
 
@@ -527,6 +683,24 @@ const char* local_name(struct emitter* em, uint32_t tok, const char* word, char*
     return buf;
 }
 
+/* The frame's graph node holds the items lang/roots.c made for its
+ * variable-size locals, parameters and temporaries, each keyed by a node;
+ * the stack is relative to the node's base. Bound: the node's items. */
+uint32_t stack_of(struct emitter* em, uint32_t node) {
+    uint32_t g = frame_top(em)->gnode;
+    if (g == 0) {
+        return NO_STACK;
+    }
+    const struct ginfo* gi = &em->st->ginfo[g];
+    for (uint32_t i = gi->items; i != 0; i = em->st->items[i].next) {
+        const struct item* it = &em->st->items[i];
+        if (it->node == node && it->stack != NO_STACK) {
+            return gi->base + it->stack;
+        }
+    }
+    return NO_STACK;
+}
+
 /* ---- instances ----------------------------------------------------------- */
 
 const char* inst_name(struct emitter* em, uint32_t g, char* buf) {
@@ -566,7 +740,9 @@ static void inst_number(struct emitter* em) {
 }
 
 /* The signature of an instance as a C function: "static R f(T a, U* b)".
- * The parameters are bound as locals of the frame. */
+ * The fixed-size parameters are bound as locals of the frame; a
+ * variable-size one arrives as a pointer to the caller's value, which
+ * emit_function copies onto the parameter's own stack. */
 static void fn_signature(struct emitter* em, uint32_t g, char* sig, uint32_t max) {
     struct checker*     ck = em->ck;
     const struct gnode* gn = &ck->gnodes[g];
@@ -577,7 +753,7 @@ static void fn_signature(struct emitter* em, uint32_t g, char* sig, uint32_t max
     char                name[CX_MAX];
     sig[0] = 0;
     type_refused(em, result);
-    sappend(sig, max, "static %s %s(", ctype(em, result, cb), inst_name(em, g, name));
+    sappend(sig, max, "static %s %s(", ctype_val(em, result, cb), inst_name(em, g, name));
     uint32_t l = ty(em, s)->a;
     if (l == 0) {
         sappend(sig, max, "void");
@@ -585,11 +761,43 @@ static void fn_signature(struct emitter* em, uint32_t g, char* sig, uint32_t max
     for (uint32_t p = fn->a; p != 0; p = at(em, p)->next, l = ty(em, l)->b) {
         uint32_t t = type_subst(ck, ty(em, l)->a, gn->bindings);
         type_refused(em, t);
+        if (varsize(em, t)) {
+            char pn[40];
+            tok_cstr(em, at(em, p)->tok, pn);
+            sappend(
+                sig,
+                max,
+                "%sconst %s* p_%s_%u",
+                p == fn->a ? "" : ", ",
+                ctype(em, t, cb),
+                pn,
+                frame_top(em)->id);
+            continue;
+        }
         local_name(em, at(em, p)->tok, NULL, name);
         bind_local(em, at(em, p)->tok, NULL, t, name);
         sappend(sig, max, "%s%s %s", p == fn->a ? "" : ", ", ctype(em, t, cb), name);
     }
     sappend(sig, max, ")");
+}
+
+/* The variable-size parameters of the instance of the current frame, each
+ * copied onto its own stack from the pointer the caller passed. */
+static void fn_params_copy(struct emitter* em, uint32_t g) {
+    struct checker*     ck = em->ck;
+    const struct gnode* gn = &ck->gnodes[g];
+    const struct node*  fn = at(em, ck->defs[gn->def].node);
+    uint32_t            l = ty(em, ck->defs[gn->def].type)->a;
+    char                pn[40];
+    char                src[CX_MAX];
+    for (uint32_t p = fn->a; p != 0; p = at(em, p)->next, l = ty(em, l)->b) {
+        uint32_t t = type_subst(ck, ty(em, l)->a, gn->bindings);
+        if (varsize(em, t)) {
+            snprintf(
+                src, sizeof src, "p_%s_%u", tok_cstr(em, at(em, p)->tok, pn), frame_top(em)->id);
+            param_copy(em, at(em, p)->tok, NULL, t, p, src);
+        }
+    }
 }
 
 /* One instance as a C function: its prototype into the declarations, its
@@ -635,6 +843,7 @@ static void emit_function(struct emitter* em, uint32_t g) {
     for (uint32_t b = mark; b < em->bind_count; b++) {
         eline(em, "(void)%s;", em->binds[b].cname);
     }
+    fn_params_copy(em, g);
     if (fr->result == TY_UNIT) {
         emit_body(em, g, NULL);
     } else {
@@ -665,8 +874,10 @@ static uint32_t find_main(struct emitter* em) {
 
 /* Every global as static data, zero at start and initialized at the top of
  * cell_main in definition order (Decision: an initializer is any
- * expression, so it runs before main rather than being a C constant).
- * Persistent roots and placed globals are later steps'. */
+ * expression, so it runs before main rather than being a C constant). A
+ * variable-size global is a pointer to the base of its own stack
+ * (lang/stacks.c), empty until its initializer runs. Persistent roots and
+ * placed globals are later steps'. */
 static void emit_globals(struct emitter* em) {
     struct checker* ck = em->ck;
     char            cb[CX_MAX];
@@ -696,6 +907,19 @@ static void emit_globals(struct emitter* em) {
         if (type_refused(em, def->type)) {
             continue;
         }
+        if (varsize(em, def->type)) {
+            char dst[CX_MAX];
+            snprintf(dst, sizeof dst, "gv_%s", tok_cstr(em, def->tok, name));
+            buf_printf(&em->decls, "static %s* %s;\n", ctype(em, def->type, cb), dst);
+            eline(em, "%s = (%s*)G_STACK(%u);", dst, cb, em->st->global_stack[d]);
+            if (g->b != 0) {
+                ck->stmt = 1;
+                vemit(em, g->b, dst, def->type);
+            } else {
+                vzero(em, def->type, dst);
+            }
+            continue;
+        }
         buf_printf(
             &em->decls,
             "static %s gv_%s;\n",
@@ -717,7 +941,7 @@ static void emit_globals(struct emitter* em) {
 static void emit_prologue(struct emitter* em) {
     buf_printf(
         &em->types,
-        "/* %s, emitted by lang build (docs/lang_plan.md A4). Do not edit. */\n"
+        "/* %s, emitted by lang build (docs/lang_plan.md A4, A5). Do not edit. */\n"
         "#include \"cell/sys.h\"\n"
         "#include \"cell/cell.h\"\n"
         "\n"
@@ -728,11 +952,33 @@ static void emit_prologue(struct emitter* em) {
         "        __builtin_unreachable(); \\\n"
         "    } while (0)\n"
         "\n"
-        "static inline __attribute__((unused)) void g_write(const void* p, int64_t n) {\n"
+        "static void g_write_ram(const void* p, int64_t n) {\n"
         "    int64_t r = hcall(SYS_OP_WRITE, (uint64_t)(uintptr_t)p, (uint64_t)n, 0, 0, 0, 0);\n"
         "    if (r != n) {\n"
         "        __asm__ volatile(\"brk #0\");\n"
         "        __builtin_unreachable();\n"
+        "    }\n"
+        "}\n"
+        "\n"
+        "/* Bytes on a data stack are at an address sv does not know (docs/stacks.md\n"
+        " * 1: a stack maps RAM a second time), so they go through RAM, a page at a\n"
+        " * time. Decision: the copy is the price of writing from a stack; a literal\n"
+        " * and a fix are in RAM and go straight. */\n"
+        "static uint8_t g_bounce[SYS_PAGE_SIZE];\n"
+        "static inline __attribute__((unused)) void g_write(const void* p, int64_t n) {\n"
+        "    uint64_t a = (uint64_t)(uintptr_t)p;\n"
+        "    if (a < SYS_DATA_STACK_VA\n"
+        "        || a >= SYS_DATA_STACK_VA + SYS_DATA_STACKS_MAX * SYS_DATA_STACK_STRIDE) {\n"
+        "        g_write_ram(p, n);\n"
+        "        return;\n"
+        "    }\n"
+        "    const uint8_t* b = (const uint8_t*)p;\n"
+        "    while (n > 0) {\n"
+        "        int64_t k = n < (int64_t)SYS_PAGE_SIZE ? n : (int64_t)SYS_PAGE_SIZE;\n"
+        "        memcpy(g_bounce, b, (size_t)k);\n"
+        "        g_write_ram(g_bounce, k);\n"
+        "        b += k;\n"
+        "        n -= k;\n"
         "    }\n"
         "}\n"
         "\n"
@@ -747,6 +993,53 @@ static void emit_prologue(struct emitter* em) {
         "}\n"
         "\n",
         em->path);
+    buf_printf(
+        &em->types,
+        "/* The data stacks (docs/lang.md 3, docs/stacks.md): stack k's base, where\n"
+        " * the one value on it lives; a value copied onto a place, which is the\n"
+        " * same place or a disjoint one; a link read and stored as the offset from\n"
+        " * its own field; and trim, which gives a value's stack back above end. */\n"
+        "#define G_STACK(k) \\\n"
+        "    ((void*)(uintptr_t)(SYS_DATA_STACK_VA + (uint64_t)(k) * SYS_DATA_STACK_STRIDE))\n"
+        "\n"
+        "static inline __attribute__((unused)) void g_copy(void* dst, const void* src, int64_t n) "
+        "{\n"
+        "    if (dst != src) {\n"
+        "        memcpy(dst, src, (size_t)n);\n"
+        "    }\n"
+        "}\n"
+        "\n"
+        "static inline __attribute__((unused)) void* g_link_get(const int32_t* f) {\n"
+        "    if (*f == 0) {\n"
+        "        return (void*)0;\n"
+        "    }\n"
+        "    return (void*)(uintptr_t)((uint64_t)(uintptr_t)f + (uint64_t)(int64_t)*f);\n"
+        "}\n"
+        "\n"
+        "static inline __attribute__((unused)) void g_link_put(int32_t* f, const void* target) {\n"
+        "    int64_t off = target == (const void*)0\n"
+        "        ? 0\n"
+        "        : (int64_t)(uintptr_t)target - (int64_t)(uintptr_t)f;\n"
+        "    if (off != (int64_t)(int32_t)off) {\n"
+        "        G_FAIL(\"link out of range\\n\");\n"
+        "    }\n"
+        "    *f = (int32_t)off;\n"
+        "}\n"
+        "\n"
+        "static inline __attribute__((unused)) void g_trim(const void* end) {\n"
+        "    uint64_t a = (uint64_t)(uintptr_t)end;\n"
+        "    uint64_t off = a - SYS_DATA_STACK_VA;\n"
+        "    uint32_t k = (uint32_t)(off / SYS_DATA_STACK_STRIDE);\n"
+        "    if (a < SYS_DATA_STACK_VA || k >= cell_stack_count\n"
+        "        || off %% SYS_DATA_STACK_STRIDE > SYS_DATA_STACK_SIZE) {\n"
+        "        G_FAIL(\"trim: not on a data stack\\n\");\n"
+        "    }\n"
+        "    cell_stack_trim(k, off %% SYS_DATA_STACK_STRIDE);\n"
+        "}\n"
+        "\n");
+    /* The count lang/stacks.c computed, which the runtime reads at init
+     * (cell/stack.c), every stack k below it at G_STACK(k). */
+    buf_printf(&em->decls, "const uint32_t cell_stack_count = %u;\n", em->st->count);
 }
 
 /* cell_main: the globals' initializers, then main. If main returns, the

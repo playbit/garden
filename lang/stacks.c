@@ -46,12 +46,23 @@ static uint32_t roundup(uint32_t x, uint32_t a) {
 
 struct tinfo* tinfo_get(struct stacks* st, uint32_t t, uint32_t depth);
 
-/* The fields of a rec, or of one variant, laid out as C lays out a struct:
- * each at the next multiple of its alignment, the whole padded to the
- * largest. Merges the flags into info and returns the growable parts. */
+static void tinfo_error(
+    struct stacks* st, int code, const char* kind, uint32_t t, const char* why) {
+    char buf[TYPE_STR_MAX];
+    check_error(st->ck, code, kind, "%s %s", type_str(st->ck, t, buf), why);
+}
+
+/* The fields of a rec, or of one variant of t, laid out as C lays out a
+ * struct: each at the next multiple of its alignment, the whole padded to
+ * the largest. Merges the flags into info and returns the growable parts.
+ * Decision (A5): a variable-size field is the last field, so that every
+ * field is at a constant offset, the C struct of the fixed fields
+ * describes the whole prefix, and the one growable part grows at the end
+ * of the value; a record that wants two strings keeps them in bounds. */
 static uint32_t tinfo_fields(
-    struct stacks* st, struct tinfo* info, uint32_t fields, uint32_t depth) {
+    struct stacks* st, struct tinfo* info, uint32_t t, uint32_t fields, uint32_t depth) {
     uint32_t grows = 0;
+    int      late = 0;
     for (uint32_t p = fields; p != 0; p = at(st, p)->next) {
         uint32_t            ft = field_type(st->ck, p);
         const struct tinfo* fi = tinfo_get(st, ft, depth + 1);
@@ -63,6 +74,10 @@ static uint32_t tinfo_fields(
         }
         if (fi->shape == SH_GROW) {
             grows++;
+        }
+        if (fi->shape != SH_FIXED && at(st, p)->next != 0 && !late) {
+            late = 1;
+            tinfo_error(st, E_SCHEMA, "Schema", t, "has a variable-size field before its last");
         }
         if (fi->align > info->align) {
             info->align = fi->align;
@@ -79,12 +94,6 @@ static void tinfo_scalar(struct tinfo* info, uint32_t size) {
     info->align = size;
 }
 
-static void tinfo_error(
-    struct stacks* st, int code, const char* kind, uint32_t t, const char* why) {
-    char buf[TYPE_STR_MAX];
-    check_error(st->ck, code, kind, "%s %s", type_str(st->ck, t, buf), why);
-}
-
 /* A rec: its fields as a struct. An enum: a byte tag, then the largest
  * variant at the variants' alignment. Each holds at most one growable
  * part. */
@@ -94,7 +103,7 @@ static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_
     info->shape = SH_FIXED;
     info->align = 1;
     if (body->kind == N_REC) {
-        if (tinfo_fields(st, info, body->a, depth) > 1) {
+        if (tinfo_fields(st, info, t, body->a, depth) > 1) {
             tinfo_error(st, E_STACKS, "Stacks", t, "has two growable parts");
         }
         return;
@@ -103,7 +112,7 @@ static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_
         struct tinfo vi;
         memset(&vi, 0, sizeof vi);
         vi.align = 1;
-        if (tinfo_fields(st, &vi, at(st, v)->a, depth) > 1) {
+        if (tinfo_fields(st, &vi, t, at(st, v)->a, depth) > 1) {
             tinfo_error(st, E_STACKS, "Stacks", t, "has two growable parts");
         }
         info->has_ref |= vi.has_ref;
@@ -131,7 +140,11 @@ static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_
  * that matches, and the message descriptors below are offsets in it.
  * Decision: a vec, arr or bound element may not grow (a value grows only
  * on top of its stack), a rec or variant holds at most one growable part,
- * and a bound's element is fixed-size, since its capacity is inline. */
+ * and a bound's element is fixed-size, since its capacity is inline.
+ * Decision (A5): the element of a fix, arr or vec is fixed-size too, so
+ * that every element is at a constant offset and indexable; a vec of
+ * variable-size elements, iterated and not indexed, comes with the first
+ * program that needs one (docs/lang_plan.md A6). */
 static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uint32_t depth) {
     const struct type*  ty_ = ty(st, t);
     const struct tinfo* in;
@@ -181,8 +194,16 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             in = tinfo_get(st, ty_->a, depth + 1);
             *info = *in;
             info->size = in->size * ty_->b;
-            if (in->shape == SH_GROW) {
-                tinfo_error(st, E_STACKS, "Stacks", t, "has growable elements");
+            if (in->shape != SH_FIXED) {
+                tinfo_error(
+                    st,
+                    E_STACKS,
+                    "Stacks",
+                    t,
+                    in->shape == SH_GROW ? "has growable elements" : "has sized elements");
+                info->shape = SH_FIXED;
+                info->size = 0;
+                info->align = 1;
             }
             break;
         case TY_BOUND:
@@ -201,8 +222,13 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             info->has_ref = in->has_ref;
             info->has_cap = in->has_cap;
             info->shape = ty_->kind == TY_VEC ? SH_GROW : SH_SIZED;
-            if (in->shape == SH_GROW) {
-                tinfo_error(st, E_STACKS, "Stacks", t, "has growable elements");
+            if (in->shape != SH_FIXED) {
+                tinfo_error(
+                    st,
+                    E_STACKS,
+                    "Stacks",
+                    t,
+                    in->shape == SH_GROW ? "has growable elements" : "has sized elements");
             }
             break;
         case TY_PACKED:

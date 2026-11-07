@@ -266,7 +266,13 @@ anywhere: no packages, no init system, no shell inside the image.
   `_build/obj/apps/<name>.g.c` and linked as a C app is, to
   `_build/apps/<name>.g.bin`. `apps/hello.g` is the twin of `apps/hello.c`
   and prints the same lines (`./run.sh _build/apps/hello.g.bin`);
-  `apps/panic.g` ends with a fault record whose ELR is the `panic`. The
+  `apps/panic.g` ends with a fault record whose ELR is the `panic`;
+  `apps/tree.g` (the binary tree of docs/lang.md in one grow-only array,
+  walked in key order), `apps/memory.g` (the twin of `apps/memory.c`
+  without the refusals, which the language cannot say) and `apps/grow.g`
+  (1 MiB of `push` on a `vec byte`, timed on fresh RAM, after a trim and
+  with the pages mapped, then the elements read back with and without a
+  bounds check; the numbers of docs/measurements.md "lang A5"). The
   C apps stay beside their twins until the language is stable, so that
   nothing in the OS waits on it.
 

@@ -8,9 +8,10 @@
  * from the arena beside the checker and the stacks, so a compile allocates
  * nothing after it starts.
  *
- * What A4 emits is everything fixed-size; every growable or sized value,
- * channel, coroutine, actor, persistent root and raw form is refused with
- * a diagnostic naming the step that brings it (lang.md 5, E027 to E032). */
+ * A4 emitted everything fixed-size; A5 adds the variable-size values on
+ * their data stacks (lang/cstack.c). Every channel, coroutine, actor,
+ * persistent root and raw form is still refused with a diagnostic naming
+ * the step that brings it (lang.md 5, E028 to E032). */
 #ifndef LANG_EMIT_H
 #define LANG_EMIT_H
 
@@ -28,8 +29,6 @@
 
 /* ---- the refusals (lang.md 5) ----------------------------------------- */
 
-#define E_GROWABLE \
-    27 /* Growable: vec, arr, bound, packed, view beyond a literal, push, trim, map (A5) */
 #define E_COROUTINE \
     28 /* Coroutine: go, await, task, channel, chan, send, recv, close, select (A6) */
 #define E_ACTOR      29 /* Actor: spawn, cell, endpoint, sendraw, decode (A7) */
@@ -71,7 +70,7 @@ struct eframe {
     uint8_t  label_used; /* a return jumped to the end label */
     uint32_t id;         /* unique in the program: the suffix of its C names */
     uint32_t lexical;    /* EF_BLOCK: the frame the block is written in */
-    uint32_t gnode;      /* EF_FN, EF_INLINE: the instance */
+    uint32_t gnode;      /* the instance, or the block's graph node: its stacks */
     uint32_t result;     /* the result type */
     uint32_t label;      /* EF_INLINE, EF_BLOCK: the end label's number */
     uint32_t def;        /* the definition whose statements number the messages */
@@ -113,6 +112,7 @@ struct emitter {
     uint32_t        labels;
     uint32_t        strings;
     uint32_t        loops;              /* loops open in the current C function */
+    uint32_t        bind_node;          /* the node lang/roots.c keyed the next binding's item by */
     uint32_t        seen[REFUSALS_MAX]; /* hashes of the refusals printed, each once */
 };
 
@@ -132,9 +132,15 @@ void eclose(struct emitter* em);                      /* out and "}" */
 
 /* The C type of t, into buf: "int64_t", "struct T_Item", "g_opt_int". Emits
  * its declaration first when needed. A refused type reports and gives a
- * placeholder. */
+ * placeholder. A variable-size type's C type is the struct of its fixed
+ * prefix, which lives on a data stack and is reached through a pointer:
+ * ctype_val gives that pointer type, the type of a local, a parameter, a
+ * temporary or a result of t. */
 const char* ctype(struct emitter* em, uint32_t t, char* buf);
-int         type_refused(struct emitter* em, uint32_t t); /* reports, returns whether */
+const char* ctype_val(struct emitter* em, uint32_t t, char* buf);
+int         varsize(struct emitter* em, uint32_t t); /* sized or growable (lang/stacks.c) */
+const char* tname(struct emitter* em, uint32_t t, char* buf); /* the structural name */
+int         type_refused(struct emitter* em, uint32_t t);     /* reports, returns whether */
 void        refuse(struct emitter* em, int code, const char* kind, const char* fmt, ...);
 const char* tok_cstr(struct emitter* em, uint32_t tok, char* buf); /* the token's text */
 
@@ -163,6 +169,9 @@ void           frame_pop(struct emitter* em);
 struct eframe* frame_top(struct emitter* em);
 /* The C name of a new local of the current frame. */
 const char* local_name(struct emitter* em, uint32_t tok, const char* word, char* buf);
+/* The data stack of the current frame's item made for node, absolute, or
+ * NO_STACK (lang/stacks.h: a variable-size local, parameter or temporary). */
+uint32_t stack_of(struct emitter* em, uint32_t node);
 /* The C function name of an instance. */
 const char* inst_name(struct emitter* em, uint32_t g, char* buf);
 /* Queues an instance for emission as a C function; its name. */
@@ -184,16 +193,66 @@ void semit(struct emitter* em, uint32_t n, const char* dest, uint32_t want);
 void emit_stmts(struct emitter* em, uint32_t block, const char* dest, uint32_t want, int top);
 /* A loop; with pushed, every call of its body is pushed (lang/ccall.c). */
 void emit_loop(struct emitter* em, uint32_t n, int pushed);
-/* A local declared and bound: "T v = init; (void)v;". */
+/* A local declared and bound: "T v = init; (void)v;". For a variable-size
+ * type, init is a pointer to the value copied onto the local's stack. */
 void declare_local(
     struct emitter* em, uint32_t tok, const char* word, uint32_t type, const char* init, int mut);
 /* Converts value s of type from to the type to, with the implicit
  * conversions of lang.md 2, into out. */
 void coerce(struct emitter* em, const char* s, uint32_t from, uint32_t to, char* out);
-/* A view of a fix, a literal or a view: its data and length expressions. */
-int  view_parts(struct emitter* em, const char* s, uint32_t t, char* data, char* len);
+/* A view of a fix, a bound, an arr, a vec or a view: its data and length
+ * expressions, from its value expression. */
+int view_parts(struct emitter* em, const char* s, uint32_t t, char* data, char* len);
+/* The value expression of n read through a reference: for a fixed-size
+ * value the lvalue, for a variable-size one the pointer; its type into t. */
+void through(struct emitter* em, uint32_t n, char* out, uint32_t* t);
+/* The lvalue of a value expression: "(*p)" for a variable-size one. */
+const char* lvalue(struct emitter* em, const char* s, uint32_t t, char* buf);
+/* Item { 1, 0 }, Circle { r }: into dst, an lvalue, when given, else into a
+ * temporary named by out. */
+void xcons(struct emitter* em, uint32_t n, const char* dst, char* out);
+/* The lvalue of a field or index to assign to, with the field's declared
+ * type: a link field as its int32_t. */
+void xplace(struct emitter* em, uint32_t n, char* out, uint32_t* decl);
 void emit_return(struct emitter* em, uint32_t n);
 void emit_fail(struct emitter* em, const char* what);
+
+/* ---- lang/cstack.c ------------------------------------------------------- */
+
+/* Emits n, a variable-size value of type want, into the value at dst, a
+ * pointer expression: a construction field by field, a place by a copy, a
+ * branch form by building in each branch. */
+void vemit(struct emitter* em, uint32_t n, const char* dst, uint32_t want);
+/* The empty value of the variable-size type t at dst. */
+void vzero(struct emitter* em, uint32_t t, const char* dst);
+/* A new variable-size value in a value position: built on the temporary
+ * stack lang/stacks.c gave the node; out names the pointer. */
+void xnew(struct emitter* em, uint32_t n, char* out);
+/* A variable-size local on its stack, bound; its pointer name into out.
+ * node is what lang/stacks.c keyed its item by. */
+void declare_stack_local(
+    struct emitter* em, uint32_t tok, const char* word, uint32_t type, uint32_t node, char* out);
+/* "g_size_T(p)": the bytes of the value at p. */
+void size_expr(struct emitter* em, uint32_t t, const char* p, char* out);
+/* "g_copy(dst, src, size)": one value onto another's place. */
+void copy_line(struct emitter* em, uint32_t t, const char* dst, const char* src);
+/* The builtins of lang.md 2 and 3 on growable values. */
+void xpush(struct emitter* em, uint32_t n, char* out);
+void xtrim(struct emitter* em, uint32_t n);
+void xmap(struct emitter* em, uint32_t n, char* out);
+void xempty(struct emitter* em, uint32_t n, char* out);
+/* A reference read from a link field at the lvalue f, as the ref type t;
+ * and a reference stored into one. */
+void link_read(struct emitter* em, uint32_t t, const char* f, char* out);
+void link_write(struct emitter* em, const char* f, const char* v, uint32_t vt);
+/* The copy of a value parameter onto its own stack at an instance's entry. */
+void param_copy(
+    struct emitter* em,
+    uint32_t        tok,
+    const char*     word,
+    uint32_t        type,
+    uint32_t        node,
+    const char*     src);
 
 /* ---- lang/ccall.c ------------------------------------------------------- */
 

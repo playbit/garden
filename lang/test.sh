@@ -19,7 +19,7 @@
 #                        the program is clean (lang.md 5) is exactly these
 #                        lines, in order; without the marker it is ignored
 #     -- build: <line>   with "-- expect: ok": `lang build` prints exactly
-#                        these lines, the refusals of lang.md 5 (E027 and
+#                        these lines, the refusals of lang.md 5 (E026 and
 #                        up), instead of emitting C
 #     -- run: <line>     what the program prints on the Garden image; not
 #                        checked here, since running is a boot

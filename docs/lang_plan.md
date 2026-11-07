@@ -290,7 +290,32 @@ sections cited in the code.
 - **Measured:** growing a `vec byte` to 1 MiB against B1's raw number.
   Generated code should add nothing measurable; the number is recorded
   either way.
-- **Deletes:** the C `apps/memory` and `apps/readonly`.
+- **Deletes:** nothing: the C apps go together once the language is stable
+  (section 1), and `apps/memory.c` checks what its twin cannot say.
+- **Done 2026-11-07:** everything above except `apps/readonly` in the
+  language, which needs a capability sent to itself masked to READ:
+  `sendraw` is A7's and carries no rights for its gift, so the twin moves
+  to A7 and `apps/readonly.c` stays. `apps/memory.g` creates, maps, fills
+  and reads back the same object and maps the handle again; the hex
+  handle and address and the four refusals the C app checks have no form
+  in the language (a capability is opaque, a view has no address,
+  `memcreate` and `map` end the cell on failure), so `apps/memory.c`
+  stays beside it. The shapes: a variable-size value is at the base of
+  its stack and reached through a pointer to its fixed prefix, an `arr`
+  or `vec` its length then its elements, a `packed` value the enum's
+  layout cut at the live variant; the tops are kept nowhere, since one
+  value per stack makes a stack's top the end of its value; every element
+  is fixed-size and a variable-size field is last (lang.md 3, "What the
+  emitter settled"). Bytes on a data stack handed to `WRITE` go through a
+  page of RAM, since a stack is an address `sv` does not know. Measured
+  (docs/measurements.md, "lang A5"): 1 MiB of `push` on a `vec byte`
+  costs 1.2 ms with the pages mapped, 1.15 ns a push; the 256 page-ins
+  are inside the noise of that loop (-50 to +16 µs between a fill after
+  a trim and one on mapped pages), where B1 measured them alone at 22 to
+  23 µs; the index check costs a tenth of a nanosecond per element, so
+  every check stays and the removal waits for a program where that is
+  measurable. `apps/grow.g` takes the
+  numbers; `apps/hello` is untouched in `cell/` and on the ring path.
 
 ### A6 Coroutines and channels in a cell
 
@@ -304,7 +329,12 @@ sections cited in the code.
   to the coroutine waiting on it; `channel T`, `channel T n`, `chan T`,
   `send`, `recv`, `close`, `for v in ch`, `select` with the source-order
   rule, between coroutines in one cell, with the value copied into the
-  buffer or handed over at the rendezvous.
+  buffer or handed over at the rendezvous. If the frames' `vec packed`
+  needs elements of variable size, which A5 refused (every element is
+  fixed-size, so that every element is at a constant offset), the `vec`
+  gains a byte count beside its length and an iteration that walks the
+  elements' sizes; a value sent from a data stack is copied into RAM
+  first, as `WRITE` copies it (lang.md 2).
 - **Observable:** the coroutine example of lang.md 4 with two in-cell
   producers; the actors example with `go worker` in place of `spawn`;
   `apps/closed`, where `try send` on a closed channel ends the cell with
@@ -348,11 +378,14 @@ milestone of its own in idea.md 6, placed by Rasmus, with a note like
   before it is a value, dropping and counting a malformed one.
 - **Observable:** the actors example of lang.md 4 with `spawn worker`;
   ping and pong in the language across two cells; a dropped `cell` handle
-  ends the worker, which `sv` reports.
+  ends the worker, which `sv` reports; `apps/readonly` in the language,
+  once `sendraw` says the rights its gift keeps, since the test masks a
+  Memory capability to READ by sending it to itself (moved here from A5).
 - **Measured:** ping and pong's round trips against the C twins; a
   message between two coroutines in one cell against A6's number, which
   decides whether the in-cell path stays.
-- **Deletes:** the C `apps/ping`, `apps/pong`, `apps/channel`.
+- **Deletes:** the C `apps/ping`, `apps/pong`, `apps/channel`,
+  `apps/readonly`, with the rest once the language is stable (section 1).
 
 ### A8 Persistent roots
 

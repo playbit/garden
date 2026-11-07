@@ -3,8 +3,12 @@
  * inlined at its one call site with the blocks inlined where it calls
  * them, the builtins, the sys surface over cell/sys.h through hcall, with
  * runs of pushed calls flushed by one doorbell, and print by expansion
- * into the prelude's functions (lang/lib/prelude.g). Decisions where the
- * plan leaves a choice open are marked "Decision:". */
+ * into the prelude's functions (lang/lib/prelude.g). A variable-size
+ * argument is a pointer to the caller's value, which the callee copies
+ * onto the parameter's own stack at entry; a variable-size result is a
+ * pointer to the value on the callee's stack, which the caller copies
+ * (lang/cstack.c). Decisions where the plan leaves a choice open are
+ * marked "Decision:". */
 #include <stdio.h>
 #include <string.h>
 #include "lang/emit.h"
@@ -111,6 +115,7 @@ static void xinline(struct emitter* em, uint32_t n, uint32_t g, char* out) {
     uint32_t a = at(em, n)->b;
     uint32_t k = 0;
     uint32_t blocks = 0;
+    uint32_t copies = 0;
     for (uint32_t p = fn->a; p != 0 && a != 0;
          p = at(em, p)->next, a = at(em, a)->next, k++, l = ty(em, l)->b)
     {
@@ -120,6 +125,8 @@ static void xinline(struct emitter* em, uint32_t n, uint32_t g, char* out) {
             b->lexical = em->frame_count - 2;
             b->bdef = saved_def;
             b->bstmt = saved_stmt;
+        } else if (varsize(em, t)) {
+            copies++;
         } else {
             bind_local(em, at(em, p)->tok, NULL, t, args[k]);
         }
@@ -127,6 +134,20 @@ static void xinline(struct emitter* em, uint32_t n, uint32_t g, char* out) {
     ck->def = d;
     fr->def = d;
     eopen(em);
+    if (copies != 0) {
+        /* the variable-size parameters, each onto its own stack */
+        l = ty(em, sig)->a;
+        a = at(em, n)->b;
+        k = 0;
+        for (uint32_t p = fn->a; p != 0 && a != 0;
+             p = at(em, p)->next, a = at(em, a)->next, k++, l = ty(em, l)->b)
+        {
+            uint32_t t = type_subst(ck, ty(em, l)->a, gn->bindings);
+            if (ty(em, t)->kind != TY_FN && varsize(em, t)) {
+                param_copy(em, at(em, p)->tok, NULL, t, p, args[k]);
+            }
+        }
+    }
     emit_body(em, g, out[0] != 0 ? out : NULL);
     eclose(em);
     if (fr->label_used) {
@@ -204,19 +225,28 @@ void xblock_call(struct emitter* em, uint32_t b, uint32_t args_node, char* out) 
     fr->saved_def = saved_def;
     fr->saved_stmt = saved_stmt;
     fr->def = eb.bdef;
+    fr->gnode = block_gnode(ck, eb.node); /* its stacks (lang/stacks.c) */
     snprintf(fr->dest, sizeof fr->dest, "%s", out);
     ck->def = eb.bdef;
     ck->stmt = eb.bstmt;
     uint32_t l = params;
+    eopen(em);
     if (blk->a == 0 && l != 0) {
-        bind_local(em, 0, "it", ty(em, l)->a, args[0]);
+        if (varsize(em, ty(em, l)->a)) {
+            param_copy(em, 0, "it", ty(em, l)->a, eb.node, args[0]);
+        } else {
+            bind_local(em, 0, "it", ty(em, l)->a, args[0]);
+        }
     } else {
         uint32_t k = 0;
         for (uint32_t p = blk->a; p != 0 && l != 0; p = at(em, p)->next, l = ty(em, l)->b, k++) {
-            bind_local(em, at(em, p)->tok, NULL, ty(em, l)->a, args[k]);
+            if (varsize(em, ty(em, l)->a)) {
+                param_copy(em, at(em, p)->tok, NULL, ty(em, l)->a, p, args[k]);
+            } else {
+                bind_local(em, at(em, p)->tok, NULL, ty(em, l)->a, args[k]);
+            }
         }
     }
-    eopen(em);
     emit_stmts(em, eb.node, out[0] != 0 ? out : NULL, result, 0);
     eclose(em);
     if (fr->label_used) {
@@ -335,6 +365,11 @@ uint32_t sys_stmt(struct emitter* em, uint32_t n) {
     if (s == 0 || sys_op_name(sys_at(s)->name) == NULL || strcmp(sys_at(s)->name, "exit") == 0) {
         return 0;
     }
+    /* a pushed write's bytes must be in RAM until the flush: a literal is,
+     * a value on a data stack is not (g_write bounces it) */
+    if (strcmp(sys_at(s)->name, "write") == 0 && (e->b == 0 || at(em, e->b)->kind != N_STR)) {
+        return 0;
+    }
     return s;
 }
 
@@ -420,7 +455,7 @@ static void print_arg(struct emitter* em, uint32_t a) {
     char        v[CX_MAX];
     char        name[CX_MAX];
     xemit(em, a, v);
-    if (ty(em, t)->kind == TY_REF) {
+    if (ty(em, t)->kind == TY_REF && !varsize(em, through)) {
         char tmp[CX_MAX];
         snprintf(tmp, sizeof tmp, "(*%s)", v);
         strcpy(v, tmp);
@@ -476,20 +511,13 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
                 print_arg(em, a);
             }
             return;
-        case SB_PUSH:
-        case SB_TRIM:     refuse(em, E_GROWABLE, "Growable", "%s (A5)", bi->name); return;
+        case SB_PUSH:     xpush(em, n, out); return;
+        case SB_TRIM:     xtrim(em, n); return;
         case SB_CHANNEL:  refuse(em, E_COROUTINE, "Coroutine", "channel (A6)"); return;
         case SB_ENDPOINT:
         case SB_DECODE:   refuse(em, E_ACTOR, "Actor", "%s (A7)", bi->name); return;
-        case SB_EMPTY:
-            if (ty(em, ntype(em, n))->kind == TY_FIX) {
-                temp_new(em, ntype(em, n), out);
-                eline(em, "memset(&%s, 0, sizeof %s);", out, out);
-            } else {
-                type_refused(em, ntype(em, n));
-            }
-            return;
-        default: break;
+        case SB_EMPTY:    xempty(em, n, out); return;
+        default:          break;
     }
     if (sys_op_name(bi->name) != NULL) {
         xsys(em, bi->name, n, out);
@@ -522,7 +550,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         return;
     }
     if (strcmp(bi->name, "map") == 0) {
-        refuse(em, E_GROWABLE, "Growable", "map (A5)");
+        xmap(em, n, out);
         return;
     }
     if (strcmp(bi->name, "sendraw") == 0) {

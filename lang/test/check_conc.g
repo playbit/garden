@@ -4,7 +4,6 @@
 -- build: E028 main:2 Coroutine go (A6)
 -- build: E028 main:2 Coroutine task arr byte (A6)
 -- build: E028 main:3 Coroutine await (A6)
--- build: E027 main:3 Growable arr byte (A5)
 -- build: E028 main:6 Coroutine channel (A6)
 -- build: E028 main:6 Coroutine chan int (A6)
 -- build: E028 main:7 Coroutine channel (A6)
@@ -23,7 +22,6 @@
 -- build: E028 main:18 Coroutine go (A6)
 -- build: E028 main:18 Coroutine task no value (A6)
 -- build: E028 main:19 Coroutine await (A6)
--- build: E027 main:20 Growable map (A5)
 -- build: E029 main:21 Actor decode (A7)
 -- build: E029 main:23 Actor sendraw (A7)
 -- The coroutine forms, typed and not analyzed (lang.md 4; suspension is

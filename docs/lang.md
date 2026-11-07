@@ -3,8 +3,9 @@
 Status: sketch, 2026-11-06. The language's working name is glang; the
 tool is `lang/`, built to `_build/lang`, and a source file ends in `.g`.
 The front end, the renderer, the checker, the memory model's checks and
-the C emission of everything fixed-size exist (lang_plan.md A1 to A4):
-`apps/hello.g` runs beside its C twin; growable values are A5. idea.md
+the C emission, of everything fixed-size and of the growable values on
+their data stacks, exist (lang_plan.md A1 to A5): `apps/hello.g`,
+`apps/tree.g` and `apps/memory.g` run beside their C twins. idea.md
 section 7 keeps the app language open until
 there is a second app; this is what that language is if it is ours. This
 file states the language; the measurements and the reasons behind each
@@ -67,9 +68,12 @@ packed Shape                   an enum stored at the size of each value's own va
 cap Channel                    a capability handle of a kind: Memory, Channel, Any
 ```
 
-Storage rules: a value is laid out inline and contains no pointers; a
-`vec` of variable-size elements (one with an `arr` field) can be iterated
-but not indexed; a `packed` enum can be pointed into but not overwritten;
+Storage rules: a value is laid out inline and contains no pointers; every
+element of a `fix`, `arr` or `vec` is fixed-size, so every element is at a
+constant offset (a `vec` of variable-size elements, iterated and not
+indexed, waits for the first program that needs one); a `rec` or variant
+holds its one variable-size field last, so every field is at a constant
+offset too; a `packed` enum can be pointed into but not overwritten;
 `bound` keeps a small string inside a record so the record stays fixed-size
 and indexable.
 
@@ -155,7 +159,10 @@ Integer arithmetic is checked in debug builds; wrapping is explicit.
   that could outlive its root or be stored where it would. A `vec` is
   grow-only, so a reference into it stays valid as long as the `vec` does;
   an operation that shrinks a value invalidates references into it, and
-  the compiler treats it as it treats a scope's exit.
+  the compiler treats it as it treats a scope's exit. Two operations
+  shrink: `trim xs`, which empties `xs` and gives the pages of its stack
+  back, and assigning a whole new value to a growable `var`, which resets
+  its stack and builds the value there.
 - A `link T` field reads as `ref T`, resolved from the field's own
   address. Assigning a `ref T` to it stores the offset; the target must
   lie in the same array or pool, which is checked.
@@ -226,7 +233,17 @@ compiler's overflow builtins, a divisor and every index are checked, and
 a failed check writes `<fn>:<statement> <what>` and takes the `brk #0`
 path `panic` takes, so the fault record names the site. `print` expands
 to the prelude's printers (`lang/lib/prelude.g`), which every program
-has; a string literal is static, writable data.
+has; a string literal is static, writable data, and binding it copies it
+onto the binding's stack like any `arr`. A variable-size value (an `arr`,
+a `vec`, a `packed` enum, anything holding one) lives at the base of its
+data stack (section 3) and is reached through a pointer to its fixed
+prefix: an `arr` or `vec` is its length, with the elements following it
+in memory; a local, a parameter, a temporary and a result of such a type
+are that pointer, a field of such a type is the prefix inline, and a
+`ref` to one is the same pointer. `WRITE` of bytes that lie on a data
+stack goes through a page of RAM at a time, since a stack is an address
+`sv` does not know (docs/stacks.md 1); a literal, a `fix` and a mapped
+object go straight, and only a literal is pushed.
 
 ### Raw code
 
@@ -376,12 +393,16 @@ flowchart TB
   `.bss`; at most 64 + 32 level-3 table pages, since 64 MiB of RAM is
   32 x 2 MiB, which trim keeps by giving an emptied table back. Running
   out of pool ends the cell with the stack's index and depth in the
-  message. `trim` is an explicit call, `cell_stack_trim(k, top)`, that
-  unmaps every page above a stack's top and returns it (valid to invalid,
-  so with TLB invalidation by VA). Nothing allocates after startup except
-  these page maps, and they come from a fixed pool. A program declares
-  its count as the symbol `cell_stack_count`, which A5's emitter defines
-  from the stack report's count.
+  message. `trim xs` is the one explicit way to give pages back: it
+  empties `xs` and calls `cell_stack_trim(k, top)`, which unmaps every
+  page above the value's header and returns it (valid to invalid, so with
+  TLB invalidation by VA), with `k` and `top` computed from the value's
+  address. Nothing trims at a scope's exit: the pages a value touched stay
+  mapped for the stack's next value, which starts at the base again, and
+  a trim costs 124 ns a page (docs/stacks.md 7). Nothing allocates after
+  startup except these page maps, and they come from a fixed pool. A
+  program declares its count as the symbol `cell_stack_count`, which the
+  emitter defines from the stack report's count.
 - **Measured before it is believed** (AGENTS.md 2.5): one page-in fault
   inside the cell, 106 ns on the Mac; a first touch that also faults
   below the cell, about 2 µs per page and 750 µs per 2 MiB block, which
@@ -457,6 +478,28 @@ flowchart TB
   natural alignment, an enum a byte tag then its largest variant, a
   handle 8 bytes, a `link` a 4-byte offset with 0 for `None`, a `view`
   16 bytes.
+- **What the emitter settled (lang_plan.md A5, 2026-11-07),** each marked
+  `Decision:` in `lang/stacks.c`, `lang/cstack.c` and `lang/cexpr.c`.
+  Every element of a `fix`, `arr` or `vec` is fixed-size and a
+  variable-size field is its record's or variant's last, so that every
+  field and element is at a constant offset and the one growable part
+  grows at the end. The tops are kept nowhere: with one value per stack,
+  at its base, a stack's top is the end of its value, computed from the
+  value's length when `push` or `trim` needs it, so a scope's exit stores
+  nothing. An `arr` or `vec` is laid out as its length then its elements;
+  a `packed` value is the enum's layout cut at the end of the live
+  variant. A construction that is pushed or assigned is built in place,
+  with its fixed-size field values read into temporaries before the first
+  store, since a link in it is an offset from the field's final address
+  and the value may be assigned over the place it reads from. A
+  variable-size `opt` or `packed` value is built only where it goes (a
+  binding, a field, a pushed element, an assignment); converting a value
+  to one in a value position, such as an argument, needs a binding first
+  (`E026`). A variable-size argument is a pointer to the caller's value,
+  copied onto the parameter's own stack at entry; a variable-size result
+  is a pointer to the value on the callee's stack, copied by the caller.
+  Every index is still checked: the check costs a tenth of a nanosecond
+  per element (docs/measurements.md, "lang A5").
 
 ## 4) Concurrency: coroutines in a cell, actors across cells
 
@@ -563,9 +606,11 @@ fn worker jobs chan int, results chan int = {
 ## 5) What the compiler proves and says
 
 Everything is whole-program and deterministic. The checks: roots (no
-reference outlives its root), bounds (every index checked, checks removed
-where a linear fact proves them), flatness (messages and persistent
-values), schema (message and root descriptors). `assert` is a fact and a
+reference outlives its root), bounds (every index checked; removing the
+checks a linear fact proves waits for a measurement that finds one worth
+removing, since A5 found the check at a tenth of a nanosecond per
+element), flatness (messages and persistent values), schema (message and
+root descriptors). `assert` is a fact and a
 check, never an assumption: a model cannot add a fact without paying for
 it at runtime, which is the one defense against models learning to satisfy
 a checker instead of a program.
@@ -595,10 +640,10 @@ a link kept elsewhere), `E024 NotFlat` (a message or persistent root type
 holding a `ref` or `view`), `E025 Schema` (a type with no layout: one that
 holds itself, a `bound` of a variable-size element, a capability without
 a fixed offset in a message), `E026 Stacks` (more than 64 stacks, a value
-with two growable parts, a growable element); the emitter's refusals of
-what a later step brings, each naming the construct and the step: `E027
-Growable` (`vec`, `arr` beyond a literal, `bound`, `packed`, `link`,
-`push`, `trim`, `map`: A5), `E028 Coroutine` (`go`, `await`, `task`,
+with two growable parts, a growable or sized element, a value converted
+to a variable-size `opt` or `packed` outside a binding); the emitter's
+refusals of what a later step brings, each naming the construct and the
+step: `E028 Coroutine` (`go`, `await`, `task`,
 `channel`, `chan`, `send`, `recv`, `close`, `select`: A6), `E029 Actor`
 (`spawn`, `cell`, `endpoint`, `sendraw`, `decode`: A7), `E030
 Persistent` (`persist`: A8), `E031 Raw` (`raw fn`, `asm`, `at`, `align`,
