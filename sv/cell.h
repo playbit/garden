@@ -29,6 +29,7 @@ struct cell {
     struct cap_table          caps;         /* docs/m1.md 2.1 */
     uint32_t                  next_memslot; /* 0 is RAM; one per MEM_MAP */
     uint64_t                  window_next;  /* next free IPA in the window */
+    uint32_t                  snapshot;     /* 1: its RAM is committed as a space when it exits */
     uint32_t tx_unflushed;      /* 1: a transaction of its without SYNC since the last flush */
     uint64_t committed_pending; /* the generation a COMMITTED event must carry; 0 for none */
 };

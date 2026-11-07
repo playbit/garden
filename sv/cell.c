@@ -208,6 +208,9 @@ static int64_t op_exit(struct cell* c, const struct sys_slot* s) {
         code = 255;
     }
     space_release_cell(c); /* its windows go; uncommitted writes stay with their blocks */
+    if (c->snapshot) {
+        space_snapshot(c);
+    }
     c->state = CELL_DONE;
     c->exit_code = code;
     return 0;

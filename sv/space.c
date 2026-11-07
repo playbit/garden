@@ -478,24 +478,40 @@ int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
 
 /* ---- The heap --------------------------------------------------------- */
 
-void space_heap(struct cell* c, const char* path, int fork) {
-    /* The id: SHA-256 of a salt and the path, first 16 bytes. Guessable, which
-     * is M2's open-by-id authority and nothing more (docs/m2.md 1). */
-    static const char salt[] = "garden heap";
-    uint8_t           in[4096];
-    uint64_t          n = sizeof salt;
+/* An id the next boot derives again: the first 16 bytes of the SHA-256 of
+ * salt (with its NUL), the image path and extra_size bytes of extra.
+ * Guessable, which is M2's open-by-id authority and nothing more
+ * (docs/m2.md 1). */
+static void derived_id(
+    const char* salt,
+    uint64_t    salt_size,
+    const char* path,
+    const void* extra,
+    uint64_t    extra_size,
+    uint64_t    id[2]) {
+    uint8_t  in[4096];
+    uint64_t n = salt_size;
     memcpy(in, salt, n);
-    while (n < sizeof in && path[n - sizeof salt] != 0) {
-        in[n] = (uint8_t)path[n - sizeof salt];
-        n++;
+    uint64_t i = 0;
+    while (n < sizeof in - extra_size && path[i] != 0) {
+        in[n++] = (uint8_t)path[i++];
     }
-    if (n == sizeof in) {
-        sv_die("an image path too long for a heap id");
+    if (path[i] != 0) {
+        sv_die("an image path too long for a derived id");
+    }
+    if (extra_size != 0) {
+        memcpy(in + n, extra, extra_size);
+        n += extra_size;
     }
     uint8_t h[SHA256_SIZE];
     sha256(in, n, h);
-    uint64_t id[2];
-    memcpy(id, h, sizeof id);
+    memcpy(id, h, 2 * sizeof(uint64_t));
+}
+
+void space_heap(struct cell* c, const char* path, int fork) {
+    static const char salt[] = "garden heap";
+    uint64_t          id[2];
+    derived_id(salt, sizeof salt, path, NULL, 0, id);
     int64_t space = store_space_find(id);
     if (space < 0) {
         space = store_space_create(id, 1, 0);
@@ -524,4 +540,92 @@ void space_heap(struct cell* c, const char* path, int fork) {
         sv_die("no room for the heap's handle");
     }
     cell_set_heap(c, handle);
+}
+
+/* ---- The snapshot (docs/m2.md 1, 5) ----------------------------------- */
+
+#define RAM_BLOCKS (SYS_CELL_RAM_SIZE / SYS_BLOCK_SIZE)
+
+/* The id of the space a cell's RAM is: from the image path and the cell's
+ * index, so that the next boot with snapshot= finds it. */
+static void snapshot_id(const struct cell* c, uint64_t id[2]) {
+    static const char salt[] = "garden snapshot";
+    uint32_t          index = c->index;
+    derived_id(salt, sizeof salt, c->path, &index, sizeof index, id);
+}
+
+static void say_snapshot(const struct cell* c, const uint64_t id[2]) {
+    print_str(SV_STDERR, "sv: cell ");
+    print_u64(SV_STDERR, c->index);
+    print_str(SV_STDERR, ": snapshot ");
+    print_id(id);
+}
+
+void space_snapshot_check(struct cell* c) {
+    static uint8_t block[SYS_BLOCK_SIZE]; /* read into, hashed, dropped */
+    uint64_t       id[2];
+    snapshot_id(c, id);
+    int64_t space = store_space_find(id);
+    say_snapshot(c, id);
+    if (space < 0) {
+        print_str(SV_STDERR, ": none yet\n");
+        return;
+    }
+    uint64_t sid[2];
+    uint64_t blocks;
+    uint64_t generation;
+    uint64_t flags;
+    store_space_info((uint32_t)space, sid, &blocks, &generation, &flags);
+    if (blocks != RAM_BLOCKS) {
+        sv_die("a snapshot space of the wrong size");
+    }
+    uint32_t verified = 0;
+    for (uint32_t i = 0; i < RAM_BLOCKS; i++) { /* failures are reported by the store */
+        verified += store_block_read((uint32_t)space, i, block) == 0;
+    }
+    print_str(SV_STDERR, ": ");
+    print_u64(SV_STDERR, verified);
+    print_str(SV_STDERR, " of ");
+    print_u64(SV_STDERR, RAM_BLOCKS);
+    print_str(SV_STDERR, " blocks verify, from generation ");
+    print_u64(SV_STDERR, generation);
+    print_str(SV_STDERR, "\n");
+}
+
+void space_snapshot(struct cell* c) {
+    uint64_t start_ns = sv_now_ns();
+    uint64_t id[2];
+    snapshot_id(c, id);
+    int64_t space = store_space_find(id);
+    if (space < 0) {
+        space = store_space_create(id, RAM_BLOCKS, 0);
+    }
+    uint32_t new_entries = 0;
+    if (space >= 0) {
+        for (uint32_t i = 0; i < RAM_BLOCKS; i++) {
+            new_entries += !store_block_has((uint32_t)space, i);
+        }
+    }
+    if (space < 0 || !store_tx_room(new_entries, RAM_BLOCKS)) {
+        say_snapshot(c, id);
+        print_str(SV_STDERR, ": no room in the store, not taken\n");
+        return;
+    }
+    /* Every block, through the transaction a COMMIT takes: the pages are
+     * the cell's RAM, the host's view of it. */
+    for (uint32_t i = 0; i < RAM_BLOCKS; i++) {
+        if (store_tx_write((uint32_t)space, i, c->ram + (uint64_t)i * SYS_BLOCK_SIZE) < 0) {
+            sv_die("store: no room after the room check");
+        }
+    }
+    (void)store_tx_end();
+    uint64_t generation = sv_flush();
+    say_snapshot(c, id);
+    print_str(SV_STDERR, ": ");
+    print_u64(SV_STDERR, RAM_BLOCKS);
+    print_str(SV_STDERR, " blocks on the drive at generation ");
+    print_u64(SV_STDERR, generation);
+    print_str(SV_STDERR, ", in ");
+    print_u64(SV_STDERR, (sv_now_ns() - start_ns) / 1000000u);
+    print_str(SV_STDERR, " ms\n");
 }

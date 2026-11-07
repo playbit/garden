@@ -270,10 +270,22 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     if (fork_word != NULL && fork_cell >= argc - 1) {
         sv_die("fork=: no such cell");
     }
+    /* snapshot=<cell>: that cell's RAM is committed as a space when it
+     * exits, and the previous run's is verified now (docs/m2.md 5). */
+    const char* snapshot_word = env_value(envp, "snapshot=");
+    uint64_t    snapshot_cell =
+        snapshot_word == NULL ? UINT64_MAX : parse_u64(snapshot_word, "snapshot=");
+    if (snapshot_word != NULL && snapshot_cell >= argc - 1) {
+        sv_die("snapshot=: no such cell");
+    }
     sv_cell_count = (uint32_t)(argc - 1);
     for (uint32_t i = 0; i < sv_cell_count; i++) {
         cell_create(&sv_cells[i], i, argv[1 + i]);
         space_heap(&sv_cells[i], argv[1 + i], fork_cell == i);
+        if (snapshot_cell == i) {
+            sv_cells[i].snapshot = 1;
+            space_snapshot_check(&sv_cells[i]);
+        }
     }
     if (sv_cell_count >= 2) {
         /* The boot Channel (docs/m1.md 2.1, section 3): cell 0 holds

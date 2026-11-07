@@ -33,4 +33,14 @@ void space_release_cell(struct cell* c);
  * no room. */
 void space_heap(struct cell* c, const char* path, int fork);
 
+/* snapshot=<cell> (docs/m2.md 1, 5): the cell's RAM is a space of 32
+ * blocks under an id derived from the image path and the cell's index.
+ * space_snapshot_check, at boot: the space from the previous run, if any,
+ * every block read and verified, reported. space_snapshot, at the cell's
+ * exit: every block of its RAM as one transaction, flushed, reported; a
+ * store without room reports that instead. Registers are not in it and
+ * nothing restores it in M2. */
+void space_snapshot_check(struct cell* c);
+void space_snapshot(struct cell* c);
+
 #endif /* SV_SPACE_H */

@@ -239,7 +239,10 @@ anywhere: no packages, no init system, no shell inside the image.
   superblock a post and its photo are gone together), `apps/bench` (the
   M2 numbers of docs/m2.md 7, acceptance 9; each run adds 576 MiB of
   revisions to the store image, which deleting `_build/store.img`
-  wipes).
+  wipes). `snapshot=<cell>` before the images commits that cell's RAM as
+  a space of 32 blocks when it exits and, on the next boot with the
+  flag, reads the previous run's back and says how many verify
+  (acceptance 10); nothing restores it.
 - **Measure:** `apps/hello` prints the synchronous and batched round-trip
   numbers. Record them per section 2.5, naming the Garden image as the host
   and the kernel's page size (4 KiB on the Mac; the Pi uses 16 KiB).
