@@ -1,0 +1,240 @@
+/* lang/lex.c: the lexer of the Garden app language, docs/lang.md section 2,
+ * "Lexical". One pass over the bytes, one token per step, no lookahead
+ * beyond the next byte. The parser is the only reader. */
+#include "lang/lex.h"
+
+static const char* const keywords[T_KW_END - T_KW_FIRST] = {
+    "fn",    "type",  "rec",      "enum",   "global", "persist", "let",    "var",
+    "ref",   "copy",  "if",       "then",   "else",   "for",     "in",     "loop",
+    "while", "break", "continue", "return", "from",   "match",   "assert", "panic",
+    "try",   "go",    "await",    "spawn",  "select", "default", "raw",    "asm",
+    "at",    "align", "section",  "true",   "false",
+};
+
+static int is_lower(char c) {
+    return c >= 'a' && c <= 'z';
+}
+
+static int is_upper(char c) {
+    return c >= 'A' && c <= 'Z';
+}
+
+static int is_digit(char c) {
+    return c >= '0' && c <= '9';
+}
+
+static int is_hex(char c) {
+    return is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+static int is_alnum(char c) {
+    return is_lower(c) || is_upper(c) || is_digit(c);
+}
+
+/* The keyword kind of the lower word at src[off..off+len), or T_LOWER. */
+static uint8_t word_kind(const char* src, uint32_t off, uint32_t len) {
+    for (uint32_t k = 0; k < T_KW_END - T_KW_FIRST; k++) {
+        const char* kw = keywords[k];
+        uint32_t    i = 0;
+        while (i < len && kw[i] != 0 && kw[i] == src[off + i]) {
+            i++;
+        }
+        if (i == len && kw[i] == 0) {
+            return (uint8_t)(T_KW_FIRST + k);
+        }
+    }
+    return T_LOWER;
+}
+
+/* A number: digits, 0x and hex digits, or digits "." digits. Letters right
+ * after it make the whole run one T_ERROR, so that 12ab is reported rather
+ * than read as 12 applied to ab. */
+static uint32_t lex_number(const char* src, uint32_t len, uint32_t i, uint8_t* kind) {
+    uint32_t start = i;
+    *kind = T_INT;
+    if (src[i] == '0' && i + 1 < len && src[i + 1] == 'x') {
+        i += 2;
+        uint32_t digits = i;
+        while (i < len && is_hex(src[i])) {
+            i++;
+        }
+        if (i == digits) {
+            *kind = T_ERROR;
+        }
+    } else {
+        while (i < len && is_digit(src[i])) {
+            i++;
+        }
+        if (i + 1 < len && src[i] == '.' && is_digit(src[i + 1])) {
+            *kind = T_DEC;
+            i++;
+            while (i < len && is_digit(src[i])) {
+                i++;
+            }
+        }
+    }
+    if (i < len && is_alnum(src[i])) {
+        *kind = T_ERROR;
+        while (i < len && is_alnum(src[i])) {
+            i++;
+        }
+    }
+    return i - start;
+}
+
+/* A string from its opening quote to its closing one. A backslash keeps the
+ * byte after it, whatever it is; the renderer copies the text as written.
+ * A line end before the closing quote is an error. */
+static uint32_t lex_string(const char* src, uint32_t len, uint32_t i, uint8_t* kind) {
+    uint32_t start = i;
+    i++;
+    while (i < len && src[i] != '"' && src[i] != '\n') {
+        if (src[i] == '\\' && i + 1 < len && src[i + 1] != '\n') {
+            i++;
+        }
+        i++;
+    }
+    if (i < len && src[i] == '"') {
+        *kind = T_STR;
+        i++;
+    } else {
+        *kind = T_ERROR;
+    }
+    return i - start;
+}
+
+/* One- or two-character punctuation; 0 when c begins none. */
+static uint8_t lex_punct(char c, char next, uint32_t* out_len) {
+    *out_len = 1;
+    switch (c) {
+        case '(': return T_LPAREN;
+        case ')': return T_RPAREN;
+        case '{': return T_LBRACE;
+        case '}': return T_RBRACE;
+        case '[': return T_LBRACKET;
+        case ']': return T_RBRACKET;
+        case ',': return T_COMMA;
+        case ';': return T_SEMI;
+        case '+': return T_PLUS;
+        case '*': return T_STAR;
+        case '/': return T_SLASH;
+        case '%': return T_PERCENT;
+        case '.':
+            if (next == '.') {
+                *out_len = 2;
+                return T_DOTDOT;
+            }
+            return T_DOT;
+        case '=':
+            if (next == '=') {
+                *out_len = 2;
+                return T_EQEQ;
+            }
+            if (next == '>') {
+                *out_len = 2;
+                return T_FATARROW;
+            }
+            return T_EQ;
+        case '-':
+            if (next == '>') {
+                *out_len = 2;
+                return T_ARROW;
+            }
+            return T_MINUS;
+        case '!':
+            if (next == '=') {
+                *out_len = 2;
+                return T_NE;
+            }
+            return T_BANG;
+        case '<':
+            if (next == '=') {
+                *out_len = 2;
+                return T_LE;
+            }
+            return T_LT;
+        case '>':
+            if (next == '=') {
+                *out_len = 2;
+                return T_GE;
+            }
+            return T_GT;
+        case '&':
+            if (next == '&') {
+                *out_len = 2;
+                return T_ANDAND;
+            }
+            return 0;
+        case '|':
+            if (next == '|') {
+                *out_len = 2;
+                return T_OROR;
+            }
+            return T_BAR;
+        default: return 0;
+    }
+}
+
+uint32_t lex(const char* src, uint32_t len, struct tok* toks, uint32_t max) {
+    uint32_t n = 0;
+    uint32_t i = 0;
+    uint32_t line = 1;
+    /* Bound: every step consumes at least one byte or returns. */
+    while (n < max) {
+        while (i < len && (src[i] == ' ' || src[i] == '\t' || src[i] == '\r' || src[i] == '\n')) {
+            if (src[i] == '\n') {
+                line++;
+            }
+            i++;
+        }
+        struct tok* t = &toks[n];
+        t->off = i;
+        t->line = line;
+        t->len = 0;
+        t->kind = T_EOF;
+        if (i == len) {
+            return n + 1;
+        }
+        char c = src[i];
+        char next = i + 1 < len ? src[i + 1] : 0;
+        if (c == '-' && next == '-') {
+            t->kind = T_COMMENT;
+            while (i + t->len < len && src[i + t->len] != '\n') {
+                t->len++;
+            }
+        } else if (is_lower(c)) {
+            while (i + t->len < len && (is_lower(src[i + t->len]) || is_digit(src[i + t->len]))) {
+                t->len++;
+            }
+            t->kind = word_kind(src, i, t->len);
+            if (i + t->len < len && is_upper(src[i + t->len])) {
+                t->kind = T_ERROR; /* a lower word may not contain capitals */
+                while (i + t->len < len && is_alnum(src[i + t->len])) {
+                    t->len++;
+                }
+            }
+        } else if (is_upper(c)) {
+            t->kind = T_UPPER;
+            while (i + t->len < len && is_alnum(src[i + t->len])) {
+                t->len++;
+            }
+        } else if (is_digit(c)) {
+            t->len = lex_number(src, len, i, &t->kind);
+        } else if (c == '"') {
+            t->len = lex_string(src, len, i, &t->kind);
+        } else {
+            t->kind = lex_punct(c, next, &t->len);
+            if (t->kind == 0) {
+                t->kind = T_ERROR;
+                t->len = 1;
+                /* Keep a UTF-8 sequence whole so the message shows the character. */
+                while (i + t->len < len && (src[i + t->len] & 0xC0) == 0x80) {
+                    t->len++;
+                }
+            }
+        }
+        i += t->len;
+        n++;
+    }
+    return 0;
+}

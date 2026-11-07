@@ -86,11 +86,11 @@ type Shape = enum Circle r float | Rect w float, h float | Dot;
 
 fn mul a int, b int -> int = a * b;
 fn area s Shape -> float = match s { Circle r => 3.14 * r * r; Rect w h => w * h; Dot => 0; };
-fn send ch cap Channel, msg view byte, gift opt cap Any;     no arrow: no result
-fn main = { ... };
+fn send ch cap Channel, msg view byte, gift opt cap Any;  -- no arrow: no result
+fn main = { exit 0; };
 
-global count int = 0;                   a global, on a stack of its own
-persist doc Doc 4;                      a persistent root of four blocks (section 3)
+global count int = 0;                   -- a global, on a stack of its own
+persist doc Doc 4;                      -- a persistent root of four blocks (section 3)
 ```
 
 An untyped parameter is a generic one, monomorphized at each use. A
@@ -120,7 +120,7 @@ match e { Pat a b => e; ... };
 return e;  return e from outer;      the latter returns from an enclosing call, checked statically
 assert c;               a fact the compiler may use and a check the program keeps
 panic "message";        ends the cell with a message, through SYS_OP_PANIC
-filter xs { it > 0 }    a trailing block is a function value; params: { a b => a + b }
+filter xs { it > 0; }   a trailing block is a function value; params: { a b => a + b; }
 print "n = " n "\n";    print is the one variadic builtin, statement only
 ```
 
@@ -397,7 +397,7 @@ fn main = {
   let a = go fetch "info_a";             -- start a coroutine; a is a task arr byte
   let b = go fetch "info_b";
   let x, y = await a, b;                 -- suspend until both are done
-  ...
+  -- ...
 };
 
 fn fetch name view byte -> arr byte = {  -- suspends inside; the signature does not say so

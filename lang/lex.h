@@ -1,0 +1,107 @@
+/* lang/lex.h: the tokens of the Garden app language, docs/lang.md section 2,
+ * "Lexical". The lexer turns a whole file into a fixed array of tokens; the
+ * parser (lang/parse.c) reads them and reports what it cannot use. A token
+ * is an offset and a length into the source, never a copy: names, literals
+ * and comments are rendered straight from the source text. */
+#ifndef LANG_LEX_H
+#define LANG_LEX_H
+
+#include <stdint.h>
+
+enum tok_kind {
+    T_EOF,
+    T_ERROR,   /* a character that begins no token, an unterminated string or
+                  a number run into letters; the parser reports it */
+    T_COMMENT, /* "-- ..." to the end of the line, the "--" included */
+    T_LOWER,   /* [a-z][a-z0-9]*: values, functions, primitive types */
+    T_UPPER,   /* [A-Z][a-zA-Z0-9]*: user types and variant constructors */
+    T_INT,     /* decimal digits, or 0x and hex digits */
+    T_DEC,     /* digits "." digits */
+    T_STR,     /* "...", with backslash escapes kept as written */
+    T_LPAREN,
+    T_RPAREN,
+    T_LBRACE,
+    T_RBRACE,
+    T_LBRACKET,
+    T_RBRACKET,
+    T_COMMA,
+    T_SEMI,
+    T_DOT,
+    T_DOTDOT,
+    T_EQ,
+    T_FATARROW, /* => */
+    T_ARROW,    /* -> */
+    T_BAR,      /* | between enum variants */
+    T_PLUS,
+    T_MINUS,
+    T_STAR,
+    T_SLASH,
+    T_PERCENT,
+    T_BANG,
+    T_EQEQ,
+    T_NE,
+    T_LT,
+    T_LE,
+    T_GT,
+    T_GE,
+    T_ANDAND,
+    T_OROR,
+    /* Keywords, in the order of lex.c's table. */
+    T_KW_FIRST,
+    T_FN = T_KW_FIRST,
+    T_TYPE,
+    T_REC,
+    T_ENUM,
+    T_GLOBAL,
+    T_PERSIST,
+    T_LET,
+    T_VAR,
+    T_REF,
+    T_COPY,
+    T_IF,
+    T_THEN,
+    T_ELSE,
+    T_FOR,
+    T_IN,
+    T_LOOP,
+    T_WHILE,
+    T_BREAK,
+    T_CONTINUE,
+    T_RETURN,
+    T_FROM,
+    T_MATCH,
+    T_ASSERT,
+    T_PANIC,
+    T_TRY,
+    T_GO,
+    T_AWAIT,
+    T_SPAWN,
+    T_SELECT,
+    T_DEFAULT,
+    T_RAW,
+    T_ASM,
+    T_AT,
+    T_ALIGN,
+    T_SECTION,
+    T_TRUE,
+    T_FALSE,
+    T_KW_END
+};
+
+struct tok {
+    uint32_t off;  /* byte offset of the first character in the source */
+    uint32_t len;  /* bytes; 0 for T_EOF */
+    uint32_t line; /* 1-based, for messages */
+    uint8_t  kind; /* enum tok_kind */
+};
+
+/* A file is at most this many tokens: a 1 MiB file of one-character tokens
+ * and spaces is 512 Ki tokens; nothing a definition store holds comes close. */
+#define LEX_TOKENS_MAX (1u << 19)
+
+/* Tokenizes src[0..len) into toks, T_EOF last. Returns the count, or 0 when
+ * the file has more than max tokens. Never fails otherwise: what is no token
+ * becomes a T_ERROR token for the parser to report in its own format. */
+uint32_t lex(const char* src, uint32_t len, struct tok* toks, uint32_t max);
+
+#endif

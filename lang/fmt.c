@@ -1,0 +1,621 @@
+/* lang/fmt.c: the canonical rendering of the Garden app language,
+ * docs/lang.md section 2, "Syntax": one definition per unit, on one line
+ * up to 100 columns, otherwise wrapped at statement boundaries with
+ * two-space indentation; a record of more than three fields one field per
+ * line; comments before the definition they belong to. Parentheses come
+ * from precedence, never from the source, so the rendering is a fixed
+ * point: render(parse(render(x))) is render(x).
+ *
+ * Wrapping: a definition is rendered flat first; when the line passes 100
+ * columns it is rendered again with F_WRAP, which breaks every block, match
+ * and select directly inside it one item per line, and each item tries flat
+ * in turn at its own indentation. */
+#include <string.h>
+#include "lang/ast.h"
+
+#define COLUMNS 100u
+#define INDENT  2u
+
+#define F_WRAP 1u /* blocks, matches and selects break, one item per line */
+#define F_NB                                                    \
+    2u /* a "{" would end the expression: a for, while or match \
+          header; a construction or a block gets parentheses */
+#define F_DANGLE                                               \
+    4u /* an if without else gets parentheses: the then branch \
+          of an if with one */
+
+/* Precedence, loosest first; a child whose level is below what its place
+ * needs is parenthesized. An if is open to the right and gets level 0. */
+enum { P_STMT = 0, P_OR, P_AND, P_CMP, P_RANGE, P_ADD, P_MUL, P_UNARY, P_PREFIX, P_APP, P_ATOM };
+
+struct fmt {
+    struct unit* u;
+    uint32_t     line_start; /* u->out offset where the current line began */
+};
+
+/* ---- output ----------------------------------------------------------- */
+
+static void put(struct fmt* f, const char* s, uint32_t len) {
+    struct unit* u = f->u;
+    if (u->out_len + len > OUT_MAX) {
+        u->out_overflow = 1;
+        return;
+    }
+    memcpy(u->out + u->out_len, s, len);
+    u->out_len += len;
+}
+
+static void put_s(struct fmt* f, const char* s) {
+    put(f, s, (uint32_t)strlen(s));
+}
+
+static void put_tok(struct fmt* f, uint32_t tok) {
+    const struct tok* t = &f->u->toks[tok];
+    put(f, f->u->src + t->off, t->len);
+}
+
+static void newline(struct fmt* f, uint32_t indent) {
+    put_s(f, "\n");
+    f->line_start = f->u->out_len;
+    for (uint32_t i = 0; i < indent * INDENT; i++) {
+        put_s(f, " ");
+    }
+}
+
+static uint32_t col(const struct fmt* f) {
+    return f->u->out_len - f->line_start;
+}
+
+static const struct node* at(const struct fmt* f, uint32_t n) {
+    return &f->u->nodes[n];
+}
+
+/* ---- types ------------------------------------------------------------ */
+
+static void fmt_type(struct fmt* f, uint32_t n);
+
+static void fmt_type_list(struct fmt* f, uint32_t n) {
+    for (; n != 0; n = at(f, n)->next) {
+        fmt_type(f, n);
+        if (at(f, n)->next != 0) {
+            put_s(f, ", ");
+        }
+    }
+}
+
+static void fmt_type(struct fmt* f, uint32_t n) {
+    const struct node* t = at(f, n);
+    switch (t->kind) {
+        case N_TPRIM:
+        case N_TNAME: put_tok(f, t->tok); break;
+        case N_TCON:
+            put_tok(f, t->tok);
+            put_s(f, " ");
+            fmt_type(f, t->a);
+            break;
+        case N_TFIX:
+            put_tok(f, t->tok);
+            put_s(f, " ");
+            put_tok(f, at(f, t->a)->tok);
+            put_s(f, " ");
+            fmt_type(f, t->b);
+            break;
+        case N_TFN:
+            put_s(f, "(fn");
+            if (t->a != 0) {
+                put_s(f, " ");
+                fmt_type_list(f, t->a);
+            }
+            if (t->b != 0) {
+                put_s(f, " -> ");
+                fmt_type_list(f, t->b);
+            }
+            put_s(f, ")");
+            break;
+        default: break;
+    }
+}
+
+/* name type, name type: fn parameters and fields, with the leading space. */
+static void fmt_params(struct fmt* f, uint32_t n) {
+    for (; n != 0; n = at(f, n)->next) {
+        put_s(f, " ");
+        put_tok(f, at(f, n)->tok);
+        if (at(f, n)->a != 0) {
+            put_s(f, " ");
+            fmt_type(f, at(f, n)->a);
+        }
+        if (at(f, n)->next != 0) {
+            put_s(f, ",");
+        }
+    }
+}
+
+/* ---- expressions ------------------------------------------------------ */
+
+static int prec(const struct fmt* f, uint32_t n) {
+    const struct node* e = at(f, n);
+    switch (e->kind) {
+        case N_BINARY:
+            switch (f->u->toks[e->tok].kind) {
+                case T_OROR:    return P_OR;
+                case T_ANDAND:  return P_AND;
+                case T_PLUS:
+                case T_MINUS:   return P_ADD;
+                case T_STAR:
+                case T_SLASH:
+                case T_PERCENT: return P_MUL;
+                default:        return P_CMP;
+            }
+        case N_RANGE:    return P_RANGE;
+        case N_UNARY:    return P_UNARY;
+        case N_PREFIX:
+        case N_AWAIT:
+        case N_AT:
+        case N_ASM:
+        case N_MATCH:
+        case N_SELECT:
+        case N_LOOP:
+        case N_WHILE:
+        case N_FOR:      return P_PREFIX;
+        case N_CALL:     return P_APP;
+        case N_IF:
+        case N_IFLET:
+        case N_MULTI:
+        case N_LET:
+        case N_ASSIGN:
+        case N_RETURN:
+        case N_BREAK:
+        case N_CONTINUE:
+        case N_ASSERT:
+        case N_PANIC:    return P_STMT;
+        default:         return P_ATOM;
+    }
+}
+
+static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32_t indent);
+
+/* A statement, an arm or a case with its ";". Flat without F_WRAP; with
+ * it, on a line of its own whose indentation the caller emitted: flat if
+ * it fits, else with its blocks broken. */
+static void fmt_item(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent);
+
+static void fmt_block(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent) {
+    const struct node* b = at(f, n);
+    put_s(f, "{");
+    for (uint32_t p = b->a; p != 0; p = at(f, p)->next) {
+        put_s(f, " ");
+        put_tok(f, at(f, p)->tok);
+        if (at(f, p)->next == 0) {
+            put_s(f, " =>");
+        }
+    }
+    if (b->b == 0) {
+        put_s(f, " }");
+        return;
+    }
+    for (uint32_t s = b->b; s != 0; s = at(f, s)->next) {
+        if (flags & F_WRAP) {
+            newline(f, indent + 1);
+        } else {
+            put_s(f, " ");
+        }
+        fmt_item(f, s, flags, indent + 1);
+    }
+    if (flags & F_WRAP) {
+        newline(f, indent);
+    } else {
+        put_s(f, " ");
+    }
+    put_s(f, "}");
+}
+
+/* The arms of a match or the cases of a select, after the "{". */
+static void fmt_items(struct fmt* f, uint32_t items, uint32_t flags, uint32_t indent) {
+    if (items == 0) {
+        put_s(f, " }");
+        return;
+    }
+    for (uint32_t i = items; i != 0; i = at(f, i)->next) {
+        if (flags & F_WRAP) {
+            newline(f, indent + 1);
+        } else {
+            put_s(f, " ");
+        }
+        fmt_item(f, i, flags, indent + 1);
+    }
+    if (flags & F_WRAP) {
+        newline(f, indent);
+    } else {
+        put_s(f, " ");
+    }
+    put_s(f, "}");
+}
+
+static void fmt_names(struct fmt* f, uint32_t n, const char* sep) {
+    for (; n != 0; n = at(f, n)->next) {
+        put_tok(f, at(f, n)->tok);
+        if (at(f, n)->next != 0) {
+            put_s(f, sep);
+        }
+    }
+}
+
+static void fmt_if(struct fmt* f, const struct node* e, uint32_t flags, uint32_t indent) {
+    uint32_t keep = flags & (F_WRAP | F_NB);
+    put_s(f, "if ");
+    if (e->kind == N_IFLET) {
+        put_s(f, "let ");
+        put_tok(f, e->tok);
+        put_s(f, " = ");
+    }
+    fmt_expr(f, e->a, P_STMT, keep, indent);
+    put_s(f, " then ");
+    fmt_expr(f, e->b, P_STMT, keep | (e->c != 0 ? F_DANGLE : 0), indent);
+    if (e->c != 0) {
+        put_s(f, " else ");
+        fmt_expr(f, e->c, P_STMT, flags, indent);
+    }
+}
+
+static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32_t indent) {
+    const struct node* e = at(f, n);
+    int                paren = prec(f, n) < need;
+    if ((flags & F_NB) && (e->kind == N_CONS || e->kind == N_BLOCK)) {
+        paren = 1;
+    }
+    if ((flags & F_DANGLE) && (e->kind == N_IF || e->kind == N_IFLET) && e->c == 0) {
+        paren = 1;
+    }
+    if (paren) {
+        put_s(f, "(");
+        flags &= ~(F_NB | F_DANGLE);
+    }
+    uint32_t keep = flags & (F_WRAP | F_NB); /* what a closed sub-expression inherits */
+    uint32_t wrap = flags & F_WRAP;
+    switch (e->kind) {
+        case N_INT:
+        case N_DEC:
+        case N_STR:
+        case N_BOOL:
+        case N_NAME: put_tok(f, e->tok); break;
+        case N_MULTI:
+            for (uint32_t a = e->a; a != 0; a = at(f, a)->next) {
+                fmt_expr(f, a, P_STMT, at(f, a)->next != 0 ? keep : flags, indent);
+                if (at(f, a)->next != 0) {
+                    put_s(f, ", ");
+                }
+            }
+            break;
+        case N_FIELD:
+            fmt_expr(f, e->a, P_ATOM, keep, indent);
+            put_s(f, ".");
+            put_tok(f, e->tok);
+            break;
+        case N_INDEX:
+            fmt_expr(f, e->a, P_ATOM, keep, indent);
+            put_s(f, "[");
+            fmt_expr(f, e->b, P_STMT, wrap, indent);
+            put_s(f, "]");
+            break;
+        case N_RANGE:
+            fmt_expr(f, e->a, P_RANGE + 1, keep, indent);
+            put_s(f, "..");
+            fmt_expr(f, e->b, P_RANGE + 1, flags, indent);
+            break;
+        case N_CALL:
+            fmt_expr(f, e->a, P_ATOM, keep, indent);
+            if (e->b == 0) {
+                put_s(f, " ()");
+            }
+            for (uint32_t a = e->b; a != 0; a = at(f, a)->next) {
+                put_s(f, " ");
+                fmt_expr(f, a, P_ATOM, keep, indent);
+            }
+            break;
+        case N_CONS:
+            put_tok(f, e->tok);
+            put_s(f, " {");
+            for (uint32_t a = e->a; a != 0; a = at(f, a)->next) {
+                put_s(f, " ");
+                if (at(f, a)->kind == N_NAMED) {
+                    put_tok(f, at(f, a)->tok);
+                    put_s(f, " = ");
+                    fmt_expr(f, at(f, a)->a, P_STMT, wrap, indent);
+                } else {
+                    fmt_expr(f, a, P_STMT, wrap, indent);
+                }
+                if (at(f, a)->next != 0) {
+                    put_s(f, ",");
+                }
+            }
+            put_s(f, " }");
+            break;
+        case N_BLOCK: fmt_block(f, n, wrap, indent); break;
+        case N_UNARY:
+            put_tok(f, e->tok);
+            fmt_expr(f, e->a, P_UNARY, flags, indent);
+            break;
+        case N_BINARY:
+            fmt_expr(f, e->a, prec(f, n), keep, indent);
+            put_s(f, " ");
+            put_tok(f, e->tok);
+            put_s(f, " ");
+            fmt_expr(f, e->b, prec(f, n) + 1, flags, indent);
+            break;
+        case N_PREFIX:
+            put_tok(f, e->tok);
+            put_s(f, " ");
+            fmt_expr(f, e->a, P_PREFIX, flags, indent);
+            break;
+        case N_AWAIT:
+            put_s(f, "await ");
+            for (uint32_t a = e->a; a != 0; a = at(f, a)->next) {
+                fmt_expr(f, a, P_PREFIX, at(f, a)->next != 0 ? keep : flags, indent);
+                if (at(f, a)->next != 0) {
+                    put_s(f, ", ");
+                }
+            }
+            break;
+        case N_AT:
+            put_s(f, "at ");
+            fmt_expr(f, e->a, P_ATOM, keep, indent);
+            put_s(f, " ");
+            fmt_type(f, e->b);
+            break;
+        case N_ASM:
+            put_s(f, "asm ");
+            put_tok(f, at(f, e->a)->tok);
+            for (uint32_t a = e->b; a != 0; a = at(f, a)->next) {
+                put_s(f, " ");
+                put_tok(f, at(f, a)->tok);
+            }
+            break;
+        case N_IF:
+        case N_IFLET: fmt_if(f, e, flags, indent); break;
+        case N_MATCH:
+            put_s(f, "match ");
+            fmt_expr(f, e->a, P_STMT, wrap | F_NB, indent);
+            put_s(f, " {");
+            fmt_items(f, e->b, wrap, indent);
+            break;
+        case N_SELECT:
+            put_s(f, "select {");
+            fmt_items(f, e->a, wrap, indent);
+            break;
+        case N_LOOP:
+            put_s(f, "loop ");
+            fmt_block(f, e->a, wrap, indent);
+            break;
+        case N_WHILE:
+            put_s(f, "while ");
+            fmt_expr(f, e->a, P_STMT, wrap | F_NB, indent);
+            put_s(f, " ");
+            fmt_block(f, e->b, wrap, indent);
+            break;
+        case N_FOR:
+            put_s(f, "for ");
+            put_tok(f, e->tok);
+            put_s(f, " in ");
+            fmt_expr(f, e->a, P_STMT, wrap | F_NB, indent);
+            put_s(f, " ");
+            fmt_block(f, e->b, wrap, indent);
+            break;
+        case N_LET:
+            put_tok(f, e->tok);
+            put_s(f, " ");
+            fmt_names(f, e->a, ", ");
+            put_s(f, " = ");
+            fmt_expr(f, e->b, P_STMT, flags, indent);
+            break;
+        case N_ASSIGN:
+            fmt_expr(f, e->a, P_STMT, keep, indent);
+            put_s(f, " = ");
+            fmt_expr(f, e->b, P_STMT, flags, indent);
+            break;
+        case N_RETURN:
+            put_s(f, "return");
+            if (e->a != 0) {
+                put_s(f, " ");
+                fmt_expr(f, e->a, P_STMT, e->b != 0 ? keep : flags, indent);
+            }
+            if (e->b != 0) {
+                put_s(f, " from ");
+                put_tok(f, at(f, e->b)->tok);
+            }
+            break;
+        case N_BREAK:    put_s(f, "break"); break;
+        case N_CONTINUE: put_s(f, "continue"); break;
+        case N_ASSERT:
+            put_s(f, "assert ");
+            fmt_expr(f, e->a, P_STMT, flags, indent);
+            break;
+        case N_PANIC:
+            put_s(f, "panic ");
+            fmt_expr(f, e->a, P_STMT, flags, indent);
+            break;
+        default: break;
+    }
+    if (paren) {
+        put_s(f, ")");
+    }
+}
+
+/* The head of an arm or a case: "Pat a b => ", "recv ch x => ", "send ch v
+ * => ", "default => "; a statement has none. */
+static void fmt_item_head(struct fmt* f, const struct node* e, uint32_t indent) {
+    switch (e->kind) {
+        case N_ARM:
+            put_tok(f, e->tok);
+            for (uint32_t a = e->a; a != 0; a = at(f, a)->next) {
+                put_s(f, " ");
+                put_tok(f, at(f, a)->tok);
+            }
+            put_s(f, " => ");
+            break;
+        case N_CASE:
+            put_tok(f, e->tok);
+            if (e->a != 0) {
+                put_s(f, " ");
+                fmt_expr(f, e->a, P_ATOM, 0, indent);
+                put_s(f, " ");
+                fmt_expr(f, e->b, P_ATOM, 0, indent);
+            }
+            put_s(f, " => ");
+            break;
+        default: break;
+    }
+}
+
+static void fmt_item(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent) {
+    const struct node* e = at(f, n);
+    uint32_t           body = e->kind == N_ARM ? e->b : e->kind == N_CASE ? e->c : n;
+    uint32_t           mark = f->u->out_len;
+    fmt_item_head(f, e, indent);
+    fmt_expr(f, body, P_STMT, 0, indent);
+    put_s(f, ";");
+    if (!(flags & F_WRAP) || col(f) <= COLUMNS) {
+        return;
+    }
+    f->u->out_len = mark;
+    fmt_item_head(f, e, indent);
+    fmt_expr(f, body, P_STMT, F_WRAP, indent);
+    put_s(f, ";");
+}
+
+/* ---- definitions ------------------------------------------------------ */
+
+static void fmt_comment(struct fmt* f, uint32_t n) {
+    const struct tok* t = &f->u->toks[at(f, n)->tok];
+    const char*       s = f->u->src + t->off + 2; /* after "--" */
+    uint32_t          len = t->len - 2;
+    while (len > 0 && (s[0] == ' ' || s[0] == '\t')) {
+        s++;
+        len--;
+    }
+    while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r')) {
+        len--;
+    }
+    put_s(f, "--");
+    if (len > 0) {
+        put_s(f, " ");
+        put(f, s, len);
+    }
+    newline(f, 0);
+}
+
+static void fmt_fields(struct fmt* f, uint32_t fields, int broken) {
+    if (!broken) {
+        fmt_params(f, fields);
+        return;
+    }
+    for (uint32_t p = fields; p != 0; p = at(f, p)->next) {
+        newline(f, 1);
+        put_tok(f, at(f, p)->tok);
+        put_s(f, " ");
+        fmt_type(f, at(f, p)->a);
+        if (at(f, p)->next != 0) {
+            put_s(f, ",");
+        }
+    }
+}
+
+static void fmt_type_def(struct fmt* f, const struct node* d) {
+    const struct node* body = at(f, d->a);
+    put_s(f, "type ");
+    put_tok(f, d->tok);
+    put_s(f, " = ");
+    if (body->kind == N_REC) {
+        uint32_t count = 0;
+        for (uint32_t p = body->a; p != 0; p = at(f, p)->next) {
+            count++;
+        }
+        put_s(f, "rec");
+        fmt_fields(f, body->a, count > 3);
+    } else {
+        put_s(f, "enum ");
+        for (uint32_t v = body->a; v != 0; v = at(f, v)->next) {
+            put_tok(f, at(f, v)->tok);
+            fmt_params(f, at(f, v)->a);
+            if (at(f, v)->next != 0) {
+                put_s(f, " | ");
+            }
+        }
+    }
+    put_s(f, ";");
+}
+
+/* The header of a fn or global and its body, flat or wrapped. */
+static void fmt_def_body(struct fmt* f, const struct node* d, uint32_t flags) {
+    if (d->kind == N_FN) {
+        if (d->flags & NF_RAW) {
+            put_s(f, "raw ");
+        }
+        put_s(f, "fn ");
+        put_tok(f, d->tok);
+        fmt_params(f, d->a);
+        if (d->b != 0) {
+            put_s(f, " -> ");
+            fmt_type_list(f, d->b);
+        }
+    } else {
+        put_s(f, "global ");
+        put_tok(f, d->tok);
+        put_s(f, " ");
+        fmt_type(f, d->a);
+        for (uint32_t a = d->c; a != 0; a = at(f, a)->next) {
+            put_s(f, at(f, a)->kind == N_ALIGN ? " align " : " section ");
+            put_tok(f, at(f, at(f, a)->a)->tok);
+        }
+    }
+    uint32_t body = d->kind == N_FN ? d->c : d->b;
+    if (body != 0) {
+        put_s(f, " = ");
+        fmt_expr(f, body, P_STMT, flags, 0);
+    }
+    put_s(f, ";");
+}
+
+static void fmt_def(struct fmt* f, uint32_t n) {
+    const struct node* d = at(f, n);
+    for (uint32_t c = d->d; c != 0; c = at(f, c)->next) {
+        fmt_comment(f, c);
+    }
+    switch (d->kind) {
+        case N_TYPE: fmt_type_def(f, d); break;
+        case N_PERSIST:
+            put_s(f, "persist ");
+            put_tok(f, d->tok);
+            put_s(f, " ");
+            put_tok(f, at(f, d->a)->tok);
+            put_s(f, " ");
+            put_tok(f, at(f, d->b)->tok);
+            put_s(f, ";");
+            break;
+        default: {
+            uint32_t mark = f->u->out_len;
+            fmt_def_body(f, d, 0);
+            if (col(f) > COLUMNS) {
+                f->u->out_len = mark;
+                fmt_def_body(f, d, F_WRAP);
+            }
+            break;
+        }
+    }
+    newline(f, 0);
+}
+
+void fmt_unit(struct unit* u) {
+    struct fmt f;
+    f.u = u;
+    f.line_start = 0;
+    u->out_len = 0;
+    u->out_overflow = 0;
+    const struct node* root = &u->nodes[u->root];
+    for (uint32_t d = root->a; d != 0; d = u->nodes[d].next) {
+        fmt_def(&f, d);
+    }
+    for (uint32_t c = root->b; c != 0; c = u->nodes[c].next) {
+        fmt_comment(&f, c);
+    }
+}

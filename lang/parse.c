@@ -1,0 +1,1336 @@
+/* lang/parse.c: the parser of the Garden app language, the grammar of
+ * docs/lang.md section 2 by recursive descent with a nesting limit. Every
+ * function returns a node index, 0 on failure after reporting one line in
+ * the format of lang.md section 5; the caller returns 0 in turn. After an
+ * error the parser skips to the next definition (a ";" followed by fn,
+ * type, global, persist or raw) and goes on, so a file reports one error
+ * per wrong definition.
+ *
+ * Decisions where lang.md leaves the grammar open are marked "Decision:".
+ */
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#include "lang/ast.h"
+
+struct parser {
+    struct unit* u;
+    uint32_t     pos;          /* the current token */
+    uint32_t     depth;        /* nesting of expressions, blocks and types */
+    uint32_t     def;          /* the definition being parsed, 0 between them */
+    uint32_t     stmt;         /* the statement index for messages, 0 in a header */
+    int          top;          /* the next block is the definition's outermost one */
+    int          nobrace;      /* a "{" ends the expression: for, while, match headers */
+    int          failed;       /* the current definition failed; unwinding */
+    int          fatal;        /* a limit was hit; the parse stops */
+    uint32_t     pending_head; /* comments not yet owned by a definition */
+    uint32_t     pending_tail;
+    uint32_t     def_tail; /* the tail of the current definition's comments */
+    uint32_t     errors;
+};
+
+/* ---- tokens --------------------------------------------------------- */
+
+static const struct tok* tok_at(const struct parser* p, uint32_t i) {
+    if (i >= p->u->tok_count) {
+        i = p->u->tok_count - 1; /* T_EOF */
+    }
+    return &p->u->toks[i];
+}
+
+static uint8_t kind(const struct parser* p) {
+    if (p->failed) {
+        return T_EOF; /* ends every loop while unwinding */
+    }
+    return tok_at(p, p->pos)->kind;
+}
+
+static uint8_t kind_at(const struct parser* p, uint32_t i) {
+    return tok_at(p, i)->kind;
+}
+
+static int tok_is_word(const struct parser* p, uint32_t i, const char* word) {
+    const struct tok* t = tok_at(p, i);
+    return t->kind == T_LOWER && t->len == strlen(word)
+        && memcmp(p->u->src + t->off, word, t->len) == 0;
+}
+
+static void append(struct parser* p, uint32_t* head, uint32_t* tail, uint32_t n) {
+    if (n == 0) {
+        return; /* a failed node; the caller is unwinding */
+    }
+    if (*head == 0) {
+        *head = n;
+    } else {
+        p->u->nodes[*tail].next = n;
+    }
+    *tail = n;
+}
+
+/* ---- errors ----------------------------------------------------------- */
+
+static void report(struct parser* p, int code, const char* what, const char* fmt, ...) {
+    if (p->failed) {
+        return; /* one line per failed definition */
+    }
+    p->failed = 1;
+    p->errors++;
+    fprintf(stderr, "E%03d ", code);
+    const struct node* d = p->def != 0 ? &p->u->nodes[p->def] : NULL;
+    if (d != NULL && d->tok != 0) {
+        const struct tok* t = tok_at(p, d->tok);
+        fprintf(stderr, "%.*s", (int)t->len, p->u->src + t->off);
+    } else {
+        fputs("?", stderr);
+    }
+    fprintf(stderr, ":%u %s ", p->stmt, what);
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    fputc('\n', stderr);
+}
+
+/* "expected X, got Y", where Y is the current token. */
+static void unexpected(struct parser* p, const char* expected) {
+    const struct tok* t = tok_at(p, p->pos);
+    switch (t->kind) {
+        case T_EOF:   report(p, 1, "Unexpected", "expected %s, got end of file", expected); break;
+        case T_STR:   report(p, 1, "Unexpected", "expected %s, got a string", expected); break;
+        case T_ERROR: {
+            const char* s = p->u->src + t->off;
+            if (s[0] == '"') {
+                report(p, 2, "Lexical", "unterminated string");
+            } else if (s[0] >= '0' && s[0] <= '9') {
+                report(p, 2, "Lexical", "bad number \"%.*s\"", (int)t->len, s);
+            } else if (s[0] >= 'a' && s[0] <= 'z') {
+                report(p, 2, "Lexical", "bad word \"%.*s\"", (int)t->len, s);
+            } else {
+                report(p, 2, "Lexical", "bad character \"%.*s\"", (int)t->len, s);
+            }
+            break;
+        }
+        default: {
+            uint32_t n = t->len < 32 ? t->len : 32;
+            report(
+                p,
+                1,
+                "Unexpected",
+                "expected %s, got \"%.*s\"",
+                expected,
+                (int)n,
+                p->u->src + t->off);
+            break;
+        }
+    }
+}
+
+/* ---- the cursor ------------------------------------------------------- */
+
+/* Gives the comments at the cursor to the current definition, or to the
+ * pending list between definitions, and moves past them. With a line, only
+ * the comments on that line. */
+static void collect_comments(struct parser* p, uint32_t line) {
+    while (kind_at(p, p->pos) == T_COMMENT && (line == 0 || tok_at(p, p->pos)->line == line)) {
+        if (p->u->node_count == AST_NODES_MAX) {
+            report(p, 4, "Limit", "more than %u nodes", AST_NODES_MAX);
+            p->fatal = 1;
+            return;
+        }
+        uint32_t     c = p->u->node_count++;
+        struct node* n = &p->u->nodes[c];
+        memset(n, 0, sizeof *n);
+        n->kind = N_COMMENT;
+        n->tok = p->pos;
+        if (p->def != 0) {
+            append(p, &p->u->nodes[p->def].d, &p->def_tail, c);
+        } else {
+            append(p, &p->pending_head, &p->pending_tail, c);
+        }
+        p->pos++;
+    }
+}
+
+/* Moves past the current token and the comments after it. */
+static void advance(struct parser* p) {
+    if (p->failed) {
+        return;
+    }
+    p->pos++;
+    collect_comments(p, 0);
+}
+
+static int accept(struct parser* p, uint8_t k) {
+    if (kind(p) != k) {
+        return 0;
+    }
+    advance(p);
+    return 1;
+}
+
+/* Consumes a token of kind k and returns its index, or reports and returns 0. */
+static uint32_t expect(struct parser* p, uint8_t k, const char* what) {
+    if (kind(p) != k) {
+        unexpected(p, what);
+        return 0;
+    }
+    uint32_t i = p->pos;
+    advance(p);
+    return i;
+}
+
+static uint32_t node(struct parser* p, uint8_t k, uint32_t tok) {
+    if (p->failed) {
+        return 0;
+    }
+    if (p->u->node_count == AST_NODES_MAX) {
+        report(p, 4, "Limit", "more than %u nodes", AST_NODES_MAX);
+        p->fatal = 1;
+        return 0;
+    }
+    uint32_t     i = p->u->node_count++;
+    struct node* n = &p->u->nodes[i];
+    memset(n, 0, sizeof *n);
+    n->kind = k;
+    n->tok = tok;
+    return i;
+}
+
+/* A leaf whose text is the current token. */
+static uint32_t leaf(struct parser* p, uint8_t k) {
+    uint32_t n = node(p, k, p->pos);
+    advance(p);
+    return n;
+}
+
+static int enter(struct parser* p) {
+    if (p->depth == PARSE_DEPTH_MAX) {
+        report(p, 3, "Nesting", "deeper than %u", PARSE_DEPTH_MAX);
+        return 0;
+    }
+    p->depth++;
+    return 1;
+}
+
+static void leave(struct parser* p) {
+    p->depth--;
+}
+
+/* ---- types ------------------------------------------------------------ */
+
+static const char* const prim_types[] = {
+    "int", "byte", "float", "bool", "i8", "i16", "i32", "u16", "u32", "u64", "f32", "cell",
+};
+static const char* const con_types[] = {
+    "arr", "vec", "view", "ref", "link", "opt", "packed", "cap", "chan", "task",
+};
+
+static int word_in(const struct parser* p, uint32_t i, const char* const* words, uint32_t count) {
+    for (uint32_t k = 0; k < count; k++) {
+        if (tok_is_word(p, i, words[k])) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static uint32_t parse_type(struct parser* p);
+
+/* Types separated by commas: the parameters of a fn type and the results
+ * after "->", which must be at least one. Decision: a fn type names no
+ * parameters, since a block's parameters are named where the block is
+ * written ({ a b => ... }). */
+static uint32_t parse_type_list(struct parser* p, uint32_t* head, int required) {
+    uint32_t tail = 0;
+    *head = 0;
+    if (kind(p) != T_LOWER && kind(p) != T_UPPER && kind(p) != T_LPAREN && kind(p) != T_REF) {
+        if (required) {
+            unexpected(p, "a type");
+            return 0;
+        }
+        return 1; /* empty */
+    }
+    do {
+        uint32_t t = parse_type(p);
+        if (t == 0) {
+            return 0;
+        }
+        append(p, head, &tail, t);
+    } while (accept(p, T_COMMA));
+    return 1;
+}
+
+static uint32_t parse_type(struct parser* p) {
+    if (!enter(p)) {
+        return 0;
+    }
+    uint32_t n = 0;
+    switch (kind(p)) {
+        case T_UPPER: n = leaf(p, N_TNAME); break;
+        case T_REF: /* ref is a keyword as a prefix and a constructor as a type */
+        case T_LOWER:
+            if (word_in(p, p->pos, prim_types, sizeof prim_types / sizeof prim_types[0])) {
+                n = leaf(p, N_TPRIM);
+            } else if (
+                kind(p) == T_REF
+                || word_in(p, p->pos, con_types, sizeof con_types / sizeof con_types[0]))
+            {
+                n = leaf(p, N_TCON);
+                uint32_t arg = parse_type(p);
+                if (arg == 0) {
+                    n = 0;
+                } else {
+                    p->u->nodes[n].a = arg;
+                }
+            } else if (tok_is_word(p, p->pos, "fix") || tok_is_word(p, p->pos, "bound")) {
+                n = leaf(p, N_TFIX);
+                uint32_t count = kind(p) == T_INT ? leaf(p, N_INT) : 0;
+                if (count == 0) {
+                    unexpected(p, "a count");
+                    n = 0;
+                    break;
+                }
+                uint32_t elem = parse_type(p);
+                if (elem == 0) {
+                    n = 0;
+                } else {
+                    p->u->nodes[n].a = count;
+                    p->u->nodes[n].b = elem;
+                }
+            } else {
+                const struct tok* t = tok_at(p, p->pos);
+                report(
+                    p, 5, "UnknownType", "\"%.*s\" is not a type", (int)t->len, p->u->src + t->off);
+            }
+            break;
+        case T_LPAREN: {
+            n = node(p, N_TFN, p->pos);
+            advance(p);
+            if (expect(p, T_FN, "\"fn\"") == 0) {
+                n = 0;
+                break;
+            }
+            uint32_t params = 0;
+            uint32_t results = 0;
+            if (parse_type_list(p, &params, 0) == 0) {
+                n = 0;
+                break;
+            }
+            if (accept(p, T_ARROW) && parse_type_list(p, &results, 1) == 0) {
+                n = 0;
+                break;
+            }
+            if (expect(p, T_RPAREN, "\")\"") == 0) {
+                n = 0;
+                break;
+            }
+            p->u->nodes[n].a = params;
+            p->u->nodes[n].b = results;
+            break;
+        }
+        default: unexpected(p, "a type"); break;
+    }
+    leave(p);
+    return n;
+}
+
+/* ---- definitions ------------------------------------------------------ */
+
+/* name [type] (, name [type])*: fn parameters, record fields, variant
+ * fields. A type is absent when the next token ends the parameter; only
+ * fn parameters may lack one (a generic parameter, lang.md 2). */
+static int parse_params(struct parser* p, uint32_t* head, int typed) {
+    uint32_t tail = 0;
+    *head = 0;
+    while (kind(p) == T_LOWER) {
+        uint32_t n = leaf(p, N_PARAM);
+        uint8_t  k = kind(p);
+        int      ends = k == T_COMMA || k == T_ARROW || k == T_EQ || k == T_SEMI || k == T_BAR
+                     || k == T_RPAREN;
+        if (!ends || typed) {
+            uint32_t t = parse_type(p);
+            if (t == 0) {
+                return 0;
+            }
+            p->u->nodes[n].a = t;
+        }
+        append(p, head, &tail, n);
+        if (!accept(p, T_COMMA)) {
+            return 1;
+        }
+        if (kind(p) != T_LOWER) {
+            unexpected(p, "a parameter");
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static uint32_t parse_expr(struct parser* p);
+static uint32_t parse_values(struct parser* p);
+
+static uint32_t parse_fn(struct parser* p, uint32_t d) {
+    advance(p); /* fn */
+    uint32_t name = expect(p, T_LOWER, "a name");
+    if (name == 0) {
+        return 0;
+    }
+    struct node* n = &p->u->nodes[d];
+    n->tok = name;
+    uint32_t params = 0;
+    uint32_t results = 0;
+    if (parse_params(p, &params, 0) == 0) {
+        return 0;
+    }
+    if (accept(p, T_ARROW) && parse_type_list(p, &results, 1) == 0) {
+        return 0;
+    }
+    uint32_t body = 0;
+    if (accept(p, T_EQ)) {
+        p->stmt = 1;
+        p->top = kind(p) == T_LBRACE;
+        body = parse_values(p);
+        p->top = 0;
+        if (body == 0) {
+            return 0;
+        }
+    }
+    n = &p->u->nodes[d];
+    n->a = params;
+    n->b = results;
+    n->c = body;
+    return d;
+}
+
+static uint32_t parse_variant(struct parser* p) {
+    uint32_t v = node(p, N_VARIANT, p->pos);
+    if (expect(p, T_UPPER, "a variant") == 0) {
+        return 0;
+    }
+    uint32_t fields = 0;
+    if (parse_params(p, &fields, 1) == 0) {
+        return 0;
+    }
+    p->u->nodes[v].a = fields;
+    return v;
+}
+
+static uint32_t parse_type_def(struct parser* p, uint32_t d) {
+    advance(p); /* type */
+    uint32_t name = expect(p, T_UPPER, "a type name");
+    if (name == 0) {
+        return 0;
+    }
+    p->u->nodes[d].tok = name;
+    if (expect(p, T_EQ, "\"=\"") == 0) {
+        return 0;
+    }
+    uint32_t body = 0;
+    if (kind(p) == T_REC) {
+        body = leaf(p, N_REC);
+        uint32_t fields = 0;
+        if (parse_params(p, &fields, 1) == 0) {
+            return 0;
+        }
+        p->u->nodes[body].a = fields;
+    } else if (kind(p) == T_ENUM) {
+        body = leaf(p, N_ENUM);
+        uint32_t head = 0;
+        uint32_t tail = 0;
+        do {
+            uint32_t v = parse_variant(p);
+            if (v == 0) {
+                return 0;
+            }
+            append(p, &head, &tail, v);
+        } while (accept(p, T_BAR));
+        p->u->nodes[body].a = head;
+    } else {
+        unexpected(p, "\"rec\" or \"enum\"");
+        return 0;
+    }
+    p->u->nodes[d].a = body;
+    return d;
+}
+
+/* Decision: align and section follow the type, in that order, each at most
+ * once; the initializer may be absent, which is zero. */
+static uint32_t parse_global(struct parser* p, uint32_t d) {
+    advance(p); /* global */
+    uint32_t name = expect(p, T_LOWER, "a name");
+    if (name == 0) {
+        return 0;
+    }
+    p->u->nodes[d].tok = name;
+    uint32_t type = parse_type(p);
+    if (type == 0) {
+        return 0;
+    }
+    uint32_t attrs = 0;
+    uint32_t tail = 0;
+    if (kind(p) == T_ALIGN) {
+        uint32_t a = leaf(p, N_ALIGN);
+        if (kind(p) != T_INT) {
+            unexpected(p, "an alignment");
+            return 0;
+        }
+        p->u->nodes[a].a = leaf(p, N_INT);
+        append(p, &attrs, &tail, a);
+    }
+    if (kind(p) == T_SECTION) {
+        uint32_t s = leaf(p, N_SECTION);
+        if (kind(p) != T_STR) {
+            unexpected(p, "a section name");
+            return 0;
+        }
+        p->u->nodes[s].a = leaf(p, N_STR);
+        append(p, &attrs, &tail, s);
+    }
+    uint32_t init = 0;
+    if (accept(p, T_EQ)) {
+        p->stmt = 1;
+        init = parse_expr(p);
+        if (init == 0) {
+            return 0;
+        }
+    }
+    struct node* n = &p->u->nodes[d];
+    n->a = type;
+    n->b = init;
+    n->c = attrs;
+    return d;
+}
+
+static uint32_t parse_persist(struct parser* p, uint32_t d) {
+    advance(p); /* persist */
+    uint32_t name = expect(p, T_LOWER, "a name");
+    if (name == 0) {
+        return 0;
+    }
+    p->u->nodes[d].tok = name;
+    if (kind(p) != T_UPPER) {
+        unexpected(p, "a type name");
+        return 0;
+    }
+    uint32_t type = leaf(p, N_TNAME);
+    if (kind(p) != T_INT) {
+        unexpected(p, "a block count");
+        return 0;
+    }
+    uint32_t count = leaf(p, N_INT);
+    p->u->nodes[d].a = type;
+    p->u->nodes[d].b = count;
+    return d;
+}
+
+/* ---- expressions ------------------------------------------------------ */
+
+static uint32_t parse_stmt(struct parser* p);
+static uint32_t parse_block(struct parser* p);
+
+/* Whether the current token can begin an atom: a literal, a name, "(" or a
+ * block; a block does not in a for, while or match header. */
+static int starts_atom(const struct parser* p) {
+    switch (kind(p)) {
+        case T_LOWER:
+        case T_UPPER:
+        case T_INT:
+        case T_DEC:
+        case T_STR:
+        case T_TRUE:
+        case T_FALSE:
+        case T_LPAREN: return 1;
+        case T_LBRACE: return !p->nobrace;
+        default:       return 0;
+    }
+}
+
+/* Whether the current token can begin an expression: an atom, a unary
+ * operator or a keyword form. */
+static int starts_expr(const struct parser* p) {
+    switch (kind(p)) {
+        case T_MINUS:
+        case T_BANG:
+        case T_TRY:
+        case T_REF:
+        case T_COPY:
+        case T_GO:
+        case T_SPAWN:
+        case T_AWAIT:
+        case T_AT:
+        case T_ASM:
+        case T_IF:
+        case T_MATCH:
+        case T_SELECT:
+        case T_LOOP:
+        case T_WHILE:
+        case T_FOR:    return 1;
+        default:       return starts_atom(p);
+    }
+}
+
+/* Item { 1, 0 } or Item { id = 1, w = 0 }, after the type name. */
+static uint32_t parse_cons(struct parser* p, uint32_t name) {
+    uint32_t c = node(p, N_CONS, name);
+    advance(p); /* { */
+    int saved = p->nobrace;
+    p->nobrace = 0;
+    uint32_t head = 0;
+    uint32_t tail = 0;
+    while (kind(p) != T_RBRACE && kind(p) != T_EOF) {
+        uint32_t e = parse_expr(p);
+        if (e == 0) {
+            return 0;
+        }
+        if (kind(p) == T_EQ) {
+            if (p->u->nodes[e].kind != N_NAME || kind_at(p, p->u->nodes[e].tok) != T_LOWER) {
+                unexpected(p, "\",\" or \"}\"");
+                return 0;
+            }
+            uint32_t named = node(p, N_NAMED, p->u->nodes[e].tok);
+            advance(p); /* = */
+            uint32_t v = parse_expr(p);
+            if (v == 0) {
+                return 0;
+            }
+            p->u->nodes[named].a = v;
+            e = named;
+        }
+        append(p, &head, &tail, e);
+        if (!accept(p, T_COMMA)) {
+            break;
+        }
+    }
+    p->nobrace = saved;
+    if (expect(p, T_RBRACE, "\"}\"") == 0) {
+        return 0;
+    }
+    p->u->nodes[c].a = head;
+    return c;
+}
+
+/* A literal, a name, a construction, a parenthesized expression or a block,
+ * with any number of .field and [index] after it. */
+static uint32_t parse_atom(struct parser* p) {
+    uint32_t n = 0;
+    switch (kind(p)) {
+        case T_INT:   n = leaf(p, N_INT); break;
+        case T_DEC:   n = leaf(p, N_DEC); break;
+        case T_STR:   n = leaf(p, N_STR); break;
+        case T_TRUE:
+        case T_FALSE: n = leaf(p, N_BOOL); break;
+        case T_LOWER: n = leaf(p, N_NAME); break;
+        case T_UPPER:
+            n = leaf(p, N_NAME);
+            if (kind(p) == T_LBRACE && !p->nobrace) {
+                n = parse_cons(p, p->u->nodes[n].tok);
+            }
+            break;
+        case T_LPAREN: {
+            if (!enter(p)) {
+                return 0;
+            }
+            advance(p);
+            int saved = p->nobrace;
+            p->nobrace = 0;
+            n = parse_expr(p);
+            p->nobrace = saved;
+            if (n != 0 && expect(p, T_RPAREN, "\")\"") == 0) {
+                n = 0;
+            }
+            leave(p);
+            break;
+        }
+        case T_LBRACE: n = parse_block(p); break;
+        default:       unexpected(p, "an expression"); return 0;
+    }
+    while (n != 0 && (kind(p) == T_DOT || kind(p) == T_LBRACKET)) {
+        if (kind(p) == T_DOT) {
+            advance(p);
+            uint32_t f = expect(p, T_LOWER, "a field name");
+            if (f == 0) {
+                return 0;
+            }
+            uint32_t m = node(p, N_FIELD, f);
+            p->u->nodes[m].a = n;
+            n = m;
+        } else {
+            if (!enter(p)) {
+                return 0;
+            }
+            uint32_t m = node(p, N_INDEX, p->pos);
+            advance(p);
+            int saved = p->nobrace;
+            p->nobrace = 0;
+            uint32_t i = parse_expr(p);
+            p->nobrace = saved;
+            if (i == 0 || expect(p, T_RBRACKET, "\"]\"") == 0) {
+                return 0;
+            }
+            p->u->nodes[m].a = n;
+            p->u->nodes[m].b = i;
+            n = m;
+            leave(p);
+        }
+    }
+    return n;
+}
+
+/* Application by juxtaposition: f a b, or f () for no arguments. The head
+ * and the arguments are atoms; a keyword form is parenthesized. */
+static uint32_t parse_app(struct parser* p) {
+    uint32_t head = parse_atom(p);
+    if (head == 0) {
+        return 0;
+    }
+    if (kind(p) == T_LPAREN && kind_at(p, p->pos + 1) == T_RPAREN) {
+        uint32_t c = node(p, N_CALL, p->pos);
+        advance(p);
+        advance(p);
+        p->u->nodes[c].a = head;
+        return c;
+    }
+    uint32_t args = 0;
+    uint32_t tail = 0;
+    while (starts_atom(p)) {
+        uint32_t a = parse_atom(p);
+        if (a == 0) {
+            return 0;
+        }
+        append(p, &args, &tail, a);
+    }
+    if (args == 0) {
+        return head;
+    }
+    uint32_t c = node(p, N_CALL, p->u->nodes[head].tok);
+    p->u->nodes[c].a = head;
+    p->u->nodes[c].b = args;
+    return c;
+}
+
+static uint32_t parse_if(struct parser* p) {
+    uint32_t n;
+    advance(p); /* if */
+    if (kind(p) == T_LET) {
+        advance(p);
+        uint32_t name = expect(p, T_LOWER, "a name");
+        if (name == 0 || expect(p, T_EQ, "\"=\"") == 0) {
+            return 0;
+        }
+        n = node(p, N_IFLET, name);
+    } else {
+        n = node(p, N_IF, p->pos);
+    }
+    uint32_t cond = parse_expr(p);
+    if (cond == 0 || expect(p, T_THEN, "\"then\"") == 0) {
+        return 0;
+    }
+    uint32_t then = parse_stmt(p);
+    if (then == 0) {
+        return 0;
+    }
+    uint32_t els = 0;
+    if (accept(p, T_ELSE)) {
+        els = parse_stmt(p);
+        if (els == 0) {
+            return 0;
+        }
+    }
+    struct node* m = &p->u->nodes[n];
+    m->a = cond;
+    m->b = then;
+    m->c = els;
+    return n;
+}
+
+/* The expression between a keyword and the "{" of its body. */
+static uint32_t parse_header(struct parser* p) {
+    int saved = p->nobrace;
+    p->nobrace = 1;
+    uint32_t e = parse_expr(p);
+    p->nobrace = saved;
+    return e;
+}
+
+/* Pat a b => stmt; one arm. Decision: a pattern is a constructor and the
+ * names it binds, flat; nothing else is matched on. */
+static uint32_t parse_arm(struct parser* p) {
+    uint32_t arm = node(p, N_ARM, p->pos);
+    if (expect(p, T_UPPER, "a constructor") == 0) {
+        return 0;
+    }
+    uint32_t names = 0;
+    uint32_t tail = 0;
+    while (kind(p) == T_LOWER) {
+        append(p, &names, &tail, leaf(p, N_NAME));
+    }
+    if (expect(p, T_FATARROW, "\"=>\"") == 0) {
+        return 0;
+    }
+    uint32_t body = parse_stmt(p);
+    if (body == 0 || expect(p, T_SEMI, "\";\"") == 0) {
+        return 0;
+    }
+    p->u->nodes[arm].a = names;
+    p->u->nodes[arm].b = body;
+    return arm;
+}
+
+static uint32_t parse_match(struct parser* p) {
+    uint32_t n = node(p, N_MATCH, p->pos);
+    advance(p);
+    uint32_t e = parse_header(p);
+    if (e == 0 || expect(p, T_LBRACE, "\"{\"") == 0 || !enter(p)) {
+        return 0;
+    }
+    int saved = p->nobrace;
+    p->nobrace = 0;
+    uint32_t arms = 0;
+    uint32_t tail = 0;
+    while (kind(p) != T_RBRACE && kind(p) != T_EOF) {
+        uint32_t arm = parse_arm(p);
+        if (arm == 0) {
+            return 0;
+        }
+        append(p, &arms, &tail, arm);
+    }
+    p->nobrace = saved;
+    if (expect(p, T_RBRACE, "\"}\"") == 0) {
+        return 0;
+    }
+    leave(p);
+    p->u->nodes[n].a = e;
+    p->u->nodes[n].b = arms;
+    return n;
+}
+
+/* recv ch x => stmt; send ch v => stmt; default => stmt; one case. */
+static uint32_t parse_case(struct parser* p) {
+    uint32_t c = node(p, N_CASE, p->pos);
+    uint32_t chan = 0;
+    uint32_t arg = 0;
+    if (kind(p) == T_DEFAULT) {
+        advance(p);
+    } else if (tok_is_word(p, p->pos, "recv")) {
+        advance(p);
+        chan = parse_atom(p);
+        if (chan == 0 || kind(p) != T_LOWER) {
+            if (chan != 0) {
+                unexpected(p, "a name");
+            }
+            return 0;
+        }
+        arg = leaf(p, N_NAME);
+    } else if (tok_is_word(p, p->pos, "send")) {
+        advance(p);
+        chan = parse_atom(p);
+        if (chan == 0) {
+            return 0;
+        }
+        arg = parse_atom(p);
+        if (arg == 0) {
+            return 0;
+        }
+    } else {
+        unexpected(p, "\"recv\", \"send\" or \"default\"");
+        return 0;
+    }
+    if (expect(p, T_FATARROW, "\"=>\"") == 0) {
+        return 0;
+    }
+    uint32_t body = parse_stmt(p);
+    if (body == 0 || expect(p, T_SEMI, "\";\"") == 0) {
+        return 0;
+    }
+    struct node* m = &p->u->nodes[c];
+    m->a = chan;
+    m->b = arg;
+    m->c = body;
+    return c;
+}
+
+static uint32_t parse_select(struct parser* p) {
+    uint32_t n = node(p, N_SELECT, p->pos);
+    advance(p);
+    if (expect(p, T_LBRACE, "\"{\"") == 0 || !enter(p)) {
+        return 0;
+    }
+    int saved = p->nobrace;
+    p->nobrace = 0;
+    uint32_t cases = 0;
+    uint32_t tail = 0;
+    while (kind(p) != T_RBRACE && kind(p) != T_EOF) {
+        uint32_t c = parse_case(p);
+        if (c == 0) {
+            return 0;
+        }
+        append(p, &cases, &tail, c);
+    }
+    p->nobrace = saved;
+    if (expect(p, T_RBRACE, "\"}\"") == 0) {
+        return 0;
+    }
+    leave(p);
+    p->u->nodes[n].a = cases;
+    return n;
+}
+
+static uint32_t parse_loop(struct parser* p) {
+    uint32_t n = node(p, N_LOOP, p->pos);
+    advance(p);
+    if (kind(p) != T_LBRACE) {
+        unexpected(p, "\"{\"");
+        return 0;
+    }
+    uint32_t b = parse_block(p);
+    if (b == 0) {
+        return 0;
+    }
+    p->u->nodes[n].a = b;
+    return n;
+}
+
+static uint32_t parse_while(struct parser* p) {
+    uint32_t n = node(p, N_WHILE, p->pos);
+    advance(p);
+    uint32_t cond = parse_header(p);
+    if (cond == 0) {
+        return 0;
+    }
+    if (kind(p) != T_LBRACE) {
+        unexpected(p, "\"{\"");
+        return 0;
+    }
+    uint32_t b = parse_block(p);
+    if (b == 0) {
+        return 0;
+    }
+    p->u->nodes[n].a = cond;
+    p->u->nodes[n].b = b;
+    return n;
+}
+
+static uint32_t parse_for(struct parser* p) {
+    advance(p); /* for */
+    uint32_t name = expect(p, T_LOWER, "a name");
+    if (name == 0 || expect(p, T_IN, "\"in\"") == 0) {
+        return 0;
+    }
+    uint32_t n = node(p, N_FOR, name);
+    uint32_t e = parse_header(p);
+    if (e == 0) {
+        return 0;
+    }
+    if (kind(p) != T_LBRACE) {
+        unexpected(p, "\"{\"");
+        return 0;
+    }
+    uint32_t b = parse_block(p);
+    if (b == 0) {
+        return 0;
+    }
+    p->u->nodes[n].a = e;
+    p->u->nodes[n].b = b;
+    return n;
+}
+
+/* The keyword forms and the prefix words, which bind tighter than the
+ * operators and looser than application: try f x is try (f x). */
+static uint32_t parse_prefix(struct parser* p) {
+    switch (kind(p)) {
+        case T_TRY:
+        case T_REF:
+        case T_COPY:
+        case T_GO:
+        case T_SPAWN: {
+            uint32_t n = leaf(p, N_PREFIX);
+            uint32_t a = parse_prefix(p);
+            if (a == 0) {
+                return 0;
+            }
+            p->u->nodes[n].a = a;
+            return n;
+        }
+        case T_AWAIT: {
+            uint32_t n = leaf(p, N_AWAIT);
+            uint32_t head = 0;
+            uint32_t tail = 0;
+            do {
+                uint32_t a = parse_prefix(p);
+                if (a == 0) {
+                    return 0;
+                }
+                append(p, &head, &tail, a);
+            } while (accept(p, T_COMMA));
+            p->u->nodes[n].a = head;
+            return n;
+        }
+        case T_AT: {
+            uint32_t n = leaf(p, N_AT);
+            uint32_t a = parse_atom(p);
+            if (a == 0) {
+                return 0;
+            }
+            uint32_t t = parse_type(p);
+            if (t == 0) {
+                return 0;
+            }
+            p->u->nodes[n].a = a;
+            p->u->nodes[n].b = t;
+            return n;
+        }
+        case T_ASM: {
+            uint32_t n = leaf(p, N_ASM);
+            if (kind(p) != T_STR) {
+                unexpected(p, "a string");
+                return 0;
+            }
+            p->u->nodes[n].a = leaf(p, N_STR);
+            uint32_t tail = 0;
+            while (kind(p) == T_LOWER) {
+                append(p, &p->u->nodes[n].b, &tail, leaf(p, N_NAME));
+            }
+            return n;
+        }
+        case T_IF:     return parse_if(p);
+        case T_MATCH:  return parse_match(p);
+        case T_SELECT: return parse_select(p);
+        case T_LOOP:   return parse_loop(p);
+        case T_WHILE:  return parse_while(p);
+        case T_FOR:    return parse_for(p);
+        default:       return parse_app(p);
+    }
+}
+
+static uint32_t parse_unary(struct parser* p) {
+    if (kind(p) == T_MINUS || kind(p) == T_BANG) {
+        if (!enter(p)) {
+            return 0;
+        }
+        uint32_t n = leaf(p, N_UNARY);
+        uint32_t a = parse_unary(p);
+        leave(p);
+        if (a == 0) {
+            return 0;
+        }
+        p->u->nodes[n].a = a;
+        return n;
+    }
+    return parse_prefix(p);
+}
+
+/* The binary operators of lang.md 2, loosest first; level 3 (range) is
+ * not associative, the others associate to the left. */
+static int binary_level(uint8_t k) {
+    switch (k) {
+        case T_OROR:    return 0;
+        case T_ANDAND:  return 1;
+        case T_EQEQ:
+        case T_NE:
+        case T_LT:
+        case T_LE:
+        case T_GT:
+        case T_GE:      return 2;
+        case T_DOTDOT:  return 3;
+        case T_PLUS:
+        case T_MINUS:   return 4;
+        case T_STAR:
+        case T_SLASH:
+        case T_PERCENT: return 5;
+        default:        return -1;
+    }
+}
+
+static uint32_t parse_binary(struct parser* p, int level) {
+    if (level > 5) {
+        return parse_unary(p);
+    }
+    uint32_t left = parse_binary(p, level + 1);
+    if (left == 0) {
+        return 0;
+    }
+    /* Bound: each turn consumes an operator token. */
+    while (binary_level(kind(p)) == level) {
+        uint32_t n = leaf(p, level == 3 ? N_RANGE : N_BINARY);
+        uint32_t right = parse_binary(p, level + 1);
+        if (right == 0) {
+            return 0;
+        }
+        p->u->nodes[n].a = left;
+        p->u->nodes[n].b = right;
+        left = n;
+        if (level == 3) {
+            break;
+        }
+    }
+    return left;
+}
+
+static uint32_t parse_expr(struct parser* p) {
+    if (!enter(p)) {
+        return 0;
+    }
+    uint32_t e = parse_binary(p, 0);
+    leave(p);
+    return e;
+}
+
+/* Decision: the two results of a fn are written "a, b" where a statement
+ * is: a fn body, a return, an expression statement. Nowhere else. */
+static uint32_t parse_values(struct parser* p) {
+    uint32_t e = parse_expr(p);
+    if (e == 0 || kind(p) != T_COMMA) {
+        return e;
+    }
+    uint32_t n = node(p, N_MULTI, p->u->nodes[e].tok);
+    uint32_t tail = 0;
+    append(p, &p->u->nodes[n].a, &tail, e);
+    while (accept(p, T_COMMA)) {
+        e = parse_expr(p);
+        if (e == 0) {
+            return 0;
+        }
+        append(p, &p->u->nodes[n].a, &tail, e);
+    }
+    return n;
+}
+
+/* ---- statements and blocks -------------------------------------------- */
+
+/* A statement without its ";": let, var, return, break, continue, assert,
+ * panic, an assignment or an expression. Also what follows then, else
+ * and =>. */
+static uint32_t parse_stmt(struct parser* p) {
+    switch (kind(p)) {
+        case T_LET:
+        case T_VAR: {
+            uint32_t n = leaf(p, N_LET);
+            uint32_t names = 0;
+            uint32_t tail = 0;
+            do {
+                if (kind(p) != T_LOWER) {
+                    unexpected(p, "a name");
+                    return 0;
+                }
+                append(p, &names, &tail, leaf(p, N_NAME));
+            } while (accept(p, T_COMMA));
+            if (expect(p, T_EQ, "\"=\"") == 0) {
+                return 0;
+            }
+            uint32_t v = parse_expr(p);
+            if (v == 0) {
+                return 0;
+            }
+            p->u->nodes[n].a = names;
+            p->u->nodes[n].b = v;
+            return n;
+        }
+        case T_RETURN: {
+            uint32_t n = leaf(p, N_RETURN);
+            if (starts_expr(p)) {
+                uint32_t v = parse_values(p);
+                if (v == 0) {
+                    return 0;
+                }
+                p->u->nodes[n].a = v;
+            }
+            if (accept(p, T_FROM)) {
+                if (kind(p) != T_LOWER) {
+                    unexpected(p, "a function name");
+                    return 0;
+                }
+                p->u->nodes[n].b = leaf(p, N_NAME);
+            }
+            return n;
+        }
+        case T_BREAK:    return leaf(p, N_BREAK);
+        case T_CONTINUE: return leaf(p, N_CONTINUE);
+        case T_ASSERT:
+        case T_PANIC:    {
+            uint32_t n = leaf(p, kind(p) == T_ASSERT ? N_ASSERT : N_PANIC);
+            uint32_t v = parse_expr(p);
+            if (v == 0) {
+                return 0;
+            }
+            p->u->nodes[n].a = v;
+            return n;
+        }
+        default: {
+            uint32_t e = parse_values(p);
+            if (e == 0) {
+                return 0;
+            }
+            if (kind(p) != T_EQ) {
+                return e;
+            }
+            if (p->u->nodes[e].kind == N_MULTI) {
+                unexpected(p, "\";\"");
+                return 0;
+            }
+            uint32_t n = leaf(p, N_ASSIGN);
+            uint32_t v = parse_expr(p);
+            if (v == 0) {
+                return 0;
+            }
+            p->u->nodes[n].a = e;
+            p->u->nodes[n].b = v;
+            return n;
+        }
+    }
+}
+
+/* { stmt; stmt; } or { a b => stmt; }: the parameters are the lower words
+ * before a "=>" right after the "{". */
+static uint32_t parse_block(struct parser* p) {
+    if (!enter(p)) {
+        return 0;
+    }
+    uint32_t n = node(p, N_BLOCK, p->pos);
+    advance(p); /* { */
+    uint32_t k = p->pos;
+    while (kind_at(p, k) == T_LOWER) {
+        k++;
+    }
+    if (k > p->pos && kind_at(p, k) == T_FATARROW) {
+        uint32_t tail = 0;
+        while (kind(p) == T_LOWER) {
+            append(p, &p->u->nodes[n].a, &tail, leaf(p, N_NAME));
+        }
+        advance(p); /* => */
+    }
+    int saved = p->nobrace;
+    int top = p->top;
+    p->nobrace = 0;
+    p->top = 0;
+    uint32_t stmts = 0;
+    uint32_t tail = 0;
+    uint32_t i = 0;
+    while (kind(p) != T_RBRACE && kind(p) != T_EOF) {
+        i++;
+        if (top) {
+            p->stmt = i;
+        }
+        uint32_t s = parse_stmt(p);
+        if (s == 0 || expect(p, T_SEMI, "\";\"") == 0) {
+            return 0;
+        }
+        append(p, &stmts, &tail, s);
+    }
+    p->nobrace = saved;
+    if (expect(p, T_RBRACE, "\"}\"") == 0) {
+        return 0;
+    }
+    leave(p);
+    p->u->nodes[n].b = stmts;
+    return n;
+}
+
+/* ---- the unit --------------------------------------------------------- */
+
+static int starts_def(uint8_t k) {
+    return k == T_FN || k == T_TYPE || k == T_GLOBAL || k == T_PERSIST || k == T_RAW;
+}
+
+static uint32_t parse_def(struct parser* p) {
+    uint8_t  k = kind(p);
+    uint32_t d = 0;
+    switch (k) {
+        case T_RAW:
+            d = node(p, N_FN, 0);
+            p->u->nodes[d].flags |= NF_RAW;
+            advance(p);
+            if (kind(p) != T_FN) {
+                p->def = d;
+                unexpected(p, "\"fn\"");
+                return 0;
+            }
+            break;
+        case T_FN:      d = node(p, N_FN, 0); break;
+        case T_TYPE:    d = node(p, N_TYPE, 0); break;
+        case T_GLOBAL:  d = node(p, N_GLOBAL, 0); break;
+        case T_PERSIST: d = node(p, N_PERSIST, 0); break;
+        default:        break;
+    }
+    if (d == 0) {
+        return 0;
+    }
+    /* The comments before the definition are its first comments; those
+     * inside it follow (advance appends them). */
+    p->def = d;
+    p->u->nodes[d].d = p->pending_head;
+    p->def_tail = p->pending_tail;
+    p->pending_head = 0;
+    p->pending_tail = 0;
+    p->stmt = 0;
+    uint32_t r = 0;
+    switch (p->u->nodes[d].kind) {
+        case N_FN:      r = parse_fn(p, d); break;
+        case N_TYPE:    r = parse_type_def(p, d); break;
+        case N_GLOBAL:  r = parse_global(p, d); break;
+        case N_PERSIST: r = parse_persist(p, d); break;
+        default:        break;
+    }
+    if (r == 0) {
+        return 0;
+    }
+    if (kind(p) != T_SEMI) {
+        unexpected(p, "\";\"");
+        return 0;
+    }
+    /* Decision: a comment on the line of the ";" is the definition's; the
+     * comments on the lines after it precede the next one. */
+    uint32_t line = tok_at(p, p->pos)->line;
+    p->pos++;
+    collect_comments(p, line);
+    p->def = 0;
+    p->stmt = 0;
+    collect_comments(p, 0);
+    return d;
+}
+
+/* After an error: to the token after the next ";" that a definition keyword
+ * follows, or to the end. Comments on the way are dropped, since a unit
+ * with an error is never rendered. */
+static void recover(struct parser* p) {
+    p->failed = 0;
+    p->def = 0;
+    p->stmt = 0;
+    while (kind(p) != T_EOF) {
+        if (kind(p) == T_SEMI && starts_def(kind_at(p, p->pos + 1))) {
+            p->pos++;
+            return;
+        }
+        p->pos++;
+    }
+}
+
+uint32_t parse(struct unit* u) {
+    struct parser p;
+    memset(&p, 0, sizeof p);
+    p.u = u;
+    u->node_count = 0;
+    uint32_t none = node(&p, N_NONE, 0); /* index 0 is "none" */
+    (void)none;
+    uint32_t root = node(&p, N_UNIT, 0);
+    p.pos = 0;
+    collect_comments(&p, 0);
+    uint32_t defs = 0;
+    uint32_t tail = 0;
+    while (kind(&p) != T_EOF && !p.fatal) {
+        if (!starts_def(kind(&p))) {
+            unexpected(&p, "a definition");
+            recover(&p);
+            continue;
+        }
+        uint32_t d = parse_def(&p);
+        if (d == 0) {
+            recover(&p);
+            continue;
+        }
+        append(&p, &defs, &tail, d);
+    }
+    u->nodes[root].a = defs;
+    u->nodes[root].b = p.pending_head;
+    u->root = root;
+    return p.errors;
+}

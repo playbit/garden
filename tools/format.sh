@@ -1,9 +1,10 @@
 #!/bin/bash
 #
-# Run clang-format on source code.
+# Run clang-format on C source code and the app language's canonical
+# renderer on .g files, writing both back.
 #
-# Arguments are forwarded to clang-format
-# Some useful ones:
+# Arguments are forwarded to clang-format and honored for .g files where
+# they apply. Some useful ones:
 #   --dry-run   Just check formatting and exit 1 if files would be formatted.
 #   --verbose   Print files being processed
 #
@@ -17,12 +18,47 @@ LLVM=${LLVM:-/opt/homebrew/opt/llvm}
 # holds the kernel tree and must never be formatted.
 # 'git check-attr' is used to ignore files which have "linguist-generated" or "linguist-vendored"
 # in .gitattributes
+listfiles() {
+  git ls-files --cached --others --exclude-standard -- "$@" |
+    git check-attr --stdin linguist-generated linguist-vendored |
+    grep -F ': unspecified' | cut -d: -f1 | sort -u
+}
 
-exec clang-format \
+clang-format \
     --Werror \
     --style=file:tools/clang-format.yaml \
     -i \
     "$@" \
-    $(git ls-files --cached --others --exclude-standard -- '*.c' '*.h' |
-        git check-attr --stdin linguist-generated linguist-vendored |
-        grep -F ': unspecified' | cut -d: -f1 | sort -u)
+    $(listfiles '*.c' '*.h')
+
+# .g files take their canonical rendering (docs/lang.md 2, "Syntax"), except
+# the compiler's tests, whose shapes are the point.
+dry=0
+verbose=0
+for arg in "$@"; do
+  [ "$arg" = --dry-run ] && dry=1
+  [ "$arg" = --verbose ] && verbose=1
+done
+status=0
+for f in $(listfiles '*.g' ':!lang/test/*'); do
+  if [ ! -x _build/lang ]; then
+    echo "format.sh: no _build/lang to format $f (run ./build.sh)" >&2
+    exit 1
+  fi
+  [ $verbose = 1 ] && echo "Formatting $f"
+  tmp="$(mktemp)"
+  if ! _build/lang fmt "$f" > "$tmp"; then
+    rm -f "$tmp"
+    exit 1
+  fi
+  if cmp -s "$f" "$tmp"; then
+    rm -f "$tmp"
+  elif [ $dry = 1 ]; then
+    echo "$f: not in canonical form" >&2
+    rm -f "$tmp"
+    status=1
+  else
+    mv "$tmp" "$f"
+  fi
+done
+exit $status

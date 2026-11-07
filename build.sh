@@ -67,6 +67,18 @@ if [ -f .clangd ]; then
   }
 fi
 
+# ---- the app language ----------------------------------------------------
+# lang/ is a Mac tool on the host's libc (docs/lang_plan.md 1): the host
+# clang, ASan and UBSan on, and its tests on every build, so that a compiler
+# that fails them builds nothing. Built before the formatter, which uses it
+# on .g files.
+mkdir -p _build
+# shellcheck disable=SC2046
+$CC -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+  -I. $(ls lang/*.c) -o _build/lang
+echo "built _build/lang"
+lang/test.sh
+
 # ---- format code ---------------------------------------------------------
 # Run clang-format when available and source is managed by git.
 # Note: check .git as any file, not just dir, to support worktrees.

@@ -58,6 +58,26 @@ What the pieces show (`o200k` splits `mul(bob: i32` as `mul` `(b` `ob` `:`
    the separator, so a name costs a token per word and only one-word names
    (`Node`, `Rect`, `Event`) are one token.
 
+The canonical rendering (lang.md 2, built in A1 of lang_plan.md) measured
+on the five code examples of lang.md, in the hand-written form the document
+holds, as `lang fmt` renders them (one definition per line up to 100
+columns, else one statement per line), and with every block broken one
+statement per line, the alternative lang.md section 8 leaves open:
+
+| Form | Lines | `cl100k` | `o200k` |
+|---|---:|---:|---:|
+| hand-written, as in lang.md | 70 | 786 | 784 |
+| canonical | 72 | 760 | 757 |
+| every statement on its own line | 100 | 783 | 780 |
+
+The canonical form is 3% cheaper than the hand-written one: the blank
+lines, the spaces that align trailing comments and a pair of parentheses
+precedence makes redundant are what it drops, and nothing it adds costs
+more. Breaking every block costs 3% back, one token per line as point 3
+says, and the hand-written examples already sit between the two. The
+renderer keeps the 100-column rule; the one-statement-per-line form is a
+renderer flag if a reviewer wants it, and it costs what this row says.
+
 The saving against Rust-shaped syntax is about a third on signatures, 40%
 on calls and 15% on bodies. That is worth having, but it is the third
 priority: a syntax the model gets wrong costs a whole retry, so regularity
