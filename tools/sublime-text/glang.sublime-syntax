@@ -15,6 +15,9 @@ variables:
   lower: '[a-z][a-z0-9]*'
   upper: '[A-Z][A-Za-z0-9]*'
   wordend: '(?![A-Za-z0-9])'
+  # A string whose line ends before its closing quote, as lang/lex.c reads
+  # one: a backslash keeps the byte after it unless that is the line end.
+  unterminated: '"(?:[^"\\\n]|\\.)*\\?$'
   primitive: '(?:int|byte|float|bool|i8|i16|i32|u16|u32|u64|f32|cell)'
   typector: '(?:fix|arr|bound|vec|view|link|opt|packed|cap|chan|task)'
   builtin: >-
@@ -395,7 +398,12 @@ contexts:
     - match: '\b\d[A-Za-z0-9]*(?:\.\d[A-Za-z0-9]*)?'
       scope: invalid.illegal.numeric.glang
 
+  # A line end before the closing quote is a lexical error. The string is
+  # marked whole when its line ends first: a scoped line end would paint the
+  # rest of the line to the window's edge.
   strings:
+    - match: '{{unterminated}}'
+      scope: string.quoted.double.glang invalid.illegal.unterminated-string.glang
     - match: '"'
       scope: punctuation.definition.string.begin.glang
       push: string
@@ -408,13 +416,13 @@ contexts:
       pop: 1
     - match: '\\.'
       scope: constant.character.escape.glang
-    # A line end before the closing quote is a lexical error.
-    - match: '$\n?'
-      scope: invalid.illegal.unterminated-string.glang
-      pop: 1
 
   # asm "msr sctlr_el1, {v}" v;  operands are bound by name
   asm:
+    - match: '\b(asm)\s*({{unterminated}})'
+      captures:
+        1: keyword.other.asm.glang
+        2: string.quoted.double.glang invalid.illegal.unterminated-string.glang
     - match: '\b(asm)\s*(")'
       captures:
         1: keyword.other.asm.glang
@@ -431,6 +439,3 @@ contexts:
       scope: constant.character.escape.glang
     - match: '\{[a-z][a-z0-9]*\}'
       scope: constant.other.placeholder.glang
-    - match: '$\n?'
-      scope: invalid.illegal.unterminated-string.glang
-      pop: 1

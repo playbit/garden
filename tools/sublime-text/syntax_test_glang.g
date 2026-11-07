@@ -137,7 +137,16 @@ fn main = {
 --                       ^^^^^^ invalid.illegal.name.glang
 --                              ^ invalid.illegal.character.glang
   write "unterminated
---      ^^^^^^^^^^^^^ string.quoted.double.glang
+--      ^^^^^^^^^^^^^ string.quoted.double.glang invalid.illegal.unterminated-string.glang
+--                   ^ - invalid
+  write "ends in a backslash\
+--      ^^^^^^^^^^^^^^^^^^^^^ string.quoted.double.glang invalid.illegal.unterminated-string.glang
+  asm "dsb
+--^^^ keyword.other.asm.glang
+--    ^^^^ string.quoted.double.glang invalid.illegal.unterminated-string.glang
+  write "a" "b;
+--      ^^^ string.quoted.double.glang - invalid
+--          ^^^ string.quoted.double.glang invalid.illegal.unterminated-string.glang
 };
 -- <- punctuation.section.block.end.glang
 )
