@@ -48,6 +48,7 @@
 /* The auxiliary vector after envp's NULL: (type, value) pairs ending at
  * AT_NULL. <linux/auxvec.h>, and <asm/hwcap.h> for the HWCAP bits. */
 #define LINUX_AT_NULL    0
+#define LINUX_AT_PAGESZ  6
 #define LINUX_AT_HWCAP   16
 #define LINUX_HWCAP_SHA2 (1 << 6) /* FEAT_SHA256: the SHA256H family */
 

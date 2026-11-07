@@ -35,12 +35,26 @@ int64_t vm_create(struct vm* vm);
 /* size bytes of zeroed host memory aligned to SYS_MEMSLOT_ALIGN, for memslots. */
 int64_t vm_alloc_host(uint64_t size, uint8_t** host);
 /* Memslot number slot: host memory from vm_alloc_host (or a SYS_MEMSLOT_ALIGN
- * aligned part of it) visible at ipa, writable or read-only to the guest.
- * ipa and size are multiples of SYS_MEMSLOT_ALIGN. */
+ * aligned part of it) visible at ipa, writable or read-only to the guest,
+ * with the host keeping a log of the pages the guest writes when log_dirty
+ * (writable only). ipa and size are multiples of SYS_MEMSLOT_ALIGN. */
 int64_t vm_map(
-    struct vm* vm, uint32_t slot, uint64_t ipa, uint64_t size, uint8_t* host, int writable);
-/* RAM: slot 0, fresh host memory, writable. *host receives the host mapping. */
+    struct vm* vm,
+    uint32_t   slot,
+    uint64_t   ipa,
+    uint64_t   size,
+    uint8_t*   host,
+    int        writable,
+    int        log_dirty);
+/* RAM: slot 0, fresh host memory, writable, logged: a cell's RAM is a space
+ * (docs/m2.md 1). *host receives the host mapping. */
 int64_t vm_map_ram(struct vm* vm, uint64_t ipa, uint64_t size, uint8_t** host);
+/* The pages of a logged memslot the guest wrote since it was mapped or last
+ * asked, one bit per SYS_PAGE_SIZE page from the slot's first page, into
+ * bitmap, which holds size bytes: the slot's pages rounded up to 64, over
+ * 8. The host's record is cleared, so the next answer is the writes after
+ * this one. Writes by sv itself through the host mapping are not in it. */
+int64_t vm_dirty_pages(struct vm* vm, uint32_t slot, uint64_t* bitmap, uint64_t size);
 int64_t vm_vcpu_create(struct vm* vm);
 int64_t vm_set_entry(struct vm* vm, uint64_t pc, uint64_t x0);
 /* Runs the vCPU until it exits and describes the exit. MMIO loads read as

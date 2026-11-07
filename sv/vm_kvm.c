@@ -82,16 +82,26 @@ int64_t vm_alloc_host(uint64_t size, uint8_t** host) {
 }
 
 int64_t vm_map(
-    struct vm* vm, uint32_t slot, uint64_t ipa, uint64_t size, uint8_t* host, int writable) {
+    struct vm* vm,
+    uint32_t   slot,
+    uint64_t   ipa,
+    uint64_t   size,
+    uint8_t*   host,
+    int        writable,
+    int        log_dirty) {
     if (ipa % SYS_MEMSLOT_ALIGN != 0 || size % SYS_MEMSLOT_ALIGN != 0 || size == 0
         || (uint64_t)(uintptr_t)host % SYS_MEMSLOT_ALIGN != 0)
     {
         print_str(SV_STDERR, "sv: memslot is not 64 KiB aligned\n");
         return -1;
     }
+    if (log_dirty && !writable) {
+        print_str(SV_STDERR, "sv: a read-only memslot has no writes to log\n");
+        return -1;
+    }
     struct kvm_userspace_memory_region region = {
         .slot = slot,
-        .flags = writable ? 0 : KVM_MEM_READONLY,
+        .flags = (writable ? 0 : KVM_MEM_READONLY) | (log_dirty ? KVM_MEM_LOG_DIRTY_PAGES : 0),
         .guest_phys_addr = ipa,
         .memory_size = size,
         .userspace_addr = (uint64_t)(uintptr_t)host,
@@ -108,7 +118,22 @@ int64_t vm_map_ram(struct vm* vm, uint64_t ipa, uint64_t size, uint8_t** host) {
     if (vm_alloc_host(size, host) < 0) {
         return -1;
     }
-    return vm_map(vm, 0, ipa, size, *host, 1);
+    return vm_map(vm, 0, ipa, size, *host, 1, 1);
+}
+
+int64_t vm_dirty_pages(struct vm* vm, uint32_t slot, uint64_t* bitmap, uint64_t size) {
+    memset(bitmap, 0, size);
+    struct kvm_dirty_log log = {
+        .slot = slot,
+        .padding1 = 0,
+        .dirty_bitmap = (uint64_t)(uintptr_t)bitmap,
+    };
+    int64_t r = linux_ioctl(vm->vm_fd, KVM_GET_DIRTY_LOG, &log);
+    if (r < 0) {
+        fail("KVM_GET_DIRTY_LOG", r);
+        return -1;
+    }
+    return 0;
 }
 
 int64_t vm_vcpu_create(struct vm* vm) {

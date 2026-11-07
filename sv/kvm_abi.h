@@ -28,8 +28,11 @@
 #define KVM_API_VERSION 12
 
 /* api.rst 4.35 KVM_SET_USER_MEMORY_REGION. With KVM_MEM_READONLY in flags
- * the guest may read the slot and every write leaves as KVM_EXIT_MMIO. */
-#define KVM_MEM_READONLY (1u << 1)
+ * the guest may read the slot and every write leaves as KVM_EXIT_MMIO. With
+ * KVM_MEM_LOG_DIRTY_PAGES the host keeps a bitmap of the slot's pages the
+ * guest wrote, for KVM_GET_DIRTY_LOG below. */
+#define KVM_MEM_LOG_DIRTY_PAGES (1u << 0)
+#define KVM_MEM_READONLY        (1u << 1)
 struct kvm_userspace_memory_region {
     uint32_t slot;
     uint32_t flags;
@@ -55,7 +58,21 @@ struct kvm_one_reg {
 #define KVM_CREATE_VM          KVM_IO(0x01)
 #define KVM_GET_VCPU_MMAP_SIZE KVM_IO(0x04)
 /* VM ioctls. */
+/* api.rst 4.9 KVM_GET_DIRTY_LOG: the pages of a logged memslot the guest
+ * wrote since the slot was mapped or last asked, one bit per host page from
+ * the slot's first page, in 64-bit words; the host writes the slot's pages
+ * rounded up to 64, divided by 8, bytes at dirty_bitmap, then clears its
+ * own copy. On arm64 a logged page is write-protected at stage 2 until the
+ * guest writes it: that fault is handled in the host kernel, which marks
+ * the page and lets the write through, with no exit to sv. */
+struct kvm_dirty_log {
+    uint32_t slot;
+    uint32_t padding1;
+    uint64_t dirty_bitmap; /* a user pointer; the kernel's union with a __u64 pad */
+};
+
 #define KVM_CREATE_VCPU            KVM_IO(0x41)
+#define KVM_GET_DIRTY_LOG          KVM_IOW(0x42, struct kvm_dirty_log)
 #define KVM_SET_USER_MEMORY_REGION KVM_IOW(0x46, struct kvm_userspace_memory_region)
 #define KVM_ARM_PREFERRED_TARGET   KVM_IOR(0xaf, struct kvm_vcpu_init)
 /* vCPU ioctls. */
@@ -69,6 +86,7 @@ _Static_assert(KVM_CREATE_VM == 0xAE01, "KVM_CREATE_VM");
 _Static_assert(KVM_GET_VCPU_MMAP_SIZE == 0xAE04, "KVM_GET_VCPU_MMAP_SIZE");
 _Static_assert(KVM_CREATE_VCPU == 0xAE41, "KVM_CREATE_VCPU");
 _Static_assert(KVM_SET_USER_MEMORY_REGION == 0x4020AE46, "KVM_SET_USER_MEMORY_REGION");
+_Static_assert(KVM_GET_DIRTY_LOG == 0x4010AE42, "KVM_GET_DIRTY_LOG");
 _Static_assert(KVM_ARM_PREFERRED_TARGET == 0x8020AEAF, "KVM_ARM_PREFERRED_TARGET");
 _Static_assert(KVM_RUN == 0xAE80, "KVM_RUN");
 _Static_assert(KVM_GET_ONE_REG == 0x4010AEAB, "KVM_GET_ONE_REG");

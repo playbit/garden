@@ -83,17 +83,17 @@ static void mount_share(const char** envp) {
     }
 }
 
-/* AT_HWCAP from the auxiliary vector, the (type, value) pairs after envp's
- * NULL (<linux/auxvec.h>). Bounds: an environment has at most a few
- * thousand variables and the kernel passes a few dozen auxiliary pairs. */
-static uint64_t auxv_hwcap(const char** envp) {
+/* One value from the auxiliary vector, the (type, value) pairs after envp's
+ * NULL (<linux/auxvec.h>); 0 when absent. Bounds: an environment has at
+ * most a few thousand variables and the kernel passes a few dozen pairs. */
+static uint64_t auxv_get(const char** envp, uint64_t type) {
     uint64_t i = 0;
     while (i < 4096 && envp[i] != NULL) {
         i++;
     }
     const uint64_t* aux = (const uint64_t*)(envp + i + 1);
     for (uint64_t k = 0; k < 64 && aux[2 * k] != LINUX_AT_NULL; k++) {
-        if (aux[2 * k] == LINUX_AT_HWCAP) {
+        if (aux[2 * k] == type) {
             return aux[2 * k + 1];
         }
     }
@@ -178,10 +178,15 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     const char** argv = (const char**)(initial_sp + 1);
     const char** envp = argv + argc + 1; /* after argv's NULL */
     is_init = linux_getpid() == 1;
+    /* The dirty log has one bit per host page (sv/vm.h); a 16 KiB host is
+     * docs/concurrency.md 7's later work. */
+    if (auxv_get(envp, LINUX_AT_PAGESZ) != SYS_PAGE_SIZE) {
+        sv_die("the host page size is not 4 KiB");
+    }
     if (is_init) {
         mount_share(envp);
         mount_dev();
-        store_open("/dev/vda", auxv_hwcap(envp)); /* the disk vzrun attaches (docs/m2.md 2) */
+        store_open("/dev/vda", auxv_get(envp, LINUX_AT_HWCAP)); /* the disk vzrun attaches */
         if (argc == 1) {
             print_str(SV_STDERR, "sv: init: boot ok, no cell image given, powering off\n");
             sv_exit(0);

@@ -182,6 +182,23 @@ static void print_fault(const struct cell* c, const struct sys_fault* f) {
     print_str(SV_STDERR, "\n");
 }
 
+/* The pages of RAM the cell itself wrote, from the dirty log (sv/vm.h):
+ * what a snapshot of it would write (docs/m2.md 5). sv's own writes, the
+ * image and the boot info, are not in it. */
+static uint64_t ram_dirty_pages(struct cell* c) {
+    static uint64_t bitmap[SYS_CELL_RAM_SIZE / SYS_PAGE_SIZE / 64];
+    if (vm_dirty_pages(&c->vm, 0, bitmap, sizeof bitmap) < 0) {
+        sv_die("the dirty log of a cell's RAM is unreadable");
+    }
+    uint64_t n = 0;
+    for (uint64_t i = 0; i < sizeof bitmap / sizeof bitmap[0]; i++) {
+        for (uint64_t w = bitmap[i]; w != 0; w &= w - 1) { /* one bit per turn */
+            n++;
+        }
+    }
+    return n;
+}
+
 /* EXIT: the summary line; the cell is done and is not run again. Its slots
  * after this one are never served. */
 static int64_t op_exit(struct cell* c, const struct sys_slot* s) {
@@ -193,7 +210,9 @@ static int64_t op_exit(struct cell* c, const struct sys_slot* s) {
     print_u64(SV_STDERR, c->exit_count);
     print_str(SV_STDERR, " wall=");
     print_u64(SV_STDERR, wall_ns / 1000000u);
-    print_str(SV_STDERR, " ms\n");
+    print_str(SV_STDERR, " ms dirty=");
+    print_u64(SV_STDERR, ram_dirty_pages(c));
+    print_str(SV_STDERR, " pages\n");
     if (code < 0 || code > 255) {
         say(c, "exit code out of range, taken as 255\n");
         code = 255;
@@ -250,7 +269,7 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
             return SYS_E_FULL;
         }
         int writable = (cap->rights & SYS_RIGHT_WRITE) != 0;
-        if (vm_map(&c->vm, c->next_memslot, c->window_next, span, o->host, writable) < 0) {
+        if (vm_map(&c->vm, c->next_memslot, c->window_next, span, o->host, writable, 0) < 0) {
             sv_die("cannot map a Memory object into a cell");
         }
         cap->mapped_ipa = c->window_next;
