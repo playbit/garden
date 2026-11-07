@@ -130,16 +130,17 @@
 /* The pool sv maps at startup and carves Memory objects from, never freed in
  * M1. Each object takes a whole number of SYS_MEMSLOT_ALIGN units so that it
  * can be a memslot on any host page size, like RAM above. */
-#define SYS_MEMORY_POOL_SIZE SYS_U64(0x4000000) /* 64 MiB */
+#define SYS_MEMORY_POOL_SIZE \
+    SYS_U64(0x20000000) /* 512 MiB: the compositor maps every client's images (docs/m4.md 3) */
 
-/* Where mapped objects appear inside a cell: 64 MiB at 2 GiB, above RAM and
+/* Where mapped objects appear inside a cell: 512 MiB at 2 GiB, above RAM and
  * below the 40-bit IPA limit, one whole level-1 entry of the cell's stage-1
  * map. sv picks each object's IPA inside it, SYS_MEMSLOT_ALIGN aligned; the
  * cell runtime installs the pages from a static pool of one level-3 table
  * per 2 MiB (docs/m1.md 2.5). */
 #define SYS_WINDOW_IPA    SYS_U64(0x80000000)
-#define SYS_WINDOW_SIZE   SYS_U64(0x4000000)
-#define SYS_WINDOW_TABLES 32
+#define SYS_WINDOW_SIZE   SYS_U64(0x20000000) /* 512 MiB: the pool, so one cell may map all of it */
+#define SYS_WINDOW_TABLES 256
 
 /* ---- Persistent spaces (docs/m2.md) ----------------------------------- */
 
@@ -459,10 +460,17 @@
 /* The one pixel format of a frame buffer, in struct sys_display_info: 4
  * bytes per pixel, in memory B, G, R and a byte nothing reads. */
 #define SYS_DISPLAY_XRGB8888 1
-/* What a message sv itself sends on a cell's boot endpoint says, in its
- * struct sys_boot_message: the first on the compositor's carries the
- * Display as its capability, with READ and WRITE. */
+/* What a message sv itself sends on the compositor's boot endpoint says,
+ * in its struct sys_boot_message (docs/m4.md 3). DISPLAY, the first:
+ * the Display as its capability, with READ and WRITE. CLIENT, one per
+ * other cell: that cell's index and image path, and the compositor's end
+ * of the Channel to it as the capability, with SEND and RECV; the cell
+ * holds the other end as its boot capability. GONE: that cell exited. */
 #define SYS_BOOT_DISPLAY 1
+#define SYS_BOOT_CLIENT  2
+#define SYS_BOOT_GONE    3
+/* The image path in a CLIENT message, with its NUL: sv refuses a longer one. */
+#define SYS_BOOT_PATH_MAX 248
 
 /* ---- Errors (negative results) ---------------------------------------- */
 
@@ -545,9 +553,11 @@ struct sys_display_info {
     uint64_t frame_ns;  /* when it was shown, CLOCK_MONOTONIC */
 };
 
-/* The payload of a message sv sends on a cell's boot endpoint. */
+/* The payload of a message sv sends on the compositor's boot endpoint. */
 struct sys_boot_message {
-    uint32_t kind; /* SYS_BOOT_* */
+    uint32_t kind;                    /* SYS_BOOT_* */
+    uint32_t cell;                    /* CLIENT, GONE: the cell's index */
+    char     path[SYS_BOOT_PATH_MAX]; /* CLIENT: its image, NUL-terminated */
 };
 
 /* One CQ entry: a message that arrived for the cell, written by sv at
@@ -573,14 +583,16 @@ struct sys_event {
                                   /* it was shown (CLOCK_MONOTONIC), the period    */
 
 _Static_assert(sizeof(struct sys_boot_info) == 64, "boot info is 64 bytes");
+_Static_assert(sizeof(struct sys_boot_message) == 256, "a boot message is 256 bytes");
 _Static_assert(sizeof(struct sys_slot) == SYS_SLOT_SIZE, "slot is 64 bytes");
 _Static_assert(sizeof(struct sys_ring) == SYS_RING_HEADER_SIZE, "ring header is 64 bytes");
 _Static_assert(offsetof(struct sys_ring, head) == SYS_RING_HEAD_OFFSET, "head offset");
 _Static_assert(offsetof(struct sys_ring, tail) == SYS_RING_TAIL_OFFSET, "tail offset");
 _Static_assert(offsetof(struct sys_ring, cq_head) == SYS_RING_CQ_HEAD_OFFSET, "cq_head offset");
 _Static_assert(offsetof(struct sys_ring, cq_tail) == SYS_RING_CQ_TAIL_OFFSET, "cq_tail offset");
-_Static_assert(SYS_RING_HEADER_SIZE + SYS_RING_SLOT_COUNT * SYS_SLOT_SIZE == SYS_RING_SIZE,
-               "header plus slots fill the ring exactly");
+_Static_assert(
+    SYS_RING_HEADER_SIZE + SYS_RING_SLOT_COUNT * SYS_SLOT_SIZE == SYS_RING_SIZE,
+    "header plus slots fill the ring exactly");
 _Static_assert(sizeof(struct sys_fault) == SYS_FAULT_SIZE, "fault record is 288 bytes");
 _Static_assert(offsetof(struct sys_fault, esr) == SYS_FAULT_ESR_OFFSET, "esr offset");
 _Static_assert(offsetof(struct sys_fault, elr) == SYS_FAULT_ELR_OFFSET, "elr offset");
@@ -600,41 +612,50 @@ _Static_assert(
 _Static_assert(SYS_DOORBELL_IPA + SYS_DOORBELL_SIZE <= SYS_CELL_RAM_IPA, "doorbell is below RAM");
 _Static_assert(sizeof(struct sys_mem_info) == 16, "mem info is 16 bytes");
 _Static_assert(sizeof(struct sys_space_info) == 48, "space info is 48 bytes");
-_Static_assert(SYS_SPACE_WINDOW_IPA >= SYS_WINDOW_IPA + SYS_WINDOW_SIZE,
-               "space windows are above the Memory windows");
-_Static_assert(SYS_SPACE_WINDOW_IPA + SYS_SPACE_WINDOWS * SYS_BLOCK_SIZE <= SYS_U64(1) << 40,
-               "space windows are inside the 40-bit IPA space");
+_Static_assert(
+    SYS_SPACE_WINDOW_IPA >= SYS_WINDOW_IPA + SYS_WINDOW_SIZE,
+    "space windows are above the Memory windows");
+_Static_assert(
+    SYS_SPACE_WINDOW_IPA + SYS_SPACE_WINDOWS * SYS_BLOCK_SIZE <= SYS_U64(1) << 40,
+    "space windows are inside the 40-bit IPA space");
 _Static_assert(SYS_SPACE_WINDOWS == SYS_SPACE_BLOCKS_MAX, "a cell can map a whole space");
 _Static_assert(SYS_BLOCK_POOL_SIZE % SYS_BLOCK_SIZE == 0, "the block pool is whole blocks");
 _Static_assert(SYS_HEAP_VA == ~SYS_U64(0) << 48, "the heap starts the 48-bit high half");
-_Static_assert(SYS_HEAP_BLOCKS_MAX* SYS_BLOCK_SIZE == SYS_U64(0x40000000),
-               "the heap's blocks fill one level-2 table, 1 GiB");
+_Static_assert(
+    SYS_HEAP_BLOCKS_MAX* SYS_BLOCK_SIZE == SYS_U64(0x40000000),
+    "the heap's blocks fill one level-2 table, 1 GiB");
 _Static_assert(
     SYS_HEAP_BLOCKS_MAX* SYS_BLOCK_SIZE <= SYS_BLOCK_POOL_SIZE, "a whole heap fits the block pool");
 _Static_assert(SYS_SPACE_VA == SYS_HEAP_VA + (SYS_U64(1) << 40), "space slots one TiB up");
 _Static_assert(SYS_SPACE_SLOTS == SYS_SPACE_WINDOWS, "a slot per window");
-_Static_assert(SYS_SPACE_SLOTS* SYS_BLOCK_SIZE == 4 * SYS_U64(0x40000000),
-               "the slots fill four level-2 tables, 4 GiB");
+_Static_assert(
+    SYS_SPACE_SLOTS* SYS_BLOCK_SIZE == 4 * SYS_U64(0x40000000),
+    "the slots fill four level-2 tables, 4 GiB");
 _Static_assert(
     sizeof(struct sys_event) == SYS_PAGE_SIZE, "an event, a CQ entry, is exactly one page");
 _Static_assert(SYS_MEMORY_POOL_SIZE % SYS_MEMSLOT_ALIGN == 0, "pool is whole memslot units");
 _Static_assert(SYS_WINDOW_IPA >= SYS_CELL_RAM_END, "window is above RAM");
-_Static_assert(SYS_WINDOW_IPA % SYS_U64(0x40000000) == 0 && SYS_WINDOW_SIZE <= SYS_U64(0x40000000),
-               "window is inside one level-1 entry of the cell's map");
-_Static_assert(SYS_WINDOW_SIZE == SYS_WINDOW_TABLES * SYS_U64(0x200000),
-               "one level-3 table per 2 MiB of window");
+_Static_assert(
+    SYS_WINDOW_IPA % SYS_U64(0x40000000) == 0 && SYS_WINDOW_SIZE <= SYS_U64(0x40000000),
+    "window is inside one level-1 entry of the cell's map");
+_Static_assert(
+    SYS_WINDOW_SIZE == SYS_WINDOW_TABLES * SYS_U64(0x200000),
+    "one level-3 table per 2 MiB of window");
 _Static_assert(
     SYS_WINDOW_IPA + SYS_WINDOW_SIZE <= SYS_U64(1) << 40, "window is inside the 40-bit IPA space");
-_Static_assert(SYS_STACK_BOTTOM > SYS_CELL_RAM_IPA && SYS_STACK_BOTTOM % SYS_PAGE_SIZE == 0,
-               "the native stack's bottom is a page boundary in RAM");
+_Static_assert(
+    SYS_STACK_BOTTOM > SYS_CELL_RAM_IPA && SYS_STACK_BOTTOM % SYS_PAGE_SIZE == 0,
+    "the native stack's bottom is a page boundary in RAM");
 _Static_assert(
     SYS_DATA_STACK_VA == 4 * SYS_U64(0x40000000) && SYS_DATA_STACK_SIZE == SYS_U64(0x40000000)
         && SYS_DATA_STACK_STRIDE == 2 * SYS_DATA_STACK_SIZE,
     "a data stack is level-1 entry 4 + 2k and its guard entry 5 + 2k");
-_Static_assert(SYS_DATA_STACK_VA >= SYS_WINDOW_IPA + SYS_WINDOW_SIZE,
-               "the data stacks are above the window region");
-_Static_assert(SYS_DATA_STACK_VA + SYS_DATA_STACKS_MAX * SYS_DATA_STACK_STRIDE <= SYS_U64(1) << 39,
-               "the data stacks and their guards are inside level-0 entry 0, 512 GiB");
+_Static_assert(
+    SYS_DATA_STACK_VA >= SYS_WINDOW_IPA + SYS_WINDOW_SIZE,
+    "the data stacks are above the window region");
+_Static_assert(
+    SYS_DATA_STACK_VA + SYS_DATA_STACKS_MAX * SYS_DATA_STACK_STRIDE <= SYS_U64(1) << 39,
+    "the data stacks and their guards are inside level-0 entry 0, 512 GiB");
 _Static_assert(
     SYS_DATA_STACK_PAGES_PER_FAULT >= 1
         && SYS_DATA_STACK_PAGES_PER_FAULT <= SYS_DATA_STACK_SIZE / SYS_PAGE_SIZE,

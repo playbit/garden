@@ -1,0 +1,190 @@
+/* cell/scene.h: the protocol between a cell and the compositor cell
+ * (docs/m4.md 3, 5.2). The runtime's domain, not sv's: sv carries these
+ * messages and rings and never reads them. Node records travel through a
+ * ring in a Memory object the client shares with the compositor, the
+ * cell-to-sv ring one level up; everything that carries a capability or
+ * needs an answer is a message on the Channel between them. Every record
+ * and message is self-contained: no pointer into anyone's RAM.
+ *
+ * The ring: a 64-byte header, then SCENE_RING_SIZE - 64 bytes of records.
+ * head and tail are free-running byte counts; the client writes records
+ * at head % capacity, executes "dmb ish", then advances head; the
+ * compositor reads head, executes "dmb ishld", reads the records up to
+ * it, and after "dmb ish" advances tail, which the client never writes
+ * past. A record that would cross the end is preceded by a padding record
+ * that fills the end, so a record is always contiguous. */
+#ifndef CELL_SCENE_H
+#define CELL_SCENE_H
+
+#include <stdint.h>
+
+#include "cell/sys.h"
+
+/* ---- The limits, each with its reason ----------------------------------- */
+
+#define SCENE_CLIENTS_MAX       (SYS_CELLS_MAX - 1) /* every cell but the compositor */
+#define SCENE_NODE_MAX          4096 /* per client: a screen of text is a few hundred */
+#define SCENE_TEXT_MAX          256  /* a line, not a paragraph */
+#define SCENE_DEPTH_MAX         32   /* the renderer's stack */
+#define SCENE_RING_SIZE         SYS_U64(0x100000) /* 1 MiB: two frames of the biggest tree */
+#define SCENE_RESOURCE_MAX      1024
+#define SCENE_RESOURCE_SIZE_MAX SYS_U64(0x4000000) /* 64 MiB: a 4096 x 4096 image */
+#define SCENE_RING_MAGIC        0x474E4952         /* "RING" */
+
+/* ---- Nodes ---------------------------------------------------------------- */
+
+#define SCENE_NODE_GROUP 1 /* moves, scrolls and optionally clips its children */
+#define SCENE_NODE_RECT  2 /* a filled rectangle of w x h */
+#define SCENE_NODE_IMAGE 3 /* src of an image resource, drawn at w x h */
+#define SCENE_NODE_TEXT  4 /* the text after the record, with a font resource */
+
+#define SCENE_NODE_ANIMATE 0x1 /* x, y and scroll move to these values over duration_ms */
+#define SCENE_EASE_LINEAR  0
+#define SCENE_EASE_OUT     1
+
+struct scene_node {              /* 112 bytes, then text_size bytes of UTF-8 for TEXT */
+    uint32_t id;                 /* 1..SCENE_NODE_MAX, the client's choice; 0 is the root */
+    uint32_t parent;             /* 0 the root, or a node of this client */
+    uint32_t kind;               /* SCENE_NODE_* */
+    uint32_t order;              /* among siblings, lowest first; ties by id */
+    int32_t  x, y;               /* from the parent's origin and scroll */
+    uint32_t w, h;               /* group: the clip when nonzero; rect, image: the size; text: 0 */
+    uint32_t color;              /* rect: the fill; text: the glyphs; 0xAARRGGBB premultiplied */
+    uint32_t flags;              /* SCENE_NODE_ANIMATE or 0 */
+    uint32_t duration_ms;        /* with ANIMATE: how long the motion takes */
+    uint32_t easing;             /* with ANIMATE: SCENE_EASE_* */
+    int32_t  scroll_x, scroll_y; /* group: added to every child's position */
+    uint32_t src_x, src_y;       /* image: the part of the resource drawn */
+    uint32_t src_w, src_h;
+    uint32_t text_size;    /* text: the bytes after the record, 0..SCENE_TEXT_MAX */
+    uint32_t reserved;     /* zero */
+    uint8_t  resource[32]; /* image: the image; text: the font; else zero */
+};
+
+/* ---- The ring and its records -------------------------------------------- */
+
+struct scene_ring {
+    uint32_t magic; /* SCENE_RING_MAGIC */
+    uint32_t size;  /* SCENE_RING_SIZE */
+    uint64_t head;  /* the client: bytes written, free-running */
+    uint64_t tail;  /* the compositor: bytes read, free-running */
+    uint8_t  pad[40];
+};
+
+#define SCENE_RECORD_NODE_PUT    1 /* a struct scene_node and its text */
+#define SCENE_RECORD_NODE_DELETE 2 /* a uint32_t id: the node and its subtree go */
+#define SCENE_RECORD_PAD         3 /* nothing: fills the ring to its end */
+
+struct scene_record { /* 16 bytes, then the body, the whole padded to 16 */
+    uint32_t size;    /* header, body and padding */
+    uint32_t type;    /* SCENE_RECORD_* */
+    uint64_t seq;     /* the client's count of records; REFUSED names it */
+};
+
+/* ---- Resources ------------------------------------------------------------- */
+
+#define SCENE_RESOURCE_IMAGE 1 /* w * h * 4 bytes of RGBA8, premultiplied, rows top down */
+#define SCENE_RESOURCE_FONT  2 /* an image of count cells of cell_w x cell_h, in a row */
+
+struct scene_resource {      /* in the RESOURCE message; the bytes are in the object */
+    uint32_t kind;           /* SCENE_RESOURCE_* */
+    uint32_t w, h;           /* the image's size, or the atlas's */
+    uint32_t cell_w, cell_h; /* font: one glyph's box; else zero */
+    uint32_t first, count;   /* font: the code points, first..first + count - 1; else zero */
+    uint32_t reserved;
+    uint64_t size;     /* the bytes, from the object's start */
+    uint8_t  hash[32]; /* SHA-256 of the bytes: the name nodes use */
+};
+
+/* ---- Messages ---------------------------------------------------------------- */
+
+/* Every message starts with its kind, a uint32_t; the rest is the kind's. */
+#define SCENE_MSG_RING \
+    1 /* client to compositor, with the ring's capability (READ and WRITE: tail) */
+#define SCENE_MSG_RESOURCE 2 /* with the object's capability (READ): a struct scene_resource */
+#define SCENE_MSG_PRESENT  3 /* the doorbell: the records up to head are a frame */
+#define SCENE_MSG_INFO     4 /* either way: the request, and the reply with the rest filled */
+#define SCENE_MSG_FRAME    5 /* compositor to client: a frame holding its present is on screen */
+#define SCENE_MSG_REFUSED  6 /* compositor to client: a record or a resource was not taken */
+
+struct scene_msg_ring {
+    uint32_t kind;
+};
+
+struct scene_msg_resource {
+    uint32_t              kind;
+    uint32_t              reserved;
+    struct scene_resource resource;
+};
+
+struct scene_msg_present {
+    uint32_t kind;
+};
+
+struct scene_msg_info {
+    uint32_t kind;
+    uint32_t w, h; /* the client's root: its tile */
+    uint32_t reserved;
+    uint64_t period_ns; /* the frame period */
+};
+
+struct scene_msg_frame {
+    uint32_t kind;
+    uint32_t reserved;
+    uint64_t frame;    /* the frame's number */
+    uint64_t shown_ns; /* when it reached the screen, CLOCK_MONOTONIC */
+    uint64_t period_ns;
+};
+
+#define SCENE_REFUSED_RECORD   1 /* seq names the record; reason the field */
+#define SCENE_REFUSED_RESOURCE 2 /* seq is 0; the bytes did not hash to the name */
+#define SCENE_REFUSED_RING     3 /* the ring's header is not what the client made */
+
+struct scene_msg_refused {
+    uint32_t kind;
+    uint32_t what;   /* SCENE_REFUSED_* */
+    uint64_t seq;    /* the record's, for a record */
+    uint32_t reason; /* SCENE_REASON_* */
+    uint32_t reserved;
+};
+
+#define SCENE_REASON_ID       1 /* id 0, or past SCENE_NODE_MAX */
+#define SCENE_REASON_PARENT   2 /* not a node of the client, a cycle, or too deep */
+#define SCENE_REASON_KIND     3 /* an unknown kind, flag or easing */
+#define SCENE_REASON_RESOURCE 4 /* a hash the compositor does not hold, or of the wrong kind */
+#define SCENE_REASON_TEXT 5 /* text past SCENE_TEXT_MAX, or a size that does not fit the record */
+#define SCENE_REASON_HASH 6 /* the resource's bytes do not hash to its name */
+
+/* ---- The client library (cell/scene.c) ------------------------------------- */
+
+/* What the compositor sends back, as cell_scene_event hands it over. */
+union scene_reply {
+    uint32_t                 kind; /* SCENE_MSG_FRAME or SCENE_MSG_REFUSED */
+    struct scene_msg_frame   frame;
+    struct scene_msg_refused refused;
+};
+
+/* cell_scene_open, once, with the boot info: the ring made and sent, the
+ * root's size and the period asked and put in info; 0, or SYS_E_INVALID
+ * when the cell has no Channel to a compositor. cell_node_put: the record,
+ * with text_size bytes of text following it in RAM for a TEXT node, into
+ * the ring; its sequence number, or SYS_E_FULL when the ring is full,
+ * which a present and a wait for its frame cure. cell_node_delete: the
+ * same for a delete. cell_present: the doorbell. cell_resource_put: the
+ * bytes in a Memory object of their own, hashed into r->hash, sent with
+ * r; 0, or an error. cell_scene_event: the next message from the
+ * compositor, a frame or a refusal, copied into reply; its kind. */
+int64_t  cell_scene_open(const struct sys_boot_info* boot, struct scene_msg_info* info);
+int64_t  cell_node_put(const struct scene_node* n);
+int64_t  cell_node_delete(uint32_t id);
+int64_t  cell_present(void);
+int64_t  cell_resource_put(struct scene_resource* r, const void* bytes);
+uint32_t cell_scene_event(union scene_reply* reply);
+
+_Static_assert(sizeof(struct scene_node) == 112, "a node record is 112 bytes");
+_Static_assert(sizeof(struct scene_ring) == 64, "the ring header is 64 bytes");
+_Static_assert(sizeof(struct scene_record) == 16, "a record header is 16 bytes");
+_Static_assert(sizeof(struct scene_resource) == 72, "a resource is 72 bytes");
+_Static_assert(sizeof(struct scene_msg_frame) == 32, "a frame message is 32 bytes");
+
+#endif /* CELL_SCENE_H */

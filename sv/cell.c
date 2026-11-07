@@ -200,6 +200,8 @@ static void print_fault(const struct cell* c, const struct sys_fault* f) {
     print_str(SV_STDERR, "\n");
 }
 
+static void client_gone(struct cell* c);
+
 /* EXIT: the summary line; the cell is done and is not run again. Its slots
  * after this one are never served. */
 static int64_t op_exit(struct cell* c, const struct sys_slot* s) {
@@ -223,6 +225,9 @@ static int64_t op_exit(struct cell* c, const struct sys_slot* s) {
     }
     c->state = CELL_DONE;
     c->exit_code = code;
+    if (sv_display_holder != NULL && c != sv_display_holder) {
+        client_gone(c); /* the compositor drops its subtree (docs/m4.md 3) */
+    }
     return 0;
 }
 
@@ -482,6 +487,20 @@ static int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
         }
     }
     return 0;
+}
+
+/* A GONE message with c's index on the compositor's boot endpoint, and the
+ * compositor woken for it. A full queue is a bug: it holds 16 and a run
+ * has at most SYS_CELLS_MAX cells. */
+static void client_gone(struct cell* c) {
+    struct sys_boot_message m;
+    memset(&m, 0, sizeof m);
+    m.kind = SYS_BOOT_GONE;
+    m.cell = c->index;
+    if (queue_push(object_queue(sv_compositor_endpoint), (const uint8_t*)&m, sizeof m, 0, 0) < 0) {
+        sv_die("bug: no room on the compositor's boot endpoint for a GONE message");
+    }
+    deliver_and_wake(sv_display_holder);
 }
 
 void cell_committed(struct cell* c, uint64_t generation) {

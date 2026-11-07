@@ -35,6 +35,7 @@
 struct cell  sv_cells[SYS_CELLS_MAX];
 uint32_t     sv_cell_count;
 struct cell* sv_display_holder;
+uint32_t     sv_compositor_endpoint = UINT32_MAX;
 static int   is_init; /* PID 1 of the Garden image */
 uint64_t     sv_start_ns;
 
@@ -259,9 +260,52 @@ static void give_display(struct cell* c) {
         sv_die("bug: the Display's boot message does not fit an empty queue");
     }
     sv_display_holder = c;
+    sv_compositor_endpoint = e1;
     print_str(SV_STDERR, "sv: cell ");
     print_u64(SV_STDERR, c->index);
     print_str(SV_STDERR, " holds the display\n");
+}
+
+/* A Channel between cell c and the compositor (docs/m4.md 3): c holds
+ * endpoint 1 as its boot capability, and the compositor finds endpoint 0
+ * in a CLIENT message on its boot endpoint, with c's index and image. */
+static void give_client(struct cell* c) {
+    if (objects_free_count() < 2 || cap_free_count(&c->caps) < 1) {
+        sv_die("no room for a client's Channel");
+    }
+    uint32_t e0;
+    uint32_t e1;
+    object_create_channel(&e0, &e1);
+    int64_t h = cap_alloc(&c->caps, e1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    if (h < 0) {
+        sv_die("no room for a client's boot endpoint");
+    }
+    cell_set_boot_cap(c, h);
+    struct sys_boot_message m;
+    memset(&m, 0, sizeof m);
+    m.kind = SYS_BOOT_CLIENT;
+    m.cell = c->index;
+    uint64_t n = 0;
+    while (c->path[n] != 0 && n < SYS_BOOT_PATH_MAX) {
+        m.path[n] = c->path[n];
+        n++;
+    }
+    if (n == SYS_BOOT_PATH_MAX) {
+        sv_die("an image path too long for a CLIENT message");
+    }
+    if (queue_push(
+            object_queue(sv_compositor_endpoint),
+            (const uint8_t*)&m,
+            sizeof m,
+            e0,
+            SYS_RIGHT_SEND | SYS_RIGHT_RECV)
+        < 0)
+    {
+        sv_die("no room on the compositor's boot endpoint for a CLIENT message");
+    }
+    print_str(SV_STDERR, "sv: cell ");
+    print_u64(SV_STDERR, c->index);
+    print_str(SV_STDERR, " is a client of the compositor\n");
 }
 
 /* The Display's holder at SCHED_FIFO's lowest priority: above every cell
@@ -461,6 +505,13 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
         }
         if (compositor_cell == i) {
             give_display(&sv_cells[i]);
+        }
+    }
+    if (compositor_word != NULL) { /* every other cell is its client */
+        for (uint32_t i = 0; i < sv_cell_count; i++) {
+            if (i != compositor_cell) {
+                give_client(&sv_cells[i]);
+            }
         }
     }
     if (sv_cell_count >= 2 && compositor_word == NULL) {

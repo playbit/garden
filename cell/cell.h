@@ -8,6 +8,7 @@
 
 #include <stdint.h>
 
+#include "cell/scene.h"
 #include "cell/sys.h"
 
 /* The two builtins the compiler may call in freestanding code, and apps

@@ -39,6 +39,8 @@ apps/<name>.c         apps, one source file each, each a flat binary image
 apps/<name>.g         apps in the app language, compiled to C by lang build;
                       the image is _build/apps/<name>.g.bin
 lang/                 the app language's compiler, a Mac tool (docs/lang.md)
+lib/                  code built into both sv and the apps' side of the
+                      cell runtime: lib/sha256.c, the content address
 build.sh              builds everything, nothing else does
 docs/                 maintained documentation and measurements
 ```
@@ -248,6 +250,11 @@ anywhere: no packages, no init system, no shell inside the image.
   their hashes on the console. `apps/framebuffer` with `compositor=0` presents
   sixty frames of a moving gradient and prints when each was shown, with
   `display=1` in the window, without it on the memory display.
+  `apps/compositor` with `compositor=0` and `apps/rects` beside it: the
+  compositor's stand-in holds the Display, takes `apps/rects` as a
+  client, prints the five records of its ring on its present and answers
+  with a frame; it exits when its last client is gone (docs/m4.md 8
+  step 3, the protocol in cell/scene.h).
   `tools/corrupt.sh extent <n>` and `tools/corrupt.sh super <A|B|newer>`
   break a revision or a superblock copy of `_build/store.img` between
   boots, so that the next boot has to recover: the counter then prints

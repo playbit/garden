@@ -20,6 +20,9 @@ extern struct cell sv_cells[];
 extern uint32_t    sv_cell_count;
 /* The cell that holds the Display, compositor=<cell>; NULL for none (docs/m4.md 2). */
 extern struct cell* sv_display_holder;
+/* The object index of the compositor's boot endpoint, where sv queues its
+ * DISPLAY, CLIENT and GONE messages (docs/m4.md 3); UINT32_MAX for none. */
+extern uint32_t sv_compositor_endpoint;
 /* The flush (docs/m2.md 3): sv_flush makes every transaction durable now,
  * gives each cell with one unflushed its COMMITTED event, and returns the
  * generation on the drive, which a flush of table changes alone bumps.

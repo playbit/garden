@@ -123,6 +123,15 @@ for src in cell/*.c cell/*.S; do
   compile "$CELL_TARGET $COMMON -mgeneral-regs-only" "$src" "$obj"
   CELL_OBJS="$CELL_OBJS $obj"
 done
+# lib/ is shared with sv (docs/m4.md 3): built for the apps' side of the
+# runtime with the apps' flags, since it uses the vector registers, which
+# the exception path never calls.
+for src in lib/*.c; do
+  [ -e "$src" ] || continue
+  obj="_build/obj/cell-lib/$(basename "${src%.*}").o"
+  compile "$CELL_TARGET $COMMON" "$src" "$obj"
+  CELL_OBJS="$CELL_OBJS $obj"
+done
 _end
 
 # ---- apps ----------------------------------------------------------------
@@ -175,7 +184,7 @@ done
 # ---- sv ------------------------------------------------------------------
 _begin "build _build/sv"
 SV_OBJS=""
-for src in sv/*.c sv/*.S; do
+for src in sv/*.c sv/*.S lib/*.c; do
   [ -e "$src" ] || continue
   obj="_build/obj/${src%.*}.o"
   compile "$SV_TARGET $COMMON" "$src" "$obj"
