@@ -267,7 +267,7 @@ static uint32_t parse_type(struct parser* p) {
     uint32_t n = 0;
     switch (kind(p)) {
         case T_UPPER: n = leaf(p, N_TNAME); break;
-        case T_REF: /* ref is a keyword as a prefix and a constructor as a type */
+        case T_REF:   /* ref is a keyword as a prefix and a constructor as a type */
         case T_LOWER:
             if (word_in(p, p->pos, prim_types, sizeof prim_types / sizeof prim_types[0])) {
                 n = leaf(p, N_TPRIM);
