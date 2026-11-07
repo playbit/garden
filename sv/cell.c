@@ -172,23 +172,6 @@ static void print_fault(const struct cell* c, const struct sys_fault* f) {
     print_str(SV_STDERR, "\n");
 }
 
-/* The pages of RAM the cell itself wrote, from the dirty log (sv/vm.h):
- * what a snapshot of it would write (docs/m2.md 5). sv's own writes, the
- * image and the boot info, are not in it. */
-static uint64_t ram_dirty_pages(struct cell* c) {
-    static uint64_t bitmap[SYS_CELL_RAM_SIZE / SYS_PAGE_SIZE / 64];
-    if (vm_dirty_pages(&c->vm, 0, bitmap, sizeof bitmap) < 0) {
-        sv_die("the dirty log of a cell's RAM is unreadable");
-    }
-    uint64_t n = 0;
-    for (uint64_t i = 0; i < sizeof bitmap / sizeof bitmap[0]; i++) {
-        for (uint64_t w = bitmap[i]; w != 0; w &= w - 1) { /* one bit per turn */
-            n++;
-        }
-    }
-    return n;
-}
-
 /* EXIT: the summary line; the cell is done and is not run again. Its slots
  * after this one are never served. */
 static int64_t op_exit(struct cell* c, const struct sys_slot* s) {
@@ -200,9 +183,7 @@ static int64_t op_exit(struct cell* c, const struct sys_slot* s) {
     print_u64(SV_STDERR, c->exit_count);
     print_str(SV_STDERR, " wall=");
     print_u64(SV_STDERR, wall_ns / 1000000u);
-    print_str(SV_STDERR, " ms dirty=");
-    print_u64(SV_STDERR, ram_dirty_pages(c));
-    print_str(SV_STDERR, " pages\n");
+    print_str(SV_STDERR, " ms\n");
     if (code < 0 || code > 255) {
         say(c, "exit code out of range, taken as 255\n");
         code = 255;
@@ -263,7 +244,7 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
             return SYS_E_FULL;
         }
         int writable = (cap->rights & SYS_RIGHT_WRITE) != 0;
-        if (vm_map(&c->vm, c->next_memslot, c->window_next, span, o->host, writable, 0) < 0) {
+        if (vm_map(&c->vm, c->next_memslot, c->window_next, span, o->host, writable) < 0) {
             sv_die("cannot map a Memory object into a cell");
         }
         cap->mapped_ipa = c->window_next;
@@ -614,6 +595,34 @@ static void cell_drain(struct cell* c) {
     serve(c);
 }
 
+/* An access, outside the doorbell, to an IPA with no memory the cell may
+ * access that way: a store to a space window closed by sv (docs/m2.md 3),
+ * which opens and the cell goes on, or the cell's death. data is the
+ * store's bytes when the host decoded it, NULL when the store runs again. */
+static void cell_access(struct cell* c, const struct vm_exit* e, const uint8_t* data) {
+    if (e->is_write && space_store(c, e->addr, data, data == NULL ? 0 : e->len) == 0) {
+        return;
+    }
+    say(c, e->kind == VM_EXIT_MMIO ? "MMIO " : "data abort, not decoded, ");
+    print_str(SV_STDERR, e->is_write ? "store" : "load");
+    print_str(SV_STDERR, " at ");
+    print_hex(SV_STDERR, e->addr);
+    if (e->kind == VM_EXIT_MMIO) {
+        print_str(SV_STDERR, " len ");
+        print_u64(SV_STDERR, e->len);
+    }
+    print_str(SV_STDERR, "\n");
+    if (e->is_write && e->addr >= SYS_WINDOW_IPA && e->addr < c->window_next) {
+        cell_dead(c, "write to a read-only mapping");
+    }
+    if (e->is_write && e->addr >= SYS_SPACE_WINDOW_IPA
+        && e->addr - SYS_SPACE_WINDOW_IPA < (uint64_t)SYS_SPACE_WINDOWS * SYS_BLOCK_SIZE)
+    {
+        cell_dead(c, "write to a space window the cell may not write");
+    }
+    cell_dead(c, "access outside RAM, the doorbell and the mappings");
+}
+
 void cell_run(struct cell* c) {
     /* A cell made runnable by a message first finishes the drain that stopped
      * at its WAIT: the message is there now, or it waits again. */
@@ -644,17 +653,9 @@ void cell_run(struct cell* c) {
                     }
                     break; /* a load from the doorbell page reads as zero */
                 }
-                say(c, "MMIO ");
-                print_str(SV_STDERR, e.is_write ? "store" : "load");
-                print_str(SV_STDERR, " at ");
-                print_hex(SV_STDERR, e.addr);
-                print_str(SV_STDERR, " len ");
-                print_u64(SV_STDERR, e.len);
-                print_str(SV_STDERR, "\n");
-                if (e.addr >= SYS_WINDOW_IPA && e.addr < c->window_next) {
-                    cell_dead(c, "write to a read-only mapping");
-                }
-                cell_dead(c, "access outside RAM, the doorbell and the mappings");
+                cell_access(c, &e, e.data);
+                break;
+            case VM_EXIT_FAULT:        cell_access(c, &e, NULL); break;
             case VM_EXIT_INTR:         return; /* the timeslice is over */
             case VM_EXIT_SYSTEM_EVENT: cell_dead(c, "system event");
             case VM_EXIT_FAILED:       cell_dead(c, "the vCPU could not be run");

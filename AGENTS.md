@@ -203,8 +203,7 @@ anywhere: no packages, no init system, no shell inside the image.
 - **Raspberry Pi 5.** Raspberry Pi OS 64-bit; the default kernel uses 16 KiB
   pages and has KVM. `sv` ran there as a normal process in M0; since M2
   step 4 it refuses to run cells without a store, because every cell gets
-  a heap, and it refuses a 16 KiB host page size. The Pi gets a device
-  path and the 16 KiB dirty log with its own milestone.
+  a heap. The Pi gets a device path with its own milestone.
 - **Build:** `./build.sh`, anywhere clang and lld are installed. It produces
   `_build/sv` (`sv/` is the source directory, so the binary cannot be `./sv`)
   and `_build/apps/<name>.bin`; on macOS also the initramfs and `vzrun`. No make,

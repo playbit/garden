@@ -13,20 +13,19 @@
 #define UNITS        (SYS_BLOCK_POOL_SIZE / SYS_BLOCK_SIZE)
 #define NONE         UINT32_MAX
 #define MEMSLOT_BASE 2048u /* above the Memory window region's 1024 slots (sv/cell.c) */
-#define DIRTY_WORDS  (SYS_BLOCK_SIZE / SYS_PAGE_SIZE / 64)
 
-struct unit {                    /* one block's pages, while a window maps it or it holds dirt */
-    uint32_t space;              /* the store's index; NONE when the unit is free */
-    uint32_t index;              /* the block in that space */
-    uint32_t maps;               /* windows onto it, over every cell */
-    uint32_t dirt;               /* 1 when dirty[] has a bit */
-    uint64_t dirty[DIRTY_WORDS]; /* pages written through windows since gone */
+struct unit {       /* one block's pages, while a window maps it or it holds dirt */
+    uint32_t space; /* the store's index; NONE when the unit is free */
+    uint32_t index; /* the block in that space */
+    uint32_t maps;  /* windows onto it, over every cell */
+    uint32_t dirt;  /* 1 once a cell stored through a window, until a commit writes it */
 };
 
 struct window {
     uint32_t unit;     /* NONE when free */
     uint32_t cap;      /* the slot index of the capability that mapped it */
-    uint32_t writable; /* the mapping logs writes */
+    uint32_t writable; /* the capability has WRITE: a store opens the window */
+    uint32_t open;     /* 1 while the memslot is writable: a store came, no commit since */
 };
 
 static uint8_t*      pool;
@@ -103,22 +102,14 @@ static uint32_t unit_load(uint32_t space, uint32_t index, int64_t* err) {
     return u;
 }
 
-/* Folds a window's dirty log into its unit; read-only windows have none. */
-static void window_collect(struct cell* c, uint32_t w) {
-    struct window* win = &windows[c->index][w];
-    if (!win->writable) {
-        return;
-    }
-    uint64_t bits[DIRTY_WORDS];
-    if (vm_dirty_pages(&c->vm, window_slot(w), bits, sizeof bits) < 0) {
-        sv_die("a space window's dirty log is unreadable");
-    }
-    struct unit* u = &units[win->unit];
-    for (uint32_t i = 0; i < DIRTY_WORDS; i++) {
-        u->dirty[i] |= bits[i];
-        if (bits[i] != 0) {
-            u->dirt = 1;
-        }
+/* Window w of cell c as a memslot, read-only or writable, made anew: the
+ * host does not change a slot's read-only flag in place (sv/kvm_abi.h). */
+static void window_remap(struct cell* c, uint32_t w, int writable) {
+    uint8_t* pages = unit_pages(windows[c->index][w].unit);
+    if (vm_unmap(&c->vm, window_slot(w)) < 0
+        || vm_map(&c->vm, window_slot(w), window_ipa(w), SYS_BLOCK_SIZE, pages, writable) < 0)
+    {
+        sv_die("cannot remap a space window");
     }
 }
 
@@ -126,7 +117,6 @@ static void window_collect(struct cell* c, uint32_t w) {
  * no window and no dirt is free again. */
 static void window_release(struct cell* c, uint32_t w) {
     struct window* win = &windows[c->index][w];
-    window_collect(c, w);
     if (vm_unmap(&c->vm, window_slot(w)) < 0) {
         sv_die("cannot unmap a space window");
     }
@@ -141,6 +131,7 @@ static void window_release(struct cell* c, uint32_t w) {
     win->unit = NONE;
     win->cap = 0;
     win->writable = 0;
+    win->open = 0;
 }
 
 void space_release_cap(struct cell* c, uint32_t cap_index) {
@@ -314,21 +305,14 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
             return err;
         }
         uint32_t w = w0 + (uint32_t)i;
-        if (vm_map(
-                &c->vm,
-                window_slot(w),
-                window_ipa(w),
-                SYS_BLOCK_SIZE,
-                unit_pages(u),
-                writable,
-                writable)
-            < 0)
-        {
+        /* Read-only whatever the rights: the first store opens it (docs/m2.md 3). */
+        if (vm_map(&c->vm, window_slot(w), window_ipa(w), SYS_BLOCK_SIZE, unit_pages(u), 0) < 0) {
             sv_die("cannot map a block into a cell");
         }
         windows[c->index][w].unit = u;
         windows[c->index][w].cap = ci;
         windows[c->index][w].writable = (uint32_t)writable;
+        windows[c->index][w].open = 0;
         units[u].maps++;
     }
     struct sys_space_info info = {
@@ -389,28 +373,78 @@ static int64_t commit_spaces(
     return 0;
 }
 
-/* Pass 1: every window's log onto a unit of these spaces folded into it,
- * in every cell, so that the dirt is known before anything is written. */
-static void commit_collect(
-    const uint32_t* spaces, uint32_t n, uint32_t* revisions, uint32_t* new_entries) {
-    *revisions = 0;
-    *new_entries = 0;
+/* ---- Opening and closing windows (docs/m2.md 3) ----------------------- */
+
+/* Window w of cell c after a store to it: its block dirty, its memslot
+ * writable. -1 when the window is not one the cell may write. */
+static int64_t window_open(struct cell* c, uint32_t w) {
+    struct window* win = &windows[c->index][w];
+    if (win->unit == NONE || !win->writable) {
+        return -1;
+    }
+    if (win->open) {
+        return 0; /* the other window of a store across a window boundary */
+    }
+    units[win->unit].dirt = 1;
+    window_remap(c, w, 1);
+    win->open = 1;
+    return 0;
+}
+
+int64_t space_store(struct cell* c, uint64_t ipa, const uint8_t* data, uint32_t len) {
+    if (len > 8) {
+        sv_die("a decoded store wider than a register");
+    }
+    uint64_t last = len == 0 ? ipa : ipa + len - 1;
+    if (ipa < SYS_SPACE_WINDOW_IPA
+        || last - SYS_SPACE_WINDOW_IPA >= (uint64_t)SYS_SPACE_WINDOWS * SYS_BLOCK_SIZE)
+    {
+        return -1;
+    }
+    uint32_t w0 = (uint32_t)((ipa - SYS_SPACE_WINDOW_IPA) / SYS_BLOCK_SIZE);
+    uint32_t w1 = (uint32_t)((last - SYS_SPACE_WINDOW_IPA) / SYS_BLOCK_SIZE);
+    for (uint32_t w = w0; w <= w1; w++) { /* one window, two for a store across a boundary */
+        if (window_open(c, w) < 0) {
+            return -1;
+        }
+    }
+    for (uint32_t i = 0; i < len; i++) { /* a byte at a time: two windows' pages are apart */
+        uint64_t off = ipa + i - SYS_SPACE_WINDOW_IPA;
+        uint32_t w = (uint32_t)(off / SYS_BLOCK_SIZE);
+        unit_pages(windows[c->index][w].unit)[off % SYS_BLOCK_SIZE] = data[i];
+    }
+    return 0;
+}
+
+/* Every open window onto these spaces closes, in every cell: the
+ * revisions are fixed, so the next store to a block is an exit again. */
+static void commit_close(const uint32_t* spaces, uint32_t n) {
     for (uint32_t k = 0; k < sv_cell_count; k++) {
-        struct cell* cell = &sv_cells[k];
         for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
-            const struct window* win = &windows[k][w];
-            if (win->unit == NONE || !win->writable) {
+            struct window* win = &windows[k][w];
+            if (win->unit == NONE || !win->open) {
                 continue;
             }
             uint32_t space = units[win->unit].space;
             for (uint32_t i = 0; i < n; i++) {
                 if (spaces[i] == space) {
-                    window_collect(cell, w);
+                    window_remap(&sv_cells[k], w, 0);
+                    win->open = 0;
                     break;
                 }
             }
         }
     }
+}
+
+/* ---- COMMIT ------------------------------------------------------------- */
+
+/* Pass 1: the dirty units of these spaces: the revisions the transaction
+ * writes, and how many of them are a block's first. */
+static void commit_count(
+    const uint32_t* spaces, uint32_t n, uint32_t* revisions, uint32_t* new_entries) {
+    *revisions = 0;
+    *new_entries = 0;
     for (uint32_t u = 0; u < UNITS; u++) {
         if (units[u].space == NONE || !units[u].dirt) {
             continue;
@@ -440,7 +474,6 @@ static void commit_write(const uint32_t* spaces, uint32_t n) {
             if (store_tx_write(unit->space, unit->index, unit_pages(u)) < 0) {
                 sv_die("store: no room after the room check");
             }
-            memset(unit->dirty, 0, sizeof unit->dirty);
             unit->dirt = 0;
             if (unit->maps == 0) {
                 unit->space = NONE;
@@ -462,11 +495,12 @@ int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
     }
     uint32_t revisions;
     uint32_t new_entries;
-    commit_collect(spaces, n, &revisions, &new_entries);
+    commit_count(spaces, n, &revisions, &new_entries);
     if (!store_tx_room(new_entries, revisions)) {
-        return SYS_E_FULL; /* the dirt stays with the units for a later commit */
+        return SYS_E_FULL; /* the dirt stays with the units, the windows open */
     }
     commit_write(spaces, n);
+    commit_close(spaces, n);
     int64_t generation = store_tx_end();
     if ((s->flags & SYS_COMMIT_SYNC) != 0) {
         generation = (int64_t)sv_flush(); /* on the drive before the doorbell returns */

@@ -1,9 +1,10 @@
 /* apps/bench: the M2 numbers (docs/m2.md 7, acceptance 9), each printed
  * as the cell measures it with CNTVCT_EL0. A flush alone; COMMIT of 1 and
  * of 32 blocks, without SYNC (the event then says when the flush came)
- * and with; filling 64 MiB through a space, with the dirty log on,
- * against the same fill of a Memory object; SPACE_MAP of 32 and of 256
- * blocks with revisions, read and hashed. Every run leaves two spaces of
+ * and with; the first store to each of 32 blocks after a commit, which
+ * opens their windows again (docs/m2.md 3); filling 64 MiB through a
+ * space against the same fill of a Memory object; SPACE_MAP of 32 and of
+ * 256 blocks with revisions, read and hashed. Every run leaves two spaces of
  * 288 blocks in the store: deleting _build/store.img wipes them. */
 #include "cell/cell.h"
 
@@ -98,8 +99,8 @@ void cell_main(const struct sys_boot_info* boot) {
     SAY("bench: a flush alone, the table changed: ");
     put_us(cell_ticks() - t0);
 
-    /* 64 MiB through a Memory object, then through a space with the dirty
-     * log on: the same loop. */
+    /* 64 MiB through a Memory object, then through a space whose windows
+     * are closed: the same loop, plus one exit per block. */
     int64_t   mem = cell_mem_create(SYS_MEMORY_POOL_SIZE);
     uint64_t* m = cell_mem_map(mem, NULL);
     if (mem <= 0 || m == NULL) {
@@ -114,11 +115,18 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     SAY("bench: SPACE_MAP of 32 blocks without revisions: ");
     put_us(cell_ticks() - t0);
-    SAY("bench: fill 64 MiB, a space, the dirty log on: ");
+    SAY("bench: fill 64 MiB, a space: ");
     put_us(fill(s, SMALL * BLOCK_WORDS, 1));
 
-    /* COMMIT of 32 blocks, then of 1. */
+    /* COMMIT of 32 blocks, then of 1. The commit closed the windows: the
+     * first store to each block after it is the exit that opens it. */
     commit_timed(small, 0, "32 blocks");
+    t0 = cell_ticks();
+    for (uint64_t i = 0; i < SMALL; i++) {
+        s[i * BLOCK_WORDS] ^= 1;
+    }
+    SAY("bench: first store to each of 32 blocks after a commit: ");
+    put_us(cell_ticks() - t0);
     (void)fill(s, SMALL * BLOCK_WORDS, 2);
     commit_timed(small, SYS_COMMIT_SYNC, "32 blocks");
     s[0] ^= 1;

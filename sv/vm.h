@@ -18,7 +18,11 @@ struct vm {
 };
 
 enum vm_exit_kind {
-    VM_EXIT_MMIO,         /* a load or store to an IPA with no memory behind it */
+    VM_EXIT_MMIO,         /* a load or store, decoded, to an IPA with no memory behind it */
+                          /* that the guest may access that way: the host completes it */
+                          /* with what sv did, and the guest goes on after it */
+    VM_EXIT_FAULT,        /* a data abort the host could not decode, to such an IPA: the */
+                          /* instruction runs again when the vCPU is run */
     VM_EXIT_INTR,         /* interrupted by a signal; run again */
     VM_EXIT_SYSTEM_EVENT, /* the cell asked the host to shut down or reset; detail printed */
     VM_EXIT_FAILED,       /* the host could not run the vCPU; detail printed */
@@ -26,42 +30,34 @@ enum vm_exit_kind {
 
 struct vm_exit {
     enum vm_exit_kind kind;
-    uint64_t          addr;     /* MMIO: the IPA */
-    uint32_t          len;      /* MMIO: width in bytes */
-    uint32_t          is_write; /* MMIO: 1 for a store, 0 for a load */
+    uint64_t          addr;     /* MMIO, FAULT: the IPA */
+    uint32_t          len;      /* MMIO: width in bytes, 1 to 8 */
+    uint32_t          is_write; /* MMIO, FAULT: 1 for a store, 0 for a load */
+    uint8_t           data[8];  /* MMIO store: the bytes stored, len of them, in memory order */
 };
 
+/* The VM, with a data abort the host cannot decode reported as VM_EXIT_FAULT. */
 int64_t vm_create(struct vm* vm);
 /* size bytes of zeroed host memory aligned to a block, SYS_BLOCK_SIZE, for memslots. */
 int64_t vm_alloc_host(uint64_t size, uint8_t** host);
 /* Memslot number slot: host memory from vm_alloc_host (or a SYS_MEMSLOT_ALIGN
- * aligned part of it) visible at ipa, writable or read-only to the guest,
- * with the host keeping a log of the pages the guest writes when log_dirty
- * (writable only). ipa and size are multiples of SYS_MEMSLOT_ALIGN. */
+ * aligned part of it) visible at ipa, writable or read-only to the guest; a
+ * store to a read-only slot leaves as VM_EXIT_MMIO or VM_EXIT_FAULT. ipa and
+ * size are multiples of SYS_MEMSLOT_ALIGN. The host maps a 2 MiB of it as
+ * one stage-2 entry where host and IPA are aligned to 2 MiB and a huge page
+ * backs it (docs/measurements.md, M2 step 8). A slot's read-only flag does
+ * not change in place: vm_unmap and vm_map again. */
 int64_t vm_map(
-    struct vm* vm,
-    uint32_t   slot,
-    uint64_t   ipa,
-    uint64_t   size,
-    uint8_t*   host,
-    int        writable,
-    int        log_dirty);
-/* Removes memslot slot: the guest faults on its IPAs from now on. A logged
- * slot's dirty log goes with it, so the caller reads it first. */
+    struct vm* vm, uint32_t slot, uint64_t ipa, uint64_t size, uint8_t* host, int writable);
+/* Removes memslot slot: the guest faults on its IPAs from now on. */
 int64_t vm_unmap(struct vm* vm, uint32_t slot);
-/* RAM: slot 0, fresh host memory, writable, logged: a cell's RAM is a space
- * (docs/m2.md 1). *host receives the host mapping. */
+/* RAM: slot 0, fresh host memory, writable. *host receives the host mapping. */
 int64_t vm_map_ram(struct vm* vm, uint64_t ipa, uint64_t size, uint8_t** host);
-/* The pages of a logged memslot the guest wrote since it was mapped or last
- * asked, one bit per SYS_PAGE_SIZE page from the slot's first page, into
- * bitmap, which holds size bytes: the slot's pages rounded up to 64, over
- * 8. The host's record is cleared, so the next answer is the writes after
- * this one. Writes by sv itself through the host mapping are not in it. */
-int64_t vm_dirty_pages(struct vm* vm, uint32_t slot, uint64_t* bitmap, uint64_t size);
 int64_t vm_vcpu_create(struct vm* vm);
 int64_t vm_set_entry(struct vm* vm, uint64_t pc, uint64_t x0);
 /* Runs the vCPU until it exits and describes the exit. MMIO loads read as
- * zero (M0 policy: idea.md section 4, step 7). */
+ * zero (M0 policy: idea.md section 4, step 7); an MMIO store's bytes are in
+ * the exit, for the caller to store where it decides. */
 void vm_run(struct vm* vm, struct vm_exit* exit);
 /* pc, x0..x30, sp_el1 and pstate to stderr. */
 void vm_dump_regs(struct vm* vm);

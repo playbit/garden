@@ -3,9 +3,9 @@
  * The KVM definitions come from sv/kvm_abi.h, our mirror of the UAPI
  * headers; no host header is included. References: the KVM API document
  * (Documentation/virt/kvm/api.rst) sections KVM_CREATE_VM (arm64 IPA size),
- * KVM_SET_USER_MEMORY_REGION, KVM_ARM_PREFERRED_TARGET, KVM_ARM_VCPU_INIT,
- * KVM_SET_ONE_REG (arm64 core register ids), KVM_RUN and "The kvm_run
- * structure".
+ * KVM_SET_USER_MEMORY_REGION, KVM_ENABLE_CAP, KVM_ARM_PREFERRED_TARGET,
+ * KVM_ARM_VCPU_INIT, KVM_SET_ONE_REG (arm64 core register ids), KVM_RUN and
+ * "The kvm_run structure" (KVM_EXIT_MMIO, KVM_EXIT_ARM_NISV).
  */
 #include "sv/vm.h"
 
@@ -58,6 +58,18 @@ int64_t vm_create(struct vm* vm) {
         fail("KVM_CREATE_VM", vm->vm_fd);
         return -1;
     }
+    /* api.rst 4.37 and 5, KVM_EXIT_ARM_NISV: a data abort the host cannot
+     * decode, every store that is not a single register's, reaches sv as
+     * VM_EXIT_FAULT instead of ending KVM_RUN with ENOSYS. A cell's first
+     * store to a space window is such an abort as often as not (sv/space.c). */
+    struct kvm_enable_cap cap;
+    memset(&cap, 0, sizeof cap);
+    cap.cap = KVM_CAP_ARM_NISV_TO_USER;
+    int64_t r = linux_ioctl(vm->vm_fd, KVM_ENABLE_CAP, &cap);
+    if (r < 0) {
+        fail("KVM_ENABLE_CAP KVM_CAP_ARM_NISV_TO_USER", r);
+        return -1;
+    }
     return 0;
 }
 
@@ -85,26 +97,16 @@ int64_t vm_alloc_host(uint64_t size, uint8_t** host) {
 }
 
 int64_t vm_map(
-    struct vm* vm,
-    uint32_t   slot,
-    uint64_t   ipa,
-    uint64_t   size,
-    uint8_t*   host,
-    int        writable,
-    int        log_dirty) {
+    struct vm* vm, uint32_t slot, uint64_t ipa, uint64_t size, uint8_t* host, int writable) {
     if (ipa % SYS_MEMSLOT_ALIGN != 0 || size % SYS_MEMSLOT_ALIGN != 0 || size == 0
         || (uint64_t)(uintptr_t)host % SYS_MEMSLOT_ALIGN != 0)
     {
         print_str(SV_STDERR, "sv: memslot is not 64 KiB aligned\n");
         return -1;
     }
-    if (log_dirty && !writable) {
-        print_str(SV_STDERR, "sv: a read-only memslot has no writes to log\n");
-        return -1;
-    }
     struct kvm_userspace_memory_region region = {
         .slot = slot,
-        .flags = (writable ? 0 : KVM_MEM_READONLY) | (log_dirty ? KVM_MEM_LOG_DIRTY_PAGES : 0),
+        .flags = writable ? 0 : KVM_MEM_READONLY,
         .guest_phys_addr = ipa,
         .memory_size = size,
         .userspace_addr = (uint64_t)(uintptr_t)host,
@@ -121,7 +123,7 @@ int64_t vm_map_ram(struct vm* vm, uint64_t ipa, uint64_t size, uint8_t** host) {
     if (vm_alloc_host(size, host) < 0) {
         return -1;
     }
-    return vm_map(vm, 0, ipa, size, *host, 1, 1);
+    return vm_map(vm, 0, ipa, size, *host, 1);
 }
 
 int64_t vm_unmap(struct vm* vm, uint32_t slot) {
@@ -136,21 +138,6 @@ int64_t vm_unmap(struct vm* vm, uint32_t slot) {
     int64_t r = linux_ioctl(vm->vm_fd, KVM_SET_USER_MEMORY_REGION, &region);
     if (r < 0) {
         fail("KVM_SET_USER_MEMORY_REGION (delete)", r);
-        return -1;
-    }
-    return 0;
-}
-
-int64_t vm_dirty_pages(struct vm* vm, uint32_t slot, uint64_t* bitmap, uint64_t size) {
-    memset(bitmap, 0, size);
-    struct kvm_dirty_log log = {
-        .slot = slot,
-        .padding1 = 0,
-        .dirty_bitmap = (uint64_t)(uintptr_t)bitmap,
-    };
-    int64_t r = linux_ioctl(vm->vm_fd, KVM_GET_DIRTY_LOG, &log);
-    if (r < 0) {
-        fail("KVM_GET_DIRTY_LOG", r);
         return -1;
     }
     return 0;
@@ -293,11 +280,6 @@ static void print_run_error(int64_t err) {
     print_str(SV_STDERR, "sv: KVM_RUN failed: errno ");
     print_i64(SV_STDERR, -err);
     switch (-err) {
-        case LINUX_ENOSYS:
-            print_str(
-                SV_STDERR,
-                " (data abort outside memslots without a syndrome: not a single-register access)");
-            break;
         case LINUX_ENOEXEC:
             print_str(SV_STDERR, " (instruction fetch from an IPA with no memory)");
             break;
@@ -309,9 +291,7 @@ static void print_run_error(int64_t err) {
 
 void vm_run(struct vm* vm, struct vm_exit* exit) {
     struct kvm_run* run = vm->run;
-    exit->addr = 0;
-    exit->len = 0;
-    exit->is_write = 0;
+    memset(exit, 0, sizeof *exit);
     int64_t r = linux_ioctl(vm->vcpu_fd, KVM_RUN, 0);
     if (r < 0) {
         if (r == -LINUX_EINTR) {
@@ -328,9 +308,18 @@ void vm_run(struct vm* vm, struct vm_exit* exit) {
             exit->addr = run->mmio.phys_addr;
             exit->len = run->mmio.len;
             exit->is_write = run->mmio.is_write;
-            if (!run->mmio.is_write) {
+            if (run->mmio.is_write) {
+                memcpy(exit->data, run->mmio.data, sizeof exit->data);
+            } else {
                 memset(run->mmio.data, 0, sizeof run->mmio.data); /* loads read as zero */
             }
+            return;
+        case KVM_EXIT_ARM_NISV:
+            /* Arm ARM, ESR_EL2, "ISS encoding for an exception from a Data
+             * Abort": WnR, bit 6, is 1 for a write. */
+            exit->kind = VM_EXIT_FAULT;
+            exit->addr = run->arm_nisv.fault_ipa;
+            exit->is_write = (uint32_t)((run->arm_nisv.esr_iss >> 6) & 1);
             return;
         case KVM_EXIT_INTR: exit->kind = VM_EXIT_INTR; return;
         case KVM_EXIT_SYSTEM_EVENT:

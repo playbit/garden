@@ -383,10 +383,11 @@ Design, as currently intended:
   the current and the parent revision of each, named by extent and SHA-256,
   and 2 MiB extents. Read eagerly at first, mapped on demand later.
 - **Commit, not msync.** Persistence is explicit: `COMMIT(spaces)` on
-  request, on quiesce, before hot reload. `sv` reads the KVM dirty-page log
-  for every mapping of each block (`KVM_MEM_LOG_DIRTY_PAGES` /
-  `KVM_GET_DIRTY_LOG`), writes a new revision for every dirty block, then
-  flips the superblock. Any set of spaces is a transaction: after a crash
+  request, on quiesce, before hot reload. `sv` knows the dirty blocks by
+  write protection: every mapping of a block is read-only at stage 2 until
+  the cell's first write to it, one exit (`KVM_MEM_READONLY`; docs/m2.md
+  3), and closes again at the commit. `sv` writes a new revision for every
+  dirty block, then flips the superblock. Any set of spaces is a transaction: after a crash
   all of it is there or none of it, never a torn block. Durable before the
   call returns with `SYNC`, at the next flush otherwise, with an event when
   it is. Copy-on-commit at block granularity, like LMDB or ZFS at page
@@ -404,8 +405,8 @@ Design, as currently intended:
 Constraints that bound this: the KVM IPA space defaults to 40 bits (1 TiB),
 so the amount of persistent data *mapped at once* per cell is bounded (4 GiB
 of windows in M2); the high half is 47 bits per cell, of which the heap
-reserves 1 TiB; the host page size (16 KiB on Raspberry Pi OS by default) is
-the dirty-log granularity, and 2 MiB, the block, is the write granularity.
+reserves 1 TiB; 2 MiB, the block, is the unit of dirt and of writing, so the
+host page size (16 KiB on Raspberry Pi OS by default) does not enter.
 
 ## 6) Milestones after M0
 
@@ -421,7 +422,7 @@ the dirty-log granularity, and 2 MiB, the block, is the write granularity.
    criteria and order of work are in [docs/m1.md](docs/m1.md). The
    Raspberry Pi 5 is a later milestone.
 2. **M2** Persistent blocks: TTBR1 half, a block store on virtio-blk,
-   commit via dirty logging in transactions, reboot and the state is still
+   commit via write protection in transactions, reboot and the state is still
    there. The specification is in [docs/m2.md](docs/m2.md).
 3. **M3** Scene graph compositor on DRM/KMS; cells submit nodes over the ring.
 4. **M4** Input routing by capability.
@@ -466,7 +467,7 @@ the dirty-log granularity, and 2 MiB, the block, is the write granularity.
   15+. Process mode is the fallback for dev machines that cannot nest.
 - The GPU driver is the one place that cannot be clean-slate. Isolate it.
 - Persistent memory without a crash-consistency story is corruption waiting to
-  happen. Commit via dirty logging is the answer; it must land with M2, not
+  happen. Commit via write protection is the answer; it must land with M2, not
   after.
 - The scene graph can become a second DOM that AI cannot fit in context. Keep
   node types few and boring.

@@ -12,8 +12,8 @@ cheap to keep from the start and expensive to retrofit.
 - A cell's complete state is registers, its RAM, its capability table, its
   ring, and the ids of the persistent objects it maps. Nothing else. That is
   what makes a cell movable.
-- One mechanism, the dirty-page log, gives snapshot, commit, migration,
-  fork-to-another-machine and crash recovery.
+- One mechanism, write protection per block, gives snapshot, commit,
+  migration, fork-to-another-machine and crash recovery.
 - Remote display falls out of the scene graph: the compositor can be on
   another machine, including a phone that cannot run cells at all.
 - "Mirrored" means replicated *data*, not replicated execution: the same code
@@ -54,7 +54,7 @@ state. A cell has none of that. Its state is:
 | Part | Lives in | Serialized as |
 |---|---|---|
 | vCPU registers, system registers | KVM | `KVM_GET_ONE_REG` dump |
-| RAM | a Memory object | pages, by dirty log |
+| RAM | a space | blocks, by write protection |
 | Capability table | `sv` | list of (slot, generation, object id, rights) |
 | Ring | inside RAM | nothing extra |
 | Mapped persistent objects | the object store | ids plus IPA windows |
@@ -71,14 +71,14 @@ that. It re-creates its pipelines and textures on the new host.
 
 ## 3) One mechanism
 
-M2's `COMMIT(spaces)` reads the KVM dirty-page log for every block of each
-space, writes a new revision for every dirty block, syncs, and flips the
-superblock. If a cell's RAM is a space like any other, the same call
+M2's `COMMIT(spaces)` writes a new revision for every dirty block of each
+space, known because every writable mapping is read-only at stage 2 until
+the cell's first write (docs/m2.md 3), syncs, and flips the superblock. If a cell's RAM is a space like any other, the same call
 snapshots the cell.
 
 ```mermaid
 flowchart LR
-  D["dirty-page log<br/>(KVM_GET_DIRTY_LOG)"] --> S["snapshot:<br/>pages + registers + cap table"]
+  D["dirty blocks<br/>(write protection at stage 2)"] --> S["snapshot:<br/>pages + registers + cap table"]
   S --> C["commit<br/>(persistent objects)"]
   S --> M["migrate:<br/>resume on another host"]
   S --> F["fork:<br/>resume on two hosts"]
@@ -232,9 +232,9 @@ device the account is signed in to.
   and `sv` masks the CPU ID registers so a cell never observes more than
   the baseline. KVM supports writing the ID registers per VM. **Invariant
   from M1**, when `sv` first configures a vCPU for real.
-- **Page size.** The dirty log is 4 KiB-granular on the Mac VM and 16 KiB on
-  the Pi. The snapshot format is 4 KiB-granular; a 16 KiB host records four
-  subpages per dirty page.
+- **Page size.** Dirt is per 2 MiB block on every host (docs/m2.md 3), so
+  the host page size, 4 KiB on the Mac VM and 16 KiB on the Pi, does not
+  reach the snapshot format.
 - **Floating point** is deterministic across these hosts for the same ISA
   baseline; fused and unfused sequences must be fixed by the compiler flags,
   not left to the backend.

@@ -20,6 +20,14 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s);
 int64_t space_op_grow(struct cell* c, const struct sys_slot* s);
 int64_t space_op_commit(struct cell* c, const struct sys_slot* s);
 
+/* A store the cell made to an IPA in the window region with no writable
+ * memory behind it (docs/m2.md 3): the window of a capability with WRITE
+ * opens, its block dirty from now on, and the store is done here when the
+ * host decoded it (data, len bytes; NULL and 0 otherwise: it runs again in
+ * the cell). -1 when the IPA is not such a window: the cell's death, which
+ * the caller declares. */
+int64_t space_store(struct cell* c, uint64_t ipa, const uint8_t* data, uint32_t len);
+
 /* Unmaps every window the capability in slot cap_index of c mapped (for
  * CAP_DROP), or every window of c (when it is done). Writes through them
  * stay with their blocks until a commit. */
