@@ -32,6 +32,7 @@ static const struct builtin builtins[] = {
     { "close", "chan T", SB_NONE },
     { "channel", "", SB_CHANNEL },   /* channel T, channel T n -> chan T */
     { "endpoint", "", SB_ENDPOINT }, /* endpoint T -> chan T: the boot channel, typed */
+    { "sleep", "", SB_SLEEP },       /* sleep n: refused until sv has a timer op (lang.md 4) */
     /* values (lang.md 2 and 3) */
     { "print", "", SB_PRINT },   /* the one variadic builtin, a statement */
     { "push", "", SB_PUSH },     /* push xs v -> ref T, xs a vec T or bound n T */

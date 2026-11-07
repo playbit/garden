@@ -693,7 +693,9 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         case SB_CHANNEL:
         case SB_ENDPOINT:
         case SB_DECODE:
-            if (out->type != TY_ERR) {
+            if (out->type != TY_ERR && bi->special != SB_DECODE) {
+                chan_check(st, out->type);
+            } else if (out->type != TY_ERR) {
                 msg_check(st, ty(st, out->type)->a);
             }
             if (bi->special == SB_DECODE) {

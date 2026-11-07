@@ -159,6 +159,8 @@ int           has_link(struct stacks* st, uint32_t t);
 void          msg_check(struct stacks* st, uint32_t t);  /* a message type: flat, described */
 void          chan_check(struct stacks* st, uint32_t t); /* a chan T met anywhere */
 void          walk_instance(struct stacks* st, uint32_t g);
+/* The report's name of a graph node: "fn f T=int {main:4}", "block main:4.2". */
+void report_name(struct stacks* st, FILE* out, uint32_t g);
 
 /* Runs the pass over a checked, clean unit: reports every violation of
  * lang.md section 3 as a diagnostic in the format of lang.md section 5 and

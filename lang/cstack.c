@@ -56,8 +56,9 @@ void size_expr(struct emitter* em, uint32_t t, const char* p, char* out) {
     if (strlen(p) + strlen(tn) + 12 > CX_MAX) {
         char cb[CX_MAX];
         char tp[CX_MAX];
-        snprintf(tp, sizeof tp, "t%u", ++em->temps);
-        eline(em, "%s* %s = %s;", ctype(em, t, cb), tp, p);
+        ctype(em, t, cb);
+        strcat(cb, "*");
+        temp_c(em, cb, p, tp);
         snprintf(out, CX_MAX, "g_size_%s(%s)", tn, tp);
         return;
     }
@@ -73,13 +74,18 @@ void copy_line(struct emitter* em, uint32_t t, const char* dst, const char* src)
 void declare_stack_local(
     struct emitter* em, uint32_t tok, const char* word, uint32_t type, uint32_t node, char* out) {
     char     cb[CX_MAX];
+    char     name[CX_MAX];
+    char     init[CX_MAX];
     uint32_t k = stack_of(em, node != 0 ? node : em->bind_node);
-    local_name(em, tok, word, out);
+    local_name(em, tok, word, name);
     if (k == NO_STACK) {
-        check_error(em->ck, E_STACKS, "Stacks", "%s has no stack", out); /* an item is missing */
+        check_error(em->ck, E_STACKS, "Stacks", "%s has no stack", name); /* an item is missing */
         k = 0;
     }
-    eline(em, "%s* %s = (%s*)G_STACK(%u);", ctype(em, type, cb), out, cb, k);
+    ctype(em, type, cb);
+    snprintf(init, sizeof init, "(%s*)G_STACK(%u)", cb, k);
+    strcat(cb, "*");
+    cvar(em, cb, name, init, out);
     eline(em, "(void)%s;", out);
     bind_local(em, tok, word, type, out);
 }
@@ -162,8 +168,11 @@ void xnew(struct emitter* em, uint32_t n, char* out) {
         strcpy(out, "0");
         return;
     }
-    snprintf(out, CX_MAX, "t%u", ++em->temps);
-    eline(em, "%s* %s = (%s*)G_STACK(%u);", ctype(em, t, cb), out, cb, k);
+    char init[CX_MAX];
+    ctype(em, t, cb);
+    snprintf(init, sizeof init, "(%s*)G_STACK(%u)", cb, k);
+    strcat(cb, "*");
+    temp_c(em, cb, init, out);
     vemit(em, n, out, t);
 }
 
@@ -190,9 +199,10 @@ static void copy_view(struct emitter* em, uint32_t v, const char* dst, uint32_t 
     if (!view_parts(em, s, ntype(em, v), data, len)) {
         return;
     }
+    char name[40];
     eline(em, "%s->len = %s;", dst, len);
-    snprintf(i, sizeof i, "t%u", ++em->temps);
-    eline(em, "for (int64_t %s = 0; %s < %s; %s++) {", i, i, len, i);
+    snprintf(name, sizeof name, "t%u", ++em->temps);
+    for_head(em, name, "0", len, i);
     em->indent++;
     eline(em, "((%s*)(%s + 1))[%s] = %s[%s];", ctype(em, ty(em, want)->a, cb), dst, i, data, i);
     eclose(em);
@@ -318,17 +328,21 @@ void xpush(struct emitter* em, uint32_t n, char* out) {
         return;
     }
     uint32_t elem = ty(em, xt)->a;
+    char     pt[CX_MAX];
+    char     init[CX_MAX * 2 + 32];
     ctype(em, elem, cb);
-    snprintf(out, CX_MAX, "t%u", ++em->temps);
+    snprintf(pt, sizeof pt, "%s*", cb);
     if (ty(em, xt)->kind == TY_VEC) {
-        eline(em, "%s* %s = ((%s*)(%s + 1)) + %s->len;", cb, out, cb, p, p);
+        snprintf(init, sizeof init, "((%s*)(%s + 1)) + %s->len", cb, p, p);
+        temp_c(em, pt, init, out);
     } else {
         lvalue(em, p, xt, b);
         eline(em, "if (!(%s.len < %u)) {", b, ty(em, xt)->b);
         em->indent++;
         emit_fail(em, "bound full");
         eclose(em);
-        eline(em, "%s* %s = &%s.b[%s.len];", cb, out, b, b);
+        snprintf(init, sizeof init, "&%s.b[%s.len]", b, b);
+        temp_c(em, pt, init, out);
     }
     snprintf(slot, sizeof slot, "(*%s)", out);
     if (at(em, v)->kind == N_CONS) {
@@ -374,11 +388,11 @@ void xmap(struct emitter* em, uint32_t n, char* out) {
     char     v[CX_MAX];
     char     info[CX_MAX];
     char     p[CX_MAX];
+    char     init[CX_MAX * 2 + 24];
     xemit(em, h, v);
-    snprintf(info, sizeof info, "t%u", ++em->temps);
-    eline(em, "struct sys_mem_info %s;", info);
-    snprintf(p, sizeof p, "t%u", ++em->temps);
-    eline(em, "void* %s = cell_mem_map(%s, &%s);", p, v, info);
+    temp_c(em, "struct sys_mem_info", NULL, info);
+    snprintf(init, sizeof init, "cell_mem_map(%s, &%s)", v, info);
+    temp_c(em, "void*", init, p);
     eline(em, "if (%s == (void*)0) {", p);
     em->indent++;
     emit_fail(em, "map failed");

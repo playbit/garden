@@ -513,6 +513,12 @@ static uint32_t check_select(struct checker* ck, uint32_t n, uint32_t expected, 
     uint32_t stmt = flags & X_STMT;
     uint32_t result = TY_NONE;
     char     buf[TYPE_STR_MAX];
+    if (at(ck, n)->a == 0) {
+        /* Decision: a select with no cases would wait for nothing forever;
+         * lang.md 4's "runs the first case that is ready" has no case. */
+        check_error(ck, 34, "Select", "select has no cases");
+        return TY_ERR;
+    }
     for (uint32_t c = at(ck, n)->a; c != 0; c = at(ck, c)->next) {
         const struct node* cs = at(ck, c);
         uint32_t           mark = ck->scope_len;
@@ -846,6 +852,10 @@ static uint32_t check_prefix(struct checker* ck, uint32_t n, struct place* pl) {
     }
 }
 
+/* await t, await a, b (lang.md 4): the task's result, as opt T, or bool for
+ * a task without one. Decision: cancellation is a value, so await yields
+ * None (false) to a canceled coroutine and Some (true) otherwise; a task
+ * is awaited once, and a second await yields None too. */
 static uint32_t check_await(struct checker* ck, uint32_t n) {
     uint32_t items[FN_PARAMS_MAX];
     uint32_t count = 0;
@@ -857,7 +867,8 @@ static uint32_t check_await(struct checker* ck, uint32_t n) {
             return TY_ERR;
         }
         if (ck->types[t].kind == TY_TASK) {
-            items[count++] = ck->types[t].a;
+            uint32_t r = ck->types[t].a;
+            items[count++] = r == TY_UNIT ? TY_BOOL : type_new(ck, TY_OPT, r, 0);
         } else {
             if (t != TY_ERR) {
                 check_error(ck, 8, "Type", "await takes a task, got %s", type_str(ck, t, buf));

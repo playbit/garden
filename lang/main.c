@@ -3,10 +3,12 @@
  *
  *   lang fmt file.g           prints the canonical rendering of the file
  *   lang check file.g         checks every definition: the stack report
- *                             on stdout when clean (lang.md 5)
+ *                             and the suspension report on stdout when
+ *                             clean (lang.md 5)
  *   lang check file.g name    checks one definition and what it depends on
- *   lang build file.g         checks, runs the stacks pass and prints the
- *                             program's C on stdout (lang_plan.md A4)
+ *   lang build file.g         checks, runs the stacks and coroutine passes
+ *                             and prints the program's C on stdout
+ *                             (lang_plan.md A4, A6)
  *
  * check and build read the prelude, lang/lib/prelude.g, as part of every
  * program: its definitions follow the file's and resolve like them.
@@ -103,9 +105,11 @@ int main(int argc, char** argv) {
     size_t text = (size_t)SRC_MAX + 1 + (size_t)LEX_TOKENS_MAX * sizeof(struct tok)
                 + (size_t)AST_NODES_MAX * sizeof(struct node) + OUT_MAX;
     text = (text + 15) & ~(size_t)15;
-    size_t passes = fmt ? 0 : sizeof(struct checker) + sizeof(struct stacks);
+    size_t passes = fmt ? 0 : sizeof(struct checker) + sizeof(struct stacks) + sizeof(struct co);
     size_t emitted =
-        bld ? sizeof(struct emitter) + EMIT_TYPES_MAX + EMIT_DECLS_MAX + EMIT_CODE_MAX : 0;
+        bld ? sizeof(struct emitter) + EMIT_TYPES_MAX + EMIT_DECLS_MAX + EMIT_CODE_MAX
+                  + EMIT_FRAME_MAX
+            : 0;
     char* arena = malloc(text + passes + emitted);
     if (arena == NULL) {
         fputs("lang: out of memory\n", stderr);
@@ -137,13 +141,17 @@ int main(int argc, char** argv) {
         struct checker* ck = (struct checker*)(void*)(arena + text);
         const char*     only = argc == 4 ? argv[3] : NULL;
         struct stacks*  st = (struct stacks*)(void*)(ck + 1);
+        struct co*      co = (struct co*)(void*)(st + 1);
         uint32_t        errors = check(ck, &u, only, only != NULL ? (uint32_t)strlen(only) : 0);
         if (errors == 0) {
             errors = stacks(st, ck, bld ? NULL : stdout);
         }
+        if (errors == 0) {
+            errors = coroutines(co, ck, st, bld ? NULL : stdout);
+        }
         if (errors == 0 && bld) {
             struct emitter* em = (struct emitter*)(void*)(arena + text + passes);
-            errors = emit(em, ck, st, argv[2], stdout);
+            errors = emit(em, ck, st, co, argv[2], stdout);
         }
         status = errors == UINT32_MAX ? 2 : errors != 0 ? 1 : 0;
     }

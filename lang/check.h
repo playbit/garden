@@ -297,6 +297,7 @@ enum sys_special {
     SB_CHANNEL,
     SB_ENDPOINT,
     SB_DECODE,
+    SB_SLEEP,
     SB_EMPTY
 };
 

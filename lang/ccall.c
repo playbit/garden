@@ -82,8 +82,11 @@ void emit_body(struct emitter* em, uint32_t g, const char* dest) {
  * Decision: such an instance has exactly one call site, since the blocks
  * are part of its key, so it is inlined there rather than emitted as a C
  * function with an environment; its blocks see the caller's locals as C
- * variables of the enclosing scope. */
-static void xinline(struct emitter* em, uint32_t n, uint32_t g, char* out) {
+ * variables of the enclosing scope. An instance that suspends is inlined
+ * the same way at every call site (Decision, lang/cco.c): called directly,
+ * a coroutine runs to completion inside its caller (lang.md 4), and its
+ * suspension points are resume points of the caller's state machine. */
+void xinline(struct emitter* em, uint32_t n, uint32_t g, char* out) {
     struct checker*     ck = em->ck;
     const struct gnode* gn = &ck->gnodes[g];
     uint32_t            d = gn->def;
@@ -182,7 +185,7 @@ static void xcall_fn(struct emitter* em, uint32_t n, uint32_t d, char* out) {
     if (g == 0) {
         return; /* reported by the checker */
     }
-    if (ck->gnodes[g].nblocks != 0) {
+    if (ck->gnodes[g].nblocks != 0 || em->co->suspends[g]) {
         xinline(em, n, g, out);
         return;
     }
@@ -321,6 +324,12 @@ static void xsys(struct emitter* em, const char* name, uint32_t n, char* out) {
         xemit(em, at(em, n)->b, v);
         coerce(em, v, ntype(em, at(em, n)->b), view, v);
         eline(em, "g_write(%s.data, %s.len);", v, v);
+        return;
+    }
+    if (strcmp(name, "drop") == 0 && ty(em, ntype(em, at(em, n)->b))->kind == TY_CHAN) {
+        /* a chan is a channel of this cell until the mailbox (B2): nothing
+         * to drop in sv, and nothing frees a channel in a cell yet */
+        refuse(em, E_ACTOR, "Actor", "drop of a chan (A7)");
         return;
     }
     sys_slot_args(em, name, at(em, n)->b, a, b);
@@ -513,7 +522,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             return;
         case SB_PUSH:     xpush(em, n, out); return;
         case SB_TRIM:     xtrim(em, n); return;
-        case SB_CHANNEL:  refuse(em, E_COROUTINE, "Coroutine", "channel (A6)"); return;
+        case SB_CHANNEL:  xchannel(em, n, out); return;
         case SB_ENDPOINT:
         case SB_DECODE:   refuse(em, E_ACTOR, "Actor", "%s (A7)", bi->name); return;
         case SB_EMPTY:    xempty(em, n, out); return;
@@ -557,7 +566,13 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         refuse(em, E_ACTOR, "Actor", "sendraw (A7)");
         return;
     }
-    refuse(em, E_COROUTINE, "Coroutine", "%s (A6)", bi->name); /* send, recv, close */
+    if (strcmp(bi->name, "send") == 0) {
+        xsend(em, n, out);
+    } else if (strcmp(bi->name, "recv") == 0) {
+        xrecv(em, n, out);
+    } else {
+        xclose(em, n); /* close */
+    }
 }
 
 /* ---- calls ------------------------------------------------------------------- */

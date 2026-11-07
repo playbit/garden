@@ -5,6 +5,6 @@
 -- go, or a block passed to another function.
 fn f n int -> int = g n;
 fn g n int -> int = f n;
-fn h n int -> int = { let t = go h n; await t; };
+fn h n int -> int = { let t = go h n; try await t; };
 fn each xs view int, body (fn int) = { for x in xs { body x; }; };
 fn outer xs view int = { each xs { outer xs; }; };

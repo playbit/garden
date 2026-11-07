@@ -18,6 +18,10 @@
 #     -- stacks: <line>  the stack report `lang check` prints on stdout when
 #                        the program is clean (lang.md 5) is exactly these
 #                        lines, in order; without the marker it is ignored
+#     -- suspends: <name>  the suspension report after it (lang.md 4, 5), one
+#                        "suspends fn f" or "suspends block f:n" line per
+#                        instance or block that suspends, names exactly
+#                        these, in order; without the marker it is ignored
 #     -- build: <line>   with "-- expect: ok": `lang build` prints exactly
 #                        these lines, the refusals of lang.md 5 (E026 and
 #                        up), instead of emitting C
@@ -77,8 +81,9 @@ render() {
   fi
 }
 
-# clean <test> <file> [<name>]: check is silent on stderr; the report on
-# stdout is kept in $OUT/<test>.stacks for the -- stacks: lines
+# clean <test> <file> [<name>]: check is silent on stderr; the reports on
+# stdout are kept in $OUT/<test>.stacks for the -- stacks: and -- suspends:
+# lines
 clean() {
   if ! "$LANG" check "$2" ${3:-} > "$OUT/$1.stacks" 2> "$OUT/$1.check" || [ -s "$OUT/$1.check" ]
   then
@@ -89,12 +94,25 @@ clean() {
   passed=$((passed + 1))
 }
 
-# stacks <test> <expected lines>: the report is exactly these lines
+# stacks <test> <expected lines>: the stack report is exactly these lines
 stacks() {
   printf '%s\n' "$2" > "$OUT/$1.stacks.expect"
-  if ! cmp -s "$OUT/$1.stacks.expect" "$OUT/$1.stacks"; then
-    diff "$OUT/$1.stacks.expect" "$OUT/$1.stacks" >&2 || true
+  grep -v '^suspends ' "$OUT/$1.stacks" > "$OUT/$1.stacks.got" || true
+  if ! cmp -s "$OUT/$1.stacks.expect" "$OUT/$1.stacks.got"; then
+    diff "$OUT/$1.stacks.expect" "$OUT/$1.stacks.got" >&2 || true
     fail "$1" "the stack report differs from the -- stacks: lines"
+  else
+    passed=$((passed + 1))
+  fi
+}
+
+# suspends <test> <expected lines>: the suspension report is exactly these
+suspends() {
+  printf '%s\n' "$2" > "$OUT/$1.suspends.expect"
+  sed -n 's/^suspends //p' "$OUT/$1.stacks" > "$OUT/$1.suspends.got"
+  if ! cmp -s "$OUT/$1.suspends.expect" "$OUT/$1.suspends.got"; then
+    diff "$OUT/$1.suspends.expect" "$OUT/$1.suspends.got" >&2 || true
+    fail "$1" "the suspension report differs from the -- suspends: lines"
   else
     passed=$((passed + 1))
   fi
@@ -141,6 +159,7 @@ for file in lang/test/*.g; do
   fmt="$(sed -n 's/^-- fmt: //p' "$file")"
   only="$(sed -n 's/^-- only: //p' "$file")"
   report="$(sed -n 's/^-- stacks: //p' "$file")"
+  suspension="$(sed -n 's/^-- suspends: //p' "$file")"
   refusals="$(sed -n 's/^-- build: //p' "$file")"
   if [ -n "$fmt" ] && [ -z "$expect" ]; then
     render "$name" "$file" "$fmt"
@@ -154,6 +173,7 @@ for file in lang/test/*.g; do
   ok | same)
     if clean "$name" "$file" "$only"; then
       [ -z "$report" ] || stacks "$name" "$report"
+      [ -z "$suspension" ] || suspends "$name" "$suspension"
       render "$name" "$file" "$expect"
       [ -n "$only" ] || builds "$name" "$file" "$refusals"
     fi
@@ -202,7 +222,7 @@ for file in "$OUT"/doc_*.g; do
   "$LANG" build "$file" > "$OUT/$name.c" 2> "$OUT/$name.build" || status=$?
   if [ "$status" = 0 ] && [ ! -s "$OUT/$name.build" ]; then
     compiles "$name"
-  elif [ "$status" = 1 ] && ! grep -q -v '^E0\(2[7-9]\|3[0-2]\) ' "$OUT/$name.build"; then
+  elif [ "$status" = 1 ] && ! grep -q -v '^E0\(29\|3[0-2]\) ' "$OUT/$name.build"; then
     passed=$((passed + 1)) # refused by a later step, every line a refusal
   else
     cat "$OUT/$name.build" >&2

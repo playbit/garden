@@ -425,10 +425,23 @@ void msg_check(struct stacks* st, uint32_t t) {
     desc_walk(st, m, t, t, 0, 0);
 }
 
-/* A chan type met anywhere: its element is a message type. */
+/* A chan type met anywhere: its element is a message type. Decision (A6):
+ * a channel in a cell carries fixed-size values, since its buffer and the
+ * frames that hold a value in flight are laid out at compile time;
+ * variable-size messages cross cells through sv's pages (A7). */
 void chan_check(struct stacks* st, uint32_t t) {
-    if (t != TY_ERR && ty(st, t)->kind == TY_CHAN) {
-        msg_check(st, ty(st, t)->a);
+    if (t == TY_ERR || ty(st, t)->kind != TY_CHAN) {
+        return;
+    }
+    uint32_t elem = ty(st, t)->a;
+    msg_check(st, elem);
+    if (elem != TY_ERR && is_varsize(st, elem)) {
+        tinfo_error(
+            st,
+            E_STACKS,
+            "Stacks",
+            t,
+            "carries a variable-size value; a channel in a cell carries fixed-size values");
     }
 }
 
@@ -573,7 +586,7 @@ static void graph_bases(struct stacks* st) {
 
 /* ---- the report -------------------------------------------------------------------- */
 
-static void report_name(struct stacks* st, FILE* out, uint32_t g) {
+void report_name(struct stacks* st, FILE* out, uint32_t g) {
     struct checker*     ck = st->ck;
     const struct gnode* gn = &ck->gnodes[g];
     const struct ginfo* gi = &st->ginfo[g];

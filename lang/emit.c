@@ -16,7 +16,11 @@
  *
  * A variable-size value (lang/stacks.c: sized or growable) lives on a data
  * stack (docs/lang.md 3, docs/stacks.md) and is reached through a pointer
- * to its fixed prefix; lang/cstack.c builds, copies and grows them.
+ * to its fixed prefix; lang/cstack.c builds, copies and grows them. A
+ * program that uses concurrency (lang/co.c) gets the scheduler of
+ * lang/crt.c, and each coroutine root is a state machine over a frame
+ * (lang/cco.c): inside one, every variable declared here is a field of
+ * that frame.
  *
  * Names are deterministic: a type by its structure (g_opt_int,
  * g_fix4_byte, struct T_Item), an instance by its function and its number
@@ -60,11 +64,15 @@ static void buf_vprintf(struct ebuf* b, const char* fmt, va_list ap) {
     buf_put(b, tmp, (uint32_t)n);
 }
 
-static void buf_printf(struct ebuf* b, const char* fmt, ...) {
+void ebuf_printf(struct ebuf* b, const char* fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
     buf_vprintf(b, fmt, ap);
     va_end(ap);
+}
+
+void ebuf_put(struct ebuf* b, const char* s) {
+    buf_put(b, s, (uint32_t)strlen(s));
 }
 
 void eput(struct emitter* em, const char* s) {
@@ -192,6 +200,8 @@ static void tname_in(struct emitter* em, uint32_t t, char* buf, uint32_t max, ui
         case TY_FIX:    sappend(buf, max, "fix%u_", x->b); break;
         case TY_BOUND:  sappend(buf, max, "bound%u_", x->b); break;
         case TY_CAP:    sappend(buf, max, "cap"); return;
+        case TY_CHAN:   sappend(buf, max, "chan_"); break;
+        case TY_TASK:   sappend(buf, max, "task_"); break;
         case TY_TUPLE:  {
             sappend(buf, max, "tup%u", count_types(em->ck, x->a));
             for (uint32_t l = x->a; l != 0; l = ty(em, l)->b) {
@@ -221,13 +231,10 @@ int varsize(struct emitter* em, uint32_t t) {
  * with the step that brings them (lang.md 5). */
 int type_refused(struct emitter* em, uint32_t t) {
     const struct type* x = ty(em, t);
-    char               buf[TYPE_STR_MAX];
     switch (x->kind) {
-        case TY_CHAN:
-        case TY_TASK:
-            refuse(em, E_COROUTINE, "Coroutine", "%s (A6)", type_str(em->ck, t, buf));
-            return 1;
         case TY_CELL:   refuse(em, E_ACTOR, "Actor", "cell (A7)"); return 1;
+        case TY_CHAN:
+        case TY_TASK:   return 0;
         case TY_OPT:
         case TY_REF:
         case TY_LINK:
@@ -275,14 +282,14 @@ static void size_fn_def(struct emitter* em, uint32_t t, uint32_t e) {
     char               fn[CX_MAX];
     char               vn[40];
     tok_cstr(em, em->ck->defs[ty(em, e)->a].tok, name);
-    buf_printf(
+    ebuf_printf(
         &em->types,
         "static inline __attribute__((unused)) int64_t g_size_%s(const struct T_%s* p) {\n",
         tname(em, t, tn),
         name);
     if (body->kind == N_REC) {
         uint32_t last = last_field(em, body->a);
-        buf_printf(
+        ebuf_printf(
             &em->types,
             "    return (int64_t)__builtin_offsetof(struct T_%s, f_%s) + g_size_%s(&p->f_%s);\n}\n",
             name,
@@ -291,21 +298,21 @@ static void size_fn_def(struct emitter* em, uint32_t t, uint32_t e) {
             fn);
         return;
     }
-    buf_printf(&em->types, "    switch (p->tag) {\n");
+    ebuf_printf(&em->types, "    switch (p->tag) {\n");
     uint32_t i = 0;
     for (uint32_t v = body->a; v != 0; v = at(em, v)->next, i++) {
         uint32_t last = last_field(em, at(em, v)->a);
         tok_cstr(em, at(em, v)->tok, vn);
         if (last == 0) {
             if (packed) {
-                buf_printf(&em->types, "    case %u: return 1;\n", i);
+                ebuf_printf(&em->types, "    case %u: return 1;\n", i);
             }
             continue;
         }
         uint32_t lt = field_type(em->ck, last);
         tok_cstr(em, at(em, last)->tok, fn);
         if (varsize(em, lt)) {
-            buf_printf(
+            ebuf_printf(
                 &em->types,
                 "    case %u: return (int64_t)__builtin_offsetof(struct T_%s, u.%s.f_%s) + "
                 "g_size_%s(&p->u.%s.f_%s);\n",
@@ -317,7 +324,7 @@ static void size_fn_def(struct emitter* em, uint32_t t, uint32_t e) {
                 vn,
                 fn);
         } else if (packed) {
-            buf_printf(
+            ebuf_printf(
                 &em->types,
                 "    case %u: return (int64_t)__builtin_offsetof(struct T_%s, u) + "
                 "(int64_t)sizeof(p->u.%s);\n",
@@ -326,7 +333,7 @@ static void size_fn_def(struct emitter* em, uint32_t t, uint32_t e) {
                 vn);
         }
     }
-    buf_printf(&em->types, "    default: return (int64_t)sizeof(struct T_%s);\n    }\n}\n", name);
+    ebuf_printf(&em->types, "    default: return (int64_t)sizeof(struct T_%s);\n    }\n}\n", name);
 }
 
 /* A rec as a struct of its fields in declaration order, an enum as a byte
@@ -353,50 +360,50 @@ static void type_decl_def(struct emitter* em, uint32_t t) {
             break;
         }
     }
-    buf_printf(&em->types, "struct T_%s {\n", name);
+    ebuf_printf(&em->types, "struct T_%s {\n", name);
     if (body->kind == N_REC) {
         if (body->a == 0) {
-            buf_printf(&em->types, "    uint8_t pad;\n");
+            ebuf_printf(&em->types, "    uint8_t pad;\n");
         }
         for (uint32_t p = body->a; p != 0; p = at(em, p)->next) {
             char fname[40];
-            buf_printf(
+            ebuf_printf(
                 &em->types,
                 "    %s f_%s;\n",
                 ctype(em, field_type(em->ck, p), cb),
                 tok_cstr(em, at(em, p)->tok, fname));
         }
-        buf_printf(&em->types, "};\n");
+        ebuf_printf(&em->types, "};\n");
         if (varsize(em, t)) {
             size_fn_def(em, t, t);
         }
         return;
     }
-    buf_printf(&em->types, "    uint8_t tag;\n");
+    ebuf_printf(&em->types, "    uint8_t tag;\n");
     int any = 0;
     for (uint32_t v = body->a; v != 0; v = at(em, v)->next) {
         any |= at(em, v)->a != 0;
     }
     if (any) {
-        buf_printf(&em->types, "    union {\n");
+        ebuf_printf(&em->types, "    union {\n");
         for (uint32_t v = body->a; v != 0; v = at(em, v)->next) {
             if (at(em, v)->a == 0) {
                 continue;
             }
-            buf_printf(&em->types, "        struct {");
+            ebuf_printf(&em->types, "        struct {");
             for (uint32_t p = at(em, v)->a; p != 0; p = at(em, p)->next) {
                 char fname[40];
-                buf_printf(
+                ebuf_printf(
                     &em->types,
                     " %s f_%s;",
                     ctype(em, field_type(em->ck, p), cb),
                     tok_cstr(em, at(em, p)->tok, fname));
             }
-            buf_printf(&em->types, " } %s;\n", tok_cstr(em, at(em, v)->tok, name));
+            ebuf_printf(&em->types, " } %s;\n", tok_cstr(em, at(em, v)->tok, name));
         }
-        buf_printf(&em->types, "    } u;\n");
+        ebuf_printf(&em->types, "    } u;\n");
     }
-    buf_printf(&em->types, "};\n");
+    ebuf_printf(&em->types, "};\n");
     if (varsize(em, t)) {
         size_fn_def(em, t, t);
     }
@@ -417,14 +424,14 @@ static void type_decl(struct emitter* em, uint32_t t) {
         case TY_ENUM: type_decl_def(em, t); return;
         case TY_OPT:
             /* an opt of a value: a byte tag and the value (lang.md 3) */
-            buf_printf(
+            ebuf_printf(
                 &em->types,
                 "typedef struct { uint8_t tag; %s v; } g_%s;\n",
                 ctype(em, x->a, cb),
                 name);
             if (varsize(em, t)) {
                 char en[CX_MAX];
-                buf_printf(
+                ebuf_printf(
                     &em->types,
                     "static inline __attribute__((unused)) int64_t g_size_%s(const g_%s* p) {\n"
                     "    return (int64_t)__builtin_offsetof(g_%s, v) + g_size_%s(&p->v);\n}\n",
@@ -437,7 +444,7 @@ static void type_decl(struct emitter* em, uint32_t t) {
         case TY_ARR:
         case TY_VEC:
             /* the length, then the elements following in memory (lang.md 3) */
-            buf_printf(
+            ebuf_printf(
                 &em->types,
                 "typedef struct { int64_t len; } g_%s;\n"
                 "static inline __attribute__((unused)) int64_t g_size_%s(const g_%s* p) {\n"
@@ -449,7 +456,7 @@ static void type_decl(struct emitter* em, uint32_t t) {
             return;
         case TY_BOUND:
             /* the length and the capacity inline: fixed-size (lang.md 2) */
-            buf_printf(
+            ebuf_printf(
                 &em->types,
                 "typedef struct { int64_t len; %s b[%u]; } g_%s;\n",
                 ctype(em, x->a, cb),
@@ -461,14 +468,14 @@ static void type_decl(struct emitter* em, uint32_t t) {
             size_fn_def(em, t, x->a);
             return;
         case TY_VIEW:
-            buf_printf(
+            ebuf_printf(
                 &em->types,
                 "typedef struct { %s* data; int64_t len; } g_%s;\n",
                 ctype(em, x->a, cb),
                 name);
             return;
         case TY_FIX:
-            buf_printf(
+            ebuf_printf(
                 &em->types,
                 "typedef struct { %s a[%u]; } g_%s;\n",
                 ctype(em, x->a, cb),
@@ -480,11 +487,11 @@ static void type_decl(struct emitter* em, uint32_t t) {
             for (uint32_t l = x->a; l != 0; l = ty(em, l)->b) {
                 ctype(em, ty(em, l)->a, cb);
             }
-            buf_printf(&em->types, "typedef struct {");
+            ebuf_printf(&em->types, "typedef struct {");
             for (uint32_t l = x->a; l != 0; l = ty(em, l)->b, i++) {
-                buf_printf(&em->types, " %s r%u;", ctype_val(em, ty(em, l)->a, cb), i);
+                ebuf_printf(&em->types, " %s r%u;", ctype_val(em, ty(em, l)->a, cb), i);
             }
-            buf_printf(&em->types, " } g_%s;\n", name);
+            ebuf_printf(&em->types, " } g_%s;\n", name);
             return;
         }
         default: return;
@@ -496,7 +503,9 @@ static void type_decl(struct emitter* em, uint32_t t) {
  * uint8_t holding 0 or 1, a capability is its int64_t handle, a fix is a
  * struct around the array so that it is copied and returned by value, a
  * link and an opt link are the int32_t offset with 0 for None, a packed
- * enum is the enum's struct. */
+ * enum is the enum's struct; a chan is the int64_t index of its channel in
+ * the cell's table and a task the int64_t of its frame's index and
+ * generation (lang/crt.c), handles like a capability's. */
 const char* ctype(struct emitter* em, uint32_t t, char* buf) {
     const struct type* x = ty(em, t);
     char               name[CX_MAX];
@@ -504,7 +513,9 @@ const char* ctype(struct emitter* em, uint32_t t, char* buf) {
     switch (x->kind) {
         case TY_UNIT:
         case TY_NEVER: strcpy(buf, "void"); return buf;
-        case TY_CAP:   strcpy(buf, "int64_t"); return buf;
+        case TY_CAP:
+        case TY_CHAN:
+        case TY_TASK:  strcpy(buf, "int64_t"); return buf;
         case TY_LINK:  strcpy(buf, "int32_t"); return buf;
         case TY_REF:
             ctype(em, x->a, buf);
@@ -555,20 +566,71 @@ const char* ctype_val(struct emitter* em, uint32_t t, char* buf) {
     return buf;
 }
 
-/* ---- temporaries and labels ---------------------------------------------- */
+/* ---- variables, temporaries and labels ------------------------------------ */
+
+/* Decision: inside a coroutine root every variable is a field of the frame
+ * rather than a C local, the ones that no suspension point separates from
+ * their uses included, so that resuming by a jump into the body (lang/cco.c)
+ * passes no declaration whose value is read after it; the frame is larger
+ * by the temporaries, and nothing is analyzed. */
+const char* cvar(
+    struct emitter* em, const char* ct, const char* name, const char* init, char* out) {
+    if (em->co_root == 0) {
+        snprintf(out, CX_MAX, "%s", name);
+        if (init != NULL) {
+            eline(em, "%s %s = %s;", ct, name, init);
+        } else {
+            eline(em, "%s %s;", ct, name);
+        }
+        return out;
+    }
+    /* one field per declaration: a name two sibling scopes declare, which
+     * C locals kept apart, gets a suffix the second time */
+    char pat[CX_MAX + 8];
+    char uname[CX_MAX];
+    snprintf(pat, sizeof pat, " %s;\n", name);
+    if (strstr(em->frame.s, pat) != NULL) {
+        snprintf(uname, sizeof uname, "%s_%u", name, ++em->co_dups);
+        name = uname;
+    }
+    ebuf_printf(&em->frame, "    %s %s;\n", ct, name);
+    em->frame.s[em->frame.len < em->frame.max ? em->frame.len : em->frame.max - 1] = 0;
+    snprintf(out, CX_MAX, "fr->%s", name);
+    if (init != NULL) {
+        eline(em, "%s = %s;", out, init);
+    }
+    return out;
+}
 
 const char* temp_new(struct emitter* em, uint32_t t, char* buf) {
     char cb[CX_MAX];
-    snprintf(buf, CX_MAX, "t%u", ++em->temps);
-    eline(em, "%s %s;", ctype_val(em, t, cb), buf);
-    return buf;
+    char name[40];
+    snprintf(name, sizeof name, "t%u", ++em->temps);
+    return cvar(em, ctype_val(em, t, cb), name, NULL, buf);
 }
 
 const char* temp_init(struct emitter* em, uint32_t t, const char* init, char* buf) {
     char cb[CX_MAX];
-    snprintf(buf, CX_MAX, "t%u", ++em->temps);
-    eline(em, "%s %s = %s;", ctype_val(em, t, cb), buf, init);
-    return buf;
+    char name[40];
+    snprintf(name, sizeof name, "t%u", ++em->temps);
+    return cvar(em, ctype_val(em, t, cb), name, init, buf);
+}
+
+const char* temp_c(struct emitter* em, const char* ct, const char* init, char* buf) {
+    char name[40];
+    snprintf(name, sizeof name, "t%u", ++em->temps);
+    return cvar(em, ct, name, init, buf);
+}
+
+void for_head(
+    struct emitter* em, const char* name, const char* init, const char* limit, char* out) {
+    if (em->co_root == 0) {
+        snprintf(out, CX_MAX, "%s", name);
+        eline(em, "for (int64_t %s = %s; %s < %s; %s++) {", name, init, name, limit, name);
+        return;
+    }
+    cvar(em, "int64_t", name, NULL, out);
+    eline(em, "for (%s = %s; %s < %s; %s++) {", out, init, out, limit, out);
 }
 
 uint32_t label_new(struct emitter* em) {
@@ -660,6 +722,7 @@ struct eframe* frame_push(struct emitter* em, uint8_t kind, uint32_t lexical) {
     fr->id = ++em->frame_ids;
     fr->lexical = lexical;
     fr->def = em->ck->def;
+    fr->mark = em->bind_count;
     return fr;
 }
 
@@ -802,7 +865,9 @@ static void fn_params_copy(struct emitter* em, uint32_t g) {
 
 /* One instance as a C function: its prototype into the declarations, its
  * body into the code. A generic instance has its types refreshed on the
- * nodes first, as the stacks pass does. */
+ * nodes first, as the stacks pass does. An instance that suspends is never
+ * one: it is inlined at its call sites and, when go starts it, a coroutine
+ * root (lang/cco.c). */
 static void emit_function(struct emitter* em, uint32_t g) {
     struct checker*     ck = em->ck;
     const struct gnode* gn = &ck->gnodes[g];
@@ -821,6 +886,10 @@ static void emit_function(struct emitter* em, uint32_t g) {
         refuse(em, E_RAW, "Raw", "raw fn %s (A9)", name);
         return;
     }
+    if (em->co->suspends[g]) {
+        check_error(ck, 8, "Type", "%s suspends and is emitted as a function", name); /* a bug */
+        return;
+    }
     if (ck->defs[d].nvars != 0) {
         check_instance(ck, g);
         ck->def = d;
@@ -836,7 +905,7 @@ static void emit_function(struct emitter* em, uint32_t g) {
     uint32_t s = ck->defs[d].type;
     fr->result = type_subst(ck, type_results(ck, ty(em, s)->b), gn->bindings);
     fn_signature(em, g, sig, sizeof sig);
-    buf_printf(&em->decls, "%s;\n", sig);
+    ebuf_printf(&em->decls, "%s;\n", sig);
     eline(em, "");
     eline(em, "%s {", sig);
     em->indent++;
@@ -910,7 +979,7 @@ static void emit_globals(struct emitter* em) {
         if (varsize(em, def->type)) {
             char dst[CX_MAX];
             snprintf(dst, sizeof dst, "gv_%s", tok_cstr(em, def->tok, name));
-            buf_printf(&em->decls, "static %s* %s;\n", ctype(em, def->type, cb), dst);
+            ebuf_printf(&em->decls, "static %s* %s;\n", ctype(em, def->type, cb), dst);
             eline(em, "%s = (%s*)G_STACK(%u);", dst, cb, em->st->global_stack[d]);
             if (g->b != 0) {
                 ck->stmt = 1;
@@ -920,7 +989,7 @@ static void emit_globals(struct emitter* em) {
             }
             continue;
         }
-        buf_printf(
+        ebuf_printf(
             &em->decls,
             "static %s gv_%s;\n",
             ctype(em, def->type, cb),
@@ -939,9 +1008,9 @@ static void emit_globals(struct emitter* em) {
  * one line and takes the brk #0 path cell_assert takes; the handler never
  * returns, so the unreachable after it is true. */
 static void emit_prologue(struct emitter* em) {
-    buf_printf(
+    ebuf_printf(
         &em->types,
-        "/* %s, emitted by lang build (docs/lang_plan.md A4, A5). Do not edit. */\n"
+        "/* %s, emitted by lang build (docs/lang_plan.md A4, A5, A6). Do not edit. */\n"
         "#include \"cell/sys.h\"\n"
         "#include \"cell/cell.h\"\n"
         "\n"
@@ -993,7 +1062,7 @@ static void emit_prologue(struct emitter* em) {
         "}\n"
         "\n",
         em->path);
-    buf_printf(
+    ebuf_printf(
         &em->types,
         "/* The data stacks (docs/lang.md 3, docs/stacks.md): stack k's base, where\n"
         " * the one value on it lives; a value copied onto a place, which is the\n"
@@ -1039,11 +1108,16 @@ static void emit_prologue(struct emitter* em) {
         "\n");
     /* The count lang/stacks.c computed, which the runtime reads at init
      * (cell/stack.c), every stack k below it at G_STACK(k). */
-    buf_printf(&em->decls, "const uint32_t cell_stack_count = %u;\n", em->st->count);
+    ebuf_printf(&em->decls, "const uint32_t cell_stack_count = %u;\n", em->st->count);
+    if (em->co->conc) {
+        ebuf_printf(&em->decls, "struct g_co; /* a coroutine's frame: lang/crt.c, below */\n");
+    }
 }
 
 /* cell_main: the globals' initializers, then main. If main returns, the
- * runtime exits the cell with 0 (cell/cell.h). */
+ * runtime exits the cell with 0 (cell/cell.h). In a program that uses
+ * concurrency main is the first coroutine, tag 1, and the scheduler runs
+ * until it returns (lang.md 4, "The scheduler"). */
 static void emit_main(struct emitter* em, uint32_t d) {
     char name[CX_MAX];
     em->temps = 0;
@@ -1056,19 +1130,29 @@ static void emit_main(struct emitter* em, uint32_t d) {
     eline(em, "(void)boot;");
     emit_globals(em);
     uint32_t g = inst_of_def(em, d);
-    eline(em, "%s();", inst_need(em, g, name));
+    if (em->co->conc) {
+        eline(em, "g_sched(g_co_new(%u));", root_tag(em, g));
+    } else {
+        eline(em, "%s();", inst_need(em, g, name));
+    }
     em->indent--;
     eline(em, "}");
     frame_pop(em);
 }
 
 uint32_t emit(
-    struct emitter* em, struct checker* ck, struct stacks* st, const char* path, FILE* out) {
+    struct emitter* em,
+    struct checker* ck,
+    struct stacks*  st,
+    struct co*      co,
+    const char*     path,
+    FILE*           out) {
     uint32_t errors = ck->errors;
     char*    mem = (char*)(em + 1);
     memset(em, 0, sizeof *em);
     em->ck = ck;
     em->st = st;
+    em->co = co;
     em->path = path;
     em->types.s = mem;
     em->types.max = EMIT_TYPES_MAX;
@@ -1076,6 +1160,8 @@ uint32_t emit(
     em->decls.max = EMIT_DECLS_MAX;
     em->code.s = mem + EMIT_TYPES_MAX + EMIT_DECLS_MAX;
     em->code.max = EMIT_CODE_MAX;
+    em->frame.s = mem + EMIT_TYPES_MAX + EMIT_DECLS_MAX + EMIT_CODE_MAX;
+    em->frame.max = EMIT_FRAME_MAX;
     em->bind_count = 1; /* index 0 is none */
     em->frame_count = 1;
     memset(&em->frames[0], 0, sizeof em->frames[0]);
@@ -1095,14 +1181,21 @@ uint32_t emit(
     }
     emit_prologue(em);
     emit_main(em, d);
-    /* Bound: each instance is queued once. */
-    while (em->work_head < em->work_tail) {
-        emit_function(em, em->work[em->work_head++]);
+    /* Bound: each instance is queued once as a function, once as a root. */
+    while (em->work_head < em->work_tail || em->rwork_head < em->rwork_tail) {
+        if (em->work_head < em->work_tail) {
+            emit_function(em, em->work[em->work_head++]);
+        } else {
+            emit_coroutine(em, em->rwork[em->rwork_head++]);
+        }
+    }
+    if (em->co->conc) {
+        emit_runtime(em);
     }
     if (ck->errors != errors) {
         return ck->errors - errors;
     }
-    if (em->types.overflow || em->decls.overflow || em->code.overflow) {
+    if (em->types.overflow || em->decls.overflow || em->code.overflow || em->frame.overflow) {
         fprintf(
             stderr,
             "lang: the C of %s does not fit %u bytes\n",

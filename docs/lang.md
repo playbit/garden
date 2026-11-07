@@ -2,10 +2,12 @@
 
 Status: sketch, 2026-11-06. The language's working name is glang; the
 tool is `lang/`, built to `_build/lang`, and a source file ends in `.g`.
-The front end, the renderer, the checker, the memory model's checks and
-the C emission, of everything fixed-size and of the growable values on
-their data stacks, exist (lang_plan.md A1 to A5): `apps/hello.g`,
-`apps/tree.g` and `apps/memory.g` run beside their C twins. docs/project.md
+The front end, the renderer, the checker, the memory model's checks, the
+C emission of everything fixed-size and of the growable values on their
+data stacks, and the coroutines and channels inside a cell exist
+(lang_plan.md A1 to A6): `apps/hello.g`, `apps/tree.g` and
+`apps/memory.g` run beside their C twins, and `apps/fetch.g`,
+`apps/actors.g` and `apps/pingpong.g` are coroutines in one cell. docs/project.md
 section 7 keeps the app language open until
 there is a second app; this is what that language is if it is ours. This
 file states the language; the measurements and the reasons behind each
@@ -122,7 +124,7 @@ Circle { 1 }  Dot       variants;  Some e  None  for opt
 if c then e1 else e2;   branches are expressions and a block is one; else is optional
 if let x = e then e1 else e2;   e is opt T; x is T in e1
 try e;                  e is opt T or bool: its value, or panic on None or false
-go f a b;  await t;     start a coroutine; wait for it (section 4)
+go f a b;  await t;     start a coroutine, a task T; wait for it: opt T, or bool for a task of no value (section 4)
 send ch v;  recv ch;    bool, and opt T; close ch;  for v in ch { };  select { ... }; (section 4)
 for x in xs { };  for i in 0..n { };  loop { break; };  while c { };
 match e { Pat a b => e; ... };
@@ -209,9 +211,9 @@ function per op, with the ring behind it:
 | `CLOCK` | `fn clock -> int;` |
 | `MEM_CREATE` | `fn memcreate size int -> cap Memory;` |
 | `MEM_MAP` | `fn map m cap Memory -> view byte;` rooted at the handle |
-| `CHANNEL_CREATE` | behind `channel T` and `channel T n` (section 4); M1's endpoint pair is the shape until the mailbox lands |
-| `MSG_SEND` | behind `send` on a `chan T` (section 4); the raw form is `fn sendraw ch cap Channel, msg view byte, gift opt cap Any -> bool;` |
-| `WAIT` | the scheduler's (section 4); programs `recv` and `await` |
+| `CHANNEL_CREATE` | behind `channel T` and `channel T n` once the mailbox lands (section 4); until then a channel is the cell's own and no op is involved |
+| `MSG_SEND` | behind `send` on a `chan T` across cells (section 4); the raw form is `fn sendraw ch cap Channel, msg view byte, gift opt cap Any -> bool;` |
+| `WAIT` | the scheduler's (section 4), once per quiescence when a coroutine waits on an event; programs `recv` and `await` |
 | `CAP_DROP` | `fn drop c cap Any;` |
 
 Consecutive `sys` calls whose results the program does not read before the
@@ -515,17 +517,17 @@ Memory object passed by capability.
 
 ```
 fn main = {
-  let a = go fetch "info_a";             -- start a coroutine; a is a task arr byte
-  let b = go fetch "info_b";
-  let x, y = await a, b;                 -- suspend until both are done
+  let a = go fetch 1;                    -- start a coroutine; a is a task int
+  let b = go fetch 2;
+  let x, y = await a, b;                 -- suspend until both are done; x and y are opt int
   -- ...
 };
 
-fn fetch name view byte -> arr byte = {  -- suspends inside; the signature does not say so
-  let ch = open name;                    -- a call that suspends is written as a call
+fn fetch id int -> int = {               -- suspends inside; the signature does not say so
+  let ch = open id;                      -- a call that suspends is written as a call
   try recv ch;
 };
-fn open name view byte -> chan arr byte; -- declared here, defined elsewhere
+fn open id int -> chan int;              -- declared here, defined elsewhere (apps/fetch.g has one)
 
 fn actors = {
   let jobs = channel int;                -- unbuffered: a send completes when a recv takes it
@@ -543,52 +545,81 @@ fn worker jobs chan int, results chan int = {
 ```
 
 - **Coroutines.** `go f args` starts `f` as a coroutine and returns a
-  `task T`; `await t` suspends until it finishes and yields its result,
-  and `await a, b` waits for several. A function that contains a
-  suspension point, or calls one that does, is a coroutine; nothing in
-  its signature says so, and `check f` reports it. Called directly, a
-  coroutine runs to completion inside its caller; `go` is what makes it
-  concurrent.
-- **Suspension points are words.** Only `await`, `recv`, `send`, `sleep`
-  and calls to functions that contain them suspend. Everything else runs
-  to completion, so a reader sees every point where another coroutine
-  may have run in between.
-- **Frames are fixed-size values.** A coroutine compiles to a state
-  machine whose frame holds its parameters and the locals live across a
-  suspension point. No growable local may be live across one (a compile
-  error, the same rule as for recursion): growable data lives in a pool,
-  a global or the resumer. The frames of every coroutine in a program
-  form a `packed` enum the compiler generates, held in the scheduler's
-  `vec`; there are no function pointers anywhere.
-- **Structured.** A `task` dropped at scope exit cancels its coroutine; a
-  `cell` handle dropped ends its cell. Cancellation is a value: `recv`,
-  `await` and `sleep` return `None` to a canceled coroutine, which then
-  returns like any other. There are no asynchronous exceptions.
+  `task T`; `await t` suspends until it finishes and yields its result as
+  `opt T` (`bool` for a task of no value), and `await a, b` waits for
+  several, one after the other. A function that contains a suspension
+  point, or calls one that does, is a coroutine; nothing in its signature
+  says so, and `check` reports it (section 5). Called directly, a
+  coroutine runs to completion inside its caller, as its state machine
+  inlined there; `go` is what makes it concurrent, and `go` of a function
+  that never suspends is allowed: it runs whole when its turn comes. A
+  task is awaited once; a second `await` of it is `None`.
+- **Suspension points are words.** Only `await`, `recv`, `send`, a
+  `select` without `default`, `for` over a channel and calls to functions
+  that contain them suspend. Everything else runs to completion, so a
+  reader sees every point where another coroutine may have run in
+  between. `sleep` is the one word of this list without a runtime: `sv`
+  has no timer op, so `sleep` is refused (`E035`) until it has one.
+- **Frames are fixed-size values.** A coroutine started by `go` compiles
+  to a state machine over a frame that holds its parameters, its result
+  and every variable of its body, so that a resume is a jump into the
+  body past no declaration it reads after. A frame holds fixed-size
+  values only: a growable or sized value live across a suspension point
+  is a compile error (`E033`, the same rule as for recursion, since the
+  data stacks are assigned to instances and another frame runs on them
+  in between), as is a growable or sized parameter or result of a
+  function `go` starts; growable data lives in a global or the resumer.
+  The frames of every coroutine in a program form one enum the compiler
+  generates, held in a table of fixed-size slots each the size of its
+  largest variant, so that any slot holds any coroutine; there are no
+  function pointers anywhere, and the scheduler dispatches on the tag.
+  The table has 128 slots and a program's channels 64 headers and 64 KiB
+  of buffers, named constants since the program cannot say how many it
+  makes at once; running out ends the cell with a message.
+- **Structured.** The `task` a `let` or `var` binds is dropped at its
+  scope's exit, and assigning to a `var` task drops the task it held;
+  dropping a task cancels its coroutine, and a `cell` handle dropped ends
+  its cell. Cancellation is a value: in a canceled coroutine `recv`,
+  `send` and `await` complete at once when they can and otherwise return
+  `None`, `false` and `None`, never waiting again, so the coroutine
+  returns like any other; its own tasks drop as it returns, and a
+  coroutine it starts is born canceled. A `select` is not interrupted,
+  since it has no `None` to return. There are no asynchronous exceptions.
+  A task copied into a value, returned or passed on is still its
+  binding's, which cancels it at its exit.
 - **Failure is explicit.** `recv ch` is `opt T`; `send ch v` is `bool`,
   false when the channel is closed. A `bool` or `opt` result cannot be
   discarded: `try e` panics on `false` or `None`, `if let` and `match`
-  handle it, `let` keeps it. `send ch v;` alone is a compile error.
+  handle it, `let` keeps it. `send ch v;` and `await t;` alone are
+  compile errors; `try send` on a closed channel ends the cell with
+  `send on a closed channel`.
 - **Channels are Go's, with values copied.** `channel T` makes one
-  unbuffered channel, `channel T n` one with a buffer of `n`; a `chan T`
-  is a capability to it, and any holder may send or receive. A `send` on
-  an unbuffered channel completes when a `recv` takes the value, on a
-  buffered one when there is room; a `recv` completes when a value is
-  there. Each value is received exactly once, in the order one sender
-  sent it. `close ch` is the sender's: after it, `recv` drains what was
-  buffered and then returns `None`, `send` returns `false` (`try send`
-  panics, which is Go's behavior), and a second `close` panics. `for v
-  in ch { }` receives until the channel is closed. `select { recv a v =>
-  e; send b x => e; default => e; }` runs the first case that is ready,
-  in source order, so it is deterministic; without `default` it
-  suspends until one is. The one difference from Go: a value is copied
-  on send, never shared, so it must be flat (section 3); it may carry a
-  capability. A `transfer` that hands the pages of a value from one
+  unbuffered channel, `channel T n` one with a buffer of `n`, a literal;
+  a `chan T` is a capability to it, and any holder may send or receive.
+  A `send` on an unbuffered channel completes when a `recv` takes the
+  value, on a buffered one when there is room; a `recv` completes when a
+  value is there. Each value is received exactly once, in the order one
+  sender sent it. `close ch` is the sender's: after it, `recv` drains
+  what was buffered and then returns `None`, `send` returns `false`
+  (`try send` panics, which is Go's behavior), and a second `close`
+  panics. `for v in ch { }` receives until the channel is closed.
+  `select { recv a v => e; send b x => e; default => e; }` runs the first
+  case that is ready, in source order, so it is deterministic; without
+  `default` it suspends until one is; a closed channel makes no case
+  ready, since there is no zero value for `v`, where Go's would yield
+  one. The one difference from Go: a value is copied on send, never
+  shared, so it must be flat (section 3); it may carry a capability.
+  Inside a cell a channel carries fixed-size values (`E026`), since its
+  buffer and the frames that hold a value in flight are laid out at
+  compile time; a variable-size message crosses cells through `sv`'s
+  pages (A7). A `transfer` that hands the pages of a value from one
   coroutine or cell to another without a copy is for later. `recv`
   verifies a message before it is a value; a malformed one is dropped
   and counted, never a panic, since a peer must not be able to end this
   cell. One kind of channel everywhere, between coroutines in one cell
-  and between cells, through `sv`; an in-cell fast path is an
-  optimization to measure, not a second kind. These semantics need
+  and between cells, through `sv`; the in-cell path built first
+  (lang_plan.md A6) is the number the mailbox has to match: 17 ns a
+  round trip (docs/measurements.md, "lang A6"). These semantics need
   `sv`'s Channel to be one queue with any number of senders and
   receivers, a mailbox, where M1 has an endpoint pair; that is an ABI
   change for M1's successor.
@@ -601,10 +632,21 @@ fn worker jobs chan int, results chan int = {
   persistent root. Sharing is a capability passed on purpose, with
   rights, which `sv` enforces. `spawn` needs a `SPAWN` op; it is not in
   M1.
-- **The scheduler** is runtime code generated per program: a run queue
-  of frames, `WAIT` once every coroutine is suspended, and each
-  completion-queue event handed to the coroutine waiting on that
-  endpoint. `main` is the root coroutine and `exit` ends the cell.
+- **The scheduler** is runtime code generated per program that uses
+  concurrency: a run queue of frame indices, first in first out, each
+  coroutine run by a switch on its tag until it returns to the scheduler
+  at a suspension point or at its end. When every coroutine is suspended:
+  if one waits on a completion-queue event, `WAIT` once and hand each
+  event to the coroutine waiting on it (nothing waits on one yet; A7's
+  messages are the first); if none does, the program is deadlocked, so
+  the cell ends with a report naming every sleeping coroutine and what
+  it waits on (`main: await of sink`, `sink: recv on channel 1`,
+  `picker: select on channel 2, 3`), the way Go reports its goroutines
+  asleep, with exit status 2. `main` is the first coroutine and its
+  return ends the cell with 0, as `exit` does. The same program prints
+  the same lines on every run: nothing is iterated in address order, and
+  `print` writes each argument as it is evaluated, so a suspension inside
+  an argument lets another coroutine's output in between.
 
 ## 5) What the compiler proves and says
 
@@ -644,14 +686,19 @@ holding a `ref` or `view`), `E025 Schema` (a type with no layout: one that
 holds itself, a `bound` of a variable-size element, a capability without
 a fixed offset in a message), `E026 Stacks` (more than 64 stacks, a value
 with two growable parts, a growable or sized element, a value converted
-to a variable-size `opt` or `packed` outside a binding); the emitter's
-refusals of what a later step brings, each naming the construct and the
-step: `E028 Coroutine` (`go`, `await`, `task`,
-`channel`, `chan`, `send`, `recv`, `close`, `select`: A6), `E029 Actor`
-(`spawn`, `cell`, `endpoint`, `sendraw`, `decode`: A7), `E030
-Persistent` (`persist`: A8), `E031 Raw` (`raw fn`, `asm`, `at`, `align`,
-`section`: A9), and `E032 Undefined` (a function declared without a body
-is called).
+to a variable-size `opt` or `packed` outside a binding, a channel of a
+variable-size value); the emitter's refusals of what a later step
+brings, each naming the construct and the step: `E029 Actor` (`spawn`,
+`cell`, `endpoint`, `sendraw`, `decode`: A7), `E030 Persistent`
+(`persist`: A8), `E031 Raw` (`raw fn`, `asm`, `at`, `align`, `section`:
+A9), and `E032 Undefined` (a function declared without a body is
+called); the coroutine pass's `E033 Suspension` (a variable-size local,
+parameter or temporary live across a suspension point: `xs is live
+across recv`, `a temporary is live across a call of f`; a variable-size
+parameter or result of a function `go` starts: `which no frame holds`)
+and the checker's `E034 Select` (a `select` with no cases) and `E035
+Timer` (`sleep`, until `sv` has a timer op); a global whose initializer
+suspends is `E020 Flow`. E018, E027 and E028 are free.
 
 ### The stack report
 
@@ -679,6 +726,11 @@ block by that place. Stacks are numbered from the roots and globals up; a
 callee's begin above everything its callers hold at once, so sibling
 callees share numbers. `lang/test.sh` compares the report with a test's
 `-- stacks:` lines when it has them.
+
+After it, the suspension report (section 4): one line per instance and
+block that suspends, named as above and in the same order, `suspends fn
+fetch`, `suspends block main:4`, `suspends fn each {main:4}`; nothing
+when none does. `lang/test.sh` compares it with `-- suspends:` lines.
 
 ## 6) The store and the projection
 
@@ -737,7 +789,9 @@ first-version goal.
   number of holders), a buffer size set at creation, and a "taken"
   event for an unbuffered send and for `select` on a send to complete
   exactly across cells. Inside one cell the scheduler has all of this
-  without `sv`.
+  without `sv` (lang_plan.md A6), with two marks of its own that the
+  mailbox lifts or keeps: a channel carries fixed-size values, and a
+  channel is never freed, since a `chan` has no drop in a cell.
 - Exclusive write rights per Memory object are a requirement on `sv`
   that nothing enforces yet.
 - Whether the canonical rendering should put every statement on its own

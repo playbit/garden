@@ -304,7 +304,15 @@ anywhere: no packages, no init system, no shell inside the image.
   without the refusals, which the language cannot say) and `apps/grow.g`
   (1 MiB of `push` on a `vec byte`, timed on fresh RAM, after a trim and
   with the pages mapped, then the elements read back with and without a
-  bounds check; the numbers of docs/measurements.md "lang A5"). The
+  bounds check; the numbers of docs/measurements.md "lang A5");
+  `apps/fetch.g` (the coroutine example of docs/lang.md 4 in one cell: a
+  server and two fetches, joined by `await a, b`), `apps/actors.g` (the
+  actors example with `go worker`: an unbuffered jobs channel, a
+  buffered results channel, `close jobs` ending the worker),
+  `apps/closed.g` (a `try send` on a closed channel: the failed check,
+  then a fault record, the run ends) and `apps/pingpong.g` (1,000,000
+  values between two coroutines over two unbuffered channels, timed; the
+  numbers of docs/measurements.md "lang A6"). The
   C apps stay beside their twins until the language is stable, so that
   nothing in the OS waits on it.
 

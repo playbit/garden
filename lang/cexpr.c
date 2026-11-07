@@ -9,8 +9,11 @@
  * value without C's statement expressions. The calls are in lang/ccall.c;
  * the variable-size values, built on their data stacks where they go, in
  * lang/cstack.c: here a variable-size place is a pointer to its value, and
- * a new one in a value position is built on a temporary stack (xnew).
- * Decisions where the plan leaves a choice open are marked "Decision:". */
+ * a new one in a value position is built on a temporary stack (xnew); the
+ * coroutine forms of lang.md 4 in lang/cco.c. Every variable is declared
+ * through cvar (lang/emit.c), which makes it a frame field inside a
+ * coroutine. Decisions where the plan leaves a choice open are marked
+ * "Decision:". */
 #include <stdio.h>
 #include <string.h>
 #include "lang/emit.h"
@@ -247,8 +250,9 @@ static void place_grow(struct emitter* em, uint32_t base_type, char* base, const
         char p[CX_MAX];
         char init[CX_MAX + 4];
         snprintf(init, sizeof init, "&%s", base);
-        snprintf(p, sizeof p, "t%u", ++em->temps);
-        eline(em, "%s* %s = %s;", ctype(em, base_type, cb), p, init);
+        ctype(em, base_type, cb);
+        strcat(cb, "*");
+        temp_c(em, cb, init, p);
         snprintf(base, CX_MAX, "(*%s)", p);
     }
     strcat(base, suffix);
@@ -734,7 +738,8 @@ void xcons(struct emitter* em, uint32_t n, const char* dst, char* out) {
     }
 }
 
-/* try e: the value, or a failed check on false or None. */
+/* try e: the value, or a failed check on false or None; a try of a send or
+ * a recv names the channel's state (lang/cco.c). */
 static void xtry(struct emitter* em, uint32_t n, char* out) {
     uint32_t v = at(em, n)->a;
     uint32_t vt = ntype(em, v);
@@ -743,7 +748,7 @@ static void xtry(struct emitter* em, uint32_t n, char* out) {
     if (vt == TY_BOOL) {
         eline(em, "if (!%s) {", s);
         em->indent++;
-        emit_fail(em, "try failed");
+        try_fail(em, v);
         eclose(em);
         out[0] = 0;
         return;
@@ -755,7 +760,7 @@ static void xtry(struct emitter* em, uint32_t n, char* out) {
     if (is_ref_type(em, ty(em, vt)->a)) {
         eline(em, "if (%s == 0) {", s);
         em->indent++;
-        emit_fail(em, "try failed");
+        try_fail(em, v);
         eclose(em);
         strcpy(out, s);
         return;
@@ -763,14 +768,14 @@ static void xtry(struct emitter* em, uint32_t n, char* out) {
     if (varsize(em, vt)) {
         eline(em, "if (!%s->tag) {", s);
         em->indent++;
-        emit_fail(em, "try failed");
+        try_fail(em, v);
         eclose(em);
         snprintf(out, CX_MAX, "(&%s->v)", s);
         return;
     }
     eline(em, "if (!%s.tag) {", s);
     em->indent++;
-    emit_fail(em, "try failed");
+    try_fail(em, v);
     eclose(em);
     snprintf(out, CX_MAX, "%s.v", s);
 }
@@ -796,10 +801,7 @@ static void xprefix(struct emitter* em, uint32_t n, char* out) {
             xemit(em, e->a, v);
             snprintf(out, CX_MAX, "(*%s)", v);
             return;
-        case T_GO:
-            refuse(em, E_COROUTINE, "Coroutine", "go (A6)");
-            strcpy(out, "0");
-            return;
+        case T_GO: xgo(em, n, out); return;
         default:
             refuse(em, E_ACTOR, "Actor", "spawn (A7)");
             strcpy(out, "0");
@@ -838,19 +840,12 @@ void xemit(struct emitter* em, uint32_t n, char* out) {
         case N_UNARY:  xunary(em, n, out); return;
         case N_BINARY: xbinary(em, n, out); return;
         case N_PREFIX: xprefix(em, n, out); return;
-        case N_AWAIT:
-            refuse(em, E_COROUTINE, "Coroutine", "await (A6)");
-            strcpy(out, "0");
-            return;
+        case N_AWAIT:  xawait(em, n, out); return;
         case N_AT:
             refuse(em, E_RAW, "Raw", "at (A9)");
             strcpy(out, "0");
             return;
-        case N_ASM: refuse(em, E_RAW, "Raw", "asm (A9)"); return;
-        case N_SELECT:
-            refuse(em, E_COROUTINE, "Coroutine", "select (A6)");
-            strcpy(out, "0");
-            return;
+        case N_ASM:   refuse(em, E_RAW, "Raw", "asm (A9)"); return;
         case N_RANGE: strcpy(out, "0"); return; /* reported by the checker */
         default:      break;
     }
@@ -878,11 +873,31 @@ void declare_local(
         em->binds[em->bind_count - 1].mutable = (uint8_t)mut;
         return;
     }
+    char cname[CX_MAX];
     local_name(em, tok, word, name);
-    eline(em, "%s %s = %s;", ctype(em, type, cb), name, init);
-    eline(em, "(void)%s;", name);
-    struct ebind* b = bind_local(em, tok, word, type, name);
+    cvar(em, ctype(em, type, cb), name, init, cname);
+    eline(em, "(void)%s;", cname);
+    struct ebind* b = bind_local(em, tok, word, type, cname);
     b->mutable = (uint8_t)mut;
+}
+
+/* The binding made last is a let or var: it owns a task of its type and
+ * drops it at its scope's exit (lang.md 4, "Structured"). Decision: a task
+ * is its binding's; one copied into a field, returned or passed on is not
+ * tracked, and the binding's exit still cancels it. */
+static void bind_owns(struct emitter* em) {
+    struct ebind* b = &em->binds[em->bind_count - 1];
+    if (b->kind == EB_LOCAL && ty(em, b->type)->kind == TY_TASK) {
+        b->owns = 1;
+    }
+}
+
+void task_drops(struct emitter* em, uint32_t from) {
+    for (uint32_t b = from; b < em->bind_count; b++) {
+        if (em->binds[b].owns) {
+            eline(em, "g_task_drop(%s);", em->binds[b].cname);
+        }
+    }
 }
 
 /* let x = e; var x = e; let a, b = f; (lang.md 2, "Binding and
@@ -905,6 +920,7 @@ static void emit_let(struct emitter* em, uint32_t n) {
     xemit(em, e->b, v);
     if (ty(em, vt)->kind != TY_TUPLE) {
         declare_local(em, at(em, e->a)->tok, NULL, vt, v, mut);
+        bind_owns(em);
         return;
     }
     uint32_t l = ty(em, vt)->a;
@@ -913,6 +929,7 @@ static void emit_let(struct emitter* em, uint32_t n) {
         snprintf(part, sizeof part, "%s.r%u", v, i);
         em->bind_node = p;
         declare_local(em, at(em, p)->tok, NULL, ty(em, l)->a, part, mut);
+        bind_owns(em);
     }
 }
 
@@ -974,6 +991,9 @@ static void emit_assign(struct emitter* em, uint32_t n) {
     }
     xemit(em, e->b, v);
     coerce(em, v, ntype(em, e->b), decl, v);
+    if (b != 0 && em->binds[b].owns) {
+        eline(em, "g_task_drop(%s);", p); /* the task it held is its no more */
+    }
     eline(em, "%s = %s;", p, v);
 }
 
@@ -995,17 +1015,27 @@ void emit_return(struct emitter* em, uint32_t n) {
             if (e->a != 0) {
                 semit(em, e->a, NULL, 0);
             }
+            task_drops(em, fr->mark);
+            eline(em, "return;");
+            return;
+        }
+        if (fr->dest[0] != 0) {
+            /* a coroutine root: the result waits in its frame for the await */
+            semit(em, e->a, fr->dest, fr->result);
+            task_drops(em, fr->mark);
             eline(em, "return;");
             return;
         }
         temp_new(em, fr->result, tmp);
         semit(em, e->a, tmp, fr->result);
+        task_drops(em, fr->mark);
         eline(em, "return %s;", tmp);
         return;
     }
     if (e->a != 0) {
         semit(em, e->a, is_unit(fr->result) ? NULL : fr->dest, fr->result);
     }
+    task_drops(em, fr->mark);
     fr->label_used = 1;
     eline(em, "goto L%u;", fr->label);
 }
@@ -1188,35 +1218,38 @@ void emit_loop(struct emitter* em, uint32_t n, int pushed) {
     char               a[CX_MAX];
     char               b[CX_MAX];
     char               name[CX_MAX];
+    if (e->kind == N_FOR && ty(em, ntype(em, e->a))->kind == TY_CHAN) {
+        emit_for_chan(em, n);
+        return;
+    }
+    em->loop_marks[em->loops] = mark;
     if (e->kind == N_FOR && at(em, e->a)->kind == N_RANGE) {
         char lo[CX_MAX];
         char hi[CX_MAX];
+        char i[CX_MAX];
         xemit(em, at(em, e->a)->a, lo);
         xemit(em, at(em, e->a)->b, hi);
         temp_init(em, TY_INT, lo, a);
         temp_init(em, TY_INT, hi, b);
         local_name(em, e->tok, NULL, name);
-        eline(em, "for (int64_t %s = %s; %s < %s; %s++) {", name, a, name, b, name);
+        for_head(em, name, a, b, i);
         em->indent++;
-        bind_local(em, e->tok, NULL, TY_INT, name);
+        bind_local(em, e->tok, NULL, TY_INT, i);
     } else if (e->kind == N_FOR) {
         uint32_t it;
         char     data[CX_MAX];
         char     len[CX_MAX];
         char     elem[CX_MAX];
+        char     i[CX_MAX];
         through(em, e->a, a, &it);
-        if (ty(em, it)->kind == TY_CHAN) {
-            refuse(em, E_COROUTINE, "Coroutine", "for over a chan (A6)");
-            return;
-        }
         if (!view_parts(em, a, it, data, len)) {
             return;
         }
         temp_init(em, TY_INT, len, b);
         snprintf(name, sizeof name, "t%u", ++em->temps);
-        eline(em, "for (int64_t %s = 0; %s < %s; %s++) {", name, name, b, name);
+        for_head(em, name, "0", b, i);
         em->indent++;
-        snprintf(elem, sizeof elem, "%s[%s]", data, name);
+        snprintf(elem, sizeof elem, "%s[%s]", data, i);
         em->bind_node = n;
         declare_local(em, e->tok, NULL, read_type(em->ck, ty(em, it)->a), elem, 0);
     } else {
@@ -1294,18 +1327,23 @@ void semit(struct emitter* em, uint32_t n, const char* dest, uint32_t want) {
     const struct node* e = at(em, n);
     char               v[CX_MAX];
     switch (e->kind) {
-        case N_LET:      emit_let(em, n); return;
-        case N_ASSIGN:   emit_assign(em, n); return;
-        case N_RETURN:   emit_return(em, n); return;
-        case N_BREAK:    eline(em, "break;"); return;
-        case N_CONTINUE: eline(em, "continue;"); return;
-        case N_ASSERT:   emit_assert(em, n); return;
-        case N_PANIC:    emit_panic(em, n); return;
+        case N_LET:    emit_let(em, n); return;
+        case N_ASSIGN: emit_assign(em, n); return;
+        case N_RETURN: emit_return(em, n); return;
+        case N_BREAK:
+        case N_CONTINUE:
+            if (em->loops != 0) {
+                task_drops(em, em->loop_marks[em->loops - 1]);
+            }
+            eline(em, e->kind == N_BREAK ? "break;" : "continue;");
+            return;
+        case N_ASSERT: emit_assert(em, n); return;
+        case N_PANIC:  emit_panic(em, n); return;
         case N_IF:
-        case N_IFLET:    emit_if(em, n, dest, want); return;
-        case N_MATCH:    emit_match(em, n, dest, want); return;
-        case N_SELECT:   refuse(em, E_COROUTINE, "Coroutine", "select (A6)"); return;
-        case N_MULTI:    emit_multi(em, n, dest, want); return;
+        case N_IFLET:  emit_if(em, n, dest, want); return;
+        case N_MATCH:  emit_match(em, n, dest, want); return;
+        case N_SELECT: emit_select(em, n, dest, want); return;
+        case N_MULTI:  emit_multi(em, n, dest, want); return;
         case N_BLOCK:
             eopen(em);
             emit_stmts(em, n, dest, want, 0);
@@ -1357,5 +1395,6 @@ void emit_stmts(struct emitter* em, uint32_t block, const char* dest, uint32_t w
         }
         semit(em, s, last ? dest : NULL, last ? want : 0);
     }
+    task_drops(em, mark);
     scope_release(em, mark);
 }

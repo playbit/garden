@@ -414,11 +414,18 @@ static uint32_t call_builtin(
             uint32_t c = args;
             uint32_t t = type_from_exprs(ck, &c);
             if (bi->special == SB_CHANNEL && c != 0) {
-                struct place np;
-                uint32_t     cnt = check_expr(ck, c, TY_INT, 0, &np);
-                if (!type_fits(ck, cnt, TY_INT, 0)) {
-                    type_error(ck, TY_INT, cnt);
+                /* Decision: the buffer's count is a literal, as a fix's or
+                 * a bound's is, since the buffer is laid out at compile
+                 * time (lang.md 4); at least one, "channel T" being the
+                 * unbuffered form. */
+                uint64_t count = 0;
+                if (at(ck, c)->kind != N_INT || !tok_u64(ck, at(ck, c)->tok, &count) || count == 0
+                    || count > UINT16_MAX)
+                {
+                    check_error(ck, 10, "Literal", "channel takes a count from 1 to 65535");
+                    return TY_ERR;
                 }
+                ck->ntype[c] = TY_INT;
                 c = at(ck, c)->next;
             }
             if (bi->special == SB_DECODE) {
@@ -444,6 +451,15 @@ static uint32_t call_builtin(
                      ? type_new(ck, TY_OPT, t, 0)
                      : type_new(ck, TY_CHAN, t, 0);
         }
+        case SB_SLEEP:
+            /* lang.md 4 names sleep as a suspension point, but sv has no
+             * timer op to wake a cell at a time (docs/lang_plan.md 5), so
+             * nothing could complete it; refused rather than invented. */
+            for (uint32_t a = args; a != 0; a = at(ck, a)->next) {
+                check_expr(ck, a, TY_INT, 0, NULL);
+            }
+            check_error(ck, 35, "Timer", "sleep waits for a timer op in sv, which has none");
+            return TY_ERR;
         case SB_EMPTY: {
             /* Decision: a vec, bound or fix type written as a value is its
              * empty or zero value, as "var items = vec Item;" in

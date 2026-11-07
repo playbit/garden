@@ -91,10 +91,13 @@ lang/types.c      types interned in a table; literals typed by context; monomorp
 lang/check.c      the rules of lang.md 2 and the diagnostics of lang.md 5
 lang/stacks.c     the memory model of lang.md 3: shapes, flatness, descriptors, the count
 lang/roots.c      its walk of one instance: stacks assigned, roots, links, shrinking
-lang/co.c         the coroutines of lang.md 4: which functions suspend, their frames
-lang/emit.c       C emission: the types, the instances, the scopes and frames; later the scheduler
+lang/co.c         the coroutines of lang.md 4: which functions suspend, the roots, E033
+lang/emit.c       C emission: the types, the instances, the scopes and frames
 lang/cexpr.c      the expressions and statements as C
 lang/ccall.c      the calls, the inlined blocks, the builtins and the sys surface
+lang/cstack.c     the variable-size values on their data stacks
+lang/cco.c        the coroutine forms as C: the roots as state machines, go, await, the channel ops
+lang/crt.c        the generated runtime: the frames, the channels, the scheduler
 lang/sys.c        the sys surface: op name to signature
 lang/lib/prelude.g   what print expands to, and what the third app needs
 lang/test.sh      runs lang/test/*.g
@@ -345,6 +348,40 @@ sections cited in the code.
 - **Measured:** one message round trip between two coroutines, in ns,
   and `WAIT` once per quiescence. This is the number the mailbox's in-cell
   path must match later. hello is unchanged unless the ring code moved.
+- **Done 2026-11-07:** everything above, in `lang/co.c` (the analysis),
+  `lang/cco.c` (the forms) and `lang/crt.c` (the generated runtime), with
+  these shapes. A coroutine root, an instance `go` starts and `main` when
+  the program uses concurrency, is a C function over its frame whose body
+  is one `switch` on the state, a resume being a jump to the case label
+  after the suspension point (Duff's device, as protothreads use it);
+  every variable of the body is a frame field, so the jump passes no
+  declaration it reads after, and nothing is analyzed for liveness. A
+  coroutine called directly is inlined at the call, as a block-taking
+  instance is, so its suspension points are the caller's. The frames form
+  one union in a table of 128 fixed-size slots, each the largest frame,
+  so A5's rule holds and the `vec` is unchanged; a task handle is the
+  slot's index and generation. Channels are a table of 64 and a 64 KiB
+  arena, never freed; Go's algorithm without locks: a parked case is a
+  node of the channel's receive or send queue, a `select` parks on every
+  case's channel at once, and the counterpart that completes a case
+  copies the value through the pointer the node holds and wakes the
+  coroutine with the case's index. `await t` is `opt T` (`bool` for no
+  result), so that cancellation can be a value: a canceled coroutine's
+  `recv`, `send` and `await` complete at once when they can and otherwise
+  give `None` or `false`, and a `select` is not interrupted. The deadlock
+  rule: when the run queue is empty and no coroutine waits on an event,
+  the cell prints every sleeper and what it waits on and exits 2; nothing
+  waits on an event yet, so the `WAIT` branch has no producer until A7.
+  Two things moved: `sleep` is refused (`E035`) until `sv` has a timer
+  op, and a channel in a cell carries fixed-size values (`E026`), since
+  its buffer and the frames are laid out at compile time; variable-size
+  messages go through `sv` in A7, and lang.md 4's example fetches an
+  `int`. The rule of lang.md 3 and 4 is `E033 Suspension`, for sized
+  values too, for parameters copied in and temporaries, and for the
+  parameters and result of a function `go` starts, which the frame would
+  have to hold. Measured (docs/measurements.md, "lang A6"): 17 ns a
+  round trip over two unbuffered channels, 0 `WAIT`s in every app (the
+  exit counts are the writes and the exit), hello and hello.g unchanged.
 
 ### B2 Mailbox Channels and SPAWN
 
@@ -385,8 +422,17 @@ milestone of its own in docs/project.md 6, placed by Rasmus, with a note like
   once `sendraw` says the rights its gift keeps, since the test masks a
   Memory capability to READ by sending it to itself (moved here from A5).
 - **Measured:** ping and pong's round trips against the C twins; a
-  message between two coroutines in one cell against A6's number, which
+  message between two coroutines in one cell against A6's 17 ns, which
   decides whether the in-cell path stays.
+- **From A6:** a `chan` inside a cell is the int64 index of the cell's
+  channel table (lang/crt.c), so A7 has to tell it from an `sv` handle
+  (the sign, or a bit) at every `send`, `recv`, `close` and `select`;
+  the scheduler's `WAIT` branch has no producer yet and `g_event_waiters`
+  is where a coroutine waiting on a message counts itself; a channel's
+  values are fixed-size in a cell and variable-size messages go through
+  `sv`'s pages; a channel is never freed in a cell until the mailbox
+  gives `chan` a drop; and `drop` of a `chan` is refused (`E029`) until
+  then.
 - **Deletes:** the C `apps/ping`, `apps/pong`, `apps/channel`,
   `apps/readonly`, with the rest once the language is stable (section 1).
 
@@ -455,6 +501,8 @@ Track A's other steps change nothing below `apps/`.
 
 A compiler in the language and a toolchain cell; `sv` in the language
 (docs/project.md decision 9 holds); the Pi; process mode; a database; read-only
-references; `transfer`; `sleep` and timers; modules beyond one program;
-blob growth, which is M2's successor's. Each comes with the app or the
-measurement that needs it.
+references; `transfer`; `sleep` and timers (`sleep` is refused as `E035`
+until `sv` has a timer op: the scheduler would count a sleeper as waiting
+on an event and `WAIT` for it); modules beyond one program; blob growth,
+which is M2's successor's. Each comes with the app or the measurement
+that needs it.

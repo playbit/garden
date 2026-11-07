@@ -9,19 +9,21 @@
  * nothing after it starts.
  *
  * A4 emitted everything fixed-size; A5 adds the variable-size values on
- * their data stacks (lang/cstack.c). Every channel, coroutine, actor,
- * persistent root and raw form is still refused with a diagnostic naming
- * the step that brings it (lang.md 5, E028 to E032). */
+ * their data stacks (lang/cstack.c); A6 the coroutines and channels of
+ * lang.md 4 (lang/cco.c, with the generated scheduler in lang/crt.c). Every
+ * actor, persistent root and raw form is still refused with a diagnostic
+ * naming the step that brings it (lang.md 5, E029 to E032). */
 #ifndef LANG_EMIT_H
 #define LANG_EMIT_H
 
-#include "lang/stacks.h"
+#include "lang/co.h"
 
 /* ---- limits ----------------------------------------------------------- */
 
 #define EMIT_TYPES_MAX (2u << 20)  /* the C types of one program */
 #define EMIT_DECLS_MAX (1u << 20)  /* its prototypes and globals */
 #define EMIT_CODE_MAX  (13u << 20) /* its functions: the C is at most 16x the source */
+#define EMIT_FRAME_MAX (1u << 20)  /* the fields of one coroutine's frame */
 #define CX_MAX         256u        /* one C expression, a name or a place */
 #define EFRAMES_MAX    256u        /* inlined instances and blocks nested at one point */
 #define EBINDS_MAX     SCOPE_MAX   /* bindings visible at one point */
@@ -29,8 +31,6 @@
 
 /* ---- the refusals (lang.md 5) ----------------------------------------- */
 
-#define E_COROUTINE \
-    28 /* Coroutine: go, await, task, channel, chan, send, recv, close, select (A6) */
 #define E_ACTOR      29 /* Actor: spawn, cell, endpoint, sendraw, decode (A7) */
 #define E_PERSISTENT 30 /* Persistent: persist (A8) */
 #define E_RAW        31 /* Raw: raw fn, asm, at, align, section (A9) */
@@ -47,6 +47,7 @@ enum ebind_kind {
 struct ebind {
     uint8_t kind;
     uint8_t mutable;     /* EB_LOCAL: a var */
+    uint8_t     owns;    /* EB_LOCAL: a let or var of task type: its scope's exit drops the task */
     uint32_t    tok;     /* the name, or 0 when word names it */
     const char* word;    /* "it", a block's implicit parameter */
     uint32_t    type;    /* the declared type; EB_NARROW: the narrowed type */
@@ -76,7 +77,8 @@ struct eframe {
     uint32_t def;        /* the definition whose statements number the messages */
     uint32_t saved_def;  /* the checker's context when the frame was pushed */
     uint32_t saved_stmt;
-    char     dest[CX_MAX]; /* EF_INLINE, EF_BLOCK: where the result goes */
+    uint32_t mark;         /* the scope when it was pushed: what a return drops */
+    char     dest[CX_MAX]; /* EF_INLINE, EF_BLOCK, a coroutine root: where the result goes */
 };
 
 /* ---- the output ---------------------------------------------------------- */
@@ -91,10 +93,12 @@ struct ebuf {
 struct emitter {
     struct checker* ck;
     struct stacks*  st;
+    struct co*      co;
     const char*     path; /* the source file, for the header comment */
     struct ebuf     types;
     struct ebuf     decls;
     struct ebuf     code;
+    struct ebuf     frame; /* the fields of the coroutine frame being emitted (lang/cco.c) */
     uint32_t        indent;
     uint8_t         tdone[TYPES_MAX];     /* the type's C declaration was emitted */
     uint8_t         gstate[GNODES_MAX];   /* 0 unseen, 1 queued, 2 emitted, 3 inlined */
@@ -111,9 +115,20 @@ struct emitter {
     uint32_t        temps;     /* per C function */
     uint32_t        labels;
     uint32_t        strings;
-    uint32_t        loops;              /* loops open in the current C function */
-    uint32_t        bind_node;          /* the node lang/roots.c keyed the next binding's item by */
-    uint32_t        seen[REFUSALS_MAX]; /* hashes of the refusals printed, each once */
+    uint32_t        loops;                /* loops open in the current C function */
+    uint32_t loop_marks[PARSE_DEPTH_MAX]; /* the scope at each open loop: what a break drops */
+    uint32_t bind_node;          /* the node lang/roots.c keyed the next binding's item by */
+    uint32_t seen[REFUSALS_MAX]; /* hashes of the refusals printed, each once */
+    /* coroutines (lang/cco.c) */
+    uint32_t co_root;              /* the root instance being emitted as a state machine, else 0 */
+    uint32_t co_state;             /* the last resume point numbered in it */
+    uint32_t co_dups;              /* frame fields renamed, since sibling scopes reuse a name */
+    uint32_t co_tag[GNODES_MAX];   /* a root's tag in the frames enum, in order of discovery */
+    uint32_t co_count;             /* roots numbered; main is 1 */
+    uint32_t co_roots[GNODES_MAX]; /* the roots by tag, from index 1 */
+    uint32_t rwork[GNODES_MAX];    /* roots whose coroutine function waits to be emitted */
+    uint32_t rwork_head;
+    uint32_t rwork_tail;
 };
 
 /* ---- lang/emit.c ------------------------------------------------------- */
@@ -122,8 +137,15 @@ struct emitter {
  * Returns the error count, having printed one line per refusal in the
  * format of lang.md section 5. */
 uint32_t emit(
-    struct emitter* em, struct checker* ck, struct stacks* st, const char* path, FILE* out);
+    struct emitter* em,
+    struct checker* ck,
+    struct stacks*  st,
+    struct co*      co,
+    const char*     path,
+    FILE*           out);
 
+void ebuf_printf(struct ebuf* b, const char* fmt, ...); /* into one output region */
+void ebuf_put(struct ebuf* b, const char* s);
 void eput(struct emitter* em, const char* s);
 void eprintf(struct emitter* em, const char* fmt, ...);
 void eline(struct emitter* em, const char* fmt, ...); /* indent, text, newline */
@@ -144,10 +166,22 @@ int         type_refused(struct emitter* em, uint32_t t);     /* reports, return
 void        refuse(struct emitter* em, int code, const char* kind, const char* fmt, ...);
 const char* tok_cstr(struct emitter* em, uint32_t tok, char* buf); /* the token's text */
 
-/* A fresh temporary of type t, declared on its own line; its name into buf. */
+/* A C variable of type ct (a C type, "int64_t" or "g_vec_int*") named name,
+ * with init when given: a local of the current C function, or, inside a
+ * coroutine root, a field of its frame assigned here, since a state
+ * machine's resume jumps past every local declaration (lang/cco.c). The
+ * name to use for it goes into out: name, or "fr->name". */
+const char* cvar(struct emitter* em, const char* ct, const char* name, const char* init, char* out);
+/* A fresh temporary of type t; its name into buf. */
 const char* temp_new(struct emitter* em, uint32_t t, char* buf);
 /* The same, initialized: "T tN = init;" */
 const char* temp_init(struct emitter* em, uint32_t t, const char* init, char* buf);
+/* A fresh temporary of the C type ct, "int32_t", "void*"; its name into buf. */
+const char* temp_c(struct emitter* em, const char* ct, const char* init, char* buf);
+/* The head of a counting loop, "for (int64_t name = init; name < limit;
+ * name++) {", with the counter a C local of the loop's own scope, or a frame
+ * field inside a coroutine root; the counter's name into out. */
+void for_head(struct emitter* em, const char* name, const char* init, const char* limit, char* out);
 /* A fresh end label's number. */
 uint32_t label_new(struct emitter* em);
 /* The message a failed check writes before brk: "<def>:<stmt> <what>". */
@@ -178,6 +212,10 @@ const char* inst_name(struct emitter* em, uint32_t g, char* buf);
 const char* inst_need(struct emitter* em, uint32_t g, char* buf);
 /* The instance of a non-generic function of the program, by definition. */
 uint32_t inst_of_def(struct emitter* em, uint32_t d);
+
+/* The task-typed let and var bindings made since the scope mark from are
+ * dropped: each cancels its coroutine (lang.md 4, "Structured"). */
+void task_drops(struct emitter* em, uint32_t from);
 
 /* ---- lang/cexpr.c ------------------------------------------------------- */
 
@@ -268,5 +306,38 @@ uint32_t run_emit(struct emitter* em, uint32_t s);
 void emit_body(struct emitter* em, uint32_t g, const char* dest);
 /* A block filling a fn-typed parameter, called with args. */
 void xblock_call(struct emitter* em, uint32_t b, uint32_t args, char* out);
+/* An instance inlined at its call site n: one with block parameters, or one
+ * that suspends, whose state machine is the caller's. */
+void xinline(struct emitter* em, uint32_t n, uint32_t g, char* out);
+
+/* ---- lang/cco.c ----------------------------------------------------------- */
+
+/* The tag of a coroutine root in the frames enum, numbering and queuing it
+ * at the first use; its member name in the frames union into buf. */
+uint32_t    root_tag(struct emitter* em, uint32_t g);
+const char* root_name(struct emitter* em, uint32_t g, char* buf);
+/* One root as a coroutine function: its frame and its state machine. */
+void emit_coroutine(struct emitter* em, uint32_t g);
+/* A resume point: the state is numbered, the function returns to the
+ * scheduler, and the case label after it is where it resumes. */
+void suspend_point(struct emitter* em);
+/* The forms of lang.md 4. */
+void xgo(struct emitter* em, uint32_t n, char* out);
+void xawait(struct emitter* em, uint32_t n, char* out);
+void xchannel(struct emitter* em, uint32_t n, char* out);
+void xsend(struct emitter* em, uint32_t n, char* out);
+void xrecv(struct emitter* em, uint32_t n, char* out);
+void xclose(struct emitter* em, uint32_t n);
+void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want);
+void emit_for_chan(struct emitter* em, uint32_t n);
+/* The try message of a send or recv: "send on a closed channel". */
+void try_fail(struct emitter* em, uint32_t v);
+
+/* ---- lang/crt.c ----------------------------------------------------------- */
+
+/* The generated runtime of a program that uses concurrency, into the
+ * declarations after every root is emitted: the frames enum as a union,
+ * the frame table, the channels, the run queue and the scheduler. */
+void emit_runtime(struct emitter* em);
 
 #endif
