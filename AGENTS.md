@@ -258,10 +258,13 @@ anywhere: no packages, no init system, no shell inside the image.
   `compositor=0` and `apps/rects` beside it: the compositor (docs/m4.md
   4, in C for now) holds the Display, composites every client's tree
   into a tile and answers each present with a frame message;
-  `apps/rects` draws a background, three rects and a clipped group, then
-  earns every refusal a record can (acceptance 7) and exits; two of them
-  are two tiles, and `frames=<n>` gives the PNGs and hashes to compare
-  (docs/measurements.md, M4 step 4). `apps/badring` beside them corrupts
+  `apps/rects` draws a background, three rects, a clipped group, a disc
+  image at its size and three times it and a megabyte of gradient at
+  half its side, then earns every refusal a record or a resource can
+  (acceptance 7) and exits; two of them are two tiles whose second
+  sender's images the compositor holds already, and `frames=<n>` gives
+  the PNGs and hashes to compare (docs/measurements.md, M4 steps 4 and
+  5). `apps/badring` beside them corrupts
   its ring's header and is dropped, the others untouched. The compositor
   exits when its last client is gone.
   `tools/corrupt.sh extent <n>` and `tools/corrupt.sh super <A|B|newer>`

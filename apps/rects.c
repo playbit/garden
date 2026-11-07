@@ -1,14 +1,24 @@
 /* apps/rects: the smallest client of the compositor (docs/m4.md 6). A
- * background, three rects, one of them half transparent over another, and
- * a clipping group with a rect that it cuts; then a present and a wait for
- * the frame that shows it. Then every refusal of docs/m4.md 7 acceptance 7
- * that a record can earn, each answered and the client alive after it.
- * Run beside the compositor:
+ * background, three rects, one of them half transparent over another, a
+ * clipping group with a rect that it cuts, and two images: a disc drawn
+ * at its size and three times it, a megabyte of gradient drawn at half
+ * its side; then a present and a wait for the frame that shows it. Then
+ * every refusal of docs/m4.md 7 acceptance 7 that a record or a resource
+ * can earn, each answered and the client alive after it. Run beside the
+ * compositor:
  *   ./run.sh compositor=0 frames=2 _build/apps/compositor.bin _build/apps/rects.bin
- * Two of them side by side are the tiling. */
+ * Two of them side by side are the tiling, and the second's images are
+ * the first's: the compositor says it holds them already. */
 #include "cell/cell.h"
 
 #define SAY(s) cell_write(s, sizeof s - 1)
+#define DISC   64  /* the disc image's side */
+#define BIG    512 /* the gradient image's side: a megabyte */
+
+static uint8_t disc_image[DISC * DISC * 4];
+static uint8_t big_image[BIG * BIG * 4];
+static uint8_t font_image[16 * 16 * 4]; /* two cells of 8 x 16: a font, not an image */
+static int64_t compositor;              /* the boot capability */
 
 static void put_u64(uint64_t v) {
     char     buf[20];
@@ -42,6 +52,13 @@ static void node(struct scene_node* n, uint32_t id, uint32_t parent, uint32_t ki
     n->kind = kind;
 }
 
+static void put(const struct scene_node* n, const char* what) {
+    if (cell_node_put(n) <= 0) {
+        say(what);
+        fail(": NODE_PUT into the ring");
+    }
+}
+
 static void rect(
     uint32_t id, uint32_t parent, int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t color) {
     struct scene_node n;
@@ -51,19 +68,75 @@ static void rect(
     n.w = w;
     n.h = h;
     n.color = color;
-    if (cell_node_put(&n) <= 0) {
-        fail("NODE_PUT into the ring");
+    put(&n, "a rect");
+}
+
+/* An image node of the whole resource, drawn at w x h. */
+static void image(
+    uint32_t id, int32_t x, int32_t y, uint32_t w, uint32_t h, const struct scene_resource* r) {
+    struct scene_node n;
+    node(&n, id, 0, SCENE_NODE_IMAGE);
+    n.x = x;
+    n.y = y;
+    n.w = w;
+    n.h = h;
+    n.src_w = r->w;
+    n.src_h = r->h;
+    memcpy(n.resource, r->hash, sizeof n.resource);
+    put(&n, "an image");
+}
+
+/* A premultiplied pixel. */
+static void pixel(uint8_t* p, uint32_t r, uint32_t g, uint32_t b, uint32_t a) {
+    p[0] = (uint8_t)(r * a / 255);
+    p[1] = (uint8_t)(g * a / 255);
+    p[2] = (uint8_t)(b * a / 255);
+    p[3] = (uint8_t)a;
+}
+
+/* The disc: orange, opaque inside, a half-transparent ring, nothing outside. */
+static void make_disc(void) {
+    for (uint32_t y = 0; y < DISC; y++) {
+        for (uint32_t x = 0; x < DISC; x++) {
+            int32_t  dx = (int32_t)(2 * x) - DISC + 1;
+            int32_t  dy = (int32_t)(2 * y) - DISC + 1;
+            uint32_t d2 = (uint32_t)(dx * dx + dy * dy); /* twice the distance, squared */
+            uint32_t a = d2 <= (DISC - 8) * (DISC - 8) ? 255 : d2 <= DISC * DISC ? 128 : 0;
+            pixel(disc_image + (y * DISC + x) * 4, 255, 160, 32, a);
+        }
     }
 }
 
-/* A present and the frame that shows it. */
-static void present_and_wait(void) {
-    if (cell_present() != 0) {
-        fail("PRESENT");
+/* The gradient: red across, green down, blue steady; the top left quarter half transparent. */
+static void make_big(void) {
+    for (uint32_t y = 0; y < BIG; y++) {
+        for (uint32_t x = 0; x < BIG; x++) {
+            uint32_t a = x < BIG / 2 && y < BIG / 2 ? 128 : 255;
+            pixel(big_image + (y * BIG + x) * 4, x / 2, y / 2, 128, a);
+        }
     }
+}
+
+static void resource_put(struct scene_resource* r, const void* bytes, const char* what) {
+    uint64_t t0 = cell_ticks();
+    if (cell_resource_put(r, bytes) != 0) {
+        say(what);
+        fail(": RESOURCE");
+    }
+    SAY("rects: ");
+    say(what);
+    SAY(" sent, ");
+    put_u64(r->size);
+    SAY(" bytes in ");
+    put_u64((cell_ticks() - t0) * 1000000 / cell_ticks_per_second());
+    SAY(" us\n");
+}
+
+static void frame_or_fail(const char* what) {
     union scene_reply reply;
     if (cell_scene_event(&reply) != SCENE_MSG_FRAME) {
-        fail("the compositor refused something it should have taken");
+        say(what);
+        fail(": the compositor refused something it should have taken");
     }
 }
 
@@ -84,15 +157,49 @@ static void expect_refusal(const char* what, const struct scene_node* n, uint32_
         say(what);
         fail(": not refused as expected");
     }
-    if (cell_scene_event(&reply) != SCENE_MSG_FRAME) {
-        fail("no frame after a refusal");
+    frame_or_fail("after a refusal");
+    SAY("rects: refused as expected: ");
+    say(what);
+    SAY("\n");
+}
+
+/* A resource sent as the library would, but with the header given, which
+ * the compositor must refuse with reason. */
+static void expect_resource_refusal(
+    const char*                  what,
+    const struct scene_resource* r,
+    const void*                  bytes,
+    uint64_t                     size,
+    uint32_t                     reason) {
+    int64_t object = cell_mem_create((size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
+    if (object <= 0) {
+        fail("MEM_CREATE");
+    }
+    uint8_t* p = cell_mem_map(object, NULL);
+    if (p == NULL) {
+        fail("MEM_MAP");
+    }
+    memcpy(p, bytes, size);
+    struct scene_msg_resource m;
+    memset(&m, 0, sizeof m);
+    m.kind = SCENE_MSG_RESOURCE;
+    m.resource = *r;
+    if (cell_msg_send(compositor, &m, sizeof m, object, SYS_RIGHT_READ) != 0) {
+        fail("the RESOURCE message");
+    }
+    union scene_reply reply;
+    if (cell_scene_event(&reply) != SCENE_MSG_REFUSED
+        || reply.refused.what != SCENE_REFUSED_RESOURCE || reply.refused.reason != reason)
+    {
+        say(what);
+        fail(": not refused as expected");
     }
     SAY("rects: refused as expected: ");
     say(what);
     SAY("\n");
 }
 
-static void refusals(void) {
+static void refusals(const struct scene_resource* disc) {
     struct scene_node n;
     node(&n, 0, 0, SCENE_NODE_RECT);
     expect_refusal("id 0", &n, SCENE_REASON_ID);
@@ -105,14 +212,14 @@ static void refusals(void) {
     node(&n, 8, 0, SCENE_NODE_IMAGE);
     n.w = 16;
     n.h = 16;
+    n.src_w = 16;
+    n.src_h = 16;
     n.resource[0] = 1;
     expect_refusal("a hash nobody sent", &n, SCENE_REASON_RESOURCE);
     /* A chain of SCENE_DEPTH_MAX groups is the deepest tree allowed; one more is refused. */
     for (uint32_t i = 0; i < SCENE_DEPTH_MAX; i++) {
         node(&n, 100 + i, i == 0 ? 0 : 100 + i - 1, SCENE_NODE_GROUP);
-        if (cell_node_put(&n) <= 0) {
-            fail("NODE_PUT of the chain");
-        }
+        put(&n, "the chain");
     }
     node(&n, 100 + SCENE_DEPTH_MAX, 100 + SCENE_DEPTH_MAX - 1, SCENE_NODE_GROUP);
     expect_refusal("a chain deeper than the limit", &n, SCENE_REASON_PARENT);
@@ -122,9 +229,47 @@ static void refusals(void) {
         fail("text one byte too long was not refused by the library");
     }
     SAY("rects: refused by the library: text one byte too long\n");
+    /* A font where an image is wanted: the font is taken, the node is not. */
+    struct scene_resource font;
+    memset(&font, 0, sizeof font);
+    font.kind = SCENE_RESOURCE_FONT;
+    font.w = 16;
+    font.h = 16;
+    font.cell_w = 8;
+    font.cell_h = 16;
+    font.first = 32;
+    font.count = 2;
+    font.size = sizeof font_image;
+    memset(font_image, 0xff, sizeof font_image);
+    resource_put(&font, font_image, "a font of two cells");
+    node(&n, 13, 0, SCENE_NODE_IMAGE);
+    n.w = 16;
+    n.h = 16;
+    n.src_w = 16;
+    n.src_h = 16;
+    memcpy(n.resource, font.hash, sizeof n.resource);
+    expect_refusal("a font where an image is wanted", &n, SCENE_REASON_RESOURCE);
+    node(&n, 14, 0, SCENE_NODE_IMAGE);
+    n.w = 64;
+    n.h = 64;
+    n.src_x = 32;
+    n.src_w = 64;
+    n.src_h = 64;
+    memcpy(n.resource, disc->hash, sizeof n.resource);
+    expect_refusal("a source rectangle outside the image", &n, SCENE_REASON_SOURCE);
+    /* A resource whose bytes do not hash to its name, and one whose header lies. */
+    struct scene_resource bad = *disc;
+    bad.hash[0] ^= 0xff;
+    expect_resource_refusal(
+        "a hash that is not the bytes'", &bad, disc_image, disc->size, SCENE_REASON_HASH);
+    bad = *disc;
+    bad.size = disc->size - 4;
+    expect_resource_refusal(
+        "a size that is not the image's", &bad, disc_image, disc->size, SCENE_REASON_KIND);
 }
 
 void cell_main(const struct sys_boot_info* boot) {
+    compositor = (int64_t)boot->boot_cap;
     struct scene_msg_info info;
     if (cell_scene_open(boot, &info) != 0) {
         fail("opening the scene: is a compositor named?");
@@ -134,6 +279,22 @@ void cell_main(const struct sys_boot_info* boot) {
     SAY("x");
     put_u64(info.h);
     SAY("\n");
+    make_disc();
+    make_big();
+    struct scene_resource disc;
+    memset(&disc, 0, sizeof disc);
+    disc.kind = SCENE_RESOURCE_IMAGE;
+    disc.w = DISC;
+    disc.h = DISC;
+    disc.size = sizeof disc_image;
+    resource_put(&disc, disc_image, "the disc");
+    struct scene_resource big;
+    memset(&big, 0, sizeof big);
+    big.kind = SCENE_RESOURCE_IMAGE;
+    big.w = BIG;
+    big.h = BIG;
+    big.size = sizeof big_image;
+    resource_put(&big, big_image, "the gradient");
     rect(1, 0, 0, 0, info.w, info.h, 0xFF202020u); /* the background */
     rect(2, 0, 40, 40, 200, 120, 0xFFE04040u);
     rect(3, 0, 120, 100, 200, 120, 0x80808080u); /* half transparent, over the red */
@@ -143,10 +304,11 @@ void cell_main(const struct sys_boot_info* boot) {
     g.y = 40;
     g.w = 100;
     g.h = 100;
-    if (cell_node_put(&g) <= 0) {
-        fail("NODE_PUT of the group");
-    }
+    put(&g, "the group");
     rect(5, 4, 50, 50, 100, 100, 0xFF40E040u);
+    image(10, 40, 300, DISC, DISC, &disc);          /* at its size */
+    image(11, 160, 300, 3 * DISC, 3 * DISC, &disc); /* three times it */
+    image(12, 40, 520, BIG / 2, BIG / 2, &big);     /* half its side, over the background */
     if (cell_present() != 0) {
         fail("PRESENT");
     }
@@ -159,11 +321,15 @@ void cell_main(const struct sys_boot_info* boot) {
     SAY("\n");
     /* Acceptance 4: what the cell holds at boot is a Channel, not the Display. */
     struct sys_display_info di;
-    if (cell_display_info((int64_t)boot->boot_cap, &di) == 0) {
+    if (cell_display_info(compositor, &di) == 0) {
         fail("the boot capability is a Display");
     }
     SAY("rects: the boot capability is not a Display\n");
-    refusals();
-    present_and_wait(); /* the tree as it was, shown once more: the refusals changed nothing */
+    refusals(&disc);
+    if (cell_present()
+        != 0) { /* the tree as it was, shown once more: the refusals changed nothing */
+        fail("PRESENT");
+    }
+    frame_or_fail("the last frame");
     SAY("rects: done\n");
 }

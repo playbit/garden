@@ -14,6 +14,7 @@
  * refused until steps 5 to 7.
  *   ./run.sh compositor=0 frames=2 _build/apps/compositor.bin _build/apps/rects.bin */
 #include "cell/cell.h"
+#include "lib/sha256.h"
 
 #define SAY(s)   cell_write(s, sizeof s - 1)
 #define BUFFERS  2
@@ -23,7 +24,14 @@ struct node {
     struct scene_node n;            /* the record as the client put it */
     uint16_t          first_child;  /* the id of its first child in order, 0 for none */
     uint16_t          next_sibling; /* the id of the sibling after it, 0 for none */
+    uint16_t          resource;     /* IMAGE: its index in resources, plus one */
     uint8_t           used;
+};
+
+struct resource {
+    uint8_t               used;
+    struct scene_resource r;     /* as sent, the hash checked against the bytes */
+    const uint8_t*        bytes; /* the object, mapped once */
 };
 
 struct client {
@@ -54,6 +62,9 @@ struct walk_entry {
 struct stat {
     uint64_t min, max, sum, n;
 };
+
+static struct resource resources[SCENE_RESOURCE_MAX];
+static uint32_t        resource_count;
 
 static struct client           clients[SCENE_CLIENTS_MAX];
 static uint32_t                seen; /* clients that appeared: the number of tiles */
@@ -89,6 +100,16 @@ static void fail(const char* what) {
     say(what);
     SAY("\n");
     cell_exit(1);
+}
+
+static void put_hex16(const uint8_t* h) {
+    static const char digits[] = "0123456789abcdef";
+    char              s[16];
+    for (uint32_t i = 0; i < 8; i++) {
+        s[2 * i] = digits[h[i] >> 4];
+        s[2 * i + 1] = digits[h[i] & 0xf];
+    }
+    cell_write(s, sizeof s);
 }
 
 static void stat_add(struct stat* s, uint64_t v) {
@@ -140,6 +161,114 @@ static void refuse(struct client* c, uint32_t what, uint64_t seq, uint32_t reaso
     m.reason = reason;
     refusals++;
     send_or_say(c, &m, sizeof m, "a refusal");
+}
+
+/* ---- Resources ---------------------------------------------------------- */
+
+static int hash_equal(const uint8_t* a, const uint8_t* b) {
+    for (uint32_t i = 0; i < SHA256_SIZE; i++) {
+        if (a[i] != b[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static struct resource* resource_of(const uint8_t* hash) {
+    for (uint32_t i = 0; i < resource_count; i++) {
+        if (hash_equal(resources[i].r.hash, hash)) {
+            return &resources[i];
+        }
+    }
+    return NULL;
+}
+
+/* Whether a resource's header describes bytes of its size: 0, or the
+ * SCENE_REASON_* it is refused for. */
+static uint32_t resource_check(const struct scene_resource* r) {
+    if (r->size == 0 || r->size > SCENE_RESOURCE_SIZE_MAX || r->w == 0 || r->h == 0
+        || r->w > SCENE_IMAGE_SIDE_MAX || r->h > SCENE_IMAGE_SIDE_MAX
+        || r->size != (uint64_t)r->w * r->h * 4 || r->reserved != 0)
+    {
+        return SCENE_REASON_KIND;
+    }
+    switch (r->kind) {
+        case SCENE_RESOURCE_IMAGE:
+            if (r->cell_w != 0 || r->cell_h != 0 || r->first != 0 || r->count != 0) {
+                return SCENE_REASON_KIND;
+            }
+            return 0;
+        case SCENE_RESOURCE_FONT:
+            if (r->cell_w == 0 || r->cell_h == 0 || r->count == 0 || r->cell_w * r->count != r->w
+                || r->cell_h != r->h)
+            {
+                return SCENE_REASON_KIND;
+            }
+            return 0;
+        default: return SCENE_REASON_KIND;
+    }
+}
+
+/* A RESOURCE message: the object mapped, its bytes hashed and the hash
+ * checked against the name before any node may use it, then kept once
+ * however many clients send it. The runtime has no unmap, so a second
+ * sender's object stays mapped unused. */
+static void resource_message(struct client* c, const struct sys_event* e) {
+    struct scene_msg_resource m;
+    if (e->size != sizeof m || e->cap == 0) {
+        refuse(c, SCENE_REFUSED_RESOURCE, 0, SCENE_REASON_KIND);
+        return;
+    }
+    memcpy(&m, e->payload, sizeof m);
+    uint32_t reason = resource_check(&m.resource);
+    if (reason != 0) {
+        refuse(c, SCENE_REFUSED_RESOURCE, 0, reason);
+        return;
+    }
+    struct sys_mem_info info;
+    const uint8_t*      bytes = cell_mem_map((int64_t)e->cap, &info);
+    if (bytes == NULL || info.size < m.resource.size) {
+        refuse(
+            c, SCENE_REFUSED_RESOURCE, 0, SCENE_REASON_KIND); /* an object smaller than the size */
+        return;
+    }
+    uint64_t t0 = cell_ticks();
+    uint8_t  hash[SHA256_SIZE];
+    sha256(bytes, m.resource.size, hash);
+    uint64_t us = (cell_ticks() - t0) * 1000000 / cell_ticks_per_second();
+    SAY("compositor: cell ");
+    put_u64(c->cell);
+    SAY(" resource ");
+    put_hex16(m.resource.hash);
+    if (!hash_equal(hash, m.resource.hash)) {
+        SAY(": the bytes do not hash to the name, refused\n");
+        refuse(c, SCENE_REFUSED_RESOURCE, 0, SCENE_REASON_HASH);
+        return;
+    }
+    if (resource_of(hash) != NULL) {
+        SAY(": already held\n");
+        return;
+    }
+    if (resource_count == SCENE_RESOURCE_MAX) {
+        SAY(": no room, refused\n");
+        refuse(c, SCENE_REFUSED_RESOURCE, 0, SCENE_REASON_FULL);
+        return;
+    }
+    struct resource* r = &resources[resource_count++];
+    r->used = 1;
+    r->r = m.resource;
+    r->bytes = bytes;
+    if (m.resource.kind == SCENE_RESOURCE_IMAGE) {
+        SAY(": an image ");
+    } else {
+        SAY(": a font ");
+    }
+    put_u64(m.resource.w);
+    SAY("x");
+    put_u64(m.resource.h);
+    SAY(", hashed in ");
+    put_u64(us);
+    SAY(" us\n");
 }
 
 /* ---- The tree ----------------------------------------------------------- */
@@ -242,11 +371,25 @@ static uint32_t node_put(struct client* c, const struct scene_node* r) {
     if (r->id == 0 || r->id > SCENE_NODE_MAX) {
         return SCENE_REASON_ID;
     }
-    if (r->kind == SCENE_NODE_IMAGE || r->kind == SCENE_NODE_TEXT) {
-        return SCENE_REASON_RESOURCE; /* no resource is held before step 5 */
+    if (r->kind == SCENE_NODE_TEXT) {
+        return SCENE_REASON_RESOURCE; /* no font is held before step 7 */
     }
-    if (r->kind != SCENE_NODE_GROUP && r->kind != SCENE_NODE_RECT) {
+    if (r->kind != SCENE_NODE_GROUP && r->kind != SCENE_NODE_RECT && r->kind != SCENE_NODE_IMAGE) {
         return SCENE_REASON_KIND;
+    }
+    uint32_t resource = 0;
+    if (r->kind == SCENE_NODE_IMAGE) {
+        const struct resource* res = resource_of(r->resource);
+        if (res == NULL || res->r.kind != SCENE_RESOURCE_IMAGE) {
+            return SCENE_REASON_RESOURCE; /* a hash nobody sent, or a font where an image is wanted
+                                           */
+        }
+        if (r->src_w == 0 || r->src_h == 0 || r->src_w > res->r.w || r->src_h > res->r.h
+            || r->src_x > res->r.w - r->src_w || r->src_y > res->r.h - r->src_h)
+        {
+            return SCENE_REASON_SOURCE;
+        }
+        resource = (uint32_t)(res - resources) + 1;
     }
     if (r->flags != 0 || r->easing > SCENE_EASE_OUT) {
         return SCENE_REASON_KIND; /* motion comes with step 6 */
@@ -272,6 +415,7 @@ static uint32_t node_put(struct client* c, const struct scene_node* r) {
         unlink_node(c, r->id);
     }
     n->n = *r;
+    n->resource = (uint16_t)resource;
     n->used = 1;
     link_node(c, r->id);
     return 0;
@@ -421,6 +565,55 @@ static void fill(
     }
 }
 
+/* The node's source rectangle of the image, scaled to the node's size by
+ * nearest neighbour, over what is there, within the clip. The image is
+ * RGBA8 premultiplied, rows top down; the frame is XRGB8888. */
+static void blit(
+    uint32_t*                px,
+    const struct clip*       k,
+    int64_t                  x,
+    int64_t                  y,
+    const struct scene_node* n,
+    const struct resource*   res) {
+    if (n->w == 0 || n->h == 0) {
+        return;
+    }
+    int64_t x0 = max64(x, k->x0);
+    int64_t y0 = max64(y, k->y0);
+    int64_t x1 = min64(x + n->w, k->x1);
+    int64_t y1 = min64(y + n->h, k->y1);
+    if (x0 >= x1 || y0 >= y1) {
+        return;
+    }
+    uint32_t stride = mode.pitch / 4;
+    uint64_t step_x = ((uint64_t)n->src_w << 16) / n->w; /* source pixels per frame pixel, 16.16 */
+    uint64_t step_y = ((uint64_t)n->src_h << 16) / n->h;
+    for (int64_t yy = y0; yy < y1; yy++) {
+        uint64_t       sy = n->src_y + (((uint64_t)(yy - y) * step_y) >> 16);
+        const uint8_t* src = res->bytes + (sy * res->r.w) * 4;
+        uint32_t*      row = px + (uint64_t)yy * stride;
+        for (int64_t xx = x0; xx < x1; xx++) {
+            uint64_t       sx = n->src_x + (((uint64_t)(xx - x) * step_x) >> 16);
+            const uint8_t* p = src + sx * 4;
+            uint32_t       a = p[3];
+            if (a == 0) {
+                continue;
+            }
+            if (a == 255) {
+                row[xx] = 0xFF000000u | ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
+                continue;
+            }
+            uint32_t ia = 255 - a;
+            uint32_t d = row[xx];
+            uint32_t r = p[0] + (((d >> 16) & 0xff) * ia + 127) / 255;
+            uint32_t g = p[1] + (((d >> 8) & 0xff) * ia + 127) / 255;
+            uint32_t b = p[2] + ((d & 0xff) * ia + 127) / 255;
+            row[xx] = 0xFF000000u | ((uint32_t)min64(r, 255) << 16) | ((uint32_t)min64(g, 255) << 8)
+                    | (uint32_t)min64(b, 255);
+        }
+    }
+}
+
 /* One client's tree into its tile: depth first with an explicit stack,
  * a node before its children, the children in order, then the next
  * sibling; a group moves and scrolls its children and clips them when
@@ -439,6 +632,8 @@ static void walk(struct client* c, uint32_t* px, const struct clip* tile) {
         int64_t            y = e.oy + nd->n.y;
         if (nd->n.kind == SCENE_NODE_RECT) {
             fill(px, &e.k, x, y, nd->n.w, nd->n.h, nd->n.color);
+        } else if (nd->n.kind == SCENE_NODE_IMAGE) {
+            blit(px, &e.k, x, y, &nd->n, &resources[nd->resource - 1]);
         }
         cell_assert(sp + 2 <= sizeof stack / sizeof stack[0]);
         stack[sp++] = (struct walk_entry){ nd->next_sibling, e.ox, e.oy, e.k };
@@ -591,7 +786,7 @@ static void info_reply(struct client* c) {
     send_or_say(c, &m, sizeof m, "the info reply");
 }
 
-/* A client's message: its ring, a present, an info request; resources come with step 5. */
+/* A client's message: its ring, a resource, a present, an info request. */
 static void client_message(struct client* c, const struct sys_event* e) {
     uint32_t kind;
     if (e->size < sizeof kind) {
@@ -626,7 +821,7 @@ static void client_message(struct client* c, const struct sys_event* e) {
             }
             return;
         case SCENE_MSG_INFO:     info_reply(c); return;
-        case SCENE_MSG_RESOURCE: refuse(c, SCENE_REFUSED_RESOURCE, 0, SCENE_REASON_KIND); return;
+        case SCENE_MSG_RESOURCE: resource_message(c, e); return;
         default:                 fail("a client message of an unknown kind");
     }
 }
@@ -661,7 +856,9 @@ static void summary(void) {
     put_u64(composite_us.max);
     SAY(" us; ");
     put_u64(refusals);
-    SAY(" refusals\n");
+    SAY(" refusals, ");
+    put_u64(resource_count);
+    SAY(" resources\n");
 }
 
 void cell_main(const struct sys_boot_info* boot) {

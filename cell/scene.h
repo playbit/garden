@@ -83,8 +83,9 @@ struct scene_record { /* 16 bytes, then the body, the whole padded to 16 */
 
 /* ---- Resources ------------------------------------------------------------- */
 
-#define SCENE_RESOURCE_IMAGE 1 /* w * h * 4 bytes of RGBA8, premultiplied, rows top down */
-#define SCENE_RESOURCE_FONT  2 /* an image of count cells of cell_w x cell_h, in a row */
+#define SCENE_RESOURCE_IMAGE 1     /* w * h * 4 bytes of RGBA8, premultiplied, rows top down */
+#define SCENE_RESOURCE_FONT  2     /* an image of count cells of cell_w x cell_h, in a row */
+#define SCENE_IMAGE_SIDE_MAX 16384 /* a side of an image or an atlas; the size caps the area */
 
 struct scene_resource {      /* in the RESOURCE message; the bytes are in the object */
     uint32_t kind;           /* SCENE_RESOURCE_* */
@@ -152,8 +153,10 @@ struct scene_msg_refused {
 #define SCENE_REASON_PARENT   2 /* not a node of the client, a cycle, or too deep */
 #define SCENE_REASON_KIND     3 /* an unknown kind, flag or easing */
 #define SCENE_REASON_RESOURCE 4 /* a hash the compositor does not hold, or of the wrong kind */
-#define SCENE_REASON_TEXT 5 /* text past SCENE_TEXT_MAX, or a size that does not fit the record */
-#define SCENE_REASON_HASH 6 /* the resource's bytes do not hash to its name */
+#define SCENE_REASON_TEXT   5 /* text past SCENE_TEXT_MAX, or a size that does not fit the record */
+#define SCENE_REASON_HASH   6 /* the resource's bytes do not hash to its name */
+#define SCENE_REASON_FULL   7 /* the compositor's table of resources is full */
+#define SCENE_REASON_SOURCE 8 /* an image node's source rectangle is empty or outside the image */
 
 /* ---- The client library (cell/scene.c) ------------------------------------- */
 
