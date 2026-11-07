@@ -868,3 +868,16 @@ a page flip at the next tick of its own vblank timer at the mode's rate
 host signals within the 320 µs above; `sv` reads the flip event from
 the KMS descriptor in its `epoll` loop; the only timer in sv/display.c
 is the memory display's. Decision 17 in docs/m4.md 9.
+
+The same from the window server's side, with Instruments on the command
+line: `xcrun xctrace record --template 'Animation Hitches' --time-limit
+12s --output vz.trace --launch -- _build/vzrun <the run.sh line, with
+absolute paths> display=1`, then `xcrun xctrace export --input vz.trace
+--xpath '/trace-toc/run[@number="1"]/data/table[@schema="metal-io-surface-access"]'`
+and a count of the rows whose surface is 1280 × 800: they are all the
+`WindowServer` reading the VM window's two `IOSurface`s to composite
+it, and it read them 19 to 30 times a second (25, 24, 25, 30, 23 and 19
+in the seconds of the run) while the cell presented 60. `vzrun` itself
+commits its layer tree ten times in the run: the frames do not pass
+through it. The Metal HUD (`MTL_HUD_ENABLED`, tools/macos-metal-debug.sh)
+has nothing to attach to, since the view's layer is not a Metal layer.
