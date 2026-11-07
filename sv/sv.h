@@ -4,6 +4,8 @@
 
 #include <stdint.h>
 
+#include "sv/cell.h" /* struct cell: an array of an incomplete type is not C */
+
 /* Every way out. As init the machine powers off; otherwise the process exits
  * with code. The result of a run is what was printed. */
 _Noreturn void sv_exit(int64_t code);
@@ -14,7 +16,6 @@ uint64_t sv_now_ns(void);
 /* When the cells started running: the wall clock in every cell's summary. */
 extern uint64_t sv_start_ns;
 /* Every cell, for delivery: a send looks for the holder that is waiting. */
-struct cell;
 extern struct cell sv_cells[];
 extern uint32_t    sv_cell_count;
 
