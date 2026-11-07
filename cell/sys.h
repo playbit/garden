@@ -155,6 +155,20 @@
  * blob fits M2's eager mapping. A block's pages stay in it while any cell
  * maps the block or it holds writes not yet committed. */
 #define SYS_BLOCK_POOL_SIZE SYS_U64(0x40000000)
+/* Where a cell sees its heap: the first address of the high half, which
+ * TTBR1_EL1 translates with T1SZ 16 (48-bit VA), block i at the base plus
+ * i blocks, in every cell and every run, so that a pointer into the heap
+ * is just a pointer (docs/m2.md 1). The runtime maps it before cell_main. */
+#define SYS_HEAP_VA SYS_U64(0xFFFF000000000000)
+/* The largest heap in M2: one level-2 table of 512 blocks, 1 GiB, the
+ * block pool. The terabyte above the base is reserved for a bigger one. */
+#define SYS_HEAP_BLOCKS_MAX 512
+/* Where the runtime maps other spaces: SYS_SPACE_SLOTS slots of one block
+ * from one TiB above the heap's base, chosen per mapping and per run, so
+ * that nothing persistent may hold such an address. 4 GiB: every window
+ * a cell has, four level-2 tables. */
+#define SYS_SPACE_VA    SYS_U64(0xFFFF010000000000)
+#define SYS_SPACE_SLOTS 2048
 /* Spaces in one COMMIT: a 512-byte list of handles in the cell's RAM. */
 #define SYS_TX_SPACES_MAX 64
 /* COMMIT's slot flag: the doorbell returns after the flush, so the
@@ -483,6 +497,15 @@ _Static_assert(SYS_SPACE_WINDOW_IPA + SYS_SPACE_WINDOWS * SYS_BLOCK_SIZE <= SYS_
                "space windows are inside the 40-bit IPA space");
 _Static_assert(SYS_SPACE_WINDOWS == SYS_SPACE_BLOCKS_MAX, "a cell can map a whole space");
 _Static_assert(SYS_BLOCK_POOL_SIZE % SYS_BLOCK_SIZE == 0, "the block pool is whole blocks");
+_Static_assert(SYS_HEAP_VA == ~SYS_U64(0) << 48, "the heap starts the 48-bit high half");
+_Static_assert(SYS_HEAP_BLOCKS_MAX* SYS_BLOCK_SIZE == SYS_U64(0x40000000),
+               "the heap's blocks fill one level-2 table, 1 GiB");
+_Static_assert(
+    SYS_HEAP_BLOCKS_MAX* SYS_BLOCK_SIZE <= SYS_BLOCK_POOL_SIZE, "a whole heap fits the block pool");
+_Static_assert(SYS_SPACE_VA == SYS_HEAP_VA + (SYS_U64(1) << 40), "space slots one TiB up");
+_Static_assert(SYS_SPACE_SLOTS == SYS_SPACE_WINDOWS, "a slot per window");
+_Static_assert(SYS_SPACE_SLOTS* SYS_BLOCK_SIZE == 4 * SYS_U64(0x40000000),
+               "the slots fill four level-2 tables, 4 GiB");
 _Static_assert(
     sizeof(struct sys_event) == SYS_PAGE_SIZE, "an event, a CQ entry, is exactly one page");
 _Static_assert(SYS_MEMORY_POOL_SIZE % SYS_MEMSLOT_ALIGN == 0, "pool is whole memslot units");

@@ -184,6 +184,7 @@ void cell_init(const struct sys_boot_info* boot) {
     cell_assert(ring->cq_tail == 0);
     cell_assert(ring->cq_head <= SYS_CQ_ENTRIES);
     cell_assert((uint64_t)(uintptr_t)__image_start == SYS_CELL_RAM_IPA); /* link address */
+    cell_heap_init((int64_t)boot->heap); /* the heap at SYS_HEAP_VA before cell_main */
 }
 
 /* Called from cell/vectors.S with the record filled in. */

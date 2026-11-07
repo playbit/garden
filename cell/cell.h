@@ -68,6 +68,38 @@ void                    cell_event_done(void);
 int64_t                 cell_wait(void);
 const struct sys_event* cell_event_wait(void);
 
+/* The heap (docs/m2.md 1, 4; cell/heap.c): the cell's persistent space,
+ * mapped at SYS_HEAP_VA before cell_main, block i at SYS_HEAP_VA + i *
+ * SYS_BLOCK_SIZE in every cell and every run, so that pointers inside it
+ * are plain pointers; its handle is boot->heap, READ and WRITE. No pointer
+ * leaves the heap: other spaces are named from it by id. cell_root: the
+ * root record, or NULL until cell_set_root recorded one, p in the heap.
+ * cell_palloc: size bytes of zeroed heap, 16-byte aligned, growing the
+ * space by a block when it is full; nothing is freed. A commit of the
+ * heap's handle makes what was written durable (cell_commit). */
+void* cell_root(void);
+void  cell_set_root(void* p);
+void* cell_palloc(uint64_t size);
+
+/* Spaces (docs/m2.md 4, 5; cell/mmu_space.c), each one hcall unless said;
+ * results as cell/sys.h says. cell_space_create: a space of blocks blocks
+ * with flags, its id written at id; its handle, READ and WRITE.
+ * cell_space_open: the handle of the space with that id. cell_space_map:
+ * blocks [first, first + count) of the space at a run of slots the runtime
+ * picks, with the handle's rights; the address, or NULL when no run is
+ * free or sv refused; the address is this cell's and this run's, so
+ * nothing persistent may hold it. cell_space_grow: blocks more, the new
+ * count. cell_space_close: every mapping the handle made is removed and
+ * the handle dropped. cell_commit: count handles, each with WRITE, in one
+ * transaction, with SYS_COMMIT_SYNC or 0; the generation now current. The
+ * arrays cross to sv, so they are in RAM, not in the heap. */
+int64_t cell_space_create(uint64_t blocks, uint64_t flags, uint64_t id[2]);
+int64_t cell_space_open(const uint64_t id[2]);
+void*   cell_space_map(int64_t handle, uint64_t first, uint64_t count);
+int64_t cell_space_grow(int64_t handle, uint64_t blocks);
+int64_t cell_space_close(int64_t handle);
+int64_t cell_commit(const int64_t* handles, uint64_t count, uint32_t flags);
+
 /* Every app defines this. Runs once after the runtime is up; if it returns
  * the cell exits with code 0. */
 void cell_main(const struct sys_boot_info* boot);
@@ -75,6 +107,13 @@ void cell_main(const struct sys_boot_info* boot);
 /* Internal, called from cell/start.S and cell/vectors.S. */
 void           cell_init(const struct sys_boot_info* boot);
 _Noreturn void cell_fault(const struct sys_fault* fault);
+
+/* Internal, between cell/hcall.c, cell/heap.c and cell/mmu_space.c: the
+ * heap's handle, its mapping at init, and count blocks installed at va in
+ * the high half, at the windows from ipa, with rights. */
+extern int64_t cell_heap;
+void           cell_heap_init(int64_t handle);
+void           cell_space_install(uint64_t va, uint64_t ipa, uint64_t count, uint64_t rights);
 
 /* Internal. A failed runtime assertion is a fault: brk #0 enters
  * cell_vectors with ELR at this instruction, and the record reaches sv as

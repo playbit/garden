@@ -218,9 +218,16 @@ anywhere: no packages, no init system, no shell inside the image.
   with `apps/pong` (a capability and 64 KiB cross between two cells, then
   1,000 message round trips, timed), `apps/idregs` (the ID registers a
   cell sees, checked against the ISA baseline in `cell/sys.h`),
-  `apps/space` (the space ops through the raw ring and their refusals;
-  every boot adds a space to the store, which the next boot's store line
-  shows).
+  `apps/space` (a record across three heap blocks, kept from boot to
+  boot; the space ops through the raw ring and their refusals; a space
+  mapped in the high half, written, committed, closed and read back by
+  id; every boot adds two spaces to the store, which the next boot's
+  store line shows), `apps/counter` (the heap's record counts the boots:
+  1, then 2; two of them in one boot share the heap and count on; with
+  `fork=1` before the images the second runs on a copy-on-write fork and
+  both print the same), `apps/uncommitted` (one increment committed, a
+  second not: the next boot is one ahead, not two). `name=value` words
+  on `run.sh`'s line are `sv`'s options and go before the images.
 - **Measure:** `apps/hello` prints the synchronous and batched round-trip
   numbers. Record them per section 2.5, naming the Garden image as the host
   and the kernel's page size (4 KiB on the Mac; the Pi uses 16 KiB).

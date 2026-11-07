@@ -4,16 +4,25 @@ cd "$(dirname "$0")"
 _err() { echo "$0: $@ (did you run build.sh?)" >&2; exit 1; }
 
 if [ $# -eq 0 ]; then
-  echo "usage: $0 <image.bin>..." >&2
+  echo "usage: $0 [name=value]... <image.bin>..." >&2
   exit 1
 fi
 
-cmdline="console=hvc0 share=garden --"
-
-for img; do
-  [ -f "$img" ] || _err "$img: no such file"
-  cmdline="$cmdline /garden/$img"
+# name=value words are sv's options (fork=<cell>, docs/m2.md 5) and go
+# before the --; everything else is an image to run as a cell.
+options=""
+images=""
+for arg; do
+  case "$arg" in
+  *=*) options="$options $arg" ;;
+  *)
+    [ -f "$arg" ] || _err "$arg: no such file"
+    images="$images /garden/$arg"
+    ;;
+  esac
 done
+[ -n "$images" ] || _err "no image to run"
+cmdline="console=hvc0 share=garden$options --$images"
 
 args="_build/vzrun _build/linux/Image _build/initramfs.cpio"
 for f in $args _build/store.img; do

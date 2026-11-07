@@ -1,29 +1,38 @@
 /* cell/mmu.S: the stage-1 map and the MMU enable sequence.
  *
- * The map has exactly three things in it and nothing else:
+ * The low half, TTBR0, has exactly three things in it and nothing else:
  *   0x09000000..0x09000FFF  the doorbell page, Device-nGnRnE, no execute
  *   0x40000000..0x43FFFFFF  RAM, Normal write-back, RWX at EL1
  *   0x80000000..0x83FFFFFF  the window region: Memory objects, installed as
  *                           4 KiB Normal pages at run time by cell/mmu_window.c
+ * The high half, TTBR1, is the persistent half (idea.md 5, docs/m2.md 4):
+ *   SYS_HEAP_VA   the heap, SYS_HEAP_BLOCKS_MAX blocks of 2 MiB, one
+ *                 level-2 block entry each, installed by cell/heap.c
+ *   SYS_SPACE_VA  SYS_SPACE_SLOTS slots of one block for other spaces,
+ *                 installed by cell/mmu_space.c
  * Every other address is invalid and faults inside the cell, so a wild
  * access produces a fault record rather than an MMIO exit (acceptance 3).
  *
- * The tables down to the window's level-2 table are constants in the image,
- * written by sv's image copy, never by the cell. The window's level-2 table
- * and its pool of level-3 tables are zero in .bss (sv's RAM is zero-filled
- * and nothing in the window is touched before cell/mmu_window.c fills them).
- * KVM cleans and invalidates each page to the point of coherency when it
- * first maps it at stage 2, so the walker (which uses the cacheable
- * attributes from TCR_EL1.IRGN0/ORGN0) and Device reads before the MMU is
- * on both see what sv wrote.
+ * The tables down to each level-2 table that is filled at run time are
+ * constants in the image, written by sv's image copy, never by the cell.
+ * The window's level-2 table and its pool of level-3 tables, the heap's
+ * level-2 table and the four of the space slots are zero in .bss (sv's RAM
+ * is zero-filled and nothing in those regions is touched before the runtime
+ * fills them). KVM cleans and invalidates each page to the point of
+ * coherency when it first maps it at stage 2, so the walker (which uses the
+ * cacheable attributes from TCR_EL1.IRGN0/ORGN0) and Device reads before the
+ * MMU is on both see what sv wrote.
  *
  * Arm Architecture Reference Manual (DDI 0487) references:
  *   "VMSAv8-64 translation table descriptor formats": table descriptor
  *     bits[1:0] = 0b11 with the next-level address in bits[47:12]; block
  *     descriptor bits[1:0] = 0b01 (2 MiB at level 2 with a 4 KiB granule);
  *     page descriptor bits[1:0] = 0b11 at level 3.
+ *   "Translation table walks" and "VMSAv8-64 address translation": with a
+ *     4 KiB granule and T1SZ = 16, TTBR1 covers 0xFFFF_0000_0000_0000 up
+ *     and bits [47:39], [38:30], [29:21] of the VA index levels 0, 1, 2.
  *   The attribute bits are in cell/pgtable.h.
- *   MAIR_EL1, TCR_EL1, TTBR0_EL1, SCTLR_EL1 register descriptions.
+ *   MAIR_EL1, TCR_EL1, TTBR0_EL1, TTBR1_EL1, SCTLR_EL1 register descriptions.
  */
 #include "cell/pgtable.h"
 #include "cell/sys.h"
@@ -45,6 +54,12 @@
 .endif
 .if SYS_WINDOW_IPA != 2 * 0x40000000 || SYS_WINDOW_SIZE != SYS_WINDOW_TABLES * 0x200000
   .error "window is not SYS_WINDOW_TABLES x 2 MiB at 2 GiB"
+.endif
+.if SYS_HEAP_VA != 0xFFFF000000000000 || SYS_HEAP_BLOCKS_MAX != 512
+  .error "the heap is not 512 x 2 MiB at the start of the high half"
+.endif
+.if SYS_SPACE_VA != 0xFFFF010000000000 || SYS_SPACE_SLOTS != 4 * 512
+  .error "the space slots are not 4 x 512 x 2 MiB at 1 TiB above the heap"
 .endif
 
   .section .rodata.pgtable, "a"
@@ -81,9 +96,33 @@ cell_l2_ram:                         // level 2 for 1..2 GiB, 2 MiB per entry
   .endr
   .fill 480, 8, 0                    // [32..511]: invalid, nothing above RAM
 
-  // The window's tables: zero until cell/mmu_window.c installs pages. Level 2
+  // The high half. Level 0 entry 0 is the heap's 512 GiB, of which the first
+  // GiB is mapped; entry 2 is the space slots' 512 GiB, 1 TiB up, of which
+  // the first 4 GiB are mapped.
+  .balign 4096
+cell_l0_high:                        // level 0, 512 GiB per entry
+  .quad cell_l1_heap + PT_TABLE      // [0]: the heap at SYS_HEAP_VA
+  .fill 1, 8, 0                      // [1]: invalid, reserved for a bigger heap
+  .quad cell_l1_space + PT_TABLE     // [2]: the space slots at SYS_SPACE_VA
+  .fill 509, 8, 0
+
+  .balign 4096
+cell_l1_heap:                        // level 1, 1 GiB per entry
+  .quad cell_l2_heap + PT_TABLE      // [0]: SYS_HEAP_BLOCKS_MAX blocks (below, in .bss)
+  .fill 511, 8, 0
+
+  .balign 4096
+cell_l1_space:                       // level 1, 1 GiB per entry
+  .quad cell_l2_space + PT_TABLE           // [0]: slots 0..511 (below, in .bss)
+  .quad cell_l2_space + 4096 + PT_TABLE    // [1]: slots 512..1023
+  .quad cell_l2_space + 8192 + PT_TABLE    // [2]: slots 1024..1535
+  .quad cell_l2_space + 12288 + PT_TABLE   // [3]: slots 1536..2047
+  .fill 508, 8, 0
+
+  // The tables filled at run time, zero until then. The window's level 2
   // covers 2..3 GiB; entries [0..SYS_WINDOW_TABLES) each get one table from
-  // the level-3 pool, the rest stay invalid.
+  // the level-3 pool, the rest stay invalid. The heap's level 2 and the four
+  // of the space slots take one block entry per mapped block.
   .section .bss.pgtable, "aw", %nobits
   .balign 4096
   .globl cell_l2_window
@@ -92,6 +131,12 @@ cell_l2_window:
   .globl cell_l3_window
 cell_l3_window:
   .skip SYS_WINDOW_TABLES * 4096
+  .globl cell_l2_heap
+cell_l2_heap:
+  .skip 4096
+  .globl cell_l2_space
+cell_l2_space:
+  .skip 4 * 4096
 
   .text
   .globl cell_mmu_enable
@@ -103,21 +148,24 @@ cell_mmu_enable:
   mov x1, #0xFF00
   msr mair_el1, x1
 
-  // TCR_EL1 = 0x0000000280903510:
+  // TCR_EL1 = 0x00000002B5103510:
   //   T0SZ[5:0]    = 16   48-bit VA through TTBR0, walk from level 0
   //   EPD0[7]      = 0    TTBR0 walks enabled
   //   IRGN0[9:8]   = 01   walks Inner Write-Back Read-Allocate Write-Allocate
   //   ORGN0[11:10] = 01   walks Outer Write-Back Read-Allocate Write-Allocate
   //   SH0[13:12]   = 11   Inner Shareable
   //   TG0[15:14]   = 00   4 KiB granule
-  //   T1SZ[21:16]  = 16   unused (EPD1 = 1), kept self-consistent
+  //   T1SZ[21:16]  = 16   48-bit VA through TTBR1, walk from level 0
   //   A1[22]       = 0    ASID from TTBR0
-  //   EPD1[23]     = 1    TTBR1 walks disabled: the upper half faults
-  //   TG1[31:30]   = 10   4 KiB (0b00 is a reserved TG1 encoding)
+  //   EPD1[23]     = 0    TTBR1 walks enabled: the high half (docs/m2.md 4)
+  //   IRGN1[25:24] = 01   as IRGN0
+  //   ORGN1[27:26] = 01   as ORGN0
+  //   SH1[29:28]   = 11   Inner Shareable
+  //   TG1[31:30]   = 10   4 KiB granule (0b00 is a reserved TG1 encoding)
   //   IPS[34:32]   = 010  40-bit IPA, KVM's limit
   //   AS, TBI0, TBI1, HA, HD, HPD0, HPD1 and above = 0
   movz x1, #0x3510
-  movk x1, #0x8090, lsl #16
+  movk x1, #0xB510, lsl #16
   movk x1, #0x0002, lsl #32
   msr tcr_el1, x1
 
@@ -125,6 +173,10 @@ cell_mmu_enable:
   adrp x1, cell_l0
   add x1, x1, :lo12:cell_l0
   msr ttbr0_el1, x1
+  // TTBR1_EL1: BADDR = cell_l0_high, likewise.
+  adrp x1, cell_l0_high
+  add x1, x1, :lo12:cell_l0_high
+  msr ttbr1_el1, x1
   isb                                // the register writes complete before any walk
 
   tlbi vmalle1                       // EL1&0 regime, all ASIDs, this VMID
