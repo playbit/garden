@@ -425,6 +425,7 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
    commit via write protection in transactions, reboot and the state is still
    there. The specification is in [docs/m2.md](docs/m2.md).
 3. **M3** Scene graph compositor on DRM/KMS; cells submit nodes over the ring.
+   The specification is in [docs/m3.md](docs/m3.md).
 4. **M4** Input routing by capability.
 5. **M5** Inspector: one query API over capabilities, memory objects, scene
    tree.
