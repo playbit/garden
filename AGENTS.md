@@ -230,7 +230,10 @@ anywhere: no packages, no init system, no shell inside the image.
   1, then 2; two of them in one boot share the heap and count on; with
   `fork=1` before the images the second runs on a copy-on-write fork and
   both print the same), `apps/uncommitted` (one increment committed, a
-  second not: the next boot is one ahead, not two). `name=value` words
+  second not: the next boot is one ahead, not two), `apps/race` with
+  `apps/writer` (20 commits of 32 blocks with `SYNC` while the other
+  cell fills them on another core; `apps/race` alone on the next boot
+  verifies every revision, docs/m3.md 6). `name=value` words
   on `run.sh`'s line are `sv`'s options and go before the images.
   `tools/corrupt.sh extent <n>` and `tools/corrupt.sh super <A|B|newer>`
   break a revision or a superblock copy of `_build/store.img` between

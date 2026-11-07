@@ -4,6 +4,7 @@
 #include "sv/mem.h"
 #include "sv/print.h"
 #include "sv/linux.h"
+#include "sv/sv.h"
 #include "sv/vm.h"
 
 static struct object objects[SYS_OBJECTS_MAX];
@@ -18,6 +19,14 @@ static _Noreturn void bug(const char* what) {
     print_str(SV_STDERR, what);
     print_str(SV_STDERR, "\n");
     linux_exit_group(2);
+}
+
+/* Every change to a table or a queue happens under sv's lock (docs/m3.md
+ * 1): a message arrives on another cell's thread. */
+static void locked(void) {
+    if (!sv_locked()) {
+        bug("a table changed without the lock");
+    }
 }
 
 void cap_table_init(struct cap_table* t) {
@@ -36,6 +45,7 @@ uint32_t cap_free_count(const struct cap_table* t) {
 }
 
 int64_t cap_alloc(struct cap_table* t, uint32_t object, uint32_t rights) {
+    locked();
     if (object >= object_count) {
         bug("cap_alloc of an object that does not exist");
     }
@@ -87,6 +97,7 @@ int64_t cap_handle(const struct cap_table* t, const struct cap* c) {
 }
 
 void cap_drop(struct cap* c) {
+    locked();
     if (c->generation == 0) {
         bug("cap_drop of a free slot");
     }
@@ -103,6 +114,7 @@ int64_t objects_init(void) {
 }
 
 int64_t object_create_memory(uint64_t size) {
+    locked();
     if (size == 0 || size % SYS_PAGE_SIZE != 0) {
         bug("object_create_memory size not checked by the caller");
     }
@@ -130,6 +142,7 @@ int64_t object_find_space(uint32_t space) {
 }
 
 int64_t object_create_space(uint32_t space) {
+    locked();
     if (object_count == SYS_OBJECTS_MAX) {
         return SYS_E_FULL;
     }
@@ -145,6 +158,7 @@ uint32_t objects_free_count(void) {
 }
 
 void object_create_channel(uint32_t* endpoint0, uint32_t* endpoint1) {
+    locked();
     if (objects_free_count() < 2) {
         bug("object_create_channel without room, not checked by the caller");
     }
@@ -184,6 +198,7 @@ int64_t queue_push(
     uint64_t       size,
     uint32_t       cap_object,
     uint32_t       cap_rights) {
+    locked();
     if (size > SYS_MSG_MAX) {
         bug("queue_push of more than SYS_MSG_MAX, not checked by the caller");
     }
@@ -205,6 +220,7 @@ struct message* queue_peek(struct queue* q) {
 }
 
 void queue_pop(struct queue* q) {
+    locked();
     if (q->count == 0) {
         bug("queue_pop of an empty queue");
     }

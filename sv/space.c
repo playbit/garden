@@ -32,6 +32,14 @@ static uint8_t*      pool;
 static struct unit   units[UNITS];
 static struct window windows[SYS_CELLS_MAX][SYS_SPACE_WINDOWS];
 
+/* Every entry here runs under sv's lock (docs/m3.md 1): the units and the
+ * windows are every cell's. */
+static void locked(void) {
+    if (!sv_locked()) {
+        sv_die("bug: space state touched without the lock");
+    }
+}
+
 static uint8_t* unit_pages(uint32_t u) {
     return pool + (uint64_t)u * SYS_BLOCK_SIZE;
 }
@@ -135,6 +143,7 @@ static void window_release(struct cell* c, uint32_t w) {
 }
 
 void space_release_cap(struct cell* c, uint32_t cap_index) {
+    locked();
     for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
         if (windows[c->index][w].unit != NONE && windows[c->index][w].cap == cap_index) {
             window_release(c, w);
@@ -143,6 +152,7 @@ void space_release_cap(struct cell* c, uint32_t cap_index) {
 }
 
 void space_release_cell(struct cell* c) {
+    locked();
     for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
         if (windows[c->index][w].unit != NONE) {
             window_release(c, w);
@@ -200,6 +210,7 @@ static void print_id(const uint64_t id[2]) {
 /* ---- The ops ---------------------------------------------------------- */
 
 int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
+    locked();
     if ((s->d | s->e | s->f) != 0 || s->a == 0 || s->a > SYS_SPACE_BLOCKS_MAX
         || (s->b & ~(uint64_t)SYS_SPACE_SYNCED) != 0)
     {
@@ -226,6 +237,7 @@ int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
 }
 
 int64_t space_op_open(struct cell* c, const struct sys_slot* s) {
+    locked();
     if ((s->c | s->d | s->e | s->f) != 0) {
         return SYS_E_INVALID;
     }
@@ -266,6 +278,7 @@ static uint32_t windows_run(struct cell* c, uint64_t count) {
 }
 
 int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
+    locked();
     if ((s->e | s->f) != 0) {
         return SYS_E_INVALID;
     }
@@ -327,6 +340,7 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
 }
 
 int64_t space_op_grow(struct cell* c, const struct sys_slot* s) {
+    locked();
     if ((s->c | s->d | s->e | s->f) != 0 || s->b == 0) {
         return SYS_E_INVALID;
     }
@@ -392,6 +406,7 @@ static int64_t window_open(struct cell* c, uint32_t w) {
 }
 
 int64_t space_store(struct cell* c, uint64_t ipa, const uint8_t* data, uint32_t len) {
+    locked();
     if (len > 8) {
         sv_die("a decoded store wider than a register");
     }
@@ -417,6 +432,7 @@ int64_t space_store(struct cell* c, uint64_t ipa, const uint8_t* data, uint32_t 
 }
 
 int64_t space_load(struct cell* c, uint64_t ipa, uint8_t* data, uint32_t len) {
+    locked();
     if (len > 8) {
         sv_die("a decoded load wider than a register");
     }
@@ -513,6 +529,7 @@ static void commit_write(const uint32_t* spaces, uint32_t n) {
 }
 
 int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
+    locked();
     if ((s->c | s->d | s->e | s->f) != 0 || (s->flags & ~(uint32_t)SYS_COMMIT_SYNC) != 0) {
         return SYS_E_INVALID;
     }
@@ -572,6 +589,7 @@ static void derived_id(
 }
 
 void space_heap(struct cell* c, const char* path, int fork) {
+    locked();
     static const char salt[] = "garden heap";
     uint64_t          id[2];
     derived_id(salt, sizeof salt, path, NULL, 0, id);
@@ -625,6 +643,7 @@ static void say_snapshot(const struct cell* c, const uint64_t id[2]) {
 }
 
 void space_snapshot_check(struct cell* c) {
+    locked();
     static uint8_t block[SYS_BLOCK_SIZE]; /* read into, hashed, dropped */
     uint64_t       id[2];
     snapshot_id(c, id);
@@ -656,6 +675,7 @@ void space_snapshot_check(struct cell* c) {
 }
 
 void space_snapshot(struct cell* c) {
+    locked();
     uint64_t start_ns = sv_now_ns();
     uint64_t id[2];
     snapshot_id(c, id);

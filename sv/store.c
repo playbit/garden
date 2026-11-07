@@ -10,6 +10,14 @@
 #include "sv/sha256.h"
 #include "sv/sv.h"
 
+/* The table and a transaction change under sv's lock only (docs/m3.md 1).
+ * Not store_flush: sv_exit calls it on every way out, lock or no lock. */
+static void locked(void) {
+    if (!sv_locked()) {
+        sv_die("bug: the store changed without the lock");
+    }
+}
+
 /* ---- The format, docs/store.md ---------------------------------------- */
 
 #define SB_MAGIC 0x524F54534E445247ull /* "GRDNSTOR" */
@@ -403,6 +411,7 @@ int64_t store_space_find(const uint64_t id[2]) {
 }
 
 int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags) {
+    locked();
     require_store();
     if ((id[0] == 0 && id[1] == 0) || blocks == 0 || blocks > SYS_SPACE_BLOCKS_MAX
         || (flags & ~(uint64_t)SYS_SPACE_SYNCED) != 0)
@@ -423,6 +432,7 @@ int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags
 }
 
 int64_t store_space_fork(uint32_t parent, const uint64_t id[2]) {
+    locked();
     require_store();
     if (parent >= space_count || (id[0] == 0 && id[1] == 0)) {
         sv_die("store: space_fork arguments not checked by the caller");
@@ -463,6 +473,7 @@ int64_t store_space_fork(uint32_t parent, const uint64_t id[2]) {
 }
 
 int64_t store_space_grow(uint32_t space, uint64_t blocks) {
+    locked();
     require_store();
     if (space >= space_count || blocks == 0) {
         sv_die("store: space_grow arguments not checked by the caller");
@@ -522,6 +533,7 @@ static void say_block(uint32_t space, uint32_t index) {
 }
 
 int64_t store_block_read(uint32_t space, uint32_t index, uint8_t* dst) {
+    locked();
     require_store();
     if (space >= space_count || index >= table.spaces[space].blocks) {
         sv_die("store: block_read arguments not checked by the caller");
@@ -577,11 +589,13 @@ static void extent_release(uint32_t e) {
 }
 
 int store_tx_room(uint32_t new_entries, uint32_t revisions) {
+    locked();
     require_store();
     return new_entries <= STORE_BLOCKS_MAX - block_count && revisions <= free_extent_count();
 }
 
 int64_t store_tx_write(uint32_t space, uint32_t index, const uint8_t* src) {
+    locked();
     require_store();
     if (space >= space_count || index >= table.spaces[space].blocks) {
         sv_die("store: tx_write arguments not checked by the caller");
@@ -628,6 +642,7 @@ int64_t store_tx_write(uint32_t space, uint32_t index, const uint8_t* src) {
 }
 
 int64_t store_tx_end(void) {
+    locked();
     require_store();
     if (tx_open) {
         generation = tx_generation;

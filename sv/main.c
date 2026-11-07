@@ -304,6 +304,7 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     const char** argv = (const char**)(initial_sp + 1);
     const char** envp = argv + argc + 1; /* after argv's NULL */
     is_init = linux_getpid() == 1;
+    sv_lock(); /* through the setup: the store and the tables are made under it */
     if (is_init) {
         mount_share(envp);
         mount_dev();
@@ -379,11 +380,10 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     if (linux_rt_sigprocmask(LINUX_SIG_BLOCK, &alarm, NULL) < 0) {
         sv_die("rt_sigprocmask failed");
     }
-    sv_lock();
     for (uint32_t i = 0; i < sv_cell_count; i++) {
         cell_thread_start(&sv_cells[i]);
     }
-    sv_unlock();
+    sv_unlock(); /* held since the setup began: the cells run from here */
 
     /* The one unbounded loop: one sleep per tick, until a cell's thread
      * ends the run. */
