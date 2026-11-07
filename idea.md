@@ -303,7 +303,7 @@ uint64_t cell_ticks(void);                         // CNTVCT_EL0 (isb before the
 uint64_t cell_ticks_per_second(void);              // CNTFRQ_EL0
 ```
 
-`apps/hello/main.c`:
+`apps/hello.c`:
 1. `cell_write("hello from cell\n")`.
 2. Synchronous benchmark: 1,000,000 × `hcall(NOP)`. Report ns per round trip.
 3. Batched benchmark: 1,000 batches of 1,000 pushed `NOP`s, one flush each.

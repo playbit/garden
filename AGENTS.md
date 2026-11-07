@@ -35,7 +35,7 @@ cell/sys.h             the ABI between sv and cells, single source of truth
 sv/                   host supervisor (Linux/KVM); sv/linux.h is its syscall layer
 cell/                 cell runtime linked into every app; cell/sys.h is the
                       interface between sv and cells, single source of truth
-apps/<name>/          apps, each a flat binary image
+apps/<name>.c         apps, one source file each, each a flat binary image
 lang/                 the app language's compiler, a Mac tool (docs/lang.md)
 build.sh              builds everything, nothing else does
 docs/                 maintained documentation and measurements

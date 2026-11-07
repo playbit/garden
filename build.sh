@@ -100,19 +100,15 @@ for src in cell/*.c cell/*.S; do
 done
 
 # ---- apps ----------------------------------------------------------------
-for dir in apps/*/; do
-  [ -d "$dir" ] || continue
-  name="$(basename "$dir")"
-  APP_OBJS=""
-  for src in "$dir"*.c; do
-    [ -e "$src" ] || continue
-    obj="_build/obj/${src%.*}.o"
-    compile "$CELL_TARGET $COMMON" "$src" "$obj"
-    APP_OBJS="$APP_OBJS $obj"
-  done
+# One source file per app, apps/<name>.c, linked with the runtime.
+for src in apps/*.c; do
+  [ -e "$src" ] || continue
+  name="$(basename "$src" .c)"
+  obj="_build/obj/apps/$name.o"
+  compile "$CELL_TARGET $COMMON" "$src" "$obj"
   elf="_build/$name.elf"
   # shellcheck disable=SC2086
-  $CC $CELL_TARGET -nostdlib -fuse-ld=lld -T cell/cell.ld $CELL_OBJS $APP_OBJS -o "$elf"
+  $CC $CELL_TARGET -nostdlib -fuse-ld=lld -T cell/cell.ld $CELL_OBJS "$obj" -o "$elf"
   # _start must be the first byte of the image (idea.md: entry = CELL_RAM_IPA).
   start="$($NM "$elf" | awk '$3 == "_start" { print $1 }')"
   if [ "$start" != "0000000040000000" ]; then
