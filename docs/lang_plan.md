@@ -1,0 +1,378 @@
+# Implementing the Garden app language
+
+Status: plan, 2026-11-06. [docs/lang.md](lang.md) states the language; this
+file is the order in which it gets built and what each step proves. idea.md
+section 7 keeps the app language open until there is a second app. The
+first three steps run on the Mac alone and touch nothing in the OS, so they
+are the cheap way to find out whether the language holds up before the OS
+changes for it.
+
+## 1) Decisions the plan rests on
+
+Settled here unless marked as open.
+
+- **The compiler is a Mac tool.** `lang/` is C11 with the host's libc,
+  built by `build.sh` to `_build/lang`, with `-Wall -Wextra -Werror`, no
+  third-party code, one arena per compile released at exit, and ASan and
+  UBSan on under the tests. It is Tier B (AGENTS.md 2.6): plain code with
+  bounded recursion rather than none. A compiler in the language, running
+  in a toolchain cell, is a later bet (lang.md 7). Open: the directory
+  and binary name, and `.g` as the source extension; the plan uses these.
+- **It emits one C11 file per program** against `cell/`, compiled with the
+  cell flags and linked with `cell/*.o` and `cell/cell.ld` as a C app is
+  today. The C compiler is trusted. The emitted C has no undefined
+  behavior by construction: `__builtin_*_overflow` for checked arithmetic,
+  explicit wrapping functions, no pointer arithmetic the checker has not
+  bounded, no uninitialized value.
+- **Every number stays in `cell/sys.h`.** The emitted C includes it. The
+  compiler holds the `sys` surface (op name to signature) and parses no
+  header.
+- **One build mode.** Every check is on. A release mode with checks off
+  comes with a measurement that says it is worth having.
+- **Tests are programs.** `lang/test/<name>.g` holds a program and its
+  expectation in comments: `-- expect: <diagnostic line>` for what `check`
+  must print, `-- expect: ok` for silence, `-- run: <line>` for what the
+  program prints on the Garden image. `lang/test.sh` runs the check tests
+  on the Mac, fast enough to run on every build, and `build.sh` runs it
+  after building the compiler, so a compiler that fails them builds no app; the run tests
+  are images, booted together in one `run.sh` since several images run as
+  several cells. Open: whether expectations in the file beat files beside
+  it.
+- **Channels inside a cell come before the mailbox ABI.** lang.md 4 says
+  one channel kind everywhere, through `sv`, with an in-cell path as an
+  optimization to measure. The build order is the reverse: the scheduler
+  implements channels between coroutines first, with Go's semantics, so
+  the language does not wait on an ABI change; the mailbox then carries
+  the same semantics across cells, and the in-cell path stays as the
+  measured fast path. One semantics, two steps.
+- **`raw` comes last, with a caller.** The `raw` subset (lang.md 2) lands
+  when the first file of `cell/` is rewritten in the language, not before
+  (AGENTS.md 2.2).
+- **Persistent roots wait for M2** and follow its model: a root is a blob
+  of declared capacity, named from the root block, mapped where the
+  runtime chooses (lang.md 3).
+- **Superseded shapes go.** `apps/hello/main.c` is deleted when
+  `apps/hello/hello.g` prints the same lines and measures the same; every
+  other C app goes the same way when its twin matches; each `cell/` C
+  file goes when it is rewritten. The C API in `cell/cell.h` lasts as
+  long as the last C app.
+
+## 2) The compiler
+
+```mermaid
+flowchart LR
+  T["text, .g files"] --> L["lex"] --> P["parse#59; nodes in one arena, indices not pointers"]
+  P --> F["fmt#59; the canonical rendering"]
+  P --> N["names#59; order-independent, content hashes"]
+  N --> C["check#59; types, binding, narrowing, exhaustiveness, discard, no recursion"]
+  C --> S["stacks and roots#59; stack assignment, root inference, flatness"]
+  S --> CO["coroutines#59; suspension inference, state machines"]
+  CO --> E["emit#59; C11, the sys surface, the scheduler"]
+  E --> CL["clang and lld, the cell flags"] --> B["name.bin"]
+```
+
+One pass per concern, each a file, each reading the arena the previous
+pass left. Nodes are indices, so a definition's subtree can be hashed,
+rendered and compared without pointers, which is what the store needs
+later. Everything is whole-program and deterministic: the same input
+gives the same C, byte for byte, with no table iterated in address order.
+
+```
+lang/main.c       the commands: fmt, check, build; later show, put, find
+lang/lex.c        tokens into a fixed array
+lang/parse.c      recursive descent with a nesting limit; the grammar of lang.md 2
+lang/ast.h        node kinds and the arena: the one data structure
+lang/fmt.c        the renderer: one definition per unit, 100 columns, two-space wrap
+lang/names.c      resolution of top-level names and the hash of each definition
+lang/types.c      types interned in a table; literals typed by context; monomorphization
+lang/check.c      the rules of lang.md 2 and the diagnostics of lang.md 5
+lang/stacks.c     the memory model of lang.md 3: stacks, roots, flatness, descriptors
+lang/co.c         the coroutines of lang.md 4: which functions suspend, their frames
+lang/emit.c       C emission, the sys surface, the generated scheduler
+lang/sys.c        the sys surface: op name to signature
+lang/lib/prelude.g   what print expands to, and what the third app needs
+lang/test.sh      runs lang/test/*.g
+```
+
+A shape to start from, not a contract: a file splits when it passes about
+a thousand lines, and nothing is added for a step that has not come.
+
+## 3) The steps
+
+Two tracks. Track A is the compiler, on the Mac. Track B is what the OS
+gains for the language, on the Garden image, each step with a design note
+in `docs/` before code since each changes the ABI or the MMU. The first
+version of the language is A1 to A6 with B1: enough to write the second
+app as coroutines in one cell. Everything after is driven by the OS's own
+milestones.
+
+```mermaid
+flowchart LR
+  A1["A1 front end, renderer"] --> A2["A2 checker"] --> A3["A3 stacks and roots"] --> A4["A4 C emission, hello"] --> A5["A5 growable values"] --> A6["A6 coroutines, channels in a cell"] --> A7["A7 actors across cells"] --> A9["A9 raw, the runtime in the language"]
+  B1["B1 data stacks in cell/"] --> A5
+  B2["B2 mailbox Channels, SPAWN"] --> A7
+  M2["M2 persistent blocks"] --> A8["A8 persistent roots"]
+  A5 --> A8
+  A2 --> A10["A10 the store's operations"]
+```
+
+Each step is one change (AGENTS.md 3): `./build.sh` passes and
+`apps/hello` runs at its end. A step names what it builds, what can be
+observed when it is done, what is measured, and what it deletes.
+
+### A1 Front end and renderer
+
+- **Builds:** the lexer; the parser for the whole grammar of lang.md 2,
+  the forms later steps do not implement included, since the grammar is
+  the cheap part and the renderer needs all of it; the renderer; `lang
+  fmt file.g`, which prints the canonical form, and `tools/format.sh`
+  writing it back as it does for C.
+- **Observable:** every example in lang.md and lang_research.md parses,
+  and rendering is a fixed point: render(parse(render(x))) is render(x). A
+  syntax error is one line in the format of lang.md 5, with the
+  definition and the statement index. `lang/test/` has one file per
+  syntax rule, with the error lines each wrong form must produce.
+- **Measured:** the token count of the canonical rendering of lang.md's
+  examples, counted as lang_research.md 1 counts, recorded there. The
+  renderer's choices, one definition per line up to 100 columns, are
+  judged by that number, and the one-statement-per-line question of
+  lang.md 8 is answered by it rather than by taste.
+
+### A2 Checker
+
+- **Builds:** resolution of top-level names in any order; the types of
+  lang.md 2 with literals typed by context; generic parameters by
+  monomorphization at each distinct use; trailing blocks as compile-time
+  function values that cannot escape; the binding rules of "Binding and
+  references" (what `let` and `var` copy, when a `var` retargets, `ref`
+  and `copy`); narrowing of `opt` under `if`, `assert` and `match`;
+  exhaustive `match`; the rule that a `bool` or `opt` result cannot be
+  discarded; `return from`; two results; the call graph, where a cycle is
+  an error since there is no recursion; the diagnostics of lang.md 5;
+  `lang check file.g` and `lang check file.g name`.
+- **Observable:** `check` is silent on every example and prints one line
+  per error on the corpus of wrong programs in `lang/test/`: a
+  non-exhaustive match, a discarded `send`, a `let` reference assigned, a
+  recursive function, a block that escapes, a `return from` with no such
+  caller.
+- **Not yet:** roots and bounds (A3), suspension (A6).
+
+### A3 Stacks and roots
+
+- **Builds:** the static half of lang.md 3. Which values are fixed-size
+  and which grow; the assignment of every growable value to a data stack
+  so that at most one resizable value is live on a stack and it is on
+  top, with the count computed over the call graph; the 64-stack limit;
+  every reference's root and the rule that a reference may not outlive
+  its root or be stored where it would; a `link` target in the same
+  array or pool; flatness of message types and of values stored into
+  persistent places; the descriptor of each message type.
+- **Observable:** `check` reports, per program, the stack count and per
+  function its stacks. The corpus has the binary tree of lang.md, a
+  reference returned past its root, a reference stored into a value that
+  outlives it, a growable value shrunk under a live reference, two
+  growable locals that would share a stack, a message with a `view` in
+  it.
+- **Why it is its own step:** this is where the memory model meets real
+  programs. If the one-resizable-on-top rule rejects programs the examples
+  need, the design changes here, before any code is emitted.
+
+### A4 C emission and hello
+
+- **Builds:** C for everything fixed-size: the integer and float types,
+  `bool`, `rec`, `enum` as a tagged union, `fix`, `match`, `if`, the
+  loops, functions, globals, two results, `assert`, and `panic`, which
+  writes its message with `WRITE` and then takes the `brk #0` path
+  `cell_assert` takes today, so the record's ELR names the panic site; the
+  `sys` surface over
+  `cell/sys.h` with pushed calls flushed by one doorbell as `hcall_push`
+  and `hcall_flush` do; `ticks` and `hz` as the runtime's counter reads;
+  `print` by expansion into the prelude's functions; string literals as
+  static `arr byte`. `build.sh` builds `_build/lang`, runs the check
+  tests, then builds each `apps/<name>/<name>.g` through
+  `_build/obj/apps/<name>/<name>.c` with the cell flags and links it as a
+  C app is linked.
+- **Observable:** `apps/hello/hello.g` prints the lines `main.c` prints.
+  `apps/panic` in the language ends with a fault record whose ELR is the
+  `panic`, after its message. `apps/fault` stays in C: a load from
+  address 0 has no form in the language until A9, where it becomes a
+  test of the runtime package.
+- **Measured:** hello's synchronous and batched numbers, three runs,
+  against `main.c` on the same boot, recorded in measurements.md. Within
+  noise is the acceptance; the generated ring code is on the path.
+- **Deletes:** `apps/hello/main.c` once its twin matches.
+
+### B1 Data stacks in the cell runtime
+
+Tier A, C and assembly, high blast radius: the MMU setup and the exception
+vectors. Its design note settles the table layout, with the Arm ARM
+sections cited in the code.
+
+- **Builds:** the level-1 table moves from the image's constants to
+  `.bss.pgtable` beside the window's tables and `cell_init` fills it: the
+  three entries of today plus, for each of the stacks the program declares
+  through one symbol, a level-2 table page from the pool at entry
+  4 + 2k, entry 5 + 2k left invalid as the guard. The data-abort path in
+  `cell/vectors.S`: a Data Abort from the current EL with a translation
+  fault at level 2 or 3 and `FAR_EL1` inside a stack's usable GiB maps one
+  page from the pool, `dsb`, `eret`; anything else takes today's path to
+  the fault record. `cell/stack.c`: the pool, a fixed array of page
+  numbers from the end of `.bss` to 1 MiB below `SYS_STACK_TOP`, which
+  makes the native stack a constant 1 MiB; `cell_stack_trim`, valid to
+  invalid with `tlbi` by VA. The constants and their reasons in
+  `cell/sys.h`; `cell/cell.ld`'s stack assertion becomes the pool's.
+- **Observable:** `apps/stack` in C declares two stacks, writes 1 MiB on
+  one and a page on the other, trims, and reads back. `apps/guard`
+  touches the guard GiB and ends with a fault record; the run ends.
+- **Measured:** one page-in fault inside the cell, in ticks; a first touch
+  of a RAM page never touched before, which also faults at stage 2, with
+  and without `sv` pre-populating the memslot; growing by 1 MiB. The
+  numbers set the pages-per-fault constant. hello before and after, since
+  the vectors and the MMU setup changed.
+
+### A5 Growable values
+
+- **Builds:** `arr`, `vec`, `bound`, `view`, `packed`, slices and ranges,
+  `push` returning `ref T`, `len`, `trim`, `for x in xs`, `copy`, `link`
+  as an offset, construction into a `vec`, bounds checks on every index
+  and their removal where a linear fact proves them, the stack-count
+  symbol B1 reads. Generated code bumps a stack's top and writes, with
+  no check: B1's handler makes that safe.
+- **Observable:** the binary tree of lang.md in `apps/tree`, with an
+  in-order walk that checks the order; `apps/memory` and `apps/readonly`
+  in the language, `map` returning a `view byte` rooted at the handle.
+- **Measured:** growing a `vec byte` to 1 MiB against B1's raw number.
+  Generated code should add nothing measurable; the number is recorded
+  either way.
+- **Deletes:** the C `apps/memory` and `apps/readonly`.
+
+### A6 Coroutines and channels in a cell
+
+- **Builds:** suspension inference over the call graph; the transform of
+  a suspending function into a state machine whose frame holds its
+  parameters and the locals live across suspension points, and the error
+  for a growable local across one; `go`, `await` of one and of several,
+  `task T`, cancellation when a task drops; the generated scheduler: the
+  run queue, the frames as one generated `packed` enum in a `vec`, `WAIT`
+  when every coroutine is suspended, each completion-queue event handed
+  to the coroutine waiting on it; `channel T`, `channel T n`, `chan T`,
+  `send`, `recv`, `close`, `for v in ch`, `select` with the source-order
+  rule, between coroutines in one cell, with the value copied into the
+  buffer or handed over at the rendezvous.
+- **Observable:** the coroutine example of lang.md 4 with two in-cell
+  producers; the actors example with `go worker` in place of `spawn`;
+  `apps/closed`, where `try send` on a closed channel ends the cell with
+  the message; the same program prints the same lines on every run.
+- **Measured:** one message round trip between two coroutines, in ns,
+  and `WAIT` once per quiescence. This is the number the mailbox's in-cell
+  path must match later. hello is unchanged unless the ring code moved.
+
+### B2 Mailbox Channels and SPAWN
+
+Tier A, `cell/sys.h` and `sv`, high blast radius: the ABI. It is a
+milestone of its own in idea.md 6, placed by Rasmus, with a note like
+`docs/m1.md` settled before code.
+
+- **Builds:** `sv`'s Channel becomes a mailbox: one queue, any number of
+  holders, a buffer size set at `CHANNEL_CREATE`, zero for a rendezvous.
+  Receiving is a pull: a cell asks for the next value and gets it as an
+  event when there is one, so two cells can receive from one channel. A
+  sender gets a "taken" event when a receiver took its value, which is
+  what completes an unbuffered `send`, and a form of `MSG_SEND` that
+  succeeds only if it can complete now, which is what `select` on a send
+  needs. `close` as an op, with the drain-then-None rule. `SPAWN`: a new
+  cell from the same image with an entry index and a first message, and
+  a `Cell` capability kind whose drop ends the cell. Exclusive WRITE on a
+  Memory object, enforced: a capability sent with WRITE leaves the
+  sender's slot. The exact shapes are the note's to settle; the semantics
+  are lang.md 4's, Go's with values copied.
+- **Observable:** `apps/ping` and `apps/pong` in C on the mailbox API;
+  `apps/channel` likewise; `apps/wait` still reports its deadlock.
+- **Measured:** the 1,000 round trips of ping and pong before and after,
+  since receiving gains an op per message unless the note finds a way
+  around it. hello before and after.
+
+### A7 Actors across cells
+
+- **Builds:** `spawn f args` returning a `cell` handle; a `chan` passed to
+  `spawn` or sent in a message is marked as crossing cells and goes
+  through `sv` from then on, every other channel stays on A6's in-cell
+  path; the `sys` surface over B2; the message descriptors A3 computes,
+  used by `send` to place capabilities; `recv` verifying every message
+  before it is a value, dropping and counting a malformed one.
+- **Observable:** the actors example of lang.md 4 with `spawn worker`;
+  ping and pong in the language across two cells; a dropped `cell` handle
+  ends the worker, which `sv` reports.
+- **Measured:** ping and pong's round trips against the C twins; a
+  message between two coroutines in one cell against A6's number, which
+  decides whether the in-cell path stays.
+- **Deletes:** the C `apps/ping`, `apps/pong`, `apps/channel`.
+
+### A8 Persistent roots
+
+After M2 has landed; its blob library is the runtime below this step.
+
+- **Builds:** `persist doc Doc n;`: a blob of `n` blocks named from the
+  root block, created on the first boot and opened after, mapped as the
+  root's stack; `commit doc;` as one `COMMIT` of the blob's blocks and the
+  root block; the schema hash in the blob's header and `migrate` demanded
+  by name when it changes; the flatness rule for persistent places from
+  A3; `link` as the only reference inside persistent data.
+- **Observable:** M2's `apps/counter` in the language: the count survives
+  a reboot; its `apps/uncommitted` twin loses what was not committed. A
+  field added to `Doc` without `migrate` is a compile error; with it, the
+  next boot converts the data and says so.
+- **Deletes:** the C `apps/counter` and `apps/uncommitted`.
+
+### A9 The raw subset and the runtime in the language
+
+- **Builds:** `raw fn`, `asm` with named operands as the C compiler's
+  inline assembly, `at`, `align`, `section`; the refusal of `raw` outside
+  the runtime package; C symbol names for the functions `start.S` and
+  `vectors.S` call and for `memcpy` and `memset`, which the C compiler
+  emits calls to. Then, one file per change, each measured:
+  `cell/mmu_window.c` first, since it uses four of the seven raw things
+  in 64 lines; `cell/hcall.c`, the ring and the doorbell; B1's
+  `cell/stack.c`; `cell/mem.c`; `cell_init`. `start.S`, `vectors.S` and
+  `mmu.S` stay as they are. A test app that needs `raw`, as `apps/idregs`
+  does, belongs to the runtime package.
+- **Observable:** `cell/` is three `.S` files, `sys.h`, `pgtable.h` and
+  the language's runtime. Every app still runs.
+- **Measured:** hello after each file, within noise of before, since the
+  ring code is the path.
+- **Deletes:** each C file as it is replaced; `cell/cell.h` with the last
+  C app.
+
+### A10 The store's operations
+
+- **Builds:** the hash of each definition, its canonical rendering with
+  every name replaced by the hash it resolves to; `show name`; `check
+  name` as A2 has it; `put`, which replaces one definition in the file
+  that holds it, since a file is a list of definitions one per unit, and
+  changes nothing when the result fails `check`; `find` by name, by type
+  and by what refers to what. On the Mac the graph is derived from the
+  text in git, which stays the source; on the OS it is a blob read by the
+  inspector (idea.md, M5), and `put` into that blob replaces `put` into a
+  file. No database anywhere.
+- **Observable:** `lang find "chan int"` lists every definition that uses
+  the type; `lang show insert` prints the canonical definition; a `put`
+  that fails `check` leaves the file as it was.
+
+## 4) What the OS changes, by step
+
+| step | change | where | review |
+|---|---|---|---|
+| B1 | the level-1 table in `.bss`, stack entries and guards, the data-abort path, the page pool, a constant native stack | `cell/mmu.S`, `cell/vectors.S`, `cell/stack.c`, `cell/cell.ld`, `cell/sys.h` | MMU and vectors: flagged, human review |
+| B2 | mailbox Channels, pull receive, the taken event, close, `SPAWN`, the Cell kind, exclusive WRITE | `cell/sys.h`, `sv/cap.c`, `sv/cell.c`, `cell/hcall.c` | ABI: its own note, flagged, human review |
+| A8 | nothing in `sv`; generated code over M2's blob library | `cell/blob.c` used, not changed | none |
+| A9 | `cell/` rewritten a file at a time | `cell/*.c` | everything a cell may touch: flagged, per file |
+
+Track A's other steps change nothing below `apps/`.
+
+## 5) Not in this plan
+
+A compiler in the language and a toolchain cell; `sv` in the language
+(idea.md decision 9 holds); the Pi; process mode; a database; read-only
+references; `transfer`; `sleep` and timers; modules beyond one program;
+blob growth, which is M2's successor's. Each comes with the app or the
+measurement that needs it.

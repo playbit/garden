@@ -4,7 +4,8 @@ Status: sketch, 2026-11-06. Nothing is implemented and the language has no
 name yet. idea.md section 7 keeps the app language open until there is a
 second app; this is what that language is if it is ours. This file states
 the language; the measurements and the reasons behind each choice are in
-[docs/lang_research.md](lang_research.md).
+[docs/lang_research.md](lang_research.md), and the order in which it gets
+built is in [docs/lang_plan.md](lang_plan.md).
 
 ## 1) Principles
 
@@ -89,7 +90,7 @@ fn send ch cap Channel, msg view byte, gift opt cap Any;     no arrow: no result
 fn main = { ... };
 
 global count int = 0;                   a global, on a stack of its own
-persist doc Doc;                        a persistent root (section 3)
+persist doc Doc 4;                      a persistent root of four blocks (section 3)
 ```
 
 An untyped parameter is a generic one, monomorphized at each use. A
@@ -182,8 +183,10 @@ stores an offset.
 
 ### The ABI, generated
 
-`cell/sys.h` stays the single source of truth. The compiler reads it and
-emits the `sys` surface, one function per op, with the ring behind it:
+`cell/sys.h` stays the single source of truth for every number: the
+emitted C includes it and names each op and constant as `cell/` does, so
+the compiler parses no header and holds only the `sys` surface, one
+function per op, with the ring behind it:
 
 | op | signature |
 |---|---|
@@ -192,7 +195,7 @@ emits the `sys` surface, one function per op, with the ring behind it:
 | `CLOCK` | `fn clock -> int;` |
 | `MEM_CREATE` | `fn memcreate size int -> cap Memory;` |
 | `MEM_MAP` | `fn map m cap Memory -> view byte;` rooted at the handle |
-| `CHANNEL_CREATE` | `fn channel -> Ends;` with `type Ends = rec a cap Channel, b cap Channel;` |
+| `CHANNEL_CREATE` | behind `channel T` and `channel T n` (section 4); M1's endpoint pair is the shape until the mailbox lands |
 | `MSG_SEND` | behind `send` on a `chan T` (section 4); the raw form is `fn sendraw ch cap Channel, msg view byte, gift opt cap Any -> bool;` |
 | `WAIT` | the scheduler's (section 4); programs `recv` and `await` |
 | `CAP_DROP` | `fn drop c cap Any;` |
@@ -294,8 +297,8 @@ flowchart TB
     S1["stack 1 at 6 GiB ..."]
     SN["stack k at 4 + 2k GiB, k < 64"]
   end
-  subgraph high["TTBR1, persistent: VA assigned by sv, the same in every cell"]
-    P0["persist doc#59; a stack whose pages are a persistent object"]
+  subgraph high["TTBR1, persistent: 2 MiB blocks mapped where the runtime chooses (docs/m2.md)"]
+    P0["persist doc#59; a stack whose pages are one blob: a header block and data blocks back to back"]
   end
   RAM -- "page pool backs" --> S0
   RAM -- "page pool backs" --> S1
@@ -346,17 +349,25 @@ flowchart TB
   `apps/hello`'s harness and recorded in `docs/measurements.md`. The
   exception path is this design's hot path, so the numbers decide the
   pages-per-fault constant.
-- **Persistent roots.** `persist doc Doc;` declares a root whose growable
-  parts live on a stack of its own, and that stack's region is a persistent
-  object in the TTBR1 half (idea.md section 5). The sign bit still tells
-  the two halves apart. Three rules that static roots make compile-time
-  checks rather than the debug-build commit scan idea.md plans: a value
-  stored into a persistent place may hold no `ref` rooted in the volatile
-  half; links inside persistent data are `link`, so an object is
-  self-contained bytes that replicate between devices as
-  docs/concurrency.md wants ("addressed by id, not by location"); and no
-  function values exist in data at all, which is the language's structure,
-  not a rule. `commit doc;` is the explicit commit.
+- **Persistent roots.** `persist doc Doc 4;` declares a root whose
+  growable parts live on a stack of its own, and that stack's region is a
+  blob of M2 (docs/m2.md section 4): a header block and, here, four data
+  blocks, 8 MiB, mapped back to back in the high half at an address the
+  runtime chooses, so the same root may sit elsewhere next boot. The
+  cell's root block names the blob by id. The count is the root's
+  capacity until a blob can grow, which M2 leaves out; growth past it
+  ends the cell with a message. The sign bit still tells the two halves
+  apart. Three rules that static roots make compile-time checks rather
+  than the debug-build commit scan idea.md plans: a value stored into a
+  persistent place may hold no `ref` rooted in the volatile half; links
+  inside persistent data are `link`, offsets within the blob, which is
+  M2's rule for persistent memory, so an object is self-contained bytes
+  that replicate between devices as docs/concurrency.md wants ("addressed
+  by id, not by location"); and no function values exist in data at all,
+  which is the language's structure, not a rule. A reference from one
+  root to another, M2's (id, offset), has no form until an app needs two
+  roots. `commit doc;` is one `COMMIT` of the blob's blocks and the root
+  block.
 - **Messages are flat.** `send` takes a value with no `ref` or `view` at
   any depth (links inside it are fine, since the value is contiguous), and
   `decode T` verifies the bytes before they become a value: framing, every
@@ -522,7 +533,7 @@ The source of truth is a graph, not files:
 In: the types of section 2; `rec`, `enum` and `packed`; `fn` with generic
 parameters and trailing blocks; `if`, `for`, `loop`, `while`, `match`,
 `return from`, `assert`, `panic`, `try`, `if let`; two results; globals;
-one `persist` root; the `sys` surface generated from `cell/sys.h`;
+one `persist` root; the `sys` surface over `cell/sys.h`;
 `channel`, `chan`, `send`, `recv`, `close`, `select`, `go`, `await`;
 `print`; the `raw` subset for the runtime.
 
@@ -542,12 +553,9 @@ first-version goal.
 - A guard page under the native stack needs the RAM identity map split
   into 4 KiB pages around the stack's bottom. It is independent of the
   data stacks and worth doing when that map is next touched.
-- Persistent stacks (M2) use the same handler with a different pool, the
-  object's pages in the window. Whether a `persist` root's region is the
-  object's VA in the TTBR1 half directly, or a TTBR0 stack whose pages
-  are the object's, is M2's call.
-- How `persist` roots get their object and VA from `sv` at boot, and what
-  `commit` costs with dirty logging, is M2's question (idea.md section 5).
+- A persistent stack has no growth handler: its blob is mapped whole at
+  open, as M2 maps blocks, and its capacity is declared. Faulting pages of
+  a blob in on first touch is a later optimization, with M2's lazy loading.
 - The ABI's Channel is an endpoint pair with a depth of 16 and no event
   for a value being taken. Go's semantics need a mailbox (one queue, any
   number of holders), a buffer size set at creation, and a "taken"

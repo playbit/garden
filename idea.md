@@ -443,7 +443,8 @@ the dirty-log granularity, and 2 MiB, the block, is the write granularity.
   C ABI qualifies. Candidates: plain C11; HopHop (`rsms/hophop`, which already
   emits C11, so an aarch64 target is clang against the cell runtime as long as
   the emitted code's runtime needs stay libc-free); a new LLM-native language
-  designed for this OS; OCaml (precedent: MirageOS unikernels run OCaml on a
+  designed for this OS (its design is [docs/lang.md](docs/lang.md), its plan
+  [docs/lang_plan.md](docs/lang_plan.md)); OCaml (precedent: MirageOS unikernels run OCaml on a
   small freestanding C runtime). Decide when there is a second app.
 - **Rust or Zig for `sv` later?** Rust (`no_std`, zero crates) would pay off
   on untrusted-input parsing in `sv` and on typed persistent pointers, and
