@@ -7,7 +7,7 @@
 
 #include "cell/sys.h"
 #include "sv/cap.h"
-#include "sv/virt.h"
+#include "sv/vm.h"
 
 enum cell_state {
     CELL_RUNNABLE, /* run it when its turn comes */
@@ -19,7 +19,7 @@ struct cell {
     uint32_t                  index;
     const char*               path; /* the image, for messages */
     enum cell_state           state;
-    struct virt               virt;
+    struct vm                 vm;
     uint8_t*                  ram;          /* host view of the cell's RAM */
     volatile struct sys_ring* ring;         /* inside ram, at SYS_RING_IPA */
     uint32_t                  ring_tail;    /* sv's own tail; the cell may not write it */

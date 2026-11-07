@@ -204,7 +204,7 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     const char** argv = (const char**)(initial_sp + 1);
     const char** envp = argv + argc + 1; /* after argv's NULL */
     is_init = linux_getpid() == 1;
-    /* The dirty log has one bit per host page (sv/virt.h); a 16 KiB host is
+    /* The dirty log has one bit per host page (sv/vm.h); a 16 KiB host is
      * docs/concurrency.md 7's later work. */
     if (auxv_get(envp, LINUX_AT_PAGESZ) != SYS_PAGE_SIZE) {
         sv_die("the host page size is not 4 KiB");

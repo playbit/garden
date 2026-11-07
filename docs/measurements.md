@@ -280,7 +280,7 @@ changed.
 
 A cell's RAM memslot is mapped with `KVM_MEM_LOG_DIRTY_PAGES`, and the
 exit line reports the pages the cell itself wrote, from `KVM_GET_DIRTY_LOG`
-(docs/m2.md 8, step 3; sv/virt.h). Same machine and image as step 2. On
+(docs/m2.md 8, step 3; sv/vm.h). Same machine and image as step 2. On
 arm64 a logged page that is not yet mapped at stage 2 is mapped writable
 and marked at its first write in one fault, so logging a fresh slot costs
 nothing beyond the first touch every slot pays; the write-protect faults
