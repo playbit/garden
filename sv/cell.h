@@ -38,8 +38,16 @@ struct cell {
     uint32_t line_len;
     uint64_t frame_pending;    /* the frame a FRAME event must name; 0 for none */
     uint64_t frame_pending_ns; /* when it was shown */
-    int64_t  tid;              /* its thread's id, for the scheduler */
-    uint64_t display_ipa[2];   /* the Display's buffers in its window region; 0 until mapped */
+    /* The Input's holder (docs/m5.md 3): the latest move not yet delivered,
+     * and a queue of the rest, oldest first, dropped from the front when full. */
+    struct sys_input input_move;
+    uint8_t          input_move_pending;
+    struct sys_input input_queue[SYS_INPUT_QUEUE];
+    uint32_t         input_head; /* free-running: queued */
+    uint32_t         input_tail; /* delivered or dropped */
+    uint64_t         input_dropped;
+    int64_t          tid;    /* its thread's id, for the scheduler */
+    uint64_t display_ipa[2]; /* the Display's buffers in its window region; 0 until mapped */
     uint32_t display_memslot[2];
 };
 
@@ -84,5 +92,10 @@ void cell_committed(struct cell* c, uint64_t generation);
 /* A frame the cell presented is on screen (docs/m4.md 2): the
  * SYS_EVENT_FRAME event, like cell_committed. */
 void cell_frame(struct cell* c, uint64_t frame, uint64_t when_ns);
+/* An input record for its holder c (docs/m5.md 3): a move replaces the one
+ * pending, the rest queue; delivered as SYS_EVENT_INPUT, c woken. Under the lock. */
+void cell_input(struct cell* c, const struct sys_input* r);
+/* How many records c lost to a full queue. */
+uint64_t cell_input_dropped(const struct cell* c);
 
 #endif /* SV_CELL_H */

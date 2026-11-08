@@ -1,36 +1,20 @@
 /* sv/input.h: the thin layer over the host's input devices, the
- * "input_poll" of docs/project.md decision 2 (docs/m5.md 2). sv/input.c finds
- * the keyboard and the pointer among the kernel's event devices and turns
- * what they send into records; nothing else in sv names evdev. Every call
- * is from the main thread. */
+ * "input_poll" of docs/project.md decision 2 (docs/m5.md 2 and 3). sv/input.c
+ * finds the keyboard and the pointer among the kernel's event devices
+ * and turns what they send into struct sys_input records for the Input's
+ * holder; sv/input_script.c makes the same records from input=<file>.
+ * Nothing else in sv names evdev. Every call is from the main thread. */
 #ifndef SV_INPUT_H
 #define SV_INPUT_H
 
 #include <stdint.h>
 
+#include "cell/sys.h"
 #include "sv/display.h"
 
 #define INPUT_DEVICES_MAX 8         /* event nodes sv looks at; the Mac gives two */
 #define INPUT_SCAN_NS     100000000 /* 100 ms between looks for devices */
 #define INPUT_SCAN_TRIES  30        /* 3 s: USB enumeration takes a fraction of one */
-
-/* One thing that happened, with the pointer where it was. */
-#define INPUT_MOVE   1 /* x, y */
-#define INPUT_BUTTON 2 /* code: INPUT_BUTTON_*; value: 1 down, 0 up */
-#define INPUT_WHEEL  3 /* code: 0 vertical, 1 horizontal; value: the steps */
-#define INPUT_KEY    4 /* code: the kernel's KEY_*; value: 1 down, 0 up, 2 repeat */
-
-#define INPUT_BUTTON_LEFT   1
-#define INPUT_BUTTON_MIDDLE 2
-#define INPUT_BUTTON_RIGHT  3
-
-struct input_record {
-    uint32_t kind; /* INPUT_* */
-    uint32_t code;
-    int32_t  value;
-    int32_t  x, y; /* the pointer, in the display's pixels */
-    uint64_t time_ns;
-};
 
 /* Opens every event device there is and joins the main thread's wait with
  * each; the kernel enumerates USB after init starts, so a timer looks
@@ -39,8 +23,23 @@ struct input_record {
  * pointer's axes scaled to the mode. Without devices sv runs on. */
 void input_open(const struct display_mode* mode);
 /* A descriptor of the main thread's wait is readable: a device's events,
- * turned into records, each given to record_arrived (docs/m5.md 3; in step
- * 1, printed), or the scan's tick. 1 when fd was the layer's, else 0. */
+ * turned into records and given to the holder, or the scan's tick, or
+ * the script's. 1 when fd was the layer's, else 0. */
 int input_readable(int64_t fd);
+/* At the end of a run: how many records a slow holder lost, if any. */
+void input_report(void);
+
+/* The pointer, in pixels, shared by the devices and the script: a move
+ * sets it, every other record carries it. */
+void input_pointer_set(int32_t x, int32_t y);
+void input_pointer(int32_t* x, int32_t* y);
+/* A record for the Input's holder, from a device or the script: coalesced
+ * and queued by cell_input; printed when there is no holder. */
+void input_record(const struct sys_input* r);
+
+/* input=<file> (docs/m5.md 2): the file read from the share and parsed at
+ * boot, its records delivered at their times from a timerfd in the main
+ * loop. A line that does not parse ends the run with its number. */
+void input_script_open(const char* path, const struct display_mode* mode);
 
 #endif /* SV_INPUT_H */

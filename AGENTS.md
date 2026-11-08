@@ -248,8 +248,14 @@ anywhere: no packages, no init system, no shell inside the image.
   Virtualization.framework's (docs/m4.md 9, decision 17), while the
   cell's frames are on the device at 60. With the window come the Mac's
   keyboard and pointer as USB devices, which `sv` finds by name at boot
-  and, until M5 step 2 delivers them, prints every move, click, wheel
-  step and key of on the console (docs/m5.md 2). `compositor=<cell>` gives that cell the Display, which
+  and gives to the compositor as the Input with the Display; `apps/framebuffer`
+  prints every record it gets as the holder (docs/m5.md 2 and 3).
+  `input=<file>` before the images replays a text file on the share,
+  one event per line with its time in milliseconds from `sv`'s start
+  (`300 move 100 80`, `900 down left`, `1200 wheel 0 -3`, `1500 key 30
+  down`), through the same path as the devices: `./run.sh compositor=0
+  input=apps/framebuffer.input _build/apps/framebuffer.bin` prints the
+  ten records of apps/framebuffer.input. `compositor=<cell>` gives that cell the Display, which
   it finds in the first message on its boot endpoint, and `frames=<n>`
   writes the first n presented frames to `_build/frames/<n>.png` with
   their hashes on the console. `apps/framebuffer` with `compositor=0` presents

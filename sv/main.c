@@ -237,8 +237,8 @@ static void on_display(void) {
  * keeps, and on it one message, SYS_BOOT_DISPLAY, carrying the Display
  * with READ and WRITE, which the cell finds waiting when it starts. */
 static void give_display(struct cell* c) {
-    if (objects_free_count() < 3 || cap_free_count(&c->caps) < 2) {
-        sv_die("no room for the Display");
+    if (objects_free_count() < 4 || cap_free_count(&c->caps) < 3) {
+        sv_die("no room for the Display and the Input");
     }
     int64_t display = object_create_display();
     if (display < 0) {
@@ -262,6 +262,17 @@ static void give_display(struct cell* c) {
         < 0)
     {
         sv_die("bug: the Display's boot message does not fit an empty queue");
+    }
+    /* The Input with it (docs/m5.md 3): the second message, READ. */
+    int64_t input = object_create_input();
+    if (input < 0) {
+        sv_die("no room for the Input");
+    }
+    m.kind = SYS_BOOT_INPUT;
+    if (queue_push(object_queue(e1), (const uint8_t*)&m, sizeof m, (uint32_t)input, SYS_RIGHT_READ)
+        < 0)
+    {
+        sv_die("bug: the Input's boot message does not fit the queue");
     }
     sv_display_holder = c;
     sv_compositor_endpoint = e1;
@@ -413,6 +424,7 @@ void sv_cell_stopped(void) {
         }
         if (waiting == 0) {
             display_report();
+            input_report();
             print_str(SV_STDERR, "sv: all cells exited\n");
             sv_exit(code);
         }
@@ -483,6 +495,11 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
      * so the layer keeps looking for a while. */
     if (display_is_device()) {
         input_open(display_mode());
+    }
+    /* input=<file>: scripted records through the same path (docs/m5.md 2). */
+    const char* input_word = env_value(envp, "input=");
+    if (input_word != NULL) {
+        input_script_open(input_word, display_mode());
     }
     /* fork=<cell>: that cell runs on a copy-on-write fork of its image's heap
      * instead of the heap itself (docs/m2.md 1, "Spawn chooses the heap"). */

@@ -78,6 +78,8 @@ static uint32_t        resource_count;
 static struct client           clients[SCENE_CLIENTS_MAX];
 static uint32_t                seen; /* clients that appeared: the number of tiles */
 static int64_t                 display;
+static int64_t                 input; /* the Input: its records are counted until step 3 */
+static uint64_t                input_records;
 static struct sys_display_info mode;
 static uint32_t*               buf[BUFFERS];
 static uint32_t                composited; /* frames composited so far */
@@ -909,6 +911,12 @@ static void boot_message(const struct sys_event* e) {
             put_u64(mode.h);
             SAY("\n");
             return;
+        case SYS_BOOT_INPUT:
+            input = (int64_t)e->cap;
+            if (input == 0) {
+                fail("the Input");
+            }
+            return;
         case SYS_BOOT_CLIENT: {
             if (seen >= SCENE_CLIENTS_MAX || e->cap == 0) {
                 fail("a client with no slot or no Channel");
@@ -997,6 +1005,8 @@ static void client_message(struct client* c, const struct sys_event* e) {
 static void handle(const struct sys_event* e, int64_t boot_cap) {
     if (e->kind == SYS_EVENT_FRAME) {
         on_frame(e);
+    } else if (e->kind == SYS_EVENT_INPUT) {
+        input_records++; /* routed from step 3 on (docs/m5.md 4) */
     } else if (e->kind != SYS_EVENT_MESSAGE) {
         fail("an event that is neither a frame nor a message");
     } else if (e->endpoint == (uint64_t)boot_cap) {
@@ -1040,7 +1050,9 @@ static void summary(void) {
     put_u64(refusals);
     SAY(" refusals, ");
     put_u64(resource_count);
-    SAY(" resources\n");
+    SAY(" resources, ");
+    put_u64(input_records);
+    SAY(" input records\n");
 }
 
 void cell_main(const struct sys_boot_info* boot) {

@@ -396,6 +396,25 @@ static void deliver(struct cell* c) {
             c->cq_head++;
             continue;
         }
+        if (c->input_head != c->input_tail
+            || c->input_move_pending) { /* the hand, before the apps */
+            const struct sys_input* r;
+            if (c->input_head != c->input_tail) { /* the queue in order, then the latest move */
+                r = &c->input_queue[c->input_tail % SYS_INPUT_QUEUE];
+                c->input_tail++;
+            } else {
+                r = &c->input_move;
+                c->input_move_pending = 0;
+            }
+            e->endpoint = 0;
+            e->cap = 0;
+            e->size = sizeof *r;
+            e->kind = SYS_EVENT_INPUT;
+            e->seq = 0;
+            memcpy(e->payload, r, sizeof *r);
+            c->cq_head++;
+            continue;
+        }
         struct cap*     holder;
         struct message* m = oldest_queued(c, &holder);
         if (m == NULL) {
@@ -509,6 +528,28 @@ void cell_committed(struct cell* c, uint64_t generation) {
     }
     c->committed_pending = generation;
     deliver_and_wake(c);
+}
+
+void cell_input(struct cell* c, const struct sys_input* r) {
+    if (c->state == CELL_DONE) {
+        return;
+    }
+    if (r->kind == SYS_INPUT_MOVE) {
+        c->input_move = *r;
+        c->input_move_pending = 1;
+    } else {
+        if (c->input_head - c->input_tail == SYS_INPUT_QUEUE) {
+            c->input_tail++; /* the oldest goes: the holder is too slow */
+            c->input_dropped++;
+        }
+        c->input_queue[c->input_head % SYS_INPUT_QUEUE] = *r;
+        c->input_head++;
+    }
+    deliver_and_wake(c);
+}
+
+uint64_t cell_input_dropped(const struct cell* c) {
+    return c->input_dropped;
 }
 
 void cell_frame(struct cell* c, uint64_t frame, uint64_t when_ns) {

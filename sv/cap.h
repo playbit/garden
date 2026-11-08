@@ -77,6 +77,7 @@ int64_t object_find_space(uint32_t space);
 int64_t object_create_space(uint32_t space);
 /* The object for the display (docs/m4.md 2): its index, or SYS_E_FULL. */
 int64_t object_create_display(void);
+int64_t object_create_input(void);
 /* The object at a valid index (one that cap_alloc was given). */
 struct object* object_at(uint32_t index);
 /* The queue of messages waiting at a Channel endpoint object. */

@@ -106,6 +106,7 @@
                           /* the holder, and go to the peer endpoint when sent  */
 #define SYS_OBJ_SPACE   3 /* a persistent space: blocks on the store (docs/m2.md 1) */
 #define SYS_OBJ_DISPLAY 4 /* the display: a mode, two frame buffers, presents (docs/m4.md 2) */
+#define SYS_OBJ_INPUT   5 /* the input devices as one source of records (docs/m5.md 3) */
 
 #define SYS_RIGHT_READ  0x1 /* Memory, space: the cell may read the pages */
 #define SYS_RIGHT_WRITE 0x2 /* Memory, space: the cell may write them     */
@@ -471,6 +472,29 @@
 #define SYS_BOOT_GONE    3
 /* The image path in a CLIENT message, with its NUL: sv refuses a longer one. */
 #define SYS_BOOT_PATH_MAX 248
+/* INPUT, the second message on the compositor's boot endpoint: the Input
+ * as its capability, with READ (docs/m5.md 3). */
+#define SYS_BOOT_INPUT 4
+
+/* ---- Input (docs/m5.md 3) ---------------------------------------------------
+ *
+ * The Input's holder gets what a person does as SYS_EVENT_INPUT events,
+ * each a struct sys_input. Moves are coalesced: sv keeps the latest and
+ * delivers it when the queue has room; buttons, wheel steps and keys are
+ * queued in order, SYS_INPUT_QUEUE of them, then the oldest is dropped
+ * and counted. The pointer is in the display's pixels, with every record;
+ * a key's code is the kernel's KEY_* number. */
+#define SYS_INPUT_QUEUE      256   /* records sv holds for a slow holder, besides the latest move */
+#define SYS_INPUT_SCRIPT_MAX 65536 /* bytes of input=<file> */
+
+#define SYS_INPUT_MOVE   1 /* x, y: the pointer */
+#define SYS_INPUT_BUTTON 2 /* code: SYS_BUTTON_*; value: 1 down, 0 up */
+#define SYS_INPUT_WHEEL  3 /* code: 0 vertical, 1 horizontal; value: the steps, positive away */
+#define SYS_INPUT_KEY    4 /* code: the kernel's KEY_*; value: 1 down, 0 up, 2 repeat */
+
+#define SYS_BUTTON_LEFT   1
+#define SYS_BUTTON_MIDDLE 2
+#define SYS_BUTTON_RIGHT  3
 
 /* ---- Errors (negative results) ---------------------------------------- */
 
@@ -560,6 +584,16 @@ struct sys_boot_message {
     char     path[SYS_BOOT_PATH_MAX]; /* CLIENT: its image, NUL-terminated */
 };
 
+/* What the Input's holder reads in a SYS_EVENT_INPUT event (docs/m5.md 3). */
+struct sys_input { /* 32 bytes */
+    uint32_t kind;
+    uint32_t code;
+    int32_t  value;
+    int32_t  x, y; /* the pointer, in the display's pixels, with every record */
+    uint32_t reserved;
+    uint64_t time_ns; /* when sv read it, CLOCK_MONOTONIC */
+};
+
 /* One CQ entry: a message that arrived for the cell, written by sv at
  * SYS_CQ_IPA + (i % SYS_CQ_ENTRIES) * SYS_PAGE_SIZE for event number i. The
  * cell reads it in place and must not write it. */
@@ -581,9 +615,13 @@ struct sys_event {
                                   /* (docs/m4.md 2): endpoint and cap 0, size 24,  */
                                   /* the payload three uint64_t: the frame, when   */
                                   /* it was shown (CLOCK_MONOTONIC), the period    */
+    #define SYS_EVENT_INPUT 4     /* a person did something (docs/m5.md 3):         */
+                                  /* endpoint and cap 0, size 32, the payload a    */
+                                  /* struct sys_input                              */
 
 _Static_assert(sizeof(struct sys_boot_info) == 64, "boot info is 64 bytes");
 _Static_assert(sizeof(struct sys_boot_message) == 256, "a boot message is 256 bytes");
+_Static_assert(sizeof(struct sys_input) == 32, "an input record is 32 bytes");
 _Static_assert(sizeof(struct sys_slot) == SYS_SLOT_SIZE, "slot is 64 bytes");
 _Static_assert(sizeof(struct sys_ring) == SYS_RING_HEADER_SIZE, "ring header is 64 bytes");
 _Static_assert(offsetof(struct sys_ring, head) == SYS_RING_HEAD_OFFSET, "head offset");

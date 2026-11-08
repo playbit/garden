@@ -118,6 +118,55 @@ struct stat {
     uint64_t min, max, sum, n;
 };
 
+/* An input record, as the holder sees it: what, where, and when. */
+static void say_input(const struct sys_input* in) {
+    SAY("framebuffer: input: ");
+    switch (in->kind) {
+        case SYS_INPUT_MOVE: SAY("move"); break;
+        case SYS_INPUT_BUTTON:
+            if (in->value) {
+                SAY("button down ");
+            } else {
+                SAY("button up ");
+            }
+            break;
+        case SYS_INPUT_WHEEL:
+            if (in->code == 0) {
+                SAY("wheel ");
+            } else {
+                SAY("wheel sideways ");
+            }
+            break;
+        case SYS_INPUT_KEY:
+            if (in->value == 1) {
+                SAY("key down ");
+            } else if (in->value == 0) {
+                SAY("key up ");
+            } else {
+                SAY("key repeat ");
+            }
+            break;
+        default: fail("an input record of no kind");
+    }
+    if (in->kind == SYS_INPUT_BUTTON || in->kind == SYS_INPUT_KEY) {
+        put_u64(in->code);
+    } else if (in->kind == SYS_INPUT_WHEEL) {
+        if (in->value < 0) {
+            SAY("-");
+            put_u64((uint64_t)-in->value);
+        } else {
+            put_u64((uint64_t)in->value);
+        }
+    }
+    SAY(" at ");
+    put_u64((uint64_t)in->x);
+    SAY(",");
+    put_u64((uint64_t)in->y);
+    SAY(", t ");
+    put_u64(in->time_ns / 1000000);
+    SAY(" ms\n");
+}
+
 static void stat_add(struct stat* s, uint64_t v) {
     if (s->n == 0 || v < s->min) {
         s->min = v;
@@ -162,6 +211,17 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     int64_t display = (int64_t)e->cap;
     cell_event_done();
+    /* The Input comes next (docs/m5.md 3): held, and its records printed below. */
+    e = cell_event_wait();
+    if (e->kind != SYS_EVENT_MESSAGE || e->size != sizeof m || e->cap == 0) {
+        fail("the second message is not the Input");
+    }
+    memcpy(&m, e->payload, sizeof m);
+    if (m.kind != SYS_BOOT_INPUT) {
+        fail("the second message is not the Input");
+    }
+    cell_event_done();
+    SAY("framebuffer: the Display and the Input are held\n");
     struct sys_display_info info;
     if (cell_display_info(display, &info) != 0) {
         fail("DISPLAY_INFO");
@@ -197,6 +257,13 @@ void cell_main(const struct sys_boot_info* boot) {
             fail("DISPLAY_PRESENT");
         }
         e = cell_event_wait();
+        while (e->kind == SYS_EVENT_INPUT) { /* Bound: the records queued before the frame */
+            struct sys_input in;
+            memcpy(&in, e->payload, sizeof in);
+            cell_event_done();
+            say_input(&in);
+            e = cell_event_wait();
+        }
         if (e->kind != SYS_EVENT_FRAME) {
             fail("not a frame event");
         }

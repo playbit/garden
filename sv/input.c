@@ -3,9 +3,12 @@
  * HID and evdev make /dev/input/event0 and event1; sv opens what is there
  * and reads it in the main loop. A report is a run of events ending in
  * SYN_REPORT: the pointer's axes are gathered and become one move record
- * at the report's end; buttons, wheels and keys are records as they come. */
+ * at the report's end; buttons, wheels and keys are records as they come.
+ * Every record goes to the Input's holder through cell_input, which
+ * coalesces moves and queues the rest (docs/m5.md 3). */
 #include "sv/input.h"
 
+#include "sv/cell.h"
 #include "sv/input_abi.h"
 #include "sv/linux.h"
 #include "sv/mem.h"
@@ -24,15 +27,16 @@ struct device {
 static struct device devices[INPUT_DEVICES_MAX];
 static uint32_t      count;
 static uint8_t       opened[INPUT_DEVICES_MAX]; /* event node i was opened, or looked at */
-static int64_t       scan_fd;                   /* the timerfd of the looks, -1 when done */
-static uint32_t      scans;                     /* looks so far */
-static int           keyboard;                  /* found */
+static int64_t       scan_fd = -1; /* the timerfd of the looks, -1 when done or never */
+static uint32_t      scans;        /* looks so far */
+static int           keyboard;     /* found */
 static int           pointer;
 static uint32_t      width; /* the display's, for the scaling */
 static uint32_t      height;
 static int32_t       pointer_x; /* the pointer, in pixels */
 static int32_t       pointer_y;
 static int           moved; /* an axis changed since the last report */
+static int           said_no_holder;
 
 /* Which event types the device has, a bit per EV_*. */
 static uint32_t event_types(int64_t fd) {
@@ -159,14 +163,33 @@ void input_open(const struct display_mode* mode) {
     scan();
 }
 
-/* Step 1: every record on the console (docs/m5.md 8). */
-static void record_arrived(const struct input_record* r) {
+void input_pointer_set(int32_t x, int32_t y) {
+    pointer_x = x;
+    pointer_y = y;
+}
+
+void input_pointer(int32_t* x, int32_t* y) {
+    *x = pointer_x;
+    *y = pointer_y;
+}
+
+/* Without a holder a record has nowhere to go: the console says so once,
+ * and shows what a holder would have seen. */
+static void say_record(const struct sys_input* r) {
+    if (!said_no_holder) {
+        print_str(SV_STDERR, "sv: input: no holder: records go to the console\n");
+        said_no_holder = 1;
+    }
     print_str(SV_STDERR, "sv: input: ");
     switch (r->kind) {
-        case INPUT_MOVE:   print_str(SV_STDERR, "move"); break;
-        case INPUT_BUTTON: print_str(SV_STDERR, r->value ? "button down " : "button up "); break;
-        case INPUT_WHEEL:  print_str(SV_STDERR, r->code == 0 ? "wheel " : "wheel sideways "); break;
-        case INPUT_KEY:
+        case SYS_INPUT_MOVE: print_str(SV_STDERR, "move"); break;
+        case SYS_INPUT_BUTTON:
+            print_str(SV_STDERR, r->value ? "button down " : "button up ");
+            break;
+        case SYS_INPUT_WHEEL:
+            print_str(SV_STDERR, r->code == 0 ? "wheel " : "wheel sideways ");
+            break;
+        case SYS_INPUT_KEY:
             print_str(
                 SV_STDERR,
                 r->value == 1   ? "key down "
@@ -175,9 +198,9 @@ static void record_arrived(const struct input_record* r) {
             break;
         default: sv_die("bug: an input record of no kind");
     }
-    if (r->kind == INPUT_BUTTON || r->kind == INPUT_KEY) {
+    if (r->kind == SYS_INPUT_BUTTON || r->kind == SYS_INPUT_KEY) {
         print_u64(SV_STDERR, r->code);
-    } else if (r->kind == INPUT_WHEEL) {
+    } else if (r->kind == SYS_INPUT_WHEEL) {
         print_i64(SV_STDERR, r->value);
     }
     print_str(SV_STDERR, " at ");
@@ -185,6 +208,28 @@ static void record_arrived(const struct input_record* r) {
     print_str(SV_STDERR, ",");
     print_i64(SV_STDERR, r->y);
     print_str(SV_STDERR, "\n");
+}
+
+void input_record(const struct sys_input* r) {
+    if (sv_display_holder == NULL) {
+        say_record(r);
+        return;
+    }
+    sv_lock();
+    cell_input(sv_display_holder, r);
+    sv_unlock();
+}
+
+void input_report(void) {
+    if (sv_display_holder == NULL) {
+        return;
+    }
+    uint64_t dropped = cell_input_dropped(sv_display_holder);
+    if (dropped != 0) {
+        print_str(SV_STDERR, "sv: input: ");
+        print_u64(SV_STDERR, dropped);
+        print_str(SV_STDERR, " records dropped: the holder was slow\n");
+    }
 }
 
 /* An axis value scaled from the device's range to 0..size - 1. */
@@ -199,7 +244,7 @@ static int32_t scaled(int32_t v, const struct input_absinfo* a, uint32_t size) {
 }
 
 static void event(struct device* d, const struct input_event* e, uint64_t now) {
-    struct input_record r;
+    struct sys_input r;
     memset(&r, 0, sizeof r);
     r.x = pointer_x;
     r.y = pointer_y;
@@ -217,35 +262,35 @@ static void event(struct device* d, const struct input_event* e, uint64_t now) {
         case EV_SYN:
             if (e->code == SYN_REPORT && moved) {
                 moved = 0;
-                r.kind = INPUT_MOVE;
+                r.kind = SYS_INPUT_MOVE;
                 r.x = pointer_x;
                 r.y = pointer_y;
-                record_arrived(&r);
+                input_record(&r);
             }
             return;
         case EV_KEY:
             if (e->code == BTN_LEFT || e->code == BTN_RIGHT || e->code == BTN_MIDDLE) {
-                r.kind = INPUT_BUTTON;
-                r.code = e->code == BTN_LEFT ? INPUT_BUTTON_LEFT
+                r.kind = SYS_INPUT_BUTTON;
+                r.code = e->code == BTN_LEFT ? SYS_BUTTON_LEFT
                        : e->code == BTN_RIGHT
-                           ? INPUT_BUTTON_RIGHT
-                           : INPUT_BUTTON_MIDDLE;
+                           ? SYS_BUTTON_RIGHT
+                           : SYS_BUTTON_MIDDLE;
                 r.value = e->value != 0;
             } else if (e->code <= KEY_MAX && e->value >= 0 && e->value <= 2) {
-                r.kind = INPUT_KEY;
+                r.kind = SYS_INPUT_KEY;
                 r.code = e->code;
                 r.value = e->value;
             } else {
                 return; /* a key the table does not have */
             }
-            record_arrived(&r);
+            input_record(&r);
             return;
         case EV_REL:
             if (e->code == REL_WHEEL || e->code == REL_HWHEEL) {
-                r.kind = INPUT_WHEEL;
+                r.kind = SYS_INPUT_WHEEL;
                 r.code = e->code == REL_WHEEL ? 0 : 1;
                 r.value = e->value;
-                record_arrived(&r);
+                input_record(&r);
             }
             return;
         default: return; /* misc, led, repeat settings: not input */
@@ -267,6 +312,8 @@ static void input_read(struct device* d) {
     }
 }
 
+int input_script_readable(int64_t fd); /* sv/input_script.c */
+
 int input_readable(int64_t fd) {
     if (fd == scan_fd) {
         uint64_t expiries;
@@ -282,5 +329,5 @@ int input_readable(int64_t fd) {
             return 1;
         }
     }
-    return 0;
+    return input_script_readable(fd);
 }
