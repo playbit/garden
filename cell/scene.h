@@ -39,8 +39,10 @@
 #define SCENE_NODE_TEXT  4 /* the text after the record, with a font resource */
 
 #define SCENE_NODE_ANIMATE 0x1 /* x, y and scroll move to these values over duration_ms */
-#define SCENE_EASE_LINEAR  0
-#define SCENE_EASE_OUT     1
+#define SCENE_NODE_INPUT \
+    0x2 /* the node and its subtree take pointer and key events (docs/m5.md 4) */
+#define SCENE_EASE_LINEAR 0
+#define SCENE_EASE_OUT    1
 
 struct scene_node {              /* 112 bytes, then text_size bytes of UTF-8 for TEXT */
     uint32_t id;                 /* 1..SCENE_NODE_MAX, the client's choice; 0 is the root */
@@ -107,6 +109,9 @@ struct scene_resource {      /* in the RESOURCE message; the bytes are in the ob
 #define SCENE_MSG_INFO     4 /* either way: the request, and the reply with the rest filled */
 #define SCENE_MSG_FRAME    5 /* compositor to client: a frame holding its present is on screen */
 #define SCENE_MSG_REFUSED  6 /* compositor to client: a record or a resource was not taken */
+#define SCENE_MSG_POINTER \
+    7                   /* compositor to client: the pointer over a node of its (docs/m5.md 4) */
+#define SCENE_MSG_KEY 8 /* compositor to client: a key, to the focus */
 
 struct scene_msg_ring {
     uint32_t kind;
@@ -138,6 +143,42 @@ struct scene_msg_frame {
     uint64_t composite_ns; /* what the compositor spent drawing it: the budget's number */
 };
 
+/* The pointer, from the compositor to the client whose node is under it:
+ * the node, and the pointer from the node's origin. A button down makes
+ * the node the focus and holds the target until the button is up. */
+#define SCENE_POINTER_ENTER 1
+#define SCENE_POINTER_LEAVE 2
+#define SCENE_POINTER_MOVE  3
+#define SCENE_POINTER_DOWN  4
+#define SCENE_POINTER_UP    5
+#define SCENE_POINTER_WHEEL 6 /* over a node that asked for input; the steps in value */
+
+struct scene_msg_pointer { /* 40 bytes */
+    uint32_t kind;         /* SCENE_MSG_POINTER */
+    uint32_t what;         /* SCENE_POINTER_* */
+    uint32_t node;         /* the target */
+    uint32_t button;       /* DOWN, UP: SYS_BUTTON_*; WHEEL: 0 vertical, 1 horizontal */
+    int32_t  x, y;         /* the pointer, from the node's origin */
+    int32_t  value;        /* WHEEL: the steps */
+    uint32_t buttons;      /* the buttons held, a bit per SYS_BUTTON_* */
+    uint64_t time_ns;      /* sv's time of the record */
+};
+
+#define SCENE_MOD_SHIFT 1 /* held, as the compositor counts them from the keys */
+#define SCENE_MOD_CTRL  2
+#define SCENE_MOD_ALT   4
+#define SCENE_MOD_META  8
+
+struct scene_msg_key {  /* 32 bytes */
+    uint32_t kind;      /* SCENE_MSG_KEY */
+    uint32_t node;      /* the focus */
+    uint32_t code;      /* the kernel's KEY_* */
+    uint32_t value;     /* 1 down, 0 up, 2 repeat */
+    uint32_t modifiers; /* SCENE_MOD_* */
+    uint32_t reserved;
+    uint64_t time_ns;
+};
+
 #define SCENE_REFUSED_RECORD   1 /* seq names the record; reason the field */
 #define SCENE_REFUSED_RESOURCE 2 /* seq is 0; the bytes did not hash to the name */
 #define SCENE_REFUSED_RING     3 /* the ring's header is not what the client made */
@@ -163,9 +204,11 @@ struct scene_msg_refused {
 
 /* What the compositor sends back, as cell_scene_event hands it over. */
 union scene_reply {
-    uint32_t                 kind; /* SCENE_MSG_FRAME or SCENE_MSG_REFUSED */
+    uint32_t                 kind; /* SCENE_MSG_FRAME, _REFUSED, _POINTER or _KEY */
     struct scene_msg_frame   frame;
     struct scene_msg_refused refused;
+    struct scene_msg_pointer pointer;
+    struct scene_msg_key     key;
 };
 
 /* cell_scene_open, once, with the boot info: the ring made and sent, the
@@ -190,11 +233,17 @@ uint32_t cell_scene_event(union scene_reply* reply);
 /* The runtime's font (cell/font.c), sent as a resource the first time: the
  * hash text nodes name, 32 bytes. After cell_scene_open. */
 const uint8_t* cell_font(void);
+/* The character of a key for a US layout (cell/keymap.c): letters, digits,
+ * the punctuation of the main block and the space, shifted when SHIFT is
+ * among the modifiers; 0 for any other key or modifier. */
+char cell_key_char(uint32_t code, uint32_t modifiers);
 
 _Static_assert(sizeof(struct scene_node) == 112, "a node record is 112 bytes");
 _Static_assert(sizeof(struct scene_ring) == 64, "the ring header is 64 bytes");
 _Static_assert(sizeof(struct scene_record) == 16, "a record header is 16 bytes");
 _Static_assert(sizeof(struct scene_resource) == 72, "a resource is 72 bytes");
 _Static_assert(sizeof(struct scene_msg_frame) == 40, "a frame message is 40 bytes");
+_Static_assert(sizeof(struct scene_msg_pointer) == 40, "a pointer message is 40 bytes");
+_Static_assert(sizeof(struct scene_msg_key) == 32, "a key message is 32 bytes");
 
 #endif /* CELL_SCENE_H */

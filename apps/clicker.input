@@ -1,0 +1,14 @@
+300 move 100 100
+500 down left
+550 up left
+800 move 420 220
+1000 down left
+1050 up left
+1300 move 700 500
+1500 down left
+1550 up left
+1800 key 30 down
+1850 key 30 up
+2100 move 100 100
+2300 down left
+2350 up left

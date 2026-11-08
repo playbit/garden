@@ -255,7 +255,13 @@ anywhere: no packages, no init system, no shell inside the image.
   (`300 move 100 80`, `900 down left`, `1200 wheel 0 -3`, `1500 key 30
   down`), through the same path as the devices: `./run.sh compositor=0
   input=apps/framebuffer.input _build/apps/framebuffer.bin` prints the
-  ten records of apps/framebuffer.input. `compositor=<cell>` gives that cell the Display, which
+  ten records of apps/framebuffer.input. The compositor routes input
+  (docs/m5.md 4): `apps/clicker` beside it with `input=apps/clicker.input`
+  prints every pointer and key message and turns its rects on and off,
+  `apps/typer` with `input=apps/typer.input` types "Hello Garden" into
+  its field; with `display=1` instead the hand does it, four seconds
+  each. Two clickers beside the compositor show that only the tile
+  under the pointer hears. `compositor=<cell>` gives that cell the Display, which
   it finds in the first message on its boot endpoint, and `frames=<n>`
   writes the first n presented frames to `_build/frames/<n>.png` with
   their hashes on the console. `apps/framebuffer` with `compositor=0` presents

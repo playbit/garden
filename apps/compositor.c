@@ -66,6 +66,7 @@ struct walk_entry {
     uint16_t    id;     /* the node to draw, 0 for nothing */
     int64_t     ox, oy; /* its parent's origin, scroll included */
     struct clip k;
+    uint8_t     input; /* an ancestor asked for input (the hit test's) */
 };
 
 struct stat {
@@ -75,11 +76,28 @@ struct stat {
 static struct resource resources[SCENE_RESOURCE_MAX];
 static uint32_t        resource_count;
 
-static struct client           clients[SCENE_CLIENTS_MAX];
-static uint32_t                seen; /* clients that appeared: the number of tiles */
-static int64_t                 display;
-static int64_t                 input; /* the Input: its records are counted until step 3 */
-static uint64_t                input_records;
+static struct client clients[SCENE_CLIENTS_MAX];
+static uint32_t      seen; /* clients that appeared: the number of tiles */
+static int64_t       display;
+static int64_t       input; /* the Input: its records are counted until step 3 */
+static uint64_t      input_records;
+
+/* The pointer and who hears about it (docs/m5.md 4). */
+struct hit {
+    struct client* c; /* NULL for none */
+    uint32_t       node;
+    int64_t        ox, oy; /* the node's origin on the display */
+};
+static int32_t                 pointer_x, pointer_y;
+static uint32_t                buttons_held; /* a bit per SYS_BUTTON_* */
+static uint32_t                modifiers;    /* SCENE_MOD_*, from the keys held */
+static struct hit              target;       /* under the pointer */
+static struct hit              grab;         /* held by a button: the target until it is up */
+static struct hit              focus;        /* the last click: keys go here */
+static uint64_t                input_sent;   /* pointer and key messages */
+static uint64_t                input_lost;   /* of those, refused by a client's full queue */
+static uint8_t                 cursor_shown; /* from the first record on */
+static void                    forget_client(const struct client* c);
 static struct sys_display_info mode;
 static uint32_t*               buf[BUFFERS];
 static uint32_t                composited; /* frames composited so far */
@@ -414,7 +432,9 @@ static uint32_t node_put(struct client* c, const struct scene_node* r, const uin
         }
         resource = (uint32_t)(res - resources) + 1;
     }
-    if ((r->flags & ~(uint32_t)SCENE_NODE_ANIMATE) != 0 || r->easing > SCENE_EASE_OUT) {
+    if ((r->flags & ~(uint32_t)(SCENE_NODE_ANIMATE | SCENE_NODE_INPUT)) != 0
+        || r->easing > SCENE_EASE_OUT)
+    {
         return SCENE_REASON_KIND;
     }
     if (r->text_size > SCENE_TEXT_MAX || (r->kind != SCENE_NODE_TEXT && r->text_size != 0)) {
@@ -482,6 +502,7 @@ static void drop_client(struct client* c) {
     refuse(c, SCENE_REFUSED_RING, 0, 0);
     c->dropped = 1;
     c->root_first_child = 0;
+    forget_client(c);
     memset(c->nodes, 0, sizeof c->nodes);
     dirty = 1;
 }
@@ -732,6 +753,94 @@ static void draw_text(
     }
 }
 
+/* The cursor: an arrow of 11 x 19, '#' black, '.' white, drawn last over
+ * every tile at the pointer, so that a scripted frame has it too. */
+static const char* const cursor[19] = {
+    "#          ", "##         ", "#.#        ", "#..#       ", "#...#      ",
+    "#....#     ", "#.....#    ", "#......#   ", "#.......#  ", "#........# ",
+    "#.....#####", "#..#..#    ", "#.# #..#   ", "##  #..#   ", "#    #..#  ",
+    "     #..#  ", "      ##   ", "           ", "           ",
+};
+
+static void draw_cursor(uint32_t* px) {
+    uint32_t stride = mode.pitch / 4;
+    for (uint32_t r = 0; r < 19; r++) {
+        int64_t y = pointer_y + r;
+        if (y < 0 || y >= mode.h) {
+            continue;
+        }
+        for (uint32_t cc = 0; cc < 11; cc++) {
+            int64_t x = pointer_x + cc;
+            char    ch = cursor[r][cc];
+            if (ch == ' ' || x < 0 || x >= mode.w) {
+                continue;
+            }
+            px[(uint64_t)y * stride + x] = ch == '#' ? 0xFF000000u : 0xFFFFFFFFu;
+        }
+    }
+}
+
+/* The topmost node under (x, y) that takes input, and its origin: the
+ * last such hit in drawing order, through the clips; none when there is
+ * none. A node takes input when it or an ancestor has the flag; a group
+ * is hit by its box when it has one, text by its glyphs' cells. */
+static void hit_test(int64_t x, int64_t y, struct hit* h) {
+    memset(h, 0, sizeof *h);
+    uint32_t tiles = seen == 0 ? 1 : seen;
+    uint32_t tile_w = mode.w / tiles;
+    if (x < 0 || y < 0 || x >= (int64_t)tile_w * tiles || y >= mode.h) {
+        return;
+    }
+    struct client* c = &clients[x / tile_w];
+    if (!c->used || c->gone || c->dropped) {
+        return;
+    }
+    struct clip tile = {
+        (int64_t)(x / tile_w) * tile_w, 0, (int64_t)(x / tile_w + 1) * tile_w, mode.h
+    };
+    static struct walk_entry stack[2 * (SCENE_DEPTH_MAX + 2)];
+    uint32_t                 sp = 0;
+    stack[sp++] = (struct walk_entry){ c->root_first_child, tile.x0, tile.y0, tile, 0 };
+    while (sp != 0) { /* Bound: every node of the tree once */
+        struct walk_entry e = stack[--sp];
+        if (e.id == 0) {
+            continue;
+        }
+        const struct node* nd = &c->nodes[e.id - 1];
+        int64_t            nx = e.ox + nd->cur_x;
+        int64_t            ny = e.oy + nd->cur_y;
+        uint8_t            input = e.input || (nd->n.flags & SCENE_NODE_INPUT) != 0;
+        int64_t            w = nd->n.w;
+        int64_t            hh = nd->n.h;
+        if (nd->n.kind == SCENE_NODE_TEXT) {
+            const struct scene_resource* f = &resources[nd->resource - 1].r;
+            w = (int64_t)nd->n.text_size * f->cell_w;
+            hh = f->cell_h;
+        }
+        if (input && x >= nx && y >= ny && x < nx + w && y < ny + hh && x >= e.k.x0 && x < e.k.x1
+            && y >= e.k.y0 && y < e.k.y1)
+        {
+            h->c = c;
+            h->node = e.id;
+            h->ox = nx;
+            h->oy = ny;
+        }
+        cell_assert(sp + 2 <= sizeof stack / sizeof stack[0]);
+        stack[sp++] = (struct walk_entry){ nd->next_sibling, e.ox, e.oy, e.k, e.input };
+        if (nd->n.kind == SCENE_NODE_GROUP) {
+            struct clip k = e.k;
+            if (nd->n.w != 0 && nd->n.h != 0) {
+                k.x0 = max64(k.x0, nx);
+                k.y0 = max64(k.y0, ny);
+                k.x1 = min64(k.x1, nx + nd->n.w);
+                k.y1 = min64(k.y1, ny + nd->n.h);
+            }
+            stack[sp++] =
+                (struct walk_entry){ nd->first_child, nx + nd->cur_sx, ny + nd->cur_sy, k, input };
+        }
+    }
+}
+
 /* One client's tree into its tile: depth first with an explicit stack,
  * a node before its children, the children in order, then the next
  * sibling; a group moves and scrolls its children and clips them when
@@ -739,7 +848,7 @@ static void draw_text(
 static void walk(struct client* c, uint32_t* px, const struct clip* tile) {
     static struct walk_entry stack[2 * (SCENE_DEPTH_MAX + 2)];
     uint32_t                 sp = 0;
-    stack[sp++] = (struct walk_entry){ c->root_first_child, tile->x0, tile->y0, *tile };
+    stack[sp++] = (struct walk_entry){ c->root_first_child, tile->x0, tile->y0, *tile, 0 };
     while (sp != 0) { /* Bound: every node of the tree once */
         struct walk_entry e = stack[--sp];
         if (e.id == 0) {
@@ -756,7 +865,7 @@ static void walk(struct client* c, uint32_t* px, const struct clip* tile) {
             draw_text(px, &e.k, x, y, nd, &resources[nd->resource - 1]);
         }
         cell_assert(sp + 2 <= sizeof stack / sizeof stack[0]);
-        stack[sp++] = (struct walk_entry){ nd->next_sibling, e.ox, e.oy, e.k };
+        stack[sp++] = (struct walk_entry){ nd->next_sibling, e.ox, e.oy, e.k, 0 };
         if (nd->n.kind == SCENE_NODE_GROUP) {
             struct clip k = e.k;
             if (nd->n.w != 0 && nd->n.h != 0) {
@@ -765,7 +874,8 @@ static void walk(struct client* c, uint32_t* px, const struct clip* tile) {
                 k.x1 = min64(k.x1, x + nd->n.w);
                 k.y1 = min64(k.y1, y + nd->n.h);
             }
-            stack[sp++] = (struct walk_entry){ nd->first_child, x + nd->cur_sx, y + nd->cur_sy, k };
+            stack[sp++] =
+                (struct walk_entry){ nd->first_child, x + nd->cur_sx, y + nd->cur_sy, k, 0 };
         }
     }
 }
@@ -825,6 +935,9 @@ static void render(uint32_t* px, uint64_t f) {
         struct clip tile = { (int64_t)i * tile_w, 0, (int64_t)(i + 1) * tile_w, mode.h };
         walk(c, px, &tile);
     }
+    if (cursor_shown) {
+        draw_cursor(px);
+    }
 }
 
 static void composite(void) {
@@ -880,6 +993,144 @@ static void on_frame(const struct sys_event* e) {
             clients[i].in_frame = 0;
             send_or_say(&clients[i], &f, sizeof f, "a frame message");
         }
+    }
+}
+
+/* ---- Input (docs/m5.md 4) -------------------------------------------------- */
+
+static int same_hit(const struct hit* a, const struct hit* b) {
+    return a->c == b->c && a->node == b->node;
+}
+
+/* A message to a client, never a wait: a full queue loses it, counted. */
+static void send_input(struct client* c, const void* m, uint64_t size) {
+    input_sent++;
+    if (cell_msg_send(c->endpoint, m, size, 0, 0) != 0) {
+        input_lost++;
+    }
+}
+
+static void pointer_message(
+    const struct hit* h, uint32_t what, uint32_t button, int32_t value, uint64_t time_ns) {
+    if (h->c == NULL) {
+        return;
+    }
+    struct scene_msg_pointer m;
+    memset(&m, 0, sizeof m);
+    m.kind = SCENE_MSG_POINTER;
+    m.what = what;
+    m.node = h->node;
+    m.button = button;
+    m.x = (int32_t)(pointer_x - h->ox);
+    m.y = (int32_t)(pointer_y - h->oy);
+    m.value = value;
+    m.buttons = buttons_held;
+    m.time_ns = time_ns;
+    send_input(h->c, &m, sizeof m);
+}
+
+/* The modifiers from the keys held: the kernel's codes for the shifts, controls, alts and metas. */
+static void modifier(uint32_t code, int down) {
+    uint32_t bit =
+        code == 42 || code == 54    ? SCENE_MOD_SHIFT
+        : code == 29 || code == 97  ? SCENE_MOD_CTRL
+        : code == 56 || code == 100 ? SCENE_MOD_ALT
+        : code == 125 || code == 126
+            ? SCENE_MOD_META
+            : 0;
+    if (down) {
+        modifiers |= bit;
+    } else {
+        modifiers &= ~bit;
+    }
+}
+
+/* A record from the Input: the pointer moved, so the cursor and the target
+ * follow; a button makes the target the grab and the focus; a key goes to
+ * the focus; the wheel to the target. */
+static void on_input(const struct sys_event* e) {
+    struct sys_input r;
+    memcpy(&r, e->payload, sizeof r);
+    input_records++;
+    cursor_shown = 1;
+    pointer_x = r.x;
+    pointer_y = r.y;
+    switch (r.kind) {
+        case SYS_INPUT_MOVE: {
+            dirty = 1; /* the cursor */
+            if (grab.c != NULL) {
+                pointer_message(&grab, SCENE_POINTER_MOVE, 0, 0, r.time_ns);
+                return;
+            }
+            struct hit h;
+            hit_test(pointer_x, pointer_y, &h);
+            if (!same_hit(&h, &target)) {
+                pointer_message(&target, SCENE_POINTER_LEAVE, 0, 0, r.time_ns);
+                target = h;
+                pointer_message(&target, SCENE_POINTER_ENTER, 0, 0, r.time_ns);
+            } else {
+                target = h; /* the origin may have moved */
+            }
+            pointer_message(&target, SCENE_POINTER_MOVE, 0, 0, r.time_ns);
+            return;
+        }
+        case SYS_INPUT_BUTTON:
+            if (r.code < SYS_BUTTON_LEFT || r.code > SYS_BUTTON_RIGHT) {
+                fail("a button that is not one");
+            }
+            if (r.value) {
+                buttons_held |= 1u << r.code;
+                if (grab.c == NULL) {
+                    hit_test(pointer_x, pointer_y, &grab);
+                    target = grab;
+                }
+                if (grab.c != NULL) {
+                    focus = grab;
+                }
+                pointer_message(&grab, SCENE_POINTER_DOWN, r.code, 0, r.time_ns);
+            } else {
+                buttons_held &= ~(1u << r.code);
+                pointer_message(&grab, SCENE_POINTER_UP, r.code, 0, r.time_ns);
+                if (buttons_held == 0) {
+                    memset(&grab, 0, sizeof grab);
+                }
+            }
+            return;
+        case SYS_INPUT_WHEEL: {
+            struct hit* h = grab.c != NULL ? &grab : &target;
+            pointer_message(h, SCENE_POINTER_WHEEL, r.code, r.value, r.time_ns);
+            return;
+        }
+        case SYS_INPUT_KEY: {
+            modifier(r.code, r.value != 0);
+            if (focus.c == NULL) {
+                return;
+            }
+            struct scene_msg_key m;
+            memset(&m, 0, sizeof m);
+            m.kind = SCENE_MSG_KEY;
+            m.node = focus.node;
+            m.code = r.code;
+            m.value = (uint32_t)r.value;
+            m.modifiers = modifiers;
+            m.time_ns = r.time_ns;
+            send_input(focus.c, &m, sizeof m);
+            return;
+        }
+        default: fail("an input record of no kind");
+    }
+}
+
+/* A client that goes takes its target, grab and focus with it. */
+static void forget_client(const struct client* c) {
+    if (target.c == c) {
+        memset(&target, 0, sizeof target);
+    }
+    if (grab.c == c) {
+        memset(&grab, 0, sizeof grab);
+    }
+    if (focus.c == c) {
+        memset(&focus, 0, sizeof focus);
     }
 }
 
@@ -941,6 +1192,7 @@ static void boot_message(const struct sys_event* e) {
                 if (clients[i].used && clients[i].cell == m.cell) {
                     clients[i].gone = 1;
                     clients[i].presented = 0;
+                    forget_client(&clients[i]);
                 }
             }
             dirty = 1; /* the next frame's tile is empty */
@@ -1006,7 +1258,7 @@ static void handle(const struct sys_event* e, int64_t boot_cap) {
     if (e->kind == SYS_EVENT_FRAME) {
         on_frame(e);
     } else if (e->kind == SYS_EVENT_INPUT) {
-        input_records++; /* routed from step 3 on (docs/m5.md 4) */
+        on_input(e);
     } else if (e->kind != SYS_EVENT_MESSAGE) {
         fail("an event that is neither a frame nor a message");
     } else if (e->endpoint == (uint64_t)boot_cap) {
@@ -1052,7 +1304,11 @@ static void summary(void) {
     put_u64(resource_count);
     SAY(" resources, ");
     put_u64(input_records);
-    SAY(" input records\n");
+    SAY(" input records, ");
+    put_u64(input_sent);
+    SAY(" pointer and key messages, ");
+    put_u64(input_lost);
+    SAY(" lost to full queues\n");
 }
 
 void cell_main(const struct sys_boot_info* boot) {

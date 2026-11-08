@@ -1,0 +1,149 @@
+/* apps/typer: a client that types (docs/m5.md 6). One field, a rect that
+ * asks for input with a text node in it; a click gives it the focus, and
+ * keys become characters through the runtime's keymap, backspace takes
+ * one back, and the line is put again on every change. Every key message
+ * is printed. It presents once per frame for four seconds, then exits
+ * saying what the field holds.
+ *   ./run.sh compositor=0 input=apps/typer.input frames=250 _build/apps/compositor.bin
+ * _build/apps/typer.bin */
+#include "cell/cell.h"
+
+#define SAY(s) cell_write(s, sizeof s - 1)
+#define FRAMES 240
+
+static const uint8_t* font;
+static char           field[SCENE_TEXT_MAX];
+static uint32_t       length;
+static uint32_t       key_messages;
+
+static void put_u64(uint64_t v) {
+    char     buf[20];
+    uint64_t i = sizeof buf;
+    do {
+        buf[--i] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v != 0);
+    cell_write(buf + i, sizeof buf - i);
+}
+
+static void fail(const char* what) {
+    SAY("typer: FAILED: ");
+    uint64_t n = 0;
+    while (what[n] != 0) {
+        n++;
+    }
+    cell_write(what, n);
+    SAY("\n");
+    cell_exit(1);
+}
+
+static void put(const struct scene_node* n) {
+    if (cell_node_put(n) <= 0) {
+        fail("NODE_PUT into the ring");
+    }
+}
+
+static void text(
+    uint32_t id, uint32_t parent, int32_t x, int32_t y, uint32_t color, const char* s, uint32_t n) {
+    struct {
+        struct scene_node n;
+        char              text[SCENE_TEXT_MAX];
+    } t;
+    memset(&t.n, 0, sizeof t.n);
+    t.n.id = id;
+    t.n.parent = parent;
+    t.n.kind = SCENE_NODE_TEXT;
+    t.n.x = x;
+    t.n.y = y;
+    t.n.color = color;
+    memcpy(t.n.resource, font, sizeof t.n.resource);
+    memcpy(t.text, s, n);
+    t.n.text_size = n;
+    put(&t.n);
+}
+
+static void key(const struct scene_msg_key* k) {
+    key_messages++;
+    SAY("typer: key ");
+    put_u64(k->code);
+    if (k->value == 1) {
+        SAY(" down");
+    } else if (k->value == 0) {
+        SAY(" up");
+    } else {
+        SAY(" repeat");
+    }
+    SAY(", modifiers ");
+    put_u64(k->modifiers);
+    SAY("\n");
+    if (k->value == 0) {
+        return;
+    }
+    if (k->code == 14) { /* KEY_BACKSPACE */
+        if (length != 0) {
+            length--;
+        }
+    } else {
+        char c = cell_key_char(k->code, k->modifiers);
+        if (c == 0 || length == sizeof field) {
+            return;
+        }
+        field[length++] = c;
+    }
+    text(3, 2, 8, 12, 0xFF202020u, field, length);
+}
+
+void cell_main(const struct sys_boot_info* boot) {
+    struct scene_msg_info info;
+    if (cell_scene_open(boot, &info) != 0) {
+        fail("opening the scene: run with compositor=0 and the compositor first");
+    }
+    font = cell_font();
+    struct scene_node n;
+    memset(&n, 0, sizeof n);
+    n.id = 1; /* the background */
+    n.kind = SCENE_NODE_RECT;
+    n.w = info.w;
+    n.h = info.h;
+    n.color = 0xFF202428u;
+    put(&n);
+    memset(&n, 0, sizeof n);
+    n.id = 2; /* the field */
+    n.kind = SCENE_NODE_RECT;
+    n.flags = SCENE_NODE_INPUT;
+    n.x = 40;
+    n.y = 60;
+    n.w = 600;
+    n.h = 40;
+    n.color = 0xFFE8E8E8u;
+    put(&n);
+    text(3, 2, 8, 12, 0xFF202020u, field, 0);
+    static const char hint[] = "click the field and type; backspace takes one back";
+    text(4, 0, 40, 120, 0xFFA0A8B0u, hint, sizeof hint - 1);
+    for (uint32_t f = 0; f < FRAMES; f++) {
+        if (cell_present() != 0) {
+            fail("PRESENT");
+        }
+        for (;;) { /* Bound: the compositor answers every present with a frame */
+            union scene_reply r;
+            uint32_t          kind = cell_scene_event(&r);
+            if (kind == SCENE_MSG_FRAME) {
+                break;
+            }
+            if (kind == SCENE_MSG_POINTER) {
+                if (r.pointer.what == SCENE_POINTER_DOWN) {
+                    SAY("typer: the field was clicked\n");
+                }
+            } else if (kind == SCENE_MSG_KEY) {
+                key(&r.key);
+            } else if (kind == SCENE_MSG_REFUSED) {
+                fail("the compositor refused something");
+            }
+        }
+    }
+    SAY("typer: ");
+    put_u64(key_messages);
+    SAY(" key messages; the field says \"");
+    cell_write(field, length);
+    SAY("\"\n");
+}
