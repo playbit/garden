@@ -2,14 +2,15 @@
  * asks for input with a text node in it; a click gives it the focus, and
  * keys become characters through the runtime's keymap, backspace takes
  * one back, and the line is put again on every change. Every key message
- * is printed. It presents once per frame for four seconds, then exits
- * saying what the field holds.
+ * is printed. It presents once per frame for four seconds of the
+ * display's period, 240 frames at 60 Hz, 480 at 120, then exits saying
+ * what the field holds.
  *   ./run.sh compositor=0 input=apps/typer.input frames=250 _build/apps/compositor.bin
  * _build/apps/typer.bin */
 #include "cell/cell.h"
 
-#define SAY(s) cell_write(s, sizeof s - 1)
-#define FRAMES 240
+#define SAY(s)  cell_write(s, sizeof s - 1)
+#define SECONDS 4 /* of the display's frames: the script fits in them */
 
 static const uint8_t* font;
 static char           field[SCENE_TEXT_MAX];
@@ -120,7 +121,11 @@ void cell_main(const struct sys_boot_info* boot) {
     text(3, 2, 8, 12, 0xFF202020u, field, 0);
     static const char hint[] = "click the field and type; backspace takes one back";
     text(4, 0, 40, 120, 0xFFA0A8B0u, hint, sizeof hint - 1);
-    for (uint32_t f = 0; f < FRAMES; f++) {
+    if (info.period_ns == 0) {
+        fail("a period of zero");
+    }
+    uint32_t frames = (uint32_t)((SECONDS * 1000000000ull + info.period_ns / 2) / info.period_ns);
+    for (uint32_t f = 0; f < frames; f++) {
         if (cell_present() != 0) {
             fail("PRESENT");
         }

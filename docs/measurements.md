@@ -1223,7 +1223,9 @@ Same machine as above; the screen the built-in display, 120 Hz, scale 2.
 which at 120 Hz are two: the scripted clicker on the device heard 12 of
 its 16 messages before it exited. The scripts are headless at 60 Hz and
 unchanged; a hand on the window gets two seconds until the two apps
-count time instead of frames.
+count time instead of frames. (They do since the next change: four
+seconds of the display's period from the info message, 240 frames at
+60 Hz as before, 480 at 120; the scripted runs' hashes are the same.)
 
 ## 2026-11-08, vzrun step 3, the presents on the screen
 

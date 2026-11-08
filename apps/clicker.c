@@ -3,17 +3,18 @@
  * under them says which was clicked last and when, from the message's
  * time. Every pointer and key message it gets is printed, so that a
  * scripted run's console is a transcript and its frames are the state.
- * It presents once per frame for four seconds, then exits.
+ * It presents once per frame for four seconds of the display's period,
+ * 240 frames at 60 Hz, 480 at 120, then exits.
  *   ./run.sh compositor=0 input=apps/clicker.input frames=250 _build/apps/compositor.bin
  * _build/apps/clicker.bin */
 #include "cell/cell.h"
 
-#define SAY(s) cell_write(s, sizeof s - 1)
-#define ROWS   3
-#define COLS   4
-#define RECT_W 120
-#define RECT_H 80
-#define FRAMES 240
+#define SAY(s)  cell_write(s, sizeof s - 1)
+#define ROWS    3
+#define COLS    4
+#define RECT_W  120
+#define RECT_H  80
+#define SECONDS 4 /* of the display's frames: the scripts fit in them */
 
 static const uint8_t* font;
 static uint8_t        on[ROWS * COLS];
@@ -177,7 +178,11 @@ void cell_main(const struct sys_boot_info* boot) {
         rect(i);
     }
     line(0, 0);
-    for (uint32_t f = 0; f < FRAMES; f++) {
+    if (info.period_ns == 0) {
+        fail("a period of zero");
+    }
+    uint32_t frames = (uint32_t)((SECONDS * 1000000000ull + info.period_ns / 2) / info.period_ns);
+    for (uint32_t f = 0; f < frames; f++) {
         if (cell_present() != 0) {
             fail("PRESENT");
         }
