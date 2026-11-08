@@ -469,24 +469,17 @@ flowchart LR
   photo are gone together: the transaction held across three spaces.
 - **`apps/kvbench`**: the numbers of acceptance 5.
 
-## 7) K2 and K3, direction
+## 7) K2 and K3
 
-- **K2, the tree.** kvdb's encoding over the map, unchanged in shape: user
-  keys under a leading 0x00, branch nodes of the prolly tree under their
-  level byte, the metadata entry at 0x80, replica-local entries at 0x81; a
-  boundary when one hash byte is below 256 over the branching factor;
-  tombstones with the deletion's clock; hybrid logical clocks whose time
-  comes through the ring (`CLOCK`, docs/concurrency.md 5.2), since the
-  engine is sans-io as kvdb's is. The hash is keyed SHA-256 on the
-  instructions `lib/sha256.c` already has in every cell, not BLAKE3
-  (decision 11), so the wire format is Garden's own. **Diff and merge
-  between two forks** is kvdb's pull walk run between two roots of one
-  store in memory: equal branch hashes prune, differing leaves go to the
-  resolver, last writer wins by clock unless the app says otherwise. K1
-  preserves what K2 needs: keys of up to 511 bytes with any leading byte,
-  values to 1 MiB (kvdb frames 64 MiB; K2 says what a larger value does,
-  likely a space by id), and roots that are cheap, since a merge is a
-  write transaction on one of them.
+- **K2, the tree**, is specified in [docs/kvt.md](kvt.md): kvdb's
+  Merkle-ized prolly tree as entries of the map under a level byte, keyed
+  SHA-256, hybrid logical clocks over a wall clock `sv` gives through the
+  ring, tombstones, a diff between two roots of one store that is an
+  iterator and a merge that is last writer wins by clock. K1 preserves
+  what it needs: keys of up to 511 bytes with any leading byte, values to
+  1 MiB, and roots that are cheap, since a merge is a write transaction
+  on one of them; it gains one call, `kv_put2`, a put whose value is two
+  parts.
 - **K3, sync.** The same walk over a transport between two Gardens, and
   the questions K1 and K2 do not answer: the transport (a cell has no
   network; M6's agent port is a byte stream to the Mac, and a Pi's host has

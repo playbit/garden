@@ -445,9 +445,9 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
    memory objects and the scene tree, and `garden`, the Mac program that
    speaks MCP for it. The specification is in [docs/m6.md](docs/m6.md).
 7. **K1, K2, K3** The key-value store on a space: the copy-on-write B+tree
-   with snapshots and forks as a library in the cell runtime, kvdb's prolly
-   tree on it for diff and merge, sync between Gardens. The specification
-   is in [docs/kv.md](docs/kv.md).
+   with snapshots and forks as a library in the cell runtime
+   ([docs/kv.md](docs/kv.md), done), kvdb's prolly tree on it for diff and
+   merge ([docs/kvt.md](docs/kvt.md)), sync between Gardens.
 8. **M7** GPU surface nodes with the WebGPU subset over host Vulkan; WGSL
    compiler.
 9. **Process mode** for the cell ABI (same binary runs as a host process with
