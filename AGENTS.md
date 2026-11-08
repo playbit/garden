@@ -247,9 +247,11 @@ anywhere: no packages, no init system, no shell inside the image.
   (docs/m4.md 2); the window shows at most 30 frames a second, which is
   Virtualization.framework's (docs/m4.md 9, decision 17), while the
   cell's frames are on the device at 60. With the window come the Mac's
-  keyboard and pointer as USB devices, which `sv` finds by name at boot
-  and gives to the compositor as the Input with the Display; `apps/framebuffer`
-  prints every record it gets as the holder (docs/m5.md 2 and 3).
+  keyboard and pointer, as records on a port of a virtio console
+  device that `vzrun`'s own view writes (docs/vzrun.md 2), which `sv`
+  finds at boot and gives to the compositor as the Input with the
+  Display; `apps/framebuffer` prints every record it gets as the holder
+  (docs/m5.md 2 and 3).
   `input=<file>` before the images replays a text file on the share,
   one event per line with its time in milliseconds from `sv`'s start
   (`300 move 100 80`, `900 down left`, `1200 wheel 0 -3`, `1500 key 30

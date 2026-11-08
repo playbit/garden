@@ -21,7 +21,14 @@
 struct device {
     int64_t              fd;
     int                  has_abs; /* a pointer: ABS_X and ABS_Y */
+    int                  port; /* vzrun's input port: 8-byte records, no time (docs/vzrun.md 2) */
     struct input_absinfo x, y;
+};
+
+struct port_event { /* a record on the port */
+    uint16_t type;
+    uint16_t code;
+    int32_t  value;
 };
 
 static struct device devices[INPUT_DEVICES_MAX];
@@ -115,9 +122,47 @@ static void look(uint32_t i) {
     sv_watch(fd);
 }
 
+/* The port of the console device vzrun writes the Mac's events to, if
+ * there is one: /dev/vport<n>p0, where n is the virtio device's index
+ * among every virtio device of the guest, so the first ten are tried.
+ * It is a keyboard and a pointer in one, the pointer's axes 0..32767. */
+static void look_port(void) {
+    for (uint32_t i = 0; i < 10 && count < INPUT_DEVICES_MAX;
+         i++) { /* Bound: virtio devices 0 to 9 */
+        char path[] = "/dev/vport0p0";
+        path[sizeof path - 4] = (char)('0' + i);
+        int64_t fd = linux_openat(
+            LINUX_AT_FDCWD, path, LINUX_O_RDONLY | LINUX_O_NONBLOCK | LINUX_O_CLOEXEC);
+        if (fd == -LINUX_ENOENT || fd == -LINUX_ENXIO) {
+            continue; /* no such device, or the serial console's own port, which is hvc0's */
+        }
+        if (fd < 0) {
+            sv_die("input: cannot open the console port");
+        }
+        struct device* d = &devices[count];
+        memset(d, 0, sizeof *d);
+        d->fd = fd;
+        d->port = 1;
+        d->has_abs = 1;
+        d->x.maximum = 32767;
+        d->y.maximum = 32767;
+        print_str(SV_STDERR, "sv: input: ");
+        print_str(SV_STDERR, path + 5);
+        print_str(SV_STDERR, ": the Mac's keyboard and pointer, over the console port\n");
+        keyboard = 1;
+        pointer = 1;
+        count++;
+        sv_watch(fd);
+        return;
+    }
+}
+
 /* Every node not looked at yet; the scan's timer is stopped once both
  * are found or the tries are spent. */
 static void scan(void) {
+    if (!keyboard) {
+        look_port();
+    }
     for (uint32_t i = 0; i < INPUT_DEVICES_MAX; i++) {
         if (!opened[i]) {
             look(i);
@@ -299,8 +344,29 @@ static void event(struct device* d, const struct input_event* e, uint64_t now) {
 
 static void input_read(struct device* d) {
     static struct input_event events[EVENTS_MAX];
+    static struct port_event  records[EVENTS_MAX];
     uint64_t                  now = sv_now_ns();
-    int64_t                   n = linux_read(d->fd, events, sizeof events);
+    if (d->port) { /* the port's records, each made an event of */
+        int64_t n = linux_read(d->fd, records, sizeof records);
+        if (n == -LINUX_EAGAIN) {
+            return;
+        }
+        if (n < 0 || n % (int64_t)sizeof records[0] != 0) {
+            sv_die("input: a read of the port failed, or gave a part of a record");
+        }
+        for (int64_t k = 0; k < n / (int64_t)sizeof records[0]; k++) { /* Bound: EVENTS_MAX */
+            struct input_event e = {
+                .sec = 0,
+                .usec = 0,
+                .type = records[k].type,
+                .code = records[k].code,
+                .value = records[k].value
+            };
+            event(d, &e, now);
+        }
+        return;
+    }
+    int64_t n = linux_read(d->fd, events, sizeof events);
     if (n == -LINUX_EAGAIN) {
         return;
     }

@@ -67,11 +67,12 @@
 #define LINUX_CLONE_SYSVSEM   0x40000
 #define LINUX_CLONE_SETTLS    0x80000 /* TPIDR_EL0 of the child = the tls argument */
 #define LINUX_ENOENT          2       /* <asm-generic/errno-base.h> */
-#define LINUX_EAGAIN          11      /* <asm-generic/errno-base.h> */
-#define LINUX_EINTR           4       /* <asm-generic/errno-base.h> */
-#define LINUX_ENOEXEC         8       /* <asm-generic/errno-base.h> */
-#define LINUX_EFAULT          14      /* <asm-generic/errno-base.h> */
-#define LINUX_ENOSYS          38      /* <asm-generic/errno.h> */
+#define LINUX_ENXIO           6 /* <asm-generic/errno-base.h>: a console port that is the console */
+#define LINUX_EAGAIN          11 /* <asm-generic/errno-base.h> */
+#define LINUX_EINTR           4  /* <asm-generic/errno-base.h> */
+#define LINUX_ENOEXEC         8  /* <asm-generic/errno-base.h> */
+#define LINUX_EFAULT          14 /* <asm-generic/errno-base.h> */
+#define LINUX_ENOSYS          38 /* <asm-generic/errno.h> */
 /* <linux/fs.h>: _IOR(0x12, 114, size_t), a block device's size in bytes. */
 #define LINUX_BLKGETSIZE64 0x80081272
 /* The auxiliary vector after envp's NULL: (type, value) pairs ending at

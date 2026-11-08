@@ -49,6 +49,7 @@ guard let cpus = Int(args[5]), cpus > 0 else { fail("cpus: not a positive number
 var shareDir: String? = nil
 var diskPath: String? = nil
 var displaySize: (width: Int, height: Int)? = nil
+var inputPipe: Pipe? = nil // the input port's pipe, made with the window (docs/vzrun.md 2)
 for arg in args.dropFirst(6) {
     if arg.hasPrefix("share=") {
         shareDir = String(arg.dropFirst("share=".count))
@@ -124,16 +125,140 @@ if let size = displaySize {
         VZVirtioGraphicsScanoutConfiguration(widthInPixels: size.width, heightInPixels: size.height)
     ]
     config.graphicsDevices = [graphics]
-    // With the window, the Mac's keyboard and pointer: a USB keyboard and
-    // a USB pointing device that reports absolute coordinates, which the
-    // guest's HID and evdev give sv as /dev/input/eventN (docs/m5.md 2).
-    config.keyboards = [VZUSBKeyboardConfiguration()]
-    config.pointingDevices = [VZUSBScreenCoordinatePointingDeviceConfiguration()]
+    // With the window, the Mac's keyboard and pointer: the view's events
+    // as evdev-shaped records on a port of a virtio console device, which
+    // sv reads as /dev/vport<n>p0 (docs/vzrun.md 2).
+    let pipe = Pipe()
+    inputPipe = pipe
+    let port = VZVirtioConsolePortConfiguration()
+    port.name = "garden-input"
+    port.attachment = VZFileHandleSerialPortAttachment(
+        fileHandleForReading: pipe.fileHandleForReading, fileHandleForWriting: nil)
+    let consoleDevice = VZVirtioConsoleDeviceConfiguration()
+    consoleDevice.ports[0] = port
+    config.consoleDevices = [consoleDevice]
 }
 do {
     try config.validate()
 } catch {
     fail("configuration rejected: \(error.localizedDescription)")
+}
+
+// The input port's records: evdev's shape without its time, 8 bytes each
+// (docs/vzrun.md 2); a report is some of them and an EV_SYN.
+let EV_SYN: UInt16 = 0, EV_KEY: UInt16 = 1, EV_REL: UInt16 = 2, EV_ABS: UInt16 = 3
+let BTN_LEFT: UInt16 = 0x110, BTN_RIGHT: UInt16 = 0x111, BTN_MIDDLE: UInt16 = 0x112
+let REL_HWHEEL: UInt16 = 6, REL_WHEEL: UInt16 = 8
+let ABS_X: UInt16 = 0, ABS_Y: UInt16 = 1
+let axisMax = 32767.0
+
+// The Mac's virtual key codes of a US keyboard to the kernel's KEY_* numbers.
+let keyCodes: [UInt16: UInt16] = [
+    0: 30, 1: 31, 2: 32, 3: 33, 4: 35, 5: 34, 6: 44, 7: 45, 8: 46, 9: 47, 11: 48, 12: 16, 13: 17,
+    14: 18, 15: 19, 16: 21, 17: 20, 18: 2, 19: 3, 20: 4, 21: 5, 22: 7, 23: 6, 24: 13, 25: 10,
+    26: 8, 27: 12, 28: 9, 29: 11, 30: 27, 31: 24, 32: 22, 33: 26, 34: 23, 35: 25, 36: 28, 37: 38,
+    38: 36, 39: 40, 40: 37, 41: 39, 42: 43, 43: 51, 44: 53, 45: 49, 46: 50, 47: 52, 48: 15, 49: 57,
+    50: 41, 51: 14, 53: 1, 54: 126, 55: 125, 56: 42, 57: 58, 58: 56, 59: 29, 60: 54, 61: 100,
+    62: 97, 96: 63, 97: 64, 98: 65, 99: 61, 100: 66, 101: 67, 103: 87, 109: 68, 111: 88, 115: 102,
+    116: 104, 117: 111, 118: 62, 119: 107, 120: 60, 121: 109, 122: 59, 123: 105, 124: 106,
+    125: 108, 126: 103,
+]
+
+final class EventView: NSView {
+    let writer: Int32
+    var report = [UInt8]()
+    var flags = NSEvent.ModifierFlags()
+    var wheelRest = 0.0 // of a line, from a trackpad's fractions
+    var hwheelRest = 0.0
+    var unmapped = 0
+
+    init(frame: NSRect, writer: Int32) {
+        self.writer = writer
+        super.init(frame: frame)
+        addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override var acceptsFirstResponder: Bool { true }
+    override var isOpaque: Bool { false }
+
+    func record(_ type: UInt16, _ code: UInt16, _ value: Int32) {
+        withUnsafeBytes(of: type.littleEndian) { report.append(contentsOf: $0) }
+        withUnsafeBytes(of: code.littleEndian) { report.append(contentsOf: $0) }
+        withUnsafeBytes(of: value.littleEndian) { report.append(contentsOf: $0) }
+    }
+    // The report, with its EV_SYN, to the port in one write.
+    func syn() {
+        record(EV_SYN, 0, 0)
+        report.withUnsafeBytes { buf in
+            var done = 0
+            while done < buf.count {
+                let n = write(writer, buf.baseAddress! + done, buf.count - done)
+                if n <= 0 { fail("the input port's pipe is closed") }
+                done += n
+            }
+        }
+        report.removeAll(keepingCapacity: true)
+    }
+    func pointer(_ event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        let x = min(max(p.x / bounds.width, 0), 1)
+        let y = min(max(1 - p.y / bounds.height, 0), 1) // AppKit's y is up, the axis's down
+        record(EV_ABS, ABS_X, Int32((x * axisMax).rounded()))
+        record(EV_ABS, ABS_Y, Int32((y * axisMax).rounded()))
+        syn()
+    }
+    func button(_ code: UInt16, _ down: Bool) {
+        record(EV_KEY, code, down ? 1 : 0)
+        syn()
+    }
+    override func mouseMoved(with event: NSEvent) { pointer(event) }
+    override func mouseDragged(with event: NSEvent) { pointer(event) }
+    override func rightMouseDragged(with event: NSEvent) { pointer(event) }
+    override func otherMouseDragged(with event: NSEvent) { pointer(event) }
+    override func mouseDown(with event: NSEvent) { pointer(event); button(BTN_LEFT, true) }
+    override func mouseUp(with event: NSEvent) { pointer(event); button(BTN_LEFT, false) }
+    override func rightMouseDown(with event: NSEvent) { pointer(event); button(BTN_RIGHT, true) }
+    override func rightMouseUp(with event: NSEvent) { pointer(event); button(BTN_RIGHT, false) }
+    override func otherMouseDown(with event: NSEvent) { pointer(event); button(BTN_MIDDLE, true) }
+    override func otherMouseUp(with event: NSEvent) { pointer(event); button(BTN_MIDDLE, false) }
+    // A line per step, in the kernel's sense: positive away from the hand, scrolling up.
+    override func scrollWheel(with event: NSEvent) {
+        wheelRest += event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 10 : event.scrollingDeltaY
+        hwheelRest += event.hasPreciseScrollingDeltas ? event.scrollingDeltaX / 10 : event.scrollingDeltaX
+        let steps = wheelRest.rounded(.towardZero)
+        let hsteps = hwheelRest.rounded(.towardZero)
+        wheelRest -= steps
+        hwheelRest -= hsteps
+        if steps == 0 && hsteps == 0 { return }
+        if steps != 0 { record(EV_REL, REL_WHEEL, Int32(steps)) }
+        if hsteps != 0 { record(EV_REL, REL_HWHEEL, Int32(hsteps)) }
+        syn()
+    }
+    func key(_ event: NSEvent, _ down: Bool) {
+        if down && event.isARepeat { return } // the guest repeats
+        guard let code = keyCodes[event.keyCode] else {
+            unmapped += 1
+            return
+        }
+        record(EV_KEY, code, down ? 1 : 0)
+        syn()
+    }
+    override func keyDown(with event: NSEvent) { key(event, true) }
+    override func keyUp(with event: NSEvent) { key(event, false) }
+    // A modifier's own key: down when its flag appears, up when it goes.
+    override func flagsChanged(with event: NSEvent) {
+        let now = event.modifierFlags
+        let masks: [(NSEvent.ModifierFlags, UInt16)] = [
+            (.shift, 56), (.control, 59), (.option, 58), (.command, 55), (.capsLock, 57),
+        ]
+        for (mask, mac) in masks where flags.contains(mask) != now.contains(mask) {
+            let code = keyCodes[event.keyCode] ?? keyCodes[mac]!
+            record(EV_KEY, code, now.contains(mask) ? 1 : 0)
+            syn()
+        }
+        flags = now
+    }
 }
 
 // The VM is created on, and must be driven from, the main queue; the delegate
@@ -164,15 +289,24 @@ if let size = displaySize {
     let app = NSApplication.shared
     app.setActivationPolicy(.regular)
     let frame = NSRect(x: 0, y: 0, width: size.width, height: size.height)
+    let container = NSView(frame: frame)
     let view = VZVirtualMachineView(frame: frame)
     view.virtualMachine = vm
+    view.autoresizingMask = [.width, .height]
+    container.addSubview(view)
+    // The events are ours: a view over the framework's that draws nothing
+    // and turns what the hand does into records on the input port.
+    let events = EventView(frame: frame, writer: inputPipe!.fileHandleForWriting.fileDescriptor)
+    events.autoresizingMask = [.width, .height]
+    container.addSubview(events)
     let window = NSWindow(
         contentRect: frame, styleMask: [.titled, .closable, .miniaturizable], backing: .buffered,
         defer: false)
     window.title = "Garden"
-    window.contentView = view
+    window.contentView = container
     window.setFrameOrigin(NSPoint(x: 40, y: 40))
     window.makeKeyAndOrderFront(nil)
+    window.makeFirstResponder(events)
     app.activate(ignoringOtherApps: true)
     app.run()
 }

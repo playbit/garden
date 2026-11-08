@@ -1179,3 +1179,16 @@ as M4 step 8 found: an idle host wakes a sleeping vCPU slowly.
 | `apps/rects`, `apps/slide`, `apps/board` | frame 1 `a595d1d4f6dd2afa`, frames 121 and 122 `73e2fa96e5793556`, the view up 180 frames: as in M4 |
 | `apps/hello` | 28,614 ns per sync round trip (step 4: 30,030) |
 | the boot's cost of USB | M5 step 1: 537 KB of kernel, about 10 ms before init |
+
+## 2026-11-07, vzrun step 1, the input port
+
+The Mac's keyboard and pointer as records on a port of a virtio console
+device, written by `vzrun`'s own view over the framework's, in place of
+the USB devices of M5 step 1 (docs/vzrun.md 2). Same machine as above.
+
+| Measure | Result |
+|---|---|
+| the kernel's image | 4,651,016 bytes, from 5,122,056 with USB, HID, evdev and sysfs: 471 KB less (540 options, 484 of them y) |
+| the kernel's `Run /init` with the window | 65.2 to 81.1 ms, against 57.7 to 65.4 with USB and 47.1 without the window: the console device's probe about where the controller's was |
+| the port | `/dev/vport5p0`, found at `sv`'s first look, since the console device probes before init; the first four virtio devices are the serial console, the block device, the share and the entropy, the fifth the graphics device |
+| headless runs | `apps/clicker`'s script as before, frame 200 `dc8f576116b3719d`; `apps/hello` 28,630 ns per sync round trip |

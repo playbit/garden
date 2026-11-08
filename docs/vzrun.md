@@ -8,8 +8,9 @@ the framework's `VZCustomVirtioDevice` of macOS 27 (docs/m4.md 9, the
 note under decision 17): `vzrun` implements the virtio-gpu device the
 guest already drives, and shows the frames itself on a Metal layer at
 the screen's rate. Since the framework's view is then gone, `vzrun`
-implements the input devices too, as virtio-input, which is lighter
-than the USB stack of docs/m5.md and the same evdev to `sv`.
+carries the input too, over a port of the console device the guest
+already has, which is lighter than the USB stack of docs/m5.md and the
+same records to `sv`.
 
 ## Goal
 
@@ -17,7 +18,7 @@ The guest's frames reach the Mac's screen at the screen's rate, 120 on
 a ProMotion display, 60 elsewhere, and the keyboard and pointer reach
 the guest as before. Nothing in `sv` or a cell changes: the kernel's
 virtio-gpu driver talks to a device that answers the same commands, and
-evdev names a virtio keyboard and a virtio pointer instead of USB ones.
+`sv` reads the same records from a console port instead of USB devices.
 `vzrun` grows from a runner into the Mac's half of two devices, in the
 same Swift file, with no new dependency.
 
@@ -31,9 +32,10 @@ same Swift file, with no new dependency.
   dumb buffers. No virgl, no blobs, no capsets. One scanout, one mode,
   with an EDID that names the window's refresh rate, so that the
   driver's vblank timer runs at the screen's rate.
-- **virtio-input**: a keyboard and a tablet, the absolute pointer, the
-  same records as docs/m5.md 2 made from USB. The Mac's key codes map
-  to the kernel's `KEY_*` in a table in `vzrun`.
+- **Input over a console port**: the Mac's events as evdev-shaped
+  records on a port of a virtio console device, the same records
+  docs/m5.md 2 made from USB; the Mac's key codes map to the kernel's
+  `KEY_*` in a table in `vzrun`. Section 2 says why not virtio-input.
 - **The window** is `vzrun`'s: an `NSWindow` with one view that owns a
   `CAMetalLayer`, takes the events, and presents on a
   `CAMetalDisplayLink`.
@@ -104,42 +106,41 @@ sequenceDiagram
   screen; `vzrun` tells `sv` nothing, since `sv` reads the mode from the
   driver as it does now. A machine whose screen does 60 gets 60.
 
-## 2) The input devices
+## 2) The input port
 
-- **Two devices**, each a `VZCustomVirtioDeviceConfiguration` with
-  device id 18, PCI class 9 and subclass 0x80, two queues (events,
-  status), and the virtio-input configuration: the device answers the
-  driver's selection of `ID_NAME`, `ID_DEVIDS`, `EV_BITS` per event type
-  and `ABS_INFO` per axis through the device-specific configuration,
-  which the driver reads and writes through the configuration space as
-  the specification says, `vzrun` updating it with
-  `updateDeviceSpecificConfiguration` when the selection changes. The
-  keyboard offers `EV_KEY` for the codes the table maps and `EV_REP`;
-  the pointer `EV_KEY` for three buttons, `EV_REL` for two wheels, and
-  `EV_ABS` for x and y in 0 to 32767, which is what the USB pointer
-  reported and `sv` scales.
-- **Events.** The driver fills the event queue with 8-byte buffers; the
-  view's events become `virtio_input_event` records (type, code, value)
-  and a `SYN_REPORT`, each written into the next element, which goes
-  back to the guest: the framework raises the interrupt. No element
-  available means the driver is not ready or is behind: the event is
-  dropped and counted, said at exit.
+- **Not virtio-input.** The virtio-input driver asks its device
+  questions by writing a selector into the configuration space and
+  reading the answer back, and the framework's custom device API tells
+  a device of its queues and its life cycle and nothing of writes to
+  its configuration (`VZCustomVirtioDeviceDelegate`, macOS 27 SDK). So
+  the Mac's events travel on what the guest already has: a port of a
+  virtio console device, which `vzrun` writes and `sv` reads as
+  `/dev/vport<device>p<port>`, no driver of ours on either side.
+- **The records** are evdev's shape without its time, 8 bytes each,
+  `type`, `code`, `value` as `<linux/input.h>` numbers it: `EV_ABS`
+  `ABS_X` and `ABS_Y` in 0 to 32767, `EV_KEY` for `BTN_LEFT`, `_RIGHT`,
+  `_MIDDLE` and the `KEY_*` codes, `EV_REL` `REL_WHEEL` and `REL_HWHEEL`
+  in steps, each report ended by `EV_SYN`. `sv/input.c` reads the port
+  as it reads an event device, through the same conversion to
+  `struct sys_input`, with the pointer's axes scaled from that range as
+  the USB pointer's were; the port is found by its node at boot, so the
+  look for devices ends at once.
 - **The view's events.** `mouseMoved`, `mouseDragged` and the button
-  events give the pointer in the view's points, scaled to the axis;
-  `scrollWheel` gives steps, a line per step, inverted to the kernel's
+  events give the pointer in the view's points, flipped and scaled to
+  the axis; `scrollWheel` gives steps, a line per step, in the kernel's
   sense; `keyDown`, `keyUp` and `flagsChanged` give the Mac's virtual
-  key codes, mapped by a table of the US layout's keys to `KEY_*`, with
-  the modifiers from `flagsChanged`. A key the table lacks is dropped
-  and counted. Key repeat is the guest's: the Mac's repeats are ignored.
-- **The kernel.** `linux/garden.config` gains `CONFIG_VIRTIO_INPUT` and
-  loses USB, xHCI, HID and sysfs, which only USB needed; evdev stays.
-  The boot sheds what docs/measurements.md M5 step 1 measured.
+  key codes, mapped by a table of the US layout's keys to `KEY_*`, the
+  modifiers from `flagsChanged`. A key the table lacks is dropped and
+  counted. Key repeat is the guest's: the Mac's repeats are ignored.
+- **The kernel.** `linux/garden.config` loses USB, xHCI, HID and sysfs,
+  which only USB needed; the console device and evdev stay. The boot
+  sheds what docs/measurements.md M5 step 1 measured.
 
 ## 3) The window and the runner
 
-- `vzrun display=<W>x<H>` makes the window, the view, the display link
-  and the three devices, and attaches no framework graphics, keyboard
-  or pointing device; without `display=` nothing of this exists and
+- `vzrun display=<W>x<H>` makes the window, the view, the display link,
+  the display device and the input port, and attaches no framework
+  graphics, keyboard or pointing device; without `display=` nothing of this exists and
   `sv` runs the memory display, as now. The VM's configuration keeps
   everything else.
 - The view is one `NSView` subclass with a `CAMetalLayer`, first
@@ -157,7 +158,7 @@ sequenceDiagram
    period (8,333 µs on a 120 Hz screen), and a probe of the view's layer
    as docs/measurements.md M4 step 3 did shows the drawable presented
    at that rate.
-2. `sv`'s boot lines name a virtio keyboard and a virtio pointer; moving
+2. `sv`'s boot lines name the input port; moving
    the mouse, clicking, scrolling and typing over the window do in
    `apps/clicker`, `apps/typer` and `apps/list` what their scripts do.
 3. The kernel's image is smaller than M5 step 1's by what USB cost, and
@@ -170,11 +171,26 @@ sequenceDiagram
 
 ## 5) Order of work
 
-1. The input devices: the view with its events, the two virtio-input
-   devices, the kernel's option, USB removed; the framework's graphics
-   device and view stay for the frames, the custom view over the
-   framework's for the events. Observable: `sv: input: event0: Garden
-   keyboard, a keyboard` and the clicker by hand.
+1. The input port: the view with its events over the framework's
+   view, which stays for the frames with the framework's graphics
+   device; the console port and its records; `sv` reading the port; USB
+   out of the kernel. Observable: `sv: input: vport1p0: the Mac's
+   keyboard and pointer` and the clicker by hand. Done 2026-11-07:
+   `vzrun` makes a second virtio console device with one port,
+   "garden-input", on a pipe it writes; `EventView`, over the
+   framework's view, turns the Mac's events into the records of section
+   2, a US table of 86 keys among them; `sv/input.c` looks for the port
+   at `/dev/vport<n>p0`, where n is the virtio device's index among
+   every virtio device (the fifth here: the serial console, the block
+   device, the share, the entropy and the graphics device come first),
+   skipping the serial console's own port, which the kernel refuses to
+   open that way; `sv: input: vport5p0: the Mac's keyboard and pointer,
+   over the console port`. The kernel lost USB, xHCI, HID and sysfs:
+   4,651,016 bytes from 5,122,056. One thing found on the way: a Swift
+   `var` at the top level is initialized where it is written, so one
+   declared after its first assignment is nil again; it moved up. The
+   hand's path was not seen by the agent, only built; the first person
+   to run `apps/clicker` with `display=1` sees it.
 2. The display device: the two queues, the commands, the resources, the
    copy; the frames shown through the Metal layer at the display link's
    rate, the EDID at the screen's rate; the framework's graphics device
@@ -196,9 +212,11 @@ Proposed 2026-11-07:
 1. **`vzrun` is the device model**, not `sv`: the Mac's side of the
    devices lives on the Mac. `sv` keeps driving the kernel's drivers and
    does not know whose device it is.
-2. **Two devices, our own, and no framework view.** Input had to move
-   once the view went; virtio-input is smaller than USB and the same
-   evdev to `sv`.
+2. **One device of our own, and a port, and no framework view.** Input
+   had to move once the view went; virtio-input would have been the
+   natural device, but the custom device API cannot answer a
+   configuration-space write, so the records ride a console port, which
+   is smaller than USB and the same records to `sv`.
 3. **A copy per frame**, from the guest's pages into the resource and
    from there into the drawable: under a millisecond at 1280 × 800, and
    what the driver's dumb buffers imply. Blobs and a shared region come
