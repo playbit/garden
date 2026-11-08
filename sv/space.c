@@ -588,16 +588,25 @@ static void derived_id(
     memcpy(id, h, 2 * sizeof(uint64_t));
 }
 
-void space_heap(struct cell* c, const char* path, int fork) {
+/* A space a cell gets at spawn under the image's name: its id derived from
+ * the path under salt, created with one block when the store does not
+ * have it; with fork, a copy-on-write fork under a new id, printed. The
+ * handle, READ and WRITE. what names it in messages. */
+static int64_t boot_space(
+    struct cell* c,
+    const char*  path,
+    const char*  salt,
+    uint64_t     salt_len,
+    const char*  what,
+    int          fork) {
     locked();
-    static const char salt[] = "garden heap";
-    uint64_t          id[2];
-    derived_id(salt, sizeof salt, path, NULL, 0, id);
+    uint64_t id[2];
+    derived_id(salt, salt_len, path, NULL, 0, id);
     int64_t space = store_space_find(id);
     if (space < 0) {
         space = store_space_create(id, 1, 0);
         if (space < 0) {
-            sv_die("no room in the store for a heap");
+            sv_die("no room in the store for a cell's heap or default store");
         }
     }
     if (fork) {
@@ -605,11 +614,13 @@ void space_heap(struct cell* c, const char* path, int fork) {
         random_id(fid);
         int64_t f = store_space_fork((uint32_t)space, fid);
         if (f < 0) {
-            sv_die("no room in the store for a fork of the heap");
+            sv_die("no room in the store for a fork of a cell's heap or default store");
         }
         print_str(SV_STDERR, "sv: cell ");
         print_u64(SV_STDERR, c->index);
-        print_str(SV_STDERR, ": heap ");
+        print_str(SV_STDERR, ": ");
+        print_str(SV_STDERR, what);
+        print_str(SV_STDERR, " ");
         print_id(id);
         print_str(SV_STDERR, " forked as ");
         print_id(fid);
@@ -618,9 +629,19 @@ void space_heap(struct cell* c, const char* path, int fork) {
     }
     int64_t handle = new_handle(c, (uint32_t)space);
     if (handle < 0) {
-        sv_die("no room for the heap's handle");
+        sv_die("no room for the handle of a cell's heap or default store");
     }
-    cell_set_heap(c, handle);
+    return handle;
+}
+
+void space_heap(struct cell* c, const char* path, int fork) {
+    static const char salt[] = "garden heap";
+    cell_set_heap(c, boot_space(c, path, salt, sizeof salt, "heap", fork));
+}
+
+void space_default_store(struct cell* c, const char* path, int fork) {
+    static const char salt[] = "garden store";
+    cell_set_store(c, boot_space(c, path, salt, sizeof salt, "store", fork));
 }
 
 /* ---- The snapshot (docs/m2.md 1, 5) ----------------------------------- */

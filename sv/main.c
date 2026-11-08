@@ -460,6 +460,7 @@ int64_t sv_cell_start(const uint8_t* image, uint64_t size, const char* name, uin
         sv_cell_count++;
     }
     space_heap(c, c->path, 0);
+    space_default_store(c, c->path, 0);
     if ((flags & SYS_CELL_CLIENT) != 0) {
         give_client(c);
         cell_deliver(
@@ -755,8 +756,9 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     if (input_word != NULL) {
         input_script_open(input_word, display_mode());
     }
-    /* fork=<cell>: that cell runs on a copy-on-write fork of its image's heap
-     * instead of the heap itself (docs/m2.md 1, "Spawn chooses the heap"). */
+    /* fork=<cell>: that cell runs on copy-on-write forks of its image's heap
+     * and default store instead of the spaces themselves (docs/m2.md 1,
+     * "Spawn chooses the heap"; docs/kv.md 5). */
     const char* fork_word = env_value(envp, "fork=");
     uint64_t    fork_cell = fork_word == NULL ? UINT64_MAX : parse_u64(fork_word, "fork=");
     if (fork_word != NULL && fork_cell >= argc - 1) {
@@ -794,6 +796,7 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     for (uint32_t i = 0; i < sv_cell_count; i++) {
         cell_create(&sv_cells[i], i, argv[1 + i]);
         space_heap(&sv_cells[i], argv[1 + i], fork_cell == i);
+        space_default_store(&sv_cells[i], argv[1 + i], fork_cell == i);
         if (snapshot_cell == i) {
             sv_cells[i].snapshot = 1;
             space_snapshot_check(&sv_cells[i]);

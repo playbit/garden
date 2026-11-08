@@ -1409,3 +1409,18 @@ is the header's own, the records and the trailer.
 | `garden cells`, `caps 2`, `spaces` | the three cells with their states and holdings; the clicker's heap, its Channel to the compositor and its 1 MiB ring; the gateway's heap, two Channels, the System, the Input with WRITE and the 4 MiB tree object; 62 spaces, the gateway's heap open by cell 1 |
 | the gateway's records one message each, before | 102 nodes in 14 ms: a header and a payload message per record, 70 µs each through sv's write; staged into messages of SYS_MSG_MAX they take 0.7 ms |
 | headless runs | `apps/hello` 30,445 ns per sync round trip, 33 ns per batched op; `apps/clicker`'s script frame 200 `dc8f576116b3719d`; `apps/typer`'s 32 keys and "Hello Garden"; `apps/list`'s 25 scrolled messages ending at -520; `apps/rects` `a595d1d4f6dd2afa`; `apps/slide` `73e2fa96e5793556`; `apps/board` up 180 frames; without a gateway the compositor has no tree object and writes nothing |
+
+## 2026-11-08, after K1, the default store
+
+Every cell gets a store beside its heap (docs/kv.md 5, decision 13):
+`sv` derives and creates the space at boot and the runtime maps it at the
+first `cell_store()`. Same machine and image as K1 step 4; a fresh store
+image.
+
+| Run | Result |
+|---|---|
+| `apps/hello` | 29,404 ns per sync round trip, 31 ns batched, 1,001,035 exits: unchanged, since a cell that never asks for its store never maps it |
+| `apps/notes`, boots 1 and 2 | found 0 then 1 notes, 10 blocks a commit, 60 and 51 ms wall |
+| `apps/notes` with `fork=0` | `sv` forks heap and store together; the boot finds 2 notes and posts the third into the forks, 74 ms |
+| `apps/notes` after it | finds 2 notes: the fork's commit touched neither original |
+| `apps/kv`, `apps/counter` | unchanged |

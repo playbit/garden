@@ -1,13 +1,14 @@
 /* apps/notes: the small real program on the key-value store (docs/kv.md 6,
- * acceptance 4). Each boot posts a note: "note/<n>" holds the text and the
- * id of a photo space of 8 blocks filled with a pattern, "by/rasmus/<n>" is
- * an index entry; one kv_commit, then cell_commit of heap, store and photo
- * together without SYNC, and the event that says they are on the drive.
- * Then a reader lists "note/" in key order and opens every photo. The
- * heap's root record holds the store's id and the count. With
- * tools/corrupt.sh super newer between two boots, the next boot finds one
- * note fewer and its photo gone with it: the transaction held across
- * three spaces. */
+ * acceptance 4), on the cell's default store. Each boot posts a note:
+ * "note/<n>" holds the text and the id of a photo space of 8 blocks filled
+ * with a pattern, "by/rasmus/<n>" is an index entry; one kv_commit, then
+ * cell_commit of heap, store and photo together without SYNC, and the
+ * event that says they are on the drive. Then a reader lists "note/" in
+ * key order and opens every photo. The heap's root record holds the
+ * count. With tools/corrupt.sh super newer between two boots, the next
+ * boot finds one note fewer and its photo gone with it: the transaction
+ * held across three spaces. With fork=0 the boot posts into forks of
+ * heap and store, and the next boot without it finds the count as it was. */
 #include "cell/cell.h"
 
 #define PHOTO_BLOCKS 8 /* 16 MiB */
@@ -21,7 +22,6 @@
     } while (0)
 
 struct record {
-    uint64_t id[2]; /* the store's space */
     uint64_t notes; /* posted so far */
 };
 
@@ -30,7 +30,7 @@ struct note {
     char     text[32];
 };
 
-static struct kv store;
+static struct kv* store; /* the cell's default store */
 
 static void fail(const char* what) {
     SAY("notes: FAILED: ");
@@ -98,12 +98,12 @@ static int64_t take_photo(uint64_t n, struct note* note) {
 /* Every note in key order, each photo opened and its first words checked:
  * the count. */
 static uint64_t list(void) {
-    int64_t r = kv_begin_read(&store, 0);
+    int64_t r = kv_begin_read(store, 0);
     EXPECT(r >= 0, "a reader for the list");
     struct kv_cursor c;
     uint64_t         count = 0;
-    for (int64_t ok = kv_seek(&store, r, &c, (const uint8_t*)"note/", 5); ok == 0;
-         ok = kv_next(&store, &c))
+    for (int64_t ok = kv_seek(store, r, &c, (const uint8_t*)"note/", 5); ok == 0;
+         ok = kv_next(store, &c))
     {
         if (c.key_len < 5 || memcmp(c.key, "note/", 5) != 0) {
             break; /* past the notes: the index */
@@ -129,25 +129,18 @@ static uint64_t list(void) {
         SAY("\n");
         count++;
     }
-    EXPECT(kv_end_read(&store, r) == 0, "the list's reader ends");
+    EXPECT(kv_end_read(store, r) == 0, "the list's reader ends");
     return count;
 }
 
 void cell_main(const struct sys_boot_info* boot) {
     struct record* rec = cell_root();
-    int64_t        handle;
     if (rec == NULL) {
-        uint64_t id[2];
         rec = cell_palloc(sizeof *rec);
-        handle = cell_space_create(1, 0, id);
-        memcpy(rec->id, id, sizeof id);
         cell_set_root(rec);
-    } else {
-        handle = cell_space_open(rec->id);
     }
-    EXPECT(handle > 0, "the store's space");
-    EXPECT(cell_kv_open(handle, &store) == 0, "the store opens");
-    EXPECT(kv_verify(&store) == 0, "the store verifies");
+    store = cell_store();
+    EXPECT(kv_verify(store) == 0, "the store verifies");
     SAY("notes: found ");
     put_u64(rec->notes);
     SAY(" notes\n");
@@ -164,15 +157,15 @@ void cell_main(const struct sys_boot_info* boot) {
     memcpy(note.text + 8, " from the camera", 16);
     int64_t photo = take_photo(n, &note);
     uint8_t key[32];
-    int64_t w = kv_begin_write(&store, 0);
+    int64_t w = kv_begin_write(store, 0);
     EXPECT(w == KV_WRITER, "the writer");
     EXPECT(
-        kv_put(&store, w, key, key_of("note/", n, key), (const uint8_t*)&note, sizeof note) == 0,
+        kv_put(store, w, key, key_of("note/", n, key), (const uint8_t*)&note, sizeof note) == 0,
         "the note");
-    EXPECT(kv_put(&store, w, key, key_of("by/rasmus/", n, key), NULL, 0) == 0, "the index entry");
-    EXPECT(kv_commit(&store, w) > 0, "the note's kv_commit");
+    EXPECT(kv_put(store, w, key, key_of("by/rasmus/", n, key), NULL, 0) == 0, "the index entry");
+    EXPECT(kv_commit(store, w) > 0, "the note's kv_commit");
     rec->notes = n + 1;
-    int64_t three[3] = { (int64_t)boot->heap, handle, photo };
+    int64_t three[3] = { (int64_t)boot->heap, cell_store_handle(), photo };
     int64_t tx = cell_commit(three, 3, 0);
     EXPECT(tx > 0, "the commit of heap, store and photo");
     wait_durable(tx);

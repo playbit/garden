@@ -145,6 +145,16 @@ void cell_space_unmap(int64_t handle);
 int64_t cell_kv_open(int64_t handle, struct kv* s);
 int64_t cell_kv_close(struct kv* s);
 
+/* The cell's default store (docs/kv.md 5): the space sv names by the image
+ * as it names the heap, forked with it under fork=, given in the boot
+ * info and mapped at the first call, which a cell that never stores
+ * nothing never pays for. cell_store: the store, open; cell_store_handle:
+ * its space's handle, for cell_commit with whatever belongs in the same
+ * transaction. Two cells of one image share it, as they share the heap,
+ * under the same single-writer convention (docs/m2.md 1). */
+struct kv* cell_store(void);
+int64_t    cell_store_handle(void);
+
 /* Data stacks (docs/lang.md 3, docs/stacks.md; cell/stack.c). A program
  * declares how many it uses by defining cell_stack_count, 0 to
  * SYS_DATA_STACKS_MAX; the runtime's own definition is weak and 0. Stack k
@@ -186,6 +196,7 @@ int64_t cell_stack_fault(uint64_t far);
  * the high half, at the windows from ipa, with rights. */
 extern int64_t cell_heap;
 void           cell_heap_init(int64_t handle);
+void           cell_store_init(int64_t handle);
 void           cell_space_install(uint64_t va, uint64_t ipa, uint64_t count, uint64_t rights);
 
 /* Internal. A failed runtime assertion is a fault: brk #0 enters

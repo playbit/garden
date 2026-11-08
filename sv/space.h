@@ -45,6 +45,12 @@ void space_release_cell(struct cell* c);
  * WRITE, goes into the cell's boot info. Terminates sv when the store has
  * no room. */
 void space_heap(struct cell* c, const char* path, int fork);
+/* The cell's default store (docs/kv.md 5): the space whose id sv derives
+ * from the path under another salt, created with one block the first
+ * time; with fork, a copy-on-write fork of it, as the heap's. Its handle,
+ * READ and WRITE, goes into the cell's boot info; the runtime maps it when
+ * the app first asks for it. */
+void space_default_store(struct cell* c, const char* path, int fork);
 
 /* snapshot=<cell> (docs/m2.md 1, 5): the cell's RAM is a space of 32
  * blocks under an id derived from the image path and the cell's index.

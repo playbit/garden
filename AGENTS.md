@@ -250,9 +250,11 @@ anywhere: no packages, no init system, no shell inside the image.
   and lands, opens the same space READ-only, earns every refusal,
   compacts and commits store and heap with `SYNC`; the next boot reads
   everything back and commits one more entry as three blocks),
-  `apps/notes` (a note, its index entry and a photo space per boot,
-  committed with the heap in one transaction; `tools/corrupt.sh super
-  newer` between boots loses the last note and its photo together),
+  `apps/notes` (a note, its index entry and a photo space per boot in
+  the cell's default store, committed with the heap in one transaction;
+  `tools/corrupt.sh super newer` between boots loses the last note and
+  its photo together; with `fork=0` the boot posts into forks of heap
+  and store and the next boot finds the count as it was),
   `apps/kvbench` (the store's numbers of docs/kv.md 8, acceptance 5;
   each run adds about 150 blocks to the store image). `name=value` words
   on `run.sh`'s line are `sv`'s options and go before the images, except

@@ -118,6 +118,7 @@ static void write_boot_state(struct cell* c) {
     boot->doorbell_ipa = SYS_DOORBELL_IPA;
     boot->boot_cap = 0; /* cell_set_boot_cap, when there is one */
     boot->heap = 0;     /* cell_set_heap, before the cell runs */
+    boot->store = 0;    /* cell_set_store, likewise */
     c->ring = (volatile struct sys_ring*)cell_ram_at(c, SYS_RING_IPA);
     c->ring->magic = SYS_RING_MAGIC;
     c->ring->slot_count = SYS_RING_SLOT_COUNT;
@@ -233,6 +234,11 @@ int64_t cell_prepare(
 void cell_set_heap(struct cell* c, int64_t handle) {
     struct sys_boot_info* boot = (struct sys_boot_info*)cell_ram_at(c, SYS_BOOT_INFO_IPA);
     boot->heap = (uint64_t)handle;
+}
+
+void cell_set_store(struct cell* c, int64_t handle) {
+    struct sys_boot_info* boot = (struct sys_boot_info*)cell_ram_at(c, SYS_BOOT_INFO_IPA);
+    boot->store = (uint64_t)handle;
 }
 
 void cell_set_boot_cap(struct cell* c, int64_t handle) {

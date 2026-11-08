@@ -48,7 +48,9 @@ in one store transaction; `_build/kvtest` passes under the sanitizers;
   pins one, a write transaction replaces one, a fork is a new one sharing
   every page. Names are the app's business.
 - **One cell maps a store, with WRITE** (decision 8). A store is named
-  from the heap by its space id, as a photo is (docs/m2.md 6).
+  from the heap by its space id, as a photo is (docs/m2.md 6), or is the
+  cell's **default store**, which `sv` names by the image as it names the
+  heap and gives in the boot info (section 5, decision 13).
 - **Compaction copies every root** into fresh blocks and frees the rest:
   no free list, no reference counts (decision 3). It runs when the app
   says, with no transaction open.
@@ -409,6 +411,17 @@ flowchart LR
   `cell_space_close`. A store of 256 blocks opens in about 400 ms today,
   the eager map of docs/measurements.md M2 step 7; demand mapping is
   `sv`'s refinement (docs/m2.md decision 13), not the store's.
+- **The default store.** Every cell gets a store beside its heap: `sv`
+  derives its id from the image path under its own salt, creates the
+  space with one block the first time, forks it with the heap under
+  `fork=`, and puts its handle, READ and WRITE, in the boot info's `store`
+  word, at boot and when the gateway starts a cell (docs/m6.md 5). The
+  runtime keeps the handle at init and maps the store at the first
+  `cell_store()`, so a cell that never stores anything pays nothing but
+  `sv`'s table entry; `cell_store_handle()` is the space's handle for
+  `cell_commit`. Two cells of one image share it as they share the heap,
+  under the heap's single-writer convention. A program that wants several
+  stores, or one shared on purpose, still creates and opens spaces by id.
 - **`build.sh`** compiles `lib/kv.c` into the cell runtime's objects beside
   `lib/sha256.c`, leaves it out of `sv`'s, since `sv` never reads a store
   (today every `lib/*.c` goes into both; the loop for `sv` names what it
@@ -641,6 +654,16 @@ parentheses.
 12. **kvdb's layering kept: the Merkle tree as entries in the ordered map.**
     Hashing stays off the read path and kvdb's tests port. (The prolly tree
     as the primary index, Dolt's way: a hash lookup per page.)
+13. **A default store per cell, from `sv` at spawn, mapped on first use.**
+    Settled 2026-11-08 after K1: the first program written against the
+    store spent a dozen lines keeping a 16-byte id in the heap and
+    learning that ids cross to `sv` through RAM, which every program would
+    repeat; the heap is given by the image already, so the store is too,
+    and it forks with the heap. (The runtime creating the store on first
+    use and keeping its id in the heap header: no `sv` change, but a fork
+    of the heap would then name the parent's store, not a fork of it. A
+    store created eagerly and mapped at init: a `SPACE_MAP` and a first
+    write in every cell's boot, for programs that never use it.)
 
 Open: whether the language's `persist` roots become typed records over a
 store, and what the heap keeps once an app has one (likely the store's

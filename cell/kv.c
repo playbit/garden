@@ -14,6 +14,32 @@ _Static_assert(KV_BLOCKS_MAX <= SYS_SPACE_BLOCKS_MAX, "a store fits a space");
 /* sv writes SPACE_MAP's report here: it has to be in the cell's RAM. */
 static struct sys_space_info kv_info;
 
+/* The default store (cell/cell.h): its handle from the boot info at init,
+ * the store itself opened at the first cell_store. */
+static int64_t   store_handle;
+static struct kv default_store;
+static int       default_store_open;
+
+void cell_store_init(int64_t handle) {
+    cell_assert(handle > 0 && store_handle == 0);
+    store_handle = handle;
+}
+
+struct kv* cell_store(void) {
+    if (!default_store_open) {
+        cell_assert(store_handle > 0); /* sv gives every cell one */
+        cell_assert(
+            cell_kv_open(store_handle, &default_store) == 0); /* refused: a bug on one side */
+        default_store_open = 1;
+    }
+    return &default_store;
+}
+
+int64_t cell_store_handle(void) {
+    cell_assert(store_handle > 0);
+    return store_handle;
+}
+
 int64_t cell_kv_open(int64_t handle, struct kv* s) {
     uint64_t va = cell_space_reserve(handle, KV_BLOCKS_MAX);
     if (va == 0) {
