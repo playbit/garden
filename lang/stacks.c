@@ -69,6 +69,8 @@ static uint32_t tinfo_fields(
         info->has_ref |= fi->has_ref;
         info->has_link |= fi->has_link;
         info->has_cap |= fi->has_cap;
+        info->has_chan |= fi->has_chan;
+        info->has_handle |= fi->has_handle;
         if (fi->shape > info->shape) {
             info->shape = fi->shape;
         }
@@ -118,6 +120,8 @@ static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_
         info->has_ref |= vi.has_ref;
         info->has_link |= vi.has_link;
         info->has_cap |= vi.has_cap;
+        info->has_chan |= vi.has_chan;
+        info->has_handle |= vi.has_handle;
         if (vi.shape > info->shape) {
             info->shape = vi.shape;
         }
@@ -135,7 +139,7 @@ static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_
  * layout is C's with natural alignment, an enum is a byte tag followed by
  * the largest variant at the variants' alignment, an opt of a value is a
  * byte tag and the value, an opt of a reference is the reference with 0
- * for None; a handle (cap, chan, cell, task) is 8 bytes as cell/sys.h
+ * for None; a handle (cap, wchan, rchan, cell, task) is 8 bytes as cell/sys.h
  * defines one; a link is a 4-byte offset; a view is 16 bytes. A4 emits C
  * that matches, and the message descriptors below are offsets in it.
  * Decision: a vec, arr or bound element may not grow (a value grows only
@@ -151,22 +155,35 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
     switch (ty_->kind) {
         case TY_INT:
         case TY_FLOAT:
-        case TY_U64:
-        case TY_CELL:  tinfo_scalar(info, 8); break;
+        case TY_U64:   tinfo_scalar(info, 8); break;
+        case TY_CELL:
+            tinfo_scalar(info, 8);
+            info->has_handle = 1;
+            break;
         case TY_I32:
         case TY_U32:
-        case TY_F32:   tinfo_scalar(info, 4); break;
+        case TY_F32:  tinfo_scalar(info, 4); break;
         case TY_I16:
-        case TY_U16:   tinfo_scalar(info, 2); break;
+        case TY_U16:  tinfo_scalar(info, 2); break;
         case TY_BYTE:
         case TY_BOOL:
-        case TY_I8:    tinfo_scalar(info, 1); break;
+        case TY_I8:   tinfo_scalar(info, 1); break;
         case TY_CAP:
-        case TY_CHAN:
             tinfo_scalar(info, 8);
             info->has_cap = 1;
+            info->has_handle = 1;
             break;
-        case TY_TASK: tinfo_scalar(info, 8); break;
+        case TY_WCHAN:
+        case TY_RCHAN:
+            tinfo_scalar(info, 8);
+            info->has_cap = 1;
+            info->has_chan = 1;
+            info->has_handle = 1;
+            break;
+        case TY_TASK:
+            tinfo_scalar(info, 8);
+            info->has_handle = 1;
+            break;
         case TY_REF:
             tinfo_scalar(info, 8);
             info->has_ref = 1;
@@ -221,6 +238,8 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             in = tinfo_get(st, ty_->a, depth + 1);
             info->has_ref = in->has_ref;
             info->has_cap = in->has_cap;
+            info->has_chan = in->has_chan;
+            info->has_handle = in->has_handle;
             info->shape = ty_->kind == TY_VEC ? SH_GROW : SH_SIZED;
             if (in->shape != SH_FIXED) {
                 tinfo_error(
@@ -290,6 +309,10 @@ int has_link(struct stacks* st, uint32_t t) {
     return tinfo_get(st, t, 0)->has_link;
 }
 
+int has_handle(struct stacks* st, uint32_t t) {
+    return t != TY_ERR && tinfo_get(st, t, 0)->has_handle;
+}
+
 /* ---- messages: flatness and descriptors ----------------------------------- */
 
 /* The first ref or view among fields; 0 when there is none. */
@@ -344,7 +367,8 @@ static void desc_walk(
     }
     switch (x->kind) {
         case TY_CAP:
-        case TY_CHAN:
+        case TY_WCHAN:
+        case TY_RCHAN:
             if (m->ncaps == CAPS_MAX) {
                 check_error(st->ck, 4, "Limit", "more than %u capabilities in a message", CAPS_MAX);
                 return;
@@ -352,7 +376,9 @@ static void desc_walk(
             m->caps[m->ncaps++] = base;
             return;
         case TY_OPT:
-            if (ty(st, x->a)->kind == TY_CAP || ty(st, x->a)->kind == TY_CHAN) {
+            if (ty(st, x->a)->kind == TY_CAP || ty(st, x->a)->kind == TY_WCHAN
+                || ty(st, x->a)->kind == TY_RCHAN)
+            {
                 desc_walk(st, m, msgt, x->a, base, depth + 1);
                 return;
             }
@@ -395,7 +421,7 @@ static void desc_walk(
         type_str(st->ck, msgt, buf));
 }
 
-/* A message type, the T of a chan T or of decode T: flat, and its
+/* A message type, the T of a wchan T, an rchan T or of decode T: flat, and its
  * descriptor computed, once per type. */
 void msg_check(struct stacks* st, uint32_t t) {
     if (t == TY_ERR || st->msg_seen[t]) {
@@ -425,30 +451,29 @@ void msg_check(struct stacks* st, uint32_t t) {
     desc_walk(st, m, t, t, 0, 0);
 }
 
-/* A chan type met anywhere: its element is a message type. Decision (A6):
- * a channel in a cell carries fixed-size values, since its buffer and the
- * frames that hold a value in flight are laid out at compile time;
- * variable-size messages cross cells through sv's pages (A7). */
-void chan_check(struct stacks* st, uint32_t t) {
-    if (t == TY_ERR || ty(st, t)->kind != TY_CHAN) {
+/* A channel handle met anywhere, a wchan T or an rchan T, or the pair channel T
+ * gives: its element is a message type, of any size (lang.md 4, "Channels
+ * are Go's": a variable-size value is copied into the receiver's binding or
+ * a byte queue, since A6b gave every coroutine stacks of its own). */
+void handle_check(struct stacks* st, uint32_t t) {
+    if (t == TY_ERR) {
         return;
     }
-    uint32_t elem = ty(st, t)->a;
-    msg_check(st, elem);
-    if (elem != TY_ERR && is_varsize(st, elem)) {
-        tinfo_error(
-            st,
-            E_STACKS,
-            "Stacks",
-            t,
-            "carries a variable-size value; a channel in a cell carries fixed-size values");
+    if (ty(st, t)->kind == TY_TUPLE) {
+        for (uint32_t l = ty(st, t)->a; l != 0; l = ty(st, l)->b) {
+            handle_check(st, ty(st, l)->a);
+        }
+        return;
+    }
+    if (ty(st, t)->kind == TY_WCHAN || ty(st, t)->kind == TY_RCHAN) {
+        msg_check(st, ty(st, t)->a);
     }
 }
 
 /* ---- definitions --------------------------------------------------------------- */
 
-/* Every type's shape, reported at its definition; chan fields are message
- * types; a persistent root is flat and a stack; a variable-size global is
+/* Every type's shape, reported at its definition; wchan and rchan fields carry
+ * message types; a persistent root is flat and a stack; a variable-size global is
  * a stack. Decision: a fixed-size global is static data and takes no
  * stack; a persistent root always takes one, since its blob is its stack
  * (lang.md 3), whether or not its type grows; a persistent root's type
@@ -473,7 +498,7 @@ static void walk_defs(struct stacks* st) {
                 for (uint32_t v = body->a; v != 0; v = at(st, v)->next) {
                     uint32_t fields = body->kind == N_REC ? v : at(st, v)->a;
                     for (uint32_t p = fields; p != 0; p = at(st, p)->next) {
-                        chan_check(st, field_type(ck, p));
+                        handle_check(st, field_type(ck, p));
                     }
                     if (body->kind == N_REC) {
                         break;
@@ -483,7 +508,7 @@ static void walk_defs(struct stacks* st) {
             }
             case D_GLOBAL:
                 if (def->type != TY_ERR) {
-                    chan_check(st, def->type);
+                    handle_check(st, def->type);
                     if (is_varsize(st, def->type)) {
                         st->global_stack[d] = st->globals++;
                     }
@@ -553,25 +578,42 @@ static void graph_order(struct stacks* st) {
 }
 
 /* Each callee's base is above everything its callers use at once; the
- * program's count is the highest base plus need. */
+ * program's count is the highest base plus need. An instance that only go
+ * starts runs on stacks of its own (lang.md 3, "Stacks are a coroutine's"),
+ * so it holds nothing at its static base: its callees begin where it does,
+ * above the starter's holdings, and the count leaves its need out
+ * (Decision: an instance called directly as well keeps its static position,
+ * which the count includes). */
 static void graph_bases(struct stacks* st) {
     struct checker* ck = st->ck;
     for (uint32_t i = 1; i < ck->gnode_count; i++) {
         st->ginfo[i].base = st->globals;
+        st->ginfo[i].go_only = 0;
+    }
+    for (uint32_t e = 1; e < ck->edge_count; e++) {
+        if (ck->edges[e].go) {
+            st->ginfo[ck->edges[e].to].go_only = 1;
+        }
+    }
+    for (uint32_t e = 1; e < ck->edge_count; e++) {
+        if (!ck->edges[e].go) {
+            st->ginfo[ck->edges[e].to].go_only = 0;
+        }
     }
     st->count = st->globals;
     st->count_at = 0;
     for (uint32_t i = st->order_count; i > 0; i--) {
         uint32_t            g = st->order[i - 1];
         const struct ginfo* gi = &st->ginfo[g];
+        uint32_t            held = gi->go_only ? 0 : gi->need;
         for (uint32_t e = ck->gnodes[g].edges; e != 0; e = ck->edges[e].next) {
             uint32_t to = ck->edges[e].to;
-            if (gi->base + gi->need > st->ginfo[to].base) {
-                st->ginfo[to].base = gi->base + gi->need;
+            if (gi->base + held > st->ginfo[to].base) {
+                st->ginfo[to].base = gi->base + held;
             }
         }
-        if (gi->base + gi->need > st->count) {
-            st->count = gi->base + gi->need;
+        if (gi->base + held > st->count) {
+            st->count = gi->base + held;
             st->count_at = g;
         }
     }

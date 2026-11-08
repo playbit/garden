@@ -25,7 +25,7 @@ fn arms s Shape -> float = match s {
   Rect w h => w * h;
   Dot => 0;
 };
-fn cases a chan int, b chan int -> int = select {
+fn cases a rchan int, b wchan int -> int = select {
   recv a v => { print "a " v "\n"; print "b " v "\n"; print "c " v "\n"; print "d " v "\n"; 0; };
   send b 1 => 1;
   default => 2;

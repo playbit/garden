@@ -34,8 +34,9 @@ static int is_unit(uint32_t t) {
 /* The value arguments of a call against the parameter types in list, each
  * converted and copied into a temporary of its own, so that a callee
  * reading a parameter after writing through a reference to the same
- * place sees the value it was passed. Blocks are skipped. Returns the
- * count. */
+ * place sees the value it was passed; an argument at a value parameter is
+ * taken by the callee (lang.md 4: a handle passed moves). Blocks are
+ * skipped. Returns the count. */
 static uint32_t args_emit(
     struct emitter* em, uint32_t a, uint32_t list, const uint32_t* bindings, char args[][CX_MAX]) {
     uint32_t count = 0;
@@ -52,6 +53,9 @@ static uint32_t args_emit(
             coerce(em, v, ntype(em, a), pt, v);
             temp_init(em, pt, v, args[count]);
             eline(em, "(void)%s;", args[count]); /* a parameter the body never reads */
+            if (pt != 0 && !type_is_reference(em->ck, pt)) {
+                consume(em, a);
+            }
         }
         if (list != 0) {
             list = ty(em, list)->b;
@@ -106,9 +110,14 @@ void xinline(struct emitter* em, uint32_t n, uint32_t g, char* out) {
     if (!is_unit(result)) {
         temp_new(em, result, out);
     }
-    uint32_t       mark = scope_mark(em);
-    struct eframe* fr = frame_push(em, EF_INLINE, 0);
+    uint32_t             mark = scope_mark(em);
+    const struct eframe* parent = frame_top(em);
+    uint8_t              dyn = parent->dyn;
+    uint32_t             rel = parent->rel_base + em->st->ginfo[parent->gnode].need;
+    struct eframe*       fr = frame_push(em, EF_INLINE, 0);
     fr->gnode = g;
+    fr->dyn = dyn; /* the inlined body runs on the caller's stacks, above its need */
+    fr->rel_base = rel;
     fr->result = result;
     fr->label = label_new(em);
     fr->saved_def = saved_def;
@@ -137,6 +146,9 @@ void xinline(struct emitter* em, uint32_t n, uint32_t g, char* out) {
     ck->def = d;
     fr->def = d;
     eopen(em);
+    for (uint32_t b = mark; b < em->bind_count; b++) {
+        flag_declare(em, b);
+    }
     if (copies != 0) {
         /* the variable-size parameters, each onto its own stack */
         l = ty(em, sig)->a;
@@ -152,6 +164,7 @@ void xinline(struct emitter* em, uint32_t n, uint32_t g, char* out) {
         }
     }
     emit_body(em, g, out[0] != 0 ? out : NULL);
+    handle_drops(em, mark); /* the parameters still held */
     eclose(em);
     if (fr->label_used) {
         eline(em, "L%u:;", fr->label);
@@ -221,14 +234,19 @@ void xblock_call(struct emitter* em, uint32_t b, uint32_t args_node, char* out) 
     if (!is_unit(result)) {
         temp_new(em, result, out);
     }
-    uint32_t       mark = scope_mark(em);
-    struct eframe* fr = frame_push(em, EF_BLOCK, eb.lexical);
+    uint32_t             mark = scope_mark(em);
+    const struct eframe* parent = frame_top(em);
+    uint8_t              dyn = parent->dyn;
+    uint32_t             rel = parent->rel_base + em->st->ginfo[parent->gnode].need;
+    struct eframe*       fr = frame_push(em, EF_BLOCK, eb.lexical);
     fr->result = result;
     fr->label = label_new(em);
     fr->saved_def = saved_def;
     fr->saved_stmt = saved_stmt;
     fr->def = eb.bdef;
     fr->gnode = block_gnode(ck, eb.node); /* its stacks (lang/stacks.c) */
+    fr->dyn = dyn;                        /* above the calling frame's need */
+    fr->rel_base = rel;
     snprintf(fr->dest, sizeof fr->dest, "%s", out);
     ck->def = eb.bdef;
     ck->stmt = eb.bstmt;
@@ -239,6 +257,7 @@ void xblock_call(struct emitter* em, uint32_t b, uint32_t args_node, char* out) 
             param_copy(em, 0, "it", ty(em, l)->a, eb.node, args[0]);
         } else {
             bind_local(em, 0, "it", ty(em, l)->a, args[0]);
+            flag_declare(em, em->bind_count - 1);
         }
     } else {
         uint32_t k = 0;
@@ -247,10 +266,12 @@ void xblock_call(struct emitter* em, uint32_t b, uint32_t args_node, char* out) 
                 param_copy(em, at(em, p)->tok, NULL, ty(em, l)->a, p, args[k]);
             } else {
                 bind_local(em, at(em, p)->tok, NULL, ty(em, l)->a, args[k]);
+                flag_declare(em, em->bind_count - 1);
             }
         }
     }
     emit_stmts(em, eb.node, out[0] != 0 ? out : NULL, result, 0);
+    handle_drops(em, mark); /* the parameters still held */
     eclose(em);
     if (fr->label_used) {
         eline(em, "L%u:;", fr->label);
@@ -326,12 +347,6 @@ static void xsys(struct emitter* em, const char* name, uint32_t n, char* out) {
         eline(em, "g_write(%s.data, %s.len);", v, v);
         return;
     }
-    if (strcmp(name, "drop") == 0 && ty(em, ntype(em, at(em, n)->b))->kind == TY_CHAN) {
-        /* a chan is a channel of this cell until the mailbox (B2): nothing
-         * to drop in sv, and nothing frees a channel in a cell yet */
-        refuse(em, E_ACTOR, "Actor", "drop of a chan (A7)");
-        return;
-    }
     sys_slot_args(em, name, at(em, n)->b, a, b);
     snprintf(init, sizeof init, "hcall(%s, %s, %s, 0, 0, 0, 0)", op, a, b);
     if (strcmp(name, "exit") == 0) {
@@ -374,6 +389,13 @@ uint32_t sys_stmt(struct emitter* em, uint32_t n) {
     if (s == 0 || sys_op_name(sys_at(s)->name) == NULL || strcmp(sys_at(s)->name, "exit") == 0) {
         return 0;
     }
+    /* drop is CAP_DROP for a capability only; a wchan, rchan, task or a value
+     * holding handles drops in the cell's own runtime (lang/cco.c) */
+    if (strcmp(sys_at(s)->name, "drop") == 0
+        && (e->b == 0 || ty(em, ntype(em, e->b))->kind != TY_CAP))
+    {
+        return 0;
+    }
     /* a pushed write's bytes must be in RAM until the flush: a literal is,
      * a value on a data stack is not (g_write bounces it) */
     if (strcmp(sys_at(s)->name, "write") == 0 && (e->b == 0 || at(em, e->b)->kind != N_STR)) {
@@ -388,6 +410,9 @@ void push_emit(struct emitter* em, uint32_t n) {
     char        b[CX_MAX];
     sys_slot_args(em, name, at(em, n)->b, a, b);
     eline(em, "hcall_push(%s, %s, %s, 0, 0, 0, 0);", sys_op_name(name), a, b);
+    if (strcmp(name, "drop") == 0) {
+        consume(em, at(em, n)->b); /* the binding is dead: its exit drops nothing */
+    }
 }
 
 /* Whether a loop's body is only sys calls that may be pushed across its
@@ -520,9 +545,18 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
                 print_arg(em, a);
             }
             return;
-        case SB_PUSH:     xpush(em, n, out); return;
-        case SB_TRIM:     xtrim(em, n); return;
-        case SB_CHANNEL:  xchannel(em, n, out); return;
+        case SB_PUSH:    xpush(em, n, out); return;
+        case SB_TRIM:    xtrim(em, n); return;
+        case SB_CHANNEL: xchannel(em, n, out); return;
+        case SB_CLONE:   xclone(em, n, out); return;
+        case SB_DROP:
+            if (ty(em, ntype(em, args))->kind == TY_CAP) {
+                xsys(em, "drop", n, out); /* CAP_DROP in sv */
+                consume(em, args);
+            } else {
+                xdrop(em, n);
+            }
+            return;
         case SB_ENDPOINT:
         case SB_DECODE:   refuse(em, E_ACTOR, "Actor", "%s (A7)", bi->name); return;
         case SB_EMPTY:    xempty(em, n, out); return;
@@ -568,10 +602,8 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
     }
     if (strcmp(bi->name, "send") == 0) {
         xsend(em, n, out);
-    } else if (strcmp(bi->name, "recv") == 0) {
-        xrecv(em, n, out);
     } else {
-        xclose(em, n); /* close */
+        xrecv(em, n, out);
     }
 }
 

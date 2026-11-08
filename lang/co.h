@@ -1,11 +1,12 @@
 /* lang/co.h: the coroutines of the Garden app language (docs/lang.md section
- * 4, docs/lang_plan.md A6): which instances suspend, which are started by
- * go, and the rule that no variable-size value lives across a suspension
- * point. lang/co.c runs after the stacks pass on a clean unit and reads
- * what check and stacks left: the instances, the call graph, the type of
- * every node and the stack items. Everything lives in one struct co that
+ * 4, docs/lang_plan.md A6 and A6b): which instances suspend, which are
+ * started by go, and how many data stacks each root takes for itself.
+ * lang/co.c runs after the stacks pass on a clean unit and reads what check
+ * and stacks left: the instances, the call graph, the type of every node
+ * and each instance's stack need. Everything lives in one struct co that
  * main.c carves from the arena beside the others; the emitter
- * (lang/cco.c) reads it to decide what becomes a state machine. */
+ * (lang/cco.c) reads it to decide what becomes a state machine and how
+ * many stacks a go takes. */
 #ifndef LANG_CO_H
 #define LANG_CO_H
 
@@ -15,21 +16,23 @@
 
 /* Named constants of the generated scheduler (lang/crt.c), since the
  * program cannot say how many coroutines or channels it makes at once: a
- * channel is a capability with no drop inside a cell yet, and a coroutine
- * frame lives until its task is awaited or dropped. Running out ends the
- * cell with a message naming the limit. Decision: what the program does
- * say is derived from it: the size of each frame, each buffer's count and
- * element size, and the most cases of one select. */
+ * coroutine frame lives until its task is awaited or dropped, and a channel
+ * until both of its handles have. Running out ends the cell with a message
+ * naming the limit. Decision: what the program does say is derived from
+ * it: the size of each frame, each buffer's count and element size, and
+ * the most cases of one select. A buffered channel of a variable-size
+ * value keeps its values in a byte queue of CO_CHANNEL_VBYTES per value of
+ * its count (lang.md 4: a value that does not fit the room waits as if
+ * there were none). */
 #define CO_FRAMES_MAX        128u   /* coroutines live at once, main included */
-#define CO_CHANNELS_MAX      64u    /* channels made in a cell's life */
+#define CO_CHANNELS_MAX      64u    /* channels live at once */
 #define CO_CHANNEL_BYTES_MAX 65536u /* the buffers of every channel, together */
-#define CO_LIVE_MAX          1024u  /* variable-size bindings in scope at one point */
+#define CO_CHANNEL_VBYTES    1024u  /* bytes of room per value of a variable-size buffer */
 
 /* ---- the diagnostics (lang.md 5) -------------------------------------------- */
 
-#define E_SUSPEND 33 /* Suspension: a variable-size value live across a suspension point */
-#define E_SELECT  34 /* Select: a select with no cases */
-#define E_TIMER   35 /* Timer: sleep, which waits for a timer op in sv */
+#define E_SELECT 34 /* Select: a select with no cases */
+#define E_TIMER  35 /* Timer: sleep, which waits for a timer op in sv */
 
 /* ---- the pass ----------------------------------------------------------------- */
 
@@ -39,26 +42,21 @@ struct co {
     uint8_t         direct[GNODES_MAX];   /* the body holds a suspension point itself */
     uint8_t         suspends[GNODES_MAX]; /* directly, or through a call */
     uint8_t         root[GNODES_MAX];     /* an instance started by go: a coroutine root */
-    uint8_t         walked[GNODES_MAX];   /* the rule walk ran over this block */
+    uint32_t        rneed[GNODES_MAX];    /* a root's stacks: its own and its inlined callees' */
+    uint32_t        rel[GNODES_MAX];      /* the walk of one root: each node's base in it */
     uint8_t         conc; /* the program uses a channel, a task or a coroutine: it needs
                              the scheduler, and main runs as its first coroutine */
     uint32_t select_max;  /* the most cases of one select, at least 1 */
-    /* the walk of one instance */
-    uint32_t inst;              /* the instance whose body is walked: its parameters */
-    uint32_t gnode;             /* the instance, or the block inside it, whose items say which
-                                   nodes hold temporaries */
-    uint32_t live[CO_LIVE_MAX]; /* the variable-size bindings in scope: their name tokens */
-    uint8_t  reported[CO_LIVE_MAX];
-    uint32_t live_count;
-    uint32_t temps; /* variable-size temporaries of the statement so far */
+    uint32_t inst;        /* the instance whose body is walked: its parameters */
+    uint32_t gnode;       /* the instance, or the block inside it, being walked */
 };
 
 /* Runs the pass over a checked, clean unit whose stacks pass ran: marks the
- * instances that suspend and the roots, reports every variable-size value
- * live across a suspension point (E033) and, when out is not NULL and
- * nothing was reported, prints one line per suspending instance or block
- * on out in the stack report's style: "suspends fn fetch". Returns the
- * error count. */
+ * instances that suspend and the roots, computes each root's stack need
+ * and, when out is not NULL, prints one line per suspending instance or
+ * block on out in the stack report's style, "suspends fn fetch", with a
+ * root's need after it, "suspends fn fetch need 2", and one per root that
+ * never suspends, "go fn square need 0". Returns the error count. */
 uint32_t coroutines(struct co* co, struct checker* ck, struct stacks* st, FILE* out);
 
 #endif

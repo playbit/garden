@@ -20,8 +20,11 @@
 #                        lines, in order; without the marker it is ignored
 #     -- suspends: <name>  the suspension report after it (lang.md 4, 5), one
 #                        "suspends fn f" or "suspends block f:n" line per
-#                        instance or block that suspends, names exactly
-#                        these, in order; without the marker it is ignored
+#                        instance or block that suspends, a root go starts
+#                        ending in its stack need ("suspends fn f need 2";
+#                        "go fn f need 1" when it never suspends), names
+#                        exactly these without the first word, in order;
+#                        without the marker it is ignored
 #     -- build: <line>   with "-- expect: ok": `lang build` prints exactly
 #                        these lines, the refusals of lang.md 5 (E026 and
 #                        up), instead of emitting C
@@ -97,7 +100,7 @@ clean() {
 # stacks <test> <expected lines>: the stack report is exactly these lines
 stacks() {
   printf '%s\n' "$2" > "$OUT/$1.stacks.expect"
-  grep -v '^suspends ' "$OUT/$1.stacks" > "$OUT/$1.stacks.got" || true
+  grep -v '^suspends \|^go ' "$OUT/$1.stacks" > "$OUT/$1.stacks.got" || true
   if ! cmp -s "$OUT/$1.stacks.expect" "$OUT/$1.stacks.got"; then
     diff "$OUT/$1.stacks.expect" "$OUT/$1.stacks.got" >&2 || true
     fail "$1" "the stack report differs from the -- stacks: lines"
@@ -109,7 +112,7 @@ stacks() {
 # suspends <test> <expected lines>: the suspension report is exactly these
 suspends() {
   printf '%s\n' "$2" > "$OUT/$1.suspends.expect"
-  sed -n 's/^suspends //p' "$OUT/$1.stacks" > "$OUT/$1.suspends.got"
+  sed -n -e 's/^suspends //p' -e 's/^go //p' "$OUT/$1.stacks" > "$OUT/$1.suspends.got"
   if ! cmp -s "$OUT/$1.suspends.expect" "$OUT/$1.suspends.got"; then
     diff "$OUT/$1.suspends.expect" "$OUT/$1.suspends.got" >&2 || true
     fail "$1" "the suspension report differs from the -- suspends: lines"

@@ -21,7 +21,7 @@ ln -s "$PWD/tools/sublime-text" ~/Library/Application\ Support/Sublime\ Text/Pac
   refuses them.
 - **Type words** follow `lang/sys.c`: the primitives (`int byte float bool
   i8 ... f32 cell`) and the type constructors (`fix arr bound vec view ref
-  link opt packed cap chan task`), also where they are written as values
+  link opt packed cap wchan rchan task`), also where they are written as values
   (`vec Node` is an empty vec).
 - **Builtins** are the table at the top of `lang/sys.c` (`write exit print
   push trim recv send ...`) and `commit` from docs/lang.md section 3.

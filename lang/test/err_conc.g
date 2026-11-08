@@ -6,4 +6,4 @@
 -- not a literal.
 fn f = { select { }; };
 fn g = { sleep 10; };
-fn h n int = { let ch = channel int n; };
+fn h n int = { let tx, rx = channel int n; };

@@ -391,8 +391,8 @@ rules. The design is lang.md 3 "Stacks are a coroutine's" and lang.md 4
 "Handles are single-owner" and "Channels are Go's". No ABI change;
 nothing under `cell/` or `sv/` moves.
 
-- **Builds:** `channel T` and `channel T n` return a `tx T` and an
-  `rx T`; handles (`tx`, `rx`, `task`, `cell`, a writable `cap Memory`)
+- **Builds:** `channel T` and `channel T n` return a `wchan T` and an
+  `rchan T`; handles (`wchan`, `rchan`, `task`, `cell`, a writable `cap Memory`)
   move on binding, passing, `go`, `spawn`, storing and sending, with
   `E027 Moved` for a use after the move; `clone h`; a handle drops at its
   binding's scope exit, newest first, or by `drop h`; a channel closes
@@ -423,6 +423,63 @@ nothing under `cell/` or `sv/` moves.
   number; hello unchanged.
 - **Deletes:** `close`, `chan T`, `E033` and the fixed-size rule for
   in-cell channels, with their tests.
+- **Done 2026-11-07:** everything above, with these shapes and the
+  decisions that differ from the text. The checker's move analysis is in
+  `lang/roots.c` beside the roots: a position that takes a value (a
+  binding's initializer, a value argument, a construction's field, a
+  send, a push, a return, a function's or block's result) consumes the
+  binding it names, through `try`; a handle inside a value moves with
+  the whole value, so a field or element, a global, `copy` and `for`
+  over elements holding one are refused; a `match` arm or `if let` that
+  binds a handle consumes its scrutinee; the branches of an `if`,
+  `match` or `select` each start from the moves before them and what
+  any moved is moved after; a binding of a loop's outside may not move
+  inside the loop, since a dataflow fixpoint is not worth its code yet
+  (reassigning a `var` after the move is the pattern that would lift
+  it); discarding a value holding a handle is `E013`. The emitter keeps
+  a moved flag per owning binding and drops what is still held at
+  every scope exit, newest first, through the runtime's `g_tx_drop`,
+  `g_rx_drop`, `g_task_drop` and `g_cap_drop` (CAP_DROP in `sv`, so a
+  Memory capability now drops at its binding's exit too) and, for a
+  value holding handles, a `g_drop_<type>` function generated per type,
+  which is how a handle stored in a record drops when its container
+  goes, a received one with the receiver's binding, a buffered one in
+  place when the channel's last `rchan` drops, and a finished task's result
+  when the task is dropped unawaited. `clone` takes a `wchan` or an `rchan`:
+  a task is not cloned, since the first `await` frees its frame and two
+  awaiters have no meaning, nor a Memory capability, whose write right
+  is exclusive. Both handles of a channel are its index in
+  `lang/crt.c`'s table, which counts senders and receivers, frees a
+  channel when both reach zero and reuses its record and its room in
+  the arena, first fit. The stacks: a root's need is computed in
+  `lang/co.c` over the root and what is inlined into it (suspending
+  callees, callees with blocks, and the blocks they call), each above
+  its caller's need; a plain callee runs on static stacks above
+  everything the starter holds, which `lang/stacks.c` bases through the
+  `go` edge while leaving a go-only root's own need out of the count;
+  `go` takes the need from a free list above the static count and a
+  coroutine's release trims and returns them; `main`'s stacks stay
+  static, so a program without concurrency emits the same C as A6. A
+  program with coroutines declares every stack (`cell_stack_count` is
+  64), since `cell/vectors.S` refuses a touch of a stack at or above the
+  count and `cell/` does not change. The suspension report ends a root's
+  line with its need and gives a root that never suspends a line of its
+  own, `go fn square need 0`. Channels: every buffered channel is a byte
+  queue of whole values, each its size then its bytes, so a value of
+  any size is one entry, a fixed-size `T n` holds exactly `n`, a
+  variable-size `T n` has 1 KiB of room per value of `n`, and a value no
+  one will take is contiguous for its drop; a rendezvous copies into the
+  receiver's binding, a variable-size `try recv`, `recv`, `try await`
+  and `await` building straight into it; a sent value is built on the
+  sender's stacks and copied from there. `endpoint T` gives two handles
+  as `channel T` does. The handle types are `wchan T` and `rchan T`, the
+  write end and the read end, renamed from the design's `tx T` and `rx T`
+  (docs/lang_research.md 9 has the token counts). `move` is not a word:
+  `send tx (move xs)` is an
+  unresolved name (`E007`). Measured (docs/measurements.md, "lang A6b"):
+  the round trip against A6's image interleaved on the same boots, the
+  1 MiB fill inside a coroutine (`apps/cogrow.g`) against `apps/grow.g`.
+  `apps/stacksout.g` runs out of stacks on the 64th `go`.
 
 ### B2 Mailbox Channels and SPAWN
 
@@ -453,7 +510,7 @@ milestone of its own in docs/project.md 6, placed by Rasmus, with a note like
 
 ### A7 Actors across cells
 
-- **Builds:** `spawn f args` returning a `cell` handle; a `tx` or `rx` passed to
+- **Builds:** `spawn f args` returning a `cell` handle; a `wchan` or `rchan` passed to
   `spawn` or sent in a message is marked as crossing cells and goes
   through `sv` from then on, every other channel stays on A6's in-cell
   path; the `sys` surface over B2; the message descriptors A3 computes,

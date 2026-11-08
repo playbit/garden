@@ -20,7 +20,12 @@
  * program that uses concurrency (lang/co.c) gets the scheduler of
  * lang/crt.c, and each coroutine root is a state machine over a frame
  * (lang/cco.c): inside one, every variable declared here is a field of
- * that frame.
+ * that frame, and a root go starts reaches its data stacks through the
+ * base its frame holds. A binding that holds a handle (lang/stacks.c
+ * has_handle) owns it: its scope's exit drops what it still holds, with a
+ * flag per binding that a move sets (lang.md 4, "Handles are
+ * single-owner"), and a value holding handles drops through a generated
+ * g_drop function per type.
  *
  * Names are deterministic: a type by its structure (g_opt_int,
  * g_fix4_byte, struct T_Item), an instance by its function and its number
@@ -200,7 +205,8 @@ static void tname_in(struct emitter* em, uint32_t t, char* buf, uint32_t max, ui
         case TY_FIX:    sappend(buf, max, "fix%u_", x->b); break;
         case TY_BOUND:  sappend(buf, max, "bound%u_", x->b); break;
         case TY_CAP:    sappend(buf, max, "cap"); return;
-        case TY_CHAN:   sappend(buf, max, "chan_"); break;
+        case TY_WCHAN:  sappend(buf, max, "wchan_"); break;
+        case TY_RCHAN:  sappend(buf, max, "rchan_"); break;
         case TY_TASK:   sappend(buf, max, "task_"); break;
         case TY_TUPLE:  {
             sappend(buf, max, "tup%u", count_types(em->ck, x->a));
@@ -233,7 +239,8 @@ int type_refused(struct emitter* em, uint32_t t) {
     const struct type* x = ty(em, t);
     switch (x->kind) {
         case TY_CELL:   refuse(em, E_ACTOR, "Actor", "cell (A7)"); return 1;
-        case TY_CHAN:
+        case TY_WCHAN:
+        case TY_RCHAN:
         case TY_TASK:   return 0;
         case TY_OPT:
         case TY_REF:
@@ -503,9 +510,9 @@ static void type_decl(struct emitter* em, uint32_t t) {
  * uint8_t holding 0 or 1, a capability is its int64_t handle, a fix is a
  * struct around the array so that it is copied and returned by value, a
  * link and an opt link are the int32_t offset with 0 for None, a packed
- * enum is the enum's struct; a chan is the int64_t index of its channel in
- * the cell's table and a task the int64_t of its frame's index and
- * generation (lang/crt.c), handles like a capability's. */
+ * enum is the enum's struct; a wchan and an rchan are the int64_t index of their
+ * channel in the cell's table and a task the int64_t of its frame's index
+ * and generation (lang/crt.c), handles like a capability's, 0 for none. */
 const char* ctype(struct emitter* em, uint32_t t, char* buf) {
     const struct type* x = ty(em, t);
     char               name[CX_MAX];
@@ -514,7 +521,8 @@ const char* ctype(struct emitter* em, uint32_t t, char* buf) {
         case TY_UNIT:
         case TY_NEVER: strcpy(buf, "void"); return buf;
         case TY_CAP:
-        case TY_CHAN:
+        case TY_WCHAN:
+        case TY_RCHAN:
         case TY_TASK:  strcpy(buf, "int64_t"); return buf;
         case TY_LINK:  strcpy(buf, "int32_t"); return buf;
         case TY_REF:
@@ -663,11 +671,30 @@ static struct ebind* bind_new(
     return b;
 }
 
+/* A local owns the handles its value holds (lang.md 4), unless it is a
+ * reference, which aliases a value owned elsewhere. */
 struct ebind* bind_local(
     struct emitter* em, uint32_t tok, const char* word, uint32_t type, const char* cname) {
     struct ebind* b = bind_new(em, EB_LOCAL, tok, word, type);
     snprintf(b->cname, sizeof b->cname, "%s", cname);
+    b->owns = type != TY_ERR && !type_is_reference(em->ck, type) && has_handle(em->st, type);
     return b;
+}
+
+void flag_declare(struct emitter* em, uint32_t b) {
+    struct ebind* eb = &em->binds[b];
+    char          name[CX_MAX];
+    char          base[40];
+    if (!eb->owns || eb->mflag[0] != 0) {
+        return;
+    }
+    if (eb->word == NULL) {
+        tok_cstr(em, eb->tok, base);
+    } else {
+        snprintf(base, sizeof base, "%s", eb->word);
+    }
+    snprintf(name, sizeof name, "m_%s_%u", base, frame_top(em)->id);
+    cvar(em, "uint8_t", name, "0", eb->mflag);
 }
 
 struct ebind* bind_block(struct emitter* em, uint32_t tok, uint32_t type, uint32_t block) {
@@ -746,11 +773,10 @@ const char* local_name(struct emitter* em, uint32_t tok, const char* word, char*
     return buf;
 }
 
-/* The frame's graph node holds the items lang/roots.c made for its
+/* The instance's graph node holds the items lang/roots.c made for its
  * variable-size locals, parameters and temporaries, each keyed by a node;
  * the stack is relative to the node's base. Bound: the node's items. */
-uint32_t stack_of(struct emitter* em, uint32_t node) {
-    uint32_t g = frame_top(em)->gnode;
+uint32_t item_stack(struct emitter* em, uint32_t g, uint32_t node) {
     if (g == 0) {
         return NO_STACK;
     }
@@ -758,10 +784,28 @@ uint32_t stack_of(struct emitter* em, uint32_t node) {
     for (uint32_t i = gi->items; i != 0; i = em->st->items[i].next) {
         const struct item* it = &em->st->items[i];
         if (it->node == node && it->stack != NO_STACK) {
-            return gi->base + it->stack;
+            return it->stack;
         }
     }
     return NO_STACK;
+}
+
+/* A static frame's stacks are at the node's base from lang/stacks.c; a
+ * frame inside a coroutine root that go started has them at the root's
+ * base, which its frame holds, plus the frame's relative base (lang.md 3,
+ * "Stacks are a coroutine's"): one add in the emitted C. */
+int stack_expr(struct emitter* em, uint32_t node, char* out) {
+    const struct eframe* fr = frame_top(em);
+    uint32_t             s = item_stack(em, fr->gnode, node);
+    if (s == NO_STACK) {
+        return 0;
+    }
+    if (fr->dyn) {
+        snprintf(out, CX_MAX, "co->sbase + %u", fr->rel_base + s);
+    } else {
+        snprintf(out, CX_MAX, "%u", em->st->ginfo[fr->gnode].base + s);
+    }
+    return 1;
 }
 
 /* ---- instances ----------------------------------------------------------- */
@@ -911,15 +955,18 @@ static void emit_function(struct emitter* em, uint32_t g) {
     em->indent++;
     for (uint32_t b = mark; b < em->bind_count; b++) {
         eline(em, "(void)%s;", em->binds[b].cname);
+        flag_declare(em, b);
     }
     fn_params_copy(em, g);
     if (fr->result == TY_UNIT) {
         emit_body(em, g, NULL);
+        handle_drops(em, mark); /* the parameters still held */
     } else {
         /* the body's value through a temporary; a return inside returns */
         char res[CX_MAX];
         temp_new(em, fr->result, res);
         emit_body(em, g, res);
+        handle_drops(em, mark);
         eline(em, "return %s;", res);
     }
     em->indent--;
@@ -1010,7 +1057,7 @@ static void emit_globals(struct emitter* em) {
 static void emit_prologue(struct emitter* em) {
     ebuf_printf(
         &em->types,
-        "/* %s, emitted by lang build (docs/lang_plan.md A4, A5, A6). Do not edit. */\n"
+        "/* %s, emitted by lang build (docs/lang_plan.md A4, A5, A6, A6b). Do not edit. */\n"
         "#include \"cell/sys.h\"\n"
         "#include \"cell/cell.h\"\n"
         "\n"
@@ -1107,10 +1154,20 @@ static void emit_prologue(struct emitter* em) {
         "}\n"
         "\n");
     /* The count lang/stacks.c computed, which the runtime reads at init
-     * (cell/stack.c), every stack k below it at G_STACK(k). */
-    ebuf_printf(&em->decls, "const uint32_t cell_stack_count = %u;\n", em->st->count);
+     * (cell/stack.c), every stack k below it at G_STACK(k). A program with
+     * coroutines declares every stack: the ones above the static count are
+     * the free list go takes from (lang/crt.c), and the handler refuses a
+     * touch of an undeclared one (docs/stacks.md 4). Decision: declared,
+     * not counted, since cell/ does not change. */
     if (em->co->conc) {
-        ebuf_printf(&em->decls, "struct g_co; /* a coroutine's frame: lang/crt.c, below */\n");
+        ebuf_printf(
+            &em->decls,
+            "const uint32_t cell_stack_count = SYS_DATA_STACKS_MAX; /* %u static, the rest the "
+            "coroutines' */\n"
+            "struct g_co; /* a coroutine's frame: lang/crt.c, below */\n",
+            em->st->count);
+    } else {
+        ebuf_printf(&em->decls, "const uint32_t cell_stack_count = %u;\n", em->st->count);
     }
 }
 
@@ -1131,7 +1188,7 @@ static void emit_main(struct emitter* em, uint32_t d) {
     emit_globals(em);
     uint32_t g = inst_of_def(em, d);
     if (em->co->conc) {
-        eline(em, "g_sched(g_co_new(%u));", root_tag(em, g));
+        eline(em, "g_sched(g_co_new(%u, 0));", root_tag(em, g)); /* main: the static stacks */
     } else {
         eline(em, "%s();", inst_need(em, g, name));
     }
@@ -1211,4 +1268,300 @@ uint32_t emit(
         return UINT32_MAX;
     }
     return 0;
+}
+
+/* ---- handles: drops and moves (lang.md 4, "Handles are single-owner") ------- */
+
+static const char* drop_fn(struct emitter* em, uint32_t t, char* buf);
+
+/* One line dropping the value at lv, of type t, into the buffer b at the
+ * indentation of a generated function's body: a bare handle by the
+ * runtime's function, a value holding handles by its g_drop function. */
+static void drop_line_into(
+    struct emitter* em, struct ebuf* b, const char* indent, uint32_t t, const char* lv) {
+    char fn[CX_MAX];
+    drop_fn(em, t, fn);
+    if (fn[0] == 0) {
+        return;
+    }
+    if (type_is_handle(em->ck, t)) {
+        ebuf_printf(b, "%s%s(%s);\n", indent, fn, lv);
+    } else {
+        ebuf_printf(b, "%s%s(&%s);\n", indent, fn, lv);
+    }
+}
+
+/* The fields of a rec or a variant, each dropped. */
+static void drop_fields(
+    struct emitter* em, struct ebuf* b, const char* indent, uint32_t fields, const char* prefix) {
+    char name[40];
+    char lv[CX_MAX];
+    for (uint32_t p = fields; p != 0; p = at(em, p)->next) {
+        uint32_t ft = field_type(em->ck, p);
+        if (!has_handle(em->st, ft)) {
+            continue;
+        }
+        snprintf(lv, sizeof lv, "%sf_%s", prefix, tok_cstr(em, at(em, p)->tok, name));
+        drop_line_into(em, b, indent, ft, lv);
+    }
+}
+
+/* The body of g_drop_T for a rec or an enum: the fields, or a switch on
+ * the tag with each variant's. */
+static void drop_fn_def_body(struct emitter* em, struct ebuf* b, uint32_t e) {
+    const struct node* body = at(em, at(em, em->ck->defs[ty(em, e)->a].node)->a);
+    char               prefix[CX_MAX];
+    char               vn[40];
+    if (body->kind == N_REC) {
+        drop_fields(em, b, "    ", body->a, "p->");
+        return;
+    }
+    ebuf_printf(b, "    switch (p->tag) {\n");
+    uint32_t i = 0;
+    for (uint32_t v = body->a; v != 0; v = at(em, v)->next, i++) {
+        int any = 0;
+        for (uint32_t p = at(em, v)->a; p != 0; p = at(em, p)->next) {
+            any |= has_handle(em->st, field_type(em->ck, p));
+        }
+        if (!any) {
+            continue;
+        }
+        ebuf_printf(b, "    case %u:\n", i);
+        snprintf(prefix, sizeof prefix, "p->u.%s.", tok_cstr(em, at(em, v)->tok, vn));
+        drop_fields(em, b, "        ", at(em, v)->a, prefix);
+        ebuf_printf(b, "        break;\n");
+    }
+    ebuf_printf(b, "    default: break;\n    }\n");
+}
+
+/* A buffered channel whose values hold handles, when its last receiver
+ * drops: the values no one will take are dropped in place first (lang.md
+ * 4: close by count). A task whose result holds handles, dropped unawaited
+ * when it is done: the result is dropped. The runtime's own functions
+ * cannot, since they do not know the type. */
+static void drop_fn_def_handle(struct emitter* em, struct ebuf* b, uint32_t t, const char* name) {
+    uint32_t elem = ty(em, t)->a;
+    char     cb[CX_MAX];
+    char     efn[CX_MAX];
+    ctype(em, elem, cb);
+    drop_fn(em, elem, efn);
+    if (ty(em, t)->kind == TY_RCHAN) {
+        ebuf_printf(
+            b,
+            "static void %s(int64_t h) {\n"
+            "    if (h != 0 && g_rchan_last(h)) {\n"
+            "        for (void* p = g_chan_peek(h); p != (void*)0; p = g_chan_peek(h)) {\n"
+            "            %s((%s*)p);\n"
+            "            g_chan_pop(h);\n"
+            "        }\n"
+            "    }\n"
+            "    g_rchan_drop(h);\n"
+            "}\n",
+            name,
+            efn,
+            cb);
+        return;
+    }
+    ebuf_printf(
+        b,
+        "static void %s(int64_t h) {\n"
+        "    void* p = g_task_result(h);\n"
+        "    if (p != (void*)0) {\n"
+        "        %s(%s);\n"
+        "    }\n"
+        "    g_task_drop(h);\n"
+        "}\n",
+        name,
+        efn,
+        varsize(em, elem) ? "*(void**)p" : "p");
+}
+
+/* g_drop_<tname>(p): every handle inside the value at p dropped, emitted
+ * once per type into the declarations, after the functions of the types it
+ * holds. The name into buf; "" for a type with no handles or one refused. */
+static const char* drop_fn(struct emitter* em, uint32_t t, char* buf) {
+    const struct type* x = ty(em, t);
+    char               tn[CX_MAX];
+    char               cb[CX_MAX];
+    char               efn[CX_MAX];
+    buf[0] = 0;
+    if (t == TY_ERR || !has_handle(em->st, t)) {
+        return buf;
+    }
+    need_drop_protos(em);
+    switch (x->kind) {
+        case TY_WCHAN: strcpy(buf, "g_wchan_drop"); return buf;
+        case TY_CAP:   strcpy(buf, "g_cap_drop"); return buf;
+        case TY_RCHAN:
+        case TY_TASK:
+            if (!has_handle(em->st, x->a)) {
+                strcpy(buf, x->kind == TY_RCHAN ? "g_rchan_drop" : "g_task_drop");
+                return buf;
+            }
+            break;
+        case TY_CELL:   return buf;                    /* refused where it was declared (A7) */
+        case TY_PACKED: return drop_fn(em, x->a, buf); /* the enum's struct */
+        default:        break;
+    }
+    snprintf(buf, CX_MAX, "g_drop_%s", tname(em, t, tn));
+    if (em->dropfn[t]) {
+        return buf;
+    }
+    em->dropfn[t] = 1;
+    ctype(em, t, cb);
+    struct ebuf* b = &em->decls;
+    if (x->kind == TY_RCHAN || x->kind == TY_TASK) {
+        drop_fn_def_handle(em, b, t, buf);
+        return buf;
+    }
+    /* the inner functions first */
+    switch (x->kind) {
+        case TY_REC:
+        case TY_ENUM: {
+            const struct node* body = at(em, at(em, em->ck->defs[x->a].node)->a);
+            for (uint32_t v = body->a; v != 0; v = at(em, v)->next) {
+                uint32_t fields = body->kind == N_REC ? v : at(em, v)->a;
+                for (uint32_t p = fields; p != 0; p = at(em, p)->next) {
+                    drop_fn(em, field_type(em->ck, p), efn);
+                }
+                if (body->kind == N_REC) {
+                    break;
+                }
+            }
+            break;
+        }
+        case TY_TUPLE:
+            for (uint32_t l = x->a; l != 0; l = ty(em, l)->b) {
+                drop_fn(em, ty(em, l)->a, efn);
+            }
+            break;
+        default: drop_fn(em, x->a, efn); break;
+    }
+    ebuf_printf(b, "static void %s(%s* p) {\n", buf, cb);
+    switch (x->kind) {
+        case TY_REC:
+        case TY_ENUM: drop_fn_def_body(em, b, t); break;
+        case TY_OPT:
+            ebuf_printf(b, "    if (p->tag) {\n");
+            drop_line_into(em, b, "        ", x->a, "p->v");
+            ebuf_printf(b, "    }\n");
+            break;
+        case TY_FIX:
+            ebuf_printf(b, "    for (uint32_t i = 0; i < %uu; i++) {\n", x->b);
+            drop_line_into(em, b, "        ", x->a, "p->a[i]");
+            ebuf_printf(b, "    }\n");
+            break;
+        case TY_BOUND:
+            ebuf_printf(b, "    for (int64_t i = 0; i < p->len; i++) {\n");
+            drop_line_into(em, b, "        ", x->a, "p->b[i]");
+            ebuf_printf(b, "    }\n");
+            break;
+        case TY_ARR:
+        case TY_VEC: {
+            char ecb[CX_MAX];
+            char lv[CX_MAX];
+            ctype(em, x->a, ecb);
+            snprintf(lv, sizeof lv, "((%s*)(p + 1))[i]", ecb);
+            ebuf_printf(b, "    for (int64_t i = 0; i < p->len; i++) {\n");
+            drop_line_into(em, b, "        ", x->a, lv);
+            ebuf_printf(b, "    }\n");
+            break;
+        }
+        case TY_TUPLE: {
+            uint32_t i = 0;
+            for (uint32_t l = x->a; l != 0; l = ty(em, l)->b, i++) {
+                char lv[CX_MAX];
+                snprintf(lv, sizeof lv, varsize(em, ty(em, l)->a) ? "(*p->r%u)" : "p->r%u", i);
+                drop_line_into(em, b, "    ", ty(em, l)->a, lv);
+            }
+            break;
+        }
+        default: break;
+    }
+    ebuf_printf(b, "}\n");
+    return buf;
+}
+
+/* The runtime's functions the drops call are defined after every root
+ * (lang/crt.c), so their prototypes come first; g_cap_drop is the
+ * program's own, since a Memory capability needs no scheduler. Emitted
+ * once, when the first drop needs them. */
+void need_drop_protos(struct emitter* em) {
+    if (em->rt_protos) {
+        return;
+    }
+    em->rt_protos = 1;
+    if (em->co->conc) {
+        ebuf_put(
+            &em->decls,
+            "static void  g_wchan_drop(int64_t h);\n"
+            "static void  g_rchan_drop(int64_t h);\n"
+            "static int   g_rchan_last(int64_t h);\n"
+            "static void* g_chan_peek(int64_t h);\n"
+            "static void  g_chan_pop(int64_t h);\n"
+            "static void  g_task_drop(int64_t h);\n"
+            "static void* g_task_result(int64_t h);\n");
+    }
+    ebuf_put(
+        &em->decls,
+        "/* A Memory capability's drop: the slot retired in sv, its mappings gone\n"
+        " * (cell/sys.h, CAP_DROP); 0 is no handle. */\n"
+        "static __attribute__((unused)) void g_cap_drop(int64_t h) {\n"
+        "    if (h != 0 && hcall(SYS_OP_CAP_DROP, (uint64_t)h, 0, 0, 0, 0, 0) != 0) {\n"
+        "        G_FAIL(\"drop failed\\n\");\n"
+        "    }\n"
+        "}\n");
+}
+
+void handle_drop(struct emitter* em, uint32_t t, const char* expr, int ptr) {
+    char fn[CX_MAX];
+    drop_fn(em, t, fn);
+    if (fn[0] == 0) {
+        return;
+    }
+    if (type_is_handle(em->ck, t)) {
+        eline(em, "%s(%s);", fn, expr);
+    } else {
+        eline(em, "%s(%s%s);", fn, ptr ? "" : "&", expr);
+    }
+}
+
+void handle_drops(struct emitter* em, uint32_t from) {
+    for (uint32_t b = em->bind_count; b > from; b--) {
+        const struct ebind* eb = &em->binds[b - 1];
+        if (!eb->owns) {
+            continue;
+        }
+        if (eb->mflag[0] != 0) {
+            eline(em, "if (!%s) {", eb->mflag);
+            em->indent++;
+        }
+        handle_drop(em, eb->type, eb->cname, varsize(em, eb->type));
+        if (eb->mflag[0] != 0) {
+            eclose(em);
+        }
+    }
+}
+
+void consume(struct emitter* em, uint32_t n) {
+    uint32_t m = n;
+    while (at(em, m)->kind == N_PREFIX && em->ck->u->toks[at(em, m)->tok].kind == T_TRY) {
+        m = at(em, m)->a;
+    }
+    if (at(em, m)->kind != N_NAME || em->ck->u->toks[at(em, m)->tok].kind != T_LOWER) {
+        return;
+    }
+    uint32_t b = bind_find(em, at(em, m)->tok);
+    if (b != 0 && em->binds[b].kind == EB_NARROW) {
+        b = em->binds[b].node;
+    }
+    if (b == 0 || em->binds[b].kind != EB_LOCAL || !em->binds[b].owns) {
+        return;
+    }
+    if (em->binds[b].mflag[0] == 0) {
+        check_error(
+            em->ck, 8, "Type", "a handle moved out of a binding without a flag"); /* a bug */
+        return;
+    }
+    eline(em, "%s = 1;", em->binds[b].mflag);
 }

@@ -58,7 +58,8 @@ enum type_kind {
     TY_LINK,
     TY_OPT,
     TY_PACKED,
-    TY_CHAN,
+    TY_WCHAN, /* a = element: the sending handle of a channel (lang.md 4) */
+    TY_RCHAN, /* a = element: the receiving handle */
     TY_TASK,  /* a = element; task of a function without a result has TY_UNIT */
     TY_CAP,   /* a = enum cap_kind */
     TY_FN,    /* a = parameter list, b = result list */
@@ -135,6 +136,7 @@ struct edge {
     uint32_t to;
     uint32_t stmt; /* the statement index of the call, for the Recursion message */
     uint32_t next;
+    uint8_t  go; /* a go start: the callee runs as a coroutine root, on stacks of its own */
 };
 
 enum frame_kind { FR_FN, FR_BLOCK };
@@ -222,7 +224,7 @@ uint32_t instance_get(
     const uint32_t* blocks,
     uint32_t        nblocks);
 uint32_t block_gnode(struct checker* ck, uint32_t block);
-void     edge_add(struct checker* ck, uint32_t from, uint32_t to);
+void     edge_add(struct checker* ck, uint32_t from, uint32_t to, int go);
 void     check_instance(struct checker* ck, uint32_t g);
 
 /* ---- lang/expr.c ------------------------------------------------------ */
@@ -282,6 +284,8 @@ int      type_is_numeric(uint32_t t);
 int      type_is_sized(const struct checker* ck, uint32_t t);
 int      type_is_reference(const struct checker* ck, uint32_t t);
 int      type_is_bool_or_opt(const struct checker* ck, uint32_t t);
+int      type_is_handle(const struct checker* ck, uint32_t t); /* wchan, rchan, task, cap, cell */
+int      type_has_handle(struct checker* ck, uint32_t t);      /* one at any depth */
 int      type_fits(struct checker* ck, uint32_t from, uint32_t to, int is_place);
 int type_unify(struct checker* ck, uint32_t pat, uint32_t actual, uint32_t* bindings, int is_place);
 uint32_t    type_subst(struct checker* ck, uint32_t t, const uint32_t* bindings);
@@ -298,7 +302,9 @@ enum sys_special {
     SB_ENDPOINT,
     SB_DECODE,
     SB_SLEEP,
-    SB_EMPTY
+    SB_EMPTY,
+    SB_CLONE, /* clone h: a second handle with the same right (lang.md 4) */
+    SB_DROP   /* drop h: the handle's early drop, which ends its binding */
 };
 
 struct builtin {

@@ -413,7 +413,7 @@ uint32_t block_gnode(struct checker* ck, uint32_t block) {
     return g;
 }
 
-void edge_add(struct checker* ck, uint32_t from, uint32_t to) {
+void edge_add(struct checker* ck, uint32_t from, uint32_t to, int go) {
     if (from == 0 || to == 0) {
         return; /* a failed node: already reported */
     }
@@ -425,6 +425,7 @@ void edge_add(struct checker* ck, uint32_t from, uint32_t to) {
     struct edge* ed = &ck->edges[e];
     ed->to = to;
     ed->stmt = ck->stmt;
+    ed->go = (uint8_t)go;
     ed->next = ck->gnodes[from].edges;
     ck->gnodes[from].edges = e;
 }

@@ -12,8 +12,11 @@
  * a new one in a value position is built on a temporary stack (xnew); the
  * coroutine forms of lang.md 4 in lang/cco.c. Every variable is declared
  * through cvar (lang/emit.c), which makes it a frame field inside a
- * coroutine. Decisions where the plan leaves a choice open are marked
- * "Decision:". */
+ * coroutine. A value holding a handle that a let, an assignment, an
+ * argument, a field, a push, a send or a return takes from a binding is
+ * consumed there (consume, lang/emit.c), so the binding's exit drops
+ * nothing; what a scope still holds at its exit is dropped (handle_drops).
+ * Decisions where the plan leaves a choice open are marked "Decision:". */
 #include <stdio.h>
 #include <string.h>
 #include "lang/emit.h"
@@ -726,7 +729,7 @@ void xcons(struct emitter* em, uint32_t n, const char* dst, char* out) {
         if (varsize(em, ft)) {
             char ptr[CX_MAX];
             snprintf(ptr, sizeof ptr, "(&%s)", place);
-            vemit(em, value, ptr, ft);
+            vemit(em, value, ptr, ft); /* consumes a binding it copies from */
         } else if (
             ty(em, ft)->kind == TY_LINK
             || (ty(em, ft)->kind == TY_OPT && ty(em, ty(em, ft)->a)->kind == TY_LINK))
@@ -734,6 +737,7 @@ void xcons(struct emitter* em, uint32_t n, const char* dst, char* out) {
             link_write(em, place, vals[count], ntype(em, value));
         } else {
             eline(em, "%s = %s;", place, vals[count]);
+            consume(em, value);
         }
     }
 }
@@ -879,25 +883,7 @@ void declare_local(
     eline(em, "(void)%s;", cname);
     struct ebind* b = bind_local(em, tok, word, type, cname);
     b->mutable = (uint8_t)mut;
-}
-
-/* The binding made last is a let or var: it owns a task of its type and
- * drops it at its scope's exit (lang.md 4, "Structured"). Decision: a task
- * is its binding's; one copied into a field, returned or passed on is not
- * tracked, and the binding's exit still cancels it. */
-static void bind_owns(struct emitter* em) {
-    struct ebind* b = &em->binds[em->bind_count - 1];
-    if (b->kind == EB_LOCAL && ty(em, b->type)->kind == TY_TASK) {
-        b->owns = 1;
-    }
-}
-
-void task_drops(struct emitter* em, uint32_t from) {
-    for (uint32_t b = from; b < em->bind_count; b++) {
-        if (em->binds[b].owns) {
-            eline(em, "g_task_drop(%s);", em->binds[b].cname);
-        }
-    }
+    flag_declare(em, em->bind_count - 1);
 }
 
 /* let x = e; var x = e; let a, b = f; (lang.md 2, "Binding and
@@ -914,13 +900,13 @@ static void emit_let(struct emitter* em, uint32_t n) {
         em->bind_node = e->a;
         declare_stack_local(em, at(em, e->a)->tok, NULL, vt, e->a, v);
         em->binds[em->bind_count - 1].mutable = (uint8_t)mut;
-        vemit(em, e->b, v, vt);
+        vemit(em, e->b, v, vt); /* consumes a binding it copies from */
         return;
     }
     xemit(em, e->b, v);
     if (ty(em, vt)->kind != TY_TUPLE) {
         declare_local(em, at(em, e->a)->tok, NULL, vt, v, mut);
-        bind_owns(em);
+        consume(em, e->b);
         return;
     }
     uint32_t l = ty(em, vt)->a;
@@ -929,8 +915,26 @@ static void emit_let(struct emitter* em, uint32_t n) {
         snprintf(part, sizeof part, "%s.r%u", v, i);
         em->bind_node = p;
         declare_local(em, at(em, p)->tok, NULL, ty(em, l)->a, part, mut);
-        bind_owns(em);
     }
+}
+
+/* The value at place p, of the declared type decl, is about to be written
+ * over: the handles it holds drop first (lang.md 4: a var assigned over). A
+ * binding's own flag says whether it still holds its value; ptr says p is
+ * the pointer to the value rather than the value. */
+static void drop_old(struct emitter* em, uint32_t b, const char* p, uint32_t decl, int ptr) {
+    if (decl == TY_ERR || !has_handle(em->st, decl)) {
+        return;
+    }
+    if (b != 0 && em->binds[b].owns && em->binds[b].mflag[0] != 0) {
+        eline(em, "if (!%s) {", em->binds[b].mflag);
+        em->indent++;
+        handle_drop(em, decl, p, ptr);
+        eclose(em);
+        eline(em, "%s = 0;", em->binds[b].mflag);
+        return;
+    }
+    handle_drop(em, decl, p, ptr);
 }
 
 /* x = e, x.f = e, xs[i] = e: a var of reference type retargets to a
@@ -946,6 +950,7 @@ static void emit_assign(struct emitter* em, uint32_t n) {
         uint32_t            vt = ntype(em, e->b);
         uint32_t target = ty(em, eb->type)->kind == TY_REF ? ty(em, eb->type)->a : TY_ERR;
         if (!is_ref_type(em, vt) && varsize(em, target)) {
+            drop_old(em, 0, eb->cname, target, 1);
             vemit(em, e->b, eb->cname, target); /* a value written through */
             return;
         }
@@ -956,7 +961,10 @@ static void emit_assign(struct emitter* em, uint32_t n) {
             return;
         }
         coerce(em, v, vt, target, v);
+        snprintf(p, sizeof p, "(*%s)", eb->cname);
+        drop_old(em, 0, p, target, 0);
         eline(em, "*%s = %s;", eb->cname, v);
+        consume(em, e->b);
         return;
     }
     if (at(em, e->a)->kind == N_FIELD || at(em, e->a)->kind == N_INDEX) {
@@ -982,19 +990,20 @@ static void emit_assign(struct emitter* em, uint32_t n) {
             snprintf(tmp, sizeof tmp, "(&%s)", p);
             strcpy(p, tmp);
         }
+        drop_old(em, at(em, e->a)->kind == N_NAME ? b : 0, p, decl, 1); /* p is the pointer */
         vemit(em, e->b, p, decl);
         return;
     }
     if (at(em, e->b)->kind == N_CONS) {
+        drop_old(em, b, p, decl, 0);
         xcons(em, e->b, p, v); /* in place: a link in it is from the field's address */
         return;
     }
     xemit(em, e->b, v);
     coerce(em, v, ntype(em, e->b), decl, v);
-    if (b != 0 && em->binds[b].owns) {
-        eline(em, "g_task_drop(%s);", p); /* the task it held is its no more */
-    }
+    drop_old(em, b, p, decl, 0); /* what it held is its no more */
     eline(em, "%s = %s;", p, v);
+    consume(em, e->b);
 }
 
 /* return e, return e from f: in a C function a return; in an inlined
@@ -1015,27 +1024,27 @@ void emit_return(struct emitter* em, uint32_t n) {
             if (e->a != 0) {
                 semit(em, e->a, NULL, 0);
             }
-            task_drops(em, fr->mark);
+            handle_drops(em, fr->mark);
             eline(em, "return;");
             return;
         }
         if (fr->dest[0] != 0) {
             /* a coroutine root: the result waits in its frame for the await */
             semit(em, e->a, fr->dest, fr->result);
-            task_drops(em, fr->mark);
+            handle_drops(em, fr->mark);
             eline(em, "return;");
             return;
         }
         temp_new(em, fr->result, tmp);
         semit(em, e->a, tmp, fr->result);
-        task_drops(em, fr->mark);
+        handle_drops(em, fr->mark);
         eline(em, "return %s;", tmp);
         return;
     }
     if (e->a != 0) {
         semit(em, e->a, is_unit(fr->result) ? NULL : fr->dest, fr->result);
     }
-    task_drops(em, fr->mark);
+    handle_drops(em, fr->mark);
     fr->label_used = 1;
     eline(em, "goto L%u;", fr->label);
 }
@@ -1091,6 +1100,9 @@ static void emit_if(struct emitter* em, uint32_t n, const char* dest, uint32_t w
         em->indent++;
         em->bind_node = n;
         declare_local(em, e->tok, NULL, inner, part, 0);
+        if (has_handle(em->st, inner)) {
+            consume(em, e->a); /* the opt's value is the name's now */
+        }
     } else {
         uint32_t narrowed = emit_cond(em, e->a, test);
         eline(em, "if (%s) {", test);
@@ -1100,6 +1112,7 @@ static void emit_if(struct emitter* em, uint32_t n, const char* dest, uint32_t w
         }
     }
     semit(em, e->b, e->c == 0 ? NULL : dest, want);
+    handle_drops(em, mark);
     scope_release(em, mark);
     em->indent--;
     if (e->c == 0) {
@@ -1113,12 +1126,16 @@ static void emit_if(struct emitter* em, uint32_t n, const char* dest, uint32_t w
 }
 
 /* One arm's names bound to the variant's fields, read out of the
- * scrutinee as a let copies them. */
-static void bind_arm(struct emitter* em, uint32_t arm, const char* s, uint32_t opt_elem) {
+ * scrutinee as a let copies them; a handle among them is taken out of the
+ * scrutinee, which is consumed as a whole (lang/roots.c bind_arm). */
+static void bind_arm(
+    struct emitter* em, uint32_t arm, uint32_t scrut, const char* s, uint32_t opt_elem) {
     const struct node* a = at(em, arm);
     char               part[CX_MAX];
     char               name[40];
+    int                handles = 0;
     if (opt_elem != 0) {
+        handles = a->a != 0 && has_handle(em->st, opt_elem);
         if (a->a != 0) {
             snprintf(
                 part,
@@ -1131,6 +1148,9 @@ static void bind_arm(struct emitter* em, uint32_t arm, const char* s, uint32_t o
             em->bind_node = a->a;
             declare_local(em, at(em, a->a)->tok, NULL, opt_elem, part, 0);
         }
+        if (handles) {
+            consume(em, scrut);
+        }
         return;
     }
     uint32_t d = names_lookup(em->ck, a->tok);
@@ -1138,6 +1158,7 @@ static void bind_arm(struct emitter* em, uint32_t arm, const char* s, uint32_t o
     for (uint32_t p = a->a; p != 0 && f != 0; p = at(em, p)->next, f = at(em, f)->next) {
         uint32_t ft = field_type(em->ck, f);
         char     field[CX_MAX];
+        handles |= has_handle(em->st, read_type(em->ck, ft));
         snprintf(field, sizeof field, "%s.u.%s.f_%s", s, tok_cstr(em, a->tok, name), "");
         tok_cstr(em, at(em, f)->tok, name);
         strncat(field, name, sizeof field - strlen(field) - 1);
@@ -1152,6 +1173,9 @@ static void bind_arm(struct emitter* em, uint32_t arm, const char* s, uint32_t o
         }
         em->bind_node = p;
         declare_local(em, at(em, p)->tok, NULL, read_type(em->ck, ft), part, 0);
+    }
+    if (handles) {
+        consume(em, scrut);
     }
 }
 
@@ -1198,8 +1222,9 @@ static void emit_match(struct emitter* em, uint32_t n, const char* dest, uint32_
         }
         eline(em, "%sif (%s) {", arm == e->b ? "" : "} else ", test);
         em->indent++;
-        bind_arm(em, arm, s, opt_elem);
+        bind_arm(em, arm, e->a, s, opt_elem);
         semit(em, a->b, dest, want);
+        handle_drops(em, mark);
         scope_release(em, mark);
         em->indent--;
     }
@@ -1218,7 +1243,7 @@ void emit_loop(struct emitter* em, uint32_t n, int pushed) {
     char               a[CX_MAX];
     char               b[CX_MAX];
     char               name[CX_MAX];
-    if (e->kind == N_FOR && ty(em, ntype(em, e->a))->kind == TY_CHAN) {
+    if (e->kind == N_FOR && ty(em, ntype(em, e->a))->kind == TY_RCHAN) {
         emit_for_chan(em, n);
         return;
     }
@@ -1311,6 +1336,7 @@ static void emit_multi(struct emitter* em, uint32_t n, const char* dest, uint32_
         if (dest != NULL && l != 0) {
             coerce(em, v, ntype(em, a), ty(em, l)->a, v);
             eline(em, "%s.r%u = %s;", dest, i, v);
+            consume(em, a);
         } else if (v[0] != 0 && !is_unit(ntype(em, a))) {
             eline(em, "(void)%s;", v);
         }
@@ -1333,7 +1359,7 @@ void semit(struct emitter* em, uint32_t n, const char* dest, uint32_t want) {
         case N_BREAK:
         case N_CONTINUE:
             if (em->loops != 0) {
-                task_drops(em, em->loop_marks[em->loops - 1]);
+                handle_drops(em, em->loop_marks[em->loops - 1]);
             }
             eline(em, e->kind == N_BREAK ? "break;" : "continue;");
             return;
@@ -1368,6 +1394,7 @@ void semit(struct emitter* em, uint32_t n, const char* dest, uint32_t want) {
     }
     coerce(em, v, ntype(em, n), want, v);
     eline(em, "%s = %s;", dest, v);
+    consume(em, n); /* the destination takes the value */
 }
 
 /* The statements of a block: each in order, the last into dest; a run of
@@ -1395,6 +1422,6 @@ void emit_stmts(struct emitter* em, uint32_t block, const char* dest, uint32_t w
         }
         semit(em, s, last ? dest : NULL, last ? want : 0);
     }
-    task_drops(em, mark);
+    handle_drops(em, mark);
     scope_release(em, mark);
 }

@@ -1,5 +1,5 @@
 /* lang/cco.c: the coroutines and channels of the Garden app language as C
- * (docs/lang.md section 4, docs/lang_plan.md A6), over the runtime
+ * (docs/lang.md section 4, docs/lang_plan.md A6 and A6b), over the runtime
  * lang/crt.c generates into the same file.
  *
  * A coroutine root, an instance go starts (and main, when the program uses
@@ -17,11 +17,21 @@
  * its variable-size result is copied in the same run. There are no
  * function pointers: the scheduler dispatches on the frame's tag.
  *
+ * A root go starts has data stacks of its own (lang.md 3, "Stacks are a
+ * coroutine's"): go takes its need from the free list and the frame keeps
+ * the base, every stack address in its body is the base plus a number
+ * (stack_expr, lang/emit.c), go copies a variable-size argument onto the
+ * root's stacks and await copies a variable-size result off them before
+ * the frame is released and the stacks go back. main's stacks are the
+ * static ones, so its C is what it was. Any flat value crosses a channel:
+ * a variable-size one is copied straight into the receiver's binding at a
+ * rendezvous, or into the channel's byte queue (lang/crt.c).
+ *
  * A suspension point is the helper's park (status set, the coroutine on
  * the channel's queue or the task's awaiter), "co->state = n; return;" and
- * "case n:;", after which the resume helper says what completed. The task
- * a let or var binds is dropped at its scope's exit (task_drops, lang/
- * cexpr.c), which cancels its coroutine. Decisions where lang.md leaves a
+ * "case n:;", after which the resume helper says what completed. The
+ * handles a scope still holds at its exit drop (handle_drops, lang/emit.c);
+ * a task's drop cancels its coroutine. Decisions where lang.md leaves a
  * rule open are marked "Decision:". */
 #include <stdio.h>
 #include <string.h>
@@ -41,6 +51,10 @@ static uint32_t ntype(const struct emitter* em, uint32_t n) {
 
 static int is_unit(uint32_t t) {
     return t == TY_UNIT || t == TY_NEVER || t == TY_ERR;
+}
+
+static uint8_t tok_kind(const struct emitter* em, uint32_t tok) {
+    return em->ck->u->toks[tok].kind;
 }
 
 /* ---- roots ---------------------------------------------------------------- */
@@ -68,10 +82,12 @@ uint32_t root_tag(struct emitter* em, uint32_t g) {
     return em->co_tag[g];
 }
 
-/* The parameters of a root are the frame's fields p0, p1, ..., named by
- * position so that go fills them before the frame is emitted; the result,
- * when there is one, is the field result, first in the frame, so that an
- * await copies it from the union's start whatever the root. */
+/* The fixed-size parameters of a root are the frame's fields p0, p1, ...,
+ * named by position so that go fills them before the frame is emitted; the
+ * result, when there is one, is the field result, first in the frame, so
+ * that an await copies it from the union's start whatever the root. A
+ * variable-size parameter is on the root's own stacks, where go copied it
+ * (root_params_init). */
 static void root_params(struct emitter* em, uint32_t g) {
     struct checker*     ck = em->ck;
     const struct gnode* gn = &ck->gnodes[g];
@@ -85,13 +101,31 @@ static void root_params(struct emitter* em, uint32_t g) {
         uint32_t t = type_subst(ck, ty(em, l)->a, gn->bindings);
         type_refused(em, t);
         if (varsize(em, t)) {
-            check_error(ck, E_SUSPEND, "Suspension", "a frame holds no variable-size parameter");
             continue;
         }
         snprintf(name, sizeof name, "p%u", k);
         snprintf(cname, sizeof cname, "fr->%s", name);
         frame_field(em, ctype(em, t, cb), name);
         bind_local(em, at(em, p)->tok, NULL, t, cname);
+    }
+}
+
+/* At the root's start: a variable-size parameter's pointer to its stack,
+ * and the moved flag of every parameter that owns a handle. */
+static void root_params_init(struct emitter* em, uint32_t g, uint32_t mark) {
+    struct checker*     ck = em->ck;
+    const struct gnode* gn = &ck->gnodes[g];
+    const struct node*  fn = at(em, ck->defs[gn->def].node);
+    uint32_t            l = ty(em, ck->defs[gn->def].type)->a;
+    char                v[CX_MAX];
+    for (uint32_t p = fn->a; p != 0 && l != 0; p = at(em, p)->next, l = ty(em, l)->b) {
+        uint32_t t = type_subst(ck, ty(em, l)->a, gn->bindings);
+        if (varsize(em, t)) {
+            declare_stack_local(em, at(em, p)->tok, NULL, t, p, v);
+        }
+    }
+    for (uint32_t b = mark; b < em->bind_count; b++) {
+        flag_declare(em, b);
     }
 }
 
@@ -132,15 +166,15 @@ void emit_coroutine(struct emitter* em, uint32_t g) {
     struct eframe* fr = frame_push(em, EF_FN, 0);
     fr->gnode = g;
     fr->def = d;
+    /* main, tag 1, runs on the static stacks; a root go starts on its own */
+    fr->dyn = em->co_tag[g] != 1;
+    fr->rel_base = 0;
     uint32_t s = ck->defs[d].type;
     fr->result = type_subst(ck, type_results(ck, ty(em, s)->b), gn->bindings);
     type_refused(em, fr->result);
     if (!is_unit(fr->result)) {
-        if (varsize(em, fr->result)) {
-            check_error(ck, E_SUSPEND, "Suspension", "a frame holds no variable-size result");
-        }
         snprintf(fr->dest, sizeof fr->dest, "fr->result");
-        frame_field(em, ctype(em, fr->result, cb), "result");
+        frame_field(em, ctype_val(em, fr->result, cb), "result");
     }
     root_params(em, g);
     ebuf_printf(&em->decls, "static void co_%s(struct g_co* co);\n", rn);
@@ -151,8 +185,17 @@ void emit_coroutine(struct emitter* em, uint32_t g) {
     eline(em, "(void)fr;");
     eline(em, "switch (co->state) {");
     eline(em, "case 0:;");
+    root_params_init(em, g, mark);
     emit_body(em, g, is_unit(fr->result) ? NULL : fr->dest);
-    task_drops(em, fr->mark);
+    handle_drops(em, fr->mark);
+    if (!is_unit(fr->result) && has_handle(em->st, fr->result)) {
+        /* nothing will await a dropped task: the result's handles are its
+         * own to drop (an awaited one's are the awaiter's) */
+        eline(em, "if (co->dropped) {");
+        em->indent++;
+        handle_drop(em, fr->result, fr->dest, varsize(em, fr->result));
+        eclose(em);
+    }
     eline(em, "return;");
     eline(em, "default:;");
     eline(em, "G_FAIL(\"%s: no such coroutine state\\n\");", name);
@@ -205,12 +248,12 @@ static void park_glue(struct emitter* em, const char* r, const char* resume) {
 /* ---- go and await ---------------------------------------------------------- */
 
 /* go f a b: the arguments into temporaries, a frame from the table with
- * its parameters filled, the task handle. Decision: the frame is ready at
- * once, behind everything already in the run queue; nothing runs before
- * this coroutine suspends. Decision: go of a function that never suspends
- * is allowed, since lang.md 4 does not forbid it and a caller's validity
- * should not turn on what a callee's body contains; it runs whole when
- * its turn comes, as a root with no resume point. */
+ * its parameters filled and its stacks taken, the task handle. Decision:
+ * the frame is ready at once, behind everything already in the run queue;
+ * nothing runs before this coroutine suspends. Decision: go of a function
+ * that never suspends is allowed, since lang.md 4 does not forbid it and a
+ * caller's validity should not turn on what a callee's body contains; it
+ * runs whole when its turn comes, as a root with no resume point. */
 void xgo(struct emitter* em, uint32_t n, char* out) {
     struct checker*    ck = em->ck;
     const struct node* e = at(em, n);
@@ -236,27 +279,57 @@ void xgo(struct emitter* em, uint32_t n, char* out) {
     uint32_t l = ty(em, ck->defs[d].type)->a;
     uint32_t k = 0;
     char     vals[FN_PARAMS_MAX][CX_MAX];
+    uint32_t pts[FN_PARAMS_MAX];
     for (uint32_t a = args; a != 0 && l != 0 && k < FN_PARAMS_MAX;
          a = at(em, a)->next, l = ty(em, l)->b, k++)
     {
         uint32_t pt = type_subst(ck, ty(em, l)->a, ck->gnodes[g].bindings);
+        pts[k] = pt;
         xemit(em, a, v);
+        if (varsize(em, pt)) {
+            snprintf(vals[k], CX_MAX, "%s", v); /* the pointer to the caller's value */
+            continue;
+        }
         coerce(em, v, ntype(em, a), pt, v);
         temp_init(em, pt, v, vals[k]);
     }
-    snprintf(init, sizeof init, "g_co_new(%u)", tag);
+    snprintf(init, sizeof init, "g_co_new(%u, %u)", tag, em->co->rneed[g]);
     temp_c(em, "int32_t", init, slot);
-    for (uint32_t i = 0; i < k; i++) {
-        eline(em, "g_cos[%s].u.fr_%s.p%u = %s;", slot, rn, i, vals[i]);
+    l = ty(em, ck->defs[d].type)->a;
+    k = 0;
+    for (uint32_t p = fn->a, a = args; p != 0 && a != 0 && k < FN_PARAMS_MAX;
+         p = at(em, p)->next, a = at(em, a)->next, k++)
+    {
+        if (!varsize(em, pts[k])) {
+            eline(em, "g_cos[%s].u.fr_%s.p%u = %s;", slot, rn, k, vals[k]);
+        } else {
+            /* onto the root's own stack, as a call copies onto a parameter's */
+            uint32_t s = item_stack(em, g, p);
+            char     dst[CX_MAX];
+            char     sz[CX_MAX];
+            if (s == NO_STACK) {
+                check_error(ck, E_STACKS, "Stacks", "a parameter of a root has no stack");
+                continue;
+            }
+            snprintf(dst, sizeof dst, "G_STACK(g_cos[%s].sbase + %u)", slot, s);
+            size_expr(em, pts[k], vals[k], sz);
+            eline(em, "g_copy(%s, %s, %s);", dst, vals[k], sz);
+        }
+        if (!type_is_reference(ck, pts[k])) {
+            consume(em, a); /* the coroutine holds it now */
+        }
     }
     snprintf(init, sizeof init, "g_task_of(%s)", slot);
     temp_init(em, ntype(em, n), init, out);
 }
 
-/* await t: opt T, or bool for a task without a result (lang/expr.c). The
- * result is copied out of the finished frame's union, whose first field it
- * is, and the frame is freed. */
-static void await_one(struct emitter* em, uint32_t a, uint32_t rt, char* out) {
+/* await t: opt T, or bool for a task without a result (lang/expr.c). A
+ * fixed-size result is copied out of the finished frame's union, whose
+ * first field it is, and the frame is freed; a variable-size one lives on
+ * the root's stacks, so it is copied from there into dst, the opt on the
+ * awaiter's own stack (lang/roots.c gave node stack_node one) or the
+ * binding, before the frame and the stacks are released. */
+static void await_fixed(struct emitter* em, uint32_t a, uint32_t rt, char* out) {
     uint32_t t = ntype(em, a);
     uint32_t elem = ty(em, t)->kind == TY_TASK ? ty(em, t)->a : TY_UNIT;
     char     h[CX_MAX];
@@ -282,11 +355,74 @@ static void await_one(struct emitter* em, uint32_t a, uint32_t rt, char* out) {
     eline(em, "%s.tag = (uint8_t)%s;", out, r);
 }
 
+/* The park and resume of a variable-size await: r says Some or None, p
+ * points at the result on the finished root's stacks while r is 1. */
+static void await_var_park(struct emitter* em, uint32_t a, char* r, char* p, char* h) {
+    uint32_t elem = ty(em, ntype(em, a))->a;
+    char     cb[CX_MAX];
+    char     init[CX_MAX * 2 + 64];
+    xemit(em, a, h);
+    ctype(em, elem, cb);
+    strcat(cb, "*");
+    snprintf(init, sizeof init, "(%s)0", cb);
+    temp_c(em, cb, init, p);
+    snprintf(init, sizeof init, "g_await_v(%s, (void**)&%s)", h, p);
+    temp_c(em, "int", init, r);
+    snprintf(init, sizeof init, "g_await_v_resume(co, (void**)&%s)", p);
+    park_glue(em, r, init);
+}
+
+/* The result at p copied into dst, a T*, and the task released. */
+static void await_var_take(
+    struct emitter* em, uint32_t elem, const char* dst, const char* p, const char* h) {
+    copy_line(em, elem, dst, p);
+    eline(em, "g_task_release(%s);", h);
+}
+
+/* await a as a value: the opt built on the temporary stack of stack_node. */
+static void await_var(struct emitter* em, uint32_t a, uint32_t rt, uint32_t stack_node, char* out) {
+    uint32_t elem = ty(em, ntype(em, a))->a;
+    char     r[CX_MAX];
+    char     p[CX_MAX];
+    char     h[CX_MAX];
+    char     cb[CX_MAX];
+    char     k[CX_MAX];
+    char     init[CX_MAX * 2];
+    char     part[CX_MAX];
+    if (!stack_expr(em, stack_node, k)) {
+        check_error(em->ck, E_STACKS, "Stacks", "an awaited value has no stack");
+        strcpy(out, "0");
+        return;
+    }
+    ctype(em, rt, cb);
+    snprintf(init, sizeof init, "(%s*)G_STACK(%s)", cb, k);
+    strcat(cb, "*");
+    temp_c(em, cb, init, out);
+    await_var_park(em, a, r, p, h);
+    eline(em, "memset(%s, 0, sizeof *%s);", out, out);
+    eline(em, "%s->tag = (uint8_t)%s;", out, r);
+    eline(em, "if (%s) {", r);
+    em->indent++;
+    snprintf(part, sizeof part, "(&%s->v)", out);
+    await_var_take(em, elem, part, p, h);
+    eclose(em);
+}
+
+static void await_one(struct emitter* em, uint32_t a, uint32_t rt, uint32_t stack_node, char* out) {
+    uint32_t t = ntype(em, a);
+    uint32_t elem = ty(em, t)->kind == TY_TASK ? ty(em, t)->a : TY_UNIT;
+    if (elem != TY_UNIT && varsize(em, elem)) {
+        await_var(em, a, rt, stack_node, out);
+    } else {
+        await_fixed(em, a, rt, out);
+    }
+}
+
 void xawait(struct emitter* em, uint32_t n, char* out) {
     uint32_t t = ntype(em, n);
     char     part[CX_MAX];
     if (ty(em, t)->kind != TY_TUPLE) {
-        await_one(em, at(em, n)->a, t, out);
+        await_one(em, at(em, n)->a, t, n, out);
         return;
     }
     /* await a, b: each in order; the tuple of their results */
@@ -294,71 +430,113 @@ void xawait(struct emitter* em, uint32_t n, char* out) {
     uint32_t l = ty(em, t)->a;
     uint32_t i = 0;
     for (uint32_t a = at(em, n)->a; a != 0 && l != 0; a = at(em, a)->next, l = ty(em, l)->b, i++) {
-        await_one(em, a, ty(em, l)->a, part);
+        await_one(em, a, ty(em, l)->a, a, part);
         eline(em, "%s.r%u = %s;", out, i, part);
     }
 }
 
 /* ---- channels ---------------------------------------------------------------- */
 
-/* channel T, channel T n: a channel of the cell's table with a buffer of n
- * values of T's C size, 0 for the unbuffered one. The count is a literal
- * (lang/call.c). */
+/* The size of a value in flight, for the runtime's copy: a fixed-size
+ * value's C size, a variable-size one's g_size, into a temporary. */
+static void value_size(struct emitter* em, uint32_t elem, const char* v, char* out) {
+    char init[CX_MAX * 2];
+    if (varsize(em, elem)) {
+        size_expr(em, elem, v, init);
+    } else {
+        snprintf(init, sizeof init, "(int64_t)sizeof %s", v);
+    }
+    temp_init(em, TY_INT, init, out);
+}
+
+/* channel T, channel T n: a channel of the cell's table and its two
+ * handles, the wchan first (lang.md 4); its values are T's C size each, or a
+ * byte queue when T is variable-size (elem 0, lang/crt.c). The count is a
+ * literal (lang/call.c), 0 for the unbuffered one. */
 void xchannel(struct emitter* em, uint32_t n, char* out) {
     uint32_t t = ntype(em, n);
-    uint32_t elem = ty(em, t)->kind == TY_CHAN ? ty(em, t)->a : TY_ERR;
+    uint32_t elem = TY_ERR;
     uint32_t last = 0;
     uint64_t count = 0;
     char     cb[CX_MAX];
     char     init[CX_MAX + 64];
+    char     h[CX_MAX];
+    if (ty(em, t)->kind == TY_TUPLE) {
+        elem = ty(em, ty(em, ty(em, t)->a)->a)->a; /* the wchan's element */
+    }
     for (uint32_t a = at(em, n)->b; a != 0; a = at(em, a)->next) {
         last = a;
     }
     if (last != 0 && at(em, last)->kind == N_INT) {
         tok_u64(em->ck, at(em, last)->tok, &count);
     }
-    if (elem == TY_ERR || varsize(em, elem)) {
-        strcpy(out, "0"); /* reported by lang/stacks.c: fixed-size values only */
+    if (elem == TY_ERR) {
+        strcpy(out, "0"); /* reported by the checker */
         return;
     }
-    snprintf(
-        init,
-        sizeof init,
-        "g_chan_new((int64_t)sizeof(%s), %llu)",
-        ctype(em, elem, cb),
-        (unsigned long long)count);
-    temp_init(em, t, init, out);
+    if (varsize(em, elem)) {
+        snprintf(init, sizeof init, "g_chan_new(0, %llu)", (unsigned long long)count);
+    } else {
+        snprintf(
+            init,
+            sizeof init,
+            "g_chan_new((int64_t)sizeof(%s), %llu)",
+            ctype(em, elem, cb),
+            (unsigned long long)count);
+    }
+    temp_init(em, TY_INT, init, h);
+    temp_new(em, t, out);
+    eline(em, "%s.r0 = %s;", out, h);
+    eline(em, "%s.r1 = %s;", out, h);
 }
 
-/* send ch v -> bool: the value in a temporary of the element type, whose
- * address the channel keeps while the sender waits for a receiver. */
+/* send w v -> bool: the value in a temporary of the element type, or the
+ * pointer to a variable-size one, which the channel keeps while the sender
+ * waits for a receiver; the channel holds its handles from here, and a
+ * value not sent (false: no receiver is left) drops them. */
 void xsend(struct emitter* em, uint32_t n, char* out) {
     uint32_t ch = at(em, n)->b;
     uint32_t v = at(em, ch)->next;
     uint32_t ct = ntype(em, ch);
-    uint32_t elem = ty(em, ct)->kind == TY_CHAN ? ty(em, ct)->a : TY_ERR;
+    uint32_t elem = ty(em, ct)->kind == TY_WCHAN ? ty(em, ct)->a : TY_ERR;
     char     c[CX_MAX];
     char     val[CX_MAX];
     char     slot[CX_MAX];
+    char     sz[CX_MAX];
     char     r[CX_MAX];
-    char     init[CX_MAX * 2 + 32];
+    char     init[CX_MAX * 3 + 32];
     strcpy(out, "0");
     if (elem == TY_ERR) {
         return;
     }
     xemit(em, ch, c);
     xemit(em, v, val);
-    coerce(em, val, ntype(em, v), elem, val);
-    temp_init(em, elem, val, slot);
-    snprintf(init, sizeof init, "g_send(%s, &%s)", c, slot);
+    if (varsize(em, elem)) {
+        snprintf(slot, sizeof slot, "%s", val); /* the pointer: its value stays put while parked */
+        value_size(em, elem, slot, sz);
+        snprintf(init, sizeof init, "g_send(%s, %s, %s)", c, slot, sz);
+    } else {
+        coerce(em, val, ntype(em, v), elem, val);
+        temp_init(em, elem, val, slot);
+        value_size(em, elem, slot, sz);
+        snprintf(init, sizeof init, "g_send(%s, &%s, %s)", c, slot, sz);
+    }
+    consume(em, v);
     temp_c(em, "int", init, r);
     park_glue(em, r, "g_send_resume(co)");
+    if (has_handle(em->st, elem)) {
+        eline(em, "if (%s == 0) {", r);
+        em->indent++;
+        handle_drop(em, elem, slot, varsize(em, elem));
+        eclose(em);
+    }
     snprintf(init, sizeof init, "(uint8_t)%s", r);
     temp_init(em, TY_BOOL, init, out);
 }
 
-/* recv ch -> opt T: the value straight into the opt's slot in the frame,
- * whose address the channel keeps while the receiver waits. */
+/* recv r -> opt T of a fixed-size T: the value straight into the opt's
+ * slot in the frame, whose address the channel keeps while the receiver
+ * waits. A variable-size T goes through vemit_co, into the binding. */
 void xrecv(struct emitter* em, uint32_t n, char* out) {
     uint32_t ch = at(em, n)->b;
     uint32_t t = ntype(em, n);
@@ -378,14 +556,109 @@ void xrecv(struct emitter* em, uint32_t n, char* out) {
     eline(em, "%s.tag = (uint8_t)%s;", out, r);
 }
 
-/* close ch: a second close is a failed check (lang.md 4). */
-void xclose(struct emitter* em, uint32_t n) {
+/* A recv parked with dst as where the value goes: r says Some or None. */
+static void recv_into(struct emitter* em, uint32_t call, const char* dst, char* r) {
     char c[CX_MAX];
-    xemit(em, at(em, n)->b, c);
-    eline(em, "if (!g_close(%s)) {", c);
+    char init[CX_MAX * 2 + 32];
+    xemit(em, at(em, call)->b, c);
+    snprintf(init, sizeof init, "g_recv(%s, %s)", c, dst);
+    temp_c(em, "int", init, r);
+    park_glue(em, r, "g_recv_resume(co)");
+}
+
+/* Whether n is a call of the builtin named name. */
+static int is_builtin_call(struct emitter* em, uint32_t n, const char* name) {
+    const struct node* e = at(em, n);
+    if (e->kind != N_CALL || at(em, e->a)->kind != N_NAME) {
+        return 0;
+    }
+    uint32_t tok = at(em, e->a)->tok;
+    return tok_kind(em, tok) == T_LOWER && tok_is(em->ck, tok, name) && bind_find(em, tok) == 0
+        && names_lookup(em->ck, tok) == 0;
+}
+
+int vemit_co(struct emitter* em, uint32_t n, const char* dst, uint32_t want) {
+    const struct node* e = at(em, n);
+    int                try = e->kind == N_PREFIX && tok_kind(em, e->tok) == T_TRY;
+    uint32_t           m = try ? e->a : n;
+    char               r[CX_MAX];
+    char               p[CX_MAX];
+    char               h[CX_MAX];
+    char               part[CX_MAX];
+    if (!varsize(em, want)) {
+        return 0;
+    }
+    if (is_builtin_call(em, m, "recv")) {
+        if (try) {
+            /* try recv r into the binding of T: the value lands there */
+            recv_into(em, m, dst, r);
+            eline(em, "if (%s == 0) {", r);
+            em->indent++;
+            try_fail(em, m);
+            eclose(em);
+            return 1;
+        }
+        if (ty(em, want)->kind != TY_OPT) {
+            return 0;
+        }
+        eline(em, "memset(%s, 0, sizeof *%s);", dst, dst);
+        snprintf(part, sizeof part, "(&%s->v)", dst);
+        recv_into(em, m, part, r);
+        eline(em, "%s->tag = (uint8_t)%s;", dst, r);
+        return 1;
+    }
+    if (at(em, m)->kind != N_AWAIT || at(em, at(em, m)->a)->next != 0) {
+        return 0;
+    }
+    uint32_t a = at(em, m)->a;
+    uint32_t elem = ty(em, ntype(em, a))->kind == TY_TASK ? ty(em, ntype(em, a))->a : TY_ERR;
+    if (elem == TY_ERR || !varsize(em, elem)) {
+        return 0;
+    }
+    await_var_park(em, a, r, p, h);
+    if (try) {
+        eline(em, "if (%s == 0) {", r);
+        em->indent++;
+        try_fail(em, m);
+        eclose(em);
+        await_var_take(em, elem, dst, p, h);
+        return 1;
+    }
+    eline(em, "memset(%s, 0, sizeof *%s);", dst, dst);
+    eline(em, "%s->tag = (uint8_t)%s;", dst, r);
+    eline(em, "if (%s) {", r);
     em->indent++;
-    emit_fail(em, "close of a closed channel");
+    snprintf(part, sizeof part, "(&%s->v)", dst);
+    await_var_take(em, elem, part, p, h);
     eclose(em);
+    return 1;
+}
+
+/* clone h: a second handle with the same right; the count goes up. */
+void xclone(struct emitter* em, uint32_t n, char* out) {
+    uint32_t h = at(em, n)->b;
+    uint32_t t = ntype(em, n);
+    char     v[CX_MAX];
+    char     init[CX_MAX + 32];
+    xemit(em, h, v);
+    snprintf(
+        init,
+        sizeof init,
+        "%s(%s)",
+        ty(em, t)->kind == TY_WCHAN ? "g_wchan_clone" : "g_rchan_clone",
+        v);
+    temp_init(em, t, init, out);
+}
+
+/* drop h of a wchan, rchan or task: the early drop, after which the binding is
+ * dead and its scope's exit drops nothing. */
+void xdrop(struct emitter* em, uint32_t n) {
+    uint32_t h = at(em, n)->b;
+    uint32_t t = ntype(em, h);
+    char     v[CX_MAX];
+    xemit(em, h, v);
+    handle_drop(em, t, v, varsize(em, t));
+    consume(em, h);
 }
 
 /* The failed try of a send or recv says which: a send fails on a closed
@@ -415,13 +688,14 @@ void try_fail(struct emitter* em, uint32_t v) {
     emit_fail(em, what);
 }
 
-/* for v in ch { }: a recv at the head of each turn until None (lang.md 4);
- * break and continue are the C loop's. */
+/* for v in r { }: a recv at the head of each turn until None (lang.md 4);
+ * break and continue are the C loop's. A variable-size v is received onto
+ * its own stack. */
 void emit_for_chan(struct emitter* em, uint32_t n) {
     const struct node* e = at(em, n);
     uint32_t           mark = scope_mark(em);
     uint32_t           ct = ntype(em, e->a);
-    uint32_t           elem = ty(em, ct)->kind == TY_CHAN ? ty(em, ct)->a : TY_ERR;
+    uint32_t           elem = ty(em, ct)->kind == TY_RCHAN ? ty(em, ct)->a : TY_ERR;
     char               v[CX_MAX];
     char               c[CX_MAX];
     char               r[CX_MAX];
@@ -432,22 +706,31 @@ void emit_for_chan(struct emitter* em, uint32_t n) {
     }
     xemit(em, e->a, v);
     temp_init(em, ct, v, c);
-    temp_new(em, elem, slot);
     em->loop_marks[em->loops] = mark;
     eline(em, "for (;;) {");
     em->indent++;
-    snprintf(init, sizeof init, "g_recv(%s, &%s)", c, slot);
+    uint32_t body_mark = scope_mark(em);
+    if (varsize(em, elem)) {
+        declare_stack_local(em, e->tok, NULL, elem, n, slot);
+        snprintf(init, sizeof init, "g_recv(%s, %s)", c, slot);
+    } else {
+        temp_new(em, elem, slot);
+        snprintf(init, sizeof init, "g_recv(%s, &%s)", c, slot);
+    }
     temp_c(em, "int", init, r);
     park_glue(em, r, "g_recv_resume(co)");
     eline(em, "if (%s == 0) {", r);
     em->indent++;
     eline(em, "break;");
     eclose(em);
-    em->bind_node = n;
-    declare_local(em, e->tok, NULL, elem, slot, 0);
+    if (!varsize(em, elem)) {
+        em->bind_node = n;
+        declare_local(em, e->tok, NULL, elem, slot, 0);
+    }
     em->loops++;
     emit_stmts(em, e->b, NULL, 0, 0);
     em->loops--;
+    handle_drops(em, body_mark); /* v's handles, each turn */
     scope_release(em, mark);
     eclose(em);
 }
@@ -457,11 +740,12 @@ void emit_for_chan(struct emitter* em, uint32_t n) {
 /* select { recv a v => e; send b x => e; default => e; }: every channel and
  * every sent value evaluated first, in order; then the first case ready in
  * source order runs, or default, or the coroutine parks on every case's
- * channel until one completes (lang.md 4). A close of one of the channels
- * wakes it to try again, since a closed channel makes no case ready
- * (Decision: there is no zero value to bind, where Go's recv case would
- * yield one). The bodies are an if chain after the choice, so break and
- * continue inside them reach the enclosing loop. */
+ * channel until one completes (lang.md 4). A channel closing wakes it to
+ * try again, since a closed channel makes no case ready (Decision: there
+ * is no zero value to bind, where Go's recv case would yield one). The
+ * bodies are an if chain after the choice, so break and continue inside
+ * them reach the enclosing loop. A value offered by a send case that did
+ * not run keeps its handles nowhere: they drop. */
 void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want) {
     const struct node* e = at(em, n);
     uint32_t           count = 0;
@@ -469,8 +753,9 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
     int                has_default = 0;
     char               chans[FN_PARAMS_MAX][CX_MAX];
     char               vals[FN_PARAMS_MAX][CX_MAX];
+    char               sizes[FN_PARAMS_MAX][CX_MAX];
     char               f[CX_MAX];
-    char               init[CX_MAX * 2 + 48];
+    char               init[CX_MAX * 3 + 48];
     for (uint32_t c = e->a; c != 0; c = at(em, c)->next) {
         const struct node* cs = at(em, c);
         if (cs->a == 0) {
@@ -482,19 +767,39 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
             return;
         }
         uint32_t ct = ntype(em, cs->a);
-        uint32_t elem = ty(em, ct)->kind == TY_CHAN ? ty(em, ct)->a : TY_ERR;
+        int      recv = tok_is(em->ck, cs->tok, "recv");
+        uint32_t elem = ty(em, ct)->kind == (recv ? TY_RCHAN : TY_WCHAN) ? ty(em, ct)->a : TY_ERR;
         char     v[CX_MAX];
         if (elem == TY_ERR) {
             return;
         }
         xemit(em, cs->a, v);
         temp_init(em, ct, v, chans[count]);
-        if (tok_is(em->ck, cs->tok, "recv")) {
+        sizes[count][0] = 0;
+        if (recv && varsize(em, elem)) {
+            /* the case's binding, on its own stack: the value lands there */
+            char cb[CX_MAX];
+            char k[CX_MAX];
+            if (!stack_expr(em, cs->b, k)) {
+                check_error(em->ck, E_STACKS, "Stacks", "a received value has no stack");
+                return;
+            }
+            ctype(em, elem, cb);
+            snprintf(init, sizeof init, "(%s*)G_STACK(%s)", cb, k);
+            strcat(cb, "*");
+            temp_c(em, cb, init, vals[count]);
+        } else if (recv) {
             temp_new(em, elem, vals[count]);
+        } else if (varsize(em, elem)) {
+            xemit(em, cs->b, vals[count]);
+            value_size(em, elem, vals[count], sizes[count]);
+            consume(em, cs->b);
         } else {
             xemit(em, cs->b, v);
             coerce(em, v, ntype(em, cs->b), elem, v);
             temp_init(em, elem, v, vals[count]);
+            value_size(em, elem, vals[count], sizes[count]);
+            consume(em, cs->b);
         }
         count++;
     }
@@ -509,14 +814,26 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
         if (cs->a == 0) {
             continue;
         }
-        int recv = tok_is(em->ck, cs->tok, "recv");
-        eline(
-            em,
-            "if (%s < 0 && g_sel_%s(%s, &%s)) {",
-            f,
-            recv ? "recv" : "send",
-            chans[count],
-            vals[count]);
+        int      recv = tok_is(em->ck, cs->tok, "recv");
+        uint32_t elem = ty(em, ntype(em, cs->a))->a;
+        if (recv) {
+            eline(
+                em,
+                "if (%s < 0 && g_sel_recv(%s, %s%s)) {",
+                f,
+                chans[count],
+                varsize(em, elem) ? "" : "&",
+                vals[count]);
+        } else {
+            eline(
+                em,
+                "if (%s < 0 && g_sel_send(%s, %s%s, %s)) {",
+                f,
+                chans[count],
+                varsize(em, elem) ? "" : "&",
+                vals[count],
+                sizes[count]);
+        }
         em->indent++;
         eline(em, "%s = %u;", f, count);
         eclose(em);
@@ -540,6 +857,22 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
         eclose(em);
     }
     eclose(em);
+    /* the values the send cases that did not run still hold */
+    count = 0;
+    for (uint32_t c = e->a; c != 0; c = at(em, c)->next) {
+        const struct node* cs = at(em, c);
+        if (cs->a == 0) {
+            continue;
+        }
+        uint32_t elem = ty(em, ntype(em, cs->a))->a;
+        if (!tok_is(em->ck, cs->tok, "recv") && has_handle(em->st, elem)) {
+            eline(em, "if (%s != %u) {", f, count);
+            em->indent++;
+            handle_drop(em, elem, vals[count], varsize(em, elem));
+            eclose(em);
+        }
+        count++;
+    }
     count = 0;
     uint32_t i = 0;
     for (uint32_t c = e->a; c != 0; c = at(em, c)->next, i++) {
@@ -550,14 +883,19 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
         em->indent++;
         if (cs->a != 0) {
             if (tok_is(em->ck, cs->tok, "recv")) {
-                uint32_t ct = ntype(em, cs->a);
-                em->bind_node = cs->b;
-                declare_local(em, at(em, cs->b)->tok, NULL, ty(em, ct)->a, vals[count], 0);
+                uint32_t elem = ty(em, ntype(em, cs->a))->a;
+                if (varsize(em, elem)) {
+                    bind_local(em, at(em, cs->b)->tok, NULL, elem, vals[count]);
+                    flag_declare(em, em->bind_count - 1);
+                } else {
+                    em->bind_node = cs->b;
+                    declare_local(em, at(em, cs->b)->tok, NULL, elem, vals[count], 0);
+                }
             }
             count++;
         }
         semit(em, cs->c, dest, want);
-        task_drops(em, mark);
+        handle_drops(em, mark);
         scope_release(em, mark);
         em->indent--;
     }

@@ -319,13 +319,19 @@ anywhere: no packages, no init system, no shell inside the image.
   with the pages mapped, then the elements read back with and without a
   bounds check; the numbers of docs/measurements.md "lang A5");
   `apps/fetch.g` (the coroutine example of docs/lang.md 4 in one cell: a
-  server and two fetches, joined by `await a, b`), `apps/actors.g` (the
-  actors example with `go worker`: an unbuffered jobs channel, a
-  buffered results channel, `close jobs` ending the worker),
-  `apps/closed.g` (a `try send` on a closed channel: the failed check,
-  then a fault record, the run ends) and `apps/pingpong.g` (1,000,000
-  values between two coroutines over two unbuffered channels, timed; the
-  numbers of docs/measurements.md "lang A6"). The
+  server and two fetches of an `arr byte` over a reply channel, joined
+  by `await a, b`), `apps/actors.g` (the actors example with `go
+  worker`: `let jobs, work = channel int`, a cloned pair of handles for
+  a second worker, `drop jobs` ending both), `apps/closed.g` (a `try
+  send` on a channel whose last `rchan` dropped: the failed check, then a
+  fault record, the run ends), `apps/pingpong.g` (1,000,000 values
+  between two coroutines over two unbuffered channels, timed; the
+  numbers of docs/measurements.md "lang A6" and "lang A6b"),
+  `apps/stacksout.g` (a `go` loop that runs out of data stacks: the
+  cell ends with the root's name and need, then a fault record) and
+  `apps/cogrow.g` (`apps/grow.g`'s 1 MiB fill inside a coroutine `go`
+  started, on stacks of its own; the numbers of docs/measurements.md
+  "lang A6b"). The
   C apps stay beside their twins until the language is stable, so that
   nothing in the OS waits on it.
 

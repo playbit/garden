@@ -11,6 +11,6 @@ fn index xs view int, i int, n int -> int = { let y = xs[i]; let z = xs[i + 1]; 
 fn refs items ref vec Item -> int = { let first = ref items[0]; let x = copy r; cur = next; insert items 5; 0; };
 raw fn flush = asm "dsb ishst";
 raw fn ring -> Ring = { let r = at 0x43FF0000 Ring; r; };
-fn failure ch chan int -> int = { try send ch 3; if let n = recv ch then f n else break; 0; };
+fn failure out wchan int, src rchan int -> int = { try send out 3; if let n = recv src then f n else break; 0; };
 fn start url view byte -> task arr byte = { let a = go fetch url; a; };
 fn spaces a int, b int -> int = a - -b;

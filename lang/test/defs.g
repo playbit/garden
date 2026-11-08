@@ -28,9 +28,10 @@ type Every = rec
   h opt link Node,
   i packed Shape,
   j cap Channel,
-  k chan int,
-  l task arr byte,
-  m cell;
+  k wchan int,
+  l rchan int,
+  m task arr byte,
+  n cell;
 fn mul a int, b int -> int = a * b;
 fn send ch cap Channel, msg view byte, gift opt cap Any;
 fn clock -> int;

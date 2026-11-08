@@ -73,21 +73,22 @@ void copy_line(struct emitter* em, uint32_t t, const char* dst, const char* src)
 
 void declare_stack_local(
     struct emitter* em, uint32_t tok, const char* word, uint32_t type, uint32_t node, char* out) {
-    char     cb[CX_MAX];
-    char     name[CX_MAX];
-    char     init[CX_MAX];
-    uint32_t k = stack_of(em, node != 0 ? node : em->bind_node);
+    char cb[CX_MAX];
+    char name[CX_MAX];
+    char k[CX_MAX];
+    char init[CX_MAX * 2];
     local_name(em, tok, word, name);
-    if (k == NO_STACK) {
+    if (!stack_expr(em, node != 0 ? node : em->bind_node, k)) {
         check_error(em->ck, E_STACKS, "Stacks", "%s has no stack", name); /* an item is missing */
-        k = 0;
+        strcpy(k, "0");
     }
     ctype(em, type, cb);
-    snprintf(init, sizeof init, "(%s*)G_STACK(%u)", cb, k);
+    snprintf(init, sizeof init, "(%s*)G_STACK(%s)", cb, k);
     strcat(cb, "*");
     cvar(em, cb, name, init, out);
     eline(em, "(void)%s;", out);
     bind_local(em, tok, word, type, out);
+    flag_declare(em, em->bind_count - 1);
 }
 
 void param_copy(
@@ -159,18 +160,18 @@ void vzero(struct emitter* em, uint32_t t, const char* dst) {
 
 void xnew(struct emitter* em, uint32_t n, char* out) {
     uint32_t t = ntype(em, n);
-    uint32_t k = stack_of(em, n);
     char     cb[CX_MAX];
-    if (k == NO_STACK) {
+    char     k[CX_MAX];
+    if (!stack_expr(em, n, k)) {
         char buf[TYPE_STR_MAX];
         check_error(
             em->ck, E_STACKS, "Stacks", "a value of %s has no stack", type_str(em->ck, t, buf));
         strcpy(out, "0");
         return;
     }
-    char init[CX_MAX];
+    char init[CX_MAX * 2];
     ctype(em, t, cb);
-    snprintf(init, sizeof init, "(%s*)G_STACK(%u)", cb, k);
+    snprintf(init, sizeof init, "(%s*)G_STACK(%s)", cb, k);
     strcat(cb, "*");
     temp_c(em, cb, init, out);
     vemit(em, n, out, t);
@@ -248,6 +249,9 @@ void vemit(struct emitter* em, uint32_t n, const char* dst, uint32_t want) {
     if (t == TY_ERR || want == TY_ERR) {
         return;
     }
+    if (vemit_co(em, n, dst, want)) {
+        return; /* a received or awaited value, straight into the binding */
+    }
     if (t != want && t != TY_NEVER && ty(em, want)->kind == TY_OPT) {
         vemit_some(em, n, dst, want); /* T where opt T is wanted */
         return;
@@ -305,6 +309,7 @@ void vemit(struct emitter* em, uint32_t n, const char* dst, uint32_t want) {
     xemit(em, n, p); /* a place, a literal, or a value on a temporary stack */
     if (p[0] != 0) {
         copy_line(em, want, dst, p);
+        consume(em, n); /* a binding copied from gave its handles away */
     }
 }
 
@@ -351,6 +356,7 @@ void xpush(struct emitter* em, uint32_t n, char* out) {
         xemit(em, v, val);
         coerce(em, val, ntype(em, v), elem, val);
         eline(em, "%s = %s;", slot, val);
+        consume(em, v); /* the vec holds the handles now */
     }
     if (ty(em, xt)->kind == TY_VEC) {
         eline(em, "%s->len += 1;", p);
@@ -370,6 +376,9 @@ void xtrim(struct emitter* em, uint32_t n) {
     through(em, xs, p, &xt);
     if (xt == TY_ERR) {
         return;
+    }
+    if (has_handle(em->st, ty(em, xt)->a)) {
+        handle_drop(em, xt, p, ty(em, xt)->kind == TY_VEC); /* the elements' handles first */
     }
     if (ty(em, xt)->kind == TY_VEC) {
         eline(em, "%s->len = 0;", p);

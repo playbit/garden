@@ -47,6 +47,9 @@ fn send ch cap Channel, msg view byte, gift opt cap Any;
 --                               ^^^^ storage.type.primitive.glang
 --                                     ^^^^ variable.parameter.glang
 --                                                     ^ punctuation.terminator.glang
+fn pong a rchan int, b wchan int;
+--        ^^^^^ storage.type.glang
+--                     ^^^^^ storage.type.glang
 fn filter xs view T, keep (fn T -> bool) -> vec T;
 --                   ^^^^ variable.parameter.glang
 --                        ^ punctuation.section.parens.begin.glang
@@ -111,6 +114,9 @@ fn main = {
 --                                      ^ punctuation.accessor.glang
 --                                       ^^^ variable.other.member.glang
 --                                                     ^^^^ support.function.builtin.glang
+  let w2 = clone w; drop w2;
+--         ^^^^^ support.function.builtin.glang
+--                  ^^^^ support.function.builtin.glang
   match s { Circle r => 3.14 * r * r; Dot => 0; };
 --^^^^^ keyword.control.conditional.glang
 --          ^^^^^^ support.type.glang

@@ -525,7 +525,8 @@ static uint32_t check_select(struct checker* ck, uint32_t n, uint32_t expected, 
         if (cs->a != 0) {
             uint32_t ch = check_expr(ck, cs->a, 0, 0, NULL);
             uint32_t elem = TY_ERR;
-            if (ck->types[ch].kind == TY_CHAN) {
+            uint8_t  want = tok_is(ck, cs->tok, "recv") ? TY_RCHAN : TY_WCHAN;
+            if (ck->types[ch].kind == want) {
                 elem = ck->types[ch].a;
             } else if (ch != TY_ERR) {
                 check_error(
@@ -590,7 +591,7 @@ static uint32_t check_loop(struct checker* ck, uint32_t n) {
          * or each int of a range. */
         if (ck->types[it].kind == TY_RANGE) {
             x = TY_INT;
-        } else if (ck->types[it].kind == TY_CHAN) {
+        } else if (ck->types[it].kind == TY_RCHAN) {
             x = ck->types[it].a;
         } else if (type_is_sized(ck, through)) {
             x = read_type(ck, ck->types[through].a);
@@ -627,7 +628,7 @@ static uint32_t check_let(struct checker* ck, uint32_t n) {
     } else if (ck->types[v].kind == TY_RANGE) {
         check_error(ck, 8, "Type", "a range is not a value");
         v = TY_ERR;
-    } else if (values != names) {
+    } else if (values != names && v != TY_ERR) {
         check_error(
             ck,
             9,
@@ -1084,12 +1085,14 @@ uint32_t check_expr(
             t = TY_ERR;
             break;
     }
-    /* A bool or opt result cannot be discarded (lang.md 4). */
+    /* A bool or opt result cannot be discarded (lang.md 4), and neither can
+     * a value holding a handle: nothing would drop it (Decision). */
     if ((flags & X_STMT) && !propagates(e->kind)) {
-        uint32_t dropped = type_is_bool_or_opt(ck, t) ? t : 0;
+        uint32_t dropped = type_is_bool_or_opt(ck, t) || type_has_handle(ck, t) ? t : 0;
         if (ck->types[t].kind == TY_TUPLE) {
             for (uint32_t l = ck->types[t].a; l != 0 && dropped == 0; l = ck->types[l].b) {
-                dropped = type_is_bool_or_opt(ck, ck->types[l].a) ? ck->types[l].a : 0;
+                uint32_t m = ck->types[l].a;
+                dropped = type_is_bool_or_opt(ck, m) || type_has_handle(ck, m) ? m : 0;
             }
         }
         if (dropped != 0) {

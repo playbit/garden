@@ -1,26 +1,26 @@
 /* lang/co.c: the coroutine analysis of the Garden app language (docs/lang.md
- * section 4, docs/lang_plan.md A6). Two walks over the instances the
- * checker made, each mirroring check_expr's shape (lang/expr.c) and bounded
- * by the tree the parser bounded.
+ * section 4, docs/lang_plan.md A6 and A6b). One walk over the instances the
+ * checker made, mirroring check_expr's shape (lang/expr.c) and bounded by
+ * the tree the parser bounded.
  *
- * The first finds the suspension points: await, recv, send, a select
- * without default and for over a chan are the words that suspend (lang.md
- * 4, "Suspension points are words"); a call suspends when its callee does,
- * which the call graph says, so suspension is propagated over the edges
- * to a fixed point. It also finds the instances go starts, the roots,
- * whose frames the emitter generates, and whether the program uses
- * concurrency at all, in which case main runs as the first coroutine.
+ * It finds the suspension points: await, recv, send, a select without
+ * default and for over an rchan are the words that suspend (lang.md 4,
+ * "Suspension points are words"); a call suspends when its callee does,
+ * which the call graph says, so suspension is propagated over the edges to
+ * a fixed point. It also finds the instances go starts, the roots, whose
+ * frames the emitter generates, and whether the program uses concurrency
+ * at all, in which case main runs as the first coroutine.
  *
- * The second applies the one rule of lang.md 3 and 4 that is the
- * emitter's precondition: no variable-size value may be live across a
- * suspension point, since the data stacks are assigned to instances and
- * another frame of the same instance, or a sibling coroutine with the
- * same base, runs in between (E033 Suspension). Decision: a local is live
- * from its binding to the end of its scope, a parameter copied in for the
- * whole body, a temporary (lang/roots.c's items) to the end of its
- * statement, and the rule covers sized values too, since they live on the
- * same stacks. A root's parameters and result are fixed-size for the same
- * reason: the frame is the only place they can wait.
+ * Then each root's stack need (lang.md 3, "Stacks are a coroutine's"): a
+ * root's data stacks are its own, numbered from 0 like main's, and go takes
+ * that many from the free list. What runs on them is the root's body and
+ * everything inlined into it: a callee with block parameters, a callee that
+ * suspends, and the blocks those call, each based above its caller's need
+ * as lang/stacks.c bases a static callee; a plain callee runs on its static
+ * stacks, which lie above everything the starter holds. The need is the
+ * highest base plus need over that tree. Decision: nothing is analyzed for
+ * liveness across suspension points: a coroutine's variable-size values
+ * live on stacks no other coroutine runs on.
  *
  * Decisions where lang.md leaves a rule open are marked "Decision:". */
 #include <string.h>
@@ -42,189 +42,41 @@ static uint8_t tok_kind(const struct co* co, uint32_t tok) {
     return co->ck->u->toks[tok].kind;
 }
 
-/* The two walks. */
-#define PH_MARK 1u /* suspension points, roots, the program's use of concurrency */
-#define PH_RULE 2u /* variable-size values live across suspension points */
-
-/* ---- the rule's state ------------------------------------------------------ */
-
-/* Whether lang/roots.c gave node n a temporary stack in the current graph
- * node: an item with no name. Bound: the node's items. */
-static int is_temp_node(const struct co* co, uint32_t n) {
-    const struct ginfo* gi = &co->st->ginfo[co->gnode];
-    for (uint32_t i = gi->items; i != 0; i = co->st->items[i].next) {
-        const struct item* it = &co->st->items[i];
-        if (it->node == n && it->tok == 0 && it->stack != NO_STACK) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-static void live_push(struct co* co, uint32_t tok, uint32_t type) {
-    if (type == TY_ERR || !is_varsize(co->st, type)) {
-        return;
-    }
-    if (co->live_count == CO_LIVE_MAX) {
-        check_error(co->ck, 4, "Limit", "more than %u variable-size bindings", CO_LIVE_MAX);
-        return;
-    }
-    co->live[co->live_count] = tok;
-    co->reported[co->live_count] = 0;
-    co->live_count++;
-}
-
-/* A suspension point: everything variable-size in scope or pending in the
- * statement is live across it. Each binding is reported once. */
-static void suspend_here(struct co* co, uint32_t phase, const char* what) {
-    if (phase != PH_RULE) {
-        return;
-    }
-    for (uint32_t i = 0; i < co->live_count; i++) {
-        if (co->reported[i]) {
-            continue;
-        }
-        co->reported[i] = 1;
-        check_error(
-            co->ck,
-            E_SUSPEND,
-            "Suspension",
-            "%.*s is live across %s",
-            tok_len(co->ck, co->live[i]),
-            tok_text(co->ck, co->live[i]),
-            what);
-    }
-    if (co->temps != 0) {
-        check_error(co->ck, E_SUSPEND, "Suspension", "a temporary is live across %s", what);
-        co->temps = 0;
-    }
-}
-
 /* ---- the walk --------------------------------------------------------------- */
 
-static void xwalk(struct co* co, uint32_t n, uint32_t phase);
-static void walk_stmts(struct co* co, uint32_t n, uint32_t phase, int top);
-
-/* The parameter types of a call's callee: a function of the program through
- * the instance on the node, a block parameter through its binding's type.
- * 0 when unknown. */
-static uint32_t callee_params(struct co* co, uint32_t n, uint32_t* bindings_out) {
-    struct checker*    ck = co->ck;
-    const struct node* e = at(co, n);
-    uint32_t           tok = at(co, e->a)->tok;
-    *bindings_out = 0;
-    if (tok_kind(co, tok) == T_UPPER) {
-        return 0;
-    }
-    uint32_t g = ck->ninst[n];
-    if (g != 0 && ck->gnodes[g].kind == G_FN) {
-        uint32_t sig = ck->defs[ck->gnodes[g].def].type;
-        *bindings_out = g;
-        return sig != TY_ERR ? ty(co, sig)->a : 0;
-    }
-    return 0;
-}
+static void xwalk(struct co* co, uint32_t n);
+static void walk_stmts(struct co* co, uint32_t n, int top);
 
 /* A block filling a fn-typed parameter, walked where it is written, as the
- * block's own graph node: its parameters one scope in. In the rule walk
- * the caller's bindings stay live inside it, since the block runs inside
- * the callee inside the caller's statement. Each block is walked once per
- * phase (Decision: for a generic caller, under its first instance). */
-static void walk_block_arg(struct co* co, uint32_t block, uint32_t fn, uint32_t phase) {
-    struct checker*    ck = co->ck;
-    const struct node* b = at(co, block);
-    uint32_t           g = block_gnode(ck, block);
-    uint32_t           saved_gnode = co->gnode;
-    uint32_t           mark = co->live_count;
-    if (phase == PH_RULE) {
-        if (co->walked[g]) {
-            return;
-        }
-        co->walked[g] = 1;
-    }
-    co->gnode = g;
-    uint32_t l = fn != 0 && fn != TY_ERR ? ty(co, fn)->a : 0;
-    if (b->a == 0 && l != 0) {
-        live_push(co, 0, ty(co, l)->a); /* "it": no token, reported as a temporary would be */
-    } else {
-        for (uint32_t p = b->a; p != 0 && l != 0; p = at(co, p)->next, l = ty(co, l)->b) {
-            live_push(co, at(co, p)->tok, ty(co, l)->a);
-        }
-    }
-    walk_stmts(co, block, phase, 0);
-    co->live_count = mark;
+ * block's own graph node. */
+static void walk_block_arg(struct co* co, uint32_t block) {
+    uint32_t saved_gnode = co->gnode;
+    co->gnode = block_gnode(co->ck, block);
+    walk_stmts(co, block, 0);
     co->gnode = saved_gnode;
 }
 
-/* The arguments of a call in order; a block argument against its fn type. */
-static void walk_args(struct co* co, uint32_t a, uint32_t list, uint32_t g, uint32_t phase) {
-    struct checker* ck = co->ck;
+static void walk_args(struct co* co, uint32_t a) {
     for (; a != 0; a = at(co, a)->next) {
-        uint32_t pt = list != 0 ? ty(co, list)->a : 0;
-        if (pt != 0 && g != 0) {
-            pt = type_subst(ck, pt, ck->gnodes[g].bindings);
-        }
         if (at(co, a)->kind == N_BLOCK) {
-            walk_block_arg(co, a, pt, phase);
+            walk_block_arg(co, a);
         } else {
-            xwalk(co, a, phase);
-        }
-        if (list != 0) {
-            list = ty(co, list)->b;
+            xwalk(co, a);
         }
     }
 }
 
-/* go f args: f's instance is a root. Its parameters and result are
- * fixed-size, since the frame holds them from go until the task is awaited
- * or dropped, while the stacks belong to whoever runs. */
-static void walk_go(struct co* co, uint32_t n, uint32_t phase) {
-    struct checker*    ck = co->ck;
+/* go f args: f's instance is a root. */
+static void walk_go(struct co* co, uint32_t n) {
     const struct node* e = at(co, n);
     uint32_t           call = e->a;
-    uint32_t           args = at(co, call)->kind == N_CALL ? at(co, call)->b : 0;
-    uint32_t           g = ck->ninst[n];
+    uint32_t           g = co->ck->ninst[n];
+    walk_args(co, at(co, call)->kind == N_CALL ? at(co, call)->b : 0);
     if (g == 0) {
         return; /* reported by the checker */
     }
-    uint32_t            d = ck->gnodes[g].def;
-    uint32_t            sig = ck->defs[d].type;
-    const struct gnode* gn = &ck->gnodes[g];
-    walk_args(co, args, sig != TY_ERR ? ty(co, sig)->a : 0, g, phase);
-    if (phase != PH_MARK) {
-        return;
-    }
     co->root[g] = 1;
     co->conc = 1;
-    char               buf[TYPE_STR_MAX];
-    const struct node* fn = at(co, ck->defs[d].node);
-    uint32_t           l = sig != TY_ERR ? ty(co, sig)->a : 0;
-    for (uint32_t p = fn->a; p != 0 && l != 0; p = at(co, p)->next, l = ty(co, l)->b) {
-        uint32_t t = type_subst(ck, ty(co, l)->a, gn->bindings);
-        if (t != TY_ERR && is_varsize(co->st, t)) {
-            check_error(
-                co->ck,
-                E_SUSPEND,
-                "Suspension",
-                "parameter %.*s of %.*s is %s, which no frame holds",
-                tok_len(ck, at(co, p)->tok),
-                tok_text(ck, at(co, p)->tok),
-                tok_len(ck, ck->defs[d].tok),
-                tok_text(ck, ck->defs[d].tok),
-                type_str(ck, t, buf));
-        }
-    }
-    uint32_t r = sig != TY_ERR ? type_subst(ck, type_results(ck, ty(co, sig)->b), gn->bindings) : 0;
-    if (r != 0 && r != TY_ERR && r != TY_UNIT && is_varsize(co->st, r)) {
-        check_error(
-            co->ck,
-            E_SUSPEND,
-            "Suspension",
-            "the result of %.*s is %s, which no frame holds",
-            tok_len(ck, ck->defs[d].tok),
-            tok_text(ck, ck->defs[d].tok),
-            type_str(ck, r, buf));
-    }
 }
 
 /* The block bound to the fn-typed parameter named tok of the instance being
@@ -249,41 +101,15 @@ static uint32_t param_block(struct co* co, uint32_t tok) {
     return 0;
 }
 
-static void call_suspends(struct co* co, uint32_t phase, uint32_t tok) {
-    char what[64];
-    snprintf(what, sizeof what, "a call of %.*s", tok_len(co->ck, tok), tok_text(co->ck, tok));
-    suspend_here(co, phase, what);
-}
-
-static void walk_call(struct co* co, uint32_t n, uint32_t phase) {
+static void walk_call(struct co* co, uint32_t n) {
     struct checker*    ck = co->ck;
     const struct node* e = at(co, n);
     uint32_t           tok = at(co, e->a)->tok;
-    uint32_t           g;
-    uint32_t           params = callee_params(co, n, &g);
-    walk_args(co, e->b, params, g, phase);
-    if (g != 0) {
-        /* a call of the program's function: a suspension point when the
-         * callee suspends; the callee's name for the message */
-        if (co->suspends[g]) {
-            call_suspends(co, phase, ck->defs[ck->gnodes[g].def].tok);
-        }
-        return;
-    }
-    if (tok_kind(co, tok) == T_UPPER) {
-        return; /* Some */
-    }
-    uint32_t block = param_block(co, tok);
-    if (block != 0) {
-        /* a call through a fn-typed parameter runs the block bound to it in
-         * this instance, which is on the graph as the block's node */
-        if (co->suspends[block_gnode(ck, block)]) {
-            call_suspends(co, phase, tok);
-        }
-        return;
-    }
-    if (names_lookup(ck, tok) != 0) {
-        return; /* a type, or a function the checker reported */
+    walk_args(co, e->b);
+    if (ck->ninst[n] != 0 || tok_kind(co, tok) == T_UPPER || param_block(co, tok) != 0
+        || names_lookup(ck, tok) != 0)
+    {
+        return; /* a function of the program, Some, a block, or a type */
     }
     uint32_t s = sys_lookup(tok_text(ck, tok), (uint32_t)tok_len(ck, tok));
     if (s == 0) {
@@ -293,29 +119,27 @@ static void walk_call(struct co* co, uint32_t n, uint32_t phase) {
     if (strcmp(name, "send") == 0 || strcmp(name, "recv") == 0) {
         co->direct[co->gnode] = 1;
         co->conc = 1;
-        suspend_here(co, phase, name);
-    } else if (strcmp(name, "channel") == 0 || strcmp(name, "close") == 0) {
+    } else if (strcmp(name, "channel") == 0 || strcmp(name, "clone") == 0) {
         co->conc = 1;
     }
 }
 
-/* select: a suspension point without default (lang.md 4). The channel of
- * each case and the value sent are evaluated first, in order, then the
- * bodies each in a scope of their own. */
-static void walk_select(struct co* co, uint32_t n, uint32_t phase) {
+/* select: a suspension point without default (lang.md 4). */
+static void walk_select(struct co* co, uint32_t n) {
     uint32_t count = 0;
     int      has_default = 0;
     for (uint32_t c = at(co, n)->a; c != 0; c = at(co, c)->next) {
         const struct node* cs = at(co, c);
         if (cs->a == 0) {
             has_default = 1;
-            continue;
+        } else {
+            count++;
+            xwalk(co, cs->a);
+            if (!tok_is(co->ck, cs->tok, "recv")) {
+                xwalk(co, cs->b);
+            }
         }
-        count++;
-        xwalk(co, cs->a, phase);
-        if (!tok_is(co->ck, cs->tok, "recv")) {
-            xwalk(co, cs->b, phase);
-        }
+        xwalk(co, cs->c);
     }
     co->conc = 1;
     if (count > co->select_max) {
@@ -323,227 +147,128 @@ static void walk_select(struct co* co, uint32_t n, uint32_t phase) {
     }
     if (!has_default) {
         co->direct[co->gnode] = 1;
-        suspend_here(co, phase, "select");
-    }
-    for (uint32_t c = at(co, n)->a; c != 0; c = at(co, c)->next) {
-        const struct node* cs = at(co, c);
-        uint32_t           mark = co->live_count;
-        if (cs->a != 0 && tok_is(co->ck, cs->tok, "recv")) {
-            live_push(co, at(co, cs->b)->tok, ntype(co, cs->b));
-        }
-        xwalk(co, cs->c, phase);
-        co->live_count = mark;
     }
 }
 
-static void walk_loop(struct co* co, uint32_t n, uint32_t phase) {
+static void walk_loop(struct co* co, uint32_t n) {
     const struct node* e = at(co, n);
-    uint32_t           mark = co->live_count;
     if (e->kind == N_WHILE) {
-        xwalk(co, e->a, phase);
+        xwalk(co, e->a);
     } else if (e->kind == N_FOR) {
-        xwalk(co, e->a, phase);
-        uint32_t it = ntype(co, e->a);
-        if (ty(co, it)->kind == TY_CHAN) {
+        xwalk(co, e->a);
+        if (ty(co, ntype(co, e->a))->kind == TY_RCHAN) {
             co->direct[co->gnode] = 1;
             co->conc = 1;
-            suspend_here(co, phase, "for over a chan");
-            live_push(co, e->tok, ty(co, it)->a);
-        } else if (ty(co, it)->kind != TY_RANGE && it != TY_ERR) {
-            uint32_t through = type_through(co->ck, it);
-            if (type_is_sized(co->ck, through)) {
-                live_push(co, e->tok, read_type(co->ck, ty(co, through)->a));
-            }
         }
     }
-    uint32_t body = e->kind == N_LOOP ? e->a : e->b;
-    walk_stmts(co, body, phase, 0);
-    co->live_count = mark;
+    walk_stmts(co, e->kind == N_LOOP ? e->a : e->b, 0);
 }
 
-static void walk_if(struct co* co, uint32_t n, uint32_t phase) {
-    const struct node* e = at(co, n);
-    uint32_t           mark = co->live_count;
-    xwalk(co, e->a, phase);
-    if (e->kind == N_IFLET) {
-        uint32_t v = ntype(co, e->a);
-        live_push(co, e->tok, ty(co, v)->kind == TY_OPT ? ty(co, v)->a : TY_ERR);
-    }
-    xwalk(co, e->b, phase);
-    co->live_count = mark;
-    if (e->c != 0) {
-        xwalk(co, e->c, phase);
-        co->live_count = mark;
-    }
-}
-
-/* One arm's names bound to the variant's fields, or Some's value. */
-static void walk_match(struct co* co, uint32_t n, uint32_t phase) {
-    const struct node* e = at(co, n);
-    struct checker*    ck = co->ck;
-    xwalk(co, e->a, phase);
-    uint32_t s = type_through(ck, ntype(co, e->a));
-    if (ty(co, s)->kind == TY_PACKED) {
-        s = ty(co, s)->a;
-    }
-    for (uint32_t arm = e->b; arm != 0; arm = at(co, arm)->next) {
-        const struct node* a = at(co, arm);
-        uint32_t           mark = co->live_count;
-        uint32_t           d = names_lookup(ck, a->tok);
-        uint32_t f = d != 0 && ck->defs[d].kind == D_VARIANT ? at(co, ck->defs[d].node)->a : 0;
-        for (uint32_t p = a->a; p != 0; p = at(co, p)->next) {
-            uint32_t t =
-                ty(co, s)->kind == TY_OPT ? ty(co, s)->a
-                : f != 0                  ? read_type(ck, field_type(ck, f))
-                                          : TY_ERR;
-            live_push(co, at(co, p)->tok, t);
-            if (f != 0) {
-                f = at(co, f)->next;
-            }
-        }
-        xwalk(co, a->b, phase);
-        co->live_count = mark;
-    }
-}
-
-static void walk_let(struct co* co, uint32_t n, uint32_t phase) {
-    const struct node* e = at(co, n);
-    xwalk(co, e->b, phase);
-    uint32_t v = ntype(co, e->b);
-    uint32_t l = ty(co, v)->kind == TY_TUPLE ? ty(co, v)->a : 0;
-    for (uint32_t p = e->a; p != 0; p = at(co, p)->next) {
-        uint32_t t = v;
-        if (l != 0) {
-            t = ty(co, l)->a;
-            l = ty(co, l)->b;
-        }
-        live_push(co, at(co, p)->tok, t);
-    }
-}
-
-static void xwalk(struct co* co, uint32_t n, uint32_t phase) {
+static void xwalk(struct co* co, uint32_t n) {
     const struct node* e = at(co, n);
     switch (e->kind) {
-        case N_CALL: walk_call(co, n, phase); break;
+        case N_CALL: walk_call(co, n); break;
         case N_PREFIX:
             if (tok_kind(co, e->tok) == T_GO) {
-                walk_go(co, n, phase);
+                walk_go(co, n);
             } else {
-                xwalk(co, e->a, phase);
+                xwalk(co, e->a);
             }
             break;
         case N_AWAIT:
             for (uint32_t a = e->a; a != 0; a = at(co, a)->next) {
-                xwalk(co, a, phase);
+                xwalk(co, a);
             }
             co->direct[co->gnode] = 1;
             co->conc = 1;
-            suspend_here(co, phase, "await");
             break;
-        case N_SELECT: walk_select(co, n, phase); break;
+        case N_SELECT: walk_select(co, n); break;
         case N_LOOP:
         case N_WHILE:
-        case N_FOR:    walk_loop(co, n, phase); break;
-        case N_IF:
-        case N_IFLET:  walk_if(co, n, phase); break;
-        case N_MATCH:  walk_match(co, n, phase); break;
-        case N_LET:    walk_let(co, n, phase); break;
-        case N_BLOCK:  {
-            uint32_t mark = co->live_count;
-            walk_stmts(co, n, phase, 0);
-            co->live_count = mark;
+        case N_FOR:    walk_loop(co, n); break;
+        case N_BLOCK:  walk_stmts(co, n, 0); break;
+        case N_MATCH:
+            xwalk(co, e->a);
+            for (uint32_t arm = e->b; arm != 0; arm = at(co, arm)->next) {
+                xwalk(co, at(co, arm)->b);
+            }
             break;
-        }
         case N_CONS:
             for (uint32_t a = e->a; a != 0; a = at(co, a)->next) {
-                xwalk(co, at(co, a)->kind == N_NAMED ? at(co, a)->a : a, phase);
+                xwalk(co, at(co, a)->kind == N_NAMED ? at(co, a)->a : a);
             }
             break;
         case N_MULTI:
         case N_ASM:
             for (uint32_t a = e->kind == N_ASM ? e->b : e->a; a != 0; a = at(co, a)->next) {
-                xwalk(co, a, phase);
+                xwalk(co, a);
+            }
+            break;
+        case N_IF:
+        case N_IFLET:
+            xwalk(co, e->a);
+            xwalk(co, e->b);
+            if (e->c != 0) {
+                xwalk(co, e->c);
             }
             break;
         case N_FIELD:
         case N_UNARY:
         case N_ASSERT:
         case N_PANIC:
-        case N_AT:     xwalk(co, e->a, phase); break;
+        case N_AT:     xwalk(co, e->a); break;
         case N_INDEX:
         case N_RANGE:
         case N_BINARY:
         case N_ASSIGN:
-            xwalk(co, e->a, phase);
-            xwalk(co, e->b, phase);
+            xwalk(co, e->a);
+            xwalk(co, e->b);
             break;
+        case N_LET: xwalk(co, e->b); break;
         case N_RETURN:
             if (e->a != 0) {
-                xwalk(co, e->a, phase);
+                xwalk(co, e->a);
             }
             break;
         default: break;
     }
-    if (phase == PH_RULE && is_temp_node(co, n)) {
-        co->temps++; /* a variable-size value on a temporary stack until the statement ends */
-    }
 }
 
-/* The statements of a block: each frees its temporaries at its end, but the
- * last, whose value is the block's. The outermost block of a definition
- * numbers its statements for messages. */
-static void walk_stmts(struct co* co, uint32_t n, uint32_t phase, int top) {
+/* The statements of a block; the outermost block of a definition numbers
+ * its statements for messages. */
+static void walk_stmts(struct co* co, uint32_t n, int top) {
     uint32_t i = 0;
     for (uint32_t s = at(co, n)->b; s != 0; s = at(co, s)->next) {
-        uint32_t saved = co->temps;
         i++;
         if (top) {
             co->ck->stmt = i;
         }
-        xwalk(co, s, phase);
-        if (at(co, s)->next != 0) {
-            co->temps = saved;
-        }
+        xwalk(co, s);
     }
 }
 
 /* ---- instances ---------------------------------------------------------------- */
 
-/* One instance, in one phase: its parameters copied in are live for the
- * body (the rule), its body walked. A generic instance has its types
- * refreshed on the nodes first. */
-static void co_walk_instance(struct co* co, uint32_t g, uint32_t phase) {
+static void co_walk_instance(struct co* co, uint32_t g) {
     struct checker*     ck = co->ck;
     const struct gnode* gn = &ck->gnodes[g];
     uint32_t            d = gn->def;
-    uint32_t            sig = ck->defs[d].type;
     const struct node*  fn = at(co, ck->defs[d].node);
-    if (sig == TY_ERR || fn->c == 0) {
+    if (ck->defs[d].type == TY_ERR || fn->c == 0) {
         return;
     }
     if (ck->defs[d].nvars != 0) {
-        check_instance(ck, g);
+        check_instance(ck, g); /* its types on the nodes */
     }
     ck->def = d;
-    ck->stmt = 0;
+    ck->stmt = 1;
     co->inst = g;
     co->gnode = g;
-    co->live_count = 0;
-    co->temps = 0;
-    uint32_t l = ty(co, sig)->a;
-    for (uint32_t p = fn->a; p != 0 && l != 0; p = at(co, p)->next, l = ty(co, l)->b) {
-        uint32_t t = type_subst(ck, ty(co, l)->a, gn->bindings);
-        if (!type_is_reference(ck, t) && ty(co, t)->kind != TY_FN) {
-            live_push(co, at(co, p)->tok, t);
-        }
-    }
-    ck->stmt = 1;
     if (at(co, fn->c)->kind == N_BLOCK && at(co, fn->c)->a == 0) {
-        walk_stmts(co, fn->c, phase, 1);
+        walk_stmts(co, fn->c, 1);
     } else {
-        xwalk(co, fn->c, phase);
+        xwalk(co, fn->c);
     }
-    co->live_count = 0;
     ck->def = 0;
     ck->stmt = 0;
 }
@@ -563,7 +288,7 @@ static void walk_globals(struct co* co) {
         co->inst = 0;
         co->gnode = 0;
         co->direct[0] = 0;
-        xwalk(co, at(co, def->node)->b, PH_MARK);
+        xwalk(co, at(co, def->node)->b);
         if (co->direct[0]) {
             check_error(ck, 20, "Flow", "a global's initializer suspends");
             co->direct[0] = 0;
@@ -598,24 +323,77 @@ static void propagate(struct co* co) {
     }
 }
 
+/* Whether a call of g from inlined code is inlined too (lang/ccall.c): a
+ * block, an instance with block parameters, or one that suspends. */
+static int is_inlined(const struct co* co, uint32_t g) {
+    const struct gnode* gn = &co->ck->gnodes[g];
+    return gn->kind == G_BLOCK || gn->nblocks != 0 || co->suspends[g];
+}
+
+/* Each root's need: over the stacks pass's order (callees before callers,
+ * so its reverse has every caller before its callees), each node reached
+ * from the root through inlined calls is based above its caller, and the
+ * need is the highest base plus need. Bound: roots x nodes. */
+static void root_needs(struct co* co) {
+    struct checker* ck = co->ck;
+    struct stacks*  st = co->st;
+    for (uint32_t r = 1; r < ck->gnode_count; r++) {
+        if (!co->root[r]) {
+            continue;
+        }
+        for (uint32_t g = 1; g < ck->gnode_count; g++) {
+            co->rel[g] = UINT32_MAX;
+        }
+        co->rel[r] = 0;
+        co->rneed[r] = 0;
+        for (uint32_t i = st->order_count; i > 0; i--) {
+            uint32_t g = st->order[i - 1];
+            if (co->rel[g] == UINT32_MAX) {
+                continue;
+            }
+            uint32_t top = co->rel[g] + st->ginfo[g].need;
+            if (top > co->rneed[r]) {
+                co->rneed[r] = top;
+            }
+            for (uint32_t e = ck->gnodes[g].edges; e != 0; e = ck->edges[e].next) {
+                uint32_t to = ck->edges[e].to;
+                if (ck->edges[e].go || !is_inlined(co, to)) {
+                    continue;
+                }
+                if (co->rel[to] == UINT32_MAX || top > co->rel[to]) {
+                    co->rel[to] = top;
+                }
+            }
+        }
+    }
+}
+
 /* Whether a definition is the prelude's, which the report leaves out. */
 static int is_prelude(const struct co* co, uint32_t d) {
     const struct unit* u = co->ck->u;
     return u->toks[co->ck->defs[d].tok].off >= u->user_len;
 }
 
+/* One line per instance and block that suspends, and one per root go
+ * starts, with the root's stack need (lang.md 5): "suspends fn fetch need
+ * 2", or "go fn square need 0" for a root that never suspends, whose
+ * need the free list still pays ("root" names a persistent root in the
+ * stack report). */
 static void report(struct co* co, FILE* out) {
     struct checker* ck = co->ck;
     for (uint32_t g = 1; g < ck->gnode_count; g++) {
-        if (!co->suspends[g]) {
+        if (!co->suspends[g] && !co->root[g]) {
             continue;
         }
         uint32_t d = ck->gnodes[g].kind == G_FN ? ck->gnodes[g].def : co->st->ginfo[g].bdef;
         if (d == 0 || is_prelude(co, d)) {
             continue;
         }
-        fputs("suspends ", out);
+        fputs(co->suspends[g] ? "suspends " : "go ", out);
         report_name(co->st, out, g);
+        if (co->root[g]) {
+            fprintf(out, " need %u", co->rneed[g]);
+        }
         fputc('\n', out);
     }
 }
@@ -627,21 +405,26 @@ uint32_t coroutines(struct co* co, struct checker* ck, struct stacks* st, FILE* 
     memset(co->direct, 0, sizeof(uint8_t) * ck->gnode_count);
     memset(co->suspends, 0, sizeof(uint8_t) * ck->gnode_count);
     memset(co->root, 0, sizeof(uint8_t) * ck->gnode_count);
-    memset(co->walked, 0, sizeof(uint8_t) * ck->gnode_count);
+    memset(co->rneed, 0, sizeof(uint32_t) * ck->gnode_count);
     co->conc = 0;
     co->select_max = 1;
+    /* A handle type anywhere needs the runtime that counts its holders,
+     * whatever the program does with it: a binding of it drops at its
+     * scope's exit (lang.md 4). */
+    for (uint32_t t = 1; t < ck->type_count; t++) {
+        uint8_t k = ck->types[t].kind;
+        if ((k == TY_WCHAN || k == TY_RCHAN || k == TY_TASK) && !ck->types[t].has_var) {
+            co->conc = 1; /* the builtins' own signatures have variables: not these */
+        }
+    }
     walk_globals(co);
     for (uint32_t g = 1; g < ck->gnode_count; g++) {
         if (ck->gnodes[g].kind == G_FN) {
-            co_walk_instance(co, g, PH_MARK);
+            co_walk_instance(co, g);
         }
     }
     propagate(co);
-    for (uint32_t g = 1; g < ck->gnode_count; g++) {
-        if (ck->gnodes[g].kind == G_FN && co->suspends[g]) {
-            co_walk_instance(co, g, PH_RULE);
-        }
-    }
+    root_needs(co);
     if (ck->errors == errors && out != NULL) {
         report(co, out);
     }

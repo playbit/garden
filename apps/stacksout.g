@@ -1,0 +1,16 @@
+-- apps/stacksout.g: a go loop that runs out of data stacks (lang.md 3,
+-- "Stacks are a coroutine's"; docs/lang_plan.md A6b). Every hold takes
+-- one stack for its vec and parks on a recv that nothing answers, and
+-- main keeps its tasks in a vec so that none is dropped; the 64 stacks
+-- less the static ones run out, and the go that finds none left ends the
+-- cell with the root's name and need, then the fault record. The count
+-- printed before the loop is how many a cell has to give.
+-- run: stacksout: 64 stacks, 1 static
+-- run: stacks: go hold needs 1, none left
+fn hold src rchan int -> int = { var xs = vec int; push xs 1; let v = try recv src; v + xs.len; };
+fn main = {
+  let tx, rx = channel int;
+  var tasks = vec task int;
+  print "stacksout: 64 stacks, 1 static\n";
+  loop { let t = go hold (clone rx); push tasks t; };
+};

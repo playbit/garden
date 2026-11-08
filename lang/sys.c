@@ -21,17 +21,18 @@ static const struct builtin builtins[] = {
     { "hz", "-> int", SB_NONE },
     { "memcreate", "int -> cap Memory", SB_NONE },
     { "map", "cap Memory -> view byte", SB_NONE },
-    { "drop", "cap Any", SB_NONE },
+    { "drop", "", SB_DROP }, /* the early drop of a cap, wchan, rchan or task (lang.md 4) */
     { "trunc", "float -> int", SB_NONE }, /* Decision: the one numeric conversion, the integer part
                                              toward zero, since the prelude's float printer needs
                                              it; out of range ends the cell */
     { "sendraw", "cap Channel, view byte, opt cap Any -> bool", SB_NONE },
     /* channels (lang.md 4) */
-    { "send", "chan T, T -> bool", SB_NONE },
-    { "recv", "chan T -> opt T", SB_NONE },
-    { "close", "chan T", SB_NONE },
-    { "channel", "", SB_CHANNEL },   /* channel T, channel T n -> chan T */
-    { "endpoint", "", SB_ENDPOINT }, /* endpoint T -> chan T: the boot channel, typed */
+    { "send", "wchan T, T -> bool", SB_NONE },
+    { "recv", "rchan T -> opt T", SB_NONE },
+    { "clone", "", SB_CLONE },       /* clone h -> the same type: a second holder of a
+                                        wchan or rchan */
+    { "channel", "", SB_CHANNEL },   /* channel T, channel T n -> wchan T, rchan T */
+    { "endpoint", "", SB_ENDPOINT }, /* endpoint T -> wchan T, rchan T: the boot channel, typed */
     { "sleep", "", SB_SLEEP },       /* sleep n: refused until sv has a timer op (lang.md 4) */
     /* values (lang.md 2 and 3) */
     { "print", "", SB_PRINT },   /* the one variadic builtin, a statement */
@@ -91,8 +92,9 @@ static uint32_t sig_type(struct checker* ck, const char** s) {
         const char* word;
         uint8_t     kind;
     } cons[] = {
-        { "view", TY_VIEW }, { "arr", TY_ARR },   { "vec", TY_VEC },   { "ref", TY_REF },
-        { "opt", TY_OPT },   { "link", TY_LINK }, { "chan", TY_CHAN }, { "task", TY_TASK },
+        { "view", TY_VIEW },   { "arr", TY_ARR },     { "vec", TY_VEC },
+        { "ref", TY_REF },     { "opt", TY_OPT },     { "link", TY_LINK },
+        { "wchan", TY_WCHAN }, { "rchan", TY_RCHAN }, { "task", TY_TASK },
     };
     const char* word;
     uint32_t    len = sig_word(s, &word);

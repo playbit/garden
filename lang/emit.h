@@ -10,9 +10,11 @@
  *
  * A4 emitted everything fixed-size; A5 adds the variable-size values on
  * their data stacks (lang/cstack.c); A6 the coroutines and channels of
- * lang.md 4 (lang/cco.c, with the generated scheduler in lang/crt.c). Every
- * actor, persistent root and raw form is still refused with a diagnostic
- * naming the step that brings it (lang.md 5, E029 to E032). */
+ * lang.md 4 (lang/cco.c, with the generated scheduler in lang/crt.c); A6b
+ * the handles that move and drop (lang.md 4, "Handles are single-owner"),
+ * the stacks a coroutine owns and any value over a channel. Every actor,
+ * persistent root and raw form is still refused with a diagnostic naming
+ * the step that brings it (lang.md 5, E029 to E032). */
 #ifndef LANG_EMIT_H
 #define LANG_EMIT_H
 
@@ -47,7 +49,7 @@ enum ebind_kind {
 struct ebind {
     uint8_t kind;
     uint8_t mutable;     /* EB_LOCAL: a var */
-    uint8_t     owns;    /* EB_LOCAL: a let or var of task type: its scope's exit drops the task */
+    uint8_t     owns;    /* EB_LOCAL: a value holding handles: its scope's exit drops them */
     uint32_t    tok;     /* the name, or 0 when word names it */
     const char* word;    /* "it", a block's implicit parameter */
     uint32_t    type;    /* the declared type; EB_NARROW: the narrowed type */
@@ -57,6 +59,8 @@ struct ebind {
     uint32_t    bdef;    /* EB_BLOCK: the definition and statement it is written in */
     uint32_t    bstmt;
     char        cname[CX_MAX]; /* EB_LOCAL: the C name */
+    char        mflag[CX_MAX]; /* owns: the C name of its moved flag, "" until declared: set
+                                  when the value moved out, so the exit's drop is skipped */
 };
 
 /* A frame is where return, break and continue and a name's lookup are
@@ -67,15 +71,18 @@ struct ebind {
 enum eframe_kind { EF_FN, EF_INLINE, EF_BLOCK };
 
 struct eframe {
-    uint8_t  kind;
-    uint8_t  label_used; /* a return jumped to the end label */
-    uint32_t id;         /* unique in the program: the suffix of its C names */
-    uint32_t lexical;    /* EF_BLOCK: the frame the block is written in */
-    uint32_t gnode;      /* the instance, or the block's graph node: its stacks */
-    uint32_t result;     /* the result type */
-    uint32_t label;      /* EF_INLINE, EF_BLOCK: the end label's number */
-    uint32_t def;        /* the definition whose statements number the messages */
-    uint32_t saved_def;  /* the checker's context when the frame was pushed */
+    uint8_t kind;
+    uint8_t label_used; /* a return jumped to the end label */
+    uint8_t dyn;        /* inside a coroutine root go starts: its stacks are the root's, at
+                           co->sbase plus a relative number (lang.md 3) */
+    uint32_t rel_base;  /* dyn: the first stack of this frame's node, relative to the root */
+    uint32_t id;        /* unique in the program: the suffix of its C names */
+    uint32_t lexical;   /* EF_BLOCK: the frame the block is written in */
+    uint32_t gnode;     /* the instance, or the block's graph node: its stacks */
+    uint32_t result;    /* the result type */
+    uint32_t label;     /* EF_INLINE, EF_BLOCK: the end label's number */
+    uint32_t def;       /* the definition whose statements number the messages */
+    uint32_t saved_def; /* the checker's context when the frame was pushed */
     uint32_t saved_stmt;
     uint32_t mark;         /* the scope when it was pushed: what a return drops */
     char     dest[CX_MAX]; /* EF_INLINE, EF_BLOCK, a coroutine root: where the result goes */
@@ -119,6 +126,9 @@ struct emitter {
     uint32_t loop_marks[PARSE_DEPTH_MAX]; /* the scope at each open loop: what a break drops */
     uint32_t bind_node;          /* the node lang/roots.c keyed the next binding's item by */
     uint32_t seen[REFUSALS_MAX]; /* hashes of the refusals printed, each once */
+    uint8_t  dropfn[TYPES_MAX];  /* the type's g_drop function was emitted */
+    uint8_t  cap_drop;           /* g_cap_drop was emitted */
+    uint8_t  rt_protos;          /* the runtime's drop prototypes were emitted */
     /* coroutines (lang/cco.c) */
     uint32_t co_root;              /* the root instance being emitted as a state machine, else 0 */
     uint32_t co_state;             /* the last resume point numbered in it */
@@ -203,9 +213,14 @@ void           frame_pop(struct emitter* em);
 struct eframe* frame_top(struct emitter* em);
 /* The C name of a new local of the current frame. */
 const char* local_name(struct emitter* em, uint32_t tok, const char* word, char* buf);
-/* The data stack of the current frame's item made for node, absolute, or
- * NO_STACK (lang/stacks.h: a variable-size local, parameter or temporary). */
-uint32_t stack_of(struct emitter* em, uint32_t node);
+/* The data stack of the current frame's item made for node (lang/stacks.h:
+ * a variable-size local, parameter or temporary), as the C expression of
+ * its number into out: a constant, or "co->sbase + k" inside a coroutine
+ * root whose stacks are its own (lang.md 3). 0 when there is none. */
+int stack_expr(struct emitter* em, uint32_t node, char* out);
+/* The same for an item of the instance g, relative to g's own base: what go
+ * copies a variable-size argument onto (lang/cco.c). NO_STACK for none. */
+uint32_t item_stack(struct emitter* em, uint32_t g, uint32_t node);
 /* The C function name of an instance. */
 const char* inst_name(struct emitter* em, uint32_t g, char* buf);
 /* Queues an instance for emission as a C function; its name. */
@@ -213,9 +228,22 @@ const char* inst_need(struct emitter* em, uint32_t g, char* buf);
 /* The instance of a non-generic function of the program, by definition. */
 uint32_t inst_of_def(struct emitter* em, uint32_t d);
 
-/* The task-typed let and var bindings made since the scope mark from are
- * dropped: each cancels its coroutine (lang.md 4, "Structured"). */
-void task_drops(struct emitter* em, uint32_t from);
+/* The handles the bindings made since the scope mark from still hold are
+ * dropped, newest binding first (lang.md 4, "Handles are single-owner"):
+ * a wchan or rchan decrements its channel's count, a task cancels its coroutine,
+ * a Memory capability is retired, a value holding handles drops each.
+ * A binding whose moved flag is set is skipped: its value moved out. */
+void handle_drops(struct emitter* em, uint32_t from);
+/* One value of type t dropped: expr is the value, or the pointer to it
+ * when ptr is set (a variable-size value). */
+void handle_drop(struct emitter* em, uint32_t t, const char* expr, int ptr);
+/* The value of n moved out: when n is a binding by name (through try),
+ * its moved flag is set so that its scope's exit drops nothing. */
+void consume(struct emitter* em, uint32_t n);
+/* The moved flag of the binding b, declared and cleared here. */
+void flag_declare(struct emitter* em, uint32_t b);
+/* The runtime's drop prototypes and g_cap_drop, into the declarations once. */
+void need_drop_protos(struct emitter* em);
 
 /* ---- lang/cexpr.c ------------------------------------------------------- */
 
@@ -327,9 +355,14 @@ void xawait(struct emitter* em, uint32_t n, char* out);
 void xchannel(struct emitter* em, uint32_t n, char* out);
 void xsend(struct emitter* em, uint32_t n, char* out);
 void xrecv(struct emitter* em, uint32_t n, char* out);
-void xclose(struct emitter* em, uint32_t n);
+void xclone(struct emitter* em, uint32_t n, char* out);
+void xdrop(struct emitter* em, uint32_t n);
 void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want);
 void emit_for_chan(struct emitter* em, uint32_t n);
+/* A recv, a try recv, an await or a try await of a variable-size value
+ * built straight into the value at dst (lang.md 4: the rendezvous copy goes
+ * into the receiver's binding); 1 when n is one of those, else 0. */
+int vemit_co(struct emitter* em, uint32_t n, const char* dst, uint32_t want);
 /* The try message of a send or recv: "send on a closed channel". */
 void try_fail(struct emitter* em, uint32_t v);
 

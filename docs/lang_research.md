@@ -259,6 +259,15 @@ is C.
   later. The ABI consequence: `sv`'s Channel becomes a mailbox (one
   queue, N holders, buffer size at creation, a "taken" event), which
   nothing released depends on yet.
+- **The handles' names, 2026-11-07.** A6b gave a channel two handles
+  (lang.md 4), designed as `tx T` and `rx T` and renamed `wchan T` and
+  `rchan T`, the write end and the read end. A type word always follows
+  a space, and there ` wchan` and ` rchan` are two tokens each in both
+  codecs (` w` `chan`, ` r` `chan`), where ` tx` and ` rx` were one. The
+  shorter ` wch` and ` rch` are two as well (` w` `ch`, ` r` `ch`); `rch`
+  is one token, and `wch` one under `o200k`, only at the start of a text,
+  where a type word never stands. So `src rchan int` is 4 tokens against
+  3 for `src rx int`.
 - **Failure.** `try send ch 3;` is 6 tokens against 7 for Rust's
   `send(ch, 3)?;`; `if let n = recv ch then f n else break;` is 12 against
   15 for a `match` on the option and 16 for Rust's. The rule that a `bool`

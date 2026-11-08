@@ -40,9 +40,9 @@ static uint32_t type_from_exprs(struct checker* ck, uint32_t* c) {
         const char* word;
         uint8_t     kind;
     } cons[] = {
-        { "arr", TY_ARR },       { "vec", TY_VEC },   { "view", TY_VIEW },
-        { "ref", TY_REF },       { "link", TY_LINK }, { "opt", TY_OPT },
-        { "packed", TY_PACKED }, { "chan", TY_CHAN }, { "task", TY_TASK },
+        { "arr", TY_ARR },       { "vec", TY_VEC },   { "view", TY_VIEW },   { "ref", TY_REF },
+        { "link", TY_LINK },     { "opt", TY_OPT },   { "wchan", TY_WCHAN }, { "rchan", TY_RCHAN },
+        { "packed", TY_PACKED }, { "task", TY_TASK },
     };
     for (uint32_t i = 0; i < sizeof cons / sizeof cons[0]; i++) {
         if (tok_is(ck, tok, cons[i].word)) {
@@ -279,10 +279,12 @@ static uint32_t call_result(
 }
 
 /* A call of a function of the program: its instance for these bindings and
- * blocks, and an edge to it. spawn adds no edge, since the function runs in
- * another cell. The instance is kept on the call node for the stacks pass. */
+ * blocks, and an edge to it, marked when go starts it (the callee runs as a
+ * coroutine root, lang/stacks.c). spawn adds no edge, since the function
+ * runs in another cell. The instance is kept on the call node for the
+ * stacks pass. start is 0 for a call, 1 for go, 2 for spawn. */
 static uint32_t call_fn(
-    struct checker* ck, uint32_t n, uint32_t d, uint32_t args, uint32_t expected, int spawn) {
+    struct checker* ck, uint32_t n, uint32_t d, uint32_t args, uint32_t expected, int start) {
     uint32_t sig = fn_sig(ck, d);
     if (sig == TY_ERR) {
         for (uint32_t a = args; a != 0; a = at(ck, a)->next) {
@@ -311,8 +313,8 @@ static uint32_t call_fn(
     }
     uint32_t g = instance_get(ck, d, bindings, blocks, nblocks);
     ck->ninst[n] = g;
-    if (!spawn) {
-        edge_add(ck, ck->gnode, g);
+    if (start != 2) {
+        edge_add(ck, ck->gnode, g, start == 1);
     }
     return r;
 }
@@ -324,7 +326,7 @@ static uint32_t call_param(struct checker* ck, uint32_t b, uint32_t args, uint32
     uint32_t none[FN_VARS_MAX] = { 0 };
     check_args(ck, args, sig, none, NULL, NULL, name, 0);
     if (ck->scope[b].node != 0) {
-        edge_add(ck, ck->gnode, block_gnode(ck, ck->scope[b].node));
+        edge_add(ck, ck->gnode, block_gnode(ck, ck->scope[b].node), 0);
     }
     return type_results(ck, ck->types[sig].b);
 }
@@ -447,9 +449,68 @@ static uint32_t call_builtin(
             if (t == TY_ERR) {
                 return TY_ERR;
             }
-            return bi->special == SB_DECODE
-                     ? type_new(ck, TY_OPT, t, 0)
-                     : type_new(ck, TY_CHAN, t, 0);
+            if (bi->special == SB_DECODE) {
+                return type_new(ck, TY_OPT, t, 0);
+            }
+            /* channel T gives its two handles, the wchan first (lang.md 4); so does
+             * endpoint T, the cell's boot channel (A7): what it sends to its
+             * peer and what it receives from it. */
+            uint32_t handles[2];
+            handles[0] = type_new(ck, TY_WCHAN, t, 0);
+            handles[1] = type_new(ck, TY_RCHAN, t, 0);
+            return type_new(ck, TY_TUPLE, type_list(ck, handles, 2), 0);
+        }
+        case SB_CLONE: {
+            /* Decision: clone takes a wchan or rchan, the handles whose holders the
+             * runtime counts; a task has one awaiter, since the first await
+             * frees its frame, and a Memory capability's write right is
+             * exclusive (lang.md 4), so neither is cloned. */
+            if (count_list(ck, args) != 1) {
+                check_error(ck, 9, "Arity", "clone takes 1 argument, got %u", count_list(ck, args));
+                return TY_ERR;
+            }
+            uint32_t t = check_expr(ck, args, 0, 0, NULL);
+            if (t == TY_ERR) {
+                return TY_ERR;
+            }
+            if (ck->types[t].kind != TY_WCHAN && ck->types[t].kind != TY_RCHAN) {
+                check_error(
+                    ck,
+                    8,
+                    "Type",
+                    "clone takes a wchan or rchan, got %s%s",
+                    type_str(ck, t, buf),
+                    ck->types[t].kind == TY_TASK ? "; a task has one awaiter" : "");
+                return TY_ERR;
+            }
+            return t;
+        }
+        case SB_DROP: {
+            /* drop h: the early drop of a handle, which ends its binding
+             * (lang.md 4); lang/roots.c marks the binding and the emitter
+             * emits the decrement. Decision: drop takes a local binding by
+             * name, since a global lives for the program and a part of a
+             * value goes with the whole. */
+            if (count_list(ck, args) != 1) {
+                check_error(ck, 9, "Arity", "drop takes 1 argument, got %u", count_list(ck, args));
+                return TY_ERR;
+            }
+            struct place pl;
+            uint32_t     t = check_expr(ck, args, 0, 0, &pl);
+            if (t == TY_ERR) {
+                return TY_ERR;
+            }
+            if (!type_has_handle(ck, t)) {
+                check_error(ck, 8, "Type", "drop takes a handle, got %s", type_str(ck, t, buf));
+                return TY_ERR;
+            }
+            if (at(ck, args)->kind != N_NAME || pl.bind == 0 || ck->scope[pl.bind].kind == B_NARROW
+                || type_is_reference(ck, ck->scope[pl.bind].type))
+            {
+                check_error(ck, 19, "Place", "drop takes a binding that holds the handle");
+                return TY_ERR;
+            }
+            return TY_UNIT;
         }
         case SB_SLEEP:
             /* lang.md 4 names sleep as a suspension point, but sv has no
@@ -560,7 +621,7 @@ uint32_t check_start(struct checker* ck, uint32_t n, int spawn) {
         check_error(ck, 8, "Type", "%s starts a function of the program", spawn ? "spawn" : "go");
         return TY_ERR;
     }
-    uint32_t r = call_fn(ck, n, d, args, 0, spawn);
+    uint32_t r = call_fn(ck, n, d, args, 0, spawn ? 2 : 1);
     if (r == TY_ERR) {
         return TY_ERR;
     }

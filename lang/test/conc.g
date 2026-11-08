@@ -1,5 +1,5 @@
 -- fmt: same
--- Concurrency (lang.md 4): go, await, spawn, channels, select.
+-- Concurrency (lang.md 4): go, await, spawn, channels and their handles, select.
 fn tasks -> arr byte = {
   let a = go fetch "info_a";
   let b = go fetch "info_b";
@@ -8,18 +8,19 @@ fn tasks -> arr byte = {
   write y;
   x;
 };
-fn fetch name view byte -> arr byte = { let ch = open name; try recv ch; };
+fn fetch name view byte -> arr byte = { let src = open name; try recv src; };
 fn actors = {
-  let jobs = channel int;
-  let results = channel int 16;
-  let w = spawn worker jobs results;
+  let jobs, work = channel int;
+  let done, results = channel int 16;
+  let w = spawn worker (clone work) (clone done);
+  let w2 = spawn worker work done;
   try send jobs 3;
   let r = try recv results;
   assert r == 30;
-  close jobs;
+  drop jobs;
 };
-fn worker jobs chan int, results chan int = { for v in jobs { try send results (v * 10); }; };
-fn selects a chan int, b chan int, x int -> int = {
+fn worker work rchan int, done wchan int = { for v in work { try send done (v * 10); }; };
+fn selects a rchan int, b wchan int, x int -> int = {
   select { recv a v => v; send b x => 0; default => 1; };
   select { };
   select { recv a v => { f v; g v; }; };

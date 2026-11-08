@@ -2,12 +2,12 @@
 -- expect: E024 f:1 NotFlat Msg holds view byte
 -- expect: E024 g:0 NotFlat Reply holds ref Item
 -- Messages and persistent roots are flat (lang.md 3): a message type, the
--- T of a chan T or of decode T, holds no ref or view at any depth; a
--- persistent root's type holds none either. Each type is reported once.
+-- T of a wchan T, an rchan T or of decode T, holds no ref or view at any depth;
+-- a persistent root's type holds none either. Each type is reported once.
 type Item = rec id int, w float;
 type Msg = enum Ping n int | Text t view byte;
 type Reply = rec item ref Item;
 type Doc = rec head ref Item, items vec Item;
 persist doc Doc 4;
-fn f = { let ch = channel Msg; let m = decode Msg "x"; };
-fn g ch chan Reply = { try send ch (Reply { ref doc.items[0] }); };
+fn f = { let tx, rx = channel Msg; let m = decode Msg "x"; };
+fn g ch wchan Reply = { try send ch (Reply { ref doc.items[0] }); };

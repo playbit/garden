@@ -222,7 +222,7 @@ static const char* const prim_types[] = {
     "int", "byte", "float", "bool", "i8", "i16", "i32", "u16", "u32", "u64", "f32", "cell",
 };
 static const char* const con_types[] = {
-    "arr", "vec", "view", "ref", "link", "opt", "packed", "cap", "chan", "task",
+    "arr", "vec", "view", "ref", "link", "opt", "packed", "cap", "wchan", "rchan", "task",
 };
 
 static int word_in(const struct parser* p, uint32_t i, const char* const* words, uint32_t count) {

@@ -5,8 +5,12 @@
  * bounded, reading the type check left on each node, refreshed per generic
  * instance. It assigns every variable-size local and temporary a stack of
  * the instance's own, follows every reference to its root and applies the
- * root, link and shrink rules; what it finds is one line each in the format
- * of lang.md section 5. */
+ * root, link and shrink rules, and the handle rule of lang.md 4 ("Handles
+ * are single-owner"): a value holding a handle moves when its context
+ * takes it (a binding, an argument, a construction, a send, a push, a
+ * return), the binding it came from is dead after, and a use of it is E027
+ * Moved; what it finds is one line each in the format of lang.md section
+ * 5. */
 #include <string.h>
 #include "lang/stacks.h"
 
@@ -58,6 +62,7 @@ static int is_link_type(const struct stacks* st, uint32_t t) {
  * and changes no count here but the callee's. */
 #define P_VALUE 0u
 #define P_SINK  1u
+#define P_MOVE  2u /* the context takes the value: a handle in it moves (lang.md 4) */
 
 /* What an expression came out as. */
 struct xr {
@@ -157,15 +162,136 @@ static uint32_t wscope_push(struct stacks* st) {
     return st->bind_count;
 }
 
+static uint32_t find_bind(const struct stacks* st, uint32_t tok);
+
+/* ---- handles: moves and drops (lang.md 4, "Handles are single-owner") ---- */
+
+static int moved_get(const struct stacks* st, uint32_t b) {
+    return (int)((st->moved[b / 64] >> (b % 64)) & 1);
+}
+
+static void moved_set(struct stacks* st, uint32_t b, int moved) {
+    if (moved) {
+        st->moved[b / 64] |= 1ull << (b % 64);
+    } else {
+        st->moved[b / 64] &= ~(1ull << (b % 64));
+    }
+}
+
+static const char* def_name(const struct stacks* st, char* buf) {
+    uint32_t tok = st->ck->defs[st->ck->def].tok;
+    int      n = tok_len(st->ck, tok);
+    memcpy(buf, tok_text(st->ck, tok), (size_t)n);
+    buf[n] = 0;
+    return buf;
+}
+
+/* Binding b's handles move out of it, or it is dropped: it is dead from
+ * here to the end of its scope, and a use of it is E027. Decision: a
+ * binding of the loop's outside moved inside the loop's body is refused,
+ * since the next iteration would find it dead; the body binds its own. */
+static void consume(struct stacks* st, uint32_t b, int dropped) {
+    struct wbind* wb = &st->binds[b];
+    char          name[TYPE_STR_MAX];
+    if (st->loop_floor != 0 && wb->depth < st->loop_floor) {
+        check_error(
+            st->ck,
+            E_MOVED,
+            "Moved",
+            "%s %s in a loop",
+            bind_name(st, b, name),
+            dropped ? "dropped" : "moved");
+    }
+    moved_set(st, b, 1);
+    wb->moved_at = st->ck->stmt;
+    wb->dropped = (uint8_t)dropped;
+}
+
+/* The innermost name of a place: x of x.f[i]; 0 when there is none. */
+static uint32_t place_root(const struct stacks* st, uint32_t n) {
+    for (uint32_t depth = 0; depth <= PARSE_DEPTH_MAX; depth++) {
+        const struct node* e = at(st, n);
+        if (e->kind == N_NAME) {
+            return n;
+        }
+        if (e->kind != N_FIELD && e->kind != N_INDEX && e->kind != N_PREFIX) {
+            return 0;
+        }
+        n = e->a;
+    }
+    return 0;
+}
+
+/* The value of n is taken by its context (P_MOVE): a handle in it moves.
+ * A whole binding moves and is consumed; a part of a value (a field, an
+ * element, a global) cannot, since the rest would go on holding the
+ * handle: clone it. Anything else is a value of its own, which the
+ * context now owns. */
+static void move_check(struct stacks* st, uint32_t n, const struct xr* out) {
+    char buf[TYPE_STR_MAX];
+    char root[TYPE_STR_MAX];
+    if (out->type == TY_ERR || !has_handle(st, out->type)) {
+        return;
+    }
+    uint32_t m = n;
+    while (at(st, m)->kind == N_PREFIX && st->ck->u->toks[at(st, m)->tok].kind == T_TRY) {
+        m = at(st, m)->a;
+    }
+    const struct node* e = at(st, m);
+    if (e->kind == N_NAME) {
+        if (st->ck->u->toks[e->tok].kind == T_UPPER) {
+            return; /* a variant without fields holds nothing */
+        }
+        uint32_t b = find_bind(st, e->tok);
+        if (b != 0) {
+            consume(st, b, 0);
+            return;
+        }
+        place_text(st, m, buf, 0);
+        check_error(st->ck, E_MOVED, "Moved", "%s is a global", buf);
+        return;
+    }
+    if (e->kind == N_FIELD || e->kind == N_INDEX) {
+        uint32_t r = place_root(st, m);
+        place_text(st, m, buf, 0);
+        if (r != 0) {
+            place_text(st, r, root, 0);
+        } else {
+            strcpy(root, "a value");
+        }
+        check_error(st->ck, E_MOVED, "Moved", "%s is part of %s", buf, root);
+    }
+}
+
 /* Ends a scope: its bindings go, and the stacks of their values with them. */
 static void wscope_pop(struct stacks* st, uint32_t mark) {
     for (uint32_t b = mark; b < st->bind_count; b++) {
         if (st->binds[b].stack != NO_STACK) {
             st->used &= ~(1ull << st->binds[b].stack);
         }
+        moved_set(st, b, 0);
     }
     st->bind_count = mark;
     st->depth--;
+}
+
+/* The branches of an if, a match or a select each start from the moves
+ * before the form, and what any branch moved is moved after it. */
+static void moved_save(const struct stacks* st, uint64_t* snap) {
+    memcpy(snap, st->moved, sizeof st->moved);
+}
+
+static void moved_branch(struct stacks* st, const uint64_t* snap, uint64_t* acc) {
+    for (uint32_t i = 0; i < SCOPE_MAX / 64; i++) {
+        acc[i] |= st->moved[i];
+        st->moved[i] = snap[i];
+    }
+}
+
+static void moved_join(struct stacks* st, const uint64_t* acc) {
+    for (uint32_t i = 0; i < SCOPE_MAX / 64; i++) {
+        st->moved[i] |= acc[i];
+    }
 }
 
 static uint32_t find_bind(const struct stacks* st, uint32_t tok) {
@@ -254,6 +380,7 @@ static uint32_t bind_new(
     wb->type = type;
     wb->depth = (uint8_t)st->depth;
     wb->stack = NO_STACK;
+    moved_set(st, b, 0);
     if (is_ref_type(st, type)) {
         wb->root = v != NULL ? v->root : root_of(R_BIND, b);
         return b;
@@ -463,6 +590,19 @@ static void walk_name(struct stacks* st, uint32_t n, struct xr* out) {
     uint32_t b = find_bind(st, tok);
     if (b != 0) {
         const struct wbind* wb = &st->binds[b];
+        if (moved_get(st, b)) {
+            char name[TYPE_STR_MAX];
+            char dn[TYPE_STR_MAX];
+            check_error(
+                st->ck,
+                E_MOVED,
+                "Moved",
+                "%s %s at %s:%u",
+                bind_name(st, b, name),
+                wb->dropped ? "dropped" : "moved",
+                def_name(st, dn),
+                wb->moved_at);
+        }
         out->decl = wb->type;
         out->is_place = 1;
         out->pinned = wb->pinned;
@@ -573,8 +713,9 @@ static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struc
             bind_new(st, WB_LOCAL, at(st, p)->tok, NULL, p, ty(st, l)->a, NULL);
         }
     }
-    walk_stmts(st, block, P_VALUE, 0, out);
-    if (type_results(st->ck, ty(st, fn)->b) != TY_UNIT) {
+    int has_result = type_results(st->ck, ty(st, fn)->b) != TY_UNIT;
+    walk_stmts(st, block, has_result ? P_VALUE | P_MOVE : P_VALUE, 0, out);
+    if (has_result) {
         return_check(st, out, floor, "the block's result");
     }
     wscope_pop(st, mark);
@@ -589,8 +730,10 @@ static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struc
 }
 
 /* The arguments of a call against the parameter types in list, each into
- * args; a block argument against its fn type. */
-static uint32_t walk_args(struct stacks* st, uint32_t a, uint32_t list, struct xr* args) {
+ * args; a block argument against its fn type. With move, an argument
+ * copied into a value parameter is taken by the callee (lang.md 4: a
+ * handle passed moves); a builtin's argument is used in place. */
+static uint32_t walk_args(struct stacks* st, uint32_t a, uint32_t list, struct xr* args, int move) {
     uint32_t count = 0;
     char     buf[TYPE_STR_MAX];
     for (; a != 0 && count < FN_PARAMS_MAX; a = at(st, a)->next, count++) {
@@ -598,7 +741,8 @@ static uint32_t walk_args(struct stacks* st, uint32_t a, uint32_t list, struct x
         if (at(st, a)->kind == N_BLOCK) {
             walk_block_arg(st, a, pt, &args[count]);
         } else {
-            xwalk(st, a, P_VALUE, &args[count]);
+            uint32_t pos = move && pt != 0 && !is_ref_type(st, pt) ? P_VALUE | P_MOVE : P_VALUE;
+            xwalk(st, a, pos, &args[count]);
             if (pt != 0 && !is_ref_type(st, pt)) {
                 place_text(st, a, buf, 0);
                 copied_check(st, &args[count], buf);
@@ -638,7 +782,7 @@ static void walk_call_fn(struct stacks* st, uint32_t n, uint32_t d, uint32_t arg
     uint32_t  sig = fn_sig(st->ck, d);
     uint32_t  g = st->ck->ninst[n];
     struct xr xa[FN_PARAMS_MAX];
-    uint32_t  na = walk_args(st, args, sig != TY_ERR ? ty(st, sig)->a : 0, xa);
+    uint32_t  na = walk_args(st, args, sig != TY_ERR ? ty(st, sig)->a : 0, xa, 1);
     xr_none(out, ntype(st, n));
     if (!is_ref_type(st, out->type) && !has_ref(st, out->type)) {
         return;
@@ -658,7 +802,7 @@ static void walk_call_fn(struct stacks* st, uint32_t n, uint32_t d, uint32_t arg
 static void walk_call_block(
     struct stacks* st, uint32_t n, uint32_t b, uint32_t args, struct xr* out) {
     struct xr xa[FN_PARAMS_MAX];
-    walk_args(st, args, ty(st, st->binds[b].type)->a, xa);
+    walk_args(st, args, ty(st, st->binds[b].type)->a, xa, 1);
     xr_none(out, ntype(st, n));
     if (is_ref_type(st, out->type) || has_ref(st, out->type)) {
         out->root = root_of(R_BIND, b);
@@ -675,7 +819,7 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
     switch (bi->special) {
         case SB_PUSH: {
             xwalk(st, args, P_VALUE, &xa[0]);
-            xwalk(st, at(st, args)->next, P_SINK, &xa[1]);
+            xwalk(st, at(st, args)->next, P_SINK | P_MOVE, &xa[1]);
             uint32_t through = type_through(st->ck, xa[0].type);
             uint32_t elem = type_is_sized(st->ck, through) ? ty(st, through)->a : TY_ERR;
             char     where[TYPE_STR_MAX];
@@ -690,11 +834,24 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
             xwalk(st, args, P_VALUE, &xa[0]);
             shrunk_check(st, &xa[0], args);
             return;
+        case SB_CLONE: xwalk(st, args, P_VALUE, &xa[0]); return;
+        case SB_DROP:
+            /* drop h: what is rooted in the handle dangles, and the binding
+             * is dead after (lang.md 4). */
+            xwalk(st, args, P_VALUE, &xa[0]);
+            shrunk_check(st, &xa[0], args);
+            if (at(st, args)->kind == N_NAME) {
+                uint32_t b = find_bind(st, at(st, args)->tok);
+                if (b != 0) {
+                    consume(st, b, 1);
+                }
+            }
+            return;
         case SB_CHANNEL:
         case SB_ENDPOINT:
         case SB_DECODE:
             if (out->type != TY_ERR && bi->special != SB_DECODE) {
-                chan_check(st, out->type);
+                handle_check(st, out->type);
             } else if (out->type != TY_ERR) {
                 msg_check(st, ty(st, out->type)->a);
             }
@@ -717,16 +874,17 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
     }
     uint32_t sig = st->ck->sys_sig[s - 1];
     if (strcmp(bi->name, "send") == 0) {
+        /* a new value sent lives on a temporary stack of the sender's until
+         * the receiver has copied it (Decision: the channel copies, so the
+         * value is built where a value is, not where it goes) */
         xwalk(st, args, P_VALUE, &xa[0]);
-        xwalk(st, at(st, args)->next, P_SINK, &xa[1]);
+        xwalk(st, at(st, args)->next, P_VALUE | P_MOVE, &xa[1]);
         place_text(st, at(st, args)->next, buf, 0);
         copied_check(st, &xa[1], "the message");
         return;
     }
-    uint32_t na = walk_args(st, args, ty(st, sig)->a, xa);
-    if (strcmp(bi->name, "drop") == 0 && na == 1) {
-        shrunk_check(st, &xa[0], args);
-    } else if (strcmp(bi->name, "map") == 0 && na == 1) {
+    uint32_t na = walk_args(st, args, ty(st, sig)->a, xa, 0);
+    if (strcmp(bi->name, "map") == 0 && na == 1) {
         /* Decision: a view of a mapped object is rooted at the handle it
          * was mapped through, and a handle that is not a place is never
          * dropped, so the view lives for the program. */
@@ -735,12 +893,12 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
     }
 }
 
-static void walk_call(struct stacks* st, uint32_t n, struct xr* out) {
+static void walk_call(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
     const struct node* e = at(st, n);
     uint32_t           tok = at(st, e->a)->tok;
     if (st->ck->u->toks[tok].kind == T_UPPER) {
-        /* Some v: the value's roots are the opt's */
-        xwalk(st, e->b, P_SINK, out);
+        /* Some v: the value's roots are the opt's, and the opt takes it */
+        xwalk(st, e->b, P_SINK | (pos & P_MOVE), out);
         out->type = ntype(st, n);
         out->is_place = 0;
         return;
@@ -787,7 +945,7 @@ static void walk_cons(struct stacks* st, uint32_t n, struct xr* out) {
             ft = field_type(st->ck, f);
             f = at(st, f)->next;
         }
-        xwalk(st, value, P_SINK, &v);
+        xwalk(st, value, P_SINK | P_MOVE, &v);
         place_text(st, value, buf, 0);
         copied_check(st, &v, buf);
         if (is_link_type(st, ft) && is_ref_type(st, v.type) && v.root.kind != R_NONE) {
@@ -823,6 +981,12 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
             if (has_ref(st, out->type)) {
                 out->root = v.root;
             }
+            if (has_handle(st, out->type)) {
+                /* a copy would be a second holder nothing counted */
+                char buf[TYPE_STR_MAX];
+                place_text(st, e->a, buf, 0);
+                check_error(st->ck, E_MOVED, "Moved", "copy %s holds a handle", buf);
+            }
             return;
         default: { /* go, spawn: the function's arguments as a call's */
             uint32_t  call = e->a;
@@ -831,7 +995,7 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
             uint32_t  d = names_lookup(st->ck, at(st, head)->tok);
             uint32_t  sig = d != 0 ? fn_sig(st->ck, d) : TY_ERR;
             struct xr xa[FN_PARAMS_MAX];
-            walk_args(st, args, sig != TY_ERR ? ty(st, sig)->a : 0, xa);
+            walk_args(st, args, sig != TY_ERR ? ty(st, sig)->a : 0, xa, 1);
             xr_none(out, ntype(st, n));
             return;
         }
@@ -864,7 +1028,10 @@ static void walk_if(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out)
     uint32_t           mark = wscope_push(st);
     struct xr          v;
     struct xr          b;
-    xwalk(st, e->a, e->kind == N_IFLET ? P_SINK : P_VALUE, &v);
+    uint64_t           snap[SCOPE_MAX / 64];
+    uint64_t           acc[SCOPE_MAX / 64];
+    /* if let takes the opt's value: a handle in it moves into the name */
+    xwalk(st, e->a, e->kind == N_IFLET ? P_SINK | P_MOVE : P_VALUE, &v);
     if (e->kind == N_IFLET) {
         uint32_t inner = ty(st, v.type)->kind == TY_OPT ? ty(st, v.type)->a : TY_ERR;
         char     buf[TYPE_STR_MAX];
@@ -874,24 +1041,33 @@ static void walk_if(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out)
             escape_check(st, root_of(R_BIND, x), &v, buf);
         }
     }
+    moved_save(st, snap);
+    moved_save(st, acc);
     xwalk(st, e->b, pos, out);
     wscope_pop(st, mark);
     out->is_place = 0;
+    moved_branch(st, snap, acc);
     if (e->c != 0) {
         walk_branch(st, e->c, pos, &b);
         join_into(st, out, &b);
+        moved_branch(st, snap, acc);
     }
+    moved_join(st, acc);
     out->type = ntype(st, n);
 }
 
 /* One arm's names, bound to the variant's fields, read out of the
- * scrutinee as a field is. */
-static void bind_arm(struct stacks* st, uint32_t arm, const struct xr* s) {
+ * scrutinee as a field is. Returns whether a name holds a handle: the arm
+ * takes it out of the scrutinee, which moves as a whole (Decision: the
+ * scrutinee is consumed by any arm that binds a handle, since what the
+ * other arms would leave of it cannot be told apart statically). */
+static int bind_arm(struct stacks* st, uint32_t arm, const struct xr* s) {
     const struct node* a = at(st, arm);
     uint32_t           scrut = type_through(st->ck, s->type);
     uint32_t           d = names_lookup(st->ck, a->tok);
     uint32_t           fields = 0;
     uint32_t           opt_elem = 0;
+    int                handles = 0;
     if (ty(st, scrut)->kind == TY_PACKED) {
         scrut = ty(st, scrut)->a;
     }
@@ -910,55 +1086,87 @@ static void bind_arm(struct stacks* st, uint32_t arm, const struct xr* s) {
             v.root = s->root;
             v.place = s->place;
         }
+        handles |= has_handle(st, v.type);
         bind_new(st, WB_LOCAL, at(st, p)->tok, NULL, p, v.type, &v);
         if (f != 0) {
             f = at(st, f)->next;
         }
     }
+    return handles;
 }
 
 static void walk_match(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
     const struct node* e = at(st, n);
     struct xr          s;
+    uint64_t           snap[SCOPE_MAX / 64];
+    uint64_t           acc[SCOPE_MAX / 64];
+    int                consumed = 0;
     xwalk(st, e->a, P_VALUE, &s);
     xr_none(out, ntype(st, n));
+    moved_save(st, snap);
+    moved_save(st, acc);
     for (uint32_t arm = e->b; arm != 0; arm = at(st, arm)->next) {
         uint32_t  mark = wscope_push(st);
         struct xr v;
-        bind_arm(st, arm, &s);
+        if (bind_arm(st, arm, &s) && !consumed) {
+            consumed = 1;
+            move_check(st, e->a, &s);
+            moved_save(st, snap); /* the scrutinee is gone on every path */
+        }
         xwalk(st, at(st, arm)->b, pos, &v);
         wscope_pop(st, mark);
         join_into(st, out, &v);
+        moved_branch(st, snap, acc);
     }
+    moved_join(st, acc);
 }
 
+/* The channels and the values sent are evaluated before any case runs,
+ * then one body; the sent values are taken by their send. */
 static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
+    uint64_t snap[SCOPE_MAX / 64];
+    uint64_t acc[SCOPE_MAX / 64];
     xr_none(out, ntype(st, n));
     for (uint32_t c = at(st, n)->a; c != 0; c = at(st, c)->next) {
         const struct node* cs = at(st, c);
-        uint32_t           mark = wscope_push(st);
         struct xr          v;
         if (cs->a != 0) {
             struct xr ch;
             xwalk(st, cs->a, P_VALUE, &ch);
-            uint32_t elem = ty(st, ch.type)->kind == TY_CHAN ? ty(st, ch.type)->a : TY_ERR;
-            if (tok_is(st->ck, cs->tok, "recv")) {
-                bind_new(st, WB_LOCAL, at(st, cs->b)->tok, NULL, cs->b, elem, NULL);
-            } else {
-                xwalk(st, cs->b, P_SINK, &v);
+            if (!tok_is(st->ck, cs->tok, "recv")) {
+                xwalk(st, cs->b, P_VALUE | P_MOVE, &v);
                 copied_check(st, &v, "the message");
             }
+        }
+    }
+    moved_save(st, snap);
+    moved_save(st, acc);
+    for (uint32_t c = at(st, n)->a; c != 0; c = at(st, c)->next) {
+        const struct node* cs = at(st, c);
+        uint32_t           mark = wscope_push(st);
+        struct xr          v;
+        if (cs->a != 0 && tok_is(st->ck, cs->tok, "recv")) {
+            uint32_t ct = ntype(st, cs->a);
+            uint32_t elem = ty(st, ct)->kind == TY_RCHAN ? ty(st, ct)->a : TY_ERR;
+            bind_new(st, WB_LOCAL, at(st, cs->b)->tok, NULL, cs->b, elem, NULL);
         }
         xwalk(st, cs->c, pos, &v);
         wscope_pop(st, mark);
         join_into(st, out, &v);
+        moved_branch(st, snap, acc);
     }
+    moved_join(st, acc);
 }
 
+/* A loop's body may not move a binding of the loop's outside (consume);
+ * for over elements holding handles would copy them (Decision: refused;
+ * index the elements and use them in place). */
 static void walk_loop(struct stacks* st, uint32_t n, struct xr* out) {
     const struct node* e = at(st, n);
     uint32_t           mark = wscope_push(st);
+    uint32_t           saved_floor = st->loop_floor;
     struct xr          v;
+    st->loop_floor = st->depth;
     if (e->kind == N_WHILE) {
         xwalk(st, e->a, P_VALUE, &v);
     } else if (e->kind == N_FOR) {
@@ -966,7 +1174,7 @@ static void walk_loop(struct stacks* st, uint32_t n, struct xr* out) {
         uint32_t  it = ty(st, v.type)->kind == TY_RANGE ? TY_INT : TY_ERR;
         struct xr x;
         xr_none(&x, it);
-        if (ty(st, v.type)->kind == TY_CHAN) {
+        if (ty(st, v.type)->kind == TY_RCHAN) {
             it = ty(st, v.type)->a;
             x.type = it;
         } else if (type_is_sized(st->ck, type_through(st->ck, v.type))) {
@@ -974,11 +1182,17 @@ static void walk_loop(struct stacks* st, uint32_t n, struct xr* out) {
             part_read(st, &v, decl, n, &x);
             it = read_type(st->ck, decl);
             x.type = it;
+            if (has_handle(st, it)) {
+                char buf[TYPE_STR_MAX];
+                place_text(st, e->a, buf, 0);
+                check_error(st->ck, E_MOVED, "Moved", "for over %s copies a handle", buf);
+            }
         }
         bind_new(st, WB_LOCAL, e->tok, NULL, n, it, &x);
     }
     walk_branch(st, e->kind == N_LOOP ? e->a : e->b, P_VALUE, &v);
     wscope_pop(st, mark);
+    st->loop_floor = saved_floor;
     xr_none(out, ntype(st, n));
 }
 
@@ -986,7 +1200,7 @@ static void walk_let(struct stacks* st, uint32_t n, struct xr* out) {
     const struct node* e = at(st, n);
     struct xr          v;
     char               buf[TYPE_STR_MAX];
-    xwalk(st, e->b, P_SINK, &v);
+    xwalk(st, e->b, P_SINK | P_MOVE, &v);
     uint32_t l = ty(st, v.type)->kind == TY_TUPLE ? ty(st, v.type)->a : 0;
     for (uint32_t p = e->a; p != 0; p = at(st, p)->next) {
         uint32_t t = v.type;
@@ -1026,8 +1240,16 @@ static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
     struct xr          v;
     char               buf[TYPE_STR_MAX];
     char               what[TYPE_STR_MAX];
+    /* The value first, then the place: a var assigned over holds a value
+     * again, moved or not before (lang.md 4). */
+    xwalk(st, e->b, P_SINK | P_MOVE, &v);
+    if (at(st, e->a)->kind == N_NAME) {
+        uint32_t b = find_bind(st, at(st, e->a)->tok);
+        if (b != 0) {
+            moved_set(st, b, 0);
+        }
+    }
     xwalk(st, e->a, P_VALUE, &pl);
-    xwalk(st, e->b, P_SINK, &v);
     place_text(st, e->a, buf, 0);
     place_text(st, e->b, what, 0);
     xr_none(out, TY_UNIT);
@@ -1060,7 +1282,7 @@ static void walk_return(struct stacks* st, uint32_t n, struct xr* out) {
     const struct node* e = at(st, n);
     struct xr          v;
     if (e->a != 0) {
-        xwalk(st, e->a, P_VALUE, &v);
+        xwalk(st, e->a, P_VALUE | P_MOVE, &v);
         if (v.type != TY_UNIT && v.type != TY_NEVER) {
             return_check(st, &v, 0, "the result");
         }
@@ -1107,8 +1329,19 @@ static void walk_plain(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
         case N_ASSERT:
         case N_PANIC:  xwalk(st, e->a, P_VALUE, &v); return;
         case N_AWAIT:
+            /* await a, b: each variable-size result lands on a temporary
+             * stack of its own before the let copies it (lang/cco.c); a
+             * single await's value is the node's own temporary below */
+            for (uint32_t a = e->a; a != 0; a = at(st, a)->next) {
+                xwalk(st, a, P_VALUE, &v);
+                uint32_t t = ty(st, v.type)->kind == TY_TASK ? ty(st, v.type)->a : TY_ERR;
+                if (at(st, e->a)->next != 0 && t != TY_ERR && t != TY_UNIT && is_varsize(st, t)) {
+                    item_add(st, 0, a, stack_take(st, 1));
+                }
+            }
+            return;
         case N_ASM:
-            for (uint32_t a = e->kind == N_ASM ? e->b : e->a; a != 0; a = at(st, a)->next) {
+            for (uint32_t a = e->b; a != 0; a = at(st, a)->next) {
                 xwalk(st, a, P_VALUE, &v);
             }
             return;
@@ -1122,7 +1355,7 @@ static void xwalk(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
         case N_NAME:   walk_name(st, n, out); break;
         case N_FIELD:  walk_field(st, n, out); break;
         case N_INDEX:  walk_index(st, n, out); break;
-        case N_CALL:   walk_call(st, n, out); break;
+        case N_CALL:   walk_call(st, n, pos, out); break;
         case N_CONS:   walk_cons(st, n, out); break;
         case N_PREFIX: walk_prefix(st, n, pos, out); break;
         case N_IF:
@@ -1144,6 +1377,10 @@ static void xwalk(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
         }
         default: walk_plain(st, n, pos, out); break;
     }
+    /* The context takes the value: a handle in it moves (lang.md 4). */
+    if (pos & P_MOVE) {
+        move_check(st, n, out);
+    }
     /* A new variable-size value that is not built where it goes: a
      * temporary with a stack of its own until the statement ends, so that
      * a callee's locals cannot overwrite it, since every callee's stacks
@@ -1158,7 +1395,7 @@ static void xwalk(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
     if (out->place.kind == R_NONE) {
         out->place = root_of(R_TEMP, st->depth + 1);
     }
-    if (pos == P_VALUE && is_varsize(st, out->type)) {
+    if (!(pos & P_SINK) && is_varsize(st, out->type)) {
         uint32_t s = stack_take(st, 1);
         item_add(st, 0, n, s);
     }
@@ -1214,6 +1451,8 @@ void walk_instance(struct stacks* st, uint32_t g) {
     st->temps = 0;
     st->need = 0;
     st->blocks_in_stmt = 0;
+    st->loop_floor = 0;
+    memset(st->moved, 0, sizeof st->moved);
     uint32_t l = ty(st, sig)->a;
     uint32_t k = 0;
     for (uint32_t p = fn->a; p != 0; p = at(st, p)->next, l = ty(st, l)->b, k++) {
@@ -1227,16 +1466,17 @@ void walk_instance(struct stacks* st, uint32_t g) {
         if (b != 0) {
             st->binds[b].param = (uint8_t)k;
         }
-        chan_check(st, t);
+        handle_check(st, t);
     }
     uint32_t  result = type_subst(ck, type_results(ck, ty(st, sig)->b), gn->bindings);
     uint32_t  mark = wscope_push(st);
+    uint32_t  pos = result != TY_UNIT ? P_VALUE | P_MOVE : P_VALUE; /* the caller takes it */
     struct xr v;
     ck->stmt = 1;
     if (fn->c != 0 && at(st, fn->c)->kind == N_BLOCK && at(st, fn->c)->a == 0) {
-        walk_stmts(st, fn->c, P_VALUE, 1, &v);
+        walk_stmts(st, fn->c, pos, 1, &v);
     } else {
-        xwalk(st, fn->c, P_VALUE, &v);
+        xwalk(st, fn->c, pos, &v);
     }
     if (result != TY_UNIT) {
         return_check(st, &v, 0, "the result");

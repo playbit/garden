@@ -29,12 +29,14 @@ enum shape {
 };
 
 struct tinfo {
-    uint8_t  state;    /* 0 new, 1 being computed, 2 done */
-    uint8_t  shape;    /* enum shape */
-    uint8_t  has_ref;  /* a ref or view at any depth: not flat */
-    uint8_t  has_link; /* a link not under a vec or arr: only valid in place */
-    uint8_t  has_cap;  /* a cap or chan at any depth */
-    uint32_t size;     /* bytes, SH_FIXED only; the layout A4's C must reproduce */
+    uint8_t  state;      /* 0 new, 1 being computed, 2 done */
+    uint8_t  shape;      /* enum shape */
+    uint8_t  has_ref;    /* a ref or view at any depth: not flat */
+    uint8_t  has_link;   /* a link not under a vec or arr: only valid in place */
+    uint8_t  has_cap;    /* a cap, wchan or rchan at any depth: what sv moves in a message */
+    uint8_t  has_chan;   /* a wchan or rchan at any depth: the channel runtime is needed */
+    uint8_t  has_handle; /* a handle at any depth (lang.md 4): moves, drops at scope exit */
+    uint32_t size;       /* bytes, SH_FIXED only; the layout A4's C must reproduce */
     uint32_t align;
 };
 
@@ -68,10 +70,12 @@ enum wbind_kind {
 
 struct wbind {
     uint8_t     kind;
-    uint8_t     pinned; /* a copy of a value that holds links: its links are stale */
-    uint8_t     depth;  /* the scope that ends it: its rank as a root */
-    uint8_t     param;  /* WB_PARAM_*: the index in the parameter list */
-    uint32_t    tok;    /* the name, or 0 when word names it */
+    uint8_t     pinned;   /* a copy of a value that holds links: its links are stale */
+    uint8_t     depth;    /* the scope that ends it: its rank as a root */
+    uint8_t     param;    /* WB_PARAM_*: the index in the parameter list */
+    uint8_t     dropped;  /* moved (st->moved) by drop rather than by a move */
+    uint32_t    moved_at; /* the statement that moved or dropped it, for the message */
+    uint32_t    tok;      /* the name, or 0 when word names it */
     const char* word;
     uint32_t    type;
     uint32_t    stack; /* the stack of a variable-size value, UINT32_MAX for none */
@@ -97,6 +101,7 @@ struct ginfo {
     uint32_t res_def;  /* the global or persistent root one may be rooted in */
     uint32_t base;     /* the first stack of the instance */
     uint32_t need;     /* how many it uses at once */
+    uint8_t  go_only;  /* every call of it is a go: it runs only as a coroutine root */
     uint32_t items;    /* head and tail of its item list */
     uint32_t items_tail;
     uint32_t bdef; /* G_BLOCK: the definition and statement the block is written in */
@@ -129,13 +134,16 @@ struct stacks {
     /* the walk of one instance */
     struct wbind binds[SCOPE_MAX];
     uint32_t     bind_count;
-    uint32_t     depth;          /* the scope depth: 1 for parameters, 2 for the body */
-    uint32_t     gnode;          /* the graph node whose stacks are being assigned */
-    uint64_t     used;           /* its stacks holding a live value, one bit each */
-    uint64_t     temps;          /* those holding a temporary of the current statement */
-    uint32_t     need;           /* the highest stack it used, plus one */
-    uint32_t     blocks_in_stmt; /* blocks met in the current statement, for their names */
-    uint32_t     fn_result;      /* the result type of the instance being walked */
+    uint32_t     depth;                 /* the scope depth: 1 for parameters, 2 for the body */
+    uint32_t     gnode;                 /* the graph node whose stacks are being assigned */
+    uint64_t     used;                  /* its stacks holding a live value, one bit each */
+    uint64_t     temps;                 /* those holding a temporary of the current statement */
+    uint32_t     need;                  /* the highest stack it used, plus one */
+    uint32_t     blocks_in_stmt;        /* blocks met in the current statement, for their names */
+    uint32_t     fn_result;             /* the result type of the instance being walked */
+    uint64_t     moved[SCOPE_MAX / 64]; /* the bindings whose handles moved, one bit each */
+    uint32_t     loop_floor;            /* the scope depth of the innermost loop, 0 outside loops: a
+                                           binding below it is the loop's outside */
     /* results */
     uint32_t globals;  /* stacks taken by globals and persistent roots */
     uint32_t count;    /* the program's stack count */
@@ -151,13 +159,15 @@ struct stacks {
 #define E_NOTFLAT 24         /* NotFlat */
 #define E_SCHEMA  25         /* Schema */
 #define E_STACKS  26         /* Stacks */
+#define E_MOVED   27         /* Moved: a handle used after it moved (lang.md 4) */
 
 struct tinfo* tinfo_get(struct stacks* st, uint32_t t, uint32_t depth);
 int           is_varsize(struct stacks* st, uint32_t t);
 int           has_ref(struct stacks* st, uint32_t t);
 int           has_link(struct stacks* st, uint32_t t);
-void          msg_check(struct stacks* st, uint32_t t);  /* a message type: flat, described */
-void          chan_check(struct stacks* st, uint32_t t); /* a chan T met anywhere */
+int           has_handle(struct stacks* st, uint32_t t);
+void          msg_check(struct stacks* st, uint32_t t);    /* a message type: flat, described */
+void          handle_check(struct stacks* st, uint32_t t); /* a wchan T or rchan T met anywhere */
 void          walk_instance(struct stacks* st, uint32_t g);
 /* The report's name of a graph node: "fn f T=int {main:4}", "block main:4.2". */
 void report_name(struct stacks* st, FILE* out, uint32_t g);

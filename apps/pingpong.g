@@ -1,27 +1,28 @@
--- apps/pingpong.g: the A6 measurement (docs/lang_plan.md A6,
--- docs/measurements.md "lang A6"): two coroutines exchange 1,000,000
--- values over two unbuffered channels, a round trip each, timed with the
--- counter. Every send parks until its receiver takes the value, so a
--- round trip is two handoffs and two returns to the scheduler. The sum
--- of what came back checks that every value made the trip once. Exit 0.
+-- apps/pingpong.g: the A6 measurement (docs/lang_plan.md A6 and A6b,
+-- docs/measurements.md "lang A6", "lang A6b"): two coroutines exchange
+-- 1,000,000 values over two unbuffered channels, a round trip each, timed
+-- with the counter. Every send parks until its receiver takes the value,
+-- so a round trip is two handoffs and two returns to the scheduler. The
+-- sum of what came back checks that every value made the trip once. The
+-- drop of the first channel's wchan ends the other coroutine's loop. Exit 0.
 -- run: pingpong: 1000000 round trips: <ticks> ticks, <ns> ns, <n.nn> ns each
 -- run: pingpong: ok
 fn ns ticks int, freq int -> int = ticks / freq * 1000000000 + ticks % freq * 1000000000 / freq;
-fn pong a chan int, b chan int = { for v in a { try send b (v + 1); }; };
+fn pong a rchan int, b wchan int = { for v in a { try send b (v + 1); }; };
 fn main = {
-  let a = channel int;
-  let b = channel int;
-  let p = go pong a b;
+  let atx, arx = channel int;
+  let btx, brx = channel int;
+  let p = go pong arx btx;
   let freq = hz ();
   if freq == 0 then panic "pingpong: CNTFRQ_EL0 is zero\n";
   let n = 1000000;
   var sum = 0;
   let t0 = ticks ();
-  for i in 0..n { try send a i; sum = sum + try recv b; };
+  for i in 0..n { try send atx i; sum = sum + try recv brx; };
   let t1 = ticks ();
   let t = ns (t1 - t0) freq;
   print "pingpong: " n " round trips: " (t1 - t0) " ticks, " t " ns, " (t / n) "." (t % n * 100 / n / 10) (t % n * 100 / n % 10) " ns each\n";
-  close a;
+  drop atx;
   try await p;
   assert sum == n * (n + 1) / 2;
   print "pingpong: ok\n";

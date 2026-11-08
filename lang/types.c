@@ -37,7 +37,8 @@ static int kind_has_elem(uint8_t kind) {
         case TY_LINK:
         case TY_OPT:
         case TY_PACKED:
-        case TY_CHAN:
+        case TY_WCHAN:
+        case TY_RCHAN:
         case TY_TASK:
         case TY_FN:
         case TY_TUPLE:
@@ -154,6 +155,66 @@ int type_is_bool_or_opt(const struct checker* ck, uint32_t t) {
     return t == TY_BOOL || ck->types[t].kind == TY_OPT;
 }
 
+/* A handle (lang.md 4, "Handles are single-owner"): what a holder has is a
+ * right, counted by the runtime or by sv, so a value of this type moves
+ * rather than copies and drops at its binding's scope exit. */
+int type_is_handle(const struct checker* ck, uint32_t t) {
+    switch (ck->types[t].kind) {
+        case TY_WCHAN:
+        case TY_RCHAN:
+        case TY_TASK:
+        case TY_CAP:
+        case TY_CELL:  return 1;
+        default:       return 0;
+    }
+}
+
+/* Whether t holds a handle at any depth: through fields, variants,
+ * elements, an opt or a packed. Bounded by the depth types nest through
+ * definitions; a type that holds itself was reported by the stacks pass. */
+static int holds_handle(struct checker* ck, uint32_t t, uint32_t depth) {
+    const struct type* ty = &ck->types[t];
+    if (depth > PARSE_DEPTH_MAX || type_is_handle(ck, t)) {
+        return depth <= PARSE_DEPTH_MAX;
+    }
+    switch (ty->kind) {
+        case TY_FIX:
+        case TY_ARR:
+        case TY_BOUND:
+        case TY_VEC:
+        case TY_OPT:
+        case TY_PACKED: return holds_handle(ck, ty->a, depth + 1);
+        case TY_TUPLE:
+            for (uint32_t l = ty->a; l != 0; l = ck->types[l].b) {
+                if (holds_handle(ck, ck->types[l].a, depth + 1)) {
+                    return 1;
+                }
+            }
+            return 0;
+        case TY_REC:
+        case TY_ENUM: {
+            const struct node* body = &ck->u->nodes[ck->u->nodes[ck->defs[ty->a].node].a];
+            for (uint32_t v = body->a; v != 0; v = ck->u->nodes[v].next) {
+                uint32_t fields = body->kind == N_REC ? v : ck->u->nodes[v].a;
+                for (uint32_t p = fields; p != 0; p = ck->u->nodes[p].next) {
+                    if (holds_handle(ck, field_type(ck, p), depth + 1)) {
+                        return 1;
+                    }
+                }
+                if (body->kind == N_REC) {
+                    break;
+                }
+            }
+            return 0;
+        }
+        default: return 0;
+    }
+}
+
+int type_has_handle(struct checker* ck, uint32_t t) {
+    return t != TY_ERR && holds_handle(ck, t, 0);
+}
+
 /* ---- resolution ------------------------------------------------------- */
 
 static uint32_t scalar_of_word(const struct checker* ck, uint32_t tok) {
@@ -170,9 +231,10 @@ static uint8_t con_of_word(const struct checker* ck, uint32_t tok) {
         const char* word;
         uint8_t     kind;
     } cons[] = {
-        { "arr", TY_ARR },   { "vec", TY_VEC }, { "view", TY_VIEW },     { "ref", TY_REF },
-        { "link", TY_LINK }, { "opt", TY_OPT }, { "packed", TY_PACKED }, { "chan", TY_CHAN },
-        { "task", TY_TASK }, { "cap", TY_CAP }, { "fix", TY_FIX },       { "bound", TY_BOUND },
+        { "arr", TY_ARR },     { "vec", TY_VEC },   { "view", TY_VIEW },     { "ref", TY_REF },
+        { "link", TY_LINK },   { "opt", TY_OPT },   { "packed", TY_PACKED }, { "wchan", TY_WCHAN },
+        { "rchan", TY_RCHAN }, { "task", TY_TASK }, { "cap", TY_CAP },       { "fix", TY_FIX },
+        { "bound", TY_BOUND },
     };
     for (uint32_t i = 0; i < sizeof cons / sizeof cons[0]; i++) {
         if (tok_is(ck, tok, cons[i].word)) {
@@ -354,7 +416,7 @@ uint32_t resolve_type(struct checker* ck, uint32_t n) {
 /* Whether a value of type from may stand where to is expected, with the
  * implicit conversions of lang.md 2: a place at a ref parameter, a sized
  * value as a view of the whole, a T as opt T, a ref T stored into a link T,
- * any capability as cap Any, a chan as cap Channel, a variant into packed.
+ * any capability as cap Any, a wchan or rchan as cap Channel, a variant into packed.
  * Decision: never a reference as its value, whatever its size: that is
  * copy, so a bare ref int in arithmetic is an error. */
 int type_fits(struct checker* ck, uint32_t from, uint32_t to, int is_place) {
@@ -377,8 +439,8 @@ int type_fits(struct checker* ck, uint32_t from, uint32_t to, int is_place) {
         }
         case TY_CAP:
             return t->a == CAP_ANY
-                     ? f->kind == TY_CAP || f->kind == TY_CHAN
-                     : t->a == CAP_CHANNEL && f->kind == TY_CHAN;
+                     ? f->kind == TY_CAP || f->kind == TY_WCHAN || f->kind == TY_RCHAN
+                     : t->a == CAP_CHANNEL && (f->kind == TY_WCHAN || f->kind == TY_RCHAN);
         case TY_PACKED: return f->kind == TY_ENUM && from == t->a;
         case TY_TUPLE:  {
             if (f->kind != TY_TUPLE) {
@@ -476,7 +538,8 @@ int type_unify(
         case TY_TUPLE:
         case TY_ARR:
         case TY_VEC:
-        case TY_CHAN:
+        case TY_WCHAN:
+        case TY_RCHAN:
         case TY_TASK:  return a->kind == p->kind && type_unify(ck, p->a, a->a, bindings, 0);
         default:       return 0;
     }
@@ -564,9 +627,9 @@ static void tw_list(struct checker* ck, struct tw* w, uint32_t l, uint32_t depth
 
 static void tw_type(struct checker* ck, struct tw* w, uint32_t t, uint32_t depth) {
     static const char* const con_names[TY_KIND_COUNT] = {
-        [TY_ARR] = "arr ",   [TY_VEC] = "vec ", [TY_VIEW] = "view ",     [TY_REF] = "ref ",
-        [TY_LINK] = "link ", [TY_OPT] = "opt ", [TY_PACKED] = "packed ", [TY_CHAN] = "chan ",
-        [TY_TASK] = "task ", [TY_FIX] = "fix ", [TY_BOUND] = "bound ",
+        [TY_ARR] = "arr ",     [TY_VEC] = "vec ",   [TY_VIEW] = "view ",     [TY_REF] = "ref ",
+        [TY_LINK] = "link ",   [TY_OPT] = "opt ",   [TY_PACKED] = "packed ", [TY_WCHAN] = "wchan ",
+        [TY_RCHAN] = "rchan ", [TY_TASK] = "task ", [TY_FIX] = "fix ",       [TY_BOUND] = "bound ",
     };
     static const char* const cap_names[] = { "cap Memory", "cap Channel", "cap Any" };
     const struct type*       ty = &ck->types[t];
@@ -595,7 +658,8 @@ static void tw_type(struct checker* ck, struct tw* w, uint32_t t, uint32_t depth
         case TY_LINK:
         case TY_OPT:
         case TY_PACKED:
-        case TY_CHAN:
+        case TY_WCHAN:
+        case TY_RCHAN:
         case TY_TASK:
             tw_puts(w, con_names[ty->kind]);
             tw_type(ck, w, ty->a, depth + 1);
