@@ -267,7 +267,9 @@ int input_script_readable(int64_t fd) {
         } else {
             input_pointer(&r.x, &r.y);
         }
-        r.time_ns = now;
+        r.time_ns =
+            start_ns
+            + events[next].at_ns; /* the script's time, not the delivery's: a replay is exact */
         input_record(&r);
         next++;
     }
