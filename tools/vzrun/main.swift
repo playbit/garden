@@ -4,7 +4,7 @@
 // gpu.swift is docs/vzrun.md.
 //
 //   vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus>
-//         [share=<dir>] [disk=<image>] [display=<W>x<H>|display=1]
+//         [share=<dir>] [disk=<image>] [display=<W>x<H>|display=1] [agent=<socket>]
 //
 // The virtio console is the terminal: the guest's hvc0 reads stdin and writes
 // stdout. With share=<dir>, that directory is shared as virtio-fs tag
@@ -17,7 +17,10 @@
 // then an application with a window instead of a tool on a queue, and the
 // run still ends when the guest powers off. A virtio entropy device is
 // always attached: sv's ids are random. Nothing else: no network, no
-// balloon.
+// balloon. With agent=<path>, a second port of the console device carries
+// the agent's records (docs/m6.md 2), bridged to a Unix socket at that path
+// which the Mac's garden connects to; the run then has no timeout, since
+// the agent ends it with HALT.
 //
 // vzrun does not parse the console. Exit status: 0 when the guest powered
 // off; 1 for a usage or setup error; 2 when the VM stopped with an error;
@@ -39,9 +42,9 @@ func fail(_ message: String, status: Int32 = 1) -> Never {
 }
 
 let usage =
-    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [display=<W>x<H>|display=1]"
+    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [display=<W>x<H>|display=1] [agent=<socket>]"
 let args = CommandLine.arguments
-if args.count < 6 || args.count > 9 {
+if args.count < 6 || args.count > 10 {
     fail(usage)
 }
 let kernelURL = URL(fileURLWithPath: args[1])
@@ -54,11 +57,15 @@ var diskPath: String? = nil
 var displaySize: (width: Int, height: Int)? = nil
 var inputPipe: Pipe? = nil // the input port's pipe, made with the window (docs/vzrun.md 2)
 var frameView: FrameView? = nil
+var agentPath: String? = nil // the agent port's socket (docs/m6.md 2)
+var agent: AgentBridge? = nil
 for arg in args.dropFirst(6) {
     if arg.hasPrefix("share=") {
         shareDir = String(arg.dropFirst("share=".count))
     } else if arg.hasPrefix("disk=") {
         diskPath = String(arg.dropFirst("disk=".count))
+    } else if arg.hasPrefix("agent=") {
+        agentPath = String(arg.dropFirst("agent=".count))
     } else if arg.hasPrefix("display=") {
         let spec = String(arg.dropFirst("display=".count))
         if spec == "1" {
@@ -135,17 +142,32 @@ if let size = displaySize {
     let device = GPUDevice(width: size.width, height: size.height, hz: hz)
     gpu = device
     config.customVirtioDevices = [device.configuration()]
-    // With the window, the Mac's keyboard and pointer: the view's events
-    // as evdev-shaped records on a port of a virtio console device, which
-    // sv reads as /dev/vport<n>p0 (docs/vzrun.md 2).
-    let pipe = Pipe()
-    inputPipe = pipe
-    let port = VZVirtioConsolePortConfiguration()
-    port.name = "garden-input"
-    port.attachment = VZFileHandleSerialPortAttachment(
-        fileHandleForReading: pipe.fileHandleForReading, fileHandleForWriting: nil)
+}
+if displaySize != nil || agentPath != nil {
+    // One console device for our ports. Port 0, with the window: the
+    // Mac's keyboard and pointer as evdev-shaped records from the view,
+    // which sv reads as /dev/vport<n>p0 (docs/vzrun.md 2). Port 1, with
+    // agent=: the agent's records both ways, /dev/vport<n>p1 (docs/m6.md 2).
     let consoleDevice = VZVirtioConsoleDeviceConfiguration()
-    consoleDevice.ports[0] = port
+    if displaySize != nil {
+        let pipe = Pipe()
+        inputPipe = pipe
+        let port = VZVirtioConsolePortConfiguration()
+        port.name = "garden-input"
+        port.attachment = VZFileHandleSerialPortAttachment(
+            fileHandleForReading: pipe.fileHandleForReading, fileHandleForWriting: nil)
+        consoleDevice.ports[0] = port
+    }
+    if let path = agentPath {
+        let bridge = AgentBridge(path: path)
+        agent = bridge
+        let port = VZVirtioConsolePortConfiguration()
+        port.name = "garden-agent"
+        port.attachment = VZFileHandleSerialPortAttachment(
+            fileHandleForReading: bridge.toGuest.fileHandleForReading,
+            fileHandleForWriting: bridge.fromGuest.fileHandleForWriting)
+        consoleDevice.ports[1] = port
+    }
     config.consoleDevices = [consoleDevice]
 }
 do {
@@ -173,6 +195,86 @@ let keyCodes: [UInt16: UInt16] = [
     116: 104, 117: 111, 118: 62, 119: 107, 120: 60, 121: 109, 122: 59, 123: 105, 124: 106,
     125: 108, 126: 103,
 ]
+
+// The agent port's bridge (docs/m6.md 2): a Unix socket the Mac's garden
+// connects to, one connection at a time, and a pipe each way to the port.
+// A thread accepts and copies the connection's bytes to the guest; another
+// copies the guest's bytes to the connection, or counts them dropped when
+// there is none, so that the guest never blocks on a missing agent.
+final class AgentBridge {
+    let toGuest = Pipe()
+    let fromGuest = Pipe()
+    let lock = NSLock()
+    var connection: Int32 = -1
+    var dropped = 0
+
+    init(path: String) {
+        signal(SIGPIPE, SIG_IGN) // a connection gone is a write error, not the end of vzrun
+        let listener = socket(AF_UNIX, SOCK_STREAM, 0)
+        if listener < 0 { fail("agent=: cannot make a socket") }
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        if bytes.count >= MemoryLayout.size(ofValue: addr.sun_path) { fail("agent=: the path is too long for a socket") }
+        withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+            for (i, b) in bytes.enumerated() { buf[i] = b }
+            buf[bytes.count] = 0
+        }
+        unlink(path)
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        if bound < 0 || listen(listener, 1) < 0 { fail("agent=: cannot listen on \(path)") }
+        let toGuestFd = toGuest.fileHandleForWriting.fileDescriptor
+        let fromGuestFd = fromGuest.fileHandleForReading.fileDescriptor
+        Thread { [self] in
+            while true { // Bound: the run; each turn is one connection
+                let c = accept(listener, nil, nil)
+                if c < 0 { continue }
+                lock.lock()
+                connection = c
+                lock.unlock()
+                var buf = [UInt8](repeating: 0, count: 65536)
+                while true { // the connection's bytes to the guest, until it closes
+                    let n = read(c, &buf, buf.count)
+                    if n <= 0 { break }
+                    if !AgentBridge.writeAll(toGuestFd, buf, n) { fail("the agent port's pipe is closed") }
+                }
+                lock.lock()
+                connection = -1
+                lock.unlock()
+                close(c)
+            }
+        }.start()
+        Thread { [self] in
+            var buf = [UInt8](repeating: 0, count: 65536)
+            while true { // the guest's bytes to the connection, or dropped
+                let n = read(fromGuestFd, &buf, buf.count)
+                if n <= 0 { fail("the agent port's pipe is closed") }
+                lock.lock()
+                let c = connection
+                lock.unlock()
+                if c < 0 || !AgentBridge.writeAll(c, buf, n) {
+                    lock.lock()
+                    dropped += n
+                    lock.unlock()
+                }
+            }
+        }.start()
+    }
+
+    static func writeAll(_ fd: Int32, _ buf: [UInt8], _ count: Int) -> Bool {
+        var done = 0
+        while done < count {
+            let n = buf.withUnsafeBytes { write(fd, $0.baseAddress! + done, count - done) }
+            if n <= 0 { return false }
+            done += n
+        }
+        return true
+    }
+}
 
 // The frames: a Metal layer the size of the guest's display, fed at each
 // tick of a display link at the screen's rate (docs/vzrun.md 1): the
@@ -349,6 +451,10 @@ final class Delegate: NSObject, VZVirtualMachineDelegate {
                 "vzrun: display: \(g.transfers) transfers, \(g.flushes) flushes, \(g.dropped) dropped; \(v.presented) presented of \(v.ticks) ticks at \(g.hz) Hz, \(String(format: "%.1f", rate)) a second over \(String(format: "%.1f", seconds)) s; \(g.errors) bad commands\n"
                     .data(using: .utf8)!)
         }
+        if let a = agent, a.dropped != 0 {
+            FileHandle.standardError.write(
+                "vzrun: agent: \(a.dropped) bytes from the guest dropped with no connection\n".data(using: .utf8)!)
+        }
         exit(0)
     }
     func virtualMachine(_ vm: VZVirtualMachine, didStopWithError error: Error) {
@@ -363,8 +469,10 @@ vm.start { result in
         fail("cannot start the VM: \(error.localizedDescription)")
     }
 }
-DispatchQueue.main.asyncAfter(deadline: .now() + timeoutSeconds) {
-    fail("the guest is still running after \(Int(timeoutSeconds)) s", status: 3)
+if agentPath == nil { // with an agent the run ends by HALT, not by a clock
+    DispatchQueue.main.asyncAfter(deadline: .now() + timeoutSeconds) {
+        fail("the guest is still running after \(Int(timeoutSeconds)) s", status: 3)
+    }
 }
 if let size = displaySize {
     // A window with our frame view and, over it, the event view; the

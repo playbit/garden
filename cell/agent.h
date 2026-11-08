@@ -1,0 +1,45 @@
+/* cell/agent.h: the records on the agent port (docs/m6.md 2 and 3): what
+ * the Mac's `garden` sends the gateway cell and what the gateway answers.
+ * Both ends are ours; tools/garden mirrors this file in Swift as vzrun
+ * mirrors virtio. A record is a header and size payload bytes. The port is
+ * a byte stream, so a record may arrive in pieces, which the gateway
+ * reassembles, and a reply is written whole, in order. */
+#ifndef CELL_AGENT_H
+#define CELL_AGENT_H
+
+#include <stdint.h>
+
+/* The longest record either way: an image with room, and the gateway's
+ * buffer. A longer one is an ERROR and its payload is skipped. */
+#define AGENT_RECORD_MAX 0x100000
+
+struct agent_header {
+    uint32_t type; /* AGENT_* */
+    uint32_t size; /* payload bytes that follow */
+};
+
+/* From the agent. */
+#define AGENT_PING 1 /* 8 bytes the agent chose; a PONG carries them back */
+#define AGENT_HALT 8 /* no payload: the gateway answers DONE and the run ends */
+
+/* From the gateway. */
+#define AGENT_PONG  101 /* the ping's 8 bytes */
+#define AGENT_DONE  107 /* a struct agent_done: a request is done */
+#define AGENT_ERROR 108 /* a struct agent_error: a request was not taken */
+
+struct agent_done {
+    uint32_t type;     /* the request's */
+    uint32_t reserved; /* 0 */
+    int64_t  result;   /* sv's result of the operation the request became, 0 when none */
+};
+
+struct agent_error {
+    struct agent_header request; /* the header as it came */
+    uint32_t            reason;  /* AGENT_E_* */
+    uint32_t            reserved;
+};
+
+#define AGENT_E_TYPE 1 /* a type the gateway does not know */
+#define AGENT_E_SIZE 2 /* a payload longer than AGENT_RECORD_MAX, or not the type's size */
+
+#endif /* CELL_AGENT_H */

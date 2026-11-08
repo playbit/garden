@@ -97,5 +97,8 @@ void cell_frame(struct cell* c, uint64_t frame, uint64_t when_ns);
 void cell_input(struct cell* c, const struct sys_input* r);
 /* How many records c lost to a full queue. */
 uint64_t cell_input_dropped(const struct cell* c);
+/* Messages were queued at an endpoint c holds (docs/m6.md 2, the port's):
+ * onto its CQ while it has room, and c woken if it waits. Under the lock. */
+void cell_deliver(struct cell* c);
 
 #endif /* SV_CELL_H */

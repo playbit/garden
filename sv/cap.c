@@ -164,6 +164,17 @@ int64_t object_create_display(void) {
     return (int64_t)object_count++;
 }
 
+int64_t object_create_system(void) {
+    locked();
+    if (object_count == SYS_OBJECTS_MAX) {
+        return SYS_E_FULL;
+    }
+    struct object* o = &objects[object_count];
+    memset(o, 0, sizeof *o);
+    o->kind = SYS_OBJ_SYSTEM;
+    return (int64_t)object_count++;
+}
+
 int64_t object_create_input(void) {
     locked();
     if (object_count == SYS_OBJECTS_MAX) {

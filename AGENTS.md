@@ -273,7 +273,11 @@ anywhere: no packages, no init system, no shell inside the image.
   beside it, prints a record's delay to the cell's message and a
   click's to its frame over 12 and 1,000 rects, and the compositor's
   last line its hit tests and its input-to-screen times (docs/m5.md 7,
-  acceptance 6). `compositor=<cell>` gives that cell the Display, which
+  acceptance 6). `agent=1 gateway=<cell>` opens the agent port and makes that cell
+  the gateway (docs/m6.md 2, 3): `_build/garden boot gateway=0
+  _build/apps/gateway.bin` boots an instance through `vzrun` and waits
+  for its pong, and `garden ping`, `test`, `console` and `halt` speak to
+  it. `compositor=<cell>` gives that cell the Display, which
   it finds in the first message on its boot endpoint, and `frames=<n>`
   writes the first n presented frames to `_build/frames/<n>.png` with
   their hashes on the console. `apps/framebuffer` with `compositor=0` presents

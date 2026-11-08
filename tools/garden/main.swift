@@ -1,0 +1,302 @@
+// tools/garden/main.swift: the Mac's program for Garden from the outside
+// (docs/m6.md 7). It boots instances of Garden through vzrun, speaks the
+// agent port's records (cell/agent.h, mirrored here as vzrun mirrors
+// virtio) to the gateway cell, and will speak MCP to an agent. One
+// program, one implementation of the records.
+//
+//   garden boot [-n <name>] [display=1] [name=value]... <image.bin>...
+//   garden ping [-n <name>] [-c <count>]
+//   garden halt [-n <name>]
+//   garden console [-n <name>] [-l <lines>]
+//   garden test [-n <name>]
+//
+// An instance is a vzrun process: its console in _build/<name>.console,
+// its socket at _build/<name>.sock, its pid in _build/<name>.pid. The
+// repository is the one this binary was built into, as _build/garden.
+import Foundation
+
+let AGENT_PING: UInt32 = 1, AGENT_HALT: UInt32 = 8
+let AGENT_PONG: UInt32 = 101, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
+
+let usage = "usage: garden boot|ping|halt|console|test [-n <name>] [-c <count>] [-l <lines>] [args...]"
+
+func fail(_ message: String) -> Never {
+    FileHandle.standardError.write(("garden: " + message + "\n").data(using: .utf8)!)
+    exit(1)
+}
+
+func say(_ message: String) {
+    FileHandle.standardOutput.write((message + "\n").data(using: .utf8)!)
+}
+
+// The repository: this binary is <repo>/_build/garden.
+let binary = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+let repo = binary.deletingLastPathComponent().deletingLastPathComponent().path
+if !FileManager.default.changeCurrentDirectoryPath(repo) {
+    fail("cannot enter \(repo)")
+}
+
+var args = Array(CommandLine.arguments.dropFirst())
+if args.isEmpty { fail(usage) }
+let command = args.removeFirst()
+var name = "garden"
+var count = 1
+var lines = 20
+var rest: [String] = []
+var i = 0
+while i < args.count {
+    let a = args[i]
+    if (a == "-n" || a == "-c" || a == "-l") && i + 1 >= args.count { fail("\(a) needs a value") }
+    switch a {
+    case "-n": name = args[i + 1]; i += 2
+    case "-c": guard let v = Int(args[i + 1]), v > 0 else { fail("-c: not a count") }; count = v; i += 2
+    case "-l": guard let v = Int(args[i + 1]), v > 0 else { fail("-l: not a count") }; lines = v; i += 2
+    default: rest.append(a); i += 1
+    }
+}
+let socketPath = "\(repo)/_build/\(name).sock"
+let consolePath = "_build/\(name).console"
+let pidPath = "_build/\(name).pid"
+
+// ---- The socket and the records --------------------------------------------
+
+func connectSocket() -> Int32? {
+    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    if fd < 0 { return nil }
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let bytes = Array(socketPath.utf8)
+    if bytes.count >= MemoryLayout.size(ofValue: addr.sun_path) { fail("the socket's path is too long: \(socketPath)") }
+    withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+        for (j, b) in bytes.enumerated() { buf[j] = b }
+        buf[bytes.count] = 0
+    }
+    let r = withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+    }
+    if r < 0 {
+        close(fd)
+        return nil
+    }
+    return fd
+}
+
+func le32(_ v: UInt32) -> [UInt8] { withUnsafeBytes(of: v.littleEndian) { Array($0) } }
+func le64(_ v: UInt64) -> [UInt8] { withUnsafeBytes(of: v.littleEndian) { Array($0) } }
+func u32(_ b: ArraySlice<UInt8>) -> UInt32 { b.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) } }
+func u64(_ b: ArraySlice<UInt8>) -> UInt64 { b.withUnsafeBytes { $0.loadUnaligned(as: UInt64.self) } }
+
+func sendRecord(_ fd: Int32, _ type: UInt32, _ payload: [UInt8]) {
+    let bytes = le32(type) + le32(UInt32(payload.count)) + payload
+    var done = 0
+    while done < bytes.count {
+        let n = bytes.withUnsafeBytes { write(fd, $0.baseAddress! + done, bytes.count - done) }
+        if n <= 0 { fail("the connection to \(name) closed") }
+        done += n
+    }
+}
+
+// Exactly n bytes, or nil when the wait for them passes the timeout or the
+// connection closes.
+func readExactly(_ fd: Int32, _ n: Int, timeoutMs: Int) -> [UInt8]? {
+    var out = [UInt8](repeating: 0, count: n)
+    var done = 0
+    let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(timeoutMs) * 1_000_000
+    while done < n {
+        let now = DispatchTime.now().uptimeNanoseconds
+        if now >= deadline { return nil }
+        var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        let ready = poll(&p, 1, Int32((deadline - now) / 1_000_000 + 1))
+        if ready <= 0 { return nil }
+        let got = out.withUnsafeMutableBytes { read(fd, $0.baseAddress! + done, n - done) }
+        if got <= 0 { return nil }
+        done += got
+    }
+    return out
+}
+
+func recvRecord(_ fd: Int32, timeoutMs: Int) -> (type: UInt32, payload: [UInt8])? {
+    guard let h = readExactly(fd, 8, timeoutMs: timeoutMs) else { return nil }
+    let type = u32(h[0..<4]), size = Int(u32(h[4..<8]))
+    if size > 0x100000 { fail("a record of \(size) bytes from the gateway") }
+    if size == 0 { return (type, []) }
+    guard let p = readExactly(fd, size, timeoutMs: timeoutMs) else { return nil }
+    return (type, p)
+}
+
+// One ping: the round trip in microseconds, or nil without a pong in time.
+func ping(_ fd: Int32, timeoutMs: Int) -> UInt64? {
+    let start = DispatchTime.now().uptimeNanoseconds
+    sendRecord(fd, AGENT_PING, le64(start))
+    guard let r = recvRecord(fd, timeoutMs: timeoutMs) else { return nil }
+    if r.type != AGENT_PONG || r.payload.count != 8 || u64(r.payload[0..<8]) != start {
+        fail("a reply to a ping that is not its pong: type \(r.type), \(r.payload.count) bytes")
+    }
+    return (DispatchTime.now().uptimeNanoseconds - start) / 1000
+}
+
+// ---- The instance -----------------------------------------------------------
+
+func readPid() -> pid_t? {
+    guard let s = try? String(contentsOfFile: pidPath, encoding: .utf8), let p = Int32(s.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+    return p
+}
+
+func alive(_ pid: pid_t) -> Bool {
+    return kill(pid, 0) == 0
+}
+
+func consoleTail(_ n: Int) -> [String] {
+    guard let s = try? String(contentsOfFile: consolePath, encoding: .utf8) else { return [] }
+    // The kernel's lines end in a return and a newline, sv's in a newline.
+    let all = s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        .split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+    return Array(all.suffix(n))
+}
+
+func showConsole(_ n: Int) {
+    for line in consoleTail(n) { say("  " + line) }
+}
+
+func boot() {
+    if let pid = readPid(), alive(pid) { fail("\(name) is running as pid \(pid): garden halt first") }
+    // run.sh's job: sv's options before the --, the images after it as paths
+    // on the share; display= is vzrun's.
+    var options = ""
+    var images = ""
+    var display: String? = nil
+    for a in rest {
+        if a.hasPrefix("display=") {
+            display = a
+        } else if a.contains("=") {
+            if a.hasPrefix("frames=") {
+                try? FileManager.default.createDirectory(atPath: "_build/frames", withIntermediateDirectories: true)
+                for f in (try? FileManager.default.contentsOfDirectory(atPath: "_build/frames")) ?? [] where f.hasSuffix(".png") {
+                    try? FileManager.default.removeItem(atPath: "_build/frames/" + f)
+                }
+            }
+            options += " " + a
+        } else {
+            if !FileManager.default.isReadableFile(atPath: a) { fail("\(a): no such file") }
+            images += " /garden/" + a
+        }
+    }
+    if images.isEmpty { fail("no image to run") }
+    for f in ["_build/vzrun", "_build/linux/Image", "_build/initramfs.cpio", "_build/store.img"]
+    where !FileManager.default.isReadableFile(atPath: f) {
+        fail("\(f): no such file (did you run build.sh?)")
+    }
+    let cmdline = "console=hvc0 share=garden thp_anon=2M:always" + options + " --" + images
+    var argv = [
+        "_build/vzrun", "_build/linux/Image", "_build/initramfs.cpio", cmdline, "2048", "4",
+        "share=" + repo, "disk=_build/store.img",
+    ]
+    if let d = display { argv.append(d) }
+    argv.append("agent=" + socketPath)
+    // Its own session, its console in the file, nothing on its stdin.
+    var actions: posix_spawn_file_actions_t? = nil
+    posix_spawn_file_actions_init(&actions)
+    posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+    posix_spawn_file_actions_addopen(&actions, 1, consolePath, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+    posix_spawn_file_actions_adddup2(&actions, 1, 2)
+    var attr: posix_spawnattr_t? = nil
+    posix_spawnattr_init(&attr)
+    posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSID))
+    var pid: pid_t = 0
+    let cargs: [UnsafeMutablePointer<CChar>?] = argv.map { strdup($0) } + [nil]
+    let r = posix_spawn(&pid, argv[0], &actions, &attr, cargs, environ)
+    if r != 0 { fail("cannot start vzrun: \(String(cString: strerror(r)))") }
+    try? "\(pid)\n".write(toFile: pidPath, atomically: true, encoding: .utf8)
+    // Up when the gateway answers: the socket exists at once, but a record
+    // sent before the guest opened the port is dropped, so ping until one
+    // comes back.
+    let start = DispatchTime.now().uptimeNanoseconds
+    while DispatchTime.now().uptimeNanoseconds - start < 30_000_000_000 {
+        var status: Int32 = 0
+        if waitpid(pid, &status, WNOHANG) == pid {
+            showConsole(lines)
+            fail("vzrun exited with status \(status >> 8) before the gateway answered")
+        }
+        if let fd = connectSocket() {
+            if ping(fd, timeoutMs: 300) != nil {
+                let ms = (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+                let us = ping(fd, timeoutMs: 2000) ?? 0
+                close(fd)
+                say("garden: \(name) is up as pid \(pid) after \(ms) ms; pong in \(us) us")
+                showConsole(lines)
+                return
+            }
+            close(fd)
+        }
+        usleep(100_000)
+    }
+    showConsole(lines)
+    fail("the gateway of \(name) did not answer within 30 s")
+}
+
+func pingCommand() {
+    guard let fd = connectSocket() else { fail("\(name) is not running: no socket at \(socketPath)") }
+    var times: [UInt64] = []
+    for _ in 0..<count {
+        guard let us = ping(fd, timeoutMs: 2000) else { fail("no pong from \(name) within 2 s") }
+        times.append(us)
+    }
+    close(fd)
+    if count == 1 {
+        say("garden: pong in \(times[0]) us")
+    } else {
+        let mean = times.reduce(0, +) / UInt64(times.count)
+        say("garden: \(count) pongs: min \(times.min()!), mean \(mean), max \(times.max()!) us")
+    }
+}
+
+func halt() {
+    guard let fd = connectSocket() else { fail("\(name) is not running: no socket at \(socketPath)") }
+    sendRecord(fd, AGENT_HALT, [])
+    guard let r = recvRecord(fd, timeoutMs: 5000), r.type == AGENT_DONE else { fail("no DONE from \(name) for HALT within 5 s") }
+    close(fd)
+    if let pid = readPid() {
+        let start = DispatchTime.now().uptimeNanoseconds
+        while alive(pid) && DispatchTime.now().uptimeNanoseconds - start < 10_000_000_000 { usleep(50_000) }
+        if alive(pid) { fail("\(name) answered HALT but pid \(pid) is still running") }
+        try? FileManager.default.removeItem(atPath: pidPath)
+    }
+    say("garden: \(name) halted")
+    showConsole(lines)
+}
+
+// The port's error paths (docs/m6.md 8, acceptance 1): a record of a type
+// the gateway does not know, then one whose size is past the limit with its
+// payload, each answered with ERROR; a ping after them shows the stream in
+// step and the gateway alive.
+func test() {
+    guard let fd = connectSocket() else { fail("\(name) is not running: no socket at \(socketPath)") }
+    func expectError(_ what: String, _ reason: UInt32) {
+        guard let r = recvRecord(fd, timeoutMs: 5000) else { fail("no reply to \(what) within 5 s") }
+        if r.type != AGENT_ERROR || r.payload.count != 16 || u32(r.payload[8..<12]) != reason {
+            fail("\(what): a reply that is not the ERROR expected: type \(r.type), \(r.payload.count) bytes")
+        }
+        say("garden: \(what): refused with reason \(reason), as expected")
+    }
+    sendRecord(fd, 999, [1, 2, 3, 4])
+    expectError("an unknown type", 1)
+    let oversize = 0x100000 + 1
+    sendRecord(fd, AGENT_PING, [UInt8](repeating: 0, count: oversize))
+    expectError("a record of \(oversize) bytes", 2)
+    sendRecord(fd, AGENT_PING, [1, 2, 3])
+    expectError("a ping of 3 bytes", 2)
+    guard let us = ping(fd, timeoutMs: 2000) else { fail("no pong after the bad records") }
+    say("garden: pong in \(us) us after them: the stream is in step")
+    close(fd)
+}
+
+switch command {
+case "boot": boot()
+case "test": test()
+case "ping": pingCommand()
+case "halt": halt()
+case "console": showConsole(lines)
+default: fail(usage)
+}

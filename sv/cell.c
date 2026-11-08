@@ -2,6 +2,7 @@
  * section 4, "Protocol"; the ops in cell/sys.h and docs/m1.md 2.3.
  * Everything read from a cell's RAM is untrusted input: every IPA is bounds
  * checked, every op validated, every unknown value rejected. */
+#include "sv/agent.h"
 #include "sv/cell.h"
 
 #include "sv/display.h"
@@ -225,7 +226,7 @@ static int64_t op_exit(struct cell* c, const struct sys_slot* s) {
     }
     c->state = CELL_DONE;
     c->exit_code = code;
-    if (sv_display_holder != NULL && c != sv_display_holder) {
+    if (sv_display_holder != NULL && c != sv_display_holder && c != sv_agent_cell) {
         client_gone(c); /* the compositor drops its subtree (docs/m4.md 3) */
     }
     return 0;
@@ -443,6 +444,9 @@ static void deliver(struct cell* c) {
         "dmb ish" ::
             : "memory"); /* the entries are in memory before the head says so */
     ring->cq_head = c->cq_head;
+    if (c == sv_agent_cell) {
+        agent_resume(); /* the port's queue may have room again (docs/m6.md 2) */
+    }
 }
 
 /* k's events onto its CQ; asleep in WAIT, its thread wakes once it has one. */
@@ -455,6 +459,10 @@ static void deliver_and_wake(struct cell* k) {
             sv_die("futex wake failed");
         }
     }
+}
+
+void cell_deliver(struct cell* c) {
+    deliver_and_wake(c);
 }
 
 /* MSG_SEND: the payload at b (c bytes) and, with d, a copy of that
@@ -496,6 +504,13 @@ static int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
     }
     uint32_t       peer = object_at(ep->object)->peer;
     const uint8_t* payload = s->c == 0 ? NULL : cell_ram_at(c, s->b);
+    if (peer
+        == sv_agent_port_endpoint) { /* the port's end: the bytes go to the Mac (docs/m6.md 2) */
+        if (cap_rights != 0 || s->c == 0) {
+            return SYS_E_INVALID; /* a capability cannot cross; an empty message says nothing */
+        }
+        return agent_send(payload, s->c);
+    }
     if (queue_push(object_queue(peer), payload, s->c, cap_object, cap_rights) < 0) {
         return SYS_E_FULL;
     }
@@ -679,6 +694,24 @@ static int64_t op_display_present(struct cell* c, const struct sys_slot* s) {
     return (int64_t)display_present((uint32_t)s->b);
 }
 
+/* HALT (docs/m6.md 2): the run ends now, as when every cell has exited,
+ * by the gateway's word. Does not return. */
+static int64_t op_halt(struct cell* c, const struct sys_slot* s) {
+    if ((s->b | s->c | s->d | s->e | s->f) != 0) {
+        return SYS_E_INVALID;
+    }
+    struct cap* k = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
+    if (k == NULL) {
+        return SYS_E_INVALID;
+    }
+    if ((k->rights & SYS_RIGHT_WRITE) == 0) {
+        return SYS_E_RIGHTS;
+    }
+    cell_out_flush(c);
+    say(c, "halt\n");
+    sv_halt();
+}
+
 /* Every op defines a subset of a..f; the rest must be zero (cell/sys.h). */
 static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
     if (s->flags != 0 && s->op != SYS_OP_COMMIT) { /* COMMIT checks its own */
@@ -726,6 +759,7 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_DISPLAY_INFO:    return op_display_info(c, s);
         case SYS_OP_DISPLAY_MAP:     return op_display_map(c, s);
         case SYS_OP_DISPLAY_PRESENT: return op_display_present(c, s);
+        case SYS_OP_HALT:            return op_halt(c, s);
         default:                     return SYS_E_UNSUPPORTED;
     }
 }

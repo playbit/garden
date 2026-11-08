@@ -26,6 +26,18 @@ extern struct cell* sv_display_holder;
 /* The object index of the compositor's boot endpoint, where sv queues its
  * DISPLAY, CLIENT and GONE messages (docs/m4.md 3); UINT32_MAX for none. */
 extern uint32_t sv_compositor_endpoint;
+/* The gateway cell, gateway=<cell>, and the two ends of the Channel between
+ * it and the agent port (docs/m6.md 2, 3): sv_agent_endpoint is the
+ * gateway's, where the port's bytes queue as messages; sv_agent_port_endpoint
+ * the port's, whose messages go out. NULL and UINT32_MAX for none. */
+extern struct cell* sv_agent_cell;
+extern uint32_t     sv_agent_endpoint;
+extern uint32_t     sv_agent_port_endpoint;
+/* fd's interest in the main thread's wait becomes events, LINUX_EPOLL* bits. */
+void sv_watch_set(int64_t fd, uint32_t events);
+/* HALT (docs/m6.md 2): the run ends now as when every cell has exited: a
+ * due flush, the reports, the power off. Under the lock. */
+_Noreturn void sv_halt(void);
 /* The flush (docs/m2.md 3): sv_flush makes every transaction durable now,
  * gives each cell with one unflushed its COMMITTED event, and returns the
  * generation on the drive, which a flush of table changes alone bumps.

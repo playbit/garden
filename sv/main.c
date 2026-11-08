@@ -22,6 +22,7 @@
  * non-zero cell exit code, or 0.
  */
 #include "cell/sys.h"
+#include "sv/agent.h"
 #include "sv/cap.h"
 #include "sv/cell.h"
 #include "sv/display.h"
@@ -197,6 +198,9 @@ int sv_locked(void) {
 static int64_t epoll_fd;
 static int64_t tick_fd;
 static int     flush_due; /* a transaction without SYNC is not on the drive yet */
+struct cell*   sv_agent_cell;
+uint32_t       sv_agent_endpoint = UINT32_MAX;
+uint32_t       sv_agent_port_endpoint = UINT32_MAX;
 
 void sv_watch(int64_t fd) {
     struct linux_epoll_event ev = { .events = LINUX_EPOLLIN, .pad = 0, .data = (uint64_t)fd };
@@ -207,6 +211,13 @@ void sv_watch(int64_t fd) {
 
 static void watch(int64_t fd) {
     sv_watch(fd);
+}
+
+void sv_watch_set(int64_t fd, uint32_t events) {
+    struct linux_epoll_event ev = { .events = events, .pad = 0, .data = (uint64_t)fd };
+    if (linux_epoll_ctl(epoll_fd, LINUX_EPOLL_CTL_MOD, fd, &ev) < 0) {
+        sv_die("epoll_ctl failed");
+    }
 }
 
 static void resources_init(void) {
@@ -323,6 +334,58 @@ static void give_client(struct cell* c) {
     print_str(SV_STDERR, " is a client of the compositor\n");
 }
 
+/* The gateway (docs/m6.md 3): a boot endpoint whose other end sv keeps,
+ * as the compositor's, and on it two messages: AGENT with the cell's end
+ * of a Channel whose other end is the agent port, and SYSTEM with the
+ * System, READ and WRITE. */
+static void give_gateway(struct cell* c) {
+    if (objects_free_count() < 5 || cap_free_count(&c->caps) < 3) {
+        sv_die("no room for the gateway's objects");
+    }
+    uint32_t b0;
+    uint32_t b1;
+    object_create_channel(&b0, &b1);
+    int64_t h = cap_alloc(&c->caps, b1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    if (h < 0) {
+        sv_die("no room for the gateway's boot endpoint");
+    }
+    cell_set_boot_cap(c, h);
+    uint32_t p0; /* the port's end: what the gateway sends there goes out */
+    uint32_t p1; /* the gateway's end: the port's bytes queue here */
+    object_create_channel(&p0, &p1);
+    int64_t sys = object_create_system();
+    if (sys < 0) {
+        sv_die("no room for the System");
+    }
+    struct sys_boot_message m;
+    memset(&m, 0, sizeof m);
+    m.kind = SYS_BOOT_AGENT;
+    m.cell = c->index;
+    if (queue_push(
+            object_queue(b1), (const uint8_t*)&m, sizeof m, p1, SYS_RIGHT_SEND | SYS_RIGHT_RECV)
+        < 0)
+    {
+        sv_die("bug: the AGENT message does not fit an empty queue");
+    }
+    m.kind = SYS_BOOT_SYSTEM;
+    if (queue_push(
+            object_queue(b1),
+            (const uint8_t*)&m,
+            sizeof m,
+            (uint32_t)sys,
+            SYS_RIGHT_READ | SYS_RIGHT_WRITE)
+        < 0)
+    {
+        sv_die("bug: the SYSTEM message does not fit the queue");
+    }
+    sv_agent_cell = c;
+    sv_agent_endpoint = p1;
+    sv_agent_port_endpoint = p0;
+    print_str(SV_STDERR, "sv: cell ");
+    print_u64(SV_STDERR, c->index);
+    print_str(SV_STDERR, " is the gateway: the agent port and the System\n");
+}
+
 /* The Display's holder at SCHED_FIFO's lowest priority: above every cell
  * on the default policy, below the main thread (docs/m4.md 2). */
 static void holder_priority(struct cell* c) {
@@ -398,6 +461,20 @@ void sv_flush_later(struct cell* c) {
     flush_due = 1;
 }
 
+_Noreturn void sv_halt(void) {
+    if (!sv_locked()) {
+        sv_die("bug: a halt without the lock");
+    }
+    if (flush_due) {
+        sv_flush();
+    }
+    display_report();
+    input_report();
+    agent_report();
+    print_str(SV_STDERR, "sv: halt\n");
+    sv_exit(0);
+}
+
 void sv_cell_stopped(void) {
     if (!sv_locked()) {
         sv_die("bug: a cell stopped without the lock");
@@ -425,6 +502,7 @@ void sv_cell_stopped(void) {
         if (waiting == 0) {
             display_report();
             input_report();
+            agent_report();
             print_str(SV_STDERR, "sv: all cells exited\n");
             sv_exit(code);
         }
@@ -437,6 +515,9 @@ void sv_cell_stopped(void) {
         }
         if (input_pending()) {
             return; /* a script has events to come, or a person has devices (docs/m5.md 3) */
+        }
+        if (agent_pending()) {
+            return; /* the agent's port is open: the idle desktop waits for it (docs/m6.md 2) */
         }
         print_str(
             SV_STDERR, "sv: deadlock: every live cell is waiting and no message is pending\n");
@@ -526,6 +607,18 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     if (compositor_word != NULL && compositor_cell >= argc - 1) {
         sv_die("compositor=: no such cell");
     }
+    /* gateway=<cell>: that cell serves the agent port (docs/m6.md 2, 3). */
+    const char* gateway_word = env_value(envp, "gateway=");
+    uint64_t gateway_cell = gateway_word == NULL ? UINT64_MAX : parse_u64(gateway_word, "gateway=");
+    if (gateway_word != NULL && gateway_cell >= argc - 1) {
+        sv_die("gateway=: no such cell");
+    }
+    if (gateway_word != NULL && gateway_cell == compositor_cell) {
+        sv_die("gateway=: the gateway cannot be the compositor");
+    }
+    if (gateway_word != NULL && !agent_open()) {
+        sv_die("gateway=: no agent port: run with agent=1");
+    }
     sv_cell_count = (uint32_t)(argc - 1);
     for (uint32_t i = 0; i < sv_cell_count; i++) {
         cell_create(&sv_cells[i], i, argv[1 + i]);
@@ -537,10 +630,13 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
         if (compositor_cell == i) {
             give_display(&sv_cells[i]);
         }
+        if (gateway_cell == i) {
+            give_gateway(&sv_cells[i]);
+        }
     }
     if (compositor_word != NULL) { /* every other cell is its client */
         for (uint32_t i = 0; i < sv_cell_count; i++) {
-            if (i != compositor_cell) {
+            if (i != compositor_cell && i != gateway_cell) {
                 give_client(&sv_cells[i]);
             }
         }
@@ -592,7 +688,10 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
                 on_tick();
             } else if (events[i].data == (uint64_t)display_fd()) {
                 on_display();
-            } else if (!input_readable((int64_t)events[i].data)) {
+            } else if (
+                !input_readable((int64_t)events[i].data)
+                && !agent_readable((int64_t)events[i].data, events[i].events))
+            {
                 sv_die("bug: an event from a descriptor sv did not register");
             }
         }

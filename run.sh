@@ -4,20 +4,23 @@ cd "$(dirname "$0")"
 _err() { echo "$0: $@ (did you run build.sh?)" >&2; exit 1; }
 
 if [ $# -eq 0 ]; then
-  echo "usage: $0 [display=<W>x<H>|display=1] [name=value]... <image.bin>..." >&2
+  echo "usage: $0 [display=<W>x<H>|display=1] [agent=1] [name=value]... <image.bin>..." >&2
   exit 1
 fi
 
 # name=value words are sv's options (fork=<cell>, docs/m2.md 5) and go
 # before the --, except display=, which is vzrun's: a virtio-gpu device of
-# that size shown in a window (docs/m4.md 2). Everything else is an image to
-# run as a cell.
+# that size shown in a window (docs/m4.md 2), and agent=1, also vzrun's: the
+# agent port on the socket _build/garden.sock (docs/m6.md 2). Everything
+# else is an image to run as a cell.
 options=""
 images=""
 display=""
+vzrun_opts=""
 for arg; do
   case "$arg" in
   display=*) display="$arg" ;;
+  agent=1) vzrun_opts="$vzrun_opts agent=$PWD/_build/garden.sock" ;;
   frames=*) # sv writes the first frames here (docs/m4.md 2)
     mkdir -p _build/frames && rm -f _build/frames/*.png
     options="$options $arg" ;;
@@ -40,4 +43,4 @@ done
 
 # 2 GiB: sv's block pool is 1 GiB (docs/m2.md 5). The repository is the share
 # and _build/store.img the store.
-exec $args "$cmdline" 2048 4 "share=$PWD" disk=_build/store.img $display
+exec $args "$cmdline" 2048 4 "share=$PWD" disk=_build/store.img $display $vzrun_opts

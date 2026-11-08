@@ -258,6 +258,22 @@ if [ "$vzrun_stale" = 1 ]; then
   _end "built _build/vzrun ($(_filesize _build/vzrun))"
 fi
 
+# garden (docs/m6.md 7): the Mac program that speaks the agent port and
+# MCP, built as vzrun is; it needs no entitlement.
+garden_stale=0
+for f in tools/garden/*.swift; do
+  [ -x _build/garden ] && [ ! "$f" -nt _build/garden ] || garden_stale=1
+done
+if [ "$garden_stale" = 1 ]; then
+  if ! command -v swiftc >/dev/null; then
+    echo "build.sh: swiftc not found (xcode-select --install)" >&2
+    exit 1
+  fi
+  _begin "build _build/garden"
+  swiftc -O tools/garden/*.swift -o _build/garden
+  _end "built _build/garden ($(_filesize _build/garden))"
+fi
+
 # The store: a sparse disk image that vzrun attaches as a virtio-blk device
 # and sv keeps its own layout on (docs/m2.md 2): 8193 extents of 2 MiB, the
 # first for metadata. Created empty once; sv formats it on the first boot;

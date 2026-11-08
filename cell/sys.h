@@ -107,6 +107,8 @@
 #define SYS_OBJ_SPACE   3 /* a persistent space: blocks on the store (docs/m2.md 1) */
 #define SYS_OBJ_DISPLAY 4 /* the display: a mode, two frame buffers, presents (docs/m4.md 2) */
 #define SYS_OBJ_INPUT   5 /* the input devices as one source of records (docs/m5.md 3) */
+#define SYS_OBJ_SYSTEM \
+    6 /* the system: READ is the inspector, WRITE changes what runs (docs/m6.md 1) */
 
 #define SYS_RIGHT_READ  0x1 /* Memory, space: the cell may read the pages */
 #define SYS_RIGHT_WRITE 0x2 /* Memory, space: the cell may write them     */
@@ -455,6 +457,10 @@
                                   /* SYS_E_FULL while the previous present is   */
                                   /* not on screen yet. SYS_EVENT_FRAME comes   */
                                   /* when it is (docs/m4.md 2).                 */
+#define SYS_OP_HALT 19            /* a = System handle (WRITE). The run ends as */
+                                  /* when every cell has exited: the reports, a */
+                                  /* due flush, the power off (docs/m6.md 2).   */
+                                  /* Does not return.                           */
 
 /* ---- The display (docs/m4.md 2) ---------------------------------------- */
 
@@ -475,6 +481,11 @@
 /* INPUT, the second message on the compositor's boot endpoint: the Input
  * as its capability, with READ (docs/m5.md 3). */
 #define SYS_BOOT_INPUT 4
+/* On the gateway's boot endpoint (docs/m6.md 3): AGENT, its end of the
+ * Channel whose peer is the agent port, with SEND and RECV; SYSTEM, the
+ * System with READ and WRITE. */
+#define SYS_BOOT_AGENT  6
+#define SYS_BOOT_SYSTEM 7
 
 /* ---- Input (docs/m5.md 3) ---------------------------------------------------
  *

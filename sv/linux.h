@@ -53,7 +53,9 @@
 #define LINUX_CLOCK_MONOTONIC 1               /* <linux/time.h> */
 #define LINUX_EPOLL_CLOEXEC   LINUX_O_CLOEXEC /* <linux/eventpoll.h> */
 #define LINUX_EPOLL_CTL_ADD   1               /* <linux/eventpoll.h> */
+#define LINUX_EPOLL_CTL_MOD   3               /* <linux/eventpoll.h> */
 #define LINUX_EPOLLIN         1               /* <linux/eventpoll.h>: readable */
+#define LINUX_EPOLLOUT        4               /* <linux/eventpoll.h>: writable */
 #define LINUX_TFD_CLOEXEC     LINUX_O_CLOEXEC /* <linux/timerfd.h> */
 #define LINUX_SCHED_FIFO      1               /* <linux/sched.h>: first in, first out, real time */
 #define LINUX_FUTEX_WAIT      0               /* <linux/futex.h> */
