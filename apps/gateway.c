@@ -1,8 +1,10 @@
 /* apps/gateway: the agent's body in Garden (docs/m6.md 3). It holds a
  * Channel whose peer is the agent port and the System, both from messages
  * on its boot endpoint, and serves the records that come over the port:
- * a PING is answered with a PONG, a HALT ends the run, anything else is an
- * ERROR. The port is a byte stream, so records are reassembled from the
+ * a PING is answered with a PONG, INPUT records go to the Input, a LOAD
+ * starts a cell from the image it carries and a STOP ends one, a HALT ends
+ * the run, anything else is an ERROR; a cell's end comes back unasked as
+ * EXITED. The port is a byte stream, so records are reassembled from the
  * messages they arrive in, and a record too long to hold is skipped after
  * its ERROR. Nothing on the port is trusted: every size is checked.
  *   ./run.sh agent=1 gateway=0 _build/apps/gateway.bin, then
@@ -94,6 +96,59 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
             send(AGENT_DONE, &d, sizeof d);
             return;
         }
+        case AGENT_LOAD: {
+            struct agent_load l;
+            if (h->size < sizeof l) {
+                error(h, AGENT_E_SIZE);
+                return;
+            }
+            memcpy(&l, payload, sizeof l);
+            uint64_t n = 0;
+            while (n < sizeof l.name && l.name[n] != 0) { /* Bound: the name */
+                n++;
+            }
+            if (n == 0 || n == sizeof l.name || l.size == 0 || h->size != sizeof l + l.size) {
+                error(h, AGENT_E_SIZE);
+                return;
+            }
+            records_taken++;
+            uint64_t          pages = (l.size + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE * SYS_PAGE_SIZE;
+            int64_t           mem = cell_mem_create(pages);
+            struct agent_done d = { .type = AGENT_LOAD, .reserved = 0, .result = mem };
+            if (mem > 0) {
+                uint8_t* image = cell_mem_map(mem, NULL);
+                if (image == NULL) {
+                    fail("MEM_MAP of an image");
+                }
+                memcpy(image, payload + sizeof l, l.size);
+                d.result = hcall(
+                    SYS_OP_CELL_START,
+                    (uint64_t)system_,
+                    (uint64_t)mem,
+                    l.size,
+                    (uint64_t)l.name,
+                    l.flags,
+                    0);
+                if (cell_cap_drop(mem) != 0) {
+                    fail("CAP_DROP of an image");
+                }
+            }
+            send(AGENT_DONE, &d, sizeof d);
+            return;
+        }
+        case AGENT_STOP: {
+            if (h->size != sizeof(uint32_t)) {
+                error(h, AGENT_E_SIZE);
+                return;
+            }
+            records_taken++;
+            uint32_t cell;
+            memcpy(&cell, payload, sizeof cell);
+            struct agent_done d = { .type = AGENT_STOP, .reserved = 0 };
+            d.result = hcall(SYS_OP_CELL_STOP, (uint64_t)system_, cell, 0, 0, 0, 0);
+            send(AGENT_DONE, &d, sizeof d);
+            return;
+        }
         case AGENT_HALT: {
             if (h->size != 0) {
                 error(h, AGENT_E_SIZE);
@@ -156,7 +211,17 @@ static void boot_message(const struct sys_event* e) {
         case SYS_BOOT_AGENT:  port = (int64_t)e->cap; break;
         case SYS_BOOT_SYSTEM: system_ = (int64_t)e->cap; break;
         case SYS_BOOT_INPUT:  input = (int64_t)e->cap; break;
-        default:              fail("a boot message the gateway does not expect");
+        case SYS_BOOT_EXITED: {
+            struct agent_exited x;
+            memset(&x, 0, sizeof x);
+            x.cell = m.cell;
+            x.fault = (m.flags & SYS_BOOT_EXITED_FAULT) != 0;
+            x.code = m.code;
+            memcpy(x.name, m.path, sizeof x.name);
+            send(AGENT_EXITED, &x, sizeof x);
+            return;
+        }
+        default: fail("a boot message the gateway does not expect");
     }
     if (port != 0 && system_ != 0 && input != 0) {
         SAY("gateway: the agent port, the System and the Input are held\n");

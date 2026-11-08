@@ -24,6 +24,7 @@ static void fail(const char* what, int64_t err) {
 }
 
 static int64_t set_id_regs(struct vm* vm);
+static int64_t vcpu_init(struct vm* vm);
 
 static int64_t set_reg(struct vm* vm, uint64_t id, uint64_t value) {
     struct kvm_one_reg reg = { .id = id, .addr = (uint64_t)(uintptr_t)&value };
@@ -167,10 +168,17 @@ int64_t vm_vcpu_create(struct vm* vm) {
     }
     vm->run = (void*)(uintptr_t)p;
 
-    /* The host's preferred CPU type, and no optional features: EL1, AArch64,
-     * powered on, PSCI 0.1 (api.rst, KVM_ARM_VCPU_INIT). The reset state is
-     * EL1h with DAIF masked, all general registers zero, SCTLR_EL1 with the
-     * MMU and caches off. */
+    if (vcpu_init(vm) < 0) {
+        return -1;
+    }
+    return set_id_regs(vm);
+}
+
+/* The host's preferred CPU type, and no optional features: EL1, AArch64,
+ * powered on, PSCI 0.1 (api.rst, KVM_ARM_VCPU_INIT). The reset state is
+ * EL1h with DAIF masked, all general registers zero, SCTLR_EL1 with the
+ * MMU and caches off. */
+static int64_t vcpu_init(struct vm* vm) {
     struct kvm_vcpu_init init;
     memset(&init, 0, sizeof init);
     int64_t r = linux_ioctl(vm->vm_fd, KVM_ARM_PREFERRED_TARGET, &init);
@@ -184,7 +192,22 @@ int64_t vm_vcpu_create(struct vm* vm) {
         fail("KVM_ARM_VCPU_INIT", r);
         return -1;
     }
-    return set_id_regs(vm);
+    return 0;
+}
+
+int64_t vm_destroy(struct vm* vm) {
+    if (linux_munmap(vm->run, vm->run_size) < 0 || linux_close(vm->vcpu_fd) < 0
+        || linux_close(vm->vm_fd) < 0 || linux_close(vm->kvm_fd) < 0)
+    {
+        print_str(SV_STDERR, "sv: cannot end a VM\n");
+        return -1;
+    }
+    memset(vm, 0, sizeof *vm);
+    return 0;
+}
+
+void vm_kick(struct vm* vm) {
+    ((struct kvm_run*)vm->run)->immediate_exit = 1; /* api.rst, "The kvm_run structure" */
 }
 
 /* The ID registers a cell sees are the baseline (cell/sys.h, docs/m1.md

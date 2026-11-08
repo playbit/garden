@@ -7,6 +7,8 @@
 //   garden boot [-n <name>] [display=1] [name=value]... <image.bin>...
 //   garden ping [-n <name>] [-c <count>]
 //   garden input [-n <name>] "<event>"... | -f <file>
+//   garden load [-n <name>] [-w <seconds>] <image.bin> [client]
+//   garden stop [-n <name>] [-w <seconds>] <cell>
 //   garden halt [-n <name>]
 //   garden console [-n <name>] [-l <lines>]
 //   garden test [-n <name>]
@@ -16,11 +18,15 @@
 // repository is the one this binary was built into, as _build/garden.
 import Foundation
 
-let AGENT_PING: UInt32 = 1, AGENT_INPUT: UInt32 = 2, AGENT_HALT: UInt32 = 8
+let AGENT_PING: UInt32 = 1, AGENT_INPUT: UInt32 = 2, AGENT_LOAD: UInt32 = 3, AGENT_STOP: UInt32 = 4, AGENT_HALT: UInt32 = 8
+let AGENT_EXITED: UInt32 = 106
+let BOOT_PATH_MAX = 232 // SYS_BOOT_PATH_MAX: a name with its NUL
+let CELL_CLIENT: UInt32 = 1
 let INPUT_MOVE: UInt32 = 1, INPUT_BUTTON: UInt32 = 2, INPUT_WHEEL: UInt32 = 3, INPUT_KEY: UInt32 = 4
 let AGENT_PONG: UInt32 = 101, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
+let EXIT_STOPPED: Int64 = -1, EXIT_FAULTED: Int64 = -2
 
-let usage = "usage: garden boot|ping|input|halt|console|test [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [args...]"
+let usage = "usage: garden boot|ping|input|load|stop|halt|console|test [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [args...]"
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(("garden: " + message + "\n").data(using: .utf8)!)
@@ -45,14 +51,16 @@ var name = "garden"
 var count = 1
 var lines = 20
 var file: String? = nil
+var watchSeconds = 0.0
 var rest: [String] = []
 var i = 0
 while i < args.count {
     let a = args[i]
-    if (a == "-n" || a == "-c" || a == "-l" || a == "-f") && i + 1 >= args.count { fail("\(a) needs a value") }
+    if (a == "-n" || a == "-c" || a == "-l" || a == "-f" || a == "-w") && i + 1 >= args.count { fail("\(a) needs a value") }
     switch a {
     case "-n": name = args[i + 1]; i += 2
     case "-f": file = args[i + 1]; i += 2
+    case "-w": guard let v = Double(args[i + 1]), v >= 0 else { fail("-w: not a number of seconds") }; watchSeconds = v; i += 2
     case "-c": guard let v = Int(args[i + 1]), v > 0 else { fail("-c: not a count") }; count = v; i += 2
     case "-l": guard let v = Int(args[i + 1]), v > 0 else { fail("-l: not a count") }; lines = v; i += 2
     default: rest.append(a); i += 1
@@ -128,6 +136,45 @@ func recvRecord(_ fd: Int32, timeoutMs: Int) -> (type: UInt32, payload: [UInt8])
     if size == 0 { return (type, []) }
     guard let p = readExactly(fd, size, timeoutMs: timeoutMs) else { return nil }
     return (type, p)
+}
+
+// A cell's end, as the gateway reports it unasked (docs/m6.md 5).
+func sayExited(_ p: [UInt8]) {
+    if p.count != 248 { fail("an EXITED record of \(p.count) bytes") }
+    let cell = u32(p[0..<4]), fault = u32(p[4..<8]), code = Int64(bitPattern: u64(p[8..<16]))
+    let name = String(decoding: p[16...].prefix { $0 != 0 }, as: UTF8.self)
+    let how = fault != 0 ? "faulted" : code == EXIT_STOPPED ? "stopped" : "exited with \(code)"
+    say("garden: cell \(cell) (\(name)) \(how)")
+}
+
+// The reply to a request: its DONE, with any EXITED on the way said; nil
+// when none comes in time.
+func recvDone(_ fd: Int32, timeoutMs: Int) -> Int64? {
+    let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(timeoutMs) * 1_000_000
+    while true {
+        let now = DispatchTime.now().uptimeNanoseconds
+        if now >= deadline { return nil }
+        guard let r = recvRecord(fd, timeoutMs: Int((deadline - now) / 1_000_000) + 1) else { return nil }
+        switch r.type {
+        case AGENT_EXITED: sayExited(r.payload)
+        case AGENT_DONE:
+            if r.payload.count != 16 { fail("a DONE of \(r.payload.count) bytes") }
+            return Int64(bitPattern: u64(r.payload[8..<16]))
+        case AGENT_ERROR:
+            fail("the gateway refused the request: reason \(r.payload.count == 16 ? u32(r.payload[8..<12]) : 0)")
+        default: fail("a reply that is not DONE: type \(r.type)")
+        }
+    }
+}
+
+// EXITED records for seconds, said as they come (-w).
+func watch(_ fd: Int32, _ seconds: Double) {
+    let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(seconds * 1_000_000_000)
+    while DispatchTime.now().uptimeNanoseconds < deadline {
+        let left = Int((deadline - DispatchTime.now().uptimeNanoseconds) / 1_000_000) + 1
+        guard let r = recvRecord(fd, timeoutMs: left) else { return }
+        if r.type == AGENT_EXITED { sayExited(r.payload) } else { say("garden: a record of type \(r.type) while watching") }
+    }
 }
 
 // One ping: the round trip in microseconds, or nil without a pong in time.
@@ -368,6 +415,46 @@ func input() {
     close(fd)
 }
 
+// ---- Cells at run time (docs/m6.md 5) -------------------------------------
+
+// garden load <image> [client]: the image's bytes to the gateway under the
+// name a boot would give it, /garden/<path>, so that it finds the heap a
+// boot-time run of the same image made; the cell's index comes back.
+func load() {
+    guard let path = rest.first else { fail("garden load <image.bin> [client]") }
+    var flags: UInt32 = 0
+    for a in rest.dropFirst() {
+        if a == "client" { flags |= CELL_CLIENT } else { fail("\(a): not client") }
+    }
+    guard let image = FileManager.default.contents(atPath: path), !image.isEmpty else { fail("\(path): cannot read the image") }
+    let cellName = "/garden/" + path
+    let nameBytes = Array(cellName.utf8)
+    if nameBytes.count >= BOOT_PATH_MAX { fail("\(cellName): longer than a name may be") }
+    var payload = nameBytes + [UInt8](repeating: 0, count: BOOT_PATH_MAX - nameBytes.count)
+    payload += le32(flags) + le32(UInt32(image.count)) + [UInt8](image)
+    guard let fd = connectSocket() else { fail("\(name) is not running: no socket at \(socketPath)") }
+    let start = DispatchTime.now().uptimeNanoseconds
+    sendRecord(fd, AGENT_LOAD, payload)
+    guard let result = recvDone(fd, timeoutMs: 10000) else { fail("no DONE for the load within 10 s") }
+    let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
+    if result < 0 { fail("sv refused the load: \(result) (no free slot is -5, a client without a compositor -1)") }
+    say("garden: cell \(result) runs \(cellName), \(image.count) bytes, in \(us) us")
+    if watchSeconds > 0 { watch(fd, watchSeconds) }
+    close(fd)
+}
+
+// garden stop <cell>: the cell ends as if it had exited; its EXITED is
+// waited for, so the command says how it went.
+func stop() {
+    guard let first = rest.first, let cell = UInt32(first) else { fail("garden stop <cell>") }
+    guard let fd = connectSocket() else { fail("\(name) is not running: no socket at \(socketPath)") }
+    sendRecord(fd, AGENT_STOP, le32(cell))
+    guard let result = recvDone(fd, timeoutMs: 5000) else { fail("no DONE for the stop within 5 s") }
+    if result < 0 { fail("sv refused the stop: \(result) (not a running cell, or the compositor or the gateway)") }
+    watch(fd, max(watchSeconds, 2))
+    close(fd)
+}
+
 // The port's error paths (docs/m6.md 8, acceptance 1): a record of a type
 // the gateway does not know, then one whose size is past the limit with its
 // payload, each answered with ERROR; a ping after them shows the stream in
@@ -396,6 +483,8 @@ func test() {
 switch command {
 case "boot": boot()
 case "input": input()
+case "load": load()
+case "stop": stop()
 case "test": test()
 case "ping": pingCommand()
 case "halt": halt()

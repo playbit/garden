@@ -77,7 +77,8 @@ static struct resource resources[SCENE_RESOURCE_MAX];
 static uint32_t        resource_count;
 
 static struct client clients[SCENE_CLIENTS_MAX];
-static uint32_t      seen; /* clients that appeared: the number of tiles */
+static uint32_t      seen; /* client slots in use: the number of tiles */
+static uint8_t       stay; /* the Display's flag: a gateway loads clients, so stay with none */
 static int64_t       display;
 static int64_t       input; /* the Input: its records are counted until step 3 */
 static uint64_t      input_records;
@@ -1278,6 +1279,7 @@ static void boot_message(const struct sys_event* e) {
             if (display == 0 || cell_display_info(display, &mode) != 0) {
                 fail("the Display");
             }
+            stay = (m.flags & SYS_BOOT_DISPLAY_STAY) != 0;
             for (uint32_t i = 0; i < BUFFERS; i++) {
                 buf[i] = cell_display_map(display, i, NULL);
                 if (buf[i] == NULL) {
@@ -1297,10 +1299,23 @@ static void boot_message(const struct sys_event* e) {
             }
             return;
         case SYS_BOOT_CLIENT: {
-            if (seen >= SCENE_CLIENTS_MAX || e->cap == 0) {
-                fail("a client with no slot or no Channel");
+            if (e->cap == 0) {
+                fail("a client with no Channel");
             }
-            struct client* c = &clients[seen++]; /* slots in order of appearance: the tiles */
+            struct client* c = NULL; /* a gone client's slot and tile first (docs/m6.md 5) */
+            for (uint32_t i = 0; i < seen; i++) {
+                if (clients[i].used && clients[i].gone) {
+                    c = &clients[i];
+                    break;
+                }
+            }
+            if (c == NULL) {
+                if (seen >= SCENE_CLIENTS_MAX) {
+                    fail("a client with no slot");
+                }
+                c = &clients[seen++]; /* slots in order of appearance: the tiles */
+            }
+            memset(c, 0, sizeof *c);
             c->used = 1;
             c->endpoint = (int64_t)e->cap;
             c->cell = m.cell;
@@ -1471,7 +1486,7 @@ void cell_main(const struct sys_boot_info* boot) {
         if (dirty && !in_flight && display != 0) {
             composite();
         }
-        if (seen != 0 && live_clients() == 0 && !dirty && !in_flight) {
+        if (seen != 0 && live_clients() == 0 && !dirty && !in_flight && !stay) {
             summary();
             return;
         }

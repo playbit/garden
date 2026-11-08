@@ -12,13 +12,19 @@
 enum cell_state {
     CELL_RUNNABLE, /* run it when its turn comes */
     CELL_WAITING,  /* inside WAIT: not run until a message completes the slot */
-    CELL_DONE,     /* exited; exit_code says how */
+    CELL_DONE,     /* exited; exit_code says how; its thread makes the slot free */
+    CELL_FREE,     /* no cell: the slot waits for a CELL_START (docs/m6.md 5) */
 };
 
 struct cell {
     uint32_t                  index;
-    const char*               path; /* the image, for messages */
+    const char*               path; /* the image, for messages: argv's, or name below */
+    char                      name[SYS_BOOT_PATH_MAX]; /* a CELL_START's name */
     enum cell_state           state;
+    uint32_t                  stopping;   /* 1: CELL_STOP asked; the thread ends the cell */
+    uint32_t                  client;     /* 1: a client of the compositor, told when it goes */
+    uint32_t                  vm_made;    /* 1: the slot's VM, RAM and vCPU exist */
+    uint32_t                  has_thread; /* 1: the slot's thread exists */
     struct vm                 vm;
     uint8_t*                  ram;          /* host view of the cell's RAM */
     volatile struct sys_ring* ring;         /* inside ram, at SYS_RING_IPA */
@@ -54,6 +60,15 @@ struct cell {
 /* Creates the VM, loads the image, writes the boot state and readies the
  * vCPU at the entry point. Terminates sv with a message when it cannot. */
 void cell_create(struct cell* c, uint32_t index, const char* path);
+/* The same for a slot at run time (docs/m6.md 5), with the image's bytes:
+ * the slot's VM made if it is not yet, its RAM zeroed and its vCPU reset
+ * if it is, the image copied in, the cell's state fresh. The name is kept
+ * in the cell. 0, or SYS_E_INVALID for an image that does not fit. */
+int64_t cell_prepare(
+    struct cell* c, uint32_t index, const uint8_t* image, uint64_t size, const char* name);
+/* Wakes the slot's thread: a cell in WAIT or a free slot sees its state
+ * again. Under the lock. */
+void cell_wake(struct cell* c);
 
 /* Writes the handle of the Channel endpoint the cell gets at boot into its
  * boot info (docs/m1.md 2.1, boot_cap). Before the cell runs. */

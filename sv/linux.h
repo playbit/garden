@@ -30,10 +30,15 @@
 #define LINUX_NR_clock_gettime          113
 #define LINUX_NR_sched_setscheduler     119
 #define LINUX_NR_sched_get_priority_max 125
+#define LINUX_NR_tgkill                 131
+#define LINUX_NR_rt_sigaction           134
+#define LINUX_NR_rt_sigreturn           139 /* sv/start.S, linux_sigreturn */
 #define LINUX_NR_reboot                 142
 #define LINUX_NR_getpid                 172
 #define LINUX_NR_clone                  220 /* sv/start.S, linux_clone_thread */
+#define LINUX_NR_munmap                 215
 #define LINUX_NR_mmap                   222
+#define LINUX_NR_madvise                233
 #define LINUX_NR_getrandom              278
 
 #define LINUX_AT_FDCWD        (-100)          /* <linux/fcntl.h> */
@@ -71,10 +76,14 @@
 #define LINUX_ENOENT          2       /* <asm-generic/errno-base.h> */
 #define LINUX_ENXIO           6 /* <asm-generic/errno-base.h>: a console port that is the console */
 #define LINUX_EAGAIN          11 /* <asm-generic/errno-base.h> */
-#define LINUX_EINTR           4  /* <asm-generic/errno-base.h> */
-#define LINUX_ENOEXEC         8  /* <asm-generic/errno-base.h> */
-#define LINUX_EFAULT          14 /* <asm-generic/errno-base.h> */
-#define LINUX_ENOSYS          38 /* <asm-generic/errno.h> */
+#define LINUX_SIGUSR1         10 /* <asm-generic/signal.h> */
+#define LINUX_MADV_DONTNEED   4  /* <asm-generic/mman-common.h>: the pages go, zero next time */
+#define LINUX_SA_RESTORER     0x04000000 /* <asm-generic/signal.h>: sa_restorer is set */
+#define LINUX_SA_RESTART      0x10000000 /* <asm-generic/signal.h>: syscalls resume */
+#define LINUX_EINTR           4          /* <asm-generic/errno-base.h> */
+#define LINUX_ENOEXEC         8          /* <asm-generic/errno-base.h> */
+#define LINUX_EFAULT          14         /* <asm-generic/errno-base.h> */
+#define LINUX_ENOSYS          38         /* <asm-generic/errno.h> */
 /* <linux/fs.h>: _IOR(0x12, 114, size_t), a block device's size in bytes. */
 #define LINUX_BLKGETSIZE64 0x80081272
 /* The auxiliary vector after envp's NULL: (type, value) pairs ending at
@@ -284,6 +293,41 @@ static inline int64_t linux_futex_wake(volatile uint32_t* word, uint32_t count) 
         0,
         0);
 }
+
+static inline int64_t linux_munmap(void* addr, uint64_t len) {
+    return linux_call6(LINUX_NR_munmap, (int64_t)(uintptr_t)addr, (int64_t)len, 0, 0, 0, 0);
+}
+
+/* Advice on a range of pages: with LINUX_MADV_DONTNEED the kernel drops them,
+ * and a touch gets a zero page, with the host's stage-2 entries for them
+ * gone too (docs/m6.md 5: a slot's RAM for its next cell). */
+static inline int64_t linux_madvise(void* addr, uint64_t len, int64_t advice) {
+    return linux_call6(LINUX_NR_madvise, (int64_t)(uintptr_t)addr, (int64_t)len, advice, 0, 0, 0);
+}
+
+/* struct sigaction as the kernel takes it on arm64 (<asm-generic/signal.h>,
+ * <uapi/asm-generic/signal-defs.h>): the handler, the flags, the restorer
+ * (LINUX_SA_RESTORER: a stub that makes the rt_sigreturn call, sv/start.S),
+ * and the mask of signals held while the handler runs. */
+struct linux_sigaction {
+    void (*handler)(int32_t);
+    uint64_t flags;
+    void (*restorer)(void);
+    uint64_t mask;
+};
+
+static inline int64_t linux_rt_sigaction(int64_t sig, const struct linux_sigaction* act) {
+    return linux_call6(
+        LINUX_NR_rt_sigaction, sig, (int64_t)(uintptr_t)act, 0, sizeof(uint64_t), 0, 0);
+}
+
+/* Sends sig to thread tid of thread group tgid. */
+static inline int64_t linux_tgkill(int64_t tgid, int64_t tid, int64_t sig) {
+    return linux_call6(LINUX_NR_tgkill, tgid, tid, sig, 0, 0, 0);
+}
+
+/* sv/start.S: the rt_sigreturn call, the restorer of every handler. */
+void linux_sigreturn(void);
 
 /* Ends the calling thread only; linux_exit_group below ends them all. */
 static inline _Noreturn void linux_exit_thread(int64_t code) {

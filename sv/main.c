@@ -195,12 +195,15 @@ int sv_locked(void) {
  * answer: the flush tick, a timerfd that a transaction without SYNC arms
  * for SYS_FLUSH_NS, the latest its flush may come; and the display's,
  * when there is one. Nothing of sv's preempts a cell: the kernel does. */
-static int64_t epoll_fd;
-static int64_t tick_fd;
-static int     flush_due; /* a transaction without SYNC is not on the drive yet */
-struct cell*   sv_agent_cell;
-uint32_t       sv_agent_endpoint = UINT32_MAX;
-uint32_t       sv_agent_port_endpoint = UINT32_MAX;
+static int64_t  epoll_fd;
+static int64_t  tick_fd;
+static int      flush_due; /* a transaction without SYNC is not on the drive yet */
+struct cell*    sv_agent_cell;
+uint32_t        sv_agent_endpoint = UINT32_MAX;
+uint32_t        sv_agent_port_endpoint = UINT32_MAX;
+static uint32_t gateway_endpoint = UINT32_MAX; /* the gateway's boot endpoint: EXITED goes here */
+static int64_t  sv_pid;                        /* the thread group, for tgkill */
+static int      display_stays; /* a gateway loads cells: the compositor stays with none */
 
 void sv_watch(int64_t fd) {
     struct linux_epoll_event ev = { .events = LINUX_EPOLLIN, .pad = 0, .data = (uint64_t)fd };
@@ -218,6 +221,26 @@ void sv_watch_set(int64_t fd, uint32_t events) {
     if (linux_epoll_ctl(epoll_fd, LINUX_EPOLL_CTL_MOD, fd, &ev) < 0) {
         sv_die("epoll_ctl failed");
     }
+}
+
+/* The kick's signal (docs/m6.md 5): a handler that does nothing, so that a
+ * KVM_RUN returns with EINTR and the cell's thread looks at its state;
+ * SA_RESTART, so that nothing else of sv's notices. */
+static void on_kick(int32_t sig) {
+    (void)sig;
+}
+
+static void kick_init(void) {
+    struct linux_sigaction act = {
+        .handler = on_kick,
+        .flags = LINUX_SA_RESTART | LINUX_SA_RESTORER,
+        .restorer = linux_sigreturn,
+        .mask = 0,
+    };
+    if (linux_rt_sigaction(LINUX_SIGUSR1, &act) < 0) {
+        sv_die("rt_sigaction failed");
+    }
+    sv_pid = linux_getpid();
 }
 
 static void resources_init(void) {
@@ -277,6 +300,9 @@ static void give_display(struct cell* c) {
     }
     cell_set_boot_cap(c, h);
     struct sys_boot_message m = { .kind = SYS_BOOT_DISPLAY };
+    if (display_stays) {
+        m.flags = SYS_BOOT_DISPLAY_STAY; /* docs/m6.md 5: the gateway loads clients later */
+    }
     if (queue_push(
             object_queue(e1),
             (const uint8_t*)&m,
@@ -316,6 +342,7 @@ static void give_client(struct cell* c) {
         sv_die("no room for a client's boot endpoint");
     }
     cell_set_boot_cap(c, h);
+    c->client = 1;
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_CLIENT;
@@ -396,9 +423,99 @@ static void give_gateway(struct cell* c) {
     sv_agent_cell = c;
     sv_agent_endpoint = p1;
     sv_agent_port_endpoint = p0;
+    gateway_endpoint = b1;
     print_str(SV_STDERR, "sv: cell ");
     print_u64(SV_STDERR, c->index);
     print_str(SV_STDERR, " is the gateway: the agent port, the System and the Input\n");
+}
+
+int64_t sv_cell_start(const uint8_t* image, uint64_t size, const char* name, uint32_t flags) {
+    if (!sv_locked()) {
+        sv_die("bug: a cell started without the lock");
+    }
+    if ((flags & SYS_CELL_CLIENT) != 0 && sv_display_holder == NULL) {
+        return SYS_E_INVALID; /* a client of nobody would wait forever */
+    }
+    struct cell* c = NULL;
+    for (uint32_t i = 0; i < sv_cell_count; i++) { /* a slot a cell left */
+        if (sv_cells[i].state == CELL_FREE) {
+            c = &sv_cells[i];
+            break;
+        }
+    }
+    if (c == NULL) {
+        if (sv_cell_count == SYS_CELLS_MAX) {
+            return SYS_E_FULL;
+        }
+        c = &sv_cells[sv_cell_count];
+        memset(c, 0, sizeof *c); /* a slot never used */
+        c->index = sv_cell_count;
+    }
+    int64_t r = cell_prepare(c, c->index, image, size, name);
+    if (r < 0) {
+        c->state = CELL_FREE; /* as it was, or free from the start */
+        return r;
+    }
+    if (c == &sv_cells[sv_cell_count]) {
+        sv_cell_count++;
+    }
+    space_heap(c, c->path, 0);
+    if ((flags & SYS_CELL_CLIENT) != 0) {
+        give_client(c);
+    }
+    if (c->has_thread) {
+        cell_wake(c); /* the slot's thread finds a cell to run */
+    } else {
+        cell_thread_start(c);
+    }
+    return (int64_t)c->index;
+}
+
+int64_t sv_cell_stop(uint64_t index) {
+    if (!sv_locked()) {
+        sv_die("bug: a cell stopped without the lock");
+    }
+    if (index >= sv_cell_count) {
+        return SYS_E_INVALID;
+    }
+    struct cell* c = &sv_cells[index];
+    if ((c->state != CELL_RUNNABLE && c->state != CELL_WAITING) || c->stopping
+        || c == sv_display_holder || c == sv_agent_cell)
+    {
+        return SYS_E_INVALID;
+    }
+    c->stopping = 1;
+    if (c->state == CELL_WAITING) {
+        cell_wake(c); /* its thread sees the flag when it has the lock */
+    } else {
+        vm_kick(&c->vm); /* in KVM_RUN or about to enter it: out with EINTR */
+        if (linux_tgkill(sv_pid, c->tid, LINUX_SIGUSR1) < 0) {
+            sv_die("tgkill failed");
+        }
+    }
+    return 0;
+}
+
+void sv_cell_exited(struct cell* c, int64_t code, uint32_t fault) {
+    if (sv_agent_cell == NULL || c == sv_agent_cell) {
+        return;
+    }
+    struct sys_boot_message m;
+    memset(&m, 0, sizeof m);
+    m.kind = SYS_BOOT_EXITED;
+    m.cell = c->index;
+    m.code = code;
+    m.flags = fault ? SYS_BOOT_EXITED_FAULT : 0;
+    uint64_t n = 0;
+    while (c->path[n] != 0 && n < SYS_BOOT_PATH_MAX - 1) { /* Bound: the buffer */
+        m.path[n] = c->path[n];
+        n++;
+    }
+    if (queue_push(object_queue(gateway_endpoint), (const uint8_t*)&m, sizeof m, 0, 0) < 0) {
+        print_str(SV_STDERR, "sv: the gateway's queue is full: an EXITED message dropped\n");
+        return;
+    }
+    cell_deliver(sv_agent_cell);
 }
 
 /* The Display's holder at SCHED_FIFO's lowest priority: above every cell
@@ -505,6 +622,7 @@ void sv_cell_stopped(void) {
                 case CELL_RUNNABLE: runnable++; break;
                 case CELL_WAITING:  waiting++; break;
                 case CELL_DONE:
+                case CELL_FREE:     /* a slot keeps its last cell's code until the next */
                     if (code == 0) {
                         code = sv_cells[i].exit_code;
                     }
@@ -519,7 +637,7 @@ void sv_cell_stopped(void) {
             input_report();
             agent_report();
             print_str(SV_STDERR, "sv: all cells exited\n");
-            sv_exit(code);
+            sv_exit(code < 0 ? SV_EXIT_CELL_DEAD : code); /* a fault or a stop ended the last */
         }
         if (flush_due) {
             sv_flush(); /* its event may be what a waiter waits for */
@@ -584,6 +702,7 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     }
     space_init();
     resources_init();
+    kick_init();
     /* The display (docs/m4.md 2): the device when there is one, memory
      * otherwise; frames=<n> dumps the first n presented frames. */
     const char* frames_word = env_value(envp, "frames=");
@@ -634,6 +753,7 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     if (gateway_word != NULL && !agent_open()) {
         sv_die("gateway=: no agent port: run with agent=1");
     }
+    display_stays = gateway_word != NULL;
     sv_cell_count = (uint32_t)(argc - 1);
     for (uint32_t i = 0; i < sv_cell_count; i++) {
         cell_create(&sv_cells[i], i, argv[1 + i]);

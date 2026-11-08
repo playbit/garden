@@ -7,6 +7,7 @@
 
 #include "sv/display.h"
 #include "sv/input.h"
+#include "sv/vm.h"
 #include "sv/mem.h"
 #include "sv/print.h"
 #include "sv/linux.h"
@@ -127,28 +128,105 @@ static void write_boot_state(struct cell* c) {
     c->cq_head = 0;
 }
 
-void cell_create(struct cell* c, uint32_t index, const char* path) {
-    memset(c, 0, sizeof *c);
-    c->index = index;
-    c->path = path;
-    c->state = CELL_RUNNABLE;
-    c->next_memslot = 1;
-    c->window_next = SYS_WINDOW_IPA;
-    cap_table_init(&c->caps);
+/* The slot's VM, RAM and vCPU, once. */
+static void make_vm(struct cell* c) {
     if (vm_create(&c->vm) < 0) {
         sv_exit(SV_EXIT_SV_ERROR);
     }
     if (vm_map_ram(&c->vm, SYS_CELL_RAM_IPA, SYS_CELL_RAM_SIZE, &c->ram) < 0) {
         sv_exit(SV_EXIT_SV_ERROR);
     }
-    load_image(c);
-    write_boot_state(c);
     if (vm_vcpu_create(&c->vm) < 0) {
         sv_exit(SV_EXIT_SV_ERROR);
     }
+    c->vm_made = 1;
+}
+
+/* A cell's state as it is before it runs; what belongs to the slot (the
+ * VM, the RAM, the thread, its wake word) is left alone. */
+static void fresh_state(struct cell* c, uint32_t index) {
+    c->index = index;
+    c->state = CELL_RUNNABLE;
+    c->stopping = 0;
+    c->client = 0;
+    c->exit_count = 0;
+    c->exit_code = 0;
+    cap_table_init(&c->caps);
+    c->next_memslot = 1;
+    c->window_next = SYS_WINDOW_IPA;
+    c->snapshot = 0;
+    c->tx_unflushed = 0;
+    c->committed_pending = 0;
+    c->line_len = 0;
+    c->frame_pending = 0;
+    c->frame_pending_ns = 0;
+    c->input_move_pending = 0;
+    c->input_head = 0;
+    c->input_tail = 0;
+    c->input_dropped = 0;
+    memset(c->display_ipa, 0, sizeof c->display_ipa);
+    memset(c->display_memslot, 0, sizeof c->display_memslot);
+}
+
+void cell_create(struct cell* c, uint32_t index, const char* path) {
+    memset(c, 0, sizeof *c);
+    c->path = path;
+    fresh_state(c, index);
+    make_vm(c);
+    load_image(c);
+    write_boot_state(c);
     if (vm_set_entry(&c->vm, SYS_CELL_ENTRY_IPA, SYS_BOOT_INFO_IPA) < 0) {
         sv_exit(SV_EXIT_SV_ERROR);
     }
+}
+
+int64_t cell_prepare(
+    struct cell* c, uint32_t index, const uint8_t* image, uint64_t size, const char* name) {
+    if (size == 0 || size > SYS_BOOT_INFO_IPA - SYS_CELL_RAM_IPA) {
+        return SYS_E_INVALID; /* as load_image refuses: below the boot info page */
+    }
+    uint64_t n = 0;
+    while (name[n] != 0) { /* Bound: the caller checked the NUL within SYS_BOOT_PATH_MAX */
+        c->name[n] = name[n];
+        n++;
+    }
+    c->name[n] = 0;
+    c->path = c->name;
+    fresh_state(c, index);
+    if (!c->vm_made) {
+        make_vm(c);
+    } else {
+        /* The last cell's VM goes and a new one takes the slot's RAM, as a
+         * first boot does (sv/vm.h, vm_destroy). The RAM's pages go first:
+         * the next cell's touches fault in zero pages, and a memset of 64
+         * MiB would take 30 ms. */
+        int64_t r = linux_madvise(c->ram, SYS_CELL_RAM_SIZE, LINUX_MADV_DONTNEED);
+        if (r < 0) {
+            print_str(SV_STDERR, "sv: madvise failed: errno ");
+            print_u64(SV_STDERR, (uint64_t)-r);
+            print_str(SV_STDERR, "\n");
+            sv_die("madvise of a slot's RAM failed (CONFIG_ADVISE_SYSCALLS?)");
+        }
+        if (vm_destroy(&c->vm) < 0 || vm_create(&c->vm) < 0
+            || vm_map(&c->vm, 0, SYS_CELL_RAM_IPA, SYS_CELL_RAM_SIZE, c->ram, 1) < 0
+            || vm_vcpu_create(&c->vm) < 0)
+        {
+            sv_exit(SV_EXIT_SV_ERROR);
+        }
+    }
+    memcpy(c->ram, image, size);
+    say(c, "");
+    print_str(SV_STDERR, c->path);
+    print_str(SV_STDERR, ", ");
+    print_u64(SV_STDERR, size);
+    print_str(SV_STDERR, " bytes at ");
+    print_hex(SV_STDERR, SYS_CELL_RAM_IPA);
+    print_str(SV_STDERR, ", started by the gateway\n");
+    write_boot_state(c);
+    if (vm_set_entry(&c->vm, SYS_CELL_ENTRY_IPA, SYS_BOOT_INFO_IPA) < 0) {
+        sv_exit(SV_EXIT_SV_ERROR);
+    }
+    return 0;
 }
 
 void cell_set_heap(struct cell* c, int64_t handle) {
@@ -203,6 +281,7 @@ static void print_fault(const struct cell* c, const struct sys_fault* f) {
 }
 
 static void client_gone(struct cell* c);
+static void cell_finish(struct cell* c, int64_t code, uint32_t fault);
 
 /* EXIT: the summary line; the cell is done and is not run again. Its slots
  * after this one are never served. */
@@ -221,19 +300,47 @@ static int64_t op_exit(struct cell* c, const struct sys_slot* s) {
         say(c, "exit code out of range, taken as 255\n");
         code = 255;
     }
+    cell_finish(c, code, 0);
+    return 0;
+}
+
+/* The cell is done, by EXIT, a fault or a stop (docs/m6.md 5): its windows,
+ * its mappings and its capabilities go, so that the slot's next cell starts
+ * clean; the compositor hears GONE if it was a client, the gateway EXITED;
+ * the slot's thread makes it free (cell_thread). */
+static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
     space_release_cell(c); /* its windows go; uncommitted writes stay with their blocks */
     if (c->snapshot) {
         space_snapshot(c);
     }
+    for (uint32_t i = 1; i < SYS_CAP_SLOTS; i++) { /* Bound: the table */
+        struct cap* k = &c->caps.slots[i];
+        if (k->generation == 0) {
+            continue;
+        }
+        if (object_at(k->object)->kind == SYS_OBJ_MEMORY && k->mapped_ipa != 0) {
+            if (vm_unmap(&c->vm, k->memslot) < 0) {
+                sv_die("cannot unmap a done cell's Memory object");
+            }
+        }
+        cap_drop(k);
+    }
+    for (uint32_t i = 0; i < 2; i++) { /* the Display's buffers, if it held them */
+        if (c->display_ipa[i] != 0 && vm_unmap(&c->vm, c->display_memslot[i]) < 0) {
+            sv_die("cannot unmap a done cell's frame buffer");
+        }
+    }
     c->state = CELL_DONE;
     c->exit_code = code;
-    if (sv_display_holder != NULL && c != sv_display_holder && c != sv_agent_cell) {
+    if (c->client) {
         client_gone(c); /* the compositor drops its subtree (docs/m4.md 3) */
     }
-    return 0;
+    sv_cell_exited(c, code, fault);
 }
 
-static _Noreturn void op_panic(struct cell* c, const struct sys_slot* s) {
+/* PANIC: the fault record, printed; the cell ends with SYS_EXIT_FAULTED and
+ * the run goes on if another cell can (docs/m6.md 5, decision 6). */
+static int64_t op_panic(struct cell* c, const struct sys_slot* s) {
     if (!cell_in_ram(s->a, SYS_FAULT_SIZE)) {
         cell_dead(c, "PANIC record out of bounds");
     }
@@ -241,7 +348,8 @@ static _Noreturn void op_panic(struct cell* c, const struct sys_slot* s) {
     memcpy(&f, cell_ram_at(c, s->a), sizeof f); /* a copy: the cell's memory is untrusted */
     cell_out_flush(c);
     print_fault(c, &f);
-    sv_exit(SV_EXIT_CELL_DEAD);
+    cell_finish(c, SYS_EXIT_FAULTED, 1);
+    return 0;
 }
 
 /* MEM_CREATE: a Memory object of a bytes from the pool, and a capability to
@@ -762,6 +870,59 @@ static int64_t op_input_write(struct cell* c, const struct sys_slot* s) {
     return (int64_t)s->c;
 }
 
+/* CELL_START (docs/m6.md 5): the image in a Memory object the cell holds
+ * with READ, its name copied out of the cell's RAM a byte at a time up to
+ * the NUL, each checked; sv_cell_start does the rest. */
+static int64_t op_cell_start(struct cell* c, const struct sys_slot* s) {
+    if (s->f != 0 || (s->e & ~(uint64_t)SYS_CELL_CLIENT) != 0) {
+        return SYS_E_INVALID;
+    }
+    struct cap* sys = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
+    struct cap* mem = cap_lookup(&c->caps, s->b, SYS_OBJ_MEMORY);
+    if (sys == NULL || mem == NULL) {
+        return SYS_E_INVALID;
+    }
+    if ((sys->rights & SYS_RIGHT_WRITE) == 0 || (mem->rights & SYS_RIGHT_READ) == 0) {
+        return SYS_E_RIGHTS;
+    }
+    struct object* image = object_at(mem->object);
+    if (s->c == 0 || s->c > image->size) {
+        return SYS_E_INVALID;
+    }
+    char name[SYS_BOOT_PATH_MAX];
+    for (uint64_t i = 0;; i++) { /* Bound: SYS_BOOT_PATH_MAX bytes, each inside RAM */
+        if (i == sizeof name) {
+            return SYS_E_INVALID; /* no NUL within the limit */
+        }
+        if (!cell_in_ram(s->d + i, 1)) {
+            return SYS_E_BOUNDS;
+        }
+        name[i] = (char)*cell_ram_at(c, s->d + i);
+        if (name[i] == 0) {
+            if (i == 0) {
+                return SYS_E_INVALID; /* an empty name */
+            }
+            break;
+        }
+    }
+    return sv_cell_start(image->host, s->c, name, (uint32_t)s->e);
+}
+
+/* CELL_STOP (docs/m6.md 5): by the System's holder of WRITE. */
+static int64_t op_cell_stop(struct cell* c, const struct sys_slot* s) {
+    if ((s->c | s->d | s->e | s->f) != 0) {
+        return SYS_E_INVALID;
+    }
+    struct cap* sys = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
+    if (sys == NULL) {
+        return SYS_E_INVALID;
+    }
+    if ((sys->rights & SYS_RIGHT_WRITE) == 0) {
+        return SYS_E_RIGHTS;
+    }
+    return sv_cell_stop(s->b);
+}
+
 /* HALT (docs/m6.md 2): the run ends now, as when every cell has exited,
  * by the gateway's word. Does not return. */
 static int64_t op_halt(struct cell* c, const struct sys_slot* s) {
@@ -813,7 +974,7 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
             if ((s->b | s->c | s->d | s->e | s->f) != 0) {
                 cell_dead(c, "PANIC with nonzero unused arguments");
             }
-            op_panic(c, s);
+            return op_panic(c, s);
         case SYS_OP_MEM_CREATE:      return op_mem_create(c, s);
         case SYS_OP_MEM_MAP:         return op_mem_map(c, s);
         case SYS_OP_CHANNEL_CREATE:  return op_channel_create(c, s);
@@ -829,6 +990,8 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_DISPLAY_PRESENT: return op_display_present(c, s);
         case SYS_OP_HALT:            return op_halt(c, s);
         case SYS_OP_INPUT_WRITE:     return op_input_write(c, s);
+        case SYS_OP_CELL_START:      return op_cell_start(c, s);
+        case SYS_OP_CELL_STOP:       return op_cell_stop(c, s);
         default:                     return SYS_E_UNSUPPORTED;
     }
 }
@@ -951,20 +1114,29 @@ static void cell_access(struct cell* c, const struct vm_exit* e, const uint8_t* 
  * so a wake between the read and the sleep is not lost. */
 static _Noreturn void cell_thread(struct cell* c) {
     sv_lock();
-    /* Bound: each turn is one KVM_RUN or one sleep; EXIT ends it. */
+    /* Bound: each turn is one KVM_RUN or one sleep; the thread is the
+     * slot's, and sleeps while the slot is free (docs/m6.md 5). */
     for (;;) {
+        if (c->stopping && (c->state == CELL_RUNNABLE || c->state == CELL_WAITING)) {
+            c->stopping = 0; /* CELL_STOP: as an exit, by the gateway's word */
+            cell_out_flush(c);
+            say(c, "stopped\n");
+            cell_finish(c, SYS_EXIT_STOPPED, 0);
+        }
         if (c->state == CELL_RUNNABLE && c->ring->head != c->ring_tail) {
             serve(c);
         }
         if (c->state == CELL_DONE) {
             sv_cell_stopped(); /* the run goes on without this cell, or ends here */
-            sv_unlock();
-            linux_exit_thread(0);
+            c->state = CELL_FREE;
+            continue;
         }
-        if (c->state == CELL_WAITING) {
+        if (c->state == CELL_WAITING || c->state == CELL_FREE) {
             uint32_t seen = c->wake;
-            sv_cell_stopped(); /* a due flush may wake this cell; a deadlock ends the run */
             if (c->state == CELL_WAITING) {
+                sv_cell_stopped(); /* a due flush may wake this cell; a deadlock ends the run */
+            }
+            if (c->state == CELL_WAITING || c->state == CELL_FREE) {
                 sv_unlock();
                 (void)linux_futex_wait(&c->wake, seen); /* 0 or -EAGAIN: woken, or never asleep */
                 sv_lock();
@@ -987,7 +1159,7 @@ static _Noreturn void cell_thread(struct cell* c) {
                 cell_access(c, &e, e.data);
                 break;
             case VM_EXIT_FAULT:        cell_access(c, &e, NULL); break;
-            case VM_EXIT_INTR:         break; /* no signal reaches a cell's thread; run again */
+            case VM_EXIT_INTR:         break; /* a stop's kick, seen at the top; else run again */
             case VM_EXIT_SYSTEM_EVENT: cell_dead(c, "system event");
             case VM_EXIT_FAILED:       cell_dead(c, "the vCPU could not be run");
         }
@@ -1012,4 +1184,15 @@ void cell_thread_start(struct cell* c) {
         sv_die("clone failed");
     }
     c->tid = r;
+    c->has_thread = 1;
+}
+
+void cell_wake(struct cell* c) {
+    if (!sv_locked()) {
+        sv_die("bug: a wake without the lock");
+    }
+    c->wake++;
+    if (linux_futex_wake(&c->wake, 1) < 0) {
+        sv_die("futex wake failed");
+    }
 }

@@ -35,6 +35,16 @@ extern uint32_t     sv_agent_endpoint;
 extern uint32_t     sv_agent_port_endpoint;
 /* fd's interest in the main thread's wait becomes events, LINUX_EPOLL* bits. */
 void sv_watch_set(int64_t fd, uint32_t events);
+/* Cells at run time (docs/m6.md 5), under the lock. sv_cell_start: a cell
+ * in a free slot from the image's bytes, its heap by the name, a client of
+ * the compositor with SYS_CELL_CLIENT; its index, SYS_E_FULL with no slot,
+ * SYS_E_INVALID for a client without a compositor or an image that does
+ * not fit. sv_cell_stop: the cell ends as if it had exited, by its own
+ * thread; 0, or SYS_E_INVALID for a slot not running, the compositor or
+ * the gateway. sv_cell_exited: a cell ended; the gateway hears EXITED. */
+int64_t sv_cell_start(const uint8_t* image, uint64_t size, const char* name, uint32_t flags);
+int64_t sv_cell_stop(uint64_t index);
+void    sv_cell_exited(struct cell* c, int64_t code, uint32_t fault);
 /* HALT (docs/m6.md 2): the run ends now as when every cell has exited: a
  * due flush, the reports, the power off. Under the lock. */
 _Noreturn void sv_halt(void);

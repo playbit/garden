@@ -9,6 +9,8 @@
 
 #include <stdint.h>
 
+#include "cell/sys.h"
+
 /* The longest record either way: an image with room, and the gateway's
  * buffer. A longer one is an ERROR and its payload is skipped. */
 #define AGENT_RECORD_MAX 0x100000
@@ -22,12 +24,29 @@ struct agent_header {
 #define AGENT_PING  1 /* 8 bytes the agent chose; a PONG carries them back */
 #define AGENT_INPUT 2 /* 1 to SYS_INPUT_WRITE_MAX struct sys_input, time_ns 0: INPUT_WRITE of */
                       /* them, answered with DONE carrying its result (docs/m6.md 4) */
+#define AGENT_LOAD 3  /* a struct agent_load, then the image's bytes: CELL_START of it, */
+                      /* answered with DONE whose result is the cell's index (docs/m6.md 5) */
+#define AGENT_STOP 4  /* a uint32_t, the cell: CELL_STOP of it, answered with DONE */
 #define AGENT_HALT 8  /* no payload: the gateway answers DONE and the run ends */
 
 /* From the gateway. */
-#define AGENT_PONG  101 /* the ping's 8 bytes */
-#define AGENT_DONE  107 /* a struct agent_done: a request is done */
-#define AGENT_ERROR 108 /* a struct agent_error: a request was not taken */
+#define AGENT_PONG   101 /* the ping's 8 bytes */
+#define AGENT_EXITED 106 /* a struct agent_exited, unasked: a cell ended (docs/m6.md 5) */
+#define AGENT_DONE   107 /* a struct agent_done: a request is done */
+#define AGENT_ERROR  108 /* a struct agent_error: a request was not taken */
+
+struct agent_load {
+    char     name[SYS_BOOT_PATH_MAX]; /* the cell's name, its heap's too; NUL-terminated */
+    uint32_t flags;                   /* SYS_CELL_CLIENT or 0 */
+    uint32_t size;                    /* the image's bytes, which follow */
+};
+
+struct agent_exited {
+    uint32_t cell;
+    uint32_t fault; /* 1: a fault record ended it; code is SYS_EXIT_FAULTED */
+    int64_t  code;  /* its exit code, or SYS_EXIT_STOPPED, SYS_EXIT_FAULTED */
+    char     name[SYS_BOOT_PATH_MAX];
+};
 
 struct agent_done {
     uint32_t type;     /* the request's */

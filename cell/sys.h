@@ -75,8 +75,9 @@
 
 /* ---- Cells and scheduling (docs/m1.md 2.4) ---------------------------- */
 
-/* How many cells sv runs at once; its tables are sized for this at startup. */
-#define SYS_CELLS_MAX 4
+/* How many cells sv runs at once; its tables are sized for this at startup.
+ * A cell that ends leaves its slot to the next CELL_START (docs/m6.md 5). */
+#define SYS_CELLS_MAX 8
 
 /* The latest a flush comes after a COMMIT without SYNC (docs/m2.md 3): sv's
  * one-shot tick. The host's scheduler preempts cells; nothing of sv's does
@@ -470,6 +471,21 @@
                                   /* them in order. result = c; a record with a */
                                   /* bad kind, code, value, pointer or time     */
                                   /* refuses them all with SYS_E_INVALID.       */
+#define SYS_OP_CELL_START 21      /* a = System handle (WRITE), b = Memory handle */
+                                  /* (READ) holding an image, c = its bytes, d = */
+                                  /* IPA of its NUL-terminated name, at most    */
+                                  /* SYS_BOOT_PATH_MAX with the NUL, e = flags, */
+                                  /* SYS_CELL_CLIENT or 0. A cell in a free     */
+                                  /* slot runs the image, its heap named by the */
+                                  /* name, a client of the compositor when      */
+                                  /* asked (docs/m6.md 5). result = its index;  */
+                                  /* SYS_E_FULL with no free slot.              */
+#define SYS_OP_CELL_STOP 22       /* a = System handle (WRITE), b = a cell's     */
+                                  /* index. The cell ends as if it had exited   */
+                                  /* with SYS_EXIT_STOPPED; SYS_E_INVALID for a */
+                                  /* slot not running, the compositor or the    */
+                                  /* gateway. result = 0.                       */
+#define SYS_CELL_CLIENT 1         /* CELL_START: a client of the compositor      */
 
 /* ---- The display (docs/m4.md 2) ---------------------------------------- */
 
@@ -485,17 +501,28 @@
 #define SYS_BOOT_DISPLAY 1
 #define SYS_BOOT_CLIENT  2
 #define SYS_BOOT_GONE    3
-/* The image path in a CLIENT message, with its NUL: sv refuses a longer one. */
-#define SYS_BOOT_PATH_MAX 248
+/* The image path in a CLIENT or EXITED message, and a CELL_START's name,
+ * with its NUL: sv refuses a longer one. */
+#define SYS_BOOT_PATH_MAX 232
 /* INPUT, the second message on the compositor's boot endpoint: the Input
  * as its capability, with READ (docs/m5.md 3); the third on the gateway's,
  * with WRITE: the agent's records through INPUT_WRITE (docs/m6.md 4). */
 #define SYS_BOOT_INPUT 4
+/* EXITED, on the gateway's boot endpoint: a cell ended (docs/m6.md 5), the
+ * message's cell, code and path saying which, how and what it ran. */
+#define SYS_BOOT_EXITED 5
 /* On the gateway's boot endpoint (docs/m6.md 3): AGENT, its end of the
  * Channel whose peer is the agent port, with SEND and RECV; SYSTEM, the
  * System with READ and WRITE. */
 #define SYS_BOOT_AGENT  6
 #define SYS_BOOT_SYSTEM 7
+/* The flags of a boot message, by kind. */
+#define SYS_BOOT_DISPLAY_STAY \
+    1 /* DISPLAY: stay when the last client is gone, a gateway loads more */
+#define SYS_BOOT_EXITED_FAULT 1 /* EXITED: the cell faulted; its code is SYS_EXIT_FAULTED */
+/* The code in an EXITED message when the cell did not choose it. */
+#define SYS_EXIT_STOPPED (-1) /* CELL_STOP */
+#define SYS_EXIT_FAULTED (-2) /* a fault record, printed */
 
 /* ---- Input (docs/m5.md 3) ---------------------------------------------------
  *
@@ -599,11 +626,14 @@ struct sys_display_info {
     uint64_t frame_ns;  /* when it was shown, CLOCK_MONOTONIC */
 };
 
-/* The payload of a message sv sends on the compositor's boot endpoint. */
+/* The payload of a message sv sends on the compositor's or the gateway's
+ * boot endpoint. */
 struct sys_boot_message {
     uint32_t kind;                    /* SYS_BOOT_* */
-    uint32_t cell;                    /* CLIENT, GONE: the cell's index */
-    char     path[SYS_BOOT_PATH_MAX]; /* CLIENT: its image, NUL-terminated */
+    uint32_t cell;                    /* CLIENT, GONE, EXITED: the cell's index */
+    int64_t  code;                    /* EXITED: its exit code, or SYS_EXIT_* */
+    uint64_t flags;                   /* SYS_BOOT_*_* of the kind, or 0 */
+    char     path[SYS_BOOT_PATH_MAX]; /* CLIENT, EXITED: its image, NUL-terminated */
 };
 
 /* What the Input's holder reads in a SYS_EVENT_INPUT event (docs/m5.md 3). */

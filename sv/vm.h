@@ -54,7 +54,17 @@ int64_t vm_unmap(struct vm* vm, uint32_t slot);
 /* RAM: slot 0, fresh host memory, writable. *host receives the host mapping. */
 int64_t vm_map_ram(struct vm* vm, uint64_t ipa, uint64_t size, uint8_t** host);
 int64_t vm_vcpu_create(struct vm* vm);
+/* Ends the VM: its vCPU, its memslots, its descriptors. The host memory
+ * behind the memslots is the caller's and stays. The next cell in a slot
+ * gets a VM made afresh (docs/m6.md 5): a vCPU re-initialized in place
+ * came up with x0 zero on this host, and a new VM costs a few
+ * milliseconds. */
+int64_t vm_destroy(struct vm* vm);
 int64_t vm_set_entry(struct vm* vm, uint64_t pc, uint64_t x0);
+/* The next vm_run returns at once with VM_EXIT_INTR, whether the vCPU is
+ * running or about to: with a signal to its thread, how a running cell is
+ * stopped (docs/m6.md 5). Cleared by vm_vcpu_reset. */
+void vm_kick(struct vm* vm);
 /* Runs the vCPU until it exits and describes the exit. MMIO loads read as
  * zero (M0 policy: docs/project.md section 4, step 7) unless vm_load_reply says
  * otherwise before the next run; an MMIO store's bytes are in the exit,

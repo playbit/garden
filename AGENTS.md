@@ -277,8 +277,9 @@ anywhere: no packages, no init system, no shell inside the image.
   the gateway (docs/m6.md 2, 3): `_build/garden boot gateway=0
   _build/apps/gateway.bin` boots an instance through `vzrun` and waits
   for its pong, and `garden ping`, `input` (events in the script's
-  words, or `-f <file>` at the file's times), `test`, `console` and
-  `halt` speak to it. `compositor=<cell>` gives that cell the Display, which
+  words, or `-f <file>` at the file's times), `load <image> [client]`
+  (a cell from the image, without a reboot; `stop <cell>` ends it, a
+  fault ends only its cell), `test`, `console` and `halt` speak to it. `compositor=<cell>` gives that cell the Display, which
   it finds in the first message on its boot endpoint, and `frames=<n>`
   writes the first n presented frames to `_build/frames/<n>.png` with
   their hashes on the console. `apps/framebuffer` with `compositor=0` presents
@@ -312,7 +313,8 @@ anywhere: no packages, no init system, no shell inside the image.
   1,000 rects within 4 ms (docs/m4.md 7, acceptance 11; the numbers in
   docs/measurements.md, M4 step 8). `apps/badring` beside them corrupts
   its ring's header and is dropped, the others untouched. The compositor
-  exits when its last client is gone.
+  exits when its last client is gone, unless a gateway is there to load
+  more (docs/m6.md 5).
   `tools/corrupt.sh extent <n>` and `tools/corrupt.sh super <A|B|newer>`
   break a revision or a superblock copy of `_build/store.img` between
   boots, so that the next boot has to recover: the counter then prints
