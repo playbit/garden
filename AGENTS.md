@@ -292,7 +292,9 @@ anywhere: no packages, no init system, no shell inside the image.
   for its pong, and `garden ping`, `input` (events in the script's
   words, or `-f <file>` at the file's times), `load <image> [client]`
   (a cell from the image, without a reboot; `stop <cell>` ends it, a
-  fault ends only its cell), `test`, `console` and `halt` speak to it. `compositor=<cell>` gives that cell the Display, which
+  fault ends only its cell), `cells`, `caps <cell>`, `spaces` and `tree`
+  (the inspector: sv's tables and the compositor's scene as records,
+  docs/m6.md 6), `test`, `console` and `halt` speak to it. `compositor=<cell>` gives that cell the Display, which
   it finds in the first message on its boot endpoint, and `frames=<n>`
   writes the first n presented frames to `_build/frames/<n>.png` with
   their hashes on the console. `apps/framebuffer` with `compositor=0` presents

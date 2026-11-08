@@ -486,6 +486,15 @@
                                   /* slot not running, the compositor or the    */
                                   /* gateway. result = 0.                       */
 #define SYS_CELL_CLIENT 1         /* CELL_START: a client of the compositor      */
+#define SYS_OP_INSPECT  23        /* a = System handle (READ), b = IPA of a     */
+                                  /* buffer, c = its bytes, d = SYS_INSPECT_*,  */
+                                  /* e = for CAPS the cell's index, else 0. As  */
+                                  /* many whole records as fit (docs/m6.md 6). */
+                                  /* result = their count; SYS_E_INVALID when  */
+                                  /* the buffer holds none or e names no cell.  */
+#define SYS_INSPECT_CELLS  1      /* a struct sys_inspect_cell per slot in use   */
+#define SYS_INSPECT_CAPS   2      /* a struct sys_inspect_cap per capability     */
+#define SYS_INSPECT_SPACES 3      /* a struct sys_inspect_space per space        */
 
 /* ---- The display (docs/m4.md 2) ---------------------------------------- */
 
@@ -516,6 +525,12 @@
  * System with READ and WRITE. */
 #define SYS_BOOT_AGENT  6
 #define SYS_BOOT_SYSTEM 7
+/* TREE, on the compositor's boot endpoint with READ and WRITE and on the
+ * gateway's with READ: the Memory object of SYS_TREE_SIZE the compositor
+ * writes its scene into after every composite and the inspector reads
+ * (docs/m6.md 6); the records are cell/scene.h's. */
+#define SYS_BOOT_TREE 8
+#define SYS_TREE_SIZE SYS_U64(0x400000) /* 4 MiB: SCENE_TREE_NODES_MAX records with room */
 /* The flags of a boot message, by kind. */
 #define SYS_BOOT_DISPLAY_STAY \
     1 /* DISPLAY: stay when the last client is gone, a gateway loads more */
@@ -646,6 +661,45 @@ struct sys_input { /* 32 bytes */
     uint64_t time_ns; /* when sv read it, CLOCK_MONOTONIC */
 };
 
+    /* What INSPECT writes (docs/m6.md 6). */
+    #define SYS_CELL_STATE_FREE       0 /* no cell in the slot */
+    #define SYS_CELL_STATE_RUNNABLE   1
+    #define SYS_CELL_STATE_WAITING    2
+    #define SYS_CELL_STATE_DONE       3 /* exited; its thread has not made the slot free yet */
+    #define SYS_INSPECT_HOLDS_DISPLAY 1 /* flags of a cell: the Display */
+    #define SYS_INSPECT_HOLDS_INPUT   2 /* the Input, as its holder */
+    #define SYS_INSPECT_HOLDS_SYSTEM  4 /* the System: the gateway */
+    #define SYS_INSPECT_CLIENT        8 /* a client of the compositor */
+
+struct sys_inspect_cell { /* 256 bytes */
+    uint32_t index;
+    uint32_t state;     /* SYS_CELL_STATE_* */
+    int64_t  code;      /* DONE, FREE: the last cell's exit code */
+    uint64_t exits;     /* vCPU exits so far */
+    uint64_t flags;     /* SYS_INSPECT_* */
+    char     name[224]; /* its image or its name, NUL-terminated; empty when free */
+};
+
+struct sys_inspect_cap { /* 48 bytes */
+    uint32_t slot;
+    uint32_t kind;       /* SYS_OBJ_* */
+    uint32_t rights;     /* SYS_RIGHT_* */
+    uint32_t object;     /* sv's index of the object: two capabilities to one object share it */
+    uint64_t size;       /* Memory: bytes; Space: blocks; Channel: messages waiting at this end */
+    uint64_t mapped_ipa; /* Memory: where MEM_MAP put it, 0 if not */
+    int64_t  peer;       /* Channel: the cell holding the other end, -1 for none or sv's */
+    uint64_t reserved;
+};
+
+struct sys_inspect_space { /* 64 bytes */
+    uint64_t id[2];
+    uint64_t blocks;
+    uint64_t generation; /* the transaction that last changed it; 0 for none */
+    uint64_t flags;      /* SYS_SPACE_* */
+    uint64_t open_by;    /* a bit per cell index holding a capability to it */
+    uint64_t reserved[2];
+};
+
 /* One CQ entry: a message that arrived for the cell, written by sv at
  * SYS_CQ_IPA + (i % SYS_CQ_ENTRIES) * SYS_PAGE_SIZE for event number i. The
  * cell reads it in place and must not write it. */
@@ -673,6 +727,10 @@ struct sys_event {
 
 _Static_assert(sizeof(struct sys_boot_info) == 64, "boot info is 64 bytes");
 _Static_assert(sizeof(struct sys_boot_message) == 256, "a boot message is 256 bytes");
+_Static_assert(sizeof(struct sys_inspect_cell) == 256, "a cell's inspection is 256 bytes");
+_Static_assert(sizeof(struct sys_inspect_cap) == 48, "a capability's inspection is 48 bytes");
+_Static_assert(sizeof(struct sys_inspect_space) == 64, "a space's inspection is 64 bytes");
+_Static_assert(SYS_TREE_SIZE % SYS_PAGE_SIZE == 0, "the tree object is whole pages");
 _Static_assert(sizeof(struct sys_input) == 32, "an input record is 32 bytes");
 _Static_assert(sizeof(struct sys_slot) == SYS_SLOT_SIZE, "slot is 64 bytes");
 _Static_assert(sizeof(struct sys_ring) == SYS_RING_HEADER_SIZE, "ring header is 64 bytes");

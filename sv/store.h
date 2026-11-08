@@ -35,6 +35,8 @@ int64_t store_space_fork(uint32_t parent, const uint64_t id[2]);
 /* Adds blocks zero blocks to a space: the new size, or SYS_E_FULL past
  * SYS_SPACE_BLOCKS_MAX. */
 int64_t store_space_grow(uint32_t space, uint64_t blocks);
+/* How many spaces the store has: the indices below it are spaces. */
+uint32_t store_space_count(void);
 /* A space's entry: id, size in blocks, generation and flags. */
 void store_space_info(
     uint32_t space, uint64_t id[2], uint64_t* blocks, uint64_t* generation, uint64_t* flags);

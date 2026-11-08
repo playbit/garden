@@ -67,6 +67,48 @@ struct scene_node {              /* 112 bytes, then text_size bytes of UTF-8 for
     uint8_t  resource[32]; /* image: the image; text: the font; else zero */
 };
 
+/* ---- The tree for the inspector (docs/m6.md 6) ----------------------------
+ * The compositor writes its whole scene into the tree object sv gave it,
+ * SYS_TREE_SIZE, after every composite: the header, count records, and the
+ * frame number once more right after the last record. A reader takes the
+ * header, the records and that trailer; the same frame at both ends is a
+ * whole snapshot, else it reads again. Positions are on the display, as
+ * the frame drew them: a node's origin after its tile, its ancestors and
+ * their scrolls, and its motion. */
+#define SCENE_TREE_NODES_MAX 8192 /* records that fit SYS_TREE_SIZE with the header and trailer */
+
+struct scene_tree_header { /* 128 bytes */
+    uint64_t frame;        /* the frame these records drew; 0 while they are being written */
+    uint32_t count;        /* records after the header */
+    uint32_t truncated;    /* 1: the scene had more nodes than SCENE_TREE_NODES_MAX */
+    uint32_t w, h;         /* the display */
+    uint32_t tiles;
+    uint32_t clients; /* live */
+    int32_t  pointer_x, pointer_y;
+    uint32_t cursor_shown;
+    uint32_t buttons;                /* a bit per SYS_BUTTON_* held */
+    uint32_t modifiers;              /* SCENE_MOD_* */
+    uint32_t under_cell, under_node; /* the node under the pointer; node 0 for none */
+    uint32_t focus_cell, focus_node; /* where keys go */
+    uint32_t grab_cell, grab_node;   /* held by a button */
+    uint32_t write_us;               /* what this write took, the records and the trailer */
+    uint8_t  pad[48];
+};
+
+struct scene_tree_node {   /* 416 bytes */
+    uint32_t cell;         /* the client's cell */
+    uint32_t tile;         /* its tile */
+    int32_t  x, y;         /* the node's origin on the display */
+    int32_t  vis_x, vis_y; /* what the clip leaves visible of it; 0 by 0 for nothing */
+    uint32_t vis_w, vis_h;
+    uint32_t depth; /* 0 for a child of the client's root */
+    int32_t  scroll_x,
+        scroll_y; /* GROUP: its scroll as the frame drew it, the wheel's and the motion's */
+    uint32_t          reserved;
+    struct scene_node node; /* as the client put it; TEXT: text_size bytes in text */
+    uint8_t           text[SCENE_TEXT_MAX];
+};
+
 /* ---- The ring and its records -------------------------------------------- */
 
 struct scene_ring {
@@ -258,5 +300,12 @@ _Static_assert(sizeof(struct scene_msg_frame) == 40, "a frame message is 40 byte
 _Static_assert(sizeof(struct scene_msg_pointer) == 40, "a pointer message is 40 bytes");
 _Static_assert(sizeof(struct scene_msg_key) == 32, "a key message is 32 bytes");
 _Static_assert(sizeof(struct scene_msg_scrolled) == 16, "a scrolled message is 16 bytes");
+_Static_assert(sizeof(struct scene_tree_header) == 128, "the tree's header is 128 bytes");
+_Static_assert(sizeof(struct scene_tree_node) == 416, "a tree record is 416 bytes");
+_Static_assert(
+    sizeof(struct scene_tree_header)
+            + (uint64_t)SCENE_TREE_NODES_MAX * sizeof(struct scene_tree_node) + 8
+        <= SYS_TREE_SIZE,
+    "the tree's records fit its object");
 
 #endif /* CELL_SCENE_H */

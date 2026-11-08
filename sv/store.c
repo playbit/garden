@@ -487,6 +487,11 @@ int64_t store_space_grow(uint32_t space, uint64_t blocks) {
     return (int64_t)s->blocks;
 }
 
+uint32_t store_space_count(void) {
+    require_store();
+    return space_count;
+}
+
 void store_space_info(
     uint32_t space, uint64_t id[2], uint64_t* blocks, uint64_t* generation_out, uint64_t* flags) {
     require_store();

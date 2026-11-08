@@ -7,6 +7,7 @@
 
 #include "sv/display.h"
 #include "sv/input.h"
+#include "sv/inspect.h"
 #include "sv/vm.h"
 #include "sv/mem.h"
 #include "sv/print.h"
@@ -923,6 +924,31 @@ static int64_t op_cell_stop(struct cell* c, const struct sys_slot* s) {
     return sv_cell_stop(s->b);
 }
 
+/* INSPECT (docs/m6.md 6): the records of what d names, into the cell's
+ * buffer at b, by the System's holder of READ. */
+static int64_t op_inspect(struct cell* c, const struct sys_slot* s) {
+    if (s->f != 0) {
+        return SYS_E_INVALID;
+    }
+    struct cap* k = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
+    if (k == NULL) {
+        return SYS_E_INVALID;
+    }
+    if ((k->rights & SYS_RIGHT_READ) == 0) {
+        return SYS_E_RIGHTS;
+    }
+    if (s->c == 0 || !cell_in_ram(s->b, s->c)) {
+        return SYS_E_BOUNDS;
+    }
+    uint8_t* dst = cell_ram_at(c, s->b);
+    switch (s->d) {
+        case SYS_INSPECT_CELLS:  return s->e != 0 ? SYS_E_INVALID : inspect_cells(dst, s->c);
+        case SYS_INSPECT_CAPS:   return inspect_caps(s->e, dst, s->c);
+        case SYS_INSPECT_SPACES: return s->e != 0 ? SYS_E_INVALID : inspect_spaces(dst, s->c);
+        default:                 return SYS_E_INVALID;
+    }
+}
+
 /* HALT (docs/m6.md 2): the run ends now, as when every cell has exited,
  * by the gateway's word. Does not return. */
 static int64_t op_halt(struct cell* c, const struct sys_slot* s) {
@@ -992,6 +1018,7 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_INPUT_WRITE:     return op_input_write(c, s);
         case SYS_OP_CELL_START:      return op_cell_start(c, s);
         case SYS_OP_CELL_STOP:       return op_cell_stop(c, s);
+        case SYS_OP_INSPECT:         return op_inspect(c, s);
         default:                     return SYS_E_UNSUPPORTED;
     }
 }

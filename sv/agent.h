@@ -10,7 +10,9 @@
 
 #include <stdint.h>
 
-#define AGENT_OUT_MAX 262144 /* bytes kept for the port while it is not writable */
+#define AGENT_OUT_MAX                                                          \
+    0x400000 /* bytes kept for the port while it is not writable: a whole tree \
+              */
 
 /* Opens the port, /dev/vport<n>p1, and joins the main thread's wait with
  * it. 1 when there is one, 0 when not. */

@@ -79,9 +79,12 @@ static uint32_t        resource_count;
 static struct client clients[SCENE_CLIENTS_MAX];
 static uint32_t      seen; /* client slots in use: the number of tiles */
 static uint8_t       stay; /* the Display's flag: a gateway loads clients, so stay with none */
-static int64_t       display;
-static int64_t       input; /* the Input: its records are counted until step 3 */
-static uint64_t      input_records;
+static struct scene_tree_header*
+                   tree;    /* the tree object (docs/m6.md 6), from TREE; NULL for none */
+static struct stat tree_us; /* its write, per frame */
+static int64_t     display;
+static int64_t     input; /* the Input: its records are counted until step 3 */
+static uint64_t    input_records;
 
 /* The pointer and who hears about it (docs/m5.md 4). */
 struct hit {
@@ -891,6 +894,123 @@ static void walk(struct client* c, uint32_t* px, const struct clip* tile) {
     }
 }
 
+/* ---- The tree for the inspector (docs/m6.md 6) ------------------------- */
+
+struct tree_entry {
+    uint16_t    id;
+    int64_t     ox, oy;
+    struct clip k;
+    uint32_t    depth;
+};
+
+/* The scene into the tree object (cell/scene.h, the tree): the frame
+ * zeroed while the records are written, every node of every live client
+ * in the renderer's order with its origin and its visible part on the
+ * display, the frame as the trailer, then the frame in the header; a
+ * barrier between, since the reader is another cell. */
+static void tree_write(uint64_t frame) {
+    if (tree == NULL) {
+        return;
+    }
+    uint64_t                t0 = cell_ticks();
+    struct scene_tree_node* rec = (struct scene_tree_node*)((uint8_t*)tree + sizeof *tree);
+    tree->frame = 0;
+    __asm__ volatile("dmb ish" ::: "memory");
+    uint32_t count = 0;
+    uint32_t truncated = 0;
+    uint32_t tiles = seen == 0 ? 1 : seen;
+    uint32_t tile_w = mode.w / tiles;
+    for (uint32_t i = 0; i < SCENE_CLIENTS_MAX; i++) {
+        struct client* c = &clients[i];
+        if (!c->used || c->gone || c->dropped) {
+            continue;
+        }
+        struct clip tile = { (int64_t)i * tile_w, 0, (int64_t)(i + 1) * tile_w, mode.h };
+        static struct tree_entry stack[2 * (SCENE_DEPTH_MAX + 2)];
+        uint32_t                 sp = 0;
+        stack[sp++] = (struct tree_entry){ c->root_first_child, tile.x0, tile.y0, tile, 0 };
+        while (sp != 0) { /* Bound: every node of the tree once */
+            struct tree_entry e = stack[--sp];
+            if (e.id == 0) {
+                continue;
+            }
+            const struct node* nd = &c->nodes[e.id - 1];
+            int64_t            x = e.ox + nd->cur_x;
+            int64_t            y = e.oy + nd->cur_y;
+            int64_t            w = nd->n.w;
+            int64_t            h = nd->n.h;
+            if (nd->n.kind == SCENE_NODE_TEXT && nd->resource != 0) {
+                const struct scene_resource* f = &resources[nd->resource - 1].r;
+                w = (int64_t)nd->n.text_size * f->cell_w;
+                h = f->cell_h;
+            }
+            if (count < SCENE_TREE_NODES_MAX) {
+                struct scene_tree_node* r = &rec[count];
+                memset(r, 0, sizeof *r);
+                r->cell = c->cell;
+                r->tile = i;
+                r->x = (int32_t)x;
+                r->y = (int32_t)y;
+                int64_t vx0 = max64(x, e.k.x0);
+                int64_t vy0 = max64(y, e.k.y0);
+                int64_t vx1 = min64(x + w, e.k.x1);
+                int64_t vy1 = min64(y + h, e.k.y1);
+                if (vx1 > vx0 && vy1 > vy0) {
+                    r->vis_x = (int32_t)vx0;
+                    r->vis_y = (int32_t)vy0;
+                    r->vis_w = (uint32_t)(vx1 - vx0);
+                    r->vis_h = (uint32_t)(vy1 - vy0);
+                }
+                r->depth = e.depth;
+                r->scroll_x = nd->cur_sx;
+                r->scroll_y = nd->cur_sy;
+                r->node = nd->n;
+                memcpy(r->text, nd->text, nd->n.text_size);
+                count++;
+            } else {
+                truncated = 1;
+            }
+            cell_assert(sp + 2 <= sizeof stack / sizeof stack[0]);
+            stack[sp++] = (struct tree_entry){ nd->next_sibling, e.ox, e.oy, e.k, e.depth };
+            if (nd->n.kind == SCENE_NODE_GROUP) {
+                struct clip k = e.k;
+                if (nd->n.w != 0 && nd->n.h != 0) {
+                    k.x0 = max64(k.x0, x);
+                    k.y0 = max64(k.y0, y);
+                    k.x1 = min64(k.x1, x + nd->n.w);
+                    k.y1 = min64(k.y1, y + nd->n.h);
+                }
+                stack[sp++] = (struct tree_entry){
+                    nd->first_child, x + nd->cur_sx, y + nd->cur_sy, k, e.depth + 1
+                };
+            }
+        }
+    }
+    uint64_t* trailer = (uint64_t*)&rec[count];
+    *trailer = frame;
+    tree->count = count;
+    tree->truncated = truncated;
+    tree->w = mode.w;
+    tree->h = mode.h;
+    tree->tiles = tiles;
+    tree->clients = live_clients();
+    tree->pointer_x = pointer_x;
+    tree->pointer_y = pointer_y;
+    tree->cursor_shown = cursor_shown;
+    tree->buttons = buttons_held;
+    tree->modifiers = modifiers;
+    tree->under_cell = target.c != NULL ? target.c->cell : 0;
+    tree->under_node = target.c != NULL ? target.node : 0;
+    tree->focus_cell = focus.c != NULL ? focus.c->cell : 0;
+    tree->focus_node = focus.c != NULL ? focus.node : 0;
+    tree->grab_cell = grab.c != NULL ? grab.c->cell : 0;
+    tree->grab_node = grab.c != NULL ? grab.node : 0;
+    tree->write_us = (uint32_t)((cell_ticks() - t0) * 1000000 / cell_ticks_per_second());
+    __asm__ volatile("dmb ish" ::: "memory");
+    tree->frame = frame;
+    stat_add(&tree_us, tree->write_us);
+}
+
 /* Where t of the motion is, in 16.16: linear, or ease-out, 1 - (1 - t)^2. */
 static int64_t eased(uint32_t easing, uint64_t t) {
     if (easing == SCENE_EASE_OUT) {
@@ -960,6 +1080,7 @@ static void composite(void) {
         fail("DISPLAY_PRESENT");
     }
     composited++;
+    tree_write(composited); /* the frame's scene for the inspector (docs/m6.md 6) */
     in_flight = 1;
     frame_input_ns = input_dirty_ns;
     input_dirty_ns = 0;
@@ -1298,6 +1419,12 @@ static void boot_message(const struct sys_event* e) {
                 fail("the Input");
             }
             return;
+        case SYS_BOOT_TREE:
+            tree = cell_mem_map((int64_t)e->cap, NULL);
+            if (tree == NULL) {
+                fail("the tree object");
+            }
+            return;
         case SYS_BOOT_CLIENT: {
             if (e->cap == 0) {
                 fail("a client with no Channel");
@@ -1467,6 +1594,17 @@ static void summary(void) {
     put_u64(input_screen_us.max);
     SAY(" us over ");
     put_u64(input_screen_us.n);
+    if (tree_us.n != 0) {
+        SAY("; tree: min ");
+        put_u64(tree_us.min);
+        SAY(", mean ");
+        put_u64(tree_us.sum / tree_us.n);
+        SAY(", max ");
+        put_u64(tree_us.max);
+        SAY(" us over ");
+        put_u64(tree_us.n);
+        SAY(" writes");
+    }
     SAY("\n");
 }
 

@@ -9,6 +9,8 @@
 //   garden input [-n <name>] "<event>"... | -f <file>
 //   garden load [-n <name>] [-w <seconds>] <image.bin> [client]
 //   garden stop [-n <name>] [-w <seconds>] <cell>
+//   garden cells|spaces|tree [-n <name>]
+//   garden caps [-n <name>] <cell>
 //   garden halt [-n <name>]
 //   garden console [-n <name>] [-l <lines>]
 //   garden test [-n <name>]
@@ -19,6 +21,8 @@
 import Foundation
 
 let AGENT_PING: UInt32 = 1, AGENT_INPUT: UInt32 = 2, AGENT_LOAD: UInt32 = 3, AGENT_STOP: UInt32 = 4, AGENT_HALT: UInt32 = 8
+let AGENT_CELLS: UInt32 = 5, AGENT_CAPS: UInt32 = 6, AGENT_TREE: UInt32 = 7, AGENT_SPACES: UInt32 = 9
+let AGENT_CELL: UInt32 = 102, AGENT_CAP: UInt32 = 103, AGENT_TREE_HEADER: UInt32 = 104, AGENT_NODE: UInt32 = 105, AGENT_SPACE: UInt32 = 109
 let AGENT_EXITED: UInt32 = 106
 let BOOT_PATH_MAX = 232 // SYS_BOOT_PATH_MAX: a name with its NUL
 let CELL_CLIENT: UInt32 = 1
@@ -26,7 +30,7 @@ let INPUT_MOVE: UInt32 = 1, INPUT_BUTTON: UInt32 = 2, INPUT_WHEEL: UInt32 = 3, I
 let AGENT_PONG: UInt32 = 101, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
 let EXIT_STOPPED: Int64 = -1, EXIT_FAULTED: Int64 = -2
 
-let usage = "usage: garden boot|ping|input|load|stop|halt|console|test [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [args...]"
+let usage = "usage: garden boot|ping|input|load|stop|cells|caps|spaces|tree|halt|console|test [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [args...]"
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(("garden: " + message + "\n").data(using: .utf8)!)
@@ -415,6 +419,131 @@ func input() {
     close(fd)
 }
 
+// ---- The inspector (docs/m6.md 6) --------------------------------------------
+
+// A request whose reply is records then DONE: the records, and DONE's result.
+func request(_ type: UInt32, _ payload: [UInt8]) -> (records: [(type: UInt32, payload: [UInt8])], result: Int64) {
+    guard let fd = connectSocket() else { fail("\(name) is not running: no socket at \(socketPath)") }
+    sendRecord(fd, type, payload)
+    var records: [(type: UInt32, payload: [UInt8])] = []
+    while true {
+        guard let r = recvRecord(fd, timeoutMs: 10000) else { fail("no DONE within 10 s") }
+        switch r.type {
+        case AGENT_EXITED: sayExited(r.payload)
+        case AGENT_DONE:
+            if r.payload.count != 16 { fail("a DONE of \(r.payload.count) bytes") }
+            close(fd)
+            return (records, Int64(bitPattern: u64(r.payload[8..<16])))
+        case AGENT_ERROR: fail("the gateway refused the request: reason \(r.payload.count == 16 ? u32(r.payload[8..<12]) : 0)")
+        default: records.append(r)
+        }
+    }
+}
+
+func i32(_ b: ArraySlice<UInt8>) -> Int32 { Int32(bitPattern: u32(b)) }
+func cstring(_ b: ArraySlice<UInt8>) -> String { String(decoding: b.prefix { $0 != 0 }, as: UTF8.self) }
+func hex(_ v: UInt64) -> String { String(v, radix: 16) }
+
+func rightsName(_ r: UInt32) -> String {
+    var parts: [String] = []
+    if r & 1 != 0 { parts.append("READ") }
+    if r & 2 != 0 { parts.append("WRITE") }
+    if r & 4 != 0 { parts.append("SEND") }
+    if r & 8 != 0 { parts.append("RECV") }
+    return parts.isEmpty ? "no rights" : parts.joined(separator: "|")
+}
+
+func cells() {
+    let (records, result) = request(AGENT_CELLS, [])
+    if result < 0 { fail("sv refused: \(result)") }
+    let states = ["free", "runnable", "waiting", "done"]
+    for r in records where r.type == AGENT_CELL && r.payload.count == 256 {
+        let p = r.payload
+        let index = u32(p[0..<4]), state = Int(u32(p[4..<8])), code = Int64(bitPattern: u64(p[8..<16]))
+        let exits = u64(p[16..<24]), flags = u64(p[24..<32]), cellName = cstring(p[32...])
+        var what: [String] = []
+        if flags & 1 != 0 { what.append("holds the Display and the Input") }
+        if flags & 4 != 0 { what.append("the gateway") }
+        if flags & 8 != 0 { what.append("a client of the compositor") }
+        let stateName = state < states.count ? states[state] : "state \(state)"
+        if state == 0 {
+            say("cell \(index): free, the last exit \(code)")
+        } else {
+            say("cell \(index): \(cellName), \(stateName), \(exits) exits" + (what.isEmpty ? "" : "; " + what.joined(separator: ", ")) + (state == 3 ? ", exit \(code)" : ""))
+        }
+    }
+}
+
+func caps() {
+    guard let first = rest.first, let cell = UInt32(first) else { fail("garden caps <cell>") }
+    let (records, result) = request(AGENT_CAPS, le32(cell))
+    if result < 0 { fail("sv refused: \(result) (no such cell?)") }
+    let kinds = ["?", "Memory", "Channel", "Space", "Display", "Input", "System"]
+    for r in records where r.type == AGENT_CAP && r.payload.count == 48 {
+        let p = r.payload
+        let slot = u32(p[0..<4]), kind = Int(u32(p[4..<8])), rights = u32(p[8..<12]), object = u32(p[12..<16])
+        let size = u64(p[16..<24]), mapped = u64(p[24..<32]), peer = Int64(bitPattern: u64(p[32..<40]))
+        var line = "slot \(slot): \(kind < kinds.count ? kinds[kind] : "kind \(kind)") \(rightsName(rights)), object \(object)"
+        switch kind {
+        case 1: line += ", \(size) bytes" + (mapped != 0 ? ", mapped at 0x\(hex(mapped))" : "")
+        case 2: line += ", \(size) waiting" + (peer >= 0 ? ", the other end cell \(peer)" : ", the other end sv's or nobody's")
+        case 3: line += ", \(size) blocks"
+        default: break
+        }
+        say(line)
+    }
+    say("garden: \(result) capabilities")
+}
+
+func spaces() {
+    let (records, result) = request(AGENT_SPACES, [])
+    if result < 0 { fail("sv refused: \(result)") }
+    for (i, r) in records.enumerated() where r.type == AGENT_SPACE && r.payload.count == 64 {
+        let p = r.payload
+        let id0 = u64(p[0..<8]), id1 = u64(p[8..<16]), blocks = u64(p[16..<24]), generation = u64(p[24..<32])
+        let flags = u64(p[32..<40]), openBy = u64(p[40..<48])
+        var holders: [String] = []
+        for c in 0..<64 where openBy & (UInt64(1) << UInt64(c)) != 0 { holders.append("\(c)") }
+        say("space \(i): \(String(format: "%016llx%016llx", id0, id1)), \(blocks) blocks, generation \(generation)" + (flags != 0 ? ", flags \(flags)" : "") + (holders.isEmpty ? "" : ", open by cell " + holders.joined(separator: ", ")))
+    }
+    say("garden: \(result) spaces")
+}
+
+func tree() {
+    let start = DispatchTime.now().uptimeNanoseconds
+    let (records, result) = request(AGENT_TREE, [])
+    let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
+    if result == -1 { fail("no compositor: the tree object exists only with compositor= and gateway=") }
+    if result < 0 { fail("sv refused: \(result)") }
+    guard let h = records.first(where: { $0.type == AGENT_TREE_HEADER })?.payload, h.count == 128 else { fail("no tree header") }
+    func ref(_ cell: UInt32, _ node: UInt32) -> String { node == 0 ? "none" : "cell/\(cell)/node/\(node)" }
+    say("frame \(u64(h[0..<8])): \(u32(h[16..<20]))x\(u32(h[20..<24])), \(u32(h[24..<28])) tiles, \(u32(h[28..<32])) clients; pointer \(i32(h[32..<36])),\(i32(h[36..<40]))" + (u32(h[40..<44]) != 0 ? " shown" : "") + " over \(ref(u32(h[52..<56]), u32(h[56..<60]))); focus \(ref(u32(h[60..<64]), u32(h[64..<68]))); grab \(ref(u32(h[68..<72]), u32(h[72..<76]))); buttons \(u32(h[44..<48])), modifiers \(u32(h[48..<52]))" + (u32(h[12..<16]) != 0 ? "; TRUNCATED" : ""))
+    let kinds = ["?", "group", "rect", "image", "text"]
+    for r in records where r.type == AGENT_NODE && r.payload.count == 416 {
+        let p = r.payload
+        let cell = u32(p[0..<4]), x = i32(p[8..<12]), y = i32(p[12..<16])
+        let visX = i32(p[16..<20]), visY = i32(p[20..<24]), visW = u32(p[24..<28]), visH = u32(p[28..<32]), depth = Int(u32(p[32..<36]))
+        let scrollX = i32(p[36..<40]), scrollY = i32(p[40..<44])
+        // struct scene_node at 48: id 0, parent 4, kind 8, order 12, x 16, y 20, w 24, h 28, color 32,
+        // flags 36, duration 40, easing 44, scroll 48 and 52, src 56 to 72, text_size 72
+        let id = u32(p[48..<52]), kind = Int(u32(p[56..<60])), w = u32(p[72..<76]), hh = u32(p[76..<80]), color = u32(p[80..<84]), flags = u32(p[84..<88])
+        let textSize = Int(u32(p[120..<124]))
+        var line = String(repeating: "  ", count: depth) + "cell/\(cell)/node/\(id) \(kind < kinds.count ? kinds[kind] : "kind \(kind)") at \(x),\(y)"
+        if w != 0 || hh != 0 { line += " \(w)x\(hh)" }
+        line += visW != 0 && visH != 0 ? " visible \(visX),\(visY) \(visW)x\(visH)" : " not visible"
+        if kind == 2 || kind == 4 { line += " color \(String(format: "%08x", color))" }
+        if kind == 1 && (scrollX != 0 || scrollY != 0) { line += " scroll \(scrollX),\(scrollY)" }
+        if kind == 4 { line += " \"" + String(decoding: p[160..<(160 + min(textSize, 256))], as: UTF8.self) + "\"" }
+        var f: [String] = []
+        if flags & 1 != 0 { f.append("animate") }
+        if flags & 2 != 0 { f.append("input") }
+        if flags & 4 != 0 { f.append("scroll") }
+        if !f.isEmpty { line += " [" + f.joined(separator: " ") + "]" }
+        say(line)
+    }
+    say("garden: \(result) nodes in \(us) us; the compositor wrote it in \(u32(h[76..<80])) us")
+}
+
 // ---- Cells at run time (docs/m6.md 5) -------------------------------------
 
 // garden load <image> [client]: the image's bytes to the gateway under the
@@ -485,6 +614,10 @@ case "boot": boot()
 case "input": input()
 case "load": load()
 case "stop": stop()
+case "cells": cells()
+case "caps": caps()
+case "spaces": spaces()
+case "tree": tree()
 case "test": test()
 case "ping": pingCommand()
 case "halt": halt()

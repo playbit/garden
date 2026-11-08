@@ -27,13 +27,26 @@ struct agent_header {
 #define AGENT_LOAD 3  /* a struct agent_load, then the image's bytes: CELL_START of it, */
                       /* answered with DONE whose result is the cell's index (docs/m6.md 5) */
 #define AGENT_STOP 4  /* a uint32_t, the cell: CELL_STOP of it, answered with DONE */
-#define AGENT_HALT 8  /* no payload: the gateway answers DONE and the run ends */
+#define AGENT_CELLS \
+    5 /* no payload: INSPECT of the cells, a CELL per slot, then DONE with the count */
+#define AGENT_CAPS 6 /* a uint32_t, the cell: a CAP per capability of it, then DONE */
+#define AGENT_TREE \
+    7 /* no payload: the compositor's tree (docs/m6.md 6), a TREE_HEADER, a NODE per */
+      /* record, then DONE with the count; SYS_E_INVALID with no compositor, */
+      /* SYS_E_FULL when three reads found the compositor writing it */
+#define AGENT_HALT   8 /* no payload: the gateway answers DONE and the run ends */
+#define AGENT_SPACES 9 /* no payload: a SPACE per space in the store, then DONE */
 
 /* From the gateway. */
-#define AGENT_PONG   101 /* the ping's 8 bytes */
-#define AGENT_EXITED 106 /* a struct agent_exited, unasked: a cell ended (docs/m6.md 5) */
-#define AGENT_DONE   107 /* a struct agent_done: a request is done */
-#define AGENT_ERROR  108 /* a struct agent_error: a request was not taken */
+#define AGENT_PONG        101 /* the ping's 8 bytes */
+#define AGENT_CELL        102 /* a struct sys_inspect_cell */
+#define AGENT_CAP         103 /* a struct sys_inspect_cap */
+#define AGENT_TREE_HEADER 104 /* a struct scene_tree_header (cell/scene.h) */
+#define AGENT_NODE        105 /* a struct scene_tree_node */
+#define AGENT_EXITED      106 /* a struct agent_exited, unasked: a cell ended (docs/m6.md 5) */
+#define AGENT_DONE        107 /* a struct agent_done: a request is done */
+#define AGENT_ERROR       108 /* a struct agent_error: a request was not taken */
+#define AGENT_SPACE       109 /* a struct sys_inspect_space */
 
 struct agent_load {
     char     name[SYS_BOOT_PATH_MAX]; /* the cell's name, its heap's too; NUL-terminated */

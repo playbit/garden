@@ -11,18 +11,22 @@
  *   _build/garden ping */
 #include "cell/agent.h"
 #include "cell/cell.h"
+#include "cell/scene.h"
 
 #define SAY(s) cell_write(s, sizeof s - 1)
 
-static int64_t          port;    /* the Channel whose peer is the port, from AGENT */
-static int64_t          system_; /* the System, from SYSTEM */
-static int64_t          input;   /* the Input with WRITE, from INPUT */
-static struct sys_input records[SYS_INPUT_WRITE_MAX];
-static uint8_t          buf[sizeof(struct agent_header) + AGENT_RECORD_MAX];
-static uint64_t         have; /* bytes of the record being assembled */
-static uint64_t         skip; /* bytes of a refused payload still to drop */
-static uint64_t         records_taken;
-static uint64_t         errors;
+static int64_t                         port;    /* the Channel whose peer is the port, from AGENT */
+static int64_t                         system_; /* the System, from SYSTEM */
+static int64_t                         input;   /* the Input with WRITE, from INPUT */
+static struct sys_input                records[SYS_INPUT_WRITE_MAX];
+static const struct scene_tree_header* tree; /* the tree object, READ, from TREE; NULL for none */
+static uint8_t  inspect_buf[16384]; /* 8 cells, or a table's 256 capabilities, or 256 spaces */
+static uint8_t  tree_copy[SYS_TREE_SIZE] __attribute__((aligned(8)));
+static uint8_t  buf[sizeof(struct agent_header) + AGENT_RECORD_MAX];
+static uint64_t have; /* bytes of the record being assembled */
+static uint64_t skip; /* bytes of a refused payload still to drop */
+static uint64_t records_taken;
+static uint64_t errors;
 
 static void put_u64(uint64_t v) {
     char     out[20];
@@ -45,22 +49,46 @@ static void fail(const char* what) {
     cell_exit(1);
 }
 
-/* A record to the port: the header and the payload, in messages of at
- * most SYS_MSG_MAX bytes, which sv writes out in order. */
-static void send(uint32_t type, const void* payload, uint32_t size) {
-    struct agent_header h = { .type = type, .size = size };
-    if (cell_msg_send(port, &h, sizeof h, 0, 0) != 0) {
-        fail("a send to the port");
-    }
-    const uint8_t* p = payload;
-    while (size != 0) { /* Bound: size shrinks by a message each turn */
-        uint32_t n = size < SYS_MSG_MAX ? size : SYS_MSG_MAX;
-        if (cell_msg_send(port, p, n, 0, 0) != 0) {
-            fail("a send to the port");
+/* Records to the port are staged and go in messages of SYS_MSG_MAX bytes,
+ * which sv writes out in order: flush() after every request's reply and
+ * every EXITED, so that nothing waits in the stage. The port is a byte
+ * stream, so a record may cross messages. */
+static uint8_t  stage[65536];
+static uint32_t staged;
+
+static void flush(void) {
+    uint32_t at = 0;
+    while (at < staged) { /* Bound: the stage */
+        uint32_t n = staged - at < SYS_MSG_MAX ? staged - at : SYS_MSG_MAX;
+        if (cell_msg_send(port, stage + at, n, 0, 0) != 0) {
+            fail(
+                "a send to the port: sv's buffer for it is full, the agent asked faster than it "
+                "reads");
         }
+        at += n;
+    }
+    staged = 0;
+}
+
+static void put(const void* bytes, uint32_t size) {
+    const uint8_t* p = bytes;
+    while (size != 0) { /* Bound: size shrinks each turn */
+        if (staged == sizeof stage) {
+            flush();
+        }
+        uint32_t n = sizeof stage - staged < size ? (uint32_t)sizeof stage - staged : size;
+        memcpy(stage + staged, p, n);
+        staged += n;
         p += n;
         size -= n;
     }
+}
+
+/* A record: its header, then its payload. */
+static void send(uint32_t type, const void* payload, uint32_t size) {
+    struct agent_header h = { .type = type, .size = size };
+    put(&h, sizeof h);
+    put(payload, size);
 }
 
 static void error(const struct agent_header* request, uint32_t reason) {
@@ -70,6 +98,72 @@ static void error(const struct agent_header* request, uint32_t reason) {
     e.reason = reason;
     errors++;
     send(AGENT_ERROR, &e, sizeof e);
+}
+
+/* INSPECT of what, and its records to the port, then DONE with the count. */
+static void inspect(
+    uint32_t request, uint64_t what, uint64_t which, uint32_t reply, uint64_t size) {
+    int64_t n = hcall(
+        SYS_OP_INSPECT,
+        (uint64_t)system_,
+        (uint64_t)inspect_buf,
+        sizeof inspect_buf,
+        what,
+        which,
+        0);
+    for (int64_t i = 0; i < n; i++) { /* Bound: the records that fit the buffer */
+        send(reply, inspect_buf + (uint64_t)i * size, (uint32_t)size);
+    }
+    struct agent_done d = { .type = request, .reserved = 0, .result = n };
+    send(AGENT_DONE, &d, sizeof d);
+}
+
+/* The compositor's tree (cell/scene.h): a whole snapshot is one whose
+ * frame is the same in the header before, in the trailer, and in the
+ * header after; three tries, then SYS_E_FULL. A frame of zero on every
+ * try is a compositor that has not drawn yet: an empty tree. */
+static void tree_reply(void) {
+    struct agent_done d = { .type = AGENT_TREE, .reserved = 0, .result = SYS_E_INVALID };
+    if (tree == NULL) {
+        send(AGENT_DONE, &d, sizeof d);
+        return;
+    }
+    d.result = SYS_E_FULL;
+    struct scene_tree_header* h = (struct scene_tree_header*)tree_copy;
+    uint32_t                  unwritten = 0;
+    for (uint32_t try = 0; try < 3 && d.result < 0; try++) { /* Bound: three */
+        memcpy(h, tree, sizeof *h);
+        __asm__ volatile("dmb ish" ::: "memory");
+        if (h->frame == 0) {
+            unwritten++;
+            continue;
+        }
+        if (h->count > SCENE_TREE_NODES_MAX) {
+            continue;
+        }
+        uint64_t bytes = (uint64_t)h->count * sizeof(struct scene_tree_node);
+        memcpy(tree_copy + sizeof *h, (const uint8_t*)tree + sizeof *h, bytes + sizeof(uint64_t));
+        __asm__ volatile("dmb ish" ::: "memory");
+        uint64_t trailer;
+        memcpy(&trailer, tree_copy + sizeof *h + bytes, sizeof trailer);
+        if (trailer == h->frame && tree->frame == h->frame) {
+            d.result = h->count;
+        }
+    }
+    if (unwritten == 3) {
+        memset(h, 0, sizeof *h);
+        d.result = 0;
+    }
+    if (d.result >= 0) {
+        send(AGENT_TREE_HEADER, h, sizeof *h);
+        for (uint32_t i = 0; i < h->count; i++) { /* Bound: the records */
+            send(
+                AGENT_NODE,
+                tree_copy + sizeof *h + (uint64_t)i * sizeof(struct scene_tree_node),
+                sizeof(struct scene_tree_node));
+        }
+    }
+    send(AGENT_DONE, &d, sizeof d);
 }
 
 /* One whole record. */
@@ -149,6 +243,39 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
             send(AGENT_DONE, &d, sizeof d);
             return;
         }
+        case AGENT_CELLS:
+        case AGENT_SPACES:
+        case AGENT_TREE:
+            if (h->size != 0) {
+                error(h, AGENT_E_SIZE);
+                return;
+            }
+            records_taken++;
+            if (h->type == AGENT_CELLS) {
+                inspect(
+                    AGENT_CELLS, SYS_INSPECT_CELLS, 0, AGENT_CELL, sizeof(struct sys_inspect_cell));
+            } else if (h->type == AGENT_SPACES) {
+                inspect(
+                    AGENT_SPACES,
+                    SYS_INSPECT_SPACES,
+                    0,
+                    AGENT_SPACE,
+                    sizeof(struct sys_inspect_space));
+            } else {
+                tree_reply();
+            }
+            return;
+        case AGENT_CAPS: {
+            if (h->size != sizeof(uint32_t)) {
+                error(h, AGENT_E_SIZE);
+                return;
+            }
+            records_taken++;
+            uint32_t cell;
+            memcpy(&cell, payload, sizeof cell);
+            inspect(AGENT_CAPS, SYS_INSPECT_CAPS, cell, AGENT_CAP, sizeof(struct sys_inspect_cap));
+            return;
+        }
         case AGENT_HALT: {
             if (h->size != 0) {
                 error(h, AGENT_E_SIZE);
@@ -162,6 +289,7 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
             SAY(" refused\n");
             struct agent_done d = { .type = AGENT_HALT, .reserved = 0, .result = 0 };
             send(AGENT_DONE, &d, sizeof d);
+            flush(); /* the DONE reaches the agent before the run ends */
             hcall(SYS_OP_HALT, (uint64_t)system_, 0, 0, 0, 0, 0);
             fail("HALT returned");
         }
@@ -196,6 +324,7 @@ static void feed(const uint8_t* p, uint64_t n) {
         }
         if (have >= sizeof *h && have == sizeof *h + h->size) {
             record(h, buf + sizeof *h);
+            flush(); /* the reply, whole */
             have = 0;
         }
     }
@@ -211,6 +340,12 @@ static void boot_message(const struct sys_event* e) {
         case SYS_BOOT_AGENT:  port = (int64_t)e->cap; break;
         case SYS_BOOT_SYSTEM: system_ = (int64_t)e->cap; break;
         case SYS_BOOT_INPUT:  input = (int64_t)e->cap; break;
+        case SYS_BOOT_TREE:
+            tree = cell_mem_map((int64_t)e->cap, NULL);
+            if (tree == NULL) {
+                fail("MEM_MAP of the tree object");
+            }
+            return;
         case SYS_BOOT_EXITED: {
             struct agent_exited x;
             memset(&x, 0, sizeof x);
@@ -219,6 +354,7 @@ static void boot_message(const struct sys_event* e) {
             x.code = m.code;
             memcpy(x.name, m.path, sizeof x.name);
             send(AGENT_EXITED, &x, sizeof x);
+            flush();
             return;
         }
         default: fail("a boot message the gateway does not expect");

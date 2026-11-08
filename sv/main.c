@@ -462,6 +462,8 @@ int64_t sv_cell_start(const uint8_t* image, uint64_t size, const char* name, uin
     space_heap(c, c->path, 0);
     if ((flags & SYS_CELL_CLIENT) != 0) {
         give_client(c);
+        cell_deliver(
+            sv_display_holder); /* the compositor hears of its client now, not at its next event */
     }
     if (c->has_thread) {
         cell_wake(c); /* the slot's thread finds a cell to run */
@@ -516,6 +518,40 @@ void sv_cell_exited(struct cell* c, int64_t code, uint32_t fault) {
         return;
     }
     cell_deliver(sv_agent_cell);
+}
+
+/* The tree object (docs/m6.md 6), when there are both a compositor and a
+ * gateway: the compositor writes its scene into it after every composite,
+ * with WRITE; the gateway reads it for the inspector, with READ. */
+static void give_tree(void) {
+    int64_t tree = object_create_memory(SYS_TREE_SIZE);
+    if (tree < 0) {
+        sv_die("no room for the tree object");
+    }
+    struct sys_boot_message m;
+    memset(&m, 0, sizeof m);
+    m.kind = SYS_BOOT_TREE;
+    if (queue_push(
+            object_queue(sv_compositor_endpoint),
+            (const uint8_t*)&m,
+            sizeof m,
+            (uint32_t)tree,
+            SYS_RIGHT_READ | SYS_RIGHT_WRITE)
+        < 0)
+    {
+        sv_die("bug: no room on the compositor's boot endpoint for the TREE message");
+    }
+    if (queue_push(
+            object_queue(gateway_endpoint),
+            (const uint8_t*)&m,
+            sizeof m,
+            (uint32_t)tree,
+            SYS_RIGHT_READ)
+        < 0)
+    {
+        sv_die("bug: no room on the gateway's boot endpoint for the TREE message");
+    }
+    print_str(SV_STDERR, "sv: the tree object: the compositor writes it, the gateway reads it\n");
 }
 
 /* The Display's holder at SCHED_FIFO's lowest priority: above every cell
@@ -768,6 +804,9 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
         if (gateway_cell == i) {
             give_gateway(&sv_cells[i]);
         }
+    }
+    if (compositor_word != NULL && gateway_word != NULL) {
+        give_tree();
     }
     if (compositor_word != NULL) { /* every other cell is its client */
         for (uint32_t i = 0; i < sv_cell_count; i++) {
