@@ -1,0 +1,41 @@
+-- expect: ok
+-- suspends: fn peer
+-- suspends: fn main
+-- The boot channel typed and the forms over bytes (lang.md 2, "The ABI,
+-- generated"; docs/lang_plan.md A6c). endpoint arr byte is a channel of a
+-- C peer's messages: each is sent as the bytes of a rec (encode, send; or
+-- sendraw with the capability that goes beside it) and received as bytes
+-- that decode verifies per kind, after load read the leading word; store
+-- and load are the typed accesses into a mapped object; a scalar's name
+-- converts a number to its width, checked; sha256 names bytes. peer is
+-- the glang-peer shape: an enum both ways on endpoint Reply, verified by
+-- its tag on every recv. Neither can run without a peer: the test is the
+-- C these build to.
+type Hello = rec kind u32, n i32, ok bool;
+type Reply = enum Ack n int | Nack;
+type Hdr = rec head u64, tail u64;
+fn peer = {
+  let tx, rx = endpoint Reply;
+  try send tx (Ack { 1 });
+  if let r = recv rx then match r { Ack n => print "ack " n "\n"; Nack => print "nack\n"; } else print "closed\n";
+};
+fn main = {
+  let out, inbox = endpoint arr byte;
+  let m = memcreate 4096;
+  let bytes = map m;
+  store bytes 0 (Hdr { 1, 2 });
+  let head = int (load u64 bytes 0);
+  store bytes 0 (Hdr { u64 (head + 1), 2 });
+  try sendraw out (encode (Hello { 1, i32 head, true })) (Some m);
+  try send out (encode (Hello { 2, -1, false }));
+  for msg in inbox {
+    let kind = load u32 msg 0;
+    if kind == 1 then { let h = try decode Hello msg; print h.n " " h.ok "\n"; } else if kind == 2 then {
+      if let r = decode Reply msg then match r { Ack n => print n "\n"; Nack => print "nack\n"; } else print "malformed\n";
+    } else break;
+  };
+  let digest = sha256 bytes[0..16];
+  print (u64 digest[0]) " " (byte 200) " " (float head) " " (i16 (-3)) "\n";
+  peer ();
+  exit 0;
+};

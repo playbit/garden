@@ -280,9 +280,12 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
         case N_BOOL:
         case N_NAME: put_tok(f, e->tok); break;
         case N_MULTI:
+            /* an item before a comma is parenthesized when it is open to the
+             * right: an if's branch is a statement and would take the rest */
             for (uint32_t a = e->a; a != 0; a = at(f, a)->next) {
-                fmt_expr(f, a, P_STMT, at(f, a)->next != 0 ? keep : flags, indent);
-                if (at(f, a)->next != 0) {
+                int last = at(f, a)->next == 0;
+                fmt_expr(f, a, last ? P_STMT : P_OR, last ? flags : keep, indent);
+                if (!last) {
                     put_s(f, ", ");
                 }
             }
@@ -314,6 +317,8 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
             }
             break;
         case N_CONS:
+            /* a field that is open to the right (an if, whose branch is a
+             * statement) is parenthesized, since a comma would be its own */
             put_tok(f, e->tok);
             put_s(f, " {");
             for (uint32_t a = e->a; a != 0; a = at(f, a)->next) {
@@ -321,9 +326,9 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
                 if (at(f, a)->kind == N_NAMED) {
                     put_tok(f, at(f, a)->tok);
                     put_s(f, " = ");
-                    fmt_expr(f, at(f, a)->a, P_STMT, wrap, indent);
+                    fmt_expr(f, at(f, a)->a, P_OR, wrap, indent);
                 } else {
-                    fmt_expr(f, a, P_STMT, wrap, indent);
+                    fmt_expr(f, a, P_OR, wrap, indent);
                 }
                 if (at(f, a)->next != 0) {
                     put_s(f, ",");

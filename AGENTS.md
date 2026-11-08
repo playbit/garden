@@ -355,7 +355,12 @@ anywhere: no packages, no init system, no shell inside the image.
   cell ends with the root's name and need, then a fault record) and
   `apps/cogrow.g` (`apps/grow.g`'s 1 MiB fill inside a coroutine `go`
   started, on stacks of its own; the numbers of docs/measurements.md
-  "lang A6b"). The
+  "lang A6b") and `apps/clicker.g` (the twin of `apps/clicker.c`, the
+  compositor client in the language: the protocol of `cell/scene.h` as
+  `rec`s sent as bytes on the boot channel, `endpoint arr byte`, and
+  decoded per kind, the ring written with `store`; beside the compositor
+  with `input=apps/clicker.input` it prints the C clicker's transcript
+  and its frames hash the same). The
   C apps stay beside their twins until the language is stable, so that
   nothing in the OS waits on it.
 

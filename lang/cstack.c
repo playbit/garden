@@ -234,6 +234,10 @@ static void vemit_call(struct emitter* em, uint32_t n, const char* dst, uint32_t
             vzero(em, want, dst);
             return;
         }
+        if (s != 0 && strcmp(sys_at(s)->name, "encode") == 0) {
+            xencode(em, n, dst); /* the bytes built where the arr goes (lang/cmsg.c) */
+            return;
+        }
     }
     xcall(em, n, p); /* the result, on a stack of the callee (lang.md 3) */
     if (p[0] != 0) {

@@ -5,10 +5,11 @@ tool is `lang/`, built to `_build/lang`, and a source file ends in `.g`.
 The front end, the renderer, the checker, the memory model's checks, the
 C emission of everything fixed-size and of the growable values on their
 data stacks, and the coroutines and channels inside a cell, with their
-single-owner handles and the stacks each coroutine owns, exist
-(lang_plan.md A1 to A6b): `apps/hello.g`, `apps/tree.g` and
-`apps/memory.g` run beside their C twins, and `apps/fetch.g`,
-`apps/actors.g` and `apps/pingpong.g` are coroutines in one cell. docs/project.md
+single-owner handles and the stacks each coroutine owns, and the boot
+channel with the forms over bytes, exist (lang_plan.md A1 to A6c):
+`apps/hello.g`, `apps/tree.g`, `apps/memory.g` and `apps/clicker.g` run
+beside their C twins, and `apps/fetch.g`, `apps/actors.g` and
+`apps/pingpong.g` are coroutines in one cell. docs/project.md
 section 7 keeps the app language open until
 there is a second app; this is what that language is if it is ours. This
 file states the language; the measurements and the reasons behind each
@@ -136,7 +137,8 @@ assert c;               a fact the compiler may use and a check the program keep
 panic "message";        ends the cell with a message, through SYS_OP_PANIC
 filter xs { it > 0; }   a trailing block is a function value; params: { a b => a + b; }
 print "n = " n "\n";    print is the one variadic builtin, statement only
-trunc x                 the integer part of a float, toward zero; the one conversion
+trunc x                 the integer part of a float, toward zero
+int e  u32 e  float e   a number as another type, by the type's name; out of range ends the cell
 ```
 
 Operators and precedence are C's minus the bit-twiddling surprises:
@@ -215,9 +217,11 @@ function per op, with the ring behind it:
 | `MEM_CREATE` | `fn memcreate size int -> cap Memory;` |
 | `MEM_MAP` | `fn map m cap Memory -> view byte;` rooted at the handle |
 | `CHANNEL_CREATE` | behind `channel T` and `channel T n`, which give a `wchan T` and an `rchan T` (section 4), once the mailbox lands; until then a channel is the cell's own and no op is involved |
-| `MSG_SEND` | behind `send` on a `wchan T` across cells (section 4); the raw form is `fn sendraw ch cap Channel, msg view byte, gift opt cap Any -> bool;` |
-| `WAIT` | the scheduler's (section 4), once per quiescence when a coroutine waits on an event; programs `recv` and `await` |
-| `CAP_DROP` | `fn drop c cap Any;`, and what a handle's drop at its scope's exit does across cells (section 4) |
+| `MSG_SEND` | behind `send` on a `wchan T` from `endpoint T` (section 4): one send of the value's bytes, an `arr`'s elements alone, true, or false when the peer's queue is full; the raw form is `fn sendraw ch cap Channel, msg view byte, gift opt cap Any -> bool;`, the bytes with the one capability this ABI carries beside them, with the rights of its kind (READ and WRITE for a Memory, SEND for a `wchan`, RECV for an `rchan`, both for a Channel; a `cap Any` is refused) |
+| `WAIT` | the scheduler's (section 4), once per quiescence when a coroutine waits on an event: a `recv` on the `rchan T` of `endpoint T`, which takes the next message on the endpoint from the completion queue, verified as a `T` (a malformed one is dropped and counted), or an `arr byte` of the payload |
+| the boot endpoint | `endpoint T -> wchan T, rchan T`, the Channel `sv` gave the cell at boot (section 4); `T` is fixed-size and flat with no handle, or an `arr` of such, whose length is the message's size; a cell with no boot channel ends with a message |
+| `CAP_DROP` | `fn drop c cap Any;`, and what a handle's drop at its scope's exit does across cells (section 4); the boot endpoint's handles drop nothing, since the Channel is the cell's for its life |
+| bytes, no op | `fn decode T b view byte -> opt T;` the bytes as a value when they are one (section 3), `T` fixed-size; `fn encode v T -> arr byte;` a flat value's bytes, the inverse; `fn store b view byte, off int, v T;` a fixed-size flat value's bytes at `off`, bounds-checked, after a `dmb ish`, so that a reader who sees them sees every write before them; `fn load T b view byte, off int -> T;` a number at `off`, bounds-checked; `fn sha256 b view byte -> fix 32 byte;` the content address (lib/sha256.c) |
 
 Consecutive `sys` calls whose results the program does not read before the
 next are pushed and flushed with one doorbell, which is what `hcall_push`
@@ -465,10 +469,18 @@ flowchart TB
   any depth (links inside it are fine, since the value is contiguous),
   variable-size values included (section 4 says where the copy goes), and
   `decode T` verifies the bytes before they become a value: framing, every
-  tag, every length, every link. A message type may contain `cap` fields;
-  the compiler emits a descriptor per message type with their offsets,
-  which is how `sv` moves capabilities and how the inspector reads
-  payloads as typed records.
+  tag, every length, every link, by a function the compiler generates per
+  message type, which a `recv` from `sv` runs on every message too.
+  `encode v` is a flat value's bytes as an `arr byte`, the inverse, and
+  `store` and `load` the typed accesses into bytes a program shares
+  through a mapped object (section 2's table): a value is its own
+  serialized form, so a C peer's struct is a `rec` of the same layout. A
+  message type may contain `cap` fields; the compiler emits a descriptor
+  per message type with their offsets, which is how `sv` moves
+  capabilities and how the inspector reads payloads as typed records.
+  Until B2 the ABI carries a message's one capability beside its bytes,
+  so a message with a `cap` field crosses no Channel of `sv` yet
+  (`E029`): `sendraw` is how one goes with the bytes.
 - **Hot reload is free.** State is the persistent stacks, code is the
   image, and no code pointer can exist in state. The compiler stores a
   hash of each persistent root's schema in the object; a new image whose
@@ -702,8 +714,13 @@ fn worker work rchan int, done wchan int = {
   capability carrying SEND or RECV as M1's rights already do and `sv`
   counting the holders, which it can since it makes every copy; that is
   an ABI change for M1's successor (lang_plan.md B2). `endpoint T`, the
-  cell's boot channel typed (A7), gives two handles as `channel T` does:
-  a `wchan T` to the peer and an `rchan T` from it.
+  cell's boot channel typed (A6c), gives two handles as `channel T` does:
+  a `wchan T` to the peer and an `rchan T` from it; a `send` on it is one
+  `MSG_SEND`, a `recv` takes the next message on the endpoint from the
+  completion queue or waits for it (the scheduler's `WAIT`), verified as
+  a `T`, and a C peer's messages are an `arr byte`, decoded per kind
+  after the leading word is read (`apps/clicker.g`). The two handles
+  are one endpoint of `sv`'s and drop nothing; `select` on them is B2's.
 - **Actors.** `spawn f args` starts a new cell from the same image with
   `f` as its `main` and the arguments as its first message, and returns
   a `cell` handle. A `wchan` or `rchan` argument moves into the new cell, as
@@ -719,9 +736,13 @@ fn worker work rchan int, done wchan int = {
   at a suspension point or at its end; `go` takes the root's data stacks
   from the free list and a coroutine's end returns them (section 3).
   When every coroutine is suspended:
-  if one waits on a completion-queue event, `WAIT` once and hand each
-  event to the coroutine waiting on it (nothing waits on one yet; A7's
-  messages are the first); if none does, the program is deadlocked, so
+  if one waits on a completion-queue event, `WAIT` once when the queue
+  is empty and hand each event to the coroutine waiting on its endpoint,
+  read in place and released (an event that is not a message is released
+  and counted, and a message no coroutine receives on stays at the head
+  for its receiver's next `recv`; when nothing could be delivered behind
+  such a message the cell ends with a message, since the next `WAIT`
+  would return at once forever); if none does, the program is deadlocked, so
   the cell ends with a report naming every sleeping coroutine and what
   it waits on (`main: await of sink`, `sink: recv on channel 1`,
   `picker: select on channel 2, 3`), the way Go reports its goroutines
@@ -775,8 +796,9 @@ handle used after it moved or was dropped: `jobs moved at actors:3`,
 moves section 4 refuses: `r.reply is part of r`, `q is a global`, `copy r
 holds a handle`, `for over hs copies a handle`, `tx moved in a loop`);
 the emitter's refusals of what a later step
-brings, each naming the construct and the step: `E029 Actor` (`spawn`,
-`cell`, `endpoint`, `sendraw`, `decode`: A7), `E030 Persistent`
+brings, each naming the construct and the step: `E029 Actor` (`spawn`
+and `cell`: A7; a message type on the boot channel or in `decode` that is
+variable-size or carries a capability, until A7 and B2), `E030 Persistent`
 (`persist`: A8), `E031 Raw` (`raw fn`, `asm`, `at`, `align`, `section`:
 A9), and `E032 Undefined` (a function declared without a body is
 called); the checker's `E034
@@ -888,3 +910,14 @@ first-version goal.
   line after all, trading one token a line for the diff readability a
   reviewer wants. The store makes this a renderer flag, not a language
   decision.
+- A construction gives every field, so a `rec` that mirrors a C struct of
+  twenty fields is built through a helper that names the few that matter
+  (`apps/clicker.g`, `rect`); a construction whose unnamed fields are zero
+  would read better against an ABI. Likewise a named constant: a protocol's
+  kinds are literals or globals today, and a global is writable.
+- The runtime's scene library (cell/scene.c) is one object: its font,
+  its ring and its channel share state that only `cell_scene_open` sets,
+  so a program that owns its channel in the language cannot borrow the
+  runtime's font and `apps/clicker.g` carries the glyph table. A font the
+  compositor holds, or a runtime function that gives the atlas's bytes,
+  removes the copy; the language changes nothing either way.

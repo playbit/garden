@@ -531,6 +531,103 @@ static void print_arg(struct emitter* em, uint32_t a) {
     eline(em, "%s(%s%s);", inst_need(em, inst_of_def(em, d), name), cast, v);
 }
 
+/* ---- conversions ----------------------------------------------------------- */
+
+/* The range of an integer type, as C literals and as values, for the check
+ * a conversion makes (lang.md 2: "u32 e" is e as a u32, or the cell ends). */
+struct irange {
+    uint32_t    t;
+    const char* lo;
+    const char* hi;
+    int64_t     lo_v;
+    uint64_t    hi_v;
+};
+
+static const struct irange iranges[] = {
+    { TY_INT, "(-9223372036854775807LL - 1)", "9223372036854775807", INT64_MIN, INT64_MAX },
+    { TY_I8, "-128", "127", -128, 127 },
+    { TY_I16, "-32768", "32767", -32768, 32767 },
+    { TY_I32, "(-2147483647 - 1)", "2147483647", INT32_MIN, INT32_MAX },
+    { TY_BYTE, "0", "255", 0, 255 },
+    { TY_U16, "0", "65535", 0, 65535 },
+    { TY_U32, "0", "4294967295", 0, UINT32_MAX },
+    { TY_U64, "0", "18446744073709551615", 0, UINT64_MAX },
+};
+
+static const struct irange* irange_of(uint32_t t) {
+    for (uint32_t i = 0; i < sizeof iranges / sizeof iranges[0]; i++) {
+        if (iranges[i].t == t) {
+            return &iranges[i];
+        }
+    }
+    return NULL;
+}
+
+/* int e, u32 e, float e: the number as the named type. Between integer
+ * types the value must be in the target's range, checked as the source's
+ * signedness reads it, and the cell ends at the site when it is not; to a
+ * float it is the nearest value, no check. */
+static void xconv(struct emitter* em, uint32_t n, char* out) {
+    uint32_t a = at(em, n)->b;
+    uint32_t to = ntype(em, n);
+    char     v[CX_MAX];
+    char     cb[CX_MAX];
+    char     init[CX_MAX + 64];
+    char     test[CX_MAX * 2 + 96];
+    char     name[40];
+    strcpy(out, "0");
+    if (a == 0 || to == TY_ERR) {
+        return;
+    }
+    uint32_t from = ntype(em, a);
+    xemit(em, a, v);
+    ctype(em, to, cb);
+    if (from == to) {
+        strcpy(out, v);
+        return;
+    }
+    if (type_is_float(to) || type_is_float(from)) {
+        snprintf(init, sizeof init, "(%s)%s", cb, v);
+        temp_init(em, to, init, out);
+        return;
+    }
+    const struct irange* f = irange_of(from);
+    const struct irange* t = irange_of(to);
+    if (f == NULL || t == NULL) {
+        return; /* reported by the checker */
+    }
+    test[0] = 0;
+    if (f->lo_v < 0) {
+        /* a signed source: below the target's floor, or above its ceiling */
+        if (t->lo_v > f->lo_v) {
+            snprintf(test, sizeof test, "(int64_t)%s >= %s", v, t->lo);
+        }
+        if (t->hi_v < (uint64_t)f->hi_v) {
+            char more[CX_MAX + 64];
+            snprintf(
+                more,
+                sizeof more,
+                "%s(int64_t)%s <= %s",
+                test[0] != 0 ? " && " : "",
+                v,
+                t->hi_v <= (uint64_t)INT64_MAX ? t->hi : "9223372036854775807");
+            strncat(test, more, sizeof test - strlen(test) - 1);
+        }
+    } else if (t->hi_v < f->hi_v) {
+        snprintf(test, sizeof test, "(uint64_t)%s <= %s", v, t->hi);
+    }
+    if (test[0] != 0) {
+        tok_cstr(em, at(em, at(em, n)->a)->tok, name);
+        snprintf(init, sizeof init, "%s out of range", name);
+        eline(em, "if (!(%s)) {", test);
+        em->indent++;
+        emit_fail(em, init);
+        eclose(em);
+    }
+    snprintf(init, sizeof init, "(%s)%s", cb, v);
+    temp_init(em, to, init, out);
+}
+
 /* ---- builtins ------------------------------------------------------------- */
 
 static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
@@ -557,8 +654,10 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
                 xdrop(em, n);
             }
             return;
-        case SB_ENDPOINT:
-        case SB_DECODE:   refuse(em, E_ACTOR, "Actor", "%s (A7)", bi->name); return;
+        case SB_ENDPOINT: xendpoint(em, n, out); return;
+        case SB_DECODE:   xdecode(em, n, out); return;
+        case SB_LOAD:     xload(em, n, out); return;
+        case SB_CONV:     xconv(em, n, out); return;
         case SB_EMPTY:    xempty(em, n, out); return;
         default:          break;
     }
@@ -597,7 +696,20 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         return;
     }
     if (strcmp(bi->name, "sendraw") == 0) {
-        refuse(em, E_ACTOR, "Actor", "sendraw (A7)");
+        xsendraw(em, n, out);
+        return;
+    }
+    if (strcmp(bi->name, "store") == 0) {
+        xstore(em, n);
+        return;
+    }
+    if (strcmp(bi->name, "sha256") == 0) {
+        xsha256(em, n, out);
+        return;
+    }
+    if (strcmp(bi->name, "encode") == 0) {
+        /* always a new arr byte, built where it goes (lang/cstack.c vemit_call) */
+        check_error(em->ck, 8, "Type", "encode in a fixed-size position"); /* a bug */
         return;
     }
     if (strcmp(bi->name, "send") == 0) {

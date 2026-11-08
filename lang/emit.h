@@ -127,6 +127,8 @@ struct emitter {
     uint32_t bind_node;          /* the node lang/roots.c keyed the next binding's item by */
     uint32_t seen[REFUSALS_MAX]; /* hashes of the refusals printed, each once */
     uint8_t  dropfn[TYPES_MAX];  /* the type's g_drop function was emitted */
+    uint8_t  okfn[TYPES_MAX];    /* its g_ok function (lang/cmsg.c) */
+    uint8_t  checkfn[TYPES_MAX]; /* its g_check function */
     uint8_t  cap_drop;           /* g_cap_drop was emitted */
     uint8_t  rt_protos;          /* the runtime's drop prototypes were emitted */
     /* coroutines (lang/cco.c) */
@@ -365,6 +367,32 @@ void emit_for_chan(struct emitter* em, uint32_t n);
 int vemit_co(struct emitter* em, uint32_t n, const char* dst, uint32_t want);
 /* The try message of a send or recv: "send on a closed channel". */
 void try_fail(struct emitter* em, uint32_t v);
+
+/* ---- lang/cmsg.c ---------------------------------------------------------- */
+
+/* The tag of a message type in the generated table (lang.md 3: the T of a
+ * wchan T, an rchan T, decode T, encode or store), from 1; 0 for none. */
+uint32_t msg_tag(struct emitter* em, uint32_t t);
+/* Whether a value of t crosses a Channel of sv: fixed-size and flat with no
+ * handle, or an arr of such elements, whose length is the message's size.
+ * elem gets the element's C size expression for an arr, "" otherwise. When
+ * report is set a type that cannot is refused with the step that brings
+ * it (A7). */
+int msg_sv_ok(struct emitter* em, uint32_t t, char* elem, int report);
+/* g_check_<tname>(p, n): whether n bytes at p are a value of t (lang.md 3:
+ * framing, every tag, every length, every link); emitted once into the
+ * declarations; the name into buf. */
+const char* check_fn(struct emitter* em, uint32_t t, char* buf);
+/* The message table and g_msg_ok into the declarations (lang/crt.c). */
+void emit_msg_table(struct emitter* em);
+/* The forms over bytes and the boot channel (lang.md 2, "The ABI, generated"). */
+void xendpoint(struct emitter* em, uint32_t n, char* out);
+void xdecode(struct emitter* em, uint32_t n, char* out);
+void xencode(struct emitter* em, uint32_t n, const char* dst); /* into the arr byte at dst */
+void xsendraw(struct emitter* em, uint32_t n, char* out);
+void xstore(struct emitter* em, uint32_t n);
+void xload(struct emitter* em, uint32_t n, char* out);
+void xsha256(struct emitter* em, uint32_t n, char* out);
 
 /* ---- lang/crt.c ----------------------------------------------------------- */
 

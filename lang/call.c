@@ -339,6 +339,107 @@ static int is_printable(struct checker* ck, uint32_t t) {
         || type_fits(ck, t, type_new(ck, TY_VIEW, TY_BYTE, 0), 0);
 }
 
+/* The gift of sendraw crosses to sv with the rights of its kind (lang.md 2,
+ * "The ABI, generated"): a Memory capability with READ and WRITE, a wchan
+ * with SEND, an rchan with RECV, a Channel capability with both. Decision:
+ * a cap Any says no kind, so it is refused unless it is None. */
+static void check_gift(struct checker* ck, uint32_t args) {
+    uint32_t g = args;
+    for (uint32_t i = 0; i < 2 && g != 0; i++) {
+        g = at(ck, g)->next;
+    }
+    if (g == 0 || (at(ck, g)->kind == N_NAME && tok_is(ck, at(ck, g)->tok, "None"))) {
+        return;
+    }
+    uint32_t t = ck->ntype[g];
+    if (ck->types[t].kind == TY_OPT) {
+        t = ck->types[t].a;
+    }
+    if (ck->types[t].kind == TY_CAP && ck->types[t].a == CAP_ANY) {
+        check_error(
+            ck, 8, "Type", "sendraw's gift needs a capability of a known kind, got cap Any");
+    }
+}
+
+/* A scalar's name as a function is the checked conversion to it (lang.md 2):
+ * int e, u32 e, float e. Decision: the name rather than a word like "as",
+ * since it reads as Go's uint32(x) and costs no keyword; the value must be
+ * in the target's range or the cell ends. The argument takes the target as
+ * its context, so a literal is typed by it; a float becomes an integer only
+ * through trunc. */
+static uint32_t check_conv(struct checker* ck, uint32_t name, uint32_t args) {
+    uint32_t to = resolve_type_name(ck, name);
+    char     buf[TYPE_STR_MAX];
+    if (count_list(ck, args) != 1) {
+        check_error(
+            ck,
+            9,
+            "Arity",
+            "%.*s takes 1 argument, got %u",
+            tok_len(ck, name),
+            tok_text(ck, name),
+            count_list(ck, args));
+        return TY_ERR;
+    }
+    uint32_t from = check_expr(ck, args, to, 0, NULL);
+    if (from == TY_ERR || to == TY_ERR) {
+        return TY_ERR;
+    }
+    if (!type_is_numeric(from)) {
+        check_error(
+            ck,
+            8,
+            "Type",
+            "%.*s takes a number, got %s",
+            tok_len(ck, name),
+            tok_text(ck, name),
+            type_str(ck, from, buf));
+        return TY_ERR;
+    }
+    if (type_is_float(from) && !type_is_float(to)) {
+        check_error(
+            ck,
+            8,
+            "Type",
+            "%.*s of a float: trunc is the conversion",
+            tok_len(ck, name),
+            tok_text(ck, name));
+        return TY_ERR;
+    }
+    return to;
+}
+
+/* load T bytes off -> T: a number of type T read from the bytes at off
+ * (lang.md 2). Decision: load takes a number type, since a record read
+ * from bytes is decoded, which verifies it, and a number needs no check. */
+static uint32_t check_load(struct checker* ck, uint32_t args) {
+    uint32_t c = args;
+    uint32_t t = type_from_exprs(ck, &c);
+    uint32_t view = type_new(ck, TY_VIEW, TY_BYTE, 0);
+    char     buf[TYPE_STR_MAX];
+    if (t != TY_ERR && !type_is_numeric(t)) {
+        check_error(ck, 8, "Type", "load takes a number type, got %s", type_str(ck, t, buf));
+        t = TY_ERR;
+    }
+    if (c == 0 || at(ck, c)->next == 0) {
+        check_error(ck, 9, "Arity", "load takes a type, the bytes and an offset");
+        return TY_ERR;
+    }
+    uint32_t bt = check_expr(ck, c, view, 0, NULL);
+    if (!type_fits(ck, bt, view, 0)) {
+        type_error(ck, view, bt);
+    }
+    c = at(ck, c)->next;
+    uint32_t ot = check_expr(ck, c, TY_INT, 0, NULL);
+    if (!type_fits(ck, ot, TY_INT, 0)) {
+        type_error(ck, TY_INT, ot);
+    }
+    if (at(ck, c)->next != 0) {
+        check_error(ck, 9, "Arity", "load has too many arguments");
+    }
+    return t;
+}
+
 static uint32_t call_builtin(
     struct checker* ck, uint32_t s, uint32_t n, uint32_t expected, uint32_t flags) {
     const struct builtin* bi = sys_at(s);
@@ -350,11 +451,16 @@ static uint32_t call_builtin(
             uint32_t bindings[FN_VARS_MAX] = { 0 };
             uint32_t saved_var_def = ck->var_def;
             ck->var_def = 0;
-            check_args(ck, args, ck->sys_sig[s - 1], bindings, NULL, NULL, name, 0);
+            int      ok = check_args(ck, args, ck->sys_sig[s - 1], bindings, NULL, NULL, name, 0);
             uint32_t r = call_result(ck, ck->sys_sig[s - 1], bindings, expected, name);
             ck->var_def = saved_var_def;
+            if (ok && strcmp(bi->name, "sendraw") == 0) {
+                check_gift(ck, args);
+            }
             return r;
         }
+        case SB_LOAD: return check_load(ck, args);
+        case SB_CONV: return check_conv(ck, name, args);
         case SB_PRINT:
             if (!(flags & X_STMT)) {
                 check_error(ck, 8, "Type", "print is a statement");

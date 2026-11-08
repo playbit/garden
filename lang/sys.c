@@ -26,6 +26,22 @@ static const struct builtin builtins[] = {
                                              toward zero, since the prelude's float printer needs
                                              it; out of range ends the cell */
     { "sendraw", "cap Channel, view byte, opt cap Any -> bool", SB_NONE },
+    /* bytes (lang.md 2, "The ABI, generated"; docs/lang_plan.md A6c) */
+    { "encode", "T -> arr byte", SB_NONE },    /* a flat value's bytes: the inverse of decode */
+    { "store", "view byte, int, T", SB_NONE }, /* store bytes off v: v's bytes at off, checked */
+    { "load", "", SB_LOAD },                   /* load T bytes off -> T: a number at off */
+    { "sha256", "view byte -> fix 32 byte", SB_NONE }, /* lib/sha256.c: the content address */
+    /* conversions (lang.md 2): a scalar's name is the checked conversion to it */
+    { "int", "", SB_CONV },
+    { "byte", "", SB_CONV },
+    { "float", "", SB_CONV },
+    { "i8", "", SB_CONV },
+    { "i16", "", SB_CONV },
+    { "i32", "", SB_CONV },
+    { "u16", "", SB_CONV },
+    { "u32", "", SB_CONV },
+    { "u64", "", SB_CONV },
+    { "f32", "", SB_CONV },
     /* channels (lang.md 4) */
     { "send", "wchan T, T -> bool", SB_NONE },
     { "recv", "rchan T -> opt T", SB_NONE },
@@ -107,6 +123,14 @@ static uint32_t sig_type(struct checker* ck, const char** s) {
         if (word_is(word, len, cons[i].word)) {
             return type_new(ck, cons[i].kind, sig_type(ck, s), 0);
         }
+    }
+    if (word_is(word, len, "fix")) {
+        len = sig_word(s, &word);
+        uint32_t count = 0;
+        for (uint32_t i = 0; i < len; i++) {
+            count = count * 10 + (uint32_t)(word[i] - '0');
+        }
+        return type_new(ck, TY_FIX, sig_type(ck, s), count);
     }
     if (word_is(word, len, "cap")) {
         len = sig_word(s, &word);

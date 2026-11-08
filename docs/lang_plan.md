@@ -97,7 +97,8 @@ lang/cexpr.c      the expressions and statements as C
 lang/ccall.c      the calls, the inlined blocks, the builtins and the sys surface
 lang/cstack.c     the variable-size values on their data stacks
 lang/cco.c        the coroutine forms as C: the roots as state machines, go, await, the channel ops
-lang/crt.c        the generated runtime: the frames, the channels, the scheduler
+lang/cmsg.c       messages and bytes as C: endpoint, decode and its generated checks, encode, sendraw, store, load, sha256
+lang/crt.c        the generated runtime: the frames, the channels, the scheduler, sv's endpoint
 lang/sys.c        the sys surface: op name to signature
 lang/lib/prelude.g   what print expands to, and what the third app needs
 lang/test.sh      runs lang/test/*.g
@@ -117,7 +118,7 @@ milestones.
 
 ```mermaid
 flowchart LR
-  A1["A1 front end, renderer"] --> A2["A2 checker"] --> A3["A3 stacks and roots"] --> A4["A4 C emission, hello"] --> A5["A5 growable values"] --> A6["A6 coroutines, channels in a cell"] --> A6b["A6b handles, stacks per coroutine, any value sent"] --> A7["A7 actors across cells"] --> A9["A9 raw, the runtime in the language"]
+  A1["A1 front end, renderer"] --> A2["A2 checker"] --> A3["A3 stacks and roots"] --> A4["A4 C emission, hello"] --> A5["A5 growable values"] --> A6["A6 coroutines, channels in a cell"] --> A6b["A6b handles, stacks per coroutine, any value sent"] --> A6c["A6c the second app#59; the boot channel, bytes"] --> A7["A7 actors across cells"] --> A9["A9 raw, the runtime in the language"]
   B1["B1 data stacks in cell/"] --> A5
   B2["B2 mailbox Channels, SPAWN"] --> A7
   M2["M2 persistent blocks"] --> A8["A8 persistent roots"]
@@ -481,6 +482,57 @@ nothing under `cell/` or `sv/` moves.
   1 MiB fill inside a coroutine (`apps/cogrow.g`) against `apps/grow.g`.
   `apps/stacksout.g` runs out of stacks on the 64th `go`.
 
+### A6c The second app: the boot channel and the forms over bytes
+
+Done 2026-11-08. The step the plan said the first version was built for:
+the second app, written to find what the language lacks for a real
+program. The app is `apps/clicker.g`, the twin of `apps/clicker.c`
+(docs/m5.md 6), a compositor client that speaks the protocol of
+`cell/scene.h` itself: its messages are `rec`s whose layout is the C
+structs', sent as their bytes on the boot channel and received as bytes
+decoded per kind, and its ring of node records is a Memory object written
+in the language. Nothing under `cell/` or `sv/` changed; what moved out
+of A7 is below, and what A7 still owes.
+
+- **Builds:** `endpoint T`, the boot channel typed, its handles marked as
+  `sv`'s in the generated runtime (`G_SV_HANDLE`, the bit A7's note asked
+  for), so `send` is one `MSG_SEND` and `recv` the scheduler's first
+  producer of `WAIT`: each event of the completion queue handed to the
+  coroutine waiting on its endpoint, verified by a check the compiler
+  generates per message type (`lang/cmsg.c`), copied into the receiver's
+  binding and released; a malformed message dropped and counted. `decode
+  T` with the same checks; `encode v`, its inverse; `sendraw` with the
+  gift's rights by its kind; `store` and `load`, typed and bounds-checked
+  accesses into bytes, a store a release (`dmb ish` first); `sha256`;
+  the conversions `int e`, `u32 e`, `float e`, checked, which a C ABI's
+  widths made unavoidable; `arr E` as a message whose length is the
+  message's size, so a C peer's payload is an `arr byte`.
+- **Observable:** `./run.sh compositor=0 input=apps/clicker.input
+  frames=250 _build/apps/compositor.bin _build/apps/clicker.g.bin` prints
+  the C clicker's transcript on the same script and its frames hash the
+  same; `lang/test/build_bytes.g`, `build_bytes_later.g`, `err_bytes.g`
+  and `err_bytes_flat.g`; lang.md 2's answering cell builds.
+- **Measured:** docs/measurements.md, "lang A6c": the transcript and the
+  frame hashes of the twin against the C clicker, the exit counts, the
+  `WAIT`s per frame, the two sources' sizes; hello untouched, since
+  `cell/` and the ring path did not change.
+- **Findings, in brief** (the PR has them in full): the language's own
+  layout rules let a `rec` mirror a C struct exactly, and `encode`,
+  `decode`, `store` and `load` were the missing bridge between values and
+  bytes; a `rec` of twenty fields is constructed in full, so a helper
+  names the few that matter; there are no integer conversions, which a
+  C ABI's `u32` and `i32` fields need everywhere; a C protocol's messages
+  share a leading kind word and cannot be one `enum`, whose layout is a
+  byte tag, so they are decoded per kind after `load` reads the word; the
+  capability of a message is beside its bytes on this ABI, so `sendraw`
+  carries it and the typed descriptor path waits for B2; `if` as a
+  positional field needs parentheses; the runtime's font is behind
+  `cell_scene_open`, so the twin carries the glyph table (lang.md 8);
+  `consume` did not see through `Some`, so `let o = Some tx` dropped `tx`
+  twice (fixed here).
+- **Deletes:** the `E029` refusals of `endpoint`, `decode` and `sendraw`,
+  with `check_conc.g`'s lines for them.
+
 ### B2 Mailbox Channels and SPAWN
 
 Tier A, `cell/sys.h` and `sv`, high blast radius: the ABI. It is a
@@ -524,14 +576,18 @@ milestone of its own in docs/project.md 6, placed by Rasmus, with a note like
 - **Measured:** ping and pong's round trips against the C twins; a
   message between two coroutines in one cell against A6's 17 ns, which
   decides whether the in-cell path stays.
-- **From A6 and A6b:** a handle inside a cell is the int64 index of the
-  cell's channel table (lang/crt.c), so A7 has to tell it from an `sv`
-  handle (the sign, or a bit) at every `send`, `recv`, `drop`, `clone`
-  and `select`; the scheduler's `WAIT` branch has no producer yet and
-  `g_event_waiters` is where a coroutine waiting on a message counts
-  itself; a message that crosses cells is bounded by `sv`'s page until
-  `move` lands; and a channel's two handles, holder counts and drop are
-  A6b's, which the mailbox's capabilities mirror with SEND and RECV.
+- **From A6 to A6c:** a handle of `sv`'s carries `G_SV_HANDLE` and the
+  runtime's `send`, `recv`, `drop` and `clone` take its path (A6c), and
+  `select` on one is refused at runtime until the mailbox; the
+  scheduler's `WAIT` branch has its producer and reads the queue in
+  order, so a message on an endpoint no coroutine receives on heads the
+  queue until B2's per-endpoint pull; a message type with a capability
+  field crosses no Channel of `sv` yet, since this ABI carries the one
+  capability beside the bytes (`sendraw`), so the descriptors A3 computes
+  wait here for the mailbox; a message that crosses cells is bounded by
+  `sv`'s page until `move` lands; and a channel's two handles, holder
+  counts and drop are A6b's, which the mailbox's capabilities mirror with
+  SEND and RECV.
 - **Deletes:** the C `apps/ping`, `apps/pong`, `apps/channel`,
   `apps/readonly`, with the rest once the language is stable (section 1).
 

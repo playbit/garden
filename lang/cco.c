@@ -514,12 +514,12 @@ void xsend(struct emitter* em, uint32_t n, char* out) {
     if (varsize(em, elem)) {
         snprintf(slot, sizeof slot, "%s", val); /* the pointer: its value stays put while parked */
         value_size(em, elem, slot, sz);
-        snprintf(init, sizeof init, "g_send(%s, %s, %s)", c, slot, sz);
+        snprintf(init, sizeof init, "g_send(%s, %s, %s, %u)", c, slot, sz, msg_tag(em, elem));
     } else {
         coerce(em, val, ntype(em, v), elem, val);
         temp_init(em, elem, val, slot);
         value_size(em, elem, slot, sz);
-        snprintf(init, sizeof init, "g_send(%s, &%s, %s)", c, slot, sz);
+        snprintf(init, sizeof init, "g_send(%s, &%s, %s, %u)", c, slot, sz, msg_tag(em, elem));
     }
     consume(em, v);
     temp_c(em, "int", init, r);
@@ -550,7 +550,7 @@ void xrecv(struct emitter* em, uint32_t n, char* out) {
     xemit(em, ch, c);
     temp_new(em, t, out);
     eline(em, "memset(&%s, 0, sizeof %s);", out, out);
-    snprintf(init, sizeof init, "g_recv(%s, &%s.v)", c, out);
+    snprintf(init, sizeof init, "g_recv(%s, &%s.v, %u)", c, out, msg_tag(em, ty(em, t)->a));
     temp_c(em, "int", init, r);
     park_glue(em, r, "g_recv_resume(co)");
     eline(em, "%s.tag = (uint8_t)%s;", out, r);
@@ -558,10 +558,12 @@ void xrecv(struct emitter* em, uint32_t n, char* out) {
 
 /* A recv parked with dst as where the value goes: r says Some or None. */
 static void recv_into(struct emitter* em, uint32_t call, const char* dst, char* r) {
-    char c[CX_MAX];
-    char init[CX_MAX * 2 + 32];
+    char     c[CX_MAX];
+    char     init[CX_MAX * 2 + 32];
+    uint32_t ct = ntype(em, at(em, call)->b);
+    uint32_t elem = ty(em, ct)->kind == TY_RCHAN ? ty(em, ct)->a : TY_ERR;
     xemit(em, at(em, call)->b, c);
-    snprintf(init, sizeof init, "g_recv(%s, %s)", c, dst);
+    snprintf(init, sizeof init, "g_recv(%s, %s, %u)", c, dst, msg_tag(em, elem));
     temp_c(em, "int", init, r);
     park_glue(em, r, "g_recv_resume(co)");
 }
@@ -712,10 +714,10 @@ void emit_for_chan(struct emitter* em, uint32_t n) {
     uint32_t body_mark = scope_mark(em);
     if (varsize(em, elem)) {
         declare_stack_local(em, e->tok, NULL, elem, n, slot);
-        snprintf(init, sizeof init, "g_recv(%s, %s)", c, slot);
+        snprintf(init, sizeof init, "g_recv(%s, %s, %u)", c, slot, msg_tag(em, elem));
     } else {
         temp_new(em, elem, slot);
-        snprintf(init, sizeof init, "g_recv(%s, &%s)", c, slot);
+        snprintf(init, sizeof init, "g_recv(%s, &%s, %u)", c, slot, msg_tag(em, elem));
     }
     temp_c(em, "int", init, r);
     park_glue(em, r, "g_recv_resume(co)");

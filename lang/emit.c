@@ -1060,6 +1060,7 @@ static void emit_prologue(struct emitter* em) {
         "/* %s, emitted by lang build (docs/lang_plan.md A4, A5, A6, A6b). Do not edit. */\n"
         "#include \"cell/sys.h\"\n"
         "#include \"cell/cell.h\"\n"
+        "#include \"lib/sha256.h\"\n"
         "\n"
         "#define G_FAIL(msg) \\\n"
         "    do { \\\n"
@@ -1109,6 +1110,64 @@ static void emit_prologue(struct emitter* em) {
         "}\n"
         "\n",
         em->path);
+    ebuf_put(
+        &em->types,
+        "/* The boot info, for endpoint (lang.md 2); the messages decode or a recv\n"
+        " * found malformed, dropped and counted (lang.md 4). */\n"
+        "static const struct sys_boot_info* g_boot __attribute__((unused));\n"
+        "static uint64_t                    g_malformed __attribute__((unused));\n"
+        "\n"
+        "/* A handle of a Channel endpoint sv gave the cell (endpoint, lang.md 4) is\n"
+        " * told from a channel of the cell's own table by this bit (lang/crt.c);\n"
+        " * the handle sv knows is the rest. */\n"
+        "#define G_SV_HANDLE ((int64_t)1 << 62)\n"
+        "\n"
+        "static inline __attribute__((unused)) int g_is_sv(int64_t h) {\n"
+        "    return (h & G_SV_HANDLE) != 0;\n"
+        "}\n"
+        "\n"
+        "/* MSG_SEND of n bytes at p on the endpoint h, with the capability cap and\n"
+        " * rights when cap is not 0: send on a wchan of sv and sendraw (lang.md 2).\n"
+        " * The bytes go through RAM when they lie elsewhere, as g_write's do, and\n"
+        " * a channel handle given away is the endpoint sv knows. 1 sent; 0 when\n"
+        " * the peer's queue is full (Decision: the one failure a program sees, as\n"
+        " * a closed channel's false); anything else is a bug and ends the cell. */\n"
+        "static __attribute__((unused)) int g_sv_send(\n"
+        "    int64_t h, const void* p, int64_t n, int64_t cap, uint64_t rights) {\n"
+        "    if (!g_is_sv(h)) {\n"
+        "        G_FAIL(\"send: a channel of the cell has no peer in sv (B2)\\n\");\n"
+        "    }\n"
+        "    if (n < 0 || n > (int64_t)SYS_MSG_MAX) {\n"
+        "        G_FAIL(\"send: a message larger than SYS_MSG_MAX\\n\");\n"
+        "    }\n"
+        "    if ((rights & (SYS_RIGHT_SEND | SYS_RIGHT_RECV)) != 0) {\n"
+        "        if (!g_is_sv(cap)) {\n"
+        "            G_FAIL(\"send: a channel of the cell cannot be sent (B2)\\n\");\n"
+        "        }\n"
+        "        cap &= ~G_SV_HANDLE;\n"
+        "    }\n"
+        "    uint64_t a = (uint64_t)(uintptr_t)p;\n"
+        "    if (n != 0 && (a < SYS_CELL_RAM_IPA || a + (uint64_t)n > SYS_CELL_RAM_END)) {\n"
+        "        memcpy(g_bounce, p, (size_t)n);\n"
+        "        p = g_bounce;\n"
+        "    }\n"
+        "    int64_t r = hcall(\n"
+        "        SYS_OP_MSG_SEND,\n"
+        "        (uint64_t)(h & ~G_SV_HANDLE),\n"
+        "        (uint64_t)(uintptr_t)p,\n"
+        "        (uint64_t)n,\n"
+        "        (uint64_t)cap,\n"
+        "        cap != 0 ? rights : 0,\n"
+        "        0);\n"
+        "    if (r == 0) {\n"
+        "        return 1;\n"
+        "    }\n"
+        "    if (r == SYS_E_FULL) {\n"
+        "        return 0;\n"
+        "    }\n"
+        "    G_FAIL(\"send: refused by sv\\n\");\n"
+        "}\n"
+        "\n");
     ebuf_printf(
         &em->types,
         "/* The data stacks (docs/lang.md 3, docs/stacks.md): stack k's base, where\n"
@@ -1184,7 +1243,7 @@ static void emit_main(struct emitter* em, uint32_t d) {
     fr->result = TY_UNIT;
     eline(em, "void cell_main(const struct sys_boot_info* boot) {");
     em->indent++;
-    eline(em, "(void)boot;");
+    eline(em, "g_boot = boot;");
     emit_globals(em);
     uint32_t g = inst_of_def(em, d);
     if (em->co->conc) {
@@ -1545,8 +1604,20 @@ void handle_drops(struct emitter* em, uint32_t from) {
 
 void consume(struct emitter* em, uint32_t n) {
     uint32_t m = n;
-    while (at(em, m)->kind == N_PREFIX && em->ck->u->toks[at(em, m)->tok].kind == T_TRY) {
-        m = at(em, m)->a;
+    /* through try, and through Some: the opt takes the value (lang/roots.c
+     * walk_call), so the binding inside it moved */
+    for (uint32_t depth = 0; depth <= PARSE_DEPTH_MAX; depth++) {
+        const struct node* e = at(em, m);
+        if (e->kind == N_PREFIX && em->ck->u->toks[e->tok].kind == T_TRY) {
+            m = e->a;
+        } else if (
+            e->kind == N_CALL && at(em, e->a)->kind == N_NAME
+            && tok_is(em->ck, at(em, e->a)->tok, "Some") && e->b != 0)
+        {
+            m = e->b;
+        } else {
+            break;
+        }
     }
     if (at(em, m)->kind != N_NAME || em->ck->u->toks[at(em, m)->tok].kind != T_LOWER) {
         return;

@@ -25,7 +25,7 @@
 #define FN_PARAMS_MAX 32u                   /* parameters of one function */
 #define FN_BLOCKS_MAX 4u                    /* block parameters of one function */
 #define VARIANTS_MAX  256u                  /* variants of one enum, and arms of one match */
-#define SYS_MAX       32u                   /* builtins, lang/sys.c */
+#define SYS_MAX       64u                   /* builtins, lang/sys.c */
 #define TYPE_STR_MAX  256u                  /* a type in a message */
 
 /* ---- types (lang/types.c) --------------------------------------------- */
@@ -304,7 +304,9 @@ enum sys_special {
     SB_SLEEP,
     SB_EMPTY,
     SB_CLONE, /* clone h: a second handle with the same right (lang.md 4) */
-    SB_DROP   /* drop h: the handle's early drop, which ends its binding */
+    SB_DROP,  /* drop h: the handle's early drop, which ends its binding */
+    SB_LOAD,  /* load T bytes off -> T: a number read from bytes (lang.md 2) */
+    SB_CONV   /* int e, u32 e, ...: a number as another width, checked (lang.md 2) */
 };
 
 struct builtin {

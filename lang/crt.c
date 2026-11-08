@@ -34,12 +34,29 @@
  *  - The scheduler. A run queue of frame indices; the coroutine at its
  *    head runs until it returns, by one switch on its tag; a coroutine
  *    that returns with its status still running has finished. When the
- *    queue is empty: a coroutine waiting on a completion-queue event (none
- *    yet; A7's messages are the first) means one WAIT, then the events are
- *    handed out; otherwise every coroutine is asleep and the cell ends
- *    with a report naming each and what it waits on, as Go reports its
- *    goroutines, with exit status 2 (Decision). main is the first
- *    coroutine and its return ends the cell with 0, as exit does.
+ *    queue is empty: a coroutine waiting on a completion-queue event (a
+ *    recv on an endpoint sv gave the cell, lang/cmsg.c) means one WAIT
+ *    when the queue is empty, then the events are handed out, each to the
+ *    coroutine waiting on its endpoint, read in place and released;
+ *    otherwise every coroutine is asleep and the cell ends with a report
+ *    naming each and what it waits on, as Go reports its goroutines, with
+ *    exit status 2 (Decision). main is the first coroutine and its return
+ *    ends the cell with 0, as exit does.
+ *  - sv's Channels. A handle from endpoint carries G_SV_HANDLE (lang/emit.c):
+ *    send on it is one MSG_SEND of the value's bytes, an arr's elements
+ *    alone, which completes at once or is false when the peer's queue is
+ *    full; recv takes the next message on its endpoint from the
+ *    completion queue, verified by the type's check (g_msg_ok) and copied
+ *    into the receiver's binding, or parks for the scheduler's WAIT; a
+ *    malformed message is dropped and counted, never a panic (lang.md 4).
+ *    Decision: the queue is read in order, so an event that is not a
+ *    message is released and counted, and a message on an endpoint no
+ *    coroutine receives on stays at the head for its receiver's next recv;
+ *    when nothing was delivered and such a message heads the queue, the
+ *    cell ends with a message, since a WAIT would return at once forever.
+ *    Decision: clone and drop of these handles count nothing, since the
+ *    endpoint is the cell's for its life on this ABI; select on one is
+ *    refused at runtime; both are B2's with the mailbox.
  *
  * Nothing is iterated in address order: queues are indices, and the
  * report walks the table from 1. Decisions are marked "Decision:". */
@@ -93,6 +110,9 @@ static void rt_tables(struct emitter* em) {
         "enum { G_FREE, G_READY, G_RUNNING, G_WAIT_CHAN, G_WAIT_SELECT, G_WAIT_TASK, "
         "G_WAIT_EVENT, G_DONE };\n"
         "\n"
+        "static void g_put_u64(uint64_t v);\n"
+        "static void g_put_s(const char* s);\n"
+        "\n"
         "/* One case a coroutine waits on: a node of a channel's queue, numbered\n"
         " * co * G_WAIT_MAX + k; 0 ends a queue, since coroutine 0 is none. */\n"
         "struct g_wait {\n"
@@ -116,6 +136,10 @@ static void rt_tables(struct emitter* em) {
         "    int32_t  awaiter;  /* the coroutine awaiting this one, or 0 */\n"
         "    int32_t  fired;    /* the case completed while parked: -1 none, -2 a close */\n"
         "    int64_t  task;     /* G_WAIT_TASK: the handle awaited */\n"
+        "    int64_t  ev;       /* G_WAIT_EVENT: the endpoint sv knows, and where the value goes "
+        "*/\n"
+        "    void*    evdst;\n"
+        "    uint32_t evtag;    /* the message type's tag (g_msgs) */\n"
         "    uint32_t nwait;    /* the cases registered */\n"
         "    struct g_wait w[G_WAIT_MAX];\n"
         "    union {\n");
@@ -153,7 +177,9 @@ static void rt_tables(struct emitter* em) {
         "static int32_t       g_runq;\n"
         "static int32_t       g_runq_tail;\n"
         "static int32_t       g_current;       /* the coroutine running, 0 between */\n"
-        "static uint32_t      g_event_waiters; /* in G_WAIT_EVENT: none yet */\n"
+        "static uint32_t      g_event_waiters; /* in G_WAIT_EVENT */\n"
+        "static uint64_t g_waits __attribute__((unused));          /* WAITs the scheduler made */\n"
+        "static uint64_t g_events_dropped __attribute__((unused)); /* not messages: released */\n"
         "/* The data stacks in use, one bit each: the static ones from the start. */\n"
         "static uint64_t g_stack_used =\n"
         "    G_STATIC_STACKS >= 64 ? ~(uint64_t)0 : ((uint64_t)1 << G_STATIC_STACKS) - 1;\n"
@@ -458,6 +484,119 @@ static void rt_queues(struct emitter* em) {
         "\n");
 }
 
+/* sv's Channels (lang/cmsg.c): the events of the completion queue handed to
+ * the coroutines receiving on their endpoints. */
+static void rt_events(struct emitter* em) {
+    dput(
+        em,
+        "/* A message's payload into the receiver's binding when it is a value of\n"
+        " * the type, per the message table: an arr's length is the message's size.\n"
+        " * A capability that came with it has no field to land in on this ABI\n"
+        " * (lang/cmsg.c), so it is retired and the message counts as malformed. */\n"
+        "static int g_sv_take(const struct sys_event* e, void* dst, uint32_t tag) {\n"
+        "    const struct g_msgt* m = &g_msgs[tag];\n"
+        "    if (e->cap != 0) {\n"
+        "        (void)hcall(SYS_OP_CAP_DROP, e->cap, 0, 0, 0, 0, 0);\n"
+        "        g_malformed++;\n"
+        "        return 0;\n"
+        "    }\n"
+        "    if (!g_msg_ok(tag, e->payload, (int64_t)e->size)) {\n"
+        "        g_malformed++;\n"
+        "        return 0;\n"
+        "    }\n"
+        "    if (m->elem != 0) {\n"
+        "        *(int64_t*)dst = (int64_t)e->size / m->elem;\n"
+        "        memcpy((int64_t*)dst + 1, e->payload, e->size);\n"
+        "    } else {\n"
+        "        memcpy(dst, e->payload, e->size);\n"
+        "    }\n"
+        "    return 1;\n"
+        "}\n"
+        "\n"
+        "/* recv on an endpoint of sv: the next message on it, when the queue holds\n"
+        " * one at its head (events that are not messages are released on the way),\n"
+        " * else parked for the scheduler's WAIT. 1 Some, 0 None (canceled), 2 parked.\n"
+        " * Bound: the queue holds at most SYS_CQ_ENTRIES events. */\n"
+        "static int g_sv_recv(int64_t ep, void* dst, uint32_t tag) {\n"
+        "    for (;;) {\n"
+        "        const struct sys_event* e = cell_event_next();\n"
+        "        if (e == (const struct sys_event*)0) {\n"
+        "            break;\n"
+        "        }\n"
+        "        if (e->kind != SYS_EVENT_MESSAGE) {\n"
+        "            g_events_dropped++;\n"
+        "            cell_event_done();\n"
+        "            continue;\n"
+        "        }\n"
+        "        if (e->endpoint != (uint64_t)ep) {\n"
+        "            break; /* another endpoint's: it waits there for its receiver */\n"
+        "        }\n"
+        "        int ok = g_sv_take(e, dst, tag);\n"
+        "        cell_event_done();\n"
+        "        if (ok) {\n"
+        "            return 1;\n"
+        "        }\n"
+        "    }\n"
+        "    struct g_co* me = &g_cos[g_current];\n"
+        "    if (me->canceled) {\n"
+        "        return 0;\n"
+        "    }\n"
+        "    me->nwait = 0;\n"
+        "    me->ev = ep;\n"
+        "    me->evdst = dst;\n"
+        "    me->evtag = tag;\n"
+        "    me->fired = -1;\n"
+        "    me->status = G_WAIT_EVENT;\n"
+        "    g_event_waiters++;\n"
+        "    return 2;\n"
+        "}\n"
+        "\n"
+        "/* After a WAIT: each event at the head of the queue to the coroutine\n"
+        " * waiting on its endpoint, the lowest slot first, until the queue is empty\n"
+        " * or heads with a message nobody waits for, which its receiver's next recv\n"
+        " * takes. Nothing delivered and such a message at the head would make the\n"
+        " * next WAIT return at once forever, so the cell ends instead (Decision). */\n"
+        "static void g_sv_dispatch(void) {\n"
+        "    int delivered = 0;\n"
+        "    for (;;) {\n"
+        "        const struct sys_event* e = cell_event_next();\n"
+        "        if (e == (const struct sys_event*)0) {\n"
+        "            return;\n"
+        "        }\n"
+        "        if (e->kind != SYS_EVENT_MESSAGE) {\n"
+        "            g_events_dropped++;\n"
+        "            cell_event_done();\n"
+        "            continue;\n"
+        "        }\n"
+        "        int32_t i = 0;\n"
+        "        for (uint32_t k = 1; k <= g_co_count && i == 0; k++) {\n"
+        "            if (g_cos[k].status == G_WAIT_EVENT && g_cos[k].ev == (int64_t)e->endpoint) "
+        "{\n"
+        "                i = (int32_t)k;\n"
+        "            }\n"
+        "        }\n"
+        "        if (i == 0) {\n"
+        "            if (!delivered) {\n"
+        "                g_put_s(\"events: a message on endpoint \");\n"
+        "                g_put_u64(e->endpoint);\n"
+        "                g_put_s(\" that no coroutine receives on heads the queue\\n\");\n"
+        "                __asm__ volatile(\"brk #0\");\n"
+        "                __builtin_unreachable();\n"
+        "            }\n"
+        "            return;\n"
+        "        }\n"
+        "        if (g_sv_take(e, g_cos[i].evdst, g_cos[i].evtag)) {\n"
+        "            g_cos[i].fired = 0;\n"
+        "            g_event_waiters--;\n"
+        "            g_wake(i);\n"
+        "            delivered = 1;\n"
+        "        }\n"
+        "        cell_event_done();\n"
+        "    }\n"
+        "}\n"
+        "\n");
+}
+
 /* The channel operations: creation, the counts, what completes now, and
  * the parks. */
 static void rt_channels(struct emitter* em) {
@@ -588,7 +727,10 @@ static void rt_channels(struct emitter* em) {
         "\n"
         "/* recv: 1 Some, 0 None (no sender is left and the buffer is drained, or\n"
         " * canceled where it would wait, lang.md 4 \"Structured\"), 2 parked. */\n"
-        "G_RT int g_recv(int64_t h, void* dst) {\n"
+        "G_RT int g_recv(int64_t h, void* dst, uint32_t tag) {\n"
+        "    if (g_is_sv(h)) {\n"
+        "        return g_sv_recv(h & ~G_SV_HANDLE, dst, tag);\n"
+        "    }\n"
         "    struct g_chan* ch = g_chan_at(h);\n"
         "    if (g_chan_recv_now(ch, dst)) {\n"
         "        return 1;\n"
@@ -616,7 +758,14 @@ static void rt_channels(struct emitter* em) {
         "\n"
         "/* send: 1 true, 0 false (no receiver is left, or canceled where it would\n"
         " * wait), 2 parked with the value's address and size kept. */\n"
-        "G_RT int g_send(int64_t h, const void* src, int64_t size) {\n"
+        "G_RT int g_send(int64_t h, const void* src, int64_t size, uint32_t tag) {\n"
+        "    if (g_is_sv(h)) {\n"
+        "        /* the value's bytes; an arr's elements alone (lang/cmsg.c) */\n"
+        "        if (g_msgs[tag].elem != 0) {\n"
+        "            return g_sv_send(h, (const int64_t*)src + 1, size - 8, 0, 0);\n"
+        "        }\n"
+        "        return g_sv_send(h, src, size, 0, 0);\n"
+        "    }\n"
         "    struct g_chan* ch = g_chan_at(h);\n"
         "    if (ch->readers == 0) {\n"
         "        return 0;\n"
@@ -643,12 +792,16 @@ static void rt_channels(struct emitter* em) {
         " * the receivers to drain); the last receiver's wakes every parked sender\n"
         " * to false; the last of both frees the channel and its buffer. */\n"
         "G_RT int64_t g_wchan_clone(int64_t h) {\n"
-        "    g_chan_at(h)->writers++;\n"
+        "    if (!g_is_sv(h)) {\n"
+        "        g_chan_at(h)->writers++;\n"
+        "    }\n"
         "    return h;\n"
         "}\n"
         "\n"
         "G_RT int64_t g_rchan_clone(int64_t h) {\n"
-        "    g_chan_at(h)->readers++;\n"
+        "    if (!g_is_sv(h)) {\n"
+        "        g_chan_at(h)->readers++;\n"
+        "    }\n"
         "    return h;\n"
         "}\n"
         "\n"
@@ -662,7 +815,7 @@ static void rt_channels(struct emitter* em) {
         "}\n"
         "\n"
         "G_RT void g_wchan_drop(int64_t h) {\n"
-        "    if (h == 0) {\n"
+        "    if (h == 0 || g_is_sv(h)) {\n"
         "        return;\n"
         "    }\n"
         "    struct g_chan* ch = g_chan_at(h);\n"
@@ -672,7 +825,7 @@ static void rt_channels(struct emitter* em) {
         "}\n"
         "\n"
         "G_RT void g_rchan_drop(int64_t h) {\n"
-        "    if (h == 0) {\n"
+        "    if (h == 0 || g_is_sv(h)) {\n"
         "        return;\n"
         "    }\n"
         "    struct g_chan* ch = g_chan_at(h);\n"
@@ -684,7 +837,7 @@ static void rt_channels(struct emitter* em) {
         "/* For a drop of the last rchan of values holding handles (lang/emit.c): the\n"
         " * buffered values no one will take, each in place, then popped. */\n"
         "G_RT int g_rchan_last(int64_t h) {\n"
-        "    return g_chan_at(h)->readers == 1;\n"
+        "    return !g_is_sv(h) && g_chan_at(h)->readers == 1;\n"
         "}\n"
         "\n"
         "G_RT void* g_chan_peek(int64_t h) {\n"
@@ -706,6 +859,9 @@ static void rt_channels(struct emitter* em) {
         "}\n"
         "\n"
         "G_RT int g_sel_recv(int64_t h, void* dst) {\n"
+        "    if (g_is_sv(h)) {\n"
+        "        G_FAIL(\"select on a channel of sv (B2)\\n\");\n"
+        "    }\n"
         "    struct g_chan* ch = g_chan_at(h);\n"
         "    if (g_chan_recv_now(ch, dst)) {\n"
         "        return 1;\n"
@@ -715,6 +871,9 @@ static void rt_channels(struct emitter* em) {
         "}\n"
         "\n"
         "G_RT int g_sel_send(int64_t h, const void* src, int64_t size) {\n"
+        "    if (g_is_sv(h)) {\n"
+        "        G_FAIL(\"select on a channel of sv (B2)\\n\");\n"
+        "    }\n"
         "    struct g_chan* ch = g_chan_at(h);\n"
         "    if (ch->readers != 0 && g_chan_send_now(ch, src, size)) {\n"
         "        return 1;\n"
@@ -849,7 +1008,11 @@ static void rt_tasks(struct emitter* em) {
         "    }\n"
         "    t->dropped = 1;\n"
         "    t->canceled = 1;\n"
-        "    if (t->status == G_WAIT_CHAN || t->status == G_WAIT_TASK) {\n"
+        "    if (t->status == G_WAIT_EVENT) {\n"
+        "        g_event_waiters--;\n"
+        "        t->fired = -2; /* its recv finds None */\n"
+        "        g_wake(i);\n"
+        "    } else if (t->status == G_WAIT_CHAN || t->status == G_WAIT_TASK) {\n"
         "        g_wake(i);\n"
         "    }\n"
         "}\n"
@@ -897,8 +1060,9 @@ static void rt_sched(struct emitter* em) {
         "\n"
         "/* The scheduler (lang.md 4): the run queue in order, each coroutine by\n"
         " * its tag; a return with the status still running is its end. When\n"
-        " * nothing is ready, one WAIT if a coroutine waits on an event (none can\n"
-        " * yet), else the deadlock report. main's return ends the cell. */\n"
+        " * nothing is ready: if a coroutine waits on an event, one WAIT when the\n"
+        " * queue is empty, then the events to their receivers; else the deadlock\n"
+        " * report. main's return ends the cell. */\n"
         "static void g_sched(int32_t main_co) {\n"
         "    for (;;) {\n"
         "        while (g_runq != 0) {\n"
@@ -936,7 +1100,11 @@ static void rt_sched(struct emitter* em) {
         "            }\n"
         "        }\n"
         "        if (g_event_waiters != 0) {\n"
-        "            (void)cell_wait(); /* A7: each event to the coroutine waiting on it */\n"
+        "            if (cell_event_next() == (const struct sys_event*)0) {\n"
+        "                (void)cell_wait();\n"
+        "                g_waits++;\n"
+        "            }\n"
+        "            g_sv_dispatch();\n"
         "            continue;\n"
         "        }\n"
         "        g_deadlock();\n"
@@ -945,9 +1113,11 @@ static void rt_sched(struct emitter* em) {
 }
 
 void emit_runtime(struct emitter* em) {
+    emit_msg_table(em); /* lang/cmsg.c: what g_sv_take reads */
     rt_tables(em);
     rt_frames(em);
     rt_queues(em);
+    rt_events(em);
     rt_channels(em);
     rt_tasks(em);
     rt_sched(em);

@@ -870,9 +870,66 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
                 xwalk(st, a, P_VALUE, &xa[0]);
             }
             return;
+        case SB_LOAD: {
+            /* the type's words, then the bytes and the offset */
+            uint32_t a = args;
+            uint32_t prev = 0;
+            for (; a != 0 && at(st, a)->next != 0; a = at(st, a)->next) {
+                prev = a;
+            }
+            if (prev != 0) {
+                xwalk(st, prev, P_VALUE, &xa[0]);
+            }
+            if (a != 0) {
+                xwalk(st, a, P_VALUE, &xa[0]);
+            }
+            return;
+        }
+        case SB_CONV:
+            if (args != 0) {
+                xwalk(st, args, P_VALUE, &xa[0]);
+            }
+            return;
         default: break;
     }
     uint32_t sig = st->ck->sys_sig[s - 1];
+    if (strcmp(bi->name, "sendraw") == 0) {
+        /* the channel and the bytes are used in place; the gift moves into
+         * the message (lang.md 4: a handle sent moves) */
+        uint32_t a = args;
+        for (uint32_t i = 0; a != 0 && i < 3; a = at(st, a)->next, i++) {
+            xwalk(st, a, i == 2 ? P_VALUE | P_MOVE : P_VALUE, &xa[i]);
+        }
+        return;
+    }
+    if (strcmp(bi->name, "encode") == 0 || strcmp(bi->name, "store") == 0) {
+        /* bytes carry a flat value (lang.md 3, "Messages are flat") and no
+         * handle, which is a right rather than bytes; store takes a
+         * fixed-size value, since a variable-size one is decoded back from
+         * bytes nowhere yet (Decision) */
+        uint32_t na = walk_args(st, args, ty(st, sig)->a, xa, 0);
+        if (na == 0 || xa[na - 1].type == TY_ERR) {
+            return;
+        }
+        const struct xr* v = &xa[na - 1];
+        msg_check(st, v->type);
+        if (has_handle(st, v->type)) {
+            check_error(
+                st->ck,
+                E_SCHEMA,
+                "Schema",
+                "%s holds a handle, which bytes cannot carry",
+                type_str(st->ck, v->type, buf));
+        } else if (strcmp(bi->name, "store") == 0 && is_varsize(st, v->type)) {
+            check_error(
+                st->ck,
+                E_STACKS,
+                "Stacks",
+                "store takes a fixed-size value, got %s",
+                type_str(st->ck, v->type, buf));
+        }
+        return;
+    }
     if (strcmp(bi->name, "send") == 0) {
         /* a new value sent lives on a temporary stack of the sender's until
          * the receiver has copied it (Decision: the channel copies, so the
