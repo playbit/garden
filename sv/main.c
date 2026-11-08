@@ -244,6 +244,19 @@ static void on_display(void) {
     sv_unlock();
 }
 
+/* The one Input object (docs/m5.md 3), made when the first cell is given
+ * it: the compositor with READ, the gateway with WRITE (docs/m6.md 4). */
+static uint32_t input_object(void) {
+    static int64_t input = -1;
+    if (input < 0) {
+        input = object_create_input();
+        if (input < 0) {
+            sv_die("no room for the Input");
+        }
+    }
+    return (uint32_t)input;
+}
+
 /* The Display to cell c (docs/m4.md 3): a boot endpoint whose other end sv
  * keeps, and on it one message, SYS_BOOT_DISPLAY, carrying the Display
  * with READ and WRITE, which the cell finds waiting when it starts. */
@@ -275,12 +288,8 @@ static void give_display(struct cell* c) {
         sv_die("bug: the Display's boot message does not fit an empty queue");
     }
     /* The Input with it (docs/m5.md 3): the second message, READ. */
-    int64_t input = object_create_input();
-    if (input < 0) {
-        sv_die("no room for the Input");
-    }
     m.kind = SYS_BOOT_INPUT;
-    if (queue_push(object_queue(e1), (const uint8_t*)&m, sizeof m, (uint32_t)input, SYS_RIGHT_READ)
+    if (queue_push(object_queue(e1), (const uint8_t*)&m, sizeof m, input_object(), SYS_RIGHT_READ)
         < 0)
     {
         sv_die("bug: the Input's boot message does not fit the queue");
@@ -335,11 +344,11 @@ static void give_client(struct cell* c) {
 }
 
 /* The gateway (docs/m6.md 3): a boot endpoint whose other end sv keeps,
- * as the compositor's, and on it two messages: AGENT with the cell's end
- * of a Channel whose other end is the agent port, and SYSTEM with the
- * System, READ and WRITE. */
+ * as the compositor's, and on it three messages: AGENT with the cell's end
+ * of a Channel whose other end is the agent port, SYSTEM with the System,
+ * READ and WRITE, and INPUT with the Input, WRITE (docs/m6.md 4). */
 static void give_gateway(struct cell* c) {
-    if (objects_free_count() < 5 || cap_free_count(&c->caps) < 3) {
+    if (objects_free_count() < 6 || cap_free_count(&c->caps) < 4) {
         sv_die("no room for the gateway's objects");
     }
     uint32_t b0;
@@ -378,12 +387,18 @@ static void give_gateway(struct cell* c) {
     {
         sv_die("bug: the SYSTEM message does not fit the queue");
     }
+    m.kind = SYS_BOOT_INPUT;
+    if (queue_push(object_queue(b1), (const uint8_t*)&m, sizeof m, input_object(), SYS_RIGHT_WRITE)
+        < 0)
+    {
+        sv_die("bug: the gateway's INPUT message does not fit the queue");
+    }
     sv_agent_cell = c;
     sv_agent_endpoint = p1;
     sv_agent_port_endpoint = p0;
     print_str(SV_STDERR, "sv: cell ");
     print_u64(SV_STDERR, c->index);
-    print_str(SV_STDERR, " is the gateway: the agent port and the System\n");
+    print_str(SV_STDERR, " is the gateway: the agent port, the System and the Input\n");
 }
 
 /* The Display's holder at SCHED_FIFO's lowest priority: above every cell

@@ -12,13 +12,15 @@
 
 #define SAY(s) cell_write(s, sizeof s - 1)
 
-static int64_t  port;    /* the Channel whose peer is the port, from AGENT */
-static int64_t  system_; /* the System, from SYSTEM */
-static uint8_t  buf[sizeof(struct agent_header) + AGENT_RECORD_MAX];
-static uint64_t have;    /* bytes of the record being assembled */
-static uint64_t skip;    /* bytes of a refused payload still to drop */
-static uint64_t records; /* taken */
-static uint64_t errors;
+static int64_t          port;    /* the Channel whose peer is the port, from AGENT */
+static int64_t          system_; /* the System, from SYSTEM */
+static int64_t          input;   /* the Input with WRITE, from INPUT */
+static struct sys_input records[SYS_INPUT_WRITE_MAX];
+static uint8_t          buf[sizeof(struct agent_header) + AGENT_RECORD_MAX];
+static uint64_t         have; /* bytes of the record being assembled */
+static uint64_t         skip; /* bytes of a refused payload still to drop */
+static uint64_t         records_taken;
+static uint64_t         errors;
 
 static void put_u64(uint64_t v) {
     char     out[20];
@@ -76,17 +78,30 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
                 error(h, AGENT_E_SIZE);
                 return;
             }
-            records++;
+            records_taken++;
             send(AGENT_PONG, payload, 8);
             return;
+        case AGENT_INPUT: {
+            uint32_t n = h->size / (uint32_t)sizeof(struct sys_input);
+            if (n == 0 || n > SYS_INPUT_WRITE_MAX || n * sizeof(struct sys_input) != h->size) {
+                error(h, AGENT_E_SIZE);
+                return;
+            }
+            records_taken++;
+            memcpy(records, payload, h->size);
+            struct agent_done d = { .type = AGENT_INPUT, .reserved = 0 };
+            d.result = hcall(SYS_OP_INPUT_WRITE, (uint64_t)input, (uint64_t)records, n, 0, 0, 0);
+            send(AGENT_DONE, &d, sizeof d);
+            return;
+        }
         case AGENT_HALT: {
             if (h->size != 0) {
                 error(h, AGENT_E_SIZE);
                 return;
             }
-            records++;
+            records_taken++;
             SAY("gateway: halt: ");
-            put_u64(records);
+            put_u64(records_taken);
             SAY(" records taken, ");
             put_u64(errors);
             SAY(" refused\n");
@@ -140,10 +155,11 @@ static void boot_message(const struct sys_event* e) {
     switch (m.kind) {
         case SYS_BOOT_AGENT:  port = (int64_t)e->cap; break;
         case SYS_BOOT_SYSTEM: system_ = (int64_t)e->cap; break;
+        case SYS_BOOT_INPUT:  input = (int64_t)e->cap; break;
         default:              fail("a boot message the gateway does not expect");
     }
-    if (port != 0 && system_ != 0) {
-        SAY("gateway: the agent port and the System are held\n");
+    if (port != 0 && system_ != 0 && input != 0) {
+        SAY("gateway: the agent port, the System and the Input are held\n");
     }
 }
 

@@ -265,6 +265,17 @@ void input_record(const struct sys_input* r) {
     sv_unlock();
 }
 
+void input_inject(const struct sys_input* r) {
+    if (!sv_locked()) {
+        sv_die("bug: an injected record without the lock");
+    }
+    if (sv_display_holder == NULL) {
+        say_record(r);
+        return;
+    }
+    cell_input(sv_display_holder, r);
+}
+
 void input_report(void) {
     if (sv_display_holder == NULL) {
         return;

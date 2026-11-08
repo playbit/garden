@@ -6,6 +6,7 @@
 //
 //   garden boot [-n <name>] [display=1] [name=value]... <image.bin>...
 //   garden ping [-n <name>] [-c <count>]
+//   garden input [-n <name>] "<event>"... | -f <file>
 //   garden halt [-n <name>]
 //   garden console [-n <name>] [-l <lines>]
 //   garden test [-n <name>]
@@ -15,10 +16,11 @@
 // repository is the one this binary was built into, as _build/garden.
 import Foundation
 
-let AGENT_PING: UInt32 = 1, AGENT_HALT: UInt32 = 8
+let AGENT_PING: UInt32 = 1, AGENT_INPUT: UInt32 = 2, AGENT_HALT: UInt32 = 8
+let INPUT_MOVE: UInt32 = 1, INPUT_BUTTON: UInt32 = 2, INPUT_WHEEL: UInt32 = 3, INPUT_KEY: UInt32 = 4
 let AGENT_PONG: UInt32 = 101, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
 
-let usage = "usage: garden boot|ping|halt|console|test [-n <name>] [-c <count>] [-l <lines>] [args...]"
+let usage = "usage: garden boot|ping|input|halt|console|test [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [args...]"
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(("garden: " + message + "\n").data(using: .utf8)!)
@@ -42,13 +44,15 @@ let command = args.removeFirst()
 var name = "garden"
 var count = 1
 var lines = 20
+var file: String? = nil
 var rest: [String] = []
 var i = 0
 while i < args.count {
     let a = args[i]
-    if (a == "-n" || a == "-c" || a == "-l") && i + 1 >= args.count { fail("\(a) needs a value") }
+    if (a == "-n" || a == "-c" || a == "-l" || a == "-f") && i + 1 >= args.count { fail("\(a) needs a value") }
     switch a {
     case "-n": name = args[i + 1]; i += 2
+    case "-f": file = args[i + 1]; i += 2
     case "-c": guard let v = Int(args[i + 1]), v > 0 else { fail("-c: not a count") }; count = v; i += 2
     case "-l": guard let v = Int(args[i + 1]), v > 0 else { fail("-l: not a count") }; lines = v; i += 2
     default: rest.append(a); i += 1
@@ -267,6 +271,103 @@ func halt() {
     showConsole(lines)
 }
 
+// ---- Input (docs/m6.md 4) ---------------------------------------------------
+
+// One event in the words of an input= script (sv/input_script.c): "move X
+// Y", "down|up left|middle|right", "wheel DX DY" with one of them nonzero,
+// "key CODE down|up|repeat"; a struct sys_input of 32 bytes with time 0.
+func inputRecord(_ event: String) -> [UInt8] {
+    let w = event.split(separator: " ").map(String.init)
+    func number(_ s: String) -> Int32 {
+        guard let v = Int32(s) else { fail("\(event): \(s) is not a number") }
+        return v
+    }
+    var kind: UInt32 = 0, code: UInt32 = 0, value: Int32 = 0, x: Int32 = 0, y: Int32 = 0
+    switch w.first ?? "" {
+    case "move":
+        if w.count != 3 { fail("\(event): move X Y") }
+        kind = INPUT_MOVE
+        x = number(w[1])
+        y = number(w[2])
+    case "down", "up":
+        if w.count != 2 { fail("\(event): down|up left|middle|right") }
+        kind = INPUT_BUTTON
+        value = w[0] == "down" ? 1 : 0
+        switch w[1] {
+        case "left": code = 1
+        case "middle": code = 2
+        case "right": code = 3
+        default: fail("\(event): a button is left, middle or right")
+        }
+    case "wheel":
+        if w.count != 3 { fail("\(event): wheel DX DY") }
+        kind = INPUT_WHEEL
+        let dx = number(w[1]), dy = number(w[2])
+        if (dx != 0) == (dy != 0) { fail("\(event): a wheel step is one of DX and DY") }
+        code = dx != 0 ? 1 : 0
+        value = dx != 0 ? dx : dy
+    case "key":
+        if w.count != 3 { fail("\(event): key CODE down|up|repeat") }
+        kind = INPUT_KEY
+        code = UInt32(number(w[1]))
+        switch w[2] {
+        case "down": value = 1
+        case "up": value = 0
+        case "repeat": value = 2
+        default: fail("\(event): a key goes down, up or repeat")
+        }
+    default: fail("\(event): not move, down, up, wheel or key")
+    }
+    return le32(kind) + le32(code) + le32(UInt32(bitPattern: value)) + le32(UInt32(bitPattern: x))
+        + le32(UInt32(bitPattern: y)) + le32(0) + le64(0)
+}
+
+// The records to the gateway, answered with DONE and INPUT_WRITE's result:
+// the round trip in microseconds.
+func sendInput(_ fd: Int32, _ records: [[UInt8]]) -> UInt64 {
+    let start = DispatchTime.now().uptimeNanoseconds
+    sendRecord(fd, AGENT_INPUT, records.flatMap { $0 })
+    guard let r = recvRecord(fd, timeoutMs: 5000) else { fail("no DONE for the input within 5 s") }
+    if r.type != AGENT_DONE || r.payload.count != 16 { fail("a reply to the input that is not DONE: type \(r.type)") }
+    let result = Int64(bitPattern: u64(r.payload[8..<16]))
+    if result < 0 { fail("sv refused the input: \(result) (a pointer outside the display, or a bad event?)") }
+    return (DispatchTime.now().uptimeNanoseconds - start) / 1000
+}
+
+// garden input "<event>"...: the events as one INPUT_WRITE, now. garden
+// input -f <file>: a script's lines, "<ms> <event>", each at its time from
+// the replay's start, which stands for the script's zero, so that a replay
+// keeps the file's timing, the first event's wait included (docs/m6.md 8,
+// acceptance 2).
+func input() {
+    guard let fd = connectSocket() else { fail("\(name) is not running: no socket at \(socketPath)") }
+    if let path = file {
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { fail("cannot read \(path)") }
+        var events: [(ms: UInt64, record: [UInt8])] = []
+        for line in text.split(separator: "\n") {
+            let s = line.trimmingCharacters(in: .whitespaces)
+            if s.isEmpty { continue }
+            guard let space = s.firstIndex(of: " "), let ms = UInt64(s[..<space]) else { fail("\(path): \(s): not <ms> <event>") }
+            events.append((ms, inputRecord(String(s[s.index(after: space)...]).trimmingCharacters(in: .whitespaces))))
+        }
+        if events.isEmpty { fail("\(path): no events") }
+        var times: [UInt64] = []
+        let start = DispatchTime.now().uptimeNanoseconds
+        for e in events {
+            let due = start + e.ms * 1_000_000
+            while DispatchTime.now().uptimeNanoseconds < due { usleep(200) }
+            times.append(sendInput(fd, [e.record]))
+        }
+        let total = (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+        say("garden: \(events.count) records over \(total) ms; a record to its DONE: min \(times.min()!), mean \(times.reduce(0, +) / UInt64(times.count)), max \(times.max()!) us")
+    } else {
+        if rest.isEmpty { fail("garden input \"<event>\"... or -f <file>") }
+        let us = sendInput(fd, rest.map(inputRecord))
+        say("garden: \(rest.count) records taken in \(us) us")
+    }
+    close(fd)
+}
+
 // The port's error paths (docs/m6.md 8, acceptance 1): a record of a type
 // the gateway does not know, then one whose size is past the limit with its
 // payload, each answered with ERROR; a ping after them shows the stream in
@@ -294,6 +395,7 @@ func test() {
 
 switch command {
 case "boot": boot()
+case "input": input()
 case "test": test()
 case "ping": pingCommand()
 case "halt": halt()

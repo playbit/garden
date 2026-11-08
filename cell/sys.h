@@ -461,6 +461,15 @@
                                   /* when every cell has exited: the reports, a */
                                   /* due flush, the power off (docs/m6.md 2).   */
                                   /* Does not return.                           */
+#define SYS_OP_INPUT_WRITE 20     /* a = Input handle (WRITE), b = IPA of struct */
+                                  /* sys_input records with time_ns 0, c = their */
+                                  /* count, 1..SYS_INPUT_WRITE_MAX. Each is what */
+                                  /* a device would have said (docs/m6.md 4):   */
+                                  /* sv stamps the time, a move sets the pointer*/
+                                  /* and the rest carry it, and the holder gets */
+                                  /* them in order. result = c; a record with a */
+                                  /* bad kind, code, value, pointer or time     */
+                                  /* refuses them all with SYS_E_INVALID.       */
 
 /* ---- The display (docs/m4.md 2) ---------------------------------------- */
 
@@ -479,7 +488,8 @@
 /* The image path in a CLIENT message, with its NUL: sv refuses a longer one. */
 #define SYS_BOOT_PATH_MAX 248
 /* INPUT, the second message on the compositor's boot endpoint: the Input
- * as its capability, with READ (docs/m5.md 3). */
+ * as its capability, with READ (docs/m5.md 3); the third on the gateway's,
+ * with WRITE: the agent's records through INPUT_WRITE (docs/m6.md 4). */
 #define SYS_BOOT_INPUT 4
 /* On the gateway's boot endpoint (docs/m6.md 3): AGENT, its end of the
  * Channel whose peer is the agent port, with SEND and RECV; SYSTEM, the
@@ -496,6 +506,7 @@
  * and counted. The pointer is in the display's pixels, with every record;
  * a key's code is the kernel's KEY_* number. */
 #define SYS_INPUT_QUEUE      256   /* records sv holds for a slow holder, besides the latest move */
+#define SYS_INPUT_WRITE_MAX  64    /* records one INPUT_WRITE may carry (docs/m6.md 4) */
 #define SYS_INPUT_SCRIPT_MAX 65536 /* bytes of input=<file> */
 
 #define SYS_INPUT_MOVE   1 /* x, y: the pointer */

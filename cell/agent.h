@@ -19,8 +19,10 @@ struct agent_header {
 };
 
 /* From the agent. */
-#define AGENT_PING 1 /* 8 bytes the agent chose; a PONG carries them back */
-#define AGENT_HALT 8 /* no payload: the gateway answers DONE and the run ends */
+#define AGENT_PING  1 /* 8 bytes the agent chose; a PONG carries them back */
+#define AGENT_INPUT 2 /* 1 to SYS_INPUT_WRITE_MAX struct sys_input, time_ns 0: INPUT_WRITE of */
+                      /* them, answered with DONE carrying its result (docs/m6.md 4) */
+#define AGENT_HALT 8  /* no payload: the gateway answers DONE and the run ends */
 
 /* From the gateway. */
 #define AGENT_PONG  101 /* the ping's 8 bytes */

@@ -6,6 +6,7 @@
 #include "sv/cell.h"
 
 #include "sv/display.h"
+#include "sv/input.h"
 #include "sv/mem.h"
 #include "sv/print.h"
 #include "sv/linux.h"
@@ -694,6 +695,73 @@ static int64_t op_display_present(struct cell* c, const struct sys_slot* s) {
     return (int64_t)display_present((uint32_t)s->b);
 }
 
+/* INPUT_WRITE (docs/m6.md 4): c records at b, each checked whole before
+ * any is taken, so that a bad one refuses them all; then each in order,
+ * stamped with the clock, a move setting the pointer and the rest taking
+ * it, to the Input's holder as a device's would go. */
+static int64_t op_input_write(struct cell* c, const struct sys_slot* s) {
+    if ((s->d | s->e | s->f) != 0 || s->c == 0 || s->c > SYS_INPUT_WRITE_MAX) {
+        return SYS_E_INVALID;
+    }
+    struct cap* k = cap_lookup(&c->caps, s->a, SYS_OBJ_INPUT);
+    if (k == NULL) {
+        return SYS_E_INVALID;
+    }
+    if ((k->rights & SYS_RIGHT_WRITE) == 0) {
+        return SYS_E_RIGHTS;
+    }
+    if (!cell_in_ram(s->b, s->c * sizeof(struct sys_input))) {
+        return SYS_E_BOUNDS;
+    }
+    struct sys_input           records[SYS_INPUT_WRITE_MAX];
+    const struct display_mode* mode = display_mode();
+    memcpy(records, cell_ram_at(c, s->b), s->c * sizeof records[0]); /* a copy: untrusted */
+    for (uint64_t i = 0; i < s->c; i++) { /* Bound: SYS_INPUT_WRITE_MAX */
+        const struct sys_input* r = &records[i];
+        if (r->reserved != 0 || r->time_ns != 0) {
+            return SYS_E_INVALID;
+        }
+        switch (r->kind) {
+            case SYS_INPUT_MOVE:
+                if (r->code != 0 || r->value != 0 || r->x < 0 || r->y < 0
+                    || r->x >= (int32_t)mode->w || r->y >= (int32_t)mode->h)
+                {
+                    return SYS_E_INVALID;
+                }
+                break;
+            case SYS_INPUT_BUTTON:
+                if (r->code < SYS_BUTTON_LEFT || r->code > SYS_BUTTON_RIGHT
+                    || (r->value != 0 && r->value != 1))
+                {
+                    return SYS_E_INVALID;
+                }
+                break;
+            case SYS_INPUT_WHEEL:
+                if (r->code > 1 || r->value == 0) {
+                    return SYS_E_INVALID;
+                }
+                break;
+            case SYS_INPUT_KEY:
+                if (r->code == 0 || r->code > 0x2ff || r->value < 0 || r->value > 2) {
+                    return SYS_E_INVALID;
+                }
+                break;
+            default: return SYS_E_INVALID;
+        }
+    }
+    for (uint64_t i = 0; i < s->c; i++) { /* Bound: SYS_INPUT_WRITE_MAX */
+        struct sys_input* r = &records[i];
+        if (r->kind == SYS_INPUT_MOVE) {
+            input_pointer_set(r->x, r->y);
+        } else {
+            input_pointer(&r->x, &r->y);
+        }
+        r->time_ns = sv_now_ns();
+        input_inject(r);
+    }
+    return (int64_t)s->c;
+}
+
 /* HALT (docs/m6.md 2): the run ends now, as when every cell has exited,
  * by the gateway's word. Does not return. */
 static int64_t op_halt(struct cell* c, const struct sys_slot* s) {
@@ -760,6 +828,7 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
         case SYS_OP_DISPLAY_MAP:     return op_display_map(c, s);
         case SYS_OP_DISPLAY_PRESENT: return op_display_present(c, s);
         case SYS_OP_HALT:            return op_halt(c, s);
+        case SYS_OP_INPUT_WRITE:     return op_input_write(c, s);
         default:                     return SYS_E_UNSUPPORTED;
     }
 }

@@ -276,8 +276,9 @@ anywhere: no packages, no init system, no shell inside the image.
   acceptance 6). `agent=1 gateway=<cell>` opens the agent port and makes that cell
   the gateway (docs/m6.md 2, 3): `_build/garden boot gateway=0
   _build/apps/gateway.bin` boots an instance through `vzrun` and waits
-  for its pong, and `garden ping`, `test`, `console` and `halt` speak to
-  it. `compositor=<cell>` gives that cell the Display, which
+  for its pong, and `garden ping`, `input` (events in the script's
+  words, or `-f <file>` at the file's times), `test`, `console` and
+  `halt` speak to it. `compositor=<cell>` gives that cell the Display, which
   it finds in the first message on its boot endpoint, and `frames=<n>`
   writes the first n presented frames to `_build/frames/<n>.png` with
   their hashes on the console. `apps/framebuffer` with `compositor=0` presents
