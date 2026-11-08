@@ -91,7 +91,7 @@ lang/types.c      types interned in a table; literals typed by context; monomorp
 lang/check.c      the rules of lang.md 2 and the diagnostics of lang.md 5
 lang/stacks.c     the memory model of lang.md 3: shapes, flatness, descriptors, the count
 lang/roots.c      its walk of one instance: stacks assigned, roots, links, shrinking
-lang/co.c         the coroutines of lang.md 4: which functions suspend, the roots, E033
+lang/co.c         the coroutines of lang.md 4: which functions suspend, the roots and their stack needs
 lang/emit.c       C emission: the types, the instances, the scopes and frames
 lang/cexpr.c      the expressions and statements as C
 lang/ccall.c      the calls, the inlined blocks, the builtins and the sys surface
@@ -117,7 +117,7 @@ milestones.
 
 ```mermaid
 flowchart LR
-  A1["A1 front end, renderer"] --> A2["A2 checker"] --> A3["A3 stacks and roots"] --> A4["A4 C emission, hello"] --> A5["A5 growable values"] --> A6["A6 coroutines, channels in a cell"] --> A7["A7 actors across cells"] --> A9["A9 raw, the runtime in the language"]
+  A1["A1 front end, renderer"] --> A2["A2 checker"] --> A3["A3 stacks and roots"] --> A4["A4 C emission, hello"] --> A5["A5 growable values"] --> A6["A6 coroutines, channels in a cell"] --> A6b["A6b handles, stacks per coroutine, any value sent"] --> A7["A7 actors across cells"] --> A9["A9 raw, the runtime in the language"]
   B1["B1 data stacks in cell/"] --> A5
   B2["B2 mailbox Channels, SPAWN"] --> A7
   M2["M2 persistent blocks"] --> A8["A8 persistent roots"]
@@ -383,6 +383,47 @@ sections cited in the code.
   round trip over two unbuffered channels, 0 `WAIT`s in every app (the
   exit counts are the writes and the exit), hello and hello.g unchanged.
 
+### A6b Handles, stacks per coroutine, any value over a channel
+
+Settled 2026-11-07 with Rasmus, after A6 showed that lang.md 4's own
+example, fetching an `arr byte` over a channel, was illegal under A6's
+rules. The design is lang.md 3 "Stacks are a coroutine's" and lang.md 4
+"Handles are single-owner" and "Channels are Go's". No ABI change;
+nothing under `cell/` or `sv/` moves.
+
+- **Builds:** `channel T` and `channel T n` return a `tx T` and an
+  `rx T`; handles (`tx`, `rx`, `task`, `cell`, a writable `cap Memory`)
+  move on binding, passing, `go`, `spawn`, storing and sending, with
+  `E027 Moved` for a use after the move; `clone h`; a handle drops at its
+  binding's scope exit, newest first, or by `drop h`; a channel closes
+  when a side's count reaches zero and is freed when both do, so a
+  channel has a drop in a cell; `close` goes. Stacks per coroutine root:
+  the numbering relative to the root's base kept in the frame, the free
+  list of stacks, `go` taking a root's need and a coroutine's end
+  trimming and returning them, the message when none are left; `E033`
+  goes, so variable-size values live across suspension points and are
+  the parameters and results of roots, copied at `go` and at `await`.
+  Any flat value over a channel: the rendezvous copy into the receiver's
+  binding on its own stacks; a buffered channel of a variable-size `T`
+  with a byte queue and lengths, the FIFO case of a `vec` of
+  variable-size elements, with "no room" when the bytes do not fit. The
+  suspension report gains each root's need. `move` is not built: its
+  spelling is settled (`send tx (move xs)`) and it comes with the app
+  that needs it.
+- **Observable:** lang.md 4's example, as written there, as
+  `apps/fetch.g` with two in-cell producers of `arr byte`; `apps/actors.g`
+  with `let jobs, work = channel int`, one cloned pair for a second
+  worker and `drop jobs` ending both; `apps/closed.g` unchanged in
+  meaning; a program that uses a moved handle, refused; a program whose
+  `go` runs out of stacks, ending with the message; the same lines on
+  every run.
+- **Measured:** the 17 ns round trip of A6 before and after, since every
+  stack address gains an add of the base and every channel operation a
+  count; the fill of a 1 MiB `vec byte` inside a coroutine against A5's
+  number; hello unchanged.
+- **Deletes:** `close`, `chan T`, `E033` and the fixed-size rule for
+  in-cell channels, with their tests.
+
 ### B2 Mailbox Channels and SPAWN
 
 Tier A, `cell/sys.h` and `sv`, high blast radius: the ABI. It is a
@@ -396,7 +437,9 @@ milestone of its own in docs/project.md 6, placed by Rasmus, with a note like
   sender gets a "taken" event when a receiver took its value, which is
   what completes an unbuffered `send`, and a form of `MSG_SEND` that
   succeeds only if it can complete now, which is what `select` on a send
-  needs. `close` as an op, with the drain-then-None rule. `SPAWN`: a new
+  needs. No `close` op: a channel closes when a side's last capability
+  is dropped in any cell, which `sv` counts since it makes every copy,
+  with the drain-then-None rule. `SPAWN`: a new
   cell from the same image with an entry index and a first message, and
   a `Cell` capability kind whose drop ends the cell. Exclusive WRITE on a
   Memory object, enforced: a capability sent with WRITE leaves the
@@ -410,7 +453,7 @@ milestone of its own in docs/project.md 6, placed by Rasmus, with a note like
 
 ### A7 Actors across cells
 
-- **Builds:** `spawn f args` returning a `cell` handle; a `chan` passed to
+- **Builds:** `spawn f args` returning a `cell` handle; a `tx` or `rx` passed to
   `spawn` or sent in a message is marked as crossing cells and goes
   through `sv` from then on, every other channel stays on A6's in-cell
   path; the `sys` surface over B2; the message descriptors A3 computes,
@@ -424,15 +467,14 @@ milestone of its own in docs/project.md 6, placed by Rasmus, with a note like
 - **Measured:** ping and pong's round trips against the C twins; a
   message between two coroutines in one cell against A6's 17 ns, which
   decides whether the in-cell path stays.
-- **From A6:** a `chan` inside a cell is the int64 index of the cell's
-  channel table (lang/crt.c), so A7 has to tell it from an `sv` handle
-  (the sign, or a bit) at every `send`, `recv`, `close` and `select`;
-  the scheduler's `WAIT` branch has no producer yet and `g_event_waiters`
-  is where a coroutine waiting on a message counts itself; a channel's
-  values are fixed-size in a cell and variable-size messages go through
-  `sv`'s pages; a channel is never freed in a cell until the mailbox
-  gives `chan` a drop; and `drop` of a `chan` is refused (`E029`) until
-  then.
+- **From A6 and A6b:** a handle inside a cell is the int64 index of the
+  cell's channel table (lang/crt.c), so A7 has to tell it from an `sv`
+  handle (the sign, or a bit) at every `send`, `recv`, `drop`, `clone`
+  and `select`; the scheduler's `WAIT` branch has no producer yet and
+  `g_event_waiters` is where a coroutine waiting on a message counts
+  itself; a message that crosses cells is bounded by `sv`'s page until
+  `move` lands; and a channel's two handles, holder counts and drop are
+  A6b's, which the mailbox's capabilities mirror with SEND and RECV.
 - **Deletes:** the C `apps/ping`, `apps/pong`, `apps/channel`,
   `apps/readonly`, with the rest once the language is stable (section 1).
 
@@ -491,7 +533,7 @@ After M2 has landed; its blob library is the runtime below this step.
 | step | change | where | review |
 |---|---|---|---|
 | B1 | stack entries and guards in the constant level-1 table, 64 level-2 tables in `.bss`, the data-abort path, the page pool, a constant native stack | `cell/mmu.S`, `cell/vectors.S`, `cell/stack.c`, `cell/cell.ld`, `cell/sys.h` | MMU and vectors: flagged, human review |
-| B2 | mailbox Channels, pull receive, the taken event, close, `SPAWN`, the Cell kind, exclusive WRITE | `cell/sys.h`, `sv/cap.c`, `sv/cell.c`, `cell/hcall.c` | ABI: its own note, flagged, human review |
+| B2 | mailbox Channels, pull receive, the taken event, holder counts, `SPAWN`, the Cell kind, exclusive WRITE | `cell/sys.h`, `sv/cap.c`, `sv/cell.c`, `cell/hcall.c` | ABI: its own note, flagged, human review |
 | A8 | nothing in `sv`; generated code over M2's blob library | `cell/blob.c` used, not changed | none |
 | A9 | `cell/` rewritten a file at a time | `cell/*.c` | everything a cell may touch: flagged, per file |
 
@@ -501,7 +543,7 @@ Track A's other steps change nothing below `apps/`.
 
 A compiler in the language and a toolchain cell; `sv` in the language
 (docs/project.md decision 9 holds); the Pi; process mode; a database; read-only
-references; `transfer`; `sleep` and timers (`sleep` is refused as `E035`
+references; `move` on a send (`transfer`); `sleep` and timers (`sleep` is refused as `E035`
 until `sv` has a timer op: the scheduler would count a sleeper as waiting
 on an event and `WAIT` for it); modules beyond one program; blob growth,
 which is M2's successor's. Each comes with the app or the measurement

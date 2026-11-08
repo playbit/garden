@@ -68,6 +68,8 @@ link Node                      a relative reference: an offset inside the same a
 opt link Node                  nullable; opt applies to ref and link
 packed Shape                   an enum stored at the size of each value's own variant
 cap Channel                    a capability handle of a kind: Memory, Channel, Any
+tx Item  rx Item               the sending and the receiving handle of a channel of Item (section 4)
+task int                       a running coroutine, its result awaited once (section 4)
 ```
 
 Storage rules: a value is laid out inline and contains no pointers; every
@@ -125,7 +127,7 @@ if c then e1 else e2;   branches are expressions and a block is one; else is opt
 if let x = e then e1 else e2;   e is opt T; x is T in e1
 try e;                  e is opt T or bool: its value, or panic on None or false
 go f a b;  await t;     start a coroutine, a task T; wait for it: opt T, or bool for a task of no value (section 4)
-send ch v;  recv ch;    bool, and opt T; close ch;  for v in ch { };  select { ... }; (section 4)
+send tx v;  recv rx;    bool, and opt T; clone tx;  drop tx;  for v in rx { };  select { ... }; (section 4)
 for x in xs { };  for i in 0..n { };  loop { break; };  while c { };
 match e { Pat a b => e; ... };
 return e;  return e from outer;      the latter returns from an enclosing call, checked statically
@@ -211,10 +213,10 @@ function per op, with the ring behind it:
 | `CLOCK` | `fn clock -> int;` |
 | `MEM_CREATE` | `fn memcreate size int -> cap Memory;` |
 | `MEM_MAP` | `fn map m cap Memory -> view byte;` rooted at the handle |
-| `CHANNEL_CREATE` | behind `channel T` and `channel T n` once the mailbox lands (section 4); until then a channel is the cell's own and no op is involved |
-| `MSG_SEND` | behind `send` on a `chan T` across cells (section 4); the raw form is `fn sendraw ch cap Channel, msg view byte, gift opt cap Any -> bool;` |
+| `CHANNEL_CREATE` | behind `channel T` and `channel T n`, which give a `tx T` and an `rx T` (section 4), once the mailbox lands; until then a channel is the cell's own and no op is involved |
+| `MSG_SEND` | behind `send` on a `tx T` across cells (section 4); the raw form is `fn sendraw ch cap Channel, msg view byte, gift opt cap Any -> bool;` |
 | `WAIT` | the scheduler's (section 4), once per quiescence when a coroutine waits on an event; programs `recv` and `await` |
-| `CAP_DROP` | `fn drop c cap Any;` |
+| `CAP_DROP` | `fn drop c cap Any;`, and what a handle's drop at its scope's exit does across cells (section 4) |
 
 Consecutive `sys` calls whose results the program does not read before the
 next are pushed and flushed with one doorbell, which is what `hcall_push`
@@ -393,9 +395,9 @@ flowchart TB
   above that. A fixed array of page numbers, filled once at start, hands
   pages out one at a time and takes them back on `trim`. One page per
   fault, `SYS_DATA_STACK_PAGES_PER_FAULT`, set by the measurement.
-- **Fixed limits.** At most 64 stacks per program, checked at compile
-  time; 1 GiB per stack; one level-2 table per stack, 64 of them in
-  `.bss`; at most 64 + 32 level-3 table pages, since 64 MiB of RAM is
+- **Fixed limits.** At most 64 stacks per cell: the static need is checked
+  at compile time and a coroutine's need is taken at `go` (below); 1 GiB
+  per stack; one level-2 table per stack, 64 of them in `.bss`; at most 64 + 32 level-3 table pages, since 64 MiB of RAM is
   32 x 2 MiB, which trim keeps by giving an emptied table back. Running
   out of pool ends the cell with the stack's index and depth in the
   message. `trim xs` is the one explicit way to give pages back: it
@@ -416,6 +418,22 @@ flowchart TB
   the `vec byte` number over this one. The exception path is this
   design's hot path, and the numbers set the pages-per-fault constant
   to 1.
+- **Stacks are a coroutine's (lang_plan.md A6b).** The stack numbers the
+  compiler assigns are relative to a coroutine root's base: `main` and
+  everything it calls directly count from 0, as before, and a root that
+  `go` starts has a need of its own, computed the same way over what it
+  calls. `go` takes that many consecutive stacks from the free list and
+  the frame keeps the base, so a stack's address is the base plus the
+  static number, one add in the emitted C; a finished or canceled
+  coroutine trims its stacks and returns them, after `await` has copied a
+  variable-size result into the awaiter's binding. No two live coroutines
+  share a stack, so a variable-size value may live across a suspension
+  point, which section 4 relied on frames to forbid before. The 64 stacks
+  bound the static need plus the needs of the coroutines live at once; a
+  `go` with no stacks left ends the cell with the root's name and need in
+  the message, and the suspension report names each root's need
+  (section 5). Raising 64 is a page-table constant once the stacks' base
+  moves above the IPA space (docs/stacks.md).
 - **Persistent roots.** `persist doc Doc 4;` declares a root whose
   growable parts live on a stack of its own, and that stack's region is a
   blob of M2 (docs/m2.md section 4): a header block and, here, four data
@@ -436,7 +454,8 @@ flowchart TB
   roots. `commit doc;` is one `COMMIT` of the blob's blocks and the root
   block.
 - **Messages are flat.** `send` takes a value with no `ref` or `view` at
-  any depth (links inside it are fine, since the value is contiguous), and
+  any depth (links inside it are fine, since the value is contiguous),
+  variable-size values included (section 4 says where the copy goes), and
   `decode T` verifies the bytes before they become a value: framing, every
   tag, every length, every link. A message type may contain `cap` fields;
   the compiler emits a descriptor per message type with their offsets,
@@ -513,34 +532,37 @@ Channels. Inside a cell, concurrency is coroutines: cooperative,
 single-threaded, scheduled by the runtime on the completion queue. There
 are no threads, locks or atomics, and no data races: nothing runs at the
 same time inside a cell, and nothing is shared between cells except a
-Memory object passed by capability.
+Memory object passed by capability. The example is written in the shape
+lang_plan.md A6b builds, so it is not one of the tested examples until
+then; `apps/fetch.g` and `apps/actors.g` are A6's shape of it.
 
-```
+```glang
 fn main = {
-  let a = go fetch 1;                    -- start a coroutine; a is a task int
+  let a = go fetch 1;                    -- start a coroutine; a is a task arr byte
   let b = go fetch 2;
-  let x, y = await a, b;                 -- suspend until both are done; x and y are opt int
+  let x, y = await a, b;                 -- suspend until both are done; x and y are opt arr byte
   -- ...
 };
 
-fn fetch id int -> int = {               -- suspends inside; the signature does not say so
-  let ch = open id;                      -- a call that suspends is written as a call
-  try recv ch;
+fn fetch id int -> arr byte = {          -- suspends inside; the signature does not say so
+  let src = open id;                     -- a call that suspends is written as a call
+  try recv src;                          -- the document lands on fetch's own stack (section 3)
 };
-fn open id int -> chan int;              -- declared here, defined elsewhere (apps/fetch.g has one)
+fn open id int -> rx arr byte;           -- declared here, defined elsewhere (apps/fetch.g has one)
 
 fn actors = {
-  let jobs = channel int;                -- unbuffered: a send completes when a recv takes it
-  let results = channel int 16;          -- buffered: a send completes while there is room
-  let w = spawn worker jobs results;     -- a new cell from this image; it shares both channels
-  try send jobs 3;                       -- try: panic if jobs is closed
-  let r = try recv results;              -- try: panic if results is closed and empty
+  let jobs, work = channel int;          -- unbuffered, a tx int and an rx int: a send completes when a recv takes it
+  let done, results = channel int 16;    -- buffered: a send completes while there is room
+  let w = spawn worker (clone work) (clone done);  -- a new cell from this image; a second holder is a clone
+  let w2 = spawn worker work done;       -- the last holders move into the second worker
+  try send jobs 3;                       -- try: panic if no receiver is left
+  let r = try recv results;              -- try: panic if no value is there and no sender is left
   assert r == 30;
-  close jobs;                            -- the worker's loop ends
-};                                       -- w drops here: the cell ends if still running
+  drop jobs;                             -- the last tx int: both workers' loops end
+};                                       -- results, w2 and w drop here, newest first: a running cell ends
 
-fn worker jobs chan int, results chan int = {
-  for v in jobs { try send results (v * 10); };   -- each value once, until jobs is closed
+fn worker work rx int, done tx int = {
+  for v in work { try send done (v * 10); };   -- each value once, until the last tx int is dropped
 };
 ```
 
@@ -560,15 +582,18 @@ fn worker jobs chan int, results chan int = {
   reader sees every point where another coroutine may have run in
   between. `sleep` is the one word of this list without a runtime: `sv`
   has no timer op, so `sleep` is refused (`E035`) until it has one.
-- **Frames are fixed-size values.** A coroutine started by `go` compiles
-  to a state machine over a frame that holds its parameters, its result
-  and every variable of its body, so that a resume is a jump into the
-  body past no declaration it reads after. A frame holds fixed-size
-  values only: a growable or sized value live across a suspension point
-  is a compile error (`E033`, the same rule as for recursion, since the
-  data stacks are assigned to instances and another frame runs on them
-  in between), as is a growable or sized parameter or result of a
-  function `go` starts; growable data lives in a global or the resumer.
+- **Frames are fixed-size values; stacks are the coroutine's.** A
+  coroutine started by `go` compiles to a state machine over a frame that
+  holds its fixed-size parameters, result and variables and the base of
+  its data stacks, so that a resume is a jump into the body past no
+  declaration it reads after. Its variable-size values live on stacks
+  that are its own for its lifetime (section 3), so they may live across
+  a suspension point like any other; `go` copies a variable-size argument
+  onto the coroutine's stacks as a call copies one onto a parameter's,
+  and `await` copies a variable-size result into the awaiter's binding
+  before the stacks go back. (Until lang_plan.md A6b, frames hold
+  fixed-size values only and `E033` refuses a growable or sized value
+  across a suspension point.)
   The frames of every coroutine in a program form one enum the compiler
   generates, held in a table of fixed-size slots each the size of its
   largest variant, so that any slot holds any coroutine; there are no
@@ -576,66 +601,94 @@ fn worker jobs chan int, results chan int = {
   The table has 128 slots and a program's channels 64 headers and 64 KiB
   of buffers, named constants since the program cannot say how many it
   makes at once; running out ends the cell with a message.
-- **Structured.** The `task` a `let` or `var` binds is dropped at its
-  scope's exit, and assigning to a `var` task drops the task it held;
-  dropping a task cancels its coroutine, and a `cell` handle dropped ends
-  its cell. Cancellation is a value: in a canceled coroutine `recv`,
+- **Handles are single-owner.** `tx T`, `rx T`, `task T`, `cell` and a
+  writable `cap Memory` are handles: what a holder has is a right, as in
+  `sv`'s capabilities, and the count of holders is what the runtime acts
+  on. Binding a handle to a second name, passing it as an argument,
+  starting a coroutine or a cell with it, storing it or sending it moves
+  it, and the name it came from is dead (`E027 Moved`); `clone h` makes
+  another holder with the same right, so a second holder is always
+  visible in the text. A handle still held at its binding's scope exit
+  drops, newest binding first, and `drop h` drops it early. The rule was
+  already the writable Memory capability's; it now covers every handle,
+  and it is what lets `channel` give two handles and a channel close by
+  count rather than by a `close` word.
+- **Structured.** A task is a handle: it drops at its binding's scope
+  exit, when a `var` holding it is assigned over, or by `drop`, and
+  dropping it cancels its coroutine; a `cell` handle dropped ends its
+  cell. Cancellation is a value: in a canceled coroutine `recv`,
   `send` and `await` complete at once when they can and otherwise return
   `None`, `false` and `None`, never waiting again, so the coroutine
   returns like any other; its own tasks drop as it returns, and a
   coroutine it starts is born canceled. A `select` is not interrupted,
   since it has no `None` to return. There are no asynchronous exceptions.
-  A task copied into a value, returned or passed on is still its
-  binding's, which cancels it at its exit.
-- **Failure is explicit.** `recv ch` is `opt T`; `send ch v` is `bool`,
-  false when the channel is closed. A `bool` or `opt` result cannot be
+  A task passed on, returned or stored moves, as every handle does, and
+  its coroutine is canceled where the new holder's scope ends.
+- **Failure is explicit.** `recv rx` is `opt T`; `send tx v` is `bool`,
+  false when the channel is closed, that is, when no receiver is left. A `bool` or `opt` result cannot be
   discarded: `try e` panics on `false` or `None`, `if let` and `match`
-  handle it, `let` keeps it. `send ch v;` and `await t;` alone are
+  handle it, `let` keeps it. `send tx v;` and `await t;` alone are
   compile errors; `try send` on a closed channel ends the cell with
   `send on a closed channel`.
-- **Channels are Go's, with values copied.** `channel T` makes one
-  unbuffered channel, `channel T n` one with a buffer of `n`, a literal;
-  a `chan T` is a capability to it, and any holder may send or receive.
-  A `send` on an unbuffered channel completes when a `recv` takes the
-  value, on a buffered one when there is room; a `recv` completes when a
-  value is there. Each value is received exactly once, in the order one
-  sender sent it. `close ch` is the sender's: after it, `recv` drains
-  what was buffered and then returns `None`, `send` returns `false`
-  (`try send` panics, which is Go's behavior), and a second `close`
-  panics. `for v in ch { }` receives until the channel is closed.
-  `select { recv a v => e; send b x => e; default => e; }` runs the first
-  case that is ready, in source order, so it is deterministic; without
-  `default` it suspends until one is; a closed channel makes no case
-  ready, since there is no zero value for `v`, where Go's would yield
-  one. The one difference from Go: a value is copied on send, never
-  shared, so it must be flat (section 3); it may carry a capability.
-  Inside a cell a channel carries fixed-size values (`E026`), since its
-  buffer and the frames that hold a value in flight are laid out at
-  compile time; a variable-size message crosses cells through `sv`'s
-  pages (A7). A `transfer` that hands the pages of a value from one
-  coroutine or cell to another without a copy is for later. `recv`
-  verifies a message before it is a value; a malformed one is dropped
-  and counted, never a panic, since a peer must not be able to end this
-  cell. One kind of channel everywhere, between coroutines in one cell
-  and between cells, through `sv`; the in-cell path built first
-  (lang_plan.md A6) is the number the mailbox has to match: 17 ns a
-  round trip (docs/measurements.md, "lang A6"). These semantics need
-  `sv`'s Channel to be one queue with any number of senders and
-  receivers, a mailbox, where M1 has an endpoint pair; that is an ABI
-  change for M1's successor.
+- **Channels are Go's, with values copied and two handles.** `channel T`
+  makes one unbuffered channel and gives its two handles, `let tx, rx =
+  channel T;`, a `tx T` that sends and an `rx T` that receives;
+  `channel T n` makes one with a buffer of `n`, a literal. A `send` on an
+  unbuffered channel completes when a `recv` takes the value, on a
+  buffered one when there is room; a `recv` completes when a value is
+  there. Each value is received exactly once, in the order one sender
+  sent it. A channel closes by count: when its last `tx` drops, `recv`
+  drains what was buffered and then returns `None`; when its last `rx`
+  drops, `send` returns `false` (`try send` panics, which is Go's
+  behavior for a closed channel); `drop tx` is the early close, and there
+  is no `close` word. `for v in rx { }` receives until the channel is
+  closed. `select { recv a v => e; send b x => e; default => e; }` runs
+  the first case that is ready, in source order, so it is deterministic;
+  without `default` it suspends until one is; a closed channel makes no
+  case ready, since there is no zero value for `v`, where Go's would
+  yield one. The one difference from Go: a value is copied on send, never
+  shared, so it must be flat (section 3); it may carry a capability, and
+  it may be of any size. At a rendezvous the copy goes straight into the
+  receiver's binding, which lives on the receiving coroutine's own stacks
+  (section 3); a buffered channel of a variable-size `T` keeps its values
+  in a byte queue with their lengths, first in first out, the one place a
+  `vec` of variable-size elements exists, and a value that does not fit
+  the channel's bytes waits as if there were no room. `send tx (move xs)`
+  is the form that hands `xs` over instead of copying it: inside a cell
+  the runtime moves the value's stack pages to the receiver's stack, no
+  bytes copied, and across cells `sv` moves the pages; it is for later,
+  with the app that needs it, and the compiler may turn a copy into a
+  move when `xs` is dead after the send, which changes nothing a program
+  can see. `recv` verifies a message before it is a value; a malformed
+  one is dropped and counted, never a panic, since a peer must not be
+  able to end this cell. One kind of channel everywhere, between
+  coroutines in one cell and between cells, through `sv`; the in-cell
+  path built first (lang_plan.md A6) is the number the mailbox has to
+  match: 17 ns a round trip (docs/measurements.md, "lang A6"). A channel
+  whose handles were never cloned has one sender and one receiver, which
+  the compiler can see; a simpler queue for that case is an optimization
+  to measure, not a semantics. These semantics need `sv`'s Channel to be
+  one queue with any number of holders, a mailbox, each holder's
+  capability carrying SEND or RECV as M1's rights already do and `sv`
+  counting the holders, which it can since it makes every copy; that is
+  an ABI change for M1's successor (lang_plan.md B2). Until A6b, a channel
+  in a cell carries fixed-size values (`E026`) and both handles are one
+  `chan T`.
 - **Actors.** `spawn f args` starts a new cell from the same image with
   `f` as its `main` and the arguments as its first message, and returns
-  a `cell` handle. A `chan` argument is shared with the new cell, as
-  Go's channels are; a writable Memory capability moves, since write
-  rights to an object are exclusive, and the caller's handle is gone
-  after the call. Nothing else is shared: not globals, not the
+  a `cell` handle. A `tx` or `rx` argument moves into the new cell, as
+  every handle does, and `clone` first is how both keep one; a writable
+  Memory capability moves too, since write rights to an object are
+  exclusive, and the caller's handle is gone after the call. Nothing else is shared: not globals, not the
   persistent root. Sharing is a capability passed on purpose, with
   rights, which `sv` enforces. `spawn` needs a `SPAWN` op; it is not in
   M1.
 - **The scheduler** is runtime code generated per program that uses
   concurrency: a run queue of frame indices, first in first out, each
   coroutine run by a switch on its tag until it returns to the scheduler
-  at a suspension point or at its end. When every coroutine is suspended:
+  at a suspension point or at its end; `go` takes the root's data stacks
+  from the free list and a coroutine's end returns them (section 3).
+  When every coroutine is suspended:
   if one waits on a completion-queue event, `WAIT` once and hand each
   event to the coroutine waiting on it (nothing waits on one yet; A7's
   messages are the first); if none does, the program is deadlocked, so
@@ -686,19 +739,20 @@ holding a `ref` or `view`), `E025 Schema` (a type with no layout: one that
 holds itself, a `bound` of a variable-size element, a capability without
 a fixed offset in a message), `E026 Stacks` (more than 64 stacks, a value
 with two growable parts, a growable or sized element, a value converted
-to a variable-size `opt` or `packed` outside a binding, a channel of a
-variable-size value); the emitter's refusals of what a later step
+to a variable-size `opt` or `packed` outside a binding; until A6b, a
+channel of a variable-size value); the emitter's refusals of what a later step
 brings, each naming the construct and the step: `E029 Actor` (`spawn`,
 `cell`, `endpoint`, `sendraw`, `decode`: A7), `E030 Persistent`
 (`persist`: A8), `E031 Raw` (`raw fn`, `asm`, `at`, `align`, `section`:
 A9), and `E032 Undefined` (a function declared without a body is
-called); the coroutine pass's `E033 Suspension` (a variable-size local,
-parameter or temporary live across a suspension point: `xs is live
-across recv`, `a temporary is live across a call of f`; a variable-size
-parameter or result of a function `go` starts: `which no frame holds`)
-and the checker's `E034 Select` (a `select` with no cases) and `E035
-Timer` (`sleep`, until `sv` has a timer op); a global whose initializer
-suspends is `E020 Flow`. E018, E027 and E028 are free.
+called); the coroutine pass's `E033 Suspension` (until A6b: a
+variable-size local, parameter or temporary live across a suspension
+point, or a variable-size parameter or result of a function `go` starts;
+A6b lifts it with the stacks a coroutine owns) and the checker's `E034
+Select` (a `select` with no cases) and `E035 Timer` (`sleep`, until `sv`
+has a timer op); a global whose initializer suspends is `E020 Flow`;
+A6b's `E027 Moved` (a handle used after it moved: `jobs moved at
+actors:3`). E018 and E028 are free.
 
 ### The stack report
 
@@ -730,7 +784,9 @@ callees share numbers. `lang/test.sh` compares the report with a test's
 After it, the suspension report (section 4): one line per instance and
 block that suspends, named as above and in the same order, `suspends fn
 fetch`, `suspends block main:4`, `suspends fn each {main:4}`; nothing
-when none does. `lang/test.sh` compares it with `-- suspends:` lines.
+when none does. From A6b a root's line ends with its stack need,
+`suspends fn fetch need 2`. `lang/test.sh` compares it with
+`-- suspends:` lines.
 
 ## 6) The store and the projection
 
@@ -762,12 +818,12 @@ In: the types of section 2; `rec`, `enum` and `packed`; `fn` with generic
 parameters and trailing blocks; `if`, `for`, `loop`, `while`, `match`,
 `return from`, `assert`, `panic`, `try`, `if let`; two results; globals;
 one `persist` root; the `sys` surface over `cell/sys.h`;
-`channel`, `chan`, `send`, `recv`, `close`, `select`, `go`, `await`;
+`channel`, `tx`, `rx`, `send`, `recv`, `clone`, `drop`, `select`, `go`, `await`;
 `print`; the `raw` subset for the runtime.
 
 Out, until an app needs it: `stack T` (grow-shrink), slot and slice pools
 as a library, strings beyond `arr byte` and `print`, read-only references,
-`spawn` (needs a `SPAWN` op), `sleep` and timers, `transfer` (hand over
+`spawn` (needs a `SPAWN` op), `sleep` and timers, `move` on a send (hand over
 memory without a copy), modules beyond one program, traits or interfaces (ADTs are the
 only dispatch), operator overloading, threads and closures (never).
 
@@ -786,12 +842,13 @@ first-version goal.
   a blob in on first touch is a later optimization, with M2's lazy loading.
 - The ABI's Channel is an endpoint pair with a depth of 16 and no event
   for a value being taken. Go's semantics need a mailbox (one queue, any
-  number of holders), a buffer size set at creation, and a "taken"
-  event for an unbuffered send and for `select` on a send to complete
-  exactly across cells. Inside one cell the scheduler has all of this
-  without `sv` (lang_plan.md A6), with two marks of its own that the
-  mailbox lifts or keeps: a channel carries fixed-size values, and a
-  channel is never freed, since a `chan` has no drop in a cell.
+  number of holders), a buffer size set at creation, a "taken" event for
+  an unbuffered send and for `select` on a send to complete exactly
+  across cells, SEND or RECV on each holder's capability as M1's rights
+  already are, and the count of holders per side, which `sv` has since
+  it makes every copy, so that a channel closes when a side's last
+  handle drops in any cell. Inside one cell the scheduler has all of this
+  without `sv` (lang_plan.md A6 and A6b).
 - Exclusive write rights per Memory object are a requirement on `sv`
   that nothing enforces yet.
 - Whether the canonical rendering should put every statement on its own
