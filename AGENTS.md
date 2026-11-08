@@ -247,8 +247,8 @@ anywhere: no packages, no init system, no shell inside the image.
   display and a window on the Mac, and `sv` puts its first frame up
   (docs/m4.md 2); the window is `vzrun`'s own virtio-gpu device, and the
   cell's frames are on it at the screen's rate, 120 Hz on a ProMotion
-  screen (docs/vzrun.md 1; the count of presents on screen is its step
-  3's). With the window come the Mac's
+  screen (docs/vzrun.md 1, measured in docs/measurements.md, vzrun
+  steps 2 and 3). With the window come the Mac's
   keyboard and pointer, as records on a port of a virtio console
   device that `vzrun`'s own view writes (docs/vzrun.md 2), which `sv`
   finds at boot and gives to the compositor as the Input with the

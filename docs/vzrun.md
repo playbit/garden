@@ -1,6 +1,6 @@
 # vzrun's own devices: the display and input through custom virtio
 
-Status: in progress, 2026-11-07: steps 1 and 2 done, step 3 to come.
+Status: done 2026-11-08; the three steps' notes are in section 5.
 The problem it solves is docs/m4.md decision 17: the window of a
 Linux guest under Virtualization.framework shows 30 frames a second
 whatever the guest does, on a screen that does 120. The way past it is
@@ -218,7 +218,14 @@ sequenceDiagram
    says nothing about the unlocked rate.
 3. The measurements and the docs: the probe's count, the boot, the
    numbers of docs/measurements.md; AGENTS.md section 4; docs/m4.md
-   decision 17 closed.
+   decision 17 closed. Done 2026-11-08: the count came from a run by
+   hand on the unlocked Mac, since the agent's screen was locked: 300
+   presented of 324 ticks at 120 Hz, 119.3 a second over 2.5 s, 0
+   dropped, every frame the cell presented on the screen
+   (docs/measurements.md, vzrun step 3); the boot and the headless
+   numbers are in step 2's entry; AGENTS.md section 4 and decision 17
+   say so. Acceptance 1, 3 and 4 are measured; 2 waits for a hand on the
+   window and 5 for a 60 Hz screen.
 
 Each step builds and runs `apps/hello` and the scripted apps. The device
 code reads what the guest wrote: every length is checked against the
