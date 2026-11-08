@@ -90,10 +90,13 @@ void cell_main(const struct sys_boot_info* boot) {
     rect(2, 0, 0, 40, MOVER_W, MOVER_H, 0xFFE0A040u); /* the mover, at the left */
     struct scene_node g; /* the list: a clipping group, its lines below its edge */
     node(&g, 3, 0, SCENE_NODE_GROUP);
+    g.flags = SCENE_NODE_SCROLL; /* the wheel scrolls it too (docs/m5.md 4) */
     g.x = 40;
     g.y = 160;
     g.w = list_w;
     g.h = LIST_H;
+    g.src_w = list_w;
+    g.src_h = LINES * LINE_H;
     put(&g);
     const uint8_t* font = cell_font();
     for (uint32_t i = 0; i < LINES; i++) {
@@ -138,7 +141,7 @@ void cell_main(const struct sys_boot_info* boot) {
     m.duration_ms = 1000;
     m.easing = SCENE_EASE_OUT;
     put(&m);
-    g.flags = SCENE_NODE_ANIMATE;
+    g.flags = SCENE_NODE_ANIMATE | SCENE_NODE_SCROLL;
     g.duration_ms = 2000;
     g.easing = SCENE_EASE_LINEAR;
     g.scroll_y = -(int32_t)(LINES * LINE_H - LIST_H);

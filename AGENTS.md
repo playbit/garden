@@ -261,7 +261,10 @@ anywhere: no packages, no init system, no shell inside the image.
   `apps/typer` with `input=apps/typer.input` types "Hello Garden" into
   its field; with `display=1` instead the hand does it, four seconds
   each. Two clickers beside the compositor show that only the tile
-  under the pointer hears. `compositor=<cell>` gives that cell the Display, which
+  under the pointer hears. `apps/list` with `input=apps/list.input`
+  scrolls a hundred lines by the wheel in the compositor, clamped at
+  both ends, the cell only printing where it stopped (docs/m5.md 8
+  step 4); `apps/slide`'s list scrolls by the wheel too. `compositor=<cell>` gives that cell the Display, which
   it finds in the first message on its boot endpoint, and `frames=<n>`
   writes the first n presented frames to `_build/frames/<n>.png` with
   their hashes on the console. `apps/framebuffer` with `compositor=0` presents

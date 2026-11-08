@@ -432,13 +432,18 @@ static uint32_t node_put(struct client* c, const struct scene_node* r, const uin
         }
         resource = (uint32_t)(res - resources) + 1;
     }
-    if ((r->flags & ~(uint32_t)(SCENE_NODE_ANIMATE | SCENE_NODE_INPUT)) != 0
+    if ((r->flags & ~(uint32_t)(SCENE_NODE_ANIMATE | SCENE_NODE_INPUT | SCENE_NODE_SCROLL)) != 0
         || r->easing > SCENE_EASE_OUT)
     {
         return SCENE_REASON_KIND;
     }
     if (r->text_size > SCENE_TEXT_MAX || (r->kind != SCENE_NODE_TEXT && r->text_size != 0)) {
         return SCENE_REASON_TEXT;
+    }
+    if ((r->flags & SCENE_NODE_SCROLL) != 0
+        && (r->kind != SCENE_NODE_GROUP || r->w == 0 || r->h == 0))
+    {
+        return SCENE_REASON_KIND; /* only a group with a clip scrolls */
     }
     if (r->parent == r->id || (r->parent != 0 && node_of(c, r->parent) == NULL)) {
         return SCENE_REASON_PARENT;
@@ -998,6 +1003,103 @@ static void on_frame(const struct sys_event* e) {
 
 /* ---- Input (docs/m5.md 4) -------------------------------------------------- */
 
+static void send_input(struct client* c, const void* m, uint64_t size);
+
+struct scroll_entry {
+    uint16_t    id;
+    int64_t     ox, oy;
+    struct clip k;
+    uint32_t    depth;
+};
+
+/* The innermost scroll group under (x, y), the deepest in its tile that
+ * has the pointer in its box, the topmost of those; none when none. */
+static void scroll_test(int64_t x, int64_t y, struct client** client, uint32_t* node) {
+    *client = NULL;
+    *node = 0;
+    uint32_t tiles = seen == 0 ? 1 : seen;
+    uint32_t tile_w = mode.w / tiles;
+    if (x < 0 || y < 0 || x >= (int64_t)tile_w * tiles || y >= mode.h) {
+        return;
+    }
+    struct client* c = &clients[x / tile_w];
+    if (!c->used || c->gone || c->dropped) {
+        return;
+    }
+    struct clip tile = {
+        (int64_t)(x / tile_w) * tile_w, 0, (int64_t)(x / tile_w + 1) * tile_w, mode.h
+    };
+    static struct scroll_entry stack[2 * (SCENE_DEPTH_MAX + 2)];
+    uint32_t                   sp = 0;
+    uint32_t                   best_depth = 0;
+    stack[sp++] = (struct scroll_entry){ c->root_first_child, tile.x0, tile.y0, tile, 1 };
+    while (sp != 0) { /* Bound: every node of the tree once */
+        struct scroll_entry e = stack[--sp];
+        if (e.id == 0) {
+            continue;
+        }
+        const struct node* nd = &c->nodes[e.id - 1];
+        int64_t            nx = e.ox + nd->cur_x;
+        int64_t            ny = e.oy + nd->cur_y;
+        cell_assert(sp + 2 <= sizeof stack / sizeof stack[0]);
+        stack[sp++] = (struct scroll_entry){ nd->next_sibling, e.ox, e.oy, e.k, e.depth };
+        if (nd->n.kind != SCENE_NODE_GROUP) {
+            continue;
+        }
+        struct clip k = e.k;
+        if (nd->n.w != 0 && nd->n.h != 0) {
+            k.x0 = max64(k.x0, nx);
+            k.y0 = max64(k.y0, ny);
+            k.x1 = min64(k.x1, nx + nd->n.w);
+            k.y1 = min64(k.y1, ny + nd->n.h);
+        }
+        if ((nd->n.flags & SCENE_NODE_SCROLL) != 0 && x >= k.x0 && x < k.x1 && y >= k.y0 && y < k.y1
+            && e.depth >= best_depth)
+        {
+            *client = c;
+            *node = e.id;
+            best_depth = e.depth;
+        }
+        stack[sp++] = (struct scroll_entry){
+            nd->first_child, nx + nd->cur_sx, ny + nd->cur_sy, k, e.depth + 1
+        };
+    }
+}
+
+/* A wheel step over a scroll group: the innermost takes what it can, the
+ * groups above it the rest, each clamped so that the content's far edge
+ * never passes the clip's; every group that moved tells its client. */
+static void wheel(struct client* c, uint32_t node, uint32_t axis, int32_t steps) {
+    int64_t delta = (int64_t)steps * SCENE_WHEEL_PIXELS;
+    for (uint32_t up = 0; node != 0 && delta != 0 && up <= SCENE_DEPTH_MAX;
+         up++) { /* Bound: the depth */
+        struct node* g = &c->nodes[node - 1];
+        node = g->n.parent;
+        if (g->n.kind != SCENE_NODE_GROUP || (g->n.flags & SCENE_NODE_SCROLL) == 0) {
+            continue;
+        }
+        int32_t* cur = axis == 0 ? &g->cur_sy : &g->cur_sx;
+        int64_t  clip = axis == 0 ? g->n.h : g->n.w;
+        int64_t  content = axis == 0 ? g->n.src_h : g->n.src_w;
+        int64_t  low = content > clip ? clip - content : 0;
+        int64_t  got = min64(max64(*cur + delta, low), 0);
+        int64_t  applied = got - *cur;
+        if (applied != 0) {
+            *cur = (int32_t)got;
+            g->moving = 0; /* the hand wins over a motion */
+            dirty = 1;
+            struct scene_msg_scrolled m = {
+                .kind = SCENE_MSG_SCROLLED,
+                .node = (uint32_t)(g - c->nodes) + 1,
+                .scroll_x = g->cur_sx,
+                .scroll_y = g->cur_sy
+            };
+            send_input(c, &m, sizeof m);
+        }
+        delta -= applied;
+    }
+}
+
 static int same_hit(const struct hit* a, const struct hit* b) {
     return a->c == b->c && a->node == b->node;
 }
@@ -1097,6 +1199,13 @@ static void on_input(const struct sys_event* e) {
             }
             return;
         case SYS_INPUT_WHEEL: {
+            struct client* sc;
+            uint32_t       sn;
+            scroll_test(pointer_x, pointer_y, &sc, &sn);
+            if (sc != NULL) {
+                wheel(sc, sn, r.code, r.value);
+                return;
+            }
             struct hit* h = grab.c != NULL ? &grab : &target;
             pointer_message(h, SCENE_POINTER_WHEEL, r.code, r.value, r.time_ns);
             return;

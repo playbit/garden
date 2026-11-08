@@ -246,6 +246,10 @@ void input_script_open(const char* path, const struct display_mode* mode) {
     arm();
 }
 
+int input_script_pending(void) {
+    return next < count;
+}
+
 /* The timer fired: every event whose time has come, then the timer for the next. */
 int input_script_readable(int64_t fd) {
     if (fd != timer_fd) {

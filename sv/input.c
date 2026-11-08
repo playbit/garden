@@ -313,6 +313,11 @@ static void input_read(struct device* d) {
 }
 
 int input_script_readable(int64_t fd); /* sv/input_script.c */
+int input_script_pending(void);
+
+int input_pending(void) {
+    return count != 0 || input_script_pending();
+}
 
 int input_readable(int64_t fd) {
     if (fd == scan_fd) {

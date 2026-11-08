@@ -435,6 +435,9 @@ void sv_cell_stopped(void) {
         if (display_busy()) {
             return; /* the main thread delivers the frame event when it is on screen */
         }
+        if (input_pending()) {
+            return; /* a script has events to come, or a person has devices (docs/m5.md 3) */
+        }
         print_str(
             SV_STDERR, "sv: deadlock: every live cell is waiting and no message is pending\n");
         for (uint32_t i = 0; i < sv_cell_count; i++) {

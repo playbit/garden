@@ -28,6 +28,9 @@ void input_open(const struct display_mode* mode);
 int input_readable(int64_t fd);
 /* At the end of a run: how many records a slow holder lost, if any. */
 void input_report(void);
+/* Whether input may still come: a device is open, or the script has
+ * events left. The deadlock rule asks before it ends a run of waiters. */
+int input_pending(void);
 
 /* The pointer, in pixels, shared by the devices and the script: a move
  * sets it, every other record carries it. */

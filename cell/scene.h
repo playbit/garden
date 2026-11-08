@@ -41,8 +41,12 @@
 #define SCENE_NODE_ANIMATE 0x1 /* x, y and scroll move to these values over duration_ms */
 #define SCENE_NODE_INPUT \
     0x2 /* the node and its subtree take pointer and key events (docs/m5.md 4) */
-#define SCENE_EASE_LINEAR 0
-#define SCENE_EASE_OUT    1
+#define SCENE_NODE_SCROLL                                                                         \
+    0x4                       /* group: the wheel scrolls it; src_w, src_h are the content's size \
+                               */
+#define SCENE_WHEEL_PIXELS 40 /* one wheel step */
+#define SCENE_EASE_LINEAR  0
+#define SCENE_EASE_OUT     1
 
 struct scene_node {              /* 112 bytes, then text_size bytes of UTF-8 for TEXT */
     uint32_t id;                 /* 1..SCENE_NODE_MAX, the client's choice; 0 is the root */
@@ -110,8 +114,9 @@ struct scene_resource {      /* in the RESOURCE message; the bytes are in the ob
 #define SCENE_MSG_FRAME    5 /* compositor to client: a frame holding its present is on screen */
 #define SCENE_MSG_REFUSED  6 /* compositor to client: a record or a resource was not taken */
 #define SCENE_MSG_POINTER \
-    7                   /* compositor to client: the pointer over a node of its (docs/m5.md 4) */
-#define SCENE_MSG_KEY 8 /* compositor to client: a key, to the focus */
+    7 /* compositor to client: the pointer over a node of its (docs/m5.md 4) */
+#define SCENE_MSG_KEY      8 /* compositor to client: a key, to the focus */
+#define SCENE_MSG_SCROLLED 9 /* compositor to client: the wheel moved a scroll group of its */
 
 struct scene_msg_ring {
     uint32_t kind;
@@ -179,6 +184,12 @@ struct scene_msg_key {  /* 32 bytes */
     uint64_t time_ns;
 };
 
+struct scene_msg_scrolled {      /* 16 bytes */
+    uint32_t kind;               /* SCENE_MSG_SCROLLED */
+    uint32_t node;               /* the scroll group */
+    int32_t  scroll_x, scroll_y; /* where the compositor put it, clamped to the content */
+};
+
 #define SCENE_REFUSED_RECORD   1 /* seq names the record; reason the field */
 #define SCENE_REFUSED_RESOURCE 2 /* seq is 0; the bytes did not hash to the name */
 #define SCENE_REFUSED_RING     3 /* the ring's header is not what the client made */
@@ -204,11 +215,12 @@ struct scene_msg_refused {
 
 /* What the compositor sends back, as cell_scene_event hands it over. */
 union scene_reply {
-    uint32_t                 kind; /* SCENE_MSG_FRAME, _REFUSED, _POINTER or _KEY */
-    struct scene_msg_frame   frame;
-    struct scene_msg_refused refused;
-    struct scene_msg_pointer pointer;
-    struct scene_msg_key     key;
+    uint32_t                  kind; /* SCENE_MSG_FRAME, _REFUSED, _POINTER or _KEY */
+    struct scene_msg_frame    frame;
+    struct scene_msg_refused  refused;
+    struct scene_msg_pointer  pointer;
+    struct scene_msg_key      key;
+    struct scene_msg_scrolled scrolled;
 };
 
 /* cell_scene_open, once, with the boot info: the ring made and sent, the
@@ -245,5 +257,6 @@ _Static_assert(sizeof(struct scene_resource) == 72, "a resource is 72 bytes");
 _Static_assert(sizeof(struct scene_msg_frame) == 40, "a frame message is 40 bytes");
 _Static_assert(sizeof(struct scene_msg_pointer) == 40, "a pointer message is 40 bytes");
 _Static_assert(sizeof(struct scene_msg_key) == 32, "a key message is 32 bytes");
+_Static_assert(sizeof(struct scene_msg_scrolled) == 16, "a scrolled message is 16 bytes");
 
 #endif /* CELL_SCENE_H */
