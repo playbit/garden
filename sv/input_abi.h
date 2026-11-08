@@ -1,0 +1,68 @@
+/* sv/input_abi.h: what sv needs of the kernel's event interface, evdev,
+ * mirrored from <linux/input.h> and <linux/input-event-codes.h> as
+ * sv/drm_abi.h mirrors DRM (docs/m5.md 2). A device is /dev/input/eventN;
+ * reading it gives struct input_event records, and three ioctls say what
+ * it is. Nothing else in sv names evdev. */
+#ifndef SV_INPUT_ABI_H
+#define SV_INPUT_ABI_H
+
+#include <stdint.h>
+
+/* <asm-generic/ioctl.h>, as sv/drm_abi.h lays it out: nr in bits 0..7, the
+ * type in 8..15, the size in 16..29, the direction in 30..31. evdev's type
+ * is 'E', 0x45, and its ioctls read into the argument: direction 2. */
+#define EVIOC_READ(nr, size) \
+    (((uint64_t)2 << 30) | ((uint64_t)(size) << 16) | ((uint64_t)0x45 << 8) | (uint64_t)(nr))
+
+/* The device's name, up to len bytes with its NUL. */
+#define EVIOCGNAME(len) EVIOC_READ(0x06, len)
+/* Which event types the device has: a bit per EV_* in len bytes; ev 0. */
+#define EVIOCGBIT(ev, len) EVIOC_READ(0x20 + (ev), len)
+/* An absolute axis's range and value: struct input_absinfo. */
+#define EVIOCGABS(abs) EVIOC_READ(0x40 + (abs), sizeof(struct input_absinfo))
+
+struct input_absinfo { /* 24 bytes */
+    int32_t value;
+    int32_t minimum;
+    int32_t maximum;
+    int32_t fuzz;
+    int32_t flat;
+    int32_t resolution;
+};
+
+/* One event as read from the device: the time it happened as the kernel's
+ * struct timeval, two longs on arm64, then what. A report ends with an
+ * EV_SYN of code SYN_REPORT: the values before it are one moment. */
+struct input_event { /* 24 bytes */
+    int64_t  sec;
+    int64_t  usec;
+    uint16_t type;
+    uint16_t code;
+    int32_t  value;
+};
+
+#define EV_SYN 0x00
+#define EV_KEY 0x01
+#define EV_REL 0x02
+#define EV_ABS 0x03
+#define EV_MAX 0x1f
+
+#define SYN_REPORT 0
+
+#define BTN_LEFT   0x110
+#define BTN_RIGHT  0x111
+#define BTN_MIDDLE 0x112
+#define KEY_MAX    0x2ff
+
+#define REL_HWHEEL 0x06
+#define REL_WHEEL  0x08
+
+#define ABS_X 0x00
+#define ABS_Y 0x01
+
+_Static_assert(sizeof(struct input_absinfo) == 24, "input_absinfo is 24 bytes");
+_Static_assert(sizeof(struct input_event) == 24, "input_event is 24 bytes on arm64");
+_Static_assert(EVIOCGABS(ABS_X) == 0x80184540, "EVIOCGABS(ABS_X)");
+_Static_assert(EVIOCGBIT(0, 4) == 0x80044520, "EVIOCGBIT(0, 4)");
+
+#endif /* SV_INPUT_ABI_H */

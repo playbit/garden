@@ -25,6 +25,7 @@
 #include "sv/cap.h"
 #include "sv/cell.h"
 #include "sv/display.h"
+#include "sv/input.h"
 #include "sv/mem.h"
 #include "sv/print.h"
 #include "sv/linux.h"
@@ -197,12 +198,15 @@ static int64_t epoll_fd;
 static int64_t tick_fd;
 static int     flush_due; /* a transaction without SYNC is not on the drive yet */
 
-/* fd joins the main thread's wait, reported by its own number. */
-static void watch(int64_t fd) {
+void sv_watch(int64_t fd) {
     struct linux_epoll_event ev = { .events = LINUX_EPOLLIN, .pad = 0, .data = (uint64_t)fd };
     if (linux_epoll_ctl(epoll_fd, LINUX_EPOLL_CTL_ADD, fd, &ev) < 0) {
         sv_die("epoll_ctl failed");
     }
+}
+
+static void watch(int64_t fd) {
+    sv_watch(fd);
 }
 
 static void resources_init(void) {
@@ -474,6 +478,12 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     const char* frames_word = env_value(envp, "frames=");
     display_open(frames_word == NULL ? 0 : parse_u64(frames_word, "frames="));
     watch(display_fd());
+    /* The input devices (docs/m5.md 2) come with the window, as the
+     * display device does; the kernel enumerates USB after init starts,
+     * so the layer keeps looking for a while. */
+    if (display_is_device()) {
+        input_open(display_mode());
+    }
     /* fork=<cell>: that cell runs on a copy-on-write fork of its image's heap
      * instead of the heap itself (docs/m2.md 1, "Spawn chooses the heap"). */
     const char* fork_word = env_value(envp, "fork=");
@@ -562,7 +572,7 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
                 on_tick();
             } else if (events[i].data == (uint64_t)display_fd()) {
                 on_display();
-            } else {
+            } else if (!input_readable((int64_t)events[i].data)) {
                 sv_die("bug: an event from a descriptor sv did not register");
             }
         }

@@ -1,0 +1,286 @@
+/* sv/input.c: see sv/input.h. The Mac gives a Linux guest a USB keyboard
+ * and a USB pointing device with absolute coordinates, which the kernel's
+ * HID and evdev make /dev/input/event0 and event1; sv opens what is there
+ * and reads it in the main loop. A report is a run of events ending in
+ * SYN_REPORT: the pointer's axes are gathered and become one move record
+ * at the report's end; buttons, wheels and keys are records as they come. */
+#include "sv/input.h"
+
+#include "sv/input_abi.h"
+#include "sv/linux.h"
+#include "sv/mem.h"
+#include "sv/print.h"
+#include "sv/sv.h"
+
+#define NAME_MAX   64
+#define EVENTS_MAX 64 /* events read at a time: a report is a few */
+
+struct device {
+    int64_t              fd;
+    int                  has_abs; /* a pointer: ABS_X and ABS_Y */
+    struct input_absinfo x, y;
+};
+
+static struct device devices[INPUT_DEVICES_MAX];
+static uint32_t      count;
+static uint8_t       opened[INPUT_DEVICES_MAX]; /* event node i was opened, or looked at */
+static int64_t       scan_fd;                   /* the timerfd of the looks, -1 when done */
+static uint32_t      scans;                     /* looks so far */
+static int           keyboard;                  /* found */
+static int           pointer;
+static uint32_t      width; /* the display's, for the scaling */
+static uint32_t      height;
+static int32_t       pointer_x; /* the pointer, in pixels */
+static int32_t       pointer_y;
+static int           moved; /* an axis changed since the last report */
+
+/* Which event types the device has, a bit per EV_*. */
+static uint32_t event_types(int64_t fd) {
+    uint32_t bits = 0;
+    if (linux_ioctl(fd, EVIOCGBIT(0, sizeof bits), &bits) < 0) {
+        sv_die("input: EVIOCGBIT failed");
+    }
+    return bits;
+}
+
+static void say_device(uint32_t i, const char* name, const struct device* d) {
+    print_str(SV_STDERR, "sv: input: event");
+    print_u64(SV_STDERR, i);
+    print_str(SV_STDERR, ": ");
+    print_str(SV_STDERR, name);
+    if (d->has_abs) {
+        print_str(SV_STDERR, ", a pointer, x ");
+        print_u64(SV_STDERR, (uint64_t)d->x.minimum);
+        print_str(SV_STDERR, "..");
+        print_u64(SV_STDERR, (uint64_t)d->x.maximum);
+        print_str(SV_STDERR, ", y ");
+        print_u64(SV_STDERR, (uint64_t)d->y.minimum);
+        print_str(SV_STDERR, "..");
+        print_u64(SV_STDERR, (uint64_t)d->y.maximum);
+        print_str(SV_STDERR, "\n");
+    } else {
+        print_str(SV_STDERR, ", a keyboard\n");
+    }
+}
+
+/* Event node i, if it is there and is something a person presses: opened,
+ * watched, said. */
+static void look(uint32_t i) {
+    char path[] = "/dev/input/event0";
+    path[sizeof path - 2] = (char)('0' + i);
+    int64_t fd = linux_openat(
+        LINUX_AT_FDCWD, path, LINUX_O_RDONLY | LINUX_O_NONBLOCK | LINUX_O_CLOEXEC);
+    if (fd == -LINUX_ENOENT) {
+        return;
+    }
+    if (fd < 0) {
+        sv_die("input: cannot open an event device");
+    }
+    opened[i] = 1;
+    uint32_t types = event_types(fd);
+    if ((types & (1u << EV_KEY)) == 0 || count == INPUT_DEVICES_MAX) {
+        if (linux_close(fd) < 0) {
+            sv_die("input: close failed");
+        }
+        return; /* nothing a person presses, or no room */
+    }
+    struct device* d = &devices[count];
+    memset(d, 0, sizeof *d);
+    d->fd = fd;
+    if ((types & (1u << EV_ABS)) != 0) {
+        if (linux_ioctl(fd, EVIOCGABS(ABS_X), &d->x) < 0
+            || linux_ioctl(fd, EVIOCGABS(ABS_Y), &d->y) < 0)
+        {
+            sv_die("input: EVIOCGABS failed");
+        }
+        if (d->x.maximum <= d->x.minimum || d->y.maximum <= d->y.minimum) {
+            sv_die("input: a pointer with an empty axis");
+        }
+        d->has_abs = 1;
+        pointer = 1;
+    } else {
+        keyboard = 1;
+    }
+    char name[NAME_MAX];
+    memset(name, 0, sizeof name);
+    if (linux_ioctl(fd, EVIOCGNAME(sizeof name - 1), name) < 0) {
+        sv_die("input: EVIOCGNAME failed");
+    }
+    say_device(i, name, d);
+    count++;
+    sv_watch(fd);
+}
+
+/* Every node not looked at yet; the scan's timer is stopped once both
+ * are found or the tries are spent. */
+static void scan(void) {
+    for (uint32_t i = 0; i < INPUT_DEVICES_MAX; i++) {
+        if (!opened[i]) {
+            look(i);
+        }
+    }
+    scans++;
+    if ((keyboard && pointer) || scans > INPUT_SCAN_TRIES) {
+        struct linux_itimerspec off;
+        memset(&off, 0, sizeof off);
+        if (linux_timerfd_settime(scan_fd, &off) < 0) {
+            sv_die("input: timerfd_settime failed");
+        }
+        if (!keyboard || !pointer) {
+            print_str(SV_STDERR, "sv: input: ");
+            print_str(
+                SV_STDERR,
+                count == 0 ? "no devices"
+                : keyboard ? "no pointer"
+                           : "no keyboard");
+            print_str(SV_STDERR, " after 3 s\n");
+        }
+        scan_fd = -1;
+    }
+}
+
+void input_open(const struct display_mode* mode) {
+    width = mode->w;
+    height = mode->h;
+    pointer_x = (int32_t)(width / 2); /* the pointer's home until the device says (docs/m5.md 3) */
+    pointer_y = (int32_t)(height / 2);
+    scan_fd = linux_timerfd_create(LINUX_CLOCK_MONOTONIC, LINUX_TFD_CLOEXEC);
+    if (scan_fd < 0) {
+        sv_die("input: timerfd_create failed");
+    }
+    struct linux_itimerspec its = {
+        .interval = { .sec = 0, .nsec = INPUT_SCAN_NS },
+        .value = { .sec = 0, .nsec = INPUT_SCAN_NS },
+    };
+    if (linux_timerfd_settime(scan_fd, &its) < 0) {
+        sv_die("input: timerfd_settime failed");
+    }
+    sv_watch(scan_fd);
+    scan();
+}
+
+/* Step 1: every record on the console (docs/m5.md 8). */
+static void record_arrived(const struct input_record* r) {
+    print_str(SV_STDERR, "sv: input: ");
+    switch (r->kind) {
+        case INPUT_MOVE:   print_str(SV_STDERR, "move"); break;
+        case INPUT_BUTTON: print_str(SV_STDERR, r->value ? "button down " : "button up "); break;
+        case INPUT_WHEEL:  print_str(SV_STDERR, r->code == 0 ? "wheel " : "wheel sideways "); break;
+        case INPUT_KEY:
+            print_str(
+                SV_STDERR,
+                r->value == 1   ? "key down "
+                : r->value == 0 ? "key up "
+                                : "key repeat ");
+            break;
+        default: sv_die("bug: an input record of no kind");
+    }
+    if (r->kind == INPUT_BUTTON || r->kind == INPUT_KEY) {
+        print_u64(SV_STDERR, r->code);
+    } else if (r->kind == INPUT_WHEEL) {
+        print_i64(SV_STDERR, r->value);
+    }
+    print_str(SV_STDERR, " at ");
+    print_i64(SV_STDERR, r->x);
+    print_str(SV_STDERR, ",");
+    print_i64(SV_STDERR, r->y);
+    print_str(SV_STDERR, "\n");
+}
+
+/* An axis value scaled from the device's range to 0..size - 1. */
+static int32_t scaled(int32_t v, const struct input_absinfo* a, uint32_t size) {
+    if (v < a->minimum) {
+        v = a->minimum;
+    }
+    if (v > a->maximum) {
+        v = a->maximum;
+    }
+    return (int32_t)((int64_t)(v - a->minimum) * (int64_t)(size - 1) / (a->maximum - a->minimum));
+}
+
+static void event(struct device* d, const struct input_event* e, uint64_t now) {
+    struct input_record r;
+    memset(&r, 0, sizeof r);
+    r.x = pointer_x;
+    r.y = pointer_y;
+    r.time_ns = now;
+    switch (e->type) {
+        case EV_ABS:
+            if (d->has_abs && e->code == ABS_X) {
+                pointer_x = scaled(e->value, &d->x, width);
+                moved = 1;
+            } else if (d->has_abs && e->code == ABS_Y) {
+                pointer_y = scaled(e->value, &d->y, height);
+                moved = 1;
+            }
+            return;
+        case EV_SYN:
+            if (e->code == SYN_REPORT && moved) {
+                moved = 0;
+                r.kind = INPUT_MOVE;
+                r.x = pointer_x;
+                r.y = pointer_y;
+                record_arrived(&r);
+            }
+            return;
+        case EV_KEY:
+            if (e->code == BTN_LEFT || e->code == BTN_RIGHT || e->code == BTN_MIDDLE) {
+                r.kind = INPUT_BUTTON;
+                r.code = e->code == BTN_LEFT ? INPUT_BUTTON_LEFT
+                       : e->code == BTN_RIGHT
+                           ? INPUT_BUTTON_RIGHT
+                           : INPUT_BUTTON_MIDDLE;
+                r.value = e->value != 0;
+            } else if (e->code <= KEY_MAX && e->value >= 0 && e->value <= 2) {
+                r.kind = INPUT_KEY;
+                r.code = e->code;
+                r.value = e->value;
+            } else {
+                return; /* a key the table does not have */
+            }
+            record_arrived(&r);
+            return;
+        case EV_REL:
+            if (e->code == REL_WHEEL || e->code == REL_HWHEEL) {
+                r.kind = INPUT_WHEEL;
+                r.code = e->code == REL_WHEEL ? 0 : 1;
+                r.value = e->value;
+                record_arrived(&r);
+            }
+            return;
+        default: return; /* misc, led, repeat settings: not input */
+    }
+}
+
+static void input_read(struct device* d) {
+    static struct input_event events[EVENTS_MAX];
+    uint64_t                  now = sv_now_ns();
+    int64_t                   n = linux_read(d->fd, events, sizeof events);
+    if (n == -LINUX_EAGAIN) {
+        return;
+    }
+    if (n < 0 || n % (int64_t)sizeof events[0] != 0) {
+        sv_die("input: a read of the device failed, or gave a part of an event");
+    }
+    for (int64_t k = 0; k < n / (int64_t)sizeof events[0]; k++) { /* Bound: EVENTS_MAX */
+        event(d, &events[k], now);
+    }
+}
+
+int input_readable(int64_t fd) {
+    if (fd == scan_fd) {
+        uint64_t expiries;
+        if (linux_read(scan_fd, &expiries, sizeof expiries) != sizeof expiries) {
+            sv_die("input: the scan's tick could not be read");
+        }
+        scan();
+        return 1;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        if (devices[i].fd == fd) {
+            input_read(&devices[i]);
+            return 1;
+        }
+    }
+    return 0;
+}

@@ -43,6 +43,7 @@
 #define LINUX_O_CREAT         0x40            /* <asm-generic/fcntl.h>, 0100 octal */
 #define LINUX_O_TRUNC         0x200           /* <asm-generic/fcntl.h>, 01000 octal */
 #define LINUX_O_CLOEXEC       0x80000         /* <asm-generic/fcntl.h>, 02000000 octal */
+#define LINUX_O_NONBLOCK      0x800           /* <asm-generic/fcntl.h>, 04000 octal */
 #define LINUX_PROT_READ       1               /* <asm-generic/mman-common.h> */
 #define LINUX_PROT_WRITE      2               /* <asm-generic/mman-common.h> */
 #define LINUX_MAP_SHARED      1               /* <linux/mman.h> */
@@ -66,6 +67,7 @@
 #define LINUX_CLONE_SYSVSEM   0x40000
 #define LINUX_CLONE_SETTLS    0x80000 /* TPIDR_EL0 of the child = the tls argument */
 #define LINUX_ENOENT          2       /* <asm-generic/errno-base.h> */
+#define LINUX_EAGAIN          11      /* <asm-generic/errno-base.h> */
 #define LINUX_EINTR           4       /* <asm-generic/errno-base.h> */
 #define LINUX_ENOEXEC         8       /* <asm-generic/errno-base.h> */
 #define LINUX_EFAULT          14      /* <asm-generic/errno-base.h> */

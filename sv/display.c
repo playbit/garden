@@ -84,6 +84,10 @@ const struct display_mode* display_mode(void) {
     return &mode;
 }
 
+int display_is_device(void) {
+    return has_device;
+}
+
 uint8_t* display_buffer(uint32_t i) {
     if (i >= BUFFERS) {
         sv_die("bug: no such display buffer");

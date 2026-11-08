@@ -20,6 +20,8 @@ struct display_mode {
  * "The dump"). Terminates sv when a device that is there fails. */
 void                       display_open(uint64_t frames);
 const struct display_mode* display_mode(void);
+/* Whether the display is the host's device rather than the one in memory. */
+int display_is_device(void);
 /* Buffer i, 0 or 1: SYS_BLOCK_SIZE-aligned host memory of
  * display_buffer_size() bytes, a multiple of SYS_BLOCK_SIZE, the first
  * pitch * h of them the pixels, XRGB8888. */

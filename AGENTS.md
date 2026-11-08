@@ -246,7 +246,10 @@ anywhere: no packages, no init system, no shell inside the image.
   display and a window on the Mac, and `sv` puts its first frame up
   (docs/m4.md 2); the window shows at most 30 frames a second, which is
   Virtualization.framework's (docs/m4.md 9, decision 17), while the
-  cell's frames are on the device at 60. `compositor=<cell>` gives that cell the Display, which
+  cell's frames are on the device at 60. With the window come the Mac's
+  keyboard and pointer as USB devices, which `sv` finds by name at boot
+  and, until M5 step 2 delivers them, prints every move, click, wheel
+  step and key of on the console (docs/m5.md 2). `compositor=<cell>` gives that cell the Display, which
   it finds in the first message on its boot endpoint, and `frames=<n>`
   writes the first n presented frames to `_build/frames/<n>.png` with
   their hashes on the console. `apps/framebuffer` with `compositor=0` presents

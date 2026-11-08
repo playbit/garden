@@ -124,6 +124,11 @@ if let size = displaySize {
         VZVirtioGraphicsScanoutConfiguration(widthInPixels: size.width, heightInPixels: size.height)
     ]
     config.graphicsDevices = [graphics]
+    // With the window, the Mac's keyboard and pointer: a USB keyboard and
+    // a USB pointing device that reports absolute coordinates, which the
+    // guest's HID and evdev give sv as /dev/input/eventN (docs/m5.md 2).
+    config.keyboards = [VZUSBKeyboardConfiguration()]
+    config.pointingDevices = [VZUSBScreenCoordinatePointingDeviceConfiguration()]
 }
 do {
     try config.validate()

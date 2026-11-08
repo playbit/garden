@@ -18,6 +18,9 @@ extern uint64_t sv_start_ns;
 /* Every cell, for delivery: a send looks for the holder that is waiting. */
 extern struct cell sv_cells[];
 extern uint32_t    sv_cell_count;
+/* fd joins the main thread's wait (sv/main.c), reported by its own number. */
+void sv_watch(int64_t fd);
+
 /* The cell that holds the Display, compositor=<cell>; NULL for none (docs/m4.md 2). */
 extern struct cell* sv_display_holder;
 /* The object index of the compositor's boot endpoint, where sv queues its
