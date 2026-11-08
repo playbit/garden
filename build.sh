@@ -243,14 +243,17 @@ _end "built _build/initramfs.cpio ($(_filesize _build/initramfs.cpio))"
 
 # Rebuilt only when its source changed: swiftc takes seconds. Ad-hoc signed
 # with the virtualization entitlement, without which the framework refuses.
-if [ ! -x _build/vzrun ] || [ tools/vzrun.swift -nt _build/vzrun ] \
-  || [ tools/vzrun.entitlements -nt _build/vzrun ]; then
+vzrun_stale=0
+for f in tools/vzrun/*.swift tools/vzrun.entitlements; do
+  [ -x _build/vzrun ] && [ ! "$f" -nt _build/vzrun ] || vzrun_stale=1
+done
+if [ "$vzrun_stale" = 1 ]; then
   if ! command -v swiftc >/dev/null; then
     echo "build.sh: swiftc not found (xcode-select --install)" >&2
     exit 1
   fi
   _begin "build _build/vzrun"
-  swiftc -O tools/vzrun.swift -o _build/vzrun
+  swiftc -O tools/vzrun/*.swift -o _build/vzrun
   codesign --force --sign - --entitlements tools/vzrun.entitlements _build/vzrun
   _end "built _build/vzrun ($(_filesize _build/vzrun))"
 fi

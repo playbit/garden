@@ -1,6 +1,7 @@
-// tools/vzrun.swift: boots the Garden kernel and initramfs in a VM made by
-// Virtualization.framework, with nested virtualization on so that the kernel's
-// KVM can run cells. docs/m1.md section 1.3.
+// tools/vzrun/main.swift: boots the Garden kernel and initramfs in a VM made
+// by Virtualization.framework, with nested virtualization on so that the
+// kernel's KVM can run cells. docs/m1.md section 1.3; the display device in
+// gpu.swift is docs/vzrun.md.
 //
 //   vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus>
 //         [share=<dir>] [disk=<image>] [display=<W>x<H>|display=1]
@@ -9,19 +10,21 @@
 // stdout. With share=<dir>, that directory is shared as virtio-fs tag
 // "garden". With disk=<image>, that file is a virtio-blk device: the store
 // (docs/m2.md 2), written through to the drive on every flush the guest asks
-// for. With display=, a virtio-gpu device with one scanout of that size
-// (1280x800 for display=1) is attached and shown in a window on the Mac
-// (docs/m4.md 2); vzrun is then an application with a window instead of a
-// tool on a queue, and the run still ends when the guest powers off. A
-// virtio entropy device is always attached: sv's ids are random. Nothing
-// else: no network, no balloon.
+// for. With display=, vzrun's own virtio-gpu device (gpu.swift) with one
+// scanout of that size (1280x800 for display=1) is attached, its frames
+// shown in a window on the Mac at the screen's rate, and the Mac's keyboard
+// and pointer go to the guest over a console port (docs/vzrun.md); vzrun is
+// then an application with a window instead of a tool on a queue, and the
+// run still ends when the guest powers off. A virtio entropy device is
+// always attached: sv's ids are random. Nothing else: no network, no
+// balloon.
 //
 // vzrun does not parse the console. Exit status: 0 when the guest powered
 // off; 1 for a usage or setup error; 2 when the VM stopped with an error;
 // 3 when the guest was still running after the timeout.
 //
-// build.sh compiles this with swiftc and ad-hoc signs it with
-// tools/vzrun.entitlements (com.apple.security.virtualization).
+// build.sh compiles tools/vzrun/*.swift with swiftc and ad-hoc signs the
+// binary with tools/vzrun.entitlements (com.apple.security.virtualization).
 import AppKit
 import Foundation
 import Virtualization
@@ -50,6 +53,7 @@ var shareDir: String? = nil
 var diskPath: String? = nil
 var displaySize: (width: Int, height: Int)? = nil
 var inputPipe: Pipe? = nil // the input port's pipe, made with the window (docs/vzrun.md 2)
+var frameView: FrameView? = nil
 for arg in args.dropFirst(6) {
     if arg.hasPrefix("share=") {
         shareDir = String(arg.dropFirst("share=".count))
@@ -81,6 +85,12 @@ if !VZGenericPlatformConfiguration.isNestedVirtualizationSupported {
 let bootLoader = VZLinuxBootLoader(kernelURL: kernelURL)
 bootLoader.initialRamdiskURL = initrdURL
 bootLoader.commandLine = commandLine
+
+// The application first: the window's screen says the rate the display
+// device offers (docs/vzrun.md 1), and the run loop is the application's.
+let app = NSApplication.shared
+app.setActivationPolicy(.regular)
+var gpu: GPUDevice? = nil
 
 let platform = VZGenericPlatformConfiguration()
 platform.isNestedVirtualizationEnabled = true
@@ -118,13 +128,13 @@ if let path = diskPath {
 }
 config.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
 if let size = displaySize {
-    // One scanout: the guest's virtio-gpu driver sees one connector with
-    // this mode, and sv puts frames on it (docs/m4.md 2).
-    let graphics = VZVirtioGraphicsDeviceConfiguration()
-    graphics.scanouts = [
-        VZVirtioGraphicsScanoutConfiguration(widthInPixels: size.width, heightInPixels: size.height)
-    ]
-    config.graphicsDevices = [graphics]
+    // The display device is ours (docs/vzrun.md 1): the guest's virtio-gpu
+    // driver sees one connector with this mode at the screen's rate, and
+    // the frames go to the window's Metal layer.
+    let hz = NSScreen.main?.maximumFramesPerSecond ?? 60
+    let device = GPUDevice(width: size.width, height: size.height, hz: hz)
+    gpu = device
+    config.customVirtioDevices = [device.configuration()]
     // With the window, the Mac's keyboard and pointer: the view's events
     // as evdev-shaped records on a port of a virtio console device, which
     // sv reads as /dev/vport<n>p0 (docs/vzrun.md 2).
@@ -163,6 +173,70 @@ let keyCodes: [UInt16: UInt16] = [
     116: 104, 117: 111, 118: 62, 119: 107, 120: 60, 121: 109, 122: 59, 123: 105, 124: 106,
     125: 108, 126: 103,
 ]
+
+// The frames: a Metal layer the size of the guest's display, fed at each
+// tick of a display link at the screen's rate (docs/vzrun.md 1): the
+// device's latest flush, blitted into the tick's drawable by a command
+// buffer that presents it; a tick with nothing new presents nothing.
+final class FrameView: NSView, CAMetalDisplayLinkDelegate {
+    let gpu: GPUDevice
+    let metal = CAMetalLayer()
+    let commands: MTLCommandQueue
+    var link: CAMetalDisplayLink!
+    var ticks = 0
+    var presented = 0
+    var firstPresent: Date? = nil
+    var lastPresent = Date()
+
+    init(frame: NSRect, gpu: GPUDevice) {
+        self.gpu = gpu
+        guard let q = gpu.metal.makeCommandQueue() else { fail("no Metal command queue for the display") }
+        commands = q
+        super.init(frame: frame)
+        metal.device = gpu.metal
+        metal.pixelFormat = .bgra8Unorm
+        metal.framebufferOnly = false // a blit's destination
+        metal.isOpaque = true
+        metal.drawableSize = CGSize(width: gpu.width, height: gpu.height)
+        wantsLayer = true // layer-backed, with the Metal layer from makeBackingLayer
+        layerContentsRedrawPolicy = .never
+        link = CAMetalDisplayLink(metalLayer: metal)
+        link.delegate = self
+        let hz = Float(gpu.hz)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: hz, maximum: hz, preferred: hz)
+        link.add(to: .main, forMode: .common)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func makeBackingLayer() -> CALayer { metal }
+
+    func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
+        ticks += 1
+        let slot = gpu.take()
+        if slot < 0 {
+            return
+        }
+        guard let buffer = commands.makeCommandBuffer(), let blit = buffer.makeBlitCommandEncoder() else {
+            gpu.release(slot)
+            return
+        }
+        blit.copy(
+            from: gpu.slots[slot], sourceOffset: 0, sourceBytesPerRow: gpu.width * 4,
+            sourceBytesPerImage: gpu.width * gpu.height * 4,
+            sourceSize: MTLSize(width: gpu.width, height: gpu.height, depth: 1),
+            to: update.drawable.texture, destinationSlice: 0, destinationLevel: 0,
+            destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
+        blit.endEncoding()
+        buffer.present(update.drawable)
+        let gpu = self.gpu
+        buffer.addCompletedHandler { _ in gpu.release(slot) }
+        buffer.commit()
+        presented += 1
+        lastPresent = Date()
+        if firstPresent == nil {
+            firstPresent = lastPresent
+        }
+    }
+}
 
 final class EventView: NSView {
     let writer: Int32
@@ -265,6 +339,16 @@ final class EventView: NSView {
 // and the timeout fire there too.
 final class Delegate: NSObject, VZVirtualMachineDelegate {
     func guestDidStop(_ vm: VZVirtualMachine) {
+        if let g = gpu, let v = frameView {
+            // The run's display numbers (docs/vzrun.md 4): what the guest sent,
+            // what the screen got, and the rate of the presents over the time
+            // between the first and the last.
+            let seconds = v.lastPresent.timeIntervalSince(v.firstPresent ?? v.lastPresent)
+            let rate = v.presented > 1 && seconds > 0 ? Double(v.presented - 1) / seconds : 0
+            FileHandle.standardError.write(
+                "vzrun: display: \(g.transfers) transfers, \(g.flushes) flushes, \(g.dropped) dropped; \(v.presented) presented of \(v.ticks) ticks at \(g.hz) Hz, \(String(format: "%.1f", rate)) a second over \(String(format: "%.1f", seconds)) s; \(g.errors) bad commands\n"
+                    .data(using: .utf8)!)
+        }
         exit(0)
     }
     func virtualMachine(_ vm: VZVirtualMachine, didStopWithError error: Error) {
@@ -283,15 +367,13 @@ DispatchQueue.main.asyncAfter(deadline: .now() + timeoutSeconds) {
     fail("the guest is still running after \(Int(timeoutSeconds)) s", status: 3)
 }
 if let size = displaySize {
-    // A window with the VM's view, and the application's run loop in place
-    // of the plain queue: the main queue is served either way, so the
-    // delegate and the timeout above still fire.
-    let app = NSApplication.shared
-    app.setActivationPolicy(.regular)
+    // A window with our frame view and, over it, the event view; the
+    // application's run loop in place of the plain queue: the main queue
+    // is served either way, so the delegate and the timeout above still fire.
     let frame = NSRect(x: 0, y: 0, width: size.width, height: size.height)
     let container = NSView(frame: frame)
-    let view = VZVirtualMachineView(frame: frame)
-    view.virtualMachine = vm
+    let view = FrameView(frame: frame, gpu: gpu!)
+    frameView = view
     view.autoresizingMask = [.width, .height]
     container.addSubview(view)
     // The events are ours: a view over the framework's that draws nothing

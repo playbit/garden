@@ -1,7 +1,7 @@
 # vzrun's own devices: the display and input through custom virtio
 
-Status: specification, 2026-11-07, first version, for discussion before
-step 1. The problem it solves is docs/m4.md decision 17: the window of a
+Status: in progress, 2026-11-07: steps 1 and 2 done, step 3 to come.
+The problem it solves is docs/m4.md decision 17: the window of a
 Linux guest under Virtualization.framework shows 30 frames a second
 whatever the guest does, on a screen that does 120. The way past it is
 the framework's `VZCustomVirtioDevice` of macOS 27 (docs/m4.md 9, the
@@ -60,8 +60,8 @@ sequenceDiagram
   loop every frame
     K->>D: TRANSFER_TO_HOST_2D (the damage), RESOURCE_FLUSH, fenced
     D->>D: copy the pages into the resource's pixels, respond at once
-    D->>V: the frame is new
-    V->>V: at the display link's next tick: into the drawable, present
+    D->>V: the flush copied into a frame slot
+    V->>V: at the display link's next tick: blit the slot into the drawable, present
   end
 ```
 
@@ -81,8 +81,8 @@ sequenceDiagram
   DRM in `sv`.
 - **The device** is a `VZCustomVirtioDeviceConfiguration` with device
   id 16, PCI class 3 and subclass 0x80, two queues, the EDID feature
-  offered, and a device-specific configuration of 16 bytes, one scanout
-  and no capsets. Its delegate runs on a serial queue of its own: on
+  offered, and a device-specific configuration of 20 bytes, the kernel's
+  `struct virtio_gpu_config` with one scanout and no capsets. Its delegate runs on a serial queue of its own: on
   `DRIVER_OK` it takes the two queues; on a control-queue notification
   it reads elements until there are none, each a command header peeked
   for its type, the rest read once into a struct, and a response written
@@ -92,14 +92,19 @@ sequenceDiagram
   guest physical address and length each), and a host buffer of the
   resource's pixels. A transfer copies the rectangle from the backing
   pages, each found through `guestMemoryMappingAtPhysicalAddress`, into
-  the host buffer; a flush of the scanout resource marks the frame new.
-  Nothing else copies.
+  the host buffer; a flush of the scanout resource copies the host
+  buffer into a frame slot, a Metal buffer the CPU and the GPU share.
+  Nothing else copies on the CPU.
 - **Presentation.** The view's `CAMetalDisplayLink` ticks at the
-  screen's rate on the main thread; at each tick, if the frame is new,
-  the scanout's pixels go into the next drawable's texture with
-  `replaceRegion` and the drawable is presented. A frame that is not new
-  presents nothing. The device's queue and the main thread share the
-  frame under one lock, held for the copy.
+  screen's rate on the main thread; at each tick, if a flush came since
+  the last, the view takes its slot and a command buffer blits it into
+  the tick's drawable and presents it; the slot is free again when the
+  blit is done. There are `VZGPU_FRAME_SLOTS`, four: three can be in
+  flight behind the layer's three drawables, and the fourth takes the
+  next flush; a flush before the view's tick replaces the one waiting,
+  so the view shows the newest. A tick with nothing new presents
+  nothing. The device's queue and the main thread share the slots'
+  states under one lock, held for the copy.
 - **The rate.** The EDID's one detailed timing is the window's size at
   the screen's `maximumFramesPerSecond`, so that the driver's vblank
   timer, and so the cell's frame events, run at 120 Hz on a ProMotion
@@ -155,9 +160,8 @@ sequenceDiagram
 
 1. `./run.sh compositor=0 display=1 _build/apps/framebuffer.bin`: the
    window shows the discs, the cell's frame interval is the screen's
-   period (8,333 µs on a 120 Hz screen), and a probe of the view's layer
-   as docs/measurements.md M4 step 3 did shows the drawable presented
-   at that rate.
+   period (8,333 µs on a 120 Hz screen), and `vzrun`'s last line counts
+   as many presents as the cell's frames, at that rate.
 2. `sv`'s boot lines name the input port; moving
    the mouse, clicking, scrolling and typing over the window do in
    `apps/clicker`, `apps/typer` and `apps/list` what their scripts do.
@@ -194,7 +198,24 @@ sequenceDiagram
 2. The display device: the two queues, the commands, the resources, the
    copy; the frames shown through the Metal layer at the display link's
    rate, the EDID at the screen's rate; the framework's graphics device
-   and view gone. Observable: acceptance 1 and 5.
+   and view gone. Observable: acceptance 1 and 5. Done 2026-11-07:
+   `tools/vzrun/gpu.swift` is the device, `tools/vzrun/main.swift` the
+   runner, the window and the view (build.sh compiles the directory).
+   The kernel's driver finds it, `-virgl +edid`, one scanout, and runs
+   its vblank timer at the EDID's rate: `sv: display: 1280x800 at 120
+   Hz`, `apps/framebuffer`'s 300 frames 8,333 µs apart every one, 301
+   transfers and flushes and no bad command on `vzrun`'s last line
+   (docs/measurements.md). What the agent could not see: the Mac's
+   screen was locked during every run (the frontmost process was
+   `loginwindow`), so the window server showed no window of any
+   process; the presented drawables were never displayed and the
+   display link stopped ticking once the layer's three were out, which
+   a plain Metal window outside `vzrun` reproduced. With the layer not
+   shown the device keeps replacing the waiting slot, nothing piles up,
+   and the run ends as it should. The first run on an unlocked screen
+   shows whether the presents come at the screen's rate; the
+   `CAMetalDisplayLink` ticks at 60 while the screen is locked, which
+   says nothing about the unlocked rate.
 3. The measurements and the docs: the probe's count, the boot, the
    numbers of docs/measurements.md; AGENTS.md section 4; docs/m4.md
    decision 17 closed.
@@ -218,9 +239,10 @@ Proposed 2026-11-07:
    configuration-space write, so the records ride a console port, which
    is smaller than USB and the same records to `sv`.
 3. **A copy per frame**, from the guest's pages into the resource and
-   from there into the drawable: under a millisecond at 1280 × 800, and
-   what the driver's dumb buffers imply. Blobs and a shared region come
-   if a 4K display asks.
+   from there into a buffer the GPU reads, which a blit puts in the
+   drawable: under a millisecond of CPU at 1280 × 800, and what the
+   driver's dumb buffers imply. Blobs and a shared region come if a 4K
+   display asks.
 4. **The screen's rate in the EDID.** The guest's vblank timer is the
    only clock the cells have, so it should be the screen's.
 5. **macOS 27 only.** The API is new and the project is unreleased; a
