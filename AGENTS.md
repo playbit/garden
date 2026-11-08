@@ -189,8 +189,9 @@ anywhere: no packages, no init system, no shell inside the image.
     changes.
   - Boot by hand: `_build/vzrun <Image> <initramfs.cpio> "<command line>"
     <MiB> <CPUs> [share=<directory>] [disk=<image>] [display=<W>x<H>]`.
-    `display=` attaches a virtio-gpu device of that size and shows the VM
-    in a window (docs/m4.md 2). The shipped form, with no share:
+    `display=` attaches `vzrun`'s own virtio-gpu device of that size, at
+    the screen's rate, and shows the VM in a window (docs/vzrun.md 1).
+    The shipped form, with no share:
     `_build/vzrun _build/linux/Image _build/initramfs.cpio "console=hvc0 thp_anon=2M:always -- /apps/hello.bin" 2048 4 disk=_build/store.img`.
     `thp_anon=2M:always` gives `sv`'s pools huge pages, so that a cell's
     first touch of a block is one nested fault instead of 512
@@ -244,9 +245,10 @@ anywhere: no packages, no init system, no shell inside the image.
   on `run.sh`'s line are `sv`'s options and go before the images, except
   `display=1` (or `display=<W>x<H>`), which is `vzrun`'s: the VM gets a
   display and a window on the Mac, and `sv` puts its first frame up
-  (docs/m4.md 2); the window shows at most 30 frames a second, which is
-  Virtualization.framework's (docs/m4.md 9, decision 17), while the
-  cell's frames are on the device at 60. With the window come the Mac's
+  (docs/m4.md 2); the window is `vzrun`'s own virtio-gpu device, and the
+  cell's frames are on it at the screen's rate, 120 Hz on a ProMotion
+  screen (docs/vzrun.md 1; the count of presents on screen is its step
+  3's). With the window come the Mac's
   keyboard and pointer, as records on a port of a virtio console
   device that `vzrun`'s own view writes (docs/vzrun.md 2), which `sv`
   finds at boot and gives to the compositor as the Input with the
