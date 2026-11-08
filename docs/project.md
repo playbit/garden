@@ -434,8 +434,11 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
    [docs/m4.md](docs/m4.md).
 5. **M5** Input routing by capability. The specification is in
    [docs/m5.md](docs/m5.md).
-6. **M6** Inspector: one query API over capabilities, memory objects, scene
-   tree.
+6. **M6** Garden from the outside: an agent port carrying typed records,
+   a gateway cell with the agent's capabilities, live input, cells
+   loaded and stopped at run time, the inspector over capabilities,
+   memory objects and the scene tree, and `garden`, the Mac program that
+   speaks MCP for it. The specification is in [docs/m6.md](docs/m6.md).
 7. **M7** GPU surface nodes with the WebGPU subset over host Vulkan; WGSL
    compiler.
 8. **Process mode** for the cell ABI (same binary runs as a host process with
