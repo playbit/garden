@@ -88,16 +88,21 @@ struct hit {
     uint32_t       node;
     int64_t        ox, oy; /* the node's origin on the display */
 };
-static int32_t                 pointer_x, pointer_y;
-static uint32_t                buttons_held; /* a bit per SYS_BUTTON_* */
-static uint32_t                modifiers;    /* SCENE_MOD_*, from the keys held */
-static struct hit              target;       /* under the pointer */
-static struct hit              grab;         /* held by a button: the target until it is up */
-static struct hit              focus;        /* the last click: keys go here */
-static uint64_t                input_sent;   /* pointer and key messages */
-static uint64_t                input_lost;   /* of those, refused by a client's full queue */
-static uint8_t                 cursor_shown; /* from the first record on */
-static void                    forget_client(const struct client* c);
+static int32_t     pointer_x, pointer_y;
+static uint32_t    buttons_held; /* a bit per SYS_BUTTON_* */
+static uint32_t    modifiers;    /* SCENE_MOD_*, from the keys held */
+static struct hit  target;       /* under the pointer */
+static struct hit  grab;         /* held by a button: the target until it is up */
+static struct hit  focus;        /* the last click: keys go here */
+static uint64_t    input_sent;   /* pointer and key messages */
+static uint64_t    input_lost;   /* of those, refused by a client's full queue */
+static uint8_t     cursor_shown; /* from the first record on */
+static struct stat hit_us;       /* the hit test, per move */
+static uint64_t
+    input_dirty_ns; /* the earliest input record behind the frame being made, 0 for none */
+static uint64_t    frame_input_ns;  /* the same for the frame in flight */
+static struct stat input_screen_us; /* that record's time to its frame's vblank: input to screen */
+static void        forget_client(const struct client* c);
 static struct sys_display_info mode;
 static uint32_t*               buf[BUFFERS];
 static uint32_t                composited; /* frames composited so far */
@@ -955,6 +960,8 @@ static void composite(void) {
     }
     composited++;
     in_flight = 1;
+    frame_input_ns = input_dirty_ns;
+    input_dirty_ns = 0;
     dirty = still_moving != 0; /* a motion keeps the scene dirty until its last frame */
     for (uint32_t i = 0; i < SCENE_CLIENTS_MAX; i++) {
         if (clients[i].presented || clients[i].moved) {
@@ -984,6 +991,10 @@ static void on_frame(const struct sys_event* e) {
     uint64_t now = (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
     uint64_t turn = now > v[1] ? (now - v[1]) / 1000 : 0;
     stat_add(&turn_us, turn);
+    if (frame_input_ns != 0) {
+        stat_add(&input_screen_us, v[1] > frame_input_ns ? (v[1] - frame_input_ns) / 1000 : 0);
+        frame_input_ns = 0;
+    }
     turn_bins[turn < 500 ? 0 : turn < 1000 ? 1 : turn < 2000 ? 2 : turn < 4000 ? 3 : 4]++;
     in_flight = 0;
     struct scene_msg_frame f;
@@ -1160,12 +1171,17 @@ static void on_input(const struct sys_event* e) {
     switch (r.kind) {
         case SYS_INPUT_MOVE: {
             dirty = 1; /* the cursor */
+            if (input_dirty_ns == 0) {
+                input_dirty_ns = r.time_ns;
+            }
             if (grab.c != NULL) {
                 pointer_message(&grab, SCENE_POINTER_MOVE, 0, 0, r.time_ns);
                 return;
             }
             struct hit h;
+            uint64_t   t0 = cell_ticks();
             hit_test(pointer_x, pointer_y, &h);
+            stat_add(&hit_us, (cell_ticks() - t0) * 1000000 / cell_ticks_per_second());
             if (!same_hit(&h, &target)) {
                 pointer_message(&target, SCENE_POINTER_LEAVE, 0, 0, r.time_ns);
                 target = h;
@@ -1204,6 +1220,9 @@ static void on_input(const struct sys_event* e) {
             scroll_test(pointer_x, pointer_y, &sc, &sn);
             if (sc != NULL) {
                 wheel(sc, sn, r.code, r.value);
+                if (dirty && input_dirty_ns == 0) {
+                    input_dirty_ns = r.time_ns;
+                }
                 return;
             }
             struct hit* h = grab.c != NULL ? &grab : &target;
@@ -1417,7 +1436,23 @@ static void summary(void) {
     put_u64(input_sent);
     SAY(" pointer and key messages, ");
     put_u64(input_lost);
-    SAY(" lost to full queues\n");
+    SAY(" lost to full queues; hit tests: min ");
+    put_u64(hit_us.min);
+    SAY(", mean ");
+    put_u64(hit_us.n == 0 ? 0 : hit_us.sum / hit_us.n);
+    SAY(", max ");
+    put_u64(hit_us.max);
+    SAY(" us over ");
+    put_u64(hit_us.n);
+    SAY("; input to screen: min ");
+    put_u64(input_screen_us.min);
+    SAY(", mean ");
+    put_u64(input_screen_us.n == 0 ? 0 : input_screen_us.sum / input_screen_us.n);
+    SAY(", max ");
+    put_u64(input_screen_us.max);
+    SAY(" us over ");
+    put_u64(input_screen_us.n);
+    SAY("\n");
 }
 
 void cell_main(const struct sys_boot_info* boot) {
