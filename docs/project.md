@@ -432,7 +432,8 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
 4. **M4** Scene graph compositor as a cell holding the display, on DRM/KMS;
    apps submit nodes over rings. The specification is in
    [docs/m4.md](docs/m4.md).
-5. **M5** Input routing by capability.
+5. **M5** Input routing by capability. The specification is in
+   [docs/m5.md](docs/m5.md).
 6. **M6** Inspector: one query API over capabilities, memory objects, scene
    tree.
 7. **M7** GPU surface nodes with the WebGPU subset over host Vulkan; WGSL
