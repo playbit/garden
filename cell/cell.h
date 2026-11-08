@@ -10,11 +10,13 @@
 
 #include "cell/scene.h"
 #include "cell/sys.h"
+#include "lib/kv.h"
 
 /* The two builtins the compiler may call in freestanding code, and apps
- * may too (cell/mem.c). */
+ * may too, with memcmp (cell/mem.c). */
 void* memset(void* dst, int c, size_t n);
 void* memcpy(void* restrict dst, const void* restrict src, size_t n);
+int   memcmp(const void* a, const void* b, size_t n);
 
 /* One slot, one doorbell. Returns the slot's result (cell/sys.h). */
 int64_t hcall(uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f);
@@ -118,6 +120,30 @@ void*   cell_space_map(int64_t handle, uint64_t first, uint64_t count);
 int64_t cell_space_grow(int64_t handle, uint64_t blocks);
 int64_t cell_space_close(int64_t handle);
 int64_t cell_commit(const int64_t* handles, uint64_t count, uint32_t flags);
+
+/* A mapping that grows in place (docs/kv.md 5): cell_space_reserve takes a
+ * run of count slots for the handle with no block in them yet, its
+ * address, or 0 when no run is free; cell_space_map_at maps blocks
+ * [first, first + count) of the space at va, inside a run reserved for
+ * the handle, info (when not NULL) receiving sv's report: 0, or sv's
+ * error. cell_space_unmap removes every block of the handle and frees its
+ * slots, the handle kept; cell_space_close is that and the drop. */
+uint64_t cell_space_reserve(int64_t handle, uint64_t count);
+int64_t  cell_space_map_at(
+    int64_t handle, uint64_t first, uint64_t count, uint64_t va, struct sys_space_info* info);
+void cell_space_unmap(int64_t handle);
+
+/* The key-value store (docs/kv.md; lib/kv.h; cell/kv.c). cell_kv_open
+ * maps the space of handle whole at a run of KV_BLOCKS_MAX slots and opens
+ * the store in it, s the app's own struct kv: 0, or SYS_E_FULL for no
+ * run, SYS_E_INVALID for a space larger than a store, sv's error for the
+ * map, or kv_open's; the handle stays the app's. The store grows the
+ * space by a block as it needs one. cell_kv_close, with no transaction
+ * open: the mapping removed and the handle dropped. The store's
+ * durability is cell_commit of its handle, with whatever belongs in the
+ * same transaction. */
+int64_t cell_kv_open(int64_t handle, struct kv* s);
+int64_t cell_kv_close(struct kv* s);
 
 /* Data stacks (docs/lang.md 3, docs/stacks.md; cell/stack.c). A program
  * declares how many it uses by defining cell_stack_count, 0 to

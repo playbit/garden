@@ -39,8 +39,11 @@ apps/<name>.c         apps, one source file each, each a flat binary image
 apps/<name>.g         apps in the app language, compiled to C by lang build;
                       the image is _build/apps/<name>.g.bin
 lang/                 the app language's compiler, a Mac tool (docs/lang.md)
-lib/                  code built into both sv and the apps' side of the
-                      cell runtime: lib/sha256.c, the content address
+lib/                  code built into more than one program: lib/sha256.c,
+                      the content address, into sv and the apps' side of
+                      the cell runtime; lib/kv.c, the key-value store
+                      (docs/kv.md), into the cell runtime and the Mac test
+                      lib/test/kv_test.c, which build.sh runs
 build.sh              builds everything, nothing else does
 docs/                 maintained documentation and measurements
 ```
@@ -241,7 +244,17 @@ anywhere: no packages, no init system, no shell inside the image.
   1 MiB written on one and a page on the other and read back, the first
   trimmed to a page and grown again, then the page-in numbers of
   docs/stacks.md 7), `apps/guard` (a write into the guard GiB above
-  stack 0: a fault record, the run ends). `name=value` words
+  stack 0: a fault record, the run ends), `apps/kv` (the key-value
+  store of docs/kv.md in a cell: its first boot fills 1,000 entries,
+  pins a reader across a write, aborts, rolls back to a savepoint, forks
+  and lands, opens the same space READ-only, earns every refusal,
+  compacts and commits store and heap with `SYNC`; the next boot reads
+  everything back and commits one more entry as three blocks),
+  `apps/notes` (a note, its index entry and a photo space per boot,
+  committed with the heap in one transaction; `tools/corrupt.sh super
+  newer` between boots loses the last note and its photo together),
+  `apps/kvbench` (the store's numbers of docs/kv.md 8, acceptance 5;
+  each run adds about 150 blocks to the store image). `name=value` words
   on `run.sh`'s line are `sv`'s options and go before the images, except
   `display=1` (or `display=<W>x<H>`), which is `vzrun`'s: the VM gets a
   display and a window on the Mac, and `sv` puts its first frame up
@@ -333,6 +346,12 @@ anywhere: no packages, no init system, no shell inside the image.
 - **Measure:** `apps/hello` prints the synchronous and batched round-trip
   numbers. Record them per section 2.5, naming the Garden image as the host
   and the kernel's page size (4 KiB on the Mac; the Pi uses 16 KiB).
+- **The store's test:** `./build.sh` builds `_build/kvtest` from `lib/kv.c`
+  and `lib/test/kv_test.c` with the host clang under ASan and UBSan and
+  runs it on every build: the model test of docs/kv.md 6, eight seeds of
+  2,000 operations each against a sorted array, with readers across
+  writes, savepoints, forks, compactions and crash copies; a library that
+  fails it builds no app.
 - **The app language:** `./build.sh` also builds `_build/lang` from `lang/`
   with the host clang and runs `lang/test.sh`, whose programs in
   `lang/test/` and the examples in `docs/lang.md` say what `lang fmt`,

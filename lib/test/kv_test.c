@@ -1,0 +1,817 @@
+/* lib/test/kv_test.c: the store's model test (docs/kv.md 6), built with the
+ * host clang under ASan and UBSan and run by build.sh on every build. A
+ * buffer stands for the space; a sorted array of entries is the model;
+ * random operations from a seed go to both and must agree, kv_verify runs
+ * after every one, and a copy of the buffer taken between any two calls
+ * reopens to the state of the last operation that wrote the meta page.
+ * The refusals and the corruption checks come last, on a small store. */
+#include "lib/kv.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CAPACITY  64 /* blocks: 128 MiB per store */
+#define SMALL     8  /* blocks of the small store: the limits are reachable */
+#define MODEL_MAX 8192
+#define OPS       2000 /* per seed */
+#define SEEDS     8
+
+struct entry {
+    uint32_t klen;
+    uint32_t vlen;
+    uint64_t vseed;
+    uint8_t  key[KV_KEY_MAX];
+};
+
+struct model {
+    uint32_t     n;
+    struct entry e[MODEL_MAX];
+};
+
+static struct kv     store;
+static struct kv     copy_store;
+static struct model  live;      /* what the writer sees */
+static struct model  committed; /* what a reader and a reopened copy see */
+static struct model  saved;     /* at a savepoint */
+static struct model  forked;    /* a fork's tree */
+static uint8_t*      buf;
+static uint8_t*      copy;
+static uint8_t       vbuf[KV_VALUE_MAX];
+static uint8_t       vbuf2[KV_VALUE_MAX];
+static uint64_t      rng;
+static uint64_t      seed_now;
+static uint32_t      op_now;
+static uint64_t      ops_total;
+static uint64_t      commits_total;
+static const uint8_t key_none[1];
+static const char*   phase = "start";
+
+#define TRACE_MAX 48
+struct trace {
+    char     what;
+    uint32_t klen;
+    uint32_t vlen;
+    uint8_t  key[KV_KEY_MAX];
+};
+static struct trace trace[TRACE_MAX];
+static uint32_t     trace_n;
+
+static void trace_op(char what, const uint8_t* key, uint32_t klen, uint32_t vlen) {
+    struct trace* t = &trace[trace_n++ % TRACE_MAX];
+    t->what = what;
+    t->klen = klen;
+    t->vlen = vlen;
+    memcpy(t->key, key, klen);
+}
+
+static void dump_key(const uint8_t* key, uint32_t klen) {
+    fprintf(stderr, "%u:", klen);
+    for (uint32_t i = 0; i < klen && i < 8; i++) {
+        fprintf(stderr, "%02x", key[i]);
+    }
+}
+
+/* The committed tree of root 0, raw: every page with its first and last key. */
+static void dump_tree(const struct kv* s, uint32_t page, uint32_t depth) {
+    const uint8_t* p = s->base + (uint64_t)page * KV_PAGE_SIZE;
+    uint16_t       count;
+    memcpy(&count, p + 2, 2);
+    fprintf(stderr, "%*spage %u kind %u count %u:", (int)depth * 2, "", page, p[0], count);
+    for (uint32_t i = 0; i < count; i++) {
+        uint16_t slot;
+        uint16_t klen;
+        memcpy(&slot, p + 16 + 2 * i, 2);
+        memcpy(&klen, p + slot, 2);
+        if (i < 3 || i + 3 >= count) {
+            fprintf(stderr, " ");
+            dump_key(p + slot + 8, klen);
+        } else if (i == 3) {
+            fprintf(stderr, " ...");
+        }
+    }
+    fprintf(stderr, "\n");
+    if (p[0] == 1 && depth < KV_DEPTH_MAX) {
+        for (uint32_t i = 0; i < count; i++) {
+            uint16_t slot;
+            uint32_t child;
+            memcpy(&slot, p + 16 + 2 * i, 2);
+            memcpy(&child, p + slot + 4, 4);
+            dump_tree(s, child, depth + 1);
+        }
+    }
+}
+
+static void check(int ok, const char* what) {
+    if (!ok) {
+        fprintf(
+            stderr,
+            "kvtest: FAILED: %s (seed %" PRIu64 ", op %u, %s)\n",
+            what,
+            seed_now,
+            op_now,
+            phase);
+        if (store.reason != NULL) {
+            fprintf(stderr, "kvtest: kv_verify: %s\n", store.reason);
+            uint32_t root;
+            memcpy(&root, store.base + 64, 4);
+            if (root != 0) {
+                dump_tree(&store, root, 0);
+            }
+            for (uint32_t i = trace_n > TRACE_MAX ? trace_n - TRACE_MAX : 0; i < trace_n; i++) {
+                const struct trace* t = &trace[i % TRACE_MAX];
+                fprintf(stderr, "  %c ", t->what);
+                dump_key(t->key, t->klen);
+                fprintf(stderr, " vlen %u\n", t->vlen);
+            }
+        }
+        exit(1);
+    }
+}
+
+int64_t kv_host_grow(struct kv* s) {
+    (void)s; /* the buffer is at its capacity already */
+    return 0;
+}
+
+_Noreturn void kv_host_fail(const char* what) {
+    fprintf(stderr, "kvtest: kv_host_fail: %s (seed %" PRIu64 ", op %u)\n", what, seed_now, op_now);
+    abort();
+}
+
+static uint64_t rnd(void) {
+    rng ^= rng << 13;
+    rng ^= rng >> 7;
+    rng ^= rng << 17;
+    return rng;
+}
+
+static uint32_t rnd_below(uint32_t n) {
+    return (uint32_t)(rnd() % n);
+}
+
+/* The bytes of a value: a function of its seed, so the model keeps no bytes. */
+static void gen_value(uint8_t* dst, uint32_t len, uint64_t seed) {
+    uint64_t x = seed | 1;
+    for (uint32_t i = 0; i < len; i++) {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        dst[i] = (uint8_t)x;
+    }
+}
+
+static int key_cmp(const uint8_t* a, uint32_t alen, const uint8_t* b, uint32_t blen) {
+    uint32_t n = alen < blen ? alen : blen;
+    int      c = n == 0 ? 0 : memcmp(a, b, n);
+    if (c != 0) {
+        return c;
+    }
+    return alen < blen ? -1 : alen > blen ? 1 : 0;
+}
+
+/* ---- The model ------------------------------------------------------------- */
+
+/* The first entry whose key is at least key; whether it is equal. */
+static int model_find(const struct model* m, const uint8_t* key, uint32_t klen, uint32_t* pos) {
+    uint32_t lo = 0;
+    uint32_t hi = m->n;
+    while (lo < hi) {
+        uint32_t mid = (lo + hi) / 2;
+        if (key_cmp(m->e[mid].key, m->e[mid].klen, key, klen) < 0) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    *pos = lo;
+    return lo < m->n && key_cmp(m->e[lo].key, m->e[lo].klen, key, klen) == 0;
+}
+
+static void model_put(
+    struct model* m, const uint8_t* key, uint32_t klen, uint32_t vlen, uint64_t vseed) {
+    uint32_t pos;
+    if (!model_find(m, key, klen, &pos)) {
+        check(m->n < MODEL_MAX, "the model is full");
+        memmove(&m->e[pos + 1], &m->e[pos], (m->n - pos) * sizeof m->e[0]);
+        m->n++;
+        m->e[pos].klen = klen;
+        memcpy(m->e[pos].key, key, klen);
+    }
+    m->e[pos].vlen = vlen;
+    m->e[pos].vseed = vseed;
+}
+
+static int model_del(struct model* m, const uint8_t* key, uint32_t klen) {
+    uint32_t pos;
+    if (!model_find(m, key, klen, &pos)) {
+        return 0;
+    }
+    memmove(&m->e[pos], &m->e[pos + 1], (m->n - pos - 1) * sizeof m->e[0]);
+    m->n--;
+    return 1;
+}
+
+/* ---- Random keys and values ------------------------------------------------ */
+
+/* Short keys over three letters, so that keys repeat; keys of a few hundred
+ * random bytes, so that pages hold few nodes and the tree gets deep; a key
+ * of any length now and then. */
+static uint32_t rnd_key(uint8_t* key) {
+    uint32_t r = rnd_below(100);
+    uint32_t len =
+        r < 60   ? 1 + rnd_below(6)
+        : r < 95 ? 150 + rnd_below(100)
+                 : 1 + rnd_below(KV_KEY_MAX);
+    for (uint32_t i = 0; i < len; i++) {
+        key[i] = len <= 6 ? (uint8_t)('a' + rnd_below(3)) : (uint8_t)rnd();
+    }
+    return len;
+}
+
+static uint32_t rnd_vlen(void) {
+    uint32_t r = rnd_below(1000);
+    if (r < 600) {
+        return rnd_below(31);
+    }
+    if (r < 900) {
+        return 31 + rnd_below(KV_INLINE_MAX - 30);
+    }
+    if (r < 990) {
+        return KV_INLINE_MAX + 1 + rnd_below(16384);
+    }
+    return KV_INLINE_MAX + 1 + rnd_below(KV_VALUE_MAX - KV_INLINE_MAX);
+}
+
+/* ---- Checks against the model ----------------------------------------------- */
+
+static void expect_value(struct kv* s, int64_t txn, const struct entry* e) {
+    const uint8_t* v = NULL;
+    int64_t        n = kv_get(s, txn, e->key, e->klen, &v);
+    check(n == (int64_t)e->vlen, "kv_get's length matches the model");
+    gen_value(vbuf, e->vlen, e->vseed);
+    check(e->vlen == 0 || memcmp(v, vbuf, e->vlen) == 0, "kv_get's bytes match the model");
+}
+
+static void expect_absent(struct kv* s, int64_t txn, const uint8_t* key, uint32_t klen) {
+    const uint8_t* v = NULL;
+    check(kv_get(s, txn, key, klen, &v) == KV_E_NOTFOUND, "kv_get of an absent key");
+}
+
+static void expect_cursor(const struct kv_cursor* c, const struct entry* e) {
+    if (c->at_end || c->key_len != e->klen || memcmp(c->key, e->key, e->klen) != 0) {
+        fprintf(stderr, "kvtest: cursor at ");
+        if (c->at_end) {
+            fprintf(stderr, "the end");
+        } else {
+            dump_key(c->key, c->key_len);
+        }
+        fprintf(stderr, ", the model at ");
+        dump_key(e->key, e->klen);
+        fprintf(stderr, "\n");
+    }
+    check(
+        !c->at_end && c->key_len == e->klen && memcmp(c->key, e->key, e->klen) == 0,
+        "the cursor's key");
+    check(c->value_len == e->vlen, "the cursor's value length");
+    gen_value(vbuf, e->vlen, e->vseed);
+    check(e->vlen == 0 || memcmp(c->value, vbuf, e->vlen) == 0, "the cursor's value");
+}
+
+/* Every entry of the model in order, forward and back. */
+static void expect_scan(struct kv* s, int64_t txn, const struct model* m) {
+    struct kv_cursor c;
+    int64_t          r = kv_seek(s, txn, &c, NULL, 0);
+    for (uint32_t i = 0; i < m->n; i++) {
+        check(r == 0, "a scan reaches every entry");
+        expect_cursor(&c, &m->e[i]);
+        r = kv_next(s, &c);
+    }
+    check(r == KV_E_NOTFOUND && c.at_end, "a scan ends after the last entry");
+    check(kv_next(s, &c) == KV_E_NOTFOUND, "kv_next past the end stays there");
+    r = kv_prev(s, &c);
+    for (uint32_t i = m->n; i > 0; i--) {
+        check(r == 0, "a scan back reaches every entry");
+        expect_cursor(&c, &m->e[i - 1]);
+        r = kv_prev(s, &c);
+    }
+    check(r == KV_E_NOTFOUND, "a scan back ends at the first entry");
+    if (m->n > 0) {
+        expect_cursor(&c, &m->e[0]);
+    }
+}
+
+/* A seek to a random key and a few steps each way, against the model. */
+static void expect_seek(struct kv* s, int64_t txn, const struct model* m) {
+    uint8_t          key[KV_KEY_MAX];
+    uint32_t         klen = rnd_key(key);
+    uint32_t         pos;
+    struct kv_cursor c;
+    model_find(m, key, klen, &pos);
+    int64_t r = kv_seek(s, txn, &c, key, klen);
+    check(
+        (r == 0) == (pos < m->n),
+        "a seek finds an entry when the model has one at or after the key");
+    uint32_t at = pos;
+    for (uint32_t i = 0; i < 10 && r == 0; i++) {
+        expect_cursor(&c, &m->e[at]);
+        r = kv_next(s, &c);
+        at++;
+        check((r == 0) == (at < m->n), "kv_next agrees with the model");
+    }
+    if (m->n == 0) {
+        return;
+    }
+    r = kv_seek(s, txn, &c, key, klen);
+    at = pos;
+    for (uint32_t i = 0; i < 10; i++) {
+        r = kv_prev(s, &c);
+        check((r == 0) == (at > 0), "kv_prev agrees with the model");
+        if (r != 0) {
+            break;
+        }
+        at--;
+        expect_cursor(&c, &m->e[at]);
+    }
+}
+
+/* A copy of the buffer, reopened: the committed state, verified. */
+static void expect_crash_copy(void) {
+    uint64_t bytes = (uint64_t)store.blocks * KV_BLOCK_SIZE;
+    memcpy(copy, buf, bytes);
+    check(kv_open(&copy_store, copy, store.blocks, CAPACITY, 1, 0) == 0, "a copy opens");
+    check(kv_verify(&copy_store) == 0, "a copy verifies");
+    int64_t r = kv_begin_read(&copy_store, 0);
+    check(r >= 0, "a reader on the copy");
+    expect_scan(&copy_store, r, &committed);
+    check(kv_end_read(&copy_store, r) == 0, "the copy's reader ends");
+}
+
+/* ---- One seed ------------------------------------------------------------------ */
+
+static void do_put(struct model* m, int64_t w) {
+    uint8_t  key[KV_KEY_MAX];
+    uint32_t klen = rnd_key(key);
+    uint32_t vlen = rnd_vlen();
+    uint64_t vseed = rnd();
+    gen_value(vbuf2, vlen, vseed);
+    trace_op('P', key, klen, vlen);
+    check(kv_put(&store, w, key, klen, vbuf2, vlen) == 0, "kv_put");
+    model_put(m, key, klen, vlen, vseed);
+    uint32_t pos;
+    check(model_find(m, key, klen, &pos), "the model has the key");
+    expect_value(&store, w, &m->e[pos]);
+}
+
+static void do_del(struct model* m, int64_t w) {
+    uint8_t  key[KV_KEY_MAX];
+    uint32_t klen;
+    if (m->n > 0 && rnd_below(4) != 0) { /* mostly a key that exists */
+        const struct entry* e = &m->e[rnd_below(m->n)];
+        klen = e->klen;
+        memcpy(key, e->key, klen);
+    } else {
+        klen = rnd_key(key);
+    }
+    int had = model_del(m, key, klen);
+    trace_op('D', key, klen, 0);
+    int64_t r = kv_del(&store, w, key, klen);
+    check(had ? r == 0 : r == KV_E_NOTFOUND, "kv_del agrees with the model");
+    expect_absent(&store, w, key, klen);
+}
+
+/* A few random entries of m through txn. */
+static void expect_some(int64_t txn, const struct model* m) {
+    for (uint32_t i = 0; i < 4 && m->n > 0; i++) {
+        expect_value(&store, txn, &m->e[rnd_below(m->n)]);
+    }
+}
+
+/* One transaction of len operations on root with model m: committed, or
+ * aborted and the model restored from before. Whether it committed. */
+static int do_txn(uint32_t root, struct model* m, const struct model* before, uint32_t len) {
+    int64_t w = kv_begin_write(&store, root);
+    check(w == KV_WRITER, "the writer");
+    trace_op('B', key_none, 0, 0);
+    for (uint32_t i = 0; i < len; i++) {
+        if (rnd_below(3) == 0) {
+            do_del(m, w);
+        } else {
+            do_put(m, w);
+        }
+    }
+    if (rnd_below(100) < 15) {
+        check(kv_abort(&store, w) == 0, "kv_abort");
+        *m = *before;
+        return 0;
+    }
+    check(kv_commit(&store, w) > 0, "kv_commit");
+    return 1;
+}
+
+/* Root 0 and a fork of it diverge over a few transactions each, both
+ * trees right throughout and after a compaction; then the fork lands on
+ * root 0 and goes. */
+static void forks(void) {
+    phase = "forks";
+    struct kv_stat before;
+    struct kv_stat after;
+    kv_stat(&store, &before);
+    int64_t f = kv_fork(&store, 0);
+    check(f > 0 && f < KV_ROOTS_MAX, "a fork");
+    kv_stat(&store, &after);
+    check(
+        after.frontier == before.frontier && after.roots == before.roots + 1,
+        "a fork costs no page");
+    forked = committed;
+    for (uint32_t t = 0; t < 12; t++) {
+        uint32_t len = 1 + rnd_below(12);
+        if (t % 3 == 2) {
+            if (do_txn(0, &live, &committed, len)) {
+                committed = live;
+            }
+        } else {
+            saved = forked;
+            do_txn((uint32_t)f, &forked, &saved, len);
+        }
+        check(kv_verify(&store) == 0, "the store verifies with two roots");
+        int64_t r0 = kv_begin_read(&store, 0);
+        int64_t rf = kv_begin_read(&store, (uint32_t)f);
+        check(r0 >= 0 && rf >= 0, "readers on both roots");
+        expect_some(r0, &committed);
+        expect_some(rf, &forked);
+        check(kv_end_read(&store, r0) == 0 && kv_end_read(&store, rf) == 0, "both readers end");
+    }
+    check(kv_compact(&store) > 0, "a compaction with two roots");
+    check(kv_verify(&store) == 0, "the store verifies after compacting two roots");
+    int64_t r0 = kv_begin_read(&store, 0);
+    int64_t rf = kv_begin_read(&store, (uint32_t)f);
+    expect_scan(&store, r0, &committed);
+    expect_scan(&store, rf, &forked);
+    check(kv_end_read(&store, r0) == 0 && kv_end_read(&store, rf) == 0, "the scans' readers end");
+    check(kv_root_set(&store, 0, (uint32_t)f) == 0, "the fork lands on root 0");
+    committed = forked;
+    live = forked;
+    r0 = kv_begin_read(&store, 0);
+    expect_scan(&store, r0, &committed);
+    check(kv_end_read(&store, r0) == 0, "root 0's reader ends");
+    check(kv_root_drop(&store, (uint32_t)f) == 0, "the fork goes");
+    check(kv_begin_read(&store, (uint32_t)f) == KV_E_INVALID, "no reader on a dropped root");
+    check(kv_verify(&store) == 0, "the store verifies after the drop");
+    expect_crash_copy();
+}
+
+static void run_seed(uint64_t seed) {
+    seed_now = seed;
+    rng = seed * 0x9E3779B97F4A7C15ull + 1;
+    memset(buf, 0, (uint64_t)CAPACITY * KV_BLOCK_SIZE);
+    live.n = 0;
+    committed.n = 0;
+    check(kv_open(&store, buf, 1, CAPACITY, 1, 0) == 0, "a new store opens");
+    check(kv_verify(&store) == 0, "a new store verifies");
+    uint32_t txns = 0;
+    for (op_now = 0; op_now < OPS;) {
+        uint32_t len = 1 + rnd_below(16);
+        int64_t  reader = -1;
+        if (rnd_below(3) == 0) {
+            reader = kv_begin_read(&store, 0);
+            check(reader >= 0, "a reader before the writes");
+        }
+        int64_t w = kv_begin_write(&store, 0);
+        check(w == KV_WRITER, "the writer");
+        trace_op('B', key_none, 0, 0);
+        int64_t sp = -1;
+        for (uint32_t i = 0; i < len && op_now < OPS; i++, op_now++, ops_total++) {
+            phase = "operation";
+            uint32_t r = rnd_below(10);
+            if (r < 6) {
+                do_put(&live, w);
+            } else if (r < 9) {
+                do_del(&live, w);
+            } else {
+                expect_seek(&store, w, &live);
+            }
+            check(kv_verify(&store) == 0, "the store verifies after an operation");
+            if (rnd_below(64) == 0) {
+                expect_crash_copy();
+            }
+            if (sp < 0 && i + 1 == len / 2 && rnd_below(2) == 0) {
+                sp = kv_savepoint(&store, w);
+                check(sp == 0, "a savepoint");
+                saved = live;
+            }
+        }
+        if (sp >= 0 && rnd_below(3) != 0) { /* back to the savepoint, and on from there */
+            phase = "rollback";
+            check(kv_rollback(&store, w, sp) == 0, "a rollback");
+            live = saved;
+            expect_some(w, &live);
+            expect_seek(&store, w, &live);
+            do_put(&live, w);
+            check(kv_rollback(&store, w, sp) == 0, "a second rollback to the same savepoint");
+            live = saved;
+            expect_some(w, &live);
+        }
+        phase = "end of transaction";
+        if (reader >= 0) { /* pinned before the writes: still the committed state */
+            expect_some(reader, &committed);
+        }
+        if (rnd_below(100) < 15) {
+            check(kv_abort(&store, w) == 0, "kv_abort");
+            live = committed;
+        } else {
+            check(kv_commit(&store, w) > 0, "kv_commit");
+            committed = live;
+            commits_total++;
+        }
+        if (reader >= 0) {
+            check(kv_end_read(&store, reader) == 0, "the reader ends");
+        }
+        check(kv_verify(&store) == 0, "the store verifies after a transaction");
+        txns++;
+        if (txns % 10 == 0) {
+            phase = "scan";
+            int64_t rd = kv_begin_read(&store, 0);
+            check(rd >= 0, "a reader for the scan");
+            expect_scan(&store, rd, &committed);
+            check(kv_end_read(&store, rd) == 0, "the scan's reader ends");
+        }
+        if (txns % 7 == 0) {
+            expect_crash_copy();
+        }
+        if (txns % 60 == 0) {
+            struct kv_stat before;
+            struct kv_stat after;
+            kv_stat(&store, &before);
+            phase = "compaction";
+            check(kv_compact(&store) > 0, "a compaction");
+            kv_stat(&store, &after);
+            check(
+                after.frontier != before.frontier && after.txn == before.txn + 1,
+                "a compaction moved the frontier");
+            check(kv_verify(&store) == 0, "the store verifies after a compaction");
+            int64_t rd = kv_begin_read(&store, 0);
+            expect_scan(&store, rd, &committed);
+            check(kv_end_read(&store, rd) == 0, "the compaction's reader ends");
+            expect_crash_copy();
+        }
+    }
+    forks();
+    struct kv_stat st;
+    kv_stat(&store, &st);
+    struct kv_cursor c;
+    uint32_t         depth = 0;
+    int64_t          rd = kv_begin_read(&store, 0);
+    check(
+        rd >= 0 && kv_seek(&store, rd, &c, NULL, 0) == (committed.n ? 0 : KV_E_NOTFOUND),
+        "a last seek");
+    depth = c.depth;
+    check(kv_end_read(&store, rd) == 0, "the last reader ends");
+    printf(
+        "kvtest: seed %" PRIu64 ": %u transactions, %u entries, depth %u, %u blocks, frontier %u\n",
+        seed,
+        txns,
+        committed.n,
+        depth,
+        st.blocks,
+        st.frontier);
+}
+
+/* ---- The refusals and the corruption checks, on a small store ----------------- */
+
+/* The leftmost leaf of root 0, read from the pages themselves: the root's
+ * page from the meta page, then the first child of every branch. 0 when the
+ * leaf has fewer than two entries. */
+static uint32_t find_leaf(const struct kv* s) {
+    uint32_t page;
+    memcpy(&page, s->base + 64, 4);
+    for (uint32_t level = 0; page != 0 && level < KV_DEPTH_MAX; level++) {
+        const uint8_t* p = s->base + (uint64_t)page * KV_PAGE_SIZE;
+        uint16_t       count;
+        uint16_t       slot0;
+        memcpy(&count, p + 2, 2);
+        memcpy(&slot0, p + 16, 2);
+        if (p[0] == 2) {
+            return count >= 2 ? page : 0;
+        }
+        memcpy(&page, p + slot0 + 4, 4); /* the first node's child */
+    }
+    return 0;
+}
+
+static void refusals(void) {
+    phase = "refusals";
+    seed_now = 0;
+    op_now = 0;
+    rng = 12345;
+    uint8_t key[KV_KEY_MAX + 1];
+    memset(key, 'k', sizeof key);
+    memset(buf, 0, (uint64_t)SMALL * KV_BLOCK_SIZE);
+
+    check(kv_open(&store, buf, 1, SMALL, 0, 0) == KV_E_READONLY, "a new store without WRITE");
+    check(kv_open(&store, buf, 1, SMALL, 1, 0) == 0, "the small store opens");
+    int64_t w = kv_begin_write(&store, 0);
+    check(w == KV_WRITER, "the small store's writer");
+    check(kv_begin_write(&store, 0) == KV_E_BUSY, "a second writer");
+    check(kv_put(&store, w, key, 0, key, 1) == KV_E_INVALID, "a key of 0 bytes");
+    check(kv_put(&store, w, key, KV_KEY_MAX + 1, key, 1) == KV_E_INVALID, "a key of 512 bytes");
+    check(
+        kv_put(&store, w, key, 1, vbuf, KV_VALUE_MAX + 1) == KV_E_INVALID,
+        "a value one byte too long");
+    check(kv_put(&store, w, key, KV_KEY_MAX, vbuf, KV_VALUE_MAX) == 0, "the largest key and value");
+    check(kv_del(&store, w, key, 0) == KV_E_INVALID, "a del of a key of 0 bytes");
+    check(kv_begin_read(&store, 1) == KV_E_INVALID, "a reader on a root not in use");
+    check(kv_begin_read(&store, KV_ROOTS_MAX) == KV_E_INVALID, "a reader on a root out of range");
+    int64_t readers[KV_READERS_MAX];
+    for (uint32_t i = 0; i < KV_READERS_MAX; i++) {
+        readers[i] = kv_begin_read(&store, 0);
+        check(readers[i] == (int64_t)i, "readers up to the limit");
+    }
+    check(kv_begin_read(&store, 0) == KV_E_FULL, "the 65th reader");
+    for (uint32_t i = 0; i < KV_READERS_MAX; i++) {
+        check(kv_end_read(&store, readers[i]) == 0, "readers end");
+    }
+    check(kv_end_read(&store, 0) == KV_E_INVALID, "ending a reader twice");
+    struct kv_cursor c;
+    check(kv_seek(&store, w, &c, NULL, 0) == 0, "a seek on the writer");
+    check(kv_put(&store, w, key, 2, key, 2) == 0, "a put after the seek");
+    check(kv_next(&store, &c) == KV_E_INVALID, "a stale cursor");
+    check(kv_commit(&store, w) == 2, "the small store's first commit");
+    check(kv_commit(&store, w) == KV_E_INVALID, "a commit without a writer");
+    check(kv_abort(&store, w) == KV_E_INVALID, "an abort without a writer");
+
+    /* Full: values of a megabyte until the 8 blocks are gone; the failed put
+     * changed nothing and everything before it reads. */
+    w = kv_begin_write(&store, 0);
+    uint32_t n = 0;
+    for (; n < 64; n++) {
+        key[0] = (uint8_t)n;
+        int64_t r = kv_put(&store, w, key, 4, vbuf, KV_VALUE_MAX);
+        if (r == KV_E_FULL) {
+            break;
+        }
+        check(r == 0, "a put before the store is full");
+    }
+    check(n > 0 && n < 64, "the store fills");
+    check(kv_commit(&store, w) == 3, "the commit after the store filled");
+    check(kv_verify(&store) == 0, "the full store verifies");
+    for (uint32_t i = 0; i < n; i++) {
+        const uint8_t* v;
+        key[0] = (uint8_t)i;
+        check(
+            kv_get(&store, kv_begin_read(&store, 0), key, 4, &v) == KV_VALUE_MAX,
+            "every value before the full put");
+        check(kv_end_read(&store, 0) == 0, "its reader ends");
+    }
+    struct kv_stat st;
+    kv_stat(&store, &st);
+    check(st.blocks == SMALL && st.free_blocks == 0, "a full store has every block and none free");
+    check(kv_compact(&store) == KV_E_FULL, "a compaction with no room");
+    check(kv_verify(&store) == 0, "the store is as it was after the refused compaction");
+
+    /* Savepoints: their limit, a rollback past the stack, the stack after a
+     * rollback; the roots' refusals; a compaction refused while a
+     * transaction is open. */
+    w = kv_begin_write(&store, 0);
+    for (uint32_t i = 0; i < KV_SAVEPOINTS_MAX; i++) {
+        check(kv_savepoint(&store, w) == (int64_t)i, "savepoints up to the limit");
+    }
+    check(kv_savepoint(&store, w) == KV_E_FULL, "the ninth savepoint");
+    check(kv_rollback(&store, w, 3) == 0, "a rollback to the fourth");
+    check(kv_rollback(&store, w, 5) == KV_E_INVALID, "a rollback to one that is gone");
+    check(kv_rollback(&store, w, 3) == 0, "a rollback to the fourth again");
+    check(kv_savepoint(&store, w) == 4, "the stack continues after the fourth");
+    check(kv_compact(&store) == KV_E_BUSY, "a compaction with the writer open");
+    check(kv_root_set(&store, 1, 0) == KV_E_INVALID, "a root set on a root not in use");
+    int64_t f = kv_fork(&store, 0);
+    check(f == 1, "a fork of root 0");
+    check(kv_root_set(&store, 0, (uint32_t)f) == KV_E_BUSY, "a root set onto the writer's root");
+    check(kv_root_set(&store, (uint32_t)f, (uint32_t)f) == KV_E_INVALID, "a root set onto itself");
+    check(kv_root_drop(&store, 0) == KV_E_INVALID, "dropping root 0");
+    check(kv_abort(&store, w) == 0, "the savepoints' writer aborts");
+    w = kv_begin_write(&store, (uint32_t)f);
+    check(kv_root_drop(&store, (uint32_t)f) == KV_E_BUSY, "dropping the writer's root");
+    check(kv_abort(&store, w) == 0, "the fork's writer aborts");
+    for (uint32_t i = 2; i < KV_ROOTS_MAX; i++) {
+        check(kv_fork(&store, 0) == (int64_t)i, "forks up to the limit");
+    }
+    check(kv_fork(&store, 0) == KV_E_FULL, "the 17th root");
+    for (uint32_t i = 1; i < KV_ROOTS_MAX; i++) {
+        check(kv_root_drop(&store, i) == 0, "the forks go");
+    }
+    check(kv_fork(&store, KV_ROOTS_MAX) == KV_E_INVALID, "a fork of a root out of range");
+    int64_t rd = kv_begin_read(&store, 0);
+    check(kv_compact(&store) == KV_E_BUSY, "a compaction with a reader open");
+    check(kv_end_read(&store, rd) == 0, "the reader ends");
+
+    /* A fresh small store with room: five values of a megabyte, three
+     * deleted, a compaction that frees their blocks, then five more. */
+    memset(buf, 0, (uint64_t)SMALL * KV_BLOCK_SIZE);
+    check(kv_open(&store, buf, 1, SMALL, 1, 0) == 0, "the second small store opens");
+    w = kv_begin_write(&store, 0);
+    for (uint32_t i = 0; i < 5; i++) {
+        key[0] = (uint8_t)i;
+        check(kv_put(&store, w, key, 4, vbuf, KV_VALUE_MAX) == 0, "five values of a megabyte");
+    }
+    check(kv_commit(&store, w) == 2, "the five values commit");
+    w = kv_begin_write(&store, 0);
+    for (uint32_t i = 0; i < 3; i++) {
+        key[0] = (uint8_t)i;
+        check(kv_del(&store, w, key, 4) == 0, "three values deleted");
+    }
+    check(kv_commit(&store, w) == 3, "the deletions commit");
+    kv_stat(&store, &st);
+    check(st.blocks == 5 && st.free_blocks == 0, "five blocks, none free, before the compaction");
+    check(kv_compact(&store) == 4, "a compaction with room to grow");
+    kv_stat(&store, &st);
+    /* The leaf's copy lands in the frontier's block, the two runs in two grown
+     * blocks; the four blocks before the frontier's are free. */
+    check(st.blocks == 7 && st.free_blocks == 4, "two blocks grown into, four freed");
+    check(kv_verify(&store) == 0, "the compacted store verifies");
+    w = kv_begin_write(&store, 0);
+    for (uint32_t i = 5; i < 10; i++) {
+        key[0] = (uint8_t)i;
+        check(
+            kv_put(&store, w, key, 4, vbuf, KV_VALUE_MAX) == 0,
+            "five more values into the freed blocks");
+    }
+    check(kv_commit(&store, w) == 5, "the five more commit");
+    check(kv_verify(&store) == 0, "the refilled store verifies");
+    for (uint32_t i = 3; i < 10; i++) {
+        const uint8_t* v;
+        key[0] = (uint8_t)i;
+        rd = kv_begin_read(&store, 0);
+        check(
+            kv_get(&store, rd, key, 4, &v) == KV_VALUE_MAX && memcmp(v, vbuf, KV_VALUE_MAX) == 0,
+            "every value after the refill");
+        check(kv_end_read(&store, rd) == 0, "the refill's reader ends");
+    }
+
+    /* A small store with a few entries for the format and corruption checks. */
+    memset(buf, 0, (uint64_t)SMALL * KV_BLOCK_SIZE);
+    check(kv_open(&store, buf, 1, SMALL, 1, 0) == 0, "the small store opens for the format checks");
+    w = kv_begin_write(&store, 0);
+    for (uint32_t i = 0; i < 3; i++) {
+        key[0] = (uint8_t)i;
+        check(kv_put(&store, w, key, 4, vbuf, 16) == 0, "three small values");
+    }
+    check(kv_commit(&store, w) == 2, "the three commit");
+
+    /* A mapping without WRITE of the same bytes. */
+    check(kv_open(&copy_store, buf, SMALL, SMALL, 0, 0) == 0, "a read-only open");
+    check(kv_begin_write(&copy_store, 0) == KV_E_READONLY, "a writer on a read-only mapping");
+    check(kv_verify(&copy_store) == 0, "a read-only mapping verifies");
+
+    /* The meta page: a wrong magic, a wrong version, a frontier out of range. */
+    memcpy(copy, buf, (uint64_t)SMALL * KV_BLOCK_SIZE);
+    copy[0] ^= 1;
+    check(kv_open(&copy_store, copy, SMALL, SMALL, 1, 0) == KV_E_FORMAT, "a wrong magic");
+    copy[0] ^= 1;
+    copy[8] = 2;
+    check(kv_open(&copy_store, copy, SMALL, SMALL, 1, 0) == KV_E_FORMAT, "a wrong version");
+    copy[8] = 1;
+    check(kv_open(&copy_store, copy, SMALL, SMALL, 1, 0) == 0, "the copy restored");
+    uint32_t bad = SMALL * KV_PAGES_PER_BLOCK + 1;
+    memcpy(copy + 24, &bad, 4);
+    check(kv_verify(&copy_store) == KV_E_CORRUPT, "a frontier past the store");
+    memcpy(copy + 24, buf + 24, 4);
+    check(kv_verify(&copy_store) == 0, "the frontier restored");
+
+    /* A leaf's kind, and two of its slots swapped. */
+    uint32_t leaf = find_leaf(&copy_store);
+    check(leaf != 0, "a leaf with two entries to corrupt");
+    uint8_t* page = copy + (uint64_t)leaf * KV_PAGE_SIZE;
+    page[0] = 7;
+    check(kv_verify(&copy_store) == KV_E_CORRUPT, "a page of an unknown kind");
+    page[0] = 2;
+    check(kv_verify(&copy_store) == 0, "the kind restored");
+    uint16_t s0, s1;
+    memcpy(&s0, page + 16, 2);
+    memcpy(&s1, page + 18, 2);
+    memcpy(page + 16, &s1, 2);
+    memcpy(page + 18, &s0, 2);
+    check(kv_verify(&copy_store) == KV_E_CORRUPT, "slots out of key order");
+    memcpy(page + 16, &s0, 2);
+    memcpy(page + 18, &s1, 2);
+    check(kv_verify(&copy_store) == 0, "the slots restored");
+    printf("kvtest: the refusals and the corruption checks pass\n");
+}
+
+int main(void) {
+    buf = aligned_alloc(KV_PAGE_SIZE, (uint64_t)CAPACITY * KV_BLOCK_SIZE);
+    copy = aligned_alloc(KV_PAGE_SIZE, (uint64_t)CAPACITY * KV_BLOCK_SIZE);
+    check(buf != NULL && copy != NULL, "the buffers");
+    for (uint64_t seed = 1; seed <= SEEDS; seed++) {
+        run_seed(seed);
+    }
+    refusals();
+    printf(
+        "kvtest: %d seeds, %" PRIu64 " operations, %" PRIu64 " commits: ok\n",
+        SEEDS,
+        ops_total,
+        commits_total);
+    free(buf);
+    free(copy);
+    return 0;
+}

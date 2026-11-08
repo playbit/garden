@@ -6,7 +6,8 @@ shapes are deleted stops at this file: once a person has kept data in a
 store, a change to anything below gets a new format version and a written
 way to read the old one. docs/m2.md section 2 says why the layout is what
 it is; this file says only what it is. `sv/store.c` writes everything here
-but the heap header, which the cell runtime writes.
+but the heap header, which the cell runtime writes, and the key-value
+store's pages, which `lib/kv.c` writes.
 
 All integers are little-endian. Sizes are bytes unless the name says
 otherwise. A hash is SHA-256, 32 bytes.
@@ -137,3 +138,79 @@ by the cell runtime, not by `sv`:
 | 16 | 8 | used | the next free offset from the heap's base, at least 64 |
 | 24 | 8 | root | the root record's offset from the base, 0 for none |
 | 32 | 32 | | zero |
+
+## The key-value store
+
+A space that holds a key-value store (docs/kv.md) is divided into pages of
+4,096 bytes, numbered from 0 at the space's start, 512 to a block. Page 0
+is the meta page; every other page is a branch, a leaf, part of an
+overflow run, or free. A page number is a `uint32_t` offset from the
+space's start; nothing in a store is an address. The constants are in
+`lib/kv.h`: `KV_BLOCKS_MAX` 256, `KV_KEY_MAX` 511, `KV_INLINE_MAX` 1,024,
+`KV_VALUE_MAX` 1,048,576, `KV_ROOTS_MAX` 16.
+
+### The meta page, page 0
+
+| offset | size | field | contents |
+|---|---|---|---|
+| 0 | 8 | magic | the bytes `GRDNKVST`, which is the integer `0x5453564B4E445247` |
+| 8 | 8 | version | 1 |
+| 16 | 8 | txn | transactions committed so far, at least 1: a write transaction, a fork, a root set or drop, a compaction each take the next |
+| 24 | 4 | frontier | the next page to allocate, 1 to blocks × 512 |
+| 28 | 4 | blocks | the store's size in blocks when the meta page was last written, 1 to 256 |
+| 32 | 32 | free | one bit per block, bit *b* of the 256 for block *b*: set when the block holds no live page (pages 1 to 511, for block 0). Set only by compaction and for a block the store grew by that holds nothing yet, cleared when the frontier enters the block |
+| 64 | 256 | roots | 16 root entries of 16 bytes |
+| 320 | 3,776 | | zero |
+
+A root entry:
+
+| offset | size | field | contents |
+|---|---|---|---|
+| 0 | 4 | page | the tree's root page, 0 for an empty tree |
+| 4 | 4 | | zero |
+| 8 | 8 | txn | the transaction that last committed this root; 0 when the entry is unused |
+
+A new store has `txn` 1, `frontier` 1, `blocks` the space's, a free bit for
+every block but 0, root 0 as {0, 1} and every other entry zero. A meta page
+of zeros is a new store, since a block never written reads as zero.
+
+### Tree pages and overflow pages
+
+Every page but the meta page begins with a 16-byte header:
+
+| offset | size | field | contents |
+|---|---|---|---|
+| 0 | 1 | kind | 1 branch, 2 leaf, 3 the first page of an overflow run |
+| 1 | 1 | flags | zero |
+| 2 | 2 | count | nodes in a branch or leaf; pages in the run, for an overflow page |
+| 4 | 2 | lower | the end of the slot array: 16 + 2 × count; zero for an overflow page |
+| 6 | 2 | upper | the start of the node area, nodes packed down from 4,096; zero for an overflow page |
+| 8 | 8 | | zero |
+
+A branch or leaf is a slotted page: `count` slots of `uint16_t` at offset
+16, each the offset of a node, in key order; the nodes are packed from
+the end of the page downward with no gap, each 8-byte aligned and its size
+rounded up to 8, so that the bytes of nodes are 4,096 minus `upper` and
+the free space is `upper` minus `lower`. A page holds at most 408 nodes.
+
+A branch node: `key_len` (2), zero (2), `child` (4, a page number), then
+the key. The first node of a branch has the empty key, `key_len` 0; every
+other node's key is a key its child's subtree held when the node was
+written and a lower bound of the subtree since. A lookup takes the last
+node whose key is at most the key sought.
+
+A leaf node: `key_len` (2), `flags` (2; bit 0: the value is an overflow
+run; other bits zero), `val_len` (4), then the key, then the value inline
+(`val_len` at most 1,024) or the `uint32_t` page number of the run's first
+page (`val_len` over 1,024, at most 1,048,576).
+
+An overflow run is `count` consecutive pages, never crossing a block,
+with the header on the first page, `lower`, `upper` and `flags` zero, and
+the value's bytes from offset 16 of the first page on through the following
+pages, which have no header; `count` is `val_len` + 16 rounded up to whole
+pages.
+
+A key is 1 to 511 bytes, ordered bytewise as unsigned values; only a
+branch's first node has the empty key. Every leaf of a tree is at the same
+depth. A page is reached by one path from a root;
+roots share pages.

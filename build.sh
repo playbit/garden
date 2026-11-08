@@ -103,6 +103,21 @@ _begin "test _build/lang"
 CELL_CC="$CC $CELL_TARGET $COMMON" lang/test.sh
 _end
 
+# ---- the key-value store's test -------------------------------------------
+# lib/kv.c is freestanding and compiles for the host too: its model test
+# (docs/kv.md 6) runs on every build under ASan and UBSan, so that a library
+# that fails it builds no app. The test is under lib/test/, out of the glob
+# that builds lib/ into the cell runtime.
+_begin "build _build/kvtest"
+$CC -std=c11 -O1 -g -Wall -Wextra -Werror \
+  -fsanitize=address,undefined -fno-sanitize-recover=all \
+  -I. lib/kv.c lib/test/kv_test.c -o _build/kvtest
+_end "built _build/kvtest ($(_filesize _build/kvtest))"
+
+_begin "test _build/kvtest"
+_build/kvtest
+_end
+
 # ---- format code ---------------------------------------------------------
 # Run clang-format when available and source is managed by git.
 # Note: check .git as any file, not just dir, to support worktrees.
@@ -123,10 +138,12 @@ for src in cell/*.c cell/*.S; do
   compile "$CELL_TARGET $COMMON -mgeneral-regs-only" "$src" "$obj"
   CELL_OBJS="$CELL_OBJS $obj"
 done
-# lib/ is shared with sv (docs/m4.md 3): built for the apps' side of the
-# runtime with the apps' flags, since it uses the vector registers, which
-# the exception path never calls.
-for src in lib/*.c; do
+# lib/ is code built into more than one program (docs/m4.md 3): the
+# runtime takes the content address and the key-value store, built for
+# the apps' side with the apps' flags, since the hash uses the vector
+# registers, which the exception path never calls; cell/kv.c is the
+# store's embedder (docs/kv.md 5).
+for src in lib/sha256.c lib/kv.c; do
   [ -e "$src" ] || continue
   obj="_build/obj/cell-lib/$(basename "${src%.*}").o"
   compile "$CELL_TARGET $COMMON" "$src" "$obj"
@@ -182,9 +199,12 @@ for src in apps/*.g; do
 done
 
 # ---- sv ------------------------------------------------------------------
+# sv takes from lib/ what it uses: the content address. The store's
+# lib/kv.c is the cells' and the Mac test's; sv never reads a store
+# (docs/kv.md 5).
 _begin "build _build/sv"
 SV_OBJS=""
-for src in sv/*.c sv/*.S lib/*.c; do
+for src in sv/*.c sv/*.S lib/sha256.c; do
   [ -e "$src" ] || continue
   obj="_build/obj/${src%.*}.o"
   compile "$SV_TARGET $COMMON" "$src" "$obj"

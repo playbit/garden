@@ -91,33 +91,67 @@ static uint64_t slots_run(uint64_t count) {
     return SYS_SPACE_SLOTS;
 }
 
-void* cell_space_map(int64_t handle, uint64_t first, uint64_t count) {
-    if (count == 0 || count > SYS_SPACE_SLOTS) {
-        return NULL;
+/* A run of count slots for handle, with no block in them yet: its
+ * address, or 0 when no run is free. cell_space_map_at puts blocks in it,
+ * one at a time if need be, so a mapping can grow in place (cell/kv.c). */
+uint64_t cell_space_reserve(int64_t handle, uint64_t count) {
+    if (handle <= 0 || count == 0 || count > SYS_SPACE_SLOTS) {
+        return 0;
     }
     uint64_t s0 = slots_run(count);
     if (s0 == SYS_SPACE_SLOTS) {
-        return NULL;
+        return 0;
+    }
+    for (uint64_t i = 0; i < count; i++) {
+        slot_handle[s0 + i] = handle;
+    }
+    return SYS_SPACE_VA + s0 * SYS_BLOCK_SIZE;
+}
+
+/* Blocks [first, first + count) of the handle's space at va, inside a run
+ * reserved for the handle, with the handle's rights: 0, or sv's error,
+ * with nothing mapped. info, when not NULL, receives sv's report. */
+int64_t cell_space_map_at(
+    int64_t handle, uint64_t first, uint64_t count, uint64_t va, struct sys_space_info* info) {
+    cell_assert(count != 0 && va >= SYS_SPACE_VA && va % SYS_BLOCK_SIZE == 0);
+    uint64_t s0 = (va - SYS_SPACE_VA) / SYS_BLOCK_SIZE;
+    cell_assert(s0 + count <= SYS_SPACE_SLOTS);
+    for (uint64_t i = 0; i < count; i++) {
+        cell_assert(slot_handle[s0 + i] == handle && *entry_at(va + i * SYS_BLOCK_SIZE) == 0);
     }
     int64_t r = hcall(SYS_OP_SPACE_MAP, (uint64_t)handle, first, count, IPA(&map_info), 0, 0);
     if (r < 0) {
+        return r;
+    }
+    cell_space_install(va, (uint64_t)r, count, map_info.rights);
+    if (info != NULL) {
+        *info = map_info;
+    }
+    return 0;
+}
+
+void* cell_space_map(int64_t handle, uint64_t first, uint64_t count) {
+    uint64_t va = cell_space_reserve(handle, count);
+    if (va == 0) {
         return NULL;
     }
-    uint64_t va = SYS_SPACE_VA + s0 * SYS_BLOCK_SIZE;
-    cell_space_install(va, (uint64_t)r, count, map_info.rights);
-    for (uint64_t i = 0; i < count; i++) {
-        slot_handle[s0 + i] = handle;
+    if (cell_space_map_at(handle, first, count, va, NULL) < 0) {
+        uint64_t s0 = (va - SYS_SPACE_VA) / SYS_BLOCK_SIZE;
+        for (uint64_t i = 0; i < count; i++) {
+            slot_handle[s0 + i] = 0; /* the run is free again */
+        }
+        return NULL;
     }
     return (void*)(uintptr_t)va;
 }
 
-int64_t cell_space_close(int64_t handle) {
+/* Every block the handle has in the slots unmapped, every slot of its
+ * freed, a reserved slot with no block among them; the handle stays. */
+void cell_space_unmap(int64_t handle) {
     cell_assert(handle > 0 && handle != cell_heap); /* the heap is for the cell's life */
     for (uint64_t s = 0; s < SYS_SPACE_SLOTS; s++) {
         if (slot_handle[s] == handle) {
-            uint64_t* e = entry_at(SYS_SPACE_VA + s * SYS_BLOCK_SIZE);
-            cell_assert(*e != 0);
-            *e = 0;
+            *entry_at(SYS_SPACE_VA + s * SYS_BLOCK_SIZE) = 0;
         }
     }
     __asm__ volatile("dsb ishst" ::: "memory"); /* the invalid entries reach the walker */
@@ -129,5 +163,9 @@ int64_t cell_space_close(int64_t handle) {
         }
     }
     __asm__ volatile("dsb ish\n\tisb" ::: "memory");
+}
+
+int64_t cell_space_close(int64_t handle) {
+    cell_space_unmap(handle);
     return cell_cap_drop(handle); /* sv removes the windows */
 }

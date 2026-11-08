@@ -403,6 +403,11 @@ Design, as currently intended:
   makes them inspectable by the same inspector that reads the scene graph,
   and lets the commit-time check and schema migration be precise instead of
   conservative. A space says whether it is local to the device or synced.
+- **The key-value store** is the first structure on a space: an ordered
+  map with copy-on-write pages, snapshots and forks, as a library in the
+  cell runtime over one space; then kvdb's Merkle tree on it for diff and
+  merge; then sync between Gardens. The specification is in
+  [docs/kv.md](docs/kv.md).
 
 Constraints that bound this: the KVM IPA space defaults to 40 bits (1 TiB),
 so the amount of persistent data *mapped at once* per cell is bounded (4 GiB
@@ -439,12 +444,16 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
    loaded and stopped at run time, the inspector over capabilities,
    memory objects and the scene tree, and `garden`, the Mac program that
    speaks MCP for it. The specification is in [docs/m6.md](docs/m6.md).
-7. **M7** GPU surface nodes with the WebGPU subset over host Vulkan; WGSL
+7. **K1, K2, K3** The key-value store on a space: the copy-on-write B+tree
+   with snapshots and forks as a library in the cell runtime, kvdb's prolly
+   tree on it for diff and merge, sync between Gardens. The specification
+   is in [docs/kv.md](docs/kv.md).
+8. **M7** GPU surface nodes with the WebGPU subset over host Vulkan; WGSL
    compiler.
-8. **Process mode** for the cell ABI (same binary runs as a host process with
+9. **Process mode** for the cell ABI (same binary runs as a host process with
    a trampoline instead of a doorbell) when CI or non-nesting Macs need it.
-9. **Later, maybe:** a toolchain cell, compiling apps on the OS itself. Not a
-   goal for now; apps are cross-compiled.
+10. **Later, maybe:** a toolchain cell, compiling apps on the OS itself. Not a
+    goal for now; apps are cross-compiled.
 
 ## 7) Open questions
 

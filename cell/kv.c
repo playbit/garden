@@ -1,0 +1,71 @@
+/* cell/kv.c: the key-value store in a cell (docs/kv.md 5): lib/kv.c's
+ * embedder. A store's space is mapped whole at a run of KV_BLOCKS_MAX slots
+ * reserved for it, so that the mapping is contiguous and grows block by
+ * block in place: kv_host_grow grows the space by a block and maps it at
+ * the end of the run. kv_host_fail is one line and a fault record. One
+ * cell maps a store, with WRITE (docs/kv.md decision 8); a mapping without
+ * WRITE opens the store for reading. */
+#include "cell/cell.h"
+
+_Static_assert(KV_BLOCK_SIZE == SYS_BLOCK_SIZE, "a store's block is the space's");
+_Static_assert(KV_BLOCKS_MAX <= SYS_SPACE_SLOTS, "a store's run of slots fits the slot region");
+_Static_assert(KV_BLOCKS_MAX <= SYS_SPACE_BLOCKS_MAX, "a store fits a space");
+
+/* sv writes SPACE_MAP's report here: it has to be in the cell's RAM. */
+static struct sys_space_info kv_info;
+
+int64_t cell_kv_open(int64_t handle, struct kv* s) {
+    uint64_t va = cell_space_reserve(handle, KV_BLOCKS_MAX);
+    if (va == 0) {
+        return SYS_E_FULL;
+    }
+    int64_t r = cell_space_map_at(handle, 0, 1, va, &kv_info); /* block 0's report: the size */
+    if (r == 0 && kv_info.blocks > KV_BLOCKS_MAX) {
+        r = SYS_E_INVALID; /* a space larger than a store may be */
+    }
+    if (r == 0 && kv_info.blocks > 1) {
+        r = cell_space_map_at(handle, 1, kv_info.blocks - 1, va + SYS_BLOCK_SIZE, NULL);
+    }
+    if (r == 0) {
+        uint32_t writable = (kv_info.rights & SYS_RIGHT_WRITE) != 0;
+        r = kv_open(
+            s, (void*)(uintptr_t)va, (uint32_t)kv_info.blocks, KV_BLOCKS_MAX, writable, handle);
+    }
+    if (r < 0) {
+        cell_space_unmap(handle); /* the handle stays the caller's */
+    }
+    return r;
+}
+
+int64_t cell_kv_close(struct kv* s) {
+    cell_assert(s->host > 0 && !s->writer.open && s->readers_open == 0);
+    int64_t handle = s->host;
+    s->base = NULL;
+    s->blocks = 0;
+    s->host = 0;
+    return cell_space_close(handle);
+}
+
+int64_t kv_host_grow(struct kv* s) {
+    int64_t n = cell_space_grow(s->host, 1);
+    if (n < 0) {
+        return n;
+    }
+    cell_assert((uint64_t)n == (uint64_t)s->blocks + 1); /* one cell maps a store */
+    uint64_t va = (uint64_t)(uintptr_t)s->base + (uint64_t)s->blocks * SYS_BLOCK_SIZE;
+    return cell_space_map_at(s->host, s->blocks, 1, va, NULL);
+}
+
+_Noreturn void kv_host_fail(const char* what) {
+    uint64_t n = 0;
+    while (what[n] != 0) {
+        n++;
+    }
+    cell_write("kv: ", 4);
+    cell_write(what, n);
+    cell_write("\n", 1);
+    cell_assert(0); /* the fault record names this site */
+    for (;;) {
+        __asm__ volatile("wfi");
+    }
+}

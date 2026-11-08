@@ -157,7 +157,9 @@ decoded media and anything one device owns are raw. The sync engine for
 structured objects can run inside the cell that owns the document (kvdb's core
 is `no_std + alloc` and sans-io, so it can run in a cell as app-level code, or
 its design can be reimplemented in C11 if it needs to be in the foundation).
-Which of those is the right split is an open question for M2.
+[kv.md](kv.md) settles the split: the store is a library in the cell
+runtime over one space, in C11 (K1), with the tree on it (K2); where the
+sync engine runs is K3's question there.
 
 ### 5.2 Replicated execution (deterministic replay; secondary)
 
@@ -257,7 +259,8 @@ device the account is signed in to.
   by the app, or by the schema?
 - Whether the structured-object sync engine runs in the owning cell or in
   `sv`. In the cell keeps `sv` small and lets the app choose; in `sv` lets it
-  run while the app is not.
+  run while the app is not. [kv.md](kv.md) section 7 carries it into K3,
+  with a replicator cell as the third option.
 - Whether a single-writer raw object's lease should be a capability (it
   probably should: holding the write capability is holding the lease).
 - How much of placement is automatic versus explicit ("run this on the Pi").
