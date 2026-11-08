@@ -51,13 +51,13 @@ LOG_LABEL=
 _begin() {
   SECONDS=0
   LOG_LABEL="$*"
-  [ -t 1 ] && printf ">> %s ... " "$LOG_LABEL" || echo ">> $LOG_LABEL"
+  [ -t 1 ] && printf "… %s " "$LOG_LABEL" || echo ">> $LOG_LABEL"
 }
 _end() {
   [ -t 1 ] || return 0;
   [ $# -eq 0 ] || LOG_LABEL="$*";
   local x=; [ $SECONDS -eq 0 ] || x=" ($SECONDS s)";
-  printf "\r\033[K>> %s$x ✓\n" "$LOG_LABEL";
+  printf "\r\033[K✓ %s$x\n" "$LOG_LABEL";
 }
 
 _filesize() {
