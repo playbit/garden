@@ -1594,7 +1594,9 @@ docs/kvr.md 8, acceptance 6. Same machine and image as K1 step 4: nested
 virtualization under Virtualization.framework, a 4 KiB host page, four
 CPUs, each Garden's store on a sparse image on APFS. The snapshot and
 `REVISION` numbers are `apps/revision` beside `apps/revreader` in one
-Garden, as the reader's cell sees them with `CNTVCT_EL0`. The pulls are
+Garden: the snapshot's as the reader's cell sees it with `CNTVCT_EL0`,
+the `REVISION`'s by the host's clock, since the two cells' counters are
+not one clock. The pulls are
 two Gardens, each a `vzrun` with a gateway, `apps/replicator` and
 `apps/kvrbench`, linked by `garden link`; the replicator times a pull
 from its OPEN to the store's commit, or to the last ACK through the
@@ -1605,7 +1607,7 @@ is the host clock on both consoles. One run each.
 |---|---|
 | a snapshot mapping of 1 block | 1,033 µs: a 2 MiB read from the image into a pool unit of its own |
 | a snapshot mapping of 32 blocks | 79,178 µs: 2.5 ms a block |
-| `REVISION` after a commit of about 260 KiB | 2,588 µs on average over ten, from the commit's call: the revision written, then the event |
+| `REVISION` after a commit of about 260 KiB | 4,082 and 4,913 µs on average over ten in two runs, by the host's clock, from the commit's call: the revision's blocks written, then the event; 3.3 ms with one dirty block, 12 ms with several. (The first figure here, 2,588 µs, was two cells' counters subtracted, which are not one clock; corrected 2026-11-09 under K5 step 1) |
 | a direct pull, 1,000 entries apart, in a tree of 2,000 | 37 frames and 97,300 bytes to the puller, 36,452 µs from OPEN to the commit; the other way 47 frames, 96,815 bytes, 32,234 µs |
 | a direct pull, 10 apart, in a tree of 2,010 | 6 frames and 16,079 bytes, 7,843 µs; the other way 4 frames, 9,688 bytes, 19,257 µs |
 | a pull through the owner's runtime, 1,000 apart, in a tree of 4,020 | 43 frames and 113,227 bytes, 33,419 µs from OPEN to the last ACK; the other way 34 frames, 105,567 bytes, 40,924 µs |
@@ -1624,3 +1626,30 @@ commit of a watched space costs the replicator a snapshot of the whole
 store to read the root, 2 MiB a block, which a root hash in the meta
 page would make free. A change crosses two Gardens and reaches a running
 program in under 30 ms.
+
+## 2026-11-09, K5 step 1, format version 2 with whole revisions
+
+`apps/bench` (docs/m2.md 7) on the head of K5 step 1, where a whole
+revision is hashed by the page, 512 hashes of 4 KiB, and its name is the
+hash of those; on an Apple M5 Max, macOS 27.2, the Garden image nested
+under Virtualization.framework, a 4 KiB host page, four CPUs, the store a
+fresh sparse image on APFS. One run; the base's numbers beside it are the
+review's, `apps/bench` on `86732e1` and on the head alternating on the
+same machine, two and three runs.
+
+| Measurement | K5 step 1, one run | the base, two runs | the head, three runs |
+|---|---|---|---|
+| `COMMIT` of 32 blocks without `SYNC` | 51,985 µs | 46.8, 50.3 ms | 52.6, 49.5, 50.3 ms |
+| `COMMIT` of 32 blocks with `SYNC` | 68,807 µs | 65.2, 69.7 ms | 69.8, 82.8, 67.6 ms |
+| `COMMIT` of 1 block without `SYNC` | 1,654 µs | 1.70, 1.88 ms | 1.68, 1.50, 1.49 ms |
+| its flush | 9,633 µs | | |
+| `COMMIT` of 1 block with `SYNC` | 10,815 µs | | |
+| `SPACE_MAP` of 32 blocks without revisions | 22,472 µs | | |
+| fill 512 MiB, a space | 246,223 µs | | |
+| a flush alone, the table changed | 12,285 µs | | |
+
+What to take from it: hashing by the page costs nothing measurable over
+hashing the block whole; the two columns of the review differ by less
+than the runs of one column do. The revision's name changed, the work
+did not. The gains of K5 come with the deltas of step 2 and the shadow
+of step 3, measured there against these.

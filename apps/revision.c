@@ -60,7 +60,8 @@ static const struct sys_event* next_message(void) {
     }
 }
 
-/* A message of an 8-byte tag, 8 bytes, and the ticks of the last commit. */
+/* A message of an 8-byte tag, 8 bytes, and the host's time at the last
+ * commit, ns: the clock both cells share (a cell's counter is its own). */
 static uint64_t committed_at;
 
 static void send_word(const char tag[8], uint64_t v) {
@@ -95,7 +96,7 @@ void cell_main(const struct sys_boot_info* boot) {
     uint64_t id[2];
     cell_store_id(id);
     put_round(0);
-    committed_at = cell_ticks();
+    committed_at = cell_time();
     EXPECT(cell_commit(&handle, 1, 0) > 0, "round 0 commits");
     uint8_t msg[24];
     memcpy(msg, "revisnID", 8);
@@ -111,7 +112,7 @@ void cell_main(const struct sys_boot_info* boot) {
         memcpy(&ok, e->payload + 8, 8);
         EXPECT(ok == i, "the OK is for this check");
         cell_event_done();
-        committed_at = cell_ticks();
+        committed_at = cell_time();
         EXPECT(cell_commit(&handle, 1, 0) > 0, "the next round commits"); /* a REVISION */
     }
     send_word("revisnDN", ROUNDS);

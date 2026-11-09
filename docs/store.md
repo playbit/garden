@@ -1,7 +1,14 @@
 # The store on disk: format version 1
 
-Version 2, page revisions, is specified in [docs/revisions.md](revisions.md)
-and rewrites this file when K5 lands; until then this is what `sv` writes.
+This file describes format version 1, which `sv` wrote until K5 step 1
+(2026-11-09) and refuses since, at open, with a message. Format version 2,
+page revisions, is specified in [docs/revisions.md](revisions.md) section
+2, which is the contract for what `sv` writes now, until step 4 of
+docs/revisions.md 8 rewrites this file for version 2; the sections on the
+device, extent 0, the superblock, the table and the revisions below are
+version 1's, kept as the written way to read it (docs/revisions.md
+decision 6), while the heap header, the key-value store and the tree
+below are the current contract still, unchanged by version 2.
 
 This is the compatibility contract for `_build/store.img` and for any block
 device `sv` keeps a store on. AGENTS.md's rule that superseded unreleased

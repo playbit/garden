@@ -23,8 +23,8 @@ static int64_t   handle;
 static uint64_t  id[2];
 static uint64_t  revisions;  /* REVISION events heard */
 static uint64_t  generation; /* the last one's */
-static uint64_t  heard_at;   /* the last one's ticks */
-static uint64_t  delay_sum;  /* ticks from each commit to its REVISION, over the checks */
+static uint64_t  heard_at;   /* the host's time at the last one, ns */
+static uint64_t  delay_sum;  /* ns from each commit to its REVISION, over the checks */
 
 static void fail(const char* what) {
     SAY("revreader: FAILED: ");
@@ -158,8 +158,8 @@ static void check(uint64_t i, uint64_t committed_at) {
         SAY(", generation ");
         put_u64(generation);
         SAY(", the REVISION ");
-        put_u64(us_of(heard_at - committed_at));
-        SAY(" us after the commit");
+        put_u64((heard_at - committed_at) / 1000);
+        SAY(" us after the commit's call, by the host's clock");
     }
     SAY("\n");
     send_ok(i);
@@ -177,7 +177,7 @@ void cell_main(const struct sys_boot_info* boot) {
             uint64_t g = get64(e->payload + 8);
             EXPECT(g > generation, "a newer generation each time");
             generation = g;
-            heard_at = cell_ticks();
+            heard_at = cell_time();
             revisions++;
         } else if (e->kind == SYS_EVENT_MESSAGE && (int64_t)e->endpoint == peer) {
             EXPECT(e->size >= 24, "a message of the protocol");
@@ -191,8 +191,10 @@ void cell_main(const struct sys_boot_info* boot) {
             } else if (memcmp(e->payload, "revisnDN", 8) == 0) {
                 EXPECT(revisions == ROUNDS, "a REVISION for every commit");
                 SAY("revreader: a REVISION ");
-                put_u64(us_of(delay_sum / ROUNDS));
-                SAY(" us after its commit on average; a snapshot of 1 block in ");
+                put_u64(delay_sum / (ROUNDS - 1) / 1000); /* checks 1 to 9 measure one each */
+                SAY(" us after its commit's call on average over nine, by the host's clock; a "
+                    "snapshot of 1 "
+                    "block in ");
                 put_u64(snapshot_cost(1));
                 SAY(" us, of 32 blocks in ");
                 put_u64(snapshot_cost(32));

@@ -1,5 +1,6 @@
-/* sv/store.h: the store, sv's own layout on a block device. docs/store.md is
- * the format and the contract; docs/m2.md 2 and 3 are the reasons. Spaces
+/* sv/store.h: the store, sv's own layout on a block device. docs/revisions.md
+ * 2 is the format and the contract (version 2; docs/store.md is version 1,
+ * until K5 rewrites it); docs/m2.md 2 and 3 are the reasons. Spaces
  * and blocks are named by their table indices, stable for a run. Every
  * function here terminates sv on a device error: a store sv cannot read or
  * write is not one it can keep consistent. */
@@ -8,11 +9,27 @@
 
 #include <stdint.h>
 
-/* The format's numbers (docs/store.md). No cell sees them. */
-#define STORE_VERSION     1
-#define STORE_SPACES_MAX  256  /* space entries in a table slot */
-#define STORE_BLOCKS_MAX  4096 /* block entries in a table slot: 8 GiB of blocks */
-#define STORE_EXTENTS_MAX 8192 /* revision extents: a current and a parent for every block */
+#include "sv/sha256.h"
+
+/* The format's numbers (docs/store.md, docs/revisions.md 2). No cell sees them. */
+#define STORE_VERSION        2
+#define STORE_SPACES_MAX     256  /* space entries in a table slot */
+#define STORE_BLOCKS_MAX     4096 /* block entries in a table slot: 8 GiB of blocks */
+#define STORE_EXTENTS_MAX    8192 /* revision extents: a current and a parent for every block */
+#define STORE_PAGES          512  /* pages of a block: SYS_BLOCK_SIZE / SYS_PAGE_SIZE */
+#define STORE_SPREAD_MAX     6    /* extents a revision may name (docs/revisions.md decision 4) */
+#define STORE_MANIFEST_SLOTS 5    /* a delta extent's first slots: the head, four of hashes */
+#define STORE_DELTA_PAGES    (STORE_PAGES - STORE_MANIFEST_SLOTS) /* pages a delta extent holds */
+
+/* A revision's manifest (docs/revisions.md 2): the hash of each of its
+ * pages, and where each lies, extent << 16 | slot, 0 for the zero page.
+ * The hash of the 512 hashes is the revision's. The embedder keeps one
+ * per loaded block: store_block_read fills it, store_tx_write reads and
+ * refills it. */
+struct store_manifest {
+    uint8_t  hash[STORE_PAGES][SHA256_SIZE];
+    uint32_t loc[STORE_PAGES];
+};
 
 /* Opens the device at path read-write, checks the SHA-256 instructions are
  * there (hwcap: AT_HWCAP from the auxiliary vector), formats an all-zero
@@ -51,10 +68,11 @@ void store_space_info(
 
 /* Whether block index of a space has a revision (an entry). */
 int store_block_has(uint32_t space, uint32_t index);
-/* The block's content into dst (SYS_BLOCK_SIZE bytes): its current revision
- * if that verifies, else its parent, reported; zero when it has none. -1
- * when both revisions fail their hash, reported. */
-int64_t store_block_read(uint32_t space, uint32_t index, uint8_t* dst);
+/* The block's content into dst (SYS_BLOCK_SIZE bytes) and its manifest into
+ * m: its current revision if that verifies page by page, else its parent,
+ * reported; zero, with the zero page's manifest, when it has none. -1
+ * when both revisions fail, reported. */
+int64_t store_block_read(uint32_t space, uint32_t index, uint8_t* dst, struct store_manifest* m);
 
 /* ---- Transactions (docs/m2.md 3) -------------------------------------- */
 
@@ -62,10 +80,13 @@ int64_t store_block_read(uint32_t space, uint32_t index, uint8_t* dst);
  * which new_entries are of blocks with no entry yet. Checked before the
  * first write, so that a transaction never stops halfway. */
 int store_tx_room(uint32_t new_entries, uint32_t revisions);
-/* A new revision of block index of a space, from src (SYS_BLOCK_SIZE bytes):
- * written to a free extent, hashed, its entry moved on, in the transaction
- * being built (opened by the first write). 0, or SYS_E_FULL. */
-int64_t store_tx_write(uint32_t space, uint32_t index, const uint8_t* src);
+/* A new revision of block index of a space, from src (SYS_BLOCK_SIZE bytes),
+ * m its manifest as loaded, refilled with the new revision's, or NULL for
+ * a block the caller never loaded, whose revision is then whole: written
+ * to a free extent, hashed by the page, its entry moved on, in the
+ * transaction being built (opened by the first write). 0, or SYS_E_FULL. */
+int64_t store_tx_write(
+    uint32_t space, uint32_t index, const uint8_t* src, struct store_manifest* m);
 /* Closes the transaction, if one was opened: the generation now current,
  * printed as one line. Durable at the next store_flush. */
 int64_t store_tx_end(void);

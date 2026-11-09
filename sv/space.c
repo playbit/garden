@@ -31,9 +31,11 @@ struct window {
     uint32_t snapshot; /* 1: a snapshot window, read-only whatever the rights, its unit its own */
 };
 
-static uint8_t*      pool;
-static struct unit   units[UNITS];
-static struct window windows[SYS_CELLS_MAX][SYS_SPACE_WINDOWS];
+static uint8_t*              pool;
+static struct unit           units[UNITS];
+static struct store_manifest manifests[UNITS]; /* each unit's revision, by the page */
+static struct store_manifest ram_manifest;     /* the RAM snapshot's blocks, in turn */
+static struct window         windows[SYS_CELLS_MAX][SYS_SPACE_WINDOWS];
 
 /* Every entry here runs under sv's lock (docs/m3.md 1): the units and the
  * windows are every cell's. */
@@ -103,7 +105,7 @@ static uint32_t unit_load(uint32_t space, uint32_t index, int64_t* err) {
         *err = SYS_E_FULL;
         return NONE;
     }
-    if (store_block_read(space, index, unit_pages(u)) < 0) {
+    if (store_block_read(space, index, unit_pages(u), &manifests[u]) < 0) {
         *err = SYS_E_IO;
         return NONE;
     }
@@ -124,7 +126,7 @@ static uint32_t unit_snapshot(uint32_t space, uint32_t index, int64_t* err) {
         *err = SYS_E_FULL;
         return NONE;
     }
-    if (store_block_read(space, index, unit_pages(u)) < 0) {
+    if (store_block_read(space, index, unit_pages(u), &manifests[u]) < 0) {
         *err = SYS_E_IO;
         return NONE;
     }
@@ -571,7 +573,7 @@ static void commit_write(const uint32_t* spaces, uint32_t n) {
             if (spaces[i] != unit->space) {
                 continue;
             }
-            if (store_tx_write(unit->space, unit->index, unit_pages(u)) < 0) {
+            if (store_tx_write(unit->space, unit->index, unit_pages(u), &manifests[u]) < 0) {
                 sv_die("store: no room after the room check");
             }
             unit->dirt = 0;
@@ -779,7 +781,7 @@ void space_snapshot_check(struct cell* c) {
     }
     uint32_t verified = 0;
     for (uint32_t i = 0; i < RAM_BLOCKS; i++) { /* failures are reported by the store */
-        verified += store_block_read((uint32_t)space, i, block) == 0;
+        verified += store_block_read((uint32_t)space, i, block, &ram_manifest) == 0;
     }
     print_str(SV_STDERR, ": ");
     print_u64(SV_STDERR, verified);
@@ -813,7 +815,7 @@ void space_snapshot(struct cell* c) {
     /* Every block, through the transaction a COMMIT takes: the pages are
      * the cell's RAM, the host's view of it. */
     for (uint32_t i = 0; i < RAM_BLOCKS; i++) {
-        if (store_tx_write((uint32_t)space, i, c->ram + (uint64_t)i * SYS_BLOCK_SIZE) < 0) {
+        if (store_tx_write((uint32_t)space, i, c->ram + (uint64_t)i * SYS_BLOCK_SIZE, NULL) < 0) {
             sv_die("store: no room after the room check");
         }
     }

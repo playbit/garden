@@ -50,7 +50,7 @@ that finds it, and a block is read back in at most a handful of reads.
 ```mermaid
 flowchart LR
   subgraph E["the block's current revision: 512 pages"]
-    M["manifest, in extent 71<br/>512 page hashes + 512 locations<br/>hash of these = the revision's hash"]
+    M["manifest, in extent 71<br/>512 page hashes, and 512 locations<br/>the hash of the 512 hashes = the revision's hash"]
   end
   M -- "pages 0, 7, 300 changed" --> D["extent 71: delta<br/>slots 0 to 4 the manifest, slots 5 to 7 the pages"]
   M -- "pages 8 and 9, changed earlier" --> D2["extent 44: an older delta"]
@@ -87,7 +87,10 @@ flowchart LR
 ## 2) The format, version 2
 
 The device, extent 0, the superblock but for its version, the table's
-place and size, and the space entry are version 1's (docs/store.md). What
+place and size, and the space entry are version 1's (docs/store.md), and
+so are the heap header, the key-value store's pages and the tree, which
+the cell side writes. A version 2 superblock's identity is never zero:
+`format` draws it, and a superblock without one does not verify. What
 changes is the block entry and what an extent holds.
 
 ### The block entry, 128 bytes
@@ -112,7 +115,7 @@ changes is the block entry and what an extent holds.
 
 | slot | contents |
 |---|---|
-| 0 | the manifest head: magic `GRDNPAGE`, version 2, space, index, generation, the count of pages in this extent, then 512 locations of 4 bytes, page i's at 32 + 4 i: a `uint16_t` extent and a `uint16_t` slot; extent 0 and slot 0 mean the zero page |
+| 0 | the manifest head: magic `GRDNPAGE` (8), version 2 (8), space (4), index (4), generation (8), the count of pages in this extent (4), zero (4), then 512 locations of 4 bytes, page i's at 40 + 4 i: `extent << 16 | slot`, 0 for the zero page; the rest of the slot zero. The space is the one that wrote the delta, for a person: a fork shares the extent under another space, so the reader checks the index and the generation against the entry, not the space |
 | 1 to 4 | the 512 page hashes, page i's at 32 i |
 | 5 to 5 + count − 1 | the pages this revision changed, in page order |
 | the rest | zero |
@@ -120,6 +123,15 @@ changes is the block entry and what an extent holds.
 A whole extent is version 1's: 512 pages, page i at slot i, no head; its
 manifest is implied, every location this extent and slot i, every hash
 the page's.
+
+The locations of a delta obey its head and the entry: every one names a
+slot below 512 of an extent in the entry's list; those naming the delta's
+own extent are its changed pages, at slots 5 to 5 + count − 1 in page
+order, count of them as the head says. An entry's list names no extent
+twice; a whole revision's list is its one extent; a parent that is none
+has an empty list and no delta flag. A reader refuses a manifest, an
+entry or a list that says otherwise, as it refuses a page that fails its
+hash.
 
 ### The zero page
 
@@ -207,12 +219,13 @@ today, and the parent is read; when both fail the map returns
 
 ## 5) In `sv`
 
-- `sv/store.c`: the block entry, the manifest in memory per unit, the
+- `sv/store.c`: the block entry, the manifest's shape and its use, the
   delta's write and read, the fold, the references by list, the zero
   page's hash, version 2; `store_tx_write` takes the shadow, or NULL.
 - `sv/space.c`: the shadow unit taken at `window_open`, handed to
-  `store_tx_write` at commit, freed after; nothing else changes, since a
-  unit's content is what it was.
+  `store_tx_write` at commit, freed after; and the manifest kept per
+  unit, filled by every load and handed to every write, since the pool
+  is where a loaded block lives. A unit's content is what it was.
 - `tools/corrupt.sh page <extent> <slot>`: one page broken, for the test.
 - `cell/sys.h`: nothing. The commit's result, `COMMITTED`, `REVISION`
   and the snapshot mapping are as they are.
@@ -255,7 +268,37 @@ today, and the parent is read; when both fail the map returns
 1. The format: the block entry, manifests, whole and delta revisions
    read and verified, references by list, the zero page, version 2 and
    the refusal of version 1; the commit still writing whole revisions.
-   Observable: every app of acceptance 2 on a fresh image.
+   Observable: every app of acceptance 2 on a fresh image. Done
+   2026-11-09. A revision's hash is its manifest's from here on, so a
+   whole revision is hashed by the page at commit and at read, 512 hashes
+   of 4 KiB in place of one of 2 MiB, at the same cost; its manifest is
+   implied, every page in its extent at its own slot. A delta's manifest
+   is read from its extent's first five slots and checked against the
+   entry, every location against the entry's extent list, and its pages
+   gathered in one read per extent named, then verified by the page; no
+   commit writes one yet, so the path is exercised in step 2. The pool
+   keeps a manifest per unit, and the RAM snapshot one of its own. The
+   entry's extent lists carry the references: a fork copies the current
+   revision's list and references each, a retiring grandparent releases
+   each. A version 1 image is refused at open with the message. On a
+   fresh image: `apps/hello`, `apps/counter` twice and again after
+   `tools/corrupt.sh extent` on its revision, which used the parent,
+   `apps/memory`, `apps/space`, `apps/kv` over three boots, `apps/kvt`,
+   `apps/uncommitted`, `apps/notes`, `apps/race` with `apps/writer` and
+   alone, `apps/revision` with `apps/revreader`, `apps/kvsync` with
+   `fork=1`, two Gardens with `apps/replicator` and `apps/journal`, and
+   `apps/bench`, whose numbers are in docs/measurements.md "K5 step 1",
+   within the noise of M2's and M3's. The independent review
+   (tools/agent-code-review.md) found the delta reader checking the
+   head's space against the entry's, which a fork's entry does not share,
+   so a forked space's deltas would have failed to read from step 2 on;
+   the reader now checks the index and the generation, and the head's
+   space is for a person. It also had the reader enforce what the format
+   says of lists and locations, name a delta's failure for what it is,
+   and found the K4 REVISION delay measured across two cells' counters,
+   which are not one clock: `apps/revision` and `apps/revreader` time it
+   by the host's clock now, and docs/measurements.md has the corrected
+   number.
 2. Deltas: the diff by hashing every page against the parent's manifest,
    the delta written, the fold; `apps/pages`; `tools/corrupt.sh page`.
    Observable: acceptance 1.

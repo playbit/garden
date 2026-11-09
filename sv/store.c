@@ -1,6 +1,7 @@
 /* sv/store.c: the store on a block device: the superblocks, the table, the
- * spaces and blocks in it, transactions and the flush. docs/store.md is the
- * format, docs/m2.md 2 and 3 the reasons. */
+ * spaces and blocks in it, transactions and the flush. docs/revisions.md 2 is the
+ * format (version 2; docs/store.md version 1, until K5 rewrites it), docs/m2.md
+ * 2 and 3 the reasons. */
 #include "sv/store.h"
 
 #include "cell/sys.h"
@@ -18,10 +19,15 @@ static void locked(void) {
     }
 }
 
-/* ---- The format, docs/store.md ---------------------------------------- */
+/* ---- The format, docs/revisions.md 2 ---------------------------------- */
 
-#define SB_MAGIC 0x524F54534E445247ull /* "GRDNSTOR" */
-#define SB_SIZE  4096
+#define SB_MAGIC   0x524F54534E445247ull /* "GRDNSTOR" */
+#define SB_SIZE    4096
+#define HEAD_MAGIC 0x454741504E445247ull /* "GRDNPAGE": a delta extent's first slot */
+
+/* The block entry's flags (docs/revisions.md 2). */
+#define ENTRY_DELTA        1 /* the current revision is a delta */
+#define ENTRY_PARENT_DELTA 2 /* the parent is */
 
 struct space_entry { /* 64 bytes */
     uint64_t id[2];
@@ -36,11 +42,26 @@ struct block_entry { /* 128 bytes */
     uint32_t index;
     uint64_t generation;
     uint64_t parent_generation;
-    uint32_t extent;
+    uint32_t extent; /* the current revision's: its manifest's for a delta, its pages' whole */
     uint32_t parent_extent;
-    uint8_t  hash[SHA256_SIZE];
+    uint8_t  hash[SHA256_SIZE]; /* of the current revision's manifest: its 512 page hashes */
     uint8_t  parent_hash[SHA256_SIZE];
-    uint64_t zero[4];
+    uint16_t flags; /* ENTRY_* */
+    uint16_t zero;
+    uint16_t extents[STORE_SPREAD_MAX]; /* the current revision's, extent first, 0 after the last */
+    uint16_t parent_extents[STORE_SPREAD_MAX]; /* the parent's, likewise */
+    uint32_t zero2;
+};
+
+struct manifest_head { /* slot 0 of a delta extent (docs/revisions.md 2) */
+    uint64_t magic;    /* HEAD_MAGIC */
+    uint64_t version;  /* STORE_VERSION */
+    uint32_t space;
+    uint32_t index;
+    uint64_t generation;
+    uint32_t count; /* pages in this extent, from slot STORE_MANIFEST_SLOTS on */
+    uint32_t zero;
+    uint32_t loc[STORE_PAGES]; /* page i's extent << 16 | slot; 0 for the zero page */
 };
 
 struct table { /* one slot, hashed whole */
@@ -65,6 +86,18 @@ _Static_assert(sizeof(struct space_entry) == 64, "a space entry is 64 bytes");
 _Static_assert(sizeof(struct block_entry) == 128, "a block entry is 128 bytes");
 _Static_assert(sizeof(struct table) == 540672, "a table slot is 540,672 bytes");
 _Static_assert(sizeof(struct superblock) == SB_SIZE, "a superblock is 4 KiB");
+_Static_assert(offsetof(struct block_entry, flags) == 96, "the entry's flags are at 96");
+_Static_assert(offsetof(struct block_entry, extents) == 100, "the entry's extents are at 100");
+_Static_assert(offsetof(struct manifest_head, loc) == 40, "a head's locations are at 40");
+_Static_assert(sizeof(struct manifest_head) <= SYS_PAGE_SIZE, "a head is one slot");
+_Static_assert(
+    sizeof(((struct store_manifest*)0)->hash) == 4 * SYS_PAGE_SIZE, "the hashes are four slots");
+_Static_assert(STORE_PAGES* SYS_PAGE_SIZE == SYS_BLOCK_SIZE, "a block is STORE_PAGES pages");
+_Static_assert(STORE_EXTENTS_MAX <= 0xffff, "an extent fits the lists' and the locations' 16 bits");
+_Static_assert(STORE_PAGES <= 0xffff, "a slot fits a location's 16 bits");
+_Static_assert(
+    2 * STORE_SPREAD_MAX * STORE_BLOCKS_MAX <= 0xffff,
+    "every list of every entry referencing one extent fits extent_refs");
 _Static_assert(offsetof(struct superblock, hash) == 80, "the superblock's hash is at 80");
 _Static_assert(offsetof(struct superblock, identity) == 112, "the superblock's identity is at 112");
 _Static_assert(0x100000 + sizeof(struct table) <= SYS_BLOCK_SIZE, "the metadata fits extent 0");
@@ -85,22 +118,26 @@ static uint64_t extent_offset(uint32_t extent) {
 
 /* ---- State ------------------------------------------------------------ */
 
-static int64_t           fd = -1;
-static struct table      table;   /* the truth while sv runs */
-static struct superblock sb;      /* the newest copy on disk */
-static uint32_t          sb_copy; /* 0 = A, 1 = B: the copy sb is */
-static uint32_t          space_count;
-static uint32_t          block_count;
-static uint64_t          generation;  /* transactions so far; sb.generation is what is flushed */
-static uint64_t          identity[2]; /* the store's, from its superblock or drawn at format */
-static uint16_t          extent_refs[STORE_EXTENTS_MAX + 1];    /* entries naming each extent */
-static uint8_t           extent_pending[STORE_EXTENTS_MAX + 1]; /* released, not durable yet */
-static uint32_t          extent_next = 1;                       /* where extent_alloc looks first */
-static int               table_changed; /* something for the flush to write */
-static int               tx_open;       /* a transaction is being built */
-static uint64_t          tx_generation; /* its number: generation + 1 */
-static uint32_t          tx_blocks;
-static uint32_t          tx_first_extent;
+static int64_t               fd = -1;
+static struct table          table;   /* the truth while sv runs */
+static struct superblock     sb;      /* the newest copy on disk */
+static uint32_t              sb_copy; /* 0 = A, 1 = B: the copy sb is */
+static uint32_t              space_count;
+static uint32_t              block_count;
+static uint64_t              generation; /* transactions so far; sb.generation is what is flushed */
+static uint64_t              identity[2]; /* the store's, from its superblock or drawn at format */
+static uint16_t              extent_refs[STORE_EXTENTS_MAX + 1];    /* entries naming each extent */
+static uint8_t               extent_pending[STORE_EXTENTS_MAX + 1]; /* released, not durable yet */
+static uint32_t              extent_next = 1; /* where extent_alloc looks first */
+static int                   table_changed;   /* something for the flush to write */
+static int                   tx_open;         /* a transaction is being built */
+static uint64_t              tx_generation;   /* its number: generation + 1 */
+static uint32_t              tx_blocks;
+static uint32_t              tx_first_extent;
+static uint8_t               zero_hash[SHA256_SIZE];  /* of a page of zeros, at open */
+static uint8_t               scratch[SYS_BLOCK_SIZE]; /* a run of a delta's slots, read once */
+static const char*           device = "";             /* the path store_open was given */
+static struct store_manifest tx_manifest;             /* for a write whose caller has none */
 
 static void require_store(void) {
     if (fd < 0) {
@@ -180,9 +217,9 @@ static int is_zero(const void* p, uint64_t n) {
 static int sb_verifies(const struct superblock* s) {
     if (s->magic != SB_MAGIC || s->version != STORE_VERSION || s->generation == 0
         || s->table_slot > 1 || s->spaces > STORE_SPACES_MAX || s->blocks > STORE_BLOCKS_MAX
-        || !is_zero(s->zero, sizeof s->zero))
+        || (s->identity[0] == 0 && s->identity[1] == 0) || !is_zero(s->zero, sizeof s->zero))
     {
-        return 0;
+        return 0; /* version 2 always has an identity: format() draws it */
     }
     struct superblock copy;
     memcpy(&copy, s, sizeof copy);
@@ -295,6 +332,44 @@ static uint32_t free_extent_count(void) {
     return n;
 }
 
+/* A revision's extent list (docs/revisions.md 2): its first extent first,
+ * every one in range, none twice, none after a zero; empty when there is
+ * no revision; one extent, the first, when delta is 0. */
+static int list_ok(const uint16_t* list, uint32_t first, int delta) {
+    if (list[0] != first || (!delta && list[1] != 0)) {
+        return 0;
+    }
+    uint32_t n = 0;
+    for (uint32_t k = 0; k < STORE_SPREAD_MAX; k++) {
+        if (list[k] == 0) {
+            continue;
+        }
+        if (list[k] > STORE_EXTENTS_MAX || n != k) {
+            return 0; /* out of range, or an extent after a zero */
+        }
+        for (uint32_t j = 0; j < k; j++) {
+            if (list[j] == list[k]) {
+                return 0; /* twice */
+            }
+        }
+        n++;
+    }
+    return 1;
+}
+
+static void extent_release(uint32_t e);
+
+/* One reference more (+1) or fewer (-1) for every extent of the list. */
+static void list_reference(const uint16_t* list, int delta) {
+    for (uint32_t k = 0; k < STORE_SPREAD_MAX && list[k] != 0; k++) {
+        if (delta > 0) {
+            extent_refs[list[k]]++;
+        } else {
+            extent_release(list[k]);
+        }
+    }
+}
+
 /* docs/store.md, "Reading" 3: every entry in range, the unused ones zero,
  * and the extents in use counted, since the free set is not on disk. A
  * failure here is a store sv did not write, or a bug: either way sv stops. */
@@ -312,14 +387,15 @@ static void table_check(void) {
         const struct block_entry* b = &table.blocks[i];
         if (b->space >= space_count || b->index >= table.spaces[b->space].blocks
             || b->generation == 0 || b->extent == 0 || b->extent > STORE_EXTENTS_MAX
-            || b->parent_extent > STORE_EXTENTS_MAX || !is_zero(b->zero, sizeof b->zero))
+            || b->parent_extent > STORE_EXTENTS_MAX || (b->flags & ~3u) != 0 || b->zero != 0
+            || b->zero2 != 0 || !list_ok(b->extents, b->extent, (b->flags & ENTRY_DELTA) != 0)
+            || !list_ok(b->parent_extents, b->parent_extent, (b->flags & ENTRY_PARENT_DELTA) != 0)
+            || (b->parent_extent == 0 && (b->flags & ENTRY_PARENT_DELTA) != 0))
         {
             die_entry("block", i);
         }
-        extent_refs[b->extent]++;
-        if (b->parent_extent != 0) {
-            extent_refs[b->parent_extent]++;
-        }
+        list_reference(b->extents, 1);
+        list_reference(b->parent_extents, 1);
     }
     if (!is_zero(
             &table.spaces[space_count],
@@ -350,16 +426,29 @@ static int load(const struct superblock* s, uint32_t copy) {
     generation = s->generation;
     identity[0] = s->identity[0];
     identity[1] = s->identity[1];
-    if (identity[0] == 0 && identity[1] == 0) { /* a store from before the field had one */
-        store_random_id(identity);
-        table_changed = 1; /* the next flush writes it */
-        print_str(SV_STDERR, "sv: store: an identity drawn for a store that had none\n");
-    }
     return 1;
 }
 
 /* docs/store.md, "Reading" 1 and 2: the copies that verify, the newer one,
  * its table or the other's. */
+/* No copy verifies: a version 1 image, which this sv does not read, says
+ * so by its magic and version; anything else is refused as corrupt. */
+static _Noreturn void refuse(const struct superblock copies[2]) {
+    for (uint32_t c = 0; c < 2; c++) {
+        if (copies[c].magic == SB_MAGIC && copies[c].version == 1) {
+            print_str(SV_STDERR, "sv: store: ");
+            print_str(SV_STDERR, device);
+            print_str(
+                SV_STDERR,
+                " is a format version 1 image; this sv writes version 2 (docs/revisions.md): "
+                "delete the image, which wipes the store, and build.sh or garden boot makes a "
+                "new one\n");
+            sv_exit(SV_EXIT_SV_ERROR);
+        }
+    }
+    sv_die("store: no superblock verifies, not formatting");
+}
+
 static void open_tables(const struct superblock copies[2]) {
     int ok[2];
     for (uint32_t c = 0; c < 2; c++) {
@@ -376,7 +465,7 @@ static void open_tables(const struct superblock copies[2]) {
     } else if (ok[0] || ok[1]) {
         pick = ok[0] ? 0 : 1;
     } else {
-        sv_die("store: no superblock verifies, not formatting");
+        refuse(copies); /* a verified copy is read whatever the other says */
     }
     if (!load(&copies[pick], pick) && !(ok[pick ^ 1] && load(&copies[pick ^ 1], pick ^ 1))) {
         sv_die("store: no table verifies");
@@ -389,6 +478,7 @@ void store_open(const char* path, uint64_t hwcap) {
         sv_die("store: this CPU has no SHA-256 instructions (HWCAP_SHA2)");
     }
     sha256_selftest();
+    device = path;
     fd = linux_openat(LINUX_AT_FDCWD, path, LINUX_O_RDWR | LINUX_O_CLOEXEC);
     if (fd < 0) {
         print_str(SV_STDERR, "sv: store: cannot open ");
@@ -408,6 +498,7 @@ void store_open(const char* path, uint64_t hwcap) {
     if (size < (1 + STORE_EXTENTS_MAX) * SYS_BLOCK_SIZE) {
         sv_die("store: the device is smaller than the format's 8193 extents");
     }
+    sha256(scratch, SYS_PAGE_SIZE, zero_hash); /* scratch is zero before any read */
     static struct superblock copies[2];
     read_at(sb_offset(0), &copies[0], sizeof copies[0]);
     read_at(sb_offset(1), &copies[1], sizeof copies[1]);
@@ -503,7 +594,9 @@ int64_t store_space_fork(uint32_t parent, const uint64_t id[2]) {
         f->generation = b->generation;
         f->extent = b->extent;
         memcpy(f->hash, b->hash, SHA256_SIZE);
-        extent_refs[b->extent]++;
+        f->flags = b->flags & ENTRY_DELTA;
+        memcpy(f->extents, b->extents, sizeof f->extents);
+        list_reference(f->extents, 1);
     }
     table_changed = 1;
     return (int64_t)child;
@@ -559,12 +652,157 @@ int store_block_has(uint32_t space, uint32_t index) {
     return block_find(space, index) != NULL;
 }
 
-/* Reads the revision at extent into dst: 1 when its hash matches. */
-static int revision_read(uint32_t extent, const uint8_t hash[SHA256_SIZE], uint8_t* dst) {
-    read_at(extent_offset(extent), dst, SYS_BLOCK_SIZE);
+static const char* fail_why; /* why the last revision_read failed, for the report */
+
+/* A block's pages hashed into m, and the hash of those hashes into out:
+ * a revision's name (docs/revisions.md decision 1). */
+static void pages_hash(const uint8_t* content, struct store_manifest* m, uint8_t out[SHA256_SIZE]) {
+    for (uint32_t i = 0; i < STORE_PAGES; i++) {
+        sha256(content + (uint64_t)i * SYS_PAGE_SIZE, SYS_PAGE_SIZE, m->hash[i]);
+    }
+    sha256(m->hash, sizeof m->hash, out);
+}
+
+/* A whole revision at extent e: 2 MiB read, every page there. */
+static int whole_read(
+    uint32_t e, const uint8_t hash[SHA256_SIZE], uint8_t* dst, struct store_manifest* m) {
+    read_at(extent_offset(e), dst, SYS_BLOCK_SIZE);
     uint8_t h[SHA256_SIZE];
-    sha256(dst, SYS_BLOCK_SIZE, h);
+    pages_hash(dst, m, h);
+    for (uint32_t i = 0; i < STORE_PAGES; i++) {
+        m->loc[i] = e << 16 | i;
+    }
+    fail_why = "fails its hash";
     return memcmp(h, hash, SHA256_SIZE) == 0;
+}
+
+/* A delta's locations against its head and the entry's list: every one a
+ * slot of a listed extent, and those of the delta's own extent its pages,
+ * at the slots after the manifest in page order, as many as the head
+ * says (docs/revisions.md 2). */
+static int locations_ok(const struct manifest_head* head, uint32_t e, const uint16_t* list) {
+    uint32_t own = 0;
+    for (uint32_t i = 0; i < STORE_PAGES; i++) {
+        uint32_t x = head->loc[i] >> 16;
+        uint32_t slot = head->loc[i] & 0xffff;
+        if (head->loc[i] == 0) {
+            continue; /* the zero page */
+        }
+        uint32_t k = 0;
+        while (k < STORE_SPREAD_MAX && list[k] != 0 && list[k] != x) {
+            k++;
+        }
+        if (x == 0 || slot >= STORE_PAGES || k == STORE_SPREAD_MAX || list[k] != x) {
+            fail_why = "has a location outside its extents";
+            return 0;
+        }
+        if (x == e) {
+            if (slot != STORE_MANIFEST_SLOTS + own) {
+                fail_why = "has its own pages out of order";
+                return 0;
+            }
+            own++;
+        }
+    }
+    fail_why = "has a count that is not its pages";
+    return own == head->count;
+}
+
+/* A delta's manifest from its extent's first slots, against the entry:
+ * the head says which block and generation it is (not which space: a
+ * fork shares it under another), the rest of its slot is zero, the hashes
+ * hash to the revision's name, and the locations are as locations_ok
+ * says. */
+static int delta_manifest(const struct block_entry* b, int parent, struct store_manifest* m) {
+    uint32_t                    e = parent ? b->parent_extent : b->extent;
+    const uint8_t*              hash = parent ? b->parent_hash : b->hash;
+    const uint16_t*             list = parent ? b->parent_extents : b->extents;
+    _Alignas(8) static uint8_t  slot0[SYS_PAGE_SIZE]; /* the head's slot, as the head's struct */
+    const struct manifest_head* head = (const struct manifest_head*)slot0;
+    read_at(extent_offset(e), slot0, sizeof slot0);
+    fail_why = "has no manifest head";
+    if (head->magic != HEAD_MAGIC || head->version != STORE_VERSION || head->index != b->index
+        || head->generation != (parent ? b->parent_generation : b->generation)
+        || head->count > STORE_DELTA_PAGES || head->zero != 0
+        || !is_zero(slot0 + sizeof *head, sizeof slot0 - sizeof *head))
+    {
+        return 0;
+    }
+    read_at(extent_offset(e) + SYS_PAGE_SIZE, m->hash, sizeof m->hash);
+    uint8_t h[SHA256_SIZE];
+    sha256(m->hash, sizeof m->hash, h);
+    fail_why = "has a manifest that fails the entry's hash";
+    if (memcmp(h, hash, SHA256_SIZE) != 0) {
+        return 0;
+    }
+    if (!locations_ok(head, e, list)) {
+        return 0; /* it said why */
+    }
+    memcpy(m->loc, head->loc, sizeof m->loc);
+    return 1;
+}
+
+/* A delta revision's pages gathered into dst by its manifest: for each
+ * extent the entry lists, the run of slots that holds its pages, read
+ * once; zero pages zeroed; every page checked against its hash. */
+static int delta_read(
+    const struct block_entry* b, int parent, uint8_t* dst, struct store_manifest* m) {
+    if (!delta_manifest(b, parent, m)) {
+        return 0;
+    }
+    const uint16_t* list = parent ? b->parent_extents : b->extents;
+    for (uint32_t k = 0; k < STORE_SPREAD_MAX && list[k] != 0; k++) { /* Bound: the spread */
+        uint32_t x = list[k];
+        uint32_t lo = STORE_PAGES;
+        uint32_t hi = 0;
+        for (uint32_t i = 0; i < STORE_PAGES; i++) {
+            if (m->loc[i] != 0 && (m->loc[i] >> 16) == x) {
+                uint32_t slot = m->loc[i] & 0xffff;
+                lo = slot < lo ? slot : lo;
+                hi = slot > hi ? slot : hi;
+            }
+        }
+        if (lo > hi) {
+            continue; /* the manifest's extent may hold no page */
+        }
+        read_at(
+            extent_offset(x) + (uint64_t)lo * SYS_PAGE_SIZE,
+            scratch,
+            (uint64_t)(hi - lo + 1) * SYS_PAGE_SIZE);
+        for (uint32_t i = 0; i < STORE_PAGES; i++) {
+            if (m->loc[i] != 0 && (m->loc[i] >> 16) == x) {
+                uint32_t slot = m->loc[i] & 0xffff;
+                memcpy(
+                    dst + (uint64_t)i * SYS_PAGE_SIZE,
+                    scratch + (uint64_t)(slot - lo) * SYS_PAGE_SIZE,
+                    SYS_PAGE_SIZE);
+            }
+        }
+    }
+    for (uint32_t i = 0; i < STORE_PAGES; i++) {
+        uint8_t* page = dst + (uint64_t)i * SYS_PAGE_SIZE;
+        if (m->loc[i] == 0) {
+            memset(page, 0, SYS_PAGE_SIZE);
+        }
+        uint8_t h[SHA256_SIZE];
+        sha256(page, SYS_PAGE_SIZE, h);
+        if (memcmp(h, m->hash[i], SHA256_SIZE) != 0) {
+            fail_why = "has a page that fails its hash";
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* The current (or parent) revision of an entry into dst and m, whichever
+ * kind it is: 1 when it verifies. */
+static int revision_read(
+    const struct block_entry* b, int parent, uint8_t* dst, struct store_manifest* m) {
+    if ((b->flags & (parent ? ENTRY_PARENT_DELTA : ENTRY_DELTA)) != 0) {
+        return delta_read(b, parent, dst, m);
+    }
+    return whole_read(
+        parent ? b->parent_extent : b->extent, parent ? b->parent_hash : b->hash, dst, m);
 }
 
 static void say_block(uint32_t space, uint32_t index) {
@@ -574,7 +812,7 @@ static void say_block(uint32_t space, uint32_t index) {
     print_u64(SV_STDERR, index);
 }
 
-int64_t store_block_read(uint32_t space, uint32_t index, uint8_t* dst) {
+int64_t store_block_read(uint32_t space, uint32_t index, uint8_t* dst, struct store_manifest* m) {
     locked();
     require_store();
     if (space >= space_count || index >= table.spaces[space].blocks) {
@@ -583,20 +821,23 @@ int64_t store_block_read(uint32_t space, uint32_t index, uint8_t* dst) {
     const struct block_entry* b = block_find(space, index);
     if (b == NULL) {
         memset(dst, 0, SYS_BLOCK_SIZE);
+        for (uint32_t i = 0; i < STORE_PAGES; i++) { /* every page the zero page */
+            memcpy(m->hash[i], zero_hash, SHA256_SIZE);
+        }
+        memset(m->loc, 0, sizeof m->loc);
         return 0;
     }
-    if (revision_read(b->extent, b->hash, dst)) {
+    if (revision_read(b, 0, dst, m)) {
         return 0;
     }
     say_block(space, index);
     print_str(SV_STDERR, ": the revision at extent ");
     print_u64(SV_STDERR, b->extent);
+    print_str(SV_STDERR, " ");
+    print_str(SV_STDERR, fail_why);
     print_str(
-        SV_STDERR,
-        b->parent_extent != 0
-            ? " fails its hash, using the parent\n"
-            : " fails its hash and it has no parent\n");
-    if (b->parent_extent != 0 && revision_read(b->parent_extent, b->parent_hash, dst)) {
+        SV_STDERR, b->parent_extent != 0 ? ", using the parent\n" : " and it has no parent\n");
+    if (b->parent_extent != 0 && revision_read(b, 1, dst, m)) {
         return 0;
     }
     say_block(space, index);
@@ -636,7 +877,23 @@ int store_tx_room(uint32_t new_entries, uint32_t revisions) {
     return new_entries <= STORE_BLOCKS_MAX - block_count && revisions <= free_extent_count();
 }
 
-int64_t store_tx_write(uint32_t space, uint32_t index, const uint8_t* src) {
+/* The current revision becomes the parent, the parent's extents released. */
+static void entry_retire(struct block_entry* b) {
+    if (b->extent == 0) {
+        return;
+    }
+    if (b->parent_extent != 0) {
+        list_reference(b->parent_extents, -1);
+    }
+    b->parent_extent = b->extent;
+    b->parent_generation = b->generation;
+    memcpy(b->parent_hash, b->hash, SHA256_SIZE);
+    memcpy(b->parent_extents, b->extents, sizeof b->parent_extents);
+    b->flags = (uint16_t)((b->flags & ENTRY_DELTA) != 0 ? ENTRY_PARENT_DELTA : 0);
+}
+
+int64_t store_tx_write(
+    uint32_t space, uint32_t index, const uint8_t* src, struct store_manifest* m) {
     locked();
     require_store();
     if (space >= space_count || index >= table.spaces[space].blocks) {
@@ -662,21 +919,22 @@ int64_t store_tx_write(uint32_t space, uint32_t index, const uint8_t* src) {
         tx_blocks = 0;
         tx_first_extent = (uint32_t)e;
     }
-    uint8_t hash[SHA256_SIZE];
-    sha256(src, SYS_BLOCK_SIZE, hash);
-    write_at(extent_offset((uint32_t)e), src, SYS_BLOCK_SIZE);
-    if (b->extent != 0) { /* the current revision becomes the parent */
-        if (b->parent_extent != 0) {
-            extent_release(b->parent_extent);
-        }
-        b->parent_extent = b->extent;
-        b->parent_generation = b->generation;
-        memcpy(b->parent_hash, b->hash, SHA256_SIZE);
+    if (m == NULL) {
+        m = &tx_manifest; /* a block the caller never loaded: whole, its manifest kept here */
     }
+    uint8_t hash[SHA256_SIZE]; /* a whole revision: every page in the new extent */
+    pages_hash(src, m, hash);
+    for (uint32_t i = 0; i < STORE_PAGES; i++) {
+        m->loc[i] = (uint32_t)e << 16 | i;
+    }
+    write_at(extent_offset((uint32_t)e), src, SYS_BLOCK_SIZE);
+    entry_retire(b);
     b->extent = (uint32_t)e;
     b->generation = tx_generation;
     memcpy(b->hash, hash, SHA256_SIZE);
-    extent_refs[e] = 1;
+    memset(b->extents, 0, sizeof b->extents);
+    b->extents[0] = (uint16_t)e;
+    list_reference(b->extents, 1);
     table.spaces[space].generation = tx_generation;
     tx_blocks++;
     table_changed = 1;
