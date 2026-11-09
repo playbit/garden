@@ -495,6 +495,11 @@
 #define SYS_INSPECT_CELLS  1      /* a struct sys_inspect_cell per slot in use   */
 #define SYS_INSPECT_CAPS   2      /* a struct sys_inspect_cap per capability     */
 #define SYS_INSPECT_SPACES 3      /* a struct sys_inspect_space per space        */
+#define SYS_OP_TIME        24     /* no args. result = the host's wall clock in ns */
+                                  /* since 1970-01-01 UTC (docs/kvt.md 5):        */
+                                  /* CLOCK_REALTIME, or time= on sv's line plus   */
+                                  /* the monotonic clock since sv read it, where  */
+                                  /* the host has no clock of its own.            */
 
 /* ---- The display (docs/m4.md 2) ---------------------------------------- */
 

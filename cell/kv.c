@@ -19,6 +19,7 @@ static struct sys_space_info kv_info;
 static int64_t   store_handle;
 static struct kv default_store;
 static int       default_store_open;
+static uint64_t  default_store_id[2]; /* the space's id, from the map's report */
 
 void cell_store_init(int64_t handle) {
     cell_assert(handle > 0 && store_handle == 0);
@@ -30,6 +31,8 @@ struct kv* cell_store(void) {
         cell_assert(store_handle > 0); /* sv gives every cell one */
         cell_assert(
             cell_kv_open(store_handle, &default_store) == 0); /* refused: a bug on one side */
+        default_store_id[0] = kv_info.id[0];                  /* block 0's report, of this open */
+        default_store_id[1] = kv_info.id[1];
         default_store_open = 1;
     }
     return &default_store;
@@ -38,6 +41,21 @@ struct kv* cell_store(void) {
 int64_t cell_store_handle(void) {
     cell_assert(store_handle > 0);
     return store_handle;
+}
+
+/* The tree's hash key and replica id from the store's space id, which sv
+ * made random and unguessable (docs/kvt.md decision 12): SHA-256 of the
+ * id under a salt for each, the replica id the hash's first word. */
+void cell_store_tree_key(uint8_t hash_key[SHA256_SIZE], uint64_t* replica_id) {
+    (void)cell_store(); /* the id comes with the open */
+    uint8_t in[16 + 24];
+    uint8_t out[SHA256_SIZE];
+    memcpy(in, default_store_id, 16);
+    memcpy(in + 16, "garden tree key", 15);
+    sha256(in, 31, hash_key);
+    memcpy(in + 16, "garden tree replica id", 22);
+    sha256(in, 38, out);
+    memcpy(replica_id, out, 8);
 }
 
 int64_t cell_kv_open(int64_t handle, struct kv* s) {

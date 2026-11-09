@@ -101,6 +101,40 @@ static uint64_t parse_u64(const char* s, const char* what) {
     return v;
 }
 
+/* time=<ms since 1970> on sv's line: the Garden kernel has no real-time
+ * clock, so vzrun says what time it was at launch and sv counts on from
+ * there with the monotonic clock. Without it, the host's own clock. */
+static uint64_t time_base_ns;   /* the line's time, 0 for none */
+static uint64_t time_base_mono; /* sv_now_ns when it was read */
+
+void sv_time_init(const char** envp) {
+    const char* word = env_value(envp, "time=");
+    if (word == NULL) {
+        return;
+    }
+    uint64_t ms = 0;
+    uint64_t i = 0;
+    for (; i < 19 && word[i] >= '0' && word[i] <= '9'; i++) { /* 13 digits today; 19 fit */
+        ms = ms * 10 + (uint64_t)(word[i] - '0');
+    }
+    if (i == 0 || word[i] != 0 || ms == 0) {
+        sv_die("time=: not a number of milliseconds");
+    }
+    time_base_ns = ms * 1000000u;
+    time_base_mono = sv_now_ns();
+}
+
+uint64_t sv_wall_ns(void) {
+    if (time_base_ns != 0) {
+        return time_base_ns + (sv_now_ns() - time_base_mono);
+    }
+    struct linux_timespec ts;
+    if (linux_clock_gettime(LINUX_CLOCK_REALTIME, &ts) < 0) {
+        sv_die("clock_gettime failed");
+    }
+    return (uint64_t)ts.sec * 1000000000u + (uint64_t)ts.nsec;
+}
+
 /* share=<tag>: mount that virtio-fs share at /garden (a directory the
  * initramfs carries) before any image is opened, so that images can come
  * from the shared repository (docs/m1.md 1.2, 1.3). */
@@ -719,6 +753,7 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     if (is_init) {
         mount_share(envp);
         mount_dev();
+        sv_time_init(envp);                                     /* time=, before any cell asks */
         store_open("/dev/vda", auxv_get(envp, LINUX_AT_HWCAP)); /* the disk vzrun attaches */
         if (argc == 1) {
             print_str(SV_STDERR, "sv: init: boot ok, no cell image given, powering off\n");

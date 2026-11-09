@@ -336,16 +336,29 @@ static void page_merge(
     memcpy(left, s->scratch, KV_PAGE_SIZE);
 }
 
+/* A value in two parts, head then body, either empty (docs/kvt.md 5). */
+struct parts {
+    const uint8_t* head;
+    const uint8_t* body;
+    uint32_t       head_len;
+    uint32_t       body_len;
+};
+
+static void parts_copy(uint8_t* dst, const struct parts* v) {
+    if (v->head_len != 0) {
+        memcpy(dst, v->head, v->head_len);
+    }
+    if (v->body_len != 0) {
+        memcpy(dst + v->head_len, v->body, v->body_len);
+    }
+}
+
 /* The node being inserted, in s->pending: a leaf entry with the value
  * inline or in the run at run, or a branch node. Its size. */
 static uint32_t pending_leaf(
-    struct kv*     s,
-    const uint8_t* key,
-    uint32_t       key_len,
-    const uint8_t* value,
-    uint32_t       value_len,
-    uint32_t       run) {
+    struct kv* s, const uint8_t* key, uint32_t key_len, const struct parts* v, uint32_t run) {
     struct leaf_node* l = (struct leaf_node*)s->pending;
+    uint32_t          value_len = v->head_len + v->body_len;
     uint32_t          size = round8(NODE_HEADER + key_len + (run != 0 ? 4 : value_len));
     memset(s->pending, 0, size);
     l->key_len = (uint16_t)key_len;
@@ -354,8 +367,8 @@ static uint32_t pending_leaf(
     memcpy(s->pending + NODE_HEADER, key, key_len);
     if (run != 0) {
         store_u32(s->pending + NODE_HEADER + key_len, run);
-    } else if (value_len != 0) {
-        memcpy(s->pending + NODE_HEADER + key_len, value, value_len);
+    } else {
+        parts_copy(s->pending + NODE_HEADER + key_len, v);
     }
     return size;
 }
@@ -954,19 +967,17 @@ static void insert_up(
     kv_host_fail("kv: a split past the root");
 }
 
-int64_t kv_put(
-    struct kv*     s,
-    int64_t        txn,
-    const uint8_t* key,
-    uint32_t       key_len,
-    const uint8_t* value,
-    uint32_t       value_len) {
+/* kv_put and kv_put2: the value as parts. */
+static int64_t put_parts(
+    struct kv* s, int64_t txn, const uint8_t* key, uint32_t key_len, const struct parts* v) {
     struct kv_writer* w = writer_of(s, txn);
-    if (w == NULL || !key_ok(key, key_len) || value_len > KV_VALUE_MAX
-        || (value == NULL && value_len != 0))
+    if (w == NULL || !key_ok(key, key_len) || v->head_len > KV_VALUE_MAX
+        || v->body_len > KV_VALUE_MAX - v->head_len || (v->head == NULL && v->head_len != 0)
+        || (v->body == NULL && v->body_len != 0))
     {
         return KV_E_INVALID;
     }
+    uint32_t value_len = v->head_len + v->body_len;
     uint32_t run_pages = 0;
     if (value_len > KV_INLINE_MAX) {
         run_pages = (value_len + HEADER_SIZE + KV_PAGE_SIZE - 1) / KV_PAGE_SIZE;
@@ -982,9 +993,9 @@ int64_t kv_put(
         memset(rp, 0, HEADER_SIZE);
         header_of(rp)->kind = PAGE_OVERFLOW;
         header_of(rp)->count = (uint16_t)run_pages;
-        memcpy(rp + HEADER_SIZE, value, value_len);
+        parts_copy(rp + HEADER_SIZE, v);
     }
-    uint32_t    size = pending_leaf(s, key, key_len, value, value_len, run);
+    uint32_t    size = pending_leaf(s, key, key_len, v, run);
     struct path p;
     descend(s, w->page, key, key_len, &p);
     if (p.depth == 0) { /* the first entry: a leaf as the root */
@@ -1004,6 +1015,30 @@ int64_t kv_put(
     insert_up(s, w, &p, level, pos, size);
     w->gen++;
     return 0;
+}
+
+int64_t kv_put(
+    struct kv*     s,
+    int64_t        txn,
+    const uint8_t* key,
+    uint32_t       key_len,
+    const uint8_t* value,
+    uint32_t       value_len) {
+    struct parts v = { NULL, value, 0, value_len };
+    return put_parts(s, txn, key, key_len, &v);
+}
+
+int64_t kv_put2(
+    struct kv*     s,
+    int64_t        txn,
+    const uint8_t* key,
+    uint32_t       key_len,
+    const uint8_t* head,
+    uint32_t       head_len,
+    const uint8_t* value,
+    uint32_t       value_len) {
+    struct parts v = { head, value, head_len, value_len };
+    return put_parts(s, txn, key, key_len, &v);
 }
 
 /* After a removal at level of the writable path: an underfull page merges

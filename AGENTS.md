@@ -256,7 +256,13 @@ anywhere: no packages, no init system, no shell inside the image.
   its photo together; with `fork=0` the boot posts into forks of heap
   and store and the next boot finds the count as it was),
   `apps/kvbench` (the store's numbers of docs/kv.md 8, acceptance 5;
-  each run adds about 150 blocks to the store image). `name=value` words
+  each run adds about 150 blocks to the store image), `apps/kvt` (the
+  default store's root as a tree, docs/kvt.md: 1,000 entries in two
+  orders into two roots give one hash, edits on both sides, the diff
+  listed, a merge both ways gives one hash again, the host's time printed
+  as a date; the next boot finds the merged entries), `apps/kvtbench` (the
+  tree's numbers of docs/kvt.md 7, acceptance 4; each run adds two stores
+  to the image). `name=value` words
   on `run.sh`'s line are `sv`'s options and go before the images, except
   `display=1` (or `display=<W>x<H>`), which is `vzrun`'s: the VM gets a
   display and a window on the Mac, and `sv` puts its first frame up
@@ -354,8 +360,11 @@ anywhere: no packages, no init system, no shell inside the image.
   and `lib/test/kv_test.c` with the host clang under ASan and UBSan and
   runs it on every build: the model test of docs/kv.md 6, eight seeds of
   2,000 operations each against a sorted array, with readers across
-  writes, savepoints, forks, compactions and crash copies; a library that
-  fails it builds no app.
+  writes, savepoints, forks, compactions and crash copies; and
+  `_build/kvttest` from `lib/kvt.c` and `lib/test/kvt_test.c` the same
+  way, the tree's model test of docs/kvt.md 6, with every fifth
+  transaction rebuilt and compared byte for byte, forks diffed and
+  merged both ways; a library that fails either builds no app.
 - **The app language:** `./build.sh` also builds `_build/lang` from `lang/`
   with the host clang and runs `lang/test.sh`, whose programs in
   `lang/test/` and the examples in `docs/lang.md` say what `lang fmt`,

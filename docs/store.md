@@ -214,3 +214,56 @@ A key is 1 to 511 bytes, ordered bytewise as unsigned values; only a
 branch's first node has the empty key. Every leaf of a tree is at the same
 depth. A page is reached by one path from a root;
 roots share pages.
+
+## The tree
+
+A root of a key-value store may be a tree (docs/kvt.md), which is a set
+of entries of the map above: every integer little-endian but the clock,
+which is big-endian so that byte order is clock order. A hash is SHA-256
+with the tree's 32-byte key in front of the bytes hashed.
+
+### The leaf
+
+The value of a map entry whose key is `0x00` followed by the user key, 1
+to 510 bytes:
+
+| offset | size | field | contents |
+|---|---|---|---|
+| 0 | 32 | hash | SHA-256 of `hash_key ‖ 0x00 ‖ key_len (2, LE) ‖ key ‖ flags ‖ clock (8, BE) ‖ value` |
+| 32 | 1 | flags | bit 0 TOMBSTONE: a deletion, the value empty; other bits zero |
+| 33 | 8 | clock | the hybrid logical clock of the transaction that wrote it |
+| 41 | | value | 0 to 1,048,535 bytes; none for a tombstone |
+
+### The branch node
+
+A map entry whose key is a level byte, 1 to 32, followed by its chunk
+head's user key, or the level byte alone for the level's anchor, the
+first chunk's parent; its value 32 bytes: SHA-256 of `hash_key ‖ level ‖
+h1 ‖ h2 ‖ …`, the hashes of the chunk's members in key order, a leaf's
+from its header, a branch's its value. A node is a chunk head when it is
+its level's first or its hash byte 0 is below 256 over the branch factor.
+
+### The meta entry
+
+The value of the map entry with the one-byte key `0x80`, 64 bytes:
+
+| offset | size | field | contents |
+|---|---|---|---|
+| 0 | 8 | magic | the bytes `GRDNTREE`, which is the integer `0x454552544E445247` |
+| 8 | 1 | version | 1 |
+| 9 | 1 | flags | zero |
+| 10 | 1 | branch_factor | 2 to 128 |
+| 11 | 5 | | zero |
+| 16 | 8 | replica_id | this tree's, for diagnostics; not hashed |
+| 24 | 8 | clock | the tree's clock: of the last committed transaction, big-endian |
+| 32 | 32 | hash_key | the key of every hash in the tree, shared by every fork and replica |
+
+The key byte `0x81` is reserved for entries outside the tree. No other
+first byte occurs in a tree root.
+
+### The clock
+
+64 bits: the high 48 the physical part, milliseconds since
+2026-01-01T00:00:00 UTC, which is 1,767,225,600,000 milliseconds since
+1970; the low 16 a counter. A clock whose counter is 65,535 has no
+successor. The rules that advance it are docs/kvt.md 2.

@@ -49,7 +49,16 @@ if args.count < 6 || args.count > 10 {
 }
 let kernelURL = URL(fileURLWithPath: args[1])
 let initrdURL = URL(fileURLWithPath: args[2])
-let commandLine = args[3]
+// The Garden kernel has no real-time clock, so the launch time goes on the
+// command line as time=<ms since 1970>, which the kernel passes to sv's
+// environment as it does every name=value word before "--" (docs/kvt.md 5).
+let timeWord = "time=\(Int64(Date().timeIntervalSince1970 * 1000))"
+let commandLine: String
+if let dashes = args[3].range(of: " -- ") {
+    commandLine = args[3].replacingCharacters(in: dashes, with: " \(timeWord) -- ")
+} else {
+    commandLine = args[3] + " " + timeWord
+}
 guard let memoryMiB = UInt64(args[4]), memoryMiB > 0 else { fail("memory: not a positive number of MiB") }
 guard let cpus = Int(args[5]), cpus > 0 else { fail("cpus: not a positive number") }
 var shareDir: String? = nil

@@ -1002,6 +1002,11 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
                 return SYS_E_INVALID;
             }
             return (int64_t)sv_now_ns();
+        case SYS_OP_TIME:
+            if ((s->a | s->b | s->c | s->d | s->e | s->f) != 0) {
+                return SYS_E_INVALID;
+            }
+            return (int64_t)sv_wall_ns();
         case SYS_OP_PANIC:
             if ((s->b | s->c | s->d | s->e | s->f) != 0) {
                 cell_dead(c, "PANIC with nonzero unused arguments");

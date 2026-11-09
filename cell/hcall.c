@@ -173,6 +173,12 @@ const struct sys_event* cell_event_wait(void) {
     return e;
 }
 
+uint64_t cell_time(void) {
+    int64_t r = hcall(SYS_OP_TIME, 0, 0, 0, 0, 0, 0);
+    cell_assert(r > 0);
+    return (uint64_t)r;
+}
+
 uint64_t cell_ticks(void) {
     uint64_t v;
     __asm__ volatile("isb\n\tmrs %0, cntvct_el0" : "=r"(v) : : "memory");

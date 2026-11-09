@@ -15,4 +15,16 @@
 /* out = SHA-256 of the len bytes at data. */
 void sha256(const void* data, uint64_t len, uint8_t out[SHA256_SIZE]);
 
+/* The same in parts, for the tree's chunk hashes (docs/kvt.md 2): init,
+ * any number of updates, final. */
+struct sha256 {
+    uint32_t state[8];
+    uint8_t  block[64]; /* bytes not yet compressed */
+    uint64_t length;    /* bytes so far */
+    uint32_t fill;      /* of them, in block */
+};
+void sha256_init(struct sha256* h);
+void sha256_update(struct sha256* h, const void* data, uint64_t len);
+void sha256_final(struct sha256* h, uint8_t out[SHA256_SIZE]);
+
 #endif /* LIB_SHA256_H */

@@ -357,7 +357,12 @@ static void do_put(struct model* m, int64_t w) {
     uint64_t vseed = rnd();
     gen_value(vbuf2, vlen, vseed);
     trace_op('P', key, klen, vlen);
-    check(kv_put(&store, w, key, klen, vbuf2, vlen) == 0, "kv_put");
+    if (rnd_below(2) == 0) { /* the same bytes as two parts, split anywhere */
+        uint32_t at = vlen == 0 ? 0 : rnd_below(vlen + 1);
+        check(kv_put2(&store, w, key, klen, vbuf2, at, vbuf2 + at, vlen - at) == 0, "kv_put2");
+    } else {
+        check(kv_put(&store, w, key, klen, vbuf2, vlen) == 0, "kv_put");
+    }
     model_put(m, key, klen, vlen, vseed);
     uint32_t pos;
     check(model_find(m, key, klen, &pos), "the model has the key");
@@ -619,6 +624,9 @@ static void refusals(void) {
     check(
         kv_put(&store, w, key, 1, vbuf, KV_VALUE_MAX + 1) == KV_E_INVALID,
         "a value one byte too long");
+    check(
+        kv_put2(&store, w, key, 1, vbuf, 41, vbuf, KV_VALUE_MAX - 40) == KV_E_INVALID,
+        "two parts one byte too long together");
     check(kv_put(&store, w, key, KV_KEY_MAX, vbuf, KV_VALUE_MAX) == 0, "the largest key and value");
     check(kv_del(&store, w, key, 0) == KV_E_INVALID, "a del of a key of 0 bytes");
     check(kv_begin_read(&store, 1) == KV_E_INVALID, "a reader on a root not in use");

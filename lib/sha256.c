@@ -63,29 +63,62 @@ __attribute__((target("sha2"))) static void compress(
     vst1q_u32(state + 4, s1);
 }
 
-void sha256(const void* data, uint64_t len, uint8_t out[SHA256_SIZE]) {
-    uint32_t state[8];
-    memcpy(state, H0, sizeof state);
+void sha256_init(struct sha256* h) {
+    memcpy(h->state, H0, sizeof h->state);
+    h->length = 0;
+    h->fill = 0;
+}
+
+void sha256_update(struct sha256* h, const void* data, uint64_t len) {
     const uint8_t* p = data;
-    uint64_t       full = len / 64;
-    compress(state, p, full);
+    h->length += len;
+    if (h->fill != 0) { /* fill the block in hand first */
+        uint64_t take = 64 - h->fill < len ? 64 - h->fill : len;
+        memcpy(h->block + h->fill, p, take);
+        h->fill += (uint32_t)take;
+        p += take;
+        len -= take;
+        if (h->fill == 64) {
+            compress(h->state, h->block, 1);
+            h->fill = 0;
+        }
+    }
+    uint64_t full = len / 64;
+    if (full != 0) {
+        compress(h->state, p, full);
+        p += full * 64;
+        len -= full * 64;
+    }
+    if (len != 0) {
+        memcpy(h->block, p, len);
+        h->fill = (uint32_t)len;
+    }
+}
+
+void sha256_final(struct sha256* h, uint8_t out[SHA256_SIZE]) {
     /* Section 5.1.1: the rest, a 1 bit, zeros, and the length in bits as a
      * big-endian 64-bit word, in one block or two. */
-    uint8_t  tail[128];
-    uint64_t rest = len - full * 64;
+    uint8_t tail[128];
     memset(tail, 0, sizeof tail);
-    memcpy(tail, p + full * 64, rest);
-    tail[rest] = 0x80;
-    uint64_t blocks = rest < 56 ? 1 : 2;
-    uint64_t bits = len * 8;
+    memcpy(tail, h->block, h->fill);
+    tail[h->fill] = 0x80;
+    uint64_t blocks = h->fill < 56 ? 1 : 2;
+    uint64_t bits = h->length * 8;
     for (uint32_t i = 0; i < 8; i++) {
         tail[blocks * 64 - 1 - i] = (uint8_t)(bits >> (8 * i));
     }
-    compress(state, tail, blocks);
+    compress(h->state, tail, blocks);
     for (uint32_t i = 0; i < 8; i++) { /* big-endian words out */
-        out[4 * i] = (uint8_t)(state[i] >> 24);
-        out[4 * i + 1] = (uint8_t)(state[i] >> 16);
-        out[4 * i + 2] = (uint8_t)(state[i] >> 8);
-        out[4 * i + 3] = (uint8_t)state[i];
+        out[4 * i] = (uint8_t)(h->state[i] >> 24);
+        out[4 * i + 1] = (uint8_t)(h->state[i] >> 16);
+        out[4 * i + 2] = (uint8_t)(h->state[i] >> 8);
+        out[4 * i + 3] = (uint8_t)h->state[i];
     }
+}
+
+void sha256(const void* data, uint64_t len, uint8_t out[SHA256_SIZE]) {
+    struct sha256 h;
+    sha256_init(&h);
+    sha256_update(&h, data, len);
+    sha256_final(&h, out);
 }

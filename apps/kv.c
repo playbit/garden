@@ -287,6 +287,9 @@ void cell_main(const struct sys_boot_info* boot) {
     rec->boots++;
     EXPECT(cell_kv_open(handle, &store) == 0, "the store opens");
     EXPECT(kv_verify(&store) == 0, "the store verifies at open");
+    SAY("kv: the host's time: ");
+    put_u64(cell_time() / 1000000); /* against the Mac's date +%s, in the run */
+    SAY(" ms since 1970\n");
     int64_t both[2] = { (int64_t)boot->heap, handle };
     if (first) {
         fill();
@@ -306,7 +309,9 @@ void cell_main(const struct sys_boot_info* boot) {
         SAY("kv: first boot: 1000 entries and three more, on the drive\n");
         return;
     }
-    EXPECT(check_all(&store) == ENTRIES + 3, "every entry on the next boot");
+    /* The fill, the three of the first boot, and the one each boot since
+     * the second adds. */
+    EXPECT(check_all(&store) == ENTRIES + 3 + (rec->boots - 2), "every entry on the next boot");
     const uint8_t* v;
     int64_t        r = kv_begin_read(&store, 0);
     EXPECT(cstr_get(&store, r, "extra", &v) == 21, "the entry beside the reader");
@@ -314,6 +319,9 @@ void cell_main(const struct sys_boot_info* boot) {
     EXPECT(cstr_get(&store, r, "forkonly", &v) == 19, "the fork's entry, landed");
     EXPECT(cstr_get(&store, r, "gone", &v) == KV_E_NOTFOUND, "the aborted entry");
     EXPECT(cstr_get(&store, r, "sp-b", &v) == KV_E_NOTFOUND, "the rolled-back entry");
+    EXPECT(
+        (cstr_get(&store, r, "boot", &v) == 14) == (rec->boots > 2),
+        "the entry of the boots since the second");
     EXPECT(kv_end_read(&store, r) == 0, "the reader ends");
     int64_t w = kv_begin_write(&store, 0);
     EXPECT(cstr_put(w, "boot", "the second one") == 0, "the second boot's put");

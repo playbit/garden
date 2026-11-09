@@ -11,6 +11,7 @@
 #include "cell/scene.h"
 #include "cell/sys.h"
 #include "lib/kv.h"
+#include "lib/kvt.h"
 
 /* The two builtins the compiler may call in freestanding code, and apps
  * may too, with memcmp (cell/mem.c). */
@@ -42,6 +43,7 @@ void hcall_flush(void);
 void           cell_write(const void* p, uint64_t n);
 _Noreturn void cell_exit(int64_t code);     /* SYS_OP_EXIT */
 uint64_t       cell_ticks(void);            /* CNTVCT_EL0, with an isb before the read */
+uint64_t       cell_time(void);             /* SYS_OP_TIME: the host's wall clock, ns since 1970 */
 uint64_t       cell_ticks_per_second(void); /* CNTFRQ_EL0 */
 
 /* Memory objects (docs/m1.md 2.2, 2.5; cell/mmu_window.c). cell_mem_create: a
@@ -154,6 +156,9 @@ int64_t cell_kv_close(struct kv* s);
  * under the same single-writer convention (docs/m2.md 1). */
 struct kv* cell_store(void);
 int64_t    cell_store_handle(void);
+/* The default store as a tree (docs/kvt.md 5): the hash key and replica
+ * id kvt_init takes, derived from the store's space id. */
+void cell_store_tree_key(uint8_t hash_key[SHA256_SIZE], uint64_t* replica_id);
 
 /* Data stacks (docs/lang.md 3, docs/stacks.md; cell/stack.c). A program
  * declares how many it uses by defining cell_stack_count, 0 to

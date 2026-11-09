@@ -194,12 +194,23 @@ int64_t kv_prev(struct kv* s, struct kv_cursor* c);
  * KV_E_INVALID. */
 int64_t kv_begin_write(struct kv* s, uint32_t root);
 /* Puts or replaces the entry: 0, or KV_E_INVALID, KV_E_FULL before anything
- * changed. */
+ * changed. kv_put2's value is two parts, head then value, together at most
+ * KV_VALUE_MAX: the tree's leaf (docs/kvt.md 5) without a buffer to join
+ * them. */
 int64_t kv_put(
     struct kv*     s,
     int64_t        txn,
     const uint8_t* key,
     uint32_t       key_len,
+    const uint8_t* value,
+    uint32_t       value_len);
+int64_t kv_put2(
+    struct kv*     s,
+    int64_t        txn,
+    const uint8_t* key,
+    uint32_t       key_len,
+    const uint8_t* head,
+    uint32_t       head_len,
     const uint8_t* value,
     uint32_t       value_len);
 /* Removes the entry: 0, KV_E_NOTFOUND, or KV_E_FULL before anything changed. */

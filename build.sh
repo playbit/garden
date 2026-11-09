@@ -118,6 +118,18 @@ _begin "test _build/kvtest"
 _build/kvtest
 _end
 
+# The tree over the store (docs/kvt.md 6): the same way, with the hash
+# built for the host's own SHA-2 instructions.
+_begin "build _build/kvttest"
+$CC -std=c11 -O1 -g -Wall -Wextra -Werror -march=armv8.2-a+crypto \
+  -fsanitize=address,undefined -fno-sanitize-recover=all \
+  -I. lib/kv.c lib/kvt.c lib/sha256.c lib/test/kvt_test.c -o _build/kvttest
+_end "built _build/kvttest ($(_filesize _build/kvttest))"
+
+_begin "test _build/kvttest"
+_build/kvttest
+_end
+
 # ---- format code ---------------------------------------------------------
 # Run clang-format when available and source is managed by git.
 # Note: check .git as any file, not just dir, to support worktrees.
@@ -143,7 +155,7 @@ done
 # the apps' side with the apps' flags, since the hash uses the vector
 # registers, which the exception path never calls; cell/kv.c is the
 # store's embedder (docs/kv.md 5).
-for src in lib/sha256.c lib/kv.c; do
+for src in lib/sha256.c lib/kv.c lib/kvt.c; do
   [ -e "$src" ] || continue
   obj="_build/obj/cell-lib/$(basename "${src%.*}").o"
   compile "$CELL_TARGET $COMMON" "$src" "$obj"
