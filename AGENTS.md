@@ -197,7 +197,9 @@ anywhere: no packages, no init system, no shell inside the image.
     `/garden` mount point, a static `/dev/console`; `sv` mounts devtmpfs on
     `/dev` for every other node), creates the sparse store image
     `_build/store.img` when it is missing (deleting it wipes the store) and
-    builds `_build/vzrun`. The first build downloads 160 MB and takes about
+    builds `_build/vzrun.app`, the runner as an app bundle so that `garden
+    boot` can launch it as the person would, with `_build/vzrun` a link to
+    its binary. The first build downloads 160 MB and takes about
     a minute; after that the kernel is a no-op unless its configuration
     changes.
   - Boot by hand: `_build/vzrun <Image> <initramfs.cpio> "<command line>"
@@ -227,6 +229,19 @@ anywhere: no packages, no init system, no shell inside the image.
   `_build/sv` (`sv/` is the source directory, so the binary cannot be `./sv`)
   and `_build/apps/<name>.bin`; on macOS also the initramfs and `vzrun`. No make,
   cmake or cargo of ours (the kernel's own build uses GNU make).
+  `./build.sh apps/<name>.c` (or `apps/<name>.g`) builds that one image
+  and nothing else, with the full build's flags and link, the runtime
+  objects and the compiler as the full build left them: a tenth of a
+  second where the full build takes tens, touching neither `sv`, the
+  initramfs, `vzrun`, `garden`, the kernel nor the store, so it is safe
+  beside a running instance or a serving `garden mcp`. A source that is
+  not there is an error; so is a change under `cell/`, `lib/` or `lang/`
+  since the full build, which the form refuses to stand in for. The
+  image is what a run reads: `garden load` and the boot of an image on
+  the share both take `_build/apps/<name>.bin` from the Mac, so no
+  reboot and no initramfs follow a per-app build; the initramfs holds
+  the images only for the shipped form without a share. The formatter
+  is the full build's.
 - **Run:** `./run.sh _build/apps/hello.bin` on the Mac, after `./build.sh`.
   Several images run as several cells: `./run.sh _build/apps/hello.bin
   _build/apps/wait.bin`. The other tests: `apps/fault` (a fault record, the
@@ -301,7 +316,10 @@ anywhere: no packages, no init system, no shell inside the image.
   replicator and a commit's time printed against the other side's
   notice). `name=value` words
   on `run.sh`'s line are `sv`'s options and go before the images, except
-  `display=1` (or `display=<W>x<H>`), which is `vzrun`'s: the VM gets a
+  `incognito=1`, which is `vzrun`'s: the store on a copy-on-write clone
+  of `_build/store.img` that the run throws away, so that a test leaves
+  the image as it found it (docs/vzrun.md 3), and `display=1` (or
+  `display=<W>x<H>`), also `vzrun`'s: the VM gets a
   display and a window on the Mac, and `sv` puts its first frame up
   (docs/m4.md 2); the window is `vzrun`'s own virtio-gpu device, and the
   cell's frames are on it at the screen's rate, 120 Hz on a ProMotion
@@ -334,12 +352,34 @@ anywhere: no packages, no init system, no shell inside the image.
   acceptance 6). `agent=1 gateway=<cell>` opens the agent port and makes that cell
   the gateway (docs/m6.md 2, 3): `_build/garden boot gateway=0
   _build/apps/gateway.bin` boots an instance through `vzrun` and waits
-  for its pong, and `garden ping`, `input` (events in the script's
+  for its pong, in a window in the front, launched through `open` as the
+  person would launch it (macOS lets nothing else take the front;
+  docs/vzrun.md 3); `background=1` before the images shows the window
+  without taking the keyboard, `offscreen=1` runs without one, on the
+  memory display as `run.sh` does, and `incognito=1` runs on a clone of
+  the store image that the run throws away, so that instances can run
+  side by side and a test leaves the store as it found it; and `garden
+  ping`, `input` (events in the script's
   words, or `-f <file>` at the file's times), `load <image> [client]`
   (a cell from the image, without a reboot; `stop <cell>` ends it, a
   fault ends only its cell), `cells`, `caps <cell>`, `spaces` and `tree`
   (the inspector: sv's tables and the compositor's scene as records,
-  docs/m6.md 6), `test`, `console` and `halt` speak to it. `peer=<cell>`
+  docs/m6.md 6), `test`, `console` and `halt` speak to it, and
+  `instances` lists the instances. `garden mcp` serves the same to an
+  agent as the Model Context Protocol over stdio (docs/m6.md 7):
+  `claude mcp add garden -- <repo>/_build/garden mcp`, then the tools
+  `garden_boot` (the images, `sv`'s options and `offscreen`,
+  `background` and `incognito` as parameters of their own), `garden_apps`
+  (every app's source, its header's first sentence and its image),
+  `garden_build` (the per-app build above, `app` the source, the
+  compiler's output as the result and `isError` when it failed, so that
+  an agent builds the app it wrote and loads it without the full build),
+  `garden_load`, `garden_input`, `garden_tree` and the
+  rest, each but `garden_build` with an `instance`; the server holds an
+  instance's socket while it runs, so a subcommand run beside it fails
+  within two seconds, saying so, and when the agent ends, the server and
+  the instances it booted end with it, while one booted by hand stays.
+  `peer=<cell>`
   gives that cell, as its boot capability, the Channel to the peer port,
   a second console port that `vzrun` bridges to a socket (docs/kvts.md
   5); `garden boot -n a gateway=0 peer=1 _build/apps/gateway.bin

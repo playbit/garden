@@ -441,9 +441,11 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
    [docs/m5.md](docs/m5.md).
 6. **M6** Garden from the outside: an agent port carrying typed records,
    a gateway cell with the agent's capabilities, live input, cells
-   loaded and stopped at run time, the inspector over capabilities,
-   memory objects and the scene tree, and `garden`, the Mac program that
-   speaks MCP for it. The specification is in [docs/m6.md](docs/m6.md).
+   loaded and stopped at run time, the inspector over `sv`'s tables
+   (cells, capabilities, spaces) and the compositor's scene tree, and
+   `garden`, the Mac program that boots instances and speaks MCP for it,
+   so that Claude Code drives a running Garden without a screenshot.
+   The specification is in [docs/m6.md](docs/m6.md).
 7. **K1, K2, K3, K4, K5** The key-value store on a space: the
    copy-on-write B+tree with snapshots and forks as a library in the cell
    runtime ([docs/kv.md](docs/kv.md), done), kvdb's prolly tree on it for

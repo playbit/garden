@@ -1028,7 +1028,8 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     {
         /* The boot Channel (docs/m1.md 2.1, section 3): cell 0 holds
          * endpoint 0 and cell 1 endpoint 1, each with SEND and RECV, when
-         * neither holds a boot capability of a role already. */
+         * neither holds a boot capability of a role already: a cell has
+         * one, which cell_set_boot_cap asserts (docs/m6.md 3). */
         if (objects_free_count() < 2) {
             sv_die("no room for the boot channel");
         }

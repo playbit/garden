@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 _err() { echo "$0: $@ (did you run build.sh?)" >&2; exit 1; }
 
 if [ $# -eq 0 ]; then
-  echo "usage: $0 [display=<W>x<H>|display=1] [agent=1] [peer=<cell>|replicator=<cell>] [name=value]... <image.bin>..." >&2
+  echo "usage: $0 [display=<W>x<H>|display=1] [agent=1] [peer=<cell>|replicator=<cell>] [incognito=1] [name=value]... <image.bin>..." >&2
   exit 1
 fi
 
@@ -15,7 +15,9 @@ fi
 # both: sv's, naming the cell that holds the peer Channel, and vzrun's peer
 # port on the socket _build/garden.peer.sock (docs/kvts.md 5), as is
 # replicator=<cell>, the cell that syncs every store through that port
-# (docs/kvr.md 3). Everything else is an image to run as a cell.
+# (docs/kvr.md 3); and incognito=1, vzrun's too: the store on a clone of
+# _build/store.img that the run throws away (docs/m6.md 7). Everything else
+# is an image to run as a cell.
 options=""
 images=""
 display=""
@@ -27,6 +29,7 @@ for arg; do
   peer=* | replicator=*)
     vzrun_opts="$vzrun_opts peer=$PWD/_build/garden.peer.sock"
     options="$options $arg" ;;
+  incognito=1) vzrun_opts="$vzrun_opts incognito=1" ;;
   frames=*) # sv writes the first frames here (docs/m4.md 2)
     mkdir -p _build/frames && rm -f _build/frames/*.png
     options="$options $arg" ;;

@@ -1627,6 +1627,225 @@ store to read the root, 2 MiB a block, which a root hash in the meta
 page would make free. A change crosses two Gardens and reaches a running
 program in under 30 ms.
 
+## 2026-11-08, M6 step 5, garden mcp
+
+`garden mcp`, the Model Context Protocol over stdio (docs/m6.md 7 and 9):
+the subcommands as tools, sent over one connection the server holds to
+each instance. Same machine as above, headless, `apps/compositor` and
+`apps/gateway` booted through the server, the rest loaded over the port.
+A tool's round trip is from the client's request line to its response
+line, measured by a Python client over the two pipes, the server's JSON
+and the client's parsing included; "as a process" is the subcommand run
+from a shell, its start, connect and request.
+
+| Measure | Result |
+|---|---|
+| `garden_boot` of the compositor and the gateway | 233 to 274 ms to the first pong, as `garden boot` |
+| `garden_load` of `apps/clicker` as a client | 4.9 to 5.5 ms to its DONE; its first frame 7.7 to 11.5 ms after that, frame 1 of the compositor's, found by reading the tree every 2 ms; `apps/list` 10.2 to 13.6 ms to its first frame |
+| `garden_cells`, 1,000 calls | min 135, median 173, max 892 µs |
+| `garden_input` of one move, 1,000 calls; of a click's three records, 200 | median 181 µs; median 186 µs |
+| `garden_caps` of the gateway, 200 calls | median 183 µs |
+| `garden_tree`, the clicker's 14 nodes, 200 calls | median 214, max 353 µs; the port's own round trip 168 µs of it |
+| `garden_tree`, 116 nodes (`apps/list` beside the clicker), 200 calls | median 817, max 1,284 µs: 48 KiB of records over the port in 620 to 915 µs, then 10 KiB of text to the client |
+| `garden_console` of 20 lines, 200 calls | median 404 µs: the console file read whole and split |
+| the server's own JSON-RPC `ping`, 1,000 | median 11 µs: the two pipes and Foundation's JSON |
+| `tools/list`, 200 | median 83 µs for the eleven tools' schemas |
+| `garden cells`, `ping` and `tree` as a process each, 100 of each | 3.5 to 3.6 ms median: the process's start and the connect; the request is the rest |
+| `garden ping -c 1000` on the same boot | min 64, mean 74, max 160 µs |
+| `garden_halt` | 110 ms to vzrun's end. Before `alive()` reaped the child it ran into its 10 s timeout every time: the VM was off within 0.1 s, and vzrun a zombie of the server's |
+| acceptance 7 by hand, 20 JSON-RPC lines | boot; the clicker loaded as a client, its first frame 9.6 ms later; `move 420 220`, `down left`, `up left`; the tree with `cell/2/node/16` in `ff40c080` and the pointer and the focus over it; the clicker's end as a notification; halt. A faulted cell is a notification at `error`, a refused input or stop an `isError` result, a missing instance or a bad instance name the same |
+| a Python client reading the pipe unbuffered | 4.3 ms for the 116-node tree and 1.7 ms for `tools/list`: a read syscall per byte, the client's cost, not the server's. Buffered, the numbers above |
+| headless runs | `apps/hello` 30,098 ns per sync round trip, 31 ns per batched op; `apps/clicker`'s script frame 200 `dc8f576116b3719d`; `apps/typer`'s 32 keys and "Hello Garden"; `apps/list`'s 25 scrolled messages ending at -520; `apps/rects` `a595d1d4f6dd2afa`; `apps/slide` `73e2fa96e5793556`; `apps/fault` its record and the run's end; `apps/board` up 181 frames |
+
+## 2026-11-08, M6 step 6, the numbers of acceptance 6
+
+What docs/m6.md 8, item 6, asked for and steps 1 to 5 had not measured
+(docs/m6.md 9). Same machine as above, headless, `apps/compositor` and
+`apps/gateway` booted by `garden boot`, the rest loaded over the port.
+The ping's round trip is in M6 steps 1 and 5 above (min 64 to 102, mean
+74 to 116 µs), the load to its first frame in M6 step 5 (7.7 to 11.5 ms
+for the clicker's 76 KiB). `INSPECT`'s time is the gateway's, around its
+hcall, printed on its halt line.
+
+| Measure | Result |
+|---|---|
+| a record from `garden` to the cell's reading of its message: `apps/inputbench` loaded as a client, its script replayed by `garden input -f apps/inputbench.input`, idle | from `sv`'s stamp, the record's arrival at `INPUT_WRITE`: 12 rects min 182, mean 294, max 468 µs over 61; 1,000 rects min 135, mean 420, max 679 over 131. `garden`'s send to its DONE for the same records min 207, mean 425, max 803 µs; the send to the stamp is the port one way, half a ping, about 40 µs of that |
+| the same with two `apps/hello` busy beside | 12 rects min 115, mean 151, max 219; 1,000 rects min 126, mean 229, max 319; the send to DONE min 157, mean 212, max 352 µs. Busy is faster, as M5 step 5 found: an idle host wakes a sleeping vCPU slowly |
+| a click to the frame that shows it, the same runs | mean 9.6 ms idle, 9.3 busy: the vblank's wait, as the scripted run's (M5 step 5) |
+| the tree's write per frame, 13 nodes (`apps/inputbench`'s first phase) | 740 to 875 µs for the compositor's first frame, the object's pages touched; 6 µs on the frames after |
+| 1,001 nodes (its second phase, by a click and a key over the port) | 190 µs; `garden tree` 4.9 to 5.1 ms through the port, 416 KiB of records |
+| 6,006 nodes: six inputbench clients in their second phase, the most six client slots hold | 1,134 to 1,374 µs the first frame at that size, 610 pages touched; 369 to 375 µs on the frames after; `garden tree` 26 to 46 ms through the port, 2.4 MiB of records. `SCENE_TREE_NODES_MAX` is 8,192, which no app there is reaches |
+| `INSPECT`'s cost as the gateway pays it, 300 calls: 100 each of CELLS over 8 slots, CAPS of the gateway, SPACES of the store | min 33 to 34, mean 38 to 40, max 77 to 97 µs on two boots; the sync exit and its return are 30 µs of it (`apps/hello` above), the records the rest |
+| headless runs | `apps/hello` 29,580 ns per sync round trip, 31 ns per batched op; `apps/clicker`'s script frame 200 `dc8f576116b3719d`; `apps/typer`'s 32 keys and "Hello Garden"; `apps/rects` `a595d1d4f6dd2afa`; `apps/fault` its record and the run's end |
+
+## 2026-11-09, M6 step 5, the run from Claude Code
+
+Acceptance 7 from a Claude Code session with `garden mcp` added, by the
+person at the keyboard; then what it found fixed, and the same run again
+through the server at an agent's pace. Same machine as above.
+
+| Measure | Result |
+|---|---|
+| Claude Code's own run, headless | `garden_boot` in 271 ms, the pong in 131 µs; `apps/clicker` loaded as a client, and the agent's next call came after the clicker's four seconds: a tree with one tile and no nodes, and the agent read the source to learn why. The instructions now say which apps stay |
+| an agent's pace through the server: `apps/inputbench`, five seconds between calls | boot 243 ms; the load's first frame 7.4 ms after it; a click at 20,20; the tree with `cell/2/node/100` in `ff40c080` and the focus on it |
+| a display boot through the server, `display: true` | up in 308 ms; the clicker's first frame 7.3 ms after its load; 222 frames presented of 266 ticks at 120 Hz over 2.0 s |
+| a client that dies inside a record | before: the gateway waited for the rest and took every later byte for it, `HALT` included, until a reboot; after, with `vzrun` forwarding whole records: `garden cells` and 100 pongs (min 87, mean 115, max 206 µs) answered right after a partial LOAD and an unread PING were left behind, and `garden test` after an oversize record cut short got its three refusals and a pong in 79 µs, the gateway counting the padded one as a fourth |
+| a held socket | before: a second `garden` blocked without a word, in a write of a 78 KiB image into a connection vzrun had queued; after: "another garden holds it" in two seconds |
+| headless runs | `apps/hello` 31,286 ns per sync round trip, 33 ns per batched op; `apps/clicker`'s script frame 200 `dc8f576116b3719d`; `apps/rects` `a595d1d4f6dd2afa`; `apps/typer`'s 32 keys and "Hello Garden"; `apps/fault` its record and the run's end |
+
+## 2026-11-09, M6 step 5, the window by default
+
+`garden boot` with a window in the front by default, `background=1` and
+`offscreen=1`, and `vzrun` launched through `open` as an app bundle so
+that macOS lets it take the front. Same machine as above; the Mac was
+busy with other work during the runs.
+
+| Measure | Result |
+|---|---|
+| `vzrun` spawned by `garden`, `display=1`, with iTerm2 in front | `activate(ignoringOtherApps:)` refused: iTerm2 stayed in front on two boots; the window was behind it. macOS 14 and later let a process take the front only when the user launched it or the application in front yields |
+| the same through `open -a _build/vzrun.app` | "Garden" in front 2 s after the launch; the application that had been in front was back in front after the halt, on three boots |
+| `garden boot` by default, the window in front | up in 355 and 503 ms, the pong in 184 and 244 µs; the display link ran 150 ticks at 120 Hz during the boot and the halt |
+| `garden boot background=1` | up in 363 and 415 ms; the application in front unchanged; the window there, 146 ticks at 120 Hz |
+| `garden boot offscreen=1` | up in 279 and 318 ms; `sv: display: memory` |
+| `garden_boot` through the server, the parameters | a missing `gateway` and a negative one refused as invalid params in under 120 µs; `offscreen` with `background` an `isError` result; `{compositor: 0, gateway: 1, offscreen: true}` up in 350 ms, `apps/inputbench` loaded with its first frame 14.7 ms after, a click, the tree with the pointer and the focus on `cell/2/node/101`, the halt in 56 ms |
+| headless runs | `apps/hello` 34,661 ns per sync round trip, 36 ns per batched op (nothing in `sv` or the cell runtime changed; the host was busy); `apps/clicker`'s script frame 200 `dc8f576116b3719d`; `apps/rects` `a595d1d4f6dd2afa`; `apps/typer`'s 32 keys and "Hello Garden"; `apps/fault` its record and the run's end; `garden test`'s three refusals and a pong in 134 µs |
+
+## 2026-11-09, M6 step 5, the incognito boot
+
+`incognito=1`: the store on an APFS clone of `_build/store.img` that
+`vzrun` makes with `clonefile`, attaches, and unlinks once the VM holds
+it open, so that a run's commits never reach the image. Apple M5 Max,
+macOS 27.2, the Garden image under Virtualization.framework with nested
+virtualization, 4 KiB host pages; headless unless said.
+
+| Measure | Result |
+|---|---|
+| `clonefile` of the store image (17,181,966,336 bytes apparent, 68 MB on disk) | 135, 146 and 231 µs on three clones; the clone 68 MB by `du`, shared with the image, no block copied |
+| the clone unlinked right after the attachment is made | refused by the VM's start: "The storage device attachment is invalid"; the start checks the path, so the unlink waits for the start's completion |
+| `./run.sh incognito=1 _build/apps/counter.bin` twice | both boots at generation 9, both `counter: 1 at generation 10` (committed to the clone); the image's mtime unchanged, no `_build/store.img.<pid>` left |
+| then `./run.sh _build/apps/counter.bin`, then incognito again | the plain run committed generation 10 to the image (its mtime moved); the incognito run after it started at 10 and printed `counter: 2 at generation 11`, the image at 10 still |
+| `garden boot incognito=1 offscreen=1` with the desktop, `garden load apps/counter`, halt, twice | up in 284 and 320 ms, pongs in 139 and 95 µs; `counter: 2 at generation 11` on both; the image unchanged (an offscreen boot without the clone was 279 and 318 ms above: the clone costs nothing a boot can see) |
+| two incognito instances side by side, `-n a` and `-n b`, the counter loaded into each | up in 292 and 295 ms; both answer pings (142 and 202 µs mean of 3) while the other runs; both committed `counter: 2 at generation 11` on clones of their own; both halted; the image unchanged |
+| `garden_boot` through the server, `{compositor: 0, gateway: 1, offscreen: true, incognito: true}` | up in 291 ms, pong in 145 µs; `garden_load` of `apps/counter` with `wait: 2` ended in 24 ms with its exit 0 and `counter: 2 at generation 11`; the halt in 115 ms; the image unchanged |
+| `garden boot incognito=1 background=1`, a window | up in 359 ms, the application in front unchanged, halted after 3 s; no clone left |
+| a failure after the clone (`agent=` on a path that cannot be listened on) | `vzrun` ended with its message and the clone was gone with it, as `fail` removes it |
+| refusals | `garden boot incognito=0` refused as `incognito=1 or nothing`; `vzrun incognito=1` without `disk=` refused as `incognito=1 needs disk=` |
+| headless runs, the real store | `apps/hello` 30,146 ns per sync round trip, 33 ns per batched op (nothing in `sv` or the cell runtime changed); `apps/clicker`'s script frame 200 `dc8f576116b3719d`; `apps/rects` `a595d1d4f6dd2afa`; `apps/typer`'s 32 keys and "Hello Garden"; `apps/fault` its record and the run's end; `garden test`'s three refusals and a pong in 112 µs |
+
+## 2026-11-09, M6 step 3 follow-up, any cell beside the gateway
+
+`sv` wired the boot Channel of docs/m1.md between cells 0 and 1 whenever
+there was no compositor, and so overwrote the gateway's boot capability
+with the Channel's end when the gateway was one of them: the gateway's
+first event, the AGENT message on the endpoint `sv` had given it, was
+then "a message on an endpoint the gateway does not hold" and it ended
+before the other cell had done anything. Now the Channel is not wired
+when cell 0 or 1 is the gateway, and `cell_set_boot_cap` dies on a
+second boot capability. Same machine as above; headless, incognito.
+
+| Measure | Result |
+|---|---|
+| `garden boot gateway=1 apps/counter apps/gateway` before | the gateway `FAILED` at 20 ms, `sv: all cells exited`, the boot refused as "vzrun exited before the gateway answered" |
+| the same after | up in 321 ms, pong in 155 µs; no boot channel line; the gateway held its three objects; `counter: 2 at generation 11`; the counter's `EXITED` arrived during the boot; halted |
+| `gateway=2 apps/ping apps/pong apps/gateway` | the boot Channel wired between 0 and 1 as before; 1,000 round trips in 100 ms, both ok, under the gateway; halted |
+| `./run.sh apps/ping apps/pong`, no gateway | unchanged: the Channel, 1,000 round trips in 101 ms |
+| `garden_boot {images: [counter, gateway], gateway: 1}` through the server | up in 294 ms, pong in 137 µs, the counter's line in the console, the halt in 108 ms |
+| the assertion under slot reuse and a client | the desktop, `apps/counter` loaded twice into slot 2 (2 at 11, then 3 at 12 on the clone), then `apps/clicker` as a client in the same slot with its first frame 9.3 ms after the load: no assertion fired, since the boot state is rewritten before any capability on both the create and the restart paths |
+| headless runs, the real store | `apps/hello` 39,455 ns per sync round trip (the host busy; nothing on the ring path changed), 34 ns per batched op; `apps/clicker`'s script frame 200 `dc8f576116b3719d`; `apps/rects` `a595d1d4f6dd2afa`; `apps/typer`'s 32 keys and "Hello Garden"; `apps/fault` its record and the run's end; `garden test`'s three refusals and a pong in 68 µs |
+
+## 2026-11-09, M6 step 5, the agent's instances go with the agent
+
+A Claude Code run on 2026-11-09 left its instance up after the CLI had
+quit, since `garden mcp` exited on stdin's end and left the instances
+alone by design. Now the server halts the instances it booted when its
+client closes stdin or the host sends SIGTERM, SIGHUP or SIGINT (a
+`sigaction` without `SA_RESTART`, so the poll returns and the loop ends
+the server between requests). Same machine as above; offscreen,
+incognito.
+
+| Measure | Result |
+|---|---|
+| stdin closed after a `garden_boot` | the instance halted and the server gone 108 ms after the close; `sv: halt` in the console; no pid file |
+| SIGTERM, then SIGHUP, after a `garden_boot` | 111 and 109 ms to the same end |
+| an instance booted by `garden boot`, the server only pinged it | the server gone at once on stdin's close; the instance still answered a ping, halted by hand after |
+| `garden_boot` then `garden_halt`, then stdin closed | the server gone in 2 ms: a halted instance is not halted again |
+
+## 2026-11-09, M6 step 5, what the agent is told about apps
+
+The same Claude Code run, asked to start an app with a GUI, wrote one in
+C instead of picking an existing one, since the server's instructions
+named `apps/<name>.c` and no app. Now `garden_apps` lists the apps and
+the instructions say a new app is written in the app language. Same
+machine as above.
+
+| Measure | Result |
+|---|---|
+| `garden_apps` through the server | 46 apps (36 in C, 10 in the language), one line each with the header's first sentence and the image's size, in 6.7 ms; `apps/clicker.c` reads "a client that takes input (docs/m5.md 6)", `apps/clicker.g` "the twin of apps/clicker.c (docs/m5.md 6), the second app in the language" |
+| the headers whose first sentence runs past 240 characters (`apps/actors.g`, `apps/cogrow.g`, `apps/grow.g`, `apps/hello.g`, `apps/pingpong.g`, `apps/tree.g`) | cut at 240, mid-sentence |
+
+## 2026-11-09, M6 step 5, the one-app build
+
+`./build.sh apps/<name>.c` (or `.g`) builds that image through the full
+build's own compile and link steps and nothing else, and `garden_build`
+runs it for an agent (AGENTS.md 4, docs/m6.md 7). Same machine as above
+(Apple M5 Max, macOS 27.2), the Mac shared with other sessions' builds;
+the kernel built. A build from a shell is timed around the process by a
+Python loop, five runs; through the server from the request line to the
+response line. `garden load` reads the image from `_build/apps/` on the
+Mac (tools/garden/port.swift, `load`) and a boot on the share does the
+same, so the one-app build is all a load or a reboot needs; only the
+shipped form without a share reads the initramfs.
+
+| Measure | Result |
+|---|---|
+| `./build.sh`, the whole build, the kernel present, nothing Swift to rebuild | 37.8 s (user 18.0, sys 17.8): the language's 148 tests, the store's, the formatter, the runtime, 45 images, `sv`, the initramfs; 41.2 s with `garden`'s `swiftc` in it, 43.7 s with `vzrun`'s too |
+| `./build.sh apps/hello.c` | 134 to 158 ms: the check that nothing under `cell/` or `lib/` is newer than the first runtime object, the compile, the link, `nm` and `objcopy` |
+| `./build.sh apps/hello.g` | 208 to 255 ms: `lang build` first, after the same check on `lang/` against `_build/lang` |
+| `./build.sh apps/clicker.c` | 147 to 177 ms |
+| the images against the full build's | `hello.bin` and `hello.g.bin` the same byte for byte (md5) |
+| `garden_build` of `apps/clicker.c` through the server, the child's end from `Process.waitUntilExit` | 223 to 231 ms, the same run from a shell beside it 158 to 177 ms: the script's output was at EOF 160 ms after the spawn and `waitUntilExit` returned 65 ms after that |
+| the same, the end from `terminationHandler` | 147 to 152 ms, the shell's 148 to 151 ms beside it; the handler fired 19 to 25 µs after EOF. That is the server's way: `apps/hello.c` through the server as built, 143 to 145 ms, the shell's 143 to 146 |
+| `garden_build` of `apps/hello.c` and `apps/hello.g`, before the change | 210 to 215 ms; 302 to 334 ms |
+| a source with three errors, `apps/zz_broken.c`, untracked | `isError` in 127 ms; the text `build.sh apps/zz_broken.c exited 1:`, then clang's three errors with their carets |
+| refusals | `apps/nosuch.c` "no such file" in 76 ms; `sv/main.c` "not apps/<name>.c or apps/<name>.g" in 86 ms; no `app` is invalid params in 0.1 ms; two sources the usage line; `cell/sys.h` touched: "changed after _build/obj/cell/font.o was built: run ./build.sh"; `lang/call.c` touched: the same for `apps/hello.g`, while `apps/hello.c` builds; the first runtime object missing: "no _build/obj/cell/font.o: run ./build.sh first"; another one missing is clang's own "no such file" |
+| acceptance 7 with the build in it, offscreen and incognito | `garden_boot` up in 386 ms, the pong in 200 µs; `garden_build` of `apps/clicker.c` 226 ms; `garden_load` of its image as a client: DONE in 5.0 ms, its first frame 9.7 ms after; `garden_cells` the three cells in 0.8 ms; `garden_halt` in 111 ms |
+| headless runs | `apps/clicker` from the one-app build, then the script: frame 200 `dc8f576116b3719d`, 14 pointer and 2 key messages, on: 16; `apps/hello` 30,522 ns per sync round trip, 32 ns per batched op (nothing in `sv` or the cell runtime changed) |
+
+Landed on the branch after the listing and the exit, as 41e8eb8, with
+the four files' conflicts resolved by hand (both texts kept): the
+one-app build of `apps/counter.c` 144 to 148 ms and of `apps/hello.g`
+232 to 236 ms from a shell, three runs each; `garden_build` of
+`apps/tally.c` through the server 150 ms, then on an instance of its
+own `garden_boot` up in 299 ms, `garden_load` of that image as a client
+with its first frame 9.7 ms after, `garden_halt` in 106 ms; the server's
+instructions name `garden_apps`, the language and `garden_build` in
+that order. Headless runs: `apps/hello` 31,217 ns per sync round trip,
+33 ns per batched op; `apps/clicker`'s script frame 200
+`dc8f576116b3719d`; `apps/rects` `a595d1d4f6dd2afa`; `apps/typer`'s 32
+keys and "Hello Garden"; `apps/fault` its record; `garden test`'s three
+refusals and a pong in 66 µs.
+
+## 2026-11-09, the branch rebased on main: K3's link through the split garden
+
+The M6 step 5 branch, twelve commits, rebased on main at 3f04f7b, which
+had K3 to K5 and the formatter first in the build. Main's `garden link`,
+`peer=` and the per-instance store moved into the branch's split of the
+tool (port.swift, main.swift); `vzrun`'s port bridge keeps main's `holds`
+for the peer port and the branch's record framing for the agent port
+only. Found on the way: the branch's `connectPath` makes a socket
+non-blocking for `sendRecord`'s polled writes, which main's `link` never
+had, so the relay threads took EAGAIN for the end of the stream and the
+link moved 16 bytes each way; the link's peer sockets now block. Same
+machine as above; offscreen.
+
+| Measure | Result |
+|---|---|
+| `garden link -w 2 a b`, two `apps/kvsync` on stores of their own | 1,088 bytes one way, 875 the other; `one root hash 9b9228c0fbef1f23 over 12 entries` on both |
+| `garden link a b`, until a cell of each has exited | both kvsync cells' `EXITED` through the held agent sockets, 1,514 and 1,301 bytes, 30 ms; one root hash on both |
+| `garden link -w 4 a b`, two replicators with a journal each | 732 and 866 bytes; each journal's two entries in the other's store, `4 entries` on both |
+| a Python relay in place of `garden link`, before the fix | the whole sync in 5 ms: the fault was the link's, not the port's |
+| the branch's own paths after the rebase | `garden_apps`, `garden_build` of `apps/tally.c` in 151 ms, an incognito boot on a named instance's store, the load with its first frame 9.9 ms after, the halt; the server's exit; a background window with the application in front unchanged; `apps/hello` 30,657 ns per sync round trip, 33 ns per batched op, `apps/clicker` `dc8f576116b3719d`, `apps/rects` `a595d1d4f6dd2afa`, typer, fault, `garden test` |
+
 ## 2026-11-09, K5 step 1, format version 2 with whole revisions
 
 `apps/bench` (docs/m2.md 7) on the head of K5 step 1, where a whole
@@ -1653,3 +1872,23 @@ hashing the block whole; the two columns of the review differ by less
 than the runs of one column do. The revision's name changed, the work
 did not. The gains of K5 come with the deltas of step 2 and the shadow
 of step 3, measured there against these.
+
+## 2026-11-09, main's K5 merged into the M6 step 5 branch
+
+Main's 7dfa4db (K5: page revisions, store format version 2) merged into
+the branch; only docs/measurements.md overlapped. The worktree's
+`_build/store.img` and the named instances' stores were format version
+1, which `sv` now refuses at open as docs/store.md says, naming the way
+out; deleted, and `build.sh` made a fresh image. Found on the way: the
+line that says a named instance's store was made, carried from main's
+`garden boot` into port.swift's `boot`, wrote to stdout, which is the
+server's channel, and a `garden_boot` of a new named instance through
+the server broke the client's stream; the path is in the boot's result
+now and the subcommand says it. Same machine as above.
+
+| Measure | Result |
+|---|---|
+| the version 1 image under the merged `sv` | `sv: store: /dev/vda is a format version 1 image; this sv writes version 2`, then the run's end; `run.sh` exits 0 either way, since vzrun does not read the console |
+| headless runs on the fresh store | `apps/hello` 30,609 ns per sync round trip, 33 ns per batched op; `apps/clicker` `dc8f576116b3719d`; `apps/rects` `a595d1d4f6dd2afa`; `apps/typer`'s "Hello Garden"; `apps/fault`; `garden test`'s refusals and a pong in 83 µs |
+| `garden_boot` of a new named instance through the server | `created _build/pick.store.img, the instance's own store, sparse` as the result's first line, up in 313 ms; the load's first frame 8.7 ms after; the halt; the server's exit halting it in 111 ms |
+| two `apps/kvsync` on fresh named stores, `garden link a b` | one root hash on both, 485 and 754 bytes, 30 ms |

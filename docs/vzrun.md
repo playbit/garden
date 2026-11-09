@@ -148,6 +148,28 @@ sequenceDiagram
   graphics, keyboard or pointing device; without `display=` nothing of this exists and
   `sv` runs the memory display, as now. The VM's configuration keeps
   everything else.
+- `vzrun` is built as an app bundle, `_build/vzrun.app`, with
+  `_build/vzrun` a link to its binary, so that `garden boot` can launch
+  it through LaunchServices with `open`: since macOS 14 a process may
+  bring itself to the front only when the user launched it or the
+  application in front yields, and `open` counts as the user, where a
+  `vzrun` spawned by `garden` was refused and its window stayed behind.
+  `background=1` shows the window without activating the application
+  (`orderFront`, behind the one that has the keyboard, in the Dock to
+  bring forward), which `garden boot background=1` pairs with `open -g`;
+  `pid=<file>` writes the process id first thing, since `vzrun` is then
+  launchd's child and not `garden`'s. Without `display=` there is no
+  window and `vzrun` is not in the Dock (`.accessory`).
+- `incognito=1` with `disk=` attaches an APFS clone of the image in its
+  place, made with `clonefile` as `<image>.<pid>` beside it (135 to
+  231 µs for the 17 GB sparse store, no block copied) and unlinked once
+  the VM has started and holds it open; not before, since the start
+  checks the path. The run's writes go to blocks of the clone's own,
+  the image keeps every one of its, and the clone is gone with `vzrun`
+  however it ends; only a `vzrun` killed in the few hundred
+  milliseconds before its start completes leaves `<image>.<pid>`
+  behind, to remove by hand. `garden boot incognito=1` and `run.sh
+  incognito=1` pass it (docs/m6.md 7).
 - The view is one `NSView` subclass with a `CAMetalLayer`, first
   responder, accepting mouse moved events, with a tracking area over
   itself; its `drawRect` draws nothing. The window's title and placing

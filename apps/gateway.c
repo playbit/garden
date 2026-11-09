@@ -27,6 +27,9 @@ static uint64_t have; /* bytes of the record being assembled */
 static uint64_t skip; /* bytes of a refused payload still to drop */
 static uint64_t records_taken;
 static uint64_t errors;
+/* INSPECT's cost as the gateway pays it, the exit and the return included,
+ * for the halt line (docs/m6.md 8, acceptance 6). */
+static uint64_t inspect_calls, inspect_min, inspect_max, inspect_sum;
 
 static void put_u64(uint64_t v) {
     char     out[20];
@@ -103,7 +106,8 @@ static void error(const struct agent_header* request, uint32_t reason) {
 /* INSPECT of what, and its records to the port, then DONE with the count. */
 static void inspect(
     uint32_t request, uint64_t what, uint64_t which, uint32_t reply, uint64_t size) {
-    int64_t n = hcall(
+    uint64_t t0 = cell_ticks();
+    int64_t  n = hcall(
         SYS_OP_INSPECT,
         (uint64_t)system_,
         (uint64_t)inspect_buf,
@@ -111,6 +115,15 @@ static void inspect(
         what,
         which,
         0);
+    uint64_t t = cell_ticks() - t0;
+    if (inspect_calls == 0 || t < inspect_min) {
+        inspect_min = t;
+    }
+    if (t > inspect_max) {
+        inspect_max = t;
+    }
+    inspect_sum += t;
+    inspect_calls++;
     for (int64_t i = 0; i < n; i++) { /* Bound: the records that fit the buffer */
         send(reply, inspect_buf + (uint64_t)i * size, (uint32_t)size);
     }
@@ -286,7 +299,19 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
             put_u64(records_taken);
             SAY(" records taken, ");
             put_u64(errors);
-            SAY(" refused\n");
+            SAY(" refused");
+            if (inspect_calls != 0) {
+                uint64_t per_us = cell_ticks_per_second() / 1000000;
+                SAY("; INSPECT min ");
+                put_u64(inspect_min / per_us);
+                SAY(", mean ");
+                put_u64(inspect_sum / inspect_calls / per_us);
+                SAY(", max ");
+                put_u64(inspect_max / per_us);
+                SAY(" us over ");
+                put_u64(inspect_calls);
+            }
+            SAY("\n");
             struct agent_done d = { .type = AGENT_HALT, .reserved = 0, .result = 0 };
             send(AGENT_DONE, &d, sizeof d);
             flush(); /* the DONE reaches the agent before the run ends */
@@ -320,6 +345,7 @@ static void feed(const uint8_t* p, uint64_t n) {
             skip = h->size;
             have = 0;
             error(&refused, AGENT_E_SIZE);
+            flush(); /* the ERROR now, not after the skipped payload */
             continue;
         }
         if (have >= sizeof *h && have == sizeof *h + h->size) {

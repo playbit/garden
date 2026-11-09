@@ -4,23 +4,33 @@
 // gpu.swift is docs/vzrun.md.
 //
 //   vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus>
-//         [share=<dir>] [disk=<image>] [display=<W>x<H>|display=1] [agent=<socket>] [peer=<socket>]
+//         [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1]
+//         [agent=<socket>] [peer=<socket>] [pid=<file>]
 //
 // The virtio console is the terminal: the guest's hvc0 reads stdin and writes
 // stdout. With share=<dir>, that directory is shared as virtio-fs tag
 // "garden". With disk=<image>, that file is a virtio-blk device: the store
 // (docs/m2.md 2), written through to the drive on every flush the guest asks
-// for. With display=, vzrun's own virtio-gpu device (gpu.swift) with one
+// for. With incognito=1 the device is an APFS clone of that image instead,
+// made with clonefile and unlinked once the VM has started and holds it
+// open: the run's writes never reach the image, the clone is gone with
+// vzrun however it ends, and two runs can share one image (docs/m6.md 7).
+// With display=, vzrun's own virtio-gpu device (gpu.swift) with one
 // scanout of that size (1280x800 for display=1) is attached, its frames
 // shown in a window on the Mac at the screen's rate, and the Mac's keyboard
 // and pointer go to the guest over a console port (docs/vzrun.md); vzrun is
 // then an application with a window instead of a tool on a queue, and the
-// run still ends when the guest powers off. A virtio entropy device is
+// run still ends when the guest powers off. The window comes to the front
+// with the keyboard; with background=1 it is shown without activating the
+// application, so the keyboard stays where it was and the window is behind
+// the application that has it, in the Dock to bring forward. A virtio entropy device is
 // always attached: sv's ids are random. Nothing else: no network, no
 // balloon. With agent=<path>, a second port of the console device carries
 // the agent's records (docs/m6.md 2), bridged to a Unix socket at that path
 // which the Mac's garden connects to; the run then has no timeout, since
-// the agent ends it with HALT.
+// the agent ends it with HALT. With pid=<file>, the process id is written
+// there first thing, for a garden that launched vzrun through LaunchServices
+// and is not its parent (docs/vzrun.md 3).
 // With peer=<path>, a third port carries another Garden's bytes both ways
 // (docs/kvts.md 5), bridged to a Unix socket at that path the same way;
 // its bytes from the guest wait for a connection instead of being dropped.
@@ -39,15 +49,20 @@ import Virtualization
 // 33 s nested); a guest that is still up after this has hung.
 let timeoutSeconds = 120.0
 
+// The clone of the disk image an incognito=1 run is on (below), named until
+// the VM holds it open: a failure before that takes it along.
+var clonePath: String? = nil
+
 func fail(_ message: String, status: Int32 = 1) -> Never {
     FileHandle.standardError.write(("vzrun: " + message + "\n").data(using: .utf8)!)
+    if let clone = clonePath { unlink(clone) }
     exit(status)
 }
 
 let usage =
-    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [display=<W>x<H>|display=1] [agent=<socket>] [peer=<socket>]"
+    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [agent=<socket>] [peer=<socket>] [pid=<file>]"
 let args = CommandLine.arguments
-if args.count < 6 || args.count > 10 {
+if args.count < 6 || args.count > 14 {
     fail(usage)
 }
 let kernelURL = URL(fileURLWithPath: args[1])
@@ -66,7 +81,9 @@ guard let memoryMiB = UInt64(args[4]), memoryMiB > 0 else { fail("memory: not a 
 guard let cpus = Int(args[5]), cpus > 0 else { fail("cpus: not a positive number") }
 var shareDir: String? = nil
 var diskPath: String? = nil
+var incognito = false // the disk on a clone of the image that the run throws away
 var displaySize: (width: Int, height: Int)? = nil
+var background = false // the window without activation: the keyboard stays where it was
 var inputPipe: Pipe? = nil // the input port's pipe, made with the window (docs/vzrun.md 2)
 var frameView: FrameView? = nil
 var agentPath: String? = nil // the agent port's socket (docs/m6.md 2)
@@ -82,6 +99,17 @@ for arg in args.dropFirst(6) {
         agentPath = String(arg.dropFirst("agent=".count))
     } else if arg.hasPrefix("peer=") {
         peerPath = String(arg.dropFirst("peer=".count))
+    } else if arg == "background=1" {
+        background = true
+    } else if arg == "incognito=1" {
+        incognito = true
+    } else if arg.hasPrefix("pid=") {
+        let path = String(arg.dropFirst("pid=".count))
+        do {
+            try "\(getpid())\n".write(toFile: path, atomically: true, encoding: .utf8)
+        } catch {
+            fail("pid=: cannot write \(path): \(error.localizedDescription)")
+        }
     } else if arg.hasPrefix("display=") {
         let spec = String(arg.dropFirst("display=".count))
         if spec == "1" {
@@ -97,6 +125,8 @@ for arg in args.dropFirst(6) {
         fail(usage)
     }
 }
+if background && displaySize == nil { fail("background=1 needs display=") }
+if incognito && diskPath == nil { fail("incognito=1 needs disk=") }
 
 for url in [kernelURL, initrdURL] where !FileManager.default.isReadableFile(atPath: url.path) {
     fail("cannot read \(url.path)")
@@ -112,7 +142,7 @@ bootLoader.commandLine = commandLine
 // The application first: the window's screen says the rate the display
 // device offers (docs/vzrun.md 1), and the run loop is the application's.
 let app = NSApplication.shared
-app.setActivationPolicy(.regular)
+app.setActivationPolicy(displaySize != nil ? .regular : .accessory) // in the Dock only with a window
 var gpu: GPUDevice? = nil
 
 let platform = VZGenericPlatformConfiguration()
@@ -135,7 +165,20 @@ if let dir = shareDir {
     device.share = VZSingleDirectoryShare(directory: share)
     config.directorySharingDevices = [device]
 }
-if let path = diskPath {
+if let image = diskPath {
+    var path = image
+    if incognito {
+        // A copy-on-write clone of the image, APFS's: the run's writes go to
+        // blocks of its own and the image keeps every one of its. The clone
+        // has a name only until the VM has started and holds it open (the
+        // start checks the path, so not before); then it lives as long as
+        // vzrun does and nothing can be left behind, however vzrun ends.
+        path = image + ".\(getpid())"
+        if clonefile(image, path, 0) != 0 {
+            fail("incognito=1: cannot clone \(image): \(String(cString: strerror(errno)))")
+        }
+        clonePath = path
+    }
     // Synchronization .full: a flush from the guest (sv's fsync) reaches the
     // drive, not only the Mac's page cache, which is what a commit with SYNC
     // promises (docs/m2.md 3).
@@ -177,7 +220,7 @@ if displaySize != nil || agentPath != nil || peerPath != nil {
         consoleDevice.ports[0] = port
     }
     if let path = agentPath {
-        let bridge = PortBridge(label: "agent", path: path, holds: false)
+        let bridge = PortBridge(label: "agent", path: path, holds: false, records: true)
         agent = bridge
         let port = VZVirtioConsolePortConfiguration()
         port.name = "garden-agent"
@@ -187,7 +230,7 @@ if displaySize != nil || agentPath != nil || peerPath != nil {
         consoleDevice.ports[1] = port
     }
     if let path = peerPath {
-        let bridge = PortBridge(label: "peer", path: path, holds: true)
+        let bridge = PortBridge(label: "peer", path: path, holds: true, records: false)
         peer = bridge
         let port = VZVirtioConsolePortConfiguration()
         port.name = "garden-peer"
@@ -240,7 +283,12 @@ final class PortBridge {
     var connection: Int32 = -1
     var dropped = 0
 
-    init(label: String, path: String, holds: Bool) {
+    let label: String
+    let records: Bool // the agent's records go to the guest whole (forward); the peer's bytes as they come
+
+    init(label: String, path: String, holds: Bool, records: Bool) {
+        self.label = label
+        self.records = records
         signal(SIGPIPE, SIG_IGN) // a connection gone is a write error, not the end of vzrun
         let listener = socket(AF_UNIX, SOCK_STREAM, 0)
         if listener < 0 { fail("\(label)=: cannot make a socket") }
@@ -269,12 +317,7 @@ final class PortBridge {
                 connection = c
                 condition.broadcast()
                 condition.unlock()
-                var buf = [UInt8](repeating: 0, count: 65536)
-                while true { // the connection's bytes to the guest, until it closes
-                    let n = read(c, &buf, buf.count)
-                    if n <= 0 { break }
-                    if !PortBridge.writeAll(toGuestFd, buf, n) { fail("the \(label) port's pipe is closed") }
-                }
+                if records { forward(c, to: toGuestFd) } else { copy(c, to: toGuestFd) }
                 condition.lock()
                 connection = -1
                 condition.unlock()
@@ -297,6 +340,68 @@ final class PortBridge {
                 }
             }
         }.start()
+    }
+
+    // The connection's bytes to the guest as they come, until it closes:
+    // the peer port's, whose framing is the cells' own (docs/kvts.md 5).
+    func copy(_ c: Int32, to guest: Int32) {
+        var buf = [UInt8](repeating: 0, count: 65536)
+        while true { // Bound: the connection's bytes
+            let n = read(c, &buf, buf.count)
+            if n <= 0 { break }
+            if !PortBridge.writeAll(guest, buf, n) { fail("the \(label) port's pipe is closed") }
+        }
+    }
+
+    // The agent port's bytes to the guest, a whole record at a time (a
+    // header of type and size, then size bytes, cell/agent.h), so that a
+    // connection that ends inside a record leaves nothing of it in the
+    // stream and the gateway never waits for a tail that will not come. A
+    // record past the gateway's limit is not held: it passes through as it
+    // comes, padded with zeros to its size if the connection ends inside it,
+    // since the gateway skips its payload either way.
+    func forward(_ c: Int32, to guest: Int32) {
+        let recordMax = 0x100000 // AGENT_RECORD_MAX
+        var buf = [UInt8](repeating: 0, count: 65536)
+        var record: [UInt8] = [] // the record being gathered, header first
+        var need = 8 // bytes until it is whole
+        var passing = 0 // bytes of an oversize payload still to pass through
+        while true { // Bound: the connection's bytes
+            let n = read(c, &buf, buf.count)
+            if n <= 0 { break }
+            var at = 0
+            while at < n { // Bound: every turn takes a byte
+                if passing > 0 {
+                    let take = min(passing, n - at)
+                    if !PortBridge.writeAll(guest, Array(buf[at..<at + take]), take) { fail("the \(label) port's pipe is closed") }
+                    passing -= take
+                    at += take
+                    continue
+                }
+                let take = min(need, n - at)
+                record.append(contentsOf: buf[at..<at + take])
+                need -= take
+                at += take
+                if need != 0 { continue }
+                if record.count == 8 {
+                    let size = Int(record[4]) | Int(record[5]) << 8 | Int(record[6]) << 16 | Int(record[7]) << 24
+                    if size > recordMax {
+                        passing = size
+                    } else if size > 0 {
+                        need = size
+                        continue
+                    }
+                }
+                if !PortBridge.writeAll(guest, record, record.count) { fail("the \(label) port's pipe is closed") }
+                record = []
+                need = 8
+            }
+        }
+        if passing > 0 {
+            let zeros = [UInt8](repeating: 0, count: passing)
+            if !PortBridge.writeAll(guest, zeros, passing) { fail("the \(label) port's pipe is closed") }
+        }
+        // a record the connection did not finish is dropped with it
     }
 
     static func writeAll(_ fd: Int32, _ buf: [UInt8], _ count: Int) -> Bool {
@@ -506,6 +611,10 @@ vm.start { result in
     if case .failure(let error) = result {
         fail("cannot start the VM: \(error.localizedDescription)")
     }
+    if let clone = clonePath { // the VM holds the file now
+        unlink(clone)
+        clonePath = nil
+    }
 }
 if agentPath == nil { // with an agent the run ends by HALT, not by a clock
     DispatchQueue.main.asyncAfter(deadline: .now() + timeoutSeconds) {
@@ -533,9 +642,16 @@ if let size = displaySize {
     window.title = "Garden"
     window.contentView = container
     window.setFrameOrigin(NSPoint(x: 40, y: 40))
-    window.makeKeyAndOrderFront(nil)
+    if background {
+        // Shown, not activated: an inactive application's orderFront keeps
+        // the window behind the active application's, and the keyboard
+        // stays there until the person brings vzrun forward.
+        window.orderFront(nil)
+    } else {
+        window.makeKeyAndOrderFront(nil)
+        app.activate(ignoringOtherApps: true)
+    }
     window.makeFirstResponder(events)
-    app.activate(ignoringOtherApps: true)
     app.run()
 }
 dispatchMain()

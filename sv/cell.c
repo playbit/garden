@@ -252,6 +252,9 @@ void cell_set_sync(struct cell* c, int64_t handle) {
 
 void cell_set_boot_cap(struct cell* c, int64_t handle) {
     struct sys_boot_info* boot = (struct sys_boot_info*)cell_ram_at(c, SYS_BOOT_INFO_IPA);
+    if (boot->boot_cap != 0) {
+        sv_die("bug: a cell given a second boot capability");
+    }
     boot->boot_cap = (uint64_t)handle;
 }
 

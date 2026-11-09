@@ -1,0 +1,683 @@
+// tools/garden/mcp.swift: garden mcp, the Model Context Protocol over stdio
+// (docs/m6.md 7): JSON-RPC 2.0, one message per line, Foundation's JSON and
+// nothing else. The subcommands are tools, each with an instance, and the
+// one-app form of build.sh is one without; the console's tail and the
+// compositor's tree are resources; a cell's end is a logging notification.
+// MCP's schemas and its protocol version live in this file and nowhere in
+// Garden (docs/m6.md decision 1).
+//
+// One thread. The loop polls stdin and the connection held to every
+// instance it has spoken to: a line on stdin is a request, served whole
+// before the next, and a record on a connection between requests is an
+// EXITED, or the connection's end. vzrun takes one connection at a time,
+// so a subcommand run beside a serving garden mcp waits until it exits.
+// The server ends when its client closes stdin or the host sends SIGTERM,
+// SIGHUP or SIGINT, and the instances it booted end with it, halted as
+// garden_halt would: an agent's instances go with the agent. An instance
+// the person booted with garden boot and the agent only drove stays up.
+import Foundation
+
+let MCP_PROTOCOL_VERSION = "2025-06-18"
+
+struct RPCError: Error {
+    let code: Int
+    let message: String
+    init(_ code: Int, _ message: String) {
+        self.code = code
+        self.message = message
+    }
+}
+
+var held: [String: Connection] = [:] // by the instance's name
+var booted: Set<String> = [] // the instances this server booted: halted when it ends
+var ending: sig_atomic_t = 0 // set by the host's signal; the loop ends the server
+let logLevels = ["debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"]
+var minimumLevel = "debug"
+
+// ---- Output ----------------------------------------------------------------
+
+func emit(_ message: [String: Any]) {
+    guard let data = try? JSONSerialization.data(withJSONObject: message, options: [.withoutEscapingSlashes, .sortedKeys]) else {
+        FileHandle.standardError.write("garden: a message that is not JSON\n".data(using: .utf8)!)
+        return
+    }
+    let bytes = [UInt8](data) + [10]
+    var done = 0
+    while done < bytes.count {
+        let n = bytes.withUnsafeBytes { write(1, $0.baseAddress! + done, bytes.count - done) }
+        if n <= 0 { exit(0) } // the client is gone
+        done += n
+    }
+}
+
+func reply(_ id: Any, _ result: [String: Any]) {
+    emit(["jsonrpc": "2.0", "id": id, "result": result])
+}
+
+func replyError(_ id: Any?, _ code: Int, _ message: String) {
+    emit(["jsonrpc": "2.0", "id": id ?? NSNull(), "error": ["code": code, "message": message]])
+}
+
+func notify(_ method: String, _ params: [String: Any]) {
+    emit(["jsonrpc": "2.0", "method": method, "params": params])
+}
+
+// A logging notification, when the client's level lets it through.
+func log(_ level: String, _ data: [String: Any]) {
+    if logLevels.firstIndex(of: level)! < logLevels.firstIndex(of: minimumLevel)! { return }
+    notify("notifications/message", ["level": level, "logger": "garden", "data": data])
+}
+
+func noteExited(_ instance: Instance, _ x: Exited) {
+    let level = x.fault ? "error" : x.code == 0 || x.code == EXIT_STOPPED ? "info" : "warning"
+    log(level, ["instance": instance.name, "cell": Int(x.cell), "name": x.name, "how": x.how, "code": Int(x.code),
+                "fault": x.fault, "text": "\(instance.name): " + x.line])
+}
+
+// ---- The connections ---------------------------------------------------------
+
+func connection(_ name: String) throws -> Connection {
+    if let c = held[name] { return c }
+    let c = try connect(try Instance(name))
+    held[name] = c
+    return c
+}
+
+func drop(_ name: String, _ why: String) {
+    guard let c = held.removeValue(forKey: name) else { return }
+    close(c.fd)
+    log("warning", ["instance": name, "text": "\(name): \(why)"])
+}
+
+// A record on a held connection between requests: an EXITED, or the end.
+func unsolicited(_ c: Connection) {
+    var peek: UInt8 = 0
+    if recv(c.fd, &peek, 1, MSG_PEEK) <= 0 {
+        drop(c.instance.name, "the connection closed; vzrun ended?")
+        return
+    }
+    do {
+        guard let r = try recvRecord(c, timeoutMs: 2000) else {
+            drop(c.instance.name, "an unfinished record on the connection")
+            return
+        }
+        if r.type == AGENT_EXITED {
+            noteExited(c.instance, try parseExited(r.payload))
+        } else {
+            log("warning", ["instance": c.instance.name, "text": "\(c.instance.name): a record of type \(r.type) unasked"])
+        }
+    } catch let e as Failure {
+        drop(c.instance.name, e.message)
+    } catch {}
+}
+
+// ---- The tools ---------------------------------------------------------------
+
+struct Tool {
+    let name: String
+    let description: String
+    let properties: [String: Any] // besides instance
+    let required: [String]
+    let readOnly: Bool
+}
+
+func prop(_ type: String, _ description: String) -> [String: Any] {
+    return ["type": type, "description": description]
+}
+
+func strings(_ description: String) -> [String: Any] {
+    return ["type": "array", "items": ["type": "string"], "description": description]
+}
+
+let instanceProperty = prop("string", "the instance, \"garden\" by default; another name is another vzrun, its own console and socket")
+
+let tools: [Tool] = [
+    Tool(name: "garden_boot",
+         description: "Boot an instance of Garden through vzrun and wait for its gateway's first pong. images are the cells, "
+             + "by index from 0, as paths relative to the repository (_build/apps/<name>.bin, built by ./build.sh); gateway is "
+             + "the index of the cell that serves this port, compositor the index of the one that holds the Display. The "
+             + "desktop: images [\"_build/apps/compositor.bin\",\"_build/apps/gateway.bin\"], compositor 0, gateway 1. The VM "
+             + "is shown in a window on the Mac, in the foreground, for the person watching: background true leaves the "
+             + "keyboard where it is, offscreen true runs without a window, for a run nobody watches. The result has the pid, "
+             + "the boot's time and the console's tail. Instances share the store image, so run one at a time, unless incognito: "
+             + "then the instance runs on a copy-on-write clone of the image that is thrown away with it, nothing it commits "
+             + "reaches the image, and instances can run side by side; pair it with offscreen for a test.",
+         properties: ["images": strings("the images, in cell order"),
+                      "gateway": prop("integer", "the cell that serves this port"),
+                      "compositor": prop("integer", "the cell that holds the Display"),
+                      "frames": prop("integer", "write the first n presented frames to _build/frames/<n>.png"),
+                      "input": prop("string", "an input script, replayed from sv's start at its times"),
+                      "fork": prop("integer", "the cell runs on a copy-on-write fork of its image's heap"),
+                      "snapshot": prop("integer", "the cell's RAM is committed as a space when it exits"),
+                      "offscreen": prop("boolean", "no window: sv's memory display; false by default"),
+                      "background": prop("boolean", "the window without the keyboard: vzrun is not activated; false by default"),
+                      "incognito": prop("boolean", "the store on a clone of _build/store.img that the run throws away; false by default")],
+         required: ["images", "gateway"], readOnly: false),
+    Tool(name: "garden_halt",
+         description: "End an instance: HALT to its gateway, the VM powers off, vzrun exits. The result has the console's tail.",
+         properties: [:], required: [], readOnly: false),
+    Tool(name: "garden_apps",
+         description: "The apps in the repository, one line each: the source (apps/<name>.g in the app language, apps/<name>.c "
+             + "in C), what its header says it is, and its image under _build/apps with its size when it is built. An app whose "
+             + "line calls it a client of the compositor has a GUI: garden_load it with client true. Read this before writing "
+             + "an app: the one asked for may exist.",
+         properties: [:], required: [], readOnly: true),
+    Tool(name: "garden_instances",
+         description: "Every instance with a pid file: whether its vzrun runs and whether its gateway answers a ping.",
+         properties: [:], required: [], readOnly: true),
+    Tool(name: "garden_input",
+         description: "Live input to the instance, in the words of an input= script: \"move X Y\" puts the pointer at X,Y in display "
+             + "pixels (the display is 1280x800), \"down left|middle|right\" and \"up ...\" press and release a button, "
+             + "\"wheel DX DY\" with one of them nonzero is a wheel step, \"key CODE down|up|repeat\" a key by its Linux code "
+             + "(30 is A). events go in one batch, in order, 64 at most; a click is [\"move 420 220\",\"down left\",\"up left\"]. "
+             + "file instead replays a script, \"<ms> <event>\" per line, at its times. sv refuses a batch with a pointer "
+             + "outside the display or a bad event, and takes none of it.",
+         properties: ["events": strings("the events, in order"), "file": prop("string", "a script to replay, relative to the repository")],
+         required: [], readOnly: false),
+    Tool(name: "garden_build",
+         description: "Build one app and nothing else: ./build.sh apps/<name>.c, or apps/<name>.g in the app language, compiles "
+             + "that source to _build/apps/<name>.bin (<name>.g.bin) with the full build's flags, the runtime objects and the "
+             + "compiler the full build left, in a tenth of a second, touching no instance, nor sv, the initramfs, vzrun or "
+             + "garden: safe while instances run. The result text is build.sh's output, the compiler's and the linker's lines "
+             + "when they have any; a build that failed is an error result with them. Then garden_load the image, which is "
+             + "read from _build/apps on the Mac: no reboot. A change under cell/, lib/ or lang/ needs the whole ./build.sh, "
+             + "which this refuses to stand in for, saying which file changed.",
+         properties: ["app": prop("string", "the source, relative to the repository: apps/<name>.c or apps/<name>.g")],
+         required: ["app"], readOnly: false),
+    Tool(name: "garden_load",
+         description: "Start a cell from an image without a reboot: the bytes go over the port and sv runs them in a free slot under "
+             + "the name /garden/<path>, so that a reloaded program finds the heap its earlier runs made. client true makes it a "
+             + "client of the compositor, with a tile to draw in, and the result then also names the first frame that drew it, so "
+             + "that garden_input and garden_tree after it see the cell. The result is the cell's index. wait is seconds to wait "
+             + "for the cell's end, which is then in the result; otherwise the end comes later as a notification. A loaded cell "
+             + "runs until it exits or garden_stop ends it; the test apps that end on their own are named in the instructions.",
+         properties: ["image": prop("string", "the image, relative to the repository"), "client": prop("boolean", "a client of the compositor; false by default"),
+                      "wait": prop("number", "seconds to wait for the cell's end; 0 by default")],
+         required: ["image"], readOnly: false),
+    Tool(name: "garden_stop",
+         description: "Stop a cell by its index: it ends as if it had exited, and the compositor forgets its tile. The compositor and "
+             + "the gateway cannot be stopped. The result says how it ended.",
+         properties: ["cell": prop("integer", "the cell's index")], required: ["cell"], readOnly: false),
+    Tool(name: "garden_cells",
+         description: "The cells: index, name, state (runnable, waiting, done, free), vCPU exits, what each holds (the Display and "
+             + "the Input, the gateway, a client of the compositor) and the exit code of one that ended.",
+         properties: [:], required: [], readOnly: true),
+    Tool(name: "garden_caps",
+         description: "A cell's capability table: each slot's kind (Memory, Channel, Space, Display, Input, System), rights, object, "
+             + "size and, for a Channel, the cell at the other end.",
+         properties: ["cell": prop("integer", "the cell's index")], required: ["cell"], readOnly: true),
+    Tool(name: "garden_spaces",
+         description: "The store's spaces: id, blocks, generation and the cells that have each open.",
+         properties: [:], required: [], readOnly: true),
+    Tool(name: "garden_tree",
+         description: "The compositor's scene as of its last frame, in place of a screenshot: a header line (the frame, the display's "
+             + "size, tiles, clients, the pointer and the node under it, the focus, the grab, buttons, modifiers), then a line per "
+             + "node in drawing order, indented by depth: cell/<cell>/node/<id>, its kind (group, rect, image, text), its origin on "
+             + "the display, its size, the part the clip leaves visible, a rect's or text's color as aarrggbb, a text's string, "
+             + "and its flags (animate, input, scroll). A node is as its client put it; the positions are the compositor's.",
+         properties: [:], required: [], readOnly: true),
+    Tool(name: "garden_console",
+         description: "The last lines of the instance's console, a file on the Mac: the kernel's, sv's and the cells' lines.",
+         properties: ["lines": prop("integer", "how many lines; 50 by default")], required: [], readOnly: true),
+]
+
+func toolJSON(_ t: Tool) -> [String: Any] {
+    var properties = t.properties
+    if t.name != "garden_instances" && t.name != "garden_build" { properties["instance"] = instanceProperty }
+    var schema: [String: Any] = ["type": "object", "properties": properties]
+    if !t.required.isEmpty { schema["required"] = t.required }
+    var out: [String: Any] = ["name": t.name, "description": t.description, "inputSchema": schema]
+    if t.readOnly { out["annotations"] = ["readOnlyHint": true] }
+    return out
+}
+
+// A tool's arguments, each checked for its type.
+struct Arguments {
+    let values: [String: Any]
+    func string(_ key: String) throws -> String? {
+        guard let v = values[key], !(v is NSNull) else { return nil }
+        guard let s = v as? String else { throw RPCError(-32602, "\(key) is a string") }
+        return s
+    }
+    func int(_ key: String) throws -> Int? {
+        guard let v = values[key], !(v is NSNull) else { return nil }
+        if let s = v as? String, let n = Int(s) { return n }
+        guard let n = v as? Int else { throw RPCError(-32602, "\(key) is an integer") }
+        return n
+    }
+    func double(_ key: String) throws -> Double? {
+        guard let v = values[key], !(v is NSNull) else { return nil }
+        guard let n = v as? Double else { throw RPCError(-32602, "\(key) is a number") }
+        return n
+    }
+    func bool(_ key: String) throws -> Bool? {
+        guard let v = values[key], !(v is NSNull) else { return nil }
+        guard let b = v as? Bool else { throw RPCError(-32602, "\(key) is a boolean") }
+        return b
+    }
+    func strings(_ key: String) throws -> [String]? {
+        guard let v = values[key], !(v is NSNull) else { return nil }
+        guard let a = v as? [String] else { throw RPCError(-32602, "\(key) is an array of strings") }
+        return a
+    }
+    var instance: String { get throws { try string("instance") ?? "garden" } }
+}
+
+struct ToolResult {
+    var lines: [String]
+    var structured: [String: Any]? = nil
+}
+
+// ---- The one-app build -------------------------------------------------------
+
+// ./build.sh apps/<name>.c or apps/<name>.g, the one-app form (AGENTS.md
+// section 4), run as a child in the repository with its stdout and stderr
+// on one pipe, in order: the compiler's and the linker's lines when they
+// have any. A build that failed is a Failure whose message is those lines,
+// so that they are the tool's error text; one that passed names the image
+// and its size.
+struct BuildResult {
+    let lines: [String]
+    let image: String
+    let bytes: Int
+    let ms: UInt64
+    var line: String { "built \(image), \(bytes) bytes, in \(ms) ms" }
+}
+
+func build(app: String) throws -> BuildResult {
+    let path = try repoPath(app)
+    let name = String(path.dropFirst("apps/".count)) // what build.sh checks; the image's name if it passes
+    let image = "_build/apps/" + (name.hasSuffix(".c") ? String(name.dropLast(2)) : name) + ".bin"
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: repo + "/build.sh")
+    p.arguments = [path]
+    p.currentDirectoryURL = URL(fileURLWithPath: repo)
+    let pipe = Pipe()
+    p.standardInput = FileHandle.nullDevice
+    p.standardOutput = pipe
+    p.standardError = pipe
+    let start = DispatchTime.now().uptimeNanoseconds
+    // The end comes through the termination handler, which fires within
+    // microseconds of the exit; waitUntilExit noticed it 65 ms late, a
+    // third again of the build (docs/measurements.md, the one-app build).
+    let ended = DispatchSemaphore(value: 0)
+    p.terminationHandler = { _ in ended.signal() }
+    do { try p.run() } catch { throw Failure("cannot run \(repo)/build.sh: \(error)") }
+    let output = pipe.fileHandleForReading.readDataToEndOfFile()
+    ended.wait()
+    let ms = (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+    let lines = String(decoding: output, as: UTF8.self).split(separator: "\n").map(String.init)
+    if p.terminationStatus != 0 {
+        throw Failure((["build.sh \(path) exited \(p.terminationStatus):"] + lines).joined(separator: "\n"))
+    }
+    guard let bytes = (try? FileManager.default.attributesOfItem(atPath: repo + "/" + image))?[.size] as? Int else {
+        throw Failure("build.sh \(path) exited 0 and there is no \(image)")
+    }
+    return BuildResult(lines: lines, image: image, bytes: bytes, ms: ms)
+}
+
+func cellJSON(_ c: CellInfo) -> [String: Any] {
+    return ["index": Int(c.index), "name": c.name, "state": c.stateName, "exits": Int(c.exits), "holds": c.holds, "code": Int(c.code)]
+}
+
+func capJSON(_ c: CapInfo) -> [String: Any] {
+    var out: [String: Any] = ["slot": Int(c.slot), "kind": c.kindName, "rights": rightsName(c.rights), "object": Int(c.object)]
+    switch c.kind {
+    case 1:
+        out["bytes"] = Int(c.size)
+        if c.mapped != 0 { out["mapped_at"] = "0x" + hex(c.mapped) }
+    case 2:
+        out["waiting"] = Int(c.size)
+        if c.peer >= 0 { out["peer"] = Int(c.peer) }
+    case 3: out["blocks"] = Int(c.size)
+    default: break
+    }
+    return out
+}
+
+func spaceJSON(_ s: SpaceInfo) -> [String: Any] {
+    return ["index": s.index, "id": s.id, "blocks": Int(s.blocks), "generation": Int(s.generation), "flags": Int(s.flags), "open_by": s.openBy]
+}
+
+func treeHeaderJSON(_ h: TreeHeader) -> [String: Any] {
+    func ref(_ cell: UInt32, _ node: UInt32) -> Any { node == 0 ? NSNull() : "cell/\(cell)/node/\(node)" }
+    return ["frame": Int(h.frame), "nodes": Int(h.count), "truncated": h.truncated, "display": "\(h.w)x\(h.h)", "tiles": Int(h.tiles),
+            "clients": Int(h.clients), "pointer": [Int(h.pointerX), Int(h.pointerY)], "cursor_shown": h.cursorShown,
+            "under": ref(h.underCell, h.underNode), "focus": ref(h.focusCell, h.focusNode), "grab": ref(h.grabCell, h.grabNode),
+            "buttons": Int(h.buttons), "modifiers": Int(h.modifiers), "write_us": Int(h.writeUs)]
+}
+
+func instanceJSON(_ i: InstanceInfo) -> [String: Any] {
+    var out: [String: Any] = ["name": i.name, "pid": Int(i.pid), "running": i.running]
+    if let us = i.pongUs { out["pong_us"] = Int(us) }
+    return out
+}
+
+// ---- The apps ----------------------------------------------------------------
+
+// An app in the repository: apps/<name>.c or apps/<name>.g, what the
+// comment at its top says it is (the first sentence, the "apps/<name>:"
+// opener dropped), and its image, _build/apps/<name>.bin or <name>.g.bin.
+struct AppInfo {
+    let source: String
+    let image: String
+    let bytes: Int? // nil when the image is not built
+    let description: String
+}
+
+func appDescription(_ path: String) -> String {
+    guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return "" }
+    var words = ""
+    for raw in text.split(separator: "\n", omittingEmptySubsequences: false).prefix(12) {
+        var line = raw.trimmingCharacters(in: .whitespaces)
+        for opener in ["/*", "--", "*"] where line.hasPrefix(opener) {
+            line = String(line.dropFirst(opener.count)).trimmingCharacters(in: .whitespaces)
+            break
+        }
+        if let colon = line.range(of: ": "), line.hasPrefix("apps/"), words.isEmpty {
+            line = String(line[colon.upperBound...])
+        }
+        words += (words.isEmpty ? "" : " ") + line
+        if let end = words.range(of: ". ") ?? (words.hasSuffix(".") ? words.index(before: words.endIndex)..<words.endIndex : nil) {
+            return String(words[..<end.upperBound]).trimmingCharacters(in: .whitespaces)
+        }
+    }
+    return String(words.prefix(240))
+}
+
+func apps() -> [AppInfo] {
+    let dir = repo + "/apps"
+    let names = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).sorted()
+    var list: [AppInfo] = []
+    for n in names where n.hasSuffix(".c") || n.hasSuffix(".g") {
+        let stem = n.hasSuffix(".c") ? String(n.dropLast(2)) : n // <name>, or <name>.g
+        let image = "_build/apps/" + stem + ".bin"
+        let bytes = (try? FileManager.default.attributesOfItem(atPath: repo + "/" + image))?[.size] as? Int
+        list.append(AppInfo(source: "apps/" + n, image: image, bytes: bytes, description: appDescription(dir + "/" + n)))
+    }
+    return list
+}
+
+func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
+    switch name {
+    case "garden_boot":
+        let instance = try Instance(try a.instance)
+        guard let images = try a.strings("images"), !images.isEmpty else { throw RPCError(-32602, "images: at least one") }
+        var spec = BootSpec()
+        spec.images = images
+        guard try a.int("gateway") != nil else { throw RPCError(-32602, "gateway: the cell that serves this port") }
+        for key in ["gateway", "compositor", "frames", "fork", "snapshot"] {
+            guard let n = try a.int(key) else { continue }
+            if n < 0 { throw RPCError(-32602, "\(key) is not negative") }
+            spec.options.append("\(key)=\(n)")
+        }
+        if let file = try a.string("input") { spec.options.append("input=" + (try repoPath(file))) }
+        spec.offscreen = try a.bool("offscreen") ?? false
+        spec.background = try a.bool("background") ?? false
+        spec.incognito = try a.bool("incognito") ?? false
+        let r = try boot(instance, spec)
+        if let old = held.removeValue(forKey: instance.name) { close(old.fd) } // to a vzrun that is gone
+        held[instance.name] = r.connection
+        booted.insert(instance.name)
+        return ToolResult(lines: (r.created.map { ["created \($0), the instance's own store, sparse"] } ?? [])
+                              + ["\(instance.name) is up as pid \(r.pid) after \(r.ms) ms; pong in \(r.us) us", "console:"]
+                              + consoleTail(instance, 20).map { "  " + $0 },
+                          structured: ["instance": instance.name, "pid": Int(r.pid), "boot_ms": Int(r.ms), "pong_us": Int(r.us)])
+    case "garden_halt":
+        let name = try a.instance
+        let c = try connection(name)
+        held.removeValue(forKey: name) // halt closes it, whatever happens
+        booted.remove(name)
+        try halt(c)
+        return ToolResult(lines: ["\(name) halted", "console:"] + consoleTail(c.instance, 20).map { "  " + $0 })
+    case "garden_apps":
+        let list = apps()
+        return ToolResult(lines: list.map { "\($0.source): \($0.description) Image \($0.image), " + ($0.bytes.map { "\($0) bytes." } ?? "not built.") },
+                          structured: ["apps": list.map { ["source": $0.source, "image": $0.image, "built": $0.bytes != nil,
+                                                           "bytes": $0.bytes ?? 0, "description": $0.description] }])
+    case "garden_instances":
+        let list = try instances(held: held)
+        return ToolResult(lines: list.isEmpty ? ["no instances: no pid file under _build"] : list.map { $0.line },
+                          structured: ["instances": list.map(instanceJSON)])
+    case "garden_input":
+        let c = try connection(try a.instance)
+        if let file = try a.string("file") {
+            return ToolResult(lines: [(try replay(c, file: try repoPath(file))).line])
+        }
+        guard let events = try a.strings("events"), !events.isEmpty else { throw RPCError(-32602, "events or file") }
+        let us = try input(c, events: events)
+        return ToolResult(lines: ["\(events.count) records taken in \(us) us"], structured: ["records": events.count, "us": Int(us)])
+    case "garden_build":
+        guard let app = try a.string("app") else { throw RPCError(-32602, "app: apps/<name>.c or apps/<name>.g") }
+        let r = try build(app: app)
+        return ToolResult(lines: r.lines + [r.line], structured: ["image": r.image, "bytes": r.bytes, "ms": Int(r.ms)])
+    case "garden_load":
+        let c = try connection(try a.instance)
+        guard let image = try a.string("image") else { throw RPCError(-32602, "image: the path") }
+        let client = try a.bool("client") ?? false
+        let r = try load(c, image: image, client: client)
+        var lines = [r.line]
+        var structured: [String: Any] = ["cell": Int(r.cell), "name": r.name, "bytes": r.bytes, "us": Int(r.us)]
+        if client {
+            if let f = try firstFrame(c, seconds: 2, cell: r.cell) {
+                lines.append(f.line)
+                structured["first_frame"] = Int(f.frame)
+                structured["first_frame_us"] = Int(f.us)
+            } else {
+                lines.append("no frame with cell \(r.cell) in it within 2 s")
+            }
+        }
+        let wait = try a.double("wait") ?? 0
+        if wait > 0 {
+            if let x = try watchExited(c, seconds: wait, cell: r.cell) {
+                lines.append(x.line)
+                structured["how"] = x.how
+                structured["code"] = Int(x.code)
+            } else {
+                lines.append("cell \(r.cell) is still running after \(wait) s")
+            }
+        }
+        return ToolResult(lines: lines, structured: structured)
+    case "garden_stop":
+        let c = try connection(try a.instance)
+        guard let cell = try a.int("cell"), cell >= 0 else { throw RPCError(-32602, "cell: the index") }
+        try stop(c, cell: UInt32(cell))
+        if let x = try watchExited(c, seconds: 2, cell: UInt32(cell)) {
+            return ToolResult(lines: [x.line], structured: ["cell": cell, "how": x.how, "code": Int(x.code)])
+        }
+        return ToolResult(lines: ["cell \(cell) was told to stop; its end did not come within 2 s"])
+    case "garden_cells":
+        let list = try cells(try connection(try a.instance))
+        return ToolResult(lines: list.map { $0.line }, structured: ["cells": list.map(cellJSON)])
+    case "garden_caps":
+        guard let cell = try a.int("cell"), cell >= 0 else { throw RPCError(-32602, "cell: the index") }
+        let list = try caps(try connection(try a.instance), UInt32(cell))
+        return ToolResult(lines: list.map { $0.line } + ["\(list.count) capabilities"], structured: ["cell": cell, "caps": list.map(capJSON)])
+    case "garden_spaces":
+        let list = try spaces(try connection(try a.instance))
+        return ToolResult(lines: list.map { $0.line } + ["\(list.count) spaces"], structured: ["spaces": list.map(spaceJSON)])
+    case "garden_tree":
+        let t = try tree(try connection(try a.instance))
+        return ToolResult(lines: t.lines, structured: treeHeaderJSON(t.header))
+    case "garden_console":
+        let instance = try Instance(try a.instance)
+        let n = try a.int("lines") ?? 50
+        if n <= 0 { throw RPCError(-32602, "lines: a count") }
+        let tail = consoleTail(instance, n)
+        return ToolResult(lines: tail.isEmpty ? ["no console at \(instance.consolePath)"] : tail)
+    default:
+        throw RPCError(-32602, "no tool named \(name)")
+    }
+}
+
+func callTool(_ params: [String: Any]) throws -> [String: Any] {
+    guard let name = params["name"] as? String else { throw RPCError(-32602, "tools/call: no name") }
+    if !tools.contains(where: { $0.name == name }) { throw RPCError(-32602, "no tool named \(name)") }
+    let arguments = Arguments(values: params["arguments"] as? [String: Any] ?? [:])
+    do {
+        let r = try runTool(name, arguments)
+        var out: [String: Any] = ["content": [["type": "text", "text": r.lines.joined(separator: "\n")]], "isError": false]
+        if let s = r.structured { out["structuredContent"] = s }
+        return out
+    } catch let e as Failure {
+        if e.lost, let name = try? arguments.instance { drop(name, e.message) }
+        return ["content": [["type": "text", "text": "garden: " + e.message]], "isError": true]
+    }
+}
+
+// ---- The resources ---------------------------------------------------------
+
+let resourceTemplates: [[String: Any]] = [
+    ["uriTemplate": "garden://{instance}/console", "name": "console", "mimeType": "text/plain",
+     "description": "the last 200 lines of the instance's console"],
+    ["uriTemplate": "garden://{instance}/tree", "name": "tree", "mimeType": "text/plain",
+     "description": "the compositor's scene, as garden tree prints it"],
+]
+
+func resourceList() -> [[String: Any]] {
+    var out: [[String: Any]] = []
+    for name in instanceNames() {
+        guard let instance = try? Instance(name), let pid = readPid(instance), alive(pid) else { continue }
+        out.append(["uri": "garden://\(name)/console", "name": "\(name) console", "mimeType": "text/plain",
+                    "description": "the last 200 lines of \(name)'s console"])
+        out.append(["uri": "garden://\(name)/tree", "name": "\(name) tree", "mimeType": "text/plain",
+                    "description": "the compositor's scene in \(name)"])
+    }
+    return out
+}
+
+func readResource(_ params: [String: Any]) throws -> [String: Any] {
+    guard let uri = params["uri"] as? String else { throw RPCError(-32602, "resources/read: no uri") }
+    let parts = uri.hasPrefix("garden://") ? uri.dropFirst("garden://".count).split(separator: "/", omittingEmptySubsequences: false) : []
+    guard parts.count == 2 else { throw RPCError(-32002, "no resource at \(uri): garden://<instance>/console or /tree") }
+    let name = String(parts[0])
+    var text: String
+    do {
+        switch parts[1] {
+        case "console": text = consoleTail(try Instance(name), 200).joined(separator: "\n")
+        case "tree": text = (try tree(try connection(name))).lines.joined(separator: "\n")
+        default: throw RPCError(-32002, "no resource at \(uri): garden://<instance>/console or /tree")
+        }
+    } catch let e as Failure {
+        if e.lost { drop(name, e.message) }
+        throw RPCError(-32002, "garden: " + e.message)
+    }
+    return ["contents": [["uri": uri, "mimeType": "text/plain", "text": text]]]
+}
+
+// ---- The server --------------------------------------------------------------
+
+let instructions = "Garden is an operating system in which every app is a hardware virtual machine, a cell. An instance is a Garden "
+    + "VM on this Mac, booted through vzrun by garden_boot: the desktop is images [\"_build/apps/compositor.bin\","
+    + "\"_build/apps/gateway.bin\"] with compositor 0 and gateway 1, in a window the person sees unless they ask for "
+    + "offscreen or background. garden_apps lists the apps that exist, what each is and whether its image is built; one "
+    + "that calls itself a client of the compositor has a GUI. A new app is written in the app language, apps/<name>.g "
+    + "(docs/lang.md; apps/clicker.g is a compositor client to start from), never in C. Then garden_build its source (the "
+    + "one-app form of ./build.sh, a tenth of a second, safe while instances run; the whole ./build.sh is for a change "
+    + "outside apps/), garden_load its image, _build/apps/<name>.g.bin, as a client, drive it with garden_input, read what "
+    + "is on screen with garden_tree in place of a screenshot, what runs with garden_cells, its printed lines with "
+    + "garden_console, and end the instance with garden_halt. A "
+    + "cell's end arrives as a log notification. Paths are relative to the repository. Instances share the store image: one at "
+    + "a time, unless booted incognito, on a clone of it that the instance throws away, as a test should be. "
+    + "Which test apps stay: apps/inputbench stays until a key, with 12 rects of 40x40 at (37i, 53i) that toggle to ff40c080 on a "
+    + "click (1,000 rects after Enter, key 28), and apps/list stays through 25 wheel steps; apps/clicker and apps/typer exit four "
+    + "seconds after their first frame, apps/rects, apps/slide, apps/board and apps/framebuffer after their own scripts, and "
+    + "apps/hello is a benchmark that runs thirty seconds without drawing. To drive a short-lived app, load it, send the input "
+    + "and read the tree in one turn, as parallel tool calls; the server runs them in order."
+
+func dispatch(_ method: String, _ params: [String: Any]) throws -> [String: Any] {
+    switch method {
+    case "initialize":
+        return ["protocolVersion": MCP_PROTOCOL_VERSION,
+                "capabilities": ["tools": [:], "resources": [:], "logging": [:]] as [String: Any],
+                "serverInfo": ["name": "garden", "version": "M6"], "instructions": instructions]
+    case "ping": return [:]
+    case "tools/list": return ["tools": tools.map(toolJSON)]
+    case "tools/call": return try callTool(params)
+    case "resources/list": return ["resources": resourceList()]
+    case "resources/templates/list": return ["resourceTemplates": resourceTemplates]
+    case "resources/read": return try readResource(params)
+    case "logging/setLevel":
+        guard let level = params["level"] as? String, logLevels.contains(level) else { throw RPCError(-32602, "level: one of \(logLevels)") }
+        minimumLevel = level
+        return [:]
+    default: throw RPCError(-32601, "method not found: \(method)")
+    }
+}
+
+// One line from the client: a request is answered, a notification is taken
+// in silence, anything else is an error with no id.
+func handle(_ line: [UInt8]) {
+    if line.allSatisfy({ $0 == 32 || $0 == 9 || $0 == 13 }) { return }
+    guard let any = try? JSONSerialization.jsonObject(with: Data(line)), let message = any as? [String: Any] else {
+        replyError(nil, -32700, "parse error: one JSON-RPC object per line")
+        return
+    }
+    let id = message["id"].flatMap { $0 is NSNull ? nil : $0 }
+    guard let method = message["method"] as? String else {
+        if id != nil && message["result"] == nil && message["error"] == nil { replyError(id, -32600, "no method") }
+        return
+    }
+    let params = message["params"] as? [String: Any] ?? [:]
+    guard let id = id else { return } // a notification: initialized, cancelled
+    do {
+        reply(id, try dispatch(method, params))
+    } catch let e as RPCError {
+        replyError(id, e.code, e.message)
+    } catch {
+        replyError(id, -32603, "\(error)")
+    }
+}
+
+// The end of the server: the instances it booted are halted, each as
+// garden_halt does it, then it exits. A halt that fails is said on stderr
+// and the next one is tried; the instance is then still up for garden halt.
+func endServer() -> Never {
+    for name in booted.sorted() {
+        do {
+            let c = try connection(name) // the held one: vzrun takes one at a time
+            held.removeValue(forKey: name)
+            try halt(c)
+            FileHandle.standardError.write("garden mcp: halted \(name) at exit\n".data(using: .utf8)!)
+        } catch {
+            FileHandle.standardError.write("garden mcp: \(name) at exit: \(error)\n".data(using: .utf8)!)
+        }
+    }
+    exit(0)
+}
+
+func serveMCP() -> Never {
+    exitedHandler = noteExited
+    // The host's signal sets the flag and interrupts the poll (no SA_RESTART),
+    // and the loop ends the server between requests, never inside one.
+    var action = sigaction()
+    action.__sigaction_u.__sa_handler = { _ in ending = 1 }
+    sigemptyset(&action.sa_mask)
+    action.sa_flags = 0
+    for sig in [SIGTERM, SIGHUP, SIGINT] { sigaction(sig, &action, nil) }
+    var buffer: [UInt8] = []
+    var chunk = [UInt8](repeating: 0, count: 65536)
+    while true {
+        let names = held.keys.sorted()
+        var fds = [pollfd(fd: 0, events: Int16(POLLIN), revents: 0)]
+        for n in names { fds.append(pollfd(fd: held[n]!.fd, events: Int16(POLLIN), revents: 0)) }
+        let ready = poll(&fds, nfds_t(fds.count), -1)
+        if ending != 0 { endServer() }
+        if ready < 0 {
+            if errno == EINTR { continue }
+            exit(1)
+        }
+        for (i, n) in names.enumerated() where fds[i + 1].revents != 0 {
+            if let c = held[n] { unsolicited(c) }
+        }
+        if fds[0].revents == 0 { continue }
+        let got = read(0, &chunk, chunk.count)
+        if got <= 0 { endServer() } // the client closed stdin
+        buffer += chunk[0..<got]
+        while let nl = buffer.firstIndex(of: 10) {
+            let line = Array(buffer[0..<nl])
+            buffer.removeFirst(nl + 1)
+            handle(line)
+        }
+    }
+}
