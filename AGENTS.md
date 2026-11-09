@@ -46,6 +46,8 @@ lib/                  code built into more than one program: lib/sha256.c,
                       lib/test/kv_test.c, which build.sh runs
 build.sh              builds everything, nothing else does
 docs/                 maintained documentation and measurements
+tools/                scripts and procedures; tools/agent-code-review.md is how a
+                      change is reviewed
 ```
 
 ## 2) Engineering principles (normative)
@@ -158,6 +160,14 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
    links to the exact lines, and ask for human review.
 10. **Screenshots.** Once there is a compositor, include before/after
     screenshots for any change to what is drawn.
+11. **Review.** "Review the changes in your branch" and "review PR 123" mean
+    the procedure in [tools/agent-code-review.md](tools/agent-code-review.md):
+    an adversarial review of the diff in Find and Refute passes, reported
+    with `file:line`, a failure scenario and a verdict, posted on the PR as a
+    comment, nothing approved and nothing fixed by the reviewer. A change you
+    wrote yourself you do not review: the procedure has an independent agent
+    review it and you address what it finds, and that loop runs after you
+    open any PR with code changes.
 
 ## 4) Building and running
 
