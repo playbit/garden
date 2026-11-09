@@ -444,13 +444,15 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
    loaded and stopped at run time, the inspector over capabilities,
    memory objects and the scene tree, and `garden`, the Mac program that
    speaks MCP for it. The specification is in [docs/m6.md](docs/m6.md).
-7. **K1, K2, K3, K4** The key-value store on a space: the copy-on-write
-   B+tree with snapshots and forks as a library in the cell runtime
-   ([docs/kv.md](docs/kv.md), done), kvdb's prolly tree on it for diff and
-   merge ([docs/kvt.md](docs/kvt.md), done), sync between Gardens
-   ([docs/kvts.md](docs/kvts.md), done), and the replicator, a system
+7. **K1, K2, K3, K4, K5** The key-value store on a space: the
+   copy-on-write B+tree with snapshots and forks as a library in the cell
+   runtime ([docs/kv.md](docs/kv.md), done), kvdb's prolly tree on it for
+   diff and merge ([docs/kvt.md](docs/kvt.md), done), sync between
+   Gardens ([docs/kvts.md](docs/kvts.md), done), the replicator, a system
    cell that keeps every store in step with the peer's
-   ([docs/kvr.md](docs/kvr.md)).
+   ([docs/kvr.md](docs/kvr.md), done), and page revisions in the store
+   under them, so that a transaction costs the pages it changed
+   ([docs/revisions.md](docs/revisions.md)).
 8. **B2 Mailbox Channels and SPAWN** The Channel becomes a mailbox: one
    queue per direction with any number of holders, closed by the count of
    capabilities with SEND or RECV, a buffer depth set at creation, a

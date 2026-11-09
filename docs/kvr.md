@@ -411,7 +411,9 @@ another that never ran its program; the lease, so that a raw space moves
 between Gardens; pushed deltas inside a round, so that a change travels
 without a walk; journaled pulls; the Pi's transport; a root hash in the
 store's meta page and a snapshot of the pages that differ, so that a
-watch costs no pool unit and a REVISION no 2 MiB read.
+watch costs no pool unit and a REVISION no 2 MiB read. The store's own
+floor under every commit, a block hashed and written whole, is K5
+([docs/revisions.md](revisions.md)).
 
 ## 10) Decisions
 

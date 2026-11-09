@@ -1,5 +1,8 @@
 # The store on disk: format version 1
 
+Version 2, page revisions, is specified in [docs/revisions.md](revisions.md)
+and rewrites this file when K5 lands; until then this is what `sv` writes.
+
 This is the compatibility contract for `_build/store.img` and for any block
 device `sv` keeps a store on. AGENTS.md's rule that superseded unreleased
 shapes are deleted stops at this file: once a person has kept data in a
