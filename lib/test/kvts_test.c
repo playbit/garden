@@ -368,6 +368,150 @@ static struct session_result session(
     return res;
 }
 
+/* ---- Collect mode (docs/kvr.md 4), applied by the owner's rule (docs/kvr.md 5) --- */
+
+#define BATCH 8
+/* A frame's size, its first four bytes little-endian (docs/kvts.md 2). */
+static uint32_t frame_size(const uint8_t* p) {
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+struct batch_leaf {
+    uint32_t klen;
+    uint32_t vlen;
+    uint32_t tombstone;
+    uint64_t clock;
+    uint8_t  hash[32];
+    uint8_t  key[KVT_KEY_MAX];
+    uint8_t  value[65536];
+};
+static struct batch_leaf batch[BATCH];
+static uint32_t          batch_n;
+static uint64_t          batch_clock;
+
+/* The batch into owner's tree in one merge transaction: a leaf written when
+ * it wins by clock, then by hash, against what the owner has now. */
+static void batch_apply(struct side* owner) {
+    if (batch_n == 0) {
+        return;
+    }
+    int64_t w = kvt_begin_merge(&owner->t, 0, now_ms, batch_clock);
+    check(w == KV_WRITER, "the owner's merge begins");
+    for (uint32_t i = 0; i < batch_n; i++) {
+        struct batch_leaf* l = &batch[i];
+        struct kvt_entry   local;
+        int64_t            r = kvt_get(&owner->t, w, l->key, l->klen, &local);
+        check(r >= 0 || r == KV_E_NOTFOUND, "the owner reads its own leaf");
+        if (r >= 0 || local.hash != NULL) {
+            int wins = l->clock != local.clock
+                         ? l->clock > local.clock
+                         : memcmp(l->hash, local.hash, 32) > 0;
+            if (!wins) {
+                continue;
+            }
+        }
+        check(
+            kvt_put_clocked(
+                &owner->t, w, l->key, l->klen, l->value, l->vlen, l->clock, l->tombstone)
+                == 0,
+            "the owner applies a leaf");
+    }
+    check(kvt_commit(&owner->t, w) > 0, "the owner's batch commits");
+    batch_n = 0;
+    batch_clock = 0;
+}
+
+/* owner pulls root 0 from server in collect mode: whole frames in, every
+ * leaf handed over copied into a batch and applied by the owner's rule;
+ * with bare, owner starts as a bare root and adopts the key at the first
+ * leaf. The count handed over. */
+static int64_t session_collect(struct side* owner, struct side* server, int bare) {
+    now_ms += 3;
+    check(
+        kvts_pull_begin_collect(&pull, &owner->t, 0, now_ms, 0x5eed0000 + sessions) == 0,
+        "a collect pull begins");
+    check(kvts_serve_begin(&serve, &server->t, 0) == 0, "a server begins");
+    to_server.len = 0;
+    to_puller.len = 0;
+    batch_n = 0;
+    batch_clock = 0;
+    int      adopted = !bare;
+    uint32_t handed = 0;
+    uint32_t idle = 0;
+    for (uint32_t i = 0; i < 1000000; i++) {
+        uint32_t moved = 0;
+        uint32_t n = kvts_pull_out(&pull, to_server.buf, (uint32_t)sizeof to_server.buf);
+        if (n != 0) {
+            kvts_serve_in(&serve, to_server.buf, n);
+            moved++;
+        }
+        to_puller.len += kvts_serve_out(
+            &serve, to_puller.buf + to_puller.len, (uint32_t)sizeof to_puller.buf - to_puller.len);
+        if (kvts_pull_status(&pull) == KVTS_LEAF) {
+            if (!adopted) {
+                check(
+                    kvt_init(&owner->t, 0, pull.sender_key, 77, pull.sender_bf) == 0,
+                    "the owner adopts the sender's key");
+                adopted = 1;
+            }
+            struct batch_leaf* l = &batch[batch_n++];
+            check(
+                pull.leaf.key_len <= KVT_KEY_MAX && pull.leaf.value_len <= sizeof l->value,
+                "a leaf fits the batch");
+            l->klen = pull.leaf.key_len;
+            l->vlen = pull.leaf.value_len;
+            l->tombstone = pull.leaf.tombstone;
+            l->clock = pull.leaf.clock;
+            memcpy(l->hash, pull.leaf.hash, 32);
+            memcpy(l->key, pull.leaf.key, l->klen);
+            memcpy(l->value, pull.leaf.value, l->vlen);
+            if (l->clock > batch_clock) {
+                batch_clock = l->clock;
+            }
+            handed++;
+            if (batch_n == BATCH) {
+                batch_apply(owner);
+            }
+            check(kvts_pull_resume(&pull) == 0, "the pull resumes");
+            moved++;
+        } else if (kvts_pull_status(&pull) == KVTS_WORKING && to_puller.len >= 4) {
+            uint32_t size = frame_size(to_puller.buf);
+            if (to_puller.len >= size) { /* a whole frame, alone */
+                kvts_pull_in(&pull, to_puller.buf, size);
+                memmove(to_puller.buf, to_puller.buf + size, to_puller.len - size);
+                to_puller.len -= size;
+                moved++;
+            }
+        }
+        int pulling = kvts_pull_status(&pull) == KVTS_WORKING;
+        int serving = kvts_serve_status(&serve) == KVTS_WORKING;
+        if (!pulling && !serving && kvts_pull_status(&pull) != KVTS_LEAF) {
+            break;
+        }
+        if (moved == 0) {
+            if (++idle > 4) {
+                break;
+            }
+        } else {
+            idle = 0;
+        }
+    }
+    batch_apply(owner);
+    int64_t pulled = kvts_pull_finish(&pull);
+    check(pulled == (int64_t)handed, "the collect pull counts what it handed over");
+    check(kvts_serve_end(&serve) == 0, "the collect pull's server ends");
+    sessions++;
+    return pulled;
+}
+
+/* C becomes a copy of s, as a snapshot of it would be. */
+static void copy_side(struct side* s) {
+    memcpy(C.buf, s->buf, (uint64_t)CAPACITY * KV_BLOCK_SIZE);
+    check(kv_open(&C.kv, C.buf, s->kv.blocks, CAPACITY, 1, 0) == 0, "C opens as a copy");
+    kvt_attach(&C.t, &C.kv);
+    C.name = "C";
+}
+
 /* ---- One seed ------------------------------------------------------------------- */
 
 static void run_seed(uint64_t seed, uint8_t bf) {
@@ -419,6 +563,18 @@ static void run_seed(uint64_t seed, uint8_t bf) {
     check(kv_end_read(&C.kv, rc) == 0 && kvt_verify(&C.t, 0) == 0, "C verifies");
     C.m = A.m;
     expect_all(&C, &C.m);
+    side_open(&C, "C");
+    int64_t handed = session_collect(&C, &A, 1);
+    check(handed == (int64_t)A.m.n, "a bare root in collect mode is handed every leaf");
+    root_hash(&C, hb);
+    rc = kv_begin_read(&C.kv, 0);
+    check(
+        kvt_info(&C.t, rc, &info) == 0 && memcmp(info.meta.hash_key, key, 32) == 0,
+        "the owner adopted the key the collect pull reported");
+    check(kv_end_read(&C.kv, rc) == 0, "the reader ends");
+    check(memcmp(ha, hb, 32) == 0 && kvt_verify(&C.t, 0) == 0, "collect mode gave A's hash");
+    C.m = A.m; /* side_open emptied the model */
+    expect_all(&C, &C.m);
 
     /* Edited apart, then pulled both ways: one hash, last writer wins. */
     phase = "both ways";
@@ -428,8 +584,16 @@ static void run_seed(uint64_t seed, uint8_t bf) {
         side_edit(&B, 1 + rnd_below(20), 1, &shared);
     }
     model_merge(&A.m, &B.m, &merged);
+    copy_side(&A);
     r = session(&A, &B, frag, 0);
     check(r.pulled >= 0 && r.served == 0, "A pulls B");
+    int64_t collected = session_collect(&C, &B, 0);
+    check(collected == r.pulled, "collect mode hands over what the normal pull applied");
+    root_hash(&A, ha);
+    root_hash(&C, hb);
+    check(
+        memcmp(ha, hb, 32) == 0 && kvt_verify(&C.t, 0) == 0,
+        "the leaves applied by the owner's rule give the normal pull's hash");
     struct session_result r2 = session(&B, &A, frag, 0);
     check(r2.pulled >= 0 && r2.served == 0, "B pulls A");
     root_hash(&A, ha);
@@ -612,9 +776,18 @@ static void hostile(void) {
         check(st != KVTS_DONE || (junk[4] == KVTS_ROOT), "junk does not finish a pull but as SAME");
         int64_t fin = kvts_pull_finish(&pull);
         (void)fin;
+        check(kvts_pull_begin_collect(&pull, &A.t, 0, 7000, 9) == 0, "a collect puller for junk");
+        kvts_pull_out(&pull, out, sizeof out);
+        kvts_pull_in(&pull, junk, n);
+        if (kvts_pull_status(&pull) == KVTS_LEAF) {
+            kvts_pull_resume(&pull);
+        }
+        check(kvts_pull_status(&pull) != KVTS_LEAF, "junk hands no leaf over");
+        kvts_pull_finish(&pull);
         check(kvt_verify(&A.t, 0) == 0, "the tree is whole after junk");
     }
-    printf("kvtstest: 200 rounds of hostile bytes into a server and a puller: errors, no fault\n");
+    printf(
+        "kvtstest: 200 rounds of hostile bytes into a server and two pullers: errors, no fault\n");
 }
 
 int main(void) {

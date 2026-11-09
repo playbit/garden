@@ -1,0 +1,165 @@
+/* apps/revreader: the reader of docs/kvr.md 7 (acceptance 1), beside
+ * apps/revision. It opens the writer's store by the id the writer sends,
+ * maps it as a snapshot and opens it read-only; at every CHECK it has
+ * heard one REVISION per commit, maps the snapshot anew and reads the
+ * committed round, never the one the writer has in its live store; at
+ * DONE it writes through the snapshot window, which is a fault record and
+ * the end of the run. */
+#include "cell/cell.h"
+
+#define ROUNDS 10
+#define SAY(s) cell_write(s, sizeof s - 1)
+#define STR(s) (const uint8_t*)(s), (uint32_t)(sizeof(s) - 1)
+#define EXPECT(cond, what) \
+    do {                   \
+        if (!(cond)) {     \
+            fail(what);    \
+        }                  \
+    } while (0)
+
+static struct kv s;
+static int64_t   peer;
+static int64_t   handle;
+static uint64_t  id[2];
+static uint64_t  revisions;  /* REVISION events heard */
+static uint64_t  generation; /* the last one's */
+
+static void fail(const char* what) {
+    SAY("revreader: FAILED: ");
+    uint64_t n = 0;
+    while (what[n] != 0) {
+        n++;
+    }
+    cell_write(what, n);
+    SAY("\n");
+    if (s.reason != NULL) {
+        SAY("revreader: kv_verify: ");
+        n = 0;
+        while (s.reason[n] != 0) {
+            n++;
+        }
+        cell_write(s.reason, n);
+        SAY("\n");
+    }
+    cell_exit(1);
+}
+
+static void put_u64(uint64_t v) {
+    char     buf[20];
+    uint64_t i = sizeof buf;
+    do {
+        buf[--i] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v != 0);
+    cell_write(buf + i, sizeof buf - i);
+}
+
+static uint64_t get64(const uint8_t* p) {
+    uint64_t v = 0;
+    for (uint32_t i = 0; i < 8; i++) {
+        v |= (uint64_t)p[i] << (8 * i);
+    }
+    return v;
+}
+
+static void send_ok(uint64_t v) {
+    uint8_t msg[16];
+    memcpy(msg, "revisnOK", 8);
+    for (uint32_t i = 0; i < 8; i++) {
+        msg[8 + i] = (uint8_t)(v >> (8 * i));
+    }
+    EXPECT(cell_msg_send(peer, msg, sizeof msg, 0, 0) == 0, "a message to the writer");
+}
+
+/* The store at its committed revision: a handle to the space and a
+ * snapshot in it; a commit between the snapshot's two maps is a busy
+ * open, closed and tried again. */
+static void open_snapshot(void) {
+    for (uint32_t tries = 0; tries < 8; tries++) {
+        handle = cell_space_open(id);
+        EXPECT(handle > 0, "the writer's store by id");
+        int64_t r = cell_kv_open_snapshot(handle, &s);
+        if (r == 0) {
+            return;
+        }
+        EXPECT(r == KV_E_BUSY, "the snapshot opens");
+        EXPECT(cell_space_close(handle) == 0, "the handle closes after a busy open");
+    }
+    fail("eight busy opens in a row");
+}
+
+static uint64_t read_round(void) {
+    int64_t r = kv_begin_read(&s, 0);
+    EXPECT(r >= 0, "a reader of the snapshot");
+    const uint8_t* v;
+    EXPECT(kv_get(&s, r, STR("round"), &v) == 8, "the round in the snapshot");
+    uint64_t round = get64(v);
+    EXPECT(kv_end_read(&s, r) == 0, "the reader ends");
+    return round;
+}
+
+/* CHECK i: the committed round is i, after i REVISION events. */
+static void check(uint64_t i) {
+    EXPECT(revisions == i, "one REVISION per commit before the check");
+    if (i > 0) {
+        EXPECT(cell_kv_close(&s) == 0, "the old snapshot closes");
+        open_snapshot(); /* the new revision */
+    }
+    uint64_t round = read_round();
+    EXPECT(round == i, "the committed round, not the live one");
+    EXPECT(kv_verify(&s) == 0, "the snapshot verifies whole");
+    SAY("revreader: check ");
+    put_u64(i);
+    SAY(": round ");
+    put_u64(round);
+    SAY(" committed, ");
+    put_u64(s.blocks);
+    SAY(" blocks, after ");
+    put_u64(revisions);
+    SAY(" REVISION events");
+    if (i > 0) {
+        SAY(", generation ");
+        put_u64(generation);
+    }
+    SAY("\n");
+    send_ok(i);
+}
+
+void cell_main(const struct sys_boot_info* boot) {
+    peer = (int64_t)boot->boot_cap;
+    EXPECT(peer > 0, "the boot Channel to apps/revision");
+    for (;;) {
+        const struct sys_event* e = cell_event_wait();
+        if (e->kind == SYS_EVENT_REVISION) {
+            EXPECT(
+                e->size == 16 && (int64_t)get64(e->payload) == handle,
+                "a REVISION of the snapshot");
+            uint64_t g = get64(e->payload + 8);
+            EXPECT(g > generation, "a newer generation each time");
+            generation = g;
+            revisions++;
+        } else if (e->kind == SYS_EVENT_MESSAGE && (int64_t)e->endpoint == peer) {
+            EXPECT(e->size >= 16, "a message of the protocol");
+            if (memcmp(e->payload, "revisnID", 8) == 0) {
+                EXPECT(e->size == 24, "the id");
+                id[0] = get64(e->payload + 8);
+                id[1] = get64(e->payload + 16);
+                open_snapshot();
+            } else if (memcmp(e->payload, "revisnCK", 8) == 0) {
+                check(get64(e->payload + 8));
+            } else if (memcmp(e->payload, "revisnDN", 8) == 0) {
+                EXPECT(revisions == ROUNDS, "a REVISION for every commit");
+                SAY("revreader: ");
+                put_u64(ROUNDS);
+                SAY(" rounds read at their committed revisions, never the live one; now a "
+                    "store through the snapshot:\n");
+                cell_event_done();
+                *(volatile uint8_t*)s.base = 1; /* read-only: a fault record, the run ends */
+                fail("a store through a snapshot window went through");
+            } else {
+                fail("an unknown message");
+            }
+        }
+        cell_event_done();
+    }
+}

@@ -14,11 +14,13 @@
 #define NONE         UINT32_MAX
 #define MEMSLOT_BASE 2048u /* above the Memory window region's 1024 slots (sv/cell.c) */
 
-struct unit {       /* one block's pages, while a window maps it or it holds dirt */
-    uint32_t space; /* the store's index; NONE when the unit is free */
-    uint32_t index; /* the block in that space */
-    uint32_t maps;  /* windows onto it, over every cell */
-    uint32_t dirt;  /* 1 once a cell stored through a window, until a commit writes it */
+struct unit {          /* one block's pages, while a window maps it or it holds dirt */
+    uint32_t space;    /* the store's index; NONE when the unit is free */
+    uint32_t index;    /* the block in that space */
+    uint32_t maps;     /* windows onto it, over every cell */
+    uint32_t dirt;     /* 1 once a cell stored through a window, until a commit writes it */
+    uint32_t snapshot; /* 1: a committed revision for one snapshot window, never found
+                          for a live mapping, never dirty (docs/kvr.md 2) */
 };
 
 struct window {
@@ -26,6 +28,7 @@ struct window {
     uint32_t cap;      /* the slot index of the capability that mapped it */
     uint32_t writable; /* the capability has WRITE: a store opens the window */
     uint32_t open;     /* 1 while the memslot is writable: a store came, no commit since */
+    uint32_t snapshot; /* 1: a snapshot window, read-only whatever the rights, its unit its own */
 };
 
 static uint8_t*      pool;
@@ -79,7 +82,7 @@ void space_init(void) {
 
 static uint32_t unit_find(uint32_t space, uint32_t index) {
     for (uint32_t u = 0; u < UNITS; u++) {
-        if (units[u].space == space && units[u].index == index) {
+        if (units[u].space == space && units[u].index == index && !units[u].snapshot) {
             return u;
         }
     }
@@ -107,6 +110,28 @@ static uint32_t unit_load(uint32_t space, uint32_t index, int64_t* err) {
     memset(&units[u], 0, sizeof units[u]);
     units[u].space = space;
     units[u].index = index;
+    return u;
+}
+
+/* A snapshot's unit for the block (docs/kvr.md 2): a free unit with the
+ * block's committed revision read in, shared with no other mapping, so
+ * that what the owner writes next never shows through it. NONE with *err
+ * as unit_load. */
+static uint32_t unit_snapshot(uint32_t space, uint32_t index, int64_t* err) {
+    uint32_t u;
+    for (u = 0; u < UNITS && units[u].space != NONE; u++) {}
+    if (u == UNITS) {
+        *err = SYS_E_FULL;
+        return NONE;
+    }
+    if (store_block_read(space, index, unit_pages(u)) < 0) {
+        *err = SYS_E_IO;
+        return NONE;
+    }
+    memset(&units[u], 0, sizeof units[u]);
+    units[u].space = space;
+    units[u].index = index;
+    units[u].snapshot = 1;
     return u;
 }
 
@@ -140,6 +165,7 @@ static void window_release(struct cell* c, uint32_t w) {
     win->cap = 0;
     win->writable = 0;
     win->open = 0;
+    win->snapshot = 0;
 }
 
 void space_release_cap(struct cell* c, uint32_t cap_index) {
@@ -261,9 +287,10 @@ static uint32_t windows_run(struct cell* c, uint64_t count) {
 
 int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
     locked();
-    if ((s->e | s->f) != 0) {
+    if (s->f != 0 || (s->e & ~(uint64_t)SYS_SPACE_MAP_SNAPSHOT) != 0) {
         return SYS_E_INVALID;
     }
+    int snapshot = s->e != 0; /* the committed revision, read-only, pinned (docs/kvr.md 2) */
     struct cap* cap = cap_lookup(&c->caps, s->a, SYS_OBJ_SPACE);
     if (cap == NULL) {
         return SYS_E_INVALID;
@@ -292,7 +319,8 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
     int writable = (cap->rights & SYS_RIGHT_WRITE) != 0;
     for (uint64_t i = 0; i < count; i++) {
         int64_t  err = 0;
-        uint32_t u = unit_load(space, (uint32_t)(first + i), &err);
+        uint32_t u = snapshot ? unit_snapshot(space, (uint32_t)(first + i), &err)
+                              : unit_load(space, (uint32_t)(first + i), &err);
         if (u == NONE) {
             for (uint64_t k = 0; k < i; k++) { /* nothing of this call stays */
                 window_release(c, w0 + (uint32_t)k);
@@ -306,8 +334,9 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
         }
         windows[c->index][w].unit = u;
         windows[c->index][w].cap = ci;
-        windows[c->index][w].writable = (uint32_t)writable;
+        windows[c->index][w].writable = (uint32_t)(writable && !snapshot);
         windows[c->index][w].open = 0;
+        windows[c->index][w].snapshot = (uint32_t)snapshot;
         units[u].maps++;
     }
     struct sys_space_info info = {
@@ -510,6 +539,30 @@ static void commit_write(const uint32_t* spaces, uint32_t n) {
     }
 }
 
+/* Every cell with a snapshot window onto one of these spaces hears that
+ * it committed (docs/kvr.md 2): one REVISION per space per cell, naming
+ * the cell's handle to the space. */
+static void revision_notify(const uint32_t* spaces, uint32_t n, uint64_t generation) {
+    _Static_assert(SYS_TX_SPACES_MAX <= 64, "a bit per space of a transaction");
+    for (uint32_t k = 0; k < sv_cell_count; k++) {
+        struct cell* c = &sv_cells[k];
+        uint64_t     told = 0; /* a bit per space of the transaction */
+        for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
+            struct window* win = &windows[k][w];
+            if (win->unit == NONE || !win->snapshot) {
+                continue;
+            }
+            for (uint32_t i = 0; i < n; i++) {
+                if (spaces[i] == units[win->unit].space && (told & (SYS_U64(1) << i)) == 0) {
+                    told |= SYS_U64(1) << i;
+                    cell_revision(
+                        c, (uint64_t)cap_handle(&c->caps, &c->caps.slots[win->cap]), generation);
+                }
+            }
+        }
+    }
+}
+
 int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
     locked();
     if ((s->c | s->d | s->e | s->f) != 0 || (s->flags & ~(uint32_t)SYS_COMMIT_SYNC) != 0) {
@@ -530,6 +583,7 @@ int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
     }
     commit_write(spaces, n);
     int64_t generation = store_tx_end();
+    revision_notify(spaces, n, (uint64_t)generation);
     if ((s->flags & SYS_COMMIT_SYNC) != 0) {
         generation = (int64_t)sv_flush(); /* on the drive before the doorbell returns */
     } else if (revisions != 0) {

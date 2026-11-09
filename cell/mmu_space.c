@@ -111,23 +111,41 @@ uint64_t cell_space_reserve(int64_t handle, uint64_t count) {
 /* Blocks [first, first + count) of the handle's space at va, inside a run
  * reserved for the handle, with the handle's rights: 0, or sv's error,
  * with nothing mapped. info, when not NULL, receives sv's report. */
-int64_t cell_space_map_at(
-    int64_t handle, uint64_t first, uint64_t count, uint64_t va, struct sys_space_info* info) {
+/* The map, live (flags 0) or a snapshot (SYS_SPACE_MAP_SNAPSHOT), whose
+ * entries are read-only whatever the rights, as sv's windows are. */
+static int64_t map_at(
+    int64_t                handle,
+    uint64_t               first,
+    uint64_t               count,
+    uint64_t               va,
+    struct sys_space_info* info,
+    uint64_t               flags) {
     cell_assert(count != 0 && va >= SYS_SPACE_VA && va % SYS_BLOCK_SIZE == 0);
     uint64_t s0 = (va - SYS_SPACE_VA) / SYS_BLOCK_SIZE;
     cell_assert(s0 + count <= SYS_SPACE_SLOTS);
     for (uint64_t i = 0; i < count; i++) {
         cell_assert(slot_handle[s0 + i] == handle && *entry_at(va + i * SYS_BLOCK_SIZE) == 0);
     }
-    int64_t r = hcall(SYS_OP_SPACE_MAP, (uint64_t)handle, first, count, IPA(&map_info), 0, 0);
+    int64_t r = hcall(SYS_OP_SPACE_MAP, (uint64_t)handle, first, count, IPA(&map_info), flags, 0);
     if (r < 0) {
         return r;
     }
-    cell_space_install(va, (uint64_t)r, count, map_info.rights);
+    uint64_t rights = flags != 0 ? map_info.rights & ~(uint64_t)SYS_RIGHT_WRITE : map_info.rights;
+    cell_space_install(va, (uint64_t)r, count, rights);
     if (info != NULL) {
         *info = map_info;
     }
     return 0;
+}
+
+int64_t cell_space_map_at(
+    int64_t handle, uint64_t first, uint64_t count, uint64_t va, struct sys_space_info* info) {
+    return map_at(handle, first, count, va, info, 0);
+}
+
+int64_t cell_space_snapshot_at(
+    int64_t handle, uint64_t first, uint64_t count, uint64_t va, struct sys_space_info* info) {
+    return map_at(handle, first, count, va, info, SYS_SPACE_MAP_SNAPSHOT);
 }
 
 void* cell_space_map(int64_t handle, uint64_t first, uint64_t count) {

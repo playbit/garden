@@ -113,6 +113,9 @@ flowchart LR
   fresh Garden needs no key to be carried by hand; a puller whose tree
   has another key is refused, since the trees could never agree on shape
   or hash.
+- **Collect mode** (K4, docs/kvr.md 4): the same walk and decisions with
+  no writer, every leaf that wins handed to the embedder, which applies
+  it where the puller cannot write: another cell's store.
 - **Work.** A node the puller has with the same hash and the same extent
   as the sender's is a subtree proved identical and skipped; every other
   remote node's members are fetched. Remote chunks partition the key

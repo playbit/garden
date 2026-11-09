@@ -1,0 +1,116 @@
+/* apps/revision: the writer of docs/kvr.md 7 (acceptance 1), beside
+ * apps/revreader. Its default store is the subject: it commits round 0,
+ * tells the reader the store's id, and then, ten times, writes the next
+ * round into the live store without committing it and asks the reader to
+ * check that a snapshot shows the committed round, not the live one; the
+ * reader's OK lets it commit, which is a REVISION to the reader. DONE at
+ * the end, after which the reader ends the run with a fault. */
+#include "cell/cell.h"
+
+#define ROUNDS 10
+#define FILL   (256 * 1024) /* a value per round: the store grows across blocks */
+#define SAY(s) cell_write(s, sizeof s - 1)
+#define STR(s) (const uint8_t*)(s), (uint32_t)(sizeof(s) - 1)
+#define EXPECT(cond, what) \
+    do {                   \
+        if (!(cond)) {     \
+            fail(what);    \
+        }                  \
+    } while (0)
+
+static struct kv* s;
+static int64_t    peer;
+static uint8_t    fill[FILL];
+
+static void fail(const char* what) {
+    SAY("revision: FAILED: ");
+    uint64_t n = 0;
+    while (what[n] != 0) {
+        n++;
+    }
+    cell_write(what, n);
+    SAY("\n");
+    cell_exit(1);
+}
+
+static void put_u64(uint64_t v) {
+    char     buf[20];
+    uint64_t i = sizeof buf;
+    do {
+        buf[--i] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v != 0);
+    cell_write(buf + i, sizeof buf - i);
+}
+
+static void le64(uint8_t out[8], uint64_t v) {
+    for (uint32_t i = 0; i < 8; i++) {
+        out[i] = (uint8_t)(v >> (8 * i));
+    }
+}
+
+/* The next message from the reader, other events passed over. */
+static const struct sys_event* next_message(void) {
+    for (;;) {
+        const struct sys_event* e = cell_event_wait();
+        if (e->kind == SYS_EVENT_MESSAGE && (int64_t)e->endpoint == peer) {
+            return e;
+        }
+        cell_event_done();
+    }
+}
+
+/* A message of an 8-byte tag and 8 bytes. */
+static void send_word(const char tag[8], uint64_t v) {
+    uint8_t msg[16];
+    memcpy(msg, tag, 8);
+    le64(msg + 8, v);
+    EXPECT(cell_msg_send(peer, msg, sizeof msg, 0, 0) == 0, "a message to the reader");
+}
+
+/* Round r into the live store, committed in memory only: "round" and a
+ * fill of 256 KiB that makes the store grow. */
+static void put_round(uint64_t r) {
+    int64_t w = kv_begin_write(s, 0);
+    EXPECT(w == KV_WRITER, "the writer");
+    uint8_t v[8];
+    le64(v, r);
+    EXPECT(kv_put(s, w, STR("round"), v, sizeof v) == 0, "the round's put");
+    for (uint32_t i = 0; i < FILL; i++) {
+        fill[i] = (uint8_t)(r + i);
+    }
+    uint8_t key[6] = { 'f', 'i', 'l', 'l', (uint8_t)('0' + r / 10 % 10), (uint8_t)('0' + r % 10) };
+    EXPECT(kv_put(s, w, key, sizeof key, fill, FILL) == 0, "the fill's put");
+    EXPECT(kv_commit(s, w) > 0, "the round commits in memory");
+}
+
+void cell_main(const struct sys_boot_info* boot) {
+    peer = (int64_t)boot->boot_cap;
+    EXPECT(peer > 0, "the boot Channel to apps/revreader");
+    s = cell_store();
+    int64_t  handle = cell_store_handle();
+    uint64_t id[2];
+    cell_store_id(id);
+    put_round(0);
+    EXPECT(cell_commit(&handle, 1, 0) > 0, "round 0 commits");
+    uint8_t msg[24];
+    memcpy(msg, "revisnID", 8);
+    le64(msg + 8, id[0]);
+    le64(msg + 16, id[1]);
+    EXPECT(cell_msg_send(peer, msg, sizeof msg, 0, 0) == 0, "the id to the reader");
+    for (uint64_t i = 0; i < ROUNDS; i++) {
+        put_round(i + 1); /* the live store is a round ahead of the drive */
+        send_word("revisnCK", i);
+        const struct sys_event* e = next_message();
+        EXPECT(e->size == 16 && memcmp(e->payload, "revisnOK", 8) == 0, "the reader's OK");
+        uint64_t ok = 0;
+        memcpy(&ok, e->payload + 8, 8);
+        EXPECT(ok == i, "the OK is for this check");
+        cell_event_done();
+        EXPECT(cell_commit(&handle, 1, 0) > 0, "the next round commits"); /* a REVISION */
+    }
+    send_word("revisnDN", ROUNDS);
+    SAY("revision: ");
+    put_u64(ROUNDS);
+    SAY(" rounds committed with the live store a round ahead, each checked at its revision\n");
+}

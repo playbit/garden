@@ -42,9 +42,24 @@
 #define KVTS_E_PEER  (-82) /* the peer said ERROR */
 #define KVTS_E_STATE (-83) /* a call out of order */
 
-/* A session's state: WORKING while frames go back and forth. */
+/* A session's state: WORKING while frames go back and forth. LEAF is the
+ * puller's in collect mode (docs/kvr.md 4): a leaf that wins waits in
+ * p->leaf for the embedder, and kvts_pull_resume goes on. */
 #define KVTS_WORKING 1
 #define KVTS_DONE    2
+#define KVTS_LEAF    3
+
+/* A leaf handed to the embedder in collect mode: pointers into the frame,
+ * good until kvts_pull_resume. */
+struct kvts_leaf {
+    const uint8_t* key;
+    const uint8_t* value;
+    const uint8_t* hash; /* the leaf's, SHA256_SIZE bytes: the tie-breaker */
+    uint32_t       key_len;
+    uint32_t       value_len;
+    uint32_t       tombstone;
+    uint64_t       clock;
+};
 
 /* A branch member kept by the puller: a node of the sender's at some level. */
 struct kvts_member {
@@ -101,6 +116,12 @@ struct kvts_pull {
     uint32_t          sender_levels;
     uint64_t          sender_clock;
     uint32_t          depth;
+    uint32_t          collect; /* collect mode: no writer, the leaves handed over (docs/kvr.md 4) */
+    uint32_t          paused;  /* a frame waits in io.in, stopped at a leaf the embedder has */
+    uint32_t          m_i;     /* where the frame goes on: the member and its offset */
+    uint32_t          m_n;
+    struct kvt_key    m_prev; /* the member before it, for the order check */
+    struct kvts_leaf  leaf;
     struct kvts_frame st[KVT_LEVELS_MAX + 1];
     struct kvts_io    io;
 };
@@ -135,14 +156,27 @@ struct kvts_serve {
  * KV_E_BUSY, the store's errors. */
 int64_t kvts_pull_begin(
     struct kvts_pull* p, struct kvt* t, uint32_t root, uint64_t now_ms, uint64_t replica_id);
+/* The same pull in collect mode (docs/kvr.md 4): t attached to a store
+ * opened for reading, no writer, and every leaf that wins handed to the
+ * embedder instead of written: kvts_pull_status says KVTS_LEAF, the leaf
+ * is in p->leaf, and kvts_pull_resume goes on once it is taken. A bare
+ * root gets the snapshot the same way, the sender's key and branch factor
+ * in p->sender_key and p->sender_bf for the embedder to adopt. In this
+ * mode the embedder feeds whole frames, one per kvts_pull_in. */
+int64_t kvts_pull_begin_collect(
+    struct kvts_pull* p, struct kvt* t, uint32_t root, uint64_t now_ms, uint64_t replica_id);
 /* Bytes from the peer, any number: the walk runs as far as they allow.
  * 0, or the error that ended the session, which kvts_pull_status says too. */
 int64_t kvts_pull_in(struct kvts_pull* p, const uint8_t* bytes, uint32_t len);
+/* Collect mode, after KVTS_LEAF: the leaf is taken, the frame goes on. 0,
+ * or the error that ended the session. */
+int64_t kvts_pull_resume(struct kvts_pull* p);
 /* Bytes to send, as many as fit cap: their count, 0 when nothing is pending. */
 uint32_t kvts_pull_out(struct kvts_pull* p, uint8_t* buf, uint32_t cap);
 int64_t  kvts_pull_status(const struct kvts_pull* p);
 /* The end: the transaction committed when the session is DONE, the count
- * applied; otherwise aborted, with the error. The reader is closed. */
+ * applied, or handed over in collect mode; otherwise aborted, with the
+ * error. The reader is closed. */
 int64_t kvts_pull_finish(struct kvts_pull* p);
 
 /* ---- The server (docs/kvts.md 4) --------------------------------------------- */

@@ -156,6 +156,11 @@
  * one flag at SPACE_CREATE: stored for sync (docs/store.md); nothing reads
  * it in M2. */
 #define SYS_SPACE_SYNCED 0x1
+/* SPACE_MAP's e (docs/kvr.md 2): the blocks at their committed revision,
+ * read-only whatever the handle's rights and pinned there, each in a pool
+ * unit of its own; 0 maps the live blocks. SYS_EVENT_REVISION says when
+ * the space commits a newer one. */
+#define SYS_SPACE_MAP_SNAPSHOT 0x1
 /* The largest space a cell may map at once: every window it has. */
 #define SYS_SPACE_BLOCKS_MAX 2048
 /* Where mapped blocks appear in a cell: 2048 windows of one block from 4 GiB,
@@ -421,12 +426,15 @@
                                   /* when no space has that id.                */
 #define SYS_OP_SPACE_MAP 13       /* a = handle, b = first block, c = count,   */
                                   /* d = IPA of a struct sys_space_info that   */
-                                  /* sv fills. result = IPA of the first of    */
-                                  /* count windows, back to back, with the     */
-                                  /* handle's rights; SYS_E_INVALID when the   */
-                                  /* handle already maps one of the blocks or  */
-                                  /* the range is outside the space; SYS_E_IO  */
-                                  /* when a block's revisions fail their hash. */
+                                  /* sv fills, e = SYS_SPACE_MAP_SNAPSHOT or 0. */
+                                  /* result = IPA of the first of count        */
+                                  /* windows, back to back, with the handle's  */
+                                  /* rights, or read-only at the committed     */
+                                  /* revision with SNAPSHOT (docs/kvr.md 2);   */
+                                  /* SYS_E_INVALID when the handle already     */
+                                  /* maps one of the blocks or the range is    */
+                                  /* outside the space; SYS_E_IO when a        */
+                                  /* block's revisions fail their hash.        */
 #define SYS_OP_SPACE_GROW 14      /* a = handle (WRITE), b = blocks to add, at */
                                   /* least 1. result = the new block count, or */
                                   /* SYS_E_FULL past SYS_SPACE_BLOCKS_MAX.     */
@@ -736,6 +744,11 @@ struct sys_event {
     #define SYS_EVENT_INPUT 4     /* a person did something (docs/m5.md 3):         */
                                   /* endpoint and cap 0, size 32, the payload a    */
                                   /* struct sys_input                              */
+    #define SYS_EVENT_REVISION 5  /* a space the cell maps as a snapshot committed a    */
+                                  /* newer revision (docs/kvr.md 2): endpoint and cap   */
+                                  /* 0, size 16, the payload the cell's handle to the   */
+                                  /* space and the generation now current, one event    */
+                                  /* per commit, the newest when several are pending    */
 
 _Static_assert(sizeof(struct sys_boot_info) == 88, "boot info is 88 bytes");
 _Static_assert(sizeof(struct sys_boot_message) == 256, "a boot message is 256 bytes");

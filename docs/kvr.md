@@ -301,9 +301,39 @@ normal mode stays as it is, one transaction, for stores no cell holds.
 
 ## 9) Order of work
 
-1. `sv`: the snapshot mapping, `REVISION`, `SYS_E_BUSY` and the exclusion
-   rule; `apps/revision` and `apps/revreader`. Observable: acceptance 1.
+1. `sv`: the snapshot mapping and `REVISION`; `apps/revision` and
+   `apps/revreader`. Observable: acceptance 1. Done 2026-11-09. A
+   snapshot window's unit is its own, loaded from the extent, and
+   `unit_find` passes snapshot units over, so a live mapping made after
+   a snapshot of the same block gets a unit of its own too; the window is
+   never writable, so a store through it takes the path of a READ-only
+   capability's, the stage-1 fault in the cell. `REVISION` is queued per
+   cell with one entry per handle, the newest generation, and delivered
+   after FRAME and before the hand. The runtime's
+   `cell_kv_open_snapshot` maps block 0, then the rest, and compares the
+   two reports' generations: a commit between them is `KV_E_BUSY`, and
+   the caller closes the handle and opens the space again, which the
+   reader does in a bounded loop. The exclusion rule and `SYS_E_BUSY`
+   moved to step 3, where the replicator they are about exists to be
+   excluded and tested. Ten rounds: the reader saw every committed round
+   with the live store a round ahead, one `REVISION` per commit with a
+   rising generation, two blocks at the end, and the fault at
+   `SYS_SPACE_VA`.
 2. `lib/kvts.c`'s collect mode and its test. Observable: acceptance 2.
+   Done 2026-11-09. `kvts_pull_begin_collect` is `kvts_pull_begin` with
+   a flag: no writer, the key adopted for the leaf checks without
+   `kvt_init`, and a leaf that wins filling `p->leaf` and pausing the
+   frame, which stays in the input buffer until `kvts_pull_resume` runs
+   the same frame on from the member after it, so no leaf is copied and
+   nothing is bounded anew; `kvts_pull_status` says `KVTS_LEAF` while it
+   waits. In this mode the embedder feeds whole frames, one per call,
+   and bytes past a frame that paused are `KVTS_E_STATE`. The test's
+   owner copies each leaf into a batch of eight and applies the batch by
+   the owner's rule of section 5 in one merge transaction; over a copy
+   of the puller it gives the normal pull's root hash on every seed, a
+   bare root is handed every leaf and adopts the key the pull reported,
+   and two hundred rounds of hostile bytes into a collect puller hand no
+   leaf over.
 3. `apps/replicator`, `replicator=`, the boot messages, the rounds, the
    direct path; `apps/journal`; `run.sh` and `garden boot`. Observable:
    acceptance 3.

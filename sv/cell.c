@@ -164,6 +164,7 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->line_len = 0;
     c->frame_pending = 0;
     c->frame_pending_ns = 0;
+    c->revision_count = 0;
     c->input_move_pending = 0;
     c->input_head = 0;
     c->input_tail = 0;
@@ -479,6 +480,22 @@ static struct message* oldest_queued(struct cell* c, struct cap** holder) {
  * its cq_tail only grows, so one read of it is a safe bound, and the
  * barriers here pair with the runtime's (cell/hcall.c). A capability that
  * came along gets a slot here; a full table ends the cell. */
+/* The oldest REVISION pending into e, the rest moving up (docs/kvr.md 2). */
+static void revision_event(struct cell* c, struct sys_event* e) {
+    uint64_t v[2] = { c->revision_handle[0], c->revision_generation[0] };
+    e->endpoint = 0;
+    e->cap = 0;
+    e->size = sizeof v;
+    e->kind = SYS_EVENT_REVISION;
+    e->seq = 0;
+    memcpy(e->payload, v, sizeof v);
+    c->revision_count--;
+    for (uint32_t i = 0; i < c->revision_count; i++) { /* Bound: the table */
+        c->revision_handle[i] = c->revision_handle[i + 1];
+        c->revision_generation[i] = c->revision_generation[i + 1];
+    }
+}
+
 static void deliver(struct cell* c) {
     if (!sv_locked()) {
         sv_die("bug: delivery without the lock");
@@ -513,6 +530,11 @@ static void deliver(struct cell* c) {
             e->seq = 0;
             memcpy(e->payload, v, sizeof v);
             c->frame_pending = 0;
+            c->cq_head++;
+            continue;
+        }
+        if (c->revision_count != 0) { /* a space's new revision, before the hand and the apps */
+            revision_event(c, e);
             c->cq_head++;
             continue;
         }
@@ -660,6 +682,26 @@ void cell_committed(struct cell* c, uint64_t generation) {
         return;
     }
     c->committed_pending = generation;
+    deliver_and_wake(c);
+}
+
+void cell_revision(struct cell* c, uint64_t handle, uint64_t generation) {
+    if (c->state == CELL_DONE) {
+        return;
+    }
+    for (uint32_t i = 0; i < c->revision_count; i++) { /* Bound: the table */
+        if (c->revision_handle[i] == handle) {
+            c->revision_generation[i] = generation; /* one event, the newest revision */
+            deliver_and_wake(c);
+            return;
+        }
+    }
+    if (c->revision_count == SYS_CAP_SLOTS) {
+        sv_die("bug: more REVISION events pending than a cell has handles");
+    }
+    c->revision_handle[c->revision_count] = handle;
+    c->revision_generation[c->revision_count] = generation;
+    c->revision_count++;
     deliver_and_wake(c);
 }
 

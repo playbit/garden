@@ -497,17 +497,33 @@ int64_t kvts_pull_begin(
     return 0;
 }
 
+int64_t kvts_pull_begin_collect(
+    struct kvts_pull* p, struct kvt* t, uint32_t root, uint64_t now_ms, uint64_t replica_id) {
+    int64_t r = kvts_pull_begin(p, t, root, now_ms, replica_id);
+    if (r == 0) {
+        p->collect = 1;
+    }
+    return r;
+}
+
 /* The writer for what the pull brings, with the clock advanced over the
- * sender's; a root with no tree first adopts the sender's key. */
+ * sender's; a root with no tree first adopts the sender's key. In collect
+ * mode there is no writer: the key is adopted for the leaf checks, and
+ * the embedder makes the tree (docs/kvr.md 4). */
 static int64_t pull_writer(struct kvts_pull* p) {
     if (!p->had_tree) {
-        int64_t r = kvt_init(p->t, p->root, p->sender_key, p->replica_id, p->sender_bf);
-        if (r < 0) {
-            return r;
+        if (!p->collect) {
+            int64_t r = kvt_init(p->t, p->root, p->sender_key, p->replica_id, p->sender_bf);
+            if (r < 0) {
+                return r;
+            }
         }
         memcpy(p->my_key, p->sender_key, SHA256_SIZE);
         p->my_bf = p->sender_bf;
         p->had_tree = 1;
+    }
+    if (p->collect) {
+        return 0;
     }
     p->writer = kvt_begin_merge(p->t, p->root, p->now_ms, p->sender_clock);
     return p->writer < 0 ? p->writer : 0;
@@ -563,7 +579,8 @@ static void pull_root(struct kvts_pull* p, const uint8_t* b, uint32_t len) {
     pull_nodes(p);
 }
 
-/* A remote leaf against the local entry: written when it wins. */
+/* A remote leaf against the local entry: written when it wins, or in
+ * collect mode handed to the embedder, 1 returned: the frame pauses. */
 static int64_t pull_leaf(
     struct kvts_pull* p, const uint8_t* key, uint32_t klen, const uint8_t* entry, uint32_t elen) {
     struct kvt_entry remote;
@@ -583,6 +600,17 @@ static int64_t pull_leaf(
         if (!wins) {
             return 0;
         }
+    }
+    if (p->collect) { /* the embedder's now, until kvts_pull_resume */
+        p->leaf.key = key;
+        p->leaf.key_len = klen;
+        p->leaf.value = remote.value;
+        p->leaf.value_len = remote.value_len;
+        p->leaf.hash = remote.hash;
+        p->leaf.clock = remote.clock;
+        p->leaf.tombstone = remote.tombstone;
+        p->applied++;
+        return 1;
     }
     r = kvt_put_clocked(
         p->t, p->writer, key, klen, remote.value, remote.value_len, remote.clock, remote.tombstone);
@@ -693,7 +721,10 @@ static void pull_walk(struct kvts_pull* p) {
 }
 
 /* The members of the top frame's node arrived: branch members kept,
- * leaves decided at once. */
+ * leaves decided at once. In collect mode a leaf that wins pauses the
+ * frame, and kvts_pull_resume comes back here to go on from the member
+ * after it; the checks before the loop hold again, and f's counts are
+ * not touched by a leaf chunk, so running them again changes nothing. */
 static void pull_members(struct kvts_pull* p, const uint8_t* b, uint32_t len, int more) {
     if (len < 4 || b[1] != 0) {
         pull_fail(p, KVTS_E_FRAME);
@@ -719,7 +750,14 @@ static void pull_members(struct kvts_pull* p, const uint8_t* b, uint32_t len, in
         f->next = 0;
         f->more = more ? 1 : 0;
     }
-    for (uint32_t i = 0; i < count; i++) {
+    uint32_t i0 = 0;
+    if (p->paused) { /* collect mode: on from the member after the leaf taken */
+        i0 = p->m_i;
+        n = p->m_n;
+        prev = p->m_prev;
+        p->paused = 0;
+    }
+    for (uint32_t i = i0; i < count; i++) {
         if (n + 2 > len) {
             pull_fail(p, KVTS_E_FRAME);
             return;
@@ -767,6 +805,13 @@ static void pull_members(struct kvts_pull* p, const uint8_t* b, uint32_t len, in
                 return;
             }
             n += elen;
+            if (r > 0) { /* collect mode: the leaf is the embedder's; the frame waits */
+                p->paused = 1;
+                p->m_i = i + 1;
+                p->m_n = n;
+                p->m_prev = prev;
+                return;
+            }
         } else {
             struct kvts_member* m = &f->members[f->count++];
             m->len = klen;
@@ -821,6 +866,10 @@ int64_t kvts_pull_in(struct kvts_pull* p, const uint8_t* bytes, uint32_t len) {
     if (p == NULL || p->state != KVTS_WORKING) {
         return p == NULL ? KV_E_INVALID : p->error != 0 ? p->error : KVTS_E_STATE;
     }
+    if (p->paused) {
+        pull_fail(p, KVTS_E_STATE); /* bytes before the leaf was taken */
+        return p->error;
+    }
     for (uint32_t i = 0; i < len && p->state == KVTS_WORKING; i++) {
         if (p->io.in_len == KVTS_FRAME_MAX) {
             pull_fail(p, KVTS_E_FRAME);
@@ -836,8 +885,33 @@ int64_t kvts_pull_in(struct kvts_pull* p, const uint8_t* bytes, uint32_t len) {
         }
         if (whole) {
             pull_frame(p, p->io.in, size);
+            if (p->paused) { /* collect mode: the frame stays until the embedder resumes */
+                if (i + 1 != len) {
+                    pull_fail(p, KVTS_E_STATE); /* whole frames, one at a time, in this mode */
+                }
+                break;
+            }
             io_consume(&p->io, size);
         }
+    }
+    return p->state == KVTS_WORKING || p->state == KVTS_DONE ? 0 : p->error;
+}
+
+int64_t kvts_pull_resume(struct kvts_pull* p) {
+    if (p == NULL) {
+        return KV_E_INVALID;
+    }
+    if (p->state != KVTS_WORKING || !p->paused) {
+        return p->error != 0 ? p->error : KVTS_E_STATE;
+    }
+    uint32_t size;
+    if (io_whole(&p->io, &size) <= 0) {
+        pull_fail(p, KVTS_E_STATE); /* a bug: paused with no frame in hand */
+        return p->error;
+    }
+    pull_frame(p, p->io.in, size);
+    if (!p->paused) {
+        io_consume(&p->io, size);
     }
     return p->state == KVTS_WORKING || p->state == KVTS_DONE ? 0 : p->error;
 }
@@ -847,7 +921,13 @@ uint32_t kvts_pull_out(struct kvts_pull* p, uint8_t* buf, uint32_t cap) {
 }
 
 int64_t kvts_pull_status(const struct kvts_pull* p) {
-    return p == NULL ? KV_E_INVALID : p->error != 0 ? p->error : (int64_t)p->state;
+    if (p == NULL) {
+        return KV_E_INVALID;
+    }
+    if (p->error != 0) {
+        return p->error;
+    }
+    return p->paused ? KVTS_LEAF : (int64_t)p->state;
 }
 
 int64_t kvts_pull_finish(struct kvts_pull* p) {
@@ -869,6 +949,7 @@ int64_t kvts_pull_finish(struct kvts_pull* p) {
         r = KVTS_E_STATE;
     }
     p->writer = -1;
+    p->paused = 0;
     kv_end_read(p->t->s, p->reader);
     p->reader = -1;
     return r;

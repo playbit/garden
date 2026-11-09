@@ -135,6 +135,13 @@ uint64_t cell_space_reserve(int64_t handle, uint64_t count);
 int64_t  cell_space_map_at(
     int64_t handle, uint64_t first, uint64_t count, uint64_t va, struct sys_space_info* info);
 void cell_space_unmap(int64_t handle);
+/* The same mapping at the committed revision (docs/kvr.md 2): read-only
+ * whatever the handle's rights and pinned there; SYS_EVENT_REVISION on
+ * the completion queue says when the space committed a newer one, which
+ * a close of the handle, an open of the space by id and a map again
+ * show. */
+int64_t cell_space_snapshot_at(
+    int64_t handle, uint64_t first, uint64_t count, uint64_t va, struct sys_space_info* info);
 
 /* The key-value store (docs/kv.md; lib/kv.h; cell/kv.c). cell_kv_open
  * maps the space of handle whole at a run of KV_BLOCKS_MAX slots and opens
@@ -147,6 +154,13 @@ void cell_space_unmap(int64_t handle);
  * same transaction. */
 int64_t cell_kv_open(int64_t handle, struct kv* s);
 int64_t cell_kv_close(struct kv* s);
+/* The store at its committed revision, for reading (docs/kvr.md 2): the
+ * space mapped as a snapshot and opened read-only; cell_kv_open's errors,
+ * KV_E_READONLY for a store never committed, and KV_E_BUSY when a commit
+ * landed between the snapshot's two maps, after which the caller closes
+ * the handle, opens the space by id again and calls again. cell_kv_close
+ * closes it. */
+int64_t cell_kv_open_snapshot(int64_t handle, struct kv* s);
 
 /* The cell's default store (docs/kv.md 5): the space sv names by the image
  * as it names the heap, forked with it under fork=, given in the boot
@@ -157,6 +171,7 @@ int64_t cell_kv_close(struct kv* s);
  * under the same single-writer convention (docs/m2.md 1). */
 struct kv* cell_store(void);
 int64_t    cell_store_handle(void);
+void       cell_store_id(uint64_t id[2]); /* its space's id: another cell may open it */
 /* The default store as a tree (docs/kvt.md 5): the hash key and replica
  * id kvt_init takes, the key from the store's space id, which names the
  * same image's tree in every Garden, the replica id from the id and the

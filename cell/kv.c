@@ -47,6 +47,12 @@ int64_t cell_store_handle(void) {
     return store_handle;
 }
 
+void cell_store_id(uint64_t id[2]) {
+    (void)cell_store(); /* the id comes with the open */
+    id[0] = default_store_id[0];
+    id[1] = default_store_id[1];
+}
+
 /* The tree's hash key and replica id (docs/kvt.md 5, decision 12): the
  * key is SHA-256 of the store's space id, which sv made random and
  * unguessable, under a salt, so that the same image's store is one tree
@@ -85,6 +91,31 @@ int64_t cell_kv_open(int64_t handle, struct kv* s) {
     }
     if (r < 0) {
         cell_space_unmap(handle); /* the handle stays the caller's */
+    }
+    return r;
+}
+
+int64_t cell_kv_open_snapshot(int64_t handle, struct kv* s) {
+    uint64_t va = cell_space_reserve(handle, KV_BLOCKS_MAX);
+    if (va == 0) {
+        return SYS_E_FULL;
+    }
+    struct sys_space_info rest;
+    int64_t r = cell_space_snapshot_at(handle, 0, 1, va, &kv_info); /* block 0's report: the size */
+    if (r == 0 && kv_info.blocks > KV_BLOCKS_MAX) {
+        r = SYS_E_INVALID;
+    }
+    if (r == 0 && kv_info.blocks > 1) {
+        r = cell_space_snapshot_at(handle, 1, kv_info.blocks - 1, va + SYS_BLOCK_SIZE, &rest);
+        if (r == 0 && rest.generation != kv_info.generation) {
+            r = KV_E_BUSY; /* a commit between the two maps: two revisions, not one */
+        }
+    }
+    if (r == 0) {
+        r = kv_open(s, (void*)(uintptr_t)va, (uint32_t)kv_info.blocks, KV_BLOCKS_MAX, 0, handle);
+    }
+    if (r < 0) {
+        cell_space_unmap(handle);
     }
     return r;
 }

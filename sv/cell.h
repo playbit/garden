@@ -44,6 +44,12 @@ struct cell {
     uint32_t line_len;
     uint64_t frame_pending;    /* the frame a FRAME event must name; 0 for none */
     uint64_t frame_pending_ns; /* when it was shown */
+    /* REVISION events waiting (docs/kvr.md 2): one per snapshot handle,
+     * the newest generation, in the order they first came; at most one
+     * per capability, so the table never fills. */
+    uint64_t revision_handle[SYS_CAP_SLOTS];
+    uint64_t revision_generation[SYS_CAP_SLOTS];
+    uint32_t revision_count;
     /* The Input's holder (docs/m5.md 3): the latest move not yet delivered,
      * and a queue of the rest, oldest first, dropped from the front when full. */
     struct sys_input input_move;
@@ -108,6 +114,10 @@ void cell_committed(struct cell* c, uint64_t generation);
 /* A frame the cell presented is on screen (docs/m4.md 2): the
  * SYS_EVENT_FRAME event, like cell_committed. */
 void cell_frame(struct cell* c, uint64_t frame, uint64_t when_ns);
+/* A space c maps as a snapshot through handle committed generation
+ * (docs/kvr.md 2): one SYS_EVENT_REVISION per handle pending, with the
+ * newest generation, like cell_committed. Under the lock. */
+void cell_revision(struct cell* c, uint64_t handle, uint64_t generation);
 /* An input record for its holder c (docs/m5.md 3): a move replaces the one
  * pending, the rest queue; delivered as SYS_EVENT_INPUT, c woken. Under the lock. */
 void cell_input(struct cell* c, const struct sys_input* r);
