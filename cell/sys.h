@@ -591,11 +591,15 @@ struct sys_boot_info {
     uint64_t ram_ipa, ram_size;
     uint64_t ring_ipa, ring_size;
     uint64_t doorbell_ipa;
-    uint64_t boot_cap; /* the Channel endpoint sv gave this cell at boot, 0 if none */
-    uint64_t heap;     /* the cell's heap space, READ and WRITE (docs/m2.md 1) */
-    uint64_t store;    /* the cell's default store space, READ and WRITE, named by */
-                       /* the image as the heap is and forked with it; the runtime */
-                       /* maps it at the first cell_store() (docs/kv.md 5)         */
+    uint64_t boot_cap;    /* the Channel endpoint sv gave this cell at boot, 0 if none */
+    uint64_t heap;        /* the cell's heap space, READ and WRITE (docs/m2.md 1) */
+    uint64_t store;       /* the cell's default store space, READ and WRITE, named by */
+                          /* the image as the heap is and forked with it; the runtime */
+                          /* maps it at the first cell_store() (docs/kv.md 5)         */
+    uint64_t identity[2]; /* the store's identity (docs/store.md, the superblock),  */
+                          /* the same for every cell of a run: what tells this     */
+                          /* Garden's copy of a tree from another Garden's, in the */
+                          /* replica id (docs/kvt.md 5)                            */
 };
 
 struct sys_slot { /* 64 bytes */
@@ -733,7 +737,7 @@ struct sys_event {
                                   /* endpoint and cap 0, size 32, the payload a    */
                                   /* struct sys_input                              */
 
-_Static_assert(sizeof(struct sys_boot_info) == 72, "boot info is 72 bytes");
+_Static_assert(sizeof(struct sys_boot_info) == 88, "boot info is 88 bytes");
 _Static_assert(sizeof(struct sys_boot_message) == 256, "a boot message is 256 bytes");
 _Static_assert(sizeof(struct sys_inspect_cell) == 256, "a cell's inspection is 256 bytes");
 _Static_assert(sizeof(struct sys_inspect_cap) == 48, "a capability's inspection is 48 bytes");

@@ -20,10 +20,14 @@ static int64_t   store_handle;
 static struct kv default_store;
 static int       default_store_open;
 static uint64_t  default_store_id[2]; /* the space's id, from the map's report */
+static uint64_t  identity[2];         /* the store's (docs/store.md), from the boot info */
 
-void cell_store_init(int64_t handle) {
+void cell_store_init(int64_t handle, const uint64_t store_identity[2]) {
     cell_assert(handle > 0 && store_handle == 0);
+    cell_assert(store_identity[0] != 0 || store_identity[1] != 0); /* sv draws a nonzero one */
     store_handle = handle;
+    identity[0] = store_identity[0];
+    identity[1] = store_identity[1];
 }
 
 struct kv* cell_store(void) {
@@ -43,18 +47,22 @@ int64_t cell_store_handle(void) {
     return store_handle;
 }
 
-/* The tree's hash key and replica id from the store's space id, which sv
- * made random and unguessable (docs/kvt.md decision 12): SHA-256 of the
- * id under a salt for each, the replica id the hash's first word. */
+/* The tree's hash key and replica id (docs/kvt.md 5, decision 12): the
+ * key is SHA-256 of the store's space id, which sv made random and
+ * unguessable, under a salt, so that the same image's store is one tree
+ * in every Garden; the replica id is the first word of SHA-256 of the id,
+ * another salt and the store's identity, so that two Gardens holding that
+ * tree are two replicas of it. */
 void cell_store_tree_key(uint8_t hash_key[SHA256_SIZE], uint64_t* replica_id) {
     (void)cell_store(); /* the id comes with the open */
-    uint8_t in[16 + 24];
+    uint8_t in[16 + 24 + 16];
     uint8_t out[SHA256_SIZE];
     memcpy(in, default_store_id, 16);
     memcpy(in + 16, "garden tree key", 15);
     sha256(in, 31, hash_key);
     memcpy(in + 16, "garden tree replica id", 22);
-    sha256(in, 38, out);
+    memcpy(in + 38, identity, 16);
+    sha256(in, 54, out);
     memcpy(replica_id, out, 8);
 }
 

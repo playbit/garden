@@ -52,7 +52,7 @@ int64_t inspect_cells(uint8_t* dst, uint64_t size) {
         if (c == sv_display_holder) {
             r.flags |= SYS_INSPECT_HOLDS_DISPLAY | SYS_INSPECT_HOLDS_INPUT;
         }
-        if (c == sv_agent_cell) {
+        if (c == sv_gateway_cell) {
             r.flags |= SYS_INSPECT_HOLDS_SYSTEM;
         }
         if (c->client) {

@@ -1068,6 +1068,51 @@ static int64_t clock_receive(uint64_t local, uint64_t remote, uint64_t pt_ms, ui
     return 0;
 }
 
+int64_t kvt_begin_merge(struct kvt* t, uint32_t root, uint64_t now_ms, uint64_t remote_clock) {
+    if (t->w.open) {
+        return KV_E_BUSY;
+    }
+    int64_t w = kv_begin_write(t->s, root);
+    if (w < 0) {
+        return w;
+    }
+    int64_t r = meta_read(t, w, &t->w.meta);
+    if (r == 0) {
+        r = clock_receive(t->w.meta.clock, remote_clock, now_ms, &t->w.clock);
+    }
+    if (r < 0) {
+        kv_abort(t->s, w);
+        return r;
+    }
+    t->w.open = 1;
+    t->w.root = root;
+    return w;
+}
+
+int kvt_leaf_check(
+    struct kvt*       t,
+    const uint8_t     hash_key[SHA256_SIZE],
+    const uint8_t*    key,
+    uint32_t          key_len,
+    const uint8_t*    entry,
+    uint32_t          entry_len,
+    struct kvt_entry* e) {
+    if (key_len == 0 || key_len > KVT_KEY_MAX || !leaf_parse(entry, entry_len, e)) {
+        return 0;
+    }
+    leaf_hash(
+        t,
+        hash_key,
+        key,
+        key_len,
+        (uint8_t)(e->tombstone ? KVT_TOMBSTONE : 0),
+        e->clock,
+        e->value,
+        e->value_len,
+        t->hash2);
+    return memcmp(t->hash2, e->hash, SHA256_SIZE) == 0;
+}
+
 /* Whether b wins over a: the higher clock, else the higher hash. */
 static int wins(const struct kvt_entry* a, const struct kvt_entry* b) {
     if (b->clock != a->clock) {
@@ -1100,25 +1145,13 @@ int64_t kvt_merge(
         w = kvt_diff_begin(t, rd, rs, d);
     }
     if (w == 0) {
-        w = kv_begin_write(t->s, dst_root);
-    }
-    if (w == KV_WRITER) {
-        int64_t r = meta_read(t, w, &t->w.meta);
-        if (r == 0) {
-            r = clock_receive(t->w.meta.clock, ms.clock, now_ms, &t->w.clock);
-        }
-        if (r < 0) {
-            kv_abort(t->s, w);
-            w = r;
-        }
+        w = kvt_begin_merge(t, dst_root, now_ms, ms.clock);
     }
     if (w != KV_WRITER) {
         kv_end_read(t->s, rd);
         kv_end_read(t->s, rs);
         return w;
     }
-    t->w.open = 1;
-    t->w.root = dst_root;
     int64_t applied = 0;
     int64_t r;
     while ((r = kvt_diff_next(t, d)) == 0) {

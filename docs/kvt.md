@@ -187,8 +187,9 @@ a `kv_begin_read`, the tree writer is the one `kv_begin_write`, and
   root becomes a tree, in a transaction of its own that writes the meta
   entry with a zero clock. `KV_E_INVALID` when the root has entries or is
   a tree already; `KV_E_BUSY` when the writer is open. The embedder
-  derives a hash key and a replica id for the default store from the
-  store's space id, which `sv` made random (decision 12).
+  derives a hash key for the default store from the store's space id,
+  which `sv` made random, and a replica id from the id and the store's
+  identity (decision 12).
 - **`kvt_info(t, txn, &info)`**: the meta fields and the root hash of
   the tree the transaction reads; `KV_E_INVALID` for a root that is not a
   tree.
@@ -319,8 +320,9 @@ sequenceDiagram
   megabyte of scratch to join them. Its caller is `kvt_put`; the model
   test covers it beside `kv_put`.
 - **`cell/kv.c`**: `cell_store_tree_key(hash_key, &replica_id)` derives
-  a hash key and a replica id from the default store's space id for
-  `kvt_init`, and `cell_time()` is the op. The app owns its `struct kvt`
+  the hash key from the default store's space id, and the replica id
+  from the id and the store's identity (docs/store.md, the superblock;
+  docs/kvts.md decision 11), for `kvt_init`; `cell_time()` is the op. The app owns its `struct kvt`
   and attaches it to a store with `kvt_attach(t, s)`.
 - **`build.sh`**: `lib/kvt.c` joins `lib/kv.c` in the cell runtime and in
   a second Mac test, `_build/kvttest` from `lib/test/kvt_test.c`, run on
@@ -486,7 +488,11 @@ was considered is in parentheses.
     derives both from its store's space id.** `sv` made the id random
     and unguessable, there is no randomness op yet, and a fork copies the
     key with the meta entry, so forks agree without one. (A randomness
-    op: docs/concurrency.md 5.2 wants one eventually; not for this.)
+    op: docs/concurrency.md 5.2 wants one eventually; not for this.) K3
+    found that two Gardens running one image share the store id, so the
+    replica id mixes in the store's identity as well (docs/kvts.md
+    decision 11); the key stays the id's alone, which is what makes
+    their two stores one tree.
 13. **`kv_put2` in K1**, a two-part value, so that a leaf of any size is
     written without a megabyte of scratch. (A `KVT_VALUE_MAX` of 64 KiB
     and a buffer: a limit the map does not have, for a buffer.)

@@ -19,6 +19,12 @@
  * device, and loads the newest table that verifies. Prints what it found.
  * Any failure is fatal: the Garden image always has a store. */
 void store_open(const char* path, uint64_t hwcap);
+/* The store's identity: 16 random bytes drawn when it was formatted (or at
+ * its first open since the field exists), never changed; every cell of a
+ * run gets them in its boot info. Nonzero. */
+void store_identity(uint64_t id[2]);
+/* 16 random bytes from the kernel, nonzero: an id for a space or a store. */
+void store_random_id(uint64_t id[2]);
 
 /* ---- Spaces (docs/m2.md 1) -------------------------------------------- */
 

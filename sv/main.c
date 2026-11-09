@@ -22,7 +22,7 @@
  * non-zero cell exit code, or 0.
  */
 #include "cell/sys.h"
-#include "sv/agent.h"
+#include "sv/port.h"
 #include "sv/cap.h"
 #include "sv/cell.h"
 #include "sv/display.h"
@@ -232,9 +232,7 @@ int sv_locked(void) {
 static int64_t  epoll_fd;
 static int64_t  tick_fd;
 static int      flush_due; /* a transaction without SYNC is not on the drive yet */
-struct cell*    sv_agent_cell;
-uint32_t        sv_agent_endpoint = UINT32_MAX;
-uint32_t        sv_agent_port_endpoint = UINT32_MAX;
+struct cell*    sv_gateway_cell;
 static uint32_t gateway_endpoint = UINT32_MAX; /* the gateway's boot endpoint: EXITED goes here */
 static int64_t  sv_pid;                        /* the thread group, for tgkill */
 static int      display_stays; /* a gateway loads cells: the compositor stays with none */
@@ -454,13 +452,35 @@ static void give_gateway(struct cell* c) {
     {
         sv_die("bug: the gateway's INPUT message does not fit the queue");
     }
-    sv_agent_cell = c;
-    sv_agent_endpoint = p1;
-    sv_agent_port_endpoint = p0;
+    sv_gateway_cell = c;
     gateway_endpoint = b1;
+    port_bind(PORT_AGENT, c, p1, p0);
     print_str(SV_STDERR, "sv: cell ");
     print_u64(SV_STDERR, c->index);
     print_str(SV_STDERR, " is the gateway: the agent port, the System and the Input\n");
+}
+
+/* The peer (docs/kvts.md 5): the cell peer=<cell> names holds, as its boot
+ * capability, its end of a Channel whose other end is the peer port, with
+ * SEND and RECV, as a cell holds the boot Channel to another cell: what
+ * the other Garden sends arrives as messages on it, and what the cell
+ * sends on it goes to the other Garden. */
+static void give_peer(struct cell* c) {
+    if (objects_free_count() < 2 || cap_free_count(&c->caps) < 1) {
+        sv_die("no room for the peer Channel");
+    }
+    uint32_t p0; /* the port's end: what the cell sends there goes out */
+    uint32_t p1; /* the cell's end: the port's bytes queue here */
+    object_create_channel(&p0, &p1);
+    int64_t h = cap_alloc(&c->caps, p1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    if (h < 0) {
+        sv_die("no room for the peer Channel's capability");
+    }
+    cell_set_boot_cap(c, h);
+    port_bind(PORT_PEER, c, p1, p0);
+    print_str(SV_STDERR, "sv: cell ");
+    print_u64(SV_STDERR, c->index);
+    print_str(SV_STDERR, " holds the peer Channel: the other Garden, through the peer port\n");
 }
 
 int64_t sv_cell_start(const uint8_t* image, uint64_t size, const char* name, uint32_t flags) {
@@ -517,7 +537,7 @@ int64_t sv_cell_stop(uint64_t index) {
     }
     struct cell* c = &sv_cells[index];
     if ((c->state != CELL_RUNNABLE && c->state != CELL_WAITING) || c->stopping
-        || c == sv_display_holder || c == sv_agent_cell)
+        || c == sv_display_holder || c == sv_gateway_cell)
     {
         return SYS_E_INVALID;
     }
@@ -534,7 +554,7 @@ int64_t sv_cell_stop(uint64_t index) {
 }
 
 void sv_cell_exited(struct cell* c, int64_t code, uint32_t fault) {
-    if (sv_agent_cell == NULL || c == sv_agent_cell) {
+    if (sv_gateway_cell == NULL || c == sv_gateway_cell) {
         return;
     }
     struct sys_boot_message m;
@@ -552,7 +572,7 @@ void sv_cell_exited(struct cell* c, int64_t code, uint32_t fault) {
         print_str(SV_STDERR, "sv: the gateway's queue is full: an EXITED message dropped\n");
         return;
     }
-    cell_deliver(sv_agent_cell);
+    cell_deliver(sv_gateway_cell);
 }
 
 /* The tree object (docs/m6.md 6), when there are both a compositor and a
@@ -673,7 +693,7 @@ _Noreturn void sv_halt(void) {
     }
     display_report();
     input_report();
-    agent_report();
+    port_report();
     print_str(SV_STDERR, "sv: halt\n");
     sv_exit(0);
 }
@@ -706,7 +726,7 @@ void sv_cell_stopped(void) {
         if (waiting == 0) {
             display_report();
             input_report();
-            agent_report();
+            port_report();
             print_str(SV_STDERR, "sv: all cells exited\n");
             sv_exit(code < 0 ? SV_EXIT_CELL_DEAD : code); /* a fault or a stop ended the last */
         }
@@ -720,8 +740,9 @@ void sv_cell_stopped(void) {
         if (input_pending()) {
             return; /* a script has events to come, or a person has devices (docs/m5.md 3) */
         }
-        if (agent_pending()) {
-            return; /* the agent's port is open: the idle desktop waits for it (docs/m6.md 2) */
+        if (port_pending()) {
+            return; /* a port is open with its cell alive: the agent's records or another
+                       Garden's bytes may come (docs/m6.md 2, docs/kvts.md 5) */
         }
         print_str(
             SV_STDERR, "sv: deadlock: every live cell is waiting and no message is pending\n");
@@ -823,8 +844,21 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     if (gateway_word != NULL && gateway_cell == compositor_cell) {
         sv_die("gateway=: the gateway cannot be the compositor");
     }
-    if (gateway_word != NULL && !agent_open()) {
+    if (gateway_word != NULL && !port_open(PORT_AGENT)) {
         sv_die("gateway=: no agent port: run with agent=1");
+    }
+    /* peer=<cell>: that cell holds the Channel to the peer port, the other
+     * Garden (docs/kvts.md 5). */
+    const char* peer_word = env_value(envp, "peer=");
+    uint64_t    peer_cell = peer_word == NULL ? UINT64_MAX : parse_u64(peer_word, "peer=");
+    if (peer_word != NULL && peer_cell >= argc - 1) {
+        sv_die("peer=: no such cell");
+    }
+    if (peer_word != NULL && (peer_cell == compositor_cell || peer_cell == gateway_cell)) {
+        sv_die("peer=: the peer cannot be the compositor or the gateway");
+    }
+    if (peer_word != NULL && !port_open(PORT_PEER)) {
+        sv_die("peer=: no peer port: vzrun needs peer=<socket>");
     }
     display_stays = gateway_word != NULL;
     sv_cell_count = (uint32_t)(argc - 1);
@@ -842,20 +876,24 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
         if (gateway_cell == i) {
             give_gateway(&sv_cells[i]);
         }
+        if (peer_cell == i) {
+            give_peer(&sv_cells[i]);
+        }
     }
     if (compositor_word != NULL && gateway_word != NULL) {
         give_tree();
     }
     if (compositor_word != NULL) { /* every other cell is its client */
         for (uint32_t i = 0; i < sv_cell_count; i++) {
-            if (i != compositor_cell && i != gateway_cell) {
+            if (i != compositor_cell && i != gateway_cell && i != peer_cell) {
                 give_client(&sv_cells[i]);
             }
         }
     }
-    if (sv_cell_count >= 2 && compositor_word == NULL) {
+    if (sv_cell_count >= 2 && compositor_word == NULL && gateway_cell > 1 && peer_cell > 1) {
         /* The boot Channel (docs/m1.md 2.1, section 3): cell 0 holds
-         * endpoint 0 and cell 1 endpoint 1, each with SEND and RECV. */
+         * endpoint 0 and cell 1 endpoint 1, each with SEND and RECV, when
+         * neither holds a boot capability of a role already. */
         if (objects_free_count() < 2) {
             sv_die("no room for the boot channel");
         }
@@ -902,7 +940,7 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
                 on_display();
             } else if (
                 !input_readable((int64_t)events[i].data)
-                && !agent_readable((int64_t)events[i].data, events[i].events))
+                && !port_readable((int64_t)events[i].data, events[i].events))
             {
                 sv_die("bug: an event from a descriptor sv did not register");
             }

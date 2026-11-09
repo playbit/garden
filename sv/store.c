@@ -57,7 +57,8 @@ struct superblock { /* 4096 bytes */
     uint64_t blocks;
     uint8_t  table_hash[SHA256_SIZE];
     uint8_t  hash[SHA256_SIZE]; /* of the whole superblock with this field zero */
-    uint8_t  zero[SB_SIZE - 112];
+    uint64_t identity[2];       /* this store among stores: random, drawn at format */
+    uint8_t  zero[SB_SIZE - 128];
 };
 
 _Static_assert(sizeof(struct space_entry) == 64, "a space entry is 64 bytes");
@@ -65,6 +66,7 @@ _Static_assert(sizeof(struct block_entry) == 128, "a block entry is 128 bytes");
 _Static_assert(sizeof(struct table) == 540672, "a table slot is 540,672 bytes");
 _Static_assert(sizeof(struct superblock) == SB_SIZE, "a superblock is 4 KiB");
 _Static_assert(offsetof(struct superblock, hash) == 80, "the superblock's hash is at 80");
+_Static_assert(offsetof(struct superblock, identity) == 112, "the superblock's identity is at 112");
 _Static_assert(0x100000 + sizeof(struct table) <= SYS_BLOCK_SIZE, "the metadata fits extent 0");
 _Static_assert(
     STORE_EXTENTS_MAX >= 2 * STORE_BLOCKS_MAX, "a current and a parent revision for every entry");
@@ -89,7 +91,8 @@ static struct superblock sb;      /* the newest copy on disk */
 static uint32_t          sb_copy; /* 0 = A, 1 = B: the copy sb is */
 static uint32_t          space_count;
 static uint32_t          block_count;
-static uint64_t          generation; /* transactions so far; sb.generation is what is flushed */
+static uint64_t          generation;  /* transactions so far; sb.generation is what is flushed */
+static uint64_t          identity[2]; /* the store's, from its superblock or drawn at format */
 static uint16_t          extent_refs[STORE_EXTENTS_MAX + 1];    /* entries naming each extent */
 static uint8_t           extent_pending[STORE_EXTENTS_MAX + 1]; /* released, not durable yet */
 static uint32_t          extent_next = 1;                       /* where extent_alloc looks first */
@@ -199,6 +202,8 @@ static void sb_fill(struct superblock* s, uint32_t slot) {
     s->table_slot = slot;
     s->spaces = space_count;
     s->blocks = block_count;
+    s->identity[0] = identity[0];
+    s->identity[1] = identity[1];
     sha256(&table, sizeof table, s->table_hash);
     sha256(s, sizeof *s, s->hash);
 }
@@ -231,11 +236,30 @@ static void flush(void) {
 /* An all-zero device: an empty table in slot 0, both superblock copies at
  * generation 1. Set up so that the flush lands on slot 0 and copy A; then
  * copy B gets the same, and the next flush goes to slot 1 and copy B. */
+void store_random_id(uint64_t id[2]) {
+    uint8_t* p = (uint8_t*)id;
+    uint64_t got = 0;
+    for (uint32_t i = 0; i < 16 && got < 16; i++) { /* Bound: 16 turns, a byte each at least */
+        int64_t n = linux_getrandom(p + got, 16 - got);
+        if (n == -LINUX_EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            sv_die("getrandom failed");
+        }
+        got += (uint64_t)n;
+    }
+    if (got != 16 || (id[0] == 0 && id[1] == 0)) {
+        sv_die("getrandom did not give 16 bytes");
+    }
+}
+
 static void format(void) {
     memset(&table, 0, sizeof table);
     space_count = 0;
     block_count = 0;
     generation = 1;
+    store_random_id(identity);
     sb.table_slot = 1;
     sb_copy = 1;
     flush();
@@ -324,6 +348,13 @@ static int load(const struct superblock* s, uint32_t copy) {
     space_count = (uint32_t)s->spaces;
     block_count = (uint32_t)s->blocks;
     generation = s->generation;
+    identity[0] = s->identity[0];
+    identity[1] = s->identity[1];
+    if (identity[0] == 0 && identity[1] == 0) { /* a store from before the field had one */
+        store_random_id(identity);
+        table_changed = 1; /* the next flush writes it */
+        print_str(SV_STDERR, "sv: store: an identity drawn for a store that had none\n");
+    }
     return 1;
 }
 
@@ -396,6 +427,12 @@ void store_open(const char* path, uint64_t hwcap) {
     print_str(SV_STDERR, " blocks, ");
     print_u64(SV_STDERR, free_extent_count());
     print_str(SV_STDERR, " extents free\n");
+}
+
+void store_identity(uint64_t id[2]) {
+    require_store();
+    id[0] = identity[0];
+    id[1] = identity[1];
 }
 
 /* ---- Spaces ----------------------------------------------------------- */

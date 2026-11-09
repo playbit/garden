@@ -262,7 +262,17 @@ anywhere: no packages, no init system, no shell inside the image.
   listed, a merge both ways gives one hash again, the host's time printed
   as a date; the next boot finds the merged entries), `apps/kvtbench` (the
   tree's numbers of docs/kvt.md 7, acceptance 4; each run adds two stores
-  to the image). `name=value` words
+  to the image), `apps/kvsync` (two trees synced over a Channel,
+  docs/kvts.md 5: two of them with `fork=1`, the second on forks of heap
+  and store, say HELLO with their replica ids, the lower serves the
+  higher's pull and then pulls back, and both print one root hash over
+  6 entries, more on every boot; with `peer=<cell>` the cell's boot
+  capability is instead the Channel to another Garden through the peer
+  port, and `garden link` joins two instances booted with it),
+  `apps/kvsyncbench` (the sync's numbers of docs/kvts.md 7, acceptance
+  4: a snapshot of 10,000 entries, then pulls 10 and 1,000 apart, in
+  frames, bytes, round trips and time, over the boot Channel with
+  `fork=1` or through `garden link`; nothing committed). `name=value` words
   on `run.sh`'s line are `sv`'s options and go before the images, except
   `display=1` (or `display=<W>x<H>`), which is `vzrun`'s: the VM gets a
   display and a window on the Mac, and `sv` puts its first frame up
@@ -302,7 +312,15 @@ anywhere: no packages, no init system, no shell inside the image.
   (a cell from the image, without a reboot; `stop <cell>` ends it, a
   fault ends only its cell), `cells`, `caps <cell>`, `spaces` and `tree`
   (the inspector: sv's tables and the compositor's scene as records,
-  docs/m6.md 6), `test`, `console` and `halt` speak to it. `compositor=<cell>` gives that cell the Display, which
+  docs/m6.md 6), `test`, `console` and `halt` speak to it. `peer=<cell>`
+  gives that cell, as its boot capability, the Channel to the peer port,
+  a second console port that `vzrun` bridges to a socket (docs/kvts.md
+  5); `garden boot -n a gateway=0 peer=1 _build/apps/gateway.bin
+  _build/apps/kvsync.bin`, the same as `b`, then `garden link a b` copies
+  bytes between the two instances' peer sockets until a cell of each has
+  exited, and both print one root hash; an instance named `-n` runs on a
+  store image of its own, `_build/<name>.store.img`, made when missing.
+  `compositor=<cell>` gives that cell the Display, which
   it finds in the first message on its boot endpoint, and `frames=<n>`
   writes the first n presented frames to `_build/frames/<n>.png` with
   their hashes on the console. `apps/framebuffer` with `compositor=0` presents
@@ -364,7 +382,11 @@ anywhere: no packages, no init system, no shell inside the image.
   `_build/kvttest` from `lib/kvt.c` and `lib/test/kvt_test.c` the same
   way, the tree's model test of docs/kvt.md 6, with every fifth
   transaction rebuilt and compared byte for byte, forks diffed and
-  merged both ways; a library that fails either builds no app.
+  merged both ways; and `_build/kvtstest` from `lib/kvts.c` and
+  `lib/test/kvts_test.c`, the sync's model test of docs/kvts.md 6: two
+  stores in one process pulled both ways through a pipe that fragments
+  the bytes, the snapshot, the refusals and hostile frames; a library
+  that fails any of them builds no app.
 - **The app language:** `./build.sh` also builds `_build/lang` from `lang/`
   with the host clang and runs `lang/test.sh`, whose programs in
   `lang/test/` and the examples in `docs/lang.md` say what `lang fmt`,

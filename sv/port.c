@@ -1,0 +1,265 @@
+/* sv/port.c: the console ports (docs/m6.md 2, docs/kvts.md 5). A port is a
+ * character device of the console driver, /dev/vport<n>p<k>, on the device
+ * whose port 0 is the Mac's input (docs/vzrun.md 2): port 1 is the
+ * agent's, port 2 the peer's; vzrun bridges each to a Unix socket on the
+ * Mac. Reads are the main thread's: each read of up to SYS_MSG_MAX bytes
+ * is one message on the holder's endpoint, and a full queue pauses the
+ * reading until the holder drains it, so the port's own buffer is the
+ * back-pressure. Writes come from the holder's MSG_SEND on a cell's
+ * thread: what the port does not take at once waits in a ring of
+ * PORT_OUT_MAX bytes, which the main thread writes out when the port is
+ * writable again. */
+#include "sv/port.h"
+
+#include "cell/sys.h"
+#include "sv/cap.h"
+#include "sv/cell.h"
+#include "sv/linux.h"
+#include "sv/mem.h"
+#include "sv/print.h"
+#include "sv/sv.h"
+
+struct port {
+    int     open;
+    int64_t fd;
+    int     reading; /* EPOLLIN is armed: the holder's queue has room */
+    struct cell*
+             holder;   /* whose endpoint the bytes go to; NULL before the bind or after its exit */
+    uint32_t endpoint; /* the holder's end of the Channel */
+    uint32_t port_endpoint; /* the port's end: what is sent there goes out */
+    uint8_t  in[SYS_MSG_MAX];
+    uint8_t  out[PORT_OUT_MAX]; /* a ring: bytes waiting for the port */
+    uint64_t out_head;          /* the oldest waiting byte */
+    uint64_t out_len;
+    uint64_t in_bytes;
+    uint64_t out_bytes;
+    uint64_t pauses;
+};
+
+static struct port ports[PORT_COUNT]; /* zero: in .bss, not 8 MiB of .data */
+
+static const char* const port_names[PORT_COUNT] = { "agent", "peer" };
+
+static struct port* port_at(uint32_t which) {
+    if (which >= PORT_COUNT) {
+        sv_die("bug: no such port");
+    }
+    return &ports[which];
+}
+
+/* What the main thread's wait watches the port for. */
+static void interest(struct port* p) {
+    uint32_t events = 0;
+    if (p->reading) {
+        events |= LINUX_EPOLLIN;
+    }
+    if (p->out_len != 0) {
+        events |= LINUX_EPOLLOUT;
+    }
+    sv_watch_set(p->fd, events);
+}
+
+int port_open(uint32_t which) {
+    struct port* p = port_at(which);
+    if (p->open) {
+        sv_die("bug: a port opened twice");
+    }
+    for (uint32_t i = 0; i < 10; i++) { /* Bound: virtio devices 0 to 9, as sv/input.c looks */
+        char path[] = "/dev/vport0p0";
+        path[sizeof path - 4] = (char)('0' + i);
+        path[sizeof path - 2] = (char)('1' + which);
+        int64_t r = linux_openat(
+            LINUX_AT_FDCWD, path, LINUX_O_RDWR | LINUX_O_NONBLOCK | LINUX_O_CLOEXEC);
+        if (r == -LINUX_ENOENT || r == -LINUX_ENXIO) {
+            continue;
+        }
+        if (r < 0) {
+            sv_die("port: cannot open the console port");
+        }
+        p->open = 1;
+        p->fd = r;
+        p->endpoint = UINT32_MAX;
+        p->port_endpoint = UINT32_MAX;
+        sv_watch(p->fd);
+        print_str(SV_STDERR, "sv: port: ");
+        print_str(SV_STDERR, path + 5);
+        print_str(SV_STDERR, ": the ");
+        print_str(SV_STDERR, port_names[which]);
+        print_str(SV_STDERR, " port\n");
+        return 1;
+    }
+    return 0;
+}
+
+void port_bind(uint32_t which, struct cell* holder, uint32_t endpoint, uint32_t port_endpoint) {
+    struct port* p = port_at(which);
+    if (!p->open || p->holder != NULL || holder == NULL) {
+        sv_die("bug: a port bound while closed, bound already or to no cell");
+    }
+    p->holder = holder;
+    p->endpoint = endpoint;
+    p->port_endpoint = port_endpoint;
+    p->reading = 1;
+    interest(p);
+}
+
+void port_unbind(struct cell* c) {
+    for (uint32_t i = 0; i < PORT_COUNT; i++) {
+        struct port* p = &ports[i];
+        if (!p->open || p->holder != c) {
+            continue;
+        }
+        p->holder = NULL;
+        p->endpoint = UINT32_MAX;
+        p->port_endpoint = UINT32_MAX;
+        p->reading = 0;
+        interest(p);
+        print_str(SV_STDERR, "sv: port: the ");
+        print_str(SV_STDERR, port_names[i]);
+        print_str(SV_STDERR, " port's cell is gone: its bytes stay in the port\n");
+    }
+}
+
+/* What waits goes out while the port takes it. */
+static void flush_out(struct port* p) {
+    while (p->out_len != 0) { /* Bound: a write takes bytes or ends the loop */
+        uint64_t n = p->out_len;
+        if (p->out_head + n > PORT_OUT_MAX) {
+            n = PORT_OUT_MAX - p->out_head; /* up to the ring's end; the rest next time */
+        }
+        int64_t w = linux_write(p->fd, p->out + p->out_head, n);
+        if (w == -LINUX_EAGAIN) {
+            break;
+        }
+        if (w <= 0) {
+            sv_die("port: the console port could not be written");
+        }
+        p->out_head = (p->out_head + (uint64_t)w) % PORT_OUT_MAX;
+        p->out_len -= (uint64_t)w;
+        p->out_bytes += (uint64_t)w;
+    }
+    interest(p);
+}
+
+uint32_t port_of_endpoint(uint32_t endpoint) {
+    for (uint32_t i = 0; i < PORT_COUNT; i++) {
+        if (ports[i].open && ports[i].holder != NULL && ports[i].port_endpoint == endpoint) {
+            return i;
+        }
+    }
+    return PORT_COUNT;
+}
+
+int64_t port_send(uint32_t which, const uint8_t* bytes, uint64_t n) {
+    struct port* p = port_at(which);
+    if (!sv_locked()) {
+        sv_die("bug: a send to a port without the lock");
+    }
+    if (!p->open || p->holder == NULL) {
+        return SYS_E_INVALID;
+    }
+    if (n > PORT_OUT_MAX - p->out_len) {
+        return SYS_E_FULL;
+    }
+    uint64_t at = (p->out_head + p->out_len) % PORT_OUT_MAX;
+    uint64_t first = n;
+    if (at + first > PORT_OUT_MAX) {
+        first = PORT_OUT_MAX - at;
+    }
+    memcpy(p->out + at, bytes, first);
+    memcpy(p->out, bytes + first, n - first);
+    p->out_len += n;
+    flush_out(p);
+    return 0;
+}
+
+/* The port's bytes, a read at a time, each a message for the holder; a
+ * full queue pauses the reading until the holder drains it. */
+static void read_in(struct port* p) {
+    if (p->holder == NULL) {
+        sv_die("bug: a port read with no holder");
+    }
+    struct queue* q = object_queue(p->endpoint);
+    uint32_t      pushed = 0;
+    while (q->count < SYS_CHANNEL_DEPTH) { /* Bound: the queue's depth */
+        int64_t n = linux_read(p->fd, p->in, sizeof p->in);
+        if (n == -LINUX_EAGAIN || n == 0) {
+            break;
+        }
+        if (n < 0) {
+            sv_die("port: the console port could not be read");
+        }
+        if (queue_push(q, p->in, (uint64_t)n, 0, 0) < 0) {
+            sv_die("bug: a push into a queue with room failed");
+        }
+        p->in_bytes += (uint64_t)n;
+        pushed++;
+    }
+    if (pushed != 0) {
+        cell_deliver(p->holder);
+    }
+    if (q->count == SYS_CHANNEL_DEPTH && p->reading) {
+        p->reading = 0;
+        p->pauses++;
+        interest(p);
+    }
+}
+
+int port_readable(int64_t which, uint32_t events) {
+    for (uint32_t i = 0; i < PORT_COUNT; i++) {
+        struct port* p = &ports[i];
+        if (!p->open || p->fd != which) {
+            continue;
+        }
+        sv_lock();
+        if ((events & LINUX_EPOLLOUT) != 0) {
+            flush_out(p);
+        }
+        if ((events & LINUX_EPOLLIN) != 0 && p->reading) {
+            read_in(p);
+        }
+        sv_unlock();
+        return 1;
+    }
+    return 0;
+}
+
+void port_resume(struct cell* c) {
+    for (uint32_t i = 0; i < PORT_COUNT; i++) {
+        struct port* p = &ports[i];
+        if (!p->open || p->holder != c || p->reading) {
+            continue;
+        }
+        if (object_queue(p->endpoint)->count < SYS_CHANNEL_DEPTH) {
+            p->reading = 1;
+            interest(p);
+        }
+    }
+}
+
+int port_pending(void) {
+    for (uint32_t i = 0; i < PORT_COUNT; i++) {
+        if (ports[i].open && ports[i].holder != NULL) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void port_report(void) {
+    for (uint32_t i = 0; i < PORT_COUNT; i++) {
+        struct port* p = &ports[i];
+        if (!p->open) {
+            continue;
+        }
+        print_str(SV_STDERR, "sv: port: ");
+        print_str(SV_STDERR, port_names[i]);
+        print_str(SV_STDERR, ": ");
+        print_u64(SV_STDERR, p->in_bytes);
+        print_str(SV_STDERR, " bytes in, ");
+        print_u64(SV_STDERR, p->out_bytes);
+        print_str(SV_STDERR, " out, ");
+        print_u64(SV_STDERR, p->pauses);
+        print_str(SV_STDERR, " pauses\n");
+    }
+}

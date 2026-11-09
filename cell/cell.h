@@ -12,6 +12,7 @@
 #include "cell/sys.h"
 #include "lib/kv.h"
 #include "lib/kvt.h"
+#include "lib/kvts.h"
 
 /* The two builtins the compiler may call in freestanding code, and apps
  * may too, with memcmp (cell/mem.c). */
@@ -157,7 +158,9 @@ int64_t cell_kv_close(struct kv* s);
 struct kv* cell_store(void);
 int64_t    cell_store_handle(void);
 /* The default store as a tree (docs/kvt.md 5): the hash key and replica
- * id kvt_init takes, derived from the store's space id. */
+ * id kvt_init takes, the key from the store's space id, which names the
+ * same image's tree in every Garden, the replica id from the id and the
+ * store's identity, which tells the Gardens apart. */
 void cell_store_tree_key(uint8_t hash_key[SHA256_SIZE], uint64_t* replica_id);
 
 /* Data stacks (docs/lang.md 3, docs/stacks.md; cell/stack.c). A program
@@ -201,7 +204,7 @@ int64_t cell_stack_fault(uint64_t far);
  * the high half, at the windows from ipa, with rights. */
 extern int64_t cell_heap;
 void           cell_heap_init(int64_t handle);
-void           cell_store_init(int64_t handle);
+void           cell_store_init(int64_t handle, const uint64_t identity[2]);
 void           cell_space_install(uint64_t va, uint64_t ipa, uint64_t count, uint64_t rights);
 
 /* Internal. A failed runtime assertion is a fault: brk #0 enters

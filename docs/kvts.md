@@ -1,7 +1,7 @@
 # K3: sync between Gardens
 
-Status: specification, 2026-11-08, first version, after K2 (docs/kvt.md,
-done 2026-11-08). It replaces the K3 direction of docs/kv.md 7 and
+Status: K3 done, 2026-11-08, in the four steps of section 8. First
+version 2026-11-08, after K2 (docs/kvt.md, done 2026-11-08). It replaces the K3 direction of docs/kv.md 7 and
 settles the open question of docs/concurrency.md 9 on where the sync
 engine runs. The normative design is docs/concurrency.md 5.1 (replicated
 data, not execution: the same program on every device, each cell running
@@ -78,17 +78,21 @@ flowchart LR
 ```
 
 - **The peer Channel.** `sv` finds console port 2, "garden-peer", as it
-  finds the agent port, and gives the cell `peer=<cell>` names endpoint 0
-  of a Channel, SEND and RECV, as the message `SYS_BOOT_PEER` on its boot
-  endpoint; endpoint 1 is the port's, held by no cell. Bytes from the port
-  become messages of up to `SYS_MSG_MAX` bytes; a message sent is written
-  to the port whole; the port's buffer is the back-pressure. `sv` copies
-  bytes and knows no frame. This is docs/m6.md 2 with a second port;
-  sv/agent.c becomes the code for any port.
+  finds the agent port, and gives the cell `peer=<cell>` names one end of
+  a Channel, SEND and RECV, as its boot capability, the way two cells
+  hold the boot Channel; the other end is the port's, held by no cell.
+  Bytes from the port become messages of up to `SYS_MSG_MAX` bytes; a
+  message sent is written to the port whole; the port's buffer is the
+  back-pressure. `sv` copies bytes and knows no frame. This is
+  docs/m6.md 2 with a second port; sv/port.c is the code for both.
 - **The link.** `vzrun peer=<socket>` listens on a Unix socket for the
-  port, one connection at a time, a thread each way, as `agent=` does.
-  `garden link <a> <b>` connects to both instances' peer sockets and
-  copies bytes between them until one side closes. Two Gardens on one Mac
+  port, one connection at a time, a thread each way, as `agent=` does,
+  but holds the guest's bytes until a connection comes where the agent's
+  drops them: what a cell sends its peer must reach it. `garden link <a>
+  <b>` connects to both instances' peer sockets and copies bytes between
+  them until a cell of each has exited, which their gateways report on
+  the agent sockets the link holds meanwhile, or its time is up (`-w`,
+  60 s without it). Two Gardens on one Mac
   are two `vzrun`s and one link; two Macs are a link whose far end is a
   TCP connection, later; a Pi is a port its host's TCP feeds, in its
   milestone. The cells and `sv` are the same in every case.
@@ -138,6 +142,7 @@ it, never a fault: everything a peer sends is untrusted.
 | `LEAVES` 5 | sender | as `MEMBERS` at level 0 for the whole tree, MORE-chained: the snapshot |
 | `BYE` 6 | puller | nothing: the session is over |
 | `ERROR` 7 | either | `reason` (2): what was wrong; the session is over |
+| `NEXT` 8 | puller | nothing: the next frame of the stream on top |
 
 Constants, in `lib/kvts.h` with their reasons: `KVTS_VERSION` 1;
 `KVTS_FRAME_MAX` = `KVT_HEADER` + `KVT_VALUE_MAX` + 1,024, one leaf of the
@@ -199,6 +204,10 @@ sequenceDiagram
 - **Bounds.** One frame in each direction in buffers of `KVTS_FRAME_MAX`,
   the stack of frames, and the local cursors: no allocation. The number
   of requests is bounded by the sender's nodes, the bytes by its leaves.
+  A frame carries at most `KVTS_MEMBERS_MAX` branch members, and the
+  puller asks for the next with `NEXT` once it has handled them, which
+  may be after descents into some of them; the server keeps a stream per
+  level for that (section 4).
 
 ## 4) The server
 
@@ -209,31 +218,48 @@ bytes and prepares the answer; **`kvts_serve_out`** gives it;
 `BYE` or an error. A `PULL` with another key or version is answered
 REFUSED and the session ends; a `NODES` for a node the tree lacks, or at a
 level it does not have, is `ERROR`. The members of a chunk are read with
-one cursor and written into frames as they fit, `MORE` between them.
-Serving is reading: the writer is free for the app, and a second puller
-waits for the session's end, since one session at a time is the rule.
+one cursor and written into frames as they fit, `MORE` between them, the
+next frame on `NEXT`. A `NODES` that arrives while a stream waits for
+`NEXT` is the puller descending into a member it has: it pushes a stream,
+and the one below resumes when the puller's `NEXT` comes after the inner
+chunk is sent; the stack is one stream per level. Serving is reading: the
+writer is free for the app, and a second puller waits for the session's
+end, since one session at a time is the rule.
 
 ## 5) In a cell
 
-- **The peer Channel** arrives as `SYS_BOOT_PEER` (8) on the boot endpoint
-  of the cell `peer=<cell>` names, with SEND and RECV. Messages on it are
-  bytes for `kvts_*_in`; `kvts_*_out` fills a buffer the app sends in
-  pieces of `SYS_MSG_MAX`. The loop is one `WAIT`, as the gateway's is.
+- **The peer Channel** is the boot capability of the cell `peer=<cell>`
+  names: its end of a Channel whose other end is the peer port, with
+  SEND and RECV, as a cell's end of the boot Channel to another cell is.
+  Messages on it are bytes for `kvts_*_in`; `kvts_*_out` fills a buffer
+  the app sends in pieces of `SYS_MSG_MAX`. The loop is one `WAIT`, as
+  the gateway's is. No boot message and no new kind: a program that
+  syncs over the boot Channel syncs over the peer Channel unchanged.
 - **`apps/kvsync`** holds a tree in its default store's root 0 and the
   peer Channel, or, beside a second `apps/kvsync` in one Garden, the boot
-  Channel between the two cells, which carries the same bytes. Each boot
-  writes a few entries of its own, tagged with its replica id, then: the
-  initiator (`initiator=1` before the images, or the cell with the lower
-  replica id when both are in one Garden) pulls, then serves the other's
-  pull; both print their root hash, the applied counts and the bytes and
-  frames each way; both must end with one hash. The next boot verifies
-  the tree and prints the hash again. With `tools/corrupt.sh` nothing
-  new: a pull is a transaction of the store like any other.
-- **`sv`**: `peer=<cell>` as `gateway=`; sv/agent.c generalized to a port
-  per purpose, the agent's and the peer's, each a Channel. `vzrun
-  peer=<socket>`: port 2 and its socket. `garden link <a> <b>`: the
-  copy loop. `SYS_BOOT_PEER` in `cell/sys.h`: one new boot message kind,
-  no new op.
+  Channel between the two cells, which carries the same bytes. Each side
+  says HELLO with the replica id its store's id and the store's identity
+  give it (docs/kvt.md 5: one image in two Gardens is one tree key and
+  two replica ids); the lower id
+  makes its root a tree when it is none, writes a few entries of its own
+  and serves the higher's pull, which adopts the tree, writes its own
+  entries and serves the lower's pull back; both exchange their root
+  hashes, which must be one, print the applied counts and the frames and
+  bytes each way, and commit heap and store. So two Gardens that find
+  each other sync without being told who starts, in one Garden and
+  between two alike. The next boot does it again on top. With
+  `tools/corrupt.sh` nothing new: a pull is a transaction of the store
+  like any other.
+- **`sv`**: `peer=<cell>` as `gateway=`; sv/port.c, sv/agent.c
+  generalized to a port per purpose, the agent's and the peer's, each a
+  Channel; a port whose cell has exited reads no further. `vzrun
+  peer=<socket>`: port 2 and its socket. `garden link <a> <b>`: the copy
+  loop; `garden boot` passes `peer=<cell>` to `sv` and asks `vzrun` for
+  the port, and gives a named instance a store image of its own,
+  `_build/<name>.store.img`, since two Gardens cannot share one. The
+  store's superblock gains an **identity**, 16 random bytes drawn at
+  format (docs/store.md), which every cell's boot info carries and the
+  replica id mixes in. No new op.
 
 ## 6) Programs
 
@@ -250,7 +276,12 @@ waits for the session's end, since one session at a time is the rule.
   it was; the bytes and frames of a pull 10 and 1,000 entries apart
   recorded.
 - **`apps/kvsync`**: section 5.
-- **`garden link`**, and `garden boot -n a peer=1`.
+- **`apps/kvsyncbench`**: the numbers of acceptance 4: a snapshot of
+  10,000 entries into an empty peer, then pulls 10 and 1,000 entries
+  apart, each in frames and bytes each way, round trips and time, over
+  the boot Channel beside itself or through `garden link`; nothing is
+  committed, so a run starts over.
+- **`garden link`**, and `garden boot -n a gateway=0 peer=1`.
 
 ## 7) Acceptance
 
@@ -258,10 +289,11 @@ waits for the session's end, since one session at a time is the rule.
    every check of section 6.
 2. Two `apps/kvsync` in one Garden: both print one root hash after the two
    pulls; a reboot of both prints it again.
-3. Two Gardens on the Mac, `garden boot -n a peer=1 _build/apps/kvsync.bin
-   initiator=1`, `garden boot -n b peer=1 _build/apps/kvsync.bin`, `garden
-   link a b`: both print one root hash; `garden halt` both; booted again
-   and linked again with no new entries, both print SAME and the hash.
+3. Two Gardens on the Mac, `garden boot -n a gateway=0 peer=1
+   _build/apps/gateway.bin _build/apps/kvsync.bin`, the same as `b`,
+   `garden link a b`: both print one root hash; `garden halt` both;
+   booted and linked again, both print one hash over the entries of both
+   boots.
 4. docs/measurements.md has: a pull 10 and 1,000 entries apart between two
    cells, in frames, bytes, round trips and time; the snapshot of 10,000
    entries; the same through `garden link` between two Gardens.
@@ -275,13 +307,59 @@ waits for the session's end, since one session at a time is the rule.
 
 1. `lib/kvts.h` and `lib/kvts.c`: the frames, the server, the puller's
    walk and the snapshot; `lib/test/kvts_test.c`; `build.sh`. Observable:
-   acceptance 1.
+   acceptance 1. Done 2026-11-08. Two things the test found. A chunk's
+   members come in frames of `KVTS_MEMBERS_MAX`, and the puller descends
+   into a member before it has the chunk whole, since holding a chunk
+   would not be bounded; so the server keeps a stack of streams, one per
+   level like the puller's frames: a `NODES` during a stream pushes
+   another, and `NEXT` resumes the one on top once the inner one is sent.
+   And an empty puller whose sender is empty too gets SAME, not a
+   snapshot of nothing. The protocol gained `NEXT` (8) for the flow
+   control the stack needs. The leaves of a pull are decided by point
+   lookups, not a merge-join: a pull never removes what only the puller
+   has. Six seeds at branch factors 2, 4 and 32, fragments of 1, 17 and
+   4,096 bytes, a hundred sessions, two hundred rounds of hostile bytes,
+   in 2.6 s under the sanitizers. Ten thousand entries ten apart pull in
+   5 frames and 9.5 KB, a thousand apart in 38 frames and 105 KB, the
+   snapshot in 2 frames and 950 KB.
 2. `apps/kvsync` over the boot Channel between two cells. Observable:
-   acceptance 2.
-3. `vzrun peer=`, `sv` `peer=` and `SYS_BOOT_PEER`, `garden link`; two
-   Gardens. Observable: acceptance 3.
+   acceptance 2. Done 2026-11-08. The two cells are one image with
+   `fork=1`, so the second runs on forks of the heap and the store and the
+   two stores are two, under the same key once the higher side has
+   adopted it. Each side says HELLO with the replica id its store's id
+   gives it; the lower makes its root a tree when it is none, writes its
+   entries and serves, the higher pulls, adopts, writes and serves, the
+   lower pulls back; both exchange their root hashes, which agree, over 6
+   entries on the first boot and more on each after, since the heap's
+   boot count commits with the store. The fork is new on every boot, a
+   copy of the first cell's store at that moment with a new id, so the
+   second side is a fresh replica each time, which is the harder case.
+3. `vzrun peer=`, `sv` `peer=` and the peer Channel, `garden link`; two
+   Gardens. Observable: acceptance 3. Done 2026-11-08. Two things the
+   step settled. The peer Channel is the cell's boot capability, not a
+   boot message: apps/kvsync ran unchanged from step 2 and `cell/sys.h`
+   gained no kind (decision 10). And two Gardens running one image
+   derived one replica id from one store id, so the store got an
+   identity, 16 random bytes in its superblock, drawn at format or at
+   the first open of a store from before, which the boot info carries
+   and the replica id mixes in; the tree key stays the store id's alone,
+   so the two Gardens hold one tree (decision 11). sv/agent.c became
+   sv/port.c, a port per purpose; a port whose cell has exited reads no
+   further; the boot Channel between cells 0 and 1 is not made when
+   either holds a role's capability (it would have replaced the
+   gateway's boot endpoint). `vzrun`'s peer bridge holds the guest's
+   bytes until a link comes, where the agent's drops them. `garden boot`
+   gives a named instance its own store image. Two Gardens, `garden link
+   a b`: one hash over 6 entries in 24 ms on the first boot, 650 and 449
+   bytes each way; over 12 in 25 ms on the second, 1,192 and 911.
 4. The measurements, AGENTS.md, docs/concurrency.md 5.1 and 9.
-   Observable: acceptance 4 and 5.
+   Observable: acceptance 4 and 5. Done 2026-11-08. `apps/kvsyncbench`
+   gives the numbers and docs/measurements.md "K3 step 4" has them: the
+   snapshot of 10,000 entries in 2 frames and 850 KB, 154 ms over the
+   boot Channel and 163 ms through `garden link`; 10 apart in 6 frames,
+   9 KB and 1.0 ms, 1,000 apart in 45 frames, 96 KB and 25 ms, the link
+   adding about 80 µs to a round trip. `apps/hello`, the K1 and K2 apps,
+   `apps/gateway` and `garden`'s commands run as before.
 
 Each step builds and runs `apps/hello`. `cell/sys.h`'s new boot message
 and `sv`'s port code are high blast radius and get human review.
@@ -342,7 +420,23 @@ Proposed 2026-11-08. What else was considered is in parentheses.
    since the store's format is the contract. (Reading it to mean "this
    store's root 0 syncs": a policy `sv` would then have to carry out.)
 
-Open: whether the initiator should be chosen by replica id in every case,
-so that two Gardens that find each other both pull without being told;
-what `garden link` does when a side's socket has no listener yet; whether
-a pull should run on every message from the peer or on a timer.
+10. **The peer Channel is the boot capability, not a boot message.** A
+    cell that syncs over the boot Channel to another cell syncs over the
+    peer Channel unchanged, and `cell/sys.h` gains nothing. (`SYS_BOOT_PEER`
+    on a boot endpoint, as the gateway's AGENT: a cell that is also a
+    client of the compositor or the gateway could then hold a peer too;
+    none does, and `sv` refuses the combination.)
+11. **The store has an identity, and the replica id mixes it in.** Two
+    Gardens running one image derive one tree key from one store id,
+    which is right, and would derive one replica id, which is not; the
+    identity, 16 random bytes in the superblock, tells them apart and is
+    born with the store, as a replica is. (A replica id the program
+    draws and keeps in its heap: every program would repeat it, and
+    `cell_store_tree_key` would lie. A random id per boot: the clocks
+    would name a different replica every boot.)
+
+Settled in step 2: the lower replica id serves first and the higher pulls
+first, so that two Gardens that find each other sync without being told
+who starts. Settled in step 3: `garden link` to an instance whose socket
+has no listener fails at once, by the socket's refusal. Open: whether a
+pull should run on every message from the peer or on a timer.

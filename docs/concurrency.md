@@ -159,8 +159,11 @@ is `no_std + alloc` and sans-io, so it can run in a cell as app-level code, or
 its design can be reimplemented in C11 if it needs to be in the foundation).
 [kv.md](kv.md) settles the split: the store is a library in the cell
 runtime over one space, in C11 (K1), with the tree on it (K2,
-[kvt.md](kvt.md)); the sync engine runs in the owning cell (K3,
-[kvts.md](kvts.md)).
+[kvt.md](kvt.md)); the sync engine runs in the owning cell, as a pair of
+state machines over a Channel whose far end is a cell in another Garden,
+reached through a console port and a socket on the host (K3,
+[kvts.md](kvts.md), done 2026-11-08: two Gardens on one Mac converge by
+pull).
 
 ### 5.2 Replicated execution (deterministic replay; secondary)
 
@@ -253,7 +256,8 @@ device the account is signed in to.
 | M2 | A cell's RAM is a space. Snapshot and commit are one code path. Spaces are raw bytes; the structured flag comes with the schema. |
 | M3 | One host thread per cell and one lock in `sv`; the completion queue is written under a running cell with release and acquire, and the ring protocol is otherwise unchanged. |
 | M4 | Scene-graph protocol is self-contained messages with content-addressed resources. Compositor-side animation and scroll. The compositor is a cell. |
-| Later | Time and randomness through the ring; placement policy; cell-group migration; sync engine for structured objects. |
+| K3 | The sync engine for structured objects is app-level code in the owning cell, a pair of state machines over a Channel; `sv` copies bytes and parses no frame ([kvts.md](kvts.md) decision 3). |
+| Later | Time and randomness through the ring; placement policy; cell-group migration. |
 
 ## 9) Open questions
 
@@ -263,6 +267,8 @@ device the account is signed in to.
   `sv`. Settled in [kvts.md](kvts.md) decision 3: in the owning cell, as
   a sans-io pair of state machines over a Channel; a replicator cell that
   syncs while the owner does not run waits for a reader in another cell.
+  Built in K3: `apps/kvsync` syncs two Gardens' stores through `garden
+  link`.
 - Whether a single-writer raw object's lease should be a capability (it
   probably should: holding the write capability is holding the lease).
 - How much of placement is automatic versus explicit ("run this on the Pi").

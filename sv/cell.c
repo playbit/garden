@@ -2,7 +2,7 @@
  * section 4, "Protocol"; the ops in cell/sys.h and docs/m1.md 2.3.
  * Everything read from a cell's RAM is untrusted input: every IPA is bounds
  * checked, every op validated, every unknown value rejected. */
-#include "sv/agent.h"
+#include "sv/port.h"
 #include "sv/cell.h"
 
 #include "sv/display.h"
@@ -13,6 +13,7 @@
 #include "sv/print.h"
 #include "sv/linux.h"
 #include "sv/space.h"
+#include "sv/store.h"
 #include "sv/sv.h"
 
 /* "sv: cell N: " and what follows. */
@@ -119,6 +120,7 @@ static void write_boot_state(struct cell* c) {
     boot->boot_cap = 0; /* cell_set_boot_cap, when there is one */
     boot->heap = 0;     /* cell_set_heap, before the cell runs */
     boot->store = 0;    /* cell_set_store, likewise */
+    store_identity(boot->identity);
     c->ring = (volatile struct sys_ring*)cell_ram_at(c, SYS_RING_IPA);
     c->ring->magic = SYS_RING_MAGIC;
     c->ring->slot_count = SYS_RING_SLOT_COUNT;
@@ -316,6 +318,7 @@ static int64_t op_exit(struct cell* c, const struct sys_slot* s) {
  * clean; the compositor hears GONE if it was a client, the gateway EXITED;
  * the slot's thread makes it free (cell_thread). */
 static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
+    port_unbind(c);        /* a port it held reads no further (sv/port.c) */
     space_release_cell(c); /* its windows go; uncommitted writes stay with their blocks */
     if (c->snapshot) {
         space_snapshot(c);
@@ -560,9 +563,7 @@ static void deliver(struct cell* c) {
         "dmb ish" ::
             : "memory"); /* the entries are in memory before the head says so */
     ring->cq_head = c->cq_head;
-    if (c == sv_agent_cell) {
-        agent_resume(); /* the port's queue may have room again (docs/m6.md 2) */
-    }
+    port_resume(c); /* a port's queue it holds may have room again (docs/m6.md 2) */
 }
 
 /* k's events onto its CQ; asleep in WAIT, its thread wakes once it has one. */
@@ -620,12 +621,13 @@ static int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
     }
     uint32_t       peer = object_at(ep->object)->peer;
     const uint8_t* payload = s->c == 0 ? NULL : cell_ram_at(c, s->b);
-    if (peer
-        == sv_agent_port_endpoint) { /* the port's end: the bytes go to the Mac (docs/m6.md 2) */
+    /* A port's end: the bytes go to the Mac (docs/m6.md 2). */
+    uint32_t port = port_of_endpoint(peer);
+    if (port != PORT_COUNT) {
         if (cap_rights != 0 || s->c == 0) {
             return SYS_E_INVALID; /* a capability cannot cross; an empty message says nothing */
         }
-        return agent_send(payload, s->c);
+        return port_send(port, payload, s->c);
     }
     if (queue_push(object_queue(peer), payload, s->c, cap_object, cap_rights) < 0) {
         return SYS_E_FULL;

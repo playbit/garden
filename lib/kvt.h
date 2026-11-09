@@ -192,6 +192,22 @@ int64_t kvt_root_hash(struct kvt* t, int64_t txn, uint8_t out[SHA256_SIZE]);
  * tree. Opens a reader of its own. */
 int64_t kvt_verify(struct kvt* t, uint32_t root);
 
+/* The writer on a tree root for a merge or a pull (docs/kvt.md 4, docs/kvts.md
+ * 3): the clock advanced by the receive rule over remote_clock and now_ms.
+ * KV_WRITER, or KV_E_BUSY, KV_E_INVALID (not a tree), KVT_E_CLOCK. */
+int64_t kvt_begin_merge(struct kvt* t, uint32_t root, uint64_t now_ms, uint64_t remote_clock);
+/* A leaf's stored value as a peer sent it, for key: parsed into e and its
+ * hash recomputed under hash_key. 1 when it is whole and the hash agrees,
+ * 0 otherwise. */
+int kvt_leaf_check(
+    struct kvt*       t,
+    const uint8_t     hash_key[SHA256_SIZE],
+    const uint8_t*    key,
+    uint32_t          key_len,
+    const uint8_t*    entry,
+    uint32_t          entry_len,
+    struct kvt_entry* e);
+
 /* ---- Diff and merge (docs/kvt.md 4) --------------------------------------- */
 
 /* The differences between the trees txn_a and txn_b read, in key order:

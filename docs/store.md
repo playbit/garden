@@ -43,7 +43,8 @@ Everything else in extent 0 is zero.
 | 40 | 8 | blocks | block entries in use in that slot, 0 to 4,096 |
 | 48 | 32 | table_hash | the hash of the 540,672 bytes of that table slot |
 | 80 | 32 | hash | the hash of this superblock's 4,096 bytes with these 32 zero |
-| 112 | 3,984 | | zero |
+| 112 | 16 | identity | 16 random bytes that name this store among stores, drawn when it was formatted and never changed; a store formatted before the field existed has zero here until its next flush, which writes the identity `sv` drew for it at open |
+| 128 | 3,968 | | zero |
 
 A superblock **verifies** when its magic and version are these, its hash
 matches, and every field is in its range. The two copies are written in

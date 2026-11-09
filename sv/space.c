@@ -176,24 +176,6 @@ static int64_t new_handle(struct cell* c, uint32_t space) {
 
 /* 16 random bytes from the kernel, which the entropy device seeded at boot
  * (docs/measurements.md, M2 step 1). */
-static void random_id(uint64_t id[2]) {
-    uint8_t* p = (uint8_t*)id;
-    uint64_t got = 0;
-    for (uint32_t i = 0; i < 16 && got < 16; i++) {
-        int64_t n = linux_getrandom(p + got, 16 - got);
-        if (n == -LINUX_EINTR) {
-            continue;
-        }
-        if (n <= 0) {
-            sv_die("getrandom failed");
-        }
-        got += (uint64_t)n;
-    }
-    if (got != 16 || (id[0] == 0 && id[1] == 0)) {
-        sv_die("getrandom did not give 16 bytes");
-    }
-}
-
 static void print_id(const uint64_t id[2]) {
     static const char digits[] = "0123456789abcdef";
     const uint8_t*    b = (const uint8_t*)id;
@@ -223,7 +205,7 @@ int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
         return SYS_E_FULL; /* before the store has an entry nobody holds */
     }
     uint64_t id[2];
-    random_id(id);
+    store_random_id(id);
     int64_t space = store_space_create(id, s->a, s->b);
     if (space < 0) {
         return space;
@@ -611,7 +593,7 @@ static int64_t boot_space(
     }
     if (fork) {
         uint64_t fid[2];
-        random_id(fid);
+        store_random_id(fid);
         int64_t f = store_space_fork((uint32_t)space, fid);
         if (f < 0) {
             sv_die("no room in the store for a fork of a cell's heap or default store");

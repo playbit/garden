@@ -14,10 +14,15 @@
 //   garden halt [-n <name>]
 //   garden console [-n <name>] [-l <lines>]
 //   garden test [-n <name>]
+//   garden link [-w <seconds>] <a> <b>
 //
 // An instance is a vzrun process: its console in _build/<name>.console,
-// its socket at _build/<name>.sock, its pid in _build/<name>.pid. The
-// repository is the one this binary was built into, as _build/garden.
+// its socket at _build/<name>.sock, its pid in _build/<name>.pid, its
+// store in _build/<name>.store.img (the default instance, garden, shares
+// run.sh's _build/store.img) and, booted with peer=<cell>, its peer
+// socket at _build/<name>.peer.sock, which garden link joins to another
+// instance's (docs/kvts.md 5). The repository is the one this binary was
+// built into, as _build/garden.
 import Foundation
 
 let AGENT_PING: UInt32 = 1, AGENT_INPUT: UInt32 = 2, AGENT_LOAD: UInt32 = 3, AGENT_STOP: UInt32 = 4, AGENT_HALT: UInt32 = 8
@@ -30,7 +35,7 @@ let INPUT_MOVE: UInt32 = 1, INPUT_BUTTON: UInt32 = 2, INPUT_WHEEL: UInt32 = 3, I
 let AGENT_PONG: UInt32 = 101, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
 let EXIT_STOPPED: Int64 = -1, EXIT_FAULTED: Int64 = -2
 
-let usage = "usage: garden boot|ping|input|load|stop|cells|caps|spaces|tree|halt|console|test [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [args...]"
+let usage = "usage: garden boot|ping|input|load|stop|cells|caps|spaces|tree|halt|console|test|link [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [args...]"
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(("garden: " + message + "\n").data(using: .utf8)!)
@@ -70,19 +75,24 @@ while i < args.count {
     default: rest.append(a); i += 1
     }
 }
-let socketPath = "\(repo)/_build/\(name).sock"
+func agentSocketPath(_ instance: String) -> String { "\(repo)/_build/\(instance).sock" }
+func peerSocketPath(_ instance: String) -> String { "\(repo)/_build/\(instance).peer.sock" }
+let socketPath = agentSocketPath(name)
 let consolePath = "_build/\(name).console"
 let pidPath = "_build/\(name).pid"
+let storePath = name == "garden" ? "_build/store.img" : "_build/\(name).store.img"
 
 // ---- The socket and the records --------------------------------------------
 
-func connectSocket() -> Int32? {
+func connectSocket() -> Int32? { connectPath(socketPath) }
+
+func connectPath(_ path: String) -> Int32? {
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
     if fd < 0 { return nil }
     var addr = sockaddr_un()
     addr.sun_family = sa_family_t(AF_UNIX)
-    let bytes = Array(socketPath.utf8)
-    if bytes.count >= MemoryLayout.size(ofValue: addr.sun_path) { fail("the socket's path is too long: \(socketPath)") }
+    let bytes = Array(path.utf8)
+    if bytes.count >= MemoryLayout.size(ofValue: addr.sun_path) { fail("the socket's path is too long: \(path)") }
     withUnsafeMutableBytes(of: &addr.sun_path) { buf in
         for (j, b) in bytes.enumerated() { buf[j] = b }
         buf[bytes.count] = 0
@@ -104,14 +114,19 @@ func le64(_ v: UInt64) -> [UInt8] { withUnsafeBytes(of: v.littleEndian) { Array(
 func u32(_ b: ArraySlice<UInt8>) -> UInt32 { b.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) } }
 func u64(_ b: ArraySlice<UInt8>) -> UInt64 { b.withUnsafeBytes { $0.loadUnaligned(as: UInt64.self) } }
 
-func sendRecord(_ fd: Int32, _ type: UInt32, _ payload: [UInt8]) {
-    let bytes = le32(type) + le32(UInt32(payload.count)) + payload
+func writeAll(_ fd: Int32, _ bytes: [UInt8], _ count: Int) -> Bool {
     var done = 0
-    while done < bytes.count {
-        let n = bytes.withUnsafeBytes { write(fd, $0.baseAddress! + done, bytes.count - done) }
-        if n <= 0 { fail("the connection to \(name) closed") }
+    while done < count {
+        let n = bytes.withUnsafeBytes { write(fd, $0.baseAddress! + done, count - done) }
+        if n <= 0 { return false }
         done += n
     }
+    return true
+}
+
+func sendRecord(_ fd: Int32, _ type: UInt32, _ payload: [UInt8]) {
+    let bytes = le32(type) + le32(UInt32(payload.count)) + payload
+    if !writeAll(fd, bytes, bytes.count) { fail("the connection to \(name) closed") }
 }
 
 // Exactly n bytes, or nil when the wait for them passes the timeout or the
@@ -143,12 +158,16 @@ func recvRecord(_ fd: Int32, timeoutMs: Int) -> (type: UInt32, payload: [UInt8])
 }
 
 // A cell's end, as the gateway reports it unasked (docs/m6.md 5).
-func sayExited(_ p: [UInt8]) {
+func exitedLine(_ p: [UInt8]) -> String {
     if p.count != 248 { fail("an EXITED record of \(p.count) bytes") }
     let cell = u32(p[0..<4]), fault = u32(p[4..<8]), code = Int64(bitPattern: u64(p[8..<16]))
     let name = String(decoding: p[16...].prefix { $0 != 0 }, as: UTF8.self)
     let how = fault != 0 ? "faulted" : code == EXIT_STOPPED ? "stopped" : "exited with \(code)"
-    say("garden: cell \(cell) (\(name)) \(how)")
+    return "cell \(cell) (\(name)) \(how)"
+}
+
+func sayExited(_ p: [UInt8]) {
+    say("garden: " + exitedLine(p))
 }
 
 // The reply to a request: its DONE, with any EXITED on the way said; nil
@@ -222,10 +241,12 @@ func boot() {
     var options = ""
     var images = ""
     var display: String? = nil
+    var peer = false // peer=<cell> is sv's and asks vzrun for the peer port (docs/kvts.md 5)
     for a in rest {
         if a.hasPrefix("display=") {
             display = a
         } else if a.contains("=") {
+            if a.hasPrefix("peer=") { peer = true }
             if a.hasPrefix("frames=") {
                 try? FileManager.default.createDirectory(atPath: "_build/frames", withIntermediateDirectories: true)
                 for f in (try? FileManager.default.contentsOfDirectory(atPath: "_build/frames")) ?? [] where f.hasSuffix(".png") {
@@ -239,17 +260,25 @@ func boot() {
         }
     }
     if images.isEmpty { fail("no image to run") }
-    for f in ["_build/vzrun", "_build/linux/Image", "_build/initramfs.cpio", "_build/store.img"]
+    for f in ["_build/vzrun", "_build/linux/Image", "_build/initramfs.cpio"]
     where !FileManager.default.isReadableFile(atPath: f) {
         fail("\(f): no such file (did you run build.sh?)")
+    }
+    if !FileManager.default.isReadableFile(atPath: storePath) {
+        // A named instance's own store, sparse, as build.sh makes _build/store.img.
+        let fd = open(storePath, O_WRONLY | O_CREAT, 0o644)
+        if fd < 0 || ftruncate(fd, off_t(8193) * 2_097_152) < 0 { fail("cannot create \(storePath)") }
+        close(fd)
+        say("garden: created \(storePath) (sparse, 8193 extents of 2 MiB)")
     }
     let cmdline = "console=hvc0 share=garden thp_anon=2M:always" + options + " --" + images
     var argv = [
         "_build/vzrun", "_build/linux/Image", "_build/initramfs.cpio", cmdline, "2048", "4",
-        "share=" + repo, "disk=_build/store.img",
+        "share=" + repo, "disk=" + storePath,
     ]
     if let d = display { argv.append(d) }
     argv.append("agent=" + socketPath)
+    if peer { argv.append("peer=" + peerSocketPath(name)) }
     // Its own session, its console in the file, nothing on its stdin.
     var actions: posix_spawn_file_actions_t? = nil
     posix_spawn_file_actions_init(&actions)
@@ -609,6 +638,61 @@ func test() {
     close(fd)
 }
 
+// ---- The link (docs/kvts.md 1, 5) ------------------------------------------
+
+// Bytes between the peer ports of two instances, each way, until a cell of
+// each has exited, which their gateways say on the agent sockets the link
+// holds meanwhile, or -w seconds pass, 60 without it; then how many went.
+func link() {
+    guard rest.count == 2 else { fail("garden link <a> <b>") }
+    let a = rest[0], b = rest[1]
+    guard let pa = connectPath(peerSocketPath(a)) else { fail("\(a) has no peer port: boot it with peer=<cell>") }
+    guard let pb = connectPath(peerSocketPath(b)) else { fail("\(b) has no peer port: boot it with peer=<cell>") }
+    guard let ga = connectPath(agentSocketPath(a)) else { fail("\(a) is not running: no socket at \(agentSocketPath(a))") }
+    guard let gb = connectPath(agentSocketPath(b)) else { fail("\(b) is not running: no socket at \(agentSocketPath(b))") }
+    let lock = NSLock()
+    var counts = [0, 0] // a to b, b to a
+    func copy(_ from: Int32, _ to: Int32, _ which: Int) {
+        Thread {
+            var buf = [UInt8](repeating: 0, count: 65536)
+            while true { // until a side closes
+                let n = read(from, &buf, buf.count)
+                if n <= 0 || !writeAll(to, buf, n) { return }
+                lock.lock()
+                counts[which] += n
+                lock.unlock()
+            }
+        }.start()
+    }
+    copy(pa, pb, 0)
+    copy(pb, pa, 1)
+    let start = DispatchTime.now().uptimeNanoseconds
+    say("garden: \(a) and \(b) are linked")
+    let seconds = watchSeconds > 0 ? watchSeconds : 60
+    let deadline = start + UInt64(seconds * 1_000_000_000)
+    let gateways = [ga, gb], names = [a, b]
+    var exited = [false, false]
+    while !(exited[0] && exited[1]) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        if now >= deadline { break }
+        var fds = [pollfd(fd: ga, events: Int16(POLLIN), revents: 0), pollfd(fd: gb, events: Int16(POLLIN), revents: 0)]
+        if poll(&fds, 2, Int32((deadline - now) / 1_000_000 + 1)) <= 0 { continue }
+        for i in 0..<2 where fds[i].revents != 0 {
+            guard let r = recvRecord(gateways[i], timeoutMs: 2000) else { fail("the connection to \(names[i]) closed") }
+            if r.type != AGENT_EXITED { fail("a record of type \(r.type) from \(names[i]) while linked") }
+            say("garden: \(names[i]): " + exitedLine(r.payload))
+            exited[i] = true
+        }
+    }
+    let ms = (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+    lock.lock()
+    let sent = counts
+    lock.unlock()
+    for fd in [pa, pb, ga, gb] { close(fd) }
+    say("garden: \(a) to \(b): \(sent[0]) bytes; \(b) to \(a): \(sent[1]) bytes; \(ms) ms"
+        + (exited[0] && exited[1] ? "" : "; the time ran out"))
+}
+
 switch command {
 case "boot": boot()
 case "input": input()
@@ -622,5 +706,6 @@ case "test": test()
 case "ping": pingCommand()
 case "halt": halt()
 case "console": showConsole(lines)
+case "link": link()
 default: fail(usage)
 }

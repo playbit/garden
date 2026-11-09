@@ -130,6 +130,18 @@ _begin "test _build/kvttest"
 _build/kvttest
 _end
 
+# Sync between two trees (docs/kvts.md 6): the puller and the server in one
+# process over a pipe that fragments and corrupts.
+_begin "build _build/kvtstest"
+$CC -std=c11 -O1 -g -Wall -Wextra -Werror -march=armv8.2-a+crypto \
+  -fsanitize=address,undefined -fno-sanitize-recover=all \
+  -I. lib/kv.c lib/kvt.c lib/kvts.c lib/sha256.c lib/test/kvts_test.c -o _build/kvtstest
+_end "built _build/kvtstest ($(_filesize _build/kvtstest))"
+
+_begin "test _build/kvtstest"
+_build/kvtstest
+_end
+
 # ---- format code ---------------------------------------------------------
 # Run clang-format when available and source is managed by git.
 # Note: check .git as any file, not just dir, to support worktrees.
@@ -155,7 +167,7 @@ done
 # the apps' side with the apps' flags, since the hash uses the vector
 # registers, which the exception path never calls; cell/kv.c is the
 # store's embedder (docs/kv.md 5).
-for src in lib/sha256.c lib/kv.c lib/kvt.c; do
+for src in lib/sha256.c lib/kv.c lib/kvt.c lib/kvts.c; do
   [ -e "$src" ] || continue
   obj="_build/obj/cell-lib/$(basename "${src%.*}").o"
   compile "$CELL_TARGET $COMMON" "$src" "$obj"
