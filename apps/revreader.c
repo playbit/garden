@@ -70,7 +70,7 @@ static void send_ok(uint64_t v) {
     for (uint32_t i = 0; i < 8; i++) {
         msg[8 + i] = (uint8_t)(v >> (8 * i));
     }
-    EXPECT(cell_msg_send(peer, msg, sizeof msg, 0, 0) == 0, "a message to the writer");
+    EXPECT(cell_msg_send(peer, msg, sizeof msg, NULL, 0, 0) == 0, "a message to the writer");
 }
 
 /* The store at its committed revision: a handle to the space and a

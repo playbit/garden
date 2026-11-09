@@ -115,7 +115,7 @@ void cell_main(const struct sys_boot_info* boot) {
             fail("SPACE_OPEN of the space the record names");
         }
     }
-    if (cell_msg_send(ep, id, sizeof id, 0, 0) != 0) {
+    if (cell_msg_send(ep, id, sizeof id, NULL, 0, 0) != 0) {
         fail("sending the id");
     }
     /* The commits, while the writer fills the space on another core, with

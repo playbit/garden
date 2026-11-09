@@ -3,12 +3,15 @@
  * whose port 0 is the Mac's input (docs/vzrun.md 2): port 1 is the
  * agent's, port 2 the peer's; vzrun bridges each to a Unix socket on the
  * Mac. Reads are the main thread's: each read of up to SYS_MSG_MAX bytes
- * is one message on the holder's endpoint, and a full queue pauses the
- * reading until the holder drains it, so the port's own buffer is the
- * back-pressure. Writes come from the holder's MSG_SEND on a cell's
+ * is one message queued at the port's cell-side endpoint, for its takers
+ * wherever the endpoint went (docs/mailbox.md 4), and a full queue pauses
+ * the reading until a taker drains it, so the port's own buffer is the
+ * back-pressure. Writes come from a MSG_SEND on the endpoint, on a cell's
  * thread: what the port does not take at once waits in a ring of
  * PORT_OUT_MAX bytes, which the main thread writes out when the port is
- * writable again. */
+ * writable again. The port is bound while a capability with RECV on its
+ * endpoint exists, in a table or in transit (Decision 18 of
+ * docs/mailbox.md 13): the last one's release unbinds it. */
 #include "sv/port.h"
 
 #include "cell/sys.h"
@@ -20,12 +23,11 @@
 #include "sv/sv.h"
 
 struct port {
-    int     open;
-    int64_t fd;
-    int     reading; /* EPOLLIN is armed: the holder's queue has room */
-    struct cell*
-             holder;   /* whose endpoint the bytes go to; NULL before the bind or after its exit */
-    uint32_t endpoint; /* the holder's end of the Channel */
+    int      open;
+    int64_t  fd;
+    int      reading;       /* EPOLLIN is armed: the endpoint's queue has room */
+    int      bound;         /* the endpoints are set: a capability with RECV on endpoint exists */
+    uint32_t endpoint;      /* the cell side of the Channel: the port's bytes queue here */
     uint32_t port_endpoint; /* the port's end: what is sent there goes out */
     uint8_t  in[SYS_MSG_MAX];
     uint8_t  out[PORT_OUT_MAX]; /* a ring: bytes waiting for the port */
@@ -91,32 +93,35 @@ int port_open(uint32_t which) {
     return 0;
 }
 
-void port_bind(uint32_t which, struct cell* holder, uint32_t endpoint, uint32_t port_endpoint) {
+void port_bind(uint32_t which, uint32_t endpoint, uint32_t port_endpoint) {
     struct port* p = port_at(which);
-    if (!p->open || p->holder != NULL || holder == NULL) {
-        sv_die("bug: a port bound while closed, bound already or to no cell");
+    if (!p->open || p->bound) {
+        sv_die("bug: a port bound while closed or bound already");
     }
-    p->holder = holder;
+    if (object_at(endpoint)->receivers == 0) {
+        sv_die("bug: a port bound to an endpoint nobody holds RECV on");
+    }
+    p->bound = 1;
     p->endpoint = endpoint;
     p->port_endpoint = port_endpoint;
     p->reading = 1;
     interest(p);
 }
 
-void port_unbind(struct cell* c) {
+void port_closed(uint32_t endpoint) {
     for (uint32_t i = 0; i < PORT_COUNT; i++) {
         struct port* p = &ports[i];
-        if (!p->open || p->holder != c) {
+        if (!p->open || !p->bound || p->endpoint != endpoint) {
             continue;
         }
-        p->holder = NULL;
+        p->bound = 0;
         p->endpoint = UINT32_MAX;
         p->port_endpoint = UINT32_MAX;
         p->reading = 0;
         interest(p);
         print_str(SV_STDERR, "sv: port: the ");
         print_str(SV_STDERR, port_names[i]);
-        print_str(SV_STDERR, " port's cell is gone: its bytes stay in the port\n");
+        print_str(SV_STDERR, " port's endpoint has no holder left: its bytes stay in the port\n");
     }
 }
 
@@ -143,7 +148,7 @@ static void flush_out(struct port* p) {
 
 uint32_t port_of_endpoint(uint32_t endpoint) {
     for (uint32_t i = 0; i < PORT_COUNT; i++) {
-        if (ports[i].open && ports[i].holder != NULL && ports[i].port_endpoint == endpoint) {
+        if (ports[i].open && ports[i].bound && ports[i].port_endpoint == endpoint) {
             return i;
         }
     }
@@ -155,8 +160,9 @@ int64_t port_send(uint32_t which, const uint8_t* bytes, uint64_t n) {
     if (!sv_locked()) {
         sv_die("bug: a send to a port without the lock");
     }
-    if (!p->open || p->holder == NULL) {
-        return SYS_E_INVALID;
+    if (!p->open || !p->bound) {
+        sv_die("bug: a send to a port that is not bound"); /* port_of_endpoint names bound ports
+                                                              only */
     }
     if (n > PORT_OUT_MAX - p->out_len) {
         return SYS_E_FULL;
@@ -173,11 +179,11 @@ int64_t port_send(uint32_t which, const uint8_t* bytes, uint64_t n) {
     return 0;
 }
 
-/* The port's bytes, a read at a time, each a message for the holder; a
- * full queue pauses the reading until the holder drains it. */
+/* The port's bytes, a read at a time, each a message at the endpoint for
+ * its takers; a full queue pauses the reading until one drains it. */
 static void read_in(struct port* p) {
-    if (p->holder == NULL) {
-        sv_die("bug: a port read with no holder");
+    if (!p->bound) {
+        sv_die("bug: a port read while unbound");
     }
     struct queue* q = object_queue(p->endpoint);
     uint32_t      pushed = 0;
@@ -189,14 +195,14 @@ static void read_in(struct port* p) {
         if (n < 0) {
             sv_die("port: the console port could not be read");
         }
-        if (queue_push(q, p->in, (uint64_t)n, 0, 0) < 0) {
+        if (queue_push(q, p->in, (uint64_t)n, NULL, 0, UINT32_MAX, 0, 0) == NULL) {
             sv_die("bug: a push into a queue with room failed");
         }
         p->in_bytes += (uint64_t)n;
         pushed++;
     }
     if (pushed != 0) {
-        cell_deliver(p->holder);
+        cell_offer(p->endpoint); /* to its takers, wherever the endpoint went (docs/mailbox.md 4) */
     }
     if (q->count == SYS_CHANNEL_DEPTH && p->reading) {
         p->reading = 0;
@@ -224,10 +230,10 @@ int port_readable(int64_t which, uint32_t events) {
     return 0;
 }
 
-void port_resume(struct cell* c) {
+void port_resume(void) {
     for (uint32_t i = 0; i < PORT_COUNT; i++) {
         struct port* p = &ports[i];
-        if (!p->open || p->holder != c || p->reading) {
+        if (!p->open || !p->bound || p->reading) {
             continue;
         }
         if (object_queue(p->endpoint)->count < SYS_CHANNEL_DEPTH) {
@@ -239,8 +245,8 @@ void port_resume(struct cell* c) {
 
 int port_pending(void) {
     for (uint32_t i = 0; i < PORT_COUNT; i++) {
-        if (ports[i].open && ports[i].holder != NULL) {
-            return 1;
+        if (ports[i].open && ports[i].bound) {
+            return 1; /* a capability with RECV on its endpoint exists: bytes may come and go */
         }
     }
     return 0;

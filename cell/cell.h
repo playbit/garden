@@ -70,16 +70,38 @@ int64_t cell_display_info(int64_t handle, struct sys_display_info* info);
 void*   cell_display_map(int64_t handle, uint32_t buffer, struct sys_mem_info* info);
 int64_t cell_display_present(int64_t handle, uint32_t buffer);
 
-/* Channels (docs/m1.md 2.2, 2.3), each one hcall; results as cell/sys.h
- * says. cell_channel_create: endpoint 0's handle, endpoint 1's at
- * *endpoint1, both with SEND and RECV. cell_msg_send: size payload bytes
- * and, with cap, a copy of that capability with rights (a nonzero subset
- * of the sender's), to the peer of endpoint. cell_cap_drop: retires the
- * handle. */
-int64_t cell_channel_create(int64_t* endpoint1);
+/* Channels (docs/mailbox.md), each one hcall unless said; results as
+ * cell/sys.h says. cell_channel_create: a Channel of depth 0 to
+ * SYS_CHANNEL_DEPTH, endpoint 0's handle with rights0, endpoint 1's with
+ * rights1 at *endpoint1, each a nonzero subset of SEND and RECV.
+ * cell_msg_send: size payload bytes and count handles (in RAM, at most
+ * SYS_MSG_CAPS, distinct, none the endpoint) to the peer of endpoint;
+ * the handles leave this cell for the receiver's; flags SYS_MSG_NOW or 0;
+ * 0 when the send completed at once, the message's seq when it is
+ * pending, which SYS_EVENT_TAKEN with that seq completes, or an error.
+ * cell_msg_recv: credits more messages the cell will take on endpoint,
+ * from which it is counted there; pushed, not rung, so that the next
+ * cell_wait flushes it in the same doorbell and finds what it let in.
+ * cell_cap_clone: a second handle to the same object with rights, a
+ * nonzero subset of the handle's without WRITE. cell_cap_drop: retires
+ * the handle, its mappings with it; the last SEND or RECV on an endpoint
+ * closes its direction, and a Cell's drop ends the cell. */
+int64_t cell_channel_create(uint64_t depth, uint32_t rights0, uint32_t rights1, int64_t* endpoint1);
 int64_t cell_msg_send(
-    int64_t endpoint, const void* payload, uint64_t size, int64_t cap, uint64_t rights);
+    int64_t        endpoint,
+    const void*    payload,
+    uint64_t       size,
+    const int64_t* handles,
+    uint64_t       count,
+    uint32_t       flags);
+void    cell_msg_recv(int64_t endpoint, uint64_t credits);
+int64_t cell_cap_clone(int64_t handle, uint32_t rights);
 int64_t cell_cap_drop(int64_t handle);
+/* SPAWN (docs/mailbox.md 6): a cell from this image running cell_main
+ * with boot->entry = entry, the payload and the handles its first message,
+ * as cell_msg_send takes them; its Cell handle, WRITE, or an error. */
+int64_t cell_spawn(
+    uint64_t entry, const void* payload, uint64_t size, const int64_t* handles, uint64_t count);
 
 /* Events (cell/sys.h, "Protocol"): messages for the cell arrive on its
  * completion queue, in send order, one page each, read in place.

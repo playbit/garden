@@ -255,7 +255,8 @@ end, since one session at a time is the rule.
   like any other.
 - **`sv`**: `peer=<cell>` as `gateway=`; sv/port.c, sv/agent.c
   generalized to a port per purpose, the agent's and the peer's, each a
-  Channel; a port whose cell has exited reads no further. `vzrun
+  Channel; a port whose endpoint's last RECV capability has gone reads no
+  further (docs/mailbox.md 13, decision 18). `vzrun
   peer=<socket>`: port 2 and its socket. `garden link <a> <b>`: the copy
   loop; `garden boot` passes `peer=<cell>` to `sv` and asks `vzrun` for
   the port, and gives a named instance a store image of its own,

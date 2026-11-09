@@ -92,7 +92,7 @@ static uint64_t committed_event(int64_t tx) {
     const struct sys_event* e = cell_event_next();
     EXPECT(e != NULL, "an event");
     EXPECT(
-        e->kind == SYS_EVENT_COMMITTED && e->size == 8 && e->endpoint == 0 && e->cap == 0
+        e->kind == SYS_EVENT_COMMITTED && e->size == 8 && e->endpoint == 0 && e->ncaps == 0
             && e->seq == 0,
         "the COMMITTED event's shape");
     uint64_t flushed = *(const uint64_t*)e->payload;
@@ -194,16 +194,10 @@ void cell_main(const struct sys_boot_info* boot) {
         "growing by nothing");
     SAY("space: created, opened, mapped and grown\n");
 
-    /* A READ-only capability, as another cell would get it. */
-    int64_t b;
-    int64_t a = cell_channel_create(&b);
-    EXPECT(
-        a > 0 && cell_msg_send(a, NULL, 0, h, SYS_RIGHT_READ) == 0,
-        "sending a READ-only capability");
-    const struct sys_event* e = cell_event_wait();
-    int64_t                 ro = (int64_t)e->cap;
-    cell_event_done();
-    EXPECT(ro > 0, "the capability arrived");
+    /* A READ-only capability, as another cell would get it: a clone. */
+    int64_t ro = cell_cap_clone(h, SYS_RIGHT_READ);
+    EXPECT(ro > 0, "the READ-only clone");
+    EXPECT(cell_cap_clone(h, SYS_RIGHT_WRITE) == SYS_E_RIGHTS, "a clone with WRITE");
     EXPECT(
         hcall(SYS_OP_SPACE_GROW, (uint64_t)ro, 1, 0, 0, 0, 0) == SYS_E_RIGHTS, "GROW through READ");
     int64_t list[2] = { ro, heap };
@@ -230,6 +224,10 @@ void cell_main(const struct sys_boot_info* boot) {
     EXPECT(commit(0, both, 0) == SYS_E_INVALID, "COMMIT of no spaces");
     EXPECT(commit(0, both, SYS_TX_SPACES_MAX + 1) == SYS_E_INVALID, "COMMIT of too many spaces");
     EXPECT(commit(2, both, 2) == SYS_E_INVALID, "an unknown COMMIT flag");
+    int64_t b;
+    int64_t a = cell_channel_create(
+        SYS_CHANNEL_DEPTH, SYS_RIGHT_SEND | SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_RECV, &b);
+    EXPECT(a > 0, "a Channel");
     list[0] = a;
     EXPECT(commit(0, list, 1) == SYS_E_INVALID, "COMMIT of a Channel");
     SAY("space: COMMIT with nothing dirty keeps the generation\n");

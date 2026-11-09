@@ -314,6 +314,33 @@ static uint32_t input_object(void) {
     return (uint32_t)input;
 }
 
+/* An endpoint sv keeps for itself, the far end of a boot endpoint or a
+ * port's end: sv holds SEND on it for the run, so that nothing closes
+ * under the cell it talks to, and never RECV, since sv reads no queue of
+ * its own: a cell's send toward it is SYS_E_CLOSED, as nothing could ever
+ * take it, instead of a message queued where nothing reads (docs/mailbox.md
+ * 1 and 3, Decision 18 of docs/mailbox.md 13). A port's end is the
+ * exception while its port is bound: op_msg_send gives the bytes to the
+ * port before the count is looked at. */
+static void sv_holds(uint32_t endpoint) {
+    endpoint_hold(endpoint, SYS_RIGHT_SEND);
+}
+
+/* A boot message of sv's into an endpoint's queue, with one capability sv
+ * makes for it (docs/mailbox.md 5): no sender, never pending. sv's
+ * Channels hold 16 and a run's boot messages are fewer, so a full queue
+ * is a bug. */
+static void sv_send(
+    uint32_t endpoint, const struct sys_boot_message* m, uint32_t object, uint32_t rights) {
+    struct msg_cap cap = { .object = object, .rights = rights };
+    endpoint_hold(object, rights);
+    if (queue_push(object_queue(endpoint), (const uint8_t*)m, sizeof *m, &cap, 1, UINT32_MAX, 0, 0)
+        == NULL)
+    {
+        sv_die("bug: a boot message of sv's does not fit its queue");
+    }
+}
+
 /* The Display to cell c (docs/m4.md 3): a boot endpoint whose other end sv
  * keeps, and on it one message, SYS_BOOT_DISPLAY, carrying the Display
  * with READ and WRITE, which the cell finds waiting when it starts. */
@@ -327,8 +354,9 @@ static void give_display(struct cell* c) {
     }
     uint32_t e0;
     uint32_t e1;
-    object_create_channel(&e0, &e1);
-    int64_t h = cap_alloc(&c->caps, e1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    object_create_channel(SYS_CHANNEL_DEPTH, &e0, &e1);
+    sv_holds(e0); /* the far end is sv's for the run (docs/mailbox.md 1) */
+    int64_t h = cell_cap_give(c, e1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
     if (h < 0) {
         sv_die("no room for the Display's boot endpoint");
     }
@@ -337,23 +365,10 @@ static void give_display(struct cell* c) {
     if (display_stays) {
         m.flags = SYS_BOOT_DISPLAY_STAY; /* docs/m6.md 5: the gateway loads clients later */
     }
-    if (queue_push(
-            object_queue(e1),
-            (const uint8_t*)&m,
-            sizeof m,
-            (uint32_t)display,
-            SYS_RIGHT_READ | SYS_RIGHT_WRITE)
-        < 0)
-    {
-        sv_die("bug: the Display's boot message does not fit an empty queue");
-    }
+    sv_send(e1, &m, (uint32_t)display, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
     /* The Input with it (docs/m5.md 3): the second message, READ. */
     m.kind = SYS_BOOT_INPUT;
-    if (queue_push(object_queue(e1), (const uint8_t*)&m, sizeof m, input_object(), SYS_RIGHT_READ)
-        < 0)
-    {
-        sv_die("bug: the Input's boot message does not fit the queue");
-    }
+    sv_send(e1, &m, input_object(), SYS_RIGHT_READ);
     sv_display_holder = c;
     sv_compositor_endpoint = e1;
     print_str(SV_STDERR, "sv: cell ");
@@ -370,8 +385,8 @@ static void give_client(struct cell* c) {
     }
     uint32_t e0;
     uint32_t e1;
-    object_create_channel(&e0, &e1);
-    int64_t h = cap_alloc(&c->caps, e1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    object_create_channel(SYS_CHANNEL_DEPTH, &e0, &e1);
+    int64_t h = cell_cap_give(c, e1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
     if (h < 0) {
         sv_die("no room for a client's boot endpoint");
     }
@@ -389,16 +404,7 @@ static void give_client(struct cell* c) {
     if (n == SYS_BOOT_PATH_MAX) {
         sv_die("an image path too long for a CLIENT message");
     }
-    if (queue_push(
-            object_queue(sv_compositor_endpoint),
-            (const uint8_t*)&m,
-            sizeof m,
-            e0,
-            SYS_RIGHT_SEND | SYS_RIGHT_RECV)
-        < 0)
-    {
-        sv_die("no room on the compositor's boot endpoint for a CLIENT message");
-    }
+    sv_send(sv_compositor_endpoint, &m, e0, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
     print_str(SV_STDERR, "sv: cell ");
     print_u64(SV_STDERR, c->index);
     print_str(SV_STDERR, " is a client of the compositor\n");
@@ -414,15 +420,17 @@ static void give_gateway(struct cell* c) {
     }
     uint32_t b0;
     uint32_t b1;
-    object_create_channel(&b0, &b1);
-    int64_t h = cap_alloc(&c->caps, b1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    object_create_channel(SYS_CHANNEL_DEPTH, &b0, &b1);
+    sv_holds(b0);
+    int64_t h = cell_cap_give(c, b1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
     if (h < 0) {
         sv_die("no room for the gateway's boot endpoint");
     }
     cell_set_boot_cap(c, h);
     uint32_t p0; /* the port's end: what the gateway sends there goes out */
     uint32_t p1; /* the gateway's end: the port's bytes queue here */
-    object_create_channel(&p0, &p1);
+    object_create_channel(SYS_CHANNEL_DEPTH, &p0, &p1);
+    sv_holds(p0);
     int64_t sys = object_create_system();
     if (sys < 0) {
         sv_die("no room for the System");
@@ -431,32 +439,14 @@ static void give_gateway(struct cell* c) {
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_AGENT;
     m.cell = c->index;
-    if (queue_push(
-            object_queue(b1), (const uint8_t*)&m, sizeof m, p1, SYS_RIGHT_SEND | SYS_RIGHT_RECV)
-        < 0)
-    {
-        sv_die("bug: the AGENT message does not fit an empty queue");
-    }
+    sv_send(b1, &m, p1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
     m.kind = SYS_BOOT_SYSTEM;
-    if (queue_push(
-            object_queue(b1),
-            (const uint8_t*)&m,
-            sizeof m,
-            (uint32_t)sys,
-            SYS_RIGHT_READ | SYS_RIGHT_WRITE)
-        < 0)
-    {
-        sv_die("bug: the SYSTEM message does not fit the queue");
-    }
+    sv_send(b1, &m, (uint32_t)sys, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
     m.kind = SYS_BOOT_INPUT;
-    if (queue_push(object_queue(b1), (const uint8_t*)&m, sizeof m, input_object(), SYS_RIGHT_WRITE)
-        < 0)
-    {
-        sv_die("bug: the gateway's INPUT message does not fit the queue");
-    }
+    sv_send(b1, &m, input_object(), SYS_RIGHT_WRITE);
     sv_gateway_cell = c;
     gateway_endpoint = b1;
-    port_bind(PORT_AGENT, c, p1, p0);
+    port_bind(PORT_AGENT, p1, p0);
     print_str(SV_STDERR, "sv: cell ");
     print_u64(SV_STDERR, c->index);
     print_str(SV_STDERR, " is the gateway: the agent port, the System and the Input\n");
@@ -472,15 +462,17 @@ static void give_replicator(struct cell* c) {
     }
     uint32_t b0;
     uint32_t b1;
-    object_create_channel(&b0, &b1);
-    int64_t h = cap_alloc(&c->caps, b1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    object_create_channel(SYS_CHANNEL_DEPTH, &b0, &b1);
+    sv_holds(b0);
+    int64_t h = cell_cap_give(c, b1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
     if (h < 0) {
         sv_die("no room for the replicator's boot endpoint");
     }
     cell_set_boot_cap(c, h);
     uint32_t p0; /* the port's end: what the replicator sends there goes out */
     uint32_t p1; /* the replicator's end: the port's bytes queue here */
-    object_create_channel(&p0, &p1);
+    object_create_channel(SYS_CHANNEL_DEPTH, &p0, &p1);
+    sv_holds(p0);
     int64_t sys = object_create_system();
     if (sys < 0) {
         sv_die("no room for the replicator's System");
@@ -489,21 +481,12 @@ static void give_replicator(struct cell* c) {
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_PEER;
     m.cell = c->index;
-    if (queue_push(
-            object_queue(b1), (const uint8_t*)&m, sizeof m, p1, SYS_RIGHT_SEND | SYS_RIGHT_RECV)
-        < 0)
-    {
-        sv_die("bug: the PEER message does not fit an empty queue");
-    }
+    sv_send(b1, &m, p1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
     m.kind = SYS_BOOT_SYSTEM;
-    if (queue_push(object_queue(b1), (const uint8_t*)&m, sizeof m, (uint32_t)sys, SYS_RIGHT_READ)
-        < 0)
-    {
-        sv_die("bug: the replicator's SYSTEM message does not fit the queue");
-    }
+    sv_send(b1, &m, (uint32_t)sys, SYS_RIGHT_READ);
     sv_replicator_cell = c;
     replicator_endpoint = b1;
-    port_bind(PORT_PEER, c, p1, p0);
+    port_bind(PORT_PEER, p1, p0);
     print_str(SV_STDERR, "sv: cell ");
     print_u64(SV_STDERR, c->index);
     print_str(SV_STDERR, " is the replicator: the peer port and the System\n");
@@ -521,8 +504,8 @@ static void give_owner(struct cell* c) {
     }
     uint32_t o0;
     uint32_t o1;
-    object_create_channel(&o0, &o1);
-    int64_t h = cap_alloc(&c->caps, o0, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    object_create_channel(SYS_CHANNEL_DEPTH, &o0, &o1);
+    int64_t h = cell_cap_give(c, o0, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
     if (h < 0) {
         sv_die("no room for an owner's end of the sync Channel");
     }
@@ -536,16 +519,7 @@ static void give_owner(struct cell* c) {
         m.path[n] = c->path[n];
         n++;
     }
-    if (queue_push(
-            object_queue(replicator_endpoint),
-            (const uint8_t*)&m,
-            sizeof m,
-            o1,
-            SYS_RIGHT_SEND | SYS_RIGHT_RECV)
-        < 0)
-    {
-        sv_die("the replicator's queue is full: an OWNER message does not fit");
-    }
+    sv_send(replicator_endpoint, &m, o1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
 }
 
 /* The peer (docs/kvts.md 5): the cell peer=<cell> names holds, as its boot
@@ -559,53 +533,121 @@ static void give_peer(struct cell* c) {
     }
     uint32_t p0; /* the port's end: what the cell sends there goes out */
     uint32_t p1; /* the cell's end: the port's bytes queue here */
-    object_create_channel(&p0, &p1);
-    int64_t h = cap_alloc(&c->caps, p1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    object_create_channel(SYS_CHANNEL_DEPTH, &p0, &p1);
+    sv_holds(p0);
+    int64_t h = cell_cap_give(c, p1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
     if (h < 0) {
         sv_die("no room for the peer Channel's capability");
     }
     cell_set_boot_cap(c, h);
-    port_bind(PORT_PEER, c, p1, p0);
+    port_bind(PORT_PEER, p1, p0);
     print_str(SV_STDERR, "sv: cell ");
     print_u64(SV_STDERR, c->index);
     print_str(SV_STDERR, " holds the peer Channel: the other Garden, through the peer port\n");
 }
 
-int64_t sv_cell_start(const uint8_t* image, uint64_t size, const char* name, uint32_t flags) {
+/* Is c a cell that runs or waits? NULL and a slot that is done or free
+ * are not. */
+static int cell_live(const struct cell* c) {
+    return c != NULL && (c->state == CELL_RUNNABLE || c->state == CELL_WAITING);
+}
+
+/* Everything a start or a spawn makes, refused up front with SYS_E_FULL
+ * (docs/mailbox.md 6, Decision 16 of docs/mailbox.md 13), since the makers
+ * die when they cannot make: objects beyond the caller's own, a Space
+ * object for the heap and for the store where the image's has none yet
+ * (a parent under fork= runs on forks), and the store's table entries
+ * for the two where the store has none; under a replicator the owner's
+ * Channel, two objects, two slots in the replicator's table beyond the
+ * capabilities already queued for it, and room in its boot queue for
+ * the OWNER message; for a client of the compositor its Channel, two
+ * objects, and room in the compositor's boot queue for CLIENT. */
+static int64_t start_room(const char* name, uint32_t objects, int client) {
+    objects += space_boot_objects(name);
+    if (store_space_count() + space_boot_spaces(name) > STORE_SPACES_MAX) {
+        return SYS_E_FULL; /* the store's table: boot_space dies where it cannot create */
+    }
+    if (sv_replicator_cell != NULL) {
+        struct queue* q = object_queue(replicator_endpoint);
+        objects += 2;
+        if (q->count == SYS_CHANNEL_DEPTH
+            || cap_free_count(&sv_replicator_cell->caps) < 2 + queue_caps(q))
+        {
+            return SYS_E_FULL;
+        }
+    }
+    if (client) {
+        objects += 2;
+        if (object_queue(sv_compositor_endpoint)->count == SYS_CHANNEL_DEPTH) {
+            return SYS_E_FULL;
+        }
+    }
+    return objects_free_count() < objects ? SYS_E_FULL : 0;
+}
+
+/* A slot for a cell at run time: one a cell left, or the next never used;
+ * NULL when every slot runs a cell. A slot the compositor, the gateway or
+ * the replicator left is not one (Decision 16 of docs/mailbox.md 13): the
+ * role's pointer names it for the run, and a cell started into it would
+ * be taken for the role, told its events and refused a stop. */
+static struct cell* free_slot(void) {
+    for (uint32_t i = 0; i < sv_cell_count; i++) { /* a slot a cell left */
+        struct cell* c = &sv_cells[i];
+        if (c->state == CELL_FREE && c != sv_display_holder && c != sv_gateway_cell
+            && c != sv_replicator_cell)
+        {
+            return c;
+        }
+    }
+    if (sv_cell_count == SYS_CELLS_MAX) {
+        return NULL;
+    }
+    struct cell* c = &sv_cells[sv_cell_count];
+    memset(c, 0, sizeof *c); /* a slot never used */
+    c->index = sv_cell_count;
+    return c;
+}
+
+/* The slot's cell runs: the slot counted if it is new, the thread made or
+ * woken. */
+static void slot_run(struct cell* c) {
+    if (c == &sv_cells[sv_cell_count]) {
+        sv_cell_count++;
+    }
+    if (c->has_thread) {
+        cell_wake(c); /* the slot's thread finds a cell to run */
+    } else {
+        cell_thread_start(c);
+    }
+}
+
+int64_t sv_cell_start(uint32_t image_object, uint64_t size, const char* name, uint32_t flags) {
     if (!sv_locked()) {
         sv_die("bug: a cell started without the lock");
     }
-    if ((flags & SYS_CELL_CLIENT) != 0 && sv_display_holder == NULL) {
-        return SYS_E_INVALID; /* a client of nobody would wait forever */
+    if ((flags & SYS_CELL_CLIENT) != 0 && !cell_live(sv_display_holder)) {
+        return SYS_E_INVALID; /* a client of nobody, or of a compositor that ended, would wait
+                                 forever */
     }
     if (space_boot_busy(name)) {
         return SYS_E_BUSY; /* the replicator writes its heap or store (docs/kvr.md 2) */
     }
-    struct cell* c = NULL;
-    for (uint32_t i = 0; i < sv_cell_count; i++) { /* a slot a cell left */
-        if (sv_cells[i].state == CELL_FREE) {
-            c = &sv_cells[i];
-            break;
-        }
+    int64_t r = start_room(name, 0, (flags & SYS_CELL_CLIENT) != 0);
+    if (r < 0) {
+        return r;
     }
+    struct cell* c = free_slot();
     if (c == NULL) {
-        if (sv_cell_count == SYS_CELLS_MAX) {
-            return SYS_E_FULL;
-        }
-        c = &sv_cells[sv_cell_count];
-        memset(c, 0, sizeof *c); /* a slot never used */
-        c->index = sv_cell_count;
+        return SYS_E_FULL;
     }
-    int64_t r = cell_prepare(c, c->index, image, size, name);
+    r = cell_prepare(c, c->index, image_object, size, name, "started by the gateway");
     if (r < 0) {
         c->state = CELL_FREE; /* as it was, or free from the start */
         return r;
     }
-    if (c == &sv_cells[sv_cell_count]) {
-        sv_cell_count++;
-    }
-    space_heap(c, c->path, 0);
-    space_default_store(c, c->path, 0);
+    memcpy(c->heap_name, c->name, sizeof c->heap_name);
+    space_heap(c, c->heap_name, 0);
+    space_default_store(c, c->heap_name, 0);
     if (sv_replicator_cell != NULL) {
         give_owner(c);
         cell_deliver(sv_replicator_cell); /* the replicator hears of its owner now */
@@ -615,12 +657,85 @@ int64_t sv_cell_start(const uint8_t* image, uint64_t size, const char* name, uin
         cell_deliver(
             sv_display_holder); /* the compositor hears of its client now, not at its next event */
     }
-    if (c->has_thread) {
-        cell_wake(c); /* the slot's thread finds a cell to run */
-    } else {
-        cell_thread_start(c);
-    }
+    slot_run(c);
     return (int64_t)c->index;
+}
+
+/* "<parent>#<entry>" into name: 0, or SYS_E_INVALID when it does not fit. */
+static int64_t spawn_name(const struct cell* parent, uint64_t entry, char* name) {
+    char     digits[20];
+    uint64_t d = sizeof digits;
+    uint64_t v = entry;
+    do { /* Bound: 20 digits */
+        digits[--d] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v != 0);
+    uint64_t n = 0;
+    while (parent->path[n] != 0) { /* Bound: a path that fit its own buffer */
+        name[n] = parent->path[n];
+        n++;
+    }
+    if (n + 1 + (sizeof digits - d) + 1 > SYS_BOOT_PATH_MAX) {
+        return SYS_E_INVALID;
+    }
+    name[n++] = '#';
+    while (d < sizeof digits) { /* Bound: the digits */
+        name[n++] = digits[d++];
+    }
+    name[n] = 0;
+    return 0;
+}
+
+int64_t sv_cell_spawn(
+    struct cell*          parent,
+    uint64_t              entry,
+    const uint8_t*        payload,
+    uint64_t              size,
+    const struct msg_cap* caps,
+    uint32_t              ncaps) {
+    if (!sv_locked()) {
+        sv_die("bug: a cell spawned without the lock");
+    }
+    char    name[SYS_BOOT_PATH_MAX];
+    int64_t r = spawn_name(parent, entry, name);
+    if (r < 0) {
+        return r;
+    }
+    if (space_boot_busy(parent->heap_name)) {
+        return SYS_E_BUSY; /* the replicator writes the image's heap or store (docs/kvr.md 2) */
+    }
+    r = start_room(parent->heap_name, 1, 0); /* the Cell object, and the rest */
+    if (r < 0) {
+        return r;
+    }
+    struct cell* c = free_slot();
+    if (c == NULL) {
+        return SYS_E_FULL;
+    }
+    char by[32] = "spawned by cell ";
+    by[16] = (char)('0' + parent->index); /* SYS_CELLS_MAX is 8: one digit */
+    by[17] = 0;
+    /* Decision 10 of docs/mailbox.md 13: the RAM is a copy of the image's
+     * Memory object, kept per cell; no file is read twice. */
+    r = cell_prepare(c, c->index, parent->image_object, parent->image_size, name, by);
+    if (r < 0) {
+        sv_die("bug: a parent's image does not fit the slot it came from");
+    }
+    memcpy(c->heap_name, parent->heap_name, sizeof c->heap_name); /* the image's, shared */
+    space_heap(c, c->heap_name, 0);
+    space_default_store(c, c->heap_name, 0);
+    cell_set_entry(c, entry);
+    if (sv_replicator_cell != NULL) {
+        give_owner(c);
+        cell_deliver(sv_replicator_cell); /* the replicator hears of its owner now */
+    }
+    cell_first_message(c, payload, size, caps, ncaps);
+    int64_t object = object_create_cell(c->index, c->incarnation);
+    if (object < 0) {
+        sv_die("bug: an object counted free was not");
+    }
+    slot_run(c);
+    return object;
 }
 
 int64_t sv_cell_stop(uint64_t index) {
@@ -638,7 +753,12 @@ int64_t sv_cell_stop(uint64_t index) {
     }
     c->stopping = 1;
     if (c->state == CELL_WAITING) {
-        cell_wake(c); /* its thread sees the flag when it has the lock */
+        /* Runnable from here, so that the deadlock rule (sv_cell_stopped)
+         * counts a cell that is about to end as one that can still act
+         * (Decision 15 of docs/mailbox.md 13): its thread wakes, sees the
+         * flag at the top of its loop and ends it. */
+        c->state = CELL_RUNNABLE;
+        cell_wake(c);
     } else {
         vm_kick(&c->vm); /* in KVM_RUN or about to enter it: out with EINTR */
         if (linux_tgkill(sv_pid, c->tid, LINUX_SIGUSR1) < 0) {
@@ -662,7 +782,9 @@ static void exited_to(
         m.path[n] = c->path[n];
         n++;
     }
-    if (queue_push(object_queue(endpoint), (const uint8_t*)&m, sizeof m, 0, 0) < 0) {
+    if (queue_push(object_queue(endpoint), (const uint8_t*)&m, sizeof m, NULL, 0, UINT32_MAX, 0, 0)
+        == NULL)
+    {
         print_str(SV_STDERR, "sv: a boot endpoint's queue is full: an EXITED message dropped\n");
         return;
     }
@@ -689,26 +811,8 @@ static void give_tree(void) {
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_TREE;
-    if (queue_push(
-            object_queue(sv_compositor_endpoint),
-            (const uint8_t*)&m,
-            sizeof m,
-            (uint32_t)tree,
-            SYS_RIGHT_READ | SYS_RIGHT_WRITE)
-        < 0)
-    {
-        sv_die("bug: no room on the compositor's boot endpoint for the TREE message");
-    }
-    if (queue_push(
-            object_queue(gateway_endpoint),
-            (const uint8_t*)&m,
-            sizeof m,
-            (uint32_t)tree,
-            SYS_RIGHT_READ)
-        < 0)
-    {
-        sv_die("bug: no room on the gateway's boot endpoint for the TREE message");
-    }
+    sv_send(sv_compositor_endpoint, &m, (uint32_t)tree, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    sv_send(gateway_endpoint, &m, (uint32_t)tree, SYS_RIGHT_READ);
     print_str(SV_STDERR, "sv: the tree object: the compositor writes it, the gateway reads it\n");
 }
 
@@ -844,8 +948,9 @@ void sv_cell_stopped(void) {
             return; /* a script has events to come, or a person has devices (docs/m5.md 3) */
         }
         if (port_pending()) {
-            return; /* a port is open with its cell alive: the agent's records or another
-                       Garden's bytes may come (docs/m6.md 2, docs/kvts.md 5) */
+            return; /* a port is open and bound, its endpoint held in a table or in
+                       transit: the agent's records or another Garden's bytes may
+                       still be taken (docs/m6.md 2, docs/kvts.md 5) */
         }
         print_str(
             SV_STDERR, "sv: deadlock: every live cell is waiting and no message is pending\n");
@@ -1035,9 +1140,9 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
         }
         uint32_t e0;
         uint32_t e1;
-        object_create_channel(&e0, &e1);
-        int64_t h0 = cap_alloc(&sv_cells[0].caps, e0, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
-        int64_t h1 = cap_alloc(&sv_cells[1].caps, e1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+        object_create_channel(SYS_CHANNEL_DEPTH, &e0, &e1);
+        int64_t h0 = cell_cap_give(&sv_cells[0], e0, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+        int64_t h1 = cell_cap_give(&sv_cells[1], e1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
         if (h0 < 0 || h1 < 0) {
             sv_die("no room for the boot channel capabilities");
         }

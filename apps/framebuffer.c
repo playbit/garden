@@ -202,18 +202,18 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     const struct sys_event* e = cell_event_wait();
     struct sys_boot_message m;
-    if (e->kind != SYS_EVENT_MESSAGE || e->size != sizeof m || e->cap == 0) {
+    if (e->kind != SYS_EVENT_MESSAGE || e->size != sizeof m || e->ncaps == 0) {
         fail("the first message is not the Display");
     }
     memcpy(&m, e->payload, sizeof m);
     if (m.kind != SYS_BOOT_DISPLAY) {
         fail("the first message is not the Display");
     }
-    int64_t display = (int64_t)e->cap;
+    int64_t display = (int64_t)e->caps[0];
     cell_event_done();
     /* The Input comes next (docs/m5.md 3): held, and its records printed below. */
     e = cell_event_wait();
-    if (e->kind != SYS_EVENT_MESSAGE || e->size != sizeof m || e->cap == 0) {
+    if (e->kind != SYS_EVENT_MESSAGE || e->size != sizeof m || e->ncaps == 0) {
         fail("the second message is not the Input");
     }
     memcpy(&m, e->payload, sizeof m);

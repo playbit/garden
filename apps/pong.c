@@ -1,9 +1,15 @@
-/* apps/pong: docs/m1.md section 3, with apps/ping on the boot Channel.
- * pong WAITs; the first message carries a READ-only capability to ping's
- * Memory object and a 16-byte greeting. pong maps the object, verifies the
- * pattern, replies with one byte. Then it replies one byte to every message
- * until a zero-length one, and exits 0. While ping fills its object, pong is
- * inside WAIT and is not run: its exit count in sv's summary shows it. */
+/* apps/pong: docs/m1.md section 3 and docs/mailbox.md 11, with apps/ping on
+ * the boot Channel. pong WAITs; the first message carries a READ-only
+ * capability to ping's Memory object, a clone that moved, and a 16-byte
+ * greeting. pong maps the object, verifies the pattern, replies with one
+ * byte. Then it replies one byte to every message until a zero-length
+ * one, and exits 0: standing on the Channel until a message's byte is 'c',
+ * from which it pulls instead, a MSG_RECV of one credit pushed before each
+ * WAIT and flushed by its doorbell (docs/mailbox.md 4), so that the pull
+ * costs no exit, which sv's summary shows. While ping fills its object,
+ * pong is inside WAIT and is not run: its exit count shows that too.
+ * ping's last message, the zero-length one, is read after ping has
+ * exited: what is queued is delivered after the last sender is gone. */
 #include "cell/cell.h"
 
 #define SAY(s)   cell_write(s, sizeof s - 1)
@@ -31,7 +37,7 @@ void cell_main(const struct sys_boot_info* boot) {
         fail("no boot Channel: run ping and pong together");
     }
     const struct sys_event* e = cell_event_wait();
-    if (e->size != 16 || e->cap == 0) {
+    if (e->size != 16 || e->ncaps != 1) {
         fail("the first message");
     }
     static const char greeting[] = "ping to pong 16B"; /* 16 bytes sent, no terminator */
@@ -40,7 +46,7 @@ void cell_main(const struct sys_boot_info* boot) {
             fail("the greeting");
         }
     }
-    int64_t rc = (int64_t)e->cap;
+    int64_t rc = (int64_t)e->caps[0];
     cell_event_done();
     struct sys_mem_info info;
     volatile uint64_t*  p = cell_mem_map(rc, &info);
@@ -53,17 +59,27 @@ void cell_main(const struct sys_boot_info* boot) {
         }
     }
     SAY("pong: the pattern checks out\n");
-    if (cell_msg_send(ep, "p", 1, 0, 0) != 0) {
+    if (cell_msg_send(ep, "p", 1, NULL, 0, 0) != 0) {
         fail("the first reply");
     }
+    int counted = 0;
     for (;;) {
+        if (counted) {
+            cell_msg_recv(ep, 1); /* flushed by the WAIT's doorbell */
+        }
         e = cell_event_wait();
+        if (e->kind != SYS_EVENT_MESSAGE) {
+            fail("an event that is not a message");
+        }
         uint32_t size = e->size;
+        if (size != 0 && e->payload[0] == 'c') {
+            counted = 1;
+        }
         cell_event_done();
         if (size == 0) {
             break; /* ping is done */
         }
-        if (cell_msg_send(ep, "p", 1, 0, 0) != 0) {
+        if (cell_msg_send(ep, "p", 1, NULL, 0, 0) != 0) {
             fail("reply in the loop");
         }
     }

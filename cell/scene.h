@@ -10,9 +10,12 @@
  * head and tail are free-running byte counts; the client writes records
  * at head % capacity, executes "dmb ish", then advances head; the
  * compositor reads head, executes "dmb ishld", reads the records up to
- * it, and after "dmb ish" advances tail, which the client never writes
- * past. A record that would cross the end is preceded by a padding record
- * that fills the end, so a record is always contiguous. */
+ * it at a PRESENT, and keeps the tail, the bytes it has read, which it
+ * tells the client in the FRAME that answers the present: the compositor
+ * holds the ring READ-only, since an object has one writer
+ * (docs/mailbox.md 5; Decision 7 of docs/mailbox.md 13), and the client
+ * never writes past the last tail it was told. A record that would cross the end is preceded by a
+ * padding record that fills the end, so a record is always contiguous. */
 #ifndef CELL_SCENE_H
 #define CELL_SCENE_H
 
@@ -115,8 +118,7 @@ struct scene_ring {
     uint32_t magic; /* SCENE_RING_MAGIC */
     uint32_t size;  /* SCENE_RING_SIZE */
     uint64_t head;  /* the client: bytes written, free-running */
-    uint64_t tail;  /* the compositor: bytes read, free-running */
-    uint8_t  pad[40];
+    uint8_t  pad[48];
 };
 
 #define SCENE_RECORD_NODE_PUT    1 /* a struct scene_node and its text */
@@ -148,8 +150,7 @@ struct scene_resource {      /* in the RESOURCE message; the bytes are in the ob
 /* ---- Messages ---------------------------------------------------------------- */
 
 /* Every message starts with its kind, a uint32_t; the rest is the kind's. */
-#define SCENE_MSG_RING \
-    1 /* client to compositor, with the ring's capability (READ and WRITE: tail) */
+#define SCENE_MSG_RING     1 /* client to compositor, with the ring's capability (READ) */
 #define SCENE_MSG_RESOURCE 2 /* with the object's capability (READ): a struct scene_resource */
 #define SCENE_MSG_PRESENT  3 /* the doorbell: the records up to head are a frame */
 #define SCENE_MSG_INFO     4 /* either way: the request, and the reply with the rest filled */
@@ -188,6 +189,7 @@ struct scene_msg_frame {
     uint64_t shown_ns; /* when it reached the screen, CLOCK_MONOTONIC */
     uint64_t period_ns;
     uint64_t composite_ns; /* what the compositor spent drawing it: the budget's number */
+    uint64_t tail;         /* the ring's bytes the compositor has read, free-running */
 };
 
 /* The pointer, from the compositor to the client whose node is under it:
@@ -296,7 +298,7 @@ _Static_assert(sizeof(struct scene_node) == 112, "a node record is 112 bytes");
 _Static_assert(sizeof(struct scene_ring) == 64, "the ring header is 64 bytes");
 _Static_assert(sizeof(struct scene_record) == 16, "a record header is 16 bytes");
 _Static_assert(sizeof(struct scene_resource) == 72, "a resource is 72 bytes");
-_Static_assert(sizeof(struct scene_msg_frame) == 40, "a frame message is 40 bytes");
+_Static_assert(sizeof(struct scene_msg_frame) == 48, "a frame message is 48 bytes");
 _Static_assert(sizeof(struct scene_msg_pointer) == 40, "a pointer message is 40 bytes");
 _Static_assert(sizeof(struct scene_msg_key) == 32, "a key message is 32 bytes");
 _Static_assert(sizeof(struct scene_msg_scrolled) == 16, "a scrolled message is 16 bytes");

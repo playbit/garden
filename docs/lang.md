@@ -238,8 +238,9 @@ function per op, with the ring behind it:
 | `CLOCK` | `fn clock -> int;` |
 | `MEM_CREATE` | `fn memcreate size int -> cap Memory;` |
 | `MEM_MAP` | `fn map m cap Memory -> view byte;` rooted at the handle |
-| `CHANNEL_CREATE` | behind `channel T` and `channel T n`, which give a `wchan T` and an `rchan T` (section 4), once the mailbox lands; until then a channel is the cell's own and no op is involved |
-| `MSG_SEND` | behind `send` on a `wchan T` from `endpoint T` (section 4): one send of the value's bytes, an `arr`'s elements alone, true, or false when the peer's queue is full; the raw form is `fn sendraw ch cap Channel, msg view byte, gift opt cap Any -> bool;`, the bytes with the one capability this ABI carries beside them, with the rights of its kind (READ and WRITE for a Memory, SEND for a `wchan`, RECV for an `rchan`, both for a Channel; a `cap Any` is refused) |
+| `CHANNEL_CREATE` | behind `channel T` and `channel T n` across cells (A7, over docs/mailbox.md: the depth `n`, SEND on one endpoint and RECV on the other, a `wchan T` and an `rchan T`); until then a channel is the cell's own and no op is involved |
+| `MSG_SEND` | behind `send` on a `wchan T` from `endpoint T` (section 4): one send of the value's bytes, an `arr`'s elements alone, true, or false when the peer's queue is full; the raw form is `fn sendraw ch cap Channel, msg view byte, gift opt cap Any -> bool;`, the bytes with a clone of the gift as the message's one handle (`CAP_CLONE`, docs/mailbox.md 5), with the rights of its kind (READ for a Memory, since a clone never has WRITE; SEND for a `wchan`, RECV for an `rchan`, both for a Channel; a `cap Any` is refused); false when the peer's queue is full or its direction is closed |
+| `MSG_RECV`, `CAP_CLONE`, `SPAWN` | A7's (docs/mailbox.md 9): the pull behind a `recv` on an endpoint several coroutines share, `clone h`, and `spawn f args` with the first message |
 | `WAIT` | the scheduler's (section 4), once per quiescence when a coroutine waits on an event: a `recv` on the `rchan T` of `endpoint T`, which takes the next message on the endpoint from the completion queue, verified as a `T` (a malformed one is dropped and counted), or an `arr byte` of the payload |
 | the boot endpoint | `endpoint T -> wchan T, rchan T`, the Channel `sv` gave the cell at boot (section 4); `T` is fixed-size and flat with no handle, or an `arr` of such, whose length is the message's size; a cell with no boot channel ends with a message |
 | `CAP_DROP` | `fn drop c cap Any;`, and what a handle's drop at its scope's exit does across cells (section 4); the boot endpoint's handles drop nothing, since the Channel is the cell's for its life |
@@ -505,8 +506,9 @@ flowchart TB
   message type may contain `cap` fields; the compiler emits a descriptor
   per message type with their offsets, which is how `sv` moves
   capabilities and how the inspector reads payloads as typed records.
-  Until B2 the ABI carries a message's one capability beside its bytes,
-  so a message with a `cap` field crosses no Channel of `sv` yet
+  The ABI moves up to `SYS_MSG_CAPS` handles with a message, in the
+  event's `caps` (docs/mailbox.md 5); a message with a `cap` field
+  crosses no Channel of `sv` until A7 places them by the descriptor
   (`E029`): `sendraw` is how one goes with the bytes.
 - **Hot reload is free.** State is the persistent stacks, code is the
   image, and no code pointer can exist in state. The compiler stores a
@@ -761,18 +763,20 @@ fn worker work rchan int, done wchan int = {
   match: 17 ns a round trip (docs/measurements.md, "lang A6"). A channel
   whose handles were never cloned has one sender and one receiver, which
   the compiler can see; a simpler queue for that case is an optimization
-  to measure, not a semantics. These semantics need `sv`'s Channel to be
-  one queue with any number of holders, a mailbox, each holder's
-  capability carrying SEND or RECV as M1's rights already do and `sv`
-  counting the holders, which it can since it makes every copy; that is
-  an ABI change for M1's successor (lang_plan.md B2). `endpoint T`, the
+  to measure, not a semantics. These semantics are `sv`'s Channel since
+  B2 (docs/mailbox.md): one queue with any number of holders, a mailbox,
+  each holder's capability carrying SEND or RECV and `sv` counting the
+  holders, which it can since it makes every capability; a pending send
+  completes when its message enters the buffer, which `TAKEN` says, and
+  a direction closes with its last holder. `endpoint T`, the
   cell's boot channel typed (A6c), gives two handles as `channel T` does:
   a `wchan T` to the peer and an `rchan T` from it; a `send` on it is one
   `MSG_SEND`, a `recv` takes the next message on the endpoint from the
   completion queue or waits for it (the scheduler's `WAIT`), verified as
   a `T`, and a C peer's messages are an `arr byte`, decoded per kind
   after the leading word is read (`apps/clicker.g`). The two handles
-  are one endpoint of `sv`'s and drop nothing; `select` on them is B2's.
+  are one endpoint of `sv`'s and drop nothing; `select` on them is A7's,
+  over `SYS_MSG_NOW`.
 - **Actors.** `spawn f args` starts a new cell from the same image with
   `f` as its `main` and the arguments as its first message, and returns
   a `cell` handle. A `wchan` or `rchan` argument moves into the new cell, as
@@ -780,8 +784,9 @@ fn worker work rchan int, done wchan int = {
   Memory capability moves too, since write rights to an object are
   exclusive, and the caller's handle is gone after the call. Nothing else is shared: not globals, not the
   persistent root. Sharing is a capability passed on purpose, with
-  rights, which `sv` enforces. `spawn` needs a `SPAWN` op; it is not in
-  M1.
+  rights, which `sv` enforces. `spawn` is `SPAWN` (docs/mailbox.md 6),
+  which A7 wires: the entry index, the arguments as the first message, a
+  `Cell` capability whose drop ends the cell.
 - **The scheduler** is runtime code generated per program that uses
   concurrency: a run queue of frame indices, first in first out, each
   coroutine run by a switch on its tag until it returns to the scheduler
@@ -859,7 +864,7 @@ holds a handle`, `for over hs copies a handle`, `tx moved in a loop`);
 the emitter's refusals of what a later step
 brings, each naming the construct and the step: `E029 Actor` (`spawn`
 and `cell`: A7; a message type on the boot channel or in `decode` that is
-variable-size or carries a capability, until A7 and B2), `E030 Persistent`
+variable-size or carries a capability, until A7), `E030 Persistent`
 (`persist`: A8), `E031 Raw` (`raw fn`, `asm`, `at`, `align`, `section`:
 A9), and `E032 Undefined` (a function declared without a body is
 called); the checker's `E034
@@ -939,7 +944,7 @@ one `persist` root; the `sys` surface over `cell/sys.h`;
 
 Out, until an app needs it: `stack T` (grow-shrink), slot and slice pools
 as a library, strings beyond `arr byte` and `print`, read-only references,
-`spawn` (needs a `SPAWN` op), `sleep` and timers, `move` on a send (hand over
+`spawn` (A7, over `SPAWN`), `sleep` and timers, `move` on a send (hand over
 memory without a copy), modules beyond one program, traits or interfaces (ADTs are the
 only dispatch), operator overloading, threads and closures (never).
 
@@ -956,17 +961,6 @@ first-version goal.
 - A persistent stack has no growth handler: its blob is mapped whole at
   open, as M2 maps blocks, and its capacity is declared. Faulting pages of
   a blob in on first touch is a later optimization, with M2's lazy loading.
-- The ABI's Channel is an endpoint pair with a depth of 16 and no event
-  for a value being taken. Go's semantics need a mailbox (one queue, any
-  number of holders), a buffer size set at creation, a "taken" event for
-  an unbuffered send and for `select` on a send to complete exactly
-  across cells, SEND or RECV on each holder's capability as M1's rights
-  already are, and the count of holders per side, which `sv` has since
-  it makes every copy, so that a channel closes when a side's last
-  handle drops in any cell. Inside one cell the scheduler has all of this
-  without `sv` (lang_plan.md A6 and A6b).
-- Exclusive write rights per Memory object are a requirement on `sv`
-  that nothing enforces yet.
 - Whether the canonical rendering should put every statement on its own
   line after all, trading one token a line for the diff readability a
   reviewer wants. The store makes this a renderer flag, not a language

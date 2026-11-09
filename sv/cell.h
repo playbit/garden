@@ -9,6 +9,8 @@
 #include "sv/cap.h"
 #include "sv/vm.h"
 
+#define CELL_MEMSLOTS_MAX 2048
+
 enum cell_state {
     CELL_RUNNABLE, /* run it when its turn comes */
     CELL_WAITING,  /* inside WAIT: not run until a message completes the slot */
@@ -16,26 +18,47 @@ enum cell_state {
     CELL_FREE,     /* no cell: the slot waits for a CELL_START (docs/m6.md 5) */
 };
 
+/* A TAKEN or CLOSED event a cell is owed for a send of its (docs/mailbox.md
+ * 3), waiting for room on its CQ. */
+struct cell_note {
+    uint32_t kind;   /* SYS_EVENT_TAKEN or SYS_EVENT_CLOSED */
+    uint64_t handle; /* the handle the send named */
+    uint64_t seq;    /* the message's */
+};
+
 struct cell {
-    uint32_t                  index;
-    const char*               path; /* the image, for messages: argv's, or name below */
-    char                      name[SYS_BOOT_PATH_MAX]; /* a CELL_START's name */
+    uint32_t    index;
+    const char* path;                         /* the image, for messages: argv's, or name below */
+    char        name[SYS_BOOT_PATH_MAX];      /* a CELL_START's or a spawn's name */
+    char        heap_name[SYS_BOOT_PATH_MAX]; /* the image's name: what names its heap and store */
+    uint64_t    incarnation;  /* bumped every time a cell starts in the slot (docs/mailbox.md 6) */
+    uint32_t    image_object; /* the Memory object holding the image, a spawn's source */
+    uint64_t    image_size;   /* its bytes */
     enum cell_state           state;
     uint32_t                  stopping;   /* 1: CELL_STOP asked; the thread ends the cell */
     uint32_t                  client;     /* 1: a client of the compositor, told when it goes */
     uint32_t                  vm_made;    /* 1: the slot's VM, RAM and vCPU exist */
     uint32_t                  has_thread; /* 1: the slot's thread exists */
     struct vm                 vm;
-    uint8_t*                  ram;          /* host view of the cell's RAM */
-    volatile struct sys_ring* ring;         /* inside ram, at SYS_RING_IPA */
-    uint32_t                  ring_tail;    /* sv's own tail; the cell may not write it */
-    uint32_t                  cq_head;      /* sv's own CQ head; the cell may not write it */
-    uint64_t                  exit_count;   /* vCPU exits of every kind */
-    int64_t                   exit_code;    /* when CELL_DONE */
-    struct cap_table          caps;         /* docs/m1.md 2.1 */
-    uint32_t                  next_memslot; /* 0 is RAM; one per MEM_MAP */
-    uint64_t                  window_next;  /* next free IPA in the window */
-    uint32_t                  snapshot;     /* 1: its RAM is committed as a space when it exits */
+    uint8_t*                  ram;         /* host view of the cell's RAM */
+    volatile struct sys_ring* ring;        /* inside ram, at SYS_RING_IPA */
+    uint32_t                  ring_tail;   /* sv's own tail; the cell may not write it */
+    uint32_t                  cq_head;     /* sv's own CQ head; the cell may not write it */
+    uint64_t                  exit_count;  /* vCPU exits of every kind */
+    int64_t                   exit_code;   /* when CELL_DONE */
+    struct cap_table          caps;        /* docs/m1.md 2.1 */
+    uint64_t                  window_next; /* next free IPA in the window */
+    /* The memslots of the cell's VM for Memory objects and the Display's
+     * buffers: ids 1 to CELL_MEMSLOTS_MAX - 1, 0 being RAM, a bit each,
+     * taken at a map and given back at the unmap, so that a cell mapping
+     * and unmapping forever never runs out of ids; the space windows'
+     * memslots start at CELL_MEMSLOTS_MAX (sv/space.c). 2048: a quarter
+     * of the window region's 8,192 units of 64 KiB, so the ids bound the
+     * mappings a cell holds at once, and the region's IPA space, whose
+     * spans are not given back, bounds a cell that maps and drops for its
+     * life: SYS_E_FULL after 512 MiB of spans (docs/mailbox.md 5). */
+    uint64_t memslot_used[32];
+    uint32_t snapshot;          /* 1: its RAM is committed as a space when it exits */
     uint32_t tx_unflushed;      /* 1: a transaction of its without SYNC since the last flush */
     uint64_t committed_pending; /* the generation a COMMITTED event must carry; 0 for none */
     volatile uint32_t wake;     /* bumped under the lock when the cell becomes runnable; */
@@ -44,6 +67,15 @@ struct cell {
     uint32_t line_len;
     uint64_t frame_pending;    /* the frame a FRAME event must name; 0 for none */
     uint64_t frame_pending_ns; /* when it was shown */
+    /* Pending sends (docs/mailbox.md 3): how many, counting the TAKEN and
+     * CLOSED notes they produced that are not on the CQ yet, and those
+     * notes in the order they arose. */
+    uint32_t pending;
+    uint32_t pull_refused; /* a MSG_RECV of this doorbell was refused: a WAIT after it */
+                           /* does not park (docs/mailbox.md 4) */
+    struct cell_note notes[SYS_SENDS_PENDING_MAX];
+    uint32_t         note_head;
+    uint32_t         note_count;
     /* REVISION events waiting (docs/kvr.md 2): one per snapshot handle,
      * the newest generation, in the order they first came; at most one
      * per capability, so the table never fills. */
@@ -66,12 +98,31 @@ struct cell {
 /* Creates the VM, loads the image, writes the boot state and readies the
  * vCPU at the entry point. Terminates sv with a message when it cannot. */
 void cell_create(struct cell* c, uint32_t index, const char* path);
-/* The same for a slot at run time (docs/m6.md 5), with the image's bytes:
- * the slot's VM made if it is not yet, its RAM zeroed and its vCPU reset
- * if it is, the image copied in, the cell's state fresh. The name is kept
- * in the cell. 0, or SYS_E_INVALID for an image that does not fit. */
+/* The same for a slot at run time (docs/m6.md 5, docs/mailbox.md 6), with
+ * the image in a Memory object: the slot's VM made if it is not yet, its
+ * RAM zeroed and its vCPU reset if it is, the image copied in, the cell's
+ * state fresh. The name is kept in the cell; by says who started it, for
+ * the console. 0, or SYS_E_INVALID for an image that does not fit. */
 int64_t cell_prepare(
-    struct cell* c, uint32_t index, const uint8_t* image, uint64_t size, const char* name);
+    struct cell* c,
+    uint32_t     index,
+    uint32_t     image_object,
+    uint64_t     image_size,
+    const char*  name,
+    const char*  by);
+/* A spawned cell's entry index into its boot info, and its first message
+ * as event 0 of its CQ, the capabilities into its table (docs/mailbox.md
+ * 6). Before the cell runs. */
+void cell_set_entry(struct cell* c, uint64_t entry);
+void cell_first_message(
+    struct cell*          c,
+    const uint8_t*        payload,
+    uint64_t              size,
+    const struct msg_cap* caps,
+    uint32_t              ncaps);
+/* A capability sv makes for c: a slot with rights on object, the holder
+ * counts kept; its handle, or SYS_E_FULL. */
+int64_t cell_cap_give(struct cell* c, uint32_t object, uint32_t rights);
 /* Wakes the slot's thread: a cell in WAIT or a free slot sees its state
  * again. Under the lock. */
 void cell_wake(struct cell* c);
@@ -127,5 +178,9 @@ uint64_t cell_input_dropped(const struct cell* c);
 /* Messages were queued at an endpoint c holds (docs/m6.md 2, the port's):
  * onto its CQ while it has room, and c woken if it waits. Under the lock. */
 void cell_deliver(struct cell* c);
+/* Messages were queued at an endpoint: to its takers, the one after the
+ * last served first (docs/mailbox.md 4), each woken if it waits. Under
+ * the lock. */
+void cell_offer(uint32_t endpoint);
 
 #endif /* SV_CELL_H */

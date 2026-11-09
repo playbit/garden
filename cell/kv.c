@@ -72,7 +72,7 @@ static void sync_ack(int64_t applied, uint64_t generation) {
     m.kind = SYNC_ACK;
     m.applied = applied;
     m.generation = generation;
-    cell_assert(cell_msg_send(sync_endpoint, &m, sizeof m, 0, 0) == 0);
+    cell_assert(cell_msg_send(sync_endpoint, &m, sizeof m, NULL, 0, 0) == 0);
 }
 
 /* Entry i of the batch at *at: its key and entry bytes checked against
@@ -223,8 +223,8 @@ int cell_sync_event(const struct sys_event* e, uint32_t tail) {
     memcpy(&m, e->payload, sizeof m);
     if (m.kind == SYNC_HELLO) {
         struct sys_mem_info info;
-        cell_assert(e->cap != 0 && sync_batch == NULL);
-        sync_batch = cell_mem_map((int64_t)e->cap, &info);
+        cell_assert(e->ncaps != 0 && sync_batch == NULL);
+        sync_batch = cell_mem_map((int64_t)e->caps[0], &info);
         cell_assert(sync_batch != NULL);
         sync_batch_size = info.size;
         return 2;

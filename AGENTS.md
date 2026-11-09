@@ -248,11 +248,24 @@ anywhere: no packages, no init system, no shell inside the image.
   run ends), `apps/memory` (a Memory object created, mapped, written and
   read), `apps/wait` (a cell that only waits: not run while others work,
   and a reported deadlock once nothing else can run), `apps/channel`
-  (Channels end to end in one cell; beside `apps/wait` its knock on the
-  boot Channel wakes the other cell), `apps/readonly` (a write through a
-  READ-only capability: a permission fault, the run ends), `apps/ping`
-  with `apps/pong` (a capability and 64 KiB cross between two cells, then
-  1,000 message round trips, timed), `apps/idregs` (the ID registers a
+  (the mailbox end to end in one cell, docs/mailbox.md 11: a Channel of
+  depth 1 with a SEND-only and a RECV-only end, a send taken at once,
+  one into the buffer and one pending with its TAKEN, several events
+  from one WAIT, CAP_CLONE and its refusals, a READ clone moved with a
+  message, MSG_SEND's and MSG_RECV's refusals, closing by drop both ways
+  with CLOSED, the queue drained after the close and a pull after it
+  answered with CLOSED, a rendezvous, 128 sends pending and the 129th
+  refused; beside `apps/wait` its knock on the boot
+  Channel wakes the other cell), `apps/spawn` (SPAWN: two cells of entry
+  1 from a clone of a SEND end each, their lines back on the parent's
+  RECV end, then an entry 2 that only waits, ended by the drop of its
+  Cell handle, which closes the Channel, one whose Cell handle a
+  discarded message held, and one more ended by the parent's exit with
+  its handle held), `apps/readonly` (a write
+  through a READ-only clone: a permission fault, the run ends),
+  `apps/ping` with `apps/pong` (a READ clone and 64 KiB cross between two
+  cells, then 1,000 message round trips timed twice, standing and
+  counted by a MSG_RECV before each WAIT), `apps/idregs` (the ID registers a
   cell sees, checked against the ISA baseline in `cell/sys.h`),
   `apps/space` (a record across three heap blocks, kept from boot to
   boot; the space ops through the raw ring and their refusals; a space

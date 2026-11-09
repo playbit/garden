@@ -112,7 +112,7 @@ flowchart LR
 - **Pinned.** Later commits of the space do not change what the holder
   sees: the revision guarantee of docs/hypercell.md 2. When a transaction
   of the space ends, every cell with a snapshot window onto it gets
-  `SYS_EVENT_REVISION` (5), endpoint and cap 0, size 16, the payload the
+  `SYS_EVENT_REVISION` (5), endpoint 0 and no capabilities, size 16, the payload the
   cell's handle to the space and the generation now current; one event
   per commit per cell, not per block. To see the new revision the holder
   closes the handle, which releases its windows and units, opens the

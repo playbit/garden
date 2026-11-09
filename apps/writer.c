@@ -67,7 +67,7 @@ void cell_main(const struct sys_boot_info* boot) {
     SAY(" ms: ");
     put_u64(ROUNDS * 1000 / ms);
     SAY(" rounds per second\n");
-    if (cell_msg_send(ep, NULL, 0, 0, 0) != 0) {
+    if (cell_msg_send(ep, NULL, 0, NULL, 0, 0) != 0) {
         fail("telling race it is done");
     }
 }

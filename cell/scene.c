@@ -12,6 +12,7 @@ static volatile struct scene_ring* ring;
 static uint8_t*                    ring_data;     /* after the header */
 static uint64_t                    ring_capacity; /* SCENE_RING_SIZE minus the header */
 static uint64_t                    seq;           /* records written so far */
+static uint64_t                    tail; /* bytes the compositor has read: its last frame's */
 
 /* The next message from the compositor; an event that is not one is released. */
 static const struct sys_event* compositor_event(void) {
@@ -41,19 +42,23 @@ int64_t cell_scene_open(const struct sys_boot_info* boot, struct scene_msg_info*
     ring->magic = SCENE_RING_MAGIC;
     ring->size = SCENE_RING_SIZE;
     ring->head = 0;
-    ring->tail = 0;
     ring_data = (uint8_t*)ring + sizeof *ring;
     ring_capacity = SCENE_RING_SIZE - sizeof *ring;
+    /* The compositor reads the ring: a READ clone goes, the writable handle
+     * and its mapping stay here (docs/mailbox.md 5). */
+    int64_t clone = cell_cap_clone(ring_object, SYS_RIGHT_READ);
+    if (clone <= 0) {
+        return clone;
+    }
     struct scene_msg_ring m = { .kind = SCENE_MSG_RING };
-    int64_t               r = cell_msg_send(
-        compositor, &m, sizeof m, ring_object, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    int64_t               r = cell_msg_send(compositor, &m, sizeof m, &clone, 1, 0);
     if (r != 0) {
         return r;
     }
     struct scene_msg_info q;
     memset(&q, 0, sizeof q);
     q.kind = SCENE_MSG_INFO;
-    r = cell_msg_send(compositor, &q, sizeof q, 0, 0);
+    r = cell_msg_send(compositor, &q, sizeof q, NULL, 0, 0);
     if (r != 0) {
         return r;
     }
@@ -74,7 +79,7 @@ static int64_t ring_put(uint32_t type, const void* body, uint64_t body_size) {
     cell_assert(ring != NULL);
     uint64_t size = (sizeof(struct scene_record) + body_size + 15) & ~(uint64_t)15;
     uint64_t head = ring->head;
-    uint64_t used = head - ring->tail; /* the compositor's tail only grows */
+    uint64_t used = head - tail; /* the compositor's tail only grows */
     uint64_t at = head % ring_capacity;
     uint64_t pad = ring_capacity - at < size ? ring_capacity - at : 0;
     if (ring_capacity - used < pad + size) {
@@ -108,7 +113,7 @@ int64_t cell_node_delete(uint32_t id) {
 int64_t cell_present(void) {
     cell_assert(ring != NULL);
     struct scene_msg_present m = { .kind = SCENE_MSG_PRESENT };
-    return cell_msg_send(compositor, &m, sizeof m, 0, 0);
+    return cell_msg_send(compositor, &m, sizeof m, NULL, 0, 0);
 }
 
 int64_t cell_resource_put(struct scene_resource* r, const void* bytes) {
@@ -127,11 +132,20 @@ int64_t cell_resource_put(struct scene_resource* r, const void* bytes) {
     }
     memcpy(p, bytes, r->size);
     sha256(bytes, r->size, r->hash);
+    /* The compositor holds the bytes READ; this cell's handle, and its
+     * mapping, go with the copy done (docs/mailbox.md 5). */
+    int64_t clone = cell_cap_clone(object, SYS_RIGHT_READ);
+    if (clone <= 0) {
+        return clone;
+    }
+    if (cell_cap_drop(object) != 0) {
+        return SYS_E_INVALID;
+    }
     struct scene_msg_resource m;
     memset(&m, 0, sizeof m);
     m.kind = SCENE_MSG_RESOURCE;
     m.resource = *r;
-    return cell_msg_send(compositor, &m, sizeof m, object, SYS_RIGHT_READ);
+    return cell_msg_send(compositor, &m, sizeof m, &clone, 1, 0);
 }
 
 uint32_t cell_scene_event(union scene_reply* reply) {
@@ -141,5 +155,8 @@ uint32_t cell_scene_event(union scene_reply* reply) {
     memset(reply, 0, sizeof *reply);
     memcpy(reply, e->payload, e->size);
     cell_event_done();
+    if (reply->kind == SCENE_MSG_FRAME) {
+        tail = reply->frame.tail; /* the room the compositor gave back */
+    }
     return reply->kind;
 }

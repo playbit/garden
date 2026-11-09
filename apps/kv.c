@@ -232,22 +232,16 @@ static void refusals(void) {
     EXPECT(cell_cap_drop(big) == 0, "the big space's handle drops");
 }
 
-/* The same space through a capability without WRITE, sent to this cell
- * over a Channel of its own: reads work, a writer is refused. */
+/* The same space through a capability without WRITE, a clone of the
+ * handle: reads work, a writer is refused. */
 static void readonly(int64_t handle) {
-    int64_t b1;
-    int64_t b0 = cell_channel_create(&b1);
-    EXPECT(b0 > 0 && cell_msg_send(b0, NULL, 0, handle, SYS_RIGHT_READ) == 0, "the READ-only copy");
-    const struct sys_event* e = cell_event_wait();
-    int64_t                 ro = (int64_t)e->cap;
-    EXPECT(e->kind == SYS_EVENT_MESSAGE && ro > 0, "the capability arrives");
-    cell_event_done();
+    int64_t ro = cell_cap_clone(handle, SYS_RIGHT_READ);
+    EXPECT(ro > 0, "the READ-only clone");
     EXPECT(cell_kv_open(ro, &ro_store) == 0, "the store opens through READ");
     EXPECT(kv_begin_write(&ro_store, 0) == KV_E_READONLY, "no writer without WRITE");
     EXPECT(kv_verify(&ro_store) == 0, "the READ-only mapping verifies");
     EXPECT(check_all(&ro_store) == ENTRIES + 3, "every entry through READ");
     EXPECT(cell_kv_close(&ro_store) == 0, "the READ-only store closes");
-    EXPECT(cell_cap_drop(b0) == 0 && cell_cap_drop(b1) == 0, "the Channel goes");
 }
 
 static void stat_line(const char* when) {

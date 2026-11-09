@@ -133,7 +133,7 @@ static void put_us_since(uint64_t t0) {
 static void send_bytes(const uint8_t* p, uint32_t n) {
     while (n != 0) { /* Bound: n */
         uint32_t k = n < SYS_MSG_MAX ? n : SYS_MSG_MAX;
-        EXPECT(cell_msg_send(peer, p, k, 0, 0) == 0, "a message to the other Garden");
+        EXPECT(cell_msg_send(peer, p, k, NULL, 0, 0) == 0, "a message to the other Garden");
         p += k;
         n -= k;
     }
@@ -325,9 +325,9 @@ static void owner_say_hello(uint32_t k) {
     struct sync_message m;
     memset(&m, 0, sizeof m);
     m.kind = SYNC_HELLO;
-    EXPECT(
-        cell_msg_send(owners[k], &m, sizeof m, batch_handle, SYS_RIGHT_READ) == 0,
-        "HELLO to the owner");
+    int64_t ro = cell_cap_clone(batch_handle, SYS_RIGHT_READ); /* moves with the message */
+    EXPECT(ro > 0, "a READ clone of the batch object");
+    EXPECT(cell_msg_send(owners[k], &m, sizeof m, &ro, 1, 0) == 0, "HELLO to the owner");
     owner_hello[k] = 1;
 }
 
@@ -355,7 +355,7 @@ static void batch_send(void) {
     m.kind = SYNC_APPLY;
     m.count = batch_count;
     m.bytes = batch_bytes;
-    EXPECT(cell_msg_send(owners[owner_cell], &m, sizeof m, 0, 0) == 0, "APPLY to the owner");
+    EXPECT(cell_msg_send(owners[owner_cell], &m, sizeof m, NULL, 0, 0) == 0, "APPLY to the owner");
     waiting_ack = 1;
 }
 
@@ -742,16 +742,16 @@ static void boot_message(const struct sys_event* e) {
     memcpy(&m, e->payload, sizeof m);
     switch (m.kind) {
         case SYS_BOOT_PEER:
-            peer = (int64_t)e->cap;
+            peer = (int64_t)e->caps[0];
             self_index = m.cell;
             break;
-        case SYS_BOOT_SYSTEM: system_ = (int64_t)e->cap; break;
+        case SYS_BOOT_SYSTEM: system_ = (int64_t)e->caps[0]; break;
         case SYS_BOOT_OWNER:
-            EXPECT(m.cell < SYS_CELLS_MAX && e->cap != 0, "an OWNER with its Channel");
+            EXPECT(m.cell < SYS_CELLS_MAX && e->ncaps != 0, "an OWNER with its Channel");
             if (owners[m.cell] != 0) {
                 EXPECT(cell_cap_drop(owners[m.cell]) == 0, "the old owner's Channel drops");
             }
-            owners[m.cell] = (int64_t)e->cap;
+            owners[m.cell] = (int64_t)e->caps[0];
             owner_hello[m.cell] = 0;
             if (system_ != 0) {
                 scan(); /* its stores may be new */

@@ -184,7 +184,11 @@ static void expect_resource_refusal(
     memset(&m, 0, sizeof m);
     m.kind = SCENE_MSG_RESOURCE;
     m.resource = *r;
-    if (cell_msg_send(compositor, &m, sizeof m, object, SYS_RIGHT_READ) != 0) {
+    int64_t clone = cell_cap_clone(object, SYS_RIGHT_READ);
+    if (clone <= 0 || cell_cap_drop(object) != 0) {
+        fail("a READ clone of the resource");
+    }
+    if (cell_msg_send(compositor, &m, sizeof m, &clone, 1, 0) != 0) {
         fail("the RESOURCE message");
     }
     union scene_reply reply;

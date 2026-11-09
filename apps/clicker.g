@@ -61,8 +61,7 @@ type Ring = rec
   magic u32,
   size u32,
   head u64,
-  tail u64,
-  pad fix 40 byte;
+  pad fix 48 byte;
 type Record = rec size u32, kind u32, seq u64;
 type Node = rec
   id u32,
@@ -87,6 +86,14 @@ type Node = rec
   reserved u32,
   resource fix 32 byte;
 type Kind = rec kind u32;
+type Frame = rec
+  kind u32,
+  reserved u32,
+  frame u64,
+  shown u64,
+  period u64,
+  composite u64,
+  tail u64;
 type Info = rec
   kind u32,
   w u32,
@@ -129,6 +136,7 @@ global pointers int;
 global keys int;
 global first u64;
 global seq u64;
+global tail int;
 global font fix 32 byte;
 fn main = {
   let ring = memcreate RING_SIZE;
@@ -151,7 +159,7 @@ fn main = {
     loop {
       let m = try recv inbox;
       let kind = load u32 m 0;
-      if kind == KIND_FRAME then break;
+      if kind == KIND_FRAME then { tail = int (try decode Frame m).tail; break; };
       if kind == KIND_POINTER then pointer bytes (try decode Pointer m) else if kind == KIND_KEY then key (try decode Key m) else if kind == KIND_REFUSED then panic "clicker: FAILED: the compositor refused something\n";
     };
   };
@@ -163,13 +171,13 @@ fn main = {
 -- A record of the node and its text into the ring, padded to 16 behind a
 -- padding record when it would cross the end (cell/scene.h): the head is
 -- the free-running count of bytes written, the tail the compositor's of
--- bytes read, and the store of the head is what publishes the record.
+-- bytes read, told in its last Frame, and the store of the head is what
+-- publishes the record.
 fn put ring view byte, n Node, text view byte = {
   let body = 112 + text.len;
   let size = (16 + body + 15) / 16 * 16;
   let cap = RING_SIZE - RING_HEADER;
   let head = int (load u64 ring 8);
-  let tail = int (load u64 ring 16);
   var pos = head % cap;
   var pad = 0;
   if cap - pos < size then pad = cap - pos;

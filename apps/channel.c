@@ -1,11 +1,18 @@
-/* apps/channel: the Channel test. One cell exercises Channels end to end:
- * create one, send a payload and a READ-only capability to a Memory object
- * over it, receive both as an event, map the received capability and read
- * the pattern through it, then the refusals (rights that would grow, a
- * RECV-only endpoint sending, a full endpoint), several events from one
- * WAIT in send order across endpoints, and CAP_DROP. With a boot Channel it
- * knocks on it last, so beside apps/wait it also shows a message waking
- * another cell. */
+/* apps/channel: the Channel test (docs/mailbox.md 11, acceptance 1). One
+ * cell exercises the mailbox end to end: a Channel of depth 1 with a
+ * SEND-only and a RECV-only endpoint; a message that arrives as it is
+ * sent while the cell stands; the cell counted by a pull, then a send
+ * taken at once, one into the buffer and one pending, with its seq, whose
+ * TAKEN comes with the pull that makes room; several events from one WAIT
+ * in send order; the credits' bound; CAP_CLONE with narrowed rights and
+ * its refusals; a READ clone moved with a message, leaving the sender's
+ * slot, mapped and read; the refusals of MSG_SEND and MSG_RECV; closing
+ * by drop both ways, the queue drained after the close and then CLOSED, a
+ * pull on the closed direction answered with CLOSED, and a pending
+ * sender's CLOSED with its seq; a rendezvous with a taker waiting; the
+ * bound on pending sends and the 129 CLOSED events their discard owes;
+ * and CAP_DROP. With a boot Channel it knocks on it last, so beside
+ * apps/wait it also shows a message waking another cell. */
 #include "cell/cell.h"
 
 #define SAY(s)   cell_write(s, sizeof s - 1)
@@ -39,12 +46,226 @@ static int same(const void* a, const void* b, uint64_t n) {
     return 1;
 }
 
+/* MSG_RECV through the ring, rung, for its result, the credits left once
+ * the pull has delivered what it could; the runtime's cell_msg_recv pushes
+ * it for the next WAIT instead. */
+static int64_t pull(int64_t endpoint, uint64_t credits) {
+    return hcall(SYS_OP_MSG_RECV, (uint64_t)endpoint, credits, 0, 0, 0, 0);
+}
+
+static int64_t cancel(int64_t endpoint) {
+    return hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)endpoint, 0, 0, 0, 0, 0);
+}
+
+/* The next event: of this kind, on this endpoint. */
+static const struct sys_event* event(uint32_t kind, int64_t endpoint, const char* what) {
+    const struct sys_event* e = cell_event_wait();
+    EXPECT(e->kind == kind && e->endpoint == (uint64_t)endpoint, what);
+    return e;
+}
+
+/* The next event: a message of one byte b on endpoint, released. */
+static void byte(int64_t endpoint, char b, const char* what) {
+    const struct sys_event* e = event(SYS_EVENT_MESSAGE, endpoint, what);
+    EXPECT(e->size == 1 && e->payload[0] == (uint8_t)b && e->ncaps == 0 && e->seq != 0, what);
+    cell_event_done();
+}
+
+/* The uint64_t a TAKEN or CLOSED event carries, released. */
+static uint64_t word(uint32_t kind, int64_t endpoint, const char* what) {
+    const struct sys_event* e = event(kind, endpoint, what);
+    EXPECT(e->size == sizeof(uint64_t) && e->ncaps == 0 && e->seq == 0, what);
+    uint64_t v;
+    memcpy(&v, e->payload, sizeof v);
+    cell_event_done();
+    return v;
+}
+
+static int64_t send(int64_t endpoint, const char* b, uint32_t flags) {
+    return cell_msg_send(endpoint, b, 1, NULL, 0, flags);
+}
+
+/* The depth-1 Channel: a send completes at once into the buffer or is
+ * pending, and TAKEN says when a pending one entered the buffer. */
+static void sends_and_taken(int64_t a, int64_t b) {
+    EXPECT(send(a, "s", 0) == 0, "a send while standing");
+    byte(b, 's', "the message arrives as it is sent");
+    SAY("channel: standing, a message arrives as it is sent\n");
+
+    EXPECT(pull(b, 1) == 1, "the first pull");
+    EXPECT(send(a, "1", 0) == 0, "a send a credit takes at once");
+    byte(b, '1', "message 1");
+    EXPECT(send(a, "2", 0) == 0, "a send into the buffer");
+    int64_t seq3 = send(a, "3", 0);
+    EXPECT(seq3 > 0, "a send past the buffer is pending");
+    EXPECT(send(a, "4", SYS_MSG_NOW) == SYS_E_FULL, "NOW with the buffer full and no taker");
+    EXPECT(cell_event_next() == NULL, "an event before any pull");
+    cell_msg_recv(b, 1); /* pushed: the WAIT's doorbell serves both */
+    EXPECT(cell_wait() == 2, "one WAIT: the message and the TAKEN");
+    byte(b, '2', "message 2");
+    EXPECT(word(SYS_EVENT_TAKEN, a, "TAKEN for 3") == (uint64_t)seq3, "TAKEN names another seq");
+    EXPECT(pull(b, 1) == 0, "the pull for 3, taken by the pull itself");
+    byte(b, '3', "message 3");
+    EXPECT(cell_event_next() == NULL, "an event too many");
+    SAY("channel: counted, a send completes at once, into the buffer, or pending; TAKEN says "
+        "when\n");
+
+    EXPECT(pull(b, 3) == 3, "three credits");
+    EXPECT(send(a, "x", 0) == 0 && send(a, "y", 0) == 0 && send(a, "z", 0) == 0, "three sends");
+    EXPECT(cell_wait() == 3, "WAIT did not report three events");
+    byte(b, 'x', "event x");
+    byte(b, 'y', "event y");
+    byte(b, 'z', "event z");
+    EXPECT(pull(b, SYS_CQ_ENTRIES + 1) == SYS_E_INVALID, "a pull beyond the CQ");
+    EXPECT(pull(b, SYS_CQ_ENTRIES) == SYS_CQ_ENTRIES, "credits up to the CQ");
+    EXPECT(pull(b, 1) == SYS_E_INVALID, "a credit past the CQ");
+    EXPECT(cancel(b) == 0, "CANCEL");
+    SAY("channel: one WAIT, three events, in send order; credits are bounded by the CQ\n");
+}
+
+/* A READ clone of a Memory object moves with a message. The received
+ * handle, for the refusals after. */
+static int64_t clone_moves(int64_t a, int64_t b, int64_t mem, volatile uint64_t* p) {
+    EXPECT(cell_cap_clone(mem, SYS_RIGHT_WRITE) == SYS_E_RIGHTS, "a clone with WRITE");
+    EXPECT(
+        cell_cap_clone(mem, SYS_RIGHT_READ | SYS_RIGHT_SEND) == SYS_E_RIGHTS,
+        "a clone with a right the handle lacks");
+    EXPECT(cell_cap_clone(mem, 0) == SYS_E_INVALID, "a clone with no rights");
+    int64_t rc = cell_cap_clone(mem, SYS_RIGHT_READ);
+    EXPECT(rc > 0, "CAP_CLONE");
+    static const char text[] = "a message with a capability";
+    EXPECT(pull(b, 1) == 1, "a credit for the capability");
+    EXPECT(cell_msg_send(a, text, sizeof text, &rc, 1, 0) == 0, "MSG_SEND with a capability");
+    EXPECT(cell_cap_drop(rc) == SYS_E_INVALID, "the sent handle is still in the table");
+    const struct sys_event* e = event(SYS_EVENT_MESSAGE, b, "the message with the capability");
+    EXPECT(e->size == sizeof text && same(e->payload, text, sizeof text), "the payload");
+    EXPECT(e->ncaps == 1 && e->caps[0] != 0 && e->caps[0] != (uint64_t)rc, "the capability");
+    int64_t got = (int64_t)e->caps[0];
+    cell_event_done();
+    struct sys_mem_info info;
+    volatile uint64_t*  q = cell_mem_map(got, &info);
+    EXPECT(q != NULL && q != p, "mapping the received capability");
+    EXPECT(info.size == MEM_SIZE && info.rights == SYS_RIGHT_READ, "its size or rights");
+    for (uint64_t i = 0; i < MEM_SIZE / sizeof(uint64_t); i++) {
+        EXPECT(q[i] == p[i], "the received mapping shows other bytes");
+    }
+    SAY("channel: a READ clone moved with a message and reads the pattern\n");
+
+    int64_t nine[SYS_MSG_CAPS + 1];
+    for (uint64_t i = 0; i < SYS_MSG_CAPS + 1; i++) {
+        nine[i] = mem;
+    }
+    int64_t twice[2] = { got, got };
+    EXPECT(cell_msg_send(b, NULL, 0, NULL, 0, 0) == SYS_E_RIGHTS, "a RECV-only endpoint sent on");
+    EXPECT(pull(a, 1) == SYS_E_RIGHTS, "a pull on a SEND-only endpoint");
+    EXPECT(cell_msg_send(a, NULL, 0, nine, SYS_MSG_CAPS + 1, 0) == SYS_E_INVALID, "nine handles");
+    EXPECT(cell_msg_send(a, NULL, 0, twice, 2, 0) == SYS_E_INVALID, "a handle twice");
+    EXPECT(cell_msg_send(a, NULL, 0, &a, 1, 0) == SYS_E_INVALID, "the endpoint through itself");
+    EXPECT(
+        cell_msg_send(a, NULL, 0, &b, 1, 0) == SYS_E_INVALID, "the endpoint the message lands at");
+    EXPECT(cell_msg_send(a, NULL, 0, &rc, 1, 0) == SYS_E_INVALID, "a handle that left");
+    EXPECT(cell_msg_send(a, NULL, 0, NULL, 1, 0) == SYS_E_INVALID, "a count with no handles");
+    SAY("channel: the refusals\n");
+    return got;
+}
+
+/* SYS_SENDS_PENDING_MAX: eight rendezvous Channels of 16 slots, their
+ * receivers counted with no credit, take 128 pending sends; a ninth
+ * Channel's first is refused. Then each RECV end dropped: its 16 messages
+ * discarded, 16 CLOSED events in order, 129 in all. */
+static void pending_bound(void) {
+    int64_t s[9];
+    int64_t r[9];
+    for (uint32_t i = 0; i < 9; i++) {
+        s[i] = cell_channel_create(0, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &r[i]);
+        EXPECT(s[i] > 0 && cancel(r[i]) == 0, "a rendezvous Channel, counted with no credit");
+    }
+    for (uint32_t i = 0; i < 8; i++) {
+        for (uint32_t j = 0; j < SYS_CHANNEL_DEPTH; j++) {
+            EXPECT(send(s[i], "p", 0) > 0, "a pending send");
+        }
+    }
+    EXPECT(8 * SYS_CHANNEL_DEPTH == SYS_SENDS_PENDING_MAX, "the bound is eight queues");
+    EXPECT(send(s[8], "q", 0) == SYS_E_FULL, "a send past SYS_SENDS_PENDING_MAX");
+    for (uint32_t i = 0; i < 8; i++) {
+        EXPECT(cell_cap_drop(r[i]) == 0, "dropping a RECV end with 16 pending");
+        for (uint32_t j = 0; j < SYS_CHANNEL_DEPTH; j++) {
+            EXPECT(word(SYS_EVENT_CLOSED, s[i], "CLOSED for a discarded message") != 0, "its seq");
+        }
+    }
+    EXPECT(cell_event_next() == NULL, "an event too many");
+    EXPECT(send(s[8], "q", 0) > 0, "a pending send again, under the bound");
+    EXPECT(cell_cap_drop(r[8]) == 0, "dropping the ninth's RECV end");
+    EXPECT(word(SYS_EVENT_CLOSED, s[8], "its CLOSED") != 0, "its seq");
+    for (uint32_t i = 0; i < 9; i++) {
+        EXPECT(cell_cap_drop(s[i]) == 0, "dropping a SEND end");
+    }
+    SAY("channel: 128 sends pending, the 129th refused; 129 CLOSED events in order\n");
+}
+
+/* Closing by drop, both ways, and a rendezvous that completes. */
+static void closing(void) {
+    /* For receivers: the last SEND goes while two messages wait in a
+     * buffer of two; a pull takes both and then, for the credit left,
+     * CLOSED; a pull after that gets SYS_E_CLOSED and a CLOSED event, so
+     * that a pull pushed with a WAIT ends the WAIT. */
+    int64_t d1;
+    int64_t d0 = cell_channel_create(2, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &d1);
+    EXPECT(d0 > 0 && d1 > 0, "a Channel of depth 2");
+    EXPECT(cancel(d1) == 0, "counted with no credit");
+    EXPECT(send(d0, "m", 0) == 0 && send(d0, "n", 0) == 0, "two sends into a buffer of two");
+    EXPECT(cell_event_next() == NULL, "a message without a credit");
+    EXPECT(cell_cap_drop(d0) == 0, "dropping the last SEND with two messages queued");
+    EXPECT(cell_event_next() == NULL, "an event without a credit after the drop");
+    EXPECT(pull(d1, 3) == 0, "three credits: the two messages and CLOSED take them");
+    byte(d1, 'm', "message m, after the close");
+    byte(d1, 'n', "message n, after the close");
+    EXPECT(word(SYS_EVENT_CLOSED, d1, "CLOSED for the credit left") == 0, "CLOSED's payload");
+    EXPECT(pull(d1, 1) == SYS_E_CLOSED, "a pull on a closed, empty direction");
+    EXPECT(word(SYS_EVENT_CLOSED, d1, "the CLOSED a refused pull leaves") == 0, "its payload");
+    cell_msg_recv(d1, 1); /* pushed: the WAIT's doorbell serves it, and its CLOSED ends the WAIT */
+    EXPECT(cell_wait() == 1, "a pushed pull on a closed direction ends the WAIT");
+    EXPECT(word(SYS_EVENT_CLOSED, d1, "its CLOSED") == 0, "its payload");
+    EXPECT(cell_cap_drop(d1) == 0, "dropping the last RECV");
+    SAY("channel: the last SEND dropped: the queue drains, then CLOSED, and a pull after gets "
+        "CLOSED\n");
+
+    /* For senders: the last RECV of a rendezvous Channel goes while a
+     * send is pending; the sender hears CLOSED with its seq, and a send
+     * after is refused. */
+    int64_t r1;
+    int64_t r0 = cell_channel_create(0, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &r1);
+    EXPECT(r0 > 0 && r1 > 0, "a rendezvous Channel");
+    EXPECT(cancel(r1) == 0, "counted with no credit");
+    int64_t seqp = send(r0, "p", 0);
+    EXPECT(seqp > 0, "a rendezvous send pends");
+    EXPECT(send(r0, "q", SYS_MSG_NOW) == SYS_E_FULL, "NOW on a rendezvous with no taker");
+    EXPECT(cell_cap_drop(r1) == 0, "dropping the last RECV");
+    EXPECT(word(SYS_EVENT_CLOSED, r0, "CLOSED for the pending send") == (uint64_t)seqp, "its seq");
+    EXPECT(send(r0, "q", 0) == SYS_E_CLOSED, "a send with no receiver");
+    EXPECT(cell_cap_drop(r0) == 0, "dropping the last SEND");
+    SAY("channel: the last RECV dropped: the pending send hears CLOSED, the next is refused\n");
+
+    /* A rendezvous with a taker waiting: taken at once, result 0, no TAKEN. */
+    r0 = cell_channel_create(0, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &r1);
+    EXPECT(r0 > 0 && pull(r1, 1) == 1, "a taker waiting");
+    EXPECT(send(r0, "r", SYS_MSG_NOW) == 0, "NOW with a taker waiting");
+    byte(r1, 'r', "the rendezvous message");
+    EXPECT(cell_event_next() == NULL, "a TAKEN for a send taken at once");
+    SAY("channel: a rendezvous send with a taker waiting completes at once\n");
+}
+
 void cell_main(const struct sys_boot_info* boot) {
     int64_t b;
-    int64_t a = cell_channel_create(&b);
+    int64_t a = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &b);
     EXPECT(a > 0 && b > 0 && a != b, "CHANNEL_CREATE");
+    EXPECT(
+        cell_channel_create(SYS_CHANNEL_DEPTH + 1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &b)
+            == SYS_E_INVALID,
+        "a depth past the slots");
+    EXPECT(cell_channel_create(1, 0, SYS_RIGHT_RECV, &b) == SYS_E_INVALID, "an end with no rights");
+    sends_and_taken(a, b);
 
-    /* A Memory object with a pattern, sent as a READ-only capability. */
     int64_t mem = cell_mem_create(MEM_SIZE);
     EXPECT(mem > 0, "MEM_CREATE");
     volatile uint64_t* p = cell_mem_map(mem, NULL);
@@ -52,83 +273,19 @@ void cell_main(const struct sys_boot_info* boot) {
     for (uint64_t i = 0; i < MEM_SIZE / sizeof(uint64_t); i++) {
         p[i] = i ^ 0x5a5a5a5a5a5a5a5aull;
     }
-    static const char text[] = "a message with a capability";
-    EXPECT(
-        cell_msg_send(a, text, sizeof text, mem, SYS_RIGHT_READ) == 0,
-        "MSG_SEND with a capability");
-    const struct sys_event* e = cell_event_wait();
-    EXPECT(e->kind == SYS_EVENT_MESSAGE && e->size == sizeof text, "the event's kind or size");
-    EXPECT(e->endpoint == (uint64_t)b, "the event names the wrong endpoint");
-    EXPECT(e->cap != 0 && same(e->payload, text, sizeof text), "the event's payload or capability");
-    int64_t rc = (int64_t)e->cap;
-    cell_event_done();
-    struct sys_mem_info info;
-    volatile uint64_t*  q = cell_mem_map(rc, &info);
-    EXPECT(q != NULL && q != p, "mapping the received capability");
-    EXPECT(
-        info.size == MEM_SIZE && info.rights == SYS_RIGHT_READ,
-        "the received capability's size or rights");
-    for (uint64_t i = 0; i < MEM_SIZE / sizeof(uint64_t); i++) {
-        EXPECT(q[i] == p[i], "the received mapping shows other bytes");
-    }
-    SAY("channel: sent and received a payload and a read-only capability\n");
-
-    /* Rights never grow: the READ-only copy cannot be sent on with WRITE.
-     * An endpoint sent with RECV only cannot send. */
-    EXPECT(cell_msg_send(a, text, sizeof text, rc, SYS_RIGHT_WRITE) == SYS_E_RIGHTS, "rights grew");
-    EXPECT(cell_msg_send(a, NULL, 0, b, SYS_RIGHT_RECV) == 0, "sending an endpoint");
-    e = cell_event_wait();
-    EXPECT(e->size == 0 && e->cap != 0, "receiving the endpoint");
-    int64_t rb = (int64_t)e->cap;
-    cell_event_done();
-    EXPECT(cell_msg_send(rb, NULL, 0, 0, 0) == SYS_E_RIGHTS, "a RECV-only endpoint sent");
-    SAY("channel: rights are enforced\n");
-
-    /* Full: the CQ takes SYS_CQ_ENTRIES signals and the endpoint's queue
-     * SYS_CHANNEL_DEPTH more; one more does not fit. Then drain them all:
-     * the queued ones move to the CQ as entries are released. */
-    for (uint64_t i = 0; i < SYS_CQ_ENTRIES + SYS_CHANNEL_DEPTH; i++) {
-        EXPECT(cell_msg_send(a, NULL, 0, 0, 0) == 0, "a signal did not fit");
-    }
-    EXPECT(cell_msg_send(a, NULL, 0, 0, 0) == SYS_E_FULL, "one message too many fit");
-    EXPECT(cell_event_next() != NULL && cell_wait() == SYS_CQ_ENTRIES, "the CQ is not full");
-    for (uint64_t i = 0; i < SYS_CQ_ENTRIES + SYS_CHANNEL_DEPTH; i++) {
-        e = cell_event_wait();
-        EXPECT(e->size == 0 && e->cap == 0, "draining a signal");
-        cell_event_done();
-    }
-    EXPECT(cell_event_next() == NULL, "events left over");
-    SAY("channel: a full endpoint refuses, then drains\n");
-
-    /* Several events from one WAIT, in send order whichever endpoint. */
-    EXPECT(cell_msg_send(a, "1", 1, 0, 0) == 0, "sending 1");
-    EXPECT(cell_msg_send(b, "2", 1, 0, 0) == 0, "sending 2");
-    EXPECT(cell_msg_send(a, "3", 1, 0, 0) == 0, "sending 3");
-    EXPECT(cell_wait() == 3, "WAIT did not report three events");
-    e = cell_event_next();
-    EXPECT(
-        e != NULL && e->size == 1 && e->payload[0] == '1' && e->endpoint == (uint64_t)b, "event 1");
-    cell_event_done();
-    e = cell_event_next();
-    EXPECT(
-        e != NULL && e->size == 1 && e->payload[0] == '2' && e->endpoint == (uint64_t)a, "event 2");
-    cell_event_done();
-    e = cell_event_next();
-    EXPECT(
-        e != NULL && e->size == 1 && e->payload[0] == '3' && e->endpoint == (uint64_t)b, "event 3");
-    cell_event_done();
-    EXPECT(cell_event_next() == NULL, "a fourth event");
-    SAY("channel: one WAIT, three events, in send order\n");
+    int64_t got = clone_moves(a, b, mem, p);
+    closing();
+    pending_bound();
 
     /* CAP_DROP retires the slot: the handle is dead for every later use. */
-    EXPECT(cell_cap_drop(rb) == 0, "CAP_DROP");
-    EXPECT(cell_cap_drop(rb) == SYS_E_INVALID, "a dropped handle dropped again");
-    EXPECT(cell_msg_send(a, NULL, 0, rb, SYS_RIGHT_RECV) == SYS_E_INVALID, "a dropped handle sent");
+    EXPECT(cell_cap_drop(got) == 0, "CAP_DROP");
+    EXPECT(cell_cap_drop(got) == SYS_E_INVALID, "a dropped handle dropped again");
+    EXPECT(cell_msg_send(a, NULL, 0, &got, 1, 0) == SYS_E_INVALID, "a dropped handle sent");
     SAY("channel: CAP_DROP retires the handle\n");
 
     if (boot->boot_cap != 0) {
         EXPECT(
-            cell_msg_send((int64_t)boot->boot_cap, "knock", 5, 0, 0) == 0,
+            cell_msg_send((int64_t)boot->boot_cap, "knock", 5, NULL, 0, 0) == 0,
             "knocking on the boot channel");
         SAY("channel: knocked on the boot channel\n");
     }

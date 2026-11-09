@@ -19,6 +19,19 @@ static uint32_t ring_next(uint32_t pos) {
     return (pos + 1 == SYS_RING_SLOT_COUNT) ? 0 : pos + 1;
 }
 
+/* The slots of pushed MSG_RECVs not yet served (cell_msg_recv): a refusal
+ * other than SYS_E_CLOSED, which comes with its CLOSED event, is a bug in
+ * the program and ends the cell, since nobody reads a pushed slot's
+ * result. sv answers the WAIT of the same doorbell SYS_E_INVALID instead
+ * of parking the cell, so the doorbell returns and the check below ends
+ * the cell; a pull pushed by other means than cell_msg_recv ends it at
+ * cell_wait's assertion of the WAIT's result instead. At most
+ * SYS_CQ_ENTRIES pushed before a doorbell: a credit per CQ entry, the
+ * runtime's own bound; a program pulling on more endpoints at once rings
+ * in between (A7). */
+static uint32_t pull_slots[SYS_CQ_ENTRIES];
+static uint32_t pull_count;
+
 static void ring_doorbell(void) {
     /* Every slot and head write reaches memory before the doorbell store. */
     __asm__ volatile("dmb ish" ::: "memory");
@@ -27,6 +40,11 @@ static void ring_doorbell(void) {
      * The exception discards younger speculative loads, so only a compiler
      * barrier is needed between this store and the loads of the results. */
     __asm__ volatile("str wzr, [%0]" : : "r"(doorbell) : "memory");
+    for (uint32_t i = 0; i < pull_count; i++) { /* Bound: SYS_CQ_ENTRIES */
+        int64_t r = ring->slots[pull_slots[i]].result;
+        cell_assert(r >= 0 || r == SYS_E_CLOSED);
+    }
+    pull_count = 0;
 }
 
 /* Writes one slot at head and advances head past it. Returns the slot's
@@ -115,24 +133,54 @@ _Noreturn void cell_exit(int64_t code) {
     }
 }
 
-int64_t cell_channel_create(int64_t* endpoint1) {
-    return hcall(SYS_OP_CHANNEL_CREATE, (uint64_t)(uintptr_t)endpoint1, 0, 0, 0, 0, 0);
+int64_t cell_channel_create(
+    uint64_t depth, uint32_t rights0, uint32_t rights1, int64_t* endpoint1) {
+    return hcall(
+        SYS_OP_CHANNEL_CREATE, (uint64_t)(uintptr_t)endpoint1, depth, rights0, rights1, 0, 0);
 }
 
 int64_t cell_msg_send(
-    int64_t endpoint, const void* payload, uint64_t size, int64_t cap, uint64_t rights) {
-    return hcall(
+    int64_t        endpoint,
+    const void*    payload,
+    uint64_t       size,
+    const int64_t* handles,
+    uint64_t       count,
+    uint32_t       flags) {
+    return hcall_flags(
         SYS_OP_MSG_SEND,
+        flags,
         (uint64_t)endpoint,
         (uint64_t)(uintptr_t)payload,
         size,
-        (uint64_t)cap,
-        rights,
+        count == 0 ? 0 : (uint64_t)(uintptr_t)handles,
+        count,
         0);
+}
+
+void cell_msg_recv(int64_t endpoint, uint64_t credits) {
+    cell_assert(pull_count < SYS_CQ_ENTRIES);
+    uint32_t pos = ring_enqueue(SYS_OP_MSG_RECV, (uint64_t)endpoint, credits, 0, 0, 0, 0);
+    pull_slots[pull_count++] = pos;
+}
+
+int64_t cell_cap_clone(int64_t handle, uint32_t rights) {
+    return hcall(SYS_OP_CAP_CLONE, (uint64_t)handle, rights, 0, 0, 0, 0);
 }
 
 int64_t cell_cap_drop(int64_t handle) {
     return hcall(SYS_OP_CAP_DROP, (uint64_t)handle, 0, 0, 0, 0, 0);
+}
+
+int64_t cell_spawn(
+    uint64_t entry, const void* payload, uint64_t size, const int64_t* handles, uint64_t count) {
+    return hcall(
+        SYS_OP_SPAWN,
+        entry,
+        (uint64_t)(uintptr_t)payload,
+        size,
+        count == 0 ? 0 : (uint64_t)(uintptr_t)handles,
+        count,
+        0);
 }
 
 /* sv may append an event while the cell runs (cell/sys.h, "Protocol";

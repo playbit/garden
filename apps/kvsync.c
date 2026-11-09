@@ -89,7 +89,7 @@ static const struct sys_event* next_message(void) {
 }
 
 static void send_bytes(const void* p, uint32_t n) {
-    EXPECT(cell_msg_send(peer, p, n, 0, 0) == 0, "a message to the peer");
+    EXPECT(cell_msg_send(peer, p, n, NULL, 0, 0) == 0, "a message to the peer");
 }
 
 /* HELLO: 8 bytes of magic and the replica id. HASH: 8 of magic and 32 of hash. */

@@ -33,7 +33,7 @@ static uint32_t wait_reply(int64_t compositor) {
 }
 
 static void send(int64_t compositor, uint32_t kind) {
-    if (cell_msg_send(compositor, &kind, sizeof kind, 0, 0) != 0) {
+    if (cell_msg_send(compositor, &kind, sizeof kind, NULL, 0, 0) != 0) {
         fail("a message to the compositor");
     }
 }
@@ -54,9 +54,9 @@ void cell_main(const struct sys_boot_info* boot) {
     ring->magic = SCENE_RING_MAGIC;
     ring->size = SCENE_RING_SIZE;
     ring->head = 0;
-    ring->tail = 0;
     struct scene_msg_ring m = { .kind = SCENE_MSG_RING };
-    if (cell_msg_send(compositor, &m, sizeof m, object, SYS_RIGHT_READ | SYS_RIGHT_WRITE) != 0) {
+    int64_t               clone = cell_cap_clone(object, SYS_RIGHT_READ);
+    if (clone <= 0 || cell_msg_send(compositor, &m, sizeof m, &clone, 1, 0) != 0) {
         fail("the RING message");
     }
     /* One rect, the record and its body written by hand. */

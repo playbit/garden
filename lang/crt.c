@@ -56,7 +56,7 @@
  *    cell ends with a message, since a WAIT would return at once forever.
  *    Decision: clone and drop of these handles count nothing, since the
  *    endpoint is the cell's for its life on this ABI; select on one is
- *    refused at runtime; both are B2's with the mailbox.
+ *    refused at runtime; both are A7's, over the mailbox (docs/mailbox.md).
  *
  * Nothing is iterated in address order: queues are indices, and the
  * report walks the table from 1. Decisions are marked "Decision:". */
@@ -491,12 +491,14 @@ static void rt_events(struct emitter* em) {
         em,
         "/* A message's payload into the receiver's binding when it is a value of\n"
         " * the type, per the message table: an arr's length is the message's size.\n"
-        " * A capability that came with it has no field to land in on this ABI\n"
-        " * (lang/cmsg.c), so it is retired and the message counts as malformed. */\n"
+        " * A capability that came with it has no field to land in before A7\n"
+        " * (lang/cmsg.c), so each is retired and the message counts as malformed. */\n"
         "static int g_sv_take(const struct sys_event* e, void* dst, uint32_t tag) {\n"
         "    const struct g_msgt* m = &g_msgs[tag];\n"
-        "    if (e->cap != 0) {\n"
-        "        (void)hcall(SYS_OP_CAP_DROP, e->cap, 0, 0, 0, 0, 0);\n"
+        "    if (e->ncaps != 0) {\n"
+        "        for (uint32_t i = 0; i < e->ncaps && i < SYS_MSG_CAPS; i++) {\n"
+        "            (void)hcall(SYS_OP_CAP_DROP, e->caps[i], 0, 0, 0, 0, 0);\n"
+        "        }\n"
         "        g_malformed++;\n"
         "        return 0;\n"
         "    }\n"
@@ -860,7 +862,7 @@ static void rt_channels(struct emitter* em) {
         "\n"
         "G_RT int g_sel_recv(int64_t h, void* dst) {\n"
         "    if (g_is_sv(h)) {\n"
-        "        G_FAIL(\"select on a channel of sv (B2)\\n\");\n"
+        "        G_FAIL(\"select on a channel of sv (A7)\\n\");\n"
         "    }\n"
         "    struct g_chan* ch = g_chan_at(h);\n"
         "    if (g_chan_recv_now(ch, dst)) {\n"
@@ -872,7 +874,7 @@ static void rt_channels(struct emitter* em) {
         "\n"
         "G_RT int g_sel_send(int64_t h, const void* src, int64_t size) {\n"
         "    if (g_is_sv(h)) {\n"
-        "        G_FAIL(\"select on a channel of sv (B2)\\n\");\n"
+        "        G_FAIL(\"select on a channel of sv (A7)\\n\");\n"
         "    }\n"
         "    struct g_chan* ch = g_chan_at(h);\n"
         "    if (ch->readers != 0 && g_chan_send_now(ch, src, size)) {\n"

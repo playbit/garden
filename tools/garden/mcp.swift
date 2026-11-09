@@ -203,8 +203,8 @@ let tools: [Tool] = [
              + "the Input, the gateway, a client of the compositor) and the exit code of one that ended.",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_caps",
-         description: "A cell's capability table: each slot's kind (Memory, Channel, Space, Display, Input, System), rights, object, "
-             + "size and, for a Channel, the cell at the other end.",
+         description: "A cell's capability table: each slot's kind (Memory, Channel, Space, Display, Input, System, Cell), rights, "
+             + "object, size and, for a Channel, the cell at the other end, for a Cell, the cell it ends when dropped.",
          properties: ["cell": prop("integer", "the cell's index")], required: ["cell"], readOnly: true),
     Tool(name: "garden_spaces",
          description: "The store's spaces: id, blocks, generation and the cells that have each open.",
@@ -330,6 +330,7 @@ func capJSON(_ c: CapInfo) -> [String: Any] {
         out["waiting"] = Int(c.size)
         if c.peer >= 0 { out["peer"] = Int(c.peer) }
     case 3: out["blocks"] = Int(c.size)
+    case 7: out["cell"] = Int(c.size)
     default: break
     }
     return out

@@ -12,9 +12,9 @@
  *    the size and a C peer's payload has no length word: a C peer's
  *    message is an arr byte, and a glang peer's a rec or enum (lang.md 2,
  *    "Two programs"). Decision: a
- *    capability inside a typed message waits for B2, since this ABI carries
- *    the one capability of a message beside its bytes, which is what
- *    sendraw says.
+ *    capability inside a typed message waits for A7, which places the
+ *    event's caps by the descriptor; until then sendraw sends a clone as
+ *    the message's one handle.
  *  - decode T bytes: the bytes verified before they are a value (lang.md 3):
  *    the size, every tag, every length, every link, by a function generated
  *    per type, which the runtime also runs on every message a recv takes
@@ -22,8 +22,9 @@
  *    counted. Decision: T is fixed-size here; a variable-size T is A7's.
  *  - encode v: a flat value's bytes as an arr byte, the inverse of decode,
  *    which is how a program sends a C struct on a channel of bytes.
- *  - sendraw ch bytes gift: MSG_SEND of a view with the one capability
- *    beside it, the rights of its kind (lang/call.c check_gift).
+ *  - sendraw ch bytes gift: MSG_SEND of a view with a clone of the gift
+ *    as its one handle, the rights of its kind (lang/call.c check_gift):
+ *    READ for a Memory, since a clone never has WRITE (docs/mailbox.md 5).
  *  - store bytes off v and load T bytes off: typed access into bytes at a
  *    checked offset, for a protocol over a mapped object (the scene ring,
  *    cell/scene.h). Decision: a store is a release, a dmb ish before the
@@ -570,7 +571,7 @@ static const char* gift_rights(struct emitter* em, uint32_t g) {
         case TY_RCHAN: return "SYS_RIGHT_RECV";
         case TY_CAP:
             if (ty(em, t)->a == CAP_MEMORY) {
-                return "SYS_RIGHT_READ | SYS_RIGHT_WRITE";
+                return "SYS_RIGHT_READ"; /* a clone never has WRITE (docs/mailbox.md 5) */
             }
             if (ty(em, t)->a == CAP_CHANNEL) {
                 return "SYS_RIGHT_SEND | SYS_RIGHT_RECV";

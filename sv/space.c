@@ -12,7 +12,7 @@
 
 #define UNITS        (SYS_BLOCK_POOL_SIZE / SYS_BLOCK_SIZE)
 #define NONE         UINT32_MAX
-#define MEMSLOT_BASE 2048u /* above the Memory window region's 1024 slots (sv/cell.c) */
+#define MEMSLOT_BASE CELL_MEMSLOTS_MAX /* above the Memory mappings' ids (sv/cell.h) */
 
 struct unit {          /* one block's pages, while a window maps it or it holds dirt */
     uint32_t space;    /* the store's index; NONE when the unit is free */
@@ -263,11 +263,16 @@ static int replicator_writes(uint32_t space) {
     return 0;
 }
 
-/* Whether a live cell other than c holds a capability to the space. */
+/* Whether a live cell other than c holds a capability to the space, or
+ * one waits in a queued message, which its receiver will hold
+ * (docs/mailbox.md 2: in transit counts as held). */
 static int held_by_other(const struct cell* c, uint32_t space) {
     int64_t obj = object_find_space(space);
     if (obj < 0) {
         return 0;
+    }
+    if (object_in_transit((uint32_t)obj)) {
+        return 1;
     }
     for (uint32_t k = 0; k < sv_cell_count; k++) {
         const struct cell* o = &sv_cells[k];
@@ -670,20 +675,35 @@ static void derived_id(
     memcpy(id, h, 2 * sizeof(uint64_t));
 }
 
-/* A space a cell gets at spawn under the image's name: its id derived from
- * the path under salt, created with one block when the store does not
- * have it; with fork, a copy-on-write fork under a new id, printed. The
- * handle, READ and WRITE. what names it in messages. */
-static int64_t boot_space(
-    struct cell* c,
-    const char*  path,
-    const char*  salt,
-    uint64_t     salt_len,
-    const char*  what,
-    int          fork) {
+/* The id of the heap (store 0) or the default store (1) of the image at
+ * path: the one derivation every boot and every check share. */
+static void boot_space_id(const char* path, int store, uint64_t id[2]) {
+    static const char heap_salt[] = "garden heap";
+    static const char store_salt[] = "garden store";
+    if (store) {
+        derived_id(store_salt, sizeof store_salt, path, NULL, 0, id);
+    } else {
+        derived_id(heap_salt, sizeof heap_salt, path, NULL, 0, id);
+    }
+}
+
+/* The store's index of that space, or -1 when the store has none yet. */
+static int64_t boot_space_find(const char* path, int store) {
     locked();
     uint64_t id[2];
-    derived_id(salt, salt_len, path, NULL, 0, id);
+    boot_space_id(path, store, id);
+    return store_space_find(id);
+}
+
+/* A space a cell gets at spawn under the image's name: the heap (store 0)
+ * or the default store (1), its id derived from the path, created with
+ * one block when the store does not have it; with fork, a copy-on-write
+ * fork under a new id, printed. The handle, READ and WRITE. */
+static int64_t boot_space(struct cell* c, const char* path, int store, int fork) {
+    locked();
+    const char* what = store ? "store" : "heap";
+    uint64_t    id[2];
+    boot_space_id(path, store, id);
     int64_t space = store_space_find(id);
     if (space < 0) {
         space = store_space_create(id, 1, 0);
@@ -716,29 +736,48 @@ static int64_t boot_space(
     return handle;
 }
 
+/* The objects the heap and the default store of the image at path still
+ * need: a space not in the store yet, or one without an object, as under
+ * fork= where only the forks have objects (docs/mailbox.md 6). */
+uint32_t space_boot_objects(const char* path) {
+    locked();
+    uint32_t n = 0;
+    for (int store = 0; store < 2; store++) { /* the heap, then the default store */
+        int64_t space = boot_space_find(path, store);
+        if (space < 0 || object_find_space((uint32_t)space) < 0) {
+            n++;
+        }
+    }
+    return n;
+}
+
+uint32_t space_boot_spaces(const char* path) {
+    locked();
+    uint32_t n = 0;
+    for (int store = 0; store < 2; store++) { /* the heap, then the default store */
+        if (boot_space_find(path, store) < 0) {
+            n++;
+        }
+    }
+    return n;
+}
+
 /* sv_cell_start's check: the replicator writes the heap or the default
  * store of the image at path (docs/kvr.md 2). */
 int space_boot_busy(const char* path) {
     locked();
-    static const char heap_salt[] = "garden heap";
-    static const char store_salt[] = "garden store";
-    uint64_t          id[2];
-    derived_id(heap_salt, sizeof heap_salt, path, NULL, 0, id);
-    int64_t heap = store_space_find(id);
-    derived_id(store_salt, sizeof store_salt, path, NULL, 0, id);
-    int64_t store = store_space_find(id);
+    int64_t heap = boot_space_find(path, 0);
+    int64_t store = boot_space_find(path, 1);
     return (heap >= 0 && replicator_writes((uint32_t)heap))
         || (store >= 0 && replicator_writes((uint32_t)store));
 }
 
 void space_heap(struct cell* c, const char* path, int fork) {
-    static const char salt[] = "garden heap";
-    cell_set_heap(c, boot_space(c, path, salt, sizeof salt, "heap", fork));
+    cell_set_heap(c, boot_space(c, path, 0, fork));
 }
 
 void space_default_store(struct cell* c, const char* path, int fork) {
-    static const char salt[] = "garden store";
-    cell_set_store(c, boot_space(c, path, salt, sizeof salt, "store", fork));
+    cell_set_store(c, boot_space(c, path, 1, fork));
 }
 
 /* ---- The snapshot (docs/m2.md 1, 5) ----------------------------------- */

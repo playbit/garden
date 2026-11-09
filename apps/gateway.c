@@ -63,7 +63,7 @@ static void flush(void) {
     uint32_t at = 0;
     while (at < staged) { /* Bound: the stage */
         uint32_t n = staged - at < SYS_MSG_MAX ? staged - at : SYS_MSG_MAX;
-        if (cell_msg_send(port, stage + at, n, 0, 0) != 0) {
+        if (cell_msg_send(port, stage + at, n, NULL, 0, 0) != 0) {
             fail(
                 "a send to the port: sv's buffer for it is full, the agent asked faster than it "
                 "reads");
@@ -363,11 +363,11 @@ static void boot_message(const struct sys_event* e) {
     }
     memcpy(&m, e->payload, sizeof m);
     switch (m.kind) {
-        case SYS_BOOT_AGENT:  port = (int64_t)e->cap; break;
-        case SYS_BOOT_SYSTEM: system_ = (int64_t)e->cap; break;
-        case SYS_BOOT_INPUT:  input = (int64_t)e->cap; break;
+        case SYS_BOOT_AGENT:  port = (int64_t)e->caps[0]; break;
+        case SYS_BOOT_SYSTEM: system_ = (int64_t)e->caps[0]; break;
+        case SYS_BOOT_INPUT:  input = (int64_t)e->caps[0]; break;
         case SYS_BOOT_TREE:
-            tree = cell_mem_map((int64_t)e->cap, NULL);
+            tree = cell_mem_map((int64_t)e->caps[0], NULL);
             if (tree == NULL) {
                 fail("MEM_MAP of the tree object");
             }

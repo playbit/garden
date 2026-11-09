@@ -671,26 +671,162 @@ milestone of its own in docs/project.md 6, placed by Rasmus, with a note like
 `docs/m1.md` settled before code. Note: [docs/mailbox.md](mailbox.md),
 2026-11-09.
 
-- **Builds:** `sv`'s Channel becomes a mailbox: one queue, any number of
-  holders, a buffer size set at `CHANNEL_CREATE`, zero for a rendezvous.
-  Receiving is a pull: a cell asks for the next value and gets it as an
-  event when there is one, so two cells can receive from one channel. A
-  sender gets a "taken" event when a receiver took its value, which is
-  what completes an unbuffered `send`, and a form of `MSG_SEND` that
-  succeeds only if it can complete now, which is what `select` on a send
-  needs. No `close` op: a channel closes when a side's last capability
-  is dropped in any cell, which `sv` counts since it makes every copy,
-  with the drain-then-None rule. `SPAWN`: a new
-  cell from the same image with an entry index and a first message, and
-  a `Cell` capability kind whose drop ends the cell. Exclusive WRITE on a
-  Memory object, enforced: a capability sent with WRITE leaves the
-  sender's slot. The exact shapes are the note's to settle; the semantics
-  are lang.md 4's, Go's with values copied.
-- **Observable:** `apps/ping` and `apps/pong` in C on the mailbox API;
-  `apps/channel` likewise; `apps/wait` still reports its deadlock.
-- **Measured:** the 1,000 round trips of ping and pong before and after,
-  since receiving gains an op per message unless the note finds a way
-  around it. hello before and after.
+Done 2026-11-09, as the note says, in `cell/sys.h`, `sv/cap.c`, `sv/cell.c`,
+`sv/main.c`, `cell/hcall.c`, `cell/scene.c` and the apps; the language's
+runtime changed only where the event's layout and `MSG_SEND`'s arguments
+did. Every app of AGENTS.md 4 ran on the image after it.
+
+- **Builds:** `sv`'s Channel is a mailbox: an endpoint's queue goes to
+  the cells holding RECV on it, standing by default or counted from
+  their first `MSG_RECV`, round robin among the takers with room; `sv`
+  counts the capabilities with SEND and with RECV per endpoint, in
+  transit included, and a side's last one closes its direction: drain
+  then `CLOSED` for receivers, a discarded queue and `CLOSED` to pending
+  senders for senders, the cascade a worklist. `CHANNEL_CREATE` takes a
+  depth, 0 to 16, and each endpoint's rights; a send completes at once
+  into the buffer or by a take during the op, else it is pending with
+  its seq and `TAKEN` says when its message entered the buffer;
+  `SYS_MSG_NOW` refuses a send that would pend, before any handle
+  moves; `SYS_SENDS_PENDING_MAX` 128 bounds a cell's pending sends and
+  the notes they owe. `MSG_SEND` moves up to `SYS_MSG_CAPS` 8 handles,
+  validated whole before one leaves; `CAP_CLONE` copies a handle with a
+  subset of its rights, never WRITE, so an object has one writer;
+  `SPAWN` starts a cell of the parent's image, kept per cell in a Memory
+  object since boot, named `<parent>#<entry>`, on the image's heap and
+  store, with the payload and the handles as event 0 before it runs,
+  and gives a Cell capability, WRITE, whose drop ends it, inert once the
+  slot runs another cell (an incarnation per slot). The event's header
+  is 96 bytes with `ncaps` and `caps[8]`, the payload 4,000; the boot
+  info gains `entry`. The scene ring's tail moves into the compositor's
+  `FRAME` message, since the compositor holds a READ clone of the ring.
+- **Observable:** `apps/channel` rewritten for the mailbox, its eleven
+  lines docs/mailbox.md 11's acceptance 1; `apps/ping` and `apps/pong`
+  time 1,000 round trips standing and 1,000 counted, with a READ clone
+  crossing first; `apps/readonly` through `CAP_CLONE`; `apps/spawn`,
+  new: two children of entry 1 from a clone of a SEND end each, their
+  lines back, then an entry 2 that only waits, ended by the drop of its
+  Cell handle while it sleeps in WAIT, which the parent hears as
+  `CLOSED`, and one more ended by the parent's exit with its handle
+  held; `apps/kv`,
+  `apps/board` and `apps/space` narrow by `CAP_CLONE`; `apps/wait` still
+  reports its deadlock; `apps/clicker.g` prints the C clicker's
+  transcript and its frames hash the same; the compositor and its
+  clients, the gateway with `garden`, `apps/kvsync` through `garden
+  link`, as before.
+- **Measured:** docs/measurements.md, "lang B2": ping and pong before
+  and after, standing and counted (the pull costs no exit: two per
+  round trip per cell either way); hello before and after, the one scan
+  of the table per doorbell kept; the clicker's transcript, states and
+  frame 200; a spawn to its child's first instruction.
+- **Decisions, in brief** (each marked in the code, the rest the
+  note's 13): a delivery runs one at a time, a delivery asked for while
+  one runs, by a take that completes a send of the cell being delivered
+  to, is a bit and a loop after it; a `MSG_SEND` with `SYS_MSG_NOW`
+  that would pend is undone by popping the queue's tail, so the handles
+  never leave; `MSG_RECV`'s result is the credits left once the pull has
+  delivered what they let in, which the note's "after the add" said
+  less exactly and now says; a cell's end sets `CELL_DONE` before its
+  capabilities are released, so that it takes nothing and is owed
+  nothing from then; `CAP_CLONE` with no rights is `SYS_E_INVALID`, as a
+  zero argument is, and with WRITE `SYS_E_RIGHTS`; the compositor says
+  "its Channel is closed" for a `SYS_E_CLOSED` from a gone client's
+  endpoint, beside "did not fit its queue"; a cell stopped while it
+  sleeps in WAIT is made runnable by the stop, so that the deadlock rule
+  counts a cell about to end as one that can still act; a dropped or
+  moved handle that a cell's events on its endpoint named is replaced by
+  another slot of the cell on that endpoint, so that no event names a
+  handle the cell no longer holds; a pull on a closed, drained direction
+  gets its CLOSED as an event beside `SYS_E_CLOSED`, since the runtime's
+  pull is pushed and its result unread, and the runtime turns a pushed
+  pull's other refusals into a fault; a message may not carry a
+  capability to the endpoint it lands at; a receiver with no room for a
+  message's capabilities ends as a cell, not as the run; the exclusion
+  rule of docs/kvr.md 2 counts a Space capability in transit as held; a
+  mapping's memslot id is given back at its unmap, two thousand and
+  forty-seven of them a cell, so that a clone, map, drop loop never runs
+  `sv` out of ids, while the window's IPA space, whose spans are not
+  given back, refuses such a loop with `SYS_E_FULL` after 512 MiB of
+  spans; a port's bytes go to the endpoint's takers, wherever the
+  endpoint went, a paused port resumes whichever cell took, and the
+  port lives as long as a capability with RECV on its endpoint does, in
+  a table or in transit, unbinding with the last one's release, whichever
+  cell went; a WAIT after a pushed pull refused in the
+  same doorbell is answered `SYS_E_INVALID` instead of parking, which the
+  runtime's assertion turns into a fault; a start counts the store's
+  table entries it would create; a
+  spawn is refused up front with
+  `SYS_E_FULL` for everything it makes (the Cell object, the heap's and
+  the store's Space objects where the image's has none, the owner
+  Channel's objects, slot and queue room under a replicator), since the
+  makers die where they cannot make and any cell may `SPAWN`; a slot the
+  compositor, the gateway or the replicator left is never reused, since
+  the role's pointer names it for the run.
+- **Findings:** the CLOSED for a credited receiver first cost a second
+  scan of the table at every doorbell, and hello showed it; folded into
+  the one scan that finds the oldest message, the numbers are the
+  before's. The clicker's exit count varies between boots by about a
+  hundred and fifty, as many WAITs as frames whose `FRAME` was there
+  already, under this ABI as under A6e, in C as in the language. The
+  independent review of the PR (tools/agent-code-review.md 3) found what
+  the tests had not: a Cell capability released while its child slept in
+  WAIT left the child counted as waiting until its thread ran, so a
+  parent's exit with the handle held, or a drop pushed with a WAIT, ended
+  the run as a false deadlock, and `apps/spawn` had passed only because
+  its drop landed while the child still booted and its waiter never
+  released its first event; both fixed, and the test now drops into a
+  sleeping child and exits holding another's handle. Under a replicator a
+  SPAWN with one or two objects left reached `give_owner`'s `sv_die`
+  instead of `SYS_E_FULL`, since any cell may SPAWN where only the
+  gateway could `CELL_START`; counted up front now, and round two found
+  two more such holes, a parent under `fork=` whose child's heap and
+  store need objects and a replicator's boot queue full of `OWNER`
+  messages, and a slot a dead role cell left being reused with the
+  role's pointer still naming it; all three closed. Rasmus's review-bot
+  on the same head found, beyond those, the memslot ids, the Space
+  capability in transit, the pushed pull's unread `SYS_E_CLOSED`, a RECV
+  end parked in its own queue, a receiver's full table ending the run
+  and the port bound to one cell, and the channel test not draining
+  after its close; all closed, with tests for the drain, the pending
+  bound's 129 CLOSED events, the peer refusal and a Cell handle in a
+  discarded message. Round four, with five more fault apps, could not
+  end `sv` through any op; it found the pushed pull's fault never firing
+  when the WAIT parks (answered by `sv` now), a port orphaned when its
+  boot holder moved the endpoint and exited (the port's life is its
+  endpoint's receivers count now, after round five found the first fix,
+  a follow to a live holder, still missing two cases), the store's table
+  entries uncounted by a start (counted
+  now), and a cycle of two Channels whose last RECV handles sit in each
+  other's queues, which no rule refuses and nothing ever closes: stated
+  in docs/mailbox.md 3 as a limit, since collecting it needs a
+  reachability check over the queues; Rasmus decided on 2026-11-09 that
+  it stays as stated, as do round six's two stated behaviours below. Round six found the
+  port's end still taking sends after the unbind, into a queue nothing
+  reads (`SYS_E_CLOSED` now: `sv` holds SEND and never RECV on the ends
+  it keeps, which round seven asked for every one of them), a
+  cell that takes its own message checked for room before its handles
+  leave (stated as the rule), the port keeping such a cycle's run from the
+  deadlock report (stated with the limit) and the MCP caps tool without
+  the Cell kind's index (added). Round three found the fixes sound and asked for the
+  gateway's start to be refused as a spawn is, the replicator's queued
+  capabilities to count, a dead role's slot to be skipped by the event
+  paths too, the note's decisions to be marked in the code, and the
+  heap-and-store lookup to be one function; done. Beside the two below,
+  `apps/kv` fails on a fourth boot of one store: its next-boot check
+  counts one entry more per boot, but every boot since the second puts
+  the same key, so the fourth finds 1,004 where it counts on 1,005; the
+  test's own arithmetic, since K1. `apps/deadline` fails
+  at its second event, which has been the Input boot message since M5
+  step 2, and `garden test`'s oversize record gets its refusal only with
+  the next record's flush; neither is this step's and both stay for a
+  step of their own.
+- **Deletes:** `MSG_SEND`'s rights argument and the copy of one
+  capability per send; `cap` in `struct sys_event` and `cap_object`,
+  `cap_rights` in `struct message`; `cell_holds_recv` and
+  `oldest_queued` as the taker rule; the ring sent with WRITE and
+  `tail` in `struct scene_ring`; the self-send that narrowed a handle in
+  `apps/kv`, `apps/board`, `apps/space`, `apps/readonly`; the mailbox
+  and exclusive-WRITE questions of lang.md 8; the "ABI change for M1's
+  successor" sentence of lang.md 4.
 
 ### A7 Actors across cells
 
@@ -713,10 +849,11 @@ milestone of its own in docs/project.md 6, placed by Rasmus, with a note like
   `select` on one is refused at runtime until the mailbox; the
   scheduler's `WAIT` branch has its producer and reads the queue in
   order, so a message on an endpoint no coroutine receives on heads the
-  queue until B2's per-endpoint pull; a message type with a capability
-  field crosses no Channel of `sv` yet, since this ABI carries the one
-  capability beside the bytes (`sendraw`), so the descriptors A3 computes
-  wait here for the mailbox; a message that crosses cells is bounded by
+  queue until A7 uses B2's per-endpoint pull; a message type with a
+  capability field crosses no Channel of `sv` yet, since the runtime
+  places none of the event's `caps` (`sendraw` sends a clone as the one
+  handle), so the descriptors A3 computes wait here; a message that
+  crosses cells is bounded by
   `sv`'s page until `move` lands; and a channel's two handles, holder
   counts and drop are A6b's, which the mailbox's capabilities mirror with
   SEND and RECV.

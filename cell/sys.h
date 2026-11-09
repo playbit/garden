@@ -48,7 +48,7 @@
 #define SYS_RING_SIZE SYS_U64(0x10000)
 
 /* Boot info: the 64 KiB below the ring, written by sv before boot. Only the
- * first 64 bytes carry data; a whole 64 KiB keeps it on host pages distinct
+ * first 104 bytes carry data; a whole 64 KiB keeps it on host pages distinct
  * from the ring on any host page size. */
 #define SYS_BOOT_INFO_IPA (SYS_CELL_RAM_END - SYS_U64(0x20000)) /* 0x43FE0000 */
 
@@ -103,28 +103,55 @@
 #define SYS_HANDLE_GENERATION(h)      ((h) >> 32)
 
 #define SYS_OBJ_MEMORY  1 /* host pages a cell maps (docs/m1.md 2.2)            */
-#define SYS_OBJ_CHANNEL 2 /* one endpoint of a Channel: messages queue here for */
-                          /* the holder, and go to the peer endpoint when sent  */
+#define SYS_OBJ_CHANNEL 2 /* one endpoint of a Channel: a mailbox where the     */
+                          /* messages sent on the peer endpoint queue for the   */
+                          /* cells holding RECV on it (docs/mailbox.md 1)       */
 #define SYS_OBJ_SPACE   3 /* a persistent space: blocks on the store (docs/m2.md 1) */
 #define SYS_OBJ_DISPLAY 4 /* the display: a mode, two frame buffers, presents (docs/m4.md 2) */
 #define SYS_OBJ_INPUT   5 /* the input devices as one source of records (docs/m5.md 3) */
 #define SYS_OBJ_SYSTEM \
     6 /* the system: READ is the inspector, WRITE changes what runs (docs/m6.md 1) */
+#define SYS_OBJ_CELL \
+    7 /* a cell SPAWN started: WRITE alone, whose drop ends the cell (docs/mailbox.md 6) */
 
 #define SYS_RIGHT_READ  0x1 /* Memory, space: the cell may read the pages */
-#define SYS_RIGHT_WRITE 0x2 /* Memory, space: the cell may write them     */
+#define SYS_RIGHT_WRITE 0x2 /* Memory, space: the cell may write them; never on a clone */
 #define SYS_RIGHT_SEND  0x4 /* Channel endpoint: the cell may MSG_SEND on it */
-#define SYS_RIGHT_RECV  0x8 /* Channel endpoint: the cell may WAIT on it     */
+#define SYS_RIGHT_RECV  0x8 /* Channel endpoint: messages sent to it reach the */
+                            /* cell: standing, or by MSG_RECV (docs/mailbox.md 4) */
 
-/* ---- Messages (docs/m1.md 2.2, 2.3) ----------------------------------- */
+/* ---- Messages (docs/mailbox.md 3, 4, 5) ------------------------------- */
 
-/* Payload bytes per message: SYS_PAGE_SIZE minus the 32-byte header of a
+/* Payload bytes per message: SYS_PAGE_SIZE minus the 96-byte header of a
  * struct sys_event, so that an event, a CQ entry, is exactly one page. */
-#define SYS_MSG_MAX 4064
+#define SYS_MSG_MAX 4000
 
-/* Messages an endpoint holds for its owner before MSG_SEND to it returns
- * SYS_E_FULL. Nothing in sv ever waits for room. */
+/* Handles one message moves (docs/mailbox.md 5; Decision 8 of
+ * docs/mailbox.md 13): a request with its reply channel and a Memory
+ * object is a few; eight keep the event's header at 96 bytes, and the
+ * array is in every event. */
+#define SYS_MSG_CAPS 8
+
+/* The slots of an endpoint's queue: one page of payload each. A send into
+ * a queue with all 16 used is SYS_E_FULL; nothing in sv ever waits for
+ * room. The depth CHANNEL_CREATE sets, 0 to SYS_CHANNEL_DEPTH, is how many
+ * of them are the buffer a send completes into at once (docs/mailbox.md
+ * 3); a Channel sv makes has depth 16. */
 #define SYS_CHANNEL_DEPTH 16
+
+/* Sends a cell may have pending at once, counting the TAKEN and CLOSED
+ * events they will produce until those are on its CQ: a send beyond it is
+ * SYS_E_FULL. 128: the language's coroutine table has 128 slots and a
+ * coroutine parks on at most one send (docs/mailbox.md 3; Decision 13 of
+ * docs/mailbox.md 13). */
+#define SYS_SENDS_PENDING_MAX 128
+
+/* MSG_SEND's slot flag: succeed only if the send would complete at once,
+ * else SYS_E_FULL with nothing queued (docs/mailbox.md 3). */
+#define SYS_MSG_NOW 0x1
+/* MSG_RECV's slot flag, with b = 0: the cell's credits on the endpoint are
+ * cleared (docs/mailbox.md 4). */
+#define SYS_RECV_CANCEL 0x1
 
 /* ---- Memory objects and the window region ----------------------------- */
 
@@ -335,17 +362,39 @@
  * unread events are [cq_tail, cq_head), and cq_head - cq_tail never exceeds
  * SYS_CQ_ENTRIES; cq_head is written only by sv, cq_tail only by the cell.
  *
- * sv appends an event when a message is queued for an endpoint the cell
- * holds RECV on and the CQ has room: at the send, and at the cell's next
- * doorbell once it has released entries by advancing cq_tail. Events arrive
- * in send order across every endpoint. Messages for which there is no room
- * wait in sv's per-endpoint queue, SYS_CHANNEL_DEPTH deep; a sender sees
- * SYS_E_FULL only when that is full too. A COMMITTED event (docs/m2.md 3)
- * is appended the same way, before any message, when the flush that made
- * the cell's transactions durable is done; a later flush before it is read
- * replaces its generation. A FRAME event (docs/m4.md 2) likewise, after a
- * COMMITTED one, when a present of the cell's is on screen; a later frame
- * before it is read replaces it. WAIT completes once the CQ is not empty, with
+ * An endpoint's queue is a mailbox (docs/mailbox.md): a message sent on
+ * the peer endpoint lands in it, and goes to one cell holding RECV on the
+ * endpoint, a taker, whose CQ has room. A cell is a taker of every
+ * endpoint it holds RECV on from the moment it holds it, standing: the
+ * messages flow to its CQ as it has room. Its first MSG_RECV on the
+ * endpoint makes it counted there, for as long as it holds the endpoint:
+ * it takes a message only while it has a credit, and each message takes
+ * one. The oldest message at an endpoint goes to a taker with room, the
+ * one after the last served when several have; a message nobody can take
+ * waits in the queue, SYS_CHANNEL_DEPTH slots, and a sender sees
+ * SYS_E_FULL only when that is full. Events arrive in send order across
+ * every endpoint, at the send and at the cell's next doorbell once it has
+ * released entries by advancing cq_tail or added credits.
+ *
+ * A send whose message a taker takes during the MSG_SEND, or which lands
+ * in the buffer, the first depth slots of the queue, completes at once,
+ * result 0; any other is pending, result the message's seq, and the
+ * sender gets SYS_EVENT_TAKEN with the seq when the message enters the
+ * buffer, which for depth 0 is its take. A direction closes by the count
+ * of its holders: when no capability with SEND on the sending endpoint
+ * exists, what is queued is still delivered, then a MSG_RECV on an empty
+ * queue is SYS_E_CLOSED and a counted cell with credits outstanding gets
+ * SYS_EVENT_CLOSED; when no capability with RECV on the receiving endpoint
+ * exists, MSG_SEND is SYS_E_CLOSED, the queue is discarded, and a sender
+ * pending on a discarded message gets SYS_EVENT_CLOSED with its seq.
+ *
+ * The cell's own events come first: a COMMITTED event (docs/m2.md 3) when
+ * the flush that made the cell's transactions durable is done, a later
+ * flush before it is read replacing its generation; a FRAME event
+ * (docs/m4.md 2) after it, when a present of the cell's is on screen, a
+ * later frame before it is read replacing it; REVISION and INPUT events;
+ * then the cell's TAKEN and CLOSED events in the order they arose; then
+ * messages, oldest first. WAIT completes once the CQ is not empty, with
  * the number of unread events; the cell reads them in place and releases
  * each by advancing cq_tail, oldest first.
  *
@@ -391,18 +440,26 @@
                                   /* the window the object is now visible at, with */
                                   /* the handle's rights. Mapping a handle again   */
                                   /* returns the same IPA.                         */
-#define SYS_OP_CHANNEL_CREATE 7   /* a = IPA of a uint64_t. result = handle of */
-                                  /* endpoint 0 with SEND and RECV; endpoint   */
-                                  /* 1's handle, same rights, is written at a. */
+#define SYS_OP_CHANNEL_CREATE 7   /* a = IPA of a uint64_t, b = the depth, 0 to */
+                                  /* SYS_CHANNEL_DEPTH, c = endpoint 0's rights,*/
+                                  /* d = endpoint 1's, each a nonzero subset of */
+                                  /* SEND and RECV. result = handle of endpoint */
+                                  /* 0; endpoint 1's handle is written at a.   */
 #define SYS_OP_MSG_SEND 8         /* a = endpoint handle (SEND), b = payload   */
                                   /* IPA, c = payload size (0..SYS_MSG_MAX),   */
-                                  /* d = a capability handle to send or 0,     */
-                                  /* e = the rights it arrives with (a subset  */
-                                  /* of the sender's, nonzero) or 0 with d.    */
-                                  /* The payload is copied at once; the       */
-                                  /* message queues at the peer endpoint for   */
-                                  /* its holder. result = 0, SYS_E_FULL,       */
-                                  /* SYS_E_RIGHTS or SYS_E_BOUNDS.             */
+                                  /* d = IPA of a uint64_t handles[e] or 0, e  */
+                                  /* = their count, 0..SYS_MSG_CAPS; flags =   */
+                                  /* SYS_MSG_NOW or 0. The payload is copied   */
+                                  /* at once; each handle leaves this cell's   */
+                                  /* table, its mappings removed, and arrives  */
+                                  /* in the receiver's with its rights; the    */
+                                  /* message queues at the peer endpoint. The  */
+                                  /* handles must be distinct, valid, and      */
+                                  /* neither a nor its peer, where the message */
+                                  /* lands. result = 0 when the send completed at*/
+                                  /* once, the message's seq when it is pending*/
+                                  /* (docs/mailbox.md 3), or SYS_E_FULL,       */
+                                  /* SYS_E_CLOSED, SYS_E_RIGHTS, SYS_E_BOUNDS. */
 #define SYS_OP_WAIT 9             /* no args. result = the number of unread    */
                                   /* events on the CQ, at least 1. The one op  */
                                   /* that does not complete inside the         */
@@ -410,7 +467,11 @@
                                   /* stops with its tail at this slot, and     */
                                   /* when sv appends an event it sets the      */
                                   /* result, serves the slots after this one   */
-                                  /* and resumes the cell.                     */
+                                  /* and resumes the cell. SYS_E_INVALID, at   */
+                                  /* once, when a MSG_RECV of the same doorbell*/
+                                  /* was refused with other than SYS_E_CLOSED  */
+                                  /* and the CQ is empty: a pushed pull's      */
+                                  /* refusal (docs/mailbox.md 4).              */
 #define SYS_OP_CAP_DROP 10        /* a = handle. result = 0; the slot's        */
                                   /* generation is retired and the handle is   */
                                   /* invalid from now on. Every mapping made   */
@@ -491,8 +552,8 @@
 #define SYS_OP_CELL_STOP 22       /* a = System handle (WRITE), b = a cell's     */
                                   /* index. The cell ends as if it had exited   */
                                   /* with SYS_EXIT_STOPPED; SYS_E_INVALID for a */
-                                  /* slot not running, the compositor or the    */
-                                  /* gateway. result = 0.                       */
+                                  /* slot not running, the compositor, the      */
+                                  /* gateway or the replicator. result = 0.     */
 #define SYS_CELL_CLIENT 1         /* CELL_START: a client of the compositor      */
 #define SYS_OP_INSPECT  23        /* a = System handle (READ), b = IPA of a     */
                                   /* buffer, c = its bytes, d = SYS_INSPECT_*,  */
@@ -508,6 +569,38 @@
                                   /* CLOCK_REALTIME, or time= on sv's line plus   */
                                   /* the monotonic clock since sv read it, where  */
                                   /* the host has no clock of its own.            */
+#define SYS_OP_MSG_RECV 25        /* a = endpoint handle (RECV), b = credits to   */
+                                  /* add, 1..SYS_CQ_ENTRIES; flags =              */
+                                  /* SYS_RECV_CANCEL with b = 0 clears them. The  */
+                                  /* cell is counted on the endpoint from its     */
+                                  /* first MSG_RECV (docs/mailbox.md 4). result = */
+                                  /* the credits outstanding once what they let   */
+                                  /* in is on the CQ; SYS_E_CLOSED when no SEND on */
+                                  /* the peer exists and the queue is empty, the  */
+                                  /* credits then one SYS_EVENT_CLOSED on the CQ, */
+                                  /* so that a pull pushed with a WAIT ends it;   */
+                                  /* SYS_E_INVALID when they would exceed         */
+                                  /* SYS_CQ_ENTRIES.                              */
+#define SYS_OP_CAP_CLONE 26       /* a = handle, b = rights, a nonzero subset of  */
+                                  /* the handle's without WRITE. result = a new   */
+                                  /* handle to the same object with those rights  */
+                                  /* and no mapping; SYS_E_RIGHTS for rights the  */
+                                  /* handle lacks or WRITE; SYS_E_FULL with no    */
+                                  /* free slot (docs/mailbox.md 5).               */
+#define SYS_OP_SPAWN 27           /* a = the entry index, b = payload IPA, c =    */
+                                  /* its size, d = IPA of a uint64_t handles[e]   */
+                                  /* or 0, e = their count, as MSG_SEND's. A new  */
+                                  /* cell from a copy of this cell's image, with  */
+                                  /* boot_cap 0 and entry a, named by this cell's */
+                                  /* name, "#" and a, on this image's heap and    */
+                                  /* store; its first event the message          */
+                                  /* (docs/mailbox.md 6). result = a Cell handle, */
+                                  /* WRITE, whose drop ends the cell; SYS_E_FULL  */
+                                  /* with no free slot, object or handle slot;    */
+                                  /* SYS_E_INVALID, SYS_E_BOUNDS as MSG_SEND, or  */
+                                  /* a name past SYS_BOOT_PATH_MAX; SYS_E_BUSY    */
+                                  /* when the replicator writes the image's heap  */
+                                  /* or store (docs/kvr.md 2).                    */
 
 /* ---- The display (docs/m4.md 2) ---------------------------------------- */
 
@@ -595,8 +688,11 @@
 #define SYS_E_FULL (-5)        /* no free slot, object, pool space, window or  */
                                /* queue room; nothing in sv ever waits for one */
 #define SYS_E_RIGHTS (-6)      /* the handle lacks the right the op needs, or  */
-                               /* a sent capability is given rights its sender */
-                               /* does not hold                                */
+                               /* a clone asks for rights its handle lacks or  */
+                               /* for WRITE                                    */
+#define SYS_E_CLOSED (-8)      /* MSG_SEND: no RECV on the peer endpoint      */
+                               /* exists; MSG_RECV: no SEND on the peer and    */
+                               /* the queue is empty (docs/mailbox.md 2)       */
 
 #ifndef __ASSEMBLER__
 
@@ -621,6 +717,9 @@ struct sys_boot_info {
     uint64_t sync;        /* the cell's end of a Channel to the replicator, SEND   */
                           /* and RECV, whose messages are cell/sync.h's and the    */
                           /* runtime's to answer (docs/kvr.md 5); 0 without one    */
+    uint64_t entry;       /* 0 for a booted or loaded cell; the index SPAWN was     */
+                          /* given for a spawned one, whose first event is its     */
+                          /* first message (docs/mailbox.md 6)                     */
 };
 
 struct sys_slot { /* 64 bytes */
@@ -719,10 +818,11 @@ struct sys_inspect_cell { /* 256 bytes */
 
 struct sys_inspect_cap { /* 48 bytes */
     uint32_t slot;
-    uint32_t kind;       /* SYS_OBJ_* */
-    uint32_t rights;     /* SYS_RIGHT_* */
-    uint32_t object;     /* sv's index of the object: two capabilities to one object share it */
-    uint64_t size;       /* Memory: bytes; Space: blocks; Channel: messages waiting at this end */
+    uint32_t kind;   /* SYS_OBJ_* */
+    uint32_t rights; /* SYS_RIGHT_* */
+    uint32_t object; /* sv's index of the object: two capabilities to one object share it */
+    uint64_t size; /* Memory: bytes; Space: blocks; Channel: messages waiting at this end; Cell: its
+                      index */
     uint64_t mapped_ipa; /* Memory: where MEM_MAP put it, 0 if not */
     int64_t  peer;       /* Channel: the cell holding the other end, -1 for none or sv's */
     uint64_t reserved;
@@ -737,37 +837,52 @@ struct sys_inspect_space { /* 64 bytes */
     uint64_t reserved[2];
 };
 
-/* One CQ entry: a message that arrived for the cell, written by sv at
- * SYS_CQ_IPA + (i % SYS_CQ_ENTRIES) * SYS_PAGE_SIZE for event number i. The
- * cell reads it in place and must not write it. */
+/* One CQ entry: a message that arrived for the cell, or an event of the
+ * cell's own, written by sv at SYS_CQ_IPA + (i % SYS_CQ_ENTRIES) *
+ * SYS_PAGE_SIZE for event number i. The cell reads it in place and must not
+ * write it. The header is 96 bytes (docs/mailbox.md 7). */
 struct sys_event {
-    uint64_t endpoint;            /* the cell's handle of the endpoint it arrived on */
-    uint64_t cap;                 /* the handle of the capability that came with it, or 0 */
-    uint32_t size;                /* payload bytes, 0..SYS_MSG_MAX */
-    uint32_t kind;                /* SYS_EVENT_*: what the entry is */
-    uint64_t seq;                 /* send order across every endpoint of every cell; 0 */
-                                  /* for an event that is not a message */
-    uint8_t payload[SYS_MSG_MAX]; /* the sender's bytes */
+    uint64_t endpoint; /* the cell's handle of the endpoint a message arrived */
+                       /* on, the sender's for TAKEN and CLOSED, else 0       */
+    uint32_t size;     /* payload bytes, 0..SYS_MSG_MAX */
+    uint32_t kind;     /* SYS_EVENT_*: what the entry is */
+    uint64_t seq;      /* send order across every endpoint of every cell; 0 */
+                       /* for an event that is not a message */
+    uint32_t ncaps;    /* the handles the receiver now holds, in the sender's */
+    uint32_t reserved; /* order; 0 for an event that is not a message        */
+    uint64_t caps[SYS_MSG_CAPS];
+    uint8_t  payload[SYS_MSG_MAX]; /* the sender's bytes */
 };
 
     #define SYS_EVENT_MESSAGE   1 /* a message from a Channel */
     #define SYS_EVENT_COMMITTED 2 /* a flush made the cell's transactions durable: */
-                                  /* endpoint and cap 0, size 8, the payload a    */
-                                  /* uint64_t, the flushed generation              */
+                                  /* endpoint 0, size 8, the payload a uint64_t,   */
+                                  /* the flushed generation                        */
     #define SYS_EVENT_FRAME 3     /* a frame the cell presented is on screen       */
-                                  /* (docs/m4.md 2): endpoint and cap 0, size 24,  */
-                                  /* the payload three uint64_t: the frame, when   */
-                                  /* it was shown (CLOCK_MONOTONIC), the period    */
+                                  /* (docs/m4.md 2): endpoint 0, size 24, the      */
+                                  /* payload three uint64_t: the frame, when it    */
+                                  /* was shown (CLOCK_MONOTONIC), the period       */
     #define SYS_EVENT_INPUT 4     /* a person did something (docs/m5.md 3):         */
-                                  /* endpoint and cap 0, size 32, the payload a    */
-                                  /* struct sys_input                              */
+                                  /* endpoint 0, size 32, the payload a struct     */
+                                  /* sys_input                                     */
     #define SYS_EVENT_REVISION 5  /* a space the cell maps as a snapshot committed a    */
-                                  /* newer revision (docs/kvr.md 2): endpoint and cap   */
-                                  /* 0, size 16, the payload the cell's handle to the   */
-                                  /* space and the generation now current, one event    */
-                                  /* per commit, the newest when several are pending    */
+                                  /* newer revision (docs/kvr.md 2): endpoint 0, size   */
+                                  /* 16, the payload the cell's handle to the space     */
+                                  /* and the generation now current, one event per      */
+                                  /* commit, the newest when several are pending        */
+    #define SYS_EVENT_TAKEN 6     /* a pending send of the cell's completed (6 and 7:    */
+                                  /* Decision 12 of docs/mailbox.md 13, K4 took 5)      */
+                                  /* (docs/mailbox.md 3): endpoint the handle it sent   */
+                                  /* on, size 8, the payload a uint64_t, the seq        */
+    #define SYS_EVENT_CLOSED 7    /* for a sender, a pending message of its was          */
+                                  /* discarded with its direction: endpoint the handle  */
+                                  /* it sent on, the payload the seq; for a counted     */
+                                  /* receiver, no sender is left and the queue is       */
+                                  /* empty: endpoint its last pull's handle, the        */
+                                  /* payload 0, its credits cleared (docs/mailbox.md 2) */
 
-_Static_assert(sizeof(struct sys_boot_info) == 96, "boot info is 96 bytes");
+_Static_assert(sizeof(struct sys_boot_info) == 104, "boot info is 104 bytes");
+_Static_assert(offsetof(struct sys_event, payload) == 96, "the event's header is 96 bytes");
 _Static_assert(sizeof(struct sys_boot_message) == 256, "a boot message is 256 bytes");
 _Static_assert(sizeof(struct sys_inspect_cell) == 256, "a cell's inspection is 256 bytes");
 _Static_assert(sizeof(struct sys_inspect_cap) == 48, "a capability's inspection is 48 bytes");

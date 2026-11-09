@@ -69,7 +69,7 @@ static void send_word(const char tag[8], uint64_t v) {
     memcpy(msg, tag, 8);
     le64(msg + 8, v);
     le64(msg + 16, committed_at);
-    EXPECT(cell_msg_send(peer, msg, sizeof msg, 0, 0) == 0, "a message to the reader");
+    EXPECT(cell_msg_send(peer, msg, sizeof msg, NULL, 0, 0) == 0, "a message to the reader");
 }
 
 /* Round r into the live store, committed in memory only: "round" and a
@@ -102,7 +102,7 @@ void cell_main(const struct sys_boot_info* boot) {
     memcpy(msg, "revisnID", 8);
     le64(msg + 8, id[0]);
     le64(msg + 16, id[1]);
-    EXPECT(cell_msg_send(peer, msg, sizeof msg, 0, 0) == 0, "the id to the reader");
+    EXPECT(cell_msg_send(peer, msg, sizeof msg, NULL, 0, 0) == 0, "the id to the reader");
     for (uint64_t i = 0; i < ROUNDS; i++) {
         put_round(i + 1); /* the live store is a round ahead of the drive */
         send_word("revisnCK", i);

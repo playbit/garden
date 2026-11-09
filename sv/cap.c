@@ -49,6 +49,9 @@ int64_t cap_alloc(struct cap_table* t, uint32_t object, uint32_t rights) {
     if (object >= object_count) {
         bug("cap_alloc of an object that does not exist");
     }
+    if (rights == 0) {
+        bug("cap_alloc with no rights");
+    }
     if (t->next_generation >= SYS_U64(1) << 31) {
         bug("capability generations exhausted"); /* 2^31 allocations: not in M1 */
     }
@@ -113,6 +116,22 @@ int64_t objects_init(void) {
     return 0;
 }
 
+/* The next object, zero but for its kind; the caller checked the room. */
+static struct object* object_new(uint32_t kind) {
+    locked();
+    if (object_count == SYS_OBJECTS_MAX) {
+        bug("object_new without room, not checked by the caller");
+    }
+    struct object* o = &objects[object_count];
+    memset(o, 0, sizeof *o);
+    o->kind = kind;
+    return o;
+}
+
+static int64_t object_index(const struct object* o) {
+    return (int64_t)(o - objects);
+}
+
 int64_t object_create_memory(uint64_t size) {
     locked();
     if (size == 0 || size % SYS_PAGE_SIZE != 0) {
@@ -123,13 +142,12 @@ int64_t object_create_memory(uint64_t size) {
     if (object_count == SYS_OBJECTS_MAX || span > SYS_MEMORY_POOL_SIZE - pool_used) {
         return SYS_E_FULL;
     }
-    struct object* o = &objects[object_count];
-    o->kind = SYS_OBJ_MEMORY;
-    o->peer = 0;
+    struct object* o = object_new(SYS_OBJ_MEMORY);
     o->size = size;
     o->host = pool + pool_used;
     pool_used += span;
-    return (int64_t)object_count++;
+    object_count++;
+    return object_index(o);
 }
 
 int64_t object_find_space(uint32_t space) {
@@ -142,73 +160,77 @@ int64_t object_find_space(uint32_t space) {
 }
 
 int64_t object_create_space(uint32_t space) {
-    locked();
     if (object_count == SYS_OBJECTS_MAX) {
         return SYS_E_FULL;
     }
-    struct object* o = &objects[object_count];
-    memset(o, 0, sizeof *o);
-    o->kind = SYS_OBJ_SPACE;
+    struct object* o = object_new(SYS_OBJ_SPACE);
     o->space = space;
-    return (int64_t)object_count++;
+    object_count++;
+    return object_index(o);
 }
 
 int64_t object_create_display(void) {
-    locked();
     if (object_count == SYS_OBJECTS_MAX) {
         return SYS_E_FULL;
     }
-    struct object* o = &objects[object_count];
-    memset(o, 0, sizeof *o);
-    o->kind = SYS_OBJ_DISPLAY;
-    return (int64_t)object_count++;
+    struct object* o = object_new(SYS_OBJ_DISPLAY);
+    object_count++;
+    return object_index(o);
 }
 
 int64_t object_create_system(void) {
-    locked();
     if (object_count == SYS_OBJECTS_MAX) {
         return SYS_E_FULL;
     }
-    struct object* o = &objects[object_count];
-    memset(o, 0, sizeof *o);
-    o->kind = SYS_OBJ_SYSTEM;
-    return (int64_t)object_count++;
+    struct object* o = object_new(SYS_OBJ_SYSTEM);
+    object_count++;
+    return object_index(o);
 }
 
 int64_t object_create_input(void) {
-    locked();
     if (object_count == SYS_OBJECTS_MAX) {
         return SYS_E_FULL;
     }
-    struct object* o = &objects[object_count];
-    memset(o, 0, sizeof *o);
-    o->kind = SYS_OBJ_INPUT;
-    return (int64_t)object_count++;
+    struct object* o = object_new(SYS_OBJ_INPUT);
+    object_count++;
+    return object_index(o);
+}
+
+int64_t object_create_cell(uint32_t cell, uint64_t incarnation) {
+    if (object_count == SYS_OBJECTS_MAX) {
+        return SYS_E_FULL;
+    }
+    struct object* o = object_new(SYS_OBJ_CELL);
+    o->cell = cell;
+    o->incarnation = incarnation;
+    object_count++;
+    return object_index(o);
 }
 
 uint32_t objects_free_count(void) {
     return SYS_OBJECTS_MAX - object_count;
 }
 
-void object_create_channel(uint32_t* endpoint0, uint32_t* endpoint1) {
+void object_create_channel(uint32_t depth, uint32_t* endpoint0, uint32_t* endpoint1) {
     locked();
     if (objects_free_count() < 2) {
         bug("object_create_channel without room, not checked by the caller");
     }
-    uint32_t e0 = object_count++;
-    uint32_t e1 = object_count++;
-    objects[e0].kind = SYS_OBJ_CHANNEL;
-    objects[e0].peer = e1;
-    objects[e0].size = 0;
-    objects[e0].host = NULL;
-    objects[e1].kind = SYS_OBJ_CHANNEL;
-    objects[e1].peer = e0;
-    objects[e1].size = 0;
-    objects[e1].host = NULL;
-    memset(&queues[e0], 0, sizeof queues[e0]);
-    memset(&queues[e1], 0, sizeof queues[e1]);
-    *endpoint0 = e0;
-    *endpoint1 = e1;
+    if (depth > SYS_CHANNEL_DEPTH) {
+        bug("object_create_channel depth not checked by the caller");
+    }
+    struct object* e0 = object_new(SYS_OBJ_CHANNEL);
+    object_count++;
+    struct object* e1 = object_new(SYS_OBJ_CHANNEL);
+    object_count++;
+    e0->peer = (uint32_t)object_index(e1);
+    e0->depth = depth;
+    e1->peer = (uint32_t)object_index(e0);
+    e1->depth = depth;
+    memset(&queues[object_index(e0)], 0, sizeof queues[0]);
+    memset(&queues[object_index(e1)], 0, sizeof queues[0]);
+    *endpoint0 = (uint32_t)object_index(e0);
+    *endpoint1 = (uint32_t)object_index(e1);
 }
 
 struct object* object_at(uint32_t index) {
@@ -225,31 +247,149 @@ struct queue* object_queue(uint32_t index) {
     return &queues[index];
 }
 
-int64_t queue_push(
-    struct queue*  q,
-    const uint8_t* payload,
-    uint64_t       size,
-    uint32_t       cap_object,
-    uint32_t       cap_rights) {
+void endpoint_hold(uint32_t object, uint32_t rights) {
     locked();
-    if (size > SYS_MSG_MAX) {
-        bug("queue_push of more than SYS_MSG_MAX, not checked by the caller");
+    struct object* o = object_at(object);
+    if (o->kind != SYS_OBJ_CHANNEL) {
+        return;
+    }
+    if ((rights & SYS_RIGHT_SEND) != 0) {
+        o->senders++;
+    }
+    if ((rights & SYS_RIGHT_RECV) != 0) {
+        o->receivers++;
+    }
+}
+
+uint32_t endpoint_release(uint32_t object, uint32_t rights) {
+    locked();
+    struct object* o = object_at(object);
+    if (o->kind != SYS_OBJ_CHANNEL) {
+        return 0;
+    }
+    uint32_t closed = 0;
+    if ((rights & SYS_RIGHT_SEND) != 0) {
+        if (o->senders == 0) {
+            bug("an endpoint's senders below zero");
+        }
+        if (--o->senders == 0) {
+            closed |= ENDPOINT_NO_SENDERS;
+        }
+    }
+    if ((rights & SYS_RIGHT_RECV) != 0) {
+        if (o->receivers == 0) {
+            bug("an endpoint's receivers below zero");
+        }
+        if (--o->receivers == 0) {
+            closed |= ENDPOINT_NO_RECEIVERS;
+        }
+    }
+    return closed;
+}
+
+void endpoint_enter(uint32_t object, uint32_t cell, uint32_t rights) {
+    locked();
+    struct object* o = object_at(object);
+    if (o->kind != SYS_OBJ_CHANNEL || (rights & SYS_RIGHT_RECV) == 0) {
+        return;
+    }
+    if (cell >= SYS_CELLS_MAX || o->recv_held[cell] == SYS_CAP_SLOTS - 1) {
+        bug("endpoint_enter: no such cell, or more RECV slots than a table has");
+    }
+    o->recv_held[cell]++;
+}
+
+void endpoint_leave(uint32_t object, uint32_t cell, uint32_t rights) {
+    locked();
+    struct object* o = object_at(object);
+    if (o->kind != SYS_OBJ_CHANNEL || (rights & SYS_RIGHT_RECV) == 0) {
+        return;
+    }
+    if (cell >= SYS_CELLS_MAX || o->recv_held[cell] == 0) {
+        bug("endpoint_leave: no such cell, or a RECV slot it did not hold");
+    }
+    if (--o->recv_held[cell] == 0) { /* standing again, if it ever holds one again */
+        o->counted[cell] = 0;
+        o->credit[cell] = 0;
+        o->pull_handle[cell] = 0;
+    }
+}
+
+int object_in_transit(uint32_t object) { /* Decision 18 of docs/mailbox.md 13: in transit is held */
+    locked();
+    for (uint32_t e = 0; e < object_count; e++) { /* Bound: the objects */
+        if (objects[e].kind != SYS_OBJ_CHANNEL) {
+            continue;
+        }
+        const struct queue* q = &queues[e];
+        for (uint32_t i = 0; i < q->count; i++) { /* Bound: SYS_CHANNEL_DEPTH */
+            const struct message* m = &q->msgs[(q->head + i) % SYS_CHANNEL_DEPTH];
+            for (uint32_t k = 0; k < m->ncaps; k++) { /* Bound: SYS_MSG_CAPS */
+                if (m->caps[k].object == object) {
+                    return 1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+uint64_t message_seq_next(void) {
+    locked();
+    return ++message_seq;
+}
+
+struct message* queue_push(
+    struct queue*         q,
+    const uint8_t*        payload,
+    uint64_t              size,
+    const struct msg_cap* caps,
+    uint32_t              ncaps,
+    uint32_t              sender,
+    uint64_t              sender_incarnation,
+    uint64_t              sender_handle) {
+    locked();
+    if (size > SYS_MSG_MAX || ncaps > SYS_MSG_CAPS) {
+        bug("queue_push of more than SYS_MSG_MAX or SYS_MSG_CAPS, not checked by the caller");
     }
     if (q->count == SYS_CHANNEL_DEPTH) {
-        return -1;
+        return NULL;
     }
     struct message* m = &q->msgs[(q->head + q->count) % SYS_CHANNEL_DEPTH];
-    m->seq = ++message_seq;
+    m->seq = message_seq_next();
     m->size = size;
-    m->cap_object = cap_object;
-    m->cap_rights = cap_rights;
-    memcpy(m->payload, payload, size);
+    m->ncaps = ncaps;
+    m->pending = 0;
+    for (uint32_t i = 0; i < ncaps; i++) { /* Bound: SYS_MSG_CAPS */
+        m->caps[i] = caps[i];
+    }
+    m->sender = sender;
+    m->sender_incarnation = sender_incarnation;
+    m->sender_handle = sender_handle;
+    if (size != 0) {
+        memcpy(m->payload, payload, size);
+    }
     q->count++;
-    return 0;
+    return m;
+}
+
+uint32_t queue_caps(const struct queue* q) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < q->count; i++) { /* Bound: SYS_CHANNEL_DEPTH */
+        n += q->msgs[(q->head + i) % SYS_CHANNEL_DEPTH].ncaps;
+    }
+    return n;
 }
 
 struct message* queue_peek(struct queue* q) {
     return q->count == 0 ? NULL : &q->msgs[q->head];
+}
+
+struct message* queue_at(struct queue* q, uint32_t i) {
+    if (i >= q->count) {
+        bug("queue_at past the queue's count");
+    }
+    return &q->msgs[(q->head + i) % SYS_CHANNEL_DEPTH];
 }
 
 void queue_pop(struct queue* q) {
@@ -258,5 +398,13 @@ void queue_pop(struct queue* q) {
         bug("queue_pop of an empty queue");
     }
     q->head = (q->head + 1) % SYS_CHANNEL_DEPTH;
+    q->count--;
+}
+
+void queue_pop_last(struct queue* q) {
+    locked();
+    if (q->count == 0) {
+        bug("queue_pop_last of an empty queue");
+    }
     q->count--;
 }

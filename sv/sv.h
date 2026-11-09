@@ -40,13 +40,30 @@ extern struct cell* sv_replicator_cell;
 /* fd's interest in the main thread's wait becomes events, LINUX_EPOLL* bits. */
 void sv_watch_set(int64_t fd, uint32_t events);
 /* Cells at run time (docs/m6.md 5), under the lock. sv_cell_start: a cell
- * in a free slot from the image's bytes, its heap by the name, a client of
- * the compositor with SYS_CELL_CLIENT; its index, SYS_E_FULL with no slot,
- * SYS_E_INVALID for a client without a compositor or an image that does
- * not fit. sv_cell_stop: the cell ends as if it had exited, by its own
- * thread; 0, or SYS_E_INVALID for a slot not running, the compositor or
- * the gateway. sv_cell_exited: a cell ended; the gateway hears EXITED. */
-int64_t sv_cell_start(const uint8_t* image, uint64_t size, const char* name, uint32_t flags);
+ * in a free slot from the image in a Memory object, its heap by the name,
+ * a client of the compositor with SYS_CELL_CLIENT; its index, SYS_E_FULL
+ * with no slot or without room for what the start makes (its spaces'
+ * objects, under a replicator the owner's Channel and its slots and queue
+ * room, a client's Channel and the compositor's queue room:
+ * docs/mailbox.md 6), SYS_E_BUSY when the replicator writes its heap or
+ * store, SYS_E_INVALID for a client without a live compositor or an image
+ * that does not fit. sv_cell_spawn (docs/mailbox.md 6): a cell in a free
+ * slot from the parent's image, named by the parent's name and the entry,
+ * on the image's heap and store, with the payload and the capabilities as
+ * its first message; the index of its Cell object, or SYS_E_FULL and
+ * SYS_E_BUSY as a start's, SYS_E_INVALID for a name that does not fit.
+ * sv_cell_stop: the cell ends as if it had exited, by its own thread, a
+ * waiting one made runnable first; 0, or SYS_E_INVALID for a slot not
+ * running, the compositor, the gateway or the replicator. sv_cell_exited:
+ * a cell ended; the gateway and the replicator hear EXITED. */
+int64_t sv_cell_start(uint32_t image_object, uint64_t size, const char* name, uint32_t flags);
+int64_t sv_cell_spawn(
+    struct cell*          parent,
+    uint64_t              entry,
+    const uint8_t*        payload,
+    uint64_t              size,
+    const struct msg_cap* caps,
+    uint32_t              ncaps);
 int64_t sv_cell_stop(uint64_t index);
 void    sv_cell_exited(struct cell* c, int64_t code, uint32_t fault);
 /* HALT (docs/m6.md 2): the run ends now as when every cell has exited: a

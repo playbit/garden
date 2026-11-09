@@ -1,6 +1,6 @@
 # Mailbox Channels and SPAWN
 
-Status: specification, 2026-11-09, the B2 step of
+Status: built, 2026-11-09, the B2 step of
 [docs/lang_plan.md](lang_plan.md). The design it serves is
 [docs/lang.md](lang.md) section 4: one kind of channel everywhere, Go's
 semantics with values copied, two single-owner handles per channel, closed
@@ -92,9 +92,13 @@ flowchart LR
   every capability (`CHANNEL_CREATE`, `CAP_CLONE`, its own boot messages)
   and sees every one go (`CAP_DROP`, a cell's end, a discarded message),
   so the counts are exact. The endpoints `sv` keeps for itself, the far
-  end of a compositor's or a gateway's boot endpoint and a port's end,
-  count `sv` as one holder of SEND and of RECV for the run: `sv` sends on
-  them and never drops them, so nothing closes under a cell `sv` talks to.
+  end of a compositor's, a gateway's or a replicator's boot endpoint and
+  a port's end, count `sv` as one holder of SEND for the run and never
+  of RECV: `sv`
+  sends on them, never drops them and reads no queue of its own, so
+  nothing closes under a cell `sv` talks to, and a cell's send toward one
+  is `SYS_E_CLOSED`, as nothing could ever take it (a port's end while its
+  port is bound excepted: the bytes go to the port, section 3).
 - **The queue's slots stay 16** (`SYS_CHANNEL_DEPTH`), one page of payload
   each; the **depth** is a number 0 to 16 set at `CHANNEL_CREATE`, the
   same for both directions, saying how many of the slots are the buffer
@@ -125,8 +129,10 @@ capability (`CAP_CLONE`) or at creation, so a close is final.
 
 - **Closed for receivers:** no capability with SEND on F exists. The
   messages already queued at E are still delivered; then a pull
-  (`MSG_RECV`, section 4) on E with the queue empty returns `SYS_E_CLOSED`,
-  and every cell with credits outstanding on E gets one `SYS_EVENT_CLOSED`
+  (`MSG_RECV`, section 4) on E with the queue empty returns `SYS_E_CLOSED`
+  and its credits become one `SYS_EVENT_CLOSED` on the CQ, so that a pull
+  pushed with a `WAIT`, whose result nobody reads, ends the `WAIT`; and
+  every cell with credits outstanding on E gets one `SYS_EVENT_CLOSED`
   event (endpoint = the handle its last pull named, size 8, the payload
   0) and its credits are cleared. A standing cell gets no event: it never
   asked for a message, and its `WAIT` goes on waiting for whatever else
@@ -144,7 +150,9 @@ capability (`CAP_CLONE`) or at creation, so a close is final.
   `CAP_DROP`, a cell's end (`cell_finish` drops everything it held), or a
   message carrying the capability discarded. This is lang.md 4's rule,
   and what A6b built in the cell: `wchan` and `rchan` are counted, never
-  closed by name.
+  closed by name. One shape never closes: a cycle of two Channels whose
+  last RECV capabilities sit in each other's queues, section 3's stated
+  limit.
 - **Where the counts change.** `CHANNEL_CREATE` (one or two holders per
   endpoint by the rights asked for), `CAP_CLONE` (one more for each right
   the clone has), `MSG_SEND` of a capability (no change: in transit counts
@@ -228,10 +236,28 @@ sequenceDiagram
   incarnation (section 6) in the message; a sender that has ended, or
   whose slot runs another cell by then, is told nothing. A message `sv`
   itself queues, a boot message, has no sender and never pends.
-- **The endpoint sent on may not be among the handles sent**, and the
-  handles must be distinct: `SYS_E_INVALID`. A message to a port's end
-  (the agent's, the peer's) carries no handles and is never empty, as
-  today: its bytes go out to the Mac and nothing is queued.
+- **Neither the endpoint sent on nor its peer, where the message lands,
+  may be among the handles sent**, and the handles must be distinct:
+  `SYS_E_INVALID`. A direction's last RECV parked in its own queue could
+  never be taken, so the direction would never close. The rule does not
+  reach a cycle through two Channels, each direction's last RECV sitting
+  in the other's queue: nobody can take either message, the counts stay
+  at one for the capabilities in transit, and neither direction closes;
+  sends into them complete until the queues are full and then refuse
+  `SYS_E_FULL`, never `SYS_E_CLOSED`; with a depth below 16 a send past
+  the buffer is pending for good, never TAKEN nor CLOSED, until
+  `SYS_SENDS_PENDING_MAX` refuses more; and every capability queued
+  behind the cycle, a Cell's or a Space's, is held for the run. A stated
+  limit, decided on 2026-11-09 to stay so (section 13, decision 18):
+  collecting such a cycle needs a reachability check over the queues
+  from the cells' tables, which belongs with the freeing of objects
+  (docs/m6.md decision 5), and objects live for the run until then. A port's endpoint parked in such a cycle keeps its port bound,
+  so a run whose cells all wait is not reported as a deadlock but hangs,
+  with no taker for the agent's HALT: the VM is ended from outside. A
+  message to a port's end (the agent's, the peer's) carries no handles
+  and is never empty, as today: its bytes go out to the Mac and nothing
+  is queued; once the port has unbound, a send there is `SYS_E_CLOSED`,
+  as toward any end `sv` keeps (section 1), since nothing could take it.
 
 ## 4) Receiving: standing by default, a pull by opt-in
 
@@ -248,8 +274,9 @@ sequenceDiagram
   the endpoint, after which a capability it gets again starts it standing
   again. A counted cell takes a message only while it has a credit, and
   each message delivered to it consumes one. The result is the credits
-  outstanding after the add, or `SYS_E_CLOSED` when the direction is
-  closed for receivers and the queue is empty (nothing is added), or
+  outstanding once the op has delivered what they let in, or `SYS_E_CLOSED` when the direction is
+  closed for receivers and the queue is empty (the credits asked for
+  become one CLOSED event instead, section 2), or
   `SYS_E_INVALID` when the outstanding credits would exceed
   `SYS_CQ_ENTRIES`: a cell cannot hold more events than its CQ, so a
   credit is a byte and the bound is the CQ's. CANCEL's result is 0.
@@ -257,7 +284,17 @@ sequenceDiagram
   flushed by the next `cell_wait` is one doorbell with the `WAIT`: `sv`
   serves the pull, delivers what it can take, and the `WAIT` after it
   finds the event. This is the way around the op per message the plan
-  feared; `WAIT` itself is unchanged.
+  feared; `WAIT` itself is unchanged but for one answer: a `WAIT` in the
+  same doorbell as a `MSG_RECV` refused with other than `SYS_E_CLOSED`,
+  with the CQ empty, completes with `SYS_E_INVALID` instead of parking,
+  since nobody reads a pushed pull's result and a cell parked on a pull
+  it never made would never wake; back in the cell, the runtime's check
+  of its pushed pulls' results at the doorbell's return ends the cell
+  with a fault record, as its assertion of the `WAIT`'s result does for a
+  pull pushed by other means. A port's bytes (docs/m6.md 2) queue at the
+  port's endpoint for its takers the same way, wherever the endpoint
+  went, and the port lives as long as a capability with RECV on that
+  endpoint does, in a table or in transit.
 - **Takers and round robin.** A cell is a taker of E when it holds RECV on
   E and is standing on it or has a credit on it. The oldest message at E
   goes to a taker with room on its CQ; when several have room, the one
@@ -292,7 +329,16 @@ sequenceDiagram
   rights as they are, its mappings removed as `CAP_DROP` removes them,
   and arrives in the receiver's table from the event. The rights argument
   of today's `MSG_SEND`, the rights a copy arrives with, goes: narrow with
-  `CAP_CLONE` first. A receiver whose table is full ends, as today.
+  `CAP_CLONE` first. A receiver whose table has no room for a message's
+  capabilities ends, as a fault ends it: the cell, not the run, where one
+  capability a message ended the run before; the message stays for
+  another taker or the close. A role cell's end is the run's, as its
+  fault is. The handles leave the sender's table after the offer, so
+  that a refused send leaves them where they were: a cell that takes
+  its own message needs room for them beside the ones it sends. A mapping's memslot id goes back at the unmap, so a clone,
+  map, drop loop never runs `sv` out of ids; the window region's IPA
+  space is not given back, so the same loop is refused `SYS_E_FULL` once
+  512 MiB of spans are spent, a cell's lifetime bound on what it maps.
 - **WRITE is exclusive by construction.** Only the creator's capability
   ever has WRITE (`MEM_CREATE`, `SPACE_CREATE`, `SPAWN`, and what `sv`
   gives at boot), a clone never has it, and a send moves it. Among what
@@ -354,7 +400,9 @@ sequenceDiagram
   `MSG_SEND`'s message; f = 0. Any cell may call it: no System handle,
   since a cell starting a cell of its own image is the language's
   `spawn`, not the agent's `LOAD`. Result = a handle to a new Cell object
-  with WRITE, or `SYS_E_FULL` with no free slot or object, `SYS_E_INVALID`
+  with WRITE, or `SYS_E_FULL` with no free slot or object, `SYS_E_BUSY`
+  when the replicator writes the image's heap or store (docs/kvr.md 2,
+  as `CELL_START` refuses), `SYS_E_INVALID`
   or `SYS_E_BOUNDS` as `MSG_SEND` refuses, and `SYS_E_INVALID` when the
   spawned name would not fit `SYS_BOOT_PATH_MAX`.
 - **A pristine copy of the image.** Every cell's image lives in a Memory
@@ -370,7 +418,7 @@ sequenceDiagram
   step 3). The spawned cell is not a client of the compositor. What a
   spawned entry may touch in the shared heap is the language's business
   (A7, A8), as it is for two cells of one image now.
-- **The boot info** gains `uint64_t entry`, 96 bytes: 0 for a booted or
+- **The boot info** gains `uint64_t entry`, 104 bytes with K4's `sync`: 0 for a booted or
   loaded cell, the index `SPAWN` was given for a spawned one, which
   `cell_main` reads to choose what to run; `boot_cap` is 0 for a spawned
   cell. Its first message is event 0 of its CQ before it runs, a
@@ -387,7 +435,11 @@ sequenceDiagram
   the cell holding it, or the discard of a message carrying it ends the
   spawned cell as `CELL_STOP` does: `sv` marks it stopping and kicks its
   thread, which ends it under the lock with `SYS_EXIT_STOPPED`, reported on
-  the console and to the gateway as `EXITED`. The cascade through the Cell
+  the console and to the gateway as `EXITED`. A cell asleep in `WAIT` is
+  made runnable by the stop before it is woken, so that the deadlock rule
+  (section 8) counts a cell about to end as one that can still act; without
+  that, a parent exiting with the handle held ended the run as a false
+  deadlock, since the child's thread had not run yet. The cascade through the Cell
   capabilities the ending cell holds is `cell_finish`'s loop over its
   slots, each drop a flag and a kick, so a tree of spawned cells ends
   without recursion. A spawned cell that has exited leaves its capability
@@ -400,7 +452,20 @@ sequenceDiagram
   run's spawns are bounded by `SYS_OBJECTS_MAX`, 512, less what else the
   run makes; live cells by `SYS_CELLS_MAX`, 8. A program that spawns a
   worker per request will meet the first; freeing comes with the
-  store-backed objects, measured then.
+  store-backed objects, measured then. Everything a spawn makes is
+  counted before the slot is taken, and `SYS_E_FULL` is the answer when
+  any of it is missing: the Cell object, a Space object for the heap or
+  the store when the image's has none yet (a parent under `fork=` runs on
+  forks), and under a replicator the owner Channel's two objects, two
+  slots in the replicator's table beyond the capabilities already queued
+  for it, and room in its boot queue for the `OWNER` message; the makers
+  of those die when they cannot, and any cell may `SPAWN`. The gateway's
+  `CELL_START` is refused the same way, with a client's Channel and the
+  compositor's queue room counted too, and a client of a compositor that
+  has ended is `SYS_E_INVALID`. A slot the compositor, the gateway or the
+  replicator left is
+  never given to a spawned or started cell: the role's pointer in `sv`
+  names it for the run, and a cell in it would be taken for the role.
 
 ## 7) The ABI
 
@@ -423,7 +488,7 @@ and CLOSED.
 | `SYS_EVENT_TAKEN` | 6 | K4 took 5 for `SYS_EVENT_REVISION` |
 | `SYS_EVENT_CLOSED` | 7 | |
 | `SYS_OBJ_CELL` | 7 | after `SYSTEM` 6 |
-| `SYS_E_CLOSED` | -7 | after `SYS_E_RIGHTS` -6 |
+| `SYS_E_CLOSED` | -8 | after `SYS_E_BUSY` -7, which K4 took |
 
 The event, one page, read in place:
 
@@ -440,7 +505,7 @@ flowchart TB
   H1 --> H2 --> H3 --> H4 --> H5 --> P
 ```
 
-- `struct sys_boot_info` gains `uint64_t entry` after `identity`: 96
+- `struct sys_boot_info` gains `uint64_t entry` after K4's `sync`: 104
   bytes; the static assertion and `cell_init`'s checks follow.
 - `SYS_RIGHT_RECV`'s comment changes from "the cell may WAIT on it" to
   "messages sent to it reach the cell: standing, or by MSG_RECV".
@@ -456,7 +521,9 @@ flowchart TB
   for them. The deadlock rule is unchanged: a cell waiting for TAKEN is a
   cell in `WAIT`, and a run where every live cell waits with no port,
   input, display or flush pending is a deadlock, which a counted cell with
-  no credit and a sender pending to it is.
+  no credit and a sender pending to it is. A cell flagged to stop counts
+  as one that can act, whatever it was doing: the stop makes a waiting
+  cell runnable (section 6).
 - **`sv/cap.h`, `sv/cap.c`.** `struct object` gains, for an endpoint, the
   two counts, the depth, the credits and pull handles per cell and the
   round-robin cursor; for a Cell, the slot and the incarnation.
@@ -492,7 +559,7 @@ flowchart TB
   `cell_finish` runs on its thread, so no drop runs inside another.
 - **`sv/main.c`.** The boot Channel, the compositor's and the gateway's
   endpoints and the ports on the new `object_create_channel` and
-  `queue_push`; `sv` counts as the holder of the ends it keeps. The
+  `queue_push`; `sv` counts as a holder of SEND, never RECV, on the ends it keeps. The
   images into Memory objects at `cell_create`; `sv_cell_start` grows a
   form for a spawn: the image object, the entry, the first message, the
   name, no client, no fork. `sv/inspect.c` names the Cell kind.
@@ -682,3 +749,36 @@ comment at the place in the code.
     (section 3).
 14. **A ROOM event is not in B2**; a full queue is a refusal, as today,
     until an app needs more (section 3).
+15. **A stop makes a waiting cell runnable** before waking it, so that the
+    deadlock rule counts a cell about to end as one that can act; found by
+    the review of the code (sections 6 and 8).
+16. **A spawn is refused up front for everything it makes**, and a slot a
+    role cell left is never reused; the makers die where they cannot make,
+    which only the gateway could reach before `SPAWN` (section 6).
+17. **A pull on a closed, drained direction gets its CLOSED as an event**
+    beside `SYS_E_CLOSED`, since the runtime's pull is pushed and its
+    result unread (sections 2 and 4); a pushed pull's other refusals are a
+    bug in the program, which the runtime turns into a fault: `sv` answers
+    the `WAIT` of the same doorbell with `SYS_E_INVALID` instead of parking
+    the cell, and the runtime checks its pushed pulls' results at the
+    doorbell's return and asserts a `WAIT`'s result.
+18. **A message may not carry a capability to the endpoint it lands at**
+    (section 3), and **a receiver with no room for a message's capabilities
+    ends as a cell, not as the run** (section 5); both from the review of
+    the code, as was the exclusion rule of docs/kvr.md 2 counting a Space
+    capability in transit as held, a mapping's memslot id given back at
+    its unmap, so that a clone, map, drop loop never runs `sv` out of ids,
+    a port that lives as long as a capability with RECV on its endpoint
+    does, in a table or in transit, and unbinds with the last one's
+    release, `sv` holding SEND and never RECV on the ends it keeps, so
+    that a send toward one, a boot endpoint's far end or a port's end
+    once unbound, is `SYS_E_CLOSED` instead of a message queued where
+    nothing reads, a cell that takes its own message
+    checked for room with the handles it sends still in its table, the
+    window's IPA space as a cell's lifetime bound on what it
+    maps, and a start counting the store's table entries it would create.
+    The two-Channel cycle of section 3 is the limit left open: Rasmus
+    decided on 2026-11-09 that it stays as stated, with a port's endpoint
+    parked in it keeping the run from the deadlock report and the room
+    check of a cell that takes its own message, so none of the three
+    waits on a person.

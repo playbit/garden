@@ -51,11 +51,12 @@ struct client {
     uint8_t  moved;     /* a node of its moved in the frame composited */
     uint32_t cell;
     int64_t  endpoint;
-    volatile struct scene_ring* ring;
-    const uint8_t*              data;
-    uint64_t                    capacity;
-    uint16_t                    root_first_child;      /* the root's children, in order */
-    struct node                 nodes[SCENE_NODE_MAX]; /* by id - 1 */
+    const volatile struct scene_ring* ring; /* READ-only: the tail is ours (docs/mailbox.md 5) */
+    const uint8_t*                    data;
+    uint64_t                          capacity;
+    uint64_t                          tail; /* bytes read, told to the client in each FRAME */
+    uint16_t                          root_first_child;      /* the root's children, in order */
+    struct node                       nodes[SCENE_NODE_MAX]; /* by id - 1 */
 };
 
 struct clip {
@@ -185,12 +186,17 @@ static uint32_t live_clients(void) {
 }
 
 static void send_or_say(struct client* c, const void* m, uint64_t size, const char* what) {
-    if (cell_msg_send(c->endpoint, m, size, 0, 0) != 0) {
+    int64_t r = cell_msg_send(c->endpoint, m, size, NULL, 0, 0);
+    if (r != 0) {
         SAY("compositor: cell ");
         put_u64(c->cell);
         SAY(": ");
         say(what);
-        SAY(" did not fit its queue\n");
+        if (r == SYS_E_CLOSED) {
+            SAY(": its Channel is closed\n");
+        } else {
+            SAY(" did not fit its queue\n");
+        }
     }
 }
 
@@ -257,7 +263,7 @@ static uint32_t resource_check(const struct scene_resource* r) {
  * sender's object stays mapped unused. */
 static void resource_message(struct client* c, const struct sys_event* e) {
     struct scene_msg_resource m;
-    if (e->size != sizeof m || e->cap == 0) {
+    if (e->size != sizeof m || e->ncaps == 0) {
         refuse(c, SCENE_REFUSED_RESOURCE, 0, SCENE_REASON_KIND);
         return;
     }
@@ -268,7 +274,7 @@ static void resource_message(struct client* c, const struct sys_event* e) {
         return;
     }
     struct sys_mem_info info;
-    const uint8_t*      bytes = cell_mem_map((int64_t)e->cap, &info);
+    const uint8_t*      bytes = cell_mem_map((int64_t)e->caps[0], &info);
     if (bytes == NULL || info.size < m.resource.size) {
         refuse(
             c, SCENE_REFUSED_RESOURCE, 0, SCENE_REASON_KIND); /* an object smaller than the size */
@@ -568,7 +574,7 @@ static void drain(struct client* c) {
     }
     uint64_t head = c->ring->head;
     __asm__ volatile("dmb ishld" ::: "memory"); /* the records are in memory before head says so */
-    uint64_t tail = c->ring->tail;
+    uint64_t tail = c->tail;
     if (head - tail > c->capacity || (head - tail) % 16 != 0) {
         drop_client(c);
         return;
@@ -589,8 +595,7 @@ static void drain(struct client* c) {
         apply_record(c, &r, body);
         tail += r.size;
     }
-    __asm__ volatile("dmb ish" ::: "memory"); /* the reads are done before the room is given back */
-    c->ring->tail = tail;
+    c->tail = tail; /* the room goes back to the client with its next FRAME */
 }
 
 /* ---- The renderer ------------------------------------------------------- */
@@ -1129,6 +1134,7 @@ static void on_frame(const struct sys_event* e) {
     for (uint32_t i = 0; i < SCENE_CLIENTS_MAX; i++) {
         if (clients[i].in_frame) {
             clients[i].in_frame = 0;
+            f.tail = clients[i].tail;
             send_or_say(&clients[i], &f, sizeof f, "a frame message");
         }
     }
@@ -1240,7 +1246,7 @@ static int same_hit(const struct hit* a, const struct hit* b) {
 /* A message to a client, never a wait: a full queue loses it, counted. */
 static void send_input(struct client* c, const void* m, uint64_t size) {
     input_sent++;
-    if (cell_msg_send(c->endpoint, m, size, 0, 0) != 0) {
+    if (cell_msg_send(c->endpoint, m, size, NULL, 0, 0) != 0) {
         input_lost++;
     }
 }
@@ -1396,7 +1402,7 @@ static void boot_message(const struct sys_event* e) {
     }
     switch (m.kind) {
         case SYS_BOOT_DISPLAY:
-            display = (int64_t)e->cap;
+            display = (int64_t)e->caps[0];
             if (display == 0 || cell_display_info(display, &mode) != 0) {
                 fail("the Display");
             }
@@ -1414,19 +1420,19 @@ static void boot_message(const struct sys_event* e) {
             SAY("\n");
             return;
         case SYS_BOOT_INPUT:
-            input = (int64_t)e->cap;
+            input = (int64_t)e->caps[0];
             if (input == 0) {
                 fail("the Input");
             }
             return;
         case SYS_BOOT_TREE:
-            tree = cell_mem_map((int64_t)e->cap, NULL);
+            tree = cell_mem_map((int64_t)e->caps[0], NULL);
             if (tree == NULL) {
                 fail("the tree object");
             }
             return;
         case SYS_BOOT_CLIENT: {
-            if (e->cap == 0) {
+            if (e->ncaps == 0) {
                 fail("a client with no Channel");
             }
             struct client* c = NULL; /* a gone client's slot and tile first (docs/m6.md 5) */
@@ -1444,7 +1450,7 @@ static void boot_message(const struct sys_event* e) {
             }
             memset(c, 0, sizeof *c);
             c->used = 1;
-            c->endpoint = (int64_t)e->cap;
+            c->endpoint = (int64_t)e->caps[0];
             c->cell = m.cell;
             SAY("compositor: client cell ");
             put_u64(m.cell);
@@ -1494,12 +1500,12 @@ static void client_message(struct client* c, const struct sys_event* e) {
     switch (kind) {
         case SCENE_MSG_RING: {
             struct sys_mem_info info;
-            if (e->cap == 0 || c->ring != NULL) {
+            if (e->ncaps == 0 || c->ring != NULL) {
                 refuse(
                     c, SCENE_REFUSED_RING, 0, 0); /* a ring without its object, or a second one */
                 return;
             }
-            c->ring = cell_mem_map((int64_t)e->cap, &info);
+            c->ring = cell_mem_map((int64_t)e->caps[0], &info);
             if (c->ring == NULL || info.size < SCENE_RING_SIZE) {
                 fail("a client's ring cannot be mapped");
             }

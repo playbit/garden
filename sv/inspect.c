@@ -115,7 +115,8 @@ int64_t inspect_caps(uint64_t index, uint8_t* dst, uint64_t size) {
                 store_space_info(o->space, id, &r.size, &generation, &flags);
                 break;
             }
-            default: break; /* the Display, the Input, the System: nothing to size */
+            case SYS_OBJ_CELL: r.size = o->cell; break; /* the spawned cell's index */
+            default:           break; /* the Display, the Input, the System: nothing to size */
         }
         memcpy(dst + n * sizeof r, &r, sizeof r);
         n++;

@@ -54,6 +54,13 @@ void space_default_store(struct cell* c, const char* path, int fork);
 /* Whether the replicator maps the heap or the default store of the image
  * at path with WRITE (docs/kvr.md 2): a cell of it cannot start now. */
 int space_boot_busy(const char* path);
+/* How many objects space_heap and space_default_store would create for a
+ * cell of the image at path without fork: one for each of the two spaces
+ * that has no object yet (docs/mailbox.md 6: a spawn is refused up front). */
+uint32_t space_boot_objects(const char* path);
+/* How many entries of the store's table they would create: one for each
+ * of the two spaces the store does not have yet. */
+uint32_t space_boot_spaces(const char* path);
 
 /* snapshot=<cell> (docs/m2.md 1, 5): the cell's RAM is a space of 32
  * blocks under an id derived from the image path and the cell's index.

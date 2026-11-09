@@ -627,7 +627,7 @@ func cells(_ c: Connection) throws -> [CellInfo] {
     return out
 }
 
-let capKinds = ["?", "Memory", "Channel", "Space", "Display", "Input", "System"]
+let capKinds = ["?", "Memory", "Channel", "Space", "Display", "Input", "System", "Cell"]
 
 struct CapInfo { // struct sys_inspect_cap
     let slot: UInt32
@@ -644,6 +644,7 @@ struct CapInfo { // struct sys_inspect_cap
         case 1: line += ", \(size) bytes" + (mapped != 0 ? ", mapped at 0x\(hex(mapped))" : "")
         case 2: line += ", \(size) waiting" + (peer >= 0 ? ", the other end cell \(peer)" : ", the other end sv's or nobody's")
         case 3: line += ", \(size) blocks"
+        case 7: line += ", cell \(size)"
         default: break
         }
         return line
