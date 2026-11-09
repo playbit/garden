@@ -274,8 +274,9 @@ static void check_persist(struct checker* ck, uint32_t d) {
 }
 
 /* Checks a definition once: a type's fields, a global's initializer, a
- * persistent root's type, a function's signature and, when it has no
- * variables and no block parameters, its one instance. */
+ * persistent root's type, a constant's type and value (lang/const.c), a
+ * function's signature and, when it has no variables and no block
+ * parameters, its one instance. */
 void check_def(struct checker* ck, uint32_t d) {
     struct def* def = &ck->defs[d];
     if (def->state != DS_NEW) {
@@ -286,6 +287,7 @@ void check_def(struct checker* ck, uint32_t d) {
         return;
     }
     def->state = DS_CHECKING;
+    ck->chain[ck->depth] = d;
     uint32_t saved_def = ck->def;
     uint32_t saved_stmt = ck->stmt;
     uint32_t saved_inst = ck->inst;
@@ -307,6 +309,7 @@ void check_def(struct checker* ck, uint32_t d) {
         case D_TYPE:    check_type_def(ck, d); break;
         case D_GLOBAL:  check_global(ck, d); break;
         case D_PERSIST: check_persist(ck, d); break;
+        case D_CONST:   check_const(ck, d); break;
         case D_FN:      {
             /* Decision: a function with type variables or block parameters
              * is checked once per use, as an instance, so one never called

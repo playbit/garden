@@ -581,11 +581,26 @@ static void part_read(
     }
 }
 
+/* Whether n names a constant (lang/const.c): a value with no storage, or,
+ * for a string constant, its literal's static data. */
+static int is_const_name(const struct stacks* st, uint32_t n) {
+    const struct node* e = at(st, n);
+    if (e->kind != N_NAME || st->ck->u->toks[e->tok].kind != T_UPPER) {
+        return 0;
+    }
+    uint32_t d = names_lookup(st->ck, e->tok);
+    return d != 0 && st->ck->defs[d].kind == D_CONST;
+}
+
 static void walk_name(struct stacks* st, uint32_t n, struct xr* out) {
     uint32_t tok = at(st, n)->tok;
     xr_none(out, ntype(st, n));
     if (st->ck->u->toks[tok].kind == T_UPPER) {
-        return; /* None, or a variant without fields: a value */
+        if (is_const_name(st, n) && is_varsize(st, out->type)) {
+            out->root = root_of(R_STATIC, 0); /* a string constant: its literal (N_STR) */
+            out->place = out->root;
+        }
+        return; /* None, a variant without fields or a constant: a value */
     }
     uint32_t b = find_bind(st, tok);
     if (b != 0) {
@@ -1445,7 +1460,7 @@ static void xwalk(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
      * in the statement too (Decision: a reference read out of a call's
      * result dies with the statement; bind the result first). */
     if (out->is_place || propagates(e->kind, st, n) || is_ref_type(st, out->type)
-        || e->kind == N_STR || out->type == TY_ERR)
+        || e->kind == N_STR || is_const_name(st, n) || out->type == TY_ERR)
     {
         return;
     }

@@ -3,8 +3,8 @@
  * function returns a node index, 0 on failure after reporting one line in
  * the format of lang.md section 5; the caller returns 0 in turn. After an
  * error the parser skips to the next definition (a ";" followed by fn,
- * type, global, persist or raw) and goes on, so a file reports one error
- * per wrong definition.
+ * type, global, persist, const or raw) and goes on, so a file reports one
+ * error per wrong definition.
  *
  * Decisions where lang.md leaves the grammar open are marked "Decision:".
  */
@@ -111,13 +111,17 @@ static void unexpected(struct parser* p, const char* expected) {
             break;
         }
         default: {
-            uint32_t n = t->len < 32 ? t->len : 32;
+            /* Decision (A6d): a keyword in the way is named as one, wherever it
+             * stands, since the reader must pick another word (lang.md 2). */
+            uint32_t    n = t->len < 32 ? t->len : 32;
+            const char* keyword = t->kind >= T_KW_FIRST && t->kind < T_KW_END ? "the keyword " : "";
             report(
                 p,
                 1,
                 "Unexpected",
-                "expected %s, got \"%.*s\"",
+                "expected %s, got %s\"%.*s\"",
                 expected,
+                keyword,
                 (int)n,
                 p->u->src + t->off);
             break;
@@ -283,8 +287,14 @@ static uint32_t parse_type(struct parser* p) {
                     p->u->nodes[n].a = arg;
                 }
             } else if (tok_is_word(p, p->pos, "fix") || tok_is_word(p, p->pos, "bound")) {
+                /* The count is a literal or the name of a constant (A6d),
+                 * which the checker resolves. */
                 n = leaf(p, N_TFIX);
-                uint32_t count = kind(p) == T_INT ? leaf(p, N_INT) : 0;
+                uint32_t count =
+                    kind(p) == T_INT ? leaf(p, N_INT)
+                    : kind(p) == T_UPPER
+                        ? leaf(p, N_NAME)
+                        : 0;
                 if (count == 0) {
                     unexpected(p, "a count");
                     n = 0;
@@ -498,6 +508,31 @@ static uint32_t parse_global(struct parser* p, uint32_t d) {
     n->a = type;
     n->b = init;
     n->c = attrs;
+    return d;
+}
+
+/* const NAME T = e; (lang.md 2, "Definitions"): a named constant. The name
+ * is an upper word, since it shares the top-level namespace with types and
+ * variants; the type and the value are the checker's to judge. */
+static uint32_t parse_const(struct parser* p, uint32_t d) {
+    advance(p); /* const */
+    uint32_t name = expect(p, T_UPPER, "a constant name");
+    if (name == 0) {
+        return 0;
+    }
+    p->u->nodes[d].tok = name;
+    uint32_t type = parse_type(p);
+    if (type == 0 || expect(p, T_EQ, "\"=\"") == 0) {
+        return 0;
+    }
+    p->stmt = 1;
+    uint32_t value = parse_expr(p);
+    if (value == 0) {
+        return 0;
+    }
+    struct node* n = &p->u->nodes[d];
+    n->a = type;
+    n->b = value;
     return d;
 }
 
@@ -1228,7 +1263,8 @@ static uint32_t parse_block(struct parser* p) {
 /* ---- the unit --------------------------------------------------------- */
 
 static int starts_def(uint8_t k) {
-    return k == T_FN || k == T_TYPE || k == T_GLOBAL || k == T_PERSIST || k == T_RAW;
+    return k == T_FN || k == T_TYPE || k == T_GLOBAL || k == T_PERSIST || k == T_CONST
+        || k == T_RAW;
 }
 
 static uint32_t parse_def(struct parser* p) {
@@ -1249,6 +1285,7 @@ static uint32_t parse_def(struct parser* p) {
         case T_TYPE:    d = node(p, N_TYPE, 0); break;
         case T_GLOBAL:  d = node(p, N_GLOBAL, 0); break;
         case T_PERSIST: d = node(p, N_PERSIST, 0); break;
+        case T_CONST:   d = node(p, N_CONST, 0); break;
         default:        break;
     }
     if (d == 0) {
@@ -1268,6 +1305,7 @@ static uint32_t parse_def(struct parser* p) {
         case N_TYPE:    r = parse_type_def(p, d); break;
         case N_GLOBAL:  r = parse_global(p, d); break;
         case N_PERSIST: r = parse_persist(p, d); break;
+        case N_CONST:   r = parse_const(p, d); break;
         default:        break;
     }
     if (r == 0) {

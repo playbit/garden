@@ -1,5 +1,5 @@
 -- apps/clicker.g: the twin of apps/clicker.c (docs/m5.md 6), the second app
--- in the language (docs/lang_plan.md A6c). A compositor client: twelve
+-- in the language (docs/lang_plan.md A6c, A6d). A compositor client: twelve
 -- rects that ask for input in a tile; a click turns one on or off, and a
 -- text line under them says which was clicked last and when, from the
 -- message's time. Every pointer and key message it gets is printed, so
@@ -8,10 +8,12 @@
 -- period, 240 frames at 60 Hz, 480 at 120, then exits.
 -- ./run.sh compositor=0 input=apps/clicker.input frames=250
 -- _build/apps/compositor.bin _build/apps/clicker.g.bin
--- The protocol is cell/scene.h's, spoken here in the language: the
--- messages are recs whose layout is the C structs', sent as their bytes
--- on the boot channel (endpoint arr byte, encode, send, and sendraw where
--- a capability goes with the message) and received as bytes that decode
+-- The protocol is cell/scene.h's, spoken here in the language: its numbers
+-- are constants under the header's names, the messages are recs whose
+-- layout is the C structs', built by naming the fields that matter (the
+-- rest are zero, as the C memsets them), sent as their bytes on the boot
+-- channel (endpoint arr byte, encode, send, and sendraw where a
+-- capability goes with the message) and received as bytes that decode
 -- verifies per kind after the leading word is read; the ring of node
 -- records is a Memory object written with store at the ring's head.
 -- The font is the runtime's (cell/font.c), drawn here from a copy of its
@@ -20,6 +22,41 @@
 -- run: clicker: pointer enter node 10 at 60,40, t <ms> ms
 -- run: ... one line per pointer and key message of apps/clicker.input
 -- run: clicker: 14 pointer messages, 2 key messages; on: 16
+const KIND_RING u32 = 1;
+const KIND_RESOURCE u32 = 2;
+const KIND_PRESENT u32 = 3;
+const KIND_INFO u32 = 4;
+const KIND_FRAME u32 = 5;
+const KIND_REFUSED u32 = 6;
+const KIND_POINTER u32 = 7;
+const KIND_KEY u32 = 8;
+const RING_MAGIC u32 = 0x474E4952;
+const RING_SIZE int = 1048576;
+const RING_HEADER int = 64;
+const RECORD_NODE_PUT u32 = 1;
+const RECORD_PAD u32 = 3;
+const NODE_RECT u32 = 2;
+const NODE_TEXT u32 = 4;
+const NODE_INPUT u32 = 2;
+const RESOURCE_FONT u32 = 2;
+const POINTER_ENTER u32 = 1;
+const POINTER_LEAVE u32 = 2;
+const POINTER_MOVE u32 = 3;
+const POINTER_DOWN u32 = 4;
+const POINTER_UP u32 = 5;
+const POINTER_WHEEL u32 = 6;
+const BUTTON_LEFT u32 = 1;
+const KEY_UP u32 = 0;
+const KEY_DOWN u32 = 1;
+const BACKGROUND_ID u32 = 1;
+const LINE_ID u32 = 2;
+const FIRST_RECT u32 = 10;
+const RECTS int = 12;
+const BACKGROUND u32 = 0xFF202428;
+const ON u32 = 0xFF40C080;
+const OFF u32 = 0xFF505860;
+const WHITE u32 = 0xFFFFFFFF;
+const CLICKER arr byte = "clicker: ";
 type Ring = rec
   magic u32,
   size u32,
@@ -87,39 +124,39 @@ type Key = rec
   modifiers u32,
   reserved u32,
   time u64;
-global on fix 12 bool;
+global on fix RECTS bool;
 global pointers int;
 global keys int;
 global first u64;
 global seq u64;
 global font fix 32 byte;
 fn main = {
-  let ring = memcreate 1048576;
+  let ring = memcreate RING_SIZE;
   let bytes = map ring;
-  store bytes 0 Ring { 0x474E4952, 1048576, 0, 0, fix 40 byte };
+  store bytes 0 Ring { magic = RING_MAGIC, size = u32 RING_SIZE };
   let out, inbox = endpoint arr byte;
-  try sendraw out (encode Kind { 1 }) (Some ring);
-  try send out (encode Info { 4, 0, 0, 0, 0 });
+  try sendraw out (encode Kind { KIND_RING }) (Some ring);
+  try send out (encode Info { kind = KIND_INFO });
   let reply = try recv inbox;
   let info = try decode Info reply;
-  if info.kind != 4 then panic "clicker: FAILED: opening the scene: run with compositor=0 and the compositor first\n";
+  if info.kind != KIND_INFO then panic "clicker: FAILED: opening the scene: run with compositor=0 and the compositor first\n";
   font = sendfont (clone out);
-  put bytes Node { 1, 0, 2, 0, 0, 0, info.w, info.h, 0xFF202428, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, fix 32 byte } "";
-  for i in 0..12 { rect bytes i; };
+  put bytes Node { id = BACKGROUND_ID, kind = NODE_RECT, w = info.w, h = info.h, color = BACKGROUND } "";
+  for i in 0..RECTS { rect bytes i; };
   line bytes 0 0;
   if info.period == 0 then panic "clicker: FAILED: a period of zero\n";
   let frames = int ((4000000000 + info.period / 2) / info.period);
   for f in 0..frames {
-    try send out (encode Kind { 3 });
+    try send out (encode Kind { KIND_PRESENT });
     loop {
       let m = try recv inbox;
       let kind = load u32 m 0;
-      if kind == 5 then break;
-      if kind == 7 then pointer bytes (try decode Pointer m) else if kind == 8 then key (try decode Key m) else if kind == 6 then panic "clicker: FAILED: the compositor refused something\n";
+      if kind == KIND_FRAME then break;
+      if kind == KIND_POINTER then pointer bytes (try decode Pointer m) else if kind == KIND_KEY then key (try decode Key m) else if kind == KIND_REFUSED then panic "clicker: FAILED: the compositor refused something\n";
     };
   };
-  print "clicker: " pointers " pointer messages, " keys " key messages; on:";
-  for i in 0..12 { if on[i] then print " " (10 + i); };
+  print CLICKER pointers " pointer messages, " keys " key messages; on:";
+  for i in 0..RECTS { if on[i] then print " " (int FIRST_RECT + i); };
   print "\n";
   exit 0;
 };
@@ -130,25 +167,29 @@ fn main = {
 fn put ring view byte, n Node, text view byte = {
   let body = 112 + text.len;
   let size = (16 + body + 15) / 16 * 16;
-  let cap = 1048512;
+  let cap = RING_SIZE - RING_HEADER;
   let head = int (load u64 ring 8);
   let tail = int (load u64 ring 16);
   var pos = head % cap;
   var pad = 0;
   if cap - pos < size then pad = cap - pos;
   if cap - (head - tail) < pad + size then panic "clicker: FAILED: NODE_PUT into the ring\n";
-  if pad != 0 then { seq = seq + 1; store ring (64 + pos) Record { u32 pad, 3, seq }; pos = 0; };
+  if pad != 0 then {
+    seq = seq + 1;
+    store ring (RING_HEADER + pos) Record { u32 pad, RECORD_PAD, seq };
+    pos = 0;
+  };
   seq = seq + 1;
-  store ring (64 + pos) Record { u32 size, 1, seq };
-  store ring (64 + pos + 16) n;
-  for k in 0..text.len { ring[64 + pos + 128 + k] = text[k]; };
-  let lo = 64 + pos + 16 + body;
-  let hi = 64 + pos + size;
+  store ring (RING_HEADER + pos) Record { u32 size, RECORD_NODE_PUT, seq };
+  store ring (RING_HEADER + pos + 16) n;
+  for k in 0..text.len { ring[RING_HEADER + pos + 128 + k] = text[k]; };
+  let lo = RING_HEADER + pos + 16 + body;
+  let hi = RING_HEADER + pos + size;
   for k in lo..hi { ring[k] = 0; };
   store ring 8 (u64 (head + pad + size));
 };
--- Rect i of the grid, on or off.
-fn rect ring view byte, i int = put ring Node { u32 (10 + i), 0, 2, 0, i32 (40 + i % 4 * 160), i32 (60 + i / 4 * 120), 120, 80, (if on[i] then 0xFF40C080 else 0xFF505860), 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, fix 32 byte } "";
+-- Rect i of the grid, on or off: a node whose unnamed fields are zero.
+fn rect ring view byte, i int = put ring Node { id = FIRST_RECT + u32 i, kind = NODE_RECT, x = i32 (40 + i % 4 * 160), y = i32 (60 + i / 4 * 120), w = 120, h = 80, color = (if on[i] then ON else OFF), flags = NODE_INPUT } "";
 -- The line under the grid: which rect was clicked last and when, from the
 -- first pointer message, to 10 ms, so that a scripted boot's frames hash
 -- the same as the last boot's.
@@ -163,7 +204,7 @@ fn line ring view byte, id u32, when u64 = {
     digits t (int when);
     for c in " ms" { push t c; };
   };
-  put ring Node { 2, 0, 4, 0, 40, 440, 0, 0, 0xFFFFFFFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, u32 t.len, 0, font } t[0..t.len];
+  put ring Node { id = LINE_ID, kind = NODE_TEXT, x = 40, y = 440, color = WHITE, textsize = u32 t.len, resource = font } t[0..t.len];
 };
 fn digits t ref bound 64 byte, v int = {
   var d = fix 20 byte;
@@ -172,17 +213,17 @@ fn digits t ref bound 64 byte, v int = {
   loop { m = m - 1; d[m] = digit (x % 10); x = x / 10; if x == 0 then break; };
   for k in m..20 { push t d[k]; };
 };
-fn what w u32 -> view byte = if w == 1 then "enter" else if w == 2 then "leave" else if w == 3 then "move" else if w == 4 then "down" else if w == 5 then "up" else if w == 6 then "wheel" else panic "clicker: FAILED: a pointer message of no kind\n";
-fn keyword v u32 -> view byte = if v == 1 then " down" else if v == 0 then " up" else " repeat";
+fn what w u32 -> view byte = if w == POINTER_ENTER then "enter" else if w == POINTER_LEAVE then "leave" else if w == POINTER_MOVE then "move" else if w == POINTER_DOWN then "down" else if w == POINTER_UP then "up" else if w == POINTER_WHEEL then "wheel" else panic "clicker: FAILED: a pointer message of no kind\n";
+fn keyword v u32 -> view byte = if v == KEY_DOWN then " down" else if v == KEY_UP then " up" else " repeat";
 fn pointer ring view byte, p Pointer = {
   if pointers == 0 then first = p.time;
   pointers = pointers + 1;
   print "clicker: pointer " (what p.what) " node " p.node " at " p.x "," p.y;
-  if p.what == 4 || p.what == 5 then print " button " p.button;
-  if p.what == 6 then print " steps " p.value;
+  if p.what == POINTER_DOWN || p.what == POINTER_UP then print " button " p.button;
+  if p.what == POINTER_WHEEL then print " steps " p.value;
   print ", t " (p.time / 1000000) " ms\n";
-  if p.what == 4 && p.button == 1 && p.node >= 10 && p.node < 22 then {
-    let i = int (p.node - 10);
+  if p.what == POINTER_DOWN && p.button == BUTTON_LEFT && p.node >= FIRST_RECT && p.node < FIRST_RECT + u32 RECTS then {
+    let i = int (p.node - FIRST_RECT);
     on[i] = !on[i];
     rect ring i;
     line ring p.node ((p.time - first + 5000000) / 10000000 * 10);
@@ -202,7 +243,7 @@ fn sendfont ch wchan arr byte -> fix 32 byte = {
   for i in 0..48640 { px[i] = 0; };
   atlas px;
   let hash = sha256 px[0..48640];
-  try sendraw ch (encode Resource { 2, 0, 2, 760, 16, 8, 16, 32, 95, 0, 48640, hash }) (Some obj);
+  try sendraw ch (encode Resource { kind = KIND_RESOURCE, rkind = RESOURCE_FONT, w = 760, h = 16, cellw = 8, cellh = 16, first = 32, count = 95, size = 48640, hash = hash }) (Some obj);
   hash;
 };
 fn glyph px view byte, g int, s view byte = {

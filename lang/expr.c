@@ -151,6 +151,15 @@ static uint32_t check_name(struct checker* ck, uint32_t n, uint32_t expected, st
             }
             return type_of_def(ck, ck->defs[d].owner);
         }
+        if (ck->defs[d].kind == D_CONST) {
+            /* a constant is a value and no place: it has no storage (lang.md 2) */
+            if (ck->defs[d].state == DS_CHECKING) {
+                const_cycle(ck, d);
+                return TY_ERR;
+            }
+            check_def(ck, d);
+            return ck->defs[d].type;
+        }
         check_error(ck, 8, "Type", "%.*s is a type, not a value", len, text);
         return TY_ERR;
     }

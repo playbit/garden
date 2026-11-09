@@ -1,7 +1,7 @@
 -- expect: E001 f:1 Unexpected expected an expression, got ";"
 -- expect: E001 f:1 Unexpected expected ";", got ".."
 -- expect: E001 f:1 Unexpected expected an expression, got ")"
--- expect: E001 f:1 Unexpected expected ";", got "if"
+-- expect: E001 f:1 Unexpected expected ";", got the keyword "if"
 -- expect: E001 f:1 Unexpected expected ")", got ";"
 -- expect: E001 f:1 Unexpected expected an expression, got ";"
 -- expect: E001 f:1 Unexpected expected a field name, got ";"

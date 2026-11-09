@@ -82,7 +82,7 @@ struct type {
 
 /* ---- definitions and scopes (lang/names.c) ---------------------------- */
 
-enum def_kind { D_NONE, D_TYPE, D_FN, D_GLOBAL, D_PERSIST, D_VARIANT };
+enum def_kind { D_NONE, D_TYPE, D_FN, D_GLOBAL, D_PERSIST, D_CONST, D_VARIANT };
 enum def_state { DS_NEW, DS_CHECKING, DS_DONE };
 
 struct def {
@@ -94,8 +94,11 @@ struct def {
     uint32_t node;   /* the definition node; a variant's N_VARIANT */
     uint32_t owner;  /* D_VARIANT: the enum's definition */
     uint32_t tok;    /* the name */
-    uint32_t type;   /* D_TYPE: TY_REC or TY_ENUM; D_GLOBAL, D_PERSIST: the type; D_FN: the TY_FN
-                        signature, with TY_VARs; TY_ERR when it failed */
+    uint32_t type;   /* D_TYPE: TY_REC or TY_ENUM; D_GLOBAL, D_PERSIST, D_CONST: the type; D_FN:
+                        the TY_FN signature, with TY_VARs; TY_ERR when it failed */
+    uint64_t value;  /* D_CONST: the folded value's bits (lang/const.c): a signed integer or a
+                        bool as its int64_t, an unsigned one as its uint64_t, a float as its
+                        double; for an arr byte the N_STR node */
     uint32_t
         vars[FN_VARS_MAX]; /* D_FN: each variable's token: a letter, or the untyped parameter */
 };
@@ -192,6 +195,8 @@ struct checker {
     uint32_t inst;  /* the instance whose body is being checked: letters are its bindings */
     uint32_t gnode; /* where calls are attributed: the instance, or the block being checked */
     uint32_t depth; /* nested definition checks */
+    uint32_t chain[PARSE_DEPTH_MAX]; /* the definitions being checked, outermost first: a
+                                        constant that meets one of them is a cycle */
     uint32_t errors;
 };
 
@@ -256,6 +261,21 @@ uint32_t check_start(struct checker* ck, uint32_t n, int spawn);
 uint32_t check_cons(struct checker* ck, uint32_t n);
 uint32_t count_list(const struct checker* ck, uint32_t n);
 uint32_t count_types(const struct checker* ck, uint32_t l);
+
+/* ---- lang/const.c ----------------------------------------------------- */
+
+/* Checks a constant: its scalar type and its value, folded. */
+void check_const(struct checker* ck, uint32_t d);
+/* A constant named where one being checked is: the cycle, reported once. */
+void const_cycle(struct checker* ck, uint32_t d);
+/* The count a literal or a constant names where a fix, bound or channel
+ * takes one: 1 to max, else E010 and 0. n is 0 when nothing stands there. */
+uint32_t const_count(struct checker* ck, uint32_t n, uint64_t max);
+/* Whether every value of t has a zero: all-zero bytes that are a value of
+ * t (lang.md 3): a number, a bool, an opt, an arr, vec or bound, a fix or
+ * packed of one, a rec whose fields all have one, an enum whose first
+ * variant's fields all have one. Not a ref, view, link or handle. */
+int type_has_zero(struct checker* ck, uint32_t t);
 
 /* ---- lang/names.c ----------------------------------------------------- */
 

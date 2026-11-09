@@ -1,0 +1,32 @@
+-- expect: E006 Item:0 Duplicate Item is defined twice
+-- expect: E008 BAD:1 Type a constant is a scalar or an arr byte, not Item
+-- expect: E010 OVER:1 Literal overflow in i8
+-- expect: E010 ZERO:1 Literal division by zero
+-- expect: E017 A:1 Recursion A -> B -> A
+-- expect: E010 CALL:1 Literal a constant is literals, constants and operators
+-- expect: E010 GLOB:1 Literal count is not a constant
+-- expect: E010 STR:1 Literal a string constant is a string literal
+-- expect: E005 f:0 UnknownType "N" is not a type
+-- expect: E019 g:1 Place not a place
+-- expect: E010 h:1 Literal NEG is not a count from 1 to 4294967295: a literal or a constant
+-- What a constant may not be (lang.md 2 and 5): named like a type, of a
+-- rec type, an overflow or a division by zero in its value, a cycle through
+-- another constant, a call, a global or a function's result in its value, a
+-- constant in a type position, a constant assigned to, a negative count.
+type Item = rec id int, w float;
+const BAD Item = Item { 1, 2 };
+const OVER i8 = 100 + 100;
+const ZERO int = 1 / (2 - 2);
+const A int = B;
+const B int = A + 1;
+const CALL int = clock ();
+global count int = 3;
+const GLOB int = count;
+fn mk -> arr byte = "x";
+const STR arr byte = mk ();
+const N int = 3;
+fn f x N -> int = 1;
+fn g = { N = 4; };
+const NEG int = -1;
+fn h -> int = { let xs = fix NEG int; 0; };
+const Item u32 = 1;

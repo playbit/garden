@@ -374,6 +374,21 @@ static void xsys(struct emitter* em, const char* name, uint32_t n, char* out) {
     strcpy(out, r); /* nop, clock, memcreate: the slot's result */
 }
 
+/* A string literal, or a string constant, whose every use is its literal
+ * (lang/const.c): static data that stays until a flush. */
+static int is_str_literal(struct emitter* em, uint32_t n) {
+    const struct node* e = at(em, n);
+    if (e->kind == N_STR) {
+        return 1;
+    }
+    if (e->kind != N_NAME || em->ck->u->toks[e->tok].kind != T_UPPER) {
+        return 0;
+    }
+    uint32_t d = names_lookup(em->ck, e->tok);
+    return d != 0 && em->ck->defs[d].kind == D_CONST
+        && ty(em, em->ck->defs[d].type)->kind == TY_ARR;
+}
+
 uint32_t sys_stmt(struct emitter* em, uint32_t n) {
     const struct node* e = at(em, n);
     if (e->kind != N_CALL || at(em, e->a)->kind != N_NAME) {
@@ -397,8 +412,9 @@ uint32_t sys_stmt(struct emitter* em, uint32_t n) {
         return 0;
     }
     /* a pushed write's bytes must be in RAM until the flush: a literal is,
-     * a value on a data stack is not (g_write bounces it) */
-    if (strcmp(sys_at(s)->name, "write") == 0 && (e->b == 0 || at(em, e->b)->kind != N_STR)) {
+     * and a string constant is its literal (lang/const.c); a value on a
+     * data stack is not (g_write bounces it) */
+    if (strcmp(sys_at(s)->name, "write") == 0 && (e->b == 0 || !is_str_literal(em, e->b))) {
         return 0;
     }
     return s;

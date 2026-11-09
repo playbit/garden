@@ -178,10 +178,55 @@ static void xzero(struct emitter* em, uint32_t t, uint32_t tag, char* out) {
     }
 }
 
+/* A constant where its name stands: the folded value as a C literal of its
+ * type, since a constant has no storage (lang.md 2; lang/const.c); a
+ * string constant is its literal, emitted as the literal would be. */
+static void xconst(struct emitter* em, uint32_t d, char* out) {
+    const struct def* def = &em->ck->defs[d];
+    uint32_t          t = def->type;
+    char              cb[CX_MAX];
+    if (t == TY_ERR) {
+        strcpy(out, "0");
+        return;
+    }
+    if (ty(em, t)->kind == TY_ARR) {
+        xstr(em, (uint32_t)def->value, out);
+        return;
+    }
+    ctype(em, t, cb);
+    if (type_is_float(t)) {
+        double f;
+        memcpy(&f, &def->value, sizeof f);
+        snprintf(out, CX_MAX, "(%s)%.17g", cb, f);
+        if (strpbrk(out + strlen(cb) + 2, ".en") == NULL) {
+            strcat(out, ".0"); /* an integral double stays a floating literal */
+        }
+        return;
+    }
+    if (t == TY_BYTE || t == TY_U16 || t == TY_U32 || t == TY_U64) {
+        snprintf(out, CX_MAX, "(%s)%lluULL", cb, (unsigned long long)def->value);
+        return;
+    }
+    int64_t i;
+    memcpy(&i, &def->value, sizeof i);
+    if (t == TY_BOOL) {
+        snprintf(out, CX_MAX, "(%s)%d", cb, i != 0);
+    } else if (i == INT64_MIN) {
+        strcpy(out, "(-9223372036854775807LL - 1)");
+    } else {
+        snprintf(out, CX_MAX, "(%s)%lldLL", cb, (long long)i);
+    }
+}
+
 static void xname(struct emitter* em, uint32_t n, char* out) {
     uint32_t tok = at(em, n)->tok;
     char     name[40];
     if (tok_kind(em, tok) == T_UPPER) {
+        uint32_t d = names_lookup(em->ck, tok);
+        if (d != 0 && em->ck->defs[d].kind == D_CONST) {
+            xconst(em, d, out);
+            return;
+        }
         if (varsize(em, ntype(em, n))) {
             xnew(em, n, out); /* None or a fieldless variant of a sized type */
             return;
@@ -190,7 +235,6 @@ static void xname(struct emitter* em, uint32_t n, char* out) {
             xzero(em, ntype(em, n), 0, out);
             return;
         }
-        uint32_t d = names_lookup(em->ck, tok);
         uint32_t tag = 0;
         if (d != 0) {
             uint32_t body = at(em, at(em, em->ck->defs[em->ck->defs[d].owner].node)->a)->a;
@@ -643,11 +687,47 @@ static uint32_t cons_field(struct emitter* em, uint32_t fields, uint32_t a, uint
     return field;
 }
 
+/* The fields a named construction leaves out, which the checker saw have
+ * zero values (lang/const.c), zeroed one by one: a fixed-size field by a
+ * memset of the field, a variable-size one by its empty value. Decision:
+ * each omitted field alone rather than the whole value at once, so that a
+ * given field built in place from the place being assigned over ("x =
+ * Item { s = x.s }") is never cleared before it is read; a variant's
+ * fixed-size fields were cleared with the variant. */
+static void cons_zero(
+    struct emitter* em, uint32_t n, uint32_t fields, const char* prefix, int variant) {
+    const struct node* e = at(em, n);
+    char               place[CX_MAX];
+    char               ptr[CX_MAX];
+    char               name[40];
+    if (e->a != 0 && at(em, e->a)->kind != N_NAMED) {
+        return; /* positional: every field is given; "Item { }" names none */
+    }
+    for (uint32_t f = fields; f != 0; f = at(em, f)->next) {
+        int given = 0;
+        for (uint32_t a = e->a; a != 0 && !given; a = at(em, a)->next) {
+            given = tok_eq(em->ck, at(em, a)->tok, at(em, f)->tok);
+        }
+        uint32_t ft = field_type(em->ck, f);
+        if (given || ft == TY_ERR || (variant && !varsize(em, ft))) {
+            continue;
+        }
+        snprintf(place, sizeof place, "%sf_%s", prefix, tok_cstr(em, at(em, f)->tok, name));
+        if (varsize(em, ft)) {
+            snprintf(ptr, sizeof ptr, "(&%s)", place);
+            vzero(em, ft, ptr);
+        } else {
+            eline(em, "memset(&%s, 0, sizeof %s);", place, place);
+        }
+    }
+}
+
 /* Item { 1, 0 }, Circle { r }: every field assigned, a variant with its
  * tag, into dst when given (the value pushed or assigned: in place, since
  * a link in it is an offset from the field's final address) and into a
  * temporary otherwise; an enum is cleared first so no byte is
- * indeterminate. Decision: every fixed-size field value is read into a
+ * indeterminate; a field a named construction leaves out is zero
+ * (cons_zero). Decision: every fixed-size field value is read into a
  * temporary before the first store, so that a construction assigned over
  * the place it reads from sees the old value throughout; a variable-size
  * field is the last and is built where it lies. */
@@ -715,6 +795,7 @@ void xcons(struct emitter* em, uint32_t n, const char* dst, char* out) {
         eline(em, "memset(&%s, 0, sizeof %s);", out, out);
         eline(em, "%s.tag = %u;", out, tag);
     }
+    cons_zero(em, n, fields, prefix, em->ck->defs[d].kind == D_VARIANT);
     next = fields;
     count = 0;
     for (uint32_t a = e->a; a != 0 && count < FN_PARAMS_MAX; a = at(em, a)->next, count++) {

@@ -10,14 +10,14 @@
 -- expect: E001 f:0 Unexpected expected ";", got "b"
 -- expect: E001 f:0 Unexpected expected a type, got "="
 -- expect: E001 f:0 Unexpected expected a type, got "="
--- expect: E001 f:1 Unexpected expected ";", got "fn"
+-- expect: E001 f:1 Unexpected expected ";", got the keyword "fn"
 -- expect: E001 x:0 Unexpected expected a type, got "="
 -- expect: E001 x:0 Unexpected expected an alignment, got ";"
 -- expect: E001 x:0 Unexpected expected a section name, got "4"
--- expect: E001 x:0 Unexpected expected ";", got "align"
+-- expect: E001 x:0 Unexpected expected ";", got the keyword "align"
 -- expect: E001 doc:0 Unexpected expected a block count, got ";"
 -- expect: E001 doc:0 Unexpected expected a type name, got "doc"
--- expect: E001 ?:0 Unexpected expected "fn", got "type"
+-- expect: E001 ?:0 Unexpected expected "fn", got the keyword "type"
 -- expect: E001 ?:0 Unexpected expected a definition, got ";"
 -- Definitions: what each keyword must be followed by.
 stray;

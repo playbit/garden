@@ -1,11 +1,11 @@
--- expect: E001 f:1 Unexpected expected ";", got "let"
+-- expect: E001 f:1 Unexpected expected ";", got the keyword "let"
 -- expect: E001 f:1 Unexpected expected a name, got "="
 -- expect: E001 f:1 Unexpected expected "=", got "1"
 -- expect: E001 f:1 Unexpected expected a function name, got ";"
 -- expect: E001 f:1 Unexpected expected an expression, got ";"
 -- expect: E001 f:1 Unexpected expected "then", got ";"
--- expect: E001 f:1 Unexpected expected "=", got "then"
--- expect: E001 f:2 Unexpected expected an expression, got "else"
+-- expect: E001 f:1 Unexpected expected "=", got the keyword "then"
+-- expect: E001 f:2 Unexpected expected an expression, got the keyword "else"
 -- expect: E001 f:1 Unexpected expected a constructor, got "b"
 -- expect: E001 f:1 Unexpected expected "=>", got "1"
 -- expect: E001 f:1 Unexpected expected ";", got "}"
@@ -23,7 +23,7 @@
 -- expect: E001 f:1 Unexpected expected ";", got "1"
 -- expect: E001 f:1 Unexpected expected an expression, got ";"
 -- expect: E001 f:1 Unexpected expected an expression, got ";"
--- expect: E001 f:1 Unexpected expected an expression, got "else"
+-- expect: E001 f:1 Unexpected expected an expression, got the keyword "else"
 -- Statements: let, return, blocks, match, select, loops.
 fn f = { let x = 1 let y = 2; };
 fn f = { let = 1; };

@@ -14,7 +14,7 @@ enum tok_kind {
                   a number run into letters; the parser reports it */
     T_COMMENT, /* "-- ..." to the end of the line, the "--" included */
     T_LOWER,   /* [a-z][a-z0-9]*: values, functions, primitive types */
-    T_UPPER,   /* [A-Z][a-zA-Z0-9]*: user types and variant constructors */
+    T_UPPER,   /* [A-Z][a-zA-Z0-9_]*: user types, variant constructors and constants */
     T_INT,     /* decimal digits, or 0x and hex digits */
     T_DEC,     /* digits "." digits */
     T_STR,     /* "...", with backslash escapes kept as written */
@@ -54,6 +54,7 @@ enum tok_kind {
     T_ENUM,
     T_GLOBAL,
     T_PERSIST,
+    T_CONST,
     T_LET,
     T_VAR,
     T_REF,

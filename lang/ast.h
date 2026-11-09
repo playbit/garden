@@ -23,6 +23,7 @@ enum node_kind {
     N_GLOBAL,  /* tok = name, a = type, b = initializer or 0, c = attributes
                   (N_ALIGN, N_SECTION), d = comments */
     N_PERSIST, /* tok = name, a = type (N_TNAME), b = block count (N_INT), d = comments */
+    N_CONST,   /* tok = name (an upper word), a = type, b = value, d = comments */
     N_REC,     /* a = fields (N_PARAM, each with a type) */
     N_ENUM,    /* a = variants */
     N_VARIANT, /* tok = constructor, a = fields (N_PARAM, each with a type) */
@@ -33,7 +34,7 @@ enum node_kind {
     N_TPRIM, /* tok = int byte float bool i8 i16 i32 u16 u32 u64 f32 cell */
     N_TNAME, /* tok = a rec, enum or generic name */
     N_TCON,  /* tok = arr vec view ref link opt packed cap wchan rchan task, a = argument */
-    N_TFIX,  /* tok = fix or bound, a = count (N_INT), b = element type */
+    N_TFIX,  /* tok = fix or bound, a = count (N_INT, or N_NAME of a constant), b = element type */
     N_TFN,   /* a = parameter types, b = result types: (fn T, U -> V) */
     /* Expressions. */
     N_INT,

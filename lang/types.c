@@ -368,19 +368,12 @@ uint32_t resolve_type(struct checker* ck, uint32_t n) {
             return type_new(ck, k, elem, 0);
         }
         case N_TFIX: {
-            uint64_t count = 0;
-            if (!tok_u64(ck, ck->u->nodes[t->a].tok, &count) || count == 0 || count > UINT32_MAX) {
-                check_error(
-                    ck,
-                    10,
-                    "Literal",
-                    "%.*s is not a count",
-                    tok_len(ck, ck->u->nodes[t->a].tok),
-                    tok_text(ck, ck->u->nodes[t->a].tok));
+            uint32_t count = const_count(ck, t->a, UINT32_MAX); /* a literal or a constant */
+            if (count == 0) {
                 return TY_ERR;
             }
             uint32_t elem = resolve_type(ck, t->b);
-            return type_new(ck, con_of_word(ck, t->tok), elem, (uint32_t)count);
+            return type_new(ck, con_of_word(ck, t->tok), elem, count);
         }
         case N_TFN: {
             uint32_t items[FN_PARAMS_MAX];

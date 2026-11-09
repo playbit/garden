@@ -550,9 +550,14 @@ static void fmt_type_def(struct fmt* f, const struct node* d) {
     put_s(f, ";");
 }
 
-/* The header of a fn or global and its body, flat or wrapped. */
+/* The header of a fn, global or const and its body, flat or wrapped. */
 static void fmt_def_body(struct fmt* f, const struct node* d, uint32_t flags) {
-    if (d->kind == N_FN) {
+    if (d->kind == N_CONST) {
+        put_s(f, "const ");
+        put_tok(f, d->tok);
+        put_s(f, " ");
+        fmt_type(f, d->a);
+    } else if (d->kind == N_FN) {
         if (d->flags & NF_RAW) {
             put_s(f, "raw ");
         }
@@ -573,7 +578,7 @@ static void fmt_def_body(struct fmt* f, const struct node* d, uint32_t flags) {
             put_tok(f, at(f, at(f, a)->a)->tok);
         }
     }
-    uint32_t body = d->kind == N_FN ? d->c : d->b;
+    uint32_t body = d->kind == N_FN ? d->c : d->b; /* a global's or a const's value is b */
     if (body != 0) {
         put_s(f, " = ");
         fmt_expr(f, body, P_STMT, flags, 0);

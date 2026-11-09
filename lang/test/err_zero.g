@@ -1,0 +1,21 @@
+-- expect: E009 a:1 Arity Refs needs field r: ref int has no zero value
+-- expect: E009 a:1 Arity Refs needs field v: view byte has no zero value
+-- expect: E009 a:1 Arity Refs needs field tx: wchan int has no zero value
+-- expect: E009 a:1 Arity Refs needs field l: link Node has no zero value
+-- expect: E009 a:1 Arity Refs needs field w: Wrap has no zero value
+-- expect: E009 b:1 Arity Item takes 2 fields, got 1
+-- A named construction leaves out only a field whose type has a zero value
+-- (lang.md 2 and 3): a ref, a view, a handle, a bare link and a rec holding
+-- one must be named; a positional construction still gives every field.
+type Node = rec id int;
+type Wrap = rec t task int;
+type Refs = rec
+  n int,
+  r ref int,
+  v view byte,
+  tx wchan int,
+  l link Node,
+  w Wrap;
+type Item = rec id int, w float;
+fn a -> Refs = Refs { n = 1 };
+fn b -> Item = Item { 1 };

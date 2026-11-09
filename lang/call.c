@@ -50,17 +50,13 @@ static uint32_t type_from_exprs(struct checker* ck, uint32_t* c) {
         }
     }
     if (tok_is(ck, tok, "fix") || tok_is(ck, tok, "bound")) {
-        uint64_t count = 0;
-        if (*c == 0 || at(ck, *c)->kind != N_INT || !tok_u64(ck, at(ck, *c)->tok, &count)
-            || count == 0 || count > UINT32_MAX)
-        {
-            check_error(
-                ck, 10, "Literal", "%s needs a count", tok_is(ck, tok, "fix") ? "fix" : "bound");
+        uint32_t count = const_count(ck, *c, UINT32_MAX); /* a literal or a constant */
+        if (count == 0) {
             return TY_ERR;
         }
         *c = at(ck, *c)->next;
         uint32_t elem = type_from_exprs(ck, c);
-        return type_new(ck, tok_is(ck, tok, "fix") ? TY_FIX : TY_BOUND, elem, (uint32_t)count);
+        return type_new(ck, tok_is(ck, tok, "fix") ? TY_FIX : TY_BOUND, elem, count);
     }
     if (tok_is(ck, tok, "cap")) {
         uint32_t k = *c;
@@ -522,18 +518,13 @@ static uint32_t call_builtin(
             uint32_t c = args;
             uint32_t t = type_from_exprs(ck, &c);
             if (bi->special == SB_CHANNEL && c != 0) {
-                /* Decision: the buffer's count is a literal, as a fix's or
-                 * a bound's is, since the buffer is laid out at compile
-                 * time (lang.md 4); at least one, "channel T" being the
-                 * unbuffered form. */
-                uint64_t count = 0;
-                if (at(ck, c)->kind != N_INT || !tok_u64(ck, at(ck, c)->tok, &count) || count == 0
-                    || count > UINT16_MAX)
-                {
-                    check_error(ck, 10, "Literal", "channel takes a count from 1 to 65535");
+                /* Decision: the buffer's count is a literal or a constant,
+                 * as a fix's or a bound's is, since the buffer is laid out
+                 * at compile time (lang.md 4); at least one, "channel T"
+                 * being the unbuffered form. */
+                if (const_count(ck, c, UINT16_MAX) == 0) {
                     return TY_ERR;
                 }
-                ck->ntype[c] = TY_INT;
                 c = at(ck, c)->next;
             }
             if (bi->special == SB_DECODE) {
@@ -636,17 +627,13 @@ static uint32_t call_builtin(
             if (tok_is(ck, name, "vec")) {
                 t = type_new(ck, TY_VEC, type_from_exprs(ck, &c), 0);
             } else {
-                uint64_t count = 0;
-                if (c == 0 || at(ck, c)->kind != N_INT || !tok_u64(ck, at(ck, c)->tok, &count)
-                    || count == 0 || count > UINT32_MAX)
-                {
-                    check_error(ck, 10, "Literal", "%s needs a count", bi->name);
+                uint32_t count = const_count(ck, c, UINT32_MAX); /* a literal or a constant */
+                if (count == 0) {
                     return TY_ERR;
                 }
                 c = at(ck, c)->next;
                 uint32_t elem = type_from_exprs(ck, &c);
-                t = type_new(
-                    ck, tok_is(ck, name, "fix") ? TY_FIX : TY_BOUND, elem, (uint32_t)count);
+                t = type_new(ck, tok_is(ck, name, "fix") ? TY_FIX : TY_BOUND, elem, count);
             }
             if (c != 0) {
                 check_error(ck, 9, "Arity", "%s has too many arguments", bi->name);
@@ -778,9 +765,11 @@ uint32_t check_cons(struct checker* ck, uint32_t n) {
         check_error(ck, 8, "Type", "%.*s mixes named and positional fields", len, text);
         return TY_ERR;
     }
-    if (named == 0) {
-        /* Decision: a construction gives every field, positionally or by
-         * name; there are no defaults. */
+    if (named == 0 && (na != 0 || nf == 0)) {
+        /* A positional construction gives every field (lang.md 2).
+         * Decision: "Item { }" on a type with fields is the named form
+         * naming none, so every field is zero, rather than a positional
+         * construction short of every field. */
         if (na != nf) {
             check_error(ck, 9, "Arity", "%.*s takes %u fields, got %u", len, text, nf, na);
             return TY_ERR;
@@ -835,18 +824,24 @@ uint32_t check_cons(struct checker* ck, uint32_t n) {
             type_error(ck, ft, t);
         }
     }
+    /* A named construction may leave out a field whose type has a zero
+     * value, which the field gets (lang.md 2, 3; A6d); one whose type has
+     * none, a reference or a handle or anything holding one, is named. */
     uint32_t i = 0;
     for (uint32_t f = fields; f != 0; f = at(ck, f)->next, i++) {
-        if (!given[i]) {
+        uint32_t ft = field_type(ck, f);
+        if (!given[i] && ft != TY_ERR && !type_has_zero(ck, ft)) {
+            char buf[TYPE_STR_MAX];
             check_error(
                 ck,
                 9,
                 "Arity",
-                "%.*s needs field %.*s",
+                "%.*s needs field %.*s: %s has no zero value",
                 len,
                 text,
                 tok_len(ck, at(ck, f)->tok),
-                tok_text(ck, at(ck, f)->tok));
+                tok_text(ck, at(ck, f)->tok),
+                type_str(ck, ft, buf));
         }
     }
     return result;

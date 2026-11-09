@@ -275,12 +275,13 @@ void vemit(struct emitter* em, uint32_t n, const char* dst, uint32_t want) {
     switch (e->kind) {
         case N_NAME:
             if (tok_kind(em, e->tok) == T_UPPER) {
+                uint32_t d = names_lookup(em->ck, e->tok);
+                if (d != 0 && em->ck->defs[d].kind == D_CONST) {
+                    break; /* a string constant: its literal, copied below */
+                }
                 vzero(em, want, dst); /* None, or a fieldless variant */
-                if (!tok_is(em->ck, e->tok, "None")) {
-                    uint32_t d = names_lookup(em->ck, e->tok);
-                    if (d != 0) {
-                        eline(em, "%s->tag = %u;", dst, variant_tag(em, d));
-                    }
+                if (d != 0 && !tok_is(em->ck, e->tok, "None")) {
+                    eline(em, "%s->tag = %u;", dst, variant_tag(em, d));
                 }
                 return;
             }

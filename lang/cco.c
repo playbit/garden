@@ -452,7 +452,7 @@ static void value_size(struct emitter* em, uint32_t elem, const char* v, char* o
 /* channel T, channel T n: a channel of the cell's table and its two
  * handles, the wchan first (lang.md 4); its values are T's C size each, or a
  * byte queue when T is variable-size (elem 0, lang/crt.c). The count is a
- * literal (lang/call.c), 0 for the unbuffered one. */
+ * literal or a constant (lang/call.c), 0 for the unbuffered one. */
 void xchannel(struct emitter* em, uint32_t n, char* out) {
     uint32_t t = ntype(em, n);
     uint32_t elem = TY_ERR;
@@ -467,8 +467,13 @@ void xchannel(struct emitter* em, uint32_t n, char* out) {
     for (uint32_t a = at(em, n)->b; a != 0; a = at(em, a)->next) {
         last = a;
     }
-    if (last != 0 && at(em, last)->kind == N_INT) {
-        tok_u64(em->ck, at(em, last)->tok, &count);
+    int counted = last != 0 && at(em, last)->kind == N_INT;
+    if (last != 0 && at(em, last)->kind == N_NAME && tok_kind(em, at(em, last)->tok) == T_UPPER) {
+        uint32_t d = names_lookup(em->ck, at(em, last)->tok);
+        counted = d != 0 && em->ck->defs[d].kind == D_CONST; /* a type's name is no count */
+    }
+    if (counted) {
+        count = const_count(em->ck, last, UINT16_MAX); /* a literal or a constant (lang/const.c) */
     }
     if (elem == TY_ERR) {
         strcpy(out, "0"); /* reported by the checker */

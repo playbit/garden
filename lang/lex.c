@@ -4,11 +4,11 @@
 #include "lang/lex.h"
 
 static const char* const keywords[T_KW_END - T_KW_FIRST] = {
-    "fn",    "type",  "rec",      "enum",   "global", "persist", "let",    "var",
-    "ref",   "copy",  "if",       "then",   "else",   "for",     "in",     "loop",
-    "while", "break", "continue", "return", "from",   "match",   "assert", "panic",
-    "try",   "go",    "await",    "spawn",  "select", "default", "raw",    "asm",
-    "at",    "align", "section",  "true",   "false",
+    "fn",    "type",  "rec",   "enum",     "global", "persist", "const",   "let",
+    "var",   "ref",   "copy",  "if",       "then",   "else",    "for",     "in",
+    "loop",  "while", "break", "continue", "return", "from",    "match",   "assert",
+    "panic", "try",   "go",    "await",    "spawn",  "select",  "default", "raw",
+    "asm",   "at",    "align", "section",  "true",   "false",
 };
 
 static int is_lower(char c) {
@@ -214,8 +214,11 @@ uint32_t lex(const char* src, uint32_t len, struct tok* toks, uint32_t max) {
                 }
             }
         } else if (is_upper(c)) {
+            /* Decision (A6d): an upper word may hold underscores, so that a
+             * constant can be spelled as the C header it mirrors spells it
+             * (KIND_POINTER); a lower word still may not. */
             t->kind = T_UPPER;
-            while (i + t->len < len && is_alnum(src[i + t->len])) {
+            while (i + t->len < len && (is_alnum(src[i + t->len]) || src[i + t->len] == '_')) {
                 t->len++;
             }
         } else if (is_digit(c)) {

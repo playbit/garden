@@ -89,6 +89,7 @@ lang/fmt.c        the renderer: one definition per unit, 100 columns, two-space 
 lang/names.c      resolution of top-level names and the hash of each definition
 lang/types.c      types interned in a table; literals typed by context; monomorphization
 lang/check.c      the rules of lang.md 2 and the diagnostics of lang.md 5
+lang/const.c      named constants folded with checked arithmetic, and the zero values of types
 lang/stacks.c     the memory model of lang.md 3: shapes, flatness, descriptors, the count
 lang/roots.c      its walk of one instance: stacks assigned, roots, links, shrinking
 lang/co.c         the coroutines of lang.md 4: which functions suspend, the roots and their stack needs
@@ -118,7 +119,7 @@ milestones.
 
 ```mermaid
 flowchart LR
-  A1["A1 front end, renderer"] --> A2["A2 checker"] --> A3["A3 stacks and roots"] --> A4["A4 C emission, hello"] --> A5["A5 growable values"] --> A6["A6 coroutines, channels in a cell"] --> A6b["A6b handles, stacks per coroutine, any value sent"] --> A6c["A6c the second app#59; the boot channel, bytes"] --> A7["A7 actors across cells"] --> A9["A9 raw, the runtime in the language"]
+  A1["A1 front end, renderer"] --> A2["A2 checker"] --> A3["A3 stacks and roots"] --> A4["A4 C emission, hello"] --> A5["A5 growable values"] --> A6["A6 coroutines, channels in a cell"] --> A6b["A6b handles, stacks per coroutine, any value sent"] --> A6c["A6c the second app#59; the boot channel, bytes"] --> A6d["A6d zero defaults, constants"] --> A7["A7 actors across cells"] --> A9["A9 raw, the runtime in the language"]
   B1["B1 data stacks in cell/"] --> A5
   B2["B2 mailbox Channels, SPAWN"] --> A7
   M2["M2 persistent blocks"] --> A8["A8 persistent roots"]
@@ -532,6 +533,71 @@ of A7 is below, and what A7 still owes.
   twice (fixed here).
 - **Deletes:** the `E029` refusals of `endpoint`, `decode` and `sendraw`,
   with `check_conc.g`'s lines for them.
+
+### A6d Zero-default named construction, constants, the keyword message
+
+Done 2026-11-08. The two gaps the second app left in lang.md 8, closed in
+the compiler alone, plus the parser's message for a keyword in the way.
+Nothing under `cell/` or `sv/` changed, no hot path moved.
+
+- **Builds:** a named construction may leave out a field whose type has
+  a zero value, which the field gets: 0, 0.0, `false`, `None` for an
+  `opt` of anything, the empty `arr`, `vec` and `bound`, a `fix`, `rec`,
+  `enum` or `packed` whose parts have zeros, that is, the type's all-zero
+  bytes when they are a value of it (the table in lang.md 3); a field of
+  a `ref`, `view`, bare `link` or handle type, or holding one, must be
+  named (`E009 ... has no zero value`), and `Item { }` names none. In the
+  C each omitted field is zeroed by itself, after the named values are
+  read into temporaries and before they are stored, so the
+  write-before-read guarantee of A5 holds and a named field built in
+  place is never cleared under its own read (`lang/cexpr.c`,
+  `cons_zero`). `const NAME T = e;`: `T` a scalar or `arr byte`, `e`
+  literals, constants and operators, folded in `lang/const.c` with
+  checked arithmetic in `T` (an overflow, a division by zero and a value
+  that is not constant are `E010`, a cycle through constants and globals
+  `E017 A -> B -> A`); a constant is a value and never a place, has no
+  storage, and the emitter writes its folded value as a C literal, a
+  string constant as its literal; a constant stands wherever a literal
+  was required: the counts of `fix`, `bound` and `channel`, through one
+  helper, `const_count`, whose `E010` says "a literal or a constant".
+  Upper words may hold underscores, so a protocol's names are spelled as
+  its header spells them (`KIND_POINTER`); the renderer prints `const
+  KIND_PRESENT u32 = 3;`. A keyword where a name could stand is reported
+  as `got the keyword "at"`.
+- **Observable:** `apps/clicker.g` rewritten with both forms: the
+  protocol's kinds, pointer kinds, colors and node ids as constants under
+  cell/scene.h's names, and `rect`, `line` and the background node as
+  constructions of the fields that matter; beside the compositor on
+  `apps/clicker.input` it prints the transcript it printed before, its
+  frames hash the same and its exit count is the same, on two boots.
+  `lang/test/build_zero.g` (every kind of zero, a construction assigned
+  over the place it reads, one pushed, a variant by name, `Fixed { }`),
+  `err_zero.g`, `build_const.g` (the fold, a constant in `fix`, `bound`
+  and `channel`, a string constant), `err_const.g`, `err_keyword.g`, the
+  `const` lines of `defs.g`, and lang.md 2's definitions example with a
+  constant and an omitted field.
+- **Measured:** docs/measurements.md, "lang A6d": the app's lines and
+  bytes before and after, the transcript, hashes and exits unchanged;
+  no timing, since nothing on a hot path changed.
+- **Decisions, in brief** (each marked in the code): an enum whose first
+  variant has fields zeroes to that variant with its fields zero, since
+  the rule is the all-zero bytes; a bare `link` has no zero; `Item { }`
+  is the named form naming none; a string constant is in, as an alias of
+  its literal (its uses push in `write` as a literal's do); a constant
+  never wraps, so `-X` of an unsigned constant is an overflow; a
+  keyword is named as one in every `E001`, not only where a name was
+  expected, since the one rule is shorter than the list of places.
+- **Findings:** the forms read as the C does against the header, and the
+  constructions did not shrink in bytes, since a field's name stands where
+  a zero stood; the gain is that every number says what it is. A string
+  constant cannot join a literal, since there is no concatenation, and
+  `print` writes each argument with a `WRITE` of its own, so a constant
+  prefix in a `print` costs a doorbell where one literal cost none: the
+  clicker keeps its message literals whole and uses the constant where the
+  prefix was an argument already. The C emitted for the unchanged clicker
+  was byte for byte the same under the new compiler.
+- **Deletes:** the "a construction gives every field" decision in
+  `lang/call.c` and the construction-and-constant question of lang.md 8.
 
 ### B2 Mailbox Channels and SPAWN
 

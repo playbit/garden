@@ -1,7 +1,7 @@
 /* lang/names.c: the names of the Garden app language (docs/lang.md section
  * 2). The top-level names of a unit, types, functions, globals, persistent
- * roots and variant constructors, live in one table and resolve in any
- * order; the names inside a definition live on one scope stack that grows
+ * roots, constants and variant constructors, live in one table and resolve
+ * in any order; the names inside a definition live on one scope stack that grows
  * into a block and shrinks out of it. A block that is a function value sees
  * the scopes around it, since it is written inside them. */
 #include <string.h>
@@ -95,6 +95,7 @@ void names_build(struct checker* ck) {
             case N_FN:      kind = D_FN; break;
             case N_GLOBAL:  kind = D_GLOBAL; break;
             case N_PERSIST: kind = D_PERSIST; break;
+            case N_CONST:   kind = D_CONST; break;
             default:        break;
         }
         uint32_t d = def_new(ck, kind, n, def->tok, 0);

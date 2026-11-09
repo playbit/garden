@@ -1,5 +1,5 @@
 -- fmt: same
--- Definitions (lang.md 2, "Definitions"): type, fn, global, persist, raw fn.
+-- Definitions (lang.md 2, "Definitions"): type, fn, global, persist, const, raw fn.
 type Item = rec id int, w float;
 type Todo = rec done bool, text bound 64 byte;
 type Shape = enum Circle r float | Rect w float, h float | Dot;
@@ -45,3 +45,6 @@ global count int = 0;
 global table fix 512 u64 align 4096 section ".bss.pgtable";
 global zero int;
 persist doc Doc 4;
+const KIND_PRESENT u32 = 3;
+const NEG int = -SIZE / 2;
+const SIZE int = 4 * 1024;

@@ -5,8 +5,9 @@ tool is `lang/`, built to `_build/lang`, and a source file ends in `.g`.
 The front end, the renderer, the checker, the memory model's checks, the
 C emission of everything fixed-size and of the growable values on their
 data stacks, and the coroutines and channels inside a cell, with their
-single-owner handles and the stacks each coroutine owns, and the boot
-channel with the forms over bytes, exist (lang_plan.md A1 to A6c):
+single-owner handles and the stacks each coroutine owns, the boot
+channel with the forms over bytes, named constants and the zero defaults
+of a named construction, exist (lang_plan.md A1 to A6d):
 `apps/hello.g`, `apps/tree.g`, `apps/memory.g` and `apps/clicker.g` run
 beside their C twins, and `apps/fetch.g`, `apps/actors.g` and
 `apps/pingpong.g` are coroutines in one cell. docs/project.md
@@ -41,10 +42,14 @@ statement boundaries with two-space indentation.
 ### Lexical
 
 - Words: `[a-z][a-z0-9]*` for values, functions and primitive types;
-  `[A-Z][a-z0-9A-Z]*` for user types and variant constructors.
-- Keywords: `fn type rec enum global persist let var ref copy if then else
-  for in loop while break continue return from match assert panic try go
-  await spawn select default raw asm at align section`.
+  `[A-Z][a-z0-9A-Z_]*` for user types, variant constructors and constants,
+  a constant by convention in capitals (`KIND_POINTER`), so that a protocol's
+  names are spelled as the C header that defines them spells them.
+- Keywords: `fn type rec enum global persist const let var ref copy if then
+  else for in loop while break continue return from match assert panic try
+  go await spawn select default raw asm at align section`. A keyword where a
+  name could stand is reported as one (`expected a name, got the keyword
+  "at"`), so that the reader knows the word is taken.
 - Literals: integers and decimals with no suffix, typed by context, so a
   float written `0` is fine; `"..."` is an `arr byte`; `true`, `false`.
 - Comments: `-- ...` to end of line (so `a - -b` needs its space). In the
@@ -102,11 +107,27 @@ type Doc = rec items vec Todo;
 fn mul a int, b int -> int = a * b;
 fn area s Shape -> float = match s { Circle r => 3.14 * r * r; Rect w h => w * h; Dot => 0; };
 fn send ch cap Channel, msg view byte, gift opt cap Any;  -- no arrow: no result
+fn blank -> Todo = Todo { done = false };  -- the field not named, text, is empty
 fn main = { exit 0; };
 
 global count int = 0;                   -- a global, on a stack of its own
+const KIND_PRESENT u32 = 3;             -- a constant: no storage, folded where it is used
+const LIMIT int = 4 * 1024;                 -- folded with checked arithmetic
 persist doc Doc 4;                      -- a persistent root of four blocks (section 3)
 ```
+
+A constant is `const NAME T = e;`: `T` a scalar type (the integer types,
+`byte`, the floats, `bool`) or `arr byte`, and `e` an expression of
+literals, other constants and the operators, which the compiler folds with
+checked arithmetic, so an overflow or a division by zero in it is a
+compile error naming the constant; for `arr byte` the value is a string
+literal. A constant has no storage and no address: it is a value wherever
+an expression of its type is, never a place, and the emitted C carries
+the folded value as a literal. Where a literal is required, a `fix` or
+`bound` count or a `channel`'s depth, a constant stands too. Constants
+resolve in any order like every definition; a constant defined through
+itself, directly or through other constants and globals, is a cycle
+(`E017`).
 
 An untyped parameter is a generic one, monomorphized at each use. A
 function value is passed as a trailing block and is a compile-time entity
@@ -123,7 +144,8 @@ x = e;  x.f = e;        assignment through a place or a reference
 f a b;  f (g a) b;      application by juxtaposition, tighter than operators
 clock ()                a zero-argument call; a bare name is never a call
 xs[i]  s.w  0..n  xs[i..n]   index, field, range, slice
-Item { 1, 0 }           construction, positional; Item { id = 1, w = 0 } named
+Item { 1, 0 }           construction, positional: every field; Item { id = 1, w = 0 } named
+Item { id = 1 }         named: a field not named is its type's zero value (section 3); Item { } names none
 Circle { 1 }  Dot       variants;  Some e  None  for opt
 if c then e1 else e2;   branches are expressions and a block is one; else is optional
 if let x = e then e1 else e2;   e is opt T; x is T in e1
@@ -544,6 +566,31 @@ flowchart TB
   is a pointer to the value on the callee's stack, copied by the caller.
   Every index is still checked: the check costs a tenth of a nanosecond
   per element (docs/measurements.md, "lang A5").
+- **Zero values (lang_plan.md A6d, 2026-11-08).** A named construction
+  gives the fields it does not name their type's zero value, which is the
+  type's all-zero bytes when those are a value of the type, marked
+  `Decision:` in `lang/const.c` and `lang/cexpr.c`:
+
+  | type | zero value |
+  |---|---|
+  | the integer types and `byte` | 0 |
+  | `float`, `f32` | 0.0 |
+  | `bool` | `false` |
+  | `opt T`, `opt link T` | `None`, whatever `T` |
+  | `arr T`, `vec T`, `bound n T` | the empty value |
+  | `fix n T` | `n` zeros of `T`, when `T` has one |
+  | `rec` | every field's zero, when every field has one |
+  | `enum`, `packed` | the first variant with its fields' zeros, when they have them (`Idle`, or `Circle { 0 }`) |
+  | `ref`, `view`, a bare `link`, a handle (`wchan`, `rchan`, `task`, `cell`, `cap`), anything holding one | none: the field must be named |
+
+  A bare `link T` has no zero since 0 is no offset to a value and the type
+  has no `None`. In the emitted C each omitted field is zeroed by itself,
+  a fixed-size one by a `memset` of the field and a variable-size one by
+  its empty value, after the named fields' values are read into
+  temporaries and before they are stored, so that a construction assigned
+  over the place it reads from (`x = Item { s = x.s }`) keeps the
+  write-before-read guarantee above and a named field built in place is
+  never cleared before it is read.
 
 ## 4) Concurrency: coroutines in a cell, actors across cells
 
@@ -775,11 +822,18 @@ code, definition and statement index, kind, details. A definition can be
 checked alone (`check add`), since the store knows its dependencies.
 
 The codes, by the step that reports them: the front end's `E001
-Unexpected`, `E002 Lexical`, `E003 Nesting`, `E004 Limit`; the checker's
+Unexpected` (a keyword in the way is named as one: `got the keyword
+"at"`), `E002 Lexical`, `E003 Nesting`, `E004 Limit`; the checker's
 `E005 UnknownType`, `E006 Duplicate`, `E007 Unresolved`, `E008 Type`,
-`E009 Arity`, `E010 Literal`, `E011 Generic`, `E012 NonExhaustive`,
+`E009 Arity` (an argument or field count, and a named construction that
+leaves out a field whose type has no zero value: `Node needs field r: ref
+int has no zero value`), `E010 Literal` (a literal that fits no context,
+a count that is not a literal or a constant from 1 to its limit, and a
+constant's value that is not literals, constants and operators, or
+overflows, or divides by zero), `E011 Generic`, `E012 NonExhaustive`,
 `E013 Discarded`, `E014 Immutable`, `E015 Escape`, `E016 ReturnFrom`,
-`E017 Recursion`, `E019 Place`, `E020 Flow`; the memory model's `E021
+`E017 Recursion` (a cycle of calls, and a constant defined through
+itself: `A -> B -> A`), `E019 Place`, `E020 Flow`; the memory model's `E021
 RootEscapes` (a reference returned, bound or stored past its root, or a
 `var` reference retargeted to a shorter-lived one: `root -> where`),
 `E022 Shrunk` (a `trim` or `drop` under a live reference: `what under
@@ -871,7 +925,7 @@ The source of truth is a graph, not files:
 
 In: the types of section 2; `rec`, `enum` and `packed`; `fn` with generic
 parameters and trailing blocks; `if`, `for`, `loop`, `while`, `match`,
-`return from`, `assert`, `panic`, `try`, `if let`; two results; globals;
+`return from`, `assert`, `panic`, `try`, `if let`; two results; globals; constants;
 one `persist` root; the `sys` surface over `cell/sys.h`;
 `channel`, `wchan`, `rchan`, `send`, `recv`, `clone`, `drop`, `select`, `go`, `await`;
 `print`; the `raw` subset for the runtime.
@@ -910,11 +964,6 @@ first-version goal.
   line after all, trading one token a line for the diff readability a
   reviewer wants. The store makes this a renderer flag, not a language
   decision.
-- A construction gives every field, so a `rec` that mirrors a C struct of
-  twenty fields is built through a helper that names the few that matter
-  (`apps/clicker.g`, `rect`); a construction whose unnamed fields are zero
-  would read better against an ABI. Likewise a named constant: a protocol's
-  kinds are literals or globals today, and a global is writable.
 - The runtime's scene library (cell/scene.c) is one object: its font,
   its ring and its channel share state that only `cell_scene_open` sets,
   so a program that owns its channel in the language cannot borrow the

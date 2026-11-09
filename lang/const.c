@@ -1,0 +1,464 @@
+/* lang/const.c: the named constants of the Garden app language (docs/lang.md
+ * section 2, "Definitions"; docs/lang_plan.md A6d), and the zero values a
+ * named construction gives the fields it leaves out (lang.md 2,
+ * "Expressions and statements", and 3). A constant is "const NAME T = e;":
+ * T a scalar type, or arr byte for a named string literal, and e an
+ * expression of literals, other constants and the operators, folded here
+ * with checked arithmetic, so that an overflow or a division by zero in it
+ * is a compile error naming the constant rather than a fault at run time.
+ * A constant has no storage and no address: the emitter writes the folded
+ * value as a C literal where the name stands (lang/cexpr.c). The checker
+ * types e as it types any expression (lang/expr.c), so a literal in it
+ * takes the constant's type, and the fold reads the types it left on the
+ * nodes. Decisions where lang.md leaves a rule open are marked "Decision:". */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "lang/check.h"
+
+static const struct node* at(const struct checker* ck, uint32_t n) {
+    return &ck->u->nodes[n];
+}
+
+/* A folded value, in the type the checker gave its node: i for the signed
+ * integer types and bool, u for the unsigned ones, f for the floats. */
+struct cval {
+    uint32_t type;
+    int64_t  i;
+    uint64_t u;
+    double   f;
+};
+
+static int is_signed(uint32_t t) {
+    return t == TY_INT || t == TY_I8 || t == TY_I16 || t == TY_I32;
+}
+
+static int is_unsigned(uint32_t t) {
+    return t == TY_BYTE || t == TY_U16 || t == TY_U32 || t == TY_U64;
+}
+
+/* A constant's type: a scalar (not a cell, which is a handle). */
+static int is_scalar(uint32_t t) {
+    return t == TY_BOOL || type_is_numeric(t);
+}
+
+static int is_str_type(const struct checker* ck, uint32_t t) {
+    return ck->types[t].kind == TY_ARR && ck->types[t].a == TY_BYTE;
+}
+
+/* Whether v lies in the range of its type after an operation computed in
+ * 64 bits. */
+static int in_range(const struct cval* v) {
+    switch (v->type) {
+        case TY_I8:   return v->i >= -128 && v->i <= 127;
+        case TY_I16:  return v->i >= -32768 && v->i <= 32767;
+        case TY_I32:  return v->i >= -2147483647 - 1 && v->i <= 2147483647;
+        case TY_BYTE: return v->u <= 255;
+        case TY_U16:  return v->u <= 65535;
+        case TY_U32:  return v->u <= 4294967295ull;
+        default:      return 1;
+    }
+}
+
+static int overflow(struct checker* ck, uint32_t t) {
+    char buf[TYPE_STR_MAX];
+    check_error(ck, 10, "Literal", "overflow in %s", type_str(ck, t, buf));
+    return 0;
+}
+
+/* ---- the fold --------------------------------------------------------- */
+
+static int fold(struct checker* ck, uint32_t n, struct cval* out);
+
+/* A literal, under any number of minus signs, as the type t the checker
+ * gave the outermost node. */
+static int fold_literal(struct checker* ck, uint32_t n, uint32_t t, struct cval* out) {
+    int      negative = 0;
+    uint32_t inner = n;
+    /* Bound: a literal nests at most as deep as the parser allowed. */
+    while (at(ck, inner)->kind == N_UNARY) {
+        negative = !negative;
+        inner = at(ck, inner)->a;
+    }
+    memset(out, 0, sizeof *out);
+    out->type = t;
+    if (at(ck, inner)->kind == N_DEC) {
+        out->f = strtod(ck->u->src + ck->u->toks[at(ck, inner)->tok].off, NULL);
+        out->f = negative ? -out->f : out->f;
+        return 1;
+    }
+    uint64_t mag = 0;
+    tok_u64(ck, at(ck, inner)->tok, &mag); /* the checker saw that it fits */
+    if (type_is_float(t)) {
+        out->f = negative ? -(double)mag : (double)mag;
+    } else if (is_signed(t)) {
+        out->i = negative ? (mag == (1ull << 63) ? INT64_MIN : -(int64_t)mag) : (int64_t)mag;
+    } else {
+        out->u = mag;
+    }
+    return 1;
+}
+
+static int fold_name(struct checker* ck, uint32_t n, struct cval* out) {
+    uint32_t tok = at(ck, n)->tok;
+    uint32_t d = ck->u->toks[tok].kind == T_UPPER ? names_lookup(ck, tok) : 0;
+    if (d == 0 || ck->defs[d].kind != D_CONST) {
+        check_error(
+            ck, 10, "Literal", "%.*s is not a constant", tok_len(ck, tok), tok_text(ck, tok));
+        return 0;
+    }
+    const struct def* def = &ck->defs[d];
+    if (def->type == TY_ERR || is_str_type(ck, def->type)) {
+        return 0; /* reported where it failed, or a string in a number */
+    }
+    memset(out, 0, sizeof *out);
+    out->type = def->type;
+    if (type_is_float(def->type)) {
+        memcpy(&out->f, &def->value, sizeof out->f);
+    } else if (is_unsigned(def->type)) {
+        out->u = def->value;
+    } else {
+        memcpy(&out->i, &def->value, sizeof out->i);
+    }
+    return 1;
+}
+
+/* -v and !v. Decision: a constant never wraps, so the negation of an
+ * unsigned constant other than zero is an overflow. */
+static int fold_unary(struct checker* ck, uint32_t n, struct cval* out) {
+    const struct node* e = at(ck, n);
+    struct cval        v;
+    if (!fold(ck, e->a, &v)) {
+        return 0;
+    }
+    *out = v;
+    if (ck->u->toks[e->tok].kind == T_BANG) {
+        out->i = !v.i;
+        return 1;
+    }
+    if (type_is_float(v.type)) {
+        out->f = -v.f;
+        return 1;
+    }
+    if (is_unsigned(v.type)) {
+        return v.u == 0 || overflow(ck, v.type);
+    }
+    if (v.i == INT64_MIN) {
+        return overflow(ck, v.type);
+    }
+    out->i = -v.i;
+    return in_range(out) || overflow(ck, v.type);
+}
+
+/* + - * / % in the operands' type, checked as the emitted C checks them
+ * (lang/cexpr.c): an overflow, a zero divisor and the one quotient that
+ * overflows are errors; a float result that is infinite is an overflow. */
+static int fold_arith(
+    struct checker* ck, uint8_t op, struct cval a, struct cval b, struct cval* out) {
+    *out = a;
+    if (type_is_float(a.type)) {
+        if ((op == T_SLASH || op == T_PERCENT) && b.f == 0) {
+            check_error(ck, 10, "Literal", "division by zero");
+            return 0;
+        }
+        out->f =
+            op == T_PLUS    ? a.f + b.f
+            : op == T_MINUS ? a.f - b.f
+            : op == T_STAR  ? a.f * b.f
+            : op == T_SLASH
+                ? a.f / b.f
+                : fmod(a.f, b.f);
+        return !isinf(out->f) || overflow(ck, a.type);
+    }
+    if (op == T_SLASH || op == T_PERCENT) {
+        if (is_signed(a.type) ? b.i == 0 : b.u == 0) {
+            check_error(ck, 10, "Literal", "division by zero");
+            return 0;
+        }
+        if (is_signed(a.type) && a.i == INT64_MIN && b.i == -1) {
+            return overflow(ck, a.type);
+        }
+        if (is_signed(a.type)) {
+            out->i = op == T_SLASH ? a.i / b.i : a.i % b.i;
+        } else {
+            out->u = op == T_SLASH ? a.u / b.u : a.u % b.u;
+        }
+        return in_range(out) || overflow(ck, a.type);
+    }
+    int over;
+    if (is_signed(a.type)) {
+        over = op == T_PLUS ? __builtin_add_overflow(a.i, b.i, &out->i)
+             : op == T_MINUS
+                 ? __builtin_sub_overflow(a.i, b.i, &out->i)
+                 : __builtin_mul_overflow(a.i, b.i, &out->i);
+    } else {
+        over = op == T_PLUS ? __builtin_add_overflow(a.u, b.u, &out->u)
+             : op == T_MINUS
+                 ? __builtin_sub_overflow(a.u, b.u, &out->u)
+                 : __builtin_mul_overflow(a.u, b.u, &out->u);
+    }
+    return (!over && in_range(out)) || overflow(ck, a.type);
+}
+
+/* A comparison of two values of one type, as a bool. */
+static int compare(uint8_t op, const struct cval* a, const struct cval* b) {
+    int c;
+    if (type_is_float(a->type)) {
+        c = a->f < b->f ? -1 : a->f > b->f ? 1 : 0;
+    } else if (is_unsigned(a->type)) {
+        c = a->u < b->u ? -1 : a->u > b->u ? 1 : 0;
+    } else {
+        c = a->i < b->i ? -1 : a->i > b->i ? 1 : 0;
+    }
+    switch (op) {
+        case T_EQEQ: return c == 0;
+        case T_NE:   return c != 0;
+        case T_LT:   return c < 0;
+        case T_LE:   return c <= 0;
+        case T_GT:   return c > 0;
+        default:     return c >= 0;
+    }
+}
+
+static int fold_binary(struct checker* ck, uint32_t n, struct cval* out) {
+    const struct node* e = at(ck, n);
+    uint8_t            op = ck->u->toks[e->tok].kind;
+    struct cval        a;
+    struct cval        b;
+    if (!fold(ck, e->a, &a) || !fold(ck, e->b, &b)) {
+        return 0;
+    }
+    memset(out, 0, sizeof *out);
+    out->type = TY_BOOL;
+    switch (op) {
+        case T_ANDAND:  out->i = a.i && b.i; return 1;
+        case T_OROR:    out->i = a.i || b.i; return 1;
+        case T_PLUS:
+        case T_MINUS:
+        case T_STAR:
+        case T_SLASH:
+        case T_PERCENT: return fold_arith(ck, op, a, b, out);
+        default:        out->i = compare(op, &a, &b); return 1;
+    }
+}
+
+/* The value of n, an expression the checker typed: literals, constants and
+ * the operators fold; anything else is not constant. */
+static int fold(struct checker* ck, uint32_t n, struct cval* out) {
+    const struct node* e = at(ck, n);
+    switch (e->kind) {
+        case N_INT:
+        case N_DEC: return fold_literal(ck, n, ck->ntype[n], out);
+        case N_BOOL:
+            memset(out, 0, sizeof *out);
+            out->type = TY_BOOL;
+            out->i = tok_is(ck, e->tok, "true");
+            return 1;
+        case N_NAME:  return fold_name(ck, n, out);
+        case N_UNARY: {
+            /* A literal under minus signs is typed as a whole (lang/expr.c),
+             * so it is read as a whole. */
+            uint32_t inner = e->a;
+            while (at(ck, inner)->kind == N_UNARY) {
+                inner = at(ck, inner)->a;
+            }
+            if (at(ck, inner)->kind == N_INT || at(ck, inner)->kind == N_DEC) {
+                return fold_literal(ck, n, ck->ntype[n], out);
+            }
+            return fold_unary(ck, n, out);
+        }
+        case N_BINARY: return fold_binary(ck, n, out);
+        default:
+            check_error(ck, 10, "Literal", "a constant is literals, constants and operators");
+            return 0;
+    }
+}
+
+/* ---- the definition ----------------------------------------------------- */
+
+/* The constant's type, then its value typed against it as any expression
+ * is and folded. Decision: the type is a scalar, so that the value is a C
+ * literal, or arr byte, a named string literal, whose value is the literal
+ * itself and whose every use is that literal; a constant of a rec, an
+ * enum or anything else waits for a program that wants one. */
+void check_const(struct checker* ck, uint32_t d) {
+    struct def*        def = &ck->defs[d];
+    const struct node* c = at(ck, def->node);
+    uint32_t           t = resolve_type(ck, c->a);
+    char               buf[TYPE_STR_MAX];
+    def->type = TY_ERR; /* until folded: a use of a failed constant is silent */
+    if (t == TY_ERR) {
+        return;
+    }
+    ck->stmt = 1;
+    if (!is_scalar(t) && !is_str_type(ck, t)) {
+        check_error(
+            ck, 8, "Type", "a constant is a scalar or an arr byte, not %s", type_str(ck, t, buf));
+        return;
+    }
+    struct place pl;
+    uint32_t     v = check_expr(ck, c->b, t, 0, &pl);
+    if (v == TY_ERR) {
+        return;
+    }
+    if (!type_fits(ck, v, t, 0)) {
+        type_error(ck, t, v);
+        return;
+    }
+    if (is_str_type(ck, t)) {
+        if (at(ck, c->b)->kind != N_STR) {
+            check_error(ck, 10, "Literal", "a string constant is a string literal");
+            return;
+        }
+        def->value = c->b;
+        def->type = t;
+        return;
+    }
+    struct cval cv;
+    if (!fold(ck, c->b, &cv)) {
+        return;
+    }
+    if (type_is_float(t)) {
+        memcpy(&def->value, &cv.f, sizeof def->value);
+    } else if (is_unsigned(t)) {
+        def->value = cv.u;
+    } else {
+        memcpy(&def->value, &cv.i, sizeof def->value);
+    }
+    def->type = t;
+}
+
+/* A constant named while it is being checked, through the constants and
+ * globals between: the cycle from it back to itself, reported at it, as
+ * E017 reports a cycle of calls (lang.md 5). */
+void const_cycle(struct checker* ck, uint32_t d) {
+    char     msg[512];
+    uint32_t len = 0;
+    uint32_t first = 0;
+    while (first < ck->depth && ck->chain[first] != d) {
+        first++;
+    }
+    for (uint32_t k = first; k <= ck->depth; k++) {
+        uint32_t tok = ck->defs[k < ck->depth ? ck->chain[k] : d].tok;
+        int      n = snprintf(
+            msg + len,
+            sizeof msg - len,
+            "%s%.*s",
+            len == 0 ? "" : " -> ",
+            tok_len(ck, tok),
+            tok_text(ck, tok));
+        if (n < 0 || (uint32_t)n >= sizeof msg - len) {
+            break;
+        }
+        len += (uint32_t)n;
+    }
+    uint32_t saved_def = ck->def;
+    uint32_t saved_stmt = ck->stmt;
+    ck->def = d;
+    ck->stmt = 1;
+    check_error(ck, 17, "Recursion", "%s", msg);
+    ck->def = saved_def;
+    ck->stmt = saved_stmt;
+}
+
+/* ---- counts ------------------------------------------------------------- */
+
+uint32_t const_count(struct checker* ck, uint32_t n, uint64_t max) {
+    uint64_t v = 0;
+    int      ok = 0;
+    if (n != 0 && at(ck, n)->kind == N_INT) {
+        ok = tok_u64(ck, at(ck, n)->tok, &v);
+    } else if (n != 0 && at(ck, n)->kind == N_NAME && ck->u->toks[at(ck, n)->tok].kind == T_UPPER) {
+        uint32_t d = names_lookup(ck, at(ck, n)->tok);
+        if (d != 0 && ck->defs[d].kind == D_CONST) {
+            if (ck->defs[d].state == DS_CHECKING) {
+                const_cycle(ck, d);
+                return 0;
+            }
+            check_def(ck, d);
+            uint32_t t = ck->defs[d].type;
+            if (t == TY_ERR) {
+                return 0; /* reported where it failed */
+            }
+            if (type_is_integer(t)) {
+                int64_t i;
+                memcpy(&i, &ck->defs[d].value, sizeof i);
+                ok = is_unsigned(t) || i >= 0;
+                v = ck->defs[d].value;
+            }
+        }
+    }
+    if (!ok || v == 0 || v > max) {
+        if (n != 0) {
+            check_error(
+                ck,
+                10,
+                "Literal",
+                "%.*s is not a count from 1 to %llu: a literal or a constant",
+                tok_len(ck, at(ck, n)->tok),
+                tok_text(ck, at(ck, n)->tok),
+                (unsigned long long)max);
+        } else {
+            check_error(
+                ck,
+                10,
+                "Literal",
+                "a count from 1 to %llu is missing: a literal or a constant",
+                (unsigned long long)max);
+        }
+        return 0;
+    }
+    ck->ntype[n] = TY_INT;
+    return (uint32_t)v;
+}
+
+/* ---- zero values ---------------------------------------------------------- */
+
+/* Bounded by the depth types nest through definitions; a type that holds
+ * itself is reported by the stacks pass. Decision: the zero value of a type
+ * is its all-zero bytes when those are a value of it, so an enum zeroes to
+ * its first variant with that variant's fields zero, whether or not the
+ * variant has fields; a bare link has none, since 0 is no offset to a value
+ * and the type has no None. */
+static int has_zero(struct checker* ck, uint32_t t, uint32_t depth) {
+    const struct type* ty = &ck->types[t];
+    if (depth > PARSE_DEPTH_MAX) {
+        return 0;
+    }
+    switch (ty->kind) {
+        case TY_INT:
+        case TY_BYTE:
+        case TY_FLOAT:
+        case TY_BOOL:
+        case TY_I8:
+        case TY_I16:
+        case TY_I32:
+        case TY_U16:
+        case TY_U32:
+        case TY_U64:
+        case TY_F32:
+        case TY_OPT:
+        case TY_ARR:
+        case TY_BOUND:
+        case TY_VEC:    return 1;
+        case TY_FIX:
+        case TY_PACKED: return has_zero(ck, ty->a, depth + 1);
+        case TY_REC:
+        case TY_ENUM:   {
+            const struct node* body = at(ck, at(ck, ck->defs[ty->a].node)->a);
+            uint32_t           fields = body->kind == N_REC ? body->a : at(ck, body->a)->a;
+            for (uint32_t p = fields; p != 0; p = at(ck, p)->next) {
+                if (!has_zero(ck, field_type(ck, p), depth + 1)) {
+                    return 0;
+                }
+            }
+            return 1;
+        }
+        default: return 0;
+    }
+}
+
+int type_has_zero(struct checker* ck, uint32_t t) {
+    return t != TY_ERR && has_zero(ck, t, 0);
+}
