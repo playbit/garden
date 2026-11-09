@@ -158,8 +158,9 @@ structured objects can run inside the cell that owns the document (kvdb's core
 is `no_std + alloc` and sans-io, so it can run in a cell as app-level code, or
 its design can be reimplemented in C11 if it needs to be in the foundation).
 [kv.md](kv.md) settles the split: the store is a library in the cell
-runtime over one space, in C11 (K1), with the tree on it (K2); where the
-sync engine runs is K3's question there.
+runtime over one space, in C11 (K1), with the tree on it (K2,
+[kvt.md](kvt.md)); the sync engine runs in the owning cell (K3,
+[kvts.md](kvts.md)).
 
 ### 5.2 Replicated execution (deterministic replay; secondary)
 
@@ -259,9 +260,9 @@ device the account is signed in to.
 - Conflict semantics for app state beyond last-writer-wins: per record type,
   by the app, or by the schema?
 - Whether the structured-object sync engine runs in the owning cell or in
-  `sv`. In the cell keeps `sv` small and lets the app choose; in `sv` lets it
-  run while the app is not. [kv.md](kv.md) section 7 carries it into K3,
-  with a replicator cell as the third option.
+  `sv`. Settled in [kvts.md](kvts.md) decision 3: in the owning cell, as
+  a sans-io pair of state machines over a Channel; a replicator cell that
+  syncs while the owner does not run waits for a reader in another cell.
 - Whether a single-writer raw object's lease should be a capability (it
   probably should: holding the write capability is holding the lease).
 - How much of placement is automatic versus explicit ("run this on the Pi").

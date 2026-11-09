@@ -495,6 +495,8 @@ was considered is in parentheses.
     diff's cursors never go stale. (Collecting the differences first: a
     list to bound.)
 
+K3, sync between Gardens, is specified in [docs/kvts.md](kvts.md).
+
 Open: whether a tree should be the default store's shape from the start,
 so that every program's data can merge, at tens of microseconds a put;
 how K3 learns a tree's hash key on first contact, which is the meta

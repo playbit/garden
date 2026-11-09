@@ -480,16 +480,12 @@ flowchart LR
   1 MiB, and roots that are cheap, since a merge is a write transaction
   on one of them; it gains one call, `kv_put2`, a put whose value is two
   parts.
-- **K3, sync.** The same walk over a transport between two Gardens, and
-  the questions K1 and K2 do not answer: the transport (a cell has no
-  network; M6's agent port is a byte stream to the Mac, and a Pi's host has
-  TCP); where the engine runs, in the owning cell as a coroutine, or in a
-  **replicator cell** that holds a read snapshot of a synced store and
-  hands a journal of differences over a Channel to the owner, which merges
-  in one short write transaction, as kvdb's `PreparedSync` does; the
-  `SYS_SPACE_SYNCED` flag, stored since M2 and read here; and the
-  single-writer lease for raw spaces (docs/hypercell.md 3). Specified when
-  K2 is done.
+- **K3, sync**, is specified in [docs/kvts.md](kvts.md): kvdb's pull
+  protocol over a Channel whose far end is a port of the console device,
+  bridged by `vzrun` to a socket and joined to another Garden's by
+  `garden link`; the engine sans-io in the owning cell; a pull one
+  transaction, atomic; an empty root adopting the peer's tree on first
+  contact.
 
 ## 8) Acceptance, K1
 

@@ -447,7 +447,8 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
 7. **K1, K2, K3** The key-value store on a space: the copy-on-write B+tree
    with snapshots and forks as a library in the cell runtime
    ([docs/kv.md](docs/kv.md), done), kvdb's prolly tree on it for diff and
-   merge ([docs/kvt.md](docs/kvt.md)), sync between Gardens.
+   merge ([docs/kvt.md](docs/kvt.md), done), sync between Gardens
+   ([docs/kvts.md](docs/kvts.md)).
 8. **M7** GPU surface nodes with the WebGPU subset over host Vulkan; WGSL
    compiler.
 9. **Process mode** for the cell ABI (same binary runs as a host process with
