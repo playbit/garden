@@ -327,7 +327,20 @@ anywhere: no packages, no init system, no shell inside the image.
   acceptance 6: 1,000 entries on an odd boot, 10 on an even one, exiting
   on the first two boots and staying after, the pulls timed by the
   replicator and a commit's time printed against the other side's
-  notice). `name=value` words
+  notice), `apps/pages` (page revisions, docs/revisions.md 6: its
+  default store used raw and grown to 32 blocks, one byte committed as
+  one page, a byte in every block as 32, the same page committed a
+  thousand times and timed, ten pages one per commit with the fold from
+  the fourth on, a snapshot reading it all back; every later
+  boot checks the value before and commits one more, finding the
+  revision before the last after `tools/corrupt.sh page <extent> <slot>`
+  broke a page, and with `fork=0` leaving the originals as they were),
+  `apps/pressure` (the pool under shadows, docs/revisions.md 3: a byte
+  stored in each block of a space three fifths of the pool, whose
+  shadows fill the rest, then a snapshot and a fresh space that map by
+  taking a shadow's unit, a commit whose line says how many blocks were
+  hashed without one, and four blocks read back from the drive).
+  `name=value` words
   on `run.sh`'s line are `sv`'s options and go before the images, except
   `incognito=1`, which is `vzrun`'s: the store on a copy-on-write clone
   of `_build/store.img` that the run throws away, so that a test leaves
@@ -443,11 +456,12 @@ anywhere: no packages, no init system, no shell inside the image.
   its ring's header and is dropped, the others untouched. The compositor
   exits when its last client is gone, unless a gateway is there to load
   more (docs/m6.md 5).
-  `tools/corrupt.sh extent <n>` and `tools/corrupt.sh super <A|B|newer>`
-  break a revision or a superblock copy of `_build/store.img` between
-  boots, so that the next boot has to recover: the counter then prints
-  its previous value again, from the parent revision or the older
-  superblock (docs/m2.md 7, acceptance 4 and 5). `apps/board` (a graph
+  `tools/corrupt.sh extent <n>`, `tools/corrupt.sh page <n> <slot>` and
+  `tools/corrupt.sh super <A|B|newer>` break a revision, one page of one
+  or a superblock copy of `_build/store.img` between boots, so that the
+  next boot has to recover: the counter then prints its previous value
+  again, from the parent revision or the older superblock (docs/m2.md 7,
+  acceptance 4 and 5). `apps/board` (a graph
   of records in the heap and a 64 MiB photo space per post, committed
   together without `SYNC`; every boot posts one, waits for the event,
   opens every photo and refuses a READ-only commit; after a broken

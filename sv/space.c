@@ -14,13 +14,18 @@
 #define NONE         UINT32_MAX
 #define MEMSLOT_BASE CELL_MEMSLOTS_MAX /* above the Memory mappings' ids (sv/cell.h) */
 
-struct unit {          /* one block's pages, while a window maps it or it holds dirt */
-    uint32_t space;    /* the store's index; NONE when the unit is free */
-    uint32_t index;    /* the block in that space */
-    uint32_t maps;     /* windows onto it, over every cell */
-    uint32_t dirt;     /* 1 once a cell stored through a window, until a commit writes it */
-    uint32_t snapshot; /* 1: a committed revision for one snapshot window, never found
-                          for a live mapping, never dirty (docs/kvr.md 2) */
+struct unit {           /* one block's pages, while a window maps it or it holds dirt */
+    uint32_t space;     /* the store's index; NONE when the unit is free */
+    uint32_t index;     /* the block in that space */
+    uint32_t maps;      /* windows onto it, over every cell */
+    uint32_t dirt;      /* 1 once a cell stored through a window, until a commit writes it */
+    uint32_t snapshot;  /* 1: a committed revision for one snapshot window, never found
+                           for a live mapping, never dirty (docs/kvr.md 2) */
+    uint32_t shadow;    /* the unit holding this one's pages as they were before the
+                           transaction's first store, which the commit diffs against
+                           (docs/revisions.md 3); NONE when none */
+    uint32_t shadow_of; /* for a shadow: the unit it shadows, never found, never mapped,
+                           never dirty; NONE for every other unit */
 };
 
 struct window {
@@ -72,6 +77,8 @@ void space_init(void) {
     pool = (uint8_t*)(uintptr_t)(((uint64_t)p + SYS_BLOCK_SIZE - 1) & ~(SYS_BLOCK_SIZE - 1));
     for (uint32_t u = 0; u < UNITS; u++) {
         units[u].space = NONE;
+        units[u].shadow = NONE;
+        units[u].shadow_of = NONE;
     }
     for (uint32_t k = 0; k < SYS_CELLS_MAX; k++) {
         for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
@@ -84,14 +91,82 @@ void space_init(void) {
 
 static uint32_t unit_find(uint32_t space, uint32_t index) {
     for (uint32_t u = 0; u < UNITS; u++) {
-        if (units[u].space == space && units[u].index == index && !units[u].snapshot) {
+        if (units[u].space == space && units[u].index == index && !units[u].snapshot
+            && units[u].shadow_of == NONE)
+        {
             return u;
         }
     }
     return NONE;
 }
 
-/* The block's pages: the unit it is loaded in, or a free unit with its
+/* A free unit, or NONE. */
+static uint32_t unit_free(void) {
+    uint32_t u;
+    for (u = 0; u < UNITS && units[u].space != NONE; u++) {}
+    return u == UNITS ? NONE : u;
+}
+
+/* The shadow of unit u (docs/revisions.md 3): a free unit with u's pages
+ * copied in, the block as its manifest describes it, taken before the
+ * transaction's first store lands in u; the commit that writes u diffs
+ * against it and frees it. A pool with no free unit gives none, and that
+ * commit hashes every page instead. The shadow stays with the dirt: a
+ * commit the store refused, or a cell's exit, leaves both. */
+static void unit_shadow(uint32_t u) {
+    if (units[u].dirt || units[u].shadow != NONE) {
+        sv_die("bug: a shadow of a dirty or shadowed unit");
+    }
+    uint32_t s = unit_free();
+    if (s == NONE) {
+        return;
+    }
+    memcpy(unit_pages(s), unit_pages(u), SYS_BLOCK_SIZE);
+    memset(&units[s], 0, sizeof units[s]);
+    units[s].space = units[u].space;
+    units[s].index = units[u].index;
+    units[s].shadow = NONE;
+    units[s].shadow_of = u;
+    units[u].shadow = s;
+}
+
+/* Unit u's shadow, if it has one, free again. The pair of unit_find's
+ * promise: a shadow was never mapped and never dirty. */
+static void unit_unshadow(uint32_t u) {
+    uint32_t s = units[u].shadow;
+    if (s == NONE) {
+        return;
+    }
+    if (units[s].shadow_of != u || units[s].maps != 0 || units[s].dirt || units[s].snapshot) {
+        sv_die("bug: a shadow of another unit, or one mapped, dirty or a snapshot");
+    }
+    units[s].space = NONE;
+    units[s].shadow_of = NONE;
+    units[u].shadow = NONE;
+}
+
+/* A unit for a mapping: a free one, or a shadow's, since a shadow is
+ * disposable (the block it shadows is hashed at its commit instead) and a
+ * mapping is not: the pool holds as many mappings as it did before
+ * shadows. NONE when every unit is mapped or dirty. */
+static uint32_t unit_take(void) {
+    uint32_t u = unit_free();
+    if (u != NONE) {
+        return u;
+    }
+    for (u = 0; u < UNITS; u++) {
+        if (units[u].shadow_of != NONE) {
+            unit_unshadow(units[u].shadow_of);
+            if (units[u].space != NONE) {
+                sv_die("bug: an evicted shadow still in use");
+            }
+            return u;
+        }
+    }
+    return NONE;
+}
+
+/* The block's pages: the unit it is loaded in, or a unit taken with its
  * content read in (zero when it has no revision). NONE with *err set when
  * the pool is full or no revision verifies, the latter reported by the
  * store. */
@@ -100,8 +175,8 @@ static uint32_t unit_load(uint32_t space, uint32_t index, int64_t* err) {
     if (u != NONE) {
         return u;
     }
-    for (u = 0; u < UNITS && units[u].space != NONE; u++) {}
-    if (u == UNITS) {
+    u = unit_take();
+    if (u == NONE) {
         *err = SYS_E_FULL;
         return NONE;
     }
@@ -112,17 +187,18 @@ static uint32_t unit_load(uint32_t space, uint32_t index, int64_t* err) {
     memset(&units[u], 0, sizeof units[u]);
     units[u].space = space;
     units[u].index = index;
+    units[u].shadow = NONE;
+    units[u].shadow_of = NONE;
     return u;
 }
 
-/* A snapshot's unit for the block (docs/kvr.md 2): a free unit with the
+/* A snapshot's unit for the block (docs/kvr.md 2): a unit taken with the
  * block's committed revision read in, shared with no other mapping, so
  * that what the owner writes next never shows through it. NONE with *err
  * as unit_load. */
 static uint32_t unit_snapshot(uint32_t space, uint32_t index, int64_t* err) {
-    uint32_t u;
-    for (u = 0; u < UNITS && units[u].space != NONE; u++) {}
-    if (u == UNITS) {
+    uint32_t u = unit_take();
+    if (u == NONE) {
         *err = SYS_E_FULL;
         return NONE;
     }
@@ -134,6 +210,8 @@ static uint32_t unit_snapshot(uint32_t space, uint32_t index, int64_t* err) {
     units[u].space = space;
     units[u].index = index;
     units[u].snapshot = 1;
+    units[u].shadow = NONE;
+    units[u].shadow_of = NONE;
     return u;
 }
 
@@ -461,6 +539,9 @@ static int64_t window_open(struct cell* c, uint32_t w) {
     if (win->open) {
         return 0; /* the other window of a store across a window boundary */
     }
+    if (!units[win->unit].dirt) {
+        unit_shadow(win->unit); /* before the store lands: the block as committed */
+    }
     units[win->unit].dirt = 1;
     window_remap(c, w, 1);
     win->open = 1;
@@ -578,9 +659,18 @@ static void commit_write(const uint32_t* spaces, uint32_t n) {
             if (spaces[i] != unit->space) {
                 continue;
             }
-            if (store_tx_write(unit->space, unit->index, unit_pages(u), &manifests[u]) < 0) {
+            uint32_t s = unit->shadow;
+            if (store_tx_write(
+                    unit->space,
+                    unit->index,
+                    unit_pages(u),
+                    &manifests[u],
+                    s == NONE ? NULL : unit_pages(s))
+                < 0)
+            {
                 sv_die("store: no room after the room check");
             }
+            unit_unshadow(u);
             unit->dirt = 0;
             if (unit->maps == 0) {
                 unit->space = NONE;
@@ -854,7 +944,9 @@ void space_snapshot(struct cell* c) {
     /* Every block, through the transaction a COMMIT takes: the pages are
      * the cell's RAM, the host's view of it. */
     for (uint32_t i = 0; i < RAM_BLOCKS; i++) {
-        if (store_tx_write((uint32_t)space, i, c->ram + (uint64_t)i * SYS_BLOCK_SIZE, NULL) < 0) {
+        if (store_tx_write((uint32_t)space, i, c->ram + (uint64_t)i * SYS_BLOCK_SIZE, NULL, NULL)
+            < 0)
+        {
             sv_die("store: no room after the room check");
         }
     }

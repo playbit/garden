@@ -1,26 +1,23 @@
-# The store on disk: format version 1
-
-This file describes format version 1, which `sv` wrote until K5 step 1
-(2026-11-09) and refuses since, at open, with a message. Format version 2,
-page revisions, is specified in [docs/revisions.md](revisions.md) section
-2, which is the contract for what `sv` writes now, until step 4 of
-docs/revisions.md 8 rewrites this file for version 2; the sections on the
-device, extent 0, the superblock, the table and the revisions below are
-version 1's, kept as the written way to read it (docs/revisions.md
-decision 6), while the heap header, the key-value store and the tree
-below are the current contract still, unchanged by version 2.
+# The store on disk: format version 2
 
 This is the compatibility contract for `_build/store.img` and for any block
 device `sv` keeps a store on. AGENTS.md's rule that superseded unreleased
 shapes are deleted stops at this file: once a person has kept data in a
 store, a change to anything below gets a new format version and a written
 way to read the old one. docs/m2.md section 2 says why the layout is what
-it is; this file says only what it is. `sv/store.c` writes everything here
-but the heap header, which the cell runtime writes, and the key-value
-store's pages, which `lib/kv.c` writes.
+it is and docs/revisions.md why revisions are by the page; this file says
+only what it is. `sv/store.c` writes everything here but the heap header,
+which the cell runtime writes, and the key-value store's pages, which
+`lib/kv.c` writes.
+
+Version 2 replaced version 1 under K5 (2026-11-09), before anyone kept
+data in a store: a version 1 superblock is refused at open with a message
+naming the image, and there is no converter (docs/revisions.md decision
+6). Version 1's shapes are in this file's history, not here.
 
 All integers are little-endian. Sizes are bytes unless the name says
-otherwise. A hash is SHA-256, 32 bytes.
+otherwise. A hash is SHA-256, 32 bytes. A **page** is 4,096 bytes; a
+**slot** is a page's place in an extent, 0 to 511.
 
 ## The device
 
@@ -46,14 +43,14 @@ Everything else in extent 0 is zero.
 | offset | size | field | contents |
 |---|---|---|---|
 | 0 | 8 | magic | the bytes `GRDNSTOR`, which is the integer `0x524F54534E445247` |
-| 8 | 8 | version | 1 |
+| 8 | 8 | version | 2 |
 | 16 | 8 | generation | the store's generation: greater than the previous flush's whenever anything changed, at least 1 |
 | 24 | 8 | table_slot | 0 or 1: the table slot this superblock names |
 | 32 | 8 | spaces | space entries in use in that slot, 0 to 256 |
 | 40 | 8 | blocks | block entries in use in that slot, 0 to 4,096 |
 | 48 | 32 | table_hash | the hash of the 540,672 bytes of that table slot |
 | 80 | 32 | hash | the hash of this superblock's 4,096 bytes with these 32 zero |
-| 112 | 16 | identity | 16 random bytes that name this store among stores, drawn when it was formatted and never changed; a store formatted before the field existed has zero here until its next flush, which writes the identity `sv` drew for it at open |
+| 112 | 16 | identity | 16 random bytes that name this store among stores, drawn when it was formatted and never changed, never zero |
 | 128 | 3,968 | | zero |
 
 A superblock **verifies** when its magic and version are these, its hash
@@ -74,7 +71,7 @@ A space entry:
 | offset | size | field | contents |
 |---|---|---|---|
 | 0 | 16 | id | the space's id, 128 bits, never zero |
-| 16 | 8 | flags | bit 0: synced, which nothing reads in version 1; other bits zero |
+| 16 | 8 | flags | bit 0: synced, which nothing reads in version 2; other bits zero |
 | 24 | 8 | blocks | the space's size in blocks, at least 1 |
 | 32 | 8 | generation | the transaction that last changed any of its blocks, 0 for none |
 | 40 | 24 | | zero |
@@ -89,35 +86,97 @@ A block entry, one per block that has a revision:
 | 16 | 8 | parent_generation | the transaction that wrote the parent revision, 0 for none |
 | 24 | 4 | extent | the current revision's extent, 1 to 8192 |
 | 28 | 4 | parent_extent | the parent revision's extent, 1 to 8192, or 0 for none |
-| 32 | 32 | hash | the hash of the current revision's 2,097,152 bytes |
-| 64 | 32 | parent_hash | the hash of the parent revision's bytes, zero when there is none |
-| 96 | 32 | | zero |
+| 32 | 32 | hash | the current revision's hash: the hash of its manifest, the 512 page hashes in page order, 16,384 bytes |
+| 64 | 32 | parent_hash | the parent revision's hash, zero when there is none |
+| 96 | 2 | flags | bit 0: the current revision is a delta; bit 1: the parent is a delta; other bits zero |
+| 98 | 2 | | zero |
+| 100 | 12 | extents | the extents the current revision names, six `uint16_t`: `extent` first, then the others in any order, 0 after the last; one extent, `extent`, for a whole revision |
+| 112 | 12 | parent_extents | the parent's, likewise; all zero when there is no parent |
+| 124 | 4 | | zero |
 
-No two block entries name the same space and index. A block of a space
-with no entry has no revision and reads as zero.
+No two block entries name the same space and index. A list names no
+extent twice and none after a zero. A block of a space with no entry has
+no revision and reads as zero.
 
 ## Extents 1 to 8192: revisions
 
-A revision is the 2,097,152 bytes of one block's content, with no header,
-at the extent its block entry names. An extent is **in use** when any block
-entry names it as `extent` or `parent_extent`; several entries may, since a
-forked space shares its parent's revisions. Every other extent is free and
+A revision is one block's content, 512 pages, described by its
+**manifest**: for each page its hash and its **location**, the extent and
+slot that hold it, or none for the zero page. The hash of the manifest's
+16,384 bytes is the revision's hash, the one in the entry. A revision is
+written in one extent, whole or as a delta, and names that extent and the
+extents its unchanged pages still lie in, at most six in all, in its
+entry's list.
+
+### The zero page
+
+A page of 4,096 zero bytes has the hash of those bytes and location 0; no
+extent holds it. A block that was never written has no entry at all.
+
+### A whole extent
+
+512 pages, page i at slot i, with no head. Its manifest is implied: page
+i's hash is the hash of its 4,096 bytes, and its location is this extent
+at slot i, for every page, the zero pages too. A whole revision's list is
+its extent alone.
+
+### A delta extent
+
+| slot | contents |
+|---|---|
+| 0 | the head, below |
+| 1 to 4 | the 512 page hashes, page i's at offset 32 i from the start of slot 1 |
+| 5 to 5 + count − 1 | the revision's pages in this extent, in page order: the pages that changed, and any a fold moved in from an extent the revision no longer names |
+| the rest | not read: an extent freed and used again keeps old bytes there |
+
+The head:
+
+| offset | size | field | contents |
+|---|---|---|---|
+| 0 | 8 | magic | the bytes `GRDNPAGE`, which is the integer `0x454741504E445247` |
+| 8 | 8 | version | 2 |
+| 16 | 4 | space | the index of the space entry that wrote the delta, for a person: a fork shares the extent under another space, so a reader checks `index` and `generation` against the entry, not this |
+| 20 | 4 | index | the block's number in its space, the entry's |
+| 24 | 8 | generation | the transaction that wrote it, the entry's `generation` or `parent_generation` |
+| 32 | 4 | count | the pages at slots 5 on, 0 to 507: those the revision holds in this extent |
+| 36 | 4 | | zero |
+| 40 | 2,048 | locations | page i's location at 40 + 4 i, a `uint32_t`: `extent << 16 | slot`, or 0 for the zero page |
+| 2,088 | 2,008 | | zero |
+
+The locations obey the head and the entry: every nonzero one names a
+slot below 512 of an extent in the entry's list for this revision; those
+naming this extent are its own pages, at slots 5 to 5 + count − 1 in
+page order, `count` of them in all; the others name pages of the extents
+the list also holds, whole or delta, at the slots those extents hold them.
+
+### Extents in use
+
+An extent is **in use** when any block entry names it in `extents` or
+`parent_extents`; several entries may, since a forked space shares its
+parent's revisions, and several revisions of one block may, since a delta
+keeps its unchanged pages where they are. Every other extent is free and
 its content means nothing.
 
 ## Reading
 
 1. Read both superblocks. If both are all zero the device is empty and
    `sv` formats it. Otherwise keep the copies that verify; if neither does,
-   refuse.
+   refuse: a copy whose magic is right and whose version is 1 is a version
+   1 image, said so by name; anything else is corrupt.
 2. Of the copies that verify, take the one with the higher generation, A
    on a tie. Read the table slot it names and check `table_hash`. If the
    check fails, take the other copy, if it verifies and its table does;
    otherwise refuse.
-3. Every entry must be in range as the tables above say, or the store is
-   refused as corrupt.
-4. A revision is checked against its entry's hash when it is first read. One
-   that fails is reported and its parent is used; a block whose two
-   revisions both fail cannot be mapped.
+3. Every entry must be in range as the tables above say, every list as
+   above, or the store is refused as corrupt.
+4. A revision is checked when it is first read: a whole one by hashing its
+   512 pages and the hashes, which must give the entry's hash; a delta by
+   its head (magic, version, `index`, `generation`, `count`, the zero
+   fields), the hash of its slots 1 to 4, which must give the entry's
+   hash, its locations against the rules above, and then every page
+   gathered from where its location says against its hash in the
+   manifest. One that fails is reported, naming what failed, and its
+   parent is used; a block whose two revisions both fail cannot be mapped.
 
 `sv` never repairs a store in place and never formats a device that is not
 all zero.
@@ -125,7 +184,14 @@ all zero.
 ## Writing
 
 Formatting writes table slot 0 with no entries, then both superblock copies
-at generation 1, naming slot 0.
+at generation 1, naming slot 0, with a fresh identity.
+
+A **transaction** writes a revision per dirty block, each to a free extent,
+as a delta of the pages that changed against the block's revision as
+loaded when at most 256 changed, else whole, and moves the entry on: the
+current revision becomes the parent, the parent's extents stop being
+named by this entry, and the lists carry the new revision's extents. A
+block loaded from no revision is written against the zero page.
 
 A **flush** makes the transactions and table changes since the last one
 durable, in this order: the table to the slot the current superblock does

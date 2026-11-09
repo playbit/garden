@@ -1,6 +1,6 @@
 # K5: page revisions
 
-Status: specification, 2026-11-09, first version, after K4 (docs/kvr.md,
+Status: done 2026-11-09, in four steps (section 8), after K4 (docs/kvr.md,
 done 2026-11-09). It is the format version docs/m2.md decision 7
 reserved: "page-granular revisions inside a block are a later format
 version". It changes docs/store.md, the on-disk contract, to version 2,
@@ -76,9 +76,9 @@ flowchart LR
   (6) extents: when a new delta would be the seventh, the pages of the
   revision's extent that holds the fewest of them move into the new
   delta, copied from the block in memory, and that extent is named no
-  more. A whole revision is written only when the delta would carry more
-  than `STORE_DELTA_MAX` (256) pages, when the changes are most of the
-  block anyway.
+  more. A whole revision is written only when more than `STORE_DELTA_MAX`
+  (256) pages changed, counted before the fold, when the changes are most
+  of the block anyway.
 - **Reading a block** reads the manifest, then for each extent it names
   the run of slots that holds its pages, at most `STORE_SPREAD_MAX`
   reads, and hashes every page against the manifest; a page that fails
@@ -86,12 +86,13 @@ flowchart LR
 
 ## 2) The format, version 2
 
-The device, extent 0, the superblock but for its version, the table's
-place and size, and the space entry are version 1's (docs/store.md), and
-so are the heap header, the key-value store's pages and the tree, which
-the cell side writes. A version 2 superblock's identity is never zero:
-`format` draws it, and a superblock without one does not verify. What
-changes is the block entry and what an extent holds.
+docs/store.md is the contract and has every offset. The device, extent
+0, the superblock but for its version, the table's place and size, and
+the space entry are as version 1 had them, and so are the heap header,
+the key-value store's pages and the tree, which the cell side writes. A
+version 2 superblock's identity is never zero: `format` draws it, and a
+superblock without one does not verify. What changed is the block entry
+and what an extent holds.
 
 ### The block entry, 128 bytes
 
@@ -117,8 +118,8 @@ changes is the block entry and what an extent holds.
 |---|---|
 | 0 | the manifest head: magic `GRDNPAGE` (8), version 2 (8), space (4), index (4), generation (8), the count of pages in this extent (4), zero (4), then 512 locations of 4 bytes, page i's at 40 + 4 i: `extent << 16 | slot`, 0 for the zero page; the rest of the slot zero. The space is the one that wrote the delta, for a person: a fork shares the extent under another space, so the reader checks the index and the generation against the entry, not the space |
 | 1 to 4 | the 512 page hashes, page i's at 32 i |
-| 5 to 5 + count − 1 | the pages this revision changed, in page order |
-| the rest | zero |
+| 5 to 5 + count − 1 | the revision's pages in this extent, in page order: the pages that changed, and any a fold moved in |
+| the rest | not read: an extent freed and used again keeps old bytes there |
 
 A whole extent is version 1's: 512 pages, page i at slot i, no head; its
 manifest is implied, every location this extent and slot i, every hash
@@ -160,14 +161,23 @@ someone has, there is.
 - **The shadow.** A writable window's first store in a transaction
   already leaves the cell (docs/m2.md 3). Before `sv` opens the window it
   copies the block's unit to a free unit of the pool, the shadow, 2 MiB
-  in about 100 µs; a unit that is dirty already, or a pool with no free
-  unit, gets none. The shadow stays with the unit until the commit that
-  writes the block, through a cell's exit like the dirt itself.
+  in about 60 µs on a unit used before and several hundred on one the
+  host has not faulted in; a unit that is dirty already, or a pool with
+  no free unit, gets none. A shadow is disposable: a mapping that finds
+  no free unit takes a shadow's, and that block is hashed at its commit,
+  so the pool holds as many mappings as it did without shadows, 512
+  units less the dirty ones, and a commit's line says how many of its
+  blocks were hashed without one. Otherwise the shadow stays with the
+  unit until the commit that writes the block, through a cell's exit
+  like the dirt itself, and through a commit the store refused.
 - **The diff.** At commit, a dirty block with a shadow is compared to it
-  page by page, a 2 MiB `memcmp` in well under 100 µs; the pages that
-  differ are the revision's own. Without a shadow every page is hashed
-  and compared to the parent's manifest, 2 MiB of hashing, 1 ms, the
-  same answer slower.
+  page by page, every byte of a page folded into one, which `sv`'s
+  compiler vectorizes (its `memcmp` is a byte loop), 2 MiB in well under
+  100 µs; the pages that differ are hashed and are the revision's own,
+  and a page that is its shadow's is what the manifest says, the zero
+  page or the parent's. Without a shadow every page is hashed and
+  compared to the parent's manifest, 2 MiB of hashing, 1 ms, the same
+  answer slower.
 - **The parent's manifest** is in memory for every loaded unit, read or
   computed when the unit was loaded, so that the unchanged pages' hashes
   and locations are at hand, 18 KiB a unit.
@@ -175,15 +185,24 @@ someone has, there is.
   the parent's with the changed pages' new hashes and their new locations
   in the fresh extent, the fold is applied, the manifest's hash is the
   revision's, and head, hashes and pages go to the extent in one write.
-  More than `STORE_DELTA_MAX` changed pages, or no shadow and no parent,
-  make a whole revision instead, written as version 1 wrote it.
+  The one rule for whole against delta: more than `STORE_DELTA_MAX`
+  changed pages, counted before the fold, or a block its caller never
+  loaded (the RAM snapshot's), make a whole revision instead, written as
+  version 1 wrote it. A block with no revision yet is set against the
+  zero manifest, every page the zero page, so its first revision is a
+  delta of the pages it wrote; a block without a shadow is set against
+  its manifest by hashing, the same answer slower.
 - **The fold.** When the new revision would name more than
   `STORE_SPREAD_MAX` extents, the extent holding the fewest of its pages
   is folded: those pages are added to the delta from the unit in memory,
   since an unchanged page in the unit is the parent's page, and the
-  extent leaves the list. Repeated until the list fits. A whole revision
-  holds most of a block's pages and is folded last, which is when the
-  block has changed almost everywhere since it.
+  extent leaves the list. Once is enough: the parent names at most
+  `STORE_SPREAD_MAX` extents, so the new list is at most one too long,
+  and the fewest of six holds at most a sixth of the unchanged pages, so
+  a delta of `STORE_DELTA_MAX` pages grows to fewer than 300, within the
+  507 slots its extent has. A whole revision holds most of a block's
+  pages and is folded last, which is when the block has changed almost
+  everywhere since it.
 - **References.** The new revision's extents get a reference each; the
   grandparent's lose one each; the shadow's unit is free.
 - **Atomicity** is version 1's: the extent is written before the table
@@ -232,17 +251,30 @@ today, and the parent is read; when both fail the map returns
 
 ## 6) Programs
 
-- **`apps/pages`**: a space of 32 blocks; one byte written in block 0 and
-  committed: the commit's line says one page, and the drive got a page
-  and a manifest, not 2 MiB; a byte in every block: 32 pages; the same
-  page of block 0 written and committed 1,000 times: the block's
-  revision names at most `STORE_SPREAD_MAX` extents throughout and the
-  bytes written over the thousand are printed; a fork of the space, and
-  the next commit on the fork leaves the parent's pages where they are;
-  a snapshot mapping of the block reads back every page; the next boot
-  reads it all back. `tools/corrupt.sh page` on a page of the current
-  revision between boots: the next boot reports the page and uses the
-  parent.
+- **`apps/pages`**: its default store, used raw, grown to 32 blocks on
+  the first boot; one byte written in block 0 and committed: the commit's
+  line says one page, and the drive got a page and a manifest, not 2 MiB;
+  a byte in every block: 32 pages; the same page of block 0 written and
+  committed 1,000 times, timed: a thousand deltas of one page, the
+  block's revision naming three extents throughout and no fold; then ten
+  pages of block 0, one per commit: the fourth would name a seventh
+  extent and folds, and so does every one after, the commit lines saying
+  two pages, three at the tenth, and `sv`'s report at the end the folds;
+  a snapshot mapping of
+  the store reads back every page. Every later boot checks what the boot
+  before left and commits one more value into the page; with `fork=0` it
+  does so on forks of heap and store, leaving the originals as they were.
+  `tools/corrupt.sh page` on the current revision's page between boots:
+  the next boot reports the page and uses the parent. The bytes are `sv`'s:
+  the pages in every commit line, the totals in its report.
+- **`apps/pressure`**: a space of three fifths of the pool's units, 307
+  of 512, a byte stored in every block, which with the heap maps 308
+  units and fills the rest with shadows; then a snapshot mapping of one
+  block and a fresh space's mapping, which map by taking a shadow's unit
+  each, a commit of both spaces, whose line says how many blocks were
+  hashed without a shadow, and four blocks read back from the drive: one
+  whose shadow was evicted, one that never had one, one diffed by its
+  shadow, and the fresh space's.
 - The apps of M2 to K4 unchanged: `apps/counter`, `apps/race` with
   `apps/writer`, `apps/bench`, `apps/notes`, `apps/board`,
   `apps/kv`, `apps/kvt`, `apps/kvsync`, `apps/revision` with
@@ -277,7 +309,8 @@ today, and the parent is read; when both fail the map returns
    entry, every location against the entry's extent list, and its pages
    gathered in one read per extent named, then verified by the page; no
    commit writes one yet, so the path is exercised in step 2. The pool
-   keeps a manifest per unit, and the RAM snapshot one of its own. The
+   keeps a manifest per unit; the RAM snapshot's blocks are written whole
+   and read back through one of its own. The
    entry's extent lists carry the references: a fork copies the current
    revision's list and references each, a retiring grandparent releases
    each. A version 1 image is refused at open with the message. On a
@@ -301,11 +334,85 @@ today, and the parent is read; when both fail the map returns
    number.
 2. Deltas: the diff by hashing every page against the parent's manifest,
    the delta written, the fold; `apps/pages`; `tools/corrupt.sh page`.
-   Observable: acceptance 1.
-3. The shadow in `sv/space.c`, and the diff by `memcmp`. Observable:
-   acceptance 1 again, the commit's time in the line.
+   Observable: acceptance 1. Done 2026-11-09. A commit hashes every page
+   of a dirty block and sets it against the manifest as loaded: the same
+   page keeps the parent's hash and place, a page of zeros becomes the
+   zero page, the rest are the revision's own and go into the new extent
+   after the head and the hashes, in page order, in one write; the
+   manifest in memory becomes the new revision's for the next commit. A
+   block its caller never loaded, the RAM snapshot's, is written whole;
+   so is one with more than `STORE_DELTA_MAX` changed pages before the
+   fold. The fold counts the unchanged pages per extent they lie in and,
+   when the new extent and theirs are seven, moves the fewest into the
+   delta; once is enough, since the parent names six at most. The commit line says
+   the pages written, and `sv` reports the run's commits, whole
+   revisions, deltas, pages and folds at the end. On a fresh image
+   `apps/pages`: one byte in block 0 is one page at commit, a byte in
+   every block 32 pages, and a thousand commits of one page are a
+   thousand deltas of one page, 2,197 µs each with the flushes among
+   them, and no fold: a hot page moves to each new delta and the extent
+   before drops out of the list, so a revision that changes the same
+   pages never spreads; then ten pages of block 0 one per commit, the
+   fourth and every one after folding the extent with the fewest pages
+   into the new delta, two pages a commit and three at the tenth, seven
+   folds in `sv`'s report; the snapshot read every page back; the next boot
+   found the last value, found the one before it after
+   `tools/corrupt.sh page` broke the delta's page, which `sv` reported
+   for what it was, and a boot on forks committed deltas of its own and
+   left the originals as they were. Every app of step 1's list ran as
+   before on the same image. The independent review found the zero pages
+   a whole revision stored staying located, and the fold then copying
+   them as own: a page of zeros is the zero page before it is the same
+   page now. It had the commit check the caller's manifest against the
+   entry's extent list, the pair of the reader's check; found the second
+   bound on a delta's pages dead, since one fold adds at most a sixth of
+   the pages; and asked for the fold to be exercised, which the ten pages
+   do.
+3. The shadow in `sv/space.c`, and the diff by the page. Observable:
+   acceptance 1 again, the commit's time in the line. Done 2026-11-09.
+   A unit's first store in a transaction copies it to a free unit before
+   the store lands, which the unit names as its shadow and the shadow
+   names back; `unit_find` never finds a shadow, and the commit hands it
+   to `store_tx_write`, which compares page by page and hashes only the
+   pages that differ, then frees it. The commit line ends with the time
+   from the transaction's first write to its close, and `sv`'s report
+   says how many blocks a shadow told apart. `apps/pages` on a fresh
+   image: the thousand one-page commits 1,603 µs each with the flushes
+   among them, from 2,197 before the shadow, the store's own part about
+   200 µs by the line; the seven folds and every check as in step 2;
+   every one of its 1,044 revisions diffed by a shadow. `apps/bench`,
+   two runs: a commit of one block without `SYNC` 422 and 388 µs, from
+   1,164; the shadow's copy about 60 µs a block when the pool's units
+   have been used (the first store to each of 32 blocks after a commit
+   11.2 and 10.6 ms, from 9.0) and several hundred µs on units the host
+   has not faulted in yet, which is the host's page faults, not the copy
+   (the fill of a fresh 64 MiB space 44 and 68 ms, from 28); a whole
+   revision of 32 blocks costs what it did, and the 256 blocks with
+   `SYNC` 514 and 504 ms, from 451, a mixed path: 289 units mapped and
+   223 shadows, the heap's among them, fill the pool, so 34 of the 256
+   blocks are hashed without one, and the rest pay the copy and the
+   compare before the hashing a block changed everywhere needs anyway.
+   `apps/revision`
+   with `apps/revreader`: the REVISION 818 µs after the commit's call
+   over nine, from 3,517 with the hashing of step 2. Every app of step
+   1's list ran as before, `apps/counter` after `tools/corrupt.sh extent`
+   among them. The independent review found a shadow holding a unit a
+   later mapping needs, so that a snapshot or a fresh space's map failed
+   with `SYS_E_FULL` where it had not: a mapping that finds no free unit
+   now takes a shadow's, which `unit_take` evicts, and its block is
+   hashed at commit, which `apps/pressure` exercises; the commit line
+   says how many blocks were hashed without a shadow, since the
+   fallback was silent; and a shadow unit asserts, when freed, that it
+   was never mapped and never dirty.
 4. The measurements and the docs: docs/store.md rewritten for version 2,
-   docs/m2.md 2 and 3, AGENTS.md. Observable: acceptance 3.
+   docs/m2.md 2 and 3, AGENTS.md. Observable: acceptance 3. Done
+   2026-11-09. docs/measurements.md "K5 steps 2 to 4" has acceptance 3's
+   table, before and after, the before taken on the merge base built in
+   a worktree of its own the same day; `apps/pages` times a snapshot of
+   block 0 after the thousand commits for it. docs/store.md describes
+   version 2 alone, docs/m2.md 2 and 3 the entry, the revisions, the
+   shadow and the delta, AGENTS.md `apps/pressure` and `tools/corrupt.sh
+   page`; decision 6 says where version 1 went.
 
 Each step builds and runs `apps/hello`. The store's format and the commit
 path are high blast radius and get human review; `cell/sys.h` is not
@@ -352,11 +459,12 @@ Proposed 2026-11-09. What else was considered is in parentheses.
    entry with no revision. (Storing zero pages: 2 MiB for the first byte
    of every block.)
 6. **Version 2 refuses version 1.** Nothing is released and no one has
-   kept data in a store they want; the contract keeps its promise, a
-   written way to read the old format, by saying what version 1 was and
-   that the converter comes with the first person who needs it. (An
-   in-place upgrade at open: a whole image read and rewritten, for data
-   no one has.)
+   kept data in a store they want. Settled with Rasmus 2026-11-09: Garden
+   is unreleased, and breaking format and ABI changes are fine, so
+   docs/store.md describes version 2 alone, version 1's shapes stay in
+   its history, and a converter comes with the first person who needs
+   one. (An in-place upgrade at open: a whole image read and rewritten,
+   for data no one has.)
 7. **`STORE_DELTA_MAX` of 256 pages.** Past half a block the delta's
    bookkeeping buys nothing over a whole revision, which also resets the
    fold. (Always a delta: a block changed everywhere would still fold its

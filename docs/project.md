@@ -454,7 +454,7 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
    cell that keeps every store in step with the peer's
    ([docs/kvr.md](docs/kvr.md), done), and page revisions in the store
    under them, so that a transaction costs the pages it changed
-   ([docs/revisions.md](docs/revisions.md)).
+   ([docs/revisions.md](docs/revisions.md), done).
 8. **B2 Mailbox Channels and SPAWN** The Channel becomes a mailbox: one
    queue per direction with any number of holders, closed by the count of
    capabilities with SEND or RECV, a buffer depth set at creation, a

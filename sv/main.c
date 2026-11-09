@@ -901,6 +901,7 @@ _Noreturn void sv_halt(void) {
     display_report();
     input_report();
     port_report();
+    store_report();
     print_str(SV_STDERR, "sv: halt\n");
     sv_exit(0);
 }
@@ -934,6 +935,7 @@ void sv_cell_stopped(void) {
             display_report();
             input_report();
             port_report();
+            store_report();
             print_str(SV_STDERR, "sv: all cells exited\n");
             sv_exit(code < 0 ? SV_EXIT_CELL_DEAD : code); /* a fault or a stop ended the last */
         }

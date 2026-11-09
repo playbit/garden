@@ -1,6 +1,6 @@
-/* sv/store.h: the store, sv's own layout on a block device. docs/revisions.md
- * 2 is the format and the contract (version 2; docs/store.md is version 1,
- * until K5 rewrites it); docs/m2.md 2 and 3 are the reasons. Spaces
+/* sv/store.h: the store, sv's own layout on a block device. docs/store.md is
+ * the format and the contract (version 2); docs/m2.md 2 and 3 and
+ * docs/revisions.md are the reasons. Spaces
  * and blocks are named by their table indices, stable for a run. Every
  * function here terminates sv on a device error: a store sv cannot read or
  * write is not one it can keep consistent. */
@@ -20,6 +20,9 @@
 #define STORE_SPREAD_MAX     6    /* extents a revision may name (docs/revisions.md decision 4) */
 #define STORE_MANIFEST_SLOTS 5    /* a delta extent's first slots: the head, four of hashes */
 #define STORE_DELTA_PAGES    (STORE_PAGES - STORE_MANIFEST_SLOTS) /* pages a delta extent holds */
+#define STORE_DELTA_MAX                                                      \
+    256 /* changed pages past which a revision is written whole (decision 7) \
+         */
 
 /* A revision's manifest (docs/revisions.md 2): the hash of each of its
  * pages, and where each lies, extent << 16 | slot, 0 for the zero page.
@@ -36,9 +39,8 @@ struct store_manifest {
  * device, and loads the newest table that verifies. Prints what it found.
  * Any failure is fatal: the Garden image always has a store. */
 void store_open(const char* path, uint64_t hwcap);
-/* The store's identity: 16 random bytes drawn when it was formatted (or at
- * its first open since the field exists), never changed; every cell of a
- * run gets them in its boot info. Nonzero. */
+/* The store's identity: 16 random bytes drawn when it was formatted, never
+ * changed; every cell of a run gets them in its boot info. Nonzero. */
 void store_identity(uint64_t id[2]);
 /* 16 random bytes from the kernel, nonzero: an id for a space or a store. */
 void store_random_id(uint64_t id[2]);
@@ -80,19 +82,31 @@ int64_t store_block_read(uint32_t space, uint32_t index, uint8_t* dst, struct st
  * which new_entries are of blocks with no entry yet. Checked before the
  * first write, so that a transaction never stops halfway. */
 int store_tx_room(uint32_t new_entries, uint32_t revisions);
-/* A new revision of block index of a space, from src (SYS_BLOCK_SIZE bytes),
- * m its manifest as loaded, refilled with the new revision's, or NULL for
- * a block the caller never loaded, whose revision is then whole: written
- * to a free extent, hashed by the page, its entry moved on, in the
- * transaction being built (opened by the first write). 0, or SYS_E_FULL. */
+/* A new revision of block index of a space, from src (SYS_BLOCK_SIZE bytes):
+ * a delta against m, its manifest as loaded, when STORE_DELTA_MAX pages or
+ * fewer differ from it, else whole; m refilled with the new revision's.
+ * NULL for a block the caller never loaded, whose revision is whole. The
+ * pages that differ are found against shadow, the block's bytes as m
+ * describes them (docs/revisions.md 3), or by hashing every page when it
+ * is NULL. The revision is written to a free extent, hashed by the page,
+ * its entry moved on, in the transaction being built (opened by the first
+ * write). 0, or SYS_E_FULL. */
 int64_t store_tx_write(
-    uint32_t space, uint32_t index, const uint8_t* src, struct store_manifest* m);
+    uint32_t               space,
+    uint32_t               index,
+    const uint8_t*         src,
+    struct store_manifest* m,
+    const uint8_t*         shadow);
 /* Closes the transaction, if one was opened: the generation now current,
- * printed as one line. Durable at the next store_flush. */
+ * printed as one line with the time since its first write. Durable at the
+ * next store_flush. */
 int64_t store_tx_end(void);
 /* Makes every transaction and table change so far durable (docs/store.md,
  * "Writing"); nothing to do when nothing changed or no store is open. The
  * generation on the drive after it. */
 uint64_t store_flush(void);
+/* At the end of a run: the commits, the revisions written whole and as
+ * deltas, the pages written, the folds. */
+void store_report(void);
 
 #endif /* SV_STORE_H */

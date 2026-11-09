@@ -1,7 +1,6 @@
 /* sv/store.c: the store on a block device: the superblocks, the table, the
- * spaces and blocks in it, transactions and the flush. docs/revisions.md 2 is the
- * format (version 2; docs/store.md version 1, until K5 rewrites it), docs/m2.md
- * 2 and 3 the reasons. */
+ * spaces and blocks in it, transactions and the flush. docs/store.md is the
+ * format (version 2), docs/m2.md 2 and 3 and docs/revisions.md the reasons. */
 #include "sv/store.h"
 
 #include "cell/sys.h"
@@ -134,10 +133,31 @@ static int                   tx_open;         /* a transaction is being built */
 static uint64_t              tx_generation;   /* its number: generation + 1 */
 static uint32_t              tx_blocks;
 static uint32_t              tx_first_extent;
+static uint64_t              tx_start_ns;             /* the first write's time, for the line */
+static uint32_t              tx_shadowed;             /* its blocks a shadow told apart */
+static uint32_t              tx_unloaded;             /* its blocks the caller never loaded */
 static uint8_t               zero_hash[SHA256_SIZE];  /* of a page of zeros, at open */
 static uint8_t               scratch[SYS_BLOCK_SIZE]; /* a run of a delta's slots, read once */
 static const char*           device = "";             /* the path store_open was given */
 static struct store_manifest tx_manifest;             /* for a write whose caller has none */
+static uint32_t              tx_pages;   /* pages written in the transaction being built */
+static uint64_t              st_commits; /* the run's counts, for store_report */
+static uint64_t              st_whole;
+static uint64_t              st_deltas;
+static uint64_t              st_pages;
+static uint64_t              st_folds;
+static uint64_t              st_shadowed; /* blocks whose pages a shadow told apart */
+/* A delta in the making (docs/revisions.md 3): each page's hash at this
+ * commit, what became of it, and the extent's image. */
+#define PAGE_SAME 0 /* the parent's hash and place stay */
+#define PAGE_OWN  1 /* changed: into the new extent */
+#define PAGE_ZERO 2 /* changed to zeros: the zero page, stored nowhere */
+static uint8_t new_hash[STORE_PAGES][SHA256_SIZE];
+static uint8_t page_state[STORE_PAGES];
+static union { /* a delta extent's image: slot 0 as the head's struct, the rest as bytes */
+    struct manifest_head head;
+    uint8_t              bytes[SYS_BLOCK_SIZE];
+} delta_buf;
 
 static void require_store(void) {
     if (fd < 0) {
@@ -429,8 +449,6 @@ static int load(const struct superblock* s, uint32_t copy) {
     return 1;
 }
 
-/* docs/store.md, "Reading" 1 and 2: the copies that verify, the newer one,
- * its table or the other's. */
 /* No copy verifies: a version 1 image, which this sv does not read, says
  * so by its magic and version; anything else is refused as corrupt. */
 static _Noreturn void refuse(const struct superblock copies[2]) {
@@ -449,6 +467,8 @@ static _Noreturn void refuse(const struct superblock copies[2]) {
     sv_die("store: no superblock verifies, not formatting");
 }
 
+/* docs/store.md, "Reading" 1 and 2: the copies that verify, the newer one,
+ * its table or the other's. */
 static void open_tables(const struct superblock copies[2]) {
     int ok[2];
     for (uint32_t c = 0; c < 2; c++) {
@@ -714,17 +734,20 @@ static int locations_ok(const struct manifest_head* head, uint32_t e, const uint
  * hash to the revision's name, and the locations are as locations_ok
  * says. */
 static int delta_manifest(const struct block_entry* b, int parent, struct store_manifest* m) {
-    uint32_t                    e = parent ? b->parent_extent : b->extent;
-    const uint8_t*              hash = parent ? b->parent_hash : b->hash;
-    const uint16_t*             list = parent ? b->parent_extents : b->extents;
-    _Alignas(8) static uint8_t  slot0[SYS_PAGE_SIZE]; /* the head's slot, as the head's struct */
-    const struct manifest_head* head = (const struct manifest_head*)slot0;
-    read_at(extent_offset(e), slot0, sizeof slot0);
+    uint32_t        e = parent ? b->parent_extent : b->extent;
+    const uint8_t*  hash = parent ? b->parent_hash : b->hash;
+    const uint16_t* list = parent ? b->parent_extents : b->extents;
+    static union { /* the head's slot, as the head's struct and as bytes */
+        struct manifest_head head;
+        uint8_t              bytes[SYS_PAGE_SIZE];
+    } slot0;
+    const struct manifest_head* head = &slot0.head;
+    read_at(extent_offset(e), slot0.bytes, sizeof slot0.bytes);
     fail_why = "has no manifest head";
     if (head->magic != HEAD_MAGIC || head->version != STORE_VERSION || head->index != b->index
         || head->generation != (parent ? b->parent_generation : b->generation)
         || head->count > STORE_DELTA_PAGES || head->zero != 0
-        || !is_zero(slot0 + sizeof *head, sizeof slot0 - sizeof *head))
+        || !is_zero(slot0.bytes + sizeof *head, sizeof slot0.bytes - sizeof *head))
     {
         return 0;
     }
@@ -892,8 +915,253 @@ static void entry_retire(struct block_entry* b) {
     b->flags = (uint16_t)((b->flags & ENTRY_DELTA) != 0 ? ENTRY_PARENT_DELTA : 0);
 }
 
+/* ---- Deltas (docs/revisions.md 3) ------------------------------------ */
+
+/* Every page hashed and set against the manifest, the parent's: the zero
+ * page, which a whole revision stored at its slot and a delta leaves
+ * unlocated (decision 5); the same page as the parent's; or its own. The
+ * count of its own. */
+static uint32_t tx_classify(const uint8_t* src, const struct store_manifest* m) {
+    uint32_t own = 0;
+    for (uint32_t i = 0; i < STORE_PAGES; i++) {
+        sha256(src + (uint64_t)i * SYS_PAGE_SIZE, SYS_PAGE_SIZE, new_hash[i]);
+        if (memcmp(new_hash[i], zero_hash, SHA256_SIZE) == 0) {
+            page_state[i] = PAGE_ZERO;
+        } else if (memcmp(new_hash[i], m->hash[i], SHA256_SIZE) == 0) {
+            page_state[i] = PAGE_SAME;
+        } else {
+            page_state[i] = PAGE_OWN;
+            own++;
+        }
+    }
+    return own;
+}
+
+/* Whether two pages differ. Every byte is looked at, no early return, so
+ * that the loop vectorizes: sv is built with SIMD, and its memcmp is a
+ * byte loop. */
+static int page_differs(const uint8_t* a, const uint8_t* b) {
+    uint8_t d = 0;
+    for (uint32_t i = 0; i < SYS_PAGE_SIZE; i++) {
+        d |= (uint8_t)(a[i] ^ b[i]);
+    }
+    return d != 0;
+}
+
+/* tx_classify by the shadow (docs/revisions.md 3): a page that is its
+ * shadow's is what the manifest says it is, the zero page or the parent's
+ * page, and only the pages that differ are hashed. The states and the
+ * hashes come out as tx_classify's would. The count of its own. */
+static uint32_t tx_classify_shadow(
+    const uint8_t* src, const uint8_t* shadow, const struct store_manifest* m) {
+    uint32_t own = 0;
+    for (uint32_t i = 0; i < STORE_PAGES; i++) {
+        uint64_t off = (uint64_t)i * SYS_PAGE_SIZE;
+        if (!page_differs(src + off, shadow + off)) {
+            memcpy(new_hash[i], m->hash[i], SHA256_SIZE);
+            page_state[i] = memcmp(m->hash[i], zero_hash, SHA256_SIZE) == 0 ? PAGE_ZERO : PAGE_SAME;
+            continue;
+        }
+        sha256(src + off, SYS_PAGE_SIZE, new_hash[i]);
+        if (memcmp(new_hash[i], zero_hash, SHA256_SIZE) == 0) {
+            page_state[i] = PAGE_ZERO;
+        } else {
+            page_state[i] = PAGE_OWN;
+            own++;
+        }
+    }
+    st_shadowed++;
+    tx_shadowed++;
+    return own;
+}
+
+/* The extents the unchanged pages lie in, with the count of pages in
+ * each: at most STORE_SPREAD_MAX, since they are the parent's (checked
+ * against its list in store_tx_write). */
+static uint32_t same_extents(const struct store_manifest* m, uint32_t* exts, uint32_t* cnt) {
+    uint32_t k = 0;
+    for (uint32_t i = 0; i < STORE_PAGES; i++) {
+        if (page_state[i] != PAGE_SAME) {
+            continue;
+        }
+        uint32_t x = m->loc[i] >> 16;
+        uint32_t j = 0;
+        while (j < k && exts[j] != x) {
+            j++;
+        }
+        if (j == k) {
+            if (k == STORE_SPREAD_MAX) {
+                sv_die("store: a manifest names more extents than the spread");
+            }
+            exts[k] = x;
+            cnt[k] = 0;
+            k++;
+        }
+        cnt[j]++;
+    }
+    return k;
+}
+
+/* The fold (docs/revisions.md decision 4): when the revision would name
+ * more than STORE_SPREAD_MAX extents, the new one among them, the listed
+ * extent holding the fewest of its pages gives them to the new one, from
+ * the block in memory, where an unchanged page is the parent's page. One
+ * fold is enough: the parent names at most the spread, so the new list
+ * is at most one too long, and the fewest of six is at most a sixth of
+ * the pages, which keeps a delta within its extent (docs/revisions.md 3).
+ * The count of own pages after. */
+static uint32_t tx_fold(const struct store_manifest* m, uint32_t own) {
+    uint32_t exts[STORE_SPREAD_MAX];
+    uint32_t cnt[STORE_SPREAD_MAX];
+    uint32_t k = same_extents(m, exts, cnt);
+    if (1 + k <= STORE_SPREAD_MAX) {
+        return own;
+    }
+    uint32_t f = 0;
+    for (uint32_t j = 1; j < k; j++) {
+        if (cnt[j] < cnt[f]) {
+            f = j;
+        }
+    }
+    for (uint32_t i = 0; i < STORE_PAGES; i++) {
+        if (page_state[i] == PAGE_SAME && (m->loc[i] >> 16) == exts[f]) {
+            page_state[i] = PAGE_OWN;
+            own++;
+        }
+    }
+    st_folds++;
+    if (own > STORE_DELTA_PAGES) {
+        sv_die("store: a delta past its extent after the fold");
+    }
+    return own;
+}
+
+/* The delta's extent image into delta_buf and the new manifest into m:
+ * the head, the hashes, the own pages packed in page order from slot
+ * STORE_MANIFEST_SLOTS. The bytes to write. */
+static uint64_t tx_build_delta(
+    uint32_t               space,
+    uint32_t               index,
+    uint32_t               e,
+    const uint8_t*         src,
+    struct store_manifest* m,
+    uint32_t               own) {
+    struct manifest_head* head = &delta_buf.head;
+    memset(delta_buf.bytes, 0, STORE_MANIFEST_SLOTS * SYS_PAGE_SIZE);
+    head->magic = HEAD_MAGIC;
+    head->version = STORE_VERSION;
+    head->space = space;
+    head->index = index;
+    head->generation = tx_generation;
+    head->count = own;
+    uint32_t slot = STORE_MANIFEST_SLOTS;
+    for (uint32_t i = 0; i < STORE_PAGES; i++) {
+        if (page_state[i] == PAGE_OWN) {
+            memcpy(m->hash[i], new_hash[i], SHA256_SIZE);
+            m->loc[i] = e << 16 | slot;
+            memcpy(
+                delta_buf.bytes + (uint64_t)slot * SYS_PAGE_SIZE,
+                src + (uint64_t)i * SYS_PAGE_SIZE,
+                SYS_PAGE_SIZE);
+            slot++;
+        } else if (page_state[i] == PAGE_ZERO) {
+            memcpy(m->hash[i], zero_hash, SHA256_SIZE);
+            m->loc[i] = 0;
+        }
+        head->loc[i] = m->loc[i];
+    }
+    if (slot != STORE_MANIFEST_SLOTS + own) {
+        sv_die("store: a delta's pages are not its count");
+    }
+    memcpy(delta_buf.bytes + SYS_PAGE_SIZE, m->hash, sizeof m->hash);
+    return (uint64_t)slot * SYS_PAGE_SIZE;
+}
+
+/* The entry's list for a delta: e first, then the extents its unchanged
+ * pages lie in, which the fold kept within the spread. */
+static void tx_list(struct block_entry* b, uint32_t e, const struct store_manifest* m) {
+    memset(b->extents, 0, sizeof b->extents);
+    b->extents[0] = (uint16_t)e;
+    uint32_t k = 1;
+    for (uint32_t i = 0; i < STORE_PAGES; i++) {
+        if (page_state[i] != PAGE_SAME) {
+            continue;
+        }
+        uint32_t x = m->loc[i] >> 16;
+        uint32_t j = 0;
+        while (j < k && b->extents[j] != x) {
+            j++;
+        }
+        if (j == k) {
+            if (k == STORE_SPREAD_MAX) {
+                sv_die("store: the spread after the fold");
+            }
+            b->extents[k++] = (uint16_t)x;
+        }
+    }
+}
+
+/* Whether the list names extent x. */
+static int list_names(const uint16_t* list, uint32_t x) {
+    for (uint32_t k = 0; k < STORE_SPREAD_MAX && list[k] != 0; k++) {
+        if (list[k] == x) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* The caller's manifest against the entry: store_block_read filled it
+ * from the current revision, or from the parent when the current failed
+ * to verify, so every extent its locations name is in one of the two
+ * lists. The pair of the reader's check (locations_ok). */
+static void manifest_check(const struct store_manifest* m, const struct block_entry* b) {
+    for (uint32_t i = 0; i < STORE_PAGES; i++) {
+        uint32_t x = m->loc[i] >> 16;
+        if (m->loc[i] != 0 && !list_names(b->extents, x) && !list_names(b->parent_extents, x)) {
+            sv_die("store: a manifest names an extent its entry does not");
+        }
+    }
+}
+
+/* The block's entry, made when it has none. NULL when the table is full. */
+static struct block_entry* tx_entry(uint32_t space, uint32_t index) {
+    struct block_entry* b = block_find(space, index);
+    if (b == NULL) {
+        if (block_count == STORE_BLOCKS_MAX) {
+            return NULL;
+        }
+        b = &table.blocks[block_count++];
+        memset(b, 0, sizeof *b);
+        b->space = space;
+        b->index = index;
+    }
+    return b;
+}
+
+/* A whole revision: every page in extent e at its slot, its manifest
+ * implied, from new_hash when the classification hashed the pages. */
+static void tx_write_whole(
+    uint32_t e, const uint8_t* src, struct store_manifest* m, uint8_t* hash) {
+    if (m == &tx_manifest) {
+        pages_hash(src, m, hash);
+    } else {
+        memcpy(m->hash, new_hash, sizeof m->hash);
+        sha256(m->hash, sizeof m->hash, hash);
+    }
+    for (uint32_t i = 0; i < STORE_PAGES; i++) {
+        m->loc[i] = e << 16 | i;
+    }
+    write_at(extent_offset(e), src, SYS_BLOCK_SIZE);
+    st_whole++;
+}
+
 int64_t store_tx_write(
-    uint32_t space, uint32_t index, const uint8_t* src, struct store_manifest* m) {
+    uint32_t               space,
+    uint32_t               index,
+    const uint8_t*         src,
+    struct store_manifest* m,
+    const uint8_t*         shadow) {
     locked();
     require_store();
     if (space >= space_count || index >= table.spaces[space].blocks) {
@@ -903,42 +1171,83 @@ int64_t store_tx_write(
     if (e < 0) {
         return SYS_E_FULL;
     }
-    struct block_entry* b = block_find(space, index);
+    struct block_entry* b = tx_entry(space, index);
     if (b == NULL) {
-        if (block_count == STORE_BLOCKS_MAX) {
-            return SYS_E_FULL;
-        }
-        b = &table.blocks[block_count++];
-        memset(b, 0, sizeof *b);
-        b->space = space;
-        b->index = index;
+        return SYS_E_FULL;
     }
     if (!tx_open) {
         tx_open = 1;
         tx_generation = generation + 1;
         tx_blocks = 0;
+        tx_pages = 0;
         tx_first_extent = (uint32_t)e;
+        tx_start_ns = sv_now_ns();
+        tx_shadowed = 0;
+        tx_unloaded = 0;
     }
-    if (m == NULL) {
-        m = &tx_manifest; /* a block the caller never loaded: whole, its manifest kept here */
+    /* A delta when the caller loaded the block, so that m is the parent's
+     * manifest, and the changed pages are STORE_DELTA_MAX or fewer before
+     * the fold (decision 7); else whole. */
+    int      delta = 0;
+    uint32_t own = STORE_PAGES;
+    uint8_t  hash[SHA256_SIZE];
+    if (m != NULL) {
+        manifest_check(m, b);
+        own = shadow != NULL ? tx_classify_shadow(src, shadow, m) : tx_classify(src, m);
+        delta = own <= STORE_DELTA_MAX;
+    } else if (shadow != NULL) {
+        sv_die("store: a shadow of a block the caller never loaded");
+    } else {
+        m = &tx_manifest; /* a block the caller never loaded: its manifest kept here */
+        tx_unloaded++;
     }
-    uint8_t hash[SHA256_SIZE]; /* a whole revision: every page in the new extent */
-    pages_hash(src, m, hash);
-    for (uint32_t i = 0; i < STORE_PAGES; i++) {
-        m->loc[i] = (uint32_t)e << 16 | i;
+    if (delta) {
+        own = tx_fold(m, own);
+        uint64_t bytes = tx_build_delta(space, index, (uint32_t)e, src, m, own);
+        sha256(m->hash, sizeof m->hash, hash);
+        write_at(extent_offset((uint32_t)e), delta_buf.bytes, bytes);
+        st_deltas++;
+    } else {
+        tx_write_whole((uint32_t)e, src, m, hash);
+        own = STORE_PAGES;
     }
-    write_at(extent_offset((uint32_t)e), src, SYS_BLOCK_SIZE);
     entry_retire(b);
     b->extent = (uint32_t)e;
     b->generation = tx_generation;
     memcpy(b->hash, hash, SHA256_SIZE);
-    memset(b->extents, 0, sizeof b->extents);
-    b->extents[0] = (uint16_t)e;
+    b->flags = (uint16_t)((b->flags & ENTRY_PARENT_DELTA) | (delta ? ENTRY_DELTA : 0));
+    if (delta) {
+        tx_list(b, (uint32_t)e, m);
+    } else {
+        memset(b->extents, 0, sizeof b->extents);
+        b->extents[0] = (uint16_t)e;
+    }
     list_reference(b->extents, 1);
     table.spaces[space].generation = tx_generation;
     tx_blocks++;
+    tx_pages += own;
+    st_pages += own;
     table_changed = 1;
     return 0;
+}
+
+void store_report(void) {
+    if (fd < 0 || st_commits == 0) {
+        return;
+    }
+    print_str(SV_STDERR, "sv: store: ");
+    print_u64(SV_STDERR, st_commits);
+    print_str(SV_STDERR, " commits: ");
+    print_u64(SV_STDERR, st_whole);
+    print_str(SV_STDERR, " revisions whole, ");
+    print_u64(SV_STDERR, st_deltas);
+    print_str(SV_STDERR, " deltas, ");
+    print_u64(SV_STDERR, st_pages);
+    print_str(SV_STDERR, " pages written, ");
+    print_u64(SV_STDERR, st_folds);
+    print_str(SV_STDERR, " folds, ");
+    print_u64(SV_STDERR, st_shadowed);
+    print_str(SV_STDERR, " blocks diffed by their shadow\n");
 }
 
 int64_t store_tx_end(void) {
@@ -947,13 +1256,24 @@ int64_t store_tx_end(void) {
     if (tx_open) {
         generation = tx_generation;
         tx_open = 0;
+        st_commits++;
         print_str(SV_STDERR, "sv: commit ");
         print_u64(SV_STDERR, generation);
         print_str(SV_STDERR, ": ");
         print_u64(SV_STDERR, tx_blocks);
-        print_str(
-            SV_STDERR, tx_blocks == 1 ? " block, at extent " : " blocks, the first at extent ");
+        print_str(SV_STDERR, tx_blocks == 1 ? " block, " : " blocks, ");
+        print_u64(SV_STDERR, tx_pages);
+        print_str(SV_STDERR, tx_pages == 1 ? " page, " : " pages, ");
+        print_str(SV_STDERR, tx_blocks == 1 ? "at extent " : "the first at extent ");
         print_u64(SV_STDERR, tx_first_extent);
+        print_str(SV_STDERR, ", in ");
+        print_u64(SV_STDERR, (sv_now_ns() - tx_start_ns) / 1000u);
+        print_str(SV_STDERR, " us");
+        if (tx_shadowed + tx_unloaded < tx_blocks) { /* the pool had no unit for a shadow */
+            print_str(SV_STDERR, ", ");
+            print_u64(SV_STDERR, tx_blocks - tx_shadowed - tx_unloaded);
+            print_str(SV_STDERR, " hashed without a shadow");
+        }
         print_str(SV_STDERR, "\n");
     }
     return (int64_t)generation;
