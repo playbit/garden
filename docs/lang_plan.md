@@ -668,7 +668,8 @@ replaced. Nothing under `cell/` or `sv/` changed.
 
 Tier A, `cell/sys.h` and `sv`, high blast radius: the ABI. It is a
 milestone of its own in docs/project.md 6, placed by Rasmus, with a note like
-`docs/m1.md` settled before code.
+`docs/m1.md` settled before code. Note: [docs/mailbox.md](mailbox.md),
+2026-11-09.
 
 - **Builds:** `sv`'s Channel becomes a mailbox: one queue, any number of
   holders, a buffer size set at `CHANNEL_CREATE`, zero for a rendezvous.

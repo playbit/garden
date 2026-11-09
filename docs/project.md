@@ -451,11 +451,21 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
    ([docs/kvts.md](docs/kvts.md), done), and the replicator, a system
    cell that keeps every store in step with the peer's
    ([docs/kvr.md](docs/kvr.md)).
-8. **M7** GPU surface nodes with the WebGPU subset over host Vulkan; WGSL
+8. **B2 Mailbox Channels and SPAWN** The Channel becomes a mailbox: one
+   queue per direction with any number of holders, closed by the count of
+   capabilities with SEND or RECV, a buffer depth set at creation, a
+   TAKEN event that completes an unbuffered send, a pull that lets two
+   cells receive from one queue, capabilities that move with a message
+   and WRITE exclusive by construction, and `SPAWN`, a cell from the same
+   image with an entry index and a first message, ended by dropping its
+   Cell capability. The app language's channels across cells
+   ([docs/lang.md](docs/lang.md) 4) are built on it. The specification is
+   in [docs/mailbox.md](docs/mailbox.md).
+9. **M7** GPU surface nodes with the WebGPU subset over host Vulkan; WGSL
    compiler.
-9. **Process mode** for the cell ABI (same binary runs as a host process with
-   a trampoline instead of a doorbell) when CI or non-nesting Macs need it.
-10. **Later, maybe:** a toolchain cell, compiling apps on the OS itself. Not a
+10. **Process mode** for the cell ABI (same binary runs as a host process with
+    a trampoline instead of a doorbell) when CI or non-nesting Macs need it.
+11. **Later, maybe:** a toolchain cell, compiling apps on the OS itself. Not a
     goal for now; apps are cross-compiled.
 
 ## 7) Open questions
