@@ -164,8 +164,11 @@ gh api repos/rsms/garden/pulls/<N>/reviews --method POST --input review.json
 with `commit_id` the reviewed head, `event` `COMMENT`, the report as `body`
 and the findings as `comments` (`path`, `line`, `side` `RIGHT`, `body`),
 each on a line the diff touches. Garden has no bot identity: the review
-posts as whoever `gh` is signed in as, so its body opens by saying it is an
-agent's review and ends with the chat's URI as inline code, as AGENTS.md 3.6
+posts as whoever `gh` is signed in as, and would read as that person's own
+words. So everything the agent writes on GitHub in a review starts with the
+prefix `[review-bot] `: the review's `body`, the `body` of every inline
+comment, and any later comment or reply in the review's threads. The
+review's body ends with the chat's URI as inline code, as AGENTS.md 3.6
 asks of PR descriptions. A branch's review goes to the person who asked, in
 the reply, and on the branch's PR too when it has one.
 
