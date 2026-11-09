@@ -60,11 +60,14 @@ static const struct sys_event* next_message(void) {
     }
 }
 
-/* A message of an 8-byte tag and 8 bytes. */
+/* A message of an 8-byte tag, 8 bytes, and the ticks of the last commit. */
+static uint64_t committed_at;
+
 static void send_word(const char tag[8], uint64_t v) {
-    uint8_t msg[16];
+    uint8_t msg[24];
     memcpy(msg, tag, 8);
     le64(msg + 8, v);
+    le64(msg + 16, committed_at);
     EXPECT(cell_msg_send(peer, msg, sizeof msg, 0, 0) == 0, "a message to the reader");
 }
 
@@ -92,6 +95,7 @@ void cell_main(const struct sys_boot_info* boot) {
     uint64_t id[2];
     cell_store_id(id);
     put_round(0);
+    committed_at = cell_ticks();
     EXPECT(cell_commit(&handle, 1, 0) > 0, "round 0 commits");
     uint8_t msg[24];
     memcpy(msg, "revisnID", 8);
@@ -107,6 +111,7 @@ void cell_main(const struct sys_boot_info* boot) {
         memcpy(&ok, e->payload + 8, 8);
         EXPECT(ok == i, "the OK is for this check");
         cell_event_done();
+        committed_at = cell_ticks();
         EXPECT(cell_commit(&handle, 1, 0) > 0, "the next round commits"); /* a REVISION */
     }
     send_word("revisnDN", ROUNDS);

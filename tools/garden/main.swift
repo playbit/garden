@@ -241,12 +241,12 @@ func boot() {
     var options = ""
     var images = ""
     var display: String? = nil
-    var peer = false // peer=<cell> is sv's and asks vzrun for the peer port (docs/kvts.md 5)
+    var peer = false // peer=<cell> and replicator=<cell> are sv's and ask vzrun for the peer port (docs/kvts.md 5, kvr.md 3)
     for a in rest {
         if a.hasPrefix("display=") {
             display = a
         } else if a.contains("=") {
-            if a.hasPrefix("peer=") { peer = true }
+            if a.hasPrefix("peer=") || a.hasPrefix("replicator=") { peer = true }
             if a.hasPrefix("frames=") {
                 try? FileManager.default.createDirectory(atPath: "_build/frames", withIntermediateDirectories: true)
                 for f in (try? FileManager.default.contentsOfDirectory(atPath: "_build/frames")) ?? [] where f.hasSuffix(".png") {
@@ -640,16 +640,20 @@ func test() {
 
 // ---- The link (docs/kvts.md 1, 5) ------------------------------------------
 
-// Bytes between the peer ports of two instances, each way, until a cell of
-// each has exited, which their gateways say on the agent sockets the link
-// holds meanwhile, or -w seconds pass, 60 without it; then how many went.
+// Bytes between the peer ports of two instances, each way: without -w,
+// until a cell of each has exited, which their gateways say on the agent
+// sockets the link holds meanwhile, or 60 seconds pass; with -w, for that
+// many seconds, the agent sockets left to other commands, so that a
+// garden load may run beside the link. Then how many bytes went.
 func link() {
     guard rest.count == 2 else { fail("garden link <a> <b>") }
     let a = rest[0], b = rest[1]
     guard let pa = connectPath(peerSocketPath(a)) else { fail("\(a) has no peer port: boot it with peer=<cell>") }
     guard let pb = connectPath(peerSocketPath(b)) else { fail("\(b) has no peer port: boot it with peer=<cell>") }
-    guard let ga = connectPath(agentSocketPath(a)) else { fail("\(a) is not running: no socket at \(agentSocketPath(a))") }
-    guard let gb = connectPath(agentSocketPath(b)) else { fail("\(b) is not running: no socket at \(agentSocketPath(b))") }
+    let timed = watchSeconds > 0
+    let ga = timed ? -1 : (connectPath(agentSocketPath(a)) ?? -1)
+    let gb = timed ? -1 : (connectPath(agentSocketPath(b)) ?? -1)
+    if !timed && (ga < 0 || gb < 0) { fail("\(ga < 0 ? a : b) is not running: no agent socket") }
     let lock = NSLock()
     var counts = [0, 0] // a to b, b to a
     func copy(_ from: Int32, _ to: Int32, _ which: Int) {
@@ -668,11 +672,11 @@ func link() {
     copy(pb, pa, 1)
     let start = DispatchTime.now().uptimeNanoseconds
     say("garden: \(a) and \(b) are linked")
-    let seconds = watchSeconds > 0 ? watchSeconds : 60
+    let seconds = timed ? watchSeconds : 60
     let deadline = start + UInt64(seconds * 1_000_000_000)
     let gateways = [ga, gb], names = [a, b]
     var exited = [false, false]
-    while !(exited[0] && exited[1]) {
+    while !timed && !(exited[0] && exited[1]) {
         let now = DispatchTime.now().uptimeNanoseconds
         if now >= deadline { break }
         var fds = [pollfd(fd: ga, events: Int16(POLLIN), revents: 0), pollfd(fd: gb, events: Int16(POLLIN), revents: 0)]
@@ -684,13 +688,17 @@ func link() {
             exited[i] = true
         }
     }
+    if timed {
+        let left = deadline - DispatchTime.now().uptimeNanoseconds
+        usleep(UInt32(left / 1000))
+    }
     let ms = (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
     lock.lock()
     let sent = counts
     lock.unlock()
-    for fd in [pa, pb, ga, gb] { close(fd) }
+    for fd in [pa, pb, ga, gb] where fd >= 0 { close(fd) }
     say("garden: \(a) to \(b): \(sent[0]) bytes; \(b) to \(a): \(sent[1]) bytes; \(ms) ms"
-        + (exited[0] && exited[1] ? "" : "; the time ran out"))
+        + (timed ? "" : exited[0] && exited[1] ? "" : "; the time ran out"))
 }
 
 switch command {

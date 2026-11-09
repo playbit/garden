@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "cell/scene.h"
+#include "cell/sync.h"
 #include "cell/sys.h"
 #include "lib/kv.h"
 #include "lib/kvt.h"
@@ -172,11 +173,24 @@ int64_t cell_kv_open_snapshot(int64_t handle, struct kv* s);
 struct kv* cell_store(void);
 int64_t    cell_store_handle(void);
 void       cell_store_id(uint64_t id[2]); /* its space's id: another cell may open it */
+/* The sync Channel (docs/kvr.md 5, cell/sync.h): with a replicator in the
+ * Garden, batches of another Garden's entries arrive on it, and the
+ * runtime applies each between the program's turns, in cell_event_next
+ * and cell_event_wait: by last writer wins into the default store's
+ * tree, the store committed alone, the batch acknowledged, and the APPLY
+ * message then handed to the program as it is, a message on
+ * cell_sync_endpoint(), so that a program showing its store may refresh.
+ * A batch that arrives while the program holds the store's writer is
+ * applied at a later call, with no notice. 0 without a replicator. */
+int64_t cell_sync_endpoint(void);
+
 /* The default store as a tree (docs/kvt.md 5): the hash key and replica
  * id kvt_init takes, the key from the store's space id, which names the
  * same image's tree in every Garden, the replica id from the id and the
  * store's identity, which tells the Gardens apart. */
 void cell_store_tree_key(uint8_t hash_key[SHA256_SIZE], uint64_t* replica_id);
+/* The same for any space by id: what its owner would derive (docs/kvr.md 3). */
+void cell_space_tree_key(const uint64_t id[2], uint8_t hash_key[SHA256_SIZE], uint64_t* replica_id);
 
 /* Data stacks (docs/lang.md 3, docs/stacks.md; cell/stack.c). A program
  * declares how many it uses by defining cell_stack_count, 0 to
@@ -220,7 +234,15 @@ int64_t cell_stack_fault(uint64_t far);
 extern int64_t cell_heap;
 void           cell_heap_init(int64_t handle);
 void           cell_store_init(int64_t handle, const uint64_t identity[2]);
-void           cell_space_install(uint64_t va, uint64_t ipa, uint64_t count, uint64_t rights);
+/* Internal, between cell/hcall.c and cell/kv.c (docs/kvr.md 5): the sync
+ * endpoint from the boot info; the oldest event at tail, when it is the
+ * runtime's: 0 for an event that is the program's, 1 for one the runtime
+ * handled and the program sees too, 2 for one the runtime took; and the
+ * batch deferred while the writer was open, applied when it is not. */
+void cell_sync_init(int64_t handle);
+int  cell_sync_event(const struct sys_event* e, uint32_t tail);
+void cell_sync_idle(void);
+void cell_space_install(uint64_t va, uint64_t ipa, uint64_t count, uint64_t rights);
 
 /* Internal. A failed runtime assertion is a fault: brk #0 enters
  * cell_vectors with ELR at this instruction, and the record reaches sv as

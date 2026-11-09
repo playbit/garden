@@ -1,0 +1,841 @@
+/* apps/replicator: the replicator cell (docs/kvr.md 3), named by
+ * replicator=<cell>. It holds the Channel to the peer port and the System;
+ * it finds every store whose root 0 is a tree, keeps a snapshot of its
+ * block 0 to hear REVISION when it commits, serves the other Garden's
+ * pulls from a snapshot of the whole store, and pulls the other Garden's
+ * changes into stores no live cell holds, straight, as one transaction,
+ * or into a held one through its cell's runtime, as batches of leaves in
+ * a Memory object over the cell's sync Channel (docs/kvr.md 5).
+ * Two replicators talk in rounds the lower identity leads: OPEN a store
+ * by id, HAVE or NONE, the engine's frames to BYE, the next, OVER; then
+ * the other side's turn. A REVISION at home is a CHANGED hint to the
+ * other side, which pulls that tree in its turn. */
+#include "cell/cell.h"
+
+#define KVR_STORES_MAX 64
+#define KVR_VERSION    1
+#define SAY(s)         cell_write(s, sizeof s - 1)
+#define EXPECT(cond, what) \
+    do {                   \
+        if (!(cond)) {     \
+            fail(what);    \
+        }                  \
+    } while (0)
+
+/* The replicator's own frames, beside the engine's 1 to 8 (docs/kvr.md 3). */
+#define R_HELLO   100
+#define R_OPEN    101
+#define R_HAVE    102
+#define R_NONE    103
+#define R_OVER    104
+#define R_CHANGED 105
+#define R_ERROR   106
+
+enum phase { IDLE, MY_TURN, THEIR_TURN };
+
+struct store {
+    uint64_t id[2];
+    int64_t  watch;      /* a snapshot of block 0: the REVISION events */
+    uint8_t  root[32];   /* the committed root, as last read */
+    uint8_t  hinted[32]; /* the root last told to the other side */
+    uint8_t  remote[32]; /* the other side's root, as last hinted */
+    uint8_t  pulled[32]; /* the remote root at the last pull */
+    uint32_t has_remote;
+    uint32_t tree; /* root 0 is a tree; a space is watched until it becomes one */
+    uint32_t want; /* pull it in my turn */
+    uint32_t none; /* the other side has no such store, until a hint says otherwise */
+};
+
+static struct store      stores[KVR_STORES_MAX];
+static uint32_t          store_count;
+static int64_t           boot_cap;
+static uint32_t          self_index; /* this cell's, from the PEER message */
+static int64_t           peer;       /* the Channel to the other Garden */
+static int64_t           system_;    /* the System, READ */
+static uint8_t           identity[16];
+static uint8_t           peer_identity[16];
+static int               leader;
+static int               said_hello;
+static int               heard_hello;
+static enum phase        phase;
+static int               round_wanted; /* leader: start a round when idle */
+static uint32_t          turn_next;    /* my turn: the next store to consider */
+static int               pulling;      /* a pull session on stores[session_store] */
+static int               serving;      /* a serve session */
+static uint32_t          session_store;
+static int64_t           session_handle;
+static struct kv         skv; /* the session's store, a snapshot or the store itself */
+static struct kvt        st;
+static struct kv         probe_kv; /* a store looked at outside the session: REVISION, scan */
+static struct kvt        probe_t;
+static struct kvts_pull  pull;
+static struct kvts_serve serve;
+static uint8_t           in[KVTS_FRAME_MAX]; /* the stream's frames, reassembled here */
+static uint32_t          in_len;
+static uint8_t           piece[SYS_MSG_MAX];
+static uint8_t           inspect_buf[KVR_STORES_MAX * 4 * sizeof(struct sys_inspect_space)];
+/* The owner path (docs/kvr.md 5): each cell's sync Channel from its OWNER
+ * message, the Memory object the batches ride in, and the pull going
+ * through a cell's runtime. */
+static int64_t  owners[SYS_CELLS_MAX];
+static int      owner_hello[SYS_CELLS_MAX];
+static int64_t  batch_handle;
+static uint8_t* batch;
+static uint32_t batch_count;
+static uint64_t batch_bytes;
+static int      owner_path;    /* the pull in progress goes through an owner */
+static uint32_t owner_cell;    /* which */
+static int      waiting_ack;   /* an APPLY is out */
+static int      leaf_waiting;  /* a leaf the batch had no room for waits in the engine */
+static int64_t  owner_applied; /* the ACKs' count over the pull */
+static uint64_t session_t0;    /* the pull's OPEN, in ticks */
+
+static _Noreturn void fail(const char* what) {
+    SAY("replicator: FAILED: ");
+    uint64_t n = 0;
+    while (what[n] != 0) {
+        n++;
+    }
+    cell_write(what, n);
+    SAY("\n");
+    cell_exit(1);
+}
+
+static void put_u64(uint64_t v) {
+    char     buf[20];
+    uint64_t i = sizeof buf;
+    do {
+        buf[--i] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v != 0);
+    cell_write(buf + i, sizeof buf - i);
+}
+
+static void put_hex(const uint8_t* b, uint32_t n) {
+    static const char digits[] = "0123456789abcdef";
+    for (uint32_t i = 0; i < n; i++) {
+        char two[2] = { digits[b[i] >> 4], digits[b[i] & 15] };
+        cell_write(two, 2);
+    }
+}
+
+static void put_id(const uint64_t id[2]) {
+    put_hex((const uint8_t*)id, 8);
+}
+
+static void put_us_since(uint64_t t0) {
+    put_u64((cell_ticks() - t0) * 1000000u / cell_ticks_per_second());
+    SAY(" us");
+}
+
+/* ---- The stream ----------------------------------------------------------- */
+
+static void send_bytes(const uint8_t* p, uint32_t n) {
+    while (n != 0) { /* Bound: n */
+        uint32_t k = n < SYS_MSG_MAX ? n : SYS_MSG_MAX;
+        EXPECT(cell_msg_send(peer, p, k, 0, 0) == 0, "a message to the other Garden");
+        p += k;
+        n -= k;
+    }
+}
+
+/* A frame of the replicator's: the header of docs/kvts.md 2 and the payload. */
+static void send_frame(uint16_t type, const uint8_t* payload, uint32_t len) {
+    uint8_t f[8 + 64];
+    EXPECT(len <= 64, "a replicator frame fits");
+    uint32_t size = 8 + len;
+    f[0] = (uint8_t)size;
+    f[1] = (uint8_t)(size >> 8);
+    f[2] = (uint8_t)(size >> 16);
+    f[3] = (uint8_t)(size >> 24);
+    f[4] = (uint8_t)type;
+    f[5] = (uint8_t)(type >> 8);
+    f[6] = 0;
+    f[7] = 0;
+    memcpy(f + 8, payload, len);
+    send_bytes(f, size);
+}
+
+static void send_id_frame(uint16_t type, const uint64_t id[2], const uint8_t root[32]) {
+    uint8_t p[48];
+    memcpy(p, id, 16);
+    if (root != NULL) {
+        memcpy(p + 16, root, 32);
+    }
+    send_frame(type, p, root != NULL ? 48 : 16);
+}
+
+/* The engine's bytes out, in pieces. */
+static void flush_engine(void) {
+    uint32_t n;
+    while (pulling && (n = kvts_pull_out(&pull, piece, sizeof piece)) != 0) {
+        send_bytes(piece, n);
+    }
+    while (serving && (n = kvts_serve_out(&serve, piece, sizeof piece)) != 0) {
+        send_bytes(piece, n);
+    }
+}
+
+/* ---- The stores ------------------------------------------------------------ */
+
+static struct store* store_by_id(const uint64_t id[2]) {
+    for (uint32_t i = 0; i < store_count; i++) {
+        if (stores[i].id[0] == id[0] && stores[i].id[1] == id[1]) {
+            return &stores[i];
+        }
+    }
+    return NULL;
+}
+
+static struct store* store_by_watch(int64_t handle) {
+    for (uint32_t i = 0; i < store_count; i++) {
+        if (stores[i].watch == handle) {
+            return &stores[i];
+        }
+    }
+    return NULL;
+}
+
+/* The store at its committed revision, opened for reading into kv: the
+ * handle; a commit between the snapshot's maps is tried again. 0, or kv's
+ * error for a space that is no store or not committed yet. */
+static int64_t open_snapshot(const uint64_t id[2], int64_t* handle, struct kv* kv) {
+    for (uint32_t tries = 0; tries < 8; tries++) {
+        *handle = cell_space_open(id);
+        EXPECT(*handle > 0, "a store's space by id");
+        int64_t r = cell_kv_open_snapshot(*handle, kv);
+        if (r != KV_E_BUSY) {
+            if (r < 0) {
+                EXPECT(cell_space_close(*handle) == 0, "the handle closes");
+                *handle = 0;
+            }
+            return r;
+        }
+        EXPECT(cell_space_close(*handle) == 0, "the handle closes after a busy open");
+    }
+    fail("eight busy snapshot opens in a row");
+}
+
+/* Whether the store at its committed revision is a tree: its root into
+ * out. Through the probe's structs: a REVISION may come mid-session. */
+static int tree_root(const uint64_t id[2], uint8_t out[32]) {
+    int64_t handle;
+    if (open_snapshot(id, &handle, &probe_kv) < 0) {
+        return 0;
+    }
+    kvt_attach(&probe_t, &probe_kv);
+    int64_t         r = kv_begin_read(&probe_kv, 0);
+    struct kvt_info info;
+    int             tree = r >= 0 && kvt_info(&probe_t, r, &info) == 0;
+    if (tree) {
+        memcpy(out, info.root_hash, 32);
+    }
+    EXPECT(r >= 0 && kv_end_read(&probe_kv, r) == 0, "the snapshot's reader");
+    EXPECT(cell_kv_close(&probe_kv) == 0, "the snapshot closes");
+    return tree;
+}
+
+/* A space joins the table, with a snapshot of its block 0 for the
+ * REVISION events, and is looked at only once the watch is in place: a
+ * commit before the watch shows here, one after it as a REVISION, and
+ * none is lost between an INSPECT and the watch. A tree store, or a
+ * space watched until it becomes one. */
+static void store_add(const uint64_t id[2]) {
+    EXPECT(store_count < KVR_STORES_MAX, "room in the table of stores");
+    struct store* s = &stores[store_count++];
+    memset(s, 0, sizeof *s);
+    s->id[0] = id[0];
+    s->id[1] = id[1];
+    s->watch = cell_space_open(id);
+    EXPECT(s->watch > 0, "the watch's handle");
+    uint64_t va = cell_space_reserve(s->watch, 1);
+    EXPECT(
+        va != 0 && cell_space_snapshot_at(s->watch, 0, 1, va, NULL) == 0, "the watch's snapshot");
+    uint8_t root[32];
+    if (tree_root(id, root)) {
+        s->tree = 1;
+        s->want = 1; /* never pulled */
+        memcpy(s->root, root, 32);
+        SAY("replicator: store ");
+        put_id(id);
+        SAY(" is a tree, root ");
+        put_hex(root, 8);
+        SAY("\n");
+    }
+}
+
+/* Every space of the Garden looked at: one not in the table joins it. */
+static void scan(void) {
+    int64_t n = hcall(
+        SYS_OP_INSPECT,
+        (uint64_t)system_,
+        (uint64_t)inspect_buf,
+        sizeof inspect_buf,
+        SYS_INSPECT_SPACES,
+        0,
+        0);
+    EXPECT(n >= 0, "INSPECT of the spaces");
+    for (int64_t i = 0; i < n; i++) {
+        struct sys_inspect_space r;
+        memcpy(&r, inspect_buf + (uint64_t)i * sizeof r, sizeof r);
+        if (store_by_id(r.id) == NULL) {
+            store_add(r.id);
+        }
+    }
+}
+
+/* The live cell other than this one that holds the store, by INSPECT's
+ * open_by: its index, -1 for none, -2 for one without a sync Channel. */
+static int64_t store_holder(const uint64_t id[2]) {
+    int64_t n = hcall(
+        SYS_OP_INSPECT,
+        (uint64_t)system_,
+        (uint64_t)inspect_buf,
+        sizeof inspect_buf,
+        SYS_INSPECT_SPACES,
+        0,
+        0);
+    EXPECT(n >= 0, "INSPECT of the spaces");
+    for (int64_t i = 0; i < n; i++) {
+        struct sys_inspect_space r;
+        memcpy(&r, inspect_buf + (uint64_t)i * sizeof r, sizeof r);
+        if (r.id[0] == id[0] && r.id[1] == id[1]) {
+            uint64_t bits = r.open_by & ~(SYS_U64(1) << self_index);
+            for (uint32_t k = 0; k < SYS_CELLS_MAX; k++) {
+                if ((bits & (SYS_U64(1) << k)) != 0 && owners[k] != 0) {
+                    return (int64_t)k;
+                }
+            }
+            return bits != 0 ? -2 : -1;
+        }
+    }
+    return -1;
+}
+
+/* ---- The owner path (docs/kvr.md 5) ----------------------------------------- */
+
+/* SYNC_HELLO to the cell: the Memory object the batches ride in, READ. */
+static void owner_say_hello(uint32_t k) {
+    if (batch == NULL) {
+        batch_handle = cell_mem_create(SYNC_BATCH_SIZE);
+        EXPECT(batch_handle > 0, "the batch object");
+        batch = cell_mem_map(batch_handle, NULL);
+        EXPECT(batch != NULL, "the batch object maps");
+    }
+    struct sync_message m;
+    memset(&m, 0, sizeof m);
+    m.kind = SYNC_HELLO;
+    EXPECT(
+        cell_msg_send(owners[k], &m, sizeof m, batch_handle, SYS_RIGHT_READ) == 0,
+        "HELLO to the owner");
+    owner_hello[k] = 1;
+}
+
+/* The engine's leaf into the batch: 1, or 0 when the batch has no room. */
+static int leaf_to_batch(void) {
+    const struct kvts_leaf* l = &pull.leaf;
+    uint64_t                n = sizeof(struct sync_entry) + l->key_len + l->entry_len;
+    uint64_t                need = (n + 7) & ~(uint64_t)7;
+    if (batch_bytes + need > SYNC_BATCH_SIZE) {
+        EXPECT(batch_count != 0, "a leaf fits an empty batch");
+        return 0;
+    }
+    struct sync_entry h = { l->key_len, l->entry_len };
+    memcpy(batch + batch_bytes, &h, sizeof h);
+    memcpy(batch + batch_bytes + sizeof h, l->key, l->key_len);
+    memcpy(batch + batch_bytes + sizeof h + l->key_len, l->entry, l->entry_len);
+    batch_bytes += need;
+    batch_count++;
+    return 1;
+}
+
+static void batch_send(void) {
+    struct sync_message m;
+    memset(&m, 0, sizeof m);
+    m.kind = SYNC_APPLY;
+    m.count = batch_count;
+    m.bytes = batch_bytes;
+    EXPECT(cell_msg_send(owners[owner_cell], &m, sizeof m, 0, 0) == 0, "APPLY to the owner");
+    waiting_ack = 1;
+}
+
+/* ---- Rounds (docs/kvr.md 3) ------------------------------------------------- */
+
+static void hint(struct store* s) {
+    if (memcmp(s->root, s->hinted, 32) == 0) {
+        return;
+    }
+    memcpy(s->hinted, s->root, 32);
+    send_id_frame(R_CHANGED, s->id, s->root);
+}
+
+static void turn_step(void);
+
+/* The pull of stores[session_store] ends: committed when done, the root
+ * read again, the store closed; through an owner, the snapshot closed and
+ * the owner's commits to come as REVISION. */
+static void pull_end(void) {
+    struct store* s = &stores[session_store];
+    uint64_t      frames = pull.io.frames_in;
+    uint64_t      bytes = pull.io.bytes_in;
+    int64_t       applied = kvts_pull_finish(&pull);
+    pulling = 0;
+    if (owner_path) {
+        owner_path = 0;
+        EXPECT(cell_kv_close(&skv) == 0, "the pulled snapshot closes");
+        if (applied >= 0) {
+            memcpy(s->pulled, s->remote, 32);
+            s->want = 0;
+            SAY("replicator: pulled ");
+            put_u64((uint64_t)applied);
+            SAY(" entries of ");
+            put_id(s->id);
+            SAY(" through cell ");
+            put_u64(owner_cell);
+            SAY(", ");
+            put_u64((uint64_t)owner_applied);
+            SAY(" applied there, in ");
+            put_u64(frames);
+            SAY(" frames, ");
+            put_u64(bytes);
+            SAY(" bytes, ");
+            put_us_since(session_t0);
+            SAY(" from OPEN to the last ACK\n");
+        } else {
+            SAY("replicator: a pull through cell ");
+            put_u64(owner_cell);
+            SAY(" ended in error ");
+            put_u64((uint64_t)-applied);
+            SAY("; kept for the next round\n");
+        }
+        turn_step();
+        return;
+    }
+    if (applied >= 0) {
+        EXPECT(cell_commit(&session_handle, 1, 0) > 0, "the pull's commit");
+        int64_t r = kv_begin_read(&skv, 0);
+        EXPECT(r >= 0 && kvt_root_hash(&st, r, s->root) == 0, "the root after the pull");
+        EXPECT(kv_end_read(&skv, r) == 0, "the reader ends");
+        memcpy(s->pulled, s->remote, 32);
+        s->want = 0;
+        SAY("replicator: pulled ");
+        put_u64((uint64_t)applied);
+        SAY(" entries of ");
+        put_id(s->id);
+        SAY(" in ");
+        put_u64(frames);
+        SAY(" frames, ");
+        put_u64(bytes);
+        SAY(" bytes, root ");
+        put_hex(s->root, 8);
+        SAY(", ");
+        put_us_since(session_t0);
+        SAY(" from OPEN to the commit\n");
+    } else {
+        SAY("replicator: a pull of ");
+        put_id(s->id);
+        SAY(" ended in error ");
+        put_u64((uint64_t)-applied);
+        SAY("; kept for the next round\n");
+    }
+    EXPECT(cell_kv_close(&skv) == 0, "the pulled store closes");
+    turn_step();
+}
+
+/* HAVE: the other side serves the store OPENed; pull it straight into the
+ * store, which no live cell holds, or end the session when one does now. */
+static void pull_start(void) {
+    struct store* s = &stores[session_store];
+    uint8_t       key[32];
+    uint64_t      replica;
+    cell_space_tree_key(s->id, key, &replica);
+    if (owner_path) { /* collect mode over a snapshot; the leaves go to the owner */
+        if (open_snapshot(s->id, &session_handle, &skv) < 0) {
+            uint8_t err[2] = { 0, 0 };
+            send_frame(KVTS_ERROR, err, 2);
+            turn_step();
+            return;
+        }
+        kvt_attach(&st, &skv);
+        EXPECT(
+            kvts_pull_begin_collect(&pull, &st, 0, kvt_now_ms(cell_time()), replica) == 0,
+            "the collect pull begins");
+        batch_count = 0;
+        batch_bytes = 0;
+        owner_applied = 0;
+        waiting_ack = 0;
+        leaf_waiting = 0;
+        if (!owner_hello[owner_cell]) {
+            owner_say_hello(owner_cell);
+        }
+        pulling = 1;
+        flush_engine();
+        return;
+    }
+    session_handle = cell_space_open(s->id);
+    EXPECT(session_handle > 0, "the store's space by id for the pull");
+    int64_t r = cell_kv_open(session_handle, &skv);
+    if (r < 0) {
+        EXPECT(r == SYS_E_BUSY, "the store opens for the pull");
+        EXPECT(cell_space_close(session_handle) == 0, "the handle closes after a busy open");
+        uint8_t err[2] = { 0, 0 };
+        send_frame(KVTS_ERROR, err, 2); /* the server ends its session */
+        SAY("replicator: a cell holds ");
+        put_id(s->id);
+        SAY(" now; kept for the next round\n");
+        turn_step();
+        return;
+    }
+    kvt_attach(&st, &skv);
+    EXPECT(
+        kvts_pull_begin(&pull, &st, 0, kvt_now_ms(cell_time()), replica) == 0, "the pull begins");
+    pulling = 1;
+    flush_engine();
+}
+
+/* The engine run on: bytes out, leaves into the batch in collect mode, and
+ * the end, after the last batch's ACK on the owner path. */
+static void pull_drain(void) {
+    for (;;) { /* Bound: the frame's leaves */
+        flush_engine();
+        int64_t status = kvts_pull_status(&pull);
+        if (status == KVTS_LEAF) {
+            if (!leaf_to_batch()) { /* no room: the batch goes first, the leaf waits */
+                leaf_waiting = 1;
+                batch_send();
+                return;
+            }
+            EXPECT(kvts_pull_resume(&pull) == 0, "the pull resumes");
+            continue;
+        }
+        if (status == KVTS_WORKING) {
+            return;
+        }
+        if (owner_path && status == KVTS_DONE && batch_count != 0) {
+            batch_send(); /* pull_end after its ACK */
+            return;
+        }
+        pull_end();
+        return;
+    }
+}
+
+/* ACK from the owner: the batch is in; the leaf that waited, or the end. */
+static void owner_message(uint32_t k, const struct sys_event* e) {
+    struct sync_message m;
+    EXPECT(e->size == sizeof m, "a message of the sync Channel");
+    memcpy(&m, e->payload, sizeof m);
+    EXPECT(
+        m.kind == SYNC_ACK && waiting_ack && owner_path && k == owner_cell,
+        "an ACK for the APPLY out");
+    waiting_ack = 0;
+    if (m.applied < 0) {
+        SAY("replicator: cell ");
+        put_u64(k);
+        SAY(" refused a batch, error ");
+        put_u64((uint64_t)-m.applied);
+        SAY("\n");
+    } else {
+        owner_applied += m.applied;
+    }
+    batch_count = 0;
+    batch_bytes = 0;
+    if (leaf_waiting) {
+        leaf_waiting = 0;
+        EXPECT(leaf_to_batch(), "the waiting leaf fits an empty batch");
+        EXPECT(kvts_pull_resume(&pull) == 0, "the pull resumes after the ACK");
+        pull_drain();
+        return;
+    }
+    pull_end();
+}
+
+/* My turn: the next store wanted and not held is OPENed; none left: OVER. */
+static void turn_step(void) {
+    for (; turn_next < store_count; turn_next++) { /* Bound: the table */
+        struct store* s = &stores[turn_next];
+        if (!s->want || s->none || (!s->tree && !s->has_remote)) {
+            continue; /* a space that is no tree pulls only what a hint names: it adopts */
+        }
+        int64_t holder = store_holder(s->id);
+        if (holder == -2 || (holder >= 0 && !s->tree)) {
+            SAY("replicator: a cell holds ");
+            put_id(s->id);
+            SAY("; its pull waits for the next round\n");
+            continue;
+        }
+        session_store = turn_next++;
+        owner_path = holder >= 0;
+        owner_cell = holder >= 0 ? (uint32_t)holder : 0;
+        session_t0 = cell_ticks();
+        send_id_frame(R_OPEN, s->id, NULL);
+        return;
+    }
+    send_frame(R_OVER, NULL, 0);
+    phase = leader ? THEIR_TURN : IDLE;
+}
+
+static void round_start(void) {
+    round_wanted = 0;
+    phase = MY_TURN;
+    turn_next = 0;
+    turn_step();
+}
+
+/* The leader starts a round when something waits and nothing is going on. */
+static void round_maybe(void) {
+    if (!leader || phase != IDLE || !heard_hello) {
+        return;
+    }
+    int wants = round_wanted;
+    for (uint32_t i = 0; i < store_count; i++) {
+        wants |= stores[i].want && !stores[i].none && (stores[i].tree || stores[i].has_remote);
+    }
+    if (wants) {
+        round_start();
+    }
+}
+
+/* OPEN from the other side: serve the store from a snapshot, or NONE. */
+static void serve_start(const uint64_t id[2]) {
+    struct store* s = store_by_id(id);
+    if (s == NULL || !s->tree || open_snapshot(id, &session_handle, &skv) < 0) {
+        send_frame(R_NONE, NULL, 0);
+        return;
+    }
+    kvt_attach(&st, &skv);
+    EXPECT(kvts_serve_begin(&serve, &st, 0) == 0, "the server begins");
+    serving = 1;
+    send_frame(R_HAVE, NULL, 0);
+}
+
+static void serve_end(void) {
+    uint64_t frames = serve.io.frames_out;
+    uint64_t bytes = serve.io.bytes_out;
+    int64_t  r = kvts_serve_end(&serve);
+    serving = 0;
+    EXPECT(cell_kv_close(&skv) == 0, "the served snapshot closes");
+    SAY("replicator: served ");
+    put_u64(frames);
+    SAY(" frames, ");
+    put_u64(bytes);
+    SAY(" bytes");
+    if (r < 0) {
+        SAY(", the session ended in error ");
+        put_u64((uint64_t)-r);
+    }
+    SAY("\n");
+}
+
+/* A frame of the replicator's own, outside the engine's sessions. */
+static void replicator_frame(uint16_t type, const uint8_t* p, uint32_t len) {
+    if (type == R_HELLO) {
+        EXPECT(len == 18 && p[16] == KVR_VERSION && p[17] == 0, "the other side's HELLO");
+        memcpy(peer_identity, p, 16);
+        EXPECT(memcmp(identity, peer_identity, 16) != 0, "two Gardens, two identities");
+        leader = memcmp(identity, peer_identity, 16) < 0;
+        heard_hello = 1;
+        if (leader) {
+            SAY("replicator: the lower identity: leading the rounds\n");
+        } else {
+            SAY("replicator: the higher identity: following\n");
+        }
+        for (uint32_t i = 0; i < store_count; i++) {
+            stores[i].want = stores[i].tree; /* the first round pulls everything */
+            stores[i].none = 0;
+        }
+        round_wanted = 1;
+        round_maybe();
+        return;
+    }
+    EXPECT(heard_hello, "a frame before HELLO");
+    if (type == R_CHANGED) {
+        EXPECT(len == 48, "a CHANGED of an id and a root");
+        uint64_t id[2];
+        memcpy(id, p, 16);
+        struct store* s = store_by_id(id);
+        if (s != NULL) {
+            memcpy(s->remote, p + 16, 32);
+            s->has_remote = 1;
+            s->none = 0;
+            s->want = memcmp(s->remote, s->pulled, 32) != 0;
+            round_wanted |= s->want;
+        }
+        round_maybe();
+    } else if (type == R_OPEN) {
+        EXPECT(len == 16 && !pulling && !serving, "an OPEN in the other side's turn");
+        EXPECT(phase == (leader ? THEIR_TURN : IDLE), "an OPEN out of turn");
+        uint64_t id[2];
+        memcpy(id, p, 16);
+        serve_start(id);
+    } else if (type == R_HAVE || type == R_NONE) {
+        EXPECT(phase == MY_TURN && !pulling && !serving, "an answer to no OPEN");
+        if (type == R_HAVE) {
+            pull_start();
+        } else {
+            stores[session_store].none = 1;
+            stores[session_store].want = 0;
+            turn_step();
+        }
+    } else if (type == R_OVER) {
+        EXPECT(!pulling && !serving, "an OVER inside a session");
+        if (leader) {
+            EXPECT(phase == THEIR_TURN, "the follower's OVER out of turn");
+            phase = IDLE;
+            round_maybe();
+        } else {
+            EXPECT(phase == IDLE, "the leader's OVER out of turn");
+            round_start(); /* my turn */
+        }
+    } else if (type == R_ERROR) {
+        fail("the other side said ERROR");
+    } else {
+        fail("a frame of a type the replicator does not know");
+    }
+}
+
+/* A whole frame from the stream: the engine's inside a session, ours outside. */
+static void frame(const uint8_t* f, uint32_t size) {
+    uint16_t type = (uint16_t)(f[4] | f[5] << 8);
+    if (type >= 1 && type <= 8) {
+        if (pulling) {
+            EXPECT(!waiting_ack, "an engine frame while an APPLY is out");
+            kvts_pull_in(&pull, f, size);
+            pull_drain();
+        } else if (serving) {
+            kvts_serve_in(&serve, f, size);
+            flush_engine();
+            if (kvts_serve_status(&serve) != KVTS_WORKING) {
+                serve_end();
+            }
+        } else {
+            fail("an engine frame outside a session");
+        }
+        return;
+    }
+    replicator_frame(type, f + 8, size - 8);
+}
+
+/* Bytes from the other Garden, in whatever pieces: whole frames out of them. */
+static void feed(const uint8_t* b, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) { /* Bound: n */
+        EXPECT(in_len < sizeof in, "a frame within KVTS_FRAME_MAX");
+        in[in_len++] = b[i];
+        if (in_len < 4) {
+            continue;
+        }
+        uint32_t size =
+            (uint32_t)in[0] | (uint32_t)in[1] << 8 | (uint32_t)in[2] << 16 | (uint32_t)in[3] << 24;
+        EXPECT(size >= 8 && size <= sizeof in, "a frame's size");
+        if (in_len == size) {
+            in_len = 0;
+            frame(in, size);
+        }
+    }
+}
+
+/* ---- Events ---------------------------------------------------------------- */
+
+static void boot_message(const struct sys_event* e) {
+    struct sys_boot_message m;
+    EXPECT(e->size == sizeof m, "a message on the boot endpoint that is sv's");
+    memcpy(&m, e->payload, sizeof m);
+    switch (m.kind) {
+        case SYS_BOOT_PEER:
+            peer = (int64_t)e->cap;
+            self_index = m.cell;
+            break;
+        case SYS_BOOT_SYSTEM: system_ = (int64_t)e->cap; break;
+        case SYS_BOOT_OWNER:
+            EXPECT(m.cell < SYS_CELLS_MAX && e->cap != 0, "an OWNER with its Channel");
+            if (owners[m.cell] != 0) {
+                EXPECT(cell_cap_drop(owners[m.cell]) == 0, "the old owner's Channel drops");
+            }
+            owners[m.cell] = (int64_t)e->cap;
+            owner_hello[m.cell] = 0;
+            if (system_ != 0) {
+                scan(); /* its stores may be new */
+            }
+            return;
+        case SYS_BOOT_EXITED:
+            SAY("replicator: cell ");
+            put_u64(m.cell);
+            SAY(" ended; its stores may be pulled now\n");
+            if (m.cell < SYS_CELLS_MAX && owners[m.cell] != 0) {
+                EXPECT(cell_cap_drop(owners[m.cell]) == 0, "the owner's Channel drops");
+                owners[m.cell] = 0;
+            }
+            if (system_ != 0) {
+                scan();
+            }
+            round_wanted = 1;
+            round_maybe();
+            return;
+        default: fail("a boot message the replicator does not expect");
+    }
+    if (peer != 0 && system_ != 0 && !said_hello) {
+        SAY("replicator: the peer port and the System are held\n");
+        scan();
+        uint8_t p[18];
+        memcpy(p, identity, 16);
+        p[16] = KVR_VERSION;
+        p[17] = 0;
+        send_frame(R_HELLO, p, sizeof p);
+        said_hello = 1;
+    }
+}
+
+/* REVISION: a store committed; its root read again and, when it changed,
+ * told to the other side. */
+static void revision(const struct sys_event* e) {
+    int64_t handle;
+    memcpy(&handle, e->payload, 8);
+    struct store* s = store_by_watch(handle);
+    if (s == NULL) {
+        return; /* a session's snapshot, or a space that is no store */
+    }
+    uint8_t root[32];
+    if (!tree_root(s->id, root) || memcmp(root, s->root, 32) == 0) {
+        return;
+    }
+    if (!s->tree) {
+        s->tree = 1;
+        s->want = 1; /* never pulled */
+        SAY("replicator: store ");
+        put_id(s->id);
+        SAY(" is a tree now\n");
+    }
+    memcpy(s->root, root, 32);
+    if (heard_hello) {
+        hint(s);
+        round_wanted = 1; /* the other side wants its turn */
+        round_maybe();
+    }
+}
+
+void cell_main(const struct sys_boot_info* boot) {
+    boot_cap = (int64_t)boot->boot_cap;
+    EXPECT(boot_cap != 0, "a boot endpoint: run with replicator=<this cell>");
+    memcpy(identity, boot->identity, 16);
+    SAY("replicator: identity ");
+    put_hex(identity, 8);
+    SAY("\n");
+    for (;;) { /* Bound: the run */
+        const struct sys_event* e = cell_event_wait();
+        if (e->kind == SYS_EVENT_MESSAGE && (int64_t)e->endpoint == boot_cap) {
+            boot_message(e);
+        } else if (e->kind == SYS_EVENT_MESSAGE && peer != 0 && (int64_t)e->endpoint == peer) {
+            feed(e->payload, e->size);
+        } else if (e->kind == SYS_EVENT_REVISION) {
+            revision(e);
+        } else if (e->kind == SYS_EVENT_MESSAGE) {
+            uint32_t k = 0;
+            while (k < SYS_CELLS_MAX && (owners[k] == 0 || (int64_t)e->endpoint != owners[k])) {
+                k++;
+            }
+            EXPECT(k < SYS_CELLS_MAX, "a message on an endpoint the replicator does not hold");
+            owner_message(k, e);
+        }
+        cell_event_done();
+    }
+}

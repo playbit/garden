@@ -234,7 +234,9 @@ static int64_t  tick_fd;
 static int      flush_due; /* a transaction without SYNC is not on the drive yet */
 struct cell*    sv_gateway_cell;
 static uint32_t gateway_endpoint = UINT32_MAX; /* the gateway's boot endpoint: EXITED goes here */
-static int64_t  sv_pid;                        /* the thread group, for tgkill */
+struct cell*    sv_replicator_cell;
+static uint32_t replicator_endpoint = UINT32_MAX; /* the replicator's boot endpoint, likewise */
+static int64_t  sv_pid;                           /* the thread group, for tgkill */
 static int      display_stays; /* a gateway loads cells: the compositor stays with none */
 
 void sv_watch(int64_t fd) {
@@ -460,6 +462,92 @@ static void give_gateway(struct cell* c) {
     print_str(SV_STDERR, " is the gateway: the agent port, the System and the Input\n");
 }
 
+/* The replicator (docs/kvr.md 3): a boot endpoint whose other end sv
+ * keeps, and on it PEER with the cell's end of a Channel whose other end
+ * is the peer port, SEND and RECV, and SYSTEM with a System of its own,
+ * READ; EXITED for every other cell's end comes as it happens. */
+static void give_replicator(struct cell* c) {
+    if (objects_free_count() < 5 || cap_free_count(&c->caps) < 3) {
+        sv_die("no room for the replicator's objects");
+    }
+    uint32_t b0;
+    uint32_t b1;
+    object_create_channel(&b0, &b1);
+    int64_t h = cap_alloc(&c->caps, b1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    if (h < 0) {
+        sv_die("no room for the replicator's boot endpoint");
+    }
+    cell_set_boot_cap(c, h);
+    uint32_t p0; /* the port's end: what the replicator sends there goes out */
+    uint32_t p1; /* the replicator's end: the port's bytes queue here */
+    object_create_channel(&p0, &p1);
+    int64_t sys = object_create_system();
+    if (sys < 0) {
+        sv_die("no room for the replicator's System");
+    }
+    struct sys_boot_message m;
+    memset(&m, 0, sizeof m);
+    m.kind = SYS_BOOT_PEER;
+    m.cell = c->index;
+    if (queue_push(
+            object_queue(b1), (const uint8_t*)&m, sizeof m, p1, SYS_RIGHT_SEND | SYS_RIGHT_RECV)
+        < 0)
+    {
+        sv_die("bug: the PEER message does not fit an empty queue");
+    }
+    m.kind = SYS_BOOT_SYSTEM;
+    if (queue_push(object_queue(b1), (const uint8_t*)&m, sizeof m, (uint32_t)sys, SYS_RIGHT_READ)
+        < 0)
+    {
+        sv_die("bug: the replicator's SYSTEM message does not fit the queue");
+    }
+    sv_replicator_cell = c;
+    replicator_endpoint = b1;
+    port_bind(PORT_PEER, c, p1, p0);
+    print_str(SV_STDERR, "sv: cell ");
+    print_u64(SV_STDERR, c->index);
+    print_str(SV_STDERR, " is the replicator: the peer port and the System\n");
+}
+
+/* An owner (docs/kvr.md 5): a Channel between c and the replicator, c's
+ * end in its boot info as sync, the replicator's in an OWNER message on
+ * its boot endpoint with c's index and image, so that the replicator can
+ * fill c's store while c runs. */
+static void give_owner(struct cell* c) {
+    if (objects_free_count() < 2 || cap_free_count(&c->caps) < 1
+        || cap_free_count(&sv_replicator_cell->caps) < 2)
+    {
+        sv_die("no room for an owner's Channel");
+    }
+    uint32_t o0;
+    uint32_t o1;
+    object_create_channel(&o0, &o1);
+    int64_t h = cap_alloc(&c->caps, o0, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    if (h < 0) {
+        sv_die("no room for an owner's end of the sync Channel");
+    }
+    cell_set_sync(c, h);
+    struct sys_boot_message m;
+    memset(&m, 0, sizeof m);
+    m.kind = SYS_BOOT_OWNER;
+    m.cell = c->index;
+    uint64_t n = 0;
+    while (c->path[n] != 0 && n < SYS_BOOT_PATH_MAX - 1) { /* Bound: the buffer */
+        m.path[n] = c->path[n];
+        n++;
+    }
+    if (queue_push(
+            object_queue(replicator_endpoint),
+            (const uint8_t*)&m,
+            sizeof m,
+            o1,
+            SYS_RIGHT_SEND | SYS_RIGHT_RECV)
+        < 0)
+    {
+        sv_die("the replicator's queue is full: an OWNER message does not fit");
+    }
+}
+
 /* The peer (docs/kvts.md 5): the cell peer=<cell> names holds, as its boot
  * capability, its end of a Channel whose other end is the peer port, with
  * SEND and RECV, as a cell holds the boot Channel to another cell: what
@@ -490,6 +578,9 @@ int64_t sv_cell_start(const uint8_t* image, uint64_t size, const char* name, uin
     if ((flags & SYS_CELL_CLIENT) != 0 && sv_display_holder == NULL) {
         return SYS_E_INVALID; /* a client of nobody would wait forever */
     }
+    if (space_boot_busy(name)) {
+        return SYS_E_BUSY; /* the replicator writes its heap or store (docs/kvr.md 2) */
+    }
     struct cell* c = NULL;
     for (uint32_t i = 0; i < sv_cell_count; i++) { /* a slot a cell left */
         if (sv_cells[i].state == CELL_FREE) {
@@ -515,6 +606,10 @@ int64_t sv_cell_start(const uint8_t* image, uint64_t size, const char* name, uin
     }
     space_heap(c, c->path, 0);
     space_default_store(c, c->path, 0);
+    if (sv_replicator_cell != NULL) {
+        give_owner(c);
+        cell_deliver(sv_replicator_cell); /* the replicator hears of its owner now */
+    }
     if ((flags & SYS_CELL_CLIENT) != 0) {
         give_client(c);
         cell_deliver(
@@ -537,7 +632,7 @@ int64_t sv_cell_stop(uint64_t index) {
     }
     struct cell* c = &sv_cells[index];
     if ((c->state != CELL_RUNNABLE && c->state != CELL_WAITING) || c->stopping
-        || c == sv_display_holder || c == sv_gateway_cell)
+        || c == sv_display_holder || c == sv_gateway_cell || c == sv_replicator_cell)
     {
         return SYS_E_INVALID;
     }
@@ -553,10 +648,9 @@ int64_t sv_cell_stop(uint64_t index) {
     return 0;
 }
 
-void sv_cell_exited(struct cell* c, int64_t code, uint32_t fault) {
-    if (sv_gateway_cell == NULL || c == sv_gateway_cell) {
-        return;
-    }
+/* EXITED for c on the boot endpoint of hearer, the gateway or the replicator. */
+static void exited_to(
+    struct cell* hearer, uint32_t endpoint, struct cell* c, int64_t code, uint32_t fault) {
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_EXITED;
@@ -568,11 +662,20 @@ void sv_cell_exited(struct cell* c, int64_t code, uint32_t fault) {
         m.path[n] = c->path[n];
         n++;
     }
-    if (queue_push(object_queue(gateway_endpoint), (const uint8_t*)&m, sizeof m, 0, 0) < 0) {
-        print_str(SV_STDERR, "sv: the gateway's queue is full: an EXITED message dropped\n");
+    if (queue_push(object_queue(endpoint), (const uint8_t*)&m, sizeof m, 0, 0) < 0) {
+        print_str(SV_STDERR, "sv: a boot endpoint's queue is full: an EXITED message dropped\n");
         return;
     }
-    cell_deliver(sv_gateway_cell);
+    cell_deliver(hearer);
+}
+
+void sv_cell_exited(struct cell* c, int64_t code, uint32_t fault) {
+    if (sv_gateway_cell != NULL && c != sv_gateway_cell) {
+        exited_to(sv_gateway_cell, gateway_endpoint, c, code, fault);
+    }
+    if (sv_replicator_cell != NULL && c != sv_replicator_cell) {
+        exited_to(sv_replicator_cell, replicator_endpoint, c, code, fault);
+    }
 }
 
 /* The tree object (docs/m6.md 6), when there are both a compositor and a
@@ -860,6 +963,25 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     if (peer_word != NULL && !port_open(PORT_PEER)) {
         sv_die("peer=: no peer port: vzrun needs peer=<socket>");
     }
+    /* replicator=<cell>: that cell is the replicator, holding the Channel to
+     * the peer port and the System (docs/kvr.md 3). */
+    const char* replicator_word = env_value(envp, "replicator=");
+    uint64_t    replicator_cell =
+        replicator_word == NULL ? UINT64_MAX : parse_u64(replicator_word, "replicator=");
+    if (replicator_word != NULL && replicator_cell >= argc - 1) {
+        sv_die("replicator=: no such cell");
+    }
+    if (replicator_word != NULL
+        && (replicator_cell == compositor_cell || replicator_cell == gateway_cell))
+    {
+        sv_die("replicator=: the replicator cannot be the compositor or the gateway");
+    }
+    if (replicator_word != NULL && peer_word != NULL) {
+        sv_die("replicator=: not with peer=: one peer port");
+    }
+    if (replicator_word != NULL && !port_open(PORT_PEER)) {
+        sv_die("replicator=: no peer port: vzrun needs peer=<socket>");
+    }
     display_stays = gateway_word != NULL;
     sv_cell_count = (uint32_t)(argc - 1);
     for (uint32_t i = 0; i < sv_cell_count; i++) {
@@ -879,18 +1001,31 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
         if (peer_cell == i) {
             give_peer(&sv_cells[i]);
         }
+        if (replicator_cell == i) {
+            give_replicator(&sv_cells[i]);
+        }
     }
     if (compositor_word != NULL && gateway_word != NULL) {
         give_tree();
     }
+    if (replicator_word != NULL) { /* every other cell is an owner (docs/kvr.md 5) */
+        for (uint32_t i = 0; i < sv_cell_count; i++) {
+            if (i != replicator_cell) {
+                give_owner(&sv_cells[i]);
+            }
+        }
+    }
     if (compositor_word != NULL) { /* every other cell is its client */
         for (uint32_t i = 0; i < sv_cell_count; i++) {
-            if (i != compositor_cell && i != gateway_cell && i != peer_cell) {
+            if (i != compositor_cell && i != gateway_cell && i != peer_cell && i != replicator_cell)
+            {
                 give_client(&sv_cells[i]);
             }
         }
     }
-    if (sv_cell_count >= 2 && compositor_word == NULL && gateway_cell > 1 && peer_cell > 1) {
+    if (sv_cell_count >= 2 && compositor_word == NULL && gateway_cell > 1 && peer_cell > 1
+        && replicator_cell > 1)
+    {
         /* The boot Channel (docs/m1.md 2.1, section 3): cell 0 holds
          * endpoint 0 and cell 1 endpoint 1, each with SEND and RECV, when
          * neither holds a boot capability of a role already. */

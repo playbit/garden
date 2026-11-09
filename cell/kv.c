@@ -47,6 +47,203 @@ int64_t cell_store_handle(void) {
     return store_handle;
 }
 
+/* ---- The sync Channel (docs/kvr.md 5) ---------------------------------- */
+
+static int64_t             sync_endpoint;
+static uint8_t*            sync_batch; /* the Memory object HELLO brought, mapped */
+static uint64_t            sync_batch_size;
+static uint32_t            sync_seen;    /* tail + 1 of the last sync event handled */
+static int                 sync_pending; /* an APPLY waits for the writer to close */
+static struct sync_message sync_pending_msg;
+static struct kvt          sync_tree;
+
+void cell_sync_init(int64_t handle) {
+    cell_assert(handle >= 0 && sync_endpoint == 0);
+    sync_endpoint = handle;
+}
+
+int64_t cell_sync_endpoint(void) {
+    return sync_endpoint;
+}
+
+static void sync_ack(int64_t applied, uint64_t generation) {
+    struct sync_message m;
+    memset(&m, 0, sizeof m);
+    m.kind = SYNC_ACK;
+    m.applied = applied;
+    m.generation = generation;
+    cell_assert(cell_msg_send(sync_endpoint, &m, sizeof m, 0, 0) == 0);
+}
+
+/* Entry i of the batch at *at: its key and entry bytes checked against
+ * the tree's key, parsed into e; *at moves on. 0, or KV_E_CORRUPT. */
+static int64_t sync_entry(
+    uint64_t*         at,
+    uint64_t          bytes,
+    const uint8_t     hash_key[SHA256_SIZE],
+    const uint8_t**   key,
+    uint32_t*         key_len,
+    const uint8_t**   entry,
+    uint32_t*         entry_len,
+    struct kvt_entry* e) {
+    struct sync_entry h;
+    if (*at + sizeof h > bytes) {
+        return KV_E_CORRUPT;
+    }
+    memcpy(&h, sync_batch + *at, sizeof h);
+    uint64_t n = sizeof h + h.key_len + h.entry_len;
+    if (h.key_len > KVT_KEY_MAX || h.entry_len > KVTS_FRAME_MAX || *at + n > bytes) {
+        return KV_E_CORRUPT;
+    }
+    *key = sync_batch + *at + sizeof h;
+    *key_len = h.key_len;
+    *entry = *key + h.key_len;
+    *entry_len = h.entry_len;
+    if (!kvt_leaf_check(&sync_tree, hash_key, *key, *key_len, *entry, *entry_len, e)) {
+        return KV_E_CORRUPT;
+    }
+    *at += (n + 7) & ~(uint64_t)7;
+    return 0;
+}
+
+/* The batch by the owner's rule in one merge transaction, the store then
+ * committed alone: the entries applied, or an error; KV_E_BUSY when the
+ * program holds the writer. Every entry is checked before the
+ * transaction begins, so nothing is half applied. */
+static int64_t sync_apply(const struct sync_message* m, uint64_t* generation) {
+    struct kv* s = cell_store();
+    if (sync_batch == NULL || m->bytes > sync_batch_size) {
+        return KV_E_INVALID;
+    }
+    if (s->writer.open) {
+        return KV_E_BUSY;
+    }
+    kvt_attach(&sync_tree, s);
+    int64_t         r = kv_begin_read(s, 0);
+    struct kvt_info info;
+    if (r < 0) {
+        return r;
+    }
+    int64_t tree = kvt_info(&sync_tree, r, &info);
+    cell_assert(kv_end_read(s, r) == 0);
+    if (tree < 0) {
+        return tree; /* no tree here: the replicator should not have sent */
+    }
+    uint64_t at = 0;
+    uint64_t clock = 0;
+    for (uint32_t i = 0; i < m->count; i++) { /* pass 1: whole, well formed, the highest clock */
+        const uint8_t*   key;
+        const uint8_t*   entry;
+        uint32_t         klen;
+        uint32_t         elen;
+        struct kvt_entry e;
+        r = sync_entry(&at, m->bytes, info.meta.hash_key, &key, &klen, &entry, &elen, &e);
+        if (r < 0) {
+            return r;
+        }
+        if (e.clock > clock) {
+            clock = e.clock;
+        }
+    }
+    int64_t w = kvt_begin_merge(&sync_tree, 0, kvt_now_ms(cell_time()), clock);
+    if (w < 0) {
+        return w;
+    }
+    at = 0;
+    int64_t applied = 0;
+    for (uint32_t i = 0; i < m->count; i++) { /* pass 2: last writer wins */
+        const uint8_t*   key;
+        const uint8_t*   entry;
+        uint32_t         klen;
+        uint32_t         elen;
+        struct kvt_entry remote;
+        struct kvt_entry local;
+        cell_assert(
+            sync_entry(&at, m->bytes, info.meta.hash_key, &key, &klen, &entry, &elen, &remote)
+            == 0);
+        r = kvt_get(&sync_tree, w, key, klen, &local);
+        cell_assert(r >= 0 || r == KV_E_NOTFOUND);
+        if (r >= 0 || local.hash != NULL) {
+            int wins = remote.clock != local.clock
+                         ? remote.clock > local.clock
+                         : memcmp(remote.hash, local.hash, 32) > 0;
+            if (!wins) {
+                continue;
+            }
+        }
+        cell_assert(
+            kvt_put_clocked(
+                &sync_tree,
+                w,
+                key,
+                klen,
+                remote.value,
+                remote.value_len,
+                remote.clock,
+                remote.tombstone)
+            == 0);
+        applied++;
+    }
+    r = kvt_commit(&sync_tree, w);
+    if (r < 0) {
+        return r;
+    }
+    int64_t g = cell_commit(&store_handle, 1, 0);
+    if (g < 0) {
+        return g;
+    }
+    *generation = (uint64_t)g;
+    return applied;
+}
+
+/* An APPLY now, or kept for cell_sync_idle while the writer is open. */
+static int sync_take(const struct sync_message* m) {
+    uint64_t generation = 0;
+    int64_t  applied = sync_apply(m, &generation);
+    if (applied == KV_E_BUSY) {
+        sync_pending_msg = *m;
+        sync_pending = 1;
+        return 2; /* no notice: it was not applied yet */
+    }
+    sync_ack(applied, generation);
+    return 1;
+}
+
+int cell_sync_event(const struct sys_event* e, uint32_t tail) {
+    if (sync_endpoint == 0 || e->kind != SYS_EVENT_MESSAGE || (int64_t)e->endpoint != sync_endpoint)
+    {
+        return 0;
+    }
+    if (sync_seen == tail + 1) {
+        return 1; /* handled when it was first seen: the program's notice */
+    }
+    sync_seen = tail + 1;
+    struct sync_message m;
+    cell_assert(e->size == sizeof m); /* the replicator's: a bug on one side otherwise */
+    memcpy(&m, e->payload, sizeof m);
+    if (m.kind == SYNC_HELLO) {
+        struct sys_mem_info info;
+        cell_assert(e->cap != 0 && sync_batch == NULL);
+        sync_batch = cell_mem_map((int64_t)e->cap, &info);
+        cell_assert(sync_batch != NULL);
+        sync_batch_size = info.size;
+        return 2;
+    }
+    cell_assert(m.kind == SYNC_APPLY && !sync_pending);
+    return sync_take(&m);
+}
+
+void cell_sync_idle(void) {
+    if (!sync_pending || cell_store()->writer.open) {
+        return;
+    }
+    sync_pending = 0;
+    uint64_t generation = 0;
+    int64_t  applied = sync_apply(&sync_pending_msg, &generation);
+    cell_assert(applied != KV_E_BUSY);
+    sync_ack(applied, generation);
+}
+
 void cell_store_id(uint64_t id[2]) {
     (void)cell_store(); /* the id comes with the open */
     id[0] = default_store_id[0];
@@ -59,17 +256,23 @@ void cell_store_id(uint64_t id[2]) {
  * in every Garden; the replica id is the first word of SHA-256 of the id,
  * another salt and the store's identity, so that two Gardens holding that
  * tree are two replicas of it. */
-void cell_store_tree_key(uint8_t hash_key[SHA256_SIZE], uint64_t* replica_id) {
-    (void)cell_store(); /* the id comes with the open */
+void cell_space_tree_key(
+    const uint64_t id[2], uint8_t hash_key[SHA256_SIZE], uint64_t* replica_id) {
+    cell_assert(identity[0] != 0 || identity[1] != 0); /* set before cell_main */
     uint8_t in[16 + 24 + 16];
     uint8_t out[SHA256_SIZE];
-    memcpy(in, default_store_id, 16);
+    memcpy(in, id, 16);
     memcpy(in + 16, "garden tree key", 15);
     sha256(in, 31, hash_key);
     memcpy(in + 16, "garden tree replica id", 22);
     memcpy(in + 38, identity, 16);
     sha256(in, 54, out);
     memcpy(replica_id, out, 8);
+}
+
+void cell_store_tree_key(uint8_t hash_key[SHA256_SIZE], uint64_t* replica_id) {
+    (void)cell_store(); /* the id comes with the open */
+    cell_space_tree_key(default_store_id, hash_key, replica_id);
 }
 
 int64_t cell_kv_open(int64_t handle, struct kv* s) {

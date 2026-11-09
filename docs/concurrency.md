@@ -163,7 +163,11 @@ runtime over one space, in C11 (K1), with the tree on it (K2,
 state machines over a Channel whose far end is a cell in another Garden,
 reached through a console port and a socket on the host (K3,
 [kvts.md](kvts.md), done 2026-11-08: two Gardens on one Mac converge by
-pull).
+pull); the replicator, a system cell, keeps every tree store in step
+with the peer's whether its owner runs or not, through a snapshot
+mapping at the committed revision and, for a running owner, batches its
+runtime applies between the program's turns (K4, [kvr.md](kvr.md), done
+2026-11-09).
 
 ### 5.2 Replicated execution (deterministic replay; secondary)
 
@@ -257,6 +261,7 @@ device the account is signed in to.
 | M3 | One host thread per cell and one lock in `sv`; the completion queue is written under a running cell with release and acquire, and the ring protocol is otherwise unchanged. |
 | M4 | Scene-graph protocol is self-contained messages with content-addressed resources. Compositor-side animation and scroll. The compositor is a cell. |
 | K3 | The sync engine for structured objects is app-level code in the owning cell, a pair of state machines over a Channel; `sv` copies bytes and parses no frame ([kvts.md](kvts.md) decision 3). |
+| K4 | A cell reads another's store only at a committed revision, pinned, with a `REVISION` event when there is a newer one: the revision guarantee of hypercell.md 2 as an op's flag. The owner stays its store's one writer; the replicator's entries reach it through its runtime ([kvr.md](kvr.md) decisions 1 and 4). |
 | Later | Time and randomness through the ring; placement policy; cell-group migration. |
 
 ## 9) Open questions
@@ -268,7 +273,8 @@ device the account is signed in to.
   a sans-io pair of state machines over a Channel; a replicator cell that
   syncs while the owner does not run waits for a reader in another cell.
   Built in K3: `apps/kvsync` syncs two Gardens' stores through `garden
-  link`. The replicator and the reader are K4, [kvr.md](kvr.md).
+  link`; in K4, `apps/replicator` syncs every tree store of a Garden,
+  the owner running or not ([kvr.md](kvr.md)).
 - Whether a single-writer raw object's lease should be a capability (it
   probably should: holding the write capability is holding the lease).
 - How much of placement is automatic versus explicit ("run this on the Pi").

@@ -51,6 +51,9 @@ void space_heap(struct cell* c, const char* path, int fork);
  * READ and WRITE, goes into the cell's boot info; the runtime maps it when
  * the app first asks for it. */
 void space_default_store(struct cell* c, const char* path, int fork);
+/* Whether the replicator maps the heap or the default store of the image
+ * at path with WRITE (docs/kvr.md 2): a cell of it cannot start now. */
+int space_boot_busy(const char* path);
 
 /* snapshot=<cell> (docs/m2.md 1, 5): the cell's RAM is a space of 32
  * blocks under an id derived from the image path and the cell's index.

@@ -140,14 +140,21 @@ int64_t cell_cap_drop(int64_t handle) {
  * barrier here keeps every read of the entry after the read of the
  * counter. */
 const struct sys_event* cell_event_next(void) {
-    uint32_t head = ring->cq_head;
-    uint32_t tail = ring->cq_tail;
-    cell_assert(head - tail <= SYS_CQ_ENTRIES);
-    if (head == tail) {
-        return NULL;
+    cell_sync_idle(); /* a batch deferred while the writer was open (docs/kvr.md 5) */
+    for (;;) {        /* Bound: the queue's entries, one taken a turn */
+        uint32_t head = ring->cq_head;
+        uint32_t tail = ring->cq_tail;
+        cell_assert(head - tail <= SYS_CQ_ENTRIES);
+        if (head == tail) {
+            return NULL;
+        }
+        __asm__ volatile("dmb ishld" ::: "memory");
+        const struct sys_event* e = (const struct sys_event*)&cq[tail % SYS_CQ_ENTRIES];
+        if (cell_sync_event(e, tail) != 2) {
+            return e;
+        }
+        cell_event_done(); /* the runtime's alone: the program never sees it */
     }
-    __asm__ volatile("dmb ishld" ::: "memory");
-    return (const struct sys_event*)&cq[tail % SYS_CQ_ENTRIES];
 }
 
 /* The reads of the entry are done before sv may write its page again. */
@@ -164,13 +171,13 @@ int64_t cell_wait(void) {
 }
 
 const struct sys_event* cell_event_wait(void) {
-    const struct sys_event* e = cell_event_next();
-    if (e == NULL) {
+    for (;;) { /* Bound: a WAIT completes with an event; the runtime may take it */
+        const struct sys_event* e = cell_event_next();
+        if (e != NULL) {
+            return e;
+        }
         (void)cell_wait();
-        e = cell_event_next();
-        cell_assert(e != NULL);
     }
-    return e;
 }
 
 uint64_t cell_time(void) {
@@ -214,6 +221,7 @@ void cell_init(const struct sys_boot_info* boot) {
     cell_heap_init((int64_t)boot->heap); /* the heap at SYS_HEAP_VA before cell_main */
     cell_store_init(
         (int64_t)boot->store, boot->identity); /* the handle only: mapped at the first cell_store */
+    cell_sync_init((int64_t)boot->sync);
 }
 
 /* Called from cell/vectors.S with the record filled in. */

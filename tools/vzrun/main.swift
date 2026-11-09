@@ -230,8 +230,9 @@ let keyCodes: [UInt16: UInt16] = [
 // another copies the guest's bytes to the connection. With no connection
 // the agent port's bytes from the guest are dropped and counted, so that
 // the guest never blocks on a missing agent; the peer port's (holds) wait
-// in the pipe, and behind it in the guest's own buffer, until a link
-// comes, since what a cell sends its peer must reach it.
+// in the thread's hands, then in the pipe and behind it in the guest's
+// own buffer, until a link comes, since what a cell sends its peer must
+// reach it; only bytes written to a connection as it closes are lost.
 final class PortBridge {
     let toGuest = Pipe()
     let fromGuest = Pipe()
@@ -283,12 +284,10 @@ final class PortBridge {
         Thread { [self] in
             var buf = [UInt8](repeating: 0, count: 65536)
             while true { // the guest's bytes to the connection, or dropped
-                condition.lock()
-                while holds && connection < 0 { condition.wait() } // the peer's wait for a link
-                condition.unlock()
                 let n = read(fromGuestFd, &buf, buf.count)
                 if n <= 0 { fail("the \(label) port's pipe is closed") }
                 condition.lock()
+                while holds && connection < 0 { condition.wait() } // the peer's bytes wait for a link
                 let c = connection
                 condition.unlock()
                 if c < 0 || !PortBridge.writeAll(c, buf, n) {

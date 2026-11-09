@@ -34,6 +34,9 @@ extern uint32_t sv_compositor_endpoint;
 /* The gateway cell, gateway=<cell> (docs/m6.md 3); NULL for none. Its
  * Channel to the agent port is sv/port.c's. */
 extern struct cell* sv_gateway_cell;
+/* The replicator cell, replicator=<cell> (docs/kvr.md 3); NULL for none.
+ * Its Channel to the peer port is sv/port.c's. */
+extern struct cell* sv_replicator_cell;
 /* fd's interest in the main thread's wait becomes events, LINUX_EPOLL* bits. */
 void sv_watch_set(int64_t fd, uint32_t events);
 /* Cells at run time (docs/m6.md 5), under the lock. sv_cell_start: a cell

@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 _err() { echo "$0: $@ (did you run build.sh?)" >&2; exit 1; }
 
 if [ $# -eq 0 ]; then
-  echo "usage: $0 [display=<W>x<H>|display=1] [agent=1] [peer=<cell>] [name=value]... <image.bin>..." >&2
+  echo "usage: $0 [display=<W>x<H>|display=1] [agent=1] [peer=<cell>|replicator=<cell>] [name=value]... <image.bin>..." >&2
   exit 1
 fi
 
@@ -13,8 +13,9 @@ fi
 # that size shown in a window (docs/m4.md 2), and agent=1, also vzrun's: the
 # agent port on the socket _build/garden.sock (docs/m6.md 2); peer=<cell> is
 # both: sv's, naming the cell that holds the peer Channel, and vzrun's peer
-# port on the socket _build/garden.peer.sock (docs/kvts.md 5). Everything
-# else is an image to run as a cell.
+# port on the socket _build/garden.peer.sock (docs/kvts.md 5), as is
+# replicator=<cell>, the cell that syncs every store through that port
+# (docs/kvr.md 3). Everything else is an image to run as a cell.
 options=""
 images=""
 display=""
@@ -23,7 +24,7 @@ for arg; do
   case "$arg" in
   display=*) display="$arg" ;;
   agent=1) vzrun_opts="$vzrun_opts agent=$PWD/_build/garden.sock" ;;
-  peer=*)
+  peer=* | replicator=*)
     vzrun_opts="$vzrun_opts peer=$PWD/_build/garden.peer.sock"
     options="$options $arg" ;;
   frames=*) # sv writes the first frames here (docs/m4.md 2)

@@ -54,9 +54,11 @@
 struct kvts_leaf {
     const uint8_t* key;
     const uint8_t* value;
-    const uint8_t* hash; /* the leaf's, SHA256_SIZE bytes: the tie-breaker */
+    const uint8_t* hash;  /* the leaf's, SHA256_SIZE bytes: the tie-breaker */
+    const uint8_t* entry; /* the leaf's entry bytes as they are in a tree (docs/kvt.md 2) */
     uint32_t       key_len;
     uint32_t       value_len;
+    uint32_t       entry_len;
     uint32_t       tombstone;
     uint64_t       clock;
 };

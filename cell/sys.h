@@ -544,6 +544,16 @@
  * (docs/m6.md 6); the records are cell/scene.h's. */
 #define SYS_BOOT_TREE 8
 #define SYS_TREE_SIZE SYS_U64(0x400000) /* 4 MiB: SCENE_TREE_NODES_MAX records with room */
+/* PEER, on the replicator's boot endpoint (docs/kvr.md 3): its end of the
+ * Channel whose peer is the peer port, SEND and RECV; its SYSTEM message
+ * carries the System with READ. EXITED follows for every other cell's
+ * end, as on the gateway's. */
+#define SYS_BOOT_PEER 9
+/* OWNER, on the replicator's boot endpoint (docs/kvr.md 5): the
+ * replicator's end of a Channel to the cell the message names, with its
+ * image path, SEND and RECV; the cell holds the other end as its boot
+ * info's sync word. One per other cell, at boot and at every start. */
+#define SYS_BOOT_OWNER 10
 /* The flags of a boot message, by kind. */
 #define SYS_BOOT_DISPLAY_STAY \
     1 /* DISPLAY: stay when the last client is gone, a gateway loads more */
@@ -608,6 +618,9 @@ struct sys_boot_info {
                           /* the same for every cell of a run: what tells this     */
                           /* Garden's copy of a tree from another Garden's, in the */
                           /* replica id (docs/kvt.md 5)                            */
+    uint64_t sync;        /* the cell's end of a Channel to the replicator, SEND   */
+                          /* and RECV, whose messages are cell/sync.h's and the    */
+                          /* runtime's to answer (docs/kvr.md 5); 0 without one    */
 };
 
 struct sys_slot { /* 64 bytes */
@@ -682,14 +695,18 @@ struct sys_input { /* 32 bytes */
 };
 
     /* What INSPECT writes (docs/m6.md 6). */
+    #define SYS_E_BUSY (-7)             /* a space the replicator maps with WRITE, or one */
+                                        /* another live cell holds when the replicator   */
+                                        /* maps it with WRITE (docs/kvr.md 2)            */
     #define SYS_CELL_STATE_FREE       0 /* no cell in the slot */
     #define SYS_CELL_STATE_RUNNABLE   1
     #define SYS_CELL_STATE_WAITING    2
-    #define SYS_CELL_STATE_DONE       3 /* exited; its thread has not made the slot free yet */
-    #define SYS_INSPECT_HOLDS_DISPLAY 1 /* flags of a cell: the Display */
-    #define SYS_INSPECT_HOLDS_INPUT   2 /* the Input, as its holder */
-    #define SYS_INSPECT_HOLDS_SYSTEM  4 /* the System: the gateway */
-    #define SYS_INSPECT_CLIENT        8 /* a client of the compositor */
+    #define SYS_CELL_STATE_DONE       3  /* exited; its thread has not made the slot free yet */
+    #define SYS_INSPECT_HOLDS_DISPLAY 1  /* flags of a cell: the Display */
+    #define SYS_INSPECT_HOLDS_INPUT   2  /* the Input, as its holder */
+    #define SYS_INSPECT_HOLDS_SYSTEM  4  /* the System: the gateway */
+    #define SYS_INSPECT_CLIENT        8  /* a client of the compositor */
+    #define SYS_INSPECT_REPLICATOR    16 /* the replicator (docs/kvr.md 3) */
 
 struct sys_inspect_cell { /* 256 bytes */
     uint32_t index;
@@ -750,7 +767,7 @@ struct sys_event {
                                   /* space and the generation now current, one event    */
                                   /* per commit, the newest when several are pending    */
 
-_Static_assert(sizeof(struct sys_boot_info) == 88, "boot info is 88 bytes");
+_Static_assert(sizeof(struct sys_boot_info) == 96, "boot info is 96 bytes");
 _Static_assert(sizeof(struct sys_boot_message) == 256, "a boot message is 256 bytes");
 _Static_assert(sizeof(struct sys_inspect_cell) == 256, "a cell's inspection is 256 bytes");
 _Static_assert(sizeof(struct sys_inspect_cap) == 48, "a capability's inspection is 48 bytes");

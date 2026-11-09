@@ -55,6 +55,9 @@ int64_t inspect_cells(uint8_t* dst, uint64_t size) {
         if (c == sv_gateway_cell) {
             r.flags |= SYS_INSPECT_HOLDS_SYSTEM;
         }
+        if (c == sv_replicator_cell) {
+            r.flags |= SYS_INSPECT_REPLICATOR;
+        }
         if (c->client) {
             r.flags |= SYS_INSPECT_CLIENT;
         }

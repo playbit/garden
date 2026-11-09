@@ -272,7 +272,24 @@ anywhere: no packages, no init system, no shell inside the image.
   `apps/kvsyncbench` (the sync's numbers of docs/kvts.md 7, acceptance
   4: a snapshot of 10,000 entries, then pulls 10 and 1,000 apart, in
   frames, bytes, round trips and time, over the boot Channel with
-  `fork=1` or through `garden link`; nothing committed). `name=value` words
+  `fork=1` or through `garden link`; nothing committed), `apps/revision`
+  with `apps/revreader` (the reader in another cell, docs/kvr.md 2: the
+  writer commits ten rounds with its live store a round ahead, the
+  reader reads each committed round through a snapshot mapping and
+  hears a REVISION per commit, then prints the snapshot's and the
+  REVISION's cost and ends the run with a store through the snapshot
+  window), `apps/replicator` (the replicator, docs/kvr.md 3 and 5, named
+  by `replicator=<cell>`, which implies the peer port: it keeps every
+  tree store of the Garden in step with the other Garden's, straight
+  into a store no cell holds, or through the holder's runtime while it
+  runs), `apps/journal` (a program whose store the replicator syncs: an
+  entry per boot, every entry printed; it exits without a replicator and
+  stays with one, printing again at every notice that its store was
+  filled), `apps/kvrbench` (the replicator's numbers of docs/kvr.md 8,
+  acceptance 6: 1,000 entries on an odd boot, 10 on an even one, exiting
+  on the first two boots and staying after, the pulls timed by the
+  replicator and a commit's time printed against the other side's
+  notice). `name=value` words
   on `run.sh`'s line are `sv`'s options and go before the images, except
   `display=1` (or `display=<W>x<H>`), which is `vzrun`'s: the VM gets a
   display and a window on the Mac, and `sv` puts its first frame up
@@ -320,7 +337,14 @@ anywhere: no packages, no init system, no shell inside the image.
   bytes between the two instances' peer sockets until a cell of each has
   exited, and both print one root hash; an instance named `-n` runs on a
   store image of its own, `_build/<name>.store.img`, made when missing.
-  `compositor=<cell>` gives that cell the Display, which
+  `replicator=<cell>` makes that cell the replicator (docs/kvr.md 3):
+  `garden boot -n a gateway=0 replicator=1 _build/apps/gateway.bin
+  _build/apps/replicator.bin _build/apps/journal.bin`, the same as `b`,
+  then `garden link -w 4 a b`: each journal's entry reaches the other's
+  store, while the journals run or after they exit; `garden link` with
+  `-w` lasts that long and leaves the agent sockets alone, so that a
+  `garden load` runs beside it, and without `-w` holds them to end when
+  a cell of each side has exited. `compositor=<cell>` gives that cell the Display, which
   it finds in the first message on its boot endpoint, and `frames=<n>`
   writes the first n presented frames to `_build/frames/<n>.png` with
   their hashes on the console. `apps/framebuffer` with `compositor=0` presents

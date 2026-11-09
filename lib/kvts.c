@@ -607,6 +607,8 @@ static int64_t pull_leaf(
         p->leaf.value = remote.value;
         p->leaf.value_len = remote.value_len;
         p->leaf.hash = remote.hash;
+        p->leaf.entry = entry;
+        p->leaf.entry_len = elen;
         p->leaf.clock = remote.clock;
         p->leaf.tombstone = remote.tombstone;
         p->applied++;

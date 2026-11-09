@@ -82,6 +82,7 @@ void cell_set_boot_cap(struct cell* c, int64_t handle);
 /* The same for the handle of the cell's heap (docs/m2.md 1, heap). */
 void cell_set_heap(struct cell* c, int64_t handle);
 void cell_set_store(struct cell* c, int64_t handle);
+void cell_set_sync(struct cell* c, int64_t handle); /* docs/kvr.md 5 */
 
 /* Is [ipa, ipa + len) inside a cell's RAM? Overflow-safe. */
 static inline int cell_in_ram(uint64_t ipa, uint64_t len) {

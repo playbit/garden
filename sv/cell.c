@@ -120,6 +120,7 @@ static void write_boot_state(struct cell* c) {
     boot->boot_cap = 0; /* cell_set_boot_cap, when there is one */
     boot->heap = 0;     /* cell_set_heap, before the cell runs */
     boot->store = 0;    /* cell_set_store, likewise */
+    boot->sync = 0;     /* cell_set_sync, with a replicator */
     store_identity(boot->identity);
     c->ring = (volatile struct sys_ring*)cell_ram_at(c, SYS_RING_IPA);
     c->ring->magic = SYS_RING_MAGIC;
@@ -242,6 +243,11 @@ void cell_set_heap(struct cell* c, int64_t handle) {
 void cell_set_store(struct cell* c, int64_t handle) {
     struct sys_boot_info* boot = (struct sys_boot_info*)cell_ram_at(c, SYS_BOOT_INFO_IPA);
     boot->store = (uint64_t)handle;
+}
+
+void cell_set_sync(struct cell* c, int64_t handle) {
+    struct sys_boot_info* boot = (struct sys_boot_info*)cell_ram_at(c, SYS_BOOT_INFO_IPA);
+    boot->sync = (uint64_t)handle;
 }
 
 void cell_set_boot_cap(struct cell* c, int64_t handle) {

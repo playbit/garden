@@ -23,6 +23,8 @@ static int64_t   handle;
 static uint64_t  id[2];
 static uint64_t  revisions;  /* REVISION events heard */
 static uint64_t  generation; /* the last one's */
+static uint64_t  heard_at;   /* the last one's ticks */
+static uint64_t  delay_sum;  /* ticks from each commit to its REVISION, over the checks */
 
 static void fail(const char* what) {
     SAY("revreader: FAILED: ");
@@ -98,9 +100,44 @@ static uint64_t read_round(void) {
     return round;
 }
 
+static uint64_t us_of(uint64_t ticks) {
+    return ticks * 1000000u / cell_ticks_per_second();
+}
+
+/* A snapshot of blocks blocks of a space of its own, written and
+ * committed first: the map's cost in microseconds (docs/kvr.md 8). */
+static uint64_t snapshot_cost(uint64_t blocks) {
+    uint64_t id[2];
+    int64_t  h = cell_space_create(blocks, 0, id);
+    EXPECT(h > 0, "a space of its own");
+    uint8_t* p = cell_space_map(h, 0, blocks);
+    EXPECT(p != NULL, "the space maps");
+    for (uint64_t b = 0; b < blocks; b++) {
+        p[b * SYS_BLOCK_SIZE] = (uint8_t)(b + 1); /* every block a revision */
+    }
+    EXPECT(cell_commit(&h, 1, 0) > 0, "the space commits");
+    int64_t h2 = cell_space_open(id);
+    EXPECT(h2 > 0, "a second handle");
+    uint64_t va = cell_space_reserve(h2, blocks);
+    EXPECT(va != 0, "slots for the snapshot");
+    uint64_t t0 = cell_ticks();
+    EXPECT(cell_space_snapshot_at(h2, 0, blocks, va, NULL) == 0, "the snapshot maps");
+    uint64_t t = cell_ticks() - t0;
+    for (uint64_t b = 0; b < blocks; b++) {
+        EXPECT(
+            *(volatile uint8_t*)(va + b * SYS_BLOCK_SIZE) == (uint8_t)(b + 1),
+            "the snapshot's bytes");
+    }
+    EXPECT(cell_space_close(h2) == 0 && cell_space_close(h) == 0, "the handles close");
+    return us_of(t);
+}
+
 /* CHECK i: the committed round is i, after i REVISION events. */
-static void check(uint64_t i) {
+static void check(uint64_t i, uint64_t committed_at) {
     EXPECT(revisions == i, "one REVISION per commit before the check");
+    if (i > 0) {
+        delay_sum += heard_at - committed_at;
+    }
     if (i > 0) {
         EXPECT(cell_kv_close(&s) == 0, "the old snapshot closes");
         open_snapshot(); /* the new revision */
@@ -120,6 +157,9 @@ static void check(uint64_t i) {
     if (i > 0) {
         SAY(", generation ");
         put_u64(generation);
+        SAY(", the REVISION ");
+        put_u64(us_of(heard_at - committed_at));
+        SAY(" us after the commit");
     }
     SAY("\n");
     send_ok(i);
@@ -137,18 +177,26 @@ void cell_main(const struct sys_boot_info* boot) {
             uint64_t g = get64(e->payload + 8);
             EXPECT(g > generation, "a newer generation each time");
             generation = g;
+            heard_at = cell_ticks();
             revisions++;
         } else if (e->kind == SYS_EVENT_MESSAGE && (int64_t)e->endpoint == peer) {
-            EXPECT(e->size >= 16, "a message of the protocol");
+            EXPECT(e->size >= 24, "a message of the protocol");
             if (memcmp(e->payload, "revisnID", 8) == 0) {
                 EXPECT(e->size == 24, "the id");
                 id[0] = get64(e->payload + 8);
                 id[1] = get64(e->payload + 16);
                 open_snapshot();
             } else if (memcmp(e->payload, "revisnCK", 8) == 0) {
-                check(get64(e->payload + 8));
+                check(get64(e->payload + 8), get64(e->payload + 16));
             } else if (memcmp(e->payload, "revisnDN", 8) == 0) {
                 EXPECT(revisions == ROUNDS, "a REVISION for every commit");
+                SAY("revreader: a REVISION ");
+                put_u64(us_of(delay_sum / ROUNDS));
+                SAY(" us after its commit on average; a snapshot of 1 block in ");
+                put_u64(snapshot_cost(1));
+                SAY(" us, of 32 blocks in ");
+                put_u64(snapshot_cost(32));
+                SAY(" us\n");
                 SAY("revreader: ");
                 put_u64(ROUNDS);
                 SAY(" rounds read at their committed revisions, never the live one; now a "

@@ -1,7 +1,7 @@
 # K4: the replicator
 
-Status: specification, 2026-11-09, first version, after K3 (docs/kvts.md,
-done 2026-11-08). It takes the replicator cell from docs/kvts.md 8's
+Status: K4 done, 2026-11-09, in the five steps of section 9. First
+version 2026-11-09, after K3 (docs/kvts.md, done 2026-11-08). It takes the replicator cell from docs/kvts.md 8's
 "later" list and the reader in another cell from docs/kv.md decision 8,
 and settles the open question of docs/kvts.md 9 on when a pull runs. The
 normative design is docs/concurrency.md 5.1 (persistent objects converge
@@ -336,12 +336,70 @@ normal mode stays as it is, one transaction, for stores no cell holds.
    leaf over.
 3. `apps/replicator`, `replicator=`, the boot messages, the rounds, the
    direct path; `apps/journal`; `run.sh` and `garden boot`. Observable:
-   acceptance 3.
+   acceptance 3. Done 2026-11-09, with the exclusion rule and
+   `SYS_E_BUSY` from step 1: the replicator's WRITE map of a space a
+   live cell holds, a cell's `SPACE_OPEN` of a space the replicator so
+   maps, and a cell's start on such a heap or store are refused. The
+   replicator hears EXITED for every other cell, as the gateway does,
+   and scans the spaces again then: a store becomes a tree only by a
+   commit of its program, which exits or waits, and a held store is
+   pulled at the next round after its holder's exit. A watch is one
+   handle per tree store, a snapshot of block 0 kept for good, never
+   read: the REVISION events are its point; the committed root is read
+   through a snapshot of the whole store, opened and closed each time.
+   The table holds 64 stores, a capability each. HELLO goes out once, at
+   boot, into the port, which `vzrun` holds until a link comes; a second
+   link carries no HELLO and the rounds go on from where they were. A
+   hint written as a link closes is lost, and with it the pull until the
+   next change: journaled pulls, later. `vzrun`'s peer bridge now holds
+   bytes it has read until a link comes, where it dropped them when a
+   link closed between its check and its read. `garden link` ends on a
+   cell's exit on each side, which journals that exit before the link
+   connects never report, so acceptance 3 runs it with `-w`. Two
+   Gardens: each journal's entry reached the other's store in one round
+   of two frames each way, and the journals loaded again printed both.
 4. The owner path: the `sync` word, the OWNER Channels, SYNC_HELLO and
    APPLY, the runtime's apply and notice, the journal that stays.
-   Observable: acceptance 4.
+   Observable: acceptance 4. Done 2026-11-09. The messages are
+   cell/sync.h's, three of one shape; a batch's entry is the key and the
+   leaf's entry bytes as they are in a tree, which the engine's collect
+   mode now hands over beside the parsed fields, so the runtime verifies
+   each with `kvt_leaf_check` against its tree's key before the merge
+   transaction begins, and nothing is half applied; the batch head with
+   the sender's key was dropped, since only a store whose root is a tree
+   is held by a cell and pulled this way, and a space that is no tree
+   yet is pulled straight, where the engine adopts. One Memory object of
+   2 MiB carries every owner's batches, since sessions are one at a
+   time. The runtime's `cell_event_next` looks at the oldest event
+   first: HELLO it takes and maps; APPLY it applies, acknowledges and
+   passes on, once, by the event's position; an APPLY while the program
+   holds the writer it takes, applying at a later call with no notice,
+   and `cell_event_wait` loops its WAIT, since the runtime may have taken
+   the only event. The replicator watches every space, not only trees,
+   each watch a capability and a pool unit of 2 MiB, so that a store
+   that becomes a tree under a running program is heard; and its probe
+   of a store on REVISION uses structs of its own, since a REVISION
+   arrives mid-session when the owner commits the batch just sent. Two
+   Gardens, journals that stay: each printed the other's entry on its
+   notice, one applied through cell 2 on each side, in a round of two
+   frames; a journal loaded on `a` before a second link reached `b`'s
+   running one the same way. `garden link` holds both agent sockets
+   while it runs, so a `garden load` beside it waits for the link's
+   end: load first, then link.
 5. The measurements, AGENTS.md, docs/concurrency.md 5.1 and 9.
-   Observable: acceptance 5 and 6.
+   Observable: acceptance 5 and 6. Done 2026-11-09. `apps/kvrbench`
+   writes 1,000 entries on an odd boot and 10 on an even one, exits on
+   the first two boots and stays after, so that four links give the
+   direct and the owner path at both distances; `apps/revision` and
+   `apps/revreader` give the snapshot's and the REVISION's cost.
+   docs/measurements.md "K4 step 5" has them: a direct pull of 1,000
+   entries in 36 ms and of 10 in 8 ms, through the owner's runtime 33
+   and 19 ms, a commit on one Garden a notice on the other's program 29
+   ms later, a snapshot a millisecond a block. The step also found the
+   replicator losing a commit that landed between its INSPECT and the
+   space's watch, a millisecond apart per space at boot: a space is now
+   looked at only once its watch is in place. `garden link -w` leaves the
+   agent sockets alone, so that a `garden load` runs beside the link.
 
 Each step builds and runs `apps/hello`. `cell/sys.h`'s flag, event, error
 and boot message kinds, the `sync` word, the exclusion rule in `sv` and
@@ -351,7 +409,9 @@ blast radius and get human review.
 Later, not in K4: the directory, so that a tree one Garden has reaches
 another that never ran its program; the lease, so that a raw space moves
 between Gardens; pushed deltas inside a round, so that a change travels
-without a walk; journaled pulls; the Pi's transport.
+without a walk; journaled pulls; the Pi's transport; a root hash in the
+store's meta page and a snapshot of the pages that differ, so that a
+watch costs no pool unit and a REVISION no 2 MiB read.
 
 ## 10) Decisions
 

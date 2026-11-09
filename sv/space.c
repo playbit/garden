@@ -244,6 +244,43 @@ int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     return h;
 }
 
+/* ---- The exclusion rule (docs/kvr.md 2) ------------------------------ */
+
+/* Whether the replicator has a writable window onto the space. */
+static int replicator_writes(uint32_t space) {
+    if (sv_replicator_cell == NULL) {
+        return 0;
+    }
+    uint32_t k = sv_replicator_cell->index;
+    for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
+        struct window* win = &windows[k][w];
+        if (win->unit != NONE && win->writable && units[win->unit].space == space) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Whether a live cell other than c holds a capability to the space. */
+static int held_by_other(const struct cell* c, uint32_t space) {
+    int64_t obj = object_find_space(space);
+    if (obj < 0) {
+        return 0;
+    }
+    for (uint32_t k = 0; k < sv_cell_count; k++) {
+        const struct cell* o = &sv_cells[k];
+        if (o == c || o->state == CELL_FREE || o->state == CELL_DONE) {
+            continue;
+        }
+        for (uint32_t i = 1; i < SYS_CAP_SLOTS; i++) { /* Bound: the table */
+            if (o->caps.slots[i].generation != 0 && o->caps.slots[i].object == (uint32_t)obj) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 int64_t space_op_open(struct cell* c, const struct sys_slot* s) {
     locked();
     if ((s->c | s->d | s->e | s->f) != 0) {
@@ -253,6 +290,9 @@ int64_t space_op_open(struct cell* c, const struct sys_slot* s) {
     int64_t  space = store_space_find(id);
     if (space < 0) {
         return SYS_E_INVALID;
+    }
+    if (c != sv_replicator_cell && replicator_writes((uint32_t)space)) {
+        return SYS_E_BUSY; /* the replicator writes it: no capability meanwhile (docs/kvr.md 2) */
     }
     return new_handle(c, (uint32_t)space);
 }
@@ -317,6 +357,10 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
         return SYS_E_FULL;
     }
     int writable = (cap->rights & SYS_RIGHT_WRITE) != 0;
+    if (writable && !snapshot && c == sv_replicator_cell && held_by_other(c, space)) {
+        return SYS_E_BUSY; /* a live cell holds it: the replicator writes it later (docs/kvr.md 2)
+                            */
+    }
     for (uint64_t i = 0; i < count; i++) {
         int64_t  err = 0;
         uint32_t u = snapshot ? unit_snapshot(space, (uint32_t)(first + i), &err)
@@ -668,6 +712,21 @@ static int64_t boot_space(
         sv_die("no room for the handle of a cell's heap or default store");
     }
     return handle;
+}
+
+/* sv_cell_start's check: the replicator writes the heap or the default
+ * store of the image at path (docs/kvr.md 2). */
+int space_boot_busy(const char* path) {
+    locked();
+    static const char heap_salt[] = "garden heap";
+    static const char store_salt[] = "garden store";
+    uint64_t          id[2];
+    derived_id(heap_salt, sizeof heap_salt, path, NULL, 0, id);
+    int64_t heap = store_space_find(id);
+    derived_id(store_salt, sizeof store_salt, path, NULL, 0, id);
+    int64_t store = store_space_find(id);
+    return (heap >= 0 && replicator_writes((uint32_t)heap))
+        || (store >= 0 && replicator_writes((uint32_t)store));
 }
 
 void space_heap(struct cell* c, const char* path, int fork) {
