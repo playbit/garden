@@ -365,10 +365,11 @@ Each step builds and runs `apps/hello`. `cell/sys.h`'s new boot message
 and `sv`'s port code are high blast radius and get human review.
 
 Later, not in K3: a **replicator cell** that holds the peer Channel and
-syncs a store the owner cell does not have open, which needs a reader in
-another cell, the mapping at the committed revision of docs/hypercell.md
-2; pushed deltas when a transaction commits, so that connected Gardens
-converge without a pull; journaled pulls that survive a dropped
+syncs every tree store of the Garden, whether its owner runs or not,
+which needs a reader in another cell, the mapping at the committed
+revision of docs/hypercell.md 2: that is K4, [docs/kvr.md](kvr.md).
+Further out: pushed deltas when a transaction commits, so that connected
+Gardens converge without a walk; journaled pulls that survive a dropped
 connection; the directory that says which Garden has which tree and the
 lease for raw spaces; the Pi's transport.
 

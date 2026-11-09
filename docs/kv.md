@@ -486,6 +486,11 @@ flowchart LR
   `garden link`; the engine sans-io in the owning cell; a pull one
   transaction, atomic; an empty root adopting the peer's tree on first
   contact.
+- **K4, the replicator**, is specified in [docs/kvr.md](kvr.md): the
+  reader in another cell that decision 8 asked for, a mapping at the
+  committed revision with an event when there is a newer one, and a
+  system cell that keeps every tree store in step with the peer's,
+  through the owner's runtime while the owner runs.
 
 ## 8) Acceptance, K1
 

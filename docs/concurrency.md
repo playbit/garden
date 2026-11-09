@@ -268,7 +268,7 @@ device the account is signed in to.
   a sans-io pair of state machines over a Channel; a replicator cell that
   syncs while the owner does not run waits for a reader in another cell.
   Built in K3: `apps/kvsync` syncs two Gardens' stores through `garden
-  link`.
+  link`. The replicator and the reader are K4, [kvr.md](kvr.md).
 - Whether a single-writer raw object's lease should be a capability (it
   probably should: holding the write capability is holding the lease).
 - How much of placement is automatic versus explicit ("run this on the Pi").
