@@ -85,6 +85,15 @@ if [ -f .clangd ]; then
   }
 fi
 
+# ---- format code ---------------------------------------------------------
+# Run clang-format when available and source is managed by git.
+# Note: check .git as any file, not just dir, to support worktrees.
+[ -e .git ] && command -v clang-format >/dev/null && {
+  _begin "tools/format.sh"
+  bash tools/format.sh
+  _end
+}
+
 # ---- the app language ----------------------------------------------------
 # lang/ is a Mac tool on the host's libc (docs/lang_plan.md 1): the host
 # clang, ASan and UBSan on, and its tests on every build, so that a compiler
@@ -141,15 +150,6 @@ _end "built _build/kvtstest ($(_filesize _build/kvtstest))"
 _begin "test _build/kvtstest"
 _build/kvtstest
 _end
-
-# ---- format code ---------------------------------------------------------
-# Run clang-format when available and source is managed by git.
-# Note: check .git as any file, not just dir, to support worktrees.
-[ -e .git ] && command -v clang-format >/dev/null && {
-  _begin "tools/format.sh"
-  bash tools/format.sh
-  _end
-}
 
 # ---- cell runtime --------------------------------------------------------
 # The runtime is built with -mgeneral-regs-only (no FP/SIMD in the runtime,
