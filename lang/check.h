@@ -14,19 +14,20 @@
 
 /* ---- limits ----------------------------------------------------------- */
 
-#define DEFS_MAX      (1u << 16)            /* definitions and variants of one program */
-#define NAMES_MAX     (1u << 17)            /* hash slots: at most half full */
-#define TYPES_MAX     (1u << 16)            /* distinct types of one program */
-#define SCOPE_MAX     4096u                 /* bindings visible at one point */
-#define GNODES_MAX    (1u << 16)            /* function instances and blocks */
-#define EDGES_MAX     (1u << 18)            /* calls between them */
-#define FRAMES_MAX    (PARSE_DEPTH_MAX + 1) /* a block is a nested expression */
-#define FN_VARS_MAX   8u                    /* type variables of one function */
-#define FN_PARAMS_MAX 32u                   /* parameters of one function */
-#define FN_BLOCKS_MAX 4u                    /* block parameters of one function */
-#define VARIANTS_MAX  256u                  /* variants of one enum, and arms of one match */
-#define SYS_MAX       64u                   /* builtins, lang/sys.c */
-#define TYPE_STR_MAX  256u                  /* a type in a message */
+#define DEFS_MAX       (1u << 16)            /* definitions and variants of one program */
+#define NAMES_MAX      (1u << 17)            /* hash slots: at most half full */
+#define TYPES_MAX      (1u << 16)            /* distinct types of one program */
+#define SCOPE_MAX      4096u                 /* bindings visible at one point */
+#define GNODES_MAX     (1u << 16)            /* function instances and blocks */
+#define EDGES_MAX      (1u << 18)            /* calls between them */
+#define FRAMES_MAX     (PARSE_DEPTH_MAX + 1) /* a block is a nested expression */
+#define FN_VARS_MAX    8u                    /* type variables of one function */
+#define FN_PARAMS_MAX  32u                   /* parameters of one function */
+#define PRINT_ARGS_MAX 32u                   /* arguments of one print, as a call's */
+#define FN_BLOCKS_MAX  4u                    /* block parameters of one function */
+#define VARIANTS_MAX   256u                  /* variants of one enum, and arms of one match */
+#define SYS_MAX        64u                   /* builtins, lang/sys.c */
+#define TYPE_STR_MAX   256u                  /* a type in a message */
 
 /* ---- types (lang/types.c) --------------------------------------------- */
 
@@ -281,6 +282,9 @@ int type_has_zero(struct checker* ck, uint32_t t);
 
 void     names_build(struct checker* ck);
 uint32_t names_lookup(struct checker* ck, uint32_t tok);
+/* Whether definition d is the prelude's (lang/lib/prelude.g), which is read
+ * after the program: its token lies past the program's bytes. */
+int      def_is_prelude(const struct checker* ck, uint32_t d);
 uint32_t scope_find(struct checker* ck, uint32_t tok);
 uint32_t scope_bind(struct checker* ck, uint8_t kind, uint32_t tok, uint32_t type, uint32_t node);
 uint32_t scope_bind_word(struct checker* ck, uint8_t kind, const char* word, uint32_t type);

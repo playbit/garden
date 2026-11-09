@@ -112,19 +112,27 @@ static int escape_value(char c) {
     }
 }
 
-/* A string literal as static data in A3's layout for an arr byte: a length
- * then the bytes (lang.md 2, "Types"), named by a pointer to its header as
- * every arr is. Decision: the data is static and writable, since the
- * literal is rooted in static data (lang/roots.c) and a view of it may be
- * written through until there is a read-only reference; a write changes
- * what the literal reads as from then on. */
-static void xstr(struct emitter* em, uint32_t n, char* out) {
-    const struct tok* tk = &em->ck->u->toks[at(em, n)->tok];
-    const char*       s = em->ck->u->src + tk->off + 1; /* inside the quotes */
-    uint32_t          len = tk->len - 2;
-    uint32_t          count = 0;
-    char              cb[CX_MAX];
-    ctype(em, type_new(em->ck, TY_ARR, TY_BYTE, 0), cb);
+uint32_t str_literal_tok(struct emitter* em, uint32_t n) {
+    const struct node* e = at(em, n);
+    if (e->kind == N_STR) {
+        return e->tok;
+    }
+    if (e->kind != N_NAME || em->ck->u->toks[e->tok].kind != T_UPPER) {
+        return 0;
+    }
+    uint32_t d = names_lookup(em->ck, e->tok);
+    if (d == 0 || em->ck->defs[d].kind != D_CONST || ty(em, em->ck->defs[d].type)->kind != TY_ARR) {
+        return 0;
+    }
+    return at(em, (uint32_t)em->ck->defs[d].value)->tok; /* its value is its literal */
+}
+
+/* The bytes a string token denotes, counted; an unknown escape is reported
+ * where it stands. */
+static uint32_t str_count(struct emitter* em, const struct tok* tk) {
+    const char* s = em->ck->u->src + tk->off + 1; /* inside the quotes */
+    uint32_t    len = tk->len - 2;
+    uint32_t    count = 0;
     for (uint32_t i = 0; i < len; i++) {
         if (s[i] == '\\') {
             if (i + 1 >= len || escape_value(s[i + 1]) < 0) {
@@ -136,27 +144,67 @@ static void xstr(struct emitter* em, uint32_t n, char* out) {
         }
         count++;
     }
-    uint32_t id = ++em->strings;
-    eline(
-        em,
-        "static struct { %s h; uint8_t b[%u]; } s%u = { { %u }, {",
-        cb,
-        count > 0 ? count : 1,
-        id,
-        count);
-    for (uint32_t i = 0, k = 0; i < len; i++, k++) {
+    return count;
+}
+
+/* The bytes of a string token as C initializers, 20 to a line, k counting
+ * them across the tokens of one literal of total bytes. */
+static void str_bytes(struct emitter* em, const struct tok* tk, uint32_t* k, uint32_t total) {
+    const char* s = em->ck->u->src + tk->off + 1;
+    uint32_t    len = tk->len - 2;
+    for (uint32_t i = 0; i < len && *k < total; i++, (*k)++) {
         int c = (uint8_t)s[i];
         if (s[i] == '\\' && i + 1 < len) {
             c = escape_value(s[i + 1]);
             i++;
         }
-        eprintf(em, "%s%d%s", k % 20 == 0 ? "    " : " ", c, i + 1 < len ? "," : "");
-        if (k % 20 == 19 || i + 1 >= len) {
+        eprintf(em, "%s%d%s", *k % 20 == 0 ? "    " : " ", c, *k + 1 < total ? "," : "");
+        if (*k % 20 == 19 || *k + 1 == total) {
             eput(em, "\n");
+        }
+    }
+}
+
+/* A string literal as static data in A3's layout for an arr byte: a length
+ * then the bytes (lang.md 2, "Types"), named by a pointer to its header as
+ * every arr is; the count literals n.. joined as one, which is what a
+ * print of literals alone writes (lang/ccall.c xprint). Decision: the
+ * data is static and writable, since the literal is rooted in static data
+ * (lang/roots.c) and a view of it may be written through until there is a
+ * read-only reference; a write changes what the literal reads as from
+ * then on. */
+void xstr_cat(struct emitter* em, uint32_t n, uint32_t count, char* out) {
+    const struct tok* toks = em->ck->u->toks;
+    uint32_t          total = 0;
+    uint32_t          k = 0;
+    uint32_t          a = n;
+    char              cb[CX_MAX];
+    ctype(em, type_new(em->ck, TY_ARR, TY_BYTE, 0), cb);
+    for (uint32_t i = 0; i < count && a != 0; i++, a = at(em, a)->next) {
+        uint32_t tk = str_literal_tok(em, a); /* the caller checked: a literal */
+        total += tk != 0 ? str_count(em, &toks[tk]) : 0;
+    }
+    uint32_t id = ++em->strings;
+    eline(
+        em,
+        "static struct { %s h; uint8_t b[%u]; } s%u = { { %u }, {",
+        cb,
+        total > 0 ? total : 1,
+        id,
+        total);
+    a = n;
+    for (uint32_t i = 0; i < count && a != 0; i++, a = at(em, a)->next) {
+        uint32_t tk = str_literal_tok(em, a);
+        if (tk != 0) {
+            str_bytes(em, &toks[tk], &k, total);
         }
     }
     eline(em, "} };");
     snprintf(out, CX_MAX, "(&s%u.h)", id);
+}
+
+static void xstr(struct emitter* em, uint32_t n, char* out) {
+    xstr_cat(em, n, 1, out);
 }
 
 /* ---- names, fields, indexes ------------------------------------------- */

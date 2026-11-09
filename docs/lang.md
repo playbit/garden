@@ -158,7 +158,7 @@ return e;  return e from outer;      the latter returns from an enclosing call, 
 assert c;               a fact the compiler may use and a check the program keeps
 panic "message";        ends the cell with a message, through SYS_OP_PANIC
 filter xs { it > 0; }   a trailing block is a function value; params: { a b => a + b; }
-print "n = " n "\n";    print is the one variadic builtin, statement only
+print "n = " n "\n";    print is the one variadic builtin, statement only: evaluates its arguments, then one WRITE
 trunc x                 the integer part of a float, toward zero
 int e  u32 e  float e   a number as another type, by the type's name; out of range ends the cell
 ```
@@ -262,10 +262,15 @@ block parameters, which is inlined at its one call site with its blocks
 inlined where it calls them. Integer arithmetic is checked with the
 compiler's overflow builtins, a divisor and every index are checked, and
 a failed check writes `<fn>:<statement> <what>` and takes the `brk #0`
-path `panic` takes, so the fault record names the site. `print` expands
-to the prelude's printers (`lang/lib/prelude.g`), which every program
-has; a string literal is static, writable data, and binding it copies it
-onto the binding's stack like any `arr`. A variable-size value (an `arr`,
+path `panic` takes, so the fault record names the site. `print`
+evaluates its arguments, then one `WRITE`: the prelude's printers
+(`lang/lib/prelude.g`), which every program has, format them into a
+buffer of one page in static data, which one `write` empties, a page at
+a time when the text is longer, so a `print` is one doorbell unless its
+text is longer than a page; a `print` of literals alone is a `write` of
+their one literal, joined at compile time, and is pushed as a literal's
+`write` is. A string literal is static, writable data, and binding it
+copies it onto the binding's stack like any `arr`. A variable-size value (an `arr`,
 a `vec`, a `packed` enum, anything holding one) lives at the base of its
 data stack (section 3) and is reached through a pointer to its fixed
 prefix: an `arr` or `vec` is its length, with the elements following it
@@ -796,8 +801,10 @@ fn worker work rchan int, done wchan int = {
   asleep, with exit status 2. `main` is the first coroutine and its
   return ends the cell with 0, as `exit` does. The same program prints
   the same lines on every run: nothing is iterated in address order, and
-  `print` writes each argument as it is evaluated, so a suspension inside
-  an argument lets another coroutine's output in between.
+  `print` evaluates every argument before it formats any, then writes
+  the text with one `WRITE`, so a suspension inside an argument happens
+  before anything is written and a `print`'s output is one piece, never
+  with another coroutine's inside it.
 
 ## 5) What the compiler proves and says
 

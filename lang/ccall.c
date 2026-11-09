@@ -2,8 +2,9 @@
  * A4): a function instance as a C call, an instance with block parameters
  * inlined at its one call site with the blocks inlined where it calls
  * them, the builtins, the sys surface over cell/sys.h through hcall, with
- * runs of pushed calls flushed by one doorbell, and print by expansion
- * into the prelude's functions (lang/lib/prelude.g). A variable-size
+ * runs of pushed calls flushed by one doorbell, and print as the prelude's
+ * printers filling one buffer that one write empties (lang/lib/prelude.g),
+ * or as one write of its literals (docs/lang_plan.md A6e). A variable-size
  * argument is a pointer to the caller's value, which the callee copies
  * onto the parameter's own stack at entry; a variable-size result is a
  * pointer to the value on the callee's stack, which the caller copies
@@ -289,8 +290,8 @@ static const char* sys_op_name(const char* name) {
     if (strcmp(name, "nop") == 0) {
         return "SYS_OP_NOP";
     }
-    if (strcmp(name, "write") == 0) {
-        return "SYS_OP_WRITE";
+    if (strcmp(name, "write") == 0 || strcmp(name, "print") == 0) {
+        return "SYS_OP_WRITE"; /* print: of literals alone, one write of their literal (xprint) */
     }
     if (strcmp(name, "exit") == 0) {
         return "SYS_OP_EXIT";
@@ -308,20 +309,27 @@ static const char* sys_op_name(const char* name) {
 }
 
 /* The slot's a and b for an op: a view's data and length, a code, a size,
- * a handle. */
+ * a handle; for a print, the one literal its arguments join into. */
 static void sys_slot_args(
     struct emitter* em, const char* name, uint32_t args_node, char* a, char* b) {
     char     v[CX_MAX];
     uint32_t arg = args_node;
+    uint32_t from;
     strcpy(a, "0");
     strcpy(b, "0");
     if (arg == 0) {
         return;
     }
-    xemit(em, arg, v);
-    if (strcmp(name, "write") == 0) {
+    if (strcmp(name, "print") == 0) {
+        xstr_cat(em, arg, count_list(em->ck, arg), v);
+        from = type_new(em->ck, TY_ARR, TY_BYTE, 0);
+    } else {
+        xemit(em, arg, v);
+        from = ntype(em, arg);
+    }
+    if (strcmp(name, "write") == 0 || strcmp(name, "print") == 0) {
         uint32_t view = type_new(em->ck, TY_VIEW, TY_BYTE, 0);
-        coerce(em, v, ntype(em, arg), view, v);
+        coerce(em, v, from, view, v);
         snprintf(a, CX_MAX, "(uint64_t)(uintptr_t)%s.data", v);
         snprintf(b, CX_MAX, "(uint64_t)%s.len", v);
         return;
@@ -377,16 +385,21 @@ static void xsys(struct emitter* em, const char* name, uint32_t n, char* out) {
 /* A string literal, or a string constant, whose every use is its literal
  * (lang/const.c): static data that stays until a flush. */
 static int is_str_literal(struct emitter* em, uint32_t n) {
-    const struct node* e = at(em, n);
-    if (e->kind == N_STR) {
-        return 1;
-    }
-    if (e->kind != N_NAME || em->ck->u->toks[e->tok].kind != T_UPPER) {
+    return str_literal_tok(em, n) != 0;
+}
+
+/* A print whose arguments are all such literals, which is one write of
+ * their one literal (xprint). */
+static int print_is_literal(struct emitter* em, uint32_t args) {
+    if (args == 0) {
         return 0;
     }
-    uint32_t d = names_lookup(em->ck, e->tok);
-    return d != 0 && em->ck->defs[d].kind == D_CONST
-        && ty(em, em->ck->defs[d].type)->kind == TY_ARR;
+    for (uint32_t a = args; a != 0; a = at(em, a)->next) {
+        if (!is_str_literal(em, a)) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 uint32_t sys_stmt(struct emitter* em, uint32_t n) {
@@ -413,8 +426,12 @@ uint32_t sys_stmt(struct emitter* em, uint32_t n) {
     }
     /* a pushed write's bytes must be in RAM until the flush: a literal is,
      * and a string constant is its literal (lang/const.c); a value on a
-     * data stack is not (g_write bounces it) */
+     * data stack is not (g_write bounces it), nor is print's buffer, which
+     * the next print refills, so a print is a write only of literals alone */
     if (strcmp(sys_at(s)->name, "write") == 0 && (e->b == 0 || !is_str_literal(em, e->b))) {
+        return 0;
+    }
+    if (strcmp(sys_at(s)->name, "print") == 0 && !print_is_literal(em, e->b)) {
         return 0;
     }
     return s;
@@ -445,8 +462,8 @@ static int loop_is_run(struct emitter* em, uint32_t n) {
     }
     for (uint32_t s = at(em, body)->b; s != 0; s = at(em, s)->next) {
         uint32_t k = sys_stmt(em, s);
-        if (k == 0 || strcmp(sys_at(k)->name, "write") == 0) {
-            return 0;
+        if (k == 0 || strcmp(sys_op_name(sys_at(k)->name), "SYS_OP_WRITE") == 0) {
+            return 0; /* a write, or a print of literals: a view argument */
         }
     }
     return 1;
@@ -492,59 +509,85 @@ uint32_t def_named(struct emitter* em, const char* name) {
     return 0;
 }
 
-/* One argument of print: a view or string through WRITE, a number or a
- * bool through the prelude's printer for its width class, widened in C
- * (Decision: printint for the signed, printuint for the unsigned,
- * printfloat for the floats, printbool; the widening is lossless and the
- * prelude needs no conversions). */
-static void print_arg(struct emitter* em, uint32_t a) {
-    uint32_t    t = ntype(em, a);
-    uint32_t    through = type_through(em->ck, t);
-    const char* fn = NULL;
-    const char* cast = "";
-    char        v[CX_MAX];
-    char        name[CX_MAX];
-    xemit(em, a, v);
-    if (ty(em, t)->kind == TY_REF && !varsize(em, through)) {
-        char tmp[CX_MAX];
-        snprintf(tmp, sizeof tmp, "(*%s)", v);
-        strcpy(v, tmp);
-    }
+/* The prelude's printer for an argument of print by its width class, with
+ * the C cast that widens to the printer's type, or NULL for a string or a
+ * view, which is appended as it is (Decision: printint for the signed,
+ * printuint for the unsigned, printfloat for the floats, printbool; the
+ * widening is lossless and the prelude needs no conversions). */
+static const char* print_fn(uint32_t through, const char** cast) {
+    *cast = "";
     switch (through) {
         case TY_INT:
         case TY_I8:
         case TY_I16:
-        case TY_I32:
-            fn = "printint";
-            cast = "(int64_t)";
-            break;
+        case TY_I32:   *cast = "(int64_t)"; return "printint";
         case TY_BYTE:
         case TY_U16:
         case TY_U32:
-        case TY_U64:
-            fn = "printuint";
-            cast = "(uint64_t)";
-            break;
+        case TY_U64:   *cast = "(uint64_t)"; return "printuint";
         case TY_FLOAT:
-        case TY_F32:
-            fn = "printfloat";
-            cast = "(double)";
-            break;
-        case TY_BOOL: fn = "printbool"; break;
-        default:      break;
+        case TY_F32:   *cast = "(double)"; return "printfloat";
+        case TY_BOOL:  return "printbool";
+        default:       return NULL;
     }
-    if (fn == NULL) {
-        uint32_t view = type_new(em->ck, TY_VIEW, TY_BYTE, 0);
-        coerce(em, v, t, view, v);
-        eline(em, "g_write(%s.data, %s.len);", v, v);
-        return;
-    }
+}
+
+/* A call of the prelude's function fn with the argument arg, "" for none. */
+static void prelude_call(struct emitter* em, const char* fn, const char* arg) {
+    char     name[CX_MAX];
     uint32_t d = def_named(em, fn);
     if (d == 0) {
         check_error(em->ck, 7, "Unresolved", "%s, which print expands to", fn);
         return;
     }
-    eline(em, "%s(%s%s);", inst_need(em, inst_of_def(em, d), name), cast, v);
+    eline(em, "%s(%s);", inst_need(em, inst_of_def(em, d), name), arg);
+}
+
+/* print a b c (lang.md 2 and 4): the arguments evaluated in order, each
+ * into a temporary as a call's are (args_emit), so that a suspension or a
+ * call inside a later one happens before anything is formatted and changes
+ * nothing an earlier one named; then each formatted into the prelude's
+ * buffer and one write of the text (lang/lib/prelude.g printflush), with
+ * no suspension point between, so the output is one piece. A print of
+ * literals alone is one write of their one literal, joined here
+ * (Decision: a static literal is the one form a pushed WRITE may name, so
+ * such a print joins a run as a write of a literal does, sys_stmt; the
+ * buffer, which the next print refills, could not be pushed). */
+static void xprint(struct emitter* em, uint32_t n) {
+    uint32_t    args = at(em, n)->b;
+    uint32_t    view = type_new(em->ck, TY_VIEW, TY_BYTE, 0);
+    const char* fns[PRINT_ARGS_MAX];
+    const char* casts[PRINT_ARGS_MAX];
+    char        vals[PRINT_ARGS_MAX][CX_MAX];
+    char        v[CX_MAX];
+    uint32_t    k = 0;
+    if (print_is_literal(em, args)) {
+        xstr_cat(em, args, count_list(em->ck, args), v);
+        coerce(em, v, type_new(em->ck, TY_ARR, TY_BYTE, 0), view, v);
+        eline(em, "g_write(%s.data, %s.len);", v, v);
+        return;
+    }
+    for (uint32_t a = args; a != 0 && k < PRINT_ARGS_MAX; a = at(em, a)->next, k++) {
+        uint32_t t = ntype(em, a);
+        uint32_t through = type_through(em->ck, t);
+        fns[k] = print_fn(through, &casts[k]);
+        xemit(em, a, v);
+        if (fns[k] == NULL) {
+            coerce(em, v, t, view, v);
+            temp_init(em, view, v, vals[k]);
+            continue;
+        }
+        if (ty(em, t)->kind == TY_REF) {
+            snprintf(vals[k], CX_MAX, "(*%s)", v);
+            strcpy(v, vals[k]);
+        }
+        temp_init(em, through, v, vals[k]);
+    }
+    for (uint32_t i = 0; i < k; i++) {
+        snprintf(v, sizeof v, "%s%s", casts[i], vals[i]);
+        prelude_call(em, fns[i] != NULL ? fns[i] : "printbytes", v);
+    }
+    prelude_call(em, "printflush", "");
 }
 
 /* ---- conversions ----------------------------------------------------------- */
@@ -653,11 +696,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
     char                  init[CX_MAX + 96];
     out[0] = 0;
     switch (bi->special) {
-        case SB_PRINT:
-            for (uint32_t a = args; a != 0; a = at(em, a)->next) {
-                print_arg(em, a);
-            }
-            return;
+        case SB_PRINT:   xprint(em, n); return;
         case SB_PUSH:    xpush(em, n, out); return;
         case SB_TRIM:    xtrim(em, n); return;
         case SB_CHANNEL: xchannel(em, n, out); return;

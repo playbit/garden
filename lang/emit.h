@@ -265,6 +265,12 @@ void emit_loop(struct emitter* em, uint32_t n, int pushed);
  * type, init is a pointer to the value copied onto the local's stack. */
 void declare_local(
     struct emitter* em, uint32_t tok, const char* word, uint32_t type, const char* init, int mut);
+/* The token of a string literal, or of the literal a string constant names
+ * (lang/const.c), or 0 when n is neither. */
+uint32_t str_literal_tok(struct emitter* em, uint32_t n);
+/* The count literals n.. (string literals and string constants) as one
+ * static arr byte; out names a pointer to its header. */
+void xstr_cat(struct emitter* em, uint32_t n, uint32_t count, char* out);
 /* Converts value s of type from to the type to, with the implicit
  * conversions of lang.md 2, into out. */
 void coerce(struct emitter* em, const char* s, uint32_t from, uint32_t to, char* out);

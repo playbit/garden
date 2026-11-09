@@ -9,6 +9,11 @@
 
 /* ---- the top-level table ---------------------------------------------- */
 
+int def_is_prelude(const struct checker* ck, uint32_t d) {
+    const struct unit* u = ck->u;
+    return u->toks[ck->defs[d].tok].off >= u->user_len;
+}
+
 static uint32_t str_hash(const char* s, uint32_t len) {
     uint32_t h = 2166136261u;
     for (uint32_t i = 0; i < len; i++) {

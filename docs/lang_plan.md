@@ -119,7 +119,7 @@ milestones.
 
 ```mermaid
 flowchart LR
-  A1["A1 front end, renderer"] --> A2["A2 checker"] --> A3["A3 stacks and roots"] --> A4["A4 C emission, hello"] --> A5["A5 growable values"] --> A6["A6 coroutines, channels in a cell"] --> A6b["A6b handles, stacks per coroutine, any value sent"] --> A6c["A6c the second app#59; the boot channel, bytes"] --> A6d["A6d zero defaults, constants"] --> A7["A7 actors across cells"] --> A9["A9 raw, the runtime in the language"]
+  A1["A1 front end, renderer"] --> A2["A2 checker"] --> A3["A3 stacks and roots"] --> A4["A4 C emission, hello"] --> A5["A5 growable values"] --> A6["A6 coroutines, channels in a cell"] --> A6b["A6b handles, stacks per coroutine, any value sent"] --> A6c["A6c the second app#59; the boot channel, bytes"] --> A6d["A6d zero defaults, constants"] --> A6e["A6e print, one WRITE"] --> A7["A7 actors across cells"] --> A9["A9 raw, the runtime in the language"]
   B1["B1 data stacks in cell/"] --> A5
   B2["B2 mailbox Channels, SPAWN"] --> A7
   M2["M2 persistent blocks"] --> A8["A8 persistent roots"]
@@ -598,6 +598,71 @@ Nothing under `cell/` or `sv/` changed, no hot path moved.
   was byte for byte the same under the new compiler.
 - **Deletes:** the "a construction gives every field" decision in
   `lang/call.c` and the construction-and-constant question of lang.md 8.
+
+### A6e print builds one buffer and writes it once
+
+Done 2026-11-09. The finding of A6d, closed: `print` wrote each argument
+with a `WRITE` of its own, and a printer wrote a sign and then its
+digits, so a line of a dozen arguments cost a dozen doorbells and a
+string constant in front of a message cost one more than the literal it
+replaced. Nothing under `cell/` or `sv/` changed.
+
+- **Builds:** `print a b c;` evaluates its arguments in order, each into
+  a temporary as a call's are, so a suspension or a call inside a later
+  one happens before anything is formatted and changes nothing an earlier
+  one named; then the prelude's printers format each into `printbuf`, a
+  `fix` of one page in static data (`lang/lib/prelude.g`: `PRINT_PAGE`,
+  `printbyte`, `printbytes`, `printflush`), a string or view appended as
+  it is, and `printflush` writes the filled part with one `write`: one
+  `WRITE` and one doorbell for the whole `print`, straight from RAM, with
+  no suspension point between the last argument and the write, so the
+  output is one piece and never has another coroutine's inside it. A text
+  longer than a page is written a page at a time as the buffer fills, a
+  loop bounded by its length; nothing is lost or cut. A `print` of
+  literals alone, string literals and string constants, is one `write` of
+  their one literal, joined by the emitter (`lang/cexpr.c` `xstr_cat`), so
+  it is pushed in a run as a literal's `write` is (`lang/ccall.c`
+  `sys_stmt`), and a string constant in front of a message costs nothing.
+  A `print` takes at most 32 arguments, as a call does (`E009`), since
+  the emitter holds them in a table (`PRINT_ARGS_MAX`).
+- **Observable:** `lang/test/build_print.g`: every printer's type, an int
+  through a `ref`, a literal, a constant, a view and an `arr`; a `print`
+  whose argument suspends, so the other coroutine's line is out whole
+  before anything of it is written; a line of 4,207 bytes in two
+  `WRITE`s; two prints of literals alone pushed with one doorbell; 12
+  exits on the image, where the same program cost 80 under A6d.
+  `apps/clicker.g` begins its message lines with `CLICKER`; beside the
+  compositor on `apps/clicker.input` it prints the transcript it printed
+  before and its frames hash the same, on two boots, with 530 exits for
+  674. `apps/hello.g` 1,001,011 exits for 1,001,035, `apps/pingpong.g` 5
+  for 16, `apps/fetch.g` 6 for 14, `apps/actors.g` 9 for 12, every line
+  the same.
+- **Measured:** docs/measurements.md, "lang A6e": the exit counts, the
+  clicker's transcript and hashes unchanged on two boots, hello's sync
+  and batched numbers before and after with the C hello on the same
+  image, since the ring code is unchanged.
+- **Decisions, in brief** (each marked in the code): the buffer is a
+  page, `SYS_PAGE_SIZE`, since one `WRITE` carries up to a page from RAM
+  and `cell_write` bounces more through a page anyway, and a fixed-size
+  global is static data in RAM, so the write takes its address straight;
+  a print of literals alone is a static literal, the one form a pushed
+  `WRITE` may name, where the buffer, which the next print refills, could
+  not be pushed; the prelude's globals are declared unused for C, since a
+  program that never prints has no use of print's buffer, and a program's
+  own global stays as it was; the prelude test of `lang/stacks.c` and
+  `lang/co.c`, needed a third time, is one function, `def_is_prelude`.
+- **Findings:** the language said the buffer as it stands: a `const` for
+  the page, a `fix` global for the bytes, an `int` global for the fill,
+  three short functions; nothing was emitted in C for it. A fixed-size
+  global the program never names is an unused C static under `-Werror`,
+  which a program's own global is too (a clang error on generated C
+  rather than a diagnostic of the language's own); the prelude's are
+  marked, the program's left for a later step. Every cell's start costs
+  two doorbells before its first op, which an empty `main` shows (3
+  exits), so a program's count is its ops plus two.
+- **Deletes:** the per-argument writes of `lang/ccall.c` (`print_arg`),
+  the prelude's `write`s of a sign, a dot, digits and the bools, and the
+  two private copies of the prelude test.
 
 ### B2 Mailbox Channels and SPAWN
 

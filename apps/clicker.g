@@ -1,5 +1,5 @@
 -- apps/clicker.g: the twin of apps/clicker.c (docs/m5.md 6), the second app
--- in the language (docs/lang_plan.md A6c, A6d). A compositor client: twelve
+-- in the language (docs/lang_plan.md A6c, A6d, A6e). A compositor client: twelve
 -- rects that ask for input in a tile; a click turns one on or off, and a
 -- text line under them says which was clicked last and when, from the
 -- message's time. Every pointer and key message it gets is printed, so
@@ -218,7 +218,7 @@ fn keyword v u32 -> view byte = if v == KEY_DOWN then " down" else if v == KEY_U
 fn pointer ring view byte, p Pointer = {
   if pointers == 0 then first = p.time;
   pointers = pointers + 1;
-  print "clicker: pointer " (what p.what) " node " p.node " at " p.x "," p.y;
+  print CLICKER "pointer " (what p.what) " node " p.node " at " p.x "," p.y;
   if p.what == POINTER_DOWN || p.what == POINTER_UP then print " button " p.button;
   if p.what == POINTER_WHEEL then print " steps " p.value;
   print ", t " (p.time / 1000000) " ms\n";
@@ -231,7 +231,7 @@ fn pointer ring view byte, p Pointer = {
 };
 fn key k Key = {
   keys = keys + 1;
-  print "clicker: key " k.code (keyword k.value) " for node " k.node "\n";
+  print CLICKER "key " k.code (keyword k.value) " for node " k.node "\n";
 };
 -- The runtime's font as a resource (docs/m4.md 5.2): 95 cells of 8 x 16
 -- for code points 32 to 126 in a row, a glyph of 5 x 9 drawn in each one

@@ -368,12 +368,6 @@ static void root_needs(struct co* co) {
     }
 }
 
-/* Whether a definition is the prelude's, which the report leaves out. */
-static int is_prelude(const struct co* co, uint32_t d) {
-    const struct unit* u = co->ck->u;
-    return u->toks[co->ck->defs[d].tok].off >= u->user_len;
-}
-
 /* One line per instance and block that suspends, and one per root go
  * starts, with the root's stack need (lang.md 5): "suspends fn fetch need
  * 2", or "go fn square need 0" for a root that never suspends, whose
@@ -386,7 +380,7 @@ static void report(struct co* co, FILE* out) {
             continue;
         }
         uint32_t d = ck->gnodes[g].kind == G_FN ? ck->gnodes[g].def : co->st->ginfo[g].bdef;
-        if (d == 0 || is_prelude(co, d)) {
+        if (d == 0 || def_is_prelude(ck, d)) { /* the prelude's are left out */
             continue;
         }
         fputs(co->suspends[g] ? "suspends " : "go ", out);

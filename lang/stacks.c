@@ -662,13 +662,6 @@ void report_name(struct stacks* st, FILE* out, uint32_t g) {
     }
 }
 
-/* Whether a definition is the prelude's (lang/lib/prelude.g), which the
- * report leaves out: it is the same in every program. */
-static int is_prelude(const struct stacks* st, uint32_t d) {
-    const struct unit* u = st->ck->u;
-    return u->toks[st->ck->defs[d].tok].off >= u->user_len;
-}
-
 /* One line per item: the count, each global and root on a stack, each
  * instance and block with its stacks and what is on them (lang.md 5).
  * Decision: an instance is named by its function, each type variable's
@@ -678,7 +671,7 @@ static void report(struct stacks* st, FILE* out) {
     struct checker* ck = st->ck;
     fprintf(out, "stacks %u\n", st->count);
     for (uint32_t d = 1; d < ck->def_count; d++) {
-        if (st->global_stack[d] != NO_STACK && !is_prelude(st, d)) {
+        if (st->global_stack[d] != NO_STACK && !def_is_prelude(ck, d)) {
             uint32_t tok = ck->defs[d].tok;
             fprintf(
                 out,
@@ -694,7 +687,8 @@ static void report(struct stacks* st, FILE* out) {
         if (!gi->walked) {
             continue; /* a declaration, or a block never walked */
         }
-        if (is_prelude(st, ck->gnodes[g].kind == G_FN ? ck->gnodes[g].def : gi->bdef)) {
+        /* the prelude's are the same in every program */
+        if (def_is_prelude(ck, ck->gnodes[g].kind == G_FN ? ck->gnodes[g].def : gi->bdef)) {
             continue;
         }
         report_name(st, out, g);

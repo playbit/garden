@@ -461,6 +461,17 @@ static uint32_t call_builtin(
             if (!(flags & X_STMT)) {
                 check_error(ck, 8, "Type", "print is a statement");
             }
+            if (count_list(ck, args) > PRINT_ARGS_MAX) {
+                /* the emitter holds them in a table (lang/ccall.c xprint) */
+                check_error(
+                    ck,
+                    9,
+                    "Arity",
+                    "print takes at most %u arguments, got %u",
+                    PRINT_ARGS_MAX,
+                    count_list(ck, args));
+                return TY_UNIT;
+            }
             for (uint32_t a = args; a != 0; a = at(ck, a)->next) {
                 uint32_t t = check_expr(ck, a, 0, 0, NULL);
                 if (t != TY_ERR && !is_printable(ck, t)) {

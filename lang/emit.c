@@ -1036,11 +1036,15 @@ static void emit_globals(struct emitter* em) {
             }
             continue;
         }
+        /* Decision: the prelude's globals, print's buffer, are declared
+         * unused for C, since a program that never prints has no use of
+         * them; a program's own global stays as it was. */
         ebuf_printf(
             &em->decls,
-            "static %s gv_%s;\n",
+            "static %s gv_%s%s;\n",
             ctype(em, def->type, cb),
-            tok_cstr(em, def->tok, name));
+            tok_cstr(em, def->tok, name),
+            def_is_prelude(ck, d) ? " __attribute__((unused))" : "");
         if (g->b != 0) {
             ck->stmt = 1;
             xemit(em, g->b, v);
