@@ -5,7 +5,7 @@ Status: plan, 2026-11-09; S1 and S2 done 2026-11-10. The design is
 where each step stands. A step is one pull request. A step that changes
 `cell/sys.h`, `sv` or a stored format settles its shapes and numbers in
 a note in its pull request before any code, as docs/m1.md did for M1.
-Like the specification, this file lives on the development branch and
+Like the specification, this file is here while its steps land and
 goes with the last step, G4.
 
 ## Where it stands
@@ -13,7 +13,7 @@ goes with the last step, G4.
 | step | what | needs | state | pull request |
 |---|---|---|---|---|
 | S1 | init holds the roles | | done | [rsms/garden#41](https://github.com/rsms/garden/pull/41) |
-| S2 | the image cache and start by hash | S1 | done; a second review round's fixes follow | [rsms/garden#48](https://github.com/rsms/garden/pull/48), with [rsms/garden#47](https://github.com/rsms/garden/pull/47) for `lib/kv.c` |
+| S2 | the image cache and start by hash | S1 | done | [rsms/garden#48](https://github.com/rsms/garden/pull/48), and what its reviews found in [#50](https://github.com/rsms/garden/pull/50), [#53](https://github.com/rsms/garden/pull/53) and [#55](https://github.com/rsms/garden/pull/55); in `lib/kv.c`, [#47](https://github.com/rsms/garden/pull/47) and [#49](https://github.com/rsms/garden/pull/49) |
 | S3 | the boot space, restart and the way back | S2 | not started | |
 | L1 | namespaces and files | | not started | |
 | L2 | the two hashes | L1 | not started | |

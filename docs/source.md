@@ -1,14 +1,17 @@
 # The source graph, and a Garden that runs its own source
 
-Status: specification, 2026-11-09, first version; nothing of it is built.
-It comes out of a design conversation with Rasmus the same day. It
+Status: specification, 2026-11-09, first version. Two steps of its plan
+are built as of 2026-11-10: init (section 8, but for the root function
+in the language) and the image cache with start by hash (section 9, but
+for the boot space, restart and the way back). Nothing else is.
+It comes out of a design conversation with Rasmus on 2026-11-09. It
 replaces [docs/lang.md](lang.md) section 6 and step A10 of
 [docs/lang_plan.md](lang_plan.md), brings forward half of the "toolchain
-cell" of [docs/project.md](project.md) section 6, and moves out of `sv`
-the roles that `compositor=`, `gateway=`, `replicator=` and `peer=` give
-today (docs/m4.md, docs/m6.md, docs/kvr.md, docs/kvts.md). The order of
-work, and its state, is in [docs/source_plan.md](source_plan.md). This
-file is a specification on a development branch: each step lifts what it
+cell" of [docs/project.md](project.md) section 6, and moved out of `sv`
+the roles that `compositor=`, `gateway=`, `replicator=` and `peer=` gave
+(docs/m4.md, docs/m6.md, docs/kvr.md, docs/kvts.md). The order of work,
+and its state, is in [docs/source_plan.md](source_plan.md). This file is
+a specification whose steps are still landing: each step lifts what it
 ships into the permanent documents, and the file goes with the last.
 Section 12 lists the decisions and who made each.
 
