@@ -375,8 +375,11 @@ of entry, told apart by the key's first byte:
 | `0x69` (`i`) and the image's hash, 33 bytes | the entry below |
 | `0x70` (`p`) and a name of 1 to 240 bytes, no NUL | a pinned hash, 32 bytes |
 
-The hash is SHA-256 of the image's bytes, unkeyed. A pin may name a hash
-the cache does not hold. The entry:
+The hash is SHA-256 of the image's bytes, unkeyed. Pins are written
+only by a person's or an agent's PIN and deleted by UNPIN; a start pins
+nothing. A store holds 64 pins at most: init refuses a 65th, and a store
+with more is not one init wrote, which init's collection and listing
+refuse. A pin may name a hash the cache does not hold. The entry:
 
 | offset | size | field | contents |
 |---|---|---|---|
@@ -392,15 +395,26 @@ replaces an entry under its hash unless the entry holds those bytes. An
 entry whose version, flags or size is not as the table says is not one
 of this version: init does not list or start it, and a collection
 deletes it whatever names its hash, with every entry no pin names and
-no running cell was started from. A later version of the entry, with the toolchain id and the
-programs an image starts of docs/source.md 9, takes the next version
-number. The cache is capped at 32 blocks in use of the store, about 64
-MiB: before every put or delete init makes on a request, a store at the
-cap is collected, which compacts it, and the write is refused when that
-leaves it at the cap. A push, a pin and an unpin change the store in memory only;
-init commits the store's space, without `SYNC`, at the end of a
-collection and at a halt when anything changed since. The cache is
-derived from images that exist elsewhere, so a crash or a killed VM
-loses what was pushed or pinned since the last halt or collection, and
-costs a push again. S3 commits with `SYNC` where a root is staged, the
-first thing in this store that must not be lost.
+no running cell was started from, the newest build of an app that has
+exited included; a load pushes it again. A later version of the entry,
+with the toolchain id and the programs an image starts of
+docs/source.md 9, takes the next version number.
+
+The cache is capped at 32 blocks in use of the store, about 64 MiB. The
+cap refuses the writes that add, a push and a pin: at the cap init
+collects, which compacts the store, when something may have become
+garbage since the last collection (a push that stored, a pin moved or
+deleted, a cell started from the cache that ended), and refuses the
+write when the store is still at the cap; the hash the request is about
+is kept by that collection. A delete, an unpin or the drop of a corrupt
+entry, is never refused: the store may grow to 256 blocks, a delete
+needs a page, and it is what makes room, so a cache full of pinned
+images is shrunk by unpinning and collecting.
+
+A push, a pin and an unpin change the store in memory only; init commits
+the store's space, without `SYNC`, at the end of a collection and at a
+halt or its own exit when anything changed since. The cache is derived
+from images that exist elsewhere, so a crash or a killed VM loses what
+was pushed or pinned since the last halt or collection, and costs a push
+again. S3 commits with `SYNC` where a root is staged, the first thing in
+this store that must not be lost.

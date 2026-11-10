@@ -434,7 +434,7 @@ anywhere: no packages, no init system, no shell inside the image.
   into init's image cache, kept in init's store from boot to boot and
   named by the SHA-256 of its bytes, which it prints; docs/source.md 9,
   docs/store.md), `start <hash> <label> [client]` (a cell from the
-  cache under the label, without a reboot, which pins `app/<label>`;
+  cache under the label, without a reboot, pinning nothing;
   `stop <cell>` ends it, a fault ends only its cell), `images` (the
   cache and its pins), `pin <name> <hash>`, `unpin <name>`, `collect`
   (every image no pin and no running cell keeps, deleted), `load

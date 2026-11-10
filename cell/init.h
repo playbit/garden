@@ -25,16 +25,20 @@
 
 #define INIT_START 1   /* CELL_START of the cached image hash under name, a client of */
                        /* the compositor with SYS_CELL_CLIENT, an owner under a replicator, */
-                       /* as at boot; app/<name> pinned to hash first. The cell's index; */
-                       /* SYS_E_INVALID for a system cell's name, KV_E_CORRUPT for an */
-                       /* entry whose bytes are not the hash's (deleted) */
+                       /* as at boot; it pins nothing. The cell's index; SYS_E_INVALID */
+                       /* for a system cell's name or one with '#', KV_E_CORRUPT for an */
+                       /* entry whose bytes are not the hash's (deleted), SYS_E_FULL with */
+                       /* no slot or every image object in use */
 #define INIT_STOP 2    /* CELL_STOP of cell, unless it is the compositor, the gateway or */
                        /* the replicator: SYS_E_INVALID */
 #define INIT_HALT 3    /* HALT: the run ends */
 #define INIT_PUSH 4    /* the size bytes in the gateway's object into the cache, the hash */
-                       /* in the reply: 0 stored, 1 held already, byte for byte */
-#define INIT_PIN     5 /* name pinned to hash, which need not be cached: 0 */
-#define INIT_UNPIN   6 /* the pin name deleted: 0, or INIT_E_NOIMAGE for no such pin */
+                       /* in the reply: 0 stored, 1 held already, byte for byte; SYS_E_FULL */
+                       /* at the cache's cap */
+#define INIT_PIN 5     /* name pinned to hash, which need not be cached: 0; SYS_E_FULL for */
+                       /* a 65th pin or at the cache's cap. Pins are only PIN's */
+#define INIT_UNPIN 6   /* the pin name deleted: 0, or INIT_E_NOIMAGE for no such pin; never */
+                       /* refused by the cap */
 #define INIT_IMAGES  7 /* the listing into init's object: the count of images */
 #define INIT_COLLECT 8 /* mark and sweep of the cache, then a compaction: the count deleted */
 
@@ -49,7 +53,7 @@
  * image comes in, and a listing of 21,000 images. */
 #define INIT_TRANSFER_SIZE 0x100000
 /* A pin's name: 1 to 240 bytes, so that its key, 'p' and the name, fits
- * KV_KEY_MAX with room, and app/ and a cell's name fit it. */
+ * KV_KEY_MAX with room. A store holds 64 pins at most (docs/store.md). */
 #define INIT_PIN_NAME_MAX 240
 
 struct init_request {
@@ -92,7 +96,6 @@ _Static_assert(sizeof(struct init_request) == 304, "a request to init is 304 byt
 _Static_assert(sizeof(struct init_reply) == 48, "init's reply is 48 bytes");
 _Static_assert(sizeof(struct init_image) == 48, "a listed image is 48 bytes");
 _Static_assert(sizeof(struct init_pin) == 280, "a listed pin is 280 bytes");
-_Static_assert(SYS_BOOT_PATH_MAX + 4 <= INIT_PIN_NAME_MAX, "app/ and a cell's name fit a pin's");
 _Static_assert(1 + INIT_PIN_NAME_MAX <= KV_KEY_MAX, "a pin's key fits the store's");
 
 #endif /* CELL_INIT_H */

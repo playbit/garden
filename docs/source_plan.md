@@ -1,6 +1,6 @@
 # Implementing the source graph and boot by hash
 
-Status: plan, 2026-11-09; S1 done 2026-11-10, S2 started. The design is
+Status: plan, 2026-11-09; S1 and S2 done 2026-11-10. The design is
 [docs/source.md](source.md); this file is the order it gets built in and
 where each step stands. A step is one pull request. A step that changes
 `cell/sys.h`, `sv` or a stored format settles its shapes and numbers in
@@ -13,7 +13,7 @@ goes with the last step, G4.
 | step | what | needs | state | pull request |
 |---|---|---|---|---|
 | S1 | init holds the roles | | done | [rsms/garden#41](https://github.com/rsms/garden/pull/41) |
-| S2 | the image cache and start by hash | S1 | built and measured; in review | |
+| S2 | the image cache and start by hash | S1 | done; a second review round's fixes follow | [rsms/garden#48](https://github.com/rsms/garden/pull/48), with [rsms/garden#47](https://github.com/rsms/garden/pull/47) for `lib/kv.c` |
 | S3 | the boot space, restart and the way back | S2 | not started | |
 | L1 | namespaces and files | | not started | |
 | L2 | the two hashes | L1 | not started | |
@@ -22,7 +22,7 @@ goes with the last step, G4.
 | G1 | the source cell | L3, S1 | not started | |
 | G2 | building through the host | G1, S2 | not started | |
 | G3 | the loop, end to end | G2, S3, L4 | not started | |
-| G4 | the root function in the language | G3, lang_plan.md A7 | not started | |
+| G4 | the root function in the language | G3 (lang_plan.md A7 is done) | not started | |
 
 ```mermaid
 flowchart LR

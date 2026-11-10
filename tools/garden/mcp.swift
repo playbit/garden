@@ -202,9 +202,10 @@ let tools: [Tool] = [
          properties: ["image": prop("string", "the image, relative to the repository")], required: ["image"], readOnly: false),
     Tool(name: "garden_start",
          description: "Start a cell from an image in the cache by its hash, under a label: the label names the cell, its heap and its "
-             + "default store, so that two starts under one label share them, and the pin app/<label> moves to the hash. client true "
-             + "makes it a client of the compositor and the result names its first frame. A hash the cache does not hold is refused, "
-             + "and so is a label a system cell runs under (init, the compositor, the gateway).",
+             + "default store, so that two starts under one label share them; it pins nothing, and a running cell keeps its image. "
+             + "client true makes it a client of the compositor and the result names its first frame. A hash the cache does not hold "
+             + "is refused, and so is a label with # or one a system cell runs under (init, the compositor, the gateway, the "
+             + "replicator, the peer cell).",
          properties: ["hash": prop("string", "64 hexadecimal digits, from garden_push or garden_images"),
                       "label": prop("string", "the cell's name, 1 to 231 bytes"),
                       "client": prop("boolean", "a client of the compositor; false by default"),
@@ -216,7 +217,7 @@ let tools: [Tool] = [
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_pin",
          description: "Pin a hash under a name, 1 to 240 bytes, so that a collection keeps the image; the hash need not be cached. "
-             + "A start pins app/<label> itself.",
+             + "Pins are made only here, 64 at most; an image no pin names and no cell runs is what a collection deletes.",
          properties: ["name": prop("string", "the pin's name"), "hash": prop("string", "64 hexadecimal digits")],
          required: ["name", "hash"], readOnly: false),
     Tool(name: "garden_unpin",

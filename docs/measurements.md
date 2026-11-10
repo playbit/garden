@@ -2360,6 +2360,13 @@ against 7,591 to 15,247; an image loaded before 7,066 to 12,278 against
 more than above, the megabyte object in place of one of the image's
 size; the rest is inside what the machine's state moved main by.
 
+After the second review round (a start pins nothing; a collection at the
+cap runs only when something may have become garbage), three boots: the
+first load of a boot 10,193 to 11,730 µs, a start by hash on a hit
+2,730 µs where it took 3.8 to 4.2 ms with the pin's write. A collection
+at the cap, with 31 images of a megabyte in a 64 MiB store, takes 83 to
+87 ms to delete one and compact.
+
 ## 2026-11-10, K1, a page left empty by a delete goes from its parent
 
 docs/kv.md 2: a delete that empties a page now takes it out of its

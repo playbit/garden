@@ -64,11 +64,9 @@ struct pending {
     uint32_t incarnation; /* its own cell's */
     uint32_t waits;       /* the incarnation whose EXITED it waits for */
     uint32_t flags;
-    uint32_t object;  /* 1 + the image object it was started from (below) */
-    uint32_t had_pin; /* app/<name> named old_pin before this start moved it */
-    uint8_t  old_pin[32];
-    int64_t  e0; /* the compositor's end of a client's Channel, or 0 */
-    int64_t  o1; /* the replicator's end of an owner's Channel, or 0 */
+    uint32_t object; /* 1 + the image object it was started from (below) */
+    int64_t  e0;     /* the compositor's end of a client's Channel, or 0 */
+    int64_t  o1;     /* the replicator's end of an owner's Channel, or 0 */
     char     name[SYS_BOOT_PATH_MAX];
 };
 static struct pending pending[PENDING_MAX];
@@ -362,6 +360,7 @@ static void roles(void) {
 #define SYSTEM_NAMES 5
 static char                    system_names[SYSTEM_NAMES][SYS_BOOT_PATH_MAX];
 static struct sys_inspect_cell inspect_cells[SYS_CELLS_MAX];
+static uint32_t                self_slot; /* init's own, from the same INSPECT */
 
 static void system_labels(void) {
     int64_t n = hcall(
@@ -376,6 +375,7 @@ static void system_labels(void) {
         fail("INSPECT of the cells at boot");
     }
     memcpy(system_names[0], inspect_cells[0].name, sizeof inspect_cells[0].name);
+    self_slot = inspect_cells[0].index;
     int64_t r[4] = { compositor, gateway, peer_cell, replicator };
     for (uint32_t i = 0; i < 4; i++) {
         if (r[i] != NONE) {
@@ -384,8 +384,17 @@ static void system_labels(void) {
     }
 }
 
+/* Init's name as INSPECT gives it fills its field when the name is that
+ * long or longer: init cannot see the rest, so a label that begins with
+ * those bytes is refused. Every other name is whole, and compared exactly. */
 static int system_label(const char* name) {
     uint64_t n = length(name, SYS_BOOT_PATH_MAX);
+    uint64_t seen = sizeof inspect_cells[0].name - 1;
+    if (length(system_names[0], SYS_BOOT_PATH_MAX) == seen && n >= seen
+        && memcmp(system_names[0], name, seen) == 0)
+    {
+        return 1;
+    }
     for (uint32_t i = 0; i < SYSTEM_NAMES; i++) {
         if (system_names[i][0] != 0 && length(system_names[i], SYS_BOOT_PATH_MAX) == n
             && memcmp(system_names[i], name, n) == 0)
@@ -560,24 +569,32 @@ _Static_assert(INIT_IMAGE_MAX <= INIT_TRANSFER_SIZE, "an image fits the transfer
 
 /* The cache's cap: 64 MiB of the store in use, about 500 images of today's
  * size, well under the 512 MiB a store may grow to, since a store is mapped
- * whole. It bounds every write init makes on a request (room): with this
- * many blocks in use, init collects, which compacts, and refuses the write
- * when that leaves the store at the cap. A write takes at most one block
- * more (docs/kv.md 3, room), and the store may grow past the cap for a
- * compaction's copy, so a compaction always has room. */
+ * whole. It bounds the writes that add, a push and a pin (room): with this
+ * many blocks in use, init collects, which compacts, when something may
+ * have become garbage since the last collection, and refuses the write
+ * when the store is still at the cap. A delete, an unpin or the drop of a
+ * corrupt entry, is never refused by the cap: it needs a page, the store
+ * may grow to 256 blocks, and it is what makes room. A write takes at most
+ * one block more (docs/kv.md 3, room), and the store may grow past the cap
+ * for a compaction's copy, so a compaction always has room. */
 #define IMAGE_CACHE_BLOCKS 32
-/* Pins: an app per label the person keeps, with room for the roots of
- * S3; the collection's roots, held in RAM. */
+/* Pins, which only PIN and UNPIN write: the images the person keeps, with
+ * room for the roots of S3; the collection's roots, held in RAM. */
 #define PINS_MAX 64
 /* The image objects: a pool of Memory objects of INIT_TRANSFER_SIZE, so
  * that the largest image fits any, made at their first use and reused,
  * since Memory objects are not freed in a run (docs/m6.md decision 5). sv
  * copies an image out of its object when the cell starts and keeps naming
- * the object for the cell's life, because a SPAWN copies from it again: so
- * an object some live or waiting cell was started from is never refilled.
- * With SYS_CELLS_MAX cells there is always one free unless this many
- * distinct images run at once. */
-#define OBJECTS_MAX 16
+ * the object for the cell's life, because a SPAWN copies from it again, and
+ * gives a spawned cell its parent's object, which the spawned cell may
+ * outlive. So an object is never refilled while a cell may name it: one a
+ * live or waiting cell init started was started from, or one under one of
+ * whose labels, or a name that begins with the label and '#', a live cell
+ * runs, as a spawned cell's name is its parent's, '#' and the entry; and
+ * once an object's labels overflow its list, any live cell init did not
+ * start (object_free). */
+#define OBJECTS_MAX   16
+#define OBJECT_LABELS 4 /* labels an object remembers; past them, overflow */
 /* A bound on any walk of the store: an entry takes 64 bytes of a leaf at
  * least, its node's header, its slot and a key of 33 bytes or a short one. */
 #define ENTRIES_MAX ((uint64_t)KV_PAGES_MAX * (KV_PAGE_SIZE / 64))
@@ -588,6 +605,9 @@ struct object {
     uint8_t* bytes;
     uint64_t size;     /* the image's bytes; 0 for an object not filled */
     uint64_t last_use; /* the start that last took it */
+    uint32_t labels;   /* names init started cells under from it since it was filled */
+    uint32_t overflow; /* more than OBJECT_LABELS of them */
+    char     label[OBJECT_LABELS][SYS_BOOT_PATH_MAX];
 };
 static struct object objects[OBJECTS_MAX];
 static uint32_t      object_count;        /* made so far */
@@ -622,6 +642,14 @@ static void image_key(uint8_t key[IMAGE_KEY], const uint8_t hash[SHA256_SIZE]) {
  * pinned since the last halt or collection costs a push again; S3 commits
  * with SYNC where a root is staged, the first thing that must not be lost. */
 static int dirty;
+/* Something may have become garbage since the last collection: a push that
+ * stored, a pin moved or removed, a cell init started from the cache that
+ * ended. Set at boot, since the last run's changes are unknown; room
+ * collects only while it is set. */
+static int garbage = 1;
+/* The hash the request being served is about, a root for a collection it
+ * runs (rooted): a PIN's, a PUSH's. NULL between requests. */
+static const uint8_t* held;
 
 static int64_t cache_commit(void) {
     int64_t handle = cell_store_handle();
@@ -727,25 +755,25 @@ static int cache_full(const struct kv* s) {
     return st.blocks - st.free_blocks >= IMAGE_CACHE_BLOCKS;
 }
 
-/* Room for a write a request asks for, under the cap: 0, or SYS_E_FULL
- * when a collection leaves the store at it, or the collection's error.
- * Every put and delete init makes on a request comes after it. A
- * collection leaves pins[] as the store has them. */
+/* Room under the cap for a write that adds: 0, or SYS_E_FULL at the cap
+ * when nothing became garbage since the last collection or a collection
+ * leaves the store there, or the collection's error. A collection leaves
+ * pins[] as the store has them. */
 static int64_t room(void) {
     struct kv* s = cell_store();
     if (!cache_full(s)) {
         return 0;
     }
-    int64_t r = collect();
+    int64_t r = garbage ? collect() : SYS_E_FULL;
     return r < 0 ? r : cache_full(s) ? SYS_E_FULL : 0;
 }
 
-/* One put (value not NULL) or delete of key in its own transaction, after
- * room: 0, KV_E_NOTFOUND for a delete of nothing, or the error with the
- * store as it was. */
+/* One put (value not NULL), after room, or delete of key, which the cap
+ * never refuses, in its own transaction: 0, KV_E_NOTFOUND for a delete of
+ * nothing, or the error with the store as it was. */
 static int64_t cache_write(
     const uint8_t* key, uint32_t key_len, const uint8_t* value, uint32_t len) {
-    int64_t r = room();
+    int64_t r = value != NULL ? room() : 0;
     if (r < 0) {
         return r;
     }
@@ -780,7 +808,9 @@ static int64_t pin_put(const char* name, uint32_t len, const uint8_t hash[SHA256
     uint8_t key[1 + INIT_PIN_NAME_MAX];
     key[0] = 'p';
     memcpy(key + 1, name, len);
-    return cache_write(key, 1 + len, hash, SHA256_SIZE);
+    r = cache_write(key, 1 + len, hash, SHA256_SIZE);
+    garbage |= r == 0 && i >= 0; /* the old hash may be no root now */
+    return r;
 }
 
 /* The pin name deleted: 0, INIT_E_NOIMAGE for no such pin, or the error. */
@@ -789,6 +819,7 @@ static int64_t pin_del(const char* name, uint32_t len) {
     key[0] = 'p';
     memcpy(key + 1, name, len);
     int64_t r = cache_write(key, 1 + len, NULL, 0);
+    garbage |= r == 0;
     return r == KV_E_NOTFOUND ? INIT_E_NOIMAGE : r;
 }
 
@@ -824,9 +855,11 @@ static uint32_t pins_naming(const uint8_t hash[SHA256_SIZE]) {
     return n;
 }
 
-/* The collection's roots: a pin's hash, or a running cell's. */
+/* The collection's roots: a pin's hash, a running cell's, or the hash the
+ * request that runs the collection is about. */
 static int rooted(const uint8_t hash[SHA256_SIZE]) {
-    return pins_naming(hash) != 0 || cells_running(hash) != 0;
+    return pins_naming(hash) != 0 || cells_running(hash) != 0
+        || (held != NULL && memcmp(held, hash, SHA256_SIZE) == 0);
 }
 
 /* Every 'i' entry whose hash is no root deleted, in one transaction: the
@@ -883,6 +916,9 @@ static int64_t collect(void) {
     }
     r = kv_compact(s);
     int64_t c = cache_commit();
+    if (r >= 0 && c >= 0) {
+        garbage = 0;
+    }
     return r < 0 ? store_error(r) : c < 0 ? c : deleted;
 }
 
@@ -925,6 +961,7 @@ static int64_t push(const struct init_request* q, uint8_t hash[SHA256_SIZE]) {
     if (r != 0) {
         return r;
     }
+    held = hash; /* until the request ends: not the collection's to delete */
     r = room();
     int64_t w = r < 0 ? r : kv_begin_write(s, 0);
     if (w < 0) {
@@ -937,6 +974,7 @@ static int64_t push(const struct init_request* q, uint8_t hash[SHA256_SIZE]) {
         return store_error(r);
     }
     r = kv_commit(s, w);
+    garbage |= r >= 0; /* unpinned, it is garbage once nothing runs it */
     return r < 0 ? r : changed();
 }
 
@@ -953,35 +991,120 @@ static void adopt_transfer(int64_t cap) {
     transfer = p;
 }
 
-/* An object for a new image: one no live or waiting cell was started
- * from, preferring one never filled, then a new one while the pool has
- * room, then the one whose last use is oldest. Its index, or SYS_E_FULL
- * when OBJECTS_MAX distinct images run, or the error of its making. */
-static int64_t object_take(void) {
-    int64_t best = -1;
-    for (uint32_t o = 0; o < object_count; o++) {
-        if (object_users(o) != 0) {
+/* A new object for the pool: its index, or the error. */
+static int64_t object_make(void) {
+    int64_t  m = cell_mem_create(INIT_TRANSFER_SIZE);
+    uint8_t* bytes = m < 0 ? NULL : cell_mem_map(m, NULL);
+    if (bytes == NULL) {
+        drop(m > 0 ? m : 0);
+        return m < 0 ? m : SYS_E_FULL; /* the map's window spent */
+    }
+    objects[object_count].mem = m;
+    objects[object_count].bytes = bytes;
+    return object_count++;
+}
+
+/* Whether a live cell's name, n bytes as INSPECT gives it, may be label
+ * or a cell spawned from it: label, or label, '#' and more. A name that
+ * fills INSPECT's field may be longer than it shows, so one the label
+ * begins with, or that begins with the label, counts. */
+static int name_of_label(const char* n, uint64_t len, const char* label) {
+    uint64_t l = length(label, SYS_BOOT_PATH_MAX);
+    int      cut = len == sizeof inspect_cells[0].name - 1;
+    if (l > len) {
+        return cut && memcmp(n, label, len) == 0;
+    }
+    return memcmp(n, label, l) == 0 && (len == l || n[l] == '#' || cut);
+}
+
+/* Whether object o may be refilled: no live or waiting cell init started
+ * was started from it, and none of the count live cells in inspect_cells
+ * runs under one of its labels or a name spawned from one; with its
+ * labels overflowed, no live cell init did not start runs at all. */
+static int object_free(uint32_t o, int64_t count) {
+    const struct object* b = &objects[o];
+    if (object_users(o) != 0) {
+        return 0;
+    }
+    for (int64_t i = 0; i < count; i++) { /* Bound: the slots */
+        const struct sys_inspect_cell* c = &inspect_cells[i];
+        uint64_t                       len = length(c->name, sizeof c->name);
+        if (c->state == SYS_CELL_STATE_FREE || c->state == SYS_CELL_STATE_DONE) {
             continue;
         }
-        if (objects[o].size == 0) {
-            return o;
+        if (b->overflow && c->index != self_slot && (c->index >= SYS_CELLS_MAX || !live[c->index]))
+        {
+            return 0;
         }
-        if (best < 0 || objects[o].last_use < objects[best].last_use) {
-            best = o;
+        for (uint32_t j = 0; j < b->labels; j++) {
+            if (name_of_label(c->name, len, b->label[j])) {
+                return 0;
+            }
         }
     }
-    if (object_count < OBJECTS_MAX) {
-        int64_t  m = cell_mem_create(INIT_TRANSFER_SIZE);
-        uint8_t* bytes = m < 0 ? NULL : cell_mem_map(m, NULL);
-        if (bytes == NULL) {
-            drop(m > 0 ? m : 0);
-            return m < 0 ? m : SYS_E_FULL; /* the map's window spent */
+    return 1;
+}
+
+/* label recorded as one object o started a cell under. */
+static void object_label(uint32_t o, const char* label) {
+    struct object* b = &objects[o];
+    uint64_t       n = length(label, SYS_BOOT_PATH_MAX);
+    for (uint32_t j = 0; j < b->labels; j++) {
+        if (length(b->label[j], SYS_BOOT_PATH_MAX) == n && memcmp(b->label[j], label, n) == 0) {
+            return;
         }
-        objects[object_count].mem = m;
-        objects[object_count].bytes = bytes;
-        return object_count++;
     }
-    return best >= 0 ? best : SYS_E_FULL;
+    if (b->labels == OBJECT_LABELS) {
+        b->overflow = 1;
+        return;
+    }
+    memset(b->label[b->labels], 0, SYS_BOOT_PATH_MAX);
+    memcpy(b->label[b->labels++], label, n);
+}
+
+/* An object for a new image: a free one (object_free), preferring one
+ * never filled, then a new one while the pool has room, then the one whose
+ * last use is oldest; its labels forgotten. Its index, or SYS_E_FULL when
+ * every object may be named by a cell, or the error. */
+static int64_t object_take(void) {
+    int64_t count = hcall(
+        SYS_OP_INSPECT,
+        (uint64_t)system_,
+        (uint64_t)inspect_cells,
+        sizeof inspect_cells,
+        SYS_INSPECT_CELLS,
+        0,
+        0);
+    if (count < 0) {
+        return count;
+    }
+    int64_t o = -1;
+    int64_t best = -1;
+    for (uint32_t i = 0; o < 0 && i < object_count; i++) {
+        if (!object_free(i, count)) {
+            continue;
+        }
+        if (objects[i].size == 0) {
+            o = i;
+        } else if (best < 0 || objects[i].last_use < objects[best].last_use) {
+            best = i;
+        }
+    }
+    if (o < 0 && object_count < OBJECTS_MAX) {
+        int64_t m = object_make();
+        if (m < 0) {
+            return m;
+        }
+        o = m;
+    }
+    if (o < 0) {
+        o = best;
+    }
+    if (o < 0) {
+        return SYS_E_FULL; /* every object may be named by a cell */
+    }
+    objects[o].labels = objects[o].overflow = 0;
+    return o;
 }
 
 /* The entry under hash deleted, after a start found it is not what its key
@@ -989,7 +1112,8 @@ static int64_t object_take(void) {
 static void entry_drop(const uint8_t hash[SHA256_SIZE]) {
     uint8_t key[IMAGE_KEY];
     image_key(key, hash);
-    if (cache_write(key, IMAGE_KEY, NULL, 0) < 0) {
+    int64_t r = cache_write(key, IMAGE_KEY, NULL, 0);
+    if (r < 0 && r != KV_E_NOTFOUND) {
         SAY("init: a corrupt image entry could not be deleted\n");
     }
 }
@@ -1044,14 +1168,6 @@ static int64_t object_for(const uint8_t hash[SHA256_SIZE]) {
     }
     objects[o].last_use = ++starts;
     return o;
-}
-
-/* app/<name>, the pin a start moves. */
-static uint32_t app_pin(char out[INIT_PIN_NAME_MAX + 8], const char* name) {
-    uint64_t n = length(name, SYS_BOOT_PATH_MAX);
-    memcpy(out, "app/", 4);
-    memcpy(out + 4, name, n);
-    return (uint32_t)(4 + n);
 }
 
 /* The listing into init's object, made at the first IMAGES with its READ
@@ -1198,20 +1314,8 @@ static void role_ended(int64_t k, int64_t code) {
     }
 }
 
-/* The pin app/<name> back as it was before a start that failed moved it:
- * to old when had, else absent. Said when it cannot be. */
-static void pin_restore(const char* name, uint32_t had, const uint8_t old[SHA256_SIZE]) {
-    char     pin[INIT_PIN_NAME_MAX + 8];
-    uint32_t n = app_pin(pin, name);
-    int64_t  r = had ? pin_put(pin, n, old) : pin_del(pin, n);
-    if (r < 0 && r != INIT_E_NOIMAGE) {
-        SAY("init: a failed start's pin could not be put back\n");
-    }
-}
-
-/* A started cell wired (finish) and marked as started from object o,
- * whose label's pin the start moved before it ran: the index, or the
- * error, the cell then stopped and its pin put back. */
+/* A started cell wired (finish) and marked as started from object o: the
+ * index, or the error, the cell then stopped. */
 static int64_t finish_start(
     int64_t k, uint32_t flags, uint32_t inc, int64_t e0, int64_t o1, const char* name, uint32_t o) {
     int64_t r = finish(k, flags, inc, e0, o1, name); /* in init's table either way */
@@ -1236,6 +1340,7 @@ static void exited(const struct sys_boot_message* m) {
         return; /* a cell init did not start, or one whose slot was reused */
     }
     live[k] = 0;
+    garbage |= from[k] != 0; /* its image may be no root now */
     from[k] = 0;
     live_count--;
     if (m->code != 0 && first_code == 0) {
@@ -1255,12 +1360,10 @@ static void exited(const struct sys_boot_message* m) {
         struct pending* p = &pending[i];
         if (p->used && p->slot == k && p->waits == m->incarnation) {
             p->used = 0;
-            int64_t r = finish_start(
-                k, p->flags, p->incarnation, p->e0, p->o1, p->name, p->object - 1);
-            if (r < 0) {
-                pin_restore(p->name, p->had_pin, p->old_pin);
-            }
-            reply(INIT_START, r, NULL);
+            reply(
+                INIT_START,
+                finish_start(k, p->flags, p->incarnation, p->e0, p->o1, p->name, p->object - 1),
+                NULL);
             return; /* one waits for each incarnation */
         }
     }
@@ -1283,15 +1386,7 @@ static int slot_busy(int64_t k) {
  * or with the table full the cell stopped, what was made dropped, and
  * SYS_E_FULL. */
 static int64_t park(
-    int64_t        r,
-    uint32_t       flags,
-    uint32_t       inc,
-    int64_t        e0,
-    int64_t        o1,
-    const char*    name,
-    uint32_t       o,
-    uint32_t       had,
-    const uint8_t* old) {
+    int64_t r, uint32_t flags, uint32_t inc, int64_t e0, int64_t o1, const char* name, uint32_t o) {
     for (uint32_t i = 0; i < PENDING_MAX; i++) {
         struct pending* p = &pending[i];
         if (!p->used) {
@@ -1301,8 +1396,6 @@ static int64_t park(
             p->waits = latest[r];
             p->flags = flags;
             p->object = o + 1;
-            p->had_pin = had;
-            memcpy(p->old_pin, old, sizeof p->old_pin);
             p->e0 = e0;
             p->o1 = o1;
             memset(p->name, 0, sizeof p->name);
@@ -1317,49 +1410,33 @@ static int64_t park(
     return SYS_E_FULL;
 }
 
-/* START's checks before anything is made, then its image object, then its
- * pin app/<label> moved to the hash, so that the store's refusal comes
- * before anything runs; *had and old say what the pin was. The object's
- * index, or the refusal with the pin as it was. */
-static int64_t start_prepare(
-    const struct init_request* q, uint32_t* had, uint8_t old[SHA256_SIZE]) {
+/* START's checks before anything is made, then its image object: its
+ * index, or the refusal. A label with '#' is refused, so that a cell
+ * spawned from a label is told by its name (object_free); a system cell's
+ * label is refused, since its heap and store are the system's. A start
+ * pins nothing: a running cell roots its image, and pins are the person's. */
+static int64_t start_prepare(const struct init_request* q) {
     uint64_t n = length(q->name, sizeof q->name);
+    int      hash_sign = 0;
+    for (uint64_t i = 0; i < n; i++) {
+        hash_sign |= q->name[i] == '#';
+    }
     if (n == 0 || n >= SYS_BOOT_PATH_MAX || (q->flags & ~(uint32_t)SYS_CELL_CLIENT) != 0
-        || system_label(q->name))
+        || hash_sign || system_label(q->name))
     {
-        return SYS_E_INVALID; /* a system cell's label: its heap and store are the system's */
+        return SYS_E_INVALID;
     }
     if ((q->flags & SYS_CELL_CLIENT) != 0 && to_compositor == 0) {
         return SYS_E_INVALID; /* a client of nobody would wait forever */
     }
-    char     pin[INIT_PIN_NAME_MAX + 8];
-    uint32_t len = app_pin(pin, q->name);
-    int64_t  r = pins_read(cell_store());
-    int64_t  i = r < 0 ? -1 : pin_find(pin, len);
-    if (r == 0 && i < 0 && pin_count == PINS_MAX) {
-        r = SYS_E_FULL;
-    }
-    if (r < 0) {
-        return r;
-    }
-    *had = i >= 0;
-    memset(old, 0, SHA256_SIZE);
-    if (i >= 0) {
-        memcpy(old, pins[i].hash, SHA256_SIZE);
-    }
-    int64_t o = object_for(q->hash);
-    r = o < 0 ? o : pin_put(pin, len, q->hash);
-    return r < 0 ? r : o;
+    return object_for(q->hash);
 }
 
 /* START: a cell from the cached image hash, wired as at boot. The result,
  * or 1 in *later when the slot's last cell has not been heard to end yet:
- * the reply comes once it has (exited). A start that fails puts its pin
- * back. */
+ * the reply comes once it has (exited). */
 static int64_t start_request(const struct init_request* q, int* later) {
-    uint32_t had = 0;
-    uint8_t  old[SHA256_SIZE];
-    int64_t  o = start_prepare(q, &had, old);
+    int64_t o = start_prepare(q);
     if (o < 0) {
         return o;
     }
@@ -1379,17 +1456,16 @@ static int64_t start_request(const struct init_request* q, int* later) {
         drop(e1);
         drop(o0);
         drop(o1);
-    } else if (slot_busy(r)) { /* its latest cell's EXITED is queued behind this request */
-        r = park(r, q->flags, inc, e0, o1, q->name, (uint32_t)o, had, old);
-        *later = r == 0;
-    } else {
-        latest[r] = inc;
-        r = finish_start(r, q->flags, inc, e0, o1, q->name, (uint32_t)o);
+        return r;
     }
-    if (r < 0) {
-        pin_restore(q->name, had, old);
+    object_label((uint32_t)o, q->name); /* a cell under it names the object from here */
+    if (slot_busy(r)) {                 /* its latest cell's EXITED is queued behind this request */
+        int64_t parked = park(r, q->flags, inc, e0, o1, q->name, (uint32_t)o);
+        *later = parked == 0;
+        return parked;
     }
-    return r;
+    latest[r] = inc;
+    return finish_start(r, q->flags, inc, e0, o1, q->name, (uint32_t)o);
 }
 
 /* Whether the fields the request's kind does not use are zero, and a used
@@ -1427,6 +1503,7 @@ static void request(const struct sys_event* e) {
     memset(hash, 0, sizeof hash);
     int64_t result = SYS_E_INVALID;
     int     later = 0;
+    held = q.kind == INIT_START || q.kind == INIT_PIN ? q.hash : NULL; /* a PUSH sets its own */
     switch (request_fields(&q) ? q.kind : 0) {
         case INIT_START: result = start_request(&q, &later); break;
         case INIT_STOP:
@@ -1447,6 +1524,7 @@ static void request(const struct sys_event* e) {
         case INIT_COLLECT: result = collect(); break;
         default:           break;
     }
+    held = NULL;
     if (!later) {
         reply(q.kind, result, q.kind == INIT_PUSH ? hash : NULL);
     }

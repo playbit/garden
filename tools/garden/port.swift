@@ -851,7 +851,7 @@ func push(_ c: Connection, image: String) throws -> PushResult {
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
     switch result {
     case INIT_E_TOOBIG: throw tooBig(image, bytes.count)
-    case SYS_E_FULL: throw Failure("the image cache is full: a collection left \(image) no room; unpin images and garden collect")
+    case SYS_E_FULL: throw Failure("the image cache is at its cap with nothing to collect, so \(image) has no room: garden unpin images, then garden collect")
     case ..<0: throw Failure("the push was refused: \(result)")
     default: break
     }
@@ -867,7 +867,7 @@ struct StartResult {
 }
 
 // A cell from the cached image under the label, which names its heap and
-// its pin app/<label>; the cell's index comes back.
+// its default store; the cell's index comes back. A start pins nothing.
 func start(_ c: Connection, hash: String, label: String, client: Bool) throws -> StartResult {
     let h = try parseHash(hash)
     let labelBytes = Array(label.utf8)
@@ -881,9 +881,9 @@ func start(_ c: Connection, hash: String, label: String, client: Bool) throws ->
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
     switch result {
     case INIT_E_NOIMAGE: throw Failure("the image cache holds no image \(hash): garden push it first")
-    case SYS_E_FULL: throw Failure("the start was refused (-5): no free cell slot, the starts waiting for a slot at their limit, 16 distinct images running at once, 64 pins and app/\(label) not among them, or the image cache full after a collection")
+    case SYS_E_FULL: throw Failure("the start was refused (-5): no free cell slot, the starts waiting for a slot at their limit, or all 16 image objects in use by live cells and cells they spawned")
     case KV_E_CORRUPT: throw Failure("the image cache's entry for \(hash) is not that image, and was deleted: garden push it again")
-    case ..<0: throw Failure("the start was refused: \(result) (a client without a compositor, a bad label, or a label a system cell runs under, is -1)")
+    case ..<0: throw Failure("the start was refused: \(result) (a client without a compositor, a bad label, a label with #, or a label a system cell runs under, is -1)")
     default: return StartResult(cell: UInt32(result), label: label, us: us)
     }
 }
@@ -898,7 +898,7 @@ func pin(_ c: Connection, name: String, hash: String) throws {
     let b = try pinPayloadName(name)
     try sendRecord(c, AGENT_PIN, try parseHash(hash) + b + [UInt8](repeating: 0, count: 248 - b.count))
     guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for the pin within 5 s", lost: true) }
-    if result == SYS_E_FULL { throw Failure("the pin was refused (-5): 64 pins already, or the image cache full after a collection") }
+    if result == SYS_E_FULL { throw Failure("the pin was refused (-5): 64 pins already, or the image cache at its cap with nothing to collect: garden unpin images, then garden collect") }
     if result < 0 { throw Failure("the pin was refused: \(result)") }
 }
 
@@ -906,7 +906,6 @@ func unpin(_ c: Connection, name: String) throws {
     try sendRecord(c, AGENT_UNPIN, try pinPayloadName(name))
     guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for the unpin within 5 s", lost: true) }
     if result == INIT_E_NOIMAGE { throw Failure("no pin named \(name)") }
-    if result == SYS_E_FULL { throw Failure("the unpin was refused (-5): the image cache full after a collection") }
     if result < 0 { throw Failure("the unpin was refused: \(result)") }
 }
 

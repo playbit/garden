@@ -457,7 +457,7 @@ sequenceDiagram
   | key | value |
   |---|---|
   | `i`, a hash, a toolchain id | the count and list of program hashes this image starts, the `sv` hash it requires or zero, the image |
-  | `p`, a name | a pinned hash: `boot/current`, `boot/good`, `boot/trial`, `root/<n>` for the last four roots activated, `app/<label>` |
+  | `p`, a name | a pinned hash: `boot/current`, `boot/good`, `boot/trial`, `root/<n>` for the last four roots activated, and from G3 `app/<label>` |
 
   The hash is a program's code hash with the toolchain id of section
   10, or an image's content hash with a zero id.
@@ -467,7 +467,7 @@ sequenceDiagram
   | operation | what it does |
   |---|---|
   | `push` | an image into the cache, named by its content hash |
-  | `start hash label` | a cell from the cache, a compositor's client when asked; pinned as `app/<label>` |
+  | `start hash label` | a cell from the cache, a compositor's client when asked |
   | `stop`, `halt` | what the gateway did itself with the System's WRITE before init |
   | `pin`, `unpin`, `images`, `collect` | the pins, the entries, a collection |
   | `stage root`, `activate root` | a root into the trial slot; a root made current and the instance restarted |
@@ -526,13 +526,16 @@ sequenceDiagram
   serves a new root, a new `sv` and the way back. Init keeps the last
   four roots it activated pinned, so that an older one can be staged
   and activated again by its hash after good has moved past it.
-- **A changed app is not a changed root.** An app started from a hash
-  that arrived as data is pinned by its label, and the pin moves to the
-  newest hash started under it, which is what makes an old build
-  collectable. From the step that replaces a running app (G3), a start
-  of a new hash under a label that runs stops that cell first and a
-  label is one cell; until then a second start under a label is a
-  second cell on the same heap, as two cells of one image are. Only a
+- **A changed app is not a changed root.** An app is started from a
+  hash that arrived as data, under a label that names its state. From
+  the step that replaces a running app (G3), a label is one cell: init
+  pins `app/<label>` to the hash it started there, a start of a new
+  hash under a label that runs stops that cell first, and the old
+  build, no longer pinned, is what a collection deletes. Until then
+  nothing reads such a pin, so a start pins nothing, a second start
+  under a label is a second cell on the same heap as two cells of one
+  image are, and an image that no pin names and no cell runs is deleted
+  by the next collection and pushed again by the next load. Only a
   change to what the root itself names restarts the instance.
 - **Trying a change** uses what exists. The root is staged, which
   writes the trial slot; an instance booted `incognito=1` with
