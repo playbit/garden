@@ -246,13 +246,16 @@ build: _build/initramfs.cpio _build/vzrun _build/garden _build/store.img
 # The kernel, and the initramfs writer with it, are linux/build.sh's: the one
 # script that knows about the kernel (docs/m1.md 1.1). It runs GNU make 4 of
 # its own, which must not inherit this make's flags or its job server.
+# One run writes both files, the kernel first. The writer's rule looks for
+# its file itself: make saw that it was missing before the kernel's rule
+# ran and does not look again, so a recipe that only ran the script would
+# run it a second time.
 KERNEL := env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL linux/build.sh
 _build/linux/Image: linux/garden.config
 	@echo "Makefile: no kernel, or linux/garden.config changed: running linux/build.sh"
 	@$(KERNEL)
-_build/linux/gen_init_cpio: | _build/linux/Image
-	@echo "Makefile: no $@: running linux/build.sh"
-	@$(KERNEL)
+_build/linux/gen_init_cpio: _build/linux/Image
+	@[ -x $@ ] || { echo "Makefile: no $@: running linux/build.sh"; $(KERNEL); }
 
 # /init is sv; the images are under /apps; /garden is where sv mounts the
 # virtio-fs share. /dev/console is static because the kernel opens it for
