@@ -94,13 +94,16 @@ endef
 # everything formats nothing: FORMAT_G is empty in it.
 FORMAT := [ -e .git ] && command -v clang-format >/dev/null
 
-.PHONY: all build format-g
+.PHONY: all build format-g clean
 all:
 	@if $(FORMAT); then echo "format .c .h"; NO_GLANG_FMT=1 bash tools/format.sh; fi
 	@$(MAKE) --no-print-directory build FORMAT_G=format-g
 
 format-g: _build/lang
 	@if $(FORMAT); then echo "format .g"; NO_CLANG_FMT=1 bash tools/format.sh; fi
+
+clean:
+	rm -rf _build || trash _build
 
 # ---- the app language ----------------------------------------------------
 # lang/ is a Mac tool on the host's libc (docs/lang_plan.md 1), and its

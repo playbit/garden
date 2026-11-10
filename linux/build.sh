@@ -3,7 +3,7 @@
 #
 # This is the only script that knows about the kernel. It produces
 #
-#   _build/linux/linux-<version>.tar.xz  the stable tarball from kernel.org,
+#   /tmp/linux-<version>.tar.xz          the stable tarball from kernel.org,
 #                                        verified against the published sum
 #   _build/linux/src.sparseimage         a case-sensitive APFS volume: the
 #                                        tree has paths that differ only by
@@ -38,7 +38,7 @@ SHA256=79c66dde66cd96877fcde8f7d36aec946b1f423d2b97b5a7b1751b75c764f3d1
 URL="https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-$VERSION.tar.xz"
 
 OUT="$REPO/_build/linux"
-TARBALL="$OUT/linux-$VERSION.tar.xz"
+TARBALL="/tmp/linux-$VERSION.tar.xz"
 IMAGE="$OUT/src.sparseimage"
 MNT="$OUT/src"
 TREE="$MNT/linux-$VERSION"
@@ -47,6 +47,8 @@ if [ "$(uname -s)" != Darwin ]; then
   echo "linux/build.sh: macOS only: the tree lives on an hdiutil volume" >&2
   exit 1
 fi
+
+_filesize() { ls -lh "$1" | awk '{print $5}'; }
 
 # ---- host tools ------------------------------------------------------------
 LLVM=/opt/homebrew/opt/llvm/bin
@@ -154,4 +156,4 @@ fi
 $MAKE Image
 cp arch/arm64/boot/Image "$OUT/Image"
 cp usr/gen_init_cpio "$OUT/gen_init_cpio"
-echo "linux/build.sh: $OUT/Image ($(wc -c < "$OUT/Image" | tr -d ' ') bytes), $(grep -c '^CONFIG_' .config) options set, $(grep -c '=y$' .config) of them y"
+echo "linux/build.sh: $OUT/Image ($(_filesize "$OUT/Image")), $(grep -c '^CONFIG_' .config) options set, $(grep -c '=y$' .config) of them y"
