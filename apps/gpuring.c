@@ -1,13 +1,14 @@
 /* apps/gpuring: the GPU ring's test (docs/m7.md 3; cell/gpu.h), run as the
  * cell gpu= names: ./run.sh gpu=0 _build/apps/gpuring.bin. Init sends it
  * the ring, a Memory object, and its end of the GPU port's Channel. It maps
- * the ring, waits for vzrun's hello, and opens a stream: this vzrun serves
- * no GPU, so the answer is GPU_GONE with GPU_GONE_NO_SERVICE, which is a
- * frame out and a frame back through the two queues. Then the numbers:
- * that round trip with both sides awake, with vzrun asleep, with both
- * asleep and woken by a knock each way, and with the receive every holder
- * of the ring will use, which spins GPU_SPIN_NS and then sleeps. Then more
- * streams opened than the queue toward the cell holds answers, before one
+ * the ring, waits for vzrun's hello, and sends a GPU_WIRE with no bytes for
+ * a stream it never opened: the answer is GPU_GONE with GPU_GONE_NO_STREAM,
+ * which is a frame out and a frame back through the two queues with no
+ * wire server in between (apps/gpuclient is the test of those). Then the
+ * numbers: that round trip with both sides awake, with vzrun asleep, with
+ * both asleep and woken by a knock each way, and with the receive every
+ * holder of the ring uses, which spins GPU_SPIN_NS and then sleeps. Then
+ * more frames sent than the queue toward the cell holds answers, before one
  * is taken: vzrun waits for room and every answer arrives in order. Last,
  * an index that is not one, put while the queue toward the cell is full:
  * vzrun closes the ring with no room to say so in a frame, and the cell,
@@ -130,18 +131,18 @@ static int receive(struct gpu_frame* f, struct gpu_gone* gone, uint64_t spin_ns)
     }
 }
 
-/* Opens a stream and takes the answer: this vzrun's is that it serves none. */
+/* A frame for a stream that is not open, and the answer that says so. */
 static void round_trip(uint16_t stream, uint64_t spin_ns) {
     struct gpu_frame f;
     struct gpu_gone  gone;
-    send(GPU_OPEN, stream);
+    send(GPU_WIRE, stream);
     if (!receive(&f, &gone, spin_ns)) {
         fail("vzrun closed the ring");
     }
     if (f.kind != GPU_GONE || f.stream != stream || f.size != sizeof gone
-        || gone.reason != GPU_GONE_NO_SERVICE)
+        || gone.reason != GPU_GONE_NO_STREAM)
     {
-        fail("the answer to GPU_OPEN");
+        fail("the answer to a GPU_WIRE for no stream");
     }
 }
 
@@ -150,7 +151,7 @@ static void round_trip(uint16_t stream, uint64_t spin_ns) {
  * by vzrun's knock. What a holder of the ring does when it has nothing
  * else to do. */
 static void round_trip_asleep(uint16_t stream) {
-    struct gpu_frame f = { .size = 0, .kind = GPU_OPEN, .stream = stream };
+    struct gpu_frame f = { .size = 0, .kind = GPU_WIRE, .stream = stream };
     struct gpu_gone  gone;
     if (!gpu_sleep(&ring->to_cell)) {
         fail("a frame nobody asked for");
@@ -169,8 +170,8 @@ static void round_trip_asleep(uint16_t stream) {
     if (!receive(&f, &gone, UINT64_MAX)) {
         fail("vzrun closed the ring");
     }
-    if (f.kind != GPU_GONE || f.stream != stream || gone.reason != GPU_GONE_NO_SERVICE) {
-        fail("the answer to GPU_OPEN");
+    if (f.kind != GPU_GONE || f.stream != stream || gone.reason != GPU_GONE_NO_STREAM) {
+        fail("the answer to a GPU_WIRE for no stream");
     }
 }
 
@@ -237,7 +238,7 @@ void cell_main(const struct sys_boot_info* boot) {
     SAY("\n");
 
     round_trip(1, GPU_SPIN_NS);
-    SAY("gpuring: stream 1 opened and answered: this vzrun serves no GPU\n");
+    SAY("gpuring: a frame for stream 1, which is not open, and vzrun's answer that it is not\n");
 
     uint64_t t0 = cell_ticks();
     for (uint32_t i = 0; i < AWAKE; i++) {
@@ -285,11 +286,11 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     SAY_TRIPS("back to back, spinning before a sleep", cell_ticks() - t0, AWAKE);
 
-    /* Flow control: every stream opened before one answer is taken. vzrun
+    /* Flow control: every frame sent before one answer is taken. vzrun
      * fills the queue toward the cell and waits; then the cell takes them
      * all, in the order asked. */
     for (uint32_t i = 0; i < FLOOD; i++) {
-        send(GPU_OPEN, (uint16_t)(1 + i % 60000));
+        send(GPU_WIRE, (uint16_t)(1 + i % 60000));
     }
     /* Not one answer is taken until the queue toward the cell is full, and
      * then for a while longer: vzrun, with answers still to put, is waiting
@@ -308,31 +309,31 @@ void cell_main(const struct sys_boot_info* boot) {
         struct gpu_frame a;
         struct gpu_gone  g;
         if (!receive(&a, &g, GPU_SPIN_NS) || a.kind != GPU_GONE
-            || a.stream != (uint16_t)(1 + i % 60000) || g.reason != GPU_GONE_NO_SERVICE)
+            || a.stream != (uint16_t)(1 + i % 60000) || g.reason != GPU_GONE_NO_STREAM)
         {
             fail("an answer out of order after vzrun waited for room");
         }
     }
     SAY("gpuring: ");
     put_u64(FLOOD);
-    SAY(" streams opened, the queue toward the cell full for 30 ms, every answer in order\n");
+    SAY(" frames sent, the queue toward the cell full for 30 ms, every answer in order\n");
 
     /* An index that is not one, with the queue toward the cell full: as
-     * many streams as that queue holds answers, none taken, until vzrun
+     * many frames as that queue holds answers, none taken, until vzrun
      * has put them all and waits for a frame. Then an index that is not a
      * multiple of 8. vzrun closes the ring and has no room to say so in a
      * frame: closed in the header is all there is. The cell takes its
      * answers, and where it would sleep on the empty queue it reads that
      * the ring is closed. */
     for (uint32_t i = 0; i < FULL; i++) {
-        send(GPU_OPEN, (uint16_t)(1 + i % 60000));
+        send(GPU_WIRE, (uint16_t)(1 + i % 60000));
     }
     f0 = cell_ticks();
     while (gpu_load(&ring->to_cell.head) - ring->to_cell.tail != GPU_QUEUE
            || gpu_load(&ring->to_host.tail) != ring->to_host.head)
     {
         if (ns(cell_ticks() - f0) > 5000000000ull) {
-            fail("vzrun did not answer every stream");
+            fail("vzrun did not answer every frame");
         }
     }
     __atomic_store_n(&ring->to_host.head, ring->to_host.head + 4, __ATOMIC_SEQ_CST);
@@ -352,7 +353,7 @@ void cell_main(const struct sys_boot_info* boot) {
     struct gpu_gone  gone;
     for (uint32_t i = 0; i < FULL; i++) {
         if (!receive(&f, &gone, GPU_SPIN_NS) || f.kind != GPU_GONE
-            || f.stream != (uint16_t)(1 + i % 60000) || gone.reason != GPU_GONE_NO_SERVICE)
+            || f.stream != (uint16_t)(1 + i % 60000) || gone.reason != GPU_GONE_NO_STREAM)
         {
             fail("an answer put before the ring closed");
         }

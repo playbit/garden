@@ -1,8 +1,10 @@
 /* cell/gpu.h: the GPU ring (docs/m7.md 3): the memory through which the
  * cell that holds the GPU and vzrun, on the Mac, pass frames to each other
  * without sv in between, and the record with which sv tells vzrun where
- * that memory is. Included by the cell that holds the ring, by sv/gpu.c and
- * by tools/vzrun/gpuring.c: plain C, nothing of a host or of a cell.
+ * that memory is; and, at the end, what that cell and a client of it say
+ * to each other (docs/m7.md 4). Included by the cell that holds the ring,
+ * by its clients, by sv/gpu.c and by tools/vzrun/gpuring.c: plain C,
+ * nothing of a host or of a cell.
  *
  * The ring is a Memory object of GPU_PIECES pieces of 2 MiB, each one huge
  * page of the guest, which is why a piece is contiguous on the Mac's side
@@ -41,7 +43,7 @@
 #include <stdint.h>
 
 #define GPU_MAGIC   0x55504747u /* "GGPU" */
-#define GPU_VERSION 2u          /* of this file's layout and frames */
+#define GPU_VERSION 3u          /* of this file's layout and frames */
 /* The Dawn that vzrun links, chromium/<this>: the layouts of the wire's
  * commands are that version's, so a client written against another has to
  * refuse (docs/m7.md 2, 5). deps/dawn/build.sh pins the same number, and
@@ -90,21 +92,51 @@ struct gpu_ring { /* at the start of piece 0 */
 /* A frame: this header, then size bytes, then zeros up to a multiple of 8. */
 struct gpu_frame {
     uint32_t size;   /* of the payload, at most GPU_FRAME_MAX */
-    uint16_t kind;   /* GPU_OPEN, GPU_GONE */
-    uint16_t stream; /* the cell's number for a client; 0 for the ring itself */
+    uint16_t kind;   /* GPU_WIRE, GPU_OPEN, GPU_CLOSE, GPU_GONE */
+    uint16_t stream; /* the gpu cell's number for a client, 1 to GPU_STREAMS_MAX; */
+                     /* 0 for the ring itself                                    */
 };
-/* To vzrun: a stream begins. No payload. */
+/* Either way: whole dawn_wire commands of the stream, as a serializer
+ * flushed them. Toward vzrun they go to the stream's wire server, which
+ * judges them: Dawn's, written for a client it does not trust. For a
+ * stream that is not open the answer is GPU_GONE with GPU_GONE_NO_STREAM. */
+#define GPU_WIRE 1
+/* To vzrun: a stream begins, and a wire server is made for it. The
+ * payload is a struct gpu_open. No answer when it worked; GPU_GONE with
+ * GPU_GONE_NO_SERVICE when there is no server to be had, and with
+ * GPU_GONE_PROTOCOL for a stream that is open, which ends it. */
 #define GPU_OPEN 2
+/* To vzrun: the stream's client is gone. The server and every object it
+ * held go. No payload, no answer; for a stream that is not open, nothing:
+ * vzrun may have ended it while the frame was on its way. */
+#define GPU_CLOSE 3
 /* To the cell: vzrun ended the stream, or with stream 0 the ring's use.
  * The payload is a struct gpu_gone. */
 #define GPU_GONE 5
+
+/* The handle the stream's client reserved for its instance, the one
+ * object both sides have to agree on before any command names it: vzrun
+ * injects its instance into the stream's server under it. */
+struct gpu_open {
+    uint32_t instance_id;
+    uint32_t instance_generation;
+};
 
 struct gpu_gone {
     uint32_t reason;
     uint32_t pad;
 };
-#define GPU_GONE_NO_SERVICE 1 /* this vzrun serves no GPU */
-#define GPU_GONE_PROTOCOL   2 /* a frame or an index that is not one: the ring is dead */
+#define GPU_GONE_NO_SERVICE 1 /* no wire server for the stream                        */
+#define GPU_GONE_PROTOCOL   2 /* a frame or an index that is not one. With stream 0    */
+                              /* the ring is dead; else only that stream is over       */
+#define GPU_GONE_WIRE 3       /* the stream's wire server refused its bytes: the       */
+                              /* stream is over, and the others go on                  */
+#define GPU_GONE_NO_STREAM 4  /* a GPU_WIRE for a stream that is not open              */
+
+/* The streams vzrun serves at once, and the clients a gpu cell has: a
+ * client is a cell, and there are no more cells than this (SYS_CELLS_MAX,
+ * which apps/gpu.c checks). */
+#define GPU_STREAMS_MAX 8u
 
 /* What sv writes on the GPU port before any other byte: where the ring's
  * pieces are in the guest's physical memory. */
@@ -145,28 +177,75 @@ static inline void gpu_copy_out(const uint8_t* q, uint32_t at, void* dst, uint32
     __builtin_memcpy((uint8_t*)dst + first, q, n - first);
 }
 
-/* Puts a frame: 1, or 0 when the queue has no room for it now, or GPU_BAD
- * when the reader's index is not one or the frame is too large. The
- * writer's side only. */
-static inline int gpu_put(
-    uint8_t* q, struct gpu_queue* i, const struct gpu_frame* f, const void* payload) {
-    if (f->size > GPU_FRAME_MAX) {
-        return GPU_BAD;
-    }
-    uint32_t head = i->head; /* ours */
-    uint32_t used = head - gpu_load(&i->tail);
-    if (used > GPU_QUEUE || used % 8 != 0) {
-        return GPU_BAD;
+/* Writes a frame at head into a queue whose reader has taken up to tail:
+ * the head after it, or head itself when there is no room for it now, or
+ * when the frame is too large or tail is not an index a reader makes
+ * (*bad then 1, else 0). No index is read or written in shared memory. */
+static inline uint32_t gpu_frame_write(
+    uint8_t*                q,
+    uint32_t                head,
+    uint32_t                tail,
+    const struct gpu_frame* f,
+    const void*             payload,
+    int*                    bad) {
+    uint32_t used = head - tail;
+    *bad = f->size > GPU_FRAME_MAX || used > GPU_QUEUE || used % 8 != 0;
+    if (*bad) {
+        return head;
     }
     uint32_t n = gpu_frame_bytes(f->size);
     if (GPU_QUEUE - used < n) {
-        return 0;
+        return head;
     }
     uint64_t zero = 0;
     gpu_copy_in(q, head, f, sizeof *f);
     gpu_copy_in(q, head + (uint32_t)sizeof *f, payload, f->size);
     gpu_copy_in(q, head + (uint32_t)sizeof *f + f->size, &zero, n - (uint32_t)sizeof *f - f->size);
-    __atomic_store_n(&i->head, head + n, __ATOMIC_SEQ_CST);
+    return head + n;
+}
+
+/* Reads the frame at tail of a queue written up to head, its payload into
+ * at most max bytes: the tail after it, or tail itself when the queue is
+ * empty, or when head or the frame is not one a writer makes (*bad then
+ * 1, else 0). The header is copied out once and judged from the copy,
+ * since the writer may change the queue's bytes at any time. */
+static inline uint32_t gpu_frame_read(
+    const uint8_t*    q,
+    uint32_t          tail,
+    uint32_t          head,
+    struct gpu_frame* f,
+    void*             payload,
+    uint32_t          max,
+    int*              bad) {
+    uint32_t used = head - tail;
+    *bad = used > GPU_QUEUE || used % 8 != 0;
+    if (*bad || used == 0) {
+        return tail;
+    }
+    gpu_copy_out(q, tail, f, sizeof *f); /* used is a multiple of 8, so a header is there */
+    *bad = f->size > GPU_FRAME_MAX || f->size > max || gpu_frame_bytes(f->size) > used;
+    if (*bad) {
+        return tail;
+    }
+    gpu_copy_out(q, tail + (uint32_t)sizeof *f, payload, f->size);
+    return tail + gpu_frame_bytes(f->size);
+}
+
+/* Puts a frame into a queue of the ring: 1, or 0 when the queue has no
+ * room for it now, or GPU_BAD when the reader's index is not one or the
+ * frame is too large. The writer's side only. */
+static inline int gpu_put(
+    uint8_t* q, struct gpu_queue* i, const struct gpu_frame* f, const void* payload) {
+    int      bad;
+    uint32_t head = i->head; /* ours */
+    uint32_t next = gpu_frame_write(q, head, gpu_load(&i->tail), f, payload, &bad);
+    if (bad) {
+        return GPU_BAD;
+    }
+    if (next == head) {
+        return 0;
+    }
+    __atomic_store_n(&i->head, next, __ATOMIC_SEQ_CST);
     return 1;
 }
 
@@ -175,29 +254,21 @@ static inline int gpu_knock(struct gpu_queue* i) {
     return __atomic_exchange_n(&i->asleep, 0, __ATOMIC_SEQ_CST) != 0;
 }
 
-/* Takes a frame, its payload into at most max bytes: 1, or 0 when the
- * queue is empty, or GPU_BAD when the writer's index or the frame is not
- * one. The header is copied out once and judged from the copy, since the
- * writer may change the queue's bytes at any time. The reader's side only. */
+/* Takes a frame from a queue of the ring, its payload into at most max
+ * bytes: 1, or 0 when the queue is empty, or GPU_BAD when the writer's
+ * index or the frame is not one. The reader's side only. */
 static inline int gpu_get(
     const uint8_t* q, struct gpu_queue* i, struct gpu_frame* f, void* payload, uint32_t max) {
+    int      bad;
     uint32_t tail = i->tail; /* ours */
-    uint32_t used = gpu_load(&i->head) - tail;
-    if (used > GPU_QUEUE || used % 8 != 0) {
+    uint32_t next = gpu_frame_read(q, tail, gpu_load(&i->head), f, payload, max, &bad);
+    if (bad) {
         return GPU_BAD;
     }
-    if (used == 0) {
+    if (next == tail) {
         return 0;
     }
-    if (used < sizeof *f) {
-        return GPU_BAD;
-    }
-    gpu_copy_out(q, tail, f, sizeof *f);
-    if (f->size > GPU_FRAME_MAX || f->size > max || gpu_frame_bytes(f->size) > used) {
-        return GPU_BAD;
-    }
-    gpu_copy_out(q, tail + (uint32_t)sizeof *f, payload, f->size);
-    __atomic_store_n(&i->tail, tail + gpu_frame_bytes(f->size), __ATOMIC_SEQ_CST);
+    __atomic_store_n(&i->tail, next, __ATOMIC_SEQ_CST);
     return 1;
 }
 
@@ -221,7 +292,64 @@ static inline void gpu_wake(struct gpu_queue* i) {
     (void)__atomic_exchange_n(&i->asleep, 0, __ATOMIC_SEQ_CST);
 }
 
+/* ---- A client and the gpu cell (docs/m7.md 4) ------------------------------
+ *
+ * The gpu cell holds the ring and relays. A client of it holds a Channel
+ * to it, of depth 0, and never sees the ring. Each of the two has a queue
+ * of its own, a Memory object of GPU_QUEUE bytes that it alone writes,
+ * since an object has one writer (docs/mailbox.md 5), and reads the
+ * other's. The gpu cell makes both, so that their size is its own and not
+ * a client's word: the client asks with a GPU_NOTE_QUEUE, and the answer
+ * is one with two capabilities and the client's stream number, or a
+ * GPU_NOTE_REFUSED. Frames are the ones above. A client sends GPU_OPEN once and then GPU_WIRE; the
+ * stream field of what it sends is ignored, and the gpu cell writes the client's number in its
+ * place. It is sent GPU_WIRE and, at most once, GPU_GONE, after which nothing more of its is taken.
+ *
+ * No index lives in that memory. A side says how far it has written its
+ * own queue, and how far it has read the other's, in a GPU_NOTE_MOVED on
+ * the Channel: head and tail are free-running byte counts, as the ring's,
+ * and a writer never writes past the last tail it was told plus
+ * GPU_QUEUE. The message is the synchronization: what was written before
+ * a send is there for whoever takes the message. So a client needs no
+ * atomic operation, which the app language does not have.
+ *
+ * A note says where things stand, not what changed. A side sends one when
+ * its head has moved, with its tail as it is then; and for its tail alone
+ * once it has read GPU_NOTE_TAIL bytes it has not told, which is before a
+ * writer can be waiting for room: a writer that has no room for a frame
+ * has more than GPU_NOTE_TAIL bytes in the queue that it believes unread.
+ * A side has at most one note under way: a send that returns a seq is
+ * pending, the receiver's completion queue being full, and the next note
+ * waits for its SYS_EVENT_TAKEN and then says where things stand by then.
+ * So notes never fill the Channel, and nothing is lost by the ones not
+ * sent.
+ *
+ * A side that waits for room in its own queue goes on taking what the
+ * other sends it. The gpu cell does; a client that does not keeps the
+ * frames behind the one it has no room for waiting in the ring, the
+ * other clients' among them. */
+#define GPU_NOTE_QUEUE 1   /* from a client: its queues, please. From the gpu cell,   */
+                           /* with two capabilities: the client's queue, READ and    */
+                           /* WRITE, and the gpu cell's, READ; stream is its number   */
+#define GPU_NOTE_MOVED 2   /* head: my queue is written up to here; tail: yours is     */
+                           /* read up to here                                          */
+#define GPU_NOTE_REFUSED 3 /* from the gpu cell, in place of the queues, or to a    */
+                           /* client that sent what is no note before it had them: */
+                           /* no stream; head is the GPU_GONE_* reason             */
+struct gpu_note {
+    uint32_t kind;
+    uint32_t head;
+    uint32_t tail;
+    uint32_t stream;
+};
+#define GPU_NOTE_TAIL (GPU_QUEUE / 4)
+
 _Static_assert(sizeof(struct gpu_queue) == 192, "three cache lines");
+_Static_assert(sizeof(struct gpu_open) == 8, "an id and a generation");
+_Static_assert(sizeof(struct gpu_note) == 16, "four words");
+_Static_assert(
+    GPU_NOTE_TAIL <= GPU_QUEUE - 8 - GPU_FRAME_MAX,
+    "a writer without room for the largest frame has GPU_NOTE_TAIL bytes untold");
 _Static_assert(sizeof(struct gpu_ring) == 448, "the hello and two queues' indices");
 _Static_assert(sizeof(struct gpu_gone) == 8, "a reason and its padding");
 _Static_assert(sizeof(struct gpu_setup) == 32, "a magic, a count and three addresses");

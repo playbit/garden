@@ -5,8 +5,9 @@
  * does the wiring with ordinary ops: it starts the replicator, the
  * compositor, the gateway, the GPU's cell, the peer cell and then the rest, each in the slot of its
  * place on the line, and moves to each what its role needs; under a compositor the rest are its
- * clients, under a replicator every cell is an owner. Then it hears every cell's end from sv and
- * tells the compositor, the gateway and the replicator, and serves the gateway's requests
+ * clients, with a GPU's cell and no compositor they are that cell's, and under a replicator
+ * every cell is an owner. Then it hears every cell's end from sv and tells the compositor, the
+ * gateway, the replicator and the GPU's cell, and serves the gateway's requests
  * (cell/init.h): stops, halts, and the image cache of docs/source.md 9,
  * kept in init's default store (docs/store.md, "The image cache"), with
  * its pushes, starts by hash, pins, listing and collection, and the boot
@@ -51,6 +52,7 @@ static int64_t      compositor = NONE, gateway = NONE, replicator = NONE, peer_c
 static int64_t      gpu_cell = NONE;
 #define ROLES 5 /* compositor, gateway, peer, replicator, gpu */
 static int64_t  to_compositor, to_gateway, to_replicator; /* init's ends, SEND */
+static int64_t  to_gpu;                                   /* the same, to the GPU's cell */
 static int64_t  requests;                                 /* init's end of INIT, SEND and RECV */
 static int64_t  tree, tree_read;
 static int64_t  boot_space; /* with WORDS: the boot space, READ and WRITE */
@@ -60,6 +62,7 @@ static int64_t  client_boot[SYS_CELLS_MAX]; /* a boot client's end, until it sta
 static uint8_t  live[SYS_CELLS_MAX];
 static uint32_t incarnation[SYS_CELLS_MAX]; /* of the live cell init started there */
 static uint8_t  client[SYS_CELLS_MAX];
+static uint8_t  gpu_client[SYS_CELLS_MAX]; /* the GPU's cell hears its GONE (docs/m7.md 4) */
 
 static uint32_t latest[SYS_CELLS_MAX]; /* the latest cell init started there, live or pending */
 
@@ -153,12 +156,13 @@ static int64_t uncounted(int64_t endpoint) {
     return hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)endpoint, 0, 0, 0, 0, 0);
 }
 
-/* A Channel between two other cells: both ends SEND and RECV, neither
- * taken from while init holds it. 0, or the error with nothing held. */
-static int64_t pair(int64_t* e0, int64_t* e1) {
+/* A Channel of that depth between two other cells: both ends SEND and
+ * RECV, neither taken from while init holds it. 0, or the error with
+ * nothing held. */
+static int64_t pair_of(uint64_t depth, int64_t* e0, int64_t* e1) {
     int64_t b;
     int64_t a = cell_channel_create(
-        SYS_CHANNEL_DEPTH, SYS_RIGHT_SEND | SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_RECV, &b);
+        depth, SYS_RIGHT_SEND | SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_RECV, &b);
     *e0 = *e1 = 0;
     if (a < 0) {
         return a;
@@ -175,6 +179,10 @@ static int64_t pair(int64_t* e0, int64_t* e1) {
     *e0 = a;
     *e1 = b;
     return 0;
+}
+
+static int64_t pair(int64_t* e0, int64_t* e1) {
+    return pair_of(SYS_CHANNEL_DEPTH, e0, e1);
 }
 
 static void pair_or_fail(int64_t* e0, int64_t* e1) {
@@ -527,17 +535,40 @@ static void start_gateway(void) {
 }
 
 /* The GPU's cell (docs/m7.md 3, 4): the ring first, then the port's
- * Channel, after which vzrun's knock may arrive. */
+ * Channel, after which vzrun's knock may arrive, with the number of its
+ * clients, then a CLIENT message for each: without a compositor, every
+ * plain image, which holds the other end as its boot capability. That
+ * Channel has depth 0, so that a note of cell/gpu.h's that the other side
+ * cannot take yet is a pending send, which a TAKEN ends, and never one
+ * more message in a buffer that fills. */
 static void start_gpu(void) {
     int64_t child;
-    int64_t mine = boot_channel(&child);
+    to_gpu = boot_channel(&child);
     start_image(gpu_cell, 0, child);
-    tell_or_fail(mine, SYS_BOOT_GPU_RING, gpu_cell, 0, NULL, gpu_ring);
-    tell_or_fail(mine, SYS_BOOT_GPU, gpu_cell, 0, NULL, gpu);
+    struct sys_boot_message m;
+    memset(&m, 0, sizeof m);
+    m.kind = SYS_BOOT_GPU;
+    m.cell = (uint32_t)gpu_cell;
+    for (int64_t k = 0; k < SYS_CELLS_MAX; k++) {
+        gpu_client[k] = compositor == NONE && plain(k);
+        m.code += gpu_client[k];
+    }
+    tell_or_fail(to_gpu, SYS_BOOT_GPU_RING, gpu_cell, 0, NULL, gpu_ring);
+    if (cell_msg_send(to_gpu, &m, sizeof m, &gpu, 1, 0) < 0) {
+        fail("a boot message to a cell init wires");
+    }
     gpu = gpu_ring = 0;
-    (void)mine; /* kept: its drop would close the cell's boot endpoint, an event it would have to
-                   take */
     say_cell(gpu_cell, "holds the GPU: the ring and the GPU port");
+    for (int64_t k = 0; k < SYS_CELLS_MAX; k++) {
+        if (gpu_client[k]) {
+            int64_t e0;
+            if (pair_of(0, &e0, &client_boot[k]) < 0) {
+                fail("CHANNEL_CREATE");
+            }
+            tell_or_fail(to_gpu, SYS_BOOT_CLIENT, k, 0, images[k].path, e0);
+            say_cell(k, "is a client of the GPU's cell");
+        }
+    }
 }
 
 static void wire(void) {
@@ -566,10 +597,11 @@ static void wire(void) {
         peer = 0;
         say_cell(peer_cell, "holds the peer Channel: the other Garden, through the peer port");
     }
-    /* The boot Channel of docs/m1.md 2.1: without a compositor, images 0
-     * and 1, when neither has a role, each hold one end as their boot
-     * endpoint, as sv gave them in the bare form. */
-    if (compositor == NONE && plain(0) && plain(1)) {
+    /* The boot Channel of docs/m1.md 2.1: without a compositor and without
+     * a GPU's cell, whose clients the plain images then are, images 0 and
+     * 1, when neither has a role, each hold one end as their boot endpoint,
+     * as sv gave them in the bare form. */
+    if (compositor == NONE && gpu_cell == NONE && plain(0) && plain(1)) {
         pair_or_fail(&client_boot[0], &client_boot[1]);
         SAY("init: boot channel: cell 0 holds endpoint 0, cell 1 holds endpoint 1\n");
     }
@@ -1767,8 +1799,9 @@ static void tell_or_say(
         SAY("init: a message to the ");
         put_str(
             endpoint == to_compositor ? "compositor"
-            : endpoint == to_gateway
-                ? "gateway"
+            : endpoint == to_gateway  ? "gateway"
+            : endpoint == to_gpu
+                ? "GPU's cell"
                 : "replicator");
         SAY(" dropped\n");
     }
@@ -1781,6 +1814,7 @@ static void role_ended(int64_t k, int64_t code) {
             k,
             k == compositor ? "was the compositor: it ended badly, and the run ends"
             : k == gateway  ? "was the gateway: it ended badly, and the run ends"
+            : k == gpu_cell ? "held the GPU: it ended badly, and the run ends"
                             : "was the replicator: it ended badly, and the run ends");
         leave(1);
     }
@@ -1793,6 +1827,10 @@ static void role_ended(int64_t k, int64_t code) {
         drop(requests);
         to_gateway = requests = 0;
         gateway = NONE;
+    } else if (k == gpu_cell) {
+        drop(to_gpu);
+        to_gpu = 0;
+        gpu_cell = NONE;
     } else {
         drop(to_replicator);
         to_replicator = 0;
@@ -1836,10 +1874,14 @@ static void exited(const struct sys_boot_message* m) {
         tell_or_say(to_compositor, SYS_BOOT_GONE, k, NULL);
     }
     client[k] = 0;
+    if (gpu_client[k] && to_gpu != 0) {
+        tell_or_say(to_gpu, SYS_BOOT_GONE, k, NULL);
+    }
+    gpu_client[k] = 0;
     if (to_replicator != 0 && k != replicator) {
         tell_or_say(to_replicator, 0, k, m);
     }
-    if (k == compositor || k == gateway || k == replicator) {
+    if (k == compositor || k == gateway || k == replicator || k == gpu_cell) {
         role_ended(k, m->code);
     }
     for (uint32_t i = 0; i < PENDING_MAX; i++) { /* the start that waited for this cell */
@@ -1996,7 +2038,7 @@ static void request(const struct sys_event* e) {
         case INIT_START: result = start_request(&q, &later); break;
         case INIT_STOP:
             if ((int64_t)q.cell != compositor && (int64_t)q.cell != gateway
-                && (int64_t)q.cell != replicator)
+                && (int64_t)q.cell != replicator && (int64_t)q.cell != gpu_cell)
             {
                 result = hcall(SYS_OP_CELL_STOP, (uint64_t)system_, q.cell, 0, 0, 0, 0);
             }

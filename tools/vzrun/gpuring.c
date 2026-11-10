@@ -2,12 +2,16 @@
 // cell/gpu.h). In C, not Swift, so that the ring's indices are read and
 // written with the same atomic operations as in the cell.
 //
-// This vzrun serves no GPU yet: a stream that opens is told so, GPU_GONE
-// with GPU_GONE_NO_SERVICE. What is here is the transport: the hello, the
-// two queues, the knocks, and the refusal of a frame or an index that is
-// not one. The cell is the untrusted side. Its bytes are judged by
-// cell/gpu.h's gpu_get, and nothing here follows a length or an index of
-// the cell's without it.
+// What is here is the transport: the hello, the two queues, the knocks,
+// the refusal of a frame or an index that is not one, and the frames'
+// kinds: GPU_OPEN, GPU_WIRE and GPU_CLOSE go to the streams' wire servers
+// in dawn.cc, and what those write comes back through emit as GPU_WIRE.
+// The cell is the untrusted side. Its bytes are judged by cell/gpu.h's
+// gpu_get, and nothing here follows a length or an index of the cell's
+// without it; what a GPU_WIRE frame holds is Dawn's to judge.
+//
+// One thread serves the ring, and everything Dawn does for the streams
+// happens on it (dawn.cc).
 #include "gpuring.h"
 
 #include <errno.h>
@@ -17,6 +21,7 @@
 #include <unistd.h>
 
 #include "../../cell/gpu.h"
+#include "dawn.h"
 
 _Static_assert(GPURING_PIECES == GPU_PIECES, "the bridging header's count is cell/gpu.h's");
 _Static_assert(GPURING_PIECE_BYTES == GPU_PIECE, "the bridging header's size is cell/gpu.h's");
@@ -105,9 +110,9 @@ static int put_frame(
 
 // Waits for a frame toward the host: spins GPU_SPIN_NS, then sleeps on the
 // port until the cell knocks. 1 with the frame, GPU_BAD when the cell's
-// index or frame is not one, 0 when the port's pipe failed. vzrun holds
-// both ends of the pipe, so no end of file comes: the thread that waits
-// here ends when vzrun does.
+// index or frame is not one, PIPE_FAILED. vzrun holds both ends of the
+// pipe, so no end of file comes: the thread that waits here ends when
+// vzrun does.
 static int take_frame(
     struct gpu_ring*  ring,
     const uint8_t*    q,
@@ -133,7 +138,7 @@ static int take_frame(
             continue;
         }
         if (n <= 0) {
-            return 0;
+            return PIPE_FAILED;
         }
         gpu_wake(&ring->to_host); // the knock may be an old one, with the flag still ours
         start = now_ns();
@@ -155,12 +160,114 @@ static void close_ring(struct gpu_ring* ring, uint8_t* to_cell, int out_fd, uint
     (void)put_frame(ring, to_cell, out_fd, &answer, &gone, 0);
 }
 
+// What the streams' servers write back with: the ring, and why it failed
+// once it has, GPU_BAD or PIPE_FAILED, after which nothing more is put.
+struct serve {
+    struct gpu_ring* ring;
+    uint8_t*         to_cell;
+    int              out_fd;
+    int              failed;
+};
+
+// A frame toward the cell, waiting for room: 0, or not 0 once the ring
+// has failed.
+static int emit_frame(struct serve* s, const struct gpu_frame* f, const void* payload) {
+    if (s->failed == 0) {
+        s->failed = put_frame(s->ring, s->to_cell, s->out_fd, f, payload, 1);
+    }
+    return s->failed;
+}
+
+// dawn.cc's way back: a stream's commands as one GPU_WIRE frame.
+static int emit(void* ctx, uint32_t stream, const void* bytes, uint32_t size) {
+    struct gpu_frame f = { .size = size, .kind = GPU_WIRE, .stream = (uint16_t)stream };
+    return emit_frame(ctx, &f, bytes);
+}
+
+// One frame of the cell's to the streams: 0, or the GPU_GONE_* reason to
+// answer the stream with, or GPU_BAD for a frame that is not one, which
+// ends the ring's use.
+static int serve_frame(struct serve* s, const struct gpu_frame* f, const uint8_t* payload) {
+    if (f->stream == 0) {
+        return GPU_BAD;
+    }
+    switch (f->kind) {
+        case GPU_OPEN: {
+            struct gpu_open open;
+            if (f->size != sizeof open) {
+                return GPU_BAD;
+            }
+            memcpy(&open, payload, sizeof open);
+            return garden_gpu_open(f->stream, open.instance_id, open.instance_generation, emit, s);
+        }
+        case GPU_WIRE: return garden_gpu_wire(f->stream, payload, f->size);
+        case GPU_CLOSE:
+            if (f->size != 0) {
+                return GPU_BAD;
+            }
+            garden_gpu_close(f->stream);
+            return 0;
+        default: return GPU_BAD;
+    }
+}
+
+// Frames of the cell's to the streams, until the port's pipe fails or the
+// ring's use ends.
+static void serve_frames(struct serve* s, const uint8_t* to_host, int in_fd) {
+    struct gpu_ring* ring = s->ring;
+    // Aligned as Dawn's wire reads its commands: in place, as structs.
+    static _Alignas(16) uint8_t payload[GPU_FRAME_MAX];
+    uint64_t                    frames = 0;
+
+    for (;;) {
+        struct gpu_frame f;
+        int              r = take_frame(s->ring, to_host, in_fd, &f, payload, sizeof payload);
+        if (r == 1) {
+            frames++;
+            r = serve_frame(s, &f, payload);
+            if (r > 0) { // the stream's answer: it is over, or never was
+                struct gpu_frame answer = {
+                    .size = sizeof(struct gpu_gone), .kind = GPU_GONE, .stream = f.stream
+                };
+                struct gpu_gone gone = { .reason = (uint32_t)r, .pad = 0 };
+                if (r != GPU_GONE_NO_STREAM) { // a stream ended or was refused: once a stream
+                    fprintf(
+                        stderr,
+                        "vzrun: gpu: stream %u is over: %s\n",
+                        f.stream,
+                        r == GPU_GONE_WIRE ? "its wire server refused the client's bytes"
+                        : r == GPU_GONE_PROTOCOL
+                            ? "opened while open"
+                            : "no wire server to be had");
+                }
+                (void)emit_frame(s, &answer, &gone);
+                r = 0;
+            }
+            if (r == 0) {
+                // Dawn's events after every frame: the callbacks a command
+                // made due are written, and every stream's bytes go out.
+                // Work whose end no frame announces (a map, a submit's
+                // completion) is looked at again only at the next frame:
+                // the step whose client waits for such work adds the look
+                // in between (docs/m7.md 6).
+                garden_gpu_events();
+                r = s->failed;
+            }
+        }
+        if (r == PIPE_FAILED) {
+            fprintf(stderr, "vzrun: gpu: the GPU port's pipe failed: the ring is served no more\n");
+            return;
+        }
+        if (r == GPU_BAD) { // the cell's frame, or its index as a frame was put
+            close_ring(ring, s->to_cell, s->out_fd, frames);
+            return;
+        }
+    }
+}
+
 void gpuring_serve(uint8_t* piece[GPURING_PIECES], int in_fd, int out_fd) {
     struct gpu_ring* ring = (struct gpu_ring*)piece[0];
-    const uint8_t*   to_host = piece[1];
-    uint8_t*         to_cell = piece[2];
-    static uint8_t   payload[GPU_FRAME_MAX];
-    uint64_t         frames = 0;
+    struct serve     s = { .ring = ring, .to_cell = piece[2], .out_fd = out_fd, .failed = 0 };
 
     // The hello, its magic last, then the knock that says it is there.
     ring->hello.version = GPU_VERSION;
@@ -170,29 +277,10 @@ void gpuring_serve(uint8_t* piece[GPURING_PIECES], int in_fd, int out_fd) {
     if (knock(out_fd) < 0) {
         return;
     }
-    for (;;) {
-        struct gpu_frame f;
-        int              r = take_frame(ring, to_host, in_fd, &f, payload, sizeof payload);
-        if (r == 0) {
-            return; // the port's pipe failed
-        }
-        if (r == GPU_BAD || f.kind != GPU_OPEN || f.size != 0 || f.stream == 0) {
-            close_ring(ring, to_cell, out_fd, frames);
-            return;
-        }
-        frames++;
-        struct gpu_frame answer = {
-            .size = sizeof(struct gpu_gone), .kind = GPU_GONE, .stream = f.stream
-        };
-        struct gpu_gone gone = { .reason = GPU_GONE_NO_SERVICE, .pad = 0 };
-        int             p = put_frame(ring, to_cell, out_fd, &answer, &gone, 1);
-        if (p == PIPE_FAILED) {
-            fprintf(stderr, "vzrun: gpu: the GPU port's pipe failed: the ring is served no more\n");
-            return;
-        }
-        if (p == GPU_BAD) {
-            close_ring(ring, to_cell, out_fd, frames); // the cell's own index is not one
-            return;
-        }
+    serve_frames(&s, piece[1], in_fd);
+    // The ring is served no more: every stream goes, with its server's way
+    // back, which points at s.
+    for (uint32_t k = 1; k <= GPU_STREAMS_MAX; k++) {
+        garden_gpu_close(k);
     }
 }

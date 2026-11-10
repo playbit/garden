@@ -274,6 +274,14 @@ cell/gpu.h.
   reason into the hello's `closed`, puts a last `GPU_GONE` if there is
   room for it then, and reads nothing further. The VM and the other cells go
   on.
+- **Streams.** `GPU_OPEN`, `GPU_WIRE` and `GPU_CLOSE` name a stream, 1
+  to 8, the `gpu` cell's number for a client. Each open stream has a
+  wire server of Dawn's (section 8). What a `GPU_WIRE` frame holds is
+  that server's to judge; when it refuses the bytes, `vzrun` prints a
+  line, drops the server with every object it held and answers
+  `GPU_GONE` with `GPU_GONE_WIRE`, and the other streams go on. A
+  `GPU_WIRE` for a stream that is not open is answered `GPU_GONE` with
+  `GPU_GONE_NO_STREAM`.
 - **A guest that never asks.** With `gpu=1` and no `gpu=<cell>` on
   `sv`'s line no setup record comes, and the thread waits in its read
   until `vzrun` ends.
@@ -305,8 +313,19 @@ The design and the numbers are in docs/m7.md section 2.
   thread. `dawntrace=<file>` writes the client's bytes, each flush after
   its length: the reference for a client of our own. It needs
   `dawntest=`, and a file that cannot be written fails the test.
-- **Not yet:** the ring is not served from Dawn. A stream that opens is
-  still answered `GPU_GONE_NO_SERVICE`.
+- **The streams' servers.** A wire server per open stream of the ring
+  (section 7), over one native instance that is made when the first
+  stream opens, on whatever backend the client's adapter request names.
+  tools/vzrun/gpuring.c calls dawn.cc for each frame, on the one thread
+  that serves the ring, and runs Dawn's events after every frame, which
+  is when callbacks that are due are written back. Dawn makes no call
+  back on another thread. The instance and the servers have no
+  destructor that runs at exit: `vzrun` ends by `exit` on its main
+  thread while the ring's thread may be inside Dawn. When the ring's
+  use ends, every stream's server is dropped.
+- **Not yet:** a look at Dawn's events between frames, which a client
+  that waits for a map or a submit's completion needs (docs/m7.md 6),
+  and the surface.
 
 ## 9) The time port
 

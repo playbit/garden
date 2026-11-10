@@ -7,9 +7,9 @@
 // what a client of our own has to produce for the same job, and the
 // reference it is checked against (docs/m7.md decision 21).
 //
-// The ring is not served from here yet: tools/vzrun/gpuring.c answers a
-// stream that opens with GPU_GONE_NO_SERVICE until the step that gives each
-// stream a wire server.
+// And the streams of the GPU ring (docs/m7.md 6), at the end: a wire server
+// each over one native instance, fed by tools/vzrun/gpuring.c, which owns
+// the ring and its thread.
 //
 // With dawn_selftest.cc the only C++ in the repository: Dawn's wire server
 // is a C++ class.
@@ -196,4 +196,154 @@ int garden_dawn_selftest(int null_backend, const char* trace_path) {
     fprintf(stderr, "vzrun: dawn: self-test %s in %.1f ms\n", ok ? "ok" : "FAILED",
             ms_since(t_all));
     return ok ? 0 : 1;
+}
+
+// ---- The streams of the GPU ring (docs/m7.md 6; cell/gpu.h) ----------------
+
+namespace {
+
+// A stream's way back: what its server writes, flushed as GPU_WIRE frames.
+// Dawn cuts a command larger than the buffer into chunks itself.
+class Outbound : public dawn::wire::CommandSerializer {
+  public:
+    Outbound(uint32_t stream, garden_gpu_emit emit, void* ctx)
+        : mStream(stream), mEmit(emit), mCtx(ctx) {}
+
+    void* GetCmdSpace(size_t size) override {
+        if (size > sizeof(mBuffer)) {
+            return nullptr;
+        }
+        if (sizeof(mBuffer) - mUsed < size && !Flush()) {
+            return nullptr;
+        }
+        void* p = mBuffer + mUsed;
+        mUsed += size;
+        return p;
+    }
+
+    bool Flush() override {
+        size_t n = mUsed;
+        mUsed = 0;
+        if (n == 0 || mEmit == nullptr) {
+            return true;
+        }
+        return mEmit(mCtx, mStream, mBuffer, static_cast<uint32_t>(n)) == 0;
+    }
+
+    size_t GetMaximumAllocationSize() const override { return sizeof(mBuffer); }
+
+    // The stream is over: what its server still writes, as it is destroyed,
+    // goes nowhere.
+    void Discard() {
+        mEmit = nullptr;
+        mUsed = 0;
+    }
+
+  private:
+    alignas(16) char mBuffer[GPU_FRAME_MAX];
+    size_t           mUsed = 0;
+    uint32_t         mStream;
+    garden_gpu_emit  mEmit;
+    void*            mCtx;
+};
+
+// The way back first, so that it is there for as long as the server is.
+struct Stream {
+    std::unique_ptr<Outbound>               out;
+    std::unique_ptr<dawn::wire::WireServer> server;
+};
+
+// Neither has a destructor that runs at exit: vzrun ends by exit() on its
+// main thread, when the guest stops, while the ring's thread may be inside
+// Dawn for a stream. What Dawn holds goes with the process.
+dawn::native::Instance* gInstance = nullptr;
+Stream*                 gStreams = nullptr; // GPU_STREAMS_MAX of them, from the first open
+
+Stream* stream_at(uint32_t stream) {
+    if (stream < 1 || stream > GPU_STREAMS_MAX || gStreams == nullptr) {
+        return nullptr;
+    }
+    return &gStreams[stream - 1];
+}
+
+void drop(Stream* s) {
+    s->out->Discard();
+    s->server.reset();
+    s->out.reset();
+}
+
+}  // namespace
+
+int garden_gpu_open(uint32_t stream,
+                    uint32_t instance_id,
+                    uint32_t instance_generation,
+                    garden_gpu_emit emit,
+                    void* ctx) {
+    if (gInstance == nullptr) {
+        auto t0 = std::chrono::steady_clock::now();
+        auto instance = std::make_unique<dawn::native::Instance>();
+        if (instance->Get() == nullptr) {
+            fprintf(stderr, "vzrun: gpu: Dawn gave no instance\n");
+            return GPU_GONE_NO_SERVICE;
+        }
+        gInstance = instance.release();
+        gStreams = new Stream[GPU_STREAMS_MAX];
+        fprintf(stderr, "vzrun: gpu: Dawn's instance in %.1f ms\n", ms_since(t0));
+    }
+    Stream* s = stream_at(stream);
+    if (s == nullptr) {
+        return GPU_GONE_NO_SERVICE;
+    }
+    if (s->server != nullptr) {
+        drop(s);
+        return GPU_GONE_PROTOCOL;
+    }
+    s->out = std::make_unique<Outbound>(stream, emit, ctx);
+    // No spontaneous callbacks: Dawn completes its events inside
+    // garden_gpu_events, on the ring's thread, and not on Metal's completion
+    // thread, from where an answer would be written into a buffer this
+    // thread is flushing.
+    dawn::wire::WireServerDescriptor desc = {};
+    desc.procs = &dawn::native::GetProcs();
+    desc.serializer = s->out.get();
+    desc.useSpontaneousCallbacks = false;
+    s->server = std::make_unique<dawn::wire::WireServer>(desc);
+    if (!s->server->InjectInstance(gInstance->Get(), {instance_id, instance_generation})) {
+        drop(s);
+        return GPU_GONE_WIRE;
+    }
+    return 0;
+}
+
+int garden_gpu_wire(uint32_t stream, const void* bytes, uint32_t size) {
+    Stream* s = stream_at(stream);
+    if (s == nullptr || s->server == nullptr) {
+        return GPU_GONE_NO_STREAM;
+    }
+    if (s->server->HandleCommands(static_cast<const volatile char*>(bytes), size) == nullptr) {
+        drop(s);
+        return GPU_GONE_WIRE;
+    }
+    return 0;
+}
+
+void garden_gpu_close(uint32_t stream) {
+    Stream* s = stream_at(stream);
+    if (s != nullptr && s->server != nullptr) {
+        drop(s);
+    }
+}
+
+void garden_gpu_events(void) {
+    if (gInstance == nullptr) {
+        return;
+    }
+    // Its result, whether more is under way, has no reader yet: gpuring.c
+    // says when it gets one.
+    (void)dawn::native::InstanceProcessEvents(gInstance->Get());
+    for (uint32_t k = 0; k < GPU_STREAMS_MAX; k++) {
+        if (gStreams[k].server != nullptr) {
+            (void)gStreams[k].out->Flush(); // a ring that failed is gpuring.c's to see, in emit
+        }
+    }
 }

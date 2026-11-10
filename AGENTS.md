@@ -570,17 +570,30 @@ anywhere: no packages, no init system, no shell inside the image.
   byte wakes `vzrun` and `vzrun`'s knock arrives as one; the word is also
   `vzrun`'s `gpu=1`, which `run.sh` and `garden boot` add. `./run.sh gpu=0
   _build/apps/gpuring.bin` is the ring's test: the cell maps the ring,
-  waits for `vzrun`'s hello and opens a stream, which this `vzrun`, serving
-  no GPU yet, answers with `GPU_GONE`; it prints that round trip with both
-  sides awake, with `vzrun` asleep and with both asleep, opens more
-  streams than the queue toward it holds answers and takes none until
+  waits for `vzrun`'s hello and sends a frame for a stream it never
+  opened, which `vzrun` answers with `GPU_GONE`; it prints that round trip with both
+  sides awake, with `vzrun` asleep and with both asleep, sends more
+  frames than the queue toward it holds answers and takes none until
   that queue has been full for a while, so that `vzrun` waits for room,
   and ends on an index that is not one, put while that queue is full:
   `vzrun` closes the ring with no room to say so in a frame, and the
   cell, its answers taken, reads in the ring's header that it is closed. `sv`
   refuses `gpu=` without the port, and ends with a message when the ring's
   memory is not on huge pages (the kernel's line needs `thp_anon=2M:always`).
-  `vzrun` links Dawn (docs/m7.md 2) and does not serve the ring from it yet.
+  `vzrun` links Dawn (docs/m7.md 2) and serves the ring from it, a wire
+  server per stream. `apps/gpu` is the cell that holds the ring for
+  others (docs/m7.md 4): without a compositor every other image of a
+  `gpu=` line is its client, with a Channel to it as its boot
+  capability, and it relays each client's frames to `vzrun` under a
+  stream number and `vzrun`'s back. `./run.sh gpu=0 _build/apps/gpu.bin
+  _build/apps/gpuclient.bin _build/apps/gpuclient.bin
+  _build/apps/gpuclient.bin` is its test: each client asks Dawn for an
+  adapter and is given one; the first then sends bytes that are no
+  command and the third a frame of no kind, which ends the stream of
+  each, by `vzrun` and by the GPU's cell; the second goes on, times 200
+  more adapters, asks for 6,000 before it takes an answer, more than
+  the queue toward it holds, then for 60,000 as fast as it can write
+  them, more than its own queue holds, and gets every one in order.
   `dawntest=metal` or `dawntest=null` on `vzrun`'s line, in a boot by hand,
   runs its self-test before the VM starts: Dawn's wire server driven
   through bytes by Dawn's own client, an adapter and a device, a WGSL

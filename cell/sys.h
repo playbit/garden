@@ -714,7 +714,10 @@
  * ring, a Memory object of GPU_RING_SIZE with READ and WRITE, which vzrun
  * maps from the Mac; GPU, its end of the Channel whose peer is the GPU
  * port, SEND and RECV, on which a message of one byte wakes vzrun and
- * vzrun's knock arrives as one. Init gets both from sv and moves them on. */
+ * vzrun's knock arrives as one. Init gets both from sv and moves them on,
+ * GPU with the number of the cell's clients as its code; a CLIENT message
+ * for each follows, as the compositor's, the Channel of depth 0 and its
+ * messages cell/gpu.h's notes, and a GONE when one has ended. */
 #define SYS_BOOT_GPU_RING 14
 #define SYS_BOOT_GPU      15
 /* The flags of a boot message, by kind. */
@@ -892,7 +895,8 @@ struct sys_boot_message {
     uint32_t cell;                /* CLIENT, GONE, EXITED, OWNER, PEER, IMAGE: the cell's index; */
                                   /* WORDS with SYS_BOOT_WORDS_ROOT: the slot booted */
     int64_t code;                 /* EXITED: its exit code, or SYS_EXIT_*; IMAGE: its */
-                                  /* bytes; WORDS: the IMAGE messages that follow */
+                                  /* bytes; WORDS: the IMAGE messages that follow;    */
+                                  /* GPU, from init: the CLIENT messages that follow  */
     uint32_t flags;               /* SYS_BOOT_*_* of the kind, or 0 */
     uint32_t incarnation;         /* EXITED: the low 32 bits of the ended cell's incarnation, */
                                   /* which tells it from a later cell in the same slot */

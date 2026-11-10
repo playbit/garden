@@ -1,0 +1,587 @@
+/* apps/gpu: the cell gpu= names (docs/m7.md 4; cell/gpu.h). It holds the
+ * GPU ring and the GPU port's Channel, and relays: a client's frames onto
+ * the ring under the client's stream number, vzrun's frames to the client
+ * whose stream they name. It reads no command: what a GPU_WIRE frame holds
+ * is the client's and Dawn's business. So a client never learns whether
+ * the GPU is behind a ring on a Mac or in the same machine.
+ *
+ * Init sends the ring, then the port's Channel with the number of clients,
+ * then a CLIENT message per client with this cell's end of a Channel to it,
+ * and a GONE when a client has ended. A client is the cell of that index
+ * and its stream is the index plus one. It asks for its queues in a
+ * GPU_NOTE_QUEUE and gets both back, its own to write and this cell's to
+ * read; from then on frames go through the two queues and the Channel
+ * carries the notes that say how far each was written and read
+ * (cell/gpu.h, "A client and the gpu cell").
+ *
+ * A client is held for untrusted, as vzrun is. A client whose note, index
+ * or frame is not one loses its stream: vzrun is told GPU_CLOSE, the
+ * client GPU_GONE when its queue has room, or in a note when it has no
+ * queue yet, and nothing more of its is taken. The others go on. A slot is used once: frames of a
+ * stream that ended may still be on their way, and a second client under the same number would be
+ * given them.
+ *
+ * One limit is stated and not cured here: the ring is one queue, so while
+ * a client does not make room for a frame meant for it, the frames behind
+ * it wait, whoever they are for; and once the queue from vzrun is nearly
+ * full behind it and the ring toward vzrun has stayed full for STUCK_NS,
+ * this cell sleeps until a note, so what other clients have queued for
+ * vzrun waits as well. A client that takes what it is sent while it waits
+ * for room, as cell/gpu.h asks, never causes it for long.
+ *
+ * The cell exits when its last client is gone, or at once when it has
+ * none.
+ *   ./run.sh gpu=0 _build/apps/gpu.bin _build/apps/gpuclient.bin */
+#include "cell/cell.h"
+#include "cell/gpu.h"
+
+_Static_assert(SYS_CELLS_MAX <= GPU_STREAMS_MAX, "a stream for every cell");
+
+#define SAY(s) cell_write(s, sizeof s - 1)
+
+struct client {
+    int64_t        endpoint;   /* this cell's end of the Channel to it */
+    int64_t        their_mem;  /* its queue's handle, READ */
+    int64_t        our_mem;    /* this cell's queue's handle */
+    const uint8_t* theirs;     /* its queue; NULL until its GPU_NOTE_QUEUE */
+    uint8_t*       ours;       /* this cell's queue toward it */
+    uint32_t       their_head; /* its queue: written up to here, as it said */
+    uint32_t       their_tail; /* read up to here */
+    uint32_t       our_head;   /* ours: written up to here */
+    uint32_t       our_tail;   /* read up to here, as it said */
+    uint32_t       told_head;  /* what the last note to it said */
+    uint32_t       told_tail;
+    uint64_t       pending;   /* the seq of a note it has not taken yet, or 0 */
+    uint8_t        used;      /* init named a client for this slot, once */
+    uint8_t        open;      /* vzrun has a wire server for it */
+    uint8_t        close_due; /* a GPU_CLOSE for it waits for room in the ring */
+    uint8_t        over;      /* its stream ended: nothing more is taken or given */
+    uint8_t        gone;      /* the cell ended, or closed its end */
+};
+
+static struct client    clients[SYS_CELLS_MAX];
+static int64_t          boot_cap, port;
+static int64_t          expected = -1; /* clients init said will come */
+static uint32_t         seen, ended;   /* clients init named, and those that are gone */
+static struct gpu_ring* ring;
+static uint8_t*         to_host;
+static const uint8_t*   to_cell;
+static int              ready; /* vzrun said hello */
+/* A frame taken from the ring that its client has no room for yet. */
+static struct gpu_frame held_frame;
+static int              held;
+static int              waiting; /* it was tried and did not fit: counted once */
+static uint8_t          held_payload[GPU_FRAME_MAX];
+static uint8_t          payload[GPU_FRAME_MAX]; /* a client's frame on its way to the ring */
+/* The ring had no room for a frame at this tail of vzrun's: nothing is
+ * read from a client again until vzrun has taken something. */
+static int      host_full;
+static uint32_t host_full_tail;
+static uint64_t frames_out, frames_in, notes, knocks, waits;
+
+static void put_u64(uint64_t v) {
+    char     out[20];
+    uint64_t i = sizeof out;
+    do {
+        out[--i] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v != 0);
+    cell_write(out + i, sizeof out - i);
+}
+
+static void say_stream(const struct client* c, const char* what) {
+    uint64_t n = 0;
+    while (what[n] != 0) {
+        n++;
+    }
+    SAY("gpu: stream ");
+    put_u64((uint64_t)(c - clients) + 1);
+    SAY(": ");
+    cell_write(what, n);
+    SAY("\n");
+}
+
+static uint64_t ns(uint64_t ticks) {
+    return ticks * 1000000000ull / cell_ticks_per_second();
+}
+
+/* A frame into this cell's queue toward a client: 1, or 0 when the queue
+ * has no room for it now. */
+static int give(struct client* c, const struct gpu_frame* f, const void* bytes) {
+    int      bad;
+    uint32_t next = gpu_frame_write(c->ours, c->our_head, c->our_tail, f, bytes, &bad);
+    cell_assert(!bad); /* the tail was checked when the client said it */
+    if (next == c->our_head) {
+        return 0;
+    }
+    c->our_head = next;
+    return 1;
+}
+
+/* A note to a client, with capabilities when it is the one that carries
+ * the queues. A send that fails means the client's end is closed. */
+static void client_gone(struct client* c);
+static void send_note(
+    struct client* c, uint32_t kind, uint32_t head, const int64_t* caps, uint64_t n) {
+    struct gpu_note note = {
+        .kind = kind, .head = head, .tail = c->their_tail, .stream = (uint32_t)(c - clients) + 1
+    };
+    int64_t r = cell_msg_send(c->endpoint, &note, sizeof note, caps, n, 0);
+    if (r < 0) {
+        for (uint64_t i = 0; i < n; i++) { /* they did not move */
+            (void)cell_cap_drop(caps[i]);
+        }
+        client_gone(c);
+        return;
+    }
+    c->pending = (uint64_t)r;
+    notes++;
+}
+
+/* The note that says where the two queues stand, if one is due and none
+ * is under way (cell/gpu.h). */
+static void tell(struct client* c) {
+    if (c->gone || c->ours == NULL || c->pending != 0) {
+        return;
+    }
+    if (c->our_head == c->told_head && c->their_tail - c->told_tail < GPU_NOTE_TAIL) {
+        return;
+    }
+    c->told_head = c->our_head;
+    c->told_tail = c->their_tail;
+    send_note(c, GPU_NOTE_MOVED, c->our_head, NULL, 0);
+}
+
+/* A client's stream is over, by this cell's judgement, with the reason
+ * the client is told, or by vzrun's or the client's own end, with reason
+ * 0: there is nothing to tell. vzrun is told when it has a server for the
+ * stream. The client is told in its queue when that has room, or, when it
+ * has no queues yet, in a note, the one this cell sends it. Nothing more
+ * of the client's is taken. */
+static void end_stream(struct client* c, uint32_t reason, const char* why) {
+    if (c->over) {
+        return;
+    }
+    c->over = 1;
+    c->close_due = c->open;
+    c->open = 0;
+    say_stream(c, why);
+    if (reason == 0 || c->gone) {
+        return;
+    }
+    if (c->ours == NULL) {
+        send_note(c, GPU_NOTE_REFUSED, reason, NULL, 0);
+        return;
+    }
+    struct gpu_frame f = {
+        .size = sizeof(struct gpu_gone), .kind = GPU_GONE, .stream = (uint16_t)(c - clients + 1)
+    };
+    struct gpu_gone g = { .reason = reason, .pad = 0 };
+    (void)give(c, &f, &g);
+}
+
+static void client_gone(struct client* c) {
+    if (c->gone) {
+        return;
+    }
+    end_stream(c, 0, "its client is gone");
+    c->gone = 1;
+    ended++;
+    (void)cell_cap_drop(c->endpoint);
+    if (c->ours != NULL) { /* the queues: their mappings go with the handles */
+        (void)cell_cap_drop(c->their_mem);
+        (void)cell_cap_drop(c->our_mem);
+        c->theirs = NULL;
+        c->ours = NULL;
+    }
+}
+
+/* vzrun closed the ring or wrote what is not a frame, or init's messages
+ * are not the ones this cell is wired with: every client is told where
+ * its queue has room, and this cell ends. */
+static _Noreturn void fail(const char* why) {
+    uint64_t n = 0;
+    while (why[n] != 0) {
+        n++;
+    }
+    SAY("gpu: FAILED: ");
+    cell_write(why, n);
+    SAY("\n");
+    for (uint32_t k = 0; k < SYS_CELLS_MAX; k++) {
+        if (clients[k].used) {
+            clients[k].open = 0; /* no GPU_CLOSE: nobody takes it */
+            end_stream(&clients[k], GPU_GONE_PROTOCOL, "over with the ring");
+            tell(&clients[k]);
+        }
+    }
+    cell_exit(1);
+}
+
+/* ---- What arrives on the Channels ---------------------------------------- */
+
+/* A client asked for its queues: this cell makes both, so that their
+ * size is its own and not what a client says, maps the client's through
+ * a READ clone and its own, and sends the client its queue to write and
+ * a READ clone of the other. 0 when there is no memory for them. */
+static int make_queues(struct client* c) {
+    int64_t        caps[2]; /* the client's, READ and WRITE; this cell's, READ */
+    int64_t        own = cell_mem_create(GPU_QUEUE);
+    int64_t        mine = -1;
+    const uint8_t* q = NULL;
+    uint8_t*       o = NULL;
+    caps[0] = cell_mem_create(GPU_QUEUE);
+    caps[1] = own < 0 ? -1 : cell_cap_clone(own, SYS_RIGHT_READ);
+    if (caps[0] >= 0 && caps[1] >= 0) {
+        mine = cell_cap_clone(caps[0], SYS_RIGHT_READ);
+        q = mine < 0 ? NULL : cell_mem_map(mine, NULL);
+        o = q == NULL ? NULL : cell_mem_map(own, NULL);
+    }
+    if (o == NULL) {
+        int64_t made[4] = { own, mine, caps[0], caps[1] };
+        for (uint32_t i = 0; i < 4; i++) {
+            if (made[i] >= 0) {
+                (void)cell_cap_drop(made[i]);
+            }
+        }
+        return 0;
+    }
+    c->their_mem = mine;
+    c->our_mem = own;
+    c->theirs = q;
+    c->ours = o;
+    send_note(c, GPU_NOTE_QUEUE, 0, caps, 2);
+    return 1;
+}
+
+/* A message on a client's Channel: a note. None of a client's carries a
+ * capability. */
+static void note(struct client* c, const struct sys_event* e) {
+    struct gpu_note n;
+    int             ok = !c->over && e->size == sizeof n && e->ncaps == 0;
+    for (uint32_t i = 0; i < e->ncaps; i++) { /* what nobody asked for */
+        (void)cell_cap_drop((int64_t)e->caps[i]);
+    }
+    if (ok) {
+        memcpy(&n, e->payload, sizeof n);
+        if (n.kind == GPU_NOTE_QUEUE) {
+            ok = c->ours == NULL;
+            if (ok && !make_queues(c)) {
+                end_stream(c, GPU_GONE_NO_SERVICE, "no memory for its queues");
+            }
+        } else if (n.kind == GPU_NOTE_MOVED) {
+            /* Its head is judged when a frame is read at it; its tail may
+             * not pass this cell's head nor go back. */
+            ok = c->theirs != NULL && n.tail % 8 == 0
+              && c->our_head - n.tail <= c->our_head - c->our_tail;
+            if (ok) {
+                c->their_head = n.head;
+                c->our_tail = n.tail;
+            }
+        } else {
+            ok = 0;
+        }
+    }
+    if (!ok) {
+        end_stream(c, GPU_GONE_PROTOCOL, "a note of its client's that is not one: closed");
+    }
+}
+
+/* Init's messages: the ring, the port with the number of clients, a
+ * client, a client's end. */
+static void boot_message(const struct sys_event* e) {
+    struct sys_boot_message m;
+    if (e->size != sizeof m || e->ncaps > 1) {
+        fail("a boot message that is not init's: run with gpu=<this cell>");
+    }
+    memcpy(&m, e->payload, sizeof m);
+    int64_t        cap = e->ncaps == 1 ? (int64_t)e->caps[0] : 0;
+    struct client* c = m.cell < SYS_CELLS_MAX ? &clients[m.cell] : NULL;
+    if (m.kind == SYS_BOOT_GPU_RING && ring == NULL && cap != 0) {
+        struct sys_mem_info info;
+        uint8_t*            base = cell_mem_map(cap, &info);
+        if (base == NULL || info.size != GPU_RING_SIZE
+            || info.rights != (SYS_RIGHT_READ | SYS_RIGHT_WRITE))
+        {
+            fail("mapping the ring");
+        }
+        ring = (struct gpu_ring*)base;
+        to_host = base + GPU_PIECE;
+        to_cell = base + 2 * GPU_PIECE;
+    } else if (m.kind == SYS_BOOT_GPU && port == 0 && cap != 0 && m.code >= 0) {
+        port = cap;
+        expected = m.code;
+    } else if (m.kind == SYS_BOOT_CLIENT && c != NULL && !c->used && cap != 0) {
+        c->used = 1;
+        c->endpoint = cap;
+        seen++;
+    } else if (m.kind == SYS_BOOT_GONE && c != NULL && c->used && cap == 0) {
+        client_gone(c);
+    } else {
+        fail("a boot message the GPU's cell does not expect");
+    }
+}
+
+static void event(const struct sys_event* e) {
+    struct client* c = NULL;
+    for (uint32_t k = 0; k < SYS_CELLS_MAX; k++) {
+        if (clients[k].used && !clients[k].gone && (int64_t)e->endpoint == clients[k].endpoint) {
+            c = &clients[k];
+        }
+    }
+    if (e->kind == SYS_EVENT_MESSAGE && (int64_t)e->endpoint == boot_cap) {
+        boot_message(e);
+    } else if (e->kind == SYS_EVENT_MESSAGE && port != 0 && (int64_t)e->endpoint == port) {
+        /* a knock of vzrun's: it says only "look" */
+    } else if (e->kind == SYS_EVENT_MESSAGE && c != NULL) {
+        note(c, e);
+    } else if (e->kind == SYS_EVENT_TAKEN && c != NULL) {
+        uint64_t seq;
+        memcpy(&seq, e->payload, sizeof seq);
+        if (seq == c->pending) {
+            c->pending = 0;
+        }
+    } else if (e->kind == SYS_EVENT_CLOSED && c != NULL) {
+        client_gone(c);
+    } else if (e->kind == SYS_EVENT_MESSAGE) { /* of a client that is gone */
+        for (uint32_t i = 0; i < e->ncaps; i++) {
+            (void)cell_cap_drop((int64_t)e->caps[i]);
+        }
+    }
+}
+
+/* ---- The relay ----------------------------------------------------------- */
+
+/* Is the frame held for a client that no longer gets one? Its stream may
+ * have ended since to_clients last tried it, and then there is nothing to
+ * wait for: the next turn drops it. */
+static int held_for_nobody(void) {
+    if (!held) {
+        return 0;
+    }
+    const struct client* c = &clients[held_frame.stream - 1]; /* a stream to_clients judged */
+    return c->over || c->ours == NULL;
+}
+
+static void knock(void) {
+    if (gpu_knock(&ring->to_host)) {
+        if (cell_msg_send(port, "k", 1, NULL, 0, 0) != 0) {
+            fail("the knock on the GPU port");
+        }
+        knocks++;
+    }
+}
+
+/* A frame onto the ring: 1, or 0 when it has no room now, which is
+ * remembered until vzrun has taken something. */
+static int put_host(const struct gpu_frame* f, const void* bytes) {
+    int r = gpu_put(to_host, &ring->to_host, f, bytes);
+    if (r == GPU_BAD) {
+        fail("an index of vzrun's that is not one");
+    }
+    if (r == 0) {
+        host_full = 1;
+        host_full_tail = gpu_load(&ring->to_host.tail);
+    }
+    return r;
+}
+
+/* One frame of a client's onto the ring, under its stream number: 1 when
+ * one moved. The first has to be its GPU_OPEN, the rest GPU_WIRE. */
+static int from_client(struct client* c) {
+    struct gpu_frame f;
+    int              bad;
+    if (c->over || c->theirs == NULL) {
+        return 0;
+    }
+    uint32_t next = gpu_frame_read(
+        c->theirs, c->their_tail, c->their_head, &f, payload, sizeof payload, &bad);
+    if (!bad && next == c->their_tail) {
+        return 0;
+    }
+    int is_open = f.kind == GPU_OPEN && f.size == sizeof(struct gpu_open);
+    if (bad || (c->open ? f.kind != GPU_WIRE : !is_open)) {
+        end_stream(
+            c, GPU_GONE_PROTOCOL, "a frame or an index of its client's that is not one: closed");
+        return 0;
+    }
+    f.stream = (uint16_t)(c - clients + 1);
+    if (!put_host(&f, payload)) {
+        return 0; /* it stays in the client's queue */
+    }
+    c->their_tail = next;
+    c->open = 1;
+    frames_out++;
+    return 1;
+}
+
+/* The closes that are due, then one frame of each client, onto the ring:
+ * how many moved. One frame each, so that no client's stream of frames
+ * keeps this cell from the others or from what vzrun sends, and the turn
+ * starts after the client that last moved one: when the ring is full, the
+ * room vzrun makes goes to each in turn and not to the lowest slot. A
+ * frame the ring has no room for ends the turn, so that a large one is
+ * not passed by small ones for good. */
+static uint32_t to_ring(void) {
+    static uint32_t first; /* the slot the next turn starts at */
+    uint32_t        moved = 0;
+    if (host_full && gpu_load(&ring->to_host.tail) == host_full_tail) {
+        return 0;
+    }
+    host_full = 0;
+    for (uint32_t k = 0; k < SYS_CELLS_MAX && !host_full; k++) {
+        struct gpu_frame f = { .size = 0, .kind = GPU_CLOSE, .stream = (uint16_t)(k + 1) };
+        if (clients[k].close_due && put_host(&f, NULL)) {
+            clients[k].close_due = 0;
+            moved++;
+        }
+    }
+    uint32_t start = first;
+    for (uint32_t i = 0; i < SYS_CELLS_MAX && !host_full; i++) {
+        uint32_t k = (start + i) % SYS_CELLS_MAX;
+        if (clients[k].used && from_client(&clients[k])) {
+            first = (k + 1) % SYS_CELLS_MAX;
+            moved++;
+        }
+    }
+    if (moved != 0) {
+        knock();
+    }
+    return moved;
+}
+
+/* vzrun's frames to the clients they name, until the ring is empty, a
+ * client has no room for its frame, or TURN_FRAMES were taken, so that
+ * the clients get their turn: how many moved. A frame for a stream that
+ * is over was on its way when it ended, and is dropped. */
+#define TURN_FRAMES 64u
+static uint32_t to_clients(void) {
+    uint32_t moved = 0;
+    for (uint32_t taken = 0; taken < TURN_FRAMES; taken++) {
+        if (!held) {
+            int r = gpu_get(
+                to_cell, &ring->to_cell, &held_frame, held_payload, sizeof held_payload);
+            if (r == GPU_BAD) {
+                fail("a frame or an index of vzrun's that is not one");
+            }
+            if (r == 0) {
+                if (gpu_load(&ring->hello.closed) != 0
+                    && gpu_load(&ring->to_cell.head) == ring->to_cell.tail)
+                {
+                    fail("vzrun closed the ring");
+                }
+                return moved;
+            }
+            held = 1;
+        }
+        const struct gpu_frame* f = &held_frame;
+        int                     is_gone = f->kind == GPU_GONE && f->size == sizeof(struct gpu_gone);
+        if (f->stream == 0 || f->stream > SYS_CELLS_MAX || (f->kind != GPU_WIRE && !is_gone)) {
+            fail(is_gone ? "vzrun ended the ring's use" : "a frame of vzrun's that is not one");
+        }
+        struct client* c = &clients[f->stream - 1];
+        if (c->used && !c->over && c->ours != NULL) {
+            if (!give(c, f, held_payload)) {
+                waits += !waiting;
+                waiting = 1;
+                return moved; /* held until the client says it has read on */
+            }
+            if (is_gone) {
+                c->open = 0; /* vzrun dropped its server: no GPU_CLOSE */
+                end_stream(c, 0, "vzrun ended it");
+            }
+            frames_in++;
+        }
+        held = 0;
+        waiting = 0;
+        moved++;
+    }
+    return moved;
+}
+
+/* How long the ring toward vzrun may stay full, with a frame held and
+ * nothing moving, before this cell sleeps instead of looking again: long
+ * against what vzrun takes for a frame when it is not waiting itself. */
+#define STUCK_NS 10000000ull
+
+static _Noreturn void leave(void) {
+    SAY("gpu: no client left: ");
+    put_u64(frames_out);
+    SAY(" frames to vzrun, ");
+    put_u64(frames_in);
+    SAY(" to clients, ");
+    put_u64(notes);
+    SAY(" notes, ");
+    put_u64(knocks);
+    SAY(" knocks; ");
+    put_u64(waits);
+    SAY(" frames waited for a client's room\n");
+    cell_exit(0);
+}
+
+void cell_main(const struct sys_boot_info* boot) {
+    boot_cap = (int64_t)boot->boot_cap;
+    if (boot_cap == 0) {
+        fail("no boot Channel: run with gpu=<this cell>");
+    }
+    uint64_t start = cell_ticks();
+    for (;;) { /* Bound: the clients' ends */
+        const struct sys_event* e;
+        while ((e = cell_event_next()) != NULL) { /* Bound: the completion queue */
+            event(e);
+            cell_event_done();
+        }
+        if (!ready) {
+            if (ring == NULL || port == 0 || gpu_load(&ring->hello.magic) != GPU_MAGIC) {
+                (void)cell_wait(); /* init's messages, then vzrun's knock for the hello */
+                continue;
+            }
+            if (ring->hello.version != GPU_VERSION || ring->hello.dawn != GPU_DAWN) {
+                fail("a ring of another version");
+            }
+            ready = 1;
+            SAY("gpu: the ring is mapped and vzrun said hello: ");
+            put_u64((uint64_t)expected);
+            SAY(" clients\n");
+        }
+        uint32_t moved = to_clients() + to_ring();
+        uint32_t closes = 0;
+        for (uint32_t k = 0; k < SYS_CELLS_MAX; k++) {
+            if (clients[k].used) {
+                tell(&clients[k]);
+                closes += clients[k].close_due;
+            }
+        }
+        if (seen == (uint64_t)expected && ended == seen && closes == 0) {
+            leave();
+        }
+        /* Work, or a held frame whose stream ended during this turn: go
+         * round. The ring full of what vzrun has yet to take, which no
+         * event announces: look again, but not without end. When a frame
+         * is held for a client, the queue from vzrun may have no room for
+         * vzrun's next, and nothing has moved for STUCK_NS, vzrun is
+         * taken to be waiting for this cell, which waits for the client:
+         * looking again would spin for as long as the client takes. Else
+         * spin for a while, and then sleep until a client's note, init's
+         * message or vzrun's knock; with a frame held, only a note helps,
+         * and vzrun need not knock. */
+        if (moved != 0) {
+            start = cell_ticks();
+        }
+        uint64_t idle_ns = ns(cell_ticks() - start);
+        uint32_t from_vzrun = gpu_load(&ring->to_cell.head) - ring->to_cell.tail;
+        int      stuck =
+            held && GPU_QUEUE - from_vzrun < gpu_frame_bytes(GPU_FRAME_MAX) && idle_ns >= STUCK_NS;
+        if (moved != 0 || held_for_nobody() || (host_full && !stuck) || idle_ns < GPU_SPIN_NS) {
+            continue;
+        }
+        if (held || gpu_sleep(&ring->to_cell)) {
+            if (held || gpu_load(&ring->hello.closed) == 0) {
+                (void)cell_wait();
+            }
+            if (!held) {
+                gpu_wake(&ring->to_cell);
+            }
+        }
+        start = cell_ticks();
+    }
+}
