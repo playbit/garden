@@ -160,17 +160,24 @@
 
 /* The pool sv maps at startup and carves Memory objects from, never freed in
  * M1. Each object takes a whole number of SYS_MEMSLOT_ALIGN units so that it
- * can be a memslot on any host page size, like RAM above. */
+ * can be a memslot on any host page size, like RAM above, and one of
+ * SYS_BLOCK_SIZE or more starts on a block of the pool, so that the host
+ * maps its whole blocks as stage-2 blocks: up to a block less one unit of
+ * the pool goes unused in front of each such object. Every cell's image is
+ * an object in it too, so no cell can have all of it. */
 #define SYS_MEMORY_POOL_SIZE \
     SYS_U64(0x20000000) /* 512 MiB: the compositor maps every client's images (docs/m4.md 3) */
 
 /* Where mapped objects appear inside a cell: 512 MiB at 2 GiB, above RAM and
  * below the 40-bit IPA limit, one whole level-1 entry of the cell's stage-1
- * map. sv picks each object's IPA inside it, SYS_MEMSLOT_ALIGN aligned; the
- * cell runtime installs the pages from a static pool of one level-3 table
- * per 2 MiB (docs/m1.md 2.5). */
+ * map. sv picks each object's IPA inside it, SYS_MEMSLOT_ALIGN aligned, and
+ * for a mapping of SYS_BLOCK_SIZE or more at the same place in a block as
+ * its host memory, for the stage-2 blocks: up to a block less one unit of
+ * IPAs is skipped in front of each such mapping. An IPA is handed out once
+ * in a cell's life. The cell runtime installs the pages from a static pool
+ * of one level-3 table per 2 MiB (docs/m1.md 2.5). */
 #define SYS_WINDOW_IPA    SYS_U64(0x80000000)
-#define SYS_WINDOW_SIZE   SYS_U64(0x20000000) /* 512 MiB: the pool, so one cell may map all of it */
+#define SYS_WINDOW_SIZE   SYS_U64(0x20000000) /* 512 MiB: as large as the pool */
 #define SYS_WINDOW_TABLES 256
 
 /* ---- Persistent spaces (docs/m2.md) ----------------------------------- */
@@ -991,6 +998,9 @@ _Static_assert(
 _Static_assert(
     sizeof(struct sys_event) == SYS_PAGE_SIZE, "an event, a CQ entry, is exactly one page");
 _Static_assert(SYS_MEMORY_POOL_SIZE % SYS_MEMSLOT_ALIGN == 0, "pool is whole memslot units");
+_Static_assert(
+    SYS_MEMORY_POOL_SIZE % SYS_BLOCK_SIZE == 0,
+    "pool is whole blocks: an object's start rounded up to a block is not past its end");
 _Static_assert(SYS_WINDOW_IPA >= SYS_CELL_RAM_END, "window is above RAM");
 _Static_assert(
     SYS_WINDOW_IPA % SYS_U64(0x40000000) == 0 && SYS_WINDOW_SIZE <= SYS_U64(0x40000000),

@@ -255,8 +255,9 @@ anywhere: no packages, no init system, no shell inside the image.
   Several images run as several cells: `./run.sh _build/apps/hello.bin
   _build/apps/wait.bin`. The other tests: `apps/fault` (a fault record, the
   run ends), `apps/memory` (a Memory object created, mapped, written and
-  read), `apps/wait` (a cell that only waits: not run while others work,
-  and a reported deadlock once nothing else can run), `apps/channel`
+  read, and one of two blocks mapped on a block boundary), `apps/wait`
+  (a cell that only waits: not run while others work, and a reported
+  deadlock once nothing else can run), `apps/channel`
   (the mailbox end to end in one cell, docs/mailbox.md 11: a Channel of
   depth 1 with a SEND-only and a RECV-only end, a send taken at once,
   one into the buffer and one pending with its TAKEN, several events

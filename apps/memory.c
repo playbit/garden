@@ -2,7 +2,9 @@
  * a Memory object, maps it, writes every word, reads every word back, maps
  * the same handle again and gets the same address, and checks that sv
  * refuses what it should: an unaligned size, a stale handle, handle 0, and
- * more than the pool holds. */
+ * more than the pool holds. Then an object of two blocks, which is mapped
+ * on a block boundary after the smaller one (cell/sys.h, the window
+ * region). */
 #include "cell/cell.h"
 
 #define SIZE (1024 * 1024) /* 1 MiB: 256 pages in one level-3 table */
@@ -93,6 +95,27 @@ void cell_main(const struct sys_boot_info* boot) {
     if (cell_mem_map(0, NULL) != NULL) {
         fail("MEM_MAP took handle 0");
     }
+
+    /* A mapping of a block or more is where its host memory is in a block,
+     * and such an object starts on a block of the pool: the host can then
+     * back it with stage-2 blocks. The cell sees the boundary. */
+    int64_t            big = cell_mem_create(2 * SYS_BLOCK_SIZE);
+    volatile uint64_t* q = cell_mem_map(big, NULL);
+    if (big <= 0 || q == NULL) {
+        fail("an object of two blocks was not created and mapped");
+    }
+    if ((uint64_t)(uintptr_t)q % SYS_BLOCK_SIZE != 0) {
+        fail("an object of two blocks is not mapped on a block boundary");
+    }
+    uint64_t last = 2 * SYS_BLOCK_SIZE / sizeof(uint64_t) - 1;
+    q[0] = pattern(0, (uint64_t)big);
+    q[last] = pattern(last, (uint64_t)big);
+    if (q[0] != pattern(0, (uint64_t)big) || q[last] != pattern(last, (uint64_t)big)) {
+        fail("read back the wrong value from the object of two blocks");
+    }
+    put_str("memory: two blocks mapped at ");
+    put_hex((uint64_t)(uintptr_t)q);
+    put_str("\n");
     put_str("memory: ok\n");
     cell_exit(0);
 }

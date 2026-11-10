@@ -56,7 +56,8 @@ struct cell {
      * of the window region's 8,192 units of 64 KiB, so the ids bound the
      * mappings a cell holds at once, and the region's IPA space, whose
      * spans are not given back, bounds a cell that maps and drops for its
-     * life: SYS_E_FULL after 512 MiB of spans (docs/mailbox.md 5). */
+     * life: SYS_E_FULL after 512 MiB of spans and of what window_place
+     * (sv/cell.c) skipped in front of them (docs/mailbox.md 5). */
     uint64_t memslot_used[32];
     uint32_t snapshot;          /* 1: its RAM is committed as a space when it exits */
     uint32_t tx_unflushed;      /* 1: a transaction of its without SYNC since the last flush */

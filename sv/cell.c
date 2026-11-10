@@ -479,6 +479,37 @@ static void memslot_give(struct cell* c, uint32_t id) {
     c->memslot_used[id / 64] &= ~bit;
 }
 
+/* Where a mapping of span bytes of host memory at host goes in c's window
+ * region: the next free IPA, and for a mapping of a block or more the next
+ * one that agrees with host modulo the block, 2 MiB. KVM maps a 2 MiB
+ * page of the host's as one stage-2 block only where the memslot's
+ * guest_phys_addr and userspace_addr agree in their lower 21 bits and the
+ * block lies inside the memslot (Documentation/virt/kvm/api.rst 4.35,
+ * KVM_SET_USER_MEMORY_REGION; arch/arm64/kvm/mmu.c,
+ * fault_supports_stage2_huge_mapping); a cell's first touch of the mapping
+ * is then one fault per block where it is 512 (docs/measurements.md,
+ * "Memory objects on stage-2 blocks"). A smaller mapping holds no block
+ * and takes the next IPA as it is. The IPAs skipped, less than a block,
+ * are not handed out. 0 when the window region has no room for it. */
+static uint64_t window_place(const struct cell* c, const uint8_t* host, uint64_t span) {
+    const uint64_t end = SYS_WINDOW_IPA + SYS_WINDOW_SIZE;
+    uint64_t       ipa = c->window_next;
+    if (ipa < SYS_WINDOW_IPA || ipa > end || ipa % SYS_MEMSLOT_ALIGN != 0) {
+        sv_die("bug: a cell's next window IPA is outside its window region");
+    }
+    if (span >= SYS_BLOCK_SIZE) {
+        /* Unsigned and modulo 2^64, a multiple of the block: the distance
+         * up from ipa to the next address with host's offset in a block.
+         * Both are multiples of SYS_MEMSLOT_ALIGN, so the IPA stays one. */
+        ipa += ((uint64_t)(uintptr_t)host - ipa) & (SYS_BLOCK_SIZE - 1);
+    }
+    /* ipa <= end + SYS_BLOCK_SIZE: no overflow. */
+    if (ipa > end || span > end - ipa) {
+        return 0;
+    }
+    return ipa;
+}
+
 /* MEM_MAP: the object behind a becomes visible at an IPA in the window, as a
  * memslot with the capability's rights; size and rights are written at b for
  * the cell runtime. A handle already mapped gets its IPA again. */
@@ -496,7 +527,8 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
     struct object* o = object_at(cap->object);
     if (cap->mapped_ipa == 0) {
         uint64_t span = (o->size + SYS_MEMSLOT_ALIGN - 1) & ~(SYS_MEMSLOT_ALIGN - 1);
-        if (span > SYS_WINDOW_IPA + SYS_WINDOW_SIZE - c->window_next) {
+        uint64_t ipa = window_place(c, o->host, span);
+        if (ipa == 0) {
             return SYS_E_FULL;
         }
         uint32_t slot = memslot_take(c);
@@ -504,12 +536,12 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
             return SYS_E_FULL;
         }
         int writable = (cap->rights & SYS_RIGHT_WRITE) != 0;
-        if (vm_map(&c->vm, slot, c->window_next, span, o->host, writable) < 0) {
+        if (vm_map(&c->vm, slot, ipa, span, o->host, writable) < 0) {
             sv_die("cannot map a Memory object into a cell");
         }
-        cap->mapped_ipa = c->window_next;
+        cap->mapped_ipa = ipa;
         cap->memslot = slot;
-        c->window_next += span;
+        c->window_next = ipa + span;
     }
     struct sys_mem_info info = { .size = o->size, .rights = cap->rights };
     memcpy(cell_ram_at(c, s->b), &info, sizeof info);
@@ -1533,19 +1565,20 @@ static int64_t op_display_map(struct cell* c, const struct sys_slot* s) {
     uint32_t b = (uint32_t)s->b;
     uint64_t span = display_buffer_size();
     if (c->display_ipa[b] == 0) {
-        if (span > SYS_WINDOW_IPA + SYS_WINDOW_SIZE - c->window_next) {
+        uint64_t ipa = window_place(c, display_buffer(b), span);
+        if (ipa == 0) {
             return SYS_E_FULL;
         }
         uint32_t slot = memslot_take(c);
         if (slot == 0) {
             return SYS_E_FULL;
         }
-        if (vm_map(&c->vm, slot, c->window_next, span, display_buffer(b), 1) < 0) {
+        if (vm_map(&c->vm, slot, ipa, span, display_buffer(b), 1) < 0) {
             sv_die("cannot map a frame buffer into a cell");
         }
-        c->display_ipa[b] = c->window_next;
+        c->display_ipa[b] = ipa;
         c->display_memslot[b] = slot;
-        c->window_next += span;
+        c->window_next = ipa + span;
     }
     struct sys_mem_info info = { .size = span, .rights = SYS_RIGHT_READ | SYS_RIGHT_WRITE };
     memcpy(cell_ram_at(c, s->c), &info, sizeof info);

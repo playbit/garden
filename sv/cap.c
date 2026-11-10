@@ -12,7 +12,7 @@ static struct queue  queues[SYS_OBJECTS_MAX]; /* one per object; only endpoints 
 static uint32_t      object_count;
 static uint64_t      message_seq; /* the last sequence number handed out */
 static uint8_t*      pool;        /* SYS_MEMORY_POOL_SIZE bytes */
-static uint64_t      pool_used;   /* bytes handed out, a multiple of SYS_MEMSLOT_ALIGN */
+static uint64_t      pool_used;   /* the last object's end, a multiple of SYS_MEMSLOT_ALIGN */
 
 static _Noreturn void bug(const char* what) {
     print_str(SV_STDERR, "sv: bug: ");
@@ -111,6 +111,9 @@ int64_t objects_init(void) {
     if (vm_alloc_host(SYS_MEMORY_POOL_SIZE, &pool) < 0) {
         return -1;
     }
+    if ((uint64_t)(uintptr_t)pool % SYS_BLOCK_SIZE != 0) {
+        bug("the pool does not start on a block"); /* object_create_memory counts on it */
+    }
     pool_used = 0;
     object_count = 0;
     return 0;
@@ -139,13 +142,25 @@ int64_t object_create_memory(uint64_t size) {
     }
     /* Whole memslot units, so the object can be mapped on any host page size. */
     uint64_t span = (size + SYS_MEMSLOT_ALIGN - 1) & ~(SYS_MEMSLOT_ALIGN - 1);
-    if (object_count == SYS_OBJECTS_MAX || span > SYS_MEMORY_POOL_SIZE - pool_used) {
+    /* An object of a block or more starts on a block of the pool, whose
+     * start is one of the host's: every whole block of the object is then a
+     * 2 MiB page of the host's, which KVM maps as one stage-2 block where
+     * the object's IPA agrees (sv/cell.c, window_place). The bytes skipped,
+     * less than a block, are not handed out. A smaller object holds no
+     * block and starts where the last one ended. */
+    uint64_t start = pool_used;
+    if (span >= SYS_BLOCK_SIZE) {
+        start = (start + SYS_BLOCK_SIZE - 1) & ~(SYS_BLOCK_SIZE - 1);
+    }
+    /* start <= SYS_MEMORY_POOL_SIZE: pool_used is, and the pool is whole
+     * blocks (cell/sys.h asserts it), so the subtraction does not wrap. */
+    if (object_count == SYS_OBJECTS_MAX || span > SYS_MEMORY_POOL_SIZE - start) {
         return SYS_E_FULL;
     }
     struct object* o = object_new(SYS_OBJ_MEMORY);
     o->size = size;
-    o->host = pool + pool_used;
-    pool_used += span;
+    o->host = pool + start;
+    pool_used = start + span;
     object_count++;
     return object_index(o);
 }

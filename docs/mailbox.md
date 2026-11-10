@@ -339,7 +339,10 @@ sequenceDiagram
   its own message needs room for them beside the ones it sends. A mapping's memslot id goes back at the unmap, so a clone,
   map, drop loop never runs `sv` out of ids; the window region's IPA
   space is not given back, so the same loop is refused `SYS_E_FULL` once
-  512 MiB of spans are spent, a cell's lifetime bound on what it maps.
+  512 MiB are spent, a cell's lifetime bound on what it maps: the spans,
+  and in front of each mapping of 2 MiB or more the IPAs up to the next
+  one that agrees with its host memory modulo 2 MiB, less than 2 MiB
+  each time (`cell/sys.h`, the window region).
 - **WRITE is exclusive by construction.** Only the creator's capability
   ever has WRITE (`MEM_CREATE`, `SPACE_CREATE`, `SPAWN`, and what `sv`
   gives at boot), a clone never has it, and a send moves it. Among what

@@ -747,8 +747,10 @@ did. Every app of AGENTS.md 4 ran on the image after it.
   forty-seven of them a cell, so that a clone, map, drop loop never runs
   `sv` out of ids, while the window's IPA space, whose spans are not
   given back, refuses such a loop with `SYS_E_FULL` after 512 MiB of
-  spans; a port's bytes go to the endpoint's takers, wherever the
-  endpoint went, a paused port resumes whichever cell took, and the
+  spans and of the IPAs skipped in front of mappings of 2 MiB or more
+  (docs/mailbox.md 5); a port's bytes go to the endpoint's takers,
+  wherever the endpoint went, a paused port resumes whichever cell took,
+  and the
   port lives as long as a capability with RECV on its endpoint does, in
   a table or in transit, unbinding with the last one's release, whichever
   cell went; a WAIT after a pushed pull refused in the
