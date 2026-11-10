@@ -169,7 +169,7 @@ garden/
   sv/                   host supervisor for Linux/KVM, freestanding C + asm
   cell/                 cell runtime, freestanding C + asm, linker script;
                         cell/sys.h is the interface shared with sv
-  apps/hello.c          first app, links against cell/; apps/hello.g is its
+  apps/hello.c          first app, links against cell/; apps.hello is its
                         twin in the app language (docs/lang.md)
   Makefile              clang + lld, produces sv and _build/apps/hello.bin
   docs/measurements.md  numbers, with machine and mode
@@ -342,7 +342,7 @@ uint64_t cell_ticks(void);                         // CNTVCT_EL0 (isb before the
 uint64_t cell_ticks_per_second(void);              // CNTFRQ_EL0
 ```
 
-`apps/hello.c` (and `apps/hello.g`, its twin in the app language, which
+`apps/hello.c` (and `apps.hello`, its twin in the app language, which
 prints the same lines and measures the same, lang_plan.md A4):
 1. `cell_write("hello from cell\n")`.
 2. Synchronous benchmark: 1,000,000 × `hcall(NOP)`. Report ns per round trip.

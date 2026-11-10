@@ -6,10 +6,24 @@
  * from precedence, never from the source, so the rendering is a fixed
  * point: render(parse(render(x))) is render(x).
  *
+ * A reference to a definition is written in one of three forms (lang.md 2,
+ * "Namespaces and files"). As written, for a text alone. Short, for a file
+ * of the tree: the fewest words of the definition's namespace that still
+ * resolve to it from here, which lang/resolve.c counted. Full: every word
+ * from the root, what the source graph stores and hashes, so that what a
+ * definition means does not depend on what else exists. A local, a field,
+ * a builtin, a type variable and the definition's own name are written as
+ * they are in every form.
+ * Decision: the full form is refused, with a message, where a local has
+ * the name of the first word of a full name: "scene.put" would read as a
+ * field of the local scene. How the hashed bytes tell the two apart is
+ * for the step that hashes them (docs/source_plan.md L2).
+ *
  * Wrapping: a definition is rendered flat first; when the line passes 100
  * columns it is rendered again with F_WRAP, which breaks every block, match
  * and select directly inside it one item per line, and each item tries flat
  * in turn at its own indentation. */
+#include <stdio.h>
 #include <string.h>
 #include "lang/ast.h"
 
@@ -29,8 +43,10 @@
 enum { P_STMT = 0, P_OR, P_AND, P_CMP, P_RANGE, P_ADD, P_MUL, P_UNARY, P_PREFIX, P_APP, P_ATOM };
 
 struct fmt {
-    struct unit* u;
-    uint32_t     line_start; /* u->out offset where the current line began */
+    struct unit*  u;
+    uint32_t      line_start; /* u->out offset where the current line began */
+    enum fmt_form form;
+    uint32_t      hidden; /* FMT_FULL: the token of a name a local hides the namespace of */
 };
 
 /* ---- output ----------------------------------------------------------- */
@@ -52,6 +68,38 @@ static void put_s(struct fmt* f, const char* s) {
 static void put_tok(struct fmt* f, uint32_t tok) {
     const struct tok* t = &f->u->toks[tok];
     put(f, f->u->src + t->off, t->len);
+}
+
+static const struct node* at(const struct fmt* f, uint32_t n);
+
+/* A reference to a definition: the name at tok of node n, with the
+ * qualifier it was written with or 0. */
+static void put_ref(struct fmt* f, uint32_t n, uint32_t tok, uint32_t qual) {
+    const struct unit* u = f->u;
+    uint32_t           ns = f->form != FMT_WRITTEN && u->ref_ns != NULL ? u->ref_ns[n] : 0;
+    if (ns == 0) {
+        for (uint32_t q = qual; q != 0; q = at(f, q)->next) {
+            put_tok(f, at(f, q)->tok);
+            put_s(f, ".");
+        }
+        put_tok(f, tok);
+        return;
+    }
+    uint32_t chain[NS_DEPTH_MAX];
+    uint32_t count = 0;
+    for (; ns > NS_ROOT && count < NS_DEPTH_MAX; ns = u->nss[ns].parent) {
+        chain[count++] = ns; /* innermost first */
+    }
+    if (f->form == FMT_SHORT) {
+        count = u->ref_keep[n] & ~REF_HIDDEN;
+    } else if ((u->ref_keep[n] & REF_HIDDEN) && f->hidden == 0) {
+        f->hidden = tok;
+    }
+    for (uint32_t i = count; i > 0; i--) {
+        put_s(f, u->paths + u->nss[chain[i - 1]].name);
+        put_s(f, ".");
+    }
+    put_tok(f, tok);
 }
 
 static void newline(struct fmt* f, uint32_t indent) {
@@ -86,8 +134,8 @@ static void fmt_type_list(struct fmt* f, uint32_t n) {
 static void fmt_type(struct fmt* f, uint32_t n) {
     const struct node* t = at(f, n);
     switch (t->kind) {
-        case N_TPRIM:
-        case N_TNAME: put_tok(f, t->tok); break;
+        case N_TPRIM: put_tok(f, t->tok); break;
+        case N_TNAME: put_ref(f, n, t->tok, t->a); break;
         case N_TCON:
             put_tok(f, t->tok);
             put_s(f, " ");
@@ -96,7 +144,11 @@ static void fmt_type(struct fmt* f, uint32_t n) {
         case N_TFIX:
             put_tok(f, t->tok);
             put_s(f, " ");
-            put_tok(f, at(f, t->a)->tok);
+            if (at(f, t->a)->kind == N_NAME) {
+                put_ref(f, t->a, at(f, t->a)->tok, at(f, t->a)->a); /* a constant */
+            } else {
+                put_tok(f, at(f, t->a)->tok);
+            }
             put_s(f, " ");
             fmt_type(f, t->b);
             break;
@@ -277,8 +329,8 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
         case N_INT:
         case N_DEC:
         case N_STR:
-        case N_BOOL:
-        case N_NAME: put_tok(f, e->tok); break;
+        case N_BOOL: put_tok(f, e->tok); break;
+        case N_NAME: put_ref(f, n, e->tok, e->a); break;
         case N_MULTI:
             /* an item before a comma is parenthesized when it is open to the
              * right: an if's branch is a statement and would take the rest */
@@ -319,7 +371,7 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
         case N_CONS:
             /* a field that is open to the right (an if, whose branch is a
              * statement) is parenthesized, since a comma would be its own */
-            put_tok(f, e->tok);
+            put_ref(f, n, e->tok, e->b);
             put_s(f, " {");
             for (uint32_t a = e->a; a != 0; a = at(f, a)->next) {
                 put_s(f, " ");
@@ -448,10 +500,11 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
 
 /* The head of an arm or a case: "Pat a b => ", "recv ch x => ", "send ch v
  * => ", "default => "; a statement has none. */
-static void fmt_item_head(struct fmt* f, const struct node* e, uint32_t indent) {
+static void fmt_item_head(struct fmt* f, uint32_t n, uint32_t indent) {
+    const struct node* e = at(f, n);
     switch (e->kind) {
         case N_ARM:
-            put_tok(f, e->tok);
+            put_ref(f, n, e->tok, e->c);
             for (uint32_t a = e->a; a != 0; a = at(f, a)->next) {
                 put_s(f, " ");
                 put_tok(f, at(f, a)->tok);
@@ -476,14 +529,14 @@ static void fmt_item(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent)
     const struct node* e = at(f, n);
     uint32_t           body = e->kind == N_ARM ? e->b : e->kind == N_CASE ? e->c : n;
     uint32_t           mark = f->u->out_len;
-    fmt_item_head(f, e, indent);
+    fmt_item_head(f, n, indent);
     fmt_expr(f, body, P_STMT, 0, indent);
     put_s(f, ";");
     if (!(flags & F_WRAP) || col(f) <= COLUMNS) {
         return;
     }
     f->u->out_len = mark;
-    fmt_item_head(f, e, indent);
+    fmt_item_head(f, n, indent);
     fmt_expr(f, body, P_STMT, F_WRAP, indent);
     put_s(f, ";");
 }
@@ -597,7 +650,7 @@ static void fmt_def(struct fmt* f, uint32_t n) {
             put_s(f, "persist ");
             put_tok(f, d->tok);
             put_s(f, " ");
-            put_tok(f, at(f, d->a)->tok);
+            fmt_type(f, d->a);
             put_s(f, " ");
             put_tok(f, at(f, d->b)->tok);
             put_s(f, ";");
@@ -615,17 +668,29 @@ static void fmt_def(struct fmt* f, uint32_t n) {
     newline(f, 0);
 }
 
-void fmt_unit(struct unit* u) {
+int fmt_file(struct unit* u, uint32_t file, enum fmt_form form) {
     struct fmt f;
     f.u = u;
     f.line_start = 0;
+    f.form = form;
+    f.hidden = 0;
     u->out_len = 0;
     u->out_overflow = 0;
-    const struct node* root = &u->nodes[u->root];
-    for (uint32_t d = root->a; d != 0; d = u->nodes[d].next) {
+    for (uint32_t d = u->files[file].defs; d != 0; d = u->nodes[d].next) {
         fmt_def(&f, d);
     }
-    for (uint32_t c = root->b; c != 0; c = u->nodes[c].next) {
+    for (uint32_t c = u->files[file].tail; c != 0; c = u->nodes[c].next) {
         fmt_comment(&f, c);
     }
+    if (f.hidden != 0) {
+        const struct tok* t = &u->toks[f.hidden];
+        fprintf(
+            stderr,
+            "lang: %s: the full form cannot name %.*s: a local has the name of its namespace\n",
+            u->paths + u->files[file].path,
+            (int)t->len,
+            u->src + t->off);
+        return 0;
+    }
+    return 1;
 }

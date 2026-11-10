@@ -323,7 +323,7 @@ static void ok_body(struct emitter* em, struct ebuf* b, uint32_t t) {
             return;
         case TY_REC: {
             const struct node* body = at(em, at(em, em->ck->defs[x->a].node)->a);
-            tok_cstr(em, em->ck->defs[x->a].tok, name);
+            def_cstr(em, x->a, name);
             for (uint32_t p = body->a; p != 0; p = at(em, p)->next) {
                 snprintf(
                     at_,
@@ -340,7 +340,7 @@ static void ok_body(struct emitter* em, struct ebuf* b, uint32_t t) {
             const struct node* body = at(em, at(em, em->ck->defs[x->a].node)->a);
             uint32_t           count = 0;
             uint32_t           i = 0;
-            tok_cstr(em, em->ck->defs[x->a].tok, name);
+            def_cstr(em, x->a, name);
             for (uint32_t v = body->a; v != 0; v = at(em, v)->next) {
                 count++;
             }

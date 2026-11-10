@@ -798,14 +798,12 @@ void xdrop(struct emitter* em, uint32_t n) {
  * channel, or when the sender was canceled and would have waited; a recv
  * on a closed and drained one, or canceled likewise. */
 void try_fail(struct emitter* em, uint32_t v) {
-    const struct node* e = at(em, v);
-    const char*        op = NULL;
-    if (e->kind == N_CALL && at(em, e->a)->kind == N_NAME) {
-        if (tok_is(em->ck, at(em, e->a)->tok, "send")) {
-            op = "send";
-        } else if (tok_is(em->ck, at(em, e->a)->tok, "recv")) {
-            op = "recv";
-        }
+    const char* op = NULL;
+    /* the builtins, not a function of the program named as one */
+    if (is_builtin_call(em, v, "send")) {
+        op = "send";
+    } else if (is_builtin_call(em, v, "recv")) {
+        op = "recv";
     }
     if (op == NULL || em->co_root == 0) {
         emit_fail(em, "try failed");

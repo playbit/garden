@@ -488,11 +488,12 @@ void handle_check(struct stacks* st, uint32_t t) {
  * volatile-rooted ref is the link rule. */
 static void walk_defs(struct stacks* st) {
     struct checker* ck = st->ck;
-    for (uint32_t d = 1; d < ck->def_count; d++) {
+    for (uint32_t i = 0; i < ck->prog_count; i++) {
+        uint32_t          d = ck->prog[i];
         const struct def* def = &ck->defs[d];
         st->global_stack[d] = NO_STACK;
         if (def->state != DS_DONE) {
-            continue; /* not reached under "check file name" */
+            continue; /* a declaration the checker left */
         }
         ck->def = d;
         ck->stmt = 0;
@@ -639,16 +640,16 @@ void report_name(struct stacks* st, FILE* out, uint32_t g) {
     const struct gnode* gn = &ck->gnodes[g];
     const struct ginfo* gi = &st->ginfo[g];
     char                buf[TYPE_STR_MAX];
+    char                name[DEF_STR_MAX];
     if (gn->kind == G_BLOCK) {
-        uint32_t tok = ck->defs[gi->bdef].tok;
-        fprintf(out, "block %.*s:%u", tok_len(ck, tok), tok_text(ck, tok), gi->bstmt);
+        fprintf(out, "block %s:%u", def_str(ck, gi->bdef, name), gi->bstmt);
         if (gi->bord > 1) {
             fprintf(out, ".%u", gi->bord);
         }
         return;
     }
     const struct def* def = &ck->defs[gn->def];
-    fprintf(out, "fn %.*s", tok_len(ck, def->tok), tok_text(ck, def->tok));
+    fprintf(out, "fn %s", def_str(ck, gn->def, name));
     for (uint32_t k = 0; k < def->nvars; k++) {
         fprintf(
             out,
@@ -659,8 +660,7 @@ void report_name(struct stacks* st, FILE* out, uint32_t g) {
     }
     for (uint32_t k = 0; k < gn->nblocks; k++) {
         const struct ginfo* bi = &st->ginfo[block_gnode(ck, gn->blocks[k])];
-        uint32_t            tok = ck->defs[bi->bdef].tok;
-        fprintf(out, " {%.*s:%u", tok_len(ck, tok), tok_text(ck, tok), bi->bstmt);
+        fprintf(out, " {%s:%u", def_str(ck, bi->bdef, name), bi->bstmt);
         if (bi->bord > 1) {
             fprintf(out, ".%u", bi->bord);
         }
@@ -676,15 +676,15 @@ void report_name(struct stacks* st, FILE* out, uint32_t g) {
 static void report(struct stacks* st, FILE* out) {
     struct checker* ck = st->ck;
     fprintf(out, "stacks %u\n", st->count);
-    for (uint32_t d = 1; d < ck->def_count; d++) {
+    for (uint32_t i = 0; i < ck->prog_count; i++) {
+        uint32_t d = ck->prog[i];
         if (st->global_stack[d] != NO_STACK && !def_is_prelude(ck, d)) {
-            uint32_t tok = ck->defs[d].tok;
+            char name[DEF_STR_MAX];
             fprintf(
                 out,
-                "%s %.*s %u\n",
+                "%s %s %u\n",
                 ck->defs[d].kind == D_PERSIST ? "root" : "global",
-                tok_len(ck, tok),
-                tok_text(ck, tok),
+                def_str(ck, d, name),
                 st->global_stack[d]);
         }
     }

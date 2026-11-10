@@ -390,7 +390,7 @@ sequenceDiagram
   fills more than its ring between two frames sees `SYS_E_FULL` from
   `cell_node_put` and presents and waits, which is what the protocol says
   a full ring is. cell/scene.c keeps the tail from the last frame;
-  `apps/clicker.g` reads it from its `Frame` record; `apps/compositor.c`
+  `apps.clicker` reads it from its `Frame` record; `apps/compositor.c`
   maps the ring READ and writes its `tail` into the frame message;
   `apps/badring` sends a READ clone and corrupts its own header (decision
   7).
@@ -689,7 +689,7 @@ docs/measurements.md:
    `apps/hello`.
 6. **Everything else unchanged:** the compositor with its clients, the
    gateway with `garden`, `apps/kvsync` through `garden link`, the fault
-   tests, the scripted frames' hashes, `apps/clicker.g`'s transcript and
+   tests, the scripted frames' hashes, `apps.clicker`'s transcript and
    hashes against the C clicker's.
 7. **The numbers** of section 10 in docs/measurements.md.
 8. **`make`** green with `-Werror`, the lang tests and the store's
@@ -711,7 +711,7 @@ The steps it was built in.
 4. **`cell/hcall.c`, `cell/cell.h`, `cell/scene.c`, `cell/scene.h`** and
    every app for the signatures and `caps[0]`; the ring's tail into the
    frame message; `apps/compositor.c` on a READ ring.
-5. **`lang/crt.c`, `lang/cmsg.c`, `apps/clicker.g`:** the layout, the
+5. **`lang/crt.c`, `lang/cmsg.c`, `apps.clicker`:** the layout, the
    clone in `sendraw`, the tail from the frame; the clicker against the
    C clicker.
 6. **The apps:** `apps/ping`, `apps/pong`, `apps/channel`,

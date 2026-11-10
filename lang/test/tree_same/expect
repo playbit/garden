@@ -1,0 +1,7 @@
+$ check main
+= 0
+stacks 0
+fn a.get none
+fn b.get none
+$ cc main
+= 0

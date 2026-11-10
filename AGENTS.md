@@ -49,8 +49,12 @@ sv/                   host supervisor (Linux/KVM); sv/linux.h is its syscall lay
 cell/                 cell runtime linked into every app; cell/sys.h is the
                       interface between sv and cells, single source of truth
 apps/<name>.c         apps, one source file each, each a flat binary image
-apps/<name>.g         apps in the app language, compiled to C by lang build;
-                      the image is _build/apps/<name>.g.bin
+src/                  the source tree of the app language (docs/lang.md 2): a
+                      directory is a namespace and a file one definition,
+                      <name>.<kind>.g; the root's files are the prelude
+src/apps/<name>/      apps in the app language: the program apps.<name>.main,
+                      compiled to C by lang build; the image is
+                      _build/apps/<name>.g.bin
 lang/                 the app language's compiler, a Mac tool (docs/lang.md)
 lib/                  code built into more than one program: lib/sha256.c,
                       the content address, into sv and the apps' side of
@@ -305,7 +309,8 @@ anywhere: no packages, no init system, no shell inside the image.
   every object lists the headers it read and the `Makefile` itself, so a
   build after no change runs the formatter and nothing else, and
   `make -j` is safe. `make build` is the same without the formatter.
-  `make _build/apps/<name>.bin` (`<name>.g.bin` for `apps/<name>.g`)
+  `make _build/apps/<name>.bin` (`<name>.g.bin` for the program
+  `apps.<name>.main` of `src/`)
   builds that one image and nothing it does not need, by the whole
   build's rules: a tenth of a second where the whole build takes tens,
   touching neither `sv`, the initramfs, `vzrun`, `garden`, the kernel
@@ -314,7 +319,13 @@ anywhere: no packages, no init system, no shell inside the image.
   needs of `cell/`, `lib/` or `lang/` and changed since it was built is
   rebuilt first, the store's tests or the compiler and its tests with
   it, twenty seconds once for the compiler; the other images wait for
-  the whole build. The
+  the whole build. An image in the language is made from the whole of
+  `src/`, since a file added anywhere between a name and the root can
+  change what the name means: a change under `src/` runs `lang` for the
+  image, and the C compiler and the linker when its C changed; and a
+  file under `src/` that does not parse, or does not hold the definition
+  it is named for, fails the build of every image in the language until
+  it is mended. The
   image is what a run reads: `garden load` and the boot of an image on
   the share both take `_build/apps/<name>.bin` from the Mac, so no
   reboot and no initramfs follow a per-app build; the initramfs holds
@@ -567,7 +578,8 @@ anywhere: no packages, no init system, no shell inside the image.
   their own), `garden_stage`, `garden_roots`, `garden_try`,
   `garden_activate`, `garden_good`, `garden_apps`
   (every app's source, its header's first sentence and its image),
-  `garden_build` (the per-app build above, `app` the source, the
+  `garden_build` (the per-app build above, `app` the C source or the
+  program, `apps.<name>.main`, the
   compiler's output as the result and `isError` when it failed, so that
   an agent builds the app it wrote and loads it without the full build),
   `garden_load`, `garden_push`, `garden_start`, `garden_images`,
@@ -706,49 +718,67 @@ anywhere: no packages, no init system, no shell inside the image.
   that fails any of them builds no app.
 - **The app language:** `make` also builds `_build/lang` from `lang/`
   with the host clang and runs `lang/test.sh`, whose programs in
-  `lang/test/` and the examples in `docs/lang.md` say what `lang fmt`,
-  `lang check` and `lang build` must do, the C of every clean program
+  `lang/test/`, texts and small source trees, and the examples in
+  `docs/lang.md` say what `lang fmt`, `lang full`, `lang check` and
+  `lang build` must do, the C of every clean program
   compiled with the cell flags; a compiler that fails them builds no app.
-  An app written in the language, `apps/<name>.g`, is built through
-  `_build/obj/apps/<name>.g.c` and linked as a C app is, to
-  `_build/apps/<name>.g.bin`. `apps/hello.g` is the twin of `apps/hello.c`
+  The language's source is a tree, `src/` (docs/lang.md 2, "Namespaces
+  and files"): a directory is a namespace and a file one definition,
+  `<name>.<kind>.g` with the kind one of `fn`, `type`, `const`, `global`
+  and `persist`, so `src/apps/clicker/main.fn.g` is `apps.clicker.main`.
+  A name is found in its own namespace, then in the enclosing ones, else
+  it is written qualified, `apps.clicker.put`; there are no imports. The
+  root's files are the prelude, which every program has. A program is a
+  function and what it reaches: `lang build src apps.hello.main` prints
+  its C and `lang check src apps.hello.main` its reports, whatever else
+  the tree holds; `lang fmt src` lists the files that are not in their
+  short form, every reference as short as still resolves, which
+  `tools/format.sh` rewrites on every `make`; `lang fmt src <name>`
+  prints one definition's short form and `lang full src <name>` its full
+  form, every reference by its full name. A text, `lang check file.g`,
+  is definitions put into the root namespace beside the prelude: the
+  compiler's tests are texts.
+  An app written in the language is a namespace with a `main`,
+  `src/apps/<name>/main.fn.g`: the program `apps.<name>.main`, built
+  through `_build/obj/apps/<name>.g.c` and linked as a C app is, to
+  `_build/apps/<name>.g.bin`. `apps.hello` is the twin of `apps/hello.c`
   and prints the same lines (`./run.sh _build/apps/hello.g.bin`);
-  `apps/panic.g` ends with a fault record whose ELR is the `panic`;
-  `apps/tree.g` (the binary tree of docs/lang.md in one grow-only array,
-  walked in key order), `apps/memory.g` (the twin of `apps/memory.c`
-  without the refusals, which the language cannot say) and `apps/grow.g`
+  `apps.panic` ends with a fault record whose ELR is the `panic`;
+  `apps.tree` (the binary tree of docs/lang.md in one grow-only array,
+  walked in key order), `apps.memory` (the twin of `apps/memory.c`
+  without the refusals, which the language cannot say) and `apps.grow`
   (1 MiB of `push` on a `vec byte`, timed on fresh RAM, after a trim and
   with the pages mapped, then the elements read back with and without a
   bounds check; the numbers of docs/measurements.md "lang A5");
-  `apps/fetch.g` (the coroutine example of docs/lang.md 4 in one cell: a
+  `apps.fetch` (the coroutine example of docs/lang.md 4 in one cell: a
   server and two fetches of an `arr byte` over a reply channel, joined
-  by `await a, b`), `apps/actors.g` (the actors example across cells:
+  by `await a, b`), `apps.actors` (the actors example across cells:
   two workers and a cell that only waits, each a cell `spawn` started
   from this image with handles of two channels; three results summed,
   `drop jobs` ending both workers, the drop of the third's `cell` handle
   ending it, which `sv` reports as `stopped`, and the results channel's
   close ending main's loop; a worker's own line is `exit 0` or
-  `stopped`, by whether it was done when main returned), `apps/ping.g`
+  `stopped`, by whether it was done when main returned), `apps.ping`
   (the twin of `apps/ping.c` and `apps/pong.c` in one image: pong
   spawned with a READ clone of a 64 KiB Memory object and two channels,
   the pattern verified, 1,000 round trips timed; the numbers of
-  docs/measurements.md "lang A7"), `apps/ask.g` with `apps/answer.g`
+  docs/measurements.md "lang A7"), `apps.ask` with `apps.answer`
   (two images on the boot Channel, `./run.sh _build/apps/ask.g.bin
   _build/apps/answer.g.bin`: each request a number and the `wchan int`
   to answer on, a capability in a typed message, three squares back,
   the answering cell's loop ended by the asking cell's exit),
-  `apps/readonly.g` (the twin of `apps/readonly.c`: a store through the
+  `apps.readonly` (the twin of `apps/readonly.c`: a store through the
   mapping of a `clone` of a Memory capability, a fault record, the run
-  ends), `apps/closed.g` (a `try
+  ends), `apps.closed` (a `try
   send` on a channel whose last `rchan` dropped: the failed check, then a
-  fault record, the run ends), `apps/pingpong.g` (1,000,000 values
+  fault record, the run ends), `apps.pingpong` (1,000,000 values
   between two coroutines over two unbuffered channels, timed; the
   numbers of docs/measurements.md "lang A6" and "lang A6b"),
-  `apps/stacksout.g` (a `go` loop that runs out of data stacks: the
+  `apps.stacksout` (a `go` loop that runs out of data stacks: the
   cell ends with the root's name and need, then a fault record) and
-  `apps/cogrow.g` (`apps/grow.g`'s 1 MiB fill inside a coroutine `go`
+  `apps.cogrow` (`apps.grow`'s 1 MiB fill inside a coroutine `go`
   started, on stacks of its own; the numbers of docs/measurements.md
-  "lang A6b") and `apps/clicker.g` (the twin of `apps/clicker.c`, the
+  "lang A6b") and `apps.clicker` (the twin of `apps/clicker.c`, the
   compositor client in the language: the protocol of `cell/scene.h` as
   `rec`s sent as bytes on the boot channel, `endpoint arr byte`, and
   decoded per kind, the ring written with `store`; beside the compositor

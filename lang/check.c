@@ -7,9 +7,10 @@
  * the parser's E005. Decisions where lang.md leaves a rule open are marked
  * "Decision:".
  *
- * Checking is demand-driven: a root is every definition of the unit, or the
- * one named on the command line, and a definition is checked when it is a
- * root or when something checked refers to it. A function without type
+ * What is checked is the program: the roots and what they reach, found by
+ * lang/resolve.c before the checker starts, each definition checked in the
+ * order reached, or earlier when something checked refers to it. A
+ * function without type
  * variables or block parameters is one instance; one with them is an
  * instance per distinct use, keyed by the types bound and the blocks
  * passed, each checked once (monomorphization, lang.md 2). Instances and
@@ -78,13 +79,9 @@ int tok_u64(const struct checker* ck, uint32_t tok, uint64_t* v) {
 
 void check_error(struct checker* ck, int code, const char* kind, const char* fmt, ...) {
     ck->errors++;
+    char name[DEF_STR_MAX];
     fprintf(stderr, "E%03d ", code);
-    if (ck->def != 0) {
-        uint32_t tok = ck->defs[ck->def].tok;
-        fprintf(stderr, "%.*s", tok_len(ck, tok), tok_text(ck, tok));
-    } else {
-        fputs("?", stderr);
-    }
+    fputs(ck->def != 0 ? def_str(ck, ck->def, name) : "?", stderr);
     fprintf(stderr, ":%u %s ", ck->stmt, kind);
     va_list ap;
     va_start(ap, fmt);
@@ -526,14 +523,13 @@ static void report_cycle(
             first = gn->def;
             first_stmt = ck->edges[via[i]].stmt;
         }
-        uint32_t tok = ck->defs[gn->def].tok;
-        int      n = snprintf(
+        char name[DEF_STR_MAX];
+        int  n = snprintf(
             msg + len,
             sizeof msg - len,
-            "%s%.*s",
+            "%s%s",
             len == 0 ? "" : " -> ",
-            tok_len(ck, tok),
-            tok_text(ck, tok));
+            def_str(ck, gn->def, name));
         if (n < 0 || (uint32_t)n >= sizeof msg - len) {
             break;
         }
@@ -542,10 +538,10 @@ static void report_cycle(
     if (first == 0) {
         return; /* blocks alone: cannot happen, a block is called by an instance */
     }
-    uint32_t tok = ck->defs[first].tok;
+    char name[DEF_STR_MAX];
     ck->def = first;
     ck->stmt = first_stmt;
-    check_error(ck, 17, "Recursion", "%s -> %.*s", msg, tok_len(ck, tok), tok_text(ck, tok));
+    check_error(ck, 17, "Recursion", "%s -> %s", msg, def_str(ck, first, name));
 }
 
 static void check_cycles(struct checker* ck) {
@@ -593,7 +589,7 @@ static void check_cycles(struct checker* ck) {
 
 /* ---- the driver ------------------------------------------------------- */
 
-uint32_t check(struct checker* ck, struct unit* u, const char* only, uint32_t only_len) {
+uint32_t check_begin(struct checker* ck, struct unit* u) {
     ck->u = u;
     ck->errors = 0;
     ck->def_count = 0;
@@ -616,33 +612,19 @@ uint32_t check(struct checker* ck, struct unit* u, const char* only, uint32_t on
     ck->conflict = 0;
     memset(ck->ntype, 0, sizeof(uint32_t) * u->node_count);
     memset(ck->ninst, 0, sizeof(uint32_t) * u->node_count);
+    memset(u->tok_def, 0xFF, sizeof(uint32_t) * u->tok_count);
+    memset(u->ref_ns, 0, sizeof(uint32_t) * u->node_count);
+    memset(u->ref_keep, 0, u->node_count);
     types_init(ck);
     sys_init(ck);
     names_build(ck);
-    if (only != NULL) {
-        uint32_t d = 0;
-        for (uint32_t i = 1; i < ck->def_count; i++) {
-            uint32_t tok = ck->defs[i].tok;
-            if (ck->defs[i].kind != D_VARIANT && u->toks[tok].len == only_len
-                && memcmp(u->src + u->toks[tok].off, only, only_len) == 0)
-            {
-                d = i;
-                break;
-            }
-        }
-        if (d == 0) {
-            fprintf(stderr, "lang: no definition named %.*s\n", (int)only_len, only);
-            return UINT32_MAX;
-        }
-        check_def(ck, d);
+    return ck->errors;
+}
+
+uint32_t check(struct checker* ck) {
+    for (uint32_t i = 0; i < ck->prog_count; i++) {
+        check_def(ck, ck->prog[i]);
         drain(ck);
-    } else {
-        for (uint32_t d = 1; d < ck->def_count; d++) {
-            if (ck->defs[d].kind != D_VARIANT) {
-                check_def(ck, d);
-                drain(ck);
-            }
-        }
     }
     check_cycles(ck);
     return ck->errors;

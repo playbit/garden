@@ -1,0 +1,1 @@
+const POINTER_ENTER u32 = 1;

@@ -4,7 +4,19 @@
  * subtree can be hashed, rendered and compared by index. Index 0 is "none".
  * Lists (fields, parameters, arguments, statements, arms) link through
  * `next`; a node is in at most one list. Text (a name, a literal, a comment)
- * is the token's slice of the source. */
+ * is the token's slice of the source.
+ *
+ * A unit is every file of one compile: the files of a source tree, one
+ * definition each, where a directory is a namespace (docs/lang.md 2,
+ * "Namespaces and files"), and before them the text named on the command
+ * line when there is one, any number of definitions in the root namespace.
+ *
+ * A name that refers to a definition may be qualified, "scene.put": its
+ * node's token is the last word and its qualifier a list of N_NAME, one per
+ * namespace word, in a for an N_NAME and an N_TNAME, b for an N_CONS and c
+ * for an N_ARM. The parser builds it where the last word is an upper one;
+ * "scene.put" is a field of a value to the parser, and lang/resolve.c turns
+ * the N_FIELD into an N_NAME when scene is no local. */
 #ifndef LANG_AST_H
 #define LANG_AST_H
 
@@ -13,9 +25,8 @@
 
 enum node_kind {
     N_NONE,
-    /* The unit and its definitions. Every definition keeps the comments
-     * that precede it, and those inside it, in d (lang.md 2, "Lexical"). */
-    N_UNIT,    /* a = definitions, b = comments after the last definition */
+    /* The definitions. Every definition keeps the comments that precede it,
+     * and those inside it, in d (lang.md 2, "Lexical"). */
     N_COMMENT, /* tok = the comment */
     N_TYPE,    /* tok = name, a = N_REC or N_ENUM, d = comments */
     N_FN,      /* tok = name, a = params (N_PARAM), b = result types, c = body or
@@ -32,7 +43,7 @@ enum node_kind {
     N_SECTION, /* a = N_STR */
     /* Types: prefix words of fixed arity (lang.md 2, "Types"). */
     N_TPRIM, /* tok = int byte float bool i8 i16 i32 u16 u32 u64 f32 cell */
-    N_TNAME, /* tok = a rec, enum or generic name */
+    N_TNAME, /* tok = a rec, enum or generic name, a = its qualifier */
     N_TCON,  /* tok = arr vec view ref link opt packed cap wchan rchan task, a = argument */
     N_TFIX,  /* tok = fix or bound, a = count (N_INT, or N_NAME of a constant), b = element type */
     N_TFN,   /* a = parameter types, b = result types: (fn T, U -> V) */
@@ -41,14 +52,14 @@ enum node_kind {
     N_DEC,
     N_STR,
     N_BOOL,
-    N_NAME,   /* tok = a lower or upper word */
+    N_NAME,   /* tok = a lower or upper word, a = its qualifier */
     N_MULTI,  /* a = values: "a, b", the two results of a fn, where a statement
                  is (lang.md 2, "Definitions") */
     N_FIELD,  /* a = base, tok = field name */
     N_INDEX,  /* a = base, b = index, an N_RANGE for a slice */
     N_RANGE,  /* a = low, b = high */
     N_CALL,   /* a = head, b = arguments; no arguments is the call "f ()" */
-    N_CONS,   /* tok = type name, a = fields: expressions or N_NAMED */
+    N_CONS,   /* tok = type name, a = fields: expressions or N_NAMED, b = its qualifier */
     N_NAMED,  /* tok = field name, a = value */
     N_BLOCK,  /* a = parameters (N_NAME) of a function value, b = statements */
     N_UNARY,  /* tok = - or !, a = operand */
@@ -60,7 +71,7 @@ enum node_kind {
     N_IF,     /* a = condition, b = then, c = else or 0 */
     N_IFLET,  /* tok = name, a = expression, b = then, c = else or 0 */
     N_MATCH,  /* a = scrutinee, b = arms */
-    N_ARM,    /* tok = constructor, a = bound names (N_NAME), b = body */
+    N_ARM,    /* tok = constructor, a = bound names (N_NAME), b = body, c = its qualifier */
     N_SELECT, /* a = cases */
     N_CASE,   /* tok = recv, send or default; a = channel, b = the name bound
                  (recv) or the value sent (send), c = body */
@@ -91,36 +102,118 @@ struct node {
     uint32_t next;
 };
 
-/* The size a unit may reach: one source file is at most 1 MiB, and the
- * tree of a file has fewer nodes than the file has tokens. */
+/* The size a unit may reach: its text is at most 1 MiB, and its tree has
+ * fewer nodes than it has tokens. Decision: a source tree is one unit for
+ * now, so these bound the tree; they were one file's. */
 #define SRC_MAX         (1u << 20)
 #define AST_NODES_MAX   LEX_TOKENS_MAX
 #define OUT_MAX         (4u * SRC_MAX) /* the rendering adds spaces, never much */
 #define PARSE_DEPTH_MAX 64u            /* nested expressions, blocks and types */
+
+/* The tree's limits (docs/source.md 4): a name of 64 bytes and a namespace
+ * depth of 8. FILES_MAX is a quarter of the checker's DEFS_MAX, since a
+ * type's variants are definitions too; NS_MAX keeps a namespace's index in
+ * a few bits and a lookup by scanning cheap; PATHS_MAX holds every file's
+ * path and every namespace's name. */
+#define NAME_MAX_BYTES 64u
+#define NS_DEPTH_MAX   8u
+#define NS_MAX         1024u
+#define FILES_MAX      (1u << 14)
+#define PATHS_MAX      (1u << 21)
+#define NS_ROOT        1u /* index 0 is "none" */
+
+/* A namespace: a directory of the tree. The root's name is empty. */
+struct ns {
+    uint32_t parent; /* 0 for the root */
+    uint32_t name;   /* its last word, an offset into unit.paths, NUL-terminated */
+    uint32_t depth;  /* 0 for the root */
+};
+
+/* One file of the unit. A file of the tree holds one definition, named as
+ * the file is; the text of the command line holds any number. */
+struct file {
+    uint32_t path; /* an offset into unit.paths, NUL-terminated */
+    uint32_t ns;   /* the namespace its definitions are in */
+    uint32_t name; /* a tree file's <name>, an offset into unit.paths; its length below */
+    uint32_t name_len;
+    uint8_t  kind;    /* a tree file's <kind> as the node kind, N_FN...; 0 for the text */
+    uint32_t src_off; /* its bytes in unit.src */
+    uint32_t src_len;
+    uint32_t tok_first; /* its tokens, the last a T_EOF */
+    uint32_t defs;      /* its definitions, linked through next */
+    uint32_t tail;      /* the comments after the last definition */
+    uint32_t errors;    /* the parser's */
+};
 
 /* One compile: the source, its tokens, its nodes and the rendering, all in
  * one allocation made at start and released at exit. */
 struct unit {
     char*        src;
     uint32_t     src_len;
-    uint32_t     user_len; /* the program's bytes of src; what follows is the prelude */
     struct tok*  toks;
     uint32_t     tok_count;
     struct node* nodes;
     uint32_t     node_count;
-    uint32_t     root; /* the N_UNIT */
-    char*        out;
-    uint32_t     out_len;
-    int          out_overflow; /* the rendering did not fit OUT_MAX */
+    struct file* files;
+    uint32_t     file_count;
+    int          has_text; /* files[0] is the text of the command line */
+    struct ns*   nss;
+    uint32_t     ns_count;
+    char*        paths;
+    uint32_t     paths_len;
+    /* What lang/resolve.c found, absent (NULL) when a text is only rendered.
+     * tok_def: per name token, the definition the name refers to as a name
+     * of its namespaces, whatever local hides it; 0 for none, UINT32_MAX
+     * where the resolver has not been. ref_ns: per reference node, the
+     * namespace of the definition it refers to when no local hides it, 0
+     * otherwise. ref_keep: how many words of that namespace the short form
+     * writes before the name (docs/lang.md 2), with REF_HIDDEN when a
+     * local hides the first word of the full name. */
+    uint32_t* tok_def;
+    uint32_t* ref_ns;
+    uint8_t*  ref_keep;
+    char*     out;
+    uint32_t  out_len;
+    int       out_overflow; /* the rendering did not fit OUT_MAX */
 };
 
-/* Builds the tree of u->toks into u->nodes. Prints one line per syntax error
- * to stderr in the format of lang.md section 5 and returns the error count;
+#define REF_HIDDEN 0x80u
+
+/* Builds the tree of every file's tokens into u->nodes, each file's
+ * definitions in its files[] entry. Prints one line per syntax error to
+ * stderr in the format of lang.md section 5 and returns the error count;
  * after an error inside a definition it resumes at the next one. */
 uint32_t parse(struct unit* u);
 
-/* Renders u->root canonically into u->out (lang.md 2, "Syntax"). Sets
- * u->out_overflow when it does not fit. */
-void fmt_unit(struct unit* u);
+/* A chain of lower names, "a" or "a.b.c" as an N_NAME under N_FIELDs, turned
+ * in place into a qualifier: a list of N_NAME. 0 when chain is not one, or
+ * names more than NS_DEPTH_MAX namespaces. */
+uint32_t chain_qualifier(struct unit* u, uint32_t chain);
+
+/* How a reference to a definition is written: as the text has it, in the
+ * shortest form that resolves, or as the full name (docs/lang.md 2). The
+ * last two need lang/resolve.c's tables. */
+enum fmt_form { FMT_WRITTEN, FMT_SHORT, FMT_FULL };
+
+/* Renders one file canonically into u->out, from its start (lang.md 2,
+ * "Syntax"). Sets u->out_overflow when it does not fit. Returns 0 when the
+ * full form cannot be written: a local hides a namespace, said on stderr. */
+int fmt_file(struct unit* u, uint32_t file, enum fmt_form form);
+
+/* ---- lang/tree.c: the files of a unit --------------------------------- */
+
+/* Reads the text at path as files[0], in the root namespace. */
+int tree_text(struct unit* u, const char* path);
+/* Reads the tree at dir: every namespace, or with shallow the root's files
+ * alone, which is what a text sees of it. Both print what is wrong and
+ * return 0. */
+int tree_load(struct unit* u, const char* dir, int shallow);
+/* After parse: every file of the tree holds the one definition it is named
+ * for. Prints each that does not; returns their count. */
+uint32_t tree_verify(const struct unit* u);
+/* The child of ns named s, 0 for none. */
+uint32_t ns_child(const struct unit* u, uint32_t ns, const char* s, uint32_t len);
+/* "apps.clicker" for a namespace, "" for the root; returns buf. */
+const char* ns_str(const struct unit* u, uint32_t ns, char* buf, uint32_t max);
 
 #endif

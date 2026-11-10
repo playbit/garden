@@ -36,6 +36,22 @@ static uint32_t type_from_exprs(struct checker* ck, uint32_t* c) {
     if (is_upper(ck, tok)) {
         return resolve_type_name(ck, tok);
     }
+    if (ck->u->toks[tok].qual || names_lookup(ck, tok) != 0) {
+        /* A definition named as a type word hides the word here, as one
+         * named as a builtin hides the builtin: lib.vec, and vec where a
+         * definition vec is in sight, are that definition and no type.
+         * The resolver has it as a reference, so the checker must too. A
+         * local of the word's name hides nothing: both passes read the
+         * word (lang/resolve.c types_follow). */
+        check_error(
+            ck,
+            5,
+            "UnknownType",
+            "\"%.*s\" is a definition here, not a type",
+            tok_len(ck, tok),
+            tok_text(ck, tok));
+        return TY_ERR;
+    }
     static const struct {
         const char* word;
         uint8_t     kind;
@@ -671,7 +687,7 @@ uint32_t check_call(struct checker* ck, uint32_t n, uint32_t expected, uint32_t 
     int         len = tok_len(ck, tok);
     const char* text = tok_text(ck, tok);
     if (is_upper(ck, tok)) {
-        if (tok_is(ck, tok, "Some")) {
+        if (tok_is(ck, tok, "Some") && !ck->u->toks[tok].qual) {
             if (count_list(ck, e->b) != 1) {
                 check_error(ck, 9, "Arity", "Some takes 1 argument, got %u", count_list(ck, e->b));
                 return TY_ERR;

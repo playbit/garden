@@ -244,8 +244,13 @@ static uint8_t con_of_word(const struct checker* ck, uint32_t tok) {
     return TY_NONE;
 }
 
-/* cap Memory, cap Channel, cap Any: the capability kinds of cell/sys.h. */
+/* cap Memory, cap Channel, cap Any: the capability kinds of cell/sys.h,
+ * known by their words; lib.Memory is a definition of lib and no kind. */
 uint32_t resolve_cap_name(struct checker* ck, uint32_t tok) {
+    if (ck->u->toks[tok].qual) {
+        check_error(ck, 5, "UnknownType", "cap takes Memory, Channel or Any");
+        return TY_ERR;
+    }
     if (tok_is(ck, tok, "Memory")) {
         return type_new(ck, TY_CAP, CAP_MEMORY, 0);
     }

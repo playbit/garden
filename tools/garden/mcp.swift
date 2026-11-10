@@ -159,8 +159,9 @@ let tools: [Tool] = [
          description: "End an instance: HALT to its gateway, the VM powers off, vzrun exits. The result has the console's tail.",
          properties: [:], required: [], readOnly: false),
     Tool(name: "garden_apps",
-         description: "The apps in the repository, one line each: the source (apps/<name>.g in the app language, apps/<name>.c "
-             + "in C), what its header says it is, and its image under _build/apps with its size when it is built. An app whose "
+         description: "The apps in the repository, one line each: the source (a program of the source tree src/ in the app "
+             + "language, apps.<name>.main, whose files are src/apps/<name>/; apps/<name>.c in C), what its header says it is, "
+             + "and its image under _build/apps with its size when it is built. An app whose "
              + "line calls it a client of the compositor has a GUI: garden_load it with client true. Read this before writing "
              + "an app: the one asked for may exist.",
          properties: [:], required: [], readOnly: true),
@@ -178,14 +179,15 @@ let tools: [Tool] = [
          required: [], readOnly: false),
     Tool(name: "garden_build",
          description: "Build one app and nothing else: make _build/apps/<name>.bin from apps/<name>.c, or <name>.g.bin from "
-             + "apps/<name>.g in the app language, with the whole build's flags and link, in a tenth of a second, touching no "
+             + "the program apps.<name>.main in the app language, which is the function main of src/apps/<name>/ and what it "
+             + "reaches in src/, with the whole build's flags and link, in a tenth of a second, touching no "
              + "instance, nor sv, the initramfs, vzrun or garden: safe while instances run. The result text is make's output, "
              + "a line per step and the compiler's and the linker's lines when they have any; a build that failed is an "
              + "error result with them. Then garden_load the image, which is read from _build/apps on the Mac: no reboot. "
              + "What the image needs of cell/, lib/ or lang/ and changed since it was built is rebuilt first, the store's "
              + "tests or the compiler and its tests with it, twenty seconds once for the compiler; every other image waits "
              + "for the whole build, make.",
-         properties: ["app": prop("string", "the source, relative to the repository: apps/<name>.c or apps/<name>.g")],
+         properties: ["app": prop("string", "apps/<name>.c, a C source relative to the repository, or apps.<name>.main, a program of src/")],
          required: ["app"], readOnly: false),
     Tool(name: "garden_load",
          description: "Start a cell from an image without a reboot: a garden_push of the image into the instance's image cache and a "
@@ -340,8 +342,10 @@ struct ToolResult {
 // order: a line per step, and the compiler's and the linker's lines when
 // they have any. A build that failed is a Failure whose message is those
 // lines, so that they are the tool's error text; one that passed names the
-// image and its size. The source is checked here, since make would only
-// say that it has no rule for the image. GNU make 4 from Homebrew, where
+// image and its size. An app is its C source, apps/<name>.c, or a program
+// of the source tree, apps.<name>.main, whose root is
+// src/apps/<name>/main.fn.g (docs/lang.md 2). The source is checked here,
+// since make would only say that it has no rule for the image. GNU make 4 from Homebrew, where
 // linux/build.sh finds it too: the Makefile refuses the 3.81 of macOS.
 let gnuMake = "/opt/homebrew/opt/make/libexec/gnubin/make"
 
@@ -354,13 +358,21 @@ struct BuildResult {
 }
 
 func build(app: String) throws -> BuildResult {
-    let path = try repoPath(app)
-    let name = String(path.dropFirst("apps/".count))
-    if !path.hasPrefix("apps/") || name.contains("/") || !(name.hasSuffix(".c") || name.hasSuffix(".g")) {
-        throw Failure("\(path): not apps/<name>.c or apps/<name>.g")
+    let words = app.split(separator: ".", omittingEmptySubsequences: false)
+    let image: String
+    if words.count == 3 && words[0] == "apps" && words[2] == "main" && !words[1].isEmpty && !app.contains("/") {
+        let root = "src/apps/\(words[1])/main.fn.g"
+        if !FileManager.default.fileExists(atPath: repo + "/" + root) { throw Failure("\(app): no \(root)") }
+        image = "_build/apps/\(words[1]).g.bin"
+    } else {
+        let path = try repoPath(app)
+        let name = String(path.dropFirst("apps/".count))
+        if !path.hasPrefix("apps/") || name.contains("/") || !name.hasSuffix(".c") {
+            throw Failure("\(app): not apps/<name>.c or a program, apps.<name>.main")
+        }
+        if !FileManager.default.fileExists(atPath: repo + "/" + path) { throw Failure("\(path): no such file") }
+        image = "_build/apps/" + String(name.dropLast(2)) + ".bin"
     }
-    if !FileManager.default.fileExists(atPath: repo + "/" + path) { throw Failure("\(path): no such file") }
-    let image = "_build/apps/" + (name.hasSuffix(".c") ? String(name.dropLast(2)) : name) + ".bin"
     let p = Process()
     p.executableURL = URL(fileURLWithPath: gnuMake)
     p.arguments = ["--no-print-directory", image]
@@ -441,9 +453,11 @@ func instanceJSON(_ i: InstanceInfo) -> [String: Any] {
 
 // ---- The apps ----------------------------------------------------------------
 
-// An app in the repository: apps/<name>.c or apps/<name>.g, what the
-// comment at its top says it is (the first sentence, the "apps/<name>:"
-// opener dropped), and its image, _build/apps/<name>.bin or <name>.g.bin.
+// An app in the repository: apps/<name>.c, or the program apps.<name>.main
+// of the source tree, src/apps/<name>/main.fn.g; what the comment at its
+// top says it is (the first sentence, the "apps/<name>.c:" or
+// "apps.<name>:" opener dropped); and its image, _build/apps/<name>.bin or
+// <name>.g.bin.
 struct AppInfo {
     let source: String
     let image: String
@@ -460,7 +474,7 @@ func appDescription(_ path: String) -> String {
             line = String(line.dropFirst(opener.count)).trimmingCharacters(in: .whitespaces)
             break
         }
-        if let colon = line.range(of: ": "), line.hasPrefix("apps/"), words.isEmpty {
+        if let colon = line.range(of: ": "), line.hasPrefix("apps/") || line.hasPrefix("apps."), words.isEmpty {
             line = String(line[colon.upperBound...])
         }
         words += (words.isEmpty ? "" : " ") + line
@@ -475,11 +489,19 @@ func apps() -> [AppInfo] {
     let dir = repo + "/apps"
     let names = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).sorted()
     var list: [AppInfo] = []
-    for n in names where n.hasSuffix(".c") || n.hasSuffix(".g") {
-        let stem = n.hasSuffix(".c") ? String(n.dropLast(2)) : n // <name>, or <name>.g
-        let image = "_build/apps/" + stem + ".bin"
-        let bytes = (try? FileManager.default.attributesOfItem(atPath: repo + "/" + image))?[.size] as? Int
-        list.append(AppInfo(source: "apps/" + n, image: image, bytes: bytes, description: appDescription(dir + "/" + n)))
+    func size(_ image: String) -> Int? {
+        (try? FileManager.default.attributesOfItem(atPath: repo + "/" + image))?[.size] as? Int
+    }
+    for n in names where n.hasSuffix(".c") {
+        let image = "_build/apps/" + String(n.dropLast(2)) + ".bin"
+        list.append(AppInfo(source: "apps/" + n, image: image, bytes: size(image), description: appDescription(dir + "/" + n)))
+    }
+    let tree = repo + "/src/apps"
+    for n in ((try? FileManager.default.contentsOfDirectory(atPath: tree)) ?? []).sorted() {
+        let root = tree + "/" + n + "/main.fn.g"
+        if !FileManager.default.fileExists(atPath: root) { continue }
+        let image = "_build/apps/" + n + ".g.bin"
+        list.append(AppInfo(source: "apps.\(n).main", image: image, bytes: size(image), description: appDescription(root)))
     }
     return list
 }
@@ -562,7 +584,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let us = try input(c, events: events)
         return ToolResult(lines: ["\(events.count) records taken in \(us) us"], structured: ["records": events.count, "us": Int(us)])
     case "garden_build":
-        guard let app = try a.string("app") else { throw RPCError(-32602, "app: apps/<name>.c or apps/<name>.g") }
+        guard let app = try a.string("app") else { throw RPCError(-32602, "app: apps/<name>.c or apps.<name>.main") }
         let r = try build(app: app)
         return ToolResult(lines: r.lines + [r.line], structured: ["image": r.image, "bytes": r.bytes, "ms": Int(r.ms)])
     case "garden_load":
@@ -745,10 +767,13 @@ let instructions = "Garden is an operating system in which every app is a hardwa
     + "VM on this Mac, booted through vzrun by garden_boot: the desktop is images [\"_build/apps/compositor.bin\","
     + "\"_build/apps/gateway.bin\"] with compositor 0 and gateway 1, in a window the person sees unless they ask for "
     + "offscreen or background. garden_apps lists the apps that exist, what each is and whether its image is built; one "
-    + "that calls itself a client of the compositor has a GUI. A new app is written in the app language, apps/<name>.g "
-    + "(docs/lang.md; apps/clicker.g is a compositor client to start from), never in C. Then garden_build its source (the "
+    + "that calls itself a client of the compositor has a GUI. A new app is written in the app language, never in C: a "
+    + "namespace of the source tree, the directory src/apps/<name>/, with one definition per file, <name>.<kind>.g "
+    + "(main.fn.g, Item.type.g, LIMIT.const.g, count.global.g), and a name found in its own namespace, then the enclosing "
+    + "ones, else written qualified, apps.other.name (docs/lang.md 2; src/apps/clicker/ is a compositor client to start "
+    + "from). Its program is apps.<name>.main. Then garden_build that program (the "
     + "make of that one image, a tenth of a second, safe while instances run; the whole build, make, is for a change "
-    + "outside apps/), garden_load its image, _build/apps/<name>.g.bin, as a client, drive it with garden_input, read what "
+    + "outside src/ and apps/), garden_load its image, _build/apps/<name>.g.bin, as a client, drive it with garden_input, read what "
     + "is on screen with garden_tree in place of a screenshot, what runs with garden_cells, its printed lines with "
     + "garden_console, and end the instance with garden_halt. garden_boot with no images boots the root its boot space "
     + "holds as current. A root is an sv, an init and the compositor, gateway and replicator it starts: garden_stage puts "

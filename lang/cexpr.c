@@ -310,7 +310,7 @@ static void xname(struct emitter* em, uint32_t n, char* out) {
         snprintf(out, CX_MAX, "%s", eb->cname);
         return;
     }
-    snprintf(out, CX_MAX, "gv_%s", tok_cstr(em, tok, name));
+    snprintf(out, CX_MAX, "gv_%s", def_cstr(em, names_lookup(em->ck, tok), name));
 }
 
 /* The base of a field or index, read through a reference: "(*p)" for a

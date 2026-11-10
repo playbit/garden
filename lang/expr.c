@@ -129,7 +129,7 @@ static uint32_t check_name(struct checker* ck, uint32_t n, uint32_t expected, st
     int         len = tok_len(ck, tok);
     const char* text = tok_text(ck, tok);
     if (is_upper(ck, tok)) {
-        if (tok_is(ck, tok, "None")) {
+        if (tok_is(ck, tok, "None") && !ck->u->toks[tok].qual) {
             if (ck->types[expected].kind == TY_OPT) {
                 return expected;
             }
@@ -434,7 +434,12 @@ static uint32_t check_match(struct checker* ck, uint32_t n, uint32_t expected, u
         uint32_t           i = 0;
         uint32_t           v = 0;
         if (opt_elem != 0) {
-            i = tok_is(ck, a->tok, "Some") ? 0 : tok_is(ck, a->tok, "None") ? 1 : 2;
+            /* x.Some is no opt constructor: a qualified name is a definition's */
+            i = ck->u->toks[a->tok].qual   ? 2
+              : tok_is(ck, a->tok, "Some") ? 0
+              : tok_is(ck, a->tok, "None")
+                  ? 1
+                  : 2;
             if (i == 2) {
                 check_error(
                     ck,
@@ -457,6 +462,27 @@ static uint32_t check_match(struct checker* ck, uint32_t n, uint32_t expected, u
                     tok_len(ck, a->tok),
                     tok_text(ck, a->tok),
                     type_str(ck, s, buf));
+                i = VARIANTS_MAX;
+            } else if (
+                names_lookup(ck, a->tok) == 0 || ck->defs[names_lookup(ck, a->tok)].node != v)
+            {
+                /* The arm's constructor is a name like any other, found by
+                 * the rule (lang.md 2, "Namespaces and files"), and the
+                 * passes after this one take the arm's fields from what it
+                 * names: it has to name the variant of the value matched,
+                 * not one of that name in a nearer namespace, or nothing.
+                 * A type's variants are the definitions after it, in order
+                 * (lang/names.c). */
+                char want[DEF_STR_MAX];
+                check_error(
+                    ck,
+                    8,
+                    "Type",
+                    "%.*s does not name %s here",
+                    tok_len(ck, a->tok),
+                    tok_text(ck, a->tok),
+                    def_str(ck, ck->types[s].a + 1 + i, want));
+                v = 0;
                 i = VARIANTS_MAX;
             }
         }

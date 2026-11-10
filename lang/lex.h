@@ -92,17 +92,20 @@ enum tok_kind {
 struct tok {
     uint32_t off;  /* byte offset of the first character in the source */
     uint32_t len;  /* bytes; 0 for T_EOF */
-    uint32_t line; /* 1-based, for messages */
+    uint32_t line; /* 1-based in its file, for messages */
     uint8_t  kind; /* enum tok_kind */
+    uint8_t  qual; /* the last word of a qualified name, "scene.put": never a local
+                      (set by the parser and by lang/resolve.c) */
 };
 
-/* A file is at most this many tokens: a 1 MiB file of one-character tokens
- * and spaces is 512 Ki tokens; nothing a definition store holds comes close. */
+/* A unit is at most this many tokens: 1 MiB of one-character tokens and
+ * spaces is 512 Ki tokens; nothing a definition store holds comes close. */
 #define LEX_TOKENS_MAX (1u << 19)
 
-/* Tokenizes src[0..len) into toks, T_EOF last. Returns the count, or 0 when
+/* Tokenizes src[0..len) into toks, T_EOF last, each token's offset counted
+ * from base: a file's place in the unit's text. Returns the count, or 0 when
  * the file has more than max tokens. Never fails otherwise: what is no token
  * becomes a T_ERROR token for the parser to report in its own format. */
-uint32_t lex(const char* src, uint32_t len, struct tok* toks, uint32_t max);
+uint32_t lex(const char* src, uint32_t len, uint32_t base, struct tok* toks, uint32_t max);
 
 #endif

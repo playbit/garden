@@ -309,6 +309,9 @@ static void moved_join(struct stacks* st, const uint64_t* acc) {
 }
 
 static uint32_t find_bind(const struct stacks* st, uint32_t tok) {
+    if (st->ck->u->toks[tok].qual) {
+        return 0; /* scene.put: never a local */
+    }
     for (uint32_t i = st->bind_count; i > 1; i--) {
         const struct wbind* b = &st->binds[i - 1];
         if (b->word != NULL ? tok_is(st->ck, tok, b->word) : tok_eq(st->ck, b->tok, tok)) {

@@ -27,6 +27,7 @@
 #define EMIT_CODE_MAX  (13u << 20) /* its functions: the C is at most 16x the source */
 #define EMIT_FRAME_MAX (1u << 20)  /* the fields of one coroutine's frame */
 #define CX_MAX         256u        /* one C expression, a name or a place */
+#define CNAME_MAX      40u         /* a definition's name in C: 32 bytes of it, def_cstr */
 #define EFRAMES_MAX    256u        /* inlined instances and blocks nested at one point */
 #define EBINDS_MAX     SCOPE_MAX   /* bindings visible at one point */
 #define REFUSALS_MAX   4096u       /* distinct refusals remembered, so each prints once */
@@ -185,6 +186,11 @@ const char* tname(struct emitter* em, uint32_t t, char* buf); /* the structural 
 int         type_refused(struct emitter* em, uint32_t t);     /* reports, returns whether */
 void        refuse(struct emitter* em, int code, const char* kind, const char* fmt, ...);
 const char* tok_cstr(struct emitter* em, uint32_t tok, char* buf); /* the token's text */
+/* A definition's name in the emitted C: its bare name, as a failed check
+ * prints it, and "2_name" for the second definition of that bare name in
+ * the program, which a name of the language never spells. buf holds
+ * CNAME_MAX bytes. */
+const char* def_cstr(struct emitter* em, uint32_t d, char* buf);
 
 /* A C variable of type ct (a C type, "int64_t" or "g_vec_int*") named name,
  * with init when given: a local of the current C function, or, inside a
@@ -207,7 +213,7 @@ uint32_t label_new(struct emitter* em);
 /* The message a failed check writes before brk: "<def>:<stmt> <what>". */
 void fail_line(struct emitter* em, const char* what);
 
-/* The definition of the unit with this name, 0 for none. */
+/* The function of the prelude, the root namespace, with this name; 0 for none. */
 uint32_t def_named(struct emitter* em, const char* name);
 
 /* Scopes and frames. */

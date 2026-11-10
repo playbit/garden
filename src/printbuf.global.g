@@ -1,0 +1,14 @@
+-- print's buffer (docs/lang_plan.md 2, A6e). The definitions of the root
+-- namespace are the prelude, the library every program has: a name resolves
+-- here from every namespace (docs/lang.md 2). print evaluates its
+-- arguments, then formats each into printbuf, a string or view appended as
+-- it is, a number or bool through printint, printuint, printfloat or
+-- printbool by the argument's type, widened in the emitted C
+-- (lang/ccall.c), and ends with printflush: one write of the text, so one
+-- WRITE and one doorbell for the whole print, whose output is one piece
+-- (lang.md 4). A print of literals alone never comes here: it is a write
+-- of their one literal. A fixed-size global is static data in RAM
+-- (lang.md 3), so the write takes its address straight. Nothing in the
+-- printers needs a data stack: a digit buffer is a fix, and a string
+-- literal indexed is the digit table.
+global printbuf fix PRINT_PAGE byte;

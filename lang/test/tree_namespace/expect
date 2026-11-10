@@ -1,0 +1,6 @@
+$ check main
+= 1
+E028 scene:0 Namespace scene is a namespace and a definition
+$ fmt
+= 1
+E028 scene:0 Namespace scene is a namespace and a definition

@@ -175,7 +175,7 @@ static uint8_t lex_punct(char c, char next, uint32_t* out_len) {
     }
 }
 
-uint32_t lex(const char* src, uint32_t len, struct tok* toks, uint32_t max) {
+uint32_t lex(const char* src, uint32_t len, uint32_t base, struct tok* toks, uint32_t max) {
     uint32_t n = 0;
     uint32_t i = 0;
     uint32_t line = 1;
@@ -192,7 +192,9 @@ uint32_t lex(const char* src, uint32_t len, struct tok* toks, uint32_t max) {
         t->line = line;
         t->len = 0;
         t->kind = T_EOF;
+        t->qual = 0;
         if (i == len) {
+            t->off += base;
             return n + 1;
         }
         char c = src[i];
@@ -237,6 +239,7 @@ uint32_t lex(const char* src, uint32_t len, struct tok* toks, uint32_t max) {
             }
         }
         i += t->len;
+        t->off += base;
         n++;
     }
     return 0;

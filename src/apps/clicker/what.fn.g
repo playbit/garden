@@ -1,0 +1,1 @@
+fn what w u32 -> view byte = if w == POINTER_ENTER then "enter" else if w == POINTER_LEAVE then "leave" else if w == POINTER_MOVE then "move" else if w == POINTER_DOWN then "down" else if w == POINTER_UP then "up" else if w == POINTER_WHEEL then "wheel" else panic "clicker: FAILED: a pointer message of no kind\n";

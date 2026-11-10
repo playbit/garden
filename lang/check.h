@@ -1,6 +1,8 @@
 /* lang/check.h: the checker of the Garden app language (docs/lang_plan.md
- * A2): what the passes after the parser share. lang/names.c resolves the
- * top-level names and keeps the scope chain; lang/types.c interns types and
+ * A2): what the passes after the parser share. lang/names.c holds the
+ * definitions of every namespace and the scope chain; lang/resolve.c finds
+ * what each name of a definition refers to and, from its roots, the
+ * program; lang/types.c interns types and
  * decides what fits what; lang/sys.c holds the sys surface and the
  * builtins; lang/check.c, lang/expr.c and lang/call.c walk the definitions
  * and apply the rules of lang.md sections 2 and 4, printing the
@@ -14,7 +16,7 @@
 
 /* ---- limits ----------------------------------------------------------- */
 
-#define DEFS_MAX       (1u << 16)            /* definitions and variants of one program */
+#define DEFS_MAX       (1u << 16)            /* definitions and variants of one unit */
 #define NAMES_MAX      (1u << 17)            /* hash slots: at most half full */
 #define TYPES_MAX      (1u << 16)            /* distinct types of one program */
 #define SCOPE_MAX      4096u                 /* bindings visible at one point */
@@ -28,6 +30,8 @@
 #define VARIANTS_MAX   256u                  /* variants of one enum, and arms of one match */
 #define SYS_MAX        64u                   /* builtins, lang/sys.c */
 #define TYPE_STR_MAX   256u                  /* a type in a message */
+/* A definition's full name: its namespaces, a "." after each, and its name. */
+#define DEF_STR_MAX (NS_DEPTH_MAX * (NAME_MAX_BYTES + 1) + NAME_MAX_BYTES + 1)
 
 /* ---- types (lang/types.c) --------------------------------------------- */
 
@@ -91,15 +95,21 @@ struct def {
     uint8_t state;
     uint8_t
         nvars; /* D_FN: type variables: the letters of the signature and the untyped parameters */
-    uint8_t  rooted; /* D_FN: an instance with no bindings was made as a root */
-    uint32_t node;   /* the definition node; a variant's N_VARIANT */
-    uint32_t owner;  /* D_VARIANT: the enum's definition */
-    uint32_t tok;    /* the name */
-    uint32_t type;   /* D_TYPE: TY_REC or TY_ENUM; D_GLOBAL, D_PERSIST, D_CONST: the type; D_FN:
-                        the TY_FN signature, with TY_VARs; TY_ERR when it failed */
-    uint64_t value;  /* D_CONST: the folded value's bits (lang/const.c): a signed integer or a
-                        bool as its int64_t, an unsigned one as its uint64_t, a float as its
-                        double; for an arr byte the N_STR node */
+    uint8_t  rooted;   /* D_FN: an instance with no bindings was made as a root */
+    uint8_t  in_prog;  /* in checker.prog; a variant's is its enum's */
+    uint8_t  resolved; /* lang/resolve.c walked it */
+    uint32_t ns;       /* the namespace it is a name of; a variant's is its enum's */
+    uint32_t file;     /* the file it is written in */
+    uint32_t same;     /* how many definitions earlier in the program have its bare name: the
+                          emitted C tells them apart by it (lang/emit.c def_cstr) */
+    uint32_t node;     /* the definition node; a variant's N_VARIANT */
+    uint32_t owner;    /* D_VARIANT: the enum's definition */
+    uint32_t tok;      /* the name */
+    uint32_t type;     /* D_TYPE: TY_REC or TY_ENUM; D_GLOBAL, D_PERSIST, D_CONST: the type; D_FN:
+                          the TY_FN signature, with TY_VARs; TY_ERR when it failed */
+    uint64_t value;    /* D_CONST: the folded value's bits (lang/const.c): a signed integer or a
+                          bool as its int64_t, an unsigned one as its uint64_t, a float as its
+                          double; for an arr byte the N_STR node */
     uint32_t
         vars[FN_VARS_MAX]; /* D_FN: each variable's token: a letter, or the untyped parameter */
 };
@@ -162,7 +172,15 @@ struct checker {
     /* names */
     struct def defs[DEFS_MAX];
     uint32_t   def_count;
-    uint32_t   names[NAMES_MAX]; /* open addressing: a definition index, 0 empty */
+    uint32_t   names[NAMES_MAX]; /* open addressing: a definition index by its namespace and
+                                    name, 0 empty */
+    uint32_t folded[NAMES_MAX];  /* the same by namespace, kind and name without its case */
+    /* the program: the roots and what they reach, in the order reached
+     * (lang/resolve.c); what is checked and emitted */
+    uint32_t prog[DEFS_MAX];
+    uint32_t prog_count;
+    uint32_t bare[NAMES_MAX]; /* the last definition of the program by its bare name */
+    uint32_t root;            /* the program's root function, for build; 0 for none */
     /* types */
     struct type types[TYPES_MAX];
     uint32_t    type_count;
@@ -203,10 +221,15 @@ struct checker {
 
 /* ---- lang/check.c ----------------------------------------------------- */
 
-/* Checks the unit: every definition, or with a name, that definition and
- * what it depends on. Returns the error count, having printed one line per
- * error in the format of lang.md section 5. */
-uint32_t check(struct checker* ck, struct unit* u, const char* only, uint32_t only_len);
+/* Readies the checker for u: its tables empty, its definitions entered
+ * (names_build). Returns the error count so far: a name defined twice, two
+ * that differ only in case, a namespace and a definition of one name. The
+ * checks after it count on. */
+uint32_t check_begin(struct checker* ck, struct unit* u);
+/* Checks the program: every definition of checker.prog, in order. Returns
+ * the error count, having printed one line per error in the format of
+ * lang.md section 5. */
+uint32_t check(struct checker* ck);
 
 /* One diagnostic line: E<code> <definition>:<statement> <kind> <details>. */
 void check_error(struct checker* ck, int code, const char* kind, const char* fmt, ...);
@@ -280,16 +303,37 @@ int type_has_zero(struct checker* ck, uint32_t t);
 
 /* ---- lang/names.c ----------------------------------------------------- */
 
-void     names_build(struct checker* ck);
+void names_build(struct checker* ck);
+/* The definition the name at tok refers to as a name of its namespaces,
+ * whatever local hides it: what lang/resolve.c found; 0 for none. */
 uint32_t names_lookup(struct checker* ck, uint32_t tok);
-/* Whether definition d is the prelude's (lang/lib/prelude.g), which is read
- * after the program: its token lies past the program's bytes. */
+/* The definition named s in exactly the namespace ns; 0 for none. */
+uint32_t names_find(struct checker* ck, uint32_t ns, const char* s, uint32_t len);
+/* The definition with the full name s, "apps.hello.main"; 0 for none. */
+uint32_t names_full(struct checker* ck, const char* s);
+/* A definition's full name, for the compiler's own messages. */
+const char* def_str(const struct checker* ck, uint32_t d, char* buf);
+/* Whether definition d is the prelude's: a definition of the root
+ * namespace that the tree holds, which every program has (src/). */
 int      def_is_prelude(const struct checker* ck, uint32_t d);
 uint32_t scope_find(struct checker* ck, uint32_t tok);
 uint32_t scope_bind(struct checker* ck, uint8_t kind, uint32_t tok, uint32_t type, uint32_t node);
 uint32_t scope_bind_word(struct checker* ck, uint8_t kind, const char* word, uint32_t type);
 void     scope_narrow(struct checker* ck, uint32_t bind, uint32_t type);
 void     scope_pop(struct checker* ck, uint32_t mark);
+
+/* ---- lang/resolve.c --------------------------------------------------- */
+
+/* Adds d to the program, when it is not in it: a root, or what a
+ * definition of the program refers to. */
+void program_add(struct checker* ck, uint32_t d);
+/* Resolves every definition of the program, adding what each refers to,
+ * until nothing is added: the program is its roots and what they reach.
+ * Reports each qualified name that names nothing (E007); returns their
+ * count. */
+uint32_t program_reach(struct checker* ck);
+/* Resolves every definition of the unit, for the renderers. */
+void resolve_all(struct checker* ck);
 
 /* ---- lang/types.c ----------------------------------------------------- */
 

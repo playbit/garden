@@ -25,7 +25,7 @@ fn f = g if a then b else c;
 fn f = (a;
 fn f = a[;
 fn f = a.;
-fn f = a.B;
+fn f = a[0].B;
 fn f = Item { a = };
 fn f = Item { 1 = 2 };
 fn f = Item { 1, };

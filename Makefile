@@ -4,8 +4,9 @@
 #                                sources, then `make build`
 #   make build                   whatever below is out of date
 #   make _build/apps/<name>.bin  one image, from apps/<name>.c, or
-#                                <name>.g.bin from apps/<name>.g, and nothing
-#                                it does not need: for the app an agent just
+#                                <name>.g.bin from the program
+#                                apps.<name>.main of src/, and nothing it
+#                                does not need: for the app an agent just
 #                                wrote, beside a running instance (AGENTS.md
 #                                section 4)
 #
@@ -84,11 +85,11 @@ endef
 # The formatter rewrites sources, so the C one is not a node of the graph: it
 # runs to its end before the make that reads the sources' times starts. The
 # .g one needs the compiler of the app language, so it is a node of that
-# make, format-g: after _build/lang, before the two rules that read a .g
-# file, and beside everything else, which waits for neither. Those two rules
+# make, format-g: after _build/lang, before the rules that read a .g
+# file, and beside everything else, which waits for neither. Those rules
 # have read the times of their .g sources by then: a source that format-g
-# rewrote after its C was made, by a build that formats nothing, has its C
-# made again by the next build, from the same program. Run when clang-format
+# rewrote after its C was made, by a build that formats nothing, has lang
+# run again by the next build, which finds the same C. Run when clang-format
 # is there and the source is managed by git (.git as any file, not just a
 # directory, to support worktrees). A build of anything less than
 # everything formats nothing: FORMAT_G is empty in it.
@@ -115,7 +116,10 @@ _build/lang: $(sort $(wildcard lang/*.c)) $(wildcard lang/*.h) Makefile
 	@mkdir -p $(@D)
 	@$(CC) $(HOST_FLAGS) $(filter %.c,$^) -o $@
 
-_build/lang.ok: _build/lang lang/test.sh $(wildcard lang/test/*.g lang/lib/*.g) \
+# The tests read the root namespace of src/, the prelude, and nothing below
+# it: a text sees no other namespace (lang/main.c). The directory itself is
+# listed for a file added or removed.
+_build/lang.ok: _build/lang lang/test.sh $(shell find lang/test \( -type f -o -type d \) -not -path '*[ %]*') $(wildcard src src/*.g) \
     docs/lang.md docs/lang_research.md $(wildcard cell/*.h lib/*.h) Makefile | $(FORMAT_G)
 	@echo "test _build/lang"
 	@CELL_CC="$(CC) $(CELL_FLAGS)" lang/test.sh
@@ -165,23 +169,43 @@ $(CELL_LIB_OBJS): _build/obj/cell-lib/%.o: lib/%.c Makefile
 	$(call compile,$(CELL_FLAGS))
 
 # ---- apps ----------------------------------------------------------------
-# One source file per app, linked with the runtime: apps/<name>.c to
-# _build/apps/<name>.bin, or apps/<name>.g through its C in
-# _build/obj/apps/<name>.g.c to _build/apps/<name>.g.bin (docs/lang_plan.md
-# A4): the image keeps the .g, so that a C app and its twin in the language
+# A C app is one source file, linked with the runtime: apps/<name>.c to
+# _build/apps/<name>.bin. An app in the language is a namespace of the
+# source tree with a main, src/apps/<name>/main.fn.g: the program
+# apps.<name>.main (docs/lang.md 2, "Namespaces and files"), through its C
+# in _build/obj/apps/<name>.g.c to _build/apps/<name>.g.bin (docs/lang_plan.md
+# A4). The image keeps the .g, so that a C app and its twin in the language
 # build side by side until the language is stable.
 C_APPS := $(patsubst apps/%.c,%,$(sort $(wildcard apps/*.c)))
-G_APPS := $(patsubst apps/%,%,$(sort $(wildcard apps/*.g)))
+G_APPS := $(patsubst src/apps/%/main.fn.g,%.g,$(sort $(wildcard src/apps/*/main.fn.g)))
 APPS := $(C_APPS) $(G_APPS)
 APP_BINS := $(APPS:%=_build/apps/%.bin)
 
 $(C_APPS:%=_build/obj/apps/%.o): _build/obj/apps/%.o: apps/%.c Makefile
 	$(call compile,$(CELL_FLAGS))
 
-$(G_APPS:%=_build/obj/apps/%.c): _build/obj/apps/%.c: apps/% _build/lang lang/lib/prelude.g | _build/lang.ok $(FORMAT_G)
-	@echo "lang $<"
+# A program is its root and what the root reaches, and what a name reaches
+# depends on every namespace from its own out to the root: a file added
+# anywhere on the way can change it. So every program waits for the whole
+# tree, every file and every directory, and lang reads it whole. The C is
+# replaced only when it changed, behind a stamp: an edit in one app runs
+# lang for every app, tens of milliseconds each, and the C compiler and the
+# linker for the apps whose C changed. What make cannot take as a
+# prerequisite is left out: a path with a space, which it reads as two, or
+# a "%", which the rule's pattern replaces, and a link to nothing, an
+# editor's lock file. No definition's file is any of them (the compiler
+# refuses the first two by name), and the directory, which is listed,
+# changes with each.
+SRC_TREE := $(shell find src \( -type f -o -type d \) -not -path '*[ %]*')
+
+$(G_APPS:%=_build/obj/apps/%.c.stamp): _build/obj/apps/%.g.c.stamp: $(SRC_TREE) _build/lang | _build/lang.ok $(FORMAT_G)
+	@echo "lang apps.$*.main"
 	@mkdir -p $(@D)
-	@_build/lang build $< > $@
+	@_build/lang build src apps.$*.main > $(@:.stamp=.tmp)
+	@if cmp -s $(@:.stamp=.tmp) $(@:.stamp=); then rm $(@:.stamp=.tmp); else mv $(@:.stamp=.tmp) $(@:.stamp=); fi
+	@touch $@
+
+$(G_APPS:%=_build/obj/apps/%.c): %: %.stamp ;
 
 $(G_APPS:%=_build/obj/apps/%.o): _build/obj/apps/%.o: _build/obj/apps/%.c Makefile
 	$(call compile,$(CELL_FLAGS))

@@ -15,6 +15,7 @@
 
 struct parser {
     struct unit* u;
+    uint32_t     file;         /* the file being parsed */
     uint32_t     pos;          /* the current token */
     uint32_t     depth;        /* nesting of expressions, blocks and types */
     uint32_t     def;          /* the definition being parsed, 0 between them */
@@ -75,11 +76,21 @@ static void report(struct parser* p, int code, const char* what, const char* fmt
     }
     p->failed = 1;
     p->errors++;
+    /* The definition by its full name: its namespace, then its name when
+     * the parser has it, else the name its file gives it, else "?". */
+    char               ns[NS_DEPTH_MAX * (NAME_MAX_BYTES + 1)];
+    const struct file* file = &p->u->files[p->file];
     fprintf(stderr, "E%03d ", code);
+    ns_str(p->u, file->ns, ns, sizeof ns);
+    if (ns[0] != 0) {
+        fprintf(stderr, "%s.", ns);
+    }
     const struct node* d = p->def != 0 ? &p->u->nodes[p->def] : NULL;
     if (d != NULL && d->tok != 0) {
         const struct tok* t = tok_at(p, d->tok);
         fprintf(stderr, "%.*s", (int)t->len, p->u->src + t->off);
+    } else if (file->kind != 0) {
+        fprintf(stderr, "%.*s", (int)file->name_len, p->u->paths + file->name);
     } else {
         fputs("?", stderr);
     }
@@ -220,6 +231,65 @@ static void leave(struct parser* p) {
     p->depth--;
 }
 
+/* ---- qualified names -------------------------------------------------- */
+
+/* The namespace words before a qualified upper name, "scene.ui." of
+ * "scene.ui.Rect", as a list of N_NAME; the cursor is left at the name.
+ * Called at a lower word that a "." follows. */
+static int parse_qualifier(struct parser* p, uint32_t* head) {
+    uint32_t tail = 0;
+    uint32_t count = 0;
+    *head = 0;
+    while (kind(p) == T_LOWER) {
+        if (++count > NS_DEPTH_MAX) {
+            report(p, 4, "Limit", "a name of more than %u namespaces", NS_DEPTH_MAX);
+            return 0;
+        }
+        append(p, head, &tail, leaf(p, N_NAME));
+        if (expect(p, T_DOT, "\".\"") == 0) {
+            return 0;
+        }
+    }
+    if (kind(p) != T_UPPER) {
+        unexpected(p, "a name");
+        return 0;
+    }
+    p->u->toks[p->pos].qual = 1;
+    return 1;
+}
+
+/* Whether the cursor is at the first word of a qualified name. */
+static int at_qualified(const struct parser* p) {
+    return kind(p) == T_LOWER && kind_at(p, p->pos + 1) == T_DOT;
+}
+
+uint32_t chain_qualifier(struct unit* u, uint32_t chain) {
+    uint32_t fields[NS_DEPTH_MAX];
+    uint32_t count = 0;
+    uint32_t n = chain;
+    while (u->nodes[n].kind == N_FIELD) {
+        if (count == NS_DEPTH_MAX - 1) {
+            return 0;
+        }
+        fields[count++] = n;
+        n = u->nodes[n].a;
+    }
+    if (u->nodes[n].kind != N_NAME || u->nodes[n].a != 0
+        || u->toks[u->nodes[n].tok].kind != T_LOWER)
+    {
+        return 0;
+    }
+    uint32_t tail = n;
+    for (uint32_t i = count; i > 0; i--) {
+        struct node* f = &u->nodes[fields[i - 1]];
+        f->kind = N_NAME;
+        f->a = 0;
+        u->nodes[tail].next = fields[i - 1];
+        tail = fields[i - 1];
+    }
+    return n;
+}
+
 /* ---- types ------------------------------------------------------------ */
 
 static const char* const prim_types[] = {
@@ -273,7 +343,17 @@ static uint32_t parse_type(struct parser* p) {
         case T_UPPER: n = leaf(p, N_TNAME); break;
         case T_REF:   /* ref is a keyword as a prefix and a constructor as a type */
         case T_LOWER:
-            if (word_in(p, p->pos, prim_types, sizeof prim_types / sizeof prim_types[0])) {
+            if (at_qualified(p)) {
+                /* Decision: a lower word before a "." is a namespace, whatever
+                 * the word: "vec.Item" is Item of the namespace vec. */
+                uint32_t q = 0;
+                if (parse_qualifier(p, &q)) {
+                    n = leaf(p, N_TNAME);
+                    if (n != 0) {
+                        p->u->nodes[n].a = q;
+                    }
+                }
+            } else if (word_in(p, p->pos, prim_types, sizeof prim_types / sizeof prim_types[0])) {
                 n = leaf(p, N_TPRIM);
             } else if (
                 kind(p) == T_REF
@@ -290,11 +370,22 @@ static uint32_t parse_type(struct parser* p) {
                 /* The count is a literal or the name of a constant (A6d),
                  * which the checker resolves. */
                 n = leaf(p, N_TFIX);
-                uint32_t count =
-                    kind(p) == T_INT ? leaf(p, N_INT)
-                    : kind(p) == T_UPPER
-                        ? leaf(p, N_NAME)
-                        : 0;
+                uint32_t count = 0;
+                if (kind(p) == T_INT) {
+                    count = leaf(p, N_INT);
+                } else if (kind(p) == T_UPPER) {
+                    count = leaf(p, N_NAME);
+                } else if (at_qualified(p)) {
+                    uint32_t q = 0;
+                    if (!parse_qualifier(p, &q)) {
+                        n = 0;
+                        break;
+                    }
+                    count = leaf(p, N_NAME);
+                    if (count != 0) {
+                        p->u->nodes[count].a = q;
+                    }
+                }
                 if (count == 0) {
                     unexpected(p, "a count");
                     n = 0;
@@ -543,11 +634,18 @@ static uint32_t parse_persist(struct parser* p, uint32_t d) {
         return 0;
     }
     p->u->nodes[d].tok = name;
+    uint32_t q = 0;
+    if (at_qualified(p) && !parse_qualifier(p, &q)) {
+        return 0;
+    }
     if (kind(p) != T_UPPER) {
         unexpected(p, "a type name");
         return 0;
     }
     uint32_t type = leaf(p, N_TNAME);
+    if (type != 0) {
+        p->u->nodes[type].a = q;
+    }
     if (kind(p) != T_INT) {
         unexpected(p, "a block count");
         return 0;
@@ -682,6 +780,27 @@ static uint32_t parse_atom(struct parser* p) {
     while (n != 0 && (kind(p) == T_DOT || kind(p) == T_LBRACKET)) {
         if (kind(p) == T_DOT) {
             advance(p);
+            if (kind(p) == T_UPPER) {
+                /* scene.KIND_PRESENT, scene.Rect { }: an upper word is no
+                 * field, so what stands before it is its namespace. */
+                uint32_t q = chain_qualifier(p->u, n);
+                if (q == 0) {
+                    unexpected(p, "a field name");
+                    return 0;
+                }
+                uint32_t name = p->pos;
+                p->u->toks[name].qual = 1;
+                n = leaf(p, N_NAME);
+                if (n != 0 && kind(p) == T_LBRACE && !p->nobrace) {
+                    n = parse_cons(p, name);
+                    if (n != 0) {
+                        p->u->nodes[n].b = q;
+                    }
+                } else if (n != 0) {
+                    p->u->nodes[n].a = q;
+                }
+                continue;
+            }
             uint32_t f = expect(p, T_LOWER, "a field name");
             if (f == 0) {
                 return 0;
@@ -790,10 +909,15 @@ static uint32_t parse_header(struct parser* p) {
 /* Pat a b => stmt; one arm. Decision: a pattern is a constructor and the
  * names it binds, flat; nothing else is matched on. */
 static uint32_t parse_arm(struct parser* p) {
+    uint32_t q = 0;
+    if (at_qualified(p) && !parse_qualifier(p, &q)) {
+        return 0;
+    }
     uint32_t arm = node(p, N_ARM, p->pos);
     if (expect(p, T_UPPER, "a constructor") == 0) {
         return 0;
     }
+    p->u->nodes[arm].c = q;
     uint32_t names = 0;
     uint32_t tail = 0;
     while (kind(p) == T_LOWER) {
@@ -1349,26 +1473,38 @@ uint32_t parse(struct unit* u) {
     u->node_count = 0;
     uint32_t none = node(&p, N_NONE, 0); /* index 0 is "none" */
     (void)none;
-    uint32_t root = node(&p, N_UNIT, 0);
-    p.pos = 0;
-    collect_comments(&p, 0);
-    uint32_t defs = 0;
-    uint32_t tail = 0;
-    while (kind(&p) != T_EOF && !p.fatal) {
-        if (!starts_def(kind(&p))) {
-            unexpected(&p, "a definition");
-            recover(&p);
-            continue;
+    for (uint32_t f = 0; f < u->file_count && !p.fatal; f++) {
+        struct file* file = &u->files[f];
+        uint32_t     before = p.errors;
+        p.file = f;
+        p.pos = file->tok_first;
+        p.depth = 0;
+        p.def = 0;
+        p.stmt = 0;
+        p.top = 0;
+        p.nobrace = 0;
+        p.failed = 0;
+        p.pending_head = 0;
+        p.pending_tail = 0;
+        collect_comments(&p, 0);
+        uint32_t defs = 0;
+        uint32_t tail = 0;
+        while (kind(&p) != T_EOF && !p.fatal) {
+            if (!starts_def(kind(&p))) {
+                unexpected(&p, "a definition");
+                recover(&p);
+                continue;
+            }
+            uint32_t d = parse_def(&p);
+            if (d == 0) {
+                recover(&p);
+                continue;
+            }
+            append(&p, &defs, &tail, d);
         }
-        uint32_t d = parse_def(&p);
-        if (d == 0) {
-            recover(&p);
-            continue;
-        }
-        append(&p, &defs, &tail, d);
+        file->defs = defs;
+        file->tail = p.pending_head;
+        file->errors = p.errors - before;
     }
-    u->nodes[root].a = defs;
-    u->nodes[root].b = p.pending_head;
-    u->root = root;
     return p.errors;
 }

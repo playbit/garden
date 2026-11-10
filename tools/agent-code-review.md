@@ -86,7 +86,7 @@ result). Returning nothing is fine.
 4. **Callers and cross-file effects.** Both sides of every protocol:
    `cell/sys.h` (sv and the cell runtime), `cell/scene.h` (the compositor and
    its clients), the sync frames of docs/kvts.md, the agent port of
-   docs/m6.md. The `.g` twins beside the C apps (`apps/clicker.g` must still
+   docs/m6.md. The `.g` twins beside the C apps (`apps.clicker` must still
    print the C clicker's transcript). The language: a change in `lang/` is
    checked by `lang/test.sh` and the examples in docs/lang.md.
 5. **Concurrency and resource bounds.** The invariants of

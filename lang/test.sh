@@ -30,6 +30,16 @@
 #                        up), instead of emitting C
 #     -- run: <line>     what the program prints on the Garden image; not
 #                        checked here, since running is a boot
+#   lang/test/<name>/    a source tree (docs/lang.md 2, "Namespaces and
+#                        files") and, in its file "expect", which is no
+#                        definition's and which the compiler skips, what the
+#                        compiler must do with it: one block per command,
+#     $ <command> [name] `lang <command> lang/test/<name> [name]` for fmt,
+#                        full, check and build, or "cc <program>": its C
+#                        compiles with the cell flags and -Werror
+#     = <status>         the exit status, then
+#     <line>             exactly what the command prints, stderr before
+#                        stdout; for build, stderr alone
 #   docs/lang.md, docs/lang_research.md
 #                        every fenced code example (a block with no info
 #                        string whose first line begins a definition or a
@@ -196,6 +206,68 @@ for file in lang/test/*.g; do
     fi
     ;;
   esac
+done
+
+# The trees: each block of an expect file is a command, its status and its
+# output.
+tree_block() { # <test> <dir> <n> <command line> <status> <expected file>
+  # The shell has one scope: the names here are the block's own, not the
+  # loop's name and status.
+  t="$1.$3"
+  set -- "$1" "$2" "$3" "$4" "$5" "$6" ${4}
+  t_cmd="$7"
+  t_arg="${8:-}"
+  t_status=0
+  case "$t_cmd" in
+  cc)
+    "$LANG" build "$2" $t_arg > "$OUT/$t.c" 2> "$OUT/$t.err" || t_status=$?
+    : > "$OUT/$t.out"
+    if [ "$t_status" = 0 ] && ! $CELL_CC -c "$OUT/$t.c" -o "$OUT/$t.o" 2>> "$OUT/$t.err"; then
+      t_status=cc
+    fi
+    ;;
+  build)
+    "$LANG" build "$2" $t_arg > "$OUT/$t.c" 2> "$OUT/$t.err" || t_status=$?
+    : > "$OUT/$t.out"
+    ;;
+  *) "$LANG" "$t_cmd" "$2" $t_arg > "$OUT/$t.out" 2> "$OUT/$t.err" || t_status=$? ;;
+  esac
+  cat "$OUT/$t.err" "$OUT/$t.out" > "$OUT/$t.got"
+  if [ "$t_status" != "$5" ]; then
+    cat "$OUT/$t.got" >&2
+    fail "$1" "\$ $4: expected status $5, got $t_status"
+  elif ! cmp -s "$6" "$OUT/$t.got"; then
+    diff "$6" "$OUT/$t.got" >&2 || true
+    fail "$1" "\$ $4: the output differs from the expect file's"
+  else
+    passed=$((passed + 1))
+  fi
+}
+
+for expect in lang/test/*/expect; do
+  [ -e "$expect" ] || continue
+  dir="$(dirname "$expect")"
+  name="$(basename "$dir")"
+  n=0
+  line=""
+  status=""
+  rm -f "$OUT/$name".*.want
+  # Bound: one turn per line of the expect file.
+  while IFS= read -r l || [ -n "$l" ]; do
+    case "$l" in
+    '$ '*)
+      [ -z "$line" ] || tree_block "$name" "$dir" "$n" "$line" "$status" "$OUT/$name.$n.want"
+      n=$((n + 1))
+      line="${l#\$ }"
+      status=0
+      : > "$OUT/$name.$n.want"
+      ;;
+    '= '*) status="${l#= }" ;;
+    *) [ -z "$line" ] || printf '%s\n' "$l" >> "$OUT/$name.$n.want" ;;
+    esac
+  done < "$expect"
+  [ -z "$line" ] || tree_block "$name" "$dir" "$n" "$line" "$status" "$OUT/$name.$n.want"
+  [ "$n" != 0 ] || fail "$name" "its expect file has no command"
 done
 
 # The documentation's examples: fenced blocks with no info string whose

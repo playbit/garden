@@ -121,6 +121,16 @@ const char* tok_cstr(struct emitter* em, uint32_t tok, char* buf) {
     return buf;
 }
 
+const char* def_cstr(struct emitter* em, uint32_t d, char* buf) {
+    const struct def* def = &em->ck->defs[d];
+    int               n = tok_len(em->ck, def->tok);
+    if (def->same == 0) {
+        return tok_cstr(em, def->tok, buf);
+    }
+    snprintf(buf, CNAME_MAX, "%u_%.*s", def->same + 1, n, tok_text(em->ck, def->tok));
+    return buf;
+}
+
 /* A refusal is printed once per code, place and message, since a refused
  * type is met wherever a value of it is declared, passed or read. The
  * table is open-addressed and full means every later refusal prints. */
@@ -194,7 +204,7 @@ static void tname_in(struct emitter* em, uint32_t t, char* buf, uint32_t max, ui
     }
     switch (x->kind) {
         case TY_REC:
-        case TY_ENUM:   sappend(buf, max, "%s", tok_cstr(em, em->ck->defs[x->a].tok, tmp)); return;
+        case TY_ENUM:   sappend(buf, max, "%s", def_cstr(em, x->a, tmp)); return;
         case TY_OPT:    sappend(buf, max, "opt_"); break;
         case TY_REF:    sappend(buf, max, "ref_"); break;
         case TY_LINK:   sappend(buf, max, "link_"); break;
@@ -288,7 +298,7 @@ static void size_fn_def(struct emitter* em, uint32_t t, uint32_t e) {
     char               tn[CX_MAX];
     char               fn[CX_MAX];
     char               vn[40];
-    tok_cstr(em, em->ck->defs[ty(em, e)->a].tok, name);
+    def_cstr(em, ty(em, e)->a, name);
     ebuf_printf(
         &em->types,
         "static inline __attribute__((unused)) int64_t g_size_%s(const struct T_%s* p) {\n",
@@ -356,7 +366,7 @@ static void type_decl_def(struct emitter* em, uint32_t t) {
     const struct node* body = at(em, at(em, em->ck->defs[x->a].node)->a);
     char               name[40];
     char               cb[CX_MAX];
-    tok_cstr(em, em->ck->defs[x->a].tok, name);
+    def_cstr(em, x->a, name);
     /* The field types first, so their declarations come before this one. */
     for (uint32_t v = body->a; v != 0; v = at(em, v)->next) {
         uint32_t fields = body->kind == N_REC ? v : at(em, v)->a;
@@ -539,7 +549,7 @@ const char* ctype(struct emitter* em, uint32_t t, char* buf) {
         case TY_REC:
         case TY_ENUM:
             type_decl(em, t);
-            snprintf(buf, CX_MAX, "struct T_%s", tok_cstr(em, em->ck->defs[x->a].tok, name));
+            snprintf(buf, CX_MAX, "struct T_%s", def_cstr(em, x->a, name));
             return buf;
         case TY_PACKED: type_decl(em, t); return ctype(em, x->a, buf);
         case TY_VIEW:
@@ -726,6 +736,9 @@ static int frame_sees(const struct emitter* em, uint32_t id) {
 }
 
 uint32_t bind_find(struct emitter* em, uint32_t tok) {
+    if (em->ck->u->toks[tok].qual) {
+        return 0; /* scene.put: never a local */
+    }
     for (uint32_t i = em->bind_count; i > 1; i--) {
         const struct ebind* b = &em->binds[i - 1];
         if (!frame_sees(em, b->frame)) {
@@ -812,8 +825,8 @@ int stack_expr(struct emitter* em, uint32_t node, char* out) {
 
 const char* inst_name(struct emitter* em, uint32_t g, char* buf) {
     uint32_t d = em->ck->gnodes[g].def;
-    char     name[40];
-    tok_cstr(em, em->ck->defs[d].tok, name);
+    char     name[CNAME_MAX];
+    def_cstr(em, d, name);
     if (em->inst_total[d] == 1) {
         snprintf(buf, CX_MAX, "f_%s", name);
     } else {
@@ -978,16 +991,6 @@ static void emit_function(struct emitter* em, uint32_t g) {
 
 /* ---- definitions --------------------------------------------------------- */
 
-static uint32_t find_main(struct emitter* em) {
-    struct checker* ck = em->ck;
-    for (uint32_t d = 1; d < ck->def_count; d++) {
-        if (ck->defs[d].kind == D_FN && tok_is(ck, ck->defs[d].tok, "main")) {
-            return d;
-        }
-    }
-    return 0;
-}
-
 /* Every global as static data, zero at start and initialized at the top of
  * cell_main in definition order (Decision: an initializer is any
  * expression, so it runs before main rather than being a C constant). A
@@ -999,7 +1002,8 @@ static void emit_globals(struct emitter* em) {
     char            cb[CX_MAX];
     char            name[40];
     char            v[CX_MAX];
-    for (uint32_t d = 1; d < ck->def_count; d++) {
+    for (uint32_t i = 0; i < ck->prog_count; i++) {
+        uint32_t           d = ck->prog[i];
         const struct def*  def = &ck->defs[d];
         const struct node* g = at(em, def->node);
         ck->def = d;
@@ -1025,7 +1029,7 @@ static void emit_globals(struct emitter* em) {
         }
         if (varsize(em, def->type)) {
             char dst[CX_MAX];
-            snprintf(dst, sizeof dst, "gv_%s", tok_cstr(em, def->tok, name));
+            snprintf(dst, sizeof dst, "gv_%s", def_cstr(em, d, name));
             ebuf_printf(&em->decls, "static %s* %s;\n", ctype(em, def->type, cb), dst);
             eline(em, "%s = (%s*)G_STACK(%u);", dst, cb, em->st->global_stack[d]);
             if (g->b != 0) {
@@ -1043,7 +1047,7 @@ static void emit_globals(struct emitter* em) {
             &em->decls,
             "static %s gv_%s%s;\n",
             ctype(em, def->type, cb),
-            tok_cstr(em, def->tok, name),
+            def_cstr(em, d, name),
             def_is_prelude(ck, d) ? " __attribute__((unused))" : "");
         if (g->b != 0) {
             ck->stmt = 1;
@@ -1261,17 +1265,23 @@ uint32_t emit(
     em->frame_count = 1;
     memset(&em->frames[0], 0, sizeof em->frames[0]);
     inst_number(em);
-    uint32_t d = find_main(em);
+    /* The program's root: the function named on the command line, or the
+     * main of a text (lang/main.c). */
+    uint32_t d = ck->root;
     if (d == 0) {
         ck->def = 0;
         check_error(ck, 7, "Unresolved", "fn main");
         return ck->errors - errors;
     }
     const struct node* fn = at(em, ck->defs[d].node);
-    if (fn->a != 0 || fn->b != 0 || fn->c == 0) {
+    if (ck->defs[d].kind != D_FN || fn->a != 0 || fn->b != 0 || fn->c == 0) {
         ck->def = d;
         ck->stmt = 0;
-        check_error(ck, 8, "Type", "main takes no parameters, has no result and has a body");
+        check_error(
+            ck,
+            8,
+            "Type",
+            "a program's root is a function with no parameters, no result and a body");
         return ck->errors - errors;
     }
     emit_prologue(em);

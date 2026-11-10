@@ -1,8 +1,8 @@
 # Implementing the source graph and boot by hash
 
-Status: plan; S1, S2 and S3 are built, the L and G steps are not. The
-design is [docs/source.md](source.md); this file is the order it gets
-built in and where each step stands. A step is one pull request. A step
+Status: plan; S1, S2, S3 and L1 are built, the other L steps and the G
+steps are not. The design is [docs/source.md](source.md); this file is
+the order it gets built in and where each step stands. A step is one pull request. A step
 that changes `cell/sys.h`, `sv` or a stored format settles its shapes
 and numbers in a note in its pull request before any code, as docs/m1.md
 did for M1. Like the specification, this file is here while its steps
@@ -15,7 +15,7 @@ land and goes with the last step, G4.
 | S1 | init holds the roles | | done |
 | S2 | the image cache and start by hash | S1 | done |
 | S3 | the boot space, restart and the way back | S2 | done |
-| L1 | namespaces and files | | not started |
+| L1 | namespaces and files | | done |
 | L2 | the two hashes | L1 | not started |
 | L3 | the graph on the Mac | L2 | not started |
 | L4 | merge | L3 | not started |
@@ -58,7 +58,7 @@ Each is an afternoon, and each can overturn part of the design.
   `display=1` is not tried, and a run that made a GPU ring powers off
   where it would restart (`sv/main.c`).
 - **Before G1:** `lang` built freestanding and run in a cell on
-  `apps/clicker.g`'s source held in memory. Whether its arenas fit a
+  `apps.clicker`'s source held in memory. Whether its arenas fit a
   cell's 64 MiB and what the shim for its C library comes to.
 - **Before G2:** 200 KiB each way over a console port. Whether the port's
   rate makes a build through it slower than a person will wait.
@@ -172,6 +172,8 @@ parses a space a cell wrote. A note first, after the trial above.
   255 ms of docs/measurements.md.
 - **Deletes:** `apps/*.g` as single files; `lang/lib/prelude.g`;
   docs/lang.md 2 and AGENTS.md 4 say the new layout.
+- **Built** as docs/lang.md 2, "Namespaces and files", states it; the
+  numbers are in docs/measurements.md, "L1".
 
 ### L2 The two hashes
 
@@ -184,7 +186,11 @@ parses a space a cell wrote. A note first, after the trial above.
   which one reaches it. Programs with equal hashes give byte-equal
   images.
 - **Measured:** the hashes of every program in `src/`, in milliseconds.
-- **The note settles:** the exact bytes hashed, per node kind.
+- **The note settles:** the exact bytes hashed, per node kind, and with
+  them what L1 left open in the full form as text (docs/lang.md 2,
+  "Namespaces and files"): a full name against a field of a local that
+  has the name of a root-level namespace, which `lang full` refuses
+  today, and a root definition against a builtin of its name.
 
 ### L3 The graph on the Mac
 
@@ -246,7 +252,7 @@ note first, after the trial above.
   programs into the cache; init asking for a build on a miss.
   `make` writes the `image` entries of `src/c/`.
 - **Observable:** `garden src build apps.hello.main`, then a start by
-  the hash it printed, prints `apps/hello.g`'s lines. A definition put
+  the hash it printed, prints `apps.hello`'s lines. A definition put
   and committed gives a new hash, a miss, a build and the changed
   behaviour. With the C compiler taken away the start fails, naming the
   hash and why.

@@ -1,0 +1,1 @@
+const RECORD_NODE_PUT u32 = 1;

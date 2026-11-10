@@ -1,0 +1,38 @@
+$ check main
+= 0
+stacks 0
+fn a.b.both none
+fn a.keep none
+fn a.b.field none
+fn a.put none
+fn a.b.put none
+fn a.width none
+$ cc main
+= 0
+$ fmt
+= 0
+lang/test/tree_short/a/keep.fn.g
+lang/test/tree_short/a/b/both.fn.g
+lang/test/tree_short/a/b/field.fn.g
+$ fmt a.keep
+= 0
+-- The local put hides a.put, so the qualified name is the shortest.
+fn keep put int -> int = a.put put + LIMIT;
+$ fmt a.b.both
+= 0
+-- put is a.b.put here, so a.put stays qualified; a.b.put and a.LIMIT do not.
+fn both x int -> int = a.put x + put x + LIMIT;
+$ full a.b.both
+= 0
+-- put is a.b.put here, so a.put stays qualified; a.b.put and a.LIMIT do not.
+fn both x int -> int = a.put x + a.b.put x + a.LIMIT;
+$ fmt a.b.field
+= 0
+-- count alone is a.count, but count.n is n of the namespace a.b.count: the
+-- field of a.count keeps its namespace, where a.count alone does not.
+fn field -> int = a.count.n + count.n + width count;
+$ full a.b.field
+= 0
+-- count alone is a.count, but count.n is n of the namespace a.b.count: the
+-- field of a.count keeps its namespace, where a.count alone does not.
+fn field -> int = a.count.n + a.b.count.n + a.width a.count;

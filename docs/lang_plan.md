@@ -52,7 +52,7 @@ Settled here unless marked as open.
   mapped where the runtime chooses (lang.md 3).
 - **Superseded shapes go, once the language is stable.** A C app and its
   twin in the language build side by side (`apps/hello.c` and
-  `apps/hello.g`, to `_build/apps/hello.bin` and `_build/apps/hello.g.bin`),
+  `apps.hello`, to `_build/apps/hello.bin` and `_build/apps/hello.g.bin`),
   so that nothing in the OS waits on the language; the C apps go together
   when the language is stable, not one by one as their twins land.
   Each `cell/` C file goes when it is rewritten.
@@ -79,12 +79,12 @@ later. Everything is whole-program and deterministic: the same input
 gives the same C, byte for byte, with no table iterated in address order.
 
 ```
-lang/main.c       the commands: fmt, check, build; later show, put, find
+lang/main.c       the commands: fmt, full, check, build, of a source tree or a text; later show, put, find
 lang/lex.c        tokens into a fixed array
 lang/parse.c      recursive descent with a nesting limit; the grammar of lang.md 2
 lang/ast.h        node kinds and the arena: the one data structure
 lang/fmt.c        the renderer: one definition per unit, 100 columns, two-space wrap
-lang/names.c      resolution of top-level names and the hash of each definition
+lang/names.c      the definitions of every namespace by name, and the scope chain
 lang/types.c      types interned in a table; literals typed by context; monomorphization
 lang/check.c      the rules of lang.md 2 and the diagnostics of lang.md 5
 lang/const.c      named constants folded with checked arithmetic, and the zero values of types
@@ -100,8 +100,10 @@ lang/cmsg.c       messages and bytes as C: endpoint, decode and its generated ch
 lang/crt.c        the generated runtime: the frames, the channels, the scheduler
 lang/crtsv.c      its side toward sv: channels across cells, the events, spawn, a spawned cell's entry
 lang/sys.c        the sys surface: op name to signature
-lang/lib/prelude.g   what print expands to, and what the third app needs
-lang/test.sh      runs lang/test/*.g
+lang/tree.c       the files of a unit: a source tree's namespaces and definitions (lang.md 2)
+lang/resolve.c    what each name refers to by the namespace rule, and the program a root reaches
+src/*.g           the prelude, the root namespace: what print expands to, and what the third app needs
+lang/test.sh      runs lang/test/*.g and the trees lang/test/*/
 ```
 
 A shape to start from, not a contract: a file splits when it passes about
@@ -211,10 +213,11 @@ Done.
   `print` by expansion into the prelude's functions; string literals as
   static `arr byte`. The `Makefile` builds `_build/lang`, runs the tests,
   which compile the C of every clean program with the cell flags, then
-  builds each `apps/<name>.g` through `_build/obj/apps/<name>.g.c` with
+  builds each program `apps.<name>.main` of the source tree, `src/`,
+  through `_build/obj/apps/<name>.g.c` with
   the cell flags and links it as a C app is linked, to
   `_build/apps/<name>.g.bin`.
-- **Observable:** `apps/hello.g` prints the lines `apps/hello.c` prints.
+- **Observable:** `apps.hello` prints the lines `apps/hello.c` prints.
   `apps/panic` in the language ends with a fault record whose ELR is the
   `panic`, after its message. `apps/fault` stays in C: a load from
   address 0 has no form in the language until A9, where it becomes a
@@ -283,7 +286,7 @@ sections cited in the code.
 - **Deletes:** nothing: the C apps go together once the language is stable
   (section 1), and `apps/memory.c` checks what its twin cannot say.
 - **Done**, but for `apps/readonly` in the language, which came with
-  A7. `apps/memory.g` has no form for the hex handle and address or the
+  A7. `apps.memory` has no form for the hex handle and address or the
   four refusals `apps/memory.c` checks: a capability is opaque, a view
   has no address, and `memcreate` and `map` end the cell on failure.
 
@@ -348,9 +351,9 @@ nothing under `cell/` or `sv/` moves.
   spelling is settled (`send tx (move xs)`) and it comes with the app
   that needs it.
 - **Observable:** lang.md 4's example, as written there, as
-  `apps/fetch.g` with two in-cell producers of `arr byte`; `apps/actors.g`
+  `apps.fetch` with two in-cell producers of `arr byte`; `apps.actors`
   with `let jobs, work = channel int`, one cloned pair for a second
-  worker and `drop jobs` ending both; `apps/closed.g` unchanged in
+  worker and `drop jobs` ending both; `apps.closed` unchanged in
   meaning; a program that uses a moved handle, refused; a program whose
   `go` runs out of stacks, ending with the message; the same lines on
   every run.
@@ -371,7 +374,7 @@ nothing under `cell/` or `sv/` moves.
 ### A6c The second app: the boot channel and the forms over bytes
 
 Done. The second app, written to find what the language lacks for a
-real program: `apps/clicker.g`, the twin of `apps/clicker.c`
+real program: `apps.clicker`, the twin of `apps/clicker.c`
 (docs/m5.md 6), a compositor client that speaks the protocol of
 `cell/scene.h` itself: its messages are `rec`s whose layout is the C
 structs', sent as their bytes on the boot channel and received as bytes
@@ -438,7 +441,7 @@ plus the parser's message for a keyword in the way. Nothing under
   its header spells them (`KIND_POINTER`); the renderer prints `const
   KIND_PRESENT u32 = 3;`. A keyword where a name could stand is reported
   as `got the keyword "at"`.
-- **Observable:** `apps/clicker.g` rewritten with both forms: the
+- **Observable:** `apps.clicker` rewritten with both forms: the
   protocol's kinds, pointer kinds, colors and node ids as constants under
   cell/scene.h's names, and `rect`, `line` and the background node as
   constructions of the fields that matter; beside the compositor on
@@ -470,7 +473,7 @@ each. Nothing under `cell/` or `sv/` changed.
   a temporary as a call's are, so a suspension or a call inside a later
   one happens before anything is formatted and changes nothing an earlier
   one named; then the prelude's printers format each into `printbuf`, a
-  `fix` of one page in static data (`lang/lib/prelude.g`: `PRINT_PAGE`,
+  `fix` of one page in static data (the prelude, `src/`: `PRINT_PAGE`,
   `printbyte`, `printbytes`, `printflush`), a string or view appended as
   it is, and `printflush` writes the filled part with one `write`: one
   `WRITE` and one doorbell for the whole `print`, straight from RAM, with
@@ -489,10 +492,10 @@ each. Nothing under `cell/` or `sv/` changed.
   whose argument suspends, so the other coroutine's line is out whole
   before anything of it is written; a line of 4,207 bytes in two
   `WRITE`s; two prints of literals alone pushed with one doorbell.
-  `apps/clicker.g` begins its message lines with `CLICKER`; beside the
+  `apps.clicker` begins its message lines with `CLICKER`; beside the
   compositor on `apps/clicker.input` it prints the transcript it printed
-  before and its frames hash the same, on two boots. `apps/hello.g`,
-  `apps/pingpong.g`, `apps/fetch.g` and `apps/actors.g` print every line
+  before and its frames hash the same, on two boots. `apps.hello`,
+  `apps.pingpong`, `apps.fetch` and `apps.actors` print every line
   the same.
 - **Measured:** docs/measurements.md, "lang A6e": the exit counts, the
   clicker's transcript and hashes unchanged on two boots, hello's sync
@@ -559,7 +562,7 @@ Done, as the note says.
   `CLOSED`, and one more ended by the parent's exit with its handle
   held; `apps/kv`,
   `apps/board` and `apps/space` narrow by `CAP_CLONE`; `apps/wait` still
-  reports its deadlock; `apps/clicker.g` prints the C clicker's
+  reports its deadlock; `apps.clicker` prints the C clicker's
   transcript and its frames hash the same; the compositor and its
   clients, the gateway with `garden`, `apps/kvsync` through `garden
   link`, as before.
@@ -653,14 +656,14 @@ checker and the emitter.
   a poll. `endpoint T` is a record of the same kind over the boot
   capability, made before `main` runs. `clone m` of a Memory
   capability, a READ clone; the `cell` handle's drop, `CAP_DROP`.
-- **Observable:** `apps/actors.g`, the actors example of lang.md 4 with
+- **Observable:** `apps.actors`, the actors example of lang.md 4 with
   `spawn worker`: two workers and a cell that only waits, three results
   summed, the workers ended by `drop jobs`, the waiting cell by the drop
   of its `cell` handle, which `sv` reports as `stopped`, the results
-  channel closing with its last sender. `apps/ping.g`, ping and pong
+  channel closing with its last sender. `apps.ping`, ping and pong
   across two cells, a READ clone of a 64 KiB Memory object as an
-  argument of `spawn`. `apps/ask.g` with `apps/answer.g`, two images on
-  the boot Channel, a `wchan int` in each request. `apps/readonly.g`,
+  argument of `spawn`. `apps.ask` with `apps.answer`, two images on
+  the boot Channel, a `wchan int` in each request. `apps.readonly`,
   the twin of `apps/readonly.c` through `clone`. `lang/test/build_cells.g`
   on the image: a channel that crosses with values buffered and a sender
   parked, a Memory capability and a `cell` handle in messages, a select
@@ -669,7 +672,7 @@ checker and the emitter.
   a cell that is gone, a seventeenth send into a full queue, an empty
   string, a select with default polling another cell, sixteen requests
   of five handles each buffered before their cell ran, twenty unbuffered
-  channels whose `rchan`s left. `apps/clicker.g` beside the compositor
+  channels whose `rchan`s left. `apps.clicker` beside the compositor
   prints the C clicker's lines and its frames hash the same.
 - **Measured:** docs/measurements.md, "lang A7": ping and pong in the
   language against the C twins, two exits a round trip per cell in
@@ -705,7 +708,7 @@ checker and the emitter.
   unmapped under its view, a function's result excepted; the generated
   runtime is compiled without FP and SIMD registers.
 - **Findings:** an optional handle in a record cannot be used in place
-  (lang.md 8), so `apps/ping.g` is one image that spawns pong, where a
+  (lang.md 8), so `apps.ping` is one image that spawns pong, where a
   twin on the boot Channel would need a message that sometimes carries
   the Memory capability.
 - **Left for the program that needs it:** a variable-size message across
@@ -715,8 +718,8 @@ checker and the emitter.
   `G_WAIT_EVENT` of A6c's endpoint path; the `E029` refusals of `spawn`,
   `cell` and a capability in a message; `sendraw`'s `wchan`, `rchan` and
   `cap Channel` gifts; the tag arguments of `g_send` and `g_recv`; the
-  in-cell `apps/actors.g`, whose shape `lang/test/build_chan.g` and
-  `apps/pingpong.g` still run. The C `apps/ping`, `apps/pong`,
+  in-cell `apps.actors`, whose shape `lang/test/build_chan.g` and
+  `apps.pingpong` still run. The C `apps/ping`, `apps/pong`,
   `apps/channel` and `apps/readonly` go with the rest once the language
   is stable (section 1).
 

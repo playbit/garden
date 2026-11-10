@@ -1,17 +1,19 @@
 # The Garden app language
 
 Status: built through lang_plan.md A7; A8 to A10 are not. The language's
-working name is glang; the tool is `lang/`, built to `_build/lang`, and a
-source file ends in `.g`. The front end, the renderer, the checker, the
+working name is glang; the tool is `lang/`, built to `_build/lang`, a
+source file ends in `.g`, and the source is a tree, `src/`, in which a
+directory is a namespace and a file one definition (section 2,
+"Namespaces and files"). The front end, the renderer, the checker, the
 memory model's checks, the C emission of everything fixed-size and of the
 growable values on their data stacks, the coroutines and channels inside a
 cell, with their single-owner handles and the stacks each coroutine owns,
 the boot channel with the forms over bytes, named constants and the zero
 defaults of a named construction, and channels, capabilities and `spawn`
-across cells exist: `apps/hello.g`, `apps/tree.g`, `apps/memory.g`,
-`apps/clicker.g`, `apps/ping.g` and `apps/readonly.g` run beside their C
-twins, `apps/fetch.g` and `apps/pingpong.g` are coroutines in one cell,
-and `apps/actors.g` and `apps/ask.g` with `apps/answer.g` are cells that
+across cells exist: `apps.hello`, `apps.tree`, `apps.memory`,
+`apps.clicker`, `apps.ping` and `apps.readonly` run beside their C
+twins, `apps.fetch` and `apps.pingpong` are coroutines in one cell,
+and `apps.actors` and `apps.ask` with `apps.answer` are cells that
 talk. docs/project.md section 7 makes it the app language: new apps are
 written in it, and the C apps stay beside their twins until it is stable.
 This file states the language; the measurements and the reasons behind
@@ -151,6 +153,106 @@ that cannot escape; there are no closures and no function pointers. The
 parameter that receives a block is declared with a parenthesized `fn` type:
 `fn filter xs view T, keep (fn T -> bool) -> vec T`.
 
+### Namespaces and files
+
+A definition lives in a namespace, a path of lower words written with
+dots: `apps.clicker`, `scene`. Its **full name** is the namespace and its
+name, `apps.clicker.main`. The text of a definition does not say which
+namespace it is in; where it is stored says so.
+
+- **A directory is a namespace and a file is a definition.** The tree's
+  root is `src/`. A file is `<name>.<kind>.g`, the kind one of `fn`,
+  `type`, `const`, `global`, `persist`, and holds exactly the definition
+  it is named for: `src/apps/clicker/main.fn.g`,
+  `src/apps/clicker/Frame.type.g`, `src/apps/clicker/KIND_PRESENT.const.g`.
+  A type's file holds its variant constructors, which are names of the
+  type's namespace. A file that does not end in `.g` is not the
+  language's.
+- **Case.** The Mac's file system does not tell `Shape` from `shape`,
+  which is why the kind is in the file's name: functions, globals and
+  persistent roots are lower words and types and constants upper ones,
+  so the kind separates every pair of different kinds. Two names of one
+  kind that differ only in case are refused (`E018 Case`); variants are
+  no files and are not.
+- **A namespace and a definition may not share a name** in one
+  namespace (`E028 Namespace`), since `scene.put` must not be both a
+  field of a value named `scene` and a definition of a namespace named
+  `scene`.
+- **Resolution.** A name is looked for in the definition's own
+  namespace, then in each enclosing one out to the root, then among the
+  builtins. Otherwise it is written qualified, `scene.put`: the first
+  word is looked for the same way, outward, and the first namespace
+  that has a definition or a child namespace of that name decides; each
+  word after it is a child of the one before; and the name is a
+  definition of exactly the namespace reached. There are no imports. A
+  local hides a definition of its name, as before, so `x.f` is a field
+  when `x` is a local, and when `x` is a definition found before any
+  namespace named `x`. A qualified name that names nothing is `E007
+  Unresolved` with its namespace, `Unresolved scene.putt`, never a
+  builtin. Two kinds of word are known by their text and are no names:
+  the capability kind after `cap` (`cap Memory` beside a type `Memory`
+  is still the kind), and a type word where a type is written as an
+  expression, after `decode`, `channel`, `endpoint` or `load` and in
+  the empty values `vec T`, `fix n T` and `bound n T`, where a
+  definition of that name in sight hides the word and is refused as no
+  type. `Some` and `None` are the opt constructors and `it` is a
+  block's parameter: no definition may have their names. A constructor is a name like any other, in a construction
+  and in an arm of a `match`: an arm on a value of another namespace's
+  enum is written `lib.Two n => ...`, and one whose word names another
+  enum's variant, or nothing, is refused with the name to write (`Two
+  does not name lib.Two here`).
+- **The prelude** is the definitions of the root namespace, `src/*.g`:
+  the printers `print` expands to. They resolve from everywhere, so
+  every program has them.
+- **A program** is a function, named by its full name, and everything
+  it reaches, in the order reached. `lang build src apps.hello.main`
+  emits the program rooted at that function, and `lang check src
+  apps.hello.main` checks it; no other definition of the tree is checked
+  or emitted for it, and the root need not be called `main`. The tree
+  itself has to be whole for any program to build: every file parses
+  and holds the definition it is named for, and no namespace has a name
+  twice. A file that fails that, anywhere under `src/`, refuses every
+  program, since what a name means depends on every definition between
+  it and the root, and a definition that cannot be read may be the one
+  meant. The order
+  reached decides the order of the image's globals, stacks and
+  functions, and the emitted C and a failed check's line name a
+  definition by its bare name, so a definition moved to another
+  namespace and referred to by its new name builds the same image, byte
+  for byte. The compiler's own diagnostics and reports name a definition
+  outside the root by its full name: `E008 apps.clicker.main:3`.
+- **Two renderings.** The **short form** is what a person and a model
+  read and what a file holds: every reference in the shortest form that
+  resolves to its definition from where it stands, the locals in scope
+  taken into account. `lang fmt src` lists the files that are not in
+  it, which `tools/format.sh` rewrites, and `lang fmt src
+  apps.hello.main` prints one definition's. The **full form**, `lang
+  full src apps.hello.main`, writes every reference to a definition as
+  its full name, a root definition's being its bare name, and is what
+  the source graph stores and hashes (docs/source.md 3 and 4), so that
+  what a stored definition means does not depend on what else exists.
+  A local, a field, a builtin, a type variable and the definition's own
+  name are written as they are in both. A full form's names are read
+  from the root, never by the rule, so it is not a text to put back in
+  a file: inside `a.c`, where a namespace `a.c.a` exists, the full name
+  `a.b.name` would be looked for under `a.c.a`. As text the full form
+  cannot tell a full name from a field of a local with the name of a
+  root-level namespace: `lang full` refuses such a definition with a
+  message, and the step that hashes the full form settles how its bytes
+  tell them apart (docs/source_plan.md L2).
+- **A text is still a list of definitions.** `lang check file.g` takes
+  any number of them as definitions of the root namespace, beside the
+  prelude and with no other namespace in sight, and checks each as a
+  root; `lang check file.g name` checks one and what it reaches, `lang
+  build file.g` emits the program rooted at its `main`, and `lang fmt
+  file.g` renders it with its names as written. The compiler's tests
+  and this document's examples are texts; only a file of the tree holds
+  exactly one definition.
+- **Limits:** a name of 64 bytes and namespaces 8 deep. The compiler
+  reads the whole tree on every run, since a variant constructor is a
+  name of its type's namespace and cannot be found by a file's name, and
+  holds it as one unit: 1 MiB of text for now.
+
 ### Expressions and statements
 
 ```
@@ -258,7 +360,7 @@ function per op, with the ring behind it:
 | `CHANNEL_CREATE` | behind `channel T` and `channel T n` once a handle of the channel leaves the cell (section 4): the depth `n`, at most `SYS_CHANNEL_DEPTH`, SEND on one endpoint and RECV on the other; until then a channel is the cell's own and no op is involved |
 | `MSG_SEND` | behind `send` on a channel that crosses cells: the value's bytes as the payload, an `arr`'s elements alone, and its handles as the message's capabilities, placed by the type's descriptor (section 3); true at once, or the sender parks until `TAKEN`; false when no receiver is left, when every slot of the queue is used, or when `sv` will not carry the value's handles on that channel (section 4). The raw form is `fn sendraw ch cap Channel, msg view byte, gift opt cap Memory -> bool;`, the bytes with a READ clone of the gift as the message's one handle (`CAP_CLONE`, docs/mailbox.md 5), the giver's handle and mapping kept; false when the peer's queue is full or its direction is closed |
 | `MSG_RECV` | the scheduler's: one credit per coroutine parked in `recv` on a channel that crosses, pushed, so that the `WAIT` carries it (docs/mailbox.md 4) |
-| `CAP_CLONE` | `clone m` of a `cap Memory`, with READ: a second handle that reads and never writes, so a `store` through its mapping ends the cell with a fault record (`apps/readonly.g`); and behind a channel's handle that leaves the cell while another holder of the same side stays. `clone` of a `wchan` or `rchan` counts in the cell and is no op |
+| `CAP_CLONE` | `clone m` of a `cap Memory`, with READ: a second handle that reads and never writes, so a `store` through its mapping ends the cell with a fault record (`apps.readonly`); and behind a channel's handle that leaves the cell while another holder of the same side stays. `clone` of a `wchan` or `rchan` counts in the cell and is no op |
 | `SPAWN` | `spawn f args -> cell` (section 4): the entry is `f`, the arguments' record the first message, their handles its capabilities |
 | `WAIT` | the scheduler's (section 4), when every coroutine is suspended and one waits on a channel that crosses: the events of the completion queue go to their channels, a message verified as the channel's `T` (a malformed one is dropped and counted) |
 | the boot endpoint | `endpoint T -> wchan T, rchan T`, the Channel `sv` gave the cell at boot (section 4); `T` is a message type that crosses cells (section 3), one for the program (`E008` for a second), and a C peer's payload is an `arr byte`; its record is made before `main` runs, so that what the peer sent first is kept for the first `recv`; a cell with no boot channel ends with a message |
@@ -284,7 +386,7 @@ compiler's overflow builtins, a divisor and every index are checked, and
 a failed check writes `<fn>:<statement> <what>` and takes the `brk #0`
 path `panic` takes, so the fault record names the site. `print`
 evaluates its arguments, then one `WRITE`: the prelude's printers
-(`lang/lib/prelude.g`), which every program has, format them into a
+(the root namespace of `src/`), which every program has, format them into a
 buffer of one page in static data, which one `write` empties, a page at
 a time when the text is longer, so a `print` is one doorbell unless its
 text is longer than a page; a `print` of literals alone is a `write` of
@@ -341,7 +443,7 @@ docs/project.md decision 9 holds until the compiler exists.
 
 ### Two programs
 
-The shape of `apps/hello.g` (the file holds the whole benchmark): a `nop`
+The shape of `apps.hello` (its `main` holds the whole benchmark): a `nop`
 whose result is read is synchronous, a loop of bare `nop`s is pushed and
 flushed once.
 
@@ -634,8 +736,8 @@ Channels. Inside a cell, concurrency is coroutines: cooperative,
 single-threaded, scheduled by the runtime on the completion queue. There
 are no threads, locks or atomics, and no data races: nothing runs at the
 same time inside a cell, and nothing is shared between cells except a
-Memory object passed by capability. `apps/fetch.g` is the first half of
-this example in one cell, and `apps/actors.g` the second across cells.
+Memory object passed by capability. `apps.fetch` is the first half of
+this example in one cell, and `apps.actors` the second across cells.
 
 ```
 fn main = {
@@ -649,7 +751,7 @@ fn fetch id int -> arr byte = {          -- suspends inside; the signature does 
   let src = open id;                     -- a call that suspends is written as a call
   try recv src;                          -- the document lands on fetch's own stack (section 3)
 };
-fn open id int -> rchan arr byte;        -- declared here, defined elsewhere (apps/fetch.g has one)
+fn open id int -> rchan arr byte;        -- declared here, defined elsewhere (apps.fetch has one)
 
 fn actors = {
   let jobs, work = channel int;          -- unbuffered, a wchan int and an rchan int: a send completes when a recv takes it
@@ -813,7 +915,7 @@ fn worker work rchan int, done wchan int = {
   made of the one capability `sv` gave the cell: a `wchan T` to the peer
   and an `rchan T` from it, whose drops reach nothing, since the Channel
   is the cell's for its life; a C peer's messages are an `arr byte`,
-  decoded per kind after the leading word is read (`apps/clicker.g`).
+  decoded per kind after the leading word is read (`apps.clicker`).
   What is different across cells, each marked `Decision:` in
   `lang/crtsv.c`: a value is taken when the receiving cell has it, not
   when a coroutine reads it (docs/mailbox.md decision 4). The runtime
@@ -849,7 +951,7 @@ fn worker work rchan int, done wchan int = {
   cells. Each channel that crosses costs two of `sv`'s
   `SYS_OBJECTS_MAX` objects, 512 a run for all cells together, since
   objects live for the run (docs/m6.md decision 5): a fresh reply
-  channel per request, as `apps/ask.g` makes, ends its cell with a
+  channel per request, as `apps.ask` makes, ends its cell with a
   message after some 250 requests. What came unasked takes nothing the
   cell cannot spare: a message with no receiver waits at the head of the
   completion queue when the record's stash, or the channel table for
@@ -941,7 +1043,8 @@ checked alone (`check add`), since the store knows its dependencies.
 The codes, by the step that reports them: the front end's `E001
 Unexpected` (a keyword in the way is named as one: `got the keyword
 "at"`), `E002 Lexical`, `E003 Nesting`, `E004 Limit`; the checker's
-`E005 UnknownType`, `E006 Duplicate`, `E007 Unresolved`, `E008 Type`,
+`E005 UnknownType`, `E006 Duplicate` (a definition named `Some` or
+`None` among them: `None is the opt constructor`), `E007 Unresolved`, `E008 Type`,
 `E009 Arity` (an argument or field count, and a named construction that
 leaves out a field whose type has no zero value: `Node needs field r: ref
 int has no zero value`), `E010 Literal` (a literal that fits no context,
@@ -950,7 +1053,9 @@ constant's value that is not literals, constants and operators, or
 overflows, or divides by zero), `E011 Generic`, `E012 NonExhaustive`,
 `E013 Discarded`, `E014 Immutable`, `E015 Escape`, `E016 ReturnFrom`,
 `E017 Recursion` (a cycle of calls, and a constant defined through
-itself: `A -> B -> A`), `E019 Place`, `E020 Flow`; the memory model's `E021
+itself: `A -> B -> A`), `E018 Case` (two definitions of one kind in one
+namespace whose names differ only in case: `SHAPE and Shape differ only
+in case`), `E019 Place`, `E020 Flow`; the memory model's `E021
 RootEscapes` (a reference returned, bound or stored past its root, or a
 `var` reference retargeted to a shorter-lived one: `root -> where`),
 `E022 Shrunk` (a `trim`, a `drop` or a move of a Memory capability under
@@ -982,12 +1087,17 @@ called); the checker's `E034
 Select` (a `select` with no cases) and `E035 Timer` (`sleep`, until `sv`
 has a timer op); a global whose initializer suspends is `E020 Flow`, and
 a value holding a handle discarded in statement position `E013
-Discarded`. E018, E028 and E033 are free.
+Discarded`; and the names table's `E028 Namespace` (a namespace and a
+definition of one name in one namespace: `scene is a namespace and a
+definition`). E033 is free.
 
 ### The stack report
 
-When a program is clean, `lang check file.g` prints its stacks on stdout,
-one line per item, deterministic:
+When a program is clean, `lang check` prints its stacks on stdout, one
+line per item, deterministic, a definition outside the root namespace by
+its full name. The definitions of the tree's root namespace, the
+prelude, are left out, which in a tree whose program is rooted at the
+root leaves that function out too:
 
 ```
 stacks 5
@@ -1106,6 +1216,6 @@ first-version goal.
 - The runtime's scene library (cell/scene.c) is one object: its font,
   its ring and its channel share state that only `cell_scene_open` sets,
   so a program that owns its channel in the language cannot borrow the
-  runtime's font and `apps/clicker.g` carries the glyph table. A font the
+  runtime's font and `apps.clicker` carries the glyph table. A font the
   compositor holds, or a runtime function that gives the atlas's bytes,
   removes the copy; the language changes nothing either way.

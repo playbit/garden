@@ -1,0 +1,1 @@
+const WHITE u32 = 0xFFFFFFFF;

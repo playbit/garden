@@ -1,10 +1,12 @@
 # The source graph, and a Garden that runs its own source
 
-Status: specification; steps S1 to S3 of its plan are built: init
+Status: specification; steps S1 to S3 and L1 of its plan are built: init
 (section 8, but for the root function in the language), the image cache
-with start by hash, and the boot space, restart and the way back
+with start by hash, the boot space, restart and the way back
 (section 9, with a root that is an `sv`, an init and a line of hashes
-until the root is a function). Nothing else is. It replaces
+until the root is a function), and namespaces and files (section 2, but
+for the `image` kind; docs/lang.md 2, "Namespaces and files", states
+what is built). Nothing else is. It replaces
 [docs/lang.md](lang.md) section 6 and step A10 of
 [docs/lang_plan.md](lang_plan.md), brings forward half of the "toolchain
 cell" of [docs/project.md](project.md) section 6, and moved out of `sv`
@@ -138,14 +140,18 @@ flowchart TB
   read and what a file holds: every reference in the shortest form that
   resolves to its definition. The **full form** writes every reference
   as a full name and is what the graph stores and hashes, so that what
-  a stored definition means does not depend on what else exists.
+  a stored definition means does not depend on what else exists. As
+  text it cannot yet tell a full name from a field of a local that has
+  the name of a root-level namespace, nor a root definition from a
+  builtin of its name; the step that hashes it settles its bytes
+  (docs/source_plan.md L2).
 - **A text is still a list of definitions.** The parser takes any number
   of them; `put` takes several at once, and the compiler's tests stay
   single files. Only a file in `src/` holds exactly one.
 - **A program** is a function used as a root, named by its full name,
-  and everything that function reaches. Today a program is one file and
-  the prelude, entered at `main`. The compiler stays whole-program
-  (docs/lang.md 1); what changes is where the whole comes from.
+  and everything that function reaches: `lang build src
+  apps.hello.main`. The compiler stays whole-program (docs/lang.md 1);
+  the whole is what the root reaches in the tree.
 - `raw` stays refused outside the runtime (docs/lang.md 2, "Raw code");
   the runtime becomes a namespace when lang_plan.md A9 writes it.
 

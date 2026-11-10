@@ -84,7 +84,10 @@ static void walk_go(struct co* co, uint32_t n) {
 /* The block bound to the fn-typed parameter named tok of the instance being
  * walked, or 0: a call through such a parameter runs that block. */
 static uint32_t param_block(struct co* co, uint32_t tok) {
-    struct checker*     ck = co->ck;
+    struct checker* ck = co->ck;
+    if (ck->u->toks[tok].qual) {
+        return 0; /* scene.put: never a parameter */
+    }
     const struct gnode* gn = &ck->gnodes[co->inst];
     const struct node*  fn = at(co, ck->defs[gn->def].node);
     uint32_t            sig = ck->defs[gn->def].type;
@@ -280,7 +283,8 @@ static void co_walk_instance(struct co* co, uint32_t g) {
  * a function. */
 static void walk_globals(struct co* co) {
     struct checker* ck = co->ck;
-    for (uint32_t d = 1; d < ck->def_count; d++) {
+    for (uint32_t i = 0; i < ck->prog_count; i++) {
+        uint32_t          d = ck->prog[i];
         const struct def* def = &ck->defs[d];
         if (def->kind != D_GLOBAL || def->state != DS_DONE || at(co, def->node)->b == 0) {
             continue;

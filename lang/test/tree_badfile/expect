@@ -1,0 +1,3 @@
+$ check main
+= 2
+lang: lang/test/tree_badfile/main.g: not <name>.<kind>.g, the kind one of fn, type, const, global, persist

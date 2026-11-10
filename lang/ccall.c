@@ -3,7 +3,7 @@
  * inlined at its one call site with the blocks inlined where it calls
  * them, the builtins, the sys surface over cell/sys.h through hcall, with
  * runs of pushed calls flushed by one doorbell, and print as the prelude's
- * printers filling one buffer that one write empties (lang/lib/prelude.g),
+ * printers filling one buffer that one write empties (src/, the prelude),
  * or as one write of its literals (docs/lang_plan.md A6e). A variable-size
  * argument is a pointer to the caller's value, which the callee copies
  * onto the parameter's own stack at entry; a variable-size result is a
@@ -499,14 +499,11 @@ uint32_t run_emit(struct emitter* em, uint32_t s) {
 
 /* ---- print --------------------------------------------------------------- */
 
+/* A function of the prelude, the root namespace, by its name. */
 uint32_t def_named(struct emitter* em, const char* name) {
     struct checker* ck = em->ck;
-    for (uint32_t d = 1; d < ck->def_count; d++) {
-        if (ck->defs[d].kind == D_FN && tok_is(ck, ck->defs[d].tok, name)) {
-            return d;
-        }
-    }
-    return 0;
+    uint32_t        d = names_find(ck, NS_ROOT, name, (uint32_t)strlen(name));
+    return d != 0 && ck->defs[d].kind == D_FN ? d : 0;
 }
 
 /* The prelude's printer for an argument of print by its width class, with
@@ -547,7 +544,7 @@ static void prelude_call(struct emitter* em, const char* fn, const char* arg) {
  * into a temporary as a call's are (args_emit), so that a suspension or a
  * call inside a later one happens before anything is formatted and changes
  * nothing an earlier one named; then each formatted into the prelude's
- * buffer and one write of the text (lang/lib/prelude.g printflush), with
+ * buffer and one write of the text (the prelude's printflush), with
  * no suspension point between, so the output is one piece. A print of
  * literals alone is one write of their one literal, joined here
  * (Decision: a static literal is the one form a pushed WRITE may name, so

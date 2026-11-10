@@ -1,53 +1,122 @@
 /* lang/names.c: the names of the Garden app language (docs/lang.md section
- * 2). The top-level names of a unit, types, functions, globals, persistent
- * roots, constants and variant constructors, live in one table and resolve
- * in any order; the names inside a definition live on one scope stack that grows
- * into a block and shrinks out of it. A block that is a function value sees
- * the scopes around it, since it is written inside them. */
+ * 2). The definitions of a unit, types, functions, globals, persistent
+ * roots, constants and variant constructors, live in one table keyed by
+ * namespace and name and resolve in any order; lang/resolve.c applies the
+ * rule that finds a name from where it is written. The names inside a
+ * definition live on one scope stack that grows into a block and shrinks
+ * out of it. A block that is a function value sees the scopes around it,
+ * since it is written inside them. */
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "lang/check.h"
 
-/* ---- the top-level table ---------------------------------------------- */
+/* ---- the table of definitions ----------------------------------------- */
 
 int def_is_prelude(const struct checker* ck, uint32_t d) {
-    const struct unit* u = ck->u;
-    return u->toks[ck->defs[d].tok].off >= u->user_len;
+    const struct def* def = &ck->defs[d];
+    return def->ns == NS_ROOT && ck->u->files[def->file].kind != 0;
 }
 
-static uint32_t str_hash(const char* s, uint32_t len) {
-    uint32_t h = 2166136261u;
+const char* def_str(const struct checker* ck, uint32_t d, char* buf) {
+    const struct tok* t = &ck->u->toks[ck->defs[d].tok];
+    ns_str(ck->u, ck->defs[d].ns, buf, DEF_STR_MAX);
+    size_t len = strlen(buf);
+    snprintf(
+        buf + len,
+        DEF_STR_MAX - len,
+        "%s%.*s",
+        len != 0 ? "." : "",
+        (int)t->len,
+        ck->u->src + t->off);
+    return buf;
+}
+
+static char fold(char c) {
+    return c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
+}
+
+/* The hash of a name in a namespace, with its case or without. */
+static uint32_t name_hash(uint32_t ns, const char* s, uint32_t len, int folded) {
+    uint32_t h = 2166136261u ^ ns * 2654435761u;
     for (uint32_t i = 0; i < len; i++) {
-        h = (h ^ (uint8_t)s[i]) * 16777619u;
+        h = (h ^ (uint8_t)(folded ? fold(s[i]) : s[i])) * 16777619u;
     }
     return h;
 }
 
-static int def_named(const struct checker* ck, uint32_t d, const char* s, uint32_t len) {
-    uint32_t tok = ck->defs[d].tok;
-    return (uint32_t)tok_len(ck, tok) == len && memcmp(tok_text(ck, tok), s, len) == 0;
+static int def_named(
+    const struct checker* ck, uint32_t d, uint32_t ns, const char* s, uint32_t len, int folded) {
+    const struct tok* t = &ck->u->toks[ck->defs[d].tok];
+    const char*       name = ck->u->src + t->off;
+    if (ck->defs[d].ns != ns || t->len != len) {
+        return 0;
+    }
+    for (uint32_t i = 0; i < len; i++) {
+        if (folded ? fold(name[i]) != fold(s[i]) : name[i] != s[i]) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 /* The slot of the name: the definition in it, or the empty slot it would
- * take. Open addressing; the table is never more than half full since
- * DEFS_MAX is half NAMES_MAX, so the probe ends. */
-static uint32_t* names_slot(struct checker* ck, const char* s, uint32_t len) {
-    uint32_t h = str_hash(s, len) & (NAMES_MAX - 1);
+ * take. Open addressing; a table is never more than half full since
+ * DEFS_MAX is half NAMES_MAX, so the probe ends. The folded table also
+ * tells the kinds apart: Shape the type and SHAPE the constant are two
+ * files on any file system. */
+static uint32_t* names_slot(
+    struct checker* ck, uint32_t ns, const char* s, uint32_t len, uint8_t folded_kind) {
+    uint32_t* table = folded_kind != 0 ? ck->folded : ck->names;
+    uint32_t  h = name_hash(ns, s, len, folded_kind != 0) & (NAMES_MAX - 1);
     for (uint32_t i = 0; i < NAMES_MAX; i++) {
-        uint32_t* slot = &ck->names[(h + i) & (NAMES_MAX - 1)];
-        if (*slot == 0 || def_named(ck, *slot, s, len)) {
+        uint32_t* slot = &table[(h + i) & (NAMES_MAX - 1)];
+        if (*slot == 0
+            || (def_named(ck, *slot, ns, s, len, folded_kind != 0)
+                && (folded_kind == 0 || ck->defs[*slot].kind == folded_kind)))
+        {
             return slot;
         }
     }
     return NULL; /* unreachable: the table is at most half full */
 }
 
-uint32_t names_lookup(struct checker* ck, uint32_t tok) {
-    uint32_t* slot = names_slot(ck, tok_text(ck, tok), (uint32_t)tok_len(ck, tok));
+uint32_t names_find(struct checker* ck, uint32_t ns, const char* s, uint32_t len) {
+    uint32_t* slot = names_slot(ck, ns, s, len, 0);
     return slot != NULL ? *slot : 0;
 }
 
+uint32_t names_lookup(struct checker* ck, uint32_t tok) {
+    uint32_t d = ck->u->tok_def[tok];
+    if (d == UINT32_MAX) {
+        /* A bug in the compiler: a pass asked for a name the resolver did
+         * not walk. Never continue with a guess. */
+        fprintf(
+            stderr,
+            "lang: internal: the name %.*s was not resolved\n",
+            tok_len(ck, tok),
+            tok_text(ck, tok));
+        exit(2);
+    }
+    return d;
+}
+
+uint32_t names_full(struct checker* ck, const char* s) {
+    uint32_t ns = NS_ROOT;
+    /* Bound: each turn consumes a word and its dot. */
+    for (const char* dot = strchr(s, '.'); dot != NULL; dot = strchr(s, '.')) {
+        ns = ns_child(ck->u, ns, s, (uint32_t)(dot - s));
+        if (ns == 0) {
+            return 0;
+        }
+        s = dot + 1;
+    }
+    uint32_t d = names_find(ck, ns, s, (uint32_t)strlen(s));
+    return d != 0 && ck->defs[d].kind != D_VARIANT ? d : 0;
+}
+
 static uint32_t def_new(
-    struct checker* ck, uint8_t kind, uint32_t node, uint32_t tok, uint32_t owner) {
+    struct checker* ck, uint8_t kind, uint32_t node, uint32_t tok, uint32_t owner, uint32_t file) {
     if (ck->def_count == DEFS_MAX) {
         check_error(ck, 4, "Limit", "more than %u definitions", DEFS_MAX);
         return 0;
@@ -59,19 +128,41 @@ static uint32_t def_new(
     def->node = node;
     def->tok = tok;
     def->owner = owner;
+    def->file = file;
+    def->ns = ck->u->files[file].ns;
     return d;
 }
 
-/* Enters d under its name, or reports the definition already there.
- * Decision: Some and None are the opt constructors and no enum's. */
+/* Enters d under its name in its namespace, or reports the definition
+ * already there, or the one of its kind that differs from it only in case
+ * (E018): the two would be one file where the file system does not tell
+ * case apart (docs/lang.md 2, "Namespaces and files"). A variant is no
+ * file and may differ from another only in case.
+ * Decision: Some and None are the opt constructors and no definition's:
+ * the checker knows them by their text, the passes after it by what a
+ * name refers to, and a constant named None would have them disagree. */
 static void names_enter(struct checker* ck, uint32_t d) {
-    uint32_t tok = ck->defs[d].tok;
-    if (ck->defs[d].kind == D_VARIANT && (tok_is(ck, tok, "Some") || tok_is(ck, tok, "None"))) {
+    const struct def* def = &ck->defs[d];
+    const struct tok* t = &ck->u->toks[def->tok];
+    const char*       s = ck->u->src + t->off;
+    uint32_t          tok = def->tok;
+    if (tok_is(ck, tok, "Some") || tok_is(ck, tok, "None")) {
         check_error(
             ck, 6, "Duplicate", "%.*s is the opt constructor", tok_len(ck, tok), tok_text(ck, tok));
         return;
     }
-    uint32_t* slot = names_slot(ck, tok_text(ck, tok), (uint32_t)tok_len(ck, tok));
+    if (tok_is(ck, tok, "it")) {
+        /* a block's implicit parameter, which lang/resolve.c takes as bound
+         * in every nameless block: a definition of the name would be read
+         * as one thing there and another by the checker */
+        check_error(ck, 6, "Duplicate", "it is a block's parameter");
+        return;
+    }
+    if (t->len > NAME_MAX_BYTES) {
+        check_error(ck, 4, "Limit", "a name longer than %u bytes", NAME_MAX_BYTES);
+        return;
+    }
+    uint32_t* slot = names_slot(ck, def->ns, s, t->len, 0);
     if (slot == NULL) {
         return;
     }
@@ -81,43 +172,81 @@ static void names_enter(struct checker* ck, uint32_t d) {
         return;
     }
     *slot = d;
+    if (def->kind == D_VARIANT) {
+        return;
+    }
+    slot = names_slot(ck, def->ns, s, t->len, def->kind);
+    if (slot == NULL) {
+        return;
+    }
+    if (*slot != 0) {
+        uint32_t other = ck->defs[*slot].tok;
+        check_error(
+            ck,
+            18,
+            "Case",
+            "%.*s and %.*s differ only in case",
+            tok_len(ck, tok),
+            tok_text(ck, tok),
+            tok_len(ck, other),
+            tok_text(ck, other));
+        return;
+    }
+    *slot = d;
 }
 
-/* Every definition of the unit, in order, and every variant of every enum.
- * Decision: variant constructors share the top-level namespace, so that
- * "Circle { 1 }" and an arm "Circle r" resolve without a type; two enums
- * may not share a constructor. A definition with the name of a builtin
- * shadows it, as a local shadows a global. */
+/* Every definition of the unit, file by file, and every variant of every
+ * enum, then the namespaces that share a name with a definition (E028):
+ * scene.put must not be both a field of a value named scene and a
+ * definition of a namespace named scene.
+ * Decision: variant constructors are names of their type's namespace, so
+ * that "Circle { 1 }" and an arm "Circle r" resolve without a type; two
+ * enums of one namespace may not share a constructor. A definition with
+ * the name of a builtin shadows it, as a local shadows a global. */
 void names_build(struct checker* ck) {
     memset(ck->names, 0, sizeof ck->names);
+    memset(ck->folded, 0, sizeof ck->folded);
+    memset(ck->bare, 0, sizeof ck->bare);
     ck->def_count = 1; /* index 0 is none */
+    ck->prog_count = 0;
+    ck->root = 0;
     const struct unit* u = ck->u;
-    for (uint32_t n = u->nodes[u->root].a; n != 0; n = u->nodes[n].next) {
-        const struct node* def = &u->nodes[n];
-        uint8_t            kind = D_NONE;
-        switch (def->kind) {
-            case N_TYPE:    kind = D_TYPE; break;
-            case N_FN:      kind = D_FN; break;
-            case N_GLOBAL:  kind = D_GLOBAL; break;
-            case N_PERSIST: kind = D_PERSIST; break;
-            case N_CONST:   kind = D_CONST; break;
-            default:        break;
-        }
-        uint32_t d = def_new(ck, kind, n, def->tok, 0);
-        if (d == 0) {
-            return;
-        }
-        ck->def = d;
-        ck->stmt = 0;
-        names_enter(ck, d);
-        if (kind == D_TYPE && u->nodes[def->a].kind == N_ENUM) {
-            for (uint32_t v = u->nodes[def->a].a; v != 0; v = u->nodes[v].next) {
-                uint32_t dv = def_new(ck, D_VARIANT, v, u->nodes[v].tok, d);
-                if (dv == 0) {
-                    return;
-                }
-                names_enter(ck, dv);
+    for (uint32_t f = 0; f < u->file_count; f++) {
+        for (uint32_t n = u->files[f].defs; n != 0; n = u->nodes[n].next) {
+            const struct node* def = &u->nodes[n];
+            uint8_t            kind = D_NONE;
+            switch (def->kind) {
+                case N_TYPE:    kind = D_TYPE; break;
+                case N_FN:      kind = D_FN; break;
+                case N_GLOBAL:  kind = D_GLOBAL; break;
+                case N_PERSIST: kind = D_PERSIST; break;
+                case N_CONST:   kind = D_CONST; break;
+                default:        break;
             }
+            uint32_t d = def_new(ck, kind, n, def->tok, 0, f);
+            if (d == 0) {
+                return;
+            }
+            ck->def = d;
+            ck->stmt = 0;
+            names_enter(ck, d);
+            if (kind == D_TYPE && u->nodes[def->a].kind == N_ENUM) {
+                for (uint32_t v = u->nodes[def->a].a; v != 0; v = u->nodes[v].next) {
+                    uint32_t dv = def_new(ck, D_VARIANT, v, u->nodes[v].tok, d, f);
+                    if (dv == 0) {
+                        return;
+                    }
+                    names_enter(ck, dv);
+                }
+            }
+        }
+    }
+    for (uint32_t ns = NS_ROOT + 1; ns < u->ns_count; ns++) {
+        const char* name = u->paths + u->nss[ns].name;
+        uint32_t    d = names_find(ck, u->nss[ns].parent, name, (uint32_t)strlen(name));
+        if (d != 0) {
+            ck->def = d;
+            check_error(ck, 28, "Namespace", "%s is a namespace and a definition", name);
         }
     }
     ck->def = 0;
@@ -128,6 +257,9 @@ void names_build(struct checker* ck) {
 /* The binding of tok visible here, innermost first; 0 for none. A narrowed
  * binding is found before the binding it narrows. */
 uint32_t scope_find(struct checker* ck, uint32_t tok) {
+    if (ck->u->toks[tok].qual) {
+        return 0; /* scene.put: never a local */
+    }
     for (uint32_t i = ck->scope_len; i > 1; i--) {
         const struct bind* b = &ck->scope[i - 1];
         if (b->word != NULL ? tok_is(ck, tok, b->word) : tok_eq(ck, b->tok, tok)) {
