@@ -1,7 +1,7 @@
 // tools/garden/mcp.swift: garden mcp, the Model Context Protocol over stdio
 // (docs/m6.md 7): JSON-RPC 2.0, one message per line, Foundation's JSON and
 // nothing else. The subcommands are tools, each with an instance, and the
-// one-app form of build.sh is one without; the console's tail and the
+// one-app build is one without; the console's tail and the
 // compositor's tree are resources; a cell's end is a logging notification.
 // MCP's schemas and its protocol version live in this file and nowhere in
 // Garden (docs/m6.md decision 1).
@@ -134,7 +134,7 @@ let instanceProperty = prop("string", "the instance, \"garden\" by default; anot
 let tools: [Tool] = [
     Tool(name: "garden_boot",
          description: "Boot an instance of Garden through vzrun and wait for its gateway's first pong. images are the cells, "
-             + "by index from 0, as paths relative to the repository (_build/apps/<name>.bin, built by ./build.sh); gateway is "
+             + "by index from 0, as paths relative to the repository (_build/apps/<name>.bin, built by make); gateway is "
              + "the index of the cell that serves this port, compositor the index of the one that holds the Display. The "
              + "desktop: images [\"_build/apps/compositor.bin\",\"_build/apps/gateway.bin\"], compositor 0, gateway 1; garden "
              + "adds init, _build/apps/init.bin, as the last cell, which holds every root capability and wires the roles. The VM "
@@ -174,13 +174,14 @@ let tools: [Tool] = [
          properties: ["events": strings("the events, in order"), "file": prop("string", "a script to replay, relative to the repository")],
          required: [], readOnly: false),
     Tool(name: "garden_build",
-         description: "Build one app and nothing else: ./build.sh apps/<name>.c, or apps/<name>.g in the app language, compiles "
-             + "that source to _build/apps/<name>.bin (<name>.g.bin) with the full build's flags, the runtime objects and the "
-             + "compiler the full build left, in a tenth of a second, touching no instance, nor sv, the initramfs, vzrun or "
-             + "garden: safe while instances run. The result text is build.sh's output, the compiler's and the linker's lines "
-             + "when they have any; a build that failed is an error result with them. Then garden_load the image, which is "
-             + "read from _build/apps on the Mac: no reboot. A change under cell/, lib/ or lang/ needs the whole ./build.sh, "
-             + "which this refuses to stand in for, saying which file changed.",
+         description: "Build one app and nothing else: make _build/apps/<name>.bin from apps/<name>.c, or <name>.g.bin from "
+             + "apps/<name>.g in the app language, with the whole build's flags and link, in a tenth of a second, touching no "
+             + "instance, nor sv, the initramfs, vzrun or garden: safe while instances run. The result text is make's output, "
+             + "a line per step and the compiler's and the linker's lines when they have any; a build that failed is an "
+             + "error result with them. Then garden_load the image, which is read from _build/apps on the Mac: no reboot. "
+             + "What the image needs of cell/, lib/ or lang/ and changed since it was built is rebuilt first, the store's "
+             + "tests or the compiler and its tests with it, twenty seconds once for the compiler; every other image waits "
+             + "for the whole build, make.",
          properties: ["app": prop("string", "the source, relative to the repository: apps/<name>.c or apps/<name>.g")],
          required: ["app"], readOnly: false),
     Tool(name: "garden_load",
@@ -269,12 +270,16 @@ struct ToolResult {
 
 // ---- The one-app build -------------------------------------------------------
 
-// ./build.sh apps/<name>.c or apps/<name>.g, the one-app form (AGENTS.md
-// section 4), run as a child in the repository with its stdout and stderr
-// on one pipe, in order: the compiler's and the linker's lines when they
-// have any. A build that failed is a Failure whose message is those lines,
-// so that they are the tool's error text; one that passed names the image
-// and its size.
+// make _build/apps/<name>.bin, the one-app build (AGENTS.md section 4), run
+// as a child in the repository with its stdout and stderr on one pipe, in
+// order: a line per step, and the compiler's and the linker's lines when
+// they have any. A build that failed is a Failure whose message is those
+// lines, so that they are the tool's error text; one that passed names the
+// image and its size. The source is checked here, since make would only
+// say that it has no rule for the image. GNU make 4 from Homebrew, where
+// linux/build.sh finds it too: the Makefile refuses the 3.81 of macOS.
+let gnuMake = "/opt/homebrew/opt/make/libexec/gnubin/make"
+
 struct BuildResult {
     let lines: [String]
     let image: String
@@ -285,11 +290,15 @@ struct BuildResult {
 
 func build(app: String) throws -> BuildResult {
     let path = try repoPath(app)
-    let name = String(path.dropFirst("apps/".count)) // what build.sh checks; the image's name if it passes
+    let name = String(path.dropFirst("apps/".count))
+    if !path.hasPrefix("apps/") || name.contains("/") || !(name.hasSuffix(".c") || name.hasSuffix(".g")) {
+        throw Failure("\(path): not apps/<name>.c or apps/<name>.g")
+    }
+    if !FileManager.default.fileExists(atPath: repo + "/" + path) { throw Failure("\(path): no such file") }
     let image = "_build/apps/" + (name.hasSuffix(".c") ? String(name.dropLast(2)) : name) + ".bin"
     let p = Process()
-    p.executableURL = URL(fileURLWithPath: repo + "/build.sh")
-    p.arguments = [path]
+    p.executableURL = URL(fileURLWithPath: gnuMake)
+    p.arguments = ["--no-print-directory", image]
     p.currentDirectoryURL = URL(fileURLWithPath: repo)
     let pipe = Pipe()
     p.standardInput = FileHandle.nullDevice
@@ -301,16 +310,16 @@ func build(app: String) throws -> BuildResult {
     // third again of the build (docs/measurements.md, the one-app build).
     let ended = DispatchSemaphore(value: 0)
     p.terminationHandler = { _ in ended.signal() }
-    do { try p.run() } catch { throw Failure("cannot run \(repo)/build.sh: \(error)") }
+    do { try p.run() } catch { throw Failure("cannot run \(gnuMake) (brew install make): \(error)") }
     let output = pipe.fileHandleForReading.readDataToEndOfFile()
     ended.wait()
     let ms = (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
     let lines = String(decoding: output, as: UTF8.self).split(separator: "\n").map(String.init)
     if p.terminationStatus != 0 {
-        throw Failure((["build.sh \(path) exited \(p.terminationStatus):"] + lines).joined(separator: "\n"))
+        throw Failure((["make \(image) exited \(p.terminationStatus):"] + lines).joined(separator: "\n"))
     }
     guard let bytes = (try? FileManager.default.attributesOfItem(atPath: repo + "/" + image))?[.size] as? Int else {
-        throw Failure("build.sh \(path) exited 0 and there is no \(image)")
+        throw Failure("make \(image) exited 0 and there is no \(image)")
     }
     return BuildResult(lines: lines, image: image, bytes: bytes, ms: ms)
 }
@@ -573,7 +582,7 @@ let instructions = "Garden is an operating system in which every app is a hardwa
     + "offscreen or background. garden_apps lists the apps that exist, what each is and whether its image is built; one "
     + "that calls itself a client of the compositor has a GUI. A new app is written in the app language, apps/<name>.g "
     + "(docs/lang.md; apps/clicker.g is a compositor client to start from), never in C. Then garden_build its source (the "
-    + "one-app form of ./build.sh, a tenth of a second, safe while instances run; the whole ./build.sh is for a change "
+    + "make of that one image, a tenth of a second, safe while instances run; the whole build, make, is for a change "
     + "outside apps/), garden_load its image, _build/apps/<name>.g.bin, as a client, drive it with garden_input, read what "
     + "is on screen with garden_tree in place of a screenshot, what runs with garden_cells, its printed lines with "
     + "garden_console, and end the instance with garden_halt. A "

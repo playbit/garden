@@ -662,7 +662,7 @@ After, in the "lang B2" section of docs/measurements.md:
    tests, the scripted frames' hashes, `apps/clicker.g`'s transcript and
    hashes against the C clicker's.
 7. **The numbers** of section 10 in docs/measurements.md.
-8. **`./build.sh`** green with `-Werror`, the lang tests and the store's
+8. **`make`** green with `-Werror`, the lang tests and the store's
    model tests passing; `AGENTS.md` 4 lists `apps/spawn` and the changed
    `apps/channel`; lang.md 8's mailbox and exclusive-WRITE questions are
    closed and section 4's "ABI change for M1's successor" sentence points

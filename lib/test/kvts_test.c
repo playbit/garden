@@ -1,5 +1,5 @@
 /* lib/test/kvts_test.c: the sync's model test (docs/kvts.md 6), built with
- * the host clang under ASan and UBSan and run by build.sh on every build.
+ * the host clang under ASan and UBSan and run by the Makefile on every build.
  * Two stores with a tree of the same key are edited apart with the tree
  * test's model; a pull one way and then the other, through a pipe that
  * delivers bytes in random fragments, must leave them with one root hash

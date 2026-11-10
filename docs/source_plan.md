@@ -41,7 +41,7 @@ flowchart LR
 
 Two tracks run side by side. **S** is the system: `sv/`, `cell/sys.h`,
 `apps/init.c`, `apps/gateway.c`, `tools/`. **L** is the language:
-`lang/`, `src/`, `build.sh`'s language part, and in L1 the one tool of
+`lang/`, `src/`, the `Makefile`'s language part, and in L1 the one tool of
 `tools/garden/mcp.swift` that names an app's source. They meet in
 **G**. G3 is the edit loop of docs/source.md's goal, with a root that
 is still an image and a line; G4 makes the root a function, which is
@@ -155,7 +155,7 @@ parses a space a cell wrote. A note first, after the trial above.
   in the file name; the two new refusals (names of one kind that differ
   only in case, a namespace and a definition of one name); the short and
   the full renderers. `apps/*.g` move to `src/apps/<name>/`, the prelude
-  to `src/`. `./build.sh` and its one-app form build from there to the
+  to `src/`. `make` and its one-app form build from there to the
   image names they have today. `garden_build` and the server's
   instructions name programs.
 - **Observable:** every `.g` app of AGENTS.md 4 prints what it prints
@@ -189,7 +189,7 @@ parses a space a cell wrote. A note first, after the trial above.
   `_build/graphtest`, the model test: random puts, deletes, moves and
   commits against a map of names to texts, every old commit read back
   equal to the model's copy of it.
-- **Observable:** acceptance 1: `./build.sh` runs the round trip on
+- **Observable:** acceptance 1: `make` runs the round trip on
   `src/` on every build, and fails the build when it does not hold.
 - **Measured:** the import of `src/`; a put and its check; the store's
   size for the tree.
@@ -234,11 +234,11 @@ High blast radius of a new kind: a cell reaches a program on the Mac. A
 note first, after the trial above.
 
 - **Builds:** the build port in `vzrun` and its service, which runs the
-  C compiler with what `./build.sh` wrote for it; `sv` finding the port
+  C compiler with what `make` wrote for it; `sv` finding the port
   and init handing its Channel to the source cell alone; `build` in the
   source cell; the toolchain id; the image and its list of started
   programs into the cache; init asking for a build on a miss.
-  `./build.sh` writes the `image` entries of `src/c/`.
+  `make` writes the `image` entries of `src/c/`.
 - **Observable:** `garden src build apps.hello.main`, then a start by
   the hash it printed, prints `apps/hello.g`'s lines. A definition put
   and committed gives a new hash, a miss, a build and the changed

@@ -222,7 +222,7 @@ sequenceDiagram
    rate, the EDID at the screen's rate; the framework's graphics device
    and view gone. Observable: acceptance 1 and 5. Done 2026-11-07:
    `tools/vzrun/gpu.swift` is the device, `tools/vzrun/main.swift` the
-   runner, the window and the view (build.sh compiles the directory).
+   runner, the window and the view (the Makefile compiles the directory).
    The kernel's driver finds it, `-virgl +edid`, one scanout, and runs
    its vblank timer at the EDID's rate: `sv: display: 1280x800 at 120
    Hz`, `apps/framebuffer`'s 300 frames 8,333 µs apart every one, 301

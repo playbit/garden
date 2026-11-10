@@ -35,7 +35,7 @@ the author.
 
   The worktree starts without `_build/`: copy `_build/linux/Image` and
   `_build/linux/gen_init_cpio` in from a built checkout, or the first
-  `./build.sh` rebuilds the kernel (about a minute and a 160 MB download).
+  `make` rebuilds the kernel (about a minute and a 160 MB download).
   Remove the worktree when the review is posted.
 - A branch: the change is everything since its merge base with `origin/main`
   (`git fetch origin` first), committed or not. Review it where it is; change
@@ -122,13 +122,13 @@ result). Returning nothing is fine.
    code changed (AGENTS.md 3.1). Docs and Mermaid diagrams updated with the
    design they describe. No run logs, dumps or screenshots in the diff
    (AGENTS.md 3.8). The chat URI in the PR description (AGENTS.md 3.6).
-   Formatting is not a finding: `./build.sh` runs `tools/format.sh` first.
+   Formatting is not a finding: `make` runs `tools/format.sh` first.
 
 ### Refute
 
 For each finding, take the opposite position and try to disprove it from the
 code: the caller that already checks the bound, the lock that is held, the
-limit that cannot be reached. Where a check is cheap, run it: `./build.sh`
+limit that cannot be reached. Where a check is cheap, run it: `make`
 runs the model tests of `lib/` under ASan and UBSan and the language's test
 suite on every build; `./run.sh _build/apps/<name>.bin` runs the app that
 exercises the path; a deliberate-fault app written in the review worktree,
@@ -233,7 +233,7 @@ you reject or that is already covered. A finding that needs a scope or
 design decision stays visible in the PR description until a person decides;
 it does not disappear.
 
-Before pushing the fixes to the same PR, `./build.sh` passes and the apps the
+Before pushing the fixes to the same PR, `make` passes and the apps the
 change concerns run (AGENTS.md 3.6). Then have a reviewer of the same kind
 check the new head: the fixes, their effect on callers, and the whole change
 again if the scope grew. Repeat until nothing actionable remains. If progress

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-_err() { echo "$0: $@ (did you run build.sh?)" >&2; exit 1; }
+_err() { echo "$0: $@ (did you run make?)" >&2; exit 1; }
 
 if [ $# -eq 0 ]; then
   echo "usage: $0 [display=<W>x<H>|display=1] [agent=1] [peer=<cell>|replicator=<cell>] [incognito=1] [name=value]... <image.bin>..." >&2

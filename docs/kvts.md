@@ -311,7 +311,7 @@ end, since one session at a time is the rule.
 ## 8) Order of work
 
 1. `lib/kvts.h` and `lib/kvts.c`: the frames, the server, the puller's
-   walk and the snapshot; `lib/test/kvts_test.c`; `build.sh`. Observable:
+   walk and the snapshot; `lib/test/kvts_test.c`; the `Makefile`. Observable:
    acceptance 1. Done 2026-11-08. Two things the test found. A chunk's
    members come in frames of `KVTS_MEMBERS_MAX`, and the puller descends
    into a member before it has the chunk whole, since holding a chunk

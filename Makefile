@@ -1,0 +1,314 @@
+# Makefile: builds everything; nothing else does. See AGENTS.md section 4.
+#
+#   make                         the whole build: the formatter over the
+#                                sources, then `make build`
+#   make build                   whatever below is out of date
+#   make _build/apps/<name>.bin  one image, from apps/<name>.c, or
+#                                <name>.g.bin from apps/<name>.g, and nothing
+#                                it does not need: for the app an agent just
+#                                wrote, beside a running instance (AGENTS.md
+#                                section 4)
+#
+#   _build/sv                host supervisor, a static aarch64 Linux binary
+#                            (_build/ because sv/ is the source directory)
+#   _build/apps/<name>.bin   flat cell images
+#   _build/initramfs.cpio    sv as /init plus the images: the Garden image's
+#                            root file system (macOS only, see below)
+#   _build/vzrun.app         the Virtualization.framework runner (macOS only);
+#                            _build/vzrun is its binary
+#
+# sv and the images build anywhere with clang, lld and llvm-objcopy (Homebrew
+# LLVM on macOS): sv includes no host headers. The kernel they boot on comes
+# from linux/build.sh, which runs when the kernel is missing or
+# linux/garden.config changed. Intermediates go to _build/.
+#
+# Every object lists the headers it read (-MMD) and this file, so that a
+# changed header or flag rebuilds what used it. `make -j` is safe.
+#
+# GNU make 4 or later (AGENTS.md section 5). macOS ships 3.81, which compares
+# file times in whole seconds: a source edited in the second its image was
+# built is not rebuilt, and nothing says so. Refused, then.
+ifneq ($(filter 3.%,$(MAKE_VERSION)),)
+$(error Makefile: this is GNU make $(MAKE_VERSION), which misses an edit made in the second of a build: use GNU make 4 or later (brew install make, then gmake, or put /opt/homebrew/opt/make/libexec/gnubin first in PATH))
+endif
+
+.DEFAULT_GOAL := all
+.DELETE_ON_ERROR:
+.SUFFIXES:
+MAKEFLAGS += -r
+
+Q = $(if $(filter 1,$(V)),,@)
+
+ifeq ($(shell uname -s),Darwin)
+# Apple's clang has no lld and no bare-metal aarch64 target: use Homebrew LLVM.
+LLVM_BIN := /opt/homebrew/opt/llvm/bin
+ifeq ($(wildcard $(LLVM_BIN)/clang),)
+$(error Makefile: $(LLVM_BIN)/clang not found (brew install llvm))
+endif
+CC := $(LLVM_BIN)/clang
+OBJCOPY := $(LLVM_BIN)/llvm-objcopy
+NM := $(LLVM_BIN)/llvm-nm
+READELF := $(LLVM_BIN)/llvm-readelf
+MACOS := 1
+else
+CC := clang
+OBJCOPY := llvm-objcopy
+NM := llvm-nm
+READELF := llvm-readelf
+MACOS :=
+endif
+
+# Flags from docs/project.md section 4 "Build". -fno-pic: the images are linked at a
+# fixed address and sv is a static non-PIE executable; no GOT anywhere.
+# -nostdlibinc: no host headers; only the compiler's own freestanding
+# <stdint.h> and <stddef.h> are reachable.
+COMMON := -std=c11 -ffreestanding -nostdlib -nostdlibinc -fno-builtin -fno-stack-protector -fno-pic -O2 -Wall -Wextra -Werror -I.
+# The ISA baseline every cell is compiled for (docs/m1.md 2.6): the
+# Cortex-A76 feature set, so the same images run on the Pi 5. No fused
+# multiply-add the compiler did not write, for the same result everywhere.
+CELL_TARGET := --target=aarch64-unknown-none-elf -march=armv8.2-a+fp16+dotprod+rcpc+crypto -ffp-contract=off
+SV_TARGET := --target=aarch64-linux-gnu
+CELL_FLAGS := $(CELL_TARGET) $(COMMON)
+SV_FLAGS := $(SV_TARGET) $(COMMON)
+# The Mac tools and tests: the host's libc, ASan and UBSan on.
+HOST_FLAGS := -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I.
+
+# compile: the recipe of every object, $(1) its flags.
+define compile
+@echo "cc $<"
+@mkdir -p $(@D)
+@$(CC) $(1) -MMD -MP -c $< -o $@
+endef
+
+# ---- the whole build -----------------------------------------------------
+# The formatter rewrites sources, so the C one is not a node of the graph: it
+# runs to its end before the make that reads the sources' times starts. The
+# .g one needs the compiler of the app language, so it is a node of that
+# make, format-g: after _build/lang, before the two rules that read a .g
+# file, and beside everything else, which waits for neither. Those two rules
+# have read the times of their .g sources by then: a source that format-g
+# rewrote after its C was made, by a build that formats nothing, has its C
+# made again by the next build, from the same program. Run when clang-format
+# is there and the source is managed by git (.git as any file, not just a
+# directory, to support worktrees). A build of anything less than
+# everything formats nothing: FORMAT_G is empty in it.
+FORMAT := [ -e .git ] && command -v clang-format >/dev/null
+
+.PHONY: all build format-g
+all:
+	@if $(FORMAT); then echo "format .c .h"; NO_GLANG_FMT=1 bash tools/format.sh; fi
+	@$(MAKE) --no-print-directory build FORMAT_G=format-g
+
+format-g: _build/lang
+	@if $(FORMAT); then echo "format .g"; NO_CLANG_FMT=1 bash tools/format.sh; fi
+
+# ---- the app language ----------------------------------------------------
+# lang/ is a Mac tool on the host's libc (docs/lang_plan.md 1), and its
+# tests gate every app written in the language: a compiler that fails them
+# builds none. The tests compile the C of every clean program with the cell
+# flags, which they take from CELL_CC, against the runtime's headers.
+_build/lang: $(sort $(wildcard lang/*.c)) $(wildcard lang/*.h) Makefile
+	@echo "build $@"
+	@mkdir -p $(@D)
+	@$(CC) $(HOST_FLAGS) $(filter %.c,$^) -o $@
+
+_build/lang.ok: _build/lang lang/test.sh $(wildcard lang/test/*.g lang/lib/*.g) \
+    docs/lang.md docs/lang_research.md $(wildcard cell/*.h lib/*.h) Makefile | $(FORMAT_G)
+	@echo "test _build/lang"
+	@CELL_CC="$(CC) $(CELL_FLAGS)" lang/test.sh
+	@touch $@
+
+# ---- the key-value store's tests -----------------------------------------
+# lib/ is freestanding and compiles for the host too: the model tests of the
+# store (docs/kv.md 6), the tree over it (docs/kvt.md 6) and the sync
+# between two trees (docs/kvts.md 6) run under ASan and UBSan and gate every
+# app: a library that fails one builds none. The tests are under lib/test/,
+# out of what is built into the cell runtime. The tree's hash is built for
+# the host's own SHA-2 instructions.
+LIB_TESTS := _build/kvtest _build/kvttest _build/kvtstest
+LIB_TESTS_OK := $(LIB_TESTS:%=%.ok)
+
+_build/kvtest: lib/kv.c lib/test/kv_test.c
+_build/kvttest: lib/kv.c lib/kvt.c lib/sha256.c lib/test/kvt_test.c
+_build/kvtstest: lib/kv.c lib/kvt.c lib/kvts.c lib/sha256.c lib/test/kvts_test.c
+_build/kvttest _build/kvtstest: HOST_FLAGS += -march=armv8.2-a+crypto
+$(LIB_TESTS): $(wildcard lib/*.h) Makefile
+	@echo "build $@"
+	@mkdir -p $(@D)
+	@$(CC) $(HOST_FLAGS) $(filter %.c,$^) -o $@
+
+$(LIB_TESTS_OK): %.ok: %
+	@echo "test $<"
+	@$<
+	@touch $@
+
+# ---- cell runtime --------------------------------------------------------
+# The runtime is built with -mgeneral-regs-only (no FP/SIMD in the runtime,
+# AGENTS.md section 5); apps are not, they may use SIMD. lib/ is code built
+# into more than one program (docs/m4.md 3): the runtime takes the content
+# address and the key-value store, built for the apps' side with the apps'
+# flags, since the hash uses the vector registers, which the exception path
+# never calls; cell/kv.c is the store's embedder (docs/kv.md 5).
+CELL_C_OBJS := $(patsubst cell/%.c,_build/obj/cell/%.o,$(sort $(wildcard cell/*.c)))
+CELL_S_OBJS := $(patsubst cell/%.S,_build/obj/cell/%.o,$(sort $(wildcard cell/*.S)))
+CELL_LIB_OBJS := $(patsubst %,_build/obj/cell-lib/%.o,sha256 kv kvt kvts)
+CELL_OBJS := $(CELL_C_OBJS) $(CELL_S_OBJS) $(CELL_LIB_OBJS)
+
+$(CELL_C_OBJS): _build/obj/cell/%.o: cell/%.c Makefile
+	$(call compile,$(CELL_FLAGS) -mgeneral-regs-only)
+$(CELL_S_OBJS): _build/obj/cell/%.o: cell/%.S Makefile
+	$(call compile,$(CELL_FLAGS) -mgeneral-regs-only)
+$(CELL_LIB_OBJS): _build/obj/cell-lib/%.o: lib/%.c Makefile
+	$(call compile,$(CELL_FLAGS))
+
+# ---- apps ----------------------------------------------------------------
+# One source file per app, linked with the runtime: apps/<name>.c to
+# _build/apps/<name>.bin, or apps/<name>.g through its C in
+# _build/obj/apps/<name>.g.c to _build/apps/<name>.g.bin (docs/lang_plan.md
+# A4): the image keeps the .g, so that a C app and its twin in the language
+# build side by side until the language is stable.
+C_APPS := $(patsubst apps/%.c,%,$(sort $(wildcard apps/*.c)))
+G_APPS := $(patsubst apps/%,%,$(sort $(wildcard apps/*.g)))
+APPS := $(C_APPS) $(G_APPS)
+APP_BINS := $(APPS:%=_build/apps/%.bin)
+
+$(C_APPS:%=_build/obj/apps/%.o): _build/obj/apps/%.o: apps/%.c Makefile
+	$(call compile,$(CELL_FLAGS))
+
+$(G_APPS:%=_build/obj/apps/%.c): _build/obj/apps/%.c: apps/% _build/lang lang/lib/prelude.g | _build/lang.ok $(FORMAT_G)
+	@echo "lang $<"
+	@mkdir -p $(@D)
+	@_build/lang build $< > $@
+
+$(G_APPS:%=_build/obj/apps/%.o): _build/obj/apps/%.o: _build/obj/apps/%.c Makefile
+	$(call compile,$(CELL_FLAGS))
+
+# _start must be the first byte of the image (docs/project.md: entry = CELL_RAM_IPA).
+$(APPS:%=_build/elf_app/%.elf): _build/elf_app/%.elf: _build/obj/apps/%.o $(CELL_OBJS) cell/cell.ld | $(LIB_TESTS_OK)
+	@echo "link $@"
+	@mkdir -p $(@D)
+	@$(CC) $(CELL_TARGET) -nostdlib -fuse-ld=lld -T cell/cell.ld $(CELL_OBJS) $< -o $@
+	@start="$$($(NM) $@ | awk '$$3 == "_start" { print $$1 }')"; \
+	if [ "$$start" != "0000000040000000" ]; then \
+	  echo "Makefile: $@: _start is at 0x$$start, not 0x40000000" >&2; \
+	  exit 1; \
+	fi
+
+$(APP_BINS): _build/apps/%.bin: _build/elf_app/%.elf
+	@echo "objcopy $@"
+	@mkdir -p $(@D)
+	@$(OBJCOPY) -O binary $< $@
+
+# ---- sv ------------------------------------------------------------------
+# sv takes from lib/ what it uses: the content address. The store's
+# lib/kv.c is the cells' and the Mac test's; sv never reads a store
+# (docs/kv.md 5).
+SV_C_OBJS := $(patsubst %.c,_build/obj/%.o,$(sort $(wildcard sv/*.c)))
+SV_S_OBJS := $(patsubst %.S,_build/obj/%.o,$(sort $(wildcard sv/*.S)))
+SV_OBJS := $(SV_C_OBJS) $(SV_S_OBJS) _build/obj/lib/sha256.o
+
+$(SV_C_OBJS) _build/obj/lib/sha256.o: _build/obj/%.o: %.c Makefile
+	$(call compile,$(SV_FLAGS))
+$(SV_S_OBJS): _build/obj/%.o: %.S Makefile
+	$(call compile,$(SV_FLAGS))
+
+# Static, non-PIE, no interpreter. --no-pie is lld's default, spelled out
+# because clang's own -no-pie trips -Wunused-command-line-argument.
+# Acceptance 4: static, no undefined symbols, no interpreter.
+_build/sv: $(SV_OBJS)
+	@echo "link $@"
+	@$(CC) $(SV_TARGET) -nostdlib -static -fuse-ld=lld -Wl,--no-pie $(SV_OBJS) -o $@
+	@if $(READELF) -l $@ | grep -q -E 'INTERP|DYNAMIC'; then \
+	  echo "Makefile: sv has an interpreter or dynamic section" >&2; \
+	  exit 1; \
+	fi
+	@undef="$$($(NM) -u $@)"; \
+	if [ -n "$$undef" ]; then \
+	  echo "Makefile: sv has undefined symbols:" >&2; \
+	  echo "$$undef" >&2; \
+	  exit 1; \
+	fi
+
+-include $(patsubst %.o,%.d,$(CELL_OBJS) $(SV_OBJS) $(APPS:%=_build/obj/apps/%.o))
+
+build: _build/lang.ok $(LIB_TESTS_OK) $(APP_BINS) _build/sv
+
+# ---- the Garden image: initramfs and the VZ runner (macOS only) ------------
+ifeq ($(MACOS),)
+build:
+	@echo "Makefile: not macOS: skipping _build/initramfs.cpio and _build/vzrun"
+else
+build: _build/initramfs.cpio _build/vzrun _build/garden _build/store.img
+
+# The kernel, and the initramfs writer with it, are linux/build.sh's: the one
+# script that knows about the kernel (docs/m1.md 1.1). It runs GNU make 4 of
+# its own, which must not inherit this make's flags or its job server.
+KERNEL := env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL linux/build.sh
+_build/linux/Image: linux/garden.config
+	@echo "Makefile: no kernel, or linux/garden.config changed: running linux/build.sh"
+	@$(KERNEL)
+_build/linux/gen_init_cpio: | _build/linux/Image
+	@echo "Makefile: no $@: running linux/build.sh"
+	@$(KERNEL)
+
+# /init is sv; the images are under /apps; /garden is where sv mounts the
+# virtio-fs share. /dev/console is static because the kernel opens it for
+# init before anything is mounted; every other node comes from the devtmpfs
+# sv mounts on /dev, since the kernel mounts none for an initramfs
+# (docs/m1.md 1.2, docs/m2.md 8).
+_build/initramfs.cpio: _build/sv $(APP_BINS) _build/linux/gen_init_cpio Makefile
+	@echo "build $@"
+	@{ \
+	  echo "dir /dev 0755 0 0"; \
+	  echo "nod /dev/console 0600 0 0 c 5 1"; \
+	  echo "dir /garden 0755 0 0"; \
+	  echo "dir /apps 0755 0 0"; \
+	  echo "file /init _build/sv 0755 0 0"; \
+	  for bin in $(sort $(APP_BINS)); do \
+	    echo "file /apps/$$(basename "$$bin") $$bin 0644 0 0"; \
+	  done; \
+	} > _build/initramfs.list
+	@_build/linux/gen_init_cpio _build/initramfs.list > $@
+
+# Rebuilt only when its source changed: swiftc takes seconds. An app
+# bundle, so that garden boot can launch it through LaunchServices, the one
+# way a window may take the front since macOS 14 (docs/vzrun.md 3);
+# _build/vzrun is a link to its binary, for run.sh and a boot by hand, and
+# its time is the binary's. Ad-hoc signed with the virtualization
+# entitlement, without which the framework refuses.
+SWIFTC := command -v swiftc >/dev/null || { echo "Makefile: swiftc not found (xcode-select --install)" >&2; exit 1; }
+_build/vzrun: $(wildcard tools/vzrun/*.swift) tools/vzrun/Info.plist tools/vzrun.entitlements
+	@echo "build _build/vzrun.app"
+	@$(SWIFTC)
+	@mkdir -p _build/vzrun.app/Contents/MacOS
+	@cp tools/vzrun/Info.plist _build/vzrun.app/Contents/Info.plist
+	@swiftc -O tools/vzrun/*.swift -o _build/vzrun.app/Contents/MacOS/vzrun
+	@codesign --force --sign - --entitlements tools/vzrun.entitlements _build/vzrun.app
+	@ln -sfn vzrun.app/Contents/MacOS/vzrun $@
+
+# garden (docs/m6.md 7): the Mac program that speaks the agent port and
+# MCP, built as vzrun is; it needs no entitlement.
+_build/garden: $(wildcard tools/garden/*.swift)
+	@echo "build $@"
+	@$(SWIFTC)
+	@swiftc -O tools/garden/*.swift -o $@
+
+# The store: a sparse disk image that vzrun attaches as a virtio-blk device
+# and sv keeps its own layout on (docs/m2.md 2): 8193 extents of 2 MiB, the
+# first for metadata. Created empty once; sv formats it on the first boot;
+# deleting it wipes the store.
+_build/store.img:
+	@echo "create $@ (sparse, 8193 extents of 2 MiB)"
+	@dd if=/dev/zero of=$@ bs=2097152 count=0 seek=8193 2>/dev/null
+endif
+
+# ---- clangd --------------------------------------------------------------
+# Update .clangd if installed and changed.
+ifneq ($(wildcard .clangd),)
+.PHONY: clangd
+build: clangd
+clangd:
+	@mkdir -p _build
+	@sed -e 's@$${REPO}@$(CURDIR)@g' -e 's@$${CC}@$(CC)@g' tools/clangd.yaml > _build/clangd.yaml
+	@cmp --silent .clangd _build/clangd.yaml || { mv _build/clangd.yaml .clangd; echo "Updated .clangd"; }
+endif

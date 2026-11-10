@@ -318,12 +318,12 @@ does to the gateway today.
   import is an ordinary commit and a directory edited while the graph
   moved on is an ordinary merge. The mirror needs no mechanism of its
   own.
-- **The round trip is tested on every build.** `./build.sh` imports
+- **The round trip is tested on every build.** `make` imports
   `src/` into an empty graph, exports it, compares the bytes with
   `src/`, and imports again for the same root hash. The compiler and
   the graph's code build for the Mac as the key-value store's do
   (`lang` and a test beside `_build/kvtest`), on a store in a buffer, so
-  the test needs no running Garden. The `image` files `./build.sh`
+  the test needs no running Garden. The `image` files `make`
   wrote are part of the tree it tests. Nothing on the Mac reads a space
   out of a Garden's store image, and nothing here adds that: the Mac's
   copy of the source is the export.
@@ -333,7 +333,7 @@ does to the gateway today.
   the step that brings the source cell, and `src/` in git is its
   export: the backstop, what a pull request shows, and what today's
   file tools edit.
-- **`./build.sh` keeps building from `src/`** with the host `lang`, for
+- **`make` keeps building from `src/`** with the host `lang`, for
   the test recipes and for the first images of an empty Garden. The same
   definitions give the same code hashes on both sides, which is tested.
 
@@ -439,7 +439,7 @@ sequenceDiagram
   both. The line is the list of options this design sets out to end;
   it ends when the language can say the root, and from then a root's
   hash is a function's hash.
-- **C programs are leaves.** `./build.sh` writes an entry of kind
+- **C programs are leaves.** `make` writes an entry of kind
   `image` per C program into `src/c/`, which git ignores, since the
   bytes depend on the machine that built them:
   `src/c/compositor.image` holds the image's content hash. A root names
@@ -554,8 +554,8 @@ sequenceDiagram
   **build port**. It serves it itself, so that an instance started by
   hand can build. A request is the C of one program; the answer is the
   image or the compiler's output. The flags, the linker script and the
-  runtime's objects are the ones `./build.sh` uses, read from one place
-  that `./build.sh` writes. An error from the C compiler on a program
+  runtime's objects are the ones `make` uses, read from one place
+  that `make` writes. An error from the C compiler on a program
   that passed the checker is a bug of ours, and is reported as one.
 - **The toolchain id** is a hash over the source cell's own image, which
   is the compiler, and what `vzrun` says of its side: the C compiler's
@@ -578,7 +578,7 @@ sequenceDiagram
 The end state, each item to be met on the Mac and written up with its
 step:
 
-1. `./build.sh` imports `src/`, exports it byte for byte and imports
+1. `make` imports `src/`, exports it byte for byte and imports
    again for the same root hash.
 2. A type renamed across the tree changes text hashes and no code hash;
    two functions that differ only in the names of their locals have one

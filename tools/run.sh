@@ -12,5 +12,7 @@
 # exits 0 whenever the guest powered off.
 set -eu
 cd "$(dirname "$0")/.."
-./build.sh
+# GNU make 4 from Homebrew before the 3.81 of macOS, which the Makefile
+# refuses (AGENTS.md section 5).
+PATH="/opt/homebrew/opt/make/libexec/gnubin:$PATH" make
 exec sh run.sh "$@"

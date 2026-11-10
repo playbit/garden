@@ -426,7 +426,7 @@ flowchart LR
   `cell_commit`. Two cells of one image share it as they share the heap,
   under the heap's single-writer convention. A program that wants several
   stores, or one shared on purpose, still creates and opens spaces by id.
-- **`build.sh`** compiles `lib/kv.c` into the cell runtime's objects beside
+- **The `Makefile`** compiles `lib/kv.c` into the cell runtime's objects beside
   `lib/sha256.c`, leaves it out of `sv`'s, since `sv` never reads a store
   (today every `lib/*.c` goes into both; the loop for `sv` names what it
   takes), and compiles it once more with the host clang, ASan and UBSan,
@@ -532,7 +532,7 @@ flowchart LR
    allocator, root 0, readers, the writer with `kv_put`, `kv_get`,
    `kv_del`, the cursor, `kv_commit`, `kv_abort`, `kv_verify`;
    `lib/test/kv_test.c` with the model, the crash test and the refusals so
-   far; `build.sh` building and running it. Observable: the test passes.
+   far; the `Makefile` building and running it. Observable: the test passes.
    Done 2026-11-08. The test's first run with three-level trees found the
    first version's branch nodes wrong: a first node with a real key fell
    out of order as soon as its child, the catch-all for smaller keys,
@@ -540,7 +540,7 @@ flowchart LR
    2), as in LMDB. The verifier keeps the reason it refused in the
    store's `reason` field, since the Mac test and a cell can print it and
    the library cannot. A run never crosses a block, since the next block
-   is the lowest free one and not the next in line. `build.sh` names the
+   is the lowest free one and not the next in line. The `Makefile` names the
    files it takes from `lib/` per program: every app links what the cell
    runtime builds, so `lib/kv.c` joins the runtime with its embedder in
    step 3. 16,000 operations in 2,000-operation seeds take 4 s under the

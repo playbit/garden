@@ -324,7 +324,7 @@ sequenceDiagram
   from the id and the store's identity (docs/store.md, the superblock;
   docs/kvts.md decision 11), for `kvt_init`; `cell_time()` is the op. The app owns its `struct kvt`
   and attaches it to a store with `kvt_attach(t, s)`.
-- **`build.sh`**: `lib/kvt.c` joins `lib/kv.c` in the cell runtime and in
+- **The `Makefile`**: `lib/kvt.c` joins `lib/kv.c` in the cell runtime and in
   a second Mac test, `_build/kvttest` from `lib/test/kvt_test.c`, run on
   every build; `sv` takes neither.
 
@@ -390,7 +390,7 @@ sequenceDiagram
    `kvt_begin_write`, `kvt_put`, `kvt_del`, the re-chunk, `kvt_get`, the
    cursors, `kvt_root_hash`, `kvt_commit`, `kvt_verify`;
    `lib/test/kvt_test.c` with the model, the rebuild comparison and
-   insertion-order independence; `build.sh`. Observable: the test passes.
+   insertion-order independence; the `Makefile`. Observable: the test passes.
    Done 2026-11-08. The test's first run found the window of section 3.1
    one chunk short: when a key smaller than every other is written, the
    node that was the level's first changes parent, from the anchor to a

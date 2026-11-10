@@ -21,7 +21,7 @@ usage() {
   exit 1
 }
 [ $# -eq 2 ] || [ $# -eq 3 ] || usage
-[ -f "$img" ] || { echo "$0: $img: no such file (run build.sh)" >&2; exit 1; }
+[ -f "$img" ] || { echo "$0: $img: no such file (run make)" >&2; exit 1; }
 
 # generation <offset>: the generation field of the superblock copy at offset
 # (docs/store.md, "The superblock": the third 8-byte field).

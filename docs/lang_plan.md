@@ -12,7 +12,7 @@ changes for it.
 Settled here unless marked as open.
 
 - **The compiler is a Mac tool.** `lang/` is C11 with the host's libc,
-  built by `build.sh` to `_build/lang`, with `-Wall -Wextra -Werror`, no
+  built by the `Makefile` to `_build/lang`, with `-Wall -Wextra -Werror`, no
   third-party code, one arena per compile released at exit, and ASan and
   UBSan on under the tests. It is Tier B (AGENTS.md 2.6): plain code with
   bounded recursion rather than none. A compiler in the language, running
@@ -34,7 +34,7 @@ Settled here unless marked as open.
   expectation in comments: `-- expect: <diagnostic line>` for what `check`
   must print, `-- expect: ok` for silence, `-- run: <line>` for what the
   program prints on the Garden image. `lang/test.sh` runs the check tests
-  on the Mac, fast enough to run on every build, and `build.sh` runs it
+  on the Mac, fast enough to run on every build, and the `Makefile` runs it
   after building the compiler, so a compiler that fails them builds no app; the run tests
   are images, booted together in one `run.sh` since several images run as
   several cells. Open: whether expectations in the file beat files beside
@@ -128,7 +128,7 @@ flowchart LR
   A2 --> A10["A10 the store's operations"]
 ```
 
-Each step is one change (AGENTS.md 3): `./build.sh` passes and
+Each step is one change (AGENTS.md 3): `make` passes and
 `apps/hello` runs at its end. A step names what it builds, what can be
 observed when it is done, what is measured, and what it deletes.
 
@@ -207,7 +207,7 @@ observed when it is done, what is measured, and what it deletes.
   `cell/sys.h` with pushed calls flushed by one doorbell as `hcall_push`
   and `hcall_flush` do; `ticks` and `hz` as the runtime's counter reads;
   `print` by expansion into the prelude's functions; string literals as
-  static `arr byte`. `build.sh` builds `_build/lang`, runs the tests,
+  static `arr byte`. The `Makefile` builds `_build/lang`, runs the tests,
   which compile the C of every clean program with the cell flags, then
   builds each `apps/<name>.g` through `_build/obj/apps/<name>.g.c` with
   the cell flags and links it as a C app is linked, to
@@ -965,7 +965,7 @@ Done 2026-11-09, over B2's ABI as it stands: nothing under `cell/` or
   where its queue was full, the table check counting capabilities that
   take no record, and the move rule still refusing a function's result
   inside a construction; all fixed, and the sleeping select names its
-  case. `build.sh` runs the formatter
+  case. The `Makefile` runs the formatter
   before it rebuilds `_build/lang`, so a stale compiler fails the build
   at a `.g` file it cannot parse; deleting `_build/lang` gets past it,
   and the order is for a change of its own.

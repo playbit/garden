@@ -12,7 +12,7 @@
  *
  * check and build read the prelude, lang/lib/prelude.g, as part of every
  * program: its definitions follow the file's and resolve like them.
- * Decision: the prelude is found beside the compiler, which build.sh puts
+ * Decision: the prelude is found beside the compiler, which the Makefile puts
  * at _build/lang, as ../lang/lib/prelude.g from the binary's directory;
  * run as a bare name, the current directory is taken as the repository.
  * A syntax or check error is one line on stderr in the format of lang.md

@@ -39,7 +39,7 @@
 // off; 1 for a usage or setup error; 2 when the VM stopped with an error;
 // 3 when the guest was still running after the timeout.
 //
-// build.sh compiles tools/vzrun/*.swift with swiftc and ad-hoc signs the
+// The Makefile compiles tools/vzrun/*.swift with swiftc and ad-hoc signs the
 // binary with tools/vzrun.entitlements (com.apple.security.virtualization).
 import AppKit
 import Foundation

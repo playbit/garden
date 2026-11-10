@@ -8,8 +8,8 @@ both its users and its developers.
 Build and run on a Mac:
 
 ```sh
-brew install llvm
-./build.sh
+brew install llvm lld make
+gmake
 ./run.sh _build/apps/hello.bin
 ```
 
@@ -20,5 +20,5 @@ Note: [AGENTS.md section 4](AGENTS.md#4-building-and-running) has the details an
 
 ## clangd
 
-Enable clangd support with `touch .clangd && ./build.sh`
-(build.sh will update it with the template `tools/clangd.yaml`)
+Enable clangd support with `touch .clangd && gmake`
+(the Makefile will update it with the template `tools/clangd.yaml`)

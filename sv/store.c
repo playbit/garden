@@ -459,7 +459,7 @@ static _Noreturn void refuse(const struct superblock copies[2]) {
             print_str(
                 SV_STDERR,
                 " is a format version 1 image; this sv writes version 2 (docs/revisions.md): "
-                "delete the image, which wipes the store, and build.sh or garden boot makes a "
+                "delete the image, which wipes the store, and the Makefile or garden boot makes a "
                 "new one\n");
             sv_exit(SV_EXIT_SV_ERROR);
         }

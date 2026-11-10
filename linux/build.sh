@@ -13,7 +13,7 @@
 #   _build/linux/Image                   the kernel, uncompressed, as
 #                                        Virtualization.framework wants it
 #   _build/linux/gen_init_cpio           the kernel's initramfs writer, which
-#                                        build.sh runs
+#                                        the Makefile runs
 #
 # The configuration is what `make tinyconfig` gives plus linux/garden.config,
 # applied with the kernel's KCONFIG_ALLCONFIG mechanism (see "configure"

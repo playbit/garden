@@ -152,7 +152,7 @@ garden/
                         cell/sys.h is the interface shared with sv
   apps/hello.c          first app, links against cell/; apps/hello.g is its
                         twin in the app language (docs/lang.md)
-  build.sh              clang + lld, produces sv and _build/apps/hello.bin
+  Makefile              clang + lld, produces sv and _build/apps/hello.bin
   docs/measurements.md  numbers, with machine and mode
 ```
 
@@ -321,7 +321,7 @@ prints the same lines and measures the same, lang_plan.md A4):
 - `cell` + app: `clang --target=aarch64-unknown-none-elf -ffreestanding
   -nostdlib -fno-builtin -fno-stack-protector -mgeneral-regs-only -O2 -Wall
   -Wextra -Werror -fuse-ld=lld -T cell/cell.ld`, then `llvm-objcopy -O binary`.
-- `build.sh` builds both and nothing else. No make, no cmake, no cargo.
+- The `Makefile` builds both and nothing else. No cmake, no cargo.
 
 Everything builds on macOS directly with Homebrew LLVM (`clang`, `lld`,
 `llvm-objcopy`); nothing includes a host header. Only running `sv` needs
@@ -329,7 +329,7 @@ Everything builds on macOS directly with Homebrew LLVM (`clang`, `lld`,
 
 ### Acceptance
 
-1. `./build.sh` succeeds with `-Werror`.
+1. `make` succeeds with `-Werror`.
 2. `./sv apps/hello/hello.bin` prints the greeting, both latency numbers and
    exits 0, in the Linux VM on the Mac (nested) and on a Pi 5 (native).
 3. A deliberate fault in the app (load from address 0) prints a fault record

@@ -1,6 +1,6 @@
 #!/bin/sh
 # lang/test.sh: the compiler's tests (docs/lang_plan.md 1, "Tests are
-# programs"). Run by build.sh after _build/lang is built, with CELL_CC set
+# programs"). Run by the Makefile after _build/lang is built, with CELL_CC set
 # to the cell compiler and its flags; a failing test fails the build.
 #
 #   lang/test/<name>.g   a program and, in comments at its top, what the
@@ -48,7 +48,7 @@ set -eu
 cd "$(dirname "$0")/.."
 LANG=_build/lang
 OUT=_build/lang-test
-: "${CELL_CC:?lang/test.sh: CELL_CC is the cell compiler and its flags (run build.sh)}"
+: "${CELL_CC:?lang/test.sh: CELL_CC is the cell compiler and its flags (run make)}"
 mkdir -p "$OUT"
 failed=0
 passed=0

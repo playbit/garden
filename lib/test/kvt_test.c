@@ -1,5 +1,5 @@
 /* lib/test/kvt_test.c: the tree's model test (docs/kvt.md 6), built with the
- * host clang under ASan and UBSan and run by build.sh on every build. A
+ * host clang under ASan and UBSan and run by the Makefile on every build. A
  * sorted array of entries with clocks and tombstones is the model; random
  * operations in transactions, with a fake clock, go to both and must
  * agree; kvt_verify runs after every operation; after some transactions

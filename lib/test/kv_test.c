@@ -1,5 +1,5 @@
 /* lib/test/kv_test.c: the store's model test (docs/kv.md 6), built with the
- * host clang under ASan and UBSan and run by build.sh on every build. A
+ * host clang under ASan and UBSan and run by the Makefile on every build. A
  * buffer stands for the space; a sorted array of entries is the model;
  * random operations from a seed go to both and must agree, kv_verify runs
  * after every one, and a copy of the buffer taken between any two calls

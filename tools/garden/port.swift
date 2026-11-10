@@ -414,17 +414,17 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     let roleWords = ["compositor=", "gateway=", "peer=", "replicator="]
     if spec.options.contains(where: { a in roleWords.contains { a.hasPrefix($0) } }) {
         let initImage = "_build/apps/init.bin"
-        if !FileManager.default.isReadableFile(atPath: initImage) { throw Failure("\(initImage): no such file (did you run build.sh?)") }
+        if !FileManager.default.isReadableFile(atPath: initImage) { throw Failure("\(initImage): no such file (did you run make?)") }
         images += " /garden/" + initImage
         options += " first=\(spec.images.count)"
     }
     for f in ["_build/vzrun.app", "_build/linux/Image", "_build/initramfs.cpio"]
     where !FileManager.default.isReadableFile(atPath: f) {
-        throw Failure("\(f): no such file (did you run build.sh?)")
+        throw Failure("\(f): no such file (did you run make?)")
     }
     var created: String? = nil
     if !FileManager.default.isReadableFile(atPath: instance.storePath) {
-        // A named instance's own store, sparse, as build.sh makes _build/store.img;
+        // A named instance's own store, sparse, as the Makefile makes _build/store.img;
         // said by the caller, since stdout is the server's channel.
         let fd = open(instance.storePath, O_WRONLY | O_CREAT, 0o644)
         if fd < 0 || ftruncate(fd, off_t(8193) * 2_097_152) < 0 { throw Failure("cannot create \(instance.storePath)") }

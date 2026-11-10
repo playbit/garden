@@ -43,8 +43,8 @@ lib/                  code built into more than one program: lib/sha256.c,
                       the content address, into sv and the apps' side of
                       the cell runtime; lib/kv.c, the key-value store
                       (docs/kv.md), into the cell runtime and the Mac test
-                      lib/test/kv_test.c, which build.sh runs
-build.sh              builds everything, nothing else does
+                      lib/test/kv_test.c, which the Makefile runs
+Makefile              builds everything, nothing else does
 docs/                 maintained documentation and measurements
 tools/                scripts and procedures; tools/agent-code-review.md is how a
                       change is reviewed
@@ -100,7 +100,7 @@ The supervisor and the cell runtime follow TigerBeetle's
 which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
 
 - **Tiers.** Tier A: `abi/`, `sv/`, `cell/` (a violated invariant means a cell
-  escapes, data is corrupted, or authority is bypassed). Tier B: `build.sh`,
+  escapes, data is corrupted, or authority is bypassed). Tier B: the `Makefile`,
   `docs/`, tooling. Tier C and exempt: `apps/` and examples; write those in
   plain idiomatic code without assertions or limits added just to satisfy this
   section.
@@ -129,19 +129,19 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
    patches.
 3. **Minimal patch.** Apply KISS, YAGNI and the rule of three explicitly.
 4. **Test.** The test is running it: build, run `apps/hello` on the Garden
-   image (`./build.sh` then `./run.sh _build/apps/hello.bin`; and on the Pi
+   image (`make` then `./run.sh _build/apps/hello.bin`; and on the Pi
    when available), check the acceptance criteria in docs/project.md.
    Add a test only when the confidence gained justifies its ongoing cost; a
    deliberate-fault app is a test, a unit-test framework is not (yet). Remove
    obsolete tests when removing behavior. Do not add tests whose only purpose
    is to keep deleted code absent.
 5. **Incremental.** The program works at every step. A change that leaves
-   `./build.sh` or `apps/hello` broken is not done.
+   `make` or `apps/hello` broken is not done.
 6. **Version control.**
    - Commit messages state what changed and why in plain language.
    - Put the URI of the agent chat used for the change in every PR
      description as inline code.
-   - Before committing, `./build.sh` passes with `-Werror` and `apps/hello`
+   - Before committing, `make` passes with `-Werror` and `apps/hello`
      runs. Before pushing or opening a PR, every failure is fixed.
    - Serialize git index writes: never run `git add`, `git commit`, `git rm`,
      `git mv` or similar in parallel.
@@ -183,7 +183,7 @@ Mac; nothing compiles on the OS itself for now. There is no distribution
 anywhere: no packages, no init system, no shell inside the image.
 
 - **Mac (M3 or later, macOS 15 or later).** The dev loop is two commands:
-  `./build.sh` builds everything, and `./run.sh _build/apps/hello.bin` boots
+  `make` builds everything, and `./run.sh _build/apps/hello.bin` boots
   the image with this repository shared over virtio-fs as `garden` and has
   `sv` run the images from the share (`tools/run.sh` does both). A run ends
   when `sv` powers the VM off, and the result of a run is what was printed:
@@ -191,7 +191,7 @@ anywhere: no packages, no init system, no shell inside the image.
   the console.
   - `linux/build.sh` builds the kernel (`_build/linux/Image`) from the
     stable tarball with `linux/garden.config` on top of `tinyconfig`, on a
-    case-sensitive volume it creates under `_build/`. `./build.sh` runs it
+    case-sensitive volume it creates under `_build/`. `make` runs it
     when the kernel is missing or the configuration changed, writes
     `_build/initramfs.cpio` (`sv` as `/init`, the images under `/apps`, the
     `/garden` mount point, a static `/dev/console`; `sv` mounts devtmpfs on
@@ -227,24 +227,31 @@ anywhere: no packages, no init system, no shell inside the image.
   pages and has KVM. `sv` ran there as a normal process in M0; since M2
   step 4 it refuses to run cells without a store, because every cell gets
   a heap. The Pi gets a device path with its own milestone.
-- **Build:** `./build.sh`, anywhere clang and lld are installed. It produces
+- **Build:** `make`, anywhere clang, lld and GNU make 4 are installed
+  (`gmake` from Homebrew on a Mac whose `make` is the system's 3.81,
+  which the `Makefile` refuses, section 5). It produces
   `_build/sv` (`sv/` is the source directory, so the binary cannot be `./sv`)
-  and `_build/apps/<name>.bin`; on macOS also the initramfs and `vzrun`. No make,
-  cmake or cargo of ours (the kernel's own build uses GNU make).
-  `./build.sh apps/<name>.c` (or `apps/<name>.g`) builds that one image
-  and nothing else, with the full build's flags and link, the runtime
-  objects and the compiler as the full build left them: a tenth of a
-  second where the full build takes tens, touching neither `sv`, the
-  initramfs, `vzrun`, `garden`, the kernel nor the store, so it is safe
-  beside a running instance or a serving `garden mcp`. A source that is
-  not there is an error; so is a change under `cell/`, `lib/` or `lang/`
-  since the full build, which the form refuses to stand in for. The
+  and `_build/apps/<name>.bin`; on macOS also the initramfs and `vzrun`.
+  One `Makefile`, no cmake or cargo. It rebuilds what is out of date:
+  every object lists the headers it read and the `Makefile` itself, so a
+  build after no change runs the formatter and nothing else, and
+  `make -j` is safe. `make build` is the same without the formatter.
+  `make _build/apps/<name>.bin` (`<name>.g.bin` for `apps/<name>.g`)
+  builds that one image and nothing it does not need, by the whole
+  build's rules: a tenth of a second where the whole build takes tens,
+  touching neither `sv`, the initramfs, `vzrun`, `garden`, the kernel
+  nor the store, so it is safe beside a running instance or a serving
+  `garden mcp`. An image with no source is an error. What the image
+  needs of `cell/`, `lib/` or `lang/` and changed since it was built is
+  rebuilt first, the store's tests or the compiler and its tests with
+  it, twenty seconds once for the compiler; the other images wait for
+  the whole build. The
   image is what a run reads: `garden load` and the boot of an image on
   the share both take `_build/apps/<name>.bin` from the Mac, so no
   reboot and no initramfs follow a per-app build; the initramfs holds
   the images only for the shipped form without a share. The formatter
-  is the full build's.
-- **Run:** `./run.sh _build/apps/hello.bin` on the Mac, after `./build.sh`.
+  is the whole build's.
+- **Run:** `./run.sh _build/apps/hello.bin` on the Mac, after `make`.
   Several images run as several cells: `./run.sh _build/apps/hello.bin
   _build/apps/wait.bin`. The other tests: `apps/fault` (a fault record, the
   run ends), `apps/memory` (a Memory object created, mapped, written and
@@ -506,7 +513,7 @@ anywhere: no packages, no init system, no shell inside the image.
 - **Measure:** `apps/hello` prints the synchronous and batched round-trip
   numbers. Record them per section 2.5, naming the Garden image as the host
   and the kernel's page size (4 KiB on the Mac; the Pi uses 16 KiB).
-- **The store's test:** `./build.sh` builds `_build/kvtest` from `lib/kv.c`
+- **The store's test:** `make` builds `_build/kvtest` from `lib/kv.c`
   and `lib/test/kv_test.c` with the host clang under ASan and UBSan and
   runs it on every build: the model test of docs/kv.md 6, eight seeds of
   2,000 operations each against a sorted array, with readers across
@@ -519,7 +526,7 @@ anywhere: no packages, no init system, no shell inside the image.
   stores in one process pulled both ways through a pipe that fragments
   the bytes, the snapshot, the refusals and hostile frames; a library
   that fails any of them builds no app.
-- **The app language:** `./build.sh` also builds `_build/lang` from `lang/`
+- **The app language:** `make` also builds `_build/lang` from `lang/`
   with the host clang and runs `lang/test.sh`, whose programs in
   `lang/test/` and the examples in `docs/lang.md` say what `lang fmt`,
   `lang check` and `lang build` must do, the C of every clean program
@@ -585,10 +592,16 @@ can read in one sitting to a dependency.
   and to be replaced by tools we build ourselves. All on the Mac, all
   checked up front by the script that needs them, which names the package
   when one is missing:
-  - For the kernel (`linux/build.sh`): GNU make and GNU sed from Homebrew
-    (`make`, `gnu-sed`; macOS ships make 3.81 where the kernel needs 4, and
-    the kernel's `arch/arm64/tools/gen-kernel-hwcaps.sh` uses GNU sed's `\+`,
-    which BSD sed turns into a silently wrong header); flex and bison as
+  - For everything (`Makefile`): GNU make 4 from Homebrew (`make`, which
+    installs it as `gmake`, and as `make` under
+    `/opt/homebrew/opt/make/libexec/gnubin`). macOS ships make 3.81, which
+    compares file times in whole seconds: a source edited in the second
+    its image was built is not rebuilt, and nothing says so. The
+    `Makefile` refuses it by version.
+  - For the kernel (`linux/build.sh`): the same GNU make, which the
+    kernel needs too, and GNU sed from Homebrew (`gnu-sed`; the kernel's
+    `arch/arm64/tools/gen-kernel-hwcaps.sh` uses GNU sed's `\+`, which
+    BSD sed turns into a silently wrong header); flex and bison as
     shipped with the Xcode Command Line Tools; `curl`, `shasum` and
     `hdiutil` from macOS. Homebrew LLVM ships lld as its own formula
     (`lld`), which has to be the same version: a `brew upgrade` of one
@@ -598,7 +611,7 @@ can read in one sitting to a dependency.
     few names it lacks (the tree's `include/uapi` is on `HOSTCFLAGS` for
     it), plus four host-only defines explained in the script. No patch to
     the kernel.
-  - For the VZ runner (`build.sh`): `swiftc` and `codesign` from the Xcode
+  - For the VZ runner and `garden` (`Makefile`): `swiftc` and `codesign` from the Xcode
     Command Line Tools.
   - Nothing else.
 - The cell runtime is compiled with `-mgeneral-regs-only`; apps may use SIMD.
