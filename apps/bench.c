@@ -10,8 +10,12 @@
 
 #define SAY(s)      cell_write(s, sizeof s - 1)
 #define BLOCK_WORDS (SYS_BLOCK_SIZE / 8)
-#define SMALL       32  /* blocks: 64 MiB, SYS_MEMORY_POOL_SIZE */
+#define SMALL       32  /* blocks: 64 MiB */
 #define LARGE       256 /* blocks: 512 MiB */
+/* The Memory object the small space is compared with: its size. Not the
+ * whole pool, which no cell can have: its own image is in it (sv/cell.c,
+ * cell_image_load). */
+#define MEMORY_SIZE (SMALL * SYS_BLOCK_SIZE)
 
 static void put_u64(uint64_t v) {
     char     buf[20];
@@ -101,13 +105,13 @@ void cell_main(const struct sys_boot_info* boot) {
 
     /* 64 MiB through a Memory object, then through a space whose windows
      * are closed: the same loop, plus one exit per block. */
-    int64_t   mem = cell_mem_create(SYS_MEMORY_POOL_SIZE);
+    int64_t   mem = cell_mem_create(MEMORY_SIZE);
     uint64_t* m = cell_mem_map(mem, NULL);
     if (mem <= 0 || m == NULL) {
-        fail("a Memory object of the whole pool");
+        fail("a Memory object of 64 MiB");
     }
     SAY("bench: fill 64 MiB, a Memory object: ");
-    put_us(fill(m, SMALL * BLOCK_WORDS, 1));
+    put_us(fill(m, MEMORY_SIZE / 8, 1));
     t0 = cell_ticks();
     uint64_t* s = cell_space_map(small, 0, SMALL);
     if (s == NULL) {
