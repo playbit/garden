@@ -209,14 +209,15 @@ exception never waives a review the person or another procedure asked for.
 Commit everything first; the reviewer reads a head, not a working tree, and
 you change nothing on the branch until it has reported. Launch an agent that
 did not write the change and has none of this conversation: a fresh agent,
-never a fork (in Claude Code, the Agent tool's general-purpose type),
-at high reasoning effort. Give it the PR URL or the branch,
-the base and head commits, the worktree it may use or the instruction to
-make one, the intended behaviour, the milestone and acceptance criterion the
-change serves, and the scope. Ask for section 2, local only: findings and
-coverage returned to you, each with the reviewed head, `file:line`, the
-failure scenario, the evidence and the verdict; nothing posted, nothing
-edited, nothing approved. Let it form its own conclusions from the code.
+never a fork (in Claude Code, the Agent tool's general-purpose type), at the
+reasoning effort the tool names `high`, not a higher one (`xhigh`, `max`).
+Give it the PR URL or the branch, the base and head commits, the worktree it
+may use or the instruction to make one, the intended behaviour, the
+milestone and acceptance criterion the change serves, and the scope. Ask for
+section 2, local only: findings and coverage returned to you, each with the
+reviewed head, `file:line`, the failure scenario, the evidence and the
+verdict; nothing posted, nothing edited, nothing approved. Let it form its
+own conclusions from the code.
 
 Wait for it to finish; launching it is not completion. If no independent
 agent can be launched, report the missing review as a blocker. Do not call a
