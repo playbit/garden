@@ -1,8 +1,7 @@
 # K3: sync between Gardens
 
-Status: K3 done, 2026-11-08, in the four steps of section 8. First
-version 2026-11-08, after K2 (docs/kvt.md, done 2026-11-08). It replaces the K3 direction of docs/kv.md 7 and
-settles the open question of docs/concurrency.md 9 on where the sync
+Status: K3 built. It is the K3 of docs/kv.md 7 and settles the open
+question of docs/concurrency.md 9 on where the sync
 engine runs. The normative design is docs/concurrency.md 5.1 (replicated
 data, not execution: the same program on every device, each cell running
 locally, persistent objects converging by sync) and docs/m6.md 2 (a port
@@ -99,13 +98,13 @@ flowchart LR
   milestone. The cells and `sv` are the same in every case.
 - **A session** is a pull: the puller asks for the sender's root, then for
   the members of every node whose subtree it cannot prove equal to its
-  own, level by level, and merge-joins the leaves it receives with its
-  own in the span each remote chunk covers; every difference goes to
-  last-writer-wins and a winner from the sender is written with its own
-  clock, as `kvt_merge` writes (docs/kvt.md 4). `BYE` ends it; the
-  puller commits. The sender answers from one read snapshot for the whole
-  session, so the tree it describes is one tree. Both ways is two
-  sessions, one after the other; the app decides when to pull.
+  own, level by level, and looks up every leaf it receives in its own
+  tree; every difference goes to last-writer-wins and a winner from the
+  sender is written with its own clock, as `kvt_merge` writes (docs/kvt.md
+  4). `BYE` ends it; the puller commits. The sender answers from one read
+  snapshot for the whole session, so the tree it describes is one tree.
+  Both ways is two sessions, one after the other; the app decides when to
+  pull.
 - **Identity.** A tree is the same tree on two Gardens when its meta
   entry's hash key is the same; the puller's first frame carries a
   fingerprint of its key, and a sender whose key differs refuses. A
@@ -119,10 +118,10 @@ flowchart LR
   it where the puller cannot write: another cell's store.
 - **Work.** A node the puller has with the same hash and the same extent
   as the sender's is a subtree proved identical and skipped; every other
-  remote node's members are fetched. Remote chunks partition the key
-  space, so every local-only key falls inside some fetched span and is
-  seen at the leaves, which is why the walk is driven by the sender's
-  nodes and not merge-joined at the branches as `kvt_diff` is. Bytes and
+  remote node's members are fetched. A pull never removes what only the
+  puller has, so a local-only key needs no visit, which is why the walk
+  is driven by the sender's nodes and not merge-joined at the branches
+  as `kvt_diff` is. Bytes and
   round trips are proportional to the differing chunks and the levels
   above them. An empty puller gets every leaf streamed in one answer.
 
@@ -165,7 +164,7 @@ sequenceDiagram
   loop every remote node not proved equal, top level down
     P->>S: NODES: level, key
     S-->>P: MEMBERS: the chunk's members, MORE-chained
-    Note over P: branches: compare each with the local node at its key#59; leaves: merge-join with the local leaves in the chunk's span#59; winners written with their clocks
+    Note over P: branches: compare each with the local node at its key#59; leaves: each looked up in the local tree#59; winners written with their clocks
   end
   P->>S: BYE
   Note over P: kvt_commit#59; the app's cell_commit
@@ -182,20 +181,20 @@ sequenceDiagram
   applied, and aborts it otherwise. A frame malformed, a key that is not
   the sender's, a member out of order, a level that is not the one asked
   for: the error, the writer aborted, `ERROR` to send.
-- **The walk** is a frame per level on a stack of `KVT_LEVELS_MAX` + 1: the
-  remote node whose members are being read (its key and its extent, the
-  next remote key at that level or the parent span's end), a local cursor
-  on the committed tree at the members' level, and the member at hand.
-  At a branch level, each member is compared with the local node at the
-  same key: the same hash and the same extent (the next member's key is
-  the next local node's key) is skipped; anything else is a `NODES`
-  request for it and a frame below. A member is handled once its
-  successor is in hand, so a `MORE` boundary waits for the next frame. At
-  level 0 the members are merge-joined with the local leaves in the
-  remote chunk's span, and every difference is decided as `kvt_merge`
-  decides: the higher clock, an entry over none, the higher hash at a tie;
-  a winner from the sender is `kvt_put_clocked` into the writer. One
-  request is outstanding at a time; the requests are depth first.
+- **The walk** is a frame per level on a stack of `KVT_LEVELS_MAX` + 1:
+  the remote node whose members are being read (its key and its extent,
+  the next remote key at that level or the parent span's end), the members
+  in hand, and the member at hand. At a branch level, each member is
+  compared with the local node at the same key: the same hash and the same
+  extent (the next member's key is the next local node's key) is skipped;
+  anything else is a `NODES` request for it and a frame below. A member is
+  handled once its successor is in hand, so a `MORE` boundary waits for
+  the next frame. At level 0 each member is looked up in the committed
+  local tree with `kvt_get`, and every difference is decided as
+  `kvt_merge` decides: the higher clock, an entry over none, the higher
+  hash at a tie; a winner from the sender is `kvt_put_clocked` into the
+  writer. One request is outstanding at a time; the requests are depth
+  first.
 - **The snapshot.** A puller with an empty tree, or none, says so in
   `PULL`; the sender answers SNAPSHOT and streams every leaf as `LEAVES`,
   which the puller writes one by one, adopting the sender's key and branch
@@ -254,19 +253,18 @@ end, since one session at a time is the rule.
   between two alike. The next boot does it again on top. With
   `tools/corrupt.sh` nothing new: a pull is a transaction of the store
   like any other.
-- **`sv`**: `peer=<cell>` as `gateway=`, read by init; sv/port.c, sv/agent.c
-  generalized to a port per purpose, the agent's and the peer's, each a
-  Channel; a port whose endpoint's last RECV capability has gone reads no
-  further (docs/mailbox.md 13, decision 18). `vzrun
-  peer=<socket>`: port 2 and its socket. `garden link <a> <b>`: the copy
-  loop; `garden boot` passes `peer=<cell>` to `sv`, asks `vzrun` for
-  the port at every boot (a root of the boot space may name a
-  replicator, and a restart keeps `vzrun`'s devices), and gives a named
-  instance a store image of its own,
+- **`sv`**: `peer=<cell>` as `gateway=`, read by init; sv/port.c, a port
+  per purpose, the agent's and the peer's, each a Channel; a port whose
+  endpoint's last RECV capability has gone reads no further
+  (docs/mailbox.md 13, decision 18). `vzrun peer=<socket>`: port 2 and its
+  socket. `garden link <a> <b>`: the copy loop; `garden boot` passes
+  `peer=<cell>` to `sv`, asks `vzrun` for the port at every boot (a root
+  of the boot space may name a replicator, and a restart keeps `vzrun`'s
+  devices), and gives a named instance a store image of its own,
   `_build/<name>.store.img`, since two Gardens cannot share one. The
-  store's superblock gains an **identity**, 16 random bytes drawn at
-  format (docs/store.md), which every cell's boot info carries and the
-  replica id mixes in. No new op.
+  store's superblock has an **identity**, 16 random bytes drawn at format
+  (docs/store.md), which every cell's boot info carries and the replica id
+  mixes in. No new op.
 
 ## 6) Programs
 
@@ -312,64 +310,28 @@ end, since one session at a time is the rule.
 
 ## 8) Order of work
 
+The steps it was built in, which docs/measurements.md names by number.
+
 1. `lib/kvts.h` and `lib/kvts.c`: the frames, the server, the puller's
-   walk and the snapshot; `lib/test/kvts_test.c`; the `Makefile`. Observable:
-   acceptance 1. Done 2026-11-08. Two things the test found. A chunk's
-   members come in frames of `KVTS_MEMBERS_MAX`, and the puller descends
-   into a member before it has the chunk whole, since holding a chunk
-   would not be bounded; so the server keeps a stack of streams, one per
-   level like the puller's frames: a `NODES` during a stream pushes
-   another, and `NEXT` resumes the one on top once the inner one is sent.
-   And an empty puller whose sender is empty too gets SAME, not a
-   snapshot of nothing. The protocol gained `NEXT` (8) for the flow
-   control the stack needs. The leaves of a pull are decided by point
+   walk and the snapshot; `lib/test/kvts_test.c`; the `Makefile`;
+   acceptance 1. An empty puller whose sender is empty too gets SAME, not
+   a snapshot of nothing. The leaves of a pull are decided by point
    lookups, not a merge-join: a pull never removes what only the puller
-   has. Six seeds at branch factors 2, 4 and 32, fragments of 1, 17 and
-   4,096 bytes, a hundred sessions, two hundred rounds of hostile bytes,
-   in 2.6 s under the sanitizers. Ten thousand entries ten apart pull in
-   5 frames and 9.5 KB, a thousand apart in 38 frames and 105 KB, the
-   snapshot in 2 frames and 950 KB.
-2. `apps/kvsync` over the boot Channel between two cells. Observable:
-   acceptance 2. Done 2026-11-08. The two cells are one image with
-   `fork=1`, so the second runs on forks of the heap and the store and the
-   two stores are two, under the same key once the higher side has
-   adopted it. Each side says HELLO with the replica id its store's id
-   gives it; the lower makes its root a tree when it is none, writes its
-   entries and serves, the higher pulls, adopts, writes and serves, the
-   lower pulls back; both exchange their root hashes, which agree, over 6
+   has.
+2. `apps/kvsync` over the boot Channel between two cells; acceptance 2.
+   The two cells are one image with `fork=1`, so the second runs on forks
+   of the heap and the store and the two stores are two, under the same
+   key once the higher side has adopted it. The root hash is over 6
    entries on the first boot and more on each after, since the heap's
    boot count commits with the store. The fork is new on every boot, a
    copy of the first cell's store at that moment with a new id, so the
    second side is a fresh replica each time, which is the harder case.
 3. `vzrun peer=`, `sv` `peer=` and the peer Channel, `garden link`; two
-   Gardens. Observable: acceptance 3. Done 2026-11-08. Two things the
-   step settled. The peer Channel is the cell's boot capability, not a
-   boot message: apps/kvsync ran unchanged from step 2 and `cell/sys.h`
-   gained no kind (decision 10). And two Gardens running one image
-   derived one replica id from one store id, so the store got an
-   identity, 16 random bytes in its superblock, drawn at format or at
-   the first open of a store from before, which the boot info carries
-   and the replica id mixes in; the tree key stays the store id's alone,
-   so the two Gardens hold one tree (decision 11). sv/agent.c became
-   sv/port.c, a port per purpose; a port whose cell has exited reads no
-   further; the boot Channel between cells 0 and 1 is not made when
-   either holds a role's capability (it would have replaced the
-   gateway's boot endpoint). `vzrun`'s peer bridge holds the guest's
-   bytes until a link comes, where the agent's drops them. `garden boot`
-   gives a named instance its own store image. Two Gardens, `garden link
-   a b`: one hash over 6 entries in 24 ms on the first boot, 650 and 449
-   bytes each way; over 12 in 25 ms on the second, 1,192 and 911.
-4. The measurements, AGENTS.md, docs/concurrency.md 5.1 and 9.
-   Observable: acceptance 4 and 5. Done 2026-11-08. `apps/kvsyncbench`
-   gives the numbers and docs/measurements.md "K3 step 4" has them: the
-   snapshot of 10,000 entries in 2 frames and 850 KB, 154 ms over the
-   boot Channel and 163 ms through `garden link`; 10 apart in 6 frames,
-   9 KB and 1.0 ms, 1,000 apart in 45 frames, 96 KB and 25 ms, the link
-   adding about 80 µs to a round trip. `apps/hello`, the K1 and K2 apps,
-   `apps/gateway` and `garden`'s commands run as before.
-
-Each step builds and runs `apps/hello`. `cell/sys.h`'s new boot message
-and `sv`'s port code are high blast radius and get human review.
+   Gardens; acceptance 3. The boot Channel between cells 0 and 1 is not
+   made when either holds a role's capability (it would replace the
+   gateway's boot endpoint).
+4. The measurements, AGENTS.md, docs/concurrency.md 5.1 and 9;
+   acceptance 4 and 5.
 
 Later, not in K3: a **replicator cell** that holds the peer Channel and
 syncs every tree store of the Garden, whether its owner runs or not,
@@ -382,7 +344,7 @@ lease for raw spaces; the Pi's transport.
 
 ## 9) Decisions
 
-Proposed 2026-11-08. What else was considered is in parentheses.
+What else was considered is in parentheses.
 
 1. **A Channel is the stream, a console port carries it, `vzrun` bridges
    it to a socket, `garden` joins two.** It is docs/m6.md 2's port a
@@ -401,8 +363,8 @@ Proposed 2026-11-08. What else was considered is in parentheses.
    fresh Garden.)
 3. **The engine runs in the owning cell.** The cell has the tree, the
    Channel and the clock; `sv` stays bytes. (In `sv`: it would parse the
-   tree. A replicator cell: it needs a reader in another cell, which the
-   store does not have yet; section 8.)
+   tree. A replicator cell: it needs a reader in another cell, which came
+   with K4, docs/kvr.md 2; section 8.)
 4. **One session at a time on a Channel; both ways is two sessions.**
    Frames need no role tag and the two state machines stay simple. (Two
    sessions interleaved on one stream, with a role in every frame.)
@@ -415,9 +377,9 @@ Proposed 2026-11-08. What else was considered is in parentheses.
    difference again. (A journal of what arrived, kvdb's `PreparedSync`:
    a second buffer to bound, for connections that drop often, which a
    Unix socket on one Mac does not.)
-7. **The walk is driven by the sender's nodes.** Remote chunks partition
-   the key space, so every local-only key is seen inside some fetched
-   span, and no branch-level merge-join is needed over a wire. (A two-sided
+7. **The walk is driven by the sender's nodes.** A pull never removes
+   what only the puller has, so a local-only key needs no visit, and no
+   branch-level merge-join is needed over a wire. (A two-sided
    walk as `kvt_diff`'s: it would need the sender's previous node's
    members whenever the puller has a node the sender lacks.)
 8. **One request outstanding at a time, depth first.** The state is one
@@ -443,8 +405,8 @@ Proposed 2026-11-08. What else was considered is in parentheses.
     `cell_store_tree_key` would lie. A random id per boot: the clocks
     would name a different replica every boot.)
 
-Settled in step 2: the lower replica id serves first and the higher pulls
-first, so that two Gardens that find each other sync without being told
-who starts. Settled in step 3: `garden link` to an instance whose socket
-has no listener fails at once, by the socket's refusal. Open: whether a
-pull should run on every message from the peer or on a timer.
+The lower replica id serves first and the higher pulls first, so that two
+Gardens that find each other sync without being told who starts.
+`garden link` to an instance whose socket has no listener fails at once,
+by the socket's refusal. Open: whether a pull should run on every message
+from the peer or on a timer.

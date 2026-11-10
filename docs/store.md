@@ -12,10 +12,10 @@ which the cell runtime writes, the key-value store's pages, which
 writes, and the boot space's slots, which `apps/init.c` writes and `sv`
 reads and counts the attempts of.
 
-Version 2 replaced version 1 under K5 (2026-11-09), before anyone kept
-data in a store: a version 1 superblock is refused at open with a message
-naming the image, and there is no converter (docs/revisions.md decision
-6). Version 1's shapes are in this file's history, not here.
+Version 2 replaced version 1 before anyone kept data in a store: a
+version 1 superblock is refused at open with a message naming the image,
+and there is no converter (docs/revisions.md decision 6). Version 1's
+shapes are in this file's history, not here.
 
 All integers are little-endian. Sizes are bytes unless the name says
 otherwise. A hash is SHA-256, 32 bytes. A **page** is 4,096 bytes; a

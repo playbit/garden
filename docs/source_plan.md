@@ -1,28 +1,28 @@
 # Implementing the source graph and boot by hash
 
-Status: plan, 2026-11-09; S1 and S2 done 2026-11-10. The design is
-[docs/source.md](source.md); this file is the order it gets built in and
-where each step stands. A step is one pull request. A step that changes
-`cell/sys.h`, `sv` or a stored format settles its shapes and numbers in
-a note in its pull request before any code, as docs/m1.md did for M1.
-Like the specification, this file is here while its steps land and
-goes with the last step, G4.
+Status: plan; S1, S2 and S3 are built, the L and G steps are not. The
+design is [docs/source.md](source.md); this file is the order it gets
+built in and where each step stands. A step is one pull request. A step
+that changes `cell/sys.h`, `sv` or a stored format settles its shapes
+and numbers in a note in its pull request before any code, as docs/m1.md
+did for M1. Like the specification, this file is here while its steps
+land and goes with the last step, G4.
 
 ## Where it stands
 
-| step | what | needs | state | pull request |
-|---|---|---|---|---|
-| S1 | init holds the roles | | done | [rsms/garden#41](https://github.com/rsms/garden/pull/41) |
-| S2 | the image cache and start by hash | S1 | done | [rsms/garden#48](https://github.com/rsms/garden/pull/48), and what its reviews found in [#50](https://github.com/rsms/garden/pull/50), [#53](https://github.com/rsms/garden/pull/53) and [#55](https://github.com/rsms/garden/pull/55); in `lib/kv.c`, [#47](https://github.com/rsms/garden/pull/47) and [#49](https://github.com/rsms/garden/pull/49) |
-| S3 | the boot space, restart and the way back | S2 | done | [rsms/garden#64](https://github.com/rsms/garden/pull/64) |
-| L1 | namespaces and files | | not started | |
-| L2 | the two hashes | L1 | not started | |
-| L3 | the graph on the Mac | L2 | not started | |
-| L4 | merge | L3 | not started | |
-| G1 | the source cell | L3, S1 | not started | |
-| G2 | building through the host | G1, S2 | not started | |
-| G3 | the loop, end to end | G2, S3, L4 | not started | |
-| G4 | the root function in the language | G3 (lang_plan.md A7 is done) | not started | |
+| step | what | needs | state |
+|---|---|---|---|
+| S1 | init holds the roles | | done |
+| S2 | the image cache and start by hash | S1 | done |
+| S3 | the boot space, restart and the way back | S2 | done |
+| L1 | namespaces and files | | not started |
+| L2 | the two hashes | L1 | not started |
+| L3 | the graph on the Mac | L2 | not started |
+| L4 | merge | L3 | not started |
+| G1 | the source cell | L3, S1 | not started |
+| G2 | building through the host | G1, S2 | not started |
+| G3 | the loop, end to end | G2, S3, L4 | not started |
+| G4 | the root function in the language | G3 (lang_plan.md A7 is done) | not started |
 
 ```mermaid
 flowchart LR
@@ -52,7 +52,11 @@ the goal's second statement, and is the last step.
 Each is an afternoon, and each can overturn part of the design.
 
 - **Before S3:** `sv` executing itself as PID 1 with a display and the
-  console ports open. Whether the devices reopen, and how long it takes.
+  console ports open. On the memory display the devices reopen: the
+  next life's first line comes 28 to 39 ms after the decision, its
+  compositor's first frame 72 to 84 ms (docs/measurements.md, S3).
+  `display=1` is not tried, and a run that made a GPU ring powers off
+  where it would restart (`sv/main.c`).
 - **Before G1:** `lang` built freestanding and run in a cell on
   `apps/clicker.g`'s source held in memory. Whether its arenas fit a
   cell's 64 MiB and what the shim for its C library comes to.

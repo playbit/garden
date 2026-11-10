@@ -1,23 +1,22 @@
 # The Garden app language
 
-Status: sketch, 2026-11-06. The language's working name is glang; the
-tool is `lang/`, built to `_build/lang`, and a source file ends in `.g`.
-The front end, the renderer, the checker, the memory model's checks, the
-C emission of everything fixed-size and of the growable values on their
-data stacks, the coroutines and channels inside a cell, with their
-single-owner handles and the stacks each coroutine owns, the boot
-channel with the forms over bytes, named constants and the zero defaults
-of a named construction, and channels, capabilities and `spawn` across
-cells exist (lang_plan.md A1 to A7): `apps/hello.g`, `apps/tree.g`,
-`apps/memory.g`, `apps/clicker.g`, `apps/ping.g` and `apps/readonly.g`
-run beside their C twins, `apps/fetch.g` and `apps/pingpong.g` are
-coroutines in one cell, and `apps/actors.g` and `apps/ask.g` with
-`apps/answer.g` are cells that talk. docs/project.md
-section 7 keeps the app language open until
-there is a second app; this is what that language is if it is ours. This
-file states the language; the measurements and the reasons behind each
-choice are in [docs/lang_research.md](lang_research.md), and the order in
-which it gets built is in [docs/lang_plan.md](lang_plan.md).
+Status: built through lang_plan.md A7; A8 to A10 are not. The language's
+working name is glang; the tool is `lang/`, built to `_build/lang`, and a
+source file ends in `.g`. The front end, the renderer, the checker, the
+memory model's checks, the C emission of everything fixed-size and of the
+growable values on their data stacks, the coroutines and channels inside a
+cell, with their single-owner handles and the stacks each coroutine owns,
+the boot channel with the forms over bytes, named constants and the zero
+defaults of a named construction, and channels, capabilities and `spawn`
+across cells exist: `apps/hello.g`, `apps/tree.g`, `apps/memory.g`,
+`apps/clicker.g`, `apps/ping.g` and `apps/readonly.g` run beside their C
+twins, `apps/fetch.g` and `apps/pingpong.g` are coroutines in one cell,
+and `apps/actors.g` and `apps/ask.g` with `apps/answer.g` are cells that
+talk. docs/project.md section 7 makes it the app language: new apps are
+written in it, and the C apps stay beside their twins until it is stable.
+This file states the language; the measurements and the reasons behind
+each choice are in [docs/lang_research.md](lang_research.md), and the
+order in which it gets built is in [docs/lang_plan.md](lang_plan.md).
 
 ## 1) Principles
 
@@ -401,7 +400,7 @@ flowchart TB
     SN["stack k at 4 + 2k GiB, k < 64"]
   end
   subgraph high["TTBR1, persistent: 2 MiB blocks mapped where the runtime chooses (docs/m2.md)"]
-    P0["persist doc#59; a stack whose pages are one blob: a header block and data blocks back to back"]
+    P0["persist doc#59; a stack whose pages are one space: a header block and data blocks back to back"]
   end
   RAM -- "page pool backs" --> S0
   RAM -- "page pool backs" --> S1
@@ -415,18 +414,16 @@ flowchart TB
   with RAM's attributes and execute never, through one level-2 table per
   stack, a constant of the level-1 table pointing at a zero table in
   `.bss`, and level-3 tables taken from the pool as needed, the pattern
-  `cell/mmu_window.c` already uses to install 4 KiB pages at run time.
-  Built in B1 (lang_plan.md), with the reasons in
-  [docs/stacks.md](stacks.md); the constants are `SYS_DATA_STACK_*` in
-  `cell/sys.h`.
+  `cell/mmu_window.c` already uses to install 4 KiB pages at run time. The
+  reasons are in [docs/stacks.md](stacks.md); the constants are
+  `SYS_DATA_STACK_*` in `cell/sys.h`.
 - **Growth is a stage-1 fault handled inside the cell.** Generated code
   writes past a value's length and adds one, which moves the stack's top,
-  with no check. The first touch of an
-  unmapped page takes the synchronous exception from the current EL to
-  `cell/vectors.S`, which ended the cell on every exception before B1.
-  Now, when `ESR_EL1` says Data Abort from the current EL with a
-  translation fault at level 2 or 3 and `FAR_EL1` is in a declared
-  stack's usable GiB, it takes a page from the pool (and a level-3 table
+  with no check. The first touch of an unmapped page takes the
+  synchronous exception from the current EL to `cell/vectors.S`. When
+  `ESR_EL1` says Data Abort from the current EL with a translation fault
+  at level 2 or 3 and `FAR_EL1` is in a declared stack's usable GiB, it
+  takes a page from the pool (and a level-3 table
   page if the level-2 entry is invalid), writes the descriptor, `dsb`,
   and `eret` so the instruction retries; the entry goes from invalid to
   valid, so no break-before-make. Anything else, a touch in a guard GiB
@@ -444,7 +441,7 @@ flowchart TB
   move to startup if `sv` pre-populated the memslot, so it does not.
 - **The pool.** Free RAM is the pages from the end of `.bss` up to 1 MiB
   below `SYS_STACK_TOP`, which makes the native stack's size a fixed
-  constant rather than the former minimum; the ring and boot info sit
+  constant; the ring and boot info sit
   above that. A fixed array of page numbers, filled once at start, hands
   pages out one at a time and takes them back on `trim`. One page per
   fault, `SYS_DATA_STACK_PAGES_PER_FAULT`, set by the measurement.
@@ -467,13 +464,13 @@ flowchart TB
   inside the cell, 106 ns on the Mac; a first touch that also faults
   below the cell, about 2 µs per page and 750 µs per 2 MiB block, which
   pre-population would only move; growing by 1 MiB, 23 µs on RAM the cell
-  has touched. In `docs/measurements.md` and docs/stacks.md 7; A5 adds
-  the `vec byte` number over this one. The exception path is this
+  has touched. In `docs/measurements.md` and docs/stacks.md 7. The
+  exception path is this
   design's hot path, and the numbers set the pages-per-fault constant
   to 1.
 - **Stacks are a coroutine's (lang_plan.md A6b).** The stack numbers the
   compiler assigns are relative to a coroutine root's base: `main` and
-  everything it calls directly count from 0, as before, and a root that
+  everything it calls directly count from 0, and a root that
   `go` starts has a need of its own, computed the same way over what it
   calls. `go` takes that many consecutive stacks from the free list and
   the frame keeps the base, so a stack's address is the base plus the
@@ -481,7 +478,7 @@ flowchart TB
   coroutine trims its stacks and returns them, after `await` has copied a
   variable-size result into the awaiter's binding. No two live coroutines
   share a stack, so a variable-size value may live across a suspension
-  point, which section 4 relied on frames to forbid before. The 64 stacks
+  point. The 64 stacks
   bound the static need plus the needs of the coroutines live at once; a
   `go` with no stacks left ends the cell with the root's name and need in
   the message, and the suspension report names each root's need
@@ -496,23 +493,22 @@ flowchart TB
   moves above the IPA space (docs/stacks.md).
 - **Persistent roots.** `persist doc Doc 4;` declares a root whose
   growable parts live on a stack of its own, and that stack's region is a
-  blob of M2 (docs/m2.md section 4): a header block and, here, four data
+  space of M2 (docs/m2.md section 4): a header block and, here, four data
   blocks, 8 MiB, mapped back to back in the high half at an address the
   runtime chooses, so the same root may sit elsewhere next boot. The
-  cell's root block names the blob by id. The count is the root's
-  capacity until a blob can grow, which M2 leaves out; growth past it
-  ends the cell with a message. The sign bit still tells the two halves
-  apart. Three rules that static roots make compile-time checks rather
-  than the debug-build commit scan docs/project.md plans: a value stored into a
-  persistent place may hold no `ref` rooted in the volatile half; links
-  inside persistent data are `link`, offsets within the blob, which is
-  M2's rule for persistent memory, so an object is self-contained bytes
-  that replicate between devices as docs/concurrency.md wants ("addressed
-  by id, not by location"); and no function values exist in data at all,
-  which is the language's structure, not a rule. A reference from one
-  root to another, M2's (id, offset), has no form until an app needs two
-  roots. `commit doc;` is one `COMMIT` of the blob's blocks and the root
-  block.
+  heap's root record names the space by id. The count is the root's
+  capacity; growth past it ends the cell with a message. The sign bit
+  still tells the two halves apart. Three rules that static roots make
+  compile-time checks rather than the debug-build commit scan
+  docs/project.md plans: a value stored into a persistent place may hold
+  no `ref` rooted in the volatile half; links inside persistent data are
+  `link`, offsets within the space, which is M2's rule for persistent
+  memory, so an object is self-contained bytes that replicate between
+  devices as docs/concurrency.md wants ("addressed by id, not by
+  location"); and no function values exist in data at all, which is the
+  language's structure, not a rule. A reference from one root to another,
+  M2's (id, offset), has no form until an app needs two roots. `commit
+  doc;` is one `COMMIT` of the space and the heap.
 - **Messages are flat.** `send` takes a value with no `ref` or `view` at
   any depth (links inside it are fine, since the value is contiguous),
   variable-size values included (section 4 says where the copy goes), and
@@ -549,7 +545,7 @@ flowchart TB
   the compiler demands by name.
 - **One vCPU, no threads.** Concurrency inside a cell is coroutines and
   across cells is actors; section 4.
-- **What the compiler settles (lang_plan.md A3, 2026-11-06).** The rules
+- **What the compiler settles (lang_plan.md A3).** The rules
   above held on every example; these are the choices made where they
   left room, each marked `Decision:` in `lang/stacks.c` and
   `lang/roots.c`. A value is fixed-size, sized (`arr`, `packed`, anything
@@ -563,7 +559,7 @@ flowchart TB
   stacks, never a refusal. A function's variable-size result is left on
   a stack of the callee and the caller copies it into its binding, which
   is what `let` does with a value; building it in the caller's stack in
-  place is an optimization for A5 to measure. An instance's stacks are
+  place is an optimization to measure. An instance's stacks are
   numbered from its base, every callee's base is above everything its
   callers hold at once, and the count is the highest base plus need; a
   fixed-size global is static data, a variable-size one and every
@@ -583,7 +579,7 @@ flowchart TB
   natural alignment, an enum a byte tag then its largest variant, a
   handle 8 bytes, a `link` a 4-byte offset with 0 for `None`, a `view`
   16 bytes.
-- **What the emitter settled (lang_plan.md A5, 2026-11-07),** each marked
+- **What the emitter settled (lang_plan.md A5),** each marked
   `Decision:` in `lang/stacks.c`, `lang/cstack.c` and `lang/cexpr.c`.
   Every element of a `fix`, `arr` or `vec` is fixed-size and a
   variable-size field is its record's or variant's last, so that every
@@ -605,7 +601,7 @@ flowchart TB
   is a pointer to the value on the callee's stack, copied by the caller.
   Every index is still checked: the check costs a tenth of a nanosecond
   per element (docs/measurements.md, "lang A5").
-- **Zero values (lang_plan.md A6d, 2026-11-08).** A named construction
+- **Zero values (lang_plan.md A6d).** A named construction
   gives the fields it does not name their type's zero value, which is the
   type's all-zero bytes when those are a value of the type, marked
   `Decision:` in `lang/const.c` and `lang/cexpr.c`:
@@ -712,10 +708,9 @@ fn worker work rchan int, done wchan int = {
   it, and the name it came from is dead (`E027 Moved`); `clone h` makes
   another holder with the same right, so a second holder is always
   visible in the text. A handle still held at its binding's scope exit
-  drops, newest binding first, and `drop h` drops it early. The rule was
-  already the writable Memory capability's; it now covers every handle,
-  and it is what lets `channel` give two handles and a channel close by
-  count rather than by a `close` word. What the compiler settles
+  drops, newest binding first, and `drop h` drops it early. The rule is
+  what lets `channel` give two handles and a channel close by count
+  rather than by a `close` word. What the compiler settles
   (lang_plan.md A6b, each marked `Decision:` in `lang/roots.c` and
   `lang/emit.c`): a value that holds a handle is a handle for these
   rules, and the handle inside it moves with the whole value, never on
@@ -814,7 +809,7 @@ fn worker work rchan int, done wchan int = {
   `drop` count in the record, a side's last handle drops the capability,
   and a handle that leaves is a `CAP_CLONE` of it, or the capability
   itself when it is the side's last in the cell. `endpoint T`, the
-  cell's boot channel typed (A6c), is such a record from its first use,
+  cell's boot channel typed, is such a record from its first use,
   made of the one capability `sv` gave the cell: a `wchan T` to the peer
   and an `rchan T` from it, whose drops reach nothing, since the Channel
   is the cell's for its life; a C peer's messages are an `arr byte`,
@@ -926,8 +921,8 @@ fn worker work rchan int, done wchan int = {
 Everything is whole-program and deterministic. The checks: roots (no
 reference outlives its root), bounds (every index checked; removing the
 checks a linear fact proves waits for a measurement that finds one worth
-removing, since A5 found the check at a tenth of a nanosecond per
-element), flatness (messages and persistent values), schema (message and
+removing, since the check costs a tenth of a nanosecond per element),
+flatness (messages and persistent values), schema (message and
 root descriptors). `assert` is a fact and a
 check, never an assumption: a model cannot add a fact without paying for
 it at runtime, which is the one defense against models learning to satisfy
@@ -1079,9 +1074,9 @@ first-version goal.
 - A guard page under the native stack needs the RAM identity map split
   into 4 KiB pages around the stack's bottom. It is independent of the
   data stacks and worth doing when that map is next touched.
-- A persistent stack has no growth handler: its blob is mapped whole at
+- A persistent stack has no growth handler: its space is mapped whole at
   open, as M2 maps blocks, and its capacity is declared. Faulting pages of
-  a blob in on first touch is a later optimization, with M2's lazy loading.
+  a space in on first touch is a later optimization, with M2's lazy loading.
 - Whether the canonical rendering should put every statement on its own
   line after all, trading one token a line for the diff readability a
   reviewer wants. The store makes this a renderer flag, not a language

@@ -1,6 +1,6 @@
 # Language research: measurements and reasons
 
-Status: working notes, 2026-11-06. [docs/lang.md](lang.md) states the
+Status: maintained beside [docs/lang.md](lang.md), which states the
 language; this file holds the measurements and the reasoning behind each
 decision so that the statement can stay short. The memory model's prior art
 is goose (`aardappel/goose`, Apache 2.0); its syntax and Rust's are the
@@ -58,11 +58,11 @@ What the pieces show (`o200k` splits `mul(bob: i32` as `mul` `(b` `ob` `:`
    the separator, so a name costs a token per word and only one-word names
    (`Node`, `Rect`, `Event`) are one token.
 
-The canonical rendering (lang.md 2, built in A1 of lang_plan.md) measured
-on the five code examples of lang.md, in the hand-written form the document
-holds, as `lang fmt` renders them (one definition per line up to 100
-columns, else one statement per line), and with every block broken one
-statement per line, the alternative lang.md section 8 leaves open:
+The canonical rendering (lang.md 2) measured on the five code examples
+of lang.md, in the hand-written form the document holds, as `lang fmt`
+renders them (one definition per line up to 100 columns, else one
+statement per line), and with every block broken one statement per line,
+the alternative lang.md section 8 leaves open:
 
 | Form | Lines | `cl100k` | `o200k` |
 |---|---:|---:|---:|
@@ -191,14 +191,11 @@ standard library, and the same convention for apps.
 
 - Anthropic's codec, to settle `int` versus `i32` and `->` versus `=`
   with the real counts.
-- The three stack measurements named in lang.md section 3: one page-in
-  fault, a first touch that also faults at stage 2 with and without
-  pre-population, growing a `vec byte` to 1 MiB.
 
 ## 8) Low-level code: what was weighed
 
-What `cell/` needs that a safe language cannot say, counted in its sources
-on 2026-11-06: `msr`/`mrs` on seven system registers, `dmb`/`dsb`/`isb`
+What `cell/` needs that a safe language cannot say, counted in its
+sources: `msr`/`mrs` on seven system registers, `dmb`/`dsb`/`isb`
 and `tlbi` in four places, `eret` and `wfi`, three volatile pointers at
 constant addresses (ring, doorbell, completion queue), five casts between
 integers and pointers, seven alignment directives (4 KiB tables, the 2 KiB
@@ -232,38 +229,36 @@ is C.
   suspended function would have to keep its data stacks, and each fiber
   would need a block of stack regions of its own; the one-resizable-on-top
   rule cannot hold with two fibers interleaving growth on one stack.
-- **Stackless state machines** (Rust, C#, Kotlin, C++): chosen. The
-  frame is a fixed-size value, and the rule that no growable local lives
-  across a suspension point is the recursion rule the memory model already
-  has. Goose's own coroutine design note reaches the same place for the
-  same reason.
+- **Stackless state machines** (Rust, C#, Kotlin, C++): chosen. The frame
+  is a fixed-size value, and a coroutine's variable-size values live on
+  data stacks that are its own, taken from a free list at `go` (lang.md
+  3), so no two coroutines grow one stack. Goose's own coroutine design
+  note reaches the same place for the same reason.
 - **A marker on suspending functions** (`async`, `suspend`) versus
-  inference: inferred, as the user's sketch has it. The suspension points
+  inference: inferred. The suspension points
   in a body are words, so a reader of the body sees them; a reader of a
   signature does not, and `check` says it. The alternative is one more
-  word per such function. Settled as inferred on 2026-11-06.
+  word per such function.
 - **One channel kind or two.** One: a `chan T` is a capability to an
   `sv` Channel whether its peer is a coroutine in this cell or another
   cell. The cost is a ring op per in-cell message, batched by the
   compiler; an in-cell fast path is an optimization once measured, not a
   second kind with its own rules.
-- **Go's semantics, decided 2026-11-06.** A first draft gave `channel T`
-  two ends, because that is what `CHANNEL_CREATE` makes. Replaced by
-  Go's one shared object with any number of senders and receivers,
-  unbuffered rendezvous or a buffer set at creation, `close`, `range`
-  and `select`, with one difference: a value is copied on send. The
-  reasons: the semantics are the most widely known of any channel
-  model, so every model's prior is right; one object avoids the pairing
-  mistakes of ends; and copying is the memory model's rule anyway. A
-  `transfer` that moves a value's pages without copying is noted for
-  later. The ABI consequence: `sv`'s Channel becomes a mailbox (one
-  queue, N holders, buffer size at creation, a "taken" event), which
-  nothing released depends on yet.
-- **The handles' names, 2026-11-07.** A6b gave a channel two handles
-  (lang.md 4), designed as `tx T` and `rx T` and renamed `wchan T` and
-  `rchan T`, the write end and the read end. A type word always follows
-  a space, and there ` wchan` and ` rchan` are two tokens each in both
-  codecs (` w` `chan`, ` r` `chan`), where ` tx` and ` rx` were one. The
+- **Go's semantics.** Chosen over a `channel T` of two ends, which is what
+  `CHANNEL_CREATE` made: Go's one shared object with any number of senders
+  and receivers, unbuffered rendezvous or a buffer set at creation,
+  closing, `for` over a channel and `select`, with one difference: a value
+  is copied on send. The reasons: the semantics are the most widely known
+  of any channel model, so every model's prior is right; one object avoids
+  the pairing mistakes of ends; and copying is the memory model's rule
+  anyway. A `transfer` that moves a value's pages without copying is noted
+  for later. The ABI consequence: `sv`'s Channel is a mailbox (one queue,
+  N holders, buffer size at creation, a "taken" event).
+- **The handles' names.** A channel's two handles (lang.md 4) are
+  `wchan T` and `rchan T`, the write end and the read end, rather than
+  `tx T` and `rx T`. A type word always follows a space, and there
+  ` wchan` and ` rchan` are two tokens each in both codecs (` w` `chan`,
+  ` r` `chan`), where ` tx` and ` rx` are one. The
   shorter ` wch` and ` rch` are two as well (` w` `ch`, ` r` `ch`); `rch`
   is one token, and `wch` one under `o200k`, only at the start of a text,
   where a type word never stands. So `src rchan int` is 4 tokens against
@@ -279,11 +274,7 @@ is C.
 - **Comments.** `--` and `//` both cost one token; `--` is the sketch's
   convention and the language has no `--` operator, so the only cost is a
   space in `a - -b`.
-- **Backpressure.** `MSG_SEND` returns `SYS_E_FULL` and nothing in `sv`
-  waits; the ABI has no event for an endpoint being drained. A suspended
-  `send` therefore retries when the scheduler next runs on any event.
-  Correct, not exact; an event would fix it.
-- **Shared persistent memory between a cell and the one it spawns** was
-  the sketch's intent and is the one data race the model would allow.
-  Taken out: a spawned cell gets what it is passed, and write rights to
-  an object are exclusive, which `sv` must enforce.
+- **Shared persistent memory between a cell and the one it spawns** is
+  the one data race the model would allow. Left out: a spawned cell gets
+  what it is passed, and write rights to an object are exclusive, which
+  `sv` must enforce.

@@ -1,20 +1,21 @@
 # K5: page revisions
 
-Status: done 2026-11-09, in four steps (section 8), after K4 (docs/kvr.md,
-done 2026-11-09). It is the format version docs/m2.md decision 7
-reserved: "page-granular revisions inside a block are a later format
-version". It changes docs/store.md, the on-disk contract, to version 2,
-and nothing in `cell/sys.h`: a commit means what it meant. docs/m2.md 2
-and 3 are the design it refines, and decision 14 there, dirt per block by
-write protection at stage 2, stands. Section 9 lists the decisions.
+Status: built, every acceptance criterion of section 7 met. It is the
+format version docs/m2.md decision 7 names, page-granular revisions
+inside a block. It changes docs/store.md, the on-disk contract, to
+version 2, and nothing in `cell/sys.h`: a commit means what it meant.
+docs/m2.md 2 and 3 are the design it refines, and decision 14 there,
+dirt per block by write protection at stage 2, stands. Section 9 lists
+the decisions.
 
 ## Goal
 
 A transaction's cost is the pages it changed, not the blocks it touched.
-Today every block a transaction dirtied is hashed whole and written whole
-at commit, 2 MiB each, about 2 to 3 ms however small the change, and the
-store's measurements since K1 show it as the floor under everything: a
-commit of one entry, a REVISION's delay, a sync round. After K5 a one-page
+In format version 1 every block a transaction dirtied was hashed whole
+and written whole at commit, 2 MiB each, about 2 to 3 ms however small
+the change, and the store's measurements of K1 to K4 show it as the floor
+under everything: a commit of one entry, a REVISION's delay, a sync
+round. With K5 a one-page
 change costs a page's hash and a page's write, under the memory compare
 that finds it, and a block is read back in at most a handful of reads.
 
@@ -40,8 +41,8 @@ that finds it, and a block is read back in at most a handful of reads.
 - **Out:** dirt per page at stage 2, which decision 14 of docs/m2.md
   tried and rejected; a change to the key-value store, whose 4 KiB pages
   already are the revision's pages; the heap header; the replicator's own
-  savings of docs/kvr.md 9, a root hash in the meta page and snapshots by
-  the block, which are K4's follow-ups and not this; compression;
+  savings, a root hash in the meta page and snapshots by the block, which
+  are K6's (docs/snapshots.md); compression;
   deduplication of pages across blocks, which the content addressing
   would allow and nothing asks for.
 
@@ -304,135 +305,46 @@ today, and the parent is read; when both fail the map returns
 
 ## 8) Order of work
 
+The steps it was built in, which docs/measurements.md and the code name
+by number.
+
 1. The format: the block entry, manifests, whole and delta revisions
    read and verified, references by list, the zero page, version 2 and
    the refusal of version 1; the commit still writing whole revisions.
-   Observable: every app of acceptance 2 on a fresh image. Done
-   2026-11-09. A revision's hash is its manifest's from here on, so a
-   whole revision is hashed by the page at commit and at read, 512 hashes
-   of 4 KiB in place of one of 2 MiB, at the same cost; its manifest is
-   implied, every page in its extent at its own slot. A delta's manifest
-   is read from its extent's first five slots and checked against the
-   entry, every location against the entry's extent list, and its pages
-   gathered in one read per extent named, then verified by the page; no
-   commit writes one yet, so the path is exercised in step 2. The pool
-   keeps a manifest per unit; the RAM snapshot's blocks are written whole
-   and read back through one of its own. The
-   entry's extent lists carry the references: a fork copies the current
-   revision's list and references each, a retiring grandparent releases
-   each. A version 1 image is refused at open with the message. On a
-   fresh image: `apps/hello`, `apps/counter` twice and again after
-   `tools/corrupt.sh extent` on its revision, which used the parent,
-   `apps/memory`, `apps/space`, `apps/kv` over three boots, `apps/kvt`,
-   `apps/uncommitted`, `apps/notes`, `apps/race` with `apps/writer` and
-   alone, `apps/revision` with `apps/revreader`, `apps/kvsync` with
-   `fork=1`, two Gardens with `apps/replicator` and `apps/journal`, and
-   `apps/bench`, whose numbers are in docs/measurements.md "K5 step 1",
-   within the noise of M2's and M3's. The independent review
-   (tools/agent-code-review.md) found the delta reader checking the
-   head's space against the entry's, which a fork's entry does not share,
-   so a forked space's deltas would have failed to read from step 2 on;
-   the reader now checks the index and the generation, and the head's
-   space is for a person. It also had the reader enforce what the format
-   says of lists and locations, name a delta's failure for what it is,
-   and found the K4 REVISION delay measured across two cells' counters,
-   which are not one clock: `apps/revision` and `apps/revreader` time it
-   by the host's clock now, and docs/measurements.md has the corrected
-   number.
+   Observable: every app of acceptance 2 on a fresh image. A revision's
+   hash is its manifest's, so a whole revision is hashed by the page at
+   commit and at read, 512 hashes of 4 KiB in place of one of 2 MiB, at
+   the same cost. The pool keeps a manifest per unit; the RAM snapshot's
+   blocks are written whole and read back through a manifest of their
+   own. `apps/revision` and `apps/revreader` time the REVISION delay by
+   the host's clock, since two cells' counters are not one clock.
 2. Deltas: the diff by hashing every page against the parent's manifest,
    the delta written, the fold; `apps/pages`; `tools/corrupt.sh page`.
-   Observable: acceptance 1. Done 2026-11-09. A commit hashes every page
-   of a dirty block and sets it against the manifest as loaded: the same
-   page keeps the parent's hash and place, a page of zeros becomes the
-   zero page, the rest are the revision's own and go into the new extent
-   after the head and the hashes, in page order, in one write; the
-   manifest in memory becomes the new revision's for the next commit. A
-   block its caller never loaded, the RAM snapshot's, is written whole;
-   so is one with more than `STORE_DELTA_MAX` changed pages before the
-   fold. The fold counts the unchanged pages per extent they lie in and,
-   when the new extent and theirs are seven, moves the fewest into the
-   delta; once is enough, since the parent names six at most. The commit line says
-   the pages written, and `sv` reports the run's commits, whole
-   revisions, deltas, pages and folds at the end. On a fresh image
-   `apps/pages`: one byte in block 0 is one page at commit, a byte in
-   every block 32 pages, and a thousand commits of one page are a
-   thousand deltas of one page, 2,197 µs each with the flushes among
-   them, and no fold: a hot page moves to each new delta and the extent
+   Observable: acceptance 1. A page of zeros is the zero page before it
+   is the same page as the parent's, so the zero pages a whole revision
+   stored are not carried as the revision's own. The commit checks the
+   caller's manifest against the entry's extent list, the pair of the
+   reader's check. A hot page moves to each new delta and the extent
    before drops out of the list, so a revision that changes the same
-   pages never spreads; then ten pages of block 0 one per commit, the
-   fourth and every one after folding the extent with the fewest pages
-   into the new delta, two pages a commit and three at the tenth, seven
-   folds in `sv`'s report; the snapshot read every page back; the next boot
-   found the last value, found the one before it after
-   `tools/corrupt.sh page` broke the delta's page, which `sv` reported
-   for what it was, and a boot on forks committed deltas of its own and
-   left the originals as they were. Every app of step 1's list ran as
-   before on the same image. The independent review found the zero pages
-   a whole revision stored staying located, and the fold then copying
-   them as own: a page of zeros is the zero page before it is the same
-   page now. It had the commit check the caller's manifest against the
-   entry's extent list, the pair of the reader's check; found the second
-   bound on a delta's pages dead, since one fold adds at most a sixth of
-   the pages; and asked for the fold to be exercised, which the ten pages
-   do.
+   pages never spreads. The commit line says the pages written, and `sv`
+   reports the run's commits, whole revisions, deltas, pages and folds
+   at the end.
 3. The shadow in `sv/space.c`, and the diff by the page. Observable:
-   acceptance 1 again, the commit's time in the line. Done 2026-11-09.
-   A unit's first store in a transaction copies it to a free unit before
-   the store lands, which the unit names as its shadow and the shadow
-   names back; `unit_find` never finds a shadow, and the commit hands it
-   to `store_tx_write`, which compares page by page and hashes only the
-   pages that differ, then frees it. The commit line ends with the time
-   from the transaction's first write to its close, and `sv`'s report
-   says how many blocks a shadow told apart. `apps/pages` on a fresh
-   image: the thousand one-page commits 1,603 µs each with the flushes
-   among them, from 2,197 before the shadow, the store's own part about
-   200 µs by the line; the seven folds and every check as in step 2;
-   every one of its 1,044 revisions diffed by a shadow. `apps/bench`,
-   two runs: a commit of one block without `SYNC` 422 and 388 µs, from
-   1,164; the shadow's copy about 60 µs a block when the pool's units
-   have been used (the first store to each of 32 blocks after a commit
-   11.2 and 10.6 ms, from 9.0) and several hundred µs on units the host
-   has not faulted in yet, which is the host's page faults, not the copy
-   (the fill of a fresh 64 MiB space 44 and 68 ms, from 28); a whole
-   revision of 32 blocks costs what it did, and the 256 blocks with
-   `SYNC` 514 and 504 ms, from 451, a mixed path: 289 units mapped and
-   223 shadows, the heap's among them, fill the pool, so 34 of the 256
-   blocks are hashed without one, and the rest pay the copy and the
-   compare before the hashing a block changed everywhere needs anyway.
-   `apps/revision`
-   with `apps/revreader`: the REVISION 818 µs after the commit's call
-   over nine, from 3,517 with the hashing of step 2. Every app of step
-   1's list ran as before, `apps/counter` after `tools/corrupt.sh extent`
-   among them. The independent review found a shadow holding a unit a
-   later mapping needs, so that a snapshot or a fresh space's map failed
-   with `SYS_E_FULL` where it had not: a mapping that finds no free unit
-   now takes a shadow's, which `unit_take` evicts, and its block is
-   hashed at commit, which `apps/pressure` exercises; the commit line
-   says how many blocks were hashed without a shadow, since the
-   fallback was silent; and a shadow unit asserts, when freed, that it
-   was never mapped and never dirty.
-4. The measurements and the docs: docs/store.md rewritten for version 2,
-   docs/m2.md 2 and 3, AGENTS.md. Observable: acceptance 3. Done
-   2026-11-09. docs/measurements.md "K5 steps 2 to 4" has acceptance 3's
-   table, before and after, the before taken on the merge base built in
-   a worktree of its own the same day; `apps/pages` times a snapshot of
-   block 0 after the thousand commits for it. docs/store.md describes
-   version 2 alone, docs/m2.md 2 and 3 the entry, the revisions, the
-   shadow and the delta, AGENTS.md `apps/pressure` and `tools/corrupt.sh
-   page`; decision 6 says where version 1 went.
-
-Each step builds and runs `apps/hello`. The store's format and the commit
-path are high blast radius and get human review; `cell/sys.h` is not
-touched.
+   acceptance 1 again, the commit's time in the line. The commit line
+   ends with the time from the transaction's first write to its close,
+   and `sv`'s report says how many blocks a shadow told apart.
+4. The measurements and the docs: docs/store.md for version 2,
+   docs/m2.md 2 and 3, AGENTS.md. Observable: acceptance 3.
+   docs/measurements.md "K5 steps 2 to 4" has acceptance 3's table,
+   before and after; `apps/pages` times a snapshot of block 0 after the
+   thousand commits for it.
 
 Later, not in K5: a converter from version 1, the day data in one
-matters. The replicator's root hash in the meta page and a snapshot that
-shares the block's unit or its shadow in the pool were K6
-(docs/snapshots.md).
+matters.
 
 ## 9) Decisions
 
-Proposed 2026-11-09. What else was considered is in parentheses.
+What else was considered is in parentheses.
 
 1. **A revision's hash is the hash of its page hashes.** Content
    addressing survives the pages moving between extents, and a revision
@@ -465,12 +377,11 @@ Proposed 2026-11-09. What else was considered is in parentheses.
    entry with no revision. (Storing zero pages: 2 MiB for the first byte
    of every block.)
 6. **Version 2 refuses version 1.** Nothing is released and no one has
-   kept data in a store they want. Settled with Rasmus 2026-11-09: Garden
-   is unreleased, and breaking format and ABI changes are fine, so
-   docs/store.md describes version 2 alone, version 1's shapes stay in
-   its history, and a converter comes with the first person who needs
-   one. (An in-place upgrade at open: a whole image read and rewritten,
-   for data no one has.)
+   kept data in a store they want. Garden is unreleased, and breaking
+   format and ABI changes are fine, so docs/store.md describes version 2
+   alone, version 1's shapes stay in its history, and a converter comes
+   with the first person who needs one. (An in-place upgrade at open: a
+   whole image read and rewritten, for data no one has.)
 7. **`STORE_DELTA_MAX` of 256 pages.** Past half a block the delta's
    bookkeeping buys nothing over a whole revision, which also resets the
    fold. (Always a delta: a block changed everywhere would still fold its

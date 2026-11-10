@@ -1,27 +1,26 @@
 # K6: snapshots in the pool, and the root in the meta page
 
-Status: done 2026-11-09, in four steps (section 8), after K5
-(docs/revisions.md, done 2026-11-09). It takes two items from the "later"
-lists of docs/kvr.md 9 (a root hash in the store's meta page; a snapshot
-that costs no 2 MiB read and no pool unit of its own) and one from
-docs/revisions.md 8 (pages shared between a snapshot unit and the live
-unit). It changes the key-value store's meta page (docs/store.md, "The
-key-value store") and nothing in `cell/sys.h`: a snapshot mapping means
-what it meant, a committed revision pinned until the holder lets go
-(docs/kvr.md 2). Section 9 lists the decisions.
+Status: built, every acceptance criterion of section 7 met but
+acceptance 1's millisecond for a snapshot of 32 quiet blocks: 1.3 ms,
+which is 32 memslots at about 40 µs each under nested virtualization,
+and no read. The criterion was written for the reads, and stands as
+missed until a person restates it. It changes the key-value store's
+meta page (docs/store.md, "The key-value store") and nothing in
+`cell/sys.h`: a snapshot mapping means what it meant, a committed
+revision pinned until the holder lets go (docs/kvr.md 2). Section 9
+lists the decisions.
 
 ## Goal
 
-A reader in another cell pays, today, 2 MiB read from the drive and 512
+Under K4 a reader in another cell paid 2 MiB read from the drive and 512
 hashes for every block of a snapshot mapping, and a pool unit per block
-for as long as the mapping stands. The replicator (docs/kvr.md) is such a
-reader three times over: a watch of block 0 per tree store, a snapshot of
-the whole store at every `REVISION` to learn the new root, and a snapshot
-of the whole store for every session, serving or pulling. docs/measurements.md
-"K4 step 5" says what that costs: a snapshot of 32 blocks 79 ms, an idle
-pull 13 ms of which the snapshots are all, and a watch per store that is a
-pool unit per store, 64 of the pool's 512 for the replicator's table as
-it is.
+for as long as the mapping stood. The replicator (docs/kvr.md) was such
+a reader three times over: a watch of block 0 per tree store, a snapshot
+of the whole store at every `REVISION` to learn the new root, and a
+snapshot of the whole store for every session, serving or pulling.
+docs/measurements.md "K4 step 5" says what that cost: a snapshot of 32
+blocks 79 ms, and a watch per store that was a pool unit per store, 64
+of the pool's 512 for the replicator's table.
 
 Since K5 the committed revision of a loaded block is already in the pool:
 the block's unit while nothing has stored to it since its commit, and its
@@ -188,7 +187,7 @@ meta page, page 0") grows from 16 to 48 bytes:
 
 The 16 entries are at 64 to 832, and the page is zero from 832. The meta
 page's `version` is 2; a store at version 1 is refused by `kv_open` with
-`KV_E_CORRUPT`, there being no data in one anyone keeps (docs/revisions.md
+`KV_E_FORMAT`, there being no data in one anyone keeps (docs/revisions.md
 decision 6 and the rule behind it).
 
 `kvt_commit` computes the top hash as `kvt_root_hash` does, a seek and a
@@ -276,126 +275,36 @@ that has the page and nothing else, which the replicator's watch is.
 
 ## 8) Order of work
 
+The steps it was built in, which docs/measurements.md and the code name
+by number.
+
 1. `sv/space.c`: the snapshot window onto the block's unit or shadow, the
    split at map time, the shadow kept while mapped, the eviction rule;
    `apps/revision` closing its handle between rounds; `apps/pressure`'s
    expectations. Observable: acceptance 1, and every app of K5's list.
-   Done 2026-11-09. A unit counts its writable windows and its snapshot
-   windows beside its mappings. A snapshot maps the block's unit while
-   it is clean with no writable window, else its shadow, taken then by a
-   copy for a clean block under a writable window and by a read of the
-   committed revision for a dirty block that got none; a writable map of
-   a unit snapshot windows share takes the shadow and moves them onto
-   it, in their cells' VMs; the first store copies only when the unit
-   has no shadow and dies if snapshot windows are on it. The commit
-   detaches the shadow: freed when nothing maps it, else an old
-   revision, pinned, freed with its last window. When a clean block's
-   last window goes and it has a shadow, the shadow takes over as the
-   block's unit with its manifest, its snapshot windows sharing it. Only
-   a shadow no window maps is evicted for a mapping. On a fresh image
-   `apps/revision` with `apps/revreader`: ten rounds read at their
-   committed revisions through snapshots that took every path, the
-   REVISION 740 µs after the commit's call over nine (3,201 in a run
-   with two 10 ms outliers), a snapshot of 1 block 110 µs under the
-   writer's handle, 78 µs shared and 1,127 µs from the drive, of 32
-   blocks 2,414, 1,309 and 26,714 µs, from 734 and 54,000 before: the
-   shared path is the memslots' cost, about 40 µs each, the copy about
-   70 µs a block over it. `apps/pages`'s snapshot of block 0 after the
-   thousand commits 109 µs, from 739. `apps/pressure`: the snapshot of
-   the last block read into a unit that became its shadow, the one of
-   block 0 onto its shadow, the fresh space on an evicted shadow's unit,
-   105 of 308 blocks hashed without a shadow, every block read back.
-   Every app of K5's list ran as before, `apps/bench` apart, which
-   fails on main as it is (`2f704d5`) at a Memory object of the whole
-   Memory pool, before anything of the block pool: not this step's, and
-   reported apart. Acceptance 1's millisecond for a snapshot of 32
-   quiet blocks is missed: 1.3 ms, which is 32 memslots at about 40 µs
-   each under nested virtualization, and no read; the criterion was
-   written for the reads, and stands as missed until a person restates
-   it. The independent review found a clean unit carrying both a shadow
-   and snapshot windows, through a writable window closed without a
-   store while a read-only window stayed and a snapshot had copied
-   under it, so that the next writable map died at the split: a
-   snapshot of a unit that has a shadow maps the shadow now, and
-   `apps/pressure` ends with that sequence. It also found the
-   pressure app's block 0 snapshot reading the drive, since the last
-   block's snapshot had evicted its shadow first: block 0 is snapshotted
-   first now; the pool's rules here and in docs/kvr.md 2 and
-   docs/revisions.md said what K5 did; and `space_op_map` grown past
-   seventy lines, split in two.
+   A unit counts its writable windows and its snapshot windows beside
+   its mappings.
 2. `lib/kv.c` and `lib/kvt.c`: the root entry with its flag and hash, the
    version, `kv_root_hash`, the model tests; docs/store.md. Observable:
-   acceptance 2. Done 2026-11-09. The root entry is 48 bytes, the meta
-   page version 2 and version 1 refused with `KV_E_FORMAT`;
-   `kv_set_root_hash` marks the writer's root a tree with its hash, which
-   `kv_commit` writes into the entry, a fork and a root set copy, a drop
-   clears and a compaction keeps, and a transaction that is not the
-   tree's leaves as it was; `kv_root_hash` reads a root's flag and hash
-   from a page's bytes, by offset, with no store open. `kvt_commit` and
-   the tree's making set the hash at every commit, the top hash as the
-   writer sees it, zero for an empty tree; `kvt_verify` refuses a tree
-   root whose entry lacks the flag or has another hash. `_build/kvtest`
-   has a phase for the entry across a fork, a plain transaction, a root
-   set, a drop and a compaction, and refuses a version 1 page;
-   `_build/kvttest` checks the entry against `kvt_root_hash` after every
-   model commit; `apps/kvt` checks every root hash it prints against the
-   page. On a fresh image `apps/kvt` twice, `apps/kv` three times,
-   `apps/kvsync` with `fork=1`, `apps/notes` twice, `apps/board`,
-   `apps/kvtbench`, two Gardens with `apps/journal` linked three boots
-   over, all as before.
+   acceptance 2. `kv_set_root_hash` marks the writer's root a tree with
+   its hash, which `kv_commit` writes into the entry; `kvt_commit` and
+   the tree's making call it at every commit.
 3. `apps/replicator`: the root from the watch's page. Observable:
-   acceptance 3. Done 2026-11-09. The watch keeps the address its
-   snapshot of block 0 maps, and a store's root is the root entry there,
-   by `kv_root_hash`: a tree when the flag says so. A `REVISION` maps the
-   new revision's block 0 through a new handle, now the block's unit or
-   its shadow and no read while the owner holds the store, then closes
-   the old watch, which frees the old revision's unit; a commit between
-   the map and the close raises a `REVISION` for the new handle too,
-   which remaps again, and the old handle's goes with the handle. A
-   remap that finds no unit keeps the old watch and says so. After the replicator's own direct
-   pull its close frees the block's unit, so that remap reads block 0
-   once. Nothing opens the store and nothing maps it whole to learn a
-   root. A store whose page says a tree but which does not open as one,
-   or whose tree does not begin, is left alone, unwanted, until its page
-   changes, and served as NONE; one a cell holds, or the pool has no
-   unit for, stays wanted for the next change; and a round starts for a
-   change only, never for a kept store alone, which would spin, an
-   OWNER and a tree found after HELLO among the changes: nothing a
-   program keeps in its own store ends the replicator or the rounds. A
-   pull records the remote root it pulled, not the one last hinted,
-   since a hint mid-session names a later root. `sv` sends a `REVISION`
-   per handle with a snapshot window, where it sent one per space per
-   cell naming the first window's, which named a session's handle once
-   the watch had moved to a higher window and left the watch deaf to
-   commits during a session. The review of that found a cell that holds
-   snapshot handles on a space it commits and never drains its queue
-   filling `sv`'s table of pending `REVISION`s, keyed by handle and never
-   reclaimed, and `sv` dying for it, which the per-handle events reached
-   in three commits where K4 took hundreds: a handle's pending event goes
-   with the handle when it leaves the cell now, so the table holds at
-   most one per live handle, and `apps/revflood` is the test.
-   The probe's `kv` and `kvt` are gone. Two Gardens with `apps/journal`
-   linked three boots over: each replicator names the tree from its
-   page at boot, the journals converge to two, four and six entries.
+   acceptance 3. The watch keeps the address its snapshot of block 0
+   maps. A `REVISION` maps the new revision's block 0 through a new
+   handle, then closes the old watch, which frees the old revision's
+   unit; a commit between the map and the close raises a `REVISION` for
+   the new handle too, which remaps again, and the old handle's goes
+   with the handle. A remap that finds no unit keeps the old watch and
+   says so. After the replicator's own direct pull its close frees the
+   block's unit, so that remap reads block 0 once. A pull records the
+   remote root it pulled, not the one last hinted, since a hint
+   mid-session names a later root. `apps/revflood` is the test of
+   docs/kvr.md 2's bound on pending `REVISION`s.
 4. The measurements and the docs: docs/kvr.md's later list and section 1,
    docs/revisions.md 8's later list, AGENTS.md. Observable: acceptance 4.
-   Done 2026-11-09. docs/measurements.md "K6" has acceptance 4's rows
-   before and after: a snapshot of 1 and 32 blocks on the three paths,
-   the REVISION, the pulls direct and through the owner, the idle pull,
-   a commit on one Garden to the notice on the other (12 and 34 ms, from
-   30 and 53), what a REVISION opens (nothing), and the pool's units
-   with 6 and 26 spaces watched, 1 and 10 of them tree stores (6 and 26
-   units, one per space, the cells' own shared) and with an owner running
-   beside (none more). `sv` prints the
-   pool's units by role at the end of a run. The idle pull's 12 ms turned
-   out to be the link's frames, not the snapshots, which K4 had guessed.
-   docs/kvr.md 1, 2 and 3 and its later list, docs/revisions.md 3, 6 and
-   8, docs/project.md and AGENTS.md say what the pool and the replicator
-   do now.
-
-Each step builds and runs `apps/hello`. The pool's rules in `sv/space.c`
-and the meta page's format are high blast radius and get human review;
-`cell/sys.h` is not touched.
+   docs/measurements.md "K6" has acceptance 4's rows before and after.
+   `sv` prints the pool's units by role at the end of a run.
 
 Later, not in K6: a snapshot of a page range into the cell's memory, for
 a reader that wants one page and no window; the directory, the lease and
@@ -403,7 +312,7 @@ pushed deltas (docs/kvr.md 9); the Pi's transport.
 
 ## 9) Decisions
 
-Proposed 2026-11-09. What else was considered is in parentheses.
+What else was considered is in parentheses.
 
 1. **One copy of the committed content in the pool.** A snapshot window
    maps the block's unit while it is clean and unwritten, else its

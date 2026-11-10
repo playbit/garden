@@ -1,8 +1,8 @@
 # Concurrency, placement and movement
 
-Status: design direction, 2026-11-06. Nothing in this document is built. The
-items marked **invariant** bind every milestone from M1 on, because they are
-cheap to keep from the start and expensive to retrofit.
+Status: design direction. The items marked **invariant** bind every
+milestone from M1 on, because they are cheap to keep from the start and
+expensive to retrofit.
 
 ## Summary
 
@@ -162,12 +162,11 @@ runtime over one space, in C11 (K1), with the tree on it (K2,
 [kvt.md](kvt.md)); the sync engine runs in the owning cell, as a pair of
 state machines over a Channel whose far end is a cell in another Garden,
 reached through a console port and a socket on the host (K3,
-[kvts.md](kvts.md), done 2026-11-08: two Gardens on one Mac converge by
-pull); the replicator, a system cell, keeps every tree store in step
-with the peer's whether its owner runs or not, through a snapshot
-mapping at the committed revision and, for a running owner, batches its
-runtime applies between the program's turns (K4, [kvr.md](kvr.md), done
-2026-11-09).
+[kvts.md](kvts.md)); the replicator, a system cell, keeps every tree
+store in step with the peer's whether its owner runs or not, through a
+snapshot mapping at the committed revision and, for a running owner,
+batches its runtime applies between the program's turns (K4,
+[kvr.md](kvr.md)).
 
 ### 5.2 Replicated execution (deterministic replay; secondary)
 
@@ -266,15 +265,10 @@ device the account is signed in to.
 
 ## 9) Open questions
 
-- Conflict semantics for app state beyond last-writer-wins: per record type,
-  by the app, or by the schema?
-- Whether the structured-object sync engine runs in the owning cell or in
-  `sv`. Settled in [kvts.md](kvts.md) decision 3: in the owning cell, as
-  a sans-io pair of state machines over a Channel; a replicator cell that
-  syncs while the owner does not run waits for a reader in another cell.
-  Built in K3: `apps/kvsync` syncs two Gardens' stores through `garden
-  link`; in K4, `apps/replicator` syncs every tree store of a Garden,
-  the owner running or not ([kvr.md](kvr.md)).
+- Conflict semantics beyond last-writer-wins: settled in
+  [kvt.md](kvt.md) decision 7.
+- Where the structured-object sync engine runs: settled in
+  [kvts.md](kvts.md) decision 3.
 - Whether a single-writer raw object's lease should be a capability (it
   probably should: holding the write capability is holding the lease).
 - How much of placement is automatic versus explicit ("run this on the Pi").

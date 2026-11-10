@@ -1,8 +1,5 @@
 # Garden — idea and plan
 
-Status: idea, M0 in progress. Date: 2026-11-05, updated 2026-11-06. Owner:
-Rasmus. Repository: `~/playbit/garden`; the dev VM is named `garden` too.
-
 Garden is a clean-slate operating system for aarch64 (Raspberry Pi 5, and virtualized on
 Apple silicon) in which every app is a hardware virtual machine, the kernel is
 capability-based in the same way as the Playbit runtime, the whole desktop is a
@@ -24,7 +21,7 @@ people who are both the users and the developers.
   one scalar call convention, explicit errors).
 - Runs on a Raspberry Pi 5 (BCM2712, Cortex-A76, GIC-400, VideoCore VII) and
   as a VM on a Mac.
-- GPU API: a WebGPU-shaped API (or something custom) over Vulkan 1.3.
+- GPU API: WebGPU, remoted across the privilege boundary (decision 6).
 - Apps can interoperate. Apps hot reload.
 
 ## 2) Architecture
@@ -32,29 +29,34 @@ people who are both the users and the developers.
 ```mermaid
 flowchart TB
   subgraph host["Host: today Linux + KVM at EL2. Later: own EL2 hypervisor or seL4 with Linux caged as a driver domain"]
-    SV["sv — supervisor, no libc<br/>capability tables, memory objects, channels, scheduling policy, inspector"]
-    SCENE["scene graph compositor (DRM/KMS)"]
-    GPU["GPU service (WebGPU subset over Vulkan)"]
-    STORE["persistent object store (NVMe)"]
+    SV["sv — supervisor, no libc<br/>capability tables, memory objects, channels, spaces, the display and input devices, the inspector's tables"]
+    STORE["the store: persistent spaces on a block device"]
+    GPU["GPU service: Dawn, behind its wire<br/>in vzrun on the Mac, a process beside sv on the Pi (M7)"]
   end
   subgraph cells["Cells — one hardware VM each, EL1, own stage-1 page tables"]
     A["app A<br/>cell runtime + app code"]
     B["app B"]
+    C["compositor<br/>holds the Display and the Input, keeps the scene graph"]
+    G["gpu cell (M7)"]
     T["toolchain cell (later)"]
   end
   A -- "rings + doorbell" --> SV
   B -- "rings + doorbell" --> SV
+  C -- "rings + doorbell" --> SV
   T -- "rings + doorbell" --> SV
-  SV --> SCENE
-  SV --> GPU
+  A -- "scene records: a ring in a Memory object" --> C
+  B -- "scene records" --> C
+  A -. "WebGPU's wire" .-> G
+  G -- "the GPU ring" --> GPU
   SV --> STORE
   A <-. "shared Memory object (capability)" .-> B
 ```
 
 ### Vocabulary
 
-- **Cell**: one app instance = one hardware VM with one or more vCPUs. Runs at
-  EL1 "flat" (no EL0 inside the cell to start with). Contains the *cell
+- **Cell**: one app instance = one hardware VM with one vCPU
+  (docs/concurrency.md 1). Runs at EL1 "flat" (no EL0 inside the cell to
+  start with). Contains the *cell
   runtime* (exception vectors, stage-1 page tables, allocators, the hypercall
   shim, ~1-2k lines) plus the app's code.
 - **Supervisor (`sv`)**: the host program that owns all cells. It is the kernel
@@ -65,22 +67,25 @@ flowchart TB
 - **Capability**: a slot in a cell's handle table that names an object with a
   rights mask. Handle encoding is Playbit's: opaque positive 63-bit integer,
   slot index in bits 0..31, reuse generation in bits 32..62, bit 63 zero, index
-  zero and generation zero invalid. Generations never wrap. Object kinds to
-  start: Memory (mappable region with rights), Channel (messages that carry
-  capabilities), Signal (doorbell into a cell), Timer, and service
-  capabilities (scene, gpu, input, inspector).
+  zero and generation zero invalid. Generations never wrap. Object kinds
+  (`cell/sys.h`): Memory (mappable region with rights), Channel (messages
+  that carry capabilities), Space (persistent blocks, section 5), Display,
+  Input, System (READ is the inspector, WRITE changes what runs) and Cell
+  (a cell `SPAWN` started).
 - **Memory object**: host-owned pages that a cell maps into its guest-physical
   (IPA) space via a capability. Sharing a Memory object between two cells is
   the interop primitive: `sv` maps the same host pages into both stage-2
-  tables. A "file" is a Memory object backed by storage.
+  tables. What persists is a space (section 5).
 - **Ring + doorbell**: how a cell talks to `sv`. A cell writes operation slots
   into a shared ring and writes to a doorbell address, which traps. One
   doorbell can carry many operations. This mirrors `pb_syscall(ctx, op,
   a..f) -> i64`: positive handle, zero for status-only success, negative error.
 - **Scene graph**: apps never own pixels. An app owns a subtree of a retained
-  scene graph (rects, text, images, GPU-surface nodes) submitted over its ring.
-  The compositor renders. The scene graph *is* the desktop, so inspection is
-  free. (Precedents: Fuchsia Scenic, Core Animation render server.)
+  scene graph (rects, text, images, GPU-surface nodes) that it submits to the
+  compositor, a cell holding the Display, over a ring in a Memory object
+  (docs/m4.md). The compositor renders. The scene graph *is* the desktop, so
+  inspection is free. (Precedents: Fuchsia Scenic, Core Animation render
+  server.)
 - **Inspector**: a capability that lets AI tools read the capability graph,
   memory objects, and the scene tree as one uniform tree of typed records with
   stable IDs.
@@ -99,8 +104,7 @@ flowchart TB
    hypervisor with Linux as a caged driver domain is a port of that layer.
    Android's AVF/pKVM is the production precedent for the end state. The
    host Linux is a kernel we build (no modules, only the drivers we need)
-   with `sv` as init, never a distribution; the Ubuntu VM in M0 is
-   scaffolding and goes away in M1.
+   with `sv` as init, never a distribution.
 3. **Rings, not calls.** A VM exit costs microseconds (more when nested). Every
    interface is shared-memory ring + doorbell so that work batches. Scene-graph
    diffs and GPU command buffers batch naturally.
@@ -119,19 +123,19 @@ flowchart TB
    a process beside `sv`. Dawn and Mesa are the third-party code that
    cannot be avoided; they stay behind the wire, outside `sv` and outside
    every cell, and do not shape the system. The plan is
-   [docs/m7.md](docs/m7.md).
+   [docs/m7.md](m7.md).
 7. **Hot reload = state/code split.** A cell is a durable state Memory object
    plus a transient code image. Reload tears the VM down, boots a new one and
    maps the same state back. Schema migration when layouts change is written
    by AI like everything else.
-8. **Two halves of the address space: volatile and persistent.** See section 5.
-   Direction, not M0.
+8. **Two halves of the address space: volatile and persistent.** See section 5
+   and docs/m2.md.
 9. **Language for the core: strict C11 (clang + lld). Decided.** `sv/` and `cell/` are C11 and assembly. One toolchain, and the ABI is
    literally C structs. The supervisor's untrusted-input parsing is the place
    where a safer language would pay off; that gets fuzzing and sanitizers in
-   process mode rather than a second language. The app language is open and
-   is a separate question (section 7); for now apps are cross-compiled on
-   macOS, and nothing in the OS depends on which language produced them.
+   process mode rather than a second language. The app language is a
+   separate question (section 7); apps are cross-compiled on macOS, and
+   nothing in the OS depends on which language produced them.
 10. **Third-party code policy.** None at the foundation: none in `sv`, in
     the cell runtime or in a cell. Interfaces are not code: Linux UAPI
     headers for ioctl numbers and structs, the Arm ARM, the KVM API
@@ -147,6 +151,11 @@ flowchart TB
 M0 proves that "every app is a hardware VM and the whole ABI is hypercalls" is
 viable, and measures the cost. It is one host program, one cell image, one
 ring, five operations, and a number.
+
+Everything after it is built on it, and what this section fixes holds for
+every cell: where RAM, the doorbell and the ring are, the protocol, the
+first five operations, how a cell starts. `cell/sys.h` is the truth for
+every shape and number; the milestones of section 6 say what each added.
 
 ### Components
 
@@ -169,13 +178,17 @@ garden/
 ### Guest memory map (IPA)
 
 ```
-CELL_RAM_IPA    0x4000_0000          RAM memslot, CELL_RAM_SIZE = 64 MiB (M0 constant)
+CELL_RAM_IPA    0x4000_0000          RAM memslot, CELL_RAM_SIZE = 64 MiB
 DOORBELL_IPA    0x0900_0000          no memslot, any write exits to sv (KVM_EXIT_MMIO)
-BOOT_INFO_IPA   RAM end - 0x20000    one page, written by sv before boot
 RING_IPA        RAM end - 0x10000    64 KiB: 64-byte header + 1023 slots
-STACK_TOP       BOOT_INFO_IPA        grows down, set by cell _start
+BOOT_INFO_IPA   RAM end - 0x20000    written by sv before boot
+CQ_IPA          RAM end - 0x30000    the completion queue: 16 events of one page, written by sv
+STACK_TOP       CQ_IPA               the native stack, 1 MiB, grows down, set by cell _start
 entry           CELL_RAM_IPA         image loaded at RAM base, _start is the first byte
 ```
+
+Above RAM are the window region for Memory objects (docs/m1.md 2.5), the
+data stacks (docs/stacks.md 1) and the windows of spaces (docs/m2.md 4).
 
 At entry: EL1h, MMU off, caches off, x0 = BOOT_INFO_IPA, DAIF masked.
 
@@ -185,12 +198,17 @@ struct sys_boot_info {
   uint64_t ram_ipa, ram_size;
   uint64_t ring_ipa, ring_size;
   uint64_t doorbell_ipa;
-  uint64_t reserved[2];
+  uint64_t boot_cap;           // the Channel endpoint the cell was started with, 0 if none
+  uint64_t heap;               // the cell's heap space (section 5)
+  uint64_t store;              // the cell's default store space (docs/kv.md 5)
+  uint64_t identity[2];        // the store's identity (docs/kvt.md 5)
+  uint64_t sync;               // the Channel to the replicator, 0 without one (docs/kvr.md 5)
+  uint64_t entry;              // 0, or the index SPAWN was given (docs/mailbox.md 6)
 };
 
 struct sys_slot {              // 64 bytes
   uint32_t op;
-  uint32_t flags;              // 0 for now
+  uint32_t flags;              // 0 but where an op defines a flag
   uint64_t a, b, c, d, e, f;   // scalar args, pointers are IPAs into the cell's RAM
   int64_t  result;             // >= 0 ok or handle, < 0 error
 };
@@ -200,7 +218,9 @@ struct sys_ring {              // 64-byte header, then slots
   uint32_t slot_count;
   uint32_t head;               // written by the cell: slots [tail, head) are pending
   uint32_t tail;               // written by sv after processing
-  uint8_t  pad[48];
+  uint32_t cq_head;            // written by sv: events [cq_tail, cq_head) are unread
+  uint32_t cq_tail;            // written by the cell after reading an event
+  uint8_t  pad[40];
   struct sys_slot slots[];
 };
 
@@ -211,7 +231,8 @@ struct sys_fault {             // written by the cell's exception handler
 };
 ```
 
-Operations for M0:
+The first five operations; the rest are in `cell/sys.h`, each with the
+document that specifies it:
 
 | op | name | args | result |
 |---|---|---|---|
@@ -242,16 +263,19 @@ sequenceDiagram
 ```
 
 Synchronous use: one slot, one doorbell. Batched use: many slots, one doorbell.
-Same ring, same code. Nothing in M0 is asynchronous: `sv` drains the whole ring
-before resuming the vCPU, so there is no ordering subtlety beyond the `dmb`.
+Same ring, same code. `sv` drains the whole ring before resuming the vCPU,
+so there is no ordering subtlety beyond the `dmb`; only a `WAIT` parks the
+cell, and what happens meanwhile comes back as events on the completion
+queue (docs/m1.md 2.3, docs/mailbox.md 4).
 
 ### `sv` (host supervisor)
 
 Freestanding static aarch64 Linux binary. `_start` in assembly, raw `svc #0`
-syscalls (`openat`, `read`, `write`, `mmap`, `ioctl`, `clock_gettime`,
-`exit_group`). No libc, no dynamic linker, no host headers: `sv/kvm_abi.h` and `sv/linux.h`
-carry copies of the needed definitions and the build uses `-nostdlibinc`.
-(M0 included `<linux/kvm.h>`; M1 step 1 removed it.)
+syscalls (`sv/linux.h`). No libc, no dynamic linker, no host headers:
+`sv/kvm_abi.h` and `sv/linux.h` carry copies of the needed definitions and the
+build uses `-nostdlibinc`.
+
+What it does for one cell:
 
 1. `sv <image.bin>`; read the image.
 2. `open("/dev/kvm")`, `KVM_GET_API_VERSION` must be 12, `KVM_CREATE_VM(0)`.
@@ -266,16 +290,18 @@ carry copies of the needed definitions and the build uses `-nostdlibinc`.
 6. `KVM_SET_ONE_REG`: `pc = CELL_RAM_IPA`, `x0 = BOOT_INFO_IPA`.
 7. Loop on `KVM_RUN`, switch on `exit_reason`:
    - `KVM_EXIT_MMIO` write inside the doorbell page: drain the ring. Reads
-     return zero. Anything else: print and terminate.
+     return zero. A store to a space's window that is closed opens it
+     (docs/m2.md 3). Anything else: print and terminate.
    - `KVM_EXIT_SYSTEM_EVENT`: terminate.
    - `KVM_EXIT_INTR` / `EINTR`: continue.
    - `KVM_EXIT_FAIL_ENTRY`, `KVM_EXIT_INTERNAL_ERROR`, unknown: dump
      `pc`, `x0..x30`, `sp`, `pstate` via `KVM_GET_ONE_REG` and terminate.
-8. On `EXIT`: print exit count and wall time, exit with the cell's code.
+8. On `EXIT`: print the cell's line with its code, exit count and wall time.
 
-Not in M0: in-kernel GIC, timers, interrupts into the cell, more than one vCPU,
-more than one cell, persistence, process mode. (M1 delivers events to cells
-through the ring and a blocking `WAIT`, with no vGIC; see docs/m1.md.)
+Many cells (docs/m1.md), each on a host thread (docs/m3.md), events through
+the ring and a blocking `WAIT`, and persistence (docs/m2.md) came after M0.
+Not there: an in-kernel GIC, timers and interrupts into a cell, more than
+one vCPU in a cell, process mode.
 
 ### `cell` (cell runtime) and `apps/hello`
 
@@ -288,18 +314,20 @@ that puts `_start` at the first byte, then `llvm-objcopy -O binary`.
 2. Install the exception vector table (`VBAR_EL1`, 2 KiB aligned, 16 entries of
    0x80 bytes). Every synchronous exception or SError from the current EL saves
    `x0..x30`, `sp`, `ESR_EL1`, `ELR_EL1`, `FAR_EL1`, `SPSR_EL1` into an
-   `sys_fault`, submits `PANIC`, then loops in `wfi`.
-3. Enable the MMU with an identity map. With the MMU off, memory is treated as
-   Device memory: unaligned accesses fault and nothing is cached, which makes the
-   benchmark meaningless. Two 1 GiB block entries at level 1 are enough:
-   `0x0000_0000..0x3FFF_FFFF` as Device-nGnRnE (covers the doorbell) and
-   `0x4000_0000..0x7FFF_FFFF` as Normal write-back. One level-0 table pointing
-   at one level-1 table, `TTBR0_EL1` only, `TTBR1` disabled (`EPD1`),
-   `T0SZ = 16`, 4 KiB granule, `IPS` = 40 bits, `MAIR_EL1` with attr 0 =
-   `0x00` (Device) and attr 1 = `0xFF` (Normal WB). `tlbi vmalle1`, `dsb sy`,
-   `isb`, then `SCTLR_EL1 |= M | C | I`, `isb`. The table-building code runs
-   before the MMU is on, so write it in assembly or compile that one file with
-   `-mstrict-align`.
+   `sys_fault`, submits `PANIC`, then loops in `wfi`; but a translation
+   fault in a data stack maps a page and returns (docs/stacks.md 4).
+3. Enable the MMU with an identity map of the low half (`cell/mmu.S`).
+   With the MMU off, memory is treated as Device memory: unaligned accesses
+   fault and nothing is cached, which makes the benchmark meaningless.
+   `TTBR0_EL1` maps the doorbell page as Device-nGnRnE and RAM as Normal
+   write-back in 2 MiB blocks; the window region and the data stacks are
+   filled at run time, and `TTBR1_EL1` is the persistent half (section 5).
+   Every other address is invalid, so a wild access faults inside the
+   cell. `T0SZ = 16`, 4 KiB granule, `IPS` = 40 bits, `MAIR_EL1` with
+   attr 0 = `0x00` (Device) and attr 1 = `0xFF` (Normal WB). `tlbi
+   vmalle1`, `dsb sy`, `isb`, then `SCTLR_EL1 |= M | C | I`, `isb`. The
+   tables above those filled at run time are constants in the image, and
+   the enable sequence is assembly, since it runs before the MMU is on.
 4. Call `cell_main(boot_info)`. If it returns, submit `EXIT(0)`.
 
 Runtime API for apps (all in `cell/cell.h`):
@@ -331,31 +359,32 @@ prints the same lines and measures the same, lang_plan.md A4):
 - `cell` + app: `clang --target=aarch64-unknown-none-elf -ffreestanding
   -nostdlib -fno-builtin -fno-stack-protector -mgeneral-regs-only -O2 -Wall
   -Wextra -Werror -fuse-ld=lld -T cell/cell.ld`, then `llvm-objcopy -O binary`.
-- The `Makefile` builds both and nothing else. No cmake, no cargo.
+- The `Makefile` builds everything (AGENTS.md section 4). No cmake, no cargo.
 
 Everything builds on macOS directly with Homebrew LLVM (`clang`, `lld`,
 `llvm-objcopy`); nothing includes a host header. Only running `sv` needs
-`/dev/kvm`, inside the Linux dev VM (or on the Pi, later).
+`/dev/kvm`.
 
 ### Acceptance
 
 1. `make` succeeds with `-Werror`.
-2. `./sv apps/hello/hello.bin` prints the greeting, both latency numbers and
-   exits 0, in the Linux VM on the Mac (nested) and on a Pi 5 (native).
+2. `./run.sh _build/apps/hello.bin` prints the greeting and both latency
+   numbers and exits 0, on the Garden image on the Mac (nested). A Pi 5
+   (native) waits for the Pi's milestone.
 3. A deliberate fault in the app (load from address 0) prints a fault record
    with a sensible `ELR` and exits non-zero.
 4. `sv` is static with no undefined symbols and no interpreter.
 5. The numbers are recorded in `docs/measurements.md` with machine, kernel,
    host page size, and whether nested.
 
-Expected order of magnitude: single-digit microseconds per synchronous round
-trip on the A76 natively, more under nested virtualization on the Mac. The
-batched number should be two orders of magnitude lower per operation. If it
-is not, the ABI design changes before anything else is built.
+Measured under nested virtualization on the Mac: about 30 µs per
+synchronous round trip, which is the nested exit, and 33 ns per batched
+operation (docs/measurements.md). Expected on the A76 natively:
+single-digit microseconds per synchronous round trip.
 
 ## 5) Direction: volatile and persistent halves of the address space
 
-M2 builds it (docs/m2.md). Written down here because it shapes the cell
+Built in M2 (docs/m2.md). Written down here because it shapes the cell
 runtime (two allocators, two page-table roots).
 
 aarch64 already splits the virtual address space in two: `TTBR0_EL1` translates
@@ -370,7 +399,7 @@ architecture (bits 48..63 must be all zero or all one), so the split is:
   a living document. Survives reboots. Mapped to NVMe.
 - Test for "is this pointer persistent" is the sign bit: one instruction.
 
-Design, as currently intended:
+The design:
 
 - Everything persistent is a **space**: an array of 2 MiB blocks with a
   128-bit id that `sv` assigns and a cell never makes up, so that `sv` owns
@@ -402,9 +431,9 @@ Design, as currently intended:
   dirty block, then flips the superblock. Any set of spaces is a transaction: after a crash
   all of it is there or none of it, never a torn block. Durable before the
   call returns with `SYNC`, at the next flush otherwise, with an event when
-  it is. Copy-on-commit at block granularity, like LMDB or ZFS at page
-  granularity; page-granular revisions inside a block are a later format
-  version.
+  it is. Copy-on-commit, like LMDB or ZFS: the block is the unit of
+  mapping and of dirt, and a revision is the block whole or a delta of
+  the 4 KiB pages that changed (docs/revisions.md).
 - **Rules for persistent memory**: no pointer leaves the heap, no pointer
   into the volatile half, no function pointers; type ids for the runtime to
   resolve. In debug builds the commit scans dirty pages for aligned words
@@ -415,9 +444,9 @@ Design, as currently intended:
   conservative. A space says whether it is local to the device or synced.
 - **The key-value store** is the first structure on a space: an ordered
   map with copy-on-write pages, snapshots and forks, as a library in the
-  cell runtime over one space; then kvdb's Merkle tree on it for diff and
-  merge; then sync between Gardens. The specification is in
-  [docs/kv.md](docs/kv.md).
+  cell runtime over one space ([docs/kv.md](kv.md)); kvdb's Merkle tree
+  on it for diff and merge ([docs/kvt.md](kvt.md)); and sync between
+  Gardens ([docs/kvts.md](kvts.md), [docs/kvr.md](kvr.md)).
 
 Constraints that bound this: the KVM IPA space defaults to 40 bits (1 TiB),
 so the amount of persistent data *mapped at once* per cell is bounded (4 GiB
@@ -427,47 +456,48 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
 
 ## 6) Milestones after M0
 
-1. **M1** Garden boots on its own and cells talk. Mac only: a kernel we
-   build (stable Linux, from `tinyconfig`, built on the Mac by
-   `linux/build.sh`) plus an initramfs with `sv` as `/init`, booted by
-   Virtualization.framework with nested virtualization; the Ubuntu Lima VM
-   is retired once that runs `apps/hello`. Then two cells: a capability
-   table, Memory objects mapped by both, Channels that carry payloads and
-   capabilities, and a `WAIT` operation so a cell sleeps until an event
-   arrives. No vGIC and no interrupts into cells: every event enters through
-   the ring. `sv` stays single-threaded. The full specification, acceptance
-   criteria and order of work are in [docs/m1.md](docs/m1.md). The
-   Raspberry Pi 5 is a later milestone.
+M1 to M6, K1 to K6 and B2 are built. M7 and the source graph are being
+built. Process mode and what follows it are not started.
+
+1. **M1** Garden boots on its own and cells talk. Mac only: a kernel we build
+   (stable Linux, from `tinyconfig`, built on the Mac by `linux/build.sh`)
+   plus an initramfs with `sv` as `/init`, booted by Virtualization.framework
+   with nested virtualization. Then two cells: a capability table, Memory
+   objects mapped by both, Channels that carry payloads and capabilities, and
+   a `WAIT` operation so a cell sleeps until an event arrives. No vGIC and no
+   interrupts into cells: every event enters through the ring. The full
+   specification, acceptance criteria and order of work are in
+   [docs/m1.md](m1.md). The Raspberry Pi 5 is a later milestone.
 2. **M2** Persistent blocks: TTBR1 half, a block store on virtio-blk,
    commit via write protection in transactions, reboot and the state is still
-   there. The specification is in [docs/m2.md](docs/m2.md).
+   there. The specification is in [docs/m2.md](m2.md).
 3. **M3** Cells on host threads: one thread per cell, scheduled by the
    kernel across the cores, one lock in `sv`. The specification is in
-   [docs/m3.md](docs/m3.md).
+   [docs/m3.md](m3.md).
 4. **M4** Scene graph compositor as a cell holding the display, on DRM/KMS;
    apps submit nodes over rings. The specification is in
-   [docs/m4.md](docs/m4.md).
+   [docs/m4.md](m4.md).
 5. **M5** Input routing by capability. The specification is in
-   [docs/m5.md](docs/m5.md).
+   [docs/m5.md](m5.md).
 6. **M6** Garden from the outside: an agent port carrying typed records,
    a gateway cell with the agent's capabilities, live input, cells
    loaded and stopped at run time, the inspector over `sv`'s tables
    (cells, capabilities, spaces) and the compositor's scene tree, and
    `garden`, the Mac program that boots instances and speaks MCP for it,
    so that Claude Code drives a running Garden without a screenshot.
-   The specification is in [docs/m6.md](docs/m6.md).
+   The specification is in [docs/m6.md](m6.md).
 7. **K1, K2, K3, K4, K5, K6** The key-value store on a space: the
    copy-on-write B+tree with snapshots and forks as a library in the cell
-   runtime ([docs/kv.md](docs/kv.md), done), kvdb's prolly tree on it for
-   diff and merge ([docs/kvt.md](docs/kvt.md), done), sync between
-   Gardens ([docs/kvts.md](docs/kvts.md), done), the replicator, a system
+   runtime ([docs/kv.md](kv.md)), kvdb's prolly tree on it for
+   diff and merge ([docs/kvt.md](kvt.md)), sync between
+   Gardens ([docs/kvts.md](kvts.md)), the replicator, a system
    cell that keeps every store in step with the peer's
-   ([docs/kvr.md](docs/kvr.md), done), and page revisions in the store
+   ([docs/kvr.md](kvr.md)), and page revisions in the store
    under them, so that a transaction costs the pages it changed
-   ([docs/revisions.md](docs/revisions.md), done), and snapshots that
+   ([docs/revisions.md](revisions.md)), and snapshots that
    share the pool with the live blocks and a root hash in the meta page,
    so that the replicator's reads cost nothing
-   ([docs/snapshots.md](docs/snapshots.md), done).
+   ([docs/snapshots.md](snapshots.md)).
 8. **B2 Mailbox Channels and SPAWN** The Channel becomes a mailbox: one
    queue per direction with any number of holders, closed by the count of
    capabilities with SEND or RECV, a buffer depth set at creation, a
@@ -476,13 +506,13 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
    and WRITE exclusive by construction, and `SPAWN`, a cell from the same
    image with an entry index and a first message, ended by dropping its
    Cell capability. The app language's channels across cells
-   ([docs/lang.md](docs/lang.md) 4) are built on it. The specification is
-   in [docs/mailbox.md](docs/mailbox.md).
+   ([docs/lang.md](lang.md) 4) are built on it. The specification is
+   in [docs/mailbox.md](mailbox.md).
 9. **M7** WebGPU for cells, and the compositor on the GPU: Dawn in
    `vzrun`, a ring in guest memory to it, a `gpu` cell, a client of
    Dawn's wire in the app language, and the compositor rewritten in the
    language and drawing with it. The plan, and what of it is built, is
-   in [docs/m7.md](docs/m7.md).
+   in [docs/m7.md](m7.md).
 10. **Process mode** for the cell ABI (same binary runs as a host process with
     a trampoline instead of a doorbell) when CI or non-nesting Macs need it.
 11. **The source graph and boot by hash.** The app language's source as
@@ -490,36 +520,29 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
     root capabilities in place of `sv`'s role options, images cached by
     the hash of what they were compiled from, and the compiler's front
     end in a cell with the host's C compiler behind a port. The
-    specification is in [docs/source.md](docs/source.md), the steps in
-    [docs/source_plan.md](docs/source_plan.md).
+    specification is in [docs/source.md](source.md), the steps in
+    [docs/source_plan.md](source_plan.md).
 12. **Later, maybe:** a code generator of our own in the toolchain cell,
     so that nothing is compiled outside Garden.
 
 ## 7) Open questions
 
-- **App language.** Apps are written and compiled on another computer (macOS)
-  for now; self-hosting a toolchain on the OS is not a near-term goal. The OS
-  fixes only the contract: a flat aarch64 image, the cell runtime's C API, and
-  `cell/sys.h`. Any language that can emit freestanding aarch64 code against a
-  C ABI qualifies. Candidates: plain C11; HopHop (`rsms/hophop`, which already
-  emits C11, so an aarch64 target is clang against the cell runtime as long as
-  the emitted code's runtime needs stay libc-free); a new LLM-native language
-  designed for this OS (its design is [docs/lang.md](docs/lang.md), its plan
-  [docs/lang_plan.md](docs/lang_plan.md)); OCaml (precedent: MirageOS unikernels run OCaml on a
-  small freestanding C runtime). Decide when there is a second app.
+- **App language.** The OS fixes only the contract: a flat aarch64 image,
+  the cell runtime's C API, and `cell/sys.h`. Any language that can emit
+  freestanding aarch64 code against a C ABI qualifies, and apps are
+  compiled on another computer (macOS) for now. New apps are written in
+  the app language designed for this OS ([docs/lang.md](lang.md), its
+  plan [docs/lang_plan.md](lang_plan.md)), which compiles to C; the C
+  apps stay beside their twins until it is stable. Open: when the
+  language is stable enough for the C apps to go.
 - **Rust or Zig for `sv` later?** Rust (`no_std`, zero crates) would pay off
   on untrusted-input parsing in `sv` and on typed persistent pointers, and
   fights the persistent-memory model (ownership assumes one process lifetime).
   Zig's explicit allocators fit the two-allocator model well but the language
-  still moves. Not before M1, and only with evidence from fuzzing.
-- **Persistent VA allocation across devices.** See section 5.
+  still moves. Only with evidence from fuzzing.
 - **Multiple vCPUs per cell** or single vCPU with async rings. Start single;
   see `docs/concurrency.md` for why and for what must stay true so that cells
   can move between machines.
-- **Where the compositor and GPU service live.** Settled: the compositor
-  is a cell (docs/m4.md decision 1), and the GPU service is Dawn in
-  `vzrun` on the Mac with a `gpu` cell between it and the other cells
-  (docs/m7.md decisions 2 and 7).
 
 ## 8) Risks
 
@@ -529,8 +552,7 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
   15+. Process mode is the fallback for dev machines that cannot nest.
 - The GPU driver is the one place that cannot be clean-slate. Isolate it.
 - Persistent memory without a crash-consistency story is corruption waiting to
-  happen. Commit via write protection is the answer; it must land with M2, not
-  after.
+  happen. Commit via write protection is the answer (docs/m2.md 3).
 - The scene graph can become a second DOM that AI cannot fit in context. Keep
   node types few and boring.
 - Agent-written C silently corrupting persistent data. Debug-build commit
@@ -542,22 +564,20 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
 
 ## 9) Dev environment
 
-- **Mac (M3 or later, macOS 15 or later), M0:** the `garden` Lima VM:
-  Ubuntu arm64 with `vmType: vz` and `nestedVirtualization: true`,
-  `~/playbit/garden` mounted, `sv` built and run inside. Cell images built
-  on the Mac itself. Scaffolding only; retired in M1 step 3.
-- **Mac, from M1:** our own kernel (stable Linux, built on the Mac by
-  `linux/build.sh`) + initramfs booted directly by Virtualization.framework
-  with nested virtualization on. No distribution, no disk image. `sv` is
-  cross-compiled on the Mac and includes no host headers (`sv/kvm_abi.h`,
-  `sv/linux.h`).
+- **Mac (M3 or later, macOS 15 or later):** our own kernel (stable Linux,
+  built on the Mac by `linux/build.sh`) + initramfs booted directly by
+  Virtualization.framework with nested virtualization on. No distribution;
+  the one disk is the store's image, in `sv`'s own layout. `sv` is
+  cross-compiled on the Mac and includes no host
+  headers (`sv/kvm_abi.h`, `sv/linux.h`).
 - **Raspberry Pi 5, M0:** Raspberry Pi OS 64-bit. The default kernel
   (`kernel_2712.img`) uses 16 KiB pages; KVM is enabled. Verify `/dev/kvm`
   exists. NVMe via the PCIe connector for the persistence work later.
 - **Raspberry Pi 5, later:** our kernel + initramfs on the SD card, named
   in `config.txt` (`kernel=` and `initramfs ... followkernel`), built from
   the Raspberry Pi kernel tree with our own config. Not before M1 is done.
-- **Toolchain:** clang, lld, llvm-objcopy. Nothing else.
+- **Toolchain:** clang, lld, llvm-objcopy. The build's other dependencies
+  are in AGENTS.md section 5.
 
 ## 10) Precedents and references
 

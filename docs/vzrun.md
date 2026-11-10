@@ -1,16 +1,16 @@
 # vzrun's own devices: the display and input through custom virtio
 
-Status: done 2026-11-08; the three steps' notes are in section 5.
-The problem it solves is docs/m4.md decision 17: the window of a
-Linux guest under Virtualization.framework shows 30 frames a second
-whatever the guest does, on a screen that does 120. The way past it is
-the framework's `VZCustomVirtioDevice` of macOS 27 (docs/m4.md 9, the
-note under decision 17): `vzrun` implements the virtio-gpu device the
-guest already drives, and shows the frames itself on a Metal layer at
-the screen's rate. Since the framework's view is then gone, `vzrun`
-carries the input too, over a port of the console device the guest
-already has, which is lighter than the USB stack of docs/m5.md and the
-same records to `sv`.
+Status: built; acceptance 1, 3 and 4 of section 4 are met, 2 waits for a
+hand on the window and 5 for a 60 Hz screen. Sections 7 and 8 are M7's,
+which is being built (docs/m7.md). The problem it solves is docs/m4.md
+decision 17: the window of a Linux guest under Virtualization.framework
+shows 30 frames a second whatever the guest does, on a screen that does
+120. The way past it is the framework's `VZCustomVirtioDevice` of macOS
+27: `vzrun` implements the virtio-gpu device the guest already drives,
+and shows the frames itself on a Metal layer at the screen's rate. Since
+the framework's view is then gone, `vzrun` carries the input too, over a
+port of the console device the guest already has, which is lighter than
+the USB stack of docs/m5.md and the same records to `sv`.
 
 ## Goal
 
@@ -36,9 +36,9 @@ same Swift file, with no new dependency.
   records on a port of a virtio console device, the same records
   docs/m5.md 2 made from USB; the Mac's key codes map to the kernel's
   `KEY_*` in a table in `vzrun`. Section 2 says why not virtio-input.
-- **The window** is `vzrun`'s: an `NSWindow` with one view that owns a
-  `CAMetalLayer`, takes the events, and presents on a
-  `CAMetalDisplayLink`.
+- **The window** is `vzrun`'s: an `NSWindow` with a view that owns a
+  `CAMetalLayer` and presents on a `CAMetalDisplayLink`, and one over it
+  that takes the events.
 - **Out:** several scanouts, resizing the guest's display with the
   window, a hardware cursor plane (the compositor draws its cursor), the
   clipboard, audio, the Pi (whose display and USB are real), the
@@ -109,7 +109,7 @@ sequenceDiagram
   the screen's `maximumFramesPerSecond`, so that the driver's vblank
   timer, and so the cell's frame events, run at 120 Hz on a ProMotion
   screen; `vzrun` tells `sv` nothing, since `sv` reads the mode from the
-  driver as it does now. A machine whose screen does 60 gets 60.
+  driver. A machine whose screen does 60 gets 60.
 
 ## 2) The input port
 
@@ -128,7 +128,7 @@ sequenceDiagram
   in steps, each report ended by `EV_SYN`. `sv/input.c` reads the port
   as it reads an event device, through the same conversion to
   `struct sys_input`, with the pointer's axes scaled from that range as
-  the USB pointer's were; the port is found by its node at boot, so the
+  a USB pointer's are; the port is found by its node at boot, so the
   look for devices ends at once.
 - **The view's events.** `mouseMoved`, `mouseDragged` and the button
   events give the pointer in the view's points, flipped and scaled to
@@ -137,23 +137,23 @@ sequenceDiagram
   key codes, mapped by a table of the US layout's keys to `KEY_*`, the
   modifiers from `flagsChanged`. A key the table lacks is dropped and
   counted. Key repeat is the guest's: the Mac's repeats are ignored.
-- **The kernel.** `linux/garden.config` loses USB, xHCI, HID and sysfs,
-  which only USB needed; the console device and evdev stay. The boot
+- **The kernel.** `linux/garden.config` has no USB, xHCI, HID or sysfs,
+  which only USB needs; the console device and evdev stay. The boot
   sheds what docs/measurements.md M5 step 1 measured.
 
 ## 3) The window and the runner
 
 - `vzrun display=<W>x<H>` makes the window, the view, the display link,
   the display device and the input port, and attaches no framework
-  graphics, keyboard or pointing device; without `display=` nothing of this exists and
-  `sv` runs the memory display, as now. The VM's configuration keeps
-  everything else.
+  graphics, keyboard or pointing device; without `display=` nothing of
+  this exists and `sv` runs the memory display. The VM's configuration
+  keeps everything else.
 - `vzrun` is built as an app bundle, `_build/vzrun.app`, with
   `_build/vzrun` a link to its binary, so that `garden boot` can launch
   it through LaunchServices with `open`: since macOS 14 a process may
   bring itself to the front only when the user launched it or the
   application in front yields, and `open` counts as the user, where a
-  `vzrun` spawned by `garden` was refused and its window stayed behind.
+  `vzrun` spawned by `garden` is refused and its window stays behind.
   `background=1` shows the window without activating the application
   (`orderFront`, behind the one that has the keyboard, in the Dock to
   bring forward), which `garden boot background=1` pairs with `open -g`;
@@ -170,10 +170,10 @@ sequenceDiagram
   milliseconds before its start completes leaves `<image>.<pid>`
   behind, to remove by hand. `garden boot incognito=1` and `run.sh
   incognito=1` pass it (docs/m6.md 7).
-- The view is one `NSView` subclass with a `CAMetalLayer`, first
-  responder, accepting mouse moved events, with a tracking area over
-  itself; its `drawRect` draws nothing. The window's title and placing
-  are as now.
+- The window's content is two `NSView` subclasses: `FrameView`, which
+  owns the `CAMetalLayer` and its display link, and over it
+  `EventView`, first responder, with a tracking area over itself, which
+  draws nothing. The window is titled "Garden" and placed at 40, 40.
 - The device queues are serial dispatch queues of their own, so that a
   flush's copy never waits for the main thread and the main thread's
   present never waits for a command.
@@ -197,67 +197,38 @@ sequenceDiagram
 
 ## 5) Order of work
 
-1. The input port: the view with its events over the framework's
-   view, which stays for the frames with the framework's graphics
-   device; the console port and its records; `sv` reading the port; USB
-   out of the kernel. Observable: `sv: input: vport1p0: the Mac's
-   keyboard and pointer` and the clicker by hand. Done 2026-11-07:
-   `vzrun` makes a second virtio console device with one port,
-   "garden-input", on a pipe it writes; `EventView`, over the
-   framework's view, turns the Mac's events into the records of section
-   2, a US table of 86 keys among them; `sv/input.c` looks for the port
-   at `/dev/vport<n>p0`, where n is the virtio device's index among
-   every virtio device (the fifth here: the serial console, the block
-   device, the share, the entropy and the graphics device come first),
-   skipping the serial console's own port, which the kernel refuses to
-   open that way; `sv: input: vport5p0: the Mac's keyboard and pointer,
-   over the console port`. The kernel lost USB, xHCI, HID and sysfs:
-   4,651,016 bytes from 5,122,056. One thing found on the way: a Swift
-   `var` at the top level is initialized where it is written, so one
-   declared after its first assignment is nil again; it moved up. The
-   hand's path was not seen by the agent, only built; the first person
-   to run `apps/clicker` with `display=1` sees it.
+The steps it was built in, which docs/measurements.md names by number.
+
+1. The input port: the view with its events; the console port and its
+   records; `sv` reading the port; USB out of the kernel. `vzrun` makes
+   a second virtio console device with one port, "garden-input", on a
+   pipe it writes; `EventView` turns the Mac's events into the records
+   of section 2, a US table of 86 keys among them; `sv/input.c` looks
+   for the port at `/dev/vport<n>p0`, where n is the virtio device's
+   index among every virtio device, skipping the serial console's own
+   port, which the kernel refuses to open that way. A Swift `var` at
+   the top level is initialized where it is written, so one declared
+   after its first assignment is nil again.
 2. The display device: the two queues, the commands, the resources, the
    copy; the frames shown through the Metal layer at the display link's
    rate, the EDID at the screen's rate; the framework's graphics device
-   and view gone. Observable: acceptance 1 and 5. Done 2026-11-07:
-   `tools/vzrun/gpu.swift` is the device, `tools/vzrun/main.swift` the
-   runner, the window and the view (the Makefile compiles the directory).
-   The kernel's driver finds it, `-virgl +edid`, one scanout, and runs
-   its vblank timer at the EDID's rate: `sv: display: 1280x800 at 120
-   Hz`, `apps/framebuffer`'s 300 frames 8,333 µs apart every one, 301
-   transfers and flushes and no bad command on `vzrun`'s last line
-   (docs/measurements.md). What the agent could not see: the Mac's
-   screen was locked during every run (the frontmost process was
-   `loginwindow`), so the window server showed no window of any
-   process; the presented drawables were never displayed and the
-   display link stopped ticking once the layer's three were out, which
-   a plain Metal window outside `vzrun` reproduced. With the layer not
-   shown the device keeps replacing the waiting slot, nothing piles up,
-   and the run ends as it should. The first run on an unlocked screen
-   shows whether the presents come at the screen's rate; the
-   `CAMetalDisplayLink` ticks at 60 while the screen is locked, which
-   says nothing about the unlocked rate.
+   and view gone. `tools/vzrun/gpu.swift` is the device,
+   `tools/vzrun/main.swift` the runner, the window and the view (the
+   Makefile compiles the directory). While the Mac's screen is locked
+   the window server shows no window, the presented drawables are never
+   displayed, and the display link ticks at 60 and stops once the
+   layer's three drawables are out; the device keeps replacing the
+   waiting slot, nothing piles up, and the run ends as it should.
 3. The measurements and the docs: the probe's count, the boot, the
-   numbers of docs/measurements.md; AGENTS.md section 4; docs/m4.md
-   decision 17 closed. Done 2026-11-08: the count came from a run by
-   hand on the unlocked Mac, since the agent's screen was locked: 300
-   presented of 324 ticks at 120 Hz, 119.3 a second over 2.5 s, 0
-   dropped, every frame the cell presented on the screen
-   (docs/measurements.md, vzrun step 3); the boot and the headless
-   numbers are in step 2's entry; AGENTS.md section 4 and decision 17
-   say so. Acceptance 1, 3 and 4 are measured; 2 waits for a hand on the
-   window and 5 for a 60 Hz screen.
+   numbers of docs/measurements.md; AGENTS.md section 4. Acceptance 1,
+   3 and 4.
 
-Each step builds and runs `apps/hello` and the scripted apps. The device
-code reads what the guest wrote: every length is checked against the
-element's and the table's, every address goes through the framework's
-mapping, and a command that does not fit is an error response, not a
-crash of the runner.
+The device code reads what the guest wrote: every length is checked
+against the element's and the table's, every address goes through the
+framework's mapping, and a command that does not fit is an error
+response, not a crash of the runner.
 
 ## 6) Decisions
-
-Proposed 2026-11-07:
 
 1. **`vzrun` is the device model**, not `sv`: the Mac's side of the
    devices lives on the Mac. `sv` keeps driving the kernel's drivers and
@@ -280,8 +251,8 @@ Proposed 2026-11-07:
 
 ## 7) The GPU port and the ring's device (M7)
 
-Added 2026-11-10 with docs/m7.md step A1; the design and the numbers
-are there (section 3) and in cell/gpu.h.
+The design and the numbers are in docs/m7.md section 3 and in
+cell/gpu.h.
 
 - **`gpu=1`** attaches two things. Port 3 of the console device,
   `garden-gpu`, which `vzrun` serves itself where the agent's and the
@@ -309,8 +280,7 @@ are there (section 3) and in cell/gpu.h.
 
 ## 8) Dawn (M7)
 
-Added 2026-11-10 with docs/m7.md step A1, its second part; the design
-and the numbers are there (section 2).
+The design and the numbers are in docs/m7.md section 2.
 
 - **`vzrun` links Dawn**, the WebGPU implementation: two static
   libraries from a package the `Makefile` fetches by the address and

@@ -1,17 +1,17 @@
 # Data stacks in the cell runtime
 
-Status: built, 2026-11-07, the B1 step of [docs/lang_plan.md](lang_plan.md).
-The design it implements is [docs/lang.md](lang.md) section 3: a program
-has a fixed number of data stacks, each a region of address space with a
+Status: built, the B1 step of [docs/lang_plan.md](lang_plan.md). The
+design it implements is [docs/lang.md](lang.md) section 3: a program has
+a fixed number of data stacks, each a region of address space with a
 bump pointer, and generated code bumps a stack's top and writes with no
 check because the runtime maps the page on the first touch. This note
-settles where the stacks are, what tables map them, where the pages come
+says where the stacks are, what tables map them, where the pages come
 from, what the fault path does and what it costs. The Arm Architecture
 Reference Manual (DDI 0487, "the Arm ARM") is cited by section title
 wherever the code depends on it, and the same citations are in the code.
 
 The runtime side is Tier A (AGENTS.md 2.6) and high blast radius: the
-exception vectors and the stage-1 tables changed under every app.
+exception vectors and the stage-1 tables under every app.
 
 ## 1) The layout
 
@@ -38,11 +38,10 @@ flowchart TB
 - **Stack k is 1 GiB of VA at `SYS_DATA_STACK_VA + k *
   SYS_DATA_STACK_STRIDE`**, 4 GiB + 2k GiB, level-1 entry 4 + 2k of the
   low half, with entry 5 + 2k left invalid as a 1 GiB guard; k < 64, so
-  the stacks and their guards are entries 4 to 131 of the 512. The
-  plan's base holds: 4 GiB is the first whole level-1 entry above the
-  window region's GiB (entry 2) and the unused GiB after it (entry 3), and
-  a stack whose base is a level-1 entry makes the fault handler's lookup
-  three shifts.
+  the stacks and their guards are entries 4 to 131 of the 512. 4 GiB is
+  the first whole level-1 entry above the window region's GiB (entry 2)
+  and the unused GiB after it (entry 3), and a stack whose base is a
+  level-1 entry makes the fault handler's lookup three shifts.
 - **These are virtual addresses through TTBR0 that map RAM pages a second
   time.** The identity convention of the low half, VA equals IPA, holds
   for RAM, the doorbell and the window region only; a stack page's IPA is
@@ -57,10 +56,9 @@ flowchart TB
 
 ## 2) The tables
 
-The plan had the level-1 table move from the image's constants to
-`.bss.pgtable`, filled by `cell_init` with today's three entries plus one
-level-2 table page from the pool per declared stack. That shape cannot
-be built as stated: the level-1 table is on the walk of every address
+A level-1 table in `.bss.pgtable`, filled by `cell_init` with the three
+fixed entries plus one level-2 table page from the pool per declared
+stack, cannot be built: the level-1 table is on the walk of every address
 from the instruction after `cell_mmu_enable` turns the MMU on, and
 `cell/start.S` touches no memory before that, so a level-1 table in
 `.bss` would be zero when the first walk reads it. Filling it before the
@@ -80,7 +78,7 @@ for no gain. Two shapes remain:
 | an undeclared stack's range | faults at level 2 (its level-2 table is zero); the handler refuses it by the count | faults at level 1, no count check |
 
 **Decision: the first.** The level-1 table stays a constant in
-`.rodata.pgtable` with its three entries of today and, for every k < 64,
+`.rodata.pgtable` with its three fixed entries and, for every k < 64,
 entry 4 + 2k pointing at `cell_l2_stack[k]`, a zero level-2 table in
 `.bss.pgtable`, and entry 5 + 2k zero. 256 KiB of RAM buys a handler
 with no run-time level-1 state, a promise that stays what it is, and one
@@ -103,9 +101,9 @@ store to a descriptor reaches the walker after a `DSB`).
 
 Free RAM is every page from the end of `.bss`, rounded up to a page, to
 the bottom of the native stack, `SYS_STACK_BOTTOM`, 1 MiB below
-`SYS_STACK_TOP`. The native stack was "at least 1 MiB" and is now
-exactly 1 MiB (`SYS_STACK_SIZE`): `cell/cell.ld` asserts that the image
-and `.bss` leave at least `SYS_POOL_MIN`, 1 MiB, of pool below it.
+`SYS_STACK_TOP`. The native stack is exactly 1 MiB (`SYS_STACK_SIZE`):
+`cell/cell.ld` asserts that the image and `.bss` leave at least
+`SYS_POOL_MIN`, 1 MiB, of pool below it.
 
 ```
 0x4000_0000  the image: .text (the vectors), .rodata (the constant tables), .data
@@ -159,7 +157,7 @@ flowchart TB
 ```
 
 - **Classification before any memory access through SP.** The record
-  path of today writes its record through `adrp` addresses and only then
+  path writes its record through `adrp` addresses and only then
   moves to its own stack, because the faulting code's stack may be the
   problem. The fast path keeps that: with x0 and x1 in `TPIDR_EL1` and
   `TPIDR_EL0` (unused otherwise: there is no EL0 and no thread-local
@@ -214,7 +212,7 @@ flowchart TB
   updating translation table entries" requires the sequence only when a
   valid entry is changed, never for an invalid entry becoming valid.
 - **A fault inside the handler** sees `cell_fault_depth` nonzero and
-  takes the last-resort path, as today: the ring may be the problem, so
+  takes the last-resort path: the ring may be the problem, so
   the cell rings an empty doorbell and sv terminates it with a register
   dump.
 - **Nothing on this path allocates or calls sv.** The pool array, the
@@ -230,11 +228,10 @@ In `cell/cell.h`, implemented in `cell/stack.c`:
   defines it from the count `lang/stacks.c` computes (A5, `lang/emit.c`).
   **Decision:**
   `cell/stack.c` defines it weak with the value 0, so that a C app that
-  declares no stacks changes nothing and every existing C app builds and
-  runs as it did; an app that defines the symbol overrides the weak
-  definition at link time, which is the one use of a weak symbol in the
-  runtime. The alternative, every C app defining the symbol, touches
-  every app for one line and conflicts with work on the main checkout.
+  declares no stacks needs nothing; an app that defines the symbol
+  overrides the weak definition at link time, which is the one use of a
+  weak symbol in the runtime. The alternative, every C app defining the
+  symbol, is a line in every app.
 - **`cell_stack_base(k)`**: the base address of stack k, asserting k
   below the count. The emitter may compute `SYS_DATA_STACK_VA + k *
   SYS_DATA_STACK_STRIDE` itself; the function is for C apps.
@@ -281,7 +278,7 @@ In `cell/cell.h`, implemented in `cell/stack.c`:
   in the low half, volatile, rebuilt by every boot from a zero `.bss`;
   a persistent root's stack (lang.md 3) is a blob in the high half with
   no growth handler, and is A8's.
-- **The stage-2 side is sv's and unchanged.** RAM is one writable
+- **The stage-2 side is sv's.** RAM is one writable
   memslot; a stack page's first touch in the cell's life is a stage-2
   fault KVM resolves without sv, once per 2 MiB block since the pool
   behind the memslot is huge pages (M2 step 9), and that is the
@@ -294,7 +291,7 @@ Virtualization.framework with nested virtualization, our kernel with
 4 KiB pages and `thp_anon=2M:always` from `run.sh`, `CNTFRQ_EL0`
 24 MHz (one tick is 41.7 ns, so a per-page number is an average over
 many pages). `apps/stack` takes the numbers; the full table is the
-"2026-11-07, lang B1" section of [docs/measurements.md](measurements.md).
+"lang B1" section of [docs/measurements.md](measurements.md).
 
 | Measurement | Result, three boots |
 |---|---|
@@ -302,8 +299,7 @@ many pages). `apps/stack` takes the numbers; the full table is the
 | the same on RAM the cell had never touched: the host's first touch too | 2,435, 2,427 and 2,361 ns per page; 9, 11 and 9 pages, one per 2 MiB block, at about 750 µs; about every second page at 1 to 10 µs |
 | growing by 1 MiB, 256 page-ins, warm RAM | 23.0, 23.1 and 22.0 µs; the same pages touched once mapped, 1.9 µs |
 | trim of 4,096 pages and 8 level-3 tables | 525, 507 and 503 µs: 124 ns per page, the TLBI mostly |
-| the pool with `apps/stack`'s image | 15,949 pages, 62.3 MiB; a scratch cell that fills a stack until the pool is empty got 15,918 pages and 31 tables, then the message and the fault record at that byte |
-| `apps/hello`, before and after, three boots each | 30,790, 29,243 and 30,004 ns per sync round trip before; 29,029, 29,987 and 29,430 after; batched 32 to 37 before, 31 after; 1,001,035 exits both |
+| the pool with `apps/stack`'s image | 15,949 pages, 62.3 MiB |
 
 - **The page-in** is about 108 ns, 2.6 ticks, from the exception to the
   retry. Growing by 1 MiB on warm RAM costs 23 µs in page-ins, against
@@ -315,15 +311,11 @@ many pages). `apps/stack` takes the numbers; the full table is the
   the outer hypervisor backs the VM's memory lazily at a granule the
   cell cannot see, about every second page at 1.7 µs. Pre-population by
   `sv` would move about 40 ms per cell to its creation and remove
-  nothing, so `sv` is unchanged (docs/measurements.md says the same).
+  nothing, so `sv` does not pre-populate.
 - **Pages per fault stays 1.** The page-in is a twentieth of what a
   fresh page costs anyway; a value of a hundred bytes takes one page and
   not four; and the number to revisit is A5's, where the fill of a `vec
   byte` is in the measurement with the faults.
-- **hello is within noise**, with the same exit count: the fast path is
-  two system-register writes and three compares in front of the record
-  path, which hello never takes. The image is 4 KiB larger, the
-  page-in's code and the alignment of the tables after it.
 
 ## 8) Decisions
 

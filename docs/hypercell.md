@@ -1,9 +1,9 @@
 # Hypercells: trees of cells that move together
 
-Status: design direction, 2026-11-06. Nothing here is built. It extends
-[concurrency.md](concurrency.md) sections 2, 3 and 6 with the one guarantee
-that makes moving a tree of cells between machines safe, and the protocol
-that provides it.
+Status: design direction. Nothing here is built. It extends
+[concurrency.md](concurrency.md) sections 2, 3 and 6 with the one
+guarantee that makes moving a tree of cells between machines safe, and
+the protocol that provides it.
 
 ## 1) Names
 

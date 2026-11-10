@@ -1,10 +1,7 @@
 # K2: the tree, for diff and merge
 
-Status: K2 done 2026-11-08, every acceptance criterion of section 7 met;
-section 8 says how each step went. Specification of 2026-11-08, first
-version, after K1 (docs/kv.md, done 2026-11-08) and the default store
-(docs/kv.md decision 13). It
-replaces the K2 direction of docs/kv.md 7. The normative design is
+Status: K2 built, every acceptance criterion of section 7 met. It is the
+K2 of docs/kv.md 7. The normative design is
 docs/project.md section 5 (structure comes on top of spaces) and
 docs/concurrency.md 5.1 (structured objects merge by record, clocks on
 the records). The precedent is Playbit's kvdb
@@ -102,8 +99,8 @@ flowchart TB
 
 ## 2) The format
 
-Into docs/store.md as "The tree", after "The key-value store", before
-`apps/kvt` first writes one (acceptance 1). Little-endian except the
+In docs/store.md as "The tree", after "The key-value store" (acceptance
+1). Little-endian except the
 clock, which is big-endian so that byte order is clock order.
 
 ### The leaf
@@ -251,8 +248,9 @@ A put is one leaf hash, the leaf's `kv_put`, and per level two or three
 chunk hashes of about the branch factor times 32 bytes with their
 `kv_get` and `kv_put`: at a factor of 32 and four levels, about 12 KiB
 hashed and a dozen map operations, of which the first in a transaction
-copy their path. The estimate is tens of microseconds a put;
-`apps/kvtbench` says (acceptance 4). kvdb pays the same; its compact
+copy their path. `apps/kvtbench` measures 8 µs a put in a batch and
+62 µs a put in a transaction of its own (docs/measurements.md, K2 step
+4). kvdb pays the same; its compact
 leaves save 31 bytes a small entry at the price of recomputing their hash
 in every chunk hash above them, which decision 2 declines.
 
@@ -376,68 +374,37 @@ sequenceDiagram
 
 ## 8) Order of work
 
+The steps it was built in, which docs/measurements.md names by number.
+
 1. docs/store.md's section; `SYS_OP_TIME` in `cell/sys.h`, `sv/main.c`
    (`time=`, `CLOCK_REALTIME`) and `tools/vzrun`, `cell_time()`;
-   `kv_put2` and its test. Observable: a cell prints the Mac's time. Done
-   2026-11-08: `apps/kv` prints the host's time within a second of the
-   Mac's `date`; `vzrun` puts `time=` before the `--` of the command line
-   it is given, and `sv` reads it with a loop of its own, since its option
-   parser takes six digits and the time has thirteen. `kv_put2` is the
-   same path as `kv_put` with the value in two parts; the model test puts
-   half its values that way, split anywhere. `apps/hello` unchanged, at
-   1,001,035 exits.
+   `kv_put2` and its test. `vzrun` puts `time=` before the `--` of the
+   command line it is given, and `sv` reads it with a loop of its own,
+   since its option parser takes six digits and the time has thirteen.
+   The model test puts half its values through `kv_put2`, split anywhere.
 2. `lib/kvt.h` and `lib/kvt.c`: the encoding, the clock, `kvt_init`,
    `kvt_begin_write`, `kvt_put`, `kvt_del`, the re-chunk, `kvt_get`, the
    cursors, `kvt_root_hash`, `kvt_commit`, `kvt_verify`;
    `lib/test/kvt_test.c` with the model, the rebuild comparison and
-   insertion-order independence; the `Makefile`. Observable: the test passes.
-   Done 2026-11-08. The test's first run found the window of section 3.1
-   one chunk short: when a key smaller than every other is written, the
-   node that was the level's first changes parent, from the anchor to a
-   node of its own, and its chunk was outside the window; so a window
-   that starts at the level's first node now reaches one head further,
+   insertion-order independence; the `Makefile`. When a key smaller than
+   every other is written, the node that was the level's first changes
+   parent, from the anchor to a node of its own; so a window of section
+   3.1 that starts at the level's first node reaches one head further,
    and the start settles on the first node when the change is before it.
-   `lib/sha256.c` gained an init, update and final, since a chunk's hash
-   is over as many members as the chunk has. A write that fails inside
-   the re-chunk aborts the transaction, since the tree would be wrong
-   half way; `kvt_put_clocked` is the merge's and the rebuild's way in.
-   Six seeds of 500 operations at branch factors 2, 4 and 32, trees to
-   ten levels, every fifth transaction rebuilt and compared byte for
-   byte, in 0.6 s under the sanitizers.
+   A write that fails inside the re-chunk aborts the transaction, since
+   the tree would be wrong half way; `kvt_put_clocked` is the merge's and
+   the rebuild's way in.
 3. `kvt_diff_begin`, `kvt_diff_next`, `kvt_merge`; the convergence tests.
-   Done 2026-11-08. The walk is a frame per level with two cursors and
-   the span's end: at a branch level the two sides' nodes are merge-joined
-   by key, a node both have with the same hash and the same extent is
-   skipped, and otherwise a frame for the level below is pushed over the
-   extent at hand, bounded by the other side's next node; at the leaves
-   the two sides are merge-joined and each difference comes out. The
-   merge takes the walk's state from its caller and reads `dst` as
-   committed through a reader while the writer copies, as decision 14
-   says. The test edits a fork and root 0 apart, on odd and even
-   milliseconds so that no clock ties, checks the diff both ways and
-   against an identical tree and an empty one, merges both ways to one
-   root hash and the entries last writer wins predicts, and finds no
-   difference left.
+   The merge takes the walk's state from its caller. The test edits a
+   fork and root 0 apart, on odd and even milliseconds so that no clock
+   ties, and checks the diff both ways and against an identical tree and
+   an empty one.
 4. `apps/kvt`, `apps/kvtbench`, the measurements, AGENTS.md section 4.
-   Done 2026-11-08. `cell_store_tree_key` derives the key and the replica
-   id from the default store's id; the diff counts the nodes it visits for
-   the bench. The numbers are in docs/measurements.md, "K2 step 4": a put
-   into the tree is 8 µs in a batch, 42 times the map's, almost all of it
-   the chunk hashes; a get 166 ns against 125; a diff of two forks 10
-   entries apart visits 246 nodes of 11,400 in 20 µs; a merge is a put
-   per winning entry. `apps/kvt` prints one hash for two orders, four
-   differences after edits on both sides, and one hash after merging both
-   ways, which the next boot finds; the host's time it prints is the
-   Mac's to the second.
-
-Each step builds and runs `apps/hello`. The new op in `cell/sys.h` and
-the format section of docs/store.md are high blast radius and get human
-review.
+   The diff counts the nodes it visits, for the bench.
 
 ## 9) Decisions
 
-Proposed 2026-11-08, from the K1 discussion and kvdb's design. What else
-was considered is in parentheses.
+What else was considered is in parentheses.
 
 1. **A layer over the map, kvdb's layering.** The tree is entries under a
    level byte; hashing stays off the read path and K1 is untouched. (The
@@ -488,11 +455,10 @@ was considered is in parentheses.
     derives both from its store's space id.** `sv` made the id random
     and unguessable, there is no randomness op yet, and a fork copies the
     key with the meta entry, so forks agree without one. (A randomness
-    op: docs/concurrency.md 5.2 wants one eventually; not for this.) K3
-    found that two Gardens running one image share the store id, so the
-    replica id mixes in the store's identity as well (docs/kvts.md
-    decision 11); the key stays the id's alone, which is what makes
-    their two stores one tree.
+    op: docs/concurrency.md 5.2 wants one eventually; not for this.) Two
+    Gardens running one image share the store id, so the replica id mixes
+    in the store's identity as well (docs/kvts.md decision 11); the key
+    stays the id's alone, which is what makes their two stores one tree.
 13. **`kv_put2` in K1**, a two-part value, so that a leaf of any size is
     written without a megabyte of scratch. (A `KVT_VALUE_MAX` of 64 KiB
     and a buffer: a limit the map does not have, for a buffer.)
@@ -505,5 +471,4 @@ K3, sync between Gardens, is specified in [docs/kvts.md](kvts.md).
 
 Open: whether a tree should be the default store's shape from the start,
 so that every program's data can merge, at tens of microseconds a put;
-how K3 learns a tree's hash key on first contact, which is the meta
-entry's to give; whether the inspector reads trees by their root hash.
+whether the inspector reads trees by their root hash.

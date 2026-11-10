@@ -1,31 +1,21 @@
 # 16 KiB blocks and pages: what was measured, and the conclusion
 
 Reference for the question "should the block (2 MiB), the host kernel's
-page (4 KiB) or the cell's page (4 KiB) be 16 KiB?" Measured 2026-11-09
-on an Apple M5 Max (macOS 27.2), the Garden image nested under
+page (4 KiB) or the cell's page (4 KiB) be 16 KiB?" Measured on an Apple
+M5 Max (macOS 27.2), the Garden image nested under
 Virtualization.framework, Linux 7.3.3, four vCPUs. Nothing was measured
 on the Pi. The raw numbers are in docs/measurements.md under 2026-11-09
-("16 KiB pages", "K5 steps 2 to 4") and in the branches below.
+("16 KiB pages", "K5 steps 2 to 4").
 
 Conclusion: **keep the 2 MiB block, the 4 KiB kernel and transparent
-huge pages on the Mac.** K5 (docs/revisions.md, on main since
-`ebbc98f`) already makes a commit cost the pages that changed. A 16 KiB
-kernel page, a 16 KiB block, or both, is slower on every number under
-nested virtualization, because a stage-2 fault costs about 30 µs there
-whatever its size and the only thing that cuts the count is a 2 MiB
-mapping, which only the 4 KiB kernel's huge page gives a 2 MiB window.
+huge pages on the Mac.** K5 (docs/revisions.md) already makes a commit
+cost the pages that changed. A 16 KiB kernel page, a 16 KiB block, or
+both, is slower on every number under nested virtualization, because a
+stage-2 fault costs about 30 µs there whatever its size and the only
+thing that cuts the count is a 2 MiB mapping, which only the 4 KiB
+kernel's huge page gives a 2 MiB window.
 Revisit only with native numbers from a Pi 5, whose kernel uses 16 KiB
 pages anyway, or if K5's shadow copies show up in a real workload.
-
-## What was built and where
-
-| what | git | state |
-|---|---|---|
-| baseline | main at `6520185` | K4 done, K5 not yet |
-| prototype: store format with 16 KiB pages inside the 2 MiB block, dirt per page from KVM's dirty log | branch `claude/block-page-size-optimization-1958c8` at `3e41fc7` (PR 30 landed its measurements only) | measured, not landed |
-| the same `sv` on a 16 KiB kernel | the same, `CONFIG_ARM64_16K_PAGES=y` | measured |
-| "16 KiB everywhere" (host page, cell page, block, extent; a 32 MiB chunk as the unit of mapping; a map tree per space) | specification at `5be22af` and step 1 at `f99bcf2` on branch `claude/p1-sixteen` (PRs 31 and 34, closed); step 2 unfinished at `dad42c4` | stopped after step 1 |
-| K5: 4 KiB page revisions inside the 2 MiB block, changed pages found by a shadow copy | main at `ebbc98f` (PR 33) | landed |
 
 ## Facts about the mechanisms
 
@@ -55,7 +45,7 @@ Read from the Linux 7.3.3 source (`arch/arm64/kvm/mmu.c`,
 
 ## The kernel page size, page against page
 
-`apps/bench` fills, today's `sv`, the mapping size KVM gives a window.
+`apps/bench` fills, the mapping size KVM gives a window.
 
 | the Garden kernel | a window's stage-2 mapping | fill 64 MiB, a space | fill 64 MiB, a Memory object | fill 512 MiB |
 |---|---|---|---|---|
@@ -70,18 +60,18 @@ too: `apps/kvbench`'s scan of 11,002 entries is 461 µs with 2 MiB
 mappings and 865 µs with 16 KiB ones; `apps/kvbench`'s 100 MiB load is
 85 ms against 279, its compaction 62 ms against 318.
 
-## The commit's cost, the four ways it was made cheap
+## The commit's cost, four ways to make it cheap
 
 `apps/bench`, `COMMIT` of 1 block with one word changed, and the fill
 that each way costs.
 
 | | 1-block commit, no `SYNC` | bytes written | fill 64 MiB, a space | `apps/kvbench`, 1,000 small transactions |
 |---|---|---|---|---|
-| 2 MiB revisions (baseline `6520185`) | 1.6 ms | 2 MiB | 28 ms | 10 ms |
-| 16 KiB pages in the block, written whole (the prototype's format alone) | 1.7 to 1.8 ms | 2 MiB + a map | 25 to 28 ms | 10 ms |
-| the prototype: 16 KiB pages, dirt from the dirty log, 4 KiB kernel | 0.53 to 0.58 ms | 32 KiB | 455 to 461 ms | 100 ms |
-| the prototype on the 16 KiB kernel | 0.48 to 0.55 ms | 32 KiB | 129 to 132 ms | 47 ms |
-| K5 on main (`ebbc98f`): 4 KiB pages, a shadow copy per dirty block | 0.39 to 0.42 ms | 24 KiB | 44 to 68 ms | (`apps/kvtbench` 95 µs a transaction) |
+| 2 MiB revisions, before K5 | 1.6 ms | 2 MiB | 28 ms | 10 ms |
+| 16 KiB pages in the block, written whole | 1.7 to 1.8 ms | 2 MiB + a map | 25 to 28 ms | 10 ms |
+| 16 KiB pages, dirt from the dirty log, 4 KiB kernel | 0.53 to 0.58 ms | 32 KiB | 455 to 461 ms | 100 ms |
+| the same on the 16 KiB kernel | 0.48 to 0.55 ms | 32 KiB | 129 to 132 ms | 47 ms |
+| K5, what is built: 4 KiB pages, a shadow copy per dirty block | 0.39 to 0.42 ms | 24 KiB | 44 to 68 ms | (`apps/kvtbench` 95 µs a transaction) |
 
 The dirty log is a stage-2 fault per host page of every open window:
 free on a 16 KiB kernel, which page-maps the window anyway, and sixteen
@@ -89,25 +79,16 @@ times a fill's time on the 4 KiB kernel. K5's shadow costs a 2 MiB copy
 and compare per dirty block, about 60 to 100 µs on a warm pool unit,
 and keeps the 2 MiB mapping.
 
-## "16 KiB everywhere", step 1 alone (`f99bcf2`)
+## One size everywhere
 
-The kernel at 16 KiB pages with huge pages off and nothing else: a
-regression by design, the price paid before any gain.
-
-| | main (4 KiB kernel, huge pages) | step 1 |
-|---|---|---|
-| fill 64 MiB, a space | 28 to 30 ms | 134 to 139 ms |
-| `COMMIT` of 1 block, no `SYNC` | 1.6 ms | 1.5 to 2.2 ms |
-| `COMMIT` of 32 blocks, no `SYNC` | 49 to 50 ms | 72 to 75 ms |
-| `apps/board`, one boot | 136 to 174 ms | 269 to 275 ms |
-| the compositor's first composite into a buffer | about 3 ms | 9.3 ms |
-| `apps/hello`, sync round trip | 30.9 µs | 30.5 µs |
-
-What the rest of it would have bought, had it been finished: one size
+Host page, cell page, block and extent all 16 KiB, with a 32 MiB chunk
+as the unit of mapping and a map tree per space, would give one size
 with no dependence on huge pages or on KVM's PMD size, dirt per 16 KiB
 page from the host at no cost beyond the fault the 16 KiB kernel pays
-anyway, finer units for forks and the replicator, 16 KiB messages. The
-specification is at `5be22af` on `claude/p1-sixteen`.
+anyway, finer units for forks and the replicator, and 16 KiB messages.
+Under the nested host its first step, the 16 KiB kernel, is the second
+row of the first table: every fill and every first touch several times
+slower before any of that is gained.
 
 ## On the Pi
 

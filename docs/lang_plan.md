@@ -1,11 +1,10 @@
 # Implementing the Garden app language
 
-Status: plan, 2026-11-06. [docs/lang.md](lang.md) states the language; this
-file is the order in which it gets built and what each step proves. docs/project.md
-section 7 keeps the app language open until there is a second app. The
-first three steps run on the Mac alone and touch nothing in the OS, so they
-are the cheap way to find out whether the language holds up before the OS
-changes for it.
+Status: A1 to A7, B1 and B2 are built; A8 to A10 are not.
+[docs/lang.md](lang.md) states the language; this file is the order in
+which it gets built and what each step proves. docs/project.md section 7
+makes it the app language: new apps are written in it, and the C apps
+stay beside their twins until it is stable.
 
 ## 1) Decisions the plan rests on
 
@@ -16,9 +15,9 @@ Settled here unless marked as open.
   third-party code, one arena per compile released at exit, and ASan and
   UBSan on under the tests. It is Tier B (AGENTS.md 2.6): plain code with
   bounded recursion rather than none. A compiler in the language, running
-  in a toolchain cell, is a later bet (lang.md 7). Settled 2026-11-06:
-  the directory is `lang/`, the binary `_build/lang`, the source extension
-  `.g`, and the language's working name is glang.
+  in a toolchain cell, is a later bet (lang.md 7). The directory is
+  `lang/`, the binary `_build/lang`, the source extension `.g`, and the
+  language's working name is glang.
 - **It emits one C11 file per program** against `cell/`, compiled with the
   cell flags and linked with `cell/*.o` and `cell/cell.ld` as a C app is
   today. The C compiler is trusted. The emitted C has no undefined
@@ -37,8 +36,7 @@ Settled here unless marked as open.
   on the Mac, fast enough to run on every build, and the `Makefile` runs it
   after building the compiler, so a compiler that fails them builds no app; the run tests
   are images, booted together in one `run.sh` since several images run as
-  several cells. Open: whether expectations in the file beat files beside
-  it.
+  several cells.
 - **Channels inside a cell come before the mailbox ABI.** lang.md 4 says
   one channel kind everywhere, through `sv`, with an in-cell path as an
   optimization to measure. The build order is the reverse: the scheduler
@@ -49,15 +47,15 @@ Settled here unless marked as open.
 - **`raw` comes last, with a caller.** The `raw` subset (lang.md 2) lands
   when the first file of `cell/` is rewritten in the language, not before
   (AGENTS.md 2.2).
-- **Persistent roots wait for M2** and follow its model: a root is a blob
-  of declared capacity, named from the root block, mapped where the
-  runtime chooses (lang.md 3).
+- **Persistent roots wait for M2** and follow its model: a root is a
+  space of declared capacity, named by id from the heap's root record,
+  mapped where the runtime chooses (lang.md 3).
 - **Superseded shapes go, once the language is stable.** A C app and its
   twin in the language build side by side (`apps/hello.c` and
   `apps/hello.g`, to `_build/apps/hello.bin` and `_build/apps/hello.g.bin`),
   so that nothing in the OS waits on the language; the C apps go together
-  when the language is stable, not one by one as their twins land
-  (settled 2026-11-07). Each `cell/` C file goes when it is rewritten.
+  when the language is stable, not one by one as their twins land.
+  Each `cell/` C file goes when it is rewritten.
   The C API in `cell/cell.h` lasts as long as the last C app.
 
 ## 2) The compiler
@@ -134,6 +132,8 @@ observed when it is done, what is measured, and what it deletes.
 
 ### A1 Front end and renderer
 
+Done.
+
 - **Builds:** the lexer; the parser for the whole grammar of lang.md 2,
   the forms later steps do not implement included, since the grammar is
   the cheap part and the renderer needs all of it; the renderer; `lang
@@ -151,6 +151,8 @@ observed when it is done, what is measured, and what it deletes.
   lang.md 8 is answered by it rather than by taste.
 
 ### A2 Checker
+
+Done.
 
 - **Builds:** resolution of top-level names in any order; the types of
   lang.md 2 with literals typed by context; generic parameters by
@@ -192,9 +194,9 @@ observed when it is done, what is measured, and what it deletes.
   over the stack limit.
 - **Why it is its own step:** this is where the memory model meets real
   programs. If the one-resizable-on-top rule rejects programs the examples
-  need, the design changes here, before any code is emitted. Done
-  2026-11-06: the rules held on every example; what they left open is
-  settled in lang.md 3, "What the compiler settles".
+  need, the design changes here, before any code is emitted. Done: what
+  the rules left open is settled in lang.md 3, "What the compiler
+  settles".
 
 ### A4 C emission and hello
 
@@ -222,19 +224,7 @@ observed when it is done, what is measured, and what it deletes.
   in measurements.md. Within noise is the acceptance; the generated ring
   code is on the path.
 - **Deletes:** nothing: `apps/hello.c` stays beside its twin (section 1).
-- **Done 2026-11-07:** everything above, with `lang build file.g`
-  printing the C and the refusals `E027` to `E032` of lang.md 5 for what
-  is a later step's. Each instance of a function is a C function, except
-  one with block parameters, which is inlined at its one call site with
-  its blocks inlined where it calls them, so a block reads the caller's
-  locals as C variables. Views of a `fix`, slices and `for` over them
-  came with it, since `write` takes a view and the prelude's printers
-  write a slice of a digit buffer; `nop` returns the slot's result, so
-  that a program can read it and make the call synchronous; `trunc` is
-  the one numeric conversion, for the float printer. What A5 needs from
-  here: the item table of `struct stacks` is unread, the stack count is
-  not yet a symbol, and the C of a growable local is where B1's stacks
-  meet `declare_local` in `lang/cexpr.c`.
+- **Done.** `lang build file.g` prints the C.
 
 ### B1 Data stacks in the cell runtime
 
@@ -263,23 +253,14 @@ sections cited in the code.
   and without `sv` pre-populating the memslot; growing by 1 MiB. The
   numbers set the pages-per-fault constant. hello before and after, since
   the vectors and the MMU setup changed.
-- **Done 2026-11-07**, with [docs/stacks.md](stacks.md) as the note and
-  three changes to the shape above. The level-1 table stays a constant in
-  the image: it is on the walk of every address from the moment the MMU
-  is on, before `.bss` exists, so it cannot live there; instead its
-  entries 4 + 2k point at 64 level-2 tables in `.bss.pgtable`, 256 KiB,
-  one per possible stack, and the handler refuses an undeclared stack by
-  the count. The declaration symbol is `const uint32_t cell_stack_count`,
-  weak and 0 in `cell/stack.c`, so that no C app changed. A stack page
-  has RAM's attributes with execute never. The numbers (measurements.md,
-  "lang B1"): a page-in is 106 ns, growing by 1 MiB 23 µs, on RAM the
-  cell has touched; on fresh RAM the host's own first touch costs about
-  2 µs for every second page and 750 µs per 2 MiB block, which
-  pre-population by `sv` would only move to startup, so `sv` is
-  unchanged and `SYS_DATA_STACK_PAGES_PER_FAULT` is 1. hello is within
-  noise. What A5 emits: the symbol, bases from the two constants, and
-  `cell_stack_trim(k, top)` for the explicit `trim` only, since a scope's
-  exit stores nothing.
+- **Done**, with [docs/stacks.md](stacks.md) as the note and these
+  changes to the shape above. The level-1 table stays a constant in the
+  image: it is on the walk of every address from the moment the MMU is
+  on, before `.bss` exists, so it cannot live there; instead its entries
+  4 + 2k point at 64 level-2 tables in `.bss.pgtable`, 256 KiB, one per
+  possible stack, and the handler refuses an undeclared stack by the
+  count. The declaration symbol is `const uint32_t cell_stack_count`,
+  weak and 0 in `cell/stack.c`, so that a C app declares none.
 
 ### A5 Growable values
 
@@ -301,30 +282,10 @@ sections cited in the code.
   either way.
 - **Deletes:** nothing: the C apps go together once the language is stable
   (section 1), and `apps/memory.c` checks what its twin cannot say.
-- **Done 2026-11-07:** everything above except `apps/readonly` in the
-  language, which needs a capability sent to itself masked to READ:
-  `sendraw` is A7's and carries no rights for its gift, so the twin moves
-  to A7 and `apps/readonly.c` stays. `apps/memory.g` creates, maps, fills
-  and reads back the same object and maps the handle again; the hex
-  handle and address and the four refusals the C app checks have no form
-  in the language (a capability is opaque, a view has no address,
-  `memcreate` and `map` end the cell on failure), so `apps/memory.c`
-  stays beside it. The shapes: a variable-size value is at the base of
-  its stack and reached through a pointer to its fixed prefix, an `arr`
-  or `vec` its length then its elements, a `packed` value the enum's
-  layout cut at the live variant; the tops are kept nowhere, since one
-  value per stack makes a stack's top the end of its value; every element
-  is fixed-size and a variable-size field is last (lang.md 3, "What the
-  emitter settled"). Bytes on a data stack handed to `WRITE` go through a
-  page of RAM, since a stack is an address `sv` does not know. Measured
-  (docs/measurements.md, "lang A5"): 1 MiB of `push` on a `vec byte`
-  costs 1.2 ms with the pages mapped, 1.15 ns a push; the 256 page-ins
-  are inside the noise of that loop (-50 to +16 µs between a fill after
-  a trim and one on mapped pages), where B1 measured them alone at 22 to
-  23 µs; the index check costs a tenth of a nanosecond per element, so
-  every check stays and the removal waits for a program where that is
-  measurable. `apps/grow.g` takes the
-  numbers; `apps/hello` is untouched in `cell/` and on the ring path.
+- **Done**, but for `apps/readonly` in the language, which came with
+  A7. `apps/memory.g` has no form for the hex handle and address or the
+  four refusals `apps/memory.c` checks: a capability is opaque, a view
+  has no address, and `memcreate` and `map` end the cell on failure.
 
 ### A6 Coroutines and channels in a cell
 
@@ -351,46 +312,19 @@ sections cited in the code.
 - **Measured:** one message round trip between two coroutines, in ns,
   and `WAIT` once per quiescence. This is the number the mailbox's in-cell
   path must match later. hello is unchanged unless the ring code moved.
-- **Done 2026-11-07:** everything above, in `lang/co.c` (the analysis),
-  `lang/cco.c` (the forms) and `lang/crt.c` (the generated runtime), with
-  these shapes. A coroutine root, an instance `go` starts and `main` when
-  the program uses concurrency, is a C function over its frame whose body
-  is one `switch` on the state, a resume being a jump to the case label
-  after the suspension point (Duff's device, as protothreads use it);
-  every variable of the body is a frame field, so the jump passes no
-  declaration it reads after, and nothing is analyzed for liveness. A
-  coroutine called directly is inlined at the call, as a block-taking
-  instance is, so its suspension points are the caller's. The frames form
-  one union in a table of 128 fixed-size slots, each the largest frame,
-  so A5's rule holds and the `vec` is unchanged; a task handle is the
-  slot's index and generation. Channels are a table of 64 and a 64 KiB
-  arena, never freed; Go's algorithm without locks: a parked case is a
-  node of the channel's receive or send queue, a `select` parks on every
-  case's channel at once, and the counterpart that completes a case
-  copies the value through the pointer the node holds and wakes the
-  coroutine with the case's index. `await t` is `opt T` (`bool` for no
-  result), so that cancellation can be a value: a canceled coroutine's
-  `recv`, `send` and `await` complete at once when they can and otherwise
-  give `None` or `false`, and a `select` is not interrupted. The deadlock
-  rule: when the run queue is empty and no coroutine waits on an event,
-  the cell prints every sleeper and what it waits on and exits 2; nothing
-  waits on an event yet, so the `WAIT` branch has no producer until A7.
-  Two things moved: `sleep` is refused (`E035`) until `sv` has a timer
-  op, and a channel in a cell carries fixed-size values (`E026`), since
-  its buffer and the frames are laid out at compile time; variable-size
-  messages go through `sv` in A7, and lang.md 4's example fetches an
-  `int`. The rule of lang.md 3 and 4 is `E033 Suspension`, for sized
-  values too, for parameters copied in and temporaries, and for the
-  parameters and result of a function `go` starts, which the frame would
-  have to hold. Measured (docs/measurements.md, "lang A6"): 17 ns a
-  round trip over two unbuffered channels, 0 `WAIT`s in every app (the
-  exit counts are the writes and the exit), hello and hello.g unchanged.
+- **Done.** A coroutine root's body is one `switch` on the state, a
+  resume a jump to the case label after the suspension point (Duff's
+  device, as protothreads use it); every variable of the body is a frame
+  field, so nothing is analyzed for liveness. Channels follow Go's
+  algorithm without locks: a parked case is a node of the channel's
+  receive or send queue, a `select` parks on every case's channel at
+  once, and the counterpart that completes a case copies the value
+  through the pointer the node holds and wakes the coroutine with the
+  case's index.
 
 ### A6b Handles, stacks per coroutine, any value over a channel
 
-Settled 2026-11-07 with Rasmus, after A6 showed that lang.md 4's own
-example, fetching an `arr byte` over a channel, was illegal under A6's
-rules. The design is lang.md 3 "Stacks are a coroutine's" and lang.md 4
+The design is lang.md 3 "Stacks are a coroutine's" and lang.md 4
 "Handles are single-owner" and "Channels are Go's". No ABI change;
 nothing under `cell/` or `sv/` moves.
 
@@ -426,89 +360,37 @@ nothing under `cell/` or `sv/` moves.
   number; hello unchanged.
 - **Deletes:** `close`, `chan T`, `E033` and the fixed-size rule for
   in-cell channels, with their tests.
-- **Done 2026-11-07:** everything above, with these shapes and the
-  decisions that differ from the text. The checker's move analysis is in
-  `lang/roots.c` beside the roots: a position that takes a value (a
-  binding's initializer, a value argument, a construction's field, a
-  send, a push, a return, a function's or block's result) consumes the
-  binding it names, through `try`; a handle inside a value moves with
-  the whole value, so a field or element, a global, `copy` and `for`
-  over elements holding one are refused; a `match` arm or `if let` that
-  binds a handle consumes its scrutinee; the branches of an `if`,
-  `match` or `select` each start from the moves before them and what
-  any moved is moved after; a binding of a loop's outside may not move
-  inside the loop, since a dataflow fixpoint is not worth its code yet
-  (reassigning a `var` after the move is the pattern that would lift
-  it); discarding a value holding a handle is `E013`. The emitter keeps
-  a moved flag per owning binding and drops what is still held at
-  every scope exit, newest first, through the runtime's `g_tx_drop`,
-  `g_rx_drop`, `g_task_drop` and `g_cap_drop` (CAP_DROP in `sv`, so a
-  Memory capability now drops at its binding's exit too) and, for a
-  value holding handles, a `g_drop_<type>` function generated per type,
-  which is how a handle stored in a record drops when its container
-  goes, a received one with the receiver's binding, a buffered one in
-  place when the channel's last `rchan` drops, and a finished task's result
-  when the task is dropped unawaited. `clone` takes a `wchan` or an `rchan`:
-  a task is not cloned, since the first `await` frees its frame and two
-  awaiters have no meaning, nor a Memory capability, whose write right
-  is exclusive. Both handles of a channel are its index in
-  `lang/crt.c`'s table, which counts senders and receivers, frees a
-  channel when both reach zero and reuses its record and its room in
-  the arena, first fit. The stacks: a root's need is computed in
-  `lang/co.c` over the root and what is inlined into it (suspending
-  callees, callees with blocks, and the blocks they call), each above
-  its caller's need; a plain callee runs on static stacks above
-  everything the starter holds, which `lang/stacks.c` bases through the
-  `go` edge while leaving a go-only root's own need out of the count;
-  `go` takes the need from a free list above the static count and a
-  coroutine's release trims and returns them; `main`'s stacks stay
-  static, so a program without concurrency emits the same C as A6. A
-  program with coroutines declares every stack (`cell_stack_count` is
-  64), since `cell/vectors.S` refuses a touch of a stack at or above the
-  count and `cell/` does not change. The suspension report ends a root's
-  line with its need and gives a root that never suspends a line of its
-  own, `go fn square need 0`. Channels: every buffered channel is a byte
-  queue of whole values, each its size then its bytes, so a value of
-  any size is one entry, a fixed-size `T n` holds exactly `n`, a
-  variable-size `T n` has 1 KiB of room per value of `n`, and a value no
-  one will take is contiguous for its drop; a rendezvous copies into the
-  receiver's binding, a variable-size `try recv`, `recv`, `try await`
-  and `await` building straight into it; a sent value is built on the
-  sender's stacks and copied from there. `endpoint T` gives two handles
-  as `channel T` does. The handle types are `wchan T` and `rchan T`, the
-  write end and the read end, renamed from the design's `tx T` and `rx T`
-  (docs/lang_research.md 9 has the token counts). `move` is not a word:
-  `send tx (move xs)` is an
-  unresolved name (`E007`). Measured (docs/measurements.md, "lang A6b"):
-  the round trip against A6's image interleaved on the same boots, the
-  1 MiB fill inside a coroutine (`apps/cogrow.g`) against `apps/grow.g`.
-  `apps/stacksout.g` runs out of stacks on the 64th `go`.
+- **Done.** The checker's move analysis is in `lang/roots.c` beside the
+  roots; a binding of a loop's outside may not move inside the loop,
+  since a dataflow fixpoint is not worth its code yet. A root's need is
+  computed in `lang/co.c`, and `main`'s stacks are static. Both handles
+  of a channel are its index in `lang/crt.c`'s table, which counts
+  senders and receivers, frees a channel when both reach zero and reuses
+  its record and its room in the arena, first fit.
 
 ### A6c The second app: the boot channel and the forms over bytes
 
-Done 2026-11-08. The step the plan said the first version was built for:
-the second app, written to find what the language lacks for a real
-program. The app is `apps/clicker.g`, the twin of `apps/clicker.c`
+Done. The second app, written to find what the language lacks for a
+real program: `apps/clicker.g`, the twin of `apps/clicker.c`
 (docs/m5.md 6), a compositor client that speaks the protocol of
 `cell/scene.h` itself: its messages are `rec`s whose layout is the C
 structs', sent as their bytes on the boot channel and received as bytes
-decoded per kind, and its ring of node records is a Memory object written
-in the language. Nothing under `cell/` or `sv/` changed; what moved out
-of A7 is below, and what A7 still owes.
+decoded per kind, and its ring of node records is a Memory object
+written in the language. Nothing under `cell/` or `sv/` changed.
 
 - **Builds:** `endpoint T`, the boot channel typed, its handles marked as
-  `sv`'s in the generated runtime (`G_SV_HANDLE`, the bit A7's note asked
-  for), so `send` is one `MSG_SEND` and `recv` the scheduler's first
-  producer of `WAIT`: each event of the completion queue handed to the
-  coroutine waiting on its endpoint, verified by a check the compiler
-  generates per message type (`lang/cmsg.c`), copied into the receiver's
-  binding and released; a malformed message dropped and counted. `decode
-  T` with the same checks; `encode v`, its inverse; `sendraw` with the
-  gift's rights by its kind; `store` and `load`, typed and bounds-checked
-  accesses into bytes, a store a release (`dmb ish` first); `sha256`;
-  the conversions `int e`, `u32 e`, `float e`, checked, which a C ABI's
-  widths made unavoidable; `arr E` as a message whose length is the
-  message's size, so a C peer's payload is an `arr byte`.
+  `sv`'s in the generated runtime, so `send` is one
+  `MSG_SEND` and `recv` the scheduler's first producer of `WAIT`: each
+  event of the completion queue handed to the coroutine waiting on its
+  endpoint, verified by a check the compiler generates per message type
+  (`lang/cmsg.c`), copied into the receiver's binding and released; a
+  malformed message dropped and counted. `decode T` with the same checks;
+  `encode v`, its inverse; `sendraw` with the gift's rights by its kind;
+  `store` and `load`, typed and bounds-checked accesses into bytes, a
+  store a release (`dmb ish` first); `sha256`; the conversions `int e`,
+  `u32 e`, `float e`, checked, which a C ABI's widths made unavoidable;
+  `arr E` as a message whose length is the message's size, so a C peer's
+  payload is an `arr byte`.
 - **Observable:** `./run.sh compositor=0 input=apps/clicker.input
   frames=250 _build/apps/compositor.bin _build/apps/clicker.g.bin` prints
   the C clicker's transcript on the same script and its frames hash the
@@ -518,28 +400,19 @@ of A7 is below, and what A7 still owes.
   frame hashes of the twin against the C clicker, the exit counts, the
   `WAIT`s per frame, the two sources' sizes; hello untouched, since
   `cell/` and the ring path did not change.
-- **Findings, in brief** (the PR has them in full): the language's own
-  layout rules let a `rec` mirror a C struct exactly, and `encode`,
-  `decode`, `store` and `load` were the missing bridge between values and
-  bytes; a `rec` of twenty fields is constructed in full, so a helper
-  names the few that matter; there are no integer conversions, which a
-  C ABI's `u32` and `i32` fields need everywhere; a C protocol's messages
-  share a leading kind word and cannot be one `enum`, whose layout is a
-  byte tag, so they are decoded per kind after `load` reads the word; the
-  capability of a message is beside its bytes on this ABI, so `sendraw`
-  carries it and the typed descriptor path waits for B2; `if` as a
-  positional field needs parentheses; the runtime's font is behind
-  `cell_scene_open`, so the twin carries the glyph table (lang.md 8);
-  `consume` did not see through `Some`, so `let o = Some tx` dropped `tx`
-  twice (fixed here).
+- **Findings:** the language's own layout rules let a `rec` mirror a C
+  struct exactly; a C protocol's messages share a leading kind word and
+  cannot be one `enum`, whose layout is a byte tag, so they are decoded
+  per kind after `load` reads the word; `if` as a positional field needs
+  parentheses.
 - **Deletes:** the `E029` refusals of `endpoint`, `decode` and `sendraw`,
   with `check_conc.g`'s lines for them.
 
 ### A6d Zero-default named construction, constants, the keyword message
 
-Done 2026-11-08. The two gaps the second app left in lang.md 8, closed in
-the compiler alone, plus the parser's message for a keyword in the way.
-Nothing under `cell/` or `sv/` changed, no hot path moved.
+Done. The two gaps the second app found, closed in the compiler alone,
+plus the parser's message for a keyword in the way. Nothing under
+`cell/` or `sv/` changed, no hot path moved.
 
 - **Builds:** a named construction may leave out a field whose type has
   a zero value, which the field gets: 0, 0.0, `false`, `None` for an
@@ -580,33 +453,18 @@ Nothing under `cell/` or `sv/` changed, no hot path moved.
 - **Measured:** docs/measurements.md, "lang A6d": the app's lines and
   bytes before and after, the transcript, hashes and exits unchanged;
   no timing, since nothing on a hot path changed.
-- **Decisions, in brief** (each marked in the code): an enum whose first
-  variant has fields zeroes to that variant with its fields zero, since
-  the rule is the all-zero bytes; a bare `link` has no zero; `Item { }`
-  is the named form naming none; a string constant is in, as an alias of
-  its literal (its uses push in `write` as a literal's do); a constant
-  never wraps, so `-X` of an unsigned constant is an overflow; a
-  keyword is named as one in every `E001`, not only where a name was
-  expected, since the one rule is shorter than the list of places.
-- **Findings:** the forms read as the C does against the header, and the
-  constructions did not shrink in bytes, since a field's name stands where
-  a zero stood; the gain is that every number says what it is. A string
-  constant cannot join a literal, since there is no concatenation, and
-  `print` writes each argument with a `WRITE` of its own, so a constant
-  prefix in a `print` costs a doorbell where one literal cost none: the
-  clicker keeps its message literals whole and uses the constant where the
-  prefix was an argument already. The C emitted for the unchanged clicker
-  was byte for byte the same under the new compiler.
+- **Decisions, in brief** (each marked in the code): a constant never
+  wraps, so `-X` of an unsigned constant is an overflow.
+- **Findings:** a string constant cannot join a literal, since there is
+  no concatenation.
 - **Deletes:** the "a construction gives every field" decision in
   `lang/call.c` and the construction-and-constant question of lang.md 8.
 
 ### A6e print builds one buffer and writes it once
 
-Done 2026-11-09. The finding of A6d, closed: `print` wrote each argument
-with a `WRITE` of its own, and a printer wrote a sign and then its
-digits, so a line of a dozen arguments cost a dozen doorbells and a
-string constant in front of a message cost one more than the literal it
-replaced. Nothing under `cell/` or `sv/` changed.
+Done. `print` writes its text with one `WRITE`, where a `WRITE` per
+argument, and per sign and digits in a printer, would cost a doorbell
+each. Nothing under `cell/` or `sv/` changed.
 
 - **Builds:** `print a b c;` evaluates its arguments in order, each into
   a temporary as a call's are, so a suspension or a call inside a later
@@ -630,13 +488,11 @@ replaced. Nothing under `cell/` or `sv/` changed.
   through a `ref`, a literal, a constant, a view and an `arr`; a `print`
   whose argument suspends, so the other coroutine's line is out whole
   before anything of it is written; a line of 4,207 bytes in two
-  `WRITE`s; two prints of literals alone pushed with one doorbell; 12
-  exits on the image, where the same program cost 80 under A6d.
+  `WRITE`s; two prints of literals alone pushed with one doorbell.
   `apps/clicker.g` begins its message lines with `CLICKER`; beside the
   compositor on `apps/clicker.input` it prints the transcript it printed
-  before and its frames hash the same, on two boots, with 530 exits for
-  674. `apps/hello.g` 1,001,011 exits for 1,001,035, `apps/pingpong.g` 5
-  for 16, `apps/fetch.g` 6 for 14, `apps/actors.g` 9 for 12, every line
+  before and its frames hash the same, on two boots. `apps/hello.g`,
+  `apps/pingpong.g`, `apps/fetch.g` and `apps/actors.g` print every line
   the same.
 - **Measured:** docs/measurements.md, "lang A6e": the exit counts, the
   clicker's transcript and hashes unchanged on two boots, hello's sync
@@ -651,16 +507,13 @@ replaced. Nothing under `cell/` or `sv/` changed.
   not be pushed; the prelude's globals are declared unused for C, since a
   program that never prints has no use of print's buffer, and a program's
   own global stays as it was; the prelude test of `lang/stacks.c` and
-  `lang/co.c`, needed a third time, is one function, `def_is_prelude`.
-- **Findings:** the language said the buffer as it stands: a `const` for
-  the page, a `fix` global for the bytes, an `int` global for the fill,
-  three short functions; nothing was emitted in C for it. A fixed-size
-  global the program never names is an unused C static under `-Werror`,
-  which a program's own global is too (a clang error on generated C
-  rather than a diagnostic of the language's own); the prelude's are
-  marked, the program's left for a later step. Every cell's start costs
-  two doorbells before its first op, which an empty `main` shows (3
-  exits), so a program's count is its ops plus two.
+  `lang/co.c` is one function, `def_is_prelude`.
+- **Findings:** a fixed-size global the program never names is an
+  unused C static under `-Werror`, a clang error on generated C rather
+  than a diagnostic of the language's own; the prelude's are marked, a
+  program's own are not. Every cell's start costs two doorbells before
+  its first op, which an empty `main` shows (3 exits), so a program's
+  count is its ops plus two.
 - **Deletes:** the per-argument writes of `lang/ccall.c` (`print_arg`),
   the prelude's `write`s of a sign, a dot, digits and the bools, and the
   two private copies of the prelude test.
@@ -668,14 +521,10 @@ replaced. Nothing under `cell/` or `sv/` changed.
 ### B2 Mailbox Channels and SPAWN
 
 Tier A, `cell/sys.h` and `sv`, high blast radius: the ABI. It is a
-milestone of its own in docs/project.md 6, placed by Rasmus, with a note like
-`docs/m1.md` settled before code. Note: [docs/mailbox.md](mailbox.md),
-2026-11-09.
+milestone of its own in docs/project.md 6, with a note settled before
+code: [docs/mailbox.md](mailbox.md).
 
-Done 2026-11-09, as the note says, in `cell/sys.h`, `sv/cap.c`, `sv/cell.c`,
-`sv/main.c`, `cell/hcall.c`, `cell/scene.c` and the apps; the language's
-runtime changed only where the event's layout and `MSG_SEND`'s arguments
-did. Every app of AGENTS.md 4 ran on the image after it.
+Done, as the note says.
 
 - **Builds:** `sv`'s Channel is a mailbox: an endpoint's queue goes to
   the cells holding RECV on it, standing by default or counted from
@@ -725,8 +574,7 @@ did. Every app of AGENTS.md 4 ran on the image after it.
   to, is a bit and a loop after it; a `MSG_SEND` with `SYS_MSG_NOW`
   that would pend is undone by popping the queue's tail, so the handles
   never leave; `MSG_RECV`'s result is the credits left once the pull has
-  delivered what they let in, which the note's "after the add" said
-  less exactly and now says; a cell's end sets `CELL_DONE` before its
+  delivered what they let in; a cell's end sets `CELL_DONE` before its
   capabilities are released, so that it takes nothing and is owed
   nothing from then; `CAP_CLONE` with no rights is `SYS_E_INVALID`, as a
   zero argument is, and with WRITE `SYS_E_RIGHTS`; the compositor says
@@ -764,60 +612,9 @@ did. Every app of AGENTS.md 4 ran on the image after it.
   makers die where they cannot make and any cell may `SPAWN`; a slot the
   compositor, the gateway or the replicator left is never reused, since
   the role's pointer names it for the run.
-- **Findings:** the CLOSED for a credited receiver first cost a second
-  scan of the table at every doorbell, and hello showed it; folded into
-  the one scan that finds the oldest message, the numbers are the
-  before's. The clicker's exit count varies between boots by about a
-  hundred and fifty, as many WAITs as frames whose `FRAME` was there
-  already, under this ABI as under A6e, in C as in the language. The
-  independent review of the PR (tools/agent-code-review.md 3) found what
-  the tests had not: a Cell capability released while its child slept in
-  WAIT left the child counted as waiting until its thread ran, so a
-  parent's exit with the handle held, or a drop pushed with a WAIT, ended
-  the run as a false deadlock, and `apps/spawn` had passed only because
-  its drop landed while the child still booted and its waiter never
-  released its first event; both fixed, and the test now drops into a
-  sleeping child and exits holding another's handle. Under a replicator a
-  SPAWN with one or two objects left reached `give_owner`'s `sv_die`
-  instead of `SYS_E_FULL`, since any cell may SPAWN where only the
-  gateway could `CELL_START`; counted up front now, and round two found
-  two more such holes, a parent under `fork=` whose child's heap and
-  store need objects and a replicator's boot queue full of `OWNER`
-  messages, and a slot a dead role cell left being reused with the
-  role's pointer still naming it; all three closed. Rasmus's review-bot
-  on the same head found, beyond those, the memslot ids, the Space
-  capability in transit, the pushed pull's unread `SYS_E_CLOSED`, a RECV
-  end parked in its own queue, a receiver's full table ending the run
-  and the port bound to one cell, and the channel test not draining
-  after its close; all closed, with tests for the drain, the pending
-  bound's 129 CLOSED events, the peer refusal and a Cell handle in a
-  discarded message. Round four, with five more fault apps, could not
-  end `sv` through any op; it found the pushed pull's fault never firing
-  when the WAIT parks (answered by `sv` now), a port orphaned when its
-  boot holder moved the endpoint and exited (the port's life is its
-  endpoint's receivers count now, after round five found the first fix,
-  a follow to a live holder, still missing two cases), the store's table
-  entries uncounted by a start (counted
-  now), and a cycle of two Channels whose last RECV handles sit in each
-  other's queues, which no rule refuses and nothing ever closes: stated
-  in docs/mailbox.md 3 as a limit, since collecting it needs a
-  reachability check over the queues; Rasmus decided on 2026-11-09 that
-  it stays as stated, as do round six's two stated behaviours below. Round six found the
-  port's end still taking sends after the unbind, into a queue nothing
-  reads (`SYS_E_CLOSED` now: `sv` holds SEND and never RECV on the ends
-  it keeps, which round seven asked for every one of them), a
-  cell that takes its own message checked for room before its handles
-  leave (stated as the rule), the port keeping such a cycle's run from the
-  deadlock report (stated with the limit) and the MCP caps tool without
-  the Cell kind's index (added). Round three found the fixes sound and asked for the
-  gateway's start to be refused as a spawn is, the replicator's queued
-  capabilities to count, a dead role's slot to be skipped by the event
-  paths too, the note's decisions to be marked in the code, and the
-  heap-and-store lookup to be one function; done. `apps/deadline` fails
-  at its second event, which has been the Input boot message since M5
-  step 2, and `garden test`'s oversize record gets its refusal only with
-  the next record's flush; neither is this step's and both stay for a
-  step of their own.
+- **Findings:** `apps/deadline` fails at its second event, which is the
+  Input boot message, and `garden test`'s oversize record gets its
+  refusal only with the next record's flush. Neither is this step's.
 - **Deletes:** `MSG_SEND`'s rights argument and the copy of one
   capability per send; `cap` in `struct sys_event` and `cap_object`,
   `cap_rights` in `struct message`; `cell_holds_recv` and
@@ -829,10 +626,10 @@ did. Every app of AGENTS.md 4 ran on the image after it.
 
 ### A7 Actors across cells
 
-Done 2026-11-09, over B2's ABI as it stands: nothing under `cell/` or
-`sv/` changed. The language's side is the generated runtime
-(`lang/crtsv.c`, new, with `lang/crt.c`), the message table
-(`lang/cmsg.c`) and `spawn` in the checker and the emitter.
+Done, over B2's ABI: nothing under `cell/` or `sv/` changed. The
+language's side is the generated runtime (`lang/crtsv.c` with
+`lang/crt.c`), the message table (`lang/cmsg.c`) and `spawn` in the
+checker and the emitter.
 
 - **Builds:** `spawn f args` returning a `cell` handle: `SPAWN` with the
   root's tag as the entry, the arguments' record as the first message and
@@ -854,8 +651,7 @@ Done 2026-11-09, over B2's ABI as it stands: nothing under `cell/` or
   coroutine, pushed with the `WAIT`; `for v in rx` ends on `CLOSED`; a
   `select`'s send case is `SYS_MSG_NOW`, and its recv case with `default`
   a poll. `endpoint T` is a record of the same kind over the boot
-  capability, made before `main` runs, so the A6c path (`G_SV_HANDLE`, the
-  event waiters, the queue read in order) is gone. `clone m` of a Memory
+  capability, made before `main` runs. `clone m` of a Memory
   capability, a READ clone; the `cell` handle's drop, `CAP_DROP`.
 - **Observable:** `apps/actors.g`, the actors example of lang.md 4 with
   `spawn worker`: two workers and a cell that only waits, three results
@@ -876,13 +672,9 @@ Done 2026-11-09, over B2's ABI as it stands: nothing under `cell/` or
   channels whose `rchan`s left. `apps/clicker.g` beside the compositor
   prints the C clicker's lines and its frames hash the same.
 - **Measured:** docs/measurements.md, "lang A7": ping and pong in the
-  language at 103,810 to 106,624 ns a round trip against the C twins'
-  102,731 to 103,363 counted, two exits a round trip per cell in both,
-  and 99,614 to 101,548 on the final head against the first cut's
-  100,137 to 102,210 on the same boots; the round trip between two
-  coroutines in one cell, 16.7 to 18.0 ns against 17.1 to 17.6 before on
-  the same boots, so the in-cell path stays, six thousand times faster
-  than the mailbox.
+  language against the C twins, two exits a round trip per cell in
+  both, and the round trip between two coroutines in one cell, before
+  and after.
 - **Decisions, in brief** (each marked in the code): the cell is one
   holder to `sv` of each side of a channel, its handles counted in the
   record, so `clone` and `drop` cost no op and a handle that leaves is a
@@ -912,61 +704,10 @@ Done 2026-11-09, over B2's ABI as it stands: nothing under `cell/` or
   references rooted in it along (`E022`), since one that crosses is
   unmapped under its view, a function's result excepted; the generated
   runtime is compiled without FP and SIMD registers.
-- **Findings:** the mailbox carries the language's channels as B2 meant,
-  and three things it does not say shaped the runtime (lang.md 8). A
-  cell stands on an endpoint from the moment a capability with RECV is
-  in its table, so a spawned worker has its parent's first sends on its
-  queue before its first instruction: hence the stash, the settling, and
-  values lost when a cell ends or passes an `rchan` on without reading
-  them; a capability that arrived counted would lose none. No event
-  says when a full queue has room, so the seventeenth message on a
-  channel ends its sender, and none says when a `SYS_MSG_NOW` send would
-  complete, so a `select` cannot wait on a send across cells. No op
-  says what a capability is, so a received field's kind is the sender's
-  word. Nothing tells a parent that a cell ended but what the cell held:
-  `apps/actors.g` waits for the results channel to close, and a worker's
-  `sv` line is `exit 0` or `stopped` by whether it was done when main's
-  return dropped its handle. An optional handle in a record cannot be
-  used in place (lang.md 8), so `apps/ping.g` is one image that spawns
-  pong, where a twin on the boot Channel would have needed a message
-  that sometimes carries the Memory capability. A Memory capability
-  moved under a live view was accepted since A6b; across cells the view
-  faults, and the rule above refuses it. The first FP or SIMD
-  instruction after a VM entry traps for the lazy restore of that state,
-  5 µs under nested virtualization: clang put a vector load into the
-  prologue of the dispatch when its body changed in the review's fixes,
-  and every return from `WAIT` paid it, a tenth of the round trip, found
-  by timing the path from `WAIT`'s return to the next send in the cell
-  (5 ticks before, 140 with it); the runtime is compiled without those
-  registers now, and a program's own code can still meet the trap
-  (lang.md 8). The independent review (tools/agent-code-review.md 3),
-  stopped early at 13 findings of which 12 were reproduced, found what
-  the tests had not: three ways a peer could end a cell through a
-  `send` (a reply channel it had filled, a capability of the wrong kind
-  passed on, an empty `arr`, whose payload went with an address `sv`
-  refuses), all three now a false `send` or a delivery; messages on the
-  boot channel dropped when the cell received elsewhere before its
-  first `endpoint`; the move rule refusing moves of handles nothing is
-  rooted in; a select with `default` never receiving across cells; a
-  burst of handle-laden messages before a worker's first instruction
-  overrunning its channel table; an unbuffered channel keeping a stash
-  for good; a promotion giving away the capability its own buffered
-  values still needed. Stated instead of fixed, since each waits on
-  `sv`: the 512 objects a run, the head of the queue blocked by what
-  came unasked, two records for one Channel (lang.md 4, 8). The second
-  round, on the fixes, found one of them wrong: a `select` whose send to
-  another cell was not ready registered no case for it, so the cases
-  after it were numbered one low and the wrong body ran when one
-  completed, the received value lost; the send keeps its place now. It
-  also found an empty `arr` to a port's end closing the boot channel
-  for good, a sender parked at a promotion told its channel had closed
-  where its queue was full, the table check counting capabilities that
-  take no record, and the move rule still refusing a function's result
-  inside a construction; all fixed, and the sleeping select names its
-  case. The `Makefile` runs the formatter
-  before it rebuilds `_build/lang`, so a stale compiler fails the build
-  at a `.g` file it cannot parse; deleting `_build/lang` gets past it,
-  and the order is for a change of its own.
+- **Findings:** an optional handle in a record cannot be used in place
+  (lang.md 8), so `apps/ping.g` is one image that spawns pong, where a
+  twin on the boot Channel would need a message that sometimes carries
+  the Memory capability.
 - **Left for the program that needs it:** a variable-size message across
   cells other than an `arr` (`E029`); `move` on a send; a `ROOM` event
   and counted-from-arrival in `sv`.
@@ -981,12 +722,13 @@ Done 2026-11-09, over B2's ABI as it stands: nothing under `cell/` or
 
 ### A8 Persistent roots
 
-After M2 has landed; its blob library is the runtime below this step.
+After M2 has landed; its spaces and heap (`cell/mmu_space.c`,
+`cell/heap.c`) are the runtime below this step.
 
-- **Builds:** `persist doc Doc n;`: a blob of `n` blocks named from the
-  root block, created on the first boot and opened after, mapped as the
-  root's stack; `commit doc;` as one `COMMIT` of the blob's blocks and the
-  root block; the schema hash in the blob's header and `migrate` demanded
+- **Builds:** `persist doc Doc n;`: a space of `n` blocks named from the
+  heap's root record, created on the first boot and opened after, mapped
+  as the root's stack; `commit doc;` as one `COMMIT` of the space and the
+  heap; the schema hash in the space's header and `migrate` demanded
   by name when it changes; the flatness rule for persistent places from
   A3; `link` as the only reference inside persistent data.
 - **Observable:** M2's `apps/counter` in the language: the count survives
@@ -1038,7 +780,7 @@ which build what [docs/source.md](source.md) specifies.
 |---|---|---|---|
 | B1 | stack entries and guards in the constant level-1 table, 64 level-2 tables in `.bss`, the data-abort path, the page pool, a constant native stack | `cell/mmu.S`, `cell/vectors.S`, `cell/stack.c`, `cell/cell.ld`, `cell/sys.h` | MMU and vectors: flagged, human review |
 | B2 | mailbox Channels, pull receive, the taken event, holder counts, `SPAWN`, the Cell kind, exclusive WRITE | `cell/sys.h`, `sv/cap.c`, `sv/cell.c`, `cell/hcall.c` | ABI: its own note, flagged, human review |
-| A8 | nothing in `sv`; generated code over M2's blob library | `cell/blob.c` used, not changed | none |
+| A8 | nothing in `sv`; generated code over M2's spaces and heap | `cell/mmu_space.c` and `cell/heap.c` used, not changed | none |
 | A9 | `cell/` rewritten a file at a time | `cell/*.c` | everything a cell may touch: flagged, per file |
 
 Track A's other steps change nothing below `apps/`.
@@ -1046,9 +788,9 @@ Track A's other steps change nothing below `apps/`.
 ## 5) Not in this plan
 
 A compiler in the language and a toolchain cell; `sv` in the language
-(docs/project.md decision 9 holds); the Pi; process mode; a database; read-only
-references; `move` on a send (`transfer`); `sleep` and timers (`sleep` is refused as `E035`
-until `sv` has a timer op: the scheduler would count a sleeper as waiting
-on an event and `WAIT` for it); modules beyond one program; blob growth,
-which is M2's successor's. Each comes with the app or the measurement
-that needs it.
+(docs/project.md decision 9 holds); the Pi; process mode; a database;
+read-only references; `move` on a send (`transfer`); `sleep` and timers
+(`sleep` is refused as `E035` until `sv` has a timer op: the scheduler
+would count a sleeper as waiting on an event and `WAIT` for it); modules
+beyond one program. Each comes with the app or the measurement that needs
+it.

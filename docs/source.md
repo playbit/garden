@@ -1,13 +1,11 @@
 # The source graph, and a Garden that runs its own source
 
-Status: specification, 2026-11-09, first version. Three steps of its
-plan are built as of 2026-11-10: init (section 8, but for the root
-function in the language), the image cache with start by hash, and the
-boot space, restart and the way back (section 9, with a root that is an
-`sv`, an init and a line of hashes until the root is a function).
-Nothing else is.
-It comes out of a design conversation with Rasmus on 2026-11-09. It
-replaces [docs/lang.md](lang.md) section 6 and step A10 of
+Status: specification; steps S1 to S3 of its plan are built: init
+(section 8, but for the root function in the language), the image cache
+with start by hash, and the boot space, restart and the way back
+(section 9, with a root that is an `sv`, an init and a line of hashes
+until the root is a function). Nothing else is. It replaces
+[docs/lang.md](lang.md) section 6 and step A10 of
 [docs/lang_plan.md](lang_plan.md), brings forward half of the "toolchain
 cell" of [docs/project.md](project.md) section 6, and moved out of `sv`
 the roles that `compositor=`, `gateway=`, `replicator=` and `peer=` gave
@@ -15,7 +13,7 @@ the roles that `compositor=`, `gateway=`, `replicator=` and `peer=` gave
 and its state, is in [docs/source_plan.md](source_plan.md). This file is
 a specification whose steps are still landing: each step lifts what it
 ships into the permanent documents, and the file goes with the last.
-Section 12 lists the decisions and who made each.
+Section 12 lists the decisions.
 
 ## Goal
 
@@ -344,10 +342,6 @@ does to the gateway today.
 
 ## 8) Init and the root function
 
-Step S1 has built this section's `sv` and the first init. Where a
-sentence below says "today" of what `sv` does for a role, it describes
-`sv` before that step.
-
 ```mermaid
 sequenceDiagram
   participant V as vzrun
@@ -387,27 +381,23 @@ sequenceDiagram
   its capabilities as boot messages. The compositor and the replicator
   read the messages they read before init. The gateway reads one more,
   a Channel to init, and asks init to start a cell, stop one or halt,
-  where before init it called `sv` itself with the System's WRITE: only
-  init can wire what it starts. `fork=` and `snapshot=` stay `sv`'s, for the
+  in place of calling `sv` itself with the System's WRITE: only init
+  can wire what it starts. `fork=` and `snapshot=` stay `sv`'s, for the
   bare form, and are refused beside an init until a run needs both.
-- **Events follow the capability.** Before init, `sv` found the
-  compositor, the gateway and the replicator in three variables that
-  the options set, and sent frames and input records and raised a
-  thread's priority by them. With init a frame goes to the cell that
+- **Events follow the capability.** A frame goes to the cell that
   holds the Display, an input record to the one that holds the Input to
-  read, and a port's bytes wake whoever holds RECV on its Channel, as
-  they have since the mailbox. `sv_display_holder` and a new
-  `sv_input_holder` remain as what `sv` last saw a capability move to;
-  no option sets them. One role stays a
-  fact `sv` is told: the replicator's exclusion (docs/kvr.md decision 6,
+  read, and a port's bytes wake whoever holds RECV on its Channel.
+  `sv_display_holder` and `sv_input_holder` are what `sv` last saw a
+  capability move to; no option sets them. One role stays a fact `sv`
+  is told: the replicator's exclusion (docs/kvr.md decision 6,
   `sv/space.c`) is about one cell writing other cells' stores, which no
   capability expresses yet, so init names that cell with the flag.
 - **Exits** reach init, which holds the System, and init tells whoever
   it wired to hear them: the compositor that a client is gone, the
   gateway and the replicator that a cell exited.
-- **What leaves `sv`:** the options `compositor=`, `gateway=`,
-  `replicator=` and `peer=`, the three variables, and the wiring behind
-  them. The ports stay `vzrun`'s to offer and `sv`'s to find.
+- **Not `sv`'s:** the roles that `compositor=`, `gateway=`,
+  `replicator=` and `peer=` name, and the wiring behind them; those are
+  init's words. The ports stay `vzrun`'s to offer and `sv`'s to find.
 - **The bare form stays:** `sv <image>...` with no init runs each image
   as a cell with no role, which is what the tests of M0 to M3 and most
   of the store's need. A run that names a role or the peer names an
@@ -433,13 +423,15 @@ sequenceDiagram
     started.
   - `supervisor p`: the `sv` this root requires, recorded with the
     root's image.
-  It also needs to receive a capability from a message. `sv` moves
-  them since the mailbox (lang_plan.md B2, done); the language gets it
-  with A7.
+  It also needs to receive every root capability from a message. `sv`
+  moves them (lang_plan.md B2), and the language receives a Memory
+  capability, a channel's handles and a `cell` handle (lang_plan.md
+  A7), but a capability whose kind its type does not say, `cap Any` or
+  `cap Channel`, stays in its cell (docs/lang.md 3).
 - **The first init is C**, `apps/init.c`, because of that last need. It
-  wires from **words**, the ones the options are today: which program
-  is the compositor, which the gateway, which the replicator, which
-  hold the peer, which are clients. In a test run the words are `sv`'s
+  wires from **words**: which program is the compositor, which the
+  gateway, which the replicator, which hold the peer, which are
+  clients. In a test run the words are `sv`'s
   line and name images by their place on it. In a boot from the boot
   space they are a line stored with init's image and name programs by
   hash. Until the root function exists in the language, **a root is
@@ -459,7 +451,7 @@ sequenceDiagram
 - **The cache is init's default store**, a plain map, not a tree, so
   the replicator leaves it alone. It is derived data, so init commits
   it only where it must outlive the run: at a collection and at a halt,
-  and from S3 with `SYNC` where a root is staged. A push or a pin makes
+  and with `SYNC` where a root is staged. A push or a pin makes
   no commit, so a load meets no flush of the store.
 
   | key | value |
@@ -476,7 +468,7 @@ sequenceDiagram
   |---|---|
   | `push` | an image into the cache, named by its content hash |
   | `start hash label` | a cell from the cache, a compositor's client when asked |
-  | `stop`, `halt` | what the gateway did itself with the System's WRITE before init |
+  | `stop`, `halt` | a cell ended; the instance halted |
   | `pin`, `unpin`, `images`, `collect` | the pins, the entries, a collection |
   | `stage root`, `activate root` | a root into the trial slot; a root made current and the instance restarted |
 
@@ -669,12 +661,11 @@ Open:
 - A cell made by `SPAWN` under a replicator gets no owner Channel since
   init, which never hears of a spawn. Its image's store is filled
   through its parent's while the parent lives.
-- Whether `sv`'s devices (the display above all) reopen cleanly after it
-  executes itself. Not tried.
+- Whether `sv`'s display device reopens cleanly after it executes
+  itself. The console ports and the memory display do
+  (docs/measurements.md, S3); `display=1` is not tried.
 
 ## 12) Decisions
-
-Rasmus's, from the conversation of 2026-11-09:
 
 1. **Types are nominal to the checker and structural to the code
    generator.** Distinct in the source graph, one in what is emitted.
@@ -698,7 +689,7 @@ Rasmus's, from the conversation of 2026-11-09:
 10. **Only `sv` is fixed from inside**, and it replaces itself with the
     one a root requires.
 
-Mine, each open to being overruled:
+Each of these is open to being overruled:
 
 11. **History is commit objects, not key-value forks or snapshots.** A
     store has 16 roots, a revision is the store's durability and not a
@@ -718,9 +709,10 @@ Mine, each open to being overruled:
 16. **The source cell is the compiler.** A put must parse and check, so
     the graph's holder needs the front end; one cell then holds the
     build port.
-17. **The first init is C**, since the language cannot yet receive a
-    capability, and until it can a root is init's image and a line of
-    words. The root function in the language follows lang_plan.md A7.
+17. **The first init is C**, since the language cannot yet receive the
+    root capabilities, whose kinds its types do not say, and until it can
+    a root is init's image and a line of words. The root function in the
+    language follows lang_plan.md A7.
 18. **A function's own name is in its code hash** while the emitted code
     prints it.
 19. **C programs are `image` entries**, so that a root's hash covers the
@@ -730,7 +722,7 @@ Mine, each open to being overruled:
     place.
 21. **Trying a root is an incognito instance**, which exists, over forks
     inside one instance, which would be new.
-22. **An allow-list for `asm`**, where Rasmus proposed a deny-list.
+22. **An allow-list for `asm`**, over a deny-list (section 10).
 23. **The source tree's root is `src/`**, and `.base` is not in git, so
     that two branches never conflict over it.
 24. **Images larger than an entry are refused in the first version.**

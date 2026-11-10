@@ -1,9 +1,7 @@
 # K1 to K3: the key-value store
 
-Status: K1 done 2026-11-08, every acceptance criterion of section 8 met;
-section 9 says how each step went. Specification of 2026-11-08, first
-version, from the discussion of 2026-11-08 with Rasmus; K2 and K3 are
-direction, each specified when the one before it is done. The normative design is
+Status: K1 built, every acceptance criterion of section 8 met; K2 and K3
+are docs/kvt.md and docs/kvts.md. The normative design is
 docs/project.md section 5 (spaces are bytes first, structure comes on top)
 and docs/concurrency.md 5.1 (structured objects merge by record, raw ones
 whole, last committed wins), whose open question this document settles.
@@ -126,9 +124,8 @@ flowchart TB
 
 ## 2) The pages
 
-This section is the compatibility contract and goes into docs/store.md as
-"The key-value store" before `apps/kv` first writes one (acceptance 1).
-All integers little-endian, sizes in bytes.
+This section is the compatibility contract, in docs/store.md as "The
+key-value store" (acceptance 1). All integers little-endian, sizes in bytes.
 
 ### Constants
 
@@ -408,8 +405,8 @@ flowchart LR
   error, and `kv_host_fail(const char*)` does not return. The library
   uses `memcmp`, `memcpy` and `memset` and nothing else of a libc; it
   shifts slots with its own loop and rebuilds a fragmented page through a
-  scratch page in `struct kv`, so it needs no `memmove`. `memcmp` joins
-  `memset` and `memcpy` in `cell/mem.c`. `lib/kv.c` is Tier A: it is
+  scratch page in `struct kv`, so it needs no `memmove`. `memcmp` is in
+  `cell/mem.c` with `memset` and `memcpy`. `lib/kv.c` is Tier A: it is
   what stands between an app and its data.
 - **Errors** are negative `int64_t` values distinct from `SYS_E_*`:
   `KV_E_INVALID` (a key of 0 or more than `KV_KEY_MAX` bytes, a value over
@@ -417,16 +414,15 @@ flowchart LR
   cursor, dropping root 0), `KV_E_NOTFOUND`, `KV_E_FULL` (the store at its
   capacity, or the readers, roots or savepoints all in use), `KV_E_BUSY`,
   `KV_E_READONLY`, `KV_E_FORMAT`, `KV_E_CORRUPT`.
-- **`cell/mmu_space.c`** gains `cell_space_reserve(handle, count)`, a run
+- **`cell/mmu_space.c`** has `cell_space_reserve(handle, count)`, a run
   of `count` slots marked as the handle's with no block in them yet, its
   address, and `cell_space_map_at(handle, first, count, va, info)`, which
   maps blocks into a reserved run: the `SPACE_MAP` hcall and the install
   at that address, with sv's report in `info` when asked for.
-  `cell_space_map` becomes the two in a row, and `cell_space_unmap`
+  `cell_space_map` is the two in a row, and `cell_space_unmap`
   releases every slot of a handle whether or not a block sits in it, the
   handle kept, so that an open that fails leaves the handle to its caller;
-  `cell_space_close` is that and the drop. The TTBR1 tables are touched
-  here: flagged for review.
+  `cell_space_close` is that and the drop.
 - **`cell/kv.c`**: `cell_kv_open(handle, &store)` reserves `KV_BLOCKS_MAX`
   slots, maps block 0, whose report says how many blocks the space has, as
   the heap's does (cell/heap.c), then the rest, and calls `kv_open` with
@@ -449,13 +445,12 @@ flowchart LR
   stores, or one shared on purpose, still creates and opens spaces by id.
 - **The `Makefile`** compiles `lib/kv.c` into the cell runtime's objects beside
   `lib/sha256.c`, leaves it out of `sv`'s, since `sv` never reads a store
-  (today every `lib/*.c` goes into both; the loop for `sv` names what it
-  takes), and compiles it once more with the host clang, ASan and UBSan,
-  with `lib/test/kv_test.c`, into `_build/kvtest`, which it runs on every
+  (the `Makefile` names the files it takes from `lib/` per program), and
+  compiles it once more with the host clang, ASan and UBSan, with
+  `lib/test/kv_test.c`, into `_build/kvtest`, which it runs on every
   build as it runs `lang/test.sh`: a library that fails it builds no app.
   The test is under `lib/test/` as the language's are under `lang/test/`,
-  out of the glob. AGENTS.md's line for `lib/` widens to code built into
-  more than one program.
+  out of the glob.
 
 ## 6) Programs
 
@@ -507,26 +502,11 @@ flowchart LR
 
 ## 7) K2 and K3
 
-- **K2, the tree**, is specified in [docs/kvt.md](kvt.md): kvdb's
-  Merkle-ized prolly tree as entries of the map under a level byte, keyed
-  SHA-256, hybrid logical clocks over a wall clock `sv` gives through the
-  ring, tombstones, a diff between two roots of one store that is an
-  iterator and a merge that is last writer wins by clock. K1 preserves
-  what it needs: keys of up to 511 bytes with any leading byte, values to
-  1 MiB, and roots that are cheap, since a merge is a write transaction
-  on one of them; it gains one call, `kv_put2`, a put whose value is two
-  parts.
-- **K3, sync**, is specified in [docs/kvts.md](kvts.md): kvdb's pull
-  protocol over a Channel whose far end is a port of the console device,
-  bridged by `vzrun` to a socket and joined to another Garden's by
-  `garden link`; the engine sans-io in the owning cell; a pull one
-  transaction, atomic; an empty root adopting the peer's tree on first
-  contact.
-- **K4, the replicator**, is specified in [docs/kvr.md](kvr.md): the
-  reader in another cell that decision 8 asked for, a mapping at the
-  committed revision with an event when there is a newer one, and a
-  system cell that keeps every tree store in step with the peer's,
-  through the owner's runtime while the owner runs.
+- **K2, the tree** for diff and merge by record, is
+  [docs/kvt.md](kvt.md).
+- **K3, sync** between Gardens, is [docs/kvts.md](kvts.md).
+- **K4, the replicator**, is [docs/kvr.md](kvr.md): the reader in
+  another cell that decision 8 asked for.
 
 ## 8) Acceptance, K1
 
@@ -560,73 +540,28 @@ flowchart LR
 
 ## 9) Order of work
 
+The steps it was built in, which docs/measurements.md names by number.
+
 1. docs/store.md's section; `lib/kv.h` and `lib/kv.c`: the pages, the
    allocator, root 0, readers, the writer with `kv_put`, `kv_get`,
    `kv_del`, the cursor, `kv_commit`, `kv_abort`, `kv_verify`;
-   `lib/test/kv_test.c` with the model, the crash test and the refusals so
-   far; the `Makefile` building and running it. Observable: the test passes.
-   Done 2026-11-08. The test's first run with three-level trees found the
-   first version's branch nodes wrong: a first node with a real key fell
-   out of order as soon as its child, the catch-all for smaller keys,
-   split; so the first node of every branch has the empty key (section
-   2), as in LMDB. The verifier keeps the reason it refused in the
-   store's `reason` field, since the Mac test and a cell can print it and
-   the library cannot. A run never crosses a block, since the next block
-   is the lowest free one and not the next in line. The `Makefile` names the
-   files it takes from `lib/` per program: every app links what the cell
-   runtime builds, so `lib/kv.c` joins the runtime with its embedder in
-   step 3. 16,000 operations in 2,000-operation seeds take 4 s under the
-   sanitizers.
+   `lib/test/kv_test.c` with the model, the crash test and the refusals;
+   the `Makefile` building and running it. The verifier keeps the reason
+   it refused in the store's `reason` field, since the Mac test and a cell
+   can print it and the library cannot. A run never crosses a block,
+   since the next block is the lowest free one and not the next in line.
 2. Savepoints, forks, `kv_root_set`, `kv_root_drop`, compaction, in the
-   library and the test. Observable: acceptance 2 whole. Done 2026-11-08.
-   The first compaction in the test found the first version's ownership
-   rule wrong: a page at or past the frontier the transaction began with
-   is not always the transaction's, because the frontier takes the lowest
-   free block and moves down after a compaction, so the saved tree of a
-   savepoint, or the committed tree, could be written in place. Ownership
-   is now the bound within its block plus a bitmap of the blocks taken
-   since (section 1), and the meta page's root check bounds a root by the
-   store's size and the free bitmap, not the frontier. A savepoint stays
-   valid after a rollback to it. A compaction's leaf copies land in the
-   frontier's block, so that block is kept and the ones before it freed.
+   library and the test; acceptance 2. The meta page's root check bounds
+   a root by the store's size and the free bitmap, not the frontier.
 3. `cell_space_reserve` and `cell_space_map_at`; `memcmp` in `cell/mem.c`;
-   `cell/kv.c`; `apps/kv`. Observable: acceptance 3 and 6. Done
-   2026-11-08. `cell_space_unmap` came with it, so that an open that fails
-   leaves the handle to its caller, and `cell_space_map_at` reports sv's
-   answer through an `info` argument, which is how the embedder learns a
-   space's size and rights from block 0's map. The first boot of `apps/kv`
-   fills, exercises every feature, compacts and commits store and heap in
-   one `SYNC` transaction of 21 blocks in 97 ms; the compaction doubles the
-   store's blocks, since every live page is copied past the frontier and
-   the ten runs of a megabyte take a block each, and frees nine. The
-   second boot reads everything back and its one put commits as three
-   blocks: the frontier's, block 0 and the heap's. An id that `sv` fills
-   has to be in RAM, not in the heap: the app learned that on its first
-   run.
+   `cell/kv.c`; `apps/kv`; acceptance 3 and 6.
 4. `apps/notes`, `apps/kvbench`, the measurements: acceptance 4 and 5;
    AGENTS.md section 4 names the three apps and the test, and its
-   repository layout names `lib/kv.c`. Done 2026-11-08. Three boots of
-   `apps/notes` list one, two and three notes with their photos; after
-   `tools/corrupt.sh super newer` the next boot finds two and posts the
-   third again, the lost transaction's note, index entry, photo and heap
-   count gone together. The numbers are in docs/measurements.md, "K1 step
-   4": a put is 180 ns inside a transaction and a get 166 ns; a
-   transaction of its own costs its path, three pages and 12 µs, and the
-   first store to a block after a `cell_commit` costs the window's
-   reopening, about 300 µs, which is what a `kv_fork` or a lone small
-   transaction measures; 1,000 lone transactions write 7 blocks, 306 bytes
-   per logical byte, where one transaction of 1,000 puts writes one
-   block; a compaction copies 50 MiB in 67 ms. The 10,000-entry store
-   fits block 0, so its commits are one block, not two.
-
-Each step builds and runs `apps/hello`. The runtime's TTBR1 slot
-reservation and the format section of docs/store.md are high blast radius
-and get human review.
+   repository layout names `lib/kv.c`.
 
 ## 10) Decisions
 
-Settled with Rasmus on 2026-11-08. What else was considered is in
-parentheses.
+What else was considered is in parentheses.
 
 1. **A library in the cell runtime, not an object in `sv`.** Every read
    and write is memory and `sv` stays small, which is LMDB's reason for
@@ -639,7 +574,7 @@ parentheses.
    already is the memory map, the dirty tracking, the atomic transaction
    and the fork. (A page-granular revision format in `sv`, docs/m2.md
    decision 7: the fallback if two blocks per small transaction measure
-   too high.)
+   too high, which came with K5, docs/revisions.md.)
 3. **Copy-on-write pages of 4 KiB, allocated at a frontier; no free list,
    no reference counts; compaction copies every root.** The frontier makes
    a transaction's pages one or two blocks, ownership a bound and a bitmap
@@ -685,11 +620,11 @@ parentheses.
     Hashing stays off the read path and kvdb's tests port. (The prolly tree
     as the primary index, Dolt's way: a hash lookup per page.)
 13. **A default store per cell, from `sv` at spawn, mapped on first use.**
-    Settled 2026-11-08 after K1: the first program written against the
-    store spent a dozen lines keeping a 16-byte id in the heap and
-    learning that ids cross to `sv` through RAM, which every program would
-    repeat; the heap is given by the image already, so the store is too,
-    and it forks with the heap. (The runtime creating the store on first
+    Without it, a program spends a dozen lines keeping a 16-byte id in
+    the heap and has to know that an id `sv` fills crosses through RAM,
+    not the heap, which every program would repeat; the heap is given by
+    the image already, so the store is too, and it forks with the heap.
+    (The runtime creating the store on first
     use and keeping its id in the heap header: no `sv` change, but a fork
     of the heap would then name the parent's store, not a fork of it. A
     store created eagerly and mapped at init: a `SPACE_MAP` and a first

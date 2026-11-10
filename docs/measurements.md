@@ -2025,6 +2025,13 @@ line, `vm_alloc_host` aligning every host allocation to 32 MiB, and
 backs RAM and Memory objects with 32 MiB stage-2 blocks then, and never
 a 2 MiB window.
 
+The kernel at 16 KiB pages with huge pages off and nothing else changed,
+against main in parentheses: fill 64 MiB through a space 134 to 139 ms
+(28 to 30); `COMMIT` of 1 block without `SYNC` 1.5 to 2.2 ms (1.6), of
+32 blocks 72 to 75 ms (49 to 50); `apps/board`, one boot, 269 to 275 ms
+(136 to 174); the compositor's first composite into a buffer 9.3 ms
+(about 3); `apps/hello`'s sync round trip 30.5 µs (30.9).
+
 What the numbers say: the small commit is three times cheaper (1.6 ms
 to 0.5 ms), the format alone costs 0.15 ms on a whole-block commit and
 nothing on reads, and the host's dirty log costs a stage-2 fault per
