@@ -338,6 +338,28 @@ static void page_merge(
     memcpy(left, s->scratch, KV_PAGE_SIZE);
 }
 
+/* The branch without child pos, rebuilt: when the first child goes, the
+ * second takes the empty key (docs/kv.md 2), its key a lower bound the
+ * branch's own separator already gives. s->pending holds that node: the
+ * delete path, the one caller, has no pending node. */
+static void branch_drop(struct kv* s, uint8_t* page, uint32_t pos) {
+    const struct header* h = header_of(page);
+    require(h->kind == PAGE_BRANCH && pos < h->count, "kv: dropping a child a branch lacks");
+    if (pos != 0 || h->count == 1) {
+        page_remove(s, page, pos);
+        return;
+    }
+    const uint8_t* list[NODES_MAX];
+    uint32_t       n = 0;
+    branch_node_write(s->pending, NULL, 0, branch_child(node_at(page, 1)));
+    list[n++] = s->pending;
+    for (uint32_t i = 2; i < h->count; i++) {
+        list[n++] = node_at(page, i);
+    }
+    page_build(s->scratch, PAGE_BRANCH, list, n);
+    memcpy(page, s->scratch, KV_PAGE_SIZE);
+}
+
 /* A value in two parts, head then body, either empty (docs/kvt.md 5). */
 struct parts {
     const uint8_t* head;
@@ -1059,27 +1081,51 @@ int64_t kv_put2(
     return put_parts(s, txn, key, key_len, &v);
 }
 
-/* After a removal at level of the writable path: an underfull page merges
- * with the neighbor it fits with, up the path; the root collapses. */
+/* The writer's root after a delete: an empty root, a leaf or a branch whose
+ * last child went, is the empty tree, and a branch with one child goes,
+ * its child taking its place, until the root is a leaf or has two
+ * children (docs/kv.md 2). */
+static void root_collapse(struct kv* s, struct kv_writer* w) {
+    for (uint32_t i = 0; i < KV_DEPTH_MAX; i++) {
+        const struct header* h = header_of(page_at(s, w->page));
+        require(h->kind == PAGE_LEAF || h->kind == PAGE_BRANCH, "kv: a root of the wrong kind");
+        if (h->count == 0) {
+            w->page = 0;
+            return;
+        }
+        if (h->kind == PAGE_LEAF || h->count > 1) {
+            return;
+        }
+        w->page = branch_child(node_at(page_at(s, w->page), 0));
+    }
+    kv_host_fail("kv: a root collapse deeper than KV_DEPTH_MAX");
+}
+
+/* After a removal at level of the writable path: a page left empty goes
+ * from its parent; an underfull page merges with the neighbor it fits
+ * with; up the path; the root collapses. A branch that fits with neither
+ * neighbor stays, with one child if need be, and the empty page rule is
+ * what keeps a leaf under it from staying empty when its last entry goes. */
 static void merge_up(struct kv* s, struct kv_writer* w, struct path* p, uint32_t level) {
     for (uint32_t i = 0; i <= KV_DEPTH_MAX; i++) {
         uint8_t*       page = page_at(s, p->page[level]);
         struct header* h = header_of(page);
         if (level == 0) {
-            if (h->count == 0) {
-                require(h->kind == PAGE_LEAF, "kv: a branch root with no child");
-                w->page = 0;
-            } else if (h->kind == PAGE_BRANCH && h->count == 1) {
-                w->page = branch_child(node_at(page, 0));
-            }
-            return;
-        }
-        if (KV_PAGE_SIZE - h->upper >= UNDERFULL) {
+            root_collapse(s, w);
             return;
         }
         uint8_t* parent = page_at(s, p->page[level - 1]);
         uint32_t idx = p->index[level - 1];
         uint32_t pcount = header_of(parent)->count;
+        require(idx < pcount, "kv: a path off its parent");
+        if (h->count == 0) { /* nothing is left under it: it goes, a neighbor there or not */
+            branch_drop(s, parent, idx);
+            level--;
+            continue;
+        }
+        if (KV_PAGE_SIZE - h->upper >= UNDERFULL) {
+            return;
+        }
         if (idx + 1 < pcount) {
             const uint8_t* sep = node_at(parent, idx + 1); /* the right neighbor's separator */
             uint8_t*       sib = page_at(s, branch_child(sep));

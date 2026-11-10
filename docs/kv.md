@@ -216,11 +216,17 @@ read.
 The largest leaf node is 8 + 511 + 1,024 bytes, 1,544 aligned, and two of
 them with their slots and the header take 3,108 of 4,096; the largest
 branch node is 520 bytes and seven of them fit. A page that cannot take a
-node splits at its middle slot; a leaf or branch left with less than a
-quarter of the page in nodes after a delete merges with a neighbor when
-both fit in one page, and stays otherwise; a branch with one child goes
-and the child takes its place. The depth is the same from the root to
-every leaf.
+node splits at its middle slot. After a delete, a page left empty goes
+from its parent, which may leave the parent empty in turn, up the path;
+a leaf or branch left with less than a quarter of the page in nodes
+merges with a neighbor under the same parent when both fit in one page,
+and stays otherwise. So a branch whose neighbor is too full to take even
+one more node stays with one child, and when the last entry under it
+goes, the empty-page rule takes the leaf and that branch out together.
+A root branch with one child goes and the child takes its place, again
+until the root is a leaf or has two children; an empty root is the
+empty tree. The depth is the same from the root to every leaf, and no
+page in a tree is empty.
 
 ### Verification
 
@@ -448,7 +454,11 @@ flowchart LR
   the model; a fork whose writes leave the parent's model unchanged and
   cost no page at the fork; `kv_root_set` and `kv_root_drop`; compaction
   that keeps every root's content and frees the blocks the model says it
-  should; a crash test, a copy of the buffer taken between any two calls
+  should; long runs of deletes in key order from either end of a tree of
+  depth 3 and 4 built so that the far branch under the root is full,
+  which leaves the near one with one child and then empties it, and
+  the tree emptied whole after a compaction and puts; a crash test, a
+  copy of the buffer taken between any two calls
   and reopened, which equals the model as of the last operation that
   wrote the meta page before the copy, a `kv_commit`, a root operation or
   a compaction, and nothing of what came after; and every refusal: keys of 0 and 512 bytes, a value one byte too

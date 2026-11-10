@@ -631,6 +631,170 @@ static void run_seed(uint64_t seed) {
         st.frontier);
 }
 
+/* ---- Long runs of deletes from the edge of a deep tree ------------------------- */
+
+/* The bytes of page pg of the writer's tree and its header's fields. */
+static const uint8_t* raw_page(uint32_t pg) {
+    return store.base + (uint64_t)pg * KV_PAGE_SIZE;
+}
+
+static uint32_t raw_u16(const uint8_t* p, uint32_t at) {
+    uint16_t v;
+    memcpy(&v, p + at, 2);
+    return v;
+}
+
+static uint32_t raw_child(const uint8_t* p, uint32_t i) {
+    uint32_t child;
+    memcpy(&child, p + raw_u16(p, 16 + 2 * i) + 4, 4);
+    return child;
+}
+
+/* The writer's tree, from its pages: its depth along the first children,
+ * the root's children, and whether the root's first (last) child cannot
+ * take one more branch node of a key of klen bytes, so that no neighbor
+ * merges into it (lib/kv.c, pages_fit_together). */
+static uint32_t writer_depth(void) {
+    uint32_t pg = store.writer.page;
+    uint32_t depth = 0;
+    for (; pg != 0 && depth < KV_DEPTH_MAX; depth++) {
+        const uint8_t* p = raw_page(pg);
+        if (p[0] != 1) {
+            return depth + 1;
+        }
+        pg = raw_child(p, 0);
+    }
+    return depth;
+}
+
+static int writer_edge_full(int last, uint32_t klen) {
+    const uint8_t* root = raw_page(store.writer.page);
+    if (store.writer.page == 0 || root[0] != 1 || raw_u16(root, 2) != 2) {
+        return 0;
+    }
+    const uint8_t* edge = raw_page(raw_child(root, last ? 1 : 0));
+    uint32_t       room = raw_u16(edge, 6) - raw_u16(edge, 4);
+    return edge[0] == 1 && room < 2 + ((8 + klen + 7) & ~7u);
+}
+
+/* Key i of the deep tree: a byte, i big-endian, then filler to klen. */
+static void deep_key(uint8_t* key, uint32_t klen, uint32_t i) {
+    memset(key, 0, klen);
+    key[0] = 'd';
+    key[1] = (uint8_t)(i >> 24);
+    key[2] = (uint8_t)(i >> 16);
+    key[3] = (uint8_t)(i >> 8);
+    key[4] = (uint8_t)i;
+    for (uint32_t b = 5; b < klen; b++) {
+        key[b] = (uint8_t)(i * 31 + b);
+    }
+}
+
+static void deep_put(int64_t w, uint32_t klen, uint32_t vlen, uint32_t i) {
+    uint8_t key[KV_KEY_MAX];
+    deep_key(key, klen, i);
+    gen_value(vbuf2, vlen, i);
+    check(kv_put(&store, w, key, klen, vbuf2, vlen) == 0, "a put into the deep tree");
+    model_put(&live, key, klen, vlen, i);
+}
+
+/* The store against the model, verified and scanned: through the writer,
+ * or with a reader on root 0 for -1. */
+static void deep_expect(int64_t txn, const struct model* m) {
+    check(kv_verify(&store) == 0, "the deep tree verifies");
+    int64_t t = txn < 0 ? kv_begin_read(&store, 0) : txn;
+    check(t >= 0, "a reader on the deep tree");
+    expect_scan(&store, t, m);
+    if (txn < 0) {
+        check(kv_end_read(&store, t) == 0, "the deep tree's reader ends");
+    }
+}
+
+/* n entries of the model deleted from its first (last) one on, each found
+ * by a seek again after the delete before, which reads the writer's tree
+ * (kv_verify after each sees the committed roots, untouched; the scan
+ * after the run walks the writer's); the model loses them at the end, in
+ * one move. */
+static void deep_deletes(int64_t w, int last, uint32_t n) {
+    struct kv_cursor c;
+    check(n <= live.n, "deletes the model has");
+    for (uint32_t i = 0; i < n; i++, op_now++) {
+        const struct entry* e = &live.e[last ? live.n - 1 - i : i];
+        int64_t             r = kv_seek(&store, w, &c, NULL, 0);
+        if (last) { /* past every key, then back one */
+            r = kv_seek(&store, w, &c, (const uint8_t*)"e", 1);
+            check(r == KV_E_NOTFOUND, "a seek past the deep tree's keys");
+            r = kv_prev(&store, &c);
+        }
+        check(r == 0, "a seek finds the edge entry");
+        expect_cursor(&c, e);
+        trace_op('D', e->key, e->klen, 0);
+        check(kv_del(&store, w, e->key, e->klen) == 0, "a delete from the edge");
+        check(kv_verify(&store) == 0, "the store verifies after a delete from the edge");
+        expect_absent(&store, w, e->key, e->klen);
+    }
+    if (!last) {
+        memmove(&live.e[0], &live.e[n], (live.n - n) * sizeof live.e[0]);
+    }
+    live.n -= n;
+}
+
+/* A tree of depth levels whose root has two children, the one at the far
+ * end from the deletes full, so that the near one cannot merge into it:
+ * the near one is left with one child, and that child's subtree empties
+ * with no neighbor under the same parent (docs/kv.md 2, deletes). Built by
+ * puts in order toward the full side; then three quarters deleted from
+ * the near edge, a compaction, half of them put back, and everything
+ * deleted, the model checked and the store verified throughout. */
+static void deep_tree(uint32_t klen, uint32_t vlen, int last, uint32_t depth) {
+    seed_now = 100 + depth * 2 + (uint32_t)last;
+    op_now = 0;
+    phase = "deep tree: puts";
+    memset(buf, 0, (uint64_t)CAPACITY * KV_BLOCK_SIZE);
+    live.n = 0;
+    check(kv_open(&store, buf, 1, CAPACITY, 1, 0) == 0, "the deep tree's store opens");
+    int64_t  w = kv_begin_write(&store, 0);
+    uint32_t n = 0;
+    while (!(writer_depth() == depth && writer_edge_full(!last, klen))) {
+        check(n < MODEL_MAX / 2 && writer_depth() <= depth, "the deep tree's shape is reached");
+        deep_put(w, klen, vlen, last ? MODEL_MAX - n : n);
+        n++;
+    }
+    check(kv_commit(&store, w) > 0, "the deep tree commits");
+    committed = live;
+    deep_expect(-1, &committed);
+
+    phase = "deep tree: deletes from the edge";
+    uint32_t gone = n * 3 / 4;
+    w = kv_begin_write(&store, 0);
+    deep_deletes(w, last, gone);
+    check(writer_depth() < depth, "the tree is shallower after its edge emptied");
+    deep_expect(w, &live);
+    check(kv_commit(&store, w) > 0, "the deletes commit");
+    committed = live;
+    check(kv_compact(&store) > 0, "the compaction after the deletes");
+    deep_expect(-1, &committed);
+
+    phase = "deep tree: puts back and every delete";
+    w = kv_begin_write(&store, 0);
+    for (uint32_t i = 0; i < gone / 2; i++) {
+        deep_put(w, klen, vlen, last ? MODEL_MAX - i : i);
+    }
+    deep_expect(w, &live);
+    deep_deletes(w, !last, live.n);
+    check(store.writer.page == 0, "every delete leaves an empty tree");
+    deep_expect(w, &live);
+    check(kv_commit(&store, w) > 0, "the empty tree commits");
+    committed = live;
+    deep_expect(-1, &committed);
+    printf(
+        "kvtest: deep tree of depth %u, keys of %u bytes, %u entries, deleted from the %s on\n",
+        depth,
+        klen,
+        n,
+        last ? "last" : "first");
+}
+
 /* ---- The refusals and the corruption checks, on a small store ----------------- */
 
 /* The leftmost leaf of root 0, read from the pages themselves: the root's
@@ -861,6 +1025,10 @@ int main(void) {
     for (uint64_t seed = 1; seed <= SEEDS; seed++) {
         run_seed(seed);
     }
+    deep_tree(33, 400, 0, 3);
+    deep_tree(33, 400, 1, 3);
+    deep_tree(KV_KEY_MAX, 16, 0, 4);
+    deep_tree(KV_KEY_MAX, 16, 1, 4);
     refusals();
     printf(
         "kvtest: %d seeds, %" PRIu64 " operations, %" PRIu64 " commits: ok\n",
