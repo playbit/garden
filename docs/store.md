@@ -409,7 +409,10 @@ write when the store is still at the cap; the hash the request is about
 is kept by that collection. A delete, an unpin or the drop of a corrupt
 entry, is never refused: the store may grow to 256 blocks, a delete
 needs a page, and it is what makes room, so a cache full of pinned
-images is shrunk by unpinning and collecting.
+images is shrunk by unpinning and collecting. The cap counts blocks: an
+image over 1,044,480 bytes takes a block of its own beside the tree's,
+so with images of the largest size one unpin and a collection may leave
+the store still at the cap, and a second makes room.
 
 A push, a pin and an unpin change the store in memory only; init commits
 the store's space, without `SYNC`, at the end of a collection and at a

@@ -360,7 +360,6 @@ static void roles(void) {
 #define SYSTEM_NAMES 5
 static char                    system_names[SYSTEM_NAMES][SYS_BOOT_PATH_MAX];
 static struct sys_inspect_cell inspect_cells[SYS_CELLS_MAX];
-static uint32_t                self_slot; /* init's own, from the same INSPECT */
 
 static void system_labels(void) {
     int64_t n = hcall(
@@ -375,7 +374,6 @@ static void system_labels(void) {
         fail("INSPECT of the cells at boot");
     }
     memcpy(system_names[0], inspect_cells[0].name, sizeof inspect_cells[0].name);
-    self_slot = inspect_cells[0].index;
     int64_t r[4] = { compositor, gateway, peer_cell, replicator };
     for (uint32_t i = 0; i < 4; i++) {
         if (r[i] != NONE) {
@@ -907,6 +905,8 @@ static int64_t sweep(struct kv* s) {
 /* COLLECT: mark (the pins and the running cells), sweep, compact, commit.
  * The count deleted, or the first error; deletions made stay, since what
  * they deleted was garbage. */
+static int collected_held; /* a collection ran inside the request being served, keeping held */
+
 static int64_t collect(void) {
     struct kv* s = cell_store();
     int64_t    r = pins_read(s);
@@ -919,6 +919,7 @@ static int64_t collect(void) {
     if (r >= 0 && c >= 0) {
         garbage = 0;
     }
+    collected_held |= held != NULL;
     return r < 0 ? store_error(r) : c < 0 ? c : deleted;
 }
 
@@ -1017,10 +1018,30 @@ static int name_of_label(const char* n, uint64_t len, const char* label) {
     return memcmp(n, label, l) == 0 && (len == l || n[l] == '#' || cut);
 }
 
-/* Whether object o may be refilled: no live or waiting cell init started
- * was started from it, and none of the count live cells in inspect_cells
- * runs under one of its labels or a name spawned from one; with its
- * labels overflowed, no live cell init did not start runs at all. */
+/* Whether a live cell's name, n bytes as INSPECT gives it, may be a
+ * spawned cell's: it has a '#', which no label has (start_prepare), or it
+ * fills INSPECT's field and may have one past what it shows. */
+static int spawned_name(const char* n, uint64_t len) {
+    if (len == sizeof inspect_cells[0].name - 1) {
+        return 1;
+    }
+    for (uint64_t i = 0; i < len; i++) { /* Bound: the name */
+        if (n[i] == '#') {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Whether object o may be refilled. The cells init started are counted
+ * exactly, by object_users: no live or waiting one was started from it. A
+ * spawned cell init never hears of, and it runs from its parent's object
+ * and may outlive the parent, so those are found by name among the count
+ * live cells in inspect_cells: none runs under a name spawned from one of
+ * o's labels; with its labels overflowed, none runs at all. Only spawned
+ * cells are matched by name: a cell init started under a label says
+ * nothing of the other objects that label was ever started from, and
+ * matching it kept every build of an app that stays from being refilled. */
 static int object_free(uint32_t o, int64_t count) {
     const struct object* b = &objects[o];
     if (object_users(o) != 0) {
@@ -1029,11 +1050,12 @@ static int object_free(uint32_t o, int64_t count) {
     for (int64_t i = 0; i < count; i++) { /* Bound: the slots */
         const struct sys_inspect_cell* c = &inspect_cells[i];
         uint64_t                       len = length(c->name, sizeof c->name);
-        if (c->state == SYS_CELL_STATE_FREE || c->state == SYS_CELL_STATE_DONE) {
+        if (c->state == SYS_CELL_STATE_FREE || c->state == SYS_CELL_STATE_DONE
+            || !spawned_name(c->name, len))
+        {
             continue;
         }
-        if (b->overflow && c->index != self_slot && (c->index >= SYS_CELLS_MAX || !live[c->index]))
-        {
+        if (b->overflow) {
             return 0;
         }
         for (uint32_t j = 0; j < b->labels; j++) {
@@ -1116,6 +1138,7 @@ static void entry_drop(const uint8_t hash[SHA256_SIZE]) {
     if (r < 0 && r != KV_E_NOTFOUND) {
         SAY("init: a corrupt image entry could not be deleted\n");
     }
+    garbage |= r >= 0; /* its pages are a compaction's to free */
 }
 
 /* The object holding the cached image hash: one that holds it already, or
@@ -1504,6 +1527,7 @@ static void request(const struct sys_event* e) {
     int64_t result = SYS_E_INVALID;
     int     later = 0;
     held = q.kind == INIT_START || q.kind == INIT_PIN ? q.hash : NULL; /* a PUSH sets its own */
+    collected_held = 0;
     switch (request_fields(&q) ? q.kind : 0) {
         case INIT_START: result = start_request(&q, &later); break;
         case INIT_STOP:
@@ -1525,6 +1549,12 @@ static void request(const struct sys_event* e) {
         default:           break;
     }
     held = NULL;
+    if (q.kind == INIT_PIN && result < 0 && collected_held) {
+        /* The collection kept the image this pin named, and the pin was
+         * refused: with nothing else naming it, it is garbage the
+         * collection did not count, so the flag it cleared is set again. */
+        garbage = 1;
+    }
     if (!later) {
         reply(q.kind, result, q.kind == INIT_PUSH ? hash : NULL);
     }
