@@ -335,10 +335,10 @@ static int is_printable(struct checker* ck, uint32_t t) {
         || type_fits(ck, t, type_new(ck, TY_VIEW, TY_BYTE, 0), 0);
 }
 
-/* The gift of sendraw crosses to sv with the rights of its kind (lang.md 2,
- * "The ABI, generated"): a Memory capability with READ and WRITE, a wchan
- * with SEND, an rchan with RECV, a Channel capability with both. Decision:
- * a cap Any says no kind, so it is refused unless it is None. */
+/* The gift of sendraw is a Memory capability, which crosses as a READ clone
+ * (lang.md 2, "The ABI, generated"), or None. Decision: a channel's handle
+ * goes in a typed message, where it moves and its record follows it
+ * (lang.md 4); the raw form carries what a C peer's protocol carries. */
 static void check_gift(struct checker* ck, uint32_t args) {
     uint32_t g = args;
     for (uint32_t i = 0; i < 2 && g != 0; i++) {
@@ -351,9 +351,10 @@ static void check_gift(struct checker* ck, uint32_t args) {
     if (ck->types[t].kind == TY_OPT) {
         t = ck->types[t].a;
     }
-    if (ck->types[t].kind == TY_CAP && ck->types[t].a == CAP_ANY) {
+    if (ck->types[t].kind != TY_CAP || ck->types[t].a != CAP_MEMORY) {
+        char buf[TYPE_STR_MAX];
         check_error(
-            ck, 8, "Type", "sendraw's gift needs a capability of a known kind, got cap Any");
+            ck, 8, "Type", "sendraw's gift is a Memory capability, got %s", type_str(ck, t, buf));
     }
 }
 
@@ -561,8 +562,8 @@ static uint32_t call_builtin(
                 return type_new(ck, TY_OPT, t, 0);
             }
             /* channel T gives its two handles, the wchan first (lang.md 4); so does
-             * endpoint T, the cell's boot channel (A7): what it sends to its
-             * peer and what it receives from it. */
+             * endpoint T, the cell's boot channel: what it sends to its peer
+             * and what it receives from it. */
             uint32_t handles[2];
             handles[0] = type_new(ck, TY_WCHAN, t, 0);
             handles[1] = type_new(ck, TY_RCHAN, t, 0);
@@ -570,9 +571,10 @@ static uint32_t call_builtin(
         }
         case SB_CLONE: {
             /* Decision: clone takes a wchan or rchan, the handles whose holders the
-             * runtime counts; a task has one awaiter, since the first await
-             * frees its frame, and a Memory capability's write right is
-             * exclusive (lang.md 4), so neither is cloned. */
+             * runtime counts, or a Memory capability, whose clone reads: write
+             * rights to an object are exclusive, so a clone never has them
+             * (lang.md 4, docs/mailbox.md 5). A task has one awaiter, since the
+             * first await frees its frame, and a cell one owner. */
             if (count_list(ck, args) != 1) {
                 check_error(ck, 9, "Arity", "clone takes 1 argument, got %u", count_list(ck, args));
                 return TY_ERR;
@@ -581,12 +583,14 @@ static uint32_t call_builtin(
             if (t == TY_ERR) {
                 return TY_ERR;
             }
-            if (ck->types[t].kind != TY_WCHAN && ck->types[t].kind != TY_RCHAN) {
+            if (ck->types[t].kind != TY_WCHAN && ck->types[t].kind != TY_RCHAN
+                && !(ck->types[t].kind == TY_CAP && ck->types[t].a == CAP_MEMORY))
+            {
                 check_error(
                     ck,
                     8,
                     "Type",
-                    "clone takes a wchan or rchan, got %s%s",
+                    "clone takes a wchan, an rchan or a Memory capability, got %s%s",
                     type_str(ck, t, buf),
                     ck->types[t].kind == TY_TASK ? "; a task has one awaiter" : "");
                 return TY_ERR;
@@ -715,7 +719,10 @@ uint32_t check_call(struct checker* ck, uint32_t n, uint32_t expected, uint32_t 
 }
 
 /* go f a b and spawn f a b: f is a function of the program. Decision: a
- * bare f is the call with no arguments, since the word says it is started. */
+ * bare f is the call with no arguments, since the word says it is started.
+ * Decision: spawn starts a function with no result and no block parameter,
+ * since it is the main of a cell, which nobody awaits and no block of this
+ * cell can run in (lang.md 4, "Actors"). */
 uint32_t check_start(struct checker* ck, uint32_t n, int spawn) {
     const struct node* e = at(ck, n);
     uint32_t           head = at(ck, e->a)->kind == N_CALL ? at(ck, e->a)->a : e->a;
@@ -727,6 +734,16 @@ uint32_t check_start(struct checker* ck, uint32_t n, int spawn) {
     }
     uint32_t r = call_fn(ck, n, d, args, 0, spawn ? 2 : 1);
     if (r == TY_ERR) {
+        return TY_ERR;
+    }
+    if (spawn && r != TY_UNIT) {
+        char buf[TYPE_STR_MAX];
+        check_error(
+            ck, 8, "Type", "spawn starts a function with no result, got %s", type_str(ck, r, buf));
+        return TY_ERR;
+    }
+    if (spawn && ck->ninst[n] != 0 && ck->gnodes[ck->ninst[n]].nblocks != 0) {
+        check_error(ck, 8, "Type", "spawn starts a function with no block parameter");
         return TY_ERR;
     }
     return spawn ? TY_CELL : type_new(ck, TY_TASK, r, 0);

@@ -46,7 +46,8 @@ static const struct builtin builtins[] = {
     { "send", "wchan T, T -> bool", SB_NONE },
     { "recv", "rchan T -> opt T", SB_NONE },
     { "clone", "", SB_CLONE },       /* clone h -> the same type: a second holder of a
-                                        wchan or rchan */
+                                        wchan or rchan; of a Memory capability, one that
+                                        reads */
     { "channel", "", SB_CHANNEL },   /* channel T, channel T n -> wchan T, rchan T */
     { "endpoint", "", SB_ENDPOINT }, /* endpoint T -> wchan T, rchan T: the boot channel, typed */
     { "sleep", "", SB_SLEEP },       /* sleep n: refused until sv has a timer op (lang.md 4) */

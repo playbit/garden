@@ -1,11 +1,8 @@
 -- expect: ok
--- build: E029 main:8 Actor spawn (A7)
--- build: E029 main:8 Actor cell (A7)
 -- The concurrency forms together (lang.md 4): go, await of one and of two,
 -- channels with their two handles, clone, send, recv, drop, for over an rchan,
--- select, try on a bool and on an opt; endpoint, decode and sendraw, which
--- build since A6c; and the actor forms of A7, which build refuses: spawn
--- and the cell handle it gives.
+-- select, try on a bool and on an opt; endpoint, decode and sendraw; and
+-- the actor forms: spawn and the cell handle it gives.
 type Msg = enum Ping n int | Pong n int;
 fn fetch name view byte -> int = { let tx, rx = channel int 1; try send tx name.len; try recv rx; };
 fn worker jobs rchan int, results wchan int = { for v in jobs { try send results (v * 10); }; };

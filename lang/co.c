@@ -66,7 +66,9 @@ static void walk_args(struct co* co, uint32_t a) {
     }
 }
 
-/* go f args: f's instance is a root. */
+/* go f args and spawn f args: f's instance is a root. A root spawn starts
+ * is the first coroutine of another cell of this image, with stacks from
+ * that cell's free list, as a root go starts has here. */
 static void walk_go(struct co* co, uint32_t n) {
     const struct node* e = at(co, n);
     uint32_t           call = e->a;
@@ -169,7 +171,7 @@ static void xwalk(struct co* co, uint32_t n) {
     switch (e->kind) {
         case N_CALL: walk_call(co, n); break;
         case N_PREFIX:
-            if (tok_kind(co, e->tok) == T_GO) {
+            if (tok_kind(co, e->tok) == T_GO || tok_kind(co, e->tok) == T_SPAWN) {
                 walk_go(co, n);
             } else {
                 xwalk(co, e->a);

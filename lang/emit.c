@@ -238,7 +238,7 @@ int varsize(struct emitter* em, uint32_t t) {
 int type_refused(struct emitter* em, uint32_t t) {
     const struct type* x = ty(em, t);
     switch (x->kind) {
-        case TY_CELL:   refuse(em, E_ACTOR, "Actor", "cell (A7)"); return 1;
+        case TY_CELL:
         case TY_WCHAN:
         case TY_RCHAN:
         case TY_TASK:   return 0;
@@ -1061,7 +1061,7 @@ static void emit_globals(struct emitter* em) {
 static void emit_prologue(struct emitter* em) {
     ebuf_printf(
         &em->types,
-        "/* %s, emitted by lang build (docs/lang_plan.md A4, A5, A6, A6b). Do not edit. */\n"
+        "/* %s, emitted by lang build (docs/lang_plan.md A4 to A7). Do not edit. */\n"
         "#include \"cell/sys.h\"\n"
         "#include \"cell/cell.h\"\n"
         "#include \"lib/sha256.h\"\n"
@@ -1116,75 +1116,25 @@ static void emit_prologue(struct emitter* em) {
         em->path);
     ebuf_put(
         &em->types,
-        "/* The boot info, for endpoint (lang.md 2); the messages decode or a recv\n"
-        " * found malformed, dropped and counted (lang.md 4). */\n"
+        "/* The boot info, for endpoint and the entry (lang.md 2, 4); the messages\n"
+        " * decode or a recv found malformed, dropped and counted (lang.md 4). */\n"
         "static const struct sys_boot_info* g_boot __attribute__((unused));\n"
         "static uint64_t                    g_malformed __attribute__((unused));\n"
         "\n"
-        "/* A handle of a Channel endpoint sv gave the cell (endpoint, lang.md 4) is\n"
-        " * told from a channel of the cell's own table by this bit (lang/crt.c);\n"
-        " * the handle sv knows is the rest. */\n"
-        "#define G_SV_HANDLE ((int64_t)1 << 62)\n"
-        "\n"
-        "static inline __attribute__((unused)) int g_is_sv(int64_t h) {\n"
-        "    return (h & G_SV_HANDLE) != 0;\n"
-        "}\n"
-        "\n"
-        "/* MSG_SEND of n bytes at p on the endpoint h, with a clone of the\n"
-        " * capability cap with rights when cap is not 0 (CAP_CLONE, then the one\n"
-        " * handle of the message, docs/mailbox.md 5): send on a wchan of sv and\n"
-        " * sendraw (lang.md 2). The bytes go through RAM when they lie elsewhere,\n"
-        " * as g_write's do, and a channel handle given away is the endpoint sv\n"
-        " * knows. 1 sent, at once or pending (its TAKEN is released as any event\n"
-        " * that is not a message); 0 when the peer's queue is full or closed\n"
-        " * (Decision: the one failure a program sees, as a closed channel's\n"
-        " * false); anything else is a bug and ends the cell. */\n"
-        "static __attribute__((unused)) int g_sv_send(\n"
-        "    int64_t h, const void* p, int64_t n, int64_t cap, uint64_t rights) {\n"
-        "    if (!g_is_sv(h)) {\n"
-        "        G_FAIL(\"send: a channel of the cell has no peer in sv (A7)\\n\");\n"
-        "    }\n"
-        "    if (n < 0 || n > (int64_t)SYS_MSG_MAX) {\n"
-        "        G_FAIL(\"send: a message larger than SYS_MSG_MAX\\n\");\n"
-        "    }\n"
-        "    if ((rights & (SYS_RIGHT_SEND | SYS_RIGHT_RECV)) != 0) {\n"
-        "        if (!g_is_sv(cap)) {\n"
-        "            G_FAIL(\"send: a channel of the cell cannot be sent (A7)\\n\");\n"
-        "        }\n"
-        "        cap &= ~G_SV_HANDLE;\n"
-        "    }\n"
-        "    uint64_t gift[1] = { 0 };\n"
-        "    if (cap != 0) {\n"
-        "        int64_t c = hcall(SYS_OP_CAP_CLONE, (uint64_t)cap, rights, 0, 0, 0, 0);\n"
-        "        if (c <= 0) {\n"
-        "            G_FAIL(\"sendraw: the gift cannot be cloned\\n\");\n"
-        "        }\n"
-        "        gift[0] = (uint64_t)c;\n"
-        "    }\n"
-        "    uint64_t a = (uint64_t)(uintptr_t)p;\n"
-        "    if (n != 0 && (a < SYS_CELL_RAM_IPA || a + (uint64_t)n > SYS_CELL_RAM_END)) {\n"
-        "        memcpy(g_bounce, p, (size_t)n);\n"
-        "        p = g_bounce;\n"
-        "    }\n"
-        "    int64_t r = hcall(\n"
-        "        SYS_OP_MSG_SEND,\n"
-        "        (uint64_t)(h & ~G_SV_HANDLE),\n"
-        "        (uint64_t)(uintptr_t)p,\n"
-        "        (uint64_t)n,\n"
-        "        cap != 0 ? (uint64_t)(uintptr_t)gift : 0,\n"
-        "        cap != 0 ? 1 : 0,\n"
-        "        0);\n"
-        "    if (r >= 0) {\n"
-        "        return 1;\n"
-        "    }\n"
-        "    if (cap != 0) {\n"
-        "        (void)hcall(SYS_OP_CAP_DROP, gift[0], 0, 0, 0, 0, 0); /* nothing moved */\n"
-        "    }\n"
-        "    if (r == SYS_E_FULL || r == SYS_E_CLOSED) {\n"
-        "        return 0;\n"
-        "    }\n"
-        "    G_FAIL(\"send: refused by sv\\n\");\n"
-        "}\n"
+        "/* The handles of one message between a value's fields and sv (lang/crtsv.c):\n"
+        " * on the way out the capability each field gives, where the field is, what\n"
+        " * it is (G_K_*) and whether the capability is a clone made for the message;\n"
+        " * on the way in the event's capabilities, how many were taken and how\n"
+        " * many are channels. */\n"
+        "struct g_xfer {\n"
+        "    uint64_t caps[SYS_MSG_CAPS];\n"
+        "    int64_t* field[SYS_MSG_CAPS];\n"
+        "    uint8_t  kind[SYS_MSG_CAPS];\n"
+        "    uint8_t  made[SYS_MSG_CAPS];\n"
+        "    uint32_t n;\n"
+        "    uint32_t i;\n"
+        "    uint32_t recs;\n"
+        "};\n"
         "\n");
     ebuf_printf(
         &em->types,
@@ -1241,7 +1191,9 @@ static void emit_prologue(struct emitter* em) {
             &em->decls,
             "const uint32_t cell_stack_count = SYS_DATA_STACKS_MAX; /* %u static, the rest the "
             "coroutines' */\n"
-            "struct g_co; /* a coroutine's frame: lang/crt.c, below */\n",
+            "struct g_co; /* a coroutine's frame: lang/crt.c, below */\n"
+            "static void g_enter(uint64_t entry); /* a spawned cell's root: lang/crtsv.c */\n"
+            "static void g_boot_start(void);      /* the boot channel's record, before main */\n",
             em->st->count);
     } else {
         ebuf_printf(&em->decls, "const uint32_t cell_stack_count = %u;\n", em->st->count);
@@ -1251,7 +1203,9 @@ static void emit_prologue(struct emitter* em) {
 /* cell_main: the globals' initializers, then main. If main returns, the
  * runtime exits the cell with 0 (cell/cell.h). In a program that uses
  * concurrency main is the first coroutine, tag 1, and the scheduler runs
- * until it returns (lang.md 4, "The scheduler"). */
+ * until it returns (lang.md 4, "The scheduler"); a cell spawn started runs
+ * the root its entry names instead, with its own copy of the globals
+ * (lang.md 4, "Actors"). */
 static void emit_main(struct emitter* em, uint32_t d) {
     char name[CX_MAX];
     em->temps = 0;
@@ -1265,7 +1219,14 @@ static void emit_main(struct emitter* em, uint32_t d) {
     emit_globals(em);
     uint32_t g = inst_of_def(em, d);
     if (em->co->conc) {
-        eline(em, "g_sched(g_co_new(%u, 0));", root_tag(em, g)); /* main: the static stacks */
+        uint32_t tag = root_tag(em, g); /* main is the first root: tag 1 */
+        eline(em, "if (boot->entry != 0) {");
+        em->indent++;
+        eline(em, "g_enter(boot->entry);");
+        eline(em, "return;");
+        eclose(em);
+        eline(em, "g_boot_start();");
+        eline(em, "g_sched(g_co_new(%u, 0));", tag); /* main: the static stacks */
     } else {
         eline(em, "%s();", inst_need(em, g, name));
     }
@@ -1422,13 +1383,15 @@ static void drop_fn_def_handle(struct emitter* em, struct ebuf* b, uint32_t t, c
     char     efn[CX_MAX];
     ctype(em, elem, cb);
     drop_fn(em, elem, efn);
+    /* a value that is itself a handle drops by value, any other by address */
+    int bare = type_is_handle(em->ck, elem);
     if (ty(em, t)->kind == TY_RCHAN) {
         ebuf_printf(
             b,
             "static void %s(int64_t h) {\n"
             "    if (h != 0 && g_rchan_last(h)) {\n"
             "        for (void* p = g_chan_peek(h); p != (void*)0; p = g_chan_peek(h)) {\n"
-            "            %s((%s*)p);\n"
+            "            %s(%s(%s*)p);\n"
             "            g_chan_pop(h);\n"
             "        }\n"
             "    }\n"
@@ -1436,6 +1399,7 @@ static void drop_fn_def_handle(struct emitter* em, struct ebuf* b, uint32_t t, c
             "}\n",
             name,
             efn,
+            bare ? "*" : "",
             cb);
         return;
     }
@@ -1450,7 +1414,10 @@ static void drop_fn_def_handle(struct emitter* em, struct ebuf* b, uint32_t t, c
         "}\n",
         name,
         efn,
-        varsize(em, elem) ? "*(void**)p" : "p");
+        bare ? "*(int64_t*)p"
+        : varsize(em, elem)
+            ? "*(void**)p"
+            : "p");
 }
 
 /* g_drop_<tname>(p): every handle inside the value at p dropped, emitted
@@ -1468,6 +1435,7 @@ static const char* drop_fn(struct emitter* em, uint32_t t, char* buf) {
     need_drop_protos(em);
     switch (x->kind) {
         case TY_WCHAN: strcpy(buf, "g_wchan_drop"); return buf;
+        case TY_CELL:  /* a Cell capability: its drop ends the cell (docs/mailbox.md 6) */
         case TY_CAP:   strcpy(buf, "g_cap_drop"); return buf;
         case TY_RCHAN:
         case TY_TASK:
@@ -1476,7 +1444,6 @@ static const char* drop_fn(struct emitter* em, uint32_t t, char* buf) {
                 return buf;
             }
             break;
-        case TY_CELL:   return buf;                    /* refused where it was declared (A7) */
         case TY_PACKED: return drop_fn(em, x->a, buf); /* the enum's struct */
         default:        break;
     }
@@ -1582,7 +1549,8 @@ void need_drop_protos(struct emitter* em) {
     ebuf_put(
         &em->decls,
         "/* A Memory capability's drop: the slot retired in sv, its mappings gone\n"
-        " * (cell/sys.h, CAP_DROP); 0 is no handle. */\n"
+        " * (cell/sys.h, CAP_DROP); a cell's: the cell it names ends, if it still\n"
+        " * runs (docs/mailbox.md 6); 0 is no handle. */\n"
         "static __attribute__((unused)) void g_cap_drop(int64_t h) {\n"
         "    if (h != 0 && hcall(SYS_OP_CAP_DROP, (uint64_t)h, 0, 0, 0, 0, 0) != 0) {\n"
         "        G_FAIL(\"drop failed\\n\");\n"

@@ -63,6 +63,7 @@ static int is_link_type(const struct stacks* st, uint32_t t) {
 #define P_VALUE 0u
 #define P_SINK  1u
 #define P_MOVE  2u /* the context takes the value: a handle in it moves (lang.md 4) */
+#define P_KEPT  4u /* with P_MOVE: what is mapped from the binding's capability stays valid */
 
 /* What an expression came out as. */
 struct xr {
@@ -226,8 +227,18 @@ static uint32_t place_root(const struct stacks* st, uint32_t n) {
  * A whole binding moves and is consumed; a part of a value (a field, an
  * element, a global) cannot, since the rest would go on holding the
  * handle: clone it. Anything else is a value of its own, which the
- * context now owns. */
-static void move_check(struct stacks* st, uint32_t n, const struct xr* out) {
+ * context now owns. Decision: a binding that holds a Memory capability
+ * and moves takes what is rooted in it along, as its drop does
+ * (shrunk_check): the view mapped from it dangles once the capability is
+ * another holder's to drop, and at once when it leaves the cell, where sv
+ * removes the mapping (docs/mailbox.md 5). Nothing is rooted in any other
+ * handle, so their moves are checked for nothing. Two moves keep the view
+ * alive and are let through (P_KEPT): the gift of sendraw, since a clone
+ * goes and the giver's capability and mapping stay, and a function's
+ * result, since every reference of the function is gone at its return. */
+static void shrunk_check(struct stacks* st, const struct xr* xs, uint32_t n);
+
+static void move_check(struct stacks* st, uint32_t n, uint32_t pos, const struct xr* out) {
     char buf[TYPE_STR_MAX];
     char root[TYPE_STR_MAX];
     if (out->type == TY_ERR || !has_handle(st, out->type)) {
@@ -244,6 +255,9 @@ static void move_check(struct stacks* st, uint32_t n, const struct xr* out) {
         }
         uint32_t b = find_bind(st, e->tok);
         if (b != 0) {
+            if (!(pos & P_KEPT) && tinfo_get(st, out->type, 0)->has_mem) {
+                shrunk_check(st, out, m);
+            }
             consume(st, b, 0);
             return;
         }
@@ -909,11 +923,11 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
     }
     uint32_t sig = st->ck->sys_sig[s - 1];
     if (strcmp(bi->name, "sendraw") == 0) {
-        /* the channel and the bytes are used in place; the gift moves into
-         * the message (lang.md 4: a handle sent moves) */
+        /* the channel and the bytes are used in place; the gift's binding
+         * is dead after, and its capability and mapping stay (P_KEPT) */
         uint32_t a = args;
         for (uint32_t i = 0; a != 0 && i < 3; a = at(st, a)->next, i++) {
-            xwalk(st, a, i == 2 ? P_VALUE | P_MOVE : P_VALUE, &xa[i]);
+            xwalk(st, a, i == 2 ? P_VALUE | P_MOVE | P_KEPT : P_VALUE, &xa[i]);
         }
         return;
     }
@@ -970,7 +984,7 @@ static void walk_call(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
     uint32_t           tok = at(st, e->a)->tok;
     if (st->ck->u->toks[tok].kind == T_UPPER) {
         /* Some v: the value's roots are the opt's, and the opt takes it */
-        xwalk(st, e->b, P_SINK | (pos & P_MOVE), out);
+        xwalk(st, e->b, P_SINK | (pos & (P_MOVE | P_KEPT)), out);
         out->type = ntype(st, n);
         out->is_place = 0;
         return;
@@ -991,7 +1005,7 @@ static void walk_call(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
 /* Item { 1, 0 }, Circle { r }: the fields built in place. A ref placed in a
  * link field makes the construction need that root as its storage's; a
  * reference placed in a ref field makes the construction carry its root. */
-static void walk_cons(struct stacks* st, uint32_t n, struct xr* out) {
+static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
     const struct node* e = at(st, n);
     uint32_t           d = names_lookup(st->ck, e->tok);
     uint32_t           fields = 0;
@@ -1017,7 +1031,9 @@ static void walk_cons(struct stacks* st, uint32_t n, struct xr* out) {
             ft = field_type(st->ck, f);
             f = at(st, f)->next;
         }
-        xwalk(st, value, P_SINK | P_MOVE, &v);
+        /* a field's value goes where the construction goes: a function's
+         * result keeps what is mapped from a capability in it (P_KEPT) */
+        xwalk(st, value, P_SINK | P_MOVE | (pos & P_KEPT), &v);
         place_text(st, value, buf, 0);
         copied_check(st, &v, buf);
         if (is_link_type(st, ft) && is_ref_type(st, v.type) && v.root.kind != R_NONE) {
@@ -1027,6 +1043,38 @@ static void walk_cons(struct stacks* st, uint32_t n, struct xr* out) {
             out->link = v.root;
         } else {
             out->root = root_join(st, out->root, v.root);
+        }
+    }
+}
+
+/* spawn f args: the arguments are the new cell's first message (lang.md 4,
+ * "Actors"), so each parameter's type is a message type, flat and
+ * described. Decision: each is fixed-size, since the first message is one
+ * record of them at constant offsets; a variable-size argument comes with
+ * the program that needs one. */
+static void spawn_params(struct stacks* st, uint32_t n, uint32_t sig) {
+    struct checker* ck = st->ck;
+    uint32_t        g = ck->ninst[n];
+    char            buf[TYPE_STR_MAX];
+    uint32_t        k = 0;
+    if (g == 0) {
+        return; /* reported by the checker */
+    }
+    for (uint32_t l = ty(st, sig)->a; l != 0; l = ty(st, l)->b) {
+        uint32_t pt = type_subst(ck, ty(st, l)->a, ck->gnodes[g].bindings);
+        k++;
+        if (pt == TY_ERR) {
+            continue;
+        }
+        msg_check(st, pt);
+        if (is_varsize(st, pt)) {
+            check_error(
+                ck,
+                E_STACKS,
+                "Stacks",
+                "argument %u of spawn is variable-size, %s; a cell's first message is fixed-size",
+                k,
+                type_str(ck, pt, buf));
         }
     }
 }
@@ -1069,6 +1117,9 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
             struct xr xa[FN_PARAMS_MAX];
             walk_args(st, args, sig != TY_ERR ? ty(st, sig)->a : 0, xa, 1);
             xr_none(out, ntype(st, n));
+            if (st->ck->u->toks[e->tok].kind == T_SPAWN && sig != TY_ERR) {
+                spawn_params(st, n, sig);
+            }
             return;
         }
     }
@@ -1182,7 +1233,7 @@ static void walk_match(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
         struct xr v;
         if (bind_arm(st, arm, &s) && !consumed) {
             consumed = 1;
-            move_check(st, e->a, &s);
+            move_check(st, e->a, P_MOVE, &s);
             moved_save(st, snap); /* the scrutinee is gone on every path */
         }
         xwalk(st, at(st, arm)->b, pos, &v);
@@ -1354,7 +1405,7 @@ static void walk_return(struct stacks* st, uint32_t n, struct xr* out) {
     const struct node* e = at(st, n);
     struct xr          v;
     if (e->a != 0) {
-        xwalk(st, e->a, P_VALUE | P_MOVE, &v);
+        xwalk(st, e->a, P_VALUE | P_MOVE | P_KEPT, &v);
         if (v.type != TY_UNIT && v.type != TY_NEVER) {
             return_check(st, &v, 0, "the result");
         }
@@ -1428,7 +1479,7 @@ static void xwalk(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
         case N_FIELD:  walk_field(st, n, out); break;
         case N_INDEX:  walk_index(st, n, out); break;
         case N_CALL:   walk_call(st, n, pos, out); break;
-        case N_CONS:   walk_cons(st, n, out); break;
+        case N_CONS:   walk_cons(st, n, pos, out); break;
         case N_PREFIX: walk_prefix(st, n, pos, out); break;
         case N_IF:
         case N_IFLET:  walk_if(st, n, pos, out); break;
@@ -1451,7 +1502,7 @@ static void xwalk(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
     }
     /* The context takes the value: a handle in it moves (lang.md 4). */
     if (pos & P_MOVE) {
-        move_check(st, n, out);
+        move_check(st, n, pos, out);
     }
     /* A new variable-size value that is not built where it goes: a
      * temporary with a stack of its own until the statement ends, so that
@@ -1542,7 +1593,7 @@ void walk_instance(struct stacks* st, uint32_t g) {
     }
     uint32_t  result = type_subst(ck, type_results(ck, ty(st, sig)->b), gn->bindings);
     uint32_t  mark = wscope_push(st);
-    uint32_t  pos = result != TY_UNIT ? P_VALUE | P_MOVE : P_VALUE; /* the caller takes it */
+    uint32_t  pos = result != TY_UNIT ? P_VALUE | P_MOVE | P_KEPT : P_VALUE; /* the caller's */
     struct xr v;
     ck->stmt = 1;
     if (fn->c != 0 && at(st, fn->c)->kind == N_BLOCK && at(st, fn->c)->a == 0) {

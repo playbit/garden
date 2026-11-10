@@ -1,6 +1,6 @@
-/* lang/cco.c: the coroutines and channels of the Garden app language as C
- * (docs/lang.md section 4, docs/lang_plan.md A6 and A6b), over the runtime
- * lang/crt.c generates into the same file.
+/* lang/cco.c: the coroutines, channels and cells of the Garden app language
+ * as C (docs/lang.md section 4, docs/lang_plan.md A6, A6b and A7), over the
+ * runtime lang/crt.c and lang/crtsv.c generate into the same file.
  *
  * A coroutine root, an instance go starts (and main, when the program uses
  * concurrency), becomes a C function over a frame: "static void co_f(struct
@@ -323,6 +323,108 @@ void xgo(struct emitter* em, uint32_t n, char* out) {
     temp_init(em, ntype(em, n), init, out);
 }
 
+/* The record of a spawned root's arguments, "struct g_args_<root>": its
+ * parameters as the fields p0, p1, ..., which is the cell's first message
+ * (lang.md 4, "Actors"). Declared once, into the types, before the frame
+ * of whatever spawns it. */
+static void args_struct(struct emitter* em, uint32_t g, const char* rn) {
+    struct checker*     ck = em->ck;
+    const struct gnode* gn = &ck->gnodes[g];
+    char                cb[CX_MAX];
+    uint32_t            k = 0;
+    if (em->argsdone[g]) {
+        return;
+    }
+    em->argsdone[g] = 1;
+    char fields[FN_PARAMS_MAX][CX_MAX];
+    for (uint32_t l = ty(em, ck->defs[gn->def].type)->a; l != 0 && k < FN_PARAMS_MAX;
+         l = ty(em, l)->b, k++)
+    {
+        /* the parameter's own declaration first, since ctype may emit one */
+        ctype(em, type_subst(ck, ty(em, l)->a, gn->bindings), cb);
+        snprintf(fields[k], CX_MAX, "%s", cb);
+    }
+    ebuf_printf(&em->types, "struct g_args_%s {\n", rn);
+    for (uint32_t i = 0; i < k; i++) {
+        ebuf_printf(&em->types, "    %s p%u;\n", fields[i], i);
+    }
+    ebuf_printf(&em->types, "};\n");
+}
+
+/* spawn f a b -> cell: the arguments into the record that is the new cell's
+ * first message, their handles prepared as its capabilities (g_msg_out by
+ * each parameter's message type), then SPAWN of the entry, which is the
+ * root's tag in the frames enum: the child is this image, so its g_enter
+ * reads the same number (lang/crtsv.c). The handles moved into the cell;
+ * the result is the Cell capability, whose drop ends it. Decision: every
+ * parameter is fixed-size (lang/roots.c spawn_params) and the function has
+ * no result (lang/call.c). */
+void xspawn(struct emitter* em, uint32_t n, char* out) {
+    struct checker*    ck = em->ck;
+    const struct node* e = at(em, n);
+    uint32_t           call = e->a;
+    uint32_t           args = at(em, call)->kind == N_CALL ? at(em, call)->b : 0;
+    uint32_t           g = ck->ninst[n];
+    char               rn[CX_MAX];
+    char               v[CX_MAX];
+    char               rec[CX_MAX];
+    char               x[CX_MAX];
+    char               ct[CX_MAX];
+    char               elem[CX_MAX];
+    char               init[CX_MAX * 3 + 64];
+    strcpy(out, "0");
+    if (g == 0) {
+        return; /* reported by the checker */
+    }
+    uint32_t           d = ck->gnodes[g].def;
+    const struct node* fn = at(em, ck->defs[d].node);
+    if (fn->c == 0) {
+        refuse(em, E_UNDEFINED, "Undefined", "%s has no body", tok_cstr(em, ck->defs[d].tok, v));
+        return;
+    }
+    uint32_t tag = root_tag(em, g);
+    em->spawned[g] = 1;
+    root_name(em, g, rn);
+    uint32_t k = 0;
+    char     vals[FN_PARAMS_MAX][CX_MAX];
+    uint32_t pts[FN_PARAMS_MAX];
+    for (uint32_t a = args, l = ty(em, ck->defs[d].type)->a; a != 0 && l != 0 && k < FN_PARAMS_MAX;
+         a = at(em, a)->next, l = ty(em, l)->b, k++)
+    {
+        pts[k] = type_subst(ck, ty(em, l)->a, ck->gnodes[g].bindings);
+        xemit(em, a, v);
+        if (varsize(em, pts[k]) || !msg_sv_ok(em, pts[k], elem, 1)) {
+            return; /* a variable-size one was reported by lang/roots.c */
+        }
+        coerce(em, v, ntype(em, a), pts[k], v);
+        temp_init(em, pts[k], v, vals[k]);
+    }
+    temp_c(em, "struct g_xfer", NULL, x);
+    eline(em, "%s.n = 0;", x);
+    if (k == 0) {
+        snprintf(init, sizeof init, "g_spawn(%u, (void*)0, 0, &%s)", tag, x);
+        temp_init(em, TY_CELL, init, out);
+        return;
+    }
+    args_struct(em, g, rn);
+    snprintf(ct, sizeof ct, "struct g_args_%s", rn);
+    temp_c(em, ct, NULL, rec);
+    eline(em, "memset(&%s, 0, sizeof %s);", rec, rec);
+    uint32_t i = 0;
+    for (uint32_t a = args; a != 0 && i < k; a = at(em, a)->next, i++) {
+        eline(em, "%s.p%u = %s;", rec, i, vals[i]);
+        if (has_handle(em->st, pts[i])) {
+            eline(em, "if (!g_msg_out(%u, &%s.p%u, &%s)) {", msg_tag(em, pts[i]), rec, i, x);
+            em->indent++;
+            emit_fail(em, "spawn: an argument's channel is closed here and cannot be passed on");
+            eclose(em);
+            consume(em, a); /* the cell holds it now */
+        }
+    }
+    snprintf(init, sizeof init, "g_spawn(%u, &%s, (int64_t)sizeof %s, &%s)", tag, rec, rec, x);
+    temp_init(em, TY_CELL, init, out);
+}
+
 /* await t: opt T, or bool for a task without a result (lang/expr.c). A
  * fixed-size result is copied out of the finished frame's union, whose
  * first field it is, and the frame is freed; a variable-size one lives on
@@ -451,8 +553,10 @@ static void value_size(struct emitter* em, uint32_t elem, const char* v, char* o
 
 /* channel T, channel T n: a channel of the cell's table and its two
  * handles, the wchan first (lang.md 4); its values are T's C size each, or a
- * byte queue when T is variable-size (elem 0, lang/crt.c). The count is a
- * literal or a constant (lang/call.c), 0 for the unbuffered one. */
+ * byte queue when T is variable-size (elem 0, lang/crt.c), and its record
+ * keeps T's tag in the message table, for the day a handle of it leaves the
+ * cell (lang/crtsv.c). The count is a literal or a constant (lang/call.c),
+ * 0 for the unbuffered one. */
 void xchannel(struct emitter* em, uint32_t n, char* out) {
     uint32_t t = ntype(em, n);
     uint32_t elem = TY_ERR;
@@ -480,14 +584,20 @@ void xchannel(struct emitter* em, uint32_t n, char* out) {
         return;
     }
     if (varsize(em, elem)) {
-        snprintf(init, sizeof init, "g_chan_new(0, %llu)", (unsigned long long)count);
+        snprintf(
+            init,
+            sizeof init,
+            "g_chan_new(0, %llu, %u)",
+            (unsigned long long)count,
+            msg_tag(em, elem));
     } else {
         snprintf(
             init,
             sizeof init,
-            "g_chan_new((int64_t)sizeof(%s), %llu)",
+            "g_chan_new((int64_t)sizeof(%s), %llu, %u)",
             ctype(em, elem, cb),
-            (unsigned long long)count);
+            (unsigned long long)count,
+            msg_tag(em, elem));
     }
     temp_init(em, TY_INT, init, h);
     temp_new(em, t, out);
@@ -498,7 +608,9 @@ void xchannel(struct emitter* em, uint32_t n, char* out) {
 /* send w v -> bool: the value in a temporary of the element type, or the
  * pointer to a variable-size one, which the channel keeps while the sender
  * waits for a receiver; the channel holds its handles from here, and a
- * value not sent (false: no receiver is left) drops them. */
+ * value not sent (false: no receiver is left) drops them. Across cells the
+ * runtime zeroes the fields of the handles sv took (lang/crtsv.c), so the
+ * drop after a false finds only what never left. */
 void xsend(struct emitter* em, uint32_t n, char* out) {
     uint32_t ch = at(em, n)->b;
     uint32_t v = at(em, ch)->next;
@@ -519,12 +631,12 @@ void xsend(struct emitter* em, uint32_t n, char* out) {
     if (varsize(em, elem)) {
         snprintf(slot, sizeof slot, "%s", val); /* the pointer: its value stays put while parked */
         value_size(em, elem, slot, sz);
-        snprintf(init, sizeof init, "g_send(%s, %s, %s, %u)", c, slot, sz, msg_tag(em, elem));
+        snprintf(init, sizeof init, "g_send(%s, %s, %s)", c, slot, sz);
     } else {
         coerce(em, val, ntype(em, v), elem, val);
         temp_init(em, elem, val, slot);
         value_size(em, elem, slot, sz);
-        snprintf(init, sizeof init, "g_send(%s, &%s, %s, %u)", c, slot, sz, msg_tag(em, elem));
+        snprintf(init, sizeof init, "g_send(%s, &%s, %s)", c, slot, sz);
     }
     consume(em, v);
     temp_c(em, "int", init, r);
@@ -555,7 +667,7 @@ void xrecv(struct emitter* em, uint32_t n, char* out) {
     xemit(em, ch, c);
     temp_new(em, t, out);
     eline(em, "memset(&%s, 0, sizeof %s);", out, out);
-    snprintf(init, sizeof init, "g_recv(%s, &%s.v, %u)", c, out, msg_tag(em, ty(em, t)->a));
+    snprintf(init, sizeof init, "g_recv(%s, &%s.v)", c, out);
     temp_c(em, "int", init, r);
     park_glue(em, r, "g_recv_resume(co)");
     eline(em, "%s.tag = (uint8_t)%s;", out, r);
@@ -563,12 +675,10 @@ void xrecv(struct emitter* em, uint32_t n, char* out) {
 
 /* A recv parked with dst as where the value goes: r says Some or None. */
 static void recv_into(struct emitter* em, uint32_t call, const char* dst, char* r) {
-    char     c[CX_MAX];
-    char     init[CX_MAX * 2 + 32];
-    uint32_t ct = ntype(em, at(em, call)->b);
-    uint32_t elem = ty(em, ct)->kind == TY_RCHAN ? ty(em, ct)->a : TY_ERR;
+    char c[CX_MAX];
+    char init[CX_MAX * 2 + 32];
     xemit(em, at(em, call)->b, c);
-    snprintf(init, sizeof init, "g_recv(%s, %s, %u)", c, dst, msg_tag(em, elem));
+    snprintf(init, sizeof init, "g_recv(%s, %s)", c, dst);
     temp_c(em, "int", init, r);
     park_glue(em, r, "g_recv_resume(co)");
 }
@@ -641,13 +751,29 @@ int vemit_co(struct emitter* em, uint32_t n, const char* dst, uint32_t want) {
     return 1;
 }
 
-/* clone h: a second handle with the same right; the count goes up. */
+/* clone h: a second handle with the same right; the count goes up. Of a
+ * Memory capability: CAP_CLONE with READ, a handle of sv's that reads and
+ * never writes (docs/mailbox.md 5); a refusal ends the cell with a message,
+ * as memcreate's does. */
 void xclone(struct emitter* em, uint32_t n, char* out) {
     uint32_t h = at(em, n)->b;
     uint32_t t = ntype(em, n);
     char     v[CX_MAX];
-    char     init[CX_MAX + 32];
+    char     init[CX_MAX + 96];
     xemit(em, h, v);
+    if (ty(em, t)->kind == TY_CAP) {
+        snprintf(
+            init,
+            sizeof init,
+            "hcall(SYS_OP_CAP_CLONE, (uint64_t)%s, SYS_RIGHT_READ, 0, 0, 0, 0)",
+            v);
+        temp_init(em, t, init, out);
+        eline(em, "if (%s <= 0) {", out);
+        em->indent++;
+        emit_fail(em, "clone failed");
+        eclose(em);
+        return;
+    }
     snprintf(
         init,
         sizeof init,
@@ -691,6 +817,17 @@ void try_fail(struct emitter* em, uint32_t v) {
     snprintf(what, sizeof what, "try %s failed: the coroutine is canceled", op);
     emit_fail(em, what);
     eclose(em);
+    if (strcmp(op, "send") == 0) {
+        /* across cells a send is false for two more reasons (lang/crtsv.c) */
+        eline(em, "if (co->refused == G_NO_ROOM) {");
+        em->indent++;
+        emit_fail(em, "send on a channel across cells whose queue is full");
+        eclose(em);
+        eline(em, "if (co->refused == G_NO_WAY) {");
+        em->indent++;
+        emit_fail(em, "send of a value sv will not carry on this channel");
+        eclose(em);
+    }
     snprintf(what, sizeof what, "%s on a closed channel", op);
     emit_fail(em, what);
 }
@@ -719,10 +856,10 @@ void emit_for_chan(struct emitter* em, uint32_t n) {
     uint32_t body_mark = scope_mark(em);
     if (varsize(em, elem)) {
         declare_stack_local(em, e->tok, NULL, elem, n, slot);
-        snprintf(init, sizeof init, "g_recv(%s, %s, %u)", c, slot, msg_tag(em, elem));
+        snprintf(init, sizeof init, "g_recv(%s, %s)", c, slot);
     } else {
         temp_new(em, elem, slot);
-        snprintf(init, sizeof init, "g_recv(%s, &%s, %u)", c, slot, msg_tag(em, elem));
+        snprintf(init, sizeof init, "g_recv(%s, &%s)", c, slot);
     }
     temp_c(em, "int", init, r);
     park_glue(em, r, "g_recv_resume(co)");
@@ -826,11 +963,12 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
         if (recv) {
             eline(
                 em,
-                "if (%s < 0 && g_sel_recv(%s, %s%s)) {",
+                "if (%s < 0 && g_sel_recv(%s, %s%s, %d)) {",
                 f,
                 chans[count],
                 varsize(em, elem) ? "" : "&",
-                vals[count]);
+                vals[count],
+                has_default);
         } else {
             eline(
                 em,

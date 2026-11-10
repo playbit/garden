@@ -33,7 +33,7 @@
 
 /* ---- the refusals (lang.md 5) ----------------------------------------- */
 
-#define E_ACTOR      29 /* Actor: spawn, cell, endpoint, sendraw, decode (A7) */
+#define E_ACTOR      29 /* Actor: a variable-size message across cells or decoded */
 #define E_PERSISTENT 30 /* Persistent: persist (A8) */
 #define E_RAW        31 /* Raw: raw fn, asm, at, align, section (A9) */
 #define E_UNDEFINED  32 /* Undefined: a function declared without a body is called */
@@ -141,6 +141,14 @@ struct emitter {
     uint32_t rwork[GNODES_MAX];    /* roots whose coroutine function waits to be emitted */
     uint32_t rwork_head;
     uint32_t rwork_tail;
+    uint8_t  spawned[GNODES_MAX];  /* a root spawn starts: an entry of the image (lang/crtsv.c) */
+    uint8_t  argsdone[GNODES_MAX]; /* its arguments' record was declared */
+    uint32_t boot_tag;             /* the message type of the program's endpoint T, 0 for none */
+    uint32_t boot_type;
+    uint8_t  cross_open; /* a type being computed met one still open (lang/cmsg.c) */
+    uint32_t cross_depth;
+    uint8_t  cross[TYPES_MAX];     /* whether a message type crosses cells (lang/cmsg.c) */
+    uint32_t cross_bad[TYPES_MAX]; /* the type inside it that does not */
 };
 
 /* ---- lang/emit.c ------------------------------------------------------- */
@@ -359,6 +367,7 @@ void emit_coroutine(struct emitter* em, uint32_t g);
 void suspend_point(struct emitter* em);
 /* The forms of lang.md 4. */
 void xgo(struct emitter* em, uint32_t n, char* out);
+void xspawn(struct emitter* em, uint32_t n, char* out);
 void xawait(struct emitter* em, uint32_t n, char* out);
 void xchannel(struct emitter* em, uint32_t n, char* out);
 void xsend(struct emitter* em, uint32_t n, char* out);
@@ -379,17 +388,18 @@ void try_fail(struct emitter* em, uint32_t v);
 /* The tag of a message type in the generated table (lang.md 3: the T of a
  * wchan T, an rchan T, decode T, encode or store), from 1; 0 for none. */
 uint32_t msg_tag(struct emitter* em, uint32_t t);
-/* Whether a value of t crosses a Channel of sv: fixed-size and flat with no
- * handle, or an arr of such elements, whose length is the message's size.
+/* Whether a value of t crosses a Channel of sv: fixed-size and flat, its
+ * handles a wchan, an rchan, a Memory capability or a cell, or an arr of
+ * fixed-size elements with no handle, whose length is the message's size.
  * elem gets the element's C size expression for an arr, "" otherwise. When
- * report is set a type that cannot is refused with the step that brings
- * it (A7). */
+ * report is set a type that cannot is refused (lang.md 5). */
 int msg_sv_ok(struct emitter* em, uint32_t t, char* elem, int report);
 /* g_check_<tname>(p, n): whether n bytes at p are a value of t (lang.md 3:
  * framing, every tag, every length, every link); emitted once into the
  * declarations; the name into buf. */
 const char* check_fn(struct emitter* em, uint32_t t, char* buf);
-/* The message table and g_msg_ok into the declarations (lang/crt.c). */
+/* The message table, the descriptors and g_msg_ok into the declarations
+ * (lang/crt.c, lang/crtsv.c). */
 void emit_msg_table(struct emitter* em);
 /* The forms over bytes and the boot channel (lang.md 2, "The ABI, generated"). */
 void xendpoint(struct emitter* em, uint32_t n, char* out);
@@ -406,5 +416,13 @@ void xsha256(struct emitter* em, uint32_t n, char* out);
  * declarations after every root is emitted: the frames enum as a union,
  * the frame table, the channels, the run queue and the scheduler. */
 void emit_runtime(struct emitter* em);
+
+/* ---- lang/crtsv.c --------------------------------------------------------- */
+
+/* The runtime's side toward sv: channels across cells, the events of the
+ * completion queue and spawn, after the channel operations of lang/crt.c;
+ * and g_enter, what a spawned cell runs, after the scheduler. */
+void emit_runtime_cells(struct emitter* em);
+void emit_runtime_enter(struct emitter* em);
 
 #endif

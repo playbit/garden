@@ -71,6 +71,7 @@ static uint32_t tinfo_fields(
         info->has_cap |= fi->has_cap;
         info->has_chan |= fi->has_chan;
         info->has_handle |= fi->has_handle;
+        info->has_mem |= fi->has_mem;
         if (fi->shape > info->shape) {
             info->shape = fi->shape;
         }
@@ -122,6 +123,7 @@ static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_
         info->has_cap |= vi.has_cap;
         info->has_chan |= vi.has_chan;
         info->has_handle |= vi.has_handle;
+        info->has_mem |= vi.has_mem;
         if (vi.shape > info->shape) {
             info->shape = vi.shape;
         }
@@ -156,8 +158,9 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
         case TY_INT:
         case TY_FLOAT:
         case TY_U64:   tinfo_scalar(info, 8); break;
-        case TY_CELL:
+        case TY_CELL:  /* a Cell capability: sv moves it in a message as any other */
             tinfo_scalar(info, 8);
+            info->has_cap = 1;
             info->has_handle = 1;
             break;
         case TY_I32:
@@ -172,6 +175,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             tinfo_scalar(info, 8);
             info->has_cap = 1;
             info->has_handle = 1;
+            info->has_mem = ty_->a != CAP_CHANNEL;
             break;
         case TY_WCHAN:
         case TY_RCHAN:
@@ -240,6 +244,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
             info->has_cap = in->has_cap;
             info->has_chan = in->has_chan;
             info->has_handle = in->has_handle;
+            info->has_mem = in->has_mem;
             info->shape = ty_->kind == TY_VEC ? SH_GROW : SH_SIZED;
             if (in->shape != SH_FIXED) {
                 tinfo_error(
@@ -367,6 +372,7 @@ static void desc_walk(
     }
     switch (x->kind) {
         case TY_CAP:
+        case TY_CELL:
         case TY_WCHAN:
         case TY_RCHAN:
             if (m->ncaps == CAPS_MAX) {
@@ -376,8 +382,8 @@ static void desc_walk(
             m->caps[m->ncaps++] = base;
             return;
         case TY_OPT:
-            if (ty(st, x->a)->kind == TY_CAP || ty(st, x->a)->kind == TY_WCHAN
-                || ty(st, x->a)->kind == TY_RCHAN)
+            if (ty(st, x->a)->kind == TY_CAP || ty(st, x->a)->kind == TY_CELL
+                || ty(st, x->a)->kind == TY_WCHAN || ty(st, x->a)->kind == TY_RCHAN)
             {
                 desc_walk(st, m, msgt, x->a, base, depth + 1);
                 return;

@@ -935,10 +935,7 @@ static void xprefix(struct emitter* em, uint32_t n, char* out) {
             snprintf(out, CX_MAX, "(*%s)", v);
             return;
         case T_GO: xgo(em, n, out); return;
-        default:
-            refuse(em, E_ACTOR, "Actor", "spawn (A7)");
-            strcpy(out, "0");
-            return;
+        default:   xspawn(em, n, out); return;
     }
 }
 

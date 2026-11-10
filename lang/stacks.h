@@ -36,6 +36,7 @@ struct tinfo {
     uint8_t  has_cap;    /* a cap, wchan or rchan at any depth: what sv moves in a message */
     uint8_t  has_chan;   /* a wchan or rchan at any depth: the channel runtime is needed */
     uint8_t  has_handle; /* a handle at any depth (lang.md 4): moves, drops at scope exit */
+    uint8_t  has_mem;    /* a cap that may be a Memory capability: what a view is mapped from */
     uint32_t size;       /* bytes, SH_FIXED only; the layout A4's C must reproduce */
     uint32_t align;
 };

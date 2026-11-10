@@ -4,13 +4,15 @@ Status: sketch, 2026-11-06. The language's working name is glang; the
 tool is `lang/`, built to `_build/lang`, and a source file ends in `.g`.
 The front end, the renderer, the checker, the memory model's checks, the
 C emission of everything fixed-size and of the growable values on their
-data stacks, and the coroutines and channels inside a cell, with their
+data stacks, the coroutines and channels inside a cell, with their
 single-owner handles and the stacks each coroutine owns, the boot
 channel with the forms over bytes, named constants and the zero defaults
-of a named construction, exist (lang_plan.md A1 to A6d):
-`apps/hello.g`, `apps/tree.g`, `apps/memory.g` and `apps/clicker.g` run
-beside their C twins, and `apps/fetch.g`, `apps/actors.g` and
-`apps/pingpong.g` are coroutines in one cell. docs/project.md
+of a named construction, and channels, capabilities and `spawn` across
+cells exist (lang_plan.md A1 to A7): `apps/hello.g`, `apps/tree.g`,
+`apps/memory.g`, `apps/clicker.g`, `apps/ping.g` and `apps/readonly.g`
+run beside their C twins, `apps/fetch.g` and `apps/pingpong.g` are
+coroutines in one cell, and `apps/actors.g` and `apps/ask.g` with
+`apps/answer.g` are cells that talk. docs/project.md
 section 7 keeps the app language open until
 there is a second app; this is what that language is if it is ours. This
 file states the language; the measurements and the reasons behind each
@@ -77,6 +79,7 @@ packed Shape                   an enum stored at the size of each value's own va
 cap Channel                    a capability handle of a kind: Memory, Channel, Any
 wchan Item  rchan Item         the write end and the read end of a channel of Item (section 4)
 task int                       a running coroutine, its result awaited once (section 4)
+cell                           a cell spawn started; its drop ends the cell (section 4)
 ```
 
 Storage rules: a value is laid out inline and contains no pointers; every
@@ -151,6 +154,7 @@ if c then e1 else e2;   branches are expressions and a block is one; else is opt
 if let x = e then e1 else e2;   e is opt T; x is T in e1
 try e;                  e is opt T or bool: its value, or panic on None or false
 go f a b;  await t;     start a coroutine, a task T; wait for it: opt T, or bool for a task of no value (section 4)
+spawn f a b;            start a cell of this image at f, the arguments its first message: a cell (section 4)
 send tx v;  recv rx;    bool, and opt T; clone tx;  drop tx;  for v in rx { };  select { ... }; (section 4)
 for x in xs { };  for i in 0..n { };  loop { break; };  while c { };
 match e { Pat a b => e; ... };
@@ -237,13 +241,15 @@ function per op, with the ring behind it:
 | `EXIT` | `fn exit code int;` |
 | `CLOCK` | `fn clock -> int;` |
 | `MEM_CREATE` | `fn memcreate size int -> cap Memory;` |
-| `MEM_MAP` | `fn map m cap Memory -> view byte;` rooted at the handle |
-| `CHANNEL_CREATE` | behind `channel T` and `channel T n` across cells (A7, over docs/mailbox.md: the depth `n`, SEND on one endpoint and RECV on the other, a `wchan T` and an `rchan T`); until then a channel is the cell's own and no op is involved |
-| `MSG_SEND` | behind `send` on a `wchan T` from `endpoint T` (section 4): one send of the value's bytes, an `arr`'s elements alone, true, or false when the peer's queue is full; the raw form is `fn sendraw ch cap Channel, msg view byte, gift opt cap Any -> bool;`, the bytes with a clone of the gift as the message's one handle (`CAP_CLONE`, docs/mailbox.md 5), with the rights of its kind (READ for a Memory, since a clone never has WRITE; SEND for a `wchan`, RECV for an `rchan`, both for a Channel; a `cap Any` is refused); false when the peer's queue is full or its direction is closed |
-| `MSG_RECV`, `CAP_CLONE`, `SPAWN` | A7's (docs/mailbox.md 9): the pull behind a `recv` on an endpoint several coroutines share, `clone h`, and `spawn f args` with the first message |
-| `WAIT` | the scheduler's (section 4), once per quiescence when a coroutine waits on an event: a `recv` on the `rchan T` of `endpoint T`, which takes the next message on the endpoint from the completion queue, verified as a `T` (a malformed one is dropped and counted), or an `arr byte` of the payload |
-| the boot endpoint | `endpoint T -> wchan T, rchan T`, the Channel `sv` gave the cell at boot (section 4); `T` is fixed-size and flat with no handle, or an `arr` of such, whose length is the message's size; a cell with no boot channel ends with a message |
-| `CAP_DROP` | `fn drop c cap Any;`, and what a handle's drop at its scope's exit does across cells (section 4); the boot endpoint's handles drop nothing, since the Channel is the cell's for its life |
+| `MEM_MAP` | `fn map m cap Memory -> view byte;` rooted at the handle: the view dies with the handle's drop and with its move (`E022`), since the next holder may drop it and `sv` unmaps it where it leaves the cell; a function that returns the handle may have mapped it, since its references are gone at the return |
+| `CHANNEL_CREATE` | behind `channel T` and `channel T n` once a handle of the channel leaves the cell (section 4): the depth `n`, at most `SYS_CHANNEL_DEPTH`, SEND on one endpoint and RECV on the other; until then a channel is the cell's own and no op is involved |
+| `MSG_SEND` | behind `send` on a channel that crosses cells: the value's bytes as the payload, an `arr`'s elements alone, and its handles as the message's capabilities, placed by the type's descriptor (section 3); true at once, or the sender parks until `TAKEN`; false when no receiver is left, when every slot of the queue is used, or when `sv` will not carry the value's handles on that channel (section 4). The raw form is `fn sendraw ch cap Channel, msg view byte, gift opt cap Memory -> bool;`, the bytes with a READ clone of the gift as the message's one handle (`CAP_CLONE`, docs/mailbox.md 5), the giver's handle and mapping kept; false when the peer's queue is full or its direction is closed |
+| `MSG_RECV` | the scheduler's: one credit per coroutine parked in `recv` on a channel that crosses, pushed, so that the `WAIT` carries it (docs/mailbox.md 4) |
+| `CAP_CLONE` | `clone m` of a `cap Memory`, with READ: a second handle that reads and never writes, so a `store` through its mapping ends the cell with a fault record (`apps/readonly.g`); and behind a channel's handle that leaves the cell while another holder of the same side stays. `clone` of a `wchan` or `rchan` counts in the cell and is no op |
+| `SPAWN` | `spawn f args -> cell` (section 4): the entry is `f`, the arguments' record the first message, their handles its capabilities |
+| `WAIT` | the scheduler's (section 4), when every coroutine is suspended and one waits on a channel that crosses: the events of the completion queue go to their channels, a message verified as the channel's `T` (a malformed one is dropped and counted) |
+| the boot endpoint | `endpoint T -> wchan T, rchan T`, the Channel `sv` gave the cell at boot (section 4); `T` is a message type that crosses cells (section 3), one for the program (`E008` for a second), and a C peer's payload is an `arr byte`; its record is made before `main` runs, so that what the peer sent first is kept for the first `recv`; a cell with no boot channel ends with a message |
+| `CAP_DROP` | `fn drop c cap Any;`, what the last handle of a side of a channel that crosses does at its drop, and the drop of a `cell`, which ends the cell it names; the boot endpoint's handles drop nothing, since the Channel is the cell's for its life |
 | bytes, no op | `fn decode T b view byte -> opt T;` the bytes as a value when they are one (section 3), `T` fixed-size; `fn encode v T -> arr byte;` a flat value's bytes, the inverse; `fn store b view byte, off int, v T;` a fixed-size flat value's bytes at `off`, bounds-checked, after a `dmb ish`, so that a reader who sees them sees every write before them; `fn load T b view byte, off int -> T;` a number at `off`, bounds-checked; `fn sha256 b view byte -> fix 32 byte;` the content address (lib/sha256.c) |
 
 Consecutive `sys` calls whose results the program does not read before the
@@ -503,13 +509,25 @@ flowchart TB
   `store` and `load` the typed accesses into bytes a program shares
   through a mapped object (section 2's table): a value is its own
   serialized form, so a C peer's struct is a `rec` of the same layout. A
-  message type may contain `cap` fields; the compiler emits a descriptor
-  per message type with their offsets, which is how `sv` moves
-  capabilities and how the inspector reads payloads as typed records.
-  The ABI moves up to `SYS_MSG_CAPS` handles with a message, in the
-  event's `caps` (docs/mailbox.md 5); a message with a `cap` field
-  crosses no Channel of `sv` until A7 places them by the descriptor
-  (`E029`): `sendraw` is how one goes with the bytes.
+  message type may contain handles: a `wchan`, an `rchan`, a `cap Memory`
+  or a `cell`. The compiler emits a descriptor per message type, the
+  offset and kind of each, with the offsets the C compiler's
+  (`lang/cmsg.c`), and the runtime moves a message's capabilities by it:
+  on the way out each handle field gives the capability that goes, in
+  the descriptor's order, up to `SYS_MSG_CAPS` of them (docs/mailbox.md
+  5), and the payload goes with those fields zeroed; on the way in the
+  bytes are verified, the capabilities counted against the descriptor,
+  and each becomes its field's handle. A type crosses cells when it is
+  fixed-size, or an `arr` of fixed-size elements with no handle, whose
+  elements alone are the payload and whose length is the message's size,
+  so that a C peer's payload is an `arr byte`; a `task` and a capability
+  of no known kind (`cap Any`, `cap Channel`) stay in their cell; any
+  other variable-size value across cells waits for the program that
+  sends one (`E029`), and a message is at most `SYS_MSG_MAX` bytes until
+  `move` lands. A channel's handle crosses when the channel's values do.
+  The kind and rights of a capability that arrives are the sender's
+  word, since no op says them: a wrong one reads as a closed channel
+  where it is used and never ends the cell there.
 - **Hot reload is free.** State is the persistent stacks, code is the
   image, and no code pointer can exist in state. The compiler stores a
   hash of each persistent root's schema in the object; a new image whose
@@ -606,8 +624,8 @@ Channels. Inside a cell, concurrency is coroutines: cooperative,
 single-threaded, scheduled by the runtime on the completion queue. There
 are no threads, locks or atomics, and no data races: nothing runs at the
 same time inside a cell, and nothing is shared between cells except a
-Memory object passed by capability. `apps/fetch.g` and `apps/actors.g`
-are this example in one cell, with `go worker` for `spawn`.
+Memory object passed by capability. `apps/fetch.g` is the first half of
+this example in one cell, and `apps/actors.g` the second across cells.
 
 ```
 fn main = {
@@ -698,9 +716,14 @@ fn worker work rchan int, done wchan int = {
   would find it dead, and a move in one branch of an `if`, `match` or
   `select` is a move after it; a value holding a handle cannot be
   discarded in statement position (`E013`), as a `bool` or `opt` cannot;
-  `clone` takes a `wchan` or an `rchan`, since a `task` has one awaiter (the
-  first `await` frees its frame) and a Memory capability's write right is
-  exclusive; `drop` takes a binding by name. The emitted C keeps a flag
+  `clone` takes a `wchan` or an `rchan`, or a `cap Memory`, whose clone
+  reads and never writes, since write rights to an object are exclusive
+  (`CAP_CLONE`, docs/mailbox.md 5); a `task` has one awaiter (the first
+  `await` frees its frame) and a `cell` one owner; `drop` takes a binding
+  by name; a binding that holds a Memory capability and moves takes the
+  references rooted in it along, as its drop does (`E022`), so the view
+  of a mapped Memory capability does not outlive the move, a function's
+  result and `sendraw`'s gift excepted, where the mapping stays good. The emitted C keeps a flag
   per binding that a move sets, so a scope's exit drops what is still
   held with explicit decrements: there are no destructors, and a value
   holding handles drops through a function generated for its type.
@@ -716,7 +739,8 @@ fn worker work rchan int, done wchan int = {
   A task passed on, returned or stored moves, as every handle does, and
   its coroutine is canceled where the new holder's scope ends.
 - **Failure is explicit.** `recv rx` is `opt T`; `send tx v` is `bool`,
-  false when the channel is closed, that is, when no receiver is left. A `bool` or `opt` result cannot be
+  false when the channel is closed, that is, when no receiver is left,
+  and across cells also when the value cannot go there now (below). A `bool` or `opt` result cannot be
   discarded: `try e` panics on `false` or `None`, `if let` and `match`
   handle it, `let` keeps it. `send tx v;` and `await t;` alone are
   compile errors; `try send` on a closed channel ends the cell with
@@ -757,54 +781,126 @@ fn worker work rchan int, done wchan int = {
   move when `xs` is dead after the send, which changes nothing a program
   can see. `recv` verifies a message before it is a value; a malformed
   one is dropped and counted, never a panic, since a peer must not be
-  able to end this cell. One kind of channel everywhere, between
-  coroutines in one cell and between cells, through `sv`; the in-cell
-  path built first (lang_plan.md A6) is the number the mailbox has to
-  match: 17 ns a round trip (docs/measurements.md, "lang A6"). A channel
-  whose handles were never cloned has one sender and one receiver, which
-  the compiler can see; a simpler queue for that case is an optimization
-  to measure, not a semantics. These semantics are `sv`'s Channel since
-  B2 (docs/mailbox.md): one queue with any number of holders, a mailbox,
-  each holder's capability carrying SEND or RECV and `sv` counting the
-  holders, which it can since it makes every capability; a pending send
-  completes when its message enters the buffer, which `TAKEN` says, and
-  a direction closes with its last holder. `endpoint T`, the
-  cell's boot channel typed (A6c), gives two handles as `channel T` does:
-  a `wchan T` to the peer and an `rchan T` from it; a `send` on it is one
-  `MSG_SEND`, a `recv` takes the next message on the endpoint from the
-  completion queue or waits for it (the scheduler's `WAIT`), verified as
-  a `T`, and a C peer's messages are an `arr byte`, decoded per kind
-  after the leading word is read (`apps/clicker.g`). The two handles
-  are one endpoint of `sv`'s and drop nothing; `select` on them is A7's,
-  over `SYS_MSG_NOW`.
+  able to end this cell. A channel whose handles were never cloned has
+  one sender and one receiver, which the compiler can see; a simpler
+  queue for that case is an optimization to measure, not a semantics.
+- **One kind of channel, in a cell and across cells.** A channel is the
+  cell's own, a record of its runtime, until one of its handles leaves
+  the cell, as a field of a message on a channel that crosses already or
+  as an argument of `spawn`. Then it becomes a Channel of `sv`
+  (docs/mailbox.md): `CHANNEL_CREATE` with the buffer's count as the
+  depth, what it buffered and what its parked senders hold sent into it
+  in order, and from then on its sends, receives, closes and counts are
+  `sv`'s, for every holder in the cell, since a handle is the record.
+  The semantics are the same: a send completes at once or parks until
+  `sv` says `TAKEN`, a `recv` parks until a message comes, the last
+  `wchan` anywhere closes it for receivers after the queue is drained and
+  the last `rchan` anywhere makes a send false. The cell is one holder to
+  `sv` of each side, whatever the count of its handles: `clone` and
+  `drop` count in the record, a side's last handle drops the capability,
+  and a handle that leaves is a `CAP_CLONE` of it, or the capability
+  itself when it is the side's last in the cell. `endpoint T`, the
+  cell's boot channel typed (A6c), is such a record from its first use,
+  made of the one capability `sv` gave the cell: a `wchan T` to the peer
+  and an `rchan T` from it, whose drops reach nothing, since the Channel
+  is the cell's for its life; a C peer's messages are an `arr byte`,
+  decoded per kind after the leading word is read (`apps/clicker.g`).
+  What is different across cells, each marked `Decision:` in
+  `lang/crtsv.c`: a value is taken when the receiving cell has it, not
+  when a coroutine reads it (docs/mailbox.md decision 4). The runtime
+  asks `sv` for one message per coroutine parked in `recv`, so that is a
+  rendezvous but for two cases: a cell is given whatever was sent
+  between the moment a capability with RECV entered its table and its
+  first instruction about it, and a `select` that fired on another case,
+  or a canceled receiver, leaves its request behind. Such a value waits
+  in the record for the next `recv`; a cell that ends, drops its last
+  `rchan` or passes it on without receiving it has lost it, and the
+  sender was told it was taken. A send that `sv` holds pending cannot be
+  taken back, so a sender canceled while it waits may still be received.
+  A channel that crosses buffers at most `SYS_CHANNEL_DEPTH` values, 16,
+  and its queue holds 16 messages in all, buffered and pending: one more
+  `send` is false, since `sv` has no event for room (docs/mailbox.md
+  decision 14) and the depth and fill of a channel that arrived are its
+  maker's choice; so is a send whose value holds a handle `sv` will not
+  carry there, a handle of that very channel, and an empty `arr` to a
+  port's end, which takes no empty message. Nothing the other side of
+  a channel can bring about ends a cell in a `send`: it is false, and a
+  failed `try` says which it was (`send on a channel across cells whose
+  queue is full`). A `select` tries a send to another cell when it is
+  evaluated, with `SYS_MSG_NOW`, and does not wait for it: it parks on
+  its other cases, and with `default` it is the send that does not wait;
+  a cell left asleep in such a `select` is reported with the case named
+  (`select on channel 1 (a send to another cell, which a select does not
+  wait for)`).
+  A `select` with `default` and a `recv` case polls a channel across
+  cells: it reads the completion queue and leaves a request with `sv`,
+  which a later poll finds answered. Otherwise the scheduler reads the
+  completion queue when no coroutine is ready, so a cell whose
+  coroutines never all suspend, and never poll, hears nothing from other
+  cells. Each channel that crosses costs two of `sv`'s
+  `SYS_OBJECTS_MAX` objects, 512 a run for all cells together, since
+  objects live for the run (docs/m6.md decision 5): a fresh reply
+  channel per request, as `apps/ask.g` makes, ends its cell with a
+  message after some 250 requests. What came unasked takes nothing the
+  cell cannot spare: a message with no receiver waits at the head of the
+  completion queue when the record's stash, or the channel table for
+  the records of its handles, has no room; a cell that then waits on
+  other cells alone ends with a message, which a peer can bring about
+  by sending it large or handle-laden messages it did not ask for. Two
+  `rchan`s of one channel that reached a cell by different ways, one of
+  them back in a message, are two channels to the runtime and one to
+  `sv`, which names one of them in every event: a receiver on the other
+  may sleep while its value waits in the first. The
+  in-cell path is the measured fast one, 17 ns a round trip against
+  some 105,000 across two cells (docs/measurements.md, "lang A7"), and
+  one branch on the record is all that crossing added to it.
 - **Actors.** `spawn f args` starts a new cell from the same image with
   `f` as its `main` and the arguments as its first message, and returns
-  a `cell` handle. A `wchan` or `rchan` argument moves into the new cell, as
+  a `cell` handle. `f` has no result, which nobody could await, and no
+  block parameter; each parameter is a fixed-size message type that
+  crosses cells (section 3), and the arguments are one record of them.
+  A `wchan` or `rchan` argument moves into the new cell, as
   every handle does, and `clone` first is how both keep one; a writable
   Memory capability moves too, since write rights to an object are
-  exclusive, and the caller's handle is gone after the call. Nothing else is shared: not globals, not the
+  exclusive, and the caller's handle is gone after the call. Nothing else is shared: not globals, whose
+  initializers run again in the new cell, not the
   persistent root. Sharing is a capability passed on purpose, with
-  rights, which `sv` enforces. `spawn` is `SPAWN` (docs/mailbox.md 6),
-  which A7 wires: the entry index, the arguments as the first message, a
-  `Cell` capability whose drop ends the cell.
+  rights, which `sv` enforces. `spawn` is `SPAWN` (docs/mailbox.md 6):
+  the entry index is the root's tag in the frames enum, which parent and
+  child, one image, agree on; the child verifies the first message as
+  its entry's arguments and runs the root as its first coroutine, whose
+  return ends the cell with 0. The `cell` handle is the Cell capability:
+  it moves in a message like any handle, and its drop, at its binding's
+  scope exit or by `drop`, ends the cell if it still runs, which `sv`
+  reports as `stopped`. A cell that has returned leaves the handle
+  inert. Nothing tells a parent that a cell ended but what the cell
+  held: a channel whose last `wchan` was the cell's closes with it, which
+  ends the parent's `for` over it. A `spawn` that `sv` refuses ends the
+  cell with a message naming `sv`'s limits, `SYS_CELLS_MAX` cells live
+  and `SYS_OBJECTS_MAX` objects a run, since `spawn` gives a cell and
+  has no `None`.
 - **The scheduler** is runtime code generated per program that uses
   concurrency: a run queue of frame indices, first in first out, each
   coroutine run by a switch on its tag until it returns to the scheduler
   at a suspension point or at its end; `go` takes the root's data stacks
   from the free list and a coroutine's end returns them (section 3).
   When every coroutine is suspended:
-  if one waits on a completion-queue event, `WAIT` once when the queue
-  is empty and hand each event to the coroutine waiting on its endpoint,
-  read in place and released (an event that is not a message is released
-  and counted, and a message no coroutine receives on stays at the head
-  for its receiver's next `recv`; when nothing could be delivered behind
-  such a message the cell ends with a message, since the next `WAIT`
-  would return at once forever); if none does, the program is deadlocked, so
+  if one waits on a channel that crosses cells, each event on the
+  completion queue goes to its channel, read in place and released: a
+  message to the first coroutine parked in `recv` there, or into the
+  record until one comes (a message that fits nowhere waits at the head
+  of the queue, and a cell with nothing else to run then ends with a
+  message), a `TAKEN` or `CLOSED` to the sender or the receivers it
+  names; with nothing to hand out, one `WAIT`, which carries the
+  requests for messages made since. If none does, the program is deadlocked, so
   the cell ends with a report naming every sleeping coroutine and what
   it waits on (`main: await of sink`, `sink: recv on channel 1`,
   `picker: select on channel 2, 3`), the way Go reports its goroutines
-  asleep, with exit status 2. `main` is the first coroutine and its
-  return ends the cell with 0, as `exit` does. The same program prints
+  asleep, with exit status 2. A cell whose coroutines wait on other
+  cells that will never answer is `sv`'s to report, as a run where every
+  cell waits. `main` is the first coroutine and its
+  return ends the cell with 0, as `exit` does; in a spawned cell the
+  root of its entry is. The same program prints
   the same lines on every run: nothing is iterated in address order, and
   `print` evaluates every argument before it formats any, then writes
   the text with one `WRITE`, so a suspension inside an argument happens
@@ -848,23 +944,29 @@ overflows, or divides by zero), `E011 Generic`, `E012 NonExhaustive`,
 itself: `A -> B -> A`), `E019 Place`, `E020 Flow`; the memory model's `E021
 RootEscapes` (a reference returned, bound or stored past its root, or a
 `var` reference retargeted to a shorter-lived one: `root -> where`),
-`E022 Shrunk` (a `trim` or `drop` under a live reference: `what under
-binding`), `E023 Link` (a link target in another array or pool, a link
+`E022 Shrunk` (a `trim`, a `drop` or a move of a Memory capability under
+a live reference rooted in it: `what under binding`), `E023 Link` (a link target in another array or pool, a link
 read from a copy, a copy that holds links stored, a construction holding
 a link kept elsewhere), `E024 NotFlat` (a message or persistent root type
 holding a `ref` or `view`), `E025 Schema` (a type with no layout: one that
 holds itself, a `bound` of a variable-size element, a capability without
-a fixed offset in a message), `E026 Stacks` (more than 64 stacks, a value
+a fixed offset in a message; a value holding a handle given to `encode`,
+`store` or `decode`, which bytes cannot carry; and, from the emitter, a
+message type on the boot channel or among `spawn`'s arguments that holds
+what stays in its cell: `Held holds task int, which stays in its cell`),
+`E026 Stacks` (more than 64 stacks, a value
 with two growable parts, a growable or sized element, a value converted
-to a variable-size `opt` or `packed` outside a binding), `E027 Moved` (a
+to a variable-size `opt` or `packed` outside a binding, a variable-size
+argument of `spawn`), `E027 Moved` (a
 handle used after it moved or was dropped: `jobs moved at actors:3`,
 `jobs dropped at actors:5`, the place being where it happened; and the
 moves section 4 refuses: `r.reply is part of r`, `q is a global`, `copy r
 holds a handle`, `for over hs copies a handle`, `tx moved in a loop`);
 the emitter's refusals of what a later step
-brings, each naming the construct and the step: `E029 Actor` (`spawn`
-and `cell`: A7; a message type on the boot channel or in `decode` that is
-variable-size or carries a capability, until A7), `E030 Persistent`
+brings, each naming the construct: `E029 Actor` (a variable-size message
+type other than an `arr` of fixed-size elements on the boot channel,
+among `spawn`'s arguments, as the values of a channel given to either,
+or in `decode`: with the program that sends one), `E030 Persistent`
 (`persist`: A8), `E031 Raw` (`raw fn`, `asm`, `at`, `align`, `section`:
 A9), and `E032 Undefined` (a function declared without a body is
 called); the checker's `E034
@@ -903,10 +1005,10 @@ callees share numbers. `lang/test.sh` compares the report with a test's
 After it, the suspension report (section 4): one line per instance and
 block that suspends, named as above and in the same order, `suspends fn
 fetch`, `suspends block main:4`, `suspends fn each {main:4}`; nothing
-when none does. A root `go` starts ends its line with its stack need,
-`suspends fn fetch need 2`, the stacks `go` takes for it (section 3), and
-a root that never suspends has a line of its own, `go fn square need
-0`. `lang/test.sh` compares the lines without their first word with
+when none does. A root `go` or `spawn` starts ends its line with its
+stack need, `suspends fn fetch need 2`, the stacks taken for it from the
+free list (section 3), in a spawned cell as here, and a root that never
+suspends has a line of its own, `go fn square need 0`. `lang/test.sh` compares the lines without their first word with
 `-- suspends:` lines.
 
 ## 6) The store and the projection
@@ -939,13 +1041,14 @@ In: the types of section 2; `rec`, `enum` and `packed`; `fn` with generic
 parameters and trailing blocks; `if`, `for`, `loop`, `while`, `match`,
 `return from`, `assert`, `panic`, `try`, `if let`; two results; globals; constants;
 one `persist` root; the `sys` surface over `cell/sys.h`;
-`channel`, `wchan`, `rchan`, `send`, `recv`, `clone`, `drop`, `select`, `go`, `await`;
-`print`; the `raw` subset for the runtime.
+`channel`, `wchan`, `rchan`, `send`, `recv`, `clone`, `drop`, `select`, `go`, `await`,
+`spawn` and `cell`; `print`; the `raw` subset for the runtime.
 
 Out, until an app needs it: `stack T` (grow-shrink), slot and slice pools
 as a library, strings beyond `arr byte` and `print`, read-only references,
-`spawn` (A7, over `SPAWN`), `sleep` and timers, `move` on a send (hand over
-memory without a copy), modules beyond one program, traits or interfaces (ADTs are the
+`sleep` and timers, `move` on a send (hand over
+memory without a copy), a variable-size message across cells other than
+an `arr`, a `select` that waits on a send to another cell, modules beyond one program, traits or interfaces (ADTs are the
 only dispatch), operator overloading, threads and closures (never).
 
 The compiler is C11 on the Mac, emitting C11 against `cell/`, so it is
@@ -965,6 +1068,28 @@ first-version goal.
   line after all, trading one token a line for the diff readability a
   reviewer wants. The store makes this a renderer flag, not a language
   decision.
+- Across cells the runtime works around three things `sv` does not say
+  (section 4, docs/mailbox.md): a cell stands on an endpoint from the
+  moment a capability with RECV is in its table, so messages reach it
+  before it could ask, and a cell that ends or passes the `rchan` on has
+  lost them, where a capability that arrived counted, with no credit,
+  would lose none, and none would sit unasked at the head of its queue;
+  no event says when a full queue has room or when a send with
+  `SYS_MSG_NOW` would complete, so a seventeenth message on a channel is
+  a false `send` and a `select` does not wait on a send to another cell;
+  and no op says what a capability is, so a field's type is the sender's
+  word. Each is a change to `cell/sys.h` and `sv`, to be made with the
+  app that meets it.
+- A program's own code may use FP and SIMD registers, and the first such
+  instruction after a VM entry traps for the lazy restore of that state:
+  5 microseconds under nested virtualization (docs/measurements.md,
+  "lang A7"), which a coroutine pays when it copies a record with them
+  right after the cell was woken. The generated runtime uses none. A
+  program with no float could be compiled without them altogether.
+- An optional handle in a record, `reply opt wchan int`, can be sent and
+  received but not used: `if let` and `match` move it out of the record,
+  which a field cannot do, and no form narrows a field in place. A
+  message that sometimes carries a capability needs one.
 - The runtime's scene library (cell/scene.c) is one object: its font,
   its ring and its channel share state that only `cell_scene_open` sets,
   so a program that owns its channel in the language cannot borrow the

@@ -10,7 +10,7 @@ needs `sv`'s Channel of [docs/m1.md](m1.md) 2.2, an endpoint pair with a
 queue of 16 and one capability per message, to become a mailbox. This note
 settles what the Channel becomes, how a send completes, how a cell
 receives, how a capability moves, what `SPAWN` makes, and every number.
-A7 builds the language's side on it afterwards.
+A7 built the language's side on it (section 9).
 
 Tier A (AGENTS.md 2.6) and high blast radius: `cell/sys.h`, `sv/cap.c`,
 `sv/cell.c` and `cell/hcall.c` decide what a cell may send, receive and
@@ -47,14 +47,15 @@ running unchanged where it does not ask for the new things.
 - **The scene ring's tail** moves from the ring to the compositor's frame
   message (section 5): the one place in the system where two cells write
   one Memory object, which exclusive WRITE ends.
-- **Out:** the language's `spawn`, `select` on an `sv` endpoint, typed
-  messages with capability fields, `move` on a send (A7); a ROOM event
-  for a sender that wants to know when a full queue has room (A7, with
-  the app that needs it); a close op; freeing objects (docs/m6.md
+- **Out:** the language's `spawn`, `select` on an `sv` endpoint and typed
+  messages with capability fields, which A7 built on this ABI (section
+  9); `move` on a send; a ROOM event for a sender that wants to know
+  when a full queue has room (with the app that needs it); a close op;
+  freeing objects (docs/m6.md
   decision 5 holds: an object lives for the run); a spawned cell's choice
   of heap (it shares its image's, as a second cell of the image does
-  today); what a spawned entry may touch, which is the language's (A7,
-  A8); the Pi.
+  today); what a spawned entry may touch, which is the language's (A8);
+  the Pi.
 
 ## 1) The model
 
@@ -217,9 +218,10 @@ sequenceDiagram
   reply would deadlock where Go's does not (decision 3).
 - **The 16 slots are the limit of the queue.** With all 16 used the send
   is `SYS_E_FULL`, a refusal as today: nothing in `sv` waits for room,
-  and no event says when there is some. A7 may add one with the app that
+  and no event says when there is some. One comes with the app that
   needs it; until then a sender that was refused sends again later, as a
-  client of the compositor presents and waits.
+  client of the compositor presents and waits, and the language's `send`,
+  which has no refusal to give, ends its cell with a message (lang.md 4).
 - **`SYS_MSG_NOW`** makes the send succeed only if it would complete at
   once, else `SYS_E_FULL` without queuing anything. It is what `select`
   on a send needs: a case that completes now or is not taken; on a
@@ -417,7 +419,8 @@ sequenceDiagram
   `apps/counter` in one boot share one heap, docs/measurements.md, M6
   step 3). The spawned cell is not a client of the compositor. What a
   spawned entry may touch in the shared heap is the language's business
-  (A7, A8), as it is for two cells of one image now.
+  (A8; a program of the language touches none of it until then), as it
+  is for two cells of one image now.
 - **The boot info** gains `uint64_t entry`, 104 bytes with K4's `sync`: 0 for a booted or
   loaded cell, the index `SPAWN` was given for a spawned one, which
   `cell_main` reads to choose what to run; `boot_cap` is 0 for a spawned
@@ -581,25 +584,25 @@ flowchart TB
   kept with its mapping; the tail from the last frame message; a resource
   sent as a READ clone and the client's handle dropped, so the compositor
   holds READ as today.
-- **`lang/crt.c`, `lang/cmsg.c`:** `g_sv_take` reads `ncaps` and `caps`,
-  retiring each capability and counting the message malformed as it does
-  for `cap` today, since a capability has no field to land in before A7;
-  `g_sv_recv` and `g_sv_dispatch` release a TAKEN or CLOSED as they
-  release any event that is not a message, counted; `sendraw`'s gift is a
-  `CAP_CLONE` with the kind's rights, READ for a Memory now, sent in a
-  `handles[1]`, the gift's own handle kept as today's copy keeps it; a
-  `send` on an `endpoint T` is a `MSG_SEND` with no handles. lang.md 2's
-  `sendraw` line says READ for a Memory. Nothing else: `select` on an
-  `sv` endpoint, a capability inside a typed message, `spawn` and a
-  coroutine parked on TAKEN are A7's, over this ABI.
-- **What A7 gets.** A `wchan T` across cells is a capability with SEND, an
-  `rchan T` one with RECV, `clone` is `CAP_CLONE`, a handle in a message
-  is a slot of `caps` placed by the descriptor A3 computes, an unbuffered
-  `send` parks on the seq until TAKEN, `select`'s send case is NOW, a
-  `recv` on an endpoint shared by several coroutines pulls one credit per
-  waiting coroutine, `for v in rx` ends on CLOSED, `spawn f args` is
-  `SPAWN` with the arguments as the first message and the frame's entry
-  index, and `drop c` of a `cell` is `CAP_DROP`.
+- **The language** (docs/lang.md 4, `lang/crtsv.c`, since A7): a channel
+  whose handle leaves a cell becomes a Channel of this note, `SEND` on
+  one endpoint and `RECV` on the other, the depth its buffer's count; a
+  `wchan T` across cells is the cell's one capability with SEND counted
+  per handle in the runtime, an `rchan T` the one with RECV; a handle in
+  a message is a slot of `caps` placed by the type's descriptor, a
+  `CAP_CLONE` of the cell's capability or the capability itself when it
+  is the side's last there; a send that is pending parks on its seq
+  until TAKEN or CLOSED; `select`'s send case is NOW; a cell is counted
+  on every endpoint it receives from, from a `MSG_RECV` with
+  `SYS_RECV_CANCEL` when its runtime first sees the capability, and
+  pulls one credit per coroutine parked in `recv`, pushed with the WAIT;
+  `for v in rx` ends on CLOSED; `spawn f args` is `SPAWN` with the
+  arguments as the first message and the root's tag as the entry;
+  `drop c` of a `cell` is `CAP_DROP`. `sendraw`'s gift is a `CAP_CLONE`
+  of a Memory capability with READ, sent in a `handles[1]`, the gift's
+  own handle kept. What the runtime works around is in lang.md 8:
+  standing from arrival, no event for room, no op that says a
+  capability's kind.
 
 ## 10) Measurements
 

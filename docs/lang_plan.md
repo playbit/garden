@@ -99,7 +99,8 @@ lang/ccall.c      the calls, the inlined blocks, the builtins and the sys surfac
 lang/cstack.c     the variable-size values on their data stacks
 lang/cco.c        the coroutine forms as C: the roots as state machines, go, await, the channel ops
 lang/cmsg.c       messages and bytes as C: endpoint, decode and its generated checks, encode, sendraw, store, load, sha256
-lang/crt.c        the generated runtime: the frames, the channels, the scheduler, sv's endpoint
+lang/crt.c        the generated runtime: the frames, the channels, the scheduler
+lang/crtsv.c      its side toward sv: channels across cells, the events, spawn, a spawned cell's entry
 lang/sys.c        the sys surface: op name to signature
 lang/lib/prelude.g   what print expands to, and what the third app needs
 lang/test.sh      runs lang/test/*.g
@@ -830,35 +831,155 @@ did. Every app of AGENTS.md 4 ran on the image after it.
 
 ### A7 Actors across cells
 
-- **Builds:** `spawn f args` returning a `cell` handle; a `wchan` or `rchan` passed to
-  `spawn` or sent in a message is marked as crossing cells and goes
-  through `sv` from then on, every other channel stays on A6's in-cell
-  path; the `sys` surface over B2; the message descriptors A3 computes,
-  used by `send` to place capabilities; `recv` verifying every message
-  before it is a value, dropping and counting a malformed one.
-- **Observable:** the actors example of lang.md 4 with `spawn worker`;
-  ping and pong in the language across two cells; a dropped `cell` handle
-  ends the worker, which `sv` reports; `apps/readonly` in the language,
-  once `sendraw` says the rights its gift keeps, since the test masks a
-  Memory capability to READ by sending it to itself (moved here from A5).
-- **Measured:** ping and pong's round trips against the C twins; a
-  message between two coroutines in one cell against A6's 17 ns, which
-  decides whether the in-cell path stays.
-- **From A6 to A6c:** a handle of `sv`'s carries `G_SV_HANDLE` and the
-  runtime's `send`, `recv`, `drop` and `clone` take its path (A6c), and
-  `select` on one is refused at runtime until the mailbox; the
-  scheduler's `WAIT` branch has its producer and reads the queue in
-  order, so a message on an endpoint no coroutine receives on heads the
-  queue until A7 uses B2's per-endpoint pull; a message type with a
-  capability field crosses no Channel of `sv` yet, since the runtime
-  places none of the event's `caps` (`sendraw` sends a clone as the one
-  handle), so the descriptors A3 computes wait here; a message that
-  crosses cells is bounded by
-  `sv`'s page until `move` lands; and a channel's two handles, holder
-  counts and drop are A6b's, which the mailbox's capabilities mirror with
-  SEND and RECV.
-- **Deletes:** the C `apps/ping`, `apps/pong`, `apps/channel`,
-  `apps/readonly`, with the rest once the language is stable (section 1).
+Done 2026-11-09, over B2's ABI as it stands: nothing under `cell/` or
+`sv/` changed. The language's side is the generated runtime
+(`lang/crtsv.c`, new, with `lang/crt.c`), the message table
+(`lang/cmsg.c`) and `spawn` in the checker and the emitter.
+
+- **Builds:** `spawn f args` returning a `cell` handle: `SPAWN` with the
+  root's tag as the entry, the arguments' record as the first message and
+  their handles as its capabilities; `cell_main` of a spawned cell runs
+  `g_enter`, which verifies the message as the entry's arguments and runs
+  the root as the first coroutine. A channel is the cell's own record
+  until a handle of it leaves the cell, in a message or as an argument of
+  `spawn`; then it is promoted to a Channel of `sv` (`CHANNEL_CREATE` with
+  its depth, its buffered and parked values sent in), and its sends,
+  receives, closes and counts go through `sv` from then on, every other
+  channel staying on A6's in-cell path. The message descriptors as a
+  table in the emitted C, each handle's offset by the C compiler
+  (`__builtin_offsetof`), its kind and its channel's message type, by
+  which `send` prepares a message's capabilities and a receive makes them
+  the value's handles; `recv` verifying every message before it is a
+  value, counting its capabilities against the descriptor, dropping and
+  counting a malformed one. A send parks on the seq of a pending send
+  until `TAKEN` or `CLOSED`; a receive pulls one credit per parked
+  coroutine, pushed with the `WAIT`; `for v in rx` ends on `CLOSED`; a
+  `select`'s send case is `SYS_MSG_NOW`, and its recv case with `default`
+  a poll. `endpoint T` is a record of the same kind over the boot
+  capability, made before `main` runs, so the A6c path (`G_SV_HANDLE`, the
+  event waiters, the queue read in order) is gone. `clone m` of a Memory
+  capability, a READ clone; the `cell` handle's drop, `CAP_DROP`.
+- **Observable:** `apps/actors.g`, the actors example of lang.md 4 with
+  `spawn worker`: two workers and a cell that only waits, three results
+  summed, the workers ended by `drop jobs`, the waiting cell by the drop
+  of its `cell` handle, which `sv` reports as `stopped`, the results
+  channel closing with its last sender. `apps/ping.g`, ping and pong
+  across two cells, a READ clone of a 64 KiB Memory object as an
+  argument of `spawn`. `apps/ask.g` with `apps/answer.g`, two images on
+  the boot Channel, a `wchan int` in each request. `apps/readonly.g`,
+  the twin of `apps/readonly.c` through `clone`. `lang/test/build_cells.g`
+  on the image: a channel that crosses with values buffered and a sender
+  parked, a Memory capability and a `cell` handle in messages, a select
+  over a channel of the cell and one across cells, two receivers of one
+  channel, a canceled receiver and the value its credit took, a send to
+  a cell that is gone, a seventeenth send into a full queue, an empty
+  string, a select with default polling another cell, sixteen requests
+  of five handles each buffered before their cell ran, twenty unbuffered
+  channels whose `rchan`s left. `apps/clicker.g` beside the compositor
+  prints the C clicker's lines and its frames hash the same.
+- **Measured:** docs/measurements.md, "lang A7": ping and pong in the
+  language at 103,810 to 106,624 ns a round trip against the C twins'
+  102,731 to 103,363 counted, two exits a round trip per cell in both,
+  and 99,614 to 101,548 on the final head against the first cut's
+  100,137 to 102,210 on the same boots; the round trip between two
+  coroutines in one cell, 16.7 to 18.0 ns against 17.1 to 17.6 before on
+  the same boots, so the in-cell path stays, six thousand times faster
+  than the mailbox.
+- **Decisions, in brief** (each marked in the code): the cell is one
+  holder to `sv` of each side of a channel, its handles counted in the
+  record, so `clone` and `drop` cost no op and a handle that leaves is a
+  `CAP_CLONE`, or the capability itself when it is the side's last; the
+  entry index is the root's tag; `spawn`'s arguments are one record of
+  fixed-size message types, and its function has no result and no block
+  parameter; a `spawn` that `sv` refuses ends the cell; the offsets of
+  the descriptor are the C compiler's; the cross-cell runtime is out of
+  line (`G_COLD`), since inlined into `g_send` it cost the in-cell round
+  trip a nanosecond in ten; a record made for an arrived capability is
+  counted at once and settling until the queue was read out, so that
+  what came unasked consumes no credit; a message with no receiver goes
+  to the record's stash, 16 values in at most a page, taken from the
+  arena at its first value, or waits at the head of the queue, as it
+  does when the channel table has no room for the records of its
+  handles; what a cell stashed and never received is dropped and
+  counted; nothing the other side of a channel can bring about ends a
+  cell in a `send`: a full queue is false, and so is a value whose
+  handles `sv` will not carry there, a failed `try` saying which; a
+  `select` does not wait on a send to another cell, and with `default`
+  its recv case polls; a canceled sender sends with `SYS_MSG_NOW`; a
+  wrong capability reads as a closed channel and goes on whole where it
+  is passed on; the boot channel has one message type in a program, so
+  that its record is made before `main` runs; `sendraw`'s gift is a
+  Memory capability alone, a channel's handle going in a typed message;
+  a binding that holds a Memory capability and moves takes the
+  references rooted in it along (`E022`), since one that crosses is
+  unmapped under its view, a function's result excepted; the generated
+  runtime is compiled without FP and SIMD registers.
+- **Findings:** the mailbox carries the language's channels as B2 meant,
+  and three things it does not say shaped the runtime (lang.md 8). A
+  cell stands on an endpoint from the moment a capability with RECV is
+  in its table, so a spawned worker has its parent's first sends on its
+  queue before its first instruction: hence the stash, the settling, and
+  values lost when a cell ends or passes an `rchan` on without reading
+  them; a capability that arrived counted would lose none. No event
+  says when a full queue has room, so the seventeenth message on a
+  channel ends its sender, and none says when a `SYS_MSG_NOW` send would
+  complete, so a `select` cannot wait on a send across cells. No op
+  says what a capability is, so a received field's kind is the sender's
+  word. Nothing tells a parent that a cell ended but what the cell held:
+  `apps/actors.g` waits for the results channel to close, and a worker's
+  `sv` line is `exit 0` or `stopped` by whether it was done when main's
+  return dropped its handle. An optional handle in a record cannot be
+  used in place (lang.md 8), so `apps/ping.g` is one image that spawns
+  pong, where a twin on the boot Channel would have needed a message
+  that sometimes carries the Memory capability. A Memory capability
+  moved under a live view was accepted since A6b; across cells the view
+  faults, and the rule above refuses it. The first FP or SIMD
+  instruction after a VM entry traps for the lazy restore of that state,
+  5 µs under nested virtualization: clang put a vector load into the
+  prologue of the dispatch when its body changed in the review's fixes,
+  and every return from `WAIT` paid it, a tenth of the round trip, found
+  by timing the path from `WAIT`'s return to the next send in the cell
+  (5 ticks before, 140 with it); the runtime is compiled without those
+  registers now, and a program's own code can still meet the trap
+  (lang.md 8). The independent review (tools/agent-code-review.md 3),
+  stopped early at 13 findings of which 12 were reproduced, found what
+  the tests had not: three ways a peer could end a cell through a
+  `send` (a reply channel it had filled, a capability of the wrong kind
+  passed on, an empty `arr`, whose payload went with an address `sv`
+  refuses), all three now a false `send` or a delivery; messages on the
+  boot channel dropped when the cell received elsewhere before its
+  first `endpoint`; the move rule refusing moves of handles nothing is
+  rooted in; a select with `default` never receiving across cells; a
+  burst of handle-laden messages before a worker's first instruction
+  overrunning its channel table; an unbuffered channel keeping a stash
+  for good; a promotion giving away the capability its own buffered
+  values still needed. Stated instead of fixed, since each waits on
+  `sv`: the 512 objects a run, the head of the queue blocked by what
+  came unasked, two records for one Channel (lang.md 4, 8). The second
+  round, on the fixes, found one of them wrong: a `select` whose send to
+  another cell was not ready registered no case for it, so the cases
+  after it were numbered one low and the wrong body ran when one
+  completed, the received value lost; the send keeps its place now. It
+  also found an empty `arr` to a port's end closing the boot channel
+  for good, a sender parked at a promotion told its channel had closed
+  where its queue was full, the table check counting capabilities that
+  take no record, and the move rule still refusing a function's result
+  inside a construction; all fixed, and the sleeping select names its
+  case. `build.sh` runs the formatter
+  before it rebuilds `_build/lang`, so a stale compiler fails the build
+  at a `.g` file it cannot parse; deleting `_build/lang` gets past it,
+  and the order is for a change of its own.
+- **Left for the program that needs it:** a variable-size message across
+  cells other than an `arr` (`E029`); `move` on a send; a `ROOM` event
+  and counted-from-arrival in `sv`.
+- **Deletes:** `G_SV_HANDLE`, `g_sv_take`, the event waiters and
+  `G_WAIT_EVENT` of A6c's endpoint path; the `E029` refusals of `spawn`,
+  `cell` and a capability in a message; `sendraw`'s `wchan`, `rchan` and
+  `cap Channel` gifts; the tag arguments of `g_send` and `g_recv`; the
+  in-cell `apps/actors.g`, whose shape `lang/test/build_chan.g` and
+  `apps/pingpong.g` still run. The C `apps/ping`, `apps/pong`,
+  `apps/channel` and `apps/readonly` go with the rest once the language
+  is stable (section 1).
 
 ### A8 Persistent roots
 

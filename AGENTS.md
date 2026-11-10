@@ -506,9 +506,24 @@ anywhere: no packages, no init system, no shell inside the image.
   bounds check; the numbers of docs/measurements.md "lang A5");
   `apps/fetch.g` (the coroutine example of docs/lang.md 4 in one cell: a
   server and two fetches of an `arr byte` over a reply channel, joined
-  by `await a, b`), `apps/actors.g` (the actors example with `go
-  worker`: `let jobs, work = channel int`, a cloned pair of handles for
-  a second worker, `drop jobs` ending both), `apps/closed.g` (a `try
+  by `await a, b`), `apps/actors.g` (the actors example across cells:
+  two workers and a cell that only waits, each a cell `spawn` started
+  from this image with handles of two channels; three results summed,
+  `drop jobs` ending both workers, the drop of the third's `cell` handle
+  ending it, which `sv` reports as `stopped`, and the results channel's
+  close ending main's loop; a worker's own line is `exit 0` or
+  `stopped`, by whether it was done when main returned), `apps/ping.g`
+  (the twin of `apps/ping.c` and `apps/pong.c` in one image: pong
+  spawned with a READ clone of a 64 KiB Memory object and two channels,
+  the pattern verified, 1,000 round trips timed; the numbers of
+  docs/measurements.md "lang A7"), `apps/ask.g` with `apps/answer.g`
+  (two images on the boot Channel, `./run.sh _build/apps/ask.g.bin
+  _build/apps/answer.g.bin`: each request a number and the `wchan int`
+  to answer on, a capability in a typed message, three squares back,
+  the answering cell's loop ended by the asking cell's exit),
+  `apps/readonly.g` (the twin of `apps/readonly.c`: a store through the
+  mapping of a `clone` of a Memory capability, a fault record, the run
+  ends), `apps/closed.g` (a `try
   send` on a channel whose last `rchan` dropped: the failed check, then a
   fault record, the run ends), `apps/pingpong.g` (1,000,000 values
   between two coroutines over two unbuffered channels, timed; the
