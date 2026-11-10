@@ -40,9 +40,11 @@
 #define KV_READERS_MAX 64
 /* A stack of (root, frontier) pairs per write transaction. */
 #define KV_SAVEPOINTS_MAX 8
-/* A branch holds at least seven children, so a tree over 131,072 pages has
- * at most eight levels; the margin is for a larger store later. Cursors and
- * the walks are arrays of this size. */
+/* Cursors and the walks are arrays of this size. A tree of puts alone has
+ * at most 11 levels over 131,072 pages, a split leaving three branch nodes
+ * or more in each half; deletes may leave a branch with one child, and
+ * then nothing shown bounds the depth below this. A put that would add a
+ * level past it fails with KV_E_FULL (docs/kv.md 2). */
 #define KV_DEPTH_MAX 12
 
 /* The transaction handle of the one writer; readers are 0 to
@@ -197,7 +199,8 @@ int64_t kv_prev(struct kv* s, struct kv_cursor* c);
  * KV_E_INVALID. */
 int64_t kv_begin_write(struct kv* s, uint32_t root);
 /* Puts or replaces the entry: 0, or KV_E_INVALID, KV_E_FULL before anything
- * changed. kv_put2's value is two parts, head then value, together at most
+ * changed: the store at its capacity, or a tree of KV_DEPTH_MAX levels the
+ * put could deepen. kv_put2's value is two parts, head then value, together at most
  * KV_VALUE_MAX: the tree's leaf (docs/kvt.md 5) without a buffer to join
  * them. */
 int64_t kv_put(

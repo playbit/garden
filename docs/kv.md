@@ -145,7 +145,7 @@ In `lib/kv.h`, each with its reason there as here.
 | `KV_ROOTS_MAX` | 16 | the main root and a handful of forks: a 768-byte table in the meta page |
 | `KV_READERS_MAX` | 64 | one per coroutine stack (`cell_stack_count`, docs/stacks.md) |
 | `KV_SAVEPOINTS_MAX` | 8 | a stack of (root, frontier) pairs per write transaction |
-| `KV_DEPTH_MAX` | 12 | a branch holds at least seven children, so a tree over 131,072 pages has at most eight levels; the margin is for a larger store later. Cursors and the walks are arrays of this size, and no function recurses |
+| `KV_DEPTH_MAX` | 12 | a walk's stack: cursors and the walks are arrays of this size, and no function recurses. A tree of puts alone has at most 11 levels over 131,072 pages, since a split leaves more than a quarter page, three branch nodes or more, in each half; deletes may leave a branch with one child (section 2), and then nothing shown here bounds the depth below the limit (ten levels have been built). A put that would add a level past it fails with `KV_E_FULL` before it changes anything |
 
 ### The meta page, page 0
 
@@ -156,7 +156,7 @@ In `lib/kv.h`, each with its reason there as here.
 | 16 | 8 | txn | transactions committed so far, at least 1: a write transaction, a fork, a root set or drop, a compaction each take the next |
 | 24 | 4 | frontier | the next page to allocate, 1 to blocks × 512 |
 | 28 | 4 | blocks | the store's size in blocks when the meta was last written, 1 to `KV_BLOCKS_MAX` |
-| 32 | 32 | free | one bit per block, bit *b* of the 256 for block *b*: set when the block holds no live page (pages 1 to 511, for block 0). Set only by compaction, cleared when the frontier enters the block |
+| 32 | 32 | free | one bit per block, bit *b* of the 256 for block *b*: set when the block holds no live page (pages 1 to 511, for block 0). Set only by compaction and for a block the store grew by that holds nothing yet, cleared when the frontier enters the block, and never set for the block the frontier is in, since its next pages go there without entering it (section 4) |
 | 64 | 768 | roots | `KV_ROOTS_MAX` root entries of 48 bytes |
 | 832 | 3,264 | | zero |
 
@@ -171,8 +171,9 @@ A root entry:
 
 The format of a new store writes `txn` 1, `frontier` 1, `blocks` 1, no
 free bit, root 0 as {0, 0, 1, zero} and every other entry zero. `kv_open` refuses a
-meta page whose magic, version or ranges are wrong, or whose `blocks` is
-more than the mapping has, with `KV_E_FORMAT`; a meta page of zeros is a
+meta page whose magic, version or ranges are wrong, whose `blocks` is
+more than the mapping has, or whose free bitmap marks the block the
+frontier is in, with `KV_E_FORMAT`; a meta page of zeros is a
 new store, since a block never written reads as zero.
 
 ### Tree pages and overflow pages
@@ -216,16 +217,19 @@ read.
 The largest leaf node is 8 + 511 + 1,024 bytes, 1,544 aligned, and two of
 them with their slots and the header take 3,108 of 4,096; the largest
 branch node is 520 bytes and seven of them fit. A page that cannot take a
-node splits at its middle slot. After a delete, a page left empty goes
+node splits, with the node, at the slot where the larger of the two
+halves is smallest, so that both fit. After a delete, a page left empty goes
 from its parent, which may leave the parent empty in turn, up the path;
 a leaf or branch left with less than a quarter of the page in nodes
 merges with a neighbor under the same parent when both fit in one page,
 and stays otherwise. So a branch whose neighbor is too full to take even
 one more node stays with one child, and when the last entry under it
 goes, the empty-page rule takes the leaf and that branch out together.
-A root branch with one child goes and the child takes its place, again
-until the root is a leaf or has two children; an empty root is the
-empty tree. The depth is the same from the root to every leaf, and no
+A root branch with one child goes and its child takes its place, until
+the root is a leaf or has two children; an empty root is the empty
+tree. One step has been all a delete needed in every test and stress
+run so far; why it should be, and the step of that argument not yet
+shown, is in lib/kv.c at `root_collapse`. The depth is the same from the root to every leaf, and no
 page in a tree is empty.
 
 ### Verification
@@ -280,7 +284,10 @@ sequenceDiagram
   one more block always suffices. It makes sure that many pages are there,
   from the frontier's block, then the lowest free block, then one
   `kv_host_grow`, and fails whole with `KV_E_FULL` before the first
-  change, never after. So no operation leaves a half-changed tree, and a
+  change, never after. A put into a tree of `KV_DEPTH_MAX` levels whose
+  leaf has no room for the entry and whose every branch on the path has
+  none for a separator of the longest key, so that the split could reach
+  the root and add a level no walk could follow, fails the same way. So no operation leaves a half-changed tree, and a
   failed one costs nothing.
 - **Savepoint.** `kv_savepoint(w)` pushes (in-progress root, frontier,
   free bitmap) and moves the in-place bound to the frontier, forgetting
@@ -356,7 +363,15 @@ flowchart LR
   512 KiB, static in the embedder's `struct kv`) so that a page two roots
   share is copied once and both point at the copy. Then the meta: every
   root's new page, the frontier after the copy, the free bitmap with every
-  block set except those the copy wrote, `txn` + 1. The copy takes fresh
+  block set except those the copy wrote and the block the frontier is in,
+  `txn` + 1. The frontier's block is never marked free: a transaction
+  allocates in it without entering it, which is when a bit clears, so a
+  free bit there would let the next block taken be that block again, at
+  its first page, over live ones. A compaction with every root empty
+  copies nothing and leaves the frontier where it was, in that block; one
+  whose copy ends at a block's last page leaves the frontier at the
+  block's end, where the next allocation takes the lowest free block and
+  clears its bit. The copy takes fresh
   pages as a transaction does: the frontier's block, free blocks, grown
   blocks; when the room runs out it fails whole with `KV_E_FULL`, the
   frontier set back, like an aborted transaction, and the store is as it
@@ -457,7 +472,14 @@ flowchart LR
   should; long runs of deletes in key order from either end of a tree of
   depth 3 and 4 built so that the far branch under the root is full,
   which leaves the near one with one child and then empties it, and
-  the tree emptied whole after a compaction and puts; a crash test, a
+  the tree emptied whole after a compaction and puts; a first child of
+  several dropped from a branch that stays, committed and verified;
+  compactions of empty and nearly empty stores, on a detour from each
+  seed's run (the store drained, compacted and written, then set back as
+  it was) and on their own: a put, its delete, a compaction and a put; a
+  fresh store compacted and 2,000 puts past block 0; one entry; two in a
+  row; an abort and a rollback after one; a copy that ends at a block's
+  last page; a crash test, a
   copy of the buffer taken between any two calls
   and reopened, which equals the model as of the last operation that
   wrote the meta page before the copy, a `kv_commit`, a root operation or

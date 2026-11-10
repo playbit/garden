@@ -265,7 +265,7 @@ static void page_remove(struct kv* s, uint8_t* page, uint32_t pos) {
     struct header* h = header_of(page);
     const uint8_t* list[NODES_MAX];
     uint32_t       n = 0;
-    require(pos < h->count, "kv: removing a slot a page does not have");
+    require(pos < h->count && h->count <= NODES_MAX, "kv: removing a slot a page does not have");
     for (uint32_t i = 0; i < h->count; i++) {
         if (i != pos) {
             list[n++] = node_at(page, i);
@@ -344,7 +344,9 @@ static void page_merge(
  * delete path, the one caller, has no pending node. */
 static void branch_drop(struct kv* s, uint8_t* page, uint32_t pos) {
     const struct header* h = header_of(page);
-    require(h->kind == PAGE_BRANCH && pos < h->count, "kv: dropping a child a branch lacks");
+    require(
+        h->kind == PAGE_BRANCH && pos < h->count && h->count <= NODES_MAX,
+        "kv: dropping a child a branch lacks");
     if (pos != 0 || h->count == 1) {
         page_remove(s, page, pos);
         return;
@@ -554,6 +556,9 @@ static int meta_ok(const struct meta* m, uint32_t blocks) {
         if (free_test(m->free, b)) {
             return 0;
         }
+    }
+    if (m->frontier % KV_PAGES_PER_BLOCK != 0 && free_test(m->free, block_of(m->frontier))) {
+        return 0; /* the block the frontier is in marked free: its next pages would be lost */
     }
     if (m->roots[0].txn == 0) {
         return 0;
@@ -1007,6 +1012,35 @@ static void insert_up(
     kv_host_fail("kv: a split past the root");
 }
 
+/* Whether a put of a leaf node of size bytes down path p could split every
+ * page of the path, the root among them, and so add a level to a tree of
+ * KV_DEPTH_MAX levels, which no walk could then follow: the leaf has no
+ * room for the node, after the entry it replaces, and no branch has room
+ * for a separator of the longest key. Asked before anything changes, so
+ * that such a put fails whole with KV_E_FULL (docs/kv.md 2). */
+static int put_adds_level(struct kv* s, const struct path* p, uint32_t size) {
+    if (p->depth < KV_DEPTH_MAX) {
+        return 0;
+    }
+    uint8_t*             leaf = page_at(s, p->page[p->depth - 1]);
+    const struct header* h = header_of(leaf);
+    uint32_t             room = (uint32_t)(h->upper - h->lower);
+    uint32_t             count = h->count;
+    if (p->found) {
+        room += node_size(PAGE_LEAF, node_at(leaf, p->index[p->depth - 1])) + 2;
+        count--;
+    }
+    if (count < NODES_MAX && room >= size + 2) {
+        return 0;
+    }
+    for (uint32_t level = 0; level + 1 < p->depth; level++) {
+        if (page_fits(page_at(s, p->page[level]), round8(NODE_HEADER + KV_KEY_MAX))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /* kv_put and kv_put2: the value as parts. */
 static int64_t put_parts(
     struct kv* s, int64_t txn, const uint8_t* key, uint32_t key_len, const struct parts* v) {
@@ -1022,6 +1056,16 @@ static int64_t put_parts(
     if (value_len > KV_INLINE_MAX) {
         run_pages = (value_len + HEADER_SIZE + KV_PAGE_SIZE - 1) / KV_PAGE_SIZE;
     }
+    /* The walk and the depth check first: descend reads the writer's pages
+     * and writes only p, and alloc_room changes the allocator and may grow
+     * the mapping but no page of the tree, so p stays true across it, and a
+     * refusal at the depth limit leaves the store as it was. */
+    uint32_t    leaf_size = round8(NODE_HEADER + key_len + (run_pages != 0 ? 4 : value_len));
+    struct path p;
+    descend(s, w->page, key, key_len, &p);
+    if (put_adds_level(s, &p, leaf_size)) {
+        return KV_E_FULL;
+    }
     int64_t r = alloc_room(s, &w->alloc, 2 * KV_DEPTH_MAX + 1 + run_pages);
     if (r < 0) {
         return r;
@@ -1035,9 +1079,8 @@ static int64_t put_parts(
         header_of(rp)->count = (uint16_t)run_pages;
         parts_copy(rp + HEADER_SIZE, v);
     }
-    uint32_t    size = pending_leaf(s, key, key_len, v, run);
-    struct path p;
-    descend(s, w->page, key, key_len, &p);
+    uint32_t size = pending_leaf(s, key, key_len, v, run);
+    require(size == leaf_size, "kv: a leaf node of another size than counted");
     if (p.depth == 0) { /* the first entry: a leaf as the root */
         const uint8_t* one = s->pending;
         uint32_t       np = alloc_pages(s, &w->alloc, 1);
@@ -1081,15 +1124,23 @@ int64_t kv_put2(
     return put_parts(s, txn, key, key_len, &v);
 }
 
-/* The writer's root after a delete: an empty root, a leaf or a branch whose
- * last child went, is the empty tree, and a branch with one child goes,
- * its child taking its place, until the root is a leaf or has two
- * children (docs/kv.md 2). */
+/* The writer's root after a delete: an empty leaf is the empty tree, and a
+ * branch with one child goes, the child taking its place, until the root
+ * is a leaf or has two children (docs/kv.md 2). One step is all that about
+ * 60 million operations of stress have needed, and the argument for why is
+ * this: a branch left with one child tries both neighbors, and another
+ * branch with one child always fits with it; a split leaves more than a
+ * quarter page in each half; so a root's two children are not both
+ * branches of one child, and losing one leaves the other with two. The
+ * step not established is how two pages become neighbors: a merge of
+ * branches [x, a] and [b, y] puts a and b side by side, and both may have
+ * one child. So the root collapses in a loop, bounded by the depth. */
 static void root_collapse(struct kv* s, struct kv_writer* w) {
     for (uint32_t i = 0; i < KV_DEPTH_MAX; i++) {
         const struct header* h = header_of(page_at(s, w->page));
         require(h->kind == PAGE_LEAF || h->kind == PAGE_BRANCH, "kv: a root of the wrong kind");
         if (h->count == 0) {
+            require(h->kind == PAGE_LEAF, "kv: a branch root with no child");
             w->page = 0;
             return;
         }
@@ -1163,14 +1214,14 @@ int64_t kv_del(struct kv* s, int64_t txn, const uint8_t* key, uint32_t key_len) 
     if (w == NULL || !key_ok(key, key_len)) {
         return KV_E_INVALID;
     }
-    int64_t r = alloc_room(s, &w->alloc, 2 * KV_DEPTH_MAX);
-    if (r < 0) {
-        return r;
-    }
-    struct path p;
+    struct path p; /* the walk first, as in put_parts: an absent key costs nothing */
     descend(s, w->page, key, key_len, &p);
     if (!p.found) {
         return KV_E_NOTFOUND;
+    }
+    int64_t r = alloc_room(s, &w->alloc, 2 * KV_DEPTH_MAX);
+    if (r < 0) {
+        return r;
     }
     path_writable(s, w, &p);
     uint32_t level = p.depth - 1;
@@ -1452,6 +1503,9 @@ int64_t kv_compact(struct kv* s) {
         }
     }
     m->frontier = a.frontier;
+    if (alloc_left(&a) != 0) { /* the frontier's block takes the next pages: never free */
+        free_set(written, block_of(a.frontier));
+    }
     memset(m->free, 0, sizeof m->free);
     for (uint32_t b = 0; b < s->blocks; b++) {
         if (!free_test(written, b)) {

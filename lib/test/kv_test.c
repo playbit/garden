@@ -514,6 +514,90 @@ static void forks(void) {
     expect_crash_copy();
 }
 
+/* Every entry but keep deleted in key order and committed: a compaction
+ * after it is of a nearly empty store, or of an empty one, where the copy
+ * writes nothing and the frontier stays in its block (docs/kv.md 4). */
+static uint32_t drains, drains_empty;
+
+static void drain(uint32_t keep) {
+    phase = "drain";
+    int64_t w = kv_begin_write(&store, 0);
+    check(w == KV_WRITER, "the drain's writer");
+    while (live.n > keep) {
+        struct entry e = live.e[0];
+        trace_op('D', e.key, e.klen, 0);
+        check(kv_del(&store, w, e.key, e.klen) == 0, "a drain's delete");
+        model_del(&live, e.key, e.klen);
+    }
+    check(kv_commit(&store, w) > 0, "the drain commits");
+    committed = live;
+    check(kv_verify(&store) == 0, "the store verifies after a drain");
+    drains++;
+    drains_empty += live.n == 0;
+}
+
+/* A compaction in a seed's run, checked against the model. */
+static void seed_compact(void) {
+    struct kv_stat before;
+    struct kv_stat after;
+    kv_stat(&store, &before);
+    phase = "compaction";
+    check(kv_compact(&store) > 0, "a compaction");
+    kv_stat(&store, &after);
+    check(
+        (after.frontier != before.frontier || committed.n == 0) && after.txn == before.txn + 1,
+        "a compaction moved the frontier, unless it had nothing to copy");
+    check(kv_verify(&store) == 0, "the store verifies after a compaction");
+    int64_t rd = kv_begin_read(&store, 0);
+    expect_scan(&store, rd, &committed);
+    check(kv_end_read(&store, rd) == 0, "the compaction's reader ends");
+    expect_crash_copy();
+}
+
+/* A detour from a seed's run: the store's blocks and its struct kv, the
+ * models and the generator set aside; every entry but zero to two drained,
+ * a compaction of the nearly empty or empty store, and a few transactions
+ * on it; then all of it put back, so that the run goes on as if the detour
+ * had not been, and its own compactions see the trees they would have. The
+ * struct kv is put back and not opened again: an open starts from a fresh
+ * one, and what the run has accumulated in it, the reader slots above all,
+ * is part of what the run tests. */
+static uint8_t*     aside;
+static struct kv    aside_store;
+static struct model aside_live;
+static struct model aside_committed;
+
+static void drain_detour(void) {
+    uint32_t blocks = store.blocks;
+    uint64_t rng_at = rng;
+    memcpy(aside, buf, (uint64_t)blocks * KV_BLOCK_SIZE);
+    aside_store = store;
+    aside_live = live;
+    aside_committed = committed;
+    drain(rnd_below(3));
+    seed_compact();
+    for (uint32_t t = 0; t < 8; t++) {
+        phase = "after a drain and a compaction";
+        if (do_txn(0, &live, &committed, 1 + rnd_below(8))) {
+            committed = live;
+        }
+        check(kv_verify(&store) == 0, "the store verifies after a drain's compaction");
+    }
+    int64_t rd = kv_begin_read(&store, 0);
+    expect_scan(&store, rd, &committed);
+    check(kv_end_read(&store, rd) == 0, "the detour's reader ends");
+    memcpy(buf, aside, (uint64_t)blocks * KV_BLOCK_SIZE);
+    memset(
+        buf + (uint64_t)blocks * KV_BLOCK_SIZE,
+        0,
+        (uint64_t)(store.blocks - blocks) * KV_BLOCK_SIZE);
+    live = aside_live;
+    committed = aside_committed;
+    rng = rng_at;
+    store = aside_store;
+    check(kv_verify(&store) == 0, "the store set aside verifies");
+}
+
 static void run_seed(uint64_t seed) {
     seed_now = seed;
     rng = seed * 0x9E3779B97F4A7C15ull + 1;
@@ -593,20 +677,10 @@ static void run_seed(uint64_t seed) {
             expect_crash_copy();
         }
         if (txns % 60 == 0) {
-            struct kv_stat before;
-            struct kv_stat after;
-            kv_stat(&store, &before);
-            phase = "compaction";
-            check(kv_compact(&store) > 0, "a compaction");
-            kv_stat(&store, &after);
-            check(
-                after.frontier != before.frontier && after.txn == before.txn + 1,
-                "a compaction moved the frontier");
-            check(kv_verify(&store) == 0, "the store verifies after a compaction");
-            int64_t rd = kv_begin_read(&store, 0);
-            expect_scan(&store, rd, &committed);
-            check(kv_end_read(&store, rd) == 0, "the compaction's reader ends");
-            expect_crash_copy();
+            seed_compact();
+        }
+        if (txns % 60 == 30) {
+            drain_detour();
         }
     }
     forks();
@@ -636,6 +710,13 @@ static void run_seed(uint64_t seed) {
 /* The bytes of page pg of the writer's tree and its header's fields. */
 static const uint8_t* raw_page(uint32_t pg) {
     return store.base + (uint64_t)pg * KV_PAGE_SIZE;
+}
+
+/* Root 0's committed page, from the meta page. */
+static uint32_t meta_root(void) {
+    uint32_t root;
+    memcpy(&root, store.base + 64, 4);
+    return root;
 }
 
 static uint32_t raw_u16(const uint8_t* p, uint32_t at) {
@@ -795,6 +876,216 @@ static void deep_tree(uint32_t klen, uint32_t vlen, int last, uint32_t depth) {
         last ? "last" : "first");
 }
 
+/* ---- Compactions of empty and nearly empty stores ------------------------------ */
+
+/* A fresh store of root 0 alone, its models empty. */
+static void small_fresh(const char* what) {
+    phase = what;
+    seed_now = 0;
+    op_now = 0;
+    memset(buf, 0, (uint64_t)CAPACITY * KV_BLOCK_SIZE);
+    live.n = 0;
+    committed.n = 0;
+    check(kv_open(&store, buf, 1, CAPACITY, 1, 0) == 0, "a fresh store for the compactions");
+}
+
+/* The committed store against the model: verified, scanned through a
+ * reader, and a copy of its bytes opened, verified and scanned. */
+static void expect_committed(void) {
+    check(kv_verify(&store) == 0, "the store verifies");
+    int64_t rd = kv_begin_read(&store, 0);
+    check(rd >= 0, "a reader on the store");
+    expect_scan(&store, rd, &committed);
+    check(kv_end_read(&store, rd) == 0, "the reader ends");
+    expect_crash_copy();
+}
+
+static void put_one(int64_t w, const char* key, uint32_t vlen, uint64_t vseed) {
+    uint32_t klen = (uint32_t)strlen(key);
+    gen_value(vbuf2, vlen, vseed);
+    check(kv_put(&store, w, (const uint8_t*)key, klen, vbuf2, vlen) == 0, "a put");
+    model_put(&live, (const uint8_t*)key, klen, vlen, vseed);
+}
+
+static void compact_and_expect(void) {
+    check(kv_compact(&store) > 0, "a compaction");
+    expect_committed();
+}
+
+/* kv_compact copies what the roots reach and marks every other block free,
+ * except the frontier's own, which the next pages go into. One put, its
+ * delete, a compaction and a put: the put's pages are in that block. */
+static void compact_empty_then_put(void) {
+    small_fresh("compactions: one put, its delete, a compaction, a put");
+    int64_t w = kv_begin_write(&store, 0);
+    put_one(w, "one", 1, 1);
+    check(kv_commit(&store, w) > 0, "the put commits");
+    w = kv_begin_write(&store, 0);
+    check(kv_del(&store, w, (const uint8_t*)"one", 3) == 0, "its delete");
+    model_del(&live, (const uint8_t*)"one", 3);
+    check(kv_commit(&store, w) > 0, "the delete commits");
+    committed = live;
+    compact_and_expect();
+    w = kv_begin_write(&store, 0);
+    put_one(w, "two", 1, 2);
+    check(kv_commit(&store, w) > 0, "the put after the compaction commits");
+    committed = live;
+    expect_committed();
+}
+
+/* A fresh store compacted, then puts past block 0's end in one
+ * transaction: the frontier then takes the lowest free block, which must
+ * not be block 0 again. */
+static void compact_fresh_then_puts(void) {
+    small_fresh("compactions: a fresh store compacted, then 2,000 puts");
+    int64_t w;
+    compact_and_expect();
+    w = kv_begin_write(&store, 0);
+    for (uint32_t i = 0; i < 2000; i++) {
+        char key[16];
+        snprintf(key, sizeof key, "k%05u", i);
+        put_one(w, key, 1000, i);
+    }
+    expect_scan(&store, w, &live);
+    check(kv_commit(&store, w) > 0, "the 2,000 puts commit");
+    committed = live;
+    expect_committed();
+}
+
+/* The neighbours: one entry; two compactions in a row, of one entry and of
+ * none; an abort and a rollback after them; a copy that ends at a block's
+ * last page. */
+static void compact_neighbours(void) {
+    small_fresh("compactions: one entry, twice in a row, then a put");
+    int64_t w;
+    w = kv_begin_write(&store, 0);
+    put_one(w, "only", 40, 3);
+    check(kv_commit(&store, w) > 0, "the one entry commits");
+    committed = live;
+    compact_and_expect();
+    compact_and_expect();
+    w = kv_begin_write(&store, 0);
+    put_one(w, "next", 40, 4);
+    check(kv_commit(&store, w) > 0, "a put after two compactions");
+    committed = live;
+    expect_committed();
+
+    small_fresh("compactions: empty twice in a row, an abort, a rollback");
+    compact_and_expect();
+    compact_and_expect();
+    w = kv_begin_write(&store, 0);
+    for (uint32_t i = 0; i < 600; i++) { /* past block 0, then thrown away */
+        char key[16];
+        snprintf(key, sizeof key, "a%05u", i);
+        put_one(w, key, 1000, i);
+    }
+    check(kv_abort(&store, w) == 0, "the abort after the compactions");
+    live = committed;
+    w = kv_begin_write(&store, 0);
+    put_one(w, "kept", 8, 5);
+    int64_t sp = kv_savepoint(&store, w);
+    check(sp == 0, "a savepoint after the compactions");
+    saved = live;
+    for (uint32_t i = 0; i < 600; i++) {
+        char key[16];
+        snprintf(key, sizeof key, "r%05u", i);
+        put_one(w, key, 1000, i);
+    }
+    check(kv_rollback(&store, w, sp) == 0, "the rollback");
+    live = saved;
+    for (uint32_t i = 0; i < 1200; i++) {
+        char key[16];
+        snprintf(key, sizeof key, "p%05u", i);
+        put_one(w, key, 1000, i);
+    }
+    check(kv_commit(&store, w) > 0, "the puts after the rollback commit");
+    committed = live;
+    expect_committed();
+
+    /* One entry with a run of 254 pages after a rewrite of a small one: the
+     * frontier is at page 257, and the copy, the leaf and then the run, ends
+     * at page 511, block 0's last. */
+    small_fresh("compactions: a copy to a block's last page");
+    w = kv_begin_write(&store, 0);
+    put_one(w, "x", 254 * KV_PAGE_SIZE - 16, 6);
+    check(kv_commit(&store, w) > 0, "the run commits");
+    w = kv_begin_write(&store, 0);
+    put_one(w, "a", 8, 7);
+    check(kv_commit(&store, w) > 0, "the small put commits");
+    committed = live;
+    compact_and_expect();
+    struct kv_stat st;
+    kv_stat(&store, &st);
+    check(st.frontier == KV_PAGES_PER_BLOCK, "the copy ended at block 0's last page");
+    w = kv_begin_write(&store, 0);
+    put_one(w, "b", 8, 8);
+    check(kv_commit(&store, w) > 0, "a put after it");
+    committed = live;
+    expect_committed();
+    printf("kvtest: the compactions of empty and nearly empty stores pass\n");
+}
+
+/* ---- A first child dropped from a branch that stays ----------------------------- */
+
+/* The keys of the leaf at raw page pg, deleted through the writer: each
+ * entry of 1,208 bytes keeps its leaf above the underfull mark, so the leaf
+ * goes only when it empties, and branch_drop takes it out of its parent. */
+static void delete_leaf(int64_t w, uint32_t pg) {
+    const uint8_t* p = raw_page(pg);
+    uint32_t       count = raw_u16(p, 2);
+    uint8_t        keys[8][KV_KEY_MAX];
+    uint32_t       lens[8];
+    check(p[0] == 2 && count >= 1 && count <= 8, "a leaf of a few entries");
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t at = raw_u16(p, 16 + 2 * i);
+        lens[i] = raw_u16(p, at);
+        memcpy(keys[i], p + at + 8, lens[i]);
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        trace_op('D', keys[i], lens[i], 0);
+        check(kv_del(&store, w, keys[i], lens[i]) == 0, "a delete of the leaf's entry");
+        model_del(&live, keys[i], lens[i]);
+    }
+}
+
+/* A tree of three levels of entries that never leave a leaf underfull; the
+ * first leaf of the root's second child and then of its first emptied,
+ * each in a transaction that commits. Both branches keep their other
+ * children, and their first node keeps the empty key (docs/kv.md 2). */
+static void first_child_drops(void) {
+    small_fresh("first child drops: puts");
+    int64_t w = kv_begin_write(&store, 0);
+    for (uint32_t i = 0; i < 400 && writer_depth() < 3; i++) {
+        deep_put(w, 200, 1000, i);
+    }
+    for (uint32_t i = 400; i < 440; i++) {
+        deep_put(w, 200, 1000, i);
+    }
+    check(writer_depth() == 3, "a tree of three levels");
+    check(kv_commit(&store, w) > 0, "the tree commits");
+    committed = live;
+    expect_committed();
+    for (uint32_t side = 2; side > 0; side--) {
+        phase = side == 2 ? "first child drops: the second branch" : "first child drops: the first";
+        w = kv_begin_write(&store, 0);
+        const uint8_t* root = raw_page(store.writer.page);
+        check(root[0] == 1 && raw_u16(root, 2) >= 2, "a root of branches");
+        uint32_t       bpg = raw_child(root, side - 1);
+        const uint8_t* branch = raw_page(bpg);
+        uint32_t       children = raw_u16(branch, 2);
+        check(branch[0] == 1 && children >= 3, "a branch of several children");
+        delete_leaf(w, raw_child(branch, 0));
+        check(kv_commit(&store, w) > 0, "the drop commits");
+        committed = live;
+        root = raw_page(meta_root());
+        branch = raw_page(raw_child(root, side - 1));
+        check(raw_u16(branch, 2) == children - 1, "the branch stays, one child fewer");
+        check(raw_u16(branch, raw_u16(branch, 16)) == 0, "its first node has the empty key");
+        expect_committed();
+    }
+    printf("kvtest: first children dropped from branches that stay\n");
+}
+
 /* ---- The refusals and the corruption checks, on a small store ----------------- */
 
 /* The leftmost leaf of root 0, read from the pages themselves: the root's
@@ -815,6 +1106,52 @@ static uint32_t find_leaf(const struct kv* s) {
         memcpy(&page, p + slot0 + 4, 4); /* the first node's child */
     }
     return 0;
+}
+
+/* A delete of a key that is not there asks the allocator for nothing
+ * (docs/kv.md 3): with the frontier within a delete's need of its block's
+ * end and no block free, the walk finds the key absent before any room is
+ * made, so the store does not grow. Puts of varied sizes move the frontier
+ * until it is there; the count of keys is varied until a run gets there
+ * with one block. */
+static int absent_delete_at(uint32_t variant) {
+    static uint8_t value[400];
+    uint8_t        key[8] = { 'k', 0, 0, 0, 0, 0, 0, 0 };
+    memset(buf, 0, (uint64_t)CAPACITY * KV_BLOCK_SIZE);
+    check(kv_open(&store, buf, 1, CAPACITY, 1, 0) == 0, "a fresh store for the absent delete");
+    for (uint32_t t = 0; t < 100000 && store.blocks == 1; t++) { /* Bound: the turns */
+        struct kv_stat st;
+        kv_stat(&store, &st);
+        uint32_t in = st.frontier % KV_PAGES_PER_BLOCK;
+        uint32_t left = in == 0 ? 0 : KV_PAGES_PER_BLOCK - in;
+        int64_t  w = kv_begin_write(&store, 0);
+        check(w > 0, "the absent delete's writer");
+        if (left < 2 * KV_DEPTH_MAX && st.free_blocks == 0) {
+            check(
+                kv_del(&store, w, (const uint8_t*)"zzzz-absent", 11) == KV_E_NOTFOUND,
+                "a delete of an absent key");
+            check(store.blocks == 1, "a delete of an absent key grew the store");
+            check(kv_abort(&store, w) == 0, "the absent delete's writer aborts");
+            return 1;
+        }
+        uint32_t k = t % (50 + variant * 37);
+        memcpy(key + 1, &k, sizeof k);
+        check(kv_put(&store, w, key, sizeof key, value, 100 + t % 300) == 0, "a put on the way");
+        check(kv_commit(&store, w) > 0, "its commit");
+    }
+    return 0;
+}
+
+static void absent_delete(void) {
+    phase = "an absent delete";
+    seed_now = 0;
+    op_now = 0;
+    int found = 0;
+    for (uint32_t v = 0; v < 200 && !found; v++) { /* Bound: the variants */
+        found = absent_delete_at(v);
+    }
+    check(found, "a frontier within a delete's need of its block's end, no block free");
+    printf("kvtest: a delete of an absent key grows nothing\n");
 }
 
 static void refusals(void) {
@@ -1021,6 +1358,8 @@ static void refusals(void) {
 int main(void) {
     buf = aligned_alloc(KV_PAGE_SIZE, (uint64_t)CAPACITY * KV_BLOCK_SIZE);
     copy = aligned_alloc(KV_PAGE_SIZE, (uint64_t)CAPACITY * KV_BLOCK_SIZE);
+    aside = aligned_alloc(KV_PAGE_SIZE, (uint64_t)CAPACITY * KV_BLOCK_SIZE);
+    check(aside != NULL, "the buffer set aside");
     check(buf != NULL && copy != NULL, "the buffers");
     for (uint64_t seed = 1; seed <= SEEDS; seed++) {
         run_seed(seed);
@@ -1029,13 +1368,22 @@ int main(void) {
     deep_tree(33, 400, 1, 3);
     deep_tree(KV_KEY_MAX, 16, 0, 4);
     deep_tree(KV_KEY_MAX, 16, 1, 4);
+    compact_empty_then_put();
+    compact_fresh_then_puts();
+    compact_neighbours();
+    first_child_drops();
+    absent_delete();
     refusals();
     printf(
-        "kvtest: %d seeds, %" PRIu64 " operations, %" PRIu64 " commits: ok\n",
+        "kvtest: %d seeds, %" PRIu64 " operations, %" PRIu64
+        " commits, %u drains before a compaction, %u of them to empty: ok\n",
         SEEDS,
         ops_total,
-        commits_total);
+        commits_total,
+        drains,
+        drains_empty);
     free(buf);
     free(copy);
+    free(aside);
     return 0;
 }

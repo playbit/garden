@@ -247,7 +247,7 @@ space's start; nothing in a store is an address. The constants are in
 | 16 | 8 | txn | transactions committed so far, at least 1: a write transaction, a fork, a root set or drop, a compaction each take the next |
 | 24 | 4 | frontier | the next page to allocate, 1 to blocks × 512 |
 | 28 | 4 | blocks | the store's size in blocks when the meta page was last written, 1 to 256 |
-| 32 | 32 | free | one bit per block, bit *b* of the 256 for block *b*: set when the block holds no live page (pages 1 to 511, for block 0). Set only by compaction and for a block the store grew by that holds nothing yet, cleared when the frontier enters the block |
+| 32 | 32 | free | one bit per block, bit *b* of the 256 for block *b*: set when the block holds no live page (pages 1 to 511, for block 0). Set only by compaction and for a block the store grew by that holds nothing yet, cleared when the frontier enters the block; never set for the block the frontier is in (`frontier` not a multiple of 512), and a meta page that sets it there is refused |
 | 64 | 768 | roots | 16 root entries of 48 bytes |
 | 832 | 3,264 | | zero |
 
@@ -286,7 +286,9 @@ A branch or leaf is a slotted page: `count` slots of `uint16_t` at offset
 16, each the offset of a node, in key order; the nodes are packed from
 the end of the page downward with no gap, each 8-byte aligned and its size
 rounded up to 8, so that the bytes of nodes are 4,096 minus `upper` and
-the free space is `upper` minus `lower`. A page holds at most 408 nodes.
+the free space is `upper` minus `lower`. A page holds at most 408 nodes,
+and a branch or leaf in a tree holds at least one: no page a root reaches
+is empty, and an empty tree is root page 0.
 
 A branch node: `key_len` (2), zero (2), `child` (4, a page number), then
 the key. The first node of a branch has the empty key, `key_len` 0; every
