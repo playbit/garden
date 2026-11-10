@@ -34,6 +34,10 @@
 // With peer=<path>, a third port carries another Garden's bytes both ways
 // (docs/kvts.md 5), bridged to a Unix socket at that path the same way;
 // its bytes from the guest wait for a connection instead of being dropped.
+// With gpu=1, a fourth port and a virtio device no driver in the guest
+// claims (gpuport.swift): sv writes on the port where the GPU ring is in
+// the guest's memory, vzrun maps it through the device and serves it
+// (docs/m7.md 3).
 //
 // vzrun does not parse the console. Exit status: 0 when the guest powered
 // off; 1 for a usage or setup error; 2 when the VM stopped with an error;
@@ -60,9 +64,9 @@ func fail(_ message: String, status: Int32 = 1) -> Never {
 }
 
 let usage =
-    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [agent=<socket>] [peer=<socket>] [pid=<file>]"
+    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [agent=<socket>] [peer=<socket>] [gpu=1] [pid=<file>]"
 let args = CommandLine.arguments
-if args.count < 6 || args.count > 14 {
+if args.count < 6 || args.count > 15 {
     fail(usage)
 }
 let kernelURL = URL(fileURLWithPath: args[1])
@@ -90,6 +94,7 @@ var agentPath: String? = nil // the agent port's socket (docs/m6.md 2)
 var agent: PortBridge? = nil
 var peerPath: String? = nil // the peer port's socket (docs/kvts.md 5)
 var peer: PortBridge? = nil
+var gpuPort: GPUPort? = nil // the GPU port and the ring's device, with gpu=1 (docs/m7.md 3)
 for arg in args.dropFirst(6) {
     if arg.hasPrefix("share=") {
         shareDir = String(arg.dropFirst("share=".count))
@@ -99,6 +104,8 @@ for arg in args.dropFirst(6) {
         agentPath = String(arg.dropFirst("agent=".count))
     } else if arg.hasPrefix("peer=") {
         peerPath = String(arg.dropFirst("peer=".count))
+    } else if arg == "gpu=1" {
+        gpuPort = GPUPort()
     } else if arg == "background=1" {
         background = true
     } else if arg == "incognito=1" {
@@ -202,7 +209,10 @@ if let size = displaySize {
     gpu = device
     config.customVirtioDevices = [device.configuration()]
 }
-if displaySize != nil || agentPath != nil || peerPath != nil {
+if let g = gpuPort {
+    config.customVirtioDevices = config.customVirtioDevices + [g.configuration()]
+}
+if displaySize != nil || agentPath != nil || peerPath != nil || gpuPort != nil {
     // One console device for our ports. Port 0, with the window: the
     // Mac's keyboard and pointer as evdev-shaped records from the view,
     // which sv reads as /dev/vport<n>p0 (docs/vzrun.md 2). Port 1, with
@@ -238,6 +248,9 @@ if displaySize != nil || agentPath != nil || peerPath != nil {
             fileHandleForReading: bridge.toGuest.fileHandleForReading,
             fileHandleForWriting: bridge.fromGuest.fileHandleForWriting)
         consoleDevice.ports[2] = port
+    }
+    if let g = gpuPort {
+        consoleDevice.ports[3] = g.port() // /dev/vport<n>p3 (docs/m7.md 3)
     }
     config.consoleDevices = [consoleDevice]
 }
@@ -606,6 +619,7 @@ final class Delegate: NSObject, VZVirtualMachineDelegate {
 }
 let delegate = Delegate()
 let vm = VZVirtualMachine(configuration: config)
+gpuPort?.start()
 vm.delegate = delegate
 vm.start { result in
     if case .failure(let error) = result {

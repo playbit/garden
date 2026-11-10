@@ -194,8 +194,9 @@ anywhere: no packages, no init system, no shell inside the image.
     case-sensitive volume it creates under `_build/`. `make` runs it
     when the kernel is missing or the configuration changed, writes
     `_build/initramfs.cpio` (`sv` as `/init`, the images under `/apps`, the
-    `/garden` mount point, a static `/dev/console`; `sv` mounts devtmpfs on
-    `/dev` for every other node), creates the sparse store image
+    `/garden` and `/proc` mount points, a static `/dev/console`; `sv` mounts
+    devtmpfs on `/dev` for every other node, and proc on `/proc` when it
+    makes the GPU ring), creates the sparse store image
     `_build/store.img` when it is missing (deleting it wipes the store; a
     store from before K6 holds meta pages the runtime refuses with a
     message, and goes the same way) and
@@ -432,7 +433,7 @@ anywhere: no packages, no init system, no shell inside the image.
   click's to its frame over 12 and 1,000 rects, and the compositor's
   last line its hit tests and its input-to-screen times (docs/m5.md 7,
   acceptance 6). The role words `compositor=<cell>`, `gateway=<cell>`,
-  `peer=<cell>` and `replicator=<cell>` are init's (docs/source.md 8):
+  `peer=<cell>`, `replicator=<cell>` and `gpu=<cell>` are init's (docs/source.md 8):
   `run.sh` and `garden boot` add `_build/apps/init.bin` as the last image
   and `first=<its index>` to a line that has one, `sv` gives init every
   root capability and the other images, and init starts each image in
@@ -478,6 +479,22 @@ anywhere: no packages, no init system, no shell inside the image.
   instance's socket while it runs, so a subcommand run beside it fails
   within two seconds, saying so, and when the agent ends, the server and
   the instances it booted end with it, while one booted by hand stays.
+  `gpu=<cell>` has init give that cell the GPU (docs/m7.md 3; cell/gpu.h):
+  the GPU ring, a Memory object of three 2 MiB pieces that `vzrun` maps
+  from the Mac, and the Channel to the GPU port, on which a message of one
+  byte wakes `vzrun` and `vzrun`'s knock arrives as one; the word is also
+  `vzrun`'s `gpu=1`, which `run.sh` and `garden boot` add. `./run.sh gpu=0
+  _build/apps/gpuring.bin` is the ring's test: the cell maps the ring,
+  waits for `vzrun`'s hello and opens a stream, which this `vzrun`, serving
+  no GPU yet, answers with `GPU_GONE`; it prints that round trip with both
+  sides awake, with `vzrun` asleep and with both asleep, opens more
+  streams than the queue toward it holds answers and takes none until
+  that queue has been full for a while, so that `vzrun` waits for room,
+  and ends on an index that is not one, put while that queue is full:
+  `vzrun` closes the ring with no room to say so in a frame, and the
+  cell, its answers taken, reads in the ring's header that it is closed. `sv`
+  refuses `gpu=` without the port, and ends with a message when the ring's
+  memory is not on huge pages (the kernel's line needs `thp_anon=2M:always`).
   `peer=<cell>`
   has init give that cell, as its boot capability, the Channel to the peer port,
   a second console port that `vzrun` bridges to a socket (docs/kvts.md
@@ -646,8 +663,8 @@ can read in one sitting to a dependency.
     few names it lacks (the tree's `include/uapi` is on `HOSTCFLAGS` for
     it), plus four host-only defines explained in the script. No patch to
     the kernel.
-  - For the VZ runner and `garden` (`Makefile`): `swiftc` and `codesign` from the Xcode
-    Command Line Tools.
+  - For the VZ runner and `garden` (`Makefile`): `swiftc`, `codesign` and,
+    for the runner's one C file, `clang` from the Xcode Command Line Tools.
   - Nothing else.
 - The cell runtime is compiled with `-mgeneral-regs-only`; apps may use SIMD.
 - Code that runs before the MMU is on is written in assembly or compiled with

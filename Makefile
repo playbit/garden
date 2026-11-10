@@ -268,6 +268,7 @@ _build/initramfs.cpio: _build/sv $(APP_BINS) _build/linux/gen_init_cpio Makefile
 	  echo "dir /dev 0755 0 0"; \
 	  echo "nod /dev/console 0600 0 0 c 5 1"; \
 	  echo "dir /garden 0755 0 0"; \
+	  echo "dir /proc 0755 0 0"; \
 	  echo "dir /apps 0755 0 0"; \
 	  echo "file /init _build/sv 0755 0 0"; \
 	  for bin in $(sort $(APP_BINS)); do \
@@ -283,12 +284,15 @@ _build/initramfs.cpio: _build/sv $(APP_BINS) _build/linux/gen_init_cpio Makefile
 # its time is the binary's. Ad-hoc signed with the virtualization
 # entitlement, without which the framework refuses.
 SWIFTC := command -v swiftc >/dev/null || { echo "Makefile: swiftc not found (xcode-select --install)" >&2; exit 1; }
-_build/vzrun: $(wildcard tools/vzrun/*.swift) tools/vzrun/Info.plist tools/vzrun.entitlements
+_build/vzrun: $(wildcard tools/vzrun/*.swift) tools/vzrun/gpuring.c tools/vzrun/gpuring.h cell/gpu.h tools/vzrun/Info.plist tools/vzrun.entitlements
 	@echo "build _build/vzrun.app"
 	@$(SWIFTC)
 	@mkdir -p _build/vzrun.app/Contents/MacOS
 	@cp tools/vzrun/Info.plist _build/vzrun.app/Contents/Info.plist
-	@swiftc -O tools/vzrun/*.swift -o _build/vzrun.app/Contents/MacOS/vzrun
+	@mkdir -p _build/obj/vzrun
+	@xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -c tools/vzrun/gpuring.c -o _build/obj/vzrun/gpuring.o
+	@swiftc -O tools/vzrun/*.swift -import-objc-header tools/vzrun/gpuring.h _build/obj/vzrun/gpuring.o \
+	  -o _build/vzrun.app/Contents/MacOS/vzrun
 	@codesign --force --sign - --entitlements tools/vzrun.entitlements _build/vzrun.app
 	@ln -sfn vzrun.app/Contents/MacOS/vzrun $@
 

@@ -26,6 +26,7 @@
 #include "sv/cap.h"
 #include "sv/cell.h"
 #include "sv/display.h"
+#include "sv/gpu.h"
 #include "sv/input.h"
 #include "sv/mem.h"
 #include "sv/print.h"
@@ -333,7 +334,8 @@ static void sv_holds(uint32_t endpoint) {
 /* A boot message of sv's into an endpoint's queue, with one capability sv
  * makes for it, or none for object UINT32_MAX (docs/mailbox.md 5): no
  * sender, never pending. sv's Channels hold 16 and init's boot messages
- * are at most 14, so a full queue is a bug. */
+ * are at most 16 (DISPLAY, INPUT twice, SYSTEM, AGENT, PEER, GPU_RING, GPU,
+ * WORDS and an IMAGE for each of seven cells), so a full queue is a bug. */
 static void sv_send(
     uint32_t endpoint, const struct sys_boot_message* m, uint32_t object, uint32_t rights) {
     struct msg_cap cap = { .object = object, .rights = rights };
@@ -368,11 +370,13 @@ static void give_port(uint32_t which, uint32_t kind) {
 }
 
 /* The role words, which sv checks and init reads (docs/source.md 8). */
-static const char* const role_words[] = { "compositor=", "gateway=", "peer=", "replicator=" };
+static const char* const role_words[] = {
+    "compositor=", "gateway=", "peer=", "replicator=", "gpu="
+};
 #define ROLE_WORDS (sizeof role_words / sizeof role_words[0])
 
 /* WORDS: the role words of the line, each a key, a number and a space;
- * images, the IMAGE messages after it. Bound: four words of at most 11 +
+ * images, the IMAGE messages after it. Bound: five words of at most 11 +
  * 6 + 1 bytes fit SYS_BOOT_PATH_MAX. */
 static void give_words(const char** envp, uint32_t images) {
     struct sys_boot_message m;
@@ -428,8 +432,10 @@ static void give_images(uint64_t argc, const char** argv, uint32_t first) {
  * then WRITE; the System, READ and WRITE; the ports' Channels that are
  * open; then the words and the images. Init wires the rest with ordinary
  * ops, and hears EXITED for every other cell on this endpoint. */
-static void give_init(struct cell* c, const char** envp, uint32_t images, int agent, int peer) {
-    if (objects_free_count() < 9 + images || cap_free_count(&c->caps) < 1) {
+static void give_init(
+    struct cell* c, const char** envp, uint32_t images, int agent, int peer, int gpu) {
+    /* The GPU's are three more: the ring and the port's two endpoints. */
+    if (objects_free_count() < 9 + images + (gpu ? 3u : 0u) || cap_free_count(&c->caps) < 1) {
         sv_die("no room for init's objects");
     }
     uint32_t b0;
@@ -464,6 +470,15 @@ static void give_init(struct cell* c, const char** envp, uint32_t images, int ag
     }
     if (peer) {
         give_port(PORT_PEER, SYS_BOOT_PEER);
+    }
+    if (gpu) {
+        /* The GPU (docs/m7.md 3): the ring, then the port's Channel, whose
+         * first bytes out say where the ring is. */
+        uint32_t ring = gpu_ring_create(auxv_get(envp, LINUX_AT_PAGESZ));
+        m.kind = SYS_BOOT_GPU_RING;
+        sv_send(b1, &m, ring, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+        give_port(PORT_GPU, SYS_BOOT_GPU);
+        gpu_ring_announce();
     }
     give_words(envp, images);
     print_str(SV_STDERR, "sv: cell ");
@@ -965,6 +980,9 @@ static uint64_t first_cell(const char** envp, uint64_t argc) {
     {
         sv_die("peer=, replicator=: no peer port: vzrun needs peer=<socket>");
     }
+    if (env_value(envp, "gpu=") != NULL && !port_open(PORT_GPU)) {
+        sv_die("gpu=: no GPU port: vzrun needs gpu=1");
+    }
     return first;
 }
 
@@ -1024,7 +1042,8 @@ static void boot_first(const char** envp, uint64_t argc, const char** argv, uint
         envp,
         images,
         env_value(envp, "gateway=") != NULL,
-        env_value(envp, "peer=") != NULL || env_value(envp, "replicator=") != NULL);
+        env_value(envp, "peer=") != NULL || env_value(envp, "replicator=") != NULL,
+        env_value(envp, "gpu=") != NULL);
     give_images(argc, argv, first);
 }
 

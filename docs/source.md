@@ -368,7 +368,9 @@ sequenceDiagram
   gateway get theirs today (`struct sys_boot_message`, a kind and a
   capability): the Display, the Input once to read and once to write,
   the System with READ and WRITE, the agent port's Channel, the peer
-  port's, the build port's. That list is all the authority there is.
+  port's, the build port's, and with `gpu=` the GPU port's and the GPU
+  ring, a Memory object (docs/m7.md 3). That list is all the authority
+  there is.
   Init keeps a capability, moves it on with a message, or sends a clone
   with fewer rights; a clone never carries WRITE (docs/mailbox.md 5),
   which is why the Input comes twice. The language needs no capability

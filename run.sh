@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 _err() { echo "$0: $@ (did you run make?)" >&2; exit 1; }
 
 if [ $# -eq 0 ]; then
-  echo "usage: $0 [display=<W>x<H>|display=1] [agent=1] [peer=<cell>|replicator=<cell>] [incognito=1] [name=value]... <image.bin>..." >&2
+  echo "usage: $0 [display=<W>x<H>|display=1] [agent=1] [peer=<cell>|replicator=<cell>] [gpu=<cell>] [incognito=1] [name=value]... <image.bin>..." >&2
   exit 1
 fi
 
@@ -15,10 +15,12 @@ fi
 # both: sv's, naming the cell that holds the peer Channel, and vzrun's peer
 # port on the socket _build/garden.peer.sock (docs/kvts.md 5), as is
 # replicator=<cell>, the cell that syncs every store through that port
-# (docs/kvr.md 3); and incognito=1, vzrun's too: the store on a clone of
+# (docs/kvr.md 3); gpu=<cell> likewise: sv's, naming the cell that holds
+# the GPU ring, and vzrun's gpu=1, the GPU port and the device through
+# which it maps the ring (docs/m7.md 3); and incognito=1, vzrun's too: the store on a clone of
 # _build/store.img that the run throws away (docs/m6.md 7). Everything else
 # is an image to run as a cell. A line with a role word (compositor=,
-# gateway=, peer=, replicator=) gets init last, _build/apps/init.bin, and
+# gateway=, peer=, replicator=, gpu=) gets init last, _build/apps/init.bin, and
 # first=<its index>: init holds every root capability and wires the roles
 # (docs/source.md 8), and every index typed is the cell's.
 options=""
@@ -37,6 +39,10 @@ for arg; do
   peer=* | replicator=*)
     roles=1
     vzrun_opts="$vzrun_opts peer=$PWD/_build/garden.peer.sock"
+    options="$options $arg" ;;
+  gpu=*)
+    roles=1
+    vzrun_opts="$vzrun_opts gpu=1"
     options="$options $arg" ;;
   incognito=1) vzrun_opts="$vzrun_opts incognito=1" ;;
   frames=*) # sv writes the first frames here (docs/m4.md 2)

@@ -277,3 +277,32 @@ Proposed 2026-11-07:
 5. **macOS 27 only.** The API is new and the project is unreleased; a
    fallback to the framework's view would be code for a machine nobody
    has.
+
+## 7) The GPU port and the ring's device (M7)
+
+Added 2026-11-10 with docs/m7.md step A1; the design and the numbers
+are there (section 3) and in cell/gpu.h.
+
+- **`gpu=1`** attaches two things. Port 3 of the console device,
+  `garden-gpu`, which `vzrun` serves itself where the agent's and the
+  peer's are bridged to sockets. And a second custom virtio device,
+  device id 62, which no driver in Linux claims: the guest's virtio
+  core lists it and nothing binds. It exists for one call,
+  `guestMemoryMapping(atPhysicalAddress:length:)`.
+- **The ring.** `sv` writes a `struct gpu_setup` as the port's first
+  bytes: the guest-physical addresses of three 2 MiB pieces of its own
+  memory. `vzrun` maps each through the device and keeps the mappings,
+  writes its hello into the first, and knocks.
+- **In C.** tools/vzrun/gpuring.c serves the ring, with a bridging
+  header for Swift: the ring's indices are read and written with the
+  same atomic operations on both sides, from the same header. It is
+  `vzrun`'s first file that is not Swift, compiled with the Command
+  Line Tools' clang.
+- **The cell is the untrusted side.** A frame or an index of the cell's
+  that is not one closes the ring: `vzrun` prints a line, writes the
+  reason into the hello's `closed`, puts a last `GPU_GONE` if there is
+  room for it then, and reads nothing further. The VM and the other cells go
+  on.
+- **A guest that never asks.** With `gpu=1` and no `gpu=<cell>` on
+  `sv`'s line no setup record comes, and the thread waits in its read
+  until `vzrun` ends.

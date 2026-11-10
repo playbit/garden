@@ -1,13 +1,12 @@
 /* apps/init: the cell first=<cell> names (docs/source.md 8). sv gives it
  * every root capability on its boot endpoint, the Display, the Input to
- * read and to write, the System and the ports' Channels, then the role
- * words of the line and the line's other images, and it does the wiring
- * with ordinary ops: it starts the replicator, the compositor, the
- * gateway, the peer cell and then the rest, each in the slot of its place
- * on the line, and moves to each what its role needs; under a compositor
- * the rest are its clients, under a replicator every cell is an owner.
- * Then it hears every cell's end from sv and tells the compositor, the
- * gateway and the replicator, and serves the gateway's requests
+ * read and to write, the System, the ports' Channels and the GPU ring,
+ * then the role words of the line and the line's other images, and it
+ * does the wiring with ordinary ops: it starts the replicator, the
+ * compositor, the gateway, the GPU's cell, the peer cell and then the rest, each in the slot of its
+ * place on the line, and moves to each what its role needs; under a compositor the rest are its
+ * clients, under a replicator every cell is an owner. Then it hears every cell's end from sv and
+ * tells the compositor, the gateway and the replicator, and serves the gateway's requests
  * (cell/init.h): stops, halts, and the image cache of docs/source.md 9,
  * kept in init's default store (docs/store.md, "The image cache"), with
  * its pushes, starts by hash, pins, listing and collection. It exits when
@@ -42,14 +41,17 @@ static uint32_t     image_count;
 static int64_t      images_wanted = -1; /* from WORDS */
 static char         words[SYS_BOOT_PATH_MAX];
 static int64_t      display, input_read, input_write, system_, agent, peer;
+static int64_t      gpu, gpu_ring; /* the GPU port's Channel and the ring (docs/m7.md 3) */
 static int64_t      compositor = NONE, gateway = NONE, replicator = NONE, peer_cell = NONE;
-static int64_t      to_compositor, to_gateway, to_replicator; /* init's ends, SEND */
-static int64_t      requests; /* init's end of INIT, SEND and RECV */
-static int64_t      tree, tree_read;
-static int64_t      client_boot[SYS_CELLS_MAX]; /* a boot client's end, until it starts */
-static uint8_t      live[SYS_CELLS_MAX];
-static uint32_t     incarnation[SYS_CELLS_MAX]; /* of the live cell init started there */
-static uint8_t      client[SYS_CELLS_MAX];
+static int64_t      gpu_cell = NONE;
+#define ROLES 5 /* compositor, gateway, peer, replicator, gpu */
+static int64_t  to_compositor, to_gateway, to_replicator; /* init's ends, SEND */
+static int64_t  requests;                                 /* init's end of INIT, SEND and RECV */
+static int64_t  tree, tree_read;
+static int64_t  client_boot[SYS_CELLS_MAX]; /* a boot client's end, until it starts */
+static uint8_t  live[SYS_CELLS_MAX];
+static uint32_t incarnation[SYS_CELLS_MAX]; /* of the live cell init started there */
+static uint8_t  client[SYS_CELLS_MAX];
 
 static uint32_t latest[SYS_CELLS_MAX]; /* the latest cell init started there, live or pending */
 
@@ -284,9 +286,11 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
                 input_read = cap;
             }
             return;
-        case SYS_BOOT_SYSTEM: system_ = cap; return;
-        case SYS_BOOT_AGENT:  agent = cap; return;
-        case SYS_BOOT_PEER:   peer = cap; return;
+        case SYS_BOOT_SYSTEM:   system_ = cap; return;
+        case SYS_BOOT_AGENT:    agent = cap; return;
+        case SYS_BOOT_PEER:     peer = cap; return;
+        case SYS_BOOT_GPU_RING: gpu_ring = cap; return;
+        case SYS_BOOT_GPU:      gpu = cap; return;
         case SYS_BOOT_WORDS:
             memcpy(words, m->path, sizeof words);
             words[sizeof words - 1] = 0;
@@ -336,9 +340,10 @@ static void roles(void) {
     gateway = role("gateway=");
     peer_cell = role("peer=");
     replicator = role("replicator=");
-    int64_t r[4] = { compositor, gateway, peer_cell, replicator };
-    for (uint32_t i = 0; i < 4; i++) {
-        for (uint32_t j = i + 1; j < 4; j++) {
+    gpu_cell = role("gpu=");
+    int64_t r[ROLES] = { compositor, gateway, peer_cell, replicator, gpu_cell };
+    for (uint32_t i = 0; i < ROLES; i++) {
+        for (uint32_t j = i + 1; j < ROLES; j++) {
             if (r[i] != NONE && r[i] == r[j]) {
                 fail("one cell named for two roles");
             }
@@ -347,7 +352,8 @@ static void roles(void) {
     if (peer_cell != NONE && replicator != NONE) {
         fail("peer= and replicator=: one peer port");
     }
-    if ((gateway != NONE && agent == 0) || ((peer_cell != NONE || replicator != NONE) && peer == 0))
+    if ((gateway != NONE && agent == 0) || ((peer_cell != NONE || replicator != NONE) && peer == 0)
+        || (gpu_cell != NONE && (gpu == 0 || gpu_ring == 0)))
     {
         fail("a role without its port");
     }
@@ -357,7 +363,7 @@ static void roles(void) {
  * is the only cell, and the role cells' images'. A label names a heap and
  * a default store, and theirs hold what the system runs on, init's the
  * image cache itself: a START under one of them is refused (system_label). */
-#define SYSTEM_NAMES 5
+#define SYSTEM_NAMES (1 + ROLES)
 static char                    system_names[SYSTEM_NAMES][SYS_BOOT_PATH_MAX];
 static struct sys_inspect_cell inspect_cells[SYS_CELLS_MAX];
 
@@ -374,8 +380,8 @@ static void system_labels(void) {
         fail("INSPECT of the cells at boot");
     }
     memcpy(system_names[0], inspect_cells[0].name, sizeof inspect_cells[0].name);
-    int64_t r[4] = { compositor, gateway, peer_cell, replicator };
-    for (uint32_t i = 0; i < 4; i++) {
+    int64_t r[ROLES] = { compositor, gateway, peer_cell, replicator, gpu_cell };
+    for (uint32_t i = 0; i < ROLES; i++) {
         if (r[i] != NONE) {
             memcpy(system_names[1 + i], images[r[i]].path, SYS_BOOT_PATH_MAX);
         }
@@ -442,8 +448,8 @@ static void start_replicator(void) {
 
 /* Is k an image without a role? */
 static int plain(int64_t k) {
-    return images[k].present && k != compositor && k != gateway && k != peer_cell
-        && k != replicator;
+    return images[k].present && k != compositor && k != gateway && k != peer_cell && k != replicator
+        && k != gpu_cell;
 }
 
 /* The compositor, and every plain image as its client: the CLIENT
@@ -501,6 +507,20 @@ static void start_gateway(void) {
     say_cell(gateway, "is the gateway: the agent port, the System and the Input");
 }
 
+/* The GPU's cell (docs/m7.md 3, 4): the ring first, then the port's
+ * Channel, after which vzrun's knock may arrive. */
+static void start_gpu(void) {
+    int64_t child;
+    int64_t mine = boot_channel(&child);
+    start_image(gpu_cell, 0, child);
+    tell_or_fail(mine, SYS_BOOT_GPU_RING, gpu_cell, 0, NULL, gpu_ring);
+    tell_or_fail(mine, SYS_BOOT_GPU, gpu_cell, 0, NULL, gpu);
+    gpu = gpu_ring = 0;
+    (void)mine; /* kept: its drop would close the cell's boot endpoint, an event it would have to
+                   take */
+    say_cell(gpu_cell, "holds the GPU: the ring and the GPU port");
+}
+
 static void wire(void) {
     if (compositor != NONE && gateway != NONE) {
         tree = cell_mem_create(SYS_TREE_SIZE);
@@ -518,6 +538,9 @@ static void wire(void) {
     }
     if (gateway != NONE) {
         start_gateway();
+    }
+    if (gpu_cell != NONE) {
+        start_gpu();
     }
     if (peer_cell != NONE) {
         start_image(peer_cell, 0, peer);
@@ -543,7 +566,9 @@ static void wire(void) {
     drop(input_write);
     drop(agent);
     drop(peer);
-    display = input_read = input_write = agent = peer = 0;
+    drop(gpu);
+    drop(gpu_ring);
+    display = input_read = input_write = agent = peer = gpu = gpu_ring = 0;
 }
 
 /* ---- The image cache (docs/source.md 9) -------------------------------- */

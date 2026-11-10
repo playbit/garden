@@ -1,0 +1,20 @@
+// tools/vzrun/gpuring.h: what Swift calls of tools/vzrun/gpuring.c, the
+// Mac's side of the GPU ring (docs/m7.md 3; cell/gpu.h).
+#ifndef VZRUN_GPURING_H
+#define VZRUN_GPURING_H
+
+#include <stdint.h>
+
+#define GPURING_PIECES      3
+#define GPURING_PIECE_BYTES 0x200000
+
+// Reads sv's setup record, the first bytes on the GPU port: the pieces'
+// guest-physical addresses into address. 0, or -1 when the bytes are not
+// a setup record or the port closed.
+int gpuring_read_setup(int in_fd, uint64_t address[GPURING_PIECES]);
+// Serves the ring whose pieces are mapped at piece[0..2]: writes the hello,
+// knocks, and answers frames until the port closes or the ring's use ends.
+// in_fd and out_fd are the GPU port's pipes.
+void gpuring_serve(uint8_t* piece[GPURING_PIECES], int in_fd, int out_fd);
+
+#endif

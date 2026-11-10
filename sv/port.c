@@ -1,10 +1,10 @@
 /* sv/port.c: the console ports (docs/m6.md 2, docs/kvts.md 5). A port is a
  * character device of the console driver, /dev/vport<n>p<k>, on the device
  * whose port 0 is the Mac's input (docs/vzrun.md 2): port 1 is the
- * agent's, port 2 the peer's; vzrun bridges each to a Unix socket on the
- * Mac. Reads are the main thread's: each read of up to SYS_MSG_MAX bytes
- * is one message queued at the port's cell-side endpoint, for its takers
- * wherever the endpoint went (docs/mailbox.md 4), and a full queue pauses
+ * agent's, port 2 the peer's, which vzrun bridges each to a Unix socket on
+ * the Mac, and port 3 the GPU's, which vzrun serves itself (docs/m7.md 3). Reads are the main
+ * thread's: each read of up to SYS_MSG_MAX bytes is one message queued at the port's cell-side
+ * endpoint, for its takers wherever the endpoint went (docs/mailbox.md 4), and a full queue pauses
  * the reading until a taker drains it, so the port's own buffer is the
  * back-pressure. Writes come from a MSG_SEND on the endpoint, on a cell's
  * thread: what the port does not take at once waits in a ring of
@@ -38,9 +38,9 @@ struct port {
     uint64_t pauses;
 };
 
-static struct port ports[PORT_COUNT]; /* zero: in .bss, not 8 MiB of .data */
+static struct port ports[PORT_COUNT]; /* zero: in .bss, not 12 MiB of .data */
 
-static const char* const port_names[PORT_COUNT] = { "agent", "peer" };
+static const char* const port_names[PORT_COUNT] = { "agent", "peer", "GPU" };
 
 static struct port* port_at(uint32_t which) {
     if (which >= PORT_COUNT) {

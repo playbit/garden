@@ -399,8 +399,10 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     if spec.offscreen && spec.background { throw Failure("background needs a window: not with offscreen") }
     var options = ""
     var peer = false // peer=<cell> and replicator=<cell> are sv's and ask vzrun for the peer port (docs/kvts.md 5, kvr.md 3)
+    var gpu = false // gpu=<cell> is sv's and asks vzrun for the GPU port and the ring's device (docs/m7.md 3)
     for a in spec.options {
         if a.hasPrefix("peer=") || a.hasPrefix("replicator=") { peer = true }
+        if a.hasPrefix("gpu=") { gpu = true }
         if a.hasPrefix("frames=") {
             try? FileManager.default.createDirectory(atPath: "_build/frames", withIntermediateDirectories: true)
             for f in (try? FileManager.default.contentsOfDirectory(atPath: "_build/frames")) ?? [] where f.hasSuffix(".png") {
@@ -417,7 +419,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     }
     // A role word asks for init, last, as run.sh adds it: it holds every root
     // capability and wires the roles (docs/source.md 8).
-    let roleWords = ["compositor=", "gateway=", "peer=", "replicator="]
+    let roleWords = ["compositor=", "gateway=", "peer=", "replicator=", "gpu="]
     if spec.options.contains(where: { a in roleWords.contains { a.hasPrefix($0) } }) {
         let initImage = "_build/apps/init.bin"
         if !FileManager.default.isReadableFile(atPath: initImage) { throw Failure("\(initImage): no such file (did you run make?)") }
@@ -447,6 +449,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     if spec.background { argv.append("background=1") }
     argv += ["agent=" + instance.socketPath, "pid=" + instance.pidPath]
     if peer { argv.append("peer=" + instance.peerSocketPath) }
+    if gpu { argv.append("gpu=1") }
     try? FileManager.default.removeItem(atPath: instance.pidPath)
     try? FileManager.default.removeItem(atPath: instance.consolePath)
     let start = DispatchTime.now().uptimeNanoseconds

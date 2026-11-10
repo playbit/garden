@@ -635,9 +635,10 @@
 /* The boot messages (docs/source.md 8): a struct sys_boot_message each,
  * with at most one capability. sv sends them on the boot endpoint of init,
  * the cell first=<cell> names: DISPLAY, INPUT twice, SYSTEM, AGENT when
- * the line has gateway=, PEER when it has peer= or replicator=, WORDS, an
- * IMAGE per other image, and EXITED as cells end. Init sends the rest, and the same kinds on, to
- * the cells it wires: the compositor, the gateway and the replicator.
+ * the line has gateway=, PEER when it has peer= or replicator=, GPU_RING
+ * and GPU when it has gpu=, WORDS, an IMAGE per other image, and EXITED as
+ * cells end. Init sends the rest, and the same kinds on, to the cells it
+ * wires: the compositor, the gateway, the replicator and the GPU's cell.
  *
  * DISPLAY, the compositor's first: the Display as its capability, with
  * READ and WRITE. CLIENT, one per client: that cell's index and image
@@ -681,7 +682,7 @@
  * per other cell, at boot and at every start. */
 #define SYS_BOOT_OWNER 10
 /* WORDS, to init: path holds the role words of sv's line (compositor=,
- * gateway=, peer=, replicator=), each followed by one space, NUL-terminated;
+ * gateway=, peer=, replicator=, gpu=), each followed by one space, NUL-terminated;
  * code is how many IMAGE messages follow; no capability. */
 #define SYS_BOOT_WORDS 11
 /* IMAGE, to init, one per other image of sv's line in line order: cell
@@ -691,6 +692,13 @@
 /* INIT, to the gateway: its end of a Channel to init, SEND and RECV, whose
  * records are cell/init.h's: the starts, stops and halts the agent asks for. */
 #define SYS_BOOT_INIT 13
+/* To the cell gpu= names (docs/m7.md 3, 4; cell/gpu.h): GPU_RING, the GPU
+ * ring, a Memory object of GPU_RING_SIZE with READ and WRITE, which vzrun
+ * maps from the Mac; GPU, its end of the Channel whose peer is the GPU
+ * port, SEND and RECV, on which a message of one byte wakes vzrun and
+ * vzrun's knock arrives as one. Init gets both from sv and moves them on. */
+#define SYS_BOOT_GPU_RING 14
+#define SYS_BOOT_GPU      15
 /* The flags of a boot message, by kind. */
 #define SYS_BOOT_DISPLAY_STAY \
     1 /* DISPLAY: stay when the last client is gone, a gateway loads more */

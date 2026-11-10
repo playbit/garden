@@ -2,7 +2,9 @@
  * the console device that vzrun bridges to Unix sockets on the Mac, one
  * per purpose. The agent port, port 1, carries the agent's records to the
  * gateway; the peer port, port 2, carries another Garden's bytes to the
- * cell peer= names. sv copies bytes and parses none: what comes in is
+ * cell peer= names; the GPU port, port 3, which vzrun serves itself,
+ * carries where the GPU ring is and then the knocks that wake a side of
+ * it (cell/gpu.h). sv copies bytes and parses none: what comes in is
  * messages queued at the port's cell-side endpoint for whoever holds
  * RECV on it, what is sent on that endpoint goes out. The port lives as
  * long as a capability with RECV on its endpoint does, in a table or in
@@ -15,7 +17,10 @@
 
 #define PORT_AGENT 0 /* /dev/vport<n>p1: the agent's records (docs/m6.md 2) */
 #define PORT_PEER  1 /* /dev/vport<n>p2: the other Garden's bytes (docs/kvts.md 5) */
-#define PORT_COUNT 2
+#define PORT_GPU                                                                    \
+    2 /* /dev/vport<n>p3: the GPU ring's setup record and its knocks (docs/m7.md 3) \
+       */
+#define PORT_COUNT 3
 #define PORT_OUT_MAX                                                         \
     0x400000 /* bytes kept for a port while it is not writable: a whole tree \
               */
