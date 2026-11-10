@@ -1905,26 +1905,18 @@ static void cell_drain(struct cell* c) {
 
 /* An access, outside the doorbell, to an IPA with no memory the cell may
  * access that way: a store to a space window closed by sv (docs/m2.md 3),
- * which opens and the cell goes on; a load from a window of its own that
- * another cell's commit was remapping at that moment (docs/m3.md 4), which
- * completes from the block's pages now that the lock is ours; or the
- * cell's death. data is the store's bytes when the host decoded it, NULL
- * when the access runs again. */
-static void cell_access(struct cell* c, const struct vm_exit* e, const uint8_t* data) {
-    if (e->is_write) {
-        if (space_store(c, e->addr, data, data == NULL ? 0 : e->len) == 0) {
-            return;
+ * which opens; a load from a window of its own that another cell's commit
+ * was remapping at that moment (docs/m3.md 4), which is mapped again now
+ * that the lock is ours; or the cell's death. In the first two the
+ * instruction runs again in the cell, whether the host decoded it or not:
+ * sv completes no access. */
+static void cell_access(struct cell* c, const struct vm_exit* e) {
+    int64_t r = e->is_write ? space_store(c, e->addr) : space_load(c, e->addr);
+    if (r == 0) {
+        if (e->kind == VM_EXIT_MMIO && vm_access_again(&c->vm) < 0) {
+            cell_dead(c, "the vCPU could not be run");
         }
-    } else if (e->kind == VM_EXIT_FAULT) {
-        if (space_load(c, e->addr, NULL, 0) == 0) {
-            return; /* the window is mapped again: the load runs again */
-        }
-    } else {
-        uint8_t bytes[8];
-        if (space_load(c, e->addr, bytes, e->len) == 0) {
-            vm_load_reply(&c->vm, bytes, e->len);
-            return;
-        }
+        return;
     }
     say(c, e->kind == VM_EXIT_MMIO ? "MMIO " : "data abort, not decoded, ");
     print_str(SV_STDERR, e->is_write ? "store" : "load");
@@ -1995,9 +1987,9 @@ static _Noreturn void cell_thread(struct cell* c) {
                     }
                     break; /* a load from the doorbell page reads as zero */
                 }
-                cell_access(c, &e, e.data);
+                cell_access(c, &e);
                 break;
-            case VM_EXIT_FAULT:        cell_access(c, &e, NULL); break;
+            case VM_EXIT_FAULT:        cell_access(c, &e); break;
             case VM_EXIT_INTR:         break; /* a stop's kick, seen at the top; else run again */
             case VM_EXIT_SYSTEM_EVENT: cell_dead(c, "system event");
             case VM_EXIT_FAILED:       cell_dead(c, "the vCPU could not be run");

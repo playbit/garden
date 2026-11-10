@@ -667,7 +667,10 @@ static int64_t window_open(struct cell* c, uint32_t w) {
         return -1;
     }
     if (win->open) {
-        return 0; /* the other window of a store across a window boundary */
+        /* An open window is a writable memslot, and only the cell's own
+         * thread opens one: a commit that remaps it leaves it closed
+         * before the lock is released. */
+        sv_die("bug: a store left the cell at an open window");
     }
     uint32_t u = win->unit;
     if (units[u].snaps != 0) {
@@ -683,158 +686,40 @@ static int64_t window_open(struct cell* c, uint32_t w) {
     return 0;
 }
 
-/* ---- A decoded access, completed (docs/m2.md 3, docs/m3.md 4) ---------- */
+/* ---- An access that left the cell (docs/m2.md 3, docs/m3.md 4) ---------- */
 
-/* 1 when sv completes a decoded access of len bytes at ipa as one load or
- * one store: a byte, or 2, 4 or 8 bytes at an address aligned to as many,
- * which is what a core does as one (Arm ARM B2.2.1, "Requirements for
- * single-copy atomicity"). Cells on other cores have the block open and
- * run while sv completes the access, so in parts a load could return half
- * of a word that another cell stores at that moment, and a store could be
- * loaded half done. An access that starts at ipa then lies in one window,
- * and a window's IPA and its unit's pages are both aligned to a block, so
- * its address in the pool is aligned as the IPA is. Any other access is
- * unaligned (one in two windows always is), and the architecture makes no
- * one access of it either: no cell can rely on it being whole on its own
- * core, and sv completes it a byte at a time.
- *
- * Open (docs/m3.md 4), and as it was before sv completed anything as one:
- * across a window boundary ipa is not always the access's first byte.
- * When only the second window faults, the host reports that window's
- * first byte with the whole register, which sv cannot tell from an
- * aligned access there; and sv takes the next window in IPA for the next
- * in the cell's addresses, which a cell that maps in pieces need not
- * have. Such an access is completed at the wrong bytes of the cell's own
- * windows, or ends the cell when the next window in IPA is none it maps
- * or may write. */
-static int access_whole(uint64_t ipa, uint32_t len) {
-    return (len == 1 || len == 2 || len == 4 || len == 8) && ipa % len == 0;
-}
-
-/* The pool's byte that cell c's window shows at ipa: an IPA in a window
- * with a unit, which the caller checked. */
-static uint8_t* window_at(struct cell* c, uint64_t ipa) {
-    uint64_t off = ipa - SYS_SPACE_WINDOW_IPA;
-    return unit_pages(windows[c->index][off / SYS_BLOCK_SIZE].unit) + off % SYS_BLOCK_SIZE;
-}
-
-/* The pool's bytes as words of a cell's program, which stores to them as
- * whatever type it likes: these alias every type, as a byte does. */
-typedef uint16_t __attribute__((may_alias)) word16;
-typedef uint32_t __attribute__((may_alias)) word32;
-typedef uint64_t __attribute__((may_alias)) word64;
-
-/* One store of data's len bytes, in memory order, to p: len is 1, 2, 4 or
- * 8 and p is aligned to it (access_whole). Sequentially consistent, which
- * is a store-release here: the exit does not say whether the cell's
- * instruction was one, and an atomic store in a cell's program is, which
- * the host decodes as it does a plain store. */
-static void store_whole(uint8_t* p, const uint8_t* data, uint32_t len) {
-    if ((uintptr_t)p % len != 0) {
-        sv_die("bug: a whole store to an unaligned address");
-    }
-    uint16_t v2;
-    uint32_t v4;
-    uint64_t v8;
-    switch (len) {
-        case 1: __atomic_store_n(p, data[0], __ATOMIC_SEQ_CST); break;
-        case 2:
-            memcpy(&v2, data, sizeof v2);
-            __atomic_store_n((word16*)(void*)p, v2, __ATOMIC_SEQ_CST);
-            break;
-        case 4:
-            memcpy(&v4, data, sizeof v4);
-            __atomic_store_n((word32*)(void*)p, v4, __ATOMIC_SEQ_CST);
-            break;
-        case 8:
-            memcpy(&v8, data, sizeof v8);
-            __atomic_store_n((word64*)(void*)p, v8, __ATOMIC_SEQ_CST);
-            break;
-        default: sv_die("bug: a whole store of no register's width");
-    }
-}
-
-/* One load of len bytes from p into data, in memory order, with len and p
- * as store_whole has them. Sequentially consistent, a load-acquire, for
- * the same reason: the cell runtime's load of a heap header word is one
- * (cell/heap.c), and the host decodes it as it does a plain load. */
-static void load_whole(const uint8_t* p, uint8_t* data, uint32_t len) {
-    if ((uintptr_t)p % len != 0) {
-        sv_die("bug: a whole load from an unaligned address");
-    }
-    uint16_t v2;
-    uint32_t v4;
-    uint64_t v8;
-    switch (len) {
-        case 1: data[0] = __atomic_load_n(p, __ATOMIC_SEQ_CST); break;
-        case 2:
-            v2 = __atomic_load_n((const word16*)(const void*)p, __ATOMIC_SEQ_CST);
-            memcpy(data, &v2, sizeof v2);
-            break;
-        case 4:
-            v4 = __atomic_load_n((const word32*)(const void*)p, __ATOMIC_SEQ_CST);
-            memcpy(data, &v4, sizeof v4);
-            break;
-        case 8:
-            v8 = __atomic_load_n((const word64*)(const void*)p, __ATOMIC_SEQ_CST);
-            memcpy(data, &v8, sizeof v8);
-            break;
-        default: sv_die("bug: a whole load of no register's width");
-    }
-}
-
-int64_t space_store(struct cell* c, uint64_t ipa, const uint8_t* data, uint32_t len) {
-    locked();
-    if (len > 8) {
-        sv_die("a decoded store wider than a register");
-    }
-    uint64_t last = len == 0 ? ipa : ipa + len - 1;
+/* The window that holds ipa, or SYS_SPACE_WINDOWS when none does. */
+static uint32_t window_of(uint64_t ipa) {
     if (ipa < SYS_SPACE_WINDOW_IPA
-        || last - SYS_SPACE_WINDOW_IPA >= (uint64_t)SYS_SPACE_WINDOWS * SYS_BLOCK_SIZE)
+        || ipa - SYS_SPACE_WINDOW_IPA >= (uint64_t)SYS_SPACE_WINDOWS * SYS_BLOCK_SIZE)
     {
+        return SYS_SPACE_WINDOWS;
+    }
+    return (uint32_t)((ipa - SYS_SPACE_WINDOW_IPA) / SYS_BLOCK_SIZE);
+}
+
+/* sv never completes a cell's load or store itself: it gives the window
+ * that faulted its memory and the instruction runs again, on the cell's
+ * own core, as the one access or the several that it is there. ipa is
+ * where the access faulted, not where it starts: an access across the
+ * boundary of two windows faults at the first byte of the second when the
+ * first has memory, and once for each when neither has, and the two need
+ * not be neighbours in IPA. So only the window that holds ipa is looked
+ * at, and no length is. */
+int64_t space_store(struct cell* c, uint64_t ipa) {
+    locked();
+    uint32_t w = window_of(ipa);
+    if (w == SYS_SPACE_WINDOWS) {
         return -1;
     }
-    uint32_t w0 = (uint32_t)((ipa - SYS_SPACE_WINDOW_IPA) / SYS_BLOCK_SIZE);
-    uint32_t w1 = (uint32_t)((last - SYS_SPACE_WINDOW_IPA) / SYS_BLOCK_SIZE);
-    for (uint32_t w = w0; w <= w1; w++) { /* one window, two for a store across a boundary */
-        if (window_open(c, w) < 0) {
-            return -1;
-        }
-    }
-    if (access_whole(ipa, len)) {
-        store_whole(window_at(c, ipa), data, len);
-        return 0;
-    }
-    for (uint32_t i = 0; i < len; i++) { /* a byte at a time: see access_whole */
-        *window_at(c, ipa + i) = data[i];
-    }
-    return 0;
+    return window_open(c, w);
 }
 
-int64_t space_load(struct cell* c, uint64_t ipa, uint8_t* data, uint32_t len) {
+int64_t space_load(struct cell* c, uint64_t ipa) {
     locked();
-    if (len > 8) {
-        sv_die("a decoded load wider than a register");
-    }
-    uint64_t last = len == 0 ? ipa : ipa + len - 1;
-    if (ipa < SYS_SPACE_WINDOW_IPA
-        || last - SYS_SPACE_WINDOW_IPA >= (uint64_t)SYS_SPACE_WINDOWS * SYS_BLOCK_SIZE)
-    {
+    uint32_t w = window_of(ipa);
+    if (w == SYS_SPACE_WINDOWS || windows[c->index][w].unit == NONE) {
         return -1;
-    }
-    uint32_t w0 = (uint32_t)((ipa - SYS_SPACE_WINDOW_IPA) / SYS_BLOCK_SIZE);
-    uint32_t w1 = (uint32_t)((last - SYS_SPACE_WINDOW_IPA) / SYS_BLOCK_SIZE);
-    for (uint32_t w = w0; w <= w1; w++) { /* one window, two for a load across a boundary */
-        if (windows[c->index][w].unit == NONE) {
-            return -1;
-        }
-    }
-    if (access_whole(ipa, len)) {
-        load_whole(window_at(c, ipa), data, len);
-        return 0;
-    }
-    for (uint32_t i = 0; i < len; i++) { /* a byte at a time: see access_whole */
-        data[i] = *window_at(c, ipa + i);
     }
     return 0;
 }
@@ -843,8 +728,8 @@ int64_t space_load(struct cell* c, uint64_t ipa, uint8_t* data, uint32_t len) {
  * blocks are hashed: a cell storing to one on another core then faults
  * into the lock and waits for the commit (docs/m3.md 4), so a revision's
  * bytes are the block's at the close, and the next store is an exit
- * again. The gap between the window's old memslot and its new one is
- * what space_load serves. */
+ * again. A load in the gap between the window's old memslot and its new
+ * one is what space_load answers. */
 static void commit_close(const uint32_t* spaces, uint32_t n) {
     for (uint32_t k = 0; k < sv_cell_count; k++) {
         for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {

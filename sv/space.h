@@ -22,20 +22,17 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s);
 int64_t space_op_grow(struct cell* c, const struct sys_slot* s);
 int64_t space_op_commit(struct cell* c, const struct sys_slot* s);
 
-/* A store the cell made to an IPA in the window region with no writable
- * memory behind it (docs/m2.md 3): the window of a capability with WRITE
- * opens, its block dirty from now on, and the store is done here when the
- * host decoded it (data, len bytes; NULL and 0 otherwise: it runs again in
- * the cell), as one store when it is naturally aligned (docs/m3.md 4). -1
- * when the IPA is not such a window: the cell's death, which the caller
- * declares. */
-int64_t space_store(struct cell* c, uint64_t ipa, const uint8_t* data, uint32_t len);
-/* A load the cell made from a window of its own at the moment another
- * cell's commit was remapping it (docs/m3.md 4): the bytes from the
- * block's pages, by one load when it is naturally aligned (data, len; NULL
- * and 0 only ask whether the IPA is a window the cell maps). -1 when it is
- * not. */
-int64_t space_load(struct cell* c, uint64_t ipa, uint8_t* data, uint32_t len);
+/* A store the cell made faulted at ipa, in the window region with no
+ * writable memory behind it (docs/m2.md 3): the window of a capability
+ * with WRITE that holds ipa opens, its block dirty from now on, and the
+ * store runs again in the cell (docs/m3.md 4). -1 when ipa is not in such
+ * a window: the cell's death, which the caller declares. */
+int64_t space_store(struct cell* c, uint64_t ipa);
+/* A load the cell made faulted at ipa: 0 when ipa is in a window the cell
+ * maps, which another cell's commit was remapping at that moment and which
+ * is back by now (docs/m3.md 4), so that the load runs again in the cell.
+ * -1 when it is not. */
+int64_t space_load(struct cell* c, uint64_t ipa);
 
 /* Unmaps every window the capability in slot cap_index of c mapped (for
  * CAP_DROP), or every window of c (when it is done). Writes through them

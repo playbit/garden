@@ -19,8 +19,9 @@ struct vm {
 
 enum vm_exit_kind {
     VM_EXIT_MMIO,         /* a load or store, decoded, to an IPA with no memory behind it */
-                          /* that the guest may access that way: the host completes it */
-                          /* with what sv did, and the guest goes on after it */
+                          /* that the guest may access that way: the host completes it, */
+                          /* a store dropped and a load zero, and the guest goes on */
+                          /* after it, unless vm_access_again says otherwise */
     VM_EXIT_FAULT,        /* a data abort the host could not decode, to such an IPA: the */
                           /* instruction runs again when the vCPU is run */
     VM_EXIT_INTR,         /* interrupted by a signal; run again */
@@ -33,7 +34,6 @@ struct vm_exit {
     uint64_t          addr;     /* MMIO, FAULT: the IPA */
     uint32_t          len;      /* MMIO: width in bytes, 1 to 8 */
     uint32_t          is_write; /* MMIO, FAULT: 1 for a store, 0 for a load */
-    uint8_t           data[8];  /* MMIO store: the bytes stored, len of them, in memory order */
 };
 
 /* The VM, with a data abort the host cannot decode reported as VM_EXIT_FAULT. */
@@ -63,16 +63,18 @@ int64_t vm_destroy(struct vm* vm);
 int64_t vm_set_entry(struct vm* vm, uint64_t pc, uint64_t x0);
 /* The next vm_run returns at once with VM_EXIT_INTR, whether the vCPU is
  * running or about to: with a signal to its thread, how a running cell is
- * stopped (docs/m6.md 5). Cleared by vm_vcpu_reset. */
+ * stopped (docs/m6.md 5). It stays so for the VM's life. Not called while
+ * vm_access_again runs, which uses the same field of the host's record. */
 void vm_kick(struct vm* vm);
-/* Runs the vCPU until it exits and describes the exit. MMIO loads read as
- * zero (M0 policy: docs/project.md section 4, step 7) unless vm_load_reply says
- * otherwise before the next run; an MMIO store's bytes are in the exit,
- * for the caller to store where it decides. */
+/* Runs the vCPU until it exits and describes the exit. An MMIO load reads
+ * as zero (M0 policy: docs/project.md section 4, step 7) and an MMIO store
+ * is dropped, unless vm_access_again is called before the next run. */
 void vm_run(struct vm* vm, struct vm_exit* exit);
-/* After a VM_EXIT_MMIO load: the len bytes (the exit's len) the load
- * completes with when the vCPU runs next, in memory order. */
-void vm_load_reply(struct vm* vm, const uint8_t* data, uint32_t len);
+/* After a VM_EXIT_MMIO, before the vCPU is run again: the access is not
+ * completed. The vCPU's registers are as they were before the instruction,
+ * which runs again when the vCPU is run next, as after a VM_EXIT_FAULT:
+ * for the caller that gave the IPA memory meanwhile (docs/m3.md 4). */
+int64_t vm_access_again(struct vm* vm);
 /* pc, x0..x30, sp_el1 and pstate to stderr. */
 void vm_dump_regs(struct vm* vm);
 

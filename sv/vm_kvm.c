@@ -5,7 +5,8 @@
  * (Documentation/virt/kvm/api.rst) sections KVM_CREATE_VM (arm64 IPA size),
  * KVM_SET_USER_MEMORY_REGION, KVM_ENABLE_CAP, KVM_ARM_PREFERRED_TARGET,
  * KVM_ARM_VCPU_INIT, KVM_SET_ONE_REG (arm64 core register ids), KVM_RUN and
- * "The kvm_run structure" (KVM_EXIT_MMIO, KVM_EXIT_ARM_NISV).
+ * "The kvm_run structure" (immediate_exit, KVM_EXIT_MMIO and the note after
+ * it on when such an exit's operation is complete, KVM_EXIT_ARM_NISV).
  */
 #include "sv/vm.h"
 
@@ -331,9 +332,7 @@ void vm_run(struct vm* vm, struct vm_exit* exit) {
             exit->addr = run->mmio.phys_addr;
             exit->len = run->mmio.len;
             exit->is_write = run->mmio.is_write;
-            if (run->mmio.is_write) {
-                memcpy(exit->data, run->mmio.data, sizeof exit->data);
-            } else {
+            if (!run->mmio.is_write) {
                 memset(run->mmio.data, 0, sizeof run->mmio.data); /* loads read as zero */
             }
             return;
@@ -372,15 +371,80 @@ void vm_run(struct vm* vm, struct vm_exit* exit) {
     }
 }
 
-void vm_load_reply(struct vm* vm, const uint8_t* data, uint32_t len) {
+/* The registers the host changes when it completes a decoded access: the
+ * PC and PSTATE, which it steps past the instruction (PSTATE's SS and
+ * BTYPE cleared), and for a load the general register loaded, one of x0 to
+ * x30 that the exit does not name. */
+#define AGAIN_REGS_STORE 2u
+#define AGAIN_REGS_LOAD  (2u + 31u)
+
+static uint64_t again_reg_id(uint32_t i) {
+    switch (i) {
+        case 0:  return KVM_REG_ARM_CORE_PC;
+        case 1:  return KVM_REG_ARM_CORE_PSTATE;
+        default: return KVM_REG_ARM_CORE_X(i - 2);
+    }
+}
+
+/* api.rst 5, the note after KVM_EXIT_MMIO: the operation is complete and
+ * the guest's state consistent only once KVM_RUN is entered again, and an
+ * entry with immediate_exit set completes it without running an
+ * instruction. The document names no way to have the host leave the
+ * instruction to run again: what it offers, an external abort injected by
+ * KVM_SET_VCPU_EVENTS, gives the cell that abort in the access's place.
+ * (This host decides by reading exit_reason back from the record it
+ * shares with sv, arch/arm64/kvm/arm.c, so another value written there
+ * would do it; nothing says that holds, and on a host where it did not
+ * the instruction would be skipped and a store lost without a sign.) So sv
+ * reads the registers the completion changes, has the host complete the
+ * access (a store goes nowhere, a load puts zero in its register), and
+ * writes them back, the PC at the instruction again. The host steps the PC
+ * in that entry and not at the exit (arch/arm64/kvm/mmio.c,
+ * kvm_handle_mmio_return, called at the top of KVM_RUN, and arm.c's "PC
+ * adjustment" before it returns), which the document does not say: the PC
+ * read after is checked against the one read before, so that a host that
+ * stepped it earlier is refused and not run from the wrong instruction. */
+int64_t vm_access_again(struct vm* vm) {
     struct kvm_run* run = vm->run;
-    if (run->exit_reason != KVM_EXIT_MMIO || run->mmio.is_write || len != run->mmio.len
-        || len > sizeof run->mmio.data)
-    {
-        print_str(SV_STDERR, "sv: bug: a load reply to an exit that was not that load\n");
+    if (run->exit_reason != KVM_EXIT_MMIO) {
+        print_str(SV_STDERR, "sv: bug: an access to run again after an exit that was none\n");
         linux_exit_group(2);
     }
-    memcpy(run->mmio.data, data, len); /* KVM_RUN completes the load with these */
+    uint64_t regs[AGAIN_REGS_LOAD];
+    uint32_t count = run->mmio.is_write ? AGAIN_REGS_STORE : AGAIN_REGS_LOAD;
+    for (uint32_t i = 0; i < count; i++) {
+        int64_t r = get_reg(vm, again_reg_id(i), &regs[i]);
+        if (r < 0) {
+            fail("KVM_GET_ONE_REG before an access runs again", r);
+            return -1;
+        }
+    }
+    uint8_t kicked = run->immediate_exit; /* vm_kick's, kept: the next vm_run sees it */
+    run->immediate_exit = 1;
+    int64_t r = linux_ioctl(vm->vcpu_fd, KVM_RUN, 0);
+    run->immediate_exit = kicked;
+    if (r != -LINUX_EINTR) {
+        fail("KVM_RUN to complete an access", r);
+        return -1;
+    }
+    uint64_t pc = 0;
+    r = get_reg(vm, KVM_REG_ARM_CORE_PC, &pc);
+    if (r < 0) {
+        fail("KVM_GET_ONE_REG pc", r);
+        return -1;
+    }
+    if (pc == regs[0]) {
+        print_str(SV_STDERR, "sv: the host did not step the pc when it completed an access\n");
+        return -1;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        r = set_reg(vm, again_reg_id(i), regs[i]);
+        if (r < 0) {
+            fail("KVM_SET_ONE_REG before an access runs again", r);
+            return -1;
+        }
+    }
+    return 0;
 }
 
 static void dump_one(struct vm* vm, const char* name, uint64_t id) {

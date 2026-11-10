@@ -55,8 +55,8 @@ static void map_blocks(uint64_t first, uint64_t count) {
 /* A header word as it is now. An atomic load: the loads of two words stay
  * in the order written here, against another cell's stores to them, and a
  * word is read whole, also when the load exits because another cell's
- * commit is remapping this cell's window and sv completes it (sv/space.c,
- * space_load: one load of the word). */
+ * commit is remapping this cell's window: it runs again here once the
+ * window is back (docs/m3.md 4). */
 static uint64_t load(const uint64_t* word) {
     return __atomic_load_n(word, __ATOMIC_SEQ_CST);
 }
