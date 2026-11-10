@@ -95,7 +95,20 @@ int64_t cell_msg_send(
     const int64_t* handles,
     uint64_t       count,
     uint32_t       flags);
-void    cell_msg_recv(int64_t endpoint, uint64_t credits);
+void cell_msg_recv(int64_t endpoint, uint64_t credits);
+/* cell_msg_send and cell_wait in one doorbell (docs/mailbox.md 3), for a
+ * cell that sends and then waits for the answer: one exit where the two
+ * calls are two. The send's result, as cell_msg_send's. After a send that
+ * completed or is pending, at least one event is unread, as after
+ * cell_wait; after a refused send the cell did not wait, and there may be
+ * none. */
+int64_t cell_msg_send_wait(
+    int64_t        endpoint,
+    const void*    payload,
+    uint64_t       size,
+    const int64_t* handles,
+    uint64_t       count,
+    uint32_t       flags);
 int64_t cell_cap_clone(int64_t handle, uint32_t rights);
 int64_t cell_cap_drop(int64_t handle);
 /* SPAWN (docs/mailbox.md 6): a cell from this image running cell_main
@@ -109,7 +122,11 @@ int64_t cell_spawn(
  * cell_event_next: the oldest unread event, or NULL. cell_event_done:
  * releases the oldest unread event, so that sv may reuse its page; the
  * pointer from cell_event_next is dead after it. cell_wait: stops the cell
- * until at least one unread event exists and returns how many there are.
+ * until at least one unread event exists and returns how many there are;
+ * 0, without stopping, when the latest MSG_SEND the program pushed into
+ * the same doorbell was refused, if sv drained the two together, which a
+ * fault it resolves between the push and the call prevents (cell/sys.h,
+ * SYS_OP_WAIT); cell_msg_send_wait leaves no room for one.
  * cell_event_wait: the oldest unread event, waiting for one if needed. */
 const struct sys_event* cell_event_next(void);
 void                    cell_event_done(void);

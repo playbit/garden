@@ -3,10 +3,13 @@
  * capability to ping's Memory object, a clone that moved, and a 16-byte
  * greeting. pong maps the object, verifies the pattern, replies with one
  * byte. Then it replies one byte to every message until a zero-length
- * one, and exits 0: standing on the Channel until a message's byte is 'c',
- * from which it pulls instead, a MSG_RECV of one credit pushed before each
- * WAIT and flushed by its doorbell (docs/mailbox.md 4), so that the pull
- * costs no exit, which sv's summary shows. While ping fills its object,
+ * one, and exits 0: to a 'b' with the reply and the WAIT for the next
+ * message in one doorbell (cell_msg_send_wait, docs/mailbox.md 3), so that
+ * a round is one exit a side where it is two; standing on the Channel
+ * until a message's byte is 'c', from which it pulls instead, a MSG_RECV
+ * of one credit pushed before each WAIT and flushed by its doorbell
+ * (docs/mailbox.md 4), so that the pull costs no exit. sv's summary shows
+ * both. While ping fills its object,
  * pong is inside WAIT and is not run: its exit count shows that too.
  * ping's last message, the zero-length one, is read after ping has
  * exited: what is queued is delivered after the last sender is gone. */
@@ -67,19 +70,22 @@ void cell_main(const struct sys_boot_info* boot) {
         if (counted) {
             cell_msg_recv(ep, 1); /* flushed by the WAIT's doorbell */
         }
-        e = cell_event_wait();
+        e = cell_event_wait(); /* no WAIT of its own after a batched reply */
         if (e->kind != SYS_EVENT_MESSAGE) {
             fail("an event that is not a message");
         }
         uint32_t size = e->size;
-        if (size != 0 && e->payload[0] == 'c') {
+        uint8_t  how = size == 0 ? 0 : e->payload[0];
+        if (how == 'c') {
             counted = 1;
         }
         cell_event_done();
         if (size == 0) {
             break; /* ping is done */
         }
-        if (cell_msg_send(ep, "p", 1, NULL, 0, 0) != 0) {
+        int64_t sent = how == 'b' ? cell_msg_send_wait(ep, "p", 1, NULL, 0, 0)
+                                  : cell_msg_send(ep, "p", 1, NULL, 0, 0);
+        if (sent != 0) {
             fail("reply in the loop");
         }
     }

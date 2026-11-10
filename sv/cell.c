@@ -190,6 +190,7 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->stopping = 0;
     c->pending = 0;
     c->pull_refused = 0;
+    c->send_refused = 0;
     c->note_head = 0;
     c->note_count = 0;
     c->client = 0;
@@ -1483,7 +1484,13 @@ void cell_frame(struct cell* c, uint64_t frame, uint64_t when_ns) {
  * its result, and a cell parked on a pull it never made would never
  * wake; back in the cell, the runtime's check of its pushed pulls' results
  * at the doorbell's return, or of the WAIT's own result, ends the cell
- * with a fault record. A bad argument: the error. */
+ * with a fault record. And unless the latest MSG_SEND of this doorbell was
+ * refused, after which a WAIT on an empty CQ completes with 0
+ * (docs/mailbox.md 3, Decision 19 of docs/mailbox.md 13): a cell that
+ * sends and waits for the answer in one doorbell sent nothing, and would
+ * wait for an answer nobody owes it; the refusal is in the send's slot. A refused pull comes
+ * first: it is a bug in the program, a refused send is not. A bad
+ * argument: the error. */
 static int64_t op_wait(struct cell* c, const struct sys_slot* s, volatile struct sys_slot* slot) {
     if ((s->a | s->b | s->c | s->d | s->e | s->f) != 0) {
         return SYS_E_INVALID;
@@ -1492,6 +1499,10 @@ static int64_t op_wait(struct cell* c, const struct sys_slot* s, volatile struct
     if (unread == 0) {
         if (c->pull_refused) {
             slot->result = SYS_E_INVALID;
+            return 1;
+        }
+        if (c->send_refused) {
+            slot->result = 0;
             return 1;
         }
         c->state = CELL_WAITING;
@@ -1890,6 +1901,7 @@ static void serve(struct cell* c) {
     }
     deliver(c); /* the cell may have released CQ entries since its last doorbell */
     c->pull_refused = 0;
+    c->send_refused = 0;
     uint32_t pos = c->ring_tail;
     uint32_t n = head >= pos ? head - pos : head + SYS_RING_SLOT_COUNT - pos;
     for (uint32_t i = 0; i < n; i++) {
@@ -1916,6 +1928,11 @@ static void serve(struct cell* c) {
             slot->result = dispatch(c, &s);
             if (s.op == SYS_OP_MSG_RECV && slot->result < 0 && slot->result != SYS_E_CLOSED) {
                 c->pull_refused = 1; /* a WAIT after it in this doorbell does not park (op_wait) */
+            }
+            if (s.op == SYS_OP_MSG_SEND) {
+                /* Nor after this one refused; a send taken after it and
+                 * before the WAIT has the cell wait again (op_wait). */
+                c->send_refused = slot->result < 0;
             }
         }
         pos = ring_next(pos);

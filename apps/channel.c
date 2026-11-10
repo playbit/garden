@@ -9,7 +9,8 @@
  * slot, mapped and read; the refusals of MSG_SEND and MSG_RECV; closing
  * by drop both ways, the queue drained after the close and then CLOSED, a
  * pull on the closed direction answered with CLOSED, and a pending
- * sender's CLOSED with its seq; a rendezvous with a taker waiting; the
+ * sender's CLOSED with its seq; a rendezvous with a taker waiting; a send
+ * and its WAIT in one doorbell, which a refused send does not wait in; the
  * bound on pending sends and the 129 CLOSED events their discard owes;
  * and CAP_DROP. With a boot Channel it knocks on it last, so beside
  * apps/wait it also shows a message waking another cell. */
@@ -255,6 +256,58 @@ static void closing(void) {
     SAY("channel: a rendezvous send with a taker waiting completes at once\n");
 }
 
+/* A send and the WAIT for its answer in one doorbell (cell_msg_send_wait,
+ * docs/mailbox.md 3). After a refused send the cell does not wait: with
+ * nothing on its CQ and nobody else to send, a WAIT here would end the run
+ * as a deadlock. */
+static void send_and_wait(void) {
+    int64_t w1;
+    int64_t w0 = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &w1);
+    EXPECT(w0 > 0 && w1 > 0, "a Channel to send and wait on");
+    EXPECT(cell_msg_send_wait(w0, "w", 1, NULL, 0, 0) == 0, "a send and its WAIT");
+    EXPECT(cell_event_next() != NULL, "the WAIT of a send that completed found no event");
+    byte(w1, 'w', "the message the WAIT found");
+
+    EXPECT(cell_event_next() == NULL, "an event before the refused sends");
+    EXPECT(
+        cell_msg_send_wait(w1, "x", 1, NULL, 0, 0) == SYS_E_RIGHTS,
+        "a send on a RECV-only endpoint, with its WAIT");
+    EXPECT(cancel(w1) == 0, "counted with no credit");
+    EXPECT(send(w0, "1", 0) == 0, "a send into the buffer");
+    EXPECT(
+        cell_msg_send_wait(w0, "2", 1, NULL, 0, SYS_MSG_NOW) == SYS_E_FULL,
+        "NOW with the buffer full, with its WAIT");
+    EXPECT(cell_event_next() == NULL, "an event after the refused sends");
+
+    /* A pull, a send and the WAIT in one doorbell: the pull takes 1, which
+     * makes room in the buffer for 2, and the WAIT finds 1. */
+    cell_msg_recv(w1, 1);
+    EXPECT(cell_msg_send_wait(w0, "2", 1, NULL, 0, 0) == 0, "a pull, a send and the WAIT");
+    byte(w1, '1', "message 1, taken by the pushed pull");
+    EXPECT(pull(w1, 1) == 0, "the pull for 2");
+    byte(w1, '2', "message 2");
+
+    EXPECT(cell_cap_drop(w1) == 0, "dropping the last RECV");
+    EXPECT(
+        cell_msg_send_wait(w0, "3", 1, NULL, 0, 0) == SYS_E_CLOSED,
+        "a send with no receiver, with its WAIT");
+    /* A refused send the program pushed itself, then cell_wait: 0, and
+     * the cell is not ended for it. */
+    hcall_push(SYS_OP_MSG_SEND, (uint64_t)w0, (uint64_t)(uintptr_t)"5", 1, 0, 0, 0);
+    EXPECT(cell_wait() == 0, "cell_wait behind a refused send pushed by hand");
+
+    /* A ring with room for one slot more: what was pushed is flushed
+     * first, so that the send and its WAIT still share a doorbell. */
+    for (uint32_t i = 0; i < SYS_RING_SLOT_COUNT - 2; i++) {
+        hcall_push(SYS_OP_NOP, 0, 0, 0, 0, 0, 0);
+    }
+    EXPECT(
+        cell_msg_send_wait(w0, "4", 1, NULL, 0, 0) == SYS_E_CLOSED,
+        "a refused send and its WAIT behind a ring nearly full");
+    EXPECT(cell_cap_drop(w0) == 0, "dropping the last SEND");
+    SAY("channel: a send and its WAIT in one doorbell; a refused send does not wait\n");
+}
+
 void cell_main(const struct sys_boot_info* boot) {
     int64_t b;
     int64_t a = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &b);
@@ -275,6 +328,7 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     int64_t got = clone_moves(a, b, mem, p);
     closing();
+    send_and_wait();
     pending_bound();
 
     /* CAP_DROP retires the slot: the handle is dead for every later use. */

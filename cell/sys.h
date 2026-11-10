@@ -468,17 +468,27 @@
                                   /* (docs/mailbox.md 3), or SYS_E_FULL,       */
                                   /* SYS_E_CLOSED, SYS_E_RIGHTS, SYS_E_BOUNDS. */
 #define SYS_OP_WAIT 9             /* no args. result = the number of unread    */
-                                  /* events on the CQ, at least 1. The one op  */
-                                  /* that does not complete inside the         */
-                                  /* doorbell: with the CQ empty the cell      */
-                                  /* stops with its tail at this slot, and     */
-                                  /* when sv appends an event it sets the      */
-                                  /* result, serves the slots after this one   */
-                                  /* and resumes the cell. SYS_E_INVALID, at   */
-                                  /* once, when a MSG_RECV of the same doorbell*/
-                                  /* was refused with other than SYS_E_CLOSED  */
-                                  /* and the CQ is empty: a pushed pull's      */
-                                  /* refusal (docs/mailbox.md 4).              */
+                                  /* events on the CQ, at least 1 but for the  */
+                                  /* one case below. The one op that does not  */
+                                  /* complete inside the doorbell: with the CQ */
+                                  /* empty the cell stops with its tail at     */
+                                  /* this slot, and when sv appends an event   */
+                                  /* it sets the result, serves the slots      */
+                                  /* after this one and resumes the cell.      */
+                                  /* SYS_E_INVALID, at once, when a MSG_RECV   */
+                                  /* of the same doorbell was refused with     */
+                                  /* other than SYS_E_CLOSED and the CQ is     */
+                                  /* empty: a pushed pull's refusal            */
+                                  /* (docs/mailbox.md 4). 0, at once, when the */
+                                  /* latest MSG_SEND before it in the same     */
+                                  /* doorbell was refused and the CQ is empty: */
+                                  /* nothing was sent, so the cell does not    */
+                                  /* wait for its answer (docs/mailbox.md 3).  */
+                                  /* The same doorbell, in both: slots sv      */
+                                  /* drains together. sv also drains what is   */
+                                  /* pending when the cell leaves for another  */
+                                  /* reason, a first store to a space window,  */
+                                  /* and a slot served then is not the WAIT's. */
 #define SYS_OP_CAP_DROP 10        /* a = handle. result = 0; the slot's        */
                                   /* generation is retired and the handle is   */
                                   /* invalid from now on. Every mapping made   */

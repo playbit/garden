@@ -225,6 +225,49 @@ sequenceDiagram
   once, else `SYS_E_FULL` without queuing anything. It is what `select`
   on a send needs: a case that completes now or is not taken; on a
   rendezvous it succeeds exactly when a receiver is waiting with room.
+- **A send and the `WAIT` for its answer share a doorbell.** A cell that
+  sends and then waits rings twice, for its `MSG_SEND` and for its
+  `WAIT`. Pushed as two slots and rung once (`cell_msg_send_wait`,
+  section 9) they are one exit, with no new op: `sv` serves the slots in
+  order under its lock, so the message is sent before the cell waits.
+  Two cells that answer each other this way make a round trip in two
+  exits, the fewest there are, since every transfer between cells leaves
+  through `sv`. One answer of `WAIT` makes it safe: a `WAIT` whose
+  doorbell's latest `MSG_SEND` before it was refused, with the CQ empty,
+  completes at once with 0 instead of parking, since the cell sent
+  nothing and would wait for an answer nobody owes it; the refusal is
+  the send's result, which the runtime returns. The latest, so that a
+  refused send pushed ahead of the pair does not keep a pair whose own
+  send was taken from waiting. A pending send is not a refusal: its
+  `WAIT` waits, for the TAKEN or for whatever comes first. The runtime's
+  `cell_wait` returns that 0 to a program that pushed the send itself,
+  when `sv` drained the two together: `sv` also drains what is pending
+  when a cell leaves for another reason, a first store to a space window
+  among them, and a send or a pull served then is not the `WAIT`'s, which
+  parks. `cell_msg_send_wait` touches nothing between its two slots, so
+  the pair is always one drain; a pull pushed long before its `WAIT` has
+  had this limit since B2. A pull pushed before the two
+  (`cell_msg_recv`, section 4) goes out with them. What it saves is in
+  docs/measurements.md, "a send and its WAIT in one doorbell": the exits
+  of a round trip halve, and on the nested Mac the time falls by a few
+  percent only, because the two exits saved ran while the other cell
+  worked on another CPU.
+
+```mermaid
+sequenceDiagram
+  participant A as cell A
+  participant S as sv, under the lock
+  participant B as cell B
+  A->>S: MSG_SEND on F#59; WAIT, one doorbell
+  S->>B: the message into B's CQ#59; B's WAIT completes
+  Note over A: A's CQ is empty: A sleeps in its WAIT
+  B->>S: MSG_SEND on E, the answer#59; WAIT, one doorbell
+  S->>A: the answer into A's CQ#59; A's WAIT completes
+  Note over B: B sleeps in its WAIT until the next message
+  A->>S: MSG_SEND on a RECV-only endpoint#59; WAIT, one doorbell
+  S-->>A: SYS_E_RIGHTS in the send's slot#59; the WAIT completes with 0, A does not sleep
+```
+
 - **A pending send is bounded.** A cell may have at most
   `SYS_SENDS_PENDING_MAX` sends pending, counting the TAKEN and CLOSED
   events they will produce until those are on its CQ; a send that would
@@ -285,7 +328,8 @@ sequenceDiagram
   flushed by the next `cell_wait` is one doorbell with the `WAIT`: `sv`
   serves the pull, delivers what it can take, and the `WAIT` after it
   finds the event. This is the way around the op per message the plan
-  feared; `WAIT` itself is unchanged but for one answer: a `WAIT` in the
+  feared; `WAIT` itself is unchanged but for two answers, section 3's
+  after a refused send and this one: a `WAIT` in the
   same doorbell as a `MSG_RECV` refused with other than `SYS_E_CLOSED`,
   with the CQ empty, completes with `SYS_E_INVALID` instead of parking,
   since nobody reads a pushed pull's result and a cell parked on a pull
@@ -579,7 +623,9 @@ flowchart TB
 
 - **`cell/cell.h`, `cell/hcall.c`:** `cell_channel_create(depth,
   rights0, rights1, &h1)`; `cell_msg_send(endpoint, payload, size,
-  handles, count, flags)`; `cell_msg_recv(endpoint, credits)`, which
+  handles, count, flags)`; `cell_msg_send_wait` with the same
+  arguments, that send and a `cell_wait` in one doorbell (section 3);
+  `cell_msg_recv(endpoint, credits)`, which
   pushes the `MSG_RECV` with `hcall_push` and lets the next `cell_wait`
   flush it; `cell_cap_clone(handle, rights)`; `cell_spawn(entry, payload,
   size, handles, count)`. Events are read as today, `e->caps[0]` where
@@ -644,10 +690,13 @@ After, in the "lang B2" section of docs/measurements.md:
    events from one `WAIT` in send order; closing by drop: the last SEND
    dropped, the queue drained, then the pull's `SYS_E_CLOSED` and the
    CLOSED event for the credit left; the last RECV dropped, the pending
-   sender's CLOSED with the seq; the knock on the boot Channel when it has
+   sender's CLOSED with the seq; a send and its `WAIT` in one doorbell,
+   and three refused sends whose `WAIT` does not park (section 3, since
+   2026-11-10); the knock on the boot Channel when it has
    one, waking `apps/wait`.
 2. **`apps/ping` and `apps/pong`** on the mailbox API: the pattern through
-   a READ clone, 1,000 round trips standing and 1,000 counted, both
+   a READ clone, 1,000 round trips standing, 1,000 with the send and the
+   `WAIT` in one doorbell (since 2026-11-10) and 1,000 counted, each
    printed; `pong` reads `ping`'s last message after `ping` exited.
 3. **`apps/readonly`** gets its READ-only handle from `CAP_CLONE`, writes
    through it, and the run ends with the fault record as today.
@@ -790,3 +839,13 @@ comment at the place in the code.
     parked in it keeping the run from the deadlock report and the room
     check of a cell that takes its own message, so none of the three
     waits on a person.
+19. **A send and its `WAIT` share a doorbell with no new op, and a `WAIT`
+    whose doorbell's latest send was refused does not park** (section
+    3), settled 2026-11-10 with Rasmus. (A call op in the style of
+    seL4's, the callee run at once and the caller resumed by its reply,
+    was prototyped and measured the same day and dropped: where it was
+    faster than this, the gain came from which host thread ran the
+    callee, which needs no op, and a call is a cell blocking on another
+    cell, which docs/concurrency.md 1 rules out. A `WAIT` that parked
+    after a refused send was the other choice: every caller would then
+    need two doorbells whenever a send can be refused, which is always.)

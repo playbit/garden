@@ -157,6 +157,44 @@ int64_t cell_msg_send(
         0);
 }
 
+/* Two slots and one doorbell: sv serves them in order under its lock, so
+ * the message is sent before the cell waits, and a WAIT after a refused
+ * send completes at once with 0 (cell/sys.h, SYS_OP_WAIT). Both slots go
+ * in the same doorbell or that rule would not see the send: slots pushed
+ * before are flushed first when the ring has no room for two more. */
+int64_t cell_msg_send_wait(
+    int64_t        endpoint,
+    const void*    payload,
+    uint64_t       size,
+    const int64_t* handles,
+    uint64_t       count,
+    uint32_t       flags) {
+    uint32_t head = ring->head;
+    uint32_t tail = ring->tail;
+    cell_assert(head < SYS_RING_SLOT_COUNT);
+    cell_assert(tail < SYS_RING_SLOT_COUNT);
+    uint32_t pending = head >= tail ? head - tail : head + SYS_RING_SLOT_COUNT - tail;
+    if (pending + 2 > SYS_RING_SLOT_COUNT - 1) {
+        hcall_flush();
+    }
+    uint32_t send = ring_enqueue(
+        SYS_OP_MSG_SEND,
+        (uint64_t)endpoint,
+        (uint64_t)(uintptr_t)payload,
+        size,
+        count == 0 ? 0 : (uint64_t)(uintptr_t)handles,
+        count,
+        0);
+    ring->slots[send].flags = flags; /* before the doorbell: sv reads the slot then */
+    uint32_t wait = ring_enqueue(SYS_OP_WAIT, 0, 0, 0, 0, 0, 0);
+    ring_doorbell();
+    cell_assert(ring->tail == ring->head); /* sv drained everything */
+    int64_t sent = ring->slots[send].result;
+    int64_t unread = ring->slots[wait].result;
+    cell_assert(sent < 0 ? unread >= 0 : unread > 0); /* it waited unless this send was refused */
+    return sent;
+}
+
 void cell_msg_recv(int64_t endpoint, uint64_t credits) {
     cell_assert(pull_count < SYS_CQ_ENTRIES);
     uint32_t pos = ring_enqueue(SYS_OP_MSG_RECV, (uint64_t)endpoint, credits, 0, 0, 0, 0);
@@ -212,14 +250,21 @@ void cell_event_done(void) {
     ring->cq_tail = ring->cq_tail + 1;
 }
 
+/* sv completes a WAIT with an event to show, or with 0 when the program
+ * pushed a MSG_SEND into this doorbell and it was refused (cell/sys.h,
+ * SYS_OP_WAIT): the caller's to tell apart. A refused pull pushed by other
+ * means than cell_msg_recv is SYS_E_INVALID and ends the cell here. */
 int64_t cell_wait(void) {
     int64_t n = hcall(SYS_OP_WAIT, 0, 0, 0, 0, 0, 0);
-    cell_assert(n > 0); /* sv completes a WAIT only with an event to show */
+    cell_assert(n >= 0);
     return n;
 }
 
 const struct sys_event* cell_event_wait(void) {
-    for (;;) { /* Bound: a WAIT completes with an event; the runtime may take it */
+    /* Bound: a WAIT completes with an event, which the runtime may take,
+     * or once with 0 behind a refused send the program pushed, after which
+     * the next doorbell is the WAIT's alone. */
+    for (;;) {
         const struct sys_event* e = cell_event_next();
         if (e != NULL) {
             return e;
