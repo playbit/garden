@@ -24,7 +24,7 @@ listfiles() {
     grep -F ': unspecified' | cut -d: -f1 | sort -u
 }
 
-clang-format \
+[ -n "${NO_CLANG_FMT:-}" ] || clang-format \
     --Werror \
     --style=file:tools/clang-format.yaml \
     -i \
@@ -34,6 +34,7 @@ clang-format \
 # .g files take their canonical rendering (docs/lang.md 2, "Syntax"), except
 # the compiler's tests and the editor syntax's test, whose shapes are the
 # point.
+[ -z "${NO_GLANG_FMT:-}" ] || exit 0
 dry=0
 verbose=0
 for arg in "$@"; do

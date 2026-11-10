@@ -78,6 +78,24 @@ compile() {
   $CC $1 -c "$2" -o "$3"
 }
 
+_format_c() {
+  # Run clang-format when available and source is managed by git.
+  # Note: check .git as any file, not just dir, to support worktrees.
+  [ -e .git ] && command -v clang-format >/dev/null && {
+    _begin "tools/format.sh (.c, .h)"
+    NO_GLANG_FMT=1 bash tools/format.sh
+    _end
+  }
+}
+
+_format_g() {
+  [ -e .git ] && command -v clang-format >/dev/null && {
+    _begin "tools/format.sh (.g)"
+    NO_CLANG_FMT=1 bash tools/format.sh
+    _end
+  }
+}
+
 # ---- the cell runtime and the apps: the steps both forms share -----------
 # The runtime is built with -mgeneral-regs-only (no FP/SIMD in the runtime,
 # AGENTS.md section 5); apps are not, they may use SIMD. lib/ is code built
@@ -201,16 +219,10 @@ if [ -f .clangd ]; then
   }
 fi
 
-# ---- format code ---------------------------------------------------------
-# Run clang-format when available and source is managed by git.
-# Note: check .git as any file, not just dir, to support worktrees.
-[ -e .git ] && command -v clang-format >/dev/null && {
-  _begin "tools/format.sh"
-  bash tools/format.sh
-  _end
-}
+# ---- format C code --------------------------------------------------------
+_format_c
 
-# ---- the app language ----------------------------------------------------
+# ---- the app language -----------------------------------------------------
 # lang/ is a Mac tool on the host's libc (docs/lang_plan.md 1): the host
 # clang, ASan and UBSan on, and its tests on every build, so that a compiler
 # that fails them builds nothing. Built before the formatter, which uses it
@@ -224,6 +236,10 @@ $CC -std=c11 -O1 -g -Wall -Wextra -Werror \
   -I. $(ls lang/*.c) -o _build/lang
 _end "built _build/lang ($(_filesize _build/lang))"
 
+# ---- format G code --------------------------------------------------------
+_format_g
+
+# ---- run glang tests ------------------------------------------------------
 _begin "test _build/lang"
 CELL_CC="$CC $CELL_TARGET $COMMON" lang/test.sh
 _end
