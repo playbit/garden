@@ -12,6 +12,7 @@
 #include "sv/input_abi.h"
 #include "sv/linux.h"
 #include "sv/mem.h"
+#include "sv/port.h"
 #include "sv/print.h"
 #include "sv/sv.h"
 
@@ -123,38 +124,31 @@ static void look(uint32_t i) {
 }
 
 /* The port of the console device vzrun writes the Mac's events to, if
- * there is one: /dev/vport<n>p0, where n is the virtio device's index
- * among every virtio device of the guest, so the first ten are tried.
- * It is a keyboard and a pointer in one, the pointer's axes 0..32767. */
+ * there is one: port 0 (sv/port.h, port_node_open). It is a keyboard and
+ * a pointer in one, the pointer's axes 0..32767. */
 static void look_port(void) {
-    for (uint32_t i = 0; i < 10 && count < INPUT_DEVICES_MAX;
-         i++) { /* Bound: virtio devices 0 to 9 */
-        char path[] = "/dev/vport0p0";
-        path[sizeof path - 4] = (char)('0' + i);
-        int64_t fd = linux_openat(
-            LINUX_AT_FDCWD, path, LINUX_O_RDONLY | LINUX_O_NONBLOCK | LINUX_O_CLOEXEC);
-        if (fd == -LINUX_ENOENT || fd == -LINUX_ENXIO) {
-            continue; /* no such device, or the serial console's own port, which is hvc0's */
-        }
-        if (fd < 0) {
-            sv_die("input: cannot open the console port");
-        }
-        struct device* d = &devices[count];
-        memset(d, 0, sizeof *d);
-        d->fd = fd;
-        d->port = 1;
-        d->has_abs = 1;
-        d->x.maximum = 32767;
-        d->y.maximum = 32767;
-        print_str(SV_STDERR, "sv: input: ");
-        print_str(SV_STDERR, path + 5);
-        print_str(SV_STDERR, ": the Mac's keyboard and pointer, over the console port\n");
-        keyboard = 1;
-        pointer = 1;
-        count++;
-        sv_watch(fd);
+    char path[PORT_NODE_SIZE];
+    if (count >= INPUT_DEVICES_MAX) {
         return;
     }
+    int64_t fd = port_node_open(0, LINUX_O_RDONLY, path);
+    if (fd < 0) {
+        return;
+    }
+    struct device* d = &devices[count];
+    memset(d, 0, sizeof *d);
+    d->fd = fd;
+    d->port = 1;
+    d->has_abs = 1;
+    d->x.maximum = 32767;
+    d->y.maximum = 32767;
+    print_str(SV_STDERR, "sv: input: ");
+    print_str(SV_STDERR, path + 5);
+    print_str(SV_STDERR, ": the Mac's keyboard and pointer, over the console port\n");
+    keyboard = 1;
+    pointer = 1;
+    count++;
+    sv_watch(fd);
 }
 
 /* Every node not looked at yet; the scan's timer is stopped once both

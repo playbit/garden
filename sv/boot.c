@@ -539,19 +539,16 @@ static void put_word(char* out, const char* key, uint64_t v) {
     out[n] = 0;
 }
 
-/* The environment of the next life into out: this one's, less slot=,
- * restart= and time=, and with restart (slot < 0) less the words of a
- * test run; then time= with the wall clock now when this life had one,
- * so that the clock does not step back by this life's length; restart=1;
- * and slot=<k> for an execve of a slot's sv. */
+/* The environment of the next life into out: this one's, less slot= and
+ * restart=, and with restart (slot < 0) less the words of a test run;
+ * then restart=1; and slot=<k> for an execve of a slot's sv. The wall
+ * clock is the kernel's and goes on through the execve. */
 static void next_env(const char** out, int64_t slot) {
-    static char time_word[32];
     static char slot_word[8];
     uint64_t    n = 0;
     uint64_t    i = 0;
     for (; i < ENV_MAX && env[i] != NULL; i++) {
-        int drop = has_key(env[i], "slot=") || has_key(env[i], "restart=")
-                || has_key(env[i], "time=");
+        int drop = has_key(env[i], "slot=") || has_key(env[i], "restart=");
         for (uint32_t t = 0; slot < 0 && t < TEST_WORDS; t++) {
             drop |= has_key(env[i], test_words[t]);
         }
@@ -561,10 +558,6 @@ static void next_env(const char** out, int64_t slot) {
     }
     if (i == ENV_MAX && env[i] != NULL) {
         power_off("more than 64 words in the environment to carry");
-    }
-    if (word("time=") != NULL) {
-        put_word(time_word, "time=", sv_wall_ns() / 1000000u);
-        out[n++] = time_word;
     }
     out[n++] = "restart=1";
     if (slot >= 0) {

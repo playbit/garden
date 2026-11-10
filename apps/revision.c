@@ -66,8 +66,9 @@ static const struct sys_event* next_message(void) {
     }
 }
 
-/* A message of an 8-byte tag, 8 bytes, and the host's time at the last
- * commit, ns: the clock both cells share (a cell's counter is its own). */
+/* A message of an 8-byte tag, 8 bytes, and the host's monotonic clock at
+ * the last commit, ns: the clock both cells share (a cell's counter is
+ * its own). */
 static uint64_t committed_at;
 
 static void send_word(const char tag[8], uint64_t v) {
@@ -112,7 +113,7 @@ void cell_main(const struct sys_boot_info* boot) {
     EXPECT(cell_kv_close(cell_store()) == 0, "the runtime's mapping closes"); /* ours from here */
     int64_t handle = reopen(id);
     put_round(0);
-    committed_at = cell_time();
+    committed_at = (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
     EXPECT(cell_commit(&handle, 1, 0) > 0, "round 0 commits");
     EXPECT(cell_kv_close(s) == 0, "the store closes after round 0");
     uint8_t msg[24];
@@ -130,7 +131,7 @@ void cell_main(const struct sys_boot_info* boot) {
         memcpy(&ok, e->payload + 8, 8);
         EXPECT(ok == i, "the OK is for this check");
         cell_event_done();
-        committed_at = cell_time();
+        committed_at = (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
         EXPECT(cell_commit(&handle, 1, 0) > 0, "the next round commits"); /* a REVISION */
         EXPECT(cell_kv_close(s) == 0, "the store closes after the round");
     }

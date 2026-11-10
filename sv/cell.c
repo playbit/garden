@@ -15,6 +15,7 @@
 #include "sv/space.h"
 #include "sv/store.h"
 #include "sv/sv.h"
+#include "sv/time.h"
 
 /* "sv: cell N: " and what follows. */
 static void say(const struct cell* c, const char* what) {
@@ -1956,8 +1957,16 @@ static int64_t dispatch(struct cell* c, const struct sys_slot* s) {
             }
             return (int64_t)sv_now_ns();
         case SYS_OP_TIME:
-            if ((s->a | s->b | s->c | s->d | s->e | s->f) != 0) {
+            if ((s->b | s->c | s->d | s->e | s->f) != 0) {
                 return SYS_E_INVALID;
+            }
+            if (s->a != 0) {
+                if (!cell_in_ram(s->a, sizeof(struct sys_zone))) {
+                    return SYS_E_BOUNDS;
+                }
+                struct sys_zone zone;
+                time_zone(&zone);
+                memcpy(cell_ram_at(c, s->a), &zone, sizeof zone);
             }
             return (int64_t)sv_wall_ns();
         case SYS_OP_PANIC:

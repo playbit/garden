@@ -22,12 +22,14 @@
 #define LINUX_NR_write                  64
 #define LINUX_NR_pread64                67
 #define LINUX_NR_pwrite64               68
+#define LINUX_NR_ppoll                  73
 #define LINUX_NR_fsync                  82
 #define LINUX_NR_timerfd_create         85
 #define LINUX_NR_timerfd_settime        86
 #define LINUX_NR_exit                   93
 #define LINUX_NR_exit_group             94
 #define LINUX_NR_futex                  98
+#define LINUX_NR_clock_settime          112
 #define LINUX_NR_clock_gettime          113
 #define LINUX_NR_sched_setscheduler     119
 #define LINUX_NR_sched_get_priority_max 125
@@ -111,6 +113,13 @@ struct linux_timespec { /* struct __kernel_timespec, <linux/time_types.h> */
     int64_t sec;
     int64_t nsec;
 };
+
+struct linux_pollfd { /* struct pollfd, <asm-generic/poll.h> */
+    int32_t fd;
+    int16_t events; /* LINUX_POLLIN */
+    int16_t revents;
+};
+#define LINUX_POLLIN 1 /* <asm-generic/poll.h> */
 
 struct linux_itimerspec { /* struct __kernel_itimerspec, <linux/time_types.h> */
     struct linux_timespec interval;
@@ -221,6 +230,27 @@ static inline int64_t linux_mmap_at(
 
 static inline int64_t linux_clock_gettime(int64_t clock, struct linux_timespec* ts) {
     return linux_call6(LINUX_NR_clock_gettime, clock, (int64_t)(uintptr_t)ts, 0, 0, 0, 0);
+}
+
+/* clock_settime(2): the clock steps to ts; CLOCK_REALTIME needs CAP_SYS_TIME,
+ * which init has. */
+static inline int64_t linux_clock_settime(int64_t clock, const struct linux_timespec* ts) {
+    return linux_call6(LINUX_NR_clock_settime, clock, (int64_t)(uintptr_t)ts, 0, 0, 0, 0);
+}
+
+/* ppoll(2) with no signal mask: waits until a descriptor of fds has one of
+ * its events, or for timeout; with no descriptors, a sleep. The count
+ * ready, 0 at the timeout. */
+static inline int64_t linux_ppoll(
+    struct linux_pollfd* fds, uint64_t count, const struct linux_timespec* timeout) {
+    return linux_call6(
+        LINUX_NR_ppoll,
+        (int64_t)(uintptr_t)fds,
+        (int64_t)count,
+        (int64_t)(uintptr_t)timeout,
+        0,
+        0,
+        0);
 }
 
 /* mount(2): source, target, file system type, flags, type-specific data. */

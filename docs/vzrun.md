@@ -307,3 +307,16 @@ The design and the numbers are in docs/m7.md section 2.
   `dawntest=`, and a file that cannot be written fails the test.
 - **Not yet:** the ring is not served from Dawn. A stream that opens is
   still answered `GPU_GONE_NO_SERVICE`.
+
+## 9) The time port
+
+Port 4 of the console device, `garden-time`, which `vzrun` attaches
+always, so the console device is there with or without a window: `sv`
+asks for the Mac's time and zone on it and `vzrun` answers, and says
+unasked when the Mac woke or its clock or zone changed. The design, the
+record and the test are docs/time.md; `vzrun`'s half is
+tools/vzrun/time.swift. `pause=<seconds>` pauses the VM three seconds
+after the start for that long, which stops the guest's clocks as a
+sleep of the Mac does. Without a window `vzrun` runs the main run loop
+where it ran the main queue alone, since the notifications of a wake
+and of a changed clock or zone are delivered there.

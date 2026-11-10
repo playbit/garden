@@ -253,6 +253,12 @@ anywhere: no packages, no init system, no shell inside the image.
     Image paths go after `--`, which the kernel passes to init verbatim;
     `share=garden` before it makes `sv` mount the share at `/garden` first.
     `sv` opens the store at `/dev/vda` and refuses to run without it.
+    `vzrun` adds `time=host` to the line and always attaches the time
+    port: the guest has no clock that knows the time, so `sv` asks
+    `vzrun` for the Mac's time and zone, steps the kernel's clock to the
+    answer before any cell runs, prints `sv: time: the host's, ...`, and
+    asks again whenever `vzrun` says the Mac woke or its clock or zone
+    changed, and each minute (docs/time.md).
     A line with images is a test run. A line with none boots a **root**
     out of the store's boot space (docs/store.md, "The boot space"): an
     `sv`, an init and the line of hashes init starts the roles from, in
@@ -451,12 +457,21 @@ anywhere: no packages, no init system, no shell inside the image.
   the last block, read from the drive into a unit that becomes its
   shadow, one of block 0 onto its shadow, and a fresh space that maps
   by taking a shadow's unit, a commit whose line says how many blocks
-  were hashed without one, and four blocks read back from the drive).
+  were hashed without one, and four blocks read back from the drive),
+  `apps/time` (the wall clock and the time zone, docs/time.md 7: the
+  clock once a second for twelve seconds as a date in UTC and as the
+  time of day in the Mac's zone, with its offset and name, and a line
+  when the wall clock stepped against the monotonic clock; with
+  `pause=5` before the image `vzrun` pauses the VM three seconds in for
+  five, which stops the guest's clocks as the Mac's sleep does: `sv`
+  says `stepped +5249.989 ms` and the lines go on at the Mac's time;
+  `TZ=Asia/Kolkata ./run.sh ...` shows another zone).
   `name=value` words
   on `run.sh`'s line are `sv`'s options and go before the images, except
   `incognito=1`, which is `vzrun`'s: the store on a copy-on-write clone
   of `_build/store.img` that the run throws away, so that a test leaves
-  the image as it found it (docs/vzrun.md 3), and `display=1` (or
+  the image as it found it (docs/vzrun.md 3), `pause=<seconds>`, the
+  test of `apps/time` above, and `display=1` (or
   `display=<W>x<H>`), also `vzrun`'s: the VM gets a
   display and a window on the Mac, and `sv` puts its first frame up
   (docs/m4.md 2); the window is `vzrun`'s own virtio-gpu device, and the

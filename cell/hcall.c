@@ -279,6 +279,12 @@ uint64_t cell_time(void) {
     return (uint64_t)r;
 }
 
+uint64_t cell_time_zone(struct sys_zone* zone) {
+    int64_t r = hcall(SYS_OP_TIME, (uint64_t)(uintptr_t)zone, 0, 0, 0, 0, 0);
+    cell_assert(r > 0);
+    return (uint64_t)r;
+}
+
 uint64_t cell_ticks(void) {
     uint64_t v;
     __asm__ volatile("isb\n\tmrs %0, cntvct_el0" : "=r"(v) : : "memory");

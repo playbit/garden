@@ -38,9 +38,8 @@ forks, edits both sides, merges both ways and gets one hash again;
 - **The tree is re-chunked after every operation** (decision 5).
 - **Tombstones.** A deletion is an entry that says so, with its clock.
 - **Diff as an iterator, merge as last-writer-wins by clock** (decision 7).
-- **`SYS_OP_TIME`**, the wall clock through the ring (decision 9), with
-  `vzrun` handing the launch time to `sv`, since the Garden kernel has no
-  real-time clock.
+- **`SYS_OP_TIME`**, the wall clock through the ring (decision 9), kept
+  right by a time source (docs/time.md).
 - **Out:** K3's transport and protocol; replica-local entries, whose key
   byte is reserved; compacting tombstones away ("forget"); any resolver
   but last-writer-wins, since the diff iterator is the hook for an app's
@@ -155,8 +154,9 @@ tree's clock, `pt` the physical time of the event:
   written with (decision 8).
 - A `pt` before the Garden epoch, from a host with no clock, is 0: the
   logical part then orders the tree's own transactions, and last writer
-  wins across trees means little; section 5 is what keeps that from
-  happening on the Mac.
+  wins across trees means little; docs/time.md is what keeps that from
+  happening on the Mac, and its section 6 says what a wall clock that
+  steps does to a tree's clock.
 
 ### Constants
 
@@ -302,17 +302,14 @@ sequenceDiagram
 
 ## 5) The time op and the embedders
 
-- **`SYS_OP_TIME`** (24): no arguments; the result is the host's wall
-  clock in nanoseconds since 1970-01-01T00:00:00 UTC. In `sv` it is
-  `CLOCK_REALTIME`, except that the Garden image has no real-time clock
-  (its kernel has no RTC driver, and the host's time never reaches a
-  Virtualization.framework guest without one), so `vzrun` appends
-  `time=<milliseconds since 1970>` to the kernel command line at launch,
-  the kernel passes it to `sv`'s environment as it does `fork=`, and
-  `sv` serves that plus the monotonic clock since it read it. Time enters
-  a cell through the ring, as docs/concurrency.md 5.2 requires.
-  `cell_time()` in the runtime; `kvt_now_ms(unix_ns)` turns it into the
-  clock's milliseconds, 0 before the Garden epoch.
+- **`SYS_OP_TIME`** (24): the result is the wall clock in nanoseconds
+  since 1970-01-01T00:00:00 UTC, the kernel's `CLOCK_REALTIME`, which a
+  time source keeps right: on the Mac `sv` sets it from `vzrun`'s
+  answers on the time port, at boot and whenever the Mac's clock may
+  have moved against the guest's (docs/time.md). Time enters a cell
+  through the ring, as docs/concurrency.md 5.2 requires. `cell_time()`
+  in the runtime; `kvt_now_ms(unix_ns)` turns it into the clock's
+  milliseconds, 0 before the Garden epoch.
 - **`kv_put2`** in K1: a put whose value is two parts, the header and the
   bytes, so that a leaf of up to `KVT_VALUE_MAX` is written without a
   megabyte of scratch to join them. Its caller is `kvt_put`; the model
@@ -376,12 +373,9 @@ sequenceDiagram
 
 The steps it was built in, which docs/measurements.md names by number.
 
-1. docs/store.md's section; `SYS_OP_TIME` in `cell/sys.h`, `sv/main.c`
-   (`time=`, `CLOCK_REALTIME`) and `tools/vzrun`, `cell_time()`;
-   `kv_put2` and its test. `vzrun` puts `time=` before the `--` of the
-   command line it is given, and `sv` reads it with a loop of its own,
-   since its option parser takes six digits and the time has thirteen.
-   The model test puts half its values through `kv_put2`, split anywhere.
+1. docs/store.md's section; `SYS_OP_TIME` in `cell/sys.h` and `sv`,
+   `cell_time()`; `kv_put2` and its test. The model test puts half its
+   values through `kv_put2`, split anywhere.
 2. `lib/kvt.h` and `lib/kvt.c`: the encoding, the clock, `kvt_init`,
    `kvt_begin_write`, `kvt_put`, `kvt_del`, the re-chunk, `kvt_get`, the
    cursors, `kvt_root_hash`, `kvt_commit`, `kvt_verify`;
@@ -438,11 +432,9 @@ What else was considered is in parentheses.
 8. **Merged entries keep their clocks.** Last writer wins converges over
    any number of replicas and relay paths only if clocks travel with
    entries, as kvdb's do.
-9. **`SYS_OP_TIME`, and `vzrun` passes the launch time.** Time enters
-   through the ring, and the Garden kernel has no clock of its own. (An
-   RTC driver in the kernel: Virtualization.framework gives a Linux guest
-   none that the kernel's tree knows how to read without more of the
-   kernel than tinyconfig; the time in the boot info read against
+9. **`SYS_OP_TIME`, the kernel's clock, set from the host.** Time
+   enters through the ring; where it comes from and what else was
+   considered is docs/time.md 8. (The time in the boot info read against
    `CNTVCT_EL0`: no exit, and the leak docs/concurrency.md 5.2 names.)
 10. **A branch factor of 32, per tree.** Four levels for a million
     entries and a 1 KiB chunk hash. (kvdb's default; 4, which the tests

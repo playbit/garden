@@ -597,11 +597,12 @@
 #define SYS_INSPECT_CELLS  1      /* a struct sys_inspect_cell per slot in use   */
 #define SYS_INSPECT_CAPS   2      /* a struct sys_inspect_cap per capability     */
 #define SYS_INSPECT_SPACES 3      /* a struct sys_inspect_space per space        */
-#define SYS_OP_TIME        24     /* no args. result = the host's wall clock in ns */
-                                  /* since 1970-01-01 UTC (docs/kvt.md 5):        */
-                                  /* CLOCK_REALTIME, or time= on sv's line plus   */
-                                  /* the monotonic clock since sv read it, where  */
-                                  /* the host has no clock of its own.            */
+#define SYS_OP_TIME        24     /* a = 0, or the IPA of a struct sys_zone that  */
+                                  /* sv fills with the time zone in force then.   */
+                                  /* result = the wall clock in ns since          */
+                                  /* 1970-01-01 UTC (docs/time.md): the kernel's  */
+                                  /* CLOCK_REALTIME, which a time source keeps    */
+                                  /* right and may step, back as well as forward. */
 #define SYS_OP_MSG_RECV 25        /* a = endpoint handle (RECV), b = credits to   */
                                   /* add, 1..SYS_CQ_ENTRIES; flags =              */
                                   /* SYS_RECV_CANCEL with b = 0 clears them. The  */
@@ -864,6 +865,16 @@ struct sys_space_info {
     uint64_t flags;      /* SYS_SPACE_SYNCED or 0 */
 };
 
+/* Written by sv at the IPA SYS_OP_TIME's a names: the time zone of the
+ * person at the machine, as the time source last said it (docs/time.md).
+ * Local time is the op's result plus utc_offset_s. */
+struct sys_zone {
+    int32_t  utc_offset_s; /* seconds east of UTC, daylight saving included */
+    uint32_t reserved;     /* 0 */
+    char     name[40];     /* the IANA name, "Europe/Stockholm", NUL-terminated; */
+                           /* "UTC" with offset 0 when no source has said one    */
+};
+
 /* Written by sv at the IPA SYS_OP_DISPLAY_INFO's b names. */
 struct sys_display_info {
     uint32_t w, h;      /* the mode */
@@ -1068,6 +1079,7 @@ _Static_assert(
     "RAM memslot is 64 KiB aligned");
 _Static_assert(SYS_DOORBELL_IPA + SYS_DOORBELL_SIZE <= SYS_CELL_RAM_IPA, "doorbell is below RAM");
 _Static_assert(sizeof(struct sys_mem_info) == 16, "mem info is 16 bytes");
+_Static_assert(sizeof(struct sys_zone) == 48, "a zone is 48 bytes");
 _Static_assert(sizeof(struct sys_space_info) == 48, "space info is 48 bytes");
 _Static_assert(
     SYS_SPACE_WINDOW_IPA >= SYS_WINDOW_IPA + SYS_WINDOW_SIZE,

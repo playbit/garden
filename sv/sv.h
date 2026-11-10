@@ -13,11 +13,10 @@ _Noreturn void sv_exit(int64_t code);
 _Noreturn void sv_die(const char* msg);
 /* The host's CLOCK_MONOTONIC in nanoseconds. */
 uint64_t sv_now_ns(void);
-/* The host's wall clock, nanoseconds since 1970-01-01 UTC (docs/kvt.md 5):
- * time= from sv's line plus the monotonic clock since it was read, when the
- * line has it, else CLOCK_REALTIME. */
+/* The wall clock, nanoseconds since 1970-01-01 UTC: the kernel's
+ * CLOCK_REALTIME, which the kernel's RTC driver sets on hardware and
+ * sv/time.c from the host in a VM (docs/time.md). */
 uint64_t sv_wall_ns(void);
-void     sv_time_init(const char** envp);
 /* When the cells started running: the wall clock in every cell's summary. */
 extern uint64_t sv_start_ns;
 /* Every cell, for delivery: a send looks for the holder that is waiting. */

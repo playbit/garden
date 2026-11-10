@@ -61,36 +61,47 @@ static void interest(struct port* p) {
     sv_watch_set(p->fd, events);
 }
 
+int64_t port_node_open(uint32_t k, int64_t access, char path[PORT_NODE_SIZE]) {
+    if (k > 9) {
+        sv_die("bug: a console port past 9");
+    }
+    memcpy(path, "/dev/vport0p0", PORT_NODE_SIZE);
+    path[PORT_NODE_SIZE - 2] = (char)('0' + k);
+    for (uint32_t i = 0; i < 10; i++) { /* Bound: virtio devices 0 to 9 */
+        path[PORT_NODE_SIZE - 4] = (char)('0' + i);
+        int64_t r = linux_openat(LINUX_AT_FDCWD, path, access | LINUX_O_NONBLOCK | LINUX_O_CLOEXEC);
+        if (r == -LINUX_ENOENT || r == -LINUX_ENXIO) {
+            continue; /* no such device, or the serial console's own port, which is hvc0's */
+        }
+        if (r < 0) {
+            sv_die("port: cannot open a console port");
+        }
+        return r;
+    }
+    return -1;
+}
+
 int port_open(uint32_t which) {
     struct port* p = port_at(which);
     if (p->open) {
         sv_die("bug: a port opened twice");
     }
-    for (uint32_t i = 0; i < 10; i++) { /* Bound: virtio devices 0 to 9, as sv/input.c looks */
-        char path[] = "/dev/vport0p0";
-        path[sizeof path - 4] = (char)('0' + i);
-        path[sizeof path - 2] = (char)('1' + which);
-        int64_t r = linux_openat(
-            LINUX_AT_FDCWD, path, LINUX_O_RDWR | LINUX_O_NONBLOCK | LINUX_O_CLOEXEC);
-        if (r == -LINUX_ENOENT || r == -LINUX_ENXIO) {
-            continue;
-        }
-        if (r < 0) {
-            sv_die("port: cannot open the console port");
-        }
-        p->open = 1;
-        p->fd = r;
-        p->endpoint = UINT32_MAX;
-        p->port_endpoint = UINT32_MAX;
-        sv_watch(p->fd);
-        print_str(SV_STDERR, "sv: port: ");
-        print_str(SV_STDERR, path + 5);
-        print_str(SV_STDERR, ": the ");
-        print_str(SV_STDERR, port_names[which]);
-        print_str(SV_STDERR, " port\n");
-        return 1;
+    char    path[PORT_NODE_SIZE];
+    int64_t r = port_node_open(1 + which, LINUX_O_RDWR, path);
+    if (r < 0) {
+        return 0;
     }
-    return 0;
+    p->open = 1;
+    p->fd = r;
+    p->endpoint = UINT32_MAX;
+    p->port_endpoint = UINT32_MAX;
+    sv_watch(p->fd);
+    print_str(SV_STDERR, "sv: port: ");
+    print_str(SV_STDERR, path + 5);
+    print_str(SV_STDERR, ": the ");
+    print_str(SV_STDERR, port_names[which]);
+    print_str(SV_STDERR, " port\n");
+    return 1;
 }
 
 void port_bind(uint32_t which, uint32_t endpoint, uint32_t port_endpoint) {

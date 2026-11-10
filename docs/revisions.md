@@ -317,7 +317,8 @@ by number.
    the same cost. The pool keeps a manifest per unit; the RAM snapshot's
    blocks are written whole and read back through a manifest of their
    own. `apps/revision` and `apps/revreader` time the REVISION delay by
-   the host's clock, since two cells' counters are not one clock.
+   the host's monotonic clock, `SYS_OP_CLOCK`, since two cells' counters
+   are not one clock and the wall clock may step (docs/time.md 6).
 2. Deltas: the diff by hashing every page against the parent's manifest,
    the delta written, the fold; `apps/pages`; `tools/corrupt.sh page`.
    Observable: acceptance 1. A page of zeros is the zero page before it

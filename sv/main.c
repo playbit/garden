@@ -37,6 +37,7 @@
 #include "sv/space.h"
 #include "sv/store.h"
 #include "sv/sv.h"
+#include "sv/time.h"
 
 struct cell     sv_cells[SYS_CELLS_MAX];
 uint32_t        sv_cell_count;
@@ -107,33 +108,7 @@ static uint64_t parse_u64(const char* s, const char* what) {
     return v;
 }
 
-/* time=<ms since 1970> on sv's line: the Garden kernel has no real-time
- * clock, so vzrun says what time it was at launch and sv counts on from
- * there with the monotonic clock. Without it, the host's own clock. */
-static uint64_t time_base_ns;   /* the line's time, 0 for none */
-static uint64_t time_base_mono; /* sv_now_ns when it was read */
-
-void sv_time_init(const char** envp) {
-    const char* word = env_value(envp, "time=");
-    if (word == NULL) {
-        return;
-    }
-    uint64_t ms = 0;
-    uint64_t i = 0;
-    for (; i < 19 && word[i] >= '0' && word[i] <= '9'; i++) { /* 13 digits today; 19 fit */
-        ms = ms * 10 + (uint64_t)(word[i] - '0');
-    }
-    if (i == 0 || word[i] != 0 || ms == 0) {
-        sv_die("time=: not a number of milliseconds");
-    }
-    time_base_ns = ms * 1000000u;
-    time_base_mono = sv_now_ns();
-}
-
 uint64_t sv_wall_ns(void) {
-    if (time_base_ns != 0) {
-        return time_base_ns + (sv_now_ns() - time_base_mono);
-    }
     struct linux_timespec ts;
     if (linux_clock_gettime(LINUX_CLOCK_REALTIME, &ts) < 0) {
         sv_die("clock_gettime failed");
@@ -1189,6 +1164,18 @@ static void boot_root_cells(const char** envp) {
 
 /* The display and the input, before any cell exists to hold them. */
 static void devices_open(const char** envp) {
+    /* time=host, which vzrun puts on the line: the host has the time and
+     * the kernel's clock is set from it before any cell runs (sv/time.h).
+     * Without the word the kernel's clock is the host's own. */
+    const char* time_word = env_value(envp, "time=");
+    if (time_word != NULL) {
+        if (time_word[0] != 'h' || time_word[1] != 'o' || time_word[2] != 's' || time_word[3] != 't'
+            || time_word[4] != 0)
+        {
+            sv_die("time=: host, or no word for the kernel's own clock");
+        }
+        time_open();
+    }
     /* The display (docs/m4.md 2): the device when there is one, memory
      * otherwise; frames=<n> dumps the first n presented frames. */
     const char* frames_word = env_value(envp, "frames=");
@@ -1239,7 +1226,7 @@ static void boot_cells(const char** envp, uint64_t argc, const char** argv) {
 }
 
 /* PID 1's start: with no image this sv's hash first, the mounts, the
- * clock, the store, and with no image the root to boot (sv/boot.h). */
+ * store, and with no image the root to boot (sv/boot.h). */
 static void init_start(uint64_t argc, const char** envp) {
     boot_start(envp, (const char*)(uintptr_t)auxv_get(envp, LINUX_AT_EXECFN));
     boot_words_check(argc > 1);
@@ -1248,7 +1235,6 @@ static void init_start(uint64_t argc, const char** envp) {
     }
     mount_share(envp);
     mount_dev();
-    sv_time_init(envp);                                     /* time=, before any cell asks */
     store_open("/dev/vda", auxv_get(envp, LINUX_AT_HWCAP)); /* the disk vzrun attaches */
     if (argc == 1) {
         boot_root_choose(); /* a root of the boot space, or the power off */
@@ -1316,7 +1302,8 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
                 on_display();
             } else if (
                 !input_readable((int64_t)events[i].data)
-                && !port_readable((int64_t)events[i].data, events[i].events))
+                && !port_readable((int64_t)events[i].data, events[i].events)
+                && !time_readable((int64_t)events[i].data))
             {
                 sv_die("bug: an event from a descriptor sv did not register");
             }

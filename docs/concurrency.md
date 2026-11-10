@@ -178,7 +178,7 @@ to another machine with its input log. This is not how Garden keeps devices in
 sync (5.1 is), but it is too useful to preclude.
 
 **Invariant: all nondeterminism enters a cell through the ring.** Time is a
-value `sv` writes (`CLOCK`, and the wall clock `TIME` of docs/kvt.md 5),
+value `sv` writes (`CLOCK`, and the wall clock `TIME` of docs/time.md),
 randomness is an operation, input is messages. The one
 known leak is reading `CNTVCT_EL0` directly, which M0's benchmark does for
 good reason; the app-facing time API goes through `sv`. Nothing enforces

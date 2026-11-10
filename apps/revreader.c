@@ -23,7 +23,7 @@ static int64_t   handle;
 static uint64_t  id[2];
 static uint64_t  revisions;  /* REVISION events heard */
 static uint64_t  generation; /* the last one's */
-static uint64_t  heard_at;   /* the host's time at the last one, ns */
+static uint64_t  heard_at;   /* the host's monotonic clock at the last one, ns */
 static uint64_t  delay_sum;  /* ns from each commit to its REVISION, over the checks */
 
 static void fail(const char* what) {
@@ -190,7 +190,7 @@ void cell_main(const struct sys_boot_info* boot) {
             uint64_t g = get64(e->payload + 8);
             EXPECT(g > generation, "a newer generation each time");
             generation = g;
-            heard_at = cell_time();
+            heard_at = (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
             revisions++;
         } else if (e->kind == SYS_EVENT_MESSAGE && (int64_t)e->endpoint == peer) {
             EXPECT(e->size >= 24, "a message of the protocol");

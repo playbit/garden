@@ -5,7 +5,7 @@
 //
 //   vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus>
 //         [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1]
-//         [agent=<socket>] [peer=<socket>] [pid=<file>]
+//         [agent=<socket>] [peer=<socket>] [pid=<file>] [pause=<seconds>]
 //
 // The virtio console is the terminal: the guest's hvc0 reads stdin and writes
 // stdout. With share=<dir>, that directory is shared as virtio-fs tag
@@ -40,7 +40,13 @@
 // (docs/m7.md 3). With dawntest=metal or dawntest=null, before the VM
 // starts, vzrun drives the Dawn it links through its wire server with
 // Dawn's own client and prints what that took (dawn.cc; docs/m7.md 2);
-// dawntrace=<file> writes the client's bytes there.
+// dawntrace=<file> writes the client's bytes there. Always, a fifth port:
+// the time port (time.swift; docs/time.md), on which sv asks for the Mac's
+// time and zone and vzrun answers, and says unasked when the Mac woke or
+// its clock or zone changed; time=host on the kernel's line tells sv to
+// use it. With pause=<seconds>, three seconds after the start the VM is
+// paused for that long and resumed, which stops the guest's clocks as the
+// Mac's sleep does: the test of the clock's correction.
 //
 // vzrun does not parse the console. Exit status: 0 when the guest powered
 // off; 1 for a usage or setup error; 2 when the VM stopped with an error;
@@ -67,17 +73,17 @@ func fail(_ message: String, status: Int32 = 1) -> Never {
 }
 
 let usage =
-    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [agent=<socket>] [peer=<socket>] [gpu=1] [dawntest=metal|null] [dawntrace=<file>] [pid=<file>]"
+    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [agent=<socket>] [peer=<socket>] [gpu=1] [dawntest=metal|null] [dawntrace=<file>] [pid=<file>] [pause=<seconds>]"
 let args = CommandLine.arguments
-if args.count < 6 || args.count > 17 {
+if args.count < 6 || args.count > 18 {
     fail(usage)
 }
 let kernelURL = URL(fileURLWithPath: args[1])
 let initrdURL = URL(fileURLWithPath: args[2])
-// The Garden kernel has no real-time clock, so the launch time goes on the
-// command line as time=<ms since 1970>, which the kernel passes to sv's
-// environment as it does every name=value word before "--" (docs/kvt.md 5).
-let timeWord = "time=\(Int64(Date().timeIntervalSince1970 * 1000))"
+// The guest has no clock that knows the time: time=host, which the kernel
+// passes to sv's environment as it does every name=value word before "--",
+// has sv take the time from the time port (docs/time.md).
+let timeWord = "time=host"
 let commandLine: String
 if let dashes = args[3].range(of: " -- ") {
     commandLine = args[3].replacingCharacters(in: dashes, with: " \(timeWord) -- ")
@@ -100,6 +106,8 @@ var peer: PortBridge? = nil
 var gpuPort: GPUPort? = nil // the GPU port and the ring's device, with gpu=1 (docs/m7.md 3)
 var dawnTest: Int32? = nil // dawntest=metal (0) or dawntest=null (1): Dawn's self-test before the VM starts (docs/m7.md 2)
 var dawnTrace: String? = nil // dawntrace=<file>: the bytes the self-test's client sends
+var pauseSeconds: Double? = nil // pause=<seconds>: the VM paused that long, three seconds in
+let timePort = TimePort() // the time port (docs/time.md)
 for arg in args.dropFirst(6) {
     if arg.hasPrefix("share=") {
         shareDir = String(arg.dropFirst("share=".count))
@@ -119,6 +127,11 @@ for arg in args.dropFirst(6) {
         background = true
     } else if arg == "incognito=1" {
         incognito = true
+    } else if arg.hasPrefix("pause=") {
+        guard let seconds = Double(arg.dropFirst("pause=".count)), seconds > 0 else {
+            fail("pause=: not a positive number of seconds")
+        }
+        pauseSeconds = seconds
     } else if arg.hasPrefix("pid=") {
         let path = String(arg.dropFirst("pid=".count))
         do {
@@ -221,13 +234,14 @@ if let size = displaySize {
 if let g = gpuPort {
     config.customVirtioDevices = config.customVirtioDevices + [g.configuration()]
 }
-if displaySize != nil || agentPath != nil || peerPath != nil || gpuPort != nil {
+do {
     // One console device for our ports. Port 0, with the window: the
     // Mac's keyboard and pointer as evdev-shaped records from the view,
     // which sv reads as /dev/vport<n>p0 (docs/vzrun.md 2). Port 1, with
     // agent=: the agent's records both ways, /dev/vport<n>p1 (docs/m6.md 2).
     // Port 2, with peer=: another Garden's bytes both ways, /dev/vport<n>p2
-    // (docs/kvts.md 5).
+    // (docs/kvts.md 5). Port 4, always: the time port, /dev/vport<n>p4
+    // (docs/time.md).
     let consoleDevice = VZVirtioConsoleDeviceConfiguration()
     if displaySize != nil {
         let pipe = Pipe()
@@ -261,6 +275,7 @@ if displaySize != nil || agentPath != nil || peerPath != nil || gpuPort != nil {
     if let g = gpuPort {
         consoleDevice.ports[3] = g.port() // /dev/vport<n>p3 (docs/m7.md 3)
     }
+    consoleDevice.ports[4] = timePort.port()
     config.consoleDevices = [consoleDevice]
 }
 do {
@@ -635,6 +650,7 @@ if let backend = dawnTest {
     if garden_dawn_selftest(backend, dawnTrace) != 0 { fail("dawntest: Dawn's self-test failed") }
 }
 gpuPort?.start()
+timePort.start()
 vm.delegate = delegate
 vm.start { result in
     if case .failure(let error) = result {
@@ -643,6 +659,22 @@ vm.start { result in
     if let clone = clonePath { // the VM holds the file now
         unlink(clone)
         clonePath = nil
+    }
+}
+if let seconds = pauseSeconds {
+    // The guest's counter stops while the VM is paused, as it does while
+    // the Mac sleeps, and its wall clock is behind by the pause from then
+    // on; the notice at the resume is the one a wake sends (time.swift).
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+        vm.pause { result in
+            if case .failure(let error) = result { fail("pause=: \(error.localizedDescription)") }
+        }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3 + seconds) {
+        vm.resume { result in
+            if case .failure(let error) = result { fail("pause=: \(error.localizedDescription)") }
+            timePort.notice()
+        }
     }
 }
 if agentPath == nil { // with an agent the run ends by HALT, not by a clock
@@ -683,4 +715,7 @@ if let size = displaySize {
     window.makeFirstResponder(events)
     app.run()
 }
-dispatchMain()
+// Without a window, the main run loop, which serves the main queue as
+// dispatchMain would and also delivers the notifications the time port
+// listens for (time.swift).
+while true { RunLoop.main.run() }

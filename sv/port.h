@@ -25,6 +25,16 @@
     0x400000 /* bytes kept for a port while it is not writable: a whole tree \
               */
 
+#define PORT_NODE_SIZE 14 /* "/dev/vport0p0" and its NUL */
+
+/* Opens port k, 0 to 9, of vzrun's console device: /dev/vport<n>p<k>,
+ * where n is the device's index among every virtio device of the guest,
+ * so the first ten are tried. access is LINUX_O_RDONLY or LINUX_O_RDWR;
+ * the descriptor is nonblocking. The descriptor, with the node's path in
+ * path, or -1 when no device has the port. Ends sv when a node is there
+ * and cannot be opened. For sv/input.c (port 0) and sv/time.c (port 4)
+ * too, whose ports sv reads itself. */
+int64_t port_node_open(uint32_t k, int64_t access, char path[PORT_NODE_SIZE]);
 /* Opens port which and joins the main thread's wait with it. 1 when there
  * is one, 0 when not. */
 int port_open(uint32_t which);

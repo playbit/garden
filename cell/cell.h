@@ -43,10 +43,13 @@ void hcall_flush(void);
 
 /* SYS_OP_WRITE: n bytes to sv's stdout, from RAM or from the high half. */
 void           cell_write(const void* p, uint64_t n);
-_Noreturn void cell_exit(int64_t code);     /* SYS_OP_EXIT */
-uint64_t       cell_ticks(void);            /* CNTVCT_EL0, with an isb before the read */
-uint64_t       cell_time(void);             /* SYS_OP_TIME: the host's wall clock, ns since 1970 */
-uint64_t       cell_ticks_per_second(void); /* CNTFRQ_EL0 */
+_Noreturn void cell_exit(int64_t code); /* SYS_OP_EXIT */
+uint64_t       cell_ticks(void);        /* CNTVCT_EL0, with an isb before the read */
+uint64_t       cell_time(void);         /* SYS_OP_TIME: the wall clock, ns since 1970 UTC */
+/* The same, and the time zone in force then into *zone, in RAM: local
+ * time is the result plus zone->utc_offset_s (docs/time.md). */
+uint64_t cell_time_zone(struct sys_zone* zone);
+uint64_t cell_ticks_per_second(void); /* CNTFRQ_EL0 */
 
 /* Memory objects (docs/m1.md 2.2, 2.5; cell/mmu_window.c). cell_mem_create: a
  * Memory object of size bytes, a multiple of SYS_PAGE_SIZE; its handle, or
