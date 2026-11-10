@@ -124,9 +124,7 @@ int64_t cell_spawn(
  * pointer from cell_event_next is dead after it. cell_wait: stops the cell
  * until at least one unread event exists and returns how many there are;
  * 0, without stopping, when the latest MSG_SEND the program pushed into
- * the same doorbell was refused, if sv drained the two together, which a
- * fault it resolves between the push and the call prevents (cell/sys.h,
- * SYS_OP_WAIT); cell_msg_send_wait leaves no room for one.
+ * the same doorbell was refused (cell/sys.h, SYS_OP_WAIT).
  * cell_event_wait: the oldest unread event, waiting for one if needed. */
 const struct sys_event* cell_event_next(void);
 void                    cell_event_done(void);

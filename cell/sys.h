@@ -414,7 +414,10 @@
  * The cell writes its slots, advances head, executes "dmb ish", then stores
  * to the doorbell. sv drains every pending slot before it resumes the vCPU,
  * so after every doorbell tail == head and the cell reads its results from
- * the slots it wrote. Nothing is asynchronous in M0.
+ * the slots it wrote. Nothing is asynchronous in M0. sv serves a slot at
+ * the store to the doorbell and at no other exit of the cell, a fault it
+ * resolves or a load from the doorbell page: what a cell pushed stays
+ * pending, tail where it was, until the cell rings.
  *
  * The doorbell store must be a single general-purpose-register store such as
  * "str w1, [x0]": only those carry a syndrome (ESR_EL2.ISV = 1) that lets KVM
@@ -484,11 +487,9 @@
                                   /* doorbell was refused and the CQ is empty: */
                                   /* nothing was sent, so the cell does not    */
                                   /* wait for its answer (docs/mailbox.md 3).  */
-                                  /* The same doorbell, in both: slots sv      */
-                                  /* drains together. sv also drains what is   */
-                                  /* pending when the cell leaves for another  */
-                                  /* reason, a first store to a space window,  */
-                                  /* and a slot served then is not the WAIT's. */
+                                  /* The same doorbell, in both: the slots     */
+                                  /* pending at one store to it, whatever the  */
+                                  /* cell did between pushing them.            */
 #define SYS_OP_CAP_DROP 10        /* a = handle. result = 0; the slot's        */
                                   /* generation is retired and the handle is   */
                                   /* invalid from now on. Every mapping made   */

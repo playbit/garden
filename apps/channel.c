@@ -10,9 +10,10 @@
  * by drop both ways, the queue drained after the close and then CLOSED, a
  * pull on the closed direction answered with CLOSED, and a pending
  * sender's CLOSED with its seq; a rendezvous with a taker waiting; a send
- * and its WAIT in one doorbell, which a refused send does not wait in; the
- * bound on pending sends and the 129 CLOSED events their discard owes;
- * and CAP_DROP. With a boot Channel it knocks on it last, so beside
+ * and its WAIT in one doorbell, which a refused send does not wait in,
+ * nor a refused pull, an exit that is no doorbell between the two or not;
+ * the bound on pending sends and the 129 CLOSED events their discard
+ * owes; and CAP_DROP. With a boot Channel it knocks on it last, so beside
  * apps/wait it also shows a message waking another cell. */
 #include "cell/cell.h"
 
@@ -56,6 +57,23 @@ static int64_t pull(int64_t endpoint, uint64_t credits) {
 
 static int64_t cancel(int64_t endpoint) {
     return hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)endpoint, 0, 0, 0, 0, 0);
+}
+
+/* A load from the doorbell page: the cell leaves for sv and comes back
+ * with zero, and nothing pending is served, since sv drains the ring at
+ * the doorbell's store (cell/sys.h, "Protocol"). One register, the form
+ * the host can decode. */
+static uint32_t leave(void) {
+    const volatile struct sys_ring* ring = (const volatile struct sys_ring*)SYS_RING_IPA;
+    uint32_t                        tail = ring->tail;
+    uint32_t                        v;
+    __asm__ volatile(
+        "ldr %w0, [%1]"
+        : "=r"(v)
+        : "r"((const void*)(uintptr_t)SYS_DOORBELL_IPA)
+        : "memory");
+    EXPECT(ring->tail == tail, "an exit that was no doorbell served a slot");
+    return v;
 }
 
 /* The next event: of this kind, on this endpoint. */
@@ -295,6 +313,20 @@ static void send_and_wait(void) {
      * the cell is not ended for it. */
     hcall_push(SYS_OP_MSG_SEND, (uint64_t)w0, (uint64_t)(uintptr_t)"5", 1, 0, 0, 0);
     EXPECT(cell_wait() == 0, "cell_wait behind a refused send pushed by hand");
+    /* The same with an exit between the push and the doorbell, which
+     * serves nothing: the send is still of the WAIT's doorbell, and the
+     * cell does not wait. */
+    hcall_push(SYS_OP_MSG_SEND, (uint64_t)w0, (uint64_t)(uintptr_t)"6", 1, 0, 0, 0);
+    EXPECT(leave() == 0, "a load from the doorbell page");
+    EXPECT(cell_wait() == 0, "cell_wait behind a refused send, an exit between the two");
+    /* And a refused pull (docs/mailbox.md 4): its WAIT is SYS_E_INVALID,
+     * asked through the ring, since the runtime's cell_wait ends the cell
+     * for it. */
+    hcall_push(SYS_OP_MSG_RECV, (uint64_t)w0, 1, 0, 0, 0, 0);
+    EXPECT(leave() == 0, "a load from the doorbell page, a pull pending");
+    EXPECT(
+        hcall(SYS_OP_WAIT, 0, 0, 0, 0, 0, 0) == SYS_E_INVALID,
+        "a WAIT behind a refused pull, an exit between the two");
 
     /* A ring with room for one slot more: what was pushed is flushed
      * first, so that the send and its WAIT still share a doorbell. */

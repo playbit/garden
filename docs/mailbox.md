@@ -240,13 +240,12 @@ sequenceDiagram
   refused send pushed ahead of the pair does not keep a pair whose own
   send was taken from waiting. A pending send is not a refusal: its
   `WAIT` waits, for the TAKEN or for whatever comes first. The runtime's
-  `cell_wait` returns that 0 to a program that pushed the send itself,
-  when `sv` drained the two together: `sv` also drains what is pending
-  when a cell leaves for another reason, a first store to a space window
-  among them, and a send or a pull served then is not the `WAIT`'s, which
-  parks. `cell_msg_send_wait` touches nothing between its two slots, so
-  the pair is always one drain; a pull pushed long before its `WAIT` has
-  had this limit since B2. A pull pushed before the two
+  `cell_wait` returns that 0 to a program that pushed the send itself.
+  A doorbell's slots are those pending at the store to it: `sv` drains
+  the ring then and when a `WAIT` that parked resumes, never when a cell
+  leaves for another reason, a first store to a space window among them,
+  so a send or a pull pushed long before its `WAIT` is still the
+  `WAIT`'s. A pull pushed before the two
   (`cell_msg_recv`, section 4) goes out with them. What it saves is in
   docs/measurements.md, "a send and its WAIT in one doorbell": the exits
   of a round trip halve, and on the nested Mac the time falls by a few
@@ -692,7 +691,9 @@ After, in the "lang B2" section of docs/measurements.md:
    CLOSED event for the credit left; the last RECV dropped, the pending
    sender's CLOSED with the seq; a send and its `WAIT` in one doorbell,
    and three refused sends whose `WAIT` does not park (section 3, since
-   2026-11-10); the knock on the boot Channel when it has
+   2026-11-10), nor does it behind a refused send or a refused pull
+   pushed ahead of an exit that is no doorbell, a load from the doorbell
+   page, which serves no slot; the knock on the boot Channel when it has
    one, waking `apps/wait`.
 2. **`apps/ping` and `apps/pong`** on the mailbox API: the pattern through
    a READ clone, 1,000 round trips standing, 1,000 with the send and the

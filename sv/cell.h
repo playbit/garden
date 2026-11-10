@@ -76,6 +76,9 @@ struct cell {
                            /* does not park (docs/mailbox.md 4) */
     uint32_t send_refused; /* the latest MSG_SEND of this doorbell was refused: the */
                            /* same (docs/mailbox.md 3) */
+    uint32_t parked;       /* a WAIT stopped the drain with its slot at the tail: the */
+                           /* thread finishes that drain once the cell is runnable */
+                           /* again, the one drain no doorbell starts (cell_thread) */
     struct cell_note notes[SYS_SENDS_PENDING_MAX];
     uint32_t         note_head;
     uint32_t         note_count;

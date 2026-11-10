@@ -191,6 +191,7 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->pending = 0;
     c->pull_refused = 0;
     c->send_refused = 0;
+    c->parked = 0;
     c->note_head = 0;
     c->note_count = 0;
     c->client = 0;
@@ -1506,6 +1507,7 @@ static int64_t op_wait(struct cell* c, const struct sys_slot* s, volatile struct
             return 1;
         }
         c->state = CELL_WAITING;
+        c->parked = 1; /* the rest of this drain is the thread's to finish (cell_thread) */
         return 0;
     }
     slot->result = (int64_t)unread;
@@ -1883,7 +1885,10 @@ static uint32_t ring_next(uint32_t pos) {
  * stopped while this runs, so the ring cannot change under us; each slot is
  * still copied out before validation. Serving stops at a WAIT with an empty
  * CQ (the cell waits, tail at that slot) and after an EXIT (the cell is
- * done). */
+ * done). Two callers, and the slots of one drain are what "the same
+ * doorbell" means to pull_refused and send_refused: the doorbell's store
+ * (cell_drain), and the thread of a cell runnable again after its WAIT
+ * parked, which finishes the doorbell's drain (cell_thread). */
 static void serve(struct cell* c) {
     if (!sv_locked()) {
         sv_die("bug: a drain without the lock");
@@ -1991,8 +1996,13 @@ static void cell_access(struct cell* c, const struct vm_exit* e) {
 /* The cell's thread (docs/m3.md 1, 2): the lock is held except around
  * KVM_RUN and the sleep of a WAIT. A cell woken by an event first finishes
  * the drain that stopped at its WAIT: the event is there now, or it sleeps
- * again. The wake counter is read under the lock and handed to the futex,
- * so a wake between the read and the sleep is not lost. */
+ * again. That and the doorbell's store are the only drains (cell/sys.h,
+ * "Protocol"): a cell that left for another reason, a store to a closed
+ * space window, a load from the doorbell page or a stop's kick, runs
+ * again with its pending slots as it pushed them, so that the slots of a
+ * doorbell are served together (op_wait). The wake counter is read under
+ * the lock and handed to the futex, so a wake between the read and the
+ * sleep is not lost. */
 static _Noreturn void cell_thread(struct cell* c) {
     sv_lock();
     /* Bound: each turn is one KVM_RUN or one sleep; the thread is the
@@ -2004,7 +2014,16 @@ static _Noreturn void cell_thread(struct cell* c) {
             say(c, "stopped\n");
             cell_finish(c, SYS_EXIT_STOPPED, 0);
         }
-        if (c->state == CELL_RUNNABLE && c->ring->head != c->ring_tail) {
+        if (c->state == CELL_RUNNABLE && c->parked) {
+            c->parked = 0; /* before the drain: its WAIT may park the cell again */
+            /* The WAIT is at the tail unless the head moved since, which
+             * the stopped cell cannot do but an op of that drain can for
+             * it, its out-pointer aimed at the ring's header: the cell's
+             * memory, so checked, and a resume with no WAIT served would
+             * hand the cell a result nobody wrote. */
+            if (c->ring->head == c->ring_tail) {
+                cell_dead(c, "ring head moved under a WAIT");
+            }
             serve(c);
         }
         if (c->state == CELL_DONE) {
