@@ -47,7 +47,7 @@ done
 mem=2048
 ncpu=4
 display=${display:-800x600}
-cmdline="console=hvc0 share=garden thp_anon=2M:always compositor=0 --$images"
+cmdline="console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci compositor=0 --$images"
 
 set -x
 exec _build/vzrun.app/Contents/MacOS/vzrun \

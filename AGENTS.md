@@ -246,10 +246,14 @@ anywhere: no packages, no init system, no shell inside the image.
     `display=` attaches `vzrun`'s own virtio-gpu device of that size, at
     the screen's rate, and shows the VM in a window (docs/vzrun.md 1).
     The shipped form, with no share:
-    `_build/vzrun _build/linux/Image _build/initramfs.cpio "console=hvc0 thp_anon=2M:always -- /apps/hello.bin" 2048 4 disk=_build/store.img`.
+    `_build/vzrun _build/linux/Image _build/initramfs.cpio "console=hvc0 thp_anon=2M:always driver_async_probe=virtio-pci -- /apps/hello.bin" 2048 4 disk=_build/store.img`.
     `thp_anon=2M:always` gives `sv`'s pools huge pages, so that a cell's
     first touch of a block is one nested fault instead of 512
     (linux/garden.config, the last section).
+    `driver_async_probe=virtio-pci` has the kernel probe the virtio
+    devices side by side, which starts `sv` at about 25 ms where one
+    after another took 65 (docs/measurements.md, "the virtio devices
+    probed side by side"); a line without it boots the same, later.
     Image paths go after `--`, which the kernel passes to init verbatim;
     `share=garden` before it makes `sv` mount the share at `/garden` first.
     `sv` opens the store at `/dev/vda` and refuses to run without it.
@@ -281,10 +285,13 @@ anywhere: no packages, no init system, no shell inside the image.
   - Nested virtualization must be available to Virtualization.framework;
     `vzrun` refuses with a message when it is not. That is a machine
     problem, not a code problem.
-  - The console shows the kernel's messages from about 30 ms on (the
-    virtio console drops the earlier backlog, and every virtio device
-    attached delays the console by about 8.5 ms of probing) and never the
-    kernel's own power-off line; `sv`'s lines always arrive.
+  - The console shows the kernel's last two lines before init, `Freeing
+    unused kernel memory` and `Run /init as init process`, and rarely a
+    few before them: the kernel's console comes up while it waits for
+    the probes, and the virtio console drops the earlier backlog. It
+    never shows the kernel's own power-off line; `sv`'s lines always
+    arrive. The kernel has no console yet when it opens one for init,
+    so `sv` opens `/dev/console` itself (sv/main.c, `console_open`).
 - **Raspberry Pi 5.** Raspberry Pi OS 64-bit; the default kernel uses 16 KiB
   pages and has KVM. `sv` ran there as a normal process in M0; since M2
   step 4 it refuses to run cells without a store, because every cell gets

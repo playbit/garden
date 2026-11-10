@@ -1339,9 +1339,35 @@ static void boot_cells(const char** envp, uint64_t argc, const char** argv) {
     }
 }
 
-/* PID 1's start: with no image this sv's hash first, the mounts, the
- * store, and with no image the root to boot (sv/boot.h). */
+/* The console. The kernel opens /dev/console for init before it waits for
+ * the drivers that probe asynchronously (Linux 7.3, init/main.c:
+ * console_on_rootfs in kernel_init_freeable, async_synchronize_full after
+ * it in kernel_init). With driver_async_probe=virtio-pci on the kernel's
+ * line (run.sh) the virtio console is one of those: hvc0 is there when
+ * init starts, and init has no descriptor. So init opens its three from
+ * the node the initramfs carries. A kernel that had its console in time
+ * opened them, and so did the life that executed this one (a restart):
+ * the open then gives a fourth, which is closed. With no console there is
+ * nowhere to say so, and the exit is the kernel's panic. */
+static void console_open(void) {
+    for (int64_t want = 0; want <= SV_STDERR; want++) { /* Bound: three descriptors */
+        int64_t fd = linux_openat(LINUX_AT_FDCWD, "/dev/console", LINUX_O_RDWR);
+        if (want == 0 && fd > SV_STDERR) {
+            if (linux_close(fd) < 0) {
+                sv_die("cannot close a descriptor of the console");
+            }
+            return;
+        }
+        if (fd != want) {
+            linux_exit_group(SV_EXIT_SV_ERROR);
+        }
+    }
+}
+
+/* PID 1's start: the console, with no image this sv's hash first, the
+ * mounts, the store, and with no image the root to boot (sv/boot.h). */
 static void init_start(uint64_t argc, const char** envp) {
+    console_open();
     boot_start(envp, (const char*)(uintptr_t)auxv_get(envp, LINUX_AT_EXECFN));
     boot_words_check(argc > 1);
     if (argc == 1) {

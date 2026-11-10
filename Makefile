@@ -258,8 +258,9 @@ _build/linux/gen_init_cpio: _build/linux/Image
 	@[ -x $@ ] || { echo "Makefile: no $@: running linux/build.sh"; $(KERNEL); }
 
 # /init is sv; the images are under /apps; /garden is where sv mounts the
-# virtio-fs share. /dev/console is static because the kernel opens it for
-# init before anything is mounted; every other node comes from the devtmpfs
+# virtio-fs share. /dev/console is static because init's console is opened
+# before anything is mounted, by the kernel or, when it had none yet, by sv
+# (sv/main.c, console_open); every other node comes from the devtmpfs
 # sv mounts on /dev, since the kernel mounts none for an initramfs
 # (docs/m1.md 1.2, docs/m2.md 8).
 _build/initramfs.cpio: _build/sv $(APP_BINS) _build/linux/gen_init_cpio Makefile

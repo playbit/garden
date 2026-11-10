@@ -67,7 +67,12 @@ if [ -n "$roles" ]; then
 fi
 # thp_anon=2M:always: anonymous huge pages for sv's pools, so that KVM maps
 # a block as one stage-2 entry (linux/garden.config, the last section).
-cmdline="console=hvc0 share=garden thp_anon=2M:always$options --$images"
+# driver_async_probe=virtio-pci: the kernel probes the virtio devices side
+# by side, where one after another they are most of the boot
+# (docs/measurements.md, "the virtio devices probed side by side"); init
+# then has no console from the kernel, and sv opens its own (sv/main.c,
+# console_open).
+cmdline="console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci$options --$images"
 
 args="_build/vzrun _build/linux/Image _build/initramfs.cpio"
 for f in $args _build/store.img; do
