@@ -452,9 +452,9 @@ static void xfield(struct emitter* em, uint32_t n, char* out) {
 /* xs[i] with 0 <= i < len checked, xs[lo..hi] as a view with 0 <= lo <= hi
  * <= len checked: every index is bounds-checked (lang.md 5; the removal
  * of checks a linear fact proves waits for a measurement that finds one
- * worth removing, docs/measurements.md "lang A5"). The base is a fix, a
- * bound, a view, an arr or a vec, through a reference or not; every
- * element is fixed-size (lang/stacks.c), so an element is an lvalue. */
+ * worth removing, docs/measurements/lang-a5-growable-values.md). The base
+ * is a fix, a bound, a view, an arr or a vec, through a reference or not;
+ * every element is fixed-size (lang/stacks.c), so an element is an lvalue. */
 static void xindex_at(struct emitter* em, uint32_t n, char* out, int raw, uint32_t* decl) {
     const struct node* e = at(em, n);
     uint32_t           bt;

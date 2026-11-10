@@ -18,9 +18,9 @@ for as long as the mapping stood. The replicator (docs/kvr.md) was such
 a reader three times over: a watch of block 0 per tree store, a snapshot
 of the whole store at every `REVISION` to learn the new root, and a
 snapshot of the whole store for every session, serving or pulling.
-docs/measurements.md "K4 step 5" says what that cost: a snapshot of 32
-blocks 79 ms, and a watch per store that was a pool unit per store, 64
-of the pool's 512 for the replicator's table.
+docs/measurements/k4-step-5-numbers.md says what that cost: a snapshot
+of 32 blocks 79 ms, and a watch per store that was a pool unit per
+store, 64 of the pool's 512 for the replicator's table.
 
 Since K5 the committed revision of a loaded block is already in the pool:
 the block's unit while nothing has stored to it since its commit, and its
@@ -264,7 +264,7 @@ that has the page and nothing else, which the replicator's watch is.
    `apps/kvrbench`, as docs/kvr.md 8: the same convergence; `sv`'s store
    report and the replicator's lines show no store opened at a
    `REVISION`.
-4. docs/measurements.md has, before and after: a snapshot mapping of 1
+4. docs/measurements/ has, before and after: a snapshot mapping of 1
    and 32 blocks, shared, split and from the drive; the `REVISION` to
    the reader; an idle round; a pull of 10 and 1,000 entries; a commit
    on one Garden to the notice on the other; the pool units the
@@ -275,7 +275,7 @@ that has the page and nothing else, which the replicator's watch is.
 
 ## 8) Order of work
 
-The steps it was built in, which docs/measurements.md and the code name
+The steps it was built in, which docs/measurements/ and the code name
 by number.
 
 1. `sv/space.c`: the snapshot window onto the block's unit or shadow, the
@@ -303,8 +303,8 @@ by number.
    docs/kvr.md 2's bound on pending `REVISION`s.
 4. The measurements and the docs: docs/kvr.md's later list and section 1,
    docs/revisions.md 8's later list, AGENTS.md. Observable: acceptance 4.
-   docs/measurements.md "K6" has acceptance 4's rows before and after.
-   `sv` prints the pool's units by role at the end of a run.
+   docs/measurements/k6-snapshots.md has acceptance 4's rows before and
+   after. `sv` prints the pool's units by role at the end of a run.
 
 Later, not in K6: a snapshot of a page range into the cell's memory, for
 a reader that wants one page and no window; the directory, the lease and

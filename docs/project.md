@@ -172,7 +172,8 @@ garden/
   apps/hello.c          first app, links against cell/; apps.hello is its
                         twin in the app language (docs/lang.md)
   Makefile              clang + lld, produces sv and _build/apps/hello.bin
-  docs/measurements.md  numbers, with machine and mode
+  docs/measurements/    numbers: an entry per measurement, with machine
+                        and mode; README.md has what it costs now
 ```
 
 ### Guest memory map (IPA)
@@ -374,12 +375,12 @@ Everything builds on macOS directly with Homebrew LLVM (`clang`, `lld`,
 3. A deliberate fault in the app (load from address 0) prints a fault record
    with a sensible `ELR` and exits non-zero.
 4. `sv` is static with no undefined symbols and no interpreter.
-5. The numbers are recorded in `docs/measurements.md` with machine, kernel,
+5. The numbers are recorded under `docs/measurements/` with machine, kernel,
    host page size, and whether nested.
 
 Measured under nested virtualization on the Mac: about 30 µs per
 synchronous round trip, which is the nested exit, and 33 ns per batched
-operation (docs/measurements.md). Expected on the A76 natively:
+operation (docs/measurements/README.md). Expected on the A76 natively:
 single-digit microseconds per synchronous round trip.
 
 ## 5) Direction: volatile and persistent halves of the address space

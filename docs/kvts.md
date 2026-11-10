@@ -299,7 +299,7 @@ end, since one session at a time is the rule.
    `garden link a b`: both print one root hash; `garden halt` both;
    booted and linked again, both print one hash over the entries of both
    boots.
-4. docs/measurements.md has: a pull 10 and 1,000 entries apart between two
+4. docs/measurements/ has: a pull 10 and 1,000 entries apart between two
    cells, in frames, bytes, round trips and time; the snapshot of 10,000
    entries; the same through `garden link` between two Gardens.
 5. `apps/hello`, the K1 and K2 apps, `apps/gateway` and `garden`
@@ -310,7 +310,7 @@ end, since one session at a time is the rule.
 
 ## 8) Order of work
 
-The steps it was built in, which docs/measurements.md names by number.
+The steps it was built in, which docs/measurements/ names by number.
 
 1. `lib/kvts.h` and `lib/kvts.c`: the frames, the server, the puller's
    walk and the snapshot; `lib/test/kvts_test.c`; the `Makefile`;

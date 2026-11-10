@@ -18,7 +18,7 @@
  * skip_isolation_on_order), and the Garden kernel has no swap, NUMA
  * balancing, KSM, CMA or memory hotplug, the other things that move or
  * split one. mlock would not help: compaction moves locked small pages
- * (docs/measurements.md, "M7 A1: the GPU ring").
+ * (docs/measurements/m7-a1-gpu-ring.md).
  *
  * vzrun's mapping outlives every cell: it is of the pool's memory, which
  * no object gives back (sv/cap.c: the pool only grows), so the pages are

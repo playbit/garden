@@ -47,7 +47,7 @@
  *    as an argument of spawn; from then on it stands for a Channel of sv
  *    and its sends, receives, closes and counts go there. One branch on
  *    the record tells the two apart in send and recv, and the in-cell path
- *    is otherwise what it was (docs/measurements.md, lang A7).
+ *    is otherwise what it was (docs/measurements/lang-a7-actors.md).
  *
  * Nothing is iterated in address order: queues are indices, and the
  * report walks the table from 1. Decisions are marked "Decision:". */
@@ -417,7 +417,7 @@ static void rt_queues(struct emitter* em) {
         " * queue's functions stay out of line (noinline): an unbuffered channel\n"
         " * never reaches them, and g_send and g_recv stay small enough for the\n"
         " * compiler to inline the park, which is the round trip's number\n"
-        " * (docs/measurements.md, lang A6b). */\n"
+        " * (docs/measurements/lang-a6b-handles.md). */\n"
         "static __attribute__((noinline)) int64_t g_buf_room(struct g_chan* ch, int64_t size) {\n"
         "    int64_t need = g_entry(size);\n"
         "    if (ch->count == 0) {\n"
@@ -657,11 +657,11 @@ static void rt_channels(struct emitter* em) {
         "/* A case that can never complete, since the other side is gone, is not\n"
         " * queued (lang.md 4: a closed channel makes no case ready). Inlined into\n"
         " * every park: left out of line by the compiler it cost a fifth of the\n"
-        " * round trip (docs/measurements.md, lang A6b). cross says a case may be\n"
+        " * round trip (docs/measurements/lang-a6b-handles.md). cross says a case may be\n"
         " * on a channel across cells, where a parked receiver asks sv for its\n"
         " * message (g_sv_pull); it is a constant at every call, so that the park\n"
         " * of a send or recv between coroutines compiles to what it was before\n"
-        " * channels crossed (docs/measurements.md, lang A7). */\n"
+        " * channels crossed (docs/measurements/lang-a7-actors.md). */\n"
         "static inline __attribute__((always_inline)) void g_park(uint8_t status, int cross) {\n"
         "    struct g_co* me = &g_cos[g_current];\n"
         "    for (uint32_t k = 0; k < me->nwait; k++) {\n"
@@ -1114,7 +1114,8 @@ static void rt_sched(struct emitter* em) {
  * prologue of the dispatch, and the first FP or SIMD instruction after a
  * VM entry traps for the lazy restore of that state: under nested
  * virtualization that cost 5 microseconds on every return from WAIT, a
- * tenth of a round trip between two cells (docs/measurements.md, lang A7).
+ * tenth of a round trip between two cells
+ * (docs/measurements/lang-a7-actors.md).
  * The program's own code may use them; a float is the program's. */
 void emit_runtime(struct emitter* em) {
     dput(

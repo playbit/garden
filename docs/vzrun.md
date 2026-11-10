@@ -139,7 +139,7 @@ sequenceDiagram
   counted. Key repeat is the guest's: the Mac's repeats are ignored.
 - **The kernel.** `linux/garden.config` has no USB, xHCI, HID or sysfs,
   which only USB needs; the console device and evdev stay. The boot
-  sheds what docs/measurements.md M5 step 1 measured.
+  sheds what docs/measurements/m5-step-1-input-devices.md measured.
 
 ## 3) The window and the runner
 
@@ -188,7 +188,7 @@ sequenceDiagram
    the mouse, clicking, scrolling and typing over the window do in
    `apps/clicker`, `apps/typer` and `apps/list` what their scripts do.
 3. The kernel's image is smaller than M5 step 1's by what USB cost, and
-   `Run /init` is earlier; the numbers in docs/measurements.md.
+   `Run /init` is earlier; the numbers in docs/measurements/.
 4. Every headless run is as it was: the memory display, the scripts,
    the hashes.
 5. The frames of `apps/slide` on the device hash as on the memory
@@ -197,7 +197,7 @@ sequenceDiagram
 
 ## 5) Order of work
 
-The steps it was built in, which docs/measurements.md names by number.
+The steps it was built in, which docs/measurements/ names by number.
 
 1. The input port: the view with its events; the console port and its
    records; `sv` reading the port; USB out of the kernel. `vzrun` makes
@@ -220,7 +220,7 @@ The steps it was built in, which docs/measurements.md names by number.
    layer's three drawables are out; the device keeps replacing the
    waiting slot, nothing piles up, and the run ends as it should.
 3. The measurements and the docs: the probe's count, the boot, the
-   numbers of docs/measurements.md; AGENTS.md section 4. Acceptance 1,
+   numbers of docs/measurements/; AGENTS.md section 4. Acceptance 1,
    3 and 4.
 
 The device code reads what the guest wrote: every length is checked

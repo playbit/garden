@@ -566,8 +566,8 @@ flowchart TB
   inside the cell, 106 ns on the Mac; a first touch that also faults
   below the cell, about 2 µs per page and 750 µs per 2 MiB block, which
   pre-population would only move; growing by 1 MiB, 23 µs on RAM the cell
-  has touched. In `docs/measurements.md` and docs/stacks.md 7. The
-  exception path is this
+  has touched. In docs/measurements/lang-b1-data-stacks.md and
+  docs/stacks.md 7. The exception path is this
   design's hot path, and the numbers set the pages-per-fault constant
   to 1.
 - **Stacks are a coroutine's (lang_plan.md A6b).** The stack numbers the
@@ -702,7 +702,7 @@ flowchart TB
   copied onto the parameter's own stack at entry; a variable-size result
   is a pointer to the value on the callee's stack, copied by the caller.
   Every index is still checked: the check costs a tenth of a nanosecond
-  per element (docs/measurements.md, "lang A5").
+  per element (docs/measurements/lang-a5-growable-values.md).
 - **Zero values (lang_plan.md A6d).** A named construction
   gives the fields it does not name their type's zero value, which is the
   type's all-zero bytes when those are a value of the type, marked
@@ -963,8 +963,8 @@ fn worker work rchan int, done wchan int = {
   `sv`, which names one of them in every event: a receiver on the other
   may sleep while its value waits in the first. The
   in-cell path is the measured fast one, 17 ns a round trip against
-  some 105,000 across two cells (docs/measurements.md, "lang A7"), and
-  one branch on the record is all that crossing added to it.
+  some 105,000 across two cells (docs/measurements/lang-a7-actors.md),
+  and one branch on the record is all that crossing added to it.
 - **Actors.** `spawn f args` starts a new cell from the same image with
   `f` as its `main` and the arguments as its first message, and returns
   a `cell` handle. `f` has no result, which nobody could await, and no
@@ -1205,10 +1205,11 @@ first-version goal.
   app that meets it.
 - A program's own code may use FP and SIMD registers, and the first such
   instruction after a VM entry traps for the lazy restore of that state:
-  5 microseconds under nested virtualization (docs/measurements.md,
-  "lang A7"), which a coroutine pays when it copies a record with them
-  right after the cell was woken. The generated runtime uses none. A
-  program with no float could be compiled without them altogether.
+  5 microseconds under nested virtualization
+  (docs/measurements/lang-a7-actors.md), which a coroutine pays when it
+  copies a record with them right after the cell was woken. The
+  generated runtime uses none. A program with no float could be compiled
+  without them altogether.
 - An optional handle in a record, `reply opt wchan int`, can be sent and
   received but not used: `if let` and `match` move it out of the record,
   which a field cannot do, and no form narrows a field in place. A

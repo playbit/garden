@@ -1,6 +1,6 @@
 /* apps/kvtbench: the tree's numbers (docs/kvt.md 7, acceptance 4), each
  * as the cell sees it with CNTVCT_EL0, one per line for
- * docs/measurements.md. Two stores: a plain root and a tree, 10,000 small
+ * docs/measurements/. Two stores: a plain root and a tree, 10,000 small
  * entries each, in one transaction and as transactions of their own; a
  * get; kvt_verify and the root hash; two forks 10 and 1,000 entries
  * apart, their diff in time and nodes visited, and the merge. Every run

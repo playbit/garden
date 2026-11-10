@@ -1,7 +1,7 @@
 -- apps.cogrow: apps.grow's fill of a vec byte to 1 MiB by push, inside
 -- a coroutine started by go, on stacks the coroutine took from the free
 -- list at its start (lang.md 3, "Stacks are a coroutine's"; docs/lang_plan.md
--- A6b, docs/measurements.md "lang A6b"). Every stack address in the
+-- A6b, docs/measurements/lang-a6b-handles.md). Every stack address in the
 -- coroutine is its base plus a number, which is what this measures against
 -- grow.g's constant addresses: first on fresh pages, then after a trim, on
 -- the same pages, then with the pages mapped, the cost of push itself. The

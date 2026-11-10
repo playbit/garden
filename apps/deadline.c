@@ -3,7 +3,8 @@
  * previous frame's vblank, and counts how many were shown at the next
  * vblank and how many one or more later: where a present stops making
  * the next vblank is the display's deadline, which on a device is how
- * long the host takes to take a frame (docs/measurements.md, M4 step 3).
+ * long the host takes to take a frame
+ * (docs/measurements/m4-step-3-mac-window.md).
  *   ./run.sh compositor=0 display=1 _build/apps/deadline.bin */
 #include "cell/cell.h"
 

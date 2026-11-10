@@ -224,8 +224,8 @@ Done.
   test of the runtime package.
 - **Measured:** hello's synchronous and batched numbers, three boots
   each, against `apps/hello.c` on the same machine and kernel, recorded
-  in measurements.md. Within noise is the acceptance; the generated ring
-  code is on the path.
+  in docs/measurements/. Within noise is the acceptance; the generated
+  ring code is on the path.
 - **Deletes:** nothing: `apps/hello.c` stays beside its twin (section 1).
 - **Done.** `lang build file.g` prints the C.
 
@@ -399,10 +399,10 @@ written in the language. Nothing under `cell/` or `sv/` changed.
   the C clicker's transcript on the same script and its frames hash the
   same; `lang/test/build_bytes.g`, `build_bytes_later.g`, `err_bytes.g`
   and `err_bytes_flat.g`; lang.md 2's answering cell builds.
-- **Measured:** docs/measurements.md, "lang A6c": the transcript and the
-  frame hashes of the twin against the C clicker, the exit counts, the
-  `WAIT`s per frame, the two sources' sizes; hello untouched, since
-  `cell/` and the ring path did not change.
+- **Measured:** docs/measurements/lang-a6c-clicker.md: the transcript
+  and the frame hashes of the twin against the C clicker, the exit
+  counts, the `WAIT`s per frame, the two sources' sizes; hello
+  untouched, since `cell/` and the ring path did not change.
 - **Findings:** the language's own layout rules let a `rec` mirror a C
   struct exactly; a C protocol's messages share a leading kind word and
   cannot be one `enum`, whose layout is a byte tag, so they are decoded
@@ -453,9 +453,9 @@ plus the parser's message for a keyword in the way. Nothing under
   and `channel`, a string constant), `err_const.g`, `err_keyword.g`, the
   `const` lines of `defs.g`, and lang.md 2's definitions example with a
   constant and an omitted field.
-- **Measured:** docs/measurements.md, "lang A6d": the app's lines and
-  bytes before and after, the transcript, hashes and exits unchanged;
-  no timing, since nothing on a hot path changed.
+- **Measured:** docs/measurements/lang-a6d-construction.md: the app's
+  lines and bytes before and after, the transcript, hashes and exits
+  unchanged; no timing, since nothing on a hot path changed.
 - **Decisions, in brief** (each marked in the code): a constant never
   wraps, so `-X` of an unsigned constant is an overflow.
 - **Findings:** a string constant cannot join a literal, since there is
@@ -497,9 +497,9 @@ each. Nothing under `cell/` or `sv/` changed.
   before and its frames hash the same, on two boots. `apps.hello`,
   `apps.pingpong`, `apps.fetch` and `apps.actors` print every line
   the same.
-- **Measured:** docs/measurements.md, "lang A6e": the exit counts, the
-  clicker's transcript and hashes unchanged on two boots, hello's sync
-  and batched numbers before and after with the C hello on the same
+- **Measured:** docs/measurements/lang-a6e-print.md: the exit counts,
+  the clicker's transcript and hashes unchanged on two boots, hello's
+  sync and batched numbers before and after with the C hello on the same
   image, since the ring code is unchanged.
 - **Decisions, in brief** (each marked in the code): the buffer is a
   page, `SYS_PAGE_SIZE`, since one `WRITE` carries up to a page from RAM
@@ -566,11 +566,11 @@ Done, as the note says.
   transcript and its frames hash the same; the compositor and its
   clients, the gateway with `garden`, `apps/kvsync` through `garden
   link`, as before.
-- **Measured:** docs/measurements.md, "lang B2": ping and pong before
-  and after, standing and counted (the pull costs no exit: two per
-  round trip per cell either way); hello before and after, the one scan
-  of the table per doorbell kept; the clicker's transcript, states and
-  frame 200; a spawn to its child's first instruction.
+- **Measured:** docs/measurements/lang-b2-mailbox.md: ping and pong
+  before and after, standing and counted (the pull costs no exit: two
+  per round trip per cell either way); hello before and after, the one
+  scan of the table per doorbell kept; the clicker's transcript, states
+  and frame 200; a spawn to its child's first instruction.
 - **Decisions, in brief** (each marked in the code, the rest the
   note's 13): a delivery runs one at a time, a delivery asked for while
   one runs, by a take that completes a send of the cell being delivered
@@ -674,8 +674,8 @@ checker and the emitter.
   of five handles each buffered before their cell ran, twenty unbuffered
   channels whose `rchan`s left. `apps.clicker` beside the compositor
   prints the C clicker's lines and its frames hash the same.
-- **Measured:** docs/measurements.md, "lang A7": ping and pong in the
-  language against the C twins, two exits a round trip per cell in
+- **Measured:** docs/measurements/lang-a7-actors.md: ping and pong in
+  the language against the C twins, two exits a round trip per cell in
   both, and the round trip between two coroutines in one cell, before
   and after.
 - **Decisions, in brief** (each marked in the code): the cell is one

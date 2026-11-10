@@ -311,7 +311,7 @@ normal mode stays as it is, one transaction, for stores no cell holds.
    while `b`'s runs converges the same. The owner path, both ways.
 5. `apps/kvsync` with `peer=`, and every app of K1 to K3, unchanged; the
    gateway and `garden` as before.
-6. docs/measurements.md has: a snapshot mapping of 1 and 32 blocks; the
+6. docs/measurements/ has: a snapshot mapping of 1 and 32 blocks; the
    time from a commit to the holder's `REVISION`; a direct pull and an
    owner pull of 10 and 1,000 entries, in frames, bytes, round trips and
    time; the time from a journal's commit on `a` to the notice on `b`;
@@ -322,7 +322,7 @@ normal mode stays as it is, one transaction, for stores no cell holds.
 
 ## 9) Order of work
 
-The steps it was built in, which docs/measurements.md and the code name
+The steps it was built in, which docs/measurements/ and the code name
 by number.
 
 1. `sv`: the snapshot mapping and `REVISION`; `apps/revision` and
@@ -380,12 +380,13 @@ by number.
    on an odd boot and 10 on an even one, exits on the first two boots and
    stays after, so that four links give the direct and the owner path at
    both distances; `apps/revision` and `apps/revreader` give the
-   snapshot's and the REVISION's cost; docs/measurements.md "K4 step 5"
-   has them. A space is looked at only once its watch is in place, so
-   that a commit between the replicator's INSPECT and the watch is not
-   lost. `garden link -w` leaves the agent sockets alone, so that a
-   `garden load` runs beside the link; without `-w` it holds them, and a
-   `garden load` beside it waits for the link's end.
+   snapshot's and the REVISION's cost;
+   docs/measurements/k4-step-5-numbers.md has them. A space is looked at
+   only once its watch is in place, so that a commit between the
+   replicator's INSPECT and the watch is not lost. `garden link -w`
+   leaves the agent sockets alone, so that a `garden load` runs beside
+   the link; without `-w` it holds them, and a `garden load` beside it
+   waits for the link's end.
 
 Later, not in K4: the directory, so that a tree one Garden has reaches
 another that never ran its program; the lease, so that a raw space moves

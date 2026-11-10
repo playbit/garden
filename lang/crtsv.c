@@ -97,7 +97,7 @@ static void rt_xfer(struct emitter* em) {
         "/* What the channel operations of lang/crt.c call stays out of line, as the\n"
         " * byte queue does: inlined, it grew g_send and the scheduler and cost the\n"
         " * round trip between two coroutines a nanosecond in ten\n"
-        " * (docs/measurements.md, lang A7). */\n"
+        " * (docs/measurements/lang-a7-actors.md). */\n"
         "#define G_COLD static __attribute__((noinline))\n"
         "\n"
         "static void g_promote(struct g_chan* ch);\n"

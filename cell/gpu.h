@@ -58,8 +58,8 @@
 #define GPU_FRAME_MAX 0x100000u
 /* How long a reader spins on an empty queue before it sleeps: about what
  * a round trip costs once a side sleeps, 38 us or more against a third of
- * a microsecond with both awake (docs/measurements.md, "M7 A1: the GPU
- * ring"), so that a spin costs at most the sleep it avoids. */
+ * a microsecond with both awake (docs/measurements/m7-a1-gpu-ring.md), so
+ * that a spin costs at most the sleep it avoids. */
 #define GPU_SPIN_NS 50000u
 
 /* One direction's indices, each on a cache line of its own. */

@@ -249,10 +249,10 @@ chunk hashes of about the branch factor times 32 bytes with their
 `kv_get` and `kv_put`: at a factor of 32 and four levels, about 12 KiB
 hashed and a dozen map operations, of which the first in a transaction
 copy their path. `apps/kvtbench` measures 8 µs a put in a batch and
-62 µs a put in a transaction of its own (docs/measurements.md, K2 step
-4). kvdb pays the same; its compact
-leaves save 31 bytes a small entry at the price of recomputing their hash
-in every chunk hash above them, which decision 2 declines.
+62 µs a put in a transaction of its own
+(docs/measurements/k2-step-4-numbers.md). kvdb pays the same; its
+compact leaves save 31 bytes a small entry at the price of recomputing
+their hash in every chunk hash above them, which decision 2 declines.
 
 ## 4) Diff and merge
 
@@ -360,7 +360,7 @@ sequenceDiagram
 3. `apps/kvt`: one hash for the two orders; one hash after the merges;
    the printed time within a second of the Mac's clock; every verify
    passes.
-4. docs/measurements.md has `apps/kvtbench`'s numbers with machine, host
+4. docs/measurements/ has `apps/kvtbench`'s numbers with machine, host
    page size and nesting: a put into a tree against the map, in a batch
    and alone; a get; the verify; the diffs and merges 10 and 1,000
    entries apart with the nodes visited.
@@ -371,7 +371,7 @@ sequenceDiagram
 
 ## 8) Order of work
 
-The steps it was built in, which docs/measurements.md names by number.
+The steps it was built in, which docs/measurements/ names by number.
 
 1. docs/store.md's section; `SYS_OP_TIME` in `cell/sys.h` and `sv`,
    `cell_time()`; `kv_put2` and its test. The model test puts half its

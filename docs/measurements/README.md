@@ -1,0 +1,105 @@
+# Measurements
+
+Every measurement is an entry, a file of its own in this directory,
+named by the step or the change it measured: `m2-step-8-huge-pages.md`,
+`lang-a7-actors.md`, `hand-off.md`.
+This file says how an entry is written, which machine "the usual machine"
+is, and what the system costs now. Read the entry a citation names, not
+the directory.
+
+## Adding an entry
+
+- A change's numbers go in a new file, `docs/measurements/<name>.md`,
+  whose first line is `# <date>, <step or change>, <what was measured>`.
+  Nothing is appended to another entry and there is no list of entries
+  to add to: the directory is the list, and
+  `grep -h '^# 20' docs/measurements/*.md | sort` prints it by date.
+- An entry stands alone. It names the machine, the kernel, the host page
+  size and whether the host was nested (AGENTS.md 2.5), or says "the
+  usual machine", and it names another entry by its file, never as
+  "above".
+- An entry holds numbers and what they mean: the method, the table, what
+  to take from it, what was not measured. What a run printed that is not
+  a number, the transcript of a behaviour or the suite run again, goes
+  in the PR description (AGENTS.md 3, item 8).
+- The Mac is shared and its load moves a number by more than most
+  changes do. A before and an after are measured in one sitting, the two
+  builds booted turn and turn about; a number from another entry is not
+  a "before".
+- An entry is not edited once it is merged. A later measurement of the
+  same thing is a new entry, and when it changes a row of "Current
+  numbers" below, that row is replaced in the same change.
+- Code and documents cite an entry by its path,
+  `docs/measurements/hand-off.md`.
+
+## The usual machine
+
+Apple M5 Max (Mac17,7), macOS 27.2. The Garden image, Linux 7.3.3 with
+`linux/garden.config`, 4 KiB host pages, booted by `_build/vzrun` under
+Virtualization.framework with nested virtualization, 4 CPUs and
+2,048 MiB (1 GiB in the first entries, which say so). A cell is a nested
+VM there, so the synchronous round trip is the nested exit. Only M0
+([m0.md](m0.md)) ran elsewhere, on an Ubuntu VM.
+
+`apps/hello` prints the two numbers most entries carry (docs/project.md
+section 4). Synchronous is one slot, one doorbell, one `KVM_RUN` return
+and re-entry per op. Batched is 1,000 pushed `NOP`s per doorbell. Both
+are timed with `CNTVCT_EL0` inside the cell and cross-checked against
+two host `CLOCK` calls.
+
+Not measured: a Raspberry Pi 5. None was reachable when M0 was measured;
+docs/project.md expects single-digit microseconds per synchronous round
+trip on the Cortex-A76.
+
+## Current numbers
+
+The latest measurement of each quantity, on the usual machine. A range
+is over boots. The entry has the method and the spread.
+
+| Quantity | Value | Measured | Entry |
+|---|---|---|---|
+| **The ring** | | | |
+| a synchronous round trip, `apps/hello` | 32.9 and 34.6 µs, a boot each | 2026-11-10 | [virtio-probe](virtio-probe.md) |
+| a batched op | 34 and 41 ns | 2026-11-10 | [virtio-probe](virtio-probe.md) |
+| a message round trip between two cells, the send and the `WAIT` in two doorbells a side | 100.9 µs, median of 30 boots (99.6 to 115.7) | 2026-11-10 | [hand-off](hand-off.md) |
+| the same in one doorbell a side, handed off | 61.4 µs (60.8 to 68.5) | 2026-11-10 | [hand-off](hand-off.md) |
+| a first store to a closed space window, per block | 264 to 274 µs | 2026-11-10 | [window-access-run-again](window-access-run-again.md) |
+| a cell's round trips beside another cell's commits with `SYNC`, mean | 41 to 73 µs | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |
+| **The store** | | | |
+| `COMMIT` of 1 block with `SYNC` | 9.3 to 10.6 ms | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |
+| `COMMIT` of 1 block without, to its event | 8.6 to 9.8 ms | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |
+| `COMMIT` of 32 blocks with `SYNC` | 102 to 144 ms | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |
+| a commit of one page, bytes written | 24,576 | 2026-11-09 | [k5-steps-2-4-page-revisions](k5-steps-2-4-page-revisions.md) |
+| a snapshot mapping of 1 block: copied, shared, from the drive | 110 to 133, 71 to 84, 767 to 1,127 µs | 2026-11-09 | [k6-snapshots](k6-snapshots.md) |
+| `REVISION` after a commit | 740 to 3,201 µs | 2026-11-09 | [k6-snapshots](k6-snapshots.md) |
+| fill 64 MiB, a Memory object, the cell's first touch | 39.0 to 42.1 ms | 2026-11-10 | [memory-object-blocks](memory-object-blocks.md) |
+| **The key-value store, the tree and the sync** | | | |
+| a put in a transaction of 10,000; `kv_get` | 180 ns; 166 ns | 2026-11-08 | [k1-step-4-numbers](k1-step-4-numbers.md) |
+| a transaction of one put and `kv_commit` | 12.5 µs | 2026-11-08 | [k1-step-4-numbers](k1-step-4-numbers.md) |
+| a put into the tree, in a transaction of 10,000 | 8.1 µs | 2026-11-08 | [k2-step-4-numbers](k2-step-4-numbers.md) |
+| a transaction of one put into the tree | 95 µs | 2026-11-09 | [k5-steps-2-4-page-revisions](k5-steps-2-4-page-revisions.md) |
+| a diff of two forks 10 and 1,000 entries apart | 20 and 52 µs | 2026-11-08 | [k2-step-4-numbers](k2-step-4-numbers.md) |
+| a pull over the boot Channel, 10 and 1,000 entries apart | 1.0 and 25.2 ms | 2026-11-08 | [k3-step-4-numbers](k3-step-4-numbers.md) |
+| the replicator's direct pull, 1,000 apart | 45.1 and 43.6 ms | 2026-11-09 | [k6-snapshots](k6-snapshots.md) |
+| a commit on one Garden to the program's notice on the other | 11.8 and 34.0 ms | 2026-11-09 | [k6-snapshots](k6-snapshots.md) |
+| **The display and input** | | | |
+| the composite of 1,000 rects, budget 4 ms | 1.6 to 2.6 ms idle, 1.0 to 1.1 ms busy | 2026-11-07 | [m4-step-8-numbers](m4-step-8-numbers.md) |
+| `NODE_PUT`, per node | 1,584 ns idle, 1,078 busy | 2026-11-07 | [m4-step-8-numbers](m4-step-8-numbers.md) |
+| presents on the screen, 120 Hz | 300 of 324 ticks, 119.3 a second | 2026-11-08 | [vzrun-step-3-presents](vzrun-step-3-presents.md) |
+| an input record to the cell's message, 12 rects, mean | 392 µs idle, 149 busy | 2026-11-07 | [m5-step-5-numbers](m5-step-5-numbers.md) |
+| input to screen, a record to the vblank of its frame, mean | 10.9 ms idle, 9.7 busy | 2026-11-07 | [m5-step-5-numbers](m5-step-5-numbers.md) |
+| **The GPU ring** | | | |
+| a round trip, both sides awake | 305 to 314 ns, no exit | 2026-11-10 | [m7-a1-gpu-ring](m7-a1-gpu-ring.md) |
+| a client's request and its answer through the `gpu` cell | 131 to 138 µs | 2026-11-10 | [m7-a1-gpu-cell](m7-a1-gpu-cell.md) |
+| frames a second on the window's WebGPU surface, a 120 Hz screen | 97 to 118, by the Mac's load | 2026-11-10 | [m7-b1-surface](m7-b1-surface.md) |
+| a tick of the screen to its `GPU_VSYNC` on the ring | 12 to 13 µs | 2026-11-10 | [m7-b1-surface](m7-b1-surface.md) |
+| **The app language** | | | |
+| a `push` on a `vec byte`, the pages mapped | 1.13 to 1.20 ns | 2026-11-07 | [lang-a5-growable-values](lang-a5-growable-values.md) |
+| a round trip between two coroutines in one cell | 16.7 to 18.0 ns | 2026-11-09 | [lang-a7-actors](lang-a7-actors.md) |
+| a round trip between two cells, `apps/ping.g` | 99.6 to 101.5 µs | 2026-11-09 | [lang-a7-actors](lang-a7-actors.md) |
+| **Boot and build** | | | |
+| the kernel to `Run /init`, four virtio devices | 22.5 to 27.9 ms, mean 25.2 of 20 | 2026-11-10 | [virtio-probe](virtio-probe.md) |
+| `sv`'s first instruction; every cell made | mean 23.0 ms; 35.1 ms | 2026-11-10 | [virtio-probe](virtio-probe.md) |
+| `garden boot` with a window, to the gateway's pong | 313 to 391 ms, mean 353 | 2026-11-10 | [virtio-probe](virtio-probe.md) |
+| the build of one app in C | 134 to 158 ms | 2026-11-09 | [m6-step-5-one-app-build](m6-step-5-one-app-build.md) |
+| the build of one app in the app language, a definition edited | 243 to 253 ms | 2026-11-10 | [l1-one-app-build](l1-one-app-build.md) |

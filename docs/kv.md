@@ -430,8 +430,9 @@ flowchart LR
   of one block and `cell_space_map_at` of it; `kv_host_fail` is the
   runtime's fault path (`cell_assert`'s). `cell_kv_close(&store)` is
   `cell_space_close`. A store of 256 blocks opens in about 400 ms today,
-  the eager map of docs/measurements.md M2 step 7; demand mapping is
-  `sv`'s refinement (docs/m2.md decision 13), not the store's.
+  the eager map of docs/measurements/m2-step-7-numbers.md; demand
+  mapping is `sv`'s refinement (docs/m2.md decision 13), not the
+  store's.
 - **The default store.** Every cell gets a store beside its heap: `sv`
   derives its id from the image path under its own salt, creates the
   space with one block the first time, forks it with the heap under
@@ -523,7 +524,7 @@ flowchart LR
 4. `apps/notes` on three boots: one, two, three notes in key order, every
    photo opening and checking; after `tools/corrupt.sh super newer` the
    next boot has one note and one photo fewer, both gone.
-5. docs/measurements.md has, from `apps/kvbench`, with machine, host page
+5. docs/measurements/ has, from `apps/kvbench`, with machine, host page
    size and nesting: a `kv_put` and `kv_commit` of one 16-byte key and
    32-byte value into a store of 10,000 entries; the blocks of the
    `cell_commit` after one such transaction and after 1,000; the
@@ -540,7 +541,7 @@ flowchart LR
 
 ## 9) Order of work
 
-The steps it was built in, which docs/measurements.md names by number.
+The steps it was built in, which docs/measurements/ names by number.
 
 1. docs/store.md's section; `lib/kv.h` and `lib/kv.c`: the pages, the
    allocator, root 0, readers, the writer with `kv_put`, `kv_get`,

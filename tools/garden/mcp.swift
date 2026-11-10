@@ -384,7 +384,7 @@ func build(app: String) throws -> BuildResult {
     let start = DispatchTime.now().uptimeNanoseconds
     // The end comes through the termination handler, which fires within
     // microseconds of the exit; waitUntilExit noticed it 65 ms late, a
-    // third again of the build (docs/measurements.md, the one-app build).
+    // third again of the build (docs/measurements/m6-step-5-one-app-build.md).
     let ended = DispatchSemaphore(value: 0)
     p.terminationHandler = { _ in ended.signal() }
     do { try p.run() } catch { throw Failure("cannot run \(gnuMake) (brew install make): \(error)") }

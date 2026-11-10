@@ -1,5 +1,5 @@
 -- apps.ping: ping and pong across two cells (docs/lang_plan.md A7,
--- docs/measurements.md "lang A7"), the twin of apps/ping.c and apps/pong.c
+-- docs/measurements/lang-a7-actors.md), the twin of apps/ping.c and apps/pong.c
 -- in one image: main creates a 64 KiB Memory object, fills it with a
 -- pattern, and spawns pong with a clone of its capability, which reads,
 -- and the receiving and sending handles of two unbuffered channels; pong

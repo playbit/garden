@@ -84,7 +84,7 @@ int64_t vm_alloc_host(uint64_t size, uint8_t** host) {
      * block, 2 MiB: a multiple of SYS_MEMSLOT_ALIGN on 4 KiB, 16 KiB and 64
      * KiB host kernels, and the alignment at which KVM maps a 2 MiB-aligned
      * IPA as one stage-2 block when the host backs it with a huge page
-     * (docs/measurements.md, M2 step 8). */
+     * (docs/measurements/m2-step-8-huge-pages.md). */
     int64_t p = linux_mmap(
         size + SYS_BLOCK_SIZE,
         LINUX_PROT_READ | LINUX_PROT_WRITE,

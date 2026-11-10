@@ -63,8 +63,9 @@ void display_open(uint64_t frames) {
     /* The holder's buffers: sv's own memory either way (sv/display.h on
      * why not the device's), a memslot like a Memory object's pages, in
      * whole blocks so that the host backs every 2 MiB of it with one
-     * stage-2 entry (docs/measurements.md, M2 step 8): a memslot that ends
-     * inside a block gets that block in pages, a nested fault each. */
+     * stage-2 entry (docs/measurements/m2-step-8-huge-pages.md): a memslot
+     * that ends inside a block gets that block in pages, a nested fault
+     * each. */
     buffer_size = round_up((uint64_t)mode.pitch * mode.h, SYS_BLOCK_SIZE);
     for (uint32_t i = 0; i < BUFFERS; i++) {
         if (vm_alloc_host(buffer_size, &buffers[i]) < 0) {

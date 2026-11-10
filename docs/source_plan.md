@@ -54,9 +54,10 @@ Each is an afternoon, and each can overturn part of the design.
 - **Before S3:** `sv` executing itself as PID 1 with a display and the
   console ports open. On the memory display the devices reopen: the
   next life's first line comes 28 to 39 ms after the decision, its
-  compositor's first frame 72 to 84 ms (docs/measurements.md, S3).
-  `display=1` is not tried, and a run that made a GPU ring powers off
-  where it would restart (`sv/main.c`).
+  compositor's first frame 72 to 84 ms
+  (docs/measurements/s3-boot-space.md). `display=1` is not tried, and a
+  run that made a GPU ring powers off where it would restart
+  (`sv/main.c`).
 - **Before G1:** `lang` built freestanding and run in a cell on
   `apps.clicker`'s source held in memory. Whether its arenas fit a
   cell's 64 MiB and what the shim for its C library comes to.
@@ -94,7 +95,7 @@ capability. A note first.
   hashes as today, and the list of `sv`'s lines that changed. The bare
   form runs `apps/hello` as before.
 - **Measured:** `apps/hello` alone and beside init, before and after; a
-  load to its first frame against docs/measurements.md, M6 step 5.
+  load to its first frame against docs/measurements/m6-step-5-mcp.md.
 - **Deletes:** the four role options, `sv_gateway_cell`,
   `sv_compositor_endpoint` and the wiring behind them in `sv/main.c`.
   `sv_display_holder` stays, set by the Display's moves and by no
@@ -169,11 +170,11 @@ parses a space a cell wrote. A note first, after the trial above.
   changes nothing; a file moved to another directory and referred to
   qualified builds the same image.
 - **Measured:** the one-app build of a `.g` app against the 208 to
-  255 ms of docs/measurements.md.
+  255 ms of docs/measurements/m6-step-5-one-app-build.md.
 - **Deletes:** `apps/*.g` as single files; `lang/lib/prelude.g`;
   docs/lang.md 2 and AGENTS.md 4 say the new layout.
 - **Built** as docs/lang.md 2, "Namespaces and files", states it; the
-  numbers are in docs/measurements.md, "L1".
+  numbers are in docs/measurements/l1-one-app-build.md.
 
 ### L2 The two hashes
 

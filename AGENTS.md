@@ -108,8 +108,11 @@ These are implementation constraints, not suggestions.
 
 - Any change on the cell-to-`sv` path (ring, doorbell, exit handling, MMU
   setup) is measured with `apps/hello` before and after, and the numbers go in
-  `docs/measurements.md` with machine, kernel, host page size and whether the
-  host was nested.
+  an entry of their own, a new file under `docs/measurements/`, with machine,
+  kernel, host page size and whether the host was nested.
+  [docs/measurements/README.md](docs/measurements/README.md) says how an
+  entry is written and holds the current numbers: replace the row a change
+  moved. Read the entry a citation names, never the whole directory.
 - Never label an unmeasured path as fast. Never relax a budget silently.
 
 ### 2.6 Tiger Style
@@ -171,8 +174,11 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
    in edge labels.
 8. **Keep task records local.** Do not commit run logs, benchmark dumps,
    screenshots or other execution artifacts unless asked. Summarize results
-   in `docs/measurements.md` (numbers) or the PR description (everything
-   else). Check the staged diff for artifacts before committing.
+   in an entry under `docs/measurements/` (numbers, their method and what
+   they mean) or the PR description (everything else: what a run printed,
+   the transcript of a behaviour, the suite run again). A change that
+   measured nothing adds no entry. Check the staged diff for artifacts
+   before committing.
 9. **High blast radius.** `cell/sys.h`, the guest memory map, the exception
    vectors, the MMU setup and anything that decides what a cell may touch are
    high blast radius. Flag changes to them clearly in the PR description with
@@ -200,7 +206,7 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
     into the permanent documents; the rest lives in git history and the
     PR description. Documentation on main says what is true now, with
     two exceptions: a plan stays while its milestone is being built,
-    and `docs/measurements.md` keeps every number.
+    and `docs/measurements/` keeps every entry.
 13. **Say what you are doing.** When a person is following the session,
     say in a line what you're about to do before you start, and give
     brief updates while you work. When your output goes to another
@@ -256,8 +262,7 @@ anywhere: no packages, no init system, no shell inside the image.
     (linux/garden.config, the last section).
     `driver_async_probe=virtio-pci` has the kernel probe the virtio
     devices side by side, which starts `sv` at about 25 ms where one
-    after another took 65 (docs/measurements.md, "the virtio devices
-    probed side by side"); a line without it boots the same, later.
+    after another took 65 (docs/measurements/virtio-probe.md); a line without it boots the same, later.
     Image paths go after `--`, which the kernel passes to init verbatim;
     `share=garden` before it makes `sv` mount the share at `/garden` first.
     `sv` opens the store at `/dev/vda` and refuses to run without it.
@@ -500,8 +505,9 @@ anywhere: no packages, no init system, no shell inside the image.
   display and a window on the Mac, and `sv` puts its first frame up
   (docs/m4.md 2); the window is `vzrun`'s own virtio-gpu device, and the
   cell's frames are on it at the screen's rate, 120 Hz on a ProMotion
-  screen (docs/vzrun.md 1, measured in docs/measurements.md, vzrun
-  steps 2 and 3). With the window come the Mac's
+  screen (docs/vzrun.md 1, measured in
+  docs/measurements/vzrun-step-2-display-device.md and
+  vzrun-step-3-presents.md). With the window come the Mac's
   keyboard and pointer, as records on a port of a virtio console
   device that `vzrun`'s own view writes (docs/vzrun.md 2), which `sv`
   finds at boot and gives to the compositor as the Input with the
@@ -665,8 +671,8 @@ anywhere: no packages, no init system, no shell inside the image.
   half its side, then earns every refusal a record or a resource can
   (acceptance 7) and exits; two of them are two tiles whose second
   sender's images the compositor holds already, and `frames=<n>` gives
-  the PNGs and hashes to compare (docs/measurements.md, M4 steps 4 and
-  5). `apps/slide` beside the compositor: a rect crosses the tile in a
+  the PNGs and hashes to compare (docs/measurements/m4-step-4-compositor.md
+  and m4-step-5-images.md). `apps/slide` beside the compositor: a rect crosses the tile in a
   second and twenty lines of text scroll inside a clipping group for
   two, the compositor drawing every frame in between; it checks 120
   frame messages' numbers and times, then shows the end without motion
@@ -680,7 +686,7 @@ anywhere: no packages, no init system, no shell inside the image.
   long a present takes to be shown, and the time of a put; the
   compositor's last line has its turns after a vblank. The budget is
   1,000 rects within 4 ms (docs/m4.md 7, acceptance 11; the numbers in
-  docs/measurements.md, M4 step 8). `apps/badring` beside them corrupts
+  docs/measurements/m4-step-8-numbers.md). `apps/badring` beside them corrupts
   its ring's header and is dropped, the others untouched. The compositor
   exits when its last client is gone, unless a gateway is there to load
   more (docs/m6.md 5).
@@ -749,7 +755,8 @@ anywhere: no packages, no init system, no shell inside the image.
   without the refusals, which the language cannot say) and `apps.grow`
   (1 MiB of `push` on a `vec byte`, timed on fresh RAM, after a trim and
   with the pages mapped, then the elements read back with and without a
-  bounds check; the numbers of docs/measurements.md "lang A5");
+  bounds check; the numbers of
+  docs/measurements/lang-a5-growable-values.md);
   `apps.fetch` (the coroutine example of docs/lang.md 4 in one cell: a
   server and two fetches of an `arr byte` over a reply channel, joined
   by `await a, b`), `apps.actors` (the actors example across cells:
@@ -762,7 +769,7 @@ anywhere: no packages, no init system, no shell inside the image.
   (the twin of `apps/ping.c` and `apps/pong.c` in one image: pong
   spawned with a READ clone of a 64 KiB Memory object and two channels,
   the pattern verified, 1,000 round trips timed; the numbers of
-  docs/measurements.md "lang A7"), `apps.ask` with `apps.answer`
+  docs/measurements/lang-a7-actors.md), `apps.ask` with `apps.answer`
   (two images on the boot Channel, `./run.sh _build/apps/ask.g.bin
   _build/apps/answer.g.bin`: each request a number and the `wchan int`
   to answer on, a capability in a typed message, three squares back,
@@ -773,12 +780,13 @@ anywhere: no packages, no init system, no shell inside the image.
   send` on a channel whose last `rchan` dropped: the failed check, then a
   fault record, the run ends), `apps.pingpong` (1,000,000 values
   between two coroutines over two unbuffered channels, timed; the
-  numbers of docs/measurements.md "lang A6" and "lang A6b"),
+  numbers of docs/measurements/lang-a6-coroutines.md and
+  lang-a6b-handles.md),
   `apps.stacksout` (a `go` loop that runs out of data stacks: the
   cell ends with the root's name and need, then a fault record) and
   `apps.cogrow` (`apps.grow`'s 1 MiB fill inside a coroutine `go`
-  started, on stacks of its own; the numbers of docs/measurements.md
-  "lang A6b") and `apps.clicker` (the twin of `apps/clicker.c`, the
+  started, on stacks of its own; the numbers of
+  docs/measurements/lang-a6b-handles.md) and `apps.clicker` (the twin of `apps/clicker.c`, the
   compositor client in the language: the protocol of `cell/scene.h` as
   `rec`s sent as bytes on the boot channel, `endpoint arr byte`, and
   decoded per kind, the ring written with `store`; beside the compositor

@@ -108,9 +108,11 @@ result). Returning nothing is fine.
 7. **Tests and measurement.** The test is running it: which of the apps in
    AGENTS.md 4 does this change concern, and does the PR say they ran? A
    change on the cell-to-`sv` path (ring, doorbell, exit handling, MMU
-   setup) has before-and-after numbers in docs/measurements.md with the
-   machine, kernel, page size and nesting, or it is a finding (AGENTS.md
-   2.5). A change to what is drawn has frame hashes or screenshots. A change
+   setup) has before-and-after numbers in an entry of its own under
+   docs/measurements/ with the machine, kernel, page size and nesting, or
+   it is a finding (AGENTS.md 2.5); so is an entry appended to another
+   one's file, and a moved number whose row in
+   docs/measurements/README.md still has the old value. A change to what is drawn has frame hashes or screenshots. A change
    in `lib/` has its model test extended when the confidence is worth the
    cost; a removed behaviour has its test removed with it.
 8. **Conventions.** Tiger Style in Tier A (`sv/`, `cell/`), not in `apps/`,

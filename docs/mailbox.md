@@ -234,13 +234,13 @@ sequenceDiagram
   leaves for another reason, a first store to a space window among them,
   so a send or a pull pushed long before its `WAIT` is still the
   `WAIT`'s. A pull pushed before the two (`cell_msg_recv`, section 4)
-  goes out with them. What it saves is in docs/measurements.md, "a send
-  and its WAIT in one doorbell" and "the hand-off": the exits of a round
-  trip halve, and `sv` hands the thread of a cell that ends a doorbell so
-  to the one cell the doorbell woke (docs/m3.md 2, the hand-off), which
-  takes the two wakes off the path and leaves the round trip its two
-  exits. No cell can tell: the cell waits as the diagram says, whichever
-  thread runs the other.
+  goes out with them. What it saves is in
+  docs/measurements/send-wait-one-doorbell.md and hand-off.md: the exits
+  of a round trip halve, and `sv` hands the thread of a cell that ends a
+  doorbell so to the one cell the doorbell woke (docs/m3.md 2, the
+  hand-off), which takes the two wakes off the path and leaves the round
+  trip its two exits. No cell can tell: the cell waits as the diagram
+  says, whichever thread runs the other.
 
 ```mermaid
 sequenceDiagram
@@ -443,11 +443,12 @@ sequenceDiagram
   the default store found by the image's name with no fork, which is how
   a second cell of one image gets them (sv/space.c `boot_space`
   derives the id from the path and gives each cell a handle; two
-  `apps/counter` in one boot share one heap, docs/measurements.md, M6
-  step 3). The spawned cell is not a client of the compositor. What a
-  spawned entry may touch in the shared heap is the language's business
-  (A8; a program of the language touches none of it until then), as it
-  is for two cells of one image now.
+  `apps/counter` in one boot share one heap,
+  docs/measurements/m6-step-3-cells-at-run-time.md). The spawned cell is
+  not a client of the compositor. What a spawned entry may touch in the
+  shared heap is the language's business (A8; a program of the language
+  touches none of it until then), as it is for two cells of one image
+  now.
 - **The boot info** has `uint64_t entry`, 104 bytes with `sync`: 0 for a
   booted or loaded cell, the index `SPAWN` was given for a spawned one,
   which `cell_main` reads to choose what to run; `boot_cap` is 0 for a
@@ -641,8 +642,8 @@ cell. Before, three boots each: `./run.sh _build/apps/ping.bin
 _build/apps/pong.bin` (ns per round trip, exits per cell) and `./run.sh
 _build/apps/hello.bin` (sync and batched), with the machine, kernel,
 host page size and that the host is nested under
-Virtualization.framework. After, in the "lang B2" section of
-docs/measurements.md:
+Virtualization.framework. After, in
+docs/measurements/lang-b2-mailbox.md:
 
 | Measure | How |
 |---|---|
@@ -691,7 +692,7 @@ docs/measurements.md:
    gateway with `garden`, `apps/kvsync` through `garden link`, the fault
    tests, the scripted frames' hashes, `apps.clicker`'s transcript and
    hashes against the C clicker's.
-7. **The numbers** of section 10 in docs/measurements.md.
+7. **The numbers** of section 10 in docs/measurements/.
 8. **`make`** green with `-Werror`, the lang tests and the store's
    model tests passing; `AGENTS.md` 4 lists `apps/spawn` and
    `apps/channel`.
@@ -717,8 +718,8 @@ The steps it was built in.
 6. **The apps:** `apps/ping`, `apps/pong`, `apps/channel`,
    `apps/readonly`, `apps/spawn`; `apps/kv`, `apps/board`, `apps/space`
    on `CAP_CLONE`; `apps/wait` checked.
-7. **The docs:** docs/measurements.md "lang B2"; lang.md 2, 4 and 8;
-   lang_plan.md B2's "Done"; docs/m4.md 3's ring paragraph pointing
+7. **The docs:** docs/measurements/lang-b2-mailbox.md; lang.md 2, 4 and
+   8; lang_plan.md B2's "Done"; docs/m4.md 3's ring paragraph pointing
    here; AGENTS.md 4.
 
 ## 13) Decisions

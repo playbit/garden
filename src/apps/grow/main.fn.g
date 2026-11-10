@@ -1,6 +1,7 @@
 -- apps.grow: growing a vec byte to 1 MiB by push, timed with the counter
--- as apps/stack.c times its 1 MiB (docs/lang_plan.md A5, docs/measurements.md
--- "lang A5"): first on RAM the cell has never touched, where the host's
+-- as apps/stack.c times its 1 MiB (docs/lang_plan.md A5,
+-- docs/measurements/lang-a5-growable-values.md): first on RAM the cell has
+-- never touched, where the host's
 -- first touch is in the number; then after a trim, on the same pages, the
 -- page-ins alone; then with the pages mapped, the cost of push itself.
 -- Then every element read back by index, with a bounds check each, against

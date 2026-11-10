@@ -387,7 +387,7 @@ static int64_t new_handle(struct cell* c, uint32_t space, uint32_t rights) {
 }
 
 /* 16 random bytes from the kernel, which the entropy device seeded at boot
- * (docs/measurements.md, M2 step 1). */
+ * (docs/measurements/m2-step-1-store-device.md). */
 static void print_id(const uint64_t id[2]) {
     static const char digits[] = "0123456789abcdef";
     const uint8_t*    b = (const uint8_t*)id;

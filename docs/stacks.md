@@ -290,8 +290,8 @@ AGENTS.md 2.5. Apple M5 Max, macOS 27.2, the Garden image under
 Virtualization.framework with nested virtualization, our kernel with
 4 KiB pages and `thp_anon=2M:always` from `run.sh`, `CNTFRQ_EL0`
 24 MHz (one tick is 41.7 ns, so a per-page number is an average over
-many pages). `apps/stack` takes the numbers; the full table is the
-"lang B1" section of [docs/measurements.md](measurements.md).
+many pages). `apps/stack` takes the numbers; the full table is
+[docs/measurements/lang-b1-data-stacks.md](measurements/lang-b1-data-stacks.md).
 
 | Measurement | Result, three boots |
 |---|---|

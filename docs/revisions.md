@@ -294,7 +294,7 @@ today, and the parent is read; when both fail the map returns
 1. `apps/pages` as section 6 says, every check printed.
 2. Every app of M2 to K4 runs as before on a fresh image, and a version 1
    image is refused with its message.
-3. docs/measurements.md has, before and after: a commit of one page in a
+3. docs/measurements/ has, before and after: a commit of one page in a
    block, in bytes written and time; `apps/kvt`'s 1,000 transactions of
    one put; the tree store's commit with `SYNC`; `apps/revision`'s
    REVISION delay; the replicator's commit-to-notice time of K4 step 5;
@@ -305,7 +305,7 @@ today, and the parent is read; when both fail the map returns
 
 ## 8) Order of work
 
-The steps it was built in, which docs/measurements.md and the code name
+The steps it was built in, which docs/measurements/ and the code name
 by number.
 
 1. The format: the block entry, manifests, whole and delta revisions
@@ -336,9 +336,9 @@ by number.
    and `sv`'s report says how many blocks a shadow told apart.
 4. The measurements and the docs: docs/store.md for version 2,
    docs/m2.md 2 and 3, AGENTS.md. Observable: acceptance 3.
-   docs/measurements.md "K5 steps 2 to 4" has acceptance 3's table,
-   before and after; `apps/pages` times a snapshot of block 0 after the
-   thousand commits for it.
+   docs/measurements/k5-steps-2-4-page-revisions.md has acceptance 3's
+   table, before and after; `apps/pages` times a snapshot of block 0
+   after the thousand commits for it.
 
 Later, not in K5: a converter from version 1, the day data in one
 matters.

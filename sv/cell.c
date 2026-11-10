@@ -499,8 +499,8 @@ static void memslot_give(struct cell* c, uint32_t id) {
  * block lies inside the memslot (Documentation/virt/kvm/api.rst 4.35,
  * KVM_SET_USER_MEMORY_REGION; arch/arm64/kvm/mmu.c,
  * fault_supports_stage2_huge_mapping); a cell's first touch of the mapping
- * is then one fault per block where it is 512 (docs/measurements.md,
- * "Memory objects on stage-2 blocks"). A smaller mapping holds no block
+ * is then one fault per block where it is 512
+ * (docs/measurements/memory-object-blocks.md). A smaller mapping holds no block
  * and takes the next IPA as it is. The IPAs skipped, less than a block,
  * are not handed out. 0 when the window region has no room for it. */
 static uint64_t window_place(const struct cell* c, const uint8_t* host, uint64_t span) {
@@ -564,7 +564,7 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
  * A cell that sends and waits in one doorbell, to a cell that waits for
  * the message, makes a call in all but name, and what its round trip
  * costs beyond two exits is two wakes of a thread asleep on another CPU
- * (docs/measurements.md, "The hand-off"). So when a doorbell ends with its
+ * (docs/measurements/hand-off.md). So when a doorbell ends with its
  * cell parked in WAIT, having made exactly one other cell runnable, the
  * thread that served it neither wakes that cell's thread nor sleeps: it
  * runs that cell's vCPU itself (lend_turn), until that cell is not
@@ -587,7 +587,7 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
  * nothing changes for a doorbell that does not end in a WAIT slot: every
  * wake is made where it was made before, and what the doorbell costs more
  * is a look at its last slot (apps/hello and apps/ping with apps/pong,
- * unchanged: docs/measurements.md).
+ * unchanged: docs/measurements/hand-off.md).
  *
  * Decision: exactly one. A doorbell that made two cells runnable is a
  * fan-out, not a call: both wake on their own threads and run in
@@ -2194,8 +2194,8 @@ static void cell_access(struct cell* c, const struct vm_exit* e) {
  * performance impact": so another thread of the process may run it, and
  * on the pinned kernel the change is a write lock and a pid reference
  * (virt/kvm/kvm_main.c, KVM_RUN, "The thread running this VCPU changed"),
- * which a round trip does not show (docs/measurements.md, "The
- * hand-off"). A kernel that waits for an RCU grace period there, as
+ * which a round trip does not show (docs/measurements/hand-off.md). A
+ * kernel that waits for an RCU grace period there, as
  * older ones are said to, would pay it at every change of runner: to be
  * read and measured before the hand-off runs on a kernel that is not the
  * Garden image's. One thread at a time: a vCPU's runner changes under the

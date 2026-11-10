@@ -3,7 +3,7 @@
 Status: built. A short sleep of the Mac has been seen once, and a pause
 of the VM many times (section 7); a long sleep and a change of the Mac's
 clock or zone under a running instance have not. The numbers are in
-docs/measurements.md, "the wall clock from the host".
+docs/measurements/wall-clock.md.
 
 A cell reads the wall clock with `SYS_OP_TIME` (cell/sys.h). Its users
 are the tree store's hybrid logical clocks (docs/kvt.md 2), where a

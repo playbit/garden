@@ -1,6 +1,6 @@
 /* apps/kvbench: the key-value store's numbers (docs/kv.md 8, acceptance
  * 5), each as the cell sees it with CNTVCT_EL0, printed one per line for
- * docs/measurements.md; sv's commit lines say the blocks. A store of
+ * docs/measurements/; sv's commit lines say the blocks. A store of
  * 10,000 small entries: a put and kv_commit of one more, the cell_commit
  * after one such transaction and after 1,000, with and without SYNC, a
  * get of a present key, a scan, a fork; then 100 MiB of 4,080-byte

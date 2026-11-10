@@ -1,6 +1,7 @@
 -- apps.pingpong: the A6 measurement (docs/lang_plan.md A6 and A6b,
--- docs/measurements.md "lang A6", "lang A6b"): two coroutines exchange
--- 1,000,000 values over two unbuffered channels, a round trip each, timed
+-- docs/measurements/lang-a6-coroutines.md, lang-a6b-handles.md): two
+-- coroutines exchange 1,000,000 values over two unbuffered channels, a
+-- round trip each, timed
 -- with the counter. Every send parks until its receiver takes the value,
 -- so a round trip is two handoffs and two returns to the scheduler. The
 -- sum of what came back checks that every value made the trip once. The

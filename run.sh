@@ -69,7 +69,7 @@ fi
 # a block as one stage-2 entry (linux/garden.config, the last section).
 # driver_async_probe=virtio-pci: the kernel probes the virtio devices side
 # by side, where one after another they are most of the boot
-# (docs/measurements.md, "the virtio devices probed side by side"); init
+# (docs/measurements/virtio-probe.md); init
 # then has no console from the kernel, and sv opens its own (sv/main.c,
 # console_open).
 cmdline="console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci$options --$images"

@@ -644,7 +644,7 @@ step:
 8. The cache after 100 edits and a collection holds the images the pins
    reach and no other.
 9. A root that names another `sv` boots under that `sv`.
-10. The numbers of AGENTS.md 2.5, in docs/measurements.md: `apps/hello`
+10. The numbers of AGENTS.md 2.5, in docs/measurements/: `apps/hello`
     before and after init; a start by hash on a hit against
     `CELL_START` today; a build through the port; a restart; the import
     of the tree; a collection.
@@ -669,7 +669,7 @@ Open:
   through its parent's while the parent lives.
 - Whether `sv`'s display device reopens cleanly after it executes
   itself. The console ports and the memory display do
-  (docs/measurements.md, S3); `display=1` is not tried.
+  (docs/measurements/s3-boot-space.md); `display=1` is not tried.
 
 ## 12) Decisions
 

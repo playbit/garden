@@ -4,8 +4,8 @@ Reference for the question "should the block (2 MiB), the host kernel's
 page (4 KiB) or the cell's page (4 KiB) be 16 KiB?" Measured on an Apple
 M5 Max (macOS 27.2), the Garden image nested under
 Virtualization.framework, Linux 7.3.3, four vCPUs. Nothing was measured
-on the Pi. The raw numbers are in docs/measurements.md under 2026-11-09
-("16 KiB pages", "K5 steps 2 to 4").
+on the Pi. The raw numbers are in docs/measurements/16k-pages.md and
+docs/measurements/k5-steps-2-4-page-revisions.md.
 
 Conclusion: **keep the 2 MiB block, the 4 KiB kernel and transparent
 huge pages on the Mac.** K5 (docs/revisions.md) already makes a commit

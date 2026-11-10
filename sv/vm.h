@@ -45,8 +45,8 @@ int64_t vm_alloc_host(uint64_t size, uint8_t** host);
  * store to a read-only slot leaves as VM_EXIT_MMIO or VM_EXIT_FAULT. ipa and
  * size are multiples of SYS_MEMSLOT_ALIGN. The host maps a 2 MiB of it as
  * one stage-2 entry where host and IPA are aligned to 2 MiB and a huge page
- * backs it (docs/measurements.md, M2 step 8). A slot's read-only flag does
- * not change in place: vm_unmap and vm_map again. */
+ * backs it (docs/measurements/m2-step-8-huge-pages.md). A slot's read-only
+ * flag does not change in place: vm_unmap and vm_map again. */
 int64_t vm_map(
     struct vm* vm, uint32_t slot, uint64_t ipa, uint64_t size, uint8_t* host, int writable);
 /* Removes memslot slot: the guest faults on its IPAs from now on. */
