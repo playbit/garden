@@ -1,7 +1,8 @@
 # Time: the wall clock and the time zone
 
-Status: built. What a sleep of the Mac does is not yet seen, only what a
-pause of the VM does (section 7). The numbers are in
+Status: built. A short sleep of the Mac has been seen once, and a pause
+of the VM many times (section 7); a long sleep and a change of the Mac's
+clock or zone under a running instance have not. The numbers are in
 docs/measurements.md, "the wall clock from the host".
 
 A cell reads the wall clock with `SYS_OP_TIME` (cell/sys.h). Its users
@@ -87,8 +88,8 @@ host's end of the time port is closed or takes no ask`), makes no ask,
 and goes on:
 the notice the host sends when it is back asks. Its main thread turns
 without sleeping for as long as that lasts, as it does for the other
-ports. Nothing has shown the framework doing that; a sleep of the Mac is
-where it might.
+ports. Nothing has shown the framework doing that: it did not in the one
+short sleep of the Mac that was tried (section 7).
 
 **The step rule.** `sv` knows when it asked and when the answer came,
 `rt` apart on its monotonic clock. The Mac read its clock at some
@@ -204,10 +205,14 @@ monotonic clock by a millisecond or more.
   `the wall clock stepped +5249 ms`, and the lines go on at the Mac's
   time.
 
-Not tested here, because it takes the Mac itself: a sleep, and a change
-of the Mac's clock or zone while an instance runs. The pause stands in
-for the sleep on the guest's side, where the counter stops the same
-way; that the three notifications arrive is what a sleep would show.
+A sleep takes the Mac itself. One was tried, the lid closed for 53
+seconds with an idle instance running: `sv` stepped the clock twice,
++6,080.716 and +3,782.757 ms, both within twelve seconds of the wake, a
+cell's clock then read as the Mac's, and the port was never found
+closed. The minute's timer can fire once in that time, so at least one
+of the two steps came from a notification; which one is not known,
+since `sv`'s lines carry no time. Not tried: a sleep of hours, and a
+change of the Mac's clock or zone while an instance runs.
 
 ## 8) Decisions
 

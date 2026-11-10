@@ -3199,9 +3199,9 @@ about a millisecond, before and after.
 Before, the clock was behind by the VM's boot, which `time=` did not
 cover, and by every stop of the VM since. The pause is `vzrun`'s
 `pause=5`, `vm.pause()` three seconds in, and before the change a patch
-that did the same. A sleep of the Mac was not tried: other sessions
-measure on this machine. It had slept 33,608 s in the 327 hours awake
-since its boot.
+that did the same. A sleep of the Mac was tried once, after the change
+(below). The machine had slept 33,608 s in the 327 hours awake since its
+boot.
 
 | The time port | |
 |---|---|
@@ -3255,10 +3255,31 @@ again for the next life. With a window (`garden boot background=1`):
 round trip 209 µs. `vzrun` without a window, which now runs the main run
 loop: 0.0% of a core after four idle minutes.
 
-Not measured: the Mac asleep and awake again, a change of the Mac's
-clock or zone under a running instance (`TZ=Asia/Kolkata` and
-`TZ=Europe/Stockholm` in `vzrun`'s environment gave `+05:30` and
-`+01:00`), and the Pi.
+A sleep of the Mac, once, by its owner: an idle instance (`garden boot
+incognito=1 offscreen=1`, the compositor and the gateway) booted at
+13:57:10, the lid closed at 13:59:53. The Mac's power log (`pmset -g
+log`) has it asleep in pieces, 13:59:53 to :56, 14:00:05 to :13, :22 to
+:29 and :42 to :46, in dark wake between them, and fully awake at
+14:00:40 and from 14:00:46 on.
+
+| | |
+|---|---|
+| `sv`'s lines, read at 14:00:58 | `stepped +6080.716 ms, round trip 852 us`, then `stepped +3782.757 ms, round trip 221 us` |
+| what the guest's counter lost in all | 9.86 s of the 53 s the lid was closed |
+| a cell's clock at 14:01:12 (`garden load` of `apps/time`) | between two readings of the Mac's clock taken 53 ms apart, before and after the load |
+| a step of 10 ms or more in the minute after | none |
+| the port found closed, or an ask not taken | never |
+| a ping to the gateway after the wake | 179 µs |
+
+The minute's timer counts time awake and can have fired once between
+the lid's closing and the read, so at least one of the two steps was
+asked for by a notification. Which of the wake's and the clock's it was,
+and when each step came, the console does not say: `sv`'s lines carry
+no time.
+
+Not measured: a sleep of hours, a change of the Mac's clock or zone
+under a running instance (`TZ=Asia/Kolkata` and `TZ=Europe/Stockholm`
+in `vzrun`'s environment gave `+05:30` and `+01:00`), and the Pi.
 
 ## 2026-11-10, M7 A1: the gpu cell and the streams
 
