@@ -586,11 +586,15 @@ _Static_assert(INIT_IMAGE_MAX <= INIT_TRANSFER_SIZE, "an image fits the transfer
  * the object for the cell's life, because a SPAWN copies from it again, and
  * gives a spawned cell its parent's object, which the spawned cell may
  * outlive. So an object is never refilled while a cell may name it: one a
- * live or waiting cell init started was started from, or one under one of
- * whose labels, or a name that begins with the label and '#', a live cell
- * runs, as a spawned cell's name is its parent's, '#' and the entry; and
- * once an object's labels overflow its list, any live cell init did not
- * start (object_free). */
+ * live or waiting cell init started was started from, which init counts
+ * exactly; or one from a label of which a live spawned cell may descend,
+ * a spawned cell's name being its parent's, '#' and the entry; and once an
+ * object's labels overflow its list, one while any spawned cell lives
+ * (object_free). The name does not say which start under a label a
+ * spawned cell descends from, so one that outlives its parent holds every
+ * object that label was started from until it ends: a parent has to hand
+ * its Cell capability away for that, since a spawned cell ends with the
+ * cell that holds it. */
 #define OBJECTS_MAX   16
 #define OBJECT_LABELS 4 /* labels an object remembers; past them, overflow */
 /* A bound on any walk of the store: an entry takes 64 bytes of a leaf at
@@ -642,8 +646,9 @@ static void image_key(uint8_t key[IMAGE_KEY], const uint8_t hash[SHA256_SIZE]) {
 static int dirty;
 /* Something may have become garbage since the last collection: a push that
  * stored, a pin moved or removed, a cell init started from the cache that
- * ended. Set at boot, since the last run's changes are unknown; room
- * collects only while it is set. */
+ * ended, a pin or a push refused after its collection kept an entry that
+ * nothing else names (request). Set at boot, since the last run's changes
+ * are unknown; room collects only while it is set. */
 static int garbage = 1;
 /* The hash the request being served is about, a root for a collection it
  * runs (rooted): a PIN's, a PUSH's. NULL between requests. */
@@ -940,6 +945,23 @@ static int64_t cache_holds(
     }
     (void)kv_end_read(s, t);
     return r;
+}
+
+/* Whether the store holds an entry under hash's key, whatever it holds:
+ * 1, or 0, an error included, since the one caller only asks whether a
+ * collection could free something. */
+static int cache_keyed(const uint8_t hash[SHA256_SIZE]) {
+    struct kv* s = cell_store();
+    uint8_t    key[IMAGE_KEY];
+    image_key(key, hash);
+    int64_t t = kv_begin_read(s, 0);
+    if (t < 0) {
+        return 0;
+    }
+    const uint8_t* value;
+    int64_t        n = kv_get(s, t, key, IMAGE_KEY, &value);
+    (void)kv_end_read(s, t);
+    return n >= 0;
 }
 
 /* PUSH: the bytes in the gateway's object copied out of its reach, hashed
@@ -1549,11 +1571,18 @@ static void request(const struct sys_event* e) {
         default:           break;
     }
     held = NULL;
-    if (q.kind == INIT_PIN && result < 0 && collected_held) {
-        /* The collection kept the image this pin named, and the pin was
-         * refused: with nothing else naming it, it is garbage the
-         * collection did not count, so the flag it cleared is set again. */
-        garbage = 1;
+    if (result < 0 && collected_held && (q.kind == INIT_PIN || q.kind == INIT_PUSH)) {
+        /* A collection ran inside this request and kept what is under the
+         * request's hash as the request's own, and the request was then
+         * refused. If the store holds an entry there that nothing else
+         * names (the image a refused pin named; an entry a refused push
+         * was to replace), it is garbage the collection did not count,
+         * and the flag it cleared is set again. Only then: a refused
+         * request that left none must not make the next one collect. */
+        const uint8_t* h = q.kind == INIT_PIN ? q.hash : hash;
+        if (cache_keyed(h) && !rooted(h)) {
+            garbage = 1;
+        }
     }
     if (!later) {
         reply(q.kind, result, q.kind == INIT_PUSH ? hash : NULL);

@@ -406,15 +406,21 @@ The cache is capped at 32 blocks in use of the store, about 64 MiB. The
 cap refuses the writes that add, a push and a pin: at the cap init
 collects, which compacts the store, when something may have become
 garbage since the last collection (a push that stored, a pin moved or
-deleted, a cell started from the cache that ended), and refuses the
+deleted, a cell started from the cache that ended, a pin or a push
+refused after its collection kept an entry nothing else names), and
+refuses the
 write when the store is still at the cap; the hash the request is about
 is kept by that collection. A delete, an unpin or the drop of a corrupt
 entry, is never refused: the store may grow to 256 blocks, a delete
 needs a page, and it is what makes room, so a cache full of pinned
 images is shrunk by unpinning and collecting. The cap counts blocks: an
-image over 1,044,480 bytes takes a block of its own beside the tree's,
-so with images of the largest size one unpin and a collection may leave
-the store still at the cap, and a second makes room.
+image of 1,048,545 bytes or more, with its two headers, takes an
+overflow run of 257 pages, which leaves no room for a second in its
+block, where two of 256 pages share one. So about 60 images of up to
+1,048,544 bytes fit under the cap; of the 16 sizes above that, 32 on a
+store no collection has compacted and 31 after one. With images of the
+largest size one unpin and a collection may leave the store still at
+the cap; a second unpin and a collection make room.
 
 A push, a pin and an unpin change the store in memory only; init commits
 the store's space, without `SYNC`, at the end of a collection and at a
