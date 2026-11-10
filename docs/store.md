@@ -216,6 +216,13 @@ by the cell runtime, not by `sv`:
 | 24 | 8 | root | the root record's offset from the base, 0 for none |
 | 32 | 32 | | zero |
 
+A block never written reads as zero, so a new heap's header is all zeros
+and the first cells on the heap write it. Cells that share a heap write
+these words at the same time, so each is written only by compare-and-swap
+from the value read: magic, version and root once, from zero, and `used`
+only upward. A word that is zero beside a magic that is set is one a cell
+has not written yet, and the next cell to start on the heap writes it.
+
 ## The key-value store
 
 A space that holds a key-value store (docs/kv.md) is divided into pages of

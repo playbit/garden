@@ -120,12 +120,16 @@ const struct sys_event* cell_event_wait(void);
  * SYS_BLOCK_SIZE in every cell and every run, so that pointers inside it
  * are plain pointers; its handle is boot->heap, READ and WRITE. No pointer
  * leaves the heap: other spaces are named from it by id. cell_root: the
- * root record, or NULL until cell_set_root recorded one, p in the heap.
- * cell_palloc: size bytes of zeroed heap, 16-byte aligned, growing the
- * space by a block when it is full; nothing is freed. A commit of the
- * heap's handle makes what was written durable (cell_commit). */
+ * root record, or NULL until one is recorded. cell_set_root: records p,
+ * in the heap, as the root record when the heap has none, and returns the
+ * root record: p, or the one a cell on the same heap recorded first; a
+ * heap's root is recorded once. cell_palloc: size bytes of zeroed heap,
+ * 16-byte aligned, growing the space by a block when it is full; nothing
+ * is freed. Cells that share a heap may start, allocate and record a root
+ * at once; what they do to the records is theirs to order. A commit of
+ * the heap's handle makes what was written durable (cell_commit). */
 void* cell_root(void);
-void  cell_set_root(void* p);
+void* cell_set_root(void* p);
 void* cell_palloc(uint64_t size);
 
 /* Spaces (docs/m2.md 4, 5; cell/mmu_space.c), each one hcall unless said;
