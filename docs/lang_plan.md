@@ -1018,6 +1018,9 @@ After M2 has landed; its blob library is the runtime below this step.
 
 ### A10 The store's operations
 
+Superseded by steps L1 to L4 of [docs/source_plan.md](source_plan.md),
+which build what [docs/source.md](source.md) specifies.
+
 - **Builds:** the hash of each definition, its canonical rendering with
   every name replaced by the hash it resolves to; `show name`; `check
   name` as A2 has it; `put`, which replaces one definition in the file

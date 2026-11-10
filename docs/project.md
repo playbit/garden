@@ -469,8 +469,15 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
    compiler.
 10. **Process mode** for the cell ABI (same binary runs as a host process with
     a trampoline instead of a doorbell) when CI or non-nesting Macs need it.
-11. **Later, maybe:** a toolchain cell, compiling apps on the OS itself. Not a
-    goal for now; apps are cross-compiled.
+11. **The source graph and boot by hash.** The app language's source as
+    a graph in a store with its history, an init cell that holds the
+    root capabilities in place of `sv`'s role options, images cached by
+    the hash of what they were compiled from, and the compiler's front
+    end in a cell with the host's C compiler behind a port. The
+    specification is in [docs/source.md](docs/source.md), the steps in
+    [docs/source_plan.md](docs/source_plan.md).
+12. **Later, maybe:** a code generator of our own in the toolchain cell,
+    so that nothing is compiled outside Garden.
 
 ## 7) Open questions
 

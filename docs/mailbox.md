@@ -93,8 +93,7 @@ flowchart LR
   every capability (`CHANNEL_CREATE`, `CAP_CLONE`, its own boot messages)
   and sees every one go (`CAP_DROP`, a cell's end, a discarded message),
   so the counts are exact. The endpoints `sv` keeps for itself, the far
-  end of a compositor's, a gateway's or a replicator's boot endpoint and
-  a port's end, count `sv` as one holder of SEND for the run and never
+  end of init's boot endpoint and a port's end, count `sv` as one holder of SEND for the run and never
   of RECV: `sv`
   sends on them, never drops them and reads no queue of its own, so
   nothing closes under a cell `sv` talks to, and a cell's send toward one
@@ -459,16 +458,18 @@ sequenceDiagram
   counted before the slot is taken, and `SYS_E_FULL` is the answer when
   any of it is missing: the Cell object, a Space object for the heap or
   the store when the image's has none yet (a parent under `fork=` runs on
-  forks), and under a replicator the owner Channel's two objects, two
-  slots in the replicator's table beyond the capabilities already queued
-  for it, and room in its boot queue for the `OWNER` message; the makers
-  of those die when they cannot, and any cell may `SPAWN`. The gateway's
-  `CELL_START` is refused the same way, with a client's Channel and the
-  compositor's queue room counted too, and a client of a compositor that
-  has ended is `SYS_E_INVALID`. A slot the compositor, the gateway or the
-  replicator left is
-  never given to a spawned or started cell: the role's pointer in `sv`
-  names it for the run, and a cell in it would be taken for the role.
+  forks), and the store's table entries for the two; the makers of those
+  die when they cannot, and any cell may `SPAWN`. `CELL_START` is refused
+  the same way. What a start wires beyond that, a client's Channel to the
+  compositor and an owner's to the replicator, its caller makes before it
+  asks: init, which answers the gateway's `START` with any failure there,
+  `SYS_E_FULL` or `SYS_E_CLOSED`, the cell stopped if it had started, and
+  refuses a client when no compositor runs with `SYS_E_INVALID`. A slot a
+  cell left, a role cell's included, is free for the next start or spawn:
+  the Display's and the Input's holders follow their capabilities, the
+  replicator's mark goes with it, and init tells a later cell in the slot
+  from the one that left by its incarnation. Under init the slots of the
+  line's images are kept for init's own starts until it has made them.
 
 ## 7) The ABI
 
@@ -755,9 +756,10 @@ comment at the place in the code.
 15. **A stop makes a waiting cell runnable** before waking it, so that the
     deadlock rule counts a cell about to end as one that can act; found by
     the review of the code (sections 6 and 8).
-16. **A spawn is refused up front for everything it makes**, and a slot a
-    role cell left is never reused; the makers die where they cannot make,
-    which only the gateway could reach before `SPAWN` (section 6).
+16. **A spawn is refused up front for everything it makes**, since the
+    makers die where they cannot make, which only the gateway could reach
+    before `SPAWN`; a slot a cell left, a role cell's too, is reused, the
+    role following the capability, not the slot (section 6).
 17. **A pull on a closed, drained direction gets its CLOSED as an event**
     beside `SYS_E_CLOSED`, since the runtime's pull is pushed and its
     result unread (sections 2 and 4); a pushed pull's other refusals are a

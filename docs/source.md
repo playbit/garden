@@ -1,0 +1,702 @@
+# The source graph, and a Garden that runs its own source
+
+Status: specification, 2026-11-09, first version; nothing of it is built.
+It comes out of a design conversation with Rasmus the same day. It
+replaces [docs/lang.md](lang.md) section 6 and step A10 of
+[docs/lang_plan.md](lang_plan.md), brings forward half of the "toolchain
+cell" of [docs/project.md](project.md) section 6, and moves out of `sv`
+the roles that `compositor=`, `gateway=`, `replicator=` and `peer=` give
+today (docs/m4.md, docs/m6.md, docs/kvr.md, docs/kvts.md). The order of
+work, and its state, is in [docs/source_plan.md](source_plan.md). This
+file is a specification on a development branch: each step lifts what it
+ships into the permanent documents, and the file goes with the last.
+Section 12 lists the decisions and who made each.
+
+## Goal
+
+A person starts a Garden, changes its source, has it rebuilt and tries
+the change, in that Garden, with a way back when the change breaks it.
+
+Three statements carry the design:
+
+- **What a Garden runs is Garden code, named by a hash.** A compiled
+  image is a cache entry, made when a hash is first started and thrown
+  away when nothing names it.
+- **An instance boots from one hash**, the hash of a function in the app
+  language. That **root function** is the configuration: which cells
+  start, from which programs, with which capabilities. There is no
+  configuration file and no list of options.
+- **The source is a graph in a store of the Garden**, with its history,
+  synced between Gardens like every other persistent thing, and mirrored
+  as a directory of text on the Mac so that a broken Garden never takes
+  the source with it.
+
+From inside a Garden everything can be changed except `sv`, and under it
+the kernel and `vzrun`. A root function names the `sv` it needs, and `sv`
+replaces itself with that one when it is not it.
+
+## Scope
+
+- **In the language:** namespaces, one definition per file, the
+  resolution rule, two hashes per definition (sections 2 and 3).
+- **The graph:** definitions, namespaces and commits as content-addressed
+  objects in a tree store, refs, sessions, merge, the operations
+  (sections 4 to 6).
+- **The mirror:** export to and import from a directory, tested to
+  round-trip on every build (section 7).
+- **Init:** a cell that holds every root capability and runs the root
+  function; the image cache; boot, restart and the way back (sections 8
+  and 9).
+- **Building:** the compiler in a cell, with the host's C compiler as a
+  service behind a port, as a stopgap (section 10).
+- **Out:** a code generator of our own, so the stopgap stays; an editor
+  inside Garden, which will speak section 6's operations; the cell
+  runtime and `sv` in the language (lang_plan.md A9, project.md decision
+  9); syncing images between Gardens; an image larger than a key-value
+  entry holds; debug information; reclaiming unreferenced source objects;
+  more than one logical Garden and any authority over who may write
+  source; restarting only the cells a new root changes; line-level merge
+  inside a definition; the Pi.
+
+## 1) The model
+
+```mermaid
+flowchart TB
+  subgraph mac["the Mac"]
+    T["src/: one file per definition, in git"] <-- "garden src import, export" --> G["garden"]
+    VZ["vzrun"] -- "runs" --> CC["clang and lld, the cell flags"]
+  end
+  subgraph garden["Garden"]
+    SV["sv: reads the boot space,<br/>starts init, gives it every root capability"]
+    I["init: the root function<br/>the image cache, start by hash"]
+    S["source cell: the graph,<br/>the compiler's front end, C emission"]
+    C["compositor"]
+    W["gateway"]
+    R["replicator"]
+    A["programs"]
+    SV --> I
+    I --> S
+    I --> C
+    I --> W
+    I --> R
+    I --> A
+    S -- "an image for a hash" --> I
+    W -- "the source operations" --> S
+    R -- "the graph's store, like every tree store" --> S
+  end
+  G -- "agent port" --> W
+  S -- "build port: C out, an image back" --> VZ
+```
+
+- **`sv`** keeps mechanism and loses policy. It reads one small space,
+  starts one cell from the image in it, and gives that cell every root
+  capability. It decides nothing about roles.
+- **Init** is the first cell `sv` starts. Its program is the root
+  function. It owns the
+  image cache, starts every other cell by hash, and tells `sv` which
+  root to boot next time.
+- **The source cell** holds the graph and is the compiler: it parses
+  and checks what is put, computes the hashes, and turns a program's
+  hash into C. It alone holds the build port.
+- **Everything else** is a program started by hash, the compositor, the
+  gateway and the replicator among them. Until they are written in the
+  language they are images named by their content hash (section 8).
+
+## 2) The language: namespaces and files
+
+- **A namespace** is a path of names, written with dots:
+  `apps.clicker`, `scene`. A definition's **full name** is its namespace
+  and its name: `apps.clicker.main`. The text of a definition does not
+  say which namespace it is in; where it is stored says so.
+- **A directory is a namespace and a file is a definition.** The tree's
+  root is `src/` in the repository. A file is named
+  `<name>.<kind>.g`, the kind one of `fn`, `type`, `const`, `global`,
+  `persist`: `src/apps/clicker/main.fn.g`, `src/scene/Rect.type.g`,
+  `src/scene/KIND_PRESENT.const.g`. A type's file holds its variant
+  constructors, which are names of the namespace as they are top-level
+  names today. A sixth kind, `image`, is not a definition: a file
+  `<name>.image` holds the content hash of a program that is not
+  written in the language (section 8).
+- **Case.** The Mac's file system does not tell `Shape` from `shape`.
+  Functions, globals and persistent roots are lowercase by the lexical
+  rule, so the kind in the file name separates every pair of different
+  kinds. Two names of one kind that differ only in case are refused
+  with a new diagnostic.
+- **A namespace and a definition may not share a name** in one
+  namespace, since `scene.put` must not be both a field of a value named
+  `scene` and a definition in a namespace named `scene`.
+- **Resolution.** A name resolves in the definition's own namespace,
+  then in each enclosing namespace out to the root. Otherwise it is
+  written qualified, `scene.put`, and the first name of a qualified name
+  resolves as a namespace by the same rule. There are no imports. The
+  prelude's definitions are in the root namespace, so they resolve
+  everywhere.
+- **Two renderings.** The **short form** is what a person and a model
+  read and what a file holds: every reference in the shortest form that
+  resolves to its definition. The **full form** writes every reference
+  as a full name and is what the graph stores and hashes, so that what
+  a stored definition means does not depend on what else exists.
+- **A text is still a list of definitions.** The parser takes any number
+  of them; `put` takes several at once, and the compiler's tests stay
+  single files. Only a file in `src/` holds exactly one.
+- **A program** is a function used as a root, named by its full name,
+  and everything that function reaches. Today a program is one file and
+  the prelude, entered at `main`. The compiler stays whole-program
+  (docs/lang.md 1); what changes is where the whole comes from.
+- `raw` stays refused outside the runtime (docs/lang.md 2, "Raw code");
+  the runtime becomes a namespace when lang_plan.md A9 writes it.
+
+## 3) Identity: two hashes
+
+Every definition has two hashes, both SHA-256, both computed by the
+compiler from the same tree.
+
+| | text hash | code hash |
+|---|---|---|
+| Over | the full form, comment included | what the emitted code depends on |
+| References | full names | the code hashes of what they refer to |
+| Names of types, fields, variants, parameters, locals | as written | erased, replaced by positions |
+| Changes when | someone edits this definition, or renames something it refers to | this definition or anything it reaches changes what is emitted |
+| Used by | the namespace, commits, diff and merge | the image cache, boot, a persistent root's schema |
+
+- **The checker is nominal, and works on names.** Two types are the
+  same type when they have the same full name. `type Foo = int` and
+  `type Bar = int` are different types to the checker and have different
+  text hashes.
+- **The code hash is structural.** Those two types have one code hash,
+  as do two records of the same fields in the same order. A program that
+  passed the checker behaves the same with its type names erased, so
+  nothing is lost.
+- **Renaming a type rebuilds nothing.** Every definition that mentions
+  it gets a new text hash, since its text changed, and keeps its code
+  hash.
+- **What the emitted code contains is in the code hash.** Today a failed
+  check writes `<fn>:<statement> <what>` (docs/lang.md 2), so a
+  function's own name is in its code hash and renaming a function
+  rebuilds what reaches it. Section 11 asks whether that line should
+  carry the hash instead.
+- **A constant's code hash** is over its type and its folded value.
+- **Cycles.** Today only types can reach each other, through `link`;
+  functions and constants cannot (`E017`). Definitions that do are
+  hashed as one unit: each member is hashed with the references inside
+  the unit
+  replaced by a placeholder, the members are ordered by that hash, the
+  unit's hash is over the ordered members, and a member's code hash is
+  the unit's hash and its position.
+- **A program's hash** is the code hash of its root function. It covers
+  every definition the program reaches and every program it starts
+  (section 8).
+- **The schema hash** docs/lang.md 3 asks for is the code hash of a
+  persistent root's type.
+
+Equal code hashes mean the same image from one toolchain: the emitted C
+may differ in its identifiers, which a flat image does not carry.
+Different code hashes promise nothing.
+
+## 4) The graph
+
+```mermaid
+flowchart LR
+  R["ref: main, per replica"] --> K["commit<br/>root, parents, clock, author, message"]
+  K --> P["parent commit"]
+  K --> N["namespace: the root<br/>name, kind, hash, sorted"]
+  N --> N2["namespace: apps"]
+  N2 --> N3["namespace: apps.clicker"]
+  N3 --> D["definition: main<br/>the full form"]
+  N --> D2["definition: print"]
+  W["session, in root 1 of the store<br/>base commit, working root"] -.-> N
+```
+
+The graph is root 0 of the source cell's default store, a tree
+(docs/kvt.md), so the replicator keeps it in step with the other
+Garden's without knowing what it is.
+
+- **Objects** are immutable and named by content: key `o` and the
+  hash, value a kind byte and the bytes, the hash SHA-256 over both.
+  Three kinds:
+  - A **definition**: its full form.
+  - A **namespace**: its entries sorted by name, each a kind, a name and
+    a hash. The hash is a definition's text hash, a child namespace's
+    hash, or for the kind `image` the content hash of an image
+    (section 8). One object per directory, so an edit writes one
+    definition and the namespaces above it, and two commits share
+    everything they did not change.
+  - A **commit**: the root namespace's hash, zero, one or two parents in
+    hash order, a clock (the tree's hybrid logical clock), an author
+    and a message.
+- **Refs** are the only mutable entries: key `r`, the writing Garden's
+  replica id, and a name; value a commit hash. A Garden writes only its
+  own. Last-writer-wins, which is all the replicator does, is then
+  always right: two Gardens never write one key. Section 5 says how the
+  heads meet.
+- **The invariant:** a ref points at a commit whose namespace checks
+  (section 6). Main always builds.
+- **Sessions** are uncommitted work: a base commit and a working root
+  namespace, in root 1 of the same store, a plain map. The replicator
+  syncs root 0 alone (docs/kvr.md), so a session stays in its Garden. A
+  put writes its objects into root 0 and then the session's entry; the
+  cell's commit of the space makes both durable together, and a put cut
+  short between the two leaves objects nothing names, which is harmless.
+  A session costs the objects it writes and nothing else.
+- **Nothing is reclaimed.** A deletion in a tree is a tombstone that
+  wins over the other Garden's copy, so sweeping an object here could
+  take it from a Garden that still names it. The objects of abandoned
+  sessions stay. A definition is hundreds of bytes; this is revisited
+  when the store measures otherwise.
+- **Limits**, each a constant with its reason in the step's note: a
+  name of 64 bytes, a namespace depth of 8, a definition's text within
+  one tree value, 4,096 entries a namespace, 16 sessions, a history walk
+  of 65,536 commits.
+
+## 5) History, sync and merge
+
+- **A commit advances a ref only as a descendant** of what the ref
+  holds. Otherwise the two are merged first.
+- **Merge is three-way over names.** The base is the nearest common
+  ancestor. The two sides' namespaces are compared with the base's by
+  descending only where hashes differ, so the work is proportional to
+  what changed. For each full name:
+  - changed on one side: that side's;
+  - the same on both: that;
+  - changed differently on both, or changed on one and deleted on the
+    other: a **conflict**.
+- **Then the result is checked.** Text hashes say who edited what; only
+  the checker says whether the two sets of edits still fit together.
+- **A clean merge that checks makes an automatic commit:** the merged
+  root, the two parents, a zero clock, no author and no message. It is a
+  function of its parents alone, so two Gardens that merge the same two
+  heads make the same commit and need no third.
+- **Anything else becomes a session** holding the merged namespace, with
+  each conflict listed as a name and its three text hashes: base, ours,
+  theirs. A person or a model resolves it by putting whole definitions
+  and committing with both parents. There are no conflict markers and no
+  merging inside a definition.
+- **When the replicator fills the store** the source cell hears the
+  notice (docs/kvr.md 5) and compares each of its refs with the other
+  replicas' ref of the same name: equal, nothing; theirs a descendant of
+  ours, ours moves to it after a check; ours a descendant of theirs,
+  nothing; otherwise the merge above.
+
+## 6) The operations
+
+The source cell serves these over a Channel. The gateway forwards them
+from the agent port, `garden src <operation>` speaks them from a shell
+and `garden mcp` offers each as a tool. An editor in Garden will speak
+the same. The records are a header in `cell/`, settled in the step's
+note; a text too long for one message travels in several, as an image
+does to the gateway today.
+
+| operation | what it does |
+|---|---|
+| `open ref` | a session on the ref's head |
+| `show name` | the definition in short form, in a session or at a commit |
+| `list namespace` | its entries: names, kinds, text hashes |
+| `find` | definitions by name, and those that refer to a name |
+| `put namespace text` | one or more definitions into the session; a text that does not parse changes nothing |
+| `delete name`, `move name name` | the entry removed or renamed; a move rewrites every definition that refers to it |
+| `check` | the session's namespace checked; the diagnostics of docs/lang.md 5 |
+| `commit message` | a commit of the session, refused unless it checks; the ref advanced or the merge of section 5 |
+| `abort` | the session dropped |
+| `log`, `diff a b` | the history of a ref; the names that differ between two commits |
+| `hash name` | a definition's code hash |
+| `build name` | the program's image made and cached (section 10), or the diagnostics |
+
+- **A namespace checks** when every definition in it resolves and
+  types, and every function named `main` passes the whole-program checks
+  as a program. Section 11 asks what to demand of a definition no
+  program reaches.
+- **A put may leave a session that does not check.** An edit of several
+  definitions passes through states that do not; only the commit is
+  held to the invariant.
+
+## 7) The mirror
+
+- **`garden src export <directory>`** writes a commit as the tree of
+  section 2 and records the commit's hash in `<directory>/.base`, which
+  git ignores. **`garden src import <directory>`** makes a session on
+  that base whose namespace is the directory's, and commits it, so an
+  import is an ordinary commit and a directory edited while the graph
+  moved on is an ordinary merge. The mirror needs no mechanism of its
+  own.
+- **The round trip is tested on every build.** `./build.sh` imports
+  `src/` into an empty graph, exports it, compares the bytes with
+  `src/`, and imports again for the same root hash. The compiler and
+  the graph's code build for the Mac as the key-value store's do
+  (`lang` and a test beside `_build/kvtest`), on a store in a buffer, so
+  the test needs no running Garden. The `image` files `./build.sh`
+  wrote are part of the tree it tests. Nothing on the Mac reads a space
+  out of a Garden's store image, and nothing here adds that: the Mac's
+  copy of the source is the export.
+- **Which side is canonical is then a policy.** While the round trip
+  holds, a graph lost to a store format change is rebuilt by one import,
+  short of its history, which git kept. So the graph is canonical from
+  the step that brings the source cell, and `src/` in git is its
+  export: the backstop, what a pull request shows, and what today's
+  file tools edit.
+- **`./build.sh` keeps building from `src/`** with the host `lang`, for
+  the test recipes and for the first images of an empty Garden. The same
+  definitions give the same code hashes on both sides, which is tested.
+
+## 8) Init and the root function
+
+Step S1 has built this section's `sv` and the first init. Where a
+sentence below says "today" of what `sv` does for a role, it describes
+`sv` before that step.
+
+```mermaid
+sequenceDiagram
+  participant V as vzrun
+  participant S as sv
+  participant B as the boot space
+  participant I as init
+  participant K as the image cache
+  V->>S: the kernel's line, system=<hash> or nothing
+  S->>B: the slot to boot: the root's hash, sv's hash and image, init's image
+  S->>S: not that sv: exec it#59; the image's SHA-256 checked
+  S->>I: init from the image#59; every root capability on its boot endpoint
+  I->>K: the image for each program the root starts
+  I->>S: CELL_START with a label, an image and the child's boot endpoint
+  I->>S: the child's capabilities as messages on that endpoint
+  Note over I: runs for the life of the instance: starts on request, hears every exit
+```
+
+- **The root capabilities.** `sv` sends init, on its boot endpoint, one
+  message per root capability in the shape the compositor and the
+  gateway get theirs today (`struct sys_boot_message`, a kind and a
+  capability): the Display, the Input once to read and once to write,
+  the System with READ and WRITE, the agent port's Channel, the peer
+  port's, the build port's. That list is all the authority there is.
+  Init keeps a capability, moves it on with a message, or sends a clone
+  with fewer rights; a clone never carries WRITE (docs/mailbox.md 5),
+  which is why the Input comes twice. The language needs no capability
+  type that it does not get from `cell/sys.h`.
+- **Starting a cell.** `SYS_OP_CELL_START` takes a struct in place of
+  its arguments: the image, the label, the Channel endpoint that
+  becomes the child's boot capability, the one that becomes its `sync`
+  word, the slot to run in, and flags. The **label** names the child's
+  heap and default store as the name does today, so state belongs to a
+  label and survives every change of code. Init then sends the child
+  its capabilities as boot messages. The compositor and the replicator
+  read the messages they read before init. The gateway reads one more,
+  a Channel to init, and asks init to start a cell, stop one or halt,
+  where before init it called `sv` itself with the System's WRITE: only
+  init can wire what it starts. `fork=` and `snapshot=` stay `sv`'s, for the
+  bare form, and are refused beside an init until a run needs both.
+- **Events follow the capability.** Before init, `sv` found the
+  compositor, the gateway and the replicator in three variables that
+  the options set, and sent frames and input records and raised a
+  thread's priority by them. With init a frame goes to the cell that
+  holds the Display, an input record to the one that holds the Input to
+  read, and a port's bytes wake whoever holds RECV on its Channel, as
+  they have since the mailbox. `sv_display_holder` and a new
+  `sv_input_holder` remain as what `sv` last saw a capability move to;
+  no option sets them. One role stays a
+  fact `sv` is told: the replicator's exclusion (docs/kvr.md decision 6,
+  `sv/space.c`) is about one cell writing other cells' stores, which no
+  capability expresses yet, so init names that cell with the flag.
+- **Exits** reach init, which holds the System, and init tells whoever
+  it wired to hear them: the compositor that a client is gone, the
+  gateway and the replicator that a cell exited.
+- **What leaves `sv`:** the options `compositor=`, `gateway=`,
+  `replicator=` and `peer=`, the three variables, and the wiring behind
+  them. The ports stay `vzrun`'s to offer and `sv`'s to find.
+- **The bare form stays:** `sv <image>...` with no init runs each image
+  as a cell with no role, which is what the tests of M0 to M3 and most
+  of the store's need. A run that names a role or the peer names an
+  init with `first=<cell>`: `sv` loads the other images into Memory
+  objects and gives them to init with the words of its line that name
+  cells, and init starts them. Init is the line's last image and runs
+  in the last slot, so the other images run in the slots of their
+  places and a load at run time takes the slot it took before: an index
+  typed or printed today is the same index with init. A
+  line that names images is a test run and never reads the boot space
+  (section 9). The kernel keeps `init=` and `root=` for itself and
+  hands neither to its init, so the words here are `first=` and, in
+  section 9, `system=`.
+- **The root function in the language** needs three things the language
+  lacks, each a small builtin whose shape its step settles:
+  - `prog f`: the hash of a program, a constant the compiler computes.
+    `f` is a function, giving its code hash, or an entry of kind
+    `image`, giving the content hash. Because the hash is in the root's
+    code, the root's own hash covers every program it names.
+  - `start`: a cell from a hash, a label and a boot endpoint, over
+    `CELL_START` and the cache. The hash is a `prog` or a value that
+    arrived as data, which is how an app the root never knew is
+    started.
+  - `supervisor p`: the `sv` this root requires, recorded with the
+    root's image.
+  It also needs to receive a capability from a message. `sv` moves
+  them since the mailbox (lang_plan.md B2, done); the language gets it
+  with A7.
+- **The first init is C**, `apps/init.c`, because of that last need. It
+  wires from **words**, the ones the options are today: which program
+  is the compositor, which the gateway, which the replicator, which
+  hold the peer, which are clients. In a test run the words are `sv`'s
+  line and name images by their place on it. In a boot from the boot
+  space they are a line stored with init's image and name programs by
+  hash. Until the root function exists in the language, **a root is
+  that pair**, init's image and its line, and a root's hash is over
+  both. The line is the list of options this design sets out to end;
+  it ends when the language can say the root, and from then a root's
+  hash is a function's hash.
+- **C programs are leaves.** `./build.sh` writes an entry of kind
+  `image` per C program into `src/c/`, which git ignores, since the
+  bytes depend on the machine that built them:
+  `src/c/compositor.image` holds the image's content hash. A root names
+  `c.compositor` as it names a function, and the entry becomes a
+  function when the program is ported.
+
+## 9) The image cache, boot and the way back
+
+- **The cache is init's default store**, a plain map, not a tree, so
+  the replicator leaves it alone.
+
+  | key | value |
+  |---|---|
+  | `i`, a hash, a toolchain id | the count and list of program hashes this image starts, the `sv` hash it requires or zero, the image |
+  | `p`, a name | a pinned hash: `boot/current`, `boot/good`, `boot/trial`, `root/<n>` for the last four roots activated, `app/<label>` |
+
+  The hash is a program's code hash with the toolchain id of section
+  10, or an image's content hash with a zero id.
+- **What init serves**, to the gateway for the agent and to the source
+  cell, as records the step's note settles:
+
+  | operation | what it does |
+  |---|---|
+  | `push` | an image into the cache, named by its content hash |
+  | `start hash label` | a cell from the cache, a compositor's client when asked; pinned as `app/<label>` |
+  | `stop`, `halt` | what the gateway did itself with the System's WRITE before init |
+  | `pin`, `unpin`, `images`, `collect` | the pins, the entries, a collection |
+  | `stage root`, `activate root` | a root into the trial slot; a root made current and the instance restarted |
+
+- **An image is stored in its entry.** A key-value entry holds 1 MiB
+  (docs/kv.md 2); today's largest image is 136,600 bytes. A larger
+  image is refused with an error that names its size. The design for it
+  is the store's own rule, a space named by the entry, and it waits for
+  two things the store lacks: dropping a space, and a table of more
+  than 256 spaces (`STORE_SPACES_MAX`, docs/store.md).
+- **Starting a hash:** a hit starts the image. A miss asks the source
+  cell to build it and starts what comes back. A miss with no source
+  cell, no build port, or a build that fails is an error that names the
+  hash and the reason; nothing starts in its place.
+- **Collection** is mark and sweep over the cache alone. The roots are
+  the pins and the running cells; the edges are each entry's list of
+  programs it starts; what is not reached is deleted and the store
+  compacted (`kv_compact`). Init collects after a boot is marked good
+  and when a put finds the store full. The cache is capped well under
+  the store's 512 MiB, since a store is mapped whole.
+- **The boot space** is a raw space of three blocks whose id `sv`
+  derives as it derives a heap's. Each block is a slot: the root's
+  hash, the required `sv`'s hash and image, init's image and its
+  SHA-256, init's line of words while the root is a pair (section 8),
+  and a count of attempts. The slots are **current**, **good** and
+  **trial**. `sv` reads the space with the store code it has, checks
+  every length in it as it checks anything a cell wrote, and parses no
+  key-value page. Init writes it.
+- **Boot.** With no image on its line `sv` boots the boot space. It
+  adds one to current's attempts and commits; if the count was already
+  2 it boots good instead and says so. It checks the image's hash,
+  replaces itself when the slot names another `sv` (`execve` of the
+  slot's image from memory), and starts init. With `system=<hash>` on
+  its line it boots the slot holding that hash, whichever of the three,
+  and refuses, naming the hash, when none does.
+- **When init ends**, by a fault or by exiting, a boot from the boot
+  space restarts as below, which is what makes the second attempt and
+  the fall to good happen without anyone's hand. When good's init ends
+  too, `sv` says so and powers off. In a test run init's end ends the
+  run, as the last cell's does today.
+- **Good** is init's to declare: when every cell the root starts is up
+  and none has faulted for a time the note fixes, init copies current to
+  good and zeroes the attempts.
+- **Activating a root** is init writing it to current and asking `sv`
+  to restart: `SYS_OP_HALT` gains a restart, on which `sv` ends every
+  cell, flushes the store and executes itself, which boots as above.
+  Cells come back from their committed heaps and stores. One mechanism
+  serves a new root, a new `sv` and the way back. Init keeps the last
+  four roots it activated pinned, so that an older one can be staged
+  and activated again by its hash after good has moved past it.
+- **A changed app is not a changed root.** An app started from a hash
+  that arrived as data is pinned by its label; a start of a new hash
+  under a label that runs stops that cell first. `garden load` today
+  starts a second cell beside the first, on the same heap; under init a
+  label is one cell. Only a change to what the root itself names
+  restarts the instance.
+- **Trying a change** uses what exists. The root is staged, which
+  writes the trial slot; an instance booted `incognito=1` with
+  `system=<hash>` then runs it on a clone of the store image and throws
+  the clone away (docs/vzrun.md 3); `garden try <hash>` is the two
+  together. The real instance activates a root that was tried.
+
+## 10) Building
+
+```mermaid
+sequenceDiagram
+  participant I as init
+  participant S as source cell
+  participant V as vzrun
+  participant C as clang, lld
+  I->>S: build this hash
+  S->>S: the program's definitions from the graph#59; check#59; emit C
+  S->>V: BUILD, the C (build port)
+  V->>C: the cell flags, the runtime's headers and objects
+  C-->>V: an image, or diagnostics
+  V-->>S: IMAGE or ERROR
+  S-->>I: the image and what it starts, into the cache
+```
+
+- **The compiler runs in the source cell.** `lang/` is C with a small
+  need of a C library, which a freestanding shim gives it; its input is
+  the graph in place of a file. It is the whole front end: parse,
+  resolve, check, the memory model, the coroutines, C emission. The
+  language's diagnostics all come from here.
+- **The host compiles the C.** `vzrun` offers one more port on its
+  console device, after the input, the agent and the peer: the
+  **build port**. It serves it itself, so that an instance started by
+  hand can build. A request is the C of one program; the answer is the
+  image or the compiler's output. The flags, the linker script and the
+  runtime's objects are the ones `./build.sh` uses, read from one place
+  that `./build.sh` writes. An error from the C compiler on a program
+  that passed the checker is a bug of ours, and is reported as one.
+- **The toolchain id** is a hash over the source cell's own image, which
+  is the compiler, and what `vzrun` says of its side: the C compiler's
+  version, the flags, the runtime's objects. It is part of every cache
+  key, so a new compiler or runtime misses and rebuilds.
+- **This opens a path from a cell to the host**, accepted as a stopgap
+  on two conditions. Init gives the build port's Channel to the source
+  cell and to nothing else, so the C that reaches the host is our
+  emitter's output and never text a cell chose. And when lang_plan.md A9
+  brings `asm`, the compiler accepts an allow-list of mnemonics and
+  directives: `.incbin` and `.include` read files, and a list of what
+  is refused would have to know every such directive. The emitter writes
+  no `#include` but its own fixed ones.
+- **A code generator of our own** replaces "emit C, send it out" with
+  "emit aarch64" in the same cell, and the port goes. Nothing else in
+  this document changes when it does.
+
+## 11) Acceptance and open questions
+
+The end state, each item to be met on the Mac and written up with its
+step:
+
+1. `./build.sh` imports `src/`, exports it byte for byte and imports
+   again for the same root hash.
+2. A type renamed across the tree changes text hashes and no code hash;
+   two functions that differ only in the names of their locals have one
+   code hash; a changed function changes the code hash of every program
+   that reaches it and of no other.
+3. Two sessions that edit different definitions merge without a
+   conflict; two that edit one definition differently conflict by name;
+   a clean merge that does not check is not committed.
+4. Two Gardens linked by `garden link` that each commit to `main`
+   end on one commit, the same on both.
+5. Every test recipe of AGENTS.md 4 that names a role runs through init
+   as it is typed today: each cell prints the lines it prints today and
+   `frames=` gives the same hashes. `sv`'s own lines change only where
+   they say who started a cell, and the step lists each.
+6. A root whose init faults is tried twice and the instance comes up on
+   the good root, saying so, with nobody booting it again by hand.
+7. A definition of an app put through `garden src`, committed and
+   built, runs in the instance without a reboot of the VM. A root that
+   names a rebuilt compositor is tried, activated, and the root before
+   it staged and activated again by its hash.
+8. The cache after 100 edits and a collection holds the images the pins
+   reach and no other.
+9. A root that names another `sv` boots under that `sv`.
+10. The numbers of AGENTS.md 2.5, in docs/measurements.md: `apps/hello`
+    before and after init; a start by hash on a hit against
+    `CELL_START` today; a build through the port; a restart; the import
+    of the tree; a collection.
+
+Open:
+
+- What a namespace's check demands of a definition no program reaches,
+  a generic function above all.
+- Whether a failed check should print the function's code hash in place
+  of its name, with `garden console` resolving it through the graph, so
+  that renaming a function rebuilds nothing either.
+- What a logical Garden is, and with it who may advance a ref. Today
+  any cell opens any space by id (docs/m2.md), so nothing enforces that
+  only init writes the cache or only the source cell the graph.
+- Restarting only the cells a new root changes needs a cell replaced in
+  place with its capabilities kept, which is also what a reload of the
+  compositor waits for (docs/m6.md 5).
+- `SYS_CELLS_MAX` is 8, and init and the source cell take two. A line
+  has seven images beside init.
+- A cell made by `SPAWN` under a replicator gets no owner Channel since
+  init, which never hears of a spawn. Its image's store is filled
+  through its parent's while the parent lives.
+- Whether `sv`'s devices (the display above all) reopen cleanly after it
+  executes itself. Not tried.
+
+## 12) Decisions
+
+Rasmus's, from the conversation of 2026-11-09:
+
+1. **Types are nominal to the checker and structural to the code
+   generator.** Distinct in the source graph, one in what is emitted.
+2. **Namespaces are directories and every top-level item is a file**,
+   so that code that is no app has a place.
+3. **The kind is in the file name**, over an encoding of case as the
+   UFO font format has, which would spell `KIND_POINTER` as
+   `K_I_N_D__P_O_I_N_T_E_R_`.
+4. **A name resolves in its own namespace, then the enclosing ones.**
+5. **The root gets a list of every root capability** and hands on what
+   it chooses; the language has no capability types of its own.
+6. **A running Garden runs Garden code;** compiled code is a cache that
+   a start fills on a miss, and that can be collected.
+7. **An image is stored in its entry when it fits and as a space
+   otherwise**, as file systems store small files inline.
+8. **All persistent data syncs; caches do not.** Images may sync between
+   compatible Gardens later.
+9. **The host's C compiler is a service `vzrun` offers** until there is
+   a code generator, reachable by the compiler's cell alone. The risk is
+   accepted.
+10. **Only `sv` is fixed from inside**, and it replaces itself with the
+    one a root requires.
+
+Mine, each open to being overruled:
+
+11. **History is commit objects, not key-value forks or snapshots.** A
+    store has 16 roots, a revision is the store's durability and not a
+    name, and the tree's root hash covers clocks, so it names a replica's
+    state and not a version.
+12. **A namespace is one object per directory**, as a git tree is: any
+    commit is readable by hash and commits share what they did not
+    change.
+13. **A session is not a fork.** Objects are immutable, so uncommitted
+    work costs only what it writes, and forks stay for data.
+14. **Refs are per replica, and an automatic merge commit is a function
+    of its parents**, so that last-writer-wins never drops a commit and
+    two Gardens converge without a coordinator.
+15. **Init owns the image cache**, in place of an image service cell.
+    A cell is scarce (`SYS_CELLS_MAX`), and init reads the cache on
+    every start anyway.
+16. **The source cell is the compiler.** A put must parse and check, so
+    the graph's holder needs the front end; one cell then holds the
+    build port.
+17. **The first init is C**, since the language cannot yet receive a
+    capability, and until it can a root is init's image and a line of
+    words. The root function in the language follows lang_plan.md A7.
+18. **A function's own name is in its code hash** while the emitted code
+    prints it.
+19. **C programs are `image` entries**, so that a root's hash covers the
+    compositor it starts and the way back brings the old one with it.
+20. **A new root restarts the instance; a changed app restarts the
+    app.** Replacing only the changed cells waits for replacement in
+    place.
+21. **Trying a root is an incognito instance**, which exists, over forks
+    inside one instance, which would be new.
+22. **An allow-list for `asm`**, where Rasmus proposed a deny-list.
+23. **The source tree's root is `src/`**, and `.base` is not in git, so
+    that two branches never conflict over it.
+24. **Images larger than an entry are refused in the first version.**
+    Decision 7 is the design; it waits for the store to drop a space.
+25. **Events follow the capability; the replicator alone is named by a
+    flag.** `sv` stops knowing who the compositor and the gateway are.
+    Its exclusion rule for the replicator has no capability to hang on
+    yet.
+26. **Three boot slots, and `sv` restarts when init ends**, so that a
+    root can be tried before it is current and the way back needs no
+    hand.
+27. **The words are `first=` and `system=`.** The kernel consumes
+    `init=` and `root=` and never shows them to its init.

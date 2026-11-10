@@ -1390,11 +1390,11 @@ static void forget_client(const struct client* c) {
     }
 }
 
-/* A message sv sent on the boot endpoint: the Display, a client, a client gone. */
+/* A message init sent on the boot endpoint: the Display, a client, a client gone. */
 static void boot_message(const struct sys_event* e) {
     struct sys_boot_message m;
     if (e->size != sizeof m) {
-        fail("a message on the boot endpoint that is not sv's: run with compositor=<this cell>");
+        fail("a message on the boot endpoint that is not init's: run with compositor=<this cell>");
     }
     memcpy(&m, e->payload, sizeof m);
     if (display == 0 && m.kind != SYS_BOOT_DISPLAY) {
@@ -1456,7 +1456,7 @@ static void boot_message(const struct sys_event* e) {
             put_u64(m.cell);
             SAY(", ");
             uint64_t n = 0;
-            while (n < sizeof m.path && m.path[n] != 0) { /* NUL-terminated by sv */
+            while (n < sizeof m.path && m.path[n] != 0) { /* NUL-terminated by init */
                 n++;
             }
             cell_write(m.path, n);

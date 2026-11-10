@@ -409,6 +409,15 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
         if !FileManager.default.isReadableFile(atPath: path) { throw Failure("\(a): no such file") }
         images += " /garden/" + path
     }
+    // A role word asks for init, last, as run.sh adds it: it holds every root
+    // capability and wires the roles (docs/source.md 8).
+    let roleWords = ["compositor=", "gateway=", "peer=", "replicator="]
+    if spec.options.contains(where: { a in roleWords.contains { a.hasPrefix($0) } }) {
+        let initImage = "_build/apps/init.bin"
+        if !FileManager.default.isReadableFile(atPath: initImage) { throw Failure("\(initImage): no such file (did you run build.sh?)") }
+        images += " /garden/" + initImage
+        options += " first=\(spec.images.count)"
+    }
     for f in ["_build/vzrun.app", "_build/linux/Image", "_build/initramfs.cpio"]
     where !FileManager.default.isReadableFile(atPath: f) {
         throw Failure("\(f): no such file (did you run build.sh?)")
@@ -603,8 +612,10 @@ struct CellInfo { // struct sys_inspect_cell
     var stateName: String { Int(state) < cellStates.count ? cellStates[Int(state)] : "state \(state)" }
     var holds: [String] {
         var what: [String] = []
-        if flags & 1 != 0 { what.append("holds the Display and the Input") }
-        if flags & 4 != 0 { what.append("the gateway") }
+        if flags & 3 == 3 { what.append("holds the Display and the Input") }
+        else if flags & 1 != 0 { what.append("holds the Display") }
+        else if flags & 2 != 0 { what.append("holds the Input") }
+        if flags & 4 != 0 { what.append("holds the System") }
         if flags & 8 != 0 { what.append("a client of the compositor") }
         return what
     }
@@ -807,7 +818,7 @@ func load(_ c: Connection, image: String, client: Bool) throws -> LoadResult {
     try sendRecord(c, AGENT_LOAD, payload)
     guard let result = try recvDone(c, timeoutMs: 10000) else { throw Failure("no DONE for the load within 10 s", lost: true) }
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
-    if result < 0 { throw Failure("sv refused the load: \(result) (no free slot is -5, a client without a compositor -1)") }
+    if result < 0 { throw Failure("the load was refused: \(result) (no free slot is -5, a client without a compositor -1)") }
     return LoadResult(cell: UInt32(result), name: cellName, bytes: bytes.count, us: us)
 }
 
@@ -838,7 +849,7 @@ func firstFrame(_ c: Connection, seconds: Double, cell: UInt32) throws -> FirstF
 func stop(_ c: Connection, cell: UInt32) throws {
     try sendRecord(c, AGENT_STOP, le32(cell))
     guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for the stop within 5 s", lost: true) }
-    if result < 0 { throw Failure("sv refused the stop: \(result) (not a running cell, or the compositor or the gateway)") }
+    if result < 0 { throw Failure("the stop was refused: \(result) (not a running cell, or the compositor, the gateway, the replicator or init)") }
 }
 
 // The port's error paths (docs/m6.md 8, acceptance 1): a record of a type

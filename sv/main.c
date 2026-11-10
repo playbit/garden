@@ -34,12 +34,14 @@
 #include "sv/store.h"
 #include "sv/sv.h"
 
-struct cell  sv_cells[SYS_CELLS_MAX];
-uint32_t     sv_cell_count;
-struct cell* sv_display_holder;
-uint32_t     sv_compositor_endpoint = UINT32_MAX;
-static int   is_init; /* PID 1 of the Garden image */
-uint64_t     sv_start_ns;
+struct cell     sv_cells[SYS_CELLS_MAX];
+uint32_t        sv_cell_count;
+struct cell*    sv_display_holder;
+struct cell*    sv_input_holder;
+struct cell*    sv_init_cell;               /* first=<cell>; NULL for the bare form */
+static uint32_t init_endpoint = UINT32_MAX; /* init's boot endpoint: EXITED goes here */
+static int      is_init;                    /* PID 1 of the Garden image */
+uint64_t        sv_start_ns;
 
 _Noreturn void sv_exit(int64_t code) {
     if (code != SV_EXIT_SV_ERROR) { /* not after a bug in sv: its table may be the bug */
@@ -229,15 +231,11 @@ int sv_locked(void) {
  * answer: the flush tick, a timerfd that a transaction without SYNC arms
  * for SYS_FLUSH_NS, the latest its flush may come; and the display's,
  * when there is one. Nothing of sv's preempts a cell: the kernel does. */
-static int64_t  epoll_fd;
-static int64_t  tick_fd;
-static int      flush_due; /* a transaction without SYNC is not on the drive yet */
-struct cell*    sv_gateway_cell;
-static uint32_t gateway_endpoint = UINT32_MAX; /* the gateway's boot endpoint: EXITED goes here */
-struct cell*    sv_replicator_cell;
-static uint32_t replicator_endpoint = UINT32_MAX; /* the replicator's boot endpoint, likewise */
-static int64_t  sv_pid;                           /* the thread group, for tgkill */
-static int      display_stays; /* a gateway loads cells: the compositor stays with none */
+static int64_t epoll_fd;
+static int64_t tick_fd;
+static int     flush_due; /* a transaction without SYNC is not on the drive yet */
+struct cell*   sv_replicator_cell;
+static int64_t sv_pid; /* the thread group, for tgkill */
 
 void sv_watch(int64_t fd) {
     struct linux_epoll_event ev = { .events = LINUX_EPOLLIN, .pad = 0, .data = (uint64_t)fd };
@@ -301,8 +299,8 @@ static void on_display(void) {
     sv_unlock();
 }
 
-/* The one Input object (docs/m5.md 3), made when the first cell is given
- * it: the compositor with READ, the gateway with WRITE (docs/m6.md 4). */
+/* The one Input object (docs/m5.md 3), made when init is given it, with
+ * READ for the compositor and with WRITE for the gateway (docs/m6.md 4). */
 static uint32_t input_object(void) {
     static int64_t input = -1;
     if (input < 0) {
@@ -327,223 +325,144 @@ static void sv_holds(uint32_t endpoint) {
 }
 
 /* A boot message of sv's into an endpoint's queue, with one capability sv
- * makes for it (docs/mailbox.md 5): no sender, never pending. sv's
- * Channels hold 16 and a run's boot messages are fewer, so a full queue
- * is a bug. */
+ * makes for it, or none for object UINT32_MAX (docs/mailbox.md 5): no
+ * sender, never pending. sv's Channels hold 16 and init's boot messages
+ * are at most 14, so a full queue is a bug. */
 static void sv_send(
     uint32_t endpoint, const struct sys_boot_message* m, uint32_t object, uint32_t rights) {
     struct msg_cap cap = { .object = object, .rights = rights };
-    endpoint_hold(object, rights);
-    if (queue_push(object_queue(endpoint), (const uint8_t*)m, sizeof *m, &cap, 1, UINT32_MAX, 0, 0)
+    uint32_t       ncaps = object == UINT32_MAX ? 0 : 1;
+    if (ncaps != 0) {
+        endpoint_hold(object, rights);
+    }
+    if (queue_push(
+            object_queue(endpoint), (const uint8_t*)m, sizeof *m, &cap, ncaps, UINT32_MAX, 0, 0)
         == NULL)
     {
         sv_die("bug: a boot message of sv's does not fit its queue");
     }
 }
 
-/* The Display to cell c (docs/m4.md 3): a boot endpoint whose other end sv
- * keeps, and on it one message, SYS_BOOT_DISPLAY, carrying the Display
- * with READ and WRITE, which the cell finds waiting when it starts. */
-static void give_display(struct cell* c) {
-    if (objects_free_count() < 4 || cap_free_count(&c->caps) < 3) {
-        sv_die("no room for the Display and the Input");
-    }
-    int64_t display = object_create_display();
-    if (display < 0) {
-        sv_die("no room for the Display");
-    }
-    uint32_t e0;
-    uint32_t e1;
-    object_create_channel(SYS_CHANNEL_DEPTH, &e0, &e1);
-    sv_holds(e0); /* the far end is sv's for the run (docs/mailbox.md 1) */
-    int64_t h = cell_cap_give(c, e1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
-    if (h < 0) {
-        sv_die("no room for the Display's boot endpoint");
-    }
-    cell_set_boot_cap(c, h);
-    struct sys_boot_message m = { .kind = SYS_BOOT_DISPLAY };
-    if (display_stays) {
-        m.flags = SYS_BOOT_DISPLAY_STAY; /* docs/m6.md 5: the gateway loads clients later */
-    }
-    sv_send(e1, &m, (uint32_t)display, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
-    /* The Input with it (docs/m5.md 3): the second message, READ. */
-    m.kind = SYS_BOOT_INPUT;
-    sv_send(e1, &m, input_object(), SYS_RIGHT_READ);
-    sv_display_holder = c;
-    sv_compositor_endpoint = e1;
-    print_str(SV_STDERR, "sv: cell ");
-    print_u64(SV_STDERR, c->index);
-    print_str(SV_STDERR, " holds the display\n");
-}
-
-/* A Channel between cell c and the compositor (docs/m4.md 3): c holds
- * endpoint 1 as its boot capability, and the compositor finds endpoint 0
- * in a CLIENT message on its boot endpoint, with c's index and image. */
-static void give_client(struct cell* c) {
-    if (objects_free_count() < 2 || cap_free_count(&c->caps) < 1) {
-        sv_die("no room for a client's Channel");
-    }
-    uint32_t e0;
-    uint32_t e1;
-    object_create_channel(SYS_CHANNEL_DEPTH, &e0, &e1);
-    int64_t h = cell_cap_give(c, e1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
-    if (h < 0) {
-        sv_die("no room for a client's boot endpoint");
-    }
-    cell_set_boot_cap(c, h);
-    c->client = 1;
-    struct sys_boot_message m;
-    memset(&m, 0, sizeof m);
-    m.kind = SYS_BOOT_CLIENT;
-    m.cell = c->index;
-    uint64_t n = 0;
-    while (c->path[n] != 0 && n < SYS_BOOT_PATH_MAX) {
-        m.path[n] = c->path[n];
-        n++;
-    }
-    if (n == SYS_BOOT_PATH_MAX) {
-        sv_die("an image path too long for a CLIENT message");
-    }
-    sv_send(sv_compositor_endpoint, &m, e0, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
-    print_str(SV_STDERR, "sv: cell ");
-    print_u64(SV_STDERR, c->index);
-    print_str(SV_STDERR, " is a client of the compositor\n");
-}
-
-/* The gateway (docs/m6.md 3): a boot endpoint whose other end sv keeps,
- * as the compositor's, and on it three messages: AGENT with the cell's end
- * of a Channel whose other end is the agent port, SYSTEM with the System,
- * READ and WRITE, and INPUT with the Input, WRITE (docs/m6.md 4). */
-static void give_gateway(struct cell* c) {
-    if (objects_free_count() < 6 || cap_free_count(&c->caps) < 4) {
-        sv_die("no room for the gateway's objects");
-    }
-    uint32_t b0;
-    uint32_t b1;
-    object_create_channel(SYS_CHANNEL_DEPTH, &b0, &b1);
-    sv_holds(b0);
-    int64_t h = cell_cap_give(c, b1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
-    if (h < 0) {
-        sv_die("no room for the gateway's boot endpoint");
-    }
-    cell_set_boot_cap(c, h);
-    uint32_t p0; /* the port's end: what the gateway sends there goes out */
-    uint32_t p1; /* the gateway's end: the port's bytes queue here */
-    object_create_channel(SYS_CHANNEL_DEPTH, &p0, &p1);
-    sv_holds(p0);
-    int64_t sys = object_create_system();
-    if (sys < 0) {
-        sv_die("no room for the System");
-    }
-    struct sys_boot_message m;
-    memset(&m, 0, sizeof m);
-    m.kind = SYS_BOOT_AGENT;
-    m.cell = c->index;
-    sv_send(b1, &m, p1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
-    m.kind = SYS_BOOT_SYSTEM;
-    sv_send(b1, &m, (uint32_t)sys, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
-    m.kind = SYS_BOOT_INPUT;
-    sv_send(b1, &m, input_object(), SYS_RIGHT_WRITE);
-    sv_gateway_cell = c;
-    gateway_endpoint = b1;
-    port_bind(PORT_AGENT, p1, p0);
-    print_str(SV_STDERR, "sv: cell ");
-    print_u64(SV_STDERR, c->index);
-    print_str(SV_STDERR, " is the gateway: the agent port, the System and the Input\n");
-}
-
-/* The replicator (docs/kvr.md 3): a boot endpoint whose other end sv
- * keeps, and on it PEER with the cell's end of a Channel whose other end
- * is the peer port, SEND and RECV, and SYSTEM with a System of its own,
- * READ; EXITED for every other cell's end comes as it happens. */
-static void give_replicator(struct cell* c) {
-    if (objects_free_count() < 5 || cap_free_count(&c->caps) < 3) {
-        sv_die("no room for the replicator's objects");
-    }
-    uint32_t b0;
-    uint32_t b1;
-    object_create_channel(SYS_CHANNEL_DEPTH, &b0, &b1);
-    sv_holds(b0);
-    int64_t h = cell_cap_give(c, b1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
-    if (h < 0) {
-        sv_die("no room for the replicator's boot endpoint");
-    }
-    cell_set_boot_cap(c, h);
-    uint32_t p0; /* the port's end: what the replicator sends there goes out */
-    uint32_t p1; /* the replicator's end: the port's bytes queue here */
-    object_create_channel(SYS_CHANNEL_DEPTH, &p0, &p1);
-    sv_holds(p0);
-    int64_t sys = object_create_system();
-    if (sys < 0) {
-        sv_die("no room for the replicator's System");
-    }
-    struct sys_boot_message m;
-    memset(&m, 0, sizeof m);
-    m.kind = SYS_BOOT_PEER;
-    m.cell = c->index;
-    sv_send(b1, &m, p1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
-    m.kind = SYS_BOOT_SYSTEM;
-    sv_send(b1, &m, (uint32_t)sys, SYS_RIGHT_READ);
-    sv_replicator_cell = c;
-    replicator_endpoint = b1;
-    port_bind(PORT_PEER, p1, p0);
-    print_str(SV_STDERR, "sv: cell ");
-    print_u64(SV_STDERR, c->index);
-    print_str(SV_STDERR, " is the replicator: the peer port and the System\n");
-}
-
-/* An owner (docs/kvr.md 5): a Channel between c and the replicator, c's
- * end in its boot info as sync, the replicator's in an OWNER message on
- * its boot endpoint with c's index and image, so that the replicator can
- * fill c's store while c runs. */
-static void give_owner(struct cell* c) {
-    if (objects_free_count() < 2 || cap_free_count(&c->caps) < 1
-        || cap_free_count(&sv_replicator_cell->caps) < 2)
-    {
-        sv_die("no room for an owner's Channel");
-    }
-    uint32_t o0;
-    uint32_t o1;
-    object_create_channel(SYS_CHANNEL_DEPTH, &o0, &o1);
-    int64_t h = cell_cap_give(c, o0, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
-    if (h < 0) {
-        sv_die("no room for an owner's end of the sync Channel");
-    }
-    cell_set_sync(c, h);
-    struct sys_boot_message m;
-    memset(&m, 0, sizeof m);
-    m.kind = SYS_BOOT_OWNER;
-    m.cell = c->index;
-    uint64_t n = 0;
-    while (c->path[n] != 0 && n < SYS_BOOT_PATH_MAX - 1) { /* Bound: the buffer */
-        m.path[n] = c->path[n];
-        n++;
-    }
-    sv_send(replicator_endpoint, &m, o1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
-}
-
-/* The peer (docs/kvts.md 5): the cell peer=<cell> names holds, as its boot
- * capability, its end of a Channel whose other end is the peer port, with
- * SEND and RECV, as a cell holds the boot Channel to another cell: what
- * the other Garden sends arrives as messages on it, and what the cell
- * sends on it goes to the other Garden. */
-static void give_peer(struct cell* c) {
-    if (objects_free_count() < 2 || cap_free_count(&c->caps) < 1) {
-        sv_die("no room for the peer Channel");
-    }
-    uint32_t p0; /* the port's end: what the cell sends there goes out */
+/* A port's Channel for init (docs/m6.md 2, docs/kvts.md 5): sv keeps the
+ * port's end, and the cell's end goes to init in a message of kind, which
+ * moves it on. Init is counted on that end with no credit from the start,
+ * so that it never takes the port's bytes: they wait in the queue for the
+ * cell init moves the end to, which is standing there (docs/mailbox.md 4). */
+static void give_port(uint32_t which, uint32_t kind) {
+    uint32_t p0; /* the port's end: what is sent there goes out */
     uint32_t p1; /* the cell's end: the port's bytes queue here */
     object_create_channel(SYS_CHANNEL_DEPTH, &p0, &p1);
     sv_holds(p0);
-    int64_t h = cell_cap_give(c, p1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    object_at(p1)->counted[sv_init_cell->index] = 1;
+    struct sys_boot_message m;
+    memset(&m, 0, sizeof m);
+    m.kind = kind;
+    sv_send(init_endpoint, &m, p1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    port_bind(which, p1, p0);
+}
+
+/* The role words, which sv checks and init reads (docs/source.md 8). */
+static const char* const role_words[] = { "compositor=", "gateway=", "peer=", "replicator=" };
+#define ROLE_WORDS (sizeof role_words / sizeof role_words[0])
+
+/* WORDS: the role words of the line, each a key, a number and a space;
+ * images, the IMAGE messages after it. Bound: four words of at most 11 +
+ * 6 + 1 bytes fit SYS_BOOT_PATH_MAX. */
+static void give_words(const char** envp, uint32_t images) {
+    struct sys_boot_message m;
+    memset(&m, 0, sizeof m);
+    m.kind = SYS_BOOT_WORDS;
+    m.code = images;
+    uint64_t n = 0;
+    for (uint32_t i = 0; i < ROLE_WORDS; i++) {
+        const char* v = env_value(envp, role_words[i]);
+        if (v == NULL) {
+            continue;
+        }
+        (void)parse_u64(v, role_words[i]); /* a number, so that the words fit */
+        for (uint64_t k = 0; role_words[i][k] != 0; k++) {
+            m.path[n++] = role_words[i][k];
+        }
+        for (uint64_t k = 0; v[k] != 0; k++) {
+            m.path[n++] = v[k];
+        }
+        m.path[n++] = ' ';
+    }
+    sv_send(init_endpoint, &m, UINT32_MAX, 0);
+}
+
+/* IMAGE: every image of the line but init's, in line order, in a Memory
+ * object of its own, READ, that init starts it from. */
+static void give_images(uint64_t argc, const char** argv, uint32_t first) {
+    for (uint32_t i = 0; i < argc - 1; i++) {
+        if (i == first) {
+            continue;
+        }
+        uint64_t                size;
+        uint32_t                object = cell_image_load(argv[1 + i], &size);
+        struct sys_boot_message m;
+        memset(&m, 0, sizeof m);
+        m.kind = SYS_BOOT_IMAGE;
+        m.cell = i;
+        m.code = (int64_t)size;
+        uint64_t n = 0;
+        while (argv[1 + i][n] != 0) { /* Bound: the buffer, checked */
+            if (n == SYS_BOOT_PATH_MAX - 1) {
+                sv_die("an image path too long for an IMAGE message");
+            }
+            m.path[n] = argv[1 + i][n];
+            n++;
+        }
+        sv_send(init_endpoint, &m, object, SYS_RIGHT_READ);
+    }
+}
+
+/* Init (docs/source.md 8): a boot endpoint whose other end sv keeps, and on
+ * it every root capability: the Display, READ and WRITE; the Input, READ,
+ * then WRITE; the System, READ and WRITE; the ports' Channels that are
+ * open; then the words and the images. Init wires the rest with ordinary
+ * ops, and hears EXITED for every other cell on this endpoint. */
+static void give_init(struct cell* c, const char** envp, uint32_t images, int agent, int peer) {
+    if (objects_free_count() < 9 + images || cap_free_count(&c->caps) < 1) {
+        sv_die("no room for init's objects");
+    }
+    uint32_t b0;
+    uint32_t b1;
+    object_create_channel(SYS_CHANNEL_DEPTH, &b0, &b1);
+    sv_holds(b0); /* the far end is sv's for the run (docs/mailbox.md 1) */
+    int64_t h = cell_cap_give(c, b1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
     if (h < 0) {
-        sv_die("no room for the peer Channel's capability");
+        sv_die("no room for init's boot endpoint");
     }
     cell_set_boot_cap(c, h);
-    port_bind(PORT_PEER, p1, p0);
+    sv_init_cell = c;
+    init_endpoint = b1;
+    int64_t display = object_create_display();
+    int64_t sys = object_create_system();
+    if (display < 0 || sys < 0) {
+        sv_die("no room for the Display or the System");
+    }
+    struct sys_boot_message m;
+    memset(&m, 0, sizeof m);
+    m.kind = SYS_BOOT_DISPLAY;
+    sv_send(b1, &m, (uint32_t)display, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    m.kind = SYS_BOOT_INPUT;
+    sv_send(b1, &m, input_object(), SYS_RIGHT_READ);
+    m.flags = SYS_BOOT_INPUT_WRITE;
+    sv_send(b1, &m, input_object(), SYS_RIGHT_WRITE);
+    m.flags = 0;
+    m.kind = SYS_BOOT_SYSTEM;
+    sv_send(b1, &m, (uint32_t)sys, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    if (agent) {
+        give_port(PORT_AGENT, SYS_BOOT_AGENT);
+    }
+    if (peer) {
+        give_port(PORT_PEER, SYS_BOOT_PEER);
+    }
+    give_words(envp, images);
     print_str(SV_STDERR, "sv: cell ");
     print_u64(SV_STDERR, c->index);
-    print_str(SV_STDERR, " holds the peer Channel: the other Garden, through the peer port\n");
+    print_str(SV_STDERR, " is init: every root capability\n");
 }
 
 /* Is c a cell that runs or waits? NULL and a slot that is done or free
@@ -557,46 +476,30 @@ static int cell_live(const struct cell* c) {
  * die when they cannot make: objects beyond the caller's own, a Space
  * object for the heap and for the store where the image's has none yet
  * (a parent under fork= runs on forks), and the store's table entries
- * for the two where the store has none; under a replicator the owner's
- * Channel, two objects, two slots in the replicator's table beyond the
- * capabilities already queued for it, and room in its boot queue for
- * the OWNER message; for a client of the compositor its Channel, two
- * objects, and room in the compositor's boot queue for CLIENT. */
-static int64_t start_room(const char* name, uint32_t objects, int client) {
+ * for the two where the store has none. What a start wires beyond that,
+ * a client's Channel or an owner's, its starter made before it asked. */
+static int64_t start_room(const char* name, uint32_t objects) {
     objects += space_boot_objects(name);
     if (store_space_count() + space_boot_spaces(name) > STORE_SPACES_MAX) {
         return SYS_E_FULL; /* the store's table: boot_space dies where it cannot create */
     }
-    if (sv_replicator_cell != NULL) {
-        struct queue* q = object_queue(replicator_endpoint);
-        objects += 2;
-        if (q->count == SYS_CHANNEL_DEPTH
-            || cap_free_count(&sv_replicator_cell->caps) < 2 + queue_caps(q))
-        {
-            return SYS_E_FULL;
-        }
-    }
-    if (client) {
-        objects += 2;
-        if (object_queue(sv_compositor_endpoint)->count == SYS_CHANNEL_DEPTH) {
-            return SYS_E_FULL;
-        }
-    }
     return objects_free_count() < objects ? SYS_E_FULL : 0;
 }
 
-/* A slot for a cell at run time: one a cell left, or the next never used;
- * NULL when every slot runs a cell. A slot the compositor, the gateway or
- * the replicator left is not one (Decision 16 of docs/mailbox.md 13): the
- * role's pointer names it for the run, and a cell started into it would
- * be taken for the role, told its events and refused a stop. */
+/* A slot for a cell at run time: the lowest one a cell left, or the next
+ * never used; NULL when every slot runs a cell. A slot is nobody's once
+ * its cell is gone: the Display's and the Input's holders follow their
+ * capabilities, the replicator's mark goes with it, and init, whose slot
+ * it could not be, ends the run when it ends. */
+/* The slots of the line's images under init (boot_first), each kept for
+ * the CELL_START that names it: a load or a SPAWN while init wires the line
+ * would otherwise take a slot whose image init has not started yet. */
+static uint8_t reserved[SYS_CELLS_MAX];
+
 static struct cell* free_slot(void) {
     for (uint32_t i = 0; i < sv_cell_count; i++) { /* a slot a cell left */
-        struct cell* c = &sv_cells[i];
-        if (c->state == CELL_FREE && c != sv_display_holder && c != sv_gateway_cell
-            && c != sv_replicator_cell)
-        {
-            return c;
+        if (sv_cells[i].state == CELL_FREE && !reserved[i]) {
+            return &sv_cells[i];
         }
     }
     if (sv_cell_count == SYS_CELLS_MAX) {
@@ -608,8 +511,24 @@ static struct cell* free_slot(void) {
     return c;
 }
 
+/* The slot a CELL_START names: one in use that is free, or the next never
+ * used; NULL otherwise. */
+static struct cell* named_slot(uint64_t index) {
+    if (index < sv_cell_count) {
+        return sv_cells[index].state == CELL_FREE ? &sv_cells[index] : NULL;
+    }
+    if (index != sv_cell_count || index >= SYS_CELLS_MAX) {
+        return NULL;
+    }
+    struct cell* c = &sv_cells[index];
+    memset(c, 0, sizeof *c);
+    c->index = (uint32_t)index;
+    return c;
+}
+
 /* The slot's cell runs: the slot counted if it is new, the thread made or
- * woken. */
+ * woken. A new thread gets its policy here, not from the cell that started
+ * it: a thread inherits the policy of the one that makes it. */
 static void slot_run(struct cell* c) {
     if (c == &sv_cells[sv_cell_count]) {
         sv_cell_count++;
@@ -618,29 +537,47 @@ static void slot_run(struct cell* c) {
         cell_wake(c); /* the slot's thread finds a cell to run */
     } else {
         cell_thread_start(c);
+        sv_thread_policy(c);
     }
 }
 
-int64_t sv_cell_start(uint32_t image_object, uint64_t size, const char* name, uint32_t flags) {
+/* "started by cell N" or "spawned by cell N": what, 16 bytes, and the
+ * index, one digit while SYS_CELLS_MAX is 8. */
+static void by_cell(char by[32], const char* what, uint32_t index) {
+    _Static_assert(SYS_CELLS_MAX <= 10, "a cell's index is one digit");
+    for (uint32_t i = 0; i < 16; i++) {
+        by[i] = what[i];
+    }
+    by[16] = (char)('0' + index);
+    by[17] = 0;
+}
+
+int64_t sv_cell_start(
+    struct cell*                 parent,
+    uint32_t                     image_object,
+    const struct sys_cell_start* a,
+    struct cap*                  boot,
+    struct cap*                  sync) {
     if (!sv_locked()) {
         sv_die("bug: a cell started without the lock");
     }
-    if ((flags & SYS_CELL_CLIENT) != 0 && !cell_live(sv_display_holder)) {
-        return SYS_E_INVALID; /* a client of nobody, or of a compositor that ended, would wait
-                                 forever */
+    if ((a->flags & SYS_CELL_REPLICATOR) != 0 && cell_live(sv_replicator_cell)) {
+        return SYS_E_INVALID; /* one replicator: the exclusion rule names one cell */
     }
-    if (space_boot_busy(name)) {
+    if (space_boot_busy(a->name)) {
         return SYS_E_BUSY; /* the replicator writes its heap or store (docs/kvr.md 2) */
     }
-    int64_t r = start_room(name, 0, (flags & SYS_CELL_CLIENT) != 0);
+    int64_t r = start_room(a->name, 0);
     if (r < 0) {
         return r;
     }
-    struct cell* c = free_slot();
+    struct cell* c = a->slot == SYS_CELL_ANY ? free_slot() : named_slot(a->slot);
     if (c == NULL) {
-        return SYS_E_FULL;
+        return a->slot == SYS_CELL_ANY ? SYS_E_FULL : SYS_E_INVALID;
     }
-    r = cell_prepare(c, c->index, image_object, size, name, "started by the gateway");
+    char by[32];
+    by_cell(by, "started by cell ", parent->index);
+    r = cell_prepare(c, c->index, image_object, a->size, a->name, by);
     if (r < 0) {
         c->state = CELL_FREE; /* as it was, or free from the start */
         return r;
@@ -648,14 +585,16 @@ int64_t sv_cell_start(uint32_t image_object, uint64_t size, const char* name, ui
     memcpy(c->heap_name, c->name, sizeof c->heap_name);
     space_heap(c, c->heap_name, 0);
     space_default_store(c, c->heap_name, 0);
-    if (sv_replicator_cell != NULL) {
-        give_owner(c);
-        cell_deliver(sv_replicator_cell); /* the replicator hears of its owner now */
+    if (boot != NULL) { /* checked by op_cell_start before anything moved */
+        cell_set_boot_cap(c, cell_cap_move(parent, boot, c));
     }
-    if ((flags & SYS_CELL_CLIENT) != 0) {
-        give_client(c);
-        cell_deliver(
-            sv_display_holder); /* the compositor hears of its client now, not at its next event */
+    if (sync != NULL) {
+        cell_set_sync(c, cell_cap_move(parent, sync, c));
+    }
+    reserved[c->index] = 0; /* named or not: the slot is a cell's now */
+    c->client = (a->flags & SYS_CELL_CLIENT) != 0;
+    if ((a->flags & SYS_CELL_REPLICATOR) != 0) {
+        sv_replicator_cell = c;
     }
     slot_run(c);
     return (int64_t)c->index;
@@ -704,7 +643,7 @@ int64_t sv_cell_spawn(
     if (space_boot_busy(parent->heap_name)) {
         return SYS_E_BUSY; /* the replicator writes the image's heap or store (docs/kvr.md 2) */
     }
-    r = start_room(parent->heap_name, 1, 0); /* the Cell object, and the rest */
+    r = start_room(parent->heap_name, 1); /* the Cell object, and the rest */
     if (r < 0) {
         return r;
     }
@@ -712,9 +651,8 @@ int64_t sv_cell_spawn(
     if (c == NULL) {
         return SYS_E_FULL;
     }
-    char by[32] = "spawned by cell ";
-    by[16] = (char)('0' + parent->index); /* SYS_CELLS_MAX is 8: one digit */
-    by[17] = 0;
+    char by[32];
+    by_cell(by, "spawned by cell ", parent->index);
     /* Decision 10 of docs/mailbox.md 13: the RAM is a copy of the image's
      * Memory object, kept per cell; no file is read twice. */
     r = cell_prepare(c, c->index, parent->image_object, parent->image_size, name, by);
@@ -725,10 +663,6 @@ int64_t sv_cell_spawn(
     space_heap(c, c->heap_name, 0);
     space_default_store(c, c->heap_name, 0);
     cell_set_entry(c, entry);
-    if (sv_replicator_cell != NULL) {
-        give_owner(c);
-        cell_deliver(sv_replicator_cell); /* the replicator hears of its owner now */
-    }
     cell_first_message(c, payload, size, caps, ncaps);
     int64_t object = object_create_cell(c->index, c->incarnation);
     if (object < 0) {
@@ -746,10 +680,9 @@ int64_t sv_cell_stop(uint64_t index) {
         return SYS_E_INVALID;
     }
     struct cell* c = &sv_cells[index];
-    if ((c->state != CELL_RUNNABLE && c->state != CELL_WAITING) || c->stopping
-        || c == sv_display_holder || c == sv_gateway_cell || c == sv_replicator_cell)
+    if ((c->state != CELL_RUNNABLE && c->state != CELL_WAITING) || c->stopping || c == sv_init_cell)
     {
-        return SYS_E_INVALID;
+        return SYS_E_INVALID; /* init's end is the run's; init refuses its roles' stops */
     }
     c->stopping = 1;
     if (c->state == CELL_WAITING) {
@@ -768,60 +701,85 @@ int64_t sv_cell_stop(uint64_t index) {
     return 0;
 }
 
-/* EXITED for c on the boot endpoint of hearer, the gateway or the replicator. */
-static void exited_to(
-    struct cell* hearer, uint32_t endpoint, struct cell* c, int64_t code, uint32_t fault) {
+/* The reports at the end of a run. */
+static void reports(void) {
+    display_report();
+    input_report();
+    port_report();
+    store_report();
+}
+
+/* Init ended (docs/source.md 8): while another cell lives, the run ends
+ * with it, as a dead cell's unless init chose 0; when it was the last,
+ * the run ends as any run whose cells have all exited. */
+static void init_ended(int64_t code) {
+    for (uint32_t i = 0; i < sv_cell_count; i++) {
+        if (&sv_cells[i] != sv_init_cell && cell_live(&sv_cells[i])) {
+            if (flush_due) {
+                sv_flush();
+            }
+            reports();
+            print_str(SV_STDERR, "sv: init ended: the run ends\n");
+            sv_exit(code == 0 ? 0 : SV_EXIT_CELL_DEAD);
+        }
+    }
+}
+
+void sv_cell_exited(struct cell* c, int64_t code, uint32_t fault) {
+    if (c == sv_replicator_cell) {
+        sv_replicator_cell = NULL; /* the mark goes with the cell */
+    }
+    if (sv_init_cell == NULL) {
+        return; /* the bare form: nobody hears */
+    }
+    if (c == sv_init_cell) {
+        init_ended(code);
+        return;
+    }
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_EXITED;
     m.cell = c->index;
     m.code = code;
     m.flags = fault ? SYS_BOOT_EXITED_FAULT : 0;
+    m.incarnation = (uint32_t)c->incarnation; /* the low 32 bits, as cell/sys.h says */
     uint64_t n = 0;
     while (c->path[n] != 0 && n < SYS_BOOT_PATH_MAX - 1) { /* Bound: the buffer */
         m.path[n] = c->path[n];
         n++;
     }
-    if (queue_push(object_queue(endpoint), (const uint8_t*)&m, sizeof m, NULL, 0, UINT32_MAX, 0, 0)
+    if (queue_push(
+            object_queue(init_endpoint), (const uint8_t*)&m, sizeof m, NULL, 0, UINT32_MAX, 0, 0)
         == NULL)
     {
-        print_str(SV_STDERR, "sv: a boot endpoint's queue is full: an EXITED message dropped\n");
-        return;
+        /* Init's table would be wrong for this slot for good, and a start
+         * into it would wait for an EXITED that never comes: the run ends
+         * (AGENTS.md 2.4). A working init never falls a whole boot queue
+         * and its completion queue behind the cells it started. */
+        if (flush_due) {
+            sv_flush();
+        }
+        reports();
+        print_str(
+            SV_STDERR,
+            "sv: init's boot queue is full: an exit could not be reported, the run ends\n");
+        sv_exit(SV_EXIT_CELL_DEAD);
     }
-    cell_deliver(hearer);
+    cell_deliver(sv_init_cell);
 }
 
-void sv_cell_exited(struct cell* c, int64_t code, uint32_t fault) {
-    if (sv_gateway_cell != NULL && c != sv_gateway_cell) {
-        exited_to(sv_gateway_cell, gateway_endpoint, c, code, fault);
+/* The Display's holder at SCHED_FIFO's lowest priority, above every cell
+ * on the default policy and below the main thread (docs/m4.md 2); every
+ * other cell's thread on the default policy. */
+void sv_thread_policy(struct cell* c) {
+    if (!c->has_thread) {
+        return; /* slot_run sets it when the thread is made */
     }
-    if (sv_replicator_cell != NULL && c != sv_replicator_cell) {
-        exited_to(sv_replicator_cell, replicator_endpoint, c, code, fault);
-    }
-}
-
-/* The tree object (docs/m6.md 6), when there are both a compositor and a
- * gateway: the compositor writes its scene into it after every composite,
- * with WRITE; the gateway reads it for the inspector, with READ. */
-static void give_tree(void) {
-    int64_t tree = object_create_memory(SYS_TREE_SIZE);
-    if (tree < 0) {
-        sv_die("no room for the tree object");
-    }
-    struct sys_boot_message m;
-    memset(&m, 0, sizeof m);
-    m.kind = SYS_BOOT_TREE;
-    sv_send(sv_compositor_endpoint, &m, (uint32_t)tree, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
-    sv_send(gateway_endpoint, &m, (uint32_t)tree, SYS_RIGHT_READ);
-    print_str(SV_STDERR, "sv: the tree object: the compositor writes it, the gateway reads it\n");
-}
-
-/* The Display's holder at SCHED_FIFO's lowest priority: above every cell
- * on the default policy, below the main thread (docs/m4.md 2). */
-static void holder_priority(struct cell* c) {
-    struct linux_sched_param param = { .priority = 1 };
-    if (linux_sched_setscheduler(c->tid, LINUX_SCHED_FIFO, &param) < 0) {
-        sv_die("sched_setscheduler of the display's holder failed");
+    int                      holder = c == sv_display_holder;
+    struct linux_sched_param param = { .priority = holder ? 1 : 0 };
+    if (linux_sched_setscheduler(c->tid, holder ? LINUX_SCHED_FIFO : LINUX_SCHED_OTHER, &param) < 0)
+    {
+        sv_die("sched_setscheduler of a cell's thread failed");
     }
 }
 
@@ -898,10 +856,7 @@ _Noreturn void sv_halt(void) {
     if (flush_due) {
         sv_flush();
     }
-    display_report();
-    input_report();
-    port_report();
-    store_report();
+    reports();
     print_str(SV_STDERR, "sv: halt\n");
     sv_exit(0);
 }
@@ -932,10 +887,7 @@ void sv_cell_stopped(void) {
             return;
         }
         if (waiting == 0) {
-            display_report();
-            input_report();
-            port_report();
-            store_report();
+            reports();
             print_str(SV_STDERR, "sv: all cells exited\n");
             sv_exit(code < 0 ? SV_EXIT_CELL_DEAD : code); /* a fault or a stop ended the last */
         }
@@ -973,6 +925,149 @@ void sv_cell_stopped(void) {
     sv_die("bug: a flush left no cell runnable and no deadlock");
 }
 
+/* first=<cell>: that image is init, which holds every root capability
+ * and wires the roles (docs/source.md 8); UINT64_MAX for the bare form. A
+ * role word needs it. sv checks the ports the roles need, and reads the
+ * role words no further: init does. */
+static uint64_t first_cell(const char** envp, uint64_t argc) {
+    const char* first_word = env_value(envp, "first=");
+    for (uint32_t i = 0; i < ROLE_WORDS; i++) {
+        if (first_word == NULL && env_value(envp, role_words[i]) != NULL) {
+            print_str(SV_STDERR, "sv: ");
+            print_str(SV_STDERR, role_words[i]);
+            print_str(SV_STDERR, " a role needs first=<cell>, the init cell (docs/source.md 8)\n");
+            sv_exit(SV_EXIT_SV_ERROR);
+        }
+    }
+    if (first_word == NULL) {
+        return UINT64_MAX;
+    }
+    uint64_t first = parse_u64(first_word, "first=");
+    if (first != argc - 2) {
+        sv_die("first=: init is the last image of the line");
+    }
+    if (env_value(envp, "gateway=") != NULL && !port_open(PORT_AGENT)) {
+        sv_die("gateway=: no agent port: run with agent=1");
+    }
+    if ((env_value(envp, "peer=") != NULL || env_value(envp, "replicator=") != NULL)
+        && !port_open(PORT_PEER))
+    {
+        sv_die("peer=, replicator=: no peer port: vzrun needs peer=<socket>");
+    }
+    return first;
+}
+
+/* The bare form: a cell per image, and the boot Channel (docs/m1.md 2.1,
+ * section 3) between cells 0 and 1, each holding its endpoint with SEND
+ * and RECV. */
+static void boot_bare(const char** argv, uint64_t fork_cell, uint64_t snapshot_cell) {
+    for (uint32_t i = 0; i < sv_cell_count; i++) {
+        cell_create(&sv_cells[i], i, argv[1 + i]);
+        space_heap(&sv_cells[i], argv[1 + i], fork_cell == i);
+        space_default_store(&sv_cells[i], argv[1 + i], fork_cell == i);
+        if (snapshot_cell == i) {
+            sv_cells[i].snapshot = 1;
+            space_snapshot_check(&sv_cells[i]);
+        }
+    }
+    if (sv_cell_count < 2) {
+        return;
+    }
+    if (objects_free_count() < 2) {
+        sv_die("no room for the boot channel");
+    }
+    uint32_t e0;
+    uint32_t e1;
+    object_create_channel(SYS_CHANNEL_DEPTH, &e0, &e1);
+    int64_t h0 = cell_cap_give(&sv_cells[0], e0, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    int64_t h1 = cell_cap_give(&sv_cells[1], e1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    if (h0 < 0 || h1 < 0) {
+        sv_die("no room for the boot channel capabilities");
+    }
+    cell_set_boot_cap(&sv_cells[0], h0);
+    cell_set_boot_cap(&sv_cells[1], h1);
+    print_str(SV_STDERR, "sv: boot channel: cell 0 holds endpoint 0, cell 1 holds endpoint 1\n");
+}
+
+/* The form with init: init in the last slot, every slot below it free, and
+ * init's boot messages. The last slot, so that the line's other images run
+ * in the slots of their places and a load at run time takes the lowest
+ * free one after them, as both did when sv started the cells itself: an
+ * index typed or printed before init is the same index with it. */
+static void boot_first(const char** envp, uint64_t argc, const char** argv, uint32_t first) {
+    uint32_t images = sv_cell_count - 1; /* the line's, without init's */
+    sv_cell_count = SYS_CELLS_MAX;
+    for (uint32_t i = 0; i < SYS_CELLS_MAX - 1; i++) {
+        struct cell* c = &sv_cells[i];
+        memset(c, 0, sizeof *c);
+        c->index = i;
+        c->state = CELL_FREE;
+        reserved[i] = i < images; /* the line's images are at places 0 to images - 1 */
+    }
+    struct cell* init = &sv_cells[SYS_CELLS_MAX - 1];
+    cell_create(init, SYS_CELLS_MAX - 1, argv[1 + first]);
+    space_heap(init, argv[1 + first], 0);
+    space_default_store(init, argv[1 + first], 0);
+    give_init(
+        init,
+        envp,
+        images,
+        env_value(envp, "gateway=") != NULL,
+        env_value(envp, "peer=") != NULL || env_value(envp, "replicator=") != NULL);
+    give_images(argc, argv, first);
+}
+
+/* The display and the input, before any cell exists to hold them. */
+static void devices_open(const char** envp) {
+    /* The display (docs/m4.md 2): the device when there is one, memory
+     * otherwise; frames=<n> dumps the first n presented frames. */
+    const char* frames_word = env_value(envp, "frames=");
+    display_open(frames_word == NULL ? 0 : parse_u64(frames_word, "frames="));
+    watch(display_fd());
+    /* The input devices (docs/m5.md 2) come with the window, as the
+     * display device does; the kernel enumerates USB after init starts,
+     * so the layer keeps looking for a while. */
+    if (display_is_device()) {
+        input_open(display_mode());
+    }
+    /* input=<file>: scripted records through the same path (docs/m5.md 2). */
+    const char* input_word = env_value(envp, "input=");
+    if (input_word != NULL) {
+        input_script_open(input_word, display_mode());
+    }
+}
+
+/* The line's cells: the bare form's, each with what fork= and snapshot=
+ * say of it, or init with everything (first=). */
+static void boot_cells(const char** envp, uint64_t argc, const char** argv) {
+    /* fork=<cell>: that cell runs on copy-on-write forks of its image's heap
+     * and default store instead of the spaces themselves (docs/m2.md 1,
+     * "Spawn chooses the heap"; docs/kv.md 5). */
+    const char* fork_word = env_value(envp, "fork=");
+    uint64_t    fork_cell = fork_word == NULL ? UINT64_MAX : parse_u64(fork_word, "fork=");
+    if (fork_word != NULL && fork_cell >= argc - 1) {
+        sv_die("fork=: no such cell");
+    }
+    /* snapshot=<cell>: that cell's RAM is committed as a space when it
+     * exits, and the previous run's is verified now (docs/m2.md 5). */
+    const char* snapshot_word = env_value(envp, "snapshot=");
+    uint64_t    snapshot_cell =
+        snapshot_word == NULL ? UINT64_MAX : parse_u64(snapshot_word, "snapshot=");
+    if (snapshot_word != NULL && snapshot_cell >= argc - 1) {
+        sv_die("snapshot=: no such cell");
+    }
+    uint64_t first = first_cell(envp, argc);
+    if (first != UINT64_MAX && (fork_word != NULL || snapshot_word != NULL)) {
+        sv_die("first=: not with fork= or snapshot=, which name a cell of the bare form");
+    }
+    sv_cell_count = (uint32_t)(argc - 1);
+    if (first == UINT64_MAX) {
+        boot_bare(argv, fork_cell, snapshot_cell);
+    } else {
+        boot_first(envp, argc, argv, (uint32_t)first);
+    }
+}
+
 _Noreturn void sv_main(uint64_t* initial_sp);
 
 _Noreturn void sv_main(uint64_t* initial_sp) {
@@ -1006,161 +1101,15 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     space_init();
     resources_init();
     kick_init();
-    /* The display (docs/m4.md 2): the device when there is one, memory
-     * otherwise; frames=<n> dumps the first n presented frames. */
-    const char* frames_word = env_value(envp, "frames=");
-    display_open(frames_word == NULL ? 0 : parse_u64(frames_word, "frames="));
-    watch(display_fd());
-    /* The input devices (docs/m5.md 2) come with the window, as the
-     * display device does; the kernel enumerates USB after init starts,
-     * so the layer keeps looking for a while. */
-    if (display_is_device()) {
-        input_open(display_mode());
-    }
-    /* input=<file>: scripted records through the same path (docs/m5.md 2). */
-    const char* input_word = env_value(envp, "input=");
-    if (input_word != NULL) {
-        input_script_open(input_word, display_mode());
-    }
-    /* fork=<cell>: that cell runs on copy-on-write forks of its image's heap
-     * and default store instead of the spaces themselves (docs/m2.md 1,
-     * "Spawn chooses the heap"; docs/kv.md 5). */
-    const char* fork_word = env_value(envp, "fork=");
-    uint64_t    fork_cell = fork_word == NULL ? UINT64_MAX : parse_u64(fork_word, "fork=");
-    if (fork_word != NULL && fork_cell >= argc - 1) {
-        sv_die("fork=: no such cell");
-    }
-    /* snapshot=<cell>: that cell's RAM is committed as a space when it
-     * exits, and the previous run's is verified now (docs/m2.md 5). */
-    const char* snapshot_word = env_value(envp, "snapshot=");
-    uint64_t    snapshot_cell =
-        snapshot_word == NULL ? UINT64_MAX : parse_u64(snapshot_word, "snapshot=");
-    if (snapshot_word != NULL && snapshot_cell >= argc - 1) {
-        sv_die("snapshot=: no such cell");
-    }
-    /* compositor=<cell>: that cell holds the Display (docs/m4.md 2, 3). */
-    const char* compositor_word = env_value(envp, "compositor=");
-    uint64_t    compositor_cell =
-        compositor_word == NULL ? UINT64_MAX : parse_u64(compositor_word, "compositor=");
-    if (compositor_word != NULL && compositor_cell >= argc - 1) {
-        sv_die("compositor=: no such cell");
-    }
-    /* gateway=<cell>: that cell serves the agent port (docs/m6.md 2, 3). */
-    const char* gateway_word = env_value(envp, "gateway=");
-    uint64_t gateway_cell = gateway_word == NULL ? UINT64_MAX : parse_u64(gateway_word, "gateway=");
-    if (gateway_word != NULL && gateway_cell >= argc - 1) {
-        sv_die("gateway=: no such cell");
-    }
-    if (gateway_word != NULL && gateway_cell == compositor_cell) {
-        sv_die("gateway=: the gateway cannot be the compositor");
-    }
-    if (gateway_word != NULL && !port_open(PORT_AGENT)) {
-        sv_die("gateway=: no agent port: run with agent=1");
-    }
-    /* peer=<cell>: that cell holds the Channel to the peer port, the other
-     * Garden (docs/kvts.md 5). */
-    const char* peer_word = env_value(envp, "peer=");
-    uint64_t    peer_cell = peer_word == NULL ? UINT64_MAX : parse_u64(peer_word, "peer=");
-    if (peer_word != NULL && peer_cell >= argc - 1) {
-        sv_die("peer=: no such cell");
-    }
-    if (peer_word != NULL && (peer_cell == compositor_cell || peer_cell == gateway_cell)) {
-        sv_die("peer=: the peer cannot be the compositor or the gateway");
-    }
-    if (peer_word != NULL && !port_open(PORT_PEER)) {
-        sv_die("peer=: no peer port: vzrun needs peer=<socket>");
-    }
-    /* replicator=<cell>: that cell is the replicator, holding the Channel to
-     * the peer port and the System (docs/kvr.md 3). */
-    const char* replicator_word = env_value(envp, "replicator=");
-    uint64_t    replicator_cell =
-        replicator_word == NULL ? UINT64_MAX : parse_u64(replicator_word, "replicator=");
-    if (replicator_word != NULL && replicator_cell >= argc - 1) {
-        sv_die("replicator=: no such cell");
-    }
-    if (replicator_word != NULL
-        && (replicator_cell == compositor_cell || replicator_cell == gateway_cell))
-    {
-        sv_die("replicator=: the replicator cannot be the compositor or the gateway");
-    }
-    if (replicator_word != NULL && peer_word != NULL) {
-        sv_die("replicator=: not with peer=: one peer port");
-    }
-    if (replicator_word != NULL && !port_open(PORT_PEER)) {
-        sv_die("replicator=: no peer port: vzrun needs peer=<socket>");
-    }
-    display_stays = gateway_word != NULL;
-    sv_cell_count = (uint32_t)(argc - 1);
-    for (uint32_t i = 0; i < sv_cell_count; i++) {
-        cell_create(&sv_cells[i], i, argv[1 + i]);
-        space_heap(&sv_cells[i], argv[1 + i], fork_cell == i);
-        space_default_store(&sv_cells[i], argv[1 + i], fork_cell == i);
-        if (snapshot_cell == i) {
-            sv_cells[i].snapshot = 1;
-            space_snapshot_check(&sv_cells[i]);
-        }
-        if (compositor_cell == i) {
-            give_display(&sv_cells[i]);
-        }
-        if (gateway_cell == i) {
-            give_gateway(&sv_cells[i]);
-        }
-        if (peer_cell == i) {
-            give_peer(&sv_cells[i]);
-        }
-        if (replicator_cell == i) {
-            give_replicator(&sv_cells[i]);
-        }
-    }
-    if (compositor_word != NULL && gateway_word != NULL) {
-        give_tree();
-    }
-    if (replicator_word != NULL) { /* every other cell is an owner (docs/kvr.md 5) */
-        for (uint32_t i = 0; i < sv_cell_count; i++) {
-            if (i != replicator_cell) {
-                give_owner(&sv_cells[i]);
-            }
-        }
-    }
-    if (compositor_word != NULL) { /* every other cell is its client */
-        for (uint32_t i = 0; i < sv_cell_count; i++) {
-            if (i != compositor_cell && i != gateway_cell && i != peer_cell && i != replicator_cell)
-            {
-                give_client(&sv_cells[i]);
-            }
-        }
-    }
-    if (sv_cell_count >= 2 && compositor_word == NULL && gateway_cell > 1 && peer_cell > 1
-        && replicator_cell > 1)
-    {
-        /* The boot Channel (docs/m1.md 2.1, section 3): cell 0 holds
-         * endpoint 0 and cell 1 endpoint 1, each with SEND and RECV, when
-         * neither holds a boot capability of a role already: a cell has
-         * one, which cell_set_boot_cap asserts (docs/m6.md 3). */
-        if (objects_free_count() < 2) {
-            sv_die("no room for the boot channel");
-        }
-        uint32_t e0;
-        uint32_t e1;
-        object_create_channel(SYS_CHANNEL_DEPTH, &e0, &e1);
-        int64_t h0 = cell_cap_give(&sv_cells[0], e0, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
-        int64_t h1 = cell_cap_give(&sv_cells[1], e1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
-        if (h0 < 0 || h1 < 0) {
-            sv_die("no room for the boot channel capabilities");
-        }
-        cell_set_boot_cap(&sv_cells[0], h0);
-        cell_set_boot_cap(&sv_cells[1], h1);
-        print_str(
-            SV_STDERR, "sv: boot channel: cell 0 holds endpoint 0, cell 1 holds endpoint 1\n");
-    }
+    devices_open(envp);
+    boot_cells(envp, argc, argv);
     sv_start_ns = sv_now_ns();
 
     /* No thread runs a cell before every thread exists. */
     for (uint32_t i = 0; i < sv_cell_count; i++) {
-        cell_thread_start(&sv_cells[i]);
-    }
-    if (sv_display_holder != NULL) {
-        holder_priority(sv_display_holder);
+        if (sv_cells[i].state != CELL_FREE) {
+            cell_thread_start(&sv_cells[i]);
+        }
     }
     main_thread_priority();
     sv_unlock(); /* held since the setup began: the cells run from here */

@@ -375,8 +375,16 @@ anywhere: no packages, no init system, no shell inside the image.
   beside it, prints a record's delay to the cell's message and a
   click's to its frame over 12 and 1,000 rects, and the compositor's
   last line its hit tests and its input-to-screen times (docs/m5.md 7,
-  acceptance 6). `agent=1 gateway=<cell>` opens the agent port and makes that cell
-  the gateway (docs/m6.md 2, 3): `_build/garden boot gateway=0
+  acceptance 6). The role words `compositor=<cell>`, `gateway=<cell>`,
+  `peer=<cell>` and `replicator=<cell>` are init's (docs/source.md 8):
+  `run.sh` and `garden boot` add `_build/apps/init.bin` as the last image
+  and `first=<its index>` to a line that has one, `sv` gives init every
+  root capability and the other images, and init starts each image in
+  the slot of its place on the line and wires its role; `sv` refuses a
+  role word without `first=`, and `first=` with `fork=` or `snapshot=`.
+  `agent=1 gateway=<cell>` opens the agent port and has init make that cell
+  the gateway (docs/m6.md 2, 3), which asks init to load, stop and halt
+  over a Channel (cell/init.h): `_build/garden boot gateway=0
   _build/apps/gateway.bin` boots an instance through `vzrun` and waits
   for its pong, in a window in the front, launched through `open` as the
   person would launch it (macOS lets nothing else take the front;
@@ -406,22 +414,22 @@ anywhere: no packages, no init system, no shell inside the image.
   within two seconds, saying so, and when the agent ends, the server and
   the instances it booted end with it, while one booted by hand stays.
   `peer=<cell>`
-  gives that cell, as its boot capability, the Channel to the peer port,
+  has init give that cell, as its boot capability, the Channel to the peer port,
   a second console port that `vzrun` bridges to a socket (docs/kvts.md
   5); `garden boot -n a gateway=0 peer=1 _build/apps/gateway.bin
   _build/apps/kvsync.bin`, the same as `b`, then `garden link a b` copies
   bytes between the two instances' peer sockets until a cell of each has
   exited, and both print one root hash; an instance named `-n` runs on a
   store image of its own, `_build/<name>.store.img`, made when missing.
-  `replicator=<cell>` makes that cell the replicator (docs/kvr.md 3):
+  `replicator=<cell>` has init make that cell the replicator (docs/kvr.md 3):
   `garden boot -n a gateway=0 replicator=1 _build/apps/gateway.bin
   _build/apps/replicator.bin _build/apps/journal.bin`, the same as `b`,
   then `garden link -w 4 a b`: each journal's entry reaches the other's
   store, while the journals run or after they exit; `garden link` with
   `-w` lasts that long and leaves the agent sockets alone, so that a
   `garden load` runs beside it, and without `-w` holds them to end when
-  a cell of each side has exited. `compositor=<cell>` gives that cell the Display, which
-  it finds in the first message on its boot endpoint, and `frames=<n>`
+  a cell of each side has exited. `compositor=<cell>` has init give that cell the
+  Display, which it finds in the first message on its boot endpoint, and `frames=<n>`
   writes the first n presented frames to `_build/frames/<n>.png` with
   their hashes on the console. `apps/framebuffer` with `compositor=0` presents
   sixty frames of a moving gradient and prints when each was shown, with

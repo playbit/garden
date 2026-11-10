@@ -1,30 +1,48 @@
 /* apps/gateway: the agent's body in Garden (docs/m6.md 3). It holds a
- * Channel whose peer is the agent port and the System, both from messages
- * on its boot endpoint, and serves the records that come over the port:
- * a PING is answered with a PONG, INPUT records go to the Input, a LOAD
- * starts a cell from the image it carries and a STOP ends one, a HALT ends
- * the run, anything else is an ERROR; a cell's end comes back unasked as
- * EXITED. The port is a byte stream, so records are reassembled from the
- * messages they arrive in, and a record too long to hold is skipped after
- * its ERROR. Nothing on the port is trusted: every size is checked.
+ * Channel whose peer is the agent port, the System with READ, the Input
+ * with WRITE and a Channel to init, all from messages init sends on its
+ * boot endpoint, and serves the records that come over the port: a PING
+ * is answered with a PONG, INPUT records go to the Input, a LOAD asks init
+ * to start a cell from the image it carries and a STOP to end one, a HALT
+ * asks init to end the run (cell/init.h), anything else is an ERROR; a
+ * cell's end comes back unasked as EXITED. The gateway takes the port's
+ * messages by pull (docs/mailbox.md 4), one credit at a time and only
+ * from its main loop, so that while a request waits for init's reply the
+ * port's bytes wait in the port's queue, under sv's pause, as they did
+ * when the gateway called CELL_START itself. The port is a
+ * byte stream, so records are reassembled from the messages they arrive
+ * in, and a record too long to hold is skipped after its ERROR. Nothing
+ * on the port is trusted: every size is checked.
  *   ./run.sh agent=1 gateway=0 _build/apps/gateway.bin, then
  *   _build/garden ping */
 #include "cell/agent.h"
 #include "cell/cell.h"
+#include "cell/init.h"
 #include "cell/scene.h"
 
 #define SAY(s) cell_write(s, sizeof s - 1)
 
 static int64_t                         port;    /* the Channel whose peer is the port, from AGENT */
-static int64_t                         system_; /* the System, from SYSTEM */
-static int64_t                         input;   /* the Input with WRITE, from INPUT */
+static int64_t                         system_; /* the System, READ, from SYSTEM */
+static int64_t                         init;    /* the Channel to init, from INIT */
+static int64_t                         boot_cap;
+static int64_t                         input; /* the Input with WRITE, from INPUT */
 static struct sys_input                records[SYS_INPUT_WRITE_MAX];
 static const struct scene_tree_header* tree; /* the tree object, READ, from TREE; NULL for none */
-static uint8_t  inspect_buf[16384]; /* 8 cells, or a table's 256 capabilities, or 256 spaces */
-static uint8_t  tree_copy[SYS_TREE_SIZE] __attribute__((aligned(8)));
-static uint8_t  buf[sizeof(struct agent_header) + AGENT_RECORD_MAX];
-static uint64_t have; /* bytes of the record being assembled */
-static uint64_t skip; /* bytes of a refused payload still to drop */
+static uint8_t inspect_buf[16384]; /* 8 cells, or a table's 256 capabilities, or 256 spaces */
+static uint8_t tree_copy[SYS_TREE_SIZE] __attribute__((aligned(8)));
+static uint8_t buf[sizeof(struct agent_header) + AGENT_RECORD_MAX];
+static uint8_t message[SYS_MSG_MAX]; /* the port's message being fed */
+/* The port's messages sv delivered between AGENT's arrival and the pull
+ * that counts the gateway there, while it stood (docs/mailbox.md 4): all
+ * of them were on the completion queue at once, so the queue's size bounds
+ * them. Fed before the first credit. */
+static uint8_t  standing[SYS_CQ_ENTRIES * SYS_MSG_MAX];
+static uint32_t standing_len;
+static int      standing_wanted; /* AGENT came: take what stood behind it */
+static int      credit;          /* a pull of one message is out */
+static uint64_t have;            /* bytes of the record being assembled */
+static uint64_t skip;            /* bytes of a refused payload still to drop */
 static uint64_t records_taken;
 static uint64_t errors;
 /* INSPECT's cost as the gateway pays it, the exit and the return included,
@@ -179,6 +197,44 @@ static void tree_reply(void) {
     send(AGENT_DONE, &d, sizeof d);
 }
 
+static void boot_message(const struct sys_event* e);
+
+/* A request to init (cell/init.h), with the image when not 0, which moves;
+ * then every event until its reply: EXITED as it comes. Nothing comes from
+ * the port meanwhile: the gateway has no credit out there. The reply's
+ * result. */
+static int64_t ask_init(const struct init_request* q, int64_t image) {
+    if (init == 0) {
+        return SYS_E_INVALID; /* no init to ask */
+    }
+    if (cell_msg_send(init, q, sizeof *q, image != 0 ? &image : NULL, image != 0 ? 1 : 0, 0) < 0) {
+        fail("a request to init");
+    }
+    for (;;) { /* Bound: init answers every request but HALT, which ends the run */
+        const struct sys_event* e = cell_event_wait();
+        if (e->kind != SYS_EVENT_MESSAGE) {
+            fail("an event that is not a message");
+        }
+        if (e->endpoint == (uint64_t)init) {
+            struct init_reply r;
+            if (e->size != sizeof r) {
+                fail("a reply from init that is not cell/init.h's");
+            }
+            memcpy(&r, e->payload, sizeof r);
+            cell_event_done();
+            return r.result;
+        }
+        if (e->endpoint == (uint64_t)boot_cap) {
+            boot_message(e);
+        } else if (port != 0 && e->endpoint == (uint64_t)port) {
+            fail("a message from the port while init answers: no credit was given for it");
+        } else {
+            fail("a message on an endpoint the gateway does not hold");
+        }
+        cell_event_done();
+    }
+}
+
 /* One whole record. */
 static void record(const struct agent_header* h, const uint8_t* payload) {
     switch (h->type) {
@@ -228,17 +284,13 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
                     fail("MEM_MAP of an image");
                 }
                 memcpy(image, payload + sizeof l, l.size);
-                d.result = hcall(
-                    SYS_OP_CELL_START,
-                    (uint64_t)system_,
-                    (uint64_t)mem,
-                    l.size,
-                    (uint64_t)l.name,
-                    l.flags,
-                    0);
-                if (cell_cap_drop(mem) != 0) {
-                    fail("CAP_DROP of an image");
-                }
+                struct init_request q;
+                memset(&q, 0, sizeof q);
+                q.kind = INIT_START;
+                q.flags = l.flags;
+                q.size = l.size;
+                memcpy(q.name, l.name, n);
+                d.result = ask_init(&q, mem); /* the image moves to init */
             }
             send(AGENT_DONE, &d, sizeof d);
             return;
@@ -251,8 +303,12 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
             records_taken++;
             uint32_t cell;
             memcpy(&cell, payload, sizeof cell);
+            struct init_request q;
+            memset(&q, 0, sizeof q);
+            q.kind = INIT_STOP;
+            q.cell = cell;
             struct agent_done d = { .type = AGENT_STOP, .reserved = 0 };
-            d.result = hcall(SYS_OP_CELL_STOP, (uint64_t)system_, cell, 0, 0, 0, 0);
+            d.result = ask_init(&q, 0);
             send(AGENT_DONE, &d, sizeof d);
             return;
         }
@@ -315,8 +371,11 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
             struct agent_done d = { .type = AGENT_HALT, .reserved = 0, .result = 0 };
             send(AGENT_DONE, &d, sizeof d);
             flush(); /* the DONE reaches the agent before the run ends */
-            hcall(SYS_OP_HALT, (uint64_t)system_, 0, 0, 0, 0, 0);
-            fail("HALT returned");
+            struct init_request q;
+            memset(&q, 0, sizeof q);
+            q.kind = INIT_HALT;
+            (void)ask_init(&q, 0);
+            fail("init answered a HALT");
         }
         default: error(h, AGENT_E_TYPE); return;
     }
@@ -359,13 +418,22 @@ static void feed(const uint8_t* p, uint64_t n) {
 static void boot_message(const struct sys_event* e) {
     struct sys_boot_message m;
     if (e->size != sizeof m) {
-        fail("a message on the boot endpoint that is not sv's: run with gateway=<this cell>");
+        fail("a message on the boot endpoint that is not init's: run with gateway=<this cell>");
     }
     memcpy(&m, e->payload, sizeof m);
     switch (m.kind) {
-        case SYS_BOOT_AGENT:  port = (int64_t)e->caps[0]; break;
+        case SYS_BOOT_AGENT:
+            port = (int64_t)e->caps[0];
+            /* Counted from now, with no credit: what the port sends next
+             * waits for the main loop's pull. */
+            if (hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)port, 0, 0, 0, 0, 0) != 0) {
+                fail("MSG_RECV of the port with SYS_RECV_CANCEL");
+            }
+            standing_wanted = 1;
+            break;
         case SYS_BOOT_SYSTEM: system_ = (int64_t)e->caps[0]; break;
         case SYS_BOOT_INPUT:  input = (int64_t)e->caps[0]; break;
+        case SYS_BOOT_INIT:   init = (int64_t)e->caps[0]; return;
         case SYS_BOOT_TREE:
             tree = cell_mem_map((int64_t)e->caps[0], NULL);
             if (tree == NULL) {
@@ -390,26 +458,61 @@ static void boot_message(const struct sys_event* e) {
     }
 }
 
+/* The port's messages that stood on the completion queue behind AGENT,
+ * taken in order with the boot messages among them, then fed. */
+static void take_standing(void) {
+    const struct sys_event* e = cell_event_next();
+    while (e != NULL) { /* Bound: the completion queue's entries, which sv adds no more of */
+        if (e->kind != SYS_EVENT_MESSAGE) {
+            fail("an event that is not a message");
+        }
+        if (e->endpoint == (uint64_t)boot_cap) {
+            boot_message(e);
+        } else if (e->endpoint == (uint64_t)port) {
+            if (e->size > sizeof standing - standing_len) {
+                fail("bug: more of the port stood than the completion queue holds");
+            }
+            memcpy(standing + standing_len, e->payload, e->size);
+            standing_len += e->size;
+        } else {
+            fail("a message on an endpoint the gateway does not hold");
+        }
+        cell_event_done();
+        e = cell_event_next();
+    }
+    feed(standing, standing_len);
+    standing_len = 0;
+}
+
 void cell_main(const struct sys_boot_info* boot) {
-    int64_t boot_cap = (int64_t)boot->boot_cap;
+    boot_cap = (int64_t)boot->boot_cap;
     if (boot_cap == 0) {
         fail("no boot endpoint: run with gateway=<this cell>");
     }
     for (;;) { /* Bound: HALT ends the run */
+        if (port != 0 && !credit) {
+            cell_msg_recv(port, 1); /* ready for the port's next message, pushed with the wait */
+            credit = 1;
+        }
         const struct sys_event* e = cell_event_wait();
-        do {
-            if (e->kind != SYS_EVENT_MESSAGE) {
-                fail("an event that is not a message");
-            }
-            if (e->endpoint == (uint64_t)boot_cap) {
-                boot_message(e);
-            } else if (port != 0 && e->endpoint == (uint64_t)port) {
-                feed(e->payload, e->size);
-            } else {
-                fail("a message on an endpoint the gateway does not hold");
-            }
+        if (e->kind != SYS_EVENT_MESSAGE) {
+            fail("an event that is not a message");
+        }
+        if (e->endpoint == (uint64_t)boot_cap) {
+            boot_message(e);
             cell_event_done();
-            e = cell_event_next();
-        } while (e != NULL);
+            if (standing_wanted) {
+                standing_wanted = 0;
+                take_standing();
+            }
+        } else if (port != 0 && e->endpoint == (uint64_t)port) {
+            credit = 0;           /* the pull is spent: nothing more from the port until the next */
+            uint32_t n = e->size; /* a copy: a request to init waits for events after this one */
+            memcpy(message, e->payload, n);
+            cell_event_done();
+            feed(message, n);
+        } else {
+            fail("a message on an endpoint the gateway does not hold");
+        }
     }
 }

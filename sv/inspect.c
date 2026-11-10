@@ -32,6 +32,19 @@ static int holds(const struct cell* k, uint32_t object) {
     return 0;
 }
 
+/* Whether cell k holds the System with WRITE: changes what runs. */
+static int holds_system(const struct cell* k) {
+    for (uint32_t i = 1; i < SYS_CAP_SLOTS; i++) { /* Bound: the table */
+        const struct cap* c = &k->caps.slots[i];
+        if (c->generation != 0 && object_at(c->object)->kind == SYS_OBJ_SYSTEM
+            && (c->rights & SYS_RIGHT_WRITE) != 0)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int64_t inspect_cells(uint8_t* dst, uint64_t size) {
     if (!sv_locked()) {
         sv_die("bug: an inspection without the lock");
@@ -42,7 +55,10 @@ int64_t inspect_cells(uint8_t* dst, uint64_t size) {
     uint64_t n = 0;
     for (uint32_t i = 0; i < sv_cell_count && (n + 1) * sizeof(struct sys_inspect_cell) <= size;
          i++) { /* Bound: the slots */
-        const struct cell*      c = &sv_cells[i];
+        const struct cell* c = &sv_cells[i];
+        if (c->incarnation == 0) {
+            continue; /* a slot no cell has run in: with init, those below its own */
+        }
         struct sys_inspect_cell r;
         memset(&r, 0, sizeof r);
         r.index = c->index;
@@ -50,9 +66,12 @@ int64_t inspect_cells(uint8_t* dst, uint64_t size) {
         r.code = c->exit_code;
         r.exits = c->exit_count;
         if (c == sv_display_holder) {
-            r.flags |= SYS_INSPECT_HOLDS_DISPLAY | SYS_INSPECT_HOLDS_INPUT;
+            r.flags |= SYS_INSPECT_HOLDS_DISPLAY;
         }
-        if (c == sv_gateway_cell) {
+        if (c == sv_input_holder) {
+            r.flags |= SYS_INSPECT_HOLDS_INPUT;
+        }
+        if (holds_system(c)) {
             r.flags |= SYS_INSPECT_HOLDS_SYSTEM;
         }
         if (c == sv_replicator_cell) {

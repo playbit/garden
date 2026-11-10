@@ -136,7 +136,8 @@ let tools: [Tool] = [
          description: "Boot an instance of Garden through vzrun and wait for its gateway's first pong. images are the cells, "
              + "by index from 0, as paths relative to the repository (_build/apps/<name>.bin, built by ./build.sh); gateway is "
              + "the index of the cell that serves this port, compositor the index of the one that holds the Display. The "
-             + "desktop: images [\"_build/apps/compositor.bin\",\"_build/apps/gateway.bin\"], compositor 0, gateway 1. The VM "
+             + "desktop: images [\"_build/apps/compositor.bin\",\"_build/apps/gateway.bin\"], compositor 0, gateway 1; garden "
+             + "adds init, _build/apps/init.bin, as the last cell, which holds every root capability and wires the roles. The VM "
              + "is shown in a window on the Mac, in the foreground, for the person watching: background true leaves the "
              + "keyboard where it is, offscreen true runs without a window, for a run nobody watches. The result has the pid, "
              + "the boot's time and the console's tail. Instances share the store image, so run one at a time, unless incognito: "
@@ -147,8 +148,6 @@ let tools: [Tool] = [
                       "compositor": prop("integer", "the cell that holds the Display"),
                       "frames": prop("integer", "write the first n presented frames to _build/frames/<n>.png"),
                       "input": prop("string", "an input script, replayed from sv's start at its times"),
-                      "fork": prop("integer", "the cell runs on a copy-on-write fork of its image's heap"),
-                      "snapshot": prop("integer", "the cell's RAM is committed as a space when it exits"),
                       "offscreen": prop("boolean", "no window: sv's memory display; false by default"),
                       "background": prop("boolean", "the window without the keyboard: vzrun is not activated; false by default"),
                       "incognito": prop("boolean", "the store on a clone of _build/store.img that the run throws away; false by default")],
@@ -407,7 +406,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         var spec = BootSpec()
         spec.images = images
         guard try a.int("gateway") != nil else { throw RPCError(-32602, "gateway: the cell that serves this port") }
-        for key in ["gateway", "compositor", "frames", "fork", "snapshot"] {
+        for key in ["gateway", "compositor", "frames"] {
             guard let n = try a.int(key) else { continue }
             if n < 0 { throw RPCError(-32602, "\(key) is not negative") }
             spec.options.append("\(key)=\(n)")

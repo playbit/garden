@@ -60,7 +60,8 @@ void*   cell_mem_map(int64_t handle, struct sys_mem_info* info);
 
 /* The Display (docs/m4.md 2; cell/mmu_window.c), held by the cell that
  * compositor= names, which finds it as the capability in the first message
- * on its boot endpoint, a struct sys_boot_message of kind SYS_BOOT_DISPLAY.
+ * init sends on its boot endpoint, a struct sys_boot_message of kind
+ * SYS_BOOT_DISPLAY.
  * cell_display_info: the mode and the last frame shown. cell_display_map:
  * frame buffer 0 or 1 in the window region, writable, its pages installed;
  * the address, or NULL when sv refused. cell_display_present: the buffer

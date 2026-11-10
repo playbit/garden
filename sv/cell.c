@@ -61,57 +61,68 @@ static _Noreturn void cell_dead(struct cell* c, const char* why) {
     sv_exit(SV_EXIT_CELL_DEAD);
 }
 
-/* The file into the slot's RAM, and a copy into a Memory object of the
- * pool, the image a spawn copies (docs/mailbox.md 6). */
-static void load_image(struct cell* c) {
-    int64_t fd = linux_openat(LINUX_AT_FDCWD, c->path, LINUX_O_RDONLY | LINUX_O_CLOEXEC);
+/* "sv: <path>: " and what follows, then the end: an image sv cannot load
+ * is a problem of the line it was given. */
+static _Noreturn void image_dead(const char* path, const char* what) {
+    print_str(SV_STDERR, "sv: ");
+    print_str(SV_STDERR, path);
+    print_str(SV_STDERR, ": ");
+    print_str(SV_STDERR, what);
+    print_str(SV_STDERR, "\n");
+    sv_exit(SV_EXIT_SV_ERROR);
+}
+
+uint32_t cell_image_load(const char* path, uint64_t* size) {
+    int64_t fd = linux_openat(LINUX_AT_FDCWD, path, LINUX_O_RDONLY | LINUX_O_CLOEXEC);
     if (fd < 0) {
-        say(c, "cannot open ");
-        print_str(SV_STDERR, c->path);
-        print_str(SV_STDERR, "\n");
-        sv_exit(SV_EXIT_SV_ERROR);
+        image_dead(path, "cannot open the image");
     }
     /* The image must stay below the boot info page; .bss and the stack live
      * above the image and are the linker script's problem (cell/cell.ld). */
     const uint64_t max = SYS_BOOT_INFO_IPA - SYS_CELL_RAM_IPA;
-    uint64_t       n = 0;
-    /* Bound: every iteration adds at least one byte to n <= max or stops. */
-    while (n < max) {
-        int64_t r = linux_read(fd, c->ram + n, max - n);
-        if (r == -LINUX_EINTR) {
-            continue;
-        }
-        if (r < 0) {
-            say(c, "cannot read the image\n");
-            sv_exit(SV_EXIT_SV_ERROR);
-        }
-        if (r == 0) {
-            break;
-        }
-        n += (uint64_t)r;
+    int64_t        end = linux_lseek(fd, 0, LINUX_SEEK_END);
+    if (end < 0 || linux_lseek(fd, 0, LINUX_SEEK_SET) != 0) {
+        image_dead(path, "cannot seek in the image");
     }
-    if (n == max) {
-        uint8_t probe;
-        if (linux_read(fd, &probe, 1) != 0) {
-            say(c, "the image does not fit below the boot info page\n");
-            sv_exit(SV_EXIT_SV_ERROR);
-        }
+    if (end == 0) {
+        image_dead(path, "the image is empty");
     }
-    if (n == 0) {
-        say(c, "the image is empty\n");
-        sv_exit(SV_EXIT_SV_ERROR);
+    if ((uint64_t)end > max) {
+        image_dead(path, "the image does not fit below the boot info page");
     }
-    int64_t object = object_create_memory((n + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
+    uint64_t n = (uint64_t)end;
+    int64_t  object = object_create_memory((n + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
     if (object < 0) {
         sv_die("no room in the pool for an image");
     }
-    memcpy(object_at((uint32_t)object)->host, c->ram, n);
-    c->image_object = (uint32_t)object;
-    c->image_size = n;
+    uint8_t* dst = object_at((uint32_t)object)->host;
+    uint64_t got = 0;
+    while (got < n) { /* Bound: every turn adds a byte to got <= n, or ends the run */
+        int64_t r = linux_read(fd, dst + got, n - got);
+        if (r == -LINUX_EINTR) {
+            continue;
+        }
+        if (r <= 0) {
+            image_dead(path, "cannot read the image");
+        }
+        got += (uint64_t)r;
+    }
+    if (linux_close(fd) < 0) {
+        image_dead(path, "cannot close the image");
+    }
+    *size = n;
+    return (uint32_t)object;
+}
+
+/* The file into a Memory object of the pool, the image a spawn copies
+ * (docs/mailbox.md 6), and from there into the slot's RAM. */
+static void load_image(struct cell* c) {
+    c->image_object = cell_image_load(c->path, &c->image_size);
+    memcpy(c->ram, object_at(c->image_object)->host, c->image_size);
     say(c, "");
     print_str(SV_STDERR, c->path);
     print_str(SV_STDERR, ", ");
-    print_u64(SV_STDERR, n);
+    print_u64(SV_STDERR, c->image_size);
     print_str(SV_STDERR, " bytes at ");
     print_hex(SV_STDERR, SYS_CELL_RAM_IPA);
     print_str(SV_STDERR, "\n");
@@ -340,7 +351,6 @@ static void print_fault(const struct cell* c, const struct sys_fault* f) {
     print_str(SV_STDERR, "\n");
 }
 
-static void client_gone(struct cell* c);
 static void cell_finish(struct cell* c, int64_t code, uint32_t fault);
 static void cap_leave(struct cell* c, struct cap* k);
 static void cap_release(uint32_t object, uint32_t rights);
@@ -368,12 +378,30 @@ static int64_t op_exit(struct cell* c, const struct sys_slot* s) {
     return 0;
 }
 
+/* The Display's frame buffers leave c's window region, the memslots given
+ * back: when the cell ends, and when its last capability to the Display
+ * with WRITE leaves its table, as a Memory object's mapping goes with its
+ * capability (cell/sys.h, CAP_DROP). A later DISPLAY_MAP maps them anew. */
+static void display_unmap(struct cell* c) {
+    for (uint32_t i = 0; i < 2; i++) {
+        if (c->display_ipa[i] != 0) {
+            if (vm_unmap(&c->vm, c->display_memslot[i]) < 0) {
+                sv_die("cannot unmap a cell's frame buffer");
+            }
+            memslot_give(c, c->display_memslot[i]);
+            c->display_ipa[i] = 0;
+            c->display_memslot[i] = 0;
+        }
+    }
+}
+
 /* The cell is done, by EXIT, a fault or a stop (docs/m6.md 5): its windows,
  * its mappings and its capabilities go, so that the slot's next cell starts
  * clean, each capability released under the close rule (docs/mailbox.md
- * 2); the compositor hears GONE if it was a client, the gateway EXITED;
- * the slot's thread makes it free (cell_thread). Done first, so that from
- * here it takes no message and is owed no event. */
+ * 2), the Display and the Input with them; init hears EXITED and tells the
+ * compositor, the gateway and the replicator; the slot's thread makes it
+ * free (cell_thread). Done first, so that from here it takes no message
+ * and is owed no event. */
 static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
     c->state = CELL_DONE;
     c->exit_code = code;
@@ -392,17 +420,7 @@ static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
         cap_release(object, rights);
     }
     discard_run();
-    for (uint32_t i = 0; i < 2; i++) { /* the Display's buffers, if it held them */
-        if (c->display_ipa[i] != 0) {
-            if (vm_unmap(&c->vm, c->display_memslot[i]) < 0) {
-                sv_die("cannot unmap a done cell's frame buffer");
-            }
-            memslot_give(c, c->display_memslot[i]);
-        }
-    }
-    if (c->client) {
-        client_gone(c); /* the compositor drops its subtree (docs/m4.md 3) */
-    }
+    display_unmap(c); /* none left: the last Display capability's leave unmapped them */
     sv_cell_exited(c, code, fault);
 }
 
@@ -499,13 +517,98 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
 
 /* ---- Capabilities and their holders (docs/mailbox.md 2, 5, 6) ---------- */
 
+/* The holders follow the capabilities (docs/source.md 8): a cell whose
+ * table gets the Display with WRITE holds it, its thread on SCHED_FIFO,
+ * and one whose table gets the Input with READ gets the records. One
+ * capability to the Display has WRITE (CAP_CLONE never gives it); READ
+ * to the Input may be cloned, and then the last cell to get one hears.
+ * Init is never the Input's holder: it holds the Input only to pass it on
+ * and reads no records, so until it has, a record has no holder and is
+ * said on the console rather than lost in init's queue. */
+static void holder_enter(struct cell* c, uint32_t object, uint32_t rights) {
+    uint32_t kind = object_at(object)->kind;
+    if (kind == SYS_OBJ_DISPLAY && (rights & SYS_RIGHT_WRITE) != 0) {
+        sv_display_holder = c;
+        sv_thread_policy(c);
+    } else if (
+        kind == SYS_OBJ_INPUT && (rights & SYS_RIGHT_READ) != 0 && sv_input_holder != c
+        && c != sv_init_cell)
+    {
+        if (sv_input_holder != NULL) {
+            input_holder_gone(sv_input_holder);
+        }
+        sv_input_holder = c;
+    }
+}
+
+/* Does c hold, in a slot other than k, the object k names with right? */
+static int holds_other(const struct cell* c, const struct cap* k, uint32_t right) {
+    for (uint32_t i = 1; i < SYS_CAP_SLOTS; i++) { /* Bound: the table */
+        const struct cap* o = &c->caps.slots[i];
+        if (o != k && o->generation != 0 && o->object == k->object && (o->rights & right) != 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Another live cell than c that holds object with right, or NULL; never
+ * init for the Input. Bound: the slots, then each table. */
+static struct cell* holder_find(const struct cell* c, uint32_t object, uint32_t right) {
+    int input = object_at(object)->kind == SYS_OBJ_INPUT;
+    for (uint32_t i = 0; i < sv_cell_count; i++) {
+        struct cell* o = &sv_cells[i];
+        if (o == c || (o->state != CELL_RUNNABLE && o->state != CELL_WAITING)
+            || (input && o == sv_init_cell))
+        {
+            continue;
+        }
+        for (uint32_t j = 1; j < SYS_CAP_SLOTS; j++) {
+            const struct cap* k = &o->caps.slots[j];
+            if (k->generation != 0 && k->object == object && (k->rights & right) != 0) {
+                return o;
+            }
+        }
+    }
+    return NULL;
+}
+
+/* k leaves c's table. One rule for both objects: when c is the holder and
+ * keeps no other slot with the right (WRITE for the Display, READ for the
+ * Input), the holder is another live cell that holds the object with it,
+ * or none. The Display's buffers leave c's window with its last WRITE, and
+ * c's thread policy follows the holder. */
+static void holder_leave(struct cell* c, const struct cap* k) {
+    uint32_t kind = object_at(k->object)->kind;
+    uint32_t right = kind == SYS_OBJ_DISPLAY ? SYS_RIGHT_WRITE : SYS_RIGHT_READ;
+    if ((kind != SYS_OBJ_DISPLAY && kind != SYS_OBJ_INPUT) || (k->rights & right) == 0
+        || holds_other(c, k, right))
+    {
+        return;
+    }
+    if (kind == SYS_OBJ_DISPLAY) {
+        display_unmap(c);
+        if (sv_display_holder == c) {
+            sv_display_holder = holder_find(c, k->object, right);
+            if (sv_display_holder != NULL) {
+                sv_thread_policy(sv_display_holder);
+            }
+        }
+        sv_thread_policy(c);
+    } else if (sv_input_holder == c) {
+        input_holder_gone(c);
+        sv_input_holder = holder_find(c, k->object, right);
+    }
+}
+
 /* A capability into the cell's table: a slot naming object with rights,
- * and the endpoint's count of the cell's RECV slots. Its handle, or
- * SYS_E_FULL. */
+ * the endpoint's count of the cell's RECV slots, and the holders. Its
+ * handle, or SYS_E_FULL. */
 static int64_t cap_enter(struct cell* c, uint32_t object, uint32_t rights) {
     int64_t h = cap_alloc(&c->caps, object, rights);
     if (h > 0) {
         endpoint_enter(object, c->index, rights);
+        holder_enter(c, object, rights);
     }
     return h;
 }
@@ -543,9 +646,11 @@ static void pull_handle_move(struct cell* c, const struct cap* k) {
 }
 
 /* The slot leaves the table: its mappings go, as cell/sys.h says of
- * CAP_DROP, and the endpoint's count of the cell's RECV slots. The
- * capability itself goes on inside a message, or the caller releases it. */
+ * CAP_DROP, the endpoint's count of the cell's RECV slots, and the
+ * holders. The capability itself goes on inside a message or into
+ * another table, or the caller releases it. */
 static void cap_leave(struct cell* c, struct cap* k) {
+    holder_leave(c, k);
     if (object_at(k->object)->kind == SYS_OBJ_SPACE) {
         space_release_cap(c, (uint32_t)(k - c->caps.slots));
     } else if (k->mapped_ipa != 0) {
@@ -557,6 +662,15 @@ static void cap_leave(struct cell* c, struct cap* k) {
     pull_handle_move(c, k);
     endpoint_leave(k->object, c->index, k->rights);
     cap_drop(k);
+}
+
+int64_t cell_cap_move(struct cell* from, struct cap* k, struct cell* to) {
+    int64_t h = cap_enter(to, k->object, k->rights);
+    if (h < 0) {
+        sv_die("bug: no room in a fresh table for a moved capability");
+    }
+    cap_leave(from, k);
+    return h;
 }
 
 static void deliver_and_wake(struct cell* k);
@@ -836,14 +950,14 @@ static int deliver_note(struct cell* c, struct sys_event* e) {
  * can no longer take what is sent to it; the message stays for another
  * taker or the close (docs/mailbox.md 5). Decision 18 of docs/mailbox.md
  * 13: the cell, not the run, where before B2 one capability a message
- * ended the run through cell_dead; a role cell's end is still the run's,
- * as its fault is (docs/m6.md 5), since the compositor and the gateway
- * are not reloadable. */
+ * ended the run through cell_dead; init's end is still the run's, since
+ * nothing could start or hear cells after it (docs/source.md 8), and init
+ * ends the run when a role cell ends this way. */
 static void receiver_full(struct cell* c) {
     cell_out_flush(c);
     say(c, "capability table full while receiving a message's capabilities: ended\n");
-    if (c == sv_display_holder || c == sv_gateway_cell || c == sv_replicator_cell) {
-        cell_dead(c, "a role cell's capability table is full");
+    if (c == sv_init_cell) {
+        cell_dead(c, "init's capability table is full");
     }
     if (sv_cell_stop(c->index) < 0) {
         sv_die("bug: a live cell could not be stopped");
@@ -1250,35 +1364,6 @@ void cell_first_message(
     c->ring->cq_head = 1;
 }
 
-/* A GONE message with c's index on the compositor's boot endpoint, and the
- * compositor woken for it. A full queue is a bug: it holds 16 and a run
- * has at most SYS_CELLS_MAX cells. */
-static void client_gone(struct cell* c) {
-    if (sv_display_holder == NULL
-        || (sv_display_holder->state != CELL_RUNNABLE && sv_display_holder->state != CELL_WAITING))
-    {
-        return; /* a compositor that ended hears nothing: its boot queue went with it */
-    }
-    struct sys_boot_message m;
-    memset(&m, 0, sizeof m);
-    m.kind = SYS_BOOT_GONE;
-    m.cell = c->index;
-    if (queue_push(
-            object_queue(sv_compositor_endpoint),
-            (const uint8_t*)&m,
-            sizeof m,
-            NULL,
-            0,
-            UINT32_MAX,
-            0,
-            0)
-        == NULL)
-    {
-        sv_die("bug: no room on the compositor's boot endpoint for a GONE message");
-    }
-    deliver_and_wake(sv_display_holder);
-}
-
 void cell_committed(struct cell* c, uint64_t generation) {
     if (c->state == CELL_DONE || c->state == CELL_FREE) {
         return;
@@ -1533,41 +1618,75 @@ static int64_t op_input_write(struct cell* c, const struct sys_slot* s) {
     return (int64_t)s->c;
 }
 
-/* CELL_START (docs/m6.md 5): the image in a Memory object the cell holds
- * with READ, its name copied out of the cell's RAM a byte at a time up to
- * the NUL, each checked; sv_cell_start does the rest. */
+/* A CELL_START's boot or sync handle: 0 for none, else a Channel endpoint
+ * of the cell's. */
+static int64_t start_handle(struct cell* c, uint64_t handle, struct cap** k) {
+    *k = NULL;
+    if (handle == 0) {
+        return 0;
+    }
+    *k = cap_lookup(&c->caps, handle, SYS_OBJ_CHANNEL);
+    return *k == NULL ? SYS_E_INVALID : 0;
+}
+
+/* CELL_START (docs/m6.md 5): by the System's holder of WRITE, the struct
+ * sys_cell_start at b copied out of the cell's RAM and checked whole, its
+ * image a Memory object the cell holds with READ, its boot and sync
+ * handles before anything moves; sv_cell_start does the rest. */
 static int64_t op_cell_start(struct cell* c, const struct sys_slot* s) {
-    if (s->f != 0 || (s->e & ~(uint64_t)SYS_CELL_CLIENT) != 0) {
+    if ((s->c | s->d | s->e | s->f) != 0) {
         return SYS_E_INVALID;
     }
     struct cap* sys = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
-    struct cap* mem = cap_lookup(&c->caps, s->b, SYS_OBJ_MEMORY);
-    if (sys == NULL || mem == NULL) {
+    if (sys == NULL) {
         return SYS_E_INVALID;
     }
-    if ((sys->rights & SYS_RIGHT_WRITE) == 0 || (mem->rights & SYS_RIGHT_READ) == 0) {
+    if ((sys->rights & SYS_RIGHT_WRITE) == 0) {
         return SYS_E_RIGHTS;
     }
-    if (s->c == 0 || s->c > object_at(mem->object)->size) {
+    if (!cell_in_ram(s->b, sizeof(struct sys_cell_start))) {
+        return SYS_E_BOUNDS;
+    }
+    struct sys_cell_start a;
+    memcpy(&a, cell_ram_at(c, s->b), sizeof a); /* a copy: the cell's memory is untrusted */
+    uint64_t n = 0;
+    while (n < sizeof a.name && a.name[n] != 0) { /* Bound: the name */
+        n++;
+    }
+    if (n == 0 || n == sizeof a.name) {
+        return SYS_E_INVALID; /* an empty name, or no NUL within the limit */
+    }
+    if ((a.flags & ~(uint64_t)(SYS_CELL_CLIENT | SYS_CELL_REPLICATOR)) != 0
+        || (a.slot != SYS_CELL_ANY && a.slot >= SYS_CELLS_MAX) || a.incarnation != 0)
+    {
         return SYS_E_INVALID;
     }
-    char name[SYS_BOOT_PATH_MAX];
-    for (uint64_t i = 0;; i++) { /* Bound: SYS_BOOT_PATH_MAX bytes, each inside RAM */
-        if (i == sizeof name) {
-            return SYS_E_INVALID; /* no NUL within the limit */
-        }
-        if (!cell_in_ram(s->d + i, 1)) {
-            return SYS_E_BOUNDS;
-        }
-        name[i] = (char)*cell_ram_at(c, s->d + i);
-        if (name[i] == 0) {
-            if (i == 0) {
-                return SYS_E_INVALID; /* an empty name */
-            }
-            break;
-        }
+    struct cap* mem = cap_lookup(&c->caps, a.image, SYS_OBJ_MEMORY);
+    if (mem == NULL) {
+        return SYS_E_INVALID;
     }
-    return sv_cell_start(mem->object, s->c, name, (uint32_t)s->e);
+    if ((mem->rights & SYS_RIGHT_READ) == 0) {
+        return SYS_E_RIGHTS;
+    }
+    if (a.size == 0 || a.size > object_at(mem->object)->size) {
+        return SYS_E_INVALID;
+    }
+    struct cap* boot;
+    struct cap* sync;
+    if (start_handle(c, a.boot, &boot) < 0 || start_handle(c, a.sync, &sync) < 0
+        || (boot != NULL && sync != NULL && boot->object == sync->object))
+    {
+        return SYS_E_INVALID;
+    }
+    int64_t r = sv_cell_start(c, mem->object, &a, boot, sync);
+    if (r >= 0) { /* the out field, in the range checked above */
+        uint64_t incarnation = sv_cells[r].incarnation;
+        memcpy(
+            cell_ram_at(c, s->b + offsetof(struct sys_cell_start, incarnation)),
+            &incarnation,
+            sizeof incarnation);
+    }
+    return r;
 }
 
 /* CELL_STOP (docs/m6.md 5): by the System's holder of WRITE. */
@@ -1611,7 +1730,7 @@ static int64_t op_inspect(struct cell* c, const struct sys_slot* s) {
 }
 
 /* HALT (docs/m6.md 2): the run ends now, as when every cell has exited,
- * by the gateway's word. Does not return. */
+ * by the System's holder of WRITE. Does not return. */
 static int64_t op_halt(struct cell* c, const struct sys_slot* s) {
     if ((s->b | s->c | s->d | s->e | s->f) != 0) {
         return SYS_E_INVALID;
@@ -1819,7 +1938,7 @@ static _Noreturn void cell_thread(struct cell* c) {
      * slot's, and sleeps while the slot is free (docs/m6.md 5). */
     for (;;) {
         if (c->stopping && (c->state == CELL_RUNNABLE || c->state == CELL_WAITING)) {
-            c->stopping = 0; /* CELL_STOP: as an exit, by the gateway's word */
+            c->stopping = 0; /* CELL_STOP: as an exit, by the System's holder's word */
             cell_out_flush(c);
             say(c, "stopped\n");
             cell_finish(c, SYS_EXIT_STOPPED, 0);

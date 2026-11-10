@@ -78,9 +78,10 @@ flowchart LR
 ```
 
 - **The peer Channel.** `sv` finds console port 2, "garden-peer", as it
-  finds the agent port, and gives the cell `peer=<cell>` names one end of
-  a Channel, SEND and RECV, as its boot capability, the way two cells
-  hold the boot Channel; the other end is the port's, held by no cell.
+  finds the agent port, and gives init one end of a Channel, SEND and
+  RECV, which init moves to the cell `peer=<cell>` names as its boot
+  capability, the way two cells hold the boot Channel; the other end is
+  the port's, held by no cell.
   Bytes from the port become messages of up to `SYS_MSG_MAX` bytes; a
   message sent is written to the port whole; the port's buffer is the
   back-pressure. `sv` copies bytes and knows no frame. This is
@@ -253,7 +254,7 @@ end, since one session at a time is the rule.
   between two alike. The next boot does it again on top. With
   `tools/corrupt.sh` nothing new: a pull is a transaction of the store
   like any other.
-- **`sv`**: `peer=<cell>` as `gateway=`; sv/port.c, sv/agent.c
+- **`sv`**: `peer=<cell>` as `gateway=`, read by init; sv/port.c, sv/agent.c
   generalized to a port per purpose, the agent's and the peer's, each a
   Channel; a port whose endpoint's last RECV capability has gone reads no
   further (docs/mailbox.md 13, decision 18). `vzrun

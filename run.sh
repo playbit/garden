@@ -17,16 +17,25 @@ fi
 # replicator=<cell>, the cell that syncs every store through that port
 # (docs/kvr.md 3); and incognito=1, vzrun's too: the store on a clone of
 # _build/store.img that the run throws away (docs/m6.md 7). Everything else
-# is an image to run as a cell.
+# is an image to run as a cell. A line with a role word (compositor=,
+# gateway=, peer=, replicator=) gets init last, _build/apps/init.bin, and
+# first=<its index>: init holds every root capability and wires the roles
+# (docs/source.md 8), and every index typed is the cell's.
 options=""
 images=""
+count=0
+roles=""
 display=""
 vzrun_opts=""
 for arg; do
   case "$arg" in
   display=*) display="$arg" ;;
   agent=1) vzrun_opts="$vzrun_opts agent=$PWD/_build/garden.sock" ;;
+  compositor=* | gateway=*)
+    roles=1
+    options="$options $arg" ;;
   peer=* | replicator=*)
+    roles=1
     vzrun_opts="$vzrun_opts peer=$PWD/_build/garden.peer.sock"
     options="$options $arg" ;;
   incognito=1) vzrun_opts="$vzrun_opts incognito=1" ;;
@@ -37,10 +46,16 @@ for arg; do
   *)
     [ -f "$arg" ] || _err "$arg: no such file"
     images="$images /garden/$arg"
+    count=$((count + 1))
     ;;
   esac
 done
 [ -n "$images" ] || _err "no image to run"
+if [ -n "$roles" ]; then
+  [ -f _build/apps/init.bin ] || _err "_build/apps/init.bin: no such file"
+  images="$images /garden/_build/apps/init.bin"
+  options="$options first=$count"
+fi
 # thp_anon=2M:always: anonymous huge pages for sv's pools, so that KVM maps
 # a block as one stage-2 entry (linux/garden.config, the last section).
 cmdline="console=hvc0 share=garden thp_anon=2M:always$options --$images"

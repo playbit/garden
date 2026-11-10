@@ -1,0 +1,286 @@
+# Implementing the source graph and boot by hash
+
+Status: plan, 2026-11-09; S1 started. The design is
+[docs/source.md](source.md); this file is the order it gets built in and
+where each step stands. A step is one pull request. A step that changes
+`cell/sys.h`, `sv` or a stored format settles its shapes and numbers in
+a note in its pull request before any code, as docs/m1.md did for M1.
+Like the specification, this file lives on the development branch and
+goes with the last step, G4.
+
+## Where it stands
+
+| step | what | needs | state | pull request |
+|---|---|---|---|---|
+| S1 | init holds the roles | | built and measured; in review | [rsms/garden#41](https://github.com/rsms/garden/pull/41) |
+| S2 | the image cache and start by hash | S1 | not started | |
+| S3 | the boot space, restart and the way back | S2 | not started | |
+| L1 | namespaces and files | | not started | |
+| L2 | the two hashes | L1 | not started | |
+| L3 | the graph on the Mac | L2 | not started | |
+| L4 | merge | L3 | not started | |
+| G1 | the source cell | L3, S1 | not started | |
+| G2 | building through the host | G1, S2 | not started | |
+| G3 | the loop, end to end | G2, S3, L4 | not started | |
+| G4 | the root function in the language | G3, lang_plan.md A7 | not started | |
+
+```mermaid
+flowchart LR
+  S1["S1 init"] --> S2["S2 image cache"] --> S3["S3 boot space, restart"]
+  L1["L1 namespaces"] --> L2["L2 hashes"] --> L3["L3 graph on the Mac"] --> L4["L4 merge"]
+  L3 --> G1["G1 source cell"]
+  S1 --> G1
+  G1 --> G2["G2 build through the host"]
+  S2 --> G2
+  G2 --> G3["G3 the loop"]
+  S3 --> G3
+  L4 --> G3
+  G3 --> G4["G4 root in the language"]
+  A["lang_plan.md A7"] --> G4
+```
+
+Two tracks run side by side. **S** is the system: `sv/`, `cell/sys.h`,
+`apps/init.c`, `apps/gateway.c`, `tools/`. **L** is the language:
+`lang/`, `src/`, `build.sh`'s language part, and in L1 the one tool of
+`tools/garden/mcp.swift` that names an app's source. They meet in
+**G**. G3 is the edit loop of docs/source.md's goal, with a root that
+is still an image and a line; G4 makes the root a function, which is
+the goal's second statement, and is the last step.
+
+## Three things to try before the step that needs them
+
+Each is an afternoon, and each can overturn part of the design.
+
+- **Before S3:** `sv` executing itself as PID 1 with a display and the
+  console ports open. Whether the devices reopen, and how long it takes.
+- **Before G1:** `lang` built freestanding and run in a cell on
+  `apps/clicker.g`'s source held in memory. Whether its arenas fit a
+  cell's 64 MiB and what the shim for its C library comes to.
+- **Before G2:** 200 KiB each way over a console port. Whether the port's
+  rate makes a build through it slower than a person will wait.
+
+## The system track
+
+### S1 Init holds the roles
+
+Tier A, high blast radius: `cell/sys.h`, and one cell given every
+capability. A note first.
+
+- **Builds:** `first=<cell>` in `sv`. `sv` sends init every root
+  capability as boot messages, loads the other images into Memory
+  objects and sends those with the words of its line that name a role
+  (`compositor=`, `gateway=`, `replicator=`, `peer=`).
+  `SYS_OP_CELL_START` takes a struct: the image, its size, the label,
+  the boot endpoint, the sync endpoint, the slot, and flags for a
+  client and the replicator. Frames, input records and the holder's
+  priority follow the capability (`sv/input.c`, `sv/cell.c`,
+  `sv/inspect.c`), as a port's bytes do since the mailbox;
+  `sv_gateway_cell` goes and `sv_replicator_cell` is set by the flag
+  (`sv/space.c`). Exits go to init. `apps/init.c` wires what
+  `sv/main.c` wired before it: the compositor's `DISPLAY`, `INPUT`, `TREE`
+  and `CLIENT` messages, the gateway's, the replicator's `PEER` and
+  `OWNER`, and `GONE` and `EXITED` from the exits it hears. The gateway
+  asks init to start, stop and halt (`cell/init.h`) and gives up the
+  System's WRITE. Init exits when what it started has exited and no
+  gateway can ask for more. `run.sh` and `garden boot` add init to a
+  line that has a role word, so every recipe is typed as before.
+  `fork=` and `snapshot=` stay `sv`'s and are refused beside `first=`.
+- **Observable:** acceptance 5 of docs/source.md: every recipe of
+  AGENTS.md 4 that names a role, each cell's lines and the `frames=`
+  hashes as today, and the list of `sv`'s lines that changed. The bare
+  form runs `apps/hello` as before.
+- **Measured:** `apps/hello` alone and beside init, before and after; a
+  load to its first frame against docs/measurements.md, M6 step 5.
+- **Deletes:** the four role options, `sv_gateway_cell`,
+  `sv_compositor_endpoint` and the wiring behind them in `sv/main.c`.
+  `sv_display_holder` stays, set by the Display's moves and by no
+  option.
+- **The note settles:** the struct; the boot message kinds for an image
+  and for the words; the slot init runs in, and whether `SYS_CELLS_MAX`
+  rises by it; who may stop init (nobody); every line of `sv`'s that
+  changes.
+
+### S2 The image cache and start by hash
+
+- **Builds:** the cache in init's default store (docs/source.md 9):
+  the entry, the pins, mark and sweep with `kv_compact`. Records on the
+  agent port for `push`, `start` by hash, `pin`, `unpin`, `images` and
+  `collect`, which the gateway forwards to init as it forwards a load,
+  a stop and a halt since S1. `garden push`, `start`, `images`,
+  `collect` and their tools; `garden load` becomes push and start under
+  a label, which stops what ran under it. An image past the entry's
+  size is refused with its size.
+- **Observable:** ten rounds of load, stop and load; 100 distinct images
+  pushed, then a collection that leaves the pinned and the running;
+  `apps/counter` loaded under one label counts on across two images;
+  `garden stop` and `garden halt` as today.
+- **Measured:** a start on a hit against a load today; a collection;
+  the cache's open at its cap.
+- **Deletes:** the start of an image by its bytes in init's requests,
+  once a load is a push and a start by hash.
+- **The note settles:** the cap in blocks; the key and entry bytes, into
+  docs/store.md, since a person's Garden keeps this store; the records.
+
+### S3 The boot space, restart and the way back
+
+Tier A, high blast radius: `sv` executes an image out of the store, and
+parses a space a cell wrote. A note first, after the trial above.
+
+- **Builds:** the boot space and its three slots; `sv` booting it when
+  its line names no image; `system=<hash>`; the attempts and the fall
+  back to good; the restart of `SYS_OP_HALT`, which is `sv` executing
+  the slot's `sv` or itself, and the same restart when init ends; the
+  line of words in a slot, with programs named by hash, which
+  `apps/init.c` reads in place of `sv`'s line; init's `stage`,
+  `activate` and marking of good, and the last four roots pinned;
+  `garden stage`, `activate` and `try`, and `garden boot system=<hash>`.
+- **Observable:** a second root (the same init, a line naming another
+  compositor image) staged, tried in an incognito instance, activated:
+  the instance restarts under it and `apps/counter` counts on. Acceptance
+  6: an init that faults at start, tried twice, then the good root, with
+  a line saying so and nobody's hand. Acceptance 9: a slot naming
+  another `sv`, whose first line shows the other hash.
+- **Measured:** from `HALT` to the compositor's first frame; the
+  `execve` alone.
+- **The note settles:** the slot's bytes, into docs/store.md; what `sv`
+  checks before it trusts a slot (every length, the two hashes); the
+  time after which init says good; the words of a root's line.
+
+## The language track
+
+### L1 Namespaces and files
+
+- **Builds:** a directory as the compiler's input (`lang build src
+  apps.hello.main`); the resolution rule and qualified names; the kind
+  in the file name; the two new refusals (names of one kind that differ
+  only in case, a namespace and a definition of one name); the short and
+  the full renderers. `apps/*.g` move to `src/apps/<name>/`, the prelude
+  to `src/`. `./build.sh` and its one-app form build from there to the
+  image names they have today. `garden_build` and the server's
+  instructions name programs.
+- **Observable:** every `.g` app of AGENTS.md 4 prints what it prints
+  today; `apps/clicker`'s frames hash the same; `lang fmt` of the tree
+  changes nothing; a file moved to another directory and referred to
+  qualified builds the same image.
+- **Measured:** the one-app build of a `.g` app against the 208 to
+  255 ms of docs/measurements.md.
+- **Deletes:** `apps/*.g` as single files; `lang/lib/prelude.g`;
+  docs/lang.md 2 and AGENTS.md 4 say the new layout.
+
+### L2 The two hashes
+
+- **Builds:** the text hash over the full form; the code hash with
+  references as hashes and names erased, cycles of types included;
+  `lang hash`. docs/source.md 3 is the rule.
+- **Observable:** acceptance 2 of docs/source.md as tests in
+  `lang/test.sh`: a type renamed across a tree, locals renamed, two
+  types of one structure, a function changed under two programs of
+  which one reaches it. Programs with equal hashes give byte-equal
+  images.
+- **Measured:** the hashes of every program in `src/`, in milliseconds.
+- **The note settles:** the exact bytes hashed, per node kind.
+
+### L3 The graph on the Mac
+
+- **Builds:** `lang/graph.c` over `lib/kvt.c`: objects, namespaces,
+  commits, refs, sessions, and the operations of docs/source.md 6 but
+  `build`, on a store in a buffer that `lang` reads from and writes to a
+  file. `lang` gains them as commands, with `import` and `export`.
+  `_build/graphtest`, the model test: random puts, deletes, moves and
+  commits against a map of names to texts, every old commit read back
+  equal to the model's copy of it.
+- **Observable:** acceptance 1: `./build.sh` runs the round trip on
+  `src/` on every build, and fails the build when it does not hold.
+- **Measured:** the import of `src/`; a put and its check; the store's
+  size for the tree.
+- **The note settles:** the objects' bytes and the keys, into
+  docs/store.md; the limits of docs/source.md 4.
+
+### L4 Merge
+
+- **Builds:** the common ancestor by a bounded walk; the three-way
+  merge over namespaces; the automatic commit; the conflict session;
+  `merge` as a command.
+- **Observable:** acceptance 3, in the model test: two sessions of
+  random edits from one base; the merge one way and the other give one
+  root; the conflicts are exactly the names both changed differently;
+  a merge whose result does not check commits nothing.
+- **Measured:** a merge of two commits 10 and 1,000 definitions apart.
+
+## Where they meet
+
+### G1 The source cell
+
+- **Builds:** `apps/source.c`: `lang` freestanding with `lang/graph.c`
+  on the cell's default store. The operations' records in a header in
+  `cell/`; the gateway forwarding them; `garden src <operation>` and a
+  tool for each. Init starts the cell. The refs meet on the replicator's
+  notice (docs/source.md 5). `garden src import` and `export` as loops
+  over the operations.
+- **Observable:** `garden src import src` into an empty Garden, then
+  `show`, `put`, `check`, `commit` and `export` back to the same bytes.
+  Acceptance 4: two instances linked by `garden link`, a commit on each,
+  one head on both.
+- **Measured:** a put and check of one definition in the cell; the
+  import of the tree through the port; the cell's memory at its peak.
+- **From here** the graph is canonical. AGENTS.md says how a change to
+  `src/` reaches it and back.
+- **The note settles:** the records; how a text longer than a message
+  travels; whether `SYS_CELLS_MAX` rises.
+
+### G2 Building through the host
+
+High blast radius of a new kind: a cell reaches a program on the Mac. A
+note first, after the trial above.
+
+- **Builds:** the build port in `vzrun` and its service, which runs the
+  C compiler with what `./build.sh` wrote for it; `sv` finding the port
+  and init handing its Channel to the source cell alone; `build` in the
+  source cell; the toolchain id; the image and its list of started
+  programs into the cache; init asking for a build on a miss.
+  `./build.sh` writes the `image` entries of `src/c/`.
+- **Observable:** `garden src build apps.hello.main`, then a start by
+  the hash it printed, prints `apps/hello.g`'s lines. A definition put
+  and committed gives a new hash, a miss, a build and the changed
+  behaviour. With the C compiler taken away the start fails, naming the
+  hash and why.
+- **Measured:** a build of `apps/hello` and of `apps/clicker` through
+  the port, in bytes each way and milliseconds, against the one-app
+  build on the Mac.
+- **The note settles:** the port's records; what the service may read
+  on the Mac; the one place the flags live.
+
+### G3 The loop, end to end
+
+- **Builds:** what is missing to do it in one sitting, and the server's
+  instructions rewritten around put, commit, build, try, activate.
+- **Observable:** acceptance 7 and 8, by an agent through `garden mcp`
+  with no file edited on the Mac but the C it rebuilds: a definition of
+  an app changed and running under its label; a root whose line names a
+  rebuilt compositor tried, activated, and the root before it staged
+  and activated again; the cache after 100 such edits and a collection.
+- **Measured:** acceptance 10's numbers that the steps above did not
+  give, and the whole loop for a one-line change.
+
+### G4 The root function in the language
+
+After actors across cells (lang_plan.md A7), which lets the language
+receive a capability.
+
+- **Builds:** `prog`, `start` and `supervisor` (docs/source.md 8); the
+  desktop's root as a function in `src/`; the words root of the tests as
+  its twin; a slot without a line.
+- **Observable:** a boot from a function's hash. A root that names
+  another program: the root's hash changed with it, the new root tried
+  and activated.
+- **Deletes:** `apps/init.c`, once the twin prints its transcripts; the
+  line of words in a slot; the specification and this plan, their
+  content lifted into the permanent documents.
+
+## Not in this plan
+
+What docs/source.md's scope leaves out. Of those, three are the next
+steps the design already leans toward: dropping a space, which lets an
+image outgrow its entry; a cell replaced in place with its capabilities
+kept, which lets a new root restart only what changed; and a code
+generator of our own, which ends the build port.

@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "cell/sys.h"
+#include "sv/cell.h"
 #include "sv/display.h"
 
 #define INPUT_DEVICES_MAX 8         /* event nodes sv looks at; the Mac gives two */
@@ -26,8 +27,11 @@ void input_open(const struct display_mode* mode);
  * turned into records and given to the holder, or the scan's tick, or
  * the script's. 1 when fd was the layer's, else 0. */
 int input_readable(int64_t fd);
-/* At the end of a run: how many records a slow holder lost, if any. */
+/* At the end of a run: how many records slow holders lost, if any. */
 void input_report(void);
+/* c is no longer the Input's holder: what it lost counts for the report.
+ * Under the lock, from a cell's thread. */
+void input_holder_gone(const struct cell* c);
 /* Whether input may still come: a device is open, or the script has
  * events left. The deadlock rule asks before it ends a run of waiters. */
 int input_pending(void);

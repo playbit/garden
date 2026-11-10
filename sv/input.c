@@ -256,12 +256,12 @@ static void say_record(const struct sys_input* r) {
 }
 
 void input_record(const struct sys_input* r) {
-    if (sv_display_holder == NULL) {
+    sv_lock(); /* the holder changes under it, with the capability */
+    if (sv_input_holder == NULL) {
         say_record(r);
-        return;
+    } else {
+        cell_input(sv_input_holder, r);
     }
-    sv_lock();
-    cell_input(sv_display_holder, r);
     sv_unlock();
 }
 
@@ -269,22 +269,28 @@ void input_inject(const struct sys_input* r) {
     if (!sv_locked()) {
         sv_die("bug: an injected record without the lock");
     }
-    if (sv_display_holder == NULL) {
+    if (sv_input_holder == NULL) {
         say_record(r);
         return;
     }
-    cell_input(sv_display_holder, r);
+    cell_input(sv_input_holder, r);
+}
+
+static uint64_t dropped_before; /* by holders that are gone */
+
+void input_holder_gone(const struct cell* c) {
+    dropped_before += cell_input_dropped(c);
 }
 
 void input_report(void) {
-    if (sv_display_holder == NULL) {
-        return;
+    uint64_t dropped = dropped_before;
+    if (sv_input_holder != NULL) {
+        dropped += cell_input_dropped(sv_input_holder);
     }
-    uint64_t dropped = cell_input_dropped(sv_display_holder);
     if (dropped != 0) {
         print_str(SV_STDERR, "sv: input: ");
         print_u64(SV_STDERR, dropped);
-        print_str(SV_STDERR, " records dropped: the holder was slow\n");
+        print_str(SV_STDERR, " records dropped: a holder was slow\n");
     }
 }
 

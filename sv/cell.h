@@ -36,7 +36,7 @@ struct cell {
     uint64_t    image_size;   /* its bytes */
     enum cell_state           state;
     uint32_t                  stopping;   /* 1: CELL_STOP asked; the thread ends the cell */
-    uint32_t                  client;     /* 1: a client of the compositor, told when it goes */
+    uint32_t                  client;     /* 1: started a client of the compositor (inspector) */
     uint32_t                  vm_made;    /* 1: the slot's VM, RAM and vCPU exist */
     uint32_t                  has_thread; /* 1: the slot's thread exists */
     struct vm                 vm;
@@ -123,6 +123,14 @@ void cell_first_message(
 /* A capability sv makes for c: a slot with rights on object, the holder
  * counts kept; its handle, or SYS_E_FULL. */
 int64_t cell_cap_give(struct cell* c, uint32_t object, uint32_t rights);
+/* The capability in from's slot k moves into to's table with its rights,
+ * as a sent one does (docs/mailbox.md 5): its handle there. to has room:
+ * a cell that is not running yet. */
+int64_t cell_cap_move(struct cell* from, struct cap* k, struct cell* to);
+/* The image at path in a Memory object of the pool, READ for whoever gets
+ * it, its bytes at *size: the object's index. Terminates sv with a message
+ * when the file cannot be read or does not fit below the boot info page. */
+uint32_t cell_image_load(const char* path, uint64_t* size);
 /* Wakes the slot's thread: a cell in WAIT or a free slot sees its state
  * again. Under the lock. */
 void cell_wake(struct cell* c);

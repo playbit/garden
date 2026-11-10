@@ -26,37 +26,50 @@ extern uint32_t    sv_cell_count;
 /* fd joins the main thread's wait (sv/main.c), reported by its own number. */
 void sv_watch(int64_t fd);
 
-/* The cell that holds the Display, compositor=<cell>; NULL for none (docs/m4.md 2). */
+/* The Display's holder: the cell whose table has the Display with WRITE,
+ * which gets its frame events, on SCHED_FIFO (docs/m4.md 2); the Input's:
+ * the last cell whose table got the Input with READ, which gets its
+ * records (docs/m5.md 3). Each follows its capability (sv/cell.c, cap_enter
+ * and cap_leave); NULL for none. */
 extern struct cell* sv_display_holder;
-/* The object index of the compositor's boot endpoint, where sv queues its
- * DISPLAY, CLIENT and GONE messages (docs/m4.md 3); UINT32_MAX for none. */
-extern uint32_t sv_compositor_endpoint;
-/* The gateway cell, gateway=<cell> (docs/m6.md 3); NULL for none. Its
- * Channel to the agent port is sv/port.c's. */
-extern struct cell* sv_gateway_cell;
-/* The replicator cell, replicator=<cell> (docs/kvr.md 3); NULL for none.
- * Its Channel to the peer port is sv/port.c's. */
+extern struct cell* sv_input_holder;
+/* Init, first=<cell> (docs/source.md 8): every root capability at boot,
+ * EXITED for every other cell's end; its own end is the run's. NULL for the
+ * bare form. */
+extern struct cell* sv_init_cell;
+/* The replicator, started with SYS_CELL_REPLICATOR (docs/kvr.md 3), whom
+ * the exclusion rule of sv/space.c names; NULL for none, and again once it
+ * ended. */
 extern struct cell* sv_replicator_cell;
 /* fd's interest in the main thread's wait becomes events, LINUX_EPOLL* bits. */
 void sv_watch_set(int64_t fd, uint32_t events);
+/* c's thread on the policy c's place asks for: SCHED_FIFO priority 1 for
+ * the Display's holder, the default for every other; nothing before the
+ * thread exists. Under the lock. */
+void sv_thread_policy(struct cell* c);
 /* Cells at run time (docs/m6.md 5), under the lock. sv_cell_start: a cell
- * in a free slot from the image in a Memory object, its heap by the name,
- * a client of the compositor with SYS_CELL_CLIENT; its index, SYS_E_FULL
- * with no slot or without room for what the start makes (its spaces'
- * objects, under a replicator the owner's Channel and its slots and queue
- * room, a client's Channel and the compositor's queue room:
- * docs/mailbox.md 6), SYS_E_BUSY when the replicator writes its heap or
- * store, SYS_E_INVALID for a client without a live compositor or an image
- * that does not fit. sv_cell_spawn (docs/mailbox.md 6): a cell in a free
+ * from the image in a Memory object, as CELL_START's a says, in the slot
+ * it names or the lowest free one, its heap by the name; boot and sync,
+ * which op_cell_start checked, move from parent's table into the cell's
+ * as its boot_cap and sync. Its index, SYS_E_FULL with no slot or without
+ * room for its spaces (docs/mailbox.md 6), SYS_E_BUSY when the replicator
+ * writes its heap or store, SYS_E_INVALID for a named slot that is not
+ * free, a second live replicator or an image that does not fit; nothing
+ * moved on an error. sv_cell_spawn (docs/mailbox.md 6): a cell in a free
  * slot from the parent's image, named by the parent's name and the entry,
  * on the image's heap and store, with the payload and the capabilities as
  * its first message; the index of its Cell object, or SYS_E_FULL and
  * SYS_E_BUSY as a start's, SYS_E_INVALID for a name that does not fit.
  * sv_cell_stop: the cell ends as if it had exited, by its own thread, a
  * waiting one made runnable first; 0, or SYS_E_INVALID for a slot not
- * running, the compositor, the gateway or the replicator. sv_cell_exited:
- * a cell ended; the gateway and the replicator hear EXITED. */
-int64_t sv_cell_start(uint32_t image_object, uint64_t size, const char* name, uint32_t flags);
+ * running or init's. sv_cell_exited: a cell ended; init hears EXITED, or
+ * the run ends when it was init and another cell lives. */
+int64_t sv_cell_start(
+    struct cell*                 parent,
+    uint32_t                     image_object,
+    const struct sys_cell_start* a,
+    struct cap*                  boot,
+    struct cap*                  sync);
 int64_t sv_cell_spawn(
     struct cell*          parent,
     uint64_t              entry,

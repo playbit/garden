@@ -1013,6 +1013,10 @@ suspends has a line of its own, `go fn square need 0`. `lang/test.sh` compares t
 
 ## 6) The store and the projection
 
+[docs/source.md](source.md) specifies this section's design in full and
+changes parts of it: two hashes per definition, namespaces, history and
+merge. It replaces this section as its steps land.
+
 The source of truth is a graph, not files:
 
 - A **definition** (`type`, `fn`, `global`, `persist`) is a node holding a

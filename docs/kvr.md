@@ -28,8 +28,9 @@ other Garden's entries in it, while it runs or at its next boot.
   decision 8 asked for, and the inspector's way into a running program's
   store later.
 - **The replicator is a system cell** (decision 2): `replicator=<cell>`
-  gives it the peer Channel, the System with READ, and a Channel to every
-  other cell, as `gateway=` gives the gateway its things.
+  has init (docs/source.md 8) give it the peer Channel, the System with
+  READ, and a Channel to every other cell, as `gateway=` has init give
+  the gateway its things.
 - **Rounds over the peer Channel** (decision 3): the lower identity leads;
   a round is each side pulling the trees it wants, one kvts session at a
   time; hints say what changed, so a pull runs when something did.
@@ -133,7 +134,8 @@ flowchart LR
 
 - **The cell.** `apps/replicator`, named by `replicator=<cell>`, which
   implies the peer port as `peer=` does and cannot be combined with it,
-  with `compositor=` or with `gateway=`. Its boot endpoint carries PEER
+  with `compositor=` or with `gateway=`. Init starts it first, with
+`SYS_CELL_REPLICATOR`, and its boot endpoint carries PEER
   (`SYS_BOOT_PEER`, 9: its end of the Channel to the peer port, SEND and
   RECV), SYSTEM (7, READ), and OWNER (`SYS_BOOT_OWNER`, 10) per other
   cell with the cell's index, its image path and its end of a Channel to
@@ -194,10 +196,10 @@ normal mode stays as it is, one transaction, for stores no cell holds.
 
 ## 5) Owners
 
-- **The sync Channel.** Every cell but the replicator gets, with
-  `replicator=`, its end of a Channel to the replicator in a new boot
-  info word, `sync` (0 without a replicator); the replicator gets the
-  other end in the OWNER message. The first message on it, from the
+- **The sync Channel.** Every cell init starts but the replicator gets,
+  with `replicator=`, its end of a Channel to the replicator in a new
+  boot info word, `sync` (0 without a replicator), moved by `CELL_START`;
+  the replicator gets the other end in the OWNER message init sends. The first message on it, from the
   replicator, is SYNC_HELLO with a Memory object of 2 MiB, READ, which
   carries the batches from then on; the runtime maps it at the first
   APPLY.
@@ -238,11 +240,11 @@ normal mode stays as it is, one transaction, for stores no cell holds.
 
 ## 6) In `sv` and the tools
 
-- `replicator=<cell>`: as `gateway=`; `run.sh` and `garden boot` add
-  `vzrun`'s peer socket for it as they do for `peer=`. The replicator's
-  boot endpoint and messages (section 3); the `sync` word and the OWNER
-  Channels (section 5); EXITED to the replicator for every other cell's
-  end, as to the gateway. `SYS_INSPECT_REPLICATOR` (16) marks the cell in
+- `replicator=<cell>`: as `gateway=`, read by init; `run.sh` and
+  `garden boot` add `vzrun`'s peer socket for it as they do for `peer=`.
+  The replicator's boot endpoint and messages (section 3); the `sync`
+  word and the OWNER Channels (section 5); EXITED to the replicator from
+  init for every other cell's end, as to the gateway. `SYS_INSPECT_REPLICATOR` (16) marks the cell in
   `cells`.
 - `SPACE_MAP` with `SYS_SPACE_MAP_SNAPSHOT`, `SYS_EVENT_REVISION`,
   `SYS_E_BUSY` and the exclusion rule (section 2).

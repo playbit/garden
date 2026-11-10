@@ -540,22 +540,29 @@
                                   /* them in order. result = c; a record with a */
                                   /* bad kind, code, value, pointer or time     */
                                   /* refuses them all with SYS_E_INVALID.       */
-#define SYS_OP_CELL_START 21      /* a = System handle (WRITE), b = Memory handle */
-                                  /* (READ) holding an image, c = its bytes, d = */
-                                  /* IPA of its NUL-terminated name, at most    */
-                                  /* SYS_BOOT_PATH_MAX with the NUL, e = flags, */
-                                  /* SYS_CELL_CLIENT or 0. A cell in a free     */
-                                  /* slot runs the image, its heap named by the */
-                                  /* name, a client of the compositor when      */
-                                  /* asked (docs/m6.md 5). result = its index;  */
-                                  /* SYS_E_FULL with no free slot.              */
+#define SYS_OP_CELL_START 21      /* a = System handle (WRITE), b = IPA of a     */
+                                  /* struct sys_cell_start. A cell in the slot  */
+                                  /* it names, or the lowest free one, runs the */
+                                  /* image, its heap named by the name; its boot*/
+                                  /* and sync handles leave this cell's table   */
+                                  /* for the new cell's, with their rights, and */
+                                  /* are its boot_cap and sync (docs/m6.md 5).  */
+                                  /* result = its index; SYS_E_FULL with no free*/
+                                  /* slot or no room for its spaces; SYS_E_BUSY */
+                                  /* when the replicator writes its heap or     */
+                                  /* store; SYS_E_INVALID for a slot that runs  */
+                                  /* a cell, bad handles, a bad name, an image  */
+                                  /* that does not fit, or REPLICATOR while a   */
+                                  /* replicator lives.                          */
 #define SYS_OP_CELL_STOP 22       /* a = System handle (WRITE), b = a cell's     */
                                   /* index. The cell ends as if it had exited   */
                                   /* with SYS_EXIT_STOPPED; SYS_E_INVALID for a */
-                                  /* slot not running, the compositor, the      */
-                                  /* gateway or the replicator. result = 0.     */
-#define SYS_CELL_CLIENT 1         /* CELL_START: a client of the compositor      */
-#define SYS_OP_INSPECT  23        /* a = System handle (READ), b = IPA of a     */
+                                  /* slot not running or init's (first=).       */
+                                  /* result = 0.                                */
+#define SYS_CELL_CLIENT     1     /* CELL_START: a client of the compositor, for the inspector */
+#define SYS_CELL_REPLICATOR 2     /* CELL_START: the replicator, whom the exclusion rule of   */
+                                  /* docs/kvr.md 2 exempts                                   */
+#define SYS_OP_INSPECT 23         /* a = System handle (READ), b = IPA of a     */
                                   /* buffer, c = its bytes, d = SYS_INSPECT_*,  */
                                   /* e = for CAPS the cell's index, else 0. As  */
                                   /* many whole records as fit (docs/m6.md 6). */
@@ -607,50 +614,70 @@
 /* The one pixel format of a frame buffer, in struct sys_display_info: 4
  * bytes per pixel, in memory B, G, R and a byte nothing reads. */
 #define SYS_DISPLAY_XRGB8888 1
-/* What a message sv itself sends on the compositor's boot endpoint says,
- * in its struct sys_boot_message (docs/m4.md 3). DISPLAY, the first:
- * the Display as its capability, with READ and WRITE. CLIENT, one per
- * other cell: that cell's index and image path, and the compositor's end
- * of the Channel to it as the capability, with SEND and RECV; the cell
- * holds the other end as its boot capability. GONE: that cell exited. */
+/* The boot messages (docs/source.md 8): a struct sys_boot_message each,
+ * with at most one capability. sv sends them on the boot endpoint of init,
+ * the cell first=<cell> names: DISPLAY, INPUT twice, SYSTEM, AGENT when
+ * the line has gateway=, PEER when it has peer= or replicator=, WORDS, an
+ * IMAGE per other image, and EXITED as cells end. Init sends the rest, and the same kinds on, to
+ * the cells it wires: the compositor, the gateway and the replicator.
+ *
+ * DISPLAY, the compositor's first: the Display as its capability, with
+ * READ and WRITE. CLIENT, one per client: that cell's index and image
+ * path, and the compositor's end of the Channel to it as the capability,
+ * with SEND and RECV; the cell holds the other end as its boot
+ * capability. GONE: that cell exited. */
 #define SYS_BOOT_DISPLAY 1
 #define SYS_BOOT_CLIENT  2
 #define SYS_BOOT_GONE    3
-/* The image path in a CLIENT or EXITED message, and a CELL_START's name,
- * with its NUL: sv refuses a longer one. */
+/* The image path in a CLIENT, EXITED, OWNER or IMAGE message, the words
+ * in WORDS, and a CELL_START's name, with its NUL: sv refuses a longer one. */
 #define SYS_BOOT_PATH_MAX 232
-/* INPUT, the second message on the compositor's boot endpoint: the Input
- * as its capability, with READ (docs/m5.md 3); the third on the gateway's,
- * with WRITE: the agent's records through INPUT_WRITE (docs/m6.md 4). */
+/* INPUT: the Input as its capability, with READ for the compositor
+ * (docs/m5.md 3), with WRITE for the gateway: the agent's records through
+ * INPUT_WRITE (docs/m6.md 4). Init gets both, the WRITE one with the flag
+ * SYS_BOOT_INPUT_WRITE. */
 #define SYS_BOOT_INPUT 4
-/* EXITED, on the gateway's boot endpoint: a cell ended (docs/m6.md 5), the
- * message's cell, code and path saying which, how and what it ran. */
+/* EXITED: a cell ended (docs/m6.md 5), the message's cell, code and path
+ * saying which, how and what it ran; init hears every cell's from sv and
+ * tells the gateway and the replicator. */
 #define SYS_BOOT_EXITED 5
-/* On the gateway's boot endpoint (docs/m6.md 3): AGENT, its end of the
- * Channel whose peer is the agent port, with SEND and RECV; SYSTEM, the
- * System with READ and WRITE. */
+/* To the gateway (docs/m6.md 3): AGENT, its end of the Channel whose peer
+ * is the agent port, with SEND and RECV; SYSTEM, the System with READ.
+ * Init gets the System with READ and WRITE. */
 #define SYS_BOOT_AGENT  6
 #define SYS_BOOT_SYSTEM 7
-/* TREE, on the compositor's boot endpoint with READ and WRITE and on the
- * gateway's with READ: the Memory object of SYS_TREE_SIZE the compositor
- * writes its scene into after every composite and the inspector reads
- * (docs/m6.md 6); the records are cell/scene.h's. */
+/* TREE, to the compositor with READ and WRITE and to the gateway with
+ * READ: the Memory object of SYS_TREE_SIZE the compositor writes its
+ * scene into after every composite and the inspector reads (docs/m6.md
+ * 6); the records are cell/scene.h's. */
 #define SYS_BOOT_TREE 8
 #define SYS_TREE_SIZE SYS_U64(0x400000) /* 4 MiB: SCENE_TREE_NODES_MAX records with room */
-/* PEER, on the replicator's boot endpoint (docs/kvr.md 3): its end of the
- * Channel whose peer is the peer port, SEND and RECV; its SYSTEM message
- * carries the System with READ. EXITED follows for every other cell's
- * end, as on the gateway's. */
+/* PEER, to the replicator (docs/kvr.md 3), with its index as the cell:
+ * its end of the Channel whose peer is the peer port, SEND and RECV; its
+ * SYSTEM message carries the System with READ. EXITED follows for every
+ * other cell's end, as to the gateway. */
 #define SYS_BOOT_PEER 9
-/* OWNER, on the replicator's boot endpoint (docs/kvr.md 5): the
- * replicator's end of a Channel to the cell the message names, with its
- * image path, SEND and RECV; the cell holds the other end as its boot
- * info's sync word. One per other cell, at boot and at every start. */
+/* OWNER, to the replicator (docs/kvr.md 5): the replicator's end of a
+ * Channel to the cell the message names, with its image path, SEND and
+ * RECV; the cell holds the other end as its boot info's sync word. One
+ * per other cell, at boot and at every start. */
 #define SYS_BOOT_OWNER 10
+/* WORDS, to init: path holds the role words of sv's line (compositor=,
+ * gateway=, peer=, replicator=), each followed by one space, NUL-terminated;
+ * code is how many IMAGE messages follow; no capability. */
+#define SYS_BOOT_WORDS 11
+/* IMAGE, to init, one per other image of sv's line in line order: cell
+ * its place on the line, code its size in bytes, path its path, and a
+ * Memory object holding it, READ, for CELL_START. */
+#define SYS_BOOT_IMAGE 12
+/* INIT, to the gateway: its end of a Channel to init, SEND and RECV, whose
+ * records are cell/init.h's: the starts, stops and halts the agent asks for. */
+#define SYS_BOOT_INIT 13
 /* The flags of a boot message, by kind. */
 #define SYS_BOOT_DISPLAY_STAY \
     1 /* DISPLAY: stay when the last client is gone, a gateway loads more */
 #define SYS_BOOT_EXITED_FAULT 1 /* EXITED: the cell faulted; its code is SYS_EXIT_FAULTED */
+#define SYS_BOOT_INPUT_WRITE  1 /* INPUT: the capability has WRITE, not READ */
 /* The code in an EXITED message when the cell did not choose it. */
 #define SYS_EXIT_STOPPED (-1) /* CELL_STOP */
 #define SYS_EXIT_FAULTED (-2) /* a fault record, printed */
@@ -705,7 +732,7 @@ struct sys_boot_info {
     uint64_t ram_ipa, ram_size;
     uint64_t ring_ipa, ring_size;
     uint64_t doorbell_ipa;
-    uint64_t boot_cap;    /* the Channel endpoint sv gave this cell at boot, 0 if none */
+    uint64_t boot_cap;    /* the Channel endpoint sv or the starter gave this cell, 0 if none */
     uint64_t heap;        /* the cell's heap space, READ and WRITE (docs/m2.md 1) */
     uint64_t store;       /* the cell's default store space, READ and WRITE, named by */
                           /* the image as the heap is and forked with it; the runtime */
@@ -773,14 +800,37 @@ struct sys_display_info {
     uint64_t frame_ns;  /* when it was shown, CLOCK_MONOTONIC */
 };
 
-/* The payload of a message sv sends on the compositor's or the gateway's
- * boot endpoint. */
+/* The payload of a boot message, which sv sends on init's boot endpoint
+ * and init on the boot endpoints of the cells it wires. */
 struct sys_boot_message {
-    uint32_t kind;                    /* SYS_BOOT_* */
-    uint32_t cell;                    /* CLIENT, GONE, EXITED: the cell's index */
-    int64_t  code;                    /* EXITED: its exit code, or SYS_EXIT_* */
-    uint64_t flags;                   /* SYS_BOOT_*_* of the kind, or 0 */
-    char     path[SYS_BOOT_PATH_MAX]; /* CLIENT, EXITED: its image, NUL-terminated */
+    uint32_t kind;                /* SYS_BOOT_* */
+    uint32_t cell;                /* CLIENT, GONE, EXITED, OWNER, PEER, IMAGE: the cell's index */
+    int64_t  code;                /* EXITED: its exit code, or SYS_EXIT_*; IMAGE: its */
+                                  /* bytes; WORDS: the IMAGE messages that follow */
+    uint32_t flags;               /* SYS_BOOT_*_* of the kind, or 0 */
+    uint32_t incarnation;         /* EXITED: the low 32 bits of the ended cell's incarnation, */
+                                  /* which tells it from a later cell in the same slot */
+    char path[SYS_BOOT_PATH_MAX]; /* CLIENT, EXITED, OWNER, IMAGE: its image; WORDS: */
+                                  /* the role words; NUL-terminated */
+};
+
+    /* What CELL_START reads at its b (docs/m6.md 5). boot and sync are checked
+     * before anything moves: each 0 or a Channel endpoint handle, the two not
+     * the same object. SYS_CELL_ANY as the slot is the lowest free one, which
+     * is what a load at run time asks for; init names the slot of an image's
+     * place on the line, so that a cell's index is the one typed. */
+    #define SYS_CELL_ANY (~SYS_U64(0))
+struct sys_cell_start {   /* 288 bytes */
+    uint64_t image;       /* a Memory handle, READ, holding the image */
+    uint64_t size;        /* its bytes */
+    uint64_t boot;        /* a Channel endpoint handle that becomes the cell's boot_cap, moved */
+                          /* with its rights, or 0 */
+    uint64_t sync;        /* one that becomes its sync word, moved, or 0 */
+    uint64_t flags;       /* SYS_CELL_CLIENT, SYS_CELL_REPLICATOR */
+    uint64_t slot;        /* the slot to run in, which must be free, or SYS_CELL_ANY */
+    uint64_t incarnation; /* out: 0 on entry; on success sv writes the new cell's */
+                          /* incarnation, which its EXITED carries (low 32 bits) */
+    char name[SYS_BOOT_PATH_MAX]; /* the label, NUL-terminated: names heap and store */
 };
 
 /* What the Input's holder reads in a SYS_EVENT_INPUT event (docs/m5.md 3). */
@@ -801,11 +851,11 @@ struct sys_input { /* 32 bytes */
     #define SYS_CELL_STATE_RUNNABLE   1
     #define SYS_CELL_STATE_WAITING    2
     #define SYS_CELL_STATE_DONE       3  /* exited; its thread has not made the slot free yet */
-    #define SYS_INSPECT_HOLDS_DISPLAY 1  /* flags of a cell: the Display */
-    #define SYS_INSPECT_HOLDS_INPUT   2  /* the Input, as its holder */
-    #define SYS_INSPECT_HOLDS_SYSTEM  4  /* the System: the gateway */
-    #define SYS_INSPECT_CLIENT        8  /* a client of the compositor */
-    #define SYS_INSPECT_REPLICATOR    16 /* the replicator (docs/kvr.md 3) */
+    #define SYS_INSPECT_HOLDS_DISPLAY 1  /* flags of a cell: the Display, with WRITE */
+    #define SYS_INSPECT_HOLDS_INPUT   2  /* the Input, as its holder: with READ */
+    #define SYS_INSPECT_HOLDS_SYSTEM  4  /* the System, with WRITE: init */
+    #define SYS_INSPECT_CLIENT        8  /* a client of the compositor, SYS_CELL_CLIENT */
+    #define SYS_INSPECT_REPLICATOR    16 /* the replicator, SYS_CELL_REPLICATOR (docs/kvr.md 3) */
 
 struct sys_inspect_cell { /* 256 bytes */
     uint32_t index;
@@ -884,6 +934,7 @@ struct sys_event {
 _Static_assert(sizeof(struct sys_boot_info) == 104, "boot info is 104 bytes");
 _Static_assert(offsetof(struct sys_event, payload) == 96, "the event's header is 96 bytes");
 _Static_assert(sizeof(struct sys_boot_message) == 256, "a boot message is 256 bytes");
+_Static_assert(sizeof(struct sys_cell_start) == 288, "a CELL_START's arguments are 288 bytes");
 _Static_assert(sizeof(struct sys_inspect_cell) == 256, "a cell's inspection is 256 bytes");
 _Static_assert(sizeof(struct sys_inspect_cap) == 48, "a capability's inspection is 48 bytes");
 _Static_assert(sizeof(struct sys_inspect_space) == 64, "a space's inspection is 64 bytes");

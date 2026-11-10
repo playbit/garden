@@ -738,7 +738,7 @@ static void feed(const uint8_t* b, uint32_t n) {
 
 static void boot_message(const struct sys_event* e) {
     struct sys_boot_message m;
-    EXPECT(e->size == sizeof m, "a message on the boot endpoint that is sv's");
+    EXPECT(e->size == sizeof m, "a message on the boot endpoint that is init's");
     memcpy(&m, e->payload, sizeof m);
     switch (m.kind) {
         case SYS_BOOT_PEER:

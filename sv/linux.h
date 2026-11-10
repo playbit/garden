@@ -17,6 +17,7 @@
 #define LINUX_NR_mount                  40
 #define LINUX_NR_openat                 56
 #define LINUX_NR_close                  57
+#define LINUX_NR_lseek                  62
 #define LINUX_NR_read                   63
 #define LINUX_NR_write                  64
 #define LINUX_NR_pread64                67
@@ -63,7 +64,10 @@
 #define LINUX_EPOLLIN         1               /* <linux/eventpoll.h>: readable */
 #define LINUX_EPOLLOUT        4               /* <linux/eventpoll.h>: writable */
 #define LINUX_TFD_CLOEXEC     LINUX_O_CLOEXEC /* <linux/timerfd.h> */
+#define LINUX_SCHED_OTHER     0               /* <linux/sched.h>: the default policy */
 #define LINUX_SCHED_FIFO      1               /* <linux/sched.h>: first in, first out, real time */
+#define LINUX_SEEK_SET        0               /* <linux/fs.h> */
+#define LINUX_SEEK_END        2               /* <linux/fs.h> */
 #define LINUX_FUTEX_WAIT      0               /* <linux/futex.h> */
 #define LINUX_FUTEX_WAKE      1               /* <linux/futex.h> */
 #define LINUX_FUTEX_PRIVATE   128   /* <linux/futex.h>: FUTEX_PRIVATE_FLAG, this process only */
@@ -161,6 +165,10 @@ static inline int64_t linux_openat_create(const char* path, int64_t mode) {
 
 static inline int64_t linux_close(int64_t fd) {
     return linux_call6(LINUX_NR_close, fd, 0, 0, 0, 0, 0);
+}
+
+static inline int64_t linux_lseek(int64_t fd, int64_t offset, int32_t whence) {
+    return linux_call6(LINUX_NR_lseek, fd, offset, whence, 0, 0, 0);
 }
 
 static inline int64_t linux_read(int64_t fd, void* buf, uint64_t n) {
