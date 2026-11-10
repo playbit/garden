@@ -127,8 +127,13 @@ const struct sys_event* cell_event_wait(void);
  * heap's root is recorded once. cell_palloc: size bytes of zeroed heap,
  * 16-byte aligned, growing the space by a block when it is full; nothing
  * is freed. Cells that share a heap may start, allocate and record a root
- * at once; what they do to the records is theirs to order. A commit of
- * the heap's handle makes what was written durable (cell_commit). */
+ * at once, as long as none grows the heap: a cell has the blocks mapped
+ * that the heap had when it started and those it grew the heap by itself.
+ * When another has allocated past them, the cell ends: at an assertion
+ * when it starts, allocates or asks for a root that starts there, at a data
+ * abort when it follows a record's pointer there. What the cells do to
+ * the records is theirs to order. A commit of the heap's handle makes
+ * what was written durable (cell_commit). */
 void* cell_root(void);
 void* cell_set_root(void* p);
 void* cell_palloc(uint64_t size);

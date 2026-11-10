@@ -14,8 +14,13 @@
  * What is left to the single-writer convention of docs/m2.md 1: the
  * records, which are the app's, and growing the heap. A cell maps the
  * blocks the heap had when it started and the ones it grows the heap by
- * itself; when another cell has grown the heap and allocated there,
- * cell_palloc's assertion on used ends this one. */
+ * itself. When another cell has grown the heap and allocated there, used
+ * is past what this cell has mapped, and an assertion ends this cell: on
+ * used in cell_palloc at its next allocation, or in header_check when the
+ * other cell grew the heap while this one was starting, and in cell_root
+ * when the root starts there. A pointer that leads there, a record's or
+ * the root's own when the record reaches past the mapped blocks, is not
+ * the runtime's to check: following it is a data abort. */
 #include "cell/cell.h"
 
 #define HEAP_MAGIC   SYS_U64(0x504145484E445247) /* "GRDNHEAP" read little-endian */
@@ -48,7 +53,12 @@ static void map_blocks(uint64_t first, uint64_t count) {
 }
 
 /* A header word as it is now. An atomic load: the loads of two words stay
- * in the order written here, against another cell's stores to them. */
+ * in the order written here, against another cell's stores to them, and a
+ * word is read whole. Whole with one exception, which is sv's: a load that
+ * exits because another cell's commit is remapping this cell's window is
+ * completed by sv from the block's pages a byte at a time (sv/space.c,
+ * space_load), and can see part of a store that another cell makes to
+ * the word at that moment, the committing cell too. */
 static uint64_t load(const uint64_t* word) {
     return __atomic_load_n(word, __ATOMIC_SEQ_CST);
 }
@@ -59,50 +69,64 @@ static int swap(uint64_t* word, uint64_t from, uint64_t to) {
     return __atomic_compare_exchange_n(word, &from, to, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
 }
 
-/* A header of zeros is a new heap, since a block never written reads as
- * zero, and the runtime writes it: the magic first, then the version, then
- * used. Two cells that start on a new heap at once both come here; a word
- * one of them finds zero the other may have written by the time it swaps,
- * and then it leaves the word alone, so used, which the other may have
- * allocated from already, is never set back. A word that is not zero is
- * not touched, so a heap that has its header is not written at all.
- *
- * The words after the magic are read before it. When this cell's swap is
- * the one that wrote the magic, no cell had written a word after it at
- * that read, every cell writing the magic first: what was read is what the
- * store held, and anything but zeros there is not a new heap. */
-static void header_write(void) {
-    uint64_t version = load(&heap->version);
-    uint64_t used = load(&heap->used);
-    uint64_t root = load(&heap->root);
-    if (load(&heap->magic) == 0 && swap(&heap->magic, 0, HEAP_MAGIC)) {
-        cell_assert((version | used | root) == 0);
+/* The header's words as this cell reads them now, in the reverse of the
+ * order in which they are first written, which is what header_check
+ * relies on: every cell writes the magic first, then the version, then
+ * used, and records a root only after it has allocated. The reserved
+ * words are never written. */
+static void header_load(struct heap_header* h) {
+    h->root = load(&heap->root);
+    h->used = load(&heap->used);
+    h->version = load(&heap->version);
+    h->magic = load(&heap->magic);
+    for (uint32_t i = 0; i < 4; i++) {
+        h->reserved[i] = load(&heap->reserved[i]);
     }
-    /* Before a word of a space that is no heap is written. */
-    cell_assert(load(&heap->magic) == HEAP_MAGIC);
-    /* A swap that returns 0 found the other cell's word, which header_check reads. */
-    if (version == 0) {
+}
+
+/* What a heap's header may hold while cells start on it. A word that
+ * reads zero had not been written at its load, so neither had the words
+ * written after it, which were loaded before it: the header is the first
+ * words of magic, version, used and root, in that order, and zeros after
+ * them. All zeros is a new heap, since a block never written reads as
+ * zero. A root is below used, which was loaded after it and only grows.
+ * Anything else is not a heap of this version. */
+static void header_check(const struct heap_header* h) {
+    cell_assert((h->reserved[0] | h->reserved[1] | h->reserved[2] | h->reserved[3]) == 0);
+    cell_assert(h->magic == HEAP_MAGIC || (h->magic | h->version) == 0);
+    cell_assert(h->version == HEAP_VERSION || (h->version | h->used) == 0);
+    if (h->used == 0) {
+        cell_assert(h->root == 0);
+        return;
+    }
+    cell_assert(h->used >= sizeof *heap && h->used % 16 == 0);
+    cell_assert(h->used <= heap_blocks * SYS_BLOCK_SIZE);
+    cell_assert(h->root == 0 || (h->root >= sizeof *heap && h->root < h->used));
+}
+
+/* Writes the words of the header that h read as zero. Two cells that start
+ * on a new heap at once both come here; a word one of them read as zero
+ * the other may have written by the time it swaps, and then the swap
+ * returns 0 and leaves the word alone, so used, which the other may have
+ * allocated from already, is never set back. A word that is not zero is
+ * not touched: a heap that has its header is not written at all. */
+static void header_write(const struct heap_header* h) {
+    if (h->magic == 0) {
+        (void)swap(&heap->magic, 0, HEAP_MAGIC);
+    }
+    if (h->version == 0) {
         (void)swap(&heap->version, 0, HEAP_VERSION);
     }
-    if (used == 0) {
+    if (h->used == 0) {
         (void)swap(&heap->used, 0, sizeof *heap);
     }
 }
 
-/* The header as every cell on the heap must find it, whoever wrote it. */
-static void header_check(void) {
-    cell_assert(load(&heap->magic) == HEAP_MAGIC);
-    cell_assert(load(&heap->version) == HEAP_VERSION);
-    /* The root before used, which only grows: a root is below any later used. */
-    uint64_t root = load(&heap->root);
-    uint64_t used = load(&heap->used);
-    cell_assert(used >= sizeof *heap && used % 16 == 0);
-    cell_assert(used <= heap_blocks * SYS_BLOCK_SIZE);
-    cell_assert(root == 0 || (root >= sizeof *heap && root < used));
-}
-
 /* Called from cell_init with boot->heap. Block 0's report says how many
- * blocks the heap has; the rest follow. */
+ * blocks the heap has; the rest follow. The header is checked before a
+ * word of it is written, so that a space that is not a heap of this
+ * version is refused as it was found, and again once every word is there,
+ * this cell's or another's. */
 void cell_heap_init(int64_t handle) {
     cell_assert(handle > 0 && cell_heap == 0);
     cell_heap = handle;
@@ -112,16 +136,25 @@ void cell_heap_init(int64_t handle) {
     if (heap_blocks > 1) {
         map_blocks(1, heap_blocks - 1);
     }
-    header_write();
-    header_check();
+    struct heap_header h;
+    header_load(&h);
+    header_check(&h);
+    header_write(&h);
+    header_load(&h);
+    cell_assert(h.magic == HEAP_MAGIC && h.version == HEAP_VERSION && h.used != 0);
+    header_check(&h);
 }
 
+/* The root record, which starts in the blocks mapped here: one that
+ * another cell recorded in a block it grew the heap by is not this cell's
+ * to follow. The runtime does not know where the record ends. */
 void* cell_root(void) {
     uint64_t root = load(&heap->root);
     if (root == 0) {
         return NULL;
     }
     cell_assert(root >= sizeof *heap && root < load(&heap->used));
+    cell_assert(root < heap_blocks * SYS_BLOCK_SIZE);
     return (uint8_t*)SYS_HEAP_VA + root;
 }
 

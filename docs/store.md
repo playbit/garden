@@ -212,16 +212,20 @@ by the cell runtime, not by `sv`:
 |---|---|---|---|
 | 0 | 8 | magic | the bytes `GRDNHEAP`, which is the integer `0x504145484E445247` |
 | 8 | 8 | version | 1 |
-| 16 | 8 | used | the next free offset from the heap's base, at least 64 |
-| 24 | 8 | root | the root record's offset from the base, 0 for none |
+| 16 | 8 | used | the next free offset from the heap's base: at least 64, a multiple of 16, at most the space's size |
+| 24 | 8 | root | the root record's offset from the base, at least 64 and below used; 0 for none |
 | 32 | 32 | | zero |
 
 A block never written reads as zero, so a new heap's header is all zeros
 and the first cells on the heap write it. Cells that share a heap write
 these words at the same time, so each is written only by compare-and-swap
 from the value read: magic, version and root once, from zero, and `used`
-only upward. A word that is zero beside a magic that is set is one a cell
-has not written yet, and the next cell to start on the heap writes it.
+only upward. They are first written in the order magic, version, `used`,
+root, so a header that cells are still starting on holds the first of
+them and zeros after: the next cell to start on the heap writes
+whichever of magic, version and `used` are zero. A header that is
+anything else, or whose words are not as the table says, is not a heap
+of this version, and no cell writes a word of it.
 
 ## The key-value store
 
