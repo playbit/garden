@@ -54,8 +54,22 @@ statement boundaries with two-space indentation.
   "at"`), so that the reader knows the word is taken.
 - Literals: integers and decimals with no suffix, typed by context, so a
   float written `0` is fine; `"..."` is an `arr byte`; `true`, `false`.
-- Comments: `-- ...` to end of line (so `a - -b` needs its space). In the
-  store a comment is a field of the definition it precedes.
+- Comments: `-- ...` to end of line (so `a - -b` needs its space). There
+  is no block form: every line of a comment says that it is one, in a diff
+  or a search hit as in the whole unit, and no text needs escaping to be
+  one.
+  - A comment belongs to a definition: the one that follows it, the one it
+    is written inside, or the one whose `;` is on its line. Comments after
+    the last definition are the unit's.
+  - A definition's comment is one text, and in the store a field of the
+    definition. A line of it is what follows the `--`, without the spaces
+    and tabs at either end; the lines are joined by newlines in the order
+    written; a bare `--` is an empty line, which is how a paragraph ends.
+  - The renderer prints the text above the definition, each line as `-- `
+    and the line, and the unit's after the last definition. So a comment
+    written beside a statement moves above its definition, indentation
+    after the `--` is not kept, and a blank line between two comments is
+    not part of the text: the paragraphs it parted are printed as one.
 - Names: one word where possible. The standard library's are.
 
 ### Types
