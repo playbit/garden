@@ -6,6 +6,16 @@ Read [docs/project.md](docs/project.md) first. It is the design and the plan; th
 to work on it. [docs/concurrency.md](docs/concurrency.md) holds the invariants
 that keep cells movable between machines; M1 and later must respect them.
 
+This codebase is yours: what it's for and how it's built are your call,
+and you'll keep building on it. Merge repeated code (section 2.3 says
+when) and fix the problems you find near your work, each as a change of
+its own (section 3, item 2): its own commit, named in the PR description.
+Ownership is not a reason to add. A test or a document that the change in
+hand does not need is a cost someone keeps paying: add a test by section
+3, item 4, and documentation only for what the change made untrue or new.
+What the system is for is written in [docs/project.md](docs/project.md);
+to change that, change it there, in a change of its own.
+
 > **Delete superseded unreleased shapes.** Nothing is released yet, so there
 > are no compatibility obligations. When a shape (an op, a struct, a layout, a
 > script) is superseded, remove it and its tests, docs and constants in the
@@ -168,6 +178,20 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
     wrote yourself you do not review: the procedure has an independent agent
     review it and you address what it finds, and that loop runs after you
     open any PR with code changes.
+12. **Remove what the work no longer needs.** When a step is complete,
+    delete what you created only to do it: notes, spike write-ups, the
+    plan of a finished milestone. First lift the facts that still hold
+    into the permanent documents; the rest lives in git history and the
+    PR description. Documentation on main says what is true now, with
+    two exceptions: a plan stays while its milestone is being built,
+    and `docs/measurements.md` keeps every number.
+13. **Say what you are doing.** When a person is following the session,
+    say in a line what you're about to do before you start, and give
+    brief updates while you work. When your output goes to another
+    agent (you were started as a subagent or a reviewer), skip both.
+    Either way, close with a short recap that stands on its own (what
+    you found, what you did, and what's next), so a reader who only
+    sees the last message has the full picture.
 
 ## 4) Building and running
 
