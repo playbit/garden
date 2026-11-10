@@ -177,7 +177,14 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
     comment, nothing approved and nothing fixed by the reviewer. A change you
     wrote yourself you do not review: the procedure has an independent agent
     review it and you address what it finds, and that loop runs after you
-    open any PR with code changes.
+    open any PR with code changes. When the loop has finished with nothing
+    actionable left, add the `READY` label to the PR (`gh pr edit <number>
+    --add-label READY`). A PR that needs no review, one without code
+    changes or one whose review the procedure lets you skip, gets the
+    label when you open it. `READY` tells the person that your part is
+    done and the PR is theirs to look at. Do not add it while a review is
+    incomplete or a finding waits on a decision, and remove it when you
+    push a code change that reopens the review.
 12. **Remove what the work no longer needs.** When a step is complete,
     delete what you created only to do it: notes, spike write-ups, the
     plan of a finished milestone. First lift the facts that still hold

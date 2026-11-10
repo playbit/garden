@@ -189,6 +189,8 @@ flowchart TD
   F -- no --> G[Report in the PR description: head, reviewer, findings, gaps]
   F -- yes --> H[Fix in scope, build, run, push]
   H --> D
+  C --> R[Add the READY label]
+  G --> R
 ```
 
 ### Decide whether review can be skipped
@@ -246,3 +248,13 @@ head. The PR description ends with a "Review" section: the reviewed head, the
 reviewer (tool, model, effort), each finding and what became of it, the
 validation that ran, and what remained unchecked; the chat URI stays, as
 AGENTS.md 3.6 asks.
+
+### Mark the PR ready
+
+When nothing actionable remains and the "Review" section is written, add the
+`READY` label to the PR: `gh pr edit <number> --add-label READY`. A PR whose
+review was skipped as trivial, and one without code changes, gets the label
+when it is opened. A review that is incomplete, or that has a finding waiting
+on a person's decision, does not get it. A code change pushed after the label
+reopens the review: remove the label (`--remove-label READY`) until the new
+head is reviewed.
