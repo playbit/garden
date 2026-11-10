@@ -96,7 +96,18 @@ class Pipe : public dawn::wire::CommandSerializer {
 
 }  // namespace
 
-int garden_dawn_selftest(int null_backend, const char* trace_path) {
+// A surface of the native instance's from a CAMetalLayer, which Dawn owns
+// from here: it sets the layer's device, format and size when the surface
+// is configured, and takes and presents its drawables.
+static WGPUSurface surface_of_layer(WGPUInstance instance, void* layer) {
+    WGPUSurfaceSourceMetalLayer source = WGPU_SURFACE_SOURCE_METAL_LAYER_INIT;
+    source.layer = layer;
+    WGPUSurfaceDescriptor desc = WGPU_SURFACE_DESCRIPTOR_INIT;
+    desc.nextInChain = &source.chain;
+    return dawn::native::GetProcs().instanceCreateSurface(instance, &desc);
+}
+
+int garden_dawn_selftest(int null_backend, const char* trace_path, void* layer) {
     auto t_all = std::chrono::steady_clock::now();
     const DawnProcTable& native = dawn::native::GetProcs();
 
@@ -167,15 +178,44 @@ int garden_dawn_selftest(int null_backend, const char* trace_path) {
         return 1;
     };
 
-    // The one object both sides agree on before any command.
-    auto reserved = client->ReserveInstance();
-    int  ok = 0;
+    // The one object both sides agree on before any command; with a layer,
+    // the surface is a second: the client reserves a handle for it, saying
+    // what it can be configured with, and the server is given the real one.
+    auto        reserved = client->ReserveInstance();
+    int         ok = 0;
+    WGPUSurface surface = nullptr;
     if (!server->InjectInstance(instance->Get(), reserved.handle)) {
         fprintf(stderr, "vzrun: dawn: cannot inject the instance\n");
-    } else {
+    } else if (layer == nullptr) {
         ok = garden_dawn_client_test(reserved.instance, pump, &wires, null_backend);
         if (!pump(&wires)) {
             ok = 0;
+        }
+    } else {
+        WGPUTextureFormat      format = WGPUTextureFormat_BGRA8Unorm;
+        WGPUPresentMode        mode = WGPUPresentMode_Fifo;
+        WGPUCompositeAlphaMode alpha = WGPUCompositeAlphaMode_Opaque;
+        WGPUSurfaceCapabilities caps = WGPU_SURFACE_CAPABILITIES_INIT;
+        caps.usages = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
+        caps.formatCount = 1;
+        caps.formats = &format;
+        caps.presentModeCount = 1;
+        caps.presentModes = &mode;
+        caps.alphaModeCount = 1;
+        caps.alphaModes = &alpha;
+        auto wired = client->ReserveSurface(reserved.instance, &caps);
+        surface = surface_of_layer(instance->Get(), layer);
+        if (surface == nullptr || !server->InjectSurface(surface, wired.handle, wired.instanceHandle))
+        {
+            fprintf(stderr, "vzrun: dawn: cannot make or inject the surface\n");
+        } else {
+            fprintf(stderr, "vzrun: dawn: the surface is {%u, %u} of the instance {%u, %u}\n",
+                    wired.handle.id, wired.handle.generation, wired.instanceHandle.id,
+                    wired.instanceHandle.generation);
+            ok = garden_dawn_surface_test(reserved.instance, wired.surface, 1280, 800, pump, &wires);
+            if (!pump(&wires)) {
+                ok = 0;
+            }
         }
     }
     fprintf(stderr,
@@ -189,6 +229,9 @@ int garden_dawn_selftest(int null_backend, const char* trace_path) {
     server.reset();
     client->Disconnect();
     client.reset();
+    if (surface != nullptr) {
+        native.surfaceRelease(surface);
+    }
     if (trace != nullptr && (fclose(trace) != 0 || toServer->traceFailed)) {
         fprintf(stderr, "vzrun: dawn: the trace %s was not written whole\n", trace_path);
         ok = 0;
@@ -259,6 +302,15 @@ struct Stream {
 dawn::native::Instance* gInstance = nullptr;
 Stream*                 gStreams = nullptr; // GPU_STREAMS_MAX of them, from the first open
 
+// The window's surface (garden_gpu_display): the layer and what Swift said
+// of it, the surface Dawn made of it at the first stream that asked, and
+// the stream that has it, or 0.
+void*       gLayer = nullptr;
+uint32_t    gWidth, gHeight, gPeriod;
+void        (*gShown)(int) = nullptr;
+WGPUSurface gSurface = nullptr;
+uint32_t    gSurfaceOwner = 0;
+
 Stream* stream_at(uint32_t stream) {
     if (stream < 1 || stream > GPU_STREAMS_MAX || gStreams == nullptr) {
         return nullptr;
@@ -270,15 +322,38 @@ void drop(Stream* s) {
     s->out->Discard();
     s->server.reset();
     s->out.reset();
+    if (gSurfaceOwner == static_cast<uint32_t>(s - gStreams) + 1) {
+        // Its device went with its server: the surface is nobody's, and the
+        // next stream that asks configures it anew.
+        dawn::native::GetProcs().surfaceUnconfigure(gSurface);
+        gSurfaceOwner = 0;
+        gShown(0);
+    }
 }
 
 }  // namespace
 
+void garden_gpu_display(void* layer,
+                        uint32_t width,
+                        uint32_t height,
+                        uint32_t period_ns,
+                        void (*shown)(int)) {
+    gLayer = layer;
+    gWidth = width;
+    gHeight = height;
+    gPeriod = period_ns;
+    gShown = shown;
+}
+
 int garden_gpu_open(uint32_t stream,
                     uint32_t instance_id,
                     uint32_t instance_generation,
+                    uint32_t surface_id,
+                    uint32_t surface_generation,
                     garden_gpu_emit emit,
-                    void* ctx) {
+                    void* ctx,
+                    uint32_t surface[3]) {
+    surface[0] = surface[1] = surface[2] = 0;
     if (gInstance == nullptr) {
         auto t0 = std::chrono::steady_clock::now();
         auto instance = std::make_unique<dawn::native::Instance>();
@@ -311,6 +386,38 @@ int garden_gpu_open(uint32_t stream,
     if (!s->server->InjectInstance(gInstance->Get(), {instance_id, instance_generation})) {
         drop(s);
         return GPU_GONE_WIRE;
+    }
+    if (surface_id != 0 && gLayer != nullptr && gSurfaceOwner == 0) {
+        if (gSurface == nullptr) {
+            gSurface = surface_of_layer(gInstance->Get(), gLayer);
+        }
+        if (gSurface == nullptr) {
+            fprintf(stderr, "vzrun: gpu: Dawn made no surface of the window's layer\n");
+            drop(s);
+            return GPU_GONE_NO_SERVICE;
+        }
+        if (!s->server->InjectSurface(gSurface, {surface_id, surface_generation},
+                                      {instance_id, instance_generation})) {
+            drop(s);
+            return GPU_GONE_WIRE;
+        }
+        gSurfaceOwner = stream;
+        surface[0] = gWidth;
+        surface[1] = gHeight;
+        surface[2] = gPeriod;
+        gShown(1);
+    }
+    return 0;
+}
+
+int garden_gpu_vsync(uint32_t stream) {
+    Stream* s = stream_at(stream);
+    if (s == nullptr || s->server == nullptr) {
+        return GPU_GONE_NO_STREAM;
+    }
+    if (gLayer == nullptr) {
+        drop(s);
+        return GPU_GONE_NO_SERVICE;
     }
     return 0;
 }

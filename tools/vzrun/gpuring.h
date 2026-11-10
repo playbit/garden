@@ -16,5 +16,10 @@ int gpuring_read_setup(int in_fd, uint64_t address[GPURING_PIECES]);
 // knocks, and answers frames until the port closes or the ring's use ends.
 // in_fd and out_fd are the GPU port's pipes.
 void gpuring_serve(uint8_t* piece[GPURING_PIECES], int in_fd, int out_fd);
+// A tick of the screen, on vzrun's main thread: count is the screen's
+// refreshes so far, which grows by more than one when the display link
+// skipped some. The ring's thread is woken when a stream waits for a tick
+// (docs/m7.md 6).
+void gpuring_tick(uint64_t count);
 
 #endif

@@ -15,6 +15,8 @@
 #include "gpuring.h"
 
 #include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -108,23 +110,78 @@ static int put_frame(
     return 0;
 }
 
+// The screen's ticks (docs/m7.md 6). gpuring_tick is told their count, on
+// vzrun's main thread; the ring's thread answers the streams that asked
+// for the next one. When it sleeps with such a stream, it sets tick_wake
+// first and looks at the count once more, and the tick that finds the flag
+// set takes it and writes a byte into a pipe of this file's own, which the
+// thread sleeps on beside the port's: one byte a sleep, however many ticks
+// pass. The store and the exchange are sequentially consistent on both
+// sides, as the ring's are. The pipe is not the port's, which the guest
+// fills, and its write end does not block: nothing the cell does can hold
+// vzrun's main thread here.
+static uint64_t ticks;
+static uint32_t tick_wake;
+static int      wake_pipe[2] = { -1, -1 };
+
+void gpuring_tick(uint64_t count) {
+    if (count <= __atomic_load_n(&ticks, __ATOMIC_SEQ_CST)) {
+        return; // only this thread writes it: no tick since the last told
+    }
+    __atomic_store_n(&ticks, count, __ATOMIC_SEQ_CST);
+    if (__atomic_exchange_n(&tick_wake, 0, __ATOMIC_SEQ_CST) != 0) {
+        uint8_t one = 1;
+        (void)write(__atomic_load_n(&wake_pipe[1], __ATOMIC_SEQ_CST), &one, 1);
+    }
+}
+
+// What the streams' servers write back with, and the streams that wait for
+// a tick: the ring, why it failed once it has, GPU_BAD or PIPE_FAILED,
+// after which nothing more is put, and for each stream that asked for the
+// next tick the count it asked at.
+struct serve {
+    struct gpu_ring* ring;
+    uint8_t*         to_cell;
+    int              out_fd;
+    int              failed;
+    uint8_t          vsync[GPU_STREAMS_MAX];
+    uint64_t         vsync_after[GPU_STREAMS_MAX];
+    uint32_t         vsyncs; // how many of them
+};
+
+// Has a tick come that a stream waits for?
+static int tick_due(const struct serve* s) {
+    uint64_t now = __atomic_load_n(&ticks, __ATOMIC_SEQ_CST);
+    for (uint32_t k = 0; k < GPU_STREAMS_MAX; k++) {
+        if (s->vsync[k] && now > s->vsync_after[k]) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 // Waits for a frame toward the host: spins GPU_SPIN_NS, then sleeps on the
-// port until the cell knocks. 1 with the frame, GPU_BAD when the cell's
-// index or frame is not one, PIPE_FAILED. vzrun holds both ends of the
-// pipe, so no end of file comes: the thread that waits here ends when
-// vzrun does.
+// port until the cell knocks, or a tick comes that a stream waits for. 1
+// with the frame, GPU_BAD when the cell's index or frame is not one,
+// PIPE_FAILED, or TICK. vzrun holds both ends of the pipe, so no end of
+// file comes: the thread that waits here ends when vzrun does.
+#define TICK 2
 static int take_frame(
-    struct gpu_ring*  ring,
-    const uint8_t*    q,
-    int               in_fd,
-    struct gpu_frame* f,
-    void*             payload,
-    uint32_t          max) {
-    uint64_t start = now_ns();
+    const struct serve* s,
+    const uint8_t*      q,
+    int                 in_fd,
+    struct gpu_frame*   f,
+    void*               payload,
+    uint32_t            max) {
+    struct gpu_ring* ring = s->ring;
+    uint64_t         start = now_ns();
     for (;;) {
         int r = gpu_get(q, &ring->to_host, f, payload, max);
         if (r != 0) {
             return r;
+        }
+        if (s->vsyncs != 0 && tick_due(s)) {
+            return TICK;
         }
         if (now_ns() - start < GPU_SPIN_NS) {
             continue;
@@ -132,15 +189,37 @@ static int take_frame(
         if (!gpu_sleep(&ring->to_host)) {
             continue; // a frame arrived as we set the flag
         }
-        uint8_t knocks[64];
-        ssize_t n = read(in_fd, knocks, sizeof knocks); // any bytes: a knock says only "look"
-        if (n < 0 && errno == EINTR) {
+        if (s->vsyncs != 0) {
+            __atomic_store_n(&tick_wake, 1, __ATOMIC_SEQ_CST);
+            if (tick_due(s)) { // it came as we set the flag
+                (void)__atomic_exchange_n(&tick_wake, 0, __ATOMIC_SEQ_CST);
+                gpu_wake(&ring->to_host);
+                return TICK;
+            }
+        }
+        // Asleep until the cell knocks on the port or a tick writes its
+        // byte: whichever pipe has bytes is emptied of what is there, since
+        // a byte says only "look".
+        struct pollfd on[2] = {
+            { .fd = in_fd, .events = POLLIN }, { .fd = wake_pipe[0], .events = POLLIN }
+        };
+        int ready = poll(on, 2, -1);
+        (void)__atomic_exchange_n(&tick_wake, 0, __ATOMIC_SEQ_CST);
+        gpu_wake(&ring->to_host); // a knock may be an old one, with the flag still ours
+        if (ready < 0 && errno == EINTR) {
             continue;
         }
-        if (n <= 0) {
-            return PIPE_FAILED;
+        uint8_t bytes[64];
+        for (int i = 0; i < 2; i++) {
+            if (ready > 0 && (on[i].revents & POLLIN) != 0
+                && read(on[i].fd, bytes, sizeof bytes) > 0)
+            {
+                continue;
+            }
+            if (ready < 0 || on[i].revents != 0) { // an error, a hang-up, or a read that failed
+                return PIPE_FAILED;
+            }
         }
-        gpu_wake(&ring->to_host); // the knock may be an old one, with the flag still ours
         start = now_ns();
     }
 }
@@ -160,15 +239,6 @@ static void close_ring(struct gpu_ring* ring, uint8_t* to_cell, int out_fd, uint
     (void)put_frame(ring, to_cell, out_fd, &answer, &gone, 0);
 }
 
-// What the streams' servers write back with: the ring, and why it failed
-// once it has, GPU_BAD or PIPE_FAILED, after which nothing more is put.
-struct serve {
-    struct gpu_ring* ring;
-    uint8_t*         to_cell;
-    int              out_fd;
-    int              failed;
-};
-
 // A frame toward the cell, waiting for room: 0, or not 0 once the ring
 // has failed.
 static int emit_frame(struct serve* s, const struct gpu_frame* f, const void* payload) {
@@ -184,6 +254,14 @@ static int emit(void* ctx, uint32_t stream, const void* bytes, uint32_t size) {
     return emit_frame(ctx, &f, bytes);
 }
 
+// A stream waits for no tick any more: it was told, or it is over.
+static void vsync_clear(struct serve* s, uint32_t stream) {
+    if (stream >= 1 && stream <= GPU_STREAMS_MAX && s->vsync[stream - 1]) {
+        s->vsync[stream - 1] = 0;
+        s->vsyncs--;
+    }
+}
+
 // One frame of the cell's to the streams: 0, or the GPU_GONE_* reason to
 // answer the stream with, or GPU_BAD for a frame that is not one, which
 // ends the ring's use.
@@ -193,21 +271,68 @@ static int serve_frame(struct serve* s, const struct gpu_frame* f, const uint8_t
     }
     switch (f->kind) {
         case GPU_OPEN: {
-            struct gpu_open open;
+            struct gpu_open    open;
+            struct gpu_surface surface = { 0 };
+            uint32_t           given[3];
             if (f->size != sizeof open) {
                 return GPU_BAD;
             }
             memcpy(&open, payload, sizeof open);
-            return garden_gpu_open(f->stream, open.instance_id, open.instance_generation, emit, s);
+            int r = garden_gpu_open(
+                f->stream,
+                open.instance_id,
+                open.instance_generation,
+                open.surface_id,
+                open.surface_generation,
+                emit,
+                s,
+                given);
+            if (r == 0) { // the answer: what the stream has to draw on
+                struct gpu_frame answer = {
+                    .size = sizeof surface, .kind = GPU_OPEN, .stream = f->stream
+                };
+                surface.width = given[0];
+                surface.height = given[1];
+                surface.period_ns = given[2];
+                (void)emit_frame(s, &answer, &surface);
+            }
+            return r;
         }
         case GPU_WIRE: return garden_gpu_wire(f->stream, payload, f->size);
         case GPU_CLOSE:
             if (f->size != 0) {
                 return GPU_BAD;
             }
+            vsync_clear(s, f->stream);
             garden_gpu_close(f->stream);
             return 0;
+        case GPU_VSYNC: {
+            if (f->size != 0) {
+                return GPU_BAD;
+            }
+            int r = garden_gpu_vsync(f->stream);
+            if (r == 0 && !s->vsync[f->stream - 1]) { // an open stream's number is in range
+                s->vsync[f->stream - 1] = 1;
+                s->vsync_after[f->stream - 1] = __atomic_load_n(&ticks, __ATOMIC_SEQ_CST);
+                s->vsyncs++;
+            }
+            return r;
+        }
         default: return GPU_BAD;
+    }
+}
+
+// A tick came: every stream that asked before it is told its count.
+static void serve_tick(struct serve* s) {
+    struct gpu_vsync v = { .tick = __atomic_load_n(&ticks, __ATOMIC_SEQ_CST) };
+    for (uint32_t k = 0; k < GPU_STREAMS_MAX; k++) {
+        if (s->vsync[k] && v.tick > s->vsync_after[k]) {
+            struct gpu_frame f = {
+                .size = sizeof v, .kind = GPU_VSYNC, .stream = (uint16_t)(k + 1)
+            };
+            vsync_clear(s, k + 1);
+            (void)emit_frame(s, &f, &v);
+        }
     }
 }
 
@@ -221,8 +346,11 @@ static void serve_frames(struct serve* s, const uint8_t* to_host, int in_fd) {
 
     for (;;) {
         struct gpu_frame f;
-        int              r = take_frame(s->ring, to_host, in_fd, &f, payload, sizeof payload);
-        if (r == 1) {
+        int              r = take_frame(s, to_host, in_fd, &f, payload, sizeof payload);
+        if (r == TICK) {
+            serve_tick(s);
+            r = 0;
+        } else if (r == 1) {
             frames++;
             r = serve_frame(s, &f, payload);
             if (r > 0) { // the stream's answer: it is over, or never was
@@ -235,24 +363,26 @@ static void serve_frames(struct serve* s, const uint8_t* to_host, int in_fd) {
                         stderr,
                         "vzrun: gpu: stream %u is over: %s\n",
                         f.stream,
-                        r == GPU_GONE_WIRE ? "its wire server refused the client's bytes"
-                        : r == GPU_GONE_PROTOCOL
-                            ? "opened while open"
-                            : "no wire server to be had");
+                        r == GPU_GONE_WIRE       ? "its wire server refused the client's bytes"
+                        : r == GPU_GONE_PROTOCOL ? "opened while open"
+                        : f.kind == GPU_VSYNC
+                            ? "it asked for a tick, and there is no screen"
+                            : "no wire server or no surface to be had");
                 }
+                vsync_clear(s, f.stream);
                 (void)emit_frame(s, &answer, &gone);
                 r = 0;
             }
-            if (r == 0) {
-                // Dawn's events after every frame: the callbacks a command
-                // made due are written, and every stream's bytes go out.
-                // Work whose end no frame announces (a map, a submit's
-                // completion) is looked at again only at the next frame:
-                // the step whose client waits for such work adds the look
-                // in between (docs/m7.md 6).
-                garden_gpu_events();
-                r = s->failed;
-            }
+        }
+        if (r == 0) {
+            // Dawn's events after every frame and every tick a stream
+            // waited for: the callbacks that are due are written, and
+            // every stream's bytes go out. Work whose end no frame
+            // announces (a map, a submit's completion) is looked at again
+            // only then: the step whose client waits for such work with
+            // no tick to wait for adds the look in between (docs/m7.md 6).
+            garden_gpu_events();
+            r = s->failed;
         }
         if (r == PIPE_FAILED) {
             fprintf(stderr, "vzrun: gpu: the GPU port's pipe failed: the ring is served no more\n");
@@ -266,8 +396,18 @@ static void serve_frames(struct serve* s, const uint8_t* to_host, int in_fd) {
 }
 
 void gpuring_serve(uint8_t* piece[GPURING_PIECES], int in_fd, int out_fd) {
-    struct gpu_ring* ring = (struct gpu_ring*)piece[0];
-    struct serve     s = { .ring = ring, .to_cell = piece[2], .out_fd = out_fd, .failed = 0 };
+    struct gpu_ring*    ring = (struct gpu_ring*)piece[0];
+    static struct serve s; // zeroed: no stream waits for a tick
+    int                 made[2];
+    s.ring = ring;
+    s.to_cell = piece[2];
+    s.out_fd = out_fd;
+    if (pipe(made) != 0 || fcntl(made[1], F_SETFL, O_NONBLOCK) != 0) {
+        fprintf(stderr, "vzrun: gpu: no pipe for the ticks: the ring is not served\n");
+        return;
+    }
+    wake_pipe[0] = made[0];
+    __atomic_store_n(&wake_pipe[1], made[1], __ATOMIC_SEQ_CST);
 
     // The hello, its magic last, then the knock that says it is there.
     ring->hello.version = GPU_VERSION;

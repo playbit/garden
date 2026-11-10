@@ -43,7 +43,7 @@
 #include <stdint.h>
 
 #define GPU_MAGIC   0x55504747u /* "GGPU" */
-#define GPU_VERSION 3u          /* of this file's layout and frames */
+#define GPU_VERSION 4u          /* of this file's layout and frames */
 /* The Dawn that vzrun links, chromium/<this>: the layouts of the wire's
  * commands are that version's, so a client written against another has to
  * refuse (docs/m7.md 2, 5). deps/dawn/build.sh pins the same number, and
@@ -92,7 +92,7 @@ struct gpu_ring { /* at the start of piece 0 */
 /* A frame: this header, then size bytes, then zeros up to a multiple of 8. */
 struct gpu_frame {
     uint32_t size;   /* of the payload, at most GPU_FRAME_MAX */
-    uint16_t kind;   /* GPU_WIRE, GPU_OPEN, GPU_CLOSE, GPU_GONE */
+    uint16_t kind;   /* GPU_WIRE, GPU_OPEN, GPU_CLOSE, GPU_VSYNC, GPU_GONE */
     uint16_t stream; /* the gpu cell's number for a client, 1 to GPU_STREAMS_MAX; */
                      /* 0 for the ring itself                                    */
 };
@@ -102,24 +102,55 @@ struct gpu_frame {
  * stream that is not open the answer is GPU_GONE with GPU_GONE_NO_STREAM. */
 #define GPU_WIRE 1
 /* To vzrun: a stream begins, and a wire server is made for it. The
- * payload is a struct gpu_open. No answer when it worked; GPU_GONE with
- * GPU_GONE_NO_SERVICE when there is no server to be had, and with
+ * payload is a struct gpu_open. To the cell, in answer when it worked,
+ * with a struct gpu_surface: what the stream has to draw on. When it did
+ * not: GPU_GONE with GPU_GONE_NO_SERVICE when there is no server to be
+ * had, or no surface where the window should give one, with
+ * GPU_GONE_WIRE for handles the server refused, and with
  * GPU_GONE_PROTOCOL for a stream that is open, which ends it. */
 #define GPU_OPEN 2
 /* To vzrun: the stream's client is gone. The server and every object it
  * held go. No payload, no answer; for a stream that is not open, nothing:
  * vzrun may have ended it while the frame was on its way. */
 #define GPU_CLOSE 3
+/* To vzrun, no payload: tell this stream at the screen's next tick. To
+ * the cell, at that tick, with a struct gpu_vsync. One answer however
+ * often it was asked before the tick, so that a screen nobody draws on
+ * wakes nobody. Without a screen there is no tick: the stream ends,
+ * GPU_GONE with GPU_GONE_NO_SERVICE. */
+#define GPU_VSYNC 4
 /* To the cell: vzrun ended the stream, or with stream 0 the ring's use.
  * The payload is a struct gpu_gone. */
 #define GPU_GONE 5
 
-/* The handle the stream's client reserved for its instance, the one
- * object both sides have to agree on before any command names it: vzrun
- * injects its instance into the stream's server under it. */
+/* The handles the stream's client reserved for the objects both sides
+ * have to agree on before any command names them: its instance, under
+ * which vzrun injects its own into the stream's server, and the surface,
+ * or id 0 for a stream that asks for none. */
 struct gpu_open {
     uint32_t instance_id;
     uint32_t instance_generation;
+    uint32_t surface_id;
+    uint32_t surface_generation;
+};
+
+/* The surface a stream was given under the handle it named: the window's,
+ * which one stream has at a time, the first that asks. Its size in
+ * pixels, and the screen's period, the time from tick to tick. All zero
+ * when the stream asked for none, when there is no window, or when
+ * another stream has it: the handle then names nothing. */
+struct gpu_surface {
+    uint32_t width;
+    uint32_t height;
+    uint32_t period_ns;
+    uint32_t pad;
+};
+
+/* A tick of the screen: the screen's refreshes since vzrun started
+ * counting, so that a client sees how many went by between two ticks it
+ * asked for. */
+struct gpu_vsync {
+    uint64_t tick;
 };
 
 struct gpu_gone {
@@ -301,9 +332,11 @@ static inline void gpu_wake(struct gpu_queue* i) {
  * other's. The gpu cell makes both, so that their size is its own and not
  * a client's word: the client asks with a GPU_NOTE_QUEUE, and the answer
  * is one with two capabilities and the client's stream number, or a
- * GPU_NOTE_REFUSED. Frames are the ones above. A client sends GPU_OPEN once and then GPU_WIRE; the
- * stream field of what it sends is ignored, and the gpu cell writes the client's number in its
- * place. It is sent GPU_WIRE and, at most once, GPU_GONE, after which nothing more of its is taken.
+ * GPU_NOTE_REFUSED. Frames are the ones above. A client sends GPU_OPEN
+ * once and then GPU_WIRE and GPU_VSYNC; the stream field of what it sends
+ * is ignored, and the gpu cell writes the client's number in its place.
+ * It is sent the GPU_OPEN that answers its own, GPU_WIRE, GPU_VSYNC and,
+ * at most once, GPU_GONE, after which nothing more of its is taken.
  *
  * No index lives in that memory. A side says how far it has written its
  * own queue, and how far it has read the other's, in a GPU_NOTE_MOVED on
@@ -345,7 +378,9 @@ struct gpu_note {
 #define GPU_NOTE_TAIL (GPU_QUEUE / 4)
 
 _Static_assert(sizeof(struct gpu_queue) == 192, "three cache lines");
-_Static_assert(sizeof(struct gpu_open) == 8, "an id and a generation");
+_Static_assert(sizeof(struct gpu_open) == 16, "two handles");
+_Static_assert(sizeof(struct gpu_surface) == 16, "a size, a period and padding");
+_Static_assert(sizeof(struct gpu_vsync) == 8, "a count");
 _Static_assert(sizeof(struct gpu_note) == 16, "four words");
 _Static_assert(
     GPU_NOTE_TAIL <= GPU_QUEUE - 8 - GPU_FRAME_MAX,

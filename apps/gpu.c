@@ -1,7 +1,9 @@
 /* apps/gpu: the cell gpu= names (docs/m7.md 4; cell/gpu.h). It holds the
  * GPU ring and the GPU port's Channel, and relays: a client's frames onto
  * the ring under the client's stream number, vzrun's frames to the client
- * whose stream they name. It reads no command: what a GPU_WIRE frame holds
+ * whose stream they name: the commands of Dawn's wire, the answer to a
+ * stream's opening with the surface it was given, and the screen's ticks
+ * a client asks for. It reads no command: what a GPU_WIRE frame holds
  * is the client's and Dawn's business. So a client never learns whether
  * the GPU is behind a ring on a Mac or in the same machine.
  *
@@ -386,7 +388,8 @@ static int put_host(const struct gpu_frame* f, const void* bytes) {
 }
 
 /* One frame of a client's onto the ring, under its stream number: 1 when
- * one moved. The first has to be its GPU_OPEN, the rest GPU_WIRE. */
+ * one moved. The first has to be its GPU_OPEN, the rest GPU_WIRE or a
+ * GPU_VSYNC, which has no payload. */
 static int from_client(struct client* c) {
     struct gpu_frame f;
     int              bad;
@@ -399,7 +402,8 @@ static int from_client(struct client* c) {
         return 0;
     }
     int is_open = f.kind == GPU_OPEN && f.size == sizeof(struct gpu_open);
-    if (bad || (c->open ? f.kind != GPU_WIRE : !is_open)) {
+    int is_more = f.kind == GPU_WIRE || (f.kind == GPU_VSYNC && f.size == 0);
+    if (bad || (c->open ? !is_more : !is_open)) {
         end_stream(
             c, GPU_GONE_PROTOCOL, "a frame or an index of its client's that is not one: closed");
         return 0;
@@ -475,7 +479,10 @@ static uint32_t to_clients(void) {
         }
         const struct gpu_frame* f = &held_frame;
         int                     is_gone = f->kind == GPU_GONE && f->size == sizeof(struct gpu_gone);
-        if (f->stream == 0 || f->stream > SYS_CELLS_MAX || (f->kind != GPU_WIRE && !is_gone)) {
+        int is_one = f->kind == GPU_WIRE || is_gone
+                  || (f->kind == GPU_OPEN && f->size == sizeof(struct gpu_surface))
+                  || (f->kind == GPU_VSYNC && f->size == sizeof(struct gpu_vsync));
+        if (f->stream == 0 || f->stream > SYS_CELLS_MAX || !is_one) {
             fail(is_gone ? "vzrun ended the ring's use" : "a frame of vzrun's that is not one");
         }
         struct client* c = &clients[f->stream - 1];

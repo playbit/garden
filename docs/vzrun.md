@@ -313,6 +313,12 @@ The design and the numbers are in docs/m7.md section 2.
   thread. `dawntrace=<file>` writes the client's bytes, each flush after
   its length: the reference for a client of our own. It needs
   `dawntest=`, and a file that cannot be written fails the test.
+  `dawntest=surface` is the self-test's other job, on Metal: a surface
+  made of a `CAMetalLayer` that is in no window, injected into the
+  server and configured by the client, four frames of a moving gradient
+  drawn and presented, and a row of a fifth read back and compared with
+  the shader's arithmetic. Its trace is where `apps/gpugradient`'s
+  bytes are from.
 - **The streams' servers.** A wire server per open stream of the ring
   (section 7), over one native instance that is made when the first
   stream opens, on whatever backend the client's adapter request names.
@@ -323,9 +329,24 @@ The design and the numbers are in docs/m7.md section 2.
   destructor that runs at exit: `vzrun` ends by `exit` on its main
   thread while the ring's thread may be inside Dawn. When the ring's
   use ends, every stream's server is dropped.
-- **Not yet:** a look at Dawn's events between frames, which a client
-  that waits for a map or a submit's completion needs (docs/m7.md 6),
-  and the surface.
+- **The window's surface.** With `display=` and `gpu=1` the window has
+  a third view, between the frame view and the event view: a
+  `CAMetalLayer` that Dawn owns, hidden until a stream of the ring
+  takes the surface (docs/m7.md 6) and again when that stream ends.
+  `vzrun` draws nothing on it. The window's display link is the clock
+  of the streams that ask for the next tick: at each call the ring is
+  told the screen's refreshes so far, by the link's times, and its
+  thread is woken through a pipe of its own whose write never blocks.
+  A window on no display is documented to get no calls, and a stream
+  that waits for a tick would wait with it; whether a minimized or
+  covered window or a locked screen is that case was not tried. The view's layer is made before the ring is served
+  and the view with the window; Dawn says on the ring's thread when the
+  surface is taken or free, and the view is shown or hidden on the main
+  queue.
+- **Not yet:** a look at Dawn's events between frames and ticks, which
+  a client that waits for a map or a submit's completion without a
+  window needs (docs/m7.md 6); and presents that keep the screen's
+  rate, which is docs/m7.md 6, "Presents and ticks".
 
 ## 9) The time port
 

@@ -37,9 +37,12 @@
 // With gpu=1, a fourth port and a virtio device no driver in the guest
 // claims (gpuport.swift): sv writes on the port where the GPU ring is in
 // the guest's memory, vzrun maps it through the device and serves it
-// (docs/m7.md 3). With dawntest=metal or dawntest=null, before the VM
+// (docs/m7.md 3); with display= as well, the window has a WebGPU surface
+// that a stream of the ring may take, a layer Dawn owns over the display's
+// (SurfaceView below; docs/m7.md 6). With dawntest=metal or dawntest=null, before the VM
 // starts, vzrun drives the Dawn it links through its wire server with
 // Dawn's own client and prints what that took (dawn.cc; docs/m7.md 2);
+// dawntest=surface is that test's other job, frames drawn on a surface;
 // dawntrace=<file> writes the client's bytes there. Always, a fifth port:
 // the time port (time.swift; docs/time.md), on which sv asks for the Mac's
 // time and zone and vzrun answers, and says unasked when the Mac woke or
@@ -73,7 +76,7 @@ func fail(_ message: String, status: Int32 = 1) -> Never {
 }
 
 let usage =
-    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [agent=<socket>] [peer=<socket>] [gpu=1] [dawntest=metal|null] [dawntrace=<file>] [pid=<file>] [pause=<seconds>]"
+    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [agent=<socket>] [peer=<socket>] [gpu=1] [dawntest=metal|null|surface] [dawntrace=<file>] [pid=<file>] [pause=<seconds>]"
 let args = CommandLine.arguments
 if args.count < 6 || args.count > 18 {
     fail(usage)
@@ -99,12 +102,14 @@ var displaySize: (width: Int, height: Int)? = nil
 var background = false // the window without activation: the keyboard stays where it was
 var inputPipe: Pipe? = nil // the input port's pipe, made with the window (docs/vzrun.md 2)
 var frameView: FrameView? = nil
+var surfaceView: SurfaceView? = nil // the window's WebGPU surface, with display= and gpu=1 (docs/m7.md 6)
 var agentPath: String? = nil // the agent port's socket (docs/m6.md 2)
 var agent: PortBridge? = nil
 var peerPath: String? = nil // the peer port's socket (docs/kvts.md 5)
 var peer: PortBridge? = nil
 var gpuPort: GPUPort? = nil // the GPU port and the ring's device, with gpu=1 (docs/m7.md 3)
 var dawnTest: Int32? = nil // dawntest=metal (0) or dawntest=null (1): Dawn's self-test before the VM starts (docs/m7.md 2)
+var dawnSurface = false // dawntest=surface: the self-test's other job, frames drawn on a surface
 var dawnTrace: String? = nil // dawntrace=<file>: the bytes the self-test's client sends
 var pauseSeconds: Double? = nil // pause=<seconds>: the VM paused that long, three seconds in
 let timePort = TimePort() // the time port (docs/time.md)
@@ -119,6 +124,9 @@ for arg in args.dropFirst(6) {
         peerPath = String(arg.dropFirst("peer=".count))
     } else if arg == "gpu=1" {
         gpuPort = GPUPort()
+    } else if arg == "dawntest=surface" {
+        dawnTest = 0
+        dawnSurface = true
     } else if arg == "dawntest=metal" || arg == "dawntest=null" {
         dawnTest = arg == "dawntest=null" ? 1 : 0
     } else if arg.hasPrefix("dawntrace=") {
@@ -516,6 +524,54 @@ final class FrameView: NSView, CAMetalDisplayLinkDelegate {
     }
 }
 
+// The surface: a Metal layer that Dawn owns (dawn.cc), over the frame view
+// and under the event view, hidden until a stream of the GPU ring takes
+// the surface and again when that stream ends. vzrun draws nothing on it
+// and takes none of its drawables: the stream's wire server configures it
+// and presents on it, on the ring's thread. The window's display link is
+// here a clock only: at each of its calls the ring is told how many times
+// the screen has refreshed, by the link's own times and period and not by
+// its calls, of which it skips some (gpuring.c). A window's display link
+// is documented not to call while the window is on no display; whether a
+// minimized or covered window or a locked screen is that case was not
+// tried here: a stream that waits for a tick would then wait until the
+// window is displayed again.
+final class SurfaceView: NSView {
+    let metal: CAMetalLayer
+    var link: CADisplayLink? = nil
+    var last = 0.0 // the time of the refresh the last call was for
+    var count: UInt64 = 0 // the screen's refreshes so far
+
+    init(frame: NSRect, layer: CAMetalLayer) {
+        metal = layer
+        super.init(frame: frame)
+        wantsLayer = true // layer-backed, with the Metal layer from makeBackingLayer
+        layerContentsRedrawPolicy = .never
+        isHidden = true
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func makeBackingLayer() -> CALayer { metal }
+
+    // The window's link and not the view's, which would stop while the
+    // view is hidden: a stream may ask for ticks before it draws.
+    func startTicks(of window: NSWindow, hz: Int) {
+        let l = window.displayLink(target: self, selector: #selector(tick(_:)))
+        let rate = Float(hz)
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+    // The refreshes since the last call: the time between the two, in the
+    // link's own periods, which are those of the screen the window is on;
+    // one for the first call, and never less than one.
+    @objc func tick(_ link: CADisplayLink) {
+        let periods = last == 0 || link.duration <= 0 ? 1 : ((link.targetTimestamp - last) / link.duration).rounded()
+        last = link.targetTimestamp
+        count += UInt64(max(1, min(periods, 1_000_000)))
+        gpuring_tick(count)
+    }
+}
+
 final class EventView: NSView {
     let writer: Int32
     var report = [UInt8]()
@@ -643,11 +699,29 @@ final class Delegate: NSObject, VZVirtualMachineDelegate {
 }
 let delegate = Delegate()
 let vm = VZVirtualMachine(configuration: config)
-if dawnTrace != nil && dawnTest == nil { fail("dawntrace= needs dawntest=metal or dawntest=null") }
+if dawnTrace != nil && dawnTest == nil { fail("dawntrace= needs dawntest=metal, dawntest=null or dawntest=surface") }
 if let backend = dawnTest {
     // Dawn's wire server driven through bytes by Dawn's own client, on Metal
     // or the Null backend (tools/vzrun/dawn.cc), before the VM starts.
-    if garden_dawn_selftest(backend, dawnTrace) != 0 { fail("dawntest: Dawn's self-test failed") }
+    // With dawntest=surface the job is drawn on a layer that is in no
+    // window: Dawn takes its drawables and presents them all the same.
+    let layer = dawnSurface ? CAMetalLayer() : nil
+    let raw = layer.map { Unmanaged.passUnretained($0).toOpaque() }
+    if garden_dawn_selftest(backend, dawnTrace, raw) != 0 { fail("dawntest: Dawn's self-test failed") }
+}
+// The window's surface, when there is a window and a GPU port: the layer
+// is made here, before the ring is served, and the view that shows it
+// with the window, below. Dawn says on the ring's thread when a stream
+// took the surface and when it is free again.
+var surfaceLayer: CAMetalLayer? = nil
+if let size = displaySize, gpuPort != nil {
+    let layer = CAMetalLayer()
+    surfaceLayer = layer
+    let hz = NSScreen.main?.maximumFramesPerSecond ?? 60
+    garden_gpu_display(
+        Unmanaged.passUnretained(layer).toOpaque(), UInt32(size.width), UInt32(size.height),
+        UInt32(1_000_000_000 / hz),
+        { taken in DispatchQueue.main.async { surfaceView?.isHidden = taken == 0 } })
 }
 gpuPort?.start()
 timePort.start()
@@ -692,6 +766,12 @@ if let size = displaySize {
     frameView = view
     view.autoresizingMask = [.width, .height]
     container.addSubview(view)
+    if let layer = surfaceLayer {
+        let surface = SurfaceView(frame: frame, layer: layer)
+        surfaceView = surface
+        surface.autoresizingMask = [.width, .height]
+        container.addSubview(surface)
+    }
     // The events are ours: a view over the framework's that draws nothing
     // and turns what the hand does into records on the input port.
     let events = EventView(frame: frame, writer: inputPipe!.fileHandleForWriting.fileDescriptor)
@@ -713,6 +793,7 @@ if let size = displaySize {
         app.activate(ignoringOtherApps: true)
     }
     window.makeFirstResponder(events)
+    surfaceView?.startTicks(of: window, hz: gpu!.hz)
     app.run()
 }
 // Without a window, the main run loop, which serves the main queue as

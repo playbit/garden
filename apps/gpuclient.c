@@ -66,6 +66,7 @@ static uint32_t       stream;
 static uint32_t       asked, answered; /* adapters: the id of the last asked for and answered */
 static uint64_t       answer_bytes;
 static uint32_t       gone_reason;               /* of the GPU_GONE that ended the stream, or 0 */
+static int            opened;                    /* vzrun answered this cell's GPU_OPEN */
 static _Alignas(8) uint8_t frame[GPU_FRAME_MAX]; /* the frame being read */
 static uint64_t notes, waited_for_room;
 
@@ -197,8 +198,12 @@ static int take_frame(void) {
         gone_reason = g.reason;
         return 1;
     }
-    if (f.kind != GPU_WIRE || gone_reason != 0) {
-        fail("a frame that is neither GPU_WIRE nor the one GPU_GONE");
+    if (f.kind == GPU_OPEN && f.size == sizeof(struct gpu_surface) && !opened) {
+        opened = 1; /* the answer to this cell's GPU_OPEN: it asked for no surface */
+        return 1;
+    }
+    if (f.kind != GPU_WIRE || gone_reason != 0 || !opened) {
+        fail("a frame that is not the answer to GPU_OPEN, a GPU_WIRE after it or the one GPU_GONE");
     }
     for (uint32_t at = 0; at < f.size;) { /* Bound: the frame's commands, 16 bytes or more each */
         uint64_t size;
@@ -286,7 +291,7 @@ static void connect(void) {
     while (theirs == NULL) { /* Bound: the GPU cell's answer */
         take_event();
     }
-    struct gpu_open open = { .instance_id = 1, .instance_generation = 0 };
+    struct gpu_open open = { .instance_id = 1, .instance_generation = 0, .surface_id = 0 };
     send_frame(GPU_OPEN, &open, sizeof open);
 }
 

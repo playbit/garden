@@ -611,7 +611,16 @@ anywhere: no packages, no init system, no shell inside the image.
   runs its self-test before the VM starts: Dawn's wire server driven
   through bytes by Dawn's own client, an adapter and a device, a WGSL
   compute shader over a million numbers and the result read back, with
-  the times; `dawntrace=<file>` writes the client's bytes.
+  the times; `dawntrace=<file>` writes the client's bytes;
+  `dawntest=surface` is the test's other job, a gradient drawn on a
+  surface and a row of it read back and checked. With `display=1`
+  beside `gpu=<cell>` the window has a WebGPU surface (docs/m7.md 6),
+  which the first stream that asks is given: `./run.sh display=1 gpu=0
+  _build/apps/gpu.bin _build/apps/gpugradient.bin` has a cell draw a
+  moving gradient on it for 1,200 frames, one at every tick of the
+  screen it is told, from bytes recorded from that self-test, and
+  prints the frames a second and the ticks that went by without a
+  frame; without `display=` it says that there is no surface.
   `peer=<cell>`
   has init give that cell, as its boot capability, the Channel to the peer port,
   a second console port that `vzrun` bridges to a socket (docs/kvts.md
