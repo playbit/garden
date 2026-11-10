@@ -2,7 +2,7 @@
 <plist version="1.0">
 <dict>
     <key>scope</key>
-    <string><![CDATA[source.glang & (entity.name.function | entity.name.type | entity.name.variable)]]></string>
+    <string><![CDATA[source.glang & (entity.name.function | entity.name.type | entity.name.variable | entity.name.constant.glang)]]></string>
     <key>settings</key>
     <dict>
         <key>showInSymbolList</key>

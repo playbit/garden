@@ -13,7 +13,7 @@ file_extensions:
 
 variables:
   lower: '[a-z][a-z0-9]*'
-  upper: '[A-Z][A-Za-z0-9]*'
+  upper: '[A-Z][A-Za-z0-9_]*'
   wordend: '(?![A-Za-z0-9])'
   # A string whose line ends before its closing quote, as lang/lex.c reads
   # one: a backslash keeps the byte after it unless that is the line end.
@@ -41,7 +41,7 @@ contexts:
         - match: '$\n?'
           pop: 1
 
-  ## Definitions: fn, type, global, persist
+  ## Definitions: fn, type, const, global, persist
 
   definitions:
     - match: '\braw{{wordend}}'
@@ -60,6 +60,11 @@ contexts:
       captures:
         1: keyword.declaration.variable.glang
         2: entity.name.variable.glang
+      push: global-def
+    - match: '\b(const)\s+({{upper}})'
+      captures:
+        1: keyword.declaration.constant.glang
+        2: entity.name.constant.glang
       push: global-def
 
   # fn name a int, b int -> int = body;
@@ -173,7 +178,7 @@ contexts:
       scope: punctuation.separator.variants.glang
       set: enum-variant
 
-  # global count int = 0;  persist doc Doc 4;
+  # global count int = 0;  persist doc Doc 4;  const LIMIT int = 4 * 1024;
   global-def:
     - meta_scope: meta.variable.glang
     - match: '(?==)'
@@ -273,6 +278,8 @@ contexts:
       scope: keyword.declaration.enum.glang
     - match: '\b(?:global|persist){{wordend}}'
       scope: keyword.declaration.variable.glang
+    - match: '\bconst{{wordend}}'
+      scope: keyword.declaration.constant.glang
 
   # A type word written as a value: vec Node is an empty vec, fix 4 int an
   # array of zeros, ref place a reference.

@@ -3,7 +3,7 @@
 Syntax highlighting for the app language, glang (`.g` files,
 [docs/lang.md](../../docs/lang.md)), plus its comment toggle (`--`),
 indentation, two-space tabs, a ruler at the renderer's 100 columns, and the
-symbol list (Goto Symbol shows every `fn`, `type`, `global` and `persist`).
+symbol list (Goto Symbol shows every `fn`, `type`, `const`, `global` and `persist`).
 
 Install it by linking this directory into Sublime Text's packages as
 `Garden`, the name the syntax test expects:

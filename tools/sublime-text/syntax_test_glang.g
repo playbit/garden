@@ -70,6 +70,13 @@ persist doc Doc 4;
 --      ^^^ entity.name.variable.glang
 --          ^^^ support.type.glang
 --              ^ constant.numeric.integer.decimal.glang
+const KIND_PRESENT u32 = 3;
+-- <- keyword.declaration.constant.glang
+--    ^^^^^^^^^^^^ entity.name.constant.glang
+--                 ^^^ storage.type.primitive.glang
+--                       ^ constant.numeric.integer.decimal.glang
+const LIMIT int = 4 * KIND_PRESENT;
+--                    ^^^^^^^^^^^^ support.type.glang
 raw fn barrier = asm "dsb sy; msr x, {v}\n" v;
 -- <- storage.modifier.raw.glang
 --     ^^^^^^^ entity.name.function.glang
