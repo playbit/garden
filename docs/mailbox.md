@@ -247,10 +247,15 @@ sequenceDiagram
   so a send or a pull pushed long before its `WAIT` is still the
   `WAIT`'s. A pull pushed before the two
   (`cell_msg_recv`, section 4) goes out with them. What it saves is in
-  docs/measurements.md, "a send and its WAIT in one doorbell": the exits
-  of a round trip halve, and on the nested Mac the time falls by a few
-  percent only, because the two exits saved ran while the other cell
-  worked on another CPU.
+  docs/measurements.md, "a send and its WAIT in one doorbell" and "the
+  hand-off": the exits of a round trip halve, which on the nested Mac
+  took a few percent off the time by itself, because the two exits saved
+  ran while the other cell worked on another CPU; and since the same day
+  `sv` hands the thread of a cell that ends a doorbell so to the one cell
+  the doorbell woke (docs/m3.md 2, the hand-off), which takes the two
+  wakes off the path and leaves the round trip its two exits. No cell
+  can tell: the cell waits as the diagram says, whichever thread runs
+  the other.
 
 ```mermaid
 sequenceDiagram

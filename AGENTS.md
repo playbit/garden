@@ -276,8 +276,25 @@ anywhere: no packages, no init system, no shell inside the image.
   through a READ-only clone: a permission fault, the run ends),
   `apps/ping` with `apps/pong` (a READ clone and 64 KiB cross between two
   cells, then 1,000 message round trips timed three times: standing,
-  with the send and the WAIT in one doorbell, and counted by a MSG_RECV
-  before each WAIT), `apps/idregs` (the ID registers a
+  with the send and the WAIT in one doorbell, which `sv` hands off, and
+  counted by a MSG_RECV before each WAIT; `sv`'s "hand-offs" line says
+  1002 taken, or one fewer when pong was not yet waiting at one of the
+  two pairs before the passes), `apps/handoff` (the hand-off,
+  docs/m3.md 2, with `incognito=1`: a cell that sends and waits in one
+  doorbell lends its thread to the cell it woke; an exit and a round
+  trip in two doorbells a side and in one, three passes, a doorbell that
+  wakes two cells and hands nothing off, then a lender and a cell it
+  lends to, seven times: a third cell's message and the
+  lender's COMMITTED reach the lender while the borrowed cell computes
+  for 100 ms between a slot's push and its doorbell, the borrowed cell
+  waits without answering, it faults, the lender is stopped, the
+  borrowed cell is stopped, and it stops itself in the doorbell whose
+  WAIT parks it; `sv`'s "hand-offs" line at the end says 3007 taken, 2
+  recalled for an event, 1 ended by the lender's stop and 2 by the
+  borrowed cell's; with `compositor=0` before it, as the Display's holder,
+  which neither lends nor borrows: 200 refused, and 1 taken between two
+  of its cells that ends when the borrowed one is given the Display),
+  `apps/idregs` (the ID registers a
   cell sees, checked against the ISA baseline in `cell/sys.h`),
   `apps/space` (a record across three heap blocks, kept from boot to
   boot; the space ops through the raw ring and their refusals; a space

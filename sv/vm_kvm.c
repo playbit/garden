@@ -207,8 +207,16 @@ int64_t vm_destroy(struct vm* vm) {
     return 0;
 }
 
+/* The store is in memory before the caller's signal goes out: the thread
+ * it is for may take the signal outside KVM_RUN and then enter, on another
+ * CPU, where only this field stops it (api.rst, "The kvm_run structure"). */
 void vm_kick(struct vm* vm) {
-    ((struct kvm_run*)vm->run)->immediate_exit = 1; /* api.rst, "The kvm_run structure" */
+    ((struct kvm_run*)vm->run)->immediate_exit = 1;
+    __asm__ volatile("dmb ish" ::: "memory");
+}
+
+void vm_unkick(struct vm* vm) {
+    ((struct kvm_run*)vm->run)->immediate_exit = 0;
 }
 
 /* The ID registers a cell sees are the baseline (cell/sys.h, docs/m1.md

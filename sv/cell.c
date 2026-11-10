@@ -192,6 +192,8 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->pull_refused = 0;
     c->send_refused = 0;
     c->parked = 0;
+    c->lent = NULL;
+    c->borrower = NULL;
     c->note_head = 0;
     c->note_count = 0;
     c->client = 0;
@@ -359,6 +361,7 @@ static void revision_forget(struct cell* c, uint64_t handle);
 static void cap_release(uint32_t object, uint32_t rights);
 static void discard_run(void);
 static void memslot_give(struct cell* c, uint32_t id);
+static void lend_finish(struct cell* c);
 
 /* EXIT: the summary line; the cell is done and is not run again. Its slots
  * after this one are never served. */
@@ -402,12 +405,15 @@ static void display_unmap(struct cell* c) {
  * its mappings and its capabilities go, so that the slot's next cell starts
  * clean, each capability released under the close rule (docs/mailbox.md
  * 2), the Display and the Input with them; init hears EXITED and tells the
- * compositor, the gateway and the replicator; the slot's thread makes it
- * free (cell_thread). Done first, so that from here it takes no message
- * and is owed no event. */
+ * compositor, the gateway and the replicator; the thread that ran the
+ * cell's turn makes the slot free (cell_turn; cell_thread for a stop). Done first, so that from
+ * here it takes no message and is owed no event; and a hand-off it is part of ends before anything
+ * of its is released, so that no event of the release finds one cell on
+ * another's thread. */
 static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
     c->state = CELL_DONE;
     c->exit_code = code;
+    lend_finish(c);
     space_release_cell(c); /* its windows go; uncommitted writes stay with their blocks */
     if (c->snapshot) {
         space_snapshot(c);
@@ -550,6 +556,94 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
     return (int64_t)cap->mapped_ipa;
 }
 
+/* ---- The hand-off (docs/m3.md 2) ---------------------------------------
+ * A cell that sends and waits in one doorbell, to a cell that waits for
+ * the message, makes a call in all but name, and what its round trip
+ * costs beyond two exits is two wakes of a thread asleep on another CPU
+ * (docs/measurements.md, "The hand-off"). So when a doorbell ends with its
+ * cell parked in WAIT, having made exactly one other cell runnable, the
+ * thread that served it neither wakes that cell's thread nor sleeps: it
+ * runs that cell's vCPU itself (lend_turn), until that cell is not
+ * runnable, its own cell has an event, or either is stopped. KVM lets any
+ * thread of the process run a vCPU (cell_run). No cell can tell: which
+ * host thread runs a vCPU is in no capability, no event and no snapshot
+ * (docs/concurrency.md 2), and MSG_SEND and WAIT mean what they meant.
+ *
+ * While a doorbell is served, handoff_from is its cell, when that cell
+ * may lend its thread and the doorbell's last slot is a WAIT, and
+ * handoff_to the one cell the doorbell has made runnable so far, its wake
+ * put off to the doorbell's end (serve). Under the lock, as everything
+ * here; a doorbell is served in one hold of it.
+ *
+ * Decision: always on, no option. An option nobody sets is a path nobody
+ * runs, and one that is set leaves the other unrun (AGENTS.md 2.2); a cell
+ * cannot observe the difference, so a program has nothing to choose. And
+ * nothing changes for a doorbell that does not end in a WAIT slot: every
+ * wake is made where it was made before, and what the doorbell costs more
+ * is a look at its last slot (apps/hello and apps/ping with apps/pong,
+ * unchanged: docs/measurements.md).
+ *
+ * Decision: exactly one. A doorbell that made two cells runnable is a
+ * fan-out, not a call: both wake on their own threads and run in
+ * parallel, and the sender's thread sleeps, as before.
+ *
+ * Decision: no chain. A cell on a borrowed thread does not lend it, and a
+ * cell that lends its thread is never borrowed: the thread under a
+ * borrowed vCPU is another cell's, which takes it back with one kick, and
+ * a chain would make that kick a walk.
+ *
+ * Decision: the Display's holder neither lends nor borrows (lend_allowed).
+ * A thread's policy belongs to its cell: the holder's is SCHED_FIFO
+ * (sv_thread_policy, docs/m4.md 2), every other the default. The holder's
+ * thread in a client's vCPU would run the client's code above every other
+ * cell for as long as the client computes; the holder's vCPU on a
+ * client's thread would composite at the default policy, late whenever a
+ * third cell is busy. So a thread runs another cell's vCPU only when both
+ * threads have the same policy, which today means neither is the
+ * holder's. The holder follows a capability, so each turn of a lend looks
+ * again, and a change of holder kicks the lend it touches
+ * (holder_changed).
+ *
+ * Decision: CPU time is the lender's thread's. To the kernel the borrowed
+ * cell's work is the lender's thread running: one thread that stays busy
+ * where two took turns, the same load for its scheduler, at the lender's
+ * nice value and affinity, which are every cell's today. Nothing in sv
+ * accounts per thread: a cell's line has its exits, counted per cell
+ * whoever runs it, and the wall clock. Whatever accounts a cell's CPU
+ * time later measures around vm_run in cell_run, per cell;
+ * CLOCK_THREAD_CPUTIME_ID of a cell's thread would be wrong both ways. */
+static struct cell* handoff_from;
+static struct cell* handoff_to;
+
+/* For the report (cell_report), which is how apps/handoff's runs are
+ * checked: counted where a lend begins and where it ends for the reason
+ * named, not where the reason arose. */
+static struct {
+    uint64_t lent;             /* hand-offs taken */
+    uint64_t recalled;         /* kicks for an event of the lender's from another thread */
+    uint64_t lender_stopped;   /* lends ended by a stop of the lender */
+    uint64_t borrowed_stopped; /* and of the cell lent to */
+    uint64_t holder_ended;     /* and by one of the two becoming the Display's holder */
+    uint64_t holder_refused;   /* hand-offs not taken because one was */
+} handoffs;
+
+/* May c's thread run k's vCPU? The Decision above. */
+static int lend_allowed(const struct cell* c, const struct cell* k) {
+    return c != sv_display_holder && k != sv_display_holder;
+}
+
+/* c became the Display's holder or stopped being it: its thread's policy
+ * follows, and the thread of a lend c is part of comes out of the vCPU and
+ * looks (lend_turn), unless it is this thread, which looks at its next
+ * turn. */
+static void holder_changed(struct cell* c) {
+    sv_thread_policy(c);
+    struct cell* lender = c->lent != NULL ? c : c->borrower;
+    if (lender != NULL && sv_thread() != 1 + lender->index) {
+        cell_kick(lender->lent);
+    }
+}
+
 /* ---- Capabilities and their holders (docs/mailbox.md 2, 5, 6) ---------- */
 
 /* The holders follow the capabilities (docs/source.md 8): a cell whose
@@ -564,7 +658,7 @@ static void holder_enter(struct cell* c, uint32_t object, uint32_t rights) {
     uint32_t kind = object_at(object)->kind;
     if (kind == SYS_OBJ_DISPLAY && (rights & SYS_RIGHT_WRITE) != 0) {
         sv_display_holder = c;
-        sv_thread_policy(c);
+        holder_changed(c);
     } else if (
         kind == SYS_OBJ_INPUT && (rights & SYS_RIGHT_READ) != 0 && sv_input_holder != c
         && c != sv_init_cell)
@@ -626,10 +720,10 @@ static void holder_leave(struct cell* c, const struct cap* k) {
         if (sv_display_holder == c) {
             sv_display_holder = holder_find(c, k->object, right);
             if (sv_display_holder != NULL) {
-                sv_thread_policy(sv_display_holder);
+                holder_changed(sv_display_holder);
             }
         }
-        sv_thread_policy(c);
+        holder_changed(c);
     } else if (sv_input_holder == c) {
         input_holder_gone(c);
         sv_input_holder = holder_find(c, k->object, right);
@@ -1077,16 +1171,31 @@ static void deliver_one(struct cell* c) {
     port_resume(); /* a port's queue may have room again (docs/m6.md 2) */
 }
 
-/* Asleep in WAIT with an event to show: its thread wakes and finishes the
- * drain (cell_thread). */
+/* Asleep in WAIT with an event to show: the cell is runnable, and its
+ * thread wakes and finishes the drain (cell_turn). The first cell that
+ * a doorbell which may hand off (serve) makes runnable is not woken yet:
+ * serve does that at the doorbell's end, or runs the cell itself. A second
+ * one makes the doorbell a fan-out: both wake, and so does every later one.
+ * Never put off: a cell that lends its thread, which is not asleep and is
+ * kicked (cell_wake), and a cell on a borrowed thread, which that thread
+ * finds runnable again at its next turn (lend_turn). */
 static void wake_if_waiting(struct cell* k) {
-    if (k->state == CELL_WAITING && k->cq_head != k->ring->cq_tail) {
-        k->state = CELL_RUNNABLE;
-        k->wake++;
-        if (linux_futex_wake(&k->wake, 1) < 0) {
-            sv_die("futex wake failed");
-        }
+    if (k->state != CELL_WAITING || k->cq_head == k->ring->cq_tail) {
+        return;
     }
+    k->state = CELL_RUNNABLE;
+    if (handoff_from == NULL || k->lent != NULL || k->borrower != NULL) {
+        cell_wake(k);
+        return;
+    }
+    if (handoff_to == NULL) {
+        handoff_to = k;
+        return;
+    }
+    cell_wake(handoff_to);
+    cell_wake(k);
+    handoff_to = NULL;
+    handoff_from = NULL;
 }
 
 /* One delivery runs at a time: a take completes a send and so owes
@@ -1507,7 +1616,7 @@ static int64_t op_wait(struct cell* c, const struct sys_slot* s, volatile struct
             return 1;
         }
         c->state = CELL_WAITING;
-        c->parked = 1; /* the rest of this drain is the thread's to finish (cell_thread) */
+        c->parked = 1; /* the rest of this drain is the next turn's to finish (cell_turn) */
         return 0;
     }
     slot->result = (int64_t)unread;
@@ -1887,12 +1996,9 @@ static uint32_t ring_next(uint32_t pos) {
  * CQ (the cell waits, tail at that slot) and after an EXIT (the cell is
  * done). Two callers, and the slots of one drain are what "the same
  * doorbell" means to pull_refused and send_refused: the doorbell's store
- * (cell_drain), and the thread of a cell runnable again after its WAIT
- * parked, which finishes the doorbell's drain (cell_thread). */
-static void serve(struct cell* c) {
-    if (!sv_locked()) {
-        sv_die("bug: a drain without the lock");
-    }
+ * (cell_drain), and the thread that runs a cell runnable again after its
+ * WAIT parked, which finishes the doorbell's drain (cell_turn). */
+static void serve_slots(struct cell* c) {
     volatile struct sys_ring* ring = c->ring;
     uint32_t                  head = ring->head;
     if (head >= SYS_RING_SLOT_COUNT) {
@@ -1950,6 +2056,67 @@ static void serve(struct cell* c) {
     __asm__ volatile("dmb ish" ::: "memory"); /* results and tail before the vCPU resumes */
 }
 
+/* Is the last slot c has pending a WAIT, the only way a doorbell can end
+ * with its cell parked? Asked before the slots are served, of a ring that
+ * is untrusted: an answer the serving then contradicts costs a wake put
+ * off to the doorbell's end, or a hand-off not taken, and nothing else. */
+static int ends_in_wait(const struct cell* c) {
+    uint32_t head = c->ring->head;
+    if (head >= SYS_RING_SLOT_COUNT || head == c->ring_tail) {
+        return 0; /* serve_slots ends the cell for the first */
+    }
+    volatile const struct sys_slot* last =
+        &c->ring->slots[head == 0 ? SYS_RING_SLOT_COUNT - 1 : head - 1];
+    return last->op == SYS_OP_WAIT && last->flags == 0;
+}
+
+/* A doorbell, or the rest of one that stopped at a WAIT: the slots served,
+ * and then the hand-off ("The hand-off" above). The one cell the slots
+ * made runnable, if they left c parked in WAIT, runs on this thread from
+ * here: c lends, and the thread's loop turns on that cell's vCPU
+ * (cell_thread, lend_turn). In every other case that cell's own thread is
+ * woken, later than where it became runnable by the slots between that
+ * one and the WAIT; it could not have run before now, since finishing its
+ * own WAIT takes the lock this thread holds. A cell on a borrowed thread
+ * lends nothing. */
+static void serve(struct cell* c) {
+    if (!sv_locked()) {
+        sv_die("bug: a drain without the lock");
+    }
+    if (handoff_from != NULL || handoff_to != NULL) {
+        sv_die("bug: a drain inside a drain");
+    }
+    if (c->lent != NULL) {
+        sv_die("bug: a drain for a cell whose thread is lent");
+    }
+    handoff_from = c->borrower == NULL && ends_in_wait(c) ? c : NULL;
+    serve_slots(c);
+    struct cell* k = handoff_to;
+    handoff_from = NULL;
+    handoff_to = NULL;
+    if (k == NULL) {
+        return;
+    }
+    if (k->state != CELL_RUNNABLE || k->lent != NULL || k->borrower != NULL) {
+        sv_die("bug: a cell whose wake was put off is not asleep and runnable");
+    }
+    if (c->state != CELL_WAITING || c->stopping || k->stopping) {
+        cell_wake(k);
+        return;
+    }
+    if (!lend_allowed(c, k)) {
+        handoffs.holder_refused++;
+        cell_wake(k);
+        return;
+    }
+    if (sv_thread() != 1 + c->index) {
+        sv_die("bug: a thread lent by another");
+    }
+    c->lent = k;
+    k->borrower = c;
+    handoffs.lent++;
+}
+
 /* The doorbell: something must be pending. */
 static void cell_drain(struct cell* c) {
     if (c->ring->head == c->ring_tail) {
@@ -1993,76 +2160,209 @@ static void cell_access(struct cell* c, const struct vm_exit* e) {
     cell_dead(c, "access outside RAM, the doorbell and the mappings");
 }
 
+/* One turn of c's vCPU on the calling thread, c's own or one that
+ * borrowed it: KVM_RUN outside the lock, the exit served under it. The KVM
+ * API document, section 1, "General description": "vcpu ioctls should be
+ * issued from the same thread that was used to create the vcpu [...].
+ * Otherwise, the first ioctl after switching threads could see a
+ * performance impact": so another thread of the process may run it, and
+ * on the pinned kernel the change is a write lock and a pid reference
+ * (virt/kvm/kvm_main.c, KVM_RUN, "The thread running this VCPU changed"),
+ * which a round trip does not show (docs/measurements.md, "The
+ * hand-off"). A kernel that waits for an RCU grace period there, as
+ * older ones are said to, would pay it at every change of runner: to be
+ * read and measured before the hand-off runs on a kernel that is not the
+ * Garden image's. One thread at a time: a vCPU's runner changes under the
+ * lock, with the old one out of KVM_RUN (cell_thread, lend_end). */
+static void cell_run(struct cell* c) {
+    sv_unlock();
+    struct vm_exit e;
+    vm_run(&c->vm, &e);
+    sv_lock();
+    c->exit_count++;
+    switch (e.kind) {
+        case VM_EXIT_MMIO:
+            if (e.addr >= SYS_DOORBELL_IPA && e.addr < SYS_DOORBELL_IPA + SYS_DOORBELL_SIZE) {
+                if (e.is_write) {
+                    cell_drain(c);
+                }
+                break; /* a load from the doorbell page reads as zero */
+            }
+            cell_access(c, &e);
+            break;
+        case VM_EXIT_FAULT: cell_access(c, &e); break;
+        case VM_EXIT_INTR:
+            /* A kick, whose reason the caller's loop sees; else run again.
+             * It serves no slot, as no exit but the doorbell's store does:
+             * a kick takes the vCPU out between any two instructions, the
+             * runtime's advance of head and its doorbell among them
+             * (cell/hcall.c), and before the hand-off only a stop kicked,
+             * after which the cell is served no more; a kick out of a
+             * borrowed vCPU is of a cell that runs on. */
+            break;
+        case VM_EXIT_SYSTEM_EVENT: cell_dead(c, "system event");
+        case VM_EXIT_FAILED:       cell_dead(c, "the vCPU could not be run");
+    }
+}
+
+/* One turn of a runnable cell on the calling thread, its own or one that
+ * borrowed it. A cell woken by an event first finishes the drain that
+ * stopped at its WAIT: the event is there now, or it waits again. That
+ * and the doorbell's store are the only drains (cell/sys.h, "Protocol"):
+ * a cell that left for another reason, a store to a closed space window,
+ * a load from the doorbell page or a kick, runs again with its pending
+ * slots as it pushed them, so that the slots of a doorbell are served
+ * together (op_wait). A cell the turn ended, by EXIT or a fault, leaves
+ * its slot free in the same hold of the lock that showed its end to the
+ * others (a CLOSED, init's EXITED), whichever thread ran it, so that a
+ * start into the slot by whoever heard is not refused; its own thread
+ * sleeps on, as on any free slot. */
+static void cell_turn(struct cell* c) {
+    if (c->parked) {
+        c->parked = 0; /* before the drain: its WAIT may park the cell again */
+        /* The WAIT is at the tail unless the head moved since, which
+         * the stopped cell cannot do but an op of that drain can for
+         * it, its out-pointer aimed at the ring's header: the cell's
+         * memory, so checked, and a resume with no WAIT served would
+         * hand the cell a result nobody wrote. */
+        if (c->ring->head == c->ring_tail) {
+            cell_dead(c, "ring head moved under a WAIT");
+        }
+        serve(c);
+    } else {
+        cell_run(c);
+    }
+    if (c->state == CELL_DONE) {
+        sv_cell_stopped(); /* the run goes on without this cell, or ends here */
+        c->state = CELL_FREE;
+    }
+}
+
+/* The thread sleeps until c's wake counter moves from what it is now, read
+ * under the lock, so that a wake between the read and the sleep is not
+ * lost (docs/m3.md 2). */
+static void cell_sleep(struct cell* c) {
+    uint32_t seen = c->wake;
+    sv_unlock();
+    (void)linux_futex_wait(&c->wake, seen); /* 0, -EAGAIN or -EINTR: woken, or never asleep */
+    sv_lock();
+}
+
+/* c's thread stops running the vCPU of the cell it lent itself to, whose
+ * own thread runs it from here: woken when the cell is runnable, or is to
+ * stop. When it waits, that thread is asleep as it should be and the
+ * cell's next event wakes it; when it ended, this thread frees its slot (cell_turn) and that
+ * thread sleeps on. A kick that took the vCPU out of this thread's hands
+ * is taken back, unless the cell is to stop: its own thread ends it, and
+ * the kick stays for what is left of the VM's life, as any stop's. */
+static void lend_end(struct cell* c) {
+    struct cell* k = c->lent;
+    if (k == NULL || k->borrower != c || k->lent != NULL || c->borrower != NULL) {
+        sv_die("bug: a lend's two cells do not name each other");
+    }
+    if (sv_thread() != 1 + c->index) {
+        sv_die("bug: a lend ended by a thread that is not the lender's"); /* it may be in KVM_RUN */
+    }
+    c->lent = NULL;
+    k->borrower = NULL;
+    if (!k->stopping) {
+        vm_unkick(&k->vm);
+    } else if (k->state == CELL_WAITING) {
+        /* Stopped and then parked, in one hold of the lock: by a slot of
+         * the doorbell whose WAIT parked it, or by another thread while
+         * that doorbell waited for the lock. No event comes for a cell
+         * that is to stop, so its thread is woken to end it, and it is
+         * runnable from here, as a waiting cell's stop makes it
+         * (sv_cell_stop), for the deadlock rule. */
+        k->state = CELL_RUNNABLE;
+    }
+    if (k->state == CELL_RUNNABLE) {
+        cell_wake(k);
+    }
+}
+
+/* c ended (cell_finish): a lend it is part of ends with it. A cell that
+ * lends waits, so what ended it is a stop. */
+static void lend_finish(struct cell* c) {
+    if (c->lent != NULL) {
+        handoffs.lender_stopped++;
+        lend_end(c);
+    }
+    if (c->borrower != NULL) {
+        lend_end(c->borrower);
+    }
+}
+
+/* One turn of c's thread while it is lent to k: it runs k as k's own
+ * thread would, for as long as c waits, k can run, neither is to stop
+ * (c's own stop is seen before this, at the top of its thread's loop) and
+ * the two may share a thread. Each is looked at again here every turn,
+ * under the lock, and whoever changes one from another thread kicks this
+ * one out of KVM_RUN (cell_wake, cell_kick, holder_changed), so the lend
+ * ends within one exit of its reason. A kick left with no reason, by a
+ * holder that came and went, is taken back before k runs. */
+static void lend_turn(struct cell* c) {
+    struct cell* k = c->lent;
+    if (k->stopping) {
+        handoffs.borrowed_stopped++;
+        lend_end(c);
+        return;
+    }
+    if (c->state != CELL_WAITING || k->state != CELL_RUNNABLE) {
+        lend_end(c); /* an event for c, or k waits or ended: each on its own thread again */
+        return;
+    }
+    if (!lend_allowed(c, k)) {
+        handoffs.holder_ended++;
+        lend_end(c);
+        return;
+    }
+    vm_unkick(&k->vm);
+    cell_turn(k);
+}
+
 /* The cell's thread (docs/m3.md 1, 2): the lock is held except around
- * KVM_RUN and the sleep of a WAIT. A cell woken by an event first finishes
- * the drain that stopped at its WAIT: the event is there now, or it sleeps
- * again. That and the doorbell's store are the only drains (cell/sys.h,
- * "Protocol"): a cell that left for another reason, a store to a closed
- * space window, a load from the doorbell page or a stop's kick, runs
- * again with its pending slots as it pushed them, so that the slots of a
- * doorbell are served together (op_wait). The wake counter is read under
- * the lock and handed to the futex, so a wake between the read and the
- * sleep is not lost. */
+ * KVM_RUN and the sleep of a WAIT. The thread runs its own cell, sleeps
+ * while that cell waits or the slot is free, and in between may run the
+ * cell its own cell's last doorbell woke (the hand-off, lend_turn), while
+ * the thread of a cell so run sleeps: the first thing it looks at, since
+ * every other state of its cell is the borrower's to act on. */
 static _Noreturn void cell_thread(struct cell* c) {
     sv_lock();
-    /* Bound: each turn is one KVM_RUN or one sleep; the thread is the
-     * slot's, and sleeps while the slot is free (docs/m6.md 5). */
+    /* Bound: each turn is one KVM_RUN, one drain or one sleep; the thread
+     * is the slot's, and sleeps while the slot is free (docs/m6.md 5). */
     for (;;) {
+        if (c->borrower != NULL) {
+            cell_sleep(
+                c); /* woken when the lend ends with the cell runnable or to stop (lend_end) */
+            continue;
+        }
         if (c->stopping && (c->state == CELL_RUNNABLE || c->state == CELL_WAITING)) {
             c->stopping = 0; /* CELL_STOP: as an exit, by the System's holder's word */
             cell_out_flush(c);
             say(c, "stopped\n");
             cell_finish(c, SYS_EXIT_STOPPED, 0);
         }
-        if (c->state == CELL_RUNNABLE && c->parked) {
-            c->parked = 0; /* before the drain: its WAIT may park the cell again */
-            /* The WAIT is at the tail unless the head moved since, which
-             * the stopped cell cannot do but an op of that drain can for
-             * it, its out-pointer aimed at the ring's header: the cell's
-             * memory, so checked, and a resume with no WAIT served would
-             * hand the cell a result nobody wrote. */
-            if (c->ring->head == c->ring_tail) {
-                cell_dead(c, "ring head moved under a WAIT");
-            }
-            serve(c);
+        if (c->lent != NULL) {
+            lend_turn(c);
+            continue;
         }
-        if (c->state == CELL_DONE) {
-            sv_cell_stopped(); /* the run goes on without this cell, or ends here */
+        if (c->state
+            == CELL_DONE) { /* stopped just above; an EXIT's and a fault's are cell_turn's */
+            sv_cell_stopped();
             c->state = CELL_FREE;
             continue;
         }
         if (c->state == CELL_WAITING || c->state == CELL_FREE) {
-            uint32_t seen = c->wake;
             if (c->state == CELL_WAITING) {
                 sv_cell_stopped(); /* a due flush may wake this cell; a deadlock ends the run */
             }
             if (c->state == CELL_WAITING || c->state == CELL_FREE) {
-                sv_unlock();
-                (void)linux_futex_wait(&c->wake, seen); /* 0 or -EAGAIN: woken, or never asleep */
-                sv_lock();
+                cell_sleep(c);
             }
             continue;
         }
-        sv_unlock();
-        struct vm_exit e;
-        vm_run(&c->vm, &e);
-        sv_lock();
-        c->exit_count++;
-        switch (e.kind) {
-            case VM_EXIT_MMIO:
-                if (e.addr >= SYS_DOORBELL_IPA && e.addr < SYS_DOORBELL_IPA + SYS_DOORBELL_SIZE) {
-                    if (e.is_write) {
-                        cell_drain(c);
-                    }
-                    break; /* a load from the doorbell page reads as zero */
-                }
-                cell_access(c, &e);
-                break;
-            case VM_EXIT_FAULT:        cell_access(c, &e); break;
-            case VM_EXIT_INTR:         break; /* a stop's kick, seen at the top; else run again */
-            case VM_EXIT_SYSTEM_EVENT: cell_dead(c, "system event");
-            case VM_EXIT_FAILED:       cell_dead(c, "the vCPU could not be run");
-        }
+        cell_turn(c);
     }
 }
 
@@ -2091,8 +2391,48 @@ void cell_wake(struct cell* c) {
     if (!sv_locked()) {
         sv_die("bug: a wake without the lock");
     }
+    if (c->lent != NULL) {
+        /* Not asleep: in the vCPU of the cell it lent itself to, about to
+         * enter it, or back from it and after the lock. Out of it, unless
+         * this is that thread, which sees its cell's state at its next
+         * turn (lend_turn). */
+        if (sv_thread() != 1 + c->index) {
+            if (!c->stopping) {
+                handoffs.recalled++;
+            }
+            cell_kick(c->lent);
+        }
+        return;
+    }
     c->wake++;
     if (linux_futex_wake(&c->wake, 1) < 0) {
         sv_die("futex wake failed");
     }
+}
+
+void cell_kick(struct cell* c) {
+    if (!sv_locked()) {
+        sv_die("bug: a kick without the lock");
+    }
+    vm_kick(&c->vm);
+    sv_thread_kick(c->borrower != NULL ? c->borrower->tid : c->tid);
+}
+
+void cell_report(void) {
+    if (handoffs.lent == 0 && handoffs.holder_refused == 0) {
+        return;
+    }
+    print_str(SV_STDERR, "sv: hand-offs: ");
+    print_u64(SV_STDERR, handoffs.lent);
+    print_str(SV_STDERR, " taken, ");
+    print_u64(SV_STDERR, handoffs.recalled);
+    print_str(SV_STDERR, " recalled for an event, ");
+    print_u64(SV_STDERR, handoffs.lender_stopped);
+    print_str(SV_STDERR, " ended by the lender's stop, ");
+    print_u64(SV_STDERR, handoffs.borrowed_stopped);
+    print_str(SV_STDERR, " by the borrowed cell's, ");
+    print_u64(SV_STDERR, handoffs.holder_ended);
+    print_str(SV_STDERR, " by the Display's holder; ");
+    print_u64(SV_STDERR, handoffs.holder_refused);
+    print_str(SV_STDERR, " refused for the holder\n");
 }

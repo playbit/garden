@@ -62,10 +62,15 @@ int64_t vm_vcpu_create(struct vm* vm);
 int64_t vm_destroy(struct vm* vm);
 int64_t vm_set_entry(struct vm* vm, uint64_t pc, uint64_t x0);
 /* The next vm_run returns at once with VM_EXIT_INTR, whether the vCPU is
- * running or about to: with a signal to its thread, how a running cell is
- * stopped (docs/m6.md 5). It stays so for the VM's life. Not called while
- * vm_access_again runs, which uses the same field of the host's record. */
+ * running or about to: with a signal to the thread that runs it, how a
+ * running cell is stopped (docs/m6.md 5) and how a thread is taken out of
+ * a vCPU it borrowed (docs/m3.md 2). It stays so until vm_unkick. Not
+ * called while vm_access_again runs, which uses the same field of the
+ * host's record. */
 void vm_kick(struct vm* vm);
+/* Takes a kick back, for a vCPU that is to run on: the next vm_run enters
+ * the cell again. The same rule about vm_access_again. */
+void vm_unkick(struct vm* vm);
 /* Runs the vCPU until it exits and describes the exit. An MMIO load reads
  * as zero (M0 policy: docs/project.md section 4, step 7) and an MMIO store
  * is dropped, unless vm_access_again is called before the next run. */

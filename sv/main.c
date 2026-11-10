@@ -275,6 +275,12 @@ static void kick_init(void) {
     sv_pid = linux_getpid();
 }
 
+void sv_thread_kick(int64_t tid) {
+    if (linux_tgkill(sv_pid, tid, LINUX_SIGUSR1) < 0) {
+        sv_die("tgkill failed");
+    }
+}
+
 static void resources_init(void) {
     epoll_fd = linux_epoll_create1(LINUX_EPOLL_CLOEXEC);
     if (epoll_fd < 0) {
@@ -689,20 +695,24 @@ int64_t sv_cell_stop(uint64_t index) {
         /* Runnable from here, so that the deadlock rule (sv_cell_stopped)
          * counts a cell that is about to end as one that can still act
          * (Decision 15 of docs/mailbox.md 13): its thread wakes, sees the
-         * flag at the top of its loop and ends it. */
+         * flag at the top of its loop and ends it. A thread that is not
+         * asleep but lent to the cell this one woke (docs/m3.md 2) is
+         * kicked out of that cell's vCPU instead, which cell_wake does,
+         * and that cell runs on, on its own thread. */
         c->state = CELL_RUNNABLE;
         cell_wake(c);
     } else {
-        vm_kick(&c->vm); /* in KVM_RUN or about to enter it: out with EINTR */
-        if (linux_tgkill(sv_pid, c->tid, LINUX_SIGUSR1) < 0) {
-            sv_die("tgkill failed");
-        }
+        /* In KVM_RUN or about to enter it: out with EINTR, on its own
+         * thread or on the one it borrowed, which gives the cell back to
+         * its own to be ended there (sv/cell.c, lend_turn). */
+        cell_kick(c);
     }
     return 0;
 }
 
 /* The reports at the end of a run. */
 static void reports(void) {
+    cell_report();
     display_report();
     input_report();
     port_report();

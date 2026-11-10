@@ -14,7 +14,7 @@
 enum cell_state {
     CELL_RUNNABLE, /* run it when its turn comes */
     CELL_WAITING,  /* inside WAIT: not run until a message completes the slot */
-    CELL_DONE,     /* exited; exit_code says how; its thread makes the slot free */
+    CELL_DONE,     /* exited; exit_code says how; the thread that ran it makes the slot free */
     CELL_FREE,     /* no cell: the slot waits for a CELL_START (docs/m6.md 5) */
 };
 
@@ -78,7 +78,7 @@ struct cell {
                            /* same (docs/mailbox.md 3) */
     uint32_t parked;       /* a WAIT stopped the drain with its slot at the tail: the */
                            /* thread finishes that drain once the cell is runnable */
-                           /* again, the one drain no doorbell starts (cell_thread) */
+                           /* again, the one drain no doorbell starts (cell_turn) */
     struct cell_note notes[SYS_SENDS_PENDING_MAX];
     uint32_t         note_head;
     uint32_t         note_count;
@@ -98,9 +98,16 @@ struct cell {
     uint32_t         input_head; /* free-running: queued */
     uint32_t         input_tail; /* delivered or dropped */
     uint64_t         input_dropped;
-    int64_t          tid;    /* its thread's id, for the scheduler */
-    uint64_t display_ipa[2]; /* the Display's buffers in its window region; 0 until mapped */
-    uint32_t display_memslot[2];
+    int64_t          tid; /* its thread's id, for the scheduler */
+    /* The hand-off (docs/m3.md 2, sv/cell.c "The hand-off"), under the
+     * lock: while this cell waits, its thread may run the vCPU of the one
+     * cell its last doorbell made runnable. lent is that cell, in the
+     * lender; borrower is the lender, in that cell, whose own thread
+     * sleeps meanwhile. A cell never has both: a hand-off does not chain. */
+    struct cell* lent;
+    struct cell* borrower;
+    uint64_t     display_ipa[2]; /* the Display's buffers in its window region; 0 until mapped */
+    uint32_t     display_memslot[2];
 };
 
 /* Creates the VM, loads the image, writes the boot state and readies the
@@ -140,8 +147,16 @@ int64_t cell_cap_move(struct cell* from, struct cap* k, struct cell* to);
  * when the file cannot be read or does not fit below the boot info page. */
 uint32_t cell_image_load(const char* path, uint64_t* size);
 /* Wakes the slot's thread: a cell in WAIT or a free slot sees its state
- * again. Under the lock. */
+ * again. A thread that is not asleep but in the vCPU of the cell it lends
+ * itself to (the hand-off) is kicked out of that one. Under the lock. */
 void cell_wake(struct cell* c);
+/* Whichever thread runs c's vCPU, its own or its borrower's, leaves
+ * KVM_RUN or does not enter it, and looks at the cell's state under the
+ * lock (docs/m6.md 5). Under the lock. */
+void cell_kick(struct cell* c);
+/* The hand-off's line among the reports at the end of a run, when there
+ * was one to take or to refuse. */
+void cell_report(void);
 
 /* Writes the handle of the Channel endpoint the cell gets at boot into its
  * boot info (docs/m1.md 2.1, boot_cap). Before the cell runs. */
@@ -170,8 +185,10 @@ static inline uint8_t* cell_ram_at(struct cell* c, uint64_t ipa) {
 
 /* Starts the cell's host thread (docs/m3.md 1), which runs the cell until
  * it exits: KVM_RUN outside the lock, every exit served under it, a WAIT a
- * futex sleep. A fault or a protocol error prints the record and
- * terminates sv. Called under the lock, which the thread takes first. */
+ * futex sleep, or turns on the vCPU of the cell the WAIT's doorbell woke
+ * (the hand-off, docs/m3.md 2). A fault or a protocol error prints the
+ * record and terminates sv. Called under the lock, which the thread takes
+ * first. */
 void cell_thread_start(struct cell* c);
 
 /* A flush made the cell's transactions durable up to generation: the

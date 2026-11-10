@@ -258,7 +258,7 @@ device the account is signed in to.
 | M0 | None. Reading `CNTVCT_EL0` in the benchmark is fine. |
 | M1 | ID-register masking to the baseline. Cell state is only named objects: Channels and Signals are objects with ids, not host handles. |
 | M2 | A cell's RAM is a space. Snapshot and commit are one code path. Spaces are raw bytes; the structured flag comes with the schema. |
-| M3 | One host thread per cell and one lock in `sv`; the completion queue is written under a running cell with release and acquire, and the ring protocol is otherwise unchanged. |
+| M3 | One host thread per cell and one lock in `sv`; the completion queue is written under a running cell with release and acquire, and the ring protocol is otherwise unchanged. A waiting cell's thread may run the vCPU of the cell it woke (docs/m3.md 2, the hand-off): which thread runs a vCPU is no part of a cell's state. |
 | M4 | Scene-graph protocol is self-contained messages with content-addressed resources. Compositor-side animation and scroll. The compositor is a cell. |
 | K3 | The sync engine for structured objects is app-level code in the owning cell, a pair of state machines over a Channel; `sv` copies bytes and parses no frame ([kvts.md](kvts.md) decision 3). |
 | K4 | A cell reads another's store only at a committed revision, pinned, with a `REVISION` event when there is a newer one: the revision guarantee of hypercell.md 2 as an op's flag. The owner stays its store's one writer; the replicator's entries reach it through its runtime ([kvr.md](kvr.md) decisions 1 and 4). |
