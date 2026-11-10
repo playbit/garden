@@ -124,6 +124,9 @@ fn main = {
   let w2 = clone w; drop w2;
 --         ^^^^^ support.function.builtin.glang
 --                  ^^^^ support.function.builtin.glang
+  let tx, rx = channel int 4;
+--             ^^^^^^^ support.function.builtin.glang
+--                     ^^^ storage.type.primitive.glang
   match s { Circle r => 3.14 * r * r; Dot => 0; };
 --^^^^^ keyword.control.conditional.glang
 --          ^^^^^^ support.type.glang
