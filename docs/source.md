@@ -449,7 +449,10 @@ sequenceDiagram
 ## 9) The image cache, boot and the way back
 
 - **The cache is init's default store**, a plain map, not a tree, so
-  the replicator leaves it alone.
+  the replicator leaves it alone. It is derived data, so init commits
+  it only where it must outlive the run: at a collection and at a halt,
+  and from S3 with `SYNC` where a root is staged. A push or a pin makes
+  no commit, so a load meets no flush of the store.
 
   | key | value |
   |---|---|
@@ -475,6 +478,12 @@ sequenceDiagram
   is the store's own rule, a space named by the entry, and it waits for
   two things the store lacks: dropping a space, and a table of more
   than 256 spaces (`STORE_SPACES_MAX`, docs/store.md).
+- **What runs is what was named.** Init hashes an entry's bytes when it
+  fills an image object from them and refuses an entry whose bytes are
+  not its key's, whoever wrote the store; a push of the true bytes
+  replaces it. And a label that a system cell runs under (init, the
+  compositor, the gateway, the replicator) is not an app's: a label
+  names a heap and a default store, and init's is the cache.
 - **Starting a hash:** a hit starts the image. A miss asks the source
   cell to build it and starts what comes back. A miss with no source
   cell, no build port, or a build that fails is an error that names the
@@ -483,8 +492,10 @@ sequenceDiagram
   the pins and the running cells; the edges are each entry's list of
   programs it starts; what is not reached is deleted and the store
   compacted (`kv_compact`). Init collects after a boot is marked good
-  and when a put finds the store full. The cache is capped well under
-  the store's 512 MiB, since a store is mapped whole.
+  and when a write finds the store at its cap. The cap, 64 MiB, well
+  under the store's 512 MiB since a store is mapped whole, bounds every
+  write init makes, a pin as much as a push: a store that fills to its
+  last block cannot be compacted again.
 - **The boot space** is a raw space of three blocks whose id `sv`
   derives as it derives a heap's. Each block is a slot: the root's
   hash, the required `sv`'s hash and image, init's image and its
@@ -516,11 +527,13 @@ sequenceDiagram
   four roots it activated pinned, so that an older one can be staged
   and activated again by its hash after good has moved past it.
 - **A changed app is not a changed root.** An app started from a hash
-  that arrived as data is pinned by its label; a start of a new hash
-  under a label that runs stops that cell first. `garden load` today
-  starts a second cell beside the first, on the same heap; under init a
-  label is one cell. Only a change to what the root itself names
-  restarts the instance.
+  that arrived as data is pinned by its label, and the pin moves to the
+  newest hash started under it, which is what makes an old build
+  collectable. From the step that replaces a running app (G3), a start
+  of a new hash under a label that runs stops that cell first and a
+  label is one cell; until then a second start under a label is a
+  second cell on the same heap, as two cells of one image are. Only a
+  change to what the root itself names restarts the instance.
 - **Trying a change** uses what exists. The root is staged, which
   writes the trial slot; an instance booted `incognito=1` with
   `system=<hash>` then runs it on a clone of the store image and throws

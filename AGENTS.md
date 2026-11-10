@@ -424,9 +424,16 @@ anywhere: no packages, no init system, no shell inside the image.
   the store image that the run throws away, so that instances can run
   side by side and a test leaves the store as it found it; and `garden
   ping`, `input` (events in the script's
-  words, or `-f <file>` at the file's times), `load <image> [client]`
-  (a cell from the image, without a reboot; `stop <cell>` ends it, a
-  fault ends only its cell), `cells`, `caps <cell>`, `spaces` and `tree`
+  words, or `-f <file>` at the file's times), `push <image>` (the image
+  into init's image cache, kept in init's store from boot to boot and
+  named by the SHA-256 of its bytes, which it prints; docs/source.md 9,
+  docs/store.md), `start <hash> <label> [client]` (a cell from the
+  cache under the label, without a reboot, which pins `app/<label>`;
+  `stop <cell>` ends it, a fault ends only its cell), `images` (the
+  cache and its pins), `pin <name> <hash>`, `unpin <name>`, `collect`
+  (every image no pin and no running cell keeps, deleted), `load
+  <image> [client]` (a push and a start under `/garden/<path>`, the name
+  a boot gives the image), `cells`, `caps <cell>`, `spaces` and `tree`
   (the inspector: sv's tables and the compositor's scene as records,
   docs/m6.md 6), `test`, `console` and `halt` speak to it, and
   `instances` lists the instances. `garden mcp` serves the same to an
@@ -438,8 +445,10 @@ anywhere: no packages, no init system, no shell inside the image.
   `garden_build` (the per-app build above, `app` the source, the
   compiler's output as the result and `isError` when it failed, so that
   an agent builds the app it wrote and loads it without the full build),
-  `garden_load`, `garden_input`, `garden_tree` and the
-  rest, each but `garden_build` with an `instance`; the server holds an
+  `garden_load`, `garden_push`, `garden_start`, `garden_images`,
+  `garden_pin`, `garden_unpin`, `garden_collect`, `garden_input`,
+  `garden_tree` and the rest, each but `garden_build` with an
+  `instance`; the server holds an
   instance's socket while it runs, so a subcommand run beside it fails
   within two seconds, saying so, and when the agent ends, the server and
   the instances it booted end with it, while one booted by hand stays.

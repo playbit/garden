@@ -7,8 +7,9 @@ store, a change to anything below gets a new format version and a written
 way to read the old one. docs/m2.md section 2 says why the layout is what
 it is and docs/revisions.md why revisions are by the page; this file says
 only what it is. `sv/store.c` writes everything here but the heap header,
-which the cell runtime writes, and the key-value store's pages, which
-`lib/kv.c` writes.
+which the cell runtime writes, the key-value store's pages, which
+`lib/kv.c` writes, and the image cache's entries, which `apps/init.c`
+writes.
 
 Version 2 replaced version 1 under K5 (2026-11-09), before anyone kept
 data in a store: a version 1 superblock is refused at open with a message
@@ -361,3 +362,45 @@ first byte occurs in a tree root.
 2026-01-01T00:00:00 UTC, which is 1,767,225,600,000 milliseconds since
 1970; the low 16 a counter. A clock whose counter is 65,535 has no
 successor. The rules that advance it are docs/kvt.md 2.
+
+## The image cache
+
+Init's default store (docs/kv.md 5) holds the image cache of
+docs/source.md 9 in root 0, a plain map of the pages above and not a
+tree, so that the replicator leaves it alone (docs/kvr.md 3). Two kinds
+of entry, told apart by the key's first byte:
+
+| key | value |
+|---|---|
+| `0x69` (`i`) and the image's hash, 33 bytes | the entry below |
+| `0x70` (`p`) and a name of 1 to 240 bytes, no NUL | a pinned hash, 32 bytes |
+
+The hash is SHA-256 of the image's bytes, unkeyed. A pin may name a hash
+the cache does not hold. The entry:
+
+| offset | size | field | contents |
+|---|---|---|---|
+| 0 | 4 | version | 1 |
+| 4 | 4 | flags | zero |
+| 8 | 8 | size | the image's bytes, 1 to 1,048,560: `KV_VALUE_MAX` less this header |
+| 16 | size | image | the bytes whose hash is the key's |
+
+The last row is checked where it matters: init hashes the bytes it
+copies out of an entry to start a cell and refuses the start, deleting
+the entry, when they are not the key's image, and a push of the image
+replaces an entry under its hash unless the entry holds those bytes. An
+entry whose version, flags or size is not as the table says is not one
+of this version: init does not list or start it, and a collection
+deletes it whatever names its hash, with every entry no pin names and
+no running cell was started from. A later version of the entry, with the toolchain id and the
+programs an image starts of docs/source.md 9, takes the next version
+number. The cache is capped at 32 blocks in use of the store, about 64
+MiB: before every put or delete init makes on a request, a store at the
+cap is collected, which compacts it, and the write is refused when that
+leaves it at the cap. A push, a pin and an unpin change the store in memory only;
+init commits the store's space, without `SYNC`, at the end of a
+collection and at a halt when anything changed since. The cache is
+derived from images that exist elsewhere, so a crash or a killed VM
+loses what was pushed or pinned since the last halt or collection, and
+costs a push again. S3 commits with `SYNC` where a root is staged, the
+first thing in this store that must not be lost.

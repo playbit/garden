@@ -1,7 +1,8 @@
 // tools/garden/port.swift: the agent port's records (cell/agent.h, mirrored
 // here as vzrun mirrors virtio), the connection to an instance's socket, and
-// everything garden does over it as data: boot, ping, halt, input, load,
-// stop, cells, caps, spaces, tree, the console's tail and the instances.
+// everything garden does over it as data: boot, ping, halt, input, the
+// image cache (push, start, pin, unpin, images, collect) and load, stop,
+// cells, caps, spaces, tree, the console's tail and the instances.
 // main.swift prints the results and mcp.swift puts them in JSON. Nothing
 // here writes to stdout but say(), which is MCP's channel while garden
 // serves it; a cell's end, which comes unasked, goes to exitedHandler, which
@@ -10,13 +11,18 @@
 // exits 1, the server answers the tool call with it.
 import Foundation
 
-let AGENT_PING: UInt32 = 1, AGENT_INPUT: UInt32 = 2, AGENT_LOAD: UInt32 = 3, AGENT_STOP: UInt32 = 4, AGENT_HALT: UInt32 = 8
+let AGENT_PING: UInt32 = 1, AGENT_INPUT: UInt32 = 2, AGENT_STOP: UInt32 = 4, AGENT_HALT: UInt32 = 8
 let AGENT_CELLS: UInt32 = 5, AGENT_CAPS: UInt32 = 6, AGENT_TREE: UInt32 = 7, AGENT_SPACES: UInt32 = 9
+let AGENT_PUSH: UInt32 = 10, AGENT_START: UInt32 = 11, AGENT_PIN: UInt32 = 12, AGENT_UNPIN: UInt32 = 13
+let AGENT_IMAGES: UInt32 = 14, AGENT_COLLECT: UInt32 = 15
 let AGENT_PONG: UInt32 = 101, AGENT_CELL: UInt32 = 102, AGENT_CAP: UInt32 = 103, AGENT_TREE_HEADER: UInt32 = 104
 let AGENT_NODE: UInt32 = 105, AGENT_EXITED: UInt32 = 106, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
-let AGENT_SPACE: UInt32 = 109
+let AGENT_SPACE: UInt32 = 109, AGENT_IMAGE: UInt32 = 110, AGENT_PINNED: UInt32 = 111
 let AGENT_RECORD_MAX = 0x100000
 let BOOT_PATH_MAX = 232 // SYS_BOOT_PATH_MAX: a name with its NUL
+let IMAGE_MAX = 1_048_576 - 16 // INIT_IMAGE_MAX (cell/init.h): a store's value less the entry's header
+let PIN_NAME_MAX = 240 // INIT_PIN_NAME_MAX
+let INIT_E_NOIMAGE: Int64 = -32, INIT_E_TOOBIG: Int64 = -33, SYS_E_FULL: Int64 = -5, KV_E_CORRUPT: Int64 = -71
 let CELL_CLIENT: UInt32 = 1
 let INPUT_MOVE: UInt32 = 1, INPUT_BUTTON: UInt32 = 2, INPUT_WHEEL: UInt32 = 3, INPUT_KEY: UInt32 = 4
 let EXIT_STOPPED: Int64 = -1, EXIT_FAULTED: Int64 = -2
@@ -795,31 +801,182 @@ func tree(_ c: Connection) throws -> Tree {
 
 // ---- Cells at run time (docs/m6.md 5) -------------------------------------
 
+// ---- The image cache (docs/source.md 9, cell/init.h) ------------------------
+
+// A hash as garden writes it: 64 hexadecimal digits, whole.
+func hashHex(_ h: ArraySlice<UInt8>) -> String { h.map { String(format: "%02x", $0) }.joined() }
+
+// Exactly 64 characters, each 0-9, a-f or A-F; anything else is refused.
+func parseHash(_ s: String) throws -> [UInt8] {
+    func digit(_ c: UInt8) -> UInt8? {
+        switch c {
+        case 48...57: return c - 48 // 0-9
+        case 97...102: return c - 87 // a-f
+        case 65...70: return c - 55 // A-F
+        default: return nil
+        }
+    }
+    let digits = Array(s.utf8)
+    guard digits.count == 64 else { throw Failure("\(s): a hash is 64 hexadecimal digits, written whole") }
+    var out: [UInt8] = []
+    for i in stride(from: 0, to: 64, by: 2) {
+        guard let hi = digit(digits[i]), let lo = digit(digits[i + 1]) else {
+            throw Failure("\(s): a hash is 64 hexadecimal digits, 0-9 and a-f")
+        }
+        out.append(hi << 4 | lo)
+    }
+    return out
+}
+
+func tooBig(_ what: String, _ bytes: Int) -> Failure {
+    Failure("\(what): \(bytes) bytes, more than the image cache's limit of \(IMAGE_MAX) bytes")
+}
+
+struct PushResult {
+    let hash: String
+    let bytes: Int
+    let stored: Bool // false: the cache held it, and nothing was stored
+    let us: UInt64 // the record's send to its DONE
+    var line: String { "\(hash), \(bytes) bytes, " + (stored ? "stored" : "held already: nothing stored") + ", in \(us) us" }
+}
+
+// The image's bytes into the instance's cache, named by their SHA-256. The
+// file is read on the Mac, so it may be anywhere; a relative path is the
+// repository's.
+func push(_ c: Connection, image: String) throws -> PushResult {
+    guard let bytes = FileManager.default.contents(atPath: image), !bytes.isEmpty else { throw Failure("\(image): cannot read the image") }
+    if bytes.count > IMAGE_MAX { throw tooBig(image, bytes.count) }
+    let start = DispatchTime.now().uptimeNanoseconds
+    let (records, result) = try request(c, AGENT_PUSH, [UInt8](bytes))
+    let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
+    switch result {
+    case INIT_E_TOOBIG: throw tooBig(image, bytes.count)
+    case SYS_E_FULL: throw Failure("the image cache is full: a collection left \(image) no room; unpin images and garden collect")
+    case ..<0: throw Failure("the push was refused: \(result)")
+    default: break
+    }
+    guard let m = records.first(where: { $0.type == AGENT_IMAGE })?.payload, m.count == 48 else { throw Failure("no IMAGE for the push") }
+    return PushResult(hash: hashHex(m[0..<32]), bytes: bytes.count, stored: result == 0, us: us)
+}
+
+struct StartResult {
+    let cell: UInt32
+    let label: String
+    let us: UInt64
+    var line: String { "cell \(cell) runs \(label), in \(us) us" }
+}
+
+// A cell from the cached image under the label, which names its heap and
+// its pin app/<label>; the cell's index comes back.
+func start(_ c: Connection, hash: String, label: String, client: Bool) throws -> StartResult {
+    let h = try parseHash(hash)
+    let labelBytes = Array(label.utf8)
+    if labelBytes.isEmpty || labelBytes.count >= BOOT_PATH_MAX || labelBytes.contains(0) {
+        throw Failure("\(label): a label is 1 to \(BOOT_PATH_MAX - 1) bytes")
+    }
+    let payload = h + le32(client ? CELL_CLIENT : 0) + le32(0) + labelBytes + [UInt8](repeating: 0, count: BOOT_PATH_MAX - labelBytes.count)
+    let start = DispatchTime.now().uptimeNanoseconds
+    try sendRecord(c, AGENT_START, payload)
+    guard let result = try recvDone(c, timeoutMs: 10000) else { throw Failure("no DONE for the start within 10 s", lost: true) }
+    let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
+    switch result {
+    case INIT_E_NOIMAGE: throw Failure("the image cache holds no image \(hash): garden push it first")
+    case SYS_E_FULL: throw Failure("the start was refused (-5): no free cell slot, the starts waiting for a slot at their limit, 16 distinct images running at once, 64 pins and app/\(label) not among them, or the image cache full after a collection")
+    case KV_E_CORRUPT: throw Failure("the image cache's entry for \(hash) is not that image, and was deleted: garden push it again")
+    case ..<0: throw Failure("the start was refused: \(result) (a client without a compositor, a bad label, or a label a system cell runs under, is -1)")
+    default: return StartResult(cell: UInt32(result), label: label, us: us)
+    }
+}
+
+func pinPayloadName(_ name: String) throws -> [UInt8] {
+    let b = Array(name.utf8)
+    if b.isEmpty || b.count > PIN_NAME_MAX || b.contains(0) { throw Failure("\(name): a pin's name is 1 to \(PIN_NAME_MAX) bytes") }
+    return b
+}
+
+func pin(_ c: Connection, name: String, hash: String) throws {
+    let b = try pinPayloadName(name)
+    try sendRecord(c, AGENT_PIN, try parseHash(hash) + b + [UInt8](repeating: 0, count: 248 - b.count))
+    guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for the pin within 5 s", lost: true) }
+    if result == SYS_E_FULL { throw Failure("the pin was refused (-5): 64 pins already, or the image cache full after a collection") }
+    if result < 0 { throw Failure("the pin was refused: \(result)") }
+}
+
+func unpin(_ c: Connection, name: String) throws {
+    try sendRecord(c, AGENT_UNPIN, try pinPayloadName(name))
+    guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for the unpin within 5 s", lost: true) }
+    if result == INIT_E_NOIMAGE { throw Failure("no pin named \(name)") }
+    if result == SYS_E_FULL { throw Failure("the unpin was refused (-5): the image cache full after a collection") }
+    if result < 0 { throw Failure("the unpin was refused: \(result)") }
+}
+
+// Mark and sweep of the cache: the count of entries deleted, and the time.
+func collect(_ c: Connection) throws -> (deleted: Int64, us: UInt64) {
+    let start = DispatchTime.now().uptimeNanoseconds
+    try sendRecord(c, AGENT_COLLECT, [])
+    guard let result = try recvDone(c, timeoutMs: 10000) else { throw Failure("no DONE for the collection within 10 s", lost: true) }
+    if result < 0 { throw Failure("the collection was refused: \(result)") }
+    return (result, (DispatchTime.now().uptimeNanoseconds - start) / 1000)
+}
+
+struct ImageInfo { // struct agent_image
+    let hash: String
+    let size: UInt64
+    let pins: UInt32
+    let cells: UInt32
+}
+
+struct PinInfo { // struct agent_pin
+    let name: String
+    let hash: String
+}
+
+struct Images {
+    let images: [ImageInfo]
+    let pins: [PinInfo]
+    var lines: [String] {
+        images.map { i in
+            let names = pins.filter { $0.hash == i.hash }.map { $0.name }
+            return "image \(i.hash): \(i.size) bytes; " + (names.isEmpty ? "not pinned" : "pinned as " + names.joined(separator: ", "))
+                + "; " + (i.cells == 0 ? "no cell runs it" : i.cells == 1 ? "1 cell runs it" : "\(i.cells) cells run it")
+        } + pins.map { p in "pin \(p.name): \(p.hash)" + (images.contains { $0.hash == p.hash } ? "" : ", not cached") }
+    }
+}
+
+func images(_ c: Connection) throws -> Images {
+    let (records, result) = try request(c, AGENT_IMAGES, [])
+    if result < 0 { throw Failure("the listing was refused: \(result)") }
+    var list: [ImageInfo] = []
+    var pins: [PinInfo] = []
+    for r in records {
+        let p = r.payload
+        if r.type == AGENT_IMAGE && p.count == 48 {
+            list.append(ImageInfo(hash: hashHex(p[0..<32]), size: u64(p[32..<40]), pins: u32(p[40..<44]), cells: u32(p[44..<48])))
+        } else if r.type == AGENT_PINNED && p.count == 280 {
+            pins.append(PinInfo(name: cstring(p[32...]), hash: hashHex(p[0..<32])))
+        }
+    }
+    return Images(images: list, pins: pins)
+}
+
 struct LoadResult {
     let cell: UInt32
     let name: String
     let bytes: Int
-    let us: UInt64 // the record's send to its DONE
+    let us: UInt64 // the push's send to the start's DONE
     var line: String { "cell \(cell) runs \(name), \(bytes) bytes, in \(us) us" }
 }
 
-// The image's bytes to the gateway under the name a boot would give it,
+// A push and a start under the name a boot would give the image,
 // /garden/<path>, so that it finds the heap a boot-time run of the same
 // image made; the cell's index comes back.
 func load(_ c: Connection, image: String, client: Bool) throws -> LoadResult {
-    let path = try repoPath(image)
-    guard let bytes = FileManager.default.contents(atPath: path), !bytes.isEmpty else { throw Failure("\(image): cannot read the image") }
-    let cellName = "/garden/" + path
-    let nameBytes = Array(cellName.utf8)
-    if nameBytes.count >= BOOT_PATH_MAX { throw Failure("\(cellName): longer than a name may be") }
-    var payload = nameBytes + [UInt8](repeating: 0, count: BOOT_PATH_MAX - nameBytes.count)
-    payload += le32(client ? CELL_CLIENT : 0) + le32(UInt32(bytes.count)) + [UInt8](bytes)
-    let start = DispatchTime.now().uptimeNanoseconds
-    try sendRecord(c, AGENT_LOAD, payload)
-    guard let result = try recvDone(c, timeoutMs: 10000) else { throw Failure("no DONE for the load within 10 s", lost: true) }
-    let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
-    if result < 0 { throw Failure("the load was refused: \(result) (no free slot is -5, a client without a compositor -1)") }
-    return LoadResult(cell: UInt32(result), name: cellName, bytes: bytes.count, us: us)
+    let cellName = "/garden/" + (try repoPath(image))
+    if Array(cellName.utf8).count >= BOOT_PATH_MAX { throw Failure("\(cellName): longer than a name may be") }
+    let start0 = DispatchTime.now().uptimeNanoseconds
+    let p = try push(c, image: image)
+    let s = try start(c, hash: p.hash, label: cellName, client: client)
+    return LoadResult(cell: s.cell, name: cellName, bytes: p.bytes, us: (DispatchTime.now().uptimeNanoseconds - start0) / 1000)
 }
 
 // A client's first frame: the tree is read until a node of the cell is in

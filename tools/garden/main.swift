@@ -9,6 +9,11 @@
 //   garden ping [-n <name>] [-c <count>]
 //   garden input [-n <name>] "<event>"... | -f <file>
 //   garden load [-n <name>] [-w <seconds>] <image.bin> [client]
+//   garden push [-n <name>] <image.bin>
+//   garden start [-n <name>] [-w <seconds>] <hash> <label> [client]
+//   garden images|collect [-n <name>]
+//   garden pin [-n <name>] <name> <hash>
+//   garden unpin [-n <name>] <name>
 //   garden stop [-n <name>] [-w <seconds>] <cell>
 //   garden cells|spaces|tree [-n <name>]
 //   garden caps [-n <name>] <cell>
@@ -28,7 +33,7 @@
 // built into, as _build/garden.
 import Foundation
 
-let usage = "usage: garden boot|ping|input|load|stop|cells|caps|spaces|tree|instances|halt|console|test|link|mcp [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [args...]"
+let usage = "usage: garden boot|ping|input|load|push|start|images|pin|unpin|collect|stop|cells|caps|spaces|tree|instances|halt|console|test|link|mcp [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [args...]"
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(("garden: " + message + "\n").data(using: .utf8)!)
@@ -125,22 +130,45 @@ func inputCommand(_ instance: Instance) throws {
     }
 }
 
-// garden load <image> [client]: the cell's index and, for a client, its
-// first frame; with -w, its end if it comes within the seconds.
-func loadCommand(_ instance: Instance) throws {
-    guard let path = rest.first else { throw Failure("garden load <image.bin> [client]") }
+// "client" after a load's or a start's other words, or nothing.
+func clientWord(_ words: ArraySlice<String>) throws -> Bool {
     var client = false
-    for a in rest.dropFirst() {
+    for a in words {
         if a == "client" { client = true } else { throw Failure("\(a): not client") }
     }
+    return client
+}
+
+// A started cell, for a client its first frame, and with -w its end if it
+// comes within the seconds.
+func followStart(_ c: Connection, cell: UInt32, client: Bool) throws {
+    if client {
+        if let f = try firstFrame(c, seconds: 2, cell: cell) { say("garden: " + f.line) } else { say("garden: no frame with cell \(cell) in it within 2 s") }
+    }
+    if watchSeconds > 0, let x = try watchExited(c, seconds: watchSeconds, cell: cell) { say("garden: " + x.line) }
+}
+
+// garden load <image> [client]: a push and a start under /garden/<path>:
+// the cell's index and, for a client, its first frame.
+func loadCommand(_ instance: Instance) throws {
+    guard let path = rest.first else { throw Failure("garden load <image.bin> [client]") }
+    let client = try clientWord(rest.dropFirst())
     let c = try connect(instance)
     defer { close(c.fd) }
     let r = try load(c, image: path, client: client)
     say("garden: " + r.line)
-    if client {
-        if let f = try firstFrame(c, seconds: 2, cell: r.cell) { say("garden: " + f.line) } else { say("garden: no frame with cell \(r.cell) in it within 2 s") }
-    }
-    if watchSeconds > 0, let x = try watchExited(c, seconds: watchSeconds, cell: r.cell) { say("garden: " + x.line) }
+    try followStart(c, cell: r.cell, client: client)
+}
+
+// garden start <hash> <label> [client]: a cell from the cache.
+func startCommand(_ instance: Instance) throws {
+    guard rest.count >= 2 else { throw Failure("garden start <hash> <label> [client]") }
+    let client = try clientWord(rest.dropFirst(2))
+    let c = try connect(instance)
+    defer { close(c.fd) }
+    let r = try start(c, hash: rest[0], label: rest[1], client: client)
+    say("garden: " + r.line)
+    try followStart(c, cell: r.cell, client: client)
 }
 
 // garden stop <cell>: the cell ends as if it had exited; its EXITED is
@@ -244,6 +272,29 @@ do {
     case "ping": try pingCommand(instance)
     case "input": try inputCommand(instance)
     case "load": try loadCommand(instance)
+    case "push":
+        guard rest.count == 1 else { throw Failure("garden push <image.bin>") }
+        try withConnection(instance) { c in say("garden: " + (try push(c, image: rest[0])).line) }
+    case "start": try startCommand(instance)
+    case "images":
+        try withConnection(instance) { c in
+            let l = try images(c)
+            for line in l.lines { say(line) }
+            say("garden: \(l.images.count) images, \(l.pins.count) pins")
+        }
+    case "pin":
+        guard rest.count == 2 else { throw Failure("garden pin <name> <hash>") }
+        try withConnection(instance) { c in try pin(c, name: rest[0], hash: rest[1]) }
+        say("garden: \(rest[0]) pins \(rest[1])")
+    case "unpin":
+        guard rest.count == 1 else { throw Failure("garden unpin <name>") }
+        try withConnection(instance) { c in try unpin(c, name: rest[0]) }
+        say("garden: \(rest[0]) unpinned")
+    case "collect":
+        try withConnection(instance) { c in
+            let r = try collect(c)
+            say("garden: \(r.deleted) images deleted in \(r.us) us")
+        }
     case "stop": try stopCommand(instance)
     case "cells":
         try withConnection(instance) { c in for cell in try cells(c) { say(cell.line) } }

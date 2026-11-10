@@ -185,15 +185,47 @@ let tools: [Tool] = [
          properties: ["app": prop("string", "the source, relative to the repository: apps/<name>.c or apps/<name>.g")],
          required: ["app"], readOnly: false),
     Tool(name: "garden_load",
-         description: "Start a cell from an image without a reboot: the bytes go over the port and sv runs them in a free slot under "
-             + "the name /garden/<path>, so that a reloaded program finds the heap its earlier runs made. client true makes it a "
-             + "client of the compositor, with a tile to draw in, and the result then also names the first frame that drew it, so "
-             + "that garden_input and garden_tree after it see the cell. The result is the cell's index. wait is seconds to wait "
-             + "for the cell's end, which is then in the result; otherwise the end comes later as a notification. A loaded cell "
-             + "runs until it exits or garden_stop ends it; the test apps that end on their own are named in the instructions.",
+         description: "Start a cell from an image without a reboot: a garden_push of the image into the instance's image cache and a "
+             + "garden_start of its hash under the label /garden/<path>, so that a reloaded program finds the heap its earlier runs "
+             + "made. client true makes it a client of the compositor, with a tile to draw in, and the result then also names the "
+             + "first frame that drew it, so that garden_input and garden_tree after it see the cell. The result is the cell's index. "
+             + "wait is seconds to wait for the cell's end, which is then in the result; otherwise the end comes later as a "
+             + "notification. A loaded cell runs until it exits or garden_stop ends it; the test apps that end on their own are "
+             + "named in the instructions.",
          properties: ["image": prop("string", "the image, relative to the repository"), "client": prop("boolean", "a client of the compositor; false by default"),
                       "wait": prop("number", "seconds to wait for the cell's end; 0 by default")],
          required: ["image"], readOnly: false),
+    Tool(name: "garden_push",
+         description: "Put an image into the instance's image cache, which init keeps in its store across boots, named by the "
+             + "SHA-256 of its bytes: the result is the hash, 64 hexadecimal digits, and whether it was stored or the cache held it "
+             + "already. An image of more than 1,048,560 bytes is refused.",
+         properties: ["image": prop("string", "the image, relative to the repository")], required: ["image"], readOnly: false),
+    Tool(name: "garden_start",
+         description: "Start a cell from an image in the cache by its hash, under a label: the label names the cell, its heap and its "
+             + "default store, so that two starts under one label share them, and the pin app/<label> moves to the hash. client true "
+             + "makes it a client of the compositor and the result names its first frame. A hash the cache does not hold is refused, "
+             + "and so is a label a system cell runs under (init, the compositor, the gateway).",
+         properties: ["hash": prop("string", "64 hexadecimal digits, from garden_push or garden_images"),
+                      "label": prop("string", "the cell's name, 1 to 231 bytes"),
+                      "client": prop("boolean", "a client of the compositor; false by default"),
+                      "wait": prop("number", "seconds to wait for the cell's end; 0 by default")],
+         required: ["hash", "label"], readOnly: false),
+    Tool(name: "garden_images",
+         description: "The image cache: each image's hash, size, the pins that name it and how many running cells were started from "
+             + "it, then each pin's name and hash.",
+         properties: [:], required: [], readOnly: true),
+    Tool(name: "garden_pin",
+         description: "Pin a hash under a name, 1 to 240 bytes, so that a collection keeps the image; the hash need not be cached. "
+             + "A start pins app/<label> itself.",
+         properties: ["name": prop("string", "the pin's name"), "hash": prop("string", "64 hexadecimal digits")],
+         required: ["name", "hash"], readOnly: false),
+    Tool(name: "garden_unpin",
+         description: "Delete a pin by its name; the image stays until a collection finds nothing else keeps it.",
+         properties: ["name": prop("string", "the pin's name")], required: ["name"], readOnly: false),
+    Tool(name: "garden_collect",
+         description: "Collect the image cache: every image that no pin names and no running cell was started from is deleted and "
+             + "the store compacted. The result is how many were deleted.",
+         properties: [:], required: [], readOnly: false),
     Tool(name: "garden_stop",
          description: "Stop a cell by its index: it ends as if it had exited, and the compositor forgets its tile. The compositor and "
              + "the gateway cannot be stopped. The result says how it ended.",
@@ -407,6 +439,32 @@ func apps() -> [AppInfo] {
     return list
 }
 
+// A started cell's first frame, for a client, and its end within wait
+// seconds, added to the start's result.
+func followStart(_ c: Connection, cell: UInt32, client: Bool, wait: Double, lines: [String], structured: [String: Any]) throws -> ToolResult {
+    var lines = lines
+    var structured = structured
+    if client {
+        if let f = try firstFrame(c, seconds: 2, cell: cell) {
+            lines.append(f.line)
+            structured["first_frame"] = Int(f.frame)
+            structured["first_frame_us"] = Int(f.us)
+        } else {
+            lines.append("no frame with cell \(cell) in it within 2 s")
+        }
+    }
+    if wait > 0 {
+        if let x = try watchExited(c, seconds: wait, cell: cell) {
+            lines.append(x.line)
+            structured["how"] = x.how
+            structured["code"] = Int(x.code)
+        } else {
+            lines.append("cell \(cell) is still running after \(wait) s")
+        }
+    }
+    return ToolResult(lines: lines, structured: structured)
+}
+
 func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
     switch name {
     case "garden_boot":
@@ -465,28 +523,36 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         guard let image = try a.string("image") else { throw RPCError(-32602, "image: the path") }
         let client = try a.bool("client") ?? false
         let r = try load(c, image: image, client: client)
-        var lines = [r.line]
-        var structured: [String: Any] = ["cell": Int(r.cell), "name": r.name, "bytes": r.bytes, "us": Int(r.us)]
-        if client {
-            if let f = try firstFrame(c, seconds: 2, cell: r.cell) {
-                lines.append(f.line)
-                structured["first_frame"] = Int(f.frame)
-                structured["first_frame_us"] = Int(f.us)
-            } else {
-                lines.append("no frame with cell \(r.cell) in it within 2 s")
-            }
-        }
-        let wait = try a.double("wait") ?? 0
-        if wait > 0 {
-            if let x = try watchExited(c, seconds: wait, cell: r.cell) {
-                lines.append(x.line)
-                structured["how"] = x.how
-                structured["code"] = Int(x.code)
-            } else {
-                lines.append("cell \(r.cell) is still running after \(wait) s")
-            }
-        }
-        return ToolResult(lines: lines, structured: structured)
+        return try followStart(c, cell: r.cell, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
+                               structured: ["cell": Int(r.cell), "name": r.name, "bytes": r.bytes, "us": Int(r.us)])
+    case "garden_push":
+        guard let image = try a.string("image") else { throw RPCError(-32602, "image: the path") }
+        let r = try push(try connection(try a.instance), image: image)
+        return ToolResult(lines: [r.line], structured: ["hash": r.hash, "bytes": r.bytes, "stored": r.stored, "us": Int(r.us)])
+    case "garden_start":
+        let c = try connection(try a.instance)
+        guard let hash = try a.string("hash") else { throw RPCError(-32602, "hash: 64 hexadecimal digits") }
+        guard let label = try a.string("label") else { throw RPCError(-32602, "label: the cell's name") }
+        let client = try a.bool("client") ?? false
+        let r = try start(c, hash: hash, label: label, client: client)
+        return try followStart(c, cell: r.cell, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
+                               structured: ["cell": Int(r.cell), "label": r.label, "us": Int(r.us)])
+    case "garden_images":
+        let l = try images(try connection(try a.instance))
+        return ToolResult(lines: l.lines + ["\(l.images.count) images, \(l.pins.count) pins"],
+                          structured: ["images": l.images.map { ["hash": $0.hash, "bytes": Int($0.size), "pins": Int($0.pins), "cells": Int($0.cells)] },
+                                       "pins": l.pins.map { ["name": $0.name, "hash": $0.hash] }])
+    case "garden_pin":
+        guard let name = try a.string("name"), let hash = try a.string("hash") else { throw RPCError(-32602, "name and hash") }
+        try pin(try connection(try a.instance), name: name, hash: hash)
+        return ToolResult(lines: ["\(name) pins \(hash)"])
+    case "garden_unpin":
+        guard let name = try a.string("name") else { throw RPCError(-32602, "name: the pin's") }
+        try unpin(try connection(try a.instance), name: name)
+        return ToolResult(lines: ["\(name) unpinned"])
+    case "garden_collect":
+        let r = try collect(try connection(try a.instance))
+        return ToolResult(lines: ["\(r.deleted) images deleted in \(r.us) us"], structured: ["deleted": Int(r.deleted), "us": Int(r.us)])
     case "garden_stop":
         let c = try connection(try a.instance)
         guard let cell = try a.int("cell"), cell >= 0 else { throw RPCError(-32602, "cell: the index") }
@@ -585,7 +651,10 @@ let instructions = "Garden is an operating system in which every app is a hardwa
     + "make of that one image, a tenth of a second, safe while instances run; the whole build, make, is for a change "
     + "outside apps/), garden_load its image, _build/apps/<name>.g.bin, as a client, drive it with garden_input, read what "
     + "is on screen with garden_tree in place of a screenshot, what runs with garden_cells, its printed lines with "
-    + "garden_console, and end the instance with garden_halt. A "
+    + "garden_console, and end the instance with garden_halt. A load is a garden_push of the image into the instance's "
+    + "image cache, which outlives a boot and names an image by the SHA-256 of its bytes, and a garden_start of that hash "
+    + "under a label; garden_images lists the cache and its pins, and garden_collect deletes what no pin or running cell "
+    + "keeps. A "
     + "cell's end arrives as a log notification. Paths are relative to the repository. Instances share the store image: one at "
     + "a time, unless booted incognito, on a clone of it that the instance throws away, as a test should be. "
     + "Which test apps stay: apps/inputbench stays until a key, with 12 rects of 40x40 at (37i, 53i) that toggle to ff40c080 on a "

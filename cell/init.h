@@ -1,38 +1,98 @@
 /* cell/init.h: the records on the Channel between the gateway and init
- * (docs/source.md 8): what the gateway asks of the System's holder of
- * WRITE for the agent, and init's answers. A request is a struct
- * init_request in one message; a START's image is the message's one
- * capability, a Memory object with READ, which init drops once the cell
- * runs. Every request but HALT gets one struct init_reply; a HALT ends the
- * run. Both ends are ours; init checks every field. */
+ * (docs/source.md 8, 9): what the gateway asks of the System's holder of
+ * WRITE and of the image cache for the agent, and init's answers. A
+ * request is a struct init_request in one message; every request but HALT
+ * gets one struct init_reply; a HALT ends the run. Both ends are ours;
+ * init checks every field: the ones a request's kind does not use, and a
+ * name's bytes after its NUL, are zero, else SYS_E_INVALID.
+ *
+ * Two Memory objects of INIT_TRANSFER_SIZE carry what does not fit a
+ * message, each mapped once per side for the run, since a mapping's window
+ * is not given back (docs/mailbox.md 5): the gateway's, which it writes a
+ * PUSH's image into and whose READ clone is the first PUSH's one
+ * capability, and init's, which it writes an IMAGES listing into and whose
+ * READ clone is the first IMAGES reply's. Init reads the gateway's object
+ * only while it serves a PUSH, and writes its own only while it serves an
+ * IMAGES, so the gateway may read the listing until its next request. */
 #ifndef CELL_INIT_H
 #define CELL_INIT_H
 
 #include <stdint.h>
 
 #include "cell/sys.h"
+#include "lib/kv.h"
+#include "lib/sha256.h"
 
-#define INIT_START 1 /* CELL_START of the image under name, a client of the compositor */
-                     /* with SYS_CELL_CLIENT, an owner under a replicator, as at boot */
-#define INIT_STOP 2  /* CELL_STOP of cell, unless it is the compositor, the gateway or */
-                     /* the replicator: SYS_E_INVALID */
-#define INIT_HALT 3  /* HALT: the run ends */
+#define INIT_START 1   /* CELL_START of the cached image hash under name, a client of */
+                       /* the compositor with SYS_CELL_CLIENT, an owner under a replicator, */
+                       /* as at boot; app/<name> pinned to hash first. The cell's index; */
+                       /* SYS_E_INVALID for a system cell's name, KV_E_CORRUPT for an */
+                       /* entry whose bytes are not the hash's (deleted) */
+#define INIT_STOP 2    /* CELL_STOP of cell, unless it is the compositor, the gateway or */
+                       /* the replicator: SYS_E_INVALID */
+#define INIT_HALT 3    /* HALT: the run ends */
+#define INIT_PUSH 4    /* the size bytes in the gateway's object into the cache, the hash */
+                       /* in the reply: 0 stored, 1 held already, byte for byte */
+#define INIT_PIN     5 /* name pinned to hash, which need not be cached: 0 */
+#define INIT_UNPIN   6 /* the pin name deleted: 0, or INIT_E_NOIMAGE for no such pin */
+#define INIT_IMAGES  7 /* the listing into init's object: the count of images */
+#define INIT_COLLECT 8 /* mark and sweep of the cache, then a compaction: the count deleted */
+
+/* Results of init's own, outside sv's (-1 to -8) and the store's (-65 to -71). */
+#define INIT_E_NOIMAGE (-32) /* START: the cache holds no such hash; UNPIN: no such pin */
+#define INIT_E_TOOBIG  (-33) /* PUSH: more than INIT_IMAGE_MAX bytes */
+
+/* The largest image: an entry's value is its 16-byte header and the bytes
+ * (docs/store.md, "The image cache"). */
+#define INIT_IMAGE_MAX (KV_VALUE_MAX - 16)
+/* Each transfer object: the longest record of cell/agent.h, which a PUSH's
+ * image comes in, and a listing of 21,000 images. */
+#define INIT_TRANSFER_SIZE 0x100000
+/* A pin's name: 1 to 240 bytes, so that its key, 'p' and the name, fits
+ * KV_KEY_MAX with room, and app/ and a cell's name fit it. */
+#define INIT_PIN_NAME_MAX 240
 
 struct init_request {
-    uint32_t kind;                    /* INIT_* */
-    uint32_t flags;                   /* START: SYS_CELL_CLIENT or 0 */
-    uint64_t cell;                    /* STOP: the cell's index */
-    uint64_t size;                    /* START: the image's bytes */
-    char     name[SYS_BOOT_PATH_MAX]; /* START: the cell's name, NUL-terminated */
+    uint32_t kind;                        /* INIT_* */
+    uint32_t flags;                       /* START: SYS_CELL_CLIENT or 0 */
+    uint64_t cell;                        /* STOP: the cell's index */
+    uint64_t size;                        /* PUSH: the image's bytes */
+    uint8_t  hash[SHA256_SIZE];           /* START, PIN */
+    char     name[INIT_PIN_NAME_MAX + 8]; /* START: the cell's name, below SYS_BOOT_PATH_MAX */
+                                          /* bytes; PIN, UNPIN: the pin's; NUL-terminated */
 };
 
 struct init_reply {
     uint32_t kind; /* the request's */
     uint32_t reserved;
-    int64_t  result; /* the op's result: START the cell's index, or SYS_E_* */
+    int64_t  result;            /* the op's result, as each request says, or a negative error */
+    uint8_t  hash[SHA256_SIZE]; /* PUSH: the image's */
 };
 
-_Static_assert(sizeof(struct init_request) == 256, "a request to init is 256 bytes");
-_Static_assert(sizeof(struct init_reply) == 16, "init's reply is 16 bytes");
+/* The listing in init's object: this, then images struct init_image, then
+ * pins struct init_pin. */
+struct init_list {
+    uint32_t images;
+    uint32_t pins;
+};
+
+struct init_image {
+    uint8_t  hash[SHA256_SIZE];
+    uint64_t size;  /* the image's bytes */
+    uint32_t pins;  /* pins naming it */
+    uint32_t cells; /* cells running that init started from it */
+};
+
+struct init_pin {
+    uint8_t hash[SHA256_SIZE];
+    char    name[INIT_PIN_NAME_MAX + 8]; /* NUL-terminated */
+};
+
+_Static_assert(sizeof(struct init_request) == 304, "a request to init is 304 bytes");
+_Static_assert(sizeof(struct init_reply) == 48, "init's reply is 48 bytes");
+_Static_assert(sizeof(struct init_image) == 48, "a listed image is 48 bytes");
+_Static_assert(sizeof(struct init_pin) == 280, "a listed pin is 280 bytes");
+_Static_assert(SYS_BOOT_PATH_MAX + 4 <= INIT_PIN_NAME_MAX, "app/ and a cell's name fit a pin's");
+_Static_assert(1 + INIT_PIN_NAME_MAX <= KV_KEY_MAX, "a pin's key fits the store's");
 
 #endif /* CELL_INIT_H */

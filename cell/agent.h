@@ -11,8 +11,8 @@
 
 #include "cell/sys.h"
 
-/* The longest record either way: an image with room, and the gateway's
- * buffer. A longer one is an ERROR and its payload is skipped. */
+/* The longest record either way: an image, and the gateway's buffer. A
+ * longer one is an ERROR and its payload is skipped. */
 #define AGENT_RECORD_MAX 0x100000
 
 struct agent_header {
@@ -24,8 +24,6 @@ struct agent_header {
 #define AGENT_PING  1 /* 8 bytes the agent chose; a PONG carries them back */
 #define AGENT_INPUT 2 /* 1 to SYS_INPUT_WRITE_MAX struct sys_input, time_ns 0: INPUT_WRITE of */
                       /* them, answered with DONE carrying its result (docs/m6.md 4) */
-#define AGENT_LOAD 3  /* a struct agent_load, then the image's bytes: CELL_START of it, */
-                      /* answered with DONE whose result is the cell's index (docs/m6.md 5) */
 #define AGENT_STOP 4  /* a uint32_t, the cell: CELL_STOP of it, answered with DONE */
 #define AGENT_CELLS \
     5 /* no payload: INSPECT of the cells, a CELL per slot, then DONE with the count */
@@ -36,6 +34,16 @@ struct agent_header {
       /* SYS_E_FULL when three reads found the compositor writing it */
 #define AGENT_HALT   8 /* no payload: the gateway answers DONE and the run ends */
 #define AGENT_SPACES 9 /* no payload: a SPACE per space in the store, then DONE */
+/* The image cache (docs/source.md 9, cell/init.h), each asked of init. */
+#define AGENT_PUSH 10  /* the image's bytes: an IMAGE with its hash and size, then DONE, */
+                       /* 0 stored, 1 held already, or INIT_E_TOOBIG, SYS_E_FULL */
+#define AGENT_START 11 /* a struct agent_start: DONE, its result the cell's index, or */
+                       /* INIT_E_NOIMAGE when the cache does not hold the hash */
+#define AGENT_PIN   12 /* a struct agent_pin: DONE */
+#define AGENT_UNPIN 13 /* the name, 1 to INIT_PIN_NAME_MAX bytes, no NUL: DONE */
+#define AGENT_IMAGES \
+    14 /* no payload: an IMAGE per entry, a PINNED per pin, then DONE with the count of images */
+#define AGENT_COLLECT 15 /* no payload: DONE with the count of entries deleted */
 
 /* From the gateway. */
 #define AGENT_PONG        101 /* the ping's 8 bytes */
@@ -47,11 +55,27 @@ struct agent_header {
 #define AGENT_DONE        107 /* a struct agent_done: a request is done */
 #define AGENT_ERROR       108 /* a struct agent_error: a request was not taken */
 #define AGENT_SPACE       109 /* a struct sys_inspect_space */
+#define AGENT_IMAGE       110 /* a struct agent_image */
+#define AGENT_PINNED      111 /* a struct agent_pin */
 
-struct agent_load {
-    char     name[SYS_BOOT_PATH_MAX]; /* the cell's name, its heap's too; NUL-terminated */
-    uint32_t flags;                   /* SYS_CELL_CLIENT or 0 */
-    uint32_t size;                    /* the image's bytes, which follow */
+struct agent_start {
+    uint8_t  hash[32];
+    uint32_t flags;                    /* SYS_CELL_CLIENT or 0 */
+    uint32_t reserved;                 /* 0 */
+    char     label[SYS_BOOT_PATH_MAX]; /* the cell's name, its heap's too, and its pin's */
+                                       /* app/<label>; NUL-terminated */
+};
+
+struct agent_pin {
+    uint8_t hash[32];
+    char    name[248]; /* 1 to 240 bytes, NUL-terminated */
+};
+
+struct agent_image {
+    uint8_t  hash[32];
+    uint64_t size;  /* the image's bytes */
+    uint32_t pins;  /* pins naming it; 0 in a PUSH's answer */
+    uint32_t cells; /* cells running that init started from it; 0 in a PUSH's answer */
 };
 
 struct agent_exited {
@@ -75,5 +99,9 @@ struct agent_error {
 
 #define AGENT_E_TYPE 1 /* a type the gateway does not know */
 #define AGENT_E_SIZE 2 /* a payload longer than AGENT_RECORD_MAX, or not the type's size */
+
+_Static_assert(sizeof(struct agent_start) == 272, "a START is 272 bytes");
+_Static_assert(sizeof(struct agent_pin) == 280, "a pin is 280 bytes");
+_Static_assert(sizeof(struct agent_image) == 48, "an IMAGE is 48 bytes");
 
 #endif /* CELL_AGENT_H */

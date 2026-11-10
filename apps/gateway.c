@@ -2,10 +2,13 @@
  * Channel whose peer is the agent port, the System with READ, the Input
  * with WRITE and a Channel to init, all from messages init sends on its
  * boot endpoint, and serves the records that come over the port: a PING
- * is answered with a PONG, INPUT records go to the Input, a LOAD asks init
- * to start a cell from the image it carries and a STOP to end one, a HALT
- * asks init to end the run (cell/init.h), anything else is an ERROR; a
- * cell's end comes back unasked as EXITED. The gateway takes the port's
+ * is answered with a PONG, INPUT records go to the Input, the image
+ * cache's records (PUSH, START by hash, PIN, UNPIN, IMAGES, COLLECT) and a
+ * STOP are asked of init, a HALT asks init to end the run (cell/init.h),
+ * anything else is an ERROR; a cell's end comes back unasked as EXITED. A
+ * PUSH's image goes to init in the gateway's transfer object, and an
+ * IMAGES listing comes back in init's, each made once and mapped once per
+ * side for the run (cell/init.h). The gateway takes the port's
  * messages by pull (docs/mailbox.md 4), one credit at a time and only
  * from its main loop, so that while a request waits for init's reply the
  * port's bytes wait in the port's queue, under sv's pause, as they did
@@ -29,10 +32,15 @@ static int64_t                         boot_cap;
 static int64_t                         input; /* the Input with WRITE, from INPUT */
 static struct sys_input                records[SYS_INPUT_WRITE_MAX];
 static const struct scene_tree_header* tree; /* the tree object, READ, from TREE; NULL for none */
-static uint8_t inspect_buf[16384]; /* 8 cells, or a table's 256 capabilities, or 256 spaces */
-static uint8_t tree_copy[SYS_TREE_SIZE] __attribute__((aligned(8)));
-static uint8_t buf[sizeof(struct agent_header) + AGENT_RECORD_MAX];
-static uint8_t message[SYS_MSG_MAX]; /* the port's message being fed */
+static uint8_t  inspect_buf[16384]; /* 8 cells, or a table's 256 capabilities, or 256 spaces */
+static uint8_t  tree_copy[SYS_TREE_SIZE] __attribute__((aligned(8)));
+static uint8_t  buf[sizeof(struct agent_header) + AGENT_RECORD_MAX];
+static uint8_t  message[SYS_MSG_MAX]; /* the port's message being fed */
+static uint8_t* transfer;             /* the gateway's object for PUSH, WRITE, made at the first */
+static int64_t  transfer_mem;         /* its handle */
+static int      transfer_sent;        /* its READ clone went with a PUSH */
+static const uint8_t* listing;        /* init's object for IMAGES, READ, from the first reply */
+_Static_assert(AGENT_RECORD_MAX <= INIT_TRANSFER_SIZE, "a PUSH's image fits the transfer object");
 /* The port's messages sv delivered between AGENT's arrival and the pull
  * that counts the gateway there, while it stood (docs/mailbox.md 4): all
  * of them were on the completion queue at once, so the queue's size bounds
@@ -199,15 +207,30 @@ static void tree_reply(void) {
 
 static void boot_message(const struct sys_event* e);
 
-/* A request to init (cell/init.h), with the image when not 0, which moves;
- * then every event until its reply: EXITED as it comes. Nothing comes from
- * the port meanwhile: the gateway has no credit out there. The reply's
- * result. */
-static int64_t ask_init(const struct init_request* q, int64_t image) {
+/* init's listing object, the first IMAGES reply's capability: kept when it
+ * maps whole, else dropped. */
+static void adopt_listing(int64_t cap) {
+    struct sys_mem_info info;
+    const uint8_t*      p = cell_mem_map(cap, &info);
+    if (p == NULL || info.size < INIT_TRANSFER_SIZE) {
+        SAY("gateway: init's listing object does not map whole, refused\n");
+        if (cell_cap_drop(cap) != 0) {
+            fail("CAP_DROP");
+        }
+        return;
+    }
+    listing = p;
+}
+
+/* A request to init (cell/init.h), with the capability when not 0, which
+ * moves; then every event until its reply, into *r: EXITED as it comes.
+ * Nothing comes from the port meanwhile: the gateway has no credit out
+ * there. The reply's result. */
+static int64_t ask_init(const struct init_request* q, int64_t cap, struct init_reply* r) {
     if (init == 0) {
         return SYS_E_INVALID; /* no init to ask */
     }
-    if (cell_msg_send(init, q, sizeof *q, image != 0 ? &image : NULL, image != 0 ? 1 : 0, 0) < 0) {
+    if (cell_msg_send(init, q, sizeof *q, cap != 0 ? &cap : NULL, cap != 0 ? 1 : 0, 0) < 0) {
         fail("a request to init");
     }
     for (;;) { /* Bound: init answers every request but HALT, which ends the run */
@@ -216,13 +239,17 @@ static int64_t ask_init(const struct init_request* q, int64_t image) {
             fail("an event that is not a message");
         }
         if (e->endpoint == (uint64_t)init) {
-            struct init_reply r;
-            if (e->size != sizeof r) {
+            if (e->size != sizeof *r || e->ncaps > 1) {
                 fail("a reply from init that is not cell/init.h's");
             }
-            memcpy(&r, e->payload, sizeof r);
+            memcpy(r, e->payload, sizeof *r);
+            if (e->ncaps == 1 && q->kind == INIT_IMAGES && listing == NULL) {
+                adopt_listing((int64_t)e->caps[0]);
+            } else if (e->ncaps == 1 && cell_cap_drop((int64_t)e->caps[0]) != 0) {
+                fail("CAP_DROP");
+            }
             cell_event_done();
-            return r.result;
+            return r->result;
         }
         if (e->endpoint == (uint64_t)boot_cap) {
             boot_message(e);
@@ -233,6 +260,168 @@ static int64_t ask_init(const struct init_request* q, int64_t image) {
         }
         cell_event_done();
     }
+}
+
+static int64_t ask(uint32_t kind, uint64_t cell) {
+    struct init_request q;
+    struct init_reply   r;
+    memset(&q, 0, sizeof q);
+    q.kind = kind;
+    q.cell = cell;
+    return ask_init(&q, 0, &r);
+}
+
+static void done(uint32_t type, int64_t result) {
+    struct agent_done d = { .type = type, .reserved = 0, .result = result };
+    send(AGENT_DONE, &d, sizeof d);
+}
+
+/* PUSH: the bytes into the transfer object, made at the first with its
+ * READ clone for init; an IMAGE with the hash init answers, then DONE. */
+static void push(const uint8_t* payload, uint32_t size) {
+    if (transfer == NULL) {
+        int64_t m = cell_mem_create(INIT_TRANSFER_SIZE);
+        transfer = m < 0 ? NULL : cell_mem_map(m, NULL);
+        if (transfer == NULL) {
+            done(AGENT_PUSH, m < 0 ? m : SYS_E_FULL);
+            return;
+        }
+        transfer_mem = m;
+    }
+    memcpy(transfer, payload, size);
+    int64_t clone = 0;
+    if (!transfer_sent) {
+        clone = cell_cap_clone(transfer_mem, SYS_RIGHT_READ);
+        if (clone < 0) {
+            done(AGENT_PUSH, clone);
+            return;
+        }
+        transfer_sent = 1; /* init keeps it, or says why not and refuses the pushes */
+    }
+    struct init_request q;
+    struct init_reply   r;
+    memset(&q, 0, sizeof q);
+    q.kind = INIT_PUSH;
+    q.size = size;
+    int64_t result = ask_init(&q, clone, &r);
+    if (result >= 0) {
+        struct agent_image m;
+        memset(&m, 0, sizeof m);
+        memcpy(m.hash, r.hash, sizeof m.hash);
+        m.size = size;
+        send(AGENT_IMAGE, &m, sizeof m);
+    }
+    done(AGENT_PUSH, result);
+}
+
+/* IMAGES: init's listing, checked against its object, as records. */
+static void images(void) {
+    struct init_request q;
+    struct init_reply   r;
+    memset(&q, 0, sizeof q);
+    q.kind = INIT_IMAGES;
+    int64_t          result = ask_init(&q, 0, &r);
+    struct init_list l = { 0, 0 };
+    if (result >= 0 && listing != NULL) {
+        memcpy(&l, listing, sizeof l);
+    }
+    uint64_t bytes = sizeof l + (uint64_t)l.images * sizeof(struct init_image)
+                   + (uint64_t)l.pins * sizeof(struct init_pin);
+    if (result >= 0 && (listing == NULL || l.images != result || bytes > INIT_TRANSFER_SIZE)) {
+        SAY("gateway: init's listing does not match its reply, refused\n");
+        result = SYS_E_INVALID;
+    }
+    uint64_t at = sizeof l;
+    for (uint32_t i = 0; result >= 0 && i < l.images; i++) { /* Bound: checked above */
+        struct init_image m;
+        memcpy(&m, listing + at, sizeof m);
+        at += sizeof m;
+        struct agent_image a = { .size = m.size, .pins = m.pins, .cells = m.cells };
+        memcpy(a.hash, m.hash, sizeof a.hash);
+        send(AGENT_IMAGE, &a, sizeof a);
+    }
+    for (uint32_t i = 0; result >= 0 && i < l.pins; i++) {
+        struct init_pin p;
+        memcpy(&p, listing + at, sizeof p);
+        at += sizeof p;
+        struct agent_pin a;
+        memcpy(a.hash, p.hash, sizeof a.hash);
+        memcpy(a.name, p.name, sizeof a.name);
+        a.name[sizeof a.name - 1] = 0;
+        send(AGENT_PINNED, &a, sizeof a);
+    }
+    done(AGENT_IMAGES, result);
+}
+
+/* START, PIN and UNPIN: the payload checked and asked of init, then DONE. */
+static void cache_ask(const struct agent_header* h, const uint8_t* payload) {
+    struct init_request q;
+    struct init_reply   r;
+    memset(&q, 0, sizeof q);
+    q.kind = h->type == AGENT_START ? INIT_START : h->type == AGENT_PIN ? INIT_PIN : INIT_UNPIN;
+    uint64_t n = 0;
+    if (h->type == AGENT_START) {
+        struct agent_start a;
+        memcpy(&a, payload, sizeof a);
+        while (n < sizeof a.label && a.label[n] != 0) { /* Bound: the label */
+            n++;
+        }
+        if (a.reserved != 0) {
+            done(h->type, SYS_E_INVALID);
+            return;
+        }
+        q.flags = a.flags;
+        memcpy(q.hash, a.hash, sizeof q.hash);
+        memcpy(q.name, a.label, n < sizeof a.label ? n : 0);
+    } else if (h->type == AGENT_PIN) {
+        struct agent_pin a;
+        memcpy(&a, payload, sizeof a);
+        while (n < sizeof a.name && a.name[n] != 0) { /* Bound: the name */
+            n++;
+        }
+        memcpy(q.hash, a.hash, sizeof q.hash);
+        memcpy(q.name, a.name, n <= INIT_PIN_NAME_MAX ? n : 0);
+    } else {
+        while (n < h->size && payload[n] != 0) { /* Bound: 1 to INIT_PIN_NAME_MAX, the caller's */
+            n++;
+        }
+        memcpy(q.name, payload, n == h->size ? n : 0); /* a NUL inside: no name */
+    }
+    done(h->type, ask_init(&q, 0, &r)); /* init refuses an empty name */
+}
+
+/* The image cache's records, their sizes checked: 1 when h is one. */
+static int cache_record(const struct agent_header* h, const uint8_t* payload) {
+    uint32_t want =
+        h->type == AGENT_START ? sizeof(struct agent_start)
+        : h->type == AGENT_PIN
+            ? sizeof(struct agent_pin)
+            : 0;
+    int ok = 0;
+    switch (h->type) {
+        case AGENT_PUSH:    ok = h->size != 0; break;
+        case AGENT_START:
+        case AGENT_PIN:     ok = h->size == want; break;
+        case AGENT_UNPIN:   ok = h->size != 0 && h->size <= INIT_PIN_NAME_MAX; break;
+        case AGENT_IMAGES:
+        case AGENT_COLLECT: ok = h->size == 0; break;
+        default:            return 0;
+    }
+    if (!ok) {
+        error(h, AGENT_E_SIZE);
+        return 1;
+    }
+    records_taken++;
+    if (h->type == AGENT_PUSH) {
+        push(payload, h->size);
+    } else if (h->type == AGENT_IMAGES) {
+        images();
+    } else if (h->type == AGENT_COLLECT) {
+        done(AGENT_COLLECT, ask(INIT_COLLECT, 0));
+    } else {
+        cache_ask(h, payload);
+    }
+    return 1;
 }
 
 /* One whole record. */
@@ -259,42 +448,6 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
             send(AGENT_DONE, &d, sizeof d);
             return;
         }
-        case AGENT_LOAD: {
-            struct agent_load l;
-            if (h->size < sizeof l) {
-                error(h, AGENT_E_SIZE);
-                return;
-            }
-            memcpy(&l, payload, sizeof l);
-            uint64_t n = 0;
-            while (n < sizeof l.name && l.name[n] != 0) { /* Bound: the name */
-                n++;
-            }
-            if (n == 0 || n == sizeof l.name || l.size == 0 || h->size != sizeof l + l.size) {
-                error(h, AGENT_E_SIZE);
-                return;
-            }
-            records_taken++;
-            uint64_t          pages = (l.size + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE * SYS_PAGE_SIZE;
-            int64_t           mem = cell_mem_create(pages);
-            struct agent_done d = { .type = AGENT_LOAD, .reserved = 0, .result = mem };
-            if (mem > 0) {
-                uint8_t* image = cell_mem_map(mem, NULL);
-                if (image == NULL) {
-                    fail("MEM_MAP of an image");
-                }
-                memcpy(image, payload + sizeof l, l.size);
-                struct init_request q;
-                memset(&q, 0, sizeof q);
-                q.kind = INIT_START;
-                q.flags = l.flags;
-                q.size = l.size;
-                memcpy(q.name, l.name, n);
-                d.result = ask_init(&q, mem); /* the image moves to init */
-            }
-            send(AGENT_DONE, &d, sizeof d);
-            return;
-        }
         case AGENT_STOP: {
             if (h->size != sizeof(uint32_t)) {
                 error(h, AGENT_E_SIZE);
@@ -303,13 +456,7 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
             records_taken++;
             uint32_t cell;
             memcpy(&cell, payload, sizeof cell);
-            struct init_request q;
-            memset(&q, 0, sizeof q);
-            q.kind = INIT_STOP;
-            q.cell = cell;
-            struct agent_done d = { .type = AGENT_STOP, .reserved = 0 };
-            d.result = ask_init(&q, 0);
-            send(AGENT_DONE, &d, sizeof d);
+            done(AGENT_STOP, ask(INIT_STOP, cell));
             return;
         }
         case AGENT_CELLS:
@@ -371,13 +518,14 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
             struct agent_done d = { .type = AGENT_HALT, .reserved = 0, .result = 0 };
             send(AGENT_DONE, &d, sizeof d);
             flush(); /* the DONE reaches the agent before the run ends */
-            struct init_request q;
-            memset(&q, 0, sizeof q);
-            q.kind = INIT_HALT;
-            (void)ask_init(&q, 0);
+            (void)ask(INIT_HALT, 0);
             fail("init answered a HALT");
         }
-        default: error(h, AGENT_E_TYPE); return;
+        default:
+            if (!cache_record(h, payload)) {
+                error(h, AGENT_E_TYPE);
+            }
+            return;
     }
 }
 

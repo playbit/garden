@@ -1,6 +1,6 @@
 # Implementing the source graph and boot by hash
 
-Status: plan, 2026-11-09; S1 started. The design is
+Status: plan, 2026-11-09; S1 done 2026-11-10, S2 started. The design is
 [docs/source.md](source.md); this file is the order it gets built in and
 where each step stands. A step is one pull request. A step that changes
 `cell/sys.h`, `sv` or a stored format settles its shapes and numbers in
@@ -12,8 +12,8 @@ goes with the last step, G4.
 
 | step | what | needs | state | pull request |
 |---|---|---|---|---|
-| S1 | init holds the roles | | built and measured; in review | [rsms/garden#41](https://github.com/rsms/garden/pull/41) |
-| S2 | the image cache and start by hash | S1 | not started | |
+| S1 | init holds the roles | | done | [rsms/garden#41](https://github.com/rsms/garden/pull/41) |
+| S2 | the image cache and start by hash | S1 | built and measured; in review | |
 | S3 | the boot space, restart and the way back | S2 | not started | |
 | L1 | namespaces and files | | not started | |
 | L2 | the two hashes | L1 | not started | |
@@ -108,8 +108,9 @@ capability. A note first.
   `collect`, which the gateway forwards to init as it forwards a load,
   a stop and a halt since S1. `garden push`, `start`, `images`,
   `collect` and their tools; `garden load` becomes push and start under
-  a label, which stops what ran under it. An image past the entry's
-  size is refused with its size.
+  a label. An image past the entry's size is refused with its size.
+  The entry holds the image alone: the toolchain id and the list of
+  programs it starts come with G2, the `sv` it requires with S3.
 - **Observable:** ten rounds of load, stop and load; 100 distinct images
   pushed, then a collection that leaves the pinned and the running;
   `apps/counter` loaded under one label counts on across two images;
