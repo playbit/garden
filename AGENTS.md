@@ -196,7 +196,9 @@ anywhere: no packages, no init system, no shell inside the image.
     `_build/initramfs.cpio` (`sv` as `/init`, the images under `/apps`, the
     `/garden` mount point, a static `/dev/console`; `sv` mounts devtmpfs on
     `/dev` for every other node), creates the sparse store image
-    `_build/store.img` when it is missing (deleting it wipes the store) and
+    `_build/store.img` when it is missing (deleting it wipes the store; a
+    store from before K6 holds meta pages the runtime refuses with a
+    message, and goes the same way) and
     builds `_build/vzrun.app`, the runner as an app bundle so that `garden
     boot` can launch it as the person would, with `_build/vzrun` a link to
     its binary. The first build downloads 160 MB and takes about
@@ -320,15 +322,23 @@ anywhere: no packages, no init system, no shell inside the image.
   `apps/kvsyncbench` (the sync's numbers of docs/kvts.md 7, acceptance
   4: a snapshot of 10,000 entries, then pulls 10 and 1,000 apart, in
   frames, bytes, round trips and time, over the boot Channel with
-  `fork=1` or through `garden link`; nothing committed), `apps/revision`
+  `fork=1` or through `garden link`; nothing committed), `apps/revflood`
+  (a cell cannot fill `sv`'s table of pending REVISIONs, docs/kvr.md 2:
+  five rounds of a hundred snapshot handles to its own space, a commit
+  and the handles closed, the queue never drained between; sv lives and
+  the queue's events are counted at the end), `apps/revision`
   with `apps/revreader` (the reader in another cell, docs/kvr.md 2: the
-  writer commits ten rounds with its live store a round ahead, the
-  reader reads each committed round through a snapshot mapping and
-  hears a REVISION per commit, then prints the snapshot's and the
-  REVISION's cost and ends the run with a store through the snapshot
-  window), `apps/replicator` (the replicator, docs/kvr.md 3 and 5, named
+  writer commits ten rounds with its live store a round ahead, closing
+  its store between rounds so that the reader's snapshots take every
+  path of the pool (docs/snapshots.md 6), the reader reads each
+  committed round through a snapshot mapping and hears a REVISION per
+  commit, then prints the REVISION's cost and a snapshot's under the
+  writer's handle, shared and from the drive, and ends the run with a
+  store through the snapshot window), `apps/replicator` (the replicator, docs/kvr.md 3 and 5, named
   by `replicator=<cell>`, which implies the peer port: it keeps every
-  tree store of the Garden in step with the other Garden's, straight
+  tree store of the Garden in step with the other Garden's, finding a
+  tree and its root in the meta page its watch maps (docs/snapshots.md
+  4), straight
   into a store no cell holds, or through the holder's runtime while it
   runs), `apps/journal` (a program whose store the replicator syncs: an
   entry per boot, every entry printed; it exits without a replicator and
@@ -345,11 +355,13 @@ anywhere: no packages, no init system, no shell inside the image.
   boot checks the value before and commits one more, finding the
   revision before the last after `tools/corrupt.sh page <extent> <slot>`
   broke a page, and with `fork=0` leaving the originals as they were),
-  `apps/pressure` (the pool under shadows, docs/revisions.md 3: a byte
-  stored in each block of a space three fifths of the pool, whose
-  shadows fill the rest, then a snapshot and a fresh space that map by
-  taking a shadow's unit, a commit whose line says how many blocks were
-  hashed without one, and four blocks read back from the drive).
+  `apps/pressure` (the pool under shadows, docs/revisions.md 3 and
+  docs/snapshots.md 2: a byte stored in each block of a space three
+  fifths of the pool, whose shadows fill the rest, then a snapshot of
+  the last block, read from the drive into a unit that becomes its
+  shadow, one of block 0 onto its shadow, and a fresh space that maps
+  by taking a shadow's unit, a commit whose line says how many blocks
+  were hashed without one, and four blocks read back from the drive).
   `name=value` words
   on `run.sh`'s line are `sv`'s options and go before the images, except
   `incognito=1`, which is `vzrun`'s: the store on a copy-on-write clone

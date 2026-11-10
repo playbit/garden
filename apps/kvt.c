@@ -123,6 +123,12 @@ static uint64_t now_ms(void) {
 static void root_hash(uint32_t root, uint8_t out[32]) {
     int64_t r = kv_begin_read(tree.s, root);
     EXPECT(r >= 0 && kvt_root_hash(&tree, r, out) == 0, "a root hash");
+    uint32_t flags = 0;
+    uint8_t  entry[32];
+    EXPECT(
+        kv_root_hash(tree.s->base, root, &flags, entry) == 0 && flags == KV_ROOT_TREE
+            && memcmp(entry, out, 32) == 0,
+        "the meta page's entry has the root hash"); /* docs/snapshots.md 3 */
     EXPECT(kv_end_read(tree.s, r) == 0, "the hash's reader ends");
 }
 

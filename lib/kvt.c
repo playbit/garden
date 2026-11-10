@@ -230,6 +230,21 @@ static int64_t meta_write(struct kvt* t, int64_t txn, const struct kvt_meta* m) 
     return kv_put(t->s, txn, &k, 1, t->meta_bytes, META_SIZE);
 }
 
+static int64_t top(struct kvt* t, int64_t txn, uint8_t out[SHA256_SIZE], uint32_t* levels);
+
+/* The root entry's hash for the commit of txn (docs/snapshots.md 3): the
+ * tree's top hash as the writer sees it, zero for an empty tree, with the
+ * flag that says the root is a tree. */
+static int64_t root_hash_set(struct kvt* t, int64_t txn) {
+    uint8_t  h[SHA256_SIZE];
+    uint32_t levels;
+    int64_t  r = top(t, txn, h, &levels);
+    if (r < 0) {
+        return r;
+    }
+    return kv_set_root_hash(t->s, txn, h);
+}
+
 /* ---- Levels ------------------------------------------------------------------- */
 
 /* Whether c is on a node of level: a key beginning with its byte. */
@@ -563,6 +578,9 @@ int64_t kvt_init(
     m.branch_factor = branch_factor;
     memcpy(m.hash_key, hash_key, SHA256_SIZE);
     int64_t r = meta_write(t, w, &m);
+    if (r == 0) {
+        r = root_hash_set(t, w);
+    }
     if (r < 0) {
         kv_abort(t->s, w);
         return r;
@@ -661,6 +679,9 @@ int64_t kvt_commit(struct kvt* t, int64_t txn) {
     }
     t->w.meta.clock = t->w.clock;
     int64_t r = meta_write(t, txn, &t->w.meta);
+    if (r == 0) {
+        r = root_hash_set(t, txn);
+    }
     if (r < 0) {
         kv_abort(t->s, txn);
         t->w.open = 0;
@@ -1299,6 +1320,20 @@ int64_t kvt_verify(struct kvt* t, uint32_t root) {
     }
     if (why == NULL && leaves != 0 && level >= KVT_LEVELS_MAX) {
         why = "a tree deeper than KVT_LEVELS_MAX";
+    }
+    if (why
+        == NULL) { /* the root entry: the flag, and the tree's root hash (docs/snapshots.md 3) */
+        uint8_t  h[SHA256_SIZE];
+        uint32_t levels;
+        uint32_t flags = 0;
+        uint8_t  entry[SHA256_SIZE];
+        if (top(t, txn, h, &levels) < 0 || kv_root_hash(t->s->base, root, &flags, entry) < 0) {
+            why = "the root entry";
+        } else if ((flags & KV_ROOT_TREE) == 0) {
+            why = "the root entry says no tree";
+        } else if (memcmp(entry, h, SHA256_SIZE) != 0) {
+            why = "the root entry's hash is not the tree's";
+        }
     }
     kv_end_read(t->s, txn);
     t->reason = why;

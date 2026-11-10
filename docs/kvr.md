@@ -68,11 +68,14 @@ flowchart LR
 
 - **Snapshots.** The replicator holds, for every store in the Garden whose
   root 0 is a tree, a snapshot mapping of block 0: the committed meta
-  page, so that it knows the committed root and gets `REVISION` when the
+  page, whose root entry holds the tree's root hash (docs/snapshots.md
+  3), so that it knows the committed root and gets `REVISION` when the
   store commits. For a session it maps the whole store as a snapshot in
   one call, which is one consistent revision, opens it read-only with
-  `kv_open` and attaches a `kvt`; the engine reads from that. Nothing the
-  replicator reads is ever a page a program is writing.
+  `kv_open` and attaches a `kvt`; the engine reads from that. A snapshot
+  maps the block's unit in the pool, or its shadow (docs/snapshots.md
+  2), and reads the drive only for a block no one has loaded. Nothing
+  the replicator reads is ever a page a program is writing.
 - **Serving** is from a snapshot, always. **Pulling** lands in one of two
   places. A store no live cell holds a capability to: the replicator
   opens it with WRITE, runs the puller as K3 does, one transaction, and
@@ -104,18 +107,25 @@ flowchart LR
   lock, so that one call is one consistent revision of the range. The
   windows are read-only whatever the capability's rights, READ suffices,
   and a store through one is a data abort: the fault record of
-  apps/readonly, not the opening of the window. Each block gets a unit of
-  the pool of its own, loaded from its extent, zero for a block without a
-  revision, never shared with the live unit the owner writes and never
-  dirty; `commit_write` and `commit_close` pass it over. The cost is a
-  2 MiB read from the image and a pool unit per block, freed when the
-  mapping goes.
+  apps/readonly, not the opening of the window. Each block's window maps
+  the block's unit in the pool while nothing can write it, else its
+  shadow, the committed content, which is never written and never dirty
+  (docs/snapshots.md 2); the drive is read once for a block no one has
+  loaded. The cost is a memslot per block, a copy of 2 MiB when the
+  owner is writing, and a unit of the pool only for an old revision the
+  holder still reads after a commit.
 - **Pinned.** Later commits of the space do not change what the holder
   sees: the revision guarantee of docs/hypercell.md 2. When a transaction
   of the space ends, every cell with a snapshot window onto it gets
   `SYS_EVENT_REVISION` (5), endpoint 0 and no capabilities, size 16, the payload the
-  cell's handle to the space and the generation now current; one event
-  per commit per cell, not per block. To see the new revision the holder
+  handle to the space whose snapshot window it is and the generation now
+  current; one event per commit per such handle, not per block, so that
+  a cell holding a watch and a session on one space hears for each; a
+  handle's pending event goes with the handle when it leaves the cell,
+  dropped, sent on or ended with the cell, so a cell holds at most one
+  pending event per live handle whatever it does with its queue, and
+  cannot fill `sv`'s table. To see the new revision
+  the holder
   closes the handle, which releases its windows and units, opens the
   space by id again and maps a snapshot again. No new op: `CAP_DROP` and
   `SPACE_OPEN` do it.
@@ -145,14 +155,17 @@ flowchart LR
 - **Finding the trees.** `INSPECT` with `SYS_INSPECT_SPACES` lists every
   space with its id, size, generation and `open_by`. For each the
   replicator opens the space by id, maps block 0 as a snapshot and reads
-  the meta page: a store with the magic of docs/store.md and a root 0
-  that is a tree (`kvt_info`) is a tree store. The table is
-  `KVR_STORES_MAX` (256, the store's spaces) entries of space id, handle,
-  the committed root hash, the root hash last pulled from the other side
-  and the root hash last hinted to it. Block 0 stays mapped for the
-  `REVISION` events; a `REVISION` remaps it and reads the new root. The
-  list is read again at every OWNER, since a new cell may have a new
-  store, and on `REVISION` of a space not in the table.
+  the meta page's root entry (`kv_root_hash`): a store with the magic of
+  docs/store.md whose root 0 carries the tree flag is a tree store, and
+  the entry's hash is its root. The table is `KVR_STORES_MAX` (64)
+  entries of space id, the watch's handle and address, the committed
+  root hash, the root hash last pulled from the other side and the root
+  hash last hinted to it. Block 0 stays mapped for the `REVISION`
+  events; a `REVISION` remaps it and reads the new root from the page,
+  with no store opened. The list is read again at every OWNER, since a
+  new cell may have a new store; an OWNER and a tree found after HELLO
+  start a round when a store is wanted, since a holder is how a kept
+  store pulls.
 - **Frames.** The peer Channel carries frames of docs/kvts.md 2's shape,
   `[size u32][type u16][flags u16]` and the payload, the engine's types 1
   to 8 inside a session and the replicator's own outside: HELLO (100: the
@@ -171,8 +184,13 @@ flowchart LR
   OVER. Then both wait. A `REVISION` on the leader starts a round; on the
   follower it sends CHANGED, which the leader answers with a round. A
   CHANGED from the leader tells the follower what to pull in its turn.
-  Hints that arrive during a round are kept for the next one. A side
-  compares roots before it pulls, so an idle round costs two frames.
+  Hints that arrive during a round are kept for the next one. A round
+  starts for a change only, never for a store a round could not pull
+  (a cell holding it, a pool with no unit), which stays wanted until the
+  next change; a store whose page says a tree but which does not open as
+  one, or whose tree does not begin, is left alone, unwanted, until its
+  page changes, and served as NONE. A side compares roots before it
+  pulls, so an idle round costs two frames.
   The leader alone starts rounds, so two sessions never cross on the one
   Channel (docs/kvts.md decision 4 kept).
 - **The replicator's own commits** raise `REVISION` events of their own;
@@ -411,11 +429,11 @@ blast radius and get human review.
 Later, not in K4: the directory, so that a tree one Garden has reaches
 another that never ran its program; the lease, so that a raw space moves
 between Gardens; pushed deltas inside a round, so that a change travels
-without a walk; journaled pulls; the Pi's transport; a root hash in the
-store's meta page and a snapshot of the pages that differ, so that a
-watch costs no pool unit and a REVISION no 2 MiB read. The store's own
-floor under every commit, a block hashed and written whole, is K5
-([docs/revisions.md](revisions.md)).
+without a walk; journaled pulls; the Pi's transport. The store's own floor under every
+commit, a block hashed and written whole, was K5
+([docs/revisions.md](revisions.md)); the root hash in the meta page and
+a snapshot that costs no read and no unit of its own were K6
+([docs/snapshots.md](snapshots.md)).
 
 ## 10) Decisions
 

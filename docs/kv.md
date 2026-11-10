@@ -142,7 +142,7 @@ In `lib/kv.h`, each with its reason there as here.
 | `KV_KEY_MAX` | 511 | LMDB's and kvdb's limit, so that K2's encoding fits unchanged, and two maximal entries fit a leaf |
 | `KV_INLINE_MAX` | 1,024 | with `KV_KEY_MAX`, two entries fit a leaf (section 2, nodes), so a leaf is never underfull by construction |
 | `KV_VALUE_MAX` | 1,048,576 | an overflow run of 257 pages at most; anything bigger is a space |
-| `KV_ROOTS_MAX` | 16 | the main root and a handful of forks: a 256-byte table in the meta page |
+| `KV_ROOTS_MAX` | 16 | the main root and a handful of forks: a 768-byte table in the meta page |
 | `KV_READERS_MAX` | 64 | one per coroutine stack (`cell_stack_count`, docs/stacks.md) |
 | `KV_SAVEPOINTS_MAX` | 8 | a stack of (root, frontier) pairs per write transaction |
 | `KV_DEPTH_MAX` | 12 | a branch holds at least seven children, so a tree over 131,072 pages has at most eight levels; the margin is for a larger store later. Cursors and the walks are arrays of this size, and no function recurses |
@@ -152,24 +152,25 @@ In `lib/kv.h`, each with its reason there as here.
 | offset | size | field | contents |
 |---|---|---|---|
 | 0 | 8 | magic | the bytes `GRDNKVST`, which is the integer `0x5453564B4E445247` |
-| 8 | 8 | version | 1 |
+| 8 | 8 | version | 2 |
 | 16 | 8 | txn | transactions committed so far, at least 1: a write transaction, a fork, a root set or drop, a compaction each take the next |
 | 24 | 4 | frontier | the next page to allocate, 1 to blocks × 512 |
 | 28 | 4 | blocks | the store's size in blocks when the meta was last written, 1 to `KV_BLOCKS_MAX` |
 | 32 | 32 | free | one bit per block, bit *b* of the 256 for block *b*: set when the block holds no live page (pages 1 to 511, for block 0). Set only by compaction, cleared when the frontier enters the block |
-| 64 | 256 | roots | `KV_ROOTS_MAX` root entries of 16 bytes |
-| 320 | 3,776 | | zero |
+| 64 | 768 | roots | `KV_ROOTS_MAX` root entries of 48 bytes |
+| 832 | 3,264 | | zero |
 
 A root entry:
 
 | offset | size | field | contents |
 |---|---|---|---|
 | 0 | 4 | page | the tree's root page, 0 for an empty tree |
-| 4 | 4 | | zero |
+| 4 | 4 | flags | bit 0 `KV_ROOT_TREE`: the root is a tree (docs/kvt.md) whose root hash is `hash`, set by `kv_set_root_hash` at the writer's commit; other bits zero |
 | 8 | 8 | txn | the transaction that last committed this root; 0 when the entry is unused |
+| 16 | 32 | hash | the tree's root hash with the flag, zero for an empty tree; else zero. `kv_root_hash` reads it from a page's bytes without a store open (docs/snapshots.md 3) |
 
 The format of a new store writes `txn` 1, `frontier` 1, `blocks` 1, no
-free bit, root 0 as {0, 1} and every other entry zero. `kv_open` refuses a
+free bit, root 0 as {0, 0, 1, zero} and every other entry zero. `kv_open` refuses a
 meta page whose magic, version or ranges are wrong, or whose `blocks` is
 more than the mapping has, with `KV_E_FORMAT`; a meta page of zeros is a
 new store, since a block never written reads as zero.
@@ -285,8 +286,10 @@ sequenceDiagram
   stays, so a second rollback to it is the same. `KV_E_FULL` past
   `KV_SAVEPOINTS_MAX`.
 - **Commit.** `kv_commit(w)` writes the root entry (the in-progress root's
-  page, the next `txn`), `frontier`, `blocks` and `txn`, and releases the
-  writer: the transaction's number. It is atomic on the drive because
+  page, the next `txn`, and the tree flag and root hash when
+  `kv_set_root_hash` was called in the transaction, else as they were),
+  `frontier`, `blocks` and `txn`, and releases the writer: the
+  transaction's number. It is atomic on the drive because
   nothing reaches the drive until `cell_commit`, when the cell is stopped
   in its doorbell: the meta page on the drive is from before the whole of
   it or after.
@@ -294,11 +297,12 @@ sequenceDiagram
   began and releases the writer; the meta is untouched, the pages are
   garbage.
 - **Roots.** `kv_fork(store, from)` takes an unused entry, gives it the
-  source root's page and the next `txn`, and returns its number; `KV_E_FULL`
-  when all `KV_ROOTS_MAX` are in use. `kv_root_set(store, dst, src)` makes
-  `dst`'s tree `src`'s: the experiment lands, and `dst`'s old pages are
-  garbage until compaction unless another root reaches them.
-  `kv_root_drop(store, root)` clears the entry; root 0 cannot be dropped
+  source root's page, flag and hash and the next `txn`, and returns its
+  number; `KV_E_FULL` when all `KV_ROOTS_MAX` are in use. `kv_root_set(store,
+  dst, src)` makes `dst`'s tree `src`'s, flag and hash with it: the
+  experiment lands, and `dst`'s old pages are garbage until compaction
+  unless another root reaches them. `kv_root_drop(store, root)` clears the
+  entry, flag and hash included; root 0 cannot be dropped
   (`KV_E_INVALID`). Each is a transaction on the meta page of its own and
   needs no writer; a fork of a root a writer is on takes the committed
   tree.

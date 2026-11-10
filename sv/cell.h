@@ -77,8 +77,10 @@ struct cell {
     uint32_t         note_head;
     uint32_t         note_count;
     /* REVISION events waiting (docs/kvr.md 2): one per snapshot handle,
-     * the newest generation, in the order they first came; at most one
-     * per capability, so the table never fills. */
+     * the newest generation, in the order they first came. A handle's
+     * entry goes with the handle when it leaves the table (cap_leave), so
+     * there is at most one per live handle and the table never fills,
+     * whatever a cell does with its queue. */
     uint64_t revision_handle[SYS_CAP_SLOTS];
     uint64_t revision_generation[SYS_CAP_SLOTS];
     uint32_t revision_count;

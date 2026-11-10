@@ -301,6 +301,12 @@ static void root_hash_of(struct kvt* t, uint32_t root, uint8_t out[32]) {
     int64_t r = kv_begin_read(t->s, root);
     check(r >= 0 && kvt_root_hash(t, r, out) == 0, "a root hash");
     check(kv_end_read(t->s, r) == 0, "the hash's reader ends");
+    uint32_t flags = 0;
+    uint8_t  entry[32];
+    check(
+        kv_root_hash(t->s->base, root, &flags, entry) == 0 && flags == KV_ROOT_TREE
+            && memcmp(entry, out, 32) == 0,
+        "the meta page's root entry has the tree's root hash");
 }
 
 /* Every map entry of two roots but the meta entry, equal byte for byte. */
@@ -645,6 +651,8 @@ static void run_seed(uint64_t seed, uint8_t branch_factor) {
             live = before;
         } else {
             check(kvt_commit(&tree, w) > 0, "kvt_commit");
+            uint8_t committed_hash[32];
+            root_hash_of(&tree, 0, committed_hash); /* and the meta page's entry with it */
             committed = live;
         }
         phase = "after the transaction";

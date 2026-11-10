@@ -917,9 +917,10 @@ struct sys_event {
                                   /* sys_input                                     */
     #define SYS_EVENT_REVISION 5  /* a space the cell maps as a snapshot committed a    */
                                   /* newer revision (docs/kvr.md 2): endpoint 0, size   */
-                                  /* 16, the payload the cell's handle to the space     */
-                                  /* and the generation now current, one event per      */
-                                  /* commit, the newest when several are pending        */
+                                  /* 16, the payload the handle whose snapshot window   */
+                                  /* it is and the generation now current, one event    */
+                                  /* per commit per such handle, the newest when        */
+                                  /* several are pending, gone when the handle is       */
     #define SYS_EVENT_TAKEN 6     /* a pending send of the cell's completed (6 and 7:    */
                                   /* Decision 12 of docs/mailbox.md 13, K4 took 5)      */
                                   /* (docs/mailbox.md 3): endpoint the handle it sent   */

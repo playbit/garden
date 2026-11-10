@@ -12,6 +12,8 @@ struct cell;
 
 /* Maps the block pool. Terminates sv if the host refuses. */
 void space_init(void);
+/* At the end of a run: the pool's units in use, by role (docs/snapshots.md 2). */
+void space_report(void);
 
 /* The ops, each validating its slot as cell/sys.h says: the result. */
 int64_t space_op_create(struct cell* c, const struct sys_slot* s);

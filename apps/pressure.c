@@ -1,12 +1,18 @@
 /* apps/pressure: the pool under shadows (docs/revisions.md 3). A space of
  * three fifths of the pool's units mapped and a byte stored in every
  * block: with the heap, the mappings and the shadows the stores take fill
- * the pool. Then a snapshot mapping of one block and a fresh space's
- * mapping, which each take a shadow's unit, since a shadow is disposable
- * and a mapping is not; a commit of all of it, whose line says how many
- * blocks were hashed without a shadow; and the blocks read back from the
- * drive: one whose shadow was evicted, one that never had one, one diffed
- * by its shadow, and the fresh space's. */
+ * the pool. Then a snapshot of block 0, which maps its shadow and takes
+ * nothing; a snapshot mapping of the last block, which got no shadow at
+ * its store: its committed revision is read into a unit that becomes its
+ * shadow, taking a shadow no window maps (docs/snapshots.md 2); a fresh
+ * space's mapping, which takes a shadow's unit too, since a shadow is
+ * disposable and a mapping is not; a commit of all of it, whose line says
+ * how many blocks were hashed without a shadow; the blocks read back from
+ * the drive: block 1, whose shadow was evicted, the last block, block 0
+ * diffed by its shadow under the snapshot, and the fresh space's; and
+ * last, a snapshot under a read-only window after the writer closed,
+ * which maps the shadow the writer's snapshot made, so that a writable
+ * map after it finds the unit without snapshot windows of its own. */
 #include "cell/cell.h"
 
 #define UNITS  (SYS_BLOCK_POOL_SIZE / SYS_BLOCK_SIZE)
@@ -75,18 +81,24 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     SAY("pressure: a byte in each of three fifths of the pool's units: their shadows fill the "
         "pool\n");
-    int64_t again = cell_space_open(id); /* a handle of its own for the snapshot */
+    int64_t again = cell_space_open(id); /* a handle of its own for the snapshots */
     EXPECT(again > 0, "the space by id");
+    uint64_t va0 = cell_space_reserve(again, 1);
+    EXPECT(
+        va0 != 0 && cell_space_snapshot_at(again, 0, 1, va0, NULL) == 0, "a snapshot of block 0");
+    EXPECT(((const uint8_t*)(uintptr_t)va0)[0] == 0, "block 0's snapshot is the committed zeros");
+    SAY("pressure: a snapshot of block 0 mapped, onto its shadow\n");
     uint64_t va = cell_space_reserve(again, 1);
     EXPECT(va != 0, "room for the snapshot");
-    int64_t r = cell_space_snapshot_at(again, 0, 1, va, NULL);
+    int64_t r = cell_space_snapshot_at(again, BLOCKS - 1, 1, va, NULL);
     if (r != 0) {
         SAY("pressure: the snapshot refused with ");
         put_i64(r);
         SAY("\n");
-        fail("a snapshot of one block maps under the shadows");
+        fail("a snapshot of the last block maps under the shadows");
     }
-    SAY("pressure: a snapshot of one block mapped, on a shadow's unit\n");
+    SAY("pressure: a snapshot of the last block mapped: its revision read into a unit that is its"
+        " shadow now\n");
     uint64_t id2[2];
     int64_t  fresh = cell_space_create(1, 0, id2);
     EXPECT(fresh > 0, "a fresh space");
@@ -97,12 +109,33 @@ void cell_main(const struct sys_boot_info* boot) {
     int64_t both[2] = { big, fresh };
     EXPECT(cell_commit(both, 2, 0) > 0, "the commit of both spaces");
     EXPECT(cell_space_close(again) == 0, "the snapshot closes");
-    /* The committed bytes, from the drive: block 0, whose shadow the snapshot
-     * above evicted, the last block, which never had one, a block in between
-     * diffed by its shadow, and the fresh space's block. */
-    read_back(id, 0, "block 0, its shadow evicted");
-    read_back(id, BLOCKS - 1, "the last block, never shadowed");
-    read_back(id, BLOCKS / 2, "a block diffed by its shadow");
+    /* The committed bytes, from the drive: block 1, whose shadow the last
+     * block's snapshot evicted, the last block, block 0, diffed by the shadow
+     * its snapshot mapped, and the fresh space's block. */
+    read_back(id, 1, "block 1, its shadow evicted");
+    read_back(id, BLOCKS - 1, "the last block, its shadow read from the drive");
+    read_back(id, 0, "block 0, diffed by its shadow under a snapshot");
     read_back(id2, 0, "the fresh space's block");
+    /* A snapshot under a read-only window after the writer closed: the fresh
+     * space, clean now, with its writable window and a READ clone's beside
+     * it. The first snapshot copies, under the writer; the writer's handle
+     * closes; the second maps that shadow, not the unit, so that the writable
+     * map after it has no snapshot windows to split off. */
+    int64_t ro = cell_cap_clone(fresh, SYS_RIGHT_READ);
+    EXPECT(ro > 0 && cell_space_map(ro, 0, 1) != NULL, "a read-only window beside the writer's");
+    int64_t  s1 = cell_space_open(id2);
+    uint64_t v1 = s1 > 0 ? cell_space_reserve(s1, 1) : 0;
+    EXPECT(v1 != 0 && cell_space_snapshot_at(s1, 0, 1, v1, NULL) == 0, "a snapshot, the copy");
+    EXPECT(cell_space_close(fresh) == 0, "the writer's handle closes");
+    int64_t  s2 = cell_space_open(id2);
+    uint64_t v2 = s2 > 0 ? cell_space_reserve(s2, 1) : 0;
+    EXPECT(v2 != 0 && cell_space_snapshot_at(s2, 0, 1, v2, NULL) == 0, "a snapshot after");
+    int64_t w2 = cell_space_open(id2);
+    EXPECT(w2 > 0 && cell_space_map(w2, 0, 1) != NULL, "a writable map after both snapshots");
+    EXPECT(
+        ((const uint8_t*)(uintptr_t)v1)[0] == 1 && ((const uint8_t*)(uintptr_t)v2)[0] == 1,
+        "both snapshots read the committed byte");
+    SAY("pressure: a snapshot under a reader after the writer closed maps the shadow; a writable"
+        " map after it splits nothing\n");
     SAY("pressure: ok: the commit line says how many blocks were hashed without a shadow\n");
 }

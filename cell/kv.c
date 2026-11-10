@@ -33,9 +33,16 @@ void cell_store_init(int64_t handle, const uint64_t store_identity[2]) {
 struct kv* cell_store(void) {
     if (!default_store_open) {
         cell_assert(store_handle > 0); /* sv gives every cell one */
-        cell_assert(
-            cell_kv_open(store_handle, &default_store) == 0); /* refused: a bug on one side */
-        default_store_id[0] = kv_info.id[0];                  /* block 0's report, of this open */
+        int64_t r = cell_kv_open(store_handle, &default_store);
+        if (r == KV_E_FORMAT) { /* a page from another version of the format: say so */
+            kv_host_fail(
+                "the default store's meta page is not this runtime's (docs/store.md, "
+                "version 2): a store from before K6, or a page that is no store's; delete "
+                "the store image (_build/store.img, or an instance's _build/<name>.store.img), "
+                "which wipes it");
+        }
+        cell_assert(r == 0);                 /* refused otherwise: a bug on one side */
+        default_store_id[0] = kv_info.id[0]; /* block 0's report, of this open */
         default_store_id[1] = kv_info.id[1];
         default_store_open = 1;
     }

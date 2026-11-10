@@ -163,11 +163,13 @@ someone has, there is.
   copies the block's unit to a free unit of the pool, the shadow, 2 MiB
   in about 60 µs on a unit used before and several hundred on one the
   host has not faulted in; a unit that is dirty already, or a pool with
-  no free unit, gets none. A shadow is disposable: a mapping that finds
-  no free unit takes a shadow's, and that block is hashed at its commit,
-  so the pool holds as many mappings as it did without shadows, 512
-  units less the dirty ones, and a commit's line says how many of its
-  blocks were hashed without one. Otherwise the shadow stays with the
+  no free unit, gets none. A shadow no window maps is disposable: a
+  mapping that finds no free unit takes such a shadow's, and that block
+  is hashed at its commit, so the pool holds as many mappings as it did
+  without shadows, 512 units less the dirty ones, and a commit's line
+  says how many of its blocks were hashed without one. Snapshot windows
+  map a shadow too, since it is the committed content, and keep it
+  (docs/snapshots.md 2). Otherwise the shadow stays with the
   unit until the commit that writes the block, through a cell's exit
   like the dirt itself, and through a commit the store refused.
 - **The diff.** At commit, a dirty block with a shadow is compared to it
@@ -204,7 +206,8 @@ someone has, there is.
   pages and is folded last, which is when the block has changed almost
   everywhere since it.
 - **References.** The new revision's extents get a reference each; the
-  grandparent's lose one each; the shadow's unit is free.
+  grandparent's lose one each; the shadow's unit is free, or stays as
+  the old revision while snapshot windows map it.
 - **Atomicity** is version 1's: the extent is written before the table
   names it, the table before the superblock, so a crash leaves the older
   superblock naming extents nothing overwrote.
@@ -269,12 +272,16 @@ today, and the parent is read; when both fail the map returns
   the pages in every commit line, the totals in its report.
 - **`apps/pressure`**: a space of three fifths of the pool's units, 307
   of 512, a byte stored in every block, which with the heap maps 308
-  units and fills the rest with shadows; then a snapshot mapping of one
-  block and a fresh space's mapping, which map by taking a shadow's unit
-  each, a commit of both spaces, whose line says how many blocks were
-  hashed without a shadow, and four blocks read back from the drive: one
-  whose shadow was evicted, one that never had one, one diffed by its
-  shadow, and the fresh space's.
+  units and fills the rest with shadows; then a snapshot of block 0 onto
+  its shadow, a snapshot of the last block, which got no shadow, read
+  into a unit that becomes its shadow by taking an unmapped shadow's,
+  and a fresh space's mapping, which takes one too; a commit of both
+  spaces, whose line says how many blocks were hashed without a shadow;
+  four blocks read back from the drive: block 1, whose shadow was
+  evicted, the last block, block 0 and the fresh space's; and a
+  snapshot under a read-only window after the writer closed, which maps
+  the shadow, so that a writable map after it splits nothing
+  (docs/snapshots.md 6).
 - The apps of M2 to K4 unchanged: `apps/counter`, `apps/race` with
   `apps/writer`, `apps/bench`, `apps/notes`, `apps/board`,
   `apps/kv`, `apps/kvt`, `apps/kvsync`, `apps/revision` with
@@ -418,11 +425,10 @@ Each step builds and runs `apps/hello`. The store's format and the commit
 path are high blast radius and get human review; `cell/sys.h` is not
 touched.
 
-Later, not in K5: the replicator's root hash in the meta page and
-snapshots by the block (docs/kvr.md 9); pages shared between a snapshot
-unit and the live unit in the pool, so that a snapshot of a block costs
-its changed pages too; a converter from version 1, the day data in one
-matters.
+Later, not in K5: a converter from version 1, the day data in one
+matters. The replicator's root hash in the meta page and a snapshot that
+shares the block's unit or its shadow in the pool were K6
+(docs/snapshots.md).
 
 ## 9) Decisions
 

@@ -1,6 +1,6 @@
 # K6: snapshots in the pool, and the root in the meta page
 
-Status: specification, 2026-11-09, first version, after K5
+Status: done 2026-11-09, in four steps (section 8), after K5
 (docs/revisions.md, done 2026-11-09). It takes two items from the "later"
 lists of docs/kvr.md 9 (a root hash in the store's meta page; a snapshot
 that costs no 2 MiB read and no pool unit of its own) and one from
@@ -122,11 +122,13 @@ The operations, each under `sv`'s lock:
   block's unit, loaded if absent (the only read). If `U` is dirty: its
   shadow `S`, or, when it has none, a unit read from the committed
   revision that becomes its shadow; the window maps `S`. If `U` is clean
-  and a writable window maps it in any cell: its shadow `S`, taken now as
-  a copy of `U` when it has none; the window maps `S`. If `U` is clean
-  with no writable window: the window maps `U`. A copy or a read that
-  finds no unit fails the map with `SYS_E_FULL`, nothing of the call
-  staying, as today.
+  and a writable window maps it in any cell, or it has a shadow already:
+  its shadow `S`, taken now as a copy of `U` when it has none; the
+  window maps `S`. If `U` is clean with no writable window and no
+  shadow: the window maps `U`. So a unit never carries both a shadow and
+  snapshot windows, which is what the split below requires. A copy or a
+  read that finds no unit fails the map with `SYS_E_FULL`, nothing of
+  the call staying, as today.
 - **`SPACE_MAP` with WRITE**, live: `U` as above. If `U` is clean, has no
   shadow and snapshot windows map it: a copy `S` is taken, `U`'s shadow,
   and every snapshot window onto `U`, in every cell, is remapped onto
@@ -141,7 +143,12 @@ The operations, each under `sv`'s lock:
   `S.shadow_of` NONE, `S` free when `S.maps` is 0, else `S.snapshot` 1.
 - **A snapshot window released**: `S.maps` down by one; `S` free when
   that reaches 0 and `S` is an old revision; a shadow stays with its
-  block until the commit, evictable from then on.
+  block, evictable while nothing maps it.
+- **A live window released**, the unit's last, the unit clean: the unit
+  is free; when it has a shadow, the shadow, which holds the same
+  content, takes over as the block's unit with the unit's manifest, its
+  snapshot windows sharing it, and is free too when nothing maps it. A
+  dirty unit keeps its dirt and its shadow, as K5 says.
 - **Eviction** (`unit_take`): a shadow with `maps` 0, never one with
   windows.
 - **`REVISION`**: to every cell with a snapshot window onto the space, as
@@ -155,15 +162,17 @@ stateDiagram-v2
   Clean --> Dirty: the first store (a copy if a unit is free, as K5)
   Split --> Dirty: the first store (no copy)
   Dirty --> Clean: COMMIT (the shadow pinned as an old revision while mapped, else freed)
-  Split --> Clean: the writable window goes and so do the snapshots (the shadow evictable)
+  Split --> Clean: the writable window and the live windows go: the shadow takes over as the block's unit, its snapshots sharing it
 ```
 
 Invariants, asserted where they are cheap: a snapshot window is never
 writable; a unit a snapshot window maps that is not the block's unit is
-its shadow or an old revision; a dirty unit with snapshot windows has a
+its shadow or an old revision; a dirty unit has no snapshot windows of
+its own, they are on its shadow; a unit with snapshot windows has no
 shadow; the shadow's content is what the unit's manifest describes
 (docs/revisions.md 3), which holds because it is copied while the unit is
-clean or read from the revision, and never written.
+clean or read from the revision, and never written, and is why a shadow
+can take the unit's place with its manifest.
 
 ## 3) The root in the meta page
 
@@ -271,13 +280,118 @@ that has the page and nothing else, which the replicator's watch is.
    split at map time, the shadow kept while mapped, the eviction rule;
    `apps/revision` closing its handle between rounds; `apps/pressure`'s
    expectations. Observable: acceptance 1, and every app of K5's list.
+   Done 2026-11-09. A unit counts its writable windows and its snapshot
+   windows beside its mappings. A snapshot maps the block's unit while
+   it is clean with no writable window, else its shadow, taken then by a
+   copy for a clean block under a writable window and by a read of the
+   committed revision for a dirty block that got none; a writable map of
+   a unit snapshot windows share takes the shadow and moves them onto
+   it, in their cells' VMs; the first store copies only when the unit
+   has no shadow and dies if snapshot windows are on it. The commit
+   detaches the shadow: freed when nothing maps it, else an old
+   revision, pinned, freed with its last window. When a clean block's
+   last window goes and it has a shadow, the shadow takes over as the
+   block's unit with its manifest, its snapshot windows sharing it. Only
+   a shadow no window maps is evicted for a mapping. On a fresh image
+   `apps/revision` with `apps/revreader`: ten rounds read at their
+   committed revisions through snapshots that took every path, the
+   REVISION 740 µs after the commit's call over nine (3,201 in a run
+   with two 10 ms outliers), a snapshot of 1 block 110 µs under the
+   writer's handle, 78 µs shared and 1,127 µs from the drive, of 32
+   blocks 2,414, 1,309 and 26,714 µs, from 734 and 54,000 before: the
+   shared path is the memslots' cost, about 40 µs each, the copy about
+   70 µs a block over it. `apps/pages`'s snapshot of block 0 after the
+   thousand commits 109 µs, from 739. `apps/pressure`: the snapshot of
+   the last block read into a unit that became its shadow, the one of
+   block 0 onto its shadow, the fresh space on an evicted shadow's unit,
+   105 of 308 blocks hashed without a shadow, every block read back.
+   Every app of K5's list ran as before, `apps/bench` apart, which
+   fails on main as it is (`2f704d5`) at a Memory object of the whole
+   Memory pool, before anything of the block pool: not this step's, and
+   reported apart. Acceptance 1's millisecond for a snapshot of 32
+   quiet blocks is missed: 1.3 ms, which is 32 memslots at about 40 µs
+   each under nested virtualization, and no read; the criterion was
+   written for the reads, and stands as missed until a person restates
+   it. The independent review found a clean unit carrying both a shadow
+   and snapshot windows, through a writable window closed without a
+   store while a read-only window stayed and a snapshot had copied
+   under it, so that the next writable map died at the split: a
+   snapshot of a unit that has a shadow maps the shadow now, and
+   `apps/pressure` ends with that sequence. It also found the
+   pressure app's block 0 snapshot reading the drive, since the last
+   block's snapshot had evicted its shadow first: block 0 is snapshotted
+   first now; the pool's rules here and in docs/kvr.md 2 and
+   docs/revisions.md said what K5 did; and `space_op_map` grown past
+   seventy lines, split in two.
 2. `lib/kv.c` and `lib/kvt.c`: the root entry with its flag and hash, the
    version, `kv_root_hash`, the model tests; docs/store.md. Observable:
-   acceptance 2.
+   acceptance 2. Done 2026-11-09. The root entry is 48 bytes, the meta
+   page version 2 and version 1 refused with `KV_E_FORMAT`;
+   `kv_set_root_hash` marks the writer's root a tree with its hash, which
+   `kv_commit` writes into the entry, a fork and a root set copy, a drop
+   clears and a compaction keeps, and a transaction that is not the
+   tree's leaves as it was; `kv_root_hash` reads a root's flag and hash
+   from a page's bytes, by offset, with no store open. `kvt_commit` and
+   the tree's making set the hash at every commit, the top hash as the
+   writer sees it, zero for an empty tree; `kvt_verify` refuses a tree
+   root whose entry lacks the flag or has another hash. `_build/kvtest`
+   has a phase for the entry across a fork, a plain transaction, a root
+   set, a drop and a compaction, and refuses a version 1 page;
+   `_build/kvttest` checks the entry against `kvt_root_hash` after every
+   model commit; `apps/kvt` checks every root hash it prints against the
+   page. On a fresh image `apps/kvt` twice, `apps/kv` three times,
+   `apps/kvsync` with `fork=1`, `apps/notes` twice, `apps/board`,
+   `apps/kvtbench`, two Gardens with `apps/journal` linked three boots
+   over, all as before.
 3. `apps/replicator`: the root from the watch's page. Observable:
-   acceptance 3.
+   acceptance 3. Done 2026-11-09. The watch keeps the address its
+   snapshot of block 0 maps, and a store's root is the root entry there,
+   by `kv_root_hash`: a tree when the flag says so. A `REVISION` maps the
+   new revision's block 0 through a new handle, now the block's unit or
+   its shadow and no read while the owner holds the store, then closes
+   the old watch, which frees the old revision's unit; a commit between
+   the map and the close raises a `REVISION` for the new handle too,
+   which remaps again, and the old handle's goes with the handle. A
+   remap that finds no unit keeps the old watch and says so. After the replicator's own direct
+   pull its close frees the block's unit, so that remap reads block 0
+   once. Nothing opens the store and nothing maps it whole to learn a
+   root. A store whose page says a tree but which does not open as one,
+   or whose tree does not begin, is left alone, unwanted, until its page
+   changes, and served as NONE; one a cell holds, or the pool has no
+   unit for, stays wanted for the next change; and a round starts for a
+   change only, never for a kept store alone, which would spin, an
+   OWNER and a tree found after HELLO among the changes: nothing a
+   program keeps in its own store ends the replicator or the rounds. A
+   pull records the remote root it pulled, not the one last hinted,
+   since a hint mid-session names a later root. `sv` sends a `REVISION`
+   per handle with a snapshot window, where it sent one per space per
+   cell naming the first window's, which named a session's handle once
+   the watch had moved to a higher window and left the watch deaf to
+   commits during a session. The review of that found a cell that holds
+   snapshot handles on a space it commits and never drains its queue
+   filling `sv`'s table of pending `REVISION`s, keyed by handle and never
+   reclaimed, and `sv` dying for it, which the per-handle events reached
+   in three commits where K4 took hundreds: a handle's pending event goes
+   with the handle when it leaves the cell now, so the table holds at
+   most one per live handle, and `apps/revflood` is the test.
+   The probe's `kv` and `kvt` are gone. Two Gardens with `apps/journal`
+   linked three boots over: each replicator names the tree from its
+   page at boot, the journals converge to two, four and six entries.
 4. The measurements and the docs: docs/kvr.md's later list and section 1,
    docs/revisions.md 8's later list, AGENTS.md. Observable: acceptance 4.
+   Done 2026-11-09. docs/measurements.md "K6" has acceptance 4's rows
+   before and after: a snapshot of 1 and 32 blocks on the three paths,
+   the REVISION, the pulls direct and through the owner, the idle pull,
+   a commit on one Garden to the notice on the other (12 and 34 ms, from
+   30 and 53), what a REVISION opens (nothing), and the pool's units
+   with 6 and 26 spaces watched, 1 and 10 of them tree stores (6 and 26
+   units, one per space, the cells' own shared) and with an owner running
+   beside (none more). `sv` prints the
+   pool's units by role at the end of a run. The idle pull's 12 ms turned
+   out to be the link's frames, not the snapshots, which K4 had guessed.
+   docs/kvr.md 1, 2 and 3 and its later list, docs/revisions.md 3, 6 and
+   8, docs/project.md and AGENTS.md say what the pool and the replicator
+   do now.
 
 Each step builds and runs `apps/hello`. The pool's rules in `sv/space.c`
 and the meta page's format are high blast radius and get human review;

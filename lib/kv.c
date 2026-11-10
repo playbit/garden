@@ -17,7 +17,7 @@ int   memcmp(const void* a, const void* b, size_t n);
 /* ---- The format --------------------------------------------------------- */
 
 #define META_MAGIC   0x5453564B4E445247ull /* "GRDNKVST" read little-endian */
-#define META_VERSION 1
+#define META_VERSION 2
 
 #define PAGE_BRANCH   1
 #define PAGE_LEAF     2
@@ -40,8 +40,9 @@ int   memcmp(const void* a, const void* b, size_t n);
 
 struct root_entry {
     uint32_t page;
-    uint32_t zero;
+    uint32_t flags; /* KV_ROOT_TREE, or 0 */
     uint64_t txn;
+    uint8_t  hash[32]; /* the tree's root hash with KV_ROOT_TREE, else zero */
 };
 
 struct meta {
@@ -52,7 +53,7 @@ struct meta {
     uint32_t          blocks;
     uint64_t          free[KV_BLOCKS_MAX / 64];
     struct root_entry roots[KV_ROOTS_MAX];
-    uint8_t           zero[KV_PAGE_SIZE - 320];
+    uint8_t           zero[KV_PAGE_SIZE - 832];
 };
 
 struct header {
@@ -79,7 +80,8 @@ struct leaf_node { /* then the key, then the value or the run's first page */
 _Static_assert(sizeof(struct meta) == KV_PAGE_SIZE, "the meta page is one page");
 _Static_assert(offsetof(struct meta, free) == 32, "the free bitmap is at 32");
 _Static_assert(offsetof(struct meta, roots) == 64, "the roots are at 64");
-_Static_assert(offsetof(struct meta, zero) == 320, "the roots end at 320");
+_Static_assert(sizeof(struct root_entry) == 48, "a root entry is 48 bytes");
+_Static_assert(offsetof(struct meta, zero) == 832, "the roots end at 832");
 _Static_assert(sizeof(struct header) == HEADER_SIZE, "a page header is 16 bytes");
 _Static_assert(sizeof(struct branch_node) == NODE_HEADER, "a node header is 8 bytes");
 _Static_assert(sizeof(struct leaf_node) == NODE_HEADER, "a node header is 8 bytes");
@@ -506,6 +508,15 @@ static int meta_is_zero(const struct meta* m) {
     return 1;
 }
 
+static int bytes_zero(const uint8_t* b, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) {
+        if (b[i] != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /* Whether the meta page is a store's, in a mapping of blocks blocks. */
 static int meta_ok(const struct meta* m, uint32_t blocks) {
     if (m->magic != META_MAGIC || m->version != META_VERSION || m->txn == 0) {
@@ -527,8 +538,11 @@ static int meta_ok(const struct meta* m, uint32_t blocks) {
     }
     for (uint32_t r = 0; r < KV_ROOTS_MAX; r++) {
         const struct root_entry* e = &m->roots[r];
-        if (e->zero != 0 || e->txn > m->txn || (e->txn == 0 && e->page != 0)) {
-            return 0;
+        if ((e->flags & ~KV_ROOT_TREE) != 0 || e->txn > m->txn
+            || (e->txn == 0 && (e->page != 0 || e->flags != 0))
+            || ((e->flags & KV_ROOT_TREE) == 0 && !bytes_zero(e->hash, sizeof e->hash)))
+        {
+            return 0; /* a stray flag, an unused entry with content, a hash without a tree */
         }
         if (e->page != 0
             && (e->page >= m->blocks * KV_PAGES_PER_BLOCK || free_test(m->free, block_of(e->page))))
@@ -680,6 +694,10 @@ int64_t kv_commit(struct kv* s, int64_t txn) {
     m->txn++;
     m->roots[w->root].page = w->page;
     m->roots[w->root].txn = m->txn;
+    if (w->tree) { /* else as they were: kvt is a tree root's one writer */
+        m->roots[w->root].flags = KV_ROOT_TREE;
+        memcpy(m->roots[w->root].hash, w->hash, sizeof w->hash);
+    }
     m->frontier = w->alloc.frontier;
     memcpy(m->free, w->alloc.free, sizeof m->free);
     m->blocks = s->blocks;
@@ -1171,6 +1189,8 @@ int64_t kv_fork(struct kv* s, uint32_t from) {
         if (m->roots[r].txn == 0) {
             m->txn++;
             m->roots[r].page = m->roots[from].page;
+            m->roots[r].flags = m->roots[from].flags;
+            memcpy(m->roots[r].hash, m->roots[from].hash, sizeof m->roots[r].hash);
             m->roots[r].txn = m->txn;
             return (int64_t)r;
         }
@@ -1191,6 +1211,8 @@ int64_t kv_root_set(struct kv* s, uint32_t dst, uint32_t src) {
     }
     m->txn++;
     m->roots[dst].page = m->roots[src].page;
+    m->roots[dst].flags = m->roots[src].flags;
+    memcpy(m->roots[dst].hash, m->roots[src].hash, sizeof m->roots[dst].hash);
     m->roots[dst].txn = m->txn;
     return 0;
 }
@@ -1207,8 +1229,45 @@ int64_t kv_root_drop(struct kv* s, uint32_t root) {
         return KV_E_BUSY;
     }
     m->txn++;
-    m->roots[root].page = 0;
-    m->roots[root].txn = 0;
+    memset(&m->roots[root], 0, sizeof m->roots[root]);
+    return 0;
+}
+
+/* ---- The root hash (docs/snapshots.md 3) ---------------------------------------- */
+
+int64_t kv_set_root_hash(struct kv* s, int64_t txn, const uint8_t hash[32]) {
+    struct kv_writer* w = writer_of(s, txn);
+    if (w == NULL || hash == NULL) {
+        return KV_E_INVALID;
+    }
+    w->tree = 1;
+    memcpy(w->hash, hash, sizeof w->hash);
+    return 0;
+}
+
+int64_t kv_root_hash(const uint8_t* page, uint32_t root, uint32_t* flags, uint8_t hash[32]) {
+    if (page == NULL || flags == NULL || hash == NULL) {
+        return KV_E_INVALID;
+    }
+    uint64_t magic;
+    uint64_t version;
+    memcpy(&magic, page, 8); /* by offset, from bytes of any alignment (docs/kv.md 2) */
+    memcpy(&version, page + 8, 8);
+    if (magic != META_MAGIC || version != META_VERSION) {
+        return KV_E_FORMAT;
+    }
+    if (root >= KV_ROOTS_MAX) {
+        return KV_E_INVALID;
+    }
+    const uint8_t* e =
+        page + offsetof(struct meta, roots) + (uint64_t)root * sizeof(struct root_entry);
+    uint64_t txn;
+    memcpy(&txn, e + offsetof(struct root_entry, txn), 8);
+    if (txn == 0) {
+        return KV_E_INVALID;
+    }
+    memcpy(flags, e + offsetof(struct root_entry, flags), 4);
+    memcpy(hash, e + offsetof(struct root_entry, hash), 32);
     return 0;
 }
 

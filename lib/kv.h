@@ -33,8 +33,9 @@
 #define KV_INLINE_MAX 1024
 /* An overflow run of 257 pages at most; anything bigger is a space. */
 #define KV_VALUE_MAX 1048576
-/* The main root and a handful of forks: a 256-byte table in the meta page. */
+/* The main root and a handful of forks: a 768-byte table in the meta page. */
 #define KV_ROOTS_MAX 16
+#define KV_ROOT_TREE 1u /* a root entry's flag: the root is a tree, its hash in the entry */
 /* One per coroutine stack (cell_stack_count, docs/stacks.md). */
 #define KV_READERS_MAX 64
 /* A stack of (root, frontier) pairs per write transaction. */
@@ -112,7 +113,9 @@ struct kv_writer {
                     /* savepoint or a rollback. Pages at or past it in its block and */
                     /* every page of a block in alloc.owned are written in place.    */
     uint32_t            savepoints_n;
-    uint64_t            gen; /* writes so far */
+    uint32_t            tree;     /* kv_set_root_hash was called: the entry gets the flag */
+    uint8_t             hash[32]; /* and this, at the commit */
+    uint64_t            gen;      /* writes so far */
     struct kv_alloc     alloc;
     struct kv_savepoint savepoints[KV_SAVEPOINTS_MAX];
 };
@@ -240,6 +243,17 @@ int64_t kv_root_set(struct kv* s, uint32_t dst, uint32_t src);
  * it, KV_E_INVALID, KV_E_READONLY. Its pages are garbage until a
  * compaction unless another root reaches them. */
 int64_t kv_root_drop(struct kv* s, uint32_t root);
+
+/* ---- The root hash (docs/snapshots.md 3) --------------------------------- */
+
+/* The writer's root is a tree whose root hash is hash: both go into the
+ * root entry at the commit, and stay with the root through forks and root
+ * sets until a drop. 0, or KV_E_INVALID without the writer. */
+int64_t kv_set_root_hash(struct kv* s, int64_t txn, const uint8_t hash[32]);
+/* From the bytes of a meta page, without a store open: root's flags
+ * (KV_ROOT_TREE or 0) and its hash. KV_E_FORMAT when the page is not a
+ * store's, KV_E_INVALID for a root out of range or not in use. */
+int64_t kv_root_hash(const uint8_t* page, uint32_t root, uint32_t* flags, uint8_t hash[32]);
 
 /* ---- Compaction (docs/kv.md 4) -------------------------------------------- */
 

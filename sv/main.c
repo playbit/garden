@@ -707,6 +707,7 @@ static void reports(void) {
     input_report();
     port_report();
     store_report();
+    space_report();
 }
 
 /* Init ended (docs/source.md 8): while another cell lives, the run ends

@@ -1,7 +1,8 @@
 /* apps/replicator: the replicator cell (docs/kvr.md 3), named by
  * replicator=<cell>. It holds the Channel to the peer port and the System;
  * it finds every store whose root 0 is a tree, keeps a snapshot of its
- * block 0 to hear REVISION when it commits, serves the other Garden's
+ * block 0 to hear REVISION when it commits and to read its root from the
+ * meta page there (docs/snapshots.md 4), serves the other Garden's
  * pulls from a snapshot of the whole store, and pulls the other Garden's
  * changes into stores no live cell holds, straight, as one transaction,
  * or into a held one through its cell's runtime, as batches of leaves in
@@ -35,7 +36,8 @@ enum phase { IDLE, MY_TURN, THEIR_TURN };
 
 struct store {
     uint64_t id[2];
-    int64_t  watch;      /* a snapshot of block 0: the REVISION events */
+    int64_t  watch;      /* a snapshot of block 0: the REVISION events, and the root */
+    uint64_t page;       /* where the watch maps it: the meta page */
     uint8_t  root[32];   /* the committed root, as last read */
     uint8_t  hinted[32]; /* the root last told to the other side */
     uint8_t  remote[32]; /* the other side's root, as last hinted */
@@ -58,16 +60,15 @@ static int               leader;
 static int               said_hello;
 static int               heard_hello;
 static enum phase        phase;
-static int               round_wanted; /* leader: start a round when idle */
-static uint32_t          turn_next;    /* my turn: the next store to consider */
-static int               pulling;      /* a pull session on stores[session_store] */
-static int               serving;      /* a serve session */
+static int               round_wanted;       /* leader: start a round when idle */
+static uint8_t           session_remote[32]; /* the remote root a pull is of: what it records */
+static uint32_t          turn_next;          /* my turn: the next store to consider */
+static int               pulling;            /* a pull session on stores[session_store] */
+static int               serving;            /* a serve session */
 static uint32_t          session_store;
 static int64_t           session_handle;
 static struct kv         skv; /* the session's store, a snapshot or the store itself */
 static struct kvt        st;
-static struct kv         probe_kv; /* a store looked at outside the session: REVISION, scan */
-static struct kvt        probe_t;
 static struct kvts_pull  pull;
 static struct kvts_serve serve;
 static uint8_t           in[KVTS_FRAME_MAX]; /* the stream's frames, reassembled here */
@@ -117,6 +118,14 @@ static void put_hex(const uint8_t* b, uint32_t n) {
         char two[2] = { digits[b[i] >> 4], digits[b[i] & 15] };
         cell_write(two, 2);
     }
+}
+
+static void put_str(const char* str) {
+    uint64_t n = 0;
+    while (str[n] != 0) {
+        n++;
+    }
+    cell_write(str, n);
 }
 
 static void put_id(const uint64_t id[2]) {
@@ -187,6 +196,9 @@ static struct store* store_by_id(const uint64_t id[2]) {
     return NULL;
 }
 
+/* The store whose watch is handle, or NULL: a session's snapshot, or a
+ * watch already remapped, whose event is stale, since the new watch had
+ * its window at that commit and hears for it. */
 static struct store* store_by_watch(int64_t handle) {
     for (uint32_t i = 0; i < store_count; i++) {
         if (stores[i].watch == handle) {
@@ -216,23 +228,33 @@ static int64_t open_snapshot(const uint64_t id[2], int64_t* handle, struct kv* k
     fail("eight busy snapshot opens in a row");
 }
 
+/* The watch: a snapshot of the store's block 0 through a handle of its
+ * own, the meta page at s->page. A REVISION remaps it for the new
+ * revision (docs/kvr.md 2). 0, or sv's error with nothing mapped: a pool
+ * with no unit for the committed content, or a block that fails to
+ * verify, which the store reports. */
+static int64_t watch_map(struct store* s) {
+    int64_t handle = cell_space_open(s->id);
+    EXPECT(handle > 0, "the watch's handle");
+    uint64_t page = cell_space_reserve(handle, 1);
+    EXPECT(page != 0, "slots for the watch");
+    int64_t r = cell_space_snapshot_at(handle, 0, 1, page, NULL);
+    if (r < 0) {
+        EXPECT(cell_space_close(handle) == 0, "the handle closes after a failed watch");
+        return r;
+    }
+    s->watch = handle;
+    s->page = page;
+    return 0;
+}
+
 /* Whether the store at its committed revision is a tree: its root into
- * out. Through the probe's structs: a REVISION may come mid-session. */
-static int tree_root(const uint64_t id[2], uint8_t out[32]) {
-    int64_t handle;
-    if (open_snapshot(id, &handle, &probe_kv) < 0) {
-        return 0;
-    }
-    kvt_attach(&probe_t, &probe_kv);
-    int64_t         r = kv_begin_read(&probe_kv, 0);
-    struct kvt_info info;
-    int             tree = r >= 0 && kvt_info(&probe_t, r, &info) == 0;
-    if (tree) {
-        memcpy(out, info.root_hash, 32);
-    }
-    EXPECT(r >= 0 && kv_end_read(&probe_kv, r) == 0, "the snapshot's reader");
-    EXPECT(cell_kv_close(&probe_kv) == 0, "the snapshot closes");
-    return tree;
+ * out, from the root entry of the meta page the watch maps (docs/snapshots.md
+ * 3): no store opened, no snapshot of the whole store. */
+static int tree_root(const struct store* s, uint8_t out[32]) {
+    uint32_t flags = 0;
+    return kv_root_hash((const uint8_t*)(uintptr_t)s->page, 0, &flags, out) == 0
+        && (flags & KV_ROOT_TREE) != 0;
 }
 
 /* A space joins the table, with a snapshot of its block 0 for the
@@ -241,20 +263,28 @@ static int tree_root(const uint64_t id[2], uint8_t out[32]) {
  * none is lost between an INSPECT and the watch. A tree store, or a
  * space watched until it becomes one. */
 static void store_add(const uint64_t id[2]) {
-    EXPECT(store_count < KVR_STORES_MAX, "room in the table of stores");
+    if (store_count == KVR_STORES_MAX) { /* a fixed table: the space is not watched */
+        SAY("replicator: the table of stores is full; ");
+        put_id(id);
+        SAY(" is not watched\n");
+        return;
+    }
     struct store* s = &stores[store_count++];
     memset(s, 0, sizeof *s);
     s->id[0] = id[0];
     s->id[1] = id[1];
-    s->watch = cell_space_open(id);
-    EXPECT(s->watch > 0, "the watch's handle");
-    uint64_t va = cell_space_reserve(s->watch, 1);
-    EXPECT(
-        va != 0 && cell_space_snapshot_at(s->watch, 0, 1, va, NULL) == 0, "the watch's snapshot");
+    if (watch_map(s) < 0) { /* unwatched until the next scan, when it may map */
+        SAY("replicator: store ");
+        put_id(id);
+        SAY(" cannot be watched now; the next scan tries again\n");
+        store_count--;
+        return;
+    }
     uint8_t root[32];
-    if (tree_root(id, root)) {
+    if (tree_root(s, root)) {
         s->tree = 1;
-        s->want = 1; /* never pulled */
+        s->want = 1;                 /* never pulled */
+        round_wanted |= heard_hello; /* a tree after HELLO: a round for it */
         memcpy(s->root, root, 32);
         SAY("replicator: store ");
         put_id(id);
@@ -384,8 +414,8 @@ static void pull_end(void) {
         owner_path = 0;
         EXPECT(cell_kv_close(&skv) == 0, "the pulled snapshot closes");
         if (applied >= 0) {
-            memcpy(s->pulled, s->remote, 32);
-            s->want = 0;
+            memcpy(s->pulled, session_remote, 32);
+            s->want = memcmp(s->remote, s->pulled, 32) != 0; /* a hint mid-session: again */
             SAY("replicator: pulled ");
             put_u64((uint64_t)applied);
             SAY(" entries of ");
@@ -406,7 +436,7 @@ static void pull_end(void) {
             put_u64(owner_cell);
             SAY(" ended in error ");
             put_u64((uint64_t)-applied);
-            SAY("; kept for the next round\n");
+            SAY("; kept for the next change\n");
         }
         turn_step();
         return;
@@ -416,8 +446,8 @@ static void pull_end(void) {
         int64_t r = kv_begin_read(&skv, 0);
         EXPECT(r >= 0 && kvt_root_hash(&st, r, s->root) == 0, "the root after the pull");
         EXPECT(kv_end_read(&skv, r) == 0, "the reader ends");
-        memcpy(s->pulled, s->remote, 32);
-        s->want = 0;
+        memcpy(s->pulled, session_remote, 32);
+        s->want = memcmp(s->remote, s->pulled, 32) != 0; /* a hint mid-session: again */
         SAY("replicator: pulled ");
         put_u64((uint64_t)applied);
         SAY(" entries of ");
@@ -436,9 +466,39 @@ static void pull_end(void) {
         put_id(s->id);
         SAY(" ended in error ");
         put_u64((uint64_t)-applied);
-        SAY("; kept for the next round\n");
+        SAY("; kept for the next change\n");
     }
     EXPECT(cell_kv_close(&skv) == 0, "the pulled store closes");
+    turn_step();
+}
+
+/* The pull of s cannot start: r from the store's open or the engine's
+ * begin. A cell holding it now, or a pool with no unit, keeps it wanted for
+ * the next change; a page that says a tree over a store that does not open
+ * as one, or whose blocks fail to verify, leaves it alone, unwanted, until
+ * its page changes, since nothing a program keeps in its own store ends
+ * the replicator (docs/kvr.md 8, acceptance 7). The server's session ends
+ * with an ERROR frame either way, and the turn goes on. */
+static void pull_refused(struct store* s, int64_t r, const char* what) {
+    uint8_t err[2] = { 0, 0 };
+    send_frame(KVTS_ERROR, err, 2); /* the server ends its session */
+    SAY("replicator: store ");
+    put_id(s->id);
+    if (r == SYS_E_BUSY || r == SYS_E_FULL) {
+        if (r == SYS_E_BUSY) {
+            SAY(": a cell holds it now; kept for the next change\n");
+        } else {
+            SAY(": the pool has no unit for it now; kept for the next change\n");
+        }
+    } else {
+        SAY(": ");
+        put_str(what);
+        SAY(" (");
+        put_u64((uint64_t)-r);
+        SAY("): left alone until its page changes\n");
+        s->tree = 0;
+        s->want = 0;
+    }
     turn_step();
 }
 
@@ -449,17 +509,20 @@ static void pull_start(void) {
     uint8_t       key[32];
     uint64_t      replica;
     cell_space_tree_key(s->id, key, &replica);
+    memcpy(session_remote, s->remote, 32); /* a hint mid-session names a later root */
     if (owner_path) { /* collect mode over a snapshot; the leaves go to the owner */
-        if (open_snapshot(s->id, &session_handle, &skv) < 0) {
-            uint8_t err[2] = { 0, 0 };
-            send_frame(KVTS_ERROR, err, 2);
-            turn_step();
+        int64_t r = open_snapshot(s->id, &session_handle, &skv);
+        if (r < 0) {
+            pull_refused(s, r, "its snapshot does not open as a store");
             return;
         }
         kvt_attach(&st, &skv);
-        EXPECT(
-            kvts_pull_begin_collect(&pull, &st, 0, kvt_now_ms(cell_time()), replica) == 0,
-            "the collect pull begins");
+        r = kvts_pull_begin_collect(&pull, &st, 0, kvt_now_ms(cell_time()), replica);
+        if (r < 0) {
+            EXPECT(cell_kv_close(&skv) == 0, "the snapshot closes after a refused begin");
+            pull_refused(s, r, "its tree does not begin");
+            return;
+        }
         batch_count = 0;
         batch_bytes = 0;
         owner_applied = 0;
@@ -476,19 +539,17 @@ static void pull_start(void) {
     EXPECT(session_handle > 0, "the store's space by id for the pull");
     int64_t r = cell_kv_open(session_handle, &skv);
     if (r < 0) {
-        EXPECT(r == SYS_E_BUSY, "the store opens for the pull");
-        EXPECT(cell_space_close(session_handle) == 0, "the handle closes after a busy open");
-        uint8_t err[2] = { 0, 0 };
-        send_frame(KVTS_ERROR, err, 2); /* the server ends its session */
-        SAY("replicator: a cell holds ");
-        put_id(s->id);
-        SAY(" now; kept for the next round\n");
-        turn_step();
+        EXPECT(cell_space_close(session_handle) == 0, "the handle closes after a refused open");
+        pull_refused(s, r, "it does not open as a store");
         return;
     }
     kvt_attach(&st, &skv);
-    EXPECT(
-        kvts_pull_begin(&pull, &st, 0, kvt_now_ms(cell_time()), replica) == 0, "the pull begins");
+    r = kvts_pull_begin(&pull, &st, 0, kvt_now_ms(cell_time()), replica);
+    if (r < 0) {
+        EXPECT(cell_kv_close(&skv) == 0, "the store closes after a refused begin");
+        pull_refused(s, r, "its tree does not begin");
+        return;
+    }
     pulling = 1;
     flush_engine();
 }
@@ -561,7 +622,7 @@ static void turn_step(void) {
         if (holder == -2 || (holder >= 0 && !s->tree)) {
             SAY("replicator: a cell holds ");
             put_id(s->id);
-            SAY("; its pull waits for the next round\n");
+            SAY("; its pull waits for the next change\n");
             continue;
         }
         session_store = turn_next++;
@@ -582,16 +643,16 @@ static void round_start(void) {
     turn_step();
 }
 
-/* The leader starts a round when something waits and nothing is going on. */
+/* The leader starts a round for a change, nothing going on: a REVISION at
+ * home, a hint from the other side, the first round after HELLO. Never
+ * for a store kept from the round before alone, which a store that cannot
+ * be pulled would turn into a round every few milliseconds; such a store
+ * is tried again at the next change. */
 static void round_maybe(void) {
     if (!leader || phase != IDLE || !heard_hello) {
         return;
     }
-    int wants = round_wanted;
-    for (uint32_t i = 0; i < store_count; i++) {
-        wants |= stores[i].want && !stores[i].none && (stores[i].tree || stores[i].has_remote);
-    }
-    if (wants) {
+    if (round_wanted) {
         round_start();
     }
 }
@@ -599,12 +660,32 @@ static void round_maybe(void) {
 /* OPEN from the other side: serve the store from a snapshot, or NONE. */
 static void serve_start(const uint64_t id[2]) {
     struct store* s = store_by_id(id);
-    if (s == NULL || !s->tree || open_snapshot(id, &session_handle, &skv) < 0) {
+    if (s == NULL || !s->tree) {
+        send_frame(R_NONE, NULL, 0);
+        return;
+    }
+    int64_t opened = open_snapshot(id, &session_handle, &skv);
+    if (opened < 0) { /* the page says a tree; the store does not open as one */
+        SAY("replicator: store ");
+        put_id(id);
+        SAY(": its snapshot does not open as a store (");
+        put_u64((uint64_t)-opened);
+        SAY("); NONE\n");
         send_frame(R_NONE, NULL, 0);
         return;
     }
     kvt_attach(&st, &skv);
-    EXPECT(kvts_serve_begin(&serve, &st, 0) == 0, "the server begins");
+    int64_t r = kvts_serve_begin(&serve, &st, 0);
+    if (r < 0) { /* the page says a tree; the tree does not begin (its meta entry, say) */
+        EXPECT(cell_kv_close(&skv) == 0, "the snapshot closes after a refused serve");
+        SAY("replicator: store ");
+        put_id(id);
+        SAY(": its tree does not begin (");
+        put_u64((uint64_t)-r);
+        SAY("); NONE\n");
+        send_frame(R_NONE, NULL, 0);
+        return;
+    }
     serving = 1;
     send_frame(R_HAVE, NULL, 0);
 }
@@ -756,6 +837,10 @@ static void boot_message(const struct sys_event* e) {
             if (system_ != 0) {
                 scan(); /* its stores may be new */
             }
+            for (uint32_t i = 0; i < store_count; i++) {
+                round_wanted |= stores[i].want; /* a holder now: a kept store may pull through it */
+            }
+            round_maybe();
             return;
         case SYS_BOOT_EXITED:
             SAY("replicator: cell ");
@@ -794,8 +879,16 @@ static void revision(const struct sys_event* e) {
     if (s == NULL) {
         return; /* a session's snapshot, or a space that is no store */
     }
+    int64_t old = s->watch; /* the new revision's meta page, the old watch kept if it fails */
+    if (watch_map(s) < 0) {
+        SAY("replicator: store ");
+        put_id(s->id);
+        SAY(": the watch cannot follow the revision now; the old one stays\n");
+        return;
+    }
+    EXPECT(cell_space_close(old) == 0, "the old watch closes"); /* its pending event with it */
     uint8_t root[32];
-    if (!tree_root(s->id, root) || memcmp(root, s->root, 32) == 0) {
+    if (!tree_root(s, root) || memcmp(root, s->root, 32) == 0) {
         return;
     }
     if (!s->tree) {

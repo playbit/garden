@@ -418,6 +418,53 @@ static int do_txn(uint32_t root, struct model* m, const struct model* before, ui
 /* Root 0 and a fork of it diverge over a few transactions each, both
  * trees right throughout and after a compaction; then the fork lands on
  * root 0 and goes. */
+/* The root entry's flag and hash (docs/snapshots.md 3): set by the writer,
+ * copied by a fork and a root set, kept by a plain transaction and a
+ * compaction, cleared by a drop, read from the page's bytes. */
+static void root_entries(void) {
+    phase = "root entries";
+    uint8_t  h1[32];
+    uint8_t  h2[32];
+    uint8_t  got[32];
+    uint32_t flags = 0;
+    memset(h1, 0x11, sizeof h1);
+    memset(h2, 0x22, sizeof h2);
+    check(kv_root_hash(buf, 0, &flags, got) == 0 && flags == 0, "root 0 is no tree yet");
+    int64_t w = kv_begin_write(&store, 0);
+    check(w == KV_WRITER && kv_set_root_hash(&store, w, h1) == 0, "the writer sets a hash");
+    check(kv_commit(&store, w) > 0, "the hash commits");
+    check(
+        kv_root_hash(buf, 0, &flags, got) == 0 && flags == KV_ROOT_TREE && memcmp(got, h1, 32) == 0,
+        "the entry has the flag and the hash");
+    int64_t f = kv_fork(&store, 0);
+    check(f > 0, "a fork");
+    check(
+        kv_root_hash(buf, (uint32_t)f, &flags, got) == 0 && flags == KV_ROOT_TREE
+            && memcmp(got, h1, 32) == 0,
+        "the fork copies them");
+    w = kv_begin_write(&store, (uint32_t)f);
+    check(w == KV_WRITER && kv_put(&store, w, (const uint8_t*)"k", 1, h2, 4) == 0, "a plain put");
+    check(kv_commit(&store, w) > 0, "a plain transaction commits");
+    check(
+        kv_root_hash(buf, (uint32_t)f, &flags, got) == 0 && flags == KV_ROOT_TREE
+            && memcmp(got, h1, 32) == 0,
+        "a plain transaction leaves them as they were");
+    w = kv_begin_write(&store, 0);
+    check(w == KV_WRITER && kv_set_root_hash(&store, w, h2) == 0 && kv_commit(&store, w) > 0, "h2");
+    check(kv_root_set(&store, (uint32_t)f, 0) == 0, "the fork set from root 0");
+    check(
+        kv_root_hash(buf, (uint32_t)f, &flags, got) == 0 && memcmp(got, h2, 32) == 0,
+        "a root set copies them");
+    check(kv_root_drop(&store, (uint32_t)f) == 0, "the fork dropped");
+    check(kv_root_hash(buf, (uint32_t)f, &flags, got) == KV_E_INVALID, "a dropped root has none");
+    check(kv_compact(&store) > 0 && kv_verify(&store) == 0, "a compaction");
+    check(
+        kv_root_hash(buf, 0, &flags, got) == 0 && flags == KV_ROOT_TREE && memcmp(got, h2, 32) == 0,
+        "a compaction keeps them");
+    check(kv_root_hash(buf, KV_ROOTS_MAX, &flags, got) == KV_E_INVALID, "a root out of range");
+    check(kv_root_hash(vbuf, 0, &flags, got) == KV_E_FORMAT, "a page that is no store's");
+}
+
 static void forks(void) {
     phase = "forks";
     struct kv_stat before;
@@ -563,6 +610,7 @@ static void run_seed(uint64_t seed) {
         }
     }
     forks();
+    root_entries();
     struct kv_stat st;
     kv_stat(&store, &st);
     struct kv_cursor c;
@@ -776,9 +824,9 @@ static void refusals(void) {
     copy[0] ^= 1;
     check(kv_open(&copy_store, copy, SMALL, SMALL, 1, 0) == KV_E_FORMAT, "a wrong magic");
     copy[0] ^= 1;
-    copy[8] = 2;
-    check(kv_open(&copy_store, copy, SMALL, SMALL, 1, 0) == KV_E_FORMAT, "a wrong version");
     copy[8] = 1;
+    check(kv_open(&copy_store, copy, SMALL, SMALL, 1, 0) == KV_E_FORMAT, "a version 1 page");
+    copy[8] = 2;
     check(kv_open(&copy_store, copy, SMALL, SMALL, 1, 0) == 0, "the copy restored");
     uint32_t bad = SMALL * KV_PAGES_PER_BLOCK + 1;
     memcpy(copy + 24, &bad, 4);

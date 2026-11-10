@@ -353,6 +353,7 @@ static void print_fault(const struct cell* c, const struct sys_fault* f) {
 
 static void cell_finish(struct cell* c, int64_t code, uint32_t fault);
 static void cap_leave(struct cell* c, struct cap* k);
+static void revision_forget(struct cell* c, uint64_t handle);
 static void cap_release(uint32_t object, uint32_t rights);
 static void discard_run(void);
 static void memslot_give(struct cell* c, uint32_t id);
@@ -652,6 +653,7 @@ static void pull_handle_move(struct cell* c, const struct cap* k) {
 static void cap_leave(struct cell* c, struct cap* k) {
     holder_leave(c, k);
     if (object_at(k->object)->kind == SYS_OBJ_SPACE) {
+        revision_forget(c, (uint64_t)cap_handle(&c->caps, k)); /* its event goes with it */
         space_release_cap(c, (uint32_t)(k - c->caps.slots));
     } else if (k->mapped_ipa != 0) {
         if (vm_unmap(&c->vm, k->memslot) < 0) {
@@ -1372,6 +1374,23 @@ void cell_committed(struct cell* c, uint64_t generation) {
     deliver_and_wake(c);
 }
 
+/* The REVISION pending for handle, if one is, leaves the table: the handle
+ * is leaving the cell, and an event naming it would name nothing. What
+ * keeps the table within a cell's live handles. */
+static void revision_forget(struct cell* c, uint64_t handle) {
+    for (uint32_t i = 0; i < c->revision_count; i++) { /* Bound: the table */
+        if (c->revision_handle[i] != handle) {
+            continue;
+        }
+        c->revision_count--;
+        for (uint32_t j = i; j < c->revision_count; j++) { /* Bound: the table */
+            c->revision_handle[j] = c->revision_handle[j + 1];
+            c->revision_generation[j] = c->revision_generation[j + 1];
+        }
+        return;
+    }
+}
+
 void cell_revision(struct cell* c, uint64_t handle, uint64_t generation) {
     if (c->state == CELL_DONE || c->state == CELL_FREE) {
         return;
@@ -1384,7 +1403,7 @@ void cell_revision(struct cell* c, uint64_t handle, uint64_t generation) {
         }
     }
     if (c->revision_count == SYS_CAP_SLOTS) {
-        sv_die("bug: more REVISION events pending than a cell has handles");
+        sv_die("bug: more REVISION events pending than a cell has handles"); /* revision_forget */
     }
     c->revision_handle[c->revision_count] = handle;
     c->revision_generation[c->revision_count] = generation;

@@ -242,25 +242,31 @@ space's start; nothing in a store is an address. The constants are in
 | offset | size | field | contents |
 |---|---|---|---|
 | 0 | 8 | magic | the bytes `GRDNKVST`, which is the integer `0x5453564B4E445247` |
-| 8 | 8 | version | 1 |
+| 8 | 8 | version | 2 |
 | 16 | 8 | txn | transactions committed so far, at least 1: a write transaction, a fork, a root set or drop, a compaction each take the next |
 | 24 | 4 | frontier | the next page to allocate, 1 to blocks × 512 |
 | 28 | 4 | blocks | the store's size in blocks when the meta page was last written, 1 to 256 |
 | 32 | 32 | free | one bit per block, bit *b* of the 256 for block *b*: set when the block holds no live page (pages 1 to 511, for block 0). Set only by compaction and for a block the store grew by that holds nothing yet, cleared when the frontier enters the block |
-| 64 | 256 | roots | 16 root entries of 16 bytes |
-| 320 | 3,776 | | zero |
+| 64 | 768 | roots | 16 root entries of 48 bytes |
+| 832 | 3,264 | | zero |
 
 A root entry:
 
 | offset | size | field | contents |
 |---|---|---|---|
 | 0 | 4 | page | the tree's root page, 0 for an empty tree |
-| 4 | 4 | | zero |
+| 4 | 4 | flags | bit 0 TREE: the root is a tree of docs/kvt.md and `hash` is its root hash; other bits zero |
 | 8 | 8 | txn | the transaction that last committed this root; 0 when the entry is unused |
+| 16 | 32 | hash | with TREE, the tree's root hash as its last committer wrote it, zero for an empty tree; else zero |
 
 A new store has `txn` 1, `frontier` 1, `blocks` the space's, a free bit for
-every block but 0, root 0 as {0, 1} and every other entry zero. A meta page
-of zeros is a new store, since a block never written reads as zero.
+every block but 0, root 0 as {0, 0, 1, zero} and every other entry zero. A
+meta page of zeros is a new store, since a block never written reads as
+zero. The tree's committer writes `flags` and `hash` at every commit; a
+fork and a root set copy them with the page, a drop clears them, a
+compaction keeps them; a transaction that is not the tree's leaves them as
+they were. A meta page at version 1 is refused (docs/snapshots.md decision
+6).
 
 ### Tree pages and overflow pages
 

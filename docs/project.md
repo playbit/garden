@@ -446,7 +446,7 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
    `garden`, the Mac program that boots instances and speaks MCP for it,
    so that Claude Code drives a running Garden without a screenshot.
    The specification is in [docs/m6.md](docs/m6.md).
-7. **K1, K2, K3, K4, K5** The key-value store on a space: the
+7. **K1, K2, K3, K4, K5, K6** The key-value store on a space: the
    copy-on-write B+tree with snapshots and forks as a library in the cell
    runtime ([docs/kv.md](docs/kv.md), done), kvdb's prolly tree on it for
    diff and merge ([docs/kvt.md](docs/kvt.md), done), sync between
@@ -454,7 +454,10 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
    cell that keeps every store in step with the peer's
    ([docs/kvr.md](docs/kvr.md), done), and page revisions in the store
    under them, so that a transaction costs the pages it changed
-   ([docs/revisions.md](docs/revisions.md), done).
+   ([docs/revisions.md](docs/revisions.md), done), and snapshots that
+   share the pool with the live blocks and a root hash in the meta page,
+   so that the replicator's reads cost nothing
+   ([docs/snapshots.md](docs/snapshots.md), done).
 8. **B2 Mailbox Channels and SPAWN** The Channel becomes a mailbox: one
    queue per direction with any number of holders, closed by the count of
    capabilities with SEND or RECV, a buffer depth set at creation, a
