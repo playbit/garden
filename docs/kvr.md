@@ -258,8 +258,9 @@ normal mode stays as it is, one transaction, for stores no cell holds.
 
 ## 6) In `sv` and the tools
 
-- `replicator=<cell>`: as `gateway=`, read by init; `run.sh` and
-  `garden boot` add `vzrun`'s peer socket for it as they do for `peer=`.
+- `replicator=<cell>`: as `gateway=`, read by init; `run.sh` adds
+  `vzrun`'s peer socket for it as it does for `peer=`, and `garden boot`
+  adds it always.
   The replicator's boot endpoint and messages (section 3); the `sync`
   word and the OWNER Channels (section 5); EXITED to the replicator from
   init for every other cell's end, as to the gateway. `SYS_INSPECT_REPLICATOR` (16) marks the cell in

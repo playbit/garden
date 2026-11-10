@@ -259,8 +259,10 @@ end, since one session at a time is the rule.
   Channel; a port whose endpoint's last RECV capability has gone reads no
   further (docs/mailbox.md 13, decision 18). `vzrun
   peer=<socket>`: port 2 and its socket. `garden link <a> <b>`: the copy
-  loop; `garden boot` passes `peer=<cell>` to `sv` and asks `vzrun` for
-  the port, and gives a named instance a store image of its own,
+  loop; `garden boot` passes `peer=<cell>` to `sv`, asks `vzrun` for
+  the port at every boot (a root of the boot space may name a
+  replicator, and a restart keeps `vzrun`'s devices), and gives a named
+  instance a store image of its own,
   `_build/<name>.store.img`, since two Gardens cannot share one. The
   store's superblock gains an **identity**, 16 random bytes drawn at
   format (docs/store.md), which every cell's boot info carries and the

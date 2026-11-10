@@ -13,7 +13,15 @@
  * capability, and init's, which it writes an IMAGES listing into and whose
  * READ clone is the first IMAGES reply's. Init reads the gateway's object
  * only while it serves a PUSH, and writes its own only while it serves an
- * IMAGES, so the gateway may read the listing until its next request. */
+ * IMAGES, ROOTS or STAGE, so the gateway may read the listing until its
+ * next request.
+ *
+ * STAGE, ACTIVATE, GOOD and ROOTS are the boot space's (docs/store.md,
+ * "The boot space"): init holds it from sv's WORDS message, maps it at
+ * the first of them, and commits it with SYNC, with its own store, at
+ * every change. A root's line is words one space apart, each a role and
+ * an image's hash, 64 lowercase hexadecimal digits: compositor=,
+ * gateway=, replicator=, each at most once, the gateway required. */
 #ifndef CELL_INIT_H
 #define CELL_INIT_H
 
@@ -40,11 +48,32 @@
 #define INIT_UNPIN 6   /* the pin name deleted: 0, or INIT_E_NOIMAGE for no such pin; never */
                        /* refused by the cap */
 #define INIT_IMAGES  7 /* the listing into init's object: the count of images */
-#define INIT_COLLECT 8 /* mark and sweep of the cache, then a compaction: the count deleted */
+#define INIT_COLLECT 8 /* mark and sweep of the cache, then a compaction: the count deleted; */
+                       /* the roots are the pins, the running cells and every hash a slot */
+                       /* of the boot space names */
+#define INIT_STAGE 9   /* a root into the trial slot: hash the sv's image, init_hash init's, */
+                       /* name the line, each image in the cache: 0 and the root's hash, the */
+                       /* listing then ROOTS's; INIT_E_NOIMAGE for an image the cache does */
+                       /* not hold, INIT_E_TOOBIG for an image larger than its region of the */
+                       /* slot, KV_E_CORRUPT for an entry that is not its image (deleted), */
+                       /* SYS_E_INVALID for a bad line */
+#define INIT_ACTIVATE                                                                          \
+    10                /* the slot holding root hash, trial, good or current, copied to current \
+                       */
+                      /* with no attempts, committed: 0, and the run restarts (HALT with */
+                      /* RESTART); INIT_E_NOIMAGE when no slot holds it */
+#define INIT_GOOD 11  /* current copied to good, both with no attempts, committed: 0; */
+                      /* SYS_E_INVALID when this run was not booted from current */
+#define INIT_ROOTS 12 /* the three slots' headers into the listing: SYS_BOOT_SLOTS */
+
+/* ROOTS: the run was booted from no slot, a line of images. */
+#define INIT_ROOTS_TEST SYS_BOOT_SLOTS
 
 /* Results of init's own, outside sv's (-1 to -8) and the store's (-65 to -71). */
-#define INIT_E_NOIMAGE (-32) /* START: the cache holds no such hash; UNPIN: no such pin */
-#define INIT_E_TOOBIG  (-33) /* PUSH: more than INIT_IMAGE_MAX bytes */
+#define INIT_E_NOIMAGE (-32) /* START, STAGE: the cache holds no such hash; UNPIN: no such pin; */
+                             /* ACTIVATE: no slot holds the root */
+#define INIT_E_TOOBIG (-33)  /* PUSH: more than INIT_IMAGE_MAX bytes; STAGE: an image larger */
+                             /* than its region of the slot */
 
 /* The largest image: an entry's value is its 16-byte header and the bytes
  * (docs/store.md, "The image cache"). */
@@ -61,16 +90,25 @@ struct init_request {
     uint32_t flags;                       /* START: SYS_CELL_CLIENT or 0 */
     uint64_t cell;                        /* STOP: the cell's index */
     uint64_t size;                        /* PUSH: the image's bytes */
-    uint8_t  hash[SHA256_SIZE];           /* START, PIN */
+    uint8_t  hash[SHA256_SIZE];           /* START, PIN; STAGE: the sv's; ACTIVATE: the root's */
+    uint8_t  init_hash[SHA256_SIZE];      /* STAGE: init's image's */
     char     name[INIT_PIN_NAME_MAX + 8]; /* START: the cell's name, below SYS_BOOT_PATH_MAX */
-                                          /* bytes; PIN, UNPIN: the pin's; NUL-terminated */
+                                          /* bytes; PIN, UNPIN: the pin's; STAGE: the line, */
+                                          /* below SYS_BOOT_PATH_MAX; NUL-terminated */
 };
 
 struct init_reply {
     uint32_t kind; /* the request's */
     uint32_t reserved;
     int64_t  result;            /* the op's result, as each request says, or a negative error */
-    uint8_t  hash[SHA256_SIZE]; /* PUSH: the image's */
+    uint8_t  hash[SHA256_SIZE]; /* PUSH: the image's; STAGE: the root's */
+};
+
+/* The listing of ROOTS and of a STAGE that succeeded. */
+struct init_roots {
+    uint32_t             booted; /* the slot this run was booted from, or INIT_ROOTS_TEST */
+    uint32_t             reserved;
+    struct sys_boot_slot slots[SYS_BOOT_SLOTS]; /* as the boot space holds them */
 };
 
 /* The listing in init's object: this, then images struct init_image, then
@@ -92,7 +130,8 @@ struct init_pin {
     char    name[INIT_PIN_NAME_MAX + 8]; /* NUL-terminated */
 };
 
-_Static_assert(sizeof(struct init_request) == 304, "a request to init is 304 bytes");
+_Static_assert(sizeof(struct init_request) == 336, "a request to init is 336 bytes");
+_Static_assert(sizeof(struct init_roots) <= INIT_TRANSFER_SIZE, "the roots fit the listing");
 _Static_assert(sizeof(struct init_reply) == 48, "init's reply is 48 bytes");
 _Static_assert(sizeof(struct init_image) == 48, "a listed image is 48 bytes");
 _Static_assert(sizeof(struct init_pin) == 280, "a listed pin is 280 bytes");

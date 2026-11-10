@@ -8,8 +8,9 @@ way to read the old one. docs/m2.md section 2 says why the layout is what
 it is and docs/revisions.md why revisions are by the page; this file says
 only what it is. `sv/store.c` writes everything here but the heap header,
 which the cell runtime writes, the key-value store's pages, which
-`lib/kv.c` writes, and the image cache's entries, which `apps/init.c`
-writes.
+`lib/kv.c` writes, the image cache's entries, which `apps/init.c`
+writes, and the boot space's slots, which `apps/init.c` writes and `sv`
+reads and counts the attempts of.
 
 Version 2 replaced version 1 under K5 (2026-11-09), before anyone kept
 data in a store: a version 1 superblock is refused at open with a message
@@ -396,9 +397,10 @@ the entry, when they are not the key's image, and a push of the image
 replaces an entry under its hash unless the entry holds those bytes. An
 entry whose version, flags or size is not as the table says is not one
 of this version: init does not list or start it, and a collection
-deletes it whatever names its hash, with every entry no pin names and
-no running cell was started from, the newest build of an app that has
-exited included; a load pushes it again. A later version of the entry,
+deletes it whatever names its hash, with every entry no pin names, no
+running cell was started from and no slot of the boot space (below)
+names, the newest build of an app that has exited included; a load
+pushes it again. A later version of the entry,
 with the toolchain id and the programs an image starts of
 docs/source.md 9, takes the next version number.
 
@@ -427,5 +429,79 @@ the store's space, without `SYNC`, at the end of a collection and at a
 halt or its own exit when anything changed since. The cache is derived
 from images that exist elsewhere, so a crash or a killed VM loses what
 was pushed or pinned since the last halt or collection, and costs a push
-again. S3 commits with `SYNC` where a root is staged, the first thing in
+again. A stage, an activation and a `GOOD` commit it with the boot space
+in one transaction, with `SYNC`: a root's images are the first thing in
 this store that must not be lost.
+
+## The boot space
+
+A raw space of three blocks (docs/source.md 9), no key-value page in it.
+Its id is the first 16 bytes of SHA-256 of the 12 bytes `garden boot`
+and its NUL: a heap's derivation with an empty path. `sv` creates it with
+three blocks when the store has none, at a boot from it and at a test
+run with an init, gives init a capability to it with READ and WRITE
+(the capability of `SYS_BOOT_WORDS`, cell/sys.h), and refuses `SPACE_OPEN` of its id to
+every cell but the replicator, which watches every space and gets READ
+alone, since whoever writes it chooses the `sv` that runs as PID 1.
+Block *k* is slot *k*: 0 **current**, the root a boot with no image
+boots; 1 **good**, the one it falls back to; 2 **trial**, the one a
+stage writes. A slot, `struct sys_boot_slot` and the two regions after
+it:
+
+| offset | size | field | contents |
+|---|---|---|---|
+| 0 | 8 | magic | the bytes `GRDNSLOT`, the integer `0x544F4C534E445247` |
+| 8 | 4 | version | 1 |
+| 12 | 4 | state | 0 empty, 1 a root |
+| 16 | 4 | attempts | the boots of this slot as current that `sv` counted since it was written: 0 to 2, see below |
+| 20 | 4 | line_len | the line's bytes, 0 to 231 |
+| 24 | 8 | sv_size | the `sv` image's bytes, 1 to 1,044,480 |
+| 32 | 8 | init_size | init's image's bytes, 1 to 1,048,576 |
+| 40 | 32 | root | the root's hash, below |
+| 72 | 32 | sv_hash | SHA-256 of the `sv` image |
+| 104 | 32 | init_hash | SHA-256 of init's image |
+| 136 | 120 | | zero |
+| 256 | 232 | line | the line, its bytes then NUL to the end of the field |
+| 488 | 3,608 | | zero |
+| 4,096 | 1,044,480 | | the `sv` image, zero after its size |
+| 1,048,576 | 1,048,576 | | init's image, zero after its size |
+
+A slot never written reads as zero, and is empty. **The root's hash** is
+SHA-256 over the 8 bytes `GRDNROOT`, a 4-byte version 1, the `sv`
+image's hash, init's, the line's length as 4 bytes and the line's bytes
+without the padding. **The line** is words one space apart, each a role
+and the SHA-256 of the image init starts for it, 64 lowercase hexadecimal
+digits: `compositor=`, `gateway=`, `replicator=`, each at most once, the
+gateway required. The images the line names live in the image cache,
+above, whose collection keeps every hash a slot names.
+
+**What `sv` checks** before it trusts a slot, each a refusal that says
+which: the magic, the version, the state; both sizes at least 1 and
+within their regions; the line's length below 232 and its bytes,
+before it no NUL and after it all NUL; SHA-256 of each image equal to
+its hash; the root's hash equal to the hash of the three. A slot that
+fails any is not a root, and nothing of it runs. `sv` reads no other
+field of a slot and parses none of the line's words: init does.
+
+**Who writes what.** Init writes a slot whole: `STAGE` the trial from
+images in the cache, after hashing them; `ACTIVATE` a copy of trial,
+good or current into current with attempts 0; `GOOD` current into good,
+both with attempts 0 (cell/init.h). Each commits the boot space with its
+own store, with `SYNC`. `sv` writes one field, current's attempts, and
+only while current is **on trial**: its root is not the one good holds.
+At a boot from a current on trial it adds one and commits with the flush
+before anything of the slot runs; with attempts already 2 it boots good
+instead and counts nothing, and so it does when the store has no room
+to count, since an uncounted boot of a root that fails would be
+restarted for ever. The count chooses between current and good and
+nothing else: when good holds no root, never declared or a slot that
+fails its check, current is all there is and `sv` boots it, saying so,
+with its attempts spent or uncounted; a root that ran is not refused for
+want of another. A current whose root good holds was declared good: its
+boots are not counted. When the init of a current ends, `sv` restarts
+only if good held another root to reach when the slot was chosen, and
+powers off otherwise: a life in which the root was declared good
+restarts once more at its init's end, into a boot that is not counted.
+`system=<root>` boots
+whichever slot holds the root, current, good, trial in that order, and
+counts nothing.

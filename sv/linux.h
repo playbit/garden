@@ -37,6 +37,7 @@
 #define LINUX_NR_reboot                 142
 #define LINUX_NR_getpid                 172
 #define LINUX_NR_clone                  220 /* sv/start.S, linux_clone_thread */
+#define LINUX_NR_execve                 221
 #define LINUX_NR_munmap                 215
 #define LINUX_NR_mmap                   222
 #define LINUX_NR_madvise                233
@@ -88,6 +89,7 @@
 #define LINUX_EINTR           4          /* <asm-generic/errno-base.h> */
 #define LINUX_ENOEXEC         8          /* <asm-generic/errno-base.h> */
 #define LINUX_EFAULT          14         /* <asm-generic/errno-base.h> */
+#define LINUX_EBUSY           16         /* <asm-generic/errno-base.h>: mounted already */
 #define LINUX_ENOSYS          38         /* <asm-generic/errno.h> */
 /* <linux/fs.h>: _IOR(0x12, 114, size_t), a block device's size in bytes. */
 #define LINUX_BLKGETSIZE64 0x80081272
@@ -96,6 +98,7 @@
 #define LINUX_AT_NULL    0
 #define LINUX_AT_PAGESZ  6 /* the host's page size */
 #define LINUX_AT_HWCAP   16
+#define LINUX_AT_EXECFN  31       /* the path the program was executed by */
 #define LINUX_HWCAP_SHA2 (1 << 6) /* FEAT_SHA256: the SHA256H family */
 
 /* <linux/reboot.h>: the two magic words every reboot call carries (the
@@ -358,6 +361,21 @@ static inline int64_t linux_reboot_power_off(void) {
         LINUX_REBOOT_MAGIC1,
         LINUX_REBOOT_MAGIC2,
         LINUX_REBOOT_CMD_POWER_OFF,
+        0,
+        0,
+        0);
+}
+
+/* execve(2): this process runs the program at path with argv and envp,
+ * each NULL-terminated, every other thread ended; returns only on
+ * failure, with -errno. Descriptors opened close-on-exec close. */
+static inline int64_t linux_execve(
+    const char* path, const char* const* argv, const char* const* envp) {
+    return linux_call6(
+        LINUX_NR_execve,
+        (int64_t)(uintptr_t)path,
+        (int64_t)(uintptr_t)argv,
+        (int64_t)(uintptr_t)envp,
         0,
         0,
         0);

@@ -17,5 +17,9 @@ uint32_t gpu_ring_create(uint64_t host_page);
 /* Writes the setup record on the GPU port, which is bound: the first bytes
  * vzrun reads there. After gpu_ring_create, once. */
 void gpu_ring_announce(void);
+/* Whether this life of sv made the ring. vzrun maps its memory for the
+ * VM's life and may write there at any time, so sv does not execute
+ * itself after it: the next life's pool would be under that mapping. */
+int gpu_ring_made(void);
 
 #endif /* SV_GPU_H */

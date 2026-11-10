@@ -1,9 +1,11 @@
 # The source graph, and a Garden that runs its own source
 
-Status: specification, 2026-11-09, first version. Two steps of its plan
-are built as of 2026-11-10: init (section 8, but for the root function
-in the language) and the image cache with start by hash (section 9, but
-for the boot space, restart and the way back). Nothing else is.
+Status: specification, 2026-11-09, first version. Three steps of its
+plan are built as of 2026-11-10: init (section 8, but for the root
+function in the language), the image cache with start by hash, and the
+boot space, restart and the way back (section 9, with a root that is an
+`sv`, an init and a line of hashes until the root is a function).
+Nothing else is.
 It comes out of a design conversation with Rasmus on 2026-11-09. It
 replaces [docs/lang.md](lang.md) section 6 and step A10 of
 [docs/lang_plan.md](lang_plan.md), brings forward half of the "toolchain
@@ -368,9 +370,10 @@ sequenceDiagram
   gateway get theirs today (`struct sys_boot_message`, a kind and a
   capability): the Display, the Input once to read and once to write,
   the System with READ and WRITE, the agent port's Channel, the peer
-  port's, the build port's, and with `gpu=` the GPU port's and the GPU
-  ring, a Memory object (docs/m7.md 3). That list is all the authority
-  there is.
+  port's, the build port's, with `gpu=` the GPU port's and the GPU
+  ring, a Memory object (docs/m7.md 3), and the boot space with READ
+  and WRITE (section 9), which is the authority over what the next boot
+  runs, `sv` included. That list is all the authority there is.
   Init keeps a capability, moves it on with a message, or sends a clone
   with fewer rights; a clone never carries WRITE (docs/mailbox.md 5),
   which is why the Input comes twice. The language needs no capability
@@ -462,7 +465,7 @@ sequenceDiagram
   | key | value |
   |---|---|
   | `i`, a hash, a toolchain id | the count and list of program hashes this image starts, the `sv` hash it requires or zero, the image |
-  | `p`, a name | a pinned hash: `boot/current`, `boot/good`, `boot/trial`, `root/<n>` for the last four roots activated, and from G3 `app/<label>` |
+  | `p`, a name | a pinned hash, by `pin`; from G3 also `app/<label>`. What the boot space's three slots name needs no pin: a collection reads the slots |
 
   The hash is a program's code hash with the toolchain id of section
   10, or an image's content hash with a zero id.
@@ -496,8 +499,9 @@ sequenceDiagram
 - **Collection** is mark and sweep over the cache alone. The roots are
   the pins and the running cells; the edges are each entry's list of
   programs it starts; what is not reached is deleted and the store
-  compacted (`kv_compact`). Init collects after a boot is marked good
-  and when a write finds the store at its cap. The cap, 64 MiB, well
+  compacted (`kv_compact`). Init collects when asked and when a write
+  finds the store at its cap; the hashes the boot space's slots name
+  are roots too. The cap, 64 MiB, well
   under the store's 512 MiB since a store is mapped whole, bounds every
   write init makes, a pin as much as a push: a store that fills to its
   last block cannot be compacted again.
@@ -508,29 +512,48 @@ sequenceDiagram
   and a count of attempts. The slots are **current**, **good** and
   **trial**. `sv` reads the space with the store code it has, checks
   every length in it as it checks anything a cell wrote, and parses no
-  key-value page. Init writes it.
-- **Boot.** With no image on its line `sv` boots the boot space. It
-  adds one to current's attempts and commits; if the count was already
-  2 it boots good instead and says so. It checks the image's hash,
-  replaces itself when the slot names another `sv` (`execve` of the
-  slot's image from memory), and starts init. With `system=<hash>` on
+  key-value page. Init writes it, through a capability `sv` gives init
+  alone: a cell that could write a slot would choose the `sv` that runs
+  as PID 1, so no cell may open the boot space by its id. The slot's
+  bytes are docs/store.md's, "The boot space".
+- **Boot.** With no image on its line `sv` boots the boot space. While
+  current's root is not the one good holds, it adds one to current's
+  attempts and commits; if the count was already 2 it boots good
+  instead and says so, or current still when good holds no root, since
+  the count only chooses between the two. A current that was declared
+  good is not counted. It checks the image's hash,
+  replaces itself when the slot names another `sv` (the slot's image
+  written to the root file system, which is the initramfs's and
+  writable, and executed from there; a life that was executed for a
+  slot and is still not its `sv` powers off), and starts init. With `system=<hash>` on
   its line it boots the slot holding that hash, whichever of the three,
   and refuses, naming the hash, when none does.
-- **When init ends**, by a fault or by exiting, a boot from the boot
-  space restarts as below, which is what makes the second attempt and
-  the fall to good happen without anyone's hand. When good's init ends
-  too, `sv` says so and powers off. In a test run init's end ends the
+- **When init ends**, by a fault or by exiting, a boot from a current
+  not yet declared good restarts as below while good holds another
+  root, which is what makes the second attempt and the fall to good
+  happen without anyone's hand. When there was nothing to fall back to
+  as the slot was chosen, the root declared good or good holding no
+  root, or the slot was chosen by `system=`, `sv` says which root ended
+  and powers off. In a test run init's end ends the
   run, as the last cell's does today.
-- **Good** is init's to declare: when every cell the root starts is up
-  and none has faulted for a time the note fixes, init copies current to
-  good and zeroes the attempts.
+- **Good** is declared from outside: `garden activate` waits for the
+  gateway's pong after the restart, sees that the instance came up from
+  current, and tells init, which copies current to good and zeroes the
+  attempts. Init has no timer, so "no fault for a time" is not
+  something it can observe; a root that boots and then hangs is not
+  counted as failed until someone boots again. When the instance came
+  up from good instead, the activation failed and `garden` says so.
 - **Activating a root** is init writing it to current and asking `sv`
   to restart: `SYS_OP_HALT` gains a restart, on which `sv` ends every
   cell, flushes the store and executes itself, which boots as above.
   Cells come back from their committed heaps and stores. One mechanism
-  serves a new root, a new `sv` and the way back. Init keeps the last
-  four roots it activated pinned, so that an older one can be staged
-  and activated again by its hash after good has moved past it.
+  serves a new root, a new `sv` and the way back. A restart gives the
+  new `sv` no images, so an instance booted from a line installs its
+  first root this way. A run that made a GPU ring (`gpu=`) powers off
+  where it would restart, saying so, and the next boot boots the root:
+  `vzrun` maps the ring's memory for the VM's life (docs/m7.md 3). A
+  root older than good is staged again from its
+  parts; keeping the last few activated waits for a use.
 - **A changed app is not a changed root.** An app is started from a
   hash that arrived as data, under a label that names its state. From
   the step that replaces a running app (G3), a label is one cell: init

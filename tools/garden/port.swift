@@ -2,7 +2,8 @@
 // here as vzrun mirrors virtio), the connection to an instance's socket, and
 // everything garden does over it as data: boot, ping, halt, input, the
 // image cache (push, start, pin, unpin, images, collect) and load, stop,
-// cells, caps, spaces, tree, the console's tail and the instances.
+// the boot space (stage, roots, try, activate, good), cells, caps, spaces,
+// tree, the console's tail and the instances.
 // main.swift prints the results and mcp.swift puts them in JSON. Nothing
 // here writes to stdout but say(), which is MCP's channel while garden
 // serves it; a cell's end, which comes unasked, goes to exitedHandler, which
@@ -15,14 +16,16 @@ let AGENT_PING: UInt32 = 1, AGENT_INPUT: UInt32 = 2, AGENT_STOP: UInt32 = 4, AGE
 let AGENT_CELLS: UInt32 = 5, AGENT_CAPS: UInt32 = 6, AGENT_TREE: UInt32 = 7, AGENT_SPACES: UInt32 = 9
 let AGENT_PUSH: UInt32 = 10, AGENT_START: UInt32 = 11, AGENT_PIN: UInt32 = 12, AGENT_UNPIN: UInt32 = 13
 let AGENT_IMAGES: UInt32 = 14, AGENT_COLLECT: UInt32 = 15
+let AGENT_STAGE: UInt32 = 16, AGENT_ACTIVATE: UInt32 = 17, AGENT_GOOD: UInt32 = 18, AGENT_ROOTS: UInt32 = 19
 let AGENT_PONG: UInt32 = 101, AGENT_CELL: UInt32 = 102, AGENT_CAP: UInt32 = 103, AGENT_TREE_HEADER: UInt32 = 104
 let AGENT_NODE: UInt32 = 105, AGENT_EXITED: UInt32 = 106, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
-let AGENT_SPACE: UInt32 = 109, AGENT_IMAGE: UInt32 = 110, AGENT_PINNED: UInt32 = 111
+let AGENT_SPACE: UInt32 = 109, AGENT_IMAGE: UInt32 = 110, AGENT_PINNED: UInt32 = 111, AGENT_ROOT: UInt32 = 112
 let AGENT_RECORD_MAX = 0x100000
 let BOOT_PATH_MAX = 232 // SYS_BOOT_PATH_MAX: a name with its NUL
 let IMAGE_MAX = 1_048_576 - 16 // INIT_IMAGE_MAX (cell/init.h): a store's value less the entry's header
 let PIN_NAME_MAX = 240 // INIT_PIN_NAME_MAX
 let INIT_E_NOIMAGE: Int64 = -32, INIT_E_TOOBIG: Int64 = -33, SYS_E_FULL: Int64 = -5, KV_E_CORRUPT: Int64 = -71
+let SYS_E_INVALID: Int64 = -1
 let CELL_CLIENT: UInt32 = 1
 let INPUT_MOVE: UInt32 = 1, INPUT_BUTTON: UInt32 = 2, INPUT_WHEEL: UInt32 = 3, INPUT_KEY: UInt32 = 4
 let EXIT_STOPPED: Int64 = -1, EXIT_FAULTED: Int64 = -2
@@ -67,7 +70,7 @@ struct Instance {
         self.name = name
     }
     var socketPath: String { "\(repo)/_build/\(name).sock" }
-    var peerSocketPath: String { "\(repo)/_build/\(name).peer.sock" } // with peer=<cell> (docs/kvts.md 5)
+    var peerSocketPath: String { "\(repo)/_build/\(name).peer.sock" } // every boot has it (docs/kvts.md 5)
     var consolePath: String { "\(repo)/_build/\(name).console" }
     var pidPath: String { "\(repo)/_build/\(name).pid" }
     // The default instance shares run.sh's store; a named one has its own.
@@ -374,12 +377,13 @@ struct BootResult {
 // shown without the keyboard with background, none with offscreen, where
 // sv runs the memory display as the headless tests do.
 struct BootSpec {
-    var images: [String] = [] // paths, relative to the repository or absolute inside it
+    var images: [String] = [] // paths, relative to the repository or absolute inside it; none boots the boot space
     var options: [String] = [] // sv's name=value words
     var size: String? = nil // the display's <W>x<H>; vzrun's 1280x800 without
     var offscreen = false
     var background = false
     var incognito = false // the store on a clone of the image that the run throws away
+    var store: String? = nil // another store image than the instance's own: garden try's, with incognito
 }
 
 // run.sh's job without the build: sv's options before the --, the images
@@ -395,13 +399,18 @@ struct BootSpec {
 // driver.
 func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     if let pid = readPid(instance), alive(pid) { throw Failure("\(instance.name) is running as pid \(pid): garden halt first") }
-    if spec.images.isEmpty { throw Failure("no image to run") }
     if spec.offscreen && spec.background { throw Failure("background needs a window: not with offscreen") }
+    // No image boots the boot space (docs/store.md, "The boot space"); system=<root> is for that alone.
+    let roleWords = ["compositor=", "gateway=", "peer=", "replicator=", "gpu="]
+    if spec.images.isEmpty && spec.options.contains(where: { a in roleWords.contains { a.hasPrefix($0) } }) {
+        throw Failure("a role names a cell of the line, and there is no image: give the images, or none and no role")
+    }
+    if !spec.images.isEmpty && spec.options.contains(where: { $0.hasPrefix("system=") }) {
+        throw Failure("system= chooses a root of the boot space, which a line of images never boots")
+    }
     var options = ""
-    var peer = false // peer=<cell> and replicator=<cell> are sv's and ask vzrun for the peer port (docs/kvts.md 5, kvr.md 3)
     var gpu = false // gpu=<cell> is sv's and asks vzrun for the GPU port and the ring's device (docs/m7.md 3)
     for a in spec.options {
-        if a.hasPrefix("peer=") || a.hasPrefix("replicator=") { peer = true }
         if a.hasPrefix("gpu=") { gpu = true }
         if a.hasPrefix("frames=") {
             try? FileManager.default.createDirectory(atPath: "_build/frames", withIntermediateDirectories: true)
@@ -419,7 +428,6 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     }
     // A role word asks for init, last, as run.sh adds it: it holds every root
     // capability and wires the roles (docs/source.md 8).
-    let roleWords = ["compositor=", "gateway=", "peer=", "replicator=", "gpu="]
     if spec.options.contains(where: { a in roleWords.contains { a.hasPrefix($0) } }) {
         let initImage = "_build/apps/init.bin"
         if !FileManager.default.isReadableFile(atPath: initImage) { throw Failure("\(initImage): no such file (did you run make?)") }
@@ -431,7 +439,9 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
         throw Failure("\(f): no such file (did you run make?)")
     }
     var created: String? = nil
-    if !FileManager.default.isReadableFile(atPath: instance.storePath) {
+    let storePath = spec.store ?? instance.storePath
+    if spec.store != nil && !FileManager.default.isReadableFile(atPath: storePath) { throw Failure("\(storePath): no such store image") }
+    if !FileManager.default.isReadableFile(atPath: storePath) {
         // A named instance's own store, sparse, as the Makefile makes _build/store.img;
         // said by the caller, since stdout is the server's channel.
         let fd = open(instance.storePath, O_WRONLY | O_CREAT, 0o644)
@@ -439,16 +449,19 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
         close(fd)
         created = instance.storePath
     }
-    let cmdline = "console=hvc0 share=garden thp_anon=2M:always" + options + " --" + images
+    let cmdline = "console=hvc0 share=garden thp_anon=2M:always" + options + (images.isEmpty ? "" : " --" + images)
     var argv = ["/usr/bin/open", "-n", "--stdin", "/dev/null", "--stdout", instance.consolePath, "--stderr", instance.consolePath]
     if spec.background { argv.append("-g") }
     argv += ["-a", "\(repo)/_build/vzrun.app", "--args", "\(repo)/_build/linux/Image", "\(repo)/_build/initramfs.cpio", cmdline,
-             "2048", "4", "share=" + repo, "disk=\(repo)/" + instance.storePath]
+             "2048", "4", "share=" + repo, "disk=\(repo)/" + storePath]
     if spec.incognito { argv.append("incognito=1") }
     if !spec.offscreen { argv.append("display=" + (spec.size ?? "1")) }
     if spec.background { argv.append("background=1") }
     argv += ["agent=" + instance.socketPath, "pid=" + instance.pidPath]
-    if peer { argv.append("peer=" + instance.peerSocketPath) }
+    // The peer port always (docs/kvts.md 5, kvr.md 3): a root's line, which may name a
+    // replicator, is not known here, a test run may restart into such a root, and vzrun's
+    // devices are the same across a restart. Init refuses a role without its port.
+    argv.append("peer=" + instance.peerSocketPath)
     if gpu { argv.append("gpu=1") }
     try? FileManager.default.removeItem(atPath: instance.pidPath)
     try? FileManager.default.removeItem(atPath: instance.consolePath)
@@ -800,6 +813,188 @@ func tree(_ c: Connection) throws -> Tree {
                               text: String(decoding: p[160..<(160 + min(textSize, 256))], as: UTF8.self)))
     }
     return Tree(header: header, nodes: nodes, count: result, us: (DispatchTime.now().uptimeNanoseconds - start) / 1000)
+}
+
+// ---- The boot space (docs/store.md, "The boot space", cell/agent.h) ---------
+
+let slotNames = ["current", "good", "trial"]
+
+struct RootInfo { // struct agent_root: a slot without its images
+    let slot: Int
+    let booted: Bool // this run was booted from it
+    let isRoot: Bool // its header says it holds a root
+    let attempts: UInt32
+    let root: String, sv: String, initImage: String // hashes
+    let svSize: UInt64, initSize: UInt64
+    let words: String // the line
+    var name: String { slot < slotNames.count ? slotNames[slot] : "slot \(slot)" }
+    var lines: [String] {
+        let mark = booted ? " (booted from it)" : ""
+        if !isRoot { return ["\(name): empty" + mark] }
+        return ["\(name): root \(root), attempts \(attempts)" + mark,
+                "  sv \(sv), \(svSize) bytes; init \(initImage), \(initSize) bytes",
+                "  line: \(words)"]
+    }
+}
+
+func parseRoot(_ p: [UInt8]) throws -> RootInfo {
+    if p.count != 496 { throw Failure("a ROOT of \(p.count) bytes") }
+    let h = p[8...] // the slot's header, struct sys_boot_slot
+    let magic = u64(h[8..<16]), version = u32(h[16..<20]), state = u32(h[20..<24])
+    let lineLen = min(Int(u32(h[28..<32])), 231)
+    return RootInfo(slot: Int(u32(p[0..<4])), booted: u32(p[4..<8]) != 0,
+                    isRoot: magic == 0x544F4C534E445247 && version == 1 && state == 1, attempts: u32(h[24..<28]),
+                    root: hashHex(h[48..<80]), sv: hashHex(h[80..<112]), initImage: hashHex(h[112..<144]),
+                    svSize: u64(h[32..<40]), initSize: u64(h[40..<48]),
+                    words: String(decoding: h[264..<(264 + lineLen)], as: UTF8.self))
+}
+
+// A hash, or a file whose image is pushed first: its hash.
+func hashOrPush(_ c: Connection, _ x: String) throws -> String {
+    if x.utf8.count == 64, (try? parseHash(x)) != nil { return x.lowercased() }
+    return try push(c, image: x).hash
+}
+
+struct StageResult {
+    let trial: RootInfo
+    let us: UInt64
+}
+
+// A root into the trial slot: the sv's and init's images and the roles'
+// (compositor, gateway, replicator; the gateway required), each a hash in
+// the cache or a file pushed first. The line is the roles in that order.
+func stage(_ c: Connection, sv: String, initImage: String, roles: [(key: String, image: String)]) throws -> StageResult {
+    let svHash = try parseHash(try hashOrPush(c, sv))
+    let initHash = try parseHash(try hashOrPush(c, initImage))
+    var words: [String] = []
+    for r in roles { words.append("\(r.key)=" + (try hashOrPush(c, r.image))) }
+    let line = Array(words.joined(separator: " ").utf8)
+    if line.count >= BOOT_PATH_MAX { throw Failure("the line is \(line.count) bytes, more than \(BOOT_PATH_MAX - 1)") }
+    let start = DispatchTime.now().uptimeNanoseconds
+    let (records, result) = try request(c, AGENT_STAGE, svHash + initHash + line + [UInt8](repeating: 0, count: BOOT_PATH_MAX - line.count))
+    let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
+    switch result {
+    case INIT_E_NOIMAGE: throw Failure("the image cache lacks an image the root names: push it first")
+    case INIT_E_TOOBIG: throw Failure("an image is larger than its region of a slot: 1,044,480 bytes for the sv, 1 MiB for init")
+    case KV_E_CORRUPT: throw Failure("the image cache's entry for an image the root names is not that image, and was deleted: push it again")
+    case SYS_E_INVALID: throw Failure("the stage was refused (-1): a bad line, or no gateway")
+    case ..<0: throw Failure("the stage was refused: \(result)")
+    default: break
+    }
+    guard let p = records.first(where: { $0.type == AGENT_ROOT })?.payload else { throw Failure("no ROOT for the stage") }
+    return StageResult(trial: try parseRoot(p), us: us)
+}
+
+func roots(_ c: Connection) throws -> [RootInfo] {
+    let (records, result) = try request(c, AGENT_ROOTS, [])
+    if result < 0 { throw Failure("the roots were refused: \(result)") }
+    return try records.filter { $0.type == AGENT_ROOT }.map { try parseRoot($0.payload) }
+}
+
+// ROOTS within the time, or nil: a request whose answer may never come,
+// since it may reach an init that is halting.
+func rootsWithin(_ c: Connection, timeoutMs: Int) throws -> [RootInfo]? {
+    try sendRecord(c, AGENT_ROOTS, [])
+    let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(timeoutMs) * 1_000_000
+    var list: [RootInfo] = []
+    while true {
+        let now = DispatchTime.now().uptimeNanoseconds
+        if now >= deadline { return nil }
+        guard let r = try recvRecord(c, timeoutMs: Int((deadline - now) / 1_000_000) + 1) else { return nil }
+        switch r.type {
+        case AGENT_EXITED: exitedHandler(c.instance, try parseExited(r.payload))
+        case AGENT_ROOT: list.append(try parseRoot(r.payload))
+        case AGENT_DONE: return list.count == 3 ? list : nil
+        default: break // a late answer to a request of the life before
+        }
+    }
+}
+
+func good(_ c: Connection) throws {
+    try sendRecord(c, AGENT_GOOD, [])
+    guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for GOOD within 5 s", lost: true) }
+    if result == SYS_E_INVALID { throw Failure("GOOD was refused (-1): the instance was not booted from current") }
+    if result < 0 { throw Failure("GOOD was refused: \(result)") }
+}
+
+struct ActivateResult {
+    let connection: Connection // the one the restarted instance answered on
+    let roots: [RootInfo]
+    let fellBack: Bool // good's root runs, the activated one still in current
+    let ms: UInt64 // ACTIVATE to the restarted instance's roots
+
+    // What happened when it fell back: current had its attempts, or sv could
+    // not count one (no room in the store) and never booted it.
+    func fellBackLine(_ name: String, _ want: String) -> String {
+        let why = roots[0].attempts >= 2
+            ? "the root \(want) failed twice"
+            : "the root \(want) was not booted (sv's console says why)"
+        return "\(why), and \(name) runs good's root \(roots[1].root) after \(ms) ms"
+    }
+}
+
+// ACTIVATE, then the restarted instance: pings until a gateway answers and
+// asks it for the roots, until it says it was booted from current with
+// this root, or from good. Bytes sent as the restart begins are lost, and
+// an answer may come from the life before, which never answers ROOTS once
+// init has asked to halt: so every step retries, for 60 seconds. Then GOOD
+// when it came up from current. A root good holds already is not on trial:
+// sv counts no attempt for it and there is nothing to declare. A Failure
+// that is not lost leaves c open and the caller's; a lost one leaves none.
+func activate(_ c: Connection, root: String) throws -> ActivateResult {
+    let h = try parseHash(root)
+    let want = hashHex(h[0..<32])
+    let start = DispatchTime.now().uptimeNanoseconds
+    do {
+        try sendRecord(c, AGENT_ACTIVATE, h)
+    } catch let e as Failure where e.lost {
+        close(c.fd) // a lost one leaves none
+        throw e
+    }
+    if let result = try? recvDone(c, timeoutMs: 1000) { // the DONE, when the gateway sent it in time
+        if result == INIT_E_NOIMAGE { throw Failure("no slot holds the root \(want): garden stage it first") }
+        if result < 0 { throw Failure("the activation was refused: \(result)") }
+    }
+    var conn: Connection? = c
+    var made = false // conn is one made here, c closed: a descriptor's number says nothing, being reused
+    while DispatchTime.now().uptimeNanoseconds - start < 60_000_000_000 {
+        if conn == nil, let fd = try connectSocket(c.instance) {
+            conn = Connection(instance: c.instance, fd: fd)
+            made = true
+        }
+        if let cc = conn {
+            do {
+                if try ping(cc, timeoutMs: 500) != nil, let list = try rootsWithin(cc, timeoutMs: 2000) {
+                    let ms = (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+                    if list[0].booted && list[0].isRoot && list[0].root == want {
+                        if list[1].isRoot && list[1].root == want {
+                            return ActivateResult(connection: cc, roots: list, fellBack: false, ms: ms)
+                        }
+                        if list[0].attempts >= 1 {
+                            try good(cc)
+                            return ActivateResult(connection: cc, roots: try roots(cc), fellBack: false, ms: ms)
+                        }
+                    }
+                    // From good with this root still in current: it had its attempts. Any
+                    // other answer is of a life the activation did not make (a refusal
+                    // whose DONE came late): the loop goes on, to the timeout.
+                    if list[1].booted && list[0].isRoot && list[0].root == want {
+                        return ActivateResult(connection: cc, roots: list, fellBack: true, ms: ms)
+                    }
+                }
+            } catch let e as Failure where e.lost {
+                close(cc.fd) // vzrun closed it: a new one next turn
+                conn = nil
+            } catch let e as Failure where made {
+                close(cc.fd) // a refusal on a connection made here: the caller has none to keep
+                throw Failure(e.message, lost: true)
+            }
+        }
+        usleep(100_000)
+    }
+    if let cc = conn { close(cc.fd) }
+    throw Failure("\(c.instance.name) did not come up from the root \(want), nor from good, within 60 s; the console:\n  "
+        + consoleTail(c.instance, 20).joined(separator: "\n  "), lost: true)
 }
 
 // ---- Cells at run time (docs/m6.md 5) -------------------------------------

@@ -5,7 +5,7 @@
 // has them and every operation as data, this file is the subcommands that
 // print, mcp.swift the server that answers in JSON.
 //
-//   garden boot [-n <name>] [offscreen=1|background=1] [incognito=1] [display=<W>x<H>] [name=value]... <image.bin>...
+//   garden boot [-n <name>] [offscreen=1|background=1] [incognito=1] [display=<W>x<H>] [name=value]... [<image.bin>...]
 //   garden ping [-n <name>] [-c <count>]
 //   garden input [-n <name>] "<event>"... | -f <file>
 //   garden load [-n <name>] [-w <seconds>] <image.bin> [client]
@@ -15,6 +15,10 @@
 //   garden pin [-n <name>] <name> <hash>
 //   garden unpin [-n <name>] <name>
 //   garden stop [-n <name>] [-w <seconds>] <cell>
+//   garden stage [-n <name>] sv=<x> init=<x> compositor=<x> gateway=<x> [replicator=<x>]
+//   garden roots|good [-n <name>]
+//   garden try [-n <name>] [offscreen=1|background=1] <root>
+//   garden activate [-n <name>] <root>
 //   garden cells|spaces|tree [-n <name>]
 //   garden caps [-n <name>] <cell>
 //   garden instances
@@ -27,13 +31,15 @@
 // An instance is a vzrun process: its console in _build/<name>.console,
 // its socket at _build/<name>.sock, its pid in _build/<name>.pid, its
 // store in _build/<name>.store.img (the default instance, garden, shares
-// run.sh's _build/store.img) and, booted with peer=<cell>, its peer
+// run.sh's _build/store.img) and its peer
 // socket at _build/<name>.peer.sock, which garden link joins to another
 // instance's (docs/kvts.md 5). The repository is the one this binary was
-// built into, as _build/garden.
+// built into, as _build/garden. A boot with no image boots a root out of
+// the instance's boot space (docs/store.md, "The boot space"), which
+// stage, roots, try, activate and good work on.
 import Foundation
 
-let usage = "usage: garden boot|ping|input|load|push|start|images|pin|unpin|collect|stop|cells|caps|spaces|tree|instances|halt|console|test|link|mcp [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [args...]"
+let usage = "usage: garden boot|ping|input|load|push|start|images|pin|unpin|collect|stop|stage|roots|try|activate|good|cells|caps|spaces|tree|instances|halt|console|test|link|mcp [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [args...]"
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(("garden: " + message + "\n").data(using: .utf8)!)
@@ -75,10 +81,11 @@ func showConsole(_ instance: Instance, _ n: Int) {
 // sv's memory display, as the tests run) or background=1 (the window
 // without the keyboard); display=<W>x<H> sizes it; incognito=1 runs on a
 // clone of the store image that the run throws away; every other name=value
-// word is sv's, and the rest are the images.
-func bootCommand(_ instance: Instance) throws {
+// word is sv's, and the rest are the images; with none, the instance boots
+// a root of its boot space, current's or system=<root>'s.
+func bootSpec(_ words: [String]) throws -> BootSpec {
     var spec = BootSpec()
-    for a in rest {
+    for a in words {
         switch a {
         case "offscreen=1": spec.offscreen = true
         case "background=1": spec.background = true
@@ -95,7 +102,11 @@ func bootCommand(_ instance: Instance) throws {
             }
         }
     }
-    let r = try boot(instance, spec)
+    return spec
+}
+
+func bootCommand(_ instance: Instance) throws {
+    let r = try boot(instance, try bootSpec(rest))
     close(r.connection.fd)
     if let path = r.created { say("garden: created \(path) (sparse, 8193 extents of 2 MiB)") }
     say("garden: \(name) is up as pid \(r.pid) after \(r.ms) ms; pong in \(r.us) us")
@@ -196,6 +207,65 @@ func withConnection(_ instance: Instance, _ body: (Connection) throws -> Void) t
     try body(c)
 }
 
+// ---- The boot space (docs/store.md, "The boot space") ------------------------
+
+// garden stage sv=<x> init=<x> compositor=<x> gateway=<x> [replicator=<x>]:
+// each <x> a hash in the cache or an image file, pushed first; the root's
+// hash.
+func stageCommand(_ instance: Instance) throws {
+    var parts: [String: String] = [:]
+    for a in rest {
+        guard let eq = a.firstIndex(of: "="), ["sv", "init", "compositor", "gateway", "replicator"].contains(String(a[..<eq])),
+            parts[String(a[..<eq])] == nil
+        else { throw Failure("\(a): garden stage sv=<x> init=<x> compositor=<x> gateway=<x> [replicator=<x>], each once") }
+        parts[String(a[..<eq])] = String(a[a.index(after: eq)...])
+    }
+    guard let sv = parts["sv"], let initImage = parts["init"], parts["gateway"] != nil else {
+        throw Failure("garden stage needs sv=, init= and gateway=")
+    }
+    let roles = ["compositor", "gateway", "replicator"].compactMap { k in parts[k].map { (key: k, image: $0) } }
+    try withConnection(instance) { c in
+        let r = try stage(c, sv: sv, initImage: initImage, roles: roles)
+        for line in r.trial.lines { say(line) }
+        say("garden: staged the root \(r.trial.root) in \(r.us) us")
+    }
+}
+
+// garden try <root>: a second instance, <name>-try, incognito on a clone of
+// this one's store image, booted from the boot space with system=<root>.
+func tryCommand(_ instance: Instance) throws {
+    var words: [String] = []
+    var root: String? = nil
+    for a in rest {
+        if a.contains("=") { words.append(a) } else if root == nil { root = a } else { throw Failure("garden try <root>") }
+    }
+    guard let r = root else { throw Failure("garden try <root>") }
+    let trial = try Instance(instance.name + "-try")
+    var spec = try bootSpec(words)
+    if !spec.images.isEmpty { throw Failure("garden try boots no image") }
+    spec.options.append("system=" + (try hashHex(parseHash(r)[0..<32])))
+    spec.incognito = true
+    spec.store = instance.storePath
+    let b = try boot(trial, spec)
+    close(b.connection.fd)
+    say("garden: \(trial.name) is up from the root \(r) as pid \(b.pid) after \(b.ms) ms; pong in \(b.us) us")
+    showConsole(trial, lines)
+}
+
+// garden activate <root>: the root made current and the instance restarted;
+// then GOOD, or, when it came up from good, the failure.
+func activateCommand(_ instance: Instance) throws {
+    guard rest.count == 1 else { throw Failure("garden activate <root>") }
+    let c = try connect(instance)
+    let r = try activate(c, root: rest[0])
+    defer { close(r.connection.fd) }
+    for line in r.roots.flatMap({ $0.lines }) { say(line) }
+    if r.fellBack {
+        throw Failure(r.fellBackLine(name, rest[0]))
+    }
+    say("garden: \(name) restarted from the root \(rest[0]) after \(r.ms) ms; it is current and good")
+}
+
 // ---- The link (docs/kvts.md 1, 5) ------------------------------------------
 
 // Bytes between the peer ports of two instances, each way: without -w,
@@ -206,8 +276,8 @@ func withConnection(_ instance: Instance, _ body: (Connection) throws -> Void) t
 func linkCommand() throws {
     guard rest.count == 2 else { throw Failure("garden link <a> <b>") }
     let a = try Instance(rest[0]), b = try Instance(rest[1])
-    guard let pa = try connectPath(a.peerSocketPath) else { throw Failure("\(a.name) has no peer port: boot it with peer=<cell>") }
-    guard let pb = try connectPath(b.peerSocketPath) else { throw Failure("\(b.name) has no peer port: boot it with peer=<cell>") }
+    guard let pa = try connectPath(a.peerSocketPath) else { throw Failure("\(a.name) has no peer socket: is it running?") }
+    guard let pb = try connectPath(b.peerSocketPath) else { throw Failure("\(b.name) has no peer socket: is it running?") }
     // The copy threads block on the sockets: connectPath makes them
     // non-blocking for the agent's records (sendRecord), not for a relay.
     for fd in [pa, pb] { _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK) }
@@ -296,6 +366,18 @@ do {
             say("garden: \(r.deleted) images deleted in \(r.us) us")
         }
     case "stop": try stopCommand(instance)
+    case "stage": try stageCommand(instance)
+    case "roots":
+        try withConnection(instance) { c in
+            let list = try roots(c)
+            for r in list { for line in r.lines { say(line) } }
+            if !list.contains(where: { $0.booted }) { say("garden: \(name) was booted from a line of images, a test run") }
+        }
+    case "try": try tryCommand(instance)
+    case "activate": try activateCommand(instance)
+    case "good":
+        try withConnection(instance) { c in try good(c) }
+        say("garden: current is good")
     case "cells":
         try withConnection(instance) { c in for cell in try cells(c) { say(cell.line) } }
     case "caps": try capsCommand(instance)

@@ -248,6 +248,25 @@ anywhere: no packages, no init system, no shell inside the image.
     Image paths go after `--`, which the kernel passes to init verbatim;
     `share=garden` before it makes `sv` mount the share at `/garden` first.
     `sv` opens the store at `/dev/vda` and refuses to run without it.
+    A line with images is a test run. A line with none boots a **root**
+    out of the store's boot space (docs/store.md, "The boot space"): an
+    `sv`, an init and the line of hashes init starts the roles from, in
+    three slots, current, good and trial. `sv` prints its own hash as
+    the first line, boots current, counting an attempt while its root
+    is not the one good holds, or good after two attempts current was
+    not declared good in (current still, when good holds no root), or
+    the slot `system=<root>` names; executes the slot's `sv`, written to the root
+    file system, when it is not itself; and starts the slot's init. A
+    HALT with restart, which init asks for when a root is activated, and
+    the end of the init of a current not yet declared good while good
+    holds another root, end the run and have
+    `sv` execute itself with no image instead of powering off: a restart
+    without a reboot of the VM, but for a run that made a GPU ring
+    (`gpu=`), which powers off instead, saying so. `sv` refuses with a message and powers
+    off when there is no root to boot, when no slot holds the root
+    `system=` names, when a slot fails a check, saying which, and when
+    a word means nothing on its line: `first=`, a role word, `fork=` or
+    `snapshot=` with no image, `system=` or `slot=` with images.
   - Nested virtualization must be available to Virtualization.framework;
     `vzrun` refuses with a message when it is not. That is a machine
     problem, not a code problem.
@@ -489,16 +508,31 @@ anywhere: no packages, no init system, no shell inside the image.
   cache under the label, without a reboot, pinning nothing;
   `stop <cell>` ends it, a fault ends only its cell), `images` (the
   cache and its pins), `pin <name> <hash>`, `unpin <name>`, `collect`
-  (every image no pin and no running cell keeps, deleted), `load
+  (every image no pin, no running cell and no root of the boot space
+  keeps, deleted), `load
   <image> [client]` (a push and a start under `/garden/<path>`, the name
   a boot gives the image), `cells`, `caps <cell>`, `spaces` and `tree`
   (the inspector: sv's tables and the compositor's scene as records,
   docs/m6.md 6), `test`, `console` and `halt` speak to it, and
-  `instances` lists the instances. `garden mcp` serves the same to an
+  `instances` lists the instances. The boot space's: `garden stage
+  sv=<x> init=<x> compositor=<x> gateway=<x> [replicator=<x>]` (each a
+  hash or an image pushed first; a root into the trial slot, its hash
+  printed), `roots` (the three slots and which one booted), `try <root>`
+  (a second instance, `<name>-try`, incognito on a clone of this one's
+  store with `system=<root>`), `activate <root>` (the root made current,
+  the instance restarted into it, then declared good, or the failure
+  said when it came up from good) and `good`; `garden boot` with no
+  image boots current, or `system=<root>`. A root's init runs under the
+  name a test run's has, `/garden/_build/apps/init.bin`, so that the
+  image cache is the one a test run filled, and starts the roles from
+  the cache under the labels `compositor`, `gateway` and `replicator`,
+  in slots 0, 1 and 2. `garden mcp` serves the same to an
   agent as the Model Context Protocol over stdio (docs/m6.md 7):
   `claude mcp add garden -- <repo>/_build/garden mcp`, then the tools
-  `garden_boot` (the images, `sv`'s options and `offscreen`,
-  `background` and `incognito` as parameters of their own), `garden_apps`
+  `garden_boot` (the images, none for the boot space, `system`, `sv`'s
+  options and `offscreen`, `background` and `incognito` as parameters of
+  their own), `garden_stage`, `garden_roots`, `garden_try`,
+  `garden_activate`, `garden_good`, `garden_apps`
   (every app's source, its header's first sentence and its image),
   `garden_build` (the per-app build above, `app` the source, the
   compiler's output as the result and `isError` when it failed, so that

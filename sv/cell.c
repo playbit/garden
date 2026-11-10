@@ -58,6 +58,9 @@ static _Noreturn void cell_dead(struct cell* c, const char* why) {
     print_str(SV_STDERR, why);
     print_str(SV_STDERR, "\n");
     vm_dump_regs(&c->vm);
+    if (c == sv_init_cell) {
+        sv_init_dead(); /* a root's init: the restart, or the power off saying which */
+    }
     sv_exit(SV_EXIT_CELL_DEAD);
 }
 
@@ -1904,9 +1907,10 @@ static int64_t op_inspect(struct cell* c, const struct sys_slot* s) {
 }
 
 /* HALT (docs/m6.md 2): the run ends now, as when every cell has exited,
- * by the System's holder of WRITE. Does not return. */
+ * by the System's holder of WRITE; with SYS_HALT_RESTART, sv restarts and
+ * boots the boot space (sv/boot.h). Does not return. */
 static int64_t op_halt(struct cell* c, const struct sys_slot* s) {
-    if ((s->b | s->c | s->d | s->e | s->f) != 0) {
+    if ((s->c | s->d | s->e | s->f) != 0 || (s->b & ~(uint64_t)SYS_HALT_RESTART) != 0) {
         return SYS_E_INVALID;
     }
     struct cap* k = cap_lookup(&c->caps, s->a, SYS_OBJ_SYSTEM);
@@ -1917,8 +1921,8 @@ static int64_t op_halt(struct cell* c, const struct sys_slot* s) {
         return SYS_E_RIGHTS;
     }
     cell_out_flush(c);
-    say(c, "halt\n");
-    sv_halt();
+    say(c, s->b != 0 ? "halt, restart\n" : "halt\n");
+    sv_halt(s->b != 0);
 }
 
 /* Every op defines a subset of a..f; the rest must be zero (cell/sys.h). */

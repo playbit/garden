@@ -23,7 +23,10 @@
  * vzrun's mapping outlives every cell: it is of the pool's memory, which
  * no object gives back (sv/cap.c: the pool only grows), so the pages are
  * the ring's for the run whoever holds its capability. A pool that
- * reused memory would have to keep the ring's out. */
+ * reused memory would have to keep the ring's out, and so would a restart
+ * of sv, whose next life has a pool of its own on the same memory: a run
+ * that made the ring powers off where it would restart (sv/main.c,
+ * restart). */
 #include "sv/gpu.h"
 
 #include <stddef.h>
@@ -157,3 +160,7 @@ void gpu_ring_announce(void) {
 }
 
 _Static_assert(GPU_PIECES == 3, "the line gpu_ring_create prints names three pieces");
+
+int gpu_ring_made(void) {
+    return created;
+}

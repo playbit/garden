@@ -14,7 +14,7 @@ goes with the last step, G4.
 |---|---|---|---|---|
 | S1 | init holds the roles | | done | [rsms/garden#41](https://github.com/rsms/garden/pull/41) |
 | S2 | the image cache and start by hash | S1 | done | [rsms/garden#48](https://github.com/rsms/garden/pull/48), and what its reviews found in [#50](https://github.com/rsms/garden/pull/50), [#53](https://github.com/rsms/garden/pull/53) and [#55](https://github.com/rsms/garden/pull/55); in `lib/kv.c`, [#47](https://github.com/rsms/garden/pull/47) and [#49](https://github.com/rsms/garden/pull/49) |
-| S3 | the boot space, restart and the way back | S2 | not started | |
+| S3 | the boot space, restart and the way back | S2 | done | [rsms/garden#64](https://github.com/rsms/garden/pull/64) |
 | L1 | namespaces and files | | not started | |
 | L2 | the two hashes | L1 | not started | |
 | L3 | the graph on the Mac | L2 | not started | |
@@ -133,7 +133,8 @@ parses a space a cell wrote. A note first, after the trial above.
   the slot's `sv` or itself, and the same restart when init ends; the
   line of words in a slot, with programs named by hash, which
   `apps/init.c` reads in place of `sv`'s line; init's `stage`,
-  `activate` and marking of good, and the last four roots pinned;
+  `activate` and marking of good, which `garden activate` asks for
+  after the restart's pong;
   `garden stage`, `activate` and `try`, and `garden boot system=<hash>`.
 - **Observable:** a second root (the same init, a line naming another
   compositor image) staged, tried in an incognito instance, activated:

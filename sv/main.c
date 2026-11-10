@@ -18,11 +18,14 @@
  * makes it mount that virtio-fs share at /garden first, it mounts devtmpfs
  * on /dev and opens the store at /dev/vda, and every way out powers the
  * machine off: the result of a run is what was printed. With no image it
- * says so and powers off. Run as a normal process it exits with the first
- * non-zero cell exit code, or 0.
+ * boots a root out of the boot space (sv/boot.h), and a HALT with
+ * RESTART, or the end of a root's init booted from current, executes sv
+ * again with no image instead of powering off. Run as a normal process it
+ * exits with the first non-zero cell exit code, or 0.
  */
 #include "cell/sys.h"
 #include "sv/port.h"
+#include "sv/boot.h"
 #include "sv/cap.h"
 #include "sv/cell.h"
 #include "sv/display.h"
@@ -39,7 +42,7 @@ struct cell     sv_cells[SYS_CELLS_MAX];
 uint32_t        sv_cell_count;
 struct cell*    sv_display_holder;
 struct cell*    sv_input_holder;
-struct cell*    sv_init_cell;               /* first=<cell>; NULL for the bare form */
+struct cell*    sv_init_cell;               /* first=<cell> or a root's; NULL for the bare form */
 static uint32_t init_endpoint = UINT32_MAX; /* init's boot endpoint: EXITED goes here */
 static int      is_init;                    /* PID 1 of the Garden image */
 uint64_t        sv_start_ns;
@@ -140,13 +143,19 @@ uint64_t sv_wall_ns(void) {
 
 /* share=<tag>: mount that virtio-fs share at /garden (a directory the
  * initramfs carries) before any image is opened, so that images can come
- * from the shared repository (docs/m1.md 1.2, 1.3). */
+ * from the shared repository (docs/m1.md 1.2, 1.3). A life an earlier one
+ * executed (restart=1) finds it mounted: EBUSY then, and only then, is
+ * the mount there already. */
 static void mount_share(const char** envp) {
     const char* tag = env_value(envp, "share=");
     if (tag == NULL) {
         return;
     }
-    if (linux_mount(tag, "/garden", "virtiofs", 0, NULL) < 0) {
+    int64_t r = linux_mount(tag, "/garden", "virtiofs", 0, NULL);
+    if (r == -LINUX_EBUSY && boot_again()) {
+        return;
+    }
+    if (r < 0) {
         sv_die("cannot mount the share at /garden");
     }
     print_str(SV_STDERR, "sv: mounted share ");
@@ -176,7 +185,8 @@ static uint64_t auxv_get(const char** envp, uint64_t type) {
  * (docs/m2.md 8, step 1). Open descriptors to the static /dev/console are
  * unaffected. */
 static void mount_dev(void) {
-    if (linux_mount("devtmpfs", "/dev", "devtmpfs", 0, NULL) < 0) {
+    int64_t r = linux_mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
+    if (r < 0 && !(r == -LINUX_EBUSY && boot_again())) { /* as the share's, above */
         sv_die("cannot mount devtmpfs at /dev");
     }
 }
@@ -375,6 +385,20 @@ static const char* const role_words[] = {
 };
 #define ROLE_WORDS (sizeof role_words / sizeof role_words[0])
 
+/* The boot space's object (docs/store.md, "The boot space"), which WORDS
+ * carries to init with READ and WRITE. */
+static uint32_t boot_space_object(void) {
+    uint32_t space = boot_space_index();
+    int64_t  object = object_find_space(space);
+    if (object < 0) {
+        object = object_create_space(space);
+    }
+    if (object < 0) {
+        sv_die("no room for the boot space's object");
+    }
+    return (uint32_t)object;
+}
+
 /* WORDS: the role words of the line, each a key, a number and a space;
  * images, the IMAGE messages after it. Bound: five words of at most 11 +
  * 6 + 1 bytes fit SYS_BOOT_PATH_MAX. */
@@ -398,7 +422,7 @@ static void give_words(const char** envp, uint32_t images) {
         }
         m.path[n++] = ' ';
     }
-    sv_send(init_endpoint, &m, UINT32_MAX, 0);
+    sv_send(init_endpoint, &m, boot_space_object(), SYS_RIGHT_READ | SYS_RIGHT_WRITE);
 }
 
 /* IMAGE: every image of the line but init's, in line order, in a Memory
@@ -427,15 +451,31 @@ static void give_images(uint64_t argc, const char** argv, uint32_t first) {
     }
 }
 
+/* WORDS of a boot from the boot space: the root's line, and the slot. */
+static void give_line(void) {
+    struct sys_boot_message m;
+    memset(&m, 0, sizeof m);
+    m.kind = SYS_BOOT_WORDS;
+    m.flags = SYS_BOOT_WORDS_ROOT;
+    m.cell = (uint32_t)boot_root_slot();
+    const char* line = boot_root_line();
+    for (uint64_t n = 0; n < SYS_BOOT_PATH_MAX - 1 && line[n] != 0; n++) { /* Bound: checked */
+        m.path[n] = line[n];
+    }
+    sv_send(init_endpoint, &m, boot_space_object(), SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+}
+
 /* Init (docs/source.md 8): a boot endpoint whose other end sv keeps, and on
  * it every root capability: the Display, READ and WRITE; the Input, READ,
  * then WRITE; the System, READ and WRITE; the ports' Channels that are
- * open; then the words and the images. Init wires the rest with ordinary
- * ops, and hears EXITED for every other cell on this endpoint. */
+ * open; with gpu= the GPU ring and its port's Channel; then the words, the
+ * line's of a test run or the root's, with the boot space as their
+ * capability, and a test run's images. Init wires the rest with ordinary ops,
+ * and hears EXITED for every other cell on this endpoint. */
 static void give_init(
     struct cell* c, const char** envp, uint32_t images, int agent, int peer, int gpu) {
     /* The GPU's are three more: the ring and the port's two endpoints. */
-    if (objects_free_count() < 9 + images + (gpu ? 3u : 0u) || cap_free_count(&c->caps) < 1) {
+    if (objects_free_count() < 10 + images + (gpu ? 3u : 0u) || cap_free_count(&c->caps) < 1) {
         sv_die("no room for init's objects");
     }
     uint32_t b0;
@@ -480,7 +520,11 @@ static void give_init(
         give_port(PORT_GPU, SYS_BOOT_GPU);
         gpu_ring_announce();
     }
-    give_words(envp, images);
+    if (boot_root_slot() < 0) {
+        give_words(envp, images);
+    } else {
+        give_line();
+    }
     print_str(SV_STDERR, "sv: cell ");
     print_u64(SV_STDERR, c->index);
     print_str(SV_STDERR, " is init: every root capability\n");
@@ -735,10 +779,65 @@ static void reports(void) {
     space_report();
 }
 
-/* Init ended (docs/source.md 8): while another cell lives, the run ends
- * with it, as a dead cell's unless init chose 0; when it was the last,
- * the run ends as any run whose cells have all exited. */
+/* The run ends and the next life boots the boot space (docs/store.md,
+ * "The boot space"): what a halt does, then the execve. */
+static _Noreturn void restart(const char* why) {
+    if (!is_init) {
+        sv_die("bug: a restart of sv that is not PID 1");
+    }
+    if (flush_due) {
+        sv_flush();
+    }
+    reports();
+    print_str(SV_STDERR, "sv: ");
+    print_str(SV_STDERR, why);
+    if (gpu_ring_made()) {
+        /* vzrun maps the ring's memory for the VM's life and may write
+         * there (sv/gpu.h): the next life's pool must not lie under it. */
+        print_str(
+            SV_STDERR,
+            ": this run made a GPU ring, which vzrun maps for the VM's life: no restart, "
+            "powering off; the next boot boots the boot space\n");
+        (void)store_flush();
+        sv_exit(0);
+    }
+    print_str(SV_STDERR, ": restarting\n");
+    (void)store_flush();
+    boot_restart();
+}
+
+/* Init of a root ended: a boot from a current on trial that system= did
+ * not choose, with a root in good to fall back to, restarts, which counts
+ * an attempt; any other powers off, saying which. */
+static _Noreturn void root_init_ended(int64_t code) {
+    if (boot_root_restarts()) {
+        restart("the root's init ended");
+    }
+    if (flush_due) {
+        sv_flush();
+    }
+    reports();
+    print_str(SV_STDERR, "sv: init of ");
+    boot_root_say();
+    print_str(SV_STDERR, " ended: the run ends\n");
+    sv_exit(code == 0 ? 0 : SV_EXIT_CELL_DEAD);
+}
+
+void sv_init_dead(void) {
+    if (boot_root_slot() >= 0) {
+        root_init_ended(SV_EXIT_CELL_DEAD);
+    }
+}
+
+/* Init ended (docs/source.md 8): in a boot from the boot space, the run
+ * ends with it whatever else lives (root_init_ended); in a test run, while
+ * another cell lives, the run ends with it, as a dead cell's unless init
+ * chose 0, and when it was the last, the run ends as any run whose cells
+ * have all exited. */
 static void init_ended(int64_t code) {
+    if (boot_root_slot() >= 0) {
+        root_init_ended(code);
+    }
     for (uint32_t i = 0; i < sv_cell_count; i++) {
         if (&sv_cells[i] != sv_init_cell && cell_live(&sv_cells[i])) {
             if (flush_due) {
@@ -875,9 +974,12 @@ void sv_flush_later(struct cell* c) {
     flush_due = 1;
 }
 
-_Noreturn void sv_halt(void) {
+_Noreturn void sv_halt(int again) {
     if (!sv_locked()) {
         sv_die("bug: a halt without the lock");
+    }
+    if (again) {
+        restart("halt");
     }
     if (flush_due) {
         sv_flush();
@@ -1047,6 +1149,44 @@ static void boot_first(const char** envp, uint64_t argc, const char** argv, uint
     give_images(argc, argv, first);
 }
 
+/* The name the root's init runs under, which names its heap and its
+ * default store, the image cache: the one a test run through run.sh or
+ * garden gives init, so that a root staged from a test run finds the
+ * cache that run filled. */
+static const char root_init_name[] = "/garden/_build/apps/init.bin";
+
+/* A boot from the boot space: init from the slot's image in the last slot,
+ * every slot below it free, and on its boot endpoint the root capabilities,
+ * the ports that are open, the boot space and the root's line, which init
+ * wires the roles from (docs/source.md 9). */
+static void boot_root_cells(const char** envp) {
+    int agent = port_open(PORT_AGENT); /* init refuses a gateway without it */
+    int peer = port_open(PORT_PEER);   /* and a replicator without this */
+    sv_cell_count = SYS_CELLS_MAX;
+    for (uint32_t i = 0; i < SYS_CELLS_MAX; i++) {
+        struct cell* c = &sv_cells[i];
+        memset(c, 0, sizeof *c);
+        c->index = i;
+        c->state = CELL_FREE;
+    }
+    struct cell*             init = &sv_cells[SYS_CELLS_MAX - 1];
+    char                     by[48] = "from slot ";
+    static const char* const names[SYS_BOOT_SLOTS] = { "current", "good", "trial" };
+    const char*              name = names[boot_root_slot()];
+    for (uint64_t n = 0; name[n] != 0; n++) { /* Bound: a slot's name */
+        by[10 + n] = name[n];
+    }
+    uint64_t size;
+    uint32_t image = boot_root_init(&size);
+    if (cell_prepare(init, SYS_CELLS_MAX - 1, image, size, root_init_name, by) < 0) {
+        sv_die("the root's init does not fit a cell");
+    }
+    memcpy(init->heap_name, init->name, sizeof init->heap_name);
+    space_heap(init, init->heap_name, 0);
+    space_default_store(init, init->heap_name, 0);
+    give_init(init, envp, 0, agent, peer, 0); /* a root's line names no GPU cell yet */
+}
+
 /* The display and the input, before any cell exists to hold them. */
 static void devices_open(const char** envp) {
     /* The display (docs/m4.md 2): the device when there is one, memory
@@ -1098,6 +1238,23 @@ static void boot_cells(const char** envp, uint64_t argc, const char** argv) {
     }
 }
 
+/* PID 1's start: with no image this sv's hash first, the mounts, the
+ * clock, the store, and with no image the root to boot (sv/boot.h). */
+static void init_start(uint64_t argc, const char** envp) {
+    boot_start(envp, (const char*)(uintptr_t)auxv_get(envp, LINUX_AT_EXECFN));
+    boot_words_check(argc > 1);
+    if (argc == 1) {
+        boot_self(auxv_get(envp, LINUX_AT_HWCAP)); /* the life's first line */
+    }
+    mount_share(envp);
+    mount_dev();
+    sv_time_init(envp);                                     /* time=, before any cell asks */
+    store_open("/dev/vda", auxv_get(envp, LINUX_AT_HWCAP)); /* the disk vzrun attaches */
+    if (argc == 1) {
+        boot_root_choose(); /* a root of the boot space, or the power off */
+    }
+}
+
 _Noreturn void sv_main(uint64_t* initial_sp);
 
 _Noreturn void sv_main(uint64_t* initial_sp) {
@@ -1107,16 +1264,9 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     is_init = linux_getpid() == 1;
     sv_lock(); /* through the setup: the store and the tables are made under it */
     if (is_init) {
-        mount_share(envp);
-        mount_dev();
-        sv_time_init(envp);                                     /* time=, before any cell asks */
-        store_open("/dev/vda", auxv_get(envp, LINUX_AT_HWCAP)); /* the disk vzrun attaches */
-        if (argc == 1) {
-            print_str(SV_STDERR, "sv: init: boot ok, no cell image given, powering off\n");
-            sv_exit(0);
-        }
+        init_start(argc, envp);
     }
-    if (argc == 1) {
+    if (argc == 1 && !is_init) {
         sv_die("usage: sv <image.bin>...");
     }
     if (!is_init) {
@@ -1132,7 +1282,11 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     resources_init();
     kick_init();
     devices_open(envp);
-    boot_cells(envp, argc, argv);
+    if (argc == 1) {
+        boot_root_cells(envp);
+    } else {
+        boot_cells(envp, argc, argv);
+    }
     sv_start_ns = sv_now_ns();
 
     /* No thread runs a cell before every thread exists. */

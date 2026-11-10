@@ -142,8 +142,11 @@ let tools: [Tool] = [
              + "keyboard where it is, offscreen true runs without a window, for a run nobody watches. The result has the pid, "
              + "the boot's time and the console's tail. Instances share the store image, so run one at a time, unless incognito: "
              + "then the instance runs on a copy-on-write clone of the image that is thrown away with it, nothing it commits "
-             + "reaches the image, and instances can run side by side; pair it with offscreen for a test.",
-         properties: ["images": strings("the images, in cell order"),
+             + "reaches the image, and instances can run side by side; pair it with offscreen for a test. With no images "
+             + "the instance boots the root that its boot space holds as current (garden_stage, garden_activate), or the one "
+             + "system names; without gateway and compositor, which then come from the root.",
+         properties: ["images": strings("the images, in cell order; none boots the boot space"),
+                      "system": prop("string", "with no images: the root to boot, 64 hexadecimal digits, from whichever slot holds it"),
                       "gateway": prop("integer", "the cell that serves this port"),
                       "compositor": prop("integer", "the cell that holds the Display"),
                       "frames": prop("integer", "write the first n presented frames to _build/frames/<n>.png"),
@@ -151,7 +154,7 @@ let tools: [Tool] = [
                       "offscreen": prop("boolean", "no window: sv's memory display; false by default"),
                       "background": prop("boolean", "the window without the keyboard: vzrun is not activated; false by default"),
                       "incognito": prop("boolean", "the store on a clone of _build/store.img that the run throws away; false by default")],
-         required: ["images", "gateway"], readOnly: false),
+         required: [], readOnly: false),
     Tool(name: "garden_halt",
          description: "End an instance: HALT to its gateway, the VM powers off, vzrun exits. The result has the console's tail.",
          properties: [:], required: [], readOnly: false),
@@ -224,13 +227,42 @@ let tools: [Tool] = [
          description: "Delete a pin by its name; the image stays until a collection finds nothing else keeps it.",
          properties: ["name": prop("string", "the pin's name")], required: ["name"], readOnly: false),
     Tool(name: "garden_collect",
-         description: "Collect the image cache: every image that no pin names and no running cell was started from is deleted and "
+         description: "Collect the image cache: every image that no pin names, no running cell was started from and no root of the boot space names is deleted and "
              + "the store compacted. The result is how many were deleted.",
          properties: [:], required: [], readOnly: false),
     Tool(name: "garden_stop",
          description: "Stop a cell by its index: it ends as if it had exited, and the compositor forgets its tile. The compositor and "
              + "the gateway cannot be stopped. The result says how it ended.",
          properties: ["cell": prop("integer", "the cell's index")], required: ["cell"], readOnly: false),
+    Tool(name: "garden_stage",
+         description: "Stage a root in the instance's boot space, its trial slot: the sv it requires, the init that wires it, and "
+             + "the compositor, the gateway (required) and the replicator it starts, each a hash in the image cache or an image "
+             + "path, pushed first. The result is the root's hash; the staged root runs only once garden_try or "
+             + "garden_activate boots it.",
+         properties: ["sv": prop("string", "the sv: _build/sv, or a hash"), "init": prop("string", "init: _build/apps/init.bin, or a hash"),
+                      "compositor": prop("string", "the compositor's image or hash"), "gateway": prop("string", "the gateway's image or hash"),
+                      "replicator": prop("string", "the replicator's image or hash")],
+         required: ["sv", "init", "gateway"], readOnly: false),
+    Tool(name: "garden_roots",
+         description: "The instance's boot space: the roots in current, good and trial, each with its sv, init, line and attempts, and "
+             + "which one the instance was booted from (none: a test run, booted from images).",
+         properties: [:], required: [], readOnly: true),
+    Tool(name: "garden_try",
+         description: "Boot a staged root beside the instance without changing it: a second instance, <instance>-try, incognito on a "
+             + "clone of the instance's store image, booted from the boot space with system set to the root. End it with "
+             + "garden_halt of <instance>-try.",
+         properties: ["root": prop("string", "the root's hash"), "offscreen": prop("boolean", "no window; false by default"),
+                      "background": prop("boolean", "the window without the keyboard; false by default")],
+         required: ["root"], readOnly: false),
+    Tool(name: "garden_activate",
+         description: "Make a root current and restart the instance into it, without a reboot of the VM: its cells end, the store is "
+             + "flushed, sv executes the root's sv, which starts the root's init. The result comes once the restarted instance "
+             + "answers: the root then declared good, or, when it failed twice and the instance fell back to good's root, an "
+             + "error naming both.",
+         properties: ["root": prop("string", "the root's hash, from garden_stage or garden_roots")], required: ["root"], readOnly: false),
+    Tool(name: "garden_good",
+         description: "Declare the root the instance was booted from, current, good: the root a failed root falls back to.",
+         properties: [:], required: [], readOnly: false),
     Tool(name: "garden_cells",
          description: "The cells: index, name, state (runnable, waiting, done, free), vCPU exits, what each holds (the Display and "
              + "the Input, the gateway, a client of the compositor) and the exit code of one that ended.",
@@ -389,6 +421,18 @@ func treeHeaderJSON(_ h: TreeHeader) -> [String: Any] {
             "buttons": Int(h.buttons), "modifiers": Int(h.modifiers), "write_us": Int(h.writeUs)]
 }
 
+func rootJSON(_ r: RootInfo) -> [String: Any] {
+    var out: [String: Any] = ["slot": r.name, "booted": r.booted, "root": r.isRoot]
+    if r.isRoot {
+        out["hash"] = r.root
+        out["attempts"] = Int(r.attempts)
+        out["sv"] = r.sv
+        out["init"] = r.initImage
+        out["line"] = r.words
+    }
+    return out
+}
+
 func instanceJSON(_ i: InstanceInfo) -> [String: Any] {
     var out: [String: Any] = ["name": i.name, "pid": Int(i.pid), "running": i.running]
     if let us = i.pongUs { out["pong_us"] = Int(us) }
@@ -470,10 +514,12 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
     switch name {
     case "garden_boot":
         let instance = try Instance(try a.instance)
-        guard let images = try a.strings("images"), !images.isEmpty else { throw RPCError(-32602, "images: at least one") }
+        let images = try a.strings("images") ?? []
         var spec = BootSpec()
         spec.images = images
-        guard try a.int("gateway") != nil else { throw RPCError(-32602, "gateway: the cell that serves this port") }
+        let gateway = try a.int("gateway")
+        if !images.isEmpty && gateway == nil { throw RPCError(-32602, "gateway: the cell that serves this port") }
+        if let root = try a.string("system") { spec.options.append("system=" + root) }
         for key in ["gateway", "compositor", "frames"] {
             guard let n = try a.int(key) else { continue }
             if n < 0 { throw RPCError(-32602, "\(key) is not negative") }
@@ -562,6 +608,58 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
             return ToolResult(lines: [x.line], structured: ["cell": cell, "how": x.how, "code": Int(x.code)])
         }
         return ToolResult(lines: ["cell \(cell) was told to stop; its end did not come within 2 s"])
+    case "garden_stage":
+        let gateway = try a.string("gateway")
+        guard let sv = try a.string("sv"), let initImage = try a.string("init"), gateway != nil else {
+            throw RPCError(-32602, "sv, init and gateway")
+        }
+        var roles: [(key: String, image: String)] = []
+        for k in ["compositor", "gateway", "replicator"] { if let x = try a.string(k) { roles.append((key: k, image: x)) } }
+        let r = try stage(try connection(try a.instance), sv: sv, initImage: initImage, roles: roles)
+        return ToolResult(lines: r.trial.lines + ["staged the root \(r.trial.root) in \(r.us) us"], structured: ["root": r.trial.root])
+    case "garden_roots":
+        let list = try roots(try connection(try a.instance))
+        return ToolResult(lines: list.flatMap { $0.lines } + (list.contains { $0.booted } ? [] : ["booted from images: a test run"]),
+                          structured: ["slots": list.map { rootJSON($0) }])
+    case "garden_try":
+        let instance = try Instance(try a.instance)
+        guard let root = try a.string("root") else { throw RPCError(-32602, "root: 64 hexadecimal digits") }
+        let trial = try Instance(instance.name + "-try")
+        var spec = BootSpec()
+        spec.options = ["system=" + hashHex(try parseHash(root)[0..<32])]
+        spec.incognito = true
+        spec.store = instance.storePath
+        spec.offscreen = try a.bool("offscreen") ?? false
+        spec.background = try a.bool("background") ?? false
+        let r = try boot(trial, spec)
+        if let old = held.removeValue(forKey: trial.name) { close(old.fd) }
+        held[trial.name] = r.connection
+        booted.insert(trial.name)
+        return ToolResult(lines: ["\(trial.name) is up from the root \(root) as pid \(r.pid) after \(r.ms) ms", "console:"]
+                              + consoleTail(trial, 20).map { "  " + $0 },
+                          structured: ["instance": trial.name, "pid": Int(r.pid), "boot_ms": Int(r.ms)])
+    case "garden_activate":
+        let name = try a.instance
+        guard let root = try a.string("root") else { throw RPCError(-32602, "root: 64 hexadecimal digits") }
+        let c = try connection(name)
+        held.removeValue(forKey: name) // the restart may close it: activate hands back the one that answers
+        let r: ActivateResult
+        do {
+            r = try activate(c, root: root)
+        } catch let e as Failure where !e.lost {
+            held[name] = c // a refusal before any restart: the connection is as it was
+            throw e
+        }
+        held[name] = r.connection
+        let lines = r.roots.flatMap { $0.lines }
+        if r.fellBack {
+            throw Failure((lines + [r.fellBackLine(name, root)]).joined(separator: "\n"))
+        }
+        return ToolResult(lines: lines + ["\(name) restarted from the root \(root) after \(r.ms) ms; it is current and good"],
+                          structured: ["root": root, "ms": Int(r.ms), "slots": r.roots.map { rootJSON($0) }])
+    case "garden_good":
+        try good(try connection(try a.instance))
+        return ToolResult(lines: ["current is good"])
     case "garden_cells":
         let list = try cells(try connection(try a.instance))
         return ToolResult(lines: list.map { $0.line }, structured: ["cells": list.map(cellJSON)])
@@ -652,7 +750,11 @@ let instructions = "Garden is an operating system in which every app is a hardwa
     + "make of that one image, a tenth of a second, safe while instances run; the whole build, make, is for a change "
     + "outside apps/), garden_load its image, _build/apps/<name>.g.bin, as a client, drive it with garden_input, read what "
     + "is on screen with garden_tree in place of a screenshot, what runs with garden_cells, its printed lines with "
-    + "garden_console, and end the instance with garden_halt. A load is a garden_push of the image into the instance's "
+    + "garden_console, and end the instance with garden_halt. garden_boot with no images boots the root its boot space "
+    + "holds as current. A root is an sv, an init and the compositor, gateway and replicator it starts: garden_stage puts "
+    + "one in the trial slot, garden_try boots it beside the instance, garden_activate restarts the instance into it and "
+    + "declares it good once it is up, and a root that fails twice falls back to good's; garden_roots lists the slots. "
+    + "A load is a garden_push of the image into the instance's "
     + "image cache, which outlives a boot and names an image by the SHA-256 of its bytes, and a garden_start of that hash "
     + "under a label; garden_images lists the cache and its pins, and garden_collect deletes what no pin or running cell "
     + "keeps. A "

@@ -33,9 +33,9 @@ void sv_watch(int64_t fd);
  * and cap_leave); NULL for none. */
 extern struct cell* sv_display_holder;
 extern struct cell* sv_input_holder;
-/* Init, first=<cell> (docs/source.md 8): every root capability at boot,
- * EXITED for every other cell's end; its own end is the run's. NULL for the
- * bare form. */
+/* Init, first=<cell> or a root's (docs/source.md 8, 9): every root
+ * capability at boot, EXITED for every other cell's end; its own end is
+ * the run's, or a root's restart (sv/boot.h). NULL for the bare form. */
 extern struct cell* sv_init_cell;
 /* The replicator, started with SYS_CELL_REPLICATOR (docs/kvr.md 3), whom
  * the exclusion rule of sv/space.c names; NULL for none, and again once it
@@ -85,8 +85,15 @@ int64_t sv_cell_spawn(
 int64_t sv_cell_stop(uint64_t index);
 void    sv_cell_exited(struct cell* c, int64_t code, uint32_t fault);
 /* HALT (docs/m6.md 2): the run ends now as when every cell has exited: a
- * due flush, the reports, the power off. Under the lock. */
-_Noreturn void sv_halt(void);
+ * due flush, the reports, the power off; with again, the same and then
+ * the restart: sv executes itself and boots the boot space (sv/boot.h).
+ * Under the lock. */
+_Noreturn void sv_halt(int again);
+/* Init made an error sv ends the run for (sv/cell.c, cell_dead): in a boot
+ * from the boot space its end is a root's, which restarts from current
+ * and powers off otherwise; in a test run nothing, and the caller ends the
+ * run. Under the lock. */
+void sv_init_dead(void);
 /* The flush (docs/m2.md 3): sv_flush makes every transaction durable now,
  * gives each cell with one unflushed its COMMITTED event, and returns the
  * generation on the drive, which a flush of table changes alone bumps.

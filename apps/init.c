@@ -9,7 +9,12 @@
  * tells the compositor, the gateway and the replicator, and serves the gateway's requests
  * (cell/init.h): stops, halts, and the image cache of docs/source.md 9,
  * kept in init's default store (docs/store.md, "The image cache"), with
- * its pushes, starts by hash, pins, listing and collection. It exits when
+ * its pushes, starts by hash, pins, listing and collection, and the boot
+ * space of docs/store.md, from sv's WORDS message, which it stages a root
+ * into, activates one from, declares one good in and lists. In a boot
+ * from the boot space its words are the root's line, and it starts the
+ * roles from the image cache by hash, under the labels compositor,
+ * gateway and replicator, in slots 0, 1 and 2. It exits when
  * every cell it started has ended and there is no gateway, with the first
  * nonzero code it heard; a role cell that ends badly ends the run. A
  * message goes on a Channel only after the end that receives it has moved
@@ -48,6 +53,9 @@ static int64_t      gpu_cell = NONE;
 static int64_t  to_compositor, to_gateway, to_replicator; /* init's ends, SEND */
 static int64_t  requests;                                 /* init's end of INIT, SEND and RECV */
 static int64_t  tree, tree_read;
+static int64_t  boot_space; /* with WORDS: the boot space, READ and WRITE */
+static int      root_boot;  /* WORDS said SYS_BOOT_WORDS_ROOT: a boot from the boot space */
+static uint32_t root_slot;  /* the slot it booted, SYS_BOOT_SLOT_* */
 static int64_t  client_boot[SYS_CELLS_MAX]; /* a boot client's end, until it starts */
 static uint8_t  live[SYS_CELLS_MAX];
 static uint32_t incarnation[SYS_CELLS_MAX]; /* of the live cell init started there */
@@ -294,7 +302,16 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
         case SYS_BOOT_WORDS:
             memcpy(words, m->path, sizeof words);
             words[sizeof words - 1] = 0;
+            if (cap == 0) {
+                fail("a WORDS message without the boot space: an sv older than this init");
+            }
+            boot_space = cap;
             images_wanted = m->code;
+            root_boot = (m->flags & SYS_BOOT_WORDS_ROOT) != 0;
+            root_slot = m->cell;
+            if (root_boot && (root_slot >= SYS_BOOT_SLOTS || images_wanted != 0)) {
+                fail("a WORDS message of a root");
+            }
             return;
         case SYS_BOOT_IMAGE:
             if (m->cell >= SYS_CELLS_MAX || cap == 0 || images[m->cell].present) {
@@ -409,10 +426,12 @@ static int system_label(const char* name) {
     return 0;
 }
 
-/* Every message sv queued before init ran: the root capabilities, the
- * words, and as many images as the words say. */
+/* Every message sv queued before init ran: the root capabilities, the boot
+ * space, the words, and as many images as the words say. */
 static void read_boot(void) {
-    while (images_wanted < 0 || image_count < (uint64_t)images_wanted || system_ == 0) {
+    while (images_wanted < 0 || image_count < (uint64_t)images_wanted || system_ == 0
+           || boot_space == 0)
+    {
         const struct sys_event* e = cell_event_wait();
         if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)boot_cap) {
             struct sys_boot_message m;
@@ -601,8 +620,9 @@ _Static_assert(INIT_IMAGE_MAX <= INIT_TRANSFER_SIZE, "an image fits the transfer
  * one block more (docs/kv.md 3, room), and the store may grow past the cap
  * for a compaction's copy, so a compaction always has room. */
 #define IMAGE_CACHE_BLOCKS 32
-/* Pins, which only PIN and UNPIN write: the images the person keeps, with
- * room for the roots of S3; the collection's roots, held in RAM. */
+/* Pins, which only PIN and UNPIN write: the images the person keeps; the
+ * collection's roots with the running cells and the boot space's slots,
+ * held in RAM. */
 #define PINS_MAX 64
 /* The image objects: a pool of Memory objects of INIT_TRANSFER_SIZE, so
  * that the largest image fits any, made at their first use and reused,
@@ -666,8 +686,9 @@ static void image_key(uint8_t key[IMAGE_KEY], const uint8_t hash[SHA256_SIZE]) {
  * at two points only: at the end of a COLLECT (a push at the cap runs
  * one), and at a HALT when dirty, before sv is asked to halt. The cache is derived from images that
  * exist elsewhere, so a crash or a killed VM losing what was pushed or
- * pinned since the last halt or collection costs a push again; S3 commits
- * with SYNC where a root is staged, the first thing that must not be lost. */
+ * pinned since the last halt or collection costs a push again. STAGE,
+ * ACTIVATE and GOOD commit it with the boot space, with SYNC (slots_commit):
+ * a root's images are the first thing that must not be lost. */
 static int dirty;
 /* Something may have become garbage since the last collection: a push that
  * stored, a pin moved or removed, a cell init started from the cache that
@@ -883,10 +904,14 @@ static uint32_t pins_naming(const uint8_t hash[SHA256_SIZE]) {
     return n;
 }
 
-/* The collection's roots: a pin's hash, a running cell's, or the hash the
- * request that runs the collection is about. */
+static int     slot_named(const uint8_t hash[SHA256_SIZE]);
+static int64_t slot_hashes_load(void);
+
+/* The collection's roots: a pin's hash, a running cell's, a hash a slot of
+ * the boot space names, or the hash the request that runs the collection
+ * is about. */
 static int rooted(const uint8_t hash[SHA256_SIZE]) {
-    return pins_naming(hash) != 0 || cells_running(hash) != 0
+    return pins_naming(hash) != 0 || cells_running(hash) != 0 || slot_named(hash)
         || (held != NULL && memcmp(held, hash, SHA256_SIZE) == 0);
 }
 
@@ -932,15 +957,19 @@ static int64_t sweep(struct kv* s) {
     return r < 0 ? r : deleted;
 }
 
-/* COLLECT: mark (the pins and the running cells), sweep, compact, commit.
+/* COLLECT: mark (the pins, the running cells and the boot space's slots),
+ * sweep, compact, commit.
  * The count deleted, or the first error; deletions made stay, since what
  * they deleted was garbage. */
 static int collected_held; /* a collection ran inside the request being served, keeping held */
 
 static int64_t collect(void) {
     struct kv* s = cell_store();
-    int64_t    r = pins_read(s);
-    int64_t    deleted = r < 0 ? r : sweep(s);
+    int64_t    r = slot_hashes_load(); /* without them a root's images would be garbage */
+    if (r == 0) {
+        r = pins_read(s);
+    }
+    int64_t deleted = r < 0 ? r : sweep(s);
     if (deleted < 0) {
         return deleted;
     }
@@ -1270,17 +1299,28 @@ static int64_t list_images(struct kv* s, int64_t t, uint64_t* at) {
     return r == 0 || r == KV_E_NOTFOUND ? n : r;
 }
 
-static int64_t images_request(void) {
+/* Init's listing object, made at the first request that writes it with its
+ * READ clone for the reply: 0, or the error with nothing made. */
+static int64_t listing_make(void) {
+    if (listing != NULL) {
+        return 0;
+    }
+    int64_t m = cell_mem_create(INIT_TRANSFER_SIZE);
+    int64_t clone = m < 0 ? m : cell_cap_clone(m, SYS_RIGHT_READ);
+    listing = clone < 0 ? NULL : cell_mem_map(m, NULL);
     if (listing == NULL) {
-        int64_t m = cell_mem_create(INIT_TRANSFER_SIZE);
-        int64_t clone = m < 0 ? m : cell_cap_clone(m, SYS_RIGHT_READ);
-        listing = clone < 0 ? NULL : cell_mem_map(m, NULL);
-        if (listing == NULL) {
-            drop(m > 0 ? m : 0);
-            drop(clone > 0 ? clone : 0);
-            return m < 0 ? m : clone < 0 ? clone : SYS_E_FULL;
-        }
-        listing_clone = clone;
+        drop(m > 0 ? m : 0);
+        drop(clone > 0 ? clone : 0);
+        return m < 0 ? m : clone < 0 ? clone : SYS_E_FULL;
+    }
+    listing_clone = clone;
+    return 0;
+}
+
+static int64_t images_request(void) {
+    int64_t made = listing_make();
+    if (made < 0) {
+        return made;
     }
     struct kv* s = cell_store();
     int64_t    t = kv_begin_read(s, 0);
@@ -1318,6 +1358,381 @@ static int64_t pin_request(const struct init_request* q) {
              : pin_del(q->name, (uint32_t)n);
 }
 
+/* ---- The boot space (docs/store.md, "The boot space") ----------------- */
+
+/* A root's line names these roles; in a boot from the boot space each runs
+ * under its label in the slot of its index. */
+#define ROOT_ROLES 3
+static const char* const root_keys[ROOT_ROLES] = { "compositor=", "gateway=", "replicator=" };
+static const char* const root_labels[ROOT_ROLES] = { "compositor", "gateway", "replicator" };
+#define ROLE_GATEWAY 1
+
+struct root_line {
+    uint8_t has[ROOT_ROLES];
+    uint8_t hash[ROOT_ROLES][SHA256_SIZE];
+};
+
+static uint8_t* slots; /* the boot space's blocks, mapped at the first request that needs them */
+static uint8_t  slot_save[SYS_BLOCK_SIZE]; /* a slot as it was, until the commit that changed it */
+static uint8_t  slot_hashes[SYS_BOOT_SLOTS * (2 + ROOT_ROLES)][SHA256_SIZE];
+static uint32_t slot_hash_count; /* the hashes the slots name, for a collection */
+
+static int hex_digit(char c) {
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+/* A root's line of len bytes (cell/init.h): 0 with r filled, or
+ * SYS_E_INVALID. Bound: a word per role. */
+static int64_t line_parse(const char* line, uint64_t len, struct root_line* r) {
+    memset(r, 0, sizeof *r);
+    uint64_t i = 0;
+    for (uint32_t w = 0; w < ROOT_ROLES && i < len; w++) {
+        if (w != 0 && (line[i] != ' ' || ++i == len)) {
+            return SYS_E_INVALID;
+        }
+        uint32_t k = 0;
+        uint64_t klen = 0;
+        for (; k < ROOT_ROLES; k++) {
+            klen = length(root_keys[k], 16);
+            if (len - i >= klen && memcmp(line + i, root_keys[k], klen) == 0) {
+                break;
+            }
+        }
+        if (k == ROOT_ROLES || r->has[k] || len - i - klen < 2 * SHA256_SIZE) {
+            return SYS_E_INVALID;
+        }
+        i += klen;
+        for (uint32_t d = 0; d < 2 * SHA256_SIZE; d++) {
+            int v = hex_digit(line[i + d]);
+            if (v < 0) {
+                return SYS_E_INVALID;
+            }
+            r->hash[k][d / 2] = (uint8_t)(d % 2 == 0 ? v << 4 : r->hash[k][d / 2] | v);
+        }
+        i += 2 * SHA256_SIZE;
+        r->has[k] = 1;
+    }
+    return i == len && r->has[ROLE_GATEWAY] ? 0 : SYS_E_INVALID;
+}
+
+/* A boot from the boot space: the line's images from the cache, each in an
+ * object of its own, the words rewritten to their slots, so that the roles
+ * are wired as a test run's are. The pool is fresh, so each object is a
+ * new one, and from[] keeps it for its cell from the start. */
+static void root_images(void) {
+    struct root_line r;
+    if (line_parse(words, length(words, sizeof words), &r) < 0) {
+        fail("the root's line");
+    }
+    memset(words, 0, sizeof words);
+    uint64_t n = 0;
+    for (uint32_t k = 0; k < ROOT_ROLES; k++) {
+        if (!r.has[k]) {
+            continue;
+        }
+        int64_t o = object_for(r.hash[k]);
+        if (o < 0) {
+            SAY("init: the image of the root's ");
+            put_str(root_keys[k]);
+            SAY(" is not in the image cache\n");
+            cell_exit(1);
+        }
+        images[k].present = 1;
+        images[k].mem = objects[o].mem;
+        images[k].size = objects[o].size;
+        memcpy(images[k].path, root_labels[k], length(root_labels[k], 16) + 1);
+        object_label((uint32_t)o, root_labels[k]);
+        from[k] = (uint8_t)(o + 1);
+        image_count++;
+        memcpy(words + n, root_keys[k], length(root_keys[k], 16));
+        n += length(root_keys[k], 16);
+        words[n++] = (char)('0' + k);
+        words[n++] = ' ';
+    }
+    SAY("init: a root from slot ");
+    put_u64(root_slot);
+    SAY(": its images from the cache\n");
+}
+
+/* The boot space's slots, mapped: NULL when the map is refused. */
+static uint8_t* slots_map(void) {
+    if (slots == NULL) {
+        slots = cell_space_map(boot_space, 0, SYS_BOOT_SLOTS);
+    }
+    return slots;
+}
+
+static struct sys_boot_slot* slot_at(uint32_t k) {
+    return (struct sys_boot_slot*)(slots + (uint64_t)k * SYS_BLOCK_SIZE);
+}
+
+/* Whether slot k's header says it holds a root; sv checks the rest. */
+static int slot_root(uint32_t k) {
+    const struct sys_boot_slot* s = slot_at(k);
+    return s->magic == SYS_BOOT_SLOT_MAGIC && s->version == SYS_BOOT_SLOT_VERSION
+        && s->state == SYS_BOOT_SLOT_ROOT && s->line_len < SYS_BOOT_PATH_MAX;
+}
+
+/* The boot space and the cache, committed with SYNC: 0, or the error. */
+static int64_t slots_commit(void) {
+    int64_t handles[2] = { boot_space, cell_store_handle() };
+    int64_t g = cell_commit(handles, 2, SYS_COMMIT_SYNC);
+    if (g >= 0) {
+        dirty = 0;
+    }
+    return g < 0 ? g : 0;
+}
+
+/* Every hash the slots name, their images' and their lines', for a
+ * collection: 0, or the map's refusal. */
+static int64_t slot_hashes_load(void) {
+    slot_hash_count = 0;
+    if (slots_map() == NULL) {
+        return SYS_E_FULL;
+    }
+    for (uint32_t k = 0; k < SYS_BOOT_SLOTS; k++) {
+        if (!slot_root(k)) {
+            continue;
+        }
+        const struct sys_boot_slot* s = slot_at(k);
+        struct root_line            r;
+        memcpy(slot_hashes[slot_hash_count++], s->sv_hash, SHA256_SIZE);
+        memcpy(slot_hashes[slot_hash_count++], s->init_hash, SHA256_SIZE);
+        if (line_parse(s->line, s->line_len, &r) < 0) {
+            continue;
+        }
+        for (uint32_t i = 0; i < ROOT_ROLES; i++) {
+            if (r.has[i]) {
+                memcpy(slot_hashes[slot_hash_count++], r.hash[i], SHA256_SIZE);
+            }
+        }
+    }
+    return 0;
+}
+
+static int slot_named(const uint8_t hash[SHA256_SIZE]) {
+    for (uint32_t i = 0; i < slot_hash_count; i++) {
+        if (memcmp(slot_hashes[i], hash, SHA256_SIZE) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* A root's hash (cell/sys.h): over GRDNROOT, the version, the two image
+ * hashes and the line. */
+static void root_hash(const struct sys_boot_slot* s, uint8_t out[SHA256_SIZE]) {
+    uint64_t      magic = SYS_ROOT_MAGIC;
+    uint32_t      version = SYS_ROOT_VERSION;
+    struct sha256 h;
+    sha256_init(&h);
+    sha256_update(&h, &magic, sizeof magic);
+    sha256_update(&h, &version, sizeof version);
+    sha256_update(&h, s->sv_hash, SHA256_SIZE);
+    sha256_update(&h, s->init_hash, SHA256_SIZE);
+    sha256_update(&h, &s->line_len, sizeof s->line_len);
+    sha256_update(&h, s->line, s->line_len);
+    sha256_final(&h, out);
+}
+
+/* An image of the cache in read transaction t: its bytes at *bytes, valid
+ * until t ends, checked against hash and against max; the size, or
+ * INIT_E_NOIMAGE, INIT_E_TOOBIG, KV_E_CORRUPT (with *corrupt the hash, an
+ * entry to drop), or the store's error. */
+static int64_t stage_image(
+    struct kv*      s,
+    int64_t         t,
+    const uint8_t   hash[SHA256_SIZE],
+    uint64_t        max,
+    const uint8_t** bytes,
+    const uint8_t** corrupt) {
+    uint8_t        key[IMAGE_KEY];
+    const uint8_t* value;
+    image_key(key, hash);
+    int64_t n = kv_get(s, t, key, IMAGE_KEY, &value);
+    int64_t size = n == KV_E_NOTFOUND ? INIT_E_NOIMAGE : n < 0 ? n : entry_size(value, n);
+    if (size == KV_E_CORRUPT) {
+        *corrupt = hash;
+    }
+    if (size < 0) {
+        return size;
+    }
+    if ((uint64_t)size > max) {
+        return INIT_E_TOOBIG;
+    }
+    uint8_t got[SHA256_SIZE];
+    *bytes = value + sizeof(struct image_entry);
+    sha256(*bytes, (uint64_t)size, got);
+    if (memcmp(got, hash, SHA256_SIZE) != 0) {
+        *corrupt = hash;
+        return KV_E_CORRUPT;
+    }
+    return size;
+}
+
+/* STAGE's checks and the trial slot written, in read transaction t: 0 with
+ * the root's hash, or the refusal with the slot untouched. */
+static int64_t stage_write(
+    struct kv*                 s,
+    int64_t                    t,
+    const struct init_request* q,
+    const struct root_line*    r,
+    uint8_t                    root[SHA256_SIZE],
+    const uint8_t**            corrupt) {
+    for (uint32_t k = 0; k < ROOT_ROLES; k++) {
+        uint8_t        key[IMAGE_KEY];
+        const uint8_t* value;
+        image_key(key, r->hash[k]);
+        int64_t n = r->has[k] ? kv_get(s, t, key, IMAGE_KEY, &value) : 0;
+        if (n < 0) {
+            return n == KV_E_NOTFOUND ? INIT_E_NOIMAGE : n;
+        }
+    }
+    const uint8_t* sv;
+    const uint8_t* in;
+    int64_t        sv_size = stage_image(s, t, q->hash, SYS_BOOT_SLOT_SV_MAX, &sv, corrupt);
+    int64_t        init_size =
+        sv_size < 0 ? sv_size
+                    : stage_image(s, t, q->init_hash, SYS_BOOT_SLOT_INIT_MAX, &in, corrupt);
+    if (init_size < 0) {
+        return init_size;
+    }
+    uint8_t* b = slots + (uint64_t)SYS_BOOT_SLOT_TRIAL * SYS_BLOCK_SIZE;
+    memcpy(slot_save, b, SYS_BLOCK_SIZE);
+    memset(b, 0, SYS_BLOCK_SIZE);
+    memcpy(b + SYS_BOOT_SLOT_SV, sv, (uint64_t)sv_size);
+    memcpy(b + SYS_BOOT_SLOT_INIT, in, (uint64_t)init_size);
+    struct sys_boot_slot h;
+    memset(&h, 0, sizeof h);
+    h.magic = SYS_BOOT_SLOT_MAGIC;
+    h.version = SYS_BOOT_SLOT_VERSION;
+    h.state = SYS_BOOT_SLOT_ROOT;
+    h.line_len = (uint32_t)length(q->name, SYS_BOOT_PATH_MAX - 1);
+    h.sv_size = (uint64_t)sv_size;
+    h.init_size = (uint64_t)init_size;
+    memcpy(h.sv_hash, q->hash, SHA256_SIZE);
+    memcpy(h.init_hash, q->init_hash, SHA256_SIZE);
+    memcpy(h.line, q->name, h.line_len);
+    root_hash(&h, h.root);
+    memcpy(root, h.root, SHA256_SIZE);
+    memcpy(b, &h, sizeof h);
+    return 0;
+}
+
+/* STAGE: the line checked, every image it names, the sv and init in the
+ * cache, the two images within their regions, the trial slot written and
+ * committed with the cache, SYNC. 0 and the root's hash, or the refusal
+ * with the slot as it was. */
+static int64_t stage(const struct init_request* q, uint8_t root[SHA256_SIZE]) {
+    struct root_line r;
+    uint64_t         len = length(q->name, sizeof q->name);
+    if (len >= SYS_BOOT_PATH_MAX || line_parse(q->name, len, &r) < 0) {
+        return SYS_E_INVALID;
+    }
+    int64_t made = listing_make(); /* the reply's listing: made before anything changes */
+    if (made < 0 || slots_map() == NULL) {
+        return made < 0 ? made : SYS_E_FULL;
+    }
+    struct kv* s = cell_store();
+    int64_t    t = kv_begin_read(s, 0);
+    if (t < 0) {
+        return t;
+    }
+    const uint8_t* corrupt = NULL;
+    int64_t        res = stage_write(s, t, q, &r, root, &corrupt);
+    (void)kv_end_read(s, t);
+    if (corrupt != NULL) {
+        entry_drop(corrupt);
+    }
+    if (res < 0) {
+        return res;
+    }
+    res = slots_commit();
+    if (res < 0) {
+        memcpy(slots + (uint64_t)SYS_BOOT_SLOT_TRIAL * SYS_BLOCK_SIZE, slot_save, SYS_BLOCK_SIZE);
+    }
+    return res;
+}
+
+/* ACTIVATE: the slot holding root, trial, good or current, copied to
+ * current with no attempts and committed: 0, or the refusal with current
+ * as it was. The caller restarts the run. */
+static int64_t activate(const uint8_t root[SHA256_SIZE]) {
+    static const uint32_t order[SYS_BOOT_SLOTS] = {
+        SYS_BOOT_SLOT_TRIAL,
+        SYS_BOOT_SLOT_GOOD,
+        SYS_BOOT_SLOT_CURRENT,
+    };
+    if (slots_map() == NULL) {
+        return SYS_E_FULL;
+    }
+    int64_t k = -1;
+    for (uint32_t i = 0; k < 0 && i < SYS_BOOT_SLOTS; i++) {
+        if (slot_root(order[i]) && memcmp(slot_at(order[i])->root, root, SHA256_SIZE) == 0) {
+            k = order[i];
+        }
+    }
+    if (k < 0) {
+        return INIT_E_NOIMAGE;
+    }
+    uint8_t* current = (uint8_t*)slot_at(SYS_BOOT_SLOT_CURRENT);
+    memcpy(slot_save, current, SYS_BLOCK_SIZE);
+    if (k != SYS_BOOT_SLOT_CURRENT) {
+        memcpy(current, slot_at((uint32_t)k), SYS_BLOCK_SIZE);
+    }
+    slot_at(SYS_BOOT_SLOT_CURRENT)->attempts = 0;
+    int64_t res = slots_commit();
+    if (res < 0) {
+        memcpy(current, slot_save, SYS_BLOCK_SIZE);
+    }
+    return res;
+}
+
+/* GOOD: current copied to good, both with no attempts, committed: 0, or
+ * the refusal with both as they were; SYS_E_INVALID unless this run was
+ * booted from current. */
+static int64_t good(void) {
+    if (!root_boot || root_slot != SYS_BOOT_SLOT_CURRENT) {
+        return SYS_E_INVALID;
+    }
+    if (slots_map() == NULL) {
+        return SYS_E_FULL;
+    }
+    if (!slot_root(SYS_BOOT_SLOT_CURRENT)) {
+        return SYS_E_INVALID;
+    }
+    struct sys_boot_slot* current = slot_at(SYS_BOOT_SLOT_CURRENT);
+    uint8_t*              g = (uint8_t*)slot_at(SYS_BOOT_SLOT_GOOD);
+    uint32_t              attempts = current->attempts;
+    memcpy(slot_save, g, SYS_BLOCK_SIZE);
+    memcpy(g, current, SYS_BLOCK_SIZE);
+    slot_at(SYS_BOOT_SLOT_GOOD)->attempts = 0;
+    current->attempts = 0;
+    int64_t res = slots_commit();
+    if (res < 0) {
+        memcpy(g, slot_save, SYS_BLOCK_SIZE);
+        current->attempts = attempts;
+    }
+    return res;
+}
+
+/* ROOTS: the slots' headers into the listing, with the slot this run was
+ * booted from: SYS_BOOT_SLOTS, or the error. */
+static int64_t roots_request(void) {
+    int64_t made = listing_make();
+    if (made < 0 || slots_map() == NULL) {
+        return made < 0 ? made : SYS_E_FULL;
+    }
+    struct init_roots l;
+    memset(&l, 0, sizeof l);
+    l.booted = root_boot ? root_slot : INIT_ROOTS_TEST;
+    for (uint32_t k = 0; k < SYS_BOOT_SLOTS; k++) {
+        memcpy(&l.slots[k], slot_at(k), sizeof l.slots[k]);
+    }
+    memcpy(listing, &l, sizeof l);
+    return SYS_BOOT_SLOTS;
+}
+
 /* ---- Running ----------------------------------------------------------- */
 
 /* The reply to a request of the gateway's, with the listing's READ clone
@@ -1330,7 +1745,8 @@ static void reply(uint32_t kind, int64_t result, const uint8_t* hash) {
     if (hash != NULL) {
         memcpy(r.hash, hash, SHA256_SIZE);
     }
-    int carry = kind == INIT_IMAGES && result >= 0 && listing_clone != 0;
+    int carry = (kind == INIT_IMAGES || kind == INIT_ROOTS || kind == INIT_STAGE) && result >= 0
+             && listing_clone != 0;
     if (requests == 0) {
         return;
     }
@@ -1543,12 +1959,13 @@ static int64_t start_request(const struct init_request* q, int* later) {
 static int request_fields(const struct init_request* q) {
     static const uint8_t zero[sizeof q->name];
     uint32_t             k = q->kind;
-    int                  uses_name = k == INIT_START || k == INIT_PIN || k == INIT_UNPIN;
-    int                  uses_hash = k == INIT_START || k == INIT_PIN;
-    uint64_t             n = uses_name ? length(q->name, sizeof q->name) : 0;
+    int      uses_name = k == INIT_START || k == INIT_PIN || k == INIT_UNPIN || k == INIT_STAGE;
+    int      uses_hash = k == INIT_START || k == INIT_PIN || k == INIT_STAGE || k == INIT_ACTIVATE;
+    uint64_t n = uses_name ? length(q->name, sizeof q->name) : 0;
     return (k == INIT_START || q->flags == 0) && (k == INIT_STOP || q->cell == 0)
         && (k == INIT_PUSH || q->size == 0)
         && (uses_hash || memcmp(q->hash, zero, sizeof q->hash) == 0)
+        && (k == INIT_STAGE || memcmp(q->init_hash, zero, sizeof q->init_hash) == 0)
         && (n == sizeof q->name || memcmp(q->name + n, zero, sizeof q->name - n) == 0);
 }
 
@@ -1593,7 +2010,22 @@ static void request(const struct sys_event* e) {
         case INIT_UNPIN:   result = pin_request(&q); break;
         case INIT_IMAGES:  result = images_request(); break;
         case INIT_COLLECT: result = collect(); break;
-        default:           break;
+        case INIT_STAGE:   result = stage(&q, hash); break;
+        case INIT_ACTIVATE:
+            result = activate(q.hash);
+            if (result == 0) { /* the reply, then the restart: the run's end by design */
+                reply(q.kind, 0, NULL);
+                SAY("init: a root is current: the run restarts\n");
+                hcall(SYS_OP_HALT, (uint64_t)system_, SYS_HALT_RESTART, 0, 0, 0, 0);
+                fail("HALT returned");
+            }
+            break;
+        case INIT_GOOD:  result = good(); break;
+        case INIT_ROOTS: result = roots_request(); break;
+        default:         break;
+    }
+    if (q.kind == INIT_STAGE && result == 0 && roots_request() < 0) {
+        fail("bug: the roots after a stage"); /* the listing and the map were made before it */
     }
     held = NULL;
     if (result < 0 && collected_held && (q.kind == INIT_PIN || q.kind == INIT_PUSH)) {
@@ -1610,7 +2042,7 @@ static void request(const struct sys_event* e) {
         }
     }
     if (!later) {
-        reply(q.kind, result, q.kind == INIT_PUSH ? hash : NULL);
+        reply(q.kind, result, q.kind == INIT_PUSH || q.kind == INIT_STAGE ? hash : NULL);
     }
 }
 
@@ -1620,6 +2052,9 @@ void cell_main(const struct sys_boot_info* boot) {
         fail("no boot endpoint: run with first=<this cell>");
     }
     read_boot();
+    if (root_boot) {
+        root_images();
+    }
     roles();
     system_labels();
     wire();

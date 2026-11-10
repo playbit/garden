@@ -44,6 +44,14 @@ struct agent_header {
 #define AGENT_IMAGES \
     14 /* no payload: an IMAGE per entry, a PINNED per pin, then DONE with the count of images */
 #define AGENT_COLLECT 15 /* no payload: DONE with the count of entries deleted */
+/* The boot space (docs/store.md, "The boot space"), each asked of init. */
+#define AGENT_STAGE 16    /* a struct agent_stage: a ROOT, the trial slot as staged, then */
+                          /* DONE, 0, or INIT_E_NOIMAGE, INIT_E_TOOBIG, SYS_E_INVALID */
+#define AGENT_ACTIVATE 17 /* a root's hash, 32 bytes: DONE 0, and the run restarts, which */
+                          /* may end it before the DONE goes out; or INIT_E_NOIMAGE */
+#define AGENT_GOOD 18     /* no payload: DONE, 0, or SYS_E_INVALID when the run was not */
+                          /* booted from current */
+#define AGENT_ROOTS 19    /* no payload: a ROOT per slot, then DONE with their count */
 
 /* From the gateway. */
 #define AGENT_PONG        101 /* the ping's 8 bytes */
@@ -57,6 +65,7 @@ struct agent_header {
 #define AGENT_SPACE       109 /* a struct sys_inspect_space */
 #define AGENT_IMAGE       110 /* a struct agent_image */
 #define AGENT_PINNED      111 /* a struct agent_pin */
+#define AGENT_ROOT        112 /* a struct agent_root */
 
 struct agent_start {
     uint8_t  hash[32];
@@ -76,6 +85,19 @@ struct agent_image {
     uint64_t size;  /* the image's bytes */
     uint32_t pins;  /* pins naming it; 0 in a PUSH's answer */
     uint32_t cells; /* cells running that init started from it; 0 in a PUSH's answer */
+};
+
+struct agent_stage {
+    uint8_t sv[32];                  /* the sv image's hash */
+    uint8_t init[32];                /* init's image's hash */
+    char    line[SYS_BOOT_PATH_MAX]; /* the root's line (cell/init.h), NUL-terminated */
+};
+
+/* A slot of the boot space without its images. */
+struct agent_root {
+    uint32_t             slot;   /* SYS_BOOT_SLOT_* */
+    uint32_t             booted; /* 1: this run was booted from it */
+    struct sys_boot_slot header; /* as the slot holds it */
 };
 
 struct agent_exited {
@@ -103,5 +125,7 @@ struct agent_error {
 _Static_assert(sizeof(struct agent_start) == 272, "a START is 272 bytes");
 _Static_assert(sizeof(struct agent_pin) == 280, "a pin is 280 bytes");
 _Static_assert(sizeof(struct agent_image) == 48, "an IMAGE is 48 bytes");
+_Static_assert(sizeof(struct agent_stage) == 296, "a STAGE is 296 bytes");
+_Static_assert(sizeof(struct agent_root) == 496, "a ROOT is 496 bytes");
 
 #endif /* CELL_AGENT_H */

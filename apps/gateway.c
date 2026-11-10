@@ -3,11 +3,12 @@
  * with WRITE and a Channel to init, all from messages init sends on its
  * boot endpoint, and serves the records that come over the port: a PING
  * is answered with a PONG, INPUT records go to the Input, the image
- * cache's records (PUSH, START by hash, PIN, UNPIN, IMAGES, COLLECT) and a
- * STOP are asked of init, a HALT asks init to end the run (cell/init.h),
+ * cache's records (PUSH, START by hash, PIN, UNPIN, IMAGES, COLLECT), the
+ * boot space's (STAGE, ACTIVATE, GOOD, ROOTS) and a STOP are asked of
+ * init, a HALT asks init to end the run (cell/init.h),
  * anything else is an ERROR; a cell's end comes back unasked as EXITED. A
  * PUSH's image goes to init in the gateway's transfer object, and an
- * IMAGES listing comes back in init's, each made once and mapped once per
+ * IMAGES or ROOTS listing comes back in init's, each made once and mapped once per
  * side for the run (cell/init.h). The gateway takes the port's
  * messages by pull (docs/mailbox.md 4), one credit at a time and only
  * from its main loop, so that while a request waits for init's reply the
@@ -243,7 +244,8 @@ static int64_t ask_init(const struct init_request* q, int64_t cap, struct init_r
                 fail("a reply from init that is not cell/init.h's");
             }
             memcpy(r, e->payload, sizeof *r);
-            if (e->ncaps == 1 && q->kind == INIT_IMAGES && listing == NULL) {
+            int lists = q->kind == INIT_IMAGES || q->kind == INIT_ROOTS || q->kind == INIT_STAGE;
+            if (e->ncaps == 1 && lists && listing == NULL) {
                 adopt_listing((int64_t)e->caps[0]);
             } else if (e->ncaps == 1 && cell_cap_drop((int64_t)e->caps[0]) != 0) {
                 fail("CAP_DROP");
@@ -353,6 +355,69 @@ static void images(void) {
     done(AGENT_IMAGES, result);
 }
 
+/* The slots in init's listing (struct init_roots) as ROOT records: every
+ * one, or the trial alone after a STAGE. The result, or SYS_E_INVALID when
+ * there is no listing or it does not match the reply. */
+static int64_t roots_send(int64_t result, int trial_only) {
+    if (result < 0) {
+        return result;
+    }
+    struct init_roots l;
+    if (listing == NULL) {
+        SAY("gateway: init's listing is missing, refused\n");
+        return SYS_E_INVALID;
+    }
+    memcpy(&l, listing, sizeof l);
+    if (l.booted > INIT_ROOTS_TEST || (!trial_only && result != SYS_BOOT_SLOTS)) {
+        SAY("gateway: init's roots do not match its reply, refused\n");
+        return SYS_E_INVALID;
+    }
+    for (uint32_t k = trial_only ? SYS_BOOT_SLOT_TRIAL : 0; k < SYS_BOOT_SLOTS; k++) {
+        struct agent_root a;
+        memset(&a, 0, sizeof a);
+        a.slot = k;
+        a.booted = l.booted == k;
+        memcpy(&a.header, &l.slots[k], sizeof a.header);
+        send(AGENT_ROOT, &a, sizeof a);
+    }
+    return result;
+}
+
+/* The boot space's records, their sizes checked by the caller: STAGE with
+ * its line's NUL inside its field, ACTIVATE, GOOD, ROOTS; then DONE. */
+static void boot_ask(const struct agent_header* h, const uint8_t* payload) {
+    struct init_request q;
+    struct init_reply   r;
+    memset(&q, 0, sizeof q);
+    if (h->type == AGENT_STAGE) {
+        struct agent_stage a;
+        memcpy(&a, payload, sizeof a);
+        uint64_t n = 0;
+        while (n < sizeof a.line && a.line[n] != 0) { /* Bound: the line */
+            n++;
+        }
+        if (n == sizeof a.line) {
+            done(h->type, SYS_E_INVALID);
+            return;
+        }
+        q.kind = INIT_STAGE;
+        memcpy(q.hash, a.sv, sizeof q.hash);
+        memcpy(q.init_hash, a.init, sizeof q.init_hash);
+        memcpy(q.name, a.line, n);
+        done(h->type, roots_send(ask_init(&q, 0, &r), 1));
+        return;
+    }
+    q.kind = h->type == AGENT_ACTIVATE ? INIT_ACTIVATE
+           : h->type == AGENT_GOOD
+               ? INIT_GOOD
+               : INIT_ROOTS;
+    if (h->type == AGENT_ACTIVATE) {
+        memcpy(q.hash, payload, sizeof q.hash);
+    }
+    int64_t result = ask_init(&q, 0, &r);
+    done(h->type, h->type == AGENT_ROOTS ? roots_send(result, 0) : result);
+}
+
 /* START, PIN and UNPIN: the payload checked and asked of init, then DONE. */
 static void cache_ask(const struct agent_header* h, const uint8_t* payload) {
     struct init_request q;
@@ -390,7 +455,8 @@ static void cache_ask(const struct agent_header* h, const uint8_t* payload) {
     done(h->type, ask_init(&q, 0, &r)); /* init refuses an empty name */
 }
 
-/* The image cache's records, their sizes checked: 1 when h is one. */
+/* The image cache's and the boot space's records, their sizes checked: 1
+ * when h is one. */
 static int cache_record(const struct agent_header* h, const uint8_t* payload) {
     uint32_t want =
         h->type == AGENT_START ? sizeof(struct agent_start)
@@ -399,13 +465,17 @@ static int cache_record(const struct agent_header* h, const uint8_t* payload) {
             : 0;
     int ok = 0;
     switch (h->type) {
-        case AGENT_PUSH:    ok = h->size != 0; break;
+        case AGENT_PUSH:     ok = h->size != 0; break;
         case AGENT_START:
-        case AGENT_PIN:     ok = h->size == want; break;
-        case AGENT_UNPIN:   ok = h->size != 0 && h->size <= INIT_PIN_NAME_MAX; break;
+        case AGENT_PIN:      ok = h->size == want; break;
+        case AGENT_UNPIN:    ok = h->size != 0 && h->size <= INIT_PIN_NAME_MAX; break;
         case AGENT_IMAGES:
-        case AGENT_COLLECT: ok = h->size == 0; break;
-        default:            return 0;
+        case AGENT_COLLECT:
+        case AGENT_GOOD:
+        case AGENT_ROOTS:    ok = h->size == 0; break;
+        case AGENT_STAGE:    ok = h->size == sizeof(struct agent_stage); break;
+        case AGENT_ACTIVATE: ok = h->size == SHA256_SIZE; break;
+        default:             return 0;
     }
     if (!ok) {
         error(h, AGENT_E_SIZE);
@@ -418,6 +488,8 @@ static int cache_record(const struct agent_header* h, const uint8_t* payload) {
         images();
     } else if (h->type == AGENT_COLLECT) {
         done(AGENT_COLLECT, ask(INIT_COLLECT, 0));
+    } else if (h->type >= AGENT_STAGE && h->type <= AGENT_ROOTS) {
+        boot_ask(h, payload);
     } else {
         cache_ask(h, payload);
     }
