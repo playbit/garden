@@ -277,17 +277,18 @@ anywhere: no packages, no init system, no shell inside the image.
   1, then 2; two of them in one boot share the heap and count on; with
   `fork=1` before the images the second runs on a copy-on-write fork and
   both print the same), `apps/uncommitted` (one increment committed, a
-  second not: the next boot is one ahead, not two), `apps/header` (27
+  second not: the next boot is one ahead, not two), `apps/header` (29
   heap headers, each written into its own heap and a child spawned onto
-  it: the eight that are a heap's, whole or part-written, are completed
-  and the child runs; the nineteen that are not end the child with a
-  fault record each and are left as written; nothing committed),
+  it: the nine that are a heap's, whole or part-written, are completed
+  and the child runs; the twenty that are not end the child with a
+  fault record each and are left as written; nothing committed; alone
+  and without `fork=`),
   `apps/share` (two
-  to eight of it at once on one new heap, with `incognito=1` since its
-  commits are real: the cells look for the root together, one records it
-  and the others get it back; each allocates 3,000 tagged pieces while
-  the others do and commit, and finds every tag intact and the root the
-  one it was given), `apps/race` with
+  of it at once on one new heap, or up to eight, with `incognito=1` since
+  its commits are real: the cells look for the root together, one records
+  it and the others get it back; each allocates 3,000 tagged pieces while
+  the others do and commit, and finds every tag intact, the root the
+  one it was given and recorded by no two cells), `apps/race` with
   `apps/writer` (20 commits of 32 blocks with `SYNC` while the other
   cell fills them on another core; `apps/race` alone on the next boot
   verifies every revision, docs/m3.md 6), `apps/stack` (two data stacks:

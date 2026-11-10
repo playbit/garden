@@ -2,12 +2,17 @@
  * (cell/heap.c, cell_heap_init; docs/store.md, "The heap header"). A table
  * of headers, each written by this cell into its own heap, then a child
  * of this image is spawned onto it: it shares the heap, and the runtime
- * checks and completes the header before the child's cell_main. The
- * parent then reads the header back. One that is a heap's, whole or still
- * being written, must be completed and the child run; one that is not must
- * be as it was written, the child ended by the runtime's assertion with a
- * fault record on the console, 19 of them in a run. Nothing is committed,
- * so the store never sees these headers. */
+ * checks and completes the header before the child's cell_main. The child
+ * is given the SEND end of a Channel: one that runs sends a byte, and the
+ * Channel closes when the child is gone, however it went. The parent then
+ * reads the header back. A header that is a heap's, whole or still being
+ * written, must be completed and the child run; one that is not must be
+ * as it was written and the child not run, ended by the runtime's
+ * assertion with a fault record on the console, 20 of them in a run.
+ * Nothing is committed, so the store never sees these headers. It runs
+ * as the one cell of its image and without fork=: a child is spawned onto
+ * the image's heap, which then has to be the parent's own and no other
+ * parent's. */
 #include "cell/cell.h"
 
 #define SAY(s) cell_write(s, sizeof s - 1)
@@ -19,7 +24,7 @@ static volatile uint64_t* const hdr = (volatile uint64_t*)SYS_HEAP_VA;
 struct test {
     const char* name;
     uint64_t    w[8];
-    uint64_t    entry; /* 1: the child exits at once; 2: allocates 16 bytes and records them */
+    uint64_t    entry; /* 1: the child says it ran; 2: first allocates 16 bytes and records them */
     uint64_t
         after[4]; /* for an accepted header: magic, version, used, root when the child is done */
     int accept;
@@ -35,6 +40,7 @@ static const struct test tests[] = {
     { "whole, root 64 used 96", { MAGIC, 1, 96, 64 }, 1, { MAGIC, 1, 96, 64 }, 1 },
     { "whole, used at the block's end", { MAGIC, 1, BLOCK, 64 }, 1, { MAGIC, 1, BLOCK, 64 }, 1 },
     { "whole, root the last below used", { MAGIC, 1, 96, 80 }, 1, { MAGIC, 1, 96, 80 }, 1 },
+    { "whole, root not at a multiple of 16", { MAGIC, 1, 96, 72 }, 1, { MAGIC, 1, 96, 72 }, 1 },
     /* headers that are no heap of this version */
     { "no magic, version set", { 0, 1 }, 1, { 0 }, 0 },
     { "no magic, used set", { 0, 0, 64 }, 1, { 0 }, 0 },
@@ -51,6 +57,7 @@ static const struct test tests[] = {
     { "used past the block", { MAGIC, 1, BLOCK + 16 }, 1, { 0 }, 0 },
     { "root at used", { MAGIC, 1, 96, 96 }, 1, { 0 }, 0 },
     { "root below 64", { MAGIC, 1, 96, 32 }, 1, { 0 }, 0 },
+    { "root in the reserved words", { MAGIC, 1, 96, 56 }, 1, { 0 }, 0 },
     { "zeros and reserved[0]", { 0, 0, 0, 0, 1 }, 1, { 0 }, 0 },
     { "magic and reserved[1]", { MAGIC, 0, 0, 0, 0, 1 }, 1, { 0 }, 0 },
     { "whole and reserved[2]", { MAGIC, 1, 96, 64, 0, 0, 1 }, 1, { 0 }, 0 },
@@ -86,21 +93,49 @@ static void put_str(const char* s) {
     cell_write(s, n);
 }
 
-/* Long enough for a child to start and end. */
-static void settle(uint64_t ms) {
-    uint64_t t0 = cell_ticks();
-    uint64_t ticks = cell_ticks_per_second() / 1000 * ms;
-    while (cell_ticks() - t0 < ticks) {}
+/* Entries 1 and 2, the children: the runtime's init accepted the header
+ * before this ran. The first message brought the SEND end; entry 2 also
+ * allocates and records a root. */
+static void child(uint64_t entry) {
+    const struct sys_event* e = cell_event_wait();
+    cell_assert(e->kind == SYS_EVENT_MESSAGE && e->ncaps == 1);
+    int64_t out = (int64_t)e->caps[0];
+    cell_event_done();
+    if (entry == 2) {
+        void* p = cell_palloc(8);
+        cell_assert(cell_set_root(p) == p && cell_root() == p);
+    }
+    cell_assert(cell_msg_send(out, "", 1, NULL, 0, 0) == 0);
+    cell_exit(0);
+}
+
+/* Spawns a child of that entry onto the heap as it is and waits until it
+ * is gone. Returns 1 when its cell_main ran. */
+static int spawn(uint64_t entry) {
+    int64_t s;
+    int64_t r = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &s);
+    cell_assert(r > 0 && s > 0);
+    int64_t cell = cell_spawn(entry, NULL, 0, &s, 1); /* the SEND end goes with the first message */
+    cell_assert(cell > 0);
+    cell_msg_recv(r, 2);
+    int ran = 0;
+    for (;;) { /* a byte if the child ran, then CLOSED when its SEND end went with it */
+        const struct sys_event* e = cell_event_wait();
+        int                     closed = e->kind == SYS_EVENT_CLOSED;
+        cell_assert(e->endpoint == (uint64_t)r && (closed || e->kind == SYS_EVENT_MESSAGE));
+        ran |= !closed;
+        cell_event_done();
+        if (closed) {
+            break;
+        }
+    }
+    cell_assert(cell_cap_drop(cell) == 0 && cell_cap_drop(r) == 0);
+    return ran;
 }
 
 void cell_main(const struct sys_boot_info* boot) {
-    if (boot->entry == 1) {
-        cell_exit(0); /* the runtime's init ran before this and accepted the header */
-    }
-    if (boot->entry == 2) {
-        void* p = cell_palloc(8);
-        cell_assert(cell_set_root(p) == p && cell_root() == p);
-        cell_exit(0);
+    if (boot->entry != 0) {
+        child(boot->entry);
     }
     uint32_t wrong = 0;
     for (uint32_t t = 0; t < sizeof tests / sizeof tests[0]; t++) {
@@ -113,9 +148,7 @@ void cell_main(const struct sys_boot_info* boot) {
         SAY(" (");
         put_str(c->name);
         put_str(c->accept ? "): a child must run\n" : "): a child must be refused\n");
-        int64_t child = cell_spawn(c->entry, NULL, 0, NULL, 0);
-        cell_assert(child > 0);
-        settle(80);
+        int      ran = spawn(c->entry);
         uint64_t got[8];
         int      same = 1;
         for (uint32_t i = 0; i < 8; i++) {
@@ -129,9 +162,11 @@ void cell_main(const struct sys_boot_info* boot) {
         } else {
             ok = same;
         }
+        ok &= ran == c->accept;
         SAY("header: case ");
         put_u64(t);
-        put_str(ok ? ": ok, header " : ": WRONG, header ");
+        put_str(ok ? ": ok, the child " : ": WRONG, the child ");
+        put_str(ran ? "ran, header " : "did not run, header ");
         put_str(same ? "as installed:" : "changed to:");
         for (uint32_t i = 0; i < 8; i++) {
             SAY(" ");
@@ -139,7 +174,6 @@ void cell_main(const struct sys_boot_info* boot) {
         }
         SAY("\n");
         wrong += !ok;
-        (void)cell_cap_drop(child);
     }
     /* Leave a heap behind, whatever the last case was. */
     hdr[0] = MAGIC;

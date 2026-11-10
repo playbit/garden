@@ -1,19 +1,20 @@
 /* apps/share: cells of one image on one heap at once (docs/m2.md 4, "The
- * header under two cells"). Run two to eight of it on a new heap:
- * ./run.sh incognito=1 _build/apps/share.bin _build/apps/share.bin. The
- * cells wait for the same tick of the host's clock and then look for the
- * root record together, so that several find none and each record one:
- * the first is the heap's and the others get it back. Most runs race
- * so; a cell that comes late finds the root there, and now and then all
- * but one do. Each then takes a
- * number from it, allocates 3,000 pieces of 16 to 48 bytes, tags every
- * word with a tag of its own and commits the heap every 40 pieces, which
- * closes every cell's windows under the others' allocations. At the end
- * it checks that its tags are all there, no word another cell's, and that
- * the root is the record it was given. incognito=1 because the commits are real: without
- * it the next boots go on in the same heap, which fills after three runs
- * of four, and the app then says so and exits until the store image is
- * deleted. */
+ * header under two cells"). Run two of it on a new heap:
+ * ./run.sh incognito=1 _build/apps/share.bin _build/apps/share.bin. Up to
+ * eight run too, but they start one after another, so that fewer of them
+ * meet in the header and at the root. The cells wait for the same tick of
+ * the host's clock and then look for the root record together, so that
+ * several find none and each record one: the first is the heap's and the
+ * others get it back. Most runs race so; a cell that comes late finds the
+ * root there, and now and then all but one do. Each then takes a number
+ * from it, allocates 3,000 pieces of 16 to 48 bytes, tags every word with
+ * a tag of its own and commits the heap every 40 pieces, which closes
+ * every cell's windows under the others' allocations. At the end it
+ * checks that its tags are all there, no word another cell's, that the
+ * root is the record it was given and that no two cells recorded it.
+ * incognito=1 because the commits are real: without it the next boots go
+ * on in the same heap, which fills after three runs of four, and the app
+ * then says so and exits until the store image is deleted. */
 #include "cell/cell.h"
 
 #define SAY(s) cell_write(s, sizeof s - 1)
@@ -25,7 +26,8 @@
 #define TICK_NS      SYS_U64(100000000) /* 100 ms: cells of a boot mostly start within one */
 
 struct shared {
-    uint64_t cells; /* numbers taken */
+    uint64_t cells;     /* numbers taken */
+    uint64_t recorders; /* cells that recorded this record as the root: never two */
 };
 
 static uint64_t* pieces[PIECES];
@@ -91,6 +93,9 @@ void cell_main(const struct sys_boot_info* boot) {
     } else {
         s = cell_set_root(mine);
     }
+    if (s == mine) { /* this cell's: no other was handed the same record, or it counts too */
+        (void)__atomic_add_fetch(&s->recorders, 1, __ATOMIC_SEQ_CST);
+    }
     /* The tags are not made from the number: the number is from the heap,
      * and two cells that were handed the same record take the same one.
      * The host's time is read for one cell at a time. */
@@ -116,4 +121,5 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     cell_assert(bad == 0);
     cell_assert(cell_root() == s);
+    cell_assert(__atomic_load_n(&s->recorders, __ATOMIC_SEQ_CST) <= 1);
 }
