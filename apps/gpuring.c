@@ -227,11 +227,13 @@ void cell_main(const struct sys_boot_info* boot) {
     while (gpu_load(&ring->hello.magic) != GPU_MAGIC) {
         hear();
     }
-    if (ring->hello.version != GPU_VERSION) {
+    if (ring->hello.version != GPU_VERSION || ring->hello.dawn != GPU_DAWN) {
         fail("a ring of another version");
     }
     SAY("gpuring: the ring is mapped and vzrun said hello, version ");
     put_u64(ring->hello.version);
+    SAY(", Dawn ");
+    put_u64(ring->hello.dawn);
     SAY("\n");
 
     round_trip(1, GPU_SPIN_NS);

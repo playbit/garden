@@ -1,0 +1,6 @@
+# The Dawn package vzrun links (docs/m7.md 2): where make fetches it and the
+# SHA-256 it must have. deps/dawn/build.sh makes a package and says how to
+# publish one; the address is of its bytes and what is published stays.
+# dawn-7895-1-aarch64-macos.tar.xz: Dawn at chromium/7895, package 1.
+url=https://blob.playbit.app/7fHW7RWsLGPRfhZYR7ZZahaeiKDSA2ZXAZyGpggTUpye
+sha256=616cc4a4479ef62a5e16f865241e4cd0d7d54d748741d2c654a75f483b0ef41f

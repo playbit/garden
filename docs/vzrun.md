@@ -306,3 +306,34 @@ are there (section 3) and in cell/gpu.h.
 - **A guest that never asks.** With `gpu=1` and no `gpu=<cell>` on
   `sv`'s line no setup record comes, and the thread waits in its read
   until `vzrun` ends.
+
+## 8) Dawn (M7)
+
+Added 2026-11-10 with docs/m7.md step A1, its second part; the design
+and the numbers are there (section 2).
+
+- **`vzrun` links Dawn**, the WebGPU implementation: two static
+  libraries from a package the `Makefile` fetches by the address and
+  SHA-256 in `deps/dawn/package`, with the system's libc++ and the
+  frameworks Metal, QuartzCore, IOSurface, IOKit, Foundation and Cocoa.
+  It is the one third-party code in the repository's programs
+  (docs/project.md decision 10), and it is here because the Mac's GPU
+  is: Dawn will own the Metal layer of the window.
+- **Two C++ files**, tools/vzrun/dawn.cc and dawn_selftest.cc, since
+  Dawn's wire server is a C++ class. Two, because Dawn native's C++
+  header and its wire client's define the same names. Swift imports
+  them, and gpuring.c, through tools/vzrun/bridge.h.
+- **The self-test.** `dawntest=metal` or `dawntest=null` runs, before
+  the VM starts, Dawn's wire server over a native instance on that
+  backend, driven through bytes by Dawn's own wire client: an adapter
+  and a device, a WGSL compute shader, a million numbers squared and
+  read back. On Metal every number is checked; the Null backend keeps
+  no contents, so there the test is that every answer came and the
+  device reported no error. An error the device reports fails the test
+  on either. The server makes no spontaneous callbacks: Dawn completes
+  its events when the test asks it to, and everything runs on one
+  thread. `dawntrace=<file>` writes the client's bytes, each flush after
+  its length: the reference for a client of our own. It needs
+  `dawntest=`, and a file that cannot be written fails the test.
+- **Not yet:** the ring is not served from Dawn. A stream that opens is
+  still answered `GPU_GONE_NO_SERVICE`.

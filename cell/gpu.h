@@ -40,9 +40,14 @@
 
 #include <stdint.h>
 
-#define GPU_MAGIC     0x55504747u /* "GGPU" */
-#define GPU_VERSION   1u          /* of this file's layout and frames */
-#define GPU_PIECE     0x200000u   /* 2 MiB: SYS_BLOCK_SIZE, a huge page of the guest */
+#define GPU_MAGIC   0x55504747u /* "GGPU" */
+#define GPU_VERSION 2u          /* of this file's layout and frames */
+/* The Dawn that vzrun links, chromium/<this>: the layouts of the wire's
+ * commands are that version's, so a client written against another has to
+ * refuse (docs/m7.md 2, 5). deps/dawn/build.sh pins the same number, and
+ * tools/vzrun/dawn.cc asserts that the package linked is it. */
+#define GPU_DAWN      7895u
+#define GPU_PIECE     0x200000u /* 2 MiB: SYS_BLOCK_SIZE, a huge page of the guest */
 #define GPU_PIECES    3u
 #define GPU_RING_SIZE (GPU_PIECES * GPU_PIECE)
 #define GPU_QUEUE     GPU_PIECE /* a power of two */
@@ -72,7 +77,8 @@ struct gpu_hello {
     uint32_t version; /* GPU_VERSION */
     uint32_t closed;  /* 0, or the GPU_GONE_* reason for which vzrun ended the */
                       /* ring's use: it takes and puts no further frame        */
-    uint32_t pad[13];
+    uint32_t dawn;    /* GPU_DAWN: the Dawn behind the ring */
+    uint32_t pad[12];
 };
 
 struct gpu_ring { /* at the start of piece 0 */

@@ -36,7 +36,10 @@ Everything at the foundation is ours: freestanding C and assembly, no libc, no
 third-party code. Interfaces are not code: Linux UAPI headers, the Arm
 Architecture Reference Manual and the KVM API document are fine to read and
 mirror. The toolchain (clang, lld, llvm-objcopy) is a build dependency, not
-part of the system.
+part of the system. One thing beside the foundation is not ours: Dawn, the
+WebGPU implementation, which `vzrun` links on the Mac as a prebuilt package
+(docs/project.md decisions 6 and 10; docs/m7.md 2). No line of it is in `sv`,
+in the cell runtime or in a cell, and none may be.
 
 Repository layout:
 
@@ -58,6 +61,8 @@ Makefile              builds everything, nothing else does
 docs/                 maintained documentation and measurements
 tools/                scripts and procedures; tools/agent-code-review.md is how a
                       change is reviewed
+deps/dawn/            the Dawn package vzrun links: build.sh makes one, package
+                      names the one make fetches (docs/m7.md 2)
 ```
 
 ## 2) Engineering principles (normative)
@@ -560,6 +565,12 @@ anywhere: no packages, no init system, no shell inside the image.
   cell, its answers taken, reads in the ring's header that it is closed. `sv`
   refuses `gpu=` without the port, and ends with a message when the ring's
   memory is not on huge pages (the kernel's line needs `thp_anon=2M:always`).
+  `vzrun` links Dawn (docs/m7.md 2) and does not serve the ring from it yet.
+  `dawntest=metal` or `dawntest=null` on `vzrun`'s line, in a boot by hand,
+  runs its self-test before the VM starts: Dawn's wire server driven
+  through bytes by Dawn's own client, an adapter and a device, a WGSL
+  compute shader over a million numbers and the result read back, with
+  the times; `dawntrace=<file>` writes the client's bytes.
   `peer=<cell>`
   has init give that cell, as its boot capability, the Channel to the peer port,
   a second console port that `vzrun` bridges to a socket (docs/kvts.md
@@ -729,7 +740,15 @@ can read in one sitting to a dependency.
     it), plus four host-only defines explained in the script. No patch to
     the kernel.
   - For the VZ runner and `garden` (`Makefile`): `swiftc`, `codesign` and,
-    for the runner's one C file, `clang` from the Xcode Command Line Tools.
+    for the runner's one C file and its two C++ files, `clang` and `clang++`
+    from the Xcode Command Line Tools; and `curl` and `shasum` from macOS,
+    with the network once, for the Dawn package the runner links: 2.9 MB
+    from the address in `deps/dawn/package`, checked against the SHA-256
+    beside it, unpacked under `_build/deps/` (docs/m7.md 2).
+  - For the Dawn package itself (`deps/dawn/build.sh`), run by hand and only
+    when the pinned Dawn changes, never by `make`: `cmake` and `ninja` from
+    Homebrew, `git` and `python3` from macOS, and the network for Dawn's
+    sources, 1.3 GB. It prints how to publish what it built.
   - Nothing else.
 - The cell runtime is compiled with `-mgeneral-regs-only`; apps may use SIMD.
 - Code that runs before the MMU is on is written in assembly or compiled with

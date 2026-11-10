@@ -284,14 +284,56 @@ _build/initramfs.cpio: _build/sv $(APP_BINS) _build/linux/gen_init_cpio Makefile
 # its time is the binary's. Ad-hoc signed with the virtualization
 # entitlement, without which the framework refuses.
 SWIFTC := command -v swiftc >/dev/null || { echo "Makefile: swiftc not found (xcode-select --install)" >&2; exit 1; }
-_build/vzrun: $(wildcard tools/vzrun/*.swift) tools/vzrun/gpuring.c tools/vzrun/gpuring.h cell/gpu.h tools/vzrun/Info.plist tools/vzrun.entitlements
+
+# vzrun links Dawn (docs/m7.md 2): a package of static libraries and headers
+# that deps/dawn/build.sh makes when the pinned Dawn changes. It is fetched
+# here, once, from the address in deps/dawn/package and checked against the
+# SHA-256 beside it, into a directory named by that sum, so that another
+# package is another directory and nothing is ever unpacked over a different
+# one. Nothing of Dawn's own build runs in this one. tools/vzrun/dawn.cc and
+# dawn_selftest.cc are the repository's only C++, since Dawn's wire server
+# is a C++ class; tools/vzrun/bridge.h is what Swift imports of them and of
+# gpuring.c.
+DAWN_URL := $(shell sed -n 's/^url=//p' deps/dawn/package)
+DAWN_SUM := $(shell sed -n 's/^sha256=//p' deps/dawn/package)
+DAWN := _build/deps/dawn-$(DAWN_SUM)
+DAWN_FRAMEWORKS := -framework Metal -framework QuartzCore -framework IOSurface -framework IOKit -framework Foundation -framework Cocoa
+# No prerequisite: the directory is named by the sum, so the target is new
+# exactly when the package is, and an edit of deps/dawn/package that leaves
+# the sum alone fetches nothing. package.ok is made last, so a fetch or an
+# unpack that was cut short is done again. curl gives up on a server that
+# does not answer in 20 s or a download that takes more than 5 minutes.
+$(DAWN)/package.ok:
+	@[ -n "$(DAWN_URL)" ] && [ -n "$(DAWN_SUM)" ] || { echo "Makefile: deps/dawn/package names no url= or no sha256=" >&2; exit 1; }
+	@echo "fetch $(DAWN_URL)"
+	@mkdir -p _build/deps
+	@curl -fsSL --connect-timeout 20 --max-time 300 -o _build/deps/dawn.part "$(DAWN_URL)" \
+	  || { echo "Makefile: cannot fetch the Dawn package (deps/dawn/package; docs/m7.md 2)" >&2; rm -f _build/deps/dawn.part; exit 1; }
+	@echo "$(DAWN_SUM)  _build/deps/dawn.part" | shasum -a 256 -c - >/dev/null \
+	  || { echo "Makefile: the Dawn package fetched is not the one deps/dawn/package names" >&2; rm -f _build/deps/dawn.part; exit 1; }
+	@mkdir -p $(DAWN)
+	@tar -xJf _build/deps/dawn.part -C $(DAWN)
+	@rm -f _build/deps/dawn.part
+	@touch $@
+
+# deps/dawn/package is vzrun's prerequisite, not the fetch's: when it names
+# another package, one fetched before or not, vzrun is linked again against
+# that one, three seconds and no download; package.ok's time alone would
+# leave a vzrun of the other package standing.
+_build/vzrun: $(wildcard tools/vzrun/*.swift) $(wildcard tools/vzrun/*.cc) $(wildcard tools/vzrun/*.h) tools/vzrun/gpuring.c cell/gpu.h tools/vzrun/Info.plist tools/vzrun.entitlements deps/dawn/package $(DAWN)/package.ok
 	@echo "build _build/vzrun.app"
 	@$(SWIFTC)
 	@mkdir -p _build/vzrun.app/Contents/MacOS
 	@cp tools/vzrun/Info.plist _build/vzrun.app/Contents/Info.plist
 	@mkdir -p _build/obj/vzrun
 	@xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -c tools/vzrun/gpuring.c -o _build/obj/vzrun/gpuring.o
-	@swiftc -O tools/vzrun/*.swift -import-objc-header tools/vzrun/gpuring.h _build/obj/vzrun/gpuring.o \
+	@for f in dawn dawn_selftest; do \
+	  xcrun clang++ -std=c++20 -O2 -fno-exceptions -fno-rtti -Wall -Wextra -Werror -I$(DAWN)/include -I. \
+	    -c tools/vzrun/$$f.cc -o _build/obj/vzrun/$$f.o || exit 1; \
+	done
+	@swiftc -O tools/vzrun/*.swift -import-objc-header tools/vzrun/bridge.h \
+	  _build/obj/vzrun/gpuring.o _build/obj/vzrun/dawn.o _build/obj/vzrun/dawn_selftest.o \
+	  $(DAWN)/lib/libdawn_wire.a $(DAWN)/lib/libwebgpu_dawn.a -lc++ $(DAWN_FRAMEWORKS) \
 	  -o _build/vzrun.app/Contents/MacOS/vzrun
 	@codesign --force --sign - --entitlements tools/vzrun.entitlements _build/vzrun.app
 	@ln -sfn vzrun.app/Contents/MacOS/vzrun $@

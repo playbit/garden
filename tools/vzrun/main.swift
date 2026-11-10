@@ -37,7 +37,10 @@
 // With gpu=1, a fourth port and a virtio device no driver in the guest
 // claims (gpuport.swift): sv writes on the port where the GPU ring is in
 // the guest's memory, vzrun maps it through the device and serves it
-// (docs/m7.md 3).
+// (docs/m7.md 3). With dawntest=metal or dawntest=null, before the VM
+// starts, vzrun drives the Dawn it links through its wire server with
+// Dawn's own client and prints what that took (dawn.cc; docs/m7.md 2);
+// dawntrace=<file> writes the client's bytes there.
 //
 // vzrun does not parse the console. Exit status: 0 when the guest powered
 // off; 1 for a usage or setup error; 2 when the VM stopped with an error;
@@ -64,9 +67,9 @@ func fail(_ message: String, status: Int32 = 1) -> Never {
 }
 
 let usage =
-    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [agent=<socket>] [peer=<socket>] [gpu=1] [pid=<file>]"
+    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [agent=<socket>] [peer=<socket>] [gpu=1] [dawntest=metal|null] [dawntrace=<file>] [pid=<file>]"
 let args = CommandLine.arguments
-if args.count < 6 || args.count > 15 {
+if args.count < 6 || args.count > 17 {
     fail(usage)
 }
 let kernelURL = URL(fileURLWithPath: args[1])
@@ -95,6 +98,8 @@ var agent: PortBridge? = nil
 var peerPath: String? = nil // the peer port's socket (docs/kvts.md 5)
 var peer: PortBridge? = nil
 var gpuPort: GPUPort? = nil // the GPU port and the ring's device, with gpu=1 (docs/m7.md 3)
+var dawnTest: Int32? = nil // dawntest=metal (0) or dawntest=null (1): Dawn's self-test before the VM starts (docs/m7.md 2)
+var dawnTrace: String? = nil // dawntrace=<file>: the bytes the self-test's client sends
 for arg in args.dropFirst(6) {
     if arg.hasPrefix("share=") {
         shareDir = String(arg.dropFirst("share=".count))
@@ -106,6 +111,10 @@ for arg in args.dropFirst(6) {
         peerPath = String(arg.dropFirst("peer=".count))
     } else if arg == "gpu=1" {
         gpuPort = GPUPort()
+    } else if arg == "dawntest=metal" || arg == "dawntest=null" {
+        dawnTest = arg == "dawntest=null" ? 1 : 0
+    } else if arg.hasPrefix("dawntrace=") {
+        dawnTrace = String(arg.dropFirst("dawntrace=".count))
     } else if arg == "background=1" {
         background = true
     } else if arg == "incognito=1" {
@@ -619,6 +628,12 @@ final class Delegate: NSObject, VZVirtualMachineDelegate {
 }
 let delegate = Delegate()
 let vm = VZVirtualMachine(configuration: config)
+if dawnTrace != nil && dawnTest == nil { fail("dawntrace= needs dawntest=metal or dawntest=null") }
+if let backend = dawnTest {
+    // Dawn's wire server driven through bytes by Dawn's own client, on Metal
+    // or the Null backend (tools/vzrun/dawn.cc), before the VM starts.
+    if garden_dawn_selftest(backend, dawnTrace) != 0 { fail("dawntest: Dawn's self-test failed") }
+}
 gpuPort?.start()
 vm.delegate = delegate
 vm.start { result in

@@ -108,13 +108,18 @@ flowchart TB
    is the sandbox; the cell runtime is a library, not a kernel.
 5. **Scene graph, not pixels.** See vocabulary. GPU-heavy apps get a surface
    node that references a texture they render into.
-6. **WebGPU-shaped GPU API over Vulkan.** WebGPU was designed to be remoted
-   across a privilege boundary (Chrome encodes in the renderer, executes in the
-   GPU process over `dawn_wire`), which is exactly cell to host GPU service.
-   Implement a subset: buffers, textures, bind groups, render and compute
-   pipelines, WGSL. V3DV exposes Vulkan 1.3 on the Pi 5 (Mesa 24.3+). Mesa is
-   the one chunk of third-party code that cannot be avoided; cage it in the
-   GPU service and do not let it shape the system.
+6. **WebGPU, by Dawn, remoted over its wire.** WebGPU was designed to be
+   remoted across a privilege boundary (Chrome encodes in the renderer,
+   executes in the GPU process over `dawn_wire`), which is exactly cell to
+   host GPU service. The implementation is Dawn, a prebuilt static library
+   from a contained build, not a subset of our own: its validation is the
+   boundary toward an untrusted cell, and it compiles WGSL at run time. On
+   the Mac it runs on Metal inside `vzrun`, since the Linux host there has
+   no Vulkan; on the Pi 5 it will run on V3DV (Vulkan 1.3, Mesa 24.3+) in
+   a process beside `sv`. Dawn and Mesa are the third-party code that
+   cannot be avoided; they stay behind the wire, outside `sv` and outside
+   every cell, and do not shape the system. The plan is
+   [docs/m7.md](docs/m7.md).
 7. **Hot reload = state/code split.** A cell is a durable state Memory object
    plus a transient code image. Reload tears the VM down, boots a new one and
    maps the same state back. Schema migration when layouts change is written
@@ -127,10 +132,15 @@ flowchart TB
    process mode rather than a second language. The app language is open and
    is a separate question (section 7); for now apps are cross-compiled on
    macOS, and nothing in the OS depends on which language produced them.
-10. **Third-party code policy.** None at the foundation. Interfaces are not
-    code: Linux UAPI headers for ioctl numbers and structs, the Arm ARM, the
-    KVM API document. The toolchain (clang, lld, llvm-objcopy) is a build
-    dependency, not part of the system.
+10. **Third-party code policy.** None at the foundation: none in `sv`, in
+    the cell runtime or in a cell. Interfaces are not code: Linux UAPI
+    headers for ioctl numbers and structs, the Arm ARM, the KVM API
+    document. The toolchain (clang, lld, llvm-objcopy) is a build
+    dependency, not part of the system. Two things beside the foundation
+    are not ours: the host's kernel, and Dawn, which `vzrun` links on the
+    Mac (decision 6). Dawn arrives as a package of libraries and headers
+    that a script of ours builds apart and that the build only fetches,
+    by its hash, so that nothing of Dawn's own build system is in ours.
 
 ## 4) M0 — the smallest piece that proves the bet
 
@@ -468,8 +478,11 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
    Cell capability. The app language's channels across cells
    ([docs/lang.md](docs/lang.md) 4) are built on it. The specification is
    in [docs/mailbox.md](docs/mailbox.md).
-9. **M7** GPU surface nodes with the WebGPU subset over host Vulkan; WGSL
-   compiler.
+9. **M7** WebGPU for cells, and the compositor on the GPU: Dawn in
+   `vzrun`, a ring in guest memory to it, a `gpu` cell, a client of
+   Dawn's wire in the app language, and the compositor rewritten in the
+   language and drawing with it. The plan, and what of it is built, is
+   in [docs/m7.md](docs/m7.md).
 10. **Process mode** for the cell ABI (same binary runs as a host process with
     a trampoline instead of a doorbell) when CI or non-nesting Macs need it.
 11. **The source graph and boot by hash.** The app language's source as
@@ -503,8 +516,10 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
 - **Multiple vCPUs per cell** or single vCPU with async rings. Start single;
   see `docs/concurrency.md` for why and for what must stay true so that cells
   can move between machines.
-- **Where the compositor and GPU service live**: host processes, or
-  privileged cells. Host processes first.
+- **Where the compositor and GPU service live.** Settled: the compositor
+  is a cell (docs/m4.md decision 1), and the GPU service is Dawn in
+  `vzrun` on the Mac with a `gpu` cell between it and the other cells
+  (docs/m7.md decisions 2 and 7).
 
 ## 8) Risks
 

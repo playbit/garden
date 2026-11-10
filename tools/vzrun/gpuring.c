@@ -164,6 +164,7 @@ void gpuring_serve(uint8_t* piece[GPURING_PIECES], int in_fd, int out_fd) {
 
     // The hello, its magic last, then the knock that says it is there.
     ring->hello.version = GPU_VERSION;
+    ring->hello.dawn = GPU_DAWN;
     ring->hello.closed = 0;
     __atomic_store_n(&ring->hello.magic, GPU_MAGIC, __ATOMIC_SEQ_CST);
     if (knock(out_fd) < 0) {
