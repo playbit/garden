@@ -54,11 +54,9 @@ static void map_blocks(uint64_t first, uint64_t count) {
 
 /* A header word as it is now. An atomic load: the loads of two words stay
  * in the order written here, against another cell's stores to them, and a
- * word is read whole. Whole with one exception, which is sv's: a load that
- * exits because another cell's commit is remapping this cell's window is
- * completed by sv from the block's pages a byte at a time (sv/space.c,
- * space_load), and can see part of a store that another cell makes to
- * the word at that moment, the committing cell too. */
+ * word is read whole, also when the load exits because another cell's
+ * commit is remapping this cell's window and sv completes it (sv/space.c,
+ * space_load: one load of the word). */
 static uint64_t load(const uint64_t* word) {
     return __atomic_load_n(word, __ATOMIC_SEQ_CST);
 }

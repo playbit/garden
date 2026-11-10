@@ -683,6 +683,106 @@ static int64_t window_open(struct cell* c, uint32_t w) {
     return 0;
 }
 
+/* ---- A decoded access, completed (docs/m2.md 3, docs/m3.md 4) ---------- */
+
+/* 1 when sv completes a decoded access of len bytes at ipa as one load or
+ * one store: a byte, or 2, 4 or 8 bytes at an address aligned to as many,
+ * which is what a core does as one (Arm ARM B2.2.1, "Requirements for
+ * single-copy atomicity"). Cells on other cores have the block open and
+ * run while sv completes the access, so in parts a load could return half
+ * of a word that another cell stores at that moment, and a store could be
+ * loaded half done. An access that starts at ipa then lies in one window,
+ * and a window's IPA and its unit's pages are both aligned to a block, so
+ * its address in the pool is aligned as the IPA is. Any other access is
+ * unaligned (one in two windows always is), and the architecture makes no
+ * one access of it either: no cell can rely on it being whole on its own
+ * core, and sv completes it a byte at a time.
+ *
+ * Open (docs/m3.md 4), and as it was before sv completed anything as one:
+ * across a window boundary ipa is not always the access's first byte.
+ * When only the second window faults, the host reports that window's
+ * first byte with the whole register, which sv cannot tell from an
+ * aligned access there; and sv takes the next window in IPA for the next
+ * in the cell's addresses, which a cell that maps in pieces need not
+ * have. Such an access is completed at the wrong bytes of the cell's own
+ * windows, or ends the cell when the next window in IPA is none it maps
+ * or may write. */
+static int access_whole(uint64_t ipa, uint32_t len) {
+    return (len == 1 || len == 2 || len == 4 || len == 8) && ipa % len == 0;
+}
+
+/* The pool's byte that cell c's window shows at ipa: an IPA in a window
+ * with a unit, which the caller checked. */
+static uint8_t* window_at(struct cell* c, uint64_t ipa) {
+    uint64_t off = ipa - SYS_SPACE_WINDOW_IPA;
+    return unit_pages(windows[c->index][off / SYS_BLOCK_SIZE].unit) + off % SYS_BLOCK_SIZE;
+}
+
+/* The pool's bytes as words of a cell's program, which stores to them as
+ * whatever type it likes: these alias every type, as a byte does. */
+typedef uint16_t __attribute__((may_alias)) word16;
+typedef uint32_t __attribute__((may_alias)) word32;
+typedef uint64_t __attribute__((may_alias)) word64;
+
+/* One store of data's len bytes, in memory order, to p: len is 1, 2, 4 or
+ * 8 and p is aligned to it (access_whole). Sequentially consistent, which
+ * is a store-release here: the exit does not say whether the cell's
+ * instruction was one, and an atomic store in a cell's program is, which
+ * the host decodes as it does a plain store. */
+static void store_whole(uint8_t* p, const uint8_t* data, uint32_t len) {
+    if ((uintptr_t)p % len != 0) {
+        sv_die("bug: a whole store to an unaligned address");
+    }
+    uint16_t v2;
+    uint32_t v4;
+    uint64_t v8;
+    switch (len) {
+        case 1: __atomic_store_n(p, data[0], __ATOMIC_SEQ_CST); break;
+        case 2:
+            memcpy(&v2, data, sizeof v2);
+            __atomic_store_n((word16*)(void*)p, v2, __ATOMIC_SEQ_CST);
+            break;
+        case 4:
+            memcpy(&v4, data, sizeof v4);
+            __atomic_store_n((word32*)(void*)p, v4, __ATOMIC_SEQ_CST);
+            break;
+        case 8:
+            memcpy(&v8, data, sizeof v8);
+            __atomic_store_n((word64*)(void*)p, v8, __ATOMIC_SEQ_CST);
+            break;
+        default: sv_die("bug: a whole store of no register's width");
+    }
+}
+
+/* One load of len bytes from p into data, in memory order, with len and p
+ * as store_whole has them. Sequentially consistent, a load-acquire, for
+ * the same reason: the cell runtime's load of a heap header word is one
+ * (cell/heap.c), and the host decodes it as it does a plain load. */
+static void load_whole(const uint8_t* p, uint8_t* data, uint32_t len) {
+    if ((uintptr_t)p % len != 0) {
+        sv_die("bug: a whole load from an unaligned address");
+    }
+    uint16_t v2;
+    uint32_t v4;
+    uint64_t v8;
+    switch (len) {
+        case 1: data[0] = __atomic_load_n(p, __ATOMIC_SEQ_CST); break;
+        case 2:
+            v2 = __atomic_load_n((const word16*)(const void*)p, __ATOMIC_SEQ_CST);
+            memcpy(data, &v2, sizeof v2);
+            break;
+        case 4:
+            v4 = __atomic_load_n((const word32*)(const void*)p, __ATOMIC_SEQ_CST);
+            memcpy(data, &v4, sizeof v4);
+            break;
+        case 8:
+            v8 = __atomic_load_n((const word64*)(const void*)p, __ATOMIC_SEQ_CST);
+            memcpy(data, &v8, sizeof v8);
+            break;
+        default: sv_die("bug: a whole load of no register's width");
+    }
+}
+
 int64_t space_store(struct cell* c, uint64_t ipa, const uint8_t* data, uint32_t len) {
     locked();
     if (len > 8) {
@@ -701,10 +801,12 @@ int64_t space_store(struct cell* c, uint64_t ipa, const uint8_t* data, uint32_t 
             return -1;
         }
     }
-    for (uint32_t i = 0; i < len; i++) { /* a byte at a time: two windows' pages are apart */
-        uint64_t off = ipa + i - SYS_SPACE_WINDOW_IPA;
-        uint32_t w = (uint32_t)(off / SYS_BLOCK_SIZE);
-        unit_pages(windows[c->index][w].unit)[off % SYS_BLOCK_SIZE] = data[i];
+    if (access_whole(ipa, len)) {
+        store_whole(window_at(c, ipa), data, len);
+        return 0;
+    }
+    for (uint32_t i = 0; i < len; i++) { /* a byte at a time: see access_whole */
+        *window_at(c, ipa + i) = data[i];
     }
     return 0;
 }
@@ -727,10 +829,12 @@ int64_t space_load(struct cell* c, uint64_t ipa, uint8_t* data, uint32_t len) {
             return -1;
         }
     }
-    for (uint32_t i = 0; i < len; i++) {
-        uint64_t off = ipa + i - SYS_SPACE_WINDOW_IPA;
-        uint32_t w = (uint32_t)(off / SYS_BLOCK_SIZE);
-        data[i] = unit_pages(windows[c->index][w].unit)[off % SYS_BLOCK_SIZE];
+    if (access_whole(ipa, len)) {
+        load_whole(window_at(c, ipa), data, len);
+        return 0;
+    }
+    for (uint32_t i = 0; i < len; i++) { /* a byte at a time: see access_whole */
+        data[i] = *window_at(c, ipa + i);
     }
     return 0;
 }
