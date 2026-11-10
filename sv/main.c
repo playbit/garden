@@ -11,7 +11,9 @@
  * can arrive, that is a deadlock and sv says so and stops. The main thread
  * waits on every host resource sv has, in one epoll loop at real-time
  * priority (docs/m4.md 2): the flush tick a transaction without SYNC arms,
- * and the display's events once there is a display.
+ * and the display's events once there is a display. One more thread, the
+ * flush thread, makes the store's transactions durable, so that the two
+ * syncs of a flush are waited for with the lock free (docs/m3.md 3).
  *
  * As PID 1 of the Garden image it is init: the image paths come from the
  * kernel command line (the words after "--"), share=<tag> in the environment
@@ -215,13 +217,18 @@ int sv_locked(void) {
 
 /* The main thread waits in epoll_pwait on every host descriptor sv has to
  * answer: the flush tick, a timerfd that a transaction without SYNC arms
- * for SYS_FLUSH_NS, the latest its flush may come; and the display's,
+ * for SYS_FLUSH_NS, the latest its flush may begin; and the display's,
  * when there is one. Nothing of sv's preempts a cell: the kernel does. */
 static int64_t epoll_fd;
 static int64_t tick_fd;
-static int     flush_due; /* a transaction without SYNC is not on the drive yet */
-struct cell*   sv_replicator_cell;
-static int64_t sv_pid; /* the thread group, for tgkill */
+/* The flush thread's (docs/m3.md 3), all under the lock. */
+static int               flush_due;     /* a transaction without SYNC that no flush has taken */
+static int               flush_wanted;  /* the flush thread is to flush now */
+static int               flush_running; /* it is between a flush's begin and its end */
+static volatile uint32_t flush_wake;    /* a futex: it sleeps here; a request moves it */
+static volatile uint32_t flush_count;   /* a futex: flushes ended; sv_flush_wait sleeps here */
+struct cell*             sv_replicator_cell;
+static int64_t           sv_pid; /* the thread group, for tgkill */
 
 void sv_watch(int64_t fd) {
     struct linux_epoll_event ev = { .events = LINUX_EPOLLIN, .pad = 0, .data = (uint64_t)fd };
@@ -760,9 +767,6 @@ static _Noreturn void restart(const char* why) {
     if (!is_init) {
         sv_die("bug: a restart of sv that is not PID 1");
     }
-    if (flush_due) {
-        sv_flush();
-    }
     reports();
     print_str(SV_STDERR, "sv: ");
     print_str(SV_STDERR, why);
@@ -788,9 +792,6 @@ static _Noreturn void root_init_ended(int64_t code) {
     if (boot_root_restarts()) {
         restart("the root's init ended");
     }
-    if (flush_due) {
-        sv_flush();
-    }
     reports();
     print_str(SV_STDERR, "sv: init of ");
     boot_root_say();
@@ -815,9 +816,6 @@ static void init_ended(int64_t code) {
     }
     for (uint32_t i = 0; i < sv_cell_count; i++) {
         if (&sv_cells[i] != sv_init_cell && cell_live(&sv_cells[i])) {
-            if (flush_due) {
-                sv_flush();
-            }
             reports();
             print_str(SV_STDERR, "sv: init ended: the run ends\n");
             sv_exit(code == 0 ? 0 : SV_EXIT_CELL_DEAD);
@@ -856,9 +854,6 @@ void sv_cell_exited(struct cell* c, int64_t code, uint32_t fault) {
          * into it would wait for an EXITED that never comes: the run ends
          * (AGENTS.md 2.4). A working init never falls a whole boot queue
          * and its completion queue behind the cells it started. */
-        if (flush_due) {
-            sv_flush();
-        }
         reports();
         print_str(
             SV_STDERR,
@@ -894,19 +889,6 @@ static void timer_arm(void) {
     }
 }
 
-/* The tick fired: its count read, so that the descriptor is quiet again. */
-static void on_tick(void) {
-    uint64_t expiries;
-    if (linux_read(tick_fd, &expiries, sizeof expiries) != sizeof expiries) {
-        sv_die("the tick could not be read");
-    }
-    sv_lock();
-    if (flush_due) {
-        sv_flush();
-    }
-    sv_unlock();
-}
-
 /* The main thread at the real-time scheduler's highest priority
  * (SCHED_FIFO: deterministic, unlike SCHED_RR), so that it answers a
  * descriptor the moment it is readable whatever the cells are doing; the
@@ -923,28 +905,161 @@ static void main_thread_priority(void) {
     }
 }
 
+/* A flush began: the transactions without SYNC so far are its own. No
+ * cell has CELL_TX_FLUSH here: the flush before this one has ended. */
+static void flush_took(void) {
+    for (uint32_t i = 0; i < sv_cell_count; i++) {
+        struct cell* c = &sv_cells[i];
+        if (c->tx_unflushed == CELL_TX_NEXT) {
+            c->tx_unflushed = CELL_TX_FLUSH;
+        } else if (c->tx_unflushed != 0) {
+            sv_die("bug: a flush began before the one before it told its cells");
+        }
+    }
+}
+
+/* A flush ended with generation on the drive: every cell with a
+ * transaction without SYNC of the kinds in which (CELL_TX_*) gets one
+ * COMMITTED event, and the commits that wait for the drive look again
+ * (sv_flush_wait). A cell that also committed after the flush began
+ * hears of that at the end of the next one. */
+static void flush_ended(uint64_t generation, uint32_t which) {
+    for (uint32_t i = 0; i < sv_cell_count; i++) {
+        struct cell* c = &sv_cells[i];
+        if ((c->tx_unflushed & which) != 0) {
+            c->tx_unflushed &= ~which;
+            cell_committed(c, generation);
+        }
+    }
+    flush_count++;
+    if (linux_futex_wake(&flush_count, INT32_MAX) < 0) {
+        sv_die("futex wake failed");
+    }
+}
+
+/* The flush thread is to flush now: woken if it sleeps, and if it is
+ * writing, it flushes again once that flush has ended. */
+static void flush_request(void) {
+    flush_wanted = 1;
+    flush_wake++;
+    if (linux_futex_wake(&flush_wake, 1) < 0) {
+        sv_die("futex wake failed");
+    }
+}
+
+/* The tick fired: its count read, so that the descriptor is quiet again,
+ * and the flush thread asked for the flush that is due. The main thread
+ * waits for no drive. */
+static void on_tick(void) {
+    uint64_t expiries;
+    if (linux_read(tick_fd, &expiries, sizeof expiries) != sizeof expiries) {
+        sv_die("the tick could not be read");
+    }
+    sv_lock();
+    if (flush_due) {
+        flush_request();
+    }
+    sv_unlock();
+}
+
+/* The flush thread (docs/m3.md 3): asleep until a flush is wanted, then
+ * one flush, of which only the begin and the end are under the lock. The
+ * two syncs between them, nine tenths of a flush and more on a drive that
+ * is slow to sync, are waited for with the lock free: cells are served,
+ * transactions commit into the next flush, and the main thread answers the
+ * display and the input. One flush at a time; a request that comes during
+ * one is the next one's. */
+static _Noreturn void flush_thread(void) {
+    sv_lock();
+    for (;;) { /* Bound: each turn is one sleep or one flush */
+        if (!flush_wanted) {
+            uint32_t seen = flush_wake;
+            sv_unlock();
+            (void)linux_futex_wait(&flush_wake, seen); /* 0, -EAGAIN or -EINTR: look again */
+            sv_lock();
+            continue;
+        }
+        flush_wanted = 0;
+        uint64_t generation = store_flush_begin();
+        if (generation == 0) { /* nothing changed since the last flush */
+            if (flush_due) {
+                sv_die("bug: a flush due and nothing to write");
+            }
+            continue;
+        }
+        flush_due = 0; /* every transaction so far is this flush's */
+        flush_took();
+        flush_running = 1;
+        sv_unlock();
+        store_flush_write();
+        sv_lock();
+        flush_running = 0;
+        /* Unless a flush under the lock found this one written, ended it
+         * and told the cells (sv_flush, through store_flush). */
+        if (store_flushed() < generation) {
+            flush_ended(store_flush_end(), CELL_TX_FLUSH);
+        }
+        sv_cell_stopped(); /* no cell may be able to run: the events were what could wake one */
+    }
+}
+
+static void flush_thread_entry(void* arg) {
+    (void)arg;
+    flush_thread();
+}
+
+/* The flush thread's stack: its deepest path is store_flush_write, whose
+ * buffers are static. Its number, for the lock's owner, is the one after
+ * the cells'. */
+#define FLUSH_STACK_SIZE 65536
+static uint8_t flush_stack[FLUSH_STACK_SIZE] __attribute__((aligned(16)));
+
+static void flush_thread_start(void) {
+    uint64_t flags = LINUX_CLONE_VM | LINUX_CLONE_FS | LINUX_CLONE_FILES | LINUX_CLONE_SIGHAND
+                   | LINUX_CLONE_THREAD | LINUX_CLONE_SYSVSEM | LINUX_CLONE_SETTLS;
+    if (linux_clone_thread(
+            flags, flush_stack + FLUSH_STACK_SIZE, 1 + SYS_CELLS_MAX, flush_thread_entry, NULL)
+        < 0)
+    {
+        sv_die("clone failed");
+    }
+}
+
 uint64_t sv_flush(void) {
     if (!sv_locked()) {
         sv_die("bug: a flush without the lock");
     }
     uint64_t generation = store_flush();
     flush_due = 0;
-    for (uint32_t i = 0; i < sv_cell_count; i++) {
-        if (sv_cells[i].tx_unflushed) {
-            sv_cells[i].tx_unflushed = 0;
-            cell_committed(&sv_cells[i], generation);
-        }
-    }
+    flush_ended(generation, CELL_TX_NEXT | CELL_TX_FLUSH); /* a flush in flight's and the rest */
     return generation;
+}
+
+uint64_t sv_flush_wait(void) {
+    if (!sv_locked()) {
+        sv_die("bug: a wait for the drive without the lock");
+    }
+    uint64_t target = store_flush_target();
+    /* Bound: each turn is one sleep that a flush's end ends, and the flush
+     * after the one in flight holds everything committed by now. */
+    while (store_flushed() < target) {
+        uint32_t seen = flush_count;
+        flush_request();
+        cell_handoff_off(); /* the doorbell is not served in one hold of the lock */
+        sv_unlock();
+        (void)linux_futex_wait(&flush_count, seen); /* 0, -EAGAIN or -EINTR: look again */
+        sv_lock();
+    }
+    return target;
 }
 
 void sv_flush_later(struct cell* c) {
     if (!sv_locked()) {
         sv_die("bug: a transaction without the lock");
     }
-    c->tx_unflushed = 1;
+    c->tx_unflushed |= CELL_TX_NEXT;
     if (!flush_due) {
-        timer_arm(); /* the main thread flushes at the tick */
+        timer_arm(); /* the main thread asks for the flush at the tick */
     }
     flush_due = 1;
 }
@@ -956,9 +1071,6 @@ _Noreturn void sv_halt(int again) {
     if (again) {
         restart("halt");
     }
-    if (flush_due) {
-        sv_flush();
-    }
     reports();
     print_str(SV_STDERR, "sv: halt\n");
     sv_exit(0);
@@ -968,64 +1080,66 @@ void sv_cell_stopped(void) {
     if (!sv_locked()) {
         sv_die("bug: a cell stopped without the lock");
     }
-    /* Bound: two looks; a flush, which clears flush_due, may make a cell
-     * runnable, so the second look is the one after a flush. */
-    for (uint32_t look = 0; look < 2; look++) {
-        uint32_t runnable = 0;
-        uint32_t waiting = 0;
-        int64_t  code = 0;
-        for (uint32_t i = 0; i < sv_cell_count; i++) {
-            switch (sv_cells[i].state) {
-                case CELL_RUNNABLE: runnable++; break;
-                case CELL_WAITING:  waiting++; break;
-                case CELL_DONE:
-                case CELL_FREE:     /* a slot keeps its last cell's code until the next */
-                    if (code == 0) {
-                        code = sv_cells[i].exit_code;
-                    }
-                    break;
-            }
+    uint32_t runnable = 0;
+    uint32_t waiting = 0;
+    int64_t  code = 0;
+    for (uint32_t i = 0; i < sv_cell_count; i++) {
+        switch (sv_cells[i].state) {
+            case CELL_RUNNABLE: runnable++; break;
+            case CELL_WAITING:  waiting++; break;
+            case CELL_DONE:
+            case CELL_FREE:     /* a slot keeps its last cell's code until the next */
+                if (code == 0) {
+                    code = sv_cells[i].exit_code;
+                }
+                break;
         }
-        if (runnable != 0) {
-            return;
-        }
-        if (waiting == 0) {
-            reports();
-            print_str(SV_STDERR, "sv: all cells exited\n");
-            sv_exit(code < 0 ? SV_EXIT_CELL_DEAD : code); /* a fault or a stop ended the last */
-        }
+    }
+    if (runnable != 0) {
+        return;
+    }
+    if (waiting == 0) {
+        reports();
+        print_str(SV_STDERR, "sv: all cells exited\n");
+        /* Flushed here: the code is a cell's own, and one that happens to
+         * be SV_EXIT_SV_ERROR's number would have sv_exit flush nothing. */
+        (void)store_flush();
+        sv_exit(code < 0 ? SV_EXIT_CELL_DEAD : code); /* a fault or a stop ended the last */
+    }
+    if (flush_due || flush_running) {
+        /* A flush's event may be what a waiter waits for: the one due
+         * begins now instead of at the tick, and the flush thread looks
+         * here again when its flush has ended. */
         if (flush_due) {
-            sv_flush(); /* its event may be what a waiter waits for */
+            flush_request();
+        }
+        return;
+    }
+    if (display_busy()) {
+        return; /* the main thread delivers the frame event when it is on screen */
+    }
+    if (input_pending()) {
+        return; /* a script has events to come, or a person has devices (docs/m5.md 3) */
+    }
+    if (port_pending()) {
+        return; /* a port is open and bound, its endpoint held in a table or in
+                   transit: the agent's records or another Garden's bytes may
+                   still be taken (docs/m6.md 2, docs/kvts.md 5) */
+    }
+    print_str(SV_STDERR, "sv: deadlock: every live cell is waiting and no message is pending\n");
+    for (uint32_t i = 0; i < sv_cell_count; i++) {
+        if (sv_cells[i].state != CELL_WAITING) {
             continue;
         }
-        if (display_busy()) {
-            return; /* the main thread delivers the frame event when it is on screen */
-        }
-        if (input_pending()) {
-            return; /* a script has events to come, or a person has devices (docs/m5.md 3) */
-        }
-        if (port_pending()) {
-            return; /* a port is open and bound, its endpoint held in a table or in
-                       transit: the agent's records or another Garden's bytes may
-                       still be taken (docs/m6.md 2, docs/kvts.md 5) */
-        }
-        print_str(
-            SV_STDERR, "sv: deadlock: every live cell is waiting and no message is pending\n");
-        for (uint32_t i = 0; i < sv_cell_count; i++) {
-            if (sv_cells[i].state != CELL_WAITING) {
-                continue;
-            }
-            print_str(SV_STDERR, "  cell ");
-            print_u64(SV_STDERR, i);
-            print_str(SV_STDERR, " (");
-            print_str(SV_STDERR, sv_cells[i].path);
-            print_str(SV_STDERR, "): exits=");
-            print_u64(SV_STDERR, sv_cells[i].exit_count);
-            print_str(SV_STDERR, "\n");
-        }
-        sv_exit(SV_EXIT_CELL_DEAD);
+        print_str(SV_STDERR, "  cell ");
+        print_u64(SV_STDERR, i);
+        print_str(SV_STDERR, " (");
+        print_str(SV_STDERR, sv_cells[i].path);
+        print_str(SV_STDERR, "): exits=");
+        print_u64(SV_STDERR, sv_cells[i].exit_count);
+        print_str(SV_STDERR, "\n");
     }
-    sv_die("bug: a flush left no cell runnable and no deadlock");
+    sv_exit(SV_EXIT_CELL_DEAD);
 }
 
 /* first=<cell>: that image is init, which holds every root capability
@@ -1281,6 +1395,7 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
             cell_thread_start(&sv_cells[i]);
         }
     }
+    flush_thread_start(); /* on the default policy, as the cells' threads: before the main's */
     main_thread_priority();
     sv_unlock(); /* held since the setup began: the cells run from here */
 

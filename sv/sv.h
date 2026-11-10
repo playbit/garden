@@ -7,7 +7,10 @@
 #include "sv/cell.h" /* struct cell: an array of an incomplete type is not C */
 
 /* Every way out. As init the machine powers off; otherwise the process exits
- * with code. The result of a run is what was printed. */
+ * with code. The result of a run is what was printed. Unless code is
+ * SV_EXIT_SV_ERROR, everything the store was given is on the drive first
+ * (store_flush), a flush the flush thread is writing waited for: under
+ * the lock, then. */
 _Noreturn void sv_exit(int64_t code);
 /* A problem in sv itself or in the host: the message, then sv_exit(2). */
 _Noreturn void sv_die(const char* msg);
@@ -83,36 +86,49 @@ int64_t sv_cell_spawn(
     uint32_t              ncaps);
 int64_t sv_cell_stop(uint64_t index);
 void    sv_cell_exited(struct cell* c, int64_t code, uint32_t fault);
-/* HALT (docs/m6.md 2): the run ends now as when every cell has exited: a
- * due flush, the reports, the power off; with again, the same and then
- * the restart: sv executes itself and boots the boot space (sv/boot.h).
- * Under the lock. */
+/* HALT (docs/m6.md 2): the run ends now as when every cell has exited: the
+ * reports, the flush, the power off; with again, the same and then the
+ * restart: sv executes itself and boots the boot space (sv/boot.h). Under
+ * the lock. */
 _Noreturn void sv_halt(int again);
 /* Init made an error sv ends the run for (sv/cell.c, cell_dead): in a boot
  * from the boot space its end is a root's, which restarts from current
  * and powers off otherwise; in a test run nothing, and the caller ends the
  * run. Under the lock. */
 void sv_init_dead(void);
-/* The flush (docs/m2.md 3): sv_flush makes every transaction durable now,
- * gives each cell with one unflushed its COMMITTED event, and returns the
- * generation on the drive, which a flush of table changes alone bumps.
- * sv_flush_later says c wrote a transaction without SYNC: the flush is due
- * at the next tick, which it arms when it is not armed, or as soon as no
- * cell can run. Both under the lock. */
+/* The flush (docs/m2.md 3, docs/m3.md 3) is the flush thread's: it writes
+ * and syncs with the lock free, and gives each cell with a transaction
+ * without SYNC that a flush made durable one COMMITTED event at that
+ * flush's end. All three under the lock. sv_flush_later says c wrote a
+ * transaction without SYNC: the flush is due at the next tick, which it
+ * arms when it is not armed, or as soon as no cell can run. sv_flush_wait
+ * returns when everything so far is on the drive, with the generation
+ * that put it there: the caller's transaction's, or one more for table
+ * changes alone, or the drive's own with nothing to write; the drive may
+ * be past it by then. It lets go of the lock
+ * while it waits, so that every caller waiting at once shares a flush, and
+ * is for a doorbell's last act (cell_handoff_off). sv_flush is the same
+ * without letting go of the lock, every cell waiting meanwhile: for a
+ * caller in the middle of something the others may not see. */
 uint64_t sv_flush(void);
+uint64_t sv_flush_wait(void);
 void     sv_flush_later(struct cell* c);
 /* The one lock (docs/m3.md 1): held by whichever thread serves a cell, by
- * the flush, and around every print. sv_locked is for assertions. */
+ * a flush's begin and its end, and around every print. sv_locked is for
+ * assertions. */
 void sv_lock(void);
 void sv_unlock(void);
 int  sv_locked(void);
 /* The calling thread's number: 0 for the main thread, 1 + the cell's index
- * for a cell's thread (TPIDR_EL0, set at clone). */
+ * for a cell's thread, 1 + SYS_CELLS_MAX for the flush thread (TPIDR_EL0,
+ * set at clone). */
 uint64_t sv_thread(void);
-/* Under the lock, by the thread that took a cell out of CELL_RUNNABLE: when
- * no cell can run, the run is over (every cell exited), a due flush is done
- * (its event may be what a waiter waits for), or every live cell waits for
- * a message nobody can send, a deadlock, and sv says so (docs/m3.md 2). */
+/* Under the lock, by the thread that took a cell out of CELL_RUNNABLE, and
+ * by the flush thread when a flush has ended: when no cell can run, the
+ * run is over (every cell exited), a flush is due or in flight (the one
+ * due begins now; its event may be what a waiter waits for, and the flush
+ * thread looks again), or every live cell waits for a message nobody can
+ * send, a deadlock, and sv says so (docs/m3.md 2). */
 void sv_cell_stopped(void);
 
 #define SV_EXIT_CELL_DEAD 1

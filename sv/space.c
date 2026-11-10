@@ -862,7 +862,9 @@ int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
     int64_t generation = store_tx_end();
     revision_notify(spaces, n, (uint64_t)generation);
     if ((s->flags & SYS_COMMIT_SYNC) != 0) {
-        generation = (int64_t)sv_flush(); /* on the drive before the doorbell returns */
+        /* On the drive before the doorbell returns. Last: the wait lets
+         * go of the lock, and nothing of this commit is looked at after. */
+        generation = (int64_t)sv_flush_wait();
     } else if (revisions != 0) {
         sv_flush_later(c); /* written; the flush and the event follow */
     }

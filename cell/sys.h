@@ -79,9 +79,9 @@
  * A cell that ends leaves its slot to the next CELL_START (docs/m6.md 5). */
 #define SYS_CELLS_MAX 8
 
-/* The latest a flush comes after a COMMIT without SYNC (docs/m2.md 3): sv's
- * one-shot tick. The host's scheduler preempts cells; nothing of sv's does
- * (docs/m3.md 3). */
+/* The latest a flush begins after a COMMIT without SYNC, or once the flush
+ * being written then has ended (docs/m2.md 3): sv's one-shot tick. The
+ * host's scheduler preempts cells; nothing of sv's does (docs/m3.md 3). */
 #define SYS_FLUSH_NS 10000000 /* 10 ms */
 
 /* ---- Capabilities (docs/m1.md 2.1) ------------------------------------ */
@@ -532,9 +532,10 @@
                                   /* or extents, likewise before. With SYNC    */
                                   /* the transaction is on the drive when the  */
                                   /* doorbell returns; without, it is written  */
-                                  /* and the flush follows within SYS_FLUSH_NS */
-                                  /* or as soon as no cell can run, and the    */
-                                  /* cell gets SYS_EVENT_COMMITTED.            */
+                                  /* and the flush begins within SYS_FLUSH_NS, */
+                                  /* after a flush being written then, or as   */
+                                  /* soon as no cell can run, and the cell     */
+                                  /* gets SYS_EVENT_COMMITTED at its end.      */
 #define SYS_OP_DISPLAY_INFO 16    /* a = Display handle, b = IPA of a struct    */
                                   /* sys_display_info that sv fills. result = 0 */
 #define SYS_OP_DISPLAY_MAP 17     /* a = Display handle (WRITE), b = buffer, 0  */

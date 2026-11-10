@@ -3,12 +3,13 @@
  * times with a pattern that names the round in every word, while race
  * commits it; then it prints its rounds per second, tells race it is
  * done, and exits. Its first store to each block after every commit is an
- * exit that waits for the commit to finish (docs/m3.md 4). */
+ * exit that waits for the commit's hash and writes to finish, and not for
+ * its flush (docs/m3.md 3, 4). */
 #include "cell/cell.h"
 
 #define SAY(s)      cell_write(s, sizeof s - 1)
-#define RACE_BLOCKS 32 /* as apps/race */
-#define ROUNDS      100
+#define RACE_BLOCKS 32   /* as apps/race */
+#define ROUNDS      1000 /* three seconds: every one of race's commits finds it writing */
 #define BLOCK_WORDS (SYS_BLOCK_SIZE / 8)
 
 static void put_u64(uint64_t v) {

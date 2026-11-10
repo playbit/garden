@@ -99,12 +99,34 @@ int64_t store_tx_write(
     const uint8_t*         shadow);
 /* Closes the transaction, if one was opened: the generation now current,
  * printed as one line with the time since its first write. Durable at the
- * next store_flush. */
+ * end of the next flush to begin. */
 int64_t store_tx_end(void);
-/* Makes every transaction and table change so far durable (docs/store.md,
- * "Writing"); nothing to do when nothing changed or no store is open. The
- * generation on the drive after it. */
+
+/* ---- The flush (docs/store.md, "Writing"; docs/m3.md 3) --------------- */
+
+/* A flush makes every transaction and table change before its begin
+ * durable, in three steps, one flush at a time. store_flush_begin, under
+ * the lock: what the flush writes is taken; the generation it takes, or 0
+ * with nothing changed since the last flush or no store open, and then
+ * there is no flush. store_flush_write, by the thread that began, holding
+ * no lock: the table, fsync, the superblock, fsync. store_flush_end, under
+ * the lock, by whoever finds the flush written: the extents released
+ * before the begin are free; the generation on the drive. Transactions and
+ * table changes go on between a begin and its end, into the next flush. */
+uint64_t store_flush_begin(void);
+void     store_flush_write(void);
+uint64_t store_flush_end(void);
+/* Everything so far on the drive, in one hold of the lock: a flush another
+ * thread is writing is waited for and ended here, then what changed since
+ * is flushed. The generation on the drive after it. For the ways out, and
+ * for a caller that cannot let go of the lock. */
 uint64_t store_flush(void);
+/* The generation on the drive: the last flush ended. Under the lock. */
+uint64_t store_flushed(void);
+/* The generation the drive has once everything so far is on it: what a
+ * caller that waits for the drive waits for store_flushed to reach. Under
+ * the lock. */
+uint64_t store_flush_target(void);
 /* At the end of a run: the commits, the revisions written whole and as
  * deltas, the pages written, the folds. */
 void store_report(void);

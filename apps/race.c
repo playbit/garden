@@ -120,9 +120,9 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     /* The commits, while the writer fills the space on another core, with
      * a gap of writing between them: a commit holds sv's lock through its
-     * hash, its writes and its flush, and the writer's first store to a
-     * closed window waits for it, so commits back to back would leave the
-     * writer one block per commit. Bound: COMMITS. */
+     * hash and its writes, and the writer's first store to a closed window
+     * waits for it; the flush that follows holds it no longer (docs/m3.md
+     * 3), and the writer writes through that. Bound: COMMITS. */
     uint64_t freq = cell_ticks_per_second();
     for (uint64_t n = 1; n <= COMMITS; n++) {
         uint64_t until = cell_ticks() + GAP_MS * freq / 1000;

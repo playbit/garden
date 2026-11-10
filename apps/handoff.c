@@ -12,7 +12,7 @@
  * saying when it has the lender's message and so its thread:
  *   - it computes for 100 ms, and a third cell's message reaches the
  *     lender meanwhile, whose thread has to come out of it;
- *   - the same with an event from sv's main thread, the COMMITTED of a
+ *   - the same with an event from sv's flush thread, the COMMITTED of a
  *     commit the lender made without SYNC;
  *   - it waits without answering, and answers when told to;
  *   - it faults; the lender runs on;
@@ -152,7 +152,7 @@ static void echo(void) {
 /* ---- Entry 2: the lender ----------------------------------------------- */
 
 /* A commit of the heap without SYNC: its COMMITTED comes with the flush,
- * SYS_FLUSH_NS away, from sv's main thread. */
+ * which begins SYS_FLUSH_NS away, from sv's flush thread. */
 static void commit_later(int64_t heap) {
     volatile uint64_t* p = cell_root();
     if (p == NULL) {

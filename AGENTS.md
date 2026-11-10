@@ -465,7 +465,13 @@ anywhere: no packages, no init system, no shell inside the image.
   `pause=5` before the image `vzrun` pauses the VM three seconds in for
   five, which stops the guest's clocks as the Mac's sleep does: `sv`
   says `stepped +5249.989 ms` and the lines go on at the Mac's time;
-  `TZ=Asia/Kolkata ./run.sh ...` shows another zone).
+  `TZ=Asia/Kolkata ./run.sh ...` shows another zone),
+  `apps/stall` (what a doorbell waits for while another cell's
+  transactions are made durable, docs/m3.md 3, with `incognito=1`: two
+  seconds of NOP round trips beside a cell it spawns that commits one
+  page with `SYNC` in a loop, beside one that commits without and waits
+  for each `COMMITTED`, and alone; each line has the round trips, their
+  mean, the longest and how many took 1 ms and 5 ms or more).
   `name=value` words
   on `run.sh`'s line are `sv`'s options and go before the images, except
   `incognito=1`, which is `vzrun`'s: the store on a copy-on-write clone

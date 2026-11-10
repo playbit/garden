@@ -205,6 +205,15 @@ generation always name the same content. An extent in use by the superblock on d
 never overwritten; an extent that stops being in use is written again only
 after the flush that made it stop.
 
+A flush writes the table as it was at one moment, its begin, and `sv`
+goes on while it is written (docs/m3.md 3): a transaction that ends
+after the begin is not in that table, and takes the flush after it to
+be durable. So "the flush that made it stop" is the first one that
+began after the extent stopped being in use, and the extent is free
+when that flush has ended: until then the table of a flush that was
+being written when it stopped, which names it, may be the one a
+superblock on disk names.
+
 ## The heap header
 
 The first 64 bytes of block 0 of a space used as a cell's heap are written

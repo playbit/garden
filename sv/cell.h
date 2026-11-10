@@ -26,6 +26,13 @@ struct cell_note {
     uint64_t seq;    /* the message's */
 };
 
+/* A cell's transactions without SYNC and the flush that tells it of them
+ * (docs/m3.md 3), as the store's released extents and theirs: a flush
+ * takes at its begin what was committed before it, and the cell hears at
+ * that flush's end, while what it commits meanwhile is the next flush's. */
+#define CELL_TX_NEXT  1u /* one since the last flush began: the next flush's */
+#define CELL_TX_FLUSH 2u /* one the flush in flight took: COMMITTED at its end */
+
 struct cell {
     uint32_t    index;
     const char* path;                         /* the image, for messages: argv's, or name below */
@@ -60,7 +67,8 @@ struct cell {
      * (sv/cell.c) skipped in front of them (docs/mailbox.md 5). */
     uint64_t memslot_used[32];
     uint32_t snapshot;          /* 1: its RAM is committed as a space when it exits */
-    uint32_t tx_unflushed;      /* 1: a transaction of its without SYNC since the last flush */
+    uint32_t tx_unflushed;      /* CELL_TX_* bits: its transactions without SYNC that no */
+                                /* flush has ended for yet (sv/main.c, flush_ended) */
     uint64_t committed_pending; /* the generation a COMMITTED event must carry; 0 for none */
     volatile uint32_t wake;     /* bumped under the lock when the cell becomes runnable; */
                                 /* its thread sleeps on it in WAIT (docs/m3.md 2) */
@@ -154,6 +162,11 @@ void cell_wake(struct cell* c);
  * KVM_RUN or does not enter it, and looks at the cell's state under the
  * lock (docs/m6.md 5). Under the lock. */
 void cell_kick(struct cell* c);
+/* The doorbell being served is about to let go of the lock (sv_flush_wait):
+ * it takes no hand-off, and the cell whose wake it had put off to its end
+ * is woken now, so that another thread's doorbell finds none in the
+ * making. Under the lock. */
+void cell_handoff_off(void);
 /* The hand-off's line among the reports at the end of a run, when there
  * was one to take or to refuse. */
 void cell_report(void);

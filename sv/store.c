@@ -10,8 +10,8 @@
 #include "sv/sha256.h"
 #include "sv/sv.h"
 
-/* The table and a transaction change under sv's lock only (docs/m3.md 1).
- * Not store_flush: sv_exit calls it on every way out, lock or no lock. */
+/* The table, a transaction and a flush's begin and end change under sv's
+ * lock only (docs/m3.md 1). Not store_flush_write: that is the point. */
 static void locked(void) {
     if (!sv_locked()) {
         sv_die("bug: the store changed without the lock");
@@ -117,31 +117,52 @@ static uint64_t extent_offset(uint32_t extent) {
 
 /* ---- State ------------------------------------------------------------ */
 
-static int64_t               fd = -1;
-static struct table          table;   /* the truth while sv runs */
-static struct superblock     sb;      /* the newest copy on disk */
-static uint32_t              sb_copy; /* 0 = A, 1 = B: the copy sb is */
-static uint32_t              space_count;
-static uint32_t              block_count;
-static uint64_t              generation; /* transactions so far; sb.generation is what is flushed */
-static uint64_t              identity[2]; /* the store's, from its superblock or drawn at format */
-static uint16_t              extent_refs[STORE_EXTENTS_MAX + 1];    /* entries naming each extent */
-static uint8_t               extent_pending[STORE_EXTENTS_MAX + 1]; /* released, not durable yet */
-static uint32_t              extent_next = 1; /* where extent_alloc looks first */
-static int                   table_changed;   /* something for the flush to write */
-static int                   tx_open;         /* a transaction is being built */
-static uint64_t              tx_generation;   /* its number: generation + 1 */
-static uint32_t              tx_blocks;
-static uint32_t              tx_first_extent;
-static uint64_t              tx_start_ns;             /* the first write's time, for the line */
-static uint32_t              tx_shadowed;             /* its blocks a shadow told apart */
-static uint32_t              tx_unloaded;             /* its blocks the caller never loaded */
-static uint8_t               zero_hash[SHA256_SIZE];  /* of a page of zeros, at open */
-static uint8_t               scratch[SYS_BLOCK_SIZE]; /* a run of a delta's slots, read once */
-static const char*           device = "";             /* the path store_open was given */
-static struct store_manifest tx_manifest;             /* for a write whose caller has none */
-static uint32_t              tx_pages;   /* pages written in the transaction being built */
-static uint64_t              st_commits; /* the run's counts, for store_report */
+static int64_t           fd = -1;
+static struct table      table;   /* the truth while sv runs */
+static struct superblock sb;      /* the newest copy on disk */
+static uint32_t          sb_copy; /* 0 = A, 1 = B: the copy sb is */
+static uint32_t          space_count;
+static uint32_t          block_count;
+static uint64_t          generation;  /* transactions so far; sb.generation is what is flushed */
+static uint64_t          identity[2]; /* the store's, from its superblock or drawn at format */
+static uint16_t          extent_refs[STORE_EXTENTS_MAX + 1]; /* entries naming each extent */
+/* An extent nothing references any more, and the flush that makes its
+ * release durable (docs/store.md, "Writing"): free at that flush's end and
+ * not before, since until then a superblock on disk names a table that
+ * names it. The distinction is TigerBeetle's (src/vsr/free_set.zig,
+ * blocks_released against blocks_released_prior_checkpoint_durability). */
+#define PENDING_NEXT  1 /* released since the last flush began: the next flush's */
+#define PENDING_FLUSH 2 /* released before the flush in flight began: free at its end */
+static uint8_t extent_pending[STORE_EXTENTS_MAX + 1]; /* 0, or PENDING_* */
+/* A flush (docs/store.md, "Writing"; docs/m3.md 3) is three steps, so that
+ * the drive is waited for outside sv's lock: store_flush_begin takes what
+ * the flush writes, under the lock; store_flush_write writes it, holding
+ * nothing; store_flush_end makes it the state on disk, under the lock. One
+ * at a time. Between a begin and its end the table and the transactions
+ * go on, into the next flush. */
+#define FLUSH_IDLE    0
+#define FLUSH_WRITING 1               /* begun: flush_table and flush_sb are the writing thread's */
+#define FLUSH_WRITTEN 2               /* on the drive; the end is to come */
+static volatile uint32_t flush_state; /* a futex: store_flush sleeps on it while WRITING */
+static struct table      flush_table; /* the table as the flush took it */
+static struct superblock flush_sb;    /* the superblock the flush writes */
+static uint32_t          flush_copy;  /* the copy it writes it to */
+static uint64_t    flush_generation;  /* the newest a flush took: sb.generation once it ended */
+static uint32_t    extent_next = 1;   /* where extent_alloc looks first */
+static int         table_changed;     /* something for the flush to write */
+static int         tx_open;           /* a transaction is being built */
+static uint64_t    tx_generation;     /* its number: generation + 1 */
+static uint32_t    tx_blocks;
+static uint32_t    tx_first_extent;
+static uint64_t    tx_start_ns;             /* the first write's time, for the line */
+static uint32_t    tx_shadowed;             /* its blocks a shadow told apart */
+static uint32_t    tx_unloaded;             /* its blocks the caller never loaded */
+static uint8_t     zero_hash[SHA256_SIZE];  /* of a page of zeros, at open */
+static uint8_t     scratch[SYS_BLOCK_SIZE]; /* a run of a delta's slots, read once */
+static const char* device = "";             /* the path store_open was given */
+static struct store_manifest tx_manifest;   /* for a write whose caller has none */
+static uint32_t              tx_pages;      /* pages written in the transaction being built */
+static uint64_t              st_commits;    /* the run's counts, for store_report */
 static uint64_t              st_whole;
 static uint64_t              st_deltas;
 static uint64_t              st_pages;
@@ -249,45 +270,126 @@ static int sb_verifies(const struct superblock* s) {
     return memcmp(h, s->hash, SHA256_SIZE) == 0;
 }
 
-/* The superblock for the state in memory, naming slot; its own hash last,
- * over the record with the hash field still zero. */
-static void sb_fill(struct superblock* s, uint32_t slot) {
-    memset(s, 0, sizeof *s);
-    s->magic = SB_MAGIC;
-    s->version = STORE_VERSION;
-    s->generation = generation;
-    s->table_slot = slot;
-    s->spaces = space_count;
-    s->blocks = block_count;
-    s->identity[0] = identity[0];
-    s->identity[1] = identity[1];
-    sha256(&table, sizeof table, s->table_hash);
-    sha256(s, sizeof *s, s->hash);
-}
-
-/* docs/store.md, "Writing": the table to the slot the superblock does not
- * name, fsync, the superblock to the copy that is not current, fsync. After
- * it sb is what is on disk, every transaction so far is durable, and the
- * extents released by them are free. */
-static void flush(void) {
+/* docs/store.md, "Writing", the part under the lock: what the flush writes
+ * is taken, the table whole and the superblock but for its two hashes, and
+ * the extents released so far are this flush's to free. The generation it
+ * takes, or 0 when nothing changed since the last flush and there is
+ * nothing to write. */
+uint64_t store_flush_begin(void) {
+    locked();
+    if (fd < 0 || !table_changed) {
+        return 0;
+    }
     if (tx_open) {
         sv_die("store: flush inside a transaction");
     }
-    if (generation == sb.generation) { /* table changes alone: a generation of their own */
+    if (flush_state != FLUSH_IDLE) {
+        sv_die("store: a flush begun while another is not ended");
+    }
+    if (generation == flush_generation) { /* table changes alone: a generation of their own */
         generation++;
     }
-    uint32_t slot = (uint32_t)(sb.table_slot ^ 1);
-    uint32_t copy = sb_copy ^ 1;
-    write_at(table_offset(slot), &table, sizeof table);
-    sync_device();
-    struct superblock next;
-    sb_fill(&next, slot);
-    write_at(sb_offset(copy), &next, sizeof next);
-    sync_device();
-    memcpy(&sb, &next, sizeof sb);
-    sb_copy = copy;
-    memset(extent_pending, 0, sizeof extent_pending);
+    flush_generation = generation;
+    memcpy(&flush_table, &table, sizeof flush_table);
+    memset(&flush_sb, 0, sizeof flush_sb);
+    flush_sb.magic = SB_MAGIC;
+    flush_sb.version = STORE_VERSION;
+    flush_sb.generation = generation;
+    flush_sb.table_slot = sb.table_slot ^ 1;
+    flush_sb.spaces = space_count;
+    flush_sb.blocks = block_count;
+    flush_sb.identity[0] = identity[0];
+    flush_sb.identity[1] = identity[1];
+    flush_copy = sb_copy ^ 1;
+    for (uint32_t e = 1; e <= STORE_EXTENTS_MAX; e++) {
+        if (extent_pending[e] == PENDING_NEXT) {
+            extent_pending[e] = PENDING_FLUSH;
+        }
+    }
     table_changed = 0;
+    flush_state = FLUSH_WRITING;
+    return generation;
+}
+
+/* The part that waits for the drive, with no lock: the table to the slot
+ * the superblock on disk does not name, fsync, the superblock, its own
+ * hash last over the record with the hash field still zero, to the copy
+ * that is not current, fsync. It touches flush_table, flush_sb and the
+ * device, and nothing else does between a begin and its end; the
+ * revisions the table names were written before the begin, so the first
+ * fsync has them on the drive too. */
+void store_flush_write(void) {
+    if (flush_state != FLUSH_WRITING) {
+        sv_die("store: a flush written that was not begun");
+    }
+    sha256(&flush_table, sizeof flush_table, flush_sb.table_hash);
+    sha256(&flush_sb, sizeof flush_sb, flush_sb.hash);
+    write_at(table_offset((uint32_t)flush_sb.table_slot), &flush_table, sizeof flush_table);
+    sync_device();
+    write_at(sb_offset(flush_copy), &flush_sb, sizeof flush_sb);
+    sync_device();
+    __atomic_store_n(&flush_state, FLUSH_WRITTEN, __ATOMIC_RELEASE);
+    if (linux_futex_wake(&flush_state, 1) < 0) { /* store_flush, at most one: it holds the lock */
+        sv_die("futex wake failed");
+    }
+}
+
+/* The end, under the lock: sb is what is on disk, every transaction up to
+ * its generation is durable, and the extents released before the begin
+ * are free. Those released since stay pending: the table this flush wrote
+ * names them. The generation on the drive. */
+uint64_t store_flush_end(void) {
+    locked();
+    if (flush_state != FLUSH_WRITTEN) {
+        sv_die("store: a flush ended that was not written");
+    }
+    memcpy(&sb, &flush_sb, sizeof sb);
+    sb_copy = flush_copy;
+    for (uint32_t e = 1; e <= STORE_EXTENTS_MAX; e++) {
+        if (extent_pending[e] == PENDING_FLUSH) {
+            extent_pending[e] = 0;
+        }
+    }
+    flush_state = FLUSH_IDLE;
+    return sb.generation;
+}
+
+/* Everything so far on the drive before this returns, in one hold of the
+ * lock: for the ways out and for a caller that cannot let go of it. A
+ * flush another thread is writing is waited for with the lock held, which
+ * that thread does not need to write, and ended here: that thread finds
+ * it ended when the lock is its own (store_flushed). Then what changed
+ * since, the three steps in a row. */
+uint64_t store_flush(void) {
+    locked();
+    /* Bound: each turn is one sleep that store_flush_write's wake ends. */
+    while (flush_state == FLUSH_WRITING) {
+        (void)linux_futex_wait(&flush_state, FLUSH_WRITING); /* 0, -EAGAIN or -EINTR: look */
+    }
+    if (flush_state == FLUSH_WRITTEN) {
+        (void)store_flush_end();
+    }
+    if (store_flush_begin() != 0) {
+        store_flush_write();
+        (void)store_flush_end();
+    }
+    return sb.generation;
+}
+
+uint64_t store_flushed(void) {
+    locked();
+    return sb.generation;
+}
+
+/* The generation the drive has once everything so far is on it: the one a
+ * flush begun now would take, or with nothing changed the newest one a
+ * flush took, on the drive already or on its way there. */
+uint64_t store_flush_target(void) {
+    locked();
+    if (!table_changed) {
+        return flush_generation;
+    }
+    return generation == flush_generation ? generation + 1 : generation;
 }
 
 /* An all-zero device: an empty table in slot 0, both superblock copies at
@@ -319,16 +421,10 @@ static void format(void) {
     store_random_id(identity);
     sb.table_slot = 1;
     sb_copy = 1;
-    flush();
+    table_changed = 1;
+    (void)store_flush();
     write_at(sb_offset(1), &sb, sizeof sb);
     sync_device();
-}
-
-uint64_t store_flush(void) {
-    if (fd >= 0 && table_changed) {
-        flush();
-    }
-    return sb.generation;
 }
 
 /* ---- Opening ---------------------------------------------------------- */
@@ -444,6 +540,7 @@ static int load(const struct superblock* s, uint32_t copy) {
     space_count = (uint32_t)s->spaces;
     block_count = (uint32_t)s->blocks;
     generation = s->generation;
+    flush_generation = s->generation;
     identity[0] = s->identity[0];
     identity[1] = s->identity[1];
     return 1;
@@ -883,14 +980,15 @@ static int64_t extent_alloc(void) {
     return SYS_E_FULL;
 }
 
-/* One reference fewer; the last one makes the extent pending until the
- * flush, so that the superblock on disk never names an overwritten one. */
+/* One reference fewer; the last one makes the extent pending until the end
+ * of the next flush to begin, so that no superblock on disk, the current
+ * one or the one a flush in flight is writing, names an overwritten one. */
 static void extent_release(uint32_t e) {
     if (extent_refs[e] == 0) {
         sv_die("store: releasing an extent nothing references");
     }
     if (--extent_refs[e] == 0) {
-        extent_pending[e] = 1;
+        extent_pending[e] = PENDING_NEXT;
     }
 }
 

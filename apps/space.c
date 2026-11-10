@@ -149,6 +149,40 @@ static void runtime_space(int64_t gen) {
     SAY("space: COMMIT of 1 block without SYNC, the cell busy: its event came ");
     put_us(t2 - t1);
     SAY(" later, at the tick\n");
+
+    /* Committed without SYNC again and again, with no wait between: each
+     * flush tells the cell of what it made durable while the cell commits
+     * into the next one (docs/m3.md 3). A fifth of a second, in which
+     * several flushes end; one event is the bound. Then the last one's. */
+    uint64_t commits = 0;
+    uint64_t events = 0;
+    t1 = cell_ticks();
+    while (cell_ticks() - t1 < cell_ticks_per_second() / 5) { /* Bound: the counter runs */
+        w[0]++;
+        tx = cell_commit(&sp, 1, 0);
+        EXPECT(tx > 0, "a commit in the loop");
+        commits++;
+        const struct sys_event* e = cell_event_next();
+        if (e != NULL) {
+            EXPECT(e->kind == SYS_EVENT_COMMITTED, "a COMMITTED in the loop");
+            flushed = *(const uint64_t*)e->payload; /* it may be the last commit's already */
+            cell_event_done();
+            events++;
+        }
+    }
+    EXPECT(events != 0, "a COMMITTED while the cell keeps committing");
+    for (uint32_t i = 0; i < 4 && flushed < (uint64_t)tx; i++) { /* Bound: two flushes */
+        const struct sys_event* e = cell_event_wait();
+        EXPECT(e->kind == SYS_EVENT_COMMITTED, "the last COMMITTED");
+        flushed = *(const uint64_t*)e->payload;
+        cell_event_done();
+    }
+    EXPECT(flushed >= (uint64_t)tx, "the last commit of the loop on the drive");
+    SAY("space: ");
+    put_u64(commits);
+    SAY(" commits without SYNC back to back, ");
+    put_u64(events);
+    SAY(" COMMITTED meanwhile\n");
     EXPECT(cell_space_close(sp) == 0, "closing it again");
     SAY("space: a space mapped, written, committed, closed and read back\n");
 }

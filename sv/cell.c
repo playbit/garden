@@ -577,7 +577,9 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
  * may lend its thread and the doorbell's last slot is a WAIT, and
  * handoff_to the one cell the doorbell has made runnable so far, its wake
  * put off to the doorbell's end (serve). Under the lock, as everything
- * here; a doorbell is served in one hold of it.
+ * here; a doorbell is served in one hold of it, but for a COMMIT with
+ * SYNC, which lets go of it while the drive syncs (sv_flush_wait) and
+ * gives the doorbell's hand-off up first (cell_handoff_off).
  *
  * Decision: always on, no option. An option nobody sets is a path nobody
  * runs, and one that is set leaves the other unrun (AGENTS.md 2.2); a cell
@@ -1198,6 +1200,17 @@ static void wake_if_waiting(struct cell* k) {
     }
     cell_wake(handoff_to);
     cell_wake(k);
+    handoff_to = NULL;
+    handoff_from = NULL;
+}
+
+void cell_handoff_off(void) {
+    if (!sv_locked()) {
+        sv_die("bug: a hand-off given up without the lock");
+    }
+    if (handoff_to != NULL) {
+        cell_wake(handoff_to);
+    }
     handoff_to = NULL;
     handoff_from = NULL;
 }
@@ -2368,7 +2381,7 @@ static _Noreturn void cell_thread(struct cell* c) {
         }
         if (c->state == CELL_WAITING || c->state == CELL_FREE) {
             if (c->state == CELL_WAITING) {
-                sv_cell_stopped(); /* a due flush may wake this cell; a deadlock ends the run */
+                sv_cell_stopped(); /* a flush due begins now; a deadlock ends the run */
             }
             if (c->state == CELL_WAITING || c->state == CELL_FREE) {
                 cell_sleep(c);
