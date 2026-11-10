@@ -4,9 +4,10 @@
  * works through the store's features: a reader pinned across a write, an
  * abort, a savepoint and its rollback, a fork that diverges and lands on
  * root 0, a READ-only mapping, every refusal, kv_verify and kv_compact,
- * then commits store and heap in one transaction with SYNC. The next boot
- * opens the store by id, reads every entry back, adds one and commits
- * again; sv's line says how many blocks that took. */
+ * then commits store and heap in one transaction with SYNC. Every later
+ * boot opens the store by id, reads every entry back, puts one entry, under
+ * the same key each time, and commits again; sv's line says how many blocks
+ * that took. */
 #include "cell/cell.h"
 
 #define ENTRIES 1000
@@ -303,9 +304,11 @@ void cell_main(const struct sys_boot_info* boot) {
         SAY("kv: first boot: 1000 entries and three more, on the drive\n");
         return;
     }
-    /* The fill, the three of the first boot, and the one each boot since
-     * the second adds. */
-    EXPECT(check_all(&store) == ENTRIES + 3 + (rec->boots - 2), "every entry on the next boot");
+    /* The fill, the three of the first boot, and the one the second boot
+     * added, which every boot since puts again under the same key. */
+    EXPECT(
+        check_all(&store) == ENTRIES + 3 + (rec->boots > 2 ? 1u : 0u),
+        "every entry on the next boot");
     const uint8_t* v;
     int64_t        r = kv_begin_read(&store, 0);
     EXPECT(cstr_get(&store, r, "extra", &v) == 21, "the entry beside the reader");
@@ -318,9 +321,9 @@ void cell_main(const struct sys_boot_info* boot) {
         "the entry of the boots since the second");
     EXPECT(kv_end_read(&store, r) == 0, "the reader ends");
     int64_t w = kv_begin_write(&store, 0);
-    EXPECT(cstr_put(w, "boot", "the second one") == 0, "the second boot's put");
-    EXPECT(kv_commit(&store, w) > 0, "the second boot's commit");
-    stat_line("the second boot");
-    EXPECT(cell_commit(both, 2, SYS_COMMIT_SYNC) > 0, "the second boot's commit of store and heap");
-    SAY("kv: second boot: every entry read back, one more committed\n");
+    EXPECT(cstr_put(w, "boot", "the second one") == 0, "the next boot's put");
+    EXPECT(kv_commit(&store, w) > 0, "the next boot's commit");
+    stat_line("the next boot");
+    EXPECT(cell_commit(both, 2, SYS_COMMIT_SYNC) > 0, "the next boot's commit of store and heap");
+    SAY("kv: next boot: every entry read back, one put committed\n");
 }

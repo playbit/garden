@@ -813,11 +813,7 @@ did. Every app of AGENTS.md 4 ran on the image after it.
   gateway's start to be refused as a spawn is, the replicator's queued
   capabilities to count, a dead role's slot to be skipped by the event
   paths too, the note's decisions to be marked in the code, and the
-  heap-and-store lookup to be one function; done. Beside the two below,
-  `apps/kv` fails on a fourth boot of one store: its next-boot check
-  counts one entry more per boot, but every boot since the second puts
-  the same key, so the fourth finds 1,004 where it counts on 1,005; the
-  test's own arithmetic, since K1. `apps/deadline` fails
+  heap-and-store lookup to be one function; done. `apps/deadline` fails
   at its second event, which has been the Input boot message since M5
   step 2, and `garden test`'s oversize record gets its refusal only with
   the next record's flush; neither is this step's and both stay for a
