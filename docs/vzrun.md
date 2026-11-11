@@ -337,19 +337,33 @@ The design and the numbers are in docs/m7.md section 2.
   is served and the view with the window; Dawn says on the ring's
   thread when the surface is taken or free, and the view is shown or
   hidden on the main queue.
-- **Two display links.** The window's counts the screen's refreshes,
-  by its own times, for the streams that ask for the next tick. The
-  layer's own, a `CAMetalDisplayLink`, paused while no stream has the
-  surface, hands over a drawable at every refresh once the stream has
-  configured it; `vzrun` keeps the
-  latest for the stream's next frame and releases one that was not
-  drawn on. While the layer's link calls, the tick of a refresh is said
-  from its call, so that a tick never comes before its drawable; else
-  the window's link says it. The ring's thread is woken through a pipe
-  of its own whose write never blocks. A window on no display is
-  documented to get no calls, and a stream that waits for a tick would
-  wait with it; whether a minimized or covered window or a locked
-  screen is that case was not tried.
+- **A thread that asks for drawables.** The layer makes whoever asks
+  for its next drawable wait when none is free, so a thread that does
+  nothing else asks (`SurfaceView.startTicks`): Dawn says when the
+  stream that has the surface, configured, has none waiting for its
+  next frame, the thread asks the layer and hands what it gets to
+  Dawn; when the layer answers with none, it is asked again when Dawn
+  next says so, at a configure, a frame's texture or a present. Each
+  ask is in an autorelease pool of its own, since the thread never
+  returns to one: a drawable still referenced from it when Dawn
+  releases it without a present would be lost to the layer. The layer
+  has two drawables, not its default three. It has no
+  display link of its own: a `CAMetalDisplayLink` was tried, and shows
+  a frame five refreshes after its hand-over on the MacBook's display
+  whatever its latency is set to, and a layer with one throws when it
+  is asked for a drawable or told to have two
+  (docs/measurements/m7-b1-latency.md).
+- **One display link, the window's**, is the clock: it counts the
+  screen's refreshes by its own times, and every refresh is told to
+  the ring. For the stream that draws on the surface, a refresh's tick
+  is said when a drawable is there for the frame it will draw, at the
+  refresh or at the hand-over, and without one after two refreshes;
+  the ring keeps that count beside the screen's and tells each stream
+  by its own, so that the other streams' ticks do not wait with it. The ring's thread is woken through a pipe of its own whose
+  write never blocks. A window on no display is documented to get no
+  calls, and a stream that waits for a tick would wait with it;
+  whether a minimized or covered window or a locked screen is that
+  case was not tried.
 - **Dawn is given the drawable.** The streams' wire servers call Dawn
   through its table of calls with four of the surface's replaced
   (tools/vzrun/dawn.cc): the texture of a frame is made of the drawable
@@ -357,13 +371,14 @@ The design and the numbers are in docs/m7.md section 2.
   Swift that the drawable is of the layer as configured now; a frame
   asked for with no drawable there gets none, and nothing on the ring's
   thread waits for the screen but the first frame of the stream that
-  has the surface, for 50 ms at most. A layer with a display link refuses Dawn's own way
-  to a drawable with an exception, so there is no other path while the
-  surface is in a window. The self-test's surface job goes the same
-  way, through the same four calls: its layer has no link, so it asks
-  the layer for a drawable before each turn and hands that over, and it
-  fails when a frame found none. At a surface stream's end `vzrun` prints how many
-  frames were drawn and how many were asked for with none there.
+  has the surface, for 50 ms at most. The self-test's surface job goes
+  the same way, through the same four calls: it asks its layer for a
+  drawable before each turn and hands that over, and it fails when a
+  frame found none.
+- **What it says.** At a surface stream's end `vzrun` prints how many
+  frames were drawn and how many were asked for with no drawable
+  there, and how long the frames took from Dawn's present to the
+  glass, by the drawables' presented times.
 - **Not yet:** a look at Dawn's events between frames and ticks, which
   a client that waits for a map or a submit's completion without a
   window needs (docs/m7.md 6).

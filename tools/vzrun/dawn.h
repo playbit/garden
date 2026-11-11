@@ -21,17 +21,31 @@ extern "C" {
 typedef int (*garden_gpu_emit)(void* ctx, uint32_t stream, const void* bytes, uint32_t size);
 // The window's surface, for Swift, once, before the ring is served: a
 // CAMetalLayer that Dawn owns from the first stream that asks for a
-// surface, its size in pixels, the screen's period, and what to call, on
-// the ring's thread, when a stream takes the surface (1) and when it is
-// free again (0). Without this call there is no surface and no tick.
+// surface, its size in pixels, the screen's period, and two things to
+// call on the ring's thread: shown, when a stream takes the surface (1)
+// and when it is free again (0); and wanted, when the stream that has the
+// surface, configured, may have no drawable waiting for its next frame:
+// garden_gpu_drawable_state says whether.
+// Without this call there is no surface and no tick.
 void garden_gpu_display(
-    void* layer, uint32_t width, uint32_t height, uint32_t period_ns, void (*shown)(int));
-// The drawable for the surface's next frame, for Swift, on the main
-// thread, at each call of the surface layer's display link: a
-// CAMetalDrawable, retained for this call to keep or release. The stream
-// that has the surface draws its next frame on the latest one given; one
-// that was not drawn on is released when the next comes.
+    void*    layer,
+    uint32_t width,
+    uint32_t height,
+    uint32_t period_ns,
+    void (*shown)(int),
+    void (*wanted)(void));
+// A drawable for the surface's next frame, for Swift, from the thread
+// that asked the layer for it: a CAMetalDrawable, retained for this call
+// to keep or release. The stream that has the surface draws its next
+// frame on it; one that was not drawn on is released when the next comes
+// or the surface is configured anew.
 void garden_gpu_drawable(void* drawable);
+// For Swift, on any thread: 0 while no stream has the surface configured,
+// 1 while one has and no drawable waits for its next frame, 2 while one
+// waits.
+int garden_gpu_drawable_state(void);
+// On the ring's thread: the stream that has the surface, or 0.
+uint32_t garden_gpu_surface_stream(void);
 // GPU_OPEN: a server for the stream, with the instance under the handle
 // its client reserved, and with the window's surface under surface_id
 // when that is not 0, there is a window, and no other stream has it;

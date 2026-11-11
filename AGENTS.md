@@ -641,8 +641,8 @@ anywhere: no packages, no init system, no shell inside the image.
   screen it is told, from bytes recorded from that self-test, and
   prints the frames a second and the ticks that went by without a
   frame, and `vzrun` how many of the frames were drawn on a drawable
-  of the display link's and how many found none; without `display=`
-  it says that there is no surface.
+  and how many found none, and how long they took from Dawn's present
+  to the glass; without `display=` it says that there is no surface.
   `peer=<cell>`
   has init give that cell, as its boot capability, the Channel to the peer port,
   a second console port that `vzrun` bridges to a socket (docs/kvts.md

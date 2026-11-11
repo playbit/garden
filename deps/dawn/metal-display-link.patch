@@ -1,4 +1,4 @@
-The display link hands Dawn the drawable (docs/m7.md 6).
+Dawn is handed the surface's drawable (docs/m7.md 6).
 
 A patch to Dawn at chromium/7895, applied by deps/dawn/build.sh before it
 builds. It adds one call to Dawn native's Metal backend,
@@ -7,9 +7,9 @@ builds. It adds one call to Dawn native's Metal backend,
 
 which makes the surface's current texture from a CAMetalDrawable the caller
 supplies, where wgpuSurfaceGetCurrentTexture asks the layer for its next
-drawable and waits when none is free. vzrun gets one drawable a refresh from
-the window's CAMetalDisplayLink and gives it to Dawn through this call, so
-that nothing on the GPU ring's thread waits for the screen.
+drawable and waits when none is free. vzrun asks the layer on a thread of
+its own and gives the drawable to Dawn through this call, so that nothing
+on the GPU ring's thread waits for the screen.
 
 From ~/playbit/engine (deps/dawn/_macos-metal-display-link_metal.patch
 there), without one thing it does: engine's holds the queue's submits from

@@ -112,9 +112,8 @@ static WGPUSurface surface_of_layer(WGPUInstance instance, void* layer) {
 namespace {
 // The surface's job goes the way a stream's does (below, "The surface's
 // drawables"): Dawn's calls with the surface's replaced, and a drawable
-// handed over before each turn, asked here of the layer itself, which has
-// no display link in this test. Its end says whether every frame was drawn
-// on one.
+// handed over before each turn, asked here of the layer itself. Its end
+// says whether every frame was drawn on one.
 const DawnProcTable* selftest_surface(void* layer, WGPUSurface surface);
 void                 selftest_hand_drawable();
 bool                 selftest_surface_done();
@@ -334,35 +333,43 @@ uint32_t    gSurfaceOwner = 0;
 // texture asks the layer for its next drawable and waits when none is
 // free, for most of a frame at times, on the one thread every stream is
 // served on. So the streams' servers are given Dawn's calls with four of
-// the surface's replaced: the texture is made of the drawable the layer's
-// display link handed over at the last refresh (deps/dawn's patch), and
-// when there is none, because the client asked twice in one refresh or
-// before the first, there is no texture: the server gives the client an
-// error texture, its frame is refused by Dawn, and nobody waited.
+// the surface's replaced: the texture is made of a drawable that a thread
+// of vzrun's own asked the layer for and handed over (main.swift;
+// deps/dawn's patch takes it), and when there is none, because the client
+// asked for a frame before its drawable had come, there is no texture:
+// the server gives the client an error texture, its frame is refused by
+// Dawn, and nobody on this thread waited.
 //
-// gNext is the latest drawable from the main thread, exchanged, never
+// gNext is the drawable handed over for the next frame, exchanged, never
 // read in place. gCurrent is the one the frame under way is drawn on,
 // kept from the texture's making to the present, since Dawn asks for a
 // drawable again each time the client asks for the same frame's texture.
-// Both are retained while they are here.
+// Both are retained while they are here. gConfigured says that the stream
+// that has the surface has configured it: a drawable is asked of the
+// layer only then, and gWanted is called when one may be wanted, which is
+// after a configure, when a frame's texture is made, of the one that
+// waited or of none, and after a present.
 //
-// The layer's link hands over its first drawable a refresh or two after
-// a stream has taken the surface. A frame that comes before that waits
-// for it, once for a stream and for FIRST_DRAWABLE_NS at most, so that a
-// client that configures and draws at once has its frame shown. Once, and
-// not once for a configuration: a client configures as often as it likes,
-// and each wait is on the thread every stream is served on. After a
-// configure a client waits for a tick before it draws, as for any frame.
-// Dawn's own way is no way out: a layer that has a display link refuses
-// to be asked for its next drawable, with an exception.
+// The first drawable comes a moment after a stream has configured the
+// surface. A frame that comes before it waits for it, once for a stream
+// and for FIRST_DRAWABLE_NS at most, so that a client that configures and
+// draws at once has its frame shown. Once, and not once for a
+// configuration: a client configures as often as it likes, and each wait
+// is on the thread every stream is served on. After a configure a client
+// waits for a tick before it draws, as for any frame.
 extern "C" void wgpuSurfaceGetCurrentTextureWithMtlDrawable(WGPUSurface surface,
                                                             WGPUSurfaceTexture* surfaceTexture,
                                                             void* mtlDrawable);
 // In main.swift: is the drawable one of the layer as it is configured now?
 extern "C" int garden_drawable_fits(void* layer, void* drawable);
+// In main.swift: Dawn has presented the drawable, now, for the time it
+// takes from here to the glass.
+extern "C" void garden_drawable_presented(void* drawable);
 
 void*         gNext = nullptr;
 void*         gCurrent = nullptr;
+uint32_t      gConfigured;
+void          (*gWanted)(void) = nullptr;
 bool          gWaited; // a frame of the stream that has the surface has waited for a drawable
 #define FIRST_DRAWABLE_NS 50000000ull
 DawnProcTable gProcs; // Dawn native's, with the surface's four calls replaced
@@ -370,6 +377,14 @@ DawnProcTable gProcs; // Dawn native's, with the surface's four calls replaced
 // drawables handed over, frames begun on one, and frames asked for with
 // none there, which Dawn refused.
 uint64_t gHanded, gDrawn, gRefused;
+
+// Says that a drawable may be wanted, whenever that may have become so:
+// the thread that asks the layer looks at garden_gpu_drawable_state.
+void want_drawable() {
+    if (gWanted != nullptr && __atomic_load_n(&gConfigured, __ATOMIC_SEQ_CST) != 0) {
+        gWanted();
+    }
+}
 
 void release(void** drawable) {
     void* d = __atomic_exchange_n(drawable, nullptr, __ATOMIC_SEQ_CST);
@@ -400,6 +415,7 @@ void surface_texture(WGPUSurface surface, WGPUSurfaceTexture* out) {
         gCurrent = d;
         gDrawn += d != nullptr;
         gRefused += d == nullptr;
+        want_drawable(); // the next frame's, asked for while this one is drawn
     }
     if (gCurrent == nullptr) {
         *out = WGPU_SURFACE_TEXTURE_INIT;
@@ -412,7 +428,13 @@ void surface_texture(WGPUSurface surface, WGPUSurfaceTexture* out) {
 WGPUStatus surface_present(WGPUSurface surface) {
     WGPUStatus status = dawn::native::GetProcs().surfacePresent(surface);
     if (surface == gSurface) {
+        if (gCurrent != nullptr && gWanted != nullptr) {
+            garden_drawable_presented(gCurrent);
+        }
         release(&gCurrent);
+        // Asked for at the texture's making already, unless the layer had
+        // none to give then: a present is when it may have one again.
+        want_drawable();
     }
     return status;
 }
@@ -426,13 +448,19 @@ void forget_drawables(void) {
 
 void surface_configure(WGPUSurface surface, const WGPUSurfaceConfiguration* config) {
     if (surface == gSurface) {
+        __atomic_store_n(&gConfigured, 0, __ATOMIC_SEQ_CST);
         forget_drawables();
     }
     dawn::native::GetProcs().surfaceConfigure(surface, config);
+    if (surface == gSurface) {
+        __atomic_store_n(&gConfigured, 1, __ATOMIC_SEQ_CST);
+        want_drawable();
+    }
 }
 
 void surface_unconfigure(WGPUSurface surface) {
     if (surface == gSurface) {
+        __atomic_store_n(&gConfigured, 0, __ATOMIC_SEQ_CST);
         forget_drawables();
     }
     dawn::native::GetProcs().surfaceUnconfigure(surface);
@@ -454,8 +482,8 @@ void drop(Stream* s) {
         // next stream that asks configures it anew.
         surface_unconfigure(gSurface);
         fprintf(stderr,
-                "vzrun: gpu: the surface: %llu frames drawn, each on a drawable of the display "
-                "link's %llu; %llu asked for with none there\n",
+                "vzrun: gpu: the surface: %llu frames drawn, each on a drawable of the %llu "
+                "handed over; %llu asked for with none there\n",
                 (unsigned long long)gDrawn,
                 (unsigned long long)__atomic_load_n(&gHanded, __ATOMIC_SEQ_CST),
                 (unsigned long long)gRefused);
@@ -500,6 +528,7 @@ bool selftest_surface_done() {
     bool ok = gDrawn != 0 && gRefused == 0;
     fprintf(stderr, "vzrun: dawn: %llu frames drawn on drawables handed over, %llu asked for with none\n",
             (unsigned long long)gDrawn, (unsigned long long)gRefused);
+    __atomic_store_n(&gConfigured, 0, __ATOMIC_SEQ_CST);
     forget_drawables();
     gSurface = nullptr;
     gLayer = nullptr;
@@ -510,6 +539,13 @@ bool selftest_surface_done() {
 }
 
 }  // namespace
+
+int garden_gpu_drawable_state(void) {
+    if (__atomic_load_n(&gConfigured, __ATOMIC_SEQ_CST) == 0) {
+        return 0;
+    }
+    return __atomic_load_n(&gNext, __ATOMIC_SEQ_CST) == nullptr ? 1 : 2;
+}
 
 void garden_gpu_drawable(void* drawable) {
     (void)__atomic_add_fetch(&gHanded, 1, __ATOMIC_SEQ_CST);
@@ -523,12 +559,14 @@ void garden_gpu_display(void* layer,
                         uint32_t width,
                         uint32_t height,
                         uint32_t period_ns,
-                        void (*shown)(int)) {
+                        void (*shown)(int),
+                        void (*wanted)(void)) {
     gLayer = layer;
     gWidth = width;
     gHeight = height;
     gPeriod = period_ns;
     gShown = shown;
+    gWanted = wanted;
 }
 
 int garden_gpu_open(uint32_t stream,
@@ -598,6 +636,10 @@ int garden_gpu_open(uint32_t stream,
         gShown(1);
     }
     return 0;
+}
+
+uint32_t garden_gpu_surface_stream(void) {
+    return gSurfaceOwner;
 }
 
 int garden_gpu_vsync(uint32_t stream) {

@@ -111,8 +111,11 @@ static int put_frame(
 }
 
 // The screen's ticks (docs/m7.md 6). gpuring_tick is told their count, on
-// vzrun's main thread; the ring's thread answers the streams that asked
-// for the next one. When it sleeps with such a stream, it sets tick_wake
+// vzrun's main thread, and the count of the one last said for the stream
+// that has the surface, which waits for its drawable and may be behind;
+// the ring's thread answers the streams that asked for the next one, each
+// by its own of the two, so that nothing the surface's stream does moves
+// another stream's ticks. When it sleeps with such a stream, it sets tick_wake
 // first and looks at the count once more, and the tick that finds the flag
 // set takes it and writes a byte into a pipe of this file's own, which the
 // thread sleeps on beside the port's: one byte a sleep, however many ticks
@@ -121,15 +124,22 @@ static int put_frame(
 // fills, and its write end does not block: nothing the cell does can hold
 // vzrun's main thread here.
 static uint64_t ticks;
+static uint64_t ticks_surface;
 static uint32_t tick_wake;
 static int      wake_pipe[2] = { -1, -1 };
 
-void gpuring_tick(uint64_t count) {
-    if (count <= __atomic_load_n(&ticks, __ATOMIC_SEQ_CST)) {
-        return; // only this thread writes it: no tick since the last told
+void gpuring_tick(uint64_t count, uint64_t surface) {
+    // Only this thread writes the two: neither goes back.
+    int news = 0;
+    if (count > __atomic_load_n(&ticks, __ATOMIC_SEQ_CST)) {
+        __atomic_store_n(&ticks, count, __ATOMIC_SEQ_CST);
+        news = 1;
     }
-    __atomic_store_n(&ticks, count, __ATOMIC_SEQ_CST);
-    if (__atomic_exchange_n(&tick_wake, 0, __ATOMIC_SEQ_CST) != 0) {
+    if (surface > __atomic_load_n(&ticks_surface, __ATOMIC_SEQ_CST)) {
+        __atomic_store_n(&ticks_surface, surface, __ATOMIC_SEQ_CST);
+        news = 1;
+    }
+    if (news && __atomic_exchange_n(&tick_wake, 0, __ATOMIC_SEQ_CST) != 0) {
         uint8_t one = 1;
         (void)write(__atomic_load_n(&wake_pipe[1], __ATOMIC_SEQ_CST), &one, 1);
     }
@@ -149,11 +159,18 @@ struct serve {
     uint32_t         vsyncs; // how many of them
 };
 
+// The last tick said for a stream: the surface's own for the stream that
+// has it, which is the same stream from its opening to its end, and the
+// screen's for every other.
+static uint64_t ticks_of(uint32_t stream) {
+    return __atomic_load_n(
+        stream == garden_gpu_surface_stream() ? &ticks_surface : &ticks, __ATOMIC_SEQ_CST);
+}
+
 // Has a tick come that a stream waits for?
 static int tick_due(const struct serve* s) {
-    uint64_t now = __atomic_load_n(&ticks, __ATOMIC_SEQ_CST);
     for (uint32_t k = 0; k < GPU_STREAMS_MAX; k++) {
-        if (s->vsync[k] && now > s->vsync_after[k]) {
+        if (s->vsync[k] && ticks_of(k + 1) > s->vsync_after[k]) {
             return 1;
         }
     }
@@ -313,7 +330,7 @@ static int serve_frame(struct serve* s, const struct gpu_frame* f, const uint8_t
             int r = garden_gpu_vsync(f->stream);
             if (r == 0 && !s->vsync[f->stream - 1]) { // an open stream's number is in range
                 s->vsync[f->stream - 1] = 1;
-                s->vsync_after[f->stream - 1] = __atomic_load_n(&ticks, __ATOMIC_SEQ_CST);
+                s->vsync_after[f->stream - 1] = ticks_of(f->stream);
                 s->vsyncs++;
             }
             return r;
@@ -324,8 +341,8 @@ static int serve_frame(struct serve* s, const struct gpu_frame* f, const uint8_t
 
 // A tick came: every stream that asked before it is told its count.
 static void serve_tick(struct serve* s) {
-    struct gpu_vsync v = { .tick = __atomic_load_n(&ticks, __ATOMIC_SEQ_CST) };
     for (uint32_t k = 0; k < GPU_STREAMS_MAX; k++) {
+        struct gpu_vsync v = { .tick = ticks_of(k + 1) };
         if (s->vsync[k] && v.tick > s->vsync_after[k]) {
             struct gpu_frame f = {
                 .size = sizeof v, .kind = GPU_VSYNC, .stream = (uint16_t)(k + 1)
