@@ -770,6 +770,12 @@ final class EventView: NSView {
     let writer: Int32
     var report = [UInt8]()
     var flags = NSEvent.ModifierFlags()
+    // What the guest has down: the codes of the keys whose press it was
+    // sent and whose release it was not yet, and for each modifier that
+    // is down the code of the key that was said for it, the left one or
+    // the right. Caps Lock is in neither: it is a state, not a held key.
+    var held = Set<UInt16>()
+    var modifierKey = [UInt: UInt16]()
     var wheelRest = 0.0 // of a line, from a trackpad's fractions
     var hwheelRest = 0.0
     var unmapped = 0
@@ -838,9 +844,23 @@ final class EventView: NSView {
         syn()
     }
     func key(_ event: NSEvent, _ down: Bool) {
-        if down && event.isARepeat { return } // the guest repeats
+        if down && event.isARepeat { return } // the Mac's repeats are not said
         guard let code = keyCodes[event.keyCode] else {
             unmapped += 1
+            return
+        }
+        // A press is always said, also of a key that is down here still:
+        // AppKit sends no release of a key while Command is held, so a
+        // key of a Command chord stays in held. A release is said only of
+        // what the guest has down: one whose press it never saw, or that
+        // was released for it already (released), is nothing to it.
+        if down {
+            // The modifiers as the event has them, first: one that was
+            // held while the window had lost the keyboard is up for the
+            // guest, and is held for this key.
+            modifiers(event.modifierFlags, key: event.keyCode)
+            held.insert(code)
+        } else if held.remove(code) == nil {
             return
         }
         record(EV_KEY, code, down ? 1 : 0)
@@ -848,18 +868,53 @@ final class EventView: NSView {
     }
     override func keyDown(with event: NSEvent) { key(event, true) }
     override func keyUp(with event: NSEvent) { key(event, false) }
-    // A modifier's own key: down when its flag appears, up when it goes.
+    // The Mac's keys of each modifier, the left one first, which is said
+    // when the event's own key is not one of them.
+    static let modifiers: [(NSEvent.ModifierFlags, [UInt16])] = [
+        (.shift, [56, 60]), (.control, [59, 62]), (.option, [58, 61]), (.command, [55, 54]),
+        (.capsLock, [57]),
+    ]
+    // A modifier's own key: down when its flag appears, up when it goes,
+    // and then the key that was said down, whichever of the two the
+    // event names. key is the Mac's key of the event, which is a
+    // modifier's own at a change of the modifiers and not at a press.
     override func flagsChanged(with event: NSEvent) {
-        let now = event.modifierFlags
-        let masks: [(NSEvent.ModifierFlags, UInt16)] = [
-            (.shift, 56), (.control, 59), (.option, 58), (.command, 55), (.capsLock, 57),
-        ]
-        for (mask, mac) in masks where flags.contains(mask) != now.contains(mask) {
-            let code = keyCodes[event.keyCode] ?? keyCodes[mac]!
-            record(EV_KEY, code, now.contains(mask) ? 1 : 0)
+        modifiers(event.modifierFlags, key: event.keyCode)
+    }
+    func modifiers(_ now: NSEvent.ModifierFlags, key: UInt16) {
+        for (mask, keys) in EventView.modifiers where flags.contains(mask) != now.contains(mask) {
+            let down = now.contains(mask)
+            let mac = keys.contains(key) ? key : keys[0]
+            let code = down ? keyCodes[mac]! : modifierKey[mask.rawValue] ?? keyCodes[mac]!
+            modifierKey[mask.rawValue] = down && mask != .capsLock ? code : nil
+            record(EV_KEY, code, down ? 1 : 0)
             syn()
         }
         flags = now
+    }
+    // The window lost the keyboard, to another window or another
+    // application: the releases of what is held now go there and not
+    // here, so the guest is told them at once, the keys and the
+    // modifiers. Without this a Command held for Command-Tab stays down
+    // in the guest until it is pressed and released here again. Caps
+    // Lock stays as it is. A modifier still held when the window has the
+    // keyboard again is up for the guest until the modifiers next change
+    // or a key is pressed, and is then said down first, since it is.
+    override func viewDidMoveToWindow() {
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+        if let w = window {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(released(_:)), name: NSWindow.didResignKeyNotification, object: w)
+        }
+    }
+    @objc func released(_ notification: Notification) {
+        for code in (Array(held) + Array(modifierKey.values)).sorted() { // Bound: the keys of a keyboard
+            record(EV_KEY, code, 0)
+            syn()
+        }
+        held.removeAll()
+        modifierKey.removeAll()
+        flags.formIntersection(.capsLock)
     }
 }
 

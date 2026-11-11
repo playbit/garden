@@ -135,8 +135,24 @@ sequenceDiagram
   the axis; `scrollWheel` gives steps, a line per step, in the kernel's
   sense; `keyDown`, `keyUp` and `flagsChanged` give the Mac's virtual
   key codes, mapped by a table of the US layout's keys to `KEY_*`, the
-  modifiers from `flagsChanged`. A key the table lacks is dropped and
-  counted. Key repeat is the guest's: the Mac's repeats are ignored.
+  modifiers from `flagsChanged`, and from a press's own flags where
+  they differ, then as the left key. A key the table lacks is dropped and
+  counted. The Mac's repeats are ignored, and nothing in the guest
+  repeats a key that comes through the port.
+  The view keeps what the guest has down, the keys and for each
+  modifier the key that was said for it, the left one or the right. A
+  press is always sent, and a release only for one of those. When the
+  window loses the keyboard, to another window or another application,
+  the releases of what is held go there and not to the view, so the
+  view sends them itself, at once: a Command held for Command-Tab
+  would stay down in the guest otherwise. Caps Lock stays as it is. A
+  modifier still held when the window has the keyboard again is up for
+  the guest until the modifiers next change or a key is pressed, and
+  is then said down first: a press brings the guest's modifiers to the
+  event's own before it is sent. One release the view is never sent:
+  AppKit sends none for a key that is released while Command is held,
+  so such a key is down for the guest until it is pressed and released
+  without Command, or the window loses the keyboard.
 - **The kernel.** `linux/garden.config` has no USB, xHCI, HID or sysfs,
   which only USB needs; the console device and evdev stay. The boot
   sheds what docs/measurements/m5-step-1-input-devices.md measured.
