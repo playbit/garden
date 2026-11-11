@@ -149,10 +149,11 @@ sequenceDiagram
   modifier still held when the window has the keyboard again is up for
   the guest until the modifiers next change or a key is pressed, and
   is then said down first: a press brings the guest's modifiers to the
-  event's own before it is sent. One release the view is never sent:
-  AppKit sends none for a key that is released while Command is held,
-  so such a key is down for the guest until it is pressed and released
-  without Command, or the window loses the keyboard.
+  event's own before it is sent. One release AppKit withholds: its
+  application object does not send a window the release of a key
+  while Command is held. `vzrun`'s application is a subclass that
+  sends it (`Application.sendEvent`), so the key of a Command chord
+  goes up for the guest when the hand lets it go.
 - **The kernel.** `linux/garden.config` has no USB, xHCI, HID or sysfs,
   which only USB needs; the console device and evdev stay. The boot
   sheds what docs/measurements/m5-step-1-input-devices.md measured.

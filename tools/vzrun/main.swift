@@ -185,9 +185,25 @@ let bootLoader = VZLinuxBootLoader(kernelURL: kernelURL)
 bootLoader.initialRamdiskURL = initrdURL
 bootLoader.commandLine = commandLine
 
+// The application sends its window the release of a key while Command
+// is held, which NSApplication does not: its sendEvent drops such an
+// event. Without it the key of a Command chord, released before Command
+// as a hand does, stays down for the guest (EventView). To the event's
+// window, as a press goes.
+final class Application: NSApplication {
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyUp && event.modifierFlags.contains(.command) {
+            event.window?.sendEvent(event)
+        } else {
+            super.sendEvent(event)
+        }
+    }
+}
+
 // The application first: the window's screen says the rate the display
 // device offers (docs/vzrun.md 1), and the run loop is the application's.
-let app = NSApplication.shared
+// The first call of shared makes the one application, of this class.
+let app = Application.shared
 app.setActivationPolicy(displaySize != nil ? .regular : .accessory) // in the Dock only with a window
 var gpu: GPUDevice? = nil
 
@@ -849,11 +865,10 @@ final class EventView: NSView {
             unmapped += 1
             return
         }
-        // A press is always said, also of a key that is down here still:
-        // AppKit sends no release of a key while Command is held, so a
-        // key of a Command chord stays in held. A release is said only of
-        // what the guest has down: one whose press it never saw, or that
-        // was released for it already (released), is nothing to it.
+        // A press is always said. A release is said only of what the
+        // guest has down: one whose press it never saw, as the menu's
+        // shortcut's, or that was released for it already (released), is
+        // nothing to it.
         if down {
             // The modifiers as the event has them, first: one that was
             // held while the window had lost the keyboard is up for the
