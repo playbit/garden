@@ -174,7 +174,17 @@ sequenceDiagram
   `background=1` shows the window without activating the application
   (`orderFront`, behind the one that has the keyboard, in the Dock to
   bring forward), which `run.sh` passes and `garden boot background=1`
-  pairs with `open -g`;
+  pairs with `open -g`. Not asking for activation is not enough when
+  `vzrun` is started by fork and exec, as `run.sh` starts it: macOS
+  activates a program that the application in front started, in most
+  runs and not in all, and an accessory as well as a regular one. So
+  with `background=1` the application launches with the policy
+  `.prohibited`, which is not activated, becomes a regular one when it
+  has finished launching (`didFinishLaunchingNotification`; at the run
+  loop's first turn is too soon, and it is activated), and shows its
+  window a turn after that. A window ordered in sooner was not on the
+  screen afterwards in most runs, for a reason that was not found; if
+  it is not on the screen after this either, `vzrun` says so.
   `pid=<file>` writes the process id first thing, since `vzrun` is then
   launchd's child and not `garden`'s. Without `display=` there is no
   window and `vzrun` is not in the Dock (`.accessory`).

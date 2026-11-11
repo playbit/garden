@@ -204,7 +204,14 @@ final class Application: NSApplication {
 // device offers (docs/vzrun.md 1), and the run loop is the application's.
 // The first call of shared makes the one application, of this class.
 let app = Application.shared
-app.setActivationPolicy(displaySize != nil ? .regular : .accessory) // in the Dock only with a window
+// In the Dock only with a window. With background=1 the application may
+// not be activated while it launches: macOS activates a program that the
+// application in front started, as run.sh from a terminal there does,
+// whatever the program asks for, and a window that was to stay behind
+// then has the keyboard. An accessory is activated all the same; one
+// that is prohibited is not, and it becomes a regular application once
+// the launch is over (below).
+app.setActivationPolicy(displaySize == nil ? .accessory : background ? .prohibited : .regular)
 var gpu: GPUDevice? = nil
 
 let platform = VZGenericPlatformConfiguration()
@@ -1171,8 +1178,27 @@ if let size = displaySize {
     if background {
         // Shown, not activated: an inactive application's orderFront keeps
         // the window behind the active application's, and the keyboard
-        // stays there until the person brings vzrun forward.
-        window.orderFront(nil)
+        // stays there until the person brings vzrun forward. Which they
+        // can once the launch is over: the application is made a regular
+        // one then, in the Dock, and a click on its window activates it.
+        // Not sooner: made regular at the run loop's first turn, it is
+        // activated as if it had been regular from the start. The window
+        // is shown a turn after that. Ordered in sooner, before the run
+        // loop or with the change of policy, it was not on the screen
+        // afterwards in most runs, and why is not known: so a window
+        // that is not on the screen after this either is said.
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didFinishLaunchingNotification, object: app, queue: nil
+        ) { _ in
+            app.setActivationPolicy(.regular)
+            DispatchQueue.main.async {
+                window.orderFront(nil)
+                if !window.isVisible {
+                    FileHandle.standardError.write(
+                        "vzrun: background=1: the window was ordered in and is not on the screen\n".data(using: .utf8)!)
+                }
+            }
+        }
     } else {
         window.makeKeyAndOrderFront(nil)
         app.activate(ignoringOtherApps: true)
