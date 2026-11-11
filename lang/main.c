@@ -17,6 +17,10 @@
  *                                    short, the definitions in name order
  *   lang fmt src apps.hello.main     the short form of one definition
  *   lang full src apps.hello.main    its full form
+ *   lang hash src apps.hello.main    its two hashes (lang/hash.c): one line,
+ *                                    the text hash, the code hash and the
+ *                                    name; a program's hash is its root's
+ *                                    code hash
  *
  * Of a text, any number of definitions put into the root namespace, which
  * is how the compiler's tests and the documentation's examples are written:
@@ -26,6 +30,10 @@
  *   lang check file.g         checks every definition, then the reports
  *   lang check file.g name    checks one definition and what it reaches
  *   lang build file.g         the C of the program rooted at its main
+ *   lang hash file.g name     the two hashes of one definition, over what
+ *                             it reaches: lang build file.g roots every
+ *                             definition of the text, so it builds more
+ *                             than its main's hash covers
  *
  * A program is its root and what the root reaches (lang/resolve.c); only
  * that is checked and emitted, whatever else the tree holds.
@@ -45,14 +53,16 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "lang/emit.h"
+#include "lang/hash.h"
 
-enum command { C_FMT, C_FULL, C_CHECK, C_BUILD };
+enum command { C_FMT, C_FULL, C_CHECK, C_BUILD, C_HASH };
 
 static int usage(void) {
     fputs(
         "usage: lang build dir program | lang check dir program | lang fmt dir [file | name] | "
-        "lang full dir name\n"
-        "       lang fmt file.g | lang check file.g [name] | lang build file.g\n",
+        "lang full dir name | lang hash dir name\n"
+        "       lang fmt file.g | lang check file.g [name] | lang build file.g | "
+        "lang hash file.g name\n",
         stderr);
     return 2;
 }
@@ -120,6 +130,19 @@ static int roots(struct checker* ck, const struct unit* u, const char* name) {
     return 1;
 }
 
+/* hash: the definition and what it reaches checked, then its two hashes.
+ * The stacks and coroutine passes are not run: a hash does not say that
+ * the program builds. */
+static int hash(struct checker* ck, char* after, const char* name) {
+    if (!roots(ck, ck->u, name)) {
+        return 2;
+    }
+    if (program_reach(ck) != 0 || check(ck) != 0) {
+        return 1;
+    }
+    return hash_print((struct hasher*)(void*)after, ck, ck->root, name, stdout) != 0 ? 2 : 0;
+}
+
 /* check and build: the program's checks, its reports or its C. */
 static int compile(
     struct checker* ck, struct unit* u, char* after, enum command cmd, const char* name) {
@@ -164,9 +187,7 @@ static int render(struct checker* ck, struct unit* u, enum command cmd, const ch
         fprintf(stderr, "lang: no definition named %s\n", name);
         return 2;
     }
-    if (!fmt_one(u, ck->defs[d].file, ck->defs[d].node, cmd == C_FULL ? FMT_FULL : FMT_SHORT)) {
-        return 1;
-    }
+    fmt_one(u, ck->defs[d].node, cmd == C_FULL ? FMT_FULL : FMT_SHORT);
     return write_out(u, name);
 }
 
@@ -184,6 +205,8 @@ int main(int argc, char** argv) {
         cmd = C_CHECK;
     } else if (strcmp(argv[1], "build") == 0) {
         cmd = C_BUILD;
+    } else if (strcmp(argv[1], "hash") == 0) {
+        cmd = C_HASH;
     } else {
         return usage();
     }
@@ -194,8 +217,11 @@ int main(int argc, char** argv) {
     int         tree = S_ISDIR(sb.st_mode);
     const char* name = argc == 4 ? argv[3] : NULL;
     /* What each form takes: a program for check and build of a tree, a
-     * definition for full; a text is rendered whole and built from its main. */
-    if (tree ? (name == NULL && cmd != C_FMT) : (cmd == C_FULL || (name != NULL && cmd != C_CHECK)))
+     * definition for full and hash; a text is rendered whole and built from
+     * its main, and hash takes one of its definitions. */
+    if (cmd == C_HASH ? name == NULL
+        : tree        ? (name == NULL && cmd != C_FMT)
+                      : (cmd == C_FULL || (name != NULL && cmd != C_CHECK)))
     {
         return usage();
     }
@@ -203,18 +229,23 @@ int main(int argc, char** argv) {
     /* One arena: the tokens, the nodes, the files and namespaces, what the
      * resolver records, the rendering and the text; then the checker's
      * tables, the stacks pass's, the coroutine pass's and, for build, the
-     * emitter's with its output. */
+     * emitter's with its output; for hash, the hasher's after the checker's. */
     size_t at_nodes = (size_t)LEX_TOKENS_MAX * sizeof(struct tok);
     size_t at_files = at_nodes + (size_t)AST_NODES_MAX * sizeof(struct node);
     size_t at_nss = at_files + (size_t)FILES_MAX * sizeof(struct file);
     size_t at_tok_def = at_nss + (size_t)NS_MAX * sizeof(struct ns);
     size_t at_ref_ns = at_tok_def + (size_t)LEX_TOKENS_MAX * sizeof(uint32_t);
     size_t at_ref_keep = at_ref_ns + (size_t)AST_NODES_MAX * sizeof(uint32_t);
-    size_t at_out = at_ref_keep + AST_NODES_MAX;
+    size_t at_tok_local = (at_ref_keep + AST_NODES_MAX + 3) & ~(size_t)3;
+    size_t at_out = at_tok_local + (size_t)LEX_TOKENS_MAX * sizeof(uint32_t);
     size_t at_src = at_out + OUT_MAX;
     size_t at_paths = at_src + SRC_MAX + 1;
     size_t text = (at_paths + PATHS_MAX + 15) & ~(size_t)15;
-    size_t passes = plain ? 0 : sizeof(struct checker) + sizeof(struct stacks) + sizeof(struct co);
+    size_t passes =
+        plain ? 0
+        : cmd == C_HASH
+            ? sizeof(struct checker) + sizeof(struct hasher)
+            : sizeof(struct checker) + sizeof(struct stacks) + sizeof(struct co);
     size_t emitted =
         cmd == C_BUILD
             ? sizeof(struct emitter) + EMIT_TYPES_MAX + EMIT_DECLS_MAX + EMIT_CODE_MAX
@@ -239,6 +270,7 @@ int main(int argc, char** argv) {
         u.tok_def = (uint32_t*)(void*)(arena + at_tok_def);
         u.ref_ns = (uint32_t*)(void*)(arena + at_ref_ns);
         u.ref_keep = (uint8_t*)(arena + at_ref_keep);
+        u.tok_local = (uint32_t*)(void*)(arena + at_tok_local);
     }
     char src_dir[4096];
     beside(argv[0], src_dir, sizeof src_dir);
@@ -257,6 +289,8 @@ int main(int argc, char** argv) {
         uint32_t        errors = check_begin(ck, &u);
         if (cmd == C_CHECK || cmd == C_BUILD) {
             status = compile(ck, &u, (char*)(ck + 1), cmd, name);
+        } else if (cmd == C_HASH) {
+            status = hash(ck, (char*)(ck + 1), name);
         } else if (errors != 0) {
             status = 1; /* a name defined twice: what a reference means is not known */
         } else {

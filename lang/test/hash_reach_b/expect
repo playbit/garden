@@ -1,0 +1,25 @@
+$ check one.main
+= 0
+stacks 0
+fn one.main none
+fn lib.f none
+fn lib.g none
+$ check two.main
+= 0
+stacks 0
+fn two.main none
+fn lib.g none
+$ hash one.main
+= 0
+cd7d9832217574d8e3cc768de9aa5584d984bd9c3a37fe9086a6a8c6f54cc324 01888d1c3c043ddc21781db7cdb35c384dbc88f19728df81eb09e86b5a42ae82 one.main
+$ hash two.main
+= 0
+e35c37c43af295101d5408ab1c781817fd334fca888248bca8e9ed72c9e23bea 5ebb2cd7c650059ff35b44c19ec31e36ad79fcf49042ef291b2ed6bc00fedfec two.main
+$ hash lib.f
+= 0
+51791c0c5c5704cb7006a29595cedc9ed908b7b8570a7d219803d31511fb3a88 292b3fce85492f5fbc7eb8a69d37db15b86ff4bee2ca88917f6b8b448c5ebb49 lib.f
+$ hash lib.g
+= 0
+7a6733929a020e41e078b2a38b94ddb02c589a7c9efc644839d5c7c13bfddba1 a1fa10935c08b0276540052564caf9ae11b755ce384064f5902771de333f9c4d lib.g
+$ fmt
+= 0

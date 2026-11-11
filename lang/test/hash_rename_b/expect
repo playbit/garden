@@ -1,0 +1,25 @@
+$ check app.main
+= 0
+stacks 0
+fn app.main none
+fn lib.area none
+$ hash app.main
+= 0
+ca160d37aa85f75c32e8b5f69421ee6d05fd2c67d43f95d36f9068e51b3c2c13 e770b7b2253095afa7bfed03e801fc5e2e2ebf2e21fc6afb8ab0d04a8eb3cdf4 app.main
+$ hash lib.area
+= 0
+8ea98974054ad78536f098cd47002762943fe4e5665ca7626a77c874269d9884 5b859e4f5a4a5433e496f752f3c891e078ec279ad1be2e00e3cd9967c44a62c9 lib.area
+$ hash lib.Vec
+= 0
+9ecbcb2b7523380d5861d2cb29057f6310a05d43d2b28680159d9fbae178b0b5 e823ac0b380d815c92e66641a04dfe3facde629b0df8f28a60d54dc176043cb8 lib.Vec
+$ hash lib.Shape
+= 0
+d707ea867aa1701fd9560d9ac3b154ac4db5635cc176ad60b4a4ba93074398f7 4244f0728fa2219f876f1386ceb12a77c4a6f843ab12c6ab4e8f6a43b4c032c5 lib.Shape
+$ full lib.area
+= 0
+fn area p @lib.Vec, s @lib.Shape -> int = match s {
+  @lib.Rect w h => w * h + p.x;
+  @lib.Dot => p.yy;
+};
+$ fmt
+= 0

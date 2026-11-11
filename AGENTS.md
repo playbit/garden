@@ -733,8 +733,8 @@ anywhere: no packages, no init system, no shell inside the image.
 - **The app language:** `make` also builds `_build/lang` from `lang/`
   with the host clang and runs `lang/test.sh`, whose programs in
   `lang/test/`, texts and small source trees, and the examples in
-  `docs/lang.md` say what `lang fmt`, `lang full`, `lang check` and
-  `lang build` must do, the C of every clean program
+  `docs/lang.md` say what `lang fmt`, `lang full`, `lang check`, `lang
+  build` and `lang hash` must do, the C of every clean program
   compiled with the cell flags; a compiler that fails them builds no app.
   The language's source is a tree, `src/` (docs/lang.md 2, "Namespaces
   and files"): a file is a namespace, so `src/apps/clicker.g` holds every
@@ -754,7 +754,15 @@ anywhere: no packages, no init system, no shell inside the image.
   which `tools/format.sh` rewrites on every `make`, so a definition is written
   anywhere in its file and its comment before it;
   `lang fmt src <name>` prints one definition's short form and `lang
-  full src <name>` its full form, every reference by its full name. A text, `lang check file.g`,
+  full src <name>` its full form, every reference as `@` and its full
+  name. `lang hash src <name>` prints a definition's two hashes
+  (docs/lang.md 2, "The two hashes"), the text hash, over the full form,
+  and the code hash, over what the emitted code depends on with the
+  names of types, fields, variants, constants, parameters and locals
+  gone; a
+  program's hash is its root function's code hash, `lang hash src
+  apps.hello.main`, and `-` stands for the code hash of a function that
+  is a template. A text, `lang check file.g`,
   is definitions put into the root namespace beside the prelude: the
   compiler's tests are texts.
   An app written in the language is a namespace with a `main`,

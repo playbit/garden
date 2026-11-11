@@ -1,6 +1,6 @@
 # Implementing the source graph and boot by hash
 
-Status: plan; S1, S2, S3 and L1 are built, the other L steps and the G
+Status: plan; S1, S2, S3, L1 and L2 are built, the other L steps and the G
 steps are not. The design is [docs/source.md](source.md); this file is
 the order it gets built in and where each step stands. A step is one pull request. A step
 that changes `cell/sys.h`, `sv` or a stored format settles its shapes
@@ -16,7 +16,7 @@ land and goes with the last step, G4.
 | S2 | the image cache and start by hash | S1 | done |
 | S3 | the boot space, restart and the way back | S2 | done |
 | L1 | namespaces and files | | done |
-| L2 | the two hashes | L1 | not started |
+| L2 | the two hashes | L1 | done |
 | L3 | the graph on the Mac | L2 | not started |
 | L4 | merge | L3 | not started |
 | L5 | programs as values and the app index | L3 | not started |
@@ -190,11 +190,16 @@ parses a space a cell wrote. A note first, after the trial above.
   which one reaches it. Programs with equal hashes give byte-equal
   images.
 - **Measured:** the hashes of every program in `src/`, in milliseconds.
-- **The note settles:** the exact bytes hashed, per node kind, and with
-  them what L1 left open in the full form as text (docs/lang.md 2,
-  "Namespaces and files"): a full name against a field of a local that
-  has the name of a root-level namespace, which `lang full` refuses
-  today, and a root definition against a builtin of its name.
+- **Built** as docs/lang.md 2, "The two hashes", states it, the bytes
+  in `lang/hash.c`; the numbers are in docs/measurements/l2-hashes.md.
+  The full form marks every reference to a definition with `@`, which
+  settles what L1 left open. For L3: a definition object's kind byte is
+  1, since the text hash is over that byte and the full form; reading a
+  full form back is one token in the lexer and one case where a name
+  begins. For G2: a program that holds two definitions of one code hash
+  has a copy of each in its image, so the image of a hash is one of
+  several that behave the same until the emitter emits by code hash
+  (docs/source.md 12).
 
 ### L3 The graph on the Mac
 

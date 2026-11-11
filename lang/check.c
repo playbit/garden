@@ -615,6 +615,7 @@ uint32_t check_begin(struct checker* ck, struct unit* u) {
     memset(u->tok_def, 0xFF, sizeof(uint32_t) * u->tok_count);
     memset(u->ref_ns, 0, sizeof(uint32_t) * u->node_count);
     memset(u->ref_keep, 0, u->node_count);
+    memset(u->tok_local, 0, sizeof(uint32_t) * u->tok_count);
     types_init(ck);
     sys_init(ck);
     names_build(ck);

@@ -1,0 +1,19 @@
+$ check app.main
+= 0
+stacks 0
+fn app.main none
+fn util.sum none
+$ hash app.main
+= 0
+f587025e40dcc150cff868bfc19e88474cf7fa4403e00f52a2ba35beb74a8d54 68f09e9e8c79888f96e6bdcf61977dee5df26a46cbebcd1ebdd73dc9fcadc390 app.main
+$ hash util.sum
+= 0
+6af807b860af2b13fd3303e2342f719638acdc6f96ad5a0f6d2932cc3f8f4049 002e40a1091f8a2a36a5763e4fadee0017496b018d324ef2956686a9adcc3765 util.sum
+$ hash util.Pair
+= 0
+7ab3137b04fb2f83db0f8b6c94be824ee658284e8295f5c1a9147953e2f6612c e823ac0b380d815c92e66641a04dfe3facde629b0df8f28a60d54dc176043cb8 util.Pair
+$ full app.main
+= 0
+fn main = { exit (@util.sum @util.Pair { 1, 2 }); };
+$ fmt
+= 0

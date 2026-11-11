@@ -7,5 +7,5 @@ global count int = 0;
 -- Its own namespace: FACTOR is lib.FACTOR.
 fn scale x int -> int = x * FACTOR;
 
--- The parameter lib hides the namespace of lib.scale in the full form.
+-- The parameter lib hides the namespace of lib.scale, not the full form's @.
 fn weigh lib int -> int = scale lib;

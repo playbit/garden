@@ -1,0 +1,31 @@
+$ check scene.draw
+= 0
+stacks 0
+fn scene.draw none
+fn scene.put none
+$ check scene.read
+= 0
+stacks 0
+fn scene.read none
+$ full scene.draw
+= 0
+-- The parameter scene has the name of its namespace: @ tells them apart.
+fn draw scene ref @scene.Scene = @scene.put scene;
+$ full scene.put
+= 0
+fn put s ref @scene.Scene = { s.n = 1; };
+$ full scene.read
+= 0
+-- A field of the local scene stays bare.
+fn read scene @scene.Scene -> int = scene.n + @nop () + @id 1;
+$ full id
+= 0
+fn id x T -> T = x;
+$ hash id
+= 0
+b644f229839dcafe07108d9f00a730879ac5fa20be25ddbf4056855a3ffc92d7 - id
+$ hash scene.draw
+= 0
+01c612a699ec2ef311cd6b4160ede79c5c6aa75edeea6f6a8109a2b286bd6b7e 0135367365c9705cc1dad27e389f301cc92f8bce7291f3449c16960a1a1e5010 scene.draw
+$ fmt
+= 0

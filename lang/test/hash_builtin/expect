@@ -1,0 +1,12 @@
+$ check a.spin
+= 0
+stacks 0
+fn a.spin none
+$ full a.spin
+= 0
+fn spin -> int = { nop (); 1; };
+$ hash a.spin
+= 0
+e3d84e65cace524ca814fc1bd26fd986110757dd705d2fbaa3133e3ade7c8249 eb6e2615ca67618301e445bd45e68ff398ae57c77c938ce421ba34c1d9faa537 a.spin
+$ fmt
+= 0

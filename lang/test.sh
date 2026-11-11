@@ -35,12 +35,16 @@
 #                        definition's and which the compiler skips, what the
 #                        compiler must do with it: one block per command,
 #     $ <command> [name] `lang <command> lang/test/<name> [name]` for fmt,
-#                        full, check and build, the name a definition's or,
-#                        for fmt, a file's path; or "cc <program>": its C
-#                        compiles with the cell flags and -Werror
+#                        full, check, build and hash, the name a
+#                        definition's or, for fmt, a file's path; or
+#                        "cc <program>": its C compiles with the cell flags
+#                        and -Werror
 #     = <status>         the exit status, then
 #     <line>             exactly what the command prints, stderr before
 #                        stdout; for build, stderr alone
+#   the two hashes       the relations of docs/source.md 3 between the
+#                        hash trees lang/test/hash_*/ (acceptance 2), as
+#                        assertions: which hashes are one and which differ
 #   docs/lang.md, docs/lang_research.md
 #                        every fenced code example (a block with no info
 #                        string whose first line begins a definition or a
@@ -270,6 +274,83 @@ for expect in lang/test/*/expect; do
   [ -z "$line" ] || tree_block "$name" "$dir" "$n" "$line" "$status" "$OUT/$name.$n.want"
   [ "$n" != 0 ] || fail "$name" "its expect file has no command"
 done
+
+# The two hashes (docs/source.md 3, acceptance 2): the expect files pin
+# each hash; here is what they mean, one relation per line.
+hash_of() { # <dir> <name> <field>: field 1 is the text hash, 2 the code hash
+  "$LANG" hash "lang/test/$1" "$2" 2> /dev/null | cut -d ' ' -f "$3"
+}
+text_of() { hash_of "$1" "$2" 1; }
+code_of() { hash_of "$1" "$2" 2; }
+same() { # <what> <a> <b>
+  if [ -z "$2" ] || [ "$2" != "$3" ]; then
+    fail hashes "$1: expected one hash, got '$2' and '$3'"
+  else
+    passed=$((passed + 1))
+  fi
+}
+differ() { # <what> <a> <b>
+  if [ -z "$2" ] || [ -z "$3" ] || [ "$2" = "$3" ]; then
+    fail hashes "$1: expected two hashes, got '$2' and '$3'"
+  else
+    passed=$((passed + 1))
+  fi
+}
+
+# A type renamed across the tree, with a field and a variant: every text
+# that names them changes, no code hash does.
+for n in app.main lib.area lib.Shape; do
+  differ "renamed: text of $n" "$(text_of hash_rename_a $n)" "$(text_of hash_rename_b $n)"
+  same "renamed: code of $n" "$(code_of hash_rename_a $n)" "$(code_of hash_rename_b $n)"
+done
+differ "renamed: text of the type" "$(text_of hash_rename_a lib.Point)" "$(text_of hash_rename_b lib.Vec)"
+same "renamed: code of the type" "$(code_of hash_rename_a lib.Point)" "$(code_of hash_rename_b lib.Vec)"
+
+# Two functions that differ only in the names of their locals have one
+# code hash, also when a local has the name of a definition it hides; a
+# function's own name is in its code hash.
+differ "locals: text" "$(text_of hash_locals a.total)" "$(text_of hash_locals b.total)"
+same "locals: code" "$(code_of hash_locals a.total)" "$(code_of hash_locals b.total)"
+same "locals: a local named as a global" "$(code_of hash_locals a.total)" "$(code_of hash_locals c.total)"
+differ "locals: the function's own name" "$(code_of hash_locals a.total)" "$(code_of hash_locals a.other)"
+same "locals: a template has no code hash" - "$(code_of hash_locals fold)"
+
+# Structure: field and variant names are erased, order and types are not;
+# a cycle through link is hashed as a unit.
+same "types: fields renamed" "$(code_of hash_types t.A)" "$(code_of hash_types t.B)"
+differ "types: fields reordered" "$(code_of hash_types t.A)" "$(code_of hash_types t.C)"
+same "types: variants renamed" "$(code_of hash_types t.E)" "$(code_of hash_types t.F)"
+differ "types: a field's type" "$(code_of hash_types t.E)" "$(code_of hash_types t.G)"
+same "types: a cycle of one and of two" "$(code_of hash_types t.N)" "$(code_of hash_types t.P)"
+same "types: two members of a cycle" "$(code_of hash_types t.P)" "$(code_of hash_types t.Q)"
+differ "types: a cycle of another field" "$(code_of hash_types t.N)" "$(code_of hash_types t.M)"
+differ "types: A1 and A2" "$(code_of hash_types t.A1)" "$(code_of hash_types t.A2)"
+differ "types: B1 and B2" "$(code_of hash_types t.B1)" "$(code_of hash_types t.B2)"
+same "types: R1 and R2" "$(code_of hash_types t.R1)" "$(code_of hash_types t.R2)"
+differ "types: a field read by name at two positions" "$(code_of hash_types p.get)" "$(code_of hash_types q.get)"
+same "types: a template has no code hash" - "$(code_of hash_types t.first)"
+
+# A changed function changes the code hash of every program that reaches
+# it and of no other, and no text but its own.
+differ "reach: code of one.main" "$(code_of hash_reach_a one.main)" "$(code_of hash_reach_b one.main)"
+same "reach: code of two.main" "$(code_of hash_reach_a two.main)" "$(code_of hash_reach_b two.main)"
+for n in one.main two.main; do
+  same "reach: text of $n" "$(text_of hash_reach_a $n)" "$(text_of hash_reach_b $n)"
+done
+differ "reach: text of lib.f" "$(text_of hash_reach_a lib.f)" "$(text_of hash_reach_b lib.f)"
+
+# A move to another namespace is a rename; a constant is its value; a
+# global is its full name.
+differ "moved: text" "$(text_of hash_move_a app.main)" "$(text_of hash_move_b app.main)"
+same "moved: code" "$(code_of hash_move_a app.main)" "$(code_of hash_move_b app.main)"
+same "moved: code of the function" "$(code_of hash_move_a lib.sum)" "$(code_of hash_move_b util.sum)"
+same "constants: one value" "$(code_of hash_move_a k.K)" "$(code_of hash_move_a j.J)"
+same "constants: their readers" "$(code_of hash_move_a k.size)" "$(code_of hash_move_a j.size)"
+differ "globals: two full names" "$(code_of hash_move_a g1.count)" "$(code_of hash_move_a g2.count)"
+
+# The text hash is SHA-256 over 0x01 and the full form.
+same "text: the full form" "$(text_of hash_full scene.draw)" \
+  "$({ printf '\001'; "$LANG" full lang/test/hash_full scene.draw; } | shasum -a 256 | cut -d ' ' -f 1)"
 
 # The documentation's examples: fenced blocks with no info string whose
 # first line begins a definition or a comment. Each becomes a unit.

@@ -3,7 +3,9 @@
 Status: built through lang_plan.md A7; A8 to A10 are not. The language's
 working name is glang; the tool is `lang/`, built to `_build/lang`, a
 source file ends in `.g`, and the source is a tree, `src/`, in which a
-file is a namespace (section 2, "Namespaces and files"). The front end, the renderer, the checker, the
+file is a namespace (section 2, "Namespaces and files"), and every
+definition has a text hash and a code hash (section 2, "The two
+hashes"). The front end, the renderer, the checker, the
 memory model's checks, the C emission of everything fixed-size and of the
 growable values on their data stacks, the coroutines and channels inside a
 cell, with their single-owner handles and the stacks each coroutine owns,
@@ -259,19 +261,20 @@ namespace it is in; where it is stored says so.
   names it, prints the file's, which is how `tools/format.sh` rewrites
   one; and `lang fmt src apps.hello.main` prints one definition's short
   form. The **full form**, `lang
-  full src apps.hello.main`, writes every reference to a definition as
-  its full name, a root definition's being its bare name, and is what
-  the source graph stores and hashes (docs/source.md 3 and 4), so that
-  what a stored definition means does not depend on what else exists.
-  A local, a field, a builtin, a type variable and the definition's own
-  name are written as they are in both. A full form's names are read
-  from the root, never by the rule, so it is not a text to put back in
-  a file: inside `a.c`, where a namespace `a.c.a` exists, the full name
-  `a.b.name` would be looked for under `a.c.a`. As text the full form
-  cannot tell a full name from a field of a local with the name of a
-  root-level namespace: `lang full` refuses such a definition with a
-  message, and the step that hashes the full form settles how its bytes
-  tell them apart (docs/source_plan.md L2).
+  full src apps.hello.main`, writes every reference to a definition, a
+  type, a constant and a variant constructor among them, as `@` and its
+  full name from the root, `@apps.clicker.put`, a root definition's
+  being `@printint`, and is what the source graph stores and the text
+  hash is over ("The two hashes"), so that what a stored definition
+  means does not depend on what else exists. A local, a field, a
+  builtin, a type variable, the word after `cap` and the definition's
+  own name are written bare in both. So the `@` tells a definition from
+  a field of a local that has its namespace's name, `@scene.put scene`
+  beside `scene.n`, and a root definition from a builtin or a type
+  variable of its name, `@write` beside `write`: a stored text that
+  meant the builtin still means it after someone defines `write` in the
+  root. `@` is no character of the language, and a full form is not a
+  text to put in a file.
 - **A text is still a list of definitions.** `lang check file.g` takes
   any number of them as definitions of the root namespace, beside the
   prelude and with no other namespace in sight, and checks each as a
@@ -282,6 +285,97 @@ namespace it is in; where it is stored says so.
 - **Limits:** a name of 64 bytes, namespaces 8 deep and 4,096
   definitions in a file (`E004 Limit`). The compiler reads the whole
   tree on every run and holds it as one unit: 1 MiB of text for now.
+
+### The two hashes
+
+Every definition has two hashes, both SHA-256 (docs/source.md 3).
+`lang hash src apps.hello.main` prints them on one line with the name,
+the text hash first; `lang hash file.g name` does it for a definition
+of a text. The definition and what it reaches are checked first, and a
+failed check prints its diagnostics and no hash. The stacks and
+coroutine passes are not run: a hash does not say that a program
+builds. `lang/hash.c` holds the format, a byte for every kind of thing
+hashed.
+
+- **The text hash** is over the byte 1 and the full form, the comment
+  included: `{ printf '\001'; lang full src name; } | shasum -a 256`
+  gives it. It changes when someone edits the definition or its
+  comment, or renames or moves something it refers to. It needs nothing
+  checked.
+- **The code hash** is over what the emitted code depends on, with the
+  names gone. It is computed after the checker, over what the checker
+  found:
+  - A local, a parameter, a block's parameter and `it` are the position
+    of their binding among the bindings in scope where they are used,
+    and the place that binds one holds no name.
+  - A field is its position in the type the checker gave its value, in
+    `x.f` and in a named construction; a variant is its position in its
+    enum; a type variable is its index among its function's.
+  - A reference to a type, a constant, a global or a persistent root is
+    the code hash of what is referred to. A call, a `go` and a `spawn`
+    of a function refer to the **instance** the checker made for them:
+    the function with the types bound to its variables, which is what
+    the compiler checks and emits. A `print` refers to the prelude's
+    printers.
+  - A constant is its type and its folded value, so `const K int = 4 *
+    1024;` and `const J int = 4096;` have one code hash, and a count
+    named by a constant is hashed as its value.
+  - A function's own bare name is in its code hash, since a failed
+    check prints it, and so is the statement a check is in, by the
+    body's shape. A global's and a persistent root's full name is in
+    theirs: two globals of one type and one initializer are two pieces
+    of state, and `a.count` and `b.count` share a bare name.
+  - Every other word is the language's, a builtin, a type word, an
+    operator, and is hashed as its bytes; an integer literal is its
+    value, a decimal and a string literal are as written. A comment is
+    not in it.
+- **A function with type variables or block parameters is a template**
+  and has no code hash of its own: `lang hash` prints `-` for it. A
+  field of an untyped parameter is found by its name in each instance's
+  type, so `fn first x -> int = x.id;` reads another position for
+  another record, and only an instance has code to hash. A function
+  without them has one instance, whose hash is the function's.
+- **So** renaming a type, a field, a variant, a constant, a parameter
+  or a local changes text hashes and no code hash, and so does moving a
+  function, a type or a constant to another namespace. Two types of one
+  structure have one code hash: `rec id int, w float` whatever the
+  record and its fields are called. Renaming a function changes its
+  code hash and those of what reaches it; so does renaming or moving a
+  global.
+- **A local that hides a definition does not reach it.** `let count =
+  2;` beside a `global count` in sight is the local alone: the global
+  is not the program's and its initializer does not run. Otherwise the
+  name of a local would change what a program does.
+- **Cycles.** Types reach each other through `link`, and a global and a
+  function that reads it reach each other when the global's initializer
+  calls the function. Definitions that reach each other are hashed as
+  one **unit**. Each member is hashed with the references into the unit
+  as a placeholder, then as many times as the unit has members with
+  each such reference as the hash that member had the round before, so
+  that two members end with one hash exactly when nothing tells them
+  apart. The distinct hashes, in the order of their bytes, are the
+  unit's classes; the unit's hash is over each class's member with the
+  references into the unit as the numbers of their classes; and a
+  member's code hash is over the unit's hash and its class's number. So
+  `type A = rec n opt link B; type B = rec n opt link A;` and `type N =
+  rec n opt link N;` are one structure with one code hash, and where
+  `A` and `B` are two structures, `rec x opt link A, y opt link B` is
+  told from `rec x opt link B, y opt link A`. A cycle of more than 256
+  definitions is refused.
+- **A program's hash** is the code hash of its root function, for a
+  program named by its root: `lang build src apps.hello.main`. `lang
+  build file.g` is not one: every definition of the text is a root
+  there, so each is checked and a global `main` never names is in the
+  image with its initializer, and `lang hash file.g main` is the hash
+  of what `main` reaches and not of that build. Two
+  programs with one hash behave the same, and their images are the
+  same bytes unless the program holds two definitions of one code hash,
+  two types of one structure given to one generic function or two
+  functions of one name and one body in two namespaces: the compiler
+  still emits a copy for each, where a program that uses one of them
+  twice has one copy. Different hashes promise nothing: a function
+  renamed where no check can fail builds the same image under another
+  hash. The hash does not cover the toolchain (docs/source.md 10).
 
 ### Expressions and statements
 

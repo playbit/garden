@@ -9,11 +9,14 @@
  * A reference to a definition is written in one of three forms (lang.md 2,
  * "Namespaces and files"). As written, for a text alone. Short, for a file
  * of the tree: the fewest words of the definition's namespace that still
- * resolve to it from here, which lang/resolve.c counted. Full: every word
- * from the root, what the source graph stores and hashes, so that what a
- * definition means does not depend on what else exists. A local, a field,
- * a builtin, a type variable and the definition's own name are written as
- * they are in every form.
+ * resolve to it from here, which lang/resolve.c counted. Full: "@" and
+ * every word from the root, "@apps.clicker.put", a root definition's being
+ * "@name": what the source graph stores and the text hash is over
+ * (lang/hash.c), so that what a definition means does not depend on what
+ * else exists. A local, a field, a builtin, a type variable and the
+ * definition's own name are written as they are in every form, so the "@"
+ * is what tells a definition from a field of a local of its namespace's
+ * name, and a root definition from a builtin of its name.
  * A file of the tree begins with its namespace's comment, the comments at
  * its top and those after its last definition, and an empty line; then its
  * definitions in the order of their names' bytes, each with the comments
@@ -21,15 +24,12 @@
  * a line each and without a comment: a namespace is a comment and a set of
  * names, and the source graph keeps no other order (docs/source.md 4), so the file is a function of
  * the namespace alone. A text alone keeps the order it was written in and its comments where they
- * were. Decision: the full form is refused, with a message, where a local has the name of the first
- * word of a full name: "scene.put" would read as a field of the local scene. How the hashed bytes
- * tell the two apart is for the step that hashes them (docs/source_plan.md L2).
+ * were.
  *
  * Wrapping: a definition is rendered flat first; when the line passes 100
  * columns it is rendered again with F_WRAP, which breaks every block, match
  * and select directly inside it one item per line, and each item tries flat
  * in turn at its own indentation. */
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "lang/ast.h"
@@ -53,7 +53,6 @@ struct fmt {
     struct unit*  u;
     uint32_t      line_start; /* u->out offset where the current line began */
     enum fmt_form form;
-    uint32_t      hidden; /* FMT_FULL: the token of a name a local hides the namespace of */
 };
 
 /* ---- output ----------------------------------------------------------- */
@@ -98,9 +97,9 @@ static void put_ref(struct fmt* f, uint32_t n, uint32_t tok, uint32_t qual) {
         chain[count++] = ns; /* innermost first */
     }
     if (f->form == FMT_SHORT) {
-        count = u->ref_keep[n] & ~REF_HIDDEN;
-    } else if ((u->ref_keep[n] & REF_HIDDEN) && f->hidden == 0) {
-        f->hidden = tok;
+        count = u->ref_keep[n];
+    } else {
+        put_s(f, "@");
     }
     for (uint32_t i = count; i > 0; i--) {
         put_s(f, u->paths + u->nss[chain[i - 1]].name);
@@ -684,26 +683,8 @@ static void fmt_begin(struct fmt* f, struct unit* u, enum fmt_form form) {
     f->u = u;
     f->line_start = 0;
     f->form = form;
-    f->hidden = 0;
     u->out_len = 0;
     u->out_overflow = 0;
-}
-
-/* 0, said, when the full form met a name it cannot write; what names
- * the file or the definition rendered. */
-static int fmt_end(const struct fmt* f, const char* what) {
-    const struct unit* u = f->u;
-    if (f->hidden != 0) {
-        const struct tok* t = &u->toks[f->hidden];
-        fprintf(
-            stderr,
-            "lang: %s: the full form cannot name %.*s: a local has the name of its namespace\n",
-            what,
-            (int)t->len,
-            u->src + t->off);
-        return 0;
-    }
-    return 1;
 }
 
 /* qsort takes no argument for its order: the unit whose names it compares. */
@@ -748,7 +729,7 @@ static uint32_t lines_from(const struct unit* u, uint32_t from) {
     return lines;
 }
 
-int fmt_file(struct unit* u, uint32_t file, enum fmt_form form) {
+void fmt_file(struct unit* u, uint32_t file, enum fmt_form form) {
     /* One file's definitions at a time, so static; the parser keeps a file
      * within NS_DEFS_MAX. */
     static uint32_t order[NS_DEFS_MAX];
@@ -794,19 +775,10 @@ int fmt_file(struct unit* u, uint32_t file, enum fmt_form form) {
     for (uint32_t c = tail; c != 0; c = u->nodes[c].next) {
         fmt_comment(&f, c);
     }
-    return fmt_end(&f, u->paths + u->files[file].path);
 }
 
-int fmt_one(struct unit* u, uint32_t file, uint32_t def, enum fmt_form form) {
+void fmt_one(struct unit* u, uint32_t def, enum fmt_form form) {
     struct fmt f;
     fmt_begin(&f, u, form);
     fmt_def(&f, def);
-    /* the definition by its full name */
-    char              what[NS_DEPTH_MAX * (NAME_MAX_BYTES + 1) + NAME_MAX_BYTES + 1];
-    const struct tok* t = &u->toks[u->nodes[def].tok];
-    ns_str(u, u->files[file].ns, what, sizeof what);
-    size_t len = strlen(what);
-    snprintf(
-        what + len, sizeof what - len, "%s%.*s", len != 0 ? "." : "", (int)t->len, u->src + t->off);
-    return fmt_end(&f, what);
 }

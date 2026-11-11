@@ -24,11 +24,15 @@
  *   ref_ns,   for every reference no local hides, the namespace of the
  *   ref_keep  definition and how many of its words the short form writes
  *             (lang/fmt.c).
+ *   tok_local for every name that is a local's, the position of its
+ *             binding among the bindings in scope there, from 1: what
+ *             the code hash writes where the name stood (lang/hash.c).
  *
  * The program is its roots and what they reach, in the order reached:
  * breadth first, each definition's references in the order written. A
- * name a local hides still reaches the definition of that name: reaching
- * too much costs a check, reaching too little would emit a call to nothing.
+ * name a local hides reaches nothing: a global of that name is not the
+ * program's, and its initializer does not run, so a local's name changes
+ * nothing about what is built (docs/lang.md 2, "The two hashes").
  * The order decides the order of the program's globals, stacks and
  * functions, and it does not depend on where a file is, so a definition
  * moved to another namespace builds the same image.
@@ -128,13 +132,15 @@ static void bind(struct resolver* rs, uint32_t tok) {
     }
 }
 
-static int is_local(const struct resolver* rs, const char* s, uint32_t len) {
+/* The local named s: the position of its binding among the bindings in
+ * scope here, from 1, the innermost of that name; 0 when s is no local. */
+static uint32_t is_local(const struct resolver* rs, const char* s, uint32_t len) {
     for (uint32_t i = rs->local_count; i > 0; i--) {
         uint32_t tok = rs->locals[i - 1];
         if (tok == LOCAL_IT ? len == 2 && memcmp(s, "it", 2) == 0
                             : length(rs, tok) == len && memcmp(text(rs, tok), s, len) == 0)
         {
-            return 1;
+            return i;
         }
     }
     return 0;
@@ -177,8 +183,7 @@ static enum head head_lookup(struct resolver* rs, const char* s, uint32_t len, u
  * name could be a field, so a local hides a first word of its name.
  * fields: a field follows the name, "count.n", so the bare name is read
  * as the first word of a dotted name, where a namespace named count
- * nearer than the definition would win. The full form writes every word;
- * REF_HIDDEN when a local hides the first. */
+ * nearer than the definition would win. The full form writes every word. */
 static uint8_t keep_of(struct resolver* rs, uint32_t d, uint32_t tok, int lower, int fields) {
     uint32_t chain[NS_DEPTH_MAX];
     uint32_t count = 0;
@@ -187,17 +192,12 @@ static uint8_t keep_of(struct resolver* rs, uint32_t d, uint32_t tok, int lower,
     {
         chain[count++] = ns; /* innermost first */
     }
-    uint8_t hidden = 0;
-    if (lower && count > 0) {
-        const char* top = rs->u->paths + rs->u->nss[chain[count - 1]].name;
-        hidden = is_local(rs, top, (uint32_t)strlen(top)) ? REF_HIDDEN : 0;
-    }
     uint32_t other = 0;
     if (lookup_up(rs, text(rs, tok), length(rs, tok)) == d
         && !(lower && is_local(rs, text(rs, tok), length(rs, tok)))
         && !(fields && head_lookup(rs, text(rs, tok), length(rs, tok), &other) != HEAD_DEF))
     {
-        return hidden;
+        return 0;
     }
     for (uint32_t k = 1; k <= count; k++) {
         const char* head = rs->u->paths + rs->u->nss[chain[k - 1]].name;
@@ -207,25 +207,24 @@ static uint8_t keep_of(struct resolver* rs, uint32_t d, uint32_t tok, int lower,
             continue;
         }
         if (head_lookup(rs, head, len, &found) == HEAD_NS && found == chain[k - 1]) {
-            return (uint8_t)k | hidden;
+            return (uint8_t)k;
         }
     }
-    return (uint8_t)count | hidden; /* nothing shorter than the full name resolves */
+    return (uint8_t)count; /* nothing shorter than the full name resolves */
 }
 
-/* The name at tok of node n refers to d by the rule. fields: a field of
- * its value follows it. */
+/* The name at tok of node n names d by the rule. hidden: a local of that
+ * name is in scope, so the name is the local's and refers to nothing: d is
+ * recorded and not reached. fields: a field of its value follows it. */
 static void refer(
     struct resolver* rs, uint32_t n, uint32_t tok, uint32_t d, int hidden, int lower, int fields) {
     rs->u->tok_def[tok] = d;
-    if (d == 0) {
+    if (d == 0 || hidden) {
         return;
     }
     program_add(rs->ck, d);
-    if (!hidden) {
-        rs->u->ref_ns[n] = rs->ck->defs[d].ns;
-        rs->u->ref_keep[n] = keep_of(rs, d, tok, lower, fields);
-    }
+    rs->u->ref_ns[n] = rs->ck->defs[d].ns;
+    rs->u->ref_keep[n] = keep_of(rs, d, tok, lower, fields);
 }
 
 /* print expands to the prelude's printers, which no text names
@@ -249,8 +248,10 @@ static void plain_name(struct resolver* rs, uint32_t n, uint32_t tok, int fields
     const char* s = text(rs, tok);
     uint32_t    len = length(rs, tok);
     int         lower = rs->u->toks[tok].kind == T_LOWER;
-    int         hidden = lower && is_local(rs, s, len);
+    uint32_t    local = lower ? is_local(rs, s, len) : 0;
+    int         hidden = local != 0;
     uint32_t    d = lookup_up(rs, s, len);
+    rs->u->tok_local[tok] = local;
     refer(rs, n, tok, d, hidden, lower, fields);
     if (d == 0 && !hidden && len == 5 && memcmp(s, "print", 5) == 0) {
         reach_printers(rs);

@@ -111,10 +111,12 @@ clean:
 # tests gate every app written in the language: a compiler that fails them
 # builds none. The tests compile the C of every clean program with the cell
 # flags, which they take from CELL_CC, against the runtime's headers.
-_build/lang: $(sort $(wildcard lang/*.c)) $(wildcard lang/*.h) Makefile
+# lib/sha256.c, the two hashes' (lang/hash.c), is on the SHA-256
+# instructions, as in the store's tests below.
+_build/lang: $(sort $(wildcard lang/*.c)) lib/sha256.c $(wildcard lang/*.h) lib/sha256.h Makefile
 	@echo "build $@"
 	@mkdir -p $(@D)
-	@$(CC) $(HOST_FLAGS) $(filter %.c,$^) -o $@
+	@$(CC) $(HOST_FLAGS) -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
 
 # The tests read the root namespace of src/, the prelude in src/prelude.g, and
 # nothing below it: a text sees no other namespace (lang/main.c).

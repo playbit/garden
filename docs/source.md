@@ -1,12 +1,13 @@
 # The source graph, and a Garden that runs its own source
 
-Status: specification; steps S1 to S3 and L1 of its plan are built: init
+Status: specification; steps S1 to S3, L1 and L2 of its plan are built: init
 (section 8, but for the root function in the language), the image cache
 with start by hash, the boot space, restart and the way back
 (section 9, with a root that is an `sv`, an init and a line of hashes
-until the root is a function), and namespaces and files (section 2, but
+until the root is a function), namespaces and files (section 2, but
 for the `image` kind; docs/lang.md 2, "Namespaces and files", states
-what is built). Nothing else is. It replaces
+what is built), and the two hashes (section 3, but for the programs a
+program starts; docs/lang.md 2, "The two hashes"). Nothing else is. It replaces
 [docs/lang.md](lang.md) section 6 and step A10 of
 [docs/lang_plan.md](lang_plan.md), brings forward half of the "toolchain
 cell" of [docs/project.md](project.md) section 6, and moved out of `sv`
@@ -157,12 +158,11 @@ flowchart TB
 - **Two renderings.** The **short form** is what a person and a model
   read and what a file holds: every reference in the shortest form that
   resolves to its definition. The **full form** writes every reference
-  as a full name and is what the graph stores and hashes, so that what
-  a stored definition means does not depend on what else exists. As
-  text it cannot yet tell a full name from a field of a local that has
-  the name of a root-level namespace, nor a root definition from a
-  builtin of its name; the step that hashes it settles its bytes
-  (docs/source_plan.md L2).
+  to a definition as `@` and its full name, `@apps.clicker.put`, and is
+  what the graph stores and hashes, so that what a stored definition
+  means does not depend on what else exists: the `@` tells a definition
+  from a field of a local that has its namespace's name, and a root
+  definition from a builtin of its name (docs/lang.md 2).
 - **A text is still a list of definitions.** The parser takes any number
   of them; `put` takes several at once, a file of `src/` is what `put`
   takes for its namespace, and the compiler's tests stay single files.
@@ -176,20 +176,21 @@ flowchart TB
 ## 3) Identity: two hashes
 
 Every definition has two hashes, both SHA-256, both computed by the
-compiler from the same tree.
+compiler from the same tree: `lang hash` (docs/lang.md 2, "The two
+hashes", which states what is built; `lang/hash.c` holds the bytes).
 
 | | text hash | code hash |
 |---|---|---|
 | Over | the full form, comment included | what the emitted code depends on |
 | References | full names | the code hashes of what they refer to |
-| Names of types, fields, variants, parameters, locals | as written | erased, replaced by positions |
+| Names of types, fields, variants, constants, parameters, locals | as written | erased, replaced by positions |
 | Changes when | someone edits this definition, or renames something it refers to | this definition or anything it reaches changes what is emitted |
 | Used by | the namespace, commits, diff and merge | the image cache, boot, a persistent root's schema |
 
 - **The checker is nominal, and works on names.** Two types are the
-  same type when they have the same full name. `type Foo = int` and
-  `type Bar = int` are different types to the checker and have different
-  text hashes.
+  same type when they have the same full name. `type Foo = rec n int`
+  and `type Bar = rec m int` are different types to the checker and have
+  different text hashes.
 - **The code hash is structural.** Those two types have one code hash,
   as do two records of the same fields in the same order. A program that
   passed the checker behaves the same with its type names erased, so
@@ -203,13 +204,34 @@ compiler from the same tree.
   rebuilds what reaches it. Section 12 asks whether that line should
   carry the hash instead.
 - **A constant's code hash** is over its type and its folded value.
-- **Cycles.** Today only types can reach each other, through `link`;
-  functions and constants cannot (`E017`). Definitions that do are
-  hashed as one unit: each member is hashed with the references inside
-  the unit
-  replaced by a placeholder, the members are ordered by that hash, the
-  unit's hash is over the ordered members, and a member's code hash is
-  the unit's hash and its position.
+- **A global's and a persistent root's full name is in its code hash.**
+  Two globals of one type and one initializer are two pieces of state,
+  and the bare name does not tell `a.count` from `b.count`. So renaming
+  or moving a global rebuilds what reaches it.
+- **A function's code hash is its instance's.** The compiler checks and
+  emits a function once for each set of types its variables are bound
+  to, and a field of an untyped parameter is found by its name in each
+  instance's type. So a call's reference is the code hash of the
+  instance called, and a function with type variables or block
+  parameters, a template, has no code hash of its own.
+- **The text hash** is over the byte 1 and the full form: the kind byte
+  of a definition object (section 4), so that the object's name is the
+  definition's text hash.
+- **Cycles.** Types reach each other through `link`, and a global and a
+  function that reads it reach each other when the global's initializer
+  calls the function; functions cannot call each other in a cycle, nor
+  constants name each other (`E017`). Definitions that reach each other
+  are hashed as one unit: each member is hashed with the references
+  inside the unit replaced by a placeholder, then once per member of
+  the unit with each such reference replaced by the hash its target had
+  the round before, so that two members share a hash exactly when
+  nothing tells them apart. The distinct hashes in order are the unit's
+  classes, the unit's hash is over each class's member with the
+  references inside the unit replaced by the numbers of their classes,
+  and a member's code hash is over the unit's hash and its class's
+  number. One placeholder alone could not tell `rec x link A, y link B`
+  from `rec x link B, y link A` where `A` and `B` are two structures,
+  and gives two members that hash alike no order that is not a name's.
 - **A program's hash** is the code hash of its root function. It covers
   every definition the program reaches and every program it starts
   (section 8). It does not say what the program speaks on its boot
@@ -218,9 +240,14 @@ compiler from the same tree.
 - **The schema hash** docs/lang.md 3 asks for is the code hash of a
   persistent root's type.
 
-Equal code hashes mean the same image from one toolchain: the emitted C
-may differ in its identifiers, which a flat image does not carry.
-Different code hashes promise nothing.
+Equal code hashes mean the same behaviour, and the same image from one
+toolchain: the emitted C may differ in its identifiers, which a flat
+image does not carry. One case is not built: a program that holds two
+definitions of one code hash, two types of one structure given to one
+generic function or two functions of one name and one body in two
+namespaces, has a copy of each in its image, where a program that uses
+one of them twice has one copy, so the two images behave the same and
+differ by the copy (section 12). Different code hashes promise nothing.
 
 ## 4) The graph
 
@@ -243,7 +270,8 @@ Garden's without knowing what it is.
 - **Objects** are immutable and named by content: key `o` and the
   hash, value a kind byte and the bytes, the hash SHA-256 over both.
   Three kinds:
-  - A **definition**: its full form.
+  - A **definition**: its full form. Its kind byte is 1, so that its
+    hash is the definition's text hash (section 3).
   - A **namespace**: its comment, then its entries sorted by name, each
     a kind, a name and a hash. The hash is a definition's text hash, a child namespace's
     hash, or for the kind `image` the content hash of an image
@@ -800,6 +828,11 @@ Open:
 - Whether a failed check should print the function's code hash in place
   of its name, with `garden console` resolving it through the graph, so
   that renaming a function rebuilds nothing either.
+- Whether the emitter should emit by code hash, one copy for two
+  definitions of one code hash, so that equal code hashes mean equal
+  bytes with no exception. The image cache is right either way, since
+  either image is the program; the step that keys the cache by the
+  code hash (docs/source_plan.md G2) is where it would matter first.
 - What a logical Garden is, and with it who may advance a ref. Today
   any cell opens any space by id (docs/m2.md), so nothing enforces that
   only init writes the cache or only the source cell the graph.
@@ -912,3 +945,14 @@ Each of these is open to being overruled:
     graph it has.
 31. **C programs are in no list of apps.** They are started by hash or
     by full name, and become apps when they are ported.
+32. **The full form marks a reference to a definition with `@`**, over
+    a leading dot, which would make `f .a.b` a field or an argument by
+    its spaces alone, where whitespace carries no meaning.
+33. **A global's full name is in its code hash**, since nothing else
+    tells two globals of one shape apart, at the cost that moving one
+    rebuilds what reaches it.
+34. **A template has no code hash;** its instances have. A hash of the
+    template's text with names erased would be used by nothing.
+35. **A unit's members are ordered by refinement**, and members that
+    nothing tells apart are one class with one code hash, over an order
+    by one placeholder hash, which is no function of structure.

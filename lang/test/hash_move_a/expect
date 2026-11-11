@@ -1,0 +1,48 @@
+$ check app.main
+= 0
+stacks 0
+fn app.main none
+fn lib.sum none
+$ check k.size
+= 0
+stacks 0
+fn k.size none
+$ check j.size
+= 0
+stacks 0
+fn j.size none
+$ hash app.main
+= 0
+af0f26c2fb5ce359f99956a843a84005fc5b8c9f3e23c962efce2ce2b12286a8 68f09e9e8c79888f96e6bdcf61977dee5df26a46cbebcd1ebdd73dc9fcadc390 app.main
+$ hash lib.sum
+= 0
+5797bd5b14e4d3e33e162a59410012dd31bfafb851dbf7aec3cc070543845ff9 002e40a1091f8a2a36a5763e4fadee0017496b018d324ef2956686a9adcc3765 lib.sum
+$ hash lib.Pair
+= 0
+7ab3137b04fb2f83db0f8b6c94be824ee658284e8295f5c1a9147953e2f6612c e823ac0b380d815c92e66641a04dfe3facde629b0df8f28a60d54dc176043cb8 lib.Pair
+$ hash k.K
+= 0
+db6137c876d9c310e6ea206ce5d7099449ef2397c5d94f252d11507776466303 a2c349585b121163db397c5ede1fc6d682508b0294e3daef76bd809d128b84e2 k.K
+$ hash j.J
+= 0
+6083cb3eb5ef6a44d8d0614817459dd47233c2d6126eee757df83e01c45d0624 a2c349585b121163db397c5ede1fc6d682508b0294e3daef76bd809d128b84e2 j.J
+$ hash k.size
+= 0
+780b0a78ff41cedce7b708854f248f2d8b2142088989adaa2b7b377dfd42bdae 58ef4ee5ebc2fb9e904a4d191e7bf0af6d5015a918eb3220358571bc7ed8e2a7 k.size
+$ hash j.size
+= 0
+9d365cee88823cdfec68dcb95a72f47a2ad897ee5c926f5588befe979610cbe9 58ef4ee5ebc2fb9e904a4d191e7bf0af6d5015a918eb3220358571bc7ed8e2a7 j.size
+$ hash g1.count
+= 0
+069fdb6c7ff85e738eeaa6ce45dd4bc5d8264c3ce600091578a819023a337563 ff1e4d45d2830cd2dff8e9dd3fa84304b37484f133e34a91069865d4cdda4d0f g1.count
+$ hash g2.count
+= 0
+069fdb6c7ff85e738eeaa6ce45dd4bc5d8264c3ce600091578a819023a337563 47f5a2f843e0daf653451cf39d5474577019a16689462ddefd20f39929dcdde1 g2.count
+$ full app.main
+= 0
+fn main = { exit (@lib.sum @lib.Pair { 1, 2 }); };
+$ full k.size
+= 0
+fn size -> int = @k.K + 1;
+$ fmt
+= 0

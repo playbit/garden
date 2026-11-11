@@ -170,17 +170,17 @@ struct unit {
      * where the resolver has not been. ref_ns: per reference node, the
      * namespace of the definition it refers to when no local hides it, 0
      * otherwise. ref_keep: how many words of that namespace the short form
-     * writes before the name (docs/lang.md 2), with REF_HIDDEN when a
-     * local hides the first word of the full name. */
+     * writes before the name (docs/lang.md 2). tok_local: per name token
+     * that is a local's, the position of its binding among the bindings
+     * in scope there, from 1; 0 for a name that is no local's. */
     uint32_t* tok_def;
     uint32_t* ref_ns;
     uint8_t*  ref_keep;
+    uint32_t* tok_local;
     char*     out;
     uint32_t  out_len;
     int       out_overflow; /* the rendering did not fit OUT_MAX */
 };
-
-#define REF_HIDDEN 0x80u
 
 /* Builds the tree of every file's tokens into u->nodes, each file's
  * definitions in its files[] entry. Prints one line per syntax error to
@@ -194,8 +194,8 @@ uint32_t parse(struct unit* u);
 uint32_t chain_qualifier(struct unit* u, uint32_t chain);
 
 /* How a reference to a definition is written: as the text has it, in the
- * shortest form that resolves, or as the full name (docs/lang.md 2). The
- * last two need lang/resolve.c's tables. */
+ * shortest form that resolves, or as "@" and the full name (docs/lang.md
+ * 2). The last two need lang/resolve.c's tables. */
 enum fmt_form { FMT_WRITTEN, FMT_SHORT, FMT_FULL };
 
 /* Renders one file canonically into u->out, from its start (lang.md 2,
@@ -205,11 +205,10 @@ enum fmt_form { FMT_WRITTEN, FMT_SHORT, FMT_FULL };
  * empty line between two unless both are of one kind, a line each and
  * without a comment
  * (lang.md 2, "Namespaces and files"). Sets u->out_overflow when it does
- * not fit. Returns 0 when the full form cannot be written: a local hides
- * a namespace, said on stderr. */
-int fmt_file(struct unit* u, uint32_t file, enum fmt_form form);
-/* The same for one definition of the file, def its node. */
-int fmt_one(struct unit* u, uint32_t file, uint32_t def, enum fmt_form form);
+ * not fit. */
+void fmt_file(struct unit* u, uint32_t file, enum fmt_form form);
+/* The same for one definition, def its node. */
+void fmt_one(struct unit* u, uint32_t def, enum fmt_form form);
 
 /* ---- lang/tree.c: the files of a unit --------------------------------- */
 
