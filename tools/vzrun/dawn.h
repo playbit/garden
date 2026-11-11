@@ -46,21 +46,27 @@ void garden_gpu_drawable(void* drawable);
 int garden_gpu_drawable_state(void);
 // On the ring's thread: the stream that has the surface, or 0.
 uint32_t garden_gpu_surface_stream(void);
-// The surface's size now, in its pixels, for Swift on vzrun's main
-// thread at every change of the window's size: what a stream that takes
-// the surface is answered from then on, and what the stream that has it
-// is told once the size has settled (gpuring_surface_news).
+// The surface's size, in its pixels, for Swift on vzrun's main thread
+// when the window's size has changed and settled: what a stream that
+// takes the surface is answered from then on, and what the stream that
+// has it is told (gpuring_surface_news).
 void garden_gpu_surface_size(uint32_t width, uint32_t height);
-// On the ring's thread: the surface's width, height and the screen's
-// period into surface[0..2], and the stream that has the surface, or 0.
-uint32_t garden_gpu_surface_now(uint32_t surface[3]);
+// Whether the display sleeps, for Swift on vzrun's main thread when the
+// window stops being shown or is shown again: what a stream that takes
+// the surface is answered, and what the stream that has it is told
+// (gpuring_surface_news).
+void garden_gpu_surface_asleep(int asleep);
+// On the ring's thread: the surface's width, height, the screen's period
+// and whether the display sleeps into surface[0..3], and the stream that
+// has the surface, or 0.
+uint32_t garden_gpu_surface_now(uint32_t surface[4]);
 // GPU_OPEN: a server for the stream, with the instance under the handle
 // its client reserved, and with the window's surface under surface_id
 // when that is not 0, there is a window, and no other stream has it;
-// surface[0..2] are then its width, height and the screen's period, else
-// zeros. 0, or the GPU_GONE_* reason: NO_SERVICE when the stream's number
-// is not one or Dawn gave no instance or no surface, PROTOCOL for a stream
-// that is open, which ends it, WIRE for a handle the server refused.
+// surface[0..3] are then its width, height, the screen's period and
+// whether the display sleeps, else zeros. 0, or the GPU_GONE_* reason: NO_SERVICE when the stream's
+// number is not one or Dawn gave no instance or no surface, PROTOCOL for a stream that is open,
+// which ends it, WIRE for a handle the server refused.
 int garden_gpu_open(
     uint32_t        stream,
     uint32_t        instance_id,
@@ -69,7 +75,7 @@ int garden_gpu_open(
     uint32_t        surface_generation,
     garden_gpu_emit emit,
     void*           ctx,
-    uint32_t        surface[3]);
+    uint32_t        surface[4]);
 // GPU_VSYNC: may this stream be told of the screen's ticks? 0, or the
 // GPU_GONE_* reason: NO_STREAM for a stream that is not open, NO_SERVICE
 // when there is no screen, which ends the stream.

@@ -43,7 +43,7 @@
 #include <stdint.h>
 
 #define GPU_MAGIC   0x55504747u /* "GGPU" */
-#define GPU_VERSION 5u          /* of this file's layout and frames */
+#define GPU_VERSION 6u          /* of this file's layout and frames */
 /* The Dawn that vzrun links, chromium/<this>: the layouts of the wire's
  * commands are that version's, so a client written against another has to
  * refuse (docs/m7.md 2, 5). deps/dawn/build.sh pins the same number, and
@@ -123,13 +123,16 @@ struct gpu_frame {
  * The payload is a struct gpu_gone. */
 #define GPU_GONE 5
 /* To the cell, for the stream that has the surface: the surface's size
- * changed, as when the person resized the window. The payload is a struct
+ * changed, as when the person resized the window, or the display went to
+ * sleep or woke. The payload is a struct
  * gpu_surface, the surface as it is now: a width and a height that are
  * not 0, and the period the answer to GPU_OPEN had. It comes at any time
  * after that answer, also before the client has configured the surface
- * at all. The stream's client configures the surface anew at that size
- * and waits for a tick before it draws, as after any configure; until it
- * has, its frames are scaled to the window. A configure loses the frames
+ * at all. The stream's client configures the surface anew at a size that
+ * is another than it has, and waits for a tick before it draws, as after
+ * any configure; until it has, its frames are scaled to the window. A
+ * frame that says the size the client has says only whether the display
+ * sleeps. A configure loses the frames
  * that were on their way to the screen, so the frame is sent when the
  * size has stayed as it is for a moment, a tenth of a second in vzrun,
  * and says what the size is then: of sizes that follow one another
@@ -150,15 +153,38 @@ struct gpu_open {
 
 /* The surface a stream was given under the handle it named: the window's,
  * which one stream has at a time, the first that asks. Its size in
- * pixels, which is the window's and changes with it (GPU_SURFACE), and
- * the screen's period, the time from tick to tick. All zero
+ * pixels, which is the window's and changes with it (GPU_SURFACE), the
+ * screen's period, the time from tick to tick, and its flags, of which
+ * there is one, that the display sleeps. All zero
  * when the stream asked for none, when there is no window, or when
- * another stream has it: the handle then names nothing. */
+ * another stream has it: the handle then names nothing.
+ *
+ * The display sleeps while nothing of the surface is shown. On the Mac
+ * that is what vzrun's window says of itself: it is minimized, ordered
+ * out or wholly covered, or, by macOS's word for that state, on another
+ * desktop or under a screen that is off or locked (docs/m7.md 6 has
+ * which of these were tried). What is drawn then is seen by nobody, and
+ * vzrun says no tick for the stream until a GPU_SURFACE says that the
+ * display is awake. A client stops drawing when it is told and draws its
+ * picture anew when the display wakes; one that draws on is not refused.
+ *
+ * A client asks for a tick again when it is told that the display is
+ * awake. A tick it asked for before the sleep and that has not come
+ * stays asked for and comes at the first tick after the wake, so that
+ * asking again is then the same ask. But a tick may still arrive after
+ * the frame that says the sleep, when vzrun had said it before: that one
+ * has answered the ask, the client draws nothing for it, and without a
+ * new ask no further tick comes. A frame that says the sleep and a new
+ * size says the size for the wake: the client configures the surface
+ * when the display is awake, since the tick it waits for after a
+ * configure does not come before. The other bits of flags are 0, and a
+ * client ignores them. */
+#define GPU_SURFACE_ASLEEP 1u /* the display sleeps */
 struct gpu_surface {
     uint32_t width;
     uint32_t height;
     uint32_t period_ns;
-    uint32_t pad;
+    uint32_t flags; /* GPU_SURFACE_* */
 };
 
 /* A tick of the screen: the screen's refreshes since vzrun started

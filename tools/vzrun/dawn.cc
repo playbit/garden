@@ -325,6 +325,7 @@ Stream*                 gStreams = nullptr; // GPU_STREAMS_MAX of them, from the
 // the stream that has it, or 0.
 void*       gLayer = nullptr;
 uint64_t    gSize; // the surface's width and height in one word: the main thread writes it, the ring's reads
+uint32_t    gAsleep; // 1 while the window is not shown: written and read as gSize is
 uint32_t    gPeriod;
 void        (*gShown)(int) = nullptr;
 WGPUSurface gSurface = nullptr;
@@ -576,8 +577,8 @@ int garden_gpu_open(uint32_t stream,
                     uint32_t surface_generation,
                     garden_gpu_emit emit,
                     void* ctx,
-                    uint32_t surface[3]) {
-    surface[0] = surface[1] = surface[2] = 0;
+                    uint32_t surface[4]) {
+    surface[0] = surface[1] = surface[2] = surface[3] = 0;
     if (gInstance == nullptr) {
         auto t0 = std::chrono::steady_clock::now();
         auto instance = std::make_unique<dawn::native::Instance>();
@@ -644,11 +645,16 @@ void garden_gpu_surface_size(uint32_t width, uint32_t height) {
     __atomic_store_n(&gSize, static_cast<uint64_t>(width) << 32 | height, __ATOMIC_SEQ_CST);
 }
 
-uint32_t garden_gpu_surface_now(uint32_t surface[3]) {
+void garden_gpu_surface_asleep(int asleep) {
+    __atomic_store_n(&gAsleep, asleep != 0 ? 1u : 0u, __ATOMIC_SEQ_CST);
+}
+
+uint32_t garden_gpu_surface_now(uint32_t surface[4]) {
     uint64_t size = __atomic_load_n(&gSize, __ATOMIC_SEQ_CST);
     surface[0] = static_cast<uint32_t>(size >> 32);
     surface[1] = static_cast<uint32_t>(size);
     surface[2] = gPeriod;
+    surface[3] = __atomic_load_n(&gAsleep, __ATOMIC_SEQ_CST);
     return gSurfaceOwner;
 }
 

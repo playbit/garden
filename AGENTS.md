@@ -651,6 +651,8 @@ anywhere: no packages, no init system, no shell inside the image.
   to the glass; without `display=` it says that there is no surface.
   The surface is the window's size: resize the window or make it
   fullscreen, and the cell says the size it is told and draws at it.
+  Minimize the window or cover it whole, and the cell says that the
+  display sleeps and draws nothing until it says that it is awake.
   `peer=<cell>`
   has init give that cell, as its boot capability, the Channel to the peer port,
   a second console port that `vzrun` bridges to a socket (docs/kvts.md

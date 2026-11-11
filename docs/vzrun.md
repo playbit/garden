@@ -230,9 +230,9 @@ sequenceDiagram
 - **The surface is the window's size and its stream is told.** The
   surface's view (section 8) is over all of the window, whatever its
   shape, and the surface is that view's size in points. When the size
-  changes, the view stores it for a stream that takes the surface from
-  then on, and when it has stayed for a tenth of a second
-  (`SurfaceView.settle`) it tells the ring (`gpuring_surface_news`),
+  changes and has stayed for a tenth of a second
+  (`SurfaceView.settle`), the view stores it for a stream that takes
+  the surface from then on and tells the ring (`gpuring_surface_news`),
   whose thread tells the stream that has the surface, which configures
   it anew (docs/m7.md 6; `GPU_SURFACE` in cell/gpu.h). Not at every
   size: a configure loses the frames on their way to the screen, and
@@ -464,9 +464,14 @@ The design and the numbers are in docs/m7.md section 2.
   the ring keeps that count beside the screen's and tells each stream
   by its own, so that the other streams' ticks do not wait with it. The ring's thread is woken through a pipe of its own whose
   write never blocks. A window on no display is documented to get no
-  calls, and a stream that waits for a tick would wait with it;
-  a minimized window is that case, and a covered window and a locked
-  screen were not tried.
+  calls, and a minimized window is that case: a stream that waits for
+  a tick waits with it.
+- **The display's sleep.** The surface's view watches its window's
+  occlusion state (`SurfaceView.shownChanged`): while nothing of the
+  window is shown, the display sleeps for the stream that has the
+  surface, which is told when that begins and ends and gets no tick
+  between (docs/m7.md 6; `GPU_SURFACE_ASLEEP` in cell/gpu.h). Until
+  the window is first shown, the display sleeps.
 - **Dawn is given the drawable.** The streams' wire servers call Dawn
   through its table of calls with four of the surface's replaced
   (tools/vzrun/dawn.cc): the texture of a frame is made of the drawable

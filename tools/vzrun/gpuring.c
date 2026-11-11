@@ -165,11 +165,12 @@ int gpuring_finish(void) {
     return 1;
 }
 
-// The surface's size (docs/m7.md 6). dawn.cc has the size, as vzrun's
-// main thread stored it. gpuring_surface_news is called there when the
-// size has changed and settled: surface_news is set, and a byte into the
+// The surface's size and the display's sleep (docs/m7.md 6). dawn.cc has
+// both, as vzrun's main thread stored them. gpuring_surface_news is
+// called there when the size has changed and settled, and when the
+// display went to sleep or woke: surface_news is set, and a byte into the
 // pipe wakes the ring's thread, which tells the stream that has the
-// surface what the size is by then. The flag before the pipe is looked
+// surface what the surface is by then. The flag before the pipe is looked
 // at: when there is no pipe yet, the ring's thread has not looked at the
 // flag yet either.
 static uint32_t surface_news;
@@ -355,7 +356,7 @@ static int serve_frame(struct serve* s, const struct gpu_frame* f, const uint8_t
         case GPU_OPEN: {
             struct gpu_open    open;
             struct gpu_surface surface = { 0 };
-            uint32_t           given[3];
+            uint32_t           given[4];
             if (f->size != sizeof open) {
                 return GPU_BAD;
             }
@@ -376,6 +377,7 @@ static int serve_frame(struct serve* s, const struct gpu_frame* f, const uint8_t
                 surface.width = given[0];
                 surface.height = given[1];
                 surface.period_ns = given[2];
+                surface.flags = given[3] != 0 ? GPU_SURFACE_ASLEEP : 0;
                 (void)emit_frame(s, &answer, &surface);
             }
             return r;
@@ -418,11 +420,12 @@ static void serve_tick(struct serve* s) {
     }
 }
 
-// The surface's size changed: the stream that has the surface is told
-// what it is now. The flag is taken first, so that a size that comes
-// after the look at it is said by a frame of its own.
+// The surface's size changed, or the display went to sleep or woke: the
+// stream that has the surface is told what the surface is now. The flag
+// is taken first, so that a change that comes after the look at it is
+// said by a frame of its own.
 static void serve_size(struct serve* s) {
-    uint32_t now[3];
+    uint32_t now[4];
     (void)__atomic_exchange_n(&surface_news, 0, __ATOMIC_SEQ_CST);
     uint32_t stream = garden_gpu_surface_now(now);
     if (stream != 0) {
@@ -430,7 +433,10 @@ static void serve_size(struct serve* s) {
             .size = sizeof(struct gpu_surface), .kind = GPU_SURFACE, .stream = (uint16_t)stream
         };
         struct gpu_surface surface = {
-            .width = now[0], .height = now[1], .period_ns = now[2], .pad = 0
+            .width = now[0],
+            .height = now[1],
+            .period_ns = now[2],
+            .flags = now[3] != 0 ? GPU_SURFACE_ASLEEP : 0,
         };
         (void)emit_frame(s, &f, &surface);
     }

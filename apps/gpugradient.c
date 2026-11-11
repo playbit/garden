@@ -27,7 +27,12 @@
  * configures the surface anew at that size with the recorded command,
  * its size rewritten, and waits for one more tick. The shader draws by
  * the pixel, so a larger surface shows more of the gradient and not a
- * larger one. */
+ * larger one.
+ *
+ * The same frame says when the display sleeps, as when the window is
+ * minimized or wholly covered: this cell says so, draws nothing and asks
+ * for no tick until the frame that says the display is awake, and then
+ * goes on with the frame it was at. */
 #include "cell/cell.h"
 #include "cell/gpu.h"
 
@@ -196,7 +201,7 @@ static uint32_t frame_size;
  * answer to GPU_OPEN or in a GPU_SURFACE. */
 static _Alignas(8) uint8_t once[sizeof make_once];
 static struct gpu_surface surface, told;
-static uint64_t           done, resizes;
+static uint64_t           done, resizes, sleeps;
 
 static void put_u64(uint64_t v) {
     char     out[20];
@@ -269,7 +274,8 @@ static void tell(int wait) {
 }
 
 /* The next frame from the GPU's cell into frame[]: its kind. Waits for it.
- * A GPU_SURFACE is taken here, whenever it comes, and never returned. */
+ * A GPU_SURFACE is taken here, whenever it comes: what it says is in told
+ * when its kind is returned. */
 static uint16_t take_frame(void) {
     for (;;) { /* Bound: the GPU cell's next frame */
         struct gpu_frame f;
@@ -293,7 +299,6 @@ static uint16_t take_frame(void) {
                 if (told.width == 0 || told.height == 0) {
                     fail("a surface of no size");
                 }
-                continue;
             }
             return f.kind;
         }
@@ -319,7 +324,10 @@ static void send_frame(uint16_t kind, const void* bytes, uint32_t size) {
 static void answered(uint64_t future, const char* what) {
     uint64_t got;
     uint32_t status;
-    if (take_frame() != GPU_WIRE || frame_size < ANSWER_MINIMUM) {
+    uint16_t kind;
+    while ((kind = take_frame()) == GPU_SURFACE) { /* Bound: the answer comes */
+    }
+    if (kind != GPU_WIRE || frame_size < ANSWER_MINIMUM) {
         fail(what);
     }
     memcpy(&got, frame + ANSWER_FUTURE, sizeof got);
@@ -347,23 +355,54 @@ static void say_size(void) {
     SAY("\n");
 }
 
-/* Waits for the tick this cell asked for: its count. On the way come the
- * answers that a submit's work is done, each a GPU_WIRE, which say
- * nothing this cell acts on. */
-static uint64_t take_tick(void) {
-    struct gpu_vsync v;
-    uint16_t         kind;
-    while ((kind = take_frame()) != GPU_VSYNC) { /* Bound: a tick comes */
-        if (kind != GPU_WIRE) {
-            fail("a frame that is neither a tick nor an answer");
+/* Does the display sleep, by what this cell was last told? */
+static int asleep(void) {
+    return (told.flags & GPU_SURFACE_ASLEEP) != 0;
+}
+
+/* The display sleeps: said, and waited out. Nothing is drawn and no tick
+ * asked for meanwhile; a tick asked for before, and the answers that a
+ * submit's work is done, may still come. */
+static void sleep_out(void) {
+    SAY("gpugradient: the display sleeps\n");
+    sleeps++;
+    while (asleep()) { /* Bound: the display wakes */
+        uint16_t kind = take_frame();
+        if (kind == GPU_WIRE) {
+            done++;
+        } else if (kind != GPU_SURFACE && kind != GPU_VSYNC) {
+            fail("a frame that is neither a tick, an answer nor the surface's");
         }
-        done++;
     }
-    if (frame_size != sizeof v) {
-        fail("a tick that is not one");
+    SAY("gpugradient: the display is awake\n");
+}
+
+/* Asks for the next tick and waits for it: its count. On the way come the
+ * answers that a submit's work is done, each a GPU_WIRE, which say
+ * nothing this cell acts on, and what the surface is now. When the
+ * display went to sleep the tick does not come: the sleep is waited out
+ * and the tick asked for again. */
+static uint64_t next_tick(void) {
+    for (;;) { /* Bound: a tick comes, once the display is awake */
+        send_frame(GPU_VSYNC, NULL, 0);
+        while (!asleep()) { /* Bound: a tick, or the display's sleep */
+            struct gpu_vsync v;
+            uint16_t         kind = take_frame();
+            if (kind == GPU_VSYNC) {
+                if (frame_size != sizeof v) {
+                    fail("a tick that is not one");
+                }
+                memcpy(&v, frame, sizeof v);
+                return v.tick;
+            }
+            if (kind == GPU_WIRE) {
+                done++;
+            } else if (kind != GPU_SURFACE) {
+                fail("a frame that is neither a tick, an answer nor the surface's");
+            }
+        }
+        sleep_out();
     }
-    memcpy(&v, frame, sizeof v);
-    return v.tick;
 }
 
 void cell_main(const struct sys_boot_info* boot) {
@@ -418,9 +457,11 @@ void cell_main(const struct sys_boot_info* boot) {
             memcpy(draw + frame_generation[i], &k, sizeof k);
         }
         memcpy(draw + FRAME_FUTURE, &future, sizeof future);
+        if (asleep()) { /* told so while this cell waited for an answer */
+            sleep_out();
+        }
         send_frame(GPU_WIRE, draw, sizeof draw);
-        send_frame(GPU_VSYNC, NULL, 0);
-        uint64_t tick = take_tick();
+        uint64_t tick = next_tick();
         if (take_size()) {
             /* The window was resized: the surface configured anew, and a
              * tick before the next frame, since the drawable that comes
@@ -429,8 +470,7 @@ void cell_main(const struct sys_boot_info* boot) {
             send_frame(GPU_WIRE, once + ONCE_CONFIGURE, sizeof once - ONCE_CONFIGURE);
             say_size();
             resizes++;
-            send_frame(GPU_VSYNC, NULL, 0);
-            tick = take_tick();
+            tick = next_tick();
         }
         first = k == 0 ? tick : first;
         if (k != 0 && tick - last > 1) { /* ticks went by between two frames */
@@ -457,6 +497,8 @@ void cell_main(const struct sys_boot_info* boot) {
     put_u64(done);
     SAY(" submits answered as done; the surface configured anew ");
     put_u64(resizes);
+    SAY(" times; the display slept ");
+    put_u64(sleeps);
     SAY(" times\n");
     SAY("gpugradient: ");
     put_u64(gaps);

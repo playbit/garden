@@ -582,8 +582,8 @@ final class FrameView: NSView, CAMetalDisplayLinkDelegate {
 // displayed, must not leave it waiting. The other streams' ticks are the
 // refreshes, whatever that stream does. A window's display link is documented
 // not to call while the window is on no display, and does not while it is
-// minimized: a stream that waits for a tick waits with it. A covered
-// window and a locked screen were not tried.
+// minimized: a stream that waits for a tick waits with it, and the one
+// that has the surface is told that the display sleeps (shownChanged).
 final class SurfaceView: NSView {
     let metal: CAMetalLayer
     var link: CADisplayLink? = nil
@@ -594,6 +594,7 @@ final class SurfaceView: NSView {
     let wanted = DispatchSemaphore(value: 0) // a drawable is wanted (dawn.cc)
     var size: (UInt32, UInt32) // the surface's size: the view's, in points
     var sizeChanges = 0 // counted, to know the last of a run of them
+    var asleep = true // the display sleeps: nothing of the window is shown (shownChanged)
     // How long the size has to stay as it is before the stream that has
     // the surface is told. A configure loses the two or so frames that
     // were on their way to the screen, and the client waits a tick after
@@ -623,12 +624,14 @@ final class SurfaceView: NSView {
     override func makeBackingLayer() -> CALayer { metal }
 
     // The surface is the view's size, in points. When the window is
-    // resized or made fullscreen, the new size is stored at once, for a
-    // stream that takes the surface from now on, and when it has stayed
-    // for `settle` the ring is told, and through it the stream that has
+    // resized or made fullscreen and the new size has stayed for
+    // `settle`, it is stored, for the stream that takes the surface from
+    // then on, and the ring is told, and through it the stream that has
     // the surface, which configures it anew (cell/gpu.h, GPU_SURFACE).
-    // Until that stream's first frame of the new size, the layer scales
-    // the frames it is given to the view.
+    // Not stored sooner: a frame that says the display's sleep says the
+    // size too, and would say one on its way. Until that stream's first
+    // frame of the new size, the layer scales the frames it is given to
+    // the view.
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         let now = (UInt32(max(1, newSize.width.rounded())), UInt32(max(1, newSize.height.rounded())))
@@ -636,11 +639,11 @@ final class SurfaceView: NSView {
             return
         }
         size = now
-        garden_gpu_surface_size(now.0, now.1)
         sizeChanges += 1
         let change = sizeChanges
         DispatchQueue.main.asyncAfter(deadline: .now() + SurfaceView.settle) { [self] in
             if change == sizeChanges { // no size came after this one
+                garden_gpu_surface_size(size.0, size.1)
                 gpuring_surface_news()
             }
         }
@@ -650,6 +653,10 @@ final class SurfaceView: NSView {
     // view is hidden: a stream may ask for ticks before it draws. And the
     // thread that asks the layer for drawables.
     func startTicks(of window: NSWindow, hz: Int) {
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(shownChanged(_:)), name: NSWindow.didChangeOcclusionStateNotification,
+            object: window)
+        garden_gpu_surface_asleep(1) // until the window is shown, which the notification says
         let l = window.displayLink(target: self, selector: #selector(tick(_:)))
         let rate = Float(hz)
         l.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
@@ -713,6 +720,27 @@ final class SurfaceView: NSView {
         said = count
         gpuring_tick(count, said)
     }
+    // The display sleeps while nothing of the window is shown, which is
+    // what the window's occlusion state says: it is minimized, ordered
+    // out or wholly covered, and by macOS's word for that state also on
+    // another desktop or under a screen that is off or locked. macOS
+    // draws nothing of such a window, and its display link calls rarely
+    // or not at all. The stream that has the surface is told, and when
+    // the window is shown again (cell/gpu.h, struct gpu_surface): it has
+    // no tick to wait for meanwhile, and would wait for one with nothing
+    // said. A tick that waited for its drawable is not said after it.
+    @objc func shownChanged(_ notification: Notification) {
+        let now = !(window?.occlusionState.contains(.visible) ?? false)
+        if now == asleep {
+            return
+        }
+        asleep = now
+        if now {
+            owed = 0
+        }
+        garden_gpu_surface_asleep(now ? 1 : 0)
+        gpuring_surface_news()
+    }
     // The window's link: a refresh, counted as the time since its last
     // call in its own periods, which are those of the screen the window is
     // on; one for the first call, and never less than one.
@@ -720,16 +748,19 @@ final class SurfaceView: NSView {
         let periods = last == 0 || link.duration <= 0 ? 1 : ((link.targetTimestamp - last) / link.duration).rounded()
         last = link.targetTimestamp
         count += UInt64(max(1, min(periods, 1_000_000)))
-        if garden_gpu_drawable_state() == 1 && owed < 2 {
+        if asleep {
+            gpuring_tick(count, said) // the screen's, for the other streams: none for the surface's
+        } else if garden_gpu_drawable_state() == 1 && owed < 2 {
             owed += 1 // the surface's tick waits for the drawable (handedOver)
             gpuring_tick(count, said)
         } else {
             say()
         }
     }
-    // A drawable was handed to Dawn: the tick that waited for it.
+    // A drawable was handed to Dawn: the tick that waited for it, unless
+    // the display went to sleep meanwhile.
     func handedOver() {
-        if owed != 0 {
+        if owed != 0 && !asleep {
             say()
         }
     }
