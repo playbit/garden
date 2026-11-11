@@ -116,10 +116,9 @@ _build/lang: $(sort $(wildcard lang/*.c)) $(wildcard lang/*.h) Makefile
 	@mkdir -p $(@D)
 	@$(CC) $(HOST_FLAGS) $(filter %.c,$^) -o $@
 
-# The tests read the root namespace of src/, the prelude, and nothing below
-# it: a text sees no other namespace (lang/main.c). The directory itself is
-# listed for a file added or removed.
-_build/lang.ok: _build/lang lang/test.sh $(shell find lang/test \( -type f -o -type d \) -not -path '*[ %]*') $(wildcard src src/*.g) \
+# The tests read the root namespace of src/, the prelude in src/prelude.g, and
+# nothing below it: a text sees no other namespace (lang/main.c).
+_build/lang.ok: _build/lang lang/test.sh $(shell find lang/test \( -type f -o -type d \) -not -path '*[ %]*') $(wildcard src/prelude.g) \
     docs/lang.md docs/lang_research.md $(wildcard cell/*.h lib/*.h) Makefile | $(FORMAT_G)
 	@echo "test _build/lang"
 	@CELL_CC="$(CC) $(CELL_FLAGS)" lang/test.sh
@@ -170,14 +169,18 @@ $(CELL_LIB_OBJS): _build/obj/cell-lib/%.o: lib/%.c Makefile
 
 # ---- apps ----------------------------------------------------------------
 # A C app is one source file, linked with the runtime: apps/<name>.c to
-# _build/apps/<name>.bin. An app in the language is a namespace of the
-# source tree with a main, src/apps/<name>/main.fn.g: the program
+# _build/apps/<name>.bin. An app in the language is a namespace under apps
+# of the source tree with a main, in src/apps/<name>.g: the program
 # apps.<name>.main (docs/lang.md 2, "Namespaces and files"), through its C
 # in _build/obj/apps/<name>.g.c to _build/apps/<name>.g.bin (docs/lang_plan.md
 # A4). The image keeps the .g, so that a C app and its twin in the language
 # build side by side until the language is stable.
 C_APPS := $(patsubst apps/%.c,%,$(sort $(wildcard apps/*.c)))
-G_APPS := $(patsubst src/apps/%/main.fn.g,%.g,$(sort $(wildcard src/apps/*/main.fn.g)))
+# A file with no main is a namespace the apps share and no app. The main
+# is found by its text, "fn main" beginning a line, however it is spaced:
+# this list is made before the formatter has run, and the one-app build
+# runs no formatter.
+G_APPS := $(patsubst src/apps/%.g,%.g,$(sort $(shell grep -lE '^[[:space:]]*fn[[:space:]]+main([^A-Za-z0-9_]|$$)' src/apps/*.g 2> /dev/null)))
 APPS := $(C_APPS) $(G_APPS)
 APP_BINS := $(APPS:%=_build/apps/%.bin)
 
@@ -193,7 +196,7 @@ $(C_APPS:%=_build/obj/apps/%.o): _build/obj/apps/%.o: apps/%.c Makefile
 # linker for the apps whose C changed. What make cannot take as a
 # prerequisite is left out: a path with a space, which it reads as two, or
 # a "%", which the rule's pattern replaces, and a link to nothing, an
-# editor's lock file. No definition's file is any of them (the compiler
+# editor's lock file. No namespace's file is any of them (the compiler
 # refuses the first two by name), and the directory, which is listed,
 # changes with each.
 SRC_TREE := $(shell find src \( -type f -o -type d \) -not -path '*[ %]*')

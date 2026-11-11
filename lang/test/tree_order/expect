@@ -1,0 +1,41 @@
+$ check main
+= 0
+stacks 0
+fn lib.pick none
+fn lib.pick2 none
+$ fmt
+= 0
+lang/test/tree_order/bare.g
+lang/test/tree_order/lib.g
+$ fmt lang/test/tree_order/lib.g
+= 0
+-- lib: the comment lines at the top of a file, ended by an empty line,
+-- are the namespace's.
+--
+-- An empty comment line is a paragraph's end, not the comment's.
+-- A comment after the last definition is the namespace's too, and moves up.
+
+const LIMIT int = 3;
+-- An empty line elsewhere means nothing. Upper words come before lower ones.
+type Pair = rec a int, b int;
+-- A second block before the first definition is that definition's: this
+-- one goes where pick goes, in the order of the names' bytes.
+fn pick n int -> int = pick2 n;
+fn pick2 n int -> int = n - LIMIT;
+$ fmt lang/test/tree_order/bare.g
+= 0
+fn alpha -> int = 2;
+-- With no empty line after it, a comment at the top is the first
+-- definition's, as before every definition.
+fn zed -> int = 1;
+$ fmt lang/test/tree_order/only.g
+= 0
+-- only: a file of comments alone is its namespace's comment.
+$ fmt lang/test/tree_order/none.g
+= 2
+lang: no file lang/test/tree_order/none.g in the tree
+$ fmt lib.pick
+= 0
+-- A second block before the first definition is that definition's: this
+-- one goes where pick goes, in the order of the names' bytes.
+fn pick n int -> int = pick2 n;

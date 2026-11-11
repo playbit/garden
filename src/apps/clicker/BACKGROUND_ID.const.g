@@ -1,1 +1,0 @@
-const BACKGROUND_ID u32 = 1;

@@ -1,1 +1,0 @@
-const KIND_RESOURCE u32 = 2;

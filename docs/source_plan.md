@@ -158,20 +158,20 @@ parses a space a cell wrote. A note first, after the trial above.
 ### L1 Namespaces and files
 
 - **Builds:** a directory as the compiler's input (`lang build src
-  apps.hello.main`); the resolution rule and qualified names; the kind
-  in the file name; the two new refusals (names of one kind that differ
-  only in case, a namespace and a definition of one name); the short and
-  the full renderers. `apps/*.g` move to `src/apps/<name>/`, the prelude
-  to `src/`. `make` and its one-app form build from there to the
+  apps.hello.main`); the resolution rule and qualified names; a file
+  per namespace, its definitions in the order of their names; the new
+  refusal (a namespace and a definition of one name); the short and
+  the full renderers. `apps/*.g` move to `src/apps/<name>.g`, the
+  prelude to `src/prelude.g`. `make` and its one-app form build from there to the
   image names they have today. `garden_build` and the server's
   instructions name programs.
 - **Observable:** every `.g` app of AGENTS.md 4 prints what it prints
   today; `apps/clicker`'s frames hash the same; `lang fmt` of the tree
-  changes nothing; a file moved to another directory and referred to
-  qualified builds the same image.
+  changes nothing; a definition moved to another namespace and referred
+  to qualified builds the same image.
 - **Measured:** the one-app build of a `.g` app against the 208 to
   255 ms of docs/measurements/m6-step-5-one-app-build.md.
-- **Deletes:** `apps/*.g` as single files; `lang/lib/prelude.g`;
+- **Deletes:** `apps/*.g`; `lang/lib/prelude.g`;
   docs/lang.md 2 and AGENTS.md 4 say the new layout.
 - **Built** as docs/lang.md 2, "Namespaces and files", states it; the
   numbers are in docs/measurements/l1-one-app-build.md.

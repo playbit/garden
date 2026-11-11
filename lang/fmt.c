@@ -1,5 +1,5 @@
 /* lang/fmt.c: the canonical rendering of the Garden app language,
- * docs/lang.md section 2, "Syntax": one definition per unit, on one line
+ * docs/lang.md section 2, "Syntax": each definition on one line
  * up to 100 columns, otherwise wrapped at statement boundaries with
  * two-space indentation; a record of more than three fields one field per
  * line; comments before the definition they belong to. Parentheses come
@@ -14,6 +14,13 @@
  * definition means does not depend on what else exists. A local, a field,
  * a builtin, a type variable and the definition's own name are written as
  * they are in every form.
+ * A file of the tree begins with its namespace's comment, the comments at
+ * its top and those after its last definition, and an empty line; then its
+ * definitions in the order of their names' bytes, each with the comments
+ * before it: a namespace is a comment and a set of names, and the source
+ * graph keeps no other order (docs/source.md 4), so the file is a function
+ * of the namespace alone. A text alone keeps the order it was written in
+ * and its comments where they were.
  * Decision: the full form is refused, with a message, where a local has
  * the name of the first word of a full name: "scene.put" would read as a
  * field of the local scene. How the hashed bytes tell the two apart is
@@ -24,6 +31,7 @@
  * and select directly inside it one item per line, and each item tries flat
  * in turn at its own indentation. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "lang/ast.h"
 
@@ -668,29 +676,101 @@ static void fmt_def(struct fmt* f, uint32_t n) {
     newline(f, 0);
 }
 
-int fmt_file(struct unit* u, uint32_t file, enum fmt_form form) {
-    struct fmt f;
-    f.u = u;
-    f.line_start = 0;
-    f.form = form;
-    f.hidden = 0;
+static void fmt_begin(struct fmt* f, struct unit* u, enum fmt_form form) {
+    f->u = u;
+    f->line_start = 0;
+    f->form = form;
+    f->hidden = 0;
     u->out_len = 0;
     u->out_overflow = 0;
-    for (uint32_t d = u->files[file].defs; d != 0; d = u->nodes[d].next) {
-        fmt_def(&f, d);
-    }
-    for (uint32_t c = u->files[file].tail; c != 0; c = u->nodes[c].next) {
-        fmt_comment(&f, c);
-    }
-    if (f.hidden != 0) {
-        const struct tok* t = &u->toks[f.hidden];
+}
+
+/* 0, said, when the full form met a name it cannot write; what names
+ * the file or the definition rendered. */
+static int fmt_end(const struct fmt* f, const char* what) {
+    const struct unit* u = f->u;
+    if (f->hidden != 0) {
+        const struct tok* t = &u->toks[f->hidden];
         fprintf(
             stderr,
             "lang: %s: the full form cannot name %.*s: a local has the name of its namespace\n",
-            u->paths + u->files[file].path,
+            what,
             (int)t->len,
             u->src + t->off);
         return 0;
     }
     return 1;
+}
+
+/* qsort takes no argument for its order: the unit whose names it compares. */
+static const struct unit* order_unit;
+
+/* By the bytes of the names, a shorter name before one it begins; two of
+ * one name, which the checker refuses, in the order written. */
+static int def_order(const void* a, const void* b) {
+    uint32_t          da = *(const uint32_t*)a;
+    uint32_t          db = *(const uint32_t*)b;
+    const struct tok* ta = &order_unit->toks[order_unit->nodes[da].tok];
+    const struct tok* tb = &order_unit->toks[order_unit->nodes[db].tok];
+    int               c = memcmp(
+        order_unit->src + ta->off,
+        order_unit->src + tb->off,
+        ta->len < tb->len ? ta->len : tb->len);
+    if (c != 0) {
+        return c;
+    }
+    if (ta->len != tb->len) {
+        return ta->len < tb->len ? -1 : 1;
+    }
+    return da < db ? -1 : da > db;
+}
+
+int fmt_file(struct unit* u, uint32_t file, enum fmt_form form) {
+    /* One file's definitions at a time, so static; the parser keeps a file
+     * within NS_DEFS_MAX. */
+    static uint32_t order[NS_DEFS_MAX];
+    uint32_t        count = 0;
+    struct fmt      f;
+    fmt_begin(&f, u, form);
+    for (uint32_t d = u->files[file].defs; d != 0 && count < NS_DEFS_MAX; d = u->nodes[d].next) {
+        order[count++] = d;
+    }
+    uint32_t tail = u->files[file].tail;
+    if (form != FMT_WRITTEN) {
+        order_unit = u;
+        qsort(order, count, sizeof order[0], def_order);
+        /* the namespace's comment: the top's lines, then the end's */
+        uint32_t head = u->files[file].head;
+        for (uint32_t c = head; c != 0; c = u->nodes[c].next) {
+            fmt_comment(&f, c);
+        }
+        for (uint32_t c = tail; c != 0; c = u->nodes[c].next) {
+            fmt_comment(&f, c);
+        }
+        if ((head != 0 || tail != 0) && count != 0) {
+            newline(&f, 0); /* the empty line that ends it */
+        }
+        tail = 0;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        fmt_def(&f, order[i]);
+    }
+    for (uint32_t c = tail; c != 0; c = u->nodes[c].next) {
+        fmt_comment(&f, c);
+    }
+    return fmt_end(&f, u->paths + u->files[file].path);
+}
+
+int fmt_one(struct unit* u, uint32_t file, uint32_t def, enum fmt_form form) {
+    struct fmt f;
+    fmt_begin(&f, u, form);
+    fmt_def(&f, def);
+    /* the definition by its full name */
+    char              what[NS_DEPTH_MAX * (NAME_MAX_BYTES + 1) + NAME_MAX_BYTES + 1];
+    const struct tok* t = &u->toks[u->nodes[def].tok];
+    ns_str(u, u->files[file].ns, what, sizeof what);
+    size_t len = strlen(what);
+    snprintf(
+        what + len, sizeof what - len, "%s%.*s", len != 0 ? "." : "", (int)t->len, u->src + t->off);
+    return fmt_end(&f, what);
 }

@@ -102,7 +102,7 @@ lang/crtsv.c      its side toward sv: channels across cells, the events, spawn, 
 lang/sys.c        the sys surface: op name to signature
 lang/tree.c       the files of a unit: a source tree's namespaces and definitions (lang.md 2)
 lang/resolve.c    what each name refers to by the namespace rule, and the program a root reaches
-src/*.g           the prelude, the root namespace: what print expands to, and what the third app needs
+src/prelude.g     the prelude, the root namespace: what print expands to, and what the third app needs
 lang/test.sh      runs lang/test/*.g and the trees lang/test/*/
 ```
 
@@ -473,7 +473,7 @@ each. Nothing under `cell/` or `sv/` changed.
   a temporary as a call's are, so a suspension or a call inside a later
   one happens before anything is formatted and changes nothing an earlier
   one named; then the prelude's printers format each into `printbuf`, a
-  `fix` of one page in static data (the prelude, `src/`: `PRINT_PAGE`,
+  `fix` of one page in static data (the prelude, `src/prelude.g`: `PRINT_PAGE`,
   `printbyte`, `printbytes`, `printflush`), a string or view appended as
   it is, and `printflush` writes the filled part with one `write`: one
   `WRITE` and one doorbell for the whole `print`, straight from RAM, with

@@ -40,7 +40,7 @@ $ fmt lib.weigh
 fn weigh lib int -> int = scale lib;
 $ full lib.weigh
 = 1
-lang: lang/test/tree_names/lib/weigh.fn.g: the full form cannot name scale: a local has the name of its namespace
+lang: lib.weigh: the full form cannot name scale: a local has the name of its namespace
 $ check helper
 = 1
 E007 helper:1 Unresolved nothere

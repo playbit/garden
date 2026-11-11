@@ -15,7 +15,7 @@
 
 int def_is_prelude(const struct checker* ck, uint32_t d) {
     const struct def* def = &ck->defs[d];
-    return def->ns == NS_ROOT && ck->u->files[def->file].kind != 0;
+    return def->ns == NS_ROOT && !(ck->u->has_text && def->file == 0);
 }
 
 const char* def_str(const struct checker* ck, uint32_t d, char* buf) {
@@ -32,49 +32,29 @@ const char* def_str(const struct checker* ck, uint32_t d, char* buf) {
     return buf;
 }
 
-static char fold(char c) {
-    return c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
-}
-
-/* The hash of a name in a namespace, with its case or without. */
-static uint32_t name_hash(uint32_t ns, const char* s, uint32_t len, int folded) {
+/* The hash of a name in a namespace. */
+static uint32_t name_hash(uint32_t ns, const char* s, uint32_t len) {
     uint32_t h = 2166136261u ^ ns * 2654435761u;
     for (uint32_t i = 0; i < len; i++) {
-        h = (h ^ (uint8_t)(folded ? fold(s[i]) : s[i])) * 16777619u;
+        h = (h ^ (uint8_t)s[i]) * 16777619u;
     }
     return h;
 }
 
 static int def_named(
-    const struct checker* ck, uint32_t d, uint32_t ns, const char* s, uint32_t len, int folded) {
+    const struct checker* ck, uint32_t d, uint32_t ns, const char* s, uint32_t len) {
     const struct tok* t = &ck->u->toks[ck->defs[d].tok];
-    const char*       name = ck->u->src + t->off;
-    if (ck->defs[d].ns != ns || t->len != len) {
-        return 0;
-    }
-    for (uint32_t i = 0; i < len; i++) {
-        if (folded ? fold(name[i]) != fold(s[i]) : name[i] != s[i]) {
-            return 0;
-        }
-    }
-    return 1;
+    return ck->defs[d].ns == ns && t->len == len && memcmp(ck->u->src + t->off, s, len) == 0;
 }
 
 /* The slot of the name: the definition in it, or the empty slot it would
- * take. Open addressing; a table is never more than half full since
- * DEFS_MAX is half NAMES_MAX, so the probe ends. The folded table also
- * tells the kinds apart: Shape the type and SHAPE the constant are two
- * files on any file system. */
-static uint32_t* names_slot(
-    struct checker* ck, uint32_t ns, const char* s, uint32_t len, uint8_t folded_kind) {
-    uint32_t* table = folded_kind != 0 ? ck->folded : ck->names;
-    uint32_t  h = name_hash(ns, s, len, folded_kind != 0) & (NAMES_MAX - 1);
+ * take. Open addressing; the table is never more than half full since
+ * DEFS_MAX is half NAMES_MAX, so the probe ends. */
+static uint32_t* names_slot(struct checker* ck, uint32_t ns, const char* s, uint32_t len) {
+    uint32_t h = name_hash(ns, s, len) & (NAMES_MAX - 1);
     for (uint32_t i = 0; i < NAMES_MAX; i++) {
-        uint32_t* slot = &table[(h + i) & (NAMES_MAX - 1)];
-        if (*slot == 0
-            || (def_named(ck, *slot, ns, s, len, folded_kind != 0)
-                && (folded_kind == 0 || ck->defs[*slot].kind == folded_kind)))
-        {
+        uint32_t* slot = &ck->names[(h + i) & (NAMES_MAX - 1)];
+        if (*slot == 0 || def_named(ck, *slot, ns, s, len)) {
             return slot;
         }
     }
@@ -82,7 +62,7 @@ static uint32_t* names_slot(
 }
 
 uint32_t names_find(struct checker* ck, uint32_t ns, const char* s, uint32_t len) {
-    uint32_t* slot = names_slot(ck, ns, s, len, 0);
+    uint32_t* slot = names_slot(ck, ns, s, len);
     return slot != NULL ? *slot : 0;
 }
 
@@ -134,10 +114,7 @@ static uint32_t def_new(
 }
 
 /* Enters d under its name in its namespace, or reports the definition
- * already there, or the one of its kind that differs from it only in case
- * (E018): the two would be one file where the file system does not tell
- * case apart (docs/lang.md 2, "Namespaces and files"). A variant is no
- * file and may differ from another only in case.
+ * already there.
  * Decision: Some and None are the opt constructors and no definition's:
  * the checker knows them by their text, the passes after it by what a
  * name refers to, and a constant named None would have them disagree. */
@@ -162,34 +139,13 @@ static void names_enter(struct checker* ck, uint32_t d) {
         check_error(ck, 4, "Limit", "a name longer than %u bytes", NAME_MAX_BYTES);
         return;
     }
-    uint32_t* slot = names_slot(ck, def->ns, s, t->len, 0);
+    uint32_t* slot = names_slot(ck, def->ns, s, t->len);
     if (slot == NULL) {
         return;
     }
     if (*slot != 0) {
         check_error(
             ck, 6, "Duplicate", "%.*s is defined twice", tok_len(ck, tok), tok_text(ck, tok));
-        return;
-    }
-    *slot = d;
-    if (def->kind == D_VARIANT) {
-        return;
-    }
-    slot = names_slot(ck, def->ns, s, t->len, def->kind);
-    if (slot == NULL) {
-        return;
-    }
-    if (*slot != 0) {
-        uint32_t other = ck->defs[*slot].tok;
-        check_error(
-            ck,
-            18,
-            "Case",
-            "%.*s and %.*s differ only in case",
-            tok_len(ck, tok),
-            tok_text(ck, tok),
-            tok_len(ck, other),
-            tok_text(ck, other));
         return;
     }
     *slot = d;
@@ -205,7 +161,6 @@ static void names_enter(struct checker* ck, uint32_t d) {
  * the name of a builtin shadows it, as a local shadows a global. */
 void names_build(struct checker* ck) {
     memset(ck->names, 0, sizeof ck->names);
-    memset(ck->folded, 0, sizeof ck->folded);
     memset(ck->bare, 0, sizeof ck->bare);
     ck->def_count = 1; /* index 0 is none */
     ck->prog_count = 0;

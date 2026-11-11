@@ -35,7 +35,8 @@
 #                        definition's and which the compiler skips, what the
 #                        compiler must do with it: one block per command,
 #     $ <command> [name] `lang <command> lang/test/<name> [name]` for fmt,
-#                        full, check and build, or "cc <program>": its C
+#                        full, check and build, the name a definition's or,
+#                        for fmt, a file's path; or "cc <program>": its C
 #                        compiles with the cell flags and -Werror
 #     = <status>         the exit status, then
 #     <line>             exactly what the command prints, stderr before

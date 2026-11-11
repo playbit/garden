@@ -102,4 +102,4 @@ is over boots. The entry has the method and the spread.
 | `sv`'s first instruction; every cell made | mean 23.0 ms; 35.1 ms | 2026-11-10 | [virtio-probe](virtio-probe.md) |
 | `garden boot` with a window, to the gateway's pong | 313 to 391 ms, mean 353 | 2026-11-10 | [virtio-probe](virtio-probe.md) |
 | the build of one app in C | 134 to 158 ms | 2026-11-09 | [m6-step-5-one-app-build](m6-step-5-one-app-build.md) |
-| the build of one app in the app language, a definition edited | 243 to 253 ms | 2026-11-10 | [l1-one-app-build](l1-one-app-build.md) |
+| the build of one app in the app language, a definition edited | 222 to 225 ms | 2026-11-10 | [l1-file-per-namespace](l1-file-per-namespace.md) |

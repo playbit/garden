@@ -1,1 +1,0 @@
-const BACKGROUND u32 = 0xFF202428;

@@ -160,7 +160,7 @@ let tools: [Tool] = [
          properties: [:], required: [], readOnly: false),
     Tool(name: "garden_apps",
          description: "The apps in the repository, one line each: the source (a program of the source tree src/ in the app "
-             + "language, apps.<name>.main, whose files are src/apps/<name>/; apps/<name>.c in C), what its header says it is, "
+             + "language, apps.<name>.main, whose file is src/apps/<name>.g; apps/<name>.c in C), what its header says it is, "
              + "and its image under _build/apps with its size when it is built. An app whose "
              + "line calls it a client of the compositor has a GUI: garden_load it with client true. Read this before writing "
              + "an app: the one asked for may exist.",
@@ -179,7 +179,7 @@ let tools: [Tool] = [
          required: [], readOnly: false),
     Tool(name: "garden_build",
          description: "Build one app and nothing else: make _build/apps/<name>.bin from apps/<name>.c, or <name>.g.bin from "
-             + "the program apps.<name>.main in the app language, which is the function main of src/apps/<name>/ and what it "
+             + "the program apps.<name>.main in the app language, which is the function main of src/apps/<name>.g and what it "
              + "reaches in src/, with the whole build's flags and link, in a tenth of a second, touching no "
              + "instance, nor sv, the initramfs, vzrun or garden: safe while instances run. The result text is make's output, "
              + "a line per step and the compiler's and the linker's lines when they have any; a build that failed is an "
@@ -343,8 +343,8 @@ struct ToolResult {
 // they have any. A build that failed is a Failure whose message is those
 // lines, so that they are the tool's error text; one that passed names the
 // image and its size. An app is its C source, apps/<name>.c, or a program
-// of the source tree, apps.<name>.main, whose root is
-// src/apps/<name>/main.fn.g (docs/lang.md 2). The source is checked here,
+// of the source tree, apps.<name>.main, whose namespace is the file
+// src/apps/<name>.g (docs/lang.md 2). The source is checked here,
 // since make would only say that it has no rule for the image. GNU make 4 from Homebrew, where
 // linux/build.sh finds it too: the Makefile refuses the 3.81 of macOS.
 let gnuMake = "/opt/homebrew/opt/make/libexec/gnubin/make"
@@ -361,8 +361,9 @@ func build(app: String) throws -> BuildResult {
     let words = app.split(separator: ".", omittingEmptySubsequences: false)
     let image: String
     if words.count == 3 && words[0] == "apps" && words[2] == "main" && !words[1].isEmpty && !app.contains("/") {
-        let root = "src/apps/\(words[1])/main.fn.g"
-        if !FileManager.default.fileExists(atPath: repo + "/" + root) { throw Failure("\(app): no \(root)") }
+        let file = "src/apps/\(words[1]).g"
+        if !FileManager.default.fileExists(atPath: repo + "/" + file) { throw Failure("\(app): no \(file)") }
+        if !hasMain(repo + "/" + file) { throw Failure("\(app): no line of \(file) begins fn main") }
         image = "_build/apps/\(words[1]).g.bin"
     } else {
         let path = try repoPath(app)
@@ -454,10 +455,11 @@ func instanceJSON(_ i: InstanceInfo) -> [String: Any] {
 // ---- The apps ----------------------------------------------------------------
 
 // An app in the repository: apps/<name>.c, or the program apps.<name>.main
-// of the source tree, src/apps/<name>/main.fn.g; what the comment at its
-// top says it is (the first sentence, the "apps/<name>.c:" or
-// "apps.<name>:" opener dropped); and its image, _build/apps/<name>.bin or
-// <name>.g.bin.
+// of the source tree, whose namespace is the file src/apps/<name>.g; what
+// the comment at its top says it is (the first sentence, the
+// "apps/<name>.c:" or "apps.<name>:" opener dropped), which in a
+// namespace's file is the namespace's comment; and its image,
+// _build/apps/<name>.bin or <name>.g.bin.
 struct AppInfo {
     let source: String
     let image: String
@@ -465,10 +467,44 @@ struct AppInfo {
     let description: String
 }
 
+// Whether a line begins the definition of main: "fn", space, "main" and
+// no more of a word, however it is spaced, as the Makefile's list of apps
+// finds it, since neither waits for the formatter.
+func beginsMain(_ line: Substring) -> Bool {
+    let words = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).prefix(2)
+    guard words.count == 2, words[0] == "fn", words[1].hasPrefix("main") else { return false }
+    guard let next = words[1].dropFirst(4).first else { return true }
+    return !(next.isLetter || next.isNumber || next == "_")
+}
+
+// Whether a namespace's file defines main, and so is an app.
+func hasMain(_ path: String) -> Bool {
+    guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return false }
+    // any line end: "\r\n" is one Character to Swift and no "\n"
+    return text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).contains(where: beginsMain)
+}
+
+// The namespace's comment of a file of the source tree, as the compiler
+// takes it (docs/lang.md 2): the comment lines at the top when an empty
+// line ends them, or when nothing follows them. "" for a file without
+// one, whose top is a definition or the first definition's comment.
+func namespaceComment(_ path: String) -> String {
+    guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return "" }
+    let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        .map { $0.trimmingCharacters(in: .whitespaces) }
+    let count = lines.prefix(while: { $0.hasPrefix("--") }).count
+    if count == 0 || !lines[count...].prefix(1).allSatisfy({ $0.isEmpty }) { return "" }
+    return lines[..<count].joined(separator: "\n")
+}
+
 func appDescription(_ path: String) -> String {
     guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return "" }
+    return appDescription(text: text)
+}
+
+func appDescription(text: String) -> String {
     var words = ""
-    for raw in text.split(separator: "\n", omittingEmptySubsequences: false).prefix(12) {
+    for raw in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).prefix(12) {
         var line = raw.trimmingCharacters(in: .whitespaces)
         for opener in ["/*", "--", "*"] where line.hasPrefix(opener) {
             line = String(line.dropFirst(opener.count)).trimmingCharacters(in: .whitespaces)
@@ -497,11 +533,11 @@ func apps() -> [AppInfo] {
         list.append(AppInfo(source: "apps/" + n, image: image, bytes: size(image), description: appDescription(dir + "/" + n)))
     }
     let tree = repo + "/src/apps"
-    for n in ((try? FileManager.default.contentsOfDirectory(atPath: tree)) ?? []).sorted() {
-        let root = tree + "/" + n + "/main.fn.g"
-        if !FileManager.default.fileExists(atPath: root) { continue }
+    for file in ((try? FileManager.default.contentsOfDirectory(atPath: tree)) ?? []).sorted() where file.hasSuffix(".g") {
+        if !hasMain(tree + "/" + file) { continue }
+        let n = String(file.dropLast(2))
         let image = "_build/apps/" + n + ".g.bin"
-        list.append(AppInfo(source: "apps.\(n).main", image: image, bytes: size(image), description: appDescription(root)))
+        list.append(AppInfo(source: "apps.\(n).main", image: image, bytes: size(image), description: appDescription(text: namespaceComment(tree + "/" + file))))
     }
     return list
 }
@@ -768,10 +804,11 @@ let instructions = "Garden is an operating system in which every app is a hardwa
     + "\"_build/apps/gateway.bin\"] with compositor 0 and gateway 1, in a window the person sees unless they ask for "
     + "offscreen or background. garden_apps lists the apps that exist, what each is and whether its image is built; one "
     + "that calls itself a client of the compositor has a GUI. A new app is written in the app language, never in C: a "
-    + "namespace of the source tree, the directory src/apps/<name>/, with one definition per file, <name>.<kind>.g "
-    + "(main.fn.g, Item.type.g, LIMIT.const.g, count.global.g), and a name found in its own namespace, then the enclosing "
-    + "ones, else written qualified, apps.other.name (docs/lang.md 2; src/apps/clicker/ is a compositor client to start "
-    + "from). Its program is apps.<name>.main. Then garden_build that program (the "
+    + "namespace of the source tree in one file, src/apps/<name>.g, which holds every definition of apps.<name> in the "
+    + "order of their names (make's formatter sorts them; a definition's comment goes before it, and the namespace's, "
+    + "which says what the app is, at the top of the file with an empty line after it), and a name found in "
+    + "its own namespace, then the enclosing ones, else written qualified, apps.other.name (docs/lang.md 2; "
+    + "src/apps/clicker.g is a compositor client to start from). Its program is apps.<name>.main. Then garden_build that program (the "
     + "make of that one image, a tenth of a second, safe while instances run; the whole build, make, is for a change "
     + "outside src/ and apps/), garden_load its image, _build/apps/<name>.g.bin, as a client, drive it with garden_input, read what "
     + "is on screen with garden_tree in place of a screenshot, what runs with garden_cells, its printed lines with "

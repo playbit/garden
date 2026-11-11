@@ -1,0 +1,1 @@
+-- only: a file of comments alone is its namespace's comment.

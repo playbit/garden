@@ -1,23 +1,23 @@
 /* lang/tree.c: the files of a unit (docs/lang.md 2, "Namespaces and
- * files"). A source tree is a directory in which a directory is a namespace
- * and a file is a definition, <name>.<kind>.g with the kind one of fn, type,
- * const, global and persist: src/apps/clicker/main.fn.g is the function
- * main of the namespace apps.clicker. The kind is in the name so that
- * Shape, a type, and shape, a function, are two files on a file system
- * that does not tell their case apart.
+ * files"). A source tree is a directory in which a file is a namespace:
+ * src/apps/clicker.g holds every definition of the namespace apps.clicker,
+ * and a directory holds the namespaces under the one it is named for, so
+ * that a namespace has a file, a directory or both. The root namespace has
+ * no name for a file to carry: its definitions are in prelude.g of the
+ * tree's own directory, the one special case, and no namespace of the
+ * root is named prelude.
  *
- * The whole tree is read on every compile: a variant constructor is a name
- * of its type's namespace, so what a name refers to cannot be found by a
- * file's name alone. The namespaces are numbered breadth first and a
- * directory's entries are read in the order of their bytes, so the unit is
- * the same wherever the tree is read.
+ * The whole tree is read on every compile: what a name refers to depends
+ * on every namespace from its own out to the root. The namespaces are
+ * numbered breadth first and a directory's entries are read in the order
+ * of their bytes, so the unit is the same wherever the tree is read.
  *
  * Decisions: a namespace's name is a lower word, as a function's is. A name
  * that begins with "." is skipped, file or directory. A file that does not
  * end in ".g" is not the language's and is skipped; one that does and is
- * not <name>.<kind>.g is an error, as is a directory that is no lower word.
- * A problem with the tree is a message on stderr, never a diagnostic of
- * the language, since no definition is at fault. */
+ * not a namespace's name before it is an error, as is a directory that is
+ * no lower word. A problem with the tree is a message on stderr, never a
+ * diagnostic of the language, since no definition is at fault. */
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,18 +27,14 @@
 
 #define DIR_ENTRIES_MAX 4096u /* entries of one namespace (docs/source.md 4) */
 #define PATH_BYTES      1024u /* one path */
-/* What a directory's entries average at most, so that a namespace full of
- * the longest names fits: a name, ".persist.g" and the NUL. */
-#define ENTRY_BYTES (NAME_MAX_BYTES + 11u)
+/* What a directory's entries average at most, so that one full of the
+ * longest names fits: a name, ".g" and the NUL. */
+#define ENTRY_BYTES (NAME_MAX_BYTES + 3u)
 
 /* ---- names -------------------------------------------------------------- */
 
 static int is_lower(char c) {
     return c >= 'a' && c <= 'z';
-}
-
-static int is_upper(char c) {
-    return c >= 'A' && c <= 'Z';
 }
 
 static int is_digit(char c) {
@@ -52,19 +48,6 @@ static int is_lower_word(const char* s, uint32_t len) {
     }
     for (uint32_t i = 1; i < len; i++) {
         if (!is_lower(s[i]) && !is_digit(s[i])) {
-            return 0;
-        }
-    }
-    return 1;
-}
-
-/* [A-Z][a-zA-Z0-9_]*, the lexer's upper word. */
-static int is_upper_word(const char* s, uint32_t len) {
-    if (len == 0 || !is_upper(s[0])) {
-        return 0;
-    }
-    for (uint32_t i = 1; i < len; i++) {
-        if (!is_lower(s[i]) && !is_upper(s[i]) && !is_digit(s[i]) && s[i] != '_') {
             return 0;
         }
     }
@@ -189,46 +172,6 @@ int tree_text(struct unit* u, const char* path) {
     return 1;
 }
 
-static const struct {
-    const char* word;
-    uint8_t     kind;
-} file_kinds[] = {
-    { "fn", N_FN },         { "type", N_TYPE },       { "const", N_CONST },
-    { "global", N_GLOBAL }, { "persist", N_PERSIST },
-};
-
-/* <name>.<kind>.g: the definition a file of the tree holds, into file.
- * Functions, globals and persistent roots are lower words, types and
- * constants upper ones (lang.md 2, "Lexical"). */
-static int file_named(struct unit* u, struct file* file, const char* entry, const char* path) {
-    uint32_t    len = (uint32_t)strlen(entry) - 2; /* without ".g" */
-    const char* dot = memchr(entry, '.', len);
-    uint32_t    name_len = dot != NULL ? (uint32_t)(dot - entry) : 0;
-    uint8_t     kind = 0;
-    for (uint32_t i = 0; dot != NULL && i < sizeof file_kinds / sizeof file_kinds[0]; i++) {
-        const char* word = file_kinds[i].word;
-        if (len - name_len - 1 == strlen(word) && memcmp(dot + 1, word, strlen(word)) == 0) {
-            kind = file_kinds[i].kind;
-        }
-    }
-    int upper = kind == N_TYPE || kind == N_CONST;
-    if (kind == 0 || !(upper ? is_upper_word(entry, name_len) : is_lower_word(entry, name_len))) {
-        fprintf(
-            stderr,
-            "lang: %s: not <name>.<kind>.g, the kind one of fn, type, const, global, persist\n",
-            path);
-        return 0;
-    }
-    if (name_len > NAME_MAX_BYTES) {
-        fprintf(stderr, "lang: %s: a name longer than %u bytes\n", path, NAME_MAX_BYTES);
-        return 0;
-    }
-    file->kind = kind;
-    file->name = path_keep(u, entry, name_len);
-    file->name_len = name_len;
-    return file->name != UINT32_MAX;
-}
-
 static int entry_order(const void* a, const void* b) {
     return strcmp(*(const char* const*)a, *(const char* const*)b);
 }
@@ -270,8 +213,47 @@ static int dir_entries(
     return 1;
 }
 
-/* One entry of the directory of namespace ns: a namespace of its own, a
- * definition's file, or nothing of the language's. */
+/* The child of ns named by the len bytes at s, made when ns has none of
+ * the name yet: its file and its directory name one namespace. Returns 0,
+ * said, when the name is no namespace's or a limit is met; path is what
+ * the message names. */
+static uint32_t ns_enter(
+    struct unit* u, uint32_t ns, const char* s, uint32_t len, const char* path) {
+    if (!is_lower_word(s, len) || len > NAME_MAX_BYTES) {
+        fprintf(
+            stderr,
+            "lang: %s: a namespace is a lower word of at most %u bytes\n",
+            path,
+            NAME_MAX_BYTES);
+        return 0;
+    }
+    uint32_t child = ns_child(u, ns, s, len);
+    if (child != 0) {
+        return child;
+    }
+    if (u->nss[ns].depth == NS_DEPTH_MAX) {
+        fprintf(stderr, "lang: %s: namespaces nest deeper than %u\n", path, NS_DEPTH_MAX);
+        return 0;
+    }
+    if (u->ns_count == NS_MAX) {
+        fprintf(stderr, "lang: more than %u namespaces\n", NS_MAX);
+        return 0;
+    }
+    child = u->ns_count;
+    memset(&u->nss[child], 0, sizeof u->nss[child]);
+    u->nss[child].parent = ns;
+    u->nss[child].depth = u->nss[ns].depth + 1;
+    u->nss[child].name = path_keep(u, s, len);
+    if (u->nss[child].name == UINT32_MAX) {
+        return 0;
+    }
+    u->ns_count++;
+    return child;
+}
+
+/* One entry of the directory of namespace ns: the directory of a child
+ * namespace, the file of one, the root's own file, or nothing of the
+ * language's. With shallow only the root's own file is read. */
 static int tree_entry(
     struct unit* u, uint32_t ns, const char* dir_path, const char* entry, int shallow) {
     char        path[PATH_BYTES];
@@ -284,7 +266,7 @@ static int tree_entry(
     int named_g = len >= 3 && strcmp(entry + len - 2, ".g") == 0;
     if (stat(path, &sb) != 0) {
         if (!named_g) {
-            return 1; /* a link to nothing that is no definition's: not the language's */
+            return 1; /* a link to nothing that is no namespace's: not the language's */
         }
         fprintf(stderr, "lang: cannot stat %s\n", path);
         return 0;
@@ -293,47 +275,44 @@ static int tree_entry(
         if (shallow) {
             return 1;
         }
-        if (!is_lower_word(entry, len) || len > NAME_MAX_BYTES) {
+        if (ns == NS_ROOT && strcmp(entry, "prelude") == 0) {
             fprintf(
                 stderr,
-                "lang: %s: a namespace is a lower word of at most %u bytes\n",
-                path,
-                NAME_MAX_BYTES);
+                "lang: %s: prelude.g is the root namespace's file, so no namespace of the root "
+                "is named prelude\n",
+                path);
             return 0;
         }
-        if (u->nss[ns].depth == NS_DEPTH_MAX) {
-            fprintf(stderr, "lang: %s: namespaces nest deeper than %u\n", path, NS_DEPTH_MAX);
+        uint32_t child = ns_enter(u, ns, entry, len, path);
+        if (child == 0) {
             return 0;
         }
-        if (u->ns_count == NS_MAX) {
-            fprintf(stderr, "lang: more than %u namespaces\n", NS_MAX);
-            return 0;
-        }
-        struct ns* child = &u->nss[u->ns_count];
-        child->parent = ns;
-        child->depth = u->nss[ns].depth + 1;
-        child->name = path_keep(u, entry, len);
-        if (child->name == UINT32_MAX) {
-            return 0;
-        }
-        u->ns_count++;
+        u->nss[child].dir = 1;
         return 1;
     }
     if (!named_g) {
         return 1;
     }
     if (!S_ISREG(sb.st_mode)) {
-        /* a pipe or a device named as a definition: reading it could wait
+        /* a pipe or a device named as a namespace: reading it could wait
          * for ever */
         fprintf(stderr, "lang: %s: not a file\n", path);
+        return 0;
+    }
+    int own = ns == NS_ROOT && strcmp(entry, "prelude.g") == 0;
+    if (shallow && !own) {
+        return 1;
+    }
+    uint32_t in = own ? ns : ns_enter(u, ns, entry, len - 2, path);
+    if (in == 0) {
         return 0;
     }
     struct file* file = file_read(u, path);
     if (file == NULL) {
         return 0;
     }
-    file->ns = ns;
-    return file_named(u, file, entry, path);
+    file->ns = in;
+    return 1;
 }
 
 int tree_load(struct unit* u, const char* dir, int shallow) {
@@ -343,11 +322,14 @@ int tree_load(struct unit* u, const char* dir, int shallow) {
     static const char* names[DIR_ENTRIES_MAX];
     unit_begin(u);
     /* Bound: every namespace is visited once; ns_count grows as their
-     * directories are found and is at most NS_MAX. */
+     * files and directories are found and is at most NS_MAX. */
     for (uint32_t ns = NS_ROOT; ns < u->ns_count; ns++) {
         char     sub[NS_DEPTH_MAX * (NAME_MAX_BYTES + 1)];
         char     path[PATH_BYTES];
         uint32_t count = 0;
+        if (ns != NS_ROOT && !u->nss[ns].dir) {
+            continue; /* a file alone: no namespaces under it */
+        }
         ns_str(u, ns, sub, sizeof sub);
         for (char* c = sub; *c != 0; c++) {
             if (*c == '.') {
@@ -370,51 +352,4 @@ int tree_load(struct unit* u, const char* dir, int shallow) {
         }
     }
     return 1;
-}
-
-static const char* kind_word(uint8_t kind) {
-    for (uint32_t i = 0; i < sizeof file_kinds / sizeof file_kinds[0]; i++) {
-        if (file_kinds[i].kind == kind) {
-            return file_kinds[i].word;
-        }
-    }
-    return "?";
-}
-
-uint32_t tree_verify(const struct unit* u) {
-    uint32_t wrong = 0;
-    for (uint32_t f = 0; f < u->file_count; f++) {
-        const struct file* file = &u->files[f];
-        const char*        path = u->paths + file->path;
-        if (file->kind == 0 || file->errors != 0) {
-            continue; /* the text, or a file whose syntax errors were reported */
-        }
-        if (file->defs == 0 || u->nodes[file->defs].next != 0) {
-            fprintf(
-                stderr,
-                "lang: %s: holds %s, a file of the tree holds one\n",
-                path,
-                file->defs == 0 ? "no definition" : "more than one definition");
-            wrong++;
-            continue;
-        }
-        const struct node* d = &u->nodes[file->defs];
-        const struct tok*  t = &u->toks[d->tok];
-        if (d->kind != file->kind || t->len != file->name_len
-            || memcmp(u->src + t->off, u->paths + file->name, t->len) != 0)
-        {
-            fprintf(
-                stderr,
-                "lang: %s: holds %s %.*s, not %s %.*s\n",
-                path,
-                kind_word(d->kind),
-                (int)t->len,
-                u->src + t->off,
-                kind_word(file->kind),
-                (int)file->name_len,
-                u->paths + file->name);
-            wrong++;
-        }
-    }
-    return wrong;
 }

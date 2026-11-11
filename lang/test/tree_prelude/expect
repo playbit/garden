@@ -1,0 +1,3 @@
+$ check main
+= 2
+lang: lang/test/tree_prelude/prelude: prelude.g is the root namespace's file, so no namespace of the root is named prelude

@@ -1,1 +1,0 @@
-global q Queue = queue ();

@@ -1,1 +1,0 @@
-const RING_MAGIC u32 = 0x474E4952;

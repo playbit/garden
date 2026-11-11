@@ -50,9 +50,10 @@ cell/                 cell runtime linked into every app; cell/sys.h is the
                       interface between sv and cells, single source of truth
 apps/<name>.c         apps, one source file each, each a flat binary image
 src/                  the source tree of the app language (docs/lang.md 2): a
-                      directory is a namespace and a file one definition,
-                      <name>.<kind>.g; the root's files are the prelude
-src/apps/<name>/      apps in the app language: the program apps.<name>.main,
+                      file is a namespace: its comment, then its definitions
+                      in the order of their names; src/prelude.g, the
+                      root's, is the prelude
+src/apps/<name>.g     apps in the app language: the program apps.<name>.main,
                       compiled to C by lang build; the image is
                       _build/apps/<name>.g.bin
 lang/                 the app language's compiler, a Mac tool (docs/lang.md)
@@ -328,9 +329,8 @@ anywhere: no packages, no init system, no shell inside the image.
   `src/`, since a file added anywhere between a name and the root can
   change what the name means: a change under `src/` runs `lang` for the
   image, and the C compiler and the linker when its C changed; and a
-  file under `src/` that does not parse, or does not hold the definition
-  it is named for, fails the build of every image in the language until
-  it is mended. The
+  file under `src/` that does not parse fails the build of every image
+  in the language until it is mended. The
   image is what a run reads: `garden load` and the boot of an image on
   the share both take `_build/apps/<name>.bin` from the Mac, so no
   reboot and no initramfs follow a per-app build; the initramfs holds
@@ -729,23 +729,27 @@ anywhere: no packages, no init system, no shell inside the image.
   `lang build` must do, the C of every clean program
   compiled with the cell flags; a compiler that fails them builds no app.
   The language's source is a tree, `src/` (docs/lang.md 2, "Namespaces
-  and files"): a directory is a namespace and a file one definition,
-  `<name>.<kind>.g` with the kind one of `fn`, `type`, `const`, `global`
-  and `persist`, so `src/apps/clicker/main.fn.g` is `apps.clicker.main`.
-  A name is found in its own namespace, then in the enclosing ones, else
-  it is written qualified, `apps.clicker.put`; there are no imports. The
-  root's files are the prelude, which every program has. A program is a
-  function and what it reaches: `lang build src apps.hello.main` prints
-  its C and `lang check src apps.hello.main` its reports, whatever else
-  the tree holds; `lang fmt src` lists the files that are not in their
-  short form, every reference as short as still resolves, which
-  `tools/format.sh` rewrites on every `make`; `lang fmt src <name>`
-  prints one definition's short form and `lang full src <name>` its full
-  form, every reference by its full name. A text, `lang check file.g`,
+  and files"): a file is a namespace, so `src/apps/clicker.g` holds every
+  definition of `apps.clicker` and its `main` is `apps.clicker.main`; a
+  directory `src/apps/clicker/` would hold the namespaces under it, and
+  `src/prelude.g` is the root's. A name is found in its own namespace, then in
+  the enclosing ones, else it is written qualified, `apps.clicker.put`;
+  there are no imports. The root's definitions are the prelude, which
+  every program has. A program is a function and what it reaches: `lang
+  build src apps.hello.main` prints its C and `lang check src
+  apps.hello.main` its reports, whatever else the tree holds; `lang fmt
+  src` lists the files that are not in their canonical form, every
+  reference as short as still resolves, the namespace's comment at the
+  top with an empty line after it, which is where an app says what it
+  is, and the definitions in the order of their names, which
+  `tools/format.sh` rewrites on every `make`, so a definition is written
+  anywhere in its file and its comment before it;
+  `lang fmt src <name>` prints one definition's short form and `lang
+  full src <name>` its full form, every reference by its full name. A text, `lang check file.g`,
   is definitions put into the root namespace beside the prelude: the
   compiler's tests are texts.
   An app written in the language is a namespace with a `main`,
-  `src/apps/<name>/main.fn.g`: the program `apps.<name>.main`, built
+  `src/apps/<name>.g`: the program `apps.<name>.main`, built
   through `_build/obj/apps/<name>.g.c` and linked as a C app is, to
   `_build/apps/<name>.g.bin`. `apps.hello` is the twin of `apps/hello.c`
   and prints the same lines (`./run.sh _build/apps/hello.g.bin`);

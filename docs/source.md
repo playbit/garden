@@ -42,7 +42,7 @@ replaces itself with that one when it is not it.
 
 ## Scope
 
-- **In the language:** namespaces, one definition per file, the
+- **In the language:** namespaces, one file per namespace, the
   resolution rule, two hashes per definition (sections 2 and 3).
 - **The graph:** definitions, namespaces and commits as content-addressed
   objects in a tree store, refs, sessions, merge, the operations
@@ -68,7 +68,7 @@ replaces itself with that one when it is not it.
 ```mermaid
 flowchart TB
   subgraph mac["the Mac"]
-    T["src/: one file per definition, in git"] <-- "garden src import, export" --> G["garden"]
+    T["src/: one file per namespace, in git"] <-- "garden src import, export" --> G["garden"]
     VZ["vzrun"] -- "runs" --> CC["clang and lld, the cell flags"]
   end
   subgraph garden["Garden"]
@@ -113,20 +113,33 @@ flowchart TB
   `apps.clicker`, `scene`. A definition's **full name** is its namespace
   and its name: `apps.clicker.main`. The text of a definition does not
   say which namespace it is in; where it is stored says so.
-- **A directory is a namespace and a file is a definition.** The tree's
-  root is `src/` in the repository. A file is named
-  `<name>.<kind>.g`, the kind one of `fn`, `type`, `const`, `global`,
-  `persist`: `src/apps/clicker/main.fn.g`, `src/scene/Rect.type.g`,
-  `src/scene/KIND_PRESENT.const.g`. A type's file holds its variant
-  constructors, which are names of the namespace as they are top-level
-  names today. A sixth kind, `image`, is not a definition: a file
-  `<name>.image` holds the content hash of a program that is not
-  written in the language (section 8).
-- **Case.** The Mac's file system does not tell `Shape` from `shape`.
-  Functions, globals and persistent roots are lowercase by the lexical
-  rule, so the kind in the file name separates every pair of different
-  kinds. Two names of one kind that differ only in case are refused
-  with a new diagnostic.
+- **A file is a namespace.** The tree's root is `src/` in the
+  repository. The file `src/apps/clicker.g` holds every definition of
+  the namespace `apps.clicker`, and the directory `src/apps/clicker/`
+  the namespaces under it, each a file of its own:
+  `src/scene.g`, `src/scene/font.g`. A namespace has a file, a directory
+  or both. The root namespace has no name for a file to carry: its
+  definitions are in `src/prelude.g`, and no namespace of the root is
+  named `prelude`. A type's
+  variant constructors are names of its namespace, as they are
+  top-level names today. An entry of the kind `image` is not a
+  definition: a file `<name>.image` in a namespace's directory holds
+  the content hash of a program that is not written in the language
+  (section 8).
+- **A file's order is the namespace's.** A namespace is a set of names
+  and the graph keeps its entries sorted by name (section 4), so a file
+  has its definitions in the order of their names' bytes, each with the
+  comments before it, and is a function of the namespace alone: the
+  mirror's round trip (section 7) needs no order stored, and two
+  Gardens write the same file. The order a person wrote them in is not
+  kept.
+- **A namespace has a comment**, as a definition has: what the
+  namespace is for. In its file it is the comment lines at the top,
+  ended by an empty line, which is how it is told from the comment of
+  the first definition. Comment lines written after the last definition
+  are the namespace's too, and the formatter moves them up to the rest.
+  An app's header is its namespace's comment. A node has one comment,
+  its text Markdown by convention.
 - **A namespace and a definition may not share a name** in one
   namespace, since `scene.put` must not be both a field of a value named
   `scene` and a definition in a namespace named `scene`.
@@ -146,8 +159,8 @@ flowchart TB
   builtin of its name; the step that hashes it settles its bytes
   (docs/source_plan.md L2).
 - **A text is still a list of definitions.** The parser takes any number
-  of them; `put` takes several at once, and the compiler's tests stay
-  single files. Only a file in `src/` holds exactly one.
+  of them; `put` takes several at once, a file of `src/` is what `put`
+  takes for its namespace, and the compiler's tests stay single files.
 - **A program** is a function used as a root, named by its full name,
   and everything that function reaches: `lang build src
   apps.hello.main`. The compiler stays whole-program (docs/lang.md 1);
@@ -224,10 +237,10 @@ Garden's without knowing what it is.
   hash, value a kind byte and the bytes, the hash SHA-256 over both.
   Three kinds:
   - A **definition**: its full form.
-  - A **namespace**: its entries sorted by name, each a kind, a name and
-    a hash. The hash is a definition's text hash, a child namespace's
+  - A **namespace**: its comment, then its entries sorted by name, each
+    a kind, a name and a hash. The hash is a definition's text hash, a child namespace's
     hash, or for the kind `image` the content hash of an image
-    (section 8). One object per directory, so an edit writes one
+    (section 8). One object per namespace, so an edit writes one
     definition and the namespaces above it, and two commits share
     everything they did not change.
   - A **commit**: the root namespace's hash, zero, one or two parents in
@@ -269,6 +282,9 @@ Garden's without knowing what it is.
   - the same on both: that;
   - changed differently on both, or changed on one and deleted on the
     other: a **conflict**.
+
+  A namespace's comment is merged the same way, as one more thing the
+  namespace holds.
 - **Then the result is checked.** Text hashes say who edited what; only
   the checker says whether the two sets of edits still fit together.
 - **A clean merge that checks makes an automatic commit:** the merged
@@ -675,11 +691,17 @@ Open:
 
 1. **Types are nominal to the checker and structural to the code
    generator.** Distinct in the source graph, one in what is emitted.
-2. **Namespaces are directories and every top-level item is a file**,
-   so that code that is no app has a place.
-3. **The kind is in the file name**, over an encoding of case as the
-   UFO font format has, which would spell `KIND_POINTER` as
-   `K_I_N_D__P_O_I_N_T_E_R_`.
+2. **A namespace is a file**, and the namespaces under it are the
+   files of a directory with its name, so that code that is no app has
+   a place and a namespace is read, written and reviewed as one text.
+   The root's file is `prelude.g`. A namespace has a comment of its
+   own, at the top of its file. A definition and a namespace have one
+   comment each, its text Markdown by convention, over several comments
+   a node: the sections are in the text, and the graph and a merge keep
+   one field.
+3. **A file's definitions are in the order of their names**, over an
+   order of their own kept in the graph, which a merge over names has
+   no place for.
 4. **A name resolves in its own namespace, then the enclosing ones.**
 5. **The root gets a list of every root capability** and hands on what
    it chooses; the language has no capability types of its own.

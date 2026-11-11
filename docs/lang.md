@@ -3,8 +3,7 @@
 Status: built through lang_plan.md A7; A8 to A10 are not. The language's
 working name is glang; the tool is `lang/`, built to `_build/lang`, a
 source file ends in `.g`, and the source is a tree, `src/`, in which a
-directory is a namespace and a file one definition (section 2,
-"Namespaces and files"). The front end, the renderer, the checker, the
+file is a namespace (section 2, "Namespaces and files"). The front end, the renderer, the checker, the
 memory model's checks, the C emission of everything fixed-size and of the
 growable values on their data stacks, the coroutines and channels inside a
 cell, with their single-owner handles and the stacks each coroutine owns,
@@ -61,16 +60,22 @@ statement boundaries with two-space indentation.
   one.
   - A comment belongs to a definition: the one that follows it, the one it
     is written inside, or the one whose `;` is on its line. Comments after
-    the last definition are the unit's.
-  - A definition's comment is one text, and in the store a field of the
-    definition. A line of it is what follows the `--`, without the spaces
+    the last definition are the unit's: in a file of the tree, its
+    namespace's ("Namespaces and files").
+  - A definition has one comment and a namespace one, never several.
+    The comment is one text, and in the store a field of what it
+    belongs to. The text is Markdown by convention, so that a long
+    comment has paragraphs, headings and lists that a reader and a tool
+    tell apart; the compiler does not read it. A line of it is what follows the `--`, without the spaces
     and tabs at either end; the lines are joined by newlines in the order
     written; a bare `--` is an empty line, which is how a paragraph ends.
   - The renderer prints the text above the definition, each line as `-- `
-    and the line, and the unit's after the last definition. So a comment
+    and the line, and a text's own after the last definition. So a comment
     written beside a statement moves above its definition, indentation
     after the `--` is not kept, and a blank line between two comments is
     not part of the text: the paragraphs it parted are printed as one.
+    Markdown that needs indentation, a nested list or the lines inside a
+    code block, therefore comes out flat.
 - Names: one word where possible. The standard library's are.
 
 ### Types
@@ -160,20 +165,33 @@ dots: `apps.clicker`, `scene`. Its **full name** is the namespace and its
 name, `apps.clicker.main`. The text of a definition does not say which
 namespace it is in; where it is stored says so.
 
-- **A directory is a namespace and a file is a definition.** The tree's
-  root is `src/`. A file is `<name>.<kind>.g`, the kind one of `fn`,
-  `type`, `const`, `global`, `persist`, and holds exactly the definition
-  it is named for: `src/apps/clicker/main.fn.g`,
-  `src/apps/clicker/Frame.type.g`, `src/apps/clicker/KIND_PRESENT.const.g`.
-  A type's file holds its variant constructors, which are names of the
-  type's namespace. A file that does not end in `.g` is not the
-  language's.
-- **Case.** The Mac's file system does not tell `Shape` from `shape`,
-  which is why the kind is in the file's name: functions, globals and
-  persistent roots are lower words and types and constants upper ones,
-  so the kind separates every pair of different kinds. Two names of one
-  kind that differ only in case are refused (`E018 Case`); variants are
-  no files and are not.
+- **A file is a namespace.** The tree's root is `src/`. The file
+  `src/apps/clicker.g` holds every definition of the namespace
+  `apps.clicker`, and a directory `src/apps/clicker/` would hold the
+  namespaces under it, each a file of its own: a namespace has a file, a
+  directory or both. The root namespace has no name for a file to
+  carry: its definitions are in `src/prelude.g`, the one special case,
+  and a namespace of the root named `prelude` is refused. A type's variant constructors are names of the type's
+  namespace. A file that does not end in `.g` is not the language's;
+  one that does and is not a namespace's name before it is refused.
+- **A namespace's comment.** A namespace has a comment as a definition
+  has, saying what it is for: an app's header is its namespace's. In
+  the file it is the comment lines at the top, one after another, ended
+  by an empty line; without the empty line they are the first
+  definition's comment, as every comment before a definition is that
+  definition's. Comment lines after the last definition are the
+  namespace's too. A comment is one run of lines: a paragraph inside it
+  ends with an empty comment line, `--`, not an empty line.
+- **A file's order.** A namespace is a comment and a set of names, so
+  its file has one form: the namespace's comment, the lines from the
+  top and then those from the end, and an empty line; then the
+  definitions by the bytes of their names, a shorter name before one it
+  begins, which puts the upper words, constants and types, before the
+  lower ones, each definition with the comments written before it.
+  `tools/format.sh` puts a file in that form on every `make`, so a
+  definition is written anywhere in its file. No other empty line
+  means anything, and the formatter drops it. A text alone keeps the
+  order it was written in and its comments where they were.
 - **A namespace and a definition may not share a name** in one
   namespace (`E028 Namespace`), since `scene.put` must not be both a
   field of a value named `scene` and a definition of a namespace named
@@ -201,7 +219,7 @@ namespace it is in; where it is stored says so.
   enum is written `lib.Two n => ...`, and one whose word names another
   enum's variant, or nothing, is refused with the name to write (`Two
   does not name lib.Two here`).
-- **The prelude** is the definitions of the root namespace, `src/*.g`:
+- **The prelude** is the definitions of the root namespace, `src/prelude.g`:
   the printers `print` expands to. They resolve from everywhere, so
   every program has them.
 - **A program** is a function, named by its full name, and everything
@@ -210,8 +228,8 @@ namespace it is in; where it is stored says so.
   apps.hello.main` checks it; no other definition of the tree is checked
   or emitted for it, and the root need not be called `main`. The tree
   itself has to be whole for any program to build: every file parses
-  and holds the definition it is named for, and no namespace has a name
-  twice. A file that fails that, anywhere under `src/`, refuses every
+  and no namespace has a name twice. A file that fails that, anywhere
+  under `src/`, refuses every
   program, since what a name means depends on every definition between
   it and the root, and a definition that cannot be read may be the one
   meant. The order
@@ -220,13 +238,20 @@ namespace it is in; where it is stored says so.
   definition by its bare name, so a definition moved to another
   namespace and referred to by its new name builds the same image, byte
   for byte. The compiler's own diagnostics and reports name a definition
-  outside the root by its full name: `E008 apps.clicker.main:3`.
+  outside the root by its full name: `E008 apps.clicker.main:3`. A
+  syntax error where a definition has no name yet has only its
+  namespace to give, so in a file of the tree it ends with its place:
+  `E001 apps.clicker.?:0 Unexpected expected a definition, got "}",
+  line 41 of src/apps/clicker.g`.
 - **Two renderings.** The **short form** is what a person and a model
   read and what a file holds: every reference in the shortest form that
   resolves to its definition from where it stands, the locals in scope
   taken into account. `lang fmt src` lists the files that are not in
-  it, which `tools/format.sh` rewrites, and `lang fmt src
-  apps.hello.main` prints one definition's. The **full form**, `lang
+  their canonical form, every reference short, the namespace's comment
+  first and the definitions in order; `lang fmt src src/apps/hello.g`, a file named as that list
+  names it, prints the file's, which is how `tools/format.sh` rewrites
+  one; and `lang fmt src apps.hello.main` prints one definition's short
+  form. The **full form**, `lang
   full src apps.hello.main`, writes every reference to a definition as
   its full name, a root definition's being its bare name, and is what
   the source graph stores and hashes (docs/source.md 3 and 4), so that
@@ -245,13 +270,11 @@ namespace it is in; where it is stored says so.
   prelude and with no other namespace in sight, and checks each as a
   root; `lang check file.g name` checks one and what it reaches, `lang
   build file.g` emits the program rooted at its `main`, and `lang fmt
-  file.g` renders it with its names as written. The compiler's tests
-  and this document's examples are texts; only a file of the tree holds
-  exactly one definition.
-- **Limits:** a name of 64 bytes and namespaces 8 deep. The compiler
-  reads the whole tree on every run, since a variant constructor is a
-  name of its type's namespace and cannot be found by a file's name, and
-  holds it as one unit: 1 MiB of text for now.
+  file.g` renders it with its names and its order as written. The
+  compiler's tests and this document's examples are texts.
+- **Limits:** a name of 64 bytes, namespaces 8 deep and 4,096
+  definitions in a file (`E004 Limit`). The compiler reads the whole
+  tree on every run and holds it as one unit: 1 MiB of text for now.
 
 ### Expressions and statements
 
@@ -1053,9 +1076,7 @@ constant's value that is not literals, constants and operators, or
 overflows, or divides by zero), `E011 Generic`, `E012 NonExhaustive`,
 `E013 Discarded`, `E014 Immutable`, `E015 Escape`, `E016 ReturnFrom`,
 `E017 Recursion` (a cycle of calls, and a constant defined through
-itself: `A -> B -> A`), `E018 Case` (two definitions of one kind in one
-namespace whose names differ only in case: `SHAPE and Shape differ only
-in case`), `E019 Place`, `E020 Flow`; the memory model's `E021
+itself: `A -> B -> A`), `E019 Place`, `E020 Flow`; the memory model's `E021
 RootEscapes` (a reference returned, bound or stored past its root, or a
 `var` reference retargeted to a shorter-lived one: `root -> where`),
 `E022 Shrunk` (a `trim`, a `drop` or a move of a Memory capability under

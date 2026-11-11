@@ -1,0 +1,3 @@
+$ check main
+= 1
+E001 lib.?:0 Unexpected expected a definition, got "}", line 3 of lang/test/tree_syntax/lib.g

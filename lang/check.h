@@ -174,7 +174,6 @@ struct checker {
     uint32_t   def_count;
     uint32_t   names[NAMES_MAX]; /* open addressing: a definition index by its namespace and
                                     name, 0 empty */
-    uint32_t folded[NAMES_MAX];  /* the same by namespace, kind and name without its case */
     /* the program: the roots and what they reach, in the order reached
      * (lang/resolve.c); what is checked and emitted */
     uint32_t prog[DEFS_MAX];
@@ -222,9 +221,8 @@ struct checker {
 /* ---- lang/check.c ----------------------------------------------------- */
 
 /* Readies the checker for u: its tables empty, its definitions entered
- * (names_build). Returns the error count so far: a name defined twice, two
- * that differ only in case, a namespace and a definition of one name. The
- * checks after it count on. */
+ * (names_build). Returns the error count so far: a name defined twice, a
+ * namespace and a definition of one name. The checks after it count on. */
 uint32_t check_begin(struct checker* ck, struct unit* u);
 /* Checks the program: every definition of checker.prog, in order. Returns
  * the error count, having printed one line per error in the format of

@@ -31,12 +31,13 @@ listfiles() {
     "$@" \
     $(listfiles '*.c' '*.h')
 
-# The files of the source tree, src/, take their short form (docs/lang.md 2,
-# "Namespaces and files"): the compiler lists the ones that are not in it,
-# and each is rewritten from the rendering of its definition, which its
-# path names: src/apps/hello/main.fn.g is apps.hello.main. The compiler's
-# tests and the editor syntax's test are left alone: their shapes are the
-# point.
+# The files of the source tree, src/, take their canonical form (docs/lang.md
+# 2, "Namespaces and files"): every reference short, the namespace's
+# comment at the top and the definitions in the order of their names. The
+# compiler lists the files that are not in
+# it, and each is rewritten from the compiler's rendering of it. The
+# compiler's tests and the editor syntax's test are left alone: their
+# shapes are the point.
 [ -z "${NO_GLANG_FMT:-}" ] || exit 0
 dry=0
 verbose=0
@@ -51,7 +52,6 @@ fi
 list="$(_build/lang fmt src)"
 status=0
 for f in $list; do
-  name="$(echo "${f#src/}" | sed -e 's/\.[a-z]*\.g$//' -e 's#/#.#g')"
   [ $verbose = 1 ] && echo "Formatting $f"
   if [ $dry = 1 ]; then
     echo "$f: not in canonical form" >&2
@@ -59,7 +59,7 @@ for f in $list; do
     continue
   fi
   tmp="$(mktemp)"
-  if ! _build/lang fmt src "$name" > "$tmp"; then
+  if ! _build/lang fmt src "$f" > "$tmp"; then
     rm -f "$tmp"
     exit 1
   fi

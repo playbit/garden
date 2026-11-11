@@ -77,7 +77,10 @@ static void report(struct parser* p, int code, const char* what, const char* fmt
     p->failed = 1;
     p->errors++;
     /* The definition by its full name: its namespace, then its name when
-     * the parser has it, else the name its file gives it, else "?". */
+     * the parser has it, else "?". A definition with no name yet in a
+     * file of the tree, one of many files and of many definitions, is
+     * placed by the line of its file after the message; a text is the one
+     * file its reader named. */
     char               ns[NS_DEPTH_MAX * (NAME_MAX_BYTES + 1)];
     const struct file* file = &p->u->files[p->file];
     fprintf(stderr, "E%03d ", code);
@@ -89,8 +92,6 @@ static void report(struct parser* p, int code, const char* what, const char* fmt
     if (d != NULL && d->tok != 0) {
         const struct tok* t = tok_at(p, d->tok);
         fprintf(stderr, "%.*s", (int)t->len, p->u->src + t->off);
-    } else if (file->kind != 0) {
-        fprintf(stderr, "%.*s", (int)file->name_len, p->u->paths + file->name);
     } else {
         fputs("?", stderr);
     }
@@ -99,6 +100,9 @@ static void report(struct parser* p, int code, const char* what, const char* fmt
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
     va_end(ap);
+    if ((d == NULL || d->tok == 0) && !(p->u->has_text && p->file == 0)) {
+        fprintf(stderr, ", line %u of %s", tok_at(p, p->pos)->line, p->u->paths + file->path);
+    }
     fputc('\n', stderr);
 }
 
@@ -1466,6 +1470,34 @@ static void recover(struct parser* p) {
     }
 }
 
+/* The namespace's comment in a file of the tree (lang.md 2, "Namespaces
+ * and files"): the comment lines at the top, one per line with none
+ * skipped, when an empty line ends them. Without the empty line they are
+ * the first definition's, as every comment before a definition is; with
+ * nothing after them they are the comments after the last definition,
+ * which are the namespace's as well. */
+static void namespace_comment(struct parser* p, struct file* file) {
+    uint32_t end = p->pos;
+    /* Bound: one turn per comment token of the file. */
+    while (kind_at(p, end) == T_COMMENT
+           && (end == p->pos || tok_at(p, end)->line == tok_at(p, end - 1)->line + 1))
+    {
+        end++;
+    }
+    if (end == p->pos || kind_at(p, end) == T_EOF
+        || tok_at(p, end)->line <= tok_at(p, end - 1)->line + 1)
+    {
+        return;
+    }
+    /* Bound: the lines counted above, a comment each. */
+    while (p->pos < end && !p->fatal) {
+        collect_comments(p, tok_at(p, p->pos)->line);
+    }
+    file->head = p->pending_head;
+    p->pending_head = 0;
+    p->pending_tail = 0;
+}
+
 uint32_t parse(struct unit* u) {
     struct parser p;
     memset(&p, 0, sizeof p);
@@ -1486,9 +1518,14 @@ uint32_t parse(struct unit* u) {
         p.failed = 0;
         p.pending_head = 0;
         p.pending_tail = 0;
+        file->head = 0;
+        if (!(u->has_text && f == 0)) {
+            namespace_comment(&p, file);
+        }
         collect_comments(&p, 0);
         uint32_t defs = 0;
         uint32_t tail = 0;
+        uint32_t count = 0;
         while (kind(&p) != T_EOF && !p.fatal) {
             if (!starts_def(kind(&p))) {
                 unexpected(&p, "a definition");
@@ -1500,6 +1537,15 @@ uint32_t parse(struct unit* u) {
                 recover(&p);
                 continue;
             }
+            if (count == NS_DEFS_MAX) {
+                /* a namespace's limit (docs/source.md 4), and what the
+                 * renderer's order of a file holds */
+                p.failed = 0;
+                report(&p, 4, "Limit", "more than %u definitions in one file", NS_DEFS_MAX);
+                p.fatal = 1;
+                break;
+            }
+            count++;
             append(&p, &defs, &tail, d);
         }
         file->defs = defs;

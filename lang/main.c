@@ -1,8 +1,8 @@
 /* lang/main.c: the commands of the Garden app language's compiler
  * (docs/lang_plan.md 2, docs/lang.md 2 "Namespaces and files").
  *
- * Of a source tree, a directory in which a directory is a namespace and a
- * file a definition (lang/tree.c):
+ * Of a source tree, a directory in which a file is a namespace
+ * (lang/tree.c):
  *
  *   lang build src apps.hello.main   the program rooted at that function:
  *                                    checks, the stacks and coroutine passes,
@@ -11,14 +11,18 @@
  *                                    report and the suspension report on
  *                                    stdout when clean (lang.md 5)
  *   lang fmt src                     the path of every file that is not its
- *                                    own short form, one per line
+ *                                    own canonical form, one per line
+ *   lang fmt src src/apps/hello.g    the canonical form of that file, named
+ *                                    as the list names it: every reference
+ *                                    short, the definitions in name order
  *   lang fmt src apps.hello.main     the short form of one definition
  *   lang full src apps.hello.main    its full form
  *
  * Of a text, any number of definitions put into the root namespace, which
  * is how the compiler's tests and the documentation's examples are written:
  *
- *   lang fmt file.g           its canonical rendering, names as written
+ *   lang fmt file.g           its canonical rendering, names and order as
+ *                             written
  *   lang check file.g         checks every definition, then the reports
  *   lang check file.g name    checks one definition and what it reaches
  *   lang build file.g         the C of the program rooted at its main
@@ -26,10 +30,12 @@
  * A program is its root and what the root reaches (lang/resolve.c); only
  * that is checked and emitted, whatever else the tree holds.
  * Decision: a text sees the root namespace of the tree beside the
- * compiler and no other: the files of ../src from the binary's directory,
- * which the Makefile puts at _build/lang; run as a bare name, the current
- * directory is taken as the repository. Those files are the prelude, which
- * every program has. A test of qualified names is a tree.
+ * compiler and no other: the file prelude.g of ../src from the binary's
+ * directory, which the Makefile puts at _build/lang; run as a bare name,
+ * the current directory is taken as the repository. That file is the
+ * prelude, which every program has. A test of qualified names is a tree.
+ * Decision: a file of the tree is told from a definition's name by its
+ * "/", which the list's paths have and no name has.
  * A syntax or check error is one line on stderr in the format of lang.md
  * section 5 and the exit status is 1; a problem with a file, the tree or
  * the command is a message on stderr and status 2. Everything a compile
@@ -44,7 +50,7 @@ enum command { C_FMT, C_FULL, C_CHECK, C_BUILD };
 
 static int usage(void) {
     fputs(
-        "usage: lang build dir program | lang check dir program | lang fmt dir [name] | "
+        "usage: lang build dir program | lang check dir program | lang fmt dir [file | name] | "
         "lang full dir name\n"
         "       lang fmt file.g | lang check file.g [name] | lang build file.g\n",
         stderr);
@@ -73,7 +79,7 @@ static int write_out(const struct unit* u, const char* what) {
     return 0;
 }
 
-/* lang fmt dir: the files that are not their own short form. */
+/* lang fmt dir: the files that are not their own canonical form. */
 static int list_unformatted(struct unit* u) {
     for (uint32_t f = 0; f < u->file_count; f++) {
         const struct file* file = &u->files[f];
@@ -140,14 +146,25 @@ static int compile(
     return errors == UINT32_MAX ? 2 : errors != 0 ? 1 : 0;
 }
 
-/* fmt and full of one definition of a tree: its file, rendered. */
+/* fmt of one file of a tree, named by its path, and fmt and full of one
+ * definition, named by its full name. */
 static int render(struct checker* ck, struct unit* u, enum command cmd, const char* name) {
+    if (cmd == C_FMT && strchr(name, '/') != NULL) {
+        for (uint32_t f = 0; f < u->file_count; f++) {
+            if (strcmp(u->paths + u->files[f].path, name) == 0) {
+                fmt_file(u, f, FMT_SHORT);
+                return write_out(u, name);
+            }
+        }
+        fprintf(stderr, "lang: no file %s in the tree\n", name);
+        return 2;
+    }
     uint32_t d = names_full(ck, name);
     if (d == 0) {
         fprintf(stderr, "lang: no definition named %s\n", name);
         return 2;
     }
-    if (!fmt_file(u, ck->defs[d].file, cmd == C_FULL ? FMT_FULL : FMT_SHORT)) {
+    if (!fmt_one(u, ck->defs[d].file, ck->defs[d].node, cmd == C_FULL ? FMT_FULL : FMT_SHORT)) {
         return 1;
     }
     return write_out(u, name);
@@ -232,8 +249,6 @@ int main(int argc, char** argv) {
         status = 2;
     } else if (parse(&u) != 0) {
         status = 1;
-    } else if (tree_verify(&u) != 0) {
-        status = 2;
     } else if (plain) {
         fmt_file(&u, 0, FMT_WRITTEN);
         status = write_out(&u, argv[2]);

@@ -1,1 +1,0 @@
-const POINTER_LEAVE u32 = 2;

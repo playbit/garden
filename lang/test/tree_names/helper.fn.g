@@ -1,2 +1,0 @@
--- Never reached from app.main: app.helper is nearer.
-fn helper -> int = nothere 1;

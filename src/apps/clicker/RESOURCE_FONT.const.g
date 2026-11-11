@@ -1,1 +1,0 @@
-const RESOURCE_FONT u32 = 2;

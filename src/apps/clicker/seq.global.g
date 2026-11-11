@@ -1,1 +1,0 @@
-global seq u64;

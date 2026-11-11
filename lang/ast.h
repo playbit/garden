@@ -6,10 +6,10 @@
  * `next`; a node is in at most one list. Text (a name, a literal, a comment)
  * is the token's slice of the source.
  *
- * A unit is every file of one compile: the files of a source tree, one
- * definition each, where a directory is a namespace (docs/lang.md 2,
- * "Namespaces and files"), and before them the text named on the command
- * line when there is one, any number of definitions in the root namespace.
+ * A unit is every file of one compile: the files of a source tree, each
+ * the definitions of one namespace (docs/lang.md 2, "Namespaces and
+ * files"), and before them the text named on the command line when there
+ * is one, any number of definitions in the root namespace.
  *
  * A name that refers to a definition may be qualified, "scene.put": its
  * node's token is the last word and its qualifier a list of N_NAME, one per
@@ -110,38 +110,41 @@ struct node {
 #define OUT_MAX         (4u * SRC_MAX) /* the rendering adds spaces, never much */
 #define PARSE_DEPTH_MAX 64u            /* nested expressions, blocks and types */
 
-/* The tree's limits (docs/source.md 4): a name of 64 bytes and a namespace
- * depth of 8. FILES_MAX is a quarter of the checker's DEFS_MAX, since a
- * type's variants are definitions too; NS_MAX keeps a namespace's index in
- * a few bits and a lookup by scanning cheap; PATHS_MAX holds every file's
- * path and every namespace's name. */
+/* The tree's limits (docs/source.md 4): a name of 64 bytes, a namespace
+ * depth of 8 and 4,096 definitions a namespace, which is a file's.
+ * NS_MAX keeps a namespace's index in a few bits and a lookup by scanning
+ * cheap; a namespace has one file and the text is one more; PATHS_MAX
+ * holds every file's path and every namespace's name. */
 #define NAME_MAX_BYTES 64u
 #define NS_DEPTH_MAX   8u
+#define NS_DEFS_MAX    4096u
 #define NS_MAX         1024u
-#define FILES_MAX      (1u << 14)
+#define FILES_MAX      (NS_MAX + 1u)
 #define PATHS_MAX      (1u << 21)
 #define NS_ROOT        1u /* index 0 is "none" */
 
-/* A namespace: a directory of the tree. The root's name is empty. */
+/* A namespace: a file of the tree, a directory of it or both. The root's
+ * name is empty. */
 struct ns {
     uint32_t parent; /* 0 for the root */
     uint32_t name;   /* its last word, an offset into unit.paths, NUL-terminated */
     uint32_t depth;  /* 0 for the root */
+    uint8_t  dir;    /* it has a directory, where the namespaces under it are */
 };
 
-/* One file of the unit. A file of the tree holds one definition, named as
- * the file is; the text of the command line holds any number. */
+/* One file of the unit: the definitions of one namespace, any number of
+ * them, in a file of the tree as in the text of the command line. */
 struct file {
-    uint32_t path; /* an offset into unit.paths, NUL-terminated */
-    uint32_t ns;   /* the namespace its definitions are in */
-    uint32_t name; /* a tree file's <name>, an offset into unit.paths; its length below */
-    uint32_t name_len;
-    uint8_t  kind;    /* a tree file's <kind> as the node kind, N_FN...; 0 for the text */
+    uint32_t path;    /* an offset into unit.paths, NUL-terminated */
+    uint32_t ns;      /* the namespace its definitions are in */
     uint32_t src_off; /* its bytes in unit.src */
     uint32_t src_len;
     uint32_t tok_first; /* its tokens, the last a T_EOF */
+    uint32_t head;      /* a tree file's comments at its top, before an empty line: the
+                           namespace's comment (lang.md 2, "Namespaces and files") */
     uint32_t defs;      /* its definitions, linked through next */
-    uint32_t tail;      /* the comments after the last definition */
+    uint32_t tail;      /* the comments after the last definition: in a tree file the
+                           namespace's too */
     uint32_t errors;    /* the parser's */
 };
 
@@ -196,21 +199,24 @@ uint32_t chain_qualifier(struct unit* u, uint32_t chain);
 enum fmt_form { FMT_WRITTEN, FMT_SHORT, FMT_FULL };
 
 /* Renders one file canonically into u->out, from its start (lang.md 2,
- * "Syntax"). Sets u->out_overflow when it does not fit. Returns 0 when the
- * full form cannot be written: a local hides a namespace, said on stderr. */
+ * "Syntax"): its definitions as written for FMT_WRITTEN, else the
+ * namespace's comment and an empty line, then the definitions in the
+ * order of their names' bytes, the one order a namespace's file has
+ * (lang.md 2, "Namespaces and files"). Sets u->out_overflow when it does
+ * not fit. Returns 0 when the full form cannot be written: a local hides
+ * a namespace, said on stderr. */
 int fmt_file(struct unit* u, uint32_t file, enum fmt_form form);
+/* The same for one definition of the file, def its node. */
+int fmt_one(struct unit* u, uint32_t file, uint32_t def, enum fmt_form form);
 
 /* ---- lang/tree.c: the files of a unit --------------------------------- */
 
 /* Reads the text at path as files[0], in the root namespace. */
 int tree_text(struct unit* u, const char* path);
-/* Reads the tree at dir: every namespace, or with shallow the root's files
+/* Reads the tree at dir: every namespace, or with shallow the root's file
  * alone, which is what a text sees of it. Both print what is wrong and
  * return 0. */
 int tree_load(struct unit* u, const char* dir, int shallow);
-/* After parse: every file of the tree holds the one definition it is named
- * for. Prints each that does not; returns their count. */
-uint32_t tree_verify(const struct unit* u);
 /* The child of ns named s, 0 for none. */
 uint32_t ns_child(const struct unit* u, uint32_t ns, const char* s, uint32_t len);
 /* "apps.clicker" for a namespace, "" for the root; returns buf. */

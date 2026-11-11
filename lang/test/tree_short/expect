@@ -11,9 +11,8 @@ $ cc main
 = 0
 $ fmt
 = 0
-lang/test/tree_short/a/keep.fn.g
-lang/test/tree_short/a/b/both.fn.g
-lang/test/tree_short/a/b/field.fn.g
+lang/test/tree_short/a.g
+lang/test/tree_short/a/b.g
 $ fmt a.keep
 = 0
 -- The local put hides a.put, so the qualified name is the shortest.
