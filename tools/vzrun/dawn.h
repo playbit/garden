@@ -21,7 +21,7 @@ extern "C" {
 typedef int (*garden_gpu_emit)(void* ctx, uint32_t stream, const void* bytes, uint32_t size);
 // The window's surface, for Swift, once, before the ring is served: a
 // CAMetalLayer that Dawn owns from the first stream that asks for a
-// surface, its size in pixels, the screen's period, and two things to
+// surface, its size in pixels as it is then, the screen's period, and two things to
 // call on the ring's thread: shown, when a stream takes the surface (1)
 // and when it is free again (0); and wanted, when the stream that has the
 // surface, configured, may have no drawable waiting for its next frame:
@@ -46,6 +46,14 @@ void garden_gpu_drawable(void* drawable);
 int garden_gpu_drawable_state(void);
 // On the ring's thread: the stream that has the surface, or 0.
 uint32_t garden_gpu_surface_stream(void);
+// The surface's size now, in its pixels, for Swift on vzrun's main
+// thread at every change of the window's size: what a stream that takes
+// the surface is answered from then on, and what the stream that has it
+// is told once the size has settled (gpuring_surface_news).
+void garden_gpu_surface_size(uint32_t width, uint32_t height);
+// On the ring's thread: the surface's width, height and the screen's
+// period into surface[0..2], and the stream that has the surface, or 0.
+uint32_t garden_gpu_surface_now(uint32_t surface[3]);
 // GPU_OPEN: a server for the stream, with the instance under the handle
 // its client reserved, and with the window's surface under surface_id
 // when that is not 0, there is a window, and no other stream has it;

@@ -569,6 +569,16 @@ final class SurfaceView: NSView {
     var said: UInt64 = 0 // the last tick said for the stream that has the surface
     var owed = 0 // refreshes counted since that stream's tick was held back for its drawable
     let wanted = DispatchSemaphore(value: 0) // a drawable is wanted (dawn.cc)
+    var size: (UInt32, UInt32) // the surface's size: the view's, in points
+    var sizeChanges = 0 // counted, to know the last of a run of them
+    // How long the size has to stay as it is before the stream that has
+    // the surface is told. A configure loses the two or so frames that
+    // were on their way to the screen, and the client waits a tick after
+    // it: told at each size of a window that is being dragged, a client
+    // shows little that is new, or nothing, for as long as the drag lasts
+    // (docs/measurements/m7-b1-surface-size.md). A size that changes
+    // more slowly than this is said each time, ten times a second at most.
+    static let settle = 0.1
     // The way to the glass of the frames of the stream that has the
     // surface, said when it ends: how many were shown and how long after
     // Dawn presented them. Written by Dawn's present, on the ring's
@@ -580,6 +590,7 @@ final class SurfaceView: NSView {
 
     init(frame: NSRect, layer: CAMetalLayer) {
         metal = layer
+        size = (UInt32(frame.width), UInt32(frame.height))
         super.init(frame: frame)
         wantsLayer = true // layer-backed, with the Metal layer from makeBackingLayer
         layerContentsRedrawPolicy = .never
@@ -587,6 +598,30 @@ final class SurfaceView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
     override func makeBackingLayer() -> CALayer { metal }
+
+    // The surface is the view's size, in points. When the window is
+    // resized or made fullscreen, the new size is stored at once, for a
+    // stream that takes the surface from now on, and when it has stayed
+    // for `settle` the ring is told, and through it the stream that has
+    // the surface, which configures it anew (cell/gpu.h, GPU_SURFACE).
+    // Until that stream's first frame of the new size, the layer scales
+    // the frames it is given to the view.
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        let now = (UInt32(max(1, newSize.width.rounded())), UInt32(max(1, newSize.height.rounded())))
+        if now == size {
+            return
+        }
+        size = now
+        garden_gpu_surface_size(now.0, now.1)
+        sizeChanges += 1
+        let change = sizeChanges
+        DispatchQueue.main.asyncAfter(deadline: .now() + SurfaceView.settle) { [self] in
+            if change == sizeChanges { // no size came after this one
+                gpuring_surface_news()
+            }
+        }
+    }
 
     // The window's link and not the view's, which would stop while the
     // view is hidden: a stream may ask for ticks before it draws. And the
@@ -633,6 +668,7 @@ final class SurfaceView: NSView {
     // said.
     func taken(_ by: Bool) {
         isHidden = !by
+        (superview as? ContentView)?.place() // the events' view is over what is shown
         glassLock.lock()
         if !by && shown + unshown != 0 {
             // Said when a drawable of the stream's has reported, shown or
@@ -827,16 +863,24 @@ final class EventView: NSView {
     }
 }
 
-// The window's content: its views, the frames', the surface's and the
-// events', each over the largest rectangle of the display's shape that
-// fits in the window, in its middle. That is all of the window as it is
-// made, the display's size in points; in a window the person resized and
-// in a fullscreen one, all of it that has the display's shape, with the
-// window's black beside the picture. The layers scale their drawables
-// to their views, as they do in a window on a screen of two pixels a
-// point, so the guest's display and a stream's surface keep their sizes;
-// and the event view's bounds are the picture's, so the pointer is where
-// the guest draws it at any scale.
+// The window's content: the frames' view, the surface's and the events'.
+//
+// The frames' view, the guest's display, is over the largest rectangle
+// of the display's shape that fits in the window, in its middle. That is
+// all of the window as it is made, the display's size in points; in a
+// window the person resized and in a fullscreen one, all of it that has
+// the display's shape, with the window's black beside the picture. Its
+// layer scales its drawables to it, as it does in a window on a screen of
+// two pixels a point: the guest's display keeps its size and the guest is
+// told nothing.
+//
+// The surface's view is over all of the window, whatever its shape: the
+// surface is the window's size, and the stream that has it is told when
+// that has changed and settled (SurfaceView.setFrameSize).
+//
+// The events' view is over the picture that is shown, the surface while
+// a stream has it and the display otherwise: its bounds are the
+// picture's, so the pointer is where the guest draws it at any size.
 final class ContentView: NSView {
     let shape: NSSize
     override init(frame: NSRect) {
@@ -844,14 +888,18 @@ final class ContentView: NSView {
         super.init(frame: frame)
     }
     required init?(coder: NSCoder) { fatalError() }
-    override func resizeSubviews(withOldSize old: NSSize) {
+    override func resizeSubviews(withOldSize old: NSSize) { place() }
+    func place() {
         let scale = min(bounds.width / shape.width, bounds.height / shape.height)
         let size = NSSize(width: shape.width * scale, height: shape.height * scale)
-        let fit = NSRect(
-            x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
-            width: size.width, height: size.height)
+        let fit = backingAlignedRect(
+            NSRect(
+                x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
+                width: size.width, height: size.height),
+            options: .alignAllEdgesNearest)
+        let surfaceShown = subviews.contains { $0 is SurfaceView && !$0.isHidden }
         for v in subviews {
-            v.frame = backingAlignedRect(fit, options: .alignAllEdgesNearest)
+            v.frame = v is SurfaceView || (v is EventView && surfaceShown) ? bounds : fit
         }
     }
 }

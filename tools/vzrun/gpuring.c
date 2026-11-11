@@ -165,6 +165,24 @@ int gpuring_finish(void) {
     return 1;
 }
 
+// The surface's size (docs/m7.md 6). dawn.cc has the size, as vzrun's
+// main thread stored it. gpuring_surface_news is called there when the
+// size has changed and settled: surface_news is set, and a byte into the
+// pipe wakes the ring's thread, which tells the stream that has the
+// surface what the size is by then. The flag before the pipe is looked
+// at: when there is no pipe yet, the ring's thread has not looked at the
+// flag yet either.
+static uint32_t surface_news;
+
+void gpuring_surface_news(void) {
+    uint8_t one = 1;
+    __atomic_store_n(&surface_news, 1, __ATOMIC_SEQ_CST);
+    int fd = __atomic_load_n(&wake_pipe[1], __ATOMIC_SEQ_CST);
+    if (fd >= 0) {
+        (void)write(fd, &one, 1);
+    }
+}
+
 void gpuring_tick(uint64_t count, uint64_t surface) {
     // Only this thread writes the two: neither goes back.
     int news = 0;
@@ -219,9 +237,11 @@ static int tick_due(const struct serve* s) {
 // with the frame, GPU_BAD when the cell's index or frame is not one,
 // PIPE_FAILED, or TICK. vzrun holds both ends of the pipe, so no end of
 // file comes: the thread that waits here ends when vzrun does, or with
-// ENDED at the run's end, once the queue is empty.
+// ENDED at the run's end, once the queue is empty. SIZE when the
+// surface's size changed.
 #define TICK  2
 #define ENDED 3
+#define SIZE  4
 static int take_frame(
     const struct serve* s,
     const uint8_t*      q,
@@ -238,6 +258,9 @@ static int take_frame(
         }
         if (__atomic_load_n(&ending, __ATOMIC_SEQ_CST) != 0) {
             return ENDED;
+        }
+        if (__atomic_load_n(&surface_news, __ATOMIC_SEQ_CST) != 0) {
+            return SIZE;
         }
         if (s->vsyncs != 0 && tick_due(s)) {
             return TICK;
@@ -395,6 +418,24 @@ static void serve_tick(struct serve* s) {
     }
 }
 
+// The surface's size changed: the stream that has the surface is told
+// what it is now. The flag is taken first, so that a size that comes
+// after the look at it is said by a frame of its own.
+static void serve_size(struct serve* s) {
+    uint32_t now[3];
+    (void)__atomic_exchange_n(&surface_news, 0, __ATOMIC_SEQ_CST);
+    uint32_t stream = garden_gpu_surface_now(now);
+    if (stream != 0) {
+        struct gpu_frame f = {
+            .size = sizeof(struct gpu_surface), .kind = GPU_SURFACE, .stream = (uint16_t)stream
+        };
+        struct gpu_surface surface = {
+            .width = now[0], .height = now[1], .period_ns = now[2], .pad = 0
+        };
+        (void)emit_frame(s, &f, &surface);
+    }
+}
+
 // Frames of the cell's to the streams, until the port's pipe fails, the
 // ring's use ends or the run does.
 static void serve_frames(struct serve* s, const uint8_t* to_host, int in_fd) {
@@ -411,6 +452,9 @@ static void serve_frames(struct serve* s, const uint8_t* to_host, int in_fd) {
         }
         if (r == TICK) {
             serve_tick(s);
+            r = 0;
+        } else if (r == SIZE) {
+            serve_size(s);
             r = 0;
         } else if (r == 1) {
             frames++;

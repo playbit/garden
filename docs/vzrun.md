@@ -190,20 +190,36 @@ sequenceDiagram
   delegate answers the screen's size instead keeps that size when
   fullscreen is left. Resized by hand, to no less than 64 points a
   side, the window scales the picture as fullscreen does.
-- **The picture is scaled and the guest is told nothing.** The guest's
-  display, a stream's surface and their drawables keep their sizes.
-  `ContentView` keeps its views, the frames', the surface's
-  (section 8) and the events', each over the largest rectangle of the
-  display's shape that fits in the window, in its middle, and the
+- **The guest's display is scaled and the guest is told nothing.**
+  The display and its drawables keep their size. `ContentView` keeps
+  the frames' view over the largest rectangle of the display's shape
+  that fits in the window, in its middle, and the
   window's black shows beside it: nothing in the window as it is
   made, the display's size in points, and fullscreen on a 14-inch
   MacBook 2 points above and below, the window 1512 by 949 points for
-  a display of 1280 by 800. The layers scale their
-  drawables to their views with Core Animation's filter, as they do in
-  a window on a screen of two pixels a point. The event view's bounds
-  are the picture's, so a pointer's record names the same place of the
-  guest's display at any scale; over the black the pointer's moves are
-  not reported, and a drag that leaves the picture stays at its edge.
+  a display of 1280 by 800. The frames' layer scales its
+  drawables to its view with Core Animation's filter, as it does in
+  a window on a screen of two pixels a point.
+- **The surface is the window's size and its stream is told.** The
+  surface's view (section 8) is over all of the window, whatever its
+  shape, and the surface is that view's size in points. When the size
+  changes, the view stores it for a stream that takes the surface from
+  then on, and when it has stayed for a tenth of a second
+  (`SurfaceView.settle`) it tells the ring (`gpuring_surface_news`),
+  whose thread tells the stream that has the surface, which configures
+  it anew (docs/m7.md 6; `GPU_SURFACE` in cell/gpu.h). Not at every
+  size: a configure loses the frames on their way to the screen, and
+  a window that is dragged would show little that is new. Until the stream's
+  first frame of the new size, the layer scales what it has to the
+  view, stretched where the shape changed.
+- **The events' view is over the picture that is shown**: the surface
+  while a stream has it, and the guest's display otherwise. Its bounds
+  are that picture's, so a pointer's record names the same place of the
+  picture at any size; over the black beside the display the pointer's
+  moves are not reported, and a drag that leaves the picture stays at
+  its edge. `sv` scales the records to the Display's mode either way
+  (section 2): for a stream on a surface of another size, they are
+  that mode's pixels and not the surface's (docs/m7.md 6).
 - `fullscreen=1`, which `run.sh` passes, asks for fullscreen when the
   application's run loop first turns and starts the VM when the window
   is fullscreen, so that all of a run is shown so. Not before the run
@@ -217,7 +233,7 @@ sequenceDiagram
   not fullscreen by the time a run may take. `vzrun` refuses it with
   `background=1`, and `garden boot` refuses it, having no caller for
   it. What fullscreen does to the surface's frames, one refresh to the
-  glass in place of three and about one tick in 60 without a frame, is
+  glass in place of three and a tick in 50 to 600 without a frame, is
   docs/m7.md 6; the 2D display's frames were not measured fullscreen.
 - The device queues are serial dispatch queues of their own, so that a
   flush's copy never waits for the main thread and the main thread's
@@ -392,7 +408,8 @@ The design and the numbers are in docs/m7.md section 2.
   a third view, between the frame view and the event view: a
   `CAMetalLayer` that Dawn owns, hidden until a stream of the ring
   takes the surface (docs/m7.md 6) and again when that stream ends.
-  `vzrun` draws nothing on it. The view's layer is made before the ring
+  `vzrun` draws nothing on it. The surface is the view's size, which
+  is the window's (section 3). The view's layer is made before the ring
   is served and the view with the window; Dawn says on the ring's
   thread when the surface is taken or free, and the view is shown or
   hidden on the main queue.

@@ -20,7 +20,14 @@
  *
  * Each frame: its commands in one GPU_WIRE, then a GPU_VSYNC, and the next
  * frame when the tick's answer has come. The ticks' counts say how many
- * went by without a frame; the last line has them. */
+ * went by without a frame; the last line has them.
+ *
+ * When the window was resized the surface's size comes as a GPU_SURFACE,
+ * at any time: this cell keeps it, and before its next frame says it,
+ * configures the surface anew at that size with the recorded command,
+ * its size rewritten, and waits for one more tick. The shader draws by
+ * the pixel, so a larger surface shows more of the gradient and not a
+ * larger one. */
 #include "cell/cell.h"
 #include "cell/gpu.h"
 
@@ -162,8 +169,9 @@ static const uint8_t one_frame[616] = {
 };
 
 /* Where the bytes are this cell's to write. */
-#define ONCE_WIDTH   1120 /* in SurfaceConfigure: a uint32_t, and the height after it */
-#define FRAME_NUMBER 40   /* in QueueWriteBuffer: the uniform's first word */
+#define ONCE_WIDTH     1120 /* in SurfaceConfigure: a uint32_t, and the height after it */
+#define ONCE_CONFIGURE 1080 /* SurfaceConfigure, the last of the commands made once */
+#define FRAME_NUMBER   40   /* in QueueWriteBuffer: the uniform's first word */
 static const uint32_t frame_generation[5] = { 80, 112, 144, 172, 408 };
 #define FRAME_FUTURE 472 /* in QueueOnSubmittedWorkDone: a uint64_t */
 #define FRAME_FUTURE_BASE \
@@ -183,6 +191,12 @@ static uint32_t       our_head, our_tail, their_head, their_tail, told_head, tol
 static uint64_t       pending;
 static _Alignas(8) uint8_t frame[GPU_FRAME_MAX];
 static uint32_t frame_size;
+/* The commands made once, with the surface's size as it was last
+ * configured, and that size; and the size this cell was last told, in the
+ * answer to GPU_OPEN or in a GPU_SURFACE. */
+static _Alignas(8) uint8_t once[sizeof make_once];
+static struct gpu_surface surface, told;
+static uint64_t           done, resizes;
 
 static void put_u64(uint64_t v) {
     char     out[20];
@@ -254,7 +268,8 @@ static void tell(int wait) {
     pending = (uint64_t)r;
 }
 
-/* The next frame from the GPU's cell into frame[]: its kind. Waits for it. */
+/* The next frame from the GPU's cell into frame[]: its kind. Waits for it.
+ * A GPU_SURFACE is taken here, whenever it comes, and never returned. */
 static uint16_t take_frame(void) {
     for (;;) { /* Bound: the GPU cell's next frame */
         struct gpu_frame f;
@@ -269,6 +284,16 @@ static uint16_t take_frame(void) {
             frame_size = f.size;
             if (f.kind == GPU_GONE) {
                 fail("the stream ended: vzrun's line says why");
+            }
+            if (f.kind == GPU_SURFACE) {
+                if (f.size != sizeof told) {
+                    fail("a GPU_SURFACE that is not one");
+                }
+                memcpy(&told, frame, sizeof told);
+                if (told.width == 0 || told.height == 0) {
+                    fail("a surface of no size");
+                }
+                continue;
             }
             return f.kind;
         }
@@ -304,11 +329,47 @@ static void answered(uint64_t future, const char* what) {
     }
 }
 
+/* The size this cell was told becomes the surface's, in the recorded
+ * command that configures it: 1 when it was another. */
+static int take_size(void) {
+    int other = told.width != surface.width || told.height != surface.height;
+    surface = told;
+    memcpy(once + ONCE_WIDTH, &surface.width, sizeof surface.width);
+    memcpy(once + ONCE_WIDTH + 4, &surface.height, sizeof surface.height);
+    return other;
+}
+
+static void say_size(void) {
+    SAY("gpugradient: the surface is now ");
+    put_u64(surface.width);
+    SAY("x");
+    put_u64(surface.height);
+    SAY("\n");
+}
+
+/* Waits for the tick this cell asked for: its count. On the way come the
+ * answers that a submit's work is done, each a GPU_WIRE, which say
+ * nothing this cell acts on. */
+static uint64_t take_tick(void) {
+    struct gpu_vsync v;
+    uint16_t         kind;
+    while ((kind = take_frame()) != GPU_VSYNC) { /* Bound: a tick comes */
+        if (kind != GPU_WIRE) {
+            fail("a frame that is neither a tick nor an answer");
+        }
+        done++;
+    }
+    if (frame_size != sizeof v) {
+        fail("a tick that is not one");
+    }
+    memcpy(&v, frame, sizeof v);
+    return v.tick;
+}
+
 void cell_main(const struct sys_boot_info* boot) {
-    static uint8_t     once[sizeof make_once], draw[sizeof one_frame];
-    struct gpu_note    ask = { .kind = GPU_NOTE_QUEUE };
-    struct gpu_open    open = { .instance_id = 1, .surface_id = 1 };
-    struct gpu_surface surface;
+    static uint8_t  draw[sizeof one_frame];
+    struct gpu_note ask = { .kind = GPU_NOTE_QUEUE };
+    struct gpu_open open = { .instance_id = 1, .surface_id = 1 };
     gpu = (int64_t)boot->boot_cap;
     int64_t r = gpu == 0 ? -1 : cell_msg_send(gpu, &ask, sizeof ask, NULL, 0, 0);
     if (r < 0) {
@@ -326,6 +387,7 @@ void cell_main(const struct sys_boot_info* boot) {
     if (surface.width == 0) {
         fail("no surface: run with display=1, and with no other cell that has it");
     }
+    told = surface;
     SAY("gpugradient: the surface is ");
     put_u64(surface.width);
     SAY("x");
@@ -339,13 +401,14 @@ void cell_main(const struct sys_boot_info* boot) {
     send_frame(GPU_WIRE, request_device, sizeof request_device);
     answered(2, "the device's answer");
     memcpy(once, make_once, sizeof once);
-    memcpy(once + ONCE_WIDTH, &surface.width, sizeof surface.width);
-    memcpy(once + ONCE_WIDTH + 4, &surface.height, sizeof surface.height);
+    if (take_size()) { /* the window was resized since the answer to GPU_OPEN */
+        say_size();
+    }
     send_frame(GPU_WIRE, once, sizeof once);
     SAY("gpugradient: an adapter, a device, a shader from WGSL, a pipeline, the surface "
         "configured\n");
 
-    uint64_t first = 0, last = 0, done = 0, t0 = cell_ticks();
+    uint64_t first = 0, last = 0, t0 = cell_ticks();
     uint32_t gaps = 0, longest = 0, where[8];
     memcpy(draw, one_frame, sizeof draw);
     for (uint32_t k = 0; k < FRAMES; k++) {
@@ -357,26 +420,27 @@ void cell_main(const struct sys_boot_info* boot) {
         memcpy(draw + FRAME_FUTURE, &future, sizeof future);
         send_frame(GPU_WIRE, draw, sizeof draw);
         send_frame(GPU_VSYNC, NULL, 0);
-        /* Until the tick: the answers that a submit's work is done, each
-         * a GPU_WIRE, which say nothing this cell acts on. */
-        uint16_t kind;
-        while ((kind = take_frame()) != GPU_VSYNC) { /* Bound: a tick comes */
-            if (kind != GPU_WIRE) {
-                fail("a frame that is neither a tick nor an answer");
-            }
-            done++;
+        uint64_t tick = take_tick();
+        if (take_size()) {
+            /* The window was resized: the surface configured anew, and a
+             * tick before the next frame, since the drawable that comes
+             * with it is of the new size (docs/m7.md 6). Once: a size told
+             * meanwhile is the next frame's. */
+            send_frame(GPU_WIRE, once + ONCE_CONFIGURE, sizeof once - ONCE_CONFIGURE);
+            say_size();
+            resizes++;
+            send_frame(GPU_VSYNC, NULL, 0);
+            tick = take_tick();
         }
-        struct gpu_vsync v;
-        memcpy(&v, frame, sizeof v);
-        first = k == 0 ? v.tick : first;
-        if (k != 0 && v.tick - last > 1) { /* ticks went by between two frames */
+        first = k == 0 ? tick : first;
+        if (k != 0 && tick - last > 1) { /* ticks went by between two frames */
             if (gaps < 8) {
                 where[gaps] = k;
             }
             gaps++;
-            longest = v.tick - last - 1 > longest ? (uint32_t)(v.tick - last - 1) : longest;
+            longest = tick - last - 1 > longest ? (uint32_t)(tick - last - 1) : longest;
         }
-        last = v.tick;
+        last = tick;
     }
     uint64_t ms = ns(cell_ticks() - t0) / 1000000;
     SAY("gpugradient: ");
@@ -391,7 +455,9 @@ void cell_main(const struct sys_boot_info* boot) {
     put_u64(last - first + 1 - FRAMES);
     SAY(" of them without a frame; ");
     put_u64(done);
-    SAY(" submits answered as done\n");
+    SAY(" submits answered as done; the surface configured anew ");
+    put_u64(resizes);
+    SAY(" times\n");
     SAY("gpugradient: ");
     put_u64(gaps);
     SAY(" gaps, the longest of ");

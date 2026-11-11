@@ -89,11 +89,11 @@ is over boots. The entry has the method and the spread.
 | an input record to the cell's message, 12 rects, mean | 392 µs idle, 149 busy | 2026-11-07 | [m5-step-5-numbers](m5-step-5-numbers.md) |
 | input to screen, a record to the vblank of its frame, mean | 10.9 ms idle, 9.7 busy | 2026-11-07 | [m5-step-5-numbers](m5-step-5-numbers.md) |
 | **The GPU ring** | | | |
-| a round trip, both sides awake | 287 to 296 ns, no exit | 2026-11-10 | [gpu-ring-end](gpu-ring-end.md) |
+| a round trip, both sides awake | 273 to 278 ns, no exit | 2026-11-10 | [m7-b1-surface-size](m7-b1-surface-size.md) |
 | a client's request and its answer through the `gpu` cell | 131 to 138 µs | 2026-11-10 | [m7-a1-gpu-cell](m7-a1-gpu-cell.md) |
-| frames a second on the window's WebGPU surface, a 120 Hz screen | 119 to 120 in a window, with 0 to 2 refreshes in 1,200 without a frame; 117 to 119 fullscreen, with 4 to 29, 13 or more in eleven runs of twelve | 2026-11-10 | [m7-b1-fullscreen](m7-b1-fullscreen.md) |
+| frames a second on the window's WebGPU surface, a 120 Hz screen | 119 to 120 in a window, with 0 to 2 refreshes in 1,200 without a frame; 117 to 119 fullscreen, with 2 to 23 | 2026-11-11 | [m7-b1-surface-size](m7-b1-surface-size.md) |
 | a client's request and its answer beside a client that presents as fast as it can | 108 to 113 µs, 109 to 143 alone | 2026-11-10 | [m7-b1-latency](m7-b1-latency.md) |
-| Dawn's present to the glass on the window's surface, the MacBook's display at 120 Hz | 23.5 to 23.6 ms in a window, 15.2 in one run of six; 7.0 to 7.2 ms fullscreen, nobody at the Mac | 2026-11-10 | [m7-b1-fullscreen](m7-b1-fullscreen.md) |
+| Dawn's present to the glass on the window's surface, the MacBook's display at 120 Hz | 20.6 to 23.4 ms in a window; 6.9 to 7.1 ms fullscreen, nobody at the Mac | 2026-11-11 | [m7-b1-surface-size](m7-b1-surface-size.md) |
 | the same in a window with presents that do not wait for the screen | 8.1 to 8.2 ms | 2026-11-10 | [m7-b1-latency](m7-b1-latency.md) |
 | a tick of the screen to its `GPU_VSYNC` on the ring | 12 to 13 µs | 2026-11-10 | [m7-b1-surface](m7-b1-surface.md) |
 | **The app language** | | | |

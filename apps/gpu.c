@@ -2,7 +2,8 @@
  * GPU ring and the GPU port's Channel, and relays: a client's frames onto
  * the ring under the client's stream number, vzrun's frames to the client
  * whose stream they name: the commands of Dawn's wire, the answer to a
- * stream's opening with the surface it was given, and the screen's ticks
+ * stream's opening with the surface it was given, that surface's size
+ * when it changes, and the screen's ticks
  * a client asks for. It reads no command: what a GPU_WIRE frame holds
  * is the client's and Dawn's business. So a client never learns whether
  * the GPU is behind a ring on a Mac or in the same machine.
@@ -479,8 +480,9 @@ static uint32_t to_clients(void) {
         }
         const struct gpu_frame* f = &held_frame;
         int                     is_gone = f->kind == GPU_GONE && f->size == sizeof(struct gpu_gone);
-        int is_one = f->kind == GPU_WIRE || is_gone
-                  || (f->kind == GPU_OPEN && f->size == sizeof(struct gpu_surface))
+        int                     is_surface = (f->kind == GPU_OPEN || f->kind == GPU_SURFACE)
+                                          && f->size == sizeof(struct gpu_surface);
+        int is_one = f->kind == GPU_WIRE || is_gone || is_surface
                   || (f->kind == GPU_VSYNC && f->size == sizeof(struct gpu_vsync));
         if (f->stream == 0 || f->stream > SYS_CELLS_MAX || !is_one) {
             fail(is_gone ? "vzrun ended the ring's use" : "a frame of vzrun's that is not one");

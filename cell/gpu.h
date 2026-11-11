@@ -43,7 +43,7 @@
 #include <stdint.h>
 
 #define GPU_MAGIC   0x55504747u /* "GGPU" */
-#define GPU_VERSION 4u          /* of this file's layout and frames */
+#define GPU_VERSION 5u          /* of this file's layout and frames */
 /* The Dawn that vzrun links, chromium/<this>: the layouts of the wire's
  * commands are that version's, so a client written against another has to
  * refuse (docs/m7.md 2, 5). deps/dawn/build.sh pins the same number, and
@@ -92,7 +92,7 @@ struct gpu_ring { /* at the start of piece 0 */
 /* A frame: this header, then size bytes, then zeros up to a multiple of 8. */
 struct gpu_frame {
     uint32_t size;   /* of the payload, at most GPU_FRAME_MAX */
-    uint16_t kind;   /* GPU_WIRE, GPU_OPEN, GPU_CLOSE, GPU_VSYNC, GPU_GONE */
+    uint16_t kind;   /* GPU_WIRE, GPU_OPEN, GPU_CLOSE, GPU_VSYNC, GPU_GONE, GPU_SURFACE */
     uint16_t stream; /* the gpu cell's number for a client, 1 to GPU_STREAMS_MAX; */
                      /* 0 for the ring itself                                    */
 };
@@ -122,6 +122,20 @@ struct gpu_frame {
 /* To the cell: vzrun ended the stream, or with stream 0 the ring's use.
  * The payload is a struct gpu_gone. */
 #define GPU_GONE 5
+/* To the cell, for the stream that has the surface: the surface's size
+ * changed, as when the person resized the window. The payload is a struct
+ * gpu_surface, the surface as it is now: a width and a height that are
+ * not 0, and the period the answer to GPU_OPEN had. It comes at any time
+ * after that answer, also before the client has configured the surface
+ * at all. The stream's client configures the surface anew at that size
+ * and waits for a tick before it draws, as after any configure; until it
+ * has, its frames are scaled to the window. A configure loses the frames
+ * that were on their way to the screen, so the frame is sent when the
+ * size has stayed as it is for a moment, a tenth of a second in vzrun,
+ * and says what the size is then: of sizes that follow one another
+ * faster, as in a window that is being dragged, only the last is said,
+ * and one may be said that the client already has. */
+#define GPU_SURFACE 6
 
 /* The handles the stream's client reserved for the objects both sides
  * have to agree on before any command names them: its instance, under
@@ -136,7 +150,8 @@ struct gpu_open {
 
 /* The surface a stream was given under the handle it named: the window's,
  * which one stream has at a time, the first that asks. Its size in
- * pixels, and the screen's period, the time from tick to tick. All zero
+ * pixels, which is the window's and changes with it (GPU_SURFACE), and
+ * the screen's period, the time from tick to tick. All zero
  * when the stream asked for none, when there is no window, or when
  * another stream has it: the handle then names nothing. */
 struct gpu_surface {
@@ -336,8 +351,9 @@ static inline void gpu_wake(struct gpu_queue* i) {
  * GPU_NOTE_REFUSED. Frames are the ones above. A client sends GPU_OPEN
  * once and then GPU_WIRE and GPU_VSYNC; the stream field of what it sends
  * is ignored, and the gpu cell writes the client's number in its place.
- * It is sent the GPU_OPEN that answers its own, GPU_WIRE, GPU_VSYNC and,
- * at most once, GPU_GONE, after which nothing more of its is taken.
+ * It is sent the GPU_OPEN that answers its own, GPU_WIRE, GPU_VSYNC,
+ * GPU_SURFACE when it has the surface, and, at most once, GPU_GONE,
+ * after which nothing more of its is taken.
  *
  * No index lives in that memory. A side says how far it has written its
  * own queue, and how far it has read the other's, in a GPU_NOTE_MOVED on
