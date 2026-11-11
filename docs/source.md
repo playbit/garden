@@ -15,7 +15,7 @@ the roles that `compositor=`, `gateway=`, `replicator=` and `peer=` gave
 and its state, is in [docs/source_plan.md](source_plan.md). This file is
 a specification whose steps are still landing: each step lifts what it
 ships into the permanent documents, and the file goes with the last.
-Section 12 lists the decisions.
+Section 13 lists the decisions.
 
 ## Goal
 
@@ -54,8 +54,12 @@ replaces itself with that one when it is not it.
   and 9).
 - **Building:** the compiler in a cell, with the host's C compiler as a
   service behind a port, as a stopgap (section 10).
+- **Apps:** a program typed by what it speaks on its boot endpoint, an
+  app as a constant that names one, and the index a person's or an
+  agent's list of apps is read from (section 11).
 - **Out:** a code generator of our own, so the stopgap stays; an editor
-  inside Garden, which will speak section 6's operations; the cell
+  inside Garden, which will speak section 6's operations; a launcher
+  inside Garden, which will read section 11's index; the cell
   runtime and `sv` in the language (lang_plan.md A9, project.md decision
   9); syncing images between Gardens; an image larger than a key-value
   entry holds; debug information; reclaiming unreferenced source objects;
@@ -195,7 +199,7 @@ compiler from the same tree.
 - **What the emitted code contains is in the code hash.** Today a failed
   check writes `<fn>:<statement> <what>` (docs/lang.md 2), so a
   function's own name is in its code hash and renaming a function
-  rebuilds what reaches it. Section 11 asks whether that line should
+  rebuilds what reaches it. Section 12 asks whether that line should
   carry the hash instead.
 - **A constant's code hash** is over its type and its folded value.
 - **Cycles.** Today only types can reach each other, through `link`;
@@ -207,7 +211,9 @@ compiler from the same tree.
   the unit's hash and its position.
 - **A program's hash** is the code hash of its root function. It covers
   every definition the program reaches and every program it starts
-  (section 8).
+  (section 8). It does not say what the program speaks on its boot
+  endpoint when that type differs from another only by its name, which
+  a code hash erases; the type of a `prog` says it (section 11).
 - **The schema hash** docs/lang.md 3 asks for is the code hash of a
   persistent root's type.
 
@@ -260,6 +266,8 @@ Garden's without knowing what it is.
   cell's commit of the space makes both durable together, and a put cut
   short between the two leaves objects nothing names, which is harmless.
   A session costs the objects it writes and nothing else.
+- **The app index** is in root 1 too: derived from the graph, one entry
+  per app of each of this Garden's refs, and never synced (section 11).
 - **Nothing is reclaimed.** A deletion in a tree is a tombstone that
   wins over the other Garden's copy, so sweeping an object here could
   take it from a Garden that still names it. The objects of abandoned
@@ -323,13 +331,14 @@ does to the gateway today.
 | `commit message` | a commit of the session, refused unless it checks; the ref advanced or the merge of section 5 |
 | `abort` | the session dropped |
 | `log`, `diff a b` | the history of a ref; the names that differ between two commits |
-| `hash name` | a definition's code hash |
+| `hash name` | a definition's code hash; for an entry of the kind `image`, the content hash it holds |
+| `apps ref` | the apps at the ref's head, from the index: each constant's full name, its program's hash and what the record says (section 11) |
 | `build name` | the program's image made and cached (section 10), or the diagnostics |
 
 - **A namespace checks** when every definition in it resolves and
-  types, and every function named `main` passes the whole-program checks
-  as a program. Section 11 asks what to demand of a definition no
-  program reaches.
+  types, and every function named `main` or named by a `prog`
+  (section 8) passes the whole-program checks as a program. Section 12
+  asks what to demand of a definition no program reaches.
 - **A put may leave a session that does not check.** An edit of several
   definitions passes through states that do not; only the commit is
   held to the invariant.
@@ -438,11 +447,13 @@ sequenceDiagram
   - `prog f`: the hash of a program, a constant the compiler computes.
     `f` is a function, giving its code hash, or an entry of kind
     `image`, giving the content hash. Because the hash is in the root's
-    code, the root's own hash covers every program it names.
-  - `start`: a cell from a hash, a label and a boot endpoint, over
-    `CELL_START` and the cache. The hash is a `prog` or a value that
-    arrived as data, which is how an app the root never knew is
-    started.
+    code, the root's own hash covers every program it names. Its type
+    is `prog T`, `T` what the program speaks on its boot endpoint
+    (section 11).
+  - `start`: a cell from a `prog T`, a label and a boot endpoint of
+    `T`, over `CELL_START` and the cache. The hash is a `prog` the root
+    names or a value that arrived as data, which is how an app the root
+    never knew is started.
   - `supervisor p`: the `sv` this root requires, recorded with the
     root's image.
   It also needs to receive every root capability from a message. `sv`
@@ -631,7 +642,115 @@ sequenceDiagram
   "emit aarch64" in the same cell, and the port goes. Nothing else in
   this document changes when it does.
 
-## 11) Acceptance and open questions
+## 11) Apps: what a person or an agent can pick
+
+```mermaid
+flowchart LR
+  K["const APP App<br/>name, about, main = prog main"] -- "a ref advances:<br/>checked and folded" --> X["the app index, root 1<br/>key: a, ref, full name<br/>value: the folded record"]
+  X -- "apps ref" --> S["source cell"]
+  S --> W["gateway"]
+  W -- "agent port" --> M["garden src apps<br/>garden_apps"]
+  S -.-> L["a launcher, later"]
+  M -- "start hash label, as a client" --> I["init"]
+  L -.-> I
+```
+
+- **Which functions can be a cell is a fact of their types**, and no
+  keyword says it. `spawn f` takes a function with no result whose
+  parameters cross cells (docs/lang.md 4). A program, what `start`
+  takes, is narrower: a function with no parameters, since whoever
+  starts it has a boot endpoint to give and nothing else. What a
+  starter can wire is narrower again, and depends on what the program
+  speaks on that endpoint.
+- **A `prog` is typed by the boot endpoint.** `prog f` has the type
+  `prog T`, `T` the type of the `endpoint T` that `f`'s program names,
+  of which a program has at most one (docs/lang.md 2). An entry of the kind `image`
+  is a `prog arr byte`, which is what a C peer's payload is to the
+  language. The value is the program's hash and nothing more: the type
+  is the checker's, which works on names, and the code hash erases
+  them (section 3), so nothing in the 32 bytes tells a compositor's
+  client from any other program that sends bytes. A hash that arrived
+  as data is a `prog T` on its sender's word. That costs no safety
+  where the peer trusts no message, as the compositor trusts no client
+  (docs/m4.md 3); it is what keeps a root, and a list of apps, from
+  wiring a program to a peer it does not speak to.
+- **The compositor's clients get a type of their own.** A client in
+  the language names `endpoint arr byte` today and encodes the records
+  of `cell/scene.h` by hand, so every client is a `prog arr byte`, and
+  so is every C image. `scene.Msg` is a nominal type for what a client
+  puts on its boot endpoint, and the clients name it from the step
+  that builds `prog`. A `prog scene.Msg` is then a compositor's client
+  to the checker.
+- **An app is a constant** of the type `App`, a record in the root
+  namespace, that names a program:
+
+  ```
+  type App = rec
+    name bound 64 byte,
+    about bound 256 byte,
+    main prog scene.Msg;
+
+  const APP App = App {
+    name = "Clicker",
+    about = "Twelve rects that turn on and off at a click",
+    main = prog main };
+  ```
+
+  The fields and their types are the step's to settle; the shape is
+  what is decided. A function is an app because such a constant names
+  it:
+  - What the list shows is not in the program's hash. A new name or
+    description changes the constant's code hash and leaves the
+    program's, so its cached image and every root that names it stand.
+  - The record grows by a field without a change to the grammar, and a
+    field arrives with what reads it: an icon with the launcher that
+    draws one.
+  - A function that could be started and has no record is not offered,
+    and two records may name one function.
+  - `main` is a `prog scene.Msg`, so an app is a compositor's client. A
+    C program has no `App` and is in no list of apps; it is started by
+    its hash or its full name, below.
+- **The app index** is what a list reads. For each ref of this Garden
+  it holds one entry per constant of the type `App` at the ref's head:
+  key `a`, the ref's name and the constant's full name; value the
+  constant's folded value in the bytes `encode` gives a record, so
+  that a program in the language lists the apps with one scan of a
+  range and `decode`s each entry as an `App`. The entry holds the
+  program's hash, since `prog` folded it into the record.
+  - It is in root 1 of the source cell's store, beside the sessions,
+    and is never synced. It is derived data (decision 8), and two
+    Gardens' heads differ: a synced entry would be one key with two
+    writers, which section 4 keeps out of the synced root.
+  - The source cell writes it in the store commit that advances the
+    ref, whether by a commit, a merge or the replicator's notice, so
+    the index is never ahead of or behind the head.
+  - An entry is rewritten when its constant's code hash changes: when
+    the record was edited, or when anything its program reaches was,
+    which the constant's own text does not show.
+  - **The invariant:** a ref's entries are what a scan of its head's
+    constants of the type `App` gives. A store without the index is
+    given one by that scan, and the graph's model test compares the
+    two after every commit.
+- **The list.** `apps ref` (section 6) answers from the index.
+  `garden src apps` prints it, and `garden_apps` with an `instance`
+  gives an agent what that instance can start; without an instance the
+  tool lists the repository as it does today, which is where a program
+  not yet imported and every C program are found.
+- **Starting.** What the list gives is started by its hash as a
+  compositor's client, `start hash label` of section 9, since the list
+  holds clients alone. A program with no record is started by its hash,
+  or by its full name: `hash name` (section 6) and then the same
+  start, which `garden start` and `garden_start` do when given a name
+  where they take a hash. An `image` entry's `hash` is the image's
+  content hash, so a C program is started by name the same way.
+  Whoever starts by hash or by name says whether the cell is a client,
+  as `garden start` has it today: no record says it for them.
+- **A launcher in Garden** is not in this plan. It will be a
+  compositor's client that reads the index through `apps` and asks
+  init to start what was picked, with two fields beside the list, one
+  for a hash and one for a full name.
+
+## 12) Acceptance and open questions
 
 The end state, each item to be met on the Mac and written up with its
 step:
@@ -663,7 +782,15 @@ step:
 10. The numbers of AGENTS.md 2.5, in docs/measurements/: `apps/hello`
     before and after init; a start by hash on a hit against
     `CELL_START` today; a build through the port; a restart; the import
-    of the tree; a collection.
+    of the tree; a collection; a commit with the app index against one
+    without.
+11. An agent lists an instance's apps through `garden mcp` and starts
+    one by the hash listed. An edit of that app's function, committed,
+    changes the hash its entry gives and nothing else in it; an edit of
+    its description changes the entry and not the program's hash. A
+    function with no record is not listed and starts by its full name,
+    and so does a C program. An `App` that names a program of another
+    endpoint type is refused by the checker.
 
 Open:
 
@@ -683,11 +810,18 @@ Open:
 - A cell made by `SPAWN` under a replicator gets no owner Channel since
   init, which never hears of a spawn. Its image's store is filled
   through its parent's while the parent lives.
+- What `T` is for the `prog` of a program that names no `endpoint`.
+- How a hash that arrived as data is written as a `prog T`, and whether
+  an index entry carries the code hash of the `App` it was folded with,
+  so that a reader built with another `App` knows before it decodes.
+- What an app's icon is: pixels in the record, which every scan of the
+  index then reads, or the hash of a constant that holds them, which
+  the language cannot yet write.
 - Whether `sv`'s display device reopens cleanly after it executes
   itself. The console ports and the memory display do
   (docs/measurements/s3-boot-space.md); `display=1` is not tried.
 
-## 12) Decisions
+## 13) Decisions
 
 1. **Types are nominal to the checker and structural to the code
    generator.** Distinct in the source graph, one in what is emitted.
@@ -764,3 +898,16 @@ Each of these is open to being overruled:
     hand.
 27. **The words are `first=` and `system=`.** The kernel consumes
     `init=` and `root=` and never shows them to its init.
+28. **An app is a constant that names a program, not a keyword on a
+    function.** That a function can be a cell is in its type already,
+    and what a list shows of it is data, which must not be in the
+    program's hash.
+29. **A `prog` is typed by its boot endpoint**, in the checker and not
+    in the hash, whose structure has no place for a nominal type. The
+    compositor's clients get a nominal type for it.
+30. **The list of apps is read from an index, derived and never
+    synced**, keyed by the constant's full name, over a scan of every
+    constant at each listing. Each Garden derives its own from the
+    graph it has.
+31. **C programs are in no list of apps.** They are started by hash or
+    by full name, and become apps when they are ported.

@@ -19,15 +19,17 @@ land and goes with the last step, G4.
 | L2 | the two hashes | L1 | not started |
 | L3 | the graph on the Mac | L2 | not started |
 | L4 | merge | L3 | not started |
+| L5 | programs as values and the app index | L3 | not started |
 | G1 | the source cell | L3, S1 | not started |
 | G2 | building through the host | G1, S2 | not started |
-| G3 | the loop, end to end | G2, S3, L4 | not started |
+| G3 | the loop, end to end | G2, S3, L4, L5 | not started |
 | G4 | the root function in the language | G3 (lang_plan.md A7 is done) | not started |
 
 ```mermaid
 flowchart LR
   S1["S1 init"] --> S2["S2 image cache"] --> S3["S3 boot space, restart"]
   L1["L1 namespaces"] --> L2["L2 hashes"] --> L3["L3 graph on the Mac"] --> L4["L4 merge"]
+  L3 --> L5["L5 prog, apps"]
   L3 --> G1["G1 source cell"]
   S1 --> G1
   G1 --> G2["G2 build through the host"]
@@ -35,6 +37,7 @@ flowchart LR
   G2 --> G3["G3 the loop"]
   S3 --> G3
   L4 --> G3
+  L5 --> G3
   G3 --> G4["G4 root in the language"]
   A["lang_plan.md A7"] --> G4
 ```
@@ -220,6 +223,36 @@ parses a space a cell wrote. A note first, after the trial above.
   a merge whose result does not check commits nothing.
 - **Measured:** a merge of two commits 10 and 1,000 definitions apart.
 
+### L5 Programs as values and the app index
+
+docs/source.md 11 is the design. On the Mac alone, as L3 and L4 are;
+G3 brings it to an instance.
+
+- **Builds:** `prog f` of a function in the compiler, the program's
+  hash as a constant of the type `prog T`, with `T` the program's boot
+  endpoint type; a `prog` making its function a root that the
+  namespace's check holds to the whole-program checks. `scene.Msg`,
+  and `apps.clicker` naming it in place of `endpoint arr byte`. `App`
+  in the root namespace and a constant of it for `apps.clicker`. The
+  app index in `lang/graph.c`, written with every advance of a ref and
+  rebuilt by a scan where it is missing; `apps` as an operation and a
+  command of `lang`.
+- **Observable:** in `lang/test.sh`: an `App` that names a program of
+  another endpoint type refused with the type diagnostic; a `prog`'s
+  value equal to `lang hash` of its function. In the model test: the
+  index equal to the scan after every commit and merge. On `src/`:
+  `apps.clicker`'s function edited changes the hash in its entry and
+  nothing else, its description edited changes the entry and not the
+  program's hash, `apps.hello` is in no list. `apps.clicker` prints its
+  transcript and its frames hash as before.
+- **Measured:** a commit of one definition with the index against one
+  without, on `src/` and on a tree of 1,000 apps; `apps` for both.
+- **The note settles:** `T` for a program that names no `endpoint`;
+  what `scene.Msg` is under its name; `App`'s fields and their types;
+  the index's key and value bytes, into docs/store.md with the graph's;
+  whether an entry carries the code hash of its `App`; how a hash that
+  arrived as data is written as a `prog T`.
+
 ## Where they meet
 
 ### G1 The source cell
@@ -267,9 +300,15 @@ note first, after the trial above.
 
 - **Builds:** what is missing to do it in one sitting, and the server's
   instructions rewritten around put, commit, build, try, activate.
+  Of L5 in an instance: `apps` among the source cell's records,
+  `garden src apps`, `garden_apps` with an `instance`, and a full name
+  where `garden start` and `garden_start` take a hash.
 - **Observable:** acceptance 7 and 8, by an agent through `garden mcp`
   with no file edited on the Mac but the C it rebuilds: a definition of
-  an app changed and running under its label; a root whose line names a
+  an app found in `garden_apps`' list of the instance, started by the
+  hash listed, changed, listed with its new hash and running under its
+  label; a program with no record and a C program started by their
+  full names (acceptance 11); a root whose line names a
   rebuilt compositor tried, activated, and the root before it staged
   and activated again; the cache after 100 such edits and a collection.
 - **Measured:** acceptance 10's numbers that the steps above did not
@@ -280,9 +319,11 @@ note first, after the trial above.
 After actors across cells (lang_plan.md A7), which lets the language
 receive a capability.
 
-- **Builds:** `prog`, `start` and `supervisor` (docs/source.md 8); the
-  desktop's root as a function in `src/`; the words root of the tests as
-  its twin; a slot without a line.
+- **Builds:** `start` and `supervisor` (docs/source.md 8), over the
+  `prog` of L5, and `prog` of an entry of the kind `image`, which a
+  root names its C programs by; the desktop's root as a function in
+  `src/`; the words root of the tests as its twin; a slot without a
+  line.
 - **Observable:** a boot from a function's hash. A root that names
   another program: the root's hash changed with it, the new root tried
   and activated.
