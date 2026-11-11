@@ -91,9 +91,10 @@ is over boots. The entry has the method and the spread.
 | **The GPU ring** | | | |
 | a round trip, both sides awake | 305 to 314 ns, no exit | 2026-11-10 | [m7-a1-gpu-ring](m7-a1-gpu-ring.md) |
 | a client's request and its answer through the `gpu` cell | 131 to 138 µs | 2026-11-10 | [m7-a1-gpu-cell](m7-a1-gpu-cell.md) |
-| frames a second on the window's WebGPU surface, a 120 Hz screen | 119 to 120, with 0 to 2 refreshes in 1,200 without a frame | 2026-11-10 | [m7-b1-latency](m7-b1-latency.md) |
+| frames a second on the window's WebGPU surface, a 120 Hz screen | 119 to 120 in a window, with 0 to 2 refreshes in 1,200 without a frame; 117 to 119 fullscreen, with 4 to 29, 13 or more in eleven runs of twelve | 2026-11-10 | [m7-b1-fullscreen](m7-b1-fullscreen.md) |
 | a client's request and its answer beside a client that presents as fast as it can | 108 to 113 µs, 109 to 143 alone | 2026-11-10 | [m7-b1-latency](m7-b1-latency.md) |
-| Dawn's present to the glass on the window's surface, the MacBook's display at 120 Hz | 23.3 ms in a window; 8.1 ms with presents that do not wait for the screen; one refresh fullscreen | 2026-11-10 | [m7-b1-latency](m7-b1-latency.md) |
+| Dawn's present to the glass on the window's surface, the MacBook's display at 120 Hz | 23.5 to 23.6 ms in a window, 15.2 in one run of six; 7.0 to 7.2 ms fullscreen, nobody at the Mac | 2026-11-10 | [m7-b1-fullscreen](m7-b1-fullscreen.md) |
+| the same in a window with presents that do not wait for the screen | 8.1 to 8.2 ms | 2026-11-10 | [m7-b1-latency](m7-b1-latency.md) |
 | a tick of the screen to its `GPU_VSYNC` on the ring | 12 to 13 µs | 2026-11-10 | [m7-b1-surface](m7-b1-surface.md) |
 | **The app language** | | | |
 | a `push` on a `vec byte`, the pages mapped | 1.13 to 1.20 ns | 2026-11-07 | [lang-a5-growable-values](lang-a5-growable-values.md) |

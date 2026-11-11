@@ -105,7 +105,7 @@ sequenceDiagram
   so the view shows the newest. A tick with nothing new presents
   nothing. The device's queue and the main thread share the slots'
   states under one lock, held for the copy.
-- **The rate.** The EDID's one detailed timing is the window's size at
+- **The rate.** The EDID's one detailed timing is the display's size at
   the screen's `maximumFramesPerSecond`, so that the driver's vblank
   timer, and so the cell's frame events, run at 120 Hz on a ProMotion
   screen; `vzrun` tells `sv` nothing, since `sv` reads the mode from the
@@ -167,13 +167,57 @@ sequenceDiagram
   checks the path. The run's writes go to blocks of the clone's own,
   the image keeps every one of its, and the clone is gone with `vzrun`
   however it ends; only a `vzrun` killed in the few hundred
-  milliseconds before its start completes leaves `<image>.<pid>`
-  behind, to remove by hand. `garden boot incognito=1` and `run.sh
+  milliseconds before its start completes, or with `fullscreen=1`
+  while it waits for the window to be fullscreen, leaves
+  `<image>.<pid>` behind, to remove by hand. `garden boot incognito=1` and `run.sh
   incognito=1` pass it (docs/m6.md 7).
-- The window's content is two `NSView` subclasses: `FrameView`, which
-  owns the `CAMetalLayer` and its display link, and over it
-  `EventView`, first responder, with a tracking area over itself, which
-  draws nothing. The window is titled "Garden" and placed at 40, 40.
+- The window's content is a `ContentView` with two `NSView`
+  subclasses in it: `FrameView`, which owns the `CAMetalLayer` and its
+  display link, and over it `EventView`, first responder, with a
+  tracking area over itself, which draws nothing. The window is titled
+  "Garden" and placed at 40, 40.
+- **Fullscreen.** The window can be made fullscreen
+  (`.fullScreenPrimary`): by its green button, and by the one item of
+  the application's menu, "Enter Full Screen", which is there so that
+  the system's shortcuts, Control-Command-F and Globe-F, are the
+  item's. Without it they are keys for the guest, as every other key
+  is. The fullscreen window is the screen's size, less a MacBook's
+  strip beside its camera, and leaving fullscreen gives the window its
+  size and place back. For that the window is resizable: one that
+  cannot be resized is fullscreen at its own size in the middle of a
+  black screen, its frames composited as a window's are, and one whose
+  delegate answers the screen's size instead keeps that size when
+  fullscreen is left. Resized by hand, to no less than 64 points a
+  side, the window scales the picture as fullscreen does.
+- **The picture is scaled and the guest is told nothing.** The guest's
+  display, a stream's surface and their drawables keep their sizes.
+  `ContentView` keeps its views, the frames', the surface's
+  (section 8) and the events', each over the largest rectangle of the
+  display's shape that fits in the window, in its middle, and the
+  window's black shows beside it: nothing in the window as it is
+  made, the display's size in points, and fullscreen on a 14-inch
+  MacBook 2 points above and below, the window 1512 by 949 points for
+  a display of 1280 by 800. The layers scale their
+  drawables to their views with Core Animation's filter, as they do in
+  a window on a screen of two pixels a point. The event view's bounds
+  are the picture's, so a pointer's record names the same place of the
+  guest's display at any scale; over the black the pointer's moves are
+  not reported, and a drag that leaves the picture stays at its edge.
+- `fullscreen=1`, which `run.sh` passes, asks for fullscreen when the
+  application's run loop first turns and starts the VM when the window
+  is fullscreen, so that all of a run is shown so. Not before the run
+  loop: a window made fullscreen before the application has launched
+  fills the screen all the same, and its surface's frames take a
+  window's three refreshes to the glass for as long as it stays
+  fullscreen (docs/measurements/m7-b1-fullscreen.md). macOS refuses
+  while another fullscreen window is closing, as that of a run that
+  has just ended: `vzrun` asks again half a second later, five times
+  in all, and then ends with a message, as it does when the window is
+  not fullscreen by the time a run may take. `vzrun` refuses it with
+  `background=1`, and `garden boot` refuses it, having no caller for
+  it. What fullscreen does to the surface's frames, one refresh to the
+  glass in place of three and about one tick in 60 without a frame, is
+  docs/m7.md 6; the 2D display's frames were not measured fullscreen.
 - The device queues are serial dispatch queues of their own, so that a
   flush's copy never waits for the main thread and the main thread's
   present never waits for a command.

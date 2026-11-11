@@ -93,6 +93,8 @@ func bootSpec(_ words: [String]) throws -> BootSpec {
         case "display=1": break // the default
         default:
             for word in ["offscreen=", "background=", "incognito="] where a.hasPrefix(word) { throw Failure("\(a): \(word)1 or nothing") }
+            // vzrun's word and run.sh's, which sv would take and ignore.
+            if a.hasPrefix("fullscreen=") { throw Failure("\(a): garden boot has no fullscreen=; the window's green button makes it so") }
             if a.hasPrefix("display=") {
                 spec.size = String(a.dropFirst("display=".count))
             } else if a.contains("=") {

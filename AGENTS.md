@@ -508,7 +508,11 @@ anywhere: no packages, no init system, no shell inside the image.
   cell's frames are on it at the screen's rate, 120 Hz on a ProMotion
   screen (docs/vzrun.md 1, measured in
   docs/measurements/vzrun-step-2-display-device.md and
-  vzrun-step-3-presents.md). With the window come the Mac's
+  vzrun-step-3-presents.md). The window can be made fullscreen, by its
+  green button or Control-Command-F, and `fullscreen=1` beside
+  `display=1`, `vzrun`'s as well, has it fullscreen before the VM
+  starts: the picture scaled to the screen, the guest's display the
+  size it was (docs/vzrun.md 3). With the window come the Mac's
   keyboard and pointer, as records on a port of a virtio console
   device that `vzrun`'s own view writes (docs/vzrun.md 2), which `sv`
   finds at boot and gives to the compositor as the Input with the

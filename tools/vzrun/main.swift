@@ -5,6 +5,7 @@
 //
 //   vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus>
 //         [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1]
+//         [fullscreen=1]
 //         [agent=<socket>] [peer=<socket>] [pid=<file>] [pause=<seconds>]
 //
 // The virtio console is the terminal: the guest's hvc0 reads stdin and writes
@@ -23,7 +24,10 @@
 // run still ends when the guest powers off. The window comes to the front
 // with the keyboard; with background=1 it is shown without activating the
 // application, so the keyboard stays where it was and the window is behind
-// the application that has it, in the Dock to bring forward. A virtio entropy device is
+// the application that has it, in the Dock to bring forward. The window can
+// be made fullscreen, by its green button or the system's shortcut, and
+// with fullscreen=1 it is before the VM starts: the picture is scaled to
+// the screen and the guest's display keeps its size (docs/vzrun.md 3). A virtio entropy device is
 // always attached: sv's ids are random. Nothing else: no network, no
 // balloon. With agent=<path>, a second port of the console device carries
 // the agent's records (docs/m6.md 2), bridged to a Unix socket at that path
@@ -76,7 +80,7 @@ func fail(_ message: String, status: Int32 = 1) -> Never {
 }
 
 let usage =
-    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [agent=<socket>] [peer=<socket>] [gpu=1] [dawntest=metal|null|surface] [dawntrace=<file>] [pid=<file>] [pause=<seconds>]"
+    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [fullscreen=1] [agent=<socket>] [peer=<socket>] [gpu=1] [dawntest=metal|null|surface] [dawntrace=<file>] [pid=<file>] [pause=<seconds>]"
 let args = CommandLine.arguments
 if args.count < 6 || args.count > 18 {
     fail(usage)
@@ -100,6 +104,7 @@ var diskPath: String? = nil
 var incognito = false // the disk on a clone of the image that the run throws away
 var displaySize: (width: Int, height: Int)? = nil
 var background = false // the window without activation: the keyboard stays where it was
+var fullscreen = false // the window fullscreen before the VM starts
 var inputPipe: Pipe? = nil // the input port's pipe, made with the window (docs/vzrun.md 2)
 var frameView: FrameView? = nil
 var surfaceView: SurfaceView? = nil // the window's WebGPU surface, with display= and gpu=1 (docs/m7.md 6)
@@ -133,6 +138,8 @@ for arg in args.dropFirst(6) {
         dawnTrace = String(arg.dropFirst("dawntrace=".count))
     } else if arg == "background=1" {
         background = true
+    } else if arg == "fullscreen=1" {
+        fullscreen = true
     } else if arg == "incognito=1" {
         incognito = true
     } else if arg.hasPrefix("pause=") {
@@ -163,6 +170,8 @@ for arg in args.dropFirst(6) {
     }
 }
 if background && displaySize == nil { fail("background=1 needs display=") }
+if fullscreen && displaySize == nil { fail("fullscreen=1 needs display=") }
+if fullscreen && background { fail("fullscreen=1 takes the screen and the keyboard, which background=1 leaves alone") }
 if incognito && diskPath == nil { fail("incognito=1 needs disk=") }
 
 for url in [kernelURL, initrdURL] where !FileManager.default.isReadableFile(atPath: url.path) {
@@ -813,6 +822,75 @@ final class EventView: NSView {
     }
 }
 
+// The window's content: its views, the frames', the surface's and the
+// events', each over the largest rectangle of the display's shape that
+// fits in the window, in its middle. That is all of the window as it is
+// made, the display's size in points; in a window the person resized and
+// in a fullscreen one, all of it that has the display's shape, with the
+// window's black beside the picture. The layers scale their drawables
+// to their views, as they do in a window on a screen of two pixels a
+// point, so the guest's display and a stream's surface keep their sizes;
+// and the event view's bounds are the picture's, so the pointer is where
+// the guest draws it at any scale.
+final class ContentView: NSView {
+    let shape: NSSize
+    override init(frame: NSRect) {
+        shape = frame.size
+        super.init(frame: frame)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func resizeSubviews(withOldSize old: NSSize) {
+        let scale = min(bounds.width / shape.width, bounds.height / shape.height)
+        let size = NSSize(width: shape.width * scale, height: shape.height * scale)
+        let fit = NSRect(
+            x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
+            width: size.width, height: size.height)
+        for v in subviews {
+            v.frame = backingAlignedRect(fit, options: .alignAllEdgesNearest)
+        }
+    }
+}
+
+// With fullscreen=1 the VM starts when the window is fullscreen, once: the
+// person may leave fullscreen and enter it again.
+final class WindowDelegate: NSObject, NSWindowDelegate {
+    var started = !fullscreen
+    var refusals = 0
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        if !started {
+            started = true
+            startVM()
+        }
+    }
+    // macOS refuses while another fullscreen window is closing, as that of
+    // a run that has just ended: asked again, a few times.
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+        if started {
+            return // the person's own try, which the system refused
+        }
+        refusals += 1
+        if refusals == 5 { fail("fullscreen=1: the window could not be made fullscreen, asked five times") }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { window.toggleFullScreen(nil) }
+    }
+}
+let windowDelegate = WindowDelegate()
+
+// The application's menu, of one item: the window made fullscreen and
+// back. The system's shortcuts for that, Control-Command-F and Globe-F,
+// are the item's: without it they are keys like any other, and every
+// other key is the guest's (EventView).
+func fullscreenMenu() -> NSMenu {
+    let items = NSMenu()
+    let item = items.addItem(
+        withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+    item.keyEquivalentModifierMask = [.control, .command]
+    let first = NSMenuItem()
+    first.submenu = items
+    let menu = NSMenu()
+    menu.addItem(first)
+    return menu
+}
+
 // The VM is created on, and must be driven from, the main queue; the delegate
 // and the timeout fire there too.
 final class Delegate: NSObject, VZVirtualMachineDelegate {
@@ -862,7 +940,9 @@ if let size = displaySize, gpuPort != nil {
     let layer = CAMetalLayer()
     // Two drawables and not the layer's three: a frame that is presented
     // waits behind fewer, 23 ms to the glass where three give 32
-    // (docs/measurements/m7-b1-latency.md; engine's makeBackingLayer).
+    // (docs/measurements/m7-b1-latency.md; engine's makeBackingLayer),
+    // and in a fullscreen window one refresh, 7 ms, which three do not
+    // hold (docs/measurements/m7-b1-fullscreen.md).
     layer.maximumDrawableCount = 2
     surfaceView = SurfaceView(
         frame: NSRect(x: 0, y: 0, width: size.width, height: size.height), layer: layer)
@@ -876,33 +956,44 @@ if let size = displaySize, gpuPort != nil {
 gpuPort?.start()
 timePort.start()
 vm.delegate = delegate
-vm.start { result in
-    if case .failure(let error) = result {
-        fail("cannot start the VM: \(error.localizedDescription)")
-    }
-    if let clone = clonePath { // the VM holds the file now
-        unlink(clone)
-        clonePath = nil
-    }
-}
-if let seconds = pauseSeconds {
-    // The guest's counter stops while the VM is paused, as it does while
-    // the Mac sleeps, and its wall clock is behind by the pause from then
-    // on; the notice at the resume is the one a wake sends (time.swift).
-    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-        vm.pause { result in
-            if case .failure(let error) = result { fail("pause=: \(error.localizedDescription)") }
+// The VM's start: at once, or with fullscreen=1 when the window is
+// fullscreen (WindowDelegate), so that nothing of the run is shown in the
+// window or in the change from it.
+func startVM() {
+    vm.start { result in
+        if case .failure(let error) = result {
+            fail("cannot start the VM: \(error.localizedDescription)")
+        }
+        if let clone = clonePath { // the VM holds the file now
+            unlink(clone)
+            clonePath = nil
         }
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 3 + seconds) {
-        vm.resume { result in
-            if case .failure(let error) = result { fail("pause=: \(error.localizedDescription)") }
-            timePort.notice()
+    if let seconds = pauseSeconds {
+        // The guest's counter stops while the VM is paused, as it does while
+        // the Mac sleeps, and its wall clock is behind by the pause from then
+        // on; the notice at the resume is the one a wake sends (time.swift).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            vm.pause { result in
+                if case .failure(let error) = result { fail("pause=: \(error.localizedDescription)") }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3 + seconds) {
+            vm.resume { result in
+                if case .failure(let error) = result { fail("pause=: \(error.localizedDescription)") }
+                timePort.notice()
+            }
         }
     }
 }
-if agentPath == nil { // with an agent the run ends by HALT, not by a clock
-    DispatchQueue.main.asyncAfter(deadline: .now() + timeoutSeconds) {
+if !fullscreen {
+    startVM()
+}
+DispatchQueue.main.asyncAfter(deadline: .now() + timeoutSeconds) {
+    if !windowDelegate.started {
+        fail("fullscreen=1: the window is not fullscreen after \(Int(timeoutSeconds)) s, and the VM was not started")
+    }
+    if agentPath == nil { // with an agent the run ends by HALT, not by a clock
         fail("the guest is still running after \(Int(timeoutSeconds)) s", status: 3)
     }
 }
@@ -911,25 +1002,37 @@ if let size = displaySize {
     // application's run loop in place of the plain queue: the main queue
     // is served either way, so the delegate and the timeout above still fire.
     let frame = NSRect(x: 0, y: 0, width: size.width, height: size.height)
-    let container = NSView(frame: frame)
+    let container = ContentView(frame: frame)
     let view = FrameView(frame: frame, gpu: gpu!)
     frameView = view
-    view.autoresizingMask = [.width, .height]
     container.addSubview(view)
     if let surface = surfaceView {
-        surface.autoresizingMask = [.width, .height]
         container.addSubview(surface)
     }
     // The events are ours: a view over the framework's that draws nothing
     // and turns what the hand does into records on the input port.
     let events = EventView(frame: frame, writer: inputPipe!.fileHandleForWriting.fileDescriptor)
-    events.autoresizingMask = [.width, .height]
     container.addSubview(events)
+    // Resizable, for fullscreen's sake: a window that cannot be resized
+    // is fullscreen at its own size in the middle of a black screen, and
+    // one whose delegate says the screen's size instead keeps that size
+    // when fullscreen is left. Resized by hand it scales the picture as
+    // fullscreen does (ContentView).
     let window = NSWindow(
-        contentRect: frame, styleMask: [.titled, .closable, .miniaturizable], backing: .buffered,
-        defer: false)
+        contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
+        backing: .buffered, defer: false)
     window.title = "Garden"
     window.contentView = container
+    // Fullscreen by the window's green button and by the menu's item,
+    // which has the system's shortcuts. The window's black is what shows
+    // beside the picture where the window's shape is not the display's.
+    window.collectionBehavior = [.fullScreenPrimary]
+    window.backgroundColor = .black
+    // Never resized to nothing, where a pointer's place in the picture is
+    // no number (EventView.pointer).
+    window.contentMinSize = NSSize(width: 64, height: 64)
+    window.delegate = windowDelegate
+    app.mainMenu = fullscreenMenu()
     window.setFrameOrigin(NSPoint(x: 40, y: 40))
     if background {
         // Shown, not activated: an inactive application's orderFront keeps
@@ -942,6 +1045,15 @@ if let size = displaySize {
     }
     window.makeFirstResponder(events)
     surfaceView?.startTicks(of: window, hz: gpu!.hz)
+    if fullscreen {
+        // Asked for once the application's run loop turns, and the VM
+        // starts when the window is fullscreen (WindowDelegate). Not asked
+        // for here, before the application has launched: the window is
+        // fullscreen then as well, and for as long as it stays so its
+        // frames take a window's three refreshes to the glass, not one
+        // (docs/measurements/m7-b1-fullscreen.md).
+        DispatchQueue.main.async { window.toggleFullScreen(nil) }
+    }
     app.run()
 }
 // Without a window, the main run loop, which serves the main queue as
