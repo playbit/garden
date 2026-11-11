@@ -11,11 +11,14 @@
 
 #define CELL_MEMSLOTS_MAX 2048
 
+/* Written by sv_cell_state_set alone (sv/sv.h), which counts the cells
+ * that run and that wait. CELL_FREE is 0, so that a slot never used, which
+ * is zeroed, is free and counted as neither. */
 enum cell_state {
+    CELL_FREE = 0, /* no cell: the slot waits for a CELL_START (docs/m6.md 5) */
     CELL_RUNNABLE, /* run it when its turn comes */
     CELL_WAITING,  /* inside WAIT: not run until a message completes the slot */
     CELL_DONE,     /* exited; exit_code says how; the thread that ran it makes the slot free */
-    CELL_FREE,     /* no cell: the slot waits for a CELL_START (docs/m6.md 5) */
 };
 
 /* A TAKEN or CLOSED event a cell is owed for a send of its (docs/mailbox.md
@@ -114,6 +117,11 @@ struct cell {
      * sleeps meanwhile. A cell never has both: a hand-off does not chain. */
     struct cell* lent;
     struct cell* borrower;
+    /* The queue of a delivery (sv/cell.c, deliver), under the lock: whether
+     * the cell is in it, and the cell asked for after it. Clear in every
+     * cell whenever no delivery runs. */
+    uint32_t     deliver_queued;
+    struct cell* deliver_next;
     uint64_t     display_ipa[2]; /* the Display's buffers in its window region; 0 until mapped */
     uint32_t     display_memslot[2];
 };

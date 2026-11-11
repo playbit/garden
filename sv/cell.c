@@ -190,7 +190,10 @@ static void make_vm(struct cell* c) {
 static void fresh_state(struct cell* c, uint32_t index) {
     c->index = index;
     c->incarnation++; /* a Cell capability to the last cell here is inert now */
-    c->state = CELL_RUNNABLE;
+    if (c->deliver_queued || c->deliver_next != NULL) {
+        sv_die("bug: a cell made in a slot that a delivery has queued");
+    }
+    sv_cell_state_set(c, CELL_RUNNABLE);
     c->stopping = 0;
     c->pending = 0;
     c->pull_refused = 0;
@@ -222,6 +225,9 @@ static void fresh_state(struct cell* c, uint32_t index) {
 }
 
 void cell_create(struct cell* c, uint32_t index, const char* path) {
+    if (c->state != CELL_FREE) { /* zeroing it would write its state past the counts */
+        sv_die("bug: a cell made in a slot that is not free");
+    }
     memset(c, 0, sizeof *c);
     c->path = path;
     copy_name(c->heap_name, path);
@@ -415,7 +421,7 @@ static void display_unmap(struct cell* c) {
  * of its is released, so that no event of the release finds one cell on
  * another's thread. */
 static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
-    c->state = CELL_DONE;
+    sv_cell_state_set(c, CELL_DONE);
     c->exit_code = code;
     lend_finish(c);
     space_release_cell(c); /* its windows go; uncommitted writes stay with their blocks */
@@ -692,7 +698,7 @@ static int holds_other(const struct cell* c, const struct cap* k, uint32_t right
 static struct cell* holder_find(const struct cell* c, uint32_t object, uint32_t right) {
     int input = object_at(object)->kind == SYS_OBJ_INPUT;
     for (uint32_t i = 0; i < sv_cell_count; i++) {
-        struct cell* o = &sv_cells[i];
+        struct cell* o = sv_cell(i);
         if (o == c || (o->state != CELL_RUNNABLE && o->state != CELL_WAITING)
             || (input && o == sv_init_cell))
         {
@@ -825,7 +831,7 @@ static uint32_t discard_count;
 static void cap_release(uint32_t object, uint32_t rights) {
     struct object* o = object_at(object);
     if (o->kind == SYS_OBJ_CELL) {
-        if (sv_cells[o->cell].incarnation == o->incarnation) {
+        if (sv_cell(o->cell)->incarnation == o->incarnation) {
             (void)sv_cell_stop(o->cell); /* SYS_E_INVALID once ended: inert */
         }
         return;
@@ -838,7 +844,7 @@ static void cap_release(uint32_t object, uint32_t rights) {
         struct object* peer = object_at(o->peer);
         for (uint32_t i = 0; i < sv_cell_count; i++) {
             if (peer->recv_held[i] != 0 && peer->counted[i] && peer->credit[i] != 0) {
-                deliver_and_wake(&sv_cells[i]);
+                deliver_and_wake(sv_cell(i));
             }
         }
     }
@@ -958,7 +964,7 @@ static void note_push(const struct message* m, uint32_t kind) {
     if (m->sender >= sv_cell_count) {
         return; /* sv's own message: nobody waits for it */
     }
-    struct cell* k = &sv_cells[m->sender];
+    struct cell* k = sv_cell(m->sender);
     if (k->incarnation != m->sender_incarnation
         || (k->state != CELL_RUNNABLE && k->state != CELL_WAITING))
     {
@@ -1189,7 +1195,7 @@ static void wake_if_waiting(struct cell* k) {
     if (k->state != CELL_WAITING || k->cq_head == k->ring->cq_tail) {
         return;
     }
-    k->state = CELL_RUNNABLE;
+    sv_cell_state_set(k, CELL_RUNNABLE);
     if (handoff_from == NULL || k->lent != NULL || k->borrower != NULL) {
         cell_wake(k);
         return;
@@ -1218,30 +1224,56 @@ void cell_handoff_off(void) {
 /* One delivery runs at a time: a take completes a send and so owes
  * another cell a note, perhaps the cell being delivered to, so a delivery
  * asked for while one runs is noted and run after it, a loop, not
- * recursion. Bound: every turn takes a message from a queue nothing adds
- * to under the lock. */
-static uint32_t deliver_depth;
-static uint64_t deliver_pending; /* a bit per cell asked for meanwhile */
+ * recursion. The cells asked for meanwhile wait in a queue through struct
+ * cell, each in it once however often it is asked for, and are served in
+ * the order they were first asked for: what a delivery costs is the cells
+ * it reaches, not the cells there are. Bound: every turn takes a message
+ * from a queue nothing adds to under the lock. */
+static uint32_t     deliver_depth;
+static struct cell* deliver_first; /* the queue's oldest, NULL when it is empty */
+static struct cell* deliver_last;  /* its newest, which the next one follows */
+
+/* c joins the queue of the delivery that runs, unless it is in it. */
+static void deliver_later(struct cell* c) {
+    if (!sv_locked()) {
+        sv_die("bug: a delivery queued without the lock");
+    }
+    if (c->deliver_queued) {
+        return;
+    }
+    c->deliver_queued = 1;
+    c->deliver_next = NULL;
+    if (deliver_last == NULL) {
+        deliver_first = c;
+    } else {
+        deliver_last->deliver_next = c;
+    }
+    deliver_last = c;
+}
 
 static void deliver(struct cell* c) {
     if (!sv_locked()) {
         sv_die("bug: delivery without the lock");
     }
     if (deliver_depth != 0) {
-        deliver_pending |= (uint64_t)1 << c->index;
+        deliver_later(c);
         return;
+    }
+    if (deliver_first != NULL || deliver_last != NULL) {
+        sv_die("bug: cells queued for a delivery and none runs");
     }
     deliver_depth = 1;
     deliver_one(c);
-    while (deliver_pending != 0) {
-        for (uint32_t i = 0; i < sv_cell_count; i++) {
-            if ((deliver_pending & ((uint64_t)1 << i)) == 0) {
-                continue;
-            }
-            deliver_pending &= ~((uint64_t)1 << i);
-            deliver_one(&sv_cells[i]);
-            wake_if_waiting(&sv_cells[i]);
+    while (deliver_first != NULL) {
+        struct cell* k = deliver_first;
+        deliver_first = k->deliver_next;
+        if (deliver_first == NULL) {
+            deliver_last = NULL;
         }
+        k->deliver_next = NULL;
+        k->deliver_queued = 0; /* before its turn, which may ask for it again */
+        deliver_one(k);
+        wake_if_waiting(k);
     }
     deliver_depth = 0;
 }
@@ -1249,7 +1281,7 @@ static void deliver(struct cell* c) {
 /* k's events onto its CQ; asleep in WAIT, its thread wakes once it has one. */
 static void deliver_and_wake(struct cell* k) {
     if (deliver_depth != 0) {
-        deliver_pending |= (uint64_t)1 << k->index; /* woken by the delivery running */
+        deliver_later(k); /* woken by the delivery running */
         return;
     }
     deliver(k);
@@ -1274,11 +1306,11 @@ static void offer(uint32_t e) {
     struct queue*  q = object_queue(e);
     for (uint32_t i = 1; i <= SYS_CELLS_MAX && q->count != 0; i++) { /* Bound: the cells */
         uint32_t idx = (o->cursor + i) % SYS_CELLS_MAX;
-        if (idx >= sv_cell_count || !taker(o, &sv_cells[idx])) {
+        if (idx >= sv_cell_count || !taker(o, sv_cell(idx))) {
             continue;
         }
         uint32_t before = q->count;
-        deliver_and_wake(&sv_cells[idx]);
+        deliver_and_wake(sv_cell(idx));
         if (q->count != before) {
             o->cursor = idx;
         }
@@ -1632,7 +1664,7 @@ static int64_t op_wait(struct cell* c, const struct sys_slot* s, volatile struct
             slot->result = 0;
             return 1;
         }
-        c->state = CELL_WAITING;
+        sv_cell_state_set(c, CELL_WAITING);
         c->parked = 1; /* the rest of this drain is the next turn's to finish (cell_turn) */
         return 0;
     }
@@ -1871,7 +1903,7 @@ static int64_t op_cell_start(struct cell* c, const struct sys_slot* s) {
     }
     int64_t r = sv_cell_start(c, mem->object, &a, boot, sync);
     if (r >= 0) { /* the out field, in the range checked above */
-        uint64_t incarnation = sv_cells[r].incarnation;
+        uint64_t incarnation = sv_cell((uint64_t)r)->incarnation;
         memcpy(
             cell_ram_at(c, s->b + offsetof(struct sys_cell_start, incarnation)),
             &incarnation,
@@ -2260,7 +2292,7 @@ static void cell_turn(struct cell* c) {
     }
     if (c->state == CELL_DONE) {
         sv_cell_stopped(); /* the run goes on without this cell, or ends here */
-        c->state = CELL_FREE;
+        sv_cell_state_set(c, CELL_FREE);
     }
 }
 
@@ -2300,7 +2332,7 @@ static void lend_end(struct cell* c) {
          * that is to stop, so its thread is woken to end it, and it is
          * runnable from here, as a waiting cell's stop makes it
          * (sv_cell_stop), for the deadlock rule. */
-        k->state = CELL_RUNNABLE;
+        sv_cell_state_set(k, CELL_RUNNABLE);
     }
     if (k->state == CELL_RUNNABLE) {
         cell_wake(k);
@@ -2376,7 +2408,7 @@ static _Noreturn void cell_thread(struct cell* c) {
         if (c->state
             == CELL_DONE) { /* stopped just above; an EXIT's and a fault's are cell_turn's */
             sv_cell_stopped();
-            c->state = CELL_FREE;
+            sv_cell_state_set(c, CELL_FREE);
             continue;
         }
         if (c->state == CELL_WAITING || c->state == CELL_FREE) {

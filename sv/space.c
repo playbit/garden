@@ -273,7 +273,7 @@ static int64_t unit_split(uint32_t u) {
             if (win->unit != u || !win->snapshot) {
                 continue;
             }
-            struct cell* c = &sv_cells[k];
+            struct cell* c = sv_cell(k);
             if (vm_unmap(&c->vm, window_slot(w)) < 0
                 || vm_map(&c->vm, window_slot(w), window_ipa(w), SYS_BLOCK_SIZE, unit_pages(s), 0)
                        < 0)
@@ -459,7 +459,7 @@ static int held_by_other(const struct cell* c, uint32_t space) {
         return 1;
     }
     for (uint32_t k = 0; k < sv_cell_count; k++) {
-        const struct cell* o = &sv_cells[k];
+        const struct cell* o = sv_cell(k);
         if (o == c || o->state == CELL_FREE || o->state == CELL_DONE) {
             continue;
         }
@@ -746,7 +746,7 @@ static void commit_close(const uint32_t* spaces, uint32_t n) {
             uint32_t space = units[win->unit].space;
             for (uint32_t i = 0; i < n; i++) {
                 if (spaces[i] == space) {
-                    window_remap(&sv_cells[k], w, 0);
+                    window_remap(sv_cell(k), w, 0);
                     win->open = 0;
                     break;
                 }
@@ -817,7 +817,7 @@ static void commit_write(const uint32_t* spaces, uint32_t n) {
 static void revision_notify(const uint32_t* spaces, uint32_t n, uint64_t generation) {
     _Static_assert(SYS_CAP_SLOTS % 64 == 0, "a bit per capability slot, in whole words");
     for (uint32_t k = 0; k < sv_cell_count; k++) {
-        struct cell* c = &sv_cells[k];
+        struct cell* c = sv_cell(k);
         uint64_t     told[SYS_CAP_SLOTS / 64] = { 0 }; /* a bit per capability: told once */
         for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
             struct window* win = &windows[k][w];

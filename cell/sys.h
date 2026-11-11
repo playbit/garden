@@ -708,6 +708,12 @@
  * its place on the line, code its size in bytes, path its path, and a
  * Memory object holding it, READ, for CELL_START. */
 #define SYS_BOOT_IMAGE 12
+/* The most IMAGE messages a line gives init, which is the most images a
+ * line has beside init's: sv puts every boot message of init's into one
+ * queue of SYS_CHANNEL_DEPTH, 16, before init runs, and at most nine are
+ * of the other kinds (DISPLAY, INPUT twice, SYSTEM, AGENT, PEER, GPU_RING,
+ * GPU and WORDS), which leaves seven. */
+#define SYS_BOOT_IMAGES_MAX 7
 /* INIT, to the gateway: its end of a Channel to init, SEND and RECV, whose
  * records are cell/init.h's: the starts, stops and halts the agent asks for. */
 #define SYS_BOOT_INIT 13

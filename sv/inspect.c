@@ -55,7 +55,7 @@ int64_t inspect_cells(uint8_t* dst, uint64_t size) {
     uint64_t n = 0;
     for (uint32_t i = 0; i < sv_cell_count && (n + 1) * sizeof(struct sys_inspect_cell) <= size;
          i++) { /* Bound: the slots */
-        const struct cell* c = &sv_cells[i];
+        const struct cell* c = sv_cell(i);
         if (c->incarnation == 0) {
             continue; /* a slot no cell has run in: with init, those below its own */
         }
@@ -99,7 +99,7 @@ int64_t inspect_caps(uint64_t index, uint8_t* dst, uint64_t size) {
     if (index >= sv_cell_count || size < sizeof(struct sys_inspect_cap)) {
         return SYS_E_INVALID;
     }
-    const struct cell* c = &sv_cells[index];
+    const struct cell* c = sv_cell(index);
     uint64_t           n = 0;
     for (uint32_t i = 1; i < SYS_CAP_SLOTS && (n + 1) * sizeof(struct sys_inspect_cap) <= size;
          i++) { /* Bound: the table */
@@ -121,7 +121,7 @@ int64_t inspect_caps(uint64_t index, uint8_t* dst, uint64_t size) {
             case SYS_OBJ_CHANNEL:
                 r.size = object_queue(k->object)->count;
                 for (uint32_t j = 0; j < sv_cell_count; j++) { /* Bound: the slots */
-                    if (sv_cells[j].state != CELL_FREE && holds(&sv_cells[j], o->peer)) {
+                    if (sv_cell(j)->state != CELL_FREE && holds(sv_cell(j), o->peer)) {
                         r.peer = (int64_t)j;
                         break;
                     }
@@ -160,7 +160,7 @@ int64_t inspect_spaces(uint8_t* dst, uint64_t size) {
         int64_t obj = object_find_space(s);
         if (obj >= 0) {
             for (uint32_t j = 0; j < sv_cell_count; j++) { /* Bound: the slots */
-                if (sv_cells[j].state != CELL_FREE && holds(&sv_cells[j], (uint32_t)obj)) {
+                if (sv_cell(j)->state != CELL_FREE && holds(sv_cell(j), (uint32_t)obj)) {
                     r.open_by |= (uint64_t)1 << j;
                 }
             }

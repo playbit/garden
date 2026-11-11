@@ -22,7 +22,11 @@ uint64_t sv_now_ns(void);
 uint64_t sv_wall_ns(void);
 /* When the cells started running: the wall clock in every cell's summary. */
 extern uint64_t sv_start_ns;
-/* Every cell, for delivery: a send looks for the holder that is waiting. */
+/* Every cell's slot, and how many are in use: slots 0 to sv_cell_count - 1
+ * hold a cell, held one or are kept free for one (the places under init,
+ * sv/main.c), and the rest were never used. The table is read
+ * and written through sv_cell and sv_cell_slot alone, under the lock, so
+ * that what it is made of is these two functions' to know. */
 extern struct cell sv_cells[];
 extern uint32_t    sv_cell_count;
 /* fd joins the main thread's wait (sv/main.c), reported by its own number. */
@@ -120,18 +124,45 @@ void sv_lock(void);
 void sv_unlock(void);
 int  sv_locked(void);
 /* The calling thread's number: 0 for the main thread, 1 + the cell's index
- * for a cell's thread, 1 + SYS_CELLS_MAX for the flush thread (TPIDR_EL0,
- * set at clone). */
+ * for a cell's thread, SV_THREAD_FLUSH for the flush thread (TPIDR_EL0,
+ * set at clone). The flush thread's is no cell's however many cells there
+ * are, an index being 32 bits; and one more than it, which is what the
+ * lock keeps of its holder (sv/main.c), is not 0, the lock's word for
+ * free. */
+#define SV_THREAD_FLUSH (SYS_U64(1) << 63)
 uint64_t sv_thread(void);
 /* Under the lock, by the thread that took a cell out of CELL_RUNNABLE, and
  * by the flush thread when a flush has ended: when no cell can run, the
  * run is over (every cell exited), a flush is due or in flight (the one
  * due begins now; its event may be what a waiter waits for, and the flush
  * thread looks again), or every live cell waits for a message nobody can
- * send, a deadlock, and sv says so (docs/m3.md 2). */
+ * send, a deadlock, and sv says so (docs/m3.md 2). Called at every WAIT
+ * that parks: whether a cell can run is a count sv_cell_state_set keeps,
+ * not a walk of the table. */
 void sv_cell_stopped(void);
+/* c's state becomes state: the one place a cell's state is written, so
+ * that the cells in CELL_RUNNABLE and in CELL_WAITING are counted
+ * (sv_cell_stopped). Under the lock. */
+void sv_cell_state_set(struct cell* c, enum cell_state state);
 
 #define SV_EXIT_CELL_DEAD 1
 #define SV_EXIT_SV_ERROR  2
+
+/* The slot i, which is in use: one of the first sv_cell_count. */
+static inline struct cell* sv_cell(uint64_t i) {
+    if (i >= sv_cell_count) {
+        sv_die("bug: a cell's slot named that is not in use");
+    }
+    return &sv_cells[i];
+}
+
+/* The slot i of the table, in use or about to be: for the code that makes
+ * a slot, at boot and at a start into the next one never used. */
+static inline struct cell* sv_cell_slot(uint64_t i) {
+    if (i >= SYS_CELLS_MAX) {
+        sv_die("bug: a cell's slot named past the table");
+    }
+    return &sv_cells[i];
+}
 
 #endif /* SV_SV_H */

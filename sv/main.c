@@ -327,7 +327,10 @@ static void sv_holds(uint32_t endpoint) {
  * makes for it, or none for object UINT32_MAX (docs/mailbox.md 5): no
  * sender, never pending. sv's Channels hold 16 and init's boot messages
  * are at most 16 (DISPLAY, INPUT twice, SYSTEM, AGENT, PEER, GPU_RING, GPU,
- * WORDS and an IMAGE for each of seven cells), so a full queue is a bug. */
+ * WORDS and an IMAGE for each of SYS_BOOT_IMAGES_MAX cells), so a full
+ * queue is a bug. */
+_Static_assert(
+    9 + SYS_BOOT_IMAGES_MAX <= SYS_CHANNEL_DEPTH, "init's boot messages fit its boot queue");
 static void sv_send(
     uint32_t endpoint, const struct sys_boot_message* m, uint32_t object, uint32_t rights) {
     struct msg_cap cap = { .object = object, .rights = rights };
@@ -512,6 +515,65 @@ static void give_init(
     print_str(SV_STDERR, " is init: every root capability\n");
 }
 
+/* ---- The cells' states, counted ----------------------------------------- */
+
+/* How many cells are in CELL_RUNNABLE and how many in CELL_WAITING, under
+ * the lock: what sv_cell_stopped asks at every WAIT that parks, two reads
+ * where it walked the table. Every write of a cell's state is
+ * sv_cell_state_set's. A slot never used is zeroed, which is CELL_FREE,
+ * and is counted as neither. */
+static uint32_t cells_runnable;
+static uint32_t cells_waiting;
+
+/* The count state is kept in, or NULL for a state that is not counted. */
+static uint32_t* state_count(enum cell_state state) {
+    switch (state) {
+        case CELL_RUNNABLE: return &cells_runnable;
+        case CELL_WAITING:  return &cells_waiting;
+        case CELL_DONE:
+        case CELL_FREE:     return NULL;
+    }
+    sv_die("bug: a cell in no state");
+}
+
+void sv_cell_state_set(struct cell* c, enum cell_state state) {
+    if (!sv_locked()) {
+        sv_die("bug: a cell's state written without the lock");
+    }
+    uint32_t* from = state_count(c->state);
+    uint32_t* to = state_count(state);
+    if (from != NULL) {
+        if (*from == 0) {
+            sv_die("bug: a cell leaves a state that no cell is counted in");
+        }
+        (*from)--;
+    }
+    if (to != NULL) {
+        (*to)++;
+    }
+    c->state = state;
+}
+
+/* The two counts against the table's: a state written around
+ * sv_cell_state_set ends sv here with a message, where it would have been
+ * a deadlock reported wrongly, or one that was not reported. A walk of
+ * every slot, so only where a cell ends and where the run does. */
+static void cells_count_check(void) {
+    uint32_t runnable = 0;
+    uint32_t waiting = 0;
+    for (uint32_t i = 0; i < sv_cell_count; i++) { /* Bound: the slots */
+        switch (sv_cell(i)->state) {
+            case CELL_RUNNABLE: runnable++; break;
+            case CELL_WAITING:  waiting++; break;
+            case CELL_DONE:
+            case CELL_FREE:     break;
+        }
+    }
+    if (runnable != cells_runnable || waiting != cells_waiting) {
+        sv_die("bug: the cells counted runnable and waiting are not the table's");
+    }
+}
+
 /* Is c a cell that runs or waits? NULL and a slot that is done or free
  * are not. */
 static int cell_live(const struct cell* c) {
@@ -545,14 +607,17 @@ static uint8_t reserved[SYS_CELLS_MAX];
 
 static struct cell* free_slot(void) {
     for (uint32_t i = 0; i < sv_cell_count; i++) { /* a slot a cell left */
-        if (sv_cells[i].state == CELL_FREE && !reserved[i]) {
-            return &sv_cells[i];
+        if (sv_cell(i)->state == CELL_FREE && !reserved[i]) {
+            return sv_cell(i);
         }
     }
     if (sv_cell_count == SYS_CELLS_MAX) {
         return NULL;
     }
-    struct cell* c = &sv_cells[sv_cell_count];
+    struct cell* c = sv_cell_slot(sv_cell_count);
+    if (c->state != CELL_FREE) {
+        sv_die("bug: a slot never used that is not free");
+    }
     memset(c, 0, sizeof *c); /* a slot never used */
     c->index = sv_cell_count;
     return c;
@@ -562,12 +627,15 @@ static struct cell* free_slot(void) {
  * used; NULL otherwise. */
 static struct cell* named_slot(uint64_t index) {
     if (index < sv_cell_count) {
-        return sv_cells[index].state == CELL_FREE ? &sv_cells[index] : NULL;
+        return sv_cell(index)->state == CELL_FREE ? sv_cell(index) : NULL;
     }
     if (index != sv_cell_count || index >= SYS_CELLS_MAX) {
         return NULL;
     }
-    struct cell* c = &sv_cells[index];
+    struct cell* c = sv_cell_slot(index);
+    if (c->state != CELL_FREE) {
+        sv_die("bug: a slot never used that is not free");
+    }
     memset(c, 0, sizeof *c);
     c->index = (uint32_t)index;
     return c;
@@ -577,7 +645,10 @@ static struct cell* named_slot(uint64_t index) {
  * woken. A new thread gets its policy here, not from the cell that started
  * it: a thread inherits the policy of the one that makes it. */
 static void slot_run(struct cell* c) {
-    if (c == &sv_cells[sv_cell_count]) {
+    if (c != sv_cell_slot(c->index) || c->index > sv_cell_count) {
+        sv_die("bug: a cell to run that is not in its slot, or past the next one");
+    }
+    if (c->index == sv_cell_count) { /* the next never used (free_slot, named_slot) */
         sv_cell_count++;
     }
     if (c->has_thread) {
@@ -588,15 +659,25 @@ static void slot_run(struct cell* c) {
     }
 }
 
-/* "started by cell N" or "spawned by cell N": what, 16 bytes, and the
- * index, one digit while SYS_CELLS_MAX is 8. */
+/* "started by cell N" or "spawned by cell N": what, 16 bytes, the index in
+ * decimal, at most ten digits, and the NUL: 27 bytes of the 32. */
 static void by_cell(char by[32], const char* what, uint32_t index) {
-    _Static_assert(SYS_CELLS_MAX <= 10, "a cell's index is one digit");
+    _Static_assert(16 + 10 + 1 <= 32, "what, the digits of any index and the NUL fit by");
     for (uint32_t i = 0; i < 16; i++) {
         by[i] = what[i];
     }
-    by[16] = (char)('0' + index);
-    by[17] = 0;
+    char     digits[10];
+    uint32_t d = sizeof digits;
+    uint32_t v = index;
+    do { /* Bound: ten digits, a uint32_t's */
+        digits[--d] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v != 0);
+    uint32_t n = 16;
+    while (d < sizeof digits) { /* Bound: the digits */
+        by[n++] = digits[d++];
+    }
+    by[n] = 0;
 }
 
 int64_t sv_cell_start(
@@ -626,7 +707,7 @@ int64_t sv_cell_start(
     by_cell(by, "started by cell ", parent->index);
     r = cell_prepare(c, c->index, image_object, a->size, a->name, by);
     if (r < 0) {
-        c->state = CELL_FREE; /* as it was, or free from the start */
+        sv_cell_state_set(c, CELL_FREE); /* as it was, or free from the start */
         return r;
     }
     memcpy(c->heap_name, c->name, sizeof c->heap_name);
@@ -726,7 +807,7 @@ int64_t sv_cell_stop(uint64_t index) {
     if (index >= sv_cell_count) {
         return SYS_E_INVALID;
     }
-    struct cell* c = &sv_cells[index];
+    struct cell* c = sv_cell(index);
     if ((c->state != CELL_RUNNABLE && c->state != CELL_WAITING) || c->stopping || c == sv_init_cell)
     {
         return SYS_E_INVALID; /* init's end is the run's; init refuses its roles' stops */
@@ -740,7 +821,7 @@ int64_t sv_cell_stop(uint64_t index) {
          * asleep but lent to the cell this one woke (docs/m3.md 2) is
          * kicked out of that cell's vCPU instead, which cell_wake does,
          * and that cell runs on, on its own thread. */
-        c->state = CELL_RUNNABLE;
+        sv_cell_state_set(c, CELL_RUNNABLE);
         cell_wake(c);
     } else {
         /* In KVM_RUN or about to enter it: out with EINTR, on its own
@@ -815,7 +896,7 @@ static void init_ended(int64_t code) {
         root_init_ended(code);
     }
     for (uint32_t i = 0; i < sv_cell_count; i++) {
-        if (&sv_cells[i] != sv_init_cell && cell_live(&sv_cells[i])) {
+        if (sv_cell(i) != sv_init_cell && cell_live(sv_cell(i))) {
             reports();
             print_str(SV_STDERR, "sv: init ended: the run ends\n");
             sv_exit(code == 0 ? 0 : SV_EXIT_CELL_DEAD);
@@ -824,6 +905,7 @@ static void init_ended(int64_t code) {
 }
 
 void sv_cell_exited(struct cell* c, int64_t code, uint32_t fault) {
+    cells_count_check(); /* a cell's end: once a cell, not on the path of a message */
     if (c == sv_replicator_cell) {
         sv_replicator_cell = NULL; /* the mark goes with the cell */
     }
@@ -909,7 +991,7 @@ static void main_thread_priority(void) {
  * cell has CELL_TX_FLUSH here: the flush before this one has ended. */
 static void flush_took(void) {
     for (uint32_t i = 0; i < sv_cell_count; i++) {
-        struct cell* c = &sv_cells[i];
+        struct cell* c = sv_cell(i);
         if (c->tx_unflushed == CELL_TX_NEXT) {
             c->tx_unflushed = CELL_TX_FLUSH;
         } else if (c->tx_unflushed != 0) {
@@ -925,7 +1007,7 @@ static void flush_took(void) {
  * hears of that at the end of the next one. */
 static void flush_ended(uint64_t generation, uint32_t which) {
     for (uint32_t i = 0; i < sv_cell_count; i++) {
-        struct cell* c = &sv_cells[i];
+        struct cell* c = sv_cell(i);
         if ((c->tx_unflushed & which) != 0) {
             c->tx_unflushed &= ~which;
             cell_committed(c, generation);
@@ -1009,8 +1091,8 @@ static void flush_thread_entry(void* arg) {
 }
 
 /* The flush thread's stack: its deepest path is store_flush_write, whose
- * buffers are static. Its number, for the lock's owner, is the one after
- * the cells'. */
+ * buffers are static. Its number, for the lock's owner, is SV_THREAD_FLUSH,
+ * which no cell's thread has (sv/sv.h). */
 #define FLUSH_STACK_SIZE 65536
 static uint8_t flush_stack[FLUSH_STACK_SIZE] __attribute__((aligned(16)));
 
@@ -1018,7 +1100,7 @@ static void flush_thread_start(void) {
     uint64_t flags = LINUX_CLONE_VM | LINUX_CLONE_FS | LINUX_CLONE_FILES | LINUX_CLONE_SIGHAND
                    | LINUX_CLONE_THREAD | LINUX_CLONE_SYSVSEM | LINUX_CLONE_SETTLS;
     if (linux_clone_thread(
-            flags, flush_stack + FLUSH_STACK_SIZE, 1 + SYS_CELLS_MAX, flush_thread_entry, NULL)
+            flags, flush_stack + FLUSH_STACK_SIZE, SV_THREAD_FLUSH, flush_thread_entry, NULL)
         < 0)
     {
         sv_die("clone failed");
@@ -1076,29 +1158,28 @@ _Noreturn void sv_halt(int again) {
     sv_exit(0);
 }
 
+/* The run's code once every cell has exited: the first that is not 0, in
+ * the slots' order, or 0. A slot keeps its last cell's code until the
+ * next. */
+static int64_t first_exit_code(void) {
+    for (uint32_t i = 0; i < sv_cell_count; i++) { /* Bound: the slots, once a run */
+        if (sv_cell(i)->exit_code != 0) {
+            return sv_cell(i)->exit_code;
+        }
+    }
+    return 0;
+}
+
 void sv_cell_stopped(void) {
     if (!sv_locked()) {
         sv_die("bug: a cell stopped without the lock");
     }
-    uint32_t runnable = 0;
-    uint32_t waiting = 0;
-    int64_t  code = 0;
-    for (uint32_t i = 0; i < sv_cell_count; i++) {
-        switch (sv_cells[i].state) {
-            case CELL_RUNNABLE: runnable++; break;
-            case CELL_WAITING:  waiting++; break;
-            case CELL_DONE:
-            case CELL_FREE:     /* a slot keeps its last cell's code until the next */
-                if (code == 0) {
-                    code = sv_cells[i].exit_code;
-                }
-                break;
-        }
-    }
-    if (runnable != 0) {
+    if (cells_runnable != 0) {
         return;
     }
-    if (waiting == 0) {
+    if (cells_waiting == 0) {
+        cells_count_check();
+        int64_t code = first_exit_code();
         reports();
         print_str(SV_STDERR, "sv: all cells exited\n");
         /* Flushed here: the code is a cell's own, and one that happens to
@@ -1126,17 +1207,19 @@ void sv_cell_stopped(void) {
                    transit: the agent's records or another Garden's bytes may
                    still be taken (docs/m6.md 2, docs/kvts.md 5) */
     }
+    cells_count_check();
     print_str(SV_STDERR, "sv: deadlock: every live cell is waiting and no message is pending\n");
     for (uint32_t i = 0; i < sv_cell_count; i++) {
-        if (sv_cells[i].state != CELL_WAITING) {
+        const struct cell* c = sv_cell(i);
+        if (c->state != CELL_WAITING) {
             continue;
         }
         print_str(SV_STDERR, "  cell ");
         print_u64(SV_STDERR, i);
         print_str(SV_STDERR, " (");
-        print_str(SV_STDERR, sv_cells[i].path);
+        print_str(SV_STDERR, c->path);
         print_str(SV_STDERR, "): exits=");
-        print_u64(SV_STDERR, sv_cells[i].exit_count);
+        print_u64(SV_STDERR, c->exit_count);
         print_str(SV_STDERR, "\n");
     }
     sv_exit(SV_EXIT_CELL_DEAD);
@@ -1182,12 +1265,13 @@ static uint64_t first_cell(const char** envp, uint64_t argc) {
  * and RECV. */
 static void boot_bare(const char** argv, uint64_t fork_cell, uint64_t snapshot_cell) {
     for (uint32_t i = 0; i < sv_cell_count; i++) {
-        cell_create(&sv_cells[i], i, argv[1 + i]);
-        space_heap(&sv_cells[i], argv[1 + i], fork_cell == i);
-        space_default_store(&sv_cells[i], argv[1 + i], fork_cell == i);
+        struct cell* c = sv_cell_slot(i);
+        cell_create(c, i, argv[1 + i]);
+        space_heap(c, argv[1 + i], fork_cell == i);
+        space_default_store(c, argv[1 + i], fork_cell == i);
         if (snapshot_cell == i) {
-            sv_cells[i].snapshot = 1;
-            space_snapshot_check(&sv_cells[i]);
+            c->snapshot = 1;
+            space_snapshot_check(c);
         }
     }
     if (sv_cell_count < 2) {
@@ -1199,33 +1283,49 @@ static void boot_bare(const char** argv, uint64_t fork_cell, uint64_t snapshot_c
     uint32_t e0;
     uint32_t e1;
     object_create_channel(SYS_CHANNEL_DEPTH, &e0, &e1);
-    int64_t h0 = cell_cap_give(&sv_cells[0], e0, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
-    int64_t h1 = cell_cap_give(&sv_cells[1], e1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    int64_t h0 = cell_cap_give(sv_cell(0), e0, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    int64_t h1 = cell_cap_give(sv_cell(1), e1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
     if (h0 < 0 || h1 < 0) {
         sv_die("no room for the boot channel capabilities");
     }
-    cell_set_boot_cap(&sv_cells[0], h0);
-    cell_set_boot_cap(&sv_cells[1], h1);
+    cell_set_boot_cap(sv_cell(0), h0);
+    cell_set_boot_cap(sv_cell(1), h1);
     print_str(SV_STDERR, "sv: boot channel: cell 0 holds endpoint 0, cell 1 holds endpoint 1\n");
 }
 
-/* The form with init: init in the last slot, every slot below it free, and
- * init's boot messages. The last slot, so that the line's other images run
- * in the slots of their places and a load at run time takes the lowest
- * free one after them, as both did when sv started the cells itself: an
- * index typed or printed before init is the same index with it. */
+/* Init's slot, in a test run and in a boot from the boot space: the one
+ * above the most images a line has beside init's, so that the line's other
+ * images run in the slots of their places and a load at run time takes the
+ * lowest free one after them, as both did when sv started the cells
+ * itself: an index typed or printed before init is the same index with it.
+ * A number of its own, not the table's last: the table may grow, and
+ * init's slot stays where every line and every transcript has it. While
+ * the table holds 8 the two are one. */
+#define SV_INIT_SLOT SYS_BOOT_IMAGES_MAX
+_Static_assert(SV_INIT_SLOT == SYS_CELLS_MAX - 1, "init's slot is the table's last");
+/* The most images on a line: SYS_BOOT_IMAGES_MAX and init's, or without
+ * init one for every slot up to the one init would have. */
+#define SV_LINE_IMAGES_MAX (SV_INIT_SLOT + 1)
+
+/* The form with init: init in its slot, every slot below it free, and
+ * init's boot messages. */
 static void boot_first(const char** envp, uint64_t argc, const char** argv, uint32_t first) {
     uint32_t images = sv_cell_count - 1; /* the line's, without init's */
-    sv_cell_count = SYS_CELLS_MAX;
-    for (uint32_t i = 0; i < SYS_CELLS_MAX - 1; i++) {
-        struct cell* c = &sv_cells[i];
-        memset(c, 0, sizeof *c);
+    if (images > SYS_BOOT_IMAGES_MAX) {
+        sv_die("bug: a line with more images than init is given");
+    }
+    sv_cell_count = SV_INIT_SLOT + 1;
+    for (uint32_t i = 0; i < SV_INIT_SLOT; i++) {
+        struct cell* c = sv_cell_slot(i);
+        if (c->state != CELL_FREE) { /* zeroing it would write its state past the counts */
+            sv_die("bug: a slot at boot that is not free");
+        }
+        memset(c, 0, sizeof *c); /* CELL_FREE, which is 0 */
         c->index = i;
-        c->state = CELL_FREE;
         reserved[i] = i < images; /* the line's images are at places 0 to images - 1 */
     }
-    struct cell* init = &sv_cells[SYS_CELLS_MAX - 1];
-    cell_create(init, SYS_CELLS_MAX - 1, argv[1 + first]);
+    struct cell* init = sv_cell_slot(SV_INIT_SLOT);
+    cell_create(init, SV_INIT_SLOT, argv[1 + first]);
     space_heap(init, argv[1 + first], 0);
     space_default_store(init, argv[1 + first], 0);
     give_init(
@@ -1244,21 +1344,23 @@ static void boot_first(const char** envp, uint64_t argc, const char** argv, uint
  * cache that run filled. */
 static const char root_init_name[] = "/garden/_build/apps/init.bin";
 
-/* A boot from the boot space: init from the slot's image in the last slot,
+/* A boot from the boot space: init from the slot's image in its slot,
  * every slot below it free, and on its boot endpoint the root capabilities,
  * the ports that are open, the boot space and the root's line, which init
  * wires the roles from (docs/source.md 9). */
 static void boot_root_cells(const char** envp) {
     int agent = port_open(PORT_AGENT); /* init refuses a gateway without it */
     int peer = port_open(PORT_PEER);   /* and a replicator without this */
-    sv_cell_count = SYS_CELLS_MAX;
-    for (uint32_t i = 0; i < SYS_CELLS_MAX; i++) {
-        struct cell* c = &sv_cells[i];
-        memset(c, 0, sizeof *c);
+    sv_cell_count = SV_INIT_SLOT + 1;
+    for (uint32_t i = 0; i <= SV_INIT_SLOT; i++) {
+        struct cell* c = sv_cell_slot(i);
+        if (c->state != CELL_FREE) { /* zeroing it would write its state past the counts */
+            sv_die("bug: a slot at boot that is not free");
+        }
+        memset(c, 0, sizeof *c); /* CELL_FREE, which is 0 */
         c->index = i;
-        c->state = CELL_FREE;
     }
-    struct cell*             init = &sv_cells[SYS_CELLS_MAX - 1];
+    struct cell*             init = sv_cell_slot(SV_INIT_SLOT);
     char                     by[48] = "from slot ";
     static const char* const names[SYS_BOOT_SLOTS] = { "current", "good", "trial" };
     const char*              name = names[boot_root_slot()];
@@ -1267,7 +1369,7 @@ static void boot_root_cells(const char** envp) {
     }
     uint64_t size;
     uint32_t image = boot_root_init(&size);
-    if (cell_prepare(init, SYS_CELLS_MAX - 1, image, size, root_init_name, by) < 0) {
+    if (cell_prepare(init, SV_INIT_SLOT, image, size, root_init_name, by) < 0) {
         sv_die("the root's init does not fit a cell");
     }
     memcpy(init->heap_name, init->name, sizeof init->heap_name);
@@ -1398,8 +1500,8 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     if (!is_init) {
         sv_die("no store: a cell's heap needs the Garden image's disk (docs/m2.md 1)");
     }
-    if (argc - 1 > SYS_CELLS_MAX) {
-        sv_die("more images than SYS_CELLS_MAX");
+    if (argc - 1 > SV_LINE_IMAGES_MAX) {
+        sv_die("more images than a line has: SYS_BOOT_IMAGES_MAX and init, or one more without");
     }
     if (objects_init() < 0) {
         sv_exit(SV_EXIT_SV_ERROR);
@@ -1417,8 +1519,8 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
 
     /* No thread runs a cell before every thread exists. */
     for (uint32_t i = 0; i < sv_cell_count; i++) {
-        if (sv_cells[i].state != CELL_FREE) {
-            cell_thread_start(&sv_cells[i]);
+        if (sv_cell(i)->state != CELL_FREE) {
+            cell_thread_start(sv_cell(i));
         }
     }
     flush_thread_start(); /* on the default policy, as the cells' threads: before the main's */
