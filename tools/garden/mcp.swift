@@ -185,7 +185,7 @@ let tools: [Tool] = [
              + "a line per step and the compiler's and the linker's lines when they have any; a build that failed is an "
              + "error result with them. Then garden_load the image, which is read from _build/apps on the Mac: no reboot. "
              + "What the image needs of cell/, lib/ or lang/ and changed since it was built is rebuilt first, the store's "
-             + "tests or the compiler and its tests with it, twenty seconds once for the compiler; every other image waits "
+             + "tests or the compiler and its tests with it, fourteen seconds once for the compiler; every other image waits "
              + "for the whole build, make.",
          properties: ["app": prop("string", "apps/<name>.c, a C source relative to the repository, or apps.<name>.main, a program of src/")],
          required: ["app"], readOnly: false),

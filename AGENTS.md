@@ -325,7 +325,7 @@ anywhere: no packages, no init system, no shell inside the image.
   `garden mcp`. An image with no source is an error. What the image
   needs of `cell/`, `lib/` or `lang/` and changed since it was built is
   rebuilt first, the store's tests or the compiler and its tests with
-  it, twenty seconds once for the compiler; the other images wait for
+  it, fourteen seconds once for the compiler; the other images wait for
   the whole build. An image in the language is made from the whole of
   `src/`, since a file added anywhere between a name and the root can
   change what the name means: a change under `src/` runs `lang` for the
@@ -720,8 +720,9 @@ anywhere: no packages, no init system, no shell inside the image.
   numbers. Record them per section 2.5, naming the Garden image as the host
   and the kernel's page size (4 KiB on the Mac; the Pi uses 16 KiB).
 - **The store's test:** `make` builds `_build/kvtest` from `lib/kv.c`
-  and `lib/test/kv_test.c` with the host clang under ASan and UBSan and
-  runs it on every build: the model test of docs/kv.md 6, eight seeds of
+  and `lib/test/kv_test.c` with the host clang, on a Mac its own
+  (section 5), under ASan and UBSan and runs it on every build: the
+  model test of docs/kv.md 6, eight seeds of
   2,000 operations each against a sorted array, with readers across
   writes, savepoints, forks, compactions and crash copies; and
   `_build/kvttest` from `lib/kvt.c` and `lib/test/kvt_test.c` the same
@@ -850,9 +851,16 @@ can read in one sitting to a dependency.
     few names it lacks (the tree's `include/uapi` is on `HOSTCFLAGS` for
     it), plus four host-only defines explained in the script. No patch to
     the kernel.
+  - For the app language's compiler and the store's tests (`Makefile`):
+    the `clang` that `xcrun` finds, Xcode's or the Xcode Command Line
+    Tools', with its ASan and UBSan runtimes. Homebrew LLVM's clang
+    builds everything that runs in the VM and could build these too, but
+    a program under its ASan runtime takes 40 to 50 ms longer to start
+    and end on a Mac with Apple silicon, and a build runs the compiler
+    450 times (docs/measurements/host-asan-start.md).
   - For the VZ runner and `garden` (`Makefile`): `swiftc`, `codesign` and,
-    for the runner's one C file and its two C++ files, `clang` and `clang++`
-    from the Xcode Command Line Tools; and `curl` and `shasum` from macOS,
+    for the runner's one C file and its two C++ files, that `clang` and
+    its `clang++`; and `curl` and `shasum` from macOS,
     with the network once, for the Dawn package the runner links: 2.9 MB
     from the address in `deps/dawn/package`, checked against the SHA-256
     beside it, unpacked under `_build/deps/` (docs/m7.md 2).

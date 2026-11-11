@@ -105,5 +105,6 @@ is over boots. The entry has the method and the spread.
 | `sv`'s first instruction; every cell made | mean 23.0 ms; 35.1 ms | 2026-11-10 | [virtio-probe](virtio-probe.md) |
 | `garden boot` with a window, to the gateway's pong | 313 to 391 ms, mean 353 | 2026-11-10 | [virtio-probe](virtio-probe.md) |
 | the build of one app in C | 134 to 158 ms | 2026-11-09 | [m6-step-5-one-app-build](m6-step-5-one-app-build.md) |
-| the build of one app in the app language, a definition edited | 222 to 225 ms | 2026-11-10 | [l1-file-per-namespace](l1-file-per-namespace.md) |
-| the two hashes of a program, `lang hash`, of which the hashing itself | 69 to 72 ms, 20 to 143 µs | 2026-11-10 | [l2-hashes](l2-hashes.md) |
+| the build of one app in the app language, a definition edited | 166 to 167 ms | 2026-11-10 | [host-asan-start](host-asan-start.md) |
+| the compiler's tests, `lang/test.sh`, 433 runs of the compiler | 9.9 to 10.2 s | 2026-11-10 | [host-asan-start](host-asan-start.md) |
+| the two hashes of a program, `lang hash`, of which the hashing itself | 12.7 to 21.6 ms, median 13.9; 20 to 143 µs | 2026-11-10 | [host-asan-start](host-asan-start.md); the hashing, [l2-hashes](l2-hashes.md) |

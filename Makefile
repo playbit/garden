@@ -47,12 +47,22 @@ ifeq ($(wildcard $(LLVM_BIN)/clang),)
 $(error Makefile: $(LLVM_BIN)/clang not found (brew install llvm))
 endif
 CC := $(LLVM_BIN)/clang
+# The Mac tools and tests (HOST_FLAGS below) are built by the Mac's own
+# clang. ASan maps 20 TiB at a process's start, which the kernel makes and
+# frees as 164,000 map entries of 128 MiB unless the mapping asks for
+# VM_FLAGS_4GB_CHUNK. Apple's ASan runtime asks. LLVM's asks on x86_64
+# only, so a program Homebrew LLVM built pays 40 to 50 ms a run, and a
+# build runs lang 450 times (docs/measurements/host-asan-start.md).
+HOST_CC := xcrun clang
+HOST_CC_CHECK := xcrun -f clang >/dev/null || { echo "Makefile: xcrun finds no clang (xcode-select --install)" >&2; exit 1; }
 OBJCOPY := $(LLVM_BIN)/llvm-objcopy
 NM := $(LLVM_BIN)/llvm-nm
 READELF := $(LLVM_BIN)/llvm-readelf
 MACOS := 1
 else
 CC := clang
+HOST_CC := $(CC)
+HOST_CC_CHECK := true
 OBJCOPY := llvm-objcopy
 NM := llvm-nm
 READELF := llvm-readelf
@@ -71,7 +81,7 @@ CELL_TARGET := --target=aarch64-unknown-none-elf -march=armv8.2-a+fp16+dotprod+r
 SV_TARGET := --target=aarch64-linux-gnu
 CELL_FLAGS := $(CELL_TARGET) $(COMMON)
 SV_FLAGS := $(SV_TARGET) $(COMMON)
-# The Mac tools and tests: the host's libc, ASan and UBSan on.
+# The Mac tools and tests: the host's compiler and libc, ASan and UBSan on.
 HOST_FLAGS := -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I.
 
 # compile: the recipe of every object, $(1) its flags.
@@ -115,8 +125,9 @@ clean:
 # instructions, as in the store's tests below.
 _build/lang: $(sort $(wildcard lang/*.c)) lib/sha256.c $(wildcard lang/*.h) lib/sha256.h Makefile
 	@echo "build $@"
+	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)
-	@$(CC) $(HOST_FLAGS) -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
+	@$(HOST_CC) $(HOST_FLAGS) -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
 
 # The tests read the root namespace of src/, the prelude in src/prelude.g, and
 # nothing below it: a text sees no other namespace (lang/main.c).
@@ -142,8 +153,9 @@ _build/kvtstest: lib/kv.c lib/kvt.c lib/kvts.c lib/sha256.c lib/test/kvts_test.c
 _build/kvttest _build/kvtstest: HOST_FLAGS += -march=armv8.2-a+crypto
 $(LIB_TESTS): $(wildcard lib/*.h) Makefile
 	@echo "build $@"
+	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)
-	@$(CC) $(HOST_FLAGS) $(filter %.c,$^) -o $@
+	@$(HOST_CC) $(HOST_FLAGS) $(filter %.c,$^) -o $@
 
 $(LIB_TESTS_OK): %.ok: %
 	@echo "test $<"
@@ -194,7 +206,7 @@ $(C_APPS:%=_build/obj/apps/%.o): _build/obj/apps/%.o: apps/%.c Makefile
 # anywhere on the way can change it. So every program waits for the whole
 # tree, every file and every directory, and lang reads it whole. The C is
 # replaced only when it changed, behind a stamp: an edit in one app runs
-# lang for every app, tens of milliseconds each, and the C compiler and the
+# lang for every app, 13 ms each, and the C compiler and the
 # linker for the apps whose C changed. What make cannot take as a
 # prerequisite is left out: a path with a space, which it reads as two, or
 # a "%", which the rule's pattern replaces, and a link to nothing, an
