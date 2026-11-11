@@ -167,9 +167,12 @@ void names_build(struct checker* ck) {
     ck->root = 0;
     const struct unit* u = ck->u;
     for (uint32_t f = 0; f < u->file_count; f++) {
-        for (uint32_t n = u->files[f].defs; n != 0; n = u->nodes[n].next) {
+        for (uint32_t n = u->files[f].entries; n != 0; n = u->nodes[n].next) {
             const struct node* def = &u->nodes[n];
-            uint8_t            kind = D_NONE;
+            if (def->kind == N_FREE) {
+                continue; /* a comment names nothing */
+            }
+            uint8_t kind = D_NONE;
             switch (def->kind) {
                 case N_TYPE:    kind = D_TYPE; break;
                 case N_FN:      kind = D_FN; break;

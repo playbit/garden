@@ -51,8 +51,8 @@ cell/                 cell runtime linked into every app; cell/sys.h is the
 apps/<name>.c         apps, one source file each, each a flat binary image
 src/                  the source tree of the app language (docs/lang.md 2): a
                       file is a namespace: its comment, then its definitions
-                      in the order of their names; src/prelude.g, the
-                      root's, is the prelude
+                      in the order their author gave them; src/prelude.g,
+                      the root's, is the prelude
 src/apps/<name>.g     apps in the app language: the program apps.<name>.main,
                       compiled to C by lang build; the image is
                       _build/apps/<name>.g.bin
@@ -756,10 +756,12 @@ anywhere: no packages, no init system, no shell inside the image.
   src` lists the files that are not in their canonical form, every
   reference as short as still resolves, the namespace's comment at the
   top with an empty line after it, which is where an app says what it
-  is, and the definitions in the order of their names, an empty line
+  is, and the definitions in the order they were written, an empty line
   between two unless both are one line of one kind with no comment,
-  which `tools/format.sh` rewrites on every `make`, so a definition is written
-  anywhere in its file and its comment before it;
+  which `tools/format.sh` rewrites on every `make`, changing no order:
+  a definition is written next to what it works with, its comment
+  directly before it, and a comment between definitions that an empty
+  line ends is a heading for the definitions after it;
   `lang fmt src <name>` prints one definition's short form and `lang
   full src <name>` its full form, every reference as `@` and its full
   name. `lang hash src <name>` prints a definition's two hashes

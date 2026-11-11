@@ -61,12 +61,17 @@ statement boundaries with two-space indentation.
   or a search hit as in the whole unit, and no text needs escaping to be
   one.
   - A comment belongs to a definition: the one that follows it, the one it
-    is written inside, or the one whose `;` is on its line. Comments after
-    the last definition are the unit's: in a file of the tree, its
-    namespace's ("Namespaces and files").
-  - A definition has one comment and a namespace one, never several.
-    The comment is one text, and in the store a field of what it
-    belongs to. The text is Markdown by convention, so that a long
+    is written inside, or the one whose `;` is on its line. In a text,
+    comments after the last definition are the text's. In a file of the
+    tree a comment outside every definition that an empty line or the
+    file's end follows belongs to none: it is a free comment, the
+    namespace's own at the top and a heading elsewhere, unless it stands
+    directly under a comment beside a `;`, which it then goes on
+    ("Namespaces and files").
+  - A definition has one comment, never several, and a free comment is
+    one. The comment is one text, and in the store a field of what it
+    belongs to or an entry of its namespace. The text is Markdown by
+    convention, so that a long
     comment has paragraphs, headings and lists that a reader and a tool
     tell apart; the compiler does not read it. A line of it is what
     follows the `--` and the one space or tab that parts them, without
@@ -77,8 +82,8 @@ statement boundaries with two-space indentation.
   - The renderer prints the text above the definition, each line as `-- `
     and the line, and a text's own after the last definition. So a comment
     written beside a statement moves above its definition, and a blank
-    line between two comments is not part of the text: the paragraphs it
-    parted are printed as one.
+    line between two comments of one definition is not part of the text:
+    the paragraphs it parted are printed as one.
 - Names: one word where possible. The standard library's are.
 
 ### Types
@@ -177,30 +182,53 @@ namespace it is in; where it is stored says so.
   and a namespace of the root named `prelude` is refused. A type's variant constructors are names of the type's
   namespace. A file that does not end in `.g` is not the language's;
   one that does and is not a namespace's name before it is refused.
+- **A file's order is the author's.** A namespace is a list of
+  entries, its definitions and its free comments, and its file has them
+  in the order they were written. Functions that work together are
+  written together, a table of constants beside the function that reads
+  it. No order is imposed and none means anything to the compiler:
+  definitions resolve in any order, a program is emitted in the order
+  reached from its root ("A program", below), and the order is in no
+  definition's hash ("The two hashes"), so moving a definition within
+  its file rebuilds nothing. A new definition goes next to what it
+  works with.
+- **Free comments.** Between two definitions, before the first and
+  after the last, comment lines one after another that an empty line or
+  the file's end follows belong to no definition. Such a comment is an
+  entry of the namespace where it stands, and by convention it is about
+  the definitions after it, up to the next free comment: a heading.
+  Comment lines that a definition follows on the next line are that
+  definition's, as every comment before a definition is. A comment
+  inside a definition and one beside its `;` are the definition's
+  whatever follows them, and the comment lines directly under one
+  beside a `;` go on with it when an empty line or the file's end
+  follows them: one comment written over several lines. A comment is one run of lines: a
+  paragraph inside it ends with an empty comment line, `--`, not an
+  empty line.
 - **A namespace's comment.** A namespace has a comment as a definition
-  has, saying what it is for: an app's header is its namespace's. In
-  the file it is the comment lines at the top, one after another, ended
-  by an empty line; without the empty line they are the first
-  definition's comment, as every comment before a definition is that
-  definition's. Comment lines after the last definition are the
-  namespace's too. A comment is one run of lines: a paragraph inside it
-  ends with an empty comment line, `--`, not an empty line.
-- **A file's order.** A namespace is a comment and a set of names, so
-  its file has one form: the namespace's comment, the lines from the
-  top and then those from the end, and an empty line; then the
-  definitions by the bytes of their names, a shorter name before one it
-  begins, which puts the upper words, constants and types, before the
-  lower ones, each definition with the comments written before it. An
-  empty line parts two definitions that follow one another unless both
-  are of one kind, take a line each and have no comment: a table of
-  constants stays together, and a definition with a comment, one of
-  several lines, and a type beside a constant stand apart.
-  `tools/format.sh` puts a file in that form on every `make`, so a
-  definition is written anywhere in its file. An empty line means
-  something in one place, after the comment at the top; the formatter
-  writes the others and reads none of them. A text alone keeps the
-  order it was written in and its comments where they were, with no
-  empty line between its definitions.
+  has, saying what it is for: an app's header is its namespace's. It
+  is the free comment at the top of the file, before every definition
+  and every other free comment. A namespace with none whose file
+  begins with a heading says so with a lone `--` and an empty line, an
+  empty comment, since the first free comment at the top is always the
+  namespace's. The formatter removes an empty comment at the top that
+  no free comment follows, where it tells nothing apart, and writes one
+  it keeps as that one line.
+- **A file's form.** `tools/format.sh` puts a file in its canonical
+  form on every `make`, and changes no order. An empty line stands
+  before and after a free comment. An empty line parts two definitions
+  that follow one another unless both are of one kind, take a line each
+  and have no comment: a table of constants stays together, and a
+  definition with a comment, one of several lines, and a type beside a
+  constant stand apart. An empty line means something in one place,
+  directly after comment lines that stand outside every definition:
+  it parts them from the definition after it, so that they are a free
+  comment, or the end of the comment beside the `;` above them. The
+  formatter writes the others and reads none of them. So the file is a function
+  of the namespace, its entries in their order, and the namespace of
+  the file. A text alone keeps the order it was written in as well,
+  with every comment the definition's after it and no empty line
+  between its definitions.
 - **A namespace and a definition may not share a name** in one
   namespace (`E028 Namespace`), since `scene.put` must not be both a
   field of a value named `scene` and a definition of a namespace named
@@ -256,8 +284,8 @@ namespace it is in; where it is stored says so.
   read and what a file holds: every reference in the shortest form that
   resolves to its definition from where it stands, the locals in scope
   taken into account. `lang fmt src` lists the files that are not in
-  their canonical form, every reference short, the namespace's comment
-  first and the definitions in order; `lang fmt src src/apps/hello.g`, a file named as that list
+  their canonical form, every reference short and the empty lines where
+  "A file's form" puts them; `lang fmt src src/apps/hello.g`, a file named as that list
   names it, prints the file's, which is how `tools/format.sh` rewrites
   one; and `lang fmt src apps.hello.main` prints one definition's short
   form. The **full form**, `lang
@@ -283,7 +311,7 @@ namespace it is in; where it is stored says so.
   file.g` renders it with its names and its order as written. The
   compiler's tests and this document's examples are texts.
 - **Limits:** a name of 64 bytes, namespaces 8 deep and 4,096
-  definitions in a file (`E004 Limit`). The compiler reads the whole
+  definitions and free comments in a file (`E004 Limit`). The compiler reads the whole
   tree on every run and holds it as one unit: 1 MiB of text for now.
 
 ### The two hashes
@@ -341,7 +369,9 @@ hashed.
   structure have one code hash: `rec id int, w float` whatever the
   record and its fields are called. Renaming a function changes its
   code hash and those of what reaches it; so does renaming or moving a
-  global.
+  global. A definition moved within its file, and a free comment
+  written, changed or removed, change no hash of any definition: the
+  order and the free comments are the namespace's.
 - **A local that hides a definition does not reach it.** `let count =
   2;` beside a `global count` in sight is the local alone: the global
   is not the program's and its initializer does not run. Otherwise the

@@ -35,6 +35,10 @@ enum node_kind {
                   (N_ALIGN, N_SECTION), d = comments */
     N_PERSIST, /* tok = name, a = type (N_TNAME), b = block count (N_INT), d = comments */
     N_CONST,   /* tok = name (an upper word), a = type, b = value, d = comments */
+    /* A free comment: comment lines of a tree file that belong to no
+     * definition, an entry of the file where they stand (lang.md 2,
+     * "Namespaces and files"). */
+    N_FREE,    /* tok = its first line, a = its lines (N_COMMENT) */
     N_REC,     /* a = fields (N_PARAM, each with a type) */
     N_ENUM,    /* a = variants */
     N_VARIANT, /* tok = constructor, a = fields (N_PARAM, each with a type) */
@@ -111,13 +115,14 @@ struct node {
 #define PARSE_DEPTH_MAX 64u            /* nested expressions, blocks and types */
 
 /* The tree's limits (docs/source.md 4): a name of 64 bytes, a namespace
- * depth of 8 and 4,096 definitions a namespace, which is a file's.
+ * depth of 8 and 4,096 entries a namespace, the definitions and the free
+ * comments of its file.
  * NS_MAX keeps a namespace's index in a few bits and a lookup by scanning
  * cheap; a namespace has one file and the text is one more; PATHS_MAX
  * holds every file's path and every namespace's name. */
 #define NAME_MAX_BYTES 64u
 #define NS_DEPTH_MAX   8u
-#define NS_DEFS_MAX    4096u
+#define NS_ENTRIES_MAX 4096u
 #define NS_MAX         1024u
 #define FILES_MAX      (NS_MAX + 1u)
 #define PATHS_MAX      (1u << 21)
@@ -140,11 +145,9 @@ struct file {
     uint32_t src_off; /* its bytes in unit.src */
     uint32_t src_len;
     uint32_t tok_first; /* its tokens, the last a T_EOF */
-    uint32_t head;      /* a tree file's comments at its top, before an empty line: the
-                           namespace's comment (lang.md 2, "Namespaces and files") */
-    uint32_t defs;      /* its definitions, linked through next */
-    uint32_t tail;      /* the comments after the last definition: in a tree file the
-                           namespace's too */
+    uint32_t entries;   /* its definitions and, in a tree file, its free comments
+                           (N_FREE), in the order written, linked through next */
+    uint32_t tail;      /* a text's comments after its last definition */
     uint32_t errors;    /* the parser's */
 };
 
@@ -199,13 +202,12 @@ uint32_t chain_qualifier(struct unit* u, uint32_t chain);
 enum fmt_form { FMT_WRITTEN, FMT_SHORT, FMT_FULL };
 
 /* Renders one file canonically into u->out, from its start (lang.md 2,
- * "Syntax"): its definitions as written for FMT_WRITTEN, else the
- * namespace's comment and an empty line, then the definitions in the
- * order of their names' bytes, the one order a namespace's file has, an
- * empty line between two unless both are of one kind, a line each and
- * without a comment
- * (lang.md 2, "Namespaces and files"). Sets u->out_overflow when it does
- * not fit. */
+ * "Syntax"), its entries in the order written: a text's definitions one
+ * after another for FMT_WRITTEN; else a tree file's definitions and free
+ * comments, an empty line before and after a free comment and between two
+ * definitions unless both are of one kind, a line each and without a
+ * comment (lang.md 2, "Namespaces and files"). Sets u->out_overflow when
+ * it does not fit. */
 void fmt_file(struct unit* u, uint32_t file, enum fmt_form form);
 /* The same for one definition, def its node. */
 void fmt_one(struct unit* u, uint32_t def, enum fmt_form form);

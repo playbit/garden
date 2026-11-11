@@ -24,6 +24,7 @@ struct parser {
     int          nobrace;      /* a "{" ends the expression: for, while, match headers */
     int          failed;       /* the current definition failed; unwinding */
     int          fatal;        /* a limit was hit; the parse stops */
+    int          tree;         /* the file is one of the tree: it has free comments */
     uint32_t     pending_head; /* comments not yet owned by a definition */
     uint32_t     pending_tail;
     uint32_t     def_tail; /* the tail of the current definition's comments */
@@ -1395,6 +1396,31 @@ static int starts_def(uint8_t k) {
         || k == T_RAW;
 }
 
+/* The token after the run of comments that begins at i: comment lines one
+ * after another, none skipped. */
+static uint32_t run_end(const struct parser* p, uint32_t i) {
+    uint32_t end = i + 1;
+    /* Bound: the comment tokens of the file. */
+    while (kind_at(p, end) == T_COMMENT && tok_at(p, end)->line == tok_at(p, end - 1)->line + 1) {
+        end++;
+    }
+    return end;
+}
+
+/* Whether an empty line or the file's end follows the run that ends before
+ * end, and no definition on the next line. */
+static int run_ends_free(const struct parser* p, uint32_t end) {
+    return kind_at(p, end) == T_EOF || tok_at(p, end)->line != tok_at(p, end - 1)->line + 1;
+}
+
+/* Collects the comments from the cursor to end, a line each. */
+static void take_run(struct parser* p, uint32_t end) {
+    /* Bound: the lines of the run. */
+    while (p->pos < end && !p->fatal) {
+        collect_comments(p, tok_at(p, p->pos)->line);
+    }
+}
+
 static uint32_t parse_def(struct parser* p) {
     uint8_t  k = kind(p);
     uint32_t d = 0;
@@ -1444,13 +1470,22 @@ static uint32_t parse_def(struct parser* p) {
         return 0;
     }
     /* Decision: a comment on the line of the ";" is the definition's; the
-     * comments on the lines after it precede the next one. */
+     * comments on the lines after it are the caller's to place. */
     uint32_t line = tok_at(p, p->pos)->line;
     p->pos++;
+    uint32_t beside = p->pos;
     collect_comments(p, line);
+    /* In a file of the tree a comment beside the ";" goes on over the
+     * comment lines directly under it when an empty line or the file's
+     * end follows them: one comment written over several lines, not a
+     * free comment after the definition. */
+    if (p->tree && p->pos != beside && kind_at(p, p->pos) == T_COMMENT
+        && tok_at(p, p->pos)->line == line + 1 && run_ends_free(p, run_end(p, p->pos)))
+    {
+        take_run(p, run_end(p, p->pos));
+    }
     p->def = 0;
     p->stmt = 0;
-    collect_comments(p, 0);
     return d;
 }
 
@@ -1470,32 +1505,34 @@ static void recover(struct parser* p) {
     }
 }
 
-/* The namespace's comment in a file of the tree (lang.md 2, "Namespaces
- * and files"): the comment lines at the top, one per line with none
- * skipped, when an empty line ends them. Without the empty line they are
- * the first definition's, as every comment before a definition is; with
- * nothing after them they are the comments after the last definition,
- * which are the namespace's as well. */
-static void namespace_comment(struct parser* p, struct file* file) {
-    uint32_t end = p->pos;
-    /* Bound: one turn per comment token of the file. */
-    while (kind_at(p, end) == T_COMMENT
-           && (end == p->pos || tok_at(p, end)->line == tok_at(p, end - 1)->line + 1))
-    {
-        end++;
+/* The free comments at the cursor of a file of the tree (lang.md 2,
+ * "Namespaces and files"): comment lines one after another, none skipped,
+ * that an empty line or the file's end follows belong to no definition.
+ * Each such run is an entry of the file where it stands, appended to the
+ * list, and the first entry of a file, when it is one, is the namespace's
+ * comment. Lines that anything else follows on the next line are left at
+ * the cursor: they are the next definition's, as every comment before a
+ * definition is. Returns the entries made. */
+static uint32_t free_comments(struct parser* p, uint32_t* list, uint32_t* list_tail) {
+    uint32_t made = 0;
+    /* Bound: each turn takes at least one comment token of the file. */
+    while (kind(p) == T_COMMENT && !p->fatal) {
+        uint32_t end = run_end(p, p->pos);
+        if (!run_ends_free(p, end)) {
+            break;
+        }
+        uint32_t n = node(p, N_FREE, p->pos);
+        take_run(p, end);
+        if (n == 0) {
+            break;
+        }
+        p->u->nodes[n].a = p->pending_head;
+        p->pending_head = 0;
+        p->pending_tail = 0;
+        append(p, list, list_tail, n);
+        made++;
     }
-    if (end == p->pos || kind_at(p, end) == T_EOF
-        || tok_at(p, end)->line <= tok_at(p, end - 1)->line + 1)
-    {
-        return;
-    }
-    /* Bound: the lines counted above, a comment each. */
-    while (p->pos < end && !p->fatal) {
-        collect_comments(p, tok_at(p, p->pos)->line);
-    }
-    file->head = p->pending_head;
-    p->pending_head = 0;
-    p->pending_tail = 0;
+    return made;
 }
 
 uint32_t parse(struct unit* u) {
@@ -1518,15 +1555,14 @@ uint32_t parse(struct unit* u) {
         p.failed = 0;
         p.pending_head = 0;
         p.pending_tail = 0;
-        file->head = 0;
-        if (!(u->has_text && f == 0)) {
-            namespace_comment(&p, file);
-        }
-        collect_comments(&p, 0);
-        uint32_t defs = 0;
+        /* A text keeps every comment with the definition after it; a file
+         * of the tree has free comments as well. */
+        p.tree = !(u->has_text && f == 0);
+        uint32_t entries = 0;
         uint32_t tail = 0;
-        uint32_t count = 0;
-        while (kind(&p) != T_EOF && !p.fatal) {
+        uint32_t count = p.tree ? free_comments(&p, &entries, &tail) : 0;
+        collect_comments(&p, 0);
+        while (kind(&p) != T_EOF && !p.fatal && count <= NS_ENTRIES_MAX) {
             if (!starts_def(kind(&p))) {
                 unexpected(&p, "a definition");
                 recover(&p);
@@ -1537,18 +1573,22 @@ uint32_t parse(struct unit* u) {
                 recover(&p);
                 continue;
             }
-            if (count == NS_DEFS_MAX) {
-                /* a namespace's limit (docs/source.md 4), and what the
-                 * renderer's order of a file holds */
-                p.failed = 0;
-                report(&p, 4, "Limit", "more than %u definitions in one file", NS_DEFS_MAX);
-                p.fatal = 1;
-                break;
-            }
-            count++;
-            append(&p, &defs, &tail, d);
+            append(&p, &entries, &tail, d);
+            count += 1 + (p.tree ? free_comments(&p, &entries, &tail) : 0);
+            collect_comments(&p, 0);
         }
-        file->defs = defs;
+        if (count > NS_ENTRIES_MAX && !p.fatal) {
+            /* a namespace's limit (docs/source.md 4) */
+            p.failed = 0;
+            report(
+                &p,
+                4,
+                "Limit",
+                "more than %u definitions and free comments in one file",
+                NS_ENTRIES_MAX);
+            p.fatal = 1;
+        }
+        file->entries = entries;
         file->tail = p.pending_head;
         file->errors = p.errors - before;
     }

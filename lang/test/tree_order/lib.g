@@ -3,12 +3,16 @@
 --
 -- An empty comment line is a paragraph's end, not the comment's.
 
--- A second block before the first definition is that definition's: this
--- one goes where pick goes, in the order of the names' bytes.
+-- A second comment that an empty line ends is free as well: a heading for
+-- the definitions after it, kept where it was written.
+
+-- A comment a definition follows on the next line is that definition's.
 fn pick n int -> int = pick2 n;
 fn pick2 n int -> int = n - LIMIT;
+-- A free comment between two definitions stays between them.
 
--- An empty line elsewhere means nothing. Upper words come before lower ones.
 type Pair = rec a int, b int;
+
+
 const LIMIT int = 3;
--- A comment after the last definition is the namespace's too, and moves up.
+-- A comment after the last definition is free too, and stays at the end.

@@ -32,9 +32,9 @@ listfiles() {
     $(listfiles '*.c' '*.h')
 
 # The files of the source tree, src/, take their canonical form (docs/lang.md
-# 2, "Namespaces and files"): every reference short, the namespace's
-# comment at the top and the definitions in the order of their names. The
-# compiler lists the files that are not in
+# 2, "Namespaces and files"): every reference short and the empty lines
+# where the form puts them, the definitions in the order they were written.
+# The compiler lists the files that are not in
 # it, and each is rewritten from the compiler's rendering of it. The
 # compiler's tests and the editor syntax's test are left alone: their
 # shapes are the point.

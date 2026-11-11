@@ -131,21 +131,32 @@ flowchart TB
   definition: a file `<name>.image` in a namespace's directory holds
   the content hash of a program that is not written in the language
   (section 8).
-- **A file's order is the namespace's.** A namespace is a set of names
-  and the graph keeps its entries sorted by name (section 4), so a file
-  has its definitions in the order of their names' bytes, each with the
-  comments before it, and is a function of the namespace alone, the
-  empty lines that part its definitions included (docs/lang.md 2): the
-  mirror's round trip (section 7) needs no order stored, and two
-  Gardens write the same file. The order a person wrote them in is not
-  kept.
+- **A file's order is the namespace's.** A namespace is a list of
+  entries in the order their authors gave them, and the graph keeps
+  that order (section 4): code has groups, functions that work
+  together, and a reader should find them together. A file has its
+  definitions, each with the comments before it, and its free comments
+  in that order, and no other is imposed. The file is a function of the
+  namespace alone, the empty lines that part its entries included
+  (docs/lang.md 2), and the namespace of the file: the mirror's round
+  trip (section 7) holds, and two Gardens write the same file. The
+  order means nothing to the compiler and is in no definition's hash
+  (section 3), so moving a definition rebuilds nothing.
+- **A free comment** is comment lines outside every definition that
+  an empty line or the file's end follows (docs/lang.md 2 has the rule
+  whole): an entry of the namespace with no name, where it stands. By
+  convention it is about the definitions after it, up to the next free
+  comment: a heading.
 - **A namespace has a comment**, as a definition has: what the
-  namespace is for. In its file it is the comment lines at the top,
-  ended by an empty line, which is how it is told from the comment of
-  the first definition. Comment lines written after the last definition
-  are the namespace's too, and the formatter moves them up to the rest.
-  An app's header is its namespace's comment. A node has one comment,
-  its text Markdown by convention.
+  namespace is for. In its file it is the free comment at the top,
+  before every other entry; a file that begins with a heading and has
+  none writes a lone `--` and an empty line first. An app's header is
+  its namespace's comment. A definition has one comment, its text
+  Markdown by convention.
+- **Child namespaces and images have no place in the order.** Each is
+  a file of its own, which the parent's file does not mention, so the
+  graph keeps them by name, after the definitions. Section 12 asks
+  what would give them a place.
 - **A namespace and a definition may not share a name** in one
   namespace, since `scene.put` must not be both a field of a value named
   `scene` and a definition in a namespace named `scene`.
@@ -164,8 +175,8 @@ flowchart TB
   from a field of a local that has its namespace's name, and a root
   definition from a builtin of its name (docs/lang.md 2).
 - **A text is still a list of definitions.** The parser takes any number
-  of them; `put` takes several at once, a file of `src/` is what `put`
-  takes for its namespace, and the compiler's tests stay single files.
+  of them; `put` takes several at once, an import takes a file of
+  `src/` whole (section 7), and the compiler's tests stay single files.
 - **A program** is a function used as a root, named by its full name,
   and everything that function reaches: `lang build src
   apps.hello.main`. The compiler stays whole-program (docs/lang.md 1);
@@ -255,7 +266,7 @@ differ by the copy (section 12). Different code hashes promise nothing.
 flowchart LR
   R["ref: main, per replica"] --> K["commit<br/>root, parents, clock, author, message"]
   K --> P["parent commit"]
-  K --> N["namespace: the root<br/>name, kind, hash, sorted"]
+  K --> N["namespace: the root<br/>its comment, its entries in their order"]
   N --> N2["namespace: apps"]
   N2 --> N3["namespace: apps.clicker"]
   N3 --> D["definition: main<br/>the full form"]
@@ -272,10 +283,14 @@ Garden's without knowing what it is.
   Three kinds:
   - A **definition**: its full form. Its kind byte is 1, so that its
     hash is the definition's text hash (section 3).
-  - A **namespace**: its comment, then its entries sorted by name, each
-    a kind, a name and a hash. The hash is a definition's text hash, a child namespace's
-    hash, or for the kind `image` the content hash of an image
-    (section 8). One object per namespace, so an edit writes one
+  - A **namespace**: its comment; then its definitions and free
+    comments in their order, a definition as its name and its text
+    hash, a free comment as its text; then its child namespaces and
+    images sorted by name, each a kind, a name and a hash, a child
+    namespace's or for the kind `image` the content hash of an image
+    (section 8). The order is the list itself: no entry carries a
+    position, so two Gardens that hold the same source hold the same
+    object. One object per namespace, so an edit writes one
     definition and the namespaces above it, and two commits share
     everything they did not change.
   - A **commit**: the root namespace's hash, zero, one or two parents in
@@ -322,6 +337,20 @@ Garden's without knowing what it is.
 
   A namespace's comment is merged the same way, as one more thing the
   namespace holds.
+- **The order is merged as a list, after the names**, and never
+  conflicts. The definitions the merge above kept are the list's. Those
+  that neither side moved stay in the base's order. An entry, or a run
+  of entries, that one side added or moved stands where that side put
+  it: after the entry before it there, the run kept together. Where
+  both sides put entries after the same one, the side whose commit hash
+  is lower goes first; where both moved one entry, that side decides. A
+  free comment is the same entry on both sides when its text is, those
+  of one text matched in the order they stand, and one that a side
+  changed is that side's new one where the old one was. A wrong order
+  costs a reader a heading a line off and the checker nothing, so a
+  merge does not stop for it. The algorithm and its ties are the
+  step's note's to settle; what is fixed here is that the result is a
+  function of the two heads and their base.
 - **Then the result is checked.** Text hashes say who edited what; only
   the checker says whether the two sets of edits still fit together.
 - **A clean merge that checks makes an automatic commit:** the merged
@@ -352,10 +381,11 @@ does to the gateway today.
 |---|---|
 | `open ref` | a session on the ref's head |
 | `show name` | the definition in short form, in a session or at a commit |
-| `list namespace` | its entries: names, kinds, text hashes |
+| `list namespace` | its entries in their order: names, kinds, text hashes, and each free comment's text where it stands |
 | `find` | definitions by name, and those that refer to a name |
-| `put namespace text` | one or more definitions into the session; a text that does not parse changes nothing |
-| `delete name`, `move name name` | the entry removed or renamed; a move rewrites every definition that refers to it |
+| `put namespace text [after name]` | one or more definitions into the session, and the free comments of the text, the one at its top among them, as headings, in the text's order: a definition that exists is replaced where it stands, and what is new goes after the entry named, or at the end, together; a text that does not parse changes nothing |
+| `delete name`, `move name name` | the entry removed or renamed; a move rewrites every definition that refers to it, and one into another namespace puts the definition at that namespace's end |
+| `place name [after name]` | the definition moved within its namespace: after another, or to the top |
 | `check` | the session's namespace checked; the diagnostics of docs/lang.md 5 |
 | `commit message` | a commit of the session, refused unless it checks; the ref advanced or the merge of section 5 |
 | `abort` | the session dropped |
@@ -792,7 +822,11 @@ step:
    that reaches it and of no other.
 3. Two sessions that edit different definitions merge without a
    conflict; two that edit one definition differently conflict by name;
-   a clean merge that does not check is not committed.
+   a clean merge that does not check is not committed. Two that each
+   add three definitions at the end of one namespace merge with each
+   side's three together, in the same order on both Gardens, and one
+   that moves a definition the other edits merges to the edit in the
+   new place.
 4. Two Gardens linked by `garden link` that each commit to `main`
    end on one commit, the same on both.
 5. Every test recipe of AGENTS.md 4 that names a role runs through init
@@ -823,6 +857,16 @@ step:
 
 Open:
 
+- What would give a child namespace a place in its parent's order: a
+  line for it in the parent's file, which every namespace with children
+  would then need, with a file to hold it. Nothing reads such an order
+  yet.
+- How an operation changes or removes a free comment, puts something
+  directly after one, and sets a namespace's comment: a free comment
+  has no name. `put` adds them and an import sets a namespace's comment
+  and its whole list (section 7), but no operation edits either in
+  place. A `put` that replaces a namespace's comment, entries and order
+  with a whole text's may be all that is needed.
 - What a namespace's check demands of a definition no program reaches,
   a generic function above all.
 - Whether a failed check should print the function's code hash in place
@@ -863,13 +907,26 @@ Open:
    files of a directory with its name, so that code that is no app has
    a place and a namespace is read, written and reviewed as one text.
    The root's file is `prelude.g`. A namespace has a comment of its
-   own, at the top of its file. A definition and a namespace have one
-   comment each, its text Markdown by convention, over several comments
-   a node: the sections are in the text, and the graph and a merge keep
-   one field.
-3. **A file's definitions are in the order of their names**, over an
-   order of their own kept in the graph, which a merge over names has
-   no place for.
+   own, at the top of its file. A definition has one comment, its text
+   Markdown by convention, over several comments a node: the sections
+   are in the text, and the graph and a merge keep one field. A
+   namespace has free comments as well, entries between its
+   definitions that are headings by convention, over a group as a node
+   of the language: a group with no name has no identity a merge over
+   names can use, and the groups would need an order themselves.
+3. **A namespace's entries are in the order their authors gave them**,
+   over the order of their names: functions that work together belong
+   together, and a file sorted by name parts them. The formatter
+   imposes no order, since any it imposed, constants first, would part
+   a table from its reader. The order is kept as the list itself, over
+   a fractional index or a previous-sibling field on every entry: two
+   heads meet through a three-way merge with a base (section 5), never
+   as two writers of one key, so nothing has to converge without one;
+   a position on each entry would be state that no file shows, so that
+   two Gardens with one source hash apart and every import has to find
+   what moved anyway; and two runs put in one place would interleave.
+   Child namespaces stay in the order of their names until something
+   reads an order of theirs.
 4. **A name resolves in its own namespace, then the enclosing ones.**
 5. **The root gets a list of every root capability** and hands on what
    it chooses; the language has no capability types of its own.

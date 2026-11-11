@@ -162,7 +162,8 @@ parses a space a cell wrote. A note first, after the trial above.
 
 - **Builds:** a directory as the compiler's input (`lang build src
   apps.hello.main`); the resolution rule and qualified names; a file
-  per namespace, its definitions in the order of their names; the new
+  per namespace, its definitions and free comments in the order
+  written; the new
   refusal (a namespace and a definition of one name); the short and
   the full renderers. `apps/*.g` move to `src/apps/<name>.g`, the
   prelude to `src/prelude.g`. `make` and its one-app form build from there to the
@@ -207,9 +208,9 @@ parses a space a cell wrote. A note first, after the trial above.
   commits, refs, sessions, and the operations of docs/source.md 6 but
   `build`, on a store in a buffer that `lang` reads from and writes to a
   file. `lang` gains them as commands, with `import` and `export`.
-  `_build/graphtest`, the model test: random puts, deletes, moves and
-  commits against a map of names to texts, every old commit read back
-  equal to the model's copy of it.
+  `_build/graphtest`, the model test: random puts, deletes, moves,
+  places and commits against a list of names and texts, every old
+  commit read back equal to the model's copy of it, its order included.
 - **Observable:** acceptance 1: `make` runs the round trip on
   `src/` on every build, and fails the build when it does not hold.
 - **Measured:** the import of `src/`; a put and its check; the store's
@@ -220,13 +221,17 @@ parses a space a cell wrote. A note first, after the trial above.
 ### L4 Merge
 
 - **Builds:** the common ancestor by a bounded walk; the three-way
-  merge over namespaces; the automatic commit; the conflict session;
+  merge over namespaces; the merge of a namespace's order as a list
+  (docs/source.md 5); the automatic commit; the conflict session;
   `merge` as a command.
 - **Observable:** acceptance 3, in the model test: two sessions of
   random edits from one base; the merge one way and the other give one
   root; the conflicts are exactly the names both changed differently;
-  a merge whose result does not check commits nothing.
+  a merge whose result does not check commits nothing; a run that one
+  side added or moved is together in the result, and no order
+  conflicts.
 - **Measured:** a merge of two commits 10 and 1,000 definitions apart.
+- **The note settles:** the list merge's algorithm and its ties.
 
 ### L5 Programs as values and the app index
 

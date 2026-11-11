@@ -14,7 +14,8 @@
  *                                    own canonical form, one per line
  *   lang fmt src src/apps/hello.g    the canonical form of that file, named
  *                                    as the list names it: every reference
- *                                    short, the definitions in name order
+ *                                    short, the definitions in the order
+ *                                    written
  *   lang fmt src apps.hello.main     the short form of one definition
  *   lang full src apps.hello.main    its full form
  *   lang hash src apps.hello.main    its two hashes (lang/hash.c): one line,

@@ -17,20 +17,19 @@
  * definition's own name are written as they are in every form, so the "@"
  * is what tells a definition from a field of a local of its namespace's
  * name, and a root definition from a builtin of its name.
- * A file of the tree begins with its namespace's comment, the comments at
- * its top and those after its last definition, and an empty line; then its
- * definitions in the order of their names' bytes, each with the comments
- * before it, and an empty line between two unless both are of one kind,
- * a line each and without a comment: a namespace is a comment and a set of
- * names, and the source graph keeps no other order (docs/source.md 4), so the file is a function of
- * the namespace alone. A text alone keeps the order it was written in and its comments where they
- * were.
+ * A file of the tree keeps its entries in the order they were written:
+ * its definitions, each with the comments before it, and its free
+ * comments, which belong to no definition and the first of which, at the
+ * top, is the namespace's. An empty line stands before and after a free
+ * comment, and between two definitions unless both are of one kind, a line
+ * each and without a comment. The order is the namespace's, as the source
+ * graph keeps it (docs/source.md 4), so the file is a function of the
+ * namespace. A text alone keeps its order too, with no empty lines.
  *
  * Wrapping: a definition is rendered flat first; when the line passes 100
  * columns it is rendered again with F_WRAP, which breaks every block, match
  * and select directly inside it one item per line, and each item tries flat
  * in turn at its own indentation. */
-#include <stdlib.h>
 #include <string.h>
 #include "lang/ast.h"
 
@@ -687,29 +686,6 @@ static void fmt_begin(struct fmt* f, struct unit* u, enum fmt_form form) {
     u->out_overflow = 0;
 }
 
-/* qsort takes no argument for its order: the unit whose names it compares. */
-static const struct unit* order_unit;
-
-/* By the bytes of the names, a shorter name before one it begins; two of
- * one name, which the checker refuses, in the order written. */
-static int def_order(const void* a, const void* b) {
-    uint32_t          da = *(const uint32_t*)a;
-    uint32_t          db = *(const uint32_t*)b;
-    const struct tok* ta = &order_unit->toks[order_unit->nodes[da].tok];
-    const struct tok* tb = &order_unit->toks[order_unit->nodes[db].tok];
-    int               c = memcmp(
-        order_unit->src + ta->off,
-        order_unit->src + tb->off,
-        ta->len < tb->len ? ta->len : tb->len);
-    if (c != 0) {
-        return c;
-    }
-    if (ta->len != tb->len) {
-        return ta->len < tb->len ? -1 : 1;
-    }
-    return da < db ? -1 : da > db;
-}
-
 /* Whether an empty line parts two definitions that follow one another in a
  * file of the tree, by what they are: when they are of different kinds, a
  * type and a constant, or either has a comment. fmt_file adds the third
@@ -729,50 +705,73 @@ static uint32_t lines_from(const struct unit* u, uint32_t from) {
     return lines;
 }
 
+/* Whether a free comment says nothing: every line of it a bare "--". */
+static int free_empty(const struct unit* u, uint32_t e) {
+    for (uint32_t c = u->nodes[e].a; c != 0; c = u->nodes[c].next) {
+        const struct tok* t = &u->toks[u->nodes[c].tok];
+        /* Bound: the bytes of the line. */
+        for (uint32_t i = 2; i < t->len; i++) {
+            char ch = u->src[t->off + i];
+            if (ch != ' ' && ch != '\t' && ch != '\r') {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
 void fmt_file(struct unit* u, uint32_t file, enum fmt_form form) {
-    /* One file's definitions at a time, so static; the parser keeps a file
-     * within NS_DEFS_MAX. */
-    static uint32_t order[NS_DEFS_MAX];
-    uint32_t        count = 0;
-    struct fmt      f;
+    struct fmt f;
     fmt_begin(&f, u, form);
-    for (uint32_t d = u->files[file].defs; d != 0 && count < NS_DEFS_MAX; d = u->nodes[d].next) {
-        order[count++] = d;
+    uint32_t first = u->files[file].entries;
+    /* An empty comment at the top says that the namespace has none and
+     * that the free comment after it is a heading; with no free comment
+     * after it there is nothing to tell apart, and it is not written. */
+    if (first != 0 && u->nodes[first].kind == N_FREE && free_empty(u, first)
+        && (u->nodes[first].next == 0 || u->nodes[u->nodes[first].next].kind != N_FREE))
+    {
+        first = u->nodes[first].next;
     }
-    uint32_t tail = u->files[file].tail;
-    if (form != FMT_WRITTEN) {
-        order_unit = u;
-        qsort(order, count, sizeof order[0], def_order);
-        /* the namespace's comment: the top's lines, then the end's */
-        uint32_t head = u->files[file].head;
-        for (uint32_t c = head; c != 0; c = u->nodes[c].next) {
-            fmt_comment(&f, c);
+    uint32_t before = 0;      /* the entry before, 0 at the first */
+    int      before_long = 0; /* it is a definition that took more than one line */
+    /* Bound: the file's entries, which the parser counted. */
+    for (uint32_t e = first; e != 0; before = e, e = u->nodes[e].next) {
+        if (u->nodes[e].kind == N_FREE) {
+            /* An empty line parts it from a definition before it and from
+             * whatever follows it, which is what makes it free. */
+            if (before != 0 && u->nodes[before].kind != N_FREE) {
+                newline(&f, 0);
+            }
+            if (e == first && free_empty(u, e)) {
+                /* the empty comment at the top has one form */
+                put_s(&f, "--");
+                newline(&f, 0);
+            } else {
+                for (uint32_t c = u->nodes[e].a; c != 0; c = u->nodes[c].next) {
+                    fmt_comment(&f, c);
+                }
+            }
+            if (u->nodes[e].next != 0) {
+                newline(&f, 0);
+            }
+            before_long = 0;
+            continue;
         }
-        for (uint32_t c = tail; c != 0; c = u->nodes[c].next) {
-            fmt_comment(&f, c);
-        }
-        if ((head != 0 || tail != 0) && count != 0) {
-            newline(&f, 0); /* the empty line that ends it */
-        }
-        tail = 0;
-    }
-    int before_long = 0; /* the definition before took more than one line */
-    for (uint32_t i = 0; i < count; i++) {
         /* Rendered to see how long it is, and once more after the empty
          * line when one parts it from the definition before. */
         uint32_t mark = u->out_len;
-        fmt_def(&f, order[i]);
+        fmt_def(&f, e);
         int is_long = lines_from(u, mark) > 1;
-        if (i != 0 && form != FMT_WRITTEN
-            && (before_long || is_long || parted(u, order[i - 1], order[i])))
+        if (before != 0 && u->nodes[before].kind != N_FREE && form != FMT_WRITTEN
+            && (before_long || is_long || parted(u, before, e)))
         {
             u->out_len = mark;
             newline(&f, 0);
-            fmt_def(&f, order[i]);
+            fmt_def(&f, e);
         }
         before_long = is_long;
     }
-    for (uint32_t c = tail; c != 0; c = u->nodes[c].next) {
+    for (uint32_t c = u->files[file].tail; c != 0; c = u->nodes[c].next) {
         fmt_comment(&f, c);
     }
 }

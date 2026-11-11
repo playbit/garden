@@ -6,8 +6,11 @@ fn lib.pick2 none
 $ fmt
 = 0
 lang/test/tree_order/bare.g
+lang/test/tree_order/beside.g
+lang/test/tree_order/blank.g
 lang/test/tree_order/group.g
 lang/test/tree_order/lib.g
+lang/test/tree_order/lone.g
 lang/test/tree_order/tabs.g
 $ fmt lang/test/tree_order/lib.g
 = 0
@@ -15,28 +18,65 @@ $ fmt lang/test/tree_order/lib.g
 -- are the namespace's.
 --
 -- An empty comment line is a paragraph's end, not the comment's.
--- A comment after the last definition is the namespace's too, and moves up.
 
-const LIMIT int = 3;
+-- A second comment that an empty line ends is free as well: a heading for
+-- the definitions after it, kept where it was written.
 
--- An empty line elsewhere means nothing. Upper words come before lower ones.
-type Pair = rec a int, b int;
-
--- A second block before the first definition is that definition's: this
--- one goes where pick goes, in the order of the names' bytes.
+-- A comment a definition follows on the next line is that definition's.
 fn pick n int -> int = pick2 n;
 
 fn pick2 n int -> int = n - LIMIT;
+
+-- A free comment between two definitions stays between them.
+
+type Pair = rec a int, b int;
+
+const LIMIT int = 3;
+
+-- A comment after the last definition is free too, and stays at the end.
 $ fmt lang/test/tree_order/bare.g
 = 0
-fn alpha -> int = 2;
-
 -- With no empty line after it, a comment at the top is the first
--- definition's, as before every definition.
+-- definition's, as before every definition, and the definitions stay in
+-- the order they were written in.
 fn zed -> int = 1;
+
+fn alpha -> int = 2;
 $ fmt lang/test/tree_order/only.g
 = 0
 -- only: a file of comments alone is its namespace's comment.
+$ fmt lang/test/tree_order/empty.g
+= 0
+--
+
+-- A lone "--" at the top is the namespace's comment, an empty one, so
+-- this comment is a heading and not the namespace's.
+
+fn one -> int = 1;
+$ fmt lang/test/tree_order/lone.g
+= 0
+fn two -> int = 2;
+$ fmt lang/test/tree_order/blank.g
+= 0
+--
+
+-- An empty comment at the top that is kept is written as one line.
+
+fn three -> int = 3;
+$ fmt lang/test/tree_order/beside.g
+= 0
+-- A comment beside the ";" goes on over the lines
+-- directly under it when an empty line ends them.
+const KEY_UP int = 1;
+
+-- Without the empty line the next line
+const KEY_DOWN int = 0;
+
+-- is the next definition's.
+-- An empty line after this one frees nothing.
+const KEY_NONE int = 2;
+
+fn key -> int = KEY_UP + KEY_DOWN + KEY_NONE;
 $ fmt lang/test/tree_order/tabs.g
 = 0
 -- A tab parts the dashes from the text as a space does.
@@ -46,6 +86,8 @@ $ fmt lang/test/tree_order/tabs.g
 fn tabbed -> int = 1;
 $ fmt lang/test/tree_order/group.g
 = 0
+fn b -> int = 2;
+
 type Kind = rec kind u32;
 
 const LINE_ID u32 = 2;
@@ -64,7 +106,6 @@ type Wide = rec
   fourth u32;
 
 fn a -> int = 1;
-fn b -> int = 2;
 
 fn c -> int = {
   let one = 1;
@@ -81,6 +122,5 @@ $ fmt lang/test/tree_order/none.g
 lang: no file lang/test/tree_order/none.g in the tree
 $ fmt lib.pick
 = 0
--- A second block before the first definition is that definition's: this
--- one goes where pick goes, in the order of the names' bytes.
+-- A comment a definition follows on the next line is that definition's.
 fn pick n int -> int = pick2 n;
