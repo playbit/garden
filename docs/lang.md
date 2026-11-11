@@ -66,16 +66,17 @@ statement boundaries with two-space indentation.
     The comment is one text, and in the store a field of what it
     belongs to. The text is Markdown by convention, so that a long
     comment has paragraphs, headings and lists that a reader and a tool
-    tell apart; the compiler does not read it. A line of it is what follows the `--`, without the spaces
-    and tabs at either end; the lines are joined by newlines in the order
-    written; a bare `--` is an empty line, which is how a paragraph ends.
+    tell apart; the compiler does not read it. A line of it is what
+    follows the `--` and the one space or tab that parts them, without
+    the spaces and tabs at its end: indentation after that one is the
+    text's, so a nested list and the lines of a code block keep their
+    shape. The lines are joined by newlines in the order written; a bare
+    `--` is an empty line, which is how a paragraph ends.
   - The renderer prints the text above the definition, each line as `-- `
     and the line, and a text's own after the last definition. So a comment
-    written beside a statement moves above its definition, indentation
-    after the `--` is not kept, and a blank line between two comments is
-    not part of the text: the paragraphs it parted are printed as one.
-    Markdown that needs indentation, a nested list or the lines inside a
-    code block, therefore comes out flat.
+    written beside a statement moves above its definition, and a blank
+    line between two comments is not part of the text: the paragraphs it
+    parted are printed as one.
 - Names: one word where possible. The standard library's are.
 
 ### Types
@@ -187,11 +188,17 @@ namespace it is in; where it is stored says so.
   top and then those from the end, and an empty line; then the
   definitions by the bytes of their names, a shorter name before one it
   begins, which puts the upper words, constants and types, before the
-  lower ones, each definition with the comments written before it.
+  lower ones, each definition with the comments written before it. An
+  empty line parts two definitions that follow one another unless both
+  are of one kind, take a line each and have no comment: a table of
+  constants stays together, and a definition with a comment, one of
+  several lines, and a type beside a constant stand apart.
   `tools/format.sh` puts a file in that form on every `make`, so a
-  definition is written anywhere in its file. No other empty line
-  means anything, and the formatter drops it. A text alone keeps the
-  order it was written in and its comments where they were.
+  definition is written anywhere in its file. An empty line means
+  something in one place, after the comment at the top; the formatter
+  writes the others and reads none of them. A text alone keeps the
+  order it was written in and its comments where they were, with no
+  empty line between its definitions.
 - **A namespace and a definition may not share a name** in one
   namespace (`E028 Namespace`), since `scene.put` must not be both a
   field of a value named `scene` and a definition of a namespace named

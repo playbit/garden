@@ -17,14 +17,13 @@
  * A file of the tree begins with its namespace's comment, the comments at
  * its top and those after its last definition, and an empty line; then its
  * definitions in the order of their names' bytes, each with the comments
- * before it: a namespace is a comment and a set of names, and the source
- * graph keeps no other order (docs/source.md 4), so the file is a function
- * of the namespace alone. A text alone keeps the order it was written in
- * and its comments where they were.
- * Decision: the full form is refused, with a message, where a local has
- * the name of the first word of a full name: "scene.put" would read as a
- * field of the local scene. How the hashed bytes tell the two apart is
- * for the step that hashes them (docs/source_plan.md L2).
+ * before it, and an empty line between two unless both are of one kind,
+ * a line each and without a comment: a namespace is a comment and a set of
+ * names, and the source graph keeps no other order (docs/source.md 4), so the file is a function of
+ * the namespace alone. A text alone keeps the order it was written in and its comments where they
+ * were. Decision: the full form is refused, with a message, where a local has the name of the first
+ * word of a full name: "scene.put" would read as a field of the local scene. How the hashed bytes
+ * tell the two apart is for the step that hashes them (docs/source_plan.md L2).
  *
  * Wrapping: a definition is rendered flat first; when the line passes 100
  * columns it is rendered again with F_WRAP, which breaks every block, match
@@ -551,15 +550,20 @@ static void fmt_item(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent)
 
 /* ---- definitions ------------------------------------------------------ */
 
+/* One line of a comment (lang.md 2, "Lexical"): what follows the "--" and
+ * the one space or tab that parts them, without the spaces and tabs at its
+ * end. Indentation after that one is the text's own, which is how a nested
+ * list and the lines of a code block keep their shape: a comment is
+ * Markdown by convention. */
 static void fmt_comment(struct fmt* f, uint32_t n) {
     const struct tok* t = &f->u->toks[at(f, n)->tok];
     const char*       s = f->u->src + t->off + 2; /* after "--" */
     uint32_t          len = t->len - 2;
-    while (len > 0 && (s[0] == ' ' || s[0] == '\t')) {
-        s++;
+    while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r')) {
         len--;
     }
-    while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r')) {
+    if (len > 0 && (s[0] == ' ' || s[0] == '\t')) {
+        s++;
         len--;
     }
     put_s(f, "--");
@@ -725,6 +729,25 @@ static int def_order(const void* a, const void* b) {
     return da < db ? -1 : da > db;
 }
 
+/* Whether an empty line parts two definitions that follow one another in a
+ * file of the tree, by what they are: when they are of different kinds, a
+ * type and a constant, or either has a comment. fmt_file adds the third
+ * reason, that either takes more than one line. So a run of one kind, a
+ * line each and nothing to say, a table of constants, stays together, and
+ * whatever is larger stands apart. */
+static int parted(const struct unit* u, uint32_t a, uint32_t b) {
+    return u->nodes[a].kind != u->nodes[b].kind || u->nodes[a].d != 0 || u->nodes[b].d != 0;
+}
+
+/* The lines of u->out from the offset from to its end. */
+static uint32_t lines_from(const struct unit* u, uint32_t from) {
+    uint32_t lines = 0;
+    for (uint32_t i = from; i < u->out_len; i++) {
+        lines += u->out[i] == '\n';
+    }
+    return lines;
+}
+
 int fmt_file(struct unit* u, uint32_t file, enum fmt_form form) {
     /* One file's definitions at a time, so static; the parser keeps a file
      * within NS_DEFS_MAX. */
@@ -752,8 +775,21 @@ int fmt_file(struct unit* u, uint32_t file, enum fmt_form form) {
         }
         tail = 0;
     }
+    int before_long = 0; /* the definition before took more than one line */
     for (uint32_t i = 0; i < count; i++) {
+        /* Rendered to see how long it is, and once more after the empty
+         * line when one parts it from the definition before. */
+        uint32_t mark = u->out_len;
         fmt_def(&f, order[i]);
+        int is_long = lines_from(u, mark) > 1;
+        if (i != 0 && form != FMT_WRITTEN
+            && (before_long || is_long || parted(u, order[i - 1], order[i])))
+        {
+            u->out_len = mark;
+            newline(&f, 0);
+            fmt_def(&f, order[i]);
+        }
+        before_long = is_long;
     }
     for (uint32_t c = tail; c != 0; c = u->nodes[c].next) {
         fmt_comment(&f, c);

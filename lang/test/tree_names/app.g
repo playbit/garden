@@ -1,7 +1,10 @@
 type Pair = rec a int, b int;
+
 -- A qualified type, and arms that name another namespace's constructors.
 fn area s lib.Shape -> int = match s { lib.Circle r => r * r * lib.FACTOR; lib.Dot => 0; };
+
 fn helper -> int = 2;
+
 -- Qualified names of every kind, a sibling through the enclosing namespace
 -- (lib is the root's), and a local named as a namespace: inside the block
 -- lib is the Pair and lib.a its field.

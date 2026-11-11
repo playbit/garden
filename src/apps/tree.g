@@ -8,6 +8,7 @@
 -- run: tree: 12 keys in order
 
 type Node = rec key int, left opt link Node, right opt link Node;
+
 -- The least key greater than key, or None: a descent from the root that
 -- keeps the last key it passed on the way left.
 fn after pool view Node, key int -> opt int = {
@@ -25,6 +26,7 @@ fn after pool view Node, key int -> opt int = {
   };
   if found then Some best else None;
 };
+
 fn insert pool ref vec Node, key int = {
   if pool.len == 0 then { push pool Node { key, None, None }; return; };
   var cur = ref pool[0];
@@ -37,11 +39,13 @@ fn insert pool ref vec Node, key int = {
     return;
   };
 };
+
 -- The least key: leftmost from the root.
 fn least pool view Node -> int = {
   var cur = ref pool[0];
   loop { if let l = cur.left then cur = l else return cur.key; };
 };
+
 fn main = {
   var pool = vec Node;
   let keys = fix 14 int;

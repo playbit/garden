@@ -30,5 +30,6 @@ fn main = {
   for r in results { panic "actors: a result nobody sent\n"; };
   print "actors: the workers ended\n";
 };
+
 fn waiter hold rchan int, done wchan int = { for v in hold { try send done v; }; };
 fn worker work rchan int, done wchan int = { for v in work { try send done (v * 10); }; };

@@ -11,6 +11,7 @@
 -- run: answer: 3 requests answered; the asking cell is gone
 
 type Req = rec n int, reply wchan int;
+
 fn main = {
   let out, inbox = endpoint Req;
   var count = 0;

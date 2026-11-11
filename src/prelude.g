@@ -6,8 +6,10 @@
 -- cell/sys.h, since one WRITE carries up to a page from RAM and cell_write
 -- bounces more through a page anyway.
 const PRINT_PAGE int = 4096;
+
 fn digit d int -> byte = "0123456789"[d];
 fn printbool b bool = if b then printbytes "true" else printbytes "false";
+
 -- print's buffer (docs/lang_plan.md 2, A6e). The definitions of the root
 -- namespace are the prelude, the library every program has: a name resolves
 -- here from every namespace (docs/lang.md 2). print evaluates its
@@ -22,6 +24,7 @@ fn printbool b bool = if b then printbytes "true" else printbytes "false";
 -- printers needs a data stack: a digit buffer is a fix, and a string
 -- literal indexed is the digit table.
 global printbuf fix PRINT_PAGE byte;
+
 -- A text longer than the buffer is written a page at a time as the buffer
 -- fills, a loop bounded by the text's length: nothing is lost or cut.
 fn printbyte c byte = {
@@ -29,7 +32,9 @@ fn printbyte c byte = {
   printbuf[printlen] = c;
   printlen = printlen + 1;
 };
+
 fn printbytes s view byte = { for c in s { printbyte c; }; };
+
 -- Decision: a float prints with six decimals, trailing zeros trimmed to
 -- one, when its magnitude is below 9e12, its integer part alone below
 -- 9e18, and as "big" beyond that; "nan" for a NaN.
@@ -46,7 +51,9 @@ fn printfloat x float = {
   if y < 9000000000000000000 then { printint (trunc y); return; };
   printbytes "big";
 };
+
 fn printflush = { if printlen > 0 then { write printbuf[0..printlen]; printlen = 0; }; };
+
 -- The six decimals of a float below 9e12: the scaled integer's low digits,
 -- zero-padded, trailing zeros trimmed to one.
 fn printfrac scaled int = {
@@ -59,6 +66,7 @@ fn printfrac scaled int = {
   printbytes ".";
   printbytes buf[0..n];
 };
+
 fn printint n int = {
   var buf = fix 20 byte;
   var i = 20;
@@ -73,7 +81,9 @@ fn printint n int = {
   };
   printbytes buf[i..20];
 };
+
 global printlen int;
+
 fn printuint n u64 = {
   var buf = fix 20 byte;
   var i = 20;
@@ -81,5 +91,6 @@ fn printuint n u64 = {
   loop { i = i - 1; buf[i] = udigit (m % 10); m = m / 10; if m == 0 then break; };
   printbytes buf[i..20];
 };
+
 -- A u64 digit is not an int, so it is matched rather than indexed.
 fn udigit d u64 -> byte = if d == 0 then 48 else if d == 1 then 49 else if d == 2 then 50 else if d == 3 then 51 else if d == 4 then 52 else if d == 5 then 53 else if d == 6 then 54 else if d == 7 then 55 else if d == 8 then 56 else 57;

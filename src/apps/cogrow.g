@@ -12,6 +12,7 @@
 -- run: cogrow: ok
 
 fn fill xs ref vec byte, n int = { for i in 0..n { push xs 1; }; };
+
 fn grow n int, freq int -> int = {
   var xs = vec byte;
   let t0 = ticks ();
@@ -30,6 +31,7 @@ fn grow n int, freq int -> int = {
   report "pushes with the pages mapped" n (t5 - t4) freq;
   xs.len;
 };
+
 fn main = {
   let freq = hz ();
   if freq == 0 then panic "cogrow: CNTFRQ_EL0 is zero\n";
@@ -40,7 +42,9 @@ fn main = {
   print "cogrow: ok\n";
   exit 0;
 };
+
 fn ns ticks int, freq int -> int = ticks / freq * 1000000000 + ticks % freq * 1000000000 / freq;
+
 fn report what view byte, n int, ticks int, freq int = {
   let t = ns ticks freq;
   print "cogrow: " n " " what ": " ticks " ticks, " t " ns, " (t / n) "." (t % n * 100 / n / 10) (t % n * 100 / n % 10) " ns each\n";

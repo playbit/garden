@@ -9,6 +9,7 @@
 -- run: stacks: go hold needs 1, none left
 
 fn hold src rchan int -> int = { var xs = vec int; push xs 1; let v = try recv src; v + xs.len; };
+
 fn main = {
   let tx, rx = channel int;
   var tasks = vec task int;

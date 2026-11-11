@@ -1,0 +1,14 @@
+-- fmt: same
+-- A comment is Markdown by convention (lang.md 2, "Lexical"): one space
+-- parts the dashes from the text, and indentation after it is the text's.
+--
+-- - a list item
+--   - a nested one, two spaces in
+--     and its second line
+--
+-- ```
+-- fn pick n int -> int = {
+--   n + 1
+-- };
+-- ```
+fn pick n int -> int = n + 1;

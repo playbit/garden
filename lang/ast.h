@@ -201,7 +201,9 @@ enum fmt_form { FMT_WRITTEN, FMT_SHORT, FMT_FULL };
 /* Renders one file canonically into u->out, from its start (lang.md 2,
  * "Syntax"): its definitions as written for FMT_WRITTEN, else the
  * namespace's comment and an empty line, then the definitions in the
- * order of their names' bytes, the one order a namespace's file has
+ * order of their names' bytes, the one order a namespace's file has, an
+ * empty line between two unless both are of one kind, a line each and
+ * without a comment
  * (lang.md 2, "Namespaces and files"). Sets u->out_overflow when it does
  * not fit. Returns 0 when the full form cannot be written: a local hides
  * a namespace, said on stderr. */

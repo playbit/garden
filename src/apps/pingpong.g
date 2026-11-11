@@ -28,5 +28,6 @@ fn main = {
   print "pingpong: ok\n";
   exit 0;
 };
+
 fn ns ticks int, freq int -> int = ticks / freq * 1000000000 + ticks % freq * 1000000000 / freq;
 fn pong a rchan int, b wchan int = { for v in a { try send b (v + 1); }; };

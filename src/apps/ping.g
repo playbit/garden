@@ -16,6 +16,7 @@
 
 const ROUNDS int = 1000;
 const WORDS int = 8192;
+
 fn main = {
   let mem = memcreate (WORDS * 8);
   let bytes = map mem;
@@ -38,8 +39,10 @@ fn main = {
   for v in brx { panic "ping: a value pong did not send\n"; };
   print "ping: ok\n";
 };
+
 fn ns ticks int, freq int -> int = ticks / freq * 1000000000 + ticks % freq * 1000000000 / freq;
 fn pattern i int -> int = i * 2654435761 % 1000000007 + 7;
+
 fn pong mem cap Memory, a rchan int, b wchan int = {
   let bytes = map mem;
   for i in 0..WORDS { assert load int bytes (i * 8) == pattern i; };

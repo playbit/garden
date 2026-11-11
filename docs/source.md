@@ -133,7 +133,8 @@ flowchart TB
 - **A file's order is the namespace's.** A namespace is a set of names
   and the graph keeps its entries sorted by name (section 4), so a file
   has its definitions in the order of their names' bytes, each with the
-  comments before it, and is a function of the namespace alone: the
+  comments before it, and is a function of the namespace alone, the
+  empty lines that part its definitions included (docs/lang.md 2): the
   mirror's round trip (section 7) needs no order stored, and two
   Gardens write the same file. The order a person wrote them in is not
   kept.

@@ -745,8 +745,9 @@ anywhere: no packages, no init system, no shell inside the image.
   src` lists the files that are not in their canonical form, every
   reference as short as still resolves, the namespace's comment at the
   top with an empty line after it, which is where an app says what it
-  is, and the definitions in the order of their names, which
-  `tools/format.sh` rewrites on every `make`, so a definition is written
+  is, and the definitions in the order of their names, an empty line
+  between two unless both are one line of one kind with no comment,
+  which `tools/format.sh` rewrites on every `make`, so a definition is written
   anywhere in its file and its comment before it;
   `lang fmt src <name>` prints one definition's short form and `lang
   full src <name>` its full form, every reference by its full name. A text, `lang check file.g`,

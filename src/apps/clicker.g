@@ -28,6 +28,7 @@ const BACKGROUND_ID u32 = 1;
 const BUTTON_LEFT u32 = 1;
 const CLICKER arr byte = "clicker: ";
 const FIRST_RECT u32 = 10;
+
 type Frame = rec
   kind u32,
   reserved u32,
@@ -36,12 +37,14 @@ type Frame = rec
   period u64,
   composite u64,
   tail u64;
+
 type Info = rec
   kind u32,
   w u32,
   h u32,
   reserved u32,
   period u64;
+
 const KEY_DOWN u32 = 1;
 const KEY_UP u32 = 0;
 const KIND_FRAME u32 = 5;
@@ -52,6 +55,7 @@ const KIND_PRESENT u32 = 3;
 const KIND_REFUSED u32 = 6;
 const KIND_RESOURCE u32 = 2;
 const KIND_RING u32 = 1;
+
 type Key = rec
   kind u32,
   node u32,
@@ -60,11 +64,14 @@ type Key = rec
   modifiers u32,
   reserved u32,
   time u64;
+
 type Kind = rec kind u32;
+
 const LINE_ID u32 = 2;
 const NODE_INPUT u32 = 2;
 const NODE_RECT u32 = 2;
 const NODE_TEXT u32 = 4;
+
 type Node = rec
   id u32,
   parent u32,
@@ -87,6 +94,7 @@ type Node = rec
   textsize u32,
   reserved u32,
   resource fix 32 byte;
+
 const OFF u32 = 0xFF505860;
 const ON u32 = 0xFF40C080;
 const POINTER_DOWN u32 = 4;
@@ -95,6 +103,7 @@ const POINTER_LEAVE u32 = 2;
 const POINTER_MOVE u32 = 3;
 const POINTER_UP u32 = 5;
 const POINTER_WHEEL u32 = 6;
+
 type Pointer = rec
   kind u32,
   what u32,
@@ -105,6 +114,7 @@ type Pointer = rec
   value i32,
   buttons u32,
   time u64;
+
 const RECORD_NODE_PUT u32 = 1;
 const RECORD_PAD u32 = 3;
 const RECTS int = 12;
@@ -112,7 +122,9 @@ const RESOURCE_FONT u32 = 2;
 const RING_HEADER int = 64;
 const RING_MAGIC u32 = 0x474E4952;
 const RING_SIZE int = 1048576;
+
 type Record = rec size u32, kind u32, seq u64;
+
 type Resource = rec
   kind u32,
   reserved u32,
@@ -126,12 +138,15 @@ type Resource = rec
   reserved2 u32,
   size u64,
   hash fix 32 byte;
+
 type Ring = rec
   magic u32,
   size u32,
   head u64,
   pad fix 48 byte;
+
 const WHITE u32 = 0xFFFFFFFF;
+
 -- The glyphs of cell/font.c, nine rows of five per code point from the
 -- space, "#" a pixel and "/" between rows.
 fn atlas px view byte = {
@@ -231,6 +246,7 @@ fn atlas px view byte = {
   glyph px 93 "##.../..#../..#../...#./..#../..#../##.../...../.....";
   glyph px 94 "...../...../.#..#/#.#.#/#..#./...../...../...../.....";
 };
+
 fn digits t ref bound 64 byte, v int = {
   var d = fix 20 byte;
   var m = 20;
@@ -238,8 +254,10 @@ fn digits t ref bound 64 byte, v int = {
   loop { m = m - 1; d[m] = digit (x % 10); x = x / 10; if x == 0 then break; };
   for k in m..20 { push t d[k]; };
 };
+
 global first u64;
 global font fix 32 byte;
+
 fn glyph px view byte, g int, s view byte = {
   for r in 0..9 {
     for c in 0..5 {
@@ -253,12 +271,16 @@ fn glyph px view byte, g int, s view byte = {
     };
   };
 };
+
 fn key k Key = {
   keys = keys + 1;
   print CLICKER "key " k.code (keyword k.value) " for node " k.node "\n";
 };
+
 global keys int;
+
 fn keyword v u32 -> view byte = if v == KEY_DOWN then " down" else if v == KEY_UP then " up" else " repeat";
+
 -- The line under the grid: which rect was clicked last and when, from the
 -- first pointer message, to 10 ms, so that a scripted boot's frames hash
 -- the same as the last boot's.
@@ -275,6 +297,7 @@ fn line ring view byte, id u32, when u64 = {
   };
   put ring Node { id = LINE_ID, kind = NODE_TEXT, x = 40, y = 440, color = WHITE, textsize = u32 t.len, resource = font } t[0..t.len];
 };
+
 fn main = {
   let ring = memcreate RING_SIZE;
   let bytes = map ring;
@@ -305,7 +328,9 @@ fn main = {
   print "\n";
   exit 0;
 };
+
 global on fix RECTS bool;
+
 fn pointer ring view byte, p Pointer = {
   if pointers == 0 then first = p.time;
   pointers = pointers + 1;
@@ -320,7 +345,9 @@ fn pointer ring view byte, p Pointer = {
     line ring p.node ((p.time - first + 5000000) / 10000000 * 10);
   };
 };
+
 global pointers int;
+
 -- A record of the node and its text into the ring, padded to 16 behind a
 -- padding record when it would cross the end (cell/scene.h): the head is
 -- the free-running count of bytes written, the tail the compositor's of
@@ -349,8 +376,10 @@ fn put ring view byte, n Node, text view byte = {
   for k in lo..hi { ring[k] = 0; };
   store ring 8 (u64 (head + pad + size));
 };
+
 -- Rect i of the grid, on or off: a node whose unnamed fields are zero.
 fn rect ring view byte, i int = put ring Node { id = FIRST_RECT + u32 i, kind = NODE_RECT, x = i32 (40 + i % 4 * 160), y = i32 (60 + i / 4 * 120), w = 120, h = 80, color = (if on[i] then ON else OFF), flags = NODE_INPUT } "";
+
 -- The runtime's font as a resource (docs/m4.md 5.2): 95 cells of 8 x 16
 -- for code points 32 to 126 in a row, a glyph of 5 x 9 drawn in each one
 -- pixel in from the left and three down, RGBA8 premultiplied white; the
@@ -364,6 +393,8 @@ fn sendfont ch wchan arr byte -> fix 32 byte = {
   try sendraw ch (encode Resource { kind = KIND_RESOURCE, rkind = RESOURCE_FONT, w = 760, h = 16, cellw = 8, cellh = 16, first = 32, count = 95, size = 48640, hash = hash }) (Some obj);
   hash;
 };
+
 global seq u64;
 global tail int;
+
 fn what w u32 -> view byte = if w == POINTER_ENTER then "enter" else if w == POINTER_LEAVE then "leave" else if w == POINTER_MOVE then "move" else if w == POINTER_DOWN then "down" else if w == POINTER_UP then "up" else if w == POINTER_WHEEL then "wheel" else panic "clicker: FAILED: a pointer message of no kind\n";

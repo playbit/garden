@@ -6,7 +6,9 @@ fn lib.pick2 none
 $ fmt
 = 0
 lang/test/tree_order/bare.g
+lang/test/tree_order/group.g
 lang/test/tree_order/lib.g
+lang/test/tree_order/tabs.g
 $ fmt lang/test/tree_order/lib.g
 = 0
 -- lib: the comment lines at the top of a file, ended by an empty line,
@@ -16,21 +18,64 @@ $ fmt lang/test/tree_order/lib.g
 -- A comment after the last definition is the namespace's too, and moves up.
 
 const LIMIT int = 3;
+
 -- An empty line elsewhere means nothing. Upper words come before lower ones.
 type Pair = rec a int, b int;
+
 -- A second block before the first definition is that definition's: this
 -- one goes where pick goes, in the order of the names' bytes.
 fn pick n int -> int = pick2 n;
+
 fn pick2 n int -> int = n - LIMIT;
 $ fmt lang/test/tree_order/bare.g
 = 0
 fn alpha -> int = 2;
+
 -- With no empty line after it, a comment at the top is the first
 -- definition's, as before every definition.
 fn zed -> int = 1;
 $ fmt lang/test/tree_order/only.g
 = 0
 -- only: a file of comments alone is its namespace's comment.
+$ fmt lang/test/tree_order/tabs.g
+= 0
+-- A tab parts the dashes from the text as a space does.
+--  	After the one that parts them, spaces and tabs are the text's.
+-- no space at all
+--
+fn tabbed -> int = 1;
+$ fmt lang/test/tree_order/group.g
+= 0
+type Kind = rec kind u32;
+
+const LINE_ID u32 = 2;
+const NODE_INPUT u32 = 2;
+
+-- A comment parts its definition from both neighbours.
+const NODE_RECT u32 = 2;
+
+const NODE_TEXT u32 = 4;
+const NODE_ZED u32 = 5;
+
+type Wide = rec
+  first u32,
+  second u32,
+  third u32,
+  fourth u32;
+
+fn a -> int = 1;
+fn b -> int = 2;
+
+fn c -> int = {
+  let one = 1;
+  let two = 2;
+  let three = 3;
+  let four = 4;
+  let five = 5;
+  return one + two + three + four + five;
+};
+
+fn d -> int = 4;
 $ fmt lang/test/tree_order/none.g
 = 2
 lang: no file lang/test/tree_order/none.g in the tree
