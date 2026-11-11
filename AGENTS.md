@@ -66,8 +66,9 @@ Makefile              builds everything, nothing else does
 docs/                 maintained documentation and measurements
 tools/                scripts and procedures; tools/agent-code-review.md is how a
                       change is reviewed
-deps/dawn/            the Dawn package vzrun links: build.sh makes one, package
-                      names the one make fetches (docs/m7.md 2)
+deps/dawn/            the Dawn package vzrun links: build.sh makes one, from
+                      Dawn at a pin and the patches beside it, package names
+                      the one make fetches (docs/m7.md 2)
 ```
 
 ## 2) Engineering principles (normative)
@@ -631,14 +632,17 @@ anywhere: no packages, no init system, no shell inside the image.
   compute shader over a million numbers and the result read back, with
   the times; `dawntrace=<file>` writes the client's bytes;
   `dawntest=surface` is the test's other job, a gradient drawn on a
-  surface and a row of it read back and checked. With `display=1`
+  surface, through the calls a stream's server is given, and a row of
+  it read back and checked. With `display=1`
   beside `gpu=<cell>` the window has a WebGPU surface (docs/m7.md 6),
   which the first stream that asks is given: `./run.sh display=1 gpu=0
   _build/apps/gpu.bin _build/apps/gpugradient.bin` has a cell draw a
   moving gradient on it for 1,200 frames, one at every tick of the
   screen it is told, from bytes recorded from that self-test, and
   prints the frames a second and the ticks that went by without a
-  frame; without `display=` it says that there is no surface.
+  frame, and `vzrun` how many of the frames were drawn on a drawable
+  of the display link's and how many found none; without `display=`
+  it says that there is no surface.
   `peer=<cell>`
   has init give that cell, as its boot capability, the Channel to the peer port,
   a second console port that `vzrun` bridges to a socket (docs/kvts.md
@@ -838,7 +842,8 @@ can read in one sitting to a dependency.
     from the address in `deps/dawn/package`, checked against the SHA-256
     beside it, unpacked under `_build/deps/` (docs/m7.md 2).
   - For the Dawn package itself (`deps/dawn/build.sh`), run by hand and only
-    when the pinned Dawn changes, never by `make`: `cmake` and `ninja` from
+    when the pinned Dawn or a patch to it (`deps/dawn/*.patch`) changes,
+    never by `make`: `cmake` and `ninja` from
     Homebrew, `git` and `python3` from macOS, and the network for Dawn's
     sources, 1.3 GB. It prints how to publish what it built.
   - Nothing else.

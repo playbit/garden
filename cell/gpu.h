@@ -148,7 +148,10 @@ struct gpu_surface {
 
 /* A tick of the screen: the screen's refreshes since vzrun started
  * counting, so that a client sees how many went by between two ticks it
- * asked for. */
+ * asked for. The number never goes back and grows by one or more from a
+ * tick to the next. It may be one more than the refreshes that went by,
+ * after a call of vzrun's that came late: a refresh is never left without
+ * a number, and one too many is told rather than one too few. */
 struct gpu_vsync {
     uint64_t tick;
 };

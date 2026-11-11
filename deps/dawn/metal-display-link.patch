@@ -1,0 +1,305 @@
+The display link hands Dawn the drawable (docs/m7.md 6).
+
+A patch to Dawn at chromium/7895, applied by deps/dawn/build.sh before it
+builds. It adds one call to Dawn native's Metal backend,
+
+    wgpuSurfaceGetCurrentTextureWithMtlDrawable(surface, &surfaceTexture, drawable)
+
+which makes the surface's current texture from a CAMetalDrawable the caller
+supplies, where wgpuSurfaceGetCurrentTexture asks the layer for its next
+drawable and waits when none is free. vzrun gets one drawable a refresh from
+the window's CAMetalDisplayLink and gives it to Dawn through this call, so
+that nothing on the GPU ring's thread waits for the screen.
+
+From ~/playbit/engine (deps/dawn/_macos-metal-display-link_metal.patch
+there), without one thing it does: engine's holds the queue's submits from
+the texture's making until the present, so that they are committed with the
+drawable's presentation in one command buffer. A client of the wire may end
+a batch between the two, or never present, and Dawn's own wait for a queue
+serial then finds commands it may not flush and aborts the process
+(ExecutionQueue.cpp, EnsureCommandsFlushed). Without the hold a submit is
+committed when it is made and the present in a command buffer after it, as
+on Dawn's own way to a drawable.
+
+diff --git a/include/dawn/native/MetalBackend.h b/include/dawn/native/MetalBackend.h
+index 61fb64fca..03ded53b3 100644
+--- a/include/dawn/native/MetalBackend.h
++++ b/include/dawn/native/MetalBackend.h
+@@ -53,4 +53,19 @@ DAWN_NATIVE_EXPORT id<MTLDevice> GetMTLDevice(WGPUDevice device);
+ 
+ }  // namespace dawn::native::metal
+ 
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++// Acquires the current surface texture by wrapping a CAMetalDrawable supplied by the caller.
++// mtlDrawable must be an id<CAMetalDrawable> owned by the same CAMetalLayer as surface.
++DAWN_NATIVE_EXPORT void wgpuSurfaceGetCurrentTextureWithMtlDrawable(
++    WGPUSurface surface,
++    WGPUSurfaceTexture* surfaceTexture,
++    void* mtlDrawable);
++
++#ifdef __cplusplus
++}
++#endif
++
+ #endif  // INCLUDE_DAWN_NATIVE_METALBACKEND_H_
+diff --git a/src/dawn/native/Surface.cpp b/src/dawn/native/Surface.cpp
+index bdcbf45bd..b092f14b7 100644
+--- a/src/dawn/native/Surface.cpp
++++ b/src/dawn/native/Surface.cpp
+@@ -584,6 +584,32 @@ MaybeError Surface::GetCurrentTexture(SurfaceTexture* surfaceTexture) const {
+     return {};
+ }
+ 
++MaybeError Surface::GetCurrentTextureWithMTLDrawable(SurfaceTexture* surfaceTexture,
++                                                     void* mtlDrawable) const {
++    surfaceTexture->texture = nullptr;
++
++    // Set an error status that will be overwritten if there is a success or some other more
++    // specific error.
++    surfaceTexture->status = wgpu::SurfaceGetCurrentTextureStatus::Error;
++    DAWN_INVALID_IF(IsError(), "%s is invalid.", this);
++    DAWN_INVALID_IF(!mSwapChain.Get(), "%s is not configured.", this);
++    DAWN_INVALID_IF(mType != Type::MetalLayer, "%s is not backed by a CAMetalLayer.", this);
++    DAWN_INVALID_IF(mtlDrawable == nullptr, "CAMetalDrawable is nullptr.");
++
++    if (GetCurrentDevice()->IsLost()) {
++        TextureDescriptor textureDesc = GetSwapChainBaseTextureDescriptor(mSwapChain.Get());
++        surfaceTexture->status = wgpu::SurfaceGetCurrentTextureStatus::SuccessOptimal;
++        surfaceTexture->texture =
++            ReturnToAPI(TextureBase::MakeError(GetCurrentDevice(), &textureDesc));
++        return {};
++    }
++
++    auto deviceGuard = GetCurrentDevice()->GetGuard();
++    DAWN_TRY_ASSIGN(*surfaceTexture, mSwapChain->GetCurrentTextureWithMTLDrawable(mtlDrawable));
++
++    return {};
++}
++
+ const std::string& Surface::GetLabel() const {
+     return mLabel;
+ }
+@@ -622,6 +648,17 @@ void Surface::APIGetCurrentTexture(SurfaceTexture* surfaceTexture) const {
+     }
+ }
+ 
++void Surface::APIGetCurrentTextureWithMTLDrawable(SurfaceTexture* surfaceTexture,
++                                                  void* mtlDrawable) const {
++    MaybeError maybeError = GetCurrentTextureWithMTLDrawable(surfaceTexture, mtlDrawable);
++
++    if (!GetCurrentDevice()) {
++        [[maybe_unused]] bool error = mInstance->ConsumedError(std::move(maybeError));
++    } else {
++        [[maybe_unused]] bool error = GetCurrentDevice()->ConsumedError(std::move(maybeError));
++    }
++}
++
+ wgpu::Status Surface::APIPresent() {
+     // Validation that the surface is configured. Note this is synchronous
+     // validation so it can't be skipped even if the surface is an error.
+diff --git a/src/dawn/native/Surface.h b/src/dawn/native/Surface.h
+index 4e0ba99e0..bcf974edc 100644
+--- a/src/dawn/native/Surface.h
++++ b/src/dawn/native/Surface.h
+@@ -123,6 +123,7 @@ class Surface final : public ErrorMonad {
+     void APIConfigure(const SurfaceConfiguration* config);
+     wgpu::Status APIGetCapabilities(AdapterBase* adapter, SurfaceCapabilities* capabilities) const;
+     void APIGetCurrentTexture(SurfaceTexture* surfaceTexture) const;
++    void APIGetCurrentTextureWithMTLDrawable(SurfaceTexture* surfaceTexture, void* mtlDrawable) const;
+     wgpu::Status APIPresent();
+     void APIUnconfigure();
+     void APISetLabel(StringView label);
+@@ -136,6 +137,9 @@ class Surface final : public ErrorMonad {
+ 
+     MaybeError GetCapabilities(AdapterBase* adapter, SurfaceCapabilities* capabilities) const;
+     MaybeError GetCurrentTexture(SurfaceTexture* surfaceTexture) const;
++    MaybeError GetCurrentTextureWithMTLDrawable(
++        SurfaceTexture* surfaceTexture,
++        void* mtlDrawable) const;
+ 
+     Ref<InstanceBase> mInstance;
+     Type mType = Type::Undefined;
+diff --git a/src/dawn/native/SwapChain.cpp b/src/dawn/native/SwapChain.cpp
+index 148bd41ab..bd83e5bbe 100644
+--- a/src/dawn/native/SwapChain.cpp
++++ b/src/dawn/native/SwapChain.cpp
+@@ -135,6 +135,38 @@ ResultOrError<SurfaceTexture> SwapChainBase::GetCurrentTexture() {
+     return surfaceTexture;
+ }
+ 
++ResultOrError<SurfaceTexture> SwapChainBase::GetCurrentTextureWithMTLDrawable(void* mtlDrawable) {
++    if (mCurrentTextureInfo.texture == nullptr) {
++        DAWN_TRY_ASSIGN(mCurrentTextureInfo, GetCurrentTextureWithMTLDrawableImpl(mtlDrawable));
++    }
++
++    SurfaceTexture surfaceTexture;
++    surfaceTexture.texture = nullptr;
++    surfaceTexture.status = mCurrentTextureInfo.status;
++
++    // Handle cases where the backend swapchain goes bad and can't return a texture.
++    if (mCurrentTextureInfo.texture == nullptr) {
++        return surfaceTexture;
++    }
++
++    SetChildLabel(mCurrentTextureInfo.texture.Get());
++
++    // Check that the return texture matches exactly what was given for this descriptor.
++    DAWN_CHECK(mCurrentTextureInfo.texture->GetFormat().format == mFormat);
++    DAWN_CHECK(IsSubset(mUsage, mCurrentTextureInfo.texture->GetUsage()));
++    DAWN_CHECK(mCurrentTextureInfo.texture->GetDimension() == wgpu::TextureDimension::e2D);
++    DAWN_CHECK(mCurrentTextureInfo.texture->GetWidth(Aspect::Color) == mWidth);
++    DAWN_CHECK(mCurrentTextureInfo.texture->GetHeight(Aspect::Color) == mHeight);
++    DAWN_CHECK(mCurrentTextureInfo.texture->GetNumMipLevels() == 1);
++    DAWN_CHECK(mCurrentTextureInfo.texture->GetArrayLayers() == 1);
++    DAWN_CHECK(mCurrentTextureInfo.texture->GetViewFormats() == ComputeViewFormatSet());
++
++    // Calling GetCurrentTexture always returns a new reference.
++    auto texture = mCurrentTextureInfo.texture;
++    surfaceTexture.texture = ReturnToAPI(std::move(texture));
++    return surfaceTexture;
++}
++
+ MaybeError SwapChainBase::Present() {
+     DAWN_TRY(ValidatePresent());
+     DAWN_TRY(PresentImpl());
+@@ -205,6 +237,11 @@ MaybeError SwapChainBase::ValidateGetCurrentTexture() const {
+     return {};
+ }
+ 
++ResultOrError<SwapChainTextureInfo> SwapChainBase::GetCurrentTextureWithMTLDrawableImpl(
++    void*) {
++    return DAWN_VALIDATION_ERROR("This swapchain does not support CAMetalDrawable surface acquisition.");
++}
++
+ void SwapChainBase::SetChildLabel(ApiObjectBase* child) const {
+     child->SetLabel(absl::StrFormat("of %s", this->GetSurface()));
+ }
+diff --git a/src/dawn/native/SwapChain.h b/src/dawn/native/SwapChain.h
+index 1dd45497e..e7b3bbf47 100644
+--- a/src/dawn/native/SwapChain.h
++++ b/src/dawn/native/SwapChain.h
+@@ -91,6 +91,7 @@ class SwapChainBase : public RefCounted {
+ 
+     // The returned texture must match the swapchain descriptor exactly.
+     ResultOrError<SurfaceTexture> GetCurrentTexture();
++    ResultOrError<SurfaceTexture> GetCurrentTextureWithMTLDrawable(void* mtlDrawable);
+     MaybeError Present();
+ 
+   protected:
+@@ -126,6 +127,8 @@ class SwapChainBase : public RefCounted {
+     // GetCurrentTextureImpl and PresentImpl are guaranteed to be called in an interleaved manner,
+     // starting with GetCurrentTextureImpl.
+     virtual ResultOrError<SwapChainTextureInfo> GetCurrentTextureImpl() = 0;
++    virtual ResultOrError<SwapChainTextureInfo> GetCurrentTextureWithMTLDrawableImpl(
++        void* mtlDrawable);
+ 
+     // The call to present must destroy the current texture so further access to it are invalid.
+     virtual MaybeError PresentImpl() = 0;
+diff --git a/src/dawn/native/metal/MetalBackend.mm b/src/dawn/native/metal/MetalBackend.mm
+index 567994b94..0a9f7ed96 100644
+--- a/src/dawn/native/metal/MetalBackend.mm
++++ b/src/dawn/native/metal/MetalBackend.mm
+@@ -30,6 +30,7 @@
+ 
+ #include "dawn/native/MetalBackend.h"
+ 
++#include "src/dawn/native/Surface.h"
+ #include "src/dawn/native/metal/DeviceMTL.h"
+ #include "src/dawn/native/metal/QueueMTL.h"
+ #include "src/dawn/native/metal/TextureMTL.h"
+@@ -48,3 +49,11 @@ void WaitForCommandsToBeScheduled(WGPUDevice device) {
+ }
+ 
+ }  // namespace dawn::native::metal
++
++extern "C" DAWN_NATIVE_EXPORT void wgpuSurfaceGetCurrentTextureWithMtlDrawable(
++    WGPUSurface surface,
++    WGPUSurfaceTexture* surfaceTexture,
++    void* mtlDrawable) {
++    dawn::native::FromAPI(surface)->APIGetCurrentTextureWithMTLDrawable(
++        dawn::native::FromAPI(surfaceTexture), mtlDrawable);
++}
+diff --git a/src/dawn/native/metal/SwapChainMTL.h b/src/dawn/native/metal/SwapChainMTL.h
+index 1229b4369..b07ca3daf 100644
+--- a/src/dawn/native/metal/SwapChainMTL.h
++++ b/src/dawn/native/metal/SwapChainMTL.h
+@@ -60,6 +60,8 @@ class SwapChain final : public SwapChainBase {
+ 
+     MaybeError PresentImpl() override;
+     ResultOrError<SwapChainTextureInfo> GetCurrentTextureImpl() override;
++    ResultOrError<SwapChainTextureInfo> GetCurrentTextureWithMTLDrawableImpl(
++        void* mtlDrawable) override;
+     void DetachFromSurfaceImpl() override;
+ };
+ 
+diff --git a/src/dawn/native/metal/SwapChainMTL.mm b/src/dawn/native/metal/SwapChainMTL.mm
+index b9a9d07b3..e8b1c4ac2 100644
+--- a/src/dawn/native/metal/SwapChainMTL.mm
++++ b/src/dawn/native/metal/SwapChainMTL.mm
+@@ -107,28 +107,48 @@
+     return {};
+ }
+ 
++static ResultOrError<SwapChainTextureInfo> CreateSwapChainTextureInfo(
++    Device* device,
++    SwapChain* swapchain,
++    Ref<Texture>* texture,
++    id<CAMetalDrawable> drawable) {
++    if (drawable == nullptr) {
++        SwapChainTextureInfo info;
++        info.texture = nullptr;
++        info.status = wgpu::SurfaceGetCurrentTextureStatus::Timeout;
++        return info;
++    }
++
++    TextureDescriptor textureDesc = GetSwapChainBaseTextureDescriptor(swapchain);
++
++    *texture = Texture::CreateWrapping(device, Unpack(&textureDesc),
++                                       NSPRef<id<MTLTexture>>([drawable texture]));
++
++    SwapChainTextureInfo info;
++    info.texture = *texture;
++    info.status = wgpu::SurfaceGetCurrentTextureStatus::SuccessOptimal;
++    // TODO(dawn:2320): Check for optimality
++    return info;
++}
++
+ ResultOrError<SwapChainTextureInfo> SwapChain::GetCurrentTextureImpl() {
+     @autoreleasepool {
+         DAWN_ASSERT(mCurrentDrawable == nullptr);
+         mCurrentDrawable = [*mLayer nextDrawable];
+ 
+-        if (mCurrentDrawable == nullptr) {
+-            SwapChainTextureInfo info;
+-            info.texture = nullptr;
+-            info.status = wgpu::SurfaceGetCurrentTextureStatus::Timeout;
+-            return info;
+-        }
+-
+-        TextureDescriptor textureDesc = GetSwapChainBaseTextureDescriptor(this);
++        return CreateSwapChainTextureInfo(ToBackend(GetDevice()), this, &mTexture,
++                                          *mCurrentDrawable);
++    }
++}
+ 
+-        mTexture = Texture::CreateWrapping(ToBackend(GetDevice()), Unpack(&textureDesc),
+-                                           NSPRef<id<MTLTexture>>([*mCurrentDrawable texture]));
++ResultOrError<SwapChainTextureInfo> SwapChain::GetCurrentTextureWithMTLDrawableImpl(
++    void* mtlDrawable) {
++    @autoreleasepool {
++        DAWN_ASSERT(mCurrentDrawable == nullptr);
++        mCurrentDrawable = static_cast<id<CAMetalDrawable>>(mtlDrawable);
+ 
+-        SwapChainTextureInfo info;
+-        info.texture = mTexture;
+-        info.status = wgpu::SurfaceGetCurrentTextureStatus::SuccessOptimal;
+-        // TODO(dawn:2320): Check for optimality
+-        return info;
++        return CreateSwapChainTextureInfo(ToBackend(GetDevice()), this, &mTexture,
++                                          *mCurrentDrawable);
+     }
+ }
+ 

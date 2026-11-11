@@ -526,21 +526,29 @@ final class FrameView: NSView, CAMetalDisplayLinkDelegate {
 
 // The surface: a Metal layer that Dawn owns (dawn.cc), over the frame view
 // and under the event view, hidden until a stream of the GPU ring takes
-// the surface and again when that stream ends. vzrun draws nothing on it
-// and takes none of its drawables: the stream's wire server configures it
-// and presents on it, on the ring's thread. The window's display link is
-// here a clock only: at each of its calls the ring is told how many times
-// the screen has refreshed, by the link's own times and period and not by
-// its calls, of which it skips some (gpuring.c). A window's display link
+// the surface and again when that stream ends. vzrun draws nothing on it:
+// the stream's wire server configures it and presents on it, on the
+// ring's thread. Two display links. The window's counts the screen's
+// refreshes, by its own times and period and not by its calls, of which
+// it skips some. The layer's own, which runs while a stream has the
+// surface, hands vzrun a drawable at every refresh, which Dawn draws the
+// stream's next frame on (dawn.cc); the ring is told a refresh's tick
+// from that link's call while it calls, and else from the window's
+// (gpuring.c). A window's display link
 // is documented not to call while the window is on no display; whether a
 // minimized or covered window or a locked screen is that case was not
 // tried here: a stream that waits for a tick would then wait until the
 // window is displayed again.
-final class SurfaceView: NSView {
+final class SurfaceView: NSView, CAMetalDisplayLinkDelegate {
     let metal: CAMetalLayer
     var link: CADisplayLink? = nil
-    var last = 0.0 // the time of the refresh the last call was for
+    var drawables: CAMetalDisplayLink? = nil
+    var last = 0.0 // the time of the refresh the window's link last called for
+    var period = 0.0 // the screen's, as that link last said
     var count: UInt64 = 0 // the screen's refreshes so far
+    var said: UInt64 = 0 // the last tick said to the ring
+    var windowSaid = false // by the window's link, at its last call
+    var quiet = 3 // that link's calls since the layer's link last called
 
     init(frame: NSRect, layer: CAMetalLayer) {
         metal = layer
@@ -560,16 +568,91 @@ final class SurfaceView: NSView {
         l.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
         l.add(to: .main, forMode: .common)
         link = l
+        // The layer's own link, which hands over a drawable at every
+        // refresh once a stream has configured the surface: Dawn draws the
+        // stream's next frame on it and waits for none (dawn.cc).
+        let d = CAMetalDisplayLink(metalLayer: metal)
+        d.delegate = self
+        d.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
+        d.isPaused = true // until a stream takes the surface (taken, below)
+        d.add(to: .main, forMode: .common)
+        drawables = d
     }
-    // The refreshes since the last call: the time between the two, in the
-    // link's own periods, which are those of the screen the window is on;
-    // one for the first call, and never less than one.
+    // A stream took the surface, or the surface is free again: the view
+    // shows or hides, and the layer's link runs only while a stream has
+    // it, so that no drawable is taken for nobody.
+    func taken(_ by: Bool) {
+        isHidden = !by
+        drawables?.isPaused = !by
+    }
+    // The window's link counts the screen's refreshes: the time since its
+    // last call in its own periods, which are those of the screen the
+    // window is on; one for the first call, and never less than one. It
+    // also says so to the ring, but not while the layer's link calls: then
+    // a tick is said with its drawable, below, since a client told of a
+    // tick draws within a millisecond, and the two links call in either
+    // order. Two of its calls with none of the other's between, and it is
+    // the clock again.
     @objc func tick(_ link: CADisplayLink) {
         let periods = last == 0 || link.duration <= 0 ? 1 : ((link.targetTimestamp - last) / link.duration).rounded()
         last = link.targetTimestamp
+        period = link.duration
         count += UInt64(max(1, min(periods, 1_000_000)))
-        gpuring_tick(count)
+        quiet += 1
+        windowSaid = quiet > 2
+        if windowSaid {
+            said = max(said + 1, count)
+            gpuring_tick(said)
+        }
     }
+    // The layer's link: a drawable at every refresh while the surface is
+    // configured and shown, and with it the tick of that refresh. Its
+    // number is the window's link's: the one that link has counted when
+    // it called first in this refresh, which shows in its target, a period
+    // ahead of now, and the one after when it has yet to call. Two
+    // cases beside that. When the window's link has itself said this
+    // refresh's tick, as it does until this link's first call, nothing is
+    // said again. And never the number said last: a call that comes late
+    // enough to misread which refresh it is in would say a number twice,
+    // which the ring ignores, and a refresh with a drawable would have no
+    // tick; one more is said instead, and the ticks' numbers run one
+    // ahead of the refreshes from there (cell/gpu.h, struct gpu_vsync).
+    func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
+        garden_gpu_drawable(Unmanaged.passRetained(update.drawable).toOpaque())
+        quiet = 0
+        let counted = last - CACurrentMediaTime() > period / 2
+        if counted && windowSaid {
+            windowSaid = false
+            return
+        }
+        said = max(said + 1, counted ? count : count + 1)
+        gpuring_tick(said)
+    }
+}
+
+// For dawn.cc, on the ring's thread: is the drawable one of the layer as
+// it is configured now? A stream may configure the surface anew at any
+// time, and a drawable the display link handed over before that has the
+// old size, format or use, which Dawn would not know.
+@_cdecl("garden_drawable_fits")
+func gardenDrawableFits(_ layer: UnsafeMutableRawPointer, _ drawable: UnsafeMutableRawPointer) -> Int32 {
+    let l = Unmanaged<CAMetalLayer>.fromOpaque(layer).takeUnretainedValue()
+    guard let d = Unmanaged<AnyObject>.fromOpaque(drawable).takeUnretainedValue() as? CAMetalDrawable else {
+        return 0
+    }
+    let t = d.texture
+    let fits = t.width == Int(l.drawableSize.width) && t.height == Int(l.drawableSize.height)
+        && t.pixelFormat == l.pixelFormat && t.isFramebufferOnly == l.framebufferOnly
+    return fits ? 1 : 0
+}
+
+// For dawn.cc's self-test, whose layer has no display link: the layer's
+// next drawable, retained, or nil while the layer is not configured.
+@_cdecl("garden_layer_next_drawable")
+func gardenLayerNextDrawable(_ layer: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
+    let l = Unmanaged<CAMetalLayer>.fromOpaque(layer).takeUnretainedValue()
+    guard l.device != nil, let d = l.nextDrawable() else { return nil }
+    return Unmanaged<AnyObject>.passRetained(d).toOpaque()
 }
 
 final class EventView: NSView {
@@ -721,7 +804,7 @@ if let size = displaySize, gpuPort != nil {
     garden_gpu_display(
         Unmanaged.passUnretained(layer).toOpaque(), UInt32(size.width), UInt32(size.height),
         UInt32(1_000_000_000 / hz),
-        { taken in DispatchQueue.main.async { surfaceView?.isHidden = taken == 0 } })
+        { taken in DispatchQueue.main.async { surfaceView?.taken(taken != 0) } })
 }
 gpuPort?.start()
 timePort.start()

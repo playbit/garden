@@ -7,7 +7,8 @@
 # by the address and SHA-256 in deps/dawn/package. This script is run by
 # hand when the pinned Dawn changes, and it produces
 #
-#   _build/deps/dawn-src/        Dawn at the pinned branch, cloned
+#   _build/deps/dawn-src/        Dawn at the pinned branch, cloned, with
+#                                deps/dawn/*.patch applied
 #   _build/deps/dawn-build/      the CMake build
 #   _build/deps/dawn-stage.*/    the package, unpacked: a new one each run
 #     lib/libwebgpu_dawn.a         Dawn native as one library: the Metal and
@@ -46,7 +47,7 @@ DAWN_VERSION=7895 # the branch chromium/<version>; engine's pin
 # a clone left by an earlier pin does not: the sources are checked against
 # this before anything is built from them.
 DAWN_COMMIT=08c9ecc2f1c103db30aff9c7438304ac6706dbad
-PKG_VERSION=1 # ours, counted up when the package changes at one pin
+PKG_VERSION=3 # ours, counted up when the package changes at one pin
 
 OUT="$REPO/_build/deps"
 SRC="$OUT/dawn-src"
@@ -87,6 +88,23 @@ if [ "$HAVE" != "$DAWN_COMMIT" ]; then
   echo "deps/dawn/build.sh: if chromium/$DAWN_VERSION has moved: read what changed, then set DAWN_COMMIT" >&2
   exit 1
 fi
+
+# Our patches to Dawn, deps/dawn/*.patch. The files git tracks in the
+# clone are first put back as the pin has them, so that what is built is
+# the pin and the patches that are here now, whatever an earlier run
+# applied: a patch since removed or changed leaves nothing behind. Only
+# tracked files: what Dawn's build fetched beside them stays.
+git -C "$SRC" checkout -q -- . || {
+  echo "deps/dawn/build.sh: cannot put $SRC back as chromium/$DAWN_VERSION has it" >&2
+  exit 1
+}
+for PATCH in "$REPO"/deps/dawn/*.patch; do
+  echo "deps/dawn/build.sh: applying $(basename "$PATCH")"
+  git -C "$SRC" apply "$PATCH" || {
+    echo "deps/dawn/build.sh: $(basename "$PATCH") does not apply to chromium/$DAWN_VERSION at $DAWN_COMMIT" >&2
+    exit 1
+  }
+done
 
 echo "deps/dawn/build.sh: configuring"
 cmake -S "$SRC" -B "$BUILD" -G Ninja \
@@ -140,7 +158,7 @@ cp "$SRC"/include/dawn/wire/*.h "$STAGE/include/dawn/wire/"
 cp "$BUILD"/gen/src/dawn/wire/WireCmd_autogen.h "$BUILD"/gen/src/dawn/wire/WireCmd_autogen.cpp \
   "$STAGE/gen/dawn/wire/"
 cp "$SRC/src/dawn/dawn.json" "$SRC/src/dawn/dawn_wire.json" "$STAGE/gen/"
-echo "chromium/$DAWN_VERSION package $PKG_VERSION, $(git -C "$SRC" rev-parse HEAD)" > "$STAGE/VERSION"
+echo "chromium/$DAWN_VERSION package $PKG_VERSION, $(git -C "$SRC" rev-parse HEAD), with $(cd "$REPO/deps/dawn" && ls *.patch | tr '\n' ' ')" > "$STAGE/VERSION"
 cat > "$STAGE/include/garden_dawn.h" <<EOF
 /* Written by deps/dawn/build.sh: the Dawn this package is, chromium/$DAWN_VERSION. */
 #define GARDEN_DAWN_VERSION $DAWN_VERSION

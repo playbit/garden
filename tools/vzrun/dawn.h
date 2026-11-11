@@ -26,6 +26,12 @@ typedef int (*garden_gpu_emit)(void* ctx, uint32_t stream, const void* bytes, ui
 // free again (0). Without this call there is no surface and no tick.
 void garden_gpu_display(
     void* layer, uint32_t width, uint32_t height, uint32_t period_ns, void (*shown)(int));
+// The drawable for the surface's next frame, for Swift, on the main
+// thread, at each call of the surface layer's display link: a
+// CAMetalDrawable, retained for this call to keep or release. The stream
+// that has the surface draws its next frame on the latest one given; one
+// that was not drawn on is released when the next comes.
+void garden_gpu_drawable(void* drawable);
 // GPU_OPEN: a server for the stream, with the instance under the handle
 // its client reserved, and with the window's surface under surface_id
 // when that is not 0, there is a window, and no other stream has it;

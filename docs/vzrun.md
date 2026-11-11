@@ -333,20 +333,40 @@ The design and the numbers are in docs/m7.md section 2.
   a third view, between the frame view and the event view: a
   `CAMetalLayer` that Dawn owns, hidden until a stream of the ring
   takes the surface (docs/m7.md 6) and again when that stream ends.
-  `vzrun` draws nothing on it. The window's display link is the clock
-  of the streams that ask for the next tick: at each call the ring is
-  told the screen's refreshes so far, by the link's times, and its
-  thread is woken through a pipe of its own whose write never blocks.
-  A window on no display is documented to get no calls, and a stream
-  that waits for a tick would wait with it; whether a minimized or
-  covered window or a locked screen is that case was not tried. The view's layer is made before the ring is served
-  and the view with the window; Dawn says on the ring's thread when the
-  surface is taken or free, and the view is shown or hidden on the main
-  queue.
+  `vzrun` draws nothing on it. The view's layer is made before the ring
+  is served and the view with the window; Dawn says on the ring's
+  thread when the surface is taken or free, and the view is shown or
+  hidden on the main queue.
+- **Two display links.** The window's counts the screen's refreshes,
+  by its own times, for the streams that ask for the next tick. The
+  layer's own, a `CAMetalDisplayLink`, paused while no stream has the
+  surface, hands over a drawable at every refresh once the stream has
+  configured it; `vzrun` keeps the
+  latest for the stream's next frame and releases one that was not
+  drawn on. While the layer's link calls, the tick of a refresh is said
+  from its call, so that a tick never comes before its drawable; else
+  the window's link says it. The ring's thread is woken through a pipe
+  of its own whose write never blocks. A window on no display is
+  documented to get no calls, and a stream that waits for a tick would
+  wait with it; whether a minimized or covered window or a locked
+  screen is that case was not tried.
+- **Dawn is given the drawable.** The streams' wire servers call Dawn
+  through its table of calls with four of the surface's replaced
+  (tools/vzrun/dawn.cc): the texture of a frame is made of the drawable
+  handed over, by the call deps/dawn's patch adds, after a check in
+  Swift that the drawable is of the layer as configured now; a frame
+  asked for with no drawable there gets none, and nothing on the ring's
+  thread waits for the screen but the first frame of the stream that
+  has the surface, for 50 ms at most. A layer with a display link refuses Dawn's own way
+  to a drawable with an exception, so there is no other path while the
+  surface is in a window. The self-test's surface job goes the same
+  way, through the same four calls: its layer has no link, so it asks
+  the layer for a drawable before each turn and hands that over, and it
+  fails when a frame found none. At a surface stream's end `vzrun` prints how many
+  frames were drawn and how many were asked for with none there.
 - **Not yet:** a look at Dawn's events between frames and ticks, which
   a client that waits for a map or a submit's completion without a
-  window needs (docs/m7.md 6); and presents that keep the screen's
-  rate, which is docs/m7.md 6, "Presents and ticks".
+  window needs (docs/m7.md 6).
 
 ## 9) The time port
 

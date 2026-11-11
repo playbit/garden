@@ -91,7 +91,8 @@ is over boots. The entry has the method and the spread.
 | **The GPU ring** | | | |
 | a round trip, both sides awake | 305 to 314 ns, no exit | 2026-11-10 | [m7-a1-gpu-ring](m7-a1-gpu-ring.md) |
 | a client's request and its answer through the `gpu` cell | 131 to 138 µs | 2026-11-10 | [m7-a1-gpu-cell](m7-a1-gpu-cell.md) |
-| frames a second on the window's WebGPU surface, a 120 Hz screen | 97 to 118, by the Mac's load | 2026-11-10 | [m7-b1-surface](m7-b1-surface.md) |
+| frames a second on the window's WebGPU surface, a 120 Hz screen | 119, with 0 to 2 refreshes in 1,200 without a frame | 2026-11-10 | [m7-b1-drawables](m7-b1-drawables.md) |
+| a client's request and its answer beside a client that presents as fast as it can | 154 and 224 µs, 175 and 188 alone, the Mac loaded | 2026-11-10 | [m7-b1-drawables](m7-b1-drawables.md) |
 | a tick of the screen to its `GPU_VSYNC` on the ring | 12 to 13 µs | 2026-11-10 | [m7-b1-surface](m7-b1-surface.md) |
 | **The app language** | | | |
 | a `push` on a `vec byte`, the pages mapped | 1.13 to 1.20 ns | 2026-11-07 | [lang-a5-growable-values](lang-a5-growable-values.md) |

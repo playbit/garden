@@ -367,6 +367,7 @@ int garden_dawn_surface_test(WGPUInstance instance,
     if (!failed) {
         config.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::CopySrc;
         wSurface.Configure(&config);
+        failed = !pump(ctx); // configured before the frame: its drawable is the new configuration's
         uint32_t number[4] = {k, 0, 0, 0};
         queue.WriteBuffer(uniform, 0, number, sizeof number);
         wc::BufferDescriptor rowDesc;

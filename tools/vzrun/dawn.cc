@@ -29,6 +29,8 @@ static_assert(GARDEN_DAWN_VERSION == GPU_DAWN,
 
 #include <unistd.h>
 
+#include <CoreFoundation/CoreFoundation.h>
+
 #include "dawn/native/DawnNative.h"
 #include "dawn/wire/WireClient.h"
 #include "dawn/wire/WireServer.h"
@@ -107,6 +109,17 @@ static WGPUSurface surface_of_layer(WGPUInstance instance, void* layer) {
     return dawn::native::GetProcs().instanceCreateSurface(instance, &desc);
 }
 
+namespace {
+// The surface's job goes the way a stream's does (below, "The surface's
+// drawables"): Dawn's calls with the surface's replaced, and a drawable
+// handed over before each turn, asked here of the layer itself, which has
+// no display link in this test. Its end says whether every frame was drawn
+// on one.
+const DawnProcTable* selftest_surface(void* layer, WGPUSurface surface);
+void                 selftest_hand_drawable();
+bool                 selftest_surface_done();
+}  // namespace
+
 int garden_dawn_selftest(int null_backend, const char* trace_path, void* layer) {
     auto t_all = std::chrono::steady_clock::now();
     const DawnProcTable& native = dawn::native::GetProcs();
@@ -149,8 +162,9 @@ int garden_dawn_selftest(int null_backend, const char* trace_path, void* layer) 
     dawn::wire::WireClientDescriptor clientDesc = {};
     clientDesc.serializer = toServer.get();
     auto client = std::make_unique<dawn::wire::WireClient>(clientDesc);
+    WGPUSurface surface = layer != nullptr ? surface_of_layer(instance->Get(), layer) : nullptr;
     dawn::wire::WireServerDescriptor serverDesc = {};
-    serverDesc.procs = &native;
+    serverDesc.procs = surface != nullptr ? selftest_surface(layer, surface) : &native;
     serverDesc.serializer = toClient.get();
     serverDesc.useSpontaneousCallbacks = false;
     auto server = std::make_unique<dawn::wire::WireServer>(serverDesc);
@@ -161,11 +175,15 @@ int garden_dawn_selftest(int null_backend, const char* trace_path, void* layer) 
         Pipe*                   toServer;
         Pipe*                   toClient;
         dawn::native::Instance* instance;
-    } wires = {toServer.get(), toClient.get(), instance.get()};
+        bool                    surface;
+    } wires = {toServer.get(), toClient.get(), instance.get(), surface != nullptr};
     // One turn of both sides: the client's bytes to the server, the
     // server's events, its bytes to the client. 0 when a side refused.
     auto pump = [](void* ctx) -> int {
         Pump* w = static_cast<Pump*>(ctx);
+        if (w->surface) {
+            selftest_hand_drawable();
+        }
         if (!w->toServer->Flush()) {
             fprintf(stderr, "vzrun: dawn: the server refused the client's commands\n");
             return 0;
@@ -181,9 +199,8 @@ int garden_dawn_selftest(int null_backend, const char* trace_path, void* layer) 
     // The one object both sides agree on before any command; with a layer,
     // the surface is a second: the client reserves a handle for it, saying
     // what it can be configured with, and the server is given the real one.
-    auto        reserved = client->ReserveInstance();
-    int         ok = 0;
-    WGPUSurface surface = nullptr;
+    auto reserved = client->ReserveInstance();
+    int  ok = 0;
     if (!server->InjectInstance(instance->Get(), reserved.handle)) {
         fprintf(stderr, "vzrun: dawn: cannot inject the instance\n");
     } else if (layer == nullptr) {
@@ -204,7 +221,6 @@ int garden_dawn_selftest(int null_backend, const char* trace_path, void* layer) 
         caps.alphaModeCount = 1;
         caps.alphaModes = &alpha;
         auto wired = client->ReserveSurface(reserved.instance, &caps);
-        surface = surface_of_layer(instance->Get(), layer);
         if (surface == nullptr || !server->InjectSurface(surface, wired.handle, wired.instanceHandle))
         {
             fprintf(stderr, "vzrun: dawn: cannot make or inject the surface\n");
@@ -230,6 +246,9 @@ int garden_dawn_selftest(int null_backend, const char* trace_path, void* layer) 
     client->Disconnect();
     client.reset();
     if (surface != nullptr) {
+        if (!selftest_surface_done()) {
+            ok = 0;
+        }
         native.surfaceRelease(surface);
     }
     if (trace != nullptr && (fclose(trace) != 0 || toServer->traceFailed)) {
@@ -311,6 +330,114 @@ void        (*gShown)(int) = nullptr;
 WGPUSurface gSurface = nullptr;
 uint32_t    gSurfaceOwner = 0;
 
+// The surface's drawables (docs/m7.md 6). Dawn's own way to a surface's
+// texture asks the layer for its next drawable and waits when none is
+// free, for most of a frame at times, on the one thread every stream is
+// served on. So the streams' servers are given Dawn's calls with four of
+// the surface's replaced: the texture is made of the drawable the layer's
+// display link handed over at the last refresh (deps/dawn's patch), and
+// when there is none, because the client asked twice in one refresh or
+// before the first, there is no texture: the server gives the client an
+// error texture, its frame is refused by Dawn, and nobody waited.
+//
+// gNext is the latest drawable from the main thread, exchanged, never
+// read in place. gCurrent is the one the frame under way is drawn on,
+// kept from the texture's making to the present, since Dawn asks for a
+// drawable again each time the client asks for the same frame's texture.
+// Both are retained while they are here.
+//
+// The layer's link hands over its first drawable a refresh or two after
+// a stream has taken the surface. A frame that comes before that waits
+// for it, once for a stream and for FIRST_DRAWABLE_NS at most, so that a
+// client that configures and draws at once has its frame shown. Once, and
+// not once for a configuration: a client configures as often as it likes,
+// and each wait is on the thread every stream is served on. After a
+// configure a client waits for a tick before it draws, as for any frame.
+// Dawn's own way is no way out: a layer that has a display link refuses
+// to be asked for its next drawable, with an exception.
+extern "C" void wgpuSurfaceGetCurrentTextureWithMtlDrawable(WGPUSurface surface,
+                                                            WGPUSurfaceTexture* surfaceTexture,
+                                                            void* mtlDrawable);
+// In main.swift: is the drawable one of the layer as it is configured now?
+extern "C" int garden_drawable_fits(void* layer, void* drawable);
+
+void*         gNext = nullptr;
+void*         gCurrent = nullptr;
+bool          gWaited; // a frame of the stream that has the surface has waited for a drawable
+#define FIRST_DRAWABLE_NS 50000000ull
+DawnProcTable gProcs; // Dawn native's, with the surface's four calls replaced
+// What the stream that has the surface did with it, said when it ends:
+// drawables handed over, frames begun on one, and frames asked for with
+// none there, which Dawn refused.
+uint64_t gHanded, gDrawn, gRefused;
+
+void release(void** drawable) {
+    void* d = __atomic_exchange_n(drawable, nullptr, __ATOMIC_SEQ_CST);
+    if (d != nullptr) {
+        CFRelease(d);
+    }
+}
+
+void surface_texture(WGPUSurface surface, WGPUSurfaceTexture* out) {
+    if (surface != gSurface) { // no stream has another: the wire makes none
+        dawn::native::GetProcs().surfaceGetCurrentTexture(surface, out);
+        return;
+    }
+    if (gCurrent == nullptr) {
+        auto t0 = std::chrono::steady_clock::now();
+        while (!gWaited && __atomic_load_n(&gNext, __ATOMIC_SEQ_CST) == nullptr
+               && ms_since(t0) * 1e6 < FIRST_DRAWABLE_NS) {
+            usleep(200); // Bound: FIRST_DRAWABLE_NS, once for a stream
+        }
+        gWaited = true;
+        // A drawable made before the client configured the surface anew is
+        // of another size or format than Dawn now takes it for: not used.
+        void* d = __atomic_exchange_n(&gNext, nullptr, __ATOMIC_SEQ_CST);
+        if (d != nullptr && !garden_drawable_fits(gLayer, d)) {
+            CFRelease(d);
+            d = nullptr;
+        }
+        gCurrent = d;
+        gDrawn += d != nullptr;
+        gRefused += d == nullptr;
+    }
+    if (gCurrent == nullptr) {
+        *out = WGPU_SURFACE_TEXTURE_INIT;
+        out->status = WGPUSurfaceGetCurrentTextureStatus_Timeout;
+        return;
+    }
+    wgpuSurfaceGetCurrentTextureWithMtlDrawable(surface, out, gCurrent);
+}
+
+WGPUStatus surface_present(WGPUSurface surface) {
+    WGPUStatus status = dawn::native::GetProcs().surfacePresent(surface);
+    if (surface == gSurface) {
+        release(&gCurrent);
+    }
+    return status;
+}
+
+// A new configuration, or none: what was handed over for the old one is
+// not drawn on.
+void forget_drawables(void) {
+    release(&gCurrent);
+    release(&gNext);
+}
+
+void surface_configure(WGPUSurface surface, const WGPUSurfaceConfiguration* config) {
+    if (surface == gSurface) {
+        forget_drawables();
+    }
+    dawn::native::GetProcs().surfaceConfigure(surface, config);
+}
+
+void surface_unconfigure(WGPUSurface surface) {
+    if (surface == gSurface) {
+        forget_drawables();
+    }
+    dawn::native::GetProcs().surfaceUnconfigure(surface);
+}
+
 Stream* stream_at(uint32_t stream) {
     if (stream < 1 || stream > GPU_STREAMS_MAX || gStreams == nullptr) {
         return nullptr;
@@ -325,13 +452,72 @@ void drop(Stream* s) {
     if (gSurfaceOwner == static_cast<uint32_t>(s - gStreams) + 1) {
         // Its device went with its server: the surface is nobody's, and the
         // next stream that asks configures it anew.
-        dawn::native::GetProcs().surfaceUnconfigure(gSurface);
+        surface_unconfigure(gSurface);
+        fprintf(stderr,
+                "vzrun: gpu: the surface: %llu frames drawn, each on a drawable of the display "
+                "link's %llu; %llu asked for with none there\n",
+                (unsigned long long)gDrawn,
+                (unsigned long long)__atomic_load_n(&gHanded, __ATOMIC_SEQ_CST),
+                (unsigned long long)gRefused);
         gSurfaceOwner = 0;
         gShown(0);
     }
 }
 
 }  // namespace
+
+namespace {
+
+void use_surface_calls() {
+    gProcs = dawn::native::GetProcs();
+    gProcs.surfaceGetCurrentTexture = surface_texture;
+    gProcs.surfacePresent = surface_present;
+    gProcs.surfaceConfigure = surface_configure;
+    gProcs.surfaceUnconfigure = surface_unconfigure;
+}
+
+// In main.swift: the layer's next drawable, retained, or null.
+extern "C" void* garden_layer_next_drawable(void* layer);
+
+const DawnProcTable* selftest_surface(void* layer, WGPUSurface surface) {
+    use_surface_calls();
+    gLayer = layer;
+    gSurface = surface;
+    gWaited = true; // nothing hands a drawable over while this thread waits
+    return &gProcs;
+}
+
+void selftest_hand_drawable() {
+    if (gCurrent == nullptr && __atomic_load_n(&gNext, __ATOMIC_SEQ_CST) == nullptr) {
+        void* d = garden_layer_next_drawable(gLayer);
+        if (d != nullptr) {
+            garden_gpu_drawable(d);
+        }
+    }
+}
+
+bool selftest_surface_done() {
+    bool ok = gDrawn != 0 && gRefused == 0;
+    fprintf(stderr, "vzrun: dawn: %llu frames drawn on drawables handed over, %llu asked for with none\n",
+            (unsigned long long)gDrawn, (unsigned long long)gRefused);
+    forget_drawables();
+    gSurface = nullptr;
+    gLayer = nullptr;
+    gWaited = false;
+    gDrawn = gRefused = 0;
+    __atomic_store_n(&gHanded, 0, __ATOMIC_SEQ_CST);
+    return ok;
+}
+
+}  // namespace
+
+void garden_gpu_drawable(void* drawable) {
+    (void)__atomic_add_fetch(&gHanded, 1, __ATOMIC_SEQ_CST);
+    void* old = __atomic_exchange_n(&gNext, drawable, __ATOMIC_SEQ_CST);
+    if (old != nullptr) {
+        CFRelease(old);
+    }
+}
 
 void garden_gpu_display(void* layer,
                         uint32_t width,
@@ -363,6 +549,7 @@ int garden_gpu_open(uint32_t stream,
         }
         gInstance = instance.release();
         gStreams = new Stream[GPU_STREAMS_MAX];
+        use_surface_calls();
         fprintf(stderr, "vzrun: gpu: Dawn's instance in %.1f ms\n", ms_since(t0));
     }
     Stream* s = stream_at(stream);
@@ -379,7 +566,7 @@ int garden_gpu_open(uint32_t stream,
     // thread, from where an answer would be written into a buffer this
     // thread is flushing.
     dawn::wire::WireServerDescriptor desc = {};
-    desc.procs = &dawn::native::GetProcs();
+    desc.procs = &gProcs;
     desc.serializer = s->out.get();
     desc.useSpontaneousCallbacks = false;
     s->server = std::make_unique<dawn::wire::WireServer>(desc);
@@ -402,6 +589,9 @@ int garden_gpu_open(uint32_t stream,
             return GPU_GONE_WIRE;
         }
         gSurfaceOwner = stream;
+        gWaited = false;
+        gDrawn = gRefused = 0;
+        __atomic_store_n(&gHanded, 0, __ATOMIC_SEQ_CST); // the stream's own, from here
         surface[0] = gWidth;
         surface[1] = gHeight;
         surface[2] = gPeriod;
