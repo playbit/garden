@@ -77,9 +77,23 @@ static int knock(int out_fd) {
     }
 }
 
+// The run's end (gpuring_finish). ending is set once the guest has
+// stopped: the ring's thread serves what the cell left in the queue, then
+// ends every stream and serves no more, and a frame toward the cell that
+// finds no room is dropped. serving says where that thread is: SERVE_NOT_YET until
+// it serves, which it never does when sv names no cell for the ring,
+// SERVE_OVER when it has ended every stream.
+#define SERVE_NOT_YET 0
+#define SERVE_NOW     1
+#define SERVE_OVER    2
+#define FINISH_NS     1000000000ull
+static uint32_t ending;
+static uint32_t serving;
+
 // Puts a frame toward the cell and knocks when the cell sleeps: 0, or
 // GPU_BAD when the cell's index is not one or when there is no room and
-// wait is 0, or PIPE_FAILED. With wait, no room means the cell has frames to take
+// wait is 0, or PIPE_FAILED; at the run's end a frame that finds no room
+// is dropped, with 0. With wait, no room means the cell has frames to take
 // first, and this looks again after a pause that doubles from PAUSE_MIN_US
 // to PAUSE_MAX_US: a cell that takes its time costs a wake-up now and
 // then, and one that never takes costs a hundred a second, not a core.
@@ -100,6 +114,9 @@ static int put_frame(
         }
         if (r == 1) {
             break;
+        }
+        if (__atomic_load_n(&ending, __ATOMIC_SEQ_CST) != 0) {
+            return 0; // the run is over: the cell is gone, and its room would never come
         }
         usleep(pause);
         pause = pause * 2 > PAUSE_MAX_US ? PAUSE_MAX_US : pause * 2;
@@ -127,6 +144,26 @@ static uint64_t ticks;
 static uint64_t ticks_surface;
 static uint32_t tick_wake;
 static int      wake_pipe[2] = { -1, -1 };
+
+// On vzrun's main thread, which waits here for the ring's thread
+// (gpuring.h).
+int gpuring_finish(void) {
+    uint8_t  one = 1;
+    uint64_t start = now_ns();
+    __atomic_store_n(&ending, 1, __ATOMIC_SEQ_CST);
+    if (__atomic_load_n(&serving, __ATOMIC_SEQ_CST) == SERVE_NOT_YET) {
+        return 1; // no stream was ever open: nothing is owed
+    }
+    // The thread may sleep on its pipes: a byte, as a tick's.
+    (void)write(__atomic_load_n(&wake_pipe[1], __ATOMIC_SEQ_CST), &one, 1);
+    while (__atomic_load_n(&serving, __ATOMIC_SEQ_CST) != SERVE_OVER) {
+        if (now_ns() - start > FINISH_NS) {
+            return 0;
+        }
+        usleep(200);
+    }
+    return 1;
+}
 
 void gpuring_tick(uint64_t count, uint64_t surface) {
     // Only this thread writes the two: neither goes back.
@@ -181,8 +218,10 @@ static int tick_due(const struct serve* s) {
 // port until the cell knocks, or a tick comes that a stream waits for. 1
 // with the frame, GPU_BAD when the cell's index or frame is not one,
 // PIPE_FAILED, or TICK. vzrun holds both ends of the pipe, so no end of
-// file comes: the thread that waits here ends when vzrun does.
-#define TICK 2
+// file comes: the thread that waits here ends when vzrun does, or with
+// ENDED at the run's end, once the queue is empty.
+#define TICK  2
+#define ENDED 3
 static int take_frame(
     const struct serve* s,
     const uint8_t*      q,
@@ -196,6 +235,9 @@ static int take_frame(
         int r = gpu_get(q, &ring->to_host, f, payload, max);
         if (r != 0) {
             return r;
+        }
+        if (__atomic_load_n(&ending, __ATOMIC_SEQ_CST) != 0) {
+            return ENDED;
         }
         if (s->vsyncs != 0 && tick_due(s)) {
             return TICK;
@@ -353,8 +395,8 @@ static void serve_tick(struct serve* s) {
     }
 }
 
-// Frames of the cell's to the streams, until the port's pipe fails or the
-// ring's use ends.
+// Frames of the cell's to the streams, until the port's pipe fails, the
+// ring's use ends or the run does.
 static void serve_frames(struct serve* s, const uint8_t* to_host, int in_fd) {
     struct gpu_ring* ring = s->ring;
     // Aligned as Dawn's wire reads its commands: in place, as structs.
@@ -364,6 +406,9 @@ static void serve_frames(struct serve* s, const uint8_t* to_host, int in_fd) {
     for (;;) {
         struct gpu_frame f;
         int              r = take_frame(s, to_host, in_fd, &f, payload, sizeof payload);
+        if (r == ENDED) {
+            return;
+        }
         if (r == TICK) {
             serve_tick(s);
             r = 0;
@@ -434,10 +479,12 @@ void gpuring_serve(uint8_t* piece[GPURING_PIECES], int in_fd, int out_fd) {
     if (knock(out_fd) < 0) {
         return;
     }
+    __atomic_store_n(&serving, SERVE_NOW, __ATOMIC_SEQ_CST);
     serve_frames(&s, piece[1], in_fd);
     // The ring is served no more: every stream goes, with its server's way
     // back, which points at s.
     for (uint32_t k = 1; k <= GPU_STREAMS_MAX; k++) {
         garden_gpu_close(k);
     }
+    __atomic_store_n(&serving, SERVE_OVER, __ATOMIC_SEQ_CST);
 }

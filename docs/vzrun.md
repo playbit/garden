@@ -374,6 +374,20 @@ The design and the numbers are in docs/m7.md section 2.
   destructor that runs at exit: `vzrun` ends by `exit` on its main
   thread while the ring's thread may be inside Dawn. When the ring's
   use ends, every stream's server is dropped.
+- **The run's end.** The guest's stop reaches `vzrun`'s main thread
+  about a tenth of a second after the surface's stream has ended
+  (docs/measurements/gpu-ring-end.md), and the ring's thread may not
+  have served the cell's last frames by then, a stream's close among
+  them. So before it exits, the main thread sets the ring's end and
+  waits for the ring's thread (`gpuring_finish`): that thread serves
+  what the cell left in the queue, ends every stream, the surface's
+  with its line, and serves no more; a frame toward the cell that
+  finds no room is dropped, the cell being gone.
+  The wait is a second at most, and `vzrun` says when the thread did
+  not end in it. Then the main thread says the surface's line itself,
+  since the block that says it is put on the main queue by the ring's
+  thread, behind the exit. A run that ends another way, by the timeout
+  or a failure, says none of this.
 - **The window's surface.** With `display=` and `gpu=1` the window has
   a third view, between the frame view and the event view: a
   `CAMetalLayer` that Dawn owns, hidden until a stream of the ring
@@ -407,8 +421,8 @@ The design and the numbers are in docs/m7.md section 2.
   by its own, so that the other streams' ticks do not wait with it. The ring's thread is woken through a pipe of its own whose
   write never blocks. A window on no display is documented to get no
   calls, and a stream that waits for a tick would wait with it;
-  whether a minimized or covered window or a locked screen is that
-  case was not tried.
+  a minimized window is that case, and a covered window and a locked
+  screen were not tried.
 - **Dawn is given the drawable.** The streams' wire servers call Dawn
   through its table of calls with four of the surface's replaced
   (tools/vzrun/dawn.cc): the texture of a frame is made of the drawable
@@ -423,7 +437,10 @@ The design and the numbers are in docs/m7.md section 2.
 - **What it says.** At a surface stream's end `vzrun` prints how many
   frames were drawn and how many were asked for with no drawable
   there, and how long the frames took from Dawn's present to the
-  glass, by the drawables' presented times.
+  glass, by the drawables' presented times, of the drawables that have
+  reported by then: the last two or three of a run have not. When
+  none of those that reported was shown, it says that none was and how
+  many were presented.
 - **Not yet:** a look at Dawn's events between frames and ticks, which
   a client that waits for a map or a submit's completion without a
   window needs (docs/m7.md 6).

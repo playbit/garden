@@ -89,7 +89,7 @@ is over boots. The entry has the method and the spread.
 | an input record to the cell's message, 12 rects, mean | 392 µs idle, 149 busy | 2026-11-07 | [m5-step-5-numbers](m5-step-5-numbers.md) |
 | input to screen, a record to the vblank of its frame, mean | 10.9 ms idle, 9.7 busy | 2026-11-07 | [m5-step-5-numbers](m5-step-5-numbers.md) |
 | **The GPU ring** | | | |
-| a round trip, both sides awake | 305 to 314 ns, no exit | 2026-11-10 | [m7-a1-gpu-ring](m7-a1-gpu-ring.md) |
+| a round trip, both sides awake | 287 to 296 ns, no exit | 2026-11-10 | [gpu-ring-end](gpu-ring-end.md) |
 | a client's request and its answer through the `gpu` cell | 131 to 138 µs | 2026-11-10 | [m7-a1-gpu-cell](m7-a1-gpu-cell.md) |
 | frames a second on the window's WebGPU surface, a 120 Hz screen | 119 to 120 in a window, with 0 to 2 refreshes in 1,200 without a frame; 117 to 119 fullscreen, with 4 to 29, 13 or more in eleven runs of twelve | 2026-11-10 | [m7-b1-fullscreen](m7-b1-fullscreen.md) |
 | a client's request and its answer beside a client that presents as fast as it can | 108 to 113 µs, 109 to 143 alone | 2026-11-10 | [m7-b1-latency](m7-b1-latency.md) |

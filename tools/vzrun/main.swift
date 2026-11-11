@@ -558,8 +558,9 @@ final class FrameView: NSView, CAMetalDisplayLinkDelegate {
 // refreshes at most: a layer that hands out nothing, as one that is not
 // displayed, must not leave it waiting. The other streams' ticks are the
 // refreshes, whatever that stream does. A window's display link is documented
-// not to call while the window is on no display; whether a minimized or
-// covered window or a locked screen is that case was not tried.
+// not to call while the window is on no display, and does not while it is
+// minimized: a stream that waits for a tick waits with it. A covered
+// window and a locked screen were not tried.
 final class SurfaceView: NSView {
     let metal: CAMetalLayer
     var link: CADisplayLink? = nil
@@ -633,11 +634,15 @@ final class SurfaceView: NSView {
     func taken(_ by: Bool) {
         isHidden = !by
         glassLock.lock()
-        if !by && shown != 0 {
-            FileHandle.standardError.write(String(
-                format: "vzrun: surface: %d frames on the glass, %.1f ms after Dawn presented them (%.1f to %.1f); %d presented and not shown\n",
-                shown, toGlass / Double(shown) * 1000, toGlassLeast * 1000, toGlassMost * 1000, unshown)
-                .data(using: .utf8)!)
+        if !by && shown + unshown != 0 {
+            // Said when a drawable of the stream's has reported, shown or
+            // not: the times only when one was shown.
+            let times = shown == 0 ? "" : String(
+                format: ", %.1f ms after Dawn presented them (%.1f to %.1f)",
+                toGlass / Double(shown) * 1000, toGlassLeast * 1000, toGlassMost * 1000)
+            FileHandle.standardError.write(
+                "vzrun: surface: \(shown) frames on the glass\(times); \(unshown) presented and not shown\n"
+                    .data(using: .utf8)!)
         }
         presentedAt.removeAll()
         shown = 0; unshown = 0
@@ -895,6 +900,17 @@ func fullscreenMenu() -> NSMenu {
 // and the timeout fire there too.
 final class Delegate: NSObject, VZVirtualMachineDelegate {
     func guestDidStop(_ vm: VZVirtualMachine) {
+        // What the GPU's side still has to say, before the exit below ends
+        // every thread. The ring's thread may not have come to the cell's
+        // last frames yet, a stream's close among them, and the surface's
+        // line is said by a block that thread puts on this queue, behind
+        // this call: so the thread is waited for, and the line said here.
+        if gpuPort != nil && gpuring_finish() == 0 {
+            FileHandle.standardError.write(
+                "vzrun: gpu: the ring's thread did not end its streams in a second: the lines it owes are not said\n"
+                    .data(using: .utf8)!)
+        }
+        surfaceView?.taken(false)
         if let g = gpu, let v = frameView {
             // The run's display numbers (docs/vzrun.md 4): what the guest sent,
             // what the screen got, and the rate of the presents over the time
