@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 _err() { echo "$0: $@ (did you run make?)" >&2; exit 1; }
 
 if [ $# -eq 0 ]; then
-  echo "usage: $0 [display=<W>x<H>|display=1] [fullscreen=1] [agent=1] [peer=<cell>|replicator=<cell>] [gpu=<cell>] [incognito=1] [pause=<seconds>] [name=value]... <image.bin>..." >&2
+  echo "usage: $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>|replicator=<cell>] [gpu=<cell>] [incognito=1] [pause=<seconds>] [name=value]... <image.bin>..." >&2
   exit 1
 fi
 
@@ -21,8 +21,9 @@ fi
 # _build/store.img that the run throws away (docs/m6.md 7); and
 # pause=<seconds>, vzrun's: the VM paused that long three seconds in, which
 # stops the guest's clocks as the Mac's sleep does (docs/time.md 7); and
-# fullscreen=1, vzrun's: the window fullscreen before the VM starts
-# (docs/vzrun.md 3). Everything else
+# fullscreen=1, vzrun's: the window fullscreen before the VM starts, and
+# background=1, vzrun's: the window shown behind the application that has
+# the keyboard (docs/vzrun.md 3). Everything else
 # is an image to run as a cell. A line with a role word (compositor=,
 # gateway=, peer=, replicator=, gpu=) gets init last, _build/apps/init.bin, and
 # first=<its index>: init holds every root capability and wires the roles
@@ -49,7 +50,7 @@ for arg; do
     vzrun_opts="$vzrun_opts gpu=1"
     options="$options $arg" ;;
   incognito=1) vzrun_opts="$vzrun_opts incognito=1" ;;
-  pause=* | fullscreen=*) vzrun_opts="$vzrun_opts $arg" ;;
+  pause=* | fullscreen=* | background=*) vzrun_opts="$vzrun_opts $arg" ;;
   frames=*) # sv writes the first frames here (docs/m4.md 2)
     mkdir -p _build/frames && rm -f _build/frames/*.png
     options="$options $arg" ;;

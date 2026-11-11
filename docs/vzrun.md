@@ -156,7 +156,8 @@ sequenceDiagram
   `vzrun` spawned by `garden` is refused and its window stays behind.
   `background=1` shows the window without activating the application
   (`orderFront`, behind the one that has the keyboard, in the Dock to
-  bring forward), which `garden boot background=1` pairs with `open -g`;
+  bring forward), which `run.sh` passes and `garden boot background=1`
+  pairs with `open -g`;
   `pid=<file>` writes the process id first thing, since `vzrun` is then
   launchd's child and not `garden`'s. Without `display=` there is no
   window and `vzrun` is not in the Dock (`.accessory`).

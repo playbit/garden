@@ -512,7 +512,9 @@ anywhere: no packages, no init system, no shell inside the image.
   green button or Control-Command-F, and `fullscreen=1` beside
   `display=1`, `vzrun`'s as well, has it fullscreen before the VM
   starts: the picture scaled to the screen, the guest's display the
-  size it was (docs/vzrun.md 3). With the window come the Mac's
+  size it was; `background=1` beside it shows the window behind the
+  application that has the keyboard (docs/vzrun.md 3). With the window
+  come the Mac's
   keyboard and pointer, as records on a port of a virtio console
   device that `vzrun`'s own view writes (docs/vzrun.md 2), which `sv`
   finds at boot and gives to the compositor as the Input with the
