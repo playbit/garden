@@ -458,7 +458,8 @@ host page size (16 KiB on Raspberry Pi OS by default) does not enter.
 ## 6) Milestones after M0
 
 M1 to M6, K1 to K6 and B2 are built. M7 and the source graph are being
-built. Process mode and what follows it are not started.
+built. Persistent memory that need not be resident, process mode and
+what follows them are not started.
 
 1. **M1** Garden boots on its own and cells talk. Mac only: a kernel we build
    (stable Linux, from `tinyconfig`, built on the Mac by `linux/build.sh`)
@@ -514,16 +515,36 @@ built. Process mode and what follows it are not started.
    Dawn's wire in the app language, and the compositor rewritten in the
    language and drawing with it. The plan, and what of it is built, is
    in [docs/m7.md](m7.md).
-10. **Process mode** for the cell ABI (same binary runs as a host process with
+10. **Persistent memory that need not be resident.** A mapped block of
+    a space takes a unit of `sv`'s block pool, 512 units of 2 MiB for
+    every cell together, for as long as a window maps it or it holds
+    writes not yet committed, and the runtime maps a cell's whole heap
+    before the cell runs. So one cell that maps or dirties the pool ends
+    the next at its boot, and no heap can be larger than the pool,
+    whatever its address space. The step, one change since neither half
+    is of use without the other: a window may exist without a unit, a
+    block's unit is loaded at the window's first access, and a clean
+    block nothing has open is evicted when the pool is short; a slot's
+    share of the pool is then a bound on its dirty blocks, as
+    `SYS_MEMORY_SHARE` bounds its Memory objects
+    ([docs/m6.md](m6.md), decision 5); and the persistent address space
+    goes from 1 GiB of heap and 4 GiB of windows to 32 GiB, 16,384
+    blocks for the heap, the slots, the windows and a space's size,
+    which is the largest power of two under KVM's 32,767 memslots a VM
+    with the Memory mappings' 2,048 ids beside it, and twice the store
+    device. It costs 256 KiB of level-2 tables a cell and 2.6 MiB of
+    windows in `sv`, whose walk of every window at every commit has to
+    become a count of the open ones. No specification yet.
+11. **Process mode** for the cell ABI (same binary runs as a host process with
     a trampoline instead of a doorbell) when CI or non-nesting Macs need it.
-11. **The source graph and boot by hash.** The app language's source as
+12. **The source graph and boot by hash.** The app language's source as
     a graph in a store with its history, an init cell that holds the
     root capabilities in place of `sv`'s role options, images cached by
     the hash of what they were compiled from, and the compiler's front
     end in a cell with the host's C compiler behind a port. The
     specification is in [docs/source.md](source.md), the steps in
     [docs/source_plan.md](source_plan.md).
-12. **Later, maybe:** a code generator of our own in the toolchain cell,
+13. **Later, maybe:** a code generator of our own in the toolchain cell,
     so that nothing is compiled outside Garden.
 
 ## 7) Open questions
