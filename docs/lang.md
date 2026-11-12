@@ -1277,7 +1277,16 @@ fn worker work rchan int, done wchan int = {
   cell that has ended finds what that cell kept. A spawn under a name
   a live cell holds is refused. A function that reaches no persistent
   root needs no name, which the compiler knows, so any number of cells
-  run from one. `spawn` is `SPAWN` (docs/mailbox.md 6):
+  run from one. A spawn of a function that reaches a root `in` a
+  namespace binds that namespace as a start does (section 3). And
+  `spawn` takes a `prog` where it takes a function (docs/source.md 11):
+  another program, named by its hash, whose one argument is an end of a
+  channel the spawner made, the program's boot endpoint. So the language
+  has two words for starting something: `go` for a coroutine in this
+  cell's memory and `spawn` for a cell with its own. What it costs is
+  that every spawn's result can be a refusal: a name a live cell holds,
+  a namespace left unbound, and for a `prog` an image that is not on
+  this machine. `spawn` is `SPAWN` (docs/mailbox.md 6):
   the entry index is the root's tag in the frames enum, which parent and
   child, one image, agree on; the child verifies the first message as
   its entry's arguments and runs the root as its first coroutine, whose
