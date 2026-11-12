@@ -75,7 +75,15 @@ fi
 # (docs/measurements/virtio-probe.md); init
 # then has no console from the kernel, and sv opens its own (sv/main.c,
 # console_open).
-cmdline="console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci$options --$images"
+# srcutree.convert_to_big=1: the kernel calls back the thread that waits
+# for an SRCU grace period from the CPU it asked on, not from CPU 0. KVM
+# waits for one in every KVM_SET_USER_MEMORY_REGION, which a cell's start
+# and every mapping make under sv's lock, and a callback on CPU 0 waits
+# for whatever thread runs there to sleep, 0.5 to 1.6 ms. One half of
+# what takes most of the wait away, the other half sv's (sv/vm_kvm.c,
+# memslot_set): the word without it costs more than it saves where one
+# cell maps much (docs/measurements/memslot-wait.md).
+cmdline="console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci srcutree.convert_to_big=1$options --$images"
 
 args="_build/vzrun _build/linux/Image _build/initramfs.cpio"
 for f in $args _build/store.img; do

@@ -222,6 +222,76 @@ int64_t vm_ram_alloc(
     return -1;
 }
 
+/* The calling thread's policy, set or the end: a host that refuses it is
+ * one sv cannot keep its threads' policies on. */
+static void thread_policy(int64_t policy, int32_t priority) {
+    struct linux_sched_param param = { .priority = priority };
+    int64_t                  r = linux_sched_setscheduler(0, policy, &param);
+    if (r < 0) {
+        fail("sched_setscheduler around KVM_SET_USER_MEMORY_REGION", r);
+        linux_exit_group(2);
+    }
+}
+
+/* KVM_SET_USER_MEMORY_REGION (api.rst 4.35), with the calling thread on
+ * the real-time policy for the call when it is on the default one. The
+ * ioctl's result.
+ *
+ * The call ends in a grace period of the VM's SRCU (Linux 7.3.3,
+ * virt/kvm/kvm_main.c, kvm_swap_active_memslots,
+ * synchronize_srcu_expedited): the thread queues a callback and sleeps,
+ * and a kernel worker bound to its CPU ends the grace period and calls
+ * the callback, which wakes it (kernel/rcu/srcutree.c, process_srcu,
+ * srcu_invoke_callbacks; its CPU and not CPU 0 by
+ * srcutree.convert_to_big=1 on the kernel's line, run.sh). The worker is
+ * a thread of the default policy, as a cell's is, and on one policy the
+ * two take turns badly (docs/measurements/memslot-wait.md):
+ *
+ * - the worker can be given the CPU while the thread is still inside the
+ *   read-side section in which it starts the grace period
+ *   (srcu_gp_start_if_needed). It then finds that reader at every turn
+ *   and queues itself again without a delay, so the thread does not run
+ *   there: 0.6 to 1 ms until another CPU takes the thread, 13 or 17 ms
+ *   when none does;
+ * - once woken, the thread waits behind whatever thread of sv was given
+ *   its CPU while it slept, 0.5 to 1.2 ms.
+ *
+ * Both under sv's lock. A SCHED_FIFO thread is not preempted by one of
+ * the default policy, so the first does not happen. The second is made
+ * rarer and not cured: the thread has its CPU the moment it wakes, from
+ * the thread that was given it, and that thread is there to be picked
+ * when this one steps back, since the kernel reschedules a thread that
+ * changes to the default class (kernel/sched/fair.c, switched_to_fair).
+ * One call in 130 under three trees of apps/cells then waits 0.3 to
+ * 1.0 ms in the step back, the lock still held; the entry says what
+ * would cure that and what it would cost.
+ *
+ * The lowest real-time priority, one below the Display's holder's
+ * (sv/main.c, sv_thread_policy), so the holder is above every cell in
+ * this too. That matters for a delete: adding a memslot takes 10 to
+ * 20 us, and deleting one unmaps what the cell touched of it, the
+ * thread's own work, 75 us for a window of one block and 13 to 15 ms for
+ * a mapping of 256, which it does at this priority. A thread that is real
+ * time already, the holder's or the main thread, is left as it is.
+ *
+ * A thread's policy changes only under sv's lock (sv_thread_policy),
+ * which every caller of vm_make, vm_map and vm_unmap holds once sv has
+ * threads, so the policy read here is the one to put back. */
+static int64_t memslot_set(int64_t vm_fd, struct kvm_userspace_memory_region* region) {
+    int64_t policy = linux_sched_getscheduler(0);
+    if (policy < 0) {
+        fail("sched_getscheduler", policy);
+        linux_exit_group(2);
+    }
+    if (policy != LINUX_SCHED_OTHER) {
+        return linux_ioctl(vm_fd, KVM_SET_USER_MEMORY_REGION, region);
+    }
+    thread_policy(LINUX_SCHED_FIFO, 1);
+    int64_t r = linux_ioctl(vm_fd, KVM_SET_USER_MEMORY_REGION, region);
+    thread_policy(LINUX_SCHED_OTHER, 0);
+    return r;
+}
+
 int64_t vm_map(
     struct vm* vm, uint32_t slot, uint64_t ipa, uint64_t size, uint8_t* host, int writable) {
     if (ipa % SYS_MEMSLOT_ALIGN != 0 || size % SYS_MEMSLOT_ALIGN != 0 || size == 0
@@ -237,7 +307,7 @@ int64_t vm_map(
         .memory_size = size,
         .userspace_addr = (uint64_t)(uintptr_t)host,
     };
-    int64_t r = linux_ioctl(vm->vm_fd, KVM_SET_USER_MEMORY_REGION, &region);
+    int64_t r = memslot_set(vm->vm_fd, &region);
     if (r < 0) {
         fail("KVM_SET_USER_MEMORY_REGION", r);
         return -1;
@@ -254,7 +324,7 @@ int64_t vm_unmap(struct vm* vm, uint32_t slot) {
         .memory_size = 0,
         .userspace_addr = 0,
     };
-    int64_t r = linux_ioctl(vm->vm_fd, KVM_SET_USER_MEMORY_REGION, &region);
+    int64_t r = memslot_set(vm->vm_fd, &region);
     if (r < 0) {
         fail("KVM_SET_USER_MEMORY_REGION (delete)", r);
         return -1;
@@ -304,7 +374,7 @@ static int64_t make_steps(
         .memory_size = size,
         .userspace_addr = (uint64_t)(uintptr_t)ram,
     };
-    r = make_ioctl(vm->vm_fd, KVM_SET_USER_MEMORY_REGION, &region);
+    r = vm_refuse() ? -LINUX_ENOMEM : memslot_set(vm->vm_fd, &region);
     if (r < 0) {
         return refused(why, VM_PART_RAM, "KVM_SET_USER_MEMORY_REGION of a cell's RAM", r);
     }

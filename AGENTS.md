@@ -258,13 +258,24 @@ anywhere: no packages, no init system, no shell inside the image.
     `display=` attaches `vzrun`'s own virtio-gpu device of that size, at
     the screen's rate, and shows the VM in a window (docs/vzrun.md 1).
     The shipped form, with no share:
-    `_build/vzrun _build/linux/Image _build/initramfs.cpio "console=hvc0 thp_anon=2M:always driver_async_probe=virtio-pci -- /apps/hello.bin" 2048 4 disk=_build/store.img`.
+    `_build/vzrun _build/linux/Image _build/initramfs.cpio "console=hvc0 thp_anon=2M:always driver_async_probe=virtio-pci srcutree.convert_to_big=1 -- /apps/hello.bin" 2048 4 disk=_build/store.img`.
     `thp_anon=2M:always` gives `sv`'s pools huge pages, so that a cell's
     first touch of a block is one nested fault instead of 512
     (linux/garden.config, the last section).
     `driver_async_probe=virtio-pci` has the kernel probe the virtio
     devices side by side, which starts `sv` at about 25 ms where one
     after another took 65 (docs/measurements/virtio-probe.md); a line without it boots the same, later.
+    `srcutree.convert_to_big=1` has the kernel call back a thread that
+    waits for an SRCU grace period from the CPU it asked on, where it
+    otherwise calls back from CPU 0, after whatever thread runs there
+    sleeps: KVM waits for one whenever a memslot is set, which a cell's
+    start and every mapping do under `sv`'s lock. It is one half of
+    what takes most of that wait away; the other is `sv`'s, the call
+    made at real-time priority (sv/vm_kvm.c, `memslot_set`): with both
+    a start waits 0.5 ms or more for its RAM's memslot one time in
+    sixty while three trees of cells grow, where it was one in six, and
+    a memslot is set in 17 us for 43; a line without the word runs the
+    same with the wait for CPU 0 (docs/measurements/memslot-wait.md).
     Image paths go after `--`, which the kernel passes to init verbatim;
     `share=garden` before it makes `sv` mount the share at `/garden` first.
     `sv` opens the store at `/dev/vda` and refuses to run without it.

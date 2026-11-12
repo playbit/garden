@@ -450,7 +450,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
         created = instance.storePath
     }
     // The kernel's words are run.sh's, which says what each is for.
-    let cmdline = "console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci" + options + (images.isEmpty ? "" : " --" + images)
+    let cmdline = "console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci srcutree.convert_to_big=1" + options + (images.isEmpty ? "" : " --" + images)
     var argv = ["/usr/bin/open", "-n", "--stdin", "/dev/null", "--stdout", instance.consolePath, "--stderr", instance.consolePath]
     if spec.background { argv.append("-g") }
     argv += ["-a", "\(repo)/_build/vzrun.app", "--args", "\(repo)/_build/linux/Image", "\(repo)/_build/initramfs.cpio", cmdline,

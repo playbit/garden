@@ -33,6 +33,7 @@
 #define LINUX_NR_clock_settime          112
 #define LINUX_NR_clock_gettime          113
 #define LINUX_NR_sched_setscheduler     119
+#define LINUX_NR_sched_getscheduler     120
 #define LINUX_NR_sched_get_priority_max 125
 #define LINUX_NR_tgkill                 131
 #define LINUX_NR_rt_sigaction           134
@@ -323,6 +324,11 @@ static inline int64_t linux_sched_setscheduler(
     int64_t tid, int64_t policy, const struct linux_sched_param* param) {
     return linux_call6(
         LINUX_NR_sched_setscheduler, tid, policy, (int64_t)(uintptr_t)param, 0, 0, 0);
+}
+
+/* The policy of thread tid (0: the caller), a LINUX_SCHED_ value. */
+static inline int64_t linux_sched_getscheduler(int64_t tid) {
+    return linux_call6(LINUX_NR_sched_getscheduler, tid, 0, 0, 0, 0, 0);
 }
 
 static inline int64_t linux_sched_get_priority_max(int64_t policy) {

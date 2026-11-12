@@ -772,7 +772,9 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
  *
  * Decision: the Display's holder neither lends nor borrows (lend_allowed).
  * A thread's policy belongs to its cell: the holder's is SCHED_FIFO
- * (sv_thread_policy, docs/m4.md 2), every other the default. The holder's
+ * (sv_thread_policy, docs/m4.md 2), every other the default, whatever
+ * vCPU it runs, but inside a memslot's call (sv/vm_kvm.c, memslot_set),
+ * which no vCPU runs in. The holder's
  * thread in a client's vCPU would run the client's code above every other
  * cell for as long as the client computes; the holder's vCPU on a
  * client's thread would composite at the default policy, late whenever a

@@ -1560,15 +1560,17 @@ void sv_cell_exited(struct cell* c, int64_t code, uint32_t fault) {
     exit_owe(c); /* behind every end owed before it, or the first with no room */
 }
 
-/* The Display's holder at SCHED_FIFO's lowest priority, above every cell
- * on the default policy and below the main thread (docs/m4.md 2); every
- * other cell's thread on the default policy. */
+/* The Display's holder at SCHED_FIFO priority 2, above every cell and
+ * below the main thread (docs/m4.md 2); every other cell's thread on the
+ * default policy. Not the lowest priority, 1: a cell's thread has that
+ * one while it sets a memslot (sv/vm_kvm.c, memslot_set), which is
+ * milliseconds of work when it deletes a large one. */
 void sv_thread_policy(struct cell* c) {
     if (!c->has_thread) {
         return; /* slot_thread sets it when the thread is made */
     }
     int                      holder = c == sv_display_holder;
-    struct linux_sched_param param = { .priority = holder ? 1 : 0 };
+    struct linux_sched_param param = { .priority = holder ? 2 : 0 };
     if (linux_sched_setscheduler(c->tid, holder ? LINUX_SCHED_FIFO : LINUX_SCHED_OTHER, &param) < 0)
     {
         sv_die("sched_setscheduler of a cell's thread failed");
@@ -1589,8 +1591,10 @@ static void timer_arm(void) {
 /* The main thread at the real-time scheduler's highest priority
  * (SCHED_FIFO: deterministic, unlike SCHED_RR), so that it answers a
  * descriptor the moment it is readable whatever the cells are doing; the
- * cell threads keep the default policy. After the threads are made, since
- * a thread inherits the policy it is made under. */
+ * cell threads keep the default policy, but for the Display's holder's
+ * (sv_thread_policy) and for a memslot's call (sv/vm_kvm.c, memslot_set).
+ * After the threads are made, since a thread inherits the policy it is
+ * made under. */
 static void main_thread_priority(void) {
     int64_t max = linux_sched_get_priority_max(LINUX_SCHED_FIFO);
     if (max < 0) {

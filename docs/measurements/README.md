@@ -63,7 +63,7 @@ is over boots. The entry has the method and the spread.
 | a batched op | 34 and 41 ns | 2026-11-10 | [virtio-probe](virtio-probe.md) |
 | a message round trip between two cells, the send and the `WAIT` in two doorbells a side | 100.9 µs, median of 30 boots (99.6 to 115.7) | 2026-11-10 | [hand-off](hand-off.md) |
 | the same in one doorbell a side, handed off | 61.4 µs (60.8 to 68.5) | 2026-11-10 | [hand-off](hand-off.md) |
-| a first store to a closed space window, per block | 264 to 274 µs | 2026-11-10 | [window-access-run-again](window-access-run-again.md) |
+| a first store to a closed space window, per block, `apps/bench`'s 32 after a commit | 325 to 341 µs | 2026-11-12 | [memslot-wait](memslot-wait.md) |
 | a cell's round trips beside another cell's commits with `SYNC`, mean | 41 to 73 µs | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |
 | a Memory object of 1 MiB made and dropped, two doorbells | 65.0 to 65.5 µs | 2026-11-11 | [pool-share](pool-share.md) |
 | a Channel made and both ends dropped, three doorbells | 87.1 to 87.7 µs | 2026-11-11 | [pool-share](pool-share.md) |
@@ -73,6 +73,7 @@ is over boots. The entry has the method and the spread.
 | `sv`'s question to the machine's memory at a start, the answer yes | 0.7 µs | 2026-11-12 | [memory-room](memory-room.md) |
 | what the cells may touch past their count before the kernel's panic, four trees of `apps/swell` | 120 MiB | 2026-11-12 | [memory-room](memory-room.md) |
 | a SPAWN to the new cell's first message, into a slot never used, beside 10 to 121 cells | 1.8 to 2.1 ms in four boots; 2.6 to 11.5 in a fifth, the Mac busy | 2026-11-12 | [descriptor-table](descriptor-table.md) |
+| a memslot set in a cell's VM, which a start does once and a mapping each time, while three trees of `apps/cells` grow | 17 µs at the median; 0.6 to 1.0 ms in one start of 60, most of them in the thread's step back from real-time priority | 2026-11-12 | [memslot-wait](memslot-wait.md) |
 | a megabyte of data stack touched for the first time: on huge pages, and in the small-page start of a later slot's RAM | 1.3 to 1.4 ms, and 8.0 to 8.2 | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | a cell's end in a burst of 122 | 0.4 to 0.7 ms | 2026-11-12 | [memory-room](memory-room.md) |
 | **The cell runtime** | | | |
@@ -83,7 +84,8 @@ is over boots. The entry has the method and the spread.
 | `COMMIT` of 1 block without, to its event | 8.6 to 9.8 ms | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |
 | `COMMIT` of 32 blocks with `SYNC` | 102 to 144 ms | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |
 | a commit of one page, bytes written | 24,576 | 2026-11-09 | [k5-steps-2-4-page-revisions](k5-steps-2-4-page-revisions.md) |
-| a snapshot mapping of 1 block: copied, shared, from the drive | 110 to 133, 71 to 84, 767 to 1,127 µs | 2026-11-09 | [k6-snapshots](k6-snapshots.md) |
+| a snapshot mapping of 1 block: copied, shared, from the drive | 84 to 93, 44 to 50 and 83 in one boot of eight, 760 to 809 µs | 2026-11-12 | [memslot-wait](memslot-wait.md) |
+| a snapshot mapping of 32 blocks: copied, shared, from the drive | 1.7 to 2.2 ms, 0.45 to 0.57, 24.2 to 25.9 | 2026-11-12 | [memslot-wait](memslot-wait.md) |
 | `REVISION` after a commit | 740 to 3,201 µs | 2026-11-09 | [k6-snapshots](k6-snapshots.md) |
 | fill 64 MiB, a Memory object, the cell's first touch | 39.0 to 42.1 ms | 2026-11-10 | [memory-object-blocks](memory-object-blocks.md) |
 | **The key-value store, the tree and the sync** | | | |

@@ -1,10 +1,11 @@
 # K6: snapshots in the pool, and the root in the meta page
 
-Status: built, every acceptance criterion of section 7 met but
-acceptance 1's millisecond for a snapshot of 32 quiet blocks: 1.3 ms,
-which is 32 memslots at about 40 µs each under nested virtualization,
-and no read. The criterion was written for the reads, and stands as
-missed until a person restates it. It changes the key-value store's
+Status: built, every acceptance criterion of section 7 met. Acceptance
+1's millisecond for a snapshot of 32 quiet blocks was missed at 1.3 ms
+when this was built, 32 memslots at about 40 µs each under nested
+virtualization and no read; a memslot is set in a third of that since
+docs/measurements/memslot-wait.md, and the 32 take 0.45 to 0.57 ms. It
+changes the key-value store's
 meta page (docs/store.md, "The key-value store") and nothing in
 `cell/sys.h`: a snapshot mapping means what it meant, a committed
 revision pinned until the holder lets go (docs/kvr.md 2). Section 9

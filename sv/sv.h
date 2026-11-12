@@ -68,7 +68,7 @@ extern struct cell* sv_init_cell;
 extern struct cell* sv_replicator_cell;
 /* fd's interest in the main thread's wait becomes events, LINUX_EPOLL* bits. */
 void sv_watch_set(int64_t fd, uint32_t events);
-/* c's thread on the policy c's place asks for: SCHED_FIFO priority 1 for
+/* c's thread on the policy c's place asks for: SCHED_FIFO priority 2 for
  * the Display's holder, the default for every other; nothing before the
  * thread exists. Under the lock. */
 void sv_thread_policy(struct cell* c);
