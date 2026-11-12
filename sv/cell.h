@@ -160,10 +160,14 @@ struct cell {
     uint32_t space_window_top;
 };
 
-/* Creates the VM, loads the image, writes the boot state and readies the
- * vCPU at the entry point, in a slot that was made with that index and is
- * free. Terminates sv with a message when it cannot. */
-void cell_create(struct cell* c, uint32_t index, const char* path);
+/* Creates the VM, copies the image in, writes the boot state and readies
+ * the vCPU at the entry point, in a slot that was made with that index and
+ * is free. The image is the Memory object cell_image_load made of the file
+ * at path, loaded by the caller, which asks the machine's memory for a
+ * cell of that size first (sv/main.c, boot_memory). Terminates sv with a
+ * message when it cannot. */
+void cell_create(
+    struct cell* c, uint32_t index, const char* path, uint32_t image_object, uint64_t image_size);
 /* Whether image_size bytes of the Memory object are an image a cell can
  * be made of: not empty, within the object, below the boot info page. */
 int cell_image_fits(uint32_t image_object, uint64_t image_size);

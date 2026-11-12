@@ -8,6 +8,7 @@
 #include "sv/mem.h"
 #include "sv/png.h"
 #include "sv/print.h"
+#include "sv/room.h"
 #include "sv/sha256.h"
 #include "sv/sv.h"
 #include "sv/vm.h"
@@ -72,6 +73,7 @@ void display_open(uint64_t frames) {
         if (vm_alloc_host(buffer_size, &buffers[i]) < 0) {
             sv_die("display: cannot allocate the frame buffers");
         }
+        room_own(buffers[i], buffer_size); /* the host's when the holder draws (sv/room.h) */
     }
     frames_left = frames;
     if (frames != 0) {
@@ -79,6 +81,7 @@ void display_open(uint64_t frames) {
         if (vm_alloc_host(round_up(scanlines_size, SYS_MEMSLOT_ALIGN), &scanlines) < 0) {
             sv_die("display: cannot allocate the dump's image");
         }
+        room_own(scanlines, round_up(scanlines_size, SYS_MEMSLOT_ALIGN));
     }
 }
 

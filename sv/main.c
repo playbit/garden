@@ -35,6 +35,7 @@
 #include "sv/input.h"
 #include "sv/mem.h"
 #include "sv/print.h"
+#include "sv/room.h"
 #include "sv/linux.h"
 #include "sv/space.h"
 #include "sv/store.h"
@@ -165,6 +166,16 @@ static void mount_dev(void) {
     int64_t r = linux_mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
     if (r < 0 && !(r == -LINUX_EBUSY && boot_again())) { /* as the share's, above */
         sv_die("cannot mount devtmpfs at /dev");
+    }
+}
+
+/* /proc, on the directory the initramfs carries: where sv reads what
+ * memory the machine has left before it promises more (sv/room.h,
+ * /proc/meminfo) and where the GPU ring's pages are (sv/gpu.c). */
+static void mount_proc(void) {
+    int64_t r = linux_mount("proc", "/proc", "proc", 0, NULL);
+    if (r < 0 && !(r == -LINUX_EBUSY && boot_again())) { /* as the share's, above */
+        sv_die("cannot mount proc at /proc (CONFIG_PROC_FS)");
     }
 }
 
@@ -693,58 +704,56 @@ _Static_assert(SV_LINE_IMAGES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in the 
 
 /* ---- The cells' limit --------------------------------------------------- */
 
-/* How many slots the table may have, which is how many cells may live at
- * once: decided once, at startup (cells_limit_set), and a start that needs
- * one more is SYS_E_FULL before the host is asked for anything. A limit
- * and no reservation: nothing is made for a slot before its first start.
+/* How many cells may live at once is the machine's memory to say, and it
+ * says it at each start: start_memory asks whether the machine holds one
+ * more cell now (sv/room.h), and a start it does not hold is SYS_E_FULL
+ * before the host is asked for anything. No number of cells is decided
+ * from the memory at startup: the pools may be empty or full by the time
+ * a cell is started, and what the cells before it took is what they took.
  * What a slot holds it holds for the run, in use or free: its part of a
- * chunk, its thread, its RAM with the pages its last cell touched, until
- * the next start drops them, and its last VM, so the slots are what the
- * machine pays for, and a start takes the lowest free one before a new.
+ * chunk, its thread, and its last VM until the next start makes a new
+ * one. Its RAM's pages go back to the host where its cell ends (sv/cell.c,
+ * cell_ended), so a cell that has ended costs the machine what is left,
+ * 0.7 MiB measured (docs/measurements/memory-room.md).
  *
- * From the machine (docs/measurements/cells-table.md): its memory as the
- * kernel counts it (sysinfo(2), totalram), less what sv may come to use
- * whatever the cells there are, divided by what a cell costs.
- *
- * SV_RAM_OWN, what sv may use beside the cells: the two pools whole, the
- * Memory pool and the block pool, which the cells fill by their ops and
- * which are the host's memory once touched; and 160 MiB for the rest:
- * the 64 MiB in use when sv has started and no cell runs (the kernel, the
- * initramfs, sv), and sv's static data, 95 MiB, most of it the endpoints'
- * queues, which are touched as they fill.
- *
- * SV_CELL_RAM, 7 MiB, what a cell that does little costs: 6.4 MiB
- * measured for each of 250 cells that wait, apps/cells' leaves. Three
+ * SV_CELL_RAM, 7 MiB, what a cell that does little costs, and what a
+ * start asks the machine for: 6.4 MiB measured for each of 250 cells that
+ * wait, apps/cells' leaves (docs/measurements/cells-table.md). Three
  * huge pages of its RAM, 6 MiB, since with thp_anon=2M:always a touch is
  * a whole 2 MiB: the image and the start of .bss, the rest of .bss, where
  * the runtime's page tables are, and the last, which holds the stack, the
  * completion queue, the boot info and the ring. Its slot's part of a
  * chunk, 142 KiB. And about 300 KiB of the kernel's: the VM, the vCPU,
- * the thread, the stage-2 tables. A cell that touches more of its 64 MiB
- * costs more, and nothing here counts that: the limit is soft.
+ * the thread, the stage-2 tables. With it a start asks for the blocks of
+ * an image larger than one, which sv itself writes into the RAM, and for
+ * what the image's heap will take of the block pool, which the cell's
+ * runtime maps before its main and takes no refusal of (cell/heap.c).
  *
- * Past the memory there is no refusal to be had from this host: Linux
- * gives a mapping it cannot back, and a touch that finds no page ends in
- * the kernel's panic, since init is the one process ("Out of memory and no
- * killable processes"), 300 cells into a machine of 2 GiB with nothing in
- * the pools. So the pools are counted whole, and the limit keeps clear.
+ * A cell that touches more of its 64 MiB takes more, when it does, and
+ * sv is not asked: the host backs a cell's RAM in the kernel, at the
+ * fault. That memory is counted from then on, in what the kernel says is
+ * available, so the starts after it are refused sooner; but the touch
+ * itself nothing refuses, and cells that together touch more than the
+ * machine has left end the run in the kernel's panic ("Out of memory and
+ * no killable processes": init is the one process). What sv keeps free
+ * (sv/room.c, ROOM_KEPT) is what there is for that
+ * (docs/measurements/memory-room.md).
  *
- * And from the descriptors: a cell is two, its VM's and its vCPU's. sv
- * raises its limit of open descriptors to what every index would need,
- * which PID 1 may, and takes what it is given where it may not (a process
- * on a Pi: the hard limit). SV_FDS_OWN, 64, is more than twice sv's own:
- * the console's three, /dev/kvm, the store, the epoll and its timers, the
- * display, eight input devices, a script, three ports and the time's, and
- * the two or three a file read holds for a moment.
- *
- * Never above SYS_CELL_INDEX_LIMIT, and never below SV_LINE_IMAGES_MAX,
- * what a line may boot, however small the machine. cells=<n> on sv's line
- * sets the limit instead, from the slots the line boots (its images, or
- * init's and the seven below it) to SYS_CELL_INDEX_LIMIT: for a test, and
- * for a person who knows the machine better. Then what the host refuses a start is what stops a
- * machine with less than was promised (sv/cell.c, start_refusals), and
- * where it does not refuse, the panic above. */
-#define SV_RAM_OWN  (SYS_MEMORY_POOL_SIZE + SYS_BLOCK_POOL_SIZE + (SYS_U64(160) << 20))
+ * Beside the memory, a limit of slots, decided once, at startup
+ * (cells_limit_set): what the descriptors allow, and never more than
+ * SYS_CELL_INDEX_LIMIT. A cell is two descriptors, its VM's and its
+ * vCPU's. sv raises its limit of open descriptors to what every index
+ * would need, which PID 1 may, and takes what it is given where it may
+ * not (a process on a Pi: the hard limit). SV_FDS_OWN, 64, is more than
+ * twice sv's own: the console's three, /dev/kvm, the store, the epoll and
+ * its timers, the display, eight input devices, a script, three ports,
+ * the time's, /proc/meminfo and /proc/self/pagemap, and the two or three
+ * a file read holds for a moment. Never below SV_LINE_IMAGES_MAX, what a line may boot.
+ * cells=<n> on sv's line sets the limit instead, from the slots the line
+ * boots (its images, or init's and the seven below it) to
+ * SYS_CELL_INDEX_LIMIT: for a test that wants a tree to stop at a number.
+ * It is a cap and nothing else: the memory is asked at every start
+ * whatever the limit says. */
 #define SV_CELL_RAM (SYS_U64(7) << 20)
 #define SV_FDS_OWN  64
 #define SV_FDS_CELL 2
@@ -777,68 +786,35 @@ static uint64_t descriptors_raise(void) {
     return now.cur; /* as it was */
 }
 
-static void say_mib(uint64_t bytes) {
-    print_u64(SV_STDERR, bytes >> 20);
-    print_str(SV_STDERR, " MiB");
-}
-
-/* The limit from the machine, said: the memory's, unless the descriptors'
- * or the index space's is lower; and no less than a line's. */
-static uint32_t cells_limit_machine(void) {
-    struct linux_sysinfo info;
-    if (linux_sysinfo(&info) < 0) {
-        sv_die("sysinfo failed");
-    }
-    uint64_t ram = info.totalram * info.mem_unit;
-    uint64_t by_ram = ram <= SV_RAM_OWN ? 0 : (ram - SV_RAM_OWN) / SV_CELL_RAM;
+/* The limit from the machine: what the descriptors allow, no more than
+ * every index and no less than a line's. *from says which of the three
+ * it is, for the line at startup. */
+static uint32_t cells_limit_machine(const char** from) {
     uint64_t fds = descriptors_raise();
-    uint64_t by_fds = fds <= SV_FDS_OWN ? 0 : (fds - SV_FDS_OWN) / SV_FDS_CELL;
-    int      by_memory = by_ram <= by_fds;
-    uint64_t gives = by_memory ? by_ram : by_fds; /* the machine's own number */
-    uint64_t n = gives;
-    if (n > SYS_CELL_INDEX_LIMIT) {
+    uint64_t n = fds <= SV_FDS_OWN ? 0 : (fds - SV_FDS_OWN) / SV_FDS_CELL;
+    *from = "by the descriptors sv may open";
+    if (n >= SYS_CELL_INDEX_LIMIT) {
         n = SYS_CELL_INDEX_LIMIT;
+        *from = "every index there is";
     }
     if (n < SV_LINE_IMAGES_MAX) {
         n = SV_LINE_IMAGES_MAX;
-    }
-    /* "at most 43 at once, from the machine's memory: ...", or with n not
-     * the machine's number, "at most 8 at once, a line's, the machine's
-     * memory giving 0: ...". */
-    print_str(SV_STDERR, "sv: cells: at most ");
-    print_u64(SV_STDERR, n);
-    print_str(SV_STDERR, " at once, ");
-    if (n == gives) {
-        print_str(SV_STDERR, "from ");
-    } else {
-        print_str(SV_STDERR, n == SV_LINE_IMAGES_MAX ? "a line's, " : "every index there is, ");
-    }
-    print_str(SV_STDERR, by_memory ? "the machine's memory" : "the descriptors sv may open");
-    if (n != gives) {
-        print_str(SV_STDERR, " giving ");
-        print_u64(SV_STDERR, gives);
-    }
-    print_str(SV_STDERR, ": ");
-    if (by_memory) {
-        say_mib(ram);
-        print_str(SV_STDERR, ", less ");
-        say_mib(SV_RAM_OWN);
-        print_str(SV_STDERR, " for sv's pools and its own, at ");
-        say_mib(SV_CELL_RAM);
-        print_str(SV_STDERR, " a cell\n");
-    } else {
-        print_u64(SV_STDERR, fds);
-        print_str(SV_STDERR, ", two a cell\n");
+        *from = "a line's";
     }
     return (uint32_t)n;
 }
 
-/* The limit, once, before any cell: cells=<n>, or the machine's.
+/* The limit, once, before any cell: cells=<n>, or the machine's; and the
+ * line that says it, with what the machine's memory holds now, before any
+ * cell: "sv: cells: the machine's memory holds about 256 more at 7 MiB a
+ * cell; at most 131072 at once, every index there is". About: the number
+ * is the room there is now over SV_CELL_RAM, and each start asks again.
  * line_slots are the slots the boot makes whatever the limit. */
 static void cells_limit_set(const char** envp, uint32_t line_slots) {
     const char* word = env_value(envp, "cells=");
+    const char* from = "from cells=";
     if (word == NULL) {
-        cells_limit = cells_limit_machine();
+        cells_limit = cells_limit_machine(&from);
     } else {
         uint64_t n = parse_u64(word, "cells=");
         if (n == 0 || n < line_slots || n > SYS_CELL_INDEX_LIMIT) {
@@ -848,17 +824,37 @@ static void cells_limit_set(const char** envp, uint32_t line_slots) {
         }
         (void)descriptors_raise(); /* the host refuses what it has not */
         cells_limit = (uint32_t)n;
-        print_str(SV_STDERR, "sv: cells: at most ");
-        print_u64(SV_STDERR, n);
-        print_str(SV_STDERR, " at once, from cells=\n");
     }
     if (cells_limit < line_slots || cells_limit > SYS_CELL_INDEX_LIMIT) {
         sv_die("bug: a limit of cells below the line's slots, or past every index");
     }
+    print_str(SV_STDERR, "sv: cells: the machine's memory holds about ");
+    print_u64(SV_STDERR, room_now() / SV_CELL_RAM);
+    print_str(SV_STDERR, " more at ");
+    print_u64(SV_STDERR, SV_CELL_RAM >> 20);
+    print_str(SV_STDERR, " MiB a cell; at most ");
+    print_u64(SV_STDERR, cells_limit);
+    print_str(SV_STDERR, " at once, ");
+    print_str(SV_STDERR, from);
+    print_str(SV_STDERR, "\n");
+}
+
+/* Does the machine hold one more cell of the image named, image_size
+ * bytes, now? 0, or SYS_E_FULL, counted (sv/room.h): asked at every start
+ * once its slot is chosen, before anything is made for it. SV_CELL_RAM has
+ * an image's first block in it. A larger image's other blocks are asked
+ * for with it: sv writes the whole image into the cell's RAM right after
+ * (sv/cell.c, cell_prepare), up to 64 MiB of it. And the blocks the
+ * image's heap will take of the block pool (sv/space.h). */
+static int64_t start_memory(const char* name, uint64_t image_size) {
+    uint64_t image = (image_size + SYS_BLOCK_SIZE - 1) & ~(SYS_BLOCK_SIZE - 1);
+    uint64_t more = image > SYS_BLOCK_SIZE ? image - SYS_BLOCK_SIZE : 0;
+    return room_has(SV_CELL_RAM + more + space_boot_fresh(name), ROOM_CELL) ? 0 : SYS_E_FULL;
 }
 
 /* Among the reports at the end of a run, when it says something: more
- * cells lived at once than a line boots, or the limit refused a start. */
+ * cells lived at once than a line boots, or the limit refused a start.
+ * The starts the machine's memory refused are room_report's. */
 static void cells_report(void) {
     if (cells_limit_refused == 0 && cells_live_most <= SV_LINE_IMAGES_MAX) {
         return;
@@ -1030,6 +1026,10 @@ int64_t sv_cell_start(
     if (!cell_image_fits(image_object, a->size)) {
         return SYS_E_INVALID; /* before the host is asked for anything */
     }
+    r = start_memory(a->name, a->size);
+    if (r < 0) {
+        return r;
+    }
     struct cell* c;
     r = slot_at((uint32_t)index, &c);
     if (r < 0) {
@@ -1116,6 +1116,10 @@ int64_t sv_cell_spawn(
     if (index < 0) {
         return index;
     }
+    r = start_memory(parent->heap_name, parent->image_size);
+    if (r < 0) {
+        return r;
+    }
     struct cell* c;
     r = slot_at((uint32_t)index, &c);
     if (r < 0) {
@@ -1195,6 +1199,7 @@ static void exits_report(void);
 static void reports(void) {
     cell_report();
     cells_report();
+    room_report();
     exits_report();
     display_report();
     input_report();
@@ -1775,13 +1780,25 @@ static uint64_t first_cell(const char** envp, uint64_t argc) {
     return first;
 }
 
+/* A boot's cell is a start as any other to the machine's memory, and one
+ * the machine does not hold is the end of the boot. */
+static void boot_memory(const char* path, uint64_t image_size) {
+    if (start_memory(path, image_size) < 0) {
+        room_report();
+        sv_die("the machine's memory does not hold the cells of the boot");
+    }
+}
+
 /* The bare form: a cell per image, and the boot Channel (docs/m1.md 2.1,
  * section 3) between cells 0 and 1, each holding its endpoint with SEND
  * and RECV. */
 static void boot_bare(const char** argv, uint64_t fork_cell, uint64_t snapshot_cell) {
     for (uint32_t i = 0; i < sv_cell_count; i++) {
         struct cell* c = slot_make(i);
-        cell_create(c, i, argv[1 + i]);
+        uint64_t     size;
+        uint32_t     image = cell_image_load(argv[1 + i], &size);
+        boot_memory(argv[1 + i], size);
+        cell_create(c, i, argv[1 + i], image, size);
         space_heap(c, argv[1 + i], fork_cell == i);
         space_default_store(c, argv[1 + i], fork_cell == i);
         if (snapshot_cell == i) {
@@ -1821,7 +1838,10 @@ static void boot_first(const char** envp, uint64_t argc, const char** argv, uint
         reserved[i] = i < images; /* the line's images are at places 0 to images - 1 */
     }
     struct cell* init = slot_make(SV_INIT_SLOT);
-    cell_create(init, SV_INIT_SLOT, argv[1 + first]);
+    uint64_t     size;
+    uint32_t     image = cell_image_load(argv[1 + first], &size);
+    boot_memory(argv[1 + first], size);
+    cell_create(init, SV_INIT_SLOT, argv[1 + first], image, size);
     space_heap(init, argv[1 + first], 0);
     space_default_store(init, argv[1 + first], 0);
     give_init(
@@ -1860,7 +1880,8 @@ static void boot_root_cells(const char** envp) {
     }
     uint64_t size;
     uint32_t image = boot_root_init(&size);
-    int64_t  r = cell_prepare(init, SV_INIT_SLOT, image, size, root_init_name, by);
+    boot_memory(root_init_name, size);
+    int64_t r = cell_prepare(init, SV_INIT_SLOT, image, size, root_init_name, by);
     if (r == SYS_E_FULL) {
         cell_report(); /* what the host refused, and by which call */
         sv_die("the host refused the root's init a cell");
@@ -1988,6 +2009,7 @@ static void init_start(uint64_t argc, const char** envp) {
     }
     mount_share(envp);
     mount_dev();
+    mount_proc();
     store_open("/dev/vda", auxv_get(envp, LINUX_AT_HWCAP)); /* the disk vzrun attaches */
     if (argc == 1) {
         boot_root_choose(); /* a root of the boot space, or the power off */
@@ -2033,6 +2055,7 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     if (vm_init() < 0 || objects_init() < 0) {
         sv_exit(SV_EXIT_SV_ERROR);
     }
+    room_init(auxv_get(envp, LINUX_AT_PAGESZ));
     if (chunk_make(0) < 0) { /* the line's slots, and the next 56 or more */
         sv_die("the host refused the cells' table its first chunk");
     }

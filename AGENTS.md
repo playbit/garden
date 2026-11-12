@@ -243,8 +243,8 @@ anywhere: no packages, no init system, no shell inside the image.
     when the kernel is missing or the configuration changed, writes
     `_build/initramfs.cpio` (`sv` as `/init`, the images under `/apps`, the
     `/garden` and `/proc` mount points, a static `/dev/console`; `sv` mounts
-    devtmpfs on `/dev` for every other node, and proc on `/proc` when it
-    makes the GPU ring), creates the sparse store image
+    devtmpfs on `/dev` for every other node, and proc on `/proc`, where
+    it reads what memory the machine has left), creates the sparse store image
     `_build/store.img` when it is missing (deleting it wipes the store; a
     store from before K6 holds meta pages the runtime refuses with a
     message, and goes the same way) and
@@ -407,28 +407,43 @@ anywhere: no packages, no init system, no shell inside the image.
   first two and 714 for the chunk's mapping: the spawn
   it falls in returns `SYS_E_FULL` with its handle left, is made again
   and succeeds, and `sv`'s "starts the host refused" line names the
-  call; the chunk's part is 65 cells at once and needs `cells=65` on the
-  Mac's 2,048 MiB, where it says so without it and ends as after the
-  first two), `apps/cells` (as many cells as the machine is given,
+  call; the chunk's part is 65 cells at once, and where `sv` has no
+  room for them, with `cells=` below 65 or less memory, it says so and
+  ends as after the first two), `apps/cells` (as many cells as the
+  machine's memory holds,
   docs/m6.md 5: a tree from one image, a root, branches and a hundred
   leaves a branch, each leaf heard before the next is spawned, until a
   SPAWN is refused; the root says how many live beside it, what the
   refused SPAWN returned and what a leaf's spawn took at the tree's
   10th cell, its 100th and its last, then drops its Cell handles, which
   ends every cell of the tree in one burst, and says how long that
-  took. `sv`'s "cells" line at startup says how many cells may live at
-  once and what set that, the machine's memory on the Mac, 43 with
-  2,048 MiB, and its line at the end the most that did and the starts
-  the limit refused. `cells=<n>` before the image sets the limit:
-  `cells=20` for a small one. A tree is charged to its root's share of
-  the object table, which holds 122 cells beside the root, so more are
-  several trees: the image three times after `cells=280` is 280 cells
-  on those 2,048 MiB; past what the memory holds, 300 there, the run
-  ends in the kernel's panic and not in a refusal, and `vzrun` gives up
-  on it after two minutes. With `cells=250 first=3`, the image three
-  times and `_build/apps/init.bin` after them, the burst is more ends
+  took. `sv` asks the machine's memory at every start and refuses the
+  one it has no room for with `SYS_E_FULL`: its "cells" line at startup
+  says about how many more the memory holds then, 256 with 2,048 MiB,
+  and the limit of slots beside it, and its lines at the end the most
+  cells that lived at once and how often the memory had no room.
+  `cells=<n>` before the image caps the slots: `cells=20` for a small
+  tree. A tree is charged to its root's share of the object table,
+  which holds 122 cells beside the root, so more are several trees:
+  the image three times fills those 2,048 MiB, 280 cells at once, a
+  SPAWN refused for the memory, every cell ended and the run finished,
+  where it was the kernel's panic before the memory was asked. With
+  `cells=250 first=3`, the image three times and
+  `_build/apps/init.bin` after them, the burst is more ends
   than init's queues hold, and `sv`'s "exits owed to init" line says
-  how many waited and that none was never told), `apps/readonly` (a write
+  how many waited and that none was never told), `apps/promise` (memory
+  `sv` promised is memory the cells after it do not get, docs/m6.md 5,
+  with `incognito=1` and the image three times: each root makes 64 MiB
+  of Memory objects and touches none, spawns cells that wait until a
+  SPAWN is `SYS_E_FULL`, 250 cells between the three where
+  `apps/cells` has 280, then writes and reads back every page of its
+  64 MiB beside them), `apps/swell` (what `sv` does not refuse yet, the
+  same section, with `incognito=1` and the image four times: cells
+  until a SPAWN is refused, then each root touches 48 MiB of its own
+  RAM, which no start was counted as; the lines say how far they came
+  before the kernel's panic, and `vzrun` gives up on the guest after
+  two minutes; alone, a root has room for its 48 MiB and the run
+  ends), `apps/readonly` (a write
   through a READ-only clone: a permission fault, the run ends),
   `apps/ping` with `apps/pong` (a READ clone and 64 KiB cross between two
   cells, then 1,000 message round trips timed three times: standing,

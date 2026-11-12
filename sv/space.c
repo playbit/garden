@@ -7,6 +7,7 @@
 #include "sv/linux.h"
 #include "sv/mem.h"
 #include "sv/print.h"
+#include "sv/room.h"
 #include "sv/sha256.h"
 #include "sv/store.h"
 #include "sv/sv.h"
@@ -102,11 +103,19 @@ static uint32_t unit_find(uint32_t space, uint32_t index) {
     return NONE;
 }
 
-/* A free unit, or NONE. */
+/* A free unit, or NONE: the lowest, when the machine has the memory for
+ * it (sv/room.h). A unit is written whole where it is taken, a block
+ * read in or copied, so what it takes of the host is its pages that are
+ * not in memory, asked here; and a unit that was taken before is in
+ * memory still, since nothing gives a free unit's pages back. The units
+ * ever taken are the lowest, so the lowest free one costs the least. */
 static uint32_t unit_free(void) {
     uint32_t u;
     for (u = 0; u < UNITS && units[u].space != NONE; u++) {}
-    return u == UNITS ? NONE : u;
+    if (u == UNITS) {
+        return NONE;
+    }
+    return room_has(room_absent(unit_pages(u), SYS_BLOCK_SIZE), ROOM_UNIT) ? u : NONE;
 }
 
 /* Unit u's shadow, if it has one, is its shadow no more: free when no
@@ -133,7 +142,8 @@ static void unit_detach(uint32_t u) {
  * since such a shadow is disposable (the block it shadows is hashed at
  * its commit instead) and a mapping is not: the pool holds as many
  * mappings as it did before shadows. NONE when every unit is mapped or
- * dirty. */
+ * dirty, or when the free ones are more than the machine's memory holds
+ * and no shadow is there to take, whose unit is in memory. */
 static uint32_t unit_take(void) {
     uint32_t u = unit_free();
     if (u != NONE) {
@@ -1018,6 +1028,47 @@ uint32_t space_boot_spaces(const char* path) {
         }
     }
     return n;
+}
+
+/* What the heap of the image at path takes of the machine when a cell of
+ * the image maps it, which the runtime does before the cell's main, every
+ * block, and takes no refusal of (cell/heap.c): for each block of the
+ * heap that no unit holds, one for a heap not made yet, the pages that
+ * are not in memory of the unit it will be given, which are the lowest
+ * free ones (unit_free). A unit taken before costs nothing again, so a
+ * cell of an image whose last cell has ended asks for no more than its
+ * own. Nothing for a block that finds no free unit: its map takes a
+ * shadow's, which is in memory, or is refused for the pool. What a start
+ * asks the machine for with the cell's own (sv/main.c, start_memory).
+ * Bound: the units, twice. */
+uint64_t space_boot_fresh(const char* path) {
+    locked();
+    int64_t  space = boot_space_find(path, 0);
+    uint64_t need = 1; /* boot_space makes a heap with one block */
+    if (space >= 0) {
+        uint64_t id[2];
+        uint64_t blocks;
+        uint64_t generation;
+        uint64_t flags;
+        store_space_info((uint32_t)space, id, &blocks, &generation, &flags);
+        uint64_t held = 0;
+        for (uint32_t u = 0; u < UNITS; u++) {
+            held += units[u].space == (uint32_t)space && !units[u].snapshot
+                 && units[u].shadow_of == NONE;
+        }
+        if (held > blocks) {
+            sv_die("bug: more units hold a heap's blocks than it has");
+        }
+        need = blocks - held;
+    }
+    uint64_t fresh = 0;
+    for (uint32_t u = 0; u < UNITS && need != 0; u++) {
+        if (units[u].space == NONE) {
+            fresh += room_absent(unit_pages(u), SYS_BLOCK_SIZE);
+            need--;
+        }
+    }
+    return fresh;
 }
 
 /* sv_cell_start's check: the replicator writes the heap or the default

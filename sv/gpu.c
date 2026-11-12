@@ -120,10 +120,7 @@ uint32_t gpu_ring_create(uint64_t host_page) {
         sv_die("bug: an object of blocks that does not start on one");
     }
     memset(ring, 0, GPU_RING_SIZE); /* the touch that makes the pages present */
-    /* proc is mounted for this alone; /proc is in the initramfs. */
-    if (linux_mount("proc", "/proc", "proc", 0, NULL) < 0) {
-        sv_die("gpu: cannot mount proc at /proc (CONFIG_PROC_FS)");
-    }
+    /* /proc is mounted since sv started (sv/main.c, mount_proc). */
     int64_t pagemap = linux_openat(
         LINUX_AT_FDCWD, "/proc/self/pagemap", LINUX_O_RDONLY | LINUX_O_CLOEXEC);
     int64_t kpageflags = linux_openat(

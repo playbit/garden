@@ -534,8 +534,8 @@ sequenceDiagram
   inspector, is its parent's name, `#` and the entry index:
   `/garden/_build/apps/spawn.bin#1`. Its heap and store are its image's,
   named by the path alone.
-- **The limit.** Live cells are bounded by the limit `sv` sets at
-  startup from the machine's memory, or `cells=<n>` (docs/m6.md 5, "How
+- **The limit.** Live cells are bounded by the machine's memory, which
+  `sv` asks at each start, and by `cells=<n>` (docs/m6.md 5, "How
   many cells"), their indices by `SYS_CELL_INDEX_LIMIT`, and the
   Cell objects a started cell and the cells spawned under it hold at
   once by their one share of the table, `SYS_OBJECTS_SHARE` 128: a Cell object is freed when its capability is

@@ -182,9 +182,17 @@ int64_t objects_init(void);
  *
  * A Memory object of size bytes (a multiple of SYS_PAGE_SIZE, checked by
  * the caller) from the pool, every byte zero: its index, or SYS_E_FULL
- * when the pool has no run of units for it, the table no entry, or the
- * share no room. */
+ * when the pool has no run of units for it, the table no entry, the
+ * share no room, or the machine no memory for it (sv/room.h). */
 int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share);
+/* The Memory pool's part of what sv has promised and the host has not
+ * backed (sv/room.h): the bytes the host has no page for in the blocks of
+ * the pool that hold an object. An object's bytes are promised whole
+ * when it is made, and taken from the host when a cell or sv touches
+ * them, which sv is not told of: so the host is asked, for each block
+ * that holds an object (room_absent), 1.2 us each on the Mac
+ * (docs/measurements/memory-room.md). */
+uint64_t memory_owed(void);
 /* How many objects the owner may still make: the table's free entries,
  * and no more than its share has left. */
 uint32_t objects_room(const struct share* share);

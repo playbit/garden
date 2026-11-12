@@ -4,6 +4,7 @@
 #include "sv/mem.h"
 #include "sv/print.h"
 #include "sv/linux.h"
+#include "sv/room.h"
 #include "sv/sv.h"
 #include "sv/vm.h"
 
@@ -153,15 +154,15 @@ static int unit_taken(uint64_t u) {
     return (pool_taken[u / 64] >> (u % 64) & 1) != 0;
 }
 
-/* The first run of units free units, first fit: its first unit, taken, or
- * -1. An object of a block or more starts on a block of the pool, whose
+/* The first run of units free units, first fit: its first unit, or -1.
+ * An object of a block or more starts on a block of the pool, whose
  * start is one of the host's: every whole block of the object is then a
  * 2 MiB page of the host's, which KVM maps as one stage-2 block where the
  * object's IPA agrees (sv/cell.c, window_place). A smaller object holds no
- * block and starts at any unit. Bound: the pool's units, twice. */
-static int64_t pool_take(uint64_t units, int on_block) {
+ * block and starts at any unit. Bound: the pool's units. */
+static int64_t pool_find(uint64_t units, int on_block) {
     if (units == 0 || units > POOL_UNITS) {
-        bug("pool_take of no unit, or of more than the pool");
+        bug("pool_find of no unit, or of more than the pool");
     }
     uint64_t run = 0;
     for (uint64_t u = 0; u < POOL_UNITS; u++) {
@@ -175,13 +176,57 @@ static int64_t pool_take(uint64_t units, int on_block) {
         if (++run < units) {
             continue;
         }
-        uint64_t first = u + 1 - units;
-        for (uint64_t k = first; k <= u; k++) {
-            pool_taken[k / 64] |= (uint64_t)1 << (k % 64);
-        }
-        return (int64_t)first;
+        return (int64_t)(u + 1 - units);
     }
     return -1;
+}
+
+/* The run pool_find found is an object's. Bound: the pool's units. */
+static void pool_take(uint64_t first, uint64_t units) {
+    for (uint64_t k = first; k < first + units; k++) {
+        if (unit_taken(k)) {
+            bug("pool_take of a unit that is taken");
+        }
+        pool_taken[k / 64] |= (uint64_t)1 << (k % 64);
+    }
+}
+
+/* Does an object hold a unit of the pool's block b? The block's bits of
+ * the map are in one word. */
+_Static_assert(BLOCK_UNITS < 64 && 64 % BLOCK_UNITS == 0, "a block's units are in one word");
+static int block_held(uint64_t b) {
+    uint64_t first = b * BLOCK_UNITS;
+    uint64_t mask = ((uint64_t)1 << BLOCK_UNITS) - 1;
+    return (pool_taken[first / 64] >> (first % 64) & mask) != 0;
+}
+
+/* What an object in the free run would add to what sv has promised of
+ * the host's memory: the bytes the host has no page for in the blocks of
+ * the run that no object holds a unit of yet. By the block, the host's
+ * 2 MiB page (thp_anon=2M:always): the touch of one byte of a block
+ * takes the whole of it when the host has such a page to give. A block
+ * that holds an object already is promised already (memory_owed), and
+ * one whose last small object was cleared in place (pool_give) is in
+ * memory still: neither adds. Bound: the run's blocks. */
+static uint64_t pool_fresh(uint64_t first, uint64_t units) {
+    uint64_t fresh = 0;
+    for (uint64_t b = first / BLOCK_UNITS; b <= (first + units - 1) / BLOCK_UNITS; b++) {
+        if (!block_held(b)) {
+            fresh += room_absent(pool + b * SYS_BLOCK_SIZE, SYS_BLOCK_SIZE);
+        }
+    }
+    return fresh;
+}
+
+uint64_t memory_owed(void) {
+    locked();
+    uint64_t owed = 0;
+    for (uint64_t b = 0; b < POOL_UNITS / BLOCK_UNITS; b++) { /* Bound: the pool's blocks */
+        if (block_held(b)) {
+            owed += room_absent(pool + b * SYS_BLOCK_SIZE, SYS_BLOCK_SIZE);
+        }
+    }
+    return owed;
 }
 
 /* The units back, zero. The whole blocks of a run that starts on one go
@@ -303,10 +348,17 @@ int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share)
     if (share != NULL && span > SYS_MEMORY_SHARE - share->bytes) {
         return SYS_E_FULL; /* the slot's share of the pool (cell/sys.h) */
     }
-    int64_t first = pool_take(span / SYS_MEMSLOT_ALIGN, span >= SYS_BLOCK_SIZE);
+    int64_t first = pool_find(span / SYS_MEMSLOT_ALIGN, span >= SYS_BLOCK_SIZE);
     if (first < 0) {
         return SYS_E_FULL;
     }
+    /* The pool's units are address space, and the host's pages come when
+     * the object is touched, which sv does not see: no object where the
+     * machine has no room for all of it now (sv/room.h). */
+    if (!room_has(pool_fresh((uint64_t)first, span / SYS_MEMSLOT_ALIGN), ROOM_MEMORY)) {
+        return SYS_E_FULL;
+    }
+    pool_take((uint64_t)first, span / SYS_MEMSLOT_ALIGN);
     struct object* o = object_new(SYS_OBJ_MEMORY, owner, share);
     o->size = size;
     o->host = pool + (uint64_t)first * SYS_MEMSLOT_ALIGN;

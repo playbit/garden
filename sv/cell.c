@@ -119,10 +119,14 @@ uint32_t cell_image_load(const char* path, uint64_t* size) {
     return (uint32_t)object;
 }
 
-/* The file into a Memory object of the pool, the image a spawn copies
- * (docs/mailbox.md 6), and from there into the slot's RAM. */
-static void load_image(struct cell* c) {
-    c->image_object = cell_image_load(c->path, &c->image_size);
+/* The image, a Memory object of the pool that a spawn copies too
+ * (docs/mailbox.md 6; cell_image_load), into the slot's RAM. */
+static void load_image(struct cell* c, uint32_t image_object, uint64_t image_size) {
+    if (!cell_image_fits(image_object, image_size)) {
+        sv_die("bug: a boot's image that is no Memory object, or does not fit a cell");
+    }
+    c->image_object = image_object;
+    c->image_size = image_size;
     object_hold(c->image_object, SYS_RIGHT_READ); /* the cell's own, until it ends (cell_finish) */
     memcpy(c->ram, object_at(c->image_object)->host, c->image_size);
     say(c, "");
@@ -222,7 +226,10 @@ static enum start_cause cause_of(enum vm_part part) {
  * A slot whose last cell left a VM: that VM goes and a new one takes the
  * slot's RAM, as a first boot does (sv/vm.h, vm_destroy). The RAM's pages
  * go first: the next cell's touches fault in zero pages, and a memset of
- * 64 MiB would take 30 ms. A refusal of the madvise leaves the last
+ * 64 MiB would take 30 ms. They went where the last cell ended
+ * (cell_ended), for the machine's memory; this call is what a new cell's
+ * zero RAM rests on, whatever was written there since, and finds nothing
+ * to drop when nothing was. A refusal of the madvise leaves the last
  * cell's VM and pages for the next start to try again; one after it
  * leaves the slot with clean RAM and no VM, which vm_made says. The end
  * of the old VM is not a thing the host gives: when it fails, sv ends. */
@@ -313,7 +320,8 @@ static void fresh_state(struct cell* c, uint32_t index) {
     memset(c->display_memslot, 0, sizeof c->display_memslot);
 }
 
-void cell_create(struct cell* c, uint32_t index, const char* path) {
+void cell_create(
+    struct cell* c, uint32_t index, const char* path, uint32_t image_object, uint64_t image_size) {
     if (c->state != CELL_FREE) {
         sv_die("bug: a cell made in a slot that is not free");
     }
@@ -325,7 +333,7 @@ void cell_create(struct cell* c, uint32_t index, const char* path) {
         sv_exit(SV_EXIT_SV_ERROR);
     }
     fresh_state(c, index);
-    load_image(c);
+    load_image(c, image_object, image_size);
     write_boot_state(c);
 }
 
@@ -2531,6 +2539,17 @@ static void cell_ended(struct cell* c) {
         sv_die("bug: the end of a turn that did not end its cell");
     }
     sv_cell_stopped();
+    /* The cell's RAM goes back to the host, here and not at the slot's
+     * next start: what an ended cell touched would else stay taken for as
+     * long as its slot is free, and the machine's memory is asked at
+     * every start and every Memory object (sv/room.h). After the turn:
+     * nothing of the cell runs or is read from here, its vCPU is out of
+     * KVM_RUN, and the snapshot of a cell's RAM was cell_finish's. The
+     * VM's stage-2 entries for it go with the pages
+     * (LINUX_MADV_DONTNEED, sv/linux.h). */
+    if (linux_madvise(c->ram, SYS_CELL_RAM_SIZE, LINUX_MADV_DONTNEED) < 0) {
+        sv_die("madvise of an ended cell's RAM failed (CONFIG_ADVISE_SYSCALLS?)");
+    }
     if (!c->exit_owed) {
         sv_cell_state_set(c, CELL_FREE);
     }

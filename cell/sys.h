@@ -78,8 +78,8 @@
 /* A cell's index, the slot it runs in, is below this: what every op,
  * message and record that names a cell carries, in 32 bits. How many cells
  * run at once is no constant: sv's table of slots grows as cells start, and
- * sv decides at startup how many the machine may hold (sv/main.c, "The
- * cells' limit"); this bounds that limit and the table's directory.
+ * sv asks the machine's memory at each start whether it holds one more
+ * (sv/main.c, "The cells' limit"); this bounds the table's directory.
  * 131,072: a small cell is 6.4 MiB of the host's memory
  * (docs/measurements/cells-table.md), so the index space is 800 GiB of
  * them, more than a host this runs on has; its two
@@ -487,8 +487,11 @@
                                   /* result = a Memory handle with READ and WRITE  */
                                   /* to a new object, every byte zero; SYS_E_FULL  */
                                   /* with no free slot, no room in the pool or the */
-                                  /* table, or past the slot's share of either     */
-                                  /* (SYS_MEMORY_SHARE, SYS_OBJECTS_SHARE).        */
+                                  /* table, past the slot's share of either        */
+                                  /* (SYS_MEMORY_SHARE, SYS_OBJECTS_SHARE), or     */
+                                  /* with less memory left in the machine than the */
+                                  /* 2 MiB blocks of the pool the object would be  */
+                                  /* the first in (docs/m6.md 5, "How many cells").*/
 #define SYS_OP_MEM_MAP 6          /* a = Memory handle, b = IPA of a struct        */
                                   /* sys_mem_info that sv fills. result = IPA of   */
                                   /* the window the object is now visible at, with */
@@ -871,8 +874,10 @@
                                /* revisions both fail their hash               */
 #define SYS_E_FULL (-5)        /* no free slot, object, pool space, window or  */
                                /* queue room, the slot's share of the pool or  */
-                               /* the table is spent, or the host refused a    */
-                               /* new cell; sv never waits for one             */
+                               /* the table is spent, the host refused a new   */
+                               /* cell, or the machine has not the memory for  */
+                               /* a cell, a Memory object or a block to map    */
+                               /* (docs/m6.md 5); sv never waits for one       */
 #define SYS_E_RIGHTS (-6)      /* the handle lacks the right the op needs, or  */
                                /* a clone asks for rights its handle lacks or  */
                                /* for WRITE                                    */

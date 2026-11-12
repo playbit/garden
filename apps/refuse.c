@@ -21,15 +21,16 @@
  * chunk's, 714, and the eleven of a first start, 715 to 725. refuse=714
  * has the chunk refused, with nothing made, and the spawn made again maps
  * it. The 63 end with entry 0, by their Cell handles. That is 65 cells at
- * once, more than sv's limit of cells on a machine of 2 GiB (sv/main.c,
- * "The cells' limit"): a filling spawn refused twice running is the limit's
- * refusal, not the host's, and entry 0 then says that the chunk's part is
- * not run and ends as after the first two; cells=65 or more has it run.
+ * once, which a machine of 2 GiB holds (sv/main.c, "The cells' limit").
+ * Where sv has room for fewer, a limit of cells=<n> below 65 or a machine
+ * with less memory, a filling spawn is refused twice running, which is
+ * no host call's refusal, and entry 0 then says that the chunk's part is
+ * not run and ends as after the first two.
  * sv's line at the end says what it refused, and "all cells exited" that
  * its counts held.
  *   ./run.sh _build/apps/refuse.bin
  *   ./run.sh refuse=4 _build/apps/refuse.bin
- *   ./run.sh cells=65 refuse=714 _build/apps/refuse.bin */
+ *   ./run.sh refuse=714 _build/apps/refuse.bin */
 #include "cell/cell.h"
 
 #define SAY(s) cell_write(s, sizeof s - 1)
@@ -91,7 +92,8 @@ static void filler(void) {
 
 /* The cells that fill the first chunk, each made again once when the host
  * refuses it: 1 when they are all there, or 0 when one was refused twice
- * running, which is sv's limit of cells and no host call's refusal. */
+ * running, which is sv's limit of cells or the machine's memory and no
+ * host call's refusal. */
 static int fill(uint32_t* refused) {
     for (uint32_t i = 0; i < FILLERS; i++) {
         int64_t cell = cell_spawn(2, NULL, 0, NULL, 0);
@@ -148,8 +150,7 @@ static void parent(void) {
     if (fill(&refused)) {                        /* the rest of the table's first chunk */
         refused += spawn_one(r, s, "third");     /* the first slot of a chunk never made */
     } else {
-        SAY("refuse: sv's limit of cells is below 65: no start into a second chunk of its "
-            "table (cells=65)\n");
+        SAY("refuse: sv has no room for 65 cells: no start into a second chunk of its table\n");
     }
     EXPECT(refused <= 1, "sv refuses one host call");
     if (refused == 0) {

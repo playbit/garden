@@ -1,0 +1,133 @@
+/* apps/promise: memory sv promised is memory the cells that start after it
+ * do not get (sv/room.h; docs/m6.md 5, "How many cells"). The root takes
+ * its whole share of the Memory pool, 16 objects of 4 MiB, and touches
+ * none of it: the host has given nothing yet. Then it spawns cells that
+ * wait, entry 1, each heard before the next, until a SPAWN is refused,
+ * which is the machine's memory when three of this image are on a line
+ * (one tree stops at its share of the object table first): sv counts
+ * the 64 MiB as promised and stops the cells that much sooner. Then the
+ * root maps every object and writes and reads back every page of it,
+ * with the machine as full as sv lets it be. Before sv counted what it
+ * had promised, that was the kernel's panic; now every byte is there,
+ * the root says so and exits, which ends its cells.
+ *   ./run.sh incognito=1 _build/apps/promise.bin _build/apps/promise.bin \
+ *       _build/apps/promise.bin */
+#include "cell/cell.h"
+
+#define PIECE  (4 * 1024 * 1024)
+#define PIECES (SYS_MEMORY_SHARE / PIECE)
+
+#define SAY(s) cell_write(s, sizeof s - 1)
+
+static void put_u64(uint64_t v) {
+    char     buf[20];
+    uint64_t i = sizeof buf;
+    do {
+        buf[--i] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v != 0);
+    cell_write(buf + i, sizeof buf - i);
+}
+
+static void fail(const char* what) {
+    SAY("promise: FAILED: ");
+    uint64_t n = 0;
+    while (what[n] != 0) {
+        n++;
+    }
+    cell_write(what, n);
+    SAY("\n");
+    cell_exit(1);
+}
+
+/* Entry 1: a byte to the root on the SEND end its first message carries,
+ * then it waits until the root's exit ends it. */
+static void leaf(void) {
+    const struct sys_event* e = cell_event_wait();
+    if (e->kind != SYS_EVENT_MESSAGE || e->ncaps != 1) {
+        fail("a leaf's first message");
+    }
+    int64_t out = (int64_t)e->caps[0];
+    cell_event_done();
+    if (cell_msg_send(out, "u", 1, NULL, 0, 0) != 0) {
+        fail("a leaf's byte");
+    }
+    for (;;) { /* Bound: sv ends the cell */
+        (void)cell_event_wait();
+        cell_event_done();
+    }
+}
+
+/* Cells that wait until a SPAWN is refused: how many, and the refusal. */
+static uint64_t fill(int64_t* refusal) {
+    int64_t s;
+    int64_t r = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &s);
+    if (r <= 0) {
+        fail("the root's Channel");
+    }
+    uint64_t cells = 0;
+    for (;;) { /* Bound: the root's share of the object table, a Cell object each */
+        int64_t clone = cell_cap_clone(s, SYS_RIGHT_SEND);
+        if (clone <= 0) {
+            fail("a SEND clone for a leaf");
+        }
+        int64_t cell = cell_spawn(1, NULL, 0, &clone, 1);
+        if (cell < 0) {
+            *refusal = cell;
+            return cells;
+        }
+        const struct sys_event* e = cell_event_wait();
+        if (e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)r || e->size != 1) {
+            fail("a leaf's byte at the root");
+        }
+        cell_event_done();
+        cells++;
+    }
+}
+
+void cell_main(const struct sys_boot_info* boot) {
+    if (boot->entry == 1) {
+        leaf();
+    }
+    static int64_t held[PIECES];
+    for (uint64_t i = 0; i < PIECES; i++) {
+        held[i] = cell_mem_create(PIECE);
+        if (held[i] <= 0) {
+            fail("a Memory object of the root's share, with the machine empty");
+        }
+    }
+    SAY("promise: ");
+    put_u64(PIECES * (uint64_t)PIECE >> 20);
+    SAY(" MiB of Memory objects made, none touched\n");
+    int64_t  refusal = 0;
+    uint64_t cells = fill(&refusal);
+    SAY("promise: ");
+    put_u64(cells);
+    SAY(" cells beside the root, the next SPAWN ");
+    if (refusal == SYS_E_FULL) {
+        SAY("SYS_E_FULL\n");
+    } else {
+        SAY("another error\n");
+    }
+    if (refusal != SYS_E_FULL) {
+        fail("the refusal of a SPAWN");
+    }
+    for (uint64_t i = 0; i < PIECES; i++) {
+        volatile uint64_t* at = cell_mem_map(held[i], NULL);
+        if (at == NULL) {
+            fail("the map of a Memory object");
+        }
+        for (uint64_t w = 0; w < PIECE / sizeof(uint64_t); w += SYS_PAGE_SIZE / sizeof(uint64_t)) {
+            at[w] = (i << 32) | w;
+        }
+        for (uint64_t w = 0; w < PIECE / sizeof(uint64_t); w += SYS_PAGE_SIZE / sizeof(uint64_t)) {
+            if (at[w] != ((i << 32) | w)) {
+                fail("a page of a Memory object read back");
+            }
+        }
+    }
+    SAY("promise: every page of the ");
+    put_u64(PIECES * (uint64_t)PIECE >> 20);
+    SAY(" MiB written and read back beside the cells: ok\n");
+    cell_exit(0);
+}

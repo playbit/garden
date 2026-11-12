@@ -15,19 +15,21 @@
  *
  * FANOUT is 100 leaves a branch, and TARGET 10,000, a hundred branches
  * full: more than a machine holds today, so that what the run shows is
- * what stops a tree. That is sv's limit of cells, from the machine's
- * memory or from cells=<n> (sv's line at the end counts the starts it
- * refused); or the root's share of the object table, SYS_OBJECTS_SHARE,
- * 128, which every cell of the tree is charged to, a Cell object each and
- * the Channels: 122 cells beside the root; or, with cells=<n> past what
- * the machine has, the host. More cells than one share holds are several
- * trees, this image several times on the line: each root has a share, and
- * three of them reach a limit of 250. Under init, first=<cell>, a burst
- * of hundreds is more ends than init's boot queue and completion queue
- * hold: every EXITED reaches init all the same, most of them owed for a
- * while (a few of the 42 at the limit as it comes), the root's last, as
- * sv's "exits owed to init" line says: none never told.
+ * what stops a tree. That is the root's share of the object table,
+ * SYS_OBJECTS_SHARE, 128, which every cell of the tree is charged to, a
+ * Cell object each and the Channels: 122 cells beside the root; or the
+ * machine's memory, which sv asks at every start (sv/room.h; its "memory"
+ * line at the end counts what it refused); or sv's limit of slots,
+ * cells=<n>. More cells than one share holds are several trees, this
+ * image several times on the line: each root has a share, and three of
+ * them fill a machine of 2,048 MiB, 280 cells, or reach a limit of 250.
+ * Under init, first=<cell>, the burst is more ends than init's boot queue
+ * and completion queue hold: every EXITED reaches init all the same, most
+ * of them owed for a while, the root's last, as sv's "exits owed to init"
+ * line says: none never told.
  *   ./run.sh incognito=1 _build/apps/cells.bin
+ *   ./run.sh incognito=1 _build/apps/cells.bin _build/apps/cells.bin \
+ *       _build/apps/cells.bin
  *   ./run.sh incognito=1 cells=20 _build/apps/cells.bin
  *   ./run.sh incognito=1 first=1 _build/apps/cells.bin _build/apps/init.bin
  *   ./run.sh incognito=1 cells=250 first=3 _build/apps/cells.bin \

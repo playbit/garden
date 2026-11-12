@@ -69,9 +69,11 @@ is over boots. The entry has the method and the spread.
 | a Channel made and both ends dropped, three doorbells | 87.1 to 87.7 µs | 2026-11-11 | [pool-share](pool-share.md) |
 | **Cells** | | | |
 | a cell that waits, of the host's memory | 6.3 to 6.4 MiB | 2026-11-11 | [cells-table](cells-table.md) |
-| cells at once with 2,048 MiB: `sv`'s limit, and where the kernel panics without one | 43, and 302 | 2026-11-11 | [cells-table](cells-table.md) |
-| a SPAWN to the new cell's first message, beside 10 to 280 cells | 2.9 to 3.2 ms | 2026-11-11 | [cells-table](cells-table.md) |
-| a cell's end in a burst of 279 | 0.2 ms | 2026-11-11 | [cells-table](cells-table.md) |
+| cells that wait at once with 2,048 MiB and the pools empty, where `sv` refuses the next for the memory | 280 to 282 | 2026-11-12 | [memory-room](memory-room.md) |
+| `sv`'s question to the machine's memory at a start, the answer yes | 0.7 µs | 2026-11-12 | [memory-room](memory-room.md) |
+| what the cells may touch past their count before the kernel's panic, four trees of `apps/swell` | 120 MiB | 2026-11-12 | [memory-room](memory-room.md) |
+| a SPAWN to the new cell's first message, beside 10 to 120 cells | 2.9 to 3.4 ms; 15 to 33 ms for the cells whose vCPU is descriptor 64, 128, 256 or 512, where the kernel grows the descriptor table | 2026-11-12 | [memory-room](memory-room.md) |
+| a cell's end in a burst of 122 | 0.4 to 0.7 ms | 2026-11-12 | [memory-room](memory-room.md) |
 | **The store** | | | |
 | `COMMIT` of 1 block with `SYNC` | 9.3 to 10.6 ms | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |
 | `COMMIT` of 1 block without, to its event | 8.6 to 9.8 ms | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |

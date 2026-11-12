@@ -70,6 +70,10 @@ void space_heap(struct cell* c, const char* path, int fork);
  * READ and WRITE, goes into the cell's boot info; the runtime maps it when
  * the app first asks for it. */
 void space_default_store(struct cell* c, const char* path, int fork);
+/* The bytes of the machine's memory that the heap of the image at path
+ * takes when a cell of it maps the heap: of the units its blocks that no
+ * unit holds will be given, the pages that are not in memory. */
+uint64_t space_boot_fresh(const char* path);
 /* Whether the replicator maps the heap or the default store of the image
  * at path with WRITE (docs/kvr.md 2): a cell of it cannot start now. */
 int space_boot_busy(const char* path);
