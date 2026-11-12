@@ -95,7 +95,8 @@ uint32_t cell_image_load(const char* path, uint64_t* size) {
         image_dead(path, "the image does not fit below the boot info page");
     }
     uint64_t n = (uint64_t)end;
-    int64_t  object = object_create_memory((n + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
+    int64_t  object = object_create_memory(
+        (n + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1), OBJECT_OWNER_SV, NULL);
     if (object < 0) {
         sv_die("no room in the pool for an image");
     }
@@ -122,6 +123,7 @@ uint32_t cell_image_load(const char* path, uint64_t* size) {
  * (docs/mailbox.md 6), and from there into the slot's RAM. */
 static void load_image(struct cell* c) {
     c->image_object = cell_image_load(c->path, &c->image_size);
+    object_hold(c->image_object, SYS_RIGHT_READ); /* the cell's own, until it ends (cell_finish) */
     memcpy(c->ram, object_at(c->image_object)->host, c->image_size);
     say(c, "");
     print_str(SV_STDERR, c->path);
@@ -258,6 +260,10 @@ int64_t cell_prepare(
     fresh_state(c, index);
     c->image_object = image_object;
     c->image_size = image_size;
+    /* sv's own capability to the image while the cell lives, released
+     * where it ends (cell_finish): a spawn copies from it, whatever the
+     * cell that started this one does with its handle. */
+    object_hold(image_object, SYS_RIGHT_READ);
     if (!c->vm_made) {
         make_vm(c);
     } else {
@@ -370,6 +376,8 @@ static void cap_leave(struct cell* c, struct cap* k);
 static void revision_forget(struct cell* c, uint64_t handle);
 static void cap_release(uint32_t object, uint32_t rights);
 static void discard_run(void);
+static void untakeable_discard(void);
+static void untakeable_check(void);
 static void memslot_give(struct cell* c, uint32_t id);
 static void lend_finish(struct cell* c);
 
@@ -438,7 +446,10 @@ static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
         cap_leave(c, k);
         cap_release(object, rights);
     }
+    cap_release(c->image_object, SYS_RIGHT_READ); /* sv's own, taken where the cell was made */
+    untakeable_discard();
     discard_run();
+    untakeable_check();
     display_unmap(c); /* none left: the last Display capability's leave unmapped them */
     sv_cell_exited(c, code, fault);
 }
@@ -457,8 +468,10 @@ static int64_t op_panic(struct cell* c, const struct sys_slot* s) {
     return 0;
 }
 
-/* MEM_CREATE: a Memory object of a bytes from the pool, and a capability to
- * it with READ and WRITE (docs/m1.md 2.3). */
+/* MEM_CREATE: a Memory object of a bytes from the pool, charged to the
+ * cell's slot, and a capability to it with READ and WRITE (docs/m1.md
+ * 2.3). The slot in the table is looked for first: an object made with no
+ * slot for its capability would have no holder, and nothing would free it. */
 static int64_t op_mem_create(struct cell* c, const struct sys_slot* s) {
     if ((s->b | s->c | s->d | s->e | s->f) != 0) {
         return SYS_E_INVALID;
@@ -466,11 +479,18 @@ static int64_t op_mem_create(struct cell* c, const struct sys_slot* s) {
     if (s->a == 0 || s->a % SYS_PAGE_SIZE != 0 || s->a > SYS_MEMORY_POOL_SIZE) {
         return SYS_E_INVALID;
     }
-    int64_t object = object_create_memory(s->a);
+    if (cap_free_count(&c->caps) == 0) {
+        return SYS_E_FULL;
+    }
+    int64_t object = object_create_memory(s->a, c->index, &c->share);
     if (object < 0) {
         return object;
     }
-    return cap_alloc(&c->caps, (uint32_t)object, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    int64_t h = cell_cap_give(c, (uint32_t)object, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    if (h < 0) {
+        sv_die("bug: a capability slot counted free was not");
+    }
+    return h;
 }
 
 /* A free memslot id of the cell's VM for a mapping, taken; 0 for none,
@@ -757,7 +777,7 @@ static int64_t cap_enter(struct cell* c, uint32_t object, uint32_t rights) {
 int64_t cell_cap_give(struct cell* c, uint32_t object, uint32_t rights) {
     int64_t h = cap_enter(c, object, rights);
     if (h > 0) {
-        endpoint_hold(object, rights); /* a capability sv made (docs/mailbox.md 1) */
+        object_hold(object, rights); /* a capability that was not: made, not moved */
     }
     return h;
 }
@@ -823,20 +843,33 @@ static void deliver_and_wake(struct cell* k);
 static uint32_t discard_list[SYS_OBJECTS_MAX];
 static uint32_t discard_count;
 
-/* A capability with rights on object is destroyed: the holder counts and
- * the close rule (docs/mailbox.md 2; Decision 2 of docs/mailbox.md 13:
- * close by count, drain then CLOSED, no close op), or a Cell's stop
- * (docs/mailbox.md 6): the capability of a cell that has ended, or whose
- * slot runs another cell by now, is inert. */
+/* The endpoints that lost their last holder since the last discard_run: a
+ * Channel is freed as a pair, once neither end has a holder and both
+ * queues are discarded, so not inside cap_release, where a queue may be
+ * about to be discarded. An endpoint's holders reach zero once, since a
+ * capability is only made from one, so it is listed once. */
+static uint32_t unheld_list[SYS_OBJECTS_MAX];
+static uint32_t unheld_count;
+
+/* The share charged for an object of that owner; NULL for sv's own. */
+static struct share* share_of(uint32_t owner) {
+    return owner == OBJECT_OWNER_SV ? NULL : &sv_cell(owner)->share;
+}
+
+/* A capability with rights on object is destroyed: the object's count of
+ * holders, the endpoint's counts and the close rule (docs/mailbox.md 2;
+ * Decision 2 of docs/mailbox.md 13: close by count, drain then CLOSED, no
+ * close op), or a Cell's stop (docs/mailbox.md 6): the capability of a
+ * cell that has ended, or whose slot runs another cell by now, is inert.
+ * An object nothing holds any more is freed, its slot's share charged no
+ * longer: here, or for an endpoint in the discard_run that every caller
+ * runs after its releases. */
 static void cap_release(uint32_t object, uint32_t rights) {
     struct object* o = object_at(object);
-    if (o->kind == SYS_OBJ_CELL) {
-        if (sv_cell(o->cell)->incarnation == o->incarnation) {
-            (void)sv_cell_stop(o->cell); /* SYS_E_INVALID once ended: inert */
-        }
-        return;
+    if (o->kind == SYS_OBJ_CELL && sv_cell(o->cell)->incarnation == o->incarnation) {
+        (void)sv_cell_stop(o->cell); /* SYS_E_INVALID once ended: inert */
     }
-    uint32_t closed = endpoint_release(object, rights);
+    uint32_t closed = object_release(object, rights);
     if ((closed & ENDPOINT_NO_SENDERS) != 0) {
         /* Closed for receivers: what is queued at the peer is still
          * delivered, and a cell with credits there hears CLOSED once
@@ -855,6 +888,17 @@ static void cap_release(uint32_t object, uint32_t rights) {
                                 toward its end is SYS_E_CLOSED from now on, as toward
                                 any end sv keeps (sv_holds in sv/main.c) */
     }
+    if (!object_unheld(object)) {
+        return;
+    }
+    if (o->kind == SYS_OBJ_CHANNEL) {
+        if (unheld_count == SYS_OBJECTS_MAX) {
+            sv_die("bug: more endpoints without a holder than there are objects");
+        }
+        unheld_list[unheld_count++] = object;
+    } else {
+        object_free(object, share_of(o->owner));
+    }
 }
 
 static void note_push(const struct message* m, uint32_t kind);
@@ -862,7 +906,11 @@ static void note_push(const struct message* m, uint32_t kind);
 /* Every discard listed, each queue once: a pending sender told CLOSED, the
  * capabilities inside each message released, which may list more. Bound:
  * SYS_OBJECTS_MAX endpoints, SYS_CHANNEL_DEPTH messages each. Decision 11
- * of docs/mailbox.md 13: the cascade is a loop, not recursion. */
+ * of docs/mailbox.md 13: the cascade is a loop, not recursion. Then the
+ * Channels nothing holds are freed: an endpoint listed whose peer has no
+ * holder either goes with it, and one whose peer went with it already is
+ * passed over; nothing is made in between, so a listed index is still the
+ * endpoint's or free. */
 static void discard_run(void) {
     while (discard_count != 0) {
         uint32_t      e = discard_list[--discard_count];
@@ -879,6 +927,61 @@ static void discard_run(void) {
             queue_pop(q);
         }
     }
+    while (unheld_count != 0) { /* Bound: SYS_OBJECTS_MAX; a free makes no entry */
+        uint32_t e = unheld_list[--unheld_count];
+        if (endpoint_unheld(e)) {
+            (void)endpoint_pair_free(e, share_of(object_at(e)->owner));
+        }
+    }
+}
+
+/* The queues nothing can ever take are listed for discard (docs/mailbox.md
+ * 3; Decision 18 of docs/mailbox.md 13): a capability inside a queued
+ * message is held, so two Channels that each hold the other's last RECV
+ * in their queues would stay for the run, with all they carry, charged to
+ * the slots that made them, and no table leads to them. Where a cell
+ * ends, every endpoint that counts a receiver and that no RECV in a
+ * cell's table reaches (sv/cap.h, reach_unreached) is discarded as one
+ * whose last RECV was dropped; the discard releases what its queue holds,
+ * the other queue's RECV with it, and the cascade frees the rest. A cell
+ * that parks such a cycle and lives on is charged for it until some cell
+ * ends, its own end included. Before discard_run; untakeable_check after. */
+static uint32_t untakeable_list[SYS_OBJECTS_MAX];
+static uint32_t untakeable_count;
+
+static void untakeable_discard(void) {
+    reach_begin();
+    for (uint32_t i = 0; i < sv_cell_count; i++) { /* Bound: the slots */
+        const struct cap_table* t = &sv_cell(i)->caps;
+        for (uint32_t k = 1; k < SYS_CAP_SLOTS; k++) { /* Bound: the table */
+            if (t->slots[k].generation != 0) {
+                reach_root(t->slots[k].object, t->slots[k].rights);
+            }
+        }
+    }
+    untakeable_count = reach_unreached(untakeable_list);
+    for (uint32_t i = 0; i < untakeable_count; i++) { /* Bound: SYS_OBJECTS_MAX */
+        if (discard_count == SYS_OBJECTS_MAX) {
+            sv_die("bug: more endpoints to discard than there are objects");
+        }
+        object_at(untakeable_list[i])->discarded = 1;
+        discard_list[discard_count++] = untakeable_list[i];
+        port_closed(untakeable_list[i]);
+    }
+}
+
+/* What untakeable_discard counted on, checked once discard_run has run:
+ * every RECV on a listed endpoint was inside a queue listed with it, so
+ * the discards released them all and none counts a receiver any more. One
+ * that did would be discarded and still take sends into a queue nothing
+ * empties. A listed endpoint that went with its peer is a free entry. */
+static void untakeable_check(void) {
+    for (uint32_t i = 0; i < untakeable_count; i++) { /* Bound: SYS_OBJECTS_MAX */
+        if (endpoint_receiving(untakeable_list[i])) {
+            sv_die("bug: an endpoint nothing could take from still counts a receiver");
+        }
+    }
+    untakeable_count = 0;
 }
 
 /* ---- Channels (docs/mailbox.md) ---------------------------------------- */
@@ -897,12 +1000,12 @@ static int64_t op_channel_create(struct cell* c, const struct sys_slot* s) {
     if (!cell_in_ram(s->a, sizeof(uint64_t))) {
         return SYS_E_BOUNDS;
     }
-    if (cap_free_count(&c->caps) < 2 || objects_free_count() < 2) {
+    if (cap_free_count(&c->caps) < 2 || objects_room(&c->share) < 2) {
         return SYS_E_FULL;
     }
     uint32_t e0;
     uint32_t e1;
-    object_create_channel((uint32_t)s->b, &e0, &e1);
+    object_create_channel((uint32_t)s->b, c->index, &c->share, &e0, &e1);
     int64_t h0 = cell_cap_give(c, e0, (uint32_t)s->c);
     int64_t h1 = cell_cap_give(c, e1, (uint32_t)s->d);
     if (h0 < 0 || h1 < 0) {
@@ -1525,7 +1628,7 @@ static int64_t op_spawn(struct cell* c, const struct sys_slot* s) {
     for (int64_t i = 0; i < n; i++) { /* Bound: SYS_MSG_CAPS */
         cap_leave(c, sent[i]);
     }
-    int64_t h = cap_enter(c, (uint32_t)object, SYS_RIGHT_WRITE);
+    int64_t h = cell_cap_give(c, (uint32_t)object, SYS_RIGHT_WRITE);
     if (h < 0) {
         sv_die("bug: a capability slot counted free was not");
     }

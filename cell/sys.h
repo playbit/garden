@@ -87,11 +87,26 @@
 /* ---- Capabilities (docs/m1.md 2.1) ------------------------------------ */
 
 /* Slots per cell, and objects in all of sv; both tables are allocated at
- * startup. A slot is retired by CAP_DROP and never reused; an object lives
- * for the run. 256 and 512: spaces are few even when blocks are many
- * (docs/m2.md 5), and every cell may hold a handle to each. */
+ * startup. A slot is retired by CAP_DROP and never reused under the same
+ * generation; an object lives while a capability names it, in a table or
+ * in a queued message, and its entry is the next object's after that.
+ * 256 and 1024: spaces are few even when blocks are many (docs/m2.md 5),
+ * every cell may hold a handle to each, and a slot's share below is an
+ * eighth of the table. */
 #define SYS_CAP_SLOTS   256
-#define SYS_OBJECTS_MAX 512
+#define SYS_OBJECTS_MAX 1024
+/* A slot's share of the table: the objects its cells' ops made (MEM_CREATE
+ * one, CHANNEL_CREATE two, SPAWN one, the first capability to a space one)
+ * that are not freed yet; an op that would pass it is SYS_E_FULL. An
+ * eighth, whatever SYS_CELLS_MAX is: the cells of one slot do not take
+ * the table from the others, and init, which makes up to four Channels
+ * for every cell it wires, about sixty objects with seven cells, stays
+ * inside it. A slot's, so a program that spawns has a share in every
+ * slot it fills. A quota and no reservation: the table can still be full
+ * when eight slots are at theirs. What sv makes for itself
+ * (a cell's image, its heap's and store's Space objects, the ports) is
+ * charged to no slot. */
+#define SYS_OBJECTS_SHARE (SYS_OBJECTS_MAX / 8)
 
 /* A handle names a slot of the cell's table: the index in bits 0..31, the
  * slot's generation in bits 32..62, bit 63 zero so that a handle is a
@@ -158,15 +173,24 @@
 /* Object sizes are multiples of the smallest page any host has. */
 #define SYS_PAGE_SIZE SYS_U64(0x1000)
 
-/* The pool sv maps at startup and carves Memory objects from, never freed in
- * M1. Each object takes a whole number of SYS_MEMSLOT_ALIGN units so that it
- * can be a memslot on any host page size, like RAM above, and one of
- * SYS_BLOCK_SIZE or more starts on a block of the pool, so that the host
- * maps its whole blocks as stage-2 blocks: up to a block less one unit of
- * the pool goes unused in front of each such object. Every cell's image is
- * an object in it too, so no cell can have all of it. */
+/* The pool sv maps at startup and makes Memory objects from, in units of
+ * SYS_MEMSLOT_ALIGN, so that each object can be a memslot on any host page
+ * size, like RAM above. An object of SYS_BLOCK_SIZE or more starts on a
+ * block of the pool, so that the host maps its whole blocks as stage-2
+ * blocks. An object's units go back to the pool, zero, when its last
+ * capability is destroyed. */
 #define SYS_MEMORY_POOL_SIZE \
     SYS_U64(0x20000000) /* 512 MiB: the compositor maps every client's images (docs/m4.md 3) */
+/* A slot's share of the pool: the units of the Memory objects its cells
+ * made that are not freed yet; a MEM_CREATE that would pass it is
+ * SYS_E_FULL. An eighth, 64 MiB: the cells of one slot do not take the
+ * pool from the others; the largest object an app makes today is
+ * apps/bench's 64 MiB. Charged to the slot, not the cell, and until the
+ * object is freed, whoever holds it by then: a cell cannot shed its
+ * charge by handing what it made to another and ending, and the slot's
+ * next cell starts with what is left until that holder lets go. A quota
+ * and no reservation, as SYS_OBJECTS_SHARE. */
+#define SYS_MEMORY_SHARE (SYS_MEMORY_POOL_SIZE / 8)
 
 /* Where mapped objects appear inside a cell: 512 MiB at 2 GiB, above RAM and
  * below the 40-bit IPA limit, one whole level-1 entry of the cell's stage-1
@@ -444,7 +468,11 @@
 #define SYS_OP_PANIC 4            /* a = IPA of a struct sys_fault. sv prints the       */
                                   /* record and terminates the cell. Does not return.   */
 #define SYS_OP_MEM_CREATE 5       /* a = size, a multiple of SYS_PAGE_SIZE.        */
-                                  /* result = a Memory handle with READ and WRITE. */
+                                  /* result = a Memory handle with READ and WRITE  */
+                                  /* to a new object, every byte zero; SYS_E_FULL  */
+                                  /* with no free slot, no room in the pool or the */
+                                  /* table, or past the slot's share of either     */
+                                  /* (SYS_MEMORY_SHARE, SYS_OBJECTS_SHARE).        */
 #define SYS_OP_MEM_MAP 6          /* a = Memory handle, b = IPA of a struct        */
                                   /* sys_mem_info that sv fills. result = IPA of   */
                                   /* the window the object is now visible at, with */
@@ -494,7 +522,9 @@
                                   /* generation is retired and the handle is   */
                                   /* invalid from now on. Every mapping made   */
                                   /* from it is removed: an access to it after */
-                                  /* that is a fault that ends the cell.       */
+                                  /* that is a fault that ends the cell. An    */
+                                  /* object no capability names any more is    */
+                                  /* freed, its slot's share charged no longer. */
 #define SYS_OP_SPACE_CREATE 11    /* a = blocks, 1..SYS_SPACE_BLOCKS_MAX; b =   */
                                   /* SYS_SPACE_* flags; c = IPA of a uint64_t   */
                                   /* id[2] that sv fills. result = a handle    */
@@ -811,7 +841,8 @@
 #define SYS_E_IO          (-4) /* the host write failed, or a block's         */
                                /* revisions both fail their hash               */
 #define SYS_E_FULL (-5)        /* no free slot, object, pool space, window or  */
-                               /* queue room; nothing in sv ever waits for one */
+                               /* queue room, or the slot's share of the pool  */
+                               /* or the table is spent; sv never waits for one */
 #define SYS_E_RIGHTS (-6)      /* the handle lacks the right the op needs, or  */
                                /* a clone asks for rights its handle lacks or  */
                                /* for WRITE                                    */
@@ -1134,6 +1165,12 @@ _Static_assert(
 _Static_assert(
     sizeof(struct sys_event) == SYS_PAGE_SIZE, "an event, a CQ entry, is exactly one page");
 _Static_assert(SYS_MEMORY_POOL_SIZE % SYS_MEMSLOT_ALIGN == 0, "pool is whole memslot units");
+_Static_assert(
+    SYS_MEMORY_SHARE % SYS_BLOCK_SIZE == 0 && SYS_MEMORY_SHARE >= SYS_BLOCK_SIZE,
+    "a slot's share of the pool is whole blocks, at least one");
+_Static_assert(
+    SYS_OBJECTS_SHARE >= 2 && SYS_OBJECTS_SHARE <= SYS_OBJECTS_MAX,
+    "a slot's share of the table holds a Channel and is no more than the table");
 _Static_assert(
     SYS_MEMORY_POOL_SIZE % SYS_BLOCK_SIZE == 0,
     "pool is whole blocks: an object's start rounded up to a block is not past its end");

@@ -25,12 +25,14 @@
 
 /* ---- The limits, each with its reason ----------------------------------- */
 
-#define SCENE_CLIENTS_MAX       (SYS_CELLS_MAX - 1) /* every cell but the compositor */
-#define SCENE_NODE_MAX          4096 /* per client: a screen of text is a few hundred */
-#define SCENE_TEXT_MAX          256  /* a line, not a paragraph */
-#define SCENE_DEPTH_MAX         32   /* the renderer's stack */
-#define SCENE_RING_SIZE         SYS_U64(0x100000) /* 1 MiB: two frames of the biggest tree */
-#define SCENE_RESOURCE_MAX      1024
+#define SCENE_CLIENTS_MAX  (SYS_CELLS_MAX - 1) /* every cell but the compositor */
+#define SCENE_NODE_MAX     4096                /* per client: a screen of text is a few hundred */
+#define SCENE_TEXT_MAX     256                 /* a line, not a paragraph */
+#define SCENE_DEPTH_MAX    32                  /* the renderer's stack */
+#define SCENE_RING_SIZE    SYS_U64(0x100000)   /* 1 MiB: two frames of the biggest tree */
+#define SCENE_RESOURCE_MAX 192 /* the compositor's capabilities to resources at once, */
+                               /* one for each client that sent a resource, of its    */
+                               /* table of 255 (apps/compositor.c, resource_caps)     */
 #define SCENE_RESOURCE_SIZE_MAX SYS_U64(0x4000000) /* 64 MiB: a 4096 x 4096 image */
 #define SCENE_RING_MAGIC        0x474E4952         /* "RING" */
 
@@ -249,10 +251,10 @@ struct scene_msg_refused {
 #define SCENE_REASON_ID       1 /* id 0, or past SCENE_NODE_MAX */
 #define SCENE_REASON_PARENT   2 /* not a node of the client, a cycle, or too deep */
 #define SCENE_REASON_KIND     3 /* an unknown kind, flag or easing */
-#define SCENE_REASON_RESOURCE 4 /* a hash the compositor does not hold, or of the wrong kind */
+#define SCENE_REASON_RESOURCE 4 /* a hash this client did not send, or of the wrong kind */
 #define SCENE_REASON_TEXT   5 /* text past SCENE_TEXT_MAX, or a size that does not fit the record */
 #define SCENE_REASON_HASH   6 /* the resource's bytes do not hash to its name */
-#define SCENE_REASON_FULL   7 /* the compositor's table of resources is full */
+#define SCENE_REASON_FULL   7 /* the compositor has no room for one more resource */
 #define SCENE_REASON_SOURCE 8 /* an image node's source rectangle is empty or outside the image */
 
 /* ---- The client library (cell/scene.c) ------------------------------------- */

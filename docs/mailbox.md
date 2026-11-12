@@ -42,8 +42,7 @@ cell of its image with a first message.
   messages with capability fields, which A7 built on this ABI (section
   9); `move` on a send; a ROOM event for a sender that wants to know
   when a full queue has room (with the app that needs it); a close op;
-  freeing objects (docs/m6.md
-  decision 5 holds: an object lives for the run); a spawned cell's choice
+a spawned cell's choice
   of heap (it shares its image's, as a second cell of the image does);
   what a spawned entry may touch, which is the language's (A8);
   the Pi.
@@ -280,13 +279,17 @@ sequenceDiagram
   `SYS_E_FULL`, never `SYS_E_CLOSED`; with a depth below 16 a send past
   the buffer is pending for good, never TAKEN nor CLOSED, until
   `SYS_SENDS_PENDING_MAX` refuses more; and every capability queued
-  behind the cycle, a Cell's or a Space's, is held for the run. A stated
-  limit (section 13, decision 18): collecting such a cycle needs a
-  reachability check over the queues from the cells' tables, which
-  belongs with the freeing of objects (docs/m6.md decision 5), and
-  objects live for the run until then. A port's endpoint parked in such
-  a cycle keeps its port bound, so a run whose cells all wait is not
-  reported as a deadlock but hangs, with no taker for the agent's HALT:
+  behind the cycle, a Cell's or a Space's, is held, and so are the two
+  Channels, charged to the slots that made them (docs/m6.md decision
+  5). Until a cell ends: there `sv` marks the endpoints that a RECV in
+  some cell's table reaches, those tables' own and from them the ones
+  inside the queues of the marked, and discards every endpoint that
+  counts a receiver and was not reached, as if its last RECV had been
+  dropped; the discard releases what the queues hold, each other's RECV
+  with it, and the Channels are freed (section 13, decision 18). A
+  port's endpoint parked in such a cycle keeps its port bound until
+  then, so a run whose cells all wait, none ending, is not reported as
+  a deadlock but hangs, with no taker for the agent's HALT:
   the VM is ended from outside. A message to a port's end (the agent's,
   the peer's) carries no handles and is never empty: its bytes go out to
   the Mac and nothing is queued; once the port has unbound, a send there
@@ -480,14 +483,15 @@ sequenceDiagram
   inspector, is its parent's name, `#` and the entry index:
   `/garden/_build/apps/spawn.bin#1`. Its heap and store are its image's,
   named by the path alone.
-- **The limit.** Objects live for the run (docs/m6.md decision 5), so a
-  run's spawns are bounded by `SYS_OBJECTS_MAX`, 512, less what else the
-  run makes; live cells by `SYS_CELLS_MAX`, 8. A program that spawns a
-  worker per request will meet the first; freeing comes with the
-  store-backed objects, measured then. Everything a spawn makes is
+- **The limit.** Live cells are bounded by `SYS_CELLS_MAX`, 8, and the
+  Cell objects a slot's cells hold at once by its share of the table,
+  `SYS_OBJECTS_SHARE` 128: a Cell object is freed when its capability is
+  dropped (docs/m6.md decision 5), so a program that spawns a worker per
+  request and drops each handle spawns without end (apps/churn spawns
+  150). Everything a spawn makes is
   counted before the slot is taken, and `SYS_E_FULL` is the answer when
-  any of it is missing: the Cell object, a Space object for the heap or
-  the store when the image's has none yet (a parent under `fork=` runs on
+  any of it is missing: the Cell object, charged to the spawner's slot, a
+  Space object for the heap or the store when the image's has none now (a parent under `fork=` runs on
   forks), and the store's table entries for the two; the makers of those
   die when they cannot, and any cell may `SPAWN`. `CELL_START` is refused
   the same way. What a start wires beyond that, a client's Channel to the
@@ -587,7 +591,8 @@ flowchart TB
   discard; a loop takes marked endpoints one at a time until none is
   marked, releasing each queued message's capabilities, which may mark
   more; an endpoint is discarded once, so the loop is bounded by
-  `SYS_OBJECTS_MAX`. A Cell capability released this way, or dropped, or
+  `SYS_OBJECTS_MAX`. The endpoints that lost their last holder are freed
+  after it, each with its peer once that has none either. A Cell capability released this way, or dropped, or
   held by an ending cell, flags and kicks its cell; that cell's own
   `cell_finish` runs on its thread, so no drop runs inside another.
 - **`sv/main.c`.** The boot Channel, init's boot endpoint and the ports
@@ -788,7 +793,12 @@ Each is a `Decision:` comment at the place in the code.
     doorbell's return and asserts a `WAIT`'s result.
 18. **A message may not carry a capability to the endpoint it lands at**
     (section 3), and **a receiver with no room for a message's capabilities
-    ends as a cell, not as the run** (section 5). With them: the
+    ends as a cell, not as the run** (section 5). With them: a cycle the
+    first rule does not reach, two Channels each holding the other's
+    last RECV, is collected where a cell ends, by a walk from the cells'
+    tables through the queues a RECV there can take (section 3), so that
+    what it holds is not kept, nor its makers' slots charged, for the
+    run; the
     exclusion rule of docs/kvr.md 2 counts a Space capability in transit
     as held; a mapping's memslot id goes back at its unmap, so that a
     clone, map, drop loop never runs `sv` out of ids; a port lives as

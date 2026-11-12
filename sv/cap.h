@@ -1,9 +1,16 @@
 /* sv/cap.h: objects and capability tables. docs/m1.md 2.1, docs/mailbox.md.
  *
- * Fixed tables, allocated at startup; an object lives for the run. Handles
- * are encoded as cell/sys.h says. Every function that takes a handle
- * validates it: a handle is untrusted input like everything else a cell
- * writes.
+ * Fixed tables, allocated at startup. An object lives while a capability
+ * names it: in a cell's table, inside a queued message, or one sv keeps
+ * for itself. When the last one is destroyed the object is freed: its
+ * entry, and a Memory object's units of the pool, are the next object's.
+ * What a cell's ops make is charged to the cell's slot until it is freed,
+ * and a slot's charge never passes its share (cell/sys.h,
+ * SYS_MEMORY_SHARE): the cells of one slot do not take the pool or the
+ * table from the others.
+ * Handles are encoded as cell/sys.h says. Every function that takes a
+ * handle validates it: a handle is untrusted input like everything else a
+ * cell writes.
  */
 #ifndef SV_CAP_H
 #define SV_CAP_H
@@ -12,8 +19,23 @@
 
 #include "cell/sys.h"
 
+/* What the cells of one slot made and is not freed yet. A slot's, not a
+ * cell's: an object that outlives its maker in another cell's table stays
+ * charged to the slot, so that a cell cannot shed its charge by handing
+ * what it made to another and ending. */
+struct share {
+    uint64_t bytes;   /* of the Memory pool, in whole units */
+    uint32_t objects; /* entries of the object table */
+};
+
+/* The owner of an object sv made for itself: charged to no slot. */
+#define OBJECT_OWNER_SV UINT32_MAX
+
 struct object {
-    uint32_t kind;  /* SYS_OBJ_* */
+    uint32_t kind;  /* SYS_OBJ_*; 0: the entry is free */
+    uint32_t holds; /* the capabilities naming it: in every table, in transit inside
+                       messages, and sv's own; at zero the object is freed */
+    uint32_t owner; /* the slot charged for it, or OBJECT_OWNER_SV */
     uint32_t peer;  /* Channel: the index of the other endpoint */
     uint64_t size;  /* Memory: bytes, a multiple of SYS_PAGE_SIZE */
     uint8_t* host;  /* Memory: the pages, SYS_MEMSLOT_ALIGN aligned */
@@ -99,47 +121,93 @@ void cap_drop(struct cap* c);
 
 /* Maps the Memory pool. -1 after printing why, if the host refuses. */
 int64_t objects_init(void);
-/* A Memory object of size bytes (a multiple of SYS_PAGE_SIZE, checked by the
- * caller) carved from the pool: its index, or SYS_E_FULL. */
-int64_t object_create_memory(uint64_t size);
-/* Free objects left. */
-uint32_t objects_free_count(void);
-/* Two Channel endpoint objects, each the other's peer, with empty queues,
- * no holders and the depth (0..SYS_CHANNEL_DEPTH, checked by the caller);
- * the caller checked objects_free_count() >= 2. */
-void object_create_channel(uint32_t depth, uint32_t* endpoint0, uint32_t* endpoint1);
-/* The one object for a space (a store index), shared by every open of it
- * in the run: its index, or -1 when it has none yet. */
+/* Every maker below takes the slot to charge, owner, and its share, or
+ * OBJECT_OWNER_SV and NULL for an object of sv's own; a new object has no
+ * holder yet (object_hold).
+ *
+ * A Memory object of size bytes (a multiple of SYS_PAGE_SIZE, checked by
+ * the caller) from the pool, every byte zero: its index, or SYS_E_FULL
+ * when the pool has no run of units for it, the table no entry, or the
+ * share no room. */
+int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share);
+/* How many objects the owner may still make: the table's free entries,
+ * and no more than its share has left. */
+uint32_t objects_room(const struct share* share);
+/* Two Channel endpoint objects, each the other's peer, with empty queues
+ * and the depth (0..SYS_CHANNEL_DEPTH, checked by the caller); the caller
+ * checked objects_room() >= 2. */
+void object_create_channel(
+    uint32_t depth, uint32_t owner, struct share* share, uint32_t* endpoint0, uint32_t* endpoint1);
+/* The one object for a space (a store index), shared by every capability
+ * to it while one exists: its index, or -1 when it has none now. */
 int64_t object_find_space(uint32_t space);
 /* A new object for a space: its index, or SYS_E_FULL. */
-int64_t object_create_space(uint32_t space);
-/* The object for the display (docs/m4.md 2): its index, or SYS_E_FULL. */
+int64_t object_create_space(uint32_t space, uint32_t owner, struct share* share);
+/* The objects for the display (docs/m4.md 2), the input (docs/m5.md 3) and
+ * the System (docs/m6.md 1), sv's own: the index, or SYS_E_FULL. */
 int64_t object_create_display(void);
 int64_t object_create_input(void);
-/* The object for the System (docs/m6.md 1): its index, or SYS_E_FULL. */
 int64_t object_create_system(void);
 /* The object for a spawned cell (docs/mailbox.md 6): its index, or SYS_E_FULL. */
-int64_t object_create_cell(uint32_t cell, uint64_t incarnation);
-/* The object at a valid index (one that cap_alloc was given). */
+int64_t object_create_cell(
+    uint32_t cell, uint64_t incarnation, uint32_t owner, struct share* share);
+/* At the end of a run: the entries in use and the pool's units taken, which
+ * are sv's own once every cell has ended and released what it held. */
+void objects_report(void);
+/* The object at the index of a live object (one a capability names). */
 struct object* object_at(uint32_t index);
+/* A capability to object was made (object_hold), or destroyed
+ * (object_release): the count of its holders, and for an endpoint the
+ * counts of the close rule (endpoint_hold, endpoint_release below, whose
+ * result object_release returns). After a release that leaves no holder,
+ * object_unheld says so and the caller frees the object: at once
+ * (object_free), or for an endpoint once its queue is discarded and its
+ * peer has no holder either (endpoint_pair_free). */
+void     object_hold(uint32_t object, uint32_t rights);
+uint32_t object_release(uint32_t object, uint32_t rights);
+int      object_unheld(uint32_t object);
+/* Frees an object nothing holds that is not an endpoint: a Memory
+ * object's units go back to the pool, zero; the entry is free; share, the
+ * owner's or NULL for sv's, is charged no longer. */
+void object_free(uint32_t object, struct share* share);
+/* The same for an endpoint and its peer, both with no holder and empty
+ * queues: 1 when they were freed, 0 when the peer is still held. */
+int endpoint_pair_free(uint32_t endpoint, struct share* share);
+/* Whether the entry at index, any index of the table, is an endpoint with
+ * no holder; 0 also for an entry that is free: the peer of a pair that
+ * was freed is. */
+int endpoint_unheld(uint32_t index);
 /* The queue of messages waiting at a Channel endpoint object. */
 struct queue* object_queue(uint32_t index);
 
-/* The holders of an endpoint (docs/mailbox.md 2). endpoint_hold: a
- * capability with rights on object was made (CHANNEL_CREATE, CAP_CLONE,
- * sv's own); endpoint_release: one was destroyed (CAP_DROP, a cell's end,
- * a discarded message), and which counts reached zero by it. Both do
- * nothing for an object that is not an endpoint. */
+/* The holders of an endpoint by right (docs/mailbox.md 2), kept by
+ * object_hold and object_release: a capability with rights on it was made
+ * (CHANNEL_CREATE, CAP_CLONE, sv's own), or destroyed (CAP_DROP, a cell's
+ * end, a discarded message), and which counts reached zero by it; 0 for
+ * an object that is not an endpoint. */
 #define ENDPOINT_NO_SENDERS   1
 #define ENDPOINT_NO_RECEIVERS 2
-void     endpoint_hold(uint32_t object, uint32_t rights);
-uint32_t endpoint_release(uint32_t object, uint32_t rights);
 /* A capability with rights on object entered cell's table, or left it: the
  * endpoint's count of that cell's RECV slots; the cell is standing again
  * once it holds none. Nothing for an object that is not an endpoint. */
 void endpoint_enter(uint32_t object, uint32_t cell, uint32_t rights);
 void endpoint_leave(uint32_t object, uint32_t cell, uint32_t rights);
 
+/* The endpoints whose queues nothing can ever take, though a receiver is
+ * counted (docs/mailbox.md 3): every RECV on them is inside a queued
+ * message that only such a RECV could take, as when two Channels each
+ * hold the other's last RECV. reach_begin, then reach_root for every
+ * capability in every cell's table, then reach_unreached: the endpoints a
+ * RECV in a table reaches are those tables' own and, from there, the ones
+ * inside the queues of the reached, each once; the rest that count a
+ * receiver and are not discarded yet are written at out, room for
+ * SYS_OBJECTS_MAX, and counted. sv holds no RECV, so it reaches none. */
+void     reach_begin(void);
+void     reach_root(uint32_t object, uint32_t rights);
+uint32_t reach_unreached(uint32_t* out);
+/* Whether the entry at index, any index of the table, is an endpoint that
+ * counts a receiver; 0 also for an entry that is free. */
+int endpoint_receiving(uint32_t index);
 /* Whether a capability to object waits inside a queued message of any
  * endpoint: in transit, held by nobody's table (docs/mailbox.md 2). */
 int object_in_transit(uint32_t object);

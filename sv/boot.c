@@ -488,7 +488,7 @@ uint32_t boot_root_init(uint64_t* size) {
         sv_die("bug: init from a slot in a test run");
     }
     int64_t object = object_create_memory(
-        (s->init_size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
+        (s->init_size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1), OBJECT_OWNER_SV, NULL);
     if (object < 0) {
         sv_die("no room in the pool for the root's init");
     }

@@ -307,6 +307,10 @@ static uint32_t input_object(void) {
         if (input < 0) {
             sv_die("no room for the Input");
         }
+        /* sv's own for the run: the index is kept here, so the object
+         * must not be freed and its entry another's when the cells'
+         * capabilities to it are gone. */
+        object_hold((uint32_t)input, SYS_RIGHT_READ);
     }
     return (uint32_t)input;
 }
@@ -320,7 +324,7 @@ static uint32_t input_object(void) {
  * exception while its port is bound: op_msg_send gives the bytes to the
  * port before the count is looked at. */
 static void sv_holds(uint32_t endpoint) {
-    endpoint_hold(endpoint, SYS_RIGHT_SEND);
+    object_hold(endpoint, SYS_RIGHT_SEND);
 }
 
 /* A boot message of sv's into an endpoint's queue, with one capability sv
@@ -336,7 +340,7 @@ static void sv_send(
     struct msg_cap cap = { .object = object, .rights = rights };
     uint32_t       ncaps = object == UINT32_MAX ? 0 : 1;
     if (ncaps != 0) {
-        endpoint_hold(object, rights);
+        object_hold(object, rights); /* the capability in the message: in transit is held */
     }
     if (queue_push(
             object_queue(endpoint), (const uint8_t*)m, sizeof *m, &cap, ncaps, UINT32_MAX, 0, 0)
@@ -354,7 +358,7 @@ static void sv_send(
 static void give_port(uint32_t which, uint32_t kind) {
     uint32_t p0; /* the port's end: what is sent there goes out */
     uint32_t p1; /* the cell's end: the port's bytes queue here */
-    object_create_channel(SYS_CHANNEL_DEPTH, &p0, &p1);
+    object_create_channel(SYS_CHANNEL_DEPTH, OBJECT_OWNER_SV, NULL, &p0, &p1);
     sv_holds(p0);
     object_at(p1)->counted[sv_init_cell->index] = 1;
     struct sys_boot_message m;
@@ -376,7 +380,7 @@ static uint32_t boot_space_object(void) {
     uint32_t space = boot_space_index();
     int64_t  object = object_find_space(space);
     if (object < 0) {
-        object = object_create_space(space);
+        object = object_create_space(space, OBJECT_OWNER_SV, NULL);
     }
     if (object < 0) {
         sv_die("no room for the boot space's object");
@@ -460,12 +464,12 @@ static void give_line(void) {
 static void give_init(
     struct cell* c, const char** envp, uint32_t images, int agent, int peer, int gpu) {
     /* The GPU's are three more: the ring and the port's two endpoints. */
-    if (objects_free_count() < 10 + images + (gpu ? 3u : 0u) || cap_free_count(&c->caps) < 1) {
+    if (objects_room(NULL) < 10 + images + (gpu ? 3u : 0u) || cap_free_count(&c->caps) < 1) {
         sv_die("no room for init's objects");
     }
     uint32_t b0;
     uint32_t b1;
-    object_create_channel(SYS_CHANNEL_DEPTH, &b0, &b1);
+    object_create_channel(SYS_CHANNEL_DEPTH, OBJECT_OWNER_SV, NULL, &b0, &b1);
     sv_holds(b0); /* the far end is sv's for the run (docs/mailbox.md 1) */
     int64_t h = cell_cap_give(c, b1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
     if (h < 0) {
@@ -582,17 +586,21 @@ static int cell_live(const struct cell* c) {
 
 /* Everything a start or a spawn makes, refused up front with SYS_E_FULL
  * (docs/mailbox.md 6, Decision 16 of docs/mailbox.md 13), since the makers
- * die when they cannot make: objects beyond the caller's own, a Space
- * object for the heap and for the store where the image's has none yet
- * (a parent under fork= runs on forks), and the store's table entries
- * for the two where the store has none. What a start wires beyond that,
- * a client's Channel or an owner's, its starter made before it asked. */
-static int64_t start_room(const char* name, uint32_t objects) {
-    objects += space_boot_objects(name);
+ * die when they cannot make: own objects charged to the caller's share (a
+ * spawn's Cell object), and those sv makes for the new cell and charges
+ * to no slot, a Space object for the heap and for the store where the
+ * image's has none now (a parent under fork= runs on forks, and an
+ * object nothing holds is freed), and the store's table entries for the
+ * two where the store has none. What a start wires beyond that, a
+ * client's Channel or an owner's, its starter made before it asked. */
+static int64_t start_room(const char* name, const struct share* share, uint32_t own) {
     if (store_space_count() + space_boot_spaces(name) > STORE_SPACES_MAX) {
         return SYS_E_FULL; /* the store's table: boot_space dies where it cannot create */
     }
-    return objects_free_count() < objects ? SYS_E_FULL : 0;
+    if (objects_room(share) < own) {
+        return SYS_E_FULL; /* the caller's share of the table, or the table */
+    }
+    return objects_room(NULL) < own + space_boot_objects(name) ? SYS_E_FULL : 0;
 }
 
 /* A slot for a cell at run time: the lowest one a cell left, or the next
@@ -695,7 +703,7 @@ int64_t sv_cell_start(
     if (space_boot_busy(a->name)) {
         return SYS_E_BUSY; /* the replicator writes its heap or store (docs/kvr.md 2) */
     }
-    int64_t r = start_room(a->name, 0);
+    int64_t r = start_room(a->name, NULL, 0);
     if (r < 0) {
         return r;
     }
@@ -771,7 +779,7 @@ int64_t sv_cell_spawn(
     if (space_boot_busy(parent->heap_name)) {
         return SYS_E_BUSY; /* the replicator writes the image's heap or store (docs/kvr.md 2) */
     }
-    r = start_room(parent->heap_name, 1); /* the Cell object, and the rest */
+    r = start_room(parent->heap_name, &parent->share, 1); /* the Cell object, and the rest */
     if (r < 0) {
         return r;
     }
@@ -792,7 +800,7 @@ int64_t sv_cell_spawn(
     space_default_store(c, c->heap_name, 0);
     cell_set_entry(c, entry);
     cell_first_message(c, payload, size, caps, ncaps);
-    int64_t object = object_create_cell(c->index, c->incarnation);
+    int64_t object = object_create_cell(c->index, c->incarnation, parent->index, &parent->share);
     if (object < 0) {
         sv_die("bug: an object counted free was not");
     }
@@ -840,6 +848,7 @@ static void reports(void) {
     port_report();
     store_report();
     space_report();
+    objects_report();
 }
 
 /* The run ends and the next life boots the boot space (docs/store.md,
@@ -1277,12 +1286,12 @@ static void boot_bare(const char** argv, uint64_t fork_cell, uint64_t snapshot_c
     if (sv_cell_count < 2) {
         return;
     }
-    if (objects_free_count() < 2) {
+    if (objects_room(NULL) < 2) {
         sv_die("no room for the boot channel");
     }
     uint32_t e0;
     uint32_t e1;
-    object_create_channel(SYS_CHANNEL_DEPTH, &e0, &e1);
+    object_create_channel(SYS_CHANNEL_DEPTH, OBJECT_OWNER_SV, NULL, &e0, &e1);
     int64_t h0 = cell_cap_give(sv_cell(0), e0, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
     int64_t h1 = cell_cap_give(sv_cell(1), e1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
     if (h0 < 0 || h1 < 0) {

@@ -658,7 +658,7 @@ _Static_assert(INIT_IMAGE_MAX <= INIT_TRANSFER_SIZE, "an image fits the transfer
 #define PINS_MAX 64
 /* The image objects: a pool of Memory objects of INIT_TRANSFER_SIZE, so
  * that the largest image fits any, made at their first use and reused,
- * since Memory objects are not freed in a run (docs/m6.md decision 5). sv
+ * so that a reload makes no object (docs/m6.md decision 5). sv
  * copies an image out of its object when the cell starts and keeps naming
  * the object for the cell's life, because a SPAWN copies from it again, and
  * gives a spawned cell its parent's object, which the spawned cell may

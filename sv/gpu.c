@@ -20,12 +20,14 @@
  * split one. mlock would not help: compaction moves locked small pages
  * (docs/measurements/m7-a1-gpu-ring.md).
  *
- * vzrun's mapping outlives every cell: it is of the pool's memory, which
- * no object gives back (sv/cap.c: the pool only grows), so the pages are
- * the ring's for the run whoever holds its capability. A pool that
- * reused memory would have to keep the ring's out, and so would a restart
- * of sv, whose next life has a pool of its own on the same memory: a run
- * that made the ring powers off where it would restart (sv/main.c,
+ * vzrun's mapping outlives every cell: it is of the pool's memory, and an
+ * object's units go back to the pool when its last capability is
+ * destroyed (sv/cap.h), so sv keeps one of its own to the ring for the
+ * run: the pages are the ring's whoever drops its handle. What the pool
+ * gives back to the host is whole blocks of other objects, never part of
+ * the ring's. A restart of sv would have to keep the ring's pages out
+ * too, since its next life has a pool of its own on the same memory: a
+ * run that made the ring powers off where it would restart (sv/main.c,
  * restart). */
 #include "sv/gpu.h"
 
@@ -106,10 +108,13 @@ uint32_t gpu_ring_create(uint64_t host_page) {
     if (host_page != SYS_PAGE_SIZE) {
         sv_die("gpu: the ring needs a host of 4 KiB pages");
     }
-    int64_t object = object_create_memory(GPU_RING_SIZE);
+    int64_t object = object_create_memory(GPU_RING_SIZE, OBJECT_OWNER_SV, NULL);
     if (object < 0) {
         sv_die("gpu: no room for the ring");
     }
+    /* sv's own capability for the run: vzrun maps these pages from the
+     * Mac, so the object is never freed, whoever drops its handle. */
+    object_hold((uint32_t)object, SYS_RIGHT_READ);
     uint8_t* ring = object_at((uint32_t)object)->host;
     if ((uintptr_t)ring % GPU_PIECE != 0) {
         sv_die("bug: an object of blocks that does not start on one");

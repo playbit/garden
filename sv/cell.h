@@ -50,14 +50,16 @@ struct cell {
     uint32_t                  vm_made;    /* 1: the slot's VM, RAM and vCPU exist */
     uint32_t                  has_thread; /* 1: the slot's thread exists */
     struct vm                 vm;
-    uint8_t*                  ram;         /* host view of the cell's RAM */
-    volatile struct sys_ring* ring;        /* inside ram, at SYS_RING_IPA */
-    uint32_t                  ring_tail;   /* sv's own tail; the cell may not write it */
-    uint32_t                  cq_head;     /* sv's own CQ head; the cell may not write it */
-    uint64_t                  exit_count;  /* vCPU exits of every kind */
-    int64_t                   exit_code;   /* when CELL_DONE */
-    struct cap_table          caps;        /* docs/m1.md 2.1 */
-    uint64_t                  window_next; /* next free IPA in the window */
+    uint8_t*                  ram;        /* host view of the cell's RAM */
+    volatile struct sys_ring* ring;       /* inside ram, at SYS_RING_IPA */
+    uint32_t                  ring_tail;  /* sv's own tail; the cell may not write it */
+    uint32_t                  cq_head;    /* sv's own CQ head; the cell may not write it */
+    uint64_t                  exit_count; /* vCPU exits of every kind */
+    int64_t                   exit_code;  /* when CELL_DONE */
+    struct cap_table          caps;       /* docs/m1.md 2.1 */
+    struct share share;   /* what the slot's cells made that is not freed yet (sv/cap.h): the */
+                          /* slot's, so a cell made here later starts with what is left of it */
+    uint64_t window_next; /* next free IPA in the window */
     /* The memslots of the cell's VM for Memory objects and the Display's
      * buffers: ids 1 to CELL_MEMSLOTS_MAX - 1, 0 being RAM, a bit each,
      * taken at a map and given back at the unmap, so that a cell mapping
@@ -151,8 +153,8 @@ void cell_first_message(
     uint64_t              size,
     const struct msg_cap* caps,
     uint32_t              ncaps);
-/* A capability sv makes for c: a slot with rights on object, the holder
- * counts kept; its handle, or SYS_E_FULL. */
+/* A capability made for c: a slot with rights on object, the object's and
+ * the endpoint's counts of holders kept; its handle, or SYS_E_FULL. */
 int64_t cell_cap_give(struct cell* c, uint32_t object, uint32_t rights);
 /* The capability in from's slot k moves into to's table with its rights,
  * as a sent one does (docs/mailbox.md 5): its handle there. to has room:

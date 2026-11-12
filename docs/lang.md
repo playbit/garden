@@ -1105,10 +1105,10 @@ fn worker work rchan int, done wchan int = {
   completion queue when no coroutine is ready, so a cell whose
   coroutines never all suspend, and never poll, hears nothing from other
   cells. Each channel that crosses costs two of `sv`'s
-  `SYS_OBJECTS_MAX` objects, 512 a run for all cells together, since
-  objects live for the run (docs/m6.md decision 5): a fresh reply
-  channel per request, as `apps.ask` makes, ends its cell with a
-  message after some 250 requests. What came unasked takes nothing the
+  objects while a handle of it is held anywhere, of the 128 its cell's
+  slot may have at once (`SYS_OBJECTS_SHARE`, docs/m6.md decision 5):
+  a fresh reply channel per request, as `apps.ask` makes, is freed when
+  both its handles have dropped. What came unasked takes nothing the
   cell cannot spare: a message with no receiver waits at the head of the
   completion queue when the record's stash, or the channel table for
   the records of its handles, has no room; a cell that then waits on
@@ -1144,7 +1144,7 @@ fn worker work rchan int, done wchan int = {
   held: a channel whose last `wchan` was the cell's closes with it, which
   ends the parent's `for` over it. A `spawn` that `sv` refuses ends the
   cell with a message naming `sv`'s limits, `SYS_CELLS_MAX` cells live
-  and `SYS_OBJECTS_MAX` objects a run, since `spawn` gives a cell and
+  and `SYS_OBJECTS_SHARE` objects a slot, since `spawn` gives a cell and
   has no `None`.
 - **The scheduler** is runtime code generated per program that uses
   concurrency: a run queue of frame indices, first in first out, each

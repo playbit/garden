@@ -374,16 +374,29 @@ void space_release_cell(struct cell* c) {
 
 /* ---- Handles and ids -------------------------------------------------- */
 
-/* A handle with rights to a space, through the one object for it. */
-static int64_t new_handle(struct cell* c, uint32_t space, uint32_t rights) {
+/* A handle with rights to a space, through the one object for it, made
+ * when the space has none: charged to the cell's slot for a cell's own op,
+ * to no slot (own 0) for the heap and the default store sv gives a cell
+ * at its start. SYS_E_FULL with no slot in the table, before an object is
+ * made that nothing would hold, or with no room for the object. */
+static int64_t new_handle(struct cell* c, uint32_t space, uint32_t rights, int own) {
+    if (cap_free_count(&c->caps) == 0) {
+        return SYS_E_FULL;
+    }
     int64_t obj = object_find_space(space);
     if (obj < 0) {
-        obj = object_create_space(space);
+        obj = own ? object_create_space(space, c->index, &c->share)
+                  : object_create_space(space, OBJECT_OWNER_SV, NULL);
     }
     if (obj < 0) {
         return obj;
     }
-    return cap_alloc(&c->caps, (uint32_t)obj, rights);
+    int64_t h = cap_alloc(&c->caps, (uint32_t)obj, rights);
+    if (h < 0) {
+        sv_die("bug: a capability slot counted free was not");
+    }
+    object_hold((uint32_t)obj, rights);
+    return h;
 }
 
 /* 16 random bytes from the kernel, which the entropy device seeded at boot
@@ -413,7 +426,7 @@ int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     if (!cell_in_ram(s->c, 2 * sizeof(uint64_t))) {
         return SYS_E_BOUNDS;
     }
-    if (cap_free_count(&c->caps) == 0 || objects_free_count() == 0) {
+    if (cap_free_count(&c->caps) == 0 || objects_room(&c->share) == 0) {
         return SYS_E_FULL; /* before the store has an entry nobody holds */
     }
     uint64_t id[2];
@@ -422,7 +435,7 @@ int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     if (space < 0) {
         return space;
     }
-    int64_t h = new_handle(c, (uint32_t)space, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    int64_t h = new_handle(c, (uint32_t)space, SYS_RIGHT_READ | SYS_RIGHT_WRITE, 1);
     if (h < 0) {
         sv_die("no room for a handle after the room check");
     }
@@ -484,13 +497,13 @@ int64_t space_op_open(struct cell* c, const struct sys_slot* s) {
     }
     if (boot_space_is(id)) { /* whoever writes it chooses PID 1's sv (sv/boot.h) */
         return c == sv_replicator_cell
-                 ? new_handle(c, (uint32_t)space, SYS_RIGHT_READ) /* it watches every space */
+                 ? new_handle(c, (uint32_t)space, SYS_RIGHT_READ, 1) /* it watches every space */
                  : SYS_E_INVALID;
     }
     if (c != sv_replicator_cell && replicator_writes((uint32_t)space)) {
         return SYS_E_BUSY; /* the replicator writes it: no capability meanwhile (docs/kvr.md 2) */
     }
-    return new_handle(c, (uint32_t)space, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    return new_handle(c, (uint32_t)space, SYS_RIGHT_READ | SYS_RIGHT_WRITE, 1);
 }
 
 /* Does the capability in slot cap_index map any of blocks [first, first + count)? */
@@ -957,7 +970,7 @@ static int64_t boot_space(struct cell* c, const char* path, int store, int fork)
         print_str(SV_STDERR, "\n");
         space = f;
     }
-    int64_t handle = new_handle(c, (uint32_t)space, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    int64_t handle = new_handle(c, (uint32_t)space, SYS_RIGHT_READ | SYS_RIGHT_WRITE, 0);
     if (handle < 0) {
         sv_die("no room for the handle of a cell's heap or default store");
     }

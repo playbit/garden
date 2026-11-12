@@ -9,10 +9,19 @@
 
 static struct object objects[SYS_OBJECTS_MAX];
 static struct queue  queues[SYS_OBJECTS_MAX]; /* one per object; only endpoints use theirs */
-static uint32_t      object_count;
+static uint32_t      object_top;  /* one past the highest entry ever in use: what a walk covers */
+static uint32_t      object_live; /* the entries in use */
 static uint64_t      message_seq; /* the last sequence number handed out */
-static uint8_t*      pool;        /* SYS_MEMORY_POOL_SIZE bytes */
-static uint64_t      pool_used;   /* the last object's end, a multiple of SYS_MEMSLOT_ALIGN */
+
+/* The Memory pool, SYS_MEMORY_POOL_SIZE bytes in units of SYS_MEMSLOT_ALIGN,
+ * a bit per unit, set while an object has it. A unit that is free holds
+ * zero bytes: fresh from the host, or zeroed when its object was freed, so
+ * that a new object never shows what another held. */
+#define POOL_UNITS  (SYS_MEMORY_POOL_SIZE / SYS_MEMSLOT_ALIGN)
+#define BLOCK_UNITS (SYS_BLOCK_SIZE / SYS_MEMSLOT_ALIGN)
+_Static_assert(POOL_UNITS % 64 == 0, "the pool's units fill whole words of the map");
+static uint8_t* pool;
+static uint64_t pool_taken[POOL_UNITS / 64];
 
 static _Noreturn void bug(const char* what) {
     print_str(SV_STDERR, "sv: bug: ");
@@ -46,7 +55,7 @@ uint32_t cap_free_count(const struct cap_table* t) {
 
 int64_t cap_alloc(struct cap_table* t, uint32_t object, uint32_t rights) {
     locked();
-    if (object >= object_count) {
+    if (object >= SYS_OBJECTS_MAX || objects[object].kind == 0) {
         bug("cap_alloc of an object that does not exist");
     }
     if (rights == 0) {
@@ -112,61 +121,185 @@ int64_t objects_init(void) {
         return -1;
     }
     if ((uint64_t)(uintptr_t)pool % SYS_BLOCK_SIZE != 0) {
-        bug("the pool does not start on a block"); /* object_create_memory counts on it */
+        bug("the pool does not start on a block"); /* pool_take counts on it */
     }
-    pool_used = 0;
-    object_count = 0;
+    memset(pool_taken, 0, sizeof pool_taken);
+    object_top = 0;
+    object_live = 0;
     return 0;
 }
 
-/* The next object, zero but for its kind; the caller checked the room. */
-static struct object* object_new(uint32_t kind) {
+/* ---- The pool's units ------------------------------------------------- */
+
+static int unit_taken(uint64_t u) {
+    return (pool_taken[u / 64] >> (u % 64) & 1) != 0;
+}
+
+/* The first run of units free units, first fit: its first unit, taken, or
+ * -1. An object of a block or more starts on a block of the pool, whose
+ * start is one of the host's: every whole block of the object is then a
+ * 2 MiB page of the host's, which KVM maps as one stage-2 block where the
+ * object's IPA agrees (sv/cell.c, window_place). A smaller object holds no
+ * block and starts at any unit. Bound: the pool's units, twice. */
+static int64_t pool_take(uint64_t units, int on_block) {
+    if (units == 0 || units > POOL_UNITS) {
+        bug("pool_take of no unit, or of more than the pool");
+    }
+    uint64_t run = 0;
+    for (uint64_t u = 0; u < POOL_UNITS; u++) {
+        if (unit_taken(u)) {
+            run = 0;
+            continue;
+        }
+        if (run == 0 && on_block && u % BLOCK_UNITS != 0) {
+            continue; /* a run of a block or more starts on a block */
+        }
+        if (++run < units) {
+            continue;
+        }
+        uint64_t first = u + 1 - units;
+        for (uint64_t k = first; k <= u; k++) {
+            pool_taken[k / 64] |= (uint64_t)1 << (k % 64);
+        }
+        return (int64_t)first;
+    }
+    return -1;
+}
+
+/* The units back, zero. The whole blocks of a run that starts on one go
+ * back to the host, which gives zero pages at the next touch
+ * (LINUX_MADV_DONTNEED on private anonymous memory, madvise(2)); the rest,
+ * a run of less than a block or the units past a larger run's last whole
+ * block, is cleared here, so that the host's 2 MiB page under it, which
+ * other objects may share, stays whole. Nothing maps the units: a mapping
+ * goes with its capability, and none is left. */
+static void pool_give(uint64_t first, uint64_t units) {
+    if (units == 0 || first >= POOL_UNITS || units > POOL_UNITS - first) {
+        bug("pool_give outside the pool");
+    }
+    uint8_t* host = pool + first * SYS_MEMSLOT_ALIGN;
+    uint64_t span = units * SYS_MEMSLOT_ALIGN;
+    uint64_t whole = first % BLOCK_UNITS == 0 ? span & ~(SYS_BLOCK_SIZE - 1) : 0;
+    if (span >= SYS_BLOCK_SIZE && whole == 0) {
+        bug("an object of a block or more that does not start on a block");
+    }
+    if (whole != 0 && linux_madvise(host, whole, LINUX_MADV_DONTNEED) < 0) {
+        bug("madvise of a freed Memory object failed");
+    }
+    if (span != whole) {
+        memset(host + whole, 0, span - whole);
+    }
+    for (uint64_t k = first; k < first + units; k++) { /* Bound: the pool's units */
+        if (!unit_taken(k)) {
+            bug("pool_give of a unit that was free");
+        }
+        pool_taken[k / 64] &= ~((uint64_t)1 << (k % 64));
+    }
+}
+
+/* ---- Objects ---------------------------------------------------------- */
+
+static void share_check(uint32_t owner, const struct share* share) {
+    if ((owner == OBJECT_OWNER_SV) != (share == NULL)) {
+        bug("an object's owner and its share do not agree");
+    }
+    if (share != NULL && (share->bytes > SYS_MEMORY_SHARE || share->objects > SYS_OBJECTS_SHARE)) {
+        bug("a slot charged past its share");
+    }
+}
+
+uint32_t objects_room(const struct share* share) {
+    uint32_t room = SYS_OBJECTS_MAX - object_live;
+    if (share != NULL && SYS_OBJECTS_SHARE - share->objects < room) {
+        room = SYS_OBJECTS_SHARE - share->objects;
+    }
+    return room;
+}
+
+/* A free entry as an object of kind, zero but for it and its owner, with
+ * no holder, charged to the share; the caller checked the room. Bound:
+ * the table. */
+static struct object* object_new(uint32_t kind, uint32_t owner, struct share* share) {
     locked();
-    if (object_count == SYS_OBJECTS_MAX) {
+    share_check(owner, share);
+    if (objects_room(share) == 0) {
         bug("object_new without room, not checked by the caller");
     }
-    struct object* o = &objects[object_count];
+    uint32_t i = 0;
+    while (i < SYS_OBJECTS_MAX && objects[i].kind != 0) {
+        i++;
+    }
+    if (i == SYS_OBJECTS_MAX) {
+        bug("the object table's count of entries in use is not the table's");
+    }
+    struct object* o = &objects[i];
     memset(o, 0, sizeof *o);
     o->kind = kind;
+    o->owner = owner;
+    if (share != NULL) {
+        share->objects++;
+    }
+    object_live++;
+    if (i >= object_top) {
+        object_top = i + 1;
+    }
     return o;
+}
+
+/* The entry is free and the share charged for it no longer. */
+static void entry_free(struct object* o, struct share* share) {
+    locked();
+    share_check(o->owner, share);
+    if (o->kind == 0 || o->holds != 0 || object_live == 0) {
+        bug("an object freed that is free already, or that a capability names");
+    }
+    if (share != NULL) {
+        if (share->objects == 0) {
+            bug("a share's objects below zero");
+        }
+        share->objects--;
+    }
+    memset(o, 0, sizeof *o);
+    object_live--;
 }
 
 static int64_t object_index(const struct object* o) {
     return (int64_t)(o - objects);
 }
 
-int64_t object_create_memory(uint64_t size) {
+static uint64_t memory_span(const struct object* o) {
+    /* Whole memslot units, so the object can be mapped on any host page size. */
+    return (o->size + SYS_MEMSLOT_ALIGN - 1) & ~(SYS_MEMSLOT_ALIGN - 1);
+}
+
+int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share) {
     locked();
-    if (size == 0 || size % SYS_PAGE_SIZE != 0) {
+    share_check(owner, share);
+    if (size == 0 || size % SYS_PAGE_SIZE != 0 || size > SYS_MEMORY_POOL_SIZE) {
         bug("object_create_memory size not checked by the caller");
     }
-    /* Whole memslot units, so the object can be mapped on any host page size. */
     uint64_t span = (size + SYS_MEMSLOT_ALIGN - 1) & ~(SYS_MEMSLOT_ALIGN - 1);
-    /* An object of a block or more starts on a block of the pool, whose
-     * start is one of the host's: every whole block of the object is then a
-     * 2 MiB page of the host's, which KVM maps as one stage-2 block where
-     * the object's IPA agrees (sv/cell.c, window_place). The bytes skipped,
-     * less than a block, are not handed out. A smaller object holds no
-     * block and starts where the last one ended. */
-    uint64_t start = pool_used;
-    if (span >= SYS_BLOCK_SIZE) {
-        start = (start + SYS_BLOCK_SIZE - 1) & ~(SYS_BLOCK_SIZE - 1);
-    }
-    /* start <= SYS_MEMORY_POOL_SIZE: pool_used is, and the pool is whole
-     * blocks (cell/sys.h asserts it), so the subtraction does not wrap. */
-    if (object_count == SYS_OBJECTS_MAX || span > SYS_MEMORY_POOL_SIZE - start) {
+    if (objects_room(share) == 0) {
         return SYS_E_FULL;
     }
-    struct object* o = object_new(SYS_OBJ_MEMORY);
+    if (share != NULL && span > SYS_MEMORY_SHARE - share->bytes) {
+        return SYS_E_FULL; /* the slot's share of the pool (cell/sys.h) */
+    }
+    int64_t first = pool_take(span / SYS_MEMSLOT_ALIGN, span >= SYS_BLOCK_SIZE);
+    if (first < 0) {
+        return SYS_E_FULL;
+    }
+    struct object* o = object_new(SYS_OBJ_MEMORY, owner, share);
     o->size = size;
-    o->host = pool + start;
-    pool_used = start + span;
-    object_count++;
+    o->host = pool + (uint64_t)first * SYS_MEMSLOT_ALIGN;
+    if (share != NULL) {
+        share->bytes += span;
+    }
     return object_index(o);
 }
 
 int64_t object_find_space(uint32_t space) {
-    for (uint32_t i = 0; i < object_count; i++) {
+    for (uint32_t i = 0; i < object_top; i++) { /* Bound: the table */
         if (objects[i].kind == SYS_OBJ_SPACE && objects[i].space == space) {
             return (int64_t)i;
         }
@@ -174,70 +307,57 @@ int64_t object_find_space(uint32_t space) {
     return -1;
 }
 
-int64_t object_create_space(uint32_t space) {
-    if (object_count == SYS_OBJECTS_MAX) {
+int64_t object_create_space(uint32_t space, uint32_t owner, struct share* share) {
+    if (objects_room(share) == 0) {
         return SYS_E_FULL;
     }
-    struct object* o = object_new(SYS_OBJ_SPACE);
+    struct object* o = object_new(SYS_OBJ_SPACE, owner, share);
     o->space = space;
-    object_count++;
     return object_index(o);
+}
+
+/* One of sv's own singletons: the Display, the Input, the System. */
+static int64_t object_create_own(uint32_t kind) {
+    if (objects_room(NULL) == 0) {
+        return SYS_E_FULL;
+    }
+    return object_index(object_new(kind, OBJECT_OWNER_SV, NULL));
 }
 
 int64_t object_create_display(void) {
-    if (object_count == SYS_OBJECTS_MAX) {
-        return SYS_E_FULL;
-    }
-    struct object* o = object_new(SYS_OBJ_DISPLAY);
-    object_count++;
-    return object_index(o);
+    return object_create_own(SYS_OBJ_DISPLAY);
 }
 
 int64_t object_create_system(void) {
-    if (object_count == SYS_OBJECTS_MAX) {
-        return SYS_E_FULL;
-    }
-    struct object* o = object_new(SYS_OBJ_SYSTEM);
-    object_count++;
-    return object_index(o);
+    return object_create_own(SYS_OBJ_SYSTEM);
 }
 
 int64_t object_create_input(void) {
-    if (object_count == SYS_OBJECTS_MAX) {
-        return SYS_E_FULL;
-    }
-    struct object* o = object_new(SYS_OBJ_INPUT);
-    object_count++;
-    return object_index(o);
+    return object_create_own(SYS_OBJ_INPUT);
 }
 
-int64_t object_create_cell(uint32_t cell, uint64_t incarnation) {
-    if (object_count == SYS_OBJECTS_MAX) {
+int64_t object_create_cell(
+    uint32_t cell, uint64_t incarnation, uint32_t owner, struct share* share) {
+    if (objects_room(share) == 0) {
         return SYS_E_FULL;
     }
-    struct object* o = object_new(SYS_OBJ_CELL);
+    struct object* o = object_new(SYS_OBJ_CELL, owner, share);
     o->cell = cell;
     o->incarnation = incarnation;
-    object_count++;
     return object_index(o);
 }
 
-uint32_t objects_free_count(void) {
-    return SYS_OBJECTS_MAX - object_count;
-}
-
-void object_create_channel(uint32_t depth, uint32_t* endpoint0, uint32_t* endpoint1) {
+void object_create_channel(
+    uint32_t depth, uint32_t owner, struct share* share, uint32_t* endpoint0, uint32_t* endpoint1) {
     locked();
-    if (objects_free_count() < 2) {
+    if (objects_room(share) < 2) {
         bug("object_create_channel without room, not checked by the caller");
     }
     if (depth > SYS_CHANNEL_DEPTH) {
         bug("object_create_channel depth not checked by the caller");
     }
-    struct object* e0 = object_new(SYS_OBJ_CHANNEL);
-    object_count++;
-    struct object* e1 = object_new(SYS_OBJ_CHANNEL);
-    object_count++;
+    struct object* e0 = object_new(SYS_OBJ_CHANNEL, owner, share);
+    struct object* e1 = object_new(SYS_OBJ_CHANNEL, owner, share);
     e0->peer = (uint32_t)object_index(e1);
     e0->depth = depth;
     e1->peer = (uint32_t)object_index(e0);
@@ -248,23 +368,100 @@ void object_create_channel(uint32_t depth, uint32_t* endpoint0, uint32_t* endpoi
     *endpoint1 = (uint32_t)object_index(e1);
 }
 
+void objects_report(void) {
+    uint64_t units = 0;
+    for (uint64_t u = 0; u < POOL_UNITS; u++) { /* Bound: the pool's units */
+        units += (uint64_t)unit_taken(u);
+    }
+    print_str(SV_STDERR, "sv: objects: ");
+    print_u64(SV_STDERR, object_live);
+    print_str(SV_STDERR, " of ");
+    print_u64(SV_STDERR, SYS_OBJECTS_MAX);
+    print_str(SV_STDERR, " in use, ");
+    print_u64(SV_STDERR, units * (SYS_MEMSLOT_ALIGN / 1024));
+    print_str(SV_STDERR, " KiB of the Memory pool\n");
+}
+
 struct object* object_at(uint32_t index) {
-    if (index >= object_count) {
+    if (index >= SYS_OBJECTS_MAX || objects[index].kind == 0) {
         bug("object_at with no such object");
     }
     return &objects[index];
 }
 
+int object_unheld(uint32_t object) {
+    return object_at(object)->holds == 0;
+}
+
+void object_free(uint32_t object, struct share* share) {
+    locked();
+    struct object* o = object_at(object);
+    if (o->kind == SYS_OBJ_CHANNEL) {
+        bug("object_free of an endpoint, which goes with its peer");
+    }
+    share_check(o->owner, share);
+    if (o->holds != 0) {
+        bug("object_free of an object a capability names");
+    }
+    if (o->kind == SYS_OBJ_MEMORY) {
+        uint64_t span = memory_span(o);
+        pool_give((uint64_t)(o->host - pool) / SYS_MEMSLOT_ALIGN, span / SYS_MEMSLOT_ALIGN);
+        if (share != NULL) {
+            if (share->bytes < span) {
+                bug("a share's bytes below zero");
+            }
+            share->bytes -= span;
+        }
+    }
+    entry_free(o, share);
+}
+
+int endpoint_unheld(uint32_t index) {
+    locked();
+    if (index >= SYS_OBJECTS_MAX) {
+        bug("endpoint_unheld past the table");
+    }
+    return objects[index].kind == SYS_OBJ_CHANNEL && objects[index].holds == 0;
+}
+
+int endpoint_pair_free(uint32_t endpoint, struct share* share) {
+    locked();
+    struct object* e = object_at(endpoint);
+    if (e->kind != SYS_OBJ_CHANNEL || e->holds != 0) {
+        bug("endpoint_pair_free of no endpoint, or of one a capability names");
+    }
+    struct object* p = object_at(e->peer);
+    if (p->kind != SYS_OBJ_CHANNEL || p->peer != endpoint || p->owner != e->owner) {
+        bug("an endpoint whose peer is not its peer");
+    }
+    if (p->holds != 0) {
+        return 0; /* the pair goes when its other end has no holder either */
+    }
+    if (e->senders != 0 || e->receivers != 0 || p->senders != 0 || p->receivers != 0) {
+        bug("an endpoint with no holder that counts a sender or a receiver");
+    }
+    if (queues[endpoint].count != 0 || queues[e->peer].count != 0) {
+        bug("a Channel freed with a message queued"); /* each was discarded with its receivers */
+    }
+    entry_free(p, share);
+    entry_free(e, share);
+    return 1;
+}
+
 struct queue* object_queue(uint32_t index) {
-    if (index >= object_count || objects[index].kind != SYS_OBJ_CHANNEL) {
+    if (index >= SYS_OBJECTS_MAX || objects[index].kind != SYS_OBJ_CHANNEL) {
         bug("object_queue of something that is not an endpoint");
     }
     return &queues[index];
 }
 
-void endpoint_hold(uint32_t object, uint32_t rights) {
+void object_hold(uint32_t object, uint32_t rights) {
     locked();
     struct object* o = object_at(object);
+    if (rights == 0 || o->holds == UINT32_MAX) {
+        bug("a capability with no rights, or more capabilities than a count holds");
+    }
+    o->holds++;
     if (o->kind != SYS_OBJ_CHANNEL) {
         return;
     }
@@ -276,9 +473,13 @@ void endpoint_hold(uint32_t object, uint32_t rights) {
     }
 }
 
-uint32_t endpoint_release(uint32_t object, uint32_t rights) {
+uint32_t object_release(uint32_t object, uint32_t rights) {
     locked();
     struct object* o = object_at(object);
+    if (o->holds == 0) {
+        bug("an object's holders below zero");
+    }
+    o->holds--;
     if (o->kind != SYS_OBJ_CHANNEL) {
         return 0;
     }
@@ -330,9 +531,64 @@ void endpoint_leave(uint32_t object, uint32_t cell, uint32_t rights) {
     }
 }
 
+static uint8_t  reached[SYS_OBJECTS_MAX];
+static uint32_t reach_list[SYS_OBJECTS_MAX]; /* the reached, each once, in the order found */
+static uint32_t reach_count;
+
+void reach_begin(void) {
+    locked();
+    memset(reached, 0, sizeof reached);
+    reach_count = 0;
+}
+
+void reach_root(uint32_t object, uint32_t rights) {
+    locked();
+    if (object_at(object)->kind != SYS_OBJ_CHANNEL || (rights & SYS_RIGHT_RECV) == 0
+        || reached[object])
+    {
+        return;
+    }
+    if (reach_count == SYS_OBJECTS_MAX) {
+        bug("more endpoints reached than there are objects");
+    }
+    reached[object] = 1;
+    reach_list[reach_count++] = object;
+}
+
+uint32_t reach_unreached(uint32_t* out) {
+    locked();
+    /* Bound: an endpoint is listed once, so SYS_OBJECTS_MAX turns, each
+     * over a queue of SYS_CHANNEL_DEPTH messages of SYS_MSG_CAPS. */
+    for (uint32_t at = 0; at < reach_count; at++) {
+        const struct queue* q = &queues[reach_list[at]];
+        for (uint32_t i = 0; i < q->count; i++) {
+            const struct message* m = &q->msgs[(q->head + i) % SYS_CHANNEL_DEPTH];
+            for (uint32_t k = 0; k < m->ncaps; k++) {
+                reach_root(m->caps[k].object, m->caps[k].rights);
+            }
+        }
+    }
+    uint32_t n = 0;
+    for (uint32_t e = 0; e < object_top; e++) { /* Bound: the table */
+        const struct object* o = &objects[e];
+        if (o->kind == SYS_OBJ_CHANNEL && o->receivers != 0 && !o->discarded && !reached[e]) {
+            out[n++] = e;
+        }
+    }
+    return n;
+}
+
+int endpoint_receiving(uint32_t index) {
+    locked();
+    if (index >= SYS_OBJECTS_MAX) {
+        bug("endpoint_receiving past the table");
+    }
+    return objects[index].kind == SYS_OBJ_CHANNEL && objects[index].receivers != 0;
+}
+
 int object_in_transit(uint32_t object) { /* Decision 18 of docs/mailbox.md 13: in transit is held */
     locked();
-    for (uint32_t e = 0; e < object_count; e++) { /* Bound: the objects */
+    for (uint32_t e = 0; e < object_top; e++) { /* Bound: the table */
         if (objects[e].kind != SYS_OBJ_CHANNEL) {
             continue;
         }

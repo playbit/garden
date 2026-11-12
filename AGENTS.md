@@ -343,7 +343,17 @@ anywhere: no packages, no init system, no shell inside the image.
   run ends), `apps/memory` (a Memory object created, mapped, written and
   read, and one of two blocks mapped on a block boundary), `apps/wait`
   (a cell that only waits: not run while others work, and a reported
-  deadlock once nothing else can run), `apps/channel`
+  deadlock once nothing else can run), `apps/hog` with `apps/neighbour`
+  (a slot's share of `sv`'s Memory pool, with `incognito=1`: the hog
+  takes objects until `sv` refuses, at 64 MiB, the neighbour beside it
+  is then given 1 MiB, and the hog drops all it took and takes the same
+  again), `apps/churn` (what a cell gives back is its to have again:
+  2,000 objects of 64 KiB and 16 of 4 MiB each found zero when new,
+  2,000 of 1 MiB and 2,000 Channels made and dropped and timed, 150
+  cells spawned and ended, and 20 that each end with two Channels
+  parked in each other's queues, which `sv` discards where the cell
+  ends; `sv`'s "objects" line at the end of every
+  run says what is left in use, its own), `apps/channel`
   (the mailbox end to end in one cell, docs/mailbox.md 11: a Channel of
   depth 1 with a SEND-only and a RECV-only end, a send taken at once,
   one into the buffer and one pending with its TAKEN, several events

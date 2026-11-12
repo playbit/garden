@@ -39,7 +39,14 @@ struct node {
 struct resource {
     uint8_t               used;
     struct scene_resource r;     /* as sent, the hash checked against the bytes */
-    const uint8_t*        bytes; /* the object, mapped once */
+    const uint8_t*        bytes; /* the object drawn from: a sender's that is still there */
+    /* Each sender's own object, by client slot: its capability, 0 for a
+     * client that did not send it, and where it is mapped. The bytes are
+     * the same in each, by the hash; every sender's is kept, so that when
+     * the one drawn from goes with its client another's takes its place,
+     * and no object is held for a client that is gone. */
+    int64_t        handle[SCENE_CLIENTS_MAX];
+    const uint8_t* mapped[SCENE_CLIENTS_MAX];
 };
 
 struct client {
@@ -50,7 +57,8 @@ struct client {
     uint8_t  in_frame;  /* its present is in the frame in flight */
     uint8_t  moved;     /* a node of its moved in the frame composited */
     uint32_t cell;
-    int64_t  endpoint;
+    int64_t  endpoint;    /* 0 once the client is gone: dropped */
+    int64_t  ring_handle; /* the capability to its ring; 0 before the ring and once gone */
     const volatile struct scene_ring* ring; /* READ-only: the tail is ours (docs/mailbox.md 5) */
     const uint8_t*                    data;
     uint64_t                          capacity;
@@ -75,7 +83,24 @@ struct stat {
 };
 
 static struct resource resources[SCENE_RESOURCE_MAX];
-static uint32_t        resource_count;
+static uint32_t        resource_count; /* one past the highest slot ever used */
+static uint32_t        resources_held; /* resources taken in, over the run: the summary's */
+/* The capabilities to senders' objects held at once, at most
+ * SCENE_RESOURCE_MAX: the compositor's table has SYS_CAP_SLOTS - 1 slots,
+ * sv ends a cell whose table has no room for a message's capabilities
+ * (docs/mailbox.md 5), and besides these it holds its own few, an
+ * endpoint and a ring for each client, and the one of each message on its
+ * completion queue that it has not looked at yet. Past it a resource is
+ * refused with SCENE_REASON_FULL. A resource has a sender, so there are
+ * never more resources than these, and the table has a slot for each.
+ * This keeps clients that mean well from ending the compositor; one that
+ * sends eight capabilities a message is not kept out by it, and M4 trusts
+ * its clients (docs/m4.md 9, decision 18). */
+_Static_assert(
+    SCENE_RESOURCE_MAX + 2 * SCENE_CLIENTS_MAX + SYS_CQ_ENTRIES + 16 < SYS_CAP_SLOTS,
+    "the resources' capabilities leave room for the clients', the queue's and the compositor's "
+    "own");
+static uint32_t resource_caps;
 
 static struct client clients[SCENE_CLIENTS_MAX];
 static uint32_t      seen; /* client slots in use: the number of tiles */
@@ -224,11 +249,28 @@ static int hash_equal(const uint8_t* a, const uint8_t* b) {
 
 static struct resource* resource_of(const uint8_t* hash) {
     for (uint32_t i = 0; i < resource_count; i++) {
-        if (hash_equal(resources[i].r.hash, hash)) {
+        if (resources[i].used && hash_equal(resources[i].r.hash, hash)) {
             return &resources[i];
         }
     }
     return NULL;
+}
+
+/* Whether the client sent the resource, and is still there. */
+static int sent_by(const struct resource* r, const struct client* c) {
+    return r->handle[c - clients] != 0;
+}
+
+/* The capabilities of a message from index first on, which nothing kept,
+ * are dropped: a capability held keeps its object, and with it its
+ * maker's share of sv's pool (cell/sys.h, SYS_MEMORY_SHARE), for as long
+ * as the compositor runs. */
+static void drop_caps(const struct sys_event* e, uint32_t first) {
+    for (uint32_t i = first; i < e->ncaps; i++) {
+        if (cell_cap_drop((int64_t)e->caps[i]) != 0) {
+            fail("a capability of a message cannot be dropped");
+        }
+    }
 }
 
 /* Whether a resource's header describes bytes of its size: 0, or the
@@ -258,27 +300,29 @@ static uint32_t resource_check(const struct scene_resource* r) {
 }
 
 /* A RESOURCE message: the object mapped, its bytes hashed and the hash
- * checked against the name before any node may use it, then kept once
- * however many clients send it. The runtime has no unmap, so a second
- * sender's object stays mapped unused. */
-static void resource_message(struct client* c, const struct sys_event* e) {
+ * checked against the name before any node may use it, then one
+ * resource however many clients send it, for as long as one of them is
+ * there (client_gone). 1 when the message's capability is kept, each
+ * client's first of that hash; 0 when the caller drops it: a refusal, or
+ * the same client sending it again. */
+static uint32_t resource_message(struct client* c, const struct sys_event* e) {
     struct scene_msg_resource m;
     if (e->size != sizeof m || e->ncaps == 0) {
         refuse(c, SCENE_REFUSED_RESOURCE, 0, SCENE_REASON_KIND);
-        return;
+        return 0;
     }
     memcpy(&m, e->payload, sizeof m);
     uint32_t reason = resource_check(&m.resource);
     if (reason != 0) {
         refuse(c, SCENE_REFUSED_RESOURCE, 0, reason);
-        return;
+        return 0;
     }
     struct sys_mem_info info;
     const uint8_t*      bytes = cell_mem_map((int64_t)e->caps[0], &info);
     if (bytes == NULL || info.size < m.resource.size) {
         refuse(
             c, SCENE_REFUSED_RESOURCE, 0, SCENE_REASON_KIND); /* an object smaller than the size */
-        return;
+        return 0;
     }
     uint64_t t0 = cell_ticks();
     uint8_t  hash[SHA256_SIZE];
@@ -291,21 +335,43 @@ static void resource_message(struct client* c, const struct sys_event* e) {
     if (!hash_equal(hash, m.resource.hash)) {
         SAY(": the bytes do not hash to the name, refused\n");
         refuse(c, SCENE_REFUSED_RESOURCE, 0, SCENE_REASON_HASH);
-        return;
+        return 0;
     }
-    if (resource_of(hash) != NULL) {
+    struct resource* held = resource_of(hash);
+    if (held != NULL && sent_by(held, c)) {
         SAY(": already held\n");
-        return;
+        return 0;
     }
-    if (resource_count == SCENE_RESOURCE_MAX) {
+    if (resource_caps == SCENE_RESOURCE_MAX) {
         SAY(": no room, refused\n");
         refuse(c, SCENE_REFUSED_RESOURCE, 0, SCENE_REASON_FULL);
-        return;
+        return 0;
     }
-    struct resource* r = &resources[resource_count++];
+    if (held != NULL) {
+        SAY(": already held\n");
+        held->handle[c - clients] = (int64_t)e->caps[0];
+        held->mapped[c - clients] = bytes;
+        resource_caps++;
+        return 1;
+    }
+    uint32_t at = 0; /* a slot a gone client's resource left, else the next */
+    while (at < resource_count && resources[at].used) {
+        at++;
+    }
+    if (at == SCENE_RESOURCE_MAX) {
+        fail("more resources than capabilities to them"); /* each has a sender's, counted above */
+    }
+    if (at == resource_count) {
+        resource_count++;
+    }
+    struct resource* r = &resources[at];
     r->used = 1;
     r->r = m.resource;
     r->bytes = bytes;
+    r->handle[c - clients] = (int64_t)e->caps[0];
+    r->mapped[c - clients] = bytes;
+    resource_caps++;
+    resources_held++;
     if (m.resource.kind == SCENE_RESOURCE_IMAGE) {
         SAY(": an image ");
     } else {
@@ -317,6 +383,7 @@ static void resource_message(struct client* c, const struct sys_event* e) {
     SAY(", hashed in ");
     put_u64(us);
     SAY(" us\n");
+    return 1;
 }
 
 /* ---- The tree ----------------------------------------------------------- */
@@ -428,9 +495,11 @@ static uint32_t node_put(struct client* c, const struct scene_node* r, const uin
     uint32_t resource = 0;
     if (r->kind == SCENE_NODE_IMAGE) {
         const struct resource* res = resource_of(r->resource);
-        if (res == NULL || res->r.kind != SCENE_RESOURCE_IMAGE) {
-            return SCENE_REASON_RESOURCE; /* a hash nobody sent, or a font where an image is wanted
-                                           */
+        if (res == NULL || !sent_by(res, c) || res->r.kind != SCENE_RESOURCE_IMAGE) {
+            /* a hash this client did not send, or a font where an image is
+             * wanted: a resource is held while a sender of it is there, so
+             * a node names only what its own client sent */
+            return SCENE_REASON_RESOURCE;
         }
         if (r->src_w == 0 || r->src_h == 0 || r->src_w > res->r.w || r->src_h > res->r.h
             || r->src_x > res->r.w - r->src_w || r->src_y > res->r.h - r->src_h)
@@ -441,9 +510,8 @@ static uint32_t node_put(struct client* c, const struct scene_node* r, const uin
     }
     if (r->kind == SCENE_NODE_TEXT) {
         const struct resource* res = resource_of(r->resource);
-        if (res == NULL || res->r.kind != SCENE_RESOURCE_FONT) {
-            return SCENE_REASON_RESOURCE; /* a hash nobody sent, or an image where a font is wanted
-                                           */
+        if (res == NULL || !sent_by(res, c) || res->r.kind != SCENE_RESOURCE_FONT) {
+            return SCENE_REASON_RESOURCE; /* as above, or an image where a font is wanted */
         }
         resource = (uint32_t)(res - resources) + 1;
     }
@@ -1377,6 +1445,63 @@ static void on_input(const struct sys_event* e) {
     }
 }
 
+/* The client's own object of a resource goes with the client. When it is
+ * the one drawn from, another sender's, the same bytes, takes its place;
+ * with no sender left the resource is no more. */
+static void resource_unsent(struct resource* r, const struct client* c) {
+    uint32_t       slot = (uint32_t)(c - clients);
+    const uint8_t* gone = r->mapped[slot];
+    if (cell_cap_drop(r->handle[slot]) != 0) {
+        fail("a gone client's resource cannot be dropped");
+    }
+    r->handle[slot] = 0;
+    r->mapped[slot] = NULL;
+    resource_caps--;
+    if (r->bytes != gone) {
+        return;
+    }
+    r->bytes = NULL;
+    for (uint32_t i = 0; i < SCENE_CLIENTS_MAX && r->bytes == NULL; i++) {
+        if (r->handle[i] != 0) {
+            r->bytes = r->mapped[i];
+        }
+    }
+    if (r->bytes == NULL) {
+        memset(r, 0, sizeof *r);
+    }
+}
+
+/* sv said the client's cell is gone: its tile stays, empty, and what it
+ * gave is given back. Its tree goes first, so that no node names a
+ * resource; then the capabilities, its end of the Channel, its ring and
+ * its own object of every resource it sent: sv frees an object with its
+ * last capability, and until then the object is charged to the
+ * slot of the cell that made it (cell/sys.h, SYS_MEMORY_SHARE), which the
+ * next client there would find spent. The mappings go with the
+ * capabilities; nothing reads them after this. */
+static void client_gone(struct client* c) {
+    c->gone = 1;
+    c->presented = 0;
+    forget_client(c);
+    c->root_first_child = 0;
+    memset(c->nodes, 0, sizeof c->nodes);
+    c->ring = NULL;
+    c->data = NULL;
+    if (cell_cap_drop(c->endpoint) != 0
+        || (c->ring_handle != 0 && cell_cap_drop(c->ring_handle) != 0))
+    {
+        fail("a gone client's capability cannot be dropped");
+    }
+    c->endpoint = 0;
+    c->ring_handle = 0;
+    for (uint32_t i = 0; i < resource_count; i++) {
+        struct resource* r = &resources[i];
+        if (r->used && sent_by(r, c)) {
+            resource_unsent(r, c);
+        }
+    }
+}
+
 /* A client that goes takes its target, grab and focus with it. */
 static void forget_client(const struct client* c) {
     if (target.c == c) {
@@ -1465,10 +1590,8 @@ static void boot_message(const struct sys_event* e) {
         }
         case SYS_BOOT_GONE:
             for (uint32_t i = 0; i < SCENE_CLIENTS_MAX; i++) {
-                if (clients[i].used && clients[i].cell == m.cell) {
-                    clients[i].gone = 1;
-                    clients[i].presented = 0;
-                    forget_client(&clients[i]);
+                if (clients[i].used && !clients[i].gone && clients[i].cell == m.cell) {
+                    client_gone(&clients[i]);
                 }
             }
             dirty = 1; /* the next frame's tile is empty */
@@ -1503,17 +1626,21 @@ static void client_message(struct client* c, const struct sys_event* e) {
             if (e->ncaps == 0 || c->ring != NULL) {
                 refuse(
                     c, SCENE_REFUSED_RING, 0, 0); /* a ring without its object, or a second one */
+                drop_caps(e, 0);
                 return;
             }
             c->ring = cell_mem_map((int64_t)e->caps[0], &info);
             if (c->ring == NULL || info.size < SCENE_RING_SIZE) {
                 fail("a client's ring cannot be mapped");
             }
+            c->ring_handle = (int64_t)e->caps[0];
             c->data = (const uint8_t*)c->ring + sizeof *c->ring;
             c->capacity = SCENE_RING_SIZE - sizeof *c->ring;
+            drop_caps(e, 1);
             return;
         }
         case SCENE_MSG_PRESENT:
+            drop_caps(e, 0); /* a present and an info request carry none */
             if (c->ring == NULL) {
                 refuse(c, SCENE_REFUSED_RING, 0, 0); /* a present before the ring */
                 return;
@@ -1524,8 +1651,11 @@ static void client_message(struct client* c, const struct sys_event* e) {
                 dirty = 1;
             }
             return;
-        case SCENE_MSG_INFO:     info_reply(c); return;
-        case SCENE_MSG_RESOURCE: resource_message(c, e); return;
+        case SCENE_MSG_INFO:
+            drop_caps(e, 0);
+            info_reply(c);
+            return;
+        case SCENE_MSG_RESOURCE: drop_caps(e, resource_message(c, e)); return;
         default:                 fail("a client message of an unknown kind");
     }
 }
@@ -1543,6 +1673,7 @@ static void handle(const struct sys_event* e, int64_t boot_cap) {
         struct client* c = client_of((int64_t)e->endpoint);
         if (c == NULL || c->gone || c->dropped) {
             SAY("compositor: a message from a client that is gone\n");
+            drop_caps(e, 0);
         } else {
             client_message(c, e);
         }
@@ -1577,7 +1708,7 @@ static void summary(void) {
     }
     put_u64(refusals);
     SAY(" refusals, ");
-    put_u64(resource_count);
+    put_u64(resources_held);
     SAY(" resources, ");
     put_u64(input_records);
     SAY(" input records, ");
