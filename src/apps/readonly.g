@@ -9,11 +9,11 @@
 -- run: sv: cell 0: fault ...
 
 fn main = {
-  let mem = memcreate 4096;
-  let rw = map mem;
+  let mem = try memcreate 4096;
+  let rw = try map mem;
   store rw 0 42;
   let ro = clone mem;
-  let bytes = map ro;
+  let bytes = try map ro;
   assert load int bytes 0 == 42;
   print "readonly: read 42 through the read-only mapping; now writing to it\n";
   store bytes 0 43;

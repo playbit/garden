@@ -26,7 +26,7 @@ fn main = {
   if ok then print "sent\n";
   let t = go worker (clone work) (clone done);
   try await t;
-  let bytes = map (memcreate 4096);
+  let bytes = try map (try memcreate 4096);
   let decoded = decode Msg bytes;
   if decoded then print "a message\n";
   let sent = sendraw done bytes None;

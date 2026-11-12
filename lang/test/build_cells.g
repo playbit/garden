@@ -55,7 +55,7 @@ fn summer nums rchan int, total wchan int = {
 fn server reqs rchan Req = { for r in reqs { try send r.reply (r.n * r.n); }; };
 fn opener gifts rchan Gift = {
   for g in gifts {
-    let b = map g.mem;
+    let b = try map g.mem;
     store b 0 (load int b 0 + 1);
     try send g.back (load int b 0);
   };
@@ -105,8 +105,8 @@ fn main = {
   drop ask;
   let give, gifts = channel Gift;
   let o = spawn opener gifts;
-  let mem = memcreate 4096;
-  store (map mem) 0 41;
+  let mem = try memcreate 4096;
+  store (try map mem) 0 41;
   let back, opened = channel int 1;
   try send give Gift { mem, back };
   print "cells: the cell that got the Memory object stored into it: " (try recv opened) "\n";

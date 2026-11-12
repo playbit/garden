@@ -1397,8 +1397,11 @@ static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
         return;
     }
     /* A variable-size place given a whole new value is reset and rebuilt
-     * (lang.md 3), which shrinks it: a reference into it may not be live. */
-    if (is_varsize(st, pl.decl)) {
+     * (lang.md 3), which shrinks it: a reference into it may not be live.
+     * A place holding a Memory capability likewise: the one it held is
+     * dropped where the new value lands, and sv unmaps it, so a view
+     * mapped through it may not be live, as at its drop (move_check). */
+    if (is_varsize(st, pl.decl) || tinfo_get(st, pl.decl, 0)->has_mem) {
         shrunk_check(st, &pl, e->a);
     }
     store_check(st, pl.place, pl.decl, &v, what, buf);

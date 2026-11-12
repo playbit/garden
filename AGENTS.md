@@ -788,8 +788,10 @@ anywhere: no packages, no init system, no shell inside the image.
   and prints the same lines (`./run.sh _build/apps/hello.g.bin`);
   `apps.panic` ends with a fault record whose ELR is the `panic`;
   `apps.tree` (the binary tree of docs/lang.md in one grow-only array,
-  walked in key order), `apps.memory` (the twin of `apps/memory.c`
-  without the refusals, which the language cannot say) and `apps.grow`
+  walked in key order), `apps.memory` (the twin of `apps/memory.c`,
+  with the refusals a program meets as `None`: a `memcreate` of a size
+  that is not whole pages and of more than the pool holds, and a `map`
+  once its window region is full) and `apps.grow`
   (1 MiB of `push` on a `vec byte`, timed on fresh RAM, after a trim and
   with the pages mapped, then the elements read back with and without a
   bounds check; the numbers of

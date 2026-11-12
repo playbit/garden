@@ -18,8 +18,8 @@ const ROUNDS int = 1000;
 const WORDS int = 8192;
 
 fn main = {
-  let mem = memcreate (WORDS * 8);
-  let bytes = map mem;
+  let mem = try memcreate (WORDS * 8);
+  let bytes = try map mem;
   for i in 0..WORDS { store bytes (i * 8) (pattern i); };
   let atx, arx = channel int;
   let btx, brx = channel int;
@@ -44,7 +44,7 @@ fn ns ticks int, freq int -> int = ticks / freq * 1000000000 + ticks % freq * 10
 fn pattern i int -> int = i * 2654435761 % 1000000007 + 7;
 
 fn pong mem cap Memory, a rchan int, b wchan int = {
-  let bytes = map mem;
+  let bytes = try map mem;
   for i in 0..WORDS { assert load int bytes (i * 8) == pattern i; };
   print "pong: the pattern checks out\n";
   for v in a { try send b (v + 1); };

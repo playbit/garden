@@ -14,8 +14,8 @@ type Reply = enum Ack n int | Nack;
 type Hdr = rec head u64, tail u64;
 fn main = {
   let out, inbox = endpoint arr byte;
-  let m = memcreate 4096;
-  let bytes = map m;
+  let m = try memcreate 4096;
+  let bytes = try map m;
   store bytes 0 (Hdr { 1, 2 });
   let head = int (load u64 bytes 0);
   store bytes 0 (Hdr { u64 (head + 1), 2 });

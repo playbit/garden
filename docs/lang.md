@@ -509,8 +509,8 @@ function per op, with the ring behind it:
 | `WRITE` | `fn write b view byte;` |
 | `EXIT` | `fn exit code int;` |
 | `CLOCK` | `fn clock -> int;` |
-| `MEM_CREATE` | `fn memcreate size int -> cap Memory;` |
-| `MEM_MAP` | `fn map m cap Memory -> view byte;` rooted at the handle: the view dies with the handle's drop and with its move (`E022`), since the next holder may drop it and `sv` unmaps it where it leaves the cell; a function that returns the handle may have mapped it, since its references are gone at the return |
+| `MEM_CREATE` | `fn memcreate size int -> opt cap Memory;` `None` when `sv` refuses: no room in its pool or its table, or a size that is not a positive number of whole pages. How much room there is depends on what other cells hold, so the refusal is the program's to meet; `try memcreate n` ends the cell with `memcreate failed` |
+| `MEM_MAP` | `fn map m cap Memory -> opt view byte;` `None` when `sv` refuses the mapping: the cell's window region has no room for the object, whose size was its maker's choice and may be another cell's, or the cell holds as many mappings as it may at once; `try map m` ends the cell with `map failed`. The view is rooted at the handle: the view dies with the handle's drop and with its move (`E022`), since the next holder may drop it and `sv` unmaps it where it leaves the cell; a function that returns the handle may have mapped it, since its references are gone at the return |
 | `CHANNEL_CREATE` | behind `channel T` and `channel T n` once a handle of the channel leaves the cell (section 4): the depth `n`, at most `SYS_CHANNEL_DEPTH`, SEND on one endpoint and RECV on the other; until then a channel is the cell's own and no op is involved |
 | `MSG_SEND` | behind `send` on a channel that crosses cells: the value's bytes as the payload, an `arr`'s elements alone, and its handles as the message's capabilities, placed by the type's descriptor (section 3); true at once, or the sender parks until `TAKEN`; false when no receiver is left, when every slot of the queue is used, or when `sv` will not carry the value's handles on that channel (section 4). The raw form is `fn sendraw ch cap Channel, msg view byte, gift opt cap Memory -> bool;`, the bytes with a READ clone of the gift as the message's one handle (`CAP_CLONE`, docs/mailbox.md 5), the giver's handle and mapping kept; false when the peer's queue is full or its direction is closed |
 | `MSG_RECV` | the scheduler's: one credit per coroutine parked in `recv` on a channel that crosses, pushed, so that the `WAIT` carries it (docs/mailbox.md 4) |
@@ -1009,7 +1009,9 @@ fn worker work rchan int, done wchan int = {
   discarded: `try e` panics on `false` or `None`, `if let` and `match`
   handle it, `let` keeps it. `send tx v;` and `await t;` alone are
   compile errors; `try send` on a closed channel ends the cell with
-  `send on a closed channel`. A value holding a handle that a `send`
+  `send on a closed channel`. `memcreate` and `map` are `opt` for the
+  same reason: what `sv` has room for is not the program's alone to
+  decide (section 2, "The ABI, generated"). A value holding a handle that a `send`
   could not deliver, since no receiver was left, drops its handles.
 - **Channels are Go's, with values copied and two handles.** `channel T`
   makes one unbuffered channel and gives its two handles, `let tx, rx =

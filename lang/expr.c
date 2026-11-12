@@ -354,6 +354,22 @@ static uint32_t check_cond(struct checker* ck, uint32_t n, uint32_t* elem) {
         *elem = ck->types[c].a;
         return pl.bind;
     }
+    /* A value holding a handle that is tested and lies nowhere: the test
+     * is all that looks at it, and nothing would drop the handle (the
+     * Decision of check_expr's discard rule); if let binds it. It lies
+     * somewhere when it is rooted in a binding or a global, or is reached
+     * through a ref, which is what writable says of a place with neither
+     * root (check_field, check_index): a field or an element of a
+     * temporary is a place and lies nowhere. Decision: an element of a
+     * view with no name at its root, a slice or a view a call returned,
+     * is refused too, though it may lie in a global or the caller's
+     * storage: nothing here tells it from a view of a temporary. Binding
+     * the view first is the way, as it is for an assignment (E014). */
+    int lies = pl.bind != 0 || pl.def != 0 || (pl.is_place && pl.writable);
+    if (!lies && type_has_handle(ck, c)) {
+        char buf[TYPE_STR_MAX];
+        check_error(ck, 13, "Discarded", "%s", type_str(ck, c, buf));
+    }
     return 0;
 }
 

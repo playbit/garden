@@ -339,8 +339,10 @@ static void sys_slot_args(
 
 /* One synchronous sys call: a slot and a doorbell through hcall, its
  * result checked where the op has an error path and the program cannot
- * see it (Decision: a failed WRITE, MEM_CREATE or CAP_DROP ends the cell
- * at the site, since the language gives them no error result). */
+ * see it (Decision: a failed WRITE or CAP_DROP ends the cell at the site,
+ * since the language gives them no error result). MEM_CREATE's refusal is
+ * the program's to meet: memcreate is None for any negative result, the
+ * handle else. */
 static void xsys(struct emitter* em, const char* name, uint32_t n, char* out) {
     const char* op = sys_op_name(name);
     char        a[CX_MAX];
@@ -368,18 +370,19 @@ static void xsys(struct emitter* em, const char* name, uint32_t n, char* out) {
     char r[CX_MAX];
     temp_init(em, TY_INT, init, r);
     if (strcmp(name, "memcreate") == 0) {
-        eline(em, "if (%s < 0) {", r);
-        em->indent++;
-        emit_fail(em, "memcreate failed");
-        eclose(em);
-    } else if (strcmp(name, "drop") == 0) {
+        temp_new(em, ntype(em, n), out);
+        eline(em, "%s.tag = (uint8_t)(%s > 0);", out, r);
+        eline(em, "%s.v = %s.tag ? %s : 0;", out, out, r);
+        return;
+    }
+    if (strcmp(name, "drop") == 0) {
         eline(em, "if (%s != 0) {", r);
         em->indent++;
         emit_fail(em, "drop failed");
         eclose(em);
         return;
     }
-    strcpy(out, r); /* nop, clock, memcreate: the slot's result */
+    strcpy(out, r); /* nop, clock: the slot's result */
 }
 
 /* A string literal, or a string constant, whose every use is its literal

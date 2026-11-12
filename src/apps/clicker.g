@@ -24,8 +24,8 @@
 -- run: clicker: 14 pointer messages, 2 key messages; on: 16
 
 fn main = {
-  let ring = memcreate RING_SIZE;
-  let bytes = map ring;
+  let ring = try memcreate RING_SIZE;
+  let bytes = try map ring;
   store bytes 0 Ring { magic = RING_MAGIC, size = u32 RING_SIZE };
   let out, inbox = endpoint arr byte;
   try sendraw out (encode Kind { KIND_RING }) (Some ring);
@@ -290,8 +290,8 @@ type Resource = rec
 -- pixel in from the left and three down, RGBA8 premultiplied white; the
 -- hash of the atlas is the name text nodes use.
 fn sendfont ch wchan arr byte -> fix 32 byte = {
-  let obj = memcreate 49152;
-  let px = map obj;
+  let obj = try memcreate 49152;
+  let px = try map obj;
   for i in 0..48640 { px[i] = 0; };
   atlas px;
   let hash = sha256 px[0..48640];

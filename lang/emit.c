@@ -214,11 +214,19 @@ static void tname_in(struct emitter* em, uint32_t t, char* buf, uint32_t max, ui
         case TY_PACKED: sappend(buf, max, "packed_"); break;
         case TY_FIX:    sappend(buf, max, "fix%u_", x->b); break;
         case TY_BOUND:  sappend(buf, max, "bound%u_", x->b); break;
-        case TY_CAP:    sappend(buf, max, "cap"); return;
-        case TY_WCHAN:  sappend(buf, max, "wchan_"); break;
-        case TY_RCHAN:  sappend(buf, max, "rchan_"); break;
-        case TY_TASK:   sappend(buf, max, "task_"); break;
-        case TY_TUPLE:  {
+        case TY_CAP:    /* the kind in the name: opt cap Memory and opt cap Any are two structs */
+            sappend(
+                buf,
+                max,
+                x->a == CAP_MEMORY ? "capmem"
+                : x->a == CAP_CHANNEL
+                    ? "capchan"
+                    : "cap");
+            return;
+        case TY_WCHAN: sappend(buf, max, "wchan_"); break;
+        case TY_RCHAN: sappend(buf, max, "rchan_"); break;
+        case TY_TASK:  sappend(buf, max, "task_"); break;
+        case TY_TUPLE: {
             sappend(buf, max, "tup%u", count_types(em->ck, x->a));
             for (uint32_t l = x->a; l != 0; l = ty(em, l)->b) {
                 sappend(buf, max, "_");

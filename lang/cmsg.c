@@ -691,7 +691,7 @@ static void view_arg(struct emitter* em, uint32_t a, char* out) {
 
 /* endpoint T: the boot channel's record as both handles (lang.md 4: a wchan
  * T to the peer, an rchan T from it). A cell with no boot channel ends with
- * a message, as memcreate's failure does. */
+ * a message. */
 void xendpoint(struct emitter* em, uint32_t n, char* out) {
     uint32_t t = ntype(em, n);
     char     elem[CX_MAX];

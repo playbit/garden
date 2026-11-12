@@ -14,7 +14,7 @@ fn main = {
   let c = clock ();
   let t = ticks ();
   let f = hz ();
-  let m = memcreate 4096;
+  let m = try memcreate 4096;
   drop m;
   print (c >= 0) " " (t >= 0) " " (f > 0) " " r "\n";
   exit 0;

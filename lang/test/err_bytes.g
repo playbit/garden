@@ -10,4 +10,4 @@ type Item = rec id int;
 fn f b view byte = { let x = load Item b 0; };
 fn g x float = { let n = int x; };
 fn h = { let n = u32 true; };
-fn k ch cap Channel, c cap Any = { let b = map (memcreate 4096); let ok = sendraw ch b (Some c); };
+fn k ch cap Channel, c cap Any = { let b = try map (try memcreate 4096); let ok = sendraw ch b (Some c); };

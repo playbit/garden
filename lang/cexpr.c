@@ -46,6 +46,19 @@ static int is_ref_type(const struct emitter* em, uint32_t t) {
     return type_is_reference(em->ck, t);
 }
 
+/* Whether v, an opt of the reference type inner, is Some (or None): the
+ * pointer, or the offset of a link, against zero; a view is a pair, and
+ * its data pointer is what None leaves null (lang/emit.c, ctype). */
+static void ref_test(struct emitter* em, uint32_t inner, const char* v, int some, char* test) {
+    snprintf(
+        test,
+        CX_MAX,
+        "%s%s %s 0",
+        v,
+        ty(em, inner)->kind == TY_VIEW ? ".data" : "",
+        some ? "!=" : "==");
+}
+
 void emit_fail(struct emitter* em, const char* what) {
     fail_line(em, what);
 }
@@ -533,6 +546,16 @@ void coerce(struct emitter* em, const char* s, uint32_t from, uint32_t to, char*
     }
     switch (t->kind) {
         case TY_OPT:
+            if (ty(em, from)->kind == TY_OPT && ty(em, ty(em, from)->a)->kind == TY_CAP
+                && ty(em, t->a)->kind == TY_CAP)
+            {
+                /* an opt of another kind of capability (cap Memory where
+                 * cap Any is wanted): the same handle in the other struct */
+                temp_new(em, to, out);
+                eline(em, "%s.tag = %s.tag;", out, tmp);
+                eline(em, "%s.v = %s.v;", out, tmp);
+                return;
+            }
             if (ty(em, from)->kind == TY_OPT || is_ref_type(em, t->a)
                 || ty(em, t->a)->kind == TY_LINK)
             {
@@ -891,7 +914,9 @@ static void xtry(struct emitter* em, uint32_t n, char* out) {
         return;
     }
     if (is_ref_type(em, ty(em, vt)->a)) {
-        eline(em, "if (%s == 0) {", s);
+        char none[CX_MAX];
+        ref_test(em, ty(em, vt)->a, s, 0, none);
+        eline(em, "if (%s) {", none);
         em->indent++;
         try_fail(em, v);
         eclose(em);
@@ -1186,7 +1211,7 @@ static uint32_t emit_cond(struct emitter* em, uint32_t n, char* test) {
         return 0;
     }
     if (is_ref_type(em, ty(em, t)->a)) {
-        snprintf(test, CX_MAX, "%s != 0", c);
+        ref_test(em, ty(em, t)->a, c, 1, test);
     } else if (varsize(em, t)) {
         snprintf(test, CX_MAX, "%s->tag", c);
     } else {
@@ -1213,7 +1238,7 @@ static void emit_if(struct emitter* em, uint32_t n, const char* dest, uint32_t w
         char     v[CX_MAX];
         xemit(em, e->a, v);
         if (is_ref_type(em, inner)) {
-            snprintf(test, sizeof test, "%s != 0", v);
+            ref_test(em, inner, v, 1, test);
             snprintf(part, sizeof part, "%s", v);
         } else if (varsize(em, vt)) {
             snprintf(test, sizeof test, "%s->tag", v);
@@ -1333,7 +1358,7 @@ static void emit_match(struct emitter* em, uint32_t n, const char* dest, uint32_
         if (opt_elem != 0) {
             int some = tok_is(em->ck, a->tok, "Some");
             if (is_ref_type(em, opt_elem)) {
-                snprintf(test, sizeof test, "%s %s 0", s, some ? "!=" : "==");
+                ref_test(em, opt_elem, s, some, test);
             } else {
                 snprintf(test, sizeof test, "%s%s.tag", some ? "" : "!", s);
             }

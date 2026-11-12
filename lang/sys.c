@@ -19,8 +19,11 @@ static const struct builtin builtins[] = {
                                      it, which makes the call synchronous (lang/ccall.c) */
     { "ticks", "-> int", SB_NONE },
     { "hz", "-> int", SB_NONE },
-    { "memcreate", "int -> cap Memory", SB_NONE },
-    { "map", "cap Memory -> view byte", SB_NONE },
+    /* Decision: opt, None for any refusal of sv's: another cell's use of sv's
+     * pool, or the size of an object another cell sent, must not end this
+     * one; try is the fatal form (lang.md 4, "Failure is explicit") */
+    { "memcreate", "int -> opt cap Memory", SB_NONE },
+    { "map", "cap Memory -> opt view byte", SB_NONE },
     { "drop", "", SB_DROP }, /* the early drop of a cap, wchan, rchan or task (lang.md 4) */
     { "trunc", "float -> int", SB_NONE }, /* Decision: the one numeric conversion, the integer part
                                              toward zero, since the prelude's float printer needs

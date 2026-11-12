@@ -753,8 +753,9 @@ int vemit_co(struct emitter* em, uint32_t n, const char* dst, uint32_t want) {
 
 /* clone h: a second handle with the same right; the count goes up. Of a
  * Memory capability: CAP_CLONE with READ, a handle of sv's that reads and
- * never writes (docs/mailbox.md 5); a refusal ends the cell with a message,
- * as memcreate's does. */
+ * never writes (docs/mailbox.md 5); a refusal ends the cell with a message:
+ * its one cause is the cell's own capability table being full, which no
+ * other cell's allocation brings about. */
 void xclone(struct emitter* em, uint32_t n, char* out) {
     uint32_t h = at(em, n)->b;
     uint32_t t = ntype(em, n);
@@ -796,7 +797,8 @@ void xdrop(struct emitter* em, uint32_t n) {
 
 /* The failed try of a send or recv says which: a send fails on a closed
  * channel, or when the sender was canceled and would have waited; a recv
- * on a closed and drained one, or canceled likewise. */
+ * on a closed and drained one, or canceled likewise. A memcreate's and a
+ * map's say that sv refused. */
 void try_fail(struct emitter* em, uint32_t v) {
     const char* op = NULL;
     /* the builtins, not a function of the program named as one */
@@ -804,6 +806,14 @@ void try_fail(struct emitter* em, uint32_t v) {
         op = "send";
     } else if (is_builtin_call(em, v, "recv")) {
         op = "recv";
+    }
+    if (is_builtin_call(em, v, "memcreate")) {
+        emit_fail(em, "memcreate failed");
+        return;
+    }
+    if (is_builtin_call(em, v, "map")) {
+        emit_fail(em, "map failed");
+        return;
     }
     if (op == NULL || em->co_root == 0) {
         emit_fail(em, "try failed");

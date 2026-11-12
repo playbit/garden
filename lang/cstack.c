@@ -393,12 +393,13 @@ void xtrim(struct emitter* em, uint32_t n) {
     eline(em, "%s.len = 0;", lvalue(em, p, xt, b));
 }
 
-/* map m -> view byte: the object mapped by the runtime (cell/mmu_window.c)
- * at the address and size sv reported; a refused handle is a failed
- * check, since the language gives map no error result. */
+/* map m -> opt view byte: the object mapped by the runtime
+ * (cell/mmu_window.c) at the address and size sv reported, or None when sv
+ * refused: no room left in the cell's window region for an object of its
+ * size, which is its sender's choice, or no mapping left of those a cell
+ * may hold at once. */
 void xmap(struct emitter* em, uint32_t n, char* out) {
     uint32_t h = at(em, n)->b;
-    uint32_t view = type_new(em->ck, TY_VIEW, TY_BYTE, 0);
     char     v[CX_MAX];
     char     info[CX_MAX];
     char     p[CX_MAX];
@@ -407,13 +408,9 @@ void xmap(struct emitter* em, uint32_t n, char* out) {
     temp_c(em, "struct sys_mem_info", NULL, info);
     snprintf(init, sizeof init, "cell_mem_map(%s, &%s)", v, info);
     temp_c(em, "void*", init, p);
-    eline(em, "if (%s == (void*)0) {", p);
-    em->indent++;
-    emit_fail(em, "map failed");
-    eclose(em);
-    temp_new(em, view, out);
+    temp_new(em, ntype(em, n), out); /* an opt view is the view, its data null for None */
     eline(em, "%s.data = (uint8_t*)%s;", out, p);
-    eline(em, "%s.len = (int64_t)%s.size;", out, info);
+    eline(em, "%s.len = %s == (void*)0 ? 0 : (int64_t)%s.size;", out, p, info);
 }
 
 void xempty(struct emitter* em, uint32_t n, char* out) {

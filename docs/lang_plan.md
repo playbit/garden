@@ -286,9 +286,11 @@ sections cited in the code.
 - **Deletes:** nothing: the C apps go together once the language is stable
   (section 1), and `apps/memory.c` checks what its twin cannot say.
 - **Done**, but for `apps/readonly` in the language, which came with
-  A7. `apps.memory` has no form for the hex handle and address or the
-  four refusals `apps/memory.c` checks: a capability is opaque, a view
-  has no address, and `memcreate` and `map` end the cell on failure.
+  A7. `apps.memory` has no form for the hex handle and address, a stale
+  handle or handle 0, which `apps/memory.c` checks: a capability is
+  opaque and a view has no address. `memcreate` and `map` are `opt`
+  since, so the refusals of a size and of a full window region it
+  meets as `None`.
 
 ### A6 Coroutines and channels in a cell
 

@@ -4,11 +4,11 @@
 -- of its bytes, written and read back, and mapped again through the same
 -- handle, which reads what the first mapping wrote.
 fn main = {
-  let m = memcreate 4096;
-  let bytes = map m;
+  let m = try memcreate 4096;
+  let bytes = try map m;
   for i in 0..bytes.len { bytes[i] = 7; };
   bytes[4095] = 42;
-  let again = map m;
+  let again = try map m;
   print bytes.len " " bytes[0] " " again[100] " " again[4095] "\n";
   exit 0;
 };
