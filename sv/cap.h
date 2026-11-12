@@ -19,6 +19,36 @@
 
 #include "cell/sys.h"
 
+/* What sv keeps for a cell that holds RECV on an endpoint (docs/mailbox.md
+ * 4): how many of the cell's slots do, whether it pulls (counted, from its
+ * first MSG_RECV until it holds no slot), its credits, and the handle its
+ * events name. One record for a cell and an endpoint, however many of the
+ * cell's slots name the endpoint, kept with the cell, in its capability
+ * table (struct cap_table), and listed by the endpoint: the records of the
+ * cells that hold RECV on it, in the order of the cells' indices, which is
+ * the order of an offer. Decision 20 of docs/mailbox.md 13: in the cell,
+ * so that what bounds a cell's records is its table, an endpoint has any
+ * number of receivers, and no object pays for the cells there are.
+ *
+ * A record is in use while recv_held != 0 or counted: a cell is counted
+ * before it holds a slot only where sv says so (endpoint_count_ahead). In
+ * use, it is in its endpoint's list, and every slot of the table with RECV
+ * on the endpoint names it (struct cap, receiver). It never moves: a
+ * pointer to it is good until the cell's last slot for the endpoint
+ * leaves, when it is free again, zero, on the table's free list through
+ * next. */
+struct receiver {
+    struct receiver* next; /* the endpoint's next, of a cell above this one; NULL: the last */
+    struct receiver* prev; /* the one before, of a cell below; NULL: the first */
+    uint64_t         pull_handle; /* the handle a counted cell's events name: its latest pull's */
+    uint32_t         object;      /* the endpoint */
+    uint32_t         cell;        /* the cell's index */
+    uint8_t          recv_held;   /* the cell's slots with RECV on the endpoint */
+    uint8_t          counted;     /* 1: it takes a message only against a credit */
+    uint8_t          credit;      /* the messages it may still take, 0..SYS_CQ_ENTRIES */
+    uint8_t          reserved;    /* 0 */
+};
+
 /* What the cells of one slot made and is not freed yet. A slot's, not a
  * cell's: an object that outlives its maker in another cell's table stays
  * charged to the slot, so that a cell cannot shed its charge by handing
@@ -46,19 +76,17 @@ struct object {
      * capabilities with SEND and with RECV on it, in every table, in
      * transit inside messages, and sv's own on the ends it keeps; a count
      * at zero stays there, since a capability is only made from one. The
-     * depth is the buffer a send completes into at once. Per cell: how
-     * many of its slots hold RECV on it, whether it pulls (counted, from
-     * its first MSG_RECV until it holds no slot), its credits, and the
-     * handle its events name. The cursor is the taker served last. */
-    uint32_t senders;
-    uint32_t receivers;
-    uint32_t depth;
-    uint32_t discarded; /* 1: closed for senders and the queue discarded, once */
-    uint32_t cursor;
-    uint8_t  recv_held[SYS_CELLS_MAX];
-    uint8_t  counted[SYS_CELLS_MAX];
-    uint8_t  credit[SYS_CELLS_MAX];
-    uint64_t pull_handle[SYS_CELLS_MAX];
+     * depth is the buffer a send completes into at once. The records of
+     * the cells that hold RECV on it (struct receiver), a list in the
+     * order of their indices, and how many; the cursor is the index of the
+     * taker served last. */
+    uint32_t         senders;
+    uint32_t         receivers;
+    uint32_t         depth;
+    uint32_t         discarded; /* 1: closed for senders and the queue discarded, once */
+    uint32_t         cursor;
+    uint32_t         recv_count; /* the records in the list */
+    struct receiver* recv_first; /* the lowest cell's; NULL when no cell holds RECV on it */
     /* A Cell (docs/mailbox.md 6): the slot and the incarnation that ran in
      * it when the object was made, so that a drop after the slot was
      * reused is a no-op. */
@@ -97,19 +125,42 @@ struct cap {
     uint32_t rights;     /* SYS_RIGHT_* */
     uint64_t mapped_ipa; /* Memory: where MEM_MAP put it in this cell, 0 if not yet */
     uint32_t memslot;    /* Memory: the memslot of that mapping */
+    uint32_t receiver;   /* an endpoint held with RECV: 1 + the index of the cell's record */
+                         /* of it in the table's receivers; 0 for every other slot */
 };
+
+/* The endpoints a cell may be counted on at once before it holds them
+ * (endpoint_count_ahead). 3: the ports' ends, which init is counted on at
+ * boot (sv/main.c, give_port, which asserts that the ports are no more). */
+#define CAP_AHEAD_MAX 3
+
+/* A table's records (struct receiver): one for each slot that can hold a
+ * capability, since a cell holds RECV on no more endpoints than it has
+ * slots, and one for each endpoint it may be counted on ahead of a slot.
+ * So a slot that enters finds a free record, and what bounds a cell's
+ * records is its table. */
+#define CAP_RECEIVERS (SYS_CAP_SLOTS - 1 + CAP_AHEAD_MAX)
 
 struct cap_table {
-    struct cap slots[SYS_CAP_SLOTS]; /* slot 0 is never used: index 0 is invalid */
-    uint64_t   next_generation;      /* starts at 1, never goes back */
+    struct cap       slots[SYS_CAP_SLOTS]; /* slot 0 is never used: index 0 is invalid */
+    uint64_t         next_generation;      /* starts at 1, never goes back */
+    struct receiver  receivers[CAP_RECEIVERS];
+    struct receiver* receiver_free; /* the free records, through next; NULL for none */
+    uint32_t         ahead;         /* records in use that no slot names yet, 0..CAP_AHEAD_MAX */
 };
 
+/* Every slot and every record free. No record of the table is in use: an
+ * endpoint would list it still. */
 void cap_table_init(struct cap_table* t);
+/* A cell's end, after its every slot left: what it was counted on ahead of
+ * a capability that never came is forgotten, and then no slot is in use,
+ * no record is, and every record is on the free list. */
+void cap_table_end(struct cap_table* t);
 /* Free slots left. */
 uint32_t cap_free_count(const struct cap_table* t);
 /* A free slot naming object with rights: its handle, or SYS_E_FULL. The
- * slot alone: the endpoint's counts are endpoint_hold's and
- * endpoint_enter's. */
+ * slot alone: the object's counts are object_hold's and the cell's
+ * record of an endpoint is endpoint_enter's. */
 int64_t cap_alloc(struct cap_table* t, uint32_t object, uint32_t rights);
 /* The slot a handle names, if the handle is well formed, current and names
  * an object of the given kind (0: any kind). NULL otherwise. */
@@ -158,8 +209,8 @@ void objects_report(void);
 struct object* object_at(uint32_t index);
 /* A capability to object was made (object_hold), or destroyed
  * (object_release): the count of its holders, and for an endpoint the
- * counts of the close rule (endpoint_hold, endpoint_release below, whose
- * result object_release returns). After a release that leaves no holder,
+ * counts of the close rule (ENDPOINT_NO_SENDERS and ENDPOINT_NO_RECEIVERS
+ * below, which object_release returns). After a release that leaves no holder,
  * object_unheld says so and the caller frees the object: at once
  * (object_free), or for an endpoint once its queue is discarded and its
  * peer has no holder either (endpoint_pair_free). */
@@ -187,11 +238,35 @@ struct queue* object_queue(uint32_t index);
  * an object that is not an endpoint. */
 #define ENDPOINT_NO_SENDERS   1
 #define ENDPOINT_NO_RECEIVERS 2
-/* A capability with rights on object entered cell's table, or left it: the
- * endpoint's count of that cell's RECV slots; the cell is standing again
- * once it holds none. Nothing for an object that is not an endpoint. */
-void endpoint_enter(uint32_t object, uint32_t cell, uint32_t rights);
-void endpoint_leave(uint32_t object, uint32_t cell, uint32_t rights);
+/* The slot k of cell's table t was made, or is about to go (cap_alloc,
+ * cap_drop): for an endpoint held with RECV, the cell's record of it and
+ * the record's count of the cell's slots. The record is made with the
+ * cell's first slot, standing, at its place in the endpoint's list, and
+ * goes with its last, so that the cell is standing again if it ever holds
+ * one again; a record the cell was counted ahead by is taken up by its
+ * first slot. endpoint_enter finds the cell's record, or the place of a
+ * new one, by a walk of the endpoint's list. Nothing for a slot that is
+ * not an endpoint's with RECV. */
+void endpoint_enter(struct cap_table* t, struct cap* k, uint32_t cell);
+void endpoint_leave(struct cap_table* t, struct cap* k);
+/* The record of the slot k of t, which names an endpoint with RECV: what
+ * endpoint_enter left in the slot, in use, the endpoint's, holding a slot.
+ * Good until the cell's last slot for the endpoint leaves. */
+struct receiver* cap_receiver(struct cap_table* t, const struct cap* k);
+/* cell, whose table t is, is counted on the endpoint object, with no
+ * credit, before it holds a slot there: for an endpoint nobody holds yet,
+ * whose first capability is on its way to that cell. The cell's first
+ * slot takes the record up. */
+void endpoint_count_ahead(uint32_t object, struct cap_table* t, uint32_t cell);
+/* The first record of the endpoint o's list whose cell's index is from or
+ * above, or NULL: where a walk of the list goes on after a call that may
+ * have changed it, a walk of the list from its first. */
+struct receiver* endpoint_receiver_from(const struct object* o, uint64_t from);
+/* The list of the endpoint object is what it must be: its records in use
+ * and the endpoint's, in the order of their cells, no cell twice, each
+ * linked both ways, as many as the count says. For the cold places.
+ * Nothing for an object that is not an endpoint. */
+void endpoint_check(uint32_t object);
 
 /* The endpoints whose queues nothing can ever take, though a receiver is
  * counted (docs/mailbox.md 3): every RECV on them is inside a queued

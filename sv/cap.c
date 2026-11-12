@@ -38,9 +38,23 @@ static void locked(void) {
     }
 }
 
+/* In use: in its endpoint's list (sv/cap.h, struct receiver). */
+static int receiver_used(const struct receiver* r) {
+    return r->recv_held != 0 || r->counted;
+}
+
 void cap_table_init(struct cap_table* t) {
+    for (uint32_t i = 0; i < CAP_RECEIVERS; i++) { /* Bound: the records */
+        if (receiver_used(&t->receivers[i])) {
+            bug("a table made anew with a record an endpoint lists");
+        }
+    }
     memset(t, 0, sizeof *t); /* every slot free: generation 0 */
     t->next_generation = 1;
+    for (uint32_t i = 0; i + 1 < CAP_RECEIVERS; i++) { /* Bound: the records */
+        t->receivers[i].next = &t->receivers[i + 1];
+    }
+    t->receiver_free = &t->receivers[0];
 }
 
 uint32_t cap_free_count(const struct cap_table* t) {
@@ -75,6 +89,7 @@ int64_t cap_alloc(struct cap_table* t, uint32_t object, uint32_t rights) {
         c->rights = rights;
         c->mapped_ipa = 0;
         c->memslot = 0;
+        c->receiver = 0; /* endpoint_enter's */
         int64_t handle = (int64_t)SYS_HANDLE(c->generation, (uint64_t)i);
         if (handle <= 0) {
             bug("handle is not positive");
@@ -112,6 +127,9 @@ void cap_drop(struct cap* c) {
     locked();
     if (c->generation == 0) {
         bug("cap_drop of a free slot");
+    }
+    if (c->receiver != 0) {
+        bug("cap_drop of a slot whose record was not left"); /* endpoint_leave first */
     }
     c->generation = 0; /* the next allocation of this slot gets a new generation */
 }
@@ -440,6 +458,11 @@ int endpoint_pair_free(uint32_t endpoint, struct share* share) {
     if (e->senders != 0 || e->receivers != 0 || p->senders != 0 || p->receivers != 0) {
         bug("an endpoint with no holder that counts a sender or a receiver");
     }
+    if (e->recv_count != 0 || e->recv_first != NULL || p->recv_count != 0 || p->recv_first != NULL)
+    {
+        /* A record names its endpoint by index: none may outlive the entry. */
+        bug("an endpoint freed that a cell's record still lists");
+    }
     if (queues[endpoint].count != 0 || queues[e->peer].count != 0) {
         bug("a Channel freed with a message queued"); /* each was discarded with its receivers */
     }
@@ -503,31 +526,222 @@ uint32_t object_release(uint32_t object, uint32_t rights) {
     return closed;
 }
 
-void endpoint_enter(uint32_t object, uint32_t cell, uint32_t rights) {
-    locked();
-    struct object* o = object_at(object);
-    if (o->kind != SYS_OBJ_CHANNEL || (rights & SYS_RIGHT_RECV) == 0) {
-        return;
+/* ---- The records of the cells that hold RECV (sv/cap.h, struct receiver) */
+
+/* The first record of o's list whose cell is from or above, or NULL, and
+ * in *before the one before it, NULL when it is the first: a walk of the
+ * list from its first, which checks the order it relies on to stop. */
+static struct receiver* receiver_place(
+    const struct object* o, uint64_t from, struct receiver** before) {
+    struct receiver* prev = NULL;
+    struct receiver* r = o->recv_first;
+    uint32_t         passed = 0;
+    while (r != NULL && r->cell < from) { /* Bound: the list's records, o->recv_count */
+        if (passed++ == o->recv_count) {
+            bug("an endpoint's list is longer than its count");
+        }
+        if (r->next != NULL && r->next->cell <= r->cell) {
+            bug("an endpoint's list out of the order of its cells");
+        }
+        prev = r;
+        r = r->next;
     }
-    if (cell >= SYS_CELLS_MAX || o->recv_held[cell] == SYS_CAP_SLOTS - 1) {
-        bug("endpoint_enter: no such cell, or more RECV slots than a table has");
-    }
-    o->recv_held[cell]++;
+    *before = prev;
+    return r;
 }
 
-void endpoint_leave(uint32_t object, uint32_t cell, uint32_t rights) {
+struct receiver* endpoint_receiver_from(const struct object* o, uint64_t from) {
+    struct receiver* before;
+    return receiver_place(o, from, &before);
+}
+
+/* cell's record of the endpoint o, made if it has none: zero, a standing
+ * cell that holds no slot yet, which the caller makes one in use, at its
+ * place in o's list. A free record is there by what CAP_RECEIVERS says;
+ * none is a bug. */
+static struct receiver* receiver_make(
+    struct object* o, uint32_t object, struct cap_table* t, uint32_t cell) {
+    struct receiver* before;
+    struct receiver* at = receiver_place(o, cell, &before);
+    if (at != NULL && at->cell == cell) {
+        /* Whether the record is one of t's: by the addresses as numbers,
+         * since two pointers into different arrays, which is the bug
+         * looked for, do not compare in C (C11 6.5.8). */
+        uintptr_t a = (uintptr_t)at;
+        uintptr_t lo = (uintptr_t)&t->receivers[0];
+        uintptr_t hi = (uintptr_t)&t->receivers[CAP_RECEIVERS];
+        if (a < lo || a >= hi || at->object != object || !receiver_used(at)) {
+            bug("an endpoint lists for a cell a record that is not the cell's of it");
+        }
+        return at;
+    }
+    struct receiver* r = t->receiver_free;
+    if (r == NULL) {
+        bug("a table with no free record for a slot");
+    }
+    if (receiver_used(r) || r->prev != NULL) {
+        bug("a record in use on a table's free list");
+    }
+    t->receiver_free = r->next;
+    r->object = object;
+    r->cell = cell;
+    r->prev = before;
+    r->next = at;
+    if (before != NULL) {
+        before->next = r;
+    } else {
+        o->recv_first = r;
+    }
+    if (at != NULL) {
+        at->prev = r;
+    }
+    o->recv_count++;
+    if ((before != NULL && before->cell >= cell) || (at != NULL && at->cell <= cell)) {
+        bug("a record entered an endpoint's list out of the order of its cells");
+    }
+    return r;
+}
+
+/* r leaves o's list and is free again: zero, so that the cell is standing
+ * if it ever holds the endpoint again. */
+static void receiver_drop(struct object* o, struct cap_table* t, struct receiver* r) {
+    if (o->recv_count == 0 || (r->prev != NULL ? r->prev->next : o->recv_first) != r
+        || (r->next != NULL && r->next->prev != r))
+    {
+        bug("an endpoint's list does not hold a record it is to lose");
+    }
+    if (r->prev != NULL) {
+        r->prev->next = r->next;
+    } else {
+        o->recv_first = r->next;
+    }
+    if (r->next != NULL) {
+        r->next->prev = r->prev;
+    }
+    o->recv_count--;
+    memset(r, 0, sizeof *r);
+    r->next = t->receiver_free;
+    t->receiver_free = r;
+}
+
+struct receiver* cap_receiver(struct cap_table* t, const struct cap* k) {
+    if (k->receiver == 0 || k->receiver > CAP_RECEIVERS) {
+        bug("a slot with RECV on an endpoint names no record");
+    }
+    struct receiver* r = &t->receivers[k->receiver - 1];
+    if (r->object != k->object || r->recv_held == 0) {
+        bug("a slot's record is not its endpoint's, or holds no slot");
+    }
+    return r;
+}
+
+void endpoint_enter(struct cap_table* t, struct cap* k, uint32_t cell) {
     locked();
-    struct object* o = object_at(object);
-    if (o->kind != SYS_OBJ_CHANNEL || (rights & SYS_RIGHT_RECV) == 0) {
+    if (k->generation == 0 || k->receiver != 0) {
+        bug("endpoint_enter of a free slot, or of one that has its record");
+    }
+    struct object* o = object_at(k->object);
+    if (o->kind != SYS_OBJ_CHANNEL || (k->rights & SYS_RIGHT_RECV) == 0) {
         return;
     }
-    if (cell >= SYS_CELLS_MAX || o->recv_held[cell] == 0) {
-        bug("endpoint_leave: no such cell, or a RECV slot it did not hold");
+    struct receiver* r = receiver_make(o, k->object, t, cell);
+    if (r->recv_held == 0 && r->counted) {
+        /* Counted ahead (endpoint_count_ahead): the capability arrived. */
+        if (t->ahead == 0) {
+            bug("a record counted ahead that the table did not count");
+        }
+        t->ahead--;
     }
-    if (--o->recv_held[cell] == 0) { /* standing again, if it ever holds one again */
-        o->counted[cell] = 0;
-        o->credit[cell] = 0;
-        o->pull_handle[cell] = 0;
+    if (r->recv_held == SYS_CAP_SLOTS - 1) {
+        bug("endpoint_enter: more RECV slots than a table has");
+    }
+    r->recv_held++;
+    k->receiver = 1 + (uint32_t)(r - t->receivers);
+}
+
+void endpoint_leave(struct cap_table* t, struct cap* k) {
+    locked();
+    struct object* o = object_at(k->object);
+    if (o->kind != SYS_OBJ_CHANNEL || (k->rights & SYS_RIGHT_RECV) == 0) {
+        if (k->receiver != 0) {
+            bug("a slot that is not an endpoint's with RECV names a record");
+        }
+        return;
+    }
+    struct receiver* r = cap_receiver(t, k);
+    k->receiver = 0;
+    if (--r->recv_held == 0) {
+        /* The record goes, and with it counted, the credits and the
+         * handle: standing again, if the cell ever holds a slot again. */
+        receiver_drop(o, t, r);
+    }
+}
+
+void endpoint_count_ahead(uint32_t object, struct cap_table* t, uint32_t cell) {
+    locked();
+    struct object* o = object_at(object);
+    if (o->kind != SYS_OBJ_CHANNEL || o->receivers != 0 || o->recv_count != 0
+        || o->recv_first != NULL)
+    {
+        bug("endpoint_count_ahead: not an endpoint nobody holds yet");
+    }
+    if (t->ahead == CAP_AHEAD_MAX) {
+        bug("endpoint_count_ahead: more than a table has records for");
+    }
+    receiver_make(o, object, t, cell)->counted = 1;
+    t->ahead++;
+}
+
+void endpoint_check(uint32_t object) {
+    const struct object* o = object_at(object);
+    if (o->kind != SYS_OBJ_CHANNEL) {
+        return;
+    }
+    const struct receiver* prev = NULL;
+    uint32_t               n = 0;
+    for (const struct receiver* r = o->recv_first; r != NULL; r = r->next) {
+        if (n++ == o->recv_count) { /* Bound: the list's records, o->recv_count */
+            bug("an endpoint's list is longer than its count");
+        }
+        if (r->prev != prev || r->object != object || !receiver_used(r)
+            || (prev != NULL && prev->cell >= r->cell))
+        {
+            bug("an endpoint's list holds a record that is not in use, not its own or out of "
+                "order");
+        }
+        prev = r;
+    }
+    if (n != o->recv_count) {
+        bug("an endpoint's list is shorter than its count");
+    }
+}
+
+void cap_table_end(struct cap_table* t) {
+    locked();
+    if (cap_free_count(t) != SYS_CAP_SLOTS - 1) {
+        bug("a cell ended with a slot in use");
+    }
+    for (uint32_t i = 0; i < CAP_RECEIVERS; i++) { /* Bound: the records */
+        struct receiver* r = &t->receivers[i];
+        if (r->recv_held != 0) {
+            bug("a cell ended with a record that holds a slot");
+        }
+        if (r->counted) { /* counted ahead, and the capability never came */
+            if (t->ahead == 0) {
+                bug("a record counted ahead that the table did not count");
+            }
+            t->ahead--;
+            receiver_drop(object_at(r->object), t, r);
+        }
+    }
+    uint32_t free = 0;
+    for (const struct receiver* r = t->receiver_free; r != NULL; r = r->next) {
+        if (free++ == CAP_RECEIVERS) { /* Bound: the records */
+            bug("a table's free list is longer than its records");
+        }
+    }
+    if (free != CAP_RECEIVERS || t->ahead != 0) {
+        bug("a cell ended with a record that is neither free nor in use");
     }
 }
 

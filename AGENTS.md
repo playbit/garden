@@ -362,7 +362,9 @@ anywhere: no packages, no init system, no shell inside the image.
   with CLOSED, the queue drained after the close and a pull after it
   answered with CLOSED, a rendezvous, a send and its WAIT in one
   doorbell, which a refused send does not wait in, 128 sends pending and
-  the 129th refused; beside `apps/wait` its knock on the boot
+  the 129th refused, twenty capabilities with RECV on one endpoint, each
+  pulled on, and a message arriving once when all but one are dropped;
+  beside `apps/wait` its knock on the boot
   Channel wakes the other cell), `apps/spawn` (SPAWN: two cells of entry
   1 from a clone of a SEND end each, their lines back on the parent's
   RECV end, then an entry 2 that only waits, ended by the drop of its

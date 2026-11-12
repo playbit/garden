@@ -353,14 +353,18 @@ static void sv_send(
 /* A port's Channel for init (docs/m6.md 2, docs/kvts.md 5): sv keeps the
  * port's end, and the cell's end goes to init in a message of kind, which
  * moves it on. Init is counted on that end with no credit from the start,
- * so that it never takes the port's bytes: they wait in the queue for the
- * cell init moves the end to, which is standing there (docs/mailbox.md 4). */
+ * before it holds it, so that it never takes the port's bytes: they wait
+ * in the queue for the cell init moves the end to, which is standing
+ * there (docs/mailbox.md 4). The record made here, in init's table, is
+ * the one init's slot takes up when the message is delivered; one for
+ * each port at most, which a table has records for. */
+_Static_assert(PORT_COUNT <= CAP_AHEAD_MAX, "a table has a record for every port's end");
 static void give_port(uint32_t which, uint32_t kind) {
     uint32_t p0; /* the port's end: what is sent there goes out */
     uint32_t p1; /* the cell's end: the port's bytes queue here */
     object_create_channel(SYS_CHANNEL_DEPTH, OBJECT_OWNER_SV, NULL, &p0, &p1);
     sv_holds(p0);
-    object_at(p1)->counted[sv_init_cell->index] = 1;
+    endpoint_count_ahead(p1, &sv_init_cell->caps, sv_init_cell->index);
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
     m.kind = kind;

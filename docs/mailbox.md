@@ -337,12 +337,55 @@ sequenceDiagram
   take waits in the queue until a taker has room or a credit; a cell that
   frees CQ entries or adds credits takes what it may at its next doorbell,
   as `deliver` fills a CQ.
-- **Per endpoint object:** `uint8_t counted[SYS_CELLS_MAX]`, `uint8_t
-  credit[SYS_CELLS_MAX]` and `uint64_t pull_handle[SYS_CELLS_MAX]`, the
-  handle the event names: the latest pull's for a counted cell, and for a
-  standing cell the first slot in table order that names the endpoint. A
-  cell that holds two handles on one endpoint is one taker with one credit
-  count.
+- **A record for a cell and an endpoint**, `struct receiver` in
+  `sv/cap.h`: how many of the cell's slots hold RECV on the endpoint,
+  whether the cell is counted there, its credits, and the handle the
+  event names, the latest pull's for a counted cell, and for a standing
+  cell the first slot in table order that names the endpoint. A cell
+  that holds two handles on one endpoint, or twenty, is one taker with
+  one credit count. The record is made with the cell's first slot for
+  the endpoint and goes with its last.
+- **The record lives in the receiving cell**, in its capability table,
+  which has one for each slot: a cell holds RECV on no more endpoints
+  than it has slots, so what bounds a cell's records is its table, and
+  an endpoint has any number of capabilities with RECV and of cells
+  holding them. Every slot with RECV on an endpoint names its cell's
+  record, so a cell that walks its own table, as a delivery does, and an
+  op on a handle reach the record without a search. A record never
+  moves while it is in use.
+- **The endpoint lists its receivers' records**, in the order of the
+  cells' indices, linked both ways through the records, with their
+  count. A slot that enters a table finds its cell's record, or the
+  place of a new one, by a walk of that list. An offer walks it from the
+  first record of a cell above the cursor, to the end and then from the
+  start up to the cursor's cell, each once: the cells that hold RECV on
+  the endpoint, not the cells there are. A delivery may give a cell a
+  capability, to the same endpoint too, and so change the list under the
+  walk: the walk holds no record across a delivery and goes on from the
+  index of the cell it just served, found again in the list, so a cell
+  that comes to hold the endpoint meanwhile is asked if its index is
+  still ahead.
+
+```mermaid
+flowchart LR
+  subgraph E["endpoint E (object)"]
+    EF["recv_first, recv_count 2#59; cursor: a cell's index"]
+  end
+  subgraph C1["cell 1: its capability table"]
+    S1["slot 3: RECV on E"]
+    S2["slot 9: RECV on E"]
+    R1["record of E: recv_held 2, standing"]
+  end
+  subgraph C4["cell 4: its capability table"]
+    S4["slot 5: RECV on E"]
+    R4["record of E: recv_held 1, counted, 1 credit, the handle of its last pull"]
+  end
+  S1 --> R1
+  S2 --> R1
+  S4 --> R4
+  EF -- "the lowest cell's" --> R1
+  R1 -- "next#59; prev back" --> R4
+```
 - **The event order on a CQ** is the cell's own events first (COMMITTED,
   FRAME, REVISION, INPUT), then its TAKEN and CLOSED events in the order
   they arose, then messages, oldest first. A reply from a receiver
@@ -563,8 +606,11 @@ flowchart TB
   as one that can act, whatever it was doing: the stop makes a waiting
   cell runnable (section 6).
 - **`sv/cap.h`, `sv/cap.c`.** `struct object` holds, for an endpoint, the
-  two counts, the depth, the credits and pull handles per cell and the
-  round-robin cursor; for a Cell, the slot and the incarnation.
+  two counts, the depth, the list of its receivers' records with their
+  count (section 4) and the round-robin cursor; for a Cell, the slot and
+  the incarnation. `struct cap_table` holds a cell's slots and its
+  records, the free ones on a list through the same array; a slot names
+  its record by index.
   `struct message` carries the capabilities array with its count, the
   sender's slot, incarnation and handle, and whether the send is pending.
   `queue_push` takes the array; `cap_clone` is a `cap_alloc` with the
@@ -581,7 +627,8 @@ flowchart TB
   position depth − 1, or the taken one for depth 0) as a TAKEN note for
   its sender and wakes that cell, and emits a CLOSED for a credited,
   closed, drained endpoint. `op_msg_send` wakes E's takers in cursor
-  order until the queue is empty or none can take. A cell's TAKEN and
+  order until the queue is empty or none can take, a walk of E's list
+  (section 4). A cell's TAKEN and
   CLOSED notes wait in a ring of `SYS_SENDS_PENDING_MAX` in `struct cell`,
   bounded by the pending count they come from; the CLOSED of a credited
   receiver needs no note, since the endpoint's state (closed, empty, a
@@ -601,8 +648,12 @@ flowchart TB
   images into Memory objects at `cell_create`; `sv_cell_spawn` starts a
   spawn: the image object, the entry, the first message, the
   name, no client, no fork. `sv/inspect.c` names the Cell kind.
-- **Fixed limits, static allocation.** The counts, credits, pull handles
-  and cursors are in the object table; the notes in `struct cell`; the
+- **Fixed limits, static allocation.** The counts, the lists' heads and
+  the cursors are in the object table; the receivers' records, with the
+  credits and pull handles, in each cell's capability table, as many as
+  its slots and three more, for the ports' ends that init is counted on
+  before it holds them (`sv/main.c`, `give_port`); the notes in
+  `struct cell`; the
   image objects in the pool, one per booted image, which the pool's 512
   MiB holds many times over. Nothing allocates on the cell-to-`sv` path.
 
@@ -668,7 +719,10 @@ docs/measurements/lang-b2-mailbox.md:
    received one mapped and read); the refusals (`SYS_E_RIGHTS` on a
    RECV-only endpoint, NOW with a full buffer and no taker, nine handles,
    a repeated handle, the endpoint sent through itself, a pull beyond the
-   CQ); a send taken at once by a pull already made, result 0; several
+   CQ); twenty capabilities with RECV on one endpoint, each pulled on
+   and its message named by it, and a message arriving once when all but
+   one are dropped; a send taken at once by a pull already made, result
+   0; several
    events from one `WAIT` in send order; closing by drop: the last SEND
    dropped, the queue drained, then the pull's `SYS_E_CLOSED` and the
    CLOSED event for the credit left; the last RECV dropped, the pending
@@ -822,3 +876,14 @@ Each is a `Decision:` comment at the place in the code.
     another cell, which docs/concurrency.md 1 rules out. A `WAIT` that
     parks after a refused send would need every caller to ring two
     doorbells whenever a send can be refused, which is always.)
+20. **What `sv` keeps per receiving cell lives in that cell**, a record
+    for each endpoint it holds RECV on, in its capability table, and the
+    endpoint lists the records in the order of the cells. A table by
+    cell in every object is objects times cells, and every endpoint pays
+    for the cells there are; a set of a fixed size in the endpoint
+    bounds the capabilities with RECV that may exist, in tables and in
+    transit, which a program of two cells meets by sending clones of one
+    `rchan` faster than they are read, and which one holder can use up
+    for another. In the cell, the bound is the table's, which a cell has
+    always had: `CAP_CLONE` is refused for a full table and for nothing
+    else (section 4).

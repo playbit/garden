@@ -14,6 +14,8 @@
 -- run: cells: sixteen requests of five handles each, buffered before their cell ran: 120
 -- run: cells: unbuffered channels whose rchans left, held at once: 20
 -- run: cells: a select beside a send to a busy cell took its other case: 100
+-- run: cells: ten clones of one rchan sent to a cell that has not read them
+-- run: cells: beside six clones another holder parked, the first's next still went
 -- run: cells: ok
 -- Channels across cells (lang.md 4, docs/lang_plan.md A7), each case its
 -- own cells, main alone printing. A channel crosses with two values
@@ -35,7 +37,12 @@
 -- more records there than it has. Twenty unbuffered channels whose rchans
 -- went to another cell cost their holder no buffer. A select whose first
 -- case is a send to a cell that is not receiving parks on its second, a
--- channel of the cell, and runs that case when it completes.
+-- channel of the cell, and runs that case when it completes. Ten clones
+-- of one rchan go into a queue whose cell has not read them, eleven
+-- capabilities to receive from one channel at once. A cell given one clone
+-- of an rchan parks six clones of it in a queue nobody reads, and the
+-- clone the first holder sends next goes as any other: what another
+-- holder does with a channel takes nothing from this one.
 type Req = rec n int, reply wchan int;
 type Gift = rec mem cap Memory, back wchan int;
 type Hand = rec c cell;
@@ -84,6 +91,15 @@ fn drain jobs rchan rchan arr byte, out wchan int = {
   var n = 0;
   for r in jobs { n = n + 1; };
   try send out n;
+};
+fn hoard clones rchan rchan int, hold rchan int, ready wchan int = {
+  try send ready 0;
+  for v in hold { };
+};
+fn spender mine rchan int, sink wchan rchan int, done wchan int, hold rchan int = {
+  for i in 0..6 { try send sink (clone mine); };
+  try send done 0;
+  for v in hold { };
 };
 fn main = {
   let ready, started = channel int 1;
@@ -202,5 +218,23 @@ fn main = {
   let which = select { send ntx 5 => 0 - 1; recv tickrx v => v + 100; };
   print "cells: a select beside a send to a busy cell took its other case: " which "\n";
   drop hup2;
+  let vtx, vrx = channel int;
+  let ctx, crx = channel rchan int 16;
+  let hup3, held3 = channel int;
+  let kready3, kstarted3 = channel int 1;
+  let hd = spawn hoard crx held3 kready3;
+  try recv kstarted3;
+  for i in 0..10 { try send ctx (clone vrx); };
+  print "cells: ten clones of one rchan sent to a cell that has not read them\n";
+  let wtx, wrx = channel int;
+  let sink, sunk = channel rchan int 16;
+  let hup4, held4 = channel int;
+  let spent, spentrx = channel int 1;
+  let sp = spawn spender (clone wrx) sink spent held4;
+  try recv spentrx;
+  try send ctx (clone wrx);
+  print "cells: beside six clones another holder parked, the first's next still went\n";
+  drop hup3;
+  drop hup4;
   print "cells: ok\n";
 };

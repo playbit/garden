@@ -13,7 +13,8 @@
  * and its WAIT in one doorbell, which a refused send does not wait in,
  * nor a refused pull, an exit that is no doorbell between the two or not;
  * the bound on pending sends and the 129 CLOSED events their discard
- * owes; and CAP_DROP. With a boot Channel it knocks on it last, so beside
+ * owes; twenty capabilities with RECV on one endpoint, one taker; and
+ * CAP_DROP. With a boot Channel it knocks on it last, so beside
  * apps/wait it also shows a message waking another cell. */
 #include "cell/cell.h"
 
@@ -222,6 +223,44 @@ static void pending_bound(void) {
     SAY("channel: 128 sends pending, the 129th refused; 129 CLOSED events in order\n");
 }
 
+/* Twenty capabilities with RECV on one endpoint, clones, in one cell: one
+ * taker with one count of credits, whichever handle it pulls on. A message
+ * arrives once, named by the first handle while the cell stands and by the
+ * handle of the latest pull once it is counted; with all but one dropped
+ * it still arrives, once. */
+#define RECV_HANDLES 20
+static void many_receivers(void) {
+    int64_t s;
+    int64_t r[RECV_HANDLES];
+    r[0] = cell_channel_create(1, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &s);
+    EXPECT(r[0] > 0 && s > 0, "a Channel for twenty handles with RECV");
+    for (uint32_t i = 1; i < RECV_HANDLES; i++) {
+        r[i] = cell_cap_clone(r[i - 1], SYS_RIGHT_RECV);
+        EXPECT(r[i] > 0, "a clone with RECV");
+    }
+    EXPECT(send(s, "a", 0) == 0, "a send to the end held twenty times");
+    byte(r[0], 'a', "its message, standing");
+    EXPECT(cell_event_next() == NULL, "the message a second time");
+    for (uint32_t i = 0; i < RECV_HANDLES; i++) {
+        EXPECT(pull(r[i], 1) == 1, "a pull on each handle");
+        EXPECT(send(s, "b", 0) == 0, "a send the credit takes");
+        byte(r[i], 'b', "the message on the handle pulled on");
+        EXPECT(cell_event_next() == NULL, "the message a second time");
+    }
+    for (uint32_t i = 0; i + 1 < RECV_HANDLES; i++) {
+        EXPECT(cell_cap_drop(r[i]) == 0, "dropping a capability with RECV");
+    }
+    EXPECT(send(s, "c", 0) == 0, "a send into the buffer, one handle left");
+    EXPECT(cell_event_next() == NULL, "a message without a credit");
+    EXPECT(pull(r[RECV_HANDLES - 1], 1) == 0, "a pull on the handle left");
+    byte(r[RECV_HANDLES - 1], 'c', "the message on the handle left");
+    EXPECT(cell_event_next() == NULL, "the message a second time");
+    EXPECT(cell_cap_drop(r[RECV_HANDLES - 1]) == 0, "dropping the last RECV");
+    EXPECT(send(s, "d", 0) == SYS_E_CLOSED, "a send with no RECV left");
+    EXPECT(cell_cap_drop(s) == 0, "dropping the SEND end");
+    SAY("channel: twenty capabilities with RECV on an endpoint, each receives, a message once\n");
+}
+
 /* Closing by drop, both ways, and a rendezvous that completes. */
 static void closing(void) {
     /* For receivers: the last SEND goes while two messages wait in a
@@ -362,6 +401,7 @@ void cell_main(const struct sys_boot_info* boot) {
     closing();
     send_and_wait();
     pending_bound();
+    many_receivers();
 
     /* CAP_DROP retires the slot: the handle is dead for every later use. */
     EXPECT(cell_cap_drop(got) == 0, "CAP_DROP");
