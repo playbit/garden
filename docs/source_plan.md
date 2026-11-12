@@ -17,7 +17,7 @@ land and goes with the last step, G4.
 | S3 | the boot space, restart and the way back | S2 | done |
 | L1 | namespaces and files | | done |
 | L2 | the two hashes | L1 | done |
-| L3 | the graph on the Mac | L2 | not started |
+| L3 | the graph on the Mac | L2 | the note is written (docs/source.md 2, 4, 6, 7); no code |
 | L4 | merge | L3 | not started |
 | L5 | programs as values and the app index | L3 | not started |
 | G1 | the source cell | L3, S1 | not started |
@@ -203,19 +203,46 @@ parses a space a cell wrote. A note first, after the trial above.
 
 ### L3 The graph on the Mac
 
-- **Builds:** `lang/graph.c` over `lib/kvt.c`: objects, namespaces,
-  commits, refs, sessions, and the operations of docs/source.md 6 but
-  `build`, on a store in a buffer that `lang` reads from and writes to a
-  file. `lang` gains them as commands, with `import` and `export`.
-  `_build/graphtest`, the model test: random puts, deletes, moves,
-  places and commits against a list of names and texts, every old
-  commit read back equal to the model's copy of it, its order included.
-- **Observable:** acceptance 1: `make` runs the round trip on
-  `src/` on every build, and fails the build when it does not hold.
-- **Measured:** the import of `src/`; a put and its check; the store's
-  size for the tree.
-- **The note settles:** the objects' bytes and the keys, into
-  docs/store.md; the limits of docs/source.md 4.
+Three pull requests, each a concern of its own, in this order:
+
+- **L3a, `@` in the language.** The lexer, the parser and the resolver
+  read `@apps.clicker.put`; the short form writes one where nothing
+  shorter reads back, and the formatter shortens every other
+  (docs/source.md 2). *Observable:* for every definition of `src/` and
+  of the test trees, the full form read back renders as the same full
+  form, and the short form read back gives that full form too; a tree
+  in `lang/test/` with a root definition under a local of its name and
+  with a reference to nothing.
+- **L3b, the compiler without its command line.** `lang/tree.c` split
+  into a unit built from files in memory and the reading of a
+  directory, and the arena, the tree's check, a program's check, its
+  build and a hash moved out of `lang/main.c` to where a second caller
+  reaches them. No behaviour changes: the tests are the ones there
+  are. The graph is that second caller, and the source cell of G1 the
+  third. Diagnostics through a sink, which a cell needs and `lang`
+  does not, wait for G1.
+- **L3c, the graph.** `lang/graph.c` over `lib/kvt.c`: objects,
+  namespaces, commits, refs, sessions, and the operations of
+  docs/source.md 6 but `apps`, `build` and a merge, on a store in a
+  buffer that `lang` reads from and writes to a file: `lang graph
+  <store> <operation>`, with `import` and `export`. Every write is an
+  import of the tree in memory (docs/source.md 4). `_build/graphtest`,
+  the model test: random puts, replaces, deletes, moves, places and
+  commits against a list of names and texts, every old commit read
+  back equal to the model's copy of it, its order included, and after
+  every write the export imported into an empty store for the same
+  root. The bytes move from docs/source.md 4 into docs/store.md.
+  *Observable:* acceptance 1: `make` runs the round trip on `src/` on
+  every build, and fails the build when it does not hold. *Measured:*
+  the import of `src/`; a put and its check; the store's size for the
+  tree; a tree's full forms against its files, for the unit's
+  megabyte.
+- **The note settled:** the objects' bytes and the keys, the limits,
+  how a write is made and what it refuses, what a bare name means in
+  stored text, where an operation reads, the mirror's rules without a
+  merge: docs/source.md 2, 4, 6 and 7, decisions 32 and 36 to 38.
+- **Not in L3:** the graph through `garden mcp`, which wants L4 first:
+  without a merge the second of two sessions on one ref cannot commit.
 - **Built ahead of it:** the check `check` and `commit` run, on a
   directory: `lang check src` (docs/lang.md 2, "The tree's check"),
   which `make` holds `src/` to in every build; and three of the

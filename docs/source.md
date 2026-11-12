@@ -178,6 +178,31 @@ flowchart TB
   means does not depend on what else exists: the `@` tells a definition
   from a field of a local that has its namespace's name, and a root
   definition from a builtin of its name (docs/lang.md 2).
+- **`@` is the language's** (L3; today it is no character of it). A
+  reference written `@apps.clicker.put` names the definition of that
+  full name from anywhere: no local hides it and no nearer definition
+  takes its place. After the `@` the words are namespaces from the
+  root until one is a definition of the namespace reached, and what
+  follows that one is fields of its value, `@lib.count.n`; a namespace
+  and a definition never share a name, so the walk has one reading.
+  One that names nothing is `E007 Unresolved`, as a qualified name of
+  nothing is. So a text may mix the two forms, which is how a stored
+  definition and a text just put are read together (section 4). The
+  short form writes an `@` in two cases only, and the formatter
+  shortens every other: where nothing shorter reads back as the
+  definition, a root definition under a local or a nearer definition
+  of its name, a namespace whose first word something nearer has; and
+  where the name is of nothing, a reference to a definition that was
+  deleted, which stays what it was until someone mends it.
+- **A bare name is read by the rule every time.** What the full form
+  writes bare, a local, a field, a builtin, a type variable and a name
+  that names nothing, has no stored meaning beyond its text. So a
+  definition added where a bare name can see it takes the name, as it
+  does in a file: a function named `push` put into a namespace is what
+  `push` means below it from then on, and a name that named nothing
+  names the definition that arrives. The write that causes it stores
+  the definitions it changed again, with the `@` (section 4), so the
+  difference of the commit lists them.
 - **A text is still a list of definitions.** The parser takes any number
   of them; `put` takes several at once, an import takes a file of
   `src/` whole (section 7), and the compiler's tests stay single files.
@@ -313,7 +338,13 @@ Garden's without knowing what it is.
   put writes its objects into root 0 and then the session's entry; the
   cell's commit of the space makes both durable together, and a put cut
   short between the two leaves objects nothing names, which is harmless.
-  A session costs the objects it writes and nothing else.
+  A session costs the objects it writes and nothing else. It has a
+  name its opener gives it, an agent's or a task's, and lasts until it
+  is aborted: a commit leaves it open on the new commit, and nothing
+  expires it. A session that is never committed is a root beside the
+  ref's, which is where private art, a person's settings and an
+  experiment live: an export takes a session as it takes a commit
+  (section 7), so a build can be made from one.
 - **The app index** is in root 1 too: derived from the graph, one entry
   per app of each of this Garden's refs, and never synced (section 11).
 - **Nothing is reclaimed.** A deletion in a tree is a tombstone that
@@ -321,10 +352,154 @@ Garden's without knowing what it is.
   take it from a Garden that still names it. The objects of abandoned
   sessions stay. A definition is hundreds of bytes; this is revisited
   when the store measures otherwise.
-- **Limits**, each a constant with its reason in the step's note: a
-  name of 64 bytes, a namespace depth of 8, a definition's text within
-  one tree value, 4,096 entries a namespace, 16 sessions, a history walk
-  of 65,536 commits.
+- **Limits.** Every operation reads its tree whole into the compiler
+  (below), so the compiler's limits for a source tree are the graph's:
+
+  | limit | value | why |
+  |---|---|---|
+  | a name | 64 bytes | `NAME_MAX_BYTES`; one length byte in a namespace object |
+  | namespace depth | 8 | `NS_DEPTH_MAX`: a full name's buffer is fixed |
+  | entries a namespace | 4,096 | `NS_ENTRIES_MAX`; at 98 bytes a definition's entry the object stays under half a tree value |
+  | namespaces a tree | 1,024 | `NS_MAX`: a lookup scans them |
+  | a tree's text, as full forms | 1 MiB | `SRC_MAX`: the unit's text. The full form is longer than the files, so a tree meets this before its files do; L3 measures by how much |
+  | an object | 1,048,534 bytes | `KVT_VALUE_MAX` less the kind byte: an object is one value of the tree |
+  | sessions | 16 | a table read whole at every open |
+  | a session's and a ref's name | 1 to 64 bytes of `a` to `z`, `0` to `9` and `-` | a key, and a word on a command line |
+  | an author | 255 bytes | one length byte |
+  | a message | 65,536 bytes | |
+  | a history walk | 65,536 commits | the bound of `log`, and of the common ancestor in L4 |
+
+### The bytes
+
+These move to docs/store.md with the code that writes them (L3c). All
+integers are little-endian, as there.
+
+Root 0, the tree:
+
+| key | value |
+|---|---|
+| `0x6F` (`o`) and an object's hash, 33 bytes | the object: a kind byte and its bytes. The hash is SHA-256 of the value, unkeyed, so that two Gardens name one object alike whatever their trees' hash keys are |
+| `0x72` (`r`), the writing Garden's replica id as 8 bytes, big-endian, and a ref's name | a commit's hash, 32 bytes |
+
+Root 1, a plain map:
+
+| key | value |
+|---|---|
+| `0x73` (`s`) and a session's name | the session entry below |
+
+An object is read by its hash and hashed when read: one that is not its
+key's is refused, with the operation.
+
+**A definition**, kind 1: its full form, as `lang full` prints it, the
+comment lines with it and the line feed at its end. So the object's
+hash is the definition's text hash (section 3).
+
+**A namespace**, kind 2:
+
+| offset | size | field | contents |
+|---|---|---|---|
+| 0 | 4 | comment | the bytes of the namespace's comment, 0 for none |
+| 4 | 4 | entries | its definitions and free comments, 0 to 4,096 |
+| 8 | 4 | children | its child namespaces and images |
+| 12 | 4 | | zero |
+| 16 | comment | | the comment's lines as its file has them, each `--`, its text and a line feed |
+
+then the entries in their order, each one of
+
+| tag | then |
+|---|---|
+| `0x64` (`d`), a definition | the length of its name, 1 byte; the name; its text hash, 32 bytes |
+| `0x63` (`c`), a free comment | the length of its lines, 4 bytes; the lines, as the comment's above |
+
+then the children in the order of their names' bytes, each a tag, `0x6E`
+(`n`) for a namespace or `0x69` (`i`) for an image, the length of its
+name in 1 byte, the name, and 32 bytes: the child namespace's hash, or
+for an image the content hash it holds (section 8; nothing writes one
+before G2). No two definitions of a namespace share a name, and no
+definition and child do. The mark a file has at its top when the
+namespace has no comment and begins with a heading is not stored: it is
+what an empty comment before a `c` entry is written as. A namespace
+with no entry and no child is an object like any other, an empty file's,
+and a tree with no namespace is the root's alone.
+
+**A commit**, kind 3:
+
+| offset | size | field | contents |
+|---|---|---|---|
+| 0 | 32 | root | the root namespace's hash |
+| 32 | 8 | clock | the tree's clock of the transaction that wrote it (docs/kvt.md); zero for an automatic merge |
+| 40 | 1 | parents | 0, 1 or 2 |
+| 41 | 1 | author | its bytes, 0 to 255 |
+| 42 | 2 | | zero |
+| 44 | 4 | message | its bytes, 0 to 65,536 |
+| 48 | 32 × parents | | the parents' hashes, the lower first |
+| | author | | whatever the caller says it is: nothing checks it |
+| | message | | |
+
+An object whose bytes are not exactly one of these, with a count out of
+range, a name of no bytes or bytes after its end, is refused where it is
+read. A layout that changes takes a new kind byte.
+
+**A session entry:**
+
+| offset | size | field | contents |
+|---|---|---|---|
+| 0 | 4 | version | 1 |
+| 4 | 4 | flags | zero; L4 marks a conflict session here |
+| 8 | 32 | base | the commit it was opened on or last committed; zero when the ref had none |
+| 40 | 32 | root | its working root namespace |
+| 72 | 1 | ref | the length of the ref's name, then the name |
+
+A new store is made in this order: root 1 forked from root 0 while
+root 0 is empty, since a fork of a tree is a tree; then root 0 made a
+tree (`kvt_init`), with a hash key and a replica id that the embedder
+gives: a cell's from its store's space id (docs/kvt.md decision 12),
+`lang`'s on the Mac random at the store's making, since that store
+syncs with nothing.
+
+### A write is an import
+
+```mermaid
+flowchart LR
+  W["the working root's objects"] --> F["its files, in memory:<br/>every stored definition in its full form"]
+  E["the edit: a text put, an entry deleted,<br/>moved or placed, a directory read"] --> F
+  F --> U["parsed and resolved as one tree<br/>(a text may mix the forms)"]
+  U --> R["every definition rendered in full, and hashed"]
+  R --> O["the objects that are new written#59;<br/>the namespaces above them#59; the session's entry"]
+```
+
+- **Every operation reads its tree whole.** The working root's
+  namespaces and definitions become the files of a tree in memory, a
+  stored definition as its full form, and the compiler reads them as it
+  reads `src/`: one unit. That is milliseconds for the trees there
+  are, which L3 measures, and nothing in the compiler is incremental to
+  keep in step.
+- **Every write is that tree edited and read again.** A put splices its
+  text, in the short form as a person wrote it, into the namespace's
+  file among the stored full forms; a delete drops an entry; an import
+  takes a directory's files in place of all of them. Then the tree is
+  parsed and resolved, every definition is rendered in its full form,
+  and those whose text hash is not the stored one are written, with
+  the namespaces from them to the root. Nothing else writes
+  definitions, so the graph is at every moment the import of its own
+  export: the mirror's round trip (section 7) is the invariant of every
+  operation, not a property to keep by care.
+- **What a write refuses** is a text that does not parse, and a tree
+  whose names are not a table: a name defined twice in a namespace, a
+  constructor of two enums of one namespace, a namespace and a
+  definition of one name, a limit passed. Then nothing is changed. A
+  reference to nothing, a type that does not fit and every other error
+  are a session's to have (section 6) and a commit's to refuse.
+- **A move is the one write that is not a file's.** It renders every
+  reference to the definition with the new full name, and the
+  definition under it; a reader of files would have to find them. Where
+  the new name has no short form at a place that refers to it, the
+  file has the `@` there.
+- **The store's pages.** A write copies the pages it changes and frees
+  none (docs/kv.md), so the store grows with every operation whatever
+  the objects are. On the Mac `lang` compacts at the end of a command
+  that made the store take a new block, once it holds four: a
+  compaction for every 2 MiB written. The source cell's policy is G1's.
 
 ## 5) History, sync and merge
 
@@ -383,12 +558,14 @@ does to the gateway today.
 
 | operation | what it does |
 |---|---|
-| `open ref` | a session on the ref's head |
+| `open ref session` | a session of that name on the ref's head, or on nothing when the ref has no commit; refused when the name is a session's or a ref's, or 16 are open |
+| `sessions` | the sessions: each one's name, ref and base |
 | `show name` | the definition in short form, in a session or at a commit |
 | `list namespace` | its entries in their order: names, kinds, text hashes, and each free comment's text where it stands |
 | `find` | definitions by name, and those that refer to a name |
 | `put namespace text [after name]` | one or more definitions into the session, and the free comments of the text, the one at its top among them, as headings, in the text's order: a definition that exists is replaced where it stands, and what is new goes after the entry named, or at the end, together; a text that does not parse changes nothing |
-| `delete name`, `move name name` | the entry removed or renamed; a move rewrites every definition that refers to it, and one into another namespace puts the definition at that namespace's end |
+| `replace namespace text` | the namespace's comment, entries and order become the text's, a file's: what the text does not define is deleted. This is how a heading or a namespace's comment is changed or removed, and what an import does to every namespace |
+| `delete name`, `move name name` | the entry removed or renamed; a move rewrites every definition that refers to it, and one into another namespace puts the definition at that namespace's end. A delete of a namespace's name removes a namespace that holds nothing |
 | `place name [after name]` | the definition moved within its namespace: after another, or to the top |
 | `check` | the session's namespace checked; the diagnostics of docs/lang.md 5 |
 | `commit message` | a commit of the session, refused unless it checks; the ref advanced or the merge of section 5 |
@@ -405,6 +582,20 @@ does to the gateway today.
 - **A put may leave a session that does not check.** An edit of several
   definitions passes through states that do not; only the commit is
   held to the invariant.
+- **Where an operation reads** is a session by its name, a ref by its
+  name, which is its head, or a commit by the 64 digits of its hash. A
+  session never has a ref's name, so a name is one or the other.
+- **A commit is refused** when the session does not check, with the
+  diagnostics; when its root is its base's, since there is nothing to
+  commit; and until L4, when the ref no longer holds the session's
+  base, since that is a merge. Nothing is changed by a refusal.
+- **On the Mac** the operations are `lang graph <store> <operation>`,
+  the store a file that holds a key-value store's bytes
+  (docs/store.md), read whole, written back whole through a rename
+  when the operation changed it, and locked for the length of a
+  command, so that several agents' commands take turns. A text comes
+  on the standard input. L3 builds every operation but `apps`, `build`
+  and a merge.
 
 ## 7) The mirror
 
@@ -415,9 +606,20 @@ does to the gateway today.
   import is an ordinary commit and a directory edited while the graph
   moved on is an ordinary merge. The mirror needs no mechanism of its
   own.
+- **What each touches.** A file that does not end in `.g` is not the
+  graph's until G2 brings the `image` kind: an import skips it, as the
+  compiler does, and an export leaves it where it is. An export writes
+  every namespace's file, removes a `.g` file and a directory left
+  empty that the tree has no namespace for, and takes a session too,
+  recording the session's base. An import of a directory with no
+  `.base` is based on the ref's head, and one into a ref with no commit
+  is its first whatever `.base` says. An import that changes nothing
+  commits nothing and says the root's hash. Until L4, one whose `.base`
+  is not the ref's head is refused: it is the merge.
 - **The round trip is tested on every build.** `make` imports
-  `src/` into an empty graph, exports it, compares the bytes with
-  `src/`, and imports again for the same root hash. The compiler and
+  `src/` into an empty graph, exports it, compares every `.g` file's
+  bytes with `src/`'s and the two lists of them, and imports the
+  export into a second empty graph for the same root hash. The compiler and
   the graph's code build for the Mac as the key-value store's do
   (`lang` and a test beside `_build/kvtest`), on a store in a buffer, so
   the test needs no running Garden. The `image` files `make`
@@ -867,12 +1069,19 @@ Open:
   line for it in the parent's file, which every namespace with children
   would then need, with a file to hold it. Nothing reads such an order
   yet.
-- How an operation changes or removes a free comment, puts something
-  directly after one, and sets a namespace's comment: a free comment
-  has no name. `put` adds them and an import sets a namespace's comment
-  and its whole list (section 7), but no operation edits either in
-  place. A `put` that replaces a namespace's comment, entries and order
-  with a whole text's may be all that is needed.
+- Whether `replace` (section 6) is enough for a free comment, which
+  has no name: it changes a heading by giving the namespace's whole
+  text again. Nothing puts a definition directly after a heading but
+  that, or a `put` after the definition before it.
+- What a merge does when the two sides' texts, read together, give a
+  bare name another meaning than either side stored (section 2, "A
+  bare name is read by the rule every time"): one side adds a function
+  named `push`, the other a caller of the builtin. The merged tree is
+  read like any write, so the caller is rewritten and the result is
+  still a function of the two heads and their base; whether that is a
+  conflict to show a person is L4's note's.
+- How much longer a tree's full forms are than its files, since the
+  unit's megabyte is counted over them (section 4).
 - What a namespace's check demands of what no program reaches. A
   definition no program reaches is checked, and passes the stacks pass
   and the coroutine pass, as the ones reached do (docs/lang.md 2, "The
@@ -1019,7 +1228,12 @@ Each of these is open to being overruled:
     by full name, and become apps when they are ported.
 32. **The full form marks a reference to a definition with `@`**, over
     a leading dot, which would make `f .a.b` a field or an argument by
-    its spaces alone, where whitespace carries no meaning.
+    its spaces alone, where whitespace carries no meaning. The `@` is
+    the language's, over a mark that only stored text may hold: the
+    parser then has one grammar and no mode, a stored definition and a
+    text just put are read in one pass, and a reference that has no
+    short form, a root definition under a local of its name, has
+    something to be written as, which the short form had not.
 33. **A global's full name is in its code hash**, since nothing else
     tells two globals of one shape apart, at the cost that moving one
     rebuilds what reaches it.
@@ -1028,3 +1242,21 @@ Each of these is open to being overruled:
 35. **A unit's members are ordered by refinement**, and members that
     nothing tells apart are one class with one code hash, over an order
     by one placeholder hash, which is no function of structure.
+36. **A write is an import of the tree in memory**, over operations
+    that each edit the stored objects in their own way. One path
+    writes definitions, the one `make` tests on every build, and what
+    a put means is what the same edit of a file means. It costs a read
+    of the whole tree for every operation, milliseconds, and the limit
+    of one unit on a tree.
+37. **A bare name has no stored meaning.** A stored text that meant
+    the builtin `push` means the function `push` once one is defined
+    where it sees it, and the write that defines it stores that text
+    again, as the same edit of a file changes what the file means: a
+    definition hides a builtin of its name (lang/names.c). The other
+    way, a mark for "the builtin", would be a second thing a file can
+    say that no one writes. A reference to a definition keeps its
+    meaning whatever is added: that is the `@`.
+38. **The Mac's graph is a tool and a test, and `src/` stays
+    canonical there** until the source cell (section 7). A store in a
+    file under `_build/` is made again by one import; what a session
+    commits there reaches git as an export.
