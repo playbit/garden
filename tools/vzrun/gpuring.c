@@ -213,6 +213,7 @@ struct serve {
     uint8_t          vsync[GPU_STREAMS_MAX];
     uint64_t         vsync_after[GPU_STREAMS_MAX];
     uint32_t         vsyncs; // how many of them
+    int              more;   // Dawn said work is under way: looked at again without a frame
 };
 
 // The last tick said for a stream: the surface's own for the stream that
@@ -240,9 +241,11 @@ static int tick_due(const struct serve* s) {
 // file comes: the thread that waits here ends when vzrun does, or with
 // ENDED at the run's end, once the queue is empty. SIZE when the
 // surface's size changed.
-#define TICK  2
-#define ENDED 3
-#define SIZE  4
+#define TICK    2
+#define ENDED   3
+#define SIZE    4
+#define LOOK    5 /* nothing came for LOOK_MS while Dawn had work under way */
+#define LOOK_MS 1
 static int take_frame(
     const struct serve* s,
     const uint8_t*      q,
@@ -286,11 +289,14 @@ static int take_frame(
         struct pollfd on[2] = {
             { .fd = in_fd, .events = POLLIN }, { .fd = wake_pipe[0], .events = POLLIN }
         };
-        int ready = poll(on, 2, -1);
+        int ready = poll(on, 2, s->more ? LOOK_MS : -1);
         (void)__atomic_exchange_n(&tick_wake, 0, __ATOMIC_SEQ_CST);
         gpu_wake(&ring->to_host); // a knock may be an old one, with the flag still ours
         if (ready < 0 && errno == EINTR) {
             continue;
+        }
+        if (ready == 0) {
+            return LOOK;
         }
         uint8_t bytes[64];
         for (int i = 0; i < 2; i++) {
@@ -462,6 +468,8 @@ static void serve_frames(struct serve* s, const uint8_t* to_host, int in_fd) {
         } else if (r == SIZE) {
             serve_size(s);
             r = 0;
+        } else if (r == LOOK) {
+            r = 0;
         } else if (r == 1) {
             frames++;
             r = serve_frame(s, &f, payload);
@@ -491,9 +499,10 @@ static void serve_frames(struct serve* s, const uint8_t* to_host, int in_fd) {
             // waited for: the callbacks that are due are written, and
             // every stream's bytes go out. Work whose end no frame
             // announces (a map, a submit's completion) is looked at again
-            // only then: the step whose client waits for such work with
-            // no tick to wait for adds the look in between (docs/m7.md 6).
-            garden_gpu_events();
+            // every LOOK_MS for as long as Dawn says more is under way
+            // (docs/m7.md 6), so that a client that waits for it with no
+            // tick to wait for gets its answer.
+            s->more = garden_gpu_events();
             r = s->failed;
         }
         if (r == PIPE_FAILED) {

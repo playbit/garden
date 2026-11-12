@@ -689,16 +689,17 @@ void garden_gpu_close(uint32_t stream) {
     }
 }
 
-void garden_gpu_events(void) {
+int garden_gpu_events(void) {
     if (gInstance == nullptr) {
-        return;
+        return 0;
     }
-    // Its result, whether more is under way, has no reader yet: gpuring.c
-    // says when it gets one.
-    (void)dawn::native::InstanceProcessEvents(gInstance->Get());
+    // Its result is whether more is under way: work whose end no frame
+    // announces, which gpuring.c then looks at again by itself.
+    bool more = dawn::native::InstanceProcessEvents(gInstance->Get());
     for (uint32_t k = 0; k < GPU_STREAMS_MAX; k++) {
         if (gStreams[k].server != nullptr) {
             (void)gStreams[k].out->Flush(); // a ring that failed is gpuring.c's to see, in emit
         }
     }
+    return more ? 1 : 0;
 }

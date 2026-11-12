@@ -88,8 +88,10 @@ int garden_gpu_wire(uint32_t stream, const void* bytes, uint32_t size);
 // a stream that is not open.
 void garden_gpu_close(uint32_t stream);
 // Dawn's events, once: every device's tick, the callbacks that are due
-// written to their streams, and every stream's bytes out.
-void garden_gpu_events(void);
+// written to their streams, and every stream's bytes out. 1 when Dawn
+// says more work is under way, whose end no frame will announce, so that
+// the caller looks again by itself; 0 when there is none.
+int garden_gpu_events(void);
 
 // Makes a Dawn instance on Metal, or on the Null backend when null_backend
 // is nonzero, puts a wire server over it and drives it with Dawn's own wire
