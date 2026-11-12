@@ -580,11 +580,14 @@ final class FrameView: NSView, CAMetalDisplayLinkDelegate {
 // client told of a tick draws within a millisecond. When the drawable is
 // not there at a refresh, that stream's tick waits for its hand-over, two
 // refreshes at most: a layer that hands out nothing, as one that is not
-// displayed, must not leave it waiting. The other streams' ticks are the
-// refreshes, whatever that stream does. A window's display link is documented
-// not to call while the window is on no display, and does not while it is
-// minimized: a stream that waits for a tick waits with it, and the one
-// that has the surface is told that the display sleeps (shownChanged).
+// displayed, must not leave it waiting. Whether the drawable is there is
+// said with the tick, and by the ring's thread when it tells the stream
+// (gpuring.c, serve_tick): what is looked at here decides only when the
+// tick is said. The other streams' ticks are the refreshes, whatever that
+// stream does. A window's display link is documented not to call while
+// the window is on no display, and does not while it is minimized: a
+// stream that waits for a tick waits with it, and the one that has the
+// surface is told that the display sleeps (shownChanged).
 final class SurfaceView: NSView {
     let metal: CAMetalLayer
     var link: CADisplayLink? = nil
@@ -593,7 +596,8 @@ final class SurfaceView: NSView {
     var said: UInt64 = 0 // the last tick said for the stream that has the surface
     var owed = 0 // refreshes counted since that stream's tick was held back for its drawable
     let wanted = DispatchSemaphore(value: 0) // a drawable is wanted (dawn.cc)
-    var size: (UInt32, UInt32) // the surface's size: the view's, in points
+    var size: (UInt32, UInt32) // the surface's size: the view's, in the screen's pixels
+    var scale: UInt32 // the pixels to a point of the screen the window is on
     var sizeChanges = 0 // counted, to know the last of a run of them
     var asleep = true // the display sleeps: nothing of the window is shown (shownChanged)
     // How long the size has to stay as it is before the stream that has
@@ -615,7 +619,11 @@ final class SurfaceView: NSView {
 
     init(frame: NSRect, layer: CAMetalLayer) {
         metal = layer
-        size = (UInt32(frame.width), UInt32(frame.height))
+        // The main screen's scale until the view is in its window, which is
+        // made on that screen.
+        let factor = NSScreen.main?.backingScaleFactor ?? 1
+        (size, scale) = SurfaceView.pixels(of: frame.size, at: factor)
+        metal.contentsScale = factor
         super.init(frame: frame)
         wantsLayer = true // layer-backed, with the Metal layer from makeBackingLayer
         layerContentsRedrawPolicy = .never
@@ -624,27 +632,61 @@ final class SurfaceView: NSView {
     required init?(coder: NSCoder) { fatalError() }
     override func makeBackingLayer() -> CALayer { metal }
 
-    // The surface is the view's size, in points. When the window is
-    // resized or made fullscreen and the new size has stayed for
-    // `settle`, it is stored, for the stream that takes the surface from
-    // then on, and the ring is told, and through it the stream that has
-    // the surface, which configures it anew (cell/gpu.h, GPU_SURFACE).
-    // Not stored sooner: a frame that says the display's sleep says the
-    // size too, and would say one on its way. Until that stream's first
-    // frame of the new size, the layer scales the frames it is given to
-    // the view.
+    // A size in points as pixels of a screen, and that screen's pixels to
+    // a point as the whole number a stream is told (cell/gpu.h, struct
+    // gpu_surface): macOS has 1 and 2. Bounded, so that no size AppKit
+    // may say is one the conversion traps on.
+    static func pixels(of points: NSSize, at factor: CGFloat) -> ((UInt32, UInt32), UInt32) {
+        let width = min(max(1, (points.width * factor).rounded()), 65535)
+        let height = min(max(1, (points.height * factor).rounded()), 65535)
+        return ((UInt32(width), UInt32(height)), UInt32(min(max(1, factor.rounded()), 16)))
+    }
+
+    // The surface is the view's size, in the pixels of the screen the
+    // window is on: a drawable of that size is shown as it is, and one of
+    // any other size the layer scales to the view. When the window is
+    // resized, made fullscreen or moved to a screen of another scale and
+    // the new size has stayed for `settle`, it is stored with the scale,
+    // for the stream that takes the surface from then on, and the ring
+    // is told, and through it the stream that has the surface, which
+    // configures it anew (cell/gpu.h, GPU_SURFACE). Not stored sooner: a
+    // frame that says the display's sleep says the size too, and would
+    // say one on its way. Until that stream's first frame of the new
+    // size, the layer scales the frames it is given to the view.
+    //
+    // The layer's contents scale is the screen's as well, at once: AppKit
+    // leaves it at 1 for a layer the view makes itself. A drawable of
+    // the surface's size is then what Core Animation takes it for, the
+    // screen's pixels; at 1 it is a picture of twice the view's size on
+    // a screen of two pixels a point, scaled to half and drawn at two
+    // pixels a point, which comes to the same pixels on the glass, and
+    // in six rounds on a Studio Display no run of it kept every tick
+    // (docs/measurements/m7-b1-tick-drawable.md).
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        let now = (UInt32(max(1, newSize.width.rounded())), UInt32(max(1, newSize.height.rounded())))
-        if now == size {
+        measured()
+    }
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        measured()
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        measured()
+    }
+    func measured() {
+        let factor = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
+        metal.contentsScale = factor
+        let now = SurfaceView.pixels(of: frame.size, at: factor)
+        if now.0 == size && now.1 == scale {
             return
         }
-        size = now
+        (size, scale) = now
         sizeChanges += 1
         let change = sizeChanges
         DispatchQueue.main.asyncAfter(deadline: .now() + SurfaceView.settle) { [self] in
             if change == sizeChanges { // no size came after this one
-                garden_gpu_surface_size(size.0, size.1)
+                garden_gpu_surface_size(size.0, size.1, scale)
                 gpuring_surface_news()
             }
         }
@@ -671,11 +713,12 @@ final class SurfaceView: NSView {
                 // comes free, or after about a second with one or none.
                 // With none, as from a layer Dawn has not configured, it
                 // is asked again when Dawn next says so, at a configure, a
-                // frame's texture or a present, and no sooner: nothing
-                // here spins. A pool for each ask: this thread never
-                // returns to one, and a drawable that is still referenced
-                // from here when Dawn releases it without a present is one
-                // the layer never gets back, of its two.
+                // frame's texture, a present or a tick told with no
+                // drawable, and no sooner: nothing here spins. A pool for
+                // each ask: this thread never returns to one, and a
+                // drawable that is still referenced from here when Dawn
+                // releases it without a present is one the layer never
+                // gets back, of its two.
                 var got = true
                 while got && garden_gpu_drawable_state() == 1 {
                     got = autoreleasepool {
@@ -1048,7 +1091,7 @@ final class EventView: NSView {
 //
 // The surface's view is over all of the window, whatever its shape: the
 // surface is the window's size, and the stream that has it is told when
-// that has changed and settled (SurfaceView.setFrameSize).
+// that has changed and settled (SurfaceView.measured).
 //
 // The events' view is over the picture that is shown, the surface while
 // a stream has it and the display otherwise: its bounds are the
@@ -1189,7 +1232,7 @@ if let size = displaySize, gpuPort != nil {
         frame: NSRect(x: 0, y: 0, width: size.width, height: size.height), layer: layer)
     let hz = NSScreen.main?.maximumFramesPerSecond ?? 60
     garden_gpu_display(
-        Unmanaged.passUnretained(layer).toOpaque(), UInt32(size.width), UInt32(size.height),
+        Unmanaged.passUnretained(layer).toOpaque(), surfaceView!.size.0, surfaceView!.size.1, surfaceView!.scale,
         UInt32(1_000_000_000 / hz),
         { taken in DispatchQueue.main.async { surfaceView?.taken(taken != 0) } },
         { surfaceView?.wanted.signal() })

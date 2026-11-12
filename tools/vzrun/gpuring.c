@@ -165,14 +165,14 @@ int gpuring_finish(void) {
     return 1;
 }
 
-// The surface's size and the display's sleep (docs/m7.md 6). dawn.cc has
-// both, as vzrun's main thread stored them. gpuring_surface_news is
-// called there when the size has changed and settled, and when the
-// display went to sleep or woke: surface_news is set, and a byte into the
-// pipe wakes the ring's thread, which tells the stream that has the
-// surface what the surface is by then. The flag before the pipe is looked
-// at: when there is no pipe yet, the ring's thread has not looked at the
-// flag yet either.
+// The surface's size, the screen's scale and the display's sleep
+// (docs/m7.md 6). dawn.cc has them, as vzrun's main thread stored them.
+// gpuring_surface_news is called there when the size or the scale has
+// changed and settled, and when the display went to sleep or woke:
+// surface_news is set, and a byte into the pipe wakes the ring's thread,
+// which tells the stream that has the surface what the surface is by
+// then. The flag before the pipe is looked at: when there is no pipe yet,
+// the ring's thread has not looked at the flag yet either.
 static uint32_t surface_news;
 
 void gpuring_surface_news(void) {
@@ -240,7 +240,8 @@ static int tick_due(const struct serve* s) {
 // PIPE_FAILED, or TICK. vzrun holds both ends of the pipe, so no end of
 // file comes: the thread that waits here ends when vzrun does, or with
 // ENDED at the run's end, once the queue is empty. SIZE when the
-// surface's size changed.
+// surface's size or the screen's scale changed, or the display went to
+// sleep or woke.
 #define TICK    2
 #define ENDED   3
 #define SIZE    4
@@ -361,8 +362,7 @@ static int serve_frame(struct serve* s, const struct gpu_frame* f, const uint8_t
     switch (f->kind) {
         case GPU_OPEN: {
             struct gpu_open    open;
-            struct gpu_surface surface = { 0 };
-            uint32_t           given[4];
+            struct gpu_surface surface;
             if (f->size != sizeof open) {
                 return GPU_BAD;
             }
@@ -375,15 +375,11 @@ static int serve_frame(struct serve* s, const struct gpu_frame* f, const uint8_t
                 open.surface_generation,
                 emit,
                 s,
-                given);
+                &surface);
             if (r == 0) { // the answer: what the stream has to draw on
                 struct gpu_frame answer = {
                     .size = sizeof surface, .kind = GPU_OPEN, .stream = f->stream
                 };
-                surface.width = given[0];
-                surface.height = given[1];
-                surface.period_ns = given[2];
-                surface.flags = given[3] != 0 ? GPU_SURFACE_ASLEEP : 0;
                 (void)emit_frame(s, &answer, &surface);
             }
             return r;
@@ -412,7 +408,12 @@ static int serve_frame(struct serve* s, const struct gpu_frame* f, const uint8_t
     }
 }
 
-// A tick came: every stream that asked before it is told its count.
+// A tick came: every stream that asked before it is told its count, and
+// whether a drawable is there for its next frame. That is looked at here
+// and not where the tick was counted, on vzrun's main thread: this thread
+// has served every frame the cell had sent by now, a configure among
+// them, and what it finds holds until the stream's next frame or
+// configure, which it serves as well.
 static void serve_tick(struct serve* s) {
     for (uint32_t k = 0; k < GPU_STREAMS_MAX; k++) {
         struct gpu_vsync v = { .tick = ticks_of(k + 1) };
@@ -420,29 +421,25 @@ static void serve_tick(struct serve* s) {
             struct gpu_frame f = {
                 .size = sizeof v, .kind = GPU_VSYNC, .stream = (uint16_t)(k + 1)
             };
+            v.flags = garden_gpu_drawable_ready(k + 1) ? GPU_VSYNC_DRAWABLE : 0;
             vsync_clear(s, k + 1);
             (void)emit_frame(s, &f, &v);
         }
     }
 }
 
-// The surface's size changed, or the display went to sleep or woke: the
+// The surface's size or the screen's scale changed, or the display went
+// to sleep or woke: the
 // stream that has the surface is told what the surface is now. The flag
 // is taken first, so that a change that comes after the look at it is
 // said by a frame of its own.
 static void serve_size(struct serve* s) {
-    uint32_t now[4];
+    struct gpu_surface surface;
     (void)__atomic_exchange_n(&surface_news, 0, __ATOMIC_SEQ_CST);
-    uint32_t stream = garden_gpu_surface_now(now);
+    uint32_t stream = garden_gpu_surface_now(&surface);
     if (stream != 0) {
         struct gpu_frame f = {
-            .size = sizeof(struct gpu_surface), .kind = GPU_SURFACE, .stream = (uint16_t)stream
-        };
-        struct gpu_surface surface = {
-            .width = now[0],
-            .height = now[1],
-            .period_ns = now[2],
-            .flags = now[3] != 0 ? GPU_SURFACE_ASLEEP : 0,
+            .size = sizeof surface, .kind = GPU_SURFACE, .stream = (uint16_t)stream
         };
         (void)emit_frame(s, &f, &surface);
     }

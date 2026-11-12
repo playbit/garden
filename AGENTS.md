@@ -688,13 +688,15 @@ anywhere: no packages, no init system, no shell inside the image.
   which the first stream that asks is given: `./run.sh display=1 gpu=0
   _build/apps/gpu.bin _build/apps/gpugradient.bin` has a cell draw a
   moving gradient on it for 1,200 frames, one at every tick of the
-  screen it is told, from bytes recorded from that self-test, and
-  prints the frames a second and the ticks that went by without a
-  frame, and `vzrun` how many of the frames were drawn on a drawable
+  screen that says a drawable is there, from bytes recorded from that
+  self-test, and prints the frames a second, the ticks that went by
+  without a frame and those that said no drawable, and `vzrun` how
+  many of the frames were drawn on a drawable
   and how many found none, and how long they took from Dawn's present
   to the glass; without `display=` it says that there is no surface.
-  The surface is the window's size: resize the window or make it
-  fullscreen, and the cell says the size it is told and draws at it.
+  The surface is the window's size in the screen's pixels: resize the
+  window or make it fullscreen, and the cell says the size it is told,
+  with the screen's pixels to a point, and draws at it.
   Minimize the window or cover it whole, and the cell says that the
   display sleeps and draws nothing until it says that it is awake.
   `peer=<cell>`

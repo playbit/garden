@@ -1,7 +1,8 @@
 /* apps/gpugradient: a moving gradient on the window's WebGPU surface, drawn
  * by a cell (docs/m7.md 6, acceptance 7): a client of the GPU's cell that
  * asks for the surface, makes a render pipeline from WGSL and then draws a
- * frame at every tick of the screen, FRAMES of them, ten seconds at 120 Hz.
+ * frame at every tick of the screen that says a drawable is there, FRAMES
+ * of them, ten seconds at 120 Hz.
  *   ./run.sh display=1 gpu=0 _build/apps/gpu.bin _build/apps/gpugradient.bin
  * Without display= there is no surface, and it says so.
  *
@@ -18,16 +19,23 @@
  * before; and the future of the submit's work-done answer. So it can draw
  * this and nothing else, and it goes when the library can draw it.
  *
- * Each frame: its commands in one GPU_WIRE, then a GPU_VSYNC, and the next
- * frame when the tick's answer has come. The ticks' counts say how many
- * went by without a frame; the last line has them.
+ * Each frame: a GPU_VSYNC, and when the tick's answer says that a
+ * drawable is there (GPU_VSYNC_DRAWABLE), the frame's commands in one
+ * GPU_WIRE. A tick that says none is counted, nothing is drawn at it, and
+ * the next is asked for: a frame drawn then is one Dawn refuses. The
+ * first frame waits for such a tick as every other does. The ticks'
+ * counts say how many went by without a frame; the last lines have both.
  *
- * When the window was resized the surface's size comes as a GPU_SURFACE,
- * at any time: this cell keeps it, and before its next frame says it,
+ * The surface is configured at the size this cell is told, which is in
+ * the screen's pixels: a pixel of the gradient is a pixel of the glass,
+ * and the cell says how many of them the screen has to a point. When the
+ * window was resized the surface's size comes as a GPU_SURFACE, at any
+ * time: this cell keeps it, and before its next frame says it,
  * configures the surface anew at that size with the recorded command,
- * its size rewritten, and waits for one more tick. The shader draws by
+ * its size rewritten, and asks for a tick again. The shader draws by
  * the pixel, so a larger surface shows more of the gradient and not a
- * larger one.
+ * larger one, and a screen of two pixels to a point shows its bands at
+ * half the size in points.
  *
  * The same frame says when the display sleeps, as when the window is
  * minimized or wholly covered: this cell says so, draws nothing and asks
@@ -201,7 +209,7 @@ static uint32_t frame_size;
  * answer to GPU_OPEN or in a GPU_SURFACE. */
 static _Alignas(8) uint8_t once[sizeof make_once];
 static struct gpu_surface surface, told;
-static uint64_t           done, resizes, sleeps;
+static uint64_t           done, resizes, sleeps, without;
 
 static void put_u64(uint64_t v) {
     char     out[20];
@@ -296,8 +304,8 @@ static uint16_t take_frame(void) {
                     fail("a GPU_SURFACE that is not one");
                 }
                 memcpy(&told, frame, sizeof told);
-                if (told.width == 0 || told.height == 0) {
-                    fail("a surface of no size");
+                if (told.width == 0 || told.height == 0 || told.scale == 0) {
+                    fail("a surface of no size or no scale");
                 }
             }
             return f.kind;
@@ -347,11 +355,20 @@ static int take_size(void) {
     return other;
 }
 
-static void say_size(void) {
-    SAY("gpugradient: the surface is now ");
+/* The surface's size, and how many of its pixels the screen has to a
+ * point. */
+static void put_size(void) {
     put_u64(surface.width);
     SAY("x");
     put_u64(surface.height);
+    SAY(" pixels, ");
+    put_u64(surface.scale);
+    SAY(" to a point");
+}
+
+static void say_size(void) {
+    SAY("gpugradient: the surface is now ");
+    put_size();
     SAY("\n");
 }
 
@@ -377,12 +394,12 @@ static void sleep_out(void) {
     SAY("gpugradient: the display is awake\n");
 }
 
-/* Asks for the next tick and waits for it: its count. On the way come the
+/* Asks for the next tick and waits for it. On the way come the
  * answers that a submit's work is done, each a GPU_WIRE, which say
  * nothing this cell acts on, and what the surface is now. When the
  * display went to sleep the tick does not come: the sleep is waited out
  * and the tick asked for again. */
-static uint64_t next_tick(void) {
+static struct gpu_vsync next_tick(void) {
     for (;;) { /* Bound: a tick comes, once the display is awake */
         send_frame(GPU_VSYNC, NULL, 0);
         while (!asleep()) { /* Bound: a tick, or the display's sleep */
@@ -393,7 +410,7 @@ static uint64_t next_tick(void) {
                     fail("a tick that is not one");
                 }
                 memcpy(&v, frame, sizeof v);
-                return v.tick;
+                return v;
             }
             if (kind == GPU_WIRE) {
                 done++;
@@ -402,6 +419,29 @@ static uint64_t next_tick(void) {
             }
         }
         sleep_out();
+    }
+}
+
+/* The tick to draw a frame at: the first that says a drawable is there,
+ * its count. A tick that says none is counted and the next asked for.
+ * When the window was resized, the surface is configured anew at the
+ * first tick, and the tick to draw at is one asked for after that: the
+ * drawable it says is of the new size (cell/gpu.h, struct gpu_vsync).
+ * Once: a size told meanwhile is the next frame's. */
+static uint64_t tick_to_draw(void) {
+    int configured = 0;
+    for (;;) { /* Bound: a drawable comes, or vzrun's clock ends the run */
+        struct gpu_vsync v = next_tick();
+        if (!configured && take_size()) {
+            send_frame(GPU_WIRE, once + ONCE_CONFIGURE, sizeof once - ONCE_CONFIGURE);
+            say_size();
+            resizes++;
+            configured = 1;
+        } else if ((v.flags & GPU_VSYNC_DRAWABLE) != 0) {
+            return v.tick;
+        } else {
+            without++;
+        }
     }
 }
 
@@ -426,11 +466,12 @@ void cell_main(const struct sys_boot_info* boot) {
     if (surface.width == 0) {
         fail("no surface: run with display=1, and with no other cell that has it");
     }
+    if (surface.height == 0 || surface.scale == 0) {
+        fail("a surface of no size or no scale");
+    }
     told = surface;
     SAY("gpugradient: the surface is ");
-    put_u64(surface.width);
-    SAY("x");
-    put_u64(surface.height);
+    put_size();
     SAY(", a tick every ");
     put_u64(surface.period_ns);
     SAY(" ns\n");
@@ -447,6 +488,10 @@ void cell_main(const struct sys_boot_info* boot) {
     SAY("gpugradient: an adapter, a device, a shader from WGSL, a pipeline, the surface "
         "configured\n");
 
+    /* The first frame's tick, and then a frame and the tick after it, at
+     * which the next is drawn: the last frame's tick is waited for too,
+     * and with it this cell's last note to the GPU's cell is sent. */
+    (void)tick_to_draw();
     uint64_t first = 0, last = 0, t0 = cell_ticks();
     uint32_t gaps = 0, longest = 0, where[8];
     memcpy(draw, one_frame, sizeof draw);
@@ -457,21 +502,8 @@ void cell_main(const struct sys_boot_info* boot) {
             memcpy(draw + frame_generation[i], &k, sizeof k);
         }
         memcpy(draw + FRAME_FUTURE, &future, sizeof future);
-        if (asleep()) { /* told so while this cell waited for an answer */
-            sleep_out();
-        }
         send_frame(GPU_WIRE, draw, sizeof draw);
-        uint64_t tick = next_tick();
-        if (take_size()) {
-            /* The window was resized: the surface configured anew, and a
-             * tick before the next frame, since the drawable that comes
-             * with it is of the new size (docs/m7.md 6). Once: a size told
-             * meanwhile is the next frame's. */
-            send_frame(GPU_WIRE, once + ONCE_CONFIGURE, sizeof once - ONCE_CONFIGURE);
-            say_size();
-            resizes++;
-            tick = next_tick();
-        }
+        uint64_t tick = tick_to_draw();
         first = k == 0 ? tick : first;
         if (k != 0 && tick - last > 1) { /* ticks went by between two frames */
             if (gaps < 8) {
@@ -509,7 +541,9 @@ void cell_main(const struct sys_boot_info* boot) {
         SAY(" ");
         put_u64(where[i]);
     }
-    SAY("\n");
+    SAY("; ");
+    put_u64(without);
+    SAY(" ticks said no drawable, and nothing was drawn at them\n");
     SAY("gpugradient: ok\n");
     cell_exit(0);
 }

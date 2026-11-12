@@ -27,7 +27,7 @@ static_assert(GARDEN_DAWN_VERSION == GPU_DAWN,
 #include <memory>
 #include <vector>
 
-#include <unistd.h>
+#include <os/lock.h>
 
 #include <CoreFoundation/CoreFoundation.h>
 
@@ -322,14 +322,16 @@ Stream*                 gStreams = nullptr; // GPU_STREAMS_MAX of them, from the
 
 // The window's surface (garden_gpu_display): the layer and what Swift said
 // of it, the surface Dawn made of it at the first stream that asked, and
-// the stream that has it, or 0.
-void*       gLayer = nullptr;
-uint64_t    gSize; // the surface's width and height in one word: the main thread writes it, the ring's reads
-uint32_t    gAsleep; // 1 while the window is not shown: written and read as gSize is
-uint32_t    gPeriod;
-void        (*gShown)(int) = nullptr;
-WGPUSurface gSurface = nullptr;
-uint32_t    gSurfaceOwner = 0;
+// the stream that has it, or 0. gSaid is the surface as Swift last said
+// it, its size, the screen's scale and period and whether the display
+// sleeps: vzrun's main thread writes it and the ring's reads it, under
+// gSaidLock, so that a size is read with the scale it was said with.
+void*              gLayer = nullptr;
+os_unfair_lock     gSaidLock = OS_UNFAIR_LOCK_INIT;
+struct gpu_surface gSaid;
+void               (*gShown)(int) = nullptr;
+WGPUSurface        gSurface = nullptr;
+uint32_t           gSurfaceOwner = 0;
 
 // The surface's drawables (docs/m7.md 6). Dawn's own way to a surface's
 // texture asks the layer for its next drawable and waits when none is
@@ -342,23 +344,24 @@ uint32_t    gSurfaceOwner = 0;
 // the server gives the client an error texture, its frame is refused by
 // Dawn, and nobody on this thread waited.
 //
-// gNext is the drawable handed over for the next frame, exchanged, never
-// read in place. gCurrent is the one the frame under way is drawn on,
-// kept from the texture's making to the present, since Dawn asks for a
-// drawable again each time the client asks for the same frame's texture.
-// Both are retained while they are here. gConfigured says that the stream
-// that has the surface has configured it: a drawable is asked of the
-// layer only then, and gWanted is called when one may be wanted, which is
-// after a configure, when a frame's texture is made, of the one that
-// waited or of none, and after a present.
+// gNext is the drawable handed over for the next frame. The thread that
+// hands over puts one there only when there is none, and only the ring's
+// thread takes one out: so the ring's thread may look at the one that
+// waits without taking it, which a tick's answer does
+// (garden_gpu_drawable_ready). gCurrent is the one the frame under way is
+// drawn on, kept from the texture's making to the present, since Dawn asks
+// for a drawable again each time the client asks for the same frame's
+// texture. Both are retained while they are here. gConfigured says that
+// the stream that has the surface has configured it: a drawable is asked
+// of the layer only then, and gWanted is called when one may be wanted,
+// which is after a configure, when a frame's texture is made, of the one
+// that waited or of none, when a tick is told with none, and after a
+// present.
 //
-// The first drawable comes a moment after a stream has configured the
-// surface. A frame that comes before it waits for it, once for a stream
-// and for FIRST_DRAWABLE_NS at most, so that a client that configures and
-// draws at once has its frame shown. Once, and not once for a
-// configuration: a client configures as often as it likes, and each wait
-// is on the thread every stream is served on. After a configure a client
-// waits for a tick before it draws, as for any frame.
+// Nothing here waits for a drawable. The first comes a moment after a
+// stream has configured the surface, and a client knows that it is there
+// as it knows of any: by a tick that says so (cell/gpu.h,
+// GPU_VSYNC_DRAWABLE).
 extern "C" void wgpuSurfaceGetCurrentTextureWithMtlDrawable(WGPUSurface surface,
                                                             WGPUSurfaceTexture* surfaceTexture,
                                                             void* mtlDrawable);
@@ -372,8 +375,6 @@ void*         gNext = nullptr;
 void*         gCurrent = nullptr;
 uint32_t      gConfigured;
 void          (*gWanted)(void) = nullptr;
-bool          gWaited; // a frame of the stream that has the surface has waited for a drawable
-#define FIRST_DRAWABLE_NS 50000000ull
 DawnProcTable gProcs; // Dawn native's, with the surface's four calls replaced
 // What the stream that has the surface did with it, said when it ends:
 // drawables handed over, frames begun on one, and frames asked for with
@@ -395,28 +396,34 @@ void release(void** drawable) {
     }
 }
 
+// On the ring's thread: does a drawable wait for the next frame that is
+// one of the layer as it is configured now? One made before the client
+// configured the surface anew is of another size, format or use than Dawn
+// now takes it for: it is released. Whoever asks says that one is wanted
+// when the answer is no.
+bool next_fits() {
+    void* d = __atomic_load_n(&gNext, __ATOMIC_SEQ_CST);
+    if (d == nullptr) {
+        return false;
+    }
+    if (garden_drawable_fits(gLayer, d)) {
+        return true;
+    }
+    release(&gNext);
+    return false;
+}
+
 void surface_texture(WGPUSurface surface, WGPUSurfaceTexture* out) {
     if (surface != gSurface) { // no stream has another: the wire makes none
         dawn::native::GetProcs().surfaceGetCurrentTexture(surface, out);
         return;
     }
     if (gCurrent == nullptr) {
-        auto t0 = std::chrono::steady_clock::now();
-        while (!gWaited && __atomic_load_n(&gNext, __ATOMIC_SEQ_CST) == nullptr
-               && ms_since(t0) * 1e6 < FIRST_DRAWABLE_NS) {
-            usleep(200); // Bound: FIRST_DRAWABLE_NS, once for a stream
+        if (next_fits()) {
+            gCurrent = __atomic_exchange_n(&gNext, nullptr, __ATOMIC_SEQ_CST);
         }
-        gWaited = true;
-        // A drawable made before the client configured the surface anew is
-        // of another size or format than Dawn now takes it for: not used.
-        void* d = __atomic_exchange_n(&gNext, nullptr, __ATOMIC_SEQ_CST);
-        if (d != nullptr && !garden_drawable_fits(gLayer, d)) {
-            CFRelease(d);
-            d = nullptr;
-        }
-        gCurrent = d;
-        gDrawn += d != nullptr;
-        gRefused += d == nullptr;
+        gDrawn += gCurrent != nullptr;
+        gRefused += gCurrent == nullptr;
         want_drawable(); // the next frame's, asked for while this one is drawn
     }
     if (gCurrent == nullptr) {
@@ -513,7 +520,6 @@ const DawnProcTable* selftest_surface(void* layer, WGPUSurface surface) {
     use_surface_calls();
     gLayer = layer;
     gSurface = surface;
-    gWaited = true; // nothing hands a drawable over while this thread waits
     return &gProcs;
 }
 
@@ -534,7 +540,6 @@ bool selftest_surface_done() {
     forget_drawables();
     gSurface = nullptr;
     gLayer = nullptr;
-    gWaited = false;
     gDrawn = gRefused = 0;
     __atomic_store_n(&gHanded, 0, __ATOMIC_SEQ_CST);
     return ok;
@@ -551,21 +556,44 @@ int garden_gpu_drawable_state(void) {
 
 void garden_gpu_drawable(void* drawable) {
     (void)__atomic_add_fetch(&gHanded, 1, __ATOMIC_SEQ_CST);
-    void* old = __atomic_exchange_n(&gNext, drawable, __ATOMIC_SEQ_CST);
-    if (old != nullptr) {
-        CFRelease(old);
+    // Put where there is none, and never in the place of one that waits,
+    // which the ring's thread may be looking at (next_fits).
+    void* none = nullptr;
+    if (!__atomic_compare_exchange_n(&gNext, &none, drawable, false, __ATOMIC_SEQ_CST,
+                                     __ATOMIC_SEQ_CST)) {
+        CFRelease(drawable);
     }
+}
+
+int garden_gpu_drawable_ready(uint32_t stream) {
+    if (stream == 0 || stream != gSurfaceOwner
+        || __atomic_load_n(&gConfigured, __ATOMIC_SEQ_CST) == 0) {
+        return 0;
+    }
+    // The frame under way has its drawable, and its texture asked for
+    // again is the same one; else the next frame's is the one that waits.
+    if (gCurrent != nullptr || next_fits()) {
+        return 1;
+    }
+    // None: the layer is asked again. It may have answered the last ask
+    // with none, and a client that draws only at a tick that says a
+    // drawable gives no other cause to ask: no frame's texture, no
+    // present. At most once for each tick told, and the thread that asks
+    // takes one ask at a time.
+    want_drawable();
+    return 0;
 }
 
 void garden_gpu_display(void* layer,
                         uint32_t width,
                         uint32_t height,
+                        uint32_t scale,
                         uint32_t period_ns,
                         void (*shown)(int),
                         void (*wanted)(void)) {
     gLayer = layer;
-    garden_gpu_surface_size(width, height);
-    gPeriod = period_ns;
+    gSaid.period_ns = period_ns; // before the ring is served: nobody reads yet
+    garden_gpu_surface_size(width, height, scale);
     gShown = shown;
     gWanted = wanted;
 }
@@ -577,8 +605,8 @@ int garden_gpu_open(uint32_t stream,
                     uint32_t surface_generation,
                     garden_gpu_emit emit,
                     void* ctx,
-                    uint32_t surface[4]) {
-    surface[0] = surface[1] = surface[2] = surface[3] = 0;
+                    struct gpu_surface* surface) {
+    *surface = {};
     if (gInstance == nullptr) {
         auto t0 = std::chrono::steady_clock::now();
         auto instance = std::make_unique<dawn::native::Instance>();
@@ -628,7 +656,6 @@ int garden_gpu_open(uint32_t stream,
             return GPU_GONE_WIRE;
         }
         gSurfaceOwner = stream;
-        gWaited = false;
         gDrawn = gRefused = 0;
         __atomic_store_n(&gHanded, 0, __ATOMIC_SEQ_CST); // the stream's own, from here
         (void)garden_gpu_surface_now(surface);
@@ -641,20 +668,24 @@ uint32_t garden_gpu_surface_stream(void) {
     return gSurfaceOwner;
 }
 
-void garden_gpu_surface_size(uint32_t width, uint32_t height) {
-    __atomic_store_n(&gSize, static_cast<uint64_t>(width) << 32 | height, __ATOMIC_SEQ_CST);
+void garden_gpu_surface_size(uint32_t width, uint32_t height, uint32_t scale) {
+    os_unfair_lock_lock(&gSaidLock);
+    gSaid.width = width;
+    gSaid.height = height;
+    gSaid.scale = scale;
+    os_unfair_lock_unlock(&gSaidLock);
 }
 
 void garden_gpu_surface_asleep(int asleep) {
-    __atomic_store_n(&gAsleep, asleep != 0 ? 1u : 0u, __ATOMIC_SEQ_CST);
+    os_unfair_lock_lock(&gSaidLock);
+    gSaid.flags = asleep != 0 ? GPU_SURFACE_ASLEEP : 0;
+    os_unfair_lock_unlock(&gSaidLock);
 }
 
-uint32_t garden_gpu_surface_now(uint32_t surface[4]) {
-    uint64_t size = __atomic_load_n(&gSize, __ATOMIC_SEQ_CST);
-    surface[0] = static_cast<uint32_t>(size >> 32);
-    surface[1] = static_cast<uint32_t>(size);
-    surface[2] = gPeriod;
-    surface[3] = __atomic_load_n(&gAsleep, __ATOMIC_SEQ_CST);
+uint32_t garden_gpu_surface_now(struct gpu_surface* surface) {
+    os_unfair_lock_lock(&gSaidLock);
+    *surface = gSaid;
+    os_unfair_lock_unlock(&gSaidLock);
     return gSurfaceOwner;
 }
 

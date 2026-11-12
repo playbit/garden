@@ -43,7 +43,7 @@
 #include <stdint.h>
 
 #define GPU_MAGIC   0x55504747u /* "GGPU" */
-#define GPU_VERSION 6u          /* of this file's layout and frames */
+#define GPU_VERSION 7u          /* of this file's layout and frames */
 /* The Dawn that vzrun links, chromium/<this>: the layouts of the wire's
  * commands are that version's, so a client written against another has to
  * refuse (docs/m7.md 2, 5). deps/dawn/build.sh pins the same number, and
@@ -114,30 +114,31 @@ struct gpu_frame {
  * vzrun may have ended it while the frame was on its way. */
 #define GPU_CLOSE 3
 /* To vzrun, no payload: tell this stream at the screen's next tick. To
- * the cell, at that tick, with a struct gpu_vsync. One answer however
- * often it was asked before the tick, so that a screen nobody draws on
- * wakes nobody. Without a screen there is no tick: the stream ends,
- * GPU_GONE with GPU_GONE_NO_SERVICE. */
+ * the cell, at that tick, with a struct gpu_vsync: the tick's count, and
+ * whether a drawable is there for the frame the stream draws next. One
+ * answer however often it was asked before the tick, so that a screen
+ * nobody draws on wakes nobody. Without a screen there is no tick: the
+ * stream ends, GPU_GONE with GPU_GONE_NO_SERVICE. */
 #define GPU_VSYNC 4
 /* To the cell: vzrun ended the stream, or with stream 0 the ring's use.
  * The payload is a struct gpu_gone. */
 #define GPU_GONE 5
 /* To the cell, for the stream that has the surface: the surface's size
- * changed, as when the person resized the window, or the display went to
- * sleep or woke. The payload is a struct
- * gpu_surface, the surface as it is now: a width and a height that are
- * not 0, and the period the answer to GPU_OPEN had. It comes at any time
- * after that answer, also before the client has configured the surface
- * at all. The stream's client configures the surface anew at a size that
- * is another than it has, and waits for a tick before it draws, as after
- * any configure; until it has, its frames are scaled to the window. A
- * frame that says the size the client has says only whether the display
- * sleeps. A configure loses the frames
- * that were on their way to the screen, so the frame is sent when the
- * size has stayed as it is for a moment, a tenth of a second in vzrun,
- * and says what the size is then: of sizes that follow one another
- * faster, as in a window that is being dragged, only the last is said,
- * and one may be said that the client already has. */
+ * changed, as when the person resized the window or moved it to a screen
+ * of another scale, or the display went to sleep or woke. The payload is
+ * a struct gpu_surface, the surface as it is now: a width, a height and
+ * a scale that are not 0, and the period the answer to GPU_OPEN had. It
+ * comes at any time after that answer, also before the client has
+ * configured the surface at all. The stream's client configures the
+ * surface anew at a size that is another than it has, and asks for a
+ * tick and waits for it before it draws, as after any configure; until
+ * it has, its frames are scaled to the window. A frame that says the
+ * size the client has says only whether the display sleeps. A configure
+ * loses the frames that were on their way to the screen, so the frame is
+ * sent when the size has stayed as it is for a moment, a tenth of a
+ * second in vzrun, and says what the size is then: of sizes that follow
+ * one another faster, as in a window that is being dragged, only the
+ * last is said, and one may be said that the client already has. */
 #define GPU_SURFACE 6
 
 /* The handles the stream's client reserved for the objects both sides
@@ -152,12 +153,31 @@ struct gpu_open {
 };
 
 /* The surface a stream was given under the handle it named: the window's,
- * which one stream has at a time, the first that asks. Its size in
- * pixels, which is the window's and changes with it (GPU_SURFACE), the
- * screen's period, the time from tick to tick, and its flags, of which
- * there is one, that the display sleeps. All zero
+ * which one stream has at a time, the first that asks. Its size, the
+ * screen's scale, the screen's period, the time from tick to tick, and
+ * its flags, of which there is one, that the display sleeps. All zero
  * when the stream asked for none, when there is no window, or when
  * another stream has it: the handle then names nothing.
+ *
+ * width and height are in the screen's own pixels: the pixels of the
+ * glass that the window's picture covers, which change with the window
+ * (GPU_SURFACE). A surface configured at that size is shown as it is, a
+ * pixel of the client's on a pixel of the screen. A client may configure
+ * the surface at any other size, and its frames are then scaled to the
+ * window by the host, how is the host's business: a client that wants a
+ * pixel of its picture to be a whole number of the screen's, the same
+ * for every pixel, configures at the size it is told and draws its
+ * picture at that number itself.
+ *
+ * scale is how many of those pixels the host's own unit of length takes,
+ * along each axis: a whole number, 1 or more. On a Mac the unit is the
+ * point, in which macOS sizes its windows and their text: 2 pixels on a
+ * MacBook's display, 1 on a screen of a hundred pixels an inch. A client
+ * that draws scale pixels to a unit of its own has its picture the size
+ * the host's programs have theirs. The surface's size in points is not
+ * said: it is width and height divided by scale, which they need not be
+ * multiples of, and a surface configured at that has a quarter of the
+ * pixels to fill on a screen of scale 2, each scaled by the host.
  *
  * The display sleeps while nothing of the surface is shown. On the Mac
  * that is what vzrun's window says of itself: it is minimized, ordered
@@ -181,18 +201,49 @@ struct gpu_open {
  * client ignores them. */
 #define GPU_SURFACE_ASLEEP 1u /* the display sleeps */
 struct gpu_surface {
-    uint32_t width;
+    uint32_t width; /* in the screen's pixels, as height is */
     uint32_t height;
     uint32_t period_ns;
     uint32_t flags; /* GPU_SURFACE_* */
+    uint32_t scale; /* the screen's pixels to the host's unit of length, a point on a Mac */
 };
 
-/* A tick of the screen: the screen's refreshes since vzrun started
- * counting, so that a client sees how many went by between two ticks it
- * asked for. The number never goes back and grows by one or more from a
- * tick to the next. */
+/* A tick of the screen. tick is the screen's refreshes since vzrun
+ * started counting, so that a client sees how many went by between two
+ * ticks it asked for: the number never goes back and grows by one or
+ * more from a tick to the next.
+ *
+ * flags has GPU_VSYNC_DRAWABLE when a drawable is there for the frame
+ * the stream draws next: the stream has the surface, has configured it,
+ * and the texture it next asks the surface for is one. Without the flag
+ * there is none: a frame drawn now is given an error texture and Dawn
+ * refuses it, with an error each for the texture's view, the pass's
+ * command buffer and the present. So a client that draws on the surface
+ * draws when a tick has the flag, and at a tick without it draws nothing
+ * and asks for a tick again. For the stream that has the surface,
+ * configured, vzrun says a tick when the drawable is there. It says one
+ * without in two cases: when no drawable has come by the second refresh
+ * after, so that a host that hands out none leaves no client waiting (a
+ * window that is being resized is such a host for a moment); and at
+ * once, when the drawable that came is of a configuration the surface
+ * no longer has, as one asked for before a configure and handed over
+ * after it, which vzrun lets go as it says the tick. A stream that has
+ * no surface, or has not configured it, is told the screen's refreshes
+ * and never the flag.
+ *
+ * The flag says what is so as vzrun says the tick, having served every
+ * frame of the client's that had reached it. It holds for the client's
+ * next frame, unless the client configures the surface before it, which
+ * takes the drawable away with the configuration it was of. So after a
+ * configure a client asks for a tick: one it had asked for before may
+ * have been said before the configure was served, and says nothing of
+ * the surface as it is configured now. The other bits of flags are 0,
+ * and a client ignores them. */
+#define GPU_VSYNC_DRAWABLE 1u /* a drawable is there for the stream's next frame */
 struct gpu_vsync {
     uint64_t tick;
+    uint32_t flags; /* GPU_VSYNC_* */
+    uint32_t pad;
 };
 
 struct gpu_gone {
@@ -422,8 +473,8 @@ struct gpu_note {
 
 _Static_assert(sizeof(struct gpu_queue) == 192, "three cache lines");
 _Static_assert(sizeof(struct gpu_open) == 16, "two handles");
-_Static_assert(sizeof(struct gpu_surface) == 16, "a size, a period and padding");
-_Static_assert(sizeof(struct gpu_vsync) == 8, "a count");
+_Static_assert(sizeof(struct gpu_surface) == 20, "a size, a period, flags and a scale");
+_Static_assert(sizeof(struct gpu_vsync) == 16, "a count, flags and padding");
 _Static_assert(sizeof(struct gpu_note) == 16, "four words");
 _Static_assert(
     GPU_NOTE_TAIL <= GPU_QUEUE - 8 - GPU_FRAME_MAX,

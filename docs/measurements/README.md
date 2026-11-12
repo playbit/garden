@@ -93,9 +93,11 @@ is over boots. The entry has the method and the spread.
 | **The GPU ring** | | | |
 | a round trip, both sides awake | 273 to 278 ns, no exit | 2026-11-10 | [m7-b1-surface-size](m7-b1-surface-size.md) |
 | a client's request and its answer through the `gpu` cell | 131 to 138 µs | 2026-11-10 | [m7-a1-gpu-cell](m7-a1-gpu-cell.md) |
-| frames a second on the window's WebGPU surface, a 120 Hz screen | 119 to 120 in a window, with 0 to 2 refreshes in 1,200 without a frame; 117 to 119 fullscreen, with 2 to 23 | 2026-11-11 | [m7-b1-surface-size](m7-b1-surface-size.md) |
+| frames a second on the window's WebGPU surface, the MacBook's display at 120 Hz, the surface at the screen's pixels | 119 to 120 in a window, with 0 to 2 refreshes in 1,200 without a frame | 2026-11-11 | [m7-b1-tick-drawable](m7-b1-tick-drawable.md) |
+| the same fullscreen, the surface at its size in points | 117 to 119, with 2 to 23 refreshes in 1,200 without a frame | 2026-11-11 | [m7-b1-surface-size](m7-b1-surface-size.md) |
 | a client's request and its answer beside a client that presents as fast as it can | 108 to 113 µs, 109 to 143 alone | 2026-11-10 | [m7-b1-latency](m7-b1-latency.md) |
-| Dawn's present to the glass on the window's surface, the MacBook's display at 120 Hz | 20.6 to 23.4 ms in a window; 6.9 to 7.1 ms fullscreen, nobody at the Mac | 2026-11-11 | [m7-b1-surface-size](m7-b1-surface-size.md) |
+| Dawn's present to the glass on the window's surface, the MacBook's display at 120 Hz, the surface at the screen's pixels | 23.3 to 23.5 ms in a window | 2026-11-11 | [m7-b1-tick-drawable](m7-b1-tick-drawable.md) |
+| the same fullscreen, the surface at its size in points, nobody at the Mac | 6.9 to 7.1 ms | 2026-11-11 | [m7-b1-surface-size](m7-b1-surface-size.md) |
 | the same in a window with presents that do not wait for the screen | 8.1 to 8.2 ms | 2026-11-10 | [m7-b1-latency](m7-b1-latency.md) |
 | a tick of the screen to its `GPU_VSYNC` on the ring | 12 to 13 µs | 2026-11-10 | [m7-b1-surface](m7-b1-surface.md) |
 | **The app language** | | | |

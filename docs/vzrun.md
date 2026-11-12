@@ -237,9 +237,22 @@ sequenceDiagram
   a window on a screen of two pixels a point.
 - **The surface is the window's size and its stream is told.** The
   surface's view (section 8) is over all of the window, whatever its
-  shape, and the surface is that view's size in points. When the size
-  changes and has stayed for a tenth of a second
-  (`SurfaceView.settle`), the view stores it for a stream that takes
+  shape, and the surface is that view's size in the pixels of the
+  screen the window is on (`SurfaceView.pixels`): its size in points
+  times the window's backing scale, which is also told, as the
+  screen's pixels to a point, 1 or 2 on a Mac. The layer shows a
+  drawable of that size as it is and scales one of any other size to
+  the view, so the stream chooses how many pixels it fills
+  (`struct gpu_surface` in cell/gpu.h). The view sets its layer's
+  `contentsScale` to the window's scale, which AppKit leaves at 1 for
+  a layer the view makes itself: at 1 Core Animation takes a drawable
+  of the surface's size for a picture of twice the view's size, scaled
+  to half, which comes to the same pixels and lost more ticks on a
+  Studio Display (docs/measurements/m7-b1-tick-drawable.md). When the size or the scale
+  changes, by a resize, fullscreen or a move to a screen of another
+  scale (`setFrameSize`, `viewDidChangeBackingProperties`), and has
+  stayed for a tenth of a second
+  (`SurfaceView.settle`), the view stores both for a stream that takes
   the surface from then on and tells the ring (`gpuring_surface_news`),
   whose thread tells the stream that has the surface, which configures
   it anew (docs/m7.md 6; `GPU_SURFACE` in cell/gpu.h). Not at every
@@ -265,7 +278,8 @@ sequenceDiagram
   moves are not reported, and a drag that leaves the picture stays at
   its edge. `sv` scales the records to the Display's mode either way
   (section 2): for a stream on a surface of another size, they are
-  that mode's pixels and not the surface's (docs/m7.md 6).
+  that mode's pixels and not the surface's, which are the screen's
+  (docs/m7.md 6).
 - `fullscreen=1`, which `run.sh` passes, asks for fullscreen when the
   application's run loop first turns and starts the VM when the window
   is fullscreen, so that all of a run is shown so. Not before the run
@@ -454,8 +468,8 @@ The design and the numbers are in docs/m7.md section 2.
   a third view, between the frame view and the event view: a
   `CAMetalLayer` that Dawn owns, hidden until a stream of the ring
   takes the surface (docs/m7.md 6) and again when that stream ends.
-  `vzrun` draws nothing on it. The surface is the view's size, which
-  is the window's (section 3). The view's layer is made before the ring
+  `vzrun` draws nothing on it. The surface is the view's size in the
+  screen's pixels, which is the window's (section 3). The view's layer is made before the ring
   is served and the view with the window; Dawn says on the ring's
   thread when the surface is taken or free, and the view is shown or
   hidden on the main queue.
@@ -481,7 +495,12 @@ The design and the numbers are in docs/m7.md section 2.
   is said when a drawable is there for the frame it will draw, at the
   refresh or at the hand-over, and without one after two refreshes;
   the ring keeps that count beside the screen's and tells each stream
-  by its own, so that the other streams' ticks do not wait with it. The ring's thread is woken through a pipe of its own whose
+  by its own, so that the other streams' ticks do not wait with it.
+  Whether a drawable is there is said in the tick
+  (`GPU_VSYNC_DRAWABLE`), and looked at by the ring's thread as it
+  tells the stream (`garden_gpu_drawable_ready`), after every frame of
+  the cell's it has served: the main thread's look decides only when
+  a tick is said. The ring's thread is woken through a pipe of its own whose
   write never blocks. A window on no display is documented to get no
   calls, and a minimized window is that case: a stream that waits for
   a tick waits with it.
@@ -495,10 +514,11 @@ The design and the numbers are in docs/m7.md section 2.
   through its table of calls with four of the surface's replaced
   (tools/vzrun/dawn.cc): the texture of a frame is made of the drawable
   handed over, by the call deps/dawn's patch adds, after a check in
-  Swift that the drawable is of the layer as configured now; a frame
-  asked for with no drawable there gets none, and nothing on the ring's
-  thread waits for the screen but the first frame of the stream that
-  has the surface, for 50 ms at most. The self-test's surface job goes
+  Swift that the drawable is of the layer as configured now, which a
+  tick's telling makes as well; a drawable that waits is taken by the
+  ring's thread alone, and one handed over while it waits is released.
+  A frame asked for with no drawable there gets none, and nothing on
+  the ring's thread waits for the screen. The self-test's surface job goes
   the same way, through the same four calls: it asks its layer for a
   drawable before each turn and hands that over, and it fails when a
   frame found none.
