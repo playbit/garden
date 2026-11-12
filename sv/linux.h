@@ -13,6 +13,7 @@
 #define LINUX_NR_epoll_create1          20
 #define LINUX_NR_epoll_ctl              21
 #define LINUX_NR_epoll_pwait            22
+#define LINUX_NR_dup3                   24
 #define LINUX_NR_ioctl                  29
 #define LINUX_NR_mount                  40
 #define LINUX_NR_openat                 56
@@ -92,6 +93,7 @@
 #define LINUX_SA_RESTART      0x10000000 /* <asm-generic/signal.h>: syscalls resume */
 #define LINUX_EINTR           4          /* <asm-generic/errno-base.h> */
 #define LINUX_ENOEXEC         8          /* <asm-generic/errno-base.h> */
+#define LINUX_EBADF           9          /* <asm-generic/errno-base.h> */
 #define LINUX_EFAULT          14         /* <asm-generic/errno-base.h> */
 #define LINUX_EBUSY           16         /* <asm-generic/errno-base.h>: mounted already */
 #define LINUX_ENOSYS          38         /* <asm-generic/errno.h> */
@@ -192,6 +194,12 @@ static inline int64_t linux_openat_create(const char* path, int64_t mode) {
 
 static inline int64_t linux_close(int64_t fd) {
     return linux_call6(LINUX_NR_close, fd, 0, 0, 0, 0, 0);
+}
+
+/* dup3(2): newfd made a second descriptor of oldfd's file, closing what it
+ * was; newfd, or -EBADF when it is at or past the limit of descriptors. */
+static inline int64_t linux_dup3(int64_t oldfd, int64_t newfd, int64_t flags) {
+    return linux_call6(LINUX_NR_dup3, oldfd, newfd, flags, 0, 0, 0);
 }
 
 static inline int64_t linux_lseek(int64_t fd, int64_t offset, int32_t whence) {

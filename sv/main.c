@@ -766,6 +766,8 @@ _Static_assert(SV_LINE_IMAGES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in the 
  * its timers, the display, eight input devices, a script, three ports,
  * the time's, /proc/meminfo and /proc/self/pagemap, and the two or three
  * a file read holds for a moment. Never below SV_LINE_IMAGES_MAX, what a line may boot.
+ * The kernel's table of those descriptors sv has grown once, at startup
+ * (descriptors_table), so that no start waits for it.
  * cells=<n> on sv's line sets the limit instead, from the slots the line
  * boots (its images, or init's and the seven below it) to
  * SYS_CELL_INDEX_LIMIT: for a test that wants a tree to stop at a number.
@@ -805,11 +807,77 @@ static uint64_t descriptors_raise(void) {
     return now.cur; /* as it was */
 }
 
-/* The limit from the machine: what the descriptors allow, no more than
- * every index and no less than a line's. *from says which of the three
- * it is, for the line at startup. */
-static uint32_t cells_limit_machine(const char** from) {
-    uint64_t fds = descriptors_raise();
+/* The kernel's table of sv's descriptors, grown here, once, to hold what
+ * a run may come to, while sv is one thread: before any slot's thread and
+ * the flush thread (sv_main). The kernel keeps a process's descriptors in
+ * a table of 64 that it doubles when a descriptor past its end is asked
+ * for, and where the table is shared between threads it waits for an RCU
+ * grace period before it does (Linux 7.3.3, fs/file.c: expand_files;
+ * expand_fdtable, the synchronize_rcu under "files->count > 1";
+ * alloc_fdtable, roundup_pow_of_two). For sv that was a start of 9 to
+ * 36 ms where another takes 2 or 3, under sv's lock, at each cell whose
+ * vCPU was descriptor 64, 128, 256, 512 or 1,024: the wait is in
+ * KVM_CREATE_VCPU, which opens it (docs/measurements/descriptor-table.md).
+ * One thread waits for nothing, and a table is never made smaller: a
+ * descriptor duplicated onto the highest number and closed leaves the
+ * table that holds it (dup3(2); fs/file.c, ksys_dup3, which calls
+ * expand_files).
+ *
+ * The highest number is the machine's memory to say, as the number of
+ * cells is. A table is 8.25 bytes a descriptor, the file's pointer and
+ * two bits, with a bit more for each 64, and a power of two of them: for
+ * every index, 262,208 descriptors, it is 524,288 and 4.25 MiB of the
+ * kernel's, measured, eight cells that wait. So it is sized for the slots
+ * the machine could come to: its room now, before any cell, over
+ * SV_SLOT_LEAST, 128 KiB, which is less than a slot's part of sv's own
+ * table, 142 KiB, and a quarter of what a slot holds of the machine for
+ * the run once a cell has been in it, about 0.5 MiB ("The cells' limit"
+ * above); and no more than the limit of slots, nor than the descriptors
+ * sv may open (fds, descriptors_raise's). On 2,048 MiB that is about
+ * 14,300 slots and a table of 32,768, 256 KiB, on a machine whose room
+ * is 3,300 cells that wait, by its size over 0.55 MiB. A run that came
+ * past it all the same would have its table grown by the kernel as
+ * before, with the wait: slower once, and nothing else.
+ *
+ * At every startup, a restart's too: an execve keeps the table or makes
+ * one that fits the descriptors open across it (kernel/fork.c,
+ * unshare_files; fs/file.c, dup_fd), and the life after it is one thread
+ * again. Before any cell: nothing is open at SV_FDS_OWN or above then, so
+ * the number duplicated onto is nobody's, which the close before it
+ * checks, since dup3 would close a descriptor that was there. And before
+ * any slot: a slot in use has a thread or is about to (sv_main,
+ * slot_thread), and with a second thread this would wait as a start did,
+ * once, and save nothing if it came after the cells. */
+#define SV_SLOT_LEAST (SYS_U64(128) << 10)
+
+static void descriptors_table(uint64_t fds) {
+    if (sv_cell_count != 0) {
+        sv_die("bug: the table of sv's descriptors sized after a slot was made");
+    }
+    uint64_t slots = room_now() / SV_SLOT_LEAST;
+    if (slots > cells_limit) {
+        slots = cells_limit;
+    }
+    uint64_t want = SV_FDS_OWN + SV_FDS_CELL * slots;
+    if (want > fds) {
+        want = fds; /* dup3 refuses a number at or past the limit */
+    }
+    if (want <= SV_FDS_OWN) {
+        return; /* sv's own: the 64 every process has a table for */
+    }
+    int64_t high = (int64_t)want - 1;
+    if (linux_close(high) != -LINUX_EBADF) {
+        sv_die("bug: the table of sv's descriptors sized with a descriptor that high open");
+    }
+    if (linux_dup3(SV_STDERR, high, 0) != high || linux_close(high) < 0) {
+        sv_die("the host refused the table of sv's descriptors its size (dup3, close)");
+    }
+}
+
+/* The limit from the machine: what the descriptors allow, fds of them, no
+ * more than every index and no less than a line's. *from says which of
+ * the three it is, for the line at startup. */
+static uint32_t cells_limit_machine(uint64_t fds, const char** from) {
     uint64_t n = fds <= SV_FDS_OWN ? 0 : (fds - SV_FDS_OWN) / SV_FDS_CELL;
     *from = "by the descriptors sv may open";
     if (n >= SYS_CELL_INDEX_LIMIT) {
@@ -833,8 +901,9 @@ static uint32_t cells_limit_machine(const char** from) {
 static void cells_limit_set(const char** envp, uint32_t line_slots) {
     const char* word = env_value(envp, "cells=");
     const char* from = "from cells=";
+    uint64_t    fds = descriptors_raise(); /* with cells= too: the host refuses what it has not */
     if (word == NULL) {
-        cells_limit = cells_limit_machine(&from);
+        cells_limit = cells_limit_machine(fds, &from);
     } else {
         uint64_t n = parse_u64(word, "cells=");
         if (n == 0 || n < line_slots || n > SYS_CELL_INDEX_LIMIT) {
@@ -842,12 +911,12 @@ static void cells_limit_set(const char** envp, uint32_t line_slots) {
                 "cells=: from the slots the line boots, its images or 8 with init, to "
                 "SYS_CELL_INDEX_LIMIT");
         }
-        (void)descriptors_raise(); /* the host refuses what it has not */
         cells_limit = (uint32_t)n;
     }
     if (cells_limit < line_slots || cells_limit > SYS_CELL_INDEX_LIMIT) {
         sv_die("bug: a limit of cells below the line's slots, or past every index");
     }
+    descriptors_table(fds);
     print_str(SV_STDERR, "sv: cells: the machine's memory holds about ");
     print_u64(SV_STDERR, room_now() / SV_CELL_RAM);
     print_str(SV_STDERR, " more at ");
