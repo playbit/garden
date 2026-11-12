@@ -1316,6 +1316,9 @@ uint32_t emit(
             EMIT_TYPES_MAX + EMIT_DECLS_MAX + EMIT_CODE_MAX);
         return UINT32_MAX;
     }
+    if (out == NULL) {
+        return 0; /* the refusals alone were asked for */
+    }
     if (fwrite(em->types.s, 1, em->types.len, out) != em->types.len || fwrite("\n", 1, 1, out) != 1
         || fwrite(em->decls.s, 1, em->decls.len, out) != em->decls.len
         || fwrite(em->code.s, 1, em->code.len, out) != em->code.len)

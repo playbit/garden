@@ -154,7 +154,8 @@ struct emitter {
 
 /* ---- lang/emit.c ------------------------------------------------------- */
 
-/* Emits the C of a checked, clean unit whose stacks pass ran, to out.
+/* Emits the C of a checked, clean unit whose stacks pass ran, to out, or
+ * with out NULL emits it and writes none, for the refusals alone.
  * Returns the error count, having printed one line per refusal in the
  * format of lang.md section 5. */
 uint32_t emit(

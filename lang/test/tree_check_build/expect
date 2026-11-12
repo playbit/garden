@@ -1,0 +1,9 @@
+$ check a.main
+= 0
+stacks 0
+fn a.main none
+$ check
+= 1
+E032 a.main:1 Undefined declared has no body
+$ fmt
+= 0

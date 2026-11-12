@@ -808,7 +808,10 @@ anywhere: no packages, no init system, no shell inside the image.
   there are no imports. The root's definitions are the prelude, which
   every program has. A program is a function and what it reaches: `lang
   build src apps.hello.main` prints its C and `lang check src
-  apps.hello.main` its reports, whatever else the tree holds; `lang fmt
+  apps.hello.main` its reports, whatever else the tree holds; `lang check
+  src`, with no program, checks every definition of the tree, reached or
+  not, and holds every function named `main` to what a build of it
+  refuses, and `make` runs it in every build; `lang fmt
   src` lists the files that are not in their canonical form, every
   reference as short as still resolves, the namespace's comment at the
   top with an empty line after it, which is where an app says what it

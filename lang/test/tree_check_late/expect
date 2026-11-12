@@ -1,0 +1,8 @@
+$ check main
+= 0
+stacks 0
+$ check
+= 1
+E026 b.fill:2 Stacks store takes a fixed-size value, got arr byte
+$ fmt
+= 0

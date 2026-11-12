@@ -280,6 +280,27 @@ namespace it is in; where it is stored says so.
   namespace to give, so in a file of the tree it ends with its place:
   `E001 apps.clicker.?:0 Unexpected expected a definition, got "}",
   line 41 of src/apps/clicker.g`.
+- **The tree's check.** `lang check src`, with no program, checks the
+  tree as a commit of it is held to (docs/source.md 6), in three steps,
+  each run when the one before is clean. Every definition resolves and
+  is checked, whether or not a program reaches it, in one pass, so that
+  a type error is said once. Then every function named `main` is a
+  program, held to what `lang build` of it would refuse, the stacks
+  pass, the coroutine pass and the emitter's refusals, with no C
+  written: a tree that checks holds no `main` that does not build, and
+  a function named `main` that is no program's root is refused. Then
+  every definition no root has reached so far is a root of its own for
+  the stacks pass and the coroutine pass, since a root that escapes or
+  a handle moved twice is as wrong in a function nothing calls yet; a
+  declaration without a body is fine until a program reaches it. The
+  second and third steps end at the first root that fails: a function
+  two programs reach would say its error twice. A function with type
+  variables or block parameters is checked where it is used ("The two
+  hashes": only an instance has code), so one that nothing in the tree
+  uses is held to its syntax and its qualified names alone; no program
+  holds it. Clean, the check prints no report and one line, the
+  definitions without the variants and the programs counted, as `124
+  definitions, 16 programs`; `make` runs it on `src/` in every build.
 - **Two renderings.** The **short form** is what a person and a model
   read and what a file holds: every reference in the shortest form that
   resolves to its definition from where it stands, the locals in scope

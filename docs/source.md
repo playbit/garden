@@ -6,8 +6,10 @@ with start by hash, the boot space, restart and the way back
 (section 9, with a root that is an `sv`, an init and a line of hashes
 until the root is a function), namespaces and files (section 2, but
 for the `image` kind; docs/lang.md 2, "Namespaces and files", states
-what is built), and the two hashes (section 3, but for the programs a
-program starts; docs/lang.md 2, "The two hashes"). Nothing else is. It replaces
+what is built), the two hashes (section 3, but for the programs a
+program starts; docs/lang.md 2, "The two hashes"), and the check of
+section 6 on a directory, `lang check src` (docs/lang.md 2, "The tree's
+check"). Nothing else is. It replaces
 [docs/lang.md](lang.md) section 6 and step A10 of
 [docs/lang_plan.md](lang_plan.md), brings forward half of the "toolchain
 cell" of [docs/project.md](project.md) section 6, and moved out of `sv`
@@ -397,7 +399,7 @@ does to the gateway today.
 - **A namespace checks** when every definition in it resolves and
   types, and every function named `main` or named by a `prog`
   (section 8) passes the whole-program checks as a program. Section 12
-  asks what to demand of a definition no program reaches.
+  asks what to demand of what no program reaches.
 - **A put may leave a session that does not check.** An edit of several
   definitions passes through states that do not; only the commit is
   held to the invariant.
@@ -867,8 +869,17 @@ Open:
   and its whole list (section 7), but no operation edits either in
   place. A `put` that replaces a namespace's comment, entries and order
   with a whole text's may be all that is needed.
-- What a namespace's check demands of a definition no program reaches,
-  a generic function above all.
+- What a namespace's check demands of what no program reaches. A
+  definition no program reaches is checked, and passes the stacks pass
+  and the coroutine pass, as the ones reached do (docs/lang.md 2, "The
+  tree's check"). Two things are not asked of it. What only the
+  emitter refuses, a message type it cannot carry across cells, a
+  function declared and never defined, is said when a program reaches
+  it: the emitter emits a program. And a function with type variables
+  or block parameters that nothing uses is checked where it is used,
+  so not at all, and is held to its syntax and its qualified names; its
+  plain names resolving is the least to ask, and the resolver cannot
+  yet tell a plain name that names nothing from a builtin.
 - Whether a failed check should print the function's code hash in place
   of its name, with `garden console` resolving it through the graph, so
   that renaming a function rebuilds nothing either.

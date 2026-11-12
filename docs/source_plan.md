@@ -217,6 +217,9 @@ parses a space a cell wrote. A note first, after the trial above.
   size for the tree.
 - **The note settles:** the objects' bytes and the keys, into
   docs/store.md; the limits of docs/source.md 4.
+- **Built ahead of it:** the check `check` and `commit` run, on a
+  directory: `lang check src` (docs/lang.md 2, "The tree's check"),
+  which `make` holds `src/` to in every build.
 
 ### L4 Merge
 

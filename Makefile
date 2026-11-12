@@ -254,6 +254,18 @@ $(G_APPS:%=_build/obj/apps/%.c.stamp): _build/obj/apps/%.g.c.stamp: $(SRC_TREE) 
 
 $(G_APPS:%=_build/obj/apps/%.c): %: %.stamp ;
 
+# The tree's check (lang/main.c, check_tree): every definition of src/
+# resolves and is checked, the ones no program reaches too, and every
+# function named main is one a build would not refuse, under src/apps
+# or not. It is what
+# docs/source.md 4 asks of the commit a ref points at, and until the graph
+# holds the source, src/ is that commit. After the images among build's
+# prerequisites: a program that does not check is said by its own build.
+_build/src.ok: $(SRC_TREE) $(APP_LANG) | _build/lang.ok $(FORMAT_G)
+	@echo "lang check $(APP_SRC)"
+	@$(APP_LANG) check $(APP_SRC)
+	@touch $@
+
 $(G_APPS:%=_build/obj/apps/%.o): _build/obj/apps/%.o: _build/obj/apps/%.c Makefile
 	$(call compile,$(CELL_FLAGS))
 
@@ -325,7 +337,7 @@ _build/sv: $(SV_OBJS)
 
 -include $(patsubst %.o,%.d,$(CELL_OBJS) $(SV_OBJS) $(APPS:%=_build/obj/apps/%.o))
 
-build: _build/lang.ok $(LIB_TESTS_OK) _build/app.env $(APP_BINS) _build/sv
+build: _build/lang.ok $(LIB_TESTS_OK) _build/app.env $(APP_BINS) _build/src.ok _build/sv
 
 # ---- the Garden image: initramfs and the VZ runner (macOS only) ------------
 ifeq ($(MACOS),)
