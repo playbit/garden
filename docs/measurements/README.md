@@ -73,7 +73,8 @@ is over boots. The entry has the method and the spread.
 | `sv`'s question to the machine's memory at a start, the answer yes | 0.7 µs | 2026-11-12 | [memory-room](memory-room.md) |
 | what the cells may touch past their count before the kernel's panic, four trees of `apps/swell` | 120 MiB | 2026-11-12 | [memory-room](memory-room.md) |
 | a SPAWN to the new cell's first message, into a slot never used, beside 10 to 121 cells | 1.8 to 2.1 ms in four boots; 2.6 to 11.5 in a fifth, the Mac busy | 2026-11-12 | [descriptor-table](descriptor-table.md) |
-| a memslot set in a cell's VM, which a start does once and a mapping each time, while three trees of `apps/cells` grow | 17 µs at the median; 0.6 to 1.0 ms in one start of 60, most of them in the thread's step back from real-time priority | 2026-11-12 | [memslot-wait](memslot-wait.md) |
+| the same beside two other trees of `apps/cells` growing, at a tree's 10th cell and its 100th, the median of 30 boots | 2.86 and 3.48 ms | 2026-11-12 | [sched-mc](sched-mc.md) |
+| the memslot of a cell's RAM at its start, while three trees of `apps/cells` grow | 17 µs at the median, 101 at the 99th of a hundred; 0.5 ms or more in one start of 160, none of 1.3 ms or more | 2026-11-12 | [sched-mc](sched-mc.md) |
 | a megabyte of data stack touched for the first time: on huge pages, and in the small-page start of a later slot's RAM | 1.3 to 1.4 ms, and 8.0 to 8.2 | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | a cell's end in a burst of 122 | 0.4 to 0.7 ms | 2026-11-12 | [memory-room](memory-room.md) |
 | **The cell runtime** | | | |
