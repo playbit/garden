@@ -628,14 +628,22 @@
                                   /* docs/kvr.md 2 exempts                                   */
 #define SYS_OP_INSPECT 23         /* a = System handle (READ), b = IPA of a     */
                                   /* buffer, c = its bytes, d = SYS_INSPECT_*,  */
-                                  /* e = for CAPS the cell's index, for DISPLAY */
-                                  /* a rectangle, else 0. As                    */
-                                  /* many whole records as fit (docs/m6.md 6). */
-                                  /* result = their count; SYS_E_INVALID when  */
-                                  /* the buffer holds none or e names no cell.  */
-#define SYS_INSPECT_CELLS   1     /* a struct sys_inspect_cell per slot in use   */
-#define SYS_INSPECT_CAPS    2     /* a struct sys_inspect_cap per capability     */
-#define SYS_INSPECT_SPACES  3     /* a struct sys_inspect_space per space        */
+                                  /* e = for CELLS and SPACES the index to      */
+                                  /* start from, for CAPS the cell's index, for */
+                                  /* DISPLAY a rectangle. As many whole records */
+                                  /* as fit, in the order of their indices      */
+                                  /* (docs/m6.md 6). result = their count, for  */
+                                  /* CELLS and SPACES 0 when there is none at   */
+                                  /* or above e, which ends a listing;          */
+                                  /* SYS_E_INVALID when the buffer holds none   */
+                                  /* or e names no cell's table.                */
+#define SYS_INSPECT_CELLS 1       /* a struct sys_inspect_cell per slot in use   */
+                                  /* with an index of e or above: the next page  */
+                                  /* starts at the last record's index + 1       */
+#define SYS_INSPECT_CAPS   2      /* a struct sys_inspect_cap per capability     */
+#define SYS_INSPECT_SPACES 3      /* a struct sys_inspect_space per space, from  */
+                                  /* the store's e-th: the next page starts at   */
+                                  /* e + the count                               */
 #define SYS_INSPECT_DISPLAY 4     /* the frame presented last, as the Display's  */
                                   /* buffer holds it: a struct                   */
                                   /* sys_inspect_display, then the rows of the   */
@@ -1025,6 +1033,7 @@ struct sys_input { /* 32 bytes */
     #define SYS_INSPECT_HOLDS_SYSTEM  4  /* the System, with WRITE: init */
     #define SYS_INSPECT_CLIENT        8  /* a client of the compositor, SYS_CELL_CLIENT */
     #define SYS_INSPECT_REPLICATOR    16 /* the replicator, SYS_CELL_REPLICATOR (docs/kvr.md 3) */
+    #define SYS_INSPECT_NO_OBJECT 0xffffffffu /* a space's object: none, no capability names it */
 
 struct sys_inspect_cell { /* 256 bytes */
     uint32_t index;
@@ -1043,8 +1052,13 @@ struct sys_inspect_cap { /* 48 bytes */
     uint64_t size; /* Memory: bytes; Space: blocks; Channel: messages waiting at this end; Cell: its
                       index */
     uint64_t mapped_ipa; /* Memory: where MEM_MAP put it, 0 if not */
-    int64_t  peer;       /* Channel: the cell holding the other end, -1 for none or sv's */
-    uint64_t reserved;
+    int64_t  peer;       /* Channel: sv's index of the other endpoint's object, which a */
+                         /* capability to the other end has as its object, in whatever */
+                         /* table; -1 for a capability that is not a Channel's */
+    uint32_t holds;      /* the capabilities naming the object: in every cell's table, in */
+                         /* transit inside messages, and sv's own, one of which is the  */
+                         /* image's for every cell that runs from a Memory object       */
+    uint32_t reserved;   /* 0 */
 };
 
 struct sys_inspect_display { /* 32 bytes */
@@ -1058,7 +1072,10 @@ struct sys_inspect_space { /* 64 bytes */
     uint64_t blocks;
     uint64_t generation; /* the transaction that last changed it; 0 for none */
     uint64_t flags;      /* SYS_SPACE_* */
-    uint64_t open_by;    /* a bit per cell index holding a capability to it */
+    uint32_t object;     /* sv's index of its object, which a capability to the space has as */
+                         /* its object; SYS_INSPECT_NO_OBJECT while no capability names it */
+    uint32_t holds;      /* the capabilities naming it: in every cell's table and in transit */
+                         /* inside messages; 0 with no object */
     uint64_t reserved[2];
 };
 

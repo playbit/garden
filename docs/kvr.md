@@ -155,7 +155,8 @@ flowchart LR
   (5) when such a cell ends. The replicator never exits on its own; the
   run ends by HALT or when `sv` has nothing else, as with the gateway.
 - **Finding the trees.** `INSPECT` with `SYS_INSPECT_SPACES` lists every
-  space with its id, size, generation and `open_by`. For each the
+  space with its id, size and generation, a page at a time (docs/m6.md
+  6). For each the
   replicator opens the space by id, maps block 0 as a snapshot and reads
   the meta page's root entry (`kv_root_hash`): a store with the magic of
   docs/store.md whose root 0 carries the tree flag is a tree store, and
@@ -168,6 +169,33 @@ flowchart LR
   new cell may have a new store; an OWNER and a tree found after HELLO
   start a round when a store is wanted, since a holder is how a kept
   store pulls.
+- **Who holds a store.** Before it opens a store in its turn the
+  replicator asks whether a live cell other than itself holds it, and
+  which: an owner (section 5), through whose runtime the pull then
+  goes, or a holder without a sync Channel, for which the pull waits.
+  `sv` does not say which cells hold a space, since that is a walk of
+  every cell's table; it says how many capabilities name the space's
+  object (`holds`), and of a cell's table what each capability names
+  (docs/m6.md 6). So the replicator joins: the spaces' records, a page
+  at a time, give each store's object and its holds; its own table,
+  one `SYS_INSPECT_CAPS`, gives the capabilities of its own to take
+  off, the watches and its own heap's and store's; what is left is
+  held by another, in a table or on its way inside a message, and only
+  then are the owners' tables asked for, one `SYS_INSPECT_CAPS` each:
+  the owner of the lowest index with a capability to the object is the
+  one, and when none has one the holder has no sync Channel. The look
+  is once for a step of the turn, that is before each OPEN, and not
+  kept across a pull, since cells start and end meanwhile: two
+  `INSPECT`s a step while no other cell holds a store wanted, and one
+  more for every owner when one does. The exclusion rule (section 2)
+  is `sv`'s own and is what makes the answer safe to act on: a holder
+  that came after the look meets `SYS_E_BUSY`, or the replicator does.
+  The join's two looks are of two moments too, so the count can come
+  out wrong, and then it picks the wrong way for that step and no more:
+  too low, the store is opened directly and the rule refuses the map;
+  too high, the pull waits for a holder that is not there. Either way
+  the pull is put off to the next change, as it is after a look that a
+  holder came or went behind.
 - **Frames.** The peer Channel carries frames of docs/kvts.md 2's shape,
   `[size u32][type u16][flags u16]` and the payload, the engine's types 1
   to 8 inside a session and the replicator's own outside: HELLO (100: the

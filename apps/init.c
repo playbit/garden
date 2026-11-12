@@ -460,13 +460,16 @@ static void roles(void) {
  * image cache itself: a START under one of them is refused (system_label). */
 #define SYSTEM_NAMES (1 + ROLES)
 static char system_names[SYSTEM_NAMES][SYS_BOOT_PATH_MAX];
-/* INSPECT's buffer, the one table here still sized by sv's count of
- * cells: the inspector gives as many whole records as fit, a record per
- * slot in use, and how it lists more cells than a buffer holds is the
- * inspector's to say, with its ABI. Left as it is until then. */
-static struct sys_inspect_cell inspect_cells[SYS_CELLS_MAX];
+/* INSPECT's buffer at boot: init's own record, and room for a second
+ * that must not be there. */
+static struct sys_inspect_cell inspect_cells[2];
+static uint32_t                self_index; /* init's own, from that record */
+static int                     self_known; /* self_look ran: self_index is init's */
 
-static void system_labels(void) {
+/* Init's own index and name, from INSPECT while it is the only cell:
+ * before anything asks sv about init's own table (objects_held), which a
+ * root's images do before the roles are known (root_images). */
+static void self_look(void) {
     int64_t n = hcall(
         SYS_OP_INSPECT,
         (uint64_t)system_,
@@ -478,7 +481,15 @@ static void system_labels(void) {
     if (n != 1) { /* init alone runs */
         fail("INSPECT of the cells at boot");
     }
+    self_index = inspect_cells[0].index;
+    self_known = 1;
     memcpy(system_names[0], inspect_cells[0].name, sizeof inspect_cells[0].name);
+}
+
+static void system_labels(void) {
+    if (!self_known) {
+        fail("bug: the system's names before init's own");
+    }
     int64_t r[ROLES] = { compositor, gateway, peer_cell, replicator, gpu_cell };
     for (uint32_t i = 0; i < ROLES; i++) {
         if (r[i] != NONE) {
@@ -736,18 +747,12 @@ _Static_assert(INIT_IMAGE_MAX <= INIT_TRANSFER_SIZE, "an image fits the transfer
  * copies an image out of its object when the cell starts and keeps naming
  * the object for the cell's life, because a SPAWN copies from it again, and
  * gives a spawned cell its parent's object, which the spawned cell may
- * outlive. So an object is never refilled while a cell may name it: one a
- * live or waiting cell init started was started from, which init counts
- * exactly; or one from a label of which a live spawned cell may descend,
- * a spawned cell's name being its parent's, '#' and the entry; and once an
- * object's labels overflow its list, one while any spawned cell lives
- * (object_free). The name does not say which start under a label a
- * spawned cell descends from, so one that outlives its parent holds every
- * object that label was started from until it ends: a parent has to hand
- * its Cell capability away for that, since a spawned cell ends with the
- * cell that holds it. */
-#define OBJECTS_MAX   16
-#define OBJECT_LABELS 4 /* labels an object remembers; past them, overflow */
+ * outlive. So an object is never refilled while a cell runs from it, and
+ * sv says so exactly: it holds the object once for every such cell,
+ * started or spawned, from where the cell is made to where it ends, so
+ * the object's count of capabilities is more than init's own to it
+ * (objects_held). */
+#define OBJECTS_MAX 16
 /* A bound on any walk of the store: an entry takes 64 bytes of a leaf at
  * least, its node's header, its slot and a key of 33 bytes or a short one. */
 #define ENTRIES_MAX ((uint64_t)KV_PAGES_MAX * (KV_PAGE_SIZE / 64))
@@ -758,9 +763,6 @@ struct object {
     uint8_t* bytes;
     uint64_t size;     /* the image's bytes; 0 for an object not filled */
     uint64_t last_use; /* the start that last took it */
-    uint32_t labels;   /* names init started cells under from it since it was filled */
-    uint32_t overflow; /* more than OBJECT_LABELS of them */
-    char     label[OBJECT_LABELS][SYS_BOOT_PATH_MAX];
 };
 static struct object objects[OBJECTS_MAX];
 static uint32_t      object_count; /* made so far */
@@ -1187,105 +1189,86 @@ static int64_t object_make(void) {
     return object_count++;
 }
 
-/* Whether a live cell's name, n bytes as INSPECT gives it, may be label
- * or a cell spawned from it: label, or label, '#' and more. A name that
- * fills INSPECT's field may be longer than it shows, so one the label
- * begins with, or that begins with the label, counts. */
-static int name_of_label(const char* n, uint64_t len, const char* label) {
-    uint64_t l = length(label, SYS_BOOT_PATH_MAX);
-    int      cut = len == sizeof inspect_cells[0].name - 1;
-    if (l > len) {
-        return cut && memcmp(n, label, len) == 0;
+/* INSPECT's buffer for init's own table, whole, and which objects of the
+ * pool anyone but init holds, as objects_held found them. */
+static struct sys_inspect_cap inspect_caps[SYS_CAP_SLOTS - 1];
+static uint8_t                object_held[OBJECTS_MAX];
+
+/* Whether anyone but init holds the object of init's capability mem, by
+ * the n records of init's table: the object's count of capabilities
+ * against those of init's own to it, which are in the same records. */
+static int held_by_another(int64_t mem, int64_t n) {
+    uint32_t                      slot = (uint32_t)SYS_HANDLE_INDEX((uint64_t)mem);
+    const struct sys_inspect_cap* mine = NULL;
+    for (int64_t i = 0; i < n; i++) { /* Bound: init's table */
+        if (inspect_caps[i].slot == slot) {
+            mine = &inspect_caps[i];
+        }
     }
-    return memcmp(n, label, l) == 0 && (len == l || n[l] == '#' || cut);
+    if (mine == NULL || mine->kind != SYS_OBJ_MEMORY) {
+        fail("bug: an image object's capability is not in init's table");
+    }
+    uint32_t own = 0;
+    for (int64_t i = 0; i < n; i++) { /* Bound: init's table */
+        own += inspect_caps[i].object == mine->object;
+    }
+    return mine->holds > own;
 }
 
-/* Whether a live cell's name, n bytes as INSPECT gives it, may be a
- * spawned cell's: it has a '#', which no label has (start_prepare), or it
- * fills INSPECT's field and may have one past what it shows. */
-static int spawned_name(const char* n, uint64_t len) {
-    if (len == sizeof inspect_cells[0].name - 1) {
-        return 1;
+/* object_held filled, by one INSPECT of init's own table: 0, or sv's
+ * error. An image object is held by another exactly while a cell runs
+ * from it: sv's own capability to a cell's image, taken where the cell is
+ * made, by CELL_START or by SPAWN from its parent's, and released where it
+ * ends (sv/cell.c, cell_prepare and cell_finish). One call under sv's
+ * lock, so of one moment; a cell spawned after it has a parent that ran
+ * then, from the same object. Init hands an image object's capability to
+ * nobody; were one in another table or inside a message, the object
+ * would count as held, which is right: it would not be init's alone to
+ * write. */
+static int64_t objects_held(void) {
+    if (!self_known) {
+        fail("bug: init's own table asked for before init knows its index");
     }
-    for (uint64_t i = 0; i < len; i++) { /* Bound: the name */
-        if (n[i] == '#') {
-            return 1;
-        }
+    int64_t n = hcall(
+        SYS_OP_INSPECT,
+        (uint64_t)system_,
+        (uint64_t)inspect_caps,
+        sizeof inspect_caps,
+        SYS_INSPECT_CAPS,
+        self_index,
+        0);
+    if (n < 0) {
+        return n;
+    }
+    for (uint32_t o = 0; o < object_count; o++) {
+        object_held[o] = (uint8_t)held_by_another(objects[o].mem, n);
     }
     return 0;
 }
 
-/* Whether object o may be refilled. The cells init started are counted
- * exactly, by object_users: no live or waiting one was started from it. A
- * spawned cell init never hears of, and it runs from its parent's object
- * and may outlive the parent, so those are found by name among the count
- * live cells in inspect_cells: none runs under a name spawned from one of
- * o's labels; with its labels overflowed, none runs at all. Only spawned
- * cells are matched by name: a cell init started under a label says
- * nothing of the other objects that label was ever started from, and
- * matching it kept every build of an app that stays from being refilled. */
-static int object_free(uint32_t o, int64_t count) {
-    const struct object* b = &objects[o];
-    if (object_users(o) != 0) {
-        return 0;
-    }
-    for (int64_t i = 0; i < count; i++) { /* Bound: the slots */
-        const struct sys_inspect_cell* c = &inspect_cells[i];
-        uint64_t                       len = length(c->name, sizeof c->name);
-        if (c->state == SYS_CELL_STATE_FREE || c->state == SYS_CELL_STATE_DONE
-            || !spawned_name(c->name, len))
-        {
-            continue;
-        }
-        if (b->overflow) {
-            return 0;
-        }
-        for (uint32_t j = 0; j < b->labels; j++) {
-            if (name_of_label(c->name, len, b->label[j])) {
-                return 0;
-            }
-        }
-    }
-    return 1;
-}
-
-/* label recorded as one object o started a cell under. */
-static void object_label(uint32_t o, const char* label) {
-    struct object* b = &objects[o];
-    uint64_t       n = length(label, SYS_BOOT_PATH_MAX);
-    for (uint32_t j = 0; j < b->labels; j++) {
-        if (length(b->label[j], SYS_BOOT_PATH_MAX) == n && memcmp(b->label[j], label, n) == 0) {
-            return;
-        }
-    }
-    if (b->labels == OBJECT_LABELS) {
-        b->overflow = 1;
-        return;
-    }
-    memset(b->label[b->labels], 0, SYS_BOOT_PATH_MAX);
-    memcpy(b->label[b->labels++], label, n);
+/* Whether object o may be refilled, after objects_held: no cell runs from
+ * it, and none init started from it is live or waiting in init's own
+ * tables (object_users). The second is init's, not sv's: a cell that has
+ * ended and whose EXITED init has not handled yet still has its record,
+ * which names the object for the image it ran (cells_running), so the
+ * object keeps that image until the record is gone. */
+static int object_free(uint32_t o) {
+    return object_users(o) == 0 && !object_held[o];
 }
 
 /* An object for a new image: a free one (object_free), preferring one
  * never filled, then a new one while the pool has room, then the one whose
- * last use is oldest; its labels forgotten. Its index, or SYS_E_FULL when
- * every object may be named by a cell, or the error. */
+ * last use is oldest. Its index, or SYS_E_FULL when a cell runs from every
+ * object, or the error. */
 static int64_t object_take(void) {
-    int64_t count = hcall(
-        SYS_OP_INSPECT,
-        (uint64_t)system_,
-        (uint64_t)inspect_cells,
-        sizeof inspect_cells,
-        SYS_INSPECT_CELLS,
-        0,
-        0);
-    if (count < 0) {
-        return count;
+    int64_t held_error = objects_held();
+    if (held_error < 0) {
+        return held_error;
     }
     int64_t o = -1;
     int64_t best = -1;
     for (uint32_t i = 0; o < 0 && i < object_count; i++) {
-        if (!object_free(i, count)) {
+        if (!object_free(i)) {
             continue;
         }
         if (objects[i].size == 0) {
@@ -1305,9 +1288,8 @@ static int64_t object_take(void) {
         o = best;
     }
     if (o < 0) {
-        return SYS_E_FULL; /* every object may be named by a cell */
+        return SYS_E_FULL; /* a cell runs from every object */
     }
-    objects[o].labels = objects[o].overflow = 0;
     return o;
 }
 
@@ -1548,7 +1530,6 @@ static void root_images(void) {
         images[k].mem = objects[o].mem;
         images[k].size = objects[o].size;
         memcpy(images[k].path, root_labels[k], length(root_labels[k], 16) + 1);
-        object_label((uint32_t)o, root_labels[k]);
         images[k].object = (uint8_t)(o + 1);
         image_count++;
         memcpy(words + n, root_keys[k], length(root_keys[k], 16));
@@ -2033,10 +2014,11 @@ static int64_t park(
 }
 
 /* START's checks before anything is made, then its image object: its
- * index, or the refusal. A label with '#' is refused, so that a cell
- * spawned from a label is told by its name (object_free); a system cell's
- * label is refused, since its heap and store are the system's. A start
- * pins nothing: a running cell roots its image, and pins are the person's. */
+ * index, or the refusal. A label with '#' is refused, so that a name
+ * with one is a spawned cell's alone, its parent's, '#' and the entry; a
+ * system cell's label is refused, since its heap and store are the
+ * system's. A start pins nothing: a running cell roots its image, and
+ * pins are the person's. */
 static int64_t start_prepare(const struct init_request* q) {
     uint64_t n = length(q->name, sizeof q->name);
     int      hash_sign = 0;
@@ -2083,7 +2065,6 @@ static int64_t start_request(const struct init_request* q, int* later) {
         drop(o1);
         return r;
     }
-    object_label((uint32_t)o, q->name); /* a cell under it names the object from here */
     struct cell* c = cell_of(r);
     if (c != NULL) { /* its latest cell's EXITED is queued behind this request */
         int64_t parked = park(c, q->flags, inc, e0, o1, q->name, (uint32_t)o);
@@ -2195,6 +2176,7 @@ void cell_main(const struct sys_boot_info* boot) {
         fail("no boot endpoint: run with first=<this cell>");
     }
     read_boot();
+    self_look();
     if (root_boot) {
         root_images();
     }

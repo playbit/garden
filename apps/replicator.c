@@ -57,6 +57,10 @@ struct store {
     uint32_t tree; /* root 0 is a tree; a space is watched until it becomes one */
     uint32_t want; /* pull it in my turn */
     uint32_t none; /* the other side has no such store, until a hint says otherwise */
+    /* Who holds it, as a turn's step last looked (store_holder). */
+    uint32_t object; /* sv's object of its space, which the watch names */
+    uint32_t others; /* the capabilities to it that are not this cell's */
+    int64_t  owner;  /* the owner of the lowest index that holds it, or -1 */
 };
 
 static struct store      stores[KVR_STORES_MAX];
@@ -85,7 +89,12 @@ static struct kvts_serve serve;
 static uint8_t           in[KVTS_FRAME_MAX]; /* the stream's frames, reassembled here */
 static uint32_t          in_len;
 static uint8_t           piece[SYS_MSG_MAX];
-static uint8_t           inspect_buf[KVR_STORES_MAX * 4 * sizeof(struct sys_inspect_space)];
+/* INSPECT's buffer: a page of 256 spaces, or a table's capabilities,
+ * which one call must hold since CAPS has no pages. */
+static uint8_t inspect_buf[16384];
+_Static_assert(
+    sizeof inspect_buf >= (SYS_CAP_SLOTS - 1) * sizeof(struct sys_inspect_cap),
+    "a cell's every capability in one INSPECT");
 /* The owner path (docs/kvr.md 5): each cell's sync Channel from its OWNER
  * message, the Memory object the batches ride in, and the pull going
  * through a cell's runtime. */
@@ -310,23 +319,39 @@ static void store_add(const uint64_t id[2]) {
     }
 }
 
-/* Every space of the Garden looked at: one not in the table joins it. */
-static void scan(void) {
+/* INSPECT of what into inspect_buf: the records' count. which is the
+ * index to start from for SPACES, the cell for CAPS: this cell's or an
+ * owner's, which sv knows. */
+static int64_t inspect(uint64_t what, uint64_t which) {
     int64_t n = hcall(
         SYS_OP_INSPECT,
         (uint64_t)system_,
         (uint64_t)inspect_buf,
         sizeof inspect_buf,
-        SYS_INSPECT_SPACES,
-        0,
+        what,
+        which,
         0);
-    EXPECT(n >= 0, "INSPECT of the spaces");
-    for (int64_t i = 0; i < n; i++) {
-        struct sys_inspect_space r;
-        memcpy(&r, inspect_buf + (uint64_t)i * sizeof r, sizeof r);
-        if (store_by_id(r.id) == NULL) {
-            store_add(r.id);
+    EXPECT(n >= 0, "INSPECT of the spaces or of a cell's capabilities");
+    return n;
+}
+
+/* Every space of the Garden looked at, a page at a time until a page is
+ * empty (docs/m6.md 6): one not in the table joins it. */
+static void scan(void) {
+    uint64_t start = 0;
+    while (start <= UINT32_MAX) { /* Bound: a page starts past the one before */
+        int64_t n = inspect(SYS_INSPECT_SPACES, start);
+        if (n == 0) {
+            return;
         }
+        for (int64_t i = 0; i < n; i++) { /* Bound: the page */
+            struct sys_inspect_space r;
+            memcpy(&r, inspect_buf + (uint64_t)i * sizeof r, sizeof r);
+            if (store_by_id(r.id) == NULL) {
+                store_add(r.id);
+            }
+        }
+        start += (uint64_t)n;
     }
 }
 
@@ -367,37 +392,115 @@ static void owner_add(uint32_t cell, int64_t channel) {
     o->hello = 0;
 }
 
-/* The live cell other than this one that holds the store, by INSPECT's
- * open_by: its index, -1 for none, -2 for one without a sync Channel.
- * open_by is a bit per cell index, so it says nothing of an index past
- * its 64 bits: the inspector's record, as it is today. */
-static int64_t store_holder(const uint64_t id[2]) {
-    int64_t n = hcall(
-        SYS_OP_INSPECT,
-        (uint64_t)system_,
-        (uint64_t)inspect_buf,
-        sizeof inspect_buf,
-        SYS_INSPECT_SPACES,
-        0,
-        0);
-    EXPECT(n >= 0, "INSPECT of the spaces");
-    for (int64_t i = 0; i < n; i++) {
-        struct sys_inspect_space r;
-        memcpy(&r, inspect_buf + (uint64_t)i * sizeof r, sizeof r);
-        if (r.id[0] == id[0] && r.id[1] == id[1]) {
-            uint64_t bits = r.open_by;
-            if (self_index < 64) {
-                bits &= ~(SYS_U64(1) << self_index);
-            }
-            for (uint32_t k = 0; k < 64; k++) { /* Bound: open_by's bits */
-                if ((bits & (SYS_U64(1) << k)) != 0 && owner_of(k) != NULL) {
-                    return (int64_t)k;
-                }
-            }
-            return bits != 0 ? -2 : -1;
+/* ---- Who holds a store (docs/kvr.md 3) ---------------------------------------
+ *
+ * sv says of a space how many capabilities name it and of a cell's table
+ * what its capabilities name, each by the object's index, and walks no
+ * cell for either (docs/m6.md 6): which cells hold a store is the
+ * replicator's to join, from its own table and its owners'. */
+
+/* The store whose space's object is that one, or NULL. */
+static struct store* store_by_object(uint32_t object) {
+    for (uint32_t i = 0; i < store_count; i++) {
+        if (stores[i].object == object) {
+            return &stores[i];
         }
     }
-    return -1;
+    return NULL;
+}
+
+/* Every store's object and the capabilities to it that are not this
+ * cell's: the spaces' records, a page at a time, for the object and its
+ * holds, then this cell's own table, each of whose capabilities to a
+ * store's object is one of those and is taken off. What is left is other
+ * cells' tables' and what waits inside a message, which sv's exclusion
+ * rule counts as held too (docs/kvr.md 2). */
+static void holders_look(void) {
+    for (uint32_t i = 0; i < store_count; i++) {
+        stores[i].object = SYS_INSPECT_NO_OBJECT;
+        stores[i].others = 0;
+        stores[i].owner = -1;
+    }
+    uint64_t start = 0;
+    while (start <= UINT32_MAX) { /* Bound: a page starts past the one before */
+        int64_t n = inspect(SYS_INSPECT_SPACES, start);
+        if (n == 0) {
+            break;
+        }
+        for (int64_t i = 0; i < n; i++) { /* Bound: the page */
+            struct sys_inspect_space r;
+            memcpy(&r, inspect_buf + (uint64_t)i * sizeof r, sizeof r);
+            struct store* s = store_by_id(r.id);
+            if (s != NULL) {
+                s->object = r.object;
+                s->others = r.holds;
+            }
+        }
+        start += (uint64_t)n;
+    }
+    int64_t n = inspect(SYS_INSPECT_CAPS, self_index);
+    for (int64_t i = 0; i < n; i++) { /* Bound: this cell's table */
+        struct sys_inspect_cap r;
+        memcpy(&r, inspect_buf + (uint64_t)i * sizeof r, sizeof r);
+        struct store* s = r.kind == SYS_OBJ_SPACE ? store_by_object(r.object) : NULL;
+        /* The spaces' records and this table are of two moments: a
+         * capability made and delivered to this cell between them is in
+         * this table and not in the holds read before. Then one too many
+         * would be taken off, and the count stays at none. A count that
+         * is wrong picks the wrong way for this step and no more: too
+         * low, the store is opened directly and sv's exclusion rule
+         * refuses the map (docs/kvr.md 2); too high, the pull waits for a
+         * holder that is not there. Either way the store is kept for the
+         * next change, as after a look a holder came or went behind. */
+        if (s != NULL && s->others != 0) {
+            s->others--;
+        }
+    }
+}
+
+/* Of every store another holds, the owner of the lowest index that does:
+ * each owner's table asked for once. An owner's index is a cell's that
+ * init named, so sv knows it; the table of one that has ended since is
+ * empty, or the next cell's of its slot, as its bit was. */
+static void owners_look(void) {
+    for (uint32_t k = 0; k < KVR_OWNERS_MAX; k++) {
+        if (!owners[k].used) {
+            continue;
+        }
+        int64_t n = inspect(SYS_INSPECT_CAPS, owners[k].cell);
+        for (int64_t i = 0; i < n; i++) { /* Bound: the owner's table */
+            struct sys_inspect_cap r;
+            memcpy(&r, inspect_buf + (uint64_t)i * sizeof r, sizeof r);
+            struct store* s = r.kind == SYS_OBJ_SPACE ? store_by_object(r.object) : NULL;
+            if (s != NULL && s->others != 0 && (s->owner < 0 || owners[k].cell < s->owner)) {
+                s->owner = owners[k].cell;
+            }
+        }
+    }
+}
+
+/* How far a turn's step has looked: sv is asked once a step, and for the
+ * owners' tables only when a store it considers has another holder. Not
+ * kept from step to step: a pull lies between two, cells start and end
+ * meanwhile, and a pull through an owner that has ended fails. */
+enum looked { LOOKED_NOWHERE, LOOKED_AT_HOLDS, LOOKED_AT_OWNERS };
+
+/* The live cell other than this one that holds the store: an owner's
+ * index, the lowest; -1 for none; -2 for a holder without a sync Channel,
+ * or a capability on its way inside a message. */
+static int64_t store_holder(const struct store* s, enum looked* looked) {
+    if (*looked == LOOKED_NOWHERE) {
+        holders_look();
+        *looked = LOOKED_AT_HOLDS;
+    }
+    if (s->others == 0) {
+        return -1;
+    }
+    if (*looked == LOOKED_AT_HOLDS) {
+        owners_look();
+        *looked = LOOKED_AT_OWNERS;
+    }
+    return s->owner >= 0 ? s->owner : -2;
 }
 
 /* ---- The owner path (docs/kvr.md 5) ----------------------------------------- */
@@ -675,12 +778,13 @@ static void owner_message(uint32_t k, const struct sys_event* e) {
 
 /* My turn: the next store wanted and not held is OPENed; none left: OVER. */
 static void turn_step(void) {
+    enum looked looked = LOOKED_NOWHERE;
     for (; turn_next < store_count; turn_next++) { /* Bound: the table */
         struct store* s = &stores[turn_next];
         if (!s->want || s->none || (!s->tree && !s->has_remote)) {
             continue; /* a space that is no tree pulls only what a hint names: it adopts */
         }
-        int64_t holder = store_holder(s->id);
+        int64_t holder = store_holder(s, &looked);
         if (holder == -2 || (holder >= 0 && !s->tree)) {
             SAY("replicator: a cell holds ");
             put_id(s->id);

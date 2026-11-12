@@ -33,7 +33,12 @@ static int64_t                         boot_cap;
 static int64_t                         input; /* the Input with WRITE, from INPUT */
 static struct sys_input                records[SYS_INPUT_WRITE_MAX];
 static const struct scene_tree_header* tree; /* the tree object, READ, from TREE; NULL for none */
-static uint8_t inspect_buf[16384]; /* 8 cells, or a table's 256 capabilities, or 256 spaces */
+/* INSPECT's buffer: a page of 64 cells or of 256 spaces, or a table's
+ * capabilities, which one call must hold since CAPS has no pages. */
+static uint8_t inspect_buf[16384];
+_Static_assert(
+    sizeof inspect_buf >= (SYS_CAP_SLOTS - 1) * sizeof(struct sys_inspect_cap),
+    "a cell's every capability in one INSPECT");
 static uint8_t tree_copy[SYS_TREE_SIZE] __attribute__((aligned(8)));
 /* The shot kept: INSPECT's header and the rows, and the rectangle they
  * are. 16 MiB that most runs never use: outside the zeroed .bss
@@ -136,9 +141,10 @@ static void error(const struct agent_header* request, uint32_t reason) {
     send(AGENT_ERROR, &e, sizeof e);
 }
 
-/* INSPECT of what, and its records to the port, then DONE with the count. */
-static void inspect(
-    uint32_t request, uint64_t what, uint64_t which, uint32_t reply, uint64_t size) {
+/* INSPECT of what into the buffer, timed: the records' count, or sv's
+ * error. which is the cell for CAPS, the index to start from for CELLS
+ * and SPACES. */
+static int64_t inspect_call(uint64_t what, uint64_t which) {
     uint64_t t0 = cell_ticks();
     int64_t  n = hcall(
         SYS_OP_INSPECT,
@@ -157,10 +163,49 @@ static void inspect(
     }
     inspect_sum += t;
     inspect_calls++;
+    return n;
+}
+
+/* A cell's capabilities to the port, a CAP each, then DONE with the count. */
+static void inspect_caps(uint32_t cell) {
+    int64_t n = inspect_call(SYS_INSPECT_CAPS, cell);
     for (int64_t i = 0; i < n; i++) { /* Bound: the records that fit the buffer */
-        send(reply, inspect_buf + (uint64_t)i * size, (uint32_t)size);
+        send(
+            AGENT_CAP,
+            inspect_buf + (uint64_t)i * sizeof(struct sys_inspect_cap),
+            sizeof(struct sys_inspect_cap));
     }
-    struct agent_done d = { .type = request, .reserved = 0, .result = n };
+    struct agent_done d = { .type = AGENT_CAPS, .reserved = 0, .result = n };
+    send(AGENT_DONE, &d, sizeof d);
+}
+
+/* The cells or the spaces to the port, every one: a page of INSPECT at a
+ * time until a page is empty (docs/m6.md 6), a record of size bytes each,
+ * then DONE with the count of all, or with sv's error. The cells' next
+ * page starts past the last record's index, the spaces' past the last
+ * space. */
+static void inspect_list(uint32_t request, uint64_t what, uint32_t reply, uint64_t size) {
+    uint64_t start = 0;
+    int64_t  total = 0;
+    while (start <= UINT32_MAX) { /* Bound: a page starts past the one before */
+        int64_t n = inspect_call(what, start);
+        if (n <= 0) {
+            total = n < 0 ? n : total;
+            break;
+        }
+        for (int64_t i = 0; i < n; i++) { /* Bound: the records that fit the buffer */
+            send(reply, inspect_buf + (uint64_t)i * size, (uint32_t)size);
+        }
+        total += n;
+        if (what == SYS_INSPECT_CELLS) {
+            struct sys_inspect_cell last;
+            memcpy(&last, inspect_buf + (uint64_t)(n - 1) * size, sizeof last);
+            start = (uint64_t)last.index + 1;
+        } else {
+            start += (uint64_t)n;
+        }
+    }
+    struct agent_done d = { .type = request, .reserved = 0, .result = total };
     send(AGENT_DONE, &d, sizeof d);
 }
 
@@ -603,13 +648,12 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
             }
             records_taken++;
             if (h->type == AGENT_CELLS) {
-                inspect(
-                    AGENT_CELLS, SYS_INSPECT_CELLS, 0, AGENT_CELL, sizeof(struct sys_inspect_cell));
+                inspect_list(
+                    AGENT_CELLS, SYS_INSPECT_CELLS, AGENT_CELL, sizeof(struct sys_inspect_cell));
             } else if (h->type == AGENT_SPACES) {
-                inspect(
+                inspect_list(
                     AGENT_SPACES,
                     SYS_INSPECT_SPACES,
-                    0,
                     AGENT_SPACE,
                     sizeof(struct sys_inspect_space));
             } else {
@@ -624,7 +668,7 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
             records_taken++;
             uint32_t cell;
             memcpy(&cell, payload, sizeof cell);
-            inspect(AGENT_CAPS, SYS_INSPECT_CAPS, cell, AGENT_CAP, sizeof(struct sys_inspect_cap));
+            inspect_caps(cell);
             return;
         }
         case AGENT_SHOT: {

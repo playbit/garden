@@ -670,13 +670,14 @@ struct CapInfo { // struct sys_inspect_cap
     let object: UInt32
     let size: UInt64
     let mapped: UInt64
-    let peer: Int64
+    let peer: Int64 // a Channel's: the other endpoint's object, which a capability to that end has as its object
+    let holds: UInt32 // the capabilities naming the object: every table's, those inside messages, sv's own
     var kindName: String { Int(kind) < capKinds.count ? capKinds[Int(kind)] : "kind \(kind)" }
     var line: String {
-        var line = "slot \(slot): \(kindName) \(rightsName(rights)), object \(object)"
+        var line = "slot \(slot): \(kindName) \(rightsName(rights)), object \(object), \(holds) " + (holds == 1 ? "capability" : "capabilities")
         switch kind {
         case 1: line += ", \(size) bytes" + (mapped != 0 ? ", mapped at 0x\(hex(mapped))" : "")
-        case 2: line += ", \(size) waiting" + (peer >= 0 ? ", the other end cell \(peer)" : ", the other end sv's or nobody's")
+        case 2: line += ", \(size) waiting, the other end object \(peer)"
         case 3: line += ", \(size) blocks"
         case 7: line += ", cell \(size)"
         default: break
@@ -692,7 +693,7 @@ func caps(_ c: Connection, _ cell: UInt32) throws -> [CapInfo] {
     for r in records where r.type == AGENT_CAP && r.payload.count == 48 {
         let p = r.payload
         out.append(CapInfo(slot: u32(p[0..<4]), kind: u32(p[4..<8]), rights: u32(p[8..<12]), object: u32(p[12..<16]),
-                           size: u64(p[16..<24]), mapped: u64(p[24..<32]), peer: Int64(bitPattern: u64(p[32..<40]))))
+                           size: u64(p[16..<24]), mapped: u64(p[24..<32]), peer: Int64(bitPattern: u64(p[32..<40])), holds: u32(p[40..<44])))
     }
     return out
 }
@@ -703,10 +704,11 @@ struct SpaceInfo { // struct sys_inspect_space
     let blocks: UInt64
     let generation: UInt64
     let flags: UInt64
-    let openBy: [Int] // cell indexes
+    let object: UInt32? // sv's object of it, which a capability to it has as its object; nil while none names it
+    let holds: UInt32 // the capabilities naming it, in every cell's table and inside messages
     var line: String {
         "space \(index): \(id), \(blocks) blocks, generation \(generation)" + (flags != 0 ? ", flags \(flags)" : "")
-            + (openBy.isEmpty ? "" : ", open by cell " + openBy.map(String.init).joined(separator: ", "))
+            + (object.map { ", object \($0), \(holds) " + (holds == 1 ? "capability" : "capabilities") } ?? "")
     }
 }
 
@@ -716,11 +718,10 @@ func spaces(_ c: Connection) throws -> [SpaceInfo] {
     var out: [SpaceInfo] = []
     for (i, r) in records.enumerated() where r.type == AGENT_SPACE && r.payload.count == 64 {
         let p = r.payload
-        let openBy = u64(p[40..<48])
-        var holders: [Int] = []
-        for cell in 0..<64 where openBy & (UInt64(1) << UInt64(cell)) != 0 { holders.append(cell) }
+        let object = u32(p[40..<44])
         out.append(SpaceInfo(index: i, id: String(format: "%016llx%016llx", u64(p[0..<8]), u64(p[8..<16])), blocks: u64(p[16..<24]),
-                             generation: u64(p[24..<32]), flags: u64(p[32..<40]), openBy: holders))
+                             generation: u64(p[24..<32]), flags: u64(p[32..<40]),
+                             object: object == UInt32.max ? nil : object, holds: u32(p[44..<48])))
     }
     return out
 }

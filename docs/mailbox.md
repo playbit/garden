@@ -601,8 +601,9 @@ flowchart TB
 - `SYS_RIGHT_RECV`'s comment: "messages sent to it reach the cell:
   standing, or by MSG_RECV".
 - `struct sys_inspect_cap`: a Cell's `size` is the cell's
-  index, its `peer` -1; a Channel's `peer` is the lowest cell holding
-  any capability on the other end, -1 for none or `sv`'s.
+  index, its `peer` -1; a Channel's `peer` is the object of its other
+  endpoint, which a capability to that end has as its `object`
+  (docs/m6.md 6).
 
 ## 8) In `sv`
 

@@ -1,8 +1,10 @@
 /* sv/inspect.c: the inspector's records (docs/m6.md 6). The System's holder
  * of READ asks about the cells, one cell's capabilities or the store's
  * spaces, and gets fixed records that name sv's objects by index, so that
- * two capabilities to one object can be seen to be one. Nothing here is
- * a host pointer. */
+ * two capabilities to one object can be seen to be one, and the two ends
+ * of a Channel to belong together, in any tables: a relation between
+ * cells is the asker's to join, and no record here walks the cells for
+ * it. Nothing here is a host pointer. */
 #include "sv/inspect.h"
 
 #include "cell/sys.h"
@@ -23,16 +25,6 @@ static uint32_t state_of(const struct cell* c) {
     sv_die("bug: a cell in no state");
 }
 
-/* Whether cell k holds a capability to object, with any rights. */
-static int holds(const struct cell* k, uint32_t object) {
-    for (uint32_t i = 1; i < SYS_CAP_SLOTS; i++) { /* Bound: the table */
-        if (k->caps.slots[i].generation != 0 && k->caps.slots[i].object == object) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
 /* Whether cell k holds the System with WRITE: changes what runs. */
 static int holds_system(const struct cell* k) {
     for (uint32_t i = 1; i < SYS_CAP_SLOTS; i++) { /* Bound: the table */
@@ -46,7 +38,10 @@ static int holds_system(const struct cell* k) {
     return 0;
 }
 
-int64_t inspect_cells(uint8_t* dst, uint64_t size) {
+/* A page's walk is over the slots from start, in use or not, and ends
+ * with the buffer or the slots; a record's cost is its own, with the one
+ * scan of the cell's own table for the System. */
+int64_t inspect_cells(uint64_t start, uint8_t* dst, uint64_t size) {
     if (!sv_locked()) {
         sv_die("bug: an inspection without the lock");
     }
@@ -54,7 +49,7 @@ int64_t inspect_cells(uint8_t* dst, uint64_t size) {
         return SYS_E_INVALID;
     }
     uint64_t n = 0;
-    for (uint32_t i = 0; i < sv_cell_count && (n + 1) * sizeof(struct sys_inspect_cell) <= size;
+    for (uint64_t i = start; i < sv_cell_count && (n + 1) * sizeof(struct sys_inspect_cell) <= size;
          i++) { /* Bound: the slots */
         const struct cell* c = sv_cell(i);
         if (c->incarnation == 0) {
@@ -115,18 +110,14 @@ int64_t inspect_caps(uint64_t index, uint8_t* dst, uint64_t size) {
         r.kind = o->kind;
         r.rights = k->rights;
         r.object = k->object;
+        r.holds = o->holds;
         r.mapped_ipa = k->mapped_ipa;
         r.peer = -1;
         switch (o->kind) {
             case SYS_OBJ_MEMORY: r.size = o->size; break;
             case SYS_OBJ_CHANNEL:
                 r.size = object_queue(k->object)->count;
-                for (uint32_t j = 0; j < sv_cell_count; j++) { /* Bound: the slots */
-                    if (sv_cell(j)->state != CELL_FREE && holds(sv_cell(j), o->peer)) {
-                        r.peer = (int64_t)j;
-                        break;
-                    }
-                }
+                r.peer = o->peer; /* the other endpoint's object, held or not */
                 break;
             case SYS_OBJ_SPACE: {
                 uint64_t id[2];
@@ -144,30 +135,39 @@ int64_t inspect_caps(uint64_t index, uint8_t* dst, uint64_t size) {
     return (int64_t)n;
 }
 
-int64_t inspect_spaces(uint8_t* dst, uint64_t size) {
+/* The records from the store's table, each with no object, then one walk
+ * of the object table for the Space objects, which says of each record in
+ * the page whose object it is and how many capabilities name it: a page
+ * costs its records and that walk, and no cell is looked at. */
+int64_t inspect_spaces(uint64_t start, uint8_t* dst, uint64_t size) {
     if (!sv_locked()) {
         sv_die("bug: an inspection without the lock");
     }
-    if (size < sizeof(struct sys_inspect_space)) {
+    struct sys_inspect_space r;
+    if (size < sizeof r) {
         return SYS_E_INVALID;
     }
     uint32_t count = store_space_count();
     uint64_t n = 0;
-    for (uint32_t s = 0; s < count && (n + 1) * sizeof(struct sys_inspect_space) <= size;
+    for (uint64_t s = start; s < count && (n + 1) * sizeof r <= size;
          s++) { /* Bound: the store's spaces */
-        struct sys_inspect_space r;
         memset(&r, 0, sizeof r);
-        store_space_info(s, r.id, &r.blocks, &r.generation, &r.flags);
-        int64_t obj = object_find_space(s);
-        if (obj >= 0) {
-            for (uint32_t j = 0; j < sv_cell_count; j++) { /* Bound: the slots */
-                if (sv_cell(j)->state != CELL_FREE && holds(sv_cell(j), (uint32_t)obj)) {
-                    r.open_by |= (uint64_t)1 << j;
-                }
-            }
-        }
+        store_space_info((uint32_t)s, r.id, &r.blocks, &r.generation, &r.flags);
+        r.object = SYS_INSPECT_NO_OBJECT;
         memcpy(dst + n * sizeof r, &r, sizeof r);
         n++;
+    }
+    for (int64_t o = object_next_space(0); n != 0 && o >= 0;
+         o = object_next_space((uint32_t)o + 1)) { /* Bound: the object table */
+        const struct object* b = object_at((uint32_t)o);
+        if (b->space < start || b->space - start >= n) {
+            continue; /* a space of another page */
+        }
+        /* The two words written over, never read back: the buffer is the cell's. */
+        uint8_t* at = dst + (b->space - start) * sizeof r;
+        uint32_t object = (uint32_t)o;
+        memcpy(at + offsetof(struct sys_inspect_space, object), &object, sizeof object);
+        memcpy(at + offsetof(struct sys_inspect_space, holds), &b->holds, sizeof b->holds);
     }
     return (int64_t)n;
 }

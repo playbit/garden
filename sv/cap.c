@@ -325,6 +325,15 @@ int64_t object_find_space(uint32_t space) {
     return -1;
 }
 
+int64_t object_next_space(uint32_t from) {
+    for (uint32_t i = from; i < object_top; i++) { /* Bound: the table */
+        if (objects[i].kind == SYS_OBJ_SPACE) {
+            return (int64_t)i;
+        }
+    }
+    return -1;
+}
+
 int64_t object_create_space(uint32_t space, uint32_t owner, struct share* share) {
     if (objects_room(share) == 0) {
         return SYS_E_FULL;

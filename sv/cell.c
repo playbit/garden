@@ -2201,9 +2201,9 @@ static int64_t op_inspect(struct cell* c, const struct sys_slot* s) {
     }
     uint8_t* dst = cell_ram_at(c, s->b);
     switch (s->d) {
-        case SYS_INSPECT_CELLS:   return s->e != 0 ? SYS_E_INVALID : inspect_cells(dst, s->c);
+        case SYS_INSPECT_CELLS:   return inspect_cells(s->e, dst, s->c);
         case SYS_INSPECT_CAPS:    return inspect_caps(s->e, dst, s->c);
-        case SYS_INSPECT_SPACES:  return s->e != 0 ? SYS_E_INVALID : inspect_spaces(dst, s->c);
+        case SYS_INSPECT_SPACES:  return inspect_spaces(s->e, dst, s->c);
         case SYS_INSPECT_DISPLAY: return inspect_display(s->e, dst, s->c);
         default:                  return SYS_E_INVALID;
     }

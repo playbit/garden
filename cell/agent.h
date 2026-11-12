@@ -26,14 +26,15 @@ struct agent_header {
                       /* them, answered with DONE carrying its result (docs/m6.md 4) */
 #define AGENT_STOP 4  /* a uint32_t, the cell: CELL_STOP of it, answered with DONE */
 #define AGENT_CELLS \
-    5 /* no payload: INSPECT of the cells, a CELL per slot, then DONE with the count */
+    5 /* no payload: INSPECT of the cells, every page (docs/m6.md 6): a CELL per slot, in */
+      /* the order of the indices, then DONE with the count */
 #define AGENT_CAPS 6 /* a uint32_t, the cell: a CAP per capability of it, then DONE */
 #define AGENT_TREE \
     7 /* no payload: the compositor's tree (docs/m6.md 6), a TREE_HEADER, a NODE per */
       /* record, then DONE with the count; SYS_E_INVALID with no compositor, */
       /* SYS_E_FULL when three reads found the compositor writing it */
 #define AGENT_HALT   8 /* no payload: the gateway answers DONE and the run ends */
-#define AGENT_SPACES 9 /* no payload: a SPACE per space in the store, then DONE */
+#define AGENT_SPACES 9 /* no payload: a SPACE per space in the store, every page, then DONE */
 /* The image cache (docs/source.md 9, cell/init.h), each asked of init. */
 #define AGENT_PUSH 10  /* the image's bytes: an IMAGE with its hash and size, then DONE, */
                        /* 0 stored, 1 held already, or INIT_E_TOOBIG, SYS_E_FULL */

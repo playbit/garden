@@ -196,6 +196,9 @@ void object_create_channel(
 /* The one object for a space (a store index), shared by every capability
  * to it while one exists: its index, or -1 when it has none now. */
 int64_t object_find_space(uint32_t space);
+/* The Space object with the lowest index of from or above, or -1: every
+ * Space object, each once, in a walk of the table from 0. */
+int64_t object_next_space(uint32_t from);
 /* A new object for a space: its index, or SYS_E_FULL. */
 int64_t object_create_space(uint32_t space, uint32_t owner, struct share* share);
 /* The objects for the display (docs/m4.md 2), the input (docs/m5.md 3) and

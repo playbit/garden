@@ -271,10 +271,16 @@ let tools: [Tool] = [
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_caps",
          description: "A cell's capability table: each slot's kind (Memory, Channel, Space, Display, Input, System, Cell), rights, "
-             + "object, size and, for a Channel, the cell at the other end, for a Cell, the cell it ends when dropped.",
+             + "object, size and, for a Channel, peer_object, the object of its other end: a capability whose object is that "
+             + "one, in whichever cell's table, is to the other end; for a Cell, the cell it ends when dropped. Two "
+             + "capabilities with one object, in any two tables, are to one thing, and holds is how many capabilities "
+             + "name the object in all: every table's, those inside messages, and sv's own, one for every cell that runs "
+             + "from an image's Memory object.",
          properties: ["cell": prop("integer", "the cell's index")], required: ["cell"], readOnly: true),
     Tool(name: "garden_spaces",
-         description: "The store's spaces: id, blocks, generation and the cells that have each open.",
+         description: "The store's spaces: id, blocks, generation and, while a capability names the space, its object and how "
+             + "many capabilities name it, in every cell's table and inside messages. A cell holds the space when a slot of "
+             + "its table has that object (garden_caps).",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_tree",
          description: "What is on screen, as the compositor's scene of its last frame: the first thing to read, since it says what "
@@ -422,14 +428,14 @@ func cellJSON(_ c: CellInfo) -> [String: Any] {
 }
 
 func capJSON(_ c: CapInfo) -> [String: Any] {
-    var out: [String: Any] = ["slot": Int(c.slot), "kind": c.kindName, "rights": rightsName(c.rights), "object": Int(c.object)]
+    var out: [String: Any] = ["slot": Int(c.slot), "kind": c.kindName, "rights": rightsName(c.rights), "object": Int(c.object), "holds": Int(c.holds)]
     switch c.kind {
     case 1:
         out["bytes"] = Int(c.size)
         if c.mapped != 0 { out["mapped_at"] = "0x" + hex(c.mapped) }
     case 2:
         out["waiting"] = Int(c.size)
-        if c.peer >= 0 { out["peer"] = Int(c.peer) }
+        out["peer_object"] = Int(c.peer)
     case 3: out["blocks"] = Int(c.size)
     case 7: out["cell"] = Int(c.size)
     default: break
@@ -438,7 +444,9 @@ func capJSON(_ c: CapInfo) -> [String: Any] {
 }
 
 func spaceJSON(_ s: SpaceInfo) -> [String: Any] {
-    return ["index": s.index, "id": s.id, "blocks": Int(s.blocks), "generation": Int(s.generation), "flags": Int(s.flags), "open_by": s.openBy]
+    var out: [String: Any] = ["index": s.index, "id": s.id, "blocks": Int(s.blocks), "generation": Int(s.generation), "flags": Int(s.flags), "holds": Int(s.holds)]
+    if let object = s.object { out["object"] = Int(object) }
+    return out
 }
 
 func treeHeaderJSON(_ h: TreeHeader) -> [String: Any] {
