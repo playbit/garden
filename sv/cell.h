@@ -11,6 +11,13 @@
 
 #define CELL_MEMSLOTS_MAX 2048
 
+/* The stack of a slot's thread, 64 KiB: sv keeps its big buffers static,
+ * and its deepest path, a commit through the store, uses a few KiB of
+ * stack. */
+#define CELL_THREAD_STACK_SIZE 65536
+
+struct window; /* sv/space.h */
+
 /* Written by sv_cell_state_set alone (sv/sv.h), which counts the cells
  * that run and that wait. CELL_FREE is 0, so that a slot never used, which
  * is zeroed, is free and counted as neither. */
@@ -44,13 +51,13 @@ struct cell {
     uint64_t    incarnation;  /* bumped every time a cell starts in the slot (docs/mailbox.md 6) */
     uint32_t    image_object; /* the Memory object holding the image, a spawn's source */
     uint64_t    image_size;   /* its bytes */
-    enum cell_state           state;
-    uint32_t                  stopping;   /* 1: CELL_STOP asked; the thread ends the cell */
-    uint32_t                  client;     /* 1: started a client of the compositor (inspector) */
-    uint32_t                  vm_made;    /* 1: the slot's VM, RAM and vCPU exist */
-    uint32_t                  has_thread; /* 1: the slot's thread exists */
-    struct vm                 vm;
-    uint8_t*                  ram;        /* host view of the cell's RAM */
+    enum cell_state state;
+    uint32_t        stopping;   /* 1: CELL_STOP asked; the thread ends the cell */
+    uint32_t        client;     /* 1: started a client of the compositor (inspector) */
+    uint32_t        vm_made;    /* 1: the slot has a VM, its cell's or the last one's */
+    uint32_t        has_thread; /* 1: the slot's thread exists */
+    struct vm       vm;
+    uint8_t*        ram; /* host view of the cell's RAM; NULL until the slot's first start */
     volatile struct sys_ring* ring;       /* inside ram, at SYS_RING_IPA */
     uint32_t                  ring_tail;  /* sv's own tail; the cell may not write it */
     uint32_t                  cq_head;    /* sv's own CQ head; the cell may not write it */
@@ -126,16 +133,30 @@ struct cell {
     struct cell* deliver_next;
     uint64_t     display_ipa[2]; /* the Display's buffers in its window region; 0 until mapped */
     uint32_t     display_memslot[2];
+    /* The slot's own, set when the slot is made (sv/main.c, slot_make) and
+     * the same for every cell that runs in it, as its RAM and its thread
+     * are: the stack of its thread, CELL_THREAD_STACK_SIZE bytes aligned to
+     * 16, and its SYS_SPACE_WINDOWS space windows (sv/space.h). Where the
+     * two are is the table's to know. */
+    uint8_t*       stack;
+    struct window* windows;
 };
 
 /* Creates the VM, loads the image, writes the boot state and readies the
- * vCPU at the entry point. Terminates sv with a message when it cannot. */
+ * vCPU at the entry point, in a slot that was made with that index and is
+ * free. Terminates sv with a message when it cannot. */
 void cell_create(struct cell* c, uint32_t index, const char* path);
+/* Whether image_size bytes of the Memory object are an image a cell can
+ * be made of: not empty, within the object, below the boot info page. */
+int cell_image_fits(uint32_t image_object, uint64_t image_size);
 /* The same for a slot at run time (docs/m6.md 5, docs/mailbox.md 6), with
- * the image in a Memory object: the slot's VM made if it is not yet, its
- * RAM zeroed and its vCPU reset if it is, the image copied in, the cell's
- * state fresh. The name is kept in the cell; by says who started it, for
- * the console. 0, or SYS_E_INVALID for an image that does not fit. */
+ * the image in a Memory object: the slot's RAM made if it has none, its
+ * pages dropped and its last VM ended if it has, a VM made on it, the
+ * image copied in, the cell's state fresh. The name is kept in the cell;
+ * by says who started it, for the console. 0; SYS_E_INVALID for an image
+ * that does not fit (cell_image_fits); or SYS_E_FULL when the host
+ * refuses the RAM, the VM or the vCPU, counted for cell_report: either
+ * way the slot is free as it was, and nothing of the cell is written. */
 int64_t cell_prepare(
     struct cell* c,
     uint32_t     index,
@@ -177,8 +198,9 @@ void cell_kick(struct cell* c);
  * is woken now, so that another thread's doorbell finds none in the
  * making. Under the lock. */
 void cell_handoff_off(void);
-/* The hand-off's line among the reports at the end of a run, when there
- * was one to take or to refuse. */
+/* Among the reports at the end of a run: the starts the host refused,
+ * when it refused one, by what it would not give; and the hand-off's line,
+ * when there was one to take or to refuse. */
 void cell_report(void);
 
 /* Writes the handle of the Channel endpoint the cell gets at boot into its
@@ -206,13 +228,15 @@ static inline uint8_t* cell_ram_at(struct cell* c, uint64_t ipa) {
     return c->ram + (ipa - SYS_CELL_RAM_IPA);
 }
 
-/* Starts the cell's host thread (docs/m3.md 1), which runs the cell until
- * it exits: KVM_RUN outside the lock, every exit served under it, a WAIT a
- * futex sleep, or turns on the vCPU of the cell the WAIT's doorbell woke
- * (the hand-off, docs/m3.md 2). A fault or a protocol error prints the
- * record and terminates sv. Called under the lock, which the thread takes
- * first. */
-void cell_thread_start(struct cell* c);
+/* Starts the slot's host thread (docs/m3.md 1), which runs the slot's cell
+ * until it exits and sleeps while the slot is free (docs/m6.md 5): KVM_RUN
+ * outside the lock, every exit served under it, a WAIT a futex sleep, or
+ * turns on the vCPU of the cell the WAIT's doorbell woke (the hand-off,
+ * docs/m3.md 2). A fault or a protocol error prints the record and
+ * terminates sv. Called under the lock, which the thread takes first. 0,
+ * or SYS_E_FULL when the host refuses a thread, counted for cell_report,
+ * with nothing made. */
+int64_t cell_thread_start(struct cell* c);
 
 /* A flush made the cell's transactions durable up to generation: the
  * SYS_EVENT_COMMITTED event, on the CQ when it has room, and a cell in WAIT

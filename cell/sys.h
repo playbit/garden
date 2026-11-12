@@ -605,7 +605,10 @@
                                   /* for the new cell's, with their rights, and */
                                   /* are its boot_cap and sync (docs/m6.md 5).  */
                                   /* result = its index; SYS_E_FULL with no free*/
-                                  /* slot or no room for its spaces; SYS_E_BUSY */
+                                  /* slot, no room for its spaces, or a host    */
+                                  /* that refuses it a thread, its RAM or a VM, */
+                                  /* with no handle moved and nothing of the    */
+                                  /* cell written; SYS_E_BUSY                   */
                                   /* when the replicator writes its heap or     */
                                   /* store; SYS_E_INVALID for a slot that runs  */
                                   /* a cell, bad handles, a bad name, an image  */
@@ -674,7 +677,9 @@
                                   /* store; its first event the message          */
                                   /* (docs/mailbox.md 6). result = a Cell handle, */
                                   /* WRITE, whose drop ends the cell; SYS_E_FULL  */
-                                  /* with no free slot, object or handle slot;    */
+                                  /* with no free slot, object or handle slot, or */
+                                  /* a host that refuses the cell a thread, its   */
+                                  /* RAM or a VM, the handles left in this table; */
                                   /* SYS_E_INVALID, SYS_E_BOUNDS as MSG_SEND, or  */
                                   /* a name past SYS_BOOT_PATH_MAX; SYS_E_BUSY    */
                                   /* when the replicator writes the image's heap  */
@@ -841,8 +846,9 @@
 #define SYS_E_IO          (-4) /* the host write failed, or a block's         */
                                /* revisions both fail their hash               */
 #define SYS_E_FULL (-5)        /* no free slot, object, pool space, window or  */
-                               /* queue room, or the slot's share of the pool  */
-                               /* or the table is spent; sv never waits for one */
+                               /* queue room, the slot's share of the pool or  */
+                               /* the table is spent, or the host refused a    */
+                               /* new cell; sv never waits for one             */
 #define SYS_E_RIGHTS (-6)      /* the handle lacks the right the op needs, or  */
                                /* a clone asks for rights its handle lacks or  */
                                /* for WRITE                                    */

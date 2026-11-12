@@ -10,8 +10,26 @@
 
 struct cell;
 
+/* One of a cell's SYS_SPACE_WINDOWS space windows: a block of a space at
+ * its IPA in the cell, a memslot of the cell's VM. They are the slot's,
+ * reached through struct cell's windows (sv/cell.h) and read and written
+ * by sv/space.c alone; whoever makes a slot has their storage and so
+ * their size. */
+struct window {
+    uint32_t unit;     /* the pool's unit it maps; UINT32_MAX when free */
+    uint32_t cap;      /* the slot index of the capability that mapped it */
+    uint32_t writable; /* the capability has WRITE: a store opens the window */
+    uint32_t open;     /* 1 while the memslot is writable: a store came, no commit since */
+    uint32_t snapshot; /* 1: a snapshot window, read-only whatever the rights, onto the
+                          block's committed content (docs/snapshots.md 2) */
+};
+
 /* Maps the block pool. Terminates sv if the host refuses. */
 void space_init(void);
+/* The SYS_SPACE_WINDOWS windows of a slot that is being made, every one
+ * free: before a cell of the slot maps a space or another's op walks the
+ * slots. */
+void space_windows_empty(struct window* windows);
 /* At the end of a run: the pool's units in use, by role (docs/snapshots.md 2). */
 void space_report(void);
 

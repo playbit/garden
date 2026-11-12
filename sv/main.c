@@ -607,6 +607,35 @@ static int64_t start_room(const char* name, const struct share* share, uint32_t 
     return objects_room(NULL) < own + space_boot_objects(name) ? SYS_E_FULL : 0;
 }
 
+/* What a slot is besides its entry in the table: its thread's stack and
+ * its space windows, which the entry points at (sv/cell.h), so that where
+ * they are is slot_make's to know. */
+static uint8_t slot_stacks[SYS_CELLS_MAX][CELL_THREAD_STACK_SIZE] __attribute__((aligned(16)));
+static struct window slot_windows[SYS_CELLS_MAX][SYS_SPACE_WINDOWS];
+
+/* The slot index, never used, made: free, which is zero, with its index,
+ * its stack and its windows, every window free: what a cell of the slot
+ * and the slot's thread find from then on (sv/cell.c, fresh_state and
+ * cell_thread_start). At boot, or at the first start into it, and again
+ * at the next when that start was refused before the slot had a thread
+ * (an image that does not fit, a clone the host refused), which leaves it
+ * never used; one refused after that is a slot in use, free, with its
+ * thread and whatever RAM it was given (slot_thread). */
+static struct cell* slot_make(uint32_t index) {
+    struct cell* c = sv_cell_slot(index);
+    if (c->state != CELL_FREE || c->has_thread || c->vm_made) {
+        /* zeroing it would write its state past the counts, and forget a
+         * thread or a VM */
+        sv_die("bug: a slot never used that is not free, or has a thread or a VM");
+    }
+    memset(c, 0, sizeof *c); /* CELL_FREE, which is 0 */
+    c->index = index;
+    c->stack = slot_stacks[index];
+    c->windows = slot_windows[index];
+    space_windows_empty(c->windows);
+    return c;
+}
+
 /* A slot for a cell at run time: the lowest one a cell left, or the next
  * never used; NULL when every slot runs a cell. A slot is nobody's once
  * its cell is gone: the Display's and the Input's holders follow their
@@ -626,13 +655,7 @@ static struct cell* free_slot(void) {
     if (sv_cell_count == SYS_CELLS_MAX) {
         return NULL;
     }
-    struct cell* c = sv_cell_slot(sv_cell_count);
-    if (c->state != CELL_FREE) {
-        sv_die("bug: a slot never used that is not free");
-    }
-    memset(c, 0, sizeof *c); /* a slot never used */
-    c->index = sv_cell_count;
-    return c;
+    return slot_make(sv_cell_count); /* a slot never used */
 }
 
 /* The slot a CELL_START names: one in use that is free, or the next never
@@ -644,31 +667,45 @@ static struct cell* named_slot(uint64_t index) {
     if (index != sv_cell_count || index >= SYS_CELLS_MAX) {
         return NULL;
     }
-    struct cell* c = sv_cell_slot(index);
-    if (c->state != CELL_FREE) {
-        sv_die("bug: a slot never used that is not free");
-    }
-    memset(c, 0, sizeof *c);
-    c->index = (uint32_t)index;
-    return c;
+    return slot_make((uint32_t)index);
 }
 
-/* The slot's cell runs: the slot counted if it is new, the thread made or
- * woken. A new thread gets its policy here, not from the cell that started
- * it: a thread inherits the policy of the one that makes it. */
-static void slot_run(struct cell* c) {
+/* The slot's thread, made at the first start into the slot and before
+ * anything of the cell is: on a free slot it sleeps (sv/cell.c,
+ * cell_thread), so a start the host refuses after this leaves nothing of
+ * the thread's to take back, and one it refuses here, SYS_E_FULL, has
+ * made nothing. A slot never used (free_slot, named_slot) is counted from
+ * here: it has a thread, and slot_make does not make it again. A new
+ * thread gets its policy here, not from the cell that started it: a
+ * thread inherits the policy of the one that makes it. */
+static int64_t slot_thread(struct cell* c) {
     if (c != sv_cell_slot(c->index) || c->index > sv_cell_count) {
-        sv_die("bug: a cell to run that is not in its slot, or past the next one");
+        sv_die("bug: a cell to start that is not in its slot, or past the next one");
     }
-    if (c->index == sv_cell_count) { /* the next never used (free_slot, named_slot) */
-        sv_cell_count++;
+    if (c->state != CELL_FREE) {
+        sv_die("bug: a thread for a slot that is not free");
     }
     if (c->has_thread) {
-        cell_wake(c); /* the slot's thread finds a cell to run */
-    } else {
-        cell_thread_start(c);
-        sv_thread_policy(c);
+        return 0;
     }
+    int64_t r = cell_thread_start(c);
+    if (r < 0) {
+        return r;
+    }
+    sv_thread_policy(c);
+    if (c->index == sv_cell_count) {
+        sv_cell_count++;
+    }
+    return 0;
+}
+
+/* The slot's cell runs: its thread, which slot_thread made at this start
+ * or an earlier one, finds a cell to run. */
+static void slot_run(struct cell* c) {
+    if (c != sv_cell(c->index) || !c->has_thread || c->state != CELL_RUNNABLE) {
+        sv_die("bug: a cell to run that is not in its slot, has no thread or cannot run");
+    }
+    cell_wake(c);
 }
 
 /* "started by cell N" or "spawned by cell N": what, 16 bytes, the index in
@@ -715,12 +752,18 @@ int64_t sv_cell_start(
     if (c == NULL) {
         return a->slot == SYS_CELL_ANY ? SYS_E_FULL : SYS_E_INVALID;
     }
+    if (!cell_image_fits(image_object, a->size)) {
+        return SYS_E_INVALID; /* before the host is asked for anything */
+    }
+    r = slot_thread(c);
+    if (r < 0) {
+        return r;
+    }
     char by[32];
     by_cell(by, "started by cell ", parent->index);
     r = cell_prepare(c, c->index, image_object, a->size, a->name, by);
     if (r < 0) {
-        sv_cell_state_set(c, CELL_FREE); /* as it was, or free from the start */
-        return r;
+        return r; /* the host refused: the slot is free, and nothing has moved */
     }
     memcpy(c->heap_name, c->name, sizeof c->heap_name);
     space_heap(c, c->heap_name, 0);
@@ -791,13 +834,20 @@ int64_t sv_cell_spawn(
     if (c == NULL) {
         return SYS_E_FULL;
     }
+    r = slot_thread(c);
+    if (r < 0) {
+        return r;
+    }
     char by[32];
     by_cell(by, "spawned by cell ", parent->index);
     /* Decision 10 of docs/mailbox.md 13: the RAM is a copy of the image's
      * Memory object, kept per cell; no file is read twice. */
     r = cell_prepare(c, c->index, parent->image_object, parent->image_size, name, by);
-    if (r < 0) {
+    if (r == SYS_E_INVALID) {
         sv_die("bug: a parent's image does not fit the slot it came from");
+    }
+    if (r < 0) {
+        return r; /* the host refused: the slot is free, and nothing has moved */
     }
     memcpy(c->heap_name, parent->heap_name, sizeof c->heap_name); /* the image's, shared */
     space_heap(c, c->heap_name, 0);
@@ -963,7 +1013,7 @@ void sv_cell_exited(struct cell* c, int64_t code, uint32_t fault) {
  * other cell's thread on the default policy. */
 void sv_thread_policy(struct cell* c) {
     if (!c->has_thread) {
-        return; /* slot_run sets it when the thread is made */
+        return; /* slot_thread sets it when the thread is made */
     }
     int                      holder = c == sv_display_holder;
     struct linux_sched_param param = { .priority = holder ? 1 : 0 };
@@ -1278,7 +1328,7 @@ static uint64_t first_cell(const char** envp, uint64_t argc) {
  * and RECV. */
 static void boot_bare(const char** argv, uint64_t fork_cell, uint64_t snapshot_cell) {
     for (uint32_t i = 0; i < sv_cell_count; i++) {
-        struct cell* c = sv_cell_slot(i);
+        struct cell* c = slot_make(i);
         cell_create(c, i, argv[1 + i]);
         space_heap(c, argv[1 + i], fork_cell == i);
         space_default_store(c, argv[1 + i], fork_cell == i);
@@ -1329,15 +1379,10 @@ static void boot_first(const char** envp, uint64_t argc, const char** argv, uint
     }
     sv_cell_count = SV_INIT_SLOT + 1;
     for (uint32_t i = 0; i < SV_INIT_SLOT; i++) {
-        struct cell* c = sv_cell_slot(i);
-        if (c->state != CELL_FREE) { /* zeroing it would write its state past the counts */
-            sv_die("bug: a slot at boot that is not free");
-        }
-        memset(c, 0, sizeof *c); /* CELL_FREE, which is 0 */
-        c->index = i;
+        (void)slot_make(i);
         reserved[i] = i < images; /* the line's images are at places 0 to images - 1 */
     }
-    struct cell* init = sv_cell_slot(SV_INIT_SLOT);
+    struct cell* init = slot_make(SV_INIT_SLOT);
     cell_create(init, SV_INIT_SLOT, argv[1 + first]);
     space_heap(init, argv[1 + first], 0);
     space_default_store(init, argv[1 + first], 0);
@@ -1366,12 +1411,7 @@ static void boot_root_cells(const char** envp) {
     int peer = port_open(PORT_PEER);   /* and a replicator without this */
     sv_cell_count = SV_INIT_SLOT + 1;
     for (uint32_t i = 0; i <= SV_INIT_SLOT; i++) {
-        struct cell* c = sv_cell_slot(i);
-        if (c->state != CELL_FREE) { /* zeroing it would write its state past the counts */
-            sv_die("bug: a slot at boot that is not free");
-        }
-        memset(c, 0, sizeof *c); /* CELL_FREE, which is 0 */
-        c->index = i;
+        (void)slot_make(i);
     }
     struct cell*             init = sv_cell_slot(SV_INIT_SLOT);
     char                     by[48] = "from slot ";
@@ -1382,7 +1422,12 @@ static void boot_root_cells(const char** envp) {
     }
     uint64_t size;
     uint32_t image = boot_root_init(&size);
-    if (cell_prepare(init, SV_INIT_SLOT, image, size, root_init_name, by) < 0) {
+    int64_t  r = cell_prepare(init, SV_INIT_SLOT, image, size, root_init_name, by);
+    if (r == SYS_E_FULL) {
+        cell_report(); /* what the host refused, and by which call */
+        sv_die("the host refused the root's init a cell");
+    }
+    if (r < 0) {
         sv_die("the root's init does not fit a cell");
     }
     memcpy(init->heap_name, init->name, sizeof init->heap_name);
@@ -1479,6 +1524,21 @@ static void console_open(void) {
     }
 }
 
+/* refuse=<n>, a test's word (sv/vm.h, apps/refuse.c): the n-th host call
+ * of the starts made from here, at run time, is refused. Called once the
+ * line's cells and their threads exist, under the lock. */
+static void refuse_from_here(const char** envp) {
+    const char* word = env_value(envp, "refuse=");
+    if (word == NULL) {
+        return;
+    }
+    uint64_t n = parse_u64(word, "refuse=");
+    if (n == 0) {
+        sv_die("refuse=: the host call to refuse, counted from 1");
+    }
+    vm_refuse_arm(n);
+}
+
 /* PID 1's start: the console, with no image this sv's hash first, the
  * mounts, the store, and with no image the root to boot (sv/boot.h). */
 static void init_start(uint64_t argc, const char** envp) {
@@ -1516,7 +1576,7 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     if (argc - 1 > SV_LINE_IMAGES_MAX) {
         sv_die("more images than a line has: SYS_BOOT_IMAGES_MAX and init, or one more without");
     }
-    if (objects_init() < 0) {
+    if (vm_init() < 0 || objects_init() < 0) {
         sv_exit(SV_EXIT_SV_ERROR);
     }
     space_init();
@@ -1532,12 +1592,14 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
 
     /* No thread runs a cell before every thread exists. */
     for (uint32_t i = 0; i < sv_cell_count; i++) {
-        if (sv_cell(i)->state != CELL_FREE) {
-            cell_thread_start(sv_cell(i));
+        if (sv_cell(i)->state != CELL_FREE && cell_thread_start(sv_cell(i)) < 0) {
+            cell_report(); /* the call and its errno */
+            sv_die("the host refused a cell of the line its thread");
         }
     }
     flush_thread_start(); /* on the default policy, as the cells' threads: before the main's */
     main_thread_priority();
+    refuse_from_here(envp);
     sv_unlock(); /* held since the setup began: the cells run from here */
 
     /* The one unbounded loop: a wait for the next readable descriptor,

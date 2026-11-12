@@ -60,7 +60,8 @@ void boot_start(const char** envp, const char* path) {
 /* The words that say something only about a line of images, and the two
  * that say something only without one. */
 static const char* const line_words[] = {
-    "first=", "compositor=", "gateway=", "peer=", "replicator=", "gpu=", "fork=", "snapshot=",
+    "first=", "compositor=", "gateway=",  "peer=",   "replicator=",
+    "gpu=",   "fork=",       "snapshot=", "refuse=",
 };
 static const char* const root_words[] = { "system=", "slot=" };
 
@@ -508,7 +509,7 @@ const char* boot_root_line(void) {
  * boots current. */
 static const char* const test_words[] = {
     "first=", "compositor=", "gateway=", "peer=",   "replicator=", "gpu=",
-    "fork=",  "snapshot=",   "input=",   "frames=", "system=",
+    "fork=",  "snapshot=",   "input=",   "frames=", "system=",     "refuse=",
 };
 #define TEST_WORDS (sizeof test_words / sizeof test_words[0])
 

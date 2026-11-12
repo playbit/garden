@@ -99,7 +99,7 @@ flowchart TB
 2. **Linux + KVM as the host now; Linux caged later.** seL4 has Pi 5 support
    (kernel, Microkit, hyp mode) but no SMMU support and no display/GPU drivers,
    so Linux would run as a driver VM anyway. Make Linux the host today and keep
-   every KVM/DRM/input call behind a thin layer (`vm_create`, `vm_map`,
+   every KVM/DRM/input call behind a thin layer (`vm_make`, `vm_map`,
    `vm_run`, `present`, `input_poll`) so that moving to seL4 or an own EL2
    hypervisor with Linux as a caged driver domain is a port of that layer.
    Android's AVF/pKVM is the production precedent for the end state. The
@@ -279,16 +279,18 @@ build uses `-nostdlibinc`.
 What it does for one cell:
 
 1. `sv <image.bin>`; read the image.
-2. `open("/dev/kvm")`, `KVM_GET_API_VERSION` must be 12, `KVM_CREATE_VM(0)`.
+2. `open("/dev/kvm")` once for every cell, `KVM_GET_API_VERSION` must be
+   12; then a cell's `KVM_CREATE_VM(0)`.
 3. `mmap` RAM (anonymous, private), `KVM_SET_USER_MEMORY_REGION` slot 0 at
    `CELL_RAM_IPA`. Align every memslot to 64 KiB so it works on 4K, 16K and
    64K host kernels (Raspberry Pi OS's default `kernel_2712.img` uses 16 KiB
    pages).
-4. Copy the image to RAM base. Write `sys_boot_info` and the ring header.
-5. `KVM_CREATE_VCPU(0)`, `mmap` the `kvm_run` area (`KVM_GET_VCPU_MMAP_SIZE`),
+4. `KVM_CREATE_VCPU(0)`, `mmap` the `kvm_run` area (`KVM_GET_VCPU_MMAP_SIZE`),
    `KVM_ARM_PREFERRED_TARGET` on the VM fd, then `KVM_ARM_VCPU_INIT` on the
    vCPU fd with that target and no features.
-6. `KVM_SET_ONE_REG`: `pc = CELL_RAM_IPA`, `x0 = BOOT_INFO_IPA`.
+5. `KVM_SET_ONE_REG`: `pc = CELL_RAM_IPA`, `x0 = BOOT_INFO_IPA`. The VM is
+   whole from here, or nothing of it is left (`vm_make`).
+6. Copy the image to RAM base. Write `sys_boot_info` and the ring header.
 7. Loop on `KVM_RUN`, switch on `exit_reason`:
    - `KVM_EXIT_MMIO` write inside the doorbell page: drain the ring. Reads
      return zero. A store to a space's window that is closed opens it

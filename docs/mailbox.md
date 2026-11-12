@@ -475,7 +475,9 @@ sequenceDiagram
   `MSG_SEND`'s message; f = 0. Any cell may call it: no System handle,
   since a cell starting a cell of its own image is the language's
   `spawn`, not the agent's `START`. Result = a handle to a new Cell object
-  with WRITE, or `SYS_E_FULL` with no free slot or object, `SYS_E_BUSY`
+  with WRITE, or `SYS_E_FULL` with no free slot or object, or when the
+  host refuses the cell a thread, its RAM or a VM, the handles then
+  still in the caller's table (docs/m6.md 5), `SYS_E_BUSY`
   when the replicator writes the image's heap or store (docs/kvr.md 2,
   as `CELL_START` refuses), `SYS_E_INVALID`
   or `SYS_E_BOUNDS` as `MSG_SEND` refuses, and `SYS_E_INVALID` when the

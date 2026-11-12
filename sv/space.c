@@ -35,20 +35,10 @@ struct unit {
                            never written; NONE for every other unit */
 };
 
-struct window {
-    uint32_t unit;     /* NONE when free */
-    uint32_t cap;      /* the slot index of the capability that mapped it */
-    uint32_t writable; /* the capability has WRITE: a store opens the window */
-    uint32_t open;     /* 1 while the memslot is writable: a store came, no commit since */
-    uint32_t snapshot; /* 1: a snapshot window, read-only whatever the rights, onto the
-                          block's committed content (docs/snapshots.md 2) */
-};
-
 static uint8_t*              pool;
 static struct unit           units[UNITS];
 static struct store_manifest manifests[UNITS]; /* each unit's revision, by the page */
 static struct store_manifest ram_manifest;     /* the RAM snapshot's blocks, in turn */
-static struct window         windows[SYS_CELLS_MAX][SYS_SPACE_WINDOWS];
 
 /* Every entry here runs under sv's lock (docs/m3.md 1): the units and the
  * windows are every cell's. */
@@ -88,10 +78,14 @@ void space_init(void) {
         units[u].shadow = NONE;
         units[u].shadow_of = NONE;
     }
-    for (uint32_t k = 0; k < SYS_CELLS_MAX; k++) {
-        for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
-            windows[k][w].unit = NONE;
-        }
+}
+
+_Static_assert(NONE == UINT32_MAX, "a free window's unit is what sv/space.h says");
+
+void space_windows_empty(struct window* windows) {
+    memset(windows, 0, SYS_SPACE_WINDOWS * sizeof *windows);
+    for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) { /* Bound: a slot's windows */
+        windows[w].unit = NONE;
     }
 }
 
@@ -268,12 +262,12 @@ static int64_t unit_split(uint32_t u) {
     }
     uint32_t s = units[u].shadow;
     for (uint32_t k = 0; k < sv_cell_count; k++) {
+        struct cell* c = sv_cell(k);
         for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
-            struct window* win = &windows[k][w];
+            struct window* win = &c->windows[w];
             if (win->unit != u || !win->snapshot) {
                 continue;
             }
-            struct cell* c = sv_cell(k);
             if (vm_unmap(&c->vm, window_slot(w)) < 0
                 || vm_map(&c->vm, window_slot(w), window_ipa(w), SYS_BLOCK_SIZE, unit_pages(s), 0)
                        < 0)
@@ -319,7 +313,7 @@ static void unit_idle(uint32_t u) {
 /* Window w of cell c as a memslot, read-only or writable, made anew: the
  * host does not change a slot's read-only flag in place (sv/kvm_abi.h). */
 static void window_remap(struct cell* c, uint32_t w, int writable) {
-    uint8_t* pages = unit_pages(windows[c->index][w].unit);
+    uint8_t* pages = unit_pages(c->windows[w].unit);
     if (vm_unmap(&c->vm, window_slot(w)) < 0
         || vm_map(&c->vm, window_slot(w), window_ipa(w), SYS_BLOCK_SIZE, pages, writable) < 0)
     {
@@ -330,7 +324,7 @@ static void window_remap(struct cell* c, uint32_t w, int writable) {
 /* Unmaps window w of cell c, keeping its writes with the unit; a unit with
  * no window and no dirt is free again. */
 static void window_release(struct cell* c, uint32_t w) {
-    struct window* win = &windows[c->index][w];
+    struct window* win = &c->windows[w];
     if (vm_unmap(&c->vm, window_slot(w)) < 0) {
         sv_die("cannot unmap a space window");
     }
@@ -357,7 +351,7 @@ static void window_release(struct cell* c, uint32_t w) {
 void space_release_cap(struct cell* c, uint32_t cap_index) {
     locked();
     for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
-        if (windows[c->index][w].unit != NONE && windows[c->index][w].cap == cap_index) {
+        if (c->windows[w].unit != NONE && c->windows[w].cap == cap_index) {
             window_release(c, w);
         }
     }
@@ -366,7 +360,7 @@ void space_release_cap(struct cell* c, uint32_t cap_index) {
 void space_release_cell(struct cell* c) {
     locked();
     for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
-        if (windows[c->index][w].unit != NONE) {
+        if (c->windows[w].unit != NONE) {
             window_release(c, w);
         }
     }
@@ -450,9 +444,8 @@ static int replicator_writes(uint32_t space) {
     if (sv_replicator_cell == NULL) {
         return 0;
     }
-    uint32_t k = sv_replicator_cell->index;
     for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
-        struct window* win = &windows[k][w];
+        const struct window* win = &sv_replicator_cell->windows[w];
         if (win->unit != NONE && win->writable && units[win->unit].space == space) {
             return 1;
         }
@@ -510,7 +503,7 @@ int64_t space_op_open(struct cell* c, const struct sys_slot* s) {
 static int cap_maps_any(
     struct cell* c, uint32_t cap_index, uint32_t space, uint64_t first, uint64_t count) {
     for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
-        const struct window* win = &windows[c->index][w];
+        const struct window* win = &c->windows[w];
         if (win->unit == NONE || win->cap != cap_index) {
             continue;
         }
@@ -526,7 +519,7 @@ static int cap_maps_any(
 static uint32_t windows_run(struct cell* c, uint64_t count) {
     uint64_t run = 0;
     for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
-        run = windows[c->index][w].unit == NONE ? run + 1 : 0;
+        run = c->windows[w].unit == NONE ? run + 1 : 0;
         if (run == count) {
             return w + 1 - (uint32_t)count;
         }
@@ -557,11 +550,11 @@ static void window_set(
     if (vm_map(&c->vm, window_slot(w), window_ipa(w), SYS_BLOCK_SIZE, unit_pages(u), 0) < 0) {
         sv_die("cannot map a block into a cell");
     }
-    windows[c->index][w].unit = u;
-    windows[c->index][w].cap = ci;
-    windows[c->index][w].writable = (uint32_t)(writable && !snapshot);
-    windows[c->index][w].open = 0;
-    windows[c->index][w].snapshot = (uint32_t)snapshot;
+    c->windows[w].unit = u;
+    c->windows[w].cap = ci;
+    c->windows[w].writable = (uint32_t)(writable && !snapshot);
+    c->windows[w].open = 0;
+    c->windows[w].snapshot = (uint32_t)snapshot;
     units[u].maps++;
     if (snapshot) {
         units[u].snaps++;
@@ -681,7 +674,7 @@ static int64_t commit_spaces(
 /* Window w of cell c after a store to it: its block dirty, its memslot
  * writable. -1 when the window is not one the cell may write. */
 static int64_t window_open(struct cell* c, uint32_t w) {
-    struct window* win = &windows[c->index][w];
+    struct window* win = &c->windows[w];
     if (win->unit == NONE || !win->writable) {
         return -1;
     }
@@ -737,7 +730,7 @@ int64_t space_store(struct cell* c, uint64_t ipa) {
 int64_t space_load(struct cell* c, uint64_t ipa) {
     locked();
     uint32_t w = window_of(ipa);
-    if (w == SYS_SPACE_WINDOWS || windows[c->index][w].unit == NONE) {
+    if (w == SYS_SPACE_WINDOWS || c->windows[w].unit == NONE) {
         return -1;
     }
     return 0;
@@ -751,15 +744,16 @@ int64_t space_load(struct cell* c, uint64_t ipa) {
  * one is what space_load answers. */
 static void commit_close(const uint32_t* spaces, uint32_t n) {
     for (uint32_t k = 0; k < sv_cell_count; k++) {
+        struct cell* c = sv_cell(k);
         for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
-            struct window* win = &windows[k][w];
+            struct window* win = &c->windows[w];
             if (win->unit == NONE || !win->open) {
                 continue;
             }
             uint32_t space = units[win->unit].space;
             for (uint32_t i = 0; i < n; i++) {
                 if (spaces[i] == space) {
-                    window_remap(sv_cell(k), w, 0);
+                    window_remap(c, w, 0);
                     win->open = 0;
                     break;
                 }
@@ -833,7 +827,7 @@ static void revision_notify(const uint32_t* spaces, uint32_t n, uint64_t generat
         struct cell* c = sv_cell(k);
         uint64_t     told[SYS_CAP_SLOTS / 64] = { 0 }; /* a bit per capability: told once */
         for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
-            struct window* win = &windows[k][w];
+            struct window* win = &c->windows[w];
             if (win->unit == NONE || !win->snapshot) {
                 continue;
             }

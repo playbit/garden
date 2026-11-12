@@ -2,7 +2,9 @@
  *
  * The KVM definitions come from sv/kvm_abi.h, our mirror of the UAPI
  * headers; no host header is included. References: the KVM API document
- * (Documentation/virt/kvm/api.rst) sections KVM_CREATE_VM (arm64 IPA size),
+ * (Documentation/virt/kvm/api.rst) sections 1, "General description", and
+ * 2, "File descriptors" (the three classes of ioctl and the descriptor
+ * each is issued on), KVM_CREATE_VM (arm64 IPA size),
  * KVM_SET_USER_MEMORY_REGION, KVM_ENABLE_CAP, KVM_ARM_PREFERRED_TARGET,
  * KVM_ARM_VCPU_INIT, KVM_SET_ONE_REG (arm64 core register ids), KVM_RUN and
  * "The kvm_run structure" (immediate_exit, KVM_EXIT_MMIO and the note after
@@ -25,7 +27,6 @@ static void fail(const char* what, int64_t err) {
 }
 
 static int64_t set_id_regs(struct vm* vm);
-static int64_t vcpu_init(struct vm* vm);
 
 static int64_t set_reg(struct vm* vm, uint64_t id, uint64_t value) {
     struct kvm_one_reg reg = { .id = id, .addr = (uint64_t)(uintptr_t)&value };
@@ -37,13 +38,28 @@ static int64_t get_reg(struct vm* vm, uint64_t id, uint64_t* value) {
     return linux_ioctl(vm->vcpu_fd, KVM_GET_ONE_REG, &reg);
 }
 
-int64_t vm_create(struct vm* vm) {
-    vm->kvm_fd = linux_openat(LINUX_AT_FDCWD, "/dev/kvm", LINUX_O_RDWR | LINUX_O_CLOEXEC);
-    if (vm->kvm_fd < 0) {
-        fail("open /dev/kvm", vm->kvm_fd);
+/* api.rst 1 and 2: system ioctls, which "query and set global attributes
+ * which affect the whole kvm subsystem" and create VMs, are issued on the
+ * descriptor an open of /dev/kvm gives; a VM's on the one KVM_CREATE_VM
+ * returns, a vCPU's on KVM_CREATE_VCPU's. So one open serves every VM, and
+ * a cell costs two descriptors, its VM's and its vCPU's. The three system
+ * ioctls sv uses are KVM_GET_API_VERSION (4.1), KVM_CREATE_VM (4.2) and
+ * KVM_GET_VCPU_MMAP_SIZE (4.5), whose answer is the host's and is asked
+ * once. O_CLOEXEC: a restart's execve closes it (sv/boot.h). */
+static int64_t  kvm_fd = -1;
+static uint64_t run_size; /* of a vCPU's exit record, KVM_GET_VCPU_MMAP_SIZE */
+
+int64_t vm_init(void) {
+    if (kvm_fd >= 0) {
+        print_str(SV_STDERR, "sv: bug: the host's virtualization opened twice\n");
         return -1;
     }
-    int64_t version = linux_ioctl(vm->kvm_fd, KVM_GET_API_VERSION, 0);
+    kvm_fd = linux_openat(LINUX_AT_FDCWD, "/dev/kvm", LINUX_O_RDWR | LINUX_O_CLOEXEC);
+    if (kvm_fd < 0) {
+        fail("open /dev/kvm", kvm_fd);
+        return -1;
+    }
+    int64_t version = linux_ioctl(kvm_fd, KVM_GET_API_VERSION, 0);
     if (version < 0) {
         fail("KVM_GET_API_VERSION", version);
         return -1;
@@ -54,25 +70,70 @@ int64_t vm_create(struct vm* vm) {
         print_str(SV_STDERR, ", need 12\n");
         return -1;
     }
-    /* Machine type 0: the default 40-bit IPA space; the cell map ends at 2 GiB. */
-    vm->vm_fd = linux_ioctl(vm->kvm_fd, KVM_CREATE_VM, 0);
-    if (vm->vm_fd < 0) {
-        fail("KVM_CREATE_VM", vm->vm_fd);
+    int64_t size = linux_ioctl(kvm_fd, KVM_GET_VCPU_MMAP_SIZE, 0);
+    if (size < 0) {
+        fail("KVM_GET_VCPU_MMAP_SIZE", size);
         return -1;
     }
-    /* api.rst 4.37 and 5, KVM_EXIT_ARM_NISV: a data abort the host cannot
-     * decode, every store that is not a single register's, reaches sv as
-     * VM_EXIT_FAULT instead of ending KVM_RUN with ENOSYS. A cell's first
-     * store to a space window is such an abort as often as not (sv/space.c). */
-    struct kvm_enable_cap cap;
-    memset(&cap, 0, sizeof cap);
-    cap.cap = KVM_CAP_ARM_NISV_TO_USER;
-    int64_t r = linux_ioctl(vm->vm_fd, KVM_ENABLE_CAP, &cap);
-    if (r < 0) {
-        fail("KVM_ENABLE_CAP KVM_CAP_ARM_NISV_TO_USER", r);
+    if ((uint64_t)size < sizeof(struct kvm_run)) {
+        print_str(SV_STDERR, "sv: vCPU mmap size is smaller than struct kvm_run\n");
         return -1;
     }
+    run_size = (uint64_t)size;
     return 0;
+}
+
+/* ---- refuse=<n> (sv/vm.h) ------------------------------------------------ */
+
+static uint64_t refuse_left; /* host calls of starts until the one refused; 0: none is */
+
+void vm_refuse_arm(uint64_t n) {
+    refuse_left = n;
+}
+
+int vm_refuse(void) {
+    if (refuse_left == 0) {
+        return 0;
+    }
+    refuse_left--;
+    return refuse_left == 0;
+}
+
+void vm_refusal_print(const struct vm_refusal* why) {
+    fail(why->call, why->err);
+}
+
+/* -1, with why the call was refused. */
+static int64_t refused(struct vm_refusal* why, enum vm_part part, const char* call, int64_t err) {
+    why->part = part;
+    why->call = call;
+    why->err = err;
+    return -1;
+}
+
+/* An ioctl of a VM's making: its result, or ENOMEM without the call when
+ * it is the one a test refuses. */
+static int64_t make_ioctl(int64_t fd, uint64_t request, void* arg) {
+    return vm_refuse() ? -LINUX_ENOMEM : linux_ioctl(fd, request, arg);
+}
+
+/* Host memory for memslots: mmap returns host-page-aligned memory, so
+ * over-allocate and round up to a block, 2 MiB: a multiple of
+ * SYS_MEMSLOT_ALIGN on 4 KiB, 16 KiB and 64 KiB host kernels, and the
+ * alignment at which KVM maps a 2 MiB-aligned IPA as one stage-2 block
+ * when the host backs it with a huge page
+ * (docs/measurements/m2-step-8-huge-pages.md). The address, or the
+ * negative errno. */
+static int64_t host_alloc(uint64_t size) {
+    int64_t p = linux_mmap(
+        size + SYS_BLOCK_SIZE,
+        LINUX_PROT_READ | LINUX_PROT_WRITE,
+        LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS,
+        -1);
+    if (p < 0) {
+        return p;
+    }
+    return (int64_t)(((uint64_t)p + SYS_BLOCK_SIZE - 1) & ~(SYS_BLOCK_SIZE - 1));
 }
 
 int64_t vm_alloc_host(uint64_t size, uint8_t** host) {
@@ -80,21 +141,25 @@ int64_t vm_alloc_host(uint64_t size, uint8_t** host) {
         print_str(SV_STDERR, "sv: host allocation is not whole 64 KiB units\n");
         return -1;
     }
-    /* mmap returns host-page-aligned memory; over-allocate and round up to a
-     * block, 2 MiB: a multiple of SYS_MEMSLOT_ALIGN on 4 KiB, 16 KiB and 64
-     * KiB host kernels, and the alignment at which KVM maps a 2 MiB-aligned
-     * IPA as one stage-2 block when the host backs it with a huge page
-     * (docs/measurements/m2-step-8-huge-pages.md). */
-    int64_t p = linux_mmap(
-        size + SYS_BLOCK_SIZE,
-        LINUX_PROT_READ | LINUX_PROT_WRITE,
-        LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS,
-        -1);
+    int64_t p = host_alloc(size);
     if (p < 0) {
         fail("mmap", p);
         return -1;
     }
-    *host = (uint8_t*)(uintptr_t)(((uint64_t)p + SYS_BLOCK_SIZE - 1) & ~(SYS_BLOCK_SIZE - 1));
+    *host = (uint8_t*)(uintptr_t)p;
+    return 0;
+}
+
+int64_t vm_ram_alloc(uint64_t size, uint8_t** host, struct vm_refusal* why) {
+    if (size == 0 || size % SYS_MEMSLOT_ALIGN != 0) {
+        print_str(SV_STDERR, "sv: bug: a VM's RAM is not whole 64 KiB units\n");
+        linux_exit_group(2);
+    }
+    int64_t p = vm_refuse() ? -LINUX_ENOMEM : host_alloc(size);
+    if (p < 0) {
+        return refused(why, VM_PART_RAM, "mmap of a cell's RAM", p);
+    }
+    *host = (uint8_t*)(uintptr_t)p;
     return 0;
 }
 
@@ -121,13 +186,6 @@ int64_t vm_map(
     return 0;
 }
 
-int64_t vm_map_ram(struct vm* vm, uint64_t ipa, uint64_t size, uint8_t** host) {
-    if (vm_alloc_host(size, host) < 0) {
-        return -1;
-    }
-    return vm_map(vm, 0, ipa, size, *host, 1);
-}
-
 int64_t vm_unmap(struct vm* vm, uint32_t slot) {
     /* api.rst 4.35: a region of size 0 deletes the slot. */
     struct kvm_userspace_memory_region region = {
@@ -145,65 +203,148 @@ int64_t vm_unmap(struct vm* vm, uint32_t slot) {
     return 0;
 }
 
-int64_t vm_vcpu_create(struct vm* vm) {
-    vm->vcpu_fd = linux_ioctl(vm->vm_fd, KVM_CREATE_VCPU, 0);
-    if (vm->vcpu_fd < 0) {
-        fail("KVM_CREATE_VCPU", vm->vcpu_fd);
-        return -1;
-    }
-    int64_t size = linux_ioctl(vm->kvm_fd, KVM_GET_VCPU_MMAP_SIZE, 0);
-    if (size < 0) {
-        fail("KVM_GET_VCPU_MMAP_SIZE", size);
-        return -1;
-    }
-    if ((uint64_t)size < sizeof(struct kvm_run)) {
-        print_str(SV_STDERR, "sv: vCPU mmap size is smaller than struct kvm_run\n");
-        return -1;
-    }
-    vm->run_size = (uint64_t)size;
-    int64_t p = linux_mmap(
-        vm->run_size, LINUX_PROT_READ | LINUX_PROT_WRITE, LINUX_MAP_SHARED, vm->vcpu_fd);
-    if (p < 0) {
-        fail("mmap kvm_run", p);
-        return -1;
-    }
-    vm->run = (void*)(uintptr_t)p;
+static int64_t set_entry(struct vm* vm, uint64_t pc, uint64_t x0);
+static int64_t make_vcpu(struct vm* vm, uint64_t pc, uint64_t x0, struct vm_refusal* why);
 
-    if (vcpu_init(vm) < 0) {
-        return -1;
+/* vm_make's steps in order, each a host call a test can have refused
+ * (make_ioctl, vm_refuse); what was made before the one that fails is
+ * vm_make's to give back, by the three fields: vm_fd and vcpu_fd are -1
+ * and run NULL until each exists. Machine type 0: the default 40-bit IPA
+ * space; the cell map ends at 2 GiB. KVM_CAP_ARM_NISV_TO_USER (api.rst
+ * 4.37 and 5, KVM_EXIT_ARM_NISV): a data abort the host cannot decode,
+ * every store that is not a single register's, reaches sv as VM_EXIT_FAULT
+ * instead of ending KVM_RUN with ENOSYS; a cell's first store to a space
+ * window is such an abort as often as not (sv/space.c). The vCPU (api.rst,
+ * KVM_ARM_VCPU_INIT): the host's preferred CPU type and no optional
+ * features: EL1, AArch64, powered on, PSCI 0.1; the reset state is EL1h
+ * with DAIF masked, all general registers zero, SCTLR_EL1 with the MMU
+ * and caches off. */
+static int64_t make_steps(
+    struct vm*         vm,
+    uint64_t           ipa,
+    uint64_t           size,
+    uint8_t*           ram,
+    uint64_t           pc,
+    uint64_t           x0,
+    struct vm_refusal* why) {
+    vm->vm_fd = make_ioctl(kvm_fd, KVM_CREATE_VM, 0);
+    if (vm->vm_fd < 0) {
+        return refused(why, VM_PART_VM, "KVM_CREATE_VM", vm->vm_fd);
     }
-    return set_id_regs(vm);
+    struct kvm_enable_cap cap;
+    memset(&cap, 0, sizeof cap);
+    cap.cap = KVM_CAP_ARM_NISV_TO_USER;
+    int64_t r = make_ioctl(vm->vm_fd, KVM_ENABLE_CAP, &cap);
+    if (r < 0) {
+        return refused(why, VM_PART_VM, "KVM_ENABLE_CAP KVM_CAP_ARM_NISV_TO_USER", r);
+    }
+    struct kvm_userspace_memory_region region = {
+        .slot = 0,
+        .flags = 0,
+        .guest_phys_addr = ipa,
+        .memory_size = size,
+        .userspace_addr = (uint64_t)(uintptr_t)ram,
+    };
+    r = make_ioctl(vm->vm_fd, KVM_SET_USER_MEMORY_REGION, &region);
+    if (r < 0) {
+        return refused(why, VM_PART_RAM, "KVM_SET_USER_MEMORY_REGION of a cell's RAM", r);
+    }
+    return make_vcpu(vm, pc, x0, why);
 }
 
-/* The host's preferred CPU type, and no optional features: EL1, AArch64,
- * powered on, PSCI 0.1 (api.rst, KVM_ARM_VCPU_INIT). The reset state is
- * EL1h with DAIF masked, all general registers zero, SCTLR_EL1 with the
- * MMU and caches off. */
-static int64_t vcpu_init(struct vm* vm) {
+static int64_t make_vcpu(struct vm* vm, uint64_t pc, uint64_t x0, struct vm_refusal* why) {
+    vm->vcpu_fd = make_ioctl(vm->vm_fd, KVM_CREATE_VCPU, 0);
+    if (vm->vcpu_fd < 0) {
+        return refused(why, VM_PART_VCPU, "KVM_CREATE_VCPU", vm->vcpu_fd);
+    }
+    int64_t p = -LINUX_ENOMEM;
+    if (!vm_refuse()) {
+        p = linux_mmap(run_size, LINUX_PROT_READ | LINUX_PROT_WRITE, LINUX_MAP_SHARED, vm->vcpu_fd);
+    }
+    if (p < 0) {
+        return refused(why, VM_PART_VCPU, "mmap kvm_run", p);
+    }
+    vm->run = (void*)(uintptr_t)p;
+    vm->run_size = run_size;
     struct kvm_vcpu_init init;
     memset(&init, 0, sizeof init);
-    int64_t r = linux_ioctl(vm->vm_fd, KVM_ARM_PREFERRED_TARGET, &init);
+    int64_t r = make_ioctl(vm->vm_fd, KVM_ARM_PREFERRED_TARGET, &init);
     if (r < 0) {
-        fail("KVM_ARM_PREFERRED_TARGET", r);
-        return -1;
+        return refused(why, VM_PART_VCPU, "KVM_ARM_PREFERRED_TARGET", r);
     }
     memset(init.features, 0, sizeof init.features);
-    r = linux_ioctl(vm->vcpu_fd, KVM_ARM_VCPU_INIT, &init);
+    r = make_ioctl(vm->vcpu_fd, KVM_ARM_VCPU_INIT, &init);
     if (r < 0) {
-        fail("KVM_ARM_VCPU_INIT", r);
-        return -1;
+        return refused(why, VM_PART_VCPU, "KVM_ARM_VCPU_INIT", r);
+    }
+    r = vm_refuse() ? -LINUX_ENOMEM : set_id_regs(vm);
+    if (r < 0) {
+        return refused(why, VM_PART_VCPU, "the ISA baseline's ID registers", r);
+    }
+    r = vm_refuse() ? -LINUX_ENOMEM : set_entry(vm, pc, x0);
+    if (r < 0) {
+        return refused(why, VM_PART_VCPU, "KVM_SET_ONE_REG pc and x0", r);
     }
     return 0;
 }
 
-int64_t vm_destroy(struct vm* vm) {
-    if (linux_munmap(vm->run, vm->run_size) < 0 || linux_close(vm->vcpu_fd) < 0
-        || linux_close(vm->vm_fd) < 0 || linux_close(vm->kvm_fd) < 0)
+/* What exists of a VM goes: the exit record, the vCPU's descriptor, the
+ * VM's, which takes its memslots with it. -1 when the host refuses to
+ * take one back. */
+static int64_t unmake(struct vm* vm) {
+    int bad = 0;
+    if (vm->run != NULL) {
+        bad |= linux_munmap(vm->run, vm->run_size) < 0;
+    }
+    if (vm->vcpu_fd >= 0) {
+        bad |= linux_close(vm->vcpu_fd) < 0;
+    }
+    if (vm->vm_fd >= 0) {
+        bad |= linux_close(vm->vm_fd) < 0;
+    }
+    memset(vm, 0, sizeof *vm);
+    return bad ? -1 : 0;
+}
+
+int64_t vm_make(
+    struct vm*         vm,
+    uint64_t           ipa,
+    uint64_t           size,
+    uint8_t*           ram,
+    uint64_t           pc,
+    uint64_t           x0,
+    struct vm_refusal* why) {
+    if (kvm_fd < 0 || ipa % SYS_MEMSLOT_ALIGN != 0 || size % SYS_MEMSLOT_ALIGN != 0 || size == 0
+        || ram == NULL || (uint64_t)(uintptr_t)ram % SYS_MEMSLOT_ALIGN != 0)
     {
+        print_str(SV_STDERR, "sv: bug: a VM made before vm_init, or on RAM that is not aligned\n");
+        linux_exit_group(2);
+    }
+    vm->vm_fd = -1;
+    vm->vcpu_fd = -1;
+    vm->run = NULL;
+    vm->run_size = 0;
+    if (make_steps(vm, ipa, size, ram, pc, x0, why) == 0) {
+        return 0;
+    }
+    if (unmake(vm) < 0) {
+        /* A descriptor the host does not take back is one sv cannot count
+         * on from here: not a refusal to report, the end (AGENTS.md 2.4). */
+        print_str(SV_STDERR, "sv: cannot give back what was made of a refused VM\n");
+        linux_exit_group(2);
+    }
+    return -1;
+}
+
+int64_t vm_destroy(struct vm* vm) {
+    if (vm->run == NULL || vm->vcpu_fd < 0 || vm->vm_fd < 0) {
+        print_str(SV_STDERR, "sv: bug: the end of a VM that is not whole\n");
+        return -1;
+    }
+    if (unmake(vm) < 0) {
         print_str(SV_STDERR, "sv: cannot end a VM\n");
         return -1;
     }
-    memset(vm, 0, sizeof *vm);
     return 0;
 }
 
@@ -261,8 +402,7 @@ static int64_t set_id_regs(struct vm* vm) {
         uint64_t host = 0;
         int64_t  r = get_reg(vm, regs[i].id, &host);
         if (r < 0) {
-            fail(regs[i].name, r);
-            return -1;
+            return r;
         }
         uint64_t want = (host & ~regs[i].mask) | regs[i].value;
         if (want == host) {
@@ -288,24 +428,19 @@ static int64_t set_id_regs(struct vm* vm) {
                 print_hex(SV_STDERR, got);
             }
             print_str(SV_STDERR, "\n");
-            return -1;
+            return r < 0 ? r : -LINUX_EINVAL; /* the host took another value */
         }
     }
     return 0;
 }
 
-int64_t vm_set_entry(struct vm* vm, uint64_t pc, uint64_t x0) {
+/* The vCPU's first instruction and its argument: 0, or the negative errno. */
+static int64_t set_entry(struct vm* vm, uint64_t pc, uint64_t x0) {
     int64_t r = set_reg(vm, KVM_REG_ARM_CORE_PC, pc);
     if (r < 0) {
-        fail("KVM_SET_ONE_REG pc", r);
-        return -1;
+        return r;
     }
-    r = set_reg(vm, KVM_REG_ARM_CORE_X(0), x0);
-    if (r < 0) {
-        fail("KVM_SET_ONE_REG x0", r);
-        return -1;
-    }
-    return 0;
+    return set_reg(vm, KVM_REG_ARM_CORE_X(0), x0);
 }
 
 static void print_run_error(int64_t err) {

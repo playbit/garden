@@ -291,8 +291,9 @@ anywhere: no packages, no init system, no shell inside the image.
     (`gpu=`), which powers off instead, saying so. `sv` refuses with a message and powers
     off when there is no root to boot, when no slot holds the root
     `system=` names, when a slot fails a check, saying which, and when
-    a word means nothing on its line: `first=`, a role word, `fork=` or
-    `snapshot=` with no image, `system=` or `slot=` with images.
+    a word means nothing on its line: `first=`, a role word, `fork=`,
+    `snapshot=` or `refuse=` with no image, `system=` or `slot=` with
+    images.
   - Nested virtualization must be available to Virtualization.framework;
     `vzrun` refuses with a message when it is not. That is a machine
     problem, not a code problem.
@@ -394,7 +395,13 @@ anywhere: no packages, no init system, no shell inside the image.
   RECV end, then an entry 2 that only waits, ended by the drop of its
   Cell handle, which closes the Channel, one whose Cell handle a
   discarded message held, and one more ended by the parent's exit with
-  its handle held), `apps/readonly` (a write
+  its handle held), `apps/refuse` (a start the host refuses is a result,
+  docs/m6.md 5: two spawns, one into a slot never used and one into the
+  slot it left; with `refuse=<n>` before the image `sv` refuses the n-th
+  host call those starts make in place of making it, 1 to 21: the spawn
+  it falls in returns `SYS_E_FULL` with its handle left, is made again
+  and succeeds, and `sv`'s "starts the host refused" line names the
+  call), `apps/readonly` (a write
   through a READ-only clone: a permission fault, the run ends),
   `apps/ping` with `apps/pong` (a READ clone and 64 KiB cross between two
   cells, then 1,000 message round trips timed three times: standing,

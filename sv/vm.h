@@ -3,6 +3,12 @@
  * names KVM. One vCPU per VM in M0.
  *
  * Every function that fails prints why (stderr) and returns -1; 0 otherwise.
+ * The two a cell's start calls at run time, vm_ram_alloc and vm_make,
+ * describe the refusal instead of printing the call, since a host that
+ * refuses a cell is a result for whoever asked (docs/m6.md 5), not the end
+ * of sv. One line they do print: an ID register the host cannot set to
+ * the ISA baseline, with the values, which no errno says; that refusal's
+ * errno is EINVAL when the host took the write and kept another value.
  */
 #ifndef SV_VM_H
 #define SV_VM_H
@@ -10,7 +16,6 @@
 #include <stdint.h>
 
 struct vm {
-    int64_t  kvm_fd;
     int64_t  vm_fd;
     int64_t  vcpu_fd;
     void*    run; /* the host's per-vCPU exit record (struct kvm_run) */
@@ -36,10 +41,52 @@ struct vm_exit {
     uint32_t          is_write; /* MMIO, FAULT: 1 for a store, 0 for a load */
 };
 
-/* The VM, with a data abort the host cannot decode reported as VM_EXIT_FAULT. */
-int64_t vm_create(struct vm* vm);
+/* The host's virtualization, once, before any VM: its descriptor, which
+ * every VM is made through, its API's version checked, the size of a
+ * vCPU's exit record. */
+int64_t vm_init(void);
 /* size bytes of zeroed host memory aligned to a block, SYS_BLOCK_SIZE, for memslots. */
 int64_t vm_alloc_host(uint64_t size, uint8_t** host);
+
+/* What of a cell the host refused, and by which call with which errno,
+ * negative: for the caller to print (vm_refusal_print) or to count. */
+enum vm_part {
+    VM_PART_RAM,  /* the memory, or its place in the VM */
+    VM_PART_VM,   /* the VM itself */
+    VM_PART_VCPU, /* its vCPU: the descriptor, the exit record, the registers */
+};
+struct vm_refusal {
+    enum vm_part part;
+    const char*  call;
+    int64_t      err;
+};
+/* "sv: <call> failed: errno <n>". */
+void vm_refusal_print(const struct vm_refusal* why);
+/* vm_alloc_host for a VM's RAM: 0, or -1 with *why and nothing mapped. */
+int64_t vm_ram_alloc(uint64_t size, uint8_t** host, struct vm_refusal* why);
+/* A VM, whole: the VM, with a data abort the host cannot decode reported
+ * as VM_EXIT_FAULT; ram, size bytes from vm_ram_alloc, as its memslot 0 at
+ * ipa, writable; and its vCPU, with the ISA baseline (cell/sys.h), at pc
+ * with x0. 0; or -1 with *why, and nothing of it left: every descriptor it
+ * opened closed, the exit record unmapped, *vm zero. ram is the caller's
+ * either way. */
+int64_t vm_make(
+    struct vm*         vm,
+    uint64_t           ipa,
+    uint64_t           size,
+    uint8_t*           ram,
+    uint64_t           pc,
+    uint64_t           x0,
+    struct vm_refusal* why);
+/* refuse=<n>, a test's word (sv/main.c): the n-th host call that the
+ * starts of cells make from here on is refused with ENOMEM in place of
+ * being made, once; n is not 0. vm_refuse says whether the call about to
+ * be made is that one: asked before each host call of vm_ram_alloc and
+ * vm_make, and by sv/cell.c before the two a start makes itself, a slot's
+ * thread and the madvise of its RAM, so that each call's refusal, and
+ * what it leaves to give back, can be had in a run (apps/refuse.c). */
+void vm_refuse_arm(uint64_t n);
+int  vm_refuse(void);
 /* Memslot number slot: host memory from vm_alloc_host (or a SYS_MEMSLOT_ALIGN
  * aligned part of it) visible at ipa, writable or read-only to the guest; a
  * store to a read-only slot leaves as VM_EXIT_MMIO or VM_EXIT_FAULT. ipa and
@@ -51,16 +98,12 @@ int64_t vm_map(
     struct vm* vm, uint32_t slot, uint64_t ipa, uint64_t size, uint8_t* host, int writable);
 /* Removes memslot slot: the guest faults on its IPAs from now on. */
 int64_t vm_unmap(struct vm* vm, uint32_t slot);
-/* RAM: slot 0, fresh host memory, writable. *host receives the host mapping. */
-int64_t vm_map_ram(struct vm* vm, uint64_t ipa, uint64_t size, uint8_t** host);
-int64_t vm_vcpu_create(struct vm* vm);
 /* Ends the VM: its vCPU, its memslots, its descriptors. The host memory
  * behind the memslots is the caller's and stays. The next cell in a slot
  * gets a VM made afresh (docs/m6.md 5): a vCPU re-initialized in place
  * came up with x0 zero on this host, and a new VM costs a few
  * milliseconds. */
 int64_t vm_destroy(struct vm* vm);
-int64_t vm_set_entry(struct vm* vm, uint64_t pc, uint64_t x0);
 /* The next vm_run returns at once with VM_EXIT_INTR, whether the vCPU is
  * running or about to: with a signal to the thread that runs it, how a
  * running cell is stopped (docs/m6.md 5) and how a thread is taken out of

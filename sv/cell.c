@@ -173,24 +173,99 @@ static void write_boot_state(struct cell* c) {
     c->cq_head = 0;
 }
 
-/* The slot's VM, RAM and vCPU, once. */
-static void make_vm(struct cell* c) {
-    if (vm_create(&c->vm) < 0) {
-        sv_exit(SV_EXIT_SV_ERROR);
+/* Starts of cells the host refused (docs/m6.md 5): how many for each
+ * thing it would not give, and the call and the errno of the last, for the
+ * report at the end of a run. */
+enum start_cause {
+    START_THREAD, /* the slot's thread */
+    START_RAM,    /* the slot's RAM: its memory, its place in the VM, its pages' return */
+    START_VM,
+    START_VCPU,
+    START_CAUSES,
+};
+static struct {
+    uint64_t    count;
+    const char* call;
+    int64_t     err;
+} start_refusals[START_CAUSES];
+
+/* A start refused for cause by call: counted, and SYS_E_FULL, the result
+ * its caller's caller reads. */
+static int64_t start_refused(enum start_cause cause, const char* call, int64_t err) {
+    start_refusals[cause].count++;
+    start_refusals[cause].call = call;
+    start_refusals[cause].err = err;
+    return SYS_E_FULL;
+}
+
+static enum start_cause cause_of(enum vm_part part) {
+    switch (part) {
+        case VM_PART_RAM:  return START_RAM;
+        case VM_PART_VM:   return START_VM;
+        case VM_PART_VCPU: return START_VCPU;
     }
-    if (vm_map_ram(&c->vm, SYS_CELL_RAM_IPA, SYS_CELL_RAM_SIZE, &c->ram) < 0) {
-        sv_exit(SV_EXIT_SV_ERROR);
+    sv_die("bug: a VM's part that is none");
+}
+
+/* The slot's RAM, once, and a VM made afresh on it with its vCPU at the
+ * entry point: every host call a cell's making needs but its thread's,
+ * before anything of the cell is written, so that a refusal (-1, with
+ * *why) leaves a free slot free with nothing to take back. The RAM, once
+ * the slot has it, stays the slot's as its thread does, no page of it
+ * touched; the VM is made whole or not at all (sv/vm.h, vm_make).
+ *
+ * A slot whose last cell left a VM: that VM goes and a new one takes the
+ * slot's RAM, as a first boot does (sv/vm.h, vm_destroy). The RAM's pages
+ * go first: the next cell's touches fault in zero pages, and a memset of
+ * 64 MiB would take 30 ms. A refusal of the madvise leaves the last
+ * cell's VM and pages for the next start to try again; one after it
+ * leaves the slot with clean RAM and no VM, which vm_made says. The end
+ * of the old VM is not a thing the host gives: when it fails, sv ends. */
+static int64_t slot_vm(struct cell* c, struct vm_refusal* why) {
+    if (c->ram == NULL) {
+        if (c->vm_made) {
+            sv_die("bug: a slot with a VM and no RAM");
+        }
+        if (vm_ram_alloc(SYS_CELL_RAM_SIZE, &c->ram, why) < 0) {
+            return -1;
+        }
     }
-    if (vm_vcpu_create(&c->vm) < 0) {
-        sv_exit(SV_EXIT_SV_ERROR);
+    if (c->vm_made) {
+        int64_t r = vm_refuse() ? -LINUX_ENOMEM
+                                : linux_madvise(c->ram, SYS_CELL_RAM_SIZE, LINUX_MADV_DONTNEED);
+        if (r < 0) {
+            why->part = VM_PART_RAM;
+            why->call = "madvise of a slot's RAM (CONFIG_ADVISE_SYSCALLS?)";
+            why->err = r;
+            return -1;
+        }
+        if (vm_destroy(&c->vm) < 0) {
+            sv_exit(SV_EXIT_SV_ERROR);
+        }
+        c->vm_made = 0;
+    }
+    if (vm_make(
+            &c->vm,
+            SYS_CELL_RAM_IPA,
+            SYS_CELL_RAM_SIZE,
+            c->ram,
+            SYS_CELL_ENTRY_IPA,
+            SYS_BOOT_INFO_IPA,
+            why)
+        < 0)
+    {
+        return -1;
     }
     c->vm_made = 1;
+    return 0;
 }
 
 /* A cell's state as it is before it runs; what belongs to the slot (the
  * VM, the RAM, the thread, its wake word) is left alone. */
 static void fresh_state(struct cell* c, uint32_t index) {
-    c->index = index;
+    if (c->index != index || c->stack == NULL || c->windows == NULL) {
+        sv_die("bug: a cell in a slot that was not made, or made with another index");
+    }
     c->incarnation++; /* a Cell capability to the last cell here is inert now */
     if (c->deliver_queued || c->deliver_next != NULL) {
         sv_die("bug: a cell made in a slot that a delivery has queued");
@@ -227,19 +302,25 @@ static void fresh_state(struct cell* c, uint32_t index) {
 }
 
 void cell_create(struct cell* c, uint32_t index, const char* path) {
-    if (c->state != CELL_FREE) { /* zeroing it would write its state past the counts */
+    if (c->state != CELL_FREE) {
         sv_die("bug: a cell made in a slot that is not free");
     }
-    memset(c, 0, sizeof *c);
     c->path = path;
     copy_name(c->heap_name, path);
-    fresh_state(c, index);
-    make_vm(c);
-    load_image(c);
-    write_boot_state(c);
-    if (vm_set_entry(&c->vm, SYS_CELL_ENTRY_IPA, SYS_BOOT_INFO_IPA) < 0) {
+    struct vm_refusal why;
+    if (slot_vm(c, &why) < 0) {
+        vm_refusal_print(&why);
         sv_exit(SV_EXIT_SV_ERROR);
     }
+    fresh_state(c, index);
+    load_image(c);
+    write_boot_state(c);
+}
+
+int cell_image_fits(uint32_t image_object, uint64_t image_size) {
+    const struct object* image = object_at(image_object);
+    return image->kind == SYS_OBJ_MEMORY && image_size != 0 && image_size <= image->size
+        && image_size <= SYS_BOOT_INFO_IPA - SYS_CELL_RAM_IPA; /* as load_image refuses */
 }
 
 int64_t cell_prepare(
@@ -249,12 +330,18 @@ int64_t cell_prepare(
     uint64_t     image_size,
     const char*  name,
     const char*  by) {
-    const struct object* image = object_at(image_object);
-    if (image->kind != SYS_OBJ_MEMORY || image_size == 0 || image_size > image->size
-        || image_size > SYS_BOOT_INFO_IPA - SYS_CELL_RAM_IPA)
-    {
-        return SYS_E_INVALID; /* as load_image refuses: below the boot info page */
+    if (!cell_image_fits(image_object, image_size)) {
+        return SYS_E_INVALID;
     }
+    if (c->state != CELL_FREE) {
+        sv_die("bug: a cell prepared in a slot that is not free");
+    }
+    struct vm_refusal why;
+    if (slot_vm(c, &why) < 0) {
+        return start_refused(cause_of(why.part), why.call, why.err);
+    }
+    /* From here nothing fails, and the cell is written. */
+    const struct object* image = object_at(image_object);
     copy_name(c->name, name);
     c->path = c->name;
     fresh_state(c, index);
@@ -262,29 +349,9 @@ int64_t cell_prepare(
     c->image_size = image_size;
     /* sv's own capability to the image while the cell lives, released
      * where it ends (cell_finish): a spawn copies from it, whatever the
-     * cell that started this one does with its handle. */
+     * cell that started this one does with its handle. Taken here, after
+     * everything the host could refuse. */
     object_hold(image_object, SYS_RIGHT_READ);
-    if (!c->vm_made) {
-        make_vm(c);
-    } else {
-        /* The last cell's VM goes and a new one takes the slot's RAM, as a
-         * first boot does (sv/vm.h, vm_destroy). The RAM's pages go first:
-         * the next cell's touches fault in zero pages, and a memset of 64
-         * MiB would take 30 ms. */
-        int64_t r = linux_madvise(c->ram, SYS_CELL_RAM_SIZE, LINUX_MADV_DONTNEED);
-        if (r < 0) {
-            print_str(SV_STDERR, "sv: madvise failed: errno ");
-            print_u64(SV_STDERR, (uint64_t)-r);
-            print_str(SV_STDERR, "\n");
-            sv_die("madvise of a slot's RAM failed (CONFIG_ADVISE_SYSCALLS?)");
-        }
-        if (vm_destroy(&c->vm) < 0 || vm_create(&c->vm) < 0
-            || vm_map(&c->vm, 0, SYS_CELL_RAM_IPA, SYS_CELL_RAM_SIZE, c->ram, 1) < 0
-            || vm_vcpu_create(&c->vm) < 0)
-        {
-            sv_exit(SV_EXIT_SV_ERROR);
-        }
-    }
     memcpy(c->ram, image->host, image_size);
     say(c, "");
     print_str(SV_STDERR, c->path);
@@ -296,9 +363,6 @@ int64_t cell_prepare(
     print_str(SV_STDERR, by);
     print_str(SV_STDERR, "\n");
     write_boot_state(c);
-    if (vm_set_entry(&c->vm, SYS_CELL_ENTRY_IPA, SYS_BOOT_INFO_IPA) < 0) {
-        sv_exit(SV_EXIT_SV_ERROR);
-    }
     return 0;
 }
 
@@ -2606,21 +2670,26 @@ static void cell_thread_entry(void* arg) {
     cell_thread(arg);
 }
 
-/* 64 KiB each: sv keeps its big buffers static, and its deepest path, a
- * commit through the store, uses a few KiB of stack. */
-#define THREAD_STACK_SIZE 65536
-static uint8_t thread_stacks[SYS_CELLS_MAX][THREAD_STACK_SIZE] __attribute__((aligned(16)));
-
-void cell_thread_start(struct cell* c) {
+int64_t cell_thread_start(struct cell* c) {
+    if (c->stack == NULL || (uint64_t)(uintptr_t)c->stack % 16 != 0) {
+        sv_die("bug: a thread for a slot with no stack, or one not aligned");
+    }
+    if (c->has_thread) {
+        sv_die("bug: a second thread for a slot");
+    }
     uint64_t flags = LINUX_CLONE_VM | LINUX_CLONE_FS | LINUX_CLONE_FILES | LINUX_CLONE_SIGHAND
                    | LINUX_CLONE_THREAD | LINUX_CLONE_SYSVSEM | LINUX_CLONE_SETTLS;
-    int64_t  r = linux_clone_thread(
-        flags, thread_stacks[c->index] + THREAD_STACK_SIZE, 1 + c->index, cell_thread_entry, c);
+    int64_t  r = -LINUX_ENOMEM;
+    if (!vm_refuse()) {
+        r = linux_clone_thread(
+            flags, c->stack + CELL_THREAD_STACK_SIZE, 1 + c->index, cell_thread_entry, c);
+    }
     if (r < 0) {
-        sv_die("clone failed");
+        return start_refused(START_THREAD, "clone", r);
     }
     c->tid = r;
     c->has_thread = 1;
+    return 0;
 }
 
 void cell_wake(struct cell* c) {
@@ -2654,7 +2723,33 @@ void cell_kick(struct cell* c) {
     sv_thread_kick(c->borrower != NULL ? c->borrower->tid : c->tid);
 }
 
+/* "sv: starts the host refused: 2 for a VM (KVM_CREATE_VM, errno 24), ...",
+ * the call and the errno those of the cause's last. */
+static void refusals_report(void) {
+    static const char* const names[START_CAUSES] = { "a thread", "RAM", "a VM", "a vCPU" };
+    const char*              sep = "sv: starts the host refused: ";
+    for (uint32_t i = 0; i < START_CAUSES; i++) { /* Bound: the causes */
+        if (start_refusals[i].count == 0) {
+            continue;
+        }
+        print_str(SV_STDERR, sep);
+        print_u64(SV_STDERR, start_refusals[i].count);
+        print_str(SV_STDERR, " for ");
+        print_str(SV_STDERR, names[i]);
+        print_str(SV_STDERR, " (");
+        print_str(SV_STDERR, start_refusals[i].call);
+        print_str(SV_STDERR, ", errno ");
+        print_i64(SV_STDERR, -start_refusals[i].err);
+        print_str(SV_STDERR, ")");
+        sep = ", ";
+    }
+    if (sep[0] == ',') {
+        print_str(SV_STDERR, "\n");
+    }
+}
+
 void cell_report(void) {
+    refusals_report();
     if (handoffs.lent == 0 && handoffs.holder_refused == 0) {
         return;
     }
