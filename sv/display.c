@@ -22,9 +22,10 @@ static struct display_mode mode;
 static int                 has_device;
 static uint8_t*            buffers[BUFFERS];
 static uint64_t            buffer_size;
-static uint64_t            presented; /* frames presented so far: the last one's number */
-static uint64_t            in_flight; /* presented and not yet on screen; 0 for none */
-static uint64_t            shown;     /* the last frame on screen */
+static uint64_t            presented;        /* frames presented so far: the last one's number */
+static uint32_t            presented_buffer; /* the buffer the last one was presented from */
+static uint64_t            in_flight;        /* presented and not yet on screen; 0 for none */
+static uint64_t            shown;            /* the last frame on screen */
 static uint64_t            shown_ns;
 static uint64_t            late_min_ns; /* how late after the vblank its event was read */
 static uint64_t            late_max_ns;
@@ -179,6 +180,7 @@ uint64_t display_present(uint32_t i) {
         sv_die("bug: a present while one is in flight");
     }
     presented++;
+    presented_buffer = i;
     in_flight = presented;
     if (has_device) {
         drm_display_present(i, presented, buffers[i]);
@@ -253,6 +255,11 @@ void display_report(void) {
     print_str(SV_STDERR, ", max ");
     print_u64(SV_STDERR, late_max_ns / 1000);
     print_str(SV_STDERR, " us\n");
+}
+
+uint64_t display_presented(const uint8_t** pixels) {
+    *pixels = presented == 0 ? NULL : buffers[presented_buffer];
+    return presented;
 }
 
 uint64_t display_frame(uint64_t* when_ns) {

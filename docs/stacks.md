@@ -102,11 +102,13 @@ store to a descriptor reaches the walker after a `DSB`).
 Free RAM is every page from the end of `.bss`, rounded up to a page, to
 the bottom of the native stack, `SYS_STACK_BOTTOM`, 1 MiB below
 `SYS_STACK_TOP`. The native stack is exactly 1 MiB (`SYS_STACK_SIZE`):
-`cell/cell.ld` asserts that the image and `.bss` leave at least
-`SYS_POOL_MIN`, 1 MiB, of pool below it.
+`cell/cell.ld` asserts that the image, `.noinit` and `.bss` leave at
+least `SYS_POOL_MIN`, 1 MiB, of pool below it.
 
 ```
 0x4000_0000  the image: .text (the vectors), .rodata (the constant tables), .data
+             .noinit, empty in most programs: memory a program writes before it
+             reads, not zeroed at the start (the gateway's shot, docs/m6.md 6)
              .bss, with the 64 level-2 tables and the pool array in it
 __bss_end    the pool: free pages, handed out upward
 0x43ED_0000  SYS_STACK_BOTTOM: the native stack, 1 MiB

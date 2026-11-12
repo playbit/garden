@@ -39,7 +39,7 @@
 // stage, roots, try, activate and good work on.
 import Foundation
 
-let usage = "usage: garden boot|ping|input|load|push|start|images|pin|unpin|collect|stop|stage|roots|try|activate|good|cells|caps|spaces|tree|instances|halt|console|test|link|mcp [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [args...]"
+let usage = "usage: garden boot|ping|input|load|push|start|images|pin|unpin|collect|stop|stage|roots|try|activate|good|cells|caps|spaces|tree|shot|pixels|instances|halt|console|test|link|mcp [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [args...]"
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(("garden: " + message + "\n").data(using: .utf8)!)
@@ -391,6 +391,27 @@ do {
         }
     case "tree":
         try withConnection(instance) { c in for line in try tree(c).lines { say(line) } }
+    case "shot", "pixels":
+        // garden shot [x y w h] [-f <file.png>]: the display, or a rectangle
+        // of it, as a PNG of the display's own values. garden pixels x y w h:
+        // a small rectangle as text, a character a pixel.
+        let numbers = rest.compactMap { Int($0) }
+        if numbers.count != rest.count || !(numbers.count == 4 || (numbers.isEmpty && command == "shot")) {
+            fail(command == "shot" ? "garden shot [x y w h] [-f <file.png>]" : "garden pixels x y w h")
+        }
+        let rect = numbers.isEmpty ? nil : (x: numbers[0], y: numbers[1], w: numbers[2], h: numbers[3])
+        if command == "pixels", let no = textShotRefusal(numbers[2], numbers[3], picture: "garden shot") { fail(no) }
+        try withConnection(instance) { c in
+            let s = try shot(c, rect)
+            if command == "pixels" {
+                for line in try textShot(s, picture: "garden shot") { say(line) }
+            } else {
+                let path = file ?? shotPath(name, s)
+                try writeShot(path, try png(s, scale: 1))
+                say(s.line)
+                say("garden: \(path)")
+            }
+        }
     case "instances":
         for info in try instances(held: [:]) { say(info.line) }
     case "test":

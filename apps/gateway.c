@@ -33,14 +33,20 @@ static int64_t                         boot_cap;
 static int64_t                         input; /* the Input with WRITE, from INPUT */
 static struct sys_input                records[SYS_INPUT_WRITE_MAX];
 static const struct scene_tree_header* tree; /* the tree object, READ, from TREE; NULL for none */
-static uint8_t  inspect_buf[16384]; /* 8 cells, or a table's 256 capabilities, or 256 spaces */
-static uint8_t  tree_copy[SYS_TREE_SIZE] __attribute__((aligned(8)));
-static uint8_t  buf[sizeof(struct agent_header) + AGENT_RECORD_MAX];
-static uint8_t  message[SYS_MSG_MAX]; /* the port's message being fed */
-static uint8_t* transfer;             /* the gateway's object for PUSH, WRITE, made at the first */
-static int64_t  transfer_mem;         /* its handle */
-static int      transfer_sent;        /* its READ clone went with a PUSH */
-static const uint8_t* listing;        /* init's object for IMAGES, READ, from the first reply */
+static uint8_t inspect_buf[16384]; /* 8 cells, or a table's 256 capabilities, or 256 spaces */
+static uint8_t tree_copy[SYS_TREE_SIZE] __attribute__((aligned(8)));
+/* The shot kept: INSPECT's header and the rows, and the rectangle they
+ * are. 16 MiB that most runs never use: outside the zeroed .bss
+ * (cell/cell.ld), and read only where a SHOT wrote it. */
+static uint8_t shot[sizeof(struct sys_inspect_display) + AGENT_SHOT_MAX]
+    __attribute__((aligned(8), section(".bss.noinit")));
+static struct agent_rect shot_rect; /* h is the rows taken: 0 for none */
+static uint8_t           buf[sizeof(struct agent_header) + AGENT_RECORD_MAX];
+static uint8_t           message[SYS_MSG_MAX]; /* the port's message being fed */
+static uint8_t*          transfer;     /* the gateway's object for PUSH, WRITE, made at the first */
+static int64_t           transfer_mem; /* its handle */
+static int               transfer_sent; /* its READ clone went with a PUSH */
+static const uint8_t*    listing;       /* init's object for IMAGES, READ, from the first reply */
 _Static_assert(AGENT_RECORD_MAX <= INIT_TRANSFER_SIZE, "a PUSH's image fits the transfer object");
 /* The port's messages sv delivered between AGENT's arrival and the pull
  * that counts the gateway there, while it stood (docs/mailbox.md 4): all
@@ -276,6 +282,63 @@ static int64_t ask(uint32_t kind, uint64_t cell) {
 static void done(uint32_t type, int64_t result) {
     struct agent_done d = { .type = type, .reserved = 0, .result = result };
     send(AGENT_DONE, &d, sizeof d);
+}
+
+/* SHOT: the rectangle of the frame presented last, or all of it, into the
+ * shot in one INSPECT, so that every row is of one frame. A shot that
+ * failed leaves none kept. */
+static void shot_take(struct agent_rect r) {
+    struct agent_shot t;
+    memset(&t, 0, sizeof t);
+    shot_rect.h = 0;
+    int64_t n = hcall(
+        SYS_OP_INSPECT, (uint64_t)system_, (uint64_t)shot, sizeof shot, SYS_INSPECT_DISPLAY, 0, 0);
+    memcpy(&t.display, shot, sizeof t.display);
+    if (n == 0 && r.x == 0 && r.y == 0 && r.w == 0 && r.h == 0) {
+        if (t.display.w > UINT16_MAX || t.display.h > UINT16_MAX) {
+            n = SYS_E_FULL;
+        }
+        r.w = (uint16_t)t.display.w;
+        r.h = (uint16_t)t.display.h;
+    }
+    if (n == 0) {
+        n = hcall(
+            SYS_OP_INSPECT,
+            (uint64_t)system_,
+            (uint64_t)shot,
+            sizeof shot,
+            SYS_INSPECT_DISPLAY,
+            r.x | (uint64_t)r.y << 16 | (uint64_t)r.w << 32 | (uint64_t)r.h << 48,
+            0);
+    }
+    if (n < 0) {
+        done(AGENT_SHOT, n);
+        return;
+    }
+    memcpy(&t.display, shot, sizeof t.display);
+    t.rect = r;
+    t.rect.h = (uint16_t)n;
+    shot_rect = t.rect;
+    send(AGENT_SHOT_TAKEN, &t, sizeof t);
+    done(AGENT_SHOT, n);
+}
+
+/* ROWS: rows of the shot kept, as one PIXELS. */
+static void shot_rows(struct agent_rows r) {
+    uint64_t row = (uint64_t)shot_rect.w * 4;
+    if (r.rows == 0 || r.first >= shot_rect.h || r.rows > shot_rect.h - r.first) {
+        done(AGENT_ROWS, SYS_E_INVALID);
+        return;
+    }
+    if (r.rows > AGENT_RECORD_MAX / row) {
+        done(AGENT_ROWS, SYS_E_FULL);
+        return;
+    }
+    send(
+        AGENT_PIXELS,
+        shot + sizeof(struct sys_inspect_display) + r.first * row,
+        (uint32_t)(r.rows * row));
+    done(AGENT_ROWS, r.rows);
 }
 
 /* PUSH: the bytes into the transfer object, made at the first with its
@@ -562,6 +625,28 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
             uint32_t cell;
             memcpy(&cell, payload, sizeof cell);
             inspect(AGENT_CAPS, SYS_INSPECT_CAPS, cell, AGENT_CAP, sizeof(struct sys_inspect_cap));
+            return;
+        }
+        case AGENT_SHOT: {
+            struct agent_rect r;
+            if (h->size != sizeof r) {
+                error(h, AGENT_E_SIZE);
+                return;
+            }
+            records_taken++;
+            memcpy(&r, payload, sizeof r);
+            shot_take(r);
+            return;
+        }
+        case AGENT_ROWS: {
+            struct agent_rows r;
+            if (h->size != sizeof r) {
+                error(h, AGENT_E_SIZE);
+                return;
+            }
+            records_taken++;
+            memcpy(&r, payload, sizeof r);
+            shot_rows(r);
             return;
         }
         case AGENT_HALT: {

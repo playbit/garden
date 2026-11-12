@@ -39,6 +39,10 @@ int64_t display_fd(void);
 uint64_t display_shown(uint64_t* when_ns);
 /* The last frame shown and when; 0 before the first. */
 uint64_t display_frame(uint64_t* when_ns);
+/* The frame presented last: its number and the buffer it was presented
+ * from, which holds it until the holder draws there again; 0 and NULL
+ * before the first. For the inspector (sv/inspect.c). */
+uint64_t display_presented(const uint8_t** pixels);
 /* At the end of a run: how late after their vblank the frame events were
  * read, min, mean and max, on the console
  * (docs/measurements/m4-step-8-numbers.md). */

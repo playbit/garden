@@ -277,12 +277,42 @@ let tools: [Tool] = [
          description: "The store's spaces: id, blocks, generation and the cells that have each open.",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_tree",
-         description: "The compositor's scene as of its last frame, in place of a screenshot: a header line (the frame, the display's "
+         description: "What is on screen, as the compositor's scene of its last frame: the first thing to read, since it says what "
+             + "is there and exactly where, a line a node, and a picture does not. A header line (the frame, the display's "
              + "size, tiles, clients, the pointer and the node under it, the focus, the grab, buttons, modifiers), then a line per "
              + "node in drawing order, indented by depth: cell/<cell>/node/<id>, its kind (group, rect, image, text), its origin on "
              + "the display, its size, the part the clip leaves visible, a rect's or text's color as aarrggbb, a text's string, "
              + "and its flags (animate, input, scroll). A node is as its client put it; the positions are the compositor's.",
          properties: [:], required: [], readOnly: true),
+    Tool(name: "garden_screenshot",
+         description: "The display as a picture, to look at: the frame the Display's holder presented last, or a rectangle of it. "
+             + "Use it when how something looks is the question, which garden_tree cannot say: layout by eye, a drawing, an "
+             + "image's content, whether text is cut off. It is not for what garden_tree answers (what is there, where, a "
+             + "text's string, a rect's colour and size), and a picture cannot be read to the pixel: for the exact colours and "
+             + "sizes of a small part, find the part here and then take garden_pixels of it. What a cell draws on the "
+             + "window's WebGPU surface is not the Display's and is not in the picture. With save, the picture is also "
+             + "written to _build/shots/<save>.png at scale 1, for a tool that compares two pictures: a PNG of the display's "
+             + "own values, 8 bits a channel, with no colour profile, so such a tool reads its bytes as they are.",
+         properties: ["x": prop("integer", "the rectangle's left, in the display's pixels; with y, w and h, or none of the four for the whole display"),
+                      "y": prop("integer", "its top"), "w": prop("integer", "its width"), "h": prop("integer", "its height"),
+                      "scale": prop("integer", "each pixel as scale by scale pixels of the picture, 1 to 8, 1 by default, for a small "
+                                    + "rectangle, which is easier to look at larger; the picture is then at most 2000 a side"),
+                      "save": prop("string", "a name of letters, digits, \".\", \"_\" and \"-\": the picture is also written to "
+                                   + "_build/shots/<save>.png, replacing a file of that name")],
+         required: [], readOnly: false),
+    Tool(name: "garden_pixels",
+         description: "A small rectangle of the display as text, one character a pixel, with a legend of each character's colour "
+             + "as RRGGBB: \"_\" is white, \"#\" black, a letter or digit each other colour. A row begins with its y; above the "
+             + "rows a ruler marks every x that is a multiple of ten. Only for exact values that neither garden_tree nor a "
+             + "picture gives: the pixels of what was drawn and is no node's own figure, such as an image's content, a "
+             + "glyph, an edge where nodes overlap or a clip cuts, when a drawing is matched to a reference pixel for pixel. "
+             + "A rect's colour and size are in garden_tree. It costs about a token a pixel, so it is refused beyond "
+             + "\(textShotW) wide, \(textShotH) high or \(textShotPixels) pixels, and for more than \(textShotMarks.count) colours besides "
+             + "white and black (a photograph, a gradient, smoothed text). Read garden_tree first, look with "
+             + "garden_screenshot second, and take this of the part still in doubt.",
+         properties: ["x": prop("integer", "the rectangle's left, in the display's pixels"), "y": prop("integer", "its top"),
+                      "w": prop("integer", "its width"), "h": prop("integer", "its height")],
+         required: ["x", "y", "w", "h"], readOnly: true),
     Tool(name: "garden_console",
          description: "The last lines of the instance's console, a file on the Mac: the kernel's, sv's and the cells' lines.",
          properties: ["lines": prop("integer", "how many lines; 50 by default")], required: [], readOnly: true),
@@ -333,6 +363,7 @@ struct Arguments {
 struct ToolResult {
     var lines: [String]
     var structured: [String: Any]? = nil
+    var png: [UInt8]? = nil // a picture, after the text
 }
 
 // ---- The one-app build -------------------------------------------------------
@@ -731,6 +762,36 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
     case "garden_tree":
         let t = try tree(try connection(try a.instance))
         return ToolResult(lines: t.lines, structured: treeHeaderJSON(t.header))
+    case "garden_screenshot":
+        let scale = try a.int("scale") ?? 1
+        if scale < 1 || scale > 8 { throw RPCError(-32602, "scale: 1 to 8") }
+        let given = try ["x", "y", "w", "h"].map { try a.int($0) }
+        if given.contains(where: { $0 == nil }) && given.contains(where: { $0 != nil }) {
+            throw RPCError(-32602, "x, y, w and h: all four for a rectangle, or none for the whole display")
+        }
+        let rect = given[0] == nil ? nil : (x: given[0]!, y: given[1]!, w: given[2]!, h: given[3]!)
+        let path = try a.string("save").map(savedShotPath)
+        let s = try shot(try connection(try a.instance), rect)
+        // A picture larger than a model is shown whole is made smaller on
+        // its way to it, which undoes the scale: refused, with the way out.
+        if scale > 1 && (s.w * scale > 2000 || s.h * scale > 2000) {
+            throw Failure("\(s.w) by \(s.h) at scale \(scale) is a picture of more than 2000 a side: a lower scale, or a smaller rectangle")
+        }
+        var lines = [s.line]
+        var structured = s.json
+        if let p = path {
+            try writeShot(p, try png(s, scale: 1))
+            lines.append("garden: \(p)" + (scale == 1 ? "" : ", at scale 1; the picture here is at scale \(scale)"))
+            structured["path"] = p
+        }
+        return ToolResult(lines: lines, structured: structured, png: try png(s, scale: scale))
+    case "garden_pixels":
+        guard let x = try a.int("x"), let y = try a.int("y"), let w = try a.int("w"), let h = try a.int("h") else {
+            throw RPCError(-32602, "x, y, w and h: the rectangle")
+        }
+        if let no = textShotRefusal(w, h, picture: "garden_screenshot") { throw Failure(no) }
+        let s = try shot(try connection(try a.instance), (x: x, y: y, w: w, h: h))
+        return ToolResult(lines: try textShot(s, picture: "garden_screenshot"), structured: s.json)
     case "garden_console":
         let instance = try Instance(try a.instance)
         let n = try a.int("lines") ?? 50
@@ -748,7 +809,9 @@ func callTool(_ params: [String: Any]) throws -> [String: Any] {
     let arguments = Arguments(values: params["arguments"] as? [String: Any] ?? [:])
     do {
         let r = try runTool(name, arguments)
-        var out: [String: Any] = ["content": [["type": "text", "text": r.lines.joined(separator: "\n")]], "isError": false]
+        var content: [[String: Any]] = [["type": "text", "text": r.lines.joined(separator: "\n")]]
+        if let p = r.png { content.append(["type": "image", "data": Data(p).base64EncodedString(), "mimeType": "image/png"]) }
+        var out: [String: Any] = ["content": content, "isError": false]
         if let s = r.structured { out["structuredContent"] = s }
         return out
     } catch let e as Failure {
@@ -813,7 +876,9 @@ let instructions = "Garden is an operating system in which every app is a hardwa
     + "src/apps/clicker.g is a compositor client to start from). Its program is apps.<name>.main. Then garden_build that program (the "
     + "make of that one image, a tenth of a second, safe while instances run; the whole build, make, is for a change "
     + "outside src/ and apps/), garden_load its image, _build/apps/<name>.g.bin, as a client, drive it with garden_input, read what "
-    + "is on screen with garden_tree in place of a screenshot, what runs with garden_cells, its printed lines with "
+    + "is on screen with garden_tree, which says what is there and where and is the first thing to read; look at it with "
+    + "garden_screenshot only when how it looks is the question, and take garden_pixels, a small rectangle as text, only for "
+    + "exact pixels that neither the tree nor a picture gives; what runs with garden_cells, its printed lines with "
     + "garden_console, and end the instance with garden_halt. garden_boot with no images boots the root its boot space "
     + "holds as current. A root is an sv, an init and the compositor, gateway and replicator it starts: garden_stage puts "
     + "one in the trial slot, garden_try boots it beside the instance, garden_activate restarts the instance into it and "

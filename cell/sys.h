@@ -591,14 +591,27 @@
                                   /* docs/kvr.md 2 exempts                                   */
 #define SYS_OP_INSPECT 23         /* a = System handle (READ), b = IPA of a     */
                                   /* buffer, c = its bytes, d = SYS_INSPECT_*,  */
-                                  /* e = for CAPS the cell's index, else 0. As  */
+                                  /* e = for CAPS the cell's index, for DISPLAY */
+                                  /* a rectangle, else 0. As                    */
                                   /* many whole records as fit (docs/m6.md 6). */
                                   /* result = their count; SYS_E_INVALID when  */
                                   /* the buffer holds none or e names no cell.  */
-#define SYS_INSPECT_CELLS  1      /* a struct sys_inspect_cell per slot in use   */
-#define SYS_INSPECT_CAPS   2      /* a struct sys_inspect_cap per capability     */
-#define SYS_INSPECT_SPACES 3      /* a struct sys_inspect_space per space        */
-#define SYS_OP_TIME        24     /* a = 0, or the IPA of a struct sys_zone that  */
+#define SYS_INSPECT_CELLS   1     /* a struct sys_inspect_cell per slot in use   */
+#define SYS_INSPECT_CAPS    2     /* a struct sys_inspect_cap per capability     */
+#define SYS_INSPECT_SPACES  3     /* a struct sys_inspect_space per space        */
+#define SYS_INSPECT_DISPLAY 4     /* the frame presented last, as the Display's  */
+                                  /* buffer holds it: a struct                   */
+                                  /* sys_inspect_display, then the rows of the   */
+                                  /* rectangle e names, w * 4 bytes each, the    */
+                                  /* buffer's own bytes, XRGB8888. e is x, y, w  */
+                                  /* and the rows, 16 bits each from the low     */
+                                  /* end; 0 asks for the header alone. Every row */
+                                  /* or none: result = the rows, 0 when nothing  */
+                                  /* was presented yet; SYS_E_INVALID for a      */
+                                  /* rectangle not within the display or with a  */
+                                  /* side of 0, SYS_E_FULL for a buffer the rows */
+                                  /* do not fit.                                 */
+#define SYS_OP_TIME 24            /* a = 0, or the IPA of a struct sys_zone that  */
                                   /* sv fills with the time zone in force then.   */
                                   /* result = the wall clock in ns since          */
                                   /* 1970-01-01 UTC (docs/time.md): the kernel's  */
@@ -993,6 +1006,12 @@ struct sys_inspect_cap { /* 48 bytes */
     uint64_t reserved;
 };
 
+struct sys_inspect_display { /* 32 bytes */
+    uint32_t w, h;           /* the display's mode, in pixels */
+    uint64_t frame;          /* the number of the frame presented last, from 1; 0 for none yet */
+    uint64_t reserved[2];
+};
+
 struct sys_inspect_space { /* 64 bytes */
     uint64_t id[2];
     uint64_t blocks;
@@ -1061,6 +1080,7 @@ _Static_assert(sizeof(struct sys_cell_start) == 288, "a CELL_START's arguments a
 _Static_assert(sizeof(struct sys_inspect_cell) == 256, "a cell's inspection is 256 bytes");
 _Static_assert(sizeof(struct sys_inspect_cap) == 48, "a capability's inspection is 48 bytes");
 _Static_assert(sizeof(struct sys_inspect_space) == 64, "a space's inspection is 64 bytes");
+_Static_assert(sizeof(struct sys_inspect_display) == 32, "a display's inspection is 32 bytes");
 _Static_assert(SYS_TREE_SIZE % SYS_PAGE_SIZE == 0, "the tree object is whole pages");
 _Static_assert(sizeof(struct sys_input) == 32, "an input record is 32 bytes");
 _Static_assert(sizeof(struct sys_slot) == SYS_SLOT_SIZE, "slot is 64 bytes");

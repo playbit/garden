@@ -570,7 +570,11 @@ anywhere: no packages, no init system, no shell inside the image.
   <image> [client]` (a push and a start under `/garden/<path>`, the name
   a boot gives the image), `cells`, `caps <cell>`, `spaces` and `tree`
   (the inspector: sv's tables and the compositor's scene as records,
-  docs/m6.md 6), `test`, `console` and `halt` speak to it, and
+  docs/m6.md 6), `shot [x y w h]` (the display, or a rectangle of it,
+  as a PNG of the display's own values, no colour profile and no
+  conversion, under `_build/shots/` or at `-f <file>`) and `pixels x y w h` (a small
+  rectangle as text, a character a pixel with a legend of the
+  colours), `test`, `console` and `halt` speak to it, and
   `instances` lists the instances. The boot space's: `garden stage
   sv=<x> init=<x> compositor=<x> gateway=<x> [replicator=<x>]` (each a
   hash or an image pushed first; a root into the trial slot, its hash
@@ -597,7 +601,10 @@ anywhere: no packages, no init system, no shell inside the image.
   an agent builds the app it wrote and loads it without the full build),
   `garden_load`, `garden_push`, `garden_start`, `garden_images`,
   `garden_pin`, `garden_unpin`, `garden_collect`, `garden_input`,
-  `garden_tree` and the rest, each but `garden_build` with an
+  `garden_tree` (what is on screen as records, the first to read),
+  `garden_screenshot` (the picture, for how it looks), `garden_pixels`
+  (a small rectangle as text, for exact pixels that neither gives) and the
+  rest, each but `garden_build` with an
   `instance`; the server holds an
   instance's socket while it runs, so a subcommand run beside it fails
   within two seconds, saying so, and when the agent ends, the server and

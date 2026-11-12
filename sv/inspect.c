@@ -8,6 +8,7 @@
 #include "cell/sys.h"
 #include "sv/cap.h"
 #include "sv/cell.h"
+#include "sv/display.h"
 #include "sv/mem.h"
 #include "sv/store.h"
 #include "sv/sv.h"
@@ -169,4 +170,48 @@ int64_t inspect_spaces(uint8_t* dst, uint64_t size) {
         n++;
     }
     return (int64_t)n;
+}
+
+/* The rows are the buffer's own bytes: nothing here knows a colour. The
+ * holder may be drawing in the buffer as it is read, when it presents
+ * from one buffer alone; a holder that swaps two leaves the one it
+ * presented last alone until its next present, and the lock keeps that
+ * present out. */
+int64_t inspect_display(uint64_t rectangle, uint8_t* dst, uint64_t size) {
+    if (!sv_locked()) {
+        sv_die("bug: an inspection without the lock");
+    }
+    struct sys_inspect_display r;
+    if (size < sizeof r) {
+        return SYS_E_INVALID;
+    }
+    const struct display_mode* m = display_mode();
+    uint32_t                   x = (uint32_t)(rectangle & 0xffff);
+    uint32_t                   y = (uint32_t)(rectangle >> 16 & 0xffff);
+    uint32_t                   w = (uint32_t)(rectangle >> 32 & 0xffff);
+    uint32_t                   rows = (uint32_t)(rectangle >> 48);
+    if (rectangle != 0 && (w == 0 || rows == 0 || x + w > m->w || y + rows > m->h)) {
+        return SYS_E_INVALID;
+    }
+    const uint8_t* pixels;
+    memset(&r, 0, sizeof r);
+    r.w = m->w;
+    r.h = m->h;
+    r.frame = display_presented(&pixels);
+    if (r.frame == 0) {
+        rows = 0; /* nothing was presented: the header alone */
+    }
+    if ((r.frame != 0 && pixels == NULL) || (uint64_t)m->pitch < (uint64_t)m->w * 4) {
+        sv_die("bug: a frame presented from no buffer, or a pitch of less than a row");
+    }
+    uint64_t row = (uint64_t)w * 4;
+    if (rows != 0 && (size - sizeof r) / row < rows) {
+        return SYS_E_FULL;
+    }
+    memcpy(dst, &r, sizeof r);
+    for (uint32_t k = 0; k < rows; k++) { /* Bound: the display's rows */
+        memcpy(
+            dst + sizeof r + k * row, pixels + (uint64_t)(y + k) * m->pitch + (uint64_t)x * 4, row);
+    }
+    return rows;
 }

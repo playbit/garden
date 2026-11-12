@@ -14,5 +14,9 @@ int64_t inspect_cells(uint8_t* dst, uint64_t size);
 int64_t inspect_caps(uint64_t index, uint8_t* dst, uint64_t size);
 /* A struct sys_inspect_space per space in the store. */
 int64_t inspect_spaces(uint8_t* dst, uint64_t size);
+/* A struct sys_inspect_display, then the rows of the rectangle of the
+ * frame presented last: every row or none, and their count. SYS_E_FULL
+ * when they do not fit. */
+int64_t inspect_display(uint64_t rectangle, uint8_t* dst, uint64_t size);
 
 #endif /* SV_INSPECT_H */
