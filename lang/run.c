@@ -1,0 +1,257 @@
+/* lang/run.c: one run of the compiler over a unit, for a caller that is
+ * not the command line (docs/source_plan.md L3b): the memory a run needs
+ * and how it is laid out, and what lang/main.c's commands do once a unit
+ * is read and parsed and its checker begun (check_begin): a program's
+ * checks and its C, the tree's check, a definition's two hashes.
+ *
+ * A run's memory is two pieces, which lang/main.c takes as one allocation:
+ * the unit's tables with its text, and after the checker what the passes
+ * of the run's kind use. Each function here returns a status as the
+ * commands do: 0, 1 for a diagnostic of the language, said on stderr in
+ * the format of lang.md 5, 2 for anything else, said. What a run prints
+ * when clean goes to stdout. */
+#include <stdio.h>
+#include <string.h>
+#include "lang/run.h"
+
+/* ---- memory --------------------------------------------------------------- */
+
+/* The unit's arrays first, aligned as malloc aligns, then its text: the
+ * tokens, the nodes, the files and namespaces, what the resolver records,
+ * the rendering, the source and the paths. */
+struct layout {
+    size_t nodes, files, nss, tok_def, ref_ns, ref_keep, tok_local, out, src, paths, end;
+};
+
+static struct layout layout(void) {
+    struct layout l;
+    l.nodes = (size_t)LEX_TOKENS_MAX * sizeof(struct tok);
+    l.files = l.nodes + (size_t)AST_NODES_MAX * sizeof(struct node);
+    l.nss = l.files + (size_t)FILES_MAX * sizeof(struct file);
+    l.tok_def = l.nss + (size_t)NS_MAX * sizeof(struct ns);
+    l.ref_ns = l.tok_def + (size_t)LEX_TOKENS_MAX * sizeof(uint32_t);
+    l.ref_keep = l.ref_ns + (size_t)AST_NODES_MAX * sizeof(uint32_t);
+    l.tok_local = (l.ref_keep + AST_NODES_MAX + 3) & ~(size_t)3;
+    l.out = l.tok_local + (size_t)LEX_TOKENS_MAX * sizeof(uint32_t);
+    l.src = l.out + OUT_MAX;
+    l.paths = l.src + SRC_MAX + 1;
+    l.end = (l.paths + PATHS_MAX + 15) & ~(size_t)15;
+    return l;
+}
+
+size_t run_unit_bytes(void) {
+    return layout().end;
+}
+
+void run_unit(struct unit* u, char* mem, int names) {
+    struct layout l = layout();
+    memset(u, 0, sizeof *u);
+    u->toks = (struct tok*)(void*)mem;
+    u->nodes = (struct node*)(void*)(mem + l.nodes);
+    u->files = (struct file*)(void*)(mem + l.files);
+    u->nss = (struct ns*)(void*)(mem + l.nss);
+    u->out = mem + l.out;
+    u->src = mem + l.src;
+    u->paths = mem + l.paths;
+    if (names) {
+        u->tok_def = (uint32_t*)(void*)(mem + l.tok_def);
+        u->ref_ns = (uint32_t*)(void*)(mem + l.ref_ns);
+        u->ref_keep = (uint8_t*)(mem + l.ref_keep);
+        u->tok_local = (uint32_t*)(void*)(mem + l.tok_local);
+    }
+}
+
+size_t run_pass_bytes(enum run_kind kind) {
+    size_t checks = sizeof(struct stacks) + sizeof(struct co);
+    switch (kind) {
+        case RUN_HASH: return sizeof(struct hasher);
+        case RUN_BUILD:
+            return checks + sizeof(struct emitter) + EMIT_TYPES_MAX + EMIT_DECLS_MAX + EMIT_CODE_MAX
+                 + EMIT_FRAME_MAX;
+        case RUN_CHECK: return checks;
+    }
+    return checks;
+}
+
+/* ---- runs ----------------------------------------------------------------- */
+
+/* The roots of the program: the definition named, or every definition of
+ * the text in the order written. Returns 0, said, when the name names none. */
+static int roots(struct checker* ck, const char* name) {
+    const struct unit* u = ck->u;
+    if (name != NULL) {
+        uint32_t d = names_full(ck, name);
+        if (d == 0) {
+            fprintf(stderr, "lang: no definition named %s\n", name);
+            return 0;
+        }
+        program_add(ck, d);
+        ck->root = d;
+        return 1;
+    }
+    for (uint32_t d = 1; d < ck->def_count; d++) {
+        if (ck->defs[d].kind != D_VARIANT && ck->defs[d].file == 0 && u->has_text) {
+            program_add(ck, d);
+        }
+    }
+    ck->root = names_find(ck, NS_ROOT, "main", 4);
+    return 1;
+}
+
+/* The definition and what it reaches checked, then its two hashes.
+ * The stacks and coroutine passes are not run: a hash does not say that
+ * the program builds. */
+int run_hash(struct checker* ck, char* after, const char* name) {
+    if (!roots(ck, name)) {
+        return 2;
+    }
+    if (program_reach(ck) != 0 || check(ck) != 0) {
+        return 1;
+    }
+    return hash_print((struct hasher*)(void*)after, ck, ck->root, name, stdout) != 0 ? 2 : 0;
+}
+
+/* The program's checks, then its reports or, with bld, its C. */
+int run_program(struct checker* ck, char* after, const char* name, int bld) {
+    const struct unit* u = ck->u;
+    struct stacks*     st = (struct stacks*)(void*)after;
+    struct co*         co = (struct co*)(void*)(st + 1);
+    if (!roots(ck, name)) {
+        return 2;
+    }
+    if (program_reach(ck) != 0) {
+        return 1; /* a qualified name of nothing: the checker would misread it */
+    }
+    uint32_t errors = check(ck);
+    if (errors == 0) {
+        errors = stacks(st, ck, bld ? NULL : stdout);
+    }
+    if (errors == 0) {
+        errors = coroutines(co, ck, st, bld ? NULL : stdout);
+    }
+    if (errors == 0 && bld) {
+        struct emitter* em = (struct emitter*)(void*)(co + 1);
+        errors = emit(em, ck, st, co, name != NULL ? name : u->paths + u->files[0].path, stdout);
+    }
+    return errors == UINT32_MAX ? 2 : errors != 0 ? 1 : 0;
+}
+
+/* One root's checks from a fresh check_begin: it and what it reaches
+ * resolved and checked, then the stacks pass and the coroutine pass, and
+ * for a program the emitter's refusals, its C written nowhere. count is
+ * the unit's definitions, numbered as they were: the table is a function
+ * of the unit. Marks what the root reached in covered. Returns the
+ * errors, each said, or UINT32_MAX for a fault of the compiler's, said. */
+static uint32_t root_checks(
+    struct checker* ck, char* after, uint32_t d, uint32_t count, int program, uint8_t* covered) {
+    struct stacks*  st = (struct stacks*)(void*)after;
+    struct co*      co = (struct co*)(void*)(st + 1);
+    struct emitter* em = (struct emitter*)(void*)(co + 1);
+    char            name[DEF_STR_MAX];
+    if (check_begin(ck, ck->u) != 0 || ck->def_count != count) {
+        fputs("lang: internal: the definitions changed between two checks\n", stderr);
+        return UINT32_MAX;
+    }
+    program_add(ck, d);
+    ck->root = d;
+    uint32_t errors = program_reach(ck);
+    if (errors == 0) {
+        errors = check(ck);
+    }
+    if (errors == 0) {
+        errors = stacks(st, ck, NULL);
+    }
+    if (errors == 0) {
+        errors = coroutines(co, ck, st, NULL);
+    }
+    if (errors == 0 && program) {
+        errors = emit(em, ck, st, co, def_str(ck, d, name), NULL);
+    }
+    for (uint32_t i = 0; i < ck->prog_count; i++) {
+        covered[ck->prog[i]] = 1;
+    }
+    return errors;
+}
+
+/* The tree's check, lang check dir: what docs/source.md 6 asks of a
+ * namespace before a commit of it may advance a ref. Three steps, each
+ * run only when the one before is clean:
+ *
+ * 1. Every definition of the tree is a root: each resolves, and each is
+ *    checked, a function without type variables or block parameters as
+ *    its one instance. One pass, so a type error is said once however
+ *    many programs reach it.
+ * 2. Every function named main is a program: checked as lang build dir
+ *    program does it, the stacks pass, the coroutine pass and the
+ *    emitter's refusals, with no C written. So a tree that checks holds
+ *    no main that does not build, and a function named main that is no
+ *    program's root, one with a parameter, is refused as build refuses it.
+ * 3. Every definition that no root so far reached is a root of its own,
+ *    in the order written, for the stacks pass and the coroutine pass:
+ *    what those say of a function (a root that escapes, a handle moved
+ *    twice) is as wrong in one nothing calls yet. Not the emitter: a
+ *    declaration without a body is fine until a program reaches it.
+ *
+ * Decision: the roots of steps 2 and 3 are checked one at a time, each
+ * from check_begin, since those passes read the program from the
+ * checker's tables: a program's stacks are counted over what its root
+ * reaches, and one program has one boot channel type. The resolver has by
+ * then rewritten the dotted names that are qualified names (N_FIELD to
+ * N_NAME, lang/resolve.c) and resolves them again as what they became:
+ * the same definition, but ref_keep, which only a rendering reads, is not
+ * to be relied on after this.
+ * Decision: the check ends at the first root of steps 2 and 3 that fails.
+ * A function two programs reach would say its error once for each, and no
+ * line says which program it was said for.
+ * Decision: a function with type variables or block parameters is checked
+ * once per use (lang/check.c, check_def), so one that nothing in the tree
+ * uses is held to its syntax and to its qualified names alone. No program
+ * holds it, and main is not one: step 2 refuses a main with a parameter.
+ * Step 1 holds the whole tree in the tables of one program (TYPES_MAX,
+ * GNODES_MAX, EDGES_MAX), and says E004 when it does not fit: a tree of
+ * some 65,536 instances and blocks, where the unit holds 65,535
+ * definitions and a megabyte of text.
+ * Step 3 costs a check_begin for each root, which is the tree's size
+ * again: 180 microseconds a root with 4,000 definitions no program
+ * reaches, 0.7 s for that tree, under the sanitizers. One run for all of
+ * them would count their stacks together, which is no program's count.
+ * The reports of a program are not printed: one line says what was
+ * checked. */
+int run_tree(struct checker* ck, char* after) {
+    static uint8_t covered[DEFS_MAX];
+    uint32_t       count = ck->def_count;
+    uint32_t       defs = 0;
+    uint32_t       programs = 0;
+    for (uint32_t d = 1; d < count; d++) {
+        if (ck->defs[d].kind != D_VARIANT) {
+            program_add(ck, d);
+            defs++;
+        }
+    }
+    if (program_reach(ck) != 0 || check(ck) != 0) {
+        return 1;
+    }
+    memset(covered, 0, sizeof covered);
+    /* Bound, both loops: one turn per definition of the unit. */
+    for (uint32_t d = 1; d < count; d++) {
+        if (ck->defs[d].kind != D_FN || !tok_is(ck, ck->defs[d].tok, "main")) {
+            continue;
+        }
+        uint32_t errors = root_checks(ck, after, d, count, 1, covered);
+        if (errors != 0) {
+            return errors == UINT32_MAX ? 2 : 1;
+        }
+        programs++;
+    }
+    for (uint32_t d = 1; d < count; d++) {
+        if (ck->defs[d].kind == D_VARIANT || covered[d]) {
+            continue;
+        }
+        uint32_t errors = root_checks(ck, after, d, count, 0, covered);
+        if (errors != 0) {
+            return errors == UINT32_MAX ? 2 : 1;
+        }
+    }
+    printf("%u definitions, %u programs\n", defs, programs);
+    return 0;
+}

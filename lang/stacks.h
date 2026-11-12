@@ -5,7 +5,7 @@
  * and the descriptor of each message type. lang/stacks.c runs after check
  * on the checker's arena and reads what it left: the types of every node,
  * the instances and the call graph. Everything lives in one struct stacks
- * that main.c carves from the arena beside the checker. */
+ * that its caller places after the checker (lang/run.c). */
 #ifndef LANG_STACKS_H
 #define LANG_STACKS_H
 

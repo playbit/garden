@@ -4,7 +4,7 @@
  * lang/co.c runs after the stacks pass on a clean unit and reads what check
  * and stacks left: the instances, the call graph, the type of every node
  * and each instance's stack need. Everything lives in one struct co that
- * main.c carves from the arena beside the others; the emitter
+ * its caller places after the struct stacks (lang/run.c); the emitter
  * (lang/cco.c) reads it to decide what becomes a state machine and how
  * many stacks a go takes. */
 #ifndef LANG_CO_H

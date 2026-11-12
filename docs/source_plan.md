@@ -17,7 +17,7 @@ land and goes with the last step, G4.
 | S3 | the boot space, restart and the way back | S2 | done |
 | L1 | namespaces and files | | done |
 | L2 | the two hashes | L1 | done |
-| L3 | the graph on the Mac | L2 | the note is written (docs/source.md 2, 4, 6, 7); L3a is built, L3b and L3c are not |
+| L3 | the graph on the Mac | L2 | the note is written (docs/source.md 2, 4, 6, 7); L3a and L3b are built, L3c is not |
 | L4 | merge | L3 | not started |
 | L5 | programs as values and the app index | L3 | not started |
 | G1 | the source cell | L3, S1 | not started |
@@ -214,14 +214,14 @@ Three pull requests, each a concern of its own, in this order:
   form is the tree's. `lang/test/tree_full/` has a root definition
   under a local and under a nearer definition of its name, a namespace
   whose word a nearer definition has, and full names of nothing.
-- **L3b, the compiler without its command line.** `lang/tree.c` split
-  into a unit built from files in memory and the reading of a
-  directory, and the arena, the tree's check, a program's check, its
-  build and a hash moved out of `lang/main.c` to where a second caller
-  reaches them. No behaviour changes: the tests are the ones there
-  are. The graph is that second caller, and the source cell of G1 the
-  third. Diagnostics through a sink, which a cell needs and `lang`
-  does not, wait for G1.
+- **L3b, the compiler without its command line.** Built. `lang/tree.c`
+  makes a unit's namespaces and files from memory, and `lang/dir.c`
+  reads a directory or a file into one through it; `lang/run.c` has the
+  unit's memory and its layout, a program's checks and its C, the
+  tree's check and a hash, which `lang/main.c` calls. No behaviour
+  changed: the tests are the ones there were. The graph is the second
+  caller of both, and the source cell of G1 the third. Diagnostics
+  through a sink, which a cell needs and `lang` does not, wait for G1.
 - **L3c, the graph.** `lang/graph.c` over `lib/kvt.c`: objects,
   namespaces, commits, refs, sessions, and the operations of
   docs/source.md 6 but `apps`, `build` and a merge, on a store in a

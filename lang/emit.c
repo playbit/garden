@@ -1274,7 +1274,7 @@ uint32_t emit(
     memset(&em->frames[0], 0, sizeof em->frames[0]);
     inst_number(em);
     /* The program's root: the function named on the command line, or the
-     * main of a text (lang/main.c). */
+     * main of a text (lang/run.c). */
     uint32_t d = ck->root;
     if (d == 0) {
         ck->def = 0;

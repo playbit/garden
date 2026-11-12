@@ -254,7 +254,7 @@ $(G_APPS:%=_build/obj/apps/%.c.stamp): _build/obj/apps/%.g.c.stamp: $(SRC_TREE) 
 
 $(G_APPS:%=_build/obj/apps/%.c): %: %.stamp ;
 
-# The tree's check (lang/main.c, check_tree): every definition of src/
+# The tree's check (lang/run.c, run_tree): every definition of src/
 # resolves and is checked, the ones no program reaches too, and every
 # function named main is one a build would not refuse, under src/apps
 # or not. It is what

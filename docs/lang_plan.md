@@ -80,6 +80,7 @@ gives the same C, byte for byte, with no table iterated in address order.
 
 ```
 lang/main.c       the commands: fmt, check, build, hash, of a source tree or a text; full, list, show, find of a tree; later put
+lang/run.c        a run without the command line: the unit's memory, a program's checks and C, the tree's check, a hash
 lang/lex.c        tokens into a fixed array
 lang/parse.c      recursive descent with a nesting limit; the grammar of lang.md 2
 lang/ast.h        node kinds and the arena: the one data structure
@@ -101,7 +102,8 @@ lang/cmsg.c       messages and bytes as C: endpoint, decode and its generated ch
 lang/crt.c        the generated runtime: the frames, the channels, the scheduler
 lang/crtsv.c      its side toward sv: channels across cells, the events, spawn, a spawned cell's entry
 lang/sys.c        the sys surface: op name to signature
-lang/tree.c       the files of a unit: a source tree's namespaces and definitions (lang.md 2)
+lang/tree.c       the files and namespaces of a unit, from memory (lang.md 2)
+lang/dir.c        a unit read from a directory or a file: the one part beside main.c that needs a file system
 lang/resolve.c    what each name refers to by the namespace rule, and the program a root reaches
 src/prelude.g     the prelude, the root namespace: what print expands to, and what the third app needs
 lang/test.sh      runs lang/test/*.g and the trees lang/test/*/

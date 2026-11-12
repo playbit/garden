@@ -237,7 +237,29 @@ void fmt_text(struct unit* u, const char* s);
 void fmt_head(struct unit* u, uint32_t def, const char* name);
 void fmt_comments(struct unit* u, uint32_t def);
 
-/* ---- lang/tree.c: the files of a unit --------------------------------- */
+/* ---- lang/tree.c: the files and namespaces of a unit, from memory ------- */
+
+/* Readies an empty unit for its files: the root namespace. Does nothing to
+ * one that has it. */
+void tree_begin(struct unit* u);
+/* The child of namespace ns named by the len bytes at s, made when ns has
+ * none of the name. 0, said with path as what is at fault, when the name
+ * is no namespace's or a limit is met. */
+uint32_t tree_ns(struct unit* u, uint32_t ns, const char* s, uint32_t len, const char* path);
+/* Where the next file's bytes go, and in room how many fit; one byte more
+ * may be written there, which is how a reader sees that a file is too
+ * large. NULL, said, when the unit has all the files it can. */
+char* tree_room(struct unit* u, uint32_t* room);
+/* The len bytes at tree_room become a file of namespace ns: its tokens are
+ * appended to the unit's. path names it in the unit's list of files and in
+ * messages. Returns its files[] entry, or NULL, said. */
+struct file* tree_file(struct unit* u, uint32_t ns, const char* path, uint32_t len);
+/* The child of ns named s, 0 for none. */
+uint32_t ns_child(const struct unit* u, uint32_t ns, const char* s, uint32_t len);
+/* "apps.clicker" for a namespace, "" for the root; returns buf. */
+const char* ns_str(const struct unit* u, uint32_t ns, char* buf, uint32_t max);
+
+/* ---- lang/dir.c: a unit from the file system ---------------------------- */
 
 /* Reads the text at path as files[0], in the root namespace. */
 int tree_text(struct unit* u, const char* path);
@@ -245,9 +267,5 @@ int tree_text(struct unit* u, const char* path);
  * alone, which is what a text sees of it. Both print what is wrong and
  * return 0. */
 int tree_load(struct unit* u, const char* dir, int shallow);
-/* The child of ns named s, 0 for none. */
-uint32_t ns_child(const struct unit* u, uint32_t ns, const char* s, uint32_t len);
-/* "apps.clicker" for a namespace, "" for the root; returns buf. */
-const char* ns_str(const struct unit* u, uint32_t ns, char* buf, uint32_t max);
 
 #endif

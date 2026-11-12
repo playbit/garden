@@ -4,9 +4,9 @@
  * buffers, the C types, the function instances, the scopes and the frames;
  * lang/cexpr.c the expressions and statements; lang/ccall.c the calls, the
  * inlining of block-taking instances, the builtins and the sys surface over
- * cell/sys.h. Everything lives in one struct emitter that main.c carves
- * from the arena beside the checker and the stacks, so a compile allocates
- * nothing after it starts.
+ * cell/sys.h. Everything lives in one struct emitter that its caller places
+ * after the struct co, with its output after it (lang/run.c), so a compile
+ * allocates nothing after it starts.
  *
  * A4 emitted everything fixed-size; A5 adds the variable-size values on
  * their data stacks (lang/cstack.c); A6 the coroutines and channels of

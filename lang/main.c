@@ -2,7 +2,7 @@
  * (docs/lang_plan.md 2, docs/lang.md 2 "Namespaces and files").
  *
  * Of a source tree, a directory in which a file is a namespace
- * (lang/tree.c):
+ * (lang/dir.c):
  *
  *   lang build src apps.hello.main   the program rooted at that function:
  *                                    checks, the stacks and coroutine passes,
@@ -10,7 +10,7 @@
  *   lang check src apps.hello.main   the same without the C: the stack
  *                                    report and the suspension report on
  *                                    stdout when clean (lang.md 5)
- *   lang check src                   the tree's check (check_tree, below):
+ *   lang check src                   the tree's check (lang/run.c, run_tree):
  *                                    every definition, and every function
  *                                    named main as build takes it; one
  *                                    line on stdout when clean, the
@@ -71,8 +71,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include "lang/emit.h"
-#include "lang/hash.h"
+#include "lang/run.h"
 
 enum command { C_FMT, C_FULL, C_CHECK, C_BUILD, C_HASH, C_LIST, C_SHOW, C_FIND };
 
@@ -125,187 +124,6 @@ static int list_unformatted(struct unit* u) {
             printf("%s\n", path);
         }
     }
-    return 0;
-}
-
-/* The roots of the program: the definition named, or every definition of
- * the text in the order written. Returns 0, said, when the name names none. */
-static int roots(struct checker* ck, const struct unit* u, const char* name) {
-    if (name != NULL) {
-        uint32_t d = names_full(ck, name);
-        if (d == 0) {
-            fprintf(stderr, "lang: no definition named %s\n", name);
-            return 0;
-        }
-        program_add(ck, d);
-        ck->root = d;
-        return 1;
-    }
-    for (uint32_t d = 1; d < ck->def_count; d++) {
-        if (ck->defs[d].kind != D_VARIANT && ck->defs[d].file == 0 && u->has_text) {
-            program_add(ck, d);
-        }
-    }
-    ck->root = names_find(ck, NS_ROOT, "main", 4);
-    return 1;
-}
-
-/* hash: the definition and what it reaches checked, then its two hashes.
- * The stacks and coroutine passes are not run: a hash does not say that
- * the program builds. */
-static int hash(struct checker* ck, char* after, const char* name) {
-    if (!roots(ck, ck->u, name)) {
-        return 2;
-    }
-    if (program_reach(ck) != 0 || check(ck) != 0) {
-        return 1;
-    }
-    return hash_print((struct hasher*)(void*)after, ck, ck->root, name, stdout) != 0 ? 2 : 0;
-}
-
-/* check and build: the program's checks, its reports or its C. */
-static int compile(
-    struct checker* ck, struct unit* u, char* after, enum command cmd, const char* name) {
-    struct stacks* st = (struct stacks*)(void*)after;
-    struct co*     co = (struct co*)(void*)(st + 1);
-    int            bld = cmd == C_BUILD;
-    if (!roots(ck, u, name)) {
-        return 2;
-    }
-    if (program_reach(ck) != 0) {
-        return 1; /* a qualified name of nothing: the checker would misread it */
-    }
-    uint32_t errors = check(ck);
-    if (errors == 0) {
-        errors = stacks(st, ck, bld ? NULL : stdout);
-    }
-    if (errors == 0) {
-        errors = coroutines(co, ck, st, bld ? NULL : stdout);
-    }
-    if (errors == 0 && bld) {
-        struct emitter* em = (struct emitter*)(void*)(co + 1);
-        errors = emit(em, ck, st, co, name != NULL ? name : u->paths + u->files[0].path, stdout);
-    }
-    return errors == UINT32_MAX ? 2 : errors != 0 ? 1 : 0;
-}
-
-/* One root's checks from a fresh check_begin: it and what it reaches
- * resolved and checked, then the stacks pass and the coroutine pass, and
- * for a program the emitter's refusals, its C written nowhere. count is
- * the unit's definitions, numbered as they were: the table is a function
- * of the unit. Marks what the root reached in covered. Returns the
- * errors, each said, or UINT32_MAX for a fault of the compiler's, said. */
-static uint32_t root_checks(
-    struct checker* ck, char* after, uint32_t d, uint32_t count, int program, uint8_t* covered) {
-    struct stacks*  st = (struct stacks*)(void*)after;
-    struct co*      co = (struct co*)(void*)(st + 1);
-    struct emitter* em = (struct emitter*)(void*)(co + 1);
-    char            name[DEF_STR_MAX];
-    if (check_begin(ck, ck->u) != 0 || ck->def_count != count) {
-        fputs("lang: internal: the definitions changed between two checks\n", stderr);
-        return UINT32_MAX;
-    }
-    program_add(ck, d);
-    ck->root = d;
-    uint32_t errors = program_reach(ck);
-    if (errors == 0) {
-        errors = check(ck);
-    }
-    if (errors == 0) {
-        errors = stacks(st, ck, NULL);
-    }
-    if (errors == 0) {
-        errors = coroutines(co, ck, st, NULL);
-    }
-    if (errors == 0 && program) {
-        errors = emit(em, ck, st, co, def_str(ck, d, name), NULL);
-    }
-    for (uint32_t i = 0; i < ck->prog_count; i++) {
-        covered[ck->prog[i]] = 1;
-    }
-    return errors;
-}
-
-/* lang check dir: the tree's check, what docs/source.md 6 asks of a
- * namespace before a commit of it may advance a ref. Three steps, each
- * run only when the one before is clean:
- *
- * 1. Every definition of the tree is a root: each resolves, and each is
- *    checked, a function without type variables or block parameters as
- *    its one instance. One pass, so a type error is said once however
- *    many programs reach it.
- * 2. Every function named main is a program: checked as lang build dir
- *    program does it, the stacks pass, the coroutine pass and the
- *    emitter's refusals, with no C written. So a tree that checks holds
- *    no main that does not build, and a function named main that is no
- *    program's root, one with a parameter, is refused as build refuses it.
- * 3. Every definition that no root so far reached is a root of its own,
- *    in the order written, for the stacks pass and the coroutine pass:
- *    what those say of a function (a root that escapes, a handle moved
- *    twice) is as wrong in one nothing calls yet. Not the emitter: a
- *    declaration without a body is fine until a program reaches it.
- *
- * Decision: the roots of steps 2 and 3 are checked one at a time, each
- * from check_begin, since those passes read the program from the
- * checker's tables: a program's stacks are counted over what its root
- * reaches, and one program has one boot channel type. The resolver has by
- * then rewritten the dotted names that are qualified names (N_FIELD to
- * N_NAME, lang/resolve.c) and resolves them again as what they became:
- * the same definition, but ref_keep, which only a rendering reads, is not
- * to be relied on after this.
- * Decision: the check ends at the first root of steps 2 and 3 that fails.
- * A function two programs reach would say its error once for each, and no
- * line says which program it was said for.
- * Decision: a function with type variables or block parameters is checked
- * once per use (lang/check.c, check_def), so one that nothing in the tree
- * uses is held to its syntax and to its qualified names alone. No program
- * holds it, and main is not one: step 2 refuses a main with a parameter.
- * Step 1 holds the whole tree in the tables of one program (TYPES_MAX,
- * GNODES_MAX, EDGES_MAX), and says E004 when it does not fit: a tree of
- * some 65,536 instances and blocks, where the unit holds 65,535
- * definitions and a megabyte of text.
- * Step 3 costs a check_begin for each root, which is the tree's size
- * again: 180 microseconds a root with 4,000 definitions no program
- * reaches, 0.7 s for that tree, under the sanitizers. One run for all of
- * them would count their stacks together, which is no program's count.
- * The reports of a program are not printed: one line says what was
- * checked. */
-static int check_tree(struct checker* ck, char* after) {
-    static uint8_t covered[DEFS_MAX];
-    uint32_t       count = ck->def_count;
-    uint32_t       defs = 0;
-    uint32_t       programs = 0;
-    for (uint32_t d = 1; d < count; d++) {
-        if (ck->defs[d].kind != D_VARIANT) {
-            program_add(ck, d);
-            defs++;
-        }
-    }
-    if (program_reach(ck) != 0 || check(ck) != 0) {
-        return 1;
-    }
-    memset(covered, 0, sizeof covered);
-    /* Bound, both loops: one turn per definition of the unit. */
-    for (uint32_t d = 1; d < count; d++) {
-        if (ck->defs[d].kind != D_FN || !tok_is(ck, ck->defs[d].tok, "main")) {
-            continue;
-        }
-        uint32_t errors = root_checks(ck, after, d, count, 1, covered);
-        if (errors != 0) {
-            return errors == UINT32_MAX ? 2 : 1;
-        }
-        programs++;
-    }
-    for (uint32_t d = 1; d < count; d++) {
-        if (ck->defs[d].kind == D_VARIANT || covered[d]) {
-            continue;
-        }
-        uint32_t errors = root_checks(ck, after, d, count, 0, covered);
-        if (errors != 0) {
-            return errors == UINT32_MAX ? 2 : 1;
-        }
-    }
-    printf("%u definitions, %u programs\n", defs, programs);
     return 0;
 }
 
@@ -406,53 +224,18 @@ int main(int argc, char** argv) {
         return usage();
     }
     int plain = !tree && cmd == C_FMT; /* a text rendered as written: no names needed */
-    /* One arena: the tokens, the nodes, the files and namespaces, what the
-     * resolver records, the rendering and the text; then the checker's
-     * tables, the stacks pass's, the coroutine pass's and, for build, the
-     * emitter's with its output; for hash, the hasher's after the checker's. */
-    size_t at_nodes = (size_t)LEX_TOKENS_MAX * sizeof(struct tok);
-    size_t at_files = at_nodes + (size_t)AST_NODES_MAX * sizeof(struct node);
-    size_t at_nss = at_files + (size_t)FILES_MAX * sizeof(struct file);
-    size_t at_tok_def = at_nss + (size_t)NS_MAX * sizeof(struct ns);
-    size_t at_ref_ns = at_tok_def + (size_t)LEX_TOKENS_MAX * sizeof(uint32_t);
-    size_t at_ref_keep = at_ref_ns + (size_t)AST_NODES_MAX * sizeof(uint32_t);
-    size_t at_tok_local = (at_ref_keep + AST_NODES_MAX + 3) & ~(size_t)3;
-    size_t at_out = at_tok_local + (size_t)LEX_TOKENS_MAX * sizeof(uint32_t);
-    size_t at_src = at_out + OUT_MAX;
-    size_t at_paths = at_src + SRC_MAX + 1;
-    size_t text = (at_paths + PATHS_MAX + 15) & ~(size_t)15;
-    size_t passes =
-        plain ? 0
-        : cmd == C_HASH
-            ? sizeof(struct checker) + sizeof(struct hasher)
-            : sizeof(struct checker) + sizeof(struct stacks) + sizeof(struct co);
-    int    whole = cmd == C_CHECK && tree && name == NULL; /* the tree's check */
-    size_t emitted =
-        cmd == C_BUILD || whole
-            ? sizeof(struct emitter) + EMIT_TYPES_MAX + EMIT_DECLS_MAX + EMIT_CODE_MAX
-                  + EMIT_FRAME_MAX
-            : 0;
-    char* arena = malloc(text + passes + emitted);
+    int whole = cmd == C_CHECK && tree && name == NULL; /* the tree's check */
+    /* One allocation: the unit, then the checker and what the run's passes
+     * need after it (lang/run.c). */
+    enum run_kind kind = cmd == C_HASH ? RUN_HASH : cmd == C_BUILD || whole ? RUN_BUILD : RUN_CHECK;
+    size_t        unit = run_unit_bytes();
+    char* arena = malloc(unit + (plain ? 0 : sizeof(struct checker) + run_pass_bytes(kind)));
     if (arena == NULL) {
         fputs("lang: out of memory\n", stderr);
         return 2;
     }
-    /* The arrays first, aligned as malloc aligns; the text after them. */
     struct unit u;
-    memset(&u, 0, sizeof u);
-    u.toks = (struct tok*)(void*)arena;
-    u.nodes = (struct node*)(void*)(arena + at_nodes);
-    u.files = (struct file*)(void*)(arena + at_files);
-    u.nss = (struct ns*)(void*)(arena + at_nss);
-    u.out = arena + at_out;
-    u.src = arena + at_src;
-    u.paths = arena + at_paths;
-    if (!plain) {
-        u.tok_def = (uint32_t*)(void*)(arena + at_tok_def);
-        u.ref_ns = (uint32_t*)(void*)(arena + at_ref_ns);
-        u.ref_keep = (uint8_t*)(arena + at_ref_keep);
-        u.tok_local = (uint32_t*)(void*)(arena + at_tok_local);
-    }
+    run_unit(&u, arena, !plain);
     char src_dir[4096];
     beside(argv[0], src_dir, sizeof src_dir);
     int status = 0;
@@ -466,14 +249,14 @@ int main(int argc, char** argv) {
         fmt_file(&u, 0, FMT_WRITTEN);
         status = write_out(&u, argv[2]);
     } else {
-        struct checker* ck = (struct checker*)(void*)(arena + text);
+        struct checker* ck = (struct checker*)(void*)(arena + unit);
         uint32_t        errors = check_begin(ck, &u);
         if (whole) {
-            status = check_tree(ck, (char*)(ck + 1));
+            status = run_tree(ck, (char*)(ck + 1));
         } else if (cmd == C_CHECK || cmd == C_BUILD) {
-            status = compile(ck, &u, (char*)(ck + 1), cmd, name);
+            status = run_program(ck, (char*)(ck + 1), name, cmd == C_BUILD);
         } else if (cmd == C_HASH) {
-            status = hash(ck, (char*)(ck + 1), name);
+            status = run_hash(ck, (char*)(ck + 1), name);
         } else if (errors != 0) {
             status = 1; /* a name defined twice: what a reference means is not known */
         } else {

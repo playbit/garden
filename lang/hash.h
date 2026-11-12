@@ -1,7 +1,8 @@
 /* lang/hash.h: the two hashes of a definition (lang/hash.c; docs/lang.md 2,
  * "The two hashes"): the text hash over its full form and the code hash
  * over what the emitted code depends on, both SHA-256. Like the passes
- * before it, the hasher is one struct that main.c carves from the arena. */
+ * before it, the hasher is one struct that its caller places after the
+ * checker (lang/run.c). */
 #ifndef LANG_HASH_H
 #define LANG_HASH_H
 
