@@ -25,7 +25,8 @@ enum cell_state {
     CELL_FREE = 0, /* no cell: the slot waits for a CELL_START (docs/m6.md 5) */
     CELL_RUNNABLE, /* run it when its turn comes */
     CELL_WAITING,  /* inside WAIT: not run until a message completes the slot */
-    CELL_DONE,     /* exited; exit_code says how; the thread that ran it makes the slot free */
+    CELL_DONE,     /* exited; exit_code says how; the thread that ran it makes the slot free, */
+                   /* or sv does once init's queue holds its EXITED (exit_owed below) */
 };
 
 /* A TAKEN or CLOSED event a cell is owed for a send of its (docs/mailbox.md
@@ -135,6 +136,14 @@ struct cell {
      * cell whenever no delivery runs. */
     uint32_t     deliver_queued;
     struct cell* deliver_next;
+    /* The exits owed to init (sv/main.c, "The exits owed to init"), under
+     * the lock: whether the cell, which has ended, is among them, its
+     * EXITED waiting for room in init's boot queue, and the cell that
+     * ended after it. While it is, the slot is CELL_DONE and no start
+     * takes it: the slot's fields are the notice (the index, the
+     * incarnation, exit_code and the path). */
+    uint32_t     exit_owed;
+    struct cell* exit_next;
     uint64_t     display_ipa[2]; /* the Display's buffers in its window region; 0 until mapped */
     uint32_t     display_memslot[2];
     /* The slot's own, set when the slot is made (sv/main.c, slot_make) and

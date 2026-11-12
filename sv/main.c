@@ -562,13 +562,17 @@ void sv_cell_state_set(struct cell* c, enum cell_state state) {
     c->state = state;
 }
 
+static void exits_owed_check(uint32_t marked);
+
 /* The two counts against the table's: a state written around
  * sv_cell_state_set ends sv here with a message, where it would have been
- * a deadlock reported wrongly, or one that was not reported. A walk of
- * every slot, so only where a cell ends and where the run does. */
+ * a deadlock reported wrongly, or one that was not reported. And the
+ * exits owed to init against the cells marked so (exits_owed_check). A
+ * walk of every slot, so only where a cell ends and where the run does. */
 static void cells_count_check(void) {
     uint32_t runnable = 0;
     uint32_t waiting = 0;
+    uint32_t owed = 0;
     for (uint32_t i = 0; i < sv_cell_count; i++) { /* Bound: the slots */
         switch (sv_cell(i)->state) {
             case CELL_RUNNABLE: runnable++; break;
@@ -576,10 +580,12 @@ static void cells_count_check(void) {
             case CELL_DONE:
             case CELL_FREE:     break;
         }
+        owed += sv_cell(i)->exit_owed != 0 ? 1u : 0u;
     }
     if (runnable != cells_runnable || waiting != cells_waiting) {
         sv_die("bug: the cells counted runnable and waiting are not the table's");
     }
+    exits_owed_check(owed);
 }
 
 /* Is c a cell that runs or waits? NULL and a slot that is done or free
@@ -638,10 +644,12 @@ static struct cell* slot_make(uint32_t index) {
 }
 
 /* A slot for a cell at run time: the lowest one a cell left, or the next
- * never used; NULL when every slot runs a cell. A slot is nobody's once
- * its cell is gone: the Display's and the Input's holders follow their
- * capabilities, the replicator's mark goes with it, and init, whose slot
- * it could not be, ends the run when it ends. */
+ * never used; NULL when every slot runs a cell or keeps one whose EXITED
+ * init's queue has no room for yet ("The exits owed to init" below), which
+ * is done and not free. A slot is nobody's once its cell is gone: the
+ * Display's and the Input's holders follow their capabilities, the
+ * replicator's mark goes with it, and init, whose slot it could not be,
+ * ends the run when it ends. */
 /* The slots of the line's images under init (boot_first), each kept for
  * the CELL_START that names it: a load or a SPAWN while init wires the line
  * would otherwise take a slot whose image init has not started yet. */
@@ -903,9 +911,12 @@ int64_t sv_cell_stop(uint64_t index) {
     return 0;
 }
 
+static void exits_report(void);
+
 /* The reports at the end of a run. */
 static void reports(void) {
     cell_report();
+    exits_report();
     display_report();
     input_report();
     port_report();
@@ -976,8 +987,177 @@ static void init_ended(int64_t code) {
     }
 }
 
+/* ---- The exits owed to init ---------------------------------------------- */
+
+/* A cell's end is an EXITED in init's boot queue (docs/m6.md 5). When the
+ * queue has no room, init being that many ends behind, the EXITED is owed:
+ * the cell stays in its slot, done, until the queue takes it. What the
+ * message says is the slot's (exit_tell), so what bounds the owed is the
+ * cells: no table and no limit of their own. They are a list through
+ * struct cell in the order of the ends, oldest first, and while one is
+ * owed every later end joins behind it, so that init hears the ends in
+ * their order, each once.
+ *
+ * A slot is free in the hold of the lock that put its cell's EXITED in
+ * init's queue: by the thread that ran the cell's last turn when the queue
+ * had room (sv/cell.c, cell_ended), by sv_queue_left otherwise. Not
+ * before: init tells a slot's ends apart by index and incarnation and
+ * wires a start into the slot behind the EXITED before it (docs/m6.md 5),
+ * and a start would write over the notice. So a start may find fewer free
+ * slots while exits are owed, SYS_E_FULL as from any full table.
+ *
+ * Nothing is owed to an init that cannot hear: once its boot endpoint is
+ * closed for receivers (docs/mailbox.md 2) an end is told to nobody, as in
+ * the bare form, and what was owed goes with the queue's messages. Init's
+ * own end is the run's in the same hold of the lock (init_ended, or the
+ * "all cells exited" of sv_cell_stopped when it was the last cell), and a
+ * HALT is init's word, so what is owed then is owed to nobody; a cell
+ * whose exit is owed neither runs nor waits, so the rules of
+ * sv_cell_stopped count it as any cell that ended. exits_report says at
+ * the end of a run whether any was owed, and how many init was never told. */
+static struct cell* exits_owed_first;  /* the oldest end, NULL when none is owed */
+static struct cell* exits_owed_last;   /* the newest, which the next one follows */
+static uint32_t     exits_owed_now;    /* the cells in the list */
+static uint32_t     exits_owed_most;   /* the most there were at once */
+static uint64_t     exits_owed_total;  /* every end that was owed for a while */
+static uint64_t     exits_owed_untold; /* those that went with a queue closed for receivers */
+
+/* The list against the table, whose cells marked owed the caller counted
+ * (cells_count_check): every cell of the list done and marked, the list
+ * ending on its last, as long as the count says and as the table has
+ * cells marked. */
+static void exits_owed_check(uint32_t marked) {
+    uint32_t           listed = 0;
+    const struct cell* last = NULL;
+    for (const struct cell* c = exits_owed_first; c != NULL; c = c->exit_next) {
+        if (listed == sv_cell_count) { /* Bound: the slots */
+            sv_die("bug: more exits owed to init than there are cells");
+        }
+        if (c->state != CELL_DONE || !c->exit_owed) {
+            sv_die("bug: a cell among the exits owed to init that is not done, or not marked");
+        }
+        last = c;
+        listed++;
+    }
+    if (last != exits_owed_last || listed != exits_owed_now || listed != marked) {
+        sv_die("bug: the exits owed to init are not the cells marked owed");
+    }
+}
+
+/* Among the reports at the end of a run, when an exit was owed in it: how
+ * many were, the most at once, and how many of them never reached init's
+ * queue: those still owed when the run ended, by a HALT or as any run
+ * ends, and those that went with a queue closed for receivers, init's own
+ * end included. Of the owed alone: an end after init closed its endpoint
+ * is told to nobody (sv_cell_exited) and counted nowhere. A run the
+ * deadlock rule ends prints no reports (sv_cell_stopped), so not this. */
+static void exits_report(void) {
+    if (exits_owed_total == 0) {
+        return;
+    }
+    print_str(SV_STDERR, "sv: exits owed to init: ");
+    print_u64(SV_STDERR, exits_owed_total);
+    print_str(SV_STDERR, " waited for room in its boot queue, ");
+    print_u64(SV_STDERR, exits_owed_most);
+    print_str(SV_STDERR, " at once at the most, ");
+    print_u64(SV_STDERR, exits_owed_untold + exits_owed_now);
+    print_str(SV_STDERR, " never told\n");
+}
+
+/* Whether init's boot queue can still be taken from: not once its endpoint
+ * is closed for receivers, which is for good (sv/cap.h, discarded). */
+static int init_hears(void) {
+    return !object_at(init_endpoint)->discarded;
+}
+
+/* c's EXITED into init's boot queue, from what the slot keeps of its cell
+ * until the next one starts: 1, or 0 when the queue is full. The fault
+ * flag is the code's, as cell/sys.h says and sv_cell_exited checks. */
+static int exit_tell(const struct cell* c) {
+    struct sys_boot_message m;
+    memset(&m, 0, sizeof m);
+    m.kind = SYS_BOOT_EXITED;
+    m.cell = c->index;
+    m.code = c->exit_code;
+    m.flags = c->exit_code == SYS_EXIT_FAULTED ? SYS_BOOT_EXITED_FAULT : 0;
+    m.incarnation = (uint32_t)c->incarnation; /* the low 32 bits, as cell/sys.h says */
+    uint64_t n = 0;
+    while (c->path[n] != 0 && n < SYS_BOOT_PATH_MAX - 1) { /* Bound: the buffer */
+        m.path[n] = c->path[n];
+        n++;
+    }
+    return queue_push(
+               object_queue(init_endpoint), (const uint8_t*)&m, sizeof m, NULL, 0, UINT32_MAX, 0, 0)
+        != NULL;
+}
+
+/* c's EXITED is owed: c joins the list as its newest. The queue is full,
+ * or the ends owed before c's would be in it (sv_queue_left). */
+static void exit_owe(struct cell* c) {
+    if (object_queue(init_endpoint)->count != SYS_CHANNEL_DEPTH) {
+        sv_die("bug: an exit owed to init while its boot queue has room");
+    }
+    c->exit_owed = 1;
+    c->exit_next = NULL;
+    if (exits_owed_last == NULL) {
+        exits_owed_first = c;
+    } else {
+        exits_owed_last->exit_next = c;
+    }
+    exits_owed_last = c;
+    exits_owed_now++;
+    exits_owed_total++;
+    if (exits_owed_now > exits_owed_most) {
+        exits_owed_most = exits_owed_now;
+    }
+}
+
+void sv_queue_left(uint32_t endpoint) {
+    if (!sv_locked()) {
+        sv_die("bug: an endpoint's queue left without the lock");
+    }
+    if (exits_owed_first == NULL || endpoint != init_endpoint) {
+        return;
+    }
+    int      hears = init_hears();
+    uint32_t told = 0;
+    /* Bound: the queue's room, a message for each that left it; for a
+     * queue that was discarded the owed, which are cells. */
+    while (exits_owed_first != NULL) {
+        struct cell* c = exits_owed_first;
+        if (c->state != CELL_DONE || !c->exit_owed) {
+            sv_die("bug: an exit owed to init of a cell that is not done, or not marked");
+        }
+        if (hears && !exit_tell(c)) {
+            break;
+        }
+        exits_owed_first = c->exit_next;
+        if (exits_owed_first == NULL) {
+            exits_owed_last = NULL;
+        }
+        c->exit_next = NULL;
+        c->exit_owed = 0;
+        exits_owed_now--;
+        sv_cell_state_set(c, CELL_FREE); /* in the hold that queued its EXITED, or gave it up */
+        if (hears) {
+            told++;
+        } else {
+            exits_owed_untold++;
+        }
+    }
+    if (told != 0) {
+        cell_deliver(sv_init_cell); /* as after an EXITED that was not owed (sv_cell_exited) */
+    }
+}
+
 void sv_cell_exited(struct cell* c, int64_t code, uint32_t fault) {
     cells_count_check(); /* a cell's end: once a cell, not on the path of a message */
+    if (c->state != CELL_DONE || c->exit_owed || c->exit_code != code
+        || (fault != 0) != (code == SYS_EXIT_FAULTED))
+    {
+        /* what an EXITED says is read from the slot, now or when it fits */
+        sv_die("bug: a cell ended whose slot does not say how");
+    }
     if (c == sv_replicator_cell) {
         sv_replicator_cell = NULL; /* the mark goes with the cell */
     }
@@ -988,33 +1168,14 @@ void sv_cell_exited(struct cell* c, int64_t code, uint32_t fault) {
         init_ended(code);
         return;
     }
-    struct sys_boot_message m;
-    memset(&m, 0, sizeof m);
-    m.kind = SYS_BOOT_EXITED;
-    m.cell = c->index;
-    m.code = code;
-    m.flags = fault ? SYS_BOOT_EXITED_FAULT : 0;
-    m.incarnation = (uint32_t)c->incarnation; /* the low 32 bits, as cell/sys.h says */
-    uint64_t n = 0;
-    while (c->path[n] != 0 && n < SYS_BOOT_PATH_MAX - 1) { /* Bound: the buffer */
-        m.path[n] = c->path[n];
-        n++;
+    if (!init_hears()) {
+        return; /* init closed its boot endpoint for receivers: nobody hears */
     }
-    if (queue_push(
-            object_queue(init_endpoint), (const uint8_t*)&m, sizeof m, NULL, 0, UINT32_MAX, 0, 0)
-        == NULL)
-    {
-        /* Init's table would be wrong for this slot for good, and a start
-         * into it would wait for an EXITED that never comes: the run ends
-         * (AGENTS.md 2.4). A working init never falls a whole boot queue
-         * and its completion queue behind the cells it started. */
-        reports();
-        print_str(
-            SV_STDERR,
-            "sv: init's boot queue is full: an exit could not be reported, the run ends\n");
-        sv_exit(SV_EXIT_CELL_DEAD);
+    if (exits_owed_first == NULL && exit_tell(c)) {
+        cell_deliver(sv_init_cell);
+        return;
     }
-    cell_deliver(sv_init_cell);
+    exit_owe(c); /* behind every end owed before it, or the first with no room */
 }
 
 /* The Display's holder at SCHED_FIFO's lowest priority, above every cell

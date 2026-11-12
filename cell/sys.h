@@ -1019,7 +1019,7 @@ struct sys_input { /* 32 bytes */
     #define SYS_CELL_STATE_FREE       0 /* no cell in the slot */
     #define SYS_CELL_STATE_RUNNABLE   1
     #define SYS_CELL_STATE_WAITING    2
-    #define SYS_CELL_STATE_DONE       3  /* exited; its thread has not made the slot free yet */
+    #define SYS_CELL_STATE_DONE       3  /* exited; its EXITED waits for room in init's queue */
     #define SYS_INSPECT_HOLDS_DISPLAY 1  /* flags of a cell: the Display, with WRITE */
     #define SYS_INSPECT_HOLDS_INPUT   2  /* the Input, as its holder: with READ */
     #define SYS_INSPECT_HOLDS_SYSTEM  4  /* the System, with WRITE: init */

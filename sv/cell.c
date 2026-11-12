@@ -271,6 +271,9 @@ static void fresh_state(struct cell* c, uint32_t index) {
     if (c->deliver_queued || c->deliver_next != NULL) {
         sv_die("bug: a cell made in a slot that a delivery has queued");
     }
+    if (c->exit_owed || c->exit_next != NULL) {
+        sv_die("bug: a cell made in a slot whose last cell's exit is owed to init");
+    }
     sv_cell_state_set(c, CELL_RUNNABLE);
     c->stopping = 0;
     c->pending = 0;
@@ -489,10 +492,14 @@ static void display_unmap(struct cell* c) {
  * clean, each capability released under the close rule (docs/mailbox.md
  * 2), the Display and the Input with them; init hears EXITED and tells the
  * compositor, the gateway and the replicator; the thread that ran the
- * cell's turn makes the slot free (cell_turn; cell_thread for a stop). Done first, so that from
- * here it takes no message and is owed no event; and a hand-off it is part of ends before anything
- * of its is released, so that no event of the release finds one cell on
- * another's thread. */
+ * cell's turn makes the slot free (cell_ended), unless init's queue has no
+ * room for the EXITED, which is then owed and the slot kept until it is in
+ * the queue (sv/main.c, "The exits owed to init"). Done first, so that from
+ * here it takes no message and is owed no event; and a hand-off it is part
+ * of ends before anything of its is released, so that no event of the
+ * release finds one cell on another's thread. The EXITED last: nothing
+ * after it in the turn delivers to init, so a slot whose exit is owed is
+ * not made free under the turn that ended its cell (cell_turn checks). */
 static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
     sv_cell_state_set(c, CELL_DONE);
     c->exit_code = code;
@@ -1023,6 +1030,7 @@ static void discard_run(void) {
             }
             queue_pop(q);
         }
+        sv_queue_left(e); /* init's boot queue: what sv owed it goes with its messages */
     }
     while (unheld_count != 0) { /* Bound: SYS_OBJECTS_MAX; a free makes no entry */
         uint32_t e = unheld_list[--unheld_count];
@@ -1188,7 +1196,10 @@ static void note_push(const struct message* m, uint32_t kind) {
 /* The oldest message at endpoint e leaves its queue into a taker, and the
  * send it completes is told (docs/mailbox.md 3): with depth 0 the taken
  * message's, else the one now entering the buffer, which the take moved
- * to position depth - 1. */
+ * to position depth - 1. Then sv's own pending send, last, since a push
+ * reuses the taken message's slot: an EXITED owed to init into the room
+ * the take made in init's boot queue (sv/main.c, sv_queue_left), the one
+ * place a message leaves a queue for a completion queue. */
 static void queue_take(uint32_t e) {
     struct object*  o = object_at(e);
     struct queue*   q = object_queue(e);
@@ -1206,6 +1217,7 @@ static void queue_take(uint32_t e) {
             note_push(b, SYS_EVENT_TAKEN);
         }
     }
+    sv_queue_left(e);
 }
 
 /* The next event's page on c's CQ, and a header into it. */
@@ -1439,7 +1451,9 @@ void cell_handoff_off(void) {
  * cell, each in it once however often it is asked for, and are served in
  * the order they were first asked for: what a delivery costs is the cells
  * it reaches, not the cells there are. Bound: every turn takes a message
- * from a queue nothing adds to under the lock. */
+ * from a queue nothing adds to under the lock but sv, an EXITED it owed
+ * init for each message taken from init's boot queue (queue_take), and
+ * those are at most the cells. */
 static uint32_t     deliver_depth;
 static struct cell* deliver_first; /* the queue's oldest, NULL when it is empty */
 static struct cell* deliver_last;  /* its newest, which the next one follows */
@@ -2506,6 +2520,22 @@ static void cell_run(struct cell* c) {
     }
 }
 
+/* The turn that ended c is over, cell_finish having run in it: the run
+ * goes on without the cell, or ends here; and the slot is free, in the
+ * hold of the lock that put the cell's EXITED in init's queue. Unless the
+ * queue had no room: the EXITED is owed, and the slot stays done until
+ * sv_queue_left has put it there and makes the slot free (sv/main.c, "The
+ * exits owed to init"). The slot's thread sleeps either way. */
+static void cell_ended(struct cell* c) {
+    if (c->state != CELL_DONE) {
+        sv_die("bug: the end of a turn that did not end its cell");
+    }
+    sv_cell_stopped();
+    if (!c->exit_owed) {
+        sv_cell_state_set(c, CELL_FREE);
+    }
+}
+
 /* One turn of a runnable cell on the calling thread, its own or one that
  * borrowed it. A cell woken by an event first finishes the drain that
  * stopped at its WAIT: the event is there now, or it waits again. That
@@ -2517,7 +2547,8 @@ static void cell_run(struct cell* c) {
  * its slot free in the same hold of the lock that showed its end to the
  * others (a CLOSED, init's EXITED), whichever thread ran it, so that a
  * start into the slot by whoever heard is not refused; its own thread
- * sleeps on, as on any free slot. */
+ * sleeps on, as on any free slot (cell_ended, which keeps the slot when
+ * the EXITED is owed). */
 static void cell_turn(struct cell* c) {
     if (c->parked) {
         c->parked = 0; /* before the drain: its WAIT may park the cell again */
@@ -2533,9 +2564,13 @@ static void cell_turn(struct cell* c) {
     } else {
         cell_run(c);
     }
+    if (c->state == CELL_FREE) {
+        /* sv_queue_left frees the slot of an exit owed, and nothing takes
+         * from init's queue between a cell's end and its turn's (cell_finish) */
+        sv_die("bug: a slot made free under the turn that ended its cell");
+    }
     if (c->state == CELL_DONE) {
-        sv_cell_stopped(); /* the run goes on without this cell, or ends here */
-        sv_cell_state_set(c, CELL_FREE);
+        cell_ended(c);
     }
 }
 
@@ -2642,23 +2677,22 @@ static _Noreturn void cell_thread(struct cell* c) {
             c->stopping = 0; /* CELL_STOP: as an exit, by the System's holder's word */
             cell_out_flush(c);
             say(c, "stopped\n");
-            cell_finish(c, SYS_EXIT_STOPPED, 0);
+            cell_finish(c, SYS_EXIT_STOPPED, 0); /* a lend of its thread ended with it */
+            cell_ended(c);                       /* an EXIT's and a fault's are cell_turn's */
+            continue;
         }
         if (c->lent != NULL) {
             lend_turn(c);
             continue;
         }
-        if (c->state
-            == CELL_DONE) { /* stopped just above; an EXIT's and a fault's are cell_turn's */
-            sv_cell_stopped();
-            sv_cell_state_set(c, CELL_FREE);
-            continue;
+        if (c->state == CELL_DONE && !c->exit_owed) {
+            sv_die("bug: a cell done whose slot the end of its turn left neither free nor owed");
         }
-        if (c->state == CELL_WAITING || c->state == CELL_FREE) {
+        if (c->state != CELL_RUNNABLE) { /* waiting, free, or done with its exit owed */
             if (c->state == CELL_WAITING) {
                 sv_cell_stopped(); /* a flush due begins now; a deadlock ends the run */
             }
-            if (c->state == CELL_WAITING || c->state == CELL_FREE) {
+            if (c->state != CELL_RUNNABLE) {
                 cell_sleep(c);
             }
             continue;

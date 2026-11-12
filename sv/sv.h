@@ -73,8 +73,11 @@ void sv_thread_kick(int64_t tid);
  * sv_cell_stop: the cell ends as if it had exited, by its own thread, a
  * waiting one made runnable first, a thread lent or borrowed (docs/m3.md 2)
  * taken out of the vCPU it runs; 0, or SYS_E_INVALID for a slot not
- * running or init's. sv_cell_exited: a cell ended; init hears EXITED, or
- * the run ends when it was init and another cell lives. */
+ * running or init's. sv_cell_exited: a cell ended, its state CELL_DONE and
+ * its code in the slot; init hears EXITED, now or, when its boot queue has
+ * no room, once it has, the cell marked exit_owed and its slot kept until
+ * then (sv/main.c, "The exits owed to init"); or the run ends when it was
+ * init and another cell lives. */
 int64_t sv_cell_start(
     struct cell*                 parent,
     uint32_t                     image_object,
@@ -90,6 +93,13 @@ int64_t sv_cell_spawn(
     uint32_t              ncaps);
 int64_t sv_cell_stop(uint64_t index);
 void    sv_cell_exited(struct cell* c, int64_t code, uint32_t fault);
+/* A message left endpoint's queue for a cell's completion queue, or the
+ * queue was discarded with its receivers gone: when it is init's boot
+ * endpoint, the exits owed to init go into the room there is, oldest
+ * first, each slot free with it, and init is delivered to; into a queue
+ * discarded none, and every slot is free. Nothing for any other endpoint,
+ * and nothing while no exit is owed. Under the lock. */
+void sv_queue_left(uint32_t endpoint);
 /* HALT (docs/m6.md 2): the run ends now as when every cell has exited: the
  * reports, the flush, the power off; with again, the same and then the
  * restart: sv executes itself and boots the boot space (sv/boot.h). Under

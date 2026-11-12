@@ -486,7 +486,9 @@ sequenceDiagram
   capability expresses yet, so init names that cell with the flag.
 - **Exits** reach init, which holds the System, and init tells whoever
   it wired to hear them: the compositor that a client is gone, the
-  gateway and the replicator that a cell exited.
+  gateway and the replicator that a cell exited. An `EXITED` that init's
+  boot queue has no room for is owed, and the cell's slot kept, until
+  the queue has (docs/m6.md 5): init hears every end, in order.
 - **Not `sv`'s:** the roles that `compositor=`, `gateway=`,
   `replicator=` and `peer=` name, and the wiring behind them; those are
   init's words. The ports stay `vzrun`'s to offer and `sv`'s to find.
