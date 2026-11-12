@@ -496,7 +496,11 @@ anywhere: no packages, no init system, no shell inside the image.
   verifies every revision, docs/m3.md 6), `apps/stack` (two data stacks:
   1 MiB written on one and a page on the other and read back, the first
   trimmed to a page and grown again, then the page-in numbers of
-  docs/stacks.md 7), `apps/boundary` (a single register's store across
+  docs/stacks.md 7), `apps/membench` (the runtime's `memset` and
+  `memcpy`, cell/mem.c: every length 0 to 300 at every alignment 0 to
+  15 with guard bytes either side, then 64 bytes, 4 KiB, 1 MiB and
+  4.6 MiB timed at aligned and unaligned addresses,
+  docs/measurements/memset-memcpy.md), `apps/boundary` (a single register's store across
   the boundary of two space windows with both closed, only the first and
   only the second, the two blocks mapped as neighbours and then apart in
   IPA, and the runtime's `memcpy` across it right after a commit, every

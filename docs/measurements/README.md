@@ -75,6 +75,9 @@ is over boots. The entry has the method and the spread.
 | a SPAWN to the new cell's first message, into a slot never used, beside 10 to 121 cells | 1.8 to 2.1 ms in four boots; 2.6 to 11.5 in a fifth, the Mac busy | 2026-11-12 | [descriptor-table](descriptor-table.md) |
 | a megabyte of data stack touched for the first time: on huge pages, and in the small-page start of a later slot's RAM | 1.3 to 1.4 ms, and 8.0 to 8.2 | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | a cell's end in a burst of 122 | 0.4 to 0.7 ms | 2026-11-12 | [memory-room](memory-room.md) |
+| **The cell runtime** | | | |
+| `memset` of 4 KiB and of 4.6 MiB, `apps/membench` | 31.0 to 32.0 ns, and 61.4 to 65.6 µs | 2026-11-12 | [memset-memcpy](memset-memcpy.md) |
+| `memcpy` of 4 KiB, on 16 bytes and off them, and of 4.6 MiB | 31.5 to 31.7 and 43.6 to 43.9 ns, and 74.5 to 82.6 µs | 2026-11-12 | [memset-memcpy](memset-memcpy.md) |
 | **The store** | | | |
 | `COMMIT` of 1 block with `SYNC` | 9.3 to 10.6 ms | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |
 | `COMMIT` of 1 block without, to its event | 8.6 to 9.8 ms | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |

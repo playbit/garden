@@ -104,16 +104,6 @@ void cell_stack_init(void) {
     }
 }
 
-/* Decision: a page taken for a table is zeroed, since the walker reads all
- * of it and a page from the pool holds what its last user left; a data page
- * is not, since nothing reads a stack above its top. 512 stores, not the
- * runtime's memset, which is a byte loop. */
-static void zero_table(uint64_t* table) {
-    for (uint32_t i = 0; i < 512; i++) {
-        table[i] = 0;
-    }
-}
-
 /* Page p of stack k from the pool, with its level-3 table first when the
  * 2 MiB has none. The faulting page's entry must be invalid (the fault said
  * so); a page after it may be mapped already, and is left alone. Returns 0
@@ -126,9 +116,12 @@ static int map_page(uint32_t k, uint32_t p, int faulting) {
         return 0;
     }
     if (*l2 == 0) {
-        uint32_t  t = pool_take();
-        uint64_t* table = (uint64_t*)(uintptr_t)page_ipa(t);
-        zero_table(table);
+        uint32_t t = pool_take();
+        /* Decision: a page taken for a table is zeroed, since the walker
+         * reads all of it and a page from the pool holds what its last user
+         * left; a data page is not, since nothing reads a stack above its
+         * top. */
+        memset((void*)(uintptr_t)page_ipa(t), 0, SYS_PAGE_SIZE);
         l3_tables++;
         cell_assert(l3_tables <= L3_TABLES_MAX);
         *l2 = page_ipa(t) | PT_TABLE;
