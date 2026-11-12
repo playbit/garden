@@ -1493,7 +1493,8 @@ first-version goal.
   cell's name; the words that make and open an `obj T`; how a start
   tells a record that only gained fields from another schema, by a
   stored schema or by hashes of the record's prefixes; and large bytes
-  that never change, named by their hash, which nothing here covers.
+  that never change, named by their hash, which nothing here covers
+  (docs/blobs.md has the questions).
 - Whether the canonical rendering should put every statement on its own
   line after all, trading one token a line for the diff readability a
   reviewer wants. The store makes this a renderer flag, not a language
