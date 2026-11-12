@@ -68,11 +68,12 @@ is over boots. The entry has the method and the spread.
 | a Memory object of 1 MiB made and dropped, two doorbells | 65.0 to 65.5 µs | 2026-11-11 | [pool-share](pool-share.md) |
 | a Channel made and both ends dropped, three doorbells | 87.1 to 87.7 µs | 2026-11-11 | [pool-share](pool-share.md) |
 | **Cells** | | | |
-| a cell that waits, of the host's memory | 6.3 to 6.4 MiB | 2026-11-11 | [cells-table](cells-table.md) |
-| cells that wait at once with 2,048 MiB and the pools empty, where `sv` refuses the next for the memory | 280 to 282 | 2026-11-12 | [memory-room](memory-room.md) |
+| a cell that waits, of the host's memory: in a slot after the eighth, and in the first eight | 0.50 to 0.55 MiB, and 4.0 | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
+| cells that wait at once with 2,048 MiB and the pools empty: what the memory holds by `sv`'s count at startup, and the most a line's eight trees make | about 1,790, and 958 to 967 with 1.3 GiB free, none refused for the memory | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | `sv`'s question to the machine's memory at a start, the answer yes | 0.7 µs | 2026-11-12 | [memory-room](memory-room.md) |
 | what the cells may touch past their count before the kernel's panic, four trees of `apps/swell` | 120 MiB | 2026-11-12 | [memory-room](memory-room.md) |
-| a SPAWN to the new cell's first message, beside 10 to 120 cells | 2.9 to 3.4 ms; 15 to 33 ms for the cells whose vCPU is descriptor 64, 128, 256 or 512, where the kernel grows the descriptor table | 2026-11-12 | [memory-room](memory-room.md) |
+| a SPAWN to the new cell's first message, into a slot never used, beside 10 to 120 cells | 1.8 to 2.0 ms; 15 to 33 ms for the cells whose vCPU is descriptor 64, 128, 256 or 512, where the kernel grows the descriptor table | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md), [memory-room](memory-room.md) |
+| a megabyte of data stack touched for the first time: on huge pages, and in the small-page start of a later slot's RAM | 1.3 to 1.4 ms, and 8.0 to 8.2 | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | a cell's end in a burst of 122 | 0.4 to 0.7 ms | 2026-11-12 | [memory-room](memory-room.md) |
 | **The store** | | | |
 | `COMMIT` of 1 block with `SYNC` | 9.3 to 10.6 ms | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |

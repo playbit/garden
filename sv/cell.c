@@ -216,6 +216,47 @@ static enum start_cause cause_of(enum vm_part part) {
     sv_die("bug: a VM's part that is none");
 }
 
+/* What backs a slot's RAM, the host's huge pages or its small ones
+ * (sv/vm.h, vm_ram_alloc; docs/measurements/cell-ram-small-pages.md). A
+ * huge page is one nested fault for 2 MiB where small pages are 512, at
+ * 29 us each on the Mac; and it is 2 MiB of the host's memory for one byte
+ * touched: a cell that waits is 6 MiB of them with the runtime zeroing
+ * .bss, 4 without, for a few hundred KiB it touched.
+ *
+ * The first CELL_HUGE_SLOTS slots, the eight a line may boot, keep the
+ * host's policy, huge pages throughout. They are where the system's own
+ * cells run and the first programs after them, since a start takes the
+ * lowest free slot: few, and the ones whose first touches a person waits
+ * for. With small pages under them the first frame of a program loaded
+ * into a desktop came 10 to 25 ms later, the compositor, the gateway and
+ * init each taking a fault a page for what the load had them touch.
+ *
+ * Every slot after them has the two ends of its RAM on small pages, and
+ * huge ones between: small where every cell touches a little and most
+ * touch no more, huge where a cell that uses its RAM goes on to.
+ *
+ * The first two blocks, 4 MiB: the image; .bss, 2 MiB of it the
+ * runtime's, most of that tables it fills as the program maps things; and
+ * the start of the page pool, which the runtime hands out lowest page
+ * first (cell/stack.c), so that the first 2 MiB or so of a program's data
+ * stacks are here.
+ *
+ * The last block: the native stack, the completion queue, the boot info
+ * and the ring (cell/sys.h), of which a cell that waits has touched a
+ * few pages.
+ *
+ * A cell that waits in such a slot costs the host 0.55 MiB, and one that
+ * fills its RAM pays the small pages' faults for these 6 MiB at the most,
+ * 45 ms of them, once. */
+#define CELL_RAM_SMALL_HEAD (2 * SYS_BLOCK_SIZE)
+#define CELL_RAM_SMALL_TAIL SYS_BLOCK_SIZE
+_Static_assert(
+    SYS_STACK_BOTTOM >= SYS_CELL_RAM_END - CELL_RAM_SMALL_TAIL,
+    "the native stack and the boot state are in the RAM's last block");
+_Static_assert(
+    CELL_RAM_SMALL_HEAD + CELL_RAM_SMALL_TAIL < SYS_CELL_RAM_SIZE,
+    "a cell's RAM has blocks between its small-page ends");
+
 /* The slot's RAM, once, and a VM made afresh on it with its vCPU at the
  * entry point: every host call a cell's making needs but its thread's,
  * before anything of the cell is written, so that a refusal (-1, with
@@ -232,13 +273,21 @@ static enum start_cause cause_of(enum vm_part part) {
  * to drop when nothing was. A refusal of the madvise leaves the last
  * cell's VM and pages for the next start to try again; one after it
  * leaves the slot with clean RAM and no VM, which vm_made says. The end
- * of the old VM is not a thing the host gives: when it fails, sv ends. */
+ * of the old VM is not a thing the host gives: when it fails, sv ends.
+ *
+ * Either way the RAM a cell is written into is zero, every byte: new from
+ * the host, or dropped here. The cell counts on it for all that its image
+ * and its boot state do not cover, its .bss first (cell/sys.h,
+ * SYS_CELL_RAM_SIZE), so no path may hand a slot's RAM on as it was. */
 static int64_t slot_vm(struct cell* c, struct vm_refusal* why) {
     if (c->ram == NULL) {
         if (c->vm_made) {
             sv_die("bug: a slot with a VM and no RAM");
         }
-        if (vm_ram_alloc(SYS_CELL_RAM_SIZE, &c->ram, why) < 0) {
+        int      huge = c->index < CELL_HUGE_SLOTS; /* a line's slot: the host's policy */
+        uint64_t head = huge ? 0 : CELL_RAM_SMALL_HEAD;
+        uint64_t tail = huge ? 0 : CELL_RAM_SMALL_TAIL;
+        if (vm_ram_alloc(SYS_CELL_RAM_SIZE, head, tail, &c->ram, why) < 0) {
             return -1;
         }
     }

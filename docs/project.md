@@ -313,7 +313,10 @@ Freestanding C and assembly for `aarch64-unknown-none-elf`, compiled with
 that puts `_start` at the first byte, then `llvm-objcopy -O binary`.
 
 `_start`:
-1. Keep x0 (boot info). Set `sp = STACK_TOP`. Zero `.bss`.
+1. Keep x0 (boot info). Set `sp = STACK_TOP`. `.bss` is not zeroed: it
+   is zero already, since `sv` gives a cell RAM that is zero outside the
+   image and the boot state (`cell/sys.h`, `SYS_CELL_RAM_SIZE`), and a
+   page of it that the program never touches is one the host never backs.
 2. Install the exception vector table (`VBAR_EL1`, 2 KiB aligned, 16 entries of
    0x80 bytes). Every synchronous exception or SError from the current EL saves
    `x0..x30`, `sp`, `ESR_EL1`, `ELR_EL1`, `FAR_EL1`, `SPSR_EL1` into an

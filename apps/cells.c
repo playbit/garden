@@ -22,7 +22,9 @@
  * line at the end counts what it refused); or sv's limit of slots,
  * cells=<n>. More cells than one share holds are several trees, this
  * image several times on the line: each root has a share, and three of
- * them fill a machine of 2,048 MiB, 280 cells, or reach a limit of 250.
+ * them are 369 cells, eight some 960, which a machine of 2,048 MiB holds
+ * with most of it free, a cell that waits being half a megabyte; or they
+ * reach a limit of 250.
  * Under init, first=<cell>, the burst is more ends than init's boot queue
  * and completion queue hold: every EXITED reaches init all the same, most
  * of them owed for a while, the root's last, as sv's "exits owed to init"

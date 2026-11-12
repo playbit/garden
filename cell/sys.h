@@ -27,7 +27,13 @@
 
 /* 64 MiB: an M0 cell holds code, data and a stack, nothing else. A multiple
  * of 64 KiB so the memslot works unchanged on 4 KiB, 16 KiB and 64 KiB host
- * kernels (Raspberry Pi OS uses 16 KiB pages). */
+ * kernels (Raspberry Pi OS uses 16 KiB pages).
+ *
+ * What sv guarantees of it when a cell starts: the image at its base, the
+ * boot state at its end (the completion queue's pages, the boot info and
+ * the ring, below), and every other byte zero. The cell's runtime relies
+ * on it: it does not zero .bss (cell/start.S), so that RAM a program never
+ * touches is RAM the host never backs. */
 #define SYS_CELL_RAM_SIZE SYS_U64(0x4000000)
 #define SYS_CELL_RAM_END  (SYS_CELL_RAM_IPA + SYS_CELL_RAM_SIZE) /* 0x44000000 */
 
@@ -80,14 +86,19 @@
  * run at once is no constant: sv's table of slots grows as cells start, and
  * sv asks the machine's memory at each start whether it holds one more
  * (sv/main.c, "The cells' limit"); this bounds the table's directory.
- * 131,072: a small cell is 6.4 MiB of the host's memory
- * (docs/measurements/cells-table.md), so the index space is 800 GiB of
- * them, more than a host this runs on has; its two
+ * 131,072: a small cell is 0.55 MiB of the host's memory
+ * (docs/measurements/cell-ram-small-pages.md), so the index space is
+ * 70 GiB of them, more than a host this runs on has; its two
  * descriptors a cell are a quarter of the kernel's default ceiling for a
  * process, 1,048,576 (fs.nr_open); and the directory, a pointer for every
  * 64 slots, is 16 KiB of sv. Not more, since nothing could use it, and a
- * larger number is this line and nothing else. A cell that ends leaves its
- * slot to the next start (docs/m6.md 5). */
+ * larger number is this line and nothing else. What a host reaches first
+ * on the way there is the kernel's count of a process's mappings, 65,530
+ * by default (vm.max_map_count): a slot from the eighth on is five of
+ * them, its RAM's two small-page ends, the blocks between, the mapping's
+ * slack and its vCPU's exit record, so some 13,000 slots, and the start
+ * past them is one the host refuses (docs/m6.md 5). A cell that ends
+ * leaves its slot to the next start (docs/m6.md 5). */
 #define SYS_CELL_INDEX_LIMIT 131072
 
 /* The latest a flush begins after a COMMIT without SYNC, or once the flush

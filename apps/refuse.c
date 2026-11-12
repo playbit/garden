@@ -10,27 +10,34 @@
  * that a run for each n from 1 to 21 has every call refused once, and what
  * sv had made before it given back: the first spawn's are 1 to 11, the
  * thread, the RAM and the nine of a VM, and the second's 12 to 21, the
- * madvise of the slot's RAM and the nine.
+ * madvise that drops the slot's RAM and the nine.
  *
  * The one more is the mapping of a chunk of sv's table of cells (sv/sv.h),
  * which a start makes when its slot is the first of a chunk: 64 slots, and
  * the first chunk is made before any cell. So entry 0 goes on: 63 cells of
  * entry 2, which wait, into the slots 1 to 63, the first into the slot the
- * second spawn left, 10 host calls, and 62 into slots never used, 11 each:
- * the calls 22 to 713; then an entry 1 into slot 64, whose calls are the
- * chunk's, 714, and the eleven of a first start, 715 to 725. refuse=714
- * has the chunk refused, with nothing made, and the spawn made again maps
- * it. The 63 end with entry 0, by their Cell handles. That is 65 cells at
- * once, which a machine of 2 GiB holds (sv/main.c, "The cells' limit").
- * Where sv has room for fewer, a limit of cells=<n> below 65 or a machine
- * with less memory, a filling spawn is refused twice running, which is
- * no host call's refusal, and entry 0 then says that the chunk's part is
- * not run and ends as after the first two.
- * sv's line at the end says what it refused, and "all cells exited" that
- * its counts held.
+ * second spawn left, 10 host calls, and 62 into slots never used: the six
+ * below slot 8, 11 each, and 56 from slot 8 on, 13 each, since a slot
+ * there has the two ends of its RAM put on small pages, a madvise each
+ * after the RAM's mapping (sv/cell.c, "What backs a slot's RAM"): the
+ * calls 22 to 825, slot 8's from 98, its madvises 100 and 101. Then an
+ * entry 1 into slot 64, whose calls are the chunk's, 826, and the thirteen
+ * of a first start, 827 to 839. refuse=826 has the chunk refused, with
+ * nothing made, and the spawn made again maps it; refuse=100 has a RAM
+ * refused its advice, which goes back to the host whole, and the filling
+ * spawn made again maps another. The 63 end with entry 0, by their Cell
+ * handles. That is 65 cells at once, which a machine of 2 GiB holds
+ * (sv/main.c, "The cells' limit"). Where sv has room for fewer, a limit of
+ * cells=<n> below 65 or a machine with less memory, a filling spawn
+ * refused twice running, or the spawn into slot 64, is no host call's
+ * refusal, and entry 0 then says that the chunk's part is not run and
+ * ends as after the first two. sv's line at the end says what it refused,
+ * and "all cells exited" that its counts held.
  *   ./run.sh _build/apps/refuse.bin
  *   ./run.sh refuse=4 _build/apps/refuse.bin
- *   ./run.sh refuse=714 _build/apps/refuse.bin */
+ *   ./run.sh refuse=100 _build/apps/refuse.bin
+ *   ./run.sh refuse=826 _build/apps/refuse.bin
+ *   ./run.sh cells=64 _build/apps/refuse.bin */
 #include "cell/cell.h"
 
 #define SAY(s) cell_write(s, sizeof s - 1)
@@ -111,18 +118,26 @@ static int fill(uint32_t* refused) {
 }
 
 /* One spawn of entry 1 with a SEND clone of s, made again once when the
- * host refuses it; its line on r; then its exit. How many were refused. */
-static uint32_t spawn_one(int64_t r, int64_t s, const char* which) {
+ * host refuses it; its line on r; then its exit. How many were refused.
+ * With limited not NULL, a spawn refused twice running is sv with no room
+ * for the cell, as in fill: *limited is 1, nothing was spawned and none
+ * refused. */
+static uint32_t spawn_one(int64_t r, int64_t s, const char* which, int* limited) {
     uint32_t refused = 0;
     int64_t  clone = cell_cap_clone(s, SYS_RIGHT_SEND);
     EXPECT(clone > 0, "a SEND clone");
     int64_t cell = cell_spawn(1, NULL, 0, &clone, 1);
     if (cell == SYS_E_FULL) {
+        cell = cell_spawn(1, NULL, 0, &clone, 1); /* the handle did not move */
+        if (cell == SYS_E_FULL && limited != NULL) {
+            EXPECT(cell_cap_drop(clone) == 0, "the clone of a spawn the limit refused");
+            *limited = 1;
+            return 0;
+        }
         refused = 1;
         SAY("refuse: the ");
         say(which);
-        SAY(" spawn was refused: SYS_E_FULL; again\n");
-        cell = cell_spawn(1, NULL, 0, &clone, 1); /* the handle did not move */
+        SAY(" spawn was refused: SYS_E_FULL; made again\n");
     }
     EXPECT(cell > 0, "SPAWN of entry 1");
     EXPECT(cell_cap_drop(clone) == SYS_E_INVALID, "the clone moved with the spawn");
@@ -145,11 +160,14 @@ static void parent(void) {
     int64_t s;
     int64_t r = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &s);
     EXPECT(r > 0 && s > 0, "CHANNEL_CREATE");
-    uint32_t refused = spawn_one(r, s, "first"); /* a slot never used */
-    refused += spawn_one(r, s, "second");        /* the slot the first left */
-    if (fill(&refused)) {                        /* the rest of the table's first chunk */
-        refused += spawn_one(r, s, "third");     /* the first slot of a chunk never made */
-    } else {
+    uint32_t refused = spawn_one(r, s, "first", NULL); /* a slot never used */
+    refused += spawn_one(r, s, "second", NULL);        /* the slot the first left */
+    int limited = 1;
+    if (fill(&refused)) { /* the rest of the table's first chunk */
+        limited = 0;
+        refused += spawn_one(r, s, "third", &limited); /* the first slot of a chunk never made */
+    }
+    if (limited) {
         SAY("refuse: sv has no room for 65 cells: no start into a second chunk of its table\n");
     }
     EXPECT(refused <= 1, "sv refuses one host call");

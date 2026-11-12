@@ -1,10 +1,11 @@
 /* apps/swell: what sv does not refuse yet (sv/room.h; docs/m6.md 5, "How
  * many cells"): cells that touch more of their RAM after their start
- * than the start was counted as. A start asks the machine for 7 MiB, and
- * a cell has 64 MiB of RAM, which the host backs in the kernel when a
- * page is touched, with no question to sv. The root spawns cells that
- * wait, entry 1, each heard before the next, until a SPAWN is refused,
- * which is the machine's memory when four of this image are on a line.
+ * than the start was counted as. A start asks the machine for a megabyte,
+ * 7 in the first eight slots, and a cell has 64 MiB of RAM, which the host
+ * backs in the kernel when a page is touched, with no question to sv. The
+ * root spawns cells that take 6 MiB of their RAM and wait, entry 1, each
+ * heard before the next, until a SPAWN is refused, which is the machine's
+ * memory when four of this image are on a line.
  * Then it writes a byte to each page of 48 MiB of its own RAM that it has
  * not touched, 2 MiB at a time, saying how far it is after each,
  * and exits when it has them all. One root has room for that in what sv
@@ -19,12 +20,16 @@
 
 #define STEP  (2 * 1024 * 1024)
 #define SWELL (48 * 1024 * 1024)
+/* What a leaf takes, and where in the buffer below: past RAM's first 4 MiB
+ * wherever the buffer lies. */
+#define LEAF      (3 * STEP)
+#define LEAF_FROM (2 * STEP)
 
 #define SAY(s) cell_write(s, sizeof s - 1)
 
-/* Not in the image and not zeroed at the start (cell/cell.ld, .noinit):
- * no page of it is the host's before the loop below. */
-static volatile uint8_t more[SWELL] __attribute__((section(".bss.noinit")));
+/* .bss, which nothing touches at the start (cell/start.S): no page of it
+ * is the host's before the loop below. */
+static volatile uint8_t more[SWELL];
 
 static void put_u64(uint64_t v) {
     char     buf[20];
@@ -47,8 +52,13 @@ static void fail(const char* what) {
     cell_exit(1);
 }
 
-/* Entry 1: a byte to the root on the SEND end its first message carries,
- * then it waits until the root's exit ends it. */
+/* Entry 1: LEAF of its RAM touched, a byte in each of three blocks past
+ * the first 4 MiB, where a huge page backs a block in every slot
+ * (sv/cell.c, "What backs a slot's RAM"); then a byte to the root on the
+ * SEND end its first message carries, and it waits until the root's exit
+ * ends it. A cell that only waits is half a megabyte, and a line's trees
+ * of those end at their shares of the object table with the machine far
+ * from full. */
 static void leaf(void) {
     const struct sys_event* e = cell_event_wait();
     if (e->kind != SYS_EVENT_MESSAGE || e->ncaps != 1) {
@@ -56,6 +66,9 @@ static void leaf(void) {
     }
     int64_t out = (int64_t)e->caps[0];
     cell_event_done();
+    for (uint64_t at = LEAF_FROM; at < LEAF_FROM + LEAF; at += STEP) {
+        more[at] = 1;
+    }
     if (cell_msg_send(out, "u", 1, NULL, 0, 0) != 0) {
         fail("a leaf's byte");
     }

@@ -171,6 +171,11 @@ void cell_create(
 /* Whether image_size bytes of the Memory object are an image a cell can
  * be made of: not empty, within the object, below the boot info page. */
 int cell_image_fits(uint32_t image_object, uint64_t image_size);
+/* The slots whose RAM the host backs with huge pages throughout, the
+ * first eight, those a line may boot; a later slot's has its two ends on
+ * small pages (sv/cell.c, "What backs a slot's RAM"). What a start asks
+ * the machine's memory for differs with it (sv/main.c, start_memory). */
+#define CELL_HUGE_SLOTS (SYS_BOOT_IMAGES_MAX + 1)
 /* The same for a slot at run time (docs/m6.md 5, docs/mailbox.md 6), with
  * the image in a Memory object: the slot's RAM made if it has none, its
  * pages dropped and its last VM ended if it has, a VM made on it, the

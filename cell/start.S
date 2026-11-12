@@ -9,8 +9,15 @@
  * of instruction fetches and data accesses when stage 1 address translation
  * is disabled"), so a location written then could be shadowed by a stale
  * cache line once caching is on ("Mismatched memory attributes"). The
- * translation tables are therefore constants in the image (cell/mmu.S) and
- * .bss is zeroed after the MMU is on.
+ * translation tables are therefore constants in the image (cell/mmu.S).
+ *
+ * Nothing here zeroes .bss: it is zero when the cell starts, because sv
+ * gives a cell RAM whose every byte outside the image and the boot state
+ * is zero (cell/sys.h, SYS_CELL_RAM_SIZE). A loop over it would touch
+ * every page of it, 2 MiB of tables and state in the smallest program,
+ * which the host would then have to back for a cell that uses a few of
+ * them (docs/measurements/cell-ram-small-pages.md). A page of .bss costs
+ * the host nothing until the program first reads or writes it.
  */
 #include "cell/sys.h"
 
@@ -39,18 +46,6 @@ _start:
 
   bl cell_mmu_enable                 // cell/mmu.S: identity map, caches on
 
-  // Zero .bss, now that stores are cacheable. Both symbols are 16-byte
-  // aligned by cell/cell.ld.
-  adrp x1, __bss_start
-  add x1, x1, :lo12:__bss_start
-  adrp x2, __bss_end
-  add x2, x2, :lo12:__bss_end
-1:
-  cmp x1, x2
-  b.hs 2f
-  stp xzr, xzr, [x1], #16
-  b 1b
-2:
   mov x0, x19
   bl cell_init                       // cell/hcall.c: boot info and ring header checks
   mov x0, x19

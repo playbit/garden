@@ -404,7 +404,8 @@ anywhere: no packages, no init system, no shell inside the image.
   `sv`'s table of cells, and a spawn into slot 64, the first of a chunk
   never made; with `refuse=<n>` before the image `sv` refuses the n-th
   host call those starts make in place of making it, 1 to 21 for the
-  first two and 714 for the chunk's mapping: the spawn
+  first two, 100 for a madvise of a later slot's RAM and 826 for the
+  chunk's mapping: the spawn
   it falls in returns `SYS_E_FULL` with its handle left, is made again
   and succeeds, and `sv`'s "starts the host refused" line names the
   call; the chunk's part is 65 cells at once, and where `sv` has no
@@ -419,27 +420,30 @@ anywhere: no packages, no init system, no shell inside the image.
   ends every cell of the tree in one burst, and says how long that
   took. `sv` asks the machine's memory at every start and refuses the
   one it has no room for with `SYS_E_FULL`: its "cells" line at startup
-  says about how many more the memory holds then, 256 with 2,048 MiB,
-  and the limit of slots beside it, and its lines at the end the most
-  cells that lived at once and how often the memory had no room.
-  `cells=<n>` before the image caps the slots: `cells=20` for a small
-  tree. A tree is charged to its root's share of the object table,
-  which holds 122 cells beside the root, so more are several trees:
-  the image three times fills those 2,048 MiB, 280 cells at once, a
-  SPAWN refused for the memory, every cell ended and the run finished,
-  where it was the kernel's panic before the memory was asked. With
+  says about how many more the memory holds then, 1,792 with 2,048 MiB
+  at the megabyte a start asks for, and the limit of slots beside it,
+  and its lines at the end the most cells that lived at once and how
+  often the memory had no room. `cells=<n>` before the image caps the
+  slots: `cells=20` for a small tree. A tree is charged to its root's
+  share of the object table, which holds 122 cells beside the root, so
+  more are several trees: the image three times is 369 cells and eight
+  times some 960, with 1.3 GiB of the 2,048 MiB still free and nothing
+  refused for the memory, a cell that waits in a slot after the eighth
+  being 0.55 MiB of the host's
+  (docs/measurements/cell-ram-small-pages.md). With
   `cells=250 first=3`, the image three times and
   `_build/apps/init.bin` after them, the burst is more ends
   than init's queues hold, and `sv`'s "exits owed to init" line says
   how many waited and that none was never told), `apps/promise` (memory
   `sv` promised is memory the cells after it do not get, docs/m6.md 5,
   with `incognito=1` and the image three times: each root makes 64 MiB
-  of Memory objects and touches none, spawns cells that wait until a
-  SPAWN is `SYS_E_FULL`, 250 cells between the three where
-  `apps/cells` has 280, then writes and reads back every page of its
-  64 MiB beside them), `apps/swell` (what `sv` does not refuse yet, the
-  same section, with `incognito=1` and the image four times: cells
-  until a SPAWN is refused, then each root touches 48 MiB of its own
+  of Memory objects and touches none, spawns cells that take 6 MiB of
+  their RAM and wait until a SPAWN is `SYS_E_FULL` for the memory,
+  some 245 cells between the three, then writes and reads back every
+  page of its 64 MiB beside them), `apps/swell` (what `sv` does not
+  refuse yet, the same section, with `incognito=1` and the image four
+  times: cells that take 6 MiB each until a SPAWN is refused, then
+  each root touches 48 MiB of its own
   RAM, which no start was counted as; the lines say how far they came
   before the kernel's panic, and `vzrun` gives up on the guest after
   two minutes; alone, a root has room for its 48 MiB and the run

@@ -2,10 +2,11 @@
  * do not get (sv/room.h; docs/m6.md 5, "How many cells"). The root takes
  * its whole share of the Memory pool, 16 objects of 4 MiB, and touches
  * none of it: the host has given nothing yet. Then it spawns cells that
- * wait, entry 1, each heard before the next, until a SPAWN is refused,
- * which is the machine's memory when three of this image are on a line
- * (one tree stops at its share of the object table first): sv counts
- * the 64 MiB as promised and stops the cells that much sooner. Then the
+ * take 6 MiB of their RAM and wait, entry 1, each heard before the next,
+ * until a SPAWN is refused, which is the machine's memory when three of
+ * this image are on a line, some 245 cells between them (one tree stops
+ * at its share of the object table first): sv counts the 64 MiB as
+ * promised and stops the cells that much sooner. Then the
  * root maps every object and writes and reads back every page of it,
  * with the machine as full as sv lets it be. Before sv counted what it
  * had promised, that was the kernel's panic; now every byte is there,
@@ -16,6 +17,16 @@
 
 #define PIECE  (4 * 1024 * 1024)
 #define PIECES (SYS_MEMORY_SHARE / PIECE)
+
+/* What a leaf takes of its RAM before it waits, a byte in each of three
+ * blocks: 6 MiB, since past the first 4 MiB of a cell's RAM a huge page
+ * backs a block in every slot (sv/cell.c, "What backs a slot's RAM"). A
+ * cell that only waits is half a megabyte, and three trees of those end
+ * at their shares of the object table with the machine far from full. */
+#define BLOCK     (2 * 1024 * 1024)
+#define LEAF      (3 * BLOCK)
+#define LEAF_FROM (2 * BLOCK)
+static volatile uint8_t ballast[LEAF_FROM + LEAF];
 
 #define SAY(s) cell_write(s, sizeof s - 1)
 
@@ -49,6 +60,9 @@ static void leaf(void) {
     }
     int64_t out = (int64_t)e->caps[0];
     cell_event_done();
+    for (uint64_t at = LEAF_FROM; at < LEAF_FROM + LEAF; at += BLOCK) {
+        ballast[at] = 1;
+    }
     if (cell_msg_send(out, "u", 1, NULL, 0, 0) != 0) {
         fail("a leaf's byte");
     }

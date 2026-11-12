@@ -297,8 +297,9 @@ uint64_t cell_ticks_per_second(void) {
     return v;
 }
 
-/* Called from cell/start.S once the MMU is on and .bss is zero. Pairs with
- * what sv wrote before boot (sv/main.c). */
+/* Called from cell/start.S once the MMU is on. .bss is zero because the
+ * RAM was when sv gave it (cell/sys.h, SYS_CELL_RAM_SIZE); the checks pair
+ * with what sv wrote before boot (sv/main.c). */
 void cell_init(const struct sys_boot_info* boot) {
     cell_assert((uint64_t)(uintptr_t)boot == SYS_BOOT_INFO_IPA);
     cell_assert(boot->magic == SYS_BOOT_MAGIC);

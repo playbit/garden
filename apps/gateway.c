@@ -41,10 +41,11 @@ _Static_assert(
     "a cell's every capability in one INSPECT");
 static uint8_t tree_copy[SYS_TREE_SIZE] __attribute__((aligned(8)));
 /* The shot kept: INSPECT's header and the rows, and the rectangle they
- * are. 16 MiB that most runs never use: outside the zeroed .bss
- * (cell/cell.ld), and read only where a SHOT wrote it. */
+ * are. 16 MiB that most runs never use, and that the host backs only
+ * where a SHOT wrote it: nothing touches .bss at the start
+ * (cell/cell.ld). */
 static uint8_t shot[sizeof(struct sys_inspect_display) + AGENT_SHOT_MAX]
-    __attribute__((aligned(8), section(".bss.noinit")));
+    __attribute__((aligned(8)));
 static struct agent_rect shot_rect; /* h is the rows taken: 0 for none */
 static uint8_t           buf[sizeof(struct agent_header) + AGENT_RECORD_MAX];
 static uint8_t           message[SYS_MSG_MAX]; /* the port's message being fed */

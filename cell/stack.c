@@ -91,6 +91,9 @@ void cell_stack_init(void) {
     pool_end = (uint32_t)((SYS_STACK_BOTTOM - SYS_CELL_RAM_IPA) / SYS_PAGE_SIZE);
     cell_assert(pool_end <= SYS_POOL_PAGES_MAX);
     cell_assert(pool_end - pool_first >= SYS_POOL_MIN / SYS_PAGE_SIZE);
+    /* Zero as .bss is, which no code here made it: sv's RAM for a cell is
+     * zero outside the image (cell/sys.h). RAM that held a last cell's
+     * runtime would have its counts here. */
     cell_assert(pool_free == 0 && l3_tables == 0);
     /* Decision: the highest page goes in first, so that pages come out
      * lowest first and a growing stack walks RAM upward through blocks the

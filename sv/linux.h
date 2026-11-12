@@ -87,6 +87,7 @@
 #define LINUX_EAGAIN          11 /* <asm-generic/errno-base.h> */
 #define LINUX_SIGUSR1         10 /* <asm-generic/signal.h> */
 #define LINUX_MADV_DONTNEED   4  /* <asm-generic/mman-common.h>: the pages go, zero next time */
+#define LINUX_MADV_NOHUGEPAGE 15 /* <asm-generic/mman-common.h>: no huge page backs the range */
 #define LINUX_SA_RESTORER     0x04000000 /* <asm-generic/signal.h>: sa_restorer is set */
 #define LINUX_SA_RESTART      0x10000000 /* <asm-generic/signal.h>: syscalls resume */
 #define LINUX_EINTR           4          /* <asm-generic/errno-base.h> */
@@ -366,7 +367,15 @@ static inline int64_t linux_munmap(void* addr, uint64_t len) {
 
 /* Advice on a range of pages: with LINUX_MADV_DONTNEED the kernel drops them,
  * and a touch gets a zero page, with the host's stage-2 entries for them
- * gone too (docs/m6.md 5: a slot's RAM for its next cell). */
+ * gone too (docs/m6.md 5: a slot's RAM for its next cell). With
+ * LINUX_MADV_NOHUGEPAGE the range is backed a host page at a time whatever
+ * the policy for transparent huge pages says, thp_anon= among it: the
+ * advice sets VM_NOHUGEPAGE on the mapping, which the fault path and
+ * khugepaged both ask first (Documentation/admin-guide/mm/transhuge.rst;
+ * mm/khugepaged.c, hugepage_madvise; include/linux/huge_mm.h,
+ * vma_thp_disabled). -EINVAL from a kernel without
+ * CONFIG_TRANSPARENT_HUGEPAGE, which does not know the advice
+ * (mm/madvise.c, madvise_behavior_valid). */
 static inline int64_t linux_madvise(void* addr, uint64_t len, int64_t advice) {
     return linux_call6(LINUX_NR_madvise, (int64_t)(uintptr_t)addr, (int64_t)len, advice, 0, 0, 0);
 }

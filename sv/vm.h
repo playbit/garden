@@ -62,8 +62,19 @@ struct vm_refusal {
 };
 /* "sv: <call> failed: errno <n>". */
 void vm_refusal_print(const struct vm_refusal* why);
-/* vm_alloc_host for a VM's RAM: 0, or -1 with *why and nothing mapped. */
-int64_t vm_ram_alloc(uint64_t size, uint8_t** host, struct vm_refusal* why);
+/* vm_alloc_host for a VM's RAM, with its first small_head bytes and its
+ * last small_tail on the host's small pages, whatever the host's policy
+ * for huge ones: what a guest touches there costs the host a page and one
+ * stage-2 fault each, and what it touches between them a huge page, 2 MiB
+ * and one fault, where the host has them. Both are whole blocks that do
+ * not overlap; or both are 0, for the host's policy throughout. 0, or -1
+ * with *why and nothing mapped. */
+int64_t vm_ram_alloc(
+    uint64_t           size,
+    uint64_t           small_head,
+    uint64_t           small_tail,
+    uint8_t**          host,
+    struct vm_refusal* why);
 /* A VM, whole: the VM, with a data abort the host cannot decode reported
  * as VM_EXIT_FAULT; ram, size bytes from vm_ram_alloc, as its memslot 0 at
  * ipa, writable; and its vCPU, with the ISA baseline (cell/sys.h), at pc
@@ -83,7 +94,7 @@ int64_t vm_make(
  * being made, once; n is not 0. vm_refuse says whether the call about to
  * be made is that one: asked before each host call of vm_ram_alloc and
  * vm_make, and by sv/cell.c before the two a start makes itself, a slot's
- * thread and the madvise of its RAM, so that each call's refusal, and
+ * thread and the madvise that drops its RAM, so that each call's refusal, and
  * what it leaves to give back, can be had in a run (apps/refuse.c). */
 void vm_refuse_arm(uint64_t n);
 int  vm_refuse(void);

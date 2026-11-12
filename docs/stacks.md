@@ -70,7 +70,7 @@ for no gain. Two shapes remain:
 
 | | constant level-1, 64 level-2 tables in `.bss.pgtable` | constant level-1 whose stack entries `cell_init` writes at run time, level-2 pages from the pool |
 |---|---|---|
-| `.bss` | 256 KiB, zeroed by `start.S` like the rest; 0.4% of RAM | nothing |
+| `.bss` | 256 KiB of address space, zero as `sv` gave it like the rest and backed by the host only where a stack is used; 0.4% of RAM | nothing |
 | pool pages | none | one per declared stack |
 | startup work | none | one store per declared stack, a `dsb` |
 | the promise in `cell/mmu.S` | unchanged: every table down to a level-2 table filled at run time is a constant in the image, and nothing in `.bss.pgtable` is read before the runtime fills it | the level-1 table becomes a constant with holes the cell fills, written by the cell after boot |
@@ -102,14 +102,13 @@ store to a descriptor reaches the walker after a `DSB`).
 Free RAM is every page from the end of `.bss`, rounded up to a page, to
 the bottom of the native stack, `SYS_STACK_BOTTOM`, 1 MiB below
 `SYS_STACK_TOP`. The native stack is exactly 1 MiB (`SYS_STACK_SIZE`):
-`cell/cell.ld` asserts that the image, `.noinit` and `.bss` leave at
-least `SYS_POOL_MIN`, 1 MiB, of pool below it.
+`cell/cell.ld` asserts that the image and `.bss` leave at least
+`SYS_POOL_MIN`, 1 MiB, of pool below it.
 
 ```
 0x4000_0000  the image: .text (the vectors), .rodata (the constant tables), .data
-             .noinit, empty in most programs: memory a program writes before it
-             reads, not zeroed at the start (the gateway's shot, docs/m6.md 6)
-             .bss, with the 64 level-2 tables and the pool array in it
+             .bss, with the 64 level-2 tables and the pool array in it: zero
+             as sv gave it, zeroed by no one, backed where it is touched
 __bss_end    the pool: free pages, handed out upward
 0x43ED_0000  SYS_STACK_BOTTOM: the native stack, 1 MiB
 0x43FD_0000  SYS_STACK_TOP = the CQ, then the boot info, then the ring
@@ -282,9 +281,19 @@ In `cell/cell.h`, implemented in `cell/stack.c`:
   no growth handler, and is A8's.
 - **The stage-2 side is sv's.** RAM is one writable
   memslot; a stack page's first touch in the cell's life is a stage-2
-  fault KVM resolves without sv, once per 2 MiB block since the pool
-  behind the memslot is huge pages (M2 step 9), and that is the
-  first-touch cost section 7 measures.
+  fault KVM resolves without sv, and that is the first-touch cost
+  section 7 measures: one a 2 MiB block, since the host's pages are
+  huge (M2 step 9), in the first eight slots, where section 7's
+  programs ran. In a slot after those it is one fault a page, 29 µs on
+  the Mac, for the pool's pages in the first 4 MiB of RAM, which the
+  host backs with small pages there so that a cell that uses little
+  costs little (sv/cell.c, `CELL_RAM_SMALL_HEAD`; docs/m6.md 5, "What
+  a cell costs"), and one a block above that. The pool hands out its
+  lowest page first, so a program's first 2 MiB of stacks or so, less
+  what its `.bss` has over the runtime's 2 MiB, are on the small pages:
+  7.5 ms for a megabyte touched for the first time, where huge pages
+  take 0.6
+  (docs/measurements/cell-ram-small-pages.md).
 
 ## 7) Measurements
 

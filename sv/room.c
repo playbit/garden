@@ -20,7 +20,12 @@
  * as. 29 MiB together, and 32 kept. Under it the kernel has 11 MiB of
  * its own on a machine of 2 GiB: MemAvailable is 0 where the free pages
  * are the zone's high watermark, 33 MiB, and an allocation finds none at
- * its min, 22 MiB. No bound on what cells may touch: sv/room.h. */
+ * its min, 22 MiB. No bound on what cells may touch: sv/room.h.
+ * Those were measured when every start was counted as 7 MiB and a cell
+ * zeroed its .bss. A start from the eighth slot on is counted as 1 MiB
+ * now and takes half of it (sv/main.c, SV_CELL_RAM), so less is in
+ * flight; what the compositor and apps/stack touch past their count was
+ * not measured again. */
 #define ROOM_KEPT (SYS_U64(32) << 20)
 
 static uint64_t page;            /* the host's page size */

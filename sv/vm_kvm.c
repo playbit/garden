@@ -123,8 +123,9 @@ static int64_t make_ioctl(int64_t fd, uint64_t request, void* arg) {
  * alignment at which KVM maps a 2 MiB-aligned IPA as one stage-2 block
  * when the host backs it with a huge page
  * (docs/measurements/m2-step-8-huge-pages.md). The address, or the
- * negative errno. */
-static int64_t host_alloc(uint64_t size) {
+ * negative errno; *mapping is where the mapping it is in begins, size +
+ * SYS_BLOCK_SIZE bytes, for a caller that gives it back. */
+static int64_t host_alloc(uint64_t size, uint8_t** mapping) {
     int64_t p = linux_mmap(
         size + SYS_BLOCK_SIZE,
         LINUX_PROT_READ | LINUX_PROT_WRITE,
@@ -133,6 +134,7 @@ static int64_t host_alloc(uint64_t size) {
     if (p < 0) {
         return p;
     }
+    *mapping = (uint8_t*)(uintptr_t)p;
     return (int64_t)(((uint64_t)p + SYS_BLOCK_SIZE - 1) & ~(SYS_BLOCK_SIZE - 1));
 }
 
@@ -141,7 +143,8 @@ int64_t vm_alloc_host(uint64_t size, uint8_t** host) {
         print_str(SV_STDERR, "sv: host allocation is not whole 64 KiB units\n");
         return -1;
     }
-    int64_t p = host_alloc(size);
+    uint8_t* mapping; /* kept for the run */
+    int64_t  p = host_alloc(size, &mapping);
     if (p < 0) {
         fail("mmap", p);
         return -1;
@@ -150,17 +153,73 @@ int64_t vm_alloc_host(uint64_t size, uint8_t** host) {
     return 0;
 }
 
-int64_t vm_ram_alloc(uint64_t size, uint8_t** host, struct vm_refusal* why) {
+/* vm_ram_alloc's host calls in order, each one a test can have refused:
+ * the mapping, and the two madvises of a RAM with small-page ends. The
+ * advice is on whole blocks from a block's boundary, so no huge page
+ * there would have lain across an edge of it. */
+static int64_t ram_alloc_steps(
+    uint64_t           size,
+    uint64_t           small_head,
+    uint64_t           small_tail,
+    uint8_t**          mapping,
+    uint8_t**          host,
+    struct vm_refusal* why) {
+    int64_t p = vm_refuse() ? -LINUX_ENOMEM : host_alloc(size, mapping);
+    if (p < 0) {
+        return refused(why, VM_PART_RAM, "mmap of a cell's RAM", p);
+    }
+    uint8_t* ram = (uint8_t*)(uintptr_t)p;
+    if (small_head == 0) {
+        *host = ram; /* the host's policy throughout */
+        return 0;
+    }
+    int64_t r = -LINUX_ENOMEM;
+    if (!vm_refuse()) {
+        r = linux_madvise(ram, small_head, LINUX_MADV_NOHUGEPAGE);
+    }
+    if (r < 0) {
+        const char* call = "madvise of the start of a cell's RAM (CONFIG_TRANSPARENT_HUGEPAGE?)";
+        return refused(why, VM_PART_RAM, call, r);
+    }
+    r = -LINUX_ENOMEM;
+    if (!vm_refuse()) {
+        r = linux_madvise(ram + size - small_tail, small_tail, LINUX_MADV_NOHUGEPAGE);
+    }
+    if (r < 0) {
+        const char* call = "madvise of the end of a cell's RAM (CONFIG_TRANSPARENT_HUGEPAGE?)";
+        return refused(why, VM_PART_RAM, call, r);
+    }
+    *host = ram; /* only now: a RAM refused its advice is unmapped, and nobody's */
+    return 0;
+}
+
+int64_t vm_ram_alloc(
+    uint64_t           size,
+    uint64_t           small_head,
+    uint64_t           small_tail,
+    uint8_t**          host,
+    struct vm_refusal* why) {
     if (size == 0 || size % SYS_MEMSLOT_ALIGN != 0) {
         print_str(SV_STDERR, "sv: bug: a VM's RAM is not whole 64 KiB units\n");
         linux_exit_group(2);
     }
-    int64_t p = vm_refuse() ? -LINUX_ENOMEM : host_alloc(size);
-    if (p < 0) {
-        return refused(why, VM_PART_RAM, "mmap of a cell's RAM", p);
+    if ((small_head == 0) != (small_tail == 0) || small_head % SYS_BLOCK_SIZE != 0
+        || small_tail % SYS_BLOCK_SIZE != 0 || small_head > size || small_tail > size - small_head)
+    {
+        print_str(SV_STDERR, "sv: bug: the small-page parts of a VM's RAM are not blocks of it\n");
+        linux_exit_group(2);
     }
-    *host = (uint8_t*)(uintptr_t)p;
-    return 0;
+    uint8_t* mapping = NULL;
+    if (ram_alloc_steps(size, small_head, small_tail, &mapping, host, why) == 0) {
+        return 0;
+    }
+    /* What was mapped goes back whole: a start that was refused leaves
+     * nothing, and the next one maps again. */
+    if (mapping != NULL && linux_munmap(mapping, size + SYS_BLOCK_SIZE) < 0) {
+        print_str(SV_STDERR, "sv: munmap of a cell's RAM that was refused its advice failed\n");
+        linux_exit_group(2);
+    }
+    return -1;
 }
 
 int64_t vm_map(
