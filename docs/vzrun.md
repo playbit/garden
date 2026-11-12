@@ -132,7 +132,15 @@ sequenceDiagram
   look for devices ends at once.
 - **The view's events.** `mouseMoved`, `mouseDragged` and the button
   events give the pointer in the view's points, flipped and scaled to
-  the axis; `scrollWheel` gives steps, a line per step, in the kernel's
+  the axis. `isMouseCoalescingEnabled` is off, so that AppKit does not
+  put together moves that wait while the main thread is busy: a guest
+  that draws the pointer shows it only as often as it is told. With it
+  off the reports came at the screen's rate, 117 to 120 a second with
+  the pointer posted at 250; a run with it on was not counted. The
+  run's end says how many reports of the pointer
+  there were, how many in their busiest second, the same of those
+  with a button held, and how often the Mac's pointer was hidden;
+  `scrollWheel` gives steps, a line per step, in the kernel's
   sense; `keyDown`, `keyUp` and `flagsChanged` give the Mac's virtual
   key codes, mapped by a table of the US layout's keys to `KEY_*`, the
   modifiers from `flagsChanged`, and from a press's own flags where
@@ -239,6 +247,17 @@ sequenceDiagram
   a window that is dragged would show little that is new. Until the stream's
   first frame of the new size, the layer scales what it has to the
   view, stretched where the shape changed.
+- **The Mac's pointer is hidden over a surface a stream has.** The
+  cell that draws on the surface draws its own pointer, in the frame of
+  what it drags; the Mac's, which is some frames ahead, would show the
+  lag beside it. It is hidden for the application (`NSCursor.hide`)
+  whenever the pointer is reported from inside the view, and shown
+  again when it leaves the view, when a button comes up outside it,
+  when the window loses the keyboard and when the stream gives the
+  surface up; and only while the window has the keyboard, so that a
+  drag that goes on after the window lost it, or a right click in a
+  window that is not in front, hides nothing. Over the guest's
+  display, which has no stream, the Mac's pointer stays.
 - **The events' view is over the picture that is shown**: the surface
   while a stream has it, and the guest's display otherwise. Its bounds
   are that picture's, so a pointer's record names the same place of the

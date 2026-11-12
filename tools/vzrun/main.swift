@@ -107,6 +107,7 @@ var background = false // the window without activation: the keyboard stays wher
 var fullscreen = false // the window fullscreen before the VM starts
 var inputPipe: Pipe? = nil // the input port's pipe, made with the window (docs/vzrun.md 2)
 var frameView: FrameView? = nil
+var eventView: EventView? = nil // the window's events, for the run's numbers
 var surfaceView: SurfaceView? = nil // the window's WebGPU surface, with display= and gpu=1 (docs/m7.md 6)
 var agentPath: String? = nil // the agent port's socket (docs/m6.md 2)
 var agent: PortBridge? = nil
@@ -698,6 +699,9 @@ final class SurfaceView: NSView {
     // said.
     func taken(_ by: Bool) {
         isHidden = !by
+        for case let v as EventView in superview?.subviews ?? [] {
+            v.pointerHidden = by // the stream draws its own pointer
+        }
         (superview as? ContentView)?.place() // the events' view is over what is shown
         glassLock.lock()
         if !by && shown + unshown != 0 {
@@ -838,11 +842,45 @@ final class EventView: NSView {
         self.writer = writer
         super.init(frame: frame)
         addTrackingArea(NSTrackingArea(
-            rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
+            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self))
     }
     required init?(coder: NSCoder) { fatalError() }
     override var acceptsFirstResponder: Bool { true }
     override var isOpaque: Bool { false }
+
+    // While a stream has the window's surface (SurfaceView.taken), the
+    // Mac's pointer is hidden over the view: the cell that draws there
+    // draws its own, in the frame of what it drags, and the Mac's
+    // beside it would be some frames ahead of both. It is hidden for the
+    // application (NSCursor.hide), which one unhide undoes, and the Mac
+    // itself while another application is in front: whenever the pointer
+    // is reported from inside the view it is hidden, and it is shown
+    // again when it leaves the view, when a button comes up outside it,
+    // when the window loses the keyboard and when the stream gives the
+    // surface up. Only while the window has the keyboard: a drag goes on
+    // reporting after the window lost it, and a right click reaches a
+    // window of an application that is not in front, and a hide made
+    // then would have nothing to undo it, since every way back above
+    // comes to the key window alone.
+    var pointerHidden = false {
+        didSet { if !pointerHidden { hide(false) } }
+    }
+    var hiddenNow = false
+    var hides = 0 // said at the run's end, with the pointer's reports
+    func hide(_ wanted: Bool) {
+        let want = wanted && window?.isKeyWindow == true
+        if want == hiddenNow { return }
+        hiddenNow = want
+        if want {
+            hides += 1
+            NSCursor.hide()
+        } else {
+            NSCursor.unhide()
+        }
+    }
+    override func mouseEntered(with event: NSEvent) { hide(pointerHidden) }
+    override func mouseExited(with event: NSEvent) { hide(false) }
 
     func record(_ type: UInt16, _ code: UInt16, _ value: Int32) {
         withUnsafeBytes(of: type.littleEndian) { report.append(contentsOf: $0) }
@@ -862,8 +900,33 @@ final class EventView: NSView {
         }
         report.removeAll(keepingCapacity: true)
     }
+    // The pointer's reports, how many came in their busiest second, and
+    // the same of those with a button held, said at the run's end: a
+    // guest that draws the pointer itself shows it no more often.
+    var pointerReports = 0, pointerMost = 0
+    var pointerSecond = 0.0, pointerInSecond = 0
+    var dragReports = 0, dragMost = 0, dragInSecond = 0
     func pointer(_ event: NSEvent) {
+        let now = CACurrentMediaTime().rounded(.down)
+        if now != pointerSecond {
+            pointerSecond = now
+            pointerInSecond = 0
+            dragInSecond = 0
+        }
+        pointerReports += 1
+        pointerInSecond += 1
+        pointerMost = max(pointerMost, pointerInSecond)
+        if event.type == .leftMouseDragged || event.type == .rightMouseDragged || event.type == .otherMouseDragged {
+            dragReports += 1
+            dragInSecond += 1
+            dragMost = max(dragMost, dragInSecond)
+        }
         let p = convert(event.locationInWindow, from: nil)
+        // Inside the view, or dragged out of it with a button held: the
+        // cell's pointer stands for the Mac's. A button that comes up
+        // outside ends that.
+        let up = event.type == .leftMouseUp || event.type == .rightMouseUp || event.type == .otherMouseUp
+        hide(pointerHidden && !(up && !bounds.contains(p)))
         let x = min(max(p.x / bounds.width, 0), 1)
         let y = min(max(1 - p.y / bounds.height, 0), 1) // AppKit's y is up, the axis's down
         record(EV_ABS, ABS_X, Int32((x * axisMax).rounded()))
@@ -961,6 +1024,7 @@ final class EventView: NSView {
         }
     }
     @objc func released(_ notification: Notification) {
+        hide(false) // the Mac's pointer is the person's again
         for code in (Array(held) + Array(modifierKey.values)).sorted() { // Bound: the keys of a keyboard
             record(EV_KEY, code, 0)
             syn()
@@ -1077,6 +1141,11 @@ final class Delegate: NSObject, VZVirtualMachineDelegate {
                 "vzrun: display: \(g.transfers) transfers, \(g.flushes) flushes, \(g.dropped) dropped; \(v.presented) presented of \(v.ticks) ticks at \(g.hz) Hz, \(String(format: "%.1f", rate)) a second over \(String(format: "%.1f", seconds)) s; \(g.errors) bad commands\n"
                     .data(using: .utf8)!)
         }
+        if let e = eventView, e.pointerReports != 0 {
+            FileHandle.standardError.write(
+                "vzrun: input: \(e.pointerReports) reports of the pointer, \(e.pointerMost) in their busiest second; \(e.dragReports) of them with a button held, \(e.dragMost) in their busiest second; the Mac's pointer hidden \(e.hides) times\n"
+                    .data(using: .utf8)!)
+        }
         if let a = agent, a.dropped != 0 {
             FileHandle.standardError.write(
                 "vzrun: agent: \(a.dropped) bytes from the guest dropped with no connection\n".data(using: .utf8)!)
@@ -1185,6 +1254,13 @@ if let size = displaySize {
     // and turns what the hand does into records on the input port.
     let events = EventView(frame: frame, writer: inputPipe!.fileHandleForWriting.fileDescriptor)
     container.addSubview(events)
+    eventView = events
+    // AppKit puts moves of the pointer that wait together, as when the
+    // main thread is busy, and a guest that draws the pointer shows it
+    // only as often as it is told: that is off. With it off the reports
+    // came at the screen's rate, 117 to 120 a second; what it would be
+    // with it on was not counted.
+    NSEvent.isMouseCoalescingEnabled = false
     // Resizable, for fullscreen's sake: a window that cannot be resized
     // is fullscreen at its own size in the middle of a black screen, and
     // one whose delegate says the screen's size instead keeps that size
