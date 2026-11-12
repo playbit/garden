@@ -38,11 +38,13 @@
 #define LINUX_NR_rt_sigreturn           139 /* sv/start.S, linux_sigreturn */
 #define LINUX_NR_reboot                 142
 #define LINUX_NR_getpid                 172
+#define LINUX_NR_sysinfo                179
 #define LINUX_NR_clone                  220 /* sv/start.S, linux_clone_thread */
 #define LINUX_NR_execve                 221
 #define LINUX_NR_munmap                 215
 #define LINUX_NR_mmap                   222
 #define LINUX_NR_madvise                233
+#define LINUX_NR_prlimit64              261
 #define LINUX_NR_getrandom              278
 
 #define LINUX_AT_FDCWD        (-100)  /* <linux/fcntl.h> */
@@ -140,6 +142,38 @@ struct linux_sched_param { /* <linux/sched/types.h> */
     int32_t priority;
 };
 
+/* struct sysinfo, <linux/sysinfo.h>, as arm64 lays it out: the kernel's
+ * longs are 64 bits, so the padding array at its end is empty. The
+ * memory sizes are in units of mem_unit bytes. */
+struct linux_sysinfo {
+    int64_t  uptime;    /* seconds since boot */
+    uint64_t loads[3];  /* the load averages, fixed point */
+    uint64_t totalram;  /* usable main memory: what the kernel manages */
+    uint64_t freeram;   /* of it, free now */
+    uint64_t sharedram; /* in shmem and tmpfs, the initramfs among them */
+    uint64_t bufferram; /* in block device buffers */
+    uint64_t totalswap;
+    uint64_t freeswap;
+    uint16_t procs; /* threads, in fact */
+    uint16_t pad;
+    uint32_t pad2; /* the alignment of the next field */
+    uint64_t totalhigh;
+    uint64_t freehigh;
+    uint32_t mem_unit; /* bytes per unit of the sizes above */
+    uint32_t pad3;     /* the struct's alignment */
+};
+
+/* struct rlimit64, <linux/resource.h>, and the one resource sv asks about. */
+struct linux_rlimit {
+    uint64_t cur; /* the soft limit: what the kernel enforces */
+    uint64_t max; /* the hard limit: the ceiling of the soft one */
+};
+#define LINUX_RLIMIT_NOFILE                                               \
+    7 /* <asm-generic/resource.h>: open descriptors, one past the highest \
+       */
+
+_Static_assert(sizeof(struct linux_sysinfo) == 112, "sysinfo is 112 bytes on arm64");
+_Static_assert(sizeof(struct linux_rlimit) == 16, "rlimit64 is 16 bytes");
 _Static_assert(sizeof(struct linux_itimerspec) == 32, "itimerspec is 32 bytes");
 _Static_assert(sizeof(struct linux_epoll_event) == 16, "epoll_event is 16 bytes on arm64");
 
@@ -311,6 +345,21 @@ static inline int64_t linux_sched_get_priority_max(int64_t policy) {
 
 static inline int64_t linux_getpid(void) {
     return linux_call6(LINUX_NR_getpid, 0, 0, 0, 0, 0, 0);
+}
+
+/* The machine's memory as the kernel counts it (sysinfo(2)). */
+static inline int64_t linux_sysinfo(struct linux_sysinfo* info) {
+    return linux_call6(LINUX_NR_sysinfo, (int64_t)(uintptr_t)info, 0, 0, 0, 0, 0);
+}
+
+/* prlimit64(2) on this process: its limit of a resource into *old when old
+ * is not NULL, and set from *new when new is not NULL. Raising the hard
+ * limit needs CAP_SYS_RESOURCE, -EPERM without; past the kernel's ceiling
+ * for descriptors (fs.nr_open) it is -EPERM for anyone. */
+static inline int64_t linux_prlimit(
+    int64_t resource, const struct linux_rlimit* new, struct linux_rlimit* old) {
+    return linux_call6(
+        LINUX_NR_prlimit64, 0, resource, (int64_t)(uintptr_t)new, (int64_t)(uintptr_t)old, 0, 0);
 }
 
 /* A futex on word (docs/m3.md 1, 2). Wait: sleeps while *word == value;

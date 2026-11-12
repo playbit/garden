@@ -261,9 +261,9 @@ static int64_t unit_split(uint32_t u) {
         return r;
     }
     uint32_t s = units[u].shadow;
-    for (uint32_t k = 0; k < sv_cell_count; k++) {
+    for (uint32_t k = 0; k < sv_cell_count; k++) { /* Bound: the slots, "The walks" below */
         struct cell* c = sv_cell(k);
-        for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
+        for (uint32_t w = 0; w < c->space_window_top; w++) {
             struct window* win = &c->windows[w];
             if (win->unit != u || !win->snapshot) {
                 continue;
@@ -321,6 +321,19 @@ static void window_remap(struct cell* c, uint32_t w, int writable) {
     }
 }
 
+/* The walks of every cell's windows: a split, a commit's close
+ * and its REVISIONs look at the windows of every slot in use, each up to
+ * the cell's space_window_top (sv/cell.h), which window_set raises and
+ * window_release lowers: the windows a cell maps, two for most (its heap
+ * and its store), where every slot's SYS_SPACE_WINDOWS were 41 KiB to read,
+ * 20 MiB a commit with 500 slots. What is left grows with the slots, a
+ * slot's entry and its first windows read at each, twice a commit: a
+ * slot's entry is about 15 ns with nothing of it cached, on the Mac
+ * (docs/measurements/cells-table.md), so some 30 us of a commit beside
+ * 500 cells and 0.3 ms beside 5,000, where a commit of one page is
+ * 0.2 ms. A list of the windows onto a space would make it the windows
+ * there are; not before a machine runs that many cells. */
+
 /* Unmaps window w of cell c, keeping its writes with the unit; a unit with
  * no window and no dirt is free again. */
 static void window_release(struct cell* c, uint32_t w) {
@@ -346,6 +359,10 @@ static void window_release(struct cell* c, uint32_t w) {
     win->writable = 0;
     win->open = 0;
     win->snapshot = 0;
+    /* Bound: the cell's windows. */
+    while (c->space_window_top != 0 && c->windows[c->space_window_top - 1].unit == NONE) {
+        c->space_window_top--;
+    }
 }
 
 void space_release_cap(struct cell* c, uint32_t cap_index) {
@@ -455,7 +472,10 @@ static int replicator_writes(uint32_t space) {
 
 /* Whether a live cell other than c holds a capability to the space, or
  * one waits in a queued message, which its receiver will hold
- * (docs/mailbox.md 2: in transit counts as held). */
+ * (docs/mailbox.md 2: in transit counts as held). A walk of every live
+ * cell's table, 8 KiB a cell: asked by the replicator alone, once for
+ * each writable map it makes, and 4 MiB to read beside 500 cells, about
+ * half a millisecond by the Mac's memory, not measured. */
 static int held_by_other(const struct cell* c, uint32_t space) {
     int64_t obj = object_find_space(space);
     if (obj < 0) {
@@ -551,6 +571,9 @@ static void window_set(
         sv_die("cannot map a block into a cell");
     }
     c->windows[w].unit = u;
+    if (w >= c->space_window_top) {
+        c->space_window_top = w + 1;
+    }
     c->windows[w].cap = ci;
     c->windows[w].writable = (uint32_t)(writable && !snapshot);
     c->windows[w].open = 0;
@@ -743,9 +766,9 @@ int64_t space_load(struct cell* c, uint64_t ipa) {
  * again. A load in the gap between the window's old memslot and its new
  * one is what space_load answers. */
 static void commit_close(const uint32_t* spaces, uint32_t n) {
-    for (uint32_t k = 0; k < sv_cell_count; k++) {
+    for (uint32_t k = 0; k < sv_cell_count; k++) { /* Bound: the slots, "The walks" above */
         struct cell* c = sv_cell(k);
-        for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
+        for (uint32_t w = 0; w < c->space_window_top; w++) {
             struct window* win = &c->windows[w];
             if (win->unit == NONE || !win->open) {
                 continue;
@@ -823,10 +846,10 @@ static void commit_write(const uint32_t* spaces, uint32_t n) {
  * space hears for each, and keys what it does by the handle. */
 static void revision_notify(const uint32_t* spaces, uint32_t n, uint64_t generation) {
     _Static_assert(SYS_CAP_SLOTS % 64 == 0, "a bit per capability slot, in whole words");
-    for (uint32_t k = 0; k < sv_cell_count; k++) {
+    for (uint32_t k = 0; k < sv_cell_count; k++) { /* Bound: the slots, "The walks" above */
         struct cell* c = sv_cell(k);
         uint64_t     told[SYS_CAP_SLOTS / 64] = { 0 }; /* a bit per capability: told once */
-        for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
+        for (uint32_t w = 0; w < c->space_window_top; w++) {
             struct window* win = &c->windows[w];
             if (win->unit == NONE || !win->snapshot) {
                 continue;

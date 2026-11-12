@@ -41,7 +41,7 @@
 #include "sv/sv.h"
 #include "sv/time.h"
 
-struct cell     sv_cells[SYS_CELLS_MAX];
+struct sv_slot* sv_chunks[SV_CHUNKS_MAX];
 uint32_t        sv_cell_count;
 struct cell*    sv_display_holder;
 struct cell*    sv_input_holder;
@@ -532,6 +532,7 @@ static void give_init(
  * and is counted as neither. */
 static uint32_t cells_runnable;
 static uint32_t cells_waiting;
+static uint32_t cells_live_most; /* the most that ran or waited at once, for cells_report */
 
 /* The count state is kept in, or NULL for a state that is not counted. */
 static uint32_t* state_count(enum cell_state state) {
@@ -560,6 +561,9 @@ void sv_cell_state_set(struct cell* c, enum cell_state state) {
         (*to)++;
     }
     c->state = state;
+    if (cells_runnable + cells_waiting > cells_live_most) {
+        cells_live_most = cells_runnable + cells_waiting;
+    }
 }
 
 static void exits_owed_check(uint32_t marked);
@@ -568,7 +572,10 @@ static void exits_owed_check(uint32_t marked);
  * sv_cell_state_set ends sv here with a message, where it would have been
  * a deadlock reported wrongly, or one that was not reported. And the
  * exits owed to init against the cells marked so (exits_owed_check). A
- * walk of every slot, so only where a cell ends and where the run does. */
+ * walk of every slot, so only where a cell ends and where the run does:
+ * about 15 ns a slot with nothing of it cached, on the Mac
+ * (docs/measurements/cells-table.md), 7 us of a cell's end beside 500
+ * slots and 75 us beside 5,000, where an end is 0.2 ms with its line. */
 static void cells_count_check(void) {
     uint32_t runnable = 0;
     uint32_t waiting = 0;
@@ -614,22 +621,49 @@ static int64_t start_room(const char* name, const struct share* share, uint32_t 
     return objects_room(NULL) < own + space_boot_objects(name) ? SYS_E_FULL : 0;
 }
 
-/* What a slot is besides its entry in the table: its thread's stack and
- * its space windows, which the entry points at (sv/cell.h), so that where
- * they are is slot_make's to know. */
-static uint8_t slot_stacks[SYS_CELLS_MAX][CELL_THREAD_STACK_SIZE] __attribute__((aligned(16)));
-static struct window slot_windows[SYS_CELLS_MAX][SYS_SPACE_WINDOWS];
+/* The chunk of the table that holds the slot index (sv/sv.h), made if it
+ * is not: one mapping from the host, zero, which is every slot of it free
+ * and never used. 0, or the host's negative errno with nothing made: a
+ * host call of a start as the others are, so refuse=<n> has it refused
+ * too (sv/vm.h, apps/refuse.c). A chunk made stays for the run, whatever
+ * becomes of the start it was made for. The size is whole units of
+ * SYS_MEMSLOT_ALIGN, pages on every host. */
+#define SV_CHUNK_SIZE \
+    ((SV_CHUNK_SLOTS * sizeof(struct sv_slot) + SYS_MEMSLOT_ALIGN - 1) & ~(SYS_MEMSLOT_ALIGN - 1))
+static int64_t chunk_make(uint32_t index) {
+    if (index >= SYS_CELL_INDEX_LIMIT) {
+        sv_die("bug: a chunk for a slot past every index");
+    }
+    struct sv_slot** chunk = &sv_chunks[index / SV_CHUNK_SLOTS];
+    if (*chunk != NULL) {
+        return 0;
+    }
+    int64_t p = -LINUX_ENOMEM;
+    if (!vm_refuse()) {
+        p = linux_mmap(
+            SV_CHUNK_SIZE,
+            LINUX_PROT_READ | LINUX_PROT_WRITE,
+            LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS,
+            -1);
+    }
+    if (p < 0) {
+        return p;
+    }
+    *chunk = (struct sv_slot*)(uintptr_t)p;
+    return 0;
+}
 
 /* The slot index, never used, made: free, which is zero, with its index,
- * its stack and its windows, every window free: what a cell of the slot
- * and the slot's thread find from then on (sv/cell.c, fresh_state and
- * cell_thread_start). At boot, or at the first start into it, and again
- * at the next when that start was refused before the slot had a thread
- * (an image that does not fit, a clone the host refused), which leaves it
- * never used; one refused after that is a slot in use, free, with its
- * thread and whatever RAM it was given (slot_thread). */
+ * its stack and its windows, which are the slot's own in its chunk, every
+ * window free: what a cell of the slot and the slot's thread find from
+ * then on (sv/cell.c, fresh_state and cell_thread_start). At boot, or at
+ * the first start into it, and again at the next when that start was
+ * refused before the slot had a thread (a clone the host refused), which
+ * leaves it never used; one refused after that is a slot in use, free,
+ * with its thread and whatever RAM it was given (slot_thread). */
 static struct cell* slot_make(uint32_t index) {
-    struct cell* c = sv_cell_slot(index);
+    struct sv_slot* slot = sv_slot_at(index); /* its chunk is made: chunk_make */
+    struct cell*    c = &slot->cell;
     if (c->state != CELL_FREE || c->has_thread || c->vm_made) {
         /* zeroing it would write its state past the counts, and forget a
          * thread or a VM */
@@ -637,46 +671,278 @@ static struct cell* slot_make(uint32_t index) {
     }
     memset(c, 0, sizeof *c); /* CELL_FREE, which is 0 */
     c->index = index;
-    c->stack = slot_stacks[index];
-    c->windows = slot_windows[index];
+    c->stack = slot->stack;
+    c->windows = slot->windows;
     space_windows_empty(c->windows);
     return c;
 }
 
-/* A slot for a cell at run time: the lowest one a cell left, or the next
- * never used; NULL when every slot runs a cell or keeps one whose EXITED
- * init's queue has no room for yet ("The exits owed to init" below), which
- * is done and not free. A slot is nobody's once its cell is gone: the
- * Display's and the Input's holders follow their capabilities, the
- * replicator's mark goes with it, and init, whose slot it could not be,
- * ends the run when it ends. */
-/* The slots of the line's images under init (boot_first), each kept for
- * the CELL_START that names it: a load or a SPAWN while init wires the line
- * would otherwise take a slot whose image init has not started yet. */
-static uint8_t reserved[SYS_CELLS_MAX];
+/* Init's slot, in a test run and in a boot from the boot space: the one
+ * above the most images a line has beside init's, so that the line's other
+ * images run in the slots of their places and a load at run time takes the
+ * lowest free one after them, as both did when sv started the cells
+ * itself: an index typed or printed before init is the same index with it.
+ * A number of its own, not the table's last: the table grows, and init's
+ * slot stays where every line and every transcript has it. */
+#define SV_INIT_SLOT SYS_BOOT_IMAGES_MAX
+/* The most images on a line: SYS_BOOT_IMAGES_MAX and init's, or without
+ * init one for every slot up to the one init would have. A line's slots
+ * are in the table's first chunk, which sv makes before any cell. */
+#define SV_LINE_IMAGES_MAX (SV_INIT_SLOT + 1)
+_Static_assert(SV_LINE_IMAGES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in the first chunk");
 
-static struct cell* free_slot(void) {
-    for (uint32_t i = 0; i < sv_cell_count; i++) { /* a slot a cell left */
-        if (sv_cell(i)->state == CELL_FREE && !reserved[i]) {
-            return sv_cell(i);
-        }
+/* ---- The cells' limit --------------------------------------------------- */
+
+/* How many slots the table may have, which is how many cells may live at
+ * once: decided once, at startup (cells_limit_set), and a start that needs
+ * one more is SYS_E_FULL before the host is asked for anything. A limit
+ * and no reservation: nothing is made for a slot before its first start.
+ * What a slot holds it holds for the run, in use or free: its part of a
+ * chunk, its thread, its RAM with the pages its last cell touched, until
+ * the next start drops them, and its last VM, so the slots are what the
+ * machine pays for, and a start takes the lowest free one before a new.
+ *
+ * From the machine (docs/measurements/cells-table.md): its memory as the
+ * kernel counts it (sysinfo(2), totalram), less what sv may come to use
+ * whatever the cells there are, divided by what a cell costs.
+ *
+ * SV_RAM_OWN, what sv may use beside the cells: the two pools whole, the
+ * Memory pool and the block pool, which the cells fill by their ops and
+ * which are the host's memory once touched; and 160 MiB for the rest:
+ * the 64 MiB in use when sv has started and no cell runs (the kernel, the
+ * initramfs, sv), and sv's static data, 95 MiB, most of it the endpoints'
+ * queues, which are touched as they fill.
+ *
+ * SV_CELL_RAM, 7 MiB, what a cell that does little costs: 6.4 MiB
+ * measured for each of 250 cells that wait, apps/cells' leaves. Three
+ * huge pages of its RAM, 6 MiB, since with thp_anon=2M:always a touch is
+ * a whole 2 MiB: the image and the start of .bss, the rest of .bss, where
+ * the runtime's page tables are, and the last, which holds the stack, the
+ * completion queue, the boot info and the ring. Its slot's part of a
+ * chunk, 142 KiB. And about 300 KiB of the kernel's: the VM, the vCPU,
+ * the thread, the stage-2 tables. A cell that touches more of its 64 MiB
+ * costs more, and nothing here counts that: the limit is soft.
+ *
+ * Past the memory there is no refusal to be had from this host: Linux
+ * gives a mapping it cannot back, and a touch that finds no page ends in
+ * the kernel's panic, since init is the one process ("Out of memory and no
+ * killable processes"), 300 cells into a machine of 2 GiB with nothing in
+ * the pools. So the pools are counted whole, and the limit keeps clear.
+ *
+ * And from the descriptors: a cell is two, its VM's and its vCPU's. sv
+ * raises its limit of open descriptors to what every index would need,
+ * which PID 1 may, and takes what it is given where it may not (a process
+ * on a Pi: the hard limit). SV_FDS_OWN, 64, is more than twice sv's own:
+ * the console's three, /dev/kvm, the store, the epoll and its timers, the
+ * display, eight input devices, a script, three ports and the time's, and
+ * the two or three a file read holds for a moment.
+ *
+ * Never above SYS_CELL_INDEX_LIMIT, and never below SV_LINE_IMAGES_MAX,
+ * what a line may boot, however small the machine. cells=<n> on sv's line
+ * sets the limit instead, from the slots the line boots (its images, or
+ * init's and the seven below it) to SYS_CELL_INDEX_LIMIT: for a test, and
+ * for a person who knows the machine better. Then what the host refuses a start is what stops a
+ * machine with less than was promised (sv/cell.c, start_refusals), and
+ * where it does not refuse, the panic above. */
+#define SV_RAM_OWN  (SYS_MEMORY_POOL_SIZE + SYS_BLOCK_POOL_SIZE + (SYS_U64(160) << 20))
+#define SV_CELL_RAM (SYS_U64(7) << 20)
+#define SV_FDS_OWN  64
+#define SV_FDS_CELL 2
+
+static uint32_t cells_limit;         /* the slots the table may have */
+static uint64_t cells_limit_refused; /* the starts that needed one more */
+
+/* sv's limit of open descriptors raised to what a cell at every index
+ * needs, or to the hard limit where the kernel refuses more: what it is
+ * afterwards. prlimit64(2): the soft limit may rise to the hard one for
+ * anyone; the hard one rises with CAP_SYS_RESOURCE, up to fs.nr_open. */
+static uint64_t descriptors_raise(void) {
+    const uint64_t      want = SV_FDS_OWN + (uint64_t)SV_FDS_CELL * SYS_CELL_INDEX_LIMIT;
+    struct linux_rlimit now;
+    if (linux_prlimit(LINUX_RLIMIT_NOFILE, NULL, &now) < 0) {
+        sv_die("prlimit64 of the descriptors failed");
     }
-    if (sv_cell_count == SYS_CELLS_MAX) {
-        return NULL;
+    if (now.cur >= want) {
+        return now.cur;
     }
-    return slot_make(sv_cell_count); /* a slot never used */
+    struct linux_rlimit more = { .cur = want, .max = now.max > want ? now.max : want };
+    if (linux_prlimit(LINUX_RLIMIT_NOFILE, &more, NULL) == 0) {
+        return more.cur;
+    }
+    more.cur = now.max < want ? now.max : want; /* not PID 1's rights: what is given */
+    more.max = now.max;
+    if (linux_prlimit(LINUX_RLIMIT_NOFILE, &more, NULL) == 0) {
+        return more.cur;
+    }
+    return now.cur; /* as it was */
 }
 
-/* The slot a CELL_START names: one in use that is free, or the next never
- * used; NULL otherwise. */
-static struct cell* named_slot(uint64_t index) {
+static void say_mib(uint64_t bytes) {
+    print_u64(SV_STDERR, bytes >> 20);
+    print_str(SV_STDERR, " MiB");
+}
+
+/* The limit from the machine, said: the memory's, unless the descriptors'
+ * or the index space's is lower; and no less than a line's. */
+static uint32_t cells_limit_machine(void) {
+    struct linux_sysinfo info;
+    if (linux_sysinfo(&info) < 0) {
+        sv_die("sysinfo failed");
+    }
+    uint64_t ram = info.totalram * info.mem_unit;
+    uint64_t by_ram = ram <= SV_RAM_OWN ? 0 : (ram - SV_RAM_OWN) / SV_CELL_RAM;
+    uint64_t fds = descriptors_raise();
+    uint64_t by_fds = fds <= SV_FDS_OWN ? 0 : (fds - SV_FDS_OWN) / SV_FDS_CELL;
+    int      by_memory = by_ram <= by_fds;
+    uint64_t gives = by_memory ? by_ram : by_fds; /* the machine's own number */
+    uint64_t n = gives;
+    if (n > SYS_CELL_INDEX_LIMIT) {
+        n = SYS_CELL_INDEX_LIMIT;
+    }
+    if (n < SV_LINE_IMAGES_MAX) {
+        n = SV_LINE_IMAGES_MAX;
+    }
+    /* "at most 43 at once, from the machine's memory: ...", or with n not
+     * the machine's number, "at most 8 at once, a line's, the machine's
+     * memory giving 0: ...". */
+    print_str(SV_STDERR, "sv: cells: at most ");
+    print_u64(SV_STDERR, n);
+    print_str(SV_STDERR, " at once, ");
+    if (n == gives) {
+        print_str(SV_STDERR, "from ");
+    } else {
+        print_str(SV_STDERR, n == SV_LINE_IMAGES_MAX ? "a line's, " : "every index there is, ");
+    }
+    print_str(SV_STDERR, by_memory ? "the machine's memory" : "the descriptors sv may open");
+    if (n != gives) {
+        print_str(SV_STDERR, " giving ");
+        print_u64(SV_STDERR, gives);
+    }
+    print_str(SV_STDERR, ": ");
+    if (by_memory) {
+        say_mib(ram);
+        print_str(SV_STDERR, ", less ");
+        say_mib(SV_RAM_OWN);
+        print_str(SV_STDERR, " for sv's pools and its own, at ");
+        say_mib(SV_CELL_RAM);
+        print_str(SV_STDERR, " a cell\n");
+    } else {
+        print_u64(SV_STDERR, fds);
+        print_str(SV_STDERR, ", two a cell\n");
+    }
+    return (uint32_t)n;
+}
+
+/* The limit, once, before any cell: cells=<n>, or the machine's.
+ * line_slots are the slots the boot makes whatever the limit. */
+static void cells_limit_set(const char** envp, uint32_t line_slots) {
+    const char* word = env_value(envp, "cells=");
+    if (word == NULL) {
+        cells_limit = cells_limit_machine();
+    } else {
+        uint64_t n = parse_u64(word, "cells=");
+        if (n == 0 || n < line_slots || n > SYS_CELL_INDEX_LIMIT) {
+            sv_die(
+                "cells=: from the slots the line boots, its images or 8 with init, to "
+                "SYS_CELL_INDEX_LIMIT");
+        }
+        (void)descriptors_raise(); /* the host refuses what it has not */
+        cells_limit = (uint32_t)n;
+        print_str(SV_STDERR, "sv: cells: at most ");
+        print_u64(SV_STDERR, n);
+        print_str(SV_STDERR, " at once, from cells=\n");
+    }
+    if (cells_limit < line_slots || cells_limit > SYS_CELL_INDEX_LIMIT) {
+        sv_die("bug: a limit of cells below the line's slots, or past every index");
+    }
+}
+
+/* Among the reports at the end of a run, when it says something: more
+ * cells lived at once than a line boots, or the limit refused a start. */
+static void cells_report(void) {
+    if (cells_limit_refused == 0 && cells_live_most <= SV_LINE_IMAGES_MAX) {
+        return;
+    }
+    print_str(SV_STDERR, "sv: cells: ");
+    print_u64(SV_STDERR, cells_live_most);
+    print_str(SV_STDERR, " at once at the most, of the ");
+    print_u64(SV_STDERR, cells_limit);
+    print_str(SV_STDERR, " there may be; ");
+    print_u64(SV_STDERR, cells_limit_refused);
+    print_str(SV_STDERR, " starts refused for that limit\n");
+}
+
+/* The slots of the line's images under init (boot_first), each kept for
+ * the CELL_START that names it: a load or a SPAWN while init wires the line
+ * would otherwise take a slot whose image init has not started yet. They
+ * are below init's. */
+static uint8_t reserved[SV_INIT_SLOT];
+
+static int slot_reserved(uint32_t index) {
+    return index < SV_INIT_SLOT && reserved[index];
+}
+
+/* The index of a slot for a cell at run time: the lowest one a cell left,
+ * or the next never used; SYS_E_FULL when every slot of the table runs a
+ * cell or keeps one whose EXITED init's queue has no room for yet ("The
+ * exits owed to init" below), which is done and not free. The lowest:
+ * cell/sys.h says so of SYS_CELL_ANY, and a cell's index is what a person
+ * types and a transcript shows. A slot is nobody's once its cell is gone:
+ * the Display's and the Input's holders follow their capabilities, the
+ * replicator's mark goes with it, and init, whose slot it could not be,
+ * ends the run when it ends. A walk of the slots in use, a state read at
+ * each: about 15 ns a slot with nothing of it cached, on the Mac, 7 us
+ * beside 500 slots and 75 us beside 5,000, of the 3 ms a start takes
+ * (docs/measurements/cells-table.md): no list of the free slots before a
+ * start is that much cheaper. */
+static int64_t free_slot(void) {
+    for (uint32_t i = 0; i < sv_cell_count; i++) { /* Bound: the slots; one a cell left */
+        if (sv_cell(i)->state == CELL_FREE && !slot_reserved(i)) {
+            return (int64_t)i;
+        }
+    }
+    if (sv_cell_count >= cells_limit) {
+        cells_limit_refused++;
+        return SYS_E_FULL;
+    }
+    return (int64_t)sv_cell_count; /* a slot never used */
+}
+
+/* The index a CELL_START names when a cell may start there: a slot in use
+ * that is free, or the next never used, SYS_E_FULL when that is one more
+ * than the limit; SYS_E_INVALID otherwise. */
+static int64_t named_slot(uint64_t index) {
     if (index < sv_cell_count) {
-        return sv_cell(index)->state == CELL_FREE ? sv_cell(index) : NULL;
+        return sv_cell(index)->state == CELL_FREE ? (int64_t)index : SYS_E_INVALID;
     }
-    if (index != sv_cell_count || index >= SYS_CELLS_MAX) {
-        return NULL;
+    if (index != sv_cell_count || index >= SYS_CELL_INDEX_LIMIT) {
+        return SYS_E_INVALID;
     }
-    return slot_make((uint32_t)index);
+    if (sv_cell_count >= cells_limit) {
+        cells_limit_refused++;
+        return SYS_E_FULL;
+    }
+    return (int64_t)index;
+}
+
+/* The slot index, which free_slot or named_slot chose: one in use, or the
+ * next never used, made, its chunk of the table first, which the host may
+ * refuse: SYS_E_FULL, counted (sv/cell.h, cell_table_refused), with
+ * nothing made. */
+static int64_t slot_at(uint32_t index, struct cell** c) {
+    if (index < sv_cell_count) {
+        *c = sv_cell(index);
+        return 0;
+    }
+    if (index != sv_cell_count) {
+        sv_die("bug: a start into a slot past the next one never used");
+    }
+    int64_t r = chunk_make(index);
+    if (r < 0) {
+        return cell_table_refused("mmap of a chunk of the cells' table", r);
+    }
+    *c = slot_make(index);
+    return 0;
 }
 
 /* The slot's thread, made at the first start into the slot and before
@@ -757,12 +1023,17 @@ int64_t sv_cell_start(
     if (r < 0) {
         return r;
     }
-    struct cell* c = a->slot == SYS_CELL_ANY ? free_slot() : named_slot(a->slot);
-    if (c == NULL) {
-        return a->slot == SYS_CELL_ANY ? SYS_E_FULL : SYS_E_INVALID;
+    int64_t index = a->slot == SYS_CELL_ANY ? free_slot() : named_slot(a->slot);
+    if (index < 0) {
+        return index;
     }
     if (!cell_image_fits(image_object, a->size)) {
         return SYS_E_INVALID; /* before the host is asked for anything */
+    }
+    struct cell* c;
+    r = slot_at((uint32_t)index, &c);
+    if (r < 0) {
+        return r;
     }
     r = slot_thread(c);
     if (r < 0) {
@@ -783,7 +1054,9 @@ int64_t sv_cell_start(
     if (sync != NULL) {
         cell_set_sync(c, cell_cap_move(parent, sync, c));
     }
-    reserved[c->index] = 0; /* named or not: the slot is a cell's now */
+    if (c->index < SV_INIT_SLOT) {
+        reserved[c->index] = 0; /* named or not: the slot is a cell's now */
+    }
     c->client = (a->flags & SYS_CELL_CLIENT) != 0;
     if ((a->flags & SYS_CELL_REPLICATOR) != 0) {
         sv_replicator_cell = c;
@@ -839,9 +1112,14 @@ int64_t sv_cell_spawn(
     if (r < 0) {
         return r;
     }
-    struct cell* c = free_slot();
-    if (c == NULL) {
-        return SYS_E_FULL;
+    int64_t index = free_slot();
+    if (index < 0) {
+        return index;
+    }
+    struct cell* c;
+    r = slot_at((uint32_t)index, &c);
+    if (r < 0) {
+        return r;
     }
     r = slot_thread(c);
     if (r < 0) {
@@ -916,6 +1194,7 @@ static void exits_report(void);
 /* The reports at the end of a run. */
 static void reports(void) {
     cell_report();
+    cells_report();
     exits_report();
     display_report();
     input_report();
@@ -1221,7 +1500,10 @@ static void main_thread_priority(void) {
 }
 
 /* A flush began: the transactions without SYNC so far are its own. No
- * cell has CELL_TX_FLUSH here: the flush before this one has ended. */
+ * cell has CELL_TX_FLUSH here: the flush before this one has ended. A
+ * walk of every slot, as flush_ended's is: twice 7 us of a flush beside
+ * 500 slots (cells_count_check has the measure), where a flush is two
+ * syncs of the drive, a millisecond and more. */
 static void flush_took(void) {
     for (uint32_t i = 0; i < sv_cell_count; i++) {
         struct cell* c = sv_cell(i);
@@ -1526,20 +1808,6 @@ static void boot_bare(const char** argv, uint64_t fork_cell, uint64_t snapshot_c
     print_str(SV_STDERR, "sv: boot channel: cell 0 holds endpoint 0, cell 1 holds endpoint 1\n");
 }
 
-/* Init's slot, in a test run and in a boot from the boot space: the one
- * above the most images a line has beside init's, so that the line's other
- * images run in the slots of their places and a load at run time takes the
- * lowest free one after them, as both did when sv started the cells
- * itself: an index typed or printed before init is the same index with it.
- * A number of its own, not the table's last: the table may grow, and
- * init's slot stays where every line and every transcript has it. While
- * the table holds 8 the two are one. */
-#define SV_INIT_SLOT SYS_BOOT_IMAGES_MAX
-_Static_assert(SV_INIT_SLOT == SYS_CELLS_MAX - 1, "init's slot is the table's last");
-/* The most images on a line: SYS_BOOT_IMAGES_MAX and init's, or without
- * init one for every slot up to the one init would have. */
-#define SV_LINE_IMAGES_MAX (SV_INIT_SLOT + 1)
-
 /* The form with init: init in its slot, every slot below it free, and
  * init's boot messages. */
 static void boot_first(const char** envp, uint64_t argc, const char** argv, uint32_t first) {
@@ -1726,6 +1994,22 @@ static void init_start(uint64_t argc, const char** envp) {
     }
 }
 
+/* The limit of cells, then the cells of the boot: a root's, or a line's.
+ * The slots the boot makes whatever the limit are a line's images, or
+ * init's and those below it. */
+static void boot(const char** envp, uint64_t argc, const char** argv) {
+    int with_init = argc == 1 || env_value(envp, "first=") != NULL;
+    cells_limit_set(envp, with_init ? SV_INIT_SLOT + 1 : (uint32_t)(argc - 1));
+    if (argc == 1) {
+        boot_root_cells(envp);
+    } else {
+        boot_cells(envp, argc, argv);
+    }
+    if (sv_cell_count > cells_limit) {
+        sv_die("bug: a boot that made more slots than the limit of cells");
+    }
+}
+
 _Noreturn void sv_main(uint64_t* initial_sp);
 
 _Noreturn void sv_main(uint64_t* initial_sp) {
@@ -1749,15 +2033,14 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     if (vm_init() < 0 || objects_init() < 0) {
         sv_exit(SV_EXIT_SV_ERROR);
     }
+    if (chunk_make(0) < 0) { /* the line's slots, and the next 56 or more */
+        sv_die("the host refused the cells' table its first chunk");
+    }
     space_init();
     resources_init();
     kick_init();
     devices_open(envp);
-    if (argc == 1) {
-        boot_root_cells(envp);
-    } else {
-        boot_cells(envp, argc, argv);
-    }
+    boot(envp, argc, argv);
     sv_start_ns = sv_now_ns();
 
     /* No thread runs a cell before every thread exists. */

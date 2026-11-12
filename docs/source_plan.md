@@ -104,9 +104,8 @@ capability. A note first.
   `sv_display_holder` stays, set by the Display's moves and by no
   option.
 - **The note settles:** the struct; the boot message kinds for an image
-  and for the words; the slot init runs in, and whether `SYS_CELLS_MAX`
-  rises by it; who may stop init (nobody); every line of `sv`'s that
-  changes.
+  and for the words; the slot init runs in; who may stop init (nobody);
+  every line of `sv`'s that changes.
 
 ### S2 The image cache and start by hash
 
@@ -285,7 +284,7 @@ G3 brings it to an instance.
 - **From here** the graph is canonical. AGENTS.md says how a change to
   `src/` reaches it and back.
 - **The note settles:** the records; how a text longer than a message
-  travels; whether `SYS_CELLS_MAX` rises.
+  travels.
 
 ### G2 Building through the host
 

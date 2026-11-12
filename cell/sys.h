@@ -75,9 +75,20 @@
 
 /* ---- Cells and scheduling (docs/m1.md 2.4) ---------------------------- */
 
-/* How many cells sv runs at once; its tables are sized for this at startup.
- * A cell that ends leaves its slot to the next CELL_START (docs/m6.md 5). */
-#define SYS_CELLS_MAX 8
+/* A cell's index, the slot it runs in, is below this: what every op,
+ * message and record that names a cell carries, in 32 bits. How many cells
+ * run at once is no constant: sv's table of slots grows as cells start, and
+ * sv decides at startup how many the machine may hold (sv/main.c, "The
+ * cells' limit"); this bounds that limit and the table's directory.
+ * 131,072: a small cell is 6.4 MiB of the host's memory
+ * (docs/measurements/cells-table.md), so the index space is 800 GiB of
+ * them, more than a host this runs on has; its two
+ * descriptors a cell are a quarter of the kernel's default ceiling for a
+ * process, 1,048,576 (fs.nr_open); and the directory, a pointer for every
+ * 64 slots, is 16 KiB of sv. Not more, since nothing could use it, and a
+ * larger number is this line and nothing else. A cell that ends leaves its
+ * slot to the next start (docs/m6.md 5). */
+#define SYS_CELL_INDEX_LIMIT 131072
 
 /* The latest a flush begins after a COMMIT without SYNC, or once the flush
  * being written then has ended (docs/m2.md 3): sv's one-shot tick. The
@@ -98,17 +109,18 @@
 /* A slot's share of the table: the objects its cells' ops made (MEM_CREATE
  * one, CHANNEL_CREATE two, SPAWN one, the first capability to a space one)
  * that are not freed yet; an op that would pass it is SYS_E_FULL. An
- * eighth, whatever SYS_CELLS_MAX is: the cells of one slot do not take
- * the table from the others, and init, which makes up to four Channels
- * for every cell it wires, about sixty objects with seven cells, stays
- * inside it. A spawned cell has no share of its own: what it makes is
- * charged to the slot its spawner is charged to, for its life, so that a
- * booted or started cell and every cell spawned under it have one share
+ * eighth, however many cells there are: the cells of one share do not
+ * take the table from the others. Init makes Channels for the cells it
+ * wires, each two objects of its own share, so its share is what bounds
+ * the cells it wires at once, a SYS_E_FULL it passes on (apps/init.c,
+ * INIT_CELLS_MAX). A spawned cell has no share of its own: what it makes
+ * is charged to the slot its spawner is charged to, for its life, so that
+ * a booted or started cell and every cell spawned under it have one share
  * between them, and a program gains nothing by spawning into the slots
  * that are free. A quota and no reservation: the table can still be full
- * when eight slots are at theirs. What sv makes for itself
- * (a cell's image, its heap's and store's Space objects, the ports) is
- * charged to no slot. */
+ * when eight slots are at theirs. What sv makes for itself (a cell's
+ * image, its heap's and store's Space objects, the ports) is charged to
+ * no slot. */
 #define SYS_OBJECTS_SHARE (SYS_OBJECTS_MAX / 8)
 
 /* A handle names a slot of the cell's table: the index in bits 0..31, the

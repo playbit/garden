@@ -758,14 +758,7 @@ static uint8_t  reached[SYS_OBJECTS_MAX];
 static uint32_t reach_list[SYS_OBJECTS_MAX]; /* the reached, each once, in the order found */
 static uint32_t reach_count;
 
-void reach_begin(void) {
-    locked();
-    memset(reached, 0, sizeof reached);
-    reach_count = 0;
-}
-
-void reach_root(uint32_t object, uint32_t rights) {
-    locked();
+static void reach_root(uint32_t object, uint32_t rights) {
     if (object_at(object)->kind != SYS_OBJ_CHANNEL || (rights & SYS_RIGHT_RECV) == 0
         || reached[object])
     {
@@ -778,8 +771,38 @@ void reach_root(uint32_t object, uint32_t rights) {
     reach_list[reach_count++] = object;
 }
 
+/* Every endpoint a cell's table holds RECV on is a root: one whose list has
+ * a record that holds a slot, a record counting its cell's slots with RECV
+ * on the endpoint (sv/cap.h, struct receiver; endpoint_check). What the
+ * walk costs is the object table, whatever the cells there are: it is made
+ * where a cell ends, and a walk of every cell's table there was the cells
+ * times SYS_CAP_SLOTS. Bound: the table, and each list up to its first
+ * record that holds a slot; the ones before it were counted ahead of a
+ * capability, CAP_AHEAD_MAX a cell at the most. */
+static void reach_tables(void) {
+    for (uint32_t e = 0; e < object_top; e++) {
+        const struct object* o = &objects[e];
+        if (o->kind != SYS_OBJ_CHANNEL) {
+            continue;
+        }
+        uint32_t seen = 0;
+        for (const struct receiver* r = o->recv_first; r != NULL; r = r->next) {
+            if (seen++ == o->recv_count) {
+                bug("an endpoint's list is longer than its count");
+            }
+            if (r->recv_held != 0) {
+                reach_root(e, SYS_RIGHT_RECV);
+                break;
+            }
+        }
+    }
+}
+
 uint32_t reach_unreached(uint32_t* out) {
     locked();
+    memset(reached, 0, sizeof reached);
+    reach_count = 0;
+    reach_tables();
     /* Bound: an endpoint is listed once, so SYS_OBJECTS_MAX turns, each
      * over a queue of SYS_CHANNEL_DEPTH messages of SYS_MSG_CAPS. */
     for (uint32_t at = 0; at < reach_count; at++) {

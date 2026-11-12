@@ -58,7 +58,8 @@ void boot_start(const char** envp, const char* path) {
 }
 
 /* The words that say something only about a line of images, and the two
- * that say something only without one. */
+ * that say something only without one. cells=, the limit of cells
+ * (sv/main.c), is of neither kind, and no test's: a restart keeps it. */
 static const char* const line_words[] = {
     "first=", "compositor=", "gateway=",  "peer=",   "replicator=",
     "gpu=",   "fork=",       "snapshot=", "refuse=",

@@ -4,7 +4,8 @@
 
 #include <stdint.h>
 
-#include "sv/cell.h" /* struct cell: an array of an incomplete type is not C */
+#include "sv/cell.h"
+#include "sv/space.h" /* struct window: a slot holds its windows */
 
 /* Every way out. As init the machine powers off; otherwise the process exits
  * with code. The result of a run is what was printed. Unless code is
@@ -24,11 +25,29 @@ uint64_t sv_wall_ns(void);
 extern uint64_t sv_start_ns;
 /* Every cell's slot, and how many are in use: slots 0 to sv_cell_count - 1
  * hold a cell, held one or are kept free for one (the places under init,
- * sv/main.c), and the rest were never used. The table is read
- * and written through sv_cell and sv_cell_slot alone, under the lock, so
- * that what it is made of is these two functions' to know. */
-extern struct cell sv_cells[];
-extern uint32_t    sv_cell_count;
+ * sv/main.c), and the rest were never used. The table is a directory of
+ * chunks: a chunk is SV_CHUNK_SLOTS slots, each its entry and what the
+ * entry points at, its space windows and its thread's stack, in one
+ * mapping from the host that sv/main.c makes at the first start into the
+ * chunk (chunk_make) and that is never moved and never unmapped, since the
+ * lists through struct cell point into it and a slot's thread runs on its
+ * stack for the run. The table is read and written through sv_cell and
+ * sv_cell_slot alone, under the lock, so that what it is made of is theirs
+ * and slot_make's to know. 64 slots a chunk: 8.7 MiB of address space, of
+ * which the host backs what the slots in use touch, 2 MiB at a time with
+ * huge pages, so a run of a few cells pays for one such page and not for a
+ * table; and a directory of 2,048 pointers for every index there is. */
+#define SV_CHUNK_SLOTS 64
+#define SV_CHUNKS_MAX  (SYS_CELL_INDEX_LIMIT / SV_CHUNK_SLOTS)
+_Static_assert(
+    SYS_CELL_INDEX_LIMIT % SV_CHUNK_SLOTS == 0, "the directory's chunks are every index there is");
+struct sv_slot {
+    struct cell   cell;
+    struct window windows[SYS_SPACE_WINDOWS];
+    uint8_t       stack[CELL_THREAD_STACK_SIZE] __attribute__((aligned(16)));
+};
+extern struct sv_slot* sv_chunks[SV_CHUNKS_MAX]; /* NULL: a chunk not made */
+extern uint32_t        sv_cell_count;
 /* fd joins the main thread's wait (sv/main.c), reported by its own number. */
 void sv_watch(int64_t fd);
 
@@ -158,21 +177,27 @@ void sv_cell_state_set(struct cell* c, enum cell_state state);
 #define SV_EXIT_CELL_DEAD 1
 #define SV_EXIT_SV_ERROR  2
 
+/* The slot i of the table, whose chunk is made: one load more than an
+ * array's, the directory's pointer. */
+static inline struct sv_slot* sv_slot_at(uint64_t i) {
+    if (i >= SYS_CELL_INDEX_LIMIT || sv_chunks[i / SV_CHUNK_SLOTS] == NULL) {
+        sv_die("bug: a cell's slot named past the table, or in a chunk that is not made");
+    }
+    return &sv_chunks[i / SV_CHUNK_SLOTS][i % SV_CHUNK_SLOTS];
+}
+
 /* The slot i, which is in use: one of the first sv_cell_count. */
 static inline struct cell* sv_cell(uint64_t i) {
     if (i >= sv_cell_count) {
         sv_die("bug: a cell's slot named that is not in use");
     }
-    return &sv_cells[i];
+    return &sv_slot_at(i)->cell;
 }
 
 /* The slot i of the table, in use or about to be: for the code that makes
  * a slot, at boot and at a start into the next one never used. */
 static inline struct cell* sv_cell_slot(uint64_t i) {
-    if (i >= SYS_CELLS_MAX) {
-        sv_die("bug: a cell's slot named past the table");
-    }
-    return &sv_cells[i];
+    return &sv_slot_at(i)->cell;
 }
 
 /* The share c's objects are charged to (cell/sys.h, SYS_MEMORY_SHARE): its

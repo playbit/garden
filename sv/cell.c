@@ -177,6 +177,7 @@ static void write_boot_state(struct cell* c) {
  * thing it would not give, and the call and the errno of the last, for the
  * report at the end of a run. */
 enum start_cause {
+    START_TABLE,  /* the chunk of the cells' table that holds the slot */
     START_THREAD, /* the slot's thread */
     START_RAM,    /* the slot's RAM: its memory, its place in the VM, its pages' return */
     START_VM,
@@ -196,6 +197,10 @@ static int64_t start_refused(enum start_cause cause, const char* call, int64_t e
     start_refusals[cause].call = call;
     start_refusals[cause].err = err;
     return SYS_E_FULL;
+}
+
+int64_t cell_table_refused(const char* call, int64_t err) {
+    return start_refused(START_TABLE, call, err);
 }
 
 static enum start_cause cause_of(enum vm_part part) {
@@ -273,6 +278,9 @@ static void fresh_state(struct cell* c, uint32_t index) {
     }
     if (c->exit_owed || c->exit_next != NULL) {
         sv_die("bug: a cell made in a slot whose last cell's exit is owed to init");
+    }
+    if (c->space_window_top != 0) {
+        sv_die("bug: a cell made in a slot whose last cell's space windows are counted still");
     }
     sv_cell_state_set(c, CELL_RUNNABLE);
     c->stopping = 0;
@@ -795,7 +803,8 @@ static int holds_other(const struct cell* c, const struct cap* k, uint32_t right
 }
 
 /* Another live cell than c that holds object with right, or NULL; never
- * init for the Input. Bound: the slots, then each table. */
+ * init for the Input. Bound: the slots, then each table: where the
+ * Display's or the Input's holder lets go of it, a few times a run. */
 static struct cell* holder_find(const struct cell* c, uint32_t object, uint32_t right) {
     int input = object_at(object)->kind == SYS_OBJ_INPUT;
     for (uint32_t i = 0; i < sv_cell_count; i++) {
@@ -936,7 +945,7 @@ static void closed_tell(struct object* peer) {
     /* Bound: every turn's record is of a cell above the last turn's, so
      * the turns are at most the cells, asserted. */
     for (uint32_t turns = 0; r != NULL; turns++) {
-        if (turns == SYS_CELLS_MAX) {
+        if (turns == sv_cell_count) {
             sv_die("bug: an endpoint's list went on past the cells there are");
         }
         if (r->recv_held == 0 || !r->counted || r->credit == 0) {
@@ -1055,15 +1064,6 @@ static uint32_t untakeable_list[SYS_OBJECTS_MAX];
 static uint32_t untakeable_count;
 
 static void untakeable_discard(void) {
-    reach_begin();
-    for (uint32_t i = 0; i < sv_cell_count; i++) { /* Bound: the slots */
-        const struct cap_table* t = &sv_cell(i)->caps;
-        for (uint32_t k = 1; k < SYS_CAP_SLOTS; k++) { /* Bound: the table */
-            if (t->slots[k].generation != 0) {
-                reach_root(t->slots[k].object, t->slots[k].rights);
-            }
-        }
-    }
     untakeable_count = reach_unreached(untakeable_list);
     for (uint32_t i = 0; i < untakeable_count; i++) { /* Bound: SYS_OBJECTS_MAX */
         if (discard_count == SYS_OBJECTS_MAX) {
@@ -1541,7 +1541,7 @@ static void offer_cells(uint32_t e, uint64_t lo, uint64_t hi) {
     /* Bound: every turn's record is of a cell above the last turn's, so
      * the turns are at most the cells, asserted. */
     for (uint32_t turns = 0; q->count != 0 && r != NULL && r->cell <= hi; turns++) {
-        if (turns == SYS_CELLS_MAX) {
+        if (turns == sv_cell_count) {
             sv_die("bug: an offer went on past the cells there are");
         }
         uint32_t     cell = r->cell;
@@ -2136,7 +2136,7 @@ static int64_t op_cell_start(struct cell* c, const struct sys_slot* s) {
         return SYS_E_INVALID; /* an empty name, or no NUL within the limit */
     }
     if ((a.flags & ~(uint64_t)(SYS_CELL_CLIENT | SYS_CELL_REPLICATOR)) != 0
-        || (a.slot != SYS_CELL_ANY && a.slot >= SYS_CELLS_MAX) || a.incarnation != 0)
+        || (a.slot != SYS_CELL_ANY && a.slot >= SYS_CELL_INDEX_LIMIT) || a.incarnation != 0)
     {
         return SYS_E_INVALID;
     }
@@ -2761,8 +2761,10 @@ void cell_kick(struct cell* c) {
 /* "sv: starts the host refused: 2 for a VM (KVM_CREATE_VM, errno 24), ...",
  * the call and the errno those of the cause's last. */
 static void refusals_report(void) {
-    static const char* const names[START_CAUSES] = { "a thread", "RAM", "a VM", "a vCPU" };
-    const char*              sep = "sv: starts the host refused: ";
+    static const char* const names[START_CAUSES] = {
+        "the table", "a thread", "RAM", "a VM", "a vCPU"
+    };
+    const char* sep = "sv: starts the host refused: ";
     for (uint32_t i = 0; i < START_CAUSES; i++) { /* Bound: the causes */
         if (start_refusals[i].count == 0) {
             continue;

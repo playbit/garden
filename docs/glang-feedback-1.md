@@ -65,7 +65,7 @@ next program. In the order of what they cost.
    of eight clients, so it has `t1` to `t8`, `r1` to `r8`, `k1` to
    `k8`, two records of eight fields, and one line of 854 characters
    that says `if a == 1 then k1 = go client … else if a == 2 then k2 =
-   go client …` eight times. A program for `SYS_CELLS_MAX` clients
+   go client …` eight times. A program for eight clients, or eighty,
    should be a loop. *Recommend:* a table of endpoints that `select`
    waits on and yields the index of, before the compositor's twin
    (docs/m7.md, B0).

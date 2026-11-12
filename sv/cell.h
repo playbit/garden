@@ -153,6 +153,11 @@ struct cell {
      * two are is the table's to know. */
     uint8_t*       stack;
     struct window* windows;
+    /* One past the highest of the windows in use: those from it up are
+     * free, so a walk of every cell's windows reads what the cells map
+     * (sv/space.c, window_set and window_release). 0 in a slot no cell
+     * maps a space in. */
+    uint32_t space_window_top;
 };
 
 /* Creates the VM, loads the image, writes the boot state and readies the
@@ -211,6 +216,10 @@ void cell_kick(struct cell* c);
  * is woken now, so that another thread's doorbell finds none in the
  * making. Under the lock. */
 void cell_handoff_off(void);
+/* A start the host refused the cells' table a chunk for, by call with err,
+ * its negative errno (sv/main.c, chunk_make): counted for cell_report with
+ * the other things a host may refuse a start; SYS_E_FULL. */
+int64_t cell_table_refused(const char* call, int64_t err);
 /* Among the reports at the end of a run: the starts the host refused,
  * when it refused one, by what it would not give; and the hand-off's line,
  * when there was one to take or to refuse. */

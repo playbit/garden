@@ -896,8 +896,8 @@ Open:
 - Restarting only the cells a new root changes needs a cell replaced in
   place with its capabilities kept, which is also what a reload of the
   compositor waits for (docs/m6.md 5).
-- `SYS_CELLS_MAX` is 8, and init and the source cell take two. A line
-  has seven images beside init.
+- A line has seven images beside init (`SYS_BOOT_IMAGES_MAX`), and the
+  source cell is one of them.
 - A cell made by `SPAWN` under a replicator gets no owner Channel since
   init, which never hears of a spawn. Its image's store is filled
   through its parent's while the parent lives.
@@ -970,8 +970,8 @@ Each of these is open to being overruled:
     of its parents**, so that last-writer-wins never drops a commit and
     two Gardens converge without a coordinator.
 15. **Init owns the image cache**, in place of an image service cell.
-    A cell is scarce (`SYS_CELLS_MAX`), and init reads the cache on
-    every start anyway.
+    A cell is a VM, a thread and megabytes of the host's memory, and
+    init reads the cache on every start anyway.
 16. **The source cell is the compiler.** A put must parse and check, so
     the graph's holder needs the front end; one cell then holds the
     build port.

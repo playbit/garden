@@ -400,11 +400,35 @@ anywhere: no packages, no init system, no shell inside the image.
   discarded message held, and one more ended by the parent's exit with
   its handle held), `apps/refuse` (a start the host refuses is a result,
   docs/m6.md 5: two spawns, one into a slot never used and one into the
-  slot it left; with `refuse=<n>` before the image `sv` refuses the n-th
-  host call those starts make in place of making it, 1 to 21: the spawn
+  slot it left, then 63 cells that wait, which fill the first chunk of
+  `sv`'s table of cells, and a spawn into slot 64, the first of a chunk
+  never made; with `refuse=<n>` before the image `sv` refuses the n-th
+  host call those starts make in place of making it, 1 to 21 for the
+  first two and 714 for the chunk's mapping: the spawn
   it falls in returns `SYS_E_FULL` with its handle left, is made again
   and succeeds, and `sv`'s "starts the host refused" line names the
-  call), `apps/readonly` (a write
+  call; the chunk's part is 65 cells at once and needs `cells=65` on the
+  Mac's 2,048 MiB, where it says so without it and ends as after the
+  first two), `apps/cells` (as many cells as the machine is given,
+  docs/m6.md 5: a tree from one image, a root, branches and a hundred
+  leaves a branch, each leaf heard before the next is spawned, until a
+  SPAWN is refused; the root says how many live beside it, what the
+  refused SPAWN returned and what a leaf's spawn took at the tree's
+  10th cell, its 100th and its last, then drops its Cell handles, which
+  ends every cell of the tree in one burst, and says how long that
+  took. `sv`'s "cells" line at startup says how many cells may live at
+  once and what set that, the machine's memory on the Mac, 43 with
+  2,048 MiB, and its line at the end the most that did and the starts
+  the limit refused. `cells=<n>` before the image sets the limit:
+  `cells=20` for a small one. A tree is charged to its root's share of
+  the object table, which holds 122 cells beside the root, so more are
+  several trees: the image three times after `cells=280` is 280 cells
+  on those 2,048 MiB; past what the memory holds, 300 there, the run
+  ends in the kernel's panic and not in a refusal, and `vzrun` gives up
+  on it after two minutes. With `cells=250 first=3`, the image three
+  times and `_build/apps/init.bin` after them, the burst is more ends
+  than init's queues hold, and `sv`'s "exits owed to init" line says
+  how many waited and that none was never told), `apps/readonly` (a write
   through a READ-only clone: a permission fault, the run ends),
   `apps/ping` with `apps/pong` (a READ clone and 64 KiB cross between two
   cells, then 1,000 message round trips timed three times: standing,

@@ -278,14 +278,12 @@ void endpoint_check(uint32_t object);
 /* The endpoints whose queues nothing can ever take, though a receiver is
  * counted (docs/mailbox.md 3): every RECV on them is inside a queued
  * message that only such a RECV could take, as when two Channels each
- * hold the other's last RECV. reach_begin, then reach_root for every
- * capability in every cell's table, then reach_unreached: the endpoints a
- * RECV in a table reaches are those tables' own and, from there, the ones
- * inside the queues of the reached, each once; the rest that count a
- * receiver and are not discarded yet are written at out, room for
- * SYS_OBJECTS_MAX, and counted. sv holds no RECV, so it reaches none. */
-void     reach_begin(void);
-void     reach_root(uint32_t object, uint32_t rights);
+ * hold the other's last RECV. The endpoints a RECV in a table reaches are
+ * those the tables hold, which the endpoints' own lists of receivers say
+ * with no walk of the cells, and, from there, the ones inside the queues
+ * of the reached, each once; the rest that count a receiver and are not
+ * discarded yet are written at out, room for SYS_OBJECTS_MAX, and counted.
+ * sv holds no RECV, so it reaches none. */
 uint32_t reach_unreached(uint32_t* out);
 /* Whether the entry at index, any index of the table, is an endpoint that
  * counts a receiver; 0 also for an entry that is free. */
