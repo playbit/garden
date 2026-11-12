@@ -23,6 +23,9 @@
  *                                    written
  *   lang fmt src apps.hello.main     the short form of one definition
  *   lang full src apps.hello.main    its full form
+ *   lang full src src/apps/hello.g   the file with every definition in its
+ *                                    full form: what reads back as the same
+ *                                    tree whatever else is added to it
  *   lang list src apps.clicker       the namespace's listing (lang/fmt.c,
  *                                    fmt_list): a line a definition, the
  *                                    headings, the namespaces under it; the
@@ -76,7 +79,7 @@ enum command { C_FMT, C_FULL, C_CHECK, C_BUILD, C_HASH, C_LIST, C_SHOW, C_FIND }
 static int usage(void) {
     fputs(
         "usage: lang build dir program | lang check dir [program] | lang fmt dir [file | name] | "
-        "lang full dir name | lang hash dir name\n"
+        "lang full dir file | lang full dir name | lang hash dir name\n"
         "       lang list dir [namespace] | lang show dir name | lang find dir name\n"
         "       lang fmt file.g | lang check file.g [name] | lang build file.g | "
         "lang hash file.g name\n",
@@ -306,13 +309,14 @@ static int check_tree(struct checker* ck, char* after) {
     return 0;
 }
 
-/* fmt of one file of a tree, named by its path, and fmt and full of one
+/* fmt and full of one file of a tree, named by its path, and of one
  * definition, named by its full name. */
 static int render(struct checker* ck, struct unit* u, enum command cmd, const char* name) {
-    if (cmd == C_FMT && strchr(name, '/') != NULL) {
+    enum fmt_form form = cmd == C_FULL ? FMT_FULL : FMT_SHORT;
+    if (strchr(name, '/') != NULL) {
         for (uint32_t f = 0; f < u->file_count; f++) {
             if (strcmp(u->paths + u->files[f].path, name) == 0) {
-                fmt_file(u, f, FMT_SHORT);
+                fmt_file(u, f, form);
                 return write_out(u, name);
             }
         }
@@ -324,7 +328,7 @@ static int render(struct checker* ck, struct unit* u, enum command cmd, const ch
         fprintf(stderr, "lang: no definition named %s\n", name);
         return 2;
     }
-    fmt_one(u, ck->defs[d].node, cmd == C_FULL ? FMT_FULL : FMT_SHORT);
+    fmt_one(u, ck->defs[d].node, form);
     return write_out(u, name);
 }
 

@@ -9,7 +9,8 @@
  * A reference to a definition is written in one of three forms (lang.md 2,
  * "Namespaces and files"). As written, for a text alone. Short, for a file
  * of the tree: the fewest words of the definition's namespace that still
- * resolve to it from here, which lang/resolve.c counted. Full: "@" and
+ * resolve to it from here, which lang/resolve.c counted, or the full name
+ * where no such form reads back as the definition. Full: "@" and
  * every word from the root, "@apps.clicker.put", a root definition's being
  * "@name": what the source graph stores and the text hash is over
  * (lang/hash.c), so that what a definition means does not depend on what
@@ -83,6 +84,11 @@ static void put_ref(struct fmt* f, uint32_t n, uint32_t tok, uint32_t qual) {
     const struct unit* u = f->u;
     uint32_t           ns = f->form != FMT_WRITTEN && u->ref_ns != NULL ? u->ref_ns[n] : 0;
     if (ns == 0) {
+        /* as written: a full name keeps its "@", and one of nothing stays
+         * what it was in every form */
+        if (u->toks[qual != 0 ? at(f, qual)->tok : tok].full) {
+            put_s(f, "@");
+        }
         for (uint32_t q = qual; q != 0; q = at(f, q)->next) {
             put_tok(f, at(f, q)->tok);
             put_s(f, ".");
@@ -95,10 +101,10 @@ static void put_ref(struct fmt* f, uint32_t n, uint32_t tok, uint32_t qual) {
     for (; ns > NS_ROOT && count < NS_DEPTH_MAX; ns = u->nss[ns].parent) {
         chain[count++] = ns; /* innermost first */
     }
-    if (f->form == FMT_SHORT) {
+    if (f->form == FMT_SHORT && u->ref_keep[n] != REF_KEEP_FULL) {
         count = u->ref_keep[n];
     } else {
-        put_s(f, "@");
+        put_s(f, "@"); /* the full form, and a short form that nothing shorter reads back as */
     }
     for (uint32_t i = count; i > 0; i--) {
         put_s(f, u->paths + u->nss[chain[i - 1]].name);

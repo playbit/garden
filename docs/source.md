@@ -11,7 +11,8 @@ program starts; docs/lang.md 2, "The two hashes"), and of section 6,
 on a directory, the check, `lang check src` (docs/lang.md 2, "The
 tree's check"), and `list`, `show` and `find` (docs/lang.md 2,
 "Reading": by the tree's names alone, so no session and no commit, and
-`list` without the text hashes). Nothing else is. It replaces
+`list` without the text hashes), and the full name with its `@` as the
+language's (section 2; L3a). Nothing else is. It replaces
 [docs/lang.md](lang.md) section 6 and step A10 of
 [docs/lang_plan.md](lang_plan.md), brings forward half of the "toolchain
 cell" of [docs/project.md](project.md) section 6, and moved out of `sv`
@@ -178,7 +179,8 @@ flowchart TB
   means does not depend on what else exists: the `@` tells a definition
   from a field of a local that has its namespace's name, and a root
   definition from a builtin of its name (docs/lang.md 2).
-- **`@` is the language's** (L3; today it is no character of it). A
+- **`@` is the language's** (docs/lang.md 2, "A full name is the
+  language's", states what is built). A
   reference written `@apps.clicker.put` names the definition of that
   full name from anywhere: no local hides it and no nearer definition
   takes its place. After the `@` the words are namespaces from the
@@ -361,7 +363,7 @@ Garden's without knowing what it is.
   | namespace depth | 8 | `NS_DEPTH_MAX`: a full name's buffer is fixed |
   | entries a namespace | 4,096 | `NS_ENTRIES_MAX`; at 98 bytes a definition's entry the object stays under half a tree value |
   | namespaces a tree | 1,024 | `NS_MAX`: a lookup scans them |
-  | a tree's text, as full forms | 1 MiB | `SRC_MAX`: the unit's text. The full form is longer than the files, so a tree meets this before its files do; L3 measures by how much |
+  | a tree's text, as full forms | 1 MiB | `SRC_MAX`: the unit's text. The full form is longer than the files, so a tree meets this before its files do: section 12 has by how much |
   | an object | 1,048,534 bytes | `KVT_VALUE_MAX` less the kind byte: an object is one value of the tree |
   | sessions | 16 | a table read whole at every open |
   | a session's and a ref's name | 1 to 64 bytes of `a` to `z`, `0` to `9` and `-` | a key, and a word on a command line |
@@ -1091,8 +1093,11 @@ Open:
   read like any write, so the caller is rewritten and the result is
   still a function of the two heads and their base; whether that is a
   conflict to show a person is L4's note's.
-- How much longer a tree's full forms are than its files, since the
-  unit's megabyte is counted over them (section 4).
+- Where the unit's megabyte, counted over full forms (section 4),
+  meets a tree. The full forms of `src/` are 9 per cent longer than its
+  files, and those of the largest tree written so far, 606 KiB in 50
+  files, 22 per cent: 738 KiB. At that rate a tree of files past about
+  860 KiB does not fit, and that tree is seven tenths of it.
 - What a namespace's check demands of what no program reaches. A
   definition no program reaches is checked, and passes the stacks pass
   and the coroutine pass, as the ones reached do (docs/lang.md 2, "The

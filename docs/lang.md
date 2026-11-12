@@ -54,6 +54,10 @@ statement boundaries with two-space indentation.
   go await spawn select default raw asm at align section`. A keyword where a
   name could stand is reported as one (`expected a name, got the keyword
   "at"`), so that the reader knows the word is taken.
+- `@` directly before a word begins a full name, `@apps.clicker.put`
+  ("Namespaces and files", "A full name is the language's"), and stands
+  nowhere else:
+  `@ x` and `@1` are `E002 Lexical`.
 - Literals: integers and decimals with no suffix, typed by context, so a
   float written `0` is fine; `"..."` is an `arr byte`; `true`, `false`.
 - Comments: `-- ...` to end of line (so `a - -b` needs its space). There
@@ -316,14 +320,41 @@ namespace it is in; where it is stored says so.
   being `@printint`, and is what the source graph stores and the text
   hash is over ("The two hashes"), so that what a stored definition
   means does not depend on what else exists. A local, a field, a
-  builtin, a type variable, the word after `cap` and the definition's
-  own name are written bare in both. So the `@` tells a definition from
+  builtin, a type variable, the word after `cap`, an operand of `asm`
+  and the definition's own name are written bare in both. An operand
+  of `asm` is one lower word, a local or whatever the rule finds, so
+  the full form does not fix one that is a global: a nearer global of
+  its name takes it, with no change to the text. Nothing is built with
+  `asm` yet (`E031`), and the step that builds it (lang_plan.md A9)
+  has that to settle. So the `@` tells a definition from
   a field of a local that has its namespace's name, `@scene.put scene`
   beside `scene.n`, and a root definition from a builtin or a type
-  variable of its name, `@write` beside `write`: a stored text that
-  meant the builtin still means it after someone defines `write` in the
-  root. `@` is no character of the language, and a full form is not a
-  text to put in a file.
+  variable of its name, `@write` beside `write`.
+- **A full name is the language's.** `@apps.clicker.put`, where a
+  reference to a definition may stand, names the definition of that
+  full name from anywhere. Its words are namespaces from the root until
+  one is a definition of the namespace reached, and what follows that
+  one is fields of its value, `@lib.count.n`. No local hides it and
+  nothing nearer takes its place: `@helper` under `let helper` is the
+  root's function, and `@write` is the root's `write` and never the
+  builtin, where a bare `write` is whichever the rule finds. One that
+  names nothing is `E007 Unresolved @lib.gone`, and it is written as
+  it stands in every form; `cap @Memory` is one, since a kind is no
+  definition. Where a name is defined or bound, before a field's name
+  or a keyword, an `@` is `E001`, and so it is in a type before a lower
+  word that no `.` follows, `@int` or `@vec`: a type's full name ends
+  in an upper word. In an expression `@int` is the root's definition
+  named `int`, or `E007` without one.
+  - So a text may mix the two forms, and a tree with every file in its
+    full form, which `lang full src src/apps/hello.g` prints for one
+    file, is the same tree: its full form is itself and its short form
+    is the files'. The tests hold `src/` and every test tree to that.
+  - The short form writes a full name in one case: where nothing
+    shorter reads back as the definition. That is a root definition
+    under a local or a nearer definition of its name, and a namespace
+    whose first word something nearer has. Everywhere else the
+    formatter shortens a full name, so a person may write one and never
+    has to.
 - **Reading.** Three commands read the tree by name, so that a reader
   opens no file to learn what a namespace holds, what a definition needs
   or who uses it. They print listings, which read like the source and

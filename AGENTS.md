@@ -882,7 +882,11 @@ anywhere: no packages, no init system, no shell inside the image.
   line ends is a heading for the definitions after it;
   `lang fmt src <name>` prints one definition's short form and `lang
   full src <name>` its full form, every reference as `@` and its full
-  name. To read the tree, ask by name in place of opening a file
+  name, and `lang full src <file>` a file's. A full name,
+  `@apps.clicker.put`, may be written in a file too: it names that
+  definition from anywhere, whatever local or nearer definition has the
+  name, and the formatter shortens it unless nothing shorter reads
+  back. To read the tree, ask by name in place of opening a file
   (docs/lang.md 2, "Reading"): `lang list src apps.clicker` prints a
   namespace a line a definition, its signature and the first sentence
   of its comment, with its headings and the namespaces under it, `lang

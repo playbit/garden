@@ -268,6 +268,23 @@ static int at_qualified(const struct parser* p) {
     return kind(p) == T_LOWER && kind_at(p, p->pos + 1) == T_DOT;
 }
 
+/* An "@" where a reference to a definition may stand (lang.md 2, "A full
+ * name is the language's"): the name after it is a full name, which lang/resolve.c
+ * reads from the root, and its first word is marked. The lexer made the
+ * "@" a token only before a letter, so a word or a keyword follows; a
+ * keyword is no name, and the caller says so. Returns whether there was
+ * one. An "@" anywhere else is a token no rule expects. */
+static int accept_full(struct parser* p) {
+    if (kind(p) != T_FULL) {
+        return 0;
+    }
+    advance(p);
+    if (kind(p) == T_LOWER || kind(p) == T_UPPER) {
+        p->u->toks[p->pos].full = 1;
+    }
+    return 1;
+}
+
 uint32_t chain_qualifier(struct unit* u, uint32_t chain) {
     uint32_t fields[NS_DEPTH_MAX];
     uint32_t count = 0;
@@ -322,7 +339,9 @@ static uint32_t parse_type(struct parser* p);
 static uint32_t parse_type_list(struct parser* p, uint32_t* head, int required) {
     uint32_t tail = 0;
     *head = 0;
-    if (kind(p) != T_LOWER && kind(p) != T_UPPER && kind(p) != T_LPAREN && kind(p) != T_REF) {
+    if (kind(p) != T_LOWER && kind(p) != T_UPPER && kind(p) != T_LPAREN && kind(p) != T_REF
+        && kind(p) != T_FULL)
+    {
         if (required) {
             unexpected(p, "a type");
             return 0;
@@ -344,6 +363,11 @@ static uint32_t parse_type(struct parser* p) {
         return 0;
     }
     uint32_t n = 0;
+    if (accept_full(p) && kind(p) != T_UPPER && !at_qualified(p)) {
+        unexpected(p, "a type's full name"); /* "@int": a lower word alone is no type's name */
+        leave(p);
+        return 0;
+    }
     switch (kind(p)) {
         case T_UPPER: n = leaf(p, N_TNAME); break;
         case T_REF:   /* ref is a keyword as a prefix and a constructor as a type */
@@ -376,6 +400,11 @@ static uint32_t parse_type(struct parser* p) {
                  * which the checker resolves. */
                 n = leaf(p, N_TFIX);
                 uint32_t count = 0;
+                if (accept_full(p) && kind(p) != T_UPPER && !at_qualified(p)) {
+                    unexpected(p, "a constant's full name");
+                    n = 0;
+                    break;
+                }
                 if (kind(p) == T_INT) {
                     count = leaf(p, N_INT);
                 } else if (kind(p) == T_UPPER) {
@@ -640,6 +669,7 @@ static uint32_t parse_persist(struct parser* p, uint32_t d) {
     }
     p->u->nodes[d].tok = name;
     uint32_t q = 0;
+    accept_full(p);
     if (at_qualified(p) && !parse_qualifier(p, &q)) {
         return 0;
     }
@@ -677,6 +707,7 @@ static int starts_atom(const struct parser* p) {
         case T_STR:
         case T_TRUE:
         case T_FALSE:
+        case T_FULL:
         case T_LPAREN: return 1;
         case T_LBRACE: return !p->nobrace;
         default:       return 0;
@@ -721,7 +752,10 @@ static uint32_t parse_cons(struct parser* p, uint32_t name) {
             return 0;
         }
         if (kind(p) == T_EQ) {
-            if (p->u->nodes[e].kind != N_NAME || kind_at(p, p->u->nodes[e].tok) != T_LOWER) {
+            /* a field's name: one lower word, and no reference, so no "@" */
+            if (p->u->nodes[e].kind != N_NAME || kind_at(p, p->u->nodes[e].tok) != T_LOWER
+                || p->u->toks[p->u->nodes[e].tok].full)
+            {
                 unexpected(p, "\",\" or \"}\"");
                 return 0;
             }
@@ -751,6 +785,10 @@ static uint32_t parse_cons(struct parser* p, uint32_t name) {
  * with any number of .field and [index] after it. */
 static uint32_t parse_atom(struct parser* p) {
     uint32_t n = 0;
+    if (accept_full(p) && kind(p) != T_LOWER && kind(p) != T_UPPER) {
+        unexpected(p, "a name");
+        return 0;
+    }
     switch (kind(p)) {
         case T_INT:   n = leaf(p, N_INT); break;
         case T_DEC:   n = leaf(p, N_DEC); break;
@@ -915,6 +953,7 @@ static uint32_t parse_header(struct parser* p) {
  * names it binds, flat; nothing else is matched on. */
 static uint32_t parse_arm(struct parser* p) {
     uint32_t q = 0;
+    accept_full(p);
     if (at_qualified(p) && !parse_qualifier(p, &q)) {
         return 0;
     }

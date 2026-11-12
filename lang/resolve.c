@@ -10,6 +10,14 @@
  * dotted name whose first word is a local, or a definition found before a
  * namespace of that name, is a field of a value, as it always was.
  *
+ * A full name, "@apps.clicker.put", is read from the root and by nothing
+ * else: its words are namespaces until one is a definition of the
+ * namespace reached, no local hides it, and one that names nothing is
+ * reported as a qualified name of nothing is. The parser marked its first
+ * word (struct tok, full). It is how the source graph stores a reference
+ * (docs/source.md 2) and what the short form writes where nothing shorter
+ * reads back.
+ *
  * This pass walks a definition once, before the checker, with the scopes
  * the checker will open (lang/expr.c, lang/call.c: every place it binds a
  * name is a place this file binds one), and leaves three things in the
@@ -179,8 +187,11 @@ static enum head head_lookup(struct resolver* rs, const char* s, uint32_t len, u
 
 /* How many words of d's namespace the short form writes before the name
  * here: none when the plain rule finds d, else the fewest trailing words
- * whose first resolves, by the rule, to the namespace it is. lower: the
- * name could be a field, so a local hides a first word of its name.
+ * whose first resolves, by the rule, to the namespace it is; REF_KEEP_FULL
+ * when no such form reads back as d, a root definition under a local or a
+ * nearer definition of its name, a namespace whose first word something
+ * nearer has: the short form is then the full name, with its "@". lower:
+ * the name could be a field, so a local hides a first word of its name.
  * fields: a field follows the name, "count.n", so the bare name is read
  * as the first word of a dotted name, where a namespace named count
  * nearer than the definition would win. The full form writes every word. */
@@ -210,7 +221,7 @@ static uint8_t keep_of(struct resolver* rs, uint32_t d, uint32_t tok, int lower,
             return (uint8_t)k;
         }
     }
-    return (uint8_t)count; /* nothing shorter than the full name resolves */
+    return REF_KEEP_FULL;
 }
 
 /* The name at tok of node n names d by the rule. hidden: a local of that
@@ -258,15 +269,18 @@ static void plain_name(struct resolver* rs, uint32_t n, uint32_t tok, int fields
     }
 }
 
-/* The namespace a qualifier names: its first word by the rule, each word
- * after it a child. 0 when it names none. Its words are no references. */
+/* The namespace a qualifier names: its first word by the rule, or for a
+ * full name a child of the root, and each word after it a child. 0 when
+ * it names none. Its words are no references. */
 static uint32_t qualifier_ns(struct resolver* rs, uint32_t qual) {
     uint32_t ns = 0;
     for (uint32_t q = qual; q != 0; q = at(rs, q)->next) {
         rs->u->tok_def[at(rs, q)->tok] = 0;
     }
     uint32_t first = at(rs, qual)->tok;
-    if (head_lookup(rs, text(rs, first), length(rs, first), &ns) != HEAD_NS) {
+    if (rs->u->toks[first].full) {
+        ns = ns_child(rs->u, NS_ROOT, text(rs, first), length(rs, first));
+    } else if (head_lookup(rs, text(rs, first), length(rs, first), &ns) != HEAD_NS) {
         return 0;
     }
     for (uint32_t q = at(rs, qual)->next; q != 0 && ns != 0; q = at(rs, q)->next) {
@@ -275,14 +289,18 @@ static uint32_t qualifier_ns(struct resolver* rs, uint32_t qual) {
     return ns;
 }
 
-/* E007 for the qualified name at tok, which names no definition. */
+/* E007 for the qualified or full name at tok, which names no definition. */
 static void unresolved(struct resolver* rs, uint32_t qual, uint32_t tok) {
-    char     name[DEF_STR_MAX];
+    char     name[DEF_STR_MAX + 1];
     uint32_t len = 0;
     if (!rs->report) {
         return;
     }
     name[0] = 0;
+    if (rs->u->toks[qual != 0 ? at(rs, qual)->tok : tok].full) {
+        name[len++] = '@';
+        name[len] = 0;
+    }
     for (uint32_t q = qual; q != 0; q = at(rs, q)->next) {
         int n = snprintf(
             name + len,
@@ -298,10 +316,26 @@ static void unresolved(struct resolver* rs, uint32_t qual, uint32_t tok) {
     check_error(rs->ck, 7, "Unresolved", "%s%.*s", name, tok_len(rs->ck, tok), text(rs, tok));
 }
 
+/* A full name of one word, "@print": the root's definition of that name,
+ * whatever is nearer, and never a local. fields: a field of its value
+ * follows it. */
+static void root_name(struct resolver* rs, uint32_t n, uint32_t tok, int fields) {
+    uint32_t d = names_find(rs->ck, NS_ROOT, text(rs, tok), length(rs, tok));
+    rs->u->toks[tok].qual = 1;
+    refer(rs, n, tok, d, 0, rs->u->toks[tok].kind == T_LOWER, fields);
+    if (d == 0) {
+        unresolved(rs, 0, tok);
+    }
+}
+
 /* A name of node n at tok, with its qualifier or 0. */
 static void name_ref(struct resolver* rs, uint32_t n, uint32_t tok, uint32_t qual) {
     if (qual == 0) {
-        plain_name(rs, n, tok, 0);
+        if (rs->u->toks[tok].full) {
+            root_name(rs, n, tok, 0);
+        } else {
+            plain_name(rs, n, tok, 0);
+        }
         return;
     }
     uint32_t ns = qualifier_ns(rs, qual);
@@ -323,6 +357,12 @@ static void kind_word(struct resolver* rs, uint32_t n) {
     for (uint32_t q = at(rs, n)->a; q != 0; q = at(rs, q)->next) {
         rs->u->tok_def[at(rs, q)->tok] = 0;
     }
+    /* "cap @Memory": a kind has no full name. What is no name after cap,
+     * "cap vec T", is the checker's to refuse. */
+    int name = at(rs, n)->kind == N_TNAME || at(rs, n)->kind == N_NAME;
+    if (name && rs->u->toks[at(rs, n)->a != 0 ? at(rs, at(rs, n)->a)->tok : at(rs, n)->tok].full) {
+        unresolved(rs, at(rs, n)->a, at(rs, n)->tok);
+    }
 }
 
 static int tok_word(const struct resolver* rs, uint32_t tok, const char* word) {
@@ -338,7 +378,7 @@ static int tok_word(const struct resolver* rs, uint32_t tok, const char* word) {
 static int types_follow(struct resolver* rs, uint32_t head) {
     const struct node* h = at(rs, head);
     if (h->kind != N_NAME || h->a != 0 || rs->u->toks[h->tok].kind != T_LOWER
-        || is_local(rs, text(rs, h->tok), length(rs, h->tok))
+        || rs->u->toks[h->tok].full || is_local(rs, text(rs, h->tok), length(rs, h->tok))
         || lookup_up(rs, text(rs, h->tok), length(rs, h->tok)) != 0)
     {
         return 0;
@@ -427,7 +467,17 @@ static void walk_chain(struct resolver* rs, uint32_t n) {
         walk(rs, head); /* fields of an expression's value */
         return;
     }
-    if (is_local(rs, text(rs, h->tok), length(rs, h->tok))
+    if (rs->u->toks[h->tok].full) {
+        /* "@count.n", "@lib.count.n": the first word is a definition of the
+         * root, whose fields follow, or a namespace of it; one that is
+         * neither is a full name of nothing */
+        ns = ns_child(rs->u, NS_ROOT, text(rs, h->tok), length(rs, h->tok));
+        if (ns == 0) {
+            root_name(rs, head, h->tok, 1);
+            return;
+        }
+    } else if (
+        is_local(rs, text(rs, h->tok), length(rs, h->tok))
         || head_lookup(rs, text(rs, h->tok), length(rs, h->tok), &ns) != HEAD_NS)
     {
         plain_name(rs, head, h->tok, 1); /* fields of a local, a global or nothing known */

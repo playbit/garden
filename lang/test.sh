@@ -36,13 +36,16 @@
 #                        compiler must do with it: one block per command,
 #     $ <command> [name] `lang <command> lang/test/<name> [name]` for fmt,
 #                        full, check, build, hash, list, show and find, the
-#                        name a definition's or, for fmt, a file's path and,
-#                        for list, a namespace's; or
+#                        name a definition's or, for fmt and full, a file's
+#                        path and, for list, a namespace's; or
 #                        "cc <program>": its C compiles with the cell flags
 #                        and -Werror
 #     = <status>         the exit status, then
 #     <line>             exactly what the command prints, stderr before
 #                        stdout; for build, stderr alone
+#   the full form        src/ and every tree here, each file written in
+#                        its full form into a copy: the copy's full form is
+#                        itself and its short form the tree's
 #   the two hashes       the relations of docs/source.md 3 between the
 #                        hash trees lang/test/hash_*/ (acceptance 2), as
 #                        assertions: which hashes are one and which differ
@@ -352,6 +355,57 @@ differ "globals: two full names" "$(code_of hash_move_a g1.count)" "$(code_of ha
 # The text hash is SHA-256 over 0x01 and the full form.
 same "text: the full form" "$(text_of hash_full scene.draw)" \
   "$({ printf '\001'; "$LANG" full lang/test/hash_full scene.draw; } | shasum -a 256 | cut -d ' ' -f 1)"
+
+# The full form reads back (docs/lang.md 2, "A full name is the
+# language's"): a tree with every file in its full form is the same tree.
+# Each file of the copy renders in full as itself and in short as the
+# canonical form of the file it was made from, so the short form is a
+# function of the definitions alone. A full name that names nothing is
+# rendered as written, so those two would not see one that stopped reading
+# back: the tree's check of the copy says what the tree's says, each
+# unresolved name and every other diagnostic. For src/ and every tree here
+# whose files parse and whose names are a table; a path with a space is
+# split, and the Makefile's list of these files has none.
+reads_back() { # <test> <dir>
+  copy="$OUT/full/$1"
+  rm -rf "$copy"
+  for f in $(find "$2" -name '*.g' | sort); do
+    mkdir -p "$(dirname "$copy/${f#"$2"/}")"
+    if ! "$LANG" full "$2" "$f" > "$copy/${f#"$2"/}" 2> "$OUT/$1.full.err"; then
+      cat "$OUT/$1.full.err" >&2
+      fail "$1" "lang full of $f"
+      return
+    fi
+  done
+  for f in $(find "$2" -name '*.g' | sort); do
+    c="$copy/${f#"$2"/}"
+    if ! "$LANG" full "$copy" "$c" 2>&1 | cmp -s - "$c"; then
+      "$LANG" full "$copy" "$c" 2>&1 | diff "$c" - >&2 || true
+      fail "$1" "the full form of $f does not read back as itself"
+      return
+    fi
+    "$LANG" fmt "$2" "$f" > "$OUT/$1.short" 2>&1 || true
+    if ! "$LANG" fmt "$copy" "$c" 2>&1 | cmp -s - "$OUT/$1.short"; then
+      "$LANG" fmt "$copy" "$c" 2>&1 | diff "$OUT/$1.short" - >&2 || true
+      fail "$1" "the full form of $f does not shorten to the file's canonical form"
+      return
+    fi
+  done
+  "$LANG" check "$2" > "$OUT/$1.tree" 2>&1 || echo "status $?" >> "$OUT/$1.tree"
+  "$LANG" check "$copy" > "$OUT/$1.tree.full" 2>&1 || echo "status $?" >> "$OUT/$1.tree.full"
+  if ! cmp -s "$OUT/$1.tree" "$OUT/$1.tree.full"; then
+    diff "$OUT/$1.tree" "$OUT/$1.tree.full" >&2 || true
+    fail "$1" "the tree in its full form does not check as the tree does"
+    return
+  fi
+  passed=$((passed + 1))
+}
+reads_back src src
+for dir in lang/test/*/; do
+  dir="${dir%/}"
+  "$LANG" fmt "$dir" > /dev/null 2>&1 || continue # a syntax error, a name defined twice
+  reads_back "$(basename "$dir")" "$dir"
+done
 
 # The documentation's examples: fenced blocks with no info string whose
 # first line begins a definition or a comment. Each becomes a unit.

@@ -17,7 +17,7 @@ land and goes with the last step, G4.
 | S3 | the boot space, restart and the way back | S2 | done |
 | L1 | namespaces and files | | done |
 | L2 | the two hashes | L1 | done |
-| L3 | the graph on the Mac | L2 | the note is written (docs/source.md 2, 4, 6, 7); no code |
+| L3 | the graph on the Mac | L2 | the note is written (docs/source.md 2, 4, 6, 7); L3a is built, L3b and L3c are not |
 | L4 | merge | L3 | not started |
 | L5 | programs as values and the app index | L3 | not started |
 | G1 | the source cell | L3, S1 | not started |
@@ -205,14 +205,15 @@ parses a space a cell wrote. A note first, after the trial above.
 
 Three pull requests, each a concern of its own, in this order:
 
-- **L3a, `@` in the language.** The lexer, the parser and the resolver
-  read `@apps.clicker.put`; the short form writes one where nothing
-  shorter reads back, and the formatter shortens every other
-  (docs/source.md 2). *Observable:* for every definition of `src/` and
-  of the test trees, the full form read back renders as the same full
-  form, and the short form read back gives that full form too; a tree
-  in `lang/test/` with a root definition under a local of its name and
-  with a reference to nothing.
+- **L3a, `@` in the language.** Built (docs/lang.md 2, "Two
+  renderings"). The lexer, the parser and the resolver read
+  `@apps.clicker.put`; the short form writes one where nothing shorter
+  reads back, and the formatter shortens every other. `lang/test.sh`
+  writes `src/` and every test tree with each file in its full form and
+  holds the copy to two things: its full form is itself, and its short
+  form is the tree's. `lang/test/tree_full/` has a root definition
+  under a local and under a nearer definition of its name, a namespace
+  whose word a nearer definition has, and full names of nothing.
 - **L3b, the compiler without its command line.** `lang/tree.c` split
   into a unit built from files in memory and the reading of a
   directory, and the arena, the tree's check, a program's check, its

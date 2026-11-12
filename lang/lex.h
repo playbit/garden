@@ -46,6 +46,7 @@ enum tok_kind {
     T_GE,
     T_ANDAND,
     T_OROR,
+    T_FULL, /* "@" directly before a letter: the name after it is a full name */
     /* Keywords, in the order of lex.c's table. */
     T_KW_FIRST,
     T_FN = T_KW_FIRST,
@@ -96,6 +97,8 @@ struct tok {
     uint8_t  kind; /* enum tok_kind */
     uint8_t  qual; /* the last word of a qualified name, "scene.put": never a local
                       (set by the parser and by lang/resolve.c) */
+    uint8_t full;  /* the first word after an "@": the name it begins is a full
+                      name, read from the root (set by the parser) */
 };
 
 /* A unit is at most this many tokens: 1 MiB of one-character tokens and

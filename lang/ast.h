@@ -126,7 +126,8 @@ struct node {
 #define NS_MAX         1024u
 #define FILES_MAX      (NS_MAX + 1u)
 #define PATHS_MAX      (1u << 21)
-#define NS_ROOT        1u /* index 0 is "none" */
+#define NS_ROOT        1u    /* index 0 is "none" */
+#define REF_KEEP_FULL  0xFFu /* unit.ref_keep: no shorter form reads back as the definition */
 
 /* A namespace: a file of the tree, a directory of it or both. The root's
  * name is empty. */
@@ -178,7 +179,7 @@ struct unit {
      * in scope there, from 1; 0 for a name that is no local's. */
     uint32_t* tok_def;
     uint32_t* ref_ns;
-    uint8_t*  ref_keep;
+    uint8_t*  ref_keep; /* a count of words, or REF_KEEP_FULL: the full name and its "@" */
     uint32_t* tok_local;
     char*     out;
     uint32_t  out_len;
@@ -197,8 +198,10 @@ uint32_t parse(struct unit* u);
 uint32_t chain_qualifier(struct unit* u, uint32_t chain);
 
 /* How a reference to a definition is written: as the text has it, in the
- * shortest form that resolves, or as "@" and the full name (docs/lang.md
- * 2). The last two need lang/resolve.c's tables. */
+ * shortest form that resolves, which is the full name where nothing
+ * shorter does, or as "@" and the full name (docs/lang.md 2). The last two
+ * need lang/resolve.c's tables. A full name of nothing is written as the
+ * text has it in every form. */
 enum fmt_form { FMT_WRITTEN, FMT_SHORT, FMT_FULL };
 
 /* Renders one file canonically into u->out, from its start (lang.md 2,

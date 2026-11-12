@@ -171,6 +171,9 @@ static uint8_t lex_punct(char c, char next, uint32_t* out_len) {
                 return T_OROR;
             }
             return T_BAR;
+        case '@':
+            /* a full name's mark, and nothing else: "@ x" and "@1" are errors */
+            return is_lower(next) || is_upper(next) ? T_FULL : 0;
         default: return 0;
     }
 }
@@ -193,6 +196,7 @@ uint32_t lex(const char* src, uint32_t len, uint32_t base, struct tok* toks, uin
         t->len = 0;
         t->kind = T_EOF;
         t->qual = 0;
+        t->full = 0;
         if (i == len) {
             t->off += base;
             return n + 1;
