@@ -369,7 +369,7 @@ void space_release_cell(struct cell* c) {
 /* ---- Handles and ids -------------------------------------------------- */
 
 /* A handle with rights to a space, through the one object for it, made
- * when the space has none: charged to the cell's slot for a cell's own op,
+ * when the space has none: charged to the cell's share for a cell's own op,
  * to no slot (own 0) for the heap and the default store sv gives a cell
  * at its start. SYS_E_FULL with no slot in the table, before an object is
  * made that nothing would hold, or with no room for the object. */
@@ -379,7 +379,7 @@ static int64_t new_handle(struct cell* c, uint32_t space, uint32_t rights, int o
     }
     int64_t obj = object_find_space(space);
     if (obj < 0) {
-        obj = own ? object_create_space(space, c->index, &c->share)
+        obj = own ? object_create_space(space, c->charged, cell_share(c))
                   : object_create_space(space, OBJECT_OWNER_SV, NULL);
     }
     if (obj < 0) {
@@ -420,7 +420,7 @@ int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     if (!cell_in_ram(s->c, 2 * sizeof(uint64_t))) {
         return SYS_E_BOUNDS;
     }
-    if (cap_free_count(&c->caps) == 0 || objects_room(&c->share) == 0) {
+    if (cap_free_count(&c->caps) == 0 || objects_room(cell_share(c)) == 0) {
         return SYS_E_FULL; /* before the store has an entry nobody holds */
     }
     uint64_t id[2];

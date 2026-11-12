@@ -101,8 +101,11 @@
  * eighth, whatever SYS_CELLS_MAX is: the cells of one slot do not take
  * the table from the others, and init, which makes up to four Channels
  * for every cell it wires, about sixty objects with seven cells, stays
- * inside it. A slot's, so a program that spawns has a share in every
- * slot it fills. A quota and no reservation: the table can still be full
+ * inside it. A spawned cell has no share of its own: what it makes is
+ * charged to the slot its spawner is charged to, for its life, so that a
+ * booted or started cell and every cell spawned under it have one share
+ * between them, and a program gains nothing by spawning into the slots
+ * that are free. A quota and no reservation: the table can still be full
  * when eight slots are at theirs. What sv makes for itself
  * (a cell's image, its heap's and store's Space objects, the ports) is
  * charged to no slot. */
@@ -188,8 +191,9 @@
  * apps/bench's 64 MiB. Charged to the slot, not the cell, and until the
  * object is freed, whoever holds it by then: a cell cannot shed its
  * charge by handing what it made to another and ending, and the slot's
- * next cell starts with what is left until that holder lets go. A quota
- * and no reservation, as SYS_OBJECTS_SHARE. */
+ * next cell starts with what is left until that holder lets go. The slot
+ * is the cell's own, or for a spawned cell the one its spawner is charged
+ * to, as SYS_OBJECTS_SHARE says. A quota and no reservation, as it is. */
 #define SYS_MEMORY_SHARE (SYS_MEMORY_POOL_SIZE / 8)
 
 /* Where mapped objects appear inside a cell: 512 MiB at 2 GiB, above RAM and

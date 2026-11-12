@@ -1476,7 +1476,7 @@ static void resource_unsent(struct resource* r, const struct client* c) {
  * resource; then the capabilities, its end of the Channel, its ring and
  * its own object of every resource it sent: sv frees an object with its
  * last capability, and until then the object is charged to the
- * slot of the cell that made it (cell/sys.h, SYS_MEMORY_SHARE), which the
+ * slot its maker was charged to (cell/sys.h, SYS_MEMORY_SHARE), which the
  * next client there would find spent. The mappings go with the
  * capabilities; nothing reads them after this. */
 static void client_gone(struct client* c) {

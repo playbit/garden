@@ -372,7 +372,10 @@ anywhere: no packages, no init system, no shell inside the image.
   (a slot's share of `sv`'s Memory pool, with `incognito=1`: the hog
   takes objects until `sv` refuses, at 64 MiB, the neighbour beside it
   is then given 1 MiB, and the hog drops all it took and takes the same
-  again), `apps/churn` (what a cell gives back is its to have again:
+  again; then a cell spawned by a cell it spawned, neither with a share
+  of its own, gets nothing while the hog holds its share, a cell it
+  spawns after dropping 8 MiB gets those and the hog none of them, and
+  the hog has them again once that cell is ended), `apps/churn` (what a cell gives back is its to have again:
   2,000 objects of 64 KiB and 16 of 4 MiB each found zero when new,
   2,000 of 1 MiB and 2,000 Channels made and dropped and timed, 150
   cells spawned and ended, and 20 that each end with two Channels

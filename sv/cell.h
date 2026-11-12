@@ -64,8 +64,12 @@ struct cell {
     uint64_t                  exit_count; /* vCPU exits of every kind */
     int64_t                   exit_code;  /* when CELL_DONE */
     struct cap_table          caps;       /* docs/m1.md 2.1 */
-    struct share share;   /* what the slot's cells made that is not freed yet (sv/cap.h): the */
-                          /* slot's, so a cell made here later starts with what is left of it */
+    struct share share;   /* what the cells charged to the slot made that is not freed yet */
+                          /* (sv/cap.h): the slot's, so a cell made here later starts with what */
+                          /* is left of it */
+    uint32_t charged;     /* the slot whose share pays for what this cell makes: its own for a */
+                          /* booted or started cell, its spawner's for a spawned one, so that a */
+                          /* cell and all it spawns have one share (cell_share, sv/sv.h) */
     uint64_t window_next; /* next free IPA in the window */
     /* The memslots of the cell's VM for Memory objects and the Display's
      * buffers: ids 1 to CELL_MEMSLOTS_MAX - 1, 0 being RAM, a bit each,

@@ -266,7 +266,8 @@ static void fresh_state(struct cell* c, uint32_t index) {
     if (c->index != index || c->stack == NULL || c->windows == NULL) {
         sv_die("bug: a cell in a slot that was not made, or made with another index");
     }
-    c->incarnation++; /* a Cell capability to the last cell here is inert now */
+    c->incarnation++;   /* a Cell capability to the last cell here is inert now */
+    c->charged = index; /* its own slot's share; sv_cell_spawn names the spawner's */
     if (c->deliver_queued || c->deliver_next != NULL) {
         sv_die("bug: a cell made in a slot that a delivery has queued");
     }
@@ -542,8 +543,8 @@ static int64_t op_panic(struct cell* c, const struct sys_slot* s) {
 }
 
 /* MEM_CREATE: a Memory object of a bytes from the pool, charged to the
- * cell's slot, and a capability to it with READ and WRITE (docs/m1.md
- * 2.3). The slot in the table is looked for first: an object made with no
+ * cell's share (cell_share), and a capability to it with READ and WRITE
+ * (docs/m1.md 2.3). The slot in the table is looked for first: an object made with no
  * slot for its capability would have no holder, and nothing would free it. */
 static int64_t op_mem_create(struct cell* c, const struct sys_slot* s) {
     if ((s->b | s->c | s->d | s->e | s->f) != 0) {
@@ -555,7 +556,7 @@ static int64_t op_mem_create(struct cell* c, const struct sys_slot* s) {
     if (cap_free_count(&c->caps) == 0) {
         return SYS_E_FULL;
     }
-    int64_t object = object_create_memory(s->a, c->index, &c->share);
+    int64_t object = object_create_memory(s->a, c->charged, cell_share(c));
     if (object < 0) {
         return object;
     }
@@ -1034,8 +1035,8 @@ static void discard_run(void) {
 /* The queues nothing can ever take are listed for discard (docs/mailbox.md
  * 3; Decision 18 of docs/mailbox.md 13): a capability inside a queued
  * message is held, so two Channels that each hold the other's last RECV
- * in their queues would stay for the run, with all they carry, charged to
- * the slots that made them, and no table leads to them. Where a cell
+ * in their queues would stay for the run, with all they carry, charged as
+ * they were when they were made, and no table leads to them. Where a cell
  * ends, every endpoint that counts a receiver and that no RECV in a
  * cell's table reaches (sv/cap.h, reach_unreached) is discarded as one
  * whose last RECV was dropped; the discard releases what its queue holds,
@@ -1096,12 +1097,12 @@ static int64_t op_channel_create(struct cell* c, const struct sys_slot* s) {
     if (!cell_in_ram(s->a, sizeof(uint64_t))) {
         return SYS_E_BOUNDS;
     }
-    if (cap_free_count(&c->caps) < 2 || objects_room(&c->share) < 2) {
+    if (cap_free_count(&c->caps) < 2 || objects_room(cell_share(c)) < 2) {
         return SYS_E_FULL;
     }
     uint32_t e0;
     uint32_t e1;
-    object_create_channel((uint32_t)s->b, c->index, &c->share, &e0, &e1);
+    object_create_channel((uint32_t)s->b, c->charged, cell_share(c), &e0, &e1);
     int64_t h0 = cell_cap_give(c, e0, (uint32_t)s->c);
     int64_t h1 = cell_cap_give(c, e1, (uint32_t)s->d);
     if (h0 < 0 || h1 < 0) {

@@ -165,4 +165,13 @@ static inline struct cell* sv_cell_slot(uint64_t i) {
     return &sv_cells[i];
 }
 
+/* The share c's objects are charged to (cell/sys.h, SYS_MEMORY_SHARE): its
+ * slot's, or for a spawned cell the slot's its spawner was charged to at
+ * the SPAWN, which is fixed for the cell's life, whoever holds its Cell
+ * capability by then. That slot may be free or run another cell by now:
+ * the share is the slot's and stays. */
+static inline struct share* cell_share(struct cell* c) {
+    return &sv_cell(c->charged)->share;
+}
+
 #endif /* SV_SV_H */

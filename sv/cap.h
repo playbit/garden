@@ -4,10 +4,12 @@
  * names it: in a cell's table, inside a queued message, or one sv keeps
  * for itself. When the last one is destroyed the object is freed: its
  * entry, and a Memory object's units of the pool, are the next object's.
- * What a cell's ops make is charged to the cell's slot until it is freed,
+ * What a cell's ops make is charged to a slot until it is freed, the
+ * cell's own or for a spawned cell the one its spawner is charged to
+ * (sv/sv.h, cell_share),
  * and a slot's charge never passes its share (cell/sys.h,
- * SYS_MEMORY_SHARE): the cells of one slot do not take the pool or the
- * table from the others.
+ * SYS_MEMORY_SHARE): the cells of one slot, and the cells they spawn, do
+ * not take the pool or the table from the others.
  * Handles are encoded as cell/sys.h says. Every function that takes a
  * handle validates it: a handle is untrusted input like everything else a
  * cell writes.
@@ -49,10 +51,12 @@ struct receiver {
     uint8_t          reserved;    /* 0 */
 };
 
-/* What the cells of one slot made and is not freed yet. A slot's, not a
- * cell's: an object that outlives its maker in another cell's table stays
- * charged to the slot, so that a cell cannot shed its charge by handing
- * what it made to another and ending. */
+/* What the cells charged to one slot made and is not freed yet: the
+ * slot's own cells, but for the spawned ones, and the cells spawned under
+ * them, in whatever slots those run (sv/sv.h, cell_share). A slot's, not
+ * a cell's: an object that outlives its maker in another cell's table
+ * stays charged to the slot, so that a cell cannot shed its charge by
+ * handing what it made to another and ending. */
 struct share {
     uint64_t bytes;   /* of the Memory pool, in whole units */
     uint32_t objects; /* entries of the object table */

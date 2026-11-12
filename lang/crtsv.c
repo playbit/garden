@@ -581,7 +581,7 @@ static void rt_send(struct emitter* em) {
         "        0);\n"
         "    if (w <= 0) {\n"
         "        G_FAIL(\"channel: sv has no room for a Channel (SYS_OBJECTS_SHARE objects a "
-        "slot)\\n\");\n"
+        "program)\\n\");\n"
         "    }\n"
         "    int64_t r = (int64_t)other;\n"
         "    if (hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)r, 0, 0, 0, 0, 0) != 0) "
@@ -960,7 +960,7 @@ static void rt_spawn(struct emitter* em) {
         "    }\n"
         "    g_out_refused(x);\n"
         "    G_FAIL(\"spawn: refused by sv (no free cell slot, SYS_OBJECTS_SHARE objects a "
-        "slot, \"\n"
+        "program, \"\n"
         "           \"or the replicator holds the image's store)\\n\");\n"
         "}\n"
         "\n");

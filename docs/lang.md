@@ -1105,8 +1105,9 @@ fn worker work rchan int, done wchan int = {
   completion queue when no coroutine is ready, so a cell whose
   coroutines never all suspend, and never poll, hears nothing from other
   cells. Each channel that crosses costs two of `sv`'s
-  objects while a handle of it is held anywhere, of the 128 its cell's
-  slot may have at once (`SYS_OBJECTS_SHARE`, docs/m6.md decision 5):
+  objects while a handle of it is held anywhere, of the 128 its cell
+  and the cells spawned with it may have at once between them
+  (`SYS_OBJECTS_SHARE`, docs/m6.md decision 5):
   a fresh reply channel per request, as `apps.ask` makes, is freed when
   both its handles have dropped. What came unasked takes nothing the
   cell cannot spare: a message with no receiver waits at the head of the
@@ -1144,8 +1145,14 @@ fn worker work rchan int, done wchan int = {
   held: a channel whose last `wchan` was the cell's closes with it, which
   ends the parent's `for` over it. A `spawn` that `sv` refuses ends the
   cell with a message naming `sv`'s limits, no free cell slot and
-  `SYS_OBJECTS_SHARE` objects a slot, since `spawn` gives a cell and
-  has no `None`.
+  `SYS_OBJECTS_SHARE` objects a program, since `spawn` gives a cell and
+  has no `None`. A spawned cell has no share of `sv`'s pool and table of
+  its own: what it makes is charged to its parent's (docs/m6.md decision
+  5), so a `memcreate` in a worker is `None` once the program as a
+  whole holds 64 MiB, and what a worker held is the program's to have
+  again once the worker has ended, which is a moment after the drop of
+  its `cell` handle, and a moment more for a cell the worker spawned:
+  the close of a channel a cell held says when it has.
 - **The scheduler** is runtime code generated per program that uses
   concurrency: a run queue of frame indices, first in first out, each
   coroutine run by a switch on its tag until it returns to the scheduler

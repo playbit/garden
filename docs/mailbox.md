@@ -280,7 +280,7 @@ sequenceDiagram
   the buffer is pending for good, never TAKEN nor CLOSED, until
   `SYS_SENDS_PENDING_MAX` refuses more; and every capability queued
   behind the cycle, a Cell's or a Space's, is held, and so are the two
-  Channels, charged to the slots that made them (docs/m6.md decision
+  Channels, charged as they were when they were made (docs/m6.md decision
   5). Until a cell ends: there `sv` marks the endpoints that a RECV in
   some cell's table reaches, those tables' own and from them the ones
   inside the queues of the marked, and discards every endpoint that
@@ -514,7 +514,13 @@ sequenceDiagram
   the cell holding it, or the discard of a message carrying it ends the
   spawned cell as `CELL_STOP` does: `sv` marks it stopping and kicks its
   thread, which ends it under the lock with `SYS_EXIT_STOPPED`, reported
-  on the console and to init as `EXITED`. A cell asleep in `WAIT`
+  on the console and to init as `EXITED`. The drop returns before the
+  cell has ended: what the cell made is charged to its spawner's share
+  (docs/m6.md decision 5) until its own thread has ended it, a moment
+  later, so a spawner that needs the room at once waits for the close
+  of a Channel the cell held, as `apps/hog` does; a cell that cell
+  spawned is stopped where it ends and ends a moment after it, each on
+  its own thread. A cell asleep in `WAIT`
   is made runnable by the stop before it is woken, so that the deadlock
   rule (section 8) counts a cell about to end as one that can still act;
   without that, a parent exiting with the handle held would end the run as
@@ -529,13 +535,15 @@ sequenceDiagram
   `/garden/_build/apps/spawn.bin#1`. Its heap and store are its image's,
   named by the path alone.
 - **The limit.** Live cells are bounded by `SYS_CELLS_MAX`, 8, and the
-  Cell objects a slot's cells hold at once by its share of the table,
-  `SYS_OBJECTS_SHARE` 128: a Cell object is freed when its capability is
+  Cell objects a started cell and the cells spawned under it hold at
+  once by their one share of the table, `SYS_OBJECTS_SHARE` 128: a Cell object is freed when its capability is
   dropped (docs/m6.md decision 5), so a program that spawns a worker per
   request and drops each handle spawns without end (apps/churn spawns
   150). Everything a spawn makes is
   counted before the slot is taken, and `SYS_E_FULL` is the answer when
-  any of it is missing: the Cell object, charged to the spawner's slot, a
+  any of it is missing: the Cell object, charged to the spawner's share, which
+  is also what everything the spawned cell makes is charged to for its
+  life (docs/m6.md decision 5), a
   Space object for the heap or the store when the image's has none now (a parent under `fork=` runs on
   forks), and the store's table entries for the two; the makers of those
   die when they cannot, and any cell may `SPAWN`. `CELL_START` is refused

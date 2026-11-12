@@ -591,12 +591,13 @@ static int cell_live(const struct cell* c) {
 /* Everything a start or a spawn makes, refused up front with SYS_E_FULL
  * (docs/mailbox.md 6, Decision 16 of docs/mailbox.md 13), since the makers
  * die when they cannot make: own objects charged to the caller's share (a
- * spawn's Cell object), and those sv makes for the new cell and charges
- * to no slot, a Space object for the heap and for the store where the
- * image's has none now (a parent under fork= runs on forks, and an
- * object nothing holds is freed), and the store's table entries for the
- * two where the store has none. What a start wires beyond that, a
- * client's Channel or an owner's, its starter made before it asked. */
+ * spawn's Cell object, to the spawner's: cell_share), and those sv makes
+ * for the new cell and charges to no slot, a Space object for the heap
+ * and for the store where the image's has none now (a parent under fork=
+ * runs on forks, and an object nothing holds is freed), and the store's
+ * table entries for the two where the store has none. What a start wires
+ * beyond that, a client's Channel or an owner's, its starter made before
+ * it asked. */
 static int64_t start_room(const char* name, const struct share* share, uint32_t own) {
     if (store_space_count() + space_boot_spaces(name) > STORE_SPACES_MAX) {
         return SYS_E_FULL; /* the store's table: boot_space dies where it cannot create */
@@ -826,7 +827,7 @@ int64_t sv_cell_spawn(
     if (space_boot_busy(parent->heap_name)) {
         return SYS_E_BUSY; /* the replicator writes the image's heap or store (docs/kvr.md 2) */
     }
-    r = start_room(parent->heap_name, &parent->share, 1); /* the Cell object, and the rest */
+    r = start_room(parent->heap_name, cell_share(parent), 1); /* the Cell object, and the rest */
     if (r < 0) {
         return r;
     }
@@ -853,8 +854,16 @@ int64_t sv_cell_spawn(
     space_heap(c, c->heap_name, 0);
     space_default_store(c, c->heap_name, 0);
     cell_set_entry(c, entry);
+    /* One share for a cell and all it spawns (cell/sys.h, SYS_MEMORY_SHARE):
+     * the spawner's, which is its own spawner's, and so the share of the
+     * cell that was started. cell_prepare gave the cell its slot's. */
+    if (c->charged != c->index) {
+        sv_die("bug: a prepared cell that is not charged to its own slot");
+    }
+    c->charged = parent->charged;
     cell_first_message(c, payload, size, caps, ncaps);
-    int64_t object = object_create_cell(c->index, c->incarnation, parent->index, &parent->share);
+    int64_t object = object_create_cell(
+        c->index, c->incarnation, parent->charged, cell_share(parent));
     if (object < 0) {
         sv_die("bug: an object counted free was not");
     }
