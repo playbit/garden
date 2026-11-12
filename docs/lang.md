@@ -810,24 +810,63 @@ flowchart TB
   undeclared one (docs/stacks.md 4); the static count is the report's.
   Raising 64 is a page-table constant once the stacks' base
   moves above the IPA space (docs/stacks.md).
-- **Persistent roots.** `persist doc Doc 4;` declares a root whose
-  growable parts live on a stack of its own, and that stack's region is a
-  space of M2 (docs/m2.md section 4): a header block and, here, four data
-  blocks, 8 MiB, mapped back to back in the high half at an address the
-  runtime chooses, so the same root may sit elsewhere next boot. The
-  heap's root record names the space by id. The count is the root's
-  capacity; growth past it ends the cell with a message. The sign bit
-  still tells the two halves apart. Three rules that static roots make
-  compile-time checks rather than the debug-build commit scan
-  docs/project.md plans: a value stored into a persistent place may hold
-  no `ref` rooted in the volatile half; links inside persistent data are
-  `link`, offsets within the space, which is M2's rule for persistent
-  memory, so an object is self-contained bytes that replicate between
-  devices as docs/concurrency.md wants ("addressed by id, not by
-  location"); and no function values exist in data at all, which is the
-  language's structure, not a rule. A reference from one root to another,
-  M2's (id, offset), has no form until an app needs two roots. `commit
-  doc;` is one `COMMIT` of the space and the heap.
+- **Persistent roots (A8, not built).** `persist name T;` declares
+  state that outlives the cell. The compiler parses an older form
+  today, `persist doc Doc 4;` with a `rec` type and a capacity in
+  blocks, and refuses to build it; the capacity goes with A8, since a
+  root reserves address space as a data stack does and has none to
+  declare (docs/project.md, item 10).
+  - **Its name.** A cell is started under a name in one namespace with
+    the source graph, `cell.foo`, and a root is kept under that name
+    and its own name relative to the program's namespace: `persist
+    brush_size float;` in `apps.sketchpad.settings`, in the program
+    `apps.sketchpad.main` started as `cell.foo`, is
+    `cell.foo.settings.brush_size`. A root in a namespace outside the
+    program's keeps its full name, and a program in which two roots
+    come to one name is refused when it is compiled.
+  - **Where it is kept.** A root of a fixed-size type is an entry in
+    one key-value table per instance (docs/kv.md), keyed by its name:
+    read before `main`, read and written as plain memory, written back
+    by `commit`. Entries merge between a person's machines one by one,
+    the last writer's winning (docs/concurrency.md 5.1). A root whose
+    type grows gets a memory object of its own: a stack whose region is
+    a space (docs/m2.md section 4), mapped in the high half at an
+    address the runtime chooses, so the same root may sit elsewhere
+    next boot. Its pages do not merge, so one machine writes it at a
+    time. Which of the two a root is, the compiler knows from its type.
+    The sign bit still tells the two halves apart.
+  - **A renamed root keeps its data.** The source store's `move` knows
+    the name a root had (docs/source.md 6). The image lists a root's
+    former names, and a start that finds data under one keeps it under
+    the new name.
+  - **A namespace the starter gives.** `persist palette Palette in
+    shared;` is a root in a namespace that is not the cell's own.
+    `shared` is the program's name for it, as a parameter's name is,
+    and whoever starts the cell binds it to a handle of a namespace, a
+    clone of one it holds with the rights it chooses. A start that
+    leaves one unbound is refused with a message that names the
+    program and the namespace, `chess needs shared`. No name written in
+    a program is authority over another cell's state.
+  - **A field that owns another object.** `obj T` in a persistent type
+    holds another object's id and owns that object: it moves and is
+    never copied, as a handle, so an object has one owner, and
+    overwriting the field deletes the object with the commit. Opening
+    it gives a handle, and references into the object are `ref`s rooted
+    in that handle, as a view is rooted in a Memory handle. The open is
+    where a cell waits while an object is brought to this machine. This
+    is the form a reference from one root to another takes; the words
+    that make and open one are A8's to settle.
+  - **Three rules** that static roots make compile-time checks rather
+    than the debug-build commit scan docs/project.md plans: a value
+    stored into a persistent place may hold no `ref` rooted in the
+    volatile half; links inside persistent data are `link`, offsets
+    within the object, which is M2's rule for persistent memory, so an
+    object is self-contained bytes that replicate between devices as
+    docs/concurrency.md wants ("addressed by id, not by location"); and
+    no function values exist in data at all, which is the language's
+    structure, not a rule.
+  - `commit doc;` is one transaction over the root it names, an
+    object's space or the instance's table.
 - **Messages are flat.** `send` takes a value with no `ref` or `view` at
   any depth (links inside it are fine, since the value is contiguous),
   variable-size values included (section 4 says where the copy goes), and
@@ -861,7 +900,11 @@ flowchart TB
   image, and no code pointer can exist in state. The compiler stores a
   hash of each persistent root's schema in the object; a new image whose
   hash differs must define `migrate` from the old type to the new, which
-  the compiler demands by name.
+  the compiler demands by name. A record that gained fields at its end
+  is the exception: it needs no `migrate`, and the new fields read as
+  their zero values from data written before them. A new field of a
+  type with no zero value, and a field added to the element type of an
+  array, whose elements all move, need one.
 - **One vCPU, no threads.** Concurrency inside a cell is coroutines and
   across cells is actors; section 4.
 - **What the compiler settles (lang_plan.md A3).** The rules
@@ -1196,7 +1239,14 @@ fn worker work rchan int, done wchan int = {
   exclusive, and the caller's handle is gone after the call. Nothing else is shared: not globals, whose
   initializers run again in the new cell, not the
   persistent root. Sharing is a capability passed on purpose, with
-  rights, which `sv` enforces. `spawn` is `SPAWN` (docs/mailbox.md 6):
+  rights, which `sv` enforces. With A8 a spawn may name the new cell:
+  its name is the spawner's and then the name given, or the last word
+  of the function's namespace when none is, and its persistent roots
+  are kept under it (section 3), so that a spawn under the name of a
+  cell that has ended finds what that cell kept. A spawn under a name
+  a live cell holds is refused. A function that reaches no persistent
+  root needs no name, which the compiler knows, so any number of cells
+  run from one. `spawn` is `SPAWN` (docs/mailbox.md 6):
   the entry index is the root's tag in the frames enum, which parent and
   child, one image, agree on; the child verifies the first message as
   its entry's arguments and runs the root as its first coroutine, whose
@@ -1408,9 +1458,11 @@ first-version goal.
 - A guard page under the native stack needs the RAM identity map split
   into 4 KiB pages around the stack's bottom. It is independent of the
   data stacks and worth doing when that map is next touched.
-- A persistent stack has no growth handler: its space is mapped whole at
-  open, as M2 maps blocks, and its capacity is declared. Faulting pages of
-  a space in on first touch is a later optimization, with M2's lazy loading.
+- Persistent roots (section 3) leave to A8: how a spawn writes the new
+  cell's name; the words that make and open an `obj T`; how a start
+  tells a record that only gained fields from another schema, by a
+  stored schema or by hashes of the record's prefixes; and large bytes
+  that never change, named by their hash, which nothing here covers.
 - Whether the canonical rendering should put every statement on its own
   line after all, trading one token a line for the diff readability a
   reviewer wants. The store makes this a renderer flag, not a language

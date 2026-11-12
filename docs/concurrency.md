@@ -153,7 +153,10 @@ reconciled. So persistent objects come in two kinds:
 | Raw | pages | one device at a time (single-writer, ownership transfers with a lease) | whole-object, last committed generation wins |
 
 Document state that several devices edit is structured. Caches, indices,
-decoded media and anything one device owns are raw. The sync engine for
+decoded media and anything one device owns are raw. In the app language
+a persistent root of a fixed size is an entry of a structured object, the
+instance's table, and one that grows is a raw object
+([lang.md](lang.md) 3, "Persistent roots"). The sync engine for
 structured objects can run inside the cell that owns the document (kvdb's core
 is `no_std + alloc` and sans-io, so it can run in a cell as app-level code, or
 its design can be reimplemented in C11 if it needs to be in the foundation).

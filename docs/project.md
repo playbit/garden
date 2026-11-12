@@ -520,26 +520,47 @@ what follows them are not started.
    Dawn's wire in the app language, and the compositor rewritten in the
    language and drawing with it. The plan, and what of it is built, is
    in [docs/m7.md](m7.md).
-10. **Persistent memory that need not be resident.** A mapped block of
+10. **Persistent memory bounded by storage.** A mapped block of
     a space takes a unit of `sv`'s block pool, 512 units of 2 MiB for
     every cell together, for as long as a window maps it or it holds
     writes not yet committed, and the runtime maps a cell's whole heap
     before the cell runs. So one cell that maps or dirties the pool ends
     the next at its boot, and no heap can be larger than the pool,
-    whatever its address space. The step, one change since neither half
-    is of use without the other: a window may exist without a unit, a
-    block's unit is loaded at the window's first access, and a clean
-    block nothing has open is evicted when the pool is short; a slot's
-    share of the pool is then a bound on its dirty blocks, as
-    `SYS_MEMORY_SHARE` bounds its Memory objects
-    ([docs/m6.md](m6.md), decision 5); and the persistent address space
-    goes from 1 GiB of heap and 4 GiB of windows to 32 GiB, 16,384
-    blocks for the heap, the slots, the windows and a space's size,
-    which is the largest power of two under KVM's 32,767 memslots a VM
-    with the Memory mappings' 2,048 ids beside it, and twice the store
-    device. It costs 256 KiB of level-2 tables a cell and 2.6 MiB of
-    windows in `sv`, whose walk of every window at every commit has to
-    become a count of the open ones. No specification yet.
+    whatever its address space. A share of the pool for each cell would
+    bound that and is the wrong bound: what limits a cell's persistent
+    memory is the machine's storage, and RAM is a cache of it. The
+    design, with no specification yet:
+    - **An address is a name, not a reservation.** The persistent half
+      is all that `TTBR1_EL1` translates, 256 TiB, and a root reserves
+      address space as a data stack does. What a cell has mapped at one
+      moment is its windows, one memslot each and so at most about
+      32 GiB under KVM's 32,767 memslots a VM, which the runtime
+      recycles, the least recently used first.
+    - **RAM is a cache.** A window may exist without a unit, a block's
+      unit is loaded at the window's first access, and a clean block is
+      evicted when the pool is short. A block with writes not yet
+      committed leaves RAM too, to an extent no revision names, so that
+      RAM does not bound what a cell writes between commits. No cell
+      has a share of the block pool. `MAP` goes with this step, since a
+      mapping is then address space and nothing else; `MEM_CREATE`
+      stays, for the volatile buffers a cell hands to another.
+    - **Growth waits, for a bounded time.** An object grows when it
+      needs more of the local store than it has: a store into a page it
+      never had, or a commit's revision beside its parent's. `sv` finds
+      both at the cell's first write to a block in a transaction. It
+      first evicts from the drive what no cell has open and another
+      machine holds; when that frees nothing the cell ends with a
+      message that names the root. It never waits on the network.
+    - **Names.** What a program keeps is named in one namespace with
+      the source graph, under the name its cell was started with
+      ([docs/lang.md](lang.md) 3, "Persistent roots").
+
+    Open: the unit held in RAM, 2 MiB today, where a smaller one costs
+    stage-2 faults and saves RAM for small objects; the store's format
+    for millions of blocks and for a block known by its hash and not on
+    this machine ([docs/store.md](store.md)); how `sv` evicts under KVM;
+    and `sv`'s walk of every window at every commit, which has to
+    become a count of the open ones.
 11. **Process mode** for the cell ABI (same binary runs as a host process with
     a trampoline instead of a doorbell) when CI or non-nesting Macs need it.
 12. **The source graph and boot by hash.** The app language's source as

@@ -565,7 +565,7 @@ does to the gateway today.
 | `find` | definitions by name, and those that refer to a name |
 | `put namespace text [after name]` | one or more definitions into the session, and the free comments of the text, the one at its top among them, as headings, in the text's order: a definition that exists is replaced where it stands, and what is new goes after the entry named, or at the end, together; a text that does not parse changes nothing |
 | `replace namespace text` | the namespace's comment, entries and order become the text's, a file's: what the text does not define is deleted. This is how a heading or a namespace's comment is changed or removed, and what an import does to every namespace |
-| `delete name`, `move name name` | the entry removed or renamed; a move rewrites every definition that refers to it, and one into another namespace puts the definition at that namespace's end. A delete of a namespace's name removes a namespace that holds nothing |
+| `delete name`, `move name name` | the entry removed or renamed; a move rewrites every definition that refers to it, and one into another namespace puts the definition at that namespace's end. A persistent root's move is kept as a former name of the root, which its image lists, so that a start finds what was stored under the old name (docs/lang.md 3). A delete of a namespace's name removes a namespace that holds nothing |
 | `place name [after name]` | the definition moved within its namespace: after another, or to the top |
 | `check` | the session's namespace checked; the diagnostics of docs/lang.md 5 |
 | `commit message` | a commit of the session, refused unless it checks; the ref advanced or the merge of section 5 |
@@ -1012,6 +1012,17 @@ flowchart LR
   content hash, so a C program is started by name the same way.
   Whoever starts by hash or by name says whether the cell is a client,
   as `garden start` has it today: no record says it for them.
+- **A program named in source is pinned.** `prog f` folds the
+  program's hash where its starter is compiled, so a starter that names
+  a program starts that version until it is compiled again, which a
+  change to the program brings about: the code hash of whatever holds
+  the `prog` covers what the program reaches. The compiler checks there
+  what it can, among it the namespaces the program's persistent roots
+  need (docs/lang.md 3). A start by a hash or a name that arrived as
+  data, a launcher's, is checked when it runs, and that check is the
+  guard in both cases: the image lists the namespaces it needs, and a
+  start that binds too few is refused with a message that names the
+  program and the namespace, `chess needs shared`.
 - **A launcher in Garden** is not in this plan. It will be a
   compositor's client that reads the index through `apps` and asks
   init to start what was picked, with two fields beside the list, one
