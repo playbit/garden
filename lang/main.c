@@ -23,6 +23,16 @@
  *                                    written
  *   lang fmt src apps.hello.main     the short form of one definition
  *   lang full src apps.hello.main    its full form
+ *   lang list src apps.clicker       the namespace's listing (lang/fmt.c,
+ *                                    fmt_list): a line a definition, the
+ *                                    headings, the namespaces under it; the
+ *                                    root's without a name
+ *   lang show src apps.clicker.put   the definition, then the comment and
+ *                                    the head of each definition it refers
+ *                                    to (lang/read.c)
+ *   lang find src put                the definitions named so, by a full
+ *                                    name or its last words, and under each
+ *                                    the places that refer to it
  *   lang hash src apps.hello.main    its two hashes (lang/hash.c): one line,
  *                                    the text hash, the code hash and the
  *                                    name; a program's hash is its root's
@@ -61,12 +71,13 @@
 #include "lang/emit.h"
 #include "lang/hash.h"
 
-enum command { C_FMT, C_FULL, C_CHECK, C_BUILD, C_HASH };
+enum command { C_FMT, C_FULL, C_CHECK, C_BUILD, C_HASH, C_LIST, C_SHOW, C_FIND };
 
 static int usage(void) {
     fputs(
         "usage: lang build dir program | lang check dir [program] | lang fmt dir [file | name] | "
         "lang full dir name | lang hash dir name\n"
+        "       lang list dir [namespace] | lang show dir name | lang find dir name\n"
         "       lang fmt file.g | lang check file.g [name] | lang build file.g | "
         "lang hash file.g name\n",
         stderr);
@@ -317,6 +328,35 @@ static int render(struct checker* ck, struct unit* u, enum command cmd, const ch
     return write_out(u, name);
 }
 
+/* The namespace with the full name s, the root for no name; 0 for none
+ * such, which a name with an empty word, "lib.", is. */
+static uint32_t ns_full(const struct unit* u, const char* s) {
+    uint32_t ns = NS_ROOT;
+    /* Bound: each turn consumes a word and its dot. */
+    while (s != NULL && ns != 0) {
+        const char* dot = strchr(s, '.');
+        ns = ns_child(u, ns, s, dot != NULL ? (uint32_t)(dot - s) : (uint32_t)strlen(s));
+        s = dot != NULL ? dot + 1 : NULL;
+    }
+    return ns;
+}
+
+/* list, show and find: the listing rendered and written. */
+static int read_out(struct checker* ck, struct unit* u, enum command cmd, const char* name) {
+    int status = 0;
+    if (cmd == C_LIST) {
+        uint32_t ns = ns_full(u, name);
+        if (ns == 0) {
+            fprintf(stderr, "lang: no namespace named %s\n", name);
+            return 2;
+        }
+        fmt_list(u, ns);
+    } else {
+        status = cmd == C_SHOW ? read_show(ck, name) : read_find(ck, name);
+    }
+    return status != 0 ? status : write_out(u, name != NULL ? name : "the root namespace");
+}
+
 int main(int argc, char** argv) {
     enum command cmd = C_FMT;
     struct stat  sb;
@@ -333,6 +373,12 @@ int main(int argc, char** argv) {
         cmd = C_BUILD;
     } else if (strcmp(argv[1], "hash") == 0) {
         cmd = C_HASH;
+    } else if (strcmp(argv[1], "list") == 0) {
+        cmd = C_LIST;
+    } else if (strcmp(argv[1], "show") == 0) {
+        cmd = C_SHOW;
+    } else if (strcmp(argv[1], "find") == 0) {
+        cmd = C_FIND;
     } else {
         return usage();
     }
@@ -342,12 +388,16 @@ int main(int argc, char** argv) {
     }
     int         tree = S_ISDIR(sb.st_mode);
     const char* name = argc == 4 ? argv[3] : NULL;
+    int         reading = cmd == C_LIST || cmd == C_SHOW || cmd == C_FIND;
     /* What each form takes: a program for build of a tree, a program or
      * nothing for check, a definition for full and hash; a text is rendered
-     * whole and built from its main, and hash takes one of its definitions. */
-    if (cmd == C_HASH ? name == NULL
-        : tree        ? (name == NULL && cmd != C_FMT && cmd != C_CHECK)
-                      : (cmd == C_FULL || (name != NULL && cmd != C_CHECK)))
+     * whole and built from its main, and hash takes one of its definitions.
+     * The reading commands are a tree's: a namespace or nothing for list, a
+     * name for show and find. */
+    if (reading         ? (!tree || (name == NULL && cmd != C_LIST))
+        : cmd == C_HASH ? name == NULL
+        : tree          ? (name == NULL && cmd != C_FMT && cmd != C_CHECK)
+                        : (cmd == C_FULL || (name != NULL && cmd != C_CHECK)))
     {
         return usage();
     }
@@ -424,7 +474,9 @@ int main(int argc, char** argv) {
             status = 1; /* a name defined twice: what a reference means is not known */
         } else {
             resolve_all(ck);
-            status = name != NULL ? render(ck, &u, cmd, name) : list_unformatted(&u);
+            status = reading      ? read_out(ck, &u, cmd, name)
+                   : name != NULL ? render(ck, &u, cmd, name)
+                                  : list_unformatted(&u);
         }
     }
     free(arena);

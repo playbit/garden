@@ -7,9 +7,11 @@ with start by hash, the boot space, restart and the way back
 until the root is a function), namespaces and files (section 2, but
 for the `image` kind; docs/lang.md 2, "Namespaces and files", states
 what is built), the two hashes (section 3, but for the programs a
-program starts; docs/lang.md 2, "The two hashes"), and the check of
-section 6 on a directory, `lang check src` (docs/lang.md 2, "The tree's
-check"). Nothing else is. It replaces
+program starts; docs/lang.md 2, "The two hashes"), and of section 6,
+on a directory, the check, `lang check src` (docs/lang.md 2, "The
+tree's check"), and `list`, `show` and `find` (docs/lang.md 2,
+"Reading": by the tree's names alone, so no session and no commit, and
+`list` without the text hashes). Nothing else is. It replaces
 [docs/lang.md](lang.md) section 6 and step A10 of
 [docs/lang_plan.md](lang_plan.md), brings forward half of the "toolchain
 cell" of [docs/project.md](project.md) section 6, and moved out of `sv`

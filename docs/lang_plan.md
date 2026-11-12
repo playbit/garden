@@ -79,11 +79,12 @@ later. Everything is whole-program and deterministic: the same input
 gives the same C, byte for byte, with no table iterated in address order.
 
 ```
-lang/main.c       the commands: fmt, full, check, build, of a source tree or a text; later show, put, find
+lang/main.c       the commands: fmt, check, build, hash, of a source tree or a text; full, list, show, find of a tree; later put
 lang/lex.c        tokens into a fixed array
 lang/parse.c      recursive descent with a nesting limit; the grammar of lang.md 2
 lang/ast.h        node kinds and the arena: the one data structure
-lang/fmt.c        the renderer: one definition per unit, 100 columns, two-space wrap
+lang/fmt.c        the renderer: one definition per unit, 100 columns, two-space wrap; the listing of a namespace
+lang/read.c       show and find: what a definition refers to, and what refers to one
 lang/names.c      the definitions of every namespace by name, and the scope chain
 lang/types.c      types interned in a table; literals typed by context; monomorphization
 lang/check.c      the rules of lang.md 2 and the diagnostics of lang.md 5

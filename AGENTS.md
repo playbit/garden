@@ -840,7 +840,8 @@ anywhere: no packages, no init system, no shell inside the image.
   with the host clang and runs `lang/test.sh`, whose programs in
   `lang/test/`, texts and small source trees, and the examples in
   `docs/lang.md` say what `lang fmt`, `lang full`, `lang check`, `lang
-  build` and `lang hash` must do, the C of every clean program
+  build`, `lang hash`, `lang list`, `lang show` and `lang find` must
+  do, the C of every clean program
   compiled with the cell flags; a compiler that fails them builds no app.
   The language's source is a tree, `src/` (docs/lang.md 2, "Namespaces
   and files"): a file is a namespace, so `src/apps/clicker.g` holds every
@@ -866,7 +867,16 @@ anywhere: no packages, no init system, no shell inside the image.
   line ends is a heading for the definitions after it;
   `lang fmt src <name>` prints one definition's short form and `lang
   full src <name>` its full form, every reference as `@` and its full
-  name. `lang hash src <name>` prints a definition's two hashes
+  name. To read the tree, ask by name in place of opening a file
+  (docs/lang.md 2, "Reading"): `lang list src apps.clicker` prints a
+  namespace a line a definition, its signature and the first sentence
+  of its comment, with its headings and the namespaces under it, `lang
+  list src` the root's; `lang show src apps.clicker.rect` prints a
+  definition and, after it, the comment and the signature of everything
+  it refers to; `lang find src put` prints the definitions of that
+  name, by a full name or its last words, and under each the places
+  that refer to it, as `apps.clicker.main:11`, resolved, so that a
+  comment's or a local's use of the name is none. `lang hash src <name>` prints a definition's two hashes
   (docs/lang.md 2, "The two hashes"), the text hash, over the full form,
   and the code hash, over what the emitted code depends on with the
   names of types, fields, variants, constants, parameters and locals

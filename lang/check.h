@@ -333,6 +333,21 @@ uint32_t program_reach(struct checker* ck);
 /* Resolves every definition of the unit, for the renderers. */
 void resolve_all(struct checker* ck);
 
+/* ---- lang/read.c ------------------------------------------------------ */
+
+/* Both render into u->out after resolve_all and return 0, or 2 having said
+ * that no definition has the name.
+ * read_show: the definition with the full name, as fmt renders it; then,
+ * after an empty line, every definition it refers to, in the order first
+ * referred to: its comment and its head with its full name (lang/ast.h,
+ * fmt_head), an empty line around one that has a comment.
+ * read_find: every definition and variant constructor whose full name is
+ * name or ends in "." and name, a line each, a definition as its head with
+ * its full name; under each, indented, the places that refer to it,
+ * "name:statement" as a diagnostic writes one. */
+int read_show(struct checker* ck, const char* name);
+int read_find(struct checker* ck, const char* name);
+
 /* ---- lang/types.c ----------------------------------------------------- */
 
 void     types_init(struct checker* ck);

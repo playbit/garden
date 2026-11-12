@@ -548,14 +548,14 @@ static void fmt_item(struct fmt* f, uint32_t n, uint32_t flags, uint32_t indent)
 
 /* ---- definitions ------------------------------------------------------ */
 
-/* One line of a comment (lang.md 2, "Lexical"): what follows the "--" and
- * the one space or tab that parts them, without the spaces and tabs at its
- * end. Indentation after that one is the text's own, which is how a nested
- * list and the lines of a code block keep their shape: a comment is
- * Markdown by convention. */
-static void fmt_comment(struct fmt* f, uint32_t n) {
-    const struct tok* t = &f->u->toks[at(f, n)->tok];
-    const char*       s = f->u->src + t->off + 2; /* after "--" */
+/* The text of one line of a comment (lang.md 2, "Lexical"): what follows
+ * the "--" and the one space or tab that parts them, without the spaces and
+ * tabs at its end. Indentation after that one is the text's own, which is
+ * how a nested list and the lines of a code block keep their shape: a
+ * comment is Markdown by convention. */
+static const char* comment_text(const struct unit* u, uint32_t n, uint32_t* len_out) {
+    const struct tok* t = &u->toks[u->nodes[n].tok];
+    const char*       s = u->src + t->off + 2; /* after "--" */
     uint32_t          len = t->len - 2;
     while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r')) {
         len--;
@@ -564,12 +564,29 @@ static void fmt_comment(struct fmt* f, uint32_t n) {
         s++;
         len--;
     }
+    *len_out = len;
+    return s;
+}
+
+static void fmt_comment(struct fmt* f, uint32_t n) {
+    uint32_t    len = 0;
+    const char* s = comment_text(f->u, n, &len);
     put_s(f, "--");
     if (len > 0) {
         put_s(f, " ");
         put(f, s, len);
     }
     newline(f, 0);
+}
+
+/* A definition's name where it is defined, or name in its place when one
+ * is given: a listing writes the full name there (lang/read.c). */
+static void put_name(struct fmt* f, uint32_t tok, const char* name) {
+    if (name != NULL) {
+        put_s(f, name);
+    } else {
+        put_tok(f, tok);
+    }
 }
 
 static void fmt_fields(struct fmt* f, uint32_t fields, int broken) {
@@ -588,10 +605,12 @@ static void fmt_fields(struct fmt* f, uint32_t fields, int broken) {
     }
 }
 
-static void fmt_type_def(struct fmt* f, const struct node* d) {
+/* A type without its ";". flat: a record's fields on the one line however
+ * many they are, which is how a listing writes it. */
+static void fmt_type_def(struct fmt* f, const struct node* d, const char* name, int flat) {
     const struct node* body = at(f, d->a);
     put_s(f, "type ");
-    put_tok(f, d->tok);
+    put_name(f, d->tok, name);
     put_s(f, " = ");
     if (body->kind == N_REC) {
         uint32_t count = 0;
@@ -599,7 +618,7 @@ static void fmt_type_def(struct fmt* f, const struct node* d) {
             count++;
         }
         put_s(f, "rec");
-        fmt_fields(f, body->a, count > 3);
+        fmt_fields(f, body->a, count > 3 && !flat);
     } else {
         put_s(f, "enum ");
         for (uint32_t v = body->a; v != 0; v = at(f, v)->next) {
@@ -610,14 +629,23 @@ static void fmt_type_def(struct fmt* f, const struct node* d) {
             }
         }
     }
-    put_s(f, ";");
 }
 
-/* The header of a fn, global or const and its body, flat or wrapped. */
-static void fmt_def_body(struct fmt* f, const struct node* d, uint32_t flags) {
+static void fmt_persist(struct fmt* f, const struct node* d, const char* name) {
+    put_s(f, "persist ");
+    put_name(f, d->tok, name);
+    put_s(f, " ");
+    fmt_type(f, d->a);
+    put_s(f, " ");
+    put_tok(f, at(f, d->b)->tok);
+}
+
+/* The header of a fn, global or const: what stands before its body or its
+ * value. */
+static void fmt_def_head(struct fmt* f, const struct node* d, const char* name) {
     if (d->kind == N_CONST) {
         put_s(f, "const ");
-        put_tok(f, d->tok);
+        put_name(f, d->tok, name);
         put_s(f, " ");
         fmt_type(f, d->a);
     } else if (d->kind == N_FN) {
@@ -625,7 +653,7 @@ static void fmt_def_body(struct fmt* f, const struct node* d, uint32_t flags) {
             put_s(f, "raw ");
         }
         put_s(f, "fn ");
-        put_tok(f, d->tok);
+        put_name(f, d->tok, name);
         fmt_params(f, d->a);
         if (d->b != 0) {
             put_s(f, " -> ");
@@ -633,7 +661,7 @@ static void fmt_def_body(struct fmt* f, const struct node* d, uint32_t flags) {
         }
     } else {
         put_s(f, "global ");
-        put_tok(f, d->tok);
+        put_name(f, d->tok, name);
         put_s(f, " ");
         fmt_type(f, d->a);
         for (uint32_t a = d->c; a != 0; a = at(f, a)->next) {
@@ -641,6 +669,11 @@ static void fmt_def_body(struct fmt* f, const struct node* d, uint32_t flags) {
             put_tok(f, at(f, at(f, a)->a)->tok);
         }
     }
+}
+
+/* A fn, global or const: its header and its body, flat or wrapped. */
+static void fmt_def_body(struct fmt* f, const struct node* d, uint32_t flags) {
+    fmt_def_head(f, d, NULL);
     uint32_t body = d->kind == N_FN ? d->c : d->b; /* a global's or a const's value is b */
     if (body != 0) {
         put_s(f, " = ");
@@ -655,14 +688,12 @@ static void fmt_def(struct fmt* f, uint32_t n) {
         fmt_comment(f, c);
     }
     switch (d->kind) {
-        case N_TYPE: fmt_type_def(f, d); break;
+        case N_TYPE:
+            fmt_type_def(f, d, NULL, 0);
+            put_s(f, ";");
+            break;
         case N_PERSIST:
-            put_s(f, "persist ");
-            put_tok(f, d->tok);
-            put_s(f, " ");
-            fmt_type(f, d->a);
-            put_s(f, " ");
-            put_tok(f, at(f, d->b)->tok);
+            fmt_persist(f, d, NULL);
             put_s(f, ";");
             break;
         default: {
@@ -780,4 +811,164 @@ void fmt_one(struct unit* u, uint32_t def, enum fmt_form form) {
     struct fmt f;
     fmt_begin(&f, u, form);
     fmt_def(&f, def);
+}
+
+/* ---- listings (lang/main.c, lang/read.c) --------------------------------- */
+
+/* The head of a definition on one line: all of it but a function's body and
+ * a global's value, and no ";". A type and a constant are whole: a record's
+ * fields and a constant's value are what a reader of the name needs. */
+static void head(struct fmt* f, uint32_t n, const char* name) {
+    const struct node* d = at(f, n);
+    switch (d->kind) {
+        case N_TYPE:    fmt_type_def(f, d, name, 1); break;
+        case N_PERSIST: fmt_persist(f, d, name); break;
+        case N_CONST:
+            fmt_def_head(f, d, name);
+            put_s(f, " = ");
+            fmt_expr(f, d->b, P_STMT, 0, 0);
+            break;
+        default: fmt_def_head(f, d, name); break;
+    }
+}
+
+/* The first sentence of a comment, lines its lines: the text up to the
+ * first ".", "!" or "?" that a space or the line's end follows, the mark
+ * with it, or the whole first paragraph when it has none; the lines joined
+ * by a space. Returns whether there was any text.
+ * Decision: a mark inside a sentence, "e.g. this", ends it early. A listing
+ * says what a definition is in a line; the whole comment is show's. */
+static int sentence(struct fmt* f, uint32_t lines) {
+    int any = 0;
+    for (uint32_t c = lines; c != 0; c = at(f, c)->next) {
+        uint32_t    len = 0;
+        const char* s = comment_text(f->u, c, &len);
+        /* a line's own indentation is its place in the comment, not the
+         * sentence's */
+        while (len > 0 && (s[0] == ' ' || s[0] == '\t')) {
+            s++;
+            len--;
+        }
+        if (len == 0) {
+            if (any) {
+                break; /* the paragraph ended */
+            }
+            continue;
+        }
+        if (any) {
+            put_s(f, " ");
+        }
+        any = 1;
+        /* Bound: the bytes of the line. */
+        for (uint32_t i = 0; i < len; i++) {
+            if ((s[i] == '.' || s[i] == '!' || s[i] == '?') && (i + 1 == len || s[i + 1] == ' ')) {
+                put(f, s, i + 1);
+                return 1;
+            }
+        }
+        put(f, s, len);
+    }
+    return any;
+}
+
+/* "  -- " and the first sentence of the comment, or nothing without one. */
+static void put_sentence(struct fmt* f, uint32_t lines) {
+    uint32_t mark = f->u->out_len;
+    put_s(f, "  -- ");
+    if (!sentence(f, lines)) {
+        f->u->out_len = mark;
+    }
+}
+
+/* The comment of namespace ns: the free comment at the top of its file, its
+ * lines; 0 when it has no file or says nothing there. */
+static uint32_t ns_comment(const struct unit* u, uint32_t ns) {
+    for (uint32_t i = 0; i < u->file_count; i++) {
+        uint32_t first = u->files[i].entries;
+        if (u->files[i].ns == ns && first != 0 && u->nodes[first].kind == N_FREE
+            && !free_empty(u, first))
+        {
+            return u->nodes[first].a;
+        }
+    }
+    return 0;
+}
+
+/* A rendering continued where u->out ends, in the short form. */
+static void fmt_more(struct fmt* f, struct unit* u) {
+    f->u = u;
+    f->line_start = u->out_len;
+    f->form = FMT_SHORT;
+}
+
+void fmt_start(struct unit* u) {
+    u->out_len = 0;
+    u->out_overflow = 0;
+}
+
+void fmt_text(struct unit* u, const char* s) {
+    struct fmt f;
+    fmt_more(&f, u);
+    put_s(&f, s);
+}
+
+void fmt_head(struct unit* u, uint32_t def, const char* name) {
+    struct fmt f;
+    fmt_more(&f, u);
+    head(&f, def, name);
+}
+
+void fmt_comments(struct unit* u, uint32_t def) {
+    struct fmt f;
+    fmt_more(&f, u);
+    for (uint32_t c = u->nodes[def].d; c != 0; c = u->nodes[c].next) {
+        fmt_comment(&f, c);
+    }
+}
+
+void fmt_list(struct unit* u, uint32_t ns) {
+    struct fmt f;
+    char       name[NS_DEPTH_MAX * (NAME_MAX_BYTES + 1)];
+    int        any = 0;        /* a line was written */
+    int        after_free = 0; /* the entry before was a free comment */
+    fmt_begin(&f, u, FMT_SHORT);
+    for (uint32_t i = 0; i < u->file_count; i++) {
+        if (u->files[i].ns != ns) {
+            continue;
+        }
+        /* Bound: the file's entries, which the parser counted. */
+        for (uint32_t e = u->files[i].entries; e != 0; e = u->nodes[e].next) {
+            if (e == u->files[i].entries && u->nodes[e].kind == N_FREE && free_empty(u, e)) {
+                continue; /* the mark at the top that the namespace has no comment */
+            }
+            if (any && (after_free || u->nodes[e].kind == N_FREE)) {
+                newline(&f, 0); /* an empty line parts a free comment from its neighbours */
+            }
+            after_free = u->nodes[e].kind == N_FREE;
+            any = 1;
+            if (after_free) {
+                for (uint32_t c = u->nodes[e].a; c != 0; c = u->nodes[c].next) {
+                    fmt_comment(&f, c);
+                }
+                continue;
+            }
+            head(&f, e, NULL);
+            put_sentence(&f, u->nodes[e].d);
+            newline(&f, 0);
+        }
+    }
+    int gap = any; /* an empty line is owed before the first namespace */
+    for (uint32_t child = NS_ROOT + 1; child < u->ns_count; child++) {
+        if (u->nss[child].parent != ns) {
+            continue;
+        }
+        if (gap) {
+            newline(&f, 0);
+            gap = 0;
+        }
+        put_s(&f, "namespace ");
+        put_s(&f, ns_str(u, child, name, sizeof name));
+        put_sentence(&f, ns_comment(u, child));
+        newline(&f, 0);
+    }
 }

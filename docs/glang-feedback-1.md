@@ -257,7 +257,7 @@ last column is where the plan already has it.
 
 | | what | gain | where |
 |---|---|---|---|
-| 1 | `list`, `show` with reach, `find` of references, as commands of `lang` on `src/` now, and in AGENTS.md and the MCP instructions as the way to read | most of an agent's reading | source.md 6; L3, but they need no graph |
+| 1 | `list`, `show` with reach, `find` of references, as commands of `lang` on `src/` now, and in AGENTS.md and the MCP instructions as the way to read | most of an agent's reading | built: docs/lang.md 2, "Reading" |
 | 2 | Sessions, `put`, `check`, `commit` and merge over names, on the Mac | several agents in one tree without locks or lost edits | L3, L4 |
 | 3 | Handles in a collection that `select` waits on | a compositor or a server is a loop | docs/m7.md 7 |
 | 4 | `try memcreate`, `try map`, `try clone` | a cell cannot be ended through another's requests | the pool-share work |

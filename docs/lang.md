@@ -324,6 +324,48 @@ namespace it is in; where it is stored says so.
   meant the builtin still means it after someone defines `write` in the
   root. `@` is no character of the language, and a full form is not a
   text to put in a file.
+- **Reading.** Three commands read the tree by name, so that a reader
+  opens no file to learn what a namespace holds, what a definition needs
+  or who uses it. They print listings, which read like the source and
+  are not it: a **head** is a definition on one line without a
+  function's body, a global's value and the `;`, a type and a constant
+  whole, a record's fields on the one line. Where a head stands outside
+  its file, in `show` and `find`, its own name is written in full,
+  `lib.widen`, and every other name in it as its file has it, short from
+  the head's namespace: the `Shape` of `fn lib.widen s Shape` is
+  `lib.Shape`.
+  - `lang list src apps.clicker` prints a namespace: its entries in
+    their order, a definition as its head and, after `--`, the first
+    sentence of its comment, and a free comment, the namespace's own at
+    the top and each heading, as its lines; then the namespaces under
+    it, each `namespace`, its full name and the first sentence of its
+    comment. `lang list src` prints the root's. The empty comment at a
+    file's top, which marks that the namespace has no comment ("A
+    file's form"), is left out, so a listing that begins with a comment
+    does not say whether it is the namespace's or a heading; the line of
+    the namespace in the listing above it does.
+  - `lang show src apps.clicker.rect` prints the definition as its file
+    has it, with its comment, and after it every definition it refers
+    to, in the order first referred to: its comment and its head, its
+    full name standing where its name does. That is what a change to
+    the definition has to know.
+  - `lang find src put` prints every definition whose full name is the
+    name given or ends with it at a word, `apps.clicker.put` and any
+    other namespace's `put`, each as its head with its full name, a
+    variant constructor as `variant lib.Circle of lib.Shape`; and under
+    each, indented, the places that refer to it, a definition and a
+    statement as a diagnostic names them (section 5):
+
+    ```text
+    fn apps.clicker.put ring view byte, n Node, text view byte
+      apps.clicker.main:11
+      apps.clicker.rect:1
+      apps.clicker.line:4
+    ```
+
+    The references are the resolver's, so a name in a comment, a local
+    of the name and another namespace's definition of it are none; a
+    reference to a variant constructor is one to its enum as well.
 - **A text is still a list of definitions.** `lang check file.g` takes
   any number of them as definitions of the root namespace, beside the
   prelude and with no other namespace in sight, and checks each as a

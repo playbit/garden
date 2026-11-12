@@ -218,7 +218,9 @@ parses a space a cell wrote. A note first, after the trial above.
   docs/store.md; the limits of docs/source.md 4.
 - **Built ahead of it:** the check `check` and `commit` run, on a
   directory: `lang check src` (docs/lang.md 2, "The tree's check"),
-  which `make` holds `src/` to in every build.
+  which `make` holds `src/` to in every build; and three of the
+  operations that read, `list`, `show` and `find`, on a directory:
+  `lang list`, `lang show` and `lang find` (docs/lang.md 2, "Reading").
 
 ### L4 Merge
 

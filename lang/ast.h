@@ -212,6 +212,28 @@ void fmt_file(struct unit* u, uint32_t file, enum fmt_form form);
 /* The same for one definition, def its node. */
 void fmt_one(struct unit* u, uint32_t def, enum fmt_form form);
 
+/* Listings, which read like the source and are not it (docs/lang.md 2,
+ * "Reading"; lang/read.c), in the short form.
+ * fmt_list renders the listing of namespace ns into u->out, from its
+ * start: its file's entries in their order, a definition as its head and
+ * the first sentence of its comment on one line, a free comment as its
+ * lines with an empty line around it, but for the empty one at the top,
+ * which only marks that the namespace has no comment; then, after an
+ * empty line, the
+ * namespaces under it, each "namespace", its full name and the first
+ * sentence of its comment. */
+void fmt_list(struct unit* u, uint32_t ns);
+/* The pieces of the other listings, each added where u->out ends:
+ * fmt_start empties it. fmt_text adds s. fmt_head adds the head of the
+ * definition at node def, on one line with no line end: all of it but a
+ * function's body and a global's value, and no ";"; name, when one is
+ * given, stands where its own name does. fmt_comments adds its comment, a
+ * line each. */
+void fmt_start(struct unit* u);
+void fmt_text(struct unit* u, const char* s);
+void fmt_head(struct unit* u, uint32_t def, const char* name);
+void fmt_comments(struct unit* u, uint32_t def);
+
 /* ---- lang/tree.c: the files of a unit --------------------------------- */
 
 /* Reads the text at path as files[0], in the root namespace. */
