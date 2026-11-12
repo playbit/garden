@@ -178,15 +178,15 @@ let tools: [Tool] = [
          properties: ["events": strings("the events, in order"), "file": prop("string", "a script to replay, relative to the repository")],
          required: [], readOnly: false),
     Tool(name: "garden_build",
-         description: "Build one app and nothing else: make _build/apps/<name>.bin from apps/<name>.c, or <name>.g.bin from "
-             + "the program apps.<name>.main in the app language, which is the function main of src/apps/<name>.g and what it "
-             + "reaches in src/, with the whole build's flags and link, in a tenth of a second, touching no "
-             + "instance, nor sv, the initramfs, vzrun or garden: safe while instances run. The result text is make's output, "
-             + "a line per step and the compiler's and the linker's lines when they have any; a build that failed is an "
-             + "error result with them. Then garden_load the image, which is read from _build/apps on the Mac: no reboot. "
-             + "What the image needs of cell/, lib/ or lang/ and changed since it was built is rebuilt first, the store's "
-             + "tests or the compiler and its tests with it, fourteen seconds once for the compiler; every other image waits "
-             + "for the whole build, make.",
+         description: "Build one app and nothing else: tools/build-app.sh, which writes _build/apps/<name>.bin from "
+             + "apps/<name>.c, or <name>.g.bin from the program apps.<name>.main in the app language, which is the function "
+             + "main of src/apps/<name>.g and what it reaches in src/, with the whole build's flags and link, in a tenth "
+             + "to a third of a second, touching no instance, nor sv, the initramfs, vzrun or garden: safe while instances "
+             + "run and beside other builds of an app, of this one too. The result text names the image; a build that failed is an error result "
+             + "with the compiler's and the linker's lines. Then garden_load the image, which is read from _build/apps on "
+             + "the Mac: no reboot. It builds nothing but the image: not the compiler, not the cell runtime. When the "
+             + "Makefile or a source under cell/, lib/ or lang/ changed since the whole build, make, it refuses and says "
+             + "to run make, which is for work on Garden itself and builds every image.",
          properties: ["app": prop("string", "apps/<name>.c, a C source relative to the repository, or apps.<name>.main, a program of src/")],
          required: ["app"], readOnly: false),
     Tool(name: "garden_load",
@@ -368,17 +368,16 @@ struct ToolResult {
 
 // ---- The one-app build -------------------------------------------------------
 
-// make _build/apps/<name>.bin, the one-app build (AGENTS.md section 4), run
-// as a child in the repository with its stdout and stderr on one pipe, in
-// order: a line per step, and the compiler's and the linker's lines when
-// they have any. A build that failed is a Failure whose message is those
+// tools/build-app.sh <app>, the one-app build (AGENTS.md section 4), run as
+// a child in the repository with its stdout and stderr on one pipe, in
+// order. An app is its C source, apps/<name>.c, or a program of the source
+// tree, apps.<name>.main: the script's words, and it is the script that
+// says what is neither. It prints the path of the image it wrote and, when
+// it wrote none, why: what it has to say itself, or the compilers' and the
+// linker's lines. A build that failed is a Failure whose message is those
 // lines, so that they are the tool's error text; one that passed names the
-// image and its size. An app is its C source, apps/<name>.c, or a program
-// of the source tree, apps.<name>.main, whose namespace is the file
-// src/apps/<name>.g (docs/lang.md 2). The source is checked here,
-// since make would only say that it has no rule for the image. GNU make 4 from Homebrew, where
-// linux/build.sh finds it too: the Makefile refuses the 3.81 of macOS.
-let gnuMake = "/opt/homebrew/opt/make/libexec/gnubin/make"
+// image and its size.
+let buildApp = "tools/build-app.sh"
 
 struct BuildResult {
     let lines: [String]
@@ -389,25 +388,9 @@ struct BuildResult {
 }
 
 func build(app: String) throws -> BuildResult {
-    let words = app.split(separator: ".", omittingEmptySubsequences: false)
-    let image: String
-    if words.count == 3 && words[0] == "apps" && words[2] == "main" && !words[1].isEmpty && !app.contains("/") {
-        let file = "src/apps/\(words[1]).g"
-        if !FileManager.default.fileExists(atPath: repo + "/" + file) { throw Failure("\(app): no \(file)") }
-        if !hasMain(repo + "/" + file) { throw Failure("\(app): no line of \(file) begins fn main") }
-        image = "_build/apps/\(words[1]).g.bin"
-    } else {
-        let path = try repoPath(app)
-        let name = String(path.dropFirst("apps/".count))
-        if !path.hasPrefix("apps/") || name.contains("/") || !name.hasSuffix(".c") {
-            throw Failure("\(app): not apps/<name>.c or a program, apps.<name>.main")
-        }
-        if !FileManager.default.fileExists(atPath: repo + "/" + path) { throw Failure("\(path): no such file") }
-        image = "_build/apps/" + String(name.dropLast(2)) + ".bin"
-    }
     let p = Process()
-    p.executableURL = URL(fileURLWithPath: gnuMake)
-    p.arguments = ["--no-print-directory", image]
+    p.executableURL = URL(fileURLWithPath: "/bin/sh")
+    p.arguments = [buildApp, try repoPath(app)]
     p.currentDirectoryURL = URL(fileURLWithPath: repo)
     let pipe = Pipe()
     p.standardInput = FileHandle.nullDevice
@@ -419,18 +402,19 @@ func build(app: String) throws -> BuildResult {
     // third again of the build (docs/measurements/m6-step-5-one-app-build.md).
     let ended = DispatchSemaphore(value: 0)
     p.terminationHandler = { _ in ended.signal() }
-    do { try p.run() } catch { throw Failure("cannot run \(gnuMake) (brew install make): \(error)") }
+    do { try p.run() } catch { throw Failure("cannot run /bin/sh \(buildApp): \(error)") }
     let output = pipe.fileHandleForReading.readDataToEndOfFile()
     ended.wait()
     let ms = (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
     let lines = String(decoding: output, as: UTF8.self).split(separator: "\n").map(String.init)
     if p.terminationStatus != 0 {
-        throw Failure((["make \(image) exited \(p.terminationStatus):"] + lines).joined(separator: "\n"))
+        throw Failure((["\(buildApp) \(app) exited \(p.terminationStatus):"] + lines).joined(separator: "\n"))
     }
-    guard let bytes = (try? FileManager.default.attributesOfItem(atPath: repo + "/" + image))?[.size] as? Int else {
-        throw Failure("make \(image) exited 0 and there is no \(image)")
+    guard let image = lines.last,
+          let bytes = (try? FileManager.default.attributesOfItem(atPath: repo + "/" + image))?[.size] as? Int else {
+        throw Failure((["\(buildApp) \(app) exited 0 and its last line names no image:"] + lines).joined(separator: "\n"))
     }
-    return BuildResult(lines: lines, image: image, bytes: bytes, ms: ms)
+    return BuildResult(lines: Array(lines.dropLast()), image: image, bytes: bytes, ms: ms)
 }
 
 func cellJSON(_ c: CellInfo) -> [String: Any] {
@@ -873,9 +857,10 @@ let instructions = "Garden is an operating system in which every app is a hardwa
     + "heading for the definitions that follow, and "
     + "the namespace's, which says what the app is, is the one at the top of the file), and a name found in "
     + "its own namespace, then the enclosing ones, else written qualified, apps.other.name (docs/lang.md 2; "
-    + "src/apps/clicker.g is a compositor client to start from). Its program is apps.<name>.main. Then garden_build that program (the "
-    + "make of that one image, a tenth of a second, safe while instances run; the whole build, make, is for a change "
-    + "outside src/ and apps/), garden_load its image, _build/apps/<name>.g.bin, as a client, drive it with garden_input, read what "
+    + "src/apps/clicker.g is a compositor client to start from). Its program is apps.<name>.main. Then garden_build that program ("
+    + "tools/build-app.sh for that one image, a tenth to a third of a second, safe while instances run and beside "
+    + "other builds of an app; the whole build, make, is for a change to Garden itself, outside src/ and apps/, and never for "
+    + "one app), garden_load its image, _build/apps/<name>.g.bin, as a client, drive it with garden_input, read what "
     + "is on screen with garden_tree, which says what is there and where and is the first thing to read; look at it with "
     + "garden_screenshot only when how it looks is the question, and take garden_pixels, a small rectangle as text, only for "
     + "exact pixels that neither the tree nor a picture gives; what runs with garden_cells, its printed lines with "

@@ -166,8 +166,8 @@ parses a space a cell wrote. A note first, after the trial above.
   written; the new
   refusal (a namespace and a definition of one name); the short and
   the full renderers. `apps/*.g` move to `src/apps/<name>.g`, the
-  prelude to `src/prelude.g`. `make` and its one-app form build from there to the
-  image names they have today. `garden_build` and the server's
+  prelude to `src/prelude.g`. The whole build and the one-app build make the
+  image names they have today from there. `garden_build` and the server's
   instructions name programs.
 - **Observable:** every `.g` app of AGENTS.md 4 prints what it prints
   today; `apps/clicker`'s frames hash the same; `lang fmt` of the tree
@@ -290,7 +290,8 @@ High blast radius of a new kind: a cell reaches a program on the Mac. A
 note first, after the trial above.
 
 - **Builds:** the build port in `vzrun` and its service, which runs the
-  C compiler with what `make` wrote for it; `sv` finding the port
+  C compiler with what `make` wrote for it, `_build/app.env`, the record
+  `tools/build-app.sh` builds one app with on the Mac; `sv` finding the port
   and init handing its Channel to the source cell alone; `build` in the
   source cell; the toolchain id; the image and its list of started
   programs into the cache; init asking for a build on a miss.

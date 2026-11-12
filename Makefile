@@ -3,12 +3,10 @@
 #   make                         the whole build: the formatter over the
 #                                sources, then `make build`
 #   make build                   whatever below is out of date
-#   make _build/apps/<name>.bin  one image, from apps/<name>.c, or
-#                                <name>.g.bin from the program
-#                                apps.<name>.main of src/, and nothing it
-#                                does not need: for the app an agent just
-#                                wrote, beside a running instance (AGENTS.md
-#                                section 4)
+#
+# For Garden itself. One app's image, from its source, is tools/build-app.sh's
+# (AGENTS.md section 4), which runs none of this and builds with what the
+# whole build wrote for it in _build/app.env.
 #
 #   _build/sv                host supervisor, a static aarch64 Linux binary
 #                            (_build/ because sv/ is the source directory)
@@ -31,6 +29,13 @@
 # built is not rebuilt, and nothing says so. Refused, then.
 ifneq ($(filter 3.%,$(MAKE_VERSION)),)
 $(error Makefile: this is GNU make $(MAKE_VERSION), which misses an edit made in the second of a build: use GNU make 4 or later (brew install make, then gmake, or put /opt/homebrew/opt/make/libexec/gnubin first in PATH))
+endif
+# An image is not a goal. The rules that make one are the whole build's,
+# with the compiler's tests before them, and several makes of an image at
+# once run those tests in one directory, where they fail each other.
+# tools/build-app.sh is the one way to build one app. Refused, then.
+ifneq ($(filter _build/apps/%,$(MAKECMDGOALS)),)
+$(error Makefile: an app's image is not a goal: tools/build-app.sh builds one app, from apps/<name>.c or apps.<name>.main, and make with no goal builds everything (AGENTS.md section 4))
 endif
 
 .DEFAULT_GOAL := all
@@ -101,8 +106,8 @@ endef
 # rewrote after its C was made, by a build that formats nothing, has lang
 # run again by the next build, which finds the same C. Run when clang-format
 # is there and the source is managed by git (.git as any file, not just a
-# directory, to support worktrees). A build of anything less than
-# everything formats nothing: FORMAT_G is empty in it.
+# directory, to support worktrees). `make build` formats nothing: FORMAT_G
+# is empty in it.
 FORMAT := [ -e .git ] && command -v clang-format >/dev/null
 
 .PHONY: all build format-g clean
@@ -134,7 +139,7 @@ _build/lang: $(sort $(wildcard lang/*.c)) lib/sha256.c $(wildcard lang/*.h) lib/
 _build/lang.ok: _build/lang lang/test.sh $(shell find lang/test \( -type f -o -type d \) -not -path '*[ %]*') $(wildcard src/prelude.g) \
     docs/lang.md docs/lang_research.md $(wildcard cell/*.h lib/*.h) Makefile | $(FORMAT_G)
 	@echo "test _build/lang"
-	@CELL_CC="$(CC) $(CELL_FLAGS)" lang/test.sh
+	@CELL_CC="$(APP_CC)" lang/test.sh
 	@touch $@
 
 # ---- the key-value store's tests -----------------------------------------
@@ -192,11 +197,36 @@ $(CELL_LIB_OBJS): _build/obj/cell-lib/%.o: lib/%.c Makefile
 C_APPS := $(patsubst apps/%.c,%,$(sort $(wildcard apps/*.c)))
 # A file with no main is a namespace the apps share and no app. The main
 # is found by its text, "fn main" beginning a line, however it is spaced:
-# this list is made before the formatter has run, and the one-app build
-# runs no formatter.
+# this list is made before the formatter has run.
 G_APPS := $(patsubst src/apps/%.g,%.g,$(sort $(shell grep -lE '^[[:space:]]*fn[[:space:]]+main([^A-Za-z0-9_]|$$)' src/apps/*.g 2> /dev/null)))
 APPS := $(C_APPS) $(G_APPS)
 APP_BINS := $(APPS:%=_build/apps/%.bin)
+
+# What an image is made with, each a variable that the rules below use and
+# that tools/build-app.sh reads from the record further down, so that the
+# two build one image: the compiler of the app language and the root of the
+# source tree it is given; the C compiler with an app's flags, which is
+# `compile` with CELL_FLAGS; the link up to the objects, the runtime's
+# first and the app's last; the two tools after the link; and where _start
+# must be, the first byte of the image (docs/project.md: entry =
+# CELL_RAM_IPA).
+APP_LANG := _build/lang
+APP_SRC := src
+APP_CC := $(CC) $(CELL_FLAGS)
+APP_LD := $(CC) $(CELL_TARGET) -nostdlib -fuse-ld=lld -T cell/cell.ld
+APP_OBJS := $(CELL_OBJS)
+APP_NM := $(NM)
+APP_OBJCOPY := $(OBJCOPY)
+APP_START := 0000000040000000
+# What the script refuses to run after a change of: this file, the sources
+# of the runtime and the compiler, and what the compiler's tests read
+# beside them (_build/lang.ok).
+APP_WATCH := Makefile cell lib lang src/prelude.g docs/lang.md docs/lang_research.md
+APP_RECORD := APP_LANG APP_SRC APP_CC APP_LD APP_OBJS APP_NM APP_OBJCOPY APP_START APP_WATCH
+# When this make began, for the record to say: a source saved while the
+# build runs, after its object was made, is older than the record and
+# newer than this.
+APP_BEGAN := $(shell mkdir -p _build && touch _build/app.began)
 
 $(C_APPS:%=_build/obj/apps/%.o): _build/obj/apps/%.o: apps/%.c Makefile
 	$(call compile,$(CELL_FLAGS))
@@ -215,10 +245,10 @@ $(C_APPS:%=_build/obj/apps/%.o): _build/obj/apps/%.o: apps/%.c Makefile
 # changes with each.
 SRC_TREE := $(shell find src \( -type f -o -type d \) -not -path '*[ %]*')
 
-$(G_APPS:%=_build/obj/apps/%.c.stamp): _build/obj/apps/%.g.c.stamp: $(SRC_TREE) _build/lang | _build/lang.ok $(FORMAT_G)
+$(G_APPS:%=_build/obj/apps/%.c.stamp): _build/obj/apps/%.g.c.stamp: $(SRC_TREE) $(APP_LANG) | _build/lang.ok $(FORMAT_G)
 	@echo "lang apps.$*.main"
 	@mkdir -p $(@D)
-	@_build/lang build src apps.$*.main > $(@:.stamp=.tmp)
+	@$(APP_LANG) build $(APP_SRC) apps.$*.main > $(@:.stamp=.tmp)
 	@if cmp -s $(@:.stamp=.tmp) $(@:.stamp=); then rm $(@:.stamp=.tmp); else mv $(@:.stamp=.tmp) $(@:.stamp=); fi
 	@touch $@
 
@@ -227,21 +257,41 @@ $(G_APPS:%=_build/obj/apps/%.c): %: %.stamp ;
 $(G_APPS:%=_build/obj/apps/%.o): _build/obj/apps/%.o: _build/obj/apps/%.c Makefile
 	$(call compile,$(CELL_FLAGS))
 
-# _start must be the first byte of the image (docs/project.md: entry = CELL_RAM_IPA).
-$(APPS:%=_build/elf_app/%.elf): _build/elf_app/%.elf: _build/obj/apps/%.o $(CELL_OBJS) cell/cell.ld | $(LIB_TESTS_OK)
+$(APPS:%=_build/elf_app/%.elf): _build/elf_app/%.elf: _build/obj/apps/%.o $(APP_OBJS) cell/cell.ld | $(LIB_TESTS_OK)
 	@echo "link $@"
 	@mkdir -p $(@D)
-	@$(CC) $(CELL_TARGET) -nostdlib -fuse-ld=lld -T cell/cell.ld $(CELL_OBJS) $< -o $@
-	@start="$$($(NM) $@ | awk '$$3 == "_start" { print $$1 }')"; \
-	if [ "$$start" != "0000000040000000" ]; then \
-	  echo "Makefile: $@: _start is at 0x$$start, not 0x40000000" >&2; \
+	@$(APP_LD) $(APP_OBJS) $< -o $@
+	@start="$$($(APP_NM) $@ | awk '$$3 == "_start" { print $$1 }')"; \
+	if [ "$$start" != "$(APP_START)" ]; then \
+	  echo "Makefile: $@: _start is at 0x$$start, not 0x$(APP_START)" >&2; \
 	  exit 1; \
 	fi
 
 $(APP_BINS): _build/apps/%.bin: _build/elf_app/%.elf
 	@echo "objcopy $@"
 	@mkdir -p $(@D)
-	@$(OBJCOPY) -O binary $< $@
+	@$(APP_OBJCOPY) -O binary $< $@
+
+# The record tools/build-app.sh builds one app with: the variables above as
+# a shell's assignments, so that no flag is written in the script. Every
+# build writes it, after the compiler and its tests, the store's tests and
+# the runtime's objects: it is newer than all of them exactly when a whole
+# build got that far, and beside it _build/app.since has the time that
+# build began, which every source it built from is older than. The script
+# refuses to run when either does not hold: a flag changed here or a
+# source of the runtime edited, also while the build ran, and no make
+# since. Phony,
+# because what it says can change with no prerequisite's time, when a file
+# leaves cell/, and so that a make always cures the script's refusal. No
+# value holds a quote.
+.PHONY: _build/app.env
+_build/app.env: $(APP_LANG) _build/lang.ok $(LIB_TESTS_OK) $(APP_OBJS)
+	@{ \
+	  echo "# $@: what tools/build-app.sh builds an app with. Written by make: the Makefile is the source."; \
+	  $(foreach v,$(APP_RECORD),echo "$(v)='$($(v))'";) \
+	} > $@.tmp
+	@cp -p _build/app.began _build/app.since
+	@mv $@.tmp $@
 
 # ---- sv ------------------------------------------------------------------
 # sv takes from lib/ what it uses: the content address. The store's
@@ -275,7 +325,7 @@ _build/sv: $(SV_OBJS)
 
 -include $(patsubst %.o,%.d,$(CELL_OBJS) $(SV_OBJS) $(APPS:%=_build/obj/apps/%.o))
 
-build: _build/lang.ok $(LIB_TESTS_OK) $(APP_BINS) _build/sv
+build: _build/lang.ok $(LIB_TESTS_OK) _build/app.env $(APP_BINS) _build/sv
 
 # ---- the Garden image: initramfs and the VZ runner (macOS only) ------------
 ifeq ($(MACOS),)

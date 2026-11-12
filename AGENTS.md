@@ -62,10 +62,10 @@ lib/                  code built into more than one program: lib/sha256.c,
                       the cell runtime; lib/kv.c, the key-value store
                       (docs/kv.md), into the cell runtime and the Mac test
                       lib/test/kv_test.c, which the Makefile runs
-Makefile              builds everything, nothing else does
+Makefile              builds everything; nothing else builds Garden itself
 docs/                 maintained documentation and measurements
 tools/                scripts and procedures; tools/agent-code-review.md is how a
-                      change is reviewed
+                      change is reviewed, tools/build-app.sh builds one app
 deps/dawn/            the Dawn package vzrun links: build.sh makes one, from
                       Dawn at a pin and the patches beside it, package names
                       the one make fetches (docs/m7.md 2)
@@ -316,27 +316,51 @@ anywhere: no packages, no init system, no shell inside the image.
   every object lists the headers it read and the `Makefile` itself, so a
   build after no change runs the formatter and nothing else, and
   `make -j` is safe. `make build` is the same without the formatter.
-  `make _build/apps/<name>.bin` (`<name>.g.bin` for the program
-  `apps.<name>.main` of `src/`)
-  builds that one image and nothing it does not need, by the whole
-  build's rules: a tenth of a second where the whole build takes tens,
-  touching neither `sv`, the initramfs, `vzrun`, `garden`, the kernel
-  nor the store, so it is safe beside a running instance or a serving
-  `garden mcp`. An image with no source is an error. What the image
-  needs of `cell/`, `lib/` or `lang/` and changed since it was built is
-  rebuilt first, the store's tests or the compiler and its tests with
-  it, fourteen seconds once for the compiler; the other images wait for
-  the whole build. An image in the language is made from the whole of
-  `src/`, since a file added anywhere between a name and the root can
-  change what the name means: a change under `src/` runs `lang` for the
-  image, and the C compiler and the linker when its C changed; and a
-  file under `src/` that does not parse fails the build of every image
-  in the language until it is mended. The
+  `make` is for Garden itself, for the people and agents who work on
+  it: an image is not a goal of it, and it refuses one, naming the
+  script.
+- **Build one app:** `tools/build-app.sh <app>`, the app its C source,
+  `apps/<name>.c`, or its program as `lang` names it,
+  `apps.<name>.main`: `tools/build-app.sh apps/hello.c` writes
+  `_build/apps/hello.bin`, `tools/build-app.sh apps.hello.main` writes
+  `_build/apps/hello.g.bin`, and each prints the image's path. It runs
+  that image's steps of the whole build and nothing else: for a program
+  `_build/lang build src apps.<name>.main`, then the C compiler, the
+  link with the runtime's objects and `cell/cell.ld`, and
+  `llvm-objcopy`, in a tenth to a third of a second
+  (docs/measurements/build-app.md) where the whole build takes tens.
+  The image is byte for byte the one `make` builds, because what it is
+  built with, the two compilers, the root of the source tree, the flags,
+  the runtime's objects and the link, is read from `_build/app.env`,
+  which every `make` writes from the `Makefile`'s own variables: no flag
+  is in the script. The steps write to a directory of the run's own and
+  the image is renamed into place, so any number of them run at once,
+  for one app too, beside a running instance or a serving `garden
+  mcp`. It builds neither `lang` nor the runtime nor `sv`, runs
+  no test and no formatter, and keeps nothing between runs but this:
+  it removes the executable the whole build linked that image from, so
+  that the next `make` makes the image again and does not take the
+  script's for its own. It fails at once, saying what and to run
+  `make`, when the record, `_build/lang` or an object of the runtime is
+  missing, and when the `Makefile`, anything under `cell/`, `lib/` or
+  `lang/`, a file that left them among it, `src/prelude.g` or the
+  language's two documents, whose examples are the compiler's tests,
+  changed since the whole build that wrote the record began: a change
+  there is a change to Garden, and needs `make`, whose tests gate
+  every app and which builds every other image too. `make
+  _build/app.env` is the least that cures a refusal: the compiler, the
+  runtime, their tests and the record, and no app, for when another
+  app's source keeps the whole build from finishing. A program is
+  made from the whole of `src/`, since a file added anywhere between a
+  name and the root can change what the name means, so a file under
+  `src/` that does not parse fails the build of every image in the
+  language until it is mended; in the whole build a change under `src/`
+  runs `lang` for every program, and the C compiler and the linker for
+  those whose C changed. The
   image is what a run reads: `garden load` and the boot of an image on
   the share both take `_build/apps/<name>.bin` from the Mac, so no
-  reboot and no initramfs follow a per-app build; the initramfs holds
-  the images only for the shipped form without a share. The formatter
-  is the whole build's.
+  reboot and no initramfs follow the build of one app; the initramfs
+  holds the images only for the shipped form without a share.
 - **Run:** `./run.sh _build/apps/hello.bin` on the Mac, after `make`.
   Several images run as several cells: `./run.sh _build/apps/hello.bin
   _build/apps/wait.bin`. The other tests: `apps/fault` (a fault record, the
@@ -607,10 +631,11 @@ anywhere: no packages, no init system, no shell inside the image.
   their own), `garden_stage`, `garden_roots`, `garden_try`,
   `garden_activate`, `garden_good`, `garden_apps`
   (every app's source, its header's first sentence and its image),
-  `garden_build` (the per-app build above, `app` the C source or the
-  program, `apps.<name>.main`, the
-  compiler's output as the result and `isError` when it failed, so that
-  an agent builds the app it wrote and loads it without the full build),
+  `garden_build` (`tools/build-app.sh` above, `app` the C source or the
+  program, `apps.<name>.main`, the image's name and size as the result,
+  and the script's or the compiler's lines with `isError` when it failed,
+  so that an agent builds the app it wrote and loads it without the
+  whole build),
   `garden_load`, `garden_push`, `garden_start`, `garden_images`,
   `garden_pin`, `garden_unpin`, `garden_collect`, `garden_input`,
   `garden_tree` (what is on screen as records, the first to read),

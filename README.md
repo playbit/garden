@@ -13,6 +13,7 @@ gmake
 ./run.sh _build/apps/hello.bin
 ```
 
+- Build one app after that, in a fraction of a second, with `tools/build-app.sh apps/hello.c` or, for a program in the app language, `tools/build-app.sh apps.hello.main`; `gmake` is for Garden itself
 - Run work-in-progress GUI compositor with `./run.sh compositor=0 display=800x600 _build/apps/compositor.bin _build/apps/rects.bin` (`compositor=0` means "give cell #0 the capability to control displays")
 - Run display framebuffer test with `./run.sh compositor=0 display=800x600 _build/apps/framebuffer.bin`
 
