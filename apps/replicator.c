@@ -14,8 +14,19 @@
 #include "cell/cell.h"
 
 #define KVR_STORES_MAX 64
-#define KVR_VERSION    1
-#define SAY(s)         cell_write(s, sizeof s - 1)
+/* The owners at once: the cells whose sync Channels the replicator holds,
+ * each found by its cell's index, which is a key and no place (owner_of).
+ * As many as the stores it follows: an owner is there for a pull into a
+ * store its cell holds, and a cell has one default store. With the
+ * watches they leave half of the replicator's capability table free. An
+ * OWNER past them is refused with a line (owner_add). */
+#define KVR_OWNERS_MAX 64
+_Static_assert(
+    KVR_STORES_MAX + KVR_OWNERS_MAX + SYS_CQ_ENTRIES + 16 < SYS_CAP_SLOTS,
+    "the watches and the owners' Channels leave room for the queue's capabilities and the "
+    "replicator's own");
+#define KVR_VERSION 1
+#define SAY(s)      cell_write(s, sizeof s - 1)
 #define EXPECT(cond, what) \
     do {                   \
         if (!(cond)) {     \
@@ -78,18 +89,23 @@ static uint8_t           inspect_buf[KVR_STORES_MAX * 4 * sizeof(struct sys_insp
 /* The owner path (docs/kvr.md 5): each cell's sync Channel from its OWNER
  * message, the Memory object the batches ride in, and the pull going
  * through a cell's runtime. */
-static int64_t  owners[SYS_CELLS_MAX];
-static int      owner_hello[SYS_CELLS_MAX];
-static int64_t  batch_handle;
-static uint8_t* batch;
-static uint32_t batch_count;
-static uint64_t batch_bytes;
-static int      owner_path;    /* the pull in progress goes through an owner */
-static uint32_t owner_cell;    /* which */
-static int      waiting_ack;   /* an APPLY is out */
-static int      leaf_waiting;  /* a leaf the batch had no room for waits in the engine */
-static int64_t  owner_applied; /* the ACKs' count over the pull */
-static uint64_t session_t0;    /* the pull's OPEN, in ticks */
+struct owner {
+    uint32_t used;
+    uint32_t cell;    /* its index, as init's OWNER and EXITED name it */
+    int64_t  channel; /* the replicator's end of its sync Channel */
+    int      hello;   /* SYNC_HELLO went out on it */
+};
+static struct owner owners[KVR_OWNERS_MAX];
+static int64_t      batch_handle;
+static uint8_t*     batch;
+static uint32_t     batch_count;
+static uint64_t     batch_bytes;
+static int          owner_path;    /* the pull in progress goes through an owner */
+static uint32_t     owner_cell;    /* which */
+static int          waiting_ack;   /* an APPLY is out */
+static int          leaf_waiting;  /* a leaf the batch had no room for waits in the engine */
+static int64_t      owner_applied; /* the ACKs' count over the pull */
+static uint64_t     session_t0;    /* the pull's OPEN, in ticks */
 
 static _Noreturn void fail(const char* what) {
     SAY("replicator: FAILED: ");
@@ -314,8 +330,47 @@ static void scan(void) {
     }
 }
 
+/* The owner that is the cell of that index, or NULL. */
+static struct owner* owner_of(uint32_t cell) {
+    for (uint32_t i = 0; i < KVR_OWNERS_MAX; i++) {
+        if (owners[i].used && owners[i].cell == cell) {
+            return &owners[i];
+        }
+    }
+    return NULL;
+}
+
+/* An OWNER: the cell's sync Channel kept under its index, in place of one
+ * still held under it. With the table full the cell is no owner: the
+ * Channel is dropped, and its stores are pulled once it has ended, as
+ * those of any holder without a sync Channel (store_holder's -2). */
+static void owner_add(uint32_t cell, int64_t channel) {
+    struct owner* o = owner_of(cell);
+    if (o != NULL) {
+        EXPECT(cell_cap_drop(o->channel) == 0, "the old owner's Channel drops");
+    }
+    for (uint32_t i = 0; o == NULL && i < KVR_OWNERS_MAX; i++) {
+        if (!owners[i].used) {
+            o = &owners[i];
+        }
+    }
+    if (o == NULL) {
+        SAY("replicator: cell ");
+        put_u64(cell);
+        SAY(": the table of owners is full; its stores are pulled when it has ended\n");
+        EXPECT(cell_cap_drop(channel) == 0, "a refused owner's Channel drops");
+        return;
+    }
+    o->used = 1;
+    o->cell = cell;
+    o->channel = channel;
+    o->hello = 0;
+}
+
 /* The live cell other than this one that holds the store, by INSPECT's
- * open_by: its index, -1 for none, -2 for one without a sync Channel. */
+ * open_by: its index, -1 for none, -2 for one without a sync Channel.
+ * open_by is a bit per cell index, so it says nothing of an index past
+ * its 64 bits: the inspector's record, as it is today. */
 static int64_t store_holder(const uint64_t id[2]) {
     int64_t n = hcall(
         SYS_OP_INSPECT,
@@ -330,9 +385,12 @@ static int64_t store_holder(const uint64_t id[2]) {
         struct sys_inspect_space r;
         memcpy(&r, inspect_buf + (uint64_t)i * sizeof r, sizeof r);
         if (r.id[0] == id[0] && r.id[1] == id[1]) {
-            uint64_t bits = r.open_by & ~(SYS_U64(1) << self_index);
-            for (uint32_t k = 0; k < SYS_CELLS_MAX; k++) {
-                if ((bits & (SYS_U64(1) << k)) != 0 && owners[k] != 0) {
+            uint64_t bits = r.open_by;
+            if (self_index < 64) {
+                bits &= ~(SYS_U64(1) << self_index);
+            }
+            for (uint32_t k = 0; k < 64; k++) { /* Bound: open_by's bits */
+                if ((bits & (SYS_U64(1) << k)) != 0 && owner_of(k) != NULL) {
                     return (int64_t)k;
                 }
             }
@@ -345,7 +403,7 @@ static int64_t store_holder(const uint64_t id[2]) {
 /* ---- The owner path (docs/kvr.md 5) ----------------------------------------- */
 
 /* SYNC_HELLO to the cell: the Memory object the batches ride in, READ. */
-static void owner_say_hello(uint32_t k) {
+static void owner_say_hello(struct owner* o) {
     if (batch == NULL) {
         batch_handle = cell_mem_create(SYNC_BATCH_SIZE);
         EXPECT(batch_handle > 0, "the batch object");
@@ -357,8 +415,8 @@ static void owner_say_hello(uint32_t k) {
     m.kind = SYNC_HELLO;
     int64_t ro = cell_cap_clone(batch_handle, SYS_RIGHT_READ); /* moves with the message */
     EXPECT(ro > 0, "a READ clone of the batch object");
-    EXPECT(cell_msg_send(owners[k], &m, sizeof m, &ro, 1, 0) == 0, "HELLO to the owner");
-    owner_hello[k] = 1;
+    EXPECT(cell_msg_send(o->channel, &m, sizeof m, &ro, 1, 0) == 0, "HELLO to the owner");
+    o->hello = 1;
 }
 
 /* The engine's leaf into the batch: 1, or 0 when the batch has no room. */
@@ -385,7 +443,10 @@ static void batch_send(void) {
     m.kind = SYNC_APPLY;
     m.count = batch_count;
     m.bytes = batch_bytes;
-    EXPECT(cell_msg_send(owners[owner_cell], &m, sizeof m, NULL, 0, 0) == 0, "APPLY to the owner");
+    const struct owner* o = owner_of(owner_cell); /* NULL when it ended during the pull */
+    EXPECT(
+        o != NULL && cell_msg_send(o->channel, &m, sizeof m, NULL, 0, 0) == 0,
+        "APPLY to the owner");
     waiting_ack = 1;
 }
 
@@ -528,8 +589,9 @@ static void pull_start(void) {
         owner_applied = 0;
         waiting_ack = 0;
         leaf_waiting = 0;
-        if (!owner_hello[owner_cell]) {
-            owner_say_hello(owner_cell);
+        struct owner* o = owner_of(owner_cell); /* NULL when it ended since the OPEN */
+        if (o != NULL && !o->hello) {
+            owner_say_hello(o);
         }
         pulling = 1;
         flush_engine();
@@ -828,12 +890,8 @@ static void boot_message(const struct sys_event* e) {
             break;
         case SYS_BOOT_SYSTEM: system_ = (int64_t)e->caps[0]; break;
         case SYS_BOOT_OWNER:
-            EXPECT(m.cell < SYS_CELLS_MAX && e->ncaps != 0, "an OWNER with its Channel");
-            if (owners[m.cell] != 0) {
-                EXPECT(cell_cap_drop(owners[m.cell]) == 0, "the old owner's Channel drops");
-            }
-            owners[m.cell] = (int64_t)e->caps[0];
-            owner_hello[m.cell] = 0;
+            EXPECT(e->ncaps != 0, "an OWNER with its Channel");
+            owner_add(m.cell, (int64_t)e->caps[0]);
             if (system_ != 0) {
                 scan(); /* its stores may be new */
             }
@@ -842,13 +900,14 @@ static void boot_message(const struct sys_event* e) {
             }
             round_maybe();
             return;
-        case SYS_BOOT_EXITED:
+        case SYS_BOOT_EXITED: {
             SAY("replicator: cell ");
             put_u64(m.cell);
             SAY(" ended; its stores may be pulled now\n");
-            if (m.cell < SYS_CELLS_MAX && owners[m.cell] != 0) {
-                EXPECT(cell_cap_drop(owners[m.cell]) == 0, "the owner's Channel drops");
-                owners[m.cell] = 0;
+            struct owner* o = owner_of(m.cell); /* NULL: a cell that was no owner */
+            if (o != NULL) {
+                EXPECT(cell_cap_drop(o->channel) == 0, "the owner's Channel drops");
+                memset(o, 0, sizeof *o);
             }
             if (system_ != 0) {
                 scan();
@@ -856,6 +915,7 @@ static void boot_message(const struct sys_event* e) {
             round_wanted = 1;
             round_maybe();
             return;
+        }
         default: fail("a boot message the replicator does not expect");
     }
     if (peer != 0 && system_ != 0 && !said_hello) {
@@ -922,12 +982,14 @@ void cell_main(const struct sys_boot_info* boot) {
         } else if (e->kind == SYS_EVENT_REVISION) {
             revision(e);
         } else if (e->kind == SYS_EVENT_MESSAGE) {
-            uint32_t k = 0;
-            while (k < SYS_CELLS_MAX && (owners[k] == 0 || (int64_t)e->endpoint != owners[k])) {
-                k++;
+            uint32_t i = 0;
+            while (i < KVR_OWNERS_MAX
+                   && (!owners[i].used || (int64_t)e->endpoint != owners[i].channel))
+            {
+                i++;
             }
-            EXPECT(k < SYS_CELLS_MAX, "a message on an endpoint the replicator does not hold");
-            owner_message(k, e);
+            EXPECT(i < KVR_OWNERS_MAX, "a message on an endpoint the replicator does not hold");
+            owner_message(owners[i].cell, e);
         }
         cell_event_done();
     }

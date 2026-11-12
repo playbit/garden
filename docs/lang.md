@@ -1143,8 +1143,8 @@ fn worker work rchan int, done wchan int = {
   inert. Nothing tells a parent that a cell ended but what the cell
   held: a channel whose last `wchan` was the cell's closes with it, which
   ends the parent's `for` over it. A `spawn` that `sv` refuses ends the
-  cell with a message naming `sv`'s limits, `SYS_CELLS_MAX` cells live
-  and `SYS_OBJECTS_SHARE` objects a slot, since `spawn` gives a cell and
+  cell with a message naming `sv`'s limits, no free cell slot and
+  `SYS_OBJECTS_SHARE` objects a slot, since `spawn` gives a cell and
   has no `None`.
 - **The scheduler** is runtime code generated per program that uses
   concurrency: a run queue of frame indices, first in first out, each

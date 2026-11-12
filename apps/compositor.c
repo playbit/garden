@@ -1567,10 +1567,17 @@ static void boot_message(const struct sys_event* e) {
                     break;
                 }
             }
+            if (c == NULL && seen == SCENE_CLIENTS_MAX) {
+                /* Every tile has a live client (cell/scene.h): this one is
+                 * refused and its Channel dropped, which it sees as closed.
+                 * The GONE that follows its end finds no client. */
+                SAY("compositor: client cell ");
+                put_u64(m.cell);
+                SAY(" refused: every tile has a client\n");
+                drop_caps(e, 0);
+                return;
+            }
             if (c == NULL) {
-                if (seen >= SCENE_CLIENTS_MAX) {
-                    fail("a client with no slot");
-                }
                 c = &clients[seen++]; /* slots in order of appearance: the tiles */
             }
             memset(c, 0, sizeof *c);

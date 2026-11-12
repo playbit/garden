@@ -36,7 +36,8 @@
                        /* as at boot; it pins nothing. The cell's index; SYS_E_INVALID */
                        /* for a system cell's name or one with '#', KV_E_CORRUPT for an */
                        /* entry whose bytes are not the hash's (deleted), SYS_E_FULL with */
-                       /* no slot or every image object in use */
+                       /* no slot, every image object in use, or as many cells of init's */
+                       /* running as its table holds (apps/init.c, INIT_CELLS_MAX) */
 #define INIT_STOP 2    /* CELL_STOP of cell, unless it is the compositor, the gateway or */
                        /* the replicator: SYS_E_INVALID */
 #define INIT_HALT 3    /* HALT: the run ends */

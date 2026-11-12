@@ -257,9 +257,12 @@ struct gpu_gone {
                               /* stream is over, and the others go on                  */
 #define GPU_GONE_NO_STREAM 4  /* a GPU_WIRE for a stream that is not open              */
 
-/* The streams vzrun serves at once, and the clients a gpu cell has: a
- * client is a cell, and there are no more cells than this (SYS_CELLS_MAX,
- * which apps/gpu.c checks). */
+/* The streams vzrun serves at once, and the clients a gpu cell has over a
+ * run: a client has a place in the gpu cell's table, whatever its cell's
+ * index is, its stream is the place plus one, and a place is used once
+ * (apps/gpu.c). 8: a stream is a wire server of Dawn's in vzrun and two
+ * queues of GPU_QUEUE that the gpu cell makes, so eight are 32 MiB, half
+ * of what a slot's cells may hold of sv's Memory pool (SYS_MEMORY_SHARE). */
 #define GPU_STREAMS_MAX 8u
 
 /* What sv writes on the GPU port before any other byte: where the ring's

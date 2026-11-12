@@ -451,6 +451,9 @@ void cell_main(const struct sys_boot_info* boot) {
     struct gpu_open open = { .instance_id = 1, .surface_id = 1 };
     gpu = (int64_t)boot->boot_cap;
     int64_t r = gpu == 0 ? -1 : cell_msg_send(gpu, &ask, sizeof ask, NULL, 0, 0);
+    if (r == SYS_E_CLOSED) {
+        fail("the GPU's cell closed this cell's Channel: it refused the client, or has ended");
+    }
     if (r < 0) {
         fail("no Channel to the GPU's cell: run beside apps/gpu, with gpu=<its cell>");
     }

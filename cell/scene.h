@@ -25,11 +25,19 @@
 
 /* ---- The limits, each with its reason ----------------------------------- */
 
-#define SCENE_CLIENTS_MAX  (SYS_CELLS_MAX - 1) /* every cell but the compositor */
-#define SCENE_NODE_MAX     4096                /* per client: a screen of text is a few hundred */
-#define SCENE_TEXT_MAX     256                 /* a line, not a paragraph */
-#define SCENE_DEPTH_MAX    32                  /* the renderer's stack */
-#define SCENE_RING_SIZE    SYS_U64(0x100000)   /* 1 MiB: two frames of the biggest tree */
+/* The compositor's clients at once, its own number and not sv's count of
+ * cells: a client is a tile, a column of the display beside the others
+ * (apps/compositor.c), and seven of a display 1280 wide are 182 pixels
+ * each, which a narrower one is of no use as; and each is a table of
+ * SCENE_NODE_MAX nodes in the compositor's RAM, 1.7 MiB, and two of its
+ * capabilities, a Channel and a ring, which apps/compositor.c counts
+ * against its table beside the resources'. A client past them is refused
+ * with a line. */
+#define SCENE_CLIENTS_MAX  7
+#define SCENE_NODE_MAX     4096              /* per client: a screen of text is a few hundred */
+#define SCENE_TEXT_MAX     256               /* a line, not a paragraph */
+#define SCENE_DEPTH_MAX    32                /* the renderer's stack */
+#define SCENE_RING_SIZE    SYS_U64(0x100000) /* 1 MiB: two frames of the biggest tree */
 #define SCENE_RESOURCE_MAX 192 /* the compositor's capabilities to resources at once, */
                                /* one for each client that sent a resource, of its    */
                                /* table of 255 (apps/compositor.c, resource_caps)     */

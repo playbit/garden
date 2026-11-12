@@ -959,7 +959,7 @@ static void rt_spawn(struct emitter* em) {
         "        return r;\n"
         "    }\n"
         "    g_out_refused(x);\n"
-        "    G_FAIL(\"spawn: refused by sv (SYS_CELLS_MAX cells live, SYS_OBJECTS_SHARE objects a "
+        "    G_FAIL(\"spawn: refused by sv (no free cell slot, SYS_OBJECTS_SHARE objects a "
         "slot, \"\n"
         "           \"or the replicator holds the image's store)\\n\");\n"
         "}\n"

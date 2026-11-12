@@ -23,7 +23,11 @@
  * for others: it never takes their messages. An EXITED names the cell by
  * slot and incarnation, so that one that comes after the slot was reused
  * is not taken for the new cell's; a START that gets a slot whose last
- * cell init has not heard end yet is wired once it has. While wiring the
+ * cell init has not heard end yet is wired once it has. Two tables, and
+ * neither is sv's count of cells: what belongs to an image of the line
+ * is found by the image's place on it, SYS_BOOT_IMAGES_MAX at most; what
+ * belongs to a cell init started is a record found by the cell's index,
+ * which is a key and no place, INIT_CELLS_MAX of them. While wiring the
  * line a failure ends the run, as sv's did; while serving the gateway,
  * every failure is the request's answer, with what was made undone.
  *   ./run.sh compositor=0 _build/apps/compositor.bin _build/apps/rects.bin
@@ -34,15 +38,41 @@
 #define SAY(s) cell_write(s, sizeof s - 1)
 #define NONE   (-1)
 
+/* An image of the line, by its place on it, which is also the slot init
+ * starts it in. */
 struct image {
     int      present;
     int64_t  mem; /* the Memory object holding it, READ */
     uint64_t size;
+    uint8_t  object;     /* a root's: 1 + the image object it is in, or 0 (root_images) */
+    uint8_t  gpu_client; /* its cell will be a client of the GPU's cell (start_gpu) */
     char     path[SYS_BOOT_PATH_MAX];
 };
 
+/* A cell init started and has not heard end, found by its index (cell_of):
+ * sv gives a START any index, and the cells other cells spawn have
+ * indices too, of which init keeps nothing. 64: a Channel init makes for
+ * a cell it wires, a client's or an owner's, is two objects of the share
+ * sv gives init's slot, 128 (SYS_OBJECTS_SHARE), so the Channels of 64
+ * such cells are that whole share and sv refuses one before this table
+ * is full, which then bounds the cells with no Channel alone; and the
+ * replicator's table of owners is as large. A START with no record free
+ * is refused with SYS_E_FULL before anything is started. */
+#define INIT_CELLS_MAX 64
+struct cell {
+    uint8_t  used;
+    uint8_t  live;        /* wired, and its EXITED not heard yet */
+    uint8_t  client;      /* the compositor knows it: it hears GONE */
+    uint8_t  gpu_client;  /* the GPU's cell hears its GONE (docs/m7.md 4) */
+    uint8_t  from;        /* 1 + the image object it was started from, or 0 */
+    uint32_t index;       /* the key */
+    uint32_t incarnation; /* of the live cell */
+    uint32_t latest;      /* of the latest cell init started there, live or pending */
+};
+_Static_assert(SYS_BOOT_IMAGES_MAX <= INIT_CELLS_MAX, "a record for every image of the line");
+
 static int64_t      boot_cap;
-static struct image images[SYS_CELLS_MAX];
+static struct image images[SYS_BOOT_IMAGES_MAX];
 static uint32_t     image_count;
 static int64_t      images_wanted = -1; /* from WORDS */
 static char         words[SYS_BOOT_PATH_MAX];
@@ -51,20 +81,15 @@ static int64_t      gpu, gpu_ring; /* the GPU port's Channel and the ring (docs/
 static int64_t      compositor = NONE, gateway = NONE, replicator = NONE, peer_cell = NONE;
 static int64_t      gpu_cell = NONE;
 #define ROLES 5 /* compositor, gateway, peer, replicator, gpu */
-static int64_t  to_compositor, to_gateway, to_replicator; /* init's ends, SEND */
-static int64_t  to_gpu;                                   /* the same, to the GPU's cell */
-static int64_t  requests;                                 /* init's end of INIT, SEND and RECV */
-static int64_t  tree, tree_read;
-static int64_t  boot_space; /* with WORDS: the boot space, READ and WRITE */
-static int      root_boot;  /* WORDS said SYS_BOOT_WORDS_ROOT: a boot from the boot space */
-static uint32_t root_slot;  /* the slot it booted, SYS_BOOT_SLOT_* */
-static int64_t  client_boot[SYS_CELLS_MAX]; /* a boot client's end, until it starts */
-static uint8_t  live[SYS_CELLS_MAX];
-static uint32_t incarnation[SYS_CELLS_MAX]; /* of the live cell init started there */
-static uint8_t  client[SYS_CELLS_MAX];
-static uint8_t  gpu_client[SYS_CELLS_MAX]; /* the GPU's cell hears its GONE (docs/m7.md 4) */
-
-static uint32_t latest[SYS_CELLS_MAX]; /* the latest cell init started there, live or pending */
+static int64_t     to_compositor, to_gateway, to_replicator; /* init's ends, SEND */
+static int64_t     to_gpu;                                   /* the same, to the GPU's cell */
+static int64_t     requests;                                 /* init's end of INIT, SEND and RECV */
+static int64_t     tree, tree_read;
+static int64_t     boot_space; /* with WORDS: the boot space, READ and WRITE */
+static int         root_boot;  /* WORDS said SYS_BOOT_WORDS_ROOT: a boot from the boot space */
+static uint32_t    root_slot;  /* the slot it booted, SYS_BOOT_SLOT_* */
+static int64_t     client_boot[SYS_BOOT_IMAGES_MAX]; /* a boot client's end, until it starts */
+static struct cell cells[INIT_CELLS_MAX];
 
 /* A START that landed in a slot whose latest cell init has not heard end
  * yet: that EXITED is queued behind the request, so the new cell is wired
@@ -127,6 +152,45 @@ static void drop(int64_t handle) {
     if (handle != 0 && cell_cap_drop(handle) != 0) {
         fail("CAP_DROP");
     }
+}
+
+/* The record of the cell of index k that init started and has not heard
+ * end, or NULL: no cell of init's, whatever else runs under that index. */
+static struct cell* cell_of(int64_t k) {
+    for (uint32_t i = 0; i < INIT_CELLS_MAX; i++) {
+        if (cells[i].used && cells[i].index == k) {
+            return &cells[i];
+        }
+    }
+    return NULL;
+}
+
+/* Whether the table has a record for one more cell. */
+static int cell_room(void) {
+    for (uint32_t i = 0; i < INIT_CELLS_MAX; i++) {
+        if (!cells[i].used) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* A record for the cell of incarnation inc that sv just started under
+ * index k, where init has none: NULL with the table full. */
+static struct cell* cell_add(int64_t k, uint32_t inc) {
+    if (k < 0 || k > UINT32_MAX || cell_of(k) != NULL) {
+        fail("bug: a record for an index that is none, or that has one");
+    }
+    for (uint32_t i = 0; i < INIT_CELLS_MAX; i++) {
+        if (!cells[i].used) {
+            memset(&cells[i], 0, sizeof cells[i]);
+            cells[i].used = 1;
+            cells[i].index = (uint32_t)k;
+            cells[i].latest = inc;
+            return &cells[i];
+        }
+    }
+    return NULL;
 }
 
 /* A boot message of kind on endpoint, with the capability when it is not 0,
@@ -229,11 +293,12 @@ static int64_t cell_start(
 
 /* A started cell wired: CLIENT to the compositor with e0 (0 when the
  * compositor heard of it before it started), OWNER to the replicator with
- * o1, and the cell in init's table. The index, or the error of what could
- * not be sent, the cell then stopped and its EXITED handled as any. */
+ * o1, and the cell live in its record c. The index, or the error of what
+ * could not be sent, the cell then stopped and its EXITED handled as any. */
 static int64_t finish(
-    int64_t k, uint32_t flags, uint32_t inc, int64_t e0, int64_t o1, const char* name) {
+    struct cell* c, uint32_t flags, uint32_t inc, int64_t e0, int64_t o1, const char* name) {
     int     is_client = (flags & SYS_CELL_CLIENT) != 0;
+    int64_t k = c->index;
     int64_t r = 0;
     if (e0 != 0) {
         r = to_compositor == 0
@@ -249,9 +314,9 @@ static int64_t finish(
             o1 = 0;
         }
     }
-    live[k] = 1;
-    incarnation[k] = inc;
-    client[k] = is_client && e0 == 0; /* the compositor knows it: it hears GONE */
+    c->live = 1;
+    c->incarnation = inc;
+    c->client = is_client && e0 == 0; /* the compositor knows it: it hears GONE */
     live_count++;
     drop(e0);
     drop(o1); /* not sent, or no replicator left to send it to */
@@ -279,8 +344,13 @@ static void start_image(int64_t k, uint32_t flags, int64_t boot) {
     {
         fail("CELL_START of an image of the line");
     }
-    latest[k] = inc;
-    if (finish(k, flags, inc, 0, o1, images[k].path) != k) {
+    struct cell* c = cell_add(k, inc);
+    if (c == NULL) {
+        fail("bug: no record for an image of the line");
+    }
+    c->from = images[k].object;
+    c->gpu_client = images[k].gpu_client;
+    if (finish(c, flags, inc, 0, o1, images[k].path) != k) {
         fail("an image of the line could not be wired");
     }
 }
@@ -322,7 +392,7 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             }
             return;
         case SYS_BOOT_IMAGE:
-            if (m->cell >= SYS_CELLS_MAX || cap == 0 || images[m->cell].present) {
+            if (m->cell >= SYS_BOOT_IMAGES_MAX || cap == 0 || images[m->cell].present) {
                 fail("an IMAGE message");
             }
             images[m->cell].present = 1;
@@ -349,7 +419,7 @@ static int64_t role(const char* key) {
         for (; words[j] >= '0' && words[j] <= '9'; j++) {
             v = v * 10 + (words[j] - '0');
         }
-        if (j == i + klen || v >= SYS_CELLS_MAX || !images[v].present) {
+        if (j == i + klen || v >= SYS_BOOT_IMAGES_MAX || !images[v].present) {
             SAY("init: ");
             put_str(key);
             SAY(" names no image of the line\n");
@@ -389,7 +459,11 @@ static void roles(void) {
  * a default store, and theirs hold what the system runs on, init's the
  * image cache itself: a START under one of them is refused (system_label). */
 #define SYSTEM_NAMES (1 + ROLES)
-static char                    system_names[SYSTEM_NAMES][SYS_BOOT_PATH_MAX];
+static char system_names[SYSTEM_NAMES][SYS_BOOT_PATH_MAX];
+/* INSPECT's buffer, the one table here still sized by sv's count of
+ * cells: the inspector gives as many whole records as fit, a record per
+ * slot in use, and how it lists more cells than a buffer holds is the
+ * inspector's to say, with its ABI. Left as it is until then. */
 static struct sys_inspect_cell inspect_cells[SYS_CELLS_MAX];
 
 static void system_labels(void) {
@@ -498,7 +572,7 @@ static void start_compositor(void) {
     }
     display = input_read = tree = 0;
     say_cell(compositor, "is the compositor: the Display and the Input");
-    for (int64_t k = 0; k < SYS_CELLS_MAX; k++) {
+    for (int64_t k = 0; k < SYS_BOOT_IMAGES_MAX; k++) {
         if (plain(k)) {
             int64_t e0;
             pair_or_fail(&e0, &client_boot[k]);
@@ -549,9 +623,9 @@ static void start_gpu(void) {
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_GPU;
     m.cell = (uint32_t)gpu_cell;
-    for (int64_t k = 0; k < SYS_CELLS_MAX; k++) {
-        gpu_client[k] = compositor == NONE && plain(k);
-        m.code += gpu_client[k];
+    for (int64_t k = 0; k < SYS_BOOT_IMAGES_MAX; k++) {
+        images[k].gpu_client = compositor == NONE && plain(k);
+        m.code += images[k].gpu_client;
     }
     tell_or_fail(to_gpu, SYS_BOOT_GPU_RING, gpu_cell, 0, NULL, gpu_ring);
     if (cell_msg_send(to_gpu, &m, sizeof m, &gpu, 1, 0) < 0) {
@@ -559,8 +633,8 @@ static void start_gpu(void) {
     }
     gpu = gpu_ring = 0;
     say_cell(gpu_cell, "holds the GPU: the ring and the GPU port");
-    for (int64_t k = 0; k < SYS_CELLS_MAX; k++) {
-        if (gpu_client[k]) {
+    for (int64_t k = 0; k < SYS_BOOT_IMAGES_MAX; k++) {
+        if (images[k].gpu_client) {
             int64_t e0;
             if (pair_of(0, &e0, &client_boot[k]) < 0) {
                 fail("CHANNEL_CREATE");
@@ -605,7 +679,7 @@ static void wire(void) {
         pair_or_fail(&client_boot[0], &client_boot[1]);
         SAY("init: boot channel: cell 0 holds endpoint 0, cell 1 holds endpoint 1\n");
     }
-    for (int64_t k = 0; k < SYS_CELLS_MAX; k++) {
+    for (int64_t k = 0; k < SYS_BOOT_IMAGES_MAX; k++) {
         if (plain(k)) {
             start_image(k, to_compositor != 0 ? SYS_CELL_CLIENT : 0, client_boot[k]);
             client_boot[k] = 0;
@@ -689,9 +763,9 @@ struct object {
     char     label[OBJECT_LABELS][SYS_BOOT_PATH_MAX];
 };
 static struct object objects[OBJECTS_MAX];
-static uint32_t      object_count;        /* made so far */
-static uint64_t      starts;              /* the clock of last_use */
-static uint8_t       from[SYS_CELLS_MAX]; /* 1 + the object a live cell was started from, or 0 */
+static uint32_t      object_count; /* made so far */
+static uint64_t      starts;       /* the clock of last_use */
+_Static_assert(OBJECTS_MAX < UINT8_MAX, "1 + an object's index fits a record's from");
 
 struct pin {
     uint8_t  hash[SHA256_SIZE];
@@ -909,8 +983,8 @@ static int64_t pin_del(const char* name, uint32_t len) {
  * a refused park each lower it by leaving them. */
 static uint32_t object_users(uint32_t o) {
     uint32_t n = 0;
-    for (uint32_t k = 0; k < SYS_CELLS_MAX; k++) {
-        n += live[k] && from[k] == o + 1;
+    for (uint32_t i = 0; i < INIT_CELLS_MAX; i++) {
+        n += cells[i].used && cells[i].live && cells[i].from == o + 1;
     }
     for (uint32_t i = 0; i < PENDING_MAX; i++) {
         n += pending[i].used && pending[i].object == o + 1;
@@ -1450,7 +1524,8 @@ static int64_t line_parse(const char* line, uint64_t len, struct root_line* r) {
 /* A boot from the boot space: the line's images from the cache, each in an
  * object of its own, the words rewritten to their slots, so that the roles
  * are wired as a test run's are. The pool is fresh, so each object is a
- * new one, and from[] keeps it for its cell from the start. */
+ * new one, and the image keeps it for its cell's record (start_image). */
+_Static_assert(ROOT_ROLES <= SYS_BOOT_IMAGES_MAX, "a root's roles are images of a line");
 static void root_images(void) {
     struct root_line r;
     if (line_parse(words, length(words, sizeof words), &r) < 0) {
@@ -1474,7 +1549,7 @@ static void root_images(void) {
         images[k].size = objects[o].size;
         memcpy(images[k].path, root_labels[k], length(root_labels[k], 16) + 1);
         object_label((uint32_t)o, root_labels[k]);
-        from[k] = (uint8_t)(o + 1);
+        images[k].object = (uint8_t)(o + 1);
         image_count++;
         memcpy(words + n, root_keys[k], length(root_keys[k], 16));
         n += length(root_keys[k], 16);
@@ -1841,98 +1916,117 @@ static void role_ended(int64_t k, int64_t code) {
 /* A started cell wired (finish) and marked as started from object o: the
  * index, or the error, the cell then stopped. */
 static int64_t finish_start(
-    int64_t k, uint32_t flags, uint32_t inc, int64_t e0, int64_t o1, const char* name, uint32_t o) {
-    int64_t r = finish(k, flags, inc, e0, o1, name); /* in init's table either way */
-    from[k] = (uint8_t)(o + 1);
+    struct cell* c,
+    uint32_t     flags,
+    uint32_t     inc,
+    int64_t      e0,
+    int64_t      o1,
+    const char*  name,
+    uint32_t     o) {
+    int64_t r = finish(c, flags, inc, e0, o1, name); /* live in its record either way */
+    c->from = (uint8_t)(o + 1);
     return r;
 }
 
-/* A cell ended. The agent hears of every end; one of a cell in init's
- * table (its slot and incarnation) also means GONE to the compositor for
- * a client and EXITED to the replicator, as sv told them before init; then
- * a start that waited for this slot is wired and answered. */
-static void exited(const struct sys_boot_message* m) {
-    int64_t k = m->cell;
-    if (k >= SYS_CELLS_MAX) {
-        fail("an EXITED message for no cell");
+/* The start that waits for the end of incarnation inc in slot k, or NULL. */
+static struct pending* pending_behind(int64_t k, uint32_t inc) {
+    for (uint32_t i = 0; i < PENDING_MAX; i++) {
+        if (pending[i].used && pending[i].slot == k && pending[i].waits == inc) {
+            return &pending[i]; /* one waits for each incarnation */
+        }
     }
-    int ours = live[k] && m->incarnation == incarnation[k];
+    return NULL;
+}
+
+/* A record's cell ended and no start waited behind it: the record is
+ * free. A start waits behind the latest cell of its slot, so none waits
+ * in a slot whose record's cell was the last. */
+static void cell_forget(struct cell* c) {
+    for (uint32_t i = 0; i < PENDING_MAX; i++) {
+        if (pending[i].used && pending[i].slot == c->index) {
+            fail("bug: a start waits in a slot whose last cell ended");
+        }
+    }
+    memset(c, 0, sizeof *c);
+}
+
+/* A cell ended. The agent hears of every end; one of a cell init has a
+ * record of (its index and incarnation) also means GONE to the compositor
+ * for a client and EXITED to the replicator, as sv told them before init;
+ * then a start that waited for this slot is wired and answered. An index
+ * init has no record of is some other cell's, which cells spawn too. */
+static void exited(const struct sys_boot_message* m) {
+    int64_t      k = m->cell;
+    struct cell* c = cell_of(k);
+    int          ours = c != NULL && c->live && m->incarnation == c->incarnation;
     if (to_gateway != 0 && !(ours && k == gateway)) {
         tell_or_say(to_gateway, 0, k, m);
     }
     if (!ours) {
         return; /* a cell init did not start, or one whose slot was reused */
     }
-    live[k] = 0;
-    garbage |= from[k] != 0; /* its image may be no root now */
-    from[k] = 0;
+    c->live = 0;
+    garbage |= c->from != 0; /* its image may be no root now */
+    c->from = 0;
     live_count--;
     if (m->code != 0 && first_code == 0) {
         first_code = m->code < 0 ? 1 : m->code;
     }
-    if (client[k] && to_compositor != 0) {
+    if (c->client && to_compositor != 0) {
         tell_or_say(to_compositor, SYS_BOOT_GONE, k, NULL);
     }
-    client[k] = 0;
-    if (gpu_client[k] && to_gpu != 0) {
+    c->client = 0;
+    if (c->gpu_client && to_gpu != 0) {
         tell_or_say(to_gpu, SYS_BOOT_GONE, k, NULL);
     }
-    gpu_client[k] = 0;
+    c->gpu_client = 0;
     if (to_replicator != 0 && k != replicator) {
         tell_or_say(to_replicator, 0, k, m);
     }
     if (k == compositor || k == gateway || k == replicator || k == gpu_cell) {
         role_ended(k, m->code);
     }
-    for (uint32_t i = 0; i < PENDING_MAX; i++) { /* the start that waited for this cell */
-        struct pending* p = &pending[i];
-        if (p->used && p->slot == k && p->waits == m->incarnation) {
-            p->used = 0;
-            reply(
-                INIT_START,
-                finish_start(k, p->flags, p->incarnation, p->e0, p->o1, p->name, p->object - 1),
-                NULL);
-            return; /* one waits for each incarnation */
-        }
+    struct pending* p = pending_behind(k, m->incarnation);
+    if (p == NULL) {
+        cell_forget(c);
+        return;
     }
+    p->used = 0; /* the record is the next cell's, its latest as it was */
+    reply(
+        INIT_START,
+        finish_start(c, p->flags, p->incarnation, p->e0, p->o1, p->name, p->object - 1),
+        NULL);
 }
 
-/* Is a cell of slot k in init's table, live or waiting to be wired? */
-static int slot_busy(int64_t k) {
-    if (live[k]) {
-        return 1;
-    }
-    for (uint32_t i = 0; i < PENDING_MAX; i++) {
-        if (pending[i].used && pending[i].slot == k) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-/* The start in slot r of object o parked behind the latest cell there: 0,
- * or with the table full the cell stopped, what was made dropped, and
- * SYS_E_FULL. */
+/* The start of object o in the slot of record c, whose cell init has not
+ * heard end yet, parked behind the latest cell there: 0, or with the
+ * table full the cell stopped, what was made dropped, and SYS_E_FULL. */
 static int64_t park(
-    int64_t r, uint32_t flags, uint32_t inc, int64_t e0, int64_t o1, const char* name, uint32_t o) {
+    struct cell* c,
+    uint32_t     flags,
+    uint32_t     inc,
+    int64_t      e0,
+    int64_t      o1,
+    const char*  name,
+    uint32_t     o) {
     for (uint32_t i = 0; i < PENDING_MAX; i++) {
         struct pending* p = &pending[i];
         if (!p->used) {
             p->used = 1;
-            p->slot = (uint32_t)r;
+            p->slot = c->index;
             p->incarnation = inc;
-            p->waits = latest[r];
+            p->waits = c->latest;
             p->flags = flags;
             p->object = o + 1;
             p->e0 = e0;
             p->o1 = o1;
             memset(p->name, 0, sizeof p->name);
             memcpy(p->name, name, length(name, sizeof p->name - 1));
-            latest[r] = inc;
+            c->latest = inc;
             return 0;
         }
     }
-    (void)hcall(SYS_OP_CELL_STOP, (uint64_t)system_, (uint64_t)r, 0, 0, 0, 0);
+    (void)hcall(SYS_OP_CELL_STOP, (uint64_t)system_, (uint64_t)c->index, 0, 0, 0, 0);
     drop(e0);
     drop(o1);
     return SYS_E_FULL;
@@ -1956,6 +2050,9 @@ static int64_t start_prepare(const struct init_request* q) {
     }
     if ((q->flags & SYS_CELL_CLIENT) != 0 && to_compositor == 0) {
         return SYS_E_INVALID; /* a client of nobody would wait forever */
+    }
+    if (!cell_room()) {
+        return SYS_E_FULL; /* INIT_CELLS_MAX cells of init's run: no record for one more */
     }
     return object_for(q->hash);
 }
@@ -1987,13 +2084,17 @@ static int64_t start_request(const struct init_request* q, int* later) {
         return r;
     }
     object_label((uint32_t)o, q->name); /* a cell under it names the object from here */
-    if (slot_busy(r)) {                 /* its latest cell's EXITED is queued behind this request */
-        int64_t parked = park(r, q->flags, inc, e0, o1, q->name, (uint32_t)o);
+    struct cell* c = cell_of(r);
+    if (c != NULL) { /* its latest cell's EXITED is queued behind this request */
+        int64_t parked = park(c, q->flags, inc, e0, o1, q->name, (uint32_t)o);
         *later = parked == 0;
         return parked;
     }
-    latest[r] = inc;
-    return finish_start(r, q->flags, inc, e0, o1, q->name, (uint32_t)o);
+    c = cell_add(r, inc);
+    if (c == NULL) {
+        fail("bug: no record for a started cell after start_prepare found one");
+    }
+    return finish_start(c, q->flags, inc, e0, o1, q->name, (uint32_t)o);
 }
 
 /* Whether the fields the request's kind does not use are zero, and a used

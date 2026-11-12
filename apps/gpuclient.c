@@ -284,6 +284,9 @@ static void end_with(uint16_t kind, uint32_t reason, const char* what) {
 static void connect(void) {
     struct gpu_note n = { .kind = GPU_NOTE_QUEUE };
     int64_t         r = cell_msg_send(gpu, &n, sizeof n, NULL, 0, 0);
+    if (r == SYS_E_CLOSED) {
+        fail("the GPU's cell closed this cell's Channel: it refused the client, or has ended");
+    }
     if (r < 0) {
         fail("asking for the queues: run beside apps/gpu, with gpu=<its cell>");
     }
