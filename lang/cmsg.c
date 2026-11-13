@@ -121,7 +121,7 @@ static uint8_t cross_part(struct emitter* em, uint32_t t, uint32_t* bad) {
     switch (x->kind) {
         case TY_TASK: *bad = t; return 3;
         case TY_CAP:
-            if (x->a == CAP_MEMORY || x->a == CAP_DISPLAY) {
+            if (x->a == CAP_MEMORY || x->a == CAP_DISPLAY || x->a == CAP_INPUT) {
                 return 0;
             }
             *bad = t;
@@ -1170,47 +1170,61 @@ static int sys_record_ok(struct emitter* em, uint32_t t, const char* what) {
     return 1;
 }
 
-/* frames T -> rchan T: the record the runtime feeds with the cell's FRAME
- * events (cell/sys.h SYS_EVENT_FRAME: the frame, when it was shown, the
- * period, three uint64_t), each verified as a T as a message is, which
- * the C compiler holds to the payload's 24 bytes. Decision: one type a
- * program, as the boot channel's, so that the record is made before main
- * runs (lang/crtsv.c g_boot_start) and no frame shown before the first
- * use of frames is lost; the record is the cell's for its life, so a
- * frames T does not make another and the drops of its handles reach
- * nothing. */
-void xframes(struct emitter* em, uint32_t n, char* out) {
-    uint32_t t = ntype(em, n);
-    char     cb[CX_MAX];
+/* frames T and inputs T -> rchan T: the record the runtime feeds with the
+ * cell's FRAME or INPUT events (cell/sys.h: a FRAME's payload is the frame,
+ * when it was shown and the period, three uint64_t; an INPUT's a struct
+ * sys_input), each verified as a T as a message is, which the C compiler
+ * holds to the payload's size. Decision: one type a program for each kind,
+ * as the boot channel's, so that the record is made before main runs
+ * (lang/crtsv.c g_boot_start) and no event before the first use of the
+ * word is lost; the record is the cell's for its life, so a second use
+ * does not make another and the drops of its handles reach nothing. */
+void xevents(struct emitter* em, uint32_t n, char* out) {
+    uint32_t    t = ntype(em, n);
+    int         input = tok_is(em->ck, at(em, at(em, n)->a)->tok, "inputs");
+    const char* word = input ? "inputs" : "frames";
+    uint32_t*   tag = input ? &em->inputs_tag : &em->frames_tag;
+    uint32_t*   type = input ? &em->inputs_type : &em->frames_type;
+    char        cb[CX_MAX];
     strcpy(out, "0");
     if (t == TY_ERR || ty(em, t)->kind != TY_RCHAN) {
         return;
     }
     uint32_t msg = ty(em, t)->a;
-    if (!sys_record_ok(em, msg, "frames")) {
+    if (!sys_record_ok(em, msg, word)) {
         return;
     }
-    if (em->frames_tag == 0) {
-        em->frames_tag = msg_tag(em, msg);
-        em->frames_type = msg;
-    } else if (em->frames_type != msg) {
+    if (*tag == 0) {
+        *tag = msg_tag(em, msg);
+        *type = msg;
+    } else if (*type != msg) {
         char want[TYPE_STR_MAX];
         char got[TYPE_STR_MAX];
         refuse(
             em,
             8,
             "Type",
-            "frames %s: the frame events are %s in this program",
+            "%s %s: the %s events are %s in this program",
+            word,
             type_str(em->ck, msg, got),
-            type_str(em->ck, em->frames_type, want));
+            input ? "input" : "frame",
+            type_str(em->ck, *type, want));
         return;
     }
-    eline(
-        em,
-        "_Static_assert(sizeof(%s) == 3 * sizeof(uint64_t), \"frames T: a frame event is three "
-        "uint64_t (cell/sys.h SYS_EVENT_FRAME)\");",
-        ctype(em, msg, cb));
-    temp_c(em, "int64_t", "g_frames_chan", out);
+    if (input) {
+        eline(
+            em,
+            "_Static_assert(sizeof(%s) == sizeof(struct sys_input), \"inputs T: T is not the size "
+            "of struct sys_input\");",
+            ctype(em, msg, cb));
+    } else {
+        eline(
+            em,
+            "_Static_assert(sizeof(%s) == 3 * sizeof(uint64_t), \"frames T: a frame event is three "
+            "uint64_t (cell/sys.h SYS_EVENT_FRAME)\");",
+            ctype(em, msg, cb));
+    }
+    temp_c(em, "int64_t", input ? "g_inputs_chan" : "g_frames_chan", out);
 }
 
 /* displayinfo T d -> opt T: DISPLAY_INFO's report, struct sys_display_info,

@@ -236,13 +236,14 @@ static void rt_xfer(struct emitter* em) {
         "    ch->readers = G_HELD_FOR_LIFE;\n"
         "}\n"
         "\n"
-        "/* The record of the cell's frame events (frames T, lang.md 2), made\n"
-        " * before main runs when the program has one: a record of sv's with no\n"
-        " * capability, fed by the FRAME events of the queue as an endpoint's is by\n"
-        " * its messages, and the cell's for its life, as the boot channel's. */\n"
-        "G_RT void g_frames_open(uint32_t tag) {\n"
-        "    g_frames_chan = g_chan_slot();\n"
-        "    struct g_chan* ch = &g_chans[g_frames_chan];\n"
+        "/* The record of the cell's frame or input events (frames T, inputs T,\n"
+        " * lang.md 2), made before main runs when the program has one: a record\n"
+        " * of sv's with no capability, fed by the FRAME or INPUT events of the\n"
+        " * queue as an endpoint's is by its messages, and the cell's for its life,\n"
+        " * as the boot channel's. */\n"
+        "G_RT int64_t g_events_open(uint32_t tag) {\n"
+        "    int64_t        i = g_chan_slot();\n"
+        "    struct g_chan* ch = &g_chans[i];\n"
         "    ch->elem = g_msgs[tag].size;\n"
         "    ch->tag = tag;\n"
         "    ch->sv = 1;\n"
@@ -250,6 +251,7 @@ static void rt_xfer(struct emitter* em) {
         "    ch->writers = G_HELD_FOR_LIFE;\n"
         "    ch->readers = G_HELD_FOR_LIFE;\n"
         "    ch->events = 1;\n"
+        "    return i;\n"
         "}\n"
         "\n");
 }
@@ -763,11 +765,12 @@ static void rt_events(struct emitter* em) {
         " * waits at the head, since nothing receives and the stash, or the table\n"
         " * for the records of its handles, has no room: what came unasked takes\n"
         " * nothing the cell cannot spare. A message a credit asked for consumes\n"
-        " * it; one on a settling record came unasked. Decision: a frame event on\n"
-        " * a full stash drops the stash's oldest, and is dropped when there is no\n"
-        " * room at all, never waiting at the head: sv sends them for as long as the\n"
-        " * Display is held, unasked, and one at the head would stop every message\n"
-        " * and TAKEN behind it from reaching coroutines that wait for them. */\n"
+        " * it; one on a settling record came unasked. Decision: a frame or input\n"
+        " * event on a full stash drops the stash's oldest, and is dropped when\n"
+        " * there is no room at all, never waiting at the head: sv sends them for as\n"
+        " * long as the Display or the Input is held, unasked, and one at the head\n"
+        " * would stop every message and TAKEN behind it from reaching coroutines\n"
+        " * that wait for them. */\n"
         "static int g_sv_deliver(struct g_chan* ch, const struct sys_event* e) {\n"
         "    struct g_xfer x;\n"
         "    g_xfer_event(&x, e);\n"
@@ -913,6 +916,10 @@ static void rt_events(struct emitter* em) {
         "            if (!g_sv_deliver(&g_chans[g_frames_chan], e)) {\n"
         "                return 1;\n"
         "            }\n"
+        "        } else if (e->kind == SYS_EVENT_INPUT && g_inputs_chan != 0) {\n"
+        "            if (!g_sv_deliver(&g_chans[g_inputs_chan], e)) {\n"
+        "                return 1;\n"
+        "            }\n"
         "        } else {\n"
         "            g_events_dropped++;\n"
         "        }\n"
@@ -1041,7 +1048,10 @@ void emit_runtime_enter(struct emitter* em) {
             em->boot_tag);
     }
     if (em->frames_tag != 0) {
-        ebuf_printf(b, "    g_frames_open(%u);\n", em->frames_tag);
+        ebuf_printf(b, "    g_frames_chan = g_events_open(%u);\n", em->frames_tag);
+    }
+    if (em->inputs_tag != 0) {
+        ebuf_printf(b, "    g_inputs_chan = g_events_open(%u);\n", em->inputs_tag);
     }
     ebuf_put(b, "}\n\n");
     ebuf_put(

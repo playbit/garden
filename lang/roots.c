@@ -882,6 +882,7 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         case SB_CHANNEL:
         case SB_ENDPOINT:
         case SB_FRAMES:
+        case SB_INPUTS:
         case SB_DECODE:
         case SB_DISPLAYINFO:
             if (out->type != TY_ERR && bi->special != SB_DECODE && bi->special != SB_DISPLAYINFO) {

@@ -111,7 +111,7 @@ ref Item                       a reference with a static root
 link Node                      a relative reference: an offset inside the same array or pool
 opt link Node                  nullable; opt applies to ref and link
 packed Shape                   an enum stored at the size of each value's own variant
-cap Channel                    a capability handle of a kind: Memory, Channel, Any, Display
+cap Channel                    a capability handle of a kind: Memory, Channel, Any, Display, Input
 wchan Item  rchan Item         the write end and the read end of a channel of Item (section 4)
 task int                       a running coroutine, its result awaited once (section 4)
 cell                           a cell spawn started; its drop ends the cell (section 4)
@@ -745,6 +745,7 @@ function per op, with the ring behind it:
 | `DISPLAY_MAP` | `fn displaymap d cap Display, k int -> opt view byte;` frame buffer `k`, 0 or 1, mapped and rooted at the handle as `map`'s view is; the same view again for a buffer mapped before. `None` for another `k` and when `sv` refuses: a Display without WRITE, or none |
 | `DISPLAY_PRESENT` | `fn displaypresent d cap Display, k int -> opt int;` buffer `k` becomes the next frame, whose number is the result. `None` while the frame before it is not on screen yet (`SYS_E_FULL`), which a frame event says when it is, and for the refusals `displaymap` has |
 | `FRAME`, an event | `frames T -> rchan T`: the cell's frame events, one per frame of its presents that reached the screen, each `SYS_EVENT_FRAME`'s three `u64`, the frame, when it was shown and the period, read as a `T` as a message is, which the C compiler holds to 24 bytes (`type Shown = rec frame u64, when u64, period u64;`). One `T` a program (`E008` for a second); the record is made before `main` runs, so no frame is lost before the first `frames`, and it is the cell's for its life, as the boot channel's: another `frames T` gives another handle of it and drops reach nothing. A frame waits in the record until a coroutine receives it, `SYS_CQ_ENTRIES` of them at most; one more drops the oldest, as `sv` drops the oldest input record, so that events nobody reads never stop the messages behind them on the completion queue |
+| `INPUT`, an event | `inputs T -> rchan T`: what a person does, `SYS_EVENT_INPUT`'s `struct sys_input`, a pointer's move, a button, a wheel step or a key (docs/m5.md 3), read as a `T` as a message is, which the C compiler holds to the struct's 32 bytes (`type Record = rec kind u32, code u32, value i32, x i32, y i32, reserved u32, time u64;`). The events come to the cell while it holds a `cap Input` with READ, which arrives in a message and has no op of its own: a program keeps it for as long as it is to hear them. The rest is `frames`': one `T` a program, a record made before `main` and the cell's for its life, whose oldest record goes when it is full |
 | `CAP_DROP` | `fn drop c cap Any;`, what the last handle of a side of a channel that crosses does at its drop, and the drop of a `cell`, which ends the cell it names; the boot endpoint's handles drop nothing, since the Channel is the cell's for its life |
 | bytes, no op | `fn decode T b view byte -> opt T;` the bytes as a value when they are one (section 3), `T` fixed-size; `fn encode v T -> arr byte;` a flat value's bytes, the inverse; `fn store b view byte, off int, v T;` a fixed-size flat value's bytes at `off`, bounds-checked, after a `dmb ish`, so that a reader who sees them sees every write before them; `fn load T b view byte, off int -> T;` a number at `off`, bounds-checked; `fn sha256 b view byte -> fix 32 byte;` the content address (lib/sha256.c) |
 
@@ -1253,7 +1254,7 @@ flowchart TB
   through a mapped object (section 2's table): a value is its own
   serialized form, so a C peer's struct is a `rec` of the same layout. A
   message type may contain handles: a `wchan`, an `rchan`, a `cap Memory`,
-  a `cap Display` or a `cell`. The compiler emits a descriptor per message type, the
+  a `cap Display`, a `cap Input` or a `cell`. The compiler emits a descriptor per message type, the
   offset and kind of each, with the offsets the C compiler's
   (`lang/cmsg.c`), and the runtime moves a message's capabilities by it:
   on the way out each handle field gives the capability that goes, in

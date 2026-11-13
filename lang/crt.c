@@ -187,6 +187,7 @@ static void rt_tables(struct emitter* em) {
         "*/\n"
         "static int64_t       g_frames_chan;   /* the frame events' record, when the program has "
         "frames T */\n"
+        "static int64_t       g_inputs_chan;   /* the input events', when it has inputs T */\n"
         "static uint32_t      g_settling;      /* records whose first queue is not read out yet "
         "*/\n"
         "static uint32_t      g_pulls;         /* MSG_RECVs pushed since a doorbell, at most */\n"

@@ -86,6 +86,7 @@ static uint8_t cap_byte(uint32_t kind) {
         case CAP_CHANNEL: return 2;
         case CAP_ANY:     return 3;
         case CAP_DISPLAY: return 4;
+        case CAP_INPUT:   return 5;
         default:          return 0;
     }
 }

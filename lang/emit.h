@@ -156,6 +156,8 @@ struct emitter {
     uint32_t boot_type;
     uint32_t frames_tag; /* the message type of the program's frames T, 0 for none */
     uint32_t frames_type;
+    uint32_t inputs_tag; /* the same of its inputs T */
+    uint32_t inputs_type;
     uint8_t  cross_open; /* a type being computed met one still open (lang/cmsg.c) */
     uint32_t cross_depth;
     uint8_t  cross[TYPES_MAX];     /* whether a message type crosses cells (lang/cmsg.c) */
@@ -429,7 +431,7 @@ void emit_msg_table(struct emitter* em);
 /* The forms over bytes and the boot channel (lang.md 2, "The ABI, generated"). */
 void xendpoint(struct emitter* em, uint32_t n, char* out);
 void xdecode(struct emitter* em, uint32_t n, char* out);
-void xframes(struct emitter* em, uint32_t n, char* out);
+void xevents(struct emitter* em, uint32_t n, char* out);
 void xdisplayinfo(struct emitter* em, uint32_t n, char* out);
 void xdisplaymap(struct emitter* em, uint32_t n, char* out);
 void xdisplaypresent(struct emitter* em, uint32_t n, char* out);

@@ -37,6 +37,7 @@ static const struct builtin builtins[] = {
     { "displaymap", "cap Display, int -> opt view byte", SB_NONE },
     { "displaypresent", "cap Display, int -> opt int", SB_NONE }, /* the frame's number */
     { "frames", "", SB_FRAMES }, /* frames T -> rchan T: the cell's FRAME events, typed */
+    { "inputs", "", SB_INPUTS }, /* inputs T -> rchan T: the cell's INPUT events, typed */
     /* bytes (lang.md 2, "The ABI, generated"; docs/lang_plan.md A6c) */
     { "encode", "T -> arr byte", SB_NONE },    /* a flat value's bytes: the inverse of decode */
     { "store", "view byte, int, T", SB_NONE }, /* store bytes off v: v's bytes at off, checked */
@@ -150,8 +151,9 @@ static uint32_t sig_type(struct checker* ck, const char** s) {
         uint32_t kind =
             word_is(word, len, "Memory")    ? CAP_MEMORY
             : word_is(word, len, "Channel") ? CAP_CHANNEL
-            : word_is(word, len, "Display")
-                ? CAP_DISPLAY
+            : word_is(word, len, "Display") ? CAP_DISPLAY
+            : word_is(word, len, "Input")
+                ? CAP_INPUT
                 : CAP_ANY;
         return type_new(ck, TY_CAP, kind, 0);
     }

@@ -75,7 +75,7 @@ enum type_kind {
     TY_KIND_COUNT
 };
 
-enum cap_kind { CAP_MEMORY, CAP_CHANNEL, CAP_ANY, CAP_DISPLAY };
+enum cap_kind { CAP_MEMORY, CAP_CHANNEL, CAP_ANY, CAP_DISPLAY, CAP_INPUT };
 
 struct type {
     uint8_t  kind;
@@ -403,7 +403,8 @@ enum sys_special {
     SB_CONV,        /* int e, u32 e, ...: a number as another width, checked (lang.md 2) */
     SB_COMMIT,      /* commit a b: persistent roots written back, durable (lang.md 3) */
     SB_DISPLAYINFO, /* displayinfo T d -> opt T: the Display's mode and last frame */
-    SB_FRAMES       /* frames T -> rchan T: the cell's frame events, typed */
+    SB_FRAMES,      /* frames T -> rchan T: the cell's frame events, typed */
+    SB_INPUTS       /* inputs T -> rchan T: the cell's input events, typed */
 };
 
 struct builtin {

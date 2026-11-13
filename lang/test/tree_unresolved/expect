@@ -18,7 +18,7 @@ E015 word:1 Escape byte is a function, not a value
 E009 word:1 Arity decode has too many arguments
 $ check capped
 = 1
-E005 capped:0 UnknownType cap takes Memory, Channel, Any or Display
+E005 capped:0 UnknownType cap takes Memory, Channel, Any, Display or Input
 $ check lib.kind
 = 0
 stacks 0

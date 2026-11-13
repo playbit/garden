@@ -77,7 +77,7 @@ static uint32_t type_from_exprs(struct checker* ck, uint32_t* c) {
     if (tok_is(ck, tok, "cap")) {
         uint32_t k = *c;
         if (k == 0 || at(ck, k)->kind != N_NAME) {
-            check_error(ck, 5, "UnknownType", "cap takes Memory, Channel, Any or Display");
+            check_error(ck, 5, "UnknownType", "cap takes Memory, Channel, Any, Display or Input");
             return TY_ERR;
         }
         *c = at(ck, k)->next;
@@ -549,7 +549,8 @@ static uint32_t call_builtin(
         case SB_ENDPOINT:
         case SB_DECODE:
         case SB_DISPLAYINFO:
-        case SB_FRAMES:      {
+        case SB_FRAMES:
+        case SB_INPUTS:      {
             uint32_t c = args;
             uint32_t t = type_from_exprs(ck, &c);
             if (bi->special == SB_CHANNEL && c != 0) {
@@ -598,8 +599,8 @@ static uint32_t call_builtin(
             if (bi->special == SB_DECODE || bi->special == SB_DISPLAYINFO) {
                 return type_new(ck, TY_OPT, t, 0);
             }
-            if (bi->special == SB_FRAMES) {
-                return type_new(ck, TY_RCHAN, t, 0); /* the cell's frame events, typed */
+            if (bi->special == SB_FRAMES || bi->special == SB_INPUTS) {
+                return type_new(ck, TY_RCHAN, t, 0); /* the cell's events of a kind, typed */
             }
             /* channel T gives its two handles, the wchan first (lang.md 4); so does
              * endpoint T, the cell's boot channel: what it sends to its peer
