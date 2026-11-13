@@ -223,10 +223,17 @@ static uint32_t place_root(const struct stacks* st, uint32_t n) {
     return 0;
 }
 
+int is_taken(const struct stacks* st, uint32_t n) {
+    return (st->take[n / 8] >> (n % 8)) & 1;
+}
+
 /* The value of n is taken by its context (P_MOVE): a handle in it moves.
  * A whole binding moves and is consumed; a part of a value (a field, an
  * element, a global) cannot, since the rest would go on holding the
- * handle: clone it. Anything else is a value of its own, which the
+ * handle: clone it. Decision (lang.md 4, "Handles are single-owner"): an
+ * opt part, of a var or of what a reference reaches, can: the move takes
+ * its value and leaves None, and the rest stays its binding's (is_taken,
+ * read by the emitter). Anything else is a value of its own, which the
  * context now owns. Decision: a binding that holds a Memory capability
  * and moves takes what is rooted in it along, as its drop does
  * (shrunk_check): the view mapped from it dangles once the capability is
@@ -267,11 +274,28 @@ static void move_check(struct stacks* st, uint32_t n, uint32_t pos, const struct
     }
     if (e->kind == N_FIELD || e->kind == N_INDEX) {
         uint32_t r = place_root(st, m);
+        uint32_t b = r != 0 && at(st, r)->kind == N_NAME ? find_bind(st, at(st, r)->tok) : 0;
+        int      opt = ty(st, out->type)->kind == TY_OPT && !is_varsize(st, out->type);
         place_text(st, m, buf, 0);
         if (r != 0) {
             place_text(st, r, root, 0);
         } else {
             strcpy(root, "a value");
+        }
+        /* Decision: a part is taken where it may be assigned: of a var, or
+         * through a reference (a ref or a view), which writes go through
+         * whatever binding holds it (lang.md 2, "References are
+         * read-write") */
+        if (opt && b != 0 && (st->binds[b].mut || is_ref_type(st, st->binds[b].type))) {
+            if (!(pos & P_KEPT) && tinfo_get(st, out->type, 0)->has_mem) {
+                shrunk_check(st, out, m);
+            }
+            st->take[m / 8] |= (uint8_t)(1u << (m % 8));
+            return;
+        }
+        if (opt && b != 0) {
+            check_error(st->ck, E_MOVED, "Moved", "%s is part of %s, which is no var", buf, root);
+            return;
         }
         check_error(st->ck, E_MOVED, "Moved", "%s is part of %s", buf, root);
     }
@@ -1346,6 +1370,7 @@ static void walk_let(struct stacks* st, uint32_t n, struct xr* out) {
         if (b == 0) {
             continue;
         }
+        st->binds[b].mut = st->ck->u->toks[e->tok].kind == T_VAR;
         bind_name(st, b, buf);
         if (v.link.kind != R_NONE) {
             char x[TYPE_STR_MAX];

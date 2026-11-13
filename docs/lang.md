@@ -738,7 +738,7 @@ is a tool and the test of the mirror between the two.
 ### Expressions and statements
 
 ```
-let x = e;              immutable binding (section "Binding and references")
+let x = e;              binding, not written through its name (section "Binding and references")
 var x = e;              mutable binding
 x = e;  x.f = e;        assignment through a place or a reference
 f a b;  f (g a) b;      application by juxtaposition, tighter than operators
@@ -806,6 +806,13 @@ Integer arithmetic is checked in debug builds; wrapping is explicit.
 - Assigning to a `var` of reference type retargets it when the right side
   is a reference and writes through it when the right side is a value. A
   `let` reference is never retargeted.
+- A `let` and a parameter are not written through their own name: an
+  assignment to one, to a field or an element of it, and `ref` of it are
+  refused (`E014 Immutable`), as are passing it to a `ref T` parameter
+  and a take out of it (section 4). A view of one is not held to that: a
+  slice of it, or the value passed to a `view T` parameter, is written
+  through element by element, and a take through the view empties an
+  element.
 - An argument passed to a `ref T` parameter is referenced implicitly; the
   signature is where mutation is declared.
 - Every reference has a static root: the variable that bounds its
@@ -825,14 +832,18 @@ Integer arithmetic is checked in debug builds; wrapping is explicit.
   message, as storing an offset past 2 GiB does.
 - An `opt` in a condition is narrowed in the branch it guards, and after
   `assert r;`: a `let` or a parameter named bare, or a field of one
-  reached through no reference, `n.mine` or `o.n.mine`. A `let` and a
-  parameter are immutable through their fields and never referenced, so
-  nothing in the branch can change such a field. A `var` is not narrowed,
+  reached through no reference, `n.mine` or `o.n.mine`. Such a field is
+  not written through its `let` or parameter, and a view of one reaches
+  only elements, which a narrowed field is never reached through
+  (`xs[0].mine` is not narrowed), so nothing in the branch can change
+  it. A `var` is not narrowed,
   nor a field reached through a `ref`, nor a field whose value is itself
   an `opt`; `if let` binds those. A handle in a narrowed field is used in
   place, `map n.mine`, and stays the record's (section 4): that is how a
   program reads a message that carries a capability only sometimes.
-  `match` with `Some x` and `None` also works.
+  `match` with `Some x` and `None` also works. A record received into a
+  `var` gives the handle up instead: `if let t = n.mine` takes it, and the
+  field is `None` after (section 4, a take).
 - References are read-write. A read-only form comes with the first API
   that needs one.
 
@@ -1821,12 +1832,21 @@ fn worker work rchan int, done wchan int = {
   (lang_plan.md A6b, each marked `Decision:` in `lang/roots.c` and
   `lang/emit.c`): a value that holds a handle is a handle for these
   rules, and the handle inside it moves with the whole value, never on
-  its own, so a field or element of it, a global, `copy` of it and `for`
-  over elements holding one are refused (clone the handle, or use it in
-  place: `send r.reply v` is a use, as `recv`, `await`, `map` and the
-  cases of `select` are); a value holding handles drops each of them
-  when its binding goes, a received value's with the receiver's binding,
-  a buffered value's when the channel's last `rchan` drops, and a finished
+  its own, but for one kind of part, a **take**: an `opt` field or element
+  of a `var`, or of what a reference reaches, at any depth, which is to
+  say a part an assignment may write, gives its value up to a move, a binding, an argument, a send, `if let` or
+  `match`, and is `None` after, the rest staying the binding's. So a `fix`
+  or a `vec` of `opt` handles is a table of them, found by index and put
+  back with an assignment, `txs[k] = Some t`, which drops what the part
+  held; and a record received into a `var` hands out the handles in its
+  slots (`lang/test/build_take.g`). Any other field or element, an `opt`
+  part of a `let` or a parameter reached through its own name, a global, `copy` of a value holding a
+  handle and `for` over elements holding one are refused (clone the
+  handle, or use it in place: `send r.reply v` is a use, as `recv`,
+  `await`, `map` and the cases of `select` are); a value holding
+  handles drops each of them when its binding goes, a received value's
+  with the receiver's binding, a buffered value's when the channel's
+  last `rchan` drops, and a finished
   task's result's when the task is dropped unawaited; a binding of a
   loop's outside may not move inside the loop, since the next iteration
   would find it dead, and a move in one branch of an `if`, `match` or
@@ -2120,7 +2140,8 @@ element, a value converted to a variable-size `opt` or `packed` outside
 a binding, a variable-size argument of `spawn`), `E027 Moved` (a handle
 used after it moved or was dropped: `jobs moved at actors:3`, `jobs
 dropped at actors:5`, the place being where it happened; and the moves
-section 4 refuses: `r.reply is part of r`, `q is a global`, `copy r
+section 4 refuses: `r.reply is part of r`, `m.tx is part of m, which is
+no var`, `q is a global`, `copy r
 holds a handle`, `for over hs copies a handle`, `tx moved in a loop`);
 the stacks pass's `E033 Persist` (a persistent root whose type has no
 zero value, is larger than an entry, a key longer than a tree's, two

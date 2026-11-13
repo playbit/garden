@@ -24,45 +24,9 @@ Only some of these are the language. Each item names its layer:
 
 | | what | layer | needed by (docs/m7.md 9) |
 |---|---|---|---|
-| 4 | Handles in a collection | semantics; syntax for a `select` over one | B0; A3's `wgpu` events, which go around it |
 | 6 | The wall clock and the time zone | runtime | the trial's desktop, not B0 |
 | 7 | A `clone` that can be refused | runtime | the trial's desktop, not B0 |
 | 8 | Bytes copied from one view to another | runtime | A2's `wgpu`, which goes around it |
-
-## 4) Handles in a collection
-
-**Today.** A value that holds a handle is a handle: a field or element
-of it, a global, a `copy` of it and a `for` over elements holding one
-are refused (docs/lang.md 4, `lang/roots.c`). A compositor holds a
-channel for each client, finds it by the client's cell index when init
-says `GONE`, and waits on all of them. The trial held eight, as `t1` to
-`t8`, `r1` to `r8` and `k1` to `k8`, and started them with one line
-that says the same thing eight times (docs/glang-feedback-1.md 3).
-
-**Needed.** One of:
-
-- **Handles as elements** of a `fix` or a `vec`, as `opt` elements that
-  a move out leaves `None`, with a collection's drop dropping what it
-  holds. A coroutine per client that forwards into one channel then
-  makes the main loop one `select`.
-- **A `select` over a collection** of channels that yields the index of
-  the one that is ready, which the trial recommended. It needs the
-  first as well, since the collection holds handles.
-
-`wgpu` is the second user (docs/m7.md 5). Its calls run in the
-program's coroutine and read the `gpu` cell's queue there, inside the
-calls that wait, so the device's errors and its loss, which the server
-sends unasked, reach the program's channel for them, `g.events`, only
-while some call of the library's waits. A coroutine of the library's
-own that read the queue all the time would let a program `recv` on
-that channel and wait; but each call that waits would then have to be
-woken by that coroutine when its answer comes, which takes a channel a
-waiting call, found by the answer's future: handles in a table. So a
-program reads `g.events` with a `select` that has a `default`, after a
-call that waits, and waits for a loss with `wgpu.device.lost`, which
-takes the queue's frames until it has come.
-
-**Layer.** Semantics; the second is syntax too.
 
 ## 6) The wall clock and the time zone
 

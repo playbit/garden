@@ -540,6 +540,23 @@ static void xindex(struct emitter* em, uint32_t n, char* out) {
     xindex_at(em, n, out, 0, &decl);
 }
 
+/* A field or element a move takes (lang/roots.c move_check, lang.md 4):
+ * its value into a temporary and the place None, before the value goes,
+ * so that no handle is held in two places while it does. */
+static void xtake(struct emitter* em, uint32_t n, char* out) {
+    /* The mark is the node's, and every instance of a generic function has
+     * the node: only one whose type holds a handle takes. */
+    if (!is_taken(em->st, n) || ty(em, ntype(em, n))->kind != TY_OPT
+        || !has_handle(em->st, ntype(em, n)))
+    {
+        return;
+    }
+    char place[CX_MAX];
+    strcpy(place, out);
+    temp_init(em, ntype(em, n), place, out);
+    eline(em, "memset(&%s, 0, sizeof %s);", place, place);
+}
+
 /* ---- conversions --------------------------------------------------------- */
 
 void coerce(struct emitter* em, const char* s, uint32_t from, uint32_t to, char* out) {
@@ -1016,12 +1033,18 @@ void xemit(struct emitter* em, uint32_t n, char* out) {
     out[0] = 0;
     switch (e->kind) {
         case N_INT:
-        case N_DEC:   xliteral(em, n, out); return;
-        case N_STR:   xstr(em, n, out); return;
-        case N_BOOL:  snprintf(out, CX_MAX, "(uint8_t)%u", tok_kind(em, e->tok) == T_TRUE); return;
-        case N_NAME:  xname(em, n, out); return;
-        case N_FIELD: xfield(em, n, out); return;
-        case N_INDEX: xindex(em, n, out); return;
+        case N_DEC:  xliteral(em, n, out); return;
+        case N_STR:  xstr(em, n, out); return;
+        case N_BOOL: snprintf(out, CX_MAX, "(uint8_t)%u", tok_kind(em, e->tok) == T_TRUE); return;
+        case N_NAME: xname(em, n, out); return;
+        case N_FIELD:
+            xfield(em, n, out);
+            xtake(em, n, out);
+            return;
+        case N_INDEX:
+            xindex(em, n, out);
+            xtake(em, n, out);
+            return;
         case N_CALL:
             if (varsize(em, t)) {
                 xnew(em, n, out); /* a new value: a result, Some, or an empty vec */

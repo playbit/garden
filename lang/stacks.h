@@ -91,6 +91,7 @@ struct wbind {
     uint8_t     depth;    /* the scope that ends it: its rank as a root */
     uint8_t     param;    /* WB_PARAM_*: the index in the parameter list */
     uint8_t     dropped;  /* moved (st->moved) by drop rather than by a move */
+    uint8_t     mut;      /* a var: an opt part of it gives its handles up (lang.md 4) */
     uint32_t    moved_at; /* the statement that moved or dropped it, for the message */
     uint32_t    tok;      /* the name, or 0 when word names it */
     const char* word;
@@ -163,6 +164,8 @@ struct stacks {
     uint64_t     moved[SCOPE_MAX / 64]; /* the bindings whose handles moved, one bit each */
     uint32_t     loop_floor;            /* the scope depth of the innermost loop, 0 outside loops: a
                                            binding below it is the loop's outside */
+    uint8_t take[AST_NODES_MAX / 8];    /* the fields and elements a move takes, leaving None,
+                                           one bit a node (lang/roots.c move_check) */
     /* results */
     uint32_t globals;  /* stacks taken by variable-size globals */
     uint32_t objects;  /* persistent roots that are objects of their own */
@@ -187,8 +190,9 @@ int           is_varsize(struct stacks* st, uint32_t t);
 int           has_ref(struct stacks* st, uint32_t t);
 int           has_link(struct stacks* st, uint32_t t);
 int           has_handle(struct stacks* st, uint32_t t);
-void          msg_check(struct stacks* st, uint32_t t);    /* a message type: flat, described */
-void          handle_check(struct stacks* st, uint32_t t); /* a wchan T or rchan T met anywhere */
+int           is_taken(const struct stacks* st, uint32_t n); /* a part a move takes */
+void          msg_check(struct stacks* st, uint32_t t);      /* a message type: flat, described */
+void          handle_check(struct stacks* st, uint32_t t);   /* a wchan T or rchan T met anywhere */
 void          walk_instance(struct stacks* st, uint32_t g);
 /* The report's name of a graph node: "fn f T=int {main:4}", "block main:4.2". */
 void report_name(struct stacks* st, FILE* out, uint32_t g);
