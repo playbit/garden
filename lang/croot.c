@@ -19,7 +19,12 @@
  *  - commit a b: one write transaction of the tree, every root named put
  *    whole with the transaction's clock, then COMMIT of the store's space
  *    with SYNC, so that the statement ends with the roots on the drive.
- *    What was not committed is gone at the next start.
+ *    What was not committed is gone at the next start. Decision: every
+ *    root's bytes are checked first by the g_check its read runs, and a
+ *    root that would not read back ends the cell before the writer is
+ *    opened: a link the program left on what is no value now, an element
+ *    past a bound's length, would otherwise end every later start of the
+ *    program.
  *  - Refused, each naming the step that brings it: a root whose type is not fixed-size
  *    (A8b); a spawn whose function reaches a root, and in a program that
  *    spawns, a global whose initializer reaches one, since every cell runs
@@ -236,6 +241,17 @@ static void emit_roots_runtime(struct emitter* em) {
         "    return w;\n"
         "}\n"
         "\n"
+        "/* A root about to be committed: a value its read takes back, else the\n"
+        " * cell ends before the commit's writer is opened. */\n"
+        "static __attribute__((unused)) void g_commit_check(\n"
+        "    const char* key, uint32_t len, const void* place, uint32_t size,\n"
+        "    int (*check)(const uint8_t*, int64_t)) {\n"
+        "    if (!check((const uint8_t*)place, size)) {\n"
+        "        G_ROOT_FAIL(key, len, \"a link in it lands on no value of its type: nothing "
+        "committed\");\n"
+        "    }\n"
+        "}\n"
+        "\n"
         "static __attribute__((unused)) void g_commit_put(\n"
         "    int64_t w, const char* key, uint32_t len, const void* place, uint32_t size,\n"
         "    const uint8_t* type) {\n"
@@ -413,9 +429,10 @@ uint32_t emit_roots(struct emitter* em) {
 
 /* ---- commit ---------------------------------------------------------------------- */
 
-/* commit a b: the roots named, each put whole, in one transaction (lang/call.c
- * checked that each argument is a root by its name). A root whose type is not fixed-size
- * was refused at its definition, so its commit emits nothing. */
+/* commit a b: the roots named, each checked as its read will check it, then
+ * each put whole, in one transaction (lang/call.c checked that each argument
+ * is a root by its name). A root whose type is not fixed-size was refused at
+ * its definition, so its commit emits nothing. */
 void xcommit(struct emitter* em, uint32_t n) {
     struct checker* ck = em->ck;
     char            w[CX_MAX];
@@ -423,12 +440,26 @@ void xcommit(struct emitter* em, uint32_t n) {
     char            key[DEF_STR_MAX];
     char            place[CX_MAX];
     char            hash[CX_MAX];
+    char            check[CX_MAX];
     uint32_t        args = at(em, n)->b;
     for (uint32_t a = args; a != 0; a = at(em, a)->next) {
         uint32_t d = names_lookup(ck, at(em, a)->tok);
         if (d == 0 || !root_entry(em, d)) {
             return; /* a root whose type is not fixed-size: refused at its definition */
         }
+    }
+    for (uint32_t a = args; a != 0; a = at(em, a)->next) {
+        uint32_t d = names_lookup(ck, at(em, a)->tok);
+        root_cnames(em, d, place, hash);
+        root_key(ck, d, key);
+        eline(
+            em,
+            "g_commit_check(\"%s\", %u, &%s, (uint32_t)sizeof %s, %s);",
+            key,
+            (uint32_t)strlen(key),
+            place,
+            place,
+            check_fn(em, ck->defs[d].type, check));
     }
     temp_c(em, "int64_t", "g_commit_begin()", w);
     for (uint32_t a = args; a != 0; a = at(em, a)->next) {

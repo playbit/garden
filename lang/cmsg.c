@@ -22,9 +22,23 @@
  *  - decode T bytes: the bytes verified before they are a value (lang.md 3):
  *    the size, every tag, every length, every link, by a function generated
  *    per type, which the runtime also runs on every message a recv takes
- *    (g_msg_ok, through the type's tag). A malformed one is None and
- *    counted. Decision: T is fixed-size and holds no handle, which bytes
- *    cannot carry; a variable-size T comes with the program that needs it.
+ *    (g_msg_ok, through the type's tag), each on a copy no other cell
+ *    writes. A malformed one is None and counted. Decision: T is
+ *    fixed-size and holds no handle, which bytes cannot carry; a
+ *    variable-size T comes with the program that needs it.
+ *  - A link in checked bytes lands where the value the check began at, its
+ *    root (the message, or for an arr the element the link lands in), has
+ *    a value of the link's type that the check reads as one, and will have
+ *    while the value lives: never a byte inside a part, inside an enum's
+ *    variant, past a bound's length. Decision: the root's layout is walked
+ *    in C, by a function per container and target type (g_at), with
+ *    __builtin_offsetof and sizeof, as the descriptor's offsets are, and
+ *    the check of a type that holds a link is emitted once per root
+ *    (g_okr), since only the root says where a link may land; a type that
+ *    holds none has one check for every root (g_ok). Decision: g_at and
+ *    g_okr are named by the type ids of the target and the root, which no
+ *    two types share, where names could not be told apart: a rec may be
+ *    named Item_in_X.
  *  - encode v: a flat value's bytes as an arr byte, the inverse of decode,
  *    which is how a program sends a C struct on a channel of bytes.
  *  - sendraw ch bytes gift: MSG_SEND of a view with a READ clone of the
@@ -236,38 +250,295 @@ static int needs_ok(struct emitter* em, uint32_t t, uint32_t depth) {
     }
 }
 
-static const char* ok_fn(struct emitter* em, uint32_t t, char* buf);
+/* Whether a value of c is a value of u or holds one that a link may land
+ * on: in a field of a rec, an element of a fix or a bound, the value of an
+ * opt, each always a value of its type while the value is. Decision: not
+ * in a field of an enum's variant, whose bytes are another variant's
+ * fields once the tag changes, so that a link there would be read as
+ * another type; the language makes none, since an arm binds a copy. An
+ * enum value itself is a target like any other. Bounded by the type
+ * depth. */
+static int holds(struct emitter* em, uint32_t c, uint32_t u, uint32_t depth) {
+    const struct type* x = ty(em, c);
+    if (c == u) {
+        return 1;
+    }
+    if (depth > TINFO_DEPTH_MAX) {
+        return 0;
+    }
+    switch (x->kind) {
+        case TY_OPT:
+            return ty(em, x->a)->kind != TY_LINK && !type_is_reference(em->ck, x->a)
+                && holds(em, x->a, u, depth + 1);
+        case TY_FIX:
+        case TY_BOUND: return holds(em, x->a, u, depth + 1);
+        case TY_REC:   {
+            const struct node* body = at(em, at(em, em->ck->defs[x->a].node)->a);
+            for (uint32_t p = body->a; p != 0; p = at(em, p)->next) {
+                if (holds(em, field_type(em->ck, p), u, depth + 1)) {
+                    return 1;
+                }
+            }
+            return 0;
+        }
+        default: return 0;
+    }
+}
+
+/* g_at<u>_<tname c>, u the target's type id. */
+static const char* at_name(struct emitter* em, uint32_t c, uint32_t u, char* buf) {
+    char cn[CX_MAX];
+    snprintf(buf, CX_MAX, "g_at%u_%s", u, tname(em, c, cn));
+    return buf;
+}
+
+/* Whether the g_at function of c and u was emitted; if not, it is
+ * counted as emitted now. A full table is a refusal. */
+static int at_seen(struct emitter* em, uint32_t c, uint32_t u) {
+    for (uint32_t i = 0; i < em->at_count; i++) {
+        if (em->ats[i][0] == c && em->ats[i][1] == u) {
+            return 1;
+        }
+    }
+    if (em->at_count == ATFNS_MAX) {
+        refuse(em, 4, "Limit", "more than %u pairs of a type and a link's target", ATFNS_MAX);
+        return 1;
+    }
+    em->ats[em->at_count][0] = c;
+    em->ats[em->at_count][1] = u;
+    em->at_count++;
+    return 0;
+}
+
+/* The return of a function that looks for a value of u in a part of type
+ * pt at the byte expression p_, a_ bytes into it: one begins there when
+ * the part is a u and a_ is 0, else where the part's g_at finds one. */
+static void at_part(
+    struct emitter* em,
+    struct ebuf*    b,
+    const char*     indent,
+    uint32_t        pt,
+    uint32_t        u,
+    const char*     p_,
+    const char*     a_) {
+    char fn[CX_MAX];
+    if (pt == u) {
+        ebuf_printf(b, "%sreturn %s == 0;\n", indent, a_);
+        return;
+    }
+    ebuf_printf(b, "%sreturn %s(%s, %s);\n", indent, at_name(em, pt, u, fn), p_, a_);
+}
+
+/* The fields of a rec, ct its C type, that hold a u: for each, the part
+ * that covers a when it is that field. */
+static void at_fields(
+    struct emitter* em, struct ebuf* b, const char* ct, uint32_t fields, uint32_t u) {
+    char fn[40];
+    char cb[CX_MAX];
+    for (uint32_t p = fields; p != 0; p = at(em, p)->next) {
+        uint32_t ft = field_type(em->ck, p);
+        if (!holds(em, ft, u, 0)) {
+            continue;
+        }
+        ebuf_printf(
+            b,
+            "    o = (int64_t)__builtin_offsetof(%s, f_%s);\n"
+            "    if (a >= o && a < o + (int64_t)sizeof(%s)) {\n",
+            ct,
+            tok_cstr(em, at(em, p)->tok, fn),
+            ctype(em, ft, cb));
+        at_part(em, b, "        ", ft, u, "p + o", "a - o");
+        ebuf_printf(b, "    }\n");
+    }
+}
+
+/* The body of the g_at function of c and u: the part of c that covers a,
+ * when that part is live, and in it a u. */
+static void at_body(struct emitter* em, struct ebuf* b, uint32_t c, uint32_t u) {
+    const struct type* x = ty(em, c);
+    char               ct[CX_MAX];
+    char               eb[CX_MAX];
+    char               p_[CX_MAX];
+    char               a_[CX_MAX];
+    ctype(em, c, ct);
+    switch (x->kind) {
+        case TY_REC:
+            ebuf_printf(b, "    int64_t o;\n");
+            at_fields(em, b, ct, at(em, at(em, em->ck->defs[x->a].node)->a)->a, u);
+            ebuf_printf(b, "    return 0;\n");
+            return;
+        case TY_OPT:
+            ebuf_printf(
+                b,
+                "    int64_t o = (int64_t)__builtin_offsetof(%s, v);\n"
+                "    if (p[0] != 1 || a < o || a >= o + (int64_t)sizeof(%s)) {\n"
+                "        return 0;\n"
+                "    }\n",
+                ct,
+                ctype(em, x->a, eb));
+            at_part(em, b, "    ", x->a, u, "p + o", "a - o");
+            return;
+        case TY_FIX:
+            ctype(em, x->a, eb);
+            ebuf_printf(
+                b,
+                "    int64_t i = a / (int64_t)sizeof(%s);\n"
+                "    if (i >= %u) {\n"
+                "        return 0;\n"
+                "    }\n",
+                eb,
+                x->b);
+            snprintf(p_, sizeof p_, "p + i * (int64_t)sizeof(%s)", eb);
+            snprintf(a_, sizeof a_, "a - i * (int64_t)sizeof(%s)", eb);
+            at_part(em, b, "    ", x->a, u, p_, a_);
+            return;
+        case TY_BOUND:
+            ctype(em, x->a, eb);
+            ebuf_printf(
+                b,
+                "    int64_t len;\n"
+                "    memcpy(&len, p, 8);\n"
+                "    int64_t o = (int64_t)__builtin_offsetof(%s, b);\n"
+                "    if (a < o) {\n"
+                "        return 0;\n"
+                "    }\n"
+                "    int64_t i = (a - o) / (int64_t)sizeof(%s);\n"
+                "    if (i >= len || i >= %u) {\n"
+                "        return 0;\n"
+                "    }\n",
+                ct,
+                eb,
+                x->b);
+            snprintf(p_, sizeof p_, "p + o + i * (int64_t)sizeof(%s)", eb);
+            snprintf(a_, sizeof a_, "a - o - i * (int64_t)sizeof(%s)", eb);
+            at_part(em, b, "    ", x->a, u, p_, a_);
+            return;
+        default: ebuf_printf(b, "    return 0;\n"); return;
+    }
+}
+
+/* g_at<u>_<c>(p, a): whether a value of u that the check reads as one
+ * begins a bytes into the value of c at p, c not a u and 0 <= a < sizeof
+ * c: in the part that covers a, if that part is live (an opt's value when
+ * it has one, an element of a bound below its length), down to a part
+ * that is a u and begins at a. The offsets and sizes are C's, as the
+ * descriptor's are. Emitted once per pair into the declarations, after the
+ * functions of the parts it descends into. */
+static const char* at_fn(struct emitter* em, uint32_t c, uint32_t u, char* buf) {
+    const struct type* x = ty(em, c);
+    char               inner[CX_MAX];
+    at_name(em, c, u, buf);
+    if (at_seen(em, c, u)) {
+        return buf;
+    }
+    /* the inner functions first */
+    switch (x->kind) {
+        case TY_REC: {
+            const struct node* body = at(em, at(em, em->ck->defs[x->a].node)->a);
+            for (uint32_t p = body->a; p != 0; p = at(em, p)->next) {
+                uint32_t ft = field_type(em->ck, p);
+                if (ft != u && holds(em, ft, u, 0)) {
+                    at_fn(em, ft, u, inner);
+                }
+            }
+            break;
+        }
+        case TY_OPT:
+        case TY_FIX:
+        case TY_BOUND:
+            if (x->a != u) {
+                at_fn(em, x->a, u, inner);
+            }
+            break;
+        default: break;
+    }
+    struct ebuf* b = &em->decls;
+    char         us[TYPE_STR_MAX];
+    char         cs[TYPE_STR_MAX];
+    ebuf_printf(
+        b,
+        "/* where a value of %s begins in one of %s */\n"
+        "static int %s(const uint8_t* p, int64_t a) {\n"
+        "    (void)p;\n",
+        type_str(em->ck, u, us),
+        type_str(em->ck, c, cs),
+        buf);
+    at_body(em, b, c, u);
+    ebuf_printf(b, "}\n");
+    return buf;
+}
+
+/* The g_at function a link to u needs under root: the root's own, or for
+ * an arr its element's, unless that is a u or holds none. */
+static void at_root_fn(struct emitter* em, uint32_t u, uint32_t root) {
+    uint32_t rc = ty(em, root)->kind == TY_ARR ? ty(em, root)->a : root;
+    char     fn[CX_MAX];
+    if (rc != u && holds(em, rc, u, 0)) {
+        at_fn(em, rc, u, fn);
+    }
+}
+
+static const char* ok_fn(struct emitter* em, uint32_t t, uint32_t root, char* buf);
 
 /* One field or element at the byte expression at, checked by its type's
  * function when it has one. */
 static void ok_part(
-    struct emitter* em, struct ebuf* b, const char* indent, uint32_t t, const char* at_) {
+    struct emitter* em,
+    struct ebuf*    b,
+    const char*     indent,
+    uint32_t        t,
+    const char*     at_,
+    uint32_t        root) {
     char fn[CX_MAX];
     if (!needs_ok(em, t, 0)) {
         return;
     }
-    ok_fn(em, t, fn);
+    ok_fn(em, t, root, fn);
     ebuf_printf(
         b, "%sif (!%s(%s, base, n)) {\n%s    return 0;\n%s}\n", indent, fn, at_, indent, indent);
 }
 
-/* A link's target lies inside the value: off is from the field's own
- * address, and the target's bytes are within the n at base. */
-static void ok_link(struct emitter* em, struct ebuf* b, uint32_t target) {
-    char cb[CX_MAX];
+/* A link to u lands where root, the value the check began at, has a value
+ * of u that the check reads as one: off is from the field's own address, 0
+ * is None for an opt link and no value for a bare one, which has no None,
+ * and a must lie inside the n bytes at base, where the root's layout has a
+ * u begin at it (g_at), or for an arr root the layout of the element that
+ * covers a. Whatever begins there was checked as a u, its links too, and
+ * is aligned for a u wherever the root's copy is aligned for the root. */
+static void ok_link(struct emitter* em, struct ebuf* b, uint32_t u, uint32_t root, int opt) {
+    const struct type* r = ty(em, root);
+    uint32_t           rc = r->kind == TY_ARR ? r->a : root;
+    char               cb[CX_MAX];
+    char               p_[CX_MAX];
+    char               a_[CX_MAX];
     ebuf_printf(
         b,
         "    int32_t off;\n"
         "    memcpy(&off, p, 4);\n"
         "    if (off == 0) {\n"
-        "        return 1;\n"
+        "        return %d;\n"
         "    }\n"
-        "    int64_t at = (int64_t)(p - base) + off;\n"
-        "    return at >= 0 && at + (int64_t)sizeof(%s) <= n;\n",
-        ctype(em, target, cb));
+        "    int64_t a = (int64_t)(p - base) + off;\n"
+        "    if (a < 0 || a >= n) {\n"
+        "        return 0;\n"
+        "    }\n",
+        opt ? 1 : 0);
+    if (!holds(em, rc, u, 0)) {
+        ebuf_printf(b, "    return 0; /* the root holds no value of the link's type */\n");
+        return;
+    }
+    if (r->kind != TY_ARR) {
+        at_part(em, b, "    ", rc, u, "base", "a");
+        return;
+    }
+    ctype(em, rc, cb);
+    ebuf_printf(b, "    int64_t i = a / (int64_t)sizeof(%s);\n", cb);
+    snprintf(p_, sizeof p_, "base + i * (int64_t)sizeof(%s)", cb);
+    snprintf(a_, sizeof a_, "a - i * (int64_t)sizeof(%s)", cb);
+    at_part(em, b, "    ", rc, u, p_, a_);
 }
 
-static void ok_body(struct emitter* em, struct ebuf* b, uint32_t t) {
+static void ok_body(struct emitter* em, struct ebuf* b, uint32_t t, uint32_t root) {
     const struct type* x = ty(em, t);
     char               cb[CX_MAX];
     char               name[40];
@@ -276,17 +547,17 @@ static void ok_body(struct emitter* em, struct ebuf* b, uint32_t t) {
     char               at_[CX_MAX];
     switch (x->kind) {
         case TY_BOOL: ebuf_printf(b, "    return p[0] <= 1;\n"); return;
-        case TY_LINK: ok_link(em, b, x->a); return;
+        case TY_LINK: ok_link(em, b, x->a, root, 0); return;
         case TY_OPT:
             if (ty(em, x->a)->kind == TY_LINK) {
-                ok_link(em, b, ty(em, x->a)->a);
+                ok_link(em, b, ty(em, x->a)->a, root, 1);
                 return;
             }
             ebuf_printf(b, "    if (p[0] > 1) {\n        return 0;\n    }\n");
             if (needs_ok(em, x->a, 0)) {
                 snprintf(at_, sizeof at_, "p + __builtin_offsetof(%s, v)", ctype(em, t, cb));
                 ebuf_printf(b, "    if (p[0] != 0) {\n");
-                ok_part(em, b, "        ", x->a, at_);
+                ok_part(em, b, "        ", x->a, at_, root);
                 ebuf_printf(b, "    }\n");
             }
             ebuf_printf(b, "    return 1;\n");
@@ -294,7 +565,7 @@ static void ok_body(struct emitter* em, struct ebuf* b, uint32_t t) {
         case TY_FIX:
             ebuf_printf(b, "    for (uint32_t i = 0; i < %uu; i++) {\n", x->b);
             snprintf(at_, sizeof at_, "p + i * sizeof(%s)", ctype(em, x->a, cb));
-            ok_part(em, b, "        ", x->a, at_);
+            ok_part(em, b, "        ", x->a, at_, root);
             ebuf_printf(b, "    }\n    return 1;\n");
             return;
         case TY_BOUND:
@@ -316,7 +587,7 @@ static void ok_body(struct emitter* em, struct ebuf* b, uint32_t t) {
                     "p + __builtin_offsetof(%s, b) + i * sizeof(%s)",
                     bt,
                     ctype(em, x->a, cb));
-                ok_part(em, b, "        ", x->a, at_);
+                ok_part(em, b, "        ", x->a, at_, root);
                 ebuf_printf(b, "    }\n");
             }
             ebuf_printf(b, "    return 1;\n");
@@ -331,7 +602,7 @@ static void ok_body(struct emitter* em, struct ebuf* b, uint32_t t) {
                     "p + __builtin_offsetof(struct T_%s, f_%s)",
                     name,
                     tok_cstr(em, at(em, p)->tok, fn));
-                ok_part(em, b, "    ", field_type(em->ck, p), at_);
+                ok_part(em, b, "    ", field_type(em->ck, p), at_, root);
             }
             ebuf_printf(b, "    return 1;\n");
             return;
@@ -366,7 +637,7 @@ static void ok_body(struct emitter* em, struct ebuf* b, uint32_t t) {
                         name,
                         vn,
                         tok_cstr(em, at(em, p)->tok, fn));
-                    ok_part(em, b, "        ", field_type(em->ck, p), at_);
+                    ok_part(em, b, "        ", field_type(em->ck, p), at_, root);
                 }
                 ebuf_printf(b, "        break;\n");
             }
@@ -378,17 +649,32 @@ static void ok_body(struct emitter* em, struct ebuf* b, uint32_t t) {
 }
 
 /* g_ok_<tname>(p, base, n): whether the bytes at p, inside the n at base,
- * are a value of t. Emitted once per type into the declarations, after
- * the functions of the types it holds. */
-static const char* ok_fn(struct emitter* em, uint32_t t, char* buf) {
+ * are a value of t. Emitted once per type into the declarations, after the
+ * functions of the types it holds; a type that holds a link once per root,
+ * g_okr<root>_<tname>, root the root's type id, since only the root's
+ * layout says where a link may land. Every function of one root is
+ * emitted by its g_check, before the next root's, so that the last root a
+ * type's was emitted for is the one that tells whether it is there. */
+static const char* ok_fn(struct emitter* em, uint32_t t, uint32_t root, char* buf) {
     const struct type* x = ty(em, t);
     char               tn[CX_MAX];
+    char               ts[TYPE_STR_MAX];
+    char               rs[TYPE_STR_MAX];
     char               inner[CX_MAX];
-    snprintf(buf, CX_MAX, "g_ok_%s", tname(em, t, tn));
-    if (em->okfn[t]) {
-        return buf;
+    int                in_root = has_link(em->st, t);
+    if (in_root) {
+        snprintf(buf, CX_MAX, "g_okr%u_%s", root, tname(em, t, tn));
+        if (em->okin[t] == root) {
+            return buf;
+        }
+        em->okin[t] = root;
+    } else {
+        snprintf(buf, CX_MAX, "g_ok_%s", tname(em, t, tn));
+        if (em->okfn[t]) {
+            return buf;
+        }
+        em->okfn[t] = 1;
     }
-    em->okfn[t] = 1;
     /* the inner functions first */
     switch (x->kind) {
         case TY_REC:
@@ -398,7 +684,7 @@ static const char* ok_fn(struct emitter* em, uint32_t t, char* buf) {
                 uint32_t fields = body->kind == N_REC ? v : at(em, v)->a;
                 for (uint32_t p = fields; p != 0; p = at(em, p)->next) {
                     if (needs_ok(em, field_type(em->ck, p), 0)) {
-                        ok_fn(em, field_type(em->ck, p), inner);
+                        ok_fn(em, field_type(em->ck, p), root, inner);
                     }
                 }
                 if (body->kind == N_REC) {
@@ -407,27 +693,40 @@ static const char* ok_fn(struct emitter* em, uint32_t t, char* buf) {
             }
             break;
         }
+        case TY_LINK: at_root_fn(em, x->a, root); break;
         case TY_OPT:
+            if (ty(em, x->a)->kind == TY_LINK) {
+                at_root_fn(em, ty(em, x->a)->a, root); /* checked in the opt's own body */
+            } else if (needs_ok(em, x->a, 0)) {
+                ok_fn(em, x->a, root, inner);
+            }
+            break;
         case TY_FIX:
         case TY_BOUND:
-            if (ty(em, x->a)->kind != TY_LINK && needs_ok(em, x->a, 0)) {
-                ok_fn(em, x->a, inner);
+            if (needs_ok(em, x->a, 0)) {
+                ok_fn(em, x->a, root, inner);
             }
             break;
         default: break;
     }
     struct ebuf* b = &em->decls;
+    if (in_root) {
+        ebuf_printf(
+            b, "/* %s in the root %s */\n", type_str(em->ck, t, ts), type_str(em->ck, root, rs));
+    }
     ebuf_printf(
         b,
         "static int %s(const uint8_t* p, const uint8_t* base, int64_t n) {\n"
         "    (void)base;\n"
         "    (void)n;\n",
         buf);
-    ok_body(em, b, t);
+    ok_body(em, b, t, root);
     ebuf_printf(b, "}\n");
     return buf;
 }
 
+/* g_check_<tname>(p, n): whether the n bytes at p are a value of t, a
+ * message type, the root of every check under it. */
 const char* check_fn(struct emitter* em, uint32_t t, char* buf) {
     const struct type* x = ty(em, t);
     char               tn[CX_MAX];
@@ -442,7 +741,7 @@ const char* check_fn(struct emitter* em, uint32_t t, char* buf) {
      * precedes this one in the declarations */
     ok[0] = 0;
     if (x->kind == TY_ARR ? needs_ok(em, x->a, 0) : needs_ok(em, t, 0)) {
-        ok_fn(em, x->kind == TY_ARR ? x->a : t, ok);
+        ok_fn(em, x->kind == TY_ARR ? x->a : t, t, ok);
     }
     struct ebuf* b = &em->decls;
     if (x->kind == TY_ARR) {
@@ -735,7 +1034,13 @@ void xendpoint(struct emitter* em, uint32_t n, char* out) {
     eline(em, "%s.r1 = %s;", out, h);
 }
 
-/* decode T bytes -> opt T: Some of the value when the bytes are one. */
+/* decode T bytes -> opt T: Some of the value when the bytes are one.
+ * Decision: the bytes are copied into the value first and the copy is
+ * checked, so that what was checked is what the program gets, whoever
+ * else may write the bytes: a mapped object is shared with the cell that
+ * holds it with WRITE, which can change a tag between a check of the
+ * bytes and a copy of them. A size that is not the type's is no value and
+ * copies nothing. */
 void xdecode(struct emitter* em, uint32_t n, char* out) {
     uint32_t t = ntype(em, n);
     uint32_t a = at(em, n)->b;
@@ -778,9 +1083,12 @@ void xdecode(struct emitter* em, uint32_t n, char* out) {
     check_fn(em, elem, fn);
     temp_new(em, t, out);
     eline(em, "memset(&%s, 0, sizeof %s);", out, out);
-    eline(em, "if (%s(%s.data, %s.len)) {", fn, v, v);
+    eline(em, "if (%s.len == (int64_t)sizeof %s.v) {", v, out);
     em->indent++;
     eline(em, "memcpy(&%s.v, %s.data, sizeof %s.v);", out, v, out);
+    eclose(em);
+    eline(em, "if (%s((const uint8_t*)&%s.v, %s.len)) {", fn, out, v);
+    em->indent++;
     eline(em, "%s.tag = 1;", out);
     em->indent--;
     eline(em, "} else {");

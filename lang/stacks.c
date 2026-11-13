@@ -322,14 +322,13 @@ int has_handle(struct stacks* st, uint32_t t) {
 /* ---- messages: flatness and descriptors ----------------------------------- */
 
 /* What first_part looks for: a ref or view, which a message may not hold; a
- * handle or a link, which a persistent root of a fixed-size type may not. */
-enum part { PART_REF, PART_HANDLE, PART_LINK };
+ * handle, which a persistent root may not. */
+enum part { PART_REF, PART_HANDLE };
 
 static int has_part(struct stacks* st, uint32_t t, enum part what) {
     switch (what) {
         case PART_REF:    return has_ref(st, t);
         case PART_HANDLE: return has_handle(st, t);
-        case PART_LINK:   return has_link(st, t);
     }
     return 0;
 }
@@ -339,7 +338,6 @@ static int is_part(struct stacks* st, uint32_t t, enum part what) {
     switch (what) {
         case PART_REF:    return k == TY_REF || k == TY_VIEW;
         case PART_HANDLE: return type_is_handle(st->ck, t);
-        case PART_LINK:   return k == TY_LINK;
     }
     return 0;
 }
@@ -516,13 +514,12 @@ void handle_check(struct stacks* st, uint32_t t) {
  * rule; no handle, since a capability is this cell's and this run's; and
  * has a zero value, which is what the root holds before anything was
  * committed. A fixed-size root is an entry of the instance's table, static
- * data as a fixed-size global is, its value fits an entry, and it holds no
- * link either: an entry is read on its bytes' word, which may be another
- * Garden's, and the check of a link that decode makes (lang/cmsg.c ok_link)
- * proves only that its target lies inside the value, not that a value of
- * the target's type begins there, so a link read through it could reach
- * bytes no check read as a link. Any other root takes a stack, whose region
- * is the object A8b gives it. */
+ * data as a fixed-size global is, and its value fits an entry. It may hold
+ * links: their targets are parts of the root's own value, which a copy
+ * keeps, and an entry, read on its bytes' word, which may be another
+ * Garden's, is checked as decode checks a message (lang/cmsg.c), each link
+ * landing on a value of its type. Any other root takes a stack, whose
+ * region is the object A8b gives it. */
 static void persist_check(struct stacks* st, uint32_t d) {
     struct checker* ck = st->ck;
     uint32_t        t = ck->defs[d].type;
@@ -554,17 +551,6 @@ static void persist_check(struct stacks* st, uint32_t d) {
     }
     if (is_varsize(st, t)) {
         st->global_stack[d] = st->globals++;
-        return;
-    }
-    uint32_t link = first_part(st, t, 0, PART_LINK);
-    if (link != 0) {
-        check_error(
-            ck,
-            E_PERSIST,
-            "Persist",
-            "%s holds %s, whose target the read of an entry cannot check",
-            type_str(ck, t, x),
-            type_str(ck, link, y));
         return;
     }
     uint32_t size = tinfo_get(st, t, 0)->size;

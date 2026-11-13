@@ -755,8 +755,9 @@ Done.
 
 - **Builds:** `persist name T;` with no capacity, for any `T` that may
   persist: no `ref`, `view` or handle at any depth (`E024`), a zero
-  value (`E033`) and, for a fixed-size `T`, a value an entry holds and
-  no `link`, whose target the read cannot check (`E033`, lang.md 8).
+  value (`E033`) and, for a fixed-size `T`, a value an entry holds
+  (`E033`); a `link` too, since the read checks each lands on a value of
+  its type, as `decode` does.
   Each fixed-size root an entry of the instance's table, root 0 of the
   cell's default store as a tree, so that the replicator carries it to
   another Garden and merges it by entry: key the root's name relative to

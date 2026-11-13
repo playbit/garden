@@ -681,7 +681,8 @@ static uint32_t call_builtin(
         case SB_EMPTY: {
             /* Decision: a vec, bound or fix type written as a value is its
              * empty or zero value, as "var items = vec Item;" in
-             * lang_research.md. */
+             * lang_research.md; a fix of a type with no zero value has
+             * none, since its all-zero bytes are no value of it. */
             uint32_t c = args;
             uint32_t t;
             if (tok_is(ck, name, "vec")) {
@@ -697,6 +698,10 @@ static uint32_t call_builtin(
             }
             if (c != 0) {
                 check_error(ck, 9, "Arity", "%s has too many arguments", bi->name);
+            }
+            if (ck->types[t].kind == TY_FIX && !type_has_zero(ck, t)) {
+                char buf[TYPE_STR_MAX];
+                check_error(ck, 9, "Arity", "%s has no zero value", type_str(ck, t, buf));
             }
             return t;
         }

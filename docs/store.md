@@ -465,7 +465,7 @@ The value:
 | 1 | 3 | | zero |
 | 4 | 4 | size | the root's bytes, `n`: 0 to 1,048,495 |
 | 8 | 32 | schema | the root's schema hash: the code hash of its type (docs/source.md 3), a rec's or an enum's its definition's; of any other type, `fix`, `bound` and `opt` around a scalar or one rec or enum, SHA-256 of the byte 0x10 and the type's bytes as a code hash writes a definition's (`lang/hash.c`, `hash_type`), its reference the byte 0 and that rec's or enum's code hash |
-| 40 | n | value | the root's bytes, laid out as C lays out its type with natural alignment on aarch64 (docs/lang.md 3, "What the compiler settles"); the type holds no `link` |
+| 40 | n | value | the root's bytes, laid out as C lays out its type with natural alignment on aarch64 (docs/lang.md 3, "What the compiler settles"); a `link` in it is 4 bytes, the offset from the link's own field to its target, 0 for `None`, and lands on a value of its type in these bytes, which the read checks (docs/lang.md 3, "Messages are flat") |
 
 A start reads every root's entry before the program runs. A root 0 that
 holds entries and is no tree, a store some other program wrote, ends the

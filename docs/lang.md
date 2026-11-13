@@ -655,7 +655,10 @@ Integer arithmetic is checked in debug builds; wrapping is explicit.
   its stack and builds the value there.
 - A `link T` field reads as `ref T`, resolved from the field's own
   address. Assigning a `ref T` to it stores the offset; the target must
-  lie in the same array or pool, which is checked.
+  lie in the same array or pool, which is checked. A target that begins
+  at the field itself, a `T` whose first field is the link, has no
+  offset, since 0 is `None`, and storing it ends the cell with a
+  message, as storing an offset past 2 GiB does.
 - An `opt` in a condition is narrowed in the branch it guards, and after
   `assert r;`: a `let` or a parameter named bare, or a field of one
   reached through no reference, `n.mine` or `o.n.mine`. A `let` and a
@@ -1005,13 +1008,15 @@ flowchart TB
     capability is this cell's and this run's, with a zero value, which
     is what a root holds before anything was committed (`E033 node:0
     Persist Node has no zero value`), and for a fixed-size root a value
-    an entry holds, at most 1,048,495 bytes. A fixed-size root holds no
-    `link` yet (`E033 ring:0 Persist Ring holds link Item, whose target
-    the read of an entry cannot check`): its target could only be a part
-    of the root's own value, which a copy keeps, but the check `decode`
-    makes of a link proves only that the target lies inside the value,
-    not that a value of the target's type begins there, and an entry's
-    bytes may be another Garden's (section 8).
+    an entry holds, at most 1,048,495 bytes. A fixed-size root may hold
+    links: a link's target is a part of the root's own value, which a
+    copy keeps, and an entry's bytes, which may be another Garden's, are
+    checked as `decode` checks a message's, each link landing on a value
+    of its type ("Messages are flat" below). `commit` checks every root
+    it names the same way before it writes anything, and ends the cell
+    where a link the program left lands on what is no value now, an
+    element past a bound's length, so that a stored root always reads
+    back.
   - **`commit a b;`** writes back the roots it names and makes them
     durable: a statement, and a builtin as `push` is, of one or more
     roots each by its name and whole (`E019`), since an entry is a
@@ -1077,7 +1082,21 @@ flowchart TB
   variable-size values included (section 4 says where the copy goes), and
   `decode T` verifies the bytes before they become a value: framing, every
   tag, every length, every link, by a function the compiler generates per
-  message type, which a `recv` from `sv` runs on every message too.
+  message type, which a `recv` from `sv` runs on every message too. What
+  is verified is a copy no other cell writes, so that the cell that holds
+  a mapped object with WRITE cannot change a tag between the check and
+  the value. A link passes when it lands where the value's own layout has
+  a value of the link's type that the check reads as one: the value
+  itself, a field of a `rec`, an element of a `fix`, an element of a
+  `bound` below its length, or the value of an `opt` that has one, at
+  C's offsets; in an `arr` message the same, in the element the link
+  lands in. A link into the middle of one of them, past a bound's length
+  or into an enum's variant makes the message malformed, the variant
+  even when the tag names it, since its bytes are another variant's once
+  the tag changes and no program makes such a link (an arm binds a
+  copy); and so does a bare `link` of 0, which is no value. A link read from a message is so a value the check read, its
+  own links included, and is aligned for its type, since the runtime
+  copies every message to a place aligned for its type.
   `encode v` is a flat value's bytes as an `arr byte`, the inverse, and
   `store` and `load` the typed accesses into bytes a program shares
   through a mapped object (section 2's table): a value is its own
@@ -1192,7 +1211,8 @@ flowchart TB
   | `ref`, `view`, a bare `link`, a handle (`wchan`, `rchan`, `task`, `cell`, `cap`), anything holding one | none: the field must be named |
 
   A bare `link T` has no zero since 0 is no offset to a value and the type
-  has no `None`. In the emitted C each omitted field is zeroed by itself,
+  has no `None`. The empty value `fix n T` is the zero value, refused
+  (`E009`) where `T` has none. In the emitted C each omitted field is zeroed by itself,
   a fixed-size one by a `memset` of the field and a variable-size one by
   its empty value, after the named fields' values are read into
   temporaries and before they are stored, so that a construction assigned
@@ -1574,9 +1594,8 @@ dropped at actors:5`, the place being where it happened; and the moves
 section 4 refuses: `r.reply is part of r`, `q is a global`, `copy r
 holds a handle`, `for over hs copies a handle`, `tx moved in a loop`);
 the stacks pass's `E033 Persist` (a persistent root whose type has no
-zero value, is larger than an entry or, fixed-size, holds a link, a key
-longer than a tree's, and two roots of one key: `a.lib.k and lib.k are
-both kept as lib.k`); the emitter's refusals of what a later step
+zero value, is larger than an entry, a key longer than a tree's, and two
+roots of one key: `a.lib.k and lib.k are both kept as lib.k`); the emitter's refusals of what a later step
 brings, each naming the construct: `E029 Actor` (a variable-size message
 type other than an `arr` of fixed-size elements on the boot channel,
 among `spawn`'s arguments, as the values of a channel given to either,
@@ -1692,14 +1711,6 @@ first-version goal.
   the form a root's schema is stored in; and large bytes
   that never change, named by their hash, which nothing here covers
   (docs/blobs.md has the questions).
-- The check `decode` makes of a `link` (lang/cmsg.c, `ok_link`) proves
-  only that the target lies inside the value, not that a value of the
-  target's type begins there: a link at an offset into another field
-  passes, and a link read through it is bytes no check read as one, so
-  a message from another cell can make the receiver follow a link
-  anywhere. A check that a link lands where the type has a value of its
-  target's type mends it, and lets a fixed-size persistent root hold
-  links (section 3), which it may not until then.
 - A root's key depends on the namespace of the program's root function,
   which a program's hash does not cover, since a function's code hash
   holds its bare name (section 2, "The two hashes"): two programs of one

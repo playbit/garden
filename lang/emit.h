@@ -32,6 +32,7 @@
 #define EFRAMES_MAX    256u        /* inlined instances and blocks nested at one point */
 #define EBINDS_MAX     SCOPE_MAX   /* bindings visible at one point */
 #define REFUSALS_MAX   4096u       /* distinct refusals remembered, so each prints once */
+#define ATFNS_MAX      1024u       /* the g_at functions of one program: a type, a link's target */
 
 /* ---- the refusals (lang.md 5) ----------------------------------------- */
 
@@ -133,6 +134,9 @@ struct emitter {
     uint32_t seen[REFUSALS_MAX]; /* hashes of the refusals printed, each once */
     uint8_t  dropfn[TYPES_MAX];  /* the type's g_drop function was emitted */
     uint8_t  okfn[TYPES_MAX];    /* its g_ok function (lang/cmsg.c) */
+    uint32_t okin[TYPES_MAX];    /* a type holding a link: the root its g_ok was last emitted for */
+    uint32_t ats[ATFNS_MAX][2];  /* the g_at functions emitted: a type, a link's target in it */
+    uint32_t at_count;
     uint8_t  checkfn[TYPES_MAX]; /* its g_check function */
     uint8_t  cap_drop;           /* g_cap_drop was emitted */
     uint8_t  rt_protos;          /* the runtime's drop prototypes were emitted */
