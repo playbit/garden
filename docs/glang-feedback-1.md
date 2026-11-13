@@ -119,7 +119,7 @@ next program. In the order of what they cost.
 The compositor in particular lacked parts of the runtime: the Input's
 events, the Display's ops, the wall clock, a capability whose presence
 depends on the message's kind. Those are listed with their reasons in
-docs/m7.md 7 and not again here.
+docs/lang_proposals.md and not again here.
 
 ## 4) Reading: where an agent's time goes
 
@@ -259,7 +259,7 @@ last column is where the plan already has it.
 |---|---|---|---|
 | 1 | `list`, `show` with reach, `find` of references, as commands of `lang` on `src/` now, and in AGENTS.md and the MCP instructions as the way to read | most of an agent's reading | built: docs/lang.md 2, "Reading" |
 | 2 | Sessions, `put`, `check`, `commit` and merge over names, on the Mac | several agents in one tree without locks or lost edits | L3, L4 |
-| 3 | Handles in a collection that `select` waits on | a compositor or a server is a loop | docs/m7.md 7 |
+| 3 | Handles in a collection that `select` waits on | a compositor or a server is a loop | docs/lang_proposals.md 4 |
 | 4 | `try memcreate`, `try map`, `try clone` | a cell cannot be ended through another's requests | the pool-share work |
 | 5 | Data as a definition; `show` elides it | art out of reading, out of the megabyte and out of the code hash | new |
 | 6 | Bit operators | a third of the arithmetic in `art.g`, `font.g`, `look.g` goes | lang.md |
