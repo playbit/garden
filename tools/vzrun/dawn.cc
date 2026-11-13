@@ -501,23 +501,70 @@ void drop(Stream* s) {
     }
 }
 
+// Work done, said to the ring's thread (docs/m7.md 6, "Progress"). A
+// stream's server has Dawn call it back only on the ring's thread, inside
+// garden_gpu_events, so the answer to a work-done or a map leaves at the
+// thread's first look at Dawn's events after Metal said the work was
+// done: with nothing else to wake the thread, up to LOOK_MS late
+// (gpuring.c). So each submit and each work-done a server asks for is
+// followed by a work-done of the shim's own on the same queue, in Dawn's
+// spontaneous mode: Metal's completion thread calls it, or Dawn calls it
+// at once on the ring's thread when the work was done already or the
+// device is gone, and it calls gDone, which only wakes the ring's thread
+// to look. Dawn moves a queue's completed serial before it calls
+// anything back for that serial, so what a server waits for on the queue
+// up to that serial is ready by the look: its own work-done, asked after
+// the same submit, and a map of a buffer the submit used. Work these do
+// not cover, a map after a write with no submit between or a pipeline
+// made asynchronously, waits for the look as before.
+garden_gpu_done gDone = nullptr;
+
+void work_done(WGPUQueueWorkDoneStatus, WGPUStringView, void*, void*) {
+    garden_gpu_done done = __atomic_load_n(&gDone, __ATOMIC_SEQ_CST);
+    if (done != nullptr) { // null in the self-test, which has no ring
+        done();
+    }
+}
+
+void wake_when_done(WGPUQueue queue) {
+    WGPUQueueWorkDoneCallbackInfo info = WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT;
+    info.mode = WGPUCallbackMode_AllowSpontaneous;
+    info.callback = work_done;
+    (void)dawn::native::GetProcs().queueOnSubmittedWorkDone(queue, info);
+}
+
+void queue_submit(WGPUQueue queue, size_t count, WGPUCommandBuffer const* commands) {
+    dawn::native::GetProcs().queueSubmit(queue, count, commands);
+    wake_when_done(queue);
+}
+
+WGPUFuture queue_work_done(WGPUQueue queue, WGPUQueueWorkDoneCallbackInfo info) {
+    WGPUFuture future = dawn::native::GetProcs().queueOnSubmittedWorkDone(queue, info);
+    wake_when_done(queue);
+    return future;
+}
+
 }  // namespace
 
 namespace {
 
-void use_surface_calls() {
+// Dawn native's calls for the streams' servers: the surface's four, and
+// the two after which work is done (above).
+void use_server_calls() {
     gProcs = dawn::native::GetProcs();
     gProcs.surfaceGetCurrentTexture = surface_texture;
     gProcs.surfacePresent = surface_present;
     gProcs.surfaceConfigure = surface_configure;
     gProcs.surfaceUnconfigure = surface_unconfigure;
+    gProcs.queueSubmit = queue_submit;
+    gProcs.queueOnSubmittedWorkDone = queue_work_done;
 }
 
 // In main.swift: the layer's next drawable, retained, or null.
 extern "C" void* garden_layer_next_drawable(void* layer);
 
 const DawnProcTable* selftest_surface(void* layer, WGPUSurface surface) {
-    use_surface_calls();
+    use_server_calls();
     gLayer = layer;
     gSurface = surface;
     return &gProcs;
@@ -605,8 +652,10 @@ int garden_gpu_open(uint32_t stream,
                     uint32_t surface_generation,
                     garden_gpu_emit emit,
                     void* ctx,
+                    garden_gpu_done done,
                     struct gpu_surface* surface) {
     *surface = {};
+    __atomic_store_n(&gDone, done, __ATOMIC_SEQ_CST);
     if (gInstance == nullptr) {
         auto t0 = std::chrono::steady_clock::now();
         auto instance = std::make_unique<dawn::native::Instance>();
@@ -616,7 +665,7 @@ int garden_gpu_open(uint32_t stream,
         }
         gInstance = instance.release();
         gStreams = new Stream[GPU_STREAMS_MAX];
-        use_surface_calls();
+        use_server_calls();
         fprintf(stderr, "vzrun: gpu: Dawn's instance in %.1f ms\n", ms_since(t0));
     }
     Stream* s = stream_at(stream);
@@ -631,7 +680,7 @@ int garden_gpu_open(uint32_t stream,
     // No spontaneous callbacks: Dawn completes its events inside
     // garden_gpu_events, on the ring's thread, and not on Metal's completion
     // thread, from where an answer would be written into a buffer this
-    // thread is flushing.
+    // thread is flushing. Metal's thread only wakes this one (gDone).
     dawn::wire::WireServerDescriptor desc = {};
     desc.procs = &gProcs;
     desc.serializer = s->out.get();

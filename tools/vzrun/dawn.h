@@ -13,12 +13,19 @@ extern "C" {
 // not for Swift. A stream is a wire server of its own over the one native
 // instance, which is made when the first stream opens. All but
 // garden_gpu_display are called on the one thread that serves the ring,
-// and Dawn calls nothing back on another.
+// and Dawn calls nothing of the streams' back on another thread but
+// done.
 //
 // What a stream's server writes goes out through emit, whole commands as
 // one frame's payload, at most GPU_FRAME_MAX bytes: 0, or not 0 when the
 // ring can take no more, after which the stream writes nothing.
 typedef int (*garden_gpu_emit)(void* ctx, uint32_t stream, const void* bytes, uint32_t size);
+// What wakes the ring's thread when work is done: the one call from
+// another thread, a thread of Metal's, which says only that a look at
+// Dawn's events is due (garden_gpu_events). Dawn calls it on the ring's
+// thread too, inside a call of the shim's, when the work was done
+// already or its device is gone.
+typedef void (*garden_gpu_done)(void);
 // The window's surface, for Swift, once, before the ring is served: a
 // CAMetalLayer that Dawn owns from the first stream that asks for a
 // surface, its size and the screen's scale as they are then
@@ -74,7 +81,8 @@ uint32_t garden_gpu_surface_now(struct gpu_surface* surface);
 // GPU_OPEN: a server for the stream, with the instance under the handle
 // its client reserved, and with the window's surface under surface_id
 // when that is not 0, there is a window, and no other stream has it;
-// *surface is then the surface as it is now, else zeros. 0, or the
+// *surface is then the surface as it is now, else zeros. done is called
+// when work the stream put on a queue is done. 0, or the
 // GPU_GONE_* reason: NO_SERVICE when the stream's number is not one or
 // Dawn gave no instance or no surface, PROTOCOL for a stream that is
 // open, which ends it, WIRE for a handle the server refused.
@@ -86,6 +94,7 @@ int garden_gpu_open(
     uint32_t            surface_generation,
     garden_gpu_emit     emit,
     void*               ctx,
+    garden_gpu_done     done,
     struct gpu_surface* surface);
 // GPU_VSYNC: may this stream be told of the screen's ticks? 0, or the
 // GPU_GONE_* reason: NO_STREAM for a stream that is not open, NO_SERVICE
@@ -101,7 +110,8 @@ void garden_gpu_close(uint32_t stream);
 // Dawn's events, once: every device's tick, the callbacks that are due
 // written to their streams, and every stream's bytes out. 1 when Dawn
 // says more work is under way, whose end no frame will announce, so that
-// the caller looks again by itself; 0 when there is none.
+// the caller looks again by itself, at done or after a while; 0 when
+// there is none.
 int garden_gpu_events(void);
 
 // Makes a Dawn instance on Metal, or on the Null backend when null_backend

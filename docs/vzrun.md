@@ -444,9 +444,16 @@ The design and the numbers are in docs/m7.md section 2.
   (section 7), over one native instance that is made when the first
   stream opens, on whatever backend the client's adapter request names.
   tools/vzrun/gpuring.c calls dawn.cc for each frame, on the one thread
-  that serves the ring, and runs Dawn's events after every frame, which
-  is when callbacks that are due are written back. Dawn makes no call
-  back on another thread. The instance and the servers have no
+  that serves the ring, and runs Dawn's events after every frame and at
+  every tick a stream asked for, which is when callbacks that are due
+  are written back. An answer no frame brings, a map or a submit's
+  completion, is looked for when Metal says work is done, and every
+  millisecond while Dawn says work is under way (docs/m7.md 6): each
+  submit and each work-done a server asks for is followed by a
+  work-done of `vzrun`'s own on the same queue, which Dawn calls on
+  Metal's completion thread, or at once on the ring's when the work was
+  done already or the device is gone, and which only wakes the ring's
+  thread through its pipe. Dawn makes no call of a server's back on another thread. The instance and the servers have no
   destructor that runs at exit: `vzrun` ends by `exit` on its main
   thread while the ring's thread may be inside Dawn. When the ring's
   use ends, every stream's server is dropped.
@@ -511,10 +518,10 @@ The design and the numbers are in docs/m7.md section 2.
   between (docs/m7.md 6; `GPU_SURFACE_ASLEEP` in cell/gpu.h). Until
   the window is first shown, the display sleeps.
 - **Dawn is given the drawable.** The streams' wire servers call Dawn
-  through its table of calls with four of the surface's replaced
-  (tools/vzrun/dawn.cc): the texture of a frame is made of the drawable
-  handed over, by the call deps/dawn's patch adds, after a check in
-  Swift that the drawable is of the layer as configured now, which a
+  through its table of calls with four of the surface's replaced, as
+  well as the queue's submit and work-done (tools/vzrun/dawn.cc): the
+  texture of a frame is made of the drawable handed over, by the call
+  deps/dawn's patch adds, after a check in Swift that the drawable is of the layer as configured now, which a
   tick's telling makes as well; a drawable that waits is taken by the
   ring's thread alone, and one handed over while it waits is released.
   A frame asked for with no drawable there gets none, and nothing on
@@ -529,9 +536,6 @@ The design and the numbers are in docs/m7.md section 2.
   reported by then: the last two or three of a run have not. When
   none of those that reported was shown, it says that none was and how
   many were presented.
-- **Not yet:** a look at Dawn's events between frames and ticks, which
-  a client that waits for a map or a submit's completion without a
-  window needs (docs/m7.md 6).
 
 ## 9) The time port
 

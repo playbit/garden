@@ -11,12 +11,14 @@
 // without it; what a GPU_WIRE frame holds is Dawn's to judge.
 //
 // One thread serves the ring, and everything Dawn does for the streams
-// happens on it (dawn.cc).
+// happens on it (dawn.cc); Metal's completion thread only wakes it
+// (work_done).
 #include "gpuring.h"
 
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -184,6 +186,27 @@ void gpuring_surface_news(void) {
     }
 }
 
+// Work done (docs/m7.md 6, "Progress"): dawn.cc calls work_done when
+// work a stream put on a queue is done, on a thread of Metal's, or on
+// the ring's thread itself, inside Dawn, when the work was done already
+// or its device is gone; and the ring's thread looks at Dawn's events,
+// which it does otherwise only after a frame or a tick, or LOOK_MS after
+// its last look while Dawn has work under way. The flag says that a look
+// is due; the byte into the pipe, written by whichever call set it,
+// wakes the thread if it sleeps. The thread takes the flag before it
+// looks, so that work done after that sets it again: none is missed, and
+// a byte left over from a flag taken while the thread was awake costs
+// one wake-up with nothing to do (take_frame). The pipe is there before
+// any stream opens.
+static uint32_t work_was_done;
+
+static void work_done(void) {
+    if (__atomic_exchange_n(&work_was_done, 1, __ATOMIC_SEQ_CST) == 0) {
+        uint8_t one = 1;
+        (void)write(__atomic_load_n(&wake_pipe[1], __ATOMIC_SEQ_CST), &one, 1);
+    }
+}
+
 void gpuring_tick(uint64_t count, uint64_t surface) {
     // Only this thread writes the two: neither goes back.
     int news = 0;
@@ -241,11 +264,12 @@ static int tick_due(const struct serve* s) {
 // file comes: the thread that waits here ends when vzrun does, or with
 // ENDED at the run's end, once the queue is empty. SIZE when the
 // surface's size or the screen's scale changed, or the display went to
-// sleep or woke.
+// sleep or woke. LOOK when Metal said work is done, or when nothing came
+// for LOOK_MS while Dawn had work under way: work no wake-up announces.
 #define TICK    2
 #define ENDED   3
 #define SIZE    4
-#define LOOK    5 /* nothing came for LOOK_MS while Dawn had work under way */
+#define LOOK    5
 #define LOOK_MS 1
 static int take_frame(
     const struct serve* s,
@@ -267,6 +291,9 @@ static int take_frame(
         if (__atomic_load_n(&surface_news, __ATOMIC_SEQ_CST) != 0) {
             return SIZE;
         }
+        if (__atomic_exchange_n(&work_was_done, 0, __ATOMIC_SEQ_CST) != 0) {
+            return LOOK;
+        }
         if (s->vsyncs != 0 && tick_due(s)) {
             return TICK;
         }
@@ -284,9 +311,9 @@ static int take_frame(
                 return TICK;
             }
         }
-        // Asleep until the cell knocks on the port or a tick writes its
-        // byte: whichever pipe has bytes is emptied of what is there, since
-        // a byte says only "look".
+        // Asleep until the cell knocks on the port, or a tick or work done
+        // writes its byte: whichever pipe has bytes is emptied of what is
+        // there, since a byte says only "look".
         struct pollfd on[2] = {
             { .fd = in_fd, .events = POLLIN }, { .fd = wake_pipe[0], .events = POLLIN }
         };
@@ -300,17 +327,25 @@ static int take_frame(
             return LOOK;
         }
         uint8_t bytes[64];
+        bool    knocked = false;
         for (int i = 0; i < 2; i++) {
             if (ready > 0 && (on[i].revents & POLLIN) != 0
                 && read(on[i].fd, bytes, sizeof bytes) > 0)
             {
+                knocked = knocked || i == 0;
                 continue;
             }
             if (ready < 0 || on[i].revents != 0) { // an error, a hang-up, or a read that failed
                 return PIPE_FAILED;
             }
         }
-        start = now_ns();
+        // A knock is the cell, awake, and earns a spin of its own. A byte
+        // of this file's pipe follows what it says, which the loop looks
+        // at first; when nothing is due, the byte was one left over, and
+        // the thread sleeps again without a spin.
+        if (knocked) {
+            start = now_ns();
+        }
     }
 }
 
@@ -375,6 +410,7 @@ static int serve_frame(struct serve* s, const struct gpu_frame* f, const uint8_t
                 open.surface_generation,
                 emit,
                 s,
+                work_done,
                 &surface);
             if (r == 0) { // the answer: what the stream has to draw on
                 struct gpu_frame answer = {
@@ -496,9 +532,10 @@ static void serve_frames(struct serve* s, const uint8_t* to_host, int in_fd) {
             // waited for: the callbacks that are due are written, and
             // every stream's bytes go out. Work whose end no frame
             // announces (a map, a submit's completion) is looked at again
-            // every LOOK_MS for as long as Dawn says more is under way
-            // (docs/m7.md 6), so that a client that waits for it with no
-            // tick to wait for gets its answer.
+            // when Metal says work is done, and every LOOK_MS for as long
+            // as Dawn says more is under way (docs/m7.md 6), so that a
+            // client that waits for it with no tick to wait for gets its
+            // answer.
             s->more = garden_gpu_events();
             r = s->failed;
         }
