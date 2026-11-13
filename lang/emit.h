@@ -139,9 +139,9 @@ struct emitter {
     uint32_t at_count;
     uint8_t  checkfn[TYPES_MAX]; /* its g_check function */
     uint8_t  fitsfn[TYPES_MAX];  /* its g_fits function (lang/croot.c) */
-    uint8_t  cap_drop;           /* g_cap_drop was emitted */
     uint8_t  prog_decl;          /* struct g_prog was emitted */
     uint8_t  rt_protos;          /* the runtime's drop prototypes were emitted */
+    uint8_t  rt_map;             /* g_map and its table of views (lang/cstack.c) */
     /* coroutines (lang/cco.c) */
     uint32_t co_root;              /* the root instance being emitted as a state machine, else 0 */
     uint32_t co_state;             /* the last resume point numbered in it */

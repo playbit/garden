@@ -393,24 +393,67 @@ void xtrim(struct emitter* em, uint32_t n) {
     eline(em, "%s.len = 0;", lvalue(em, p, xt, b));
 }
 
+/* g_map, into the declarations once. A map asks sv and installs the pages
+ * of the object, one doorbell and a TLB invalidation a page, which a map
+ * of the same handle did again for the same address, 30 us for a page and
+ * 152 for 4 MiB (docs/measurements/lang-map-cache.md). Decision: the
+ * program keeps the view it got, by the slot of the handle, and a map
+ * again is the view from there. sv gives no slot's generation twice
+ * (cell/sys.h), so the entry of a handle dropped or moved out of the cell
+ * never answers for the slot's next handle and needs no clearing; and a
+ * program cannot name a handle it no longer holds (docs/lang.md 4), so the
+ * view it finds is the one sv would map again. */
+static void need_map(struct emitter* em) {
+    if (em->rt_map) {
+        return;
+    }
+    em->rt_map = 1;
+    ebuf_put(
+        &em->decls,
+        "/* map's views by the slot of the handle (lang/cstack.c need_map). */\n"
+        "static struct {\n"
+        "    int64_t  h;\n"
+        "    uint8_t* data;\n"
+        "    int64_t  len;\n"
+        "} g_maps[SYS_CAP_SLOTS];\n"
+        "\n"
+        "/* h's object mapped: its bytes, their count at *len; NULL and 0 when sv\n"
+        " * refused. */\n"
+        "static __attribute__((unused)) uint8_t* g_map(int64_t h, int64_t* len) {\n"
+        "    uint64_t i = SYS_HANDLE_INDEX((uint64_t)h);\n"
+        "    if (h > 0 && i < SYS_CAP_SLOTS && g_maps[i].h == h) {\n"
+        "        *len = g_maps[i].len;\n"
+        "        return g_maps[i].data;\n"
+        "    }\n"
+        "    struct sys_mem_info info;\n"
+        "    uint8_t* p = (uint8_t*)cell_mem_map(h, &info);\n"
+        "    if (p == (uint8_t*)0) {\n"
+        "        *len = 0;\n"
+        "        return p;\n"
+        "    }\n"
+        "    if (h <= 0 || i >= SYS_CAP_SLOTS) {\n"
+        "        G_FAIL(\"map: sv mapped a handle outside its table\\n\");\n"
+        "    }\n"
+        "    g_maps[i].h = h;\n"
+        "    g_maps[i].data = p;\n"
+        "    g_maps[i].len = (int64_t)info.size;\n"
+        "    *len = g_maps[i].len;\n"
+        "    return p;\n"
+        "}\n");
+}
+
 /* map m -> opt view byte: the object mapped by the runtime
  * (cell/mmu_window.c) at the address and size sv reported, or None when sv
  * refused: no room left in the cell's window region for an object of its
  * size, which is its sender's choice, or no mapping left of those a cell
- * may hold at once. */
+ * may hold at once. A handle mapped before is its view again, with no call
+ * (need_map). */
 void xmap(struct emitter* em, uint32_t n, char* out) {
-    uint32_t h = at(em, n)->b;
-    char     v[CX_MAX];
-    char     info[CX_MAX];
-    char     p[CX_MAX];
-    char     init[CX_MAX * 2 + 24];
-    xemit(em, h, v);
-    temp_c(em, "struct sys_mem_info", NULL, info);
-    snprintf(init, sizeof init, "cell_mem_map(%s, &%s)", v, info);
-    temp_c(em, "void*", init, p);
+    char v[CX_MAX];
+    need_map(em);
+    xemit(em, at(em, n)->b, v);
     temp_new(em, ntype(em, n), out); /* an opt view is the view, its data null for None */
-    eline(em, "%s.data = (uint8_t*)%s;", out, p);
-    eline(em, "%s.len = %s == (void*)0 ? 0 : (int64_t)%s.size;", out, p, info);
+    eline(em, "%s.data = g_map(%s, &%s.len);", out, v, out);
 }
 
 /* displaymap d k -> opt view byte: the Display's frame buffer k mapped as

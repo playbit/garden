@@ -81,6 +81,7 @@ is over boots. The entry has the method and the spread.
 | **The cell runtime** | | | |
 | `memset` of 4 KiB and of 4.6 MiB, `tests/membench` | 31.0 to 32.0 ns, and 61.4 to 65.6 µs | 2026-11-12 | [memset-memcpy](memset-memcpy.md) |
 | `memcpy` of 4 KiB, on 16 bytes and off them, and of 4.6 MiB | 31.5 to 31.7 and 43.6 to 43.9 ns, and 74.5 to 82.6 µs | 2026-11-12 | [memset-memcpy](memset-memcpy.md) |
+| a `map` in the language of a handle mapped before, and the first map of one: 4 KiB and 4 MiB | 0.4 to 0.7 ns; 46 to 51 and 161 µs | 2026-11-13 | [lang-map-cache](lang-map-cache.md) |
 | **The store** | | | |
 | `COMMIT` of 1 block with `SYNC` | 8.1 to 8.7 ms | 2026-11-13 | [store-v3](store-v3.md) |
 | `COMMIT` of 1 block without, to its event | 8.1 to 9.0 ms | 2026-11-13 | [store-v3](store-v3.md) |
