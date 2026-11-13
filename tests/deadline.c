@@ -51,10 +51,20 @@ static void paint(uint32_t* p, const struct sys_display_info* info, uint32_t del
     }
 }
 
+/* When the frame presented last was shown. What arrives before its frame
+ * event is skipped: a record of the Input's, when a hand is at the window,
+ * and a boot message meant for a compositor, which this test is not (a
+ * client's Channel when other images are on the line), its capabilities
+ * dropped. Bound: what is queued before the frame event, which sv delivers
+ * ahead of records and messages (sv/cell.c, deliver_own). */
 static uint64_t wait_frame(void) {
     const struct sys_event* e = cell_event_wait();
-    if (e->kind != SYS_EVENT_FRAME) {
-        fail("not a frame event");
+    while (e->kind != SYS_EVENT_FRAME) {
+        for (uint32_t i = 0; i < e->ncaps; i++) {
+            cell_cap_drop((int64_t)e->caps[i]);
+        }
+        cell_event_done();
+        e = cell_event_wait();
     }
     uint64_t v[3];
     memcpy(v, e->payload, sizeof v);
@@ -76,6 +86,18 @@ void cell_main(const struct sys_boot_info* boot) {
         fail("the first message is not the Display");
     }
     int64_t display = (int64_t)e->caps[0];
+    cell_event_done();
+    /* The Input comes next (docs/m5.md 3). Held and never read: a hand's
+     * records then come to this cell's queue, where wait_frame skips them;
+     * with no holder sv says each on the console, under its lock. */
+    e = cell_event_wait();
+    if (e->kind != SYS_EVENT_MESSAGE || e->size != sizeof m || e->ncaps == 0) {
+        fail("the second message is not the Input");
+    }
+    memcpy(&m, e->payload, sizeof m);
+    if (m.kind != SYS_BOOT_INPUT) {
+        fail("the second message is not the Input");
+    }
     cell_event_done();
     struct sys_display_info info;
     if (cell_display_info(display, &info) != 0) {

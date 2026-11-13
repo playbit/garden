@@ -638,9 +638,8 @@ Done, as the note says.
   makers die where they cannot make and any cell may `SPAWN`; a slot the
   compositor, the gateway or the replicator left is never reused, since
   the role's pointer names it for the run.
-- **Findings:** `tests/deadline` fails at its second event, which is the
-  Input boot message, and `garden test`'s oversize record gets its
-  refusal only with the next record's flush. Neither is this step's.
+- **Findings:** `garden test`'s oversize record gets its refusal only
+  with the next record's flush, which is not this step's.
 - **Deletes:** `MSG_SEND`'s rights argument and the copy of one
   capability per send; `cap` in `struct sys_event` and `cap_object`,
   `cap_rights` in `struct message`; `cell_holds_recv` and
