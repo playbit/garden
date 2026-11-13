@@ -947,7 +947,18 @@ flowchart TB
     address the runtime chooses, so the same root may sit elsewhere
     next boot. Its pages do not merge, so one machine writes it at a
     time. Which of the two a root is, the compiler knows from its type.
-    The sign bit still tells the two halves apart.
+    The sign bit still tells the two halves apart. Every root is opened
+    before `main` runs: a cell whose roots are not on this machine yet
+    waits in its start, where whoever started it sees that, and the
+    program has no failure path for its roots.
+  - **Growth.** `push` and every other operation that grows a root
+    ends the cell, with a message that names the root, when the store
+    has no room for it after `sv` has evicted what it may
+    (docs/project.md, item 10). A program that must not end there asks
+    first: `reserve xs n` says whether there is room for `n` more
+    elements of `xs` and holds that room, so that those `push`es cannot
+    fail. It is a builtin, as `push` and `trim` are, and no keyword; it
+    is built when a program needs it.
   - **A renamed root keeps its data.** The source store's `move` knows
     the name a root had (docs/source.md 6). The image lists a root's
     former names, and a start that finds data under one keeps it under
@@ -959,14 +970,19 @@ flowchart TB
     clone of one it holds with the rights it chooses. A start that
     leaves one unbound is refused with a message that names the
     program and the namespace, `chess needs shared`. No name written in
-    a program is authority over another cell's state.
+    a program is authority over another cell's state. A namespace is a
+    key-value table of its own, so a handle of one is a capability to
+    that table, and a clone with fewer rights shares it for reading
+    alone.
   - **A field that owns another object.** `obj T` in a persistent type
     holds another object's id and owns that object: it moves and is
     never copied, as a handle, so an object has one owner, and
     overwriting the field deletes the object with the commit. Opening
     it gives a handle, and references into the object are `ref`s rooted
     in that handle, as a view is rooted in a Memory handle. The open is
-    where a cell waits while an object is brought to this machine. This
+    where a cell waits while an object is brought to this machine,
+    whole: what is open is on the local drive, and no access after the
+    open waits on another machine. This
     is the form a reference from one root to another takes; the words
     that make and open one are A8's to settle.
   - **Three rules** that static roots make compile-time checks rather
@@ -1010,10 +1026,13 @@ flowchart TB
   word, since no op says them: a wrong one reads as a closed channel
   where it is used and never ends the cell there.
 - **Hot reload is free.** State is the persistent stacks, code is the
-  image, and no code pointer can exist in state. The compiler stores a
-  hash of each persistent root's schema in the object; a new image whose
-  hash differs must define `migrate` from the old type to the new, which
-  the compiler demands by name. A record that gained fields at its end
+  image, and no code pointer can exist in state. A root's schema is
+  kept with its data, and a hash of it in the image; there is no version
+  number. A new image whose hash differs must define `migrate` from the
+  old type to the new, which the compiler demands by name. The stored
+  schema is what tells a record that only gained fields from another
+  type, and what lets a program that is not the root's own show its
+  value. A record that gained fields at its end
   is the exception: it needs no `migrate`, and the new fields read as
   their zero values from data written before them. A new field of a
   type with no zero value, and a field added to the element type of an
@@ -1356,7 +1375,9 @@ fn worker work rchan int, done wchan int = {
   its name is the spawner's and then the name given, or the last word
   of the function's namespace when none is, and its persistent roots
   are kept under it (section 3), so that a spawn under the name of a
-  cell that has ended finds what that cell kept. A spawn under a name
+  cell that has ended finds what that cell kept. The new cell's own
+  namespace is so a child of its spawner's, unless the spawner places
+  it under another namespace it holds. A spawn under a name
   a live cell holds is refused. A function that reaches no persistent
   root needs no name, which the compiler knows, so any number of cells
   run from one. A spawn of a function that reaches a root `in` a
@@ -1582,9 +1603,8 @@ first-version goal.
   into 4 KiB pages around the stack's bottom. It is independent of the
   data stacks and worth doing when that map is next touched.
 - Persistent roots (section 3) leave to A8: how a spawn writes the new
-  cell's name; the words that make and open an `obj T`; how a start
-  tells a record that only gained fields from another schema, by a
-  stored schema or by hashes of the record's prefixes; and large bytes
+  cell's name; the words that make and open an `obj T`; the form a
+  root's schema is stored in; and large bytes
   that never change, named by their hash, which nothing here covers
   (docs/blobs.md has the questions).
 - Whether the canonical rendering should put every statement on its own
