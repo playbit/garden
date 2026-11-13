@@ -328,6 +328,11 @@ static uint32_t call_fn(
     if (start != 2) {
         edge_add(ck, ck->gnode, g, start == 1);
     }
+    if (g != 0 && ck->gnode == 0 && ck->def != 0 && ck->defs[ck->def].kind == D_GLOBAL
+        && ck->gnodes[g].init == 0)
+    {
+        ck->gnodes[g].init = ck->def; /* a call no edge records: every cell runs it */
+    }
     return r;
 }
 
@@ -640,6 +645,30 @@ static uint32_t call_builtin(
             }
             return TY_UNIT;
         }
+        case SB_COMMIT:
+            /* commit a b: the persistent roots named written back in one
+             * transaction of the instance's table and made durable (lang.md
+             * 3). Decision: a statement, as print is, of one or more roots,
+             * each by its name and whole, since an entry is a root's whole
+             * value; what lang/stacks.c says of a root, and the refusal of
+             * a root whose type is not fixed-size (A8b), hold for it. */
+            if (!(flags & X_STMT)) {
+                check_error(ck, 8, "Type", "commit is a statement");
+            }
+            if (args == 0) {
+                check_error(ck, 9, "Arity", "commit takes the roots it writes, got none");
+            }
+            for (uint32_t a = args; a != 0; a = at(ck, a)->next) {
+                struct place pl;
+                uint32_t     t = check_expr(ck, a, 0, 0, &pl);
+                if (t != TY_ERR
+                    && (at(ck, a)->kind != N_NAME || pl.def == 0
+                        || ck->defs[pl.def].kind != D_PERSIST))
+                {
+                    check_error(ck, 19, "Place", "commit takes persistent roots, each by its name");
+                }
+            }
+            return TY_UNIT;
         case SB_SLEEP:
             /* lang.md 4 names sleep as a suspension point, but sv has no
              * timer op to wake a cell at a time (docs/lang_plan.md 5), so

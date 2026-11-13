@@ -1,25 +1,28 @@
 # The Garden app language
 
-Status: built through lang_plan.md A7; A8 to A10 are not. The language's
-working name is glang; the tool is `lang/`, built to `_build/lang`, a
-source file ends in `.g`, and the source is a tree, `src/`, in which a
-file is a namespace (section 2, "Namespaces and files"), and every
-definition has a text hash and a code hash (section 2, "The two
-hashes"). The front end, the renderer, the checker, the
-memory model's checks, the C emission of everything fixed-size and of the
-growable values on their data stacks, the coroutines and channels inside a
-cell, with their single-owner handles and the stacks each coroutine owns,
-the boot channel with the forms over bytes, named constants and the zero
-defaults of a named construction, and channels, capabilities and `spawn`
-across cells exist: `apps.hello`, `apps.tree`, `apps.memory`,
-`apps.clicker`, `apps.ping` and `apps.readonly` run beside their C
-twins, `apps.fetch` and `apps.pingpong` are coroutines in one cell,
-and `apps.actors` and `apps.ask` with `apps.answer` are cells that
-talk. docs/project.md section 7 makes it the app language: new apps are
-written in it, and the C apps stay beside their twins until it is stable.
-This file states the language; the measurements and the reasons behind
-each choice are in [docs/lang_research.md](lang_research.md), and the
-order in which it gets built is in [docs/lang_plan.md](lang_plan.md).
+Status: built through lang_plan.md A7, and A8a of A8; the rest of A8, A9
+and A10 are not. The language's working name is glang; the tool is
+`lang/`, built to `_build/lang`, a source file ends in `.g`, and the
+source is a tree, `src/`, in which a file is a namespace (section 2,
+"Namespaces and files"), and every definition has a text hash and a code
+hash (section 2, "The two hashes"). The front end, the renderer, the
+checker, the memory model's checks, the C emission of everything
+fixed-size and of the growable values on their data stacks, the
+coroutines and channels inside a cell, with their single-owner handles
+and the stacks each coroutine owns, the boot channel with the forms over
+bytes, named constants and the zero defaults of a named construction,
+channels, capabilities and `spawn` across cells, and persistent roots of
+fixed-size types exist: `apps.hello`, `apps.tree`, `apps.memory`,
+`apps.clicker`, `apps.ping`, `apps.readonly`, `apps.counter` and
+`apps.uncommitted` run beside their C twins, `apps.fetch` and
+`apps.pingpong` are coroutines in one cell, `apps.actors` and `apps.ask`
+with `apps.answer` are cells that talk, and `apps.settings` keeps roots
+of a namespace under its own. docs/project.md section 7 makes it the app
+language: new apps are written in it, and the C apps stay beside their
+twins until it is stable. This file states the language; the
+measurements and the reasons behind each choice are in
+[docs/lang_research.md](lang_research.md), and the order in which it
+gets built is in [docs/lang_plan.md](lang_plan.md).
 
 ## 1) Principles
 
@@ -148,7 +151,7 @@ fn main = { exit 0; };
 global count int = 0;                   -- a global, on a stack of its own
 const KIND_PRESENT u32 = 3;             -- a constant: no storage, folded where it is used
 const LIMIT int = 4 * 1024;                 -- folded with checked arithmetic
-persist doc Doc 4;                      -- a persistent root of four blocks (section 3)
+persist boots int;                      -- a persistent root, an entry of the instance's table (section 3)
 ```
 
 A constant is `const NAME T = e;`: `T` a scalar type (the integer types,
@@ -457,6 +460,13 @@ hashed.
   type, so `fn first x -> int = x.id;` reads another position for
   another record, and only an instance has code to hash. A function
   without them has one instance, whose hash is the function's.
+- **A persistent root's schema hash** is the code hash of its type
+  (docs/source.md 3), kept in every entry of the root and in the image
+  (section 3): a rec's or an enum's is its definition's, and any other
+  type a fixed-size root has, prefix words around a scalar or one rec or
+  enum, is hashed as a node alone whose body is the type as a
+  definition's body writes it (`lang/hash.c`, `hash_type`). A
+  persistent root's own code hash is its full name and its type.
 - **So** renaming a type, a field, a variant, a constant, a parameter
   or a local changes text hashes and no code hash, and so does moving a
   function, a type or a constant to another namespace. Two types of one
@@ -842,7 +852,8 @@ flowchart TB
     SN["stack k at 4 + 2k GiB, k < 64"]
   end
   subgraph high["TTBR1, persistent: 2 MiB blocks mapped where the runtime chooses (docs/m2.md)"]
-    P0["persist doc#59; a stack whose pages are one space: a header block and data blocks back to back"]
+    P0["persist doc, a root whose type is not fixed-size (A8b)#59; a stack whose pages are a space of its own"]
+    P1["the default store#59; root 0 a tree: every fixed-size root an entry (A8a)"]
   end
   RAM -- "page pool backs" --> S0
   RAM -- "page pool backs" --> S1
@@ -933,35 +944,92 @@ flowchart TB
   undeclared one (docs/stacks.md 4); the static count is the report's.
   Raising 64 is a page-table constant once the stacks' base
   moves above the IPA space (docs/stacks.md).
-- **Persistent roots (A8, not built).** `persist name T;` declares
-  state that outlives the cell. The compiler parses an older form
-  today, `persist doc Doc 4;` with a `rec` type and a capacity in
-  blocks, and refuses to build it; the capacity goes with A8, since a
-  root reserves address space as a data stack does and has none to
-  declare (docs/project.md, item 10).
+- **Persistent roots (lang_plan.md A8).** `persist name T;` declares
+  state that outlives the cell. A root of a fixed-size type is built
+  (A8a); one whose type is not fixed-size, a `vec` or an `arr` in it,
+  parses and checks, and a build refuses it, `E030 doc:0 Persistent
+  persist doc, whose type is not fixed-size (A8b)`. A root declares no
+  capacity, since it reserves address space as a data stack does
+  (docs/project.md, item 10).
   - **Its name.** A cell is started under a name in one namespace with
     the source graph, `cell.foo`, and a root is kept under that name
     and its own name relative to the program's namespace: `persist
-    brush_size float;` in `apps.sketchpad.settings`, in the program
+    brush float;` in `apps.sketchpad.settings`, in the program
     `apps.sketchpad.main` started as `cell.foo`, is
-    `cell.foo.settings.brush_size`. A root in a namespace outside the
+    `cell.foo.settings.brush`. A root in a namespace outside the
     program's keeps its full name, and a program in which two roots
-    come to one name is refused when it is compiled.
+    come to one name is refused when it is compiled. Built (A8a): the
+    instance's name is the table the root is in, and the root's key in
+    it is its name relative to the namespace of the program's root
+    function, or its full name outside it (`lang/names.c`,
+    `root_key`); two roots of one key are `E033 lib.k:0 Persist a.lib.k
+    and lib.k are both kept as lib.k`, and so is a key longer than a
+    tree's, 510 bytes. Until the spawn side of A8 names cells, the table
+    is the cell's default store, which `sv` names by the image path the
+    cell was started under (docs/kv.md 5), so two cells of one image
+    share it, as they share the heap, under its single-writer
+    convention (docs/m2.md 1): two of them that both commit break the
+    store, which has one writer, and a table per cell ends that.
   - **Where it is kept.** A root of a fixed-size type is an entry in
     one key-value table per instance (docs/kv.md), keyed by its name:
     read before `main`, read and written as plain memory, written back
     by `commit`. Entries merge between a person's machines one by one,
-    the last writer's winning (docs/concurrency.md 5.1). A root whose
-    type grows gets a memory object of its own: a stack whose region is
-    a space (docs/m2.md section 4), mapped in the high half at an
-    address the runtime chooses, so the same root may sit elsewhere
+    the last writer's winning (docs/concurrency.md 5.1). Built (A8a):
+    the table is root 0 of the cell's default store as a tree
+    (docs/kvt.md), which is what the replicator carries to another
+    Garden and merges by entry (docs/kvr.md); the entry's bytes are
+    docs/store.md, "A persistent root's entry", the root's bytes behind
+    a header that holds the root's schema hash. The program's own cell
+    reads every entry before the globals' initializers and `main`; a
+    root with no entry is its zero value, and an entry of another type,
+    size or version, or whose bytes are not a value of the type, which
+    the read checks as `decode` checks a message, ends the cell with a
+    line that names the root, `persist count: its entry holds another
+    type`. The root is static data, as a fixed-size global is, so a
+    read or a write is a load or a store. An entry the replicator merges
+    while the cell runs (docs/kvr.md 5) is in the table and not in the
+    root, which the cell read at its start: the cell sees it at its next
+    start, unless it commits the root before then, which writes its own
+    value at a later clock and so wins. A root whose type is not
+    fixed-size gets a memory object of its own (A8b): a stack whose
+    region is a space (docs/m2.md section 4), mapped in the high half at
+    an address the runtime chooses, so the same root may sit elsewhere
     next boot. Its pages do not merge, so one machine writes it at a
     time. Which of the two a root is, the compiler knows from its type.
     The sign bit still tells the two halves apart. Every root is opened
     before `main` runs: a cell whose roots are not on this machine yet
     waits in its start, where whoever started it sees that, and the
     program has no failure path for its roots.
-  - **Growth.** `push` and every other operation that grows a root
+  - **What may persist.** A type with no `ref`, `view` or handle at any
+    depth (`E024 held:0 NotFlat Held holds wchan int`), since a
+    capability is this cell's and this run's, with a zero value, which
+    is what a root holds before anything was committed (`E033 node:0
+    Persist Node has no zero value`), and for a fixed-size root a value
+    an entry holds, at most 1,048,495 bytes. A fixed-size root holds no
+    `link` yet (`E033 ring:0 Persist Ring holds link Item, whose target
+    the read of an entry cannot check`): its target could only be a part
+    of the root's own value, which a copy keeps, but the check `decode`
+    makes of a link proves only that the target lies inside the value,
+    not that a value of the target's type begins there, and an entry's
+    bytes may be another Garden's (section 8).
+  - **`commit a b;`** writes back the roots it names and makes them
+    durable: a statement, and a builtin as `push` is, of one or more
+    roots each by its name and whole (`E019`), since an entry is a
+    root's whole value. Built (A8a): one write transaction of the
+    table, every root named put at the transaction's clock, then
+    `COMMIT` of the store's space alone with `SYNC`, so that the
+    statement ends with them on the drive, and a store with no room
+    ends the cell with a line that names the root. What was not
+    committed is gone at the next start. A root an object holds is
+    committed the same way, its space in the same `COMMIT` (A8b).
+  - **A spawned cell** reads no table yet: it would share its
+    spawner's store, which one cell writes. So a spawn whose function
+    reaches a root, through what it calls, is refused, `E030 main:1
+    Persistent spawn worker reaches persist count, which a spawned
+    cell's own table will hold (A8g)`, and in a program that spawns so
+    is a global whose initializer reaches one, since every cell runs
+    the initializers. A spawn that reaches none is built.
+  - **Growth (A8b).** `push` and every other operation that grows a root
     ends the cell, with a message that names the root, when the store
     has no room for it after `sv` has evicted what it may
     (docs/project.md, item 10). A program that must not end there asks
@@ -969,11 +1037,11 @@ flowchart TB
     elements of `xs` and holds that room, so that those `push`es cannot
     fail. It is a builtin, as `push` and `trim` are, and no keyword; it
     is built when a program needs it.
-  - **A renamed root keeps its data.** The source store's `move` knows
-    the name a root had (docs/source.md 6). The image lists a root's
-    former names, and a start that finds data under one keeps it under
-    the new name.
-  - **A namespace the starter gives.** `persist palette Palette in
+  - **A renamed root keeps its data (A8d).** The source store's `move`
+    knows the name a root had (docs/source.md 6). The image lists a
+    root's former names, and a start that finds data under one keeps it
+    under the new name.
+  - **A namespace the starter gives (A8e).** `persist palette Palette in
     shared;` is a root in a namespace that is not the cell's own.
     `shared` is the program's name for it, as a parameter's name is,
     and whoever starts the cell binds it to a handle of a namespace, a
@@ -984,8 +1052,8 @@ flowchart TB
     key-value table of its own, so a handle of one is a capability to
     that table, and a clone with fewer rights shares it for reading
     alone.
-  - **A field that owns another object.** `obj T` in a persistent type
-    holds another object's id and owns that object: it moves and is
+  - **A field that owns another object (A8f).** `obj T` in a persistent
+    type holds another object's id and owns that object: it moves and is
     never copied, as a handle, so an object has one owner, and
     overwriting the field deletes the object with the commit. Opening
     it gives a handle, and references into the object are `ref`s rooted
@@ -994,7 +1062,7 @@ flowchart TB
     whole: what is open is on the local drive, and no access after the
     open waits on another machine. This
     is the form a reference from one root to another takes; the words
-    that make and open one are A8's to settle.
+    that make and open one are A8f's to settle.
   - **Three rules** that static roots make compile-time checks rather
     than the debug-build commit scan docs/project.md plans: a value
     stored into a persistent place may hold no `ref` rooted in the
@@ -1004,8 +1072,6 @@ flowchart TB
     docs/concurrency.md wants ("addressed by id, not by location"); and
     no function values exist in data at all, which is the language's
     structure, not a rule.
-  - `commit doc;` is one transaction over the root it names, an
-    object's space or the instance's table.
 - **Messages are flat.** `send` takes a value with no `ref` or `view` at
   any depth (links inside it are fine, since the value is contiguous),
   variable-size values included (section 4 says where the copy goes), and
@@ -1038,7 +1104,10 @@ flowchart TB
 - **Hot reload is free.** State is the persistent stacks, code is the
   image, and no code pointer can exist in state. A root's schema is
   kept with its data, and a hash of it in the image; there is no version
-  number. A new image whose hash differs must define `migrate` from the
+  number. Built (A8a): the hash, the code hash of the root's type
+  (docs/source.md 3), in every entry and in the image, and a start that
+  finds another ends the cell; the schema itself and what follows are
+  A8c's. A new image whose hash differs must define `migrate` from the
   old type to the new, which the compiler demands by name. The stored
   schema is what tells a record that only gained fields from another
   type, and what lets a program that is not the root's own show its
@@ -1473,50 +1542,55 @@ The codes, by the step that reports them: the front end's `E001
 Unexpected` (a keyword in the way is named as one: `got the keyword
 "at"`), `E002 Lexical`, `E003 Nesting`, `E004 Limit`; the checker's
 `E005 UnknownType`, `E006 Duplicate` (a definition named `Some` or
-`None` among them: `None is the opt constructor`), `E007 Unresolved`, `E008 Type`,
-`E009 Arity` (an argument or field count, and a named construction that
-leaves out a field whose type has no zero value: `Node needs field r: ref
-int has no zero value`), `E010 Literal` (a literal that fits no context,
-a count that is not a literal or a constant from 1 to its limit, and a
-constant's value that is not literals, constants and operators, or
-overflows, or divides by zero), `E011 Generic`, `E012 NonExhaustive`,
-`E013 Discarded`, `E014 Immutable`, `E015 Escape`, `E016 ReturnFrom`,
-`E017 Recursion` (a cycle of calls, and a constant defined through
-itself: `A -> B -> A`), `E019 Place`, `E020 Flow`; the memory model's `E021
-RootEscapes` (a reference returned, bound or stored past its root, or a
-`var` reference retargeted to a shorter-lived one: `root -> where`),
-`E022 Shrunk` (a `trim`, a `drop` or a move of a Memory capability under
-a live reference rooted in it: `what under binding`), `E023 Link` (a link target in another array or pool, a link
-read from a copy, a copy that holds links stored, a construction holding
-a link kept elsewhere), `E024 NotFlat` (a message or persistent root type
-holding a `ref` or `view`), `E025 Schema` (a type with no layout: one that
-holds itself, a `bound` of a variable-size element, a capability without
-a fixed offset in a message; a value holding a handle given to `encode`,
-`store` or `decode`, which bytes cannot carry; and, from the emitter, a
-message type on the boot channel or among `spawn`'s arguments that holds
-what stays in its cell: `Held holds task int, which stays in its cell`),
-`E026 Stacks` (more than 64 stacks, a value
-with two growable parts, a growable or sized element, a value converted
-to a variable-size `opt` or `packed` outside a binding, a variable-size
-argument of `spawn`), `E027 Moved` (a
-handle used after it moved or was dropped: `jobs moved at actors:3`,
-`jobs dropped at actors:5`, the place being where it happened; and the
-moves section 4 refuses: `r.reply is part of r`, `q is a global`, `copy r
+`None` among them: `None is the opt constructor`), `E007 Unresolved`,
+`E008 Type`, `E009 Arity` (an argument or field count, and a named
+construction that leaves out a field whose type has no zero value: `Node
+needs field r: ref int has no zero value`), `E010 Literal` (a literal
+that fits no context, a count that is not a literal or a constant from 1
+to its limit, and a constant's value that is not literals, constants and
+operators, or overflows, or divides by zero), `E011 Generic`, `E012
+NonExhaustive`, `E013 Discarded`, `E014 Immutable`, `E015 Escape`, `E016
+ReturnFrom`, `E017 Recursion` (a cycle of calls, and a constant defined
+through itself: `A -> B -> A`), `E019 Place`, `E020 Flow`; the memory
+model's `E021 RootEscapes` (a reference returned, bound or stored past
+its root, or a `var` reference retargeted to a shorter-lived one: `root
+-> where`), `E022 Shrunk` (a `trim`, a `drop` or a move of a Memory
+capability under a live reference rooted in it: `what under binding`),
+`E023 Link` (a link target in another array or pool, a link read from a
+copy, a copy that holds links stored, a construction holding a link kept
+elsewhere), `E024 NotFlat` (a message or persistent root type holding a
+`ref` or `view`, and a persistent root's holding a handle), `E025
+Schema` (a type with no layout: one that holds itself, a `bound` of a
+variable-size element, a capability without a fixed offset in a message;
+a value holding a handle given to `encode`, `store` or `decode`, which
+bytes cannot carry; and, from the emitter, a message type on the boot
+channel or among `spawn`'s arguments that holds what stays in its cell:
+`Held holds task int, which stays in its cell`), `E026 Stacks` (more
+than 64 stacks, a value with two growable parts, a growable or sized
+element, a value converted to a variable-size `opt` or `packed` outside
+a binding, a variable-size argument of `spawn`), `E027 Moved` (a handle
+used after it moved or was dropped: `jobs moved at actors:3`, `jobs
+dropped at actors:5`, the place being where it happened; and the moves
+section 4 refuses: `r.reply is part of r`, `q is a global`, `copy r
 holds a handle`, `for over hs copies a handle`, `tx moved in a loop`);
-the emitter's refusals of what a later step
+the stacks pass's `E033 Persist` (a persistent root whose type has no
+zero value, is larger than an entry or, fixed-size, holds a link, a key
+longer than a tree's, and two roots of one key: `a.lib.k and lib.k are
+both kept as lib.k`); the emitter's refusals of what a later step
 brings, each naming the construct: `E029 Actor` (a variable-size message
 type other than an `arr` of fixed-size elements on the boot channel,
 among `spawn`'s arguments, as the values of a channel given to either,
-or in `decode`: with the program that sends one), `E030 Persistent`
-(`persist`: A8), `E031 Raw` (`raw fn`, `asm`, `at`, `align`, `section`:
-A9), and `E032 Undefined` (a function declared without a body is
-called); the checker's `E034
-Select` (a `select` with no cases) and `E035 Timer` (`sleep`, until `sv`
-has a timer op); a global whose initializer suspends is `E020 Flow`, and
-a value holding a handle discarded in statement position `E013
-Discarded`; and the names table's `E028 Namespace` (a namespace and a
-definition of one name in one namespace: `scene is a namespace and a
-definition`). E033 is free.
+or in `decode`: with the program that sends one), `E030 Persistent` (a
+root whose type is not fixed-size: A8b; a spawn whose function reaches a
+root, and in a program that spawns a global whose initializer does:
+A8g), `E031 Raw` (`raw fn`, `asm`, `at`, `align`, `section`: A9), and
+`E032 Undefined` (a function declared without a body is called); the
+checker's `E034 Select`
+(a `select` with no cases) and `E035 Timer` (`sleep`, until `sv` has a
+timer op); a global whose initializer suspends is `E020 Flow`, and a
+value holding a handle discarded in statement position `E013 Discarded`;
+and the names table's `E028 Namespace` (a namespace and a definition of
+one name in one namespace: `scene is a namespace and a definition`).
 
 ### The stack report
 
@@ -1535,12 +1609,13 @@ block main:4 none
 fn filter T=int {main:4} 4..4 out=4
 ```
 
-The program's stack count; each persistent root and each variable-size
-global with its stack, in definition order; then each function instance
-and each block in the order the checker made them, with the stacks it
-uses (`none`, or a range from its base) and what is on them: a local or
-parameter copied in by name, a temporary as `tmp`, in the order they are
-made. An instance is named by its function, the type bound to each of its
+The program's stack count; each persistent root whose type is not
+fixed-size and each variable-size global with its stack, in definition
+order; then each function instance and each block in the order the
+checker made them, with the stacks it uses (`none`, or a range from its
+base) and what is on them: a local or parameter copied in by name, a
+temporary as `tmp`, in the order they are made. An instance is named by
+its function, the type bound to each of its
 type variables and, for each block it takes, the definition and statement
 the block is written in (`.2` for the second block of a statement); a
 block by that place. Stacks are numbered from the roots and globals up; a
@@ -1612,11 +1687,26 @@ first-version goal.
 - A guard page under the native stack needs the RAM identity map split
   into 4 KiB pages around the stack's bottom. It is independent of the
   data stacks and worth doing when that map is next touched.
-- Persistent roots (section 3) leave to A8: how a spawn writes the new
-  cell's name; the words that make and open an `obj T`; the form a
-  root's schema is stored in; and large bytes
+- Persistent roots (section 3) leave to the rest of A8: how a spawn
+  writes the new cell's name; the words that make and open an `obj T`;
+  the form a root's schema is stored in; and large bytes
   that never change, named by their hash, which nothing here covers
   (docs/blobs.md has the questions).
+- The check `decode` makes of a `link` (lang/cmsg.c, `ok_link`) proves
+  only that the target lies inside the value, not that a value of the
+  target's type begins there: a link at an offset into another field
+  passes, and a link read through it is bytes no check read as one, so
+  a message from another cell can make the receiver follow a link
+  anywhere. A check that a link lands where the type has a value of its
+  target's type mends it, and lets a fixed-size persistent root hold
+  links (section 3), which it may not until then.
+- A root's key depends on the namespace of the program's root function,
+  which a program's hash does not cover, since a function's code hash
+  holds its bare name (section 2, "The two hashes"): two programs of one
+  hash in two namespaces that reach one root keep it under two keys,
+  `x` and `a.x`. A program that has roots needs its namespace in its
+  hash, or keys relative to something the hash covers; it matters once
+  a program is started by its hash (docs/source.md 8).
 - Whether the canonical rendering should put every statement on its own
   line after all, trading one token a line for the diff readability a
   reviewer wants. The store makes this a renderer flag, not a language

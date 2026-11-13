@@ -44,7 +44,7 @@ raw fn flush = asm "dsb ishst";
 global count int = 0;
 global table fix 512 u64 align 4096 section ".bss.pgtable";
 global zero int;
-persist doc Doc 4;
+persist doc Doc;
 const KIND_PRESENT u32 = 3;
 const NEG int = -SIZE / 2;
 const SIZE int = 4 * 1024;

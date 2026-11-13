@@ -382,6 +382,10 @@ void xspawn(struct emitter* em, uint32_t n, char* out) {
         refuse(em, E_UNDEFINED, "Undefined", "%s has no body", tok_cstr(em, ck->defs[d].tok, v));
         return;
     }
+    em->spawns = 1;
+    if (roots_spawn_refused(em, g)) {
+        return;
+    }
     uint32_t tag = root_tag(em, g);
     em->spawned[g] = 1;
     root_name(em, g, rn);

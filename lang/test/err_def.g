@@ -15,8 +15,8 @@
 -- expect: E001 x:0 Unexpected expected an alignment, got ";"
 -- expect: E001 x:0 Unexpected expected a section name, got "4"
 -- expect: E001 x:0 Unexpected expected ";", got the keyword "align"
--- expect: E001 doc:0 Unexpected expected a block count, got ";"
--- expect: E001 doc:0 Unexpected expected a type name, got "doc"
+-- expect: E001 doc:0 Unexpected expected ";", got "4"
+-- expect: E001 n:0 Unexpected expected a type, got ";"
 -- expect: E001 ?:0 Unexpected expected "fn", got the keyword "type"
 -- expect: E001 ?:0 Unexpected expected a definition, got ";"
 -- Definitions: what each keyword must be followed by.
@@ -38,7 +38,7 @@ global x = 1;
 global x int align;
 global x int section 4;
 global x int section ".s" align 8;
-persist doc Doc;
-persist doc doc 4;
+persist doc Doc 4;
+persist n;
 raw type T = rec;
 fn h = 1;;

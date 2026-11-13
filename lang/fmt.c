@@ -674,8 +674,6 @@ static void fmt_persist(struct fmt* f, const struct node* d, const char* name) {
     put_name(f, d->tok, name);
     put_s(f, " ");
     fmt_type(f, d->a);
-    put_s(f, " ");
-    put_tok(f, at(f, d->b)->tok);
 }
 
 /* The header of a fn, global or const: what stands before its body or its

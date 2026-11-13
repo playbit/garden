@@ -67,10 +67,18 @@ size_t run_pass_bytes(enum run_kind kind) {
         case RUN_HASH: return sizeof(struct hasher);
         case RUN_BUILD:
             return checks + sizeof(struct emitter) + EMIT_TYPES_MAX + EMIT_DECLS_MAX + EMIT_CODE_MAX
-                 + EMIT_FRAME_MAX;
+                 + EMIT_FRAME_MAX + sizeof(struct hasher);
         case RUN_CHECK: return checks;
     }
     return checks;
+}
+
+/* The emitter's hasher, for the schema hashes of the persistent roots
+ * (lang/croot.c): after the emitter's output. Each output region is a whole
+ * number of MiB, so it is aligned as the emitter is. */
+static struct hasher* emit_hasher(struct emitter* em) {
+    return (struct hasher*)(void*)((char*)(em + 1) + EMIT_TYPES_MAX + EMIT_DECLS_MAX + EMIT_CODE_MAX
+                                   + EMIT_FRAME_MAX);
 }
 
 /* ---- runs ----------------------------------------------------------------- */
@@ -131,7 +139,14 @@ int run_program(struct checker* ck, char* after, const char* name, int bld) {
     }
     if (errors == 0 && bld) {
         struct emitter* em = (struct emitter*)(void*)(co + 1);
-        errors = emit(em, ck, st, co, name != NULL ? name : u->paths + u->files[0].path, stdout);
+        errors = emit(
+            em,
+            ck,
+            st,
+            co,
+            emit_hasher(em),
+            name != NULL ? name : u->paths + u->files[0].path,
+            stdout);
     }
     return errors == UINT32_MAX ? 2 : errors != 0 ? 1 : 0;
 }
@@ -165,7 +180,7 @@ static uint32_t root_checks(
         errors = coroutines(co, ck, st, NULL);
     }
     if (errors == 0 && program) {
-        errors = emit(em, ck, st, co, def_str(ck, d, name), NULL);
+        errors = emit(em, ck, st, co, emit_hasher(em), def_str(ck, d, name), NULL);
     }
     for (uint32_t i = 0; i < ck->prog_count; i++) {
         covered[ck->prog[i]] = 1;

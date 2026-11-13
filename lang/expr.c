@@ -182,6 +182,9 @@ static uint32_t check_name(struct checker* ck, uint32_t n, uint32_t expected, st
             case D_GLOBAL:
             case D_PERSIST:
                 check_def(ck, d);
+                if (ck->defs[d].kind == D_PERSIST) {
+                    persist_named(ck, d);
+                }
                 pl->def = d;
                 pl->is_place = 1;
                 pl->writable = 1;

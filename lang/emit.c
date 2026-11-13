@@ -1003,8 +1003,8 @@ static void emit_function(struct emitter* em, uint32_t g) {
  * cell_main in definition order (Decision: an initializer is any
  * expression, so it runs before main rather than being a C constant). A
  * variable-size global is a pointer to the base of its own stack
- * (lang/stacks.c), empty until its initializer runs. Persistent roots and
- * placed globals are later steps'. */
+ * (lang/stacks.c), empty until its initializer runs. The persistent roots
+ * are lang/croot.c's; placed globals are a later step's. */
 static void emit_globals(struct emitter* em) {
     struct checker* ck = em->ck;
     char            cb[CX_MAX];
@@ -1016,10 +1016,6 @@ static void emit_globals(struct emitter* em) {
         const struct node* g = at(em, def->node);
         ck->def = d;
         ck->stmt = 0;
-        if (def->kind == D_PERSIST) {
-            refuse(em, E_PERSISTENT, "Persistent", "persist %s (A8)", tok_cstr(em, def->tok, name));
-            continue;
-        }
         if (def->kind != D_GLOBAL) {
             continue;
         }
@@ -1038,7 +1034,11 @@ static void emit_globals(struct emitter* em) {
         if (varsize(em, def->type)) {
             char dst[CX_MAX];
             snprintf(dst, sizeof dst, "gv_%s", def_cstr(em, d, name));
-            ebuf_printf(&em->decls, "static %s* %s;\n", ctype(em, def->type, cb), dst);
+            ebuf_printf(
+                &em->decls,
+                "static %s* %s __attribute__((unused));\n",
+                ctype(em, def->type, cb),
+                dst);
             eline(em, "%s = (%s*)G_STACK(%u);", dst, cb, em->st->global_stack[d]);
             if (g->b != 0) {
                 ck->stmt = 1;
@@ -1048,15 +1048,15 @@ static void emit_globals(struct emitter* em) {
             }
             continue;
         }
-        /* Decision: the prelude's globals, print's buffer, are declared
-         * unused for C, since a program that never prints has no use of
-         * them; a program's own global stays as it was. */
+        /* Decision: every global is declared unused for C, since a program
+         * may define one it never reads: the prelude's print buffer in a
+         * program that never prints, and in a text every definition is a
+         * root of the program, read or not (lang/run.c). */
         ebuf_printf(
             &em->decls,
-            "static %s gv_%s%s;\n",
+            "static %s gv_%s __attribute__((unused));\n",
             ctype(em, def->type, cb),
-            def_cstr(em, d, name),
-            def_is_prelude(ck, d) ? " __attribute__((unused))" : "");
+            def_cstr(em, d, name));
         if (g->b != 0) {
             ck->stmt = 1;
             xemit(em, g->b, v);
@@ -1212,13 +1212,14 @@ static void emit_prologue(struct emitter* em) {
     }
 }
 
-/* cell_main: the globals' initializers, then main. If main returns, the
- * runtime exits the cell with 0 (cell/cell.h). In a program that uses
- * concurrency main is the first coroutine, tag 1, and the scheduler runs
- * until it returns (lang.md 4, "The scheduler"); a cell spawn started runs
- * the root its entry names instead, with its own copy of the globals
- * (lang.md 4, "Actors"). */
-static void emit_main(struct emitter* em, uint32_t d) {
+/* cell_main: the persistent roots read, the globals' initializers, then
+ * main. If main returns, the runtime exits the cell with 0 (cell/cell.h). In
+ * a program that uses concurrency main is the first coroutine, tag 1, and
+ * the scheduler runs until it returns (lang.md 4, "The scheduler"); a cell
+ * spawn started runs the root its entry names instead, with its own copy of
+ * the globals (lang.md 4, "Actors"), and reads no root, since none it
+ * reaches is built (lang/croot.c). */
+static uint32_t emit_main(struct emitter* em, uint32_t d) {
     char name[CX_MAX];
     em->temps = 0;
     em->labels = 0;
@@ -1228,6 +1229,18 @@ static void emit_main(struct emitter* em, uint32_t d) {
     eline(em, "void cell_main(const struct sys_boot_info* boot) {");
     em->indent++;
     eline(em, "g_boot = boot;");
+    uint32_t roots = emit_roots(em);
+    if (roots == UINT32_MAX) {
+        return UINT32_MAX;
+    }
+    if (roots != 0 && em->co->conc) {
+        eline(em, "if (boot->entry == 0) {");
+        em->indent++;
+        eline(em, "g_roots_load();");
+        eclose(em);
+    } else if (roots != 0) {
+        eline(em, "g_roots_load();");
+    }
     emit_globals(em);
     uint32_t g = inst_of_def(em, d);
     if (em->co->conc) {
@@ -1245,6 +1258,7 @@ static void emit_main(struct emitter* em, uint32_t d) {
     em->indent--;
     eline(em, "}");
     frame_pop(em);
+    return 0;
 }
 
 uint32_t emit(
@@ -1252,6 +1266,7 @@ uint32_t emit(
     struct checker* ck,
     struct stacks*  st,
     struct co*      co,
+    struct hasher*  hs,
     const char*     path,
     FILE*           out) {
     uint32_t errors = ck->errors;
@@ -1260,6 +1275,7 @@ uint32_t emit(
     em->ck = ck;
     em->st = st;
     em->co = co;
+    em->hs = hs;
     em->path = path;
     em->types.s = mem;
     em->types.max = EMIT_TYPES_MAX;
@@ -1293,7 +1309,9 @@ uint32_t emit(
         return ck->errors - errors;
     }
     emit_prologue(em);
-    emit_main(em, d);
+    if (emit_main(em, d) == UINT32_MAX) {
+        return UINT32_MAX;
+    }
     /* Bound: each instance is queued once as a function, once as a root. */
     while (em->work_head < em->work_tail || em->rwork_head < em->rwork_tail) {
         if (em->work_head < em->work_tail) {
@@ -1302,6 +1320,7 @@ uint32_t emit(
             emit_coroutine(em, em->rwork[em->rwork_head++]);
         }
     }
+    roots_spawn_globals(em);
     if (em->co->conc) {
         emit_runtime(em);
     }

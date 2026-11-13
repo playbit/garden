@@ -58,6 +58,7 @@ static const struct builtin builtins[] = {
     { "print", "", SB_PRINT },   /* the one variadic builtin, a statement */
     { "push", "", SB_PUSH },     /* push xs v -> ref T, xs a vec T or bound n T */
     { "trim", "", SB_TRIM },     /* trim xs: gives the pages above its top back */
+    { "commit", "", SB_COMMIT }, /* commit a b: the roots named written back, durable */
     { "decode", "", SB_DECODE }, /* decode T bytes -> opt T */
     { "vec", "", SB_EMPTY },     /* a type written as a value is its empty value */
     { "bound", "", SB_EMPTY },

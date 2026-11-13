@@ -678,7 +678,6 @@ static void body_def(struct hasher* h, uint32_t d) {
     struct checker*    ck = h->ck;
     const struct def*  def = &ck->defs[d];
     const struct node* n = at(h, def->node);
-    uint64_t           v = 0;
     /* a type's own type is made where it is named (lang/types.c), so its
      * definition holds none */
     if (def->state != DS_DONE || def->type == TY_ERR || (def->type == 0 && def->kind != D_TYPE)) {
@@ -708,13 +707,9 @@ static void body_def(struct hasher* h, uint32_t d) {
             }
             break;
         case D_PERSIST:
-            if (!tok_u64(ck, at(h, n->b)->tok, &v)) {
-                internal("a block count past 64 bits");
-            }
             put_u8(h, K_PERSIST);
             put_full_name(h, d);
             put_type(h, def->type);
-            put_u64(h, v);
             break;
         default: internal("a definition that is no node"); break;
     }
@@ -1023,6 +1018,58 @@ int hash_code(struct hasher* h, struct checker* ck, uint32_t d, uint8_t out[SHA2
         return HASH_FAILED;
     }
     memcpy(out, h->nodes[root].hash, SHA256_SIZE);
+    return HASH_OK;
+}
+
+/* A persistent root's type is kept beside its value (docs/store.md, "A
+ * persistent root's entry"), and its schema hash is the code hash of that
+ * type (docs/source.md 3): a rec's or an enum's is its definition's. Any
+ * other fixed-size type is prefix words, fix, bound, opt and link, around a
+ * scalar or one rec or enum, and has no definition: it is hashed as a node
+ * alone whose body is the type as a definition's body writes it, its one
+ * reference the code hash of the rec or enum. */
+int hash_type(struct hasher* h, struct checker* ck, uint32_t t, uint8_t out[SHA256_SIZE]) {
+    uint32_t inner = t;
+    for (uint32_t depth = 0; depth < PARSE_DEPTH_MAX; depth++) { /* Bound: a type nests that far */
+        uint8_t k = ck->types[inner].kind;
+        if (k != TY_FIX && k != TY_BOUND && k != TY_OPT && k != TY_LINK) {
+            break;
+        }
+        inner = ck->types[inner].a;
+    }
+    uint8_t named[SHA256_SIZE];
+    uint8_t ik = ck->types[inner].kind;
+    if (ik == TY_REC || ik == TY_ENUM) {
+        int r = hash_code(h, ck, ck->types[inner].a, named);
+        if (inner == t || r != HASH_OK) {
+            memcpy(out, named, SHA256_SIZE);
+            return r;
+        }
+    }
+    /* The body, written as put_type writes it, with the reference fed as
+     * feed_body feeds one: REF_HASH and the code hash. */
+    h->ck = ck;
+    h->len = 0;
+    h->overflow = 0;
+    h->edge_count = 0;
+    h->work_head = 0;
+    h->work_tail = 0;
+    put_type(h, t);
+    if (h->overflow || (h->edge_count != 0) != (ik == TY_REC || ik == TY_ENUM)) {
+        internal("a persistent root's type that is not prefix words around one type");
+    }
+    struct sha256 sha;
+    uint8_t       pre[2] = { PRE_NODE, REF_HASH };
+    uint32_t      from = h->edge_count != 0 ? h->edges[0].off : h->len;
+    sha256_init(&sha);
+    sha256_update(&sha, pre, 1);
+    sha256_update(&sha, h->bytes, from);
+    if (h->edge_count != 0) {
+        sha256_update(&sha, pre + 1, 1);
+        sha256_update(&sha, named, SHA256_SIZE);
+        sha256_update(&sha, h->bytes + from, h->len - from);
+    }
+    sha256_final(&sha, out);
     return HASH_OK;
 }
 

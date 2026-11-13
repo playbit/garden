@@ -898,6 +898,7 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
             return;
         case SB_EMPTY: return;
         case SB_PRINT:
+        case SB_COMMIT:
             for (uint32_t a = args; a != 0; a = at(st, a)->next) {
                 xwalk(st, a, P_VALUE, &xa[0]);
             }

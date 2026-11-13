@@ -33,7 +33,7 @@ enum node_kind {
                   0 for a declaration, d = comments, flags & NF_RAW */
     N_GLOBAL,  /* tok = name, a = type, b = initializer or 0, c = attributes
                   (N_ALIGN, N_SECTION), d = comments */
-    N_PERSIST, /* tok = name, a = type (N_TNAME), b = block count (N_INT), d = comments */
+    N_PERSIST, /* tok = name, a = type, d = comments */
     N_CONST,   /* tok = name (an upper word), a = type, b = value, d = comments */
     /* A free comment: comment lines of a tree file that belong to no
      * definition, an entry of the file where they stand (lang.md 2,

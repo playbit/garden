@@ -9,7 +9,7 @@
 -- stacks: fn main 2..6 xs=2 ys=3 tmp=4 name=4 tmp=5 tmp=6
 -- stacks: block main:6 none
 -- stacks: fn each xs=vec int {main:6} 7..7 xs=7
--- build: E030 doc:0 Persistent persist doc (A8)
+-- build: E030 doc:0 Persistent persist doc, whose type is not fixed-size (A8b)
 -- Stacks over the call graph (lang.md 3): a persistent root and a
 -- variable-size global each take a stack of their own first; every
 -- variable-size local, parameter copied in and temporary has a stack of
@@ -21,7 +21,7 @@
 -- temporary of the caller until the statement ends.
 type Todo = rec done bool, text bound 64 byte;
 type Doc = rec items vec Todo;
-persist doc Doc 4;
+persist doc Doc;
 global log vec int;
 fn fill xs ref vec int -> arr int = { push xs 1; push log 2; copy xs[0..1]; };
 fn count xs view int -> int = { var n = 0; for x in xs { n = n + 1; }; n; };

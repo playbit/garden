@@ -10,8 +10,9 @@ only what it is. `sv/store.c` writes everything here but the heap header,
 which the cell runtime writes, the key-value store's pages, which
 `lib/kv.c` writes, the image cache's entries, which `apps/init.c`
 writes, the boot space's slots, which `apps/init.c` writes and `sv`
-reads and counts the attempts of, and the source graph's entries, which
-`lang/graph.c` writes.
+reads and counts the attempts of, the source graph's entries, which
+`lang/graph.c` writes, and a program's persistent roots, which the code
+`lang/croot.c` emits into the program writes.
 
 Version 2 replaced version 1 before anyone kept data in a store: a
 version 1 superblock is refused at open with a message naming the image,
@@ -442,6 +443,45 @@ was pushed or pinned since the last halt or collection, and costs a push
 again. A stage, an activation and a `GOOD` commit it with the boot space
 in one transaction, with `SYNC`: a root's images are the first thing in
 this store that must not be lost.
+
+## A persistent root's entry
+
+A cell of a program in the app language keeps each persistent root of a
+fixed-size type (docs/lang.md 3, "Persistent roots") as an entry of the
+tree (above) that is root 0 of the cell's default store (docs/kv.md 5),
+the instance's table, with the hash key and replica id the runtime
+derives for that store (`cell_store_tree_key`), so that the replicator
+carries an entry to another Garden and merges it by its clock
+(docs/kvr.md). A commit makes root 0 a tree when it is still an empty
+root. The key is the root's name relative to the namespace of the
+program's root function, or its full name when the root lies outside
+it: lower-case words of letters and digits joined by `.`, 1 to 510
+bytes, `count` or `brush.size`. A key that is no such name is no root's.
+The value:
+
+| offset | size | field | contents |
+|---|---|---|---|
+| 0 | 1 | version | 1 |
+| 1 | 3 | | zero |
+| 4 | 4 | size | the root's bytes, `n`: 0 to 1,048,495 |
+| 8 | 32 | schema | the root's schema hash: the code hash of its type (docs/source.md 3), a rec's or an enum's its definition's; of any other type, `fix`, `bound` and `opt` around a scalar or one rec or enum, SHA-256 of the byte 0x10 and the type's bytes as a code hash writes a definition's (`lang/hash.c`, `hash_type`), its reference the byte 0 and that rec's or enum's code hash |
+| 40 | n | value | the root's bytes, laid out as C lays out its type with natural alignment on aarch64 (docs/lang.md 3, "What the compiler settles"); the type holds no `link` |
+
+A start reads every root's entry before the program runs. A root 0 that
+holds entries and is no tree, a store some other program wrote, ends the
+cell then. No entry, or a tombstone, is the root's zero value, its
+all-zero bytes. An entry whose version or zero bytes are not as the
+table says, whose schema is not the root's, whose size is not the
+type's, or whose value is not one of the type, a `bool` neither 0 nor 1,
+an enum's tag past its variants, or a `bound`'s length past its
+capacity, ends the cell with a line that names the root: bytes written
+as one type are never read as another. `commit` puts the roots it names
+in one write transaction, each entry at the transaction's clock, and
+commits the store's space alone with `SYNC`. A later version of the
+entry, with the schema itself or the former names of a renamed root
+(docs/lang_plan.md A8c, A8d), takes the next version number; the size
+this one has is what lets a record that gained fields at its end read an
+entry of the shorter size (A8c).
 
 ## The source graph
 

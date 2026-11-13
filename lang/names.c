@@ -32,6 +32,18 @@ const char* def_str(const struct checker* ck, uint32_t d, char* buf) {
     return buf;
 }
 
+const char* root_key(const struct checker* ck, uint32_t d, char* buf) {
+    char     ns[DEF_STR_MAX];
+    uint32_t prog = ck->root != 0 ? ck->defs[ck->root].ns : NS_ROOT;
+    def_str(ck, d, buf);
+    ns_str(ck->u, prog, ns, sizeof ns);
+    size_t n = strlen(ns);
+    if (n != 0 && strncmp(buf, ns, n) == 0 && buf[n] == '.') {
+        memmove(buf, buf + n + 1, strlen(buf + n + 1) + 1);
+    }
+    return buf;
+}
+
 /* The hash of a name in a namespace. */
 static uint32_t name_hash(uint32_t ns, const char* s, uint32_t len) {
     uint32_t h = 2166136261u ^ ns * 2654435761u;

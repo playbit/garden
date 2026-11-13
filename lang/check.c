@@ -259,15 +259,12 @@ static void check_global(struct checker* ck, uint32_t d) {
     }
 }
 
+/* persist name T: any type here; which types may persist, flat and with a
+ * zero value, is the stacks pass's to say, since flatness is (lang/stacks.c
+ * walk_defs). */
 static void check_persist(struct checker* ck, uint32_t d) {
     const struct node* p = &ck->u->nodes[ck->defs[d].node];
-    uint32_t           t = resolve_type(ck, p->a);
-    if (t != TY_ERR && ck->types[t].kind != TY_REC) {
-        char x[TYPE_STR_MAX];
-        check_error(ck, 8, "Type", "a persistent root is a rec, not %s", type_str(ck, t, x));
-        t = TY_ERR;
-    }
-    ck->defs[d].type = t;
+    ck->defs[d].type = resolve_type(ck, p->a);
 }
 
 /* Checks a definition once: a type's fields, a global's initializer, a
@@ -391,6 +388,20 @@ uint32_t instance_get(
         ck->work[ck->work_tail++] = g; /* bounded by GNODES_MAX: one entry per instance */
     }
     return g;
+}
+
+/* A name of the persistent root d where the checker stands: the instance or
+ * block being checked, or else the global whose initializer it is in, keeps
+ * the first, so that the emitter knows what a spawned cell would reach
+ * (lang/croot.c). */
+void persist_named(struct checker* ck, uint32_t d) {
+    if (ck->gnode != 0) {
+        if (ck->gnodes[ck->gnode].root == 0) {
+            ck->gnodes[ck->gnode].root = d;
+        }
+    } else if (ck->def != 0 && ck->defs[ck->def].kind == D_GLOBAL && ck->defs[ck->def].root == 0) {
+        ck->defs[ck->def].root = d;
+    }
 }
 
 /* The graph node of a block that is a function value: the calls inside it

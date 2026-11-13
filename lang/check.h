@@ -112,6 +112,7 @@ struct def {
                           double; for an arr byte the N_STR node */
     uint32_t
         vars[FN_VARS_MAX]; /* D_FN: each variable's token: a letter, or the untyped parameter */
+    uint32_t root;         /* D_GLOBAL: the first persistent root its initializer names, or 0 */
 };
 
 enum bind_kind {
@@ -145,6 +146,9 @@ struct gnode {
     uint32_t blocks[FN_BLOCKS_MAX]; /* the block filling each fn-typed parameter, in order */
     uint32_t edges;                 /* head of the edge list */
     uint32_t chain;                 /* the next gnode in the same hash bucket */
+    uint32_t root; /* the first persistent root its body names, or 0: what a spawned cell
+                      may not reach yet (lang/croot.c) */
+    uint32_t init; /* the global whose initializer calls it, the first, or 0 */
 };
 
 struct edge {
@@ -252,6 +256,7 @@ uint32_t instance_get(
     const uint32_t* blocks,
     uint32_t        nblocks);
 uint32_t block_gnode(struct checker* ck, uint32_t block);
+void     persist_named(struct checker* ck, uint32_t d);
 void     edge_add(struct checker* ck, uint32_t from, uint32_t to, int go);
 void     check_instance(struct checker* ck, uint32_t g);
 
@@ -312,6 +317,10 @@ uint32_t names_find(struct checker* ck, uint32_t ns, const char* s, uint32_t len
 uint32_t names_full(struct checker* ck, const char* s);
 /* A definition's full name, for the compiler's own messages. */
 const char* def_str(const struct checker* ck, uint32_t d, char* buf);
+/* A persistent root's key in the instance's table (lang.md 3, "Its name"):
+ * its name relative to the namespace of the program's root function, or
+ * its full name when it lies outside it; DEF_STR_MAX bytes at buf. */
+const char* root_key(const struct checker* ck, uint32_t d, char* buf);
 /* Whether definition d is the prelude's: a definition of the root
  * namespace that the tree holds, which every program has (src/). */
 int      def_is_prelude(const struct checker* ck, uint32_t d);
@@ -390,7 +399,8 @@ enum sys_special {
     SB_CLONE, /* clone h: a second handle with the same right (lang.md 4) */
     SB_DROP,  /* drop h: the handle's early drop, which ends its binding */
     SB_LOAD,  /* load T bytes off -> T: a number read from bytes (lang.md 2) */
-    SB_CONV   /* int e, u32 e, ...: a number as another width, checked (lang.md 2) */
+    SB_CONV,  /* int e, u32 e, ...: a number as another width, checked (lang.md 2) */
+    SB_COMMIT /* commit a b: persistent roots written back, durable (lang.md 3) */
 };
 
 struct builtin {

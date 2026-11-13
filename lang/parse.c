@@ -661,6 +661,8 @@ static uint32_t parse_const(struct parser* p, uint32_t d) {
     return d;
 }
 
+/* persist name T; (lang.md 3, "Persistent roots"): a root of any type, which
+ * the checker and the stacks pass judge. */
 static uint32_t parse_persist(struct parser* p, uint32_t d) {
     advance(p); /* persist */
     uint32_t name = expect(p, T_LOWER, "a name");
@@ -668,26 +670,11 @@ static uint32_t parse_persist(struct parser* p, uint32_t d) {
         return 0;
     }
     p->u->nodes[d].tok = name;
-    uint32_t q = 0;
-    accept_full(p);
-    if (at_qualified(p) && !parse_qualifier(p, &q)) {
+    uint32_t type = parse_type(p);
+    if (type == 0) {
         return 0;
     }
-    if (kind(p) != T_UPPER) {
-        unexpected(p, "a type name");
-        return 0;
-    }
-    uint32_t type = leaf(p, N_TNAME);
-    if (type != 0) {
-        p->u->nodes[type].a = q;
-    }
-    if (kind(p) != T_INT) {
-        unexpected(p, "a block count");
-        return 0;
-    }
-    uint32_t count = leaf(p, N_INT);
     p->u->nodes[d].a = type;
-    p->u->nodes[d].b = count;
     return d;
 }
 

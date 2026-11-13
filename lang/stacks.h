@@ -11,6 +11,7 @@
 
 #include <stdio.h>
 #include "lang/check.h"
+#include "lib/kvt.h"
 
 /* ---- limits ----------------------------------------------------------- */
 
@@ -19,6 +20,16 @@
 #define MSGS_MAX        256u       /* message types of one program */
 #define CAPS_MAX        16u        /* capability fields of one message type */
 #define TINFO_DEPTH_MAX 64u        /* types nested through definitions */
+
+/* A fixed-size persistent root is an entry of the instance's table, the
+ * tree of the cell's default store (docs/lang.md 3, "Persistent roots";
+ * docs/store.md, "A persistent root's entry"): its key is the root's name,
+ * at most a tree's key, and its value a header of ROOT_HEAD bytes, then
+ * the root's bytes, at most a tree's value. */
+#define ROOT_HEAD      40u
+#define ROOT_VALUE_MAX (KVT_VALUE_MAX - ROOT_HEAD)
+#define ROOT_KEY_MAX   KVT_KEY_MAX
+#define ROOT_SLOTS     (2u * DEFS_MAX) /* the table of keys: half full at most */
 
 /* ---- the shape of a type ---------------------------------------------- */
 
@@ -132,6 +143,8 @@ struct stacks {
     uint32_t        order_count;
     uint32_t        gstack[GNODES_MAX];     /* the search's explicit stack */
     uint32_t        global_stack[DEFS_MAX]; /* the stack of a global or root, or UINT32_MAX */
+    uint32_t        root_slot[ROOT_SLOTS];  /* the roots by their keys' hash, 0 empty */
+    uint32_t        root_taken[DEFS_MAX];   /* the slots taken, emptied after the check */
     /* the walk of one instance */
     struct wbind binds[SCOPE_MAX];
     uint32_t     bind_count;
@@ -161,6 +174,7 @@ struct stacks {
 #define E_SCHEMA  25         /* Schema */
 #define E_STACKS  26         /* Stacks */
 #define E_MOVED   27         /* Moved: a handle used after it moved (lang.md 4) */
+#define E_PERSIST 33         /* Persist: a root with no zero value, too large, or of one key */
 
 struct tinfo* tinfo_get(struct stacks* st, uint32_t t, uint32_t depth);
 int           is_varsize(struct stacks* st, uint32_t t);

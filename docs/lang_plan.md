@@ -1,6 +1,7 @@
 # Implementing the Garden app language
 
-Status: A1 to A7, B1 and B2 are built; A8 to A10 are not.
+Status: A1 to A7, A8a, B1 and B2 are built; A8b to A8g, A9 and A10 are
+not.
 [docs/lang.md](lang.md) states the language; this file is the order in
 which it gets built and what each step proves. docs/project.md section 7
 makes it the app language: new apps are written in it, and the C apps
@@ -101,6 +102,7 @@ lang/cco.c        the coroutine forms as C: the roots as state machines, go, awa
 lang/cmsg.c       messages and bytes as C: endpoint, decode and its generated checks, encode, sendraw, store, load, sha256
 lang/crt.c        the generated runtime: the frames, the channels, the scheduler
 lang/crtsv.c      its side toward sv: channels across cells, the events, spawn, a spawned cell's entry
+lang/croot.c      the persistent roots as C: their entries read before main, commit, the later steps' refusals
 lang/sys.c        the sys surface: op name to signature
 lang/tree.c       the files and namespaces of a unit, from memory (lang.md 2)
 lang/dir.c        a unit read from a directory or a file: with mirror.c and cmdgraph.c, the parts beside main.c that need a file system
@@ -131,8 +133,14 @@ flowchart LR
   A1["A1 front end, renderer"] --> A2["A2 checker"] --> A3["A3 stacks and roots"] --> A4["A4 C emission, hello"] --> A5["A5 growable values"] --> A6["A6 coroutines, channels in a cell"] --> A6b["A6b handles, stacks per coroutine, any value sent"] --> A6c["A6c the second app#59; the boot channel, bytes"] --> A6d["A6d zero defaults, constants"] --> A6e["A6e print, one WRITE"] --> A7["A7 actors across cells"] --> A9["A9 raw, the runtime in the language"]
   B1["B1 data stacks in cell/"] --> A5
   B2["B2 mailbox Channels, SPAWN"] --> A7
-  M2["M2 persistent blocks"] --> A8["A8 persistent roots"]
-  A5 --> A8
+  M2["M2 persistent blocks"] --> A8a["A8a fixed-size roots, entries of the table"]
+  A5 --> A8a
+  A8a --> A8b["A8b roots not fixed-size, objects of their own"] --> A8f["A8f obj T"]
+  A8a --> A8c["A8c the schema kept, the append rule, migrate"]
+  A8a --> A8d["A8d a renamed root's former names"]
+  A8a --> A8e["A8e persist in a namespace the starter gives"] --> A8g["A8g the spawn side#59; a name and a table per cell"]
+  A7 --> A8g
+  L5["L5 spawn of a prog, docs/source_plan.md"] -.-> A8g
   A2 --> A10["A10 the store's operations"]
 ```
 
@@ -735,20 +743,115 @@ checker and the emitter.
 
 ### A8 Persistent roots
 
-After M2 has landed; its spaces and heap (`cell/mmu_space.c`,
-`cell/heap.c`) are the runtime below this step.
+The design is docs/lang.md 3, "Persistent roots", with docs/project.md
+item 10 and docs/concurrency.md 5.1; M2's spaces and the key-value
+store's tree (docs/kvt.md) are the runtime below it. Seven steps, each a
+change of its own; the refusals of a step not yet built name it (lang.md
+5, `E030`).
 
-- **Builds:** `persist doc Doc n;`: a space of `n` blocks named from the
-  heap's root record, created on the first boot and opened after, mapped
-  as the root's stack; `commit doc;` as one `COMMIT` of the space and the
-  heap; the schema hash in the space's header and `migrate` demanded
-  by name when it changes; the flatness rule for persistent places from
-  A3; `link` as the only reference inside persistent data.
-- **Observable:** M2's `apps/counter` in the language: the count survives
-  a reboot; its `apps/uncommitted` twin loses what was not committed. A
-  field added to `Doc` without `migrate` is a compile error; with it, the
-  next boot converts the data and says so.
-- **Deletes:** the C `apps/counter` and `apps/uncommitted`.
+#### A8a Fixed-size roots, entries of the instance's table
+
+Done.
+
+- **Builds:** `persist name T;` with no capacity, for any `T` that may
+  persist: no `ref`, `view` or handle at any depth (`E024`), a zero
+  value (`E033`) and, for a fixed-size `T`, a value an entry holds and
+  no `link`, whose target the read cannot check (`E033`, lang.md 8).
+  Each fixed-size root an entry of the instance's table, root 0 of the
+  cell's default store as a tree, so that the replicator carries it to
+  another Garden and merges it by entry: key the root's name relative to
+  the program's namespace, or its full name outside it, two roots of one
+  key refused naming both (`E033`); value docs/store.md, "A persistent
+  root's entry", with the root's schema hash, the code hash of its type.
+  Every root read before the globals' initializers and `main` in the
+  program's own cell, a root with no entry its zero value, an entry of
+  another type, size or version, or whose bytes are not a value of the
+  type, the end of the cell with a line that names the root; the root
+  static data, read and written as a global is. `commit a b;`, a builtin
+  statement of one or more roots by name: one transaction of the table,
+  then `COMMIT` of the store's space with `SYNC`. Refused at build,
+  naming the step: a root whose type is not fixed-size (A8b); a spawn
+  whose function reaches a root, and in a program that spawns a global
+  whose initializer does (A8g).
+- **Observable:** `apps.counter`, the twin of `apps/counter.c`, prints
+  1, then 2 on the next boot; `apps.uncommitted` is one ahead on the next
+  boot, not two; `apps.settings` keeps `apps.settings.brush.size` as
+  `brush.size`, two roots committed in one statement; an entry written
+  as another type ends the cell (`persist count: its entry holds
+  another type`); two instances joined by `garden link` with a
+  replicator carry a committed root from one to the other's next start.
+  `lang/test.sh` has the refusals: a type that may not persist, one with
+  no zero value, a value larger than an entry, two roots of one key
+  (`lang/test/tree_persist/`), a commit of what is not a root, a
+  growable root's build, a spawn and an initializer that reach a root,
+  and the capacity form, which no longer parses.
+- **Deletes:** the capacity form, `persist doc Doc 4;`. Keeps the C
+  `apps/counter` and `apps/uncommitted`, which test `sv`'s heap, which
+  no root uses.
+- **Measured:** nothing on the cell-to-`sv` path: a program with no root
+  emits the C it did, byte for byte, so `apps.hello`'s start is as it
+  was. A program with roots maps its default store and reads its
+  entries before `main`; `apps.counter`'s whole run, the read, a commit
+  with `SYNC` and the line, is 14 ms of wall time on the Mac.
+
+#### A8b Roots that are not fixed-size, objects of their own
+
+- **Builds:** a root whose type is not fixed-size, one that grows
+  (`vec`, anything holding one) or is sized at construction (`arr`,
+  `packed`), as a memory object of its own, a space whose region is
+  the root's data stack in the high half at an address the runtime
+  chooses, opened before `main`, created at the first commit; `commit`
+  of it in the same `COMMIT` as the table's; growth that ends the cell
+  with a message naming the root when the store has no room
+  (docs/project.md item 10), and `reserve` when a program needs one.
+- **Observable:** a list that grows across boots, committed and read
+  back; one machine writing it at a time.
+
+#### A8c The schema kept, the append rule and migrate
+
+- **Builds:** the root's schema kept with its data, so that a program
+  that is not the root's own can show its value; a record that gained
+  fields at its end read from entries of the shorter size, the new
+  fields their zero values; `migrate` from the old type to the new,
+  demanded by name when the schema hash changes otherwise. The entry's
+  header already has the size and the hash this needs.
+- **Observable:** a field added at a record's end needs nothing; a field
+  inserted is a compile error without `migrate`, and with it the next
+  boot converts the data and says so.
+
+#### A8d A renamed root's former names
+
+- **Builds:** the image's list of each root's former names, from the
+  source graph's `move` (docs/source.md 6); a start that finds data
+  under a former name keeps it under the new one.
+- **Observable:** a root moved by `lang graph move` keeps its value.
+
+#### A8e Roots in a namespace the starter gives
+
+- **Builds:** `persist name T in namespace;`, the image's list of the
+  namespaces it needs, and the refusal of a start that leaves one
+  unbound, `chess needs shared`.
+- **Observable:** two programs that share a namespace handle read each
+  other's entries; a start without the binding is refused with that
+  line.
+
+#### A8f `obj T`
+
+- **Builds:** a field that holds another object's id and owns it, moved
+  and never copied, deleted with the commit that overwrites it; the
+  words that make and open one; references into it rooted in the open
+  handle.
+- **Observable:** a document of objects, each opened by its field.
+
+#### A8g The spawn side
+
+- **Builds:** `spawn` naming the new cell, the spawner's name and the
+  function's or a name given, with a table of its own; a spawn under a
+  name a live cell holds refused; namespace bindings at the spawn; and
+  `spawn` of a `prog`, which waits for step L5 of docs/source_plan.md.
+  Lifts A8a's refusal of a spawn and an initializer that reach a root.
+- **Observable:** a spawned cell that keeps its own count across boots
+  beside its spawner's.
 
 ### A9 The raw subset and the runtime in the language
 
@@ -793,7 +896,8 @@ which build what [docs/source.md](source.md) specifies.
 |---|---|---|---|
 | B1 | stack entries and guards in the constant level-1 table, 64 level-2 tables in `.bss`, the data-abort path, the page pool, a constant native stack | `cell/mmu.S`, `cell/vectors.S`, `cell/stack.c`, `cell/cell.ld`, `cell/sys.h` | MMU and vectors: flagged, human review |
 | B2 | mailbox Channels, pull receive, the taken event, holder counts, `SPAWN`, the Cell kind, exclusive WRITE | `cell/sys.h`, `sv/cap.c`, `sv/cell.c`, `cell/hcall.c` | ABI: its own note, flagged, human review |
-| A8 | nothing in `sv`; generated code over M2's spaces and heap | `cell/mmu_space.c` and `cell/heap.c` used, not changed | none |
+| A8a | nothing in `sv` or `cell/`; generated code over the default store's tree | `cell/kv.c`, `lib/kvt.c` used, not changed | none |
+| A8b to A8g | each step's own note; A8g gives a spawned cell a name and a table of its own, which `SPAWN` and `sv`'s store do not do today | `cell/sys.h` and `sv/` for A8g | ABI: flagged, human review |
 | A9 | `cell/` rewritten a file at a time | `cell/*.c` | everything a cell may touch: flagged, per file |
 
 Track A's other steps change nothing below `apps/`.

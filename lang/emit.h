@@ -19,6 +19,7 @@
 #define LANG_EMIT_H
 
 #include "lang/co.h"
+#include "lang/hash.h"
 
 /* ---- limits ----------------------------------------------------------- */
 
@@ -34,10 +35,12 @@
 
 /* ---- the refusals (lang.md 5) ----------------------------------------- */
 
-#define E_ACTOR      29 /* Actor: a variable-size message across cells or decoded */
-#define E_PERSISTENT 30 /* Persistent: persist (A8) */
-#define E_RAW        31 /* Raw: raw fn, asm, at, align, section (A9) */
-#define E_UNDEFINED  32 /* Undefined: a function declared without a body is called */
+#define E_ACTOR 29 /* Actor: a variable-size message across cells or decoded */
+#define E_PERSISTENT                                                                              \
+    30 /* Persistent: a root whose type is not fixed-size (A8b), one a spawned cell reaches (A8g) \
+        */
+#define E_RAW       31 /* Raw: raw fn, asm, at, align, section (A9) */
+#define E_UNDEFINED 32 /* Undefined: a function declared without a body is called */
 
 /* ---- the scope ----------------------------------------------------------- */
 
@@ -102,6 +105,7 @@ struct emitter {
     struct checker* ck;
     struct stacks*  st;
     struct co*      co;
+    struct hasher*  hs;   /* a persistent root's schema hash (lang/croot.c) */
     const char*     path; /* the source file, for the header comment */
     struct ebuf     types;
     struct ebuf     decls;
@@ -150,6 +154,12 @@ struct emitter {
     uint32_t cross_depth;
     uint8_t  cross[TYPES_MAX];     /* whether a message type crosses cells (lang/cmsg.c) */
     uint32_t cross_bad[TYPES_MAX]; /* the type inside it that does not */
+    /* persistent roots (lang/croot.c) */
+    uint8_t  spawns;                  /* the program has a spawn */
+    uint8_t  reach_state[GNODES_MAX]; /* the walk of what reaches a root: 0, 1 open, 2 done */
+    uint32_t reach[GNODES_MAX];       /* done: the first root the node reaches, or 0 */
+    uint32_t reach_edge[GNODES_MAX];  /* open: the next edge to follow */
+    uint32_t reach_stack[GNODES_MAX]; /* the open nodes */
 };
 
 /* ---- lang/emit.c ------------------------------------------------------- */
@@ -163,6 +173,7 @@ uint32_t emit(
     struct checker* ck,
     struct stacks*  st,
     struct co*      co,
+    struct hasher*  hs,
     const char*     path,
     FILE*           out);
 
@@ -416,6 +427,22 @@ void xsendraw(struct emitter* em, uint32_t n, char* out);
 void xstore(struct emitter* em, uint32_t n);
 void xload(struct emitter* em, uint32_t n, char* out);
 void xsha256(struct emitter* em, uint32_t n, char* out);
+
+/* ---- lang/croot.c ----------------------------------------------------------- */
+
+/* Every persistent root of the program: a fixed-size one's static data,
+ * schema hash and read before main, with the table's runtime, into the
+ * declarations; a refusal for one whose type is not fixed-size (A8b). Returns how many
+ * are entries, or UINT32_MAX, said, for a fault of the compiler's. */
+uint32_t emit_roots(struct emitter* em);
+/* commit a b: the roots named written back and made durable (lang.md 3). */
+void xcommit(struct emitter* em, uint32_t n);
+/* Whether a spawn of the instance g is refused, said, for a root it
+ * reaches (A8g). */
+int roots_spawn_refused(struct emitter* em, uint32_t g);
+/* In a program that spawns, the refusal of every global whose initializer
+ * reaches a root, which every cell runs (A8g). */
+void roots_spawn_globals(struct emitter* em);
 
 /* ---- lang/crt.c ----------------------------------------------------------- */
 

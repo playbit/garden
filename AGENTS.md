@@ -996,7 +996,17 @@ anywhere: no packages, no init system, no shell inside the image.
   `rec`s sent as bytes on the boot channel, `endpoint arr byte`, and
   decoded per kind, the ring written with `store`; beside the compositor
   with `input=apps/clicker.input` it prints the C clicker's transcript
-  and its frames hash the same). The
+  and its frames hash the same), and three that keep persistent roots,
+  entries of the instance's table (docs/lang.md 3, "Persistent roots";
+  docs/store.md, "A persistent root's entry"), whose runs leave the
+  store changed: `apps.counter` (the twin of `apps/counter.c`: a root
+  read before `main` and committed with `SYNC`, 1 on the first boot, 2
+  on the next), `apps.uncommitted` (the twin of `apps/uncommitted.c`:
+  one ahead on the next boot, not two) and `apps.settings` (a root of
+  `apps.settings.brush` kept as `brush.size`, its name relative to the
+  program's namespace, committed in one statement with a root of the
+  program's own; `garden link` with a replicator carries such a root
+  to another instance's next start). The
   C apps stay beside their twins until the language is stable, so that
   nothing in the OS waits on it.
 

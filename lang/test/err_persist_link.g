@@ -8,7 +8,7 @@
 -- the node is in the root's own pool.
 type Node = rec key int, left opt link Node, right opt link Node;
 type Doc = rec head opt link Node, nodes vec Node;
-persist doc Doc 4;
+persist doc Doc;
 fn f = {
   var tmp = vec Node;
   let n = push tmp Node { 1, None, None };

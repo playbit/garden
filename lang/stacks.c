@@ -19,7 +19,8 @@
  *    it goes nowhere.
  *  - Flatness. A message type holds no ref or view at any depth and its
  *    capabilities lie at fixed offsets, which are its descriptor; a
- *    persistent root's type holds no ref or view.
+ *    persistent root's type holds no ref, view or handle, has a zero
+ *    value, and no two roots of a program are kept under one key.
  *
  * This file holds the shape of each type, the message types and their
  * descriptors, the definitions, the order and bases over the call graph
@@ -320,12 +321,36 @@ int has_handle(struct stacks* st, uint32_t t) {
 
 /* ---- messages: flatness and descriptors ----------------------------------- */
 
-/* The first ref or view among fields; 0 when there is none. */
-static uint32_t first_ref(struct stacks* st, uint32_t t, uint32_t depth);
+/* What first_part looks for: a ref or view, which a message may not hold; a
+ * handle or a link, which a persistent root of a fixed-size type may not. */
+enum part { PART_REF, PART_HANDLE, PART_LINK };
 
-static uint32_t first_ref_fields(struct stacks* st, uint32_t fields, uint32_t depth) {
+static int has_part(struct stacks* st, uint32_t t, enum part what) {
+    switch (what) {
+        case PART_REF:    return has_ref(st, t);
+        case PART_HANDLE: return has_handle(st, t);
+        case PART_LINK:   return has_link(st, t);
+    }
+    return 0;
+}
+
+static int is_part(struct stacks* st, uint32_t t, enum part what) {
+    uint8_t k = ty(st, t)->kind;
+    switch (what) {
+        case PART_REF:    return k == TY_REF || k == TY_VIEW;
+        case PART_HANDLE: return type_is_handle(st->ck, t);
+        case PART_LINK:   return k == TY_LINK;
+    }
+    return 0;
+}
+
+/* The first part of the kind among fields; 0 when there is none. */
+static uint32_t first_part(struct stacks* st, uint32_t t, uint32_t depth, enum part what);
+
+static uint32_t first_part_fields(
+    struct stacks* st, uint32_t fields, uint32_t depth, enum part what) {
     for (uint32_t p = fields; p != 0; p = at(st, p)->next) {
-        uint32_t r = first_ref(st, field_type(st->ck, p), depth + 1);
+        uint32_t r = first_part(st, field_type(st->ck, p), depth + 1, what);
         if (r != 0) {
             return r;
         }
@@ -333,29 +358,36 @@ static uint32_t first_ref_fields(struct stacks* st, uint32_t fields, uint32_t de
     return 0;
 }
 
-/* The first ref or view inside t, for the message; 0 when flat. */
-static uint32_t first_ref(struct stacks* st, uint32_t t, uint32_t depth) {
+/* The first part of the kind inside t: a ref or view, for a message; a
+ * handle or a link, for a persistent root; 0 when there is none. */
+static uint32_t first_part(struct stacks* st, uint32_t t, uint32_t depth, enum part what) {
     const struct type* x = ty(st, t);
-    if (depth > TINFO_DEPTH_MAX || !has_ref(st, t)) {
+    if (depth > TINFO_DEPTH_MAX || !has_part(st, t, what)) {
         return 0;
     }
+    if (is_part(st, t, what)) {
+        return t;
+    }
     switch (x->kind) {
-        case TY_REF:
-        case TY_VIEW: return t;
         case TY_REC:
-            return first_ref_fields(st, at(st, at(st, st->ck->defs[x->a].node)->a)->a, depth);
+            return first_part_fields(
+                st, at(st, at(st, st->ck->defs[x->a].node)->a)->a, depth, what);
         case TY_ENUM: {
             const struct node* body = at(st, at(st, st->ck->defs[x->a].node)->a);
             for (uint32_t v = body->a; v != 0; v = at(st, v)->next) {
-                uint32_t r = first_ref_fields(st, at(st, v)->a, depth);
+                uint32_t r = first_part_fields(st, at(st, v)->a, depth, what);
                 if (r != 0) {
                     return r;
                 }
             }
             return 0;
         }
-        default: return first_ref(st, x->a, depth + 1);
+        default: return first_part(st, x->a, depth + 1, what);
     }
+}
+
+static uint32_t first_ref(struct stacks* st, uint32_t t, uint32_t depth) {
+    return first_part(st, t, depth, PART_REF);
 }
 
 /* The capability offsets of t at base, into m. A capability counts only at
@@ -478,14 +510,80 @@ void handle_check(struct stacks* st, uint32_t t) {
 
 /* ---- definitions --------------------------------------------------------------- */
 
+/* A persistent root (lang.md 3, "Persistent roots"): its type holds no ref or
+ * view, since links are the only references inside persistent data, so the
+ * rule that a value stored there holds no volatile-rooted ref is the link
+ * rule; no handle, since a capability is this cell's and this run's; and
+ * has a zero value, which is what the root holds before anything was
+ * committed. A fixed-size root is an entry of the instance's table, static
+ * data as a fixed-size global is, its value fits an entry, and it holds no
+ * link either: an entry is read on its bytes' word, which may be another
+ * Garden's, and the check of a link that decode makes (lang/cmsg.c ok_link)
+ * proves only that its target lies inside the value, not that a value of
+ * the target's type begins there, so a link read through it could reach
+ * bytes no check read as a link. Any other root takes a stack, whose region
+ * is the object A8b gives it. */
+static void persist_check(struct stacks* st, uint32_t d) {
+    struct checker* ck = st->ck;
+    uint32_t        t = ck->defs[d].type;
+    char            x[TYPE_STR_MAX];
+    char            y[TYPE_STR_MAX];
+    uint32_t        r = first_ref(st, t, 0);
+    int             handle = r == 0;
+    if (r == 0) {
+        r = first_part(st, t, 0, PART_HANDLE);
+    }
+    if (r == t) {
+        check_error(
+            ck,
+            E_NOTFLAT,
+            "NotFlat",
+            "%s is a %s",
+            type_str(ck, t, x),
+            handle ? "handle" : "reference");
+        return;
+    }
+    if (r != 0) {
+        check_error(
+            ck, E_NOTFLAT, "NotFlat", "%s holds %s", type_str(ck, t, x), type_str(ck, r, y));
+        return;
+    }
+    if (!type_has_zero(ck, t)) {
+        check_error(ck, E_PERSIST, "Persist", "%s has no zero value", type_str(ck, t, x));
+        return;
+    }
+    if (is_varsize(st, t)) {
+        st->global_stack[d] = st->globals++;
+        return;
+    }
+    uint32_t link = first_part(st, t, 0, PART_LINK);
+    if (link != 0) {
+        check_error(
+            ck,
+            E_PERSIST,
+            "Persist",
+            "%s holds %s, whose target the read of an entry cannot check",
+            type_str(ck, t, x),
+            type_str(ck, link, y));
+        return;
+    }
+    uint32_t size = tinfo_get(st, t, 0)->size;
+    if (size > ROOT_VALUE_MAX) {
+        check_error(
+            ck,
+            E_PERSIST,
+            "Persist",
+            "%s is %u bytes, more than an entry holds, %u",
+            type_str(ck, t, x),
+            size,
+            (uint32_t)ROOT_VALUE_MAX);
+    }
+}
+
 /* Every type's shape, reported at its definition; wchan and rchan fields carry
- * message types; a persistent root is flat and a stack; a variable-size global is
- * a stack. Decision: a fixed-size global is static data and takes no
- * stack; a persistent root always takes one, since its blob is its stack
- * (lang.md 3), whether or not its type grows; a persistent root's type
- * holds no ref or view, since links are the only references inside
- * persistent data, so the rule that a value stored there holds no
- * volatile-rooted ref is the link rule. */
+ * message types; a persistent root is checked (persist_check); a variable-size
+ * global is a stack. Decision: a fixed-size global is static data and takes
+ * no stack. */
 static void walk_defs(struct stacks* st) {
     struct checker* ck = st->ck;
     for (uint32_t i = 0; i < ck->prog_count; i++) {
@@ -523,23 +621,71 @@ static void walk_defs(struct stacks* st) {
                 break;
             case D_PERSIST:
                 if (def->type != TY_ERR) {
-                    uint32_t r = first_ref(st, def->type, 0);
-                    if (r != 0) {
-                        char x[TYPE_STR_MAX];
-                        char y[TYPE_STR_MAX];
-                        check_error(
-                            ck,
-                            E_NOTFLAT,
-                            "NotFlat",
-                            "%s holds %s",
-                            type_str(ck, def->type, x),
-                            type_str(ck, r, y));
-                    }
-                    st->global_stack[d] = st->globals++;
+                    persist_check(st, d);
                 }
                 break;
             default: break;
         }
+    }
+    ck->def = 0;
+}
+
+/* No two roots of the program are kept under one key (lang.md 3, "Its name"),
+ * and a key fits the table's: the roots by their keys' hash in an
+ * open-addressed table, half full at most since a program has at most
+ * DEFS_MAX definitions, each probe comparing the two keys. The error is
+ * said at the later root and names both. */
+static void persist_keys(struct stacks* st) {
+    struct checker* ck = st->ck;
+    uint32_t        taken = 0;
+    char            key[DEF_STR_MAX];
+    char            other[DEF_STR_MAX];
+    char            name[DEF_STR_MAX];
+    for (uint32_t i = 0; i < ck->prog_count; i++) {
+        uint32_t d = ck->prog[i];
+        if (ck->defs[d].kind != D_PERSIST || ck->defs[d].state != DS_DONE) {
+            continue;
+        }
+        ck->def = d;
+        ck->stmt = 0;
+        size_t len = strlen(root_key(ck, d, key));
+        if (len > ROOT_KEY_MAX) {
+            check_error(
+                ck,
+                E_PERSIST,
+                "Persist",
+                "its key, %s, is %u bytes, more than a key holds, %u",
+                key,
+                (uint32_t)len,
+                (uint32_t)ROOT_KEY_MAX);
+            continue;
+        }
+        uint32_t h = 2166136261u;
+        for (size_t c = 0; c < len; c++) {
+            h = (h ^ (uint8_t)key[c]) * 16777619u;
+        }
+        for (uint32_t probe = 0; probe < ROOT_SLOTS; probe++) { /* Bound: the table is not full */
+            uint32_t* slot = &st->root_slot[(h + probe) & (ROOT_SLOTS - 1)];
+            if (*slot == 0) {
+                *slot = d;
+                st->root_taken[taken++] = (h + probe) & (ROOT_SLOTS - 1);
+                break;
+            }
+            if (strcmp(root_key(ck, *slot, other), key) == 0) {
+                check_error(
+                    ck,
+                    E_PERSIST,
+                    "Persist",
+                    "%s and %s are both kept as %s",
+                    def_str(ck, *slot, other),
+                    def_str(ck, d, name),
+                    key);
+                break;
+            }
+        }
+    }
+    for (uint32_t i = 0; i < taken; i++) {
+        st->root_slot[st->root_taken[i]] = 0;
     }
     ck->def = 0;
 }
@@ -735,6 +881,7 @@ uint32_t stacks(struct stacks* st, struct checker* ck, FILE* out) {
     st->msg_count = 0;
     st->globals = 0;
     walk_defs(st);
+    persist_keys(st);
     graph_order(st);
     for (uint32_t i = 0; i < st->order_count; i++) {
         uint32_t g = st->order[i];
