@@ -50,21 +50,23 @@ int64_t cell_scene_open(const struct sys_boot_info* boot, struct scene_msg_info*
     if (clone <= 0) {
         return clone;
     }
-    struct scene_msg_ring m = { .kind = SCENE_MSG_RING };
-    int64_t               r = cell_msg_send(compositor, &m, sizeof m, &clone, 1, 0);
+    struct scene_msg_client m;
+    memset(&m, 0, sizeof m);
+    m.kind = SCENE_MSG_RING;
+    m.object.tag = 1;
+    int64_t r = cell_msg_send(compositor, &m, sizeof m, &clone, 1, 0);
     if (r != 0) {
         return r;
     }
-    struct scene_msg_info q;
-    memset(&q, 0, sizeof q);
-    q.kind = SCENE_MSG_INFO;
-    r = cell_msg_send(compositor, &q, sizeof q, NULL, 0, 0);
+    memset(&m, 0, sizeof m);
+    m.kind = SCENE_MSG_INFO;
+    r = cell_msg_send(compositor, &m, sizeof m, NULL, 0, 0);
     if (r != 0) {
         return r;
     }
     /* The reply is the compositor's first message to this cell. */
     const struct sys_event* e = compositor_event();
-    if (e->size != sizeof q) {
+    if (e->size != sizeof *info) {
         return SYS_E_INVALID;
     }
     memcpy(info, e->payload, sizeof *info);
@@ -112,7 +114,9 @@ int64_t cell_node_delete(uint32_t id) {
 
 int64_t cell_present(void) {
     cell_assert(ring != NULL);
-    struct scene_msg_present m = { .kind = SCENE_MSG_PRESENT };
+    struct scene_msg_client m;
+    memset(&m, 0, sizeof m);
+    m.kind = SCENE_MSG_PRESENT;
     return cell_msg_send(compositor, &m, sizeof m, NULL, 0, 0);
 }
 
@@ -141,10 +145,11 @@ int64_t cell_resource_put(struct scene_resource* r, const void* bytes) {
     if (cell_cap_drop(object) != 0) {
         return SYS_E_INVALID;
     }
-    struct scene_msg_resource m;
+    struct scene_msg_client m;
     memset(&m, 0, sizeof m);
     m.kind = SCENE_MSG_RESOURCE;
     m.resource = *r;
+    m.object.tag = 1;
     return cell_msg_send(compositor, &m, sizeof m, &clone, 1, 0);
 }
 

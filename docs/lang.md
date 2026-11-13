@@ -1396,6 +1396,13 @@ flowchart TB
   `store` and `load` the typed accesses into bytes a program shares
   through a mapped object (section 2's table): a value is its own
   serialized form, so a C peer's struct is a `rec` of the same layout. A
+  C protocol that a program in the language receives capabilities by
+  lays them out as the language does, a slot of an `opt` per capability,
+  its tag set when the message carries it (`struct sys_cap_slot` in
+  `cell/sys.h`): the boot message, a slot per kind of capability and a
+  `CLIENT`'s Channel as a SEND and a RECV handle, an `opt wchan` and an
+  `opt rchan`; a client's message to the compositor (`cell/scene.h`); a
+  note of the `gpu` cell's (`cell/gpu.h`). A
   message type may contain handles: a `wchan`, an `rchan`, a `cap Memory`,
   a `cap Display`, a `cap Input` or a `cell`. The compiler emits a descriptor per message type, the
   offset and kind of each, with the offsets the C compiler's

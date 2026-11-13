@@ -171,20 +171,20 @@ struct scene_resource {      /* in the RESOURCE message; the bytes are in the ob
 #define SCENE_MSG_KEY      8 /* compositor to client: a key, to the focus */
 #define SCENE_MSG_SCROLLED 9 /* compositor to client: the wheel moved a scroll group of its */
 
-struct scene_msg_ring {
-    uint32_t kind;
-};
-
-struct scene_msg_resource {
+/* What a client sends the compositor, each kind in one layout, so that a
+ * compositor in the language receives them as one record (docs/lang.md 3,
+ * "Messages are flat"): RING with the ring's object, READ, in the slot;
+ * RESOURCE with the resource, and the object that holds its bytes, READ,
+ * in the slot; PRESENT and the INFO request with the kind alone. The rest
+ * is zero. */
+struct scene_msg_client {
     uint32_t              kind;
     uint32_t              reserved;
-    struct scene_resource resource;
+    struct scene_resource resource; /* RESOURCE */
+    struct sys_cap_slot   object;   /* RING, RESOURCE: the object, tagged */
 };
 
-struct scene_msg_present {
-    uint32_t kind;
-};
-
+/* The INFO reply, the compositor's first message to a client. */
 struct scene_msg_info {
     uint32_t kind;
     uint32_t w, h; /* the client's root: its tile */
@@ -246,7 +246,9 @@ struct scene_msg_scrolled {      /* 16 bytes */
 
 #define SCENE_REFUSED_RECORD   1 /* seq names the record; reason the field */
 #define SCENE_REFUSED_RESOURCE 2 /* seq is 0; the bytes did not hash to the name */
-#define SCENE_REFUSED_RING     3 /* the ring's header is not what the client made */
+#define SCENE_REFUSED_RING     3 /* the ring's header is not what the client made; a RING */
+                                 /* without its object, with one that is no ring of        */
+                                 /* SCENE_RING_SIZE, or a second; a PRESENT before the ring */
 
 struct scene_msg_refused {
     uint32_t kind;
@@ -308,6 +310,9 @@ _Static_assert(sizeof(struct scene_node) == 112, "a node record is 112 bytes");
 _Static_assert(sizeof(struct scene_ring) == 64, "the ring header is 64 bytes");
 _Static_assert(sizeof(struct scene_record) == 16, "a record header is 16 bytes");
 _Static_assert(sizeof(struct scene_resource) == 72, "a resource is 72 bytes");
+_Static_assert(
+    sizeof(struct scene_msg_client) == 96 && offsetof(struct scene_msg_client, object) == 80,
+    "a client's message is a kind, a resource and the slot after them");
 _Static_assert(sizeof(struct scene_msg_frame) == 48, "a frame message is 48 bytes");
 _Static_assert(sizeof(struct scene_msg_pointer) == 40, "a pointer message is 40 bytes");
 _Static_assert(sizeof(struct scene_msg_key) == 32, "a key message is 32 bytes");

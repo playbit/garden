@@ -46,7 +46,8 @@
 #define SAY(s) cell_write(s, sizeof s - 1)
 
 struct client {
-    int64_t        endpoint;   /* this cell's end of the Channel to it */
+    int64_t        send;       /* this cell's end of the Channel to it, SEND */
+    int64_t        recv;       /* the same end, RECV, which its messages name */
     int64_t        their_mem;  /* its queue's handle, READ */
     int64_t        our_mem;    /* this cell's queue's handle */
     const uint8_t* theirs;     /* its queue; NULL until its GPU_NOTE_QUEUE */
@@ -142,7 +143,7 @@ static void send_note(
     cell_assert(n == 0 || n == 2);
     note.mine.tag = (uint8_t)(n == 2);
     note.theirs.tag = (uint8_t)(n == 2);
-    int64_t r = cell_msg_send(c->endpoint, &note, sizeof note, caps, n, 0);
+    int64_t r = cell_msg_send(c->send, &note, sizeof note, caps, n, 0);
     if (r < 0) {
         for (uint64_t i = 0; i < n; i++) { /* they did not move */
             (void)cell_cap_drop(caps[i]);
@@ -212,7 +213,8 @@ static void client_gone(struct client* c) {
     end_stream(c, 0, "its client is gone");
     c->gone = 1;
     ended++;
-    (void)cell_cap_drop(c->endpoint);
+    (void)cell_cap_drop(c->send);
+    (void)cell_cap_drop(c->recv);
     if (c->ours != NULL) { /* the queues: their mappings go with the handles */
         (void)cell_cap_drop(c->their_mem);
         (void)cell_cap_drop(c->our_mem);
@@ -353,7 +355,7 @@ static struct client* client_place(uint32_t cell) {
  * yet, as when init names it before it runs, has its first send refused
  * with SYS_E_CLOSED and never reads the note. Either way it ends, and the
  * line here says why. */
-static void client_named(uint32_t cell, int64_t endpoint) {
+static void client_named(uint32_t cell, int64_t send, int64_t recv) {
     struct client* c = client_place(cell);
     seen++;
     if (c == NULL) {
@@ -361,26 +363,28 @@ static void client_named(uint32_t cell, int64_t endpoint) {
         SAY("gpu: client cell ");
         put_u64(cell);
         SAY(" refused: every stream of the run was used\n");
-        (void)cell_msg_send(endpoint, &note, sizeof note, NULL, 0, 0); /* fails: it is gone */
-        (void)cell_cap_drop(endpoint);
+        (void)cell_msg_send(send, &note, sizeof note, NULL, 0, 0); /* fails: it is gone */
+        (void)cell_cap_drop(send);
+        (void)cell_cap_drop(recv);
         ended++;
         refused++;
         return;
     }
     c->used = 1;
     c->cell = cell;
-    c->endpoint = endpoint;
+    c->send = send;
+    c->recv = recv;
 }
 
 /* Init's messages: the ring, the port with the number of clients, a
  * client, a client's end. */
 static void boot_message(const struct sys_event* e) {
     struct sys_boot_message m;
-    if (e->size != sizeof m || e->ncaps > 1) {
+    if (e->size != sizeof m || e->ncaps > 2) {
         fail("a boot message that is not init's: run with gpu=<this cell>");
     }
     memcpy(&m, e->payload, sizeof m);
-    int64_t        cap = e->ncaps == 1 ? (int64_t)e->caps[0] : 0;
+    int64_t        cap = e->ncaps != 0 ? (int64_t)e->caps[0] : 0; /* CLIENT's: SEND, then RECV */
     struct client* c = client_of(m.cell); /* CLIENT, GONE: the client it names */
     if (m.kind == SYS_BOOT_GPU_RING && ring == NULL && cap != 0) {
         struct sys_mem_info info;
@@ -396,8 +400,8 @@ static void boot_message(const struct sys_event* e) {
     } else if (m.kind == SYS_BOOT_GPU && port == 0 && cap != 0 && m.code >= 0) {
         port = cap;
         expected = m.code;
-    } else if (m.kind == SYS_BOOT_CLIENT && c == NULL && cap != 0) {
-        client_named(m.cell, cap);
+    } else if (m.kind == SYS_BOOT_CLIENT && c == NULL && e->ncaps == 2) {
+        client_named(m.cell, cap, (int64_t)e->caps[1]);
     } else if (m.kind == SYS_BOOT_GONE && c != NULL && cap == 0) {
         client_gone(c);
     } else if (m.kind == SYS_BOOT_GONE && refused != 0 && cap == 0) {
@@ -408,9 +412,11 @@ static void boot_message(const struct sys_event* e) {
 }
 
 static void event(const struct sys_event* e) {
-    struct client* c = NULL;
+    struct client* c = NULL; /* a message names the RECV handle, a TAKEN the SEND one */
     for (uint32_t k = 0; k < GPU_STREAMS_MAX; k++) {
-        if (clients[k].used && !clients[k].gone && (int64_t)e->endpoint == clients[k].endpoint) {
+        if (clients[k].used && !clients[k].gone
+            && ((int64_t)e->endpoint == clients[k].recv || (int64_t)e->endpoint == clients[k].send))
+        {
             c = &clients[k];
         }
     }

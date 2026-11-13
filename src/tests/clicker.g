@@ -28,8 +28,8 @@ fn main = {
   let bytes = try map ring;
   store bytes 0 Ring { magic = RING_MAGIC, size = u32 RING_SIZE };
   let out, inbox = endpoint arr byte;
-  try sendraw out (encode Kind { KIND_RING }) (Some ring);
-  try send out (encode Info { kind = KIND_INFO });
+  try sendraw out (encode Up { kind = KIND_RING, tag = 1 }) (Some ring);
+  try send out (encode Up { kind = KIND_INFO });
   let reply = try recv inbox;
   let info = try decode Info reply;
   if info.kind != KIND_INFO then panic "clicker: FAILED: opening the scene: run with compositor=0 and the compositor first\n";
@@ -40,7 +40,7 @@ fn main = {
   if info.period == 0 then panic "clicker: FAILED: a period of zero\n";
   let frames = int ((4000000000 + info.period / 2) / info.period);
   for f in 0..frames {
-    try send out (encode Kind { KIND_PRESENT });
+    try send out (encode Up { kind = KIND_PRESENT });
     loop {
       let m = try recv inbox;
       let kind = load u32 m 0;
@@ -134,7 +134,17 @@ const KIND_REFUSED u32 = 6;
 const KIND_POINTER u32 = 7;
 const KIND_KEY u32 = 8;
 
-type Kind = rec kind u32;
+-- A message to the compositor, struct scene_msg_client: every kind in one
+-- layout, the resource's fields for a RESOURCE, and the slot of the object
+-- a RING or a RESOURCE brings, whose tag is 1 then. The object itself goes
+-- beside the bytes, by sendraw.
+type Up = rec
+  kind u32,
+  reserved u32,
+  resource Resource,
+  tag byte,
+  pad fix 7 byte,
+  handle u64;
 
 type Info = rec
   kind u32,
@@ -271,17 +281,16 @@ global font fix 32 byte;
 
 const RESOURCE_FONT u32 = 2;
 
+-- struct scene_resource.
 type Resource = rec
   kind u32,
-  reserved u32,
-  rkind u32,
   w u32,
   h u32,
   cellw u32,
   cellh u32,
   first u32,
   count u32,
-  reserved2 u32,
+  reserved u32,
   size u64,
   hash fix 32 byte;
 
@@ -295,7 +304,8 @@ fn sendfont ch wchan arr byte -> fix 32 byte = {
   for i in 0..48640 { px[i] = 0; };
   atlas px;
   let hash = sha256 px[0..48640];
-  try sendraw ch (encode Resource { kind = KIND_RESOURCE, rkind = RESOURCE_FONT, w = 760, h = 16, cellw = 8, cellh = 16, first = 32, count = 95, size = 48640, hash = hash }) (Some obj);
+  let r = Resource { kind = RESOURCE_FONT, w = 760, h = 16, cellw = 8, cellh = 16, first = 32, count = 95, size = 48640, hash = hash };
+  try sendraw ch (encode Up { kind = KIND_RESOURCE, resource = r, tag = 1 }) (Some obj);
   hash;
 };
 

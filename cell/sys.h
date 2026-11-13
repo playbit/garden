@@ -767,7 +767,8 @@
  * bytes per pixel, in memory B, G, R and a byte nothing reads. */
 #define SYS_DISPLAY_XRGB8888 1
 /* The boot messages (docs/source.md 8): a struct sys_boot_message each,
- * with at most one capability. sv sends them on the boot endpoint of init,
+ * with one capability at most, but for CLIENT's two, each in the slot of
+ * its kind (struct sys_cap_slot). sv sends them on the boot endpoint of init,
  * the cell first=<cell> names or the root's init: DISPLAY, INPUT twice,
  * SYSTEM, AGENT when the line has gateway= (a root's init: when the agent
  * port is open), PEER when it has peer= or replicator= (a root's init:
@@ -779,9 +780,10 @@
  *
  * DISPLAY, the compositor's first: the Display as its capability, with
  * READ and WRITE. CLIENT, one per client: that cell's index and image
- * path, and the compositor's end of the Channel to it as the capability,
- * with SEND and RECV; the cell holds the other end as its boot
- * capability. GONE: that cell exited. */
+ * path, and the compositor's end of the Channel to it as two
+ * capabilities, a clone with SEND and one with RECV, which init makes and
+ * drops the end; the cell holds the other end as its boot capability.
+ * GONE: that cell exited. */
 #define SYS_BOOT_DISPLAY 1
 #define SYS_BOOT_CLIENT  2
 #define SYS_BOOT_GONE    3
@@ -1024,6 +1026,19 @@ struct sys_display_info {
     uint64_t frame_ns;  /* when it was shown, CLOCK_MONOTONIC */
 };
 
+/* A capability's place in a message, where the language lays out an opt
+ * of a handle (docs/lang.md 3, "Messages are flat"), so that a program in
+ * the language receives the message as a record: the tag, 1 when the
+ * message carries the capability for this slot, else 0, and the handle's
+ * word, 0 from a sender, where the receiver in the language finds its
+ * handle. A message's capabilities go in the order of their slots, and
+ * as many as the slots tagged. */
+struct sys_cap_slot {
+    uint8_t  tag;
+    uint8_t  pad[7];
+    uint64_t handle;
+};
+
 /* The payload of a boot message, which sv sends on init's boot endpoint
  * and init on the boot endpoints of the cells it wires. */
 struct sys_boot_message {
@@ -1038,7 +1053,50 @@ struct sys_boot_message {
                                   /* which tells it from a later cell in the same slot */
     char path[SYS_BOOT_PATH_MAX]; /* CLIENT, EXITED, OWNER, IMAGE: its image; WORDS: */
                                   /* the role words, or the root's line; NUL-terminated */
+    /* The capability, in the slot of its kind (sys_boot_slots): the
+     * Display's, the Input's, a Memory object's, and for CLIENT two, the
+     * compositor's end of the Channel with SEND and the same end with
+     * RECV, which a program in the language holds as a wchan and an
+     * rchan. The System, a space and a Channel with both rights have no
+     * slot, since no program in the language receives one yet: they go
+     * beside the payload with no tag set. */
+    struct sys_cap_slot display; /* DISPLAY */
+    struct sys_cap_slot input;   /* INPUT */
+    struct sys_cap_slot memory;  /* TREE, GPU_RING, IMAGE */
+    struct sys_cap_slot send;    /* CLIENT */
+    struct sys_cap_slot recv;    /* CLIENT */
 };
+
+/* The slots of the n capabilities that go with a boot message tagged, by
+ * its kind: the number tagged, 0 for a kind with no slot, whose
+ * capability goes untagged; -1 when n is not what the kind's slots hold. */
+static inline int sys_boot_slots(struct sys_boot_message* m, uint32_t n) {
+    struct sys_cap_slot* slot =
+        m->kind == SYS_BOOT_DISPLAY ? &m->display
+        : m->kind == SYS_BOOT_INPUT ? &m->input
+        : m->kind == SYS_BOOT_TREE || m->kind == SYS_BOOT_GPU_RING || m->kind == SYS_BOOT_IMAGE
+            ? &m->memory
+            : NULL;
+    if (n == 0) {
+        return 0;
+    }
+    if (m->kind == SYS_BOOT_CLIENT) {
+        if (n != 2) {
+            return -1;
+        }
+        m->send.tag = 1;
+        m->recv.tag = 1;
+        return 2;
+    }
+    if (slot == NULL) {
+        return 0; /* beside the payload, untagged */
+    }
+    if (n != 1) {
+        return -1;
+    }
+    slot->tag = 1;
+    return 1;
+}
 
 /* The first 488 bytes of a slot of the boot space (docs/store.md, "The
  * boot space"), little-endian; zero from there to SYS_BOOT_SLOT_SV. */
@@ -1197,7 +1255,14 @@ struct sys_event {
 
 _Static_assert(sizeof(struct sys_boot_info) == 104, "boot info is 104 bytes");
 _Static_assert(offsetof(struct sys_event, payload) == 96, "the event's header is 96 bytes");
-_Static_assert(sizeof(struct sys_boot_message) == 256, "a boot message is 256 bytes");
+_Static_assert(sizeof(struct sys_cap_slot) == 16, "a tag, its padding and a handle's word");
+_Static_assert(
+    sizeof(struct sys_boot_message) == 256 + 5 * sizeof(struct sys_cap_slot),
+    "a boot message is 256 bytes and five slots");
+_Static_assert(
+    offsetof(struct sys_boot_message, display) == 256
+        && offsetof(struct sys_boot_message, recv) == 256 + 4 * sizeof(struct sys_cap_slot),
+    "the slots where the language lays out five opt handles after the 256 bytes");
 _Static_assert(sizeof(struct sys_boot_slot) == 488, "a slot's header and line are 488 bytes");
 _Static_assert(offsetof(struct sys_boot_slot, root) == 40, "the root's hash at 40");
 _Static_assert(offsetof(struct sys_boot_slot, line) == 256, "the line at 256");

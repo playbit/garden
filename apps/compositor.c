@@ -57,7 +57,8 @@ struct client {
     uint8_t  in_frame;  /* its present is in the frame in flight */
     uint8_t  moved;     /* a node of its moved in the frame composited */
     uint32_t cell;
-    int64_t  endpoint;    /* 0 once the client is gone: dropped */
+    int64_t  send;        /* the Channel's end, SEND; 0 once the client is gone: dropped */
+    int64_t  recv;        /* the same end, RECV, which its messages name */
     int64_t  ring_handle; /* the capability to its ring; 0 before the ring and once gone */
     const volatile struct scene_ring* ring; /* READ-only: the tail is ours (docs/mailbox.md 5) */
     const uint8_t*                    data;
@@ -88,16 +89,19 @@ static uint32_t        resources_held; /* resources taken in, over the run: the 
 /* The capabilities to senders' objects held at once, at most
  * SCENE_RESOURCE_MAX: the compositor's table has SYS_CAP_SLOTS - 1 slots,
  * sv ends a cell whose table has no room for a message's capabilities
- * (docs/mailbox.md 5), and besides these it holds its own few, an
- * endpoint and a ring for each client, and the one of each message on its
- * completion queue that it has not looked at yet. Past it a resource is
+ * (docs/mailbox.md 5), and besides these it holds its own six (the boot
+ * endpoint, the heap's and the store's spaces, the Display, the Input and
+ * the tree object), a Channel's end, as two handles, and a ring for each
+ * client, and the capabilities of each message on its completion queue
+ * that it has not looked at yet: two for a CLIENT, one for a client's
+ * message. Past it a resource is
  * refused with SCENE_REASON_FULL. A resource has a sender, so there are
  * never more resources than these, and the table has a slot for each.
  * This keeps clients that mean well from ending the compositor; one that
  * sends eight capabilities a message is not kept out by it, and M4 trusts
  * its clients (docs/m4.md 9, decision 18). */
 _Static_assert(
-    SCENE_RESOURCE_MAX + 2 * SCENE_CLIENTS_MAX + SYS_CQ_ENTRIES + 16 < SYS_CAP_SLOTS,
+    SCENE_RESOURCE_MAX + 3 * SCENE_CLIENTS_MAX + 2 * SYS_CQ_ENTRIES + 6 < SYS_CAP_SLOTS,
     "the resources' capabilities leave room for the clients', the queue's and the compositor's "
     "own");
 static uint32_t resource_caps;
@@ -195,7 +199,7 @@ static void stat_add(struct stat* s, uint64_t v) {
 
 static struct client* client_of(int64_t endpoint) {
     for (uint32_t i = 0; i < SCENE_CLIENTS_MAX; i++) {
-        if (clients[i].used && clients[i].endpoint == endpoint) {
+        if (clients[i].used && clients[i].recv == endpoint) {
             return &clients[i];
         }
     }
@@ -211,7 +215,7 @@ static uint32_t live_clients(void) {
 }
 
 static void send_or_say(struct client* c, const void* m, uint64_t size, const char* what) {
-    int64_t r = cell_msg_send(c->endpoint, m, size, NULL, 0, 0);
+    int64_t r = cell_msg_send(c->send, m, size, NULL, 0, 0);
     if (r != 0) {
         SAY("compositor: cell ");
         put_u64(c->cell);
@@ -306,8 +310,8 @@ static uint32_t resource_check(const struct scene_resource* r) {
  * client's first of that hash; 0 when the caller drops it: a refusal, or
  * the same client sending it again. */
 static uint32_t resource_message(struct client* c, const struct sys_event* e) {
-    struct scene_msg_resource m;
-    if (e->size != sizeof m || e->ncaps == 0) {
+    struct scene_msg_client m;
+    if (e->ncaps == 0) { /* the message's size and slot are client_message's */
         refuse(c, SCENE_REFUSED_RESOURCE, 0, SCENE_REASON_KIND);
         return 0;
     }
@@ -1314,7 +1318,7 @@ static int same_hit(const struct hit* a, const struct hit* b) {
 /* A message to a client, never a wait: a full queue loses it, counted. */
 static void send_input(struct client* c, const void* m, uint64_t size) {
     input_sent++;
-    if (cell_msg_send(c->endpoint, m, size, NULL, 0, 0) != 0) {
+    if (cell_msg_send(c->send, m, size, NULL, 0, 0) != 0) {
         input_lost++;
     }
 }
@@ -1487,12 +1491,13 @@ static void client_gone(struct client* c) {
     memset(c->nodes, 0, sizeof c->nodes);
     c->ring = NULL;
     c->data = NULL;
-    if (cell_cap_drop(c->endpoint) != 0
+    if (cell_cap_drop(c->send) != 0 || cell_cap_drop(c->recv) != 0
         || (c->ring_handle != 0 && cell_cap_drop(c->ring_handle) != 0))
     {
         fail("a gone client's capability cannot be dropped");
     }
-    c->endpoint = 0;
+    c->send = 0;
+    c->recv = 0;
     c->ring_handle = 0;
     for (uint32_t i = 0; i < resource_count; i++) {
         struct resource* r = &resources[i];
@@ -1557,8 +1562,8 @@ static void boot_message(const struct sys_event* e) {
             }
             return;
         case SYS_BOOT_CLIENT: {
-            if (e->ncaps == 0) {
-                fail("a client with no Channel");
+            if (e->ncaps != 2) {
+                fail("a client without its Channel's end, as a SEND and a RECV handle");
             }
             struct client* c = NULL; /* a gone client's slot and tile first (docs/m6.md 5) */
             for (uint32_t i = 0; i < seen; i++) {
@@ -1582,7 +1587,8 @@ static void boot_message(const struct sys_event* e) {
             }
             memset(c, 0, sizeof *c);
             c->used = 1;
-            c->endpoint = (int64_t)e->caps[0];
+            c->send = (int64_t)e->caps[0];
+            c->recv = (int64_t)e->caps[1];
             c->cell = m.cell;
             SAY("compositor: client cell ");
             put_u64(m.cell);
@@ -1620,13 +1626,36 @@ static void info_reply(struct client* c) {
     send_or_say(c, &m, sizeof m, "the info reply");
 }
 
-/* A client's message: its ring, a resource, a present, an info request. */
+/* A message the compositor does not take, dropped with its capabilities
+ * and a line: the client goes on. */
+static void drop_message(const struct client* c, const struct sys_event* e, const char* what) {
+    SAY("compositor: cell ");
+    put_u64(c->cell);
+    SAY(": ");
+    say(what);
+    SAY(", dropped\n");
+    drop_caps(e, 0);
+}
+
+/* A client's message: its ring, a resource, a present, an info request.
+ * One that is no struct scene_msg_client, or whose slot's tag does not
+ * say what capabilities came with it, is dropped with them and a line:
+ * the client goes on, as a compositor in the language goes on, whose
+ * runtime drops and counts such a message (docs/lang.md 3); so is one of
+ * a kind no client sends, and a RING whose object is no ring is refused
+ * as a second one is. */
 static void client_message(struct client* c, const struct sys_event* e) {
-    uint32_t kind;
-    if (e->size < sizeof kind) {
-        fail("a client message with no kind");
+    struct scene_msg_client m;
+    int                     ok = e->size == sizeof m && e->ncaps <= 1;
+    if (ok) {
+        memcpy(&m, e->payload, sizeof m);
+        ok = m.object.tag == e->ncaps;
     }
-    memcpy(&kind, e->payload, sizeof kind);
+    if (!ok) {
+        drop_message(c, e, "a message that is no struct scene_msg_client");
+        return;
+    }
+    uint32_t kind = m.kind;
     switch (kind) {
         case SCENE_MSG_RING: {
             struct sys_mem_info info;
@@ -1636,10 +1665,13 @@ static void client_message(struct client* c, const struct sys_event* e) {
                 drop_caps(e, 0);
                 return;
             }
-            c->ring = cell_mem_map((int64_t)e->caps[0], &info);
-            if (c->ring == NULL || info.size < SCENE_RING_SIZE) {
-                fail("a client's ring cannot be mapped");
+            const volatile struct scene_ring* ring = cell_mem_map((int64_t)e->caps[0], &info);
+            if (ring == NULL || info.size < SCENE_RING_SIZE) {
+                refuse(c, SCENE_REFUSED_RING, 0, 0); /* an object that is no ring */
+                drop_caps(e, 0);
+                return;
             }
+            c->ring = ring;
             c->ring_handle = (int64_t)e->caps[0];
             c->data = (const uint8_t*)c->ring + sizeof *c->ring;
             c->capacity = SCENE_RING_SIZE - sizeof *c->ring;
@@ -1663,7 +1695,7 @@ static void client_message(struct client* c, const struct sys_event* e) {
             info_reply(c);
             return;
         case SCENE_MSG_RESOURCE: drop_caps(e, resource_message(c, e)); return;
-        default:                 fail("a client message of an unknown kind");
+        default:                 drop_message(c, e, "a message of an unknown kind");
     }
 }
 

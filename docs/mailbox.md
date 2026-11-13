@@ -70,9 +70,13 @@ flowchart LR
 
 - **A Channel is a pair of endpoints.** `SYS_OBJ_CHANNEL` is one
   endpoint of a pair; a capability names an endpoint with SEND, RECV or
-  both. The boot Channel, the compositor's client Channels, the gateway's
-  port and the peer port are one capability each, and `endpoint T` in the
-  language is two handles over one capability. A message sent on F lands
+  both. The boot Channel, the gateway's port and the peer port are one
+  capability each, and `endpoint T` in the language is two handles over
+  one capability. The compositor and the GPU's cell hold their end of
+  each client's Channel as two, a clone with SEND and one with RECV,
+  which init makes from the one end (cell/sys.h, `SYS_BOOT_CLIENT`): a
+  message from the client names the RECV handle, and TAKEN and CLOSED
+  for a send to it name the SEND handle (section 3). A message sent on F lands
   in E's queue, and E's queue is a mailbox, one queue with any number of
   holders on each side. A **direction** is one queue: F→E is the messages
   sent on F, queued at E, taken by the cells holding RECV on E.

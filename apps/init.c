@@ -194,7 +194,11 @@ static struct cell* cell_add(int64_t k, uint32_t inc) {
 }
 
 /* A boot message of kind on endpoint, with the capability when it is not 0,
- * which moves when the send succeeds: 0, a seq, or the send's error. */
+ * which moves when the send succeeds: 0, a seq, or the send's error. The
+ * capability goes in its kind's slot (cell/sys.h, sys_boot_slots); a
+ * CLIENT's, an end of a Channel with SEND and RECV, goes as two, a clone
+ * with SEND and one with RECV, which a compositor in the language holds as
+ * a wchan and an rchan, and the end itself is dropped once they went. */
 static int64_t tell(
     int64_t endpoint, uint32_t kind, int64_t cell, uint32_t flags, const char* path, int64_t cap) {
     struct sys_boot_message m;
@@ -205,7 +209,28 @@ static int64_t tell(
     if (path != NULL) {
         memcpy(m.path, path, length(path, sizeof m.path - 1));
     }
-    return cell_msg_send(endpoint, &m, sizeof m, cap == 0 ? NULL : &cap, cap == 0 ? 0 : 1, 0);
+    int64_t  caps[2] = { cap, 0 };
+    uint32_t n = cap == 0 ? 0 : 1;
+    int      split = kind == SYS_BOOT_CLIENT && cap != 0;
+    if (split) {
+        caps[0] = cell_cap_clone(cap, SYS_RIGHT_SEND);
+        caps[1] = cell_cap_clone(cap, SYS_RIGHT_RECV);
+        if (caps[0] < 0 || caps[1] < 0) {
+            fail("CAP_CLONE of a client's Channel");
+        }
+        n = 2;
+    }
+    if (sys_boot_slots(&m, n) < 0) {
+        fail("a boot message with capabilities its kind's slots do not hold");
+    }
+    int64_t r = cell_msg_send(endpoint, &m, sizeof m, n == 0 ? NULL : caps, n, 0);
+    if (split) {
+        drop(r >= 0 ? cap : caps[0]); /* the end went as its clones, or they go */
+        if (r < 0) {
+            drop(caps[1]);
+        }
+    }
+    return r;
 }
 
 static void tell_or_fail(

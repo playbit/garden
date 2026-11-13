@@ -24,60 +24,10 @@ Only some of these are the language. Each item names its layer:
 
 | | what | layer | needed by (docs/m7.md 9) |
 |---|---|---|---|
-| 1 | Capabilities that come with some kinds of message | types and system | B0 |
 | 4 | Handles in a collection | semantics; syntax for a `select` over one | B0; A3's `wgpu` events, which go around it |
 | 6 | The wall clock and the time zone | runtime | the trial's desktop, not B0 |
 | 7 | A `clone` that can be refused | runtime | the trial's desktop, not B0 |
 | 8 | Bytes copied from one view to another | runtime | A2's `wgpu`, which goes around it |
-
-## 1) Capabilities that come with some kinds of message
-
-**Today.** A channel carries one message type (`endpoint T`, `channel
-T`), and a type's handles are fields at fixed offsets, never inside a
-variant (docs/lang.md 3). The compiler emits a descriptor per message
-type, where each handle lies and of which kind (`lang/cmsg.c`). A handle
-may be `opt`, laid out as a tag byte and the handle's 8 bytes: on the
-way in the runtime skips a handle whose tag in the payload is 0, counts
-the message's capabilities against the rest, and drops and counts a
-message whose size or count does not match (`lang/crtsv.c`,
-`g_msg_in`). So a message's handles have slots in its payload, and the
-payload says which are there. A program uses a handle that arrived in
-such a slot in place, in the branch of a condition that tests it (`if
-n.mine then map n.mine`, docs/lang.md 2), and the record goes on holding
-it: neither `if let` nor `match` can take it out of the record.
-
-The C protocols say it another way: the capabilities travel beside a
-payload that has no slot for them, and the message's kind says how many
-there are. `struct gpu_note` (`cell/gpu.h`) was one and is laid out as
-the language reads it now, a slot for each of its two capabilities, so
-that a client of the `gpu` cell in the language receives its queues
-(docs/m7.md 4). The one left:
-
-- **`struct sys_boot_message`** (`cell/sys.h`), with at most one
-  capability, whose kind changes with the message's: the Display
-  (`DISPLAY`), the Input (`INPUT`), a Channel with SEND and RECV
-  (`CLIENT`), Memory (`GPU_RING`). The compositor reads these from init
-  (B0). A handle in a message is a `wchan`, an `rchan`, a `cap
-  Memory`, a `cap Display`, a `cap Input` or a `cell`, and `cap Any`
-  and `cap Channel` stay in their cell. A
-  `CLIENT`'s Channel is one capability with both directions, where a
-  handle of the language has one (`endpoint T` makes the two from the
-  boot Channel, which arrives with no message).
-
-No syntax is missing. The ways to give it:
-
-- **System: the C message laid out as the language reads it**, as
-  `struct gpu_note` is: an `opt` slot for the capability, its tag set
-  when the message has one; a two-way Channel stays unsaid. The trial
-  sent its compositor a boot message of its own, in a layout the
-  language reads, and a second endpoint for the `gpu` cell's queues.
-- **Types: a way to take a two-way Channel out of a message** as a
-  `wchan` and an `rchan`, an import of one capability as two records in
-  the runtime.
-- **Semantics: handles inside a variant.** A message type that is an
-  enum, with a descriptor per variant chosen by the tag, so that each
-  kind of message has its own handles. Larger than the system's way and
-  not needed while the C side can be laid out to match.
 
 ## 4) Handles in a collection
 

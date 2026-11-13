@@ -1080,7 +1080,13 @@ anywhere: no packages, no init system, no shell inside the image.
   `rec`s sent as bytes on the boot channel, `endpoint arr byte`, and
   decoded per kind, the ring written with `store`; beside the compositor
   with `input=tests/clicker.input` it prints the C clicker's transcript
-  and its frames hash the same), and three that keep persistent roots,
+  and its frames hash the same), `tests.framebuffer` (the twin of
+  `tests/framebuffer.c`, the Display's holder in the language: the
+  Display and the Input in the slots of init's boot messages, read as a
+  record, the frame buffers mapped and painted, `frames` and `inputs`
+  in one `select`; `./run.sh compositor=0 input=tests/framebuffer.input
+  frames=3 _build/tests/framebuffer.g.bin` prints the C twin's lines and
+  its frames hash the same), and three that keep persistent roots,
   entries of the instance's table (docs/lang.md 3, "Persistent roots";
   docs/store.md, "A persistent root's entry"), whose runs leave the
   store changed: `tests.counter` (the twin of `tests/counter.c`: a root

@@ -443,13 +443,24 @@ _Static_assert(
     9 + SYS_BOOT_IMAGES_MAX <= SYS_CHANNEL_DEPTH, "init's boot messages fit its boot queue");
 static void sv_send(
     uint32_t endpoint, const struct sys_boot_message* m, uint32_t object, uint32_t rights) {
-    struct msg_cap cap = { .object = object, .rights = rights };
-    uint32_t       ncaps = object == UINT32_MAX ? 0 : 1;
+    struct msg_cap          cap = { .object = object, .rights = rights };
+    uint32_t                ncaps = object == UINT32_MAX ? 0 : 1;
+    struct sys_boot_message tagged = *m; /* the capability's slot, by the kind (cell/sys.h) */
+    if (sys_boot_slots(&tagged, ncaps) < 0) {
+        sv_die("bug: a boot message of sv's with capabilities its kind's slots do not hold");
+    }
     if (ncaps != 0) {
         object_hold(object, rights); /* the capability in the message: in transit is held */
     }
     if (queue_push(
-            object_queue(endpoint), (const uint8_t*)m, sizeof *m, &cap, ncaps, UINT32_MAX, 0, 0)
+            object_queue(endpoint),
+            (const uint8_t*)&tagged,
+            sizeof tagged,
+            &cap,
+            ncaps,
+            UINT32_MAX,
+            0,
+            0)
         == NULL)
     {
         sv_die("bug: a boot message of sv's does not fit its queue");
