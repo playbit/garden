@@ -126,8 +126,12 @@ flowchart TB
    [docs/m7.md](m7.md).
 7. **Hot reload = state/code split.** A cell is a durable state Memory object
    plus a transient code image. Reload tears the VM down, boots a new one and
-   maps the same state back. Schema migration when layouts change is written
-   by AI like everything else.
+   maps the same state back. There is no schema migration: a stored type
+   changes only by gaining fields and variants at an end, so a new image
+   reads what an earlier one wrote and an earlier one what a new one wrote.
+   A change of what the data means is plain code in the program, and any
+   other change of a stored type ends the cell at its start
+   ([docs/lang.md](lang.md) 3, "A type that changed").
 8. **Two halves of the address space: volatile and persistent.** See section 5
    and docs/m2.md.
 9. **Language for the core: strict C11 (clang + lld). Decided.** `sv/` and `cell/` are C11 and assembly. One toolchain, and the ABI is
@@ -449,8 +453,8 @@ The design:
   that look like addresses outside the heap and refuses the commit (later).
 - Spaces are bytes first. **Typed records with a schema** come on top, which
   makes them inspectable by the same inspector that reads the scene graph,
-  and lets the commit-time check and schema migration be precise instead of
-  conservative. A space says whether it is local to the device or synced.
+  and lets the commit-time check, and the read of a value whose type has
+  gained fields since it was written, be precise instead of conservative. A space says whether it is local to the device or synced.
 - **The key-value store** is the first structure on a space: an ordered
   map with copy-on-write pages, snapshots and forks, as a library in the
   cell runtime over one space ([docs/kv.md](kv.md)); kvdb's Merkle tree
