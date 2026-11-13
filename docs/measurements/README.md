@@ -85,6 +85,8 @@ is over boots. The entry has the method and the spread.
 | `COMMIT` of 1 block with `SYNC` | 9.3 to 10.6 ms | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |
 | `COMMIT` of 1 block without, to its event | 8.6 to 9.8 ms | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |
 | `COMMIT` of 32 blocks with `SYNC` | 102 to 144 ms | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |
+| a flush's two `fsync`s, and its table hashed and written | 5.4 to 5.9 and 4.0 to 4.1 ms, 0.19 to 0.20 ms | 2026-11-12 | [store-plan-reads-and-flush](store-plan-reads-and-flush.md) |
+| a read from the drive, the cache cold: 4 KiB, 32 KiB, 256 KiB, 2 MiB | 90 to 94 µs, 122 to 139, 175 to 250, 510 to 750 | 2026-11-12 | [store-plan-reads-and-flush](store-plan-reads-and-flush.md) |
 | a commit of one page, bytes written | 24,576 | 2026-11-09 | [k5-steps-2-4-page-revisions](k5-steps-2-4-page-revisions.md) |
 | a commit of one page of block 0, `apps/pages`'s thousand | 369 to 468 µs | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
 | a snapshot mapping of 1 block, block 0: copied, shared, from the drive | 55 to 58, 44 to 45, 768 to 778 µs | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |

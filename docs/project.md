@@ -563,11 +563,18 @@ what follows them are not started.
     RAM for objects that touch few pages of a block
     (docs/measurements/pool-small-block-zero.md); a small unit's
     manifest, 18 KiB whatever the block holds, which bounds how many
-    small objects can be loaded at once; the store's format
-    for millions of blocks and for a block known by its hash and not on
-    this machine ([docs/store.md](store.md)); how `sv` evicts under KVM;
+    small objects can be loaded at once; how `sv` evicts under KVM;
     and `sv`'s walk of every window at every commit, which has to
     become a count of the open ones.
+
+    The store's format for all of this is version 3, planned in
+    [docs/store_plan.md](store_plan.md) and being built: `sv`'s store
+    ends at objects with one owner, an object is a hash tree shaped
+    like a page table whose top hash names its state, a small object
+    takes its pages of the drive and no extent, the store's own
+    records are written twice and there is no parent revision, and a
+    clone copies one pointer. Version 2 ([docs/store.md](store.md)) is
+    what runs until its step 2.
 11. **Process mode** for the cell ABI (same binary runs as a host process with
     a trampoline instead of a doorbell) when CI or non-nesting Macs need it.
 12. **The source graph and boot by hash.** The app language's source as
