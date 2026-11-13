@@ -878,9 +878,10 @@ anywhere: no packages, no init system, no shell inside the image.
   eight seeds of 250 operations against a model of each object's pages,
   the device opened again at cuts after a single write, with the writes
   since the last sync lost at random, and with a superblock, a node, a
-  free-space page, a page of the records or a data page broken, then
-  the index grown and objects with dense nodes, each cut and broken,
-  and the limits and refusals; and compiles `lib/ostore.c` with `sv`'s
+  free-space page, a page of the records or a data page broken, and a
+  node in both its copies, whose blocks then fail by name; then the
+  index grown and objects with dense nodes, each cut and broken, and
+  the limits and refusals; and compiles `lib/ostore.c` with `sv`'s
   flags, which nothing links yet.
 - **The app language:** `make` also builds `_build/lang` from `lang/`
   with the host clang and runs `lang/test.sh`, whose programs in

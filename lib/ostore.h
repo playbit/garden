@@ -27,6 +27,15 @@
  *   points to in the place's top four bits (OSTORE_FORM_*). A node's two
  *   copies are written in different extents; a block may instead be one
  *   whole extent, page i at page i, its page hashes made at a read.
+ * - A pointer to a node also holds its check: the first 8 bytes of
+ *   SHA-256 of the node's bytes as stored, which the two copies share. The
+ *   hash covers no place; the check covers every byte, the places and the
+ *   children's checks among them. A copy whose bytes give the check and
+ *   whose children's hashes give the hash is the node; one that fails
+ *   either is reported and the other copy read. So every node above level
+ *   1 holds a check a child, and the record and the superblock one for the
+ *   top. A pointer to a page or a whole extent has none: their hashes
+ *   cover their bytes.
  * - Object 0 is the table of records, 256 bytes each (struct
  *   ostore_record), its root in the superblock; record 0 is the table's
  *   head (struct ostore_head), record 1 object 1's. Object 1 is the index
@@ -78,7 +87,8 @@
  * page, the first copy of its node in their run, and the ranges taken at
  * the begin for two copies of a node at each of four levels. */
 #define OSTORE_TX_BLOCKS_MAX  1024
-#define OSTORE_TX_BLOCK_PAGES (OSTORE_BLOCK_PAGES + 5 + 2 * 4 * 6)
+#define OSTORE_NODE_PAGES     7 /* the longest node, OSTORE_FORM_UPPER_DENSE */
+#define OSTORE_TX_BLOCK_PAGES (OSTORE_BLOCK_PAGES + 5 + 2 * 4 * OSTORE_NODE_PAGES)
 /* The pages a flush may take beyond the reserve: every page of objects 0
  * and 1 twice and their two nodes twice. */
 #define OSTORE_FLUSH_PAGES_MAX (2 * (OSTORE_TABLE_PAGES + OSTORE_BUCKETS_MAX) + 4)
@@ -99,16 +109,21 @@
 #define OSTORE_ITEMS_MAX   (OSTORE_BITMAP_MAX + 3)
 #define OSTORE_FREE_LEVELS 4
 
-/* A pointer's form, the top four bits of each of its places. */
-#define OSTORE_FORM_PAGE    0 /* a data page; or nothing, when the place is 0 */
-#define OSTORE_FORM_SPARSE1 1 /* a node in one page, one place a child: 85 entries of 48 bytes */
-#define OSTORE_FORM_DENSE1  2 /* a node of five pages, one place a child */
-#define OSTORE_FORM_DENSE2  3 /* a node of six pages, two places a child */
-#define OSTORE_FORM_WHOLE   4 /* a block in one extent, no node stored: a level-1 child only */
-#define OSTORE_FORM_SPARSE2 5 /* a node in one page, two places a child: 73 entries of 56 bytes */
-#define OSTORE_SPARSE1_MAX  85
-#define OSTORE_SPARSE2_MAX  73
-#define OSTORE_PLACE_PAGE   ((1ull << 60) - 1)
+/* A pointer's form, the top four bits of each of its places. A level-1
+ * node is of form 1 or 2 in a cell's object, one place a child, and of
+ * form 5 in object 0 or 1, whose pages have two; a node above level 1 is
+ * of form 6 or 3, two places and a check a child. */
+#define OSTORE_FORM_PAGE         0 /* a data page; or nothing, when the place is 0 */
+#define OSTORE_FORM_SPARSE1      1 /* one page: 85 entries of 48 bytes */
+#define OSTORE_FORM_DENSE1       2 /* five pages */
+#define OSTORE_FORM_UPPER_DENSE  3 /* seven pages */
+#define OSTORE_FORM_WHOLE        4 /* a block in one extent, no node stored: level 1's only */
+#define OSTORE_FORM_SPARSE2      5 /* one page: 73 entries of 56 bytes */
+#define OSTORE_FORM_UPPER_SPARSE 6 /* one page: 64 entries of 64 bytes */
+#define OSTORE_SPARSE1_MAX       85
+#define OSTORE_SPARSE2_MAX       73
+#define OSTORE_UPPER_SPARSE_MAX  64
+#define OSTORE_PLACE_PAGE        ((1ull << 60) - 1)
 
 /* Errors: negative. */
 #define OSTORE_E_INVALID                                                    \
@@ -127,7 +142,7 @@
  * found broken. */
 #define OSTORE_R_SUPER  1 /* a superblock copy that does not verify */
 #define OSTORE_R_FREE   2 /* a copy of a free-space home that fails its hash */
-#define OSTORE_R_NODE   3 /* a node's copy: its hash, its shape, or a place it names */
+#define OSTORE_R_NODE   3 /* a node's copy: its check, its hash or its shape */
 #define OSTORE_R_RECORD 4 /* a copy of a page of object 0 or 1 */
 #define OSTORE_R_PAGE   5 /* a data page: its block cannot be read */
 #define OSTORE_R_WHOLE  6 /* a block written whole that fails its hash: it cannot be read */
@@ -145,6 +160,7 @@ _Noreturn void ostore_host_fail(void* dev, const char* what);
 struct ostore_ptr {
     uint8_t  hash[OSTORE_HASH_SIZE];
     uint64_t place[2]; /* form << 60 | page; the second 0 when there is one */
+    uint64_t check;    /* a node's, of its bytes as stored; 0 for a page or a whole block */
 };
 
 /* A node as the core holds it: every child's pointer, zero ones too. */
@@ -178,7 +194,7 @@ struct ostore_record {
     uint64_t          prev;
     uint64_t          relative; /* the next of its family, a ring; 0 alone */
     uint64_t          progress; /* while being deleted */
-    uint8_t           zero[112];
+    uint8_t           zero[104];
 };
 
 /* Record 0: the table's head. */
@@ -336,10 +352,10 @@ struct ostore {
     uint64_t fl_super[OSTORE_PAGE_SIZE / 8];
 
     /* Scratch, a buffer each for what uses it. */
-    uint8_t  run[OSTORE_BLOCK_PAGES + 6][OSTORE_PAGE_SIZE]; /* a run being written or read */
-    uint8_t  nbuf[2][6 * OSTORE_PAGE_SIZE];                 /* a node's two copies */
-    uint8_t  nenc[6 * OSTORE_PAGE_SIZE];                    /* a node encoded */
-    uint8_t  hbuf[6 * OSTORE_PAGE_SIZE];                    /* a child checked */
+    uint8_t  run[OSTORE_BLOCK_PAGES][OSTORE_PAGE_SIZE]; /* a run, a block at most with its node */
+    uint8_t  nbuf[2][OSTORE_NODE_PAGES * OSTORE_PAGE_SIZE]; /* a node's copies */
+    uint8_t  nenc[OSTORE_NODE_PAGES * OSTORE_PAGE_SIZE];    /* a node encoded */
+    uint8_t  hbuf[OSTORE_PAGE_SIZE];                        /* a page checked */
     uint8_t  page_hash[OSTORE_BLOCK_PAGES][OSTORE_HASH_SIZE];
     uint8_t  hashes[OSTORE_BLOCK_PAGES][OSTORE_HASH_SIZE]; /* a node's, to hash */
     uint8_t  page_state[OSTORE_BLOCK_PAGES];
@@ -349,7 +365,7 @@ struct ostore {
     struct ostore_node   rel[OSTORE_LEVELS + 1];       /* a relative's path */
     struct ostore_node   ver[OSTORE_LEVELS + 1];       /* ostore_verify's */
     struct ostore_node   l1;                           /* a level-1 node being made */
-    struct ostore_node   alt;                          /* a node's second copy */
+    struct ostore_node   alt;                          /* a node's second copy, verify's */
     uint64_t             rel_page[OSTORE_BLOCK_PAGES]; /* a relative's places of a block's pages */
     uint64_t             cand[OSTORE_BLOCK_PAGES];     /* the old places a write may release */
     struct ostore_range  seg[OSTORE_BLOCK_PAGES + 1]; /* a block's runs: used is the node's pages */
@@ -398,7 +414,8 @@ int64_t ostore_clone(struct ostore* s, uint64_t rec, const uint64_t id[2]);
 
 /* Block block of an object into dst (OSTORE_BLOCK_PAGES pages) and its
  * level-1 node into node, every page checked against its hash. 0, or
- * OSTORE_E_IO, reported, when a page fails or a node's copies both do. */
+ * OSTORE_E_IO, reported, when a page fails or both copies of a node on its
+ * path do. */
 int64_t ostore_block_read(
     struct ostore* s, uint64_t rec, uint64_t block, uint8_t* dst, struct ostore_block* node);
 /* The first block at or after from that holds a page that is not zero,
@@ -433,12 +450,13 @@ uint64_t ostore_flush_end(struct ostore* s);
 
 /* Every page the store reaches read and checked, and every rule of the
  * format: the bitmap is exactly what is reached, nothing is reached twice
- * but by relatives at one position, every copy of a node, a record page
- * and a home equal to its twin. With pages 0 the objects' data pages are
- * reached and not read: the store's own records checked without the time
- * of reading everything. reach is the caller's, an entry a page, filled
- * with what each is. The problems found, each reported. Only on a store
- * as the drive holds it: open, or flushed with nothing since. */
+ * but by relatives at one position, both copies of every node read and
+ * equal, and every copy of a record page and a home equal to its twin.
+ * With pages 0 the objects' data pages are reached and not read: the
+ * store's own records checked without the time of reading everything.
+ * reach is the caller's, an entry a page, filled with what each is. The
+ * problems found, each reported. Only on a store as the drive holds it:
+ * open, or flushed with nothing since. */
 uint64_t ostore_verify(struct ostore* s, struct ostore_reach* reach, int pages);
 
 #endif /* LIB_OSTORE_H */

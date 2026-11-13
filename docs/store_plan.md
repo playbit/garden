@@ -1,7 +1,8 @@
 # The store, version 3: objects as hash trees
 
-Status: plan. Nothing here is built; step 1 of section 9 is being
-built. Version 2, which `sv` runs, is [docs/store.md](store.md),
+Status: plan. Step 1 of section 9 is built: the core,
+`lib/ostore.c`, and its model test, which no program but the test
+links yet. Version 2, which `sv` runs, is [docs/store.md](store.md),
 `sv/store.c` and [docs/revisions.md](revisions.md). Section 10 lists
 the decisions and says which are Rasmus's, taken on 2026-11-12, and
 which are this plan's own, which a step that finds a reason changes
@@ -103,7 +104,10 @@ whose first is a multiple of 512: what a block written whole takes.
 P is the device's size in pages, in the superblock; F and L follow
 from it. `sv` uses the whole device it is given, in whole extents, and
 refuses a superblock whose size is not the device's: growing a store
-is a step of its own.
+is a step of its own. A device is 256 MiB to 16 GiB for now: the
+smallest so that the reserve (section 5) holds the largest flush with
+its second copies in another extent, the largest because the bitmaps
+of section 5 are arrays sized when the core is compiled.
 
 The superblock, 4,096 bytes: the magic `GRDNSTOR`; version 3; the
 generation and the identity, as version 2's; P; the root of object 0
@@ -113,7 +117,11 @@ first object being deleted; and the hash of the superblock with that
 field zero. A and B are written in turn as today, each at the front
 and at the device's end (decision 3). Open reads all four, keeps those
 that verify and takes the highest generation; a copy that fails while
-its twin verifies is reported.
+its twin verifies is reported. When that superblock's free space or
+records fail in both their copies, open refuses the store and does not
+fall back to an older superblock, as version 2 falls back to its other
+table: once a flush has ended, pages only the older state named may
+have been used again.
 
 ## 3) An object: the hash tree
 
@@ -140,7 +148,8 @@ flowchart TB
   `REVISION`, the replicator. The hash says nothing of where anything
   is stored, so moving a page changes no hash.
 - **A child that is all zeros** has the zero hash of its level, a
-  constant, and no place. Nothing is stored for it.
+  constant, and no place. Nothing is stored for it: a block a commit
+  leaves all zeros has no node.
 - **A child with another hash and no place** is known and not on this
   machine. The format can say it; no step of section 9 writes one, and
   a read of one is refused by name. An opened object is local whole
@@ -150,32 +159,40 @@ flowchart TB
   objects of the same bytes and different heights have different top
   hashes; to compare them the lower is raised by hashing it with zero
   hashes, 5 to 8 µs a level, when asked. Nothing stores the raised hash.
+  A grow that raises the height writes the new top nodes at once, a
+  sparse node a level, so that a record always names a stored tree of
+  the lowest height.
 
 **A pointer** is what a parent holds for a child and a record for its
 top node: the child's hash; its place; a second place when the child
-is one of the store's own records; and a form in the place's top four
-bits.
+is one of the store's own records; a form in the place's top four
+bits; and for a child that is a node, its check, below.
 
 | form | the child is |
 |---|---|
 | 0 | a data page, or nothing when the place is 0 |
-| 1 | a node stored sparse, one page |
-| 2 | a node stored dense with one place a child, five pages |
-| 3 | a node stored dense with two places a child, six pages |
+| 1 | a level 1 node stored sparse, one place a child, one page |
+| 2 | a level 1 node stored dense, one place a child, five pages |
+| 3 | a node above level 1 stored dense, seven pages |
 | 4 | a whole extent, 512 pages; a level 1 child only |
+| 5 | a level 1 node of object 0 or 1 stored sparse, two places a child, one page |
+| 6 | a node above level 1 stored sparse, one page |
 
 Every node is written twice, in different extents, so a pointer to a
 node has two places. A data page of a cell's object has one; a data
 page of object 0 or 1 (section 4) has two (decision 3).
 
 **A node on the drive** has no header: its parent says its form and
-its level, and the parent's hash checks it.
+its level, and the parent's check and hash check it.
 
-- **Dense:** the 512 hashes, then the 512 places of 8 bytes, then for
-  form 3 the 512 second places. One write.
+- **Dense:** the 512 hashes, then the 512 places of 8 bytes; above
+  level 1 then the 512 second places and the 512 checks. One write.
 - **Sparse:** one page of entries, each a child's index (2 bytes), six
-  zero bytes, its place or two places, and its hash, sorted by index;
-  a child not listed is zero. 85 entries with one place, 73 with two.
+  zero bytes, its place or two places, above level 1 its check, and
+  its hash, sorted by index; a child not listed is zero. 85 entries
+  with one place (form 1), 73 with two (form 5), 64 above level 1
+  (form 6): a level 1 node's children have one place in a cell's
+  object and two in object 0 or 1, so its form says which.
   Its hash is still the hash of the 512 hashes, the zero hash filled
   in.
 - A commit writes a node sparse when its children that are not zero
@@ -187,11 +204,23 @@ its level, and the parent's hash checks it.
   256 of its pages changed, version 2's rule, and a wholly free extent
   exists; otherwise as pages and a node.
 
-A place is checked by what it leads to: the bytes there hash to the
-pointer's hash. A node whose first copy fails is read from its second,
-and the failure reported. A data page that fails makes its block
-unreadable on this machine, by name, `SYS_E_IO` at the map: there is
-no parent revision to read in its place (decision 3).
+**A node's check** covers what its hash does not. The hash is of the
+children's hashes (decision 2) and says nothing of where they are, so
+a copy whose places are broken would pass it, and so would a copy left
+from before a lost write that names places freed since. A pointer to a
+node therefore also holds the first 8 bytes of SHA-256 of the node's
+bytes as stored, which its two copies share (decision 16): the
+places, and above level 1 the children's checks, are among those
+bytes. A copy whose bytes give the check and whose children's hashes
+give the hash is the node. A read takes the first copy; one that fails
+either is reported and the second read; when both fail the node is
+lost, reported, and every block under it fails by name. A pointer to a
+data page or a whole extent has no check: its hash covers its bytes.
+
+A data page that fails makes its block unreadable on this machine, by
+name, `SYS_E_IO` at the map: there is no parent revision to read in
+its place (decision 3), and no other place to try, since the node that
+names it gave its check.
 
 What it costs on the drive:
 
@@ -199,12 +228,14 @@ What it costs on the drive:
 |---|---|---|
 | an object of one page, a revision | 12 KiB: the page, a sparse node twice | a 2 MiB extent, 24 KiB written |
 | one page changed in a full block, the object one block | 44 KiB: the page, a dense node twice | 24 KiB, and an extent |
-| the same in an object of up to 1 GiB | 52 to 92 KiB: a level 2 node twice, sparse or dense | 24 KiB, and an extent |
-| the same in an object of 1 TB | about 100 KiB | not possible |
-| the nodes of 1 TB of blocks written whole | about 47 MB | not possible |
+| the same in an object of up to 1 GiB | 52 to 100 KiB: a level 2 node twice, sparse or dense | 24 KiB, and an extent |
+| the same in an object of 1 TB | about 164 KiB: the levels 2 and 3 nodes dense, the top sparse, each twice | not possible |
+| the nodes of 1 TB of blocks written whole | about 55 MB | not possible |
 
-A level adds 5 to 8 µs of hashing to a commit, 16 KiB at the 2 to
-3 GB/s `sv` hashes at.
+A node adds its hash and its check to a commit that writes it and to a
+read of it: 20 KiB of hashing, or 28 KiB for a dense node above level
+1, whose check goes on from its hash, 7 to 14 µs at the 2 to 3 GB/s
+`sv` hashes at.
 
 ## 4) The table of objects
 
@@ -220,6 +251,11 @@ A level adds 5 to 8 µs of hashing to a commit, 16 KiB at the 2 to
   chosen to fill one bucket. A full bucket refuses the create with a
   message: at half load that is eight standard deviations out.
 - Free records are a list through the records, its head in record 0.
+- **Objects 0 and 1 are held in RAM whole**, at most 1,024 records
+  (64 pages) and 32 buckets for now; linear hashing keeps the index at
+  most half full, 17 buckets for 1,022 objects. At these limits each
+  one's level 1 node is one sparse page, so a flush needs no run longer
+  than a page and cannot fail for the free space's fragmentation.
 
 A record:
 
@@ -257,15 +293,22 @@ One bit a page, 1 for in use, and no count on the drive (decision 4).
   16 GiB.
 - **A place released is not reused at once.** It is free at the end of
   the flush that makes its release durable, as a released extent is
-  today (`extent_pending`, sv/store.c). The bits for that are kept
-  only for the bitmap pages that have any, from a fixed pool; a flush
-  is forced when the pool is short.
-- **A reserve** of one sixty-fourth of the device (decision 7). A
-  cell's transaction that would go into it is refused with
-  `SYS_E_FULL`; a delete and `sv`'s own flush may use it. Room is
-  checked before a transaction's first write, as `store_tx_room` does
-  today, from a bound: its dirty pages, and two nodes a level a dirty
-  block.
+  today (`extent_pending`, sv/store.c). Two more bitmaps in RAM say
+  which: those released for the next flush, and those released before
+  the flush in flight began, 1 MiB together for 16 GiB.
+- **A reserve** of one sixty-fourth of the device (decision 7), 1,024
+  pages at the smallest: more than the largest flush, 196 pages, and
+  an extent. A cell's transaction that would go into it is refused
+  with `SYS_E_FULL`; a delete and `sv`'s own flush may use it.
+- **Room is taken when a transaction begins**, for the blocks it may
+  write: each block's pages and its node's first copy in their run,
+  checked as a count, and four pairs of seven-page ranges for the two
+  copies of a node at each level, taken, the two of a pair in
+  different extents. A count of free pages does not promise seven
+  consecutive ones, and a transaction cannot stop halfway. What no
+  node used is free again at the transaction's end, never written.
+  This replaces version 2's `store_tx_room` and its transaction opened
+  by the first write.
 
 Where pages go:
 
@@ -331,7 +374,7 @@ sequenceDiagram
   participant W as the flush's thread, no lock
   participant D as the drive
   C->>S: COMMIT of some objects
-  S->>S: room, by a bound#59; each dirty block against its shadow, as today
+  S->>S: room taken for its blocks#59; each dirty block against its shadow, as today
   S->>D: a run a block: its level 1 node, then the changed pages
   S->>D: the node's second copy#59; then each node above, twice
   S->>S: the object's record in memory: its new top#59; replaced places released
@@ -347,6 +390,9 @@ sequenceDiagram
   and bitmap name nothing that was overwritten: no place is reused
   before the flush that released it has ended, and a bitmap page's
   older home is left alone until the flush after.
+- **A transaction writes object by object**, each object's blocks in
+  increasing order, so that one path of nodes above level 1 is in
+  memory at a time and each of them is written once a transaction.
 - **The nodes of a cell's object are written at its commit**
   (decision 9), as a delta's manifest is today. The records and the
   free-space bits are written at the flush, where version 2 writes
@@ -357,10 +403,12 @@ sequenceDiagram
   blocks and about 45 ms for a million.
 - **In `sv`'s memory:** the level 1 node of each loaded block, as the
   manifest is today, and for a small unit in its sparse form, a page
-  where the manifest is 18 KiB (docs/project.md item 10); the nodes
-  above and the pages of objects 0 and 1 in fixed pools, the least
-  recently used given up, a changed one kept until its flush, a flush
-  forced when a pool is short of clean ones.
+  where the manifest is 18 KiB (docs/project.md item 10); objects 0
+  and 1 whole (section 4); the nodes above level 1 on the path a
+  transaction writes. Pools of nodes and of pages of objects 0 and 1,
+  the least recently used given up, a changed one kept until its
+  flush, come with the step that needs more objects than section 4
+  holds.
 - **Deleting an object** marks its record and puts it on the
   superblock's list, in one flush. Then `sv` walks its tree a bounded
   number of nodes at a time, between other work: each child no
@@ -393,7 +441,7 @@ Nothing is released, so a step may change the format again.
 | step | what | state |
 |---|---|---|
 | 0 | measure a block read as scattered reads, and a flush by its steps | done (docs/measurements/store-plan-reads-and-flush.md) |
-| 1 | the core and its model test on the Mac, run by every `make`; `sv` unchanged | being built |
+| 1 | the core and its model test on the Mac, run by every `make`; `sv` unchanged | done (rsms/garden#139) |
 | 2 | `sv` on version 3 at what version 2 does; version 2 and its tests removed; docs/store.md version 3's contract | not started |
 | 3 | delete, the owner, a move, in `cell/sys.h`, with the names layer of docs/lang.md 3 | not started |
 | 4 | the key-value library gives pages back | not started |
@@ -419,7 +467,7 @@ fetching by hash.
 ## 10) Decisions
 
 What else was considered is in parentheses. Decisions 1 to 10 are
-Rasmus's, taken on 2026-11-12; 11 to 15 are this plan's.
+Rasmus's, taken on 2026-11-12; 11 to 16 are this plan's.
 
 1. **`sv`'s store ends at objects; names live above it in tables.**
    The merge between machines exists only in the tree store in cells
@@ -476,6 +524,17 @@ Rasmus's, taken on 2026-11-12; 11 to 15 are this plan's.
 14. **Eight runs a block**, by the measurement of step 0.
 15. **An object's hash is its top node's with its height**, raised
     when two are compared.
+16. **A pointer to a node holds a check of the node's bytes as
+    stored**, the first 8 bytes of their SHA-256, beside the content
+    hash, as ZFS's block pointer holds a checksum: a copy is good or
+    bad when read, and a node above level 1 is seven pages where it
+    was six. (The two copies judged against each other: a node read
+    twice and a place followed where they differ, a place on a free
+    page refused, a page that failed tried at the place the second
+    copy names. Step 1 built that, and each of twelve rounds of review
+    found another case of it. It could piece together a node whose two
+    copies were each broken in a different entry, which the check gives
+    up.)
 
 Open: several cells writing one shared namespace, where the key-value
 store allows one writer a table (docs/kv.md decision 8), which is the

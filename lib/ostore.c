@@ -33,8 +33,9 @@ int   memcmp(const void* a, const void* b, size_t n);
 /* What a pointer may be at a position (ptr_ok). */
 #define CTX_PAGE1 0 /* a data page of an object: one place */
 #define CTX_PAGE2 1 /* a page of object 0 or 1: two places */
-#define CTX_L1    2 /* a block of an object: a node of one place a child, or whole */
-#define CTX_UPPER 3 /* a node of two places a child: above level 1, or object 0's or 1's */
+#define CTX_L1    2 /* a block of an object: a level-1 node of one place a child, or whole */
+#define CTX_UPPER 3 /* a node above level 1 */
+#define CTX_TABLE 4 /* object 0's or 1's level-1 node: two places a child */
 
 /* What a relative holds of a path (rel_walk). */
 #define HOLDS_NONE 0 /* nothing at the position */
@@ -55,12 +56,12 @@ struct super { /* a superblock, 4,096 bytes */
     uint64_t          free_pages; /* zeros in the bitmap it names */
     uint64_t          deleting;   /* the first object being deleted: 0, nothing deletes yet */
     uint8_t           hash[HASH]; /* of the superblock with this field zero */
-    uint8_t           zero[PAGE - 200];
+    uint8_t           zero[PAGE - 208];
 };
 
 _Static_assert(sizeof(struct super) == PAGE, "a superblock is a page");
-_Static_assert(offsetof(struct super, hash) == 168, "the superblock's hash is at 168");
-_Static_assert(sizeof(struct ostore_ptr) == 48, "a pointer is 48 bytes");
+_Static_assert(offsetof(struct super, hash) == 176, "the superblock's hash is at 176");
+_Static_assert(sizeof(struct ostore_ptr) == 56, "a pointer is 56 bytes");
 _Static_assert(sizeof(struct ostore_record) == 256, "a record is 256 bytes");
 _Static_assert(sizeof(struct ostore_head) == 256, "record 0 is a record's size");
 _Static_assert(sizeof(struct ostore_bucket) == PAGE, "a bucket is a page");
@@ -68,8 +69,10 @@ _Static_assert(sizeof(struct ostore_entry) == 40, "a free-space entry is 40 byte
 _Static_assert(FANOUT * sizeof(struct ostore_entry) <= PAGE, "a hash page's entries fit it");
 _Static_assert(OSTORE_SPARSE1_MAX * 48 <= PAGE && (OSTORE_SPARSE1_MAX + 1) * 48 > PAGE, "85 of 48");
 _Static_assert(OSTORE_SPARSE2_MAX * 56 <= PAGE && (OSTORE_SPARSE2_MAX + 1) * 56 > PAGE, "73 of 56");
-_Static_assert(DENSE_HASH + BLOCK * 8 == 5 * PAGE, "a dense node of one place a child is 5 pages");
-_Static_assert(DENSE_HASH + BLOCK * 16 == 6 * PAGE, "a dense node of two places a child is 6");
+_Static_assert(OSTORE_UPPER_SPARSE_MAX * 64 == PAGE, "64 of 64");
+_Static_assert(DENSE_HASH + BLOCK * 8 == 5 * PAGE, "a dense level-1 node is 5 pages");
+_Static_assert(
+    DENSE_HASH + BLOCK * 24 == OSTORE_NODE_PAGES * PAGE, "a dense node above level 1 is 7 pages");
 _Static_assert(OSTORE_TABLE_PAGES <= OSTORE_SPARSE2_MAX, "object 0's node is one page");
 _Static_assert(OSTORE_BUCKETS_MAX <= OSTORE_SPARSE2_MAX, "object 1's node is one page");
 _Static_assert(
@@ -120,24 +123,33 @@ static uint32_t form_pages(uint32_t form) {
     switch (form) {
         case OSTORE_FORM_PAGE:
         case OSTORE_FORM_SPARSE1:
-        case OSTORE_FORM_SPARSE2: return 1;
-        case OSTORE_FORM_DENSE1:  return 5;
-        case OSTORE_FORM_DENSE2:  return 6;
-        case OSTORE_FORM_WHOLE:   return BLOCK;
-        default:                  return 0;
+        case OSTORE_FORM_SPARSE2:
+        case OSTORE_FORM_UPPER_SPARSE: return 1;
+        case OSTORE_FORM_DENSE1:       return 5;
+        case OSTORE_FORM_UPPER_DENSE:  return OSTORE_NODE_PAGES;
+        case OSTORE_FORM_WHOLE:        return BLOCK;
+        default:                       return 0;
     }
 }
 
+/* A node above level 1: two places and a check a child. */
+static int upper(uint32_t form) {
+    return form == OSTORE_FORM_UPPER_SPARSE || form == OSTORE_FORM_UPPER_DENSE;
+}
+
 static int two_places(uint32_t form) {
-    return form == OSTORE_FORM_DENSE2 || form == OSTORE_FORM_SPARSE2;
+    return form == OSTORE_FORM_SPARSE2 || upper(form);
 }
 
 static int sparse(uint32_t form) {
-    return form == OSTORE_FORM_SPARSE1 || form == OSTORE_FORM_SPARSE2;
+    return form == OSTORE_FORM_SPARSE1 || form == OSTORE_FORM_SPARSE2
+        || form == OSTORE_FORM_UPPER_SPARSE;
 }
 
+/* A sparse node's entry: its index, six zero bytes, its places, its check
+ * above level 1, its hash. */
 static uint32_t entry_size(uint32_t form) {
-    return form == OSTORE_FORM_SPARSE1 ? 48 : 56;
+    return form == OSTORE_FORM_SPARSE1 ? 48 : form == OSTORE_FORM_SPARSE2 ? 56 : 64;
 }
 
 static uint32_t popcount(uint64_t v) {
@@ -167,6 +179,7 @@ static void set_zero(const struct ostore* s, struct ostore_ptr* x, uint32_t leve
     memcpy(x->hash, s->zero_hash[level], HASH);
     x->place[0] = 0;
     x->place[1] = 0;
+    x->check = 0;
 }
 
 /* Two pointers to one write: the same places, and some. */
@@ -509,77 +522,45 @@ static void place_pages(
 
 /* ---- Nodes ------------------------------------------------------------ */
 
-/* Whether n pages from page are all in use by the bit: a word at a time
- * where a word is whole, as a block written whole always is. */
-static int in_use(const struct ostore* s, uint64_t page, uint64_t n) {
-    for (uint64_t i = 0; i < n;) {
-        uint64_t p = page + i;
-        if ((p & 63) == 0 && n - i >= 64) {
-            if (s->live[p >> 6] != ~0ull) {
-                return 0;
-            }
-            i += 64;
-        } else if (!bit(s->live, p)) {
-            return 0;
-        } else {
-            i++;
-        }
-    }
-    return 1;
-}
-
-/* Whether a pointer is one that may stand at a level in a context: the
- * zero hash and no place; or a known child with no place, which the format
- * can say and nothing here writes; or a form that fits, its pages inside
- * the area and in use, the two copies of a node in different extents. A
- * place on a free page is wrong whatever it holds: a node's hash covers no
- * place, and a copy left from before a lost write may name pages freed
- * since that still hold what it says. */
+/* Whether a pointer is one the format lets stand at a level in a context:
+ * the zero hash and nothing else; or a known child with no place, which
+ * the format can say and nothing here writes; or a form that fits, its
+ * pages inside the area, the two copies of a node in different extents,
+ * and a check only where it points to a node. What a place holds is not
+ * judged here but where it is read, by its hash and a node's check. */
 static int ptr_ok(
     const struct ostore* s, const struct ostore_ptr* x, uint32_t level, uint32_t ctx) {
-    if (zero_at(s, x, level)) {
-        return x->place[0] == 0 && x->place[1] == 0;
-    }
-    if (x->place[0] == 0) {
-        return x->place[1] == 0;
+    if (zero_at(s, x, level) || x->place[0] == 0) {
+        return x->place[0] == 0 && x->place[1] == 0 && x->check == 0;
     }
     uint32_t f = form_of(x->place[0]);
-    int      two = 1;
+    int      fits = 0;
     switch (ctx) {
-        case CTX_PAGE1: two = 0; /* fall through */
-        case CTX_PAGE2:
-            if (f != OSTORE_FORM_PAGE) {
-                return 0;
-            }
-            break;
+        case CTX_PAGE1:
+        case CTX_PAGE2: fits = f == OSTORE_FORM_PAGE; break;
         case CTX_L1:
-            if (f == OSTORE_FORM_WHOLE) {
-                two = 0;
-                if (pg(x->place[0]) % BLOCK != 0) {
-                    return 0;
-                }
-            } else if (f != OSTORE_FORM_SPARSE1 && f != OSTORE_FORM_DENSE1) {
-                return 0;
-            }
+            fits = f == OSTORE_FORM_SPARSE1 || f == OSTORE_FORM_DENSE1
+                || (f == OSTORE_FORM_WHOLE && pg(x->place[0]) % BLOCK == 0);
             break;
-        case CTX_UPPER:
-            if (f != OSTORE_FORM_SPARSE2 && f != OSTORE_FORM_DENSE2) {
-                return 0;
-            }
-            break;
-        default: return 0;
+        case CTX_UPPER: fits = upper(f); break;
+        case CTX_TABLE: fits = f == OSTORE_FORM_SPARSE2; break;
+        default:        break;
     }
     uint64_t n = form_pages(f);
     uint64_t p = pg(x->place[0]);
-    if (p < s->area_first || p > s->area_end - n || !in_use(s, p, n)) {
+    if (!fits || p < s->area_first || p > s->area_end - n) {
         return 0;
     }
-    if (!two) {
+    int node = f != OSTORE_FORM_PAGE && f != OSTORE_FORM_WHOLE;
+    if (!node && x->check != 0) {
+        return 0;
+    }
+    if (!node && ctx != CTX_PAGE2) {
         return x->place[1] == 0;
     }
     uint64_t q = pg(x->place[1]);
     return form_of(x->place[1]) == f && q >= s->area_first && q <= s->area_end - n
-        && p / BLOCK != q / BLOCK && in_use(s, q, n);
+        && p / BLOCK != q / BLOCK;
 }
 
 /* The context of a node's children by its level and form. */
@@ -623,9 +604,11 @@ static int sparse_decode(
         }
         struct ostore_ptr* c = &n->child[idx];
         memcpy(&c->place[0], e + 8, 8);
-        c->place[1] = 0;
-        if (form == OSTORE_FORM_SPARSE2) {
+        if (two_places(form)) {
             memcpy(&c->place[1], e + 16, 8);
+        }
+        if (upper(form)) {
+            memcpy(&c->check, e + 24, 8);
         }
         memcpy(c->hash, e + es - HASH, HASH);
         if (zero_at(s, c, level - 1) || !ptr_ok(s, c, level - 1, ctx)) {
@@ -637,7 +620,7 @@ static int sparse_decode(
 }
 
 /* A node's bytes in a form into n, its shape and every child's pointer
- * checked: 1 when it is a node of that form. The hash is the caller's. */
+ * checked: 1 when it is a node of that form. Its sums are the caller's. */
 static int node_decode(
     const struct ostore* s,
     const uint8_t*       b,
@@ -655,9 +638,9 @@ static int node_decode(
         struct ostore_ptr* c = &n->child[i];
         memcpy(c->hash, b + (uint64_t)i * HASH, HASH);
         memcpy(&c->place[0], b + DENSE_HASH + (uint64_t)i * 8, 8);
-        c->place[1] = 0;
-        if (form == OSTORE_FORM_DENSE2) {
+        if (upper(form)) {
             memcpy(&c->place[1], b + DENSE_HASH + BLOCK * 8 + (uint64_t)i * 8, 8);
+            memcpy(&c->check, b + DENSE_HASH + BLOCK * 16 + (uint64_t)i * 8, 8);
         }
         if (!ptr_ok(s, c, level - 1, ctx)) {
             return 0;
@@ -666,211 +649,121 @@ static int node_decode(
     return 1;
 }
 
-/* n encoded into out: sparse when its children that are not zero fit a
- * page, else dense; with one place a child or two. Its form. */
+/* n encoded into out, sparse when its children that are not zero fit a
+ * page, else dense: at level 1 with one place a child, or two for object
+ * 0's or 1's (table), which is always sparse; above level 1 with two
+ * places and a check a child. Its form. */
 static uint32_t node_encode(
-    const struct ostore* s, const struct ostore_node* n, uint32_t level, int two, uint8_t* out) {
+    const struct ostore* s, const struct ostore_node* n, uint32_t level, int table, uint8_t* out) {
+    uint32_t form =
+        level > 1 ? OSTORE_FORM_UPPER_SPARSE
+        : table   ? OSTORE_FORM_SPARSE2
+                  : OSTORE_FORM_SPARSE1;
+    uint32_t max = PAGE / entry_size(form);
     uint32_t count = 0;
     for (uint32_t i = 0; i < BLOCK; i++) {
         count += !zero_at(s, &n->child[i], level - 1);
     }
-    if (count <= (two ? OSTORE_SPARSE2_MAX : OSTORE_SPARSE1_MAX)) {
-        uint32_t form = two ? OSTORE_FORM_SPARSE2 : OSTORE_FORM_SPARSE1;
-        uint32_t es = entry_size(form);
-        uint32_t k = 0;
+    if (count > max) {
+        need(s, !table || level > 1, "store: object 0's or 1's node not one page");
+        form = level > 1 ? OSTORE_FORM_UPPER_DENSE : OSTORE_FORM_DENSE1;
+    } else {
         memset(out, 0, PAGE);
-        for (uint32_t i = 0; i < BLOCK; i++) {
-            const struct ostore_ptr* c = &n->child[i];
-            if (zero_at(s, c, level - 1)) {
-                continue;
+    }
+    uint32_t es = entry_size(form);
+    uint32_t k = 0;
+    for (uint32_t i = 0; i < BLOCK; i++) {
+        const struct ostore_ptr* c = &n->child[i];
+        if (!sparse(form)) {
+            memcpy(out + (uint64_t)i * HASH, c->hash, HASH);
+            memcpy(out + DENSE_HASH + (uint64_t)i * 8, &c->place[0], 8);
+            if (upper(form)) {
+                memcpy(out + DENSE_HASH + BLOCK * 8 + (uint64_t)i * 8, &c->place[1], 8);
+                memcpy(out + DENSE_HASH + BLOCK * 16 + (uint64_t)i * 8, &c->check, 8);
             }
+        } else if (!zero_at(s, c, level - 1)) {
             uint8_t* e = out + (uint64_t)k++ * es;
             uint16_t idx = (uint16_t)i;
             memcpy(e, &idx, 2);
             memcpy(e + 8, &c->place[0], 8);
-            if (two) {
+            if (two_places(form)) {
                 memcpy(e + 16, &c->place[1], 8);
+            }
+            if (upper(form)) {
+                memcpy(e + 24, &c->check, 8);
             }
             memcpy(e + es - HASH, c->hash, HASH);
         }
-        return form;
     }
-    for (uint32_t i = 0; i < BLOCK; i++) {
-        const struct ostore_ptr* c = &n->child[i];
-        memcpy(out + (uint64_t)i * HASH, c->hash, HASH);
-        memcpy(out + DENSE_HASH + (uint64_t)i * 8, &c->place[0], 8);
-        if (two) {
-            memcpy(out + DENSE_HASH + BLOCK * 8 + (uint64_t)i * 8, &c->place[1], 8);
-        }
-    }
-    return two ? OSTORE_FORM_DENSE2 : OSTORE_FORM_DENSE1;
+    return form;
 }
 
-/* A copy of a node: its shape, every pointer in it, and its hash. */
-static int copy_ok(
-    struct ostore*      s,
-    const uint8_t*      b,
-    uint32_t            form,
-    uint32_t            level,
-    const uint8_t       hash[HASH],
-    struct ostore_node* n) {
-    if (!node_decode(s, b, form, level, n)) {
-        return 0;
-    }
-    uint8_t h[HASH];
-    node_hash(s, n, h);
-    return memcmp(h, hash, HASH) == 0;
-}
-
-/* The hash of a node's encoding, a dense one's from its hashes and a
- * sparse one's with the zero hash filled in: 0 when it is no node. */
-static int encoded_hash(
-    const struct ostore* s, const uint8_t* b, uint32_t form, uint32_t level, uint8_t out[HASH]) {
-    if (!sparse(form)) {
-        sha256(b, DENSE_HASH, out);
-        return 1;
-    }
-    uint32_t      es = entry_size(form);
-    uint32_t      next = 0;
-    struct sha256 h;
-    sha256_init(&h);
-    for (uint32_t k = 0; k < PAGE / es; k++) {
-        const uint8_t* e = b + (uint64_t)k * es;
-        uint16_t       idx = 0;
-        memcpy(&idx, e, 2);
-        if (is_zero(e, es)) {
-            break;
-        }
-        if (idx < next || idx >= BLOCK) {
-            return 0;
-        }
-        for (; next < idx; next++) {
-            sha256_update(&h, s->zero_hash[level - 1], HASH);
-        }
-        sha256_update(&h, e + es - HASH, HASH);
-        next++;
-    }
-    for (; next < BLOCK; next++) {
-        sha256_update(&h, s->zero_hash[level - 1], HASH);
-    }
-    sha256_final(&h, out);
-    return 1;
-}
-
-/* Whether a place holds the child of level level whose hash is hash. */
-static int holds(struct ostore* s, uint64_t place, const uint8_t hash[HASH], uint32_t level) {
-    uint32_t f = form_of(place);
-    uint8_t  h[HASH];
-    if (level == 0) {
-        dev_read(s, pg(place), s->hbuf, 1);
-        sha256(s->hbuf, PAGE, h);
-    } else if (f == OSTORE_FORM_WHOLE) {
-        struct sha256 st;
-        sha256_init(&st);
-        for (uint32_t i = 0; i < BLOCK; i++) {
-            uint8_t ph[HASH];
-            dev_read(s, pg(place) + i, s->hbuf, 1);
-            sha256(s->hbuf, PAGE, ph);
-            sha256_update(&st, ph, HASH);
-        }
-        sha256_final(&st, h);
+/* A node's hash and its check, from its bytes as stored, b, in a form,
+ * and from n, the node they decode to: the check is the first 8 bytes of
+ * SHA-256 of the bytes. A dense node's bytes begin with its 512 hashes, so
+ * its check goes on from the state that ends in its hash. */
+static uint64_t node_sums(
+    struct ostore*            s,
+    const uint8_t*            b,
+    uint32_t                  form,
+    const struct ostore_node* n,
+    uint8_t                   hash[HASH]) {
+    struct sha256 st;
+    uint8_t       d[HASH];
+    uint64_t      check = 0;
+    sha256_init(&st);
+    if (sparse(form)) {
+        node_hash(s, n, hash);
+        sha256_update(&st, b, PAGE);
     } else {
-        dev_read(s, pg(place), s->hbuf, form_pages(f));
-        if (!encoded_hash(s, s->hbuf, f, level, h)) {
-            return 0;
-        }
+        sha256_update(&st, b, DENSE_HASH);
+        struct sha256 head = st;
+        sha256_final(&head, hash);
+        sha256_update(&st, b + DENSE_HASH, (uint64_t)form_pages(form) * PAGE - DENSE_HASH);
     }
-    return memcmp(h, hash, HASH) == 0;
+    sha256_final(&st, d);
+    memcpy(&check, d, 8);
+    return check;
 }
 
-/* Whether a child as one copy of a node names it, against its twin's, is
- * wrong: no place at all, where everything this store writes is stored,
- * or a place of its own that does not hold the child. A second place of
- * 0 is a child's that has one, a block written whole. */
-static int child_wrong(
-    struct ostore* s, const struct ostore_ptr* x, const struct ostore_ptr* twin, uint32_t level) {
-    if (x->place[0] == 0) {
-        return 1;
-    }
-    for (uint32_t c = 0; c < 2; c++) {
-        if (x->place[c] != 0 && x->place[c] != twin->place[c]
-            && !holds(s, x->place[c], x->hash, level))
-        {
-            return 1;
-        }
-    }
-    return 0;
+/* A copy of the node x names, its bytes b: 1, with it in n, when they
+ * decode as x's form and give x's check and x's hash. */
+static int copy_ok(
+    struct ostore*           s,
+    const uint8_t*           b,
+    const struct ostore_ptr* x,
+    uint32_t                 level,
+    struct ostore_node*      n) {
+    uint32_t form = form_of(x->place[0]);
+    uint8_t  h[HASH];
+    return node_decode(s, b, form, level, n) && node_sums(s, b, form, n, h) == x->check
+        && memcmp(h, x->hash, HASH) == 0;
 }
 
-/* Two copies of a node that both hash right and differ: a place in one is
- * wrong, since the hash covers no place. The copy every one of whose
- * differing places holds its child wins; n is copy 0 and s->alt copy 1. */
-static int node_resolve(
-    struct ostore* s, const struct ostore_ptr* x, uint32_t level, struct ostore_node* n) {
-    int bad[2] = { 0, 0 };
-    for (uint32_t i = 0; i < BLOCK; i++) {
-        const struct ostore_ptr* a = &n->child[i];
-        const struct ostore_ptr* b = &s->alt.child[i];
-        if (a->place[0] != b->place[0] || a->place[1] != b->place[1]) {
-            bad[0] |= child_wrong(s, a, b, level - 1);
-            bad[1] |= child_wrong(s, b, a, level - 1);
-        }
-    }
-    if (bad[0] == bad[1]) {
-        report(s, OSTORE_R_NODE, pg(x->place[0]), "a node's two copies differ and neither is good");
-        report(s, OSTORE_R_NODE, pg(x->place[1]), "a node's two copies differ and neither is good");
-        return 0;
-    }
-    uint32_t w = bad[0] ? 0 : 1;
-    report(
-        s,
-        OSTORE_R_NODE,
-        pg(x->place[w]),
-        "a node's copy names a place that does not hold its child");
-    if (bad[0]) {
-        memcpy(n, &s->alt, sizeof *n);
-    }
-    return 1;
-}
-
-/* A node a pointer names, both copies read and compared: 1 with it in n,
- * or 0 when neither copy is good. A copy that fails is reported, and so is
- * one whose places differ from its twin's and lead nowhere. */
+/* The node x names into n: its first copy, or its second when the first
+ * fails, which is reported; 0, both reported, when both fail and the node
+ * is lost. A copy that gives the check is the bytes that were written, so
+ * no copy is judged against its twin. */
 static int node_read(
     struct ostore* s, const struct ostore_ptr* x, uint32_t level, struct ostore_node* n) {
     uint32_t form = form_of(x->place[0]);
     uint32_t len = form_pages(form);
     need(
         s,
-        n != &s->alt && len > 0 && len <= 6 && x->place[1] != 0,
+        len > 0 && len <= OSTORE_NODE_PAGES && form != OSTORE_FORM_PAGE && x->place[1] != 0,
         "store: a node read that is no node");
-    dev_read(s, pg(x->place[0]), s->nbuf[0], len);
-    dev_read(s, pg(x->place[1]), s->nbuf[1], len);
-    int ok0 = copy_ok(s, s->nbuf[0], form, level, x->hash, n);
-    if (memcmp(s->nbuf[0], s->nbuf[1], (uint64_t)len * PAGE) == 0) {
-        if (!ok0) {
-            report(s, OSTORE_R_NODE, pg(x->place[0]), "both copies of a node fail");
-            report(s, OSTORE_R_NODE, pg(x->place[1]), "both copies of a node fail");
+    for (uint32_t c = 0; c < 2; c++) {
+        dev_read(s, pg(x->place[c]), s->nbuf[0], len);
+        if (copy_ok(s, s->nbuf[0], x, level, n)) {
+            return 1;
         }
-        return ok0;
-    }
-    int ok1 = copy_ok(s, s->nbuf[1], form, level, x->hash, &s->alt);
-    if (ok0 && ok1) {
-        return node_resolve(s, x, level, n);
-    }
-    if (ok0) {
         report(
-            s, OSTORE_R_NODE, pg(x->place[1]), "a node's second copy fails its hash or its shape");
-        return 1;
+            s,
+            OSTORE_R_NODE,
+            pg(x->place[c]),
+            c == 0 ? "a node's first copy fails: the second is read"
+                   : "a node's second copy fails too: the node is lost");
     }
-    if (ok1) {
-        report(
-            s, OSTORE_R_NODE, pg(x->place[0]), "a node's first copy fails its hash or its shape");
-        memcpy(n, &s->alt, sizeof *n);
-        return 1;
-    }
-    report(s, OSTORE_R_NODE, pg(x->place[0]), "both copies of a node fail");
-    report(s, OSTORE_R_NODE, pg(x->place[1]), "both copies of a node fail");
     return 0;
 }
 
@@ -878,13 +771,12 @@ static int node_read(
  * copies from the next pair of ranges. Its pointer into out. */
 static void upper_write(
     struct ostore* s, const struct ostore_node* n, uint32_t level, struct ostore_ptr* out) {
-    node_hash(s, n, out->hash);
+    uint32_t form = node_encode(s, n, level, 0, s->nenc);
+    out->check = node_sums(s, s->nenc, form, n, out->hash);
     if (memcmp(out->hash, s->zero_hash[level], HASH) == 0) {
-        out->place[0] = 0;
-        out->place[1] = 0;
+        set_zero(s, out, level);
         return;
     }
-    uint32_t form = node_encode(s, n, level, 1, s->nenc);
     uint32_t len = form_pages(form);
     uint64_t at[2];
     node_places(s, len, 0, at);
@@ -1136,7 +1028,7 @@ int64_t ostore_grow(struct ostore* s, uint64_t rec, uint64_t pages) {
 /* ---- Reading a block -------------------------------------------------- */
 
 /* The pointer to block's level-1 node or whole extent, through the nodes
- * above it, each read with both copies: 0, or OSTORE_E_IO. */
+ * above it: 0, or OSTORE_E_IO when one of them is lost. */
 static int64_t path_to(
     struct ostore* s, const struct ostore_record* r, uint64_t block, struct ostore_ptr* out) {
     struct ostore_ptr x = r->top;
@@ -1156,19 +1048,6 @@ static int64_t path_to(
     }
     *out = x;
     return 0;
-}
-
-/* A copy of a level-1 node of one place a child into n: 1 when it is one
- * and has the pointer's hash. */
-static int l1_copy(
-    struct ostore* s, const struct ostore_ptr* x, uint32_t c, struct ostore_node* n) {
-    uint32_t form = form_of(x->place[c]);
-    need(
-        s,
-        (form == OSTORE_FORM_SPARSE1 || form == OSTORE_FORM_DENSE1) && form == form_of(x->place[0]),
-        "store: a block's node of a form ptr_ok refuses");
-    dev_read(s, pg(x->place[c]), s->nbuf[0], form_pages(form));
-    return copy_ok(s, s->nbuf[0], form, 1, x->hash, n);
 }
 
 /* A level-1 node's pages into dst, a read a run of consecutive places,
@@ -1211,41 +1090,6 @@ static uint32_t pages_gather(struct ostore* s, const struct ostore_node* n, uint
     return bad;
 }
 
-/* Pages that failed at the places the node's first copy names, tried at
- * the second copy's where it names others: a wrong place in the first
- * copy, which its hash does not cover, is a broken node, not a broken
- * page. The pages still failing. */
-static uint32_t pages_retry(
-    struct ostore*           s,
-    const struct ostore_ptr* x,
-    struct ostore_node*      n,
-    uint8_t*                 dst,
-    uint32_t                 bad) {
-    if (!l1_copy(s, x, 1, &s->alt)) {
-        report(s, OSTORE_R_NODE, pg(x->place[1]), "a block's node's second copy fails");
-        return bad;
-    }
-    uint32_t fixed = 0;
-    for (uint32_t i = 0; i < BLOCK; i++) {
-        const struct ostore_ptr* b = &s->alt.child[i];
-        if (!s->page_state[i] || b->place[0] == 0 || b->place[0] == n->child[i].place[0]) {
-            continue;
-        }
-        uint8_t h[HASH];
-        dev_read(s, pg(b->place[0]), dst + (uint64_t)i * PAGE, 1);
-        sha256(dst + (uint64_t)i * PAGE, PAGE, h);
-        if (memcmp(h, b->hash, HASH) == 0) {
-            n->child[i] = *b;
-            s->page_state[i] = 0;
-            fixed++;
-        }
-    }
-    if (fixed > 0) {
-        report(s, OSTORE_R_NODE, pg(x->place[0]), "a block's node names a place its twin does not");
-    }
-    return bad - fixed;
-}
-
 static void block_out(const struct ostore_node* n, struct ostore_block* out) {
     for (uint32_t i = 0; i < BLOCK; i++) {
         memcpy(out->hash[i], n->child[i].hash, HASH);
@@ -1253,26 +1097,16 @@ static void block_out(const struct ostore_node* n, struct ostore_block* out) {
     }
 }
 
-/* A block stored as pages and a node: the node's first copy, read alone
- * as a block's load wants, and the pages it names checked by following
- * them; the second copy when the first fails, or a page does. */
+/* A block stored as pages and a node: the node, its first copy alone
+ * unless that fails, and the pages it names, each against its hash. A
+ * page that fails is a bad page: the node that names it gave its check. */
 static int64_t block_nodes(
     struct ostore* s, const struct ostore_ptr* x, uint8_t* dst, struct ostore_block* out) {
     struct ostore_node* n = &s->walk[1];
-    uint32_t            copy = 0;
-    if (!l1_copy(s, x, 0, n)) {
-        report(s, OSTORE_R_NODE, pg(x->place[0]), "a block's node fails: its second copy is read");
-        copy = 1;
-        if (!l1_copy(s, x, 1, n)) {
-            report(s, OSTORE_R_NODE, pg(x->place[1]), "a block's node fails in both copies");
-            return OSTORE_E_IO;
-        }
+    if (!node_read(s, x, 1, n)) {
+        return OSTORE_E_IO;
     }
-    uint32_t bad = pages_gather(s, n, dst);
-    if (bad > 0 && copy == 0) {
-        bad = pages_retry(s, x, n, dst, bad);
-    }
-    if (bad > 0) {
+    if (pages_gather(s, n, dst) > 0) {
         for (uint32_t i = 0; i < BLOCK; i++) {
             if (s->page_state[i]) {
                 report(s, OSTORE_R_PAGE, pg(n->child[i].place[0]), "a page fails its hash");
@@ -1513,7 +1347,7 @@ int64_t ostore_tx_begin(struct ostore* s, uint64_t blocks) {
     if (s->free_pages < s->reserve || s->free_pages - s->reserve < blocks * OSTORE_TX_BLOCK_PAGES) {
         return OSTORE_E_FULL;
     }
-    if (!ranges_take(s, (uint32_t)blocks * 4, 6)) { /* a node at each level, twice */
+    if (!ranges_take(s, (uint32_t)blocks * 4, OSTORE_NODE_PAGES)) { /* a node a level, twice */
         return OSTORE_E_FULL;
     }
     s->tx_open = 1;
@@ -1754,6 +1588,7 @@ static void write_whole(struct ostore* s, uint64_t e, const uint8_t* src, struct
     sha256(s->page_hash, sizeof s->page_hash, nw->hash);
     nw->place[0] = mk(OSTORE_FORM_WHOLE, at);
     nw->place[1] = 0;
+    nw->check = 0;
     s->st_whole++;
     s->st_pages += BLOCK;
 }
@@ -1798,6 +1633,7 @@ static void write_nodes(
         }
         c->place[0] = s->page_new[i];
         c->place[1] = 0;
+        c->check = 0;
     }
     uint32_t form = node_encode(s, &s->l1, 1, 0, s->nenc);
     need(s, form_pages(form) == len, "store: a node not the length it was given");
@@ -1808,7 +1644,7 @@ static void write_nodes(
         dev_write(s, places[0], s->nenc, len);
     }
     dev_write(s, places[1], s->nenc, len);
-    node_hash(s, &s->l1, nw->hash);
+    nw->check = node_sums(s, s->nenc, form, &s->l1, nw->hash);
     nw->place[0] = mk(form, places[0]);
     nw->place[1] = mk(form, places[1]);
     s->st_nodes++;
@@ -2079,9 +1915,9 @@ static void object_place(
     }
     uint8_t* buf = flush_page(s);
     uint32_t form = node_encode(s, node, 1, 1, buf);
-    need(s, form == OSTORE_FORM_SPARSE2, "store: object 0's or 1's node not one page");
     flush_add(s, first[0], buf);
     flush_add(s, second[0], buf);
+    nw->check = node_sums(s, buf, form, node, nw->hash);
     nw->place[0] = mk(form, first[0]);
     nw->place[1] = mk(form, second[0]);
 }
@@ -2126,9 +1962,9 @@ static int object_flush(
     }
     struct ostore_ptr nw;
     node_hash(s, node, nw.hash);
-    nw.place[0] = 0;
-    nw.place[1] = 0;
-    if (memcmp(nw.hash, s->zero_hash[1], HASH) != 0) {
+    if (memcmp(nw.hash, s->zero_hash[1], HASH) == 0) {
+        set_zero(s, &nw, 1);
+    } else {
         object_place(s, node, page, idx, n, &nw);
     }
     if (top->place[0] != 0) {
@@ -2415,7 +2251,7 @@ static int rec_page_read(struct ostore* s, const struct ostore_ptr* x, uint8_t* 
     return 0;
 }
 
-/* Object 0 or 1 into memory: its node, both copies, and its pages, none
+/* Object 0 or 1 into memory: its node and its pages, none
  * past its size. */
 static int object_load(
     struct ostore*           s,
@@ -2423,7 +2259,7 @@ static int object_load(
     uint64_t                 pages,
     struct ostore_node*      node,
     uint8_t (*dst)[PAGE]) {
-    if (!ptr_ok(s, top, 1, CTX_UPPER) || (!zero_at(s, top, 1) && top->place[0] == 0)) {
+    if (!ptr_ok(s, top, 1, CTX_TABLE) || (!zero_at(s, top, 1) && top->place[0] == 0)) {
         return 0;
     }
     if (zero_at(s, top, 1)) {
@@ -2628,6 +2464,61 @@ static int reach_mark(
     return 0;
 }
 
+/* Whether a place holds the page, at level 0, or the block written whole,
+ * at level 1, whose hash is hash. */
+static int holds(struct ostore* s, uint64_t place, const uint8_t hash[HASH], uint32_t level) {
+    uint8_t h[HASH];
+    if (level == 0) {
+        dev_read(s, pg(place), s->hbuf, 1);
+        sha256(s->hbuf, PAGE, h);
+        return memcmp(h, hash, HASH) == 0;
+    }
+    need(s, form_of(place) == OSTORE_FORM_WHOLE, "store: a node judged as a block");
+    struct sha256 st;
+    sha256_init(&st);
+    for (uint32_t i = 0; i < BLOCK; i++) {
+        uint8_t ph[HASH];
+        dev_read(s, pg(place) + i, s->hbuf, 1);
+        sha256(s->hbuf, PAGE, ph);
+        sha256_update(&st, ph, HASH);
+    }
+    sha256_final(&st, h);
+    return memcmp(h, hash, HASH) == 0;
+}
+
+/* Both copies of the node x names, each checked as a read checks it and
+ * a failure reported, and the two equal: 1, with a good one in n, or 0
+ * when both fail. */
+static int verify_node(
+    struct ostore* s, const struct ostore_ptr* x, uint32_t level, struct ostore_node* n) {
+    uint32_t form = form_of(x->place[0]);
+    uint32_t len = form_pages(form);
+    need(
+        s,
+        len > 0 && len <= OSTORE_NODE_PAGES && form != OSTORE_FORM_PAGE && x->place[1] != 0,
+        "store: a node verified that is no node");
+    dev_read(s, pg(x->place[0]), s->nbuf[0], len);
+    dev_read(s, pg(x->place[1]), s->nbuf[1], len);
+    int ok0 = copy_ok(s, s->nbuf[0], x, level, n);
+    int ok1 = copy_ok(s, s->nbuf[1], x, level, &s->alt);
+    for (uint32_t c = 0; c < 2; c++) {
+        if (!(c == 0 ? ok0 : ok1)) {
+            report(
+                s,
+                OSTORE_R_NODE,
+                pg(x->place[c]),
+                "a node's copy fails its check, its hash or its shape");
+        }
+    }
+    if (ok0 && ok1 && memcmp(s->nbuf[0], s->nbuf[1], (uint64_t)len * PAGE) != 0) {
+        report(s, OSTORE_R_CHECK, pg(x->place[1]), "a node's two copies differ");
+    }
+    if (!ok0 && ok1) {
+        memcpy(n, &s->alt, sizeof *n);
+    }
+    return ok0 || ok1;
+}
+
 /* The superblocks and the free-space area: every page of them marked,
  * each current home's two copies read and checked, the bitmap's against
  * the bitmap in memory. */
@@ -2685,7 +2576,7 @@ static void verify_table(
     for (uint32_t c = 0; c < 2; c++) {
         (void)reach_mark(s, pg(top->place[c]), OSTORE_AT_NODE, rec, 1, c, 0);
     }
-    if (!node_read(s, top, 1, &s->ver[1])) {
+    if (!verify_node(s, top, 1, &s->ver[1])) {
         return;
     }
     for (uint32_t i = 0; i < BLOCK; i++) {
@@ -2753,7 +2644,7 @@ static int verify_ptr(
             fresh |= reach_mark(s, pg(x->place[c]) + j, OSTORE_AT_NODE, rec, level, c, pos);
         }
     }
-    return fresh && node_read(s, x, level, &s->ver[level]);
+    return fresh && verify_node(s, x, level, &s->ver[level]);
 }
 
 /* An object's tree, depth first without recursion: a frame a level. */

@@ -9,7 +9,8 @@
  * kept or lost at random, can be opened beside the store: it must open to
  * the state of the flush whose superblock it holds, and ostore_verify must
  * find nothing. A page of each kind broken in turn must be survived and
- * reported, and a broken data page fail its block alone. The refusals and
+ * reported, and a broken data page fail its block alone; a node broken in
+ * both its copies must fail the blocks under it by name. The refusals and
  * the limits come last. */
 #include "lib/ostore.h"
 
@@ -861,7 +862,7 @@ static void op_reopen(void) {
 /* The first page of what holds page p: a node's first page, the page. */
 static uint64_t thing_start(const struct ostore_reach* r, uint64_t p) {
     uint64_t q = p;
-    for (uint32_t k = 0; k < 6 && q > 0; k++) {
+    for (uint32_t k = 0; k + 1 < OSTORE_NODE_PAGES && q > 0; k++) {
         const struct ostore_reach* a = &r[q - 1];
         if (a->kind != r[p].kind || a->kind != OSTORE_AT_NODE || a->record != r[p].record
             || a->level != r[p].level || a->copy != r[p].copy || a->pos != r[p].pos)
@@ -874,22 +875,25 @@ static uint64_t thing_start(const struct ostore_reach* r, uint64_t p) {
 }
 
 /* After a page was broken, every block the model holds read: the blocks
- * of the family that held a broken data page at its position may fail,
- * the first that reached it must; every other one is the model's. */
-static void reads_after_break(const struct ostore_reach* at) {
+ * of the family under what was lost at its position, a data page or with
+ * lost a node, may fail, the first that reached it must; every other one
+ * is the model's. */
+static void reads_after_break(const struct ostore_reach* at, int lost) {
     uint32_t fam = at->record >= 2 ? live.o[at->record - 2].family : MODEL_OBJECTS;
     for (uint32_t k = 0; k < live.n; k++) {
         const struct mobj* o = &live.o[k];
         for (uint32_t j = 0; j < o->nb; j++) {
             const struct mblock* b = &o->b[j];
             int64_t              e = ostore_block_read(&vst, 2 + k, b->block, readbuf, &nodes[0]);
-            int may = at->kind == OSTORE_AT_PAGE && o->family == fam && b->block == at->pos / BLOCK;
+            int                  under = at->kind == OSTORE_AT_PAGE
+                                           ? b->block == at->pos / BLOCK
+                                           : lost && b->block >> (9 * (at->level - 1)) == at->pos;
+            int                  may = under && o->family == fam;
             if (e == OSTORE_E_IO) {
-                check(may, "a block failed that did not hold the broken page");
+                check(may, "a block failed that was not under what was broken");
                 continue;
             }
-            check(
-                e == 0 && (!may || 2 + k != at->record), "the block that held a broken page read");
+            check(e == 0 && (!may || 2 + k != at->record), "the block under what was lost read");
             check(memcmp(nodes[0].hash, b->hash, sizeof b->hash) == 0, "a block after a break");
         }
     }
@@ -905,28 +909,24 @@ static int all_zero(const uint8_t* p, uint64_t n) {
 }
 
 /* A free page, as the last verify of the store found it, for a break
- * that moves a child: DEV_PAGES for none. And a wholly free extent the
- * view gives another's 512 pages, for a break that moves a whole block. */
+ * that moves a child, and what the view gives it: DEV_PAGES for none. */
 static uint8_t  broken2[PAGE];
 static uint64_t extra_page = DEV_PAGES;
-static uint64_t whole_from = DEV_PAGES;
-static uint64_t whole_to = DEV_PAGES;
 
 /* The place of a stored child broken in a copy of the node page p is part
- * of, the one part of a node its hash does not cover: zeroed; a bit of its
- * first or its second place flipped; or, for a child that is a page,
- * moved to a free page given the same bytes, as a copy left from before a
- * lost write would name a page freed since, or to a page in use by
- * something else. The node's page that holds
- * the place is returned, its broken bytes in broken, and a page the move
- * wrote in extra_page and broken2. mode 0 to 3 is one of these, in that
- * order, and 4 any. */
-static uint64_t place_flip(uint64_t p, uint32_t mode) {
+ * of, which the node's hash does not cover and its check does: zeroed, as
+ * a child known and not here; for a child that is a page, moved to a free
+ * page given the same bytes, as a copy left from before a lost write would
+ * name a page freed since; or a bit of its first or second place flipped.
+ * how is one of these, in that order, or 3 for any. The node's page that
+ * holds the place is returned, its broken bytes in broken, and a page the
+ * move wrote in extra_page and broken2. */
+static uint64_t place_flip(uint64_t p, uint32_t how) {
     uint64_t                   start = thing_start(reach, p);
     const struct ostore_reach* r = &reach[start];
     uint32_t                   len = 1;
-    while (len < 6 && start + len < DEV_PAGES && thing_start(reach, start + len) == start
-           && reach[start + len].kind == OSTORE_AT_NODE)
+    while (len < OSTORE_NODE_PAGES && start + len < DEV_PAGES
+           && thing_start(reach, start + len) == start && reach[start + len].kind == OSTORE_AT_NODE)
     {
         len++;
     }
@@ -940,64 +940,40 @@ static uint64_t place_flip(uint64_t p, uint32_t mode) {
             found = memcmp(node + (uint64_t)i * HASH, zero_hash[r->level - 1], HASH) != 0;
             off = (uint64_t)BLOCK * HASH + 8 * (uint64_t)i;
         }
-        if (len == 6 && below(2)) { /* two places a child: the second's page */
+        if (len == OSTORE_NODE_PAGES && below(2)) { /* above level 1: the second place's page */
             off += (uint64_t)BLOCK * 8;
         }
     } else { /* sparse: an entry's places */
-        uint32_t es = r->record >= 2 && r->level == 1 ? 48 : 56;
+        uint32_t es = r->level > 1 ? 64 : r->record >= 2 ? 48 : 56;
         uint32_t n = 0;
         while (n < PAGE / es && !all_zero(node + (uint64_t)n * es, es)) {
             n++;
         }
         found = n > 0;
         off = below(n) * es + 8;
-        bytes = es == 56 ? 16 : 8;
+        bytes = es == 48 ? 8 : 16;
     }
     check(found, "a stored child whose place to break");
     uint64_t page = start + off / PAGE;
-    uint8_t* at = broken + off % PAGE;
-    uint32_t how = mode < 4 ? mode : (uint32_t)below(4);
+    uint8_t* at = broken + off % PAGE + 8 * (bytes == 16 ? below(2) : 0);
+    how = how < 3 ? how : (uint32_t)below(3);
     memcpy(broken, dmain.mem + page * PAGE, PAGE);
-    if (how == 0) { /* no place, as a child known and not here */
-        memset(at, 0, bytes);
-    } else if ((how == 1 || how == 2) && r->level == 1) {
-        /* a free page given the child's bytes, or a page in use by something
-         * else, holding other bytes; for a page of objects 0 and 1, either
-         * of its places, the other copy's extent avoided */
-        uint32_t c = bytes == 16 ? (uint32_t)below(2) : 0;
-        uint64_t was = 0;
-        uint64_t twin = 0;
-        uint64_t q = DEV_PAGES;
-        memcpy(&was, at + 8 * c, 8);
-        if (bytes == 16) {
-            memcpy(&twin, at + 8 * (1 - c), 8);
-        }
-        const uint8_t* child = dmain.mem + (was & OSTORE_PLACE_PAGE) * PAGE;
-        for (uint32_t t = 0; t < 100000 && q == DEV_PAGES; t++) {
-            uint64_t x = below(DEV_PAGES);
-            uint32_t k = reach[x].kind;
-            int      free = k == 0 && x > 0;
-            int      used = k == OSTORE_AT_PAGE || k == OSTORE_AT_NODE || k == OSTORE_AT_RECORD;
-            if ((how == 1 ? free : used) && x != (was & OSTORE_PLACE_PAGE)
-                && (bytes == 8 || x / BLOCK != (twin & OSTORE_PLACE_PAGE) / BLOCK)
-                && (how == 1 || memcmp(dmain.mem + x * PAGE, child, PAGE) != 0))
-            {
-                q = x;
-            }
-        }
-        if (q == DEV_PAGES) { /* none such yet: a bit of the place */
-            at[8 * c] ^= 1;
-        } else {
-            if (how == 1) {
-                memcpy(broken2, child, PAGE);
-                extra_page = q;
-            }
-            was = (was & ~OSTORE_PLACE_PAGE) | q;
-            memcpy(at + 8 * c, &was, 8);
-        }
-    } else {
-        uint32_t c = bytes == 16 ? (uint32_t)below(2) : 0;
-        at[8 * c + below(6)] ^= (uint8_t)(1u << below(8)); /* within the device, or past it */
+    uint64_t was = 0;
+    uint64_t q = DEV_PAGES;
+    memcpy(&was, at, 8);
+    for (uint32_t t = 0; t < 100000 && how == 1 && r->level == 1 && q == DEV_PAGES; t++) {
+        uint64_t x = below(DEV_PAGES);
+        q = reach[x].kind == 0 && x > 0 ? x : DEV_PAGES;
+    }
+    if (how == 0) {
+        memset(at, 0, 8);
+    } else if (q != DEV_PAGES) {
+        memcpy(broken2, dmain.mem + (was & OSTORE_PLACE_PAGE) * PAGE, PAGE);
+        extra_page = q;
+        was = (was & ~OSTORE_PLACE_PAGE) | q;
+        memcpy(at, &was, 8);
+    } else { /* a bit, within the device or past it */
+        at[below(6)] ^= (uint8_t)(1u << below(8));
     }
     return page;
 }
@@ -1016,7 +992,7 @@ static uint64_t break_pick(uint32_t want) {
     for (uint64_t pick = below(count); reach[p].kind != want || pick-- != 0; p++) {}
     uint32_t how = (uint32_t)below(4); /* half a node's breaks are of a place */
     if (want == OSTORE_AT_NODE && how >= 2) {
-        return place_flip(p, 4);
+        return place_flip(p, 3);
     }
     memcpy(broken, dmain.mem + p * PAGE, PAGE);
     if (how == 0) {
@@ -1041,10 +1017,6 @@ static void break_open(uint64_t p, int pages) {
         over[extra_page] = broken2;
         over_list[over_n++] = (uint32_t)extra_page;
     }
-    for (uint64_t i = 0; whole_to != DEV_PAGES && i < BLOCK; i++) {
-        over[whole_to + i] = dmain.mem + (whole_from + i) * PAGE;
-        over_list[over_n++] = (uint32_t)(whole_to + i);
-    }
     reports_allowed = 1;
     reports_n = 0;
     check(ostore_open(&vst, &dview, DEV_PAGES) == 0, "a store with a broken page opens");
@@ -1061,7 +1033,6 @@ static void break_open(uint64_t p, int pages) {
 static void break_done(void) {
     reports_allowed = 0;
     extra_page = DEV_PAGES;
-    whole_to = DEV_PAGES;
     view_clear();
     stat_breaks++;
 }
@@ -1087,114 +1058,70 @@ static void op_break(void) {
     break_open(p, want == OSTORE_AT_PAGE);
     compare(&vst, &live, 0);
     if (want == OSTORE_AT_NODE || want == OSTORE_AT_PAGE) {
-        reads_after_break(&reach[p]);
+        reads_after_break(&reach[p], 0);
     }
     break_done();
 }
 
-/* The first copy of a level-1 node of an object with a place moved to a
- * page in use by something else: the copy decodes and hashes right, and a
- * block's load, which reads that copy alone, must find the page at the
- * second copy's place. */
-static void op_break_load(void) {
+/* A node of an object broken in both its copies, a place in each: the
+ * node is lost, the case the check gives up knowingly when the two breaks
+ * are at different children, where a reader that pieced the copies
+ * together could have read it. Every block under it fails by name in the
+ * object that reached it first and may in its relatives; every other
+ * block reads, both copies of the node are reported, and nothing else. */
+static void op_break_both(void) {
     if (st.changed) {
         op_flush(0);
     }
-    phase = "break a load";
+    phase = "break both copies";
     check(ostore_verify(&st, reach, 0) == 0, "the store verifies before a break");
     uint64_t count = 0;
     for (uint64_t p = 0; p < DEV_PAGES; p++) {
         const struct ostore_reach* r = &reach[p];
-        count += r->kind == OSTORE_AT_NODE && r->level == 1 && r->record >= 2 && r->copy == 0;
+        count += r->kind == OSTORE_AT_NODE && r->record >= 2 && r->copy == 0
+              && thing_start(reach, p) == p;
     }
     if (count == 0) {
         return;
     }
-    uint64_t p = 0;
-    for (uint64_t pick = below(count);; p++) {
-        const struct ostore_reach* r = &reach[p];
-        if (r->kind == OSTORE_AT_NODE && r->level == 1 && r->record >= 2 && r->copy == 0
-            && pick-- == 0)
+    uint64_t at[2] = { 0, DEV_PAGES };
+    for (uint64_t pick = below(count);; at[0]++) {
+        const struct ostore_reach* r = &reach[at[0]];
+        if (r->kind == OSTORE_AT_NODE && r->record >= 2 && r->copy == 0
+            && thing_start(reach, at[0]) == at[0] && pick-- == 0)
         {
             break;
         }
     }
-    const struct ostore_reach at = reach[thing_start(reach, p)];
-    p = place_flip(p, 2);
-    break_open(p, 0);
-    compare(&vst, &live, 0);
-    reads_after_break(&at);
-    break_done();
-}
-
-/* The byte offset in a level-2 node's copy at start of the first place of
- * a child that is a block written whole, from a random child on: 0 for
- * none. */
-static uint64_t whole_child(uint64_t start) {
-    const uint8_t* node = dmain.mem + start * PAGE;
-    int            dense = start + 1 < DEV_PAGES && thing_start(reach, start + 1) == start
-                        && reach[start + 1].kind == OSTORE_AT_NODE;
-    uint32_t       n = dense ? BLOCK : PAGE / 56;
-    uint32_t       k0 = (uint32_t)below(n);
-    for (uint32_t t = 0; t < n; t++) {
-        uint64_t off = dense ? (uint64_t)BLOCK * HASH + 8 * (uint64_t)((k0 + t) % n)
-                             : (uint64_t)((k0 + t) % n) * 56 + 8;
-        uint64_t place = 0;
-        memcpy(&place, node + off, 8);
-        if (place >> 60 == OSTORE_FORM_WHOLE) {
-            return off;
-        }
-    }
-    return 0;
-}
-
-/* A block written whole moved, in one copy of the level-2 node above it,
- * to a wholly free extent the view gives the same 512 pages: the copy
- * decodes and hashes right and every place it names holds what it says,
- * so that only the rule that a place is on pages in use, tested a word at
- * a time over a whole block, refuses it. Every block reads. */
-static void op_break_whole(void) {
-    if (st.changed) {
-        op_flush(0);
-    }
-    phase = "break a whole block";
-    check(ostore_verify(&st, reach, 0) == 0, "the store verifies before a break");
-    uint64_t start = DEV_PAGES;
-    uint64_t off = 0;
-    uint64_t p0 = below(DEV_PAGES);
-    for (uint64_t k = 0; k < DEV_PAGES && off == 0; k++) {
-        uint64_t                   p = (p0 + k) % DEV_PAGES;
-        const struct ostore_reach* r = &reach[p];
-        if (r->kind == OSTORE_AT_NODE && r->level == 2 && r->record >= 2
-            && thing_start(reach, p) == p)
+    const struct ostore_reach a = reach[at[0]];
+    for (uint64_t q = 0; q < DEV_PAGES && at[1] == DEV_PAGES; q++) {
+        const struct ostore_reach* r = &reach[q];
+        if (r->kind == OSTORE_AT_NODE && r->record == a.record && r->level == a.level
+            && r->pos == a.pos && r->copy == 1 && thing_start(reach, q) == q)
         {
-            off = whole_child(p);
-            start = p;
+            at[1] = q;
         }
     }
-    uint64_t to = DEV_PAGES;
-    for (uint64_t e = 1; e < DEV_PAGES / BLOCK && to == DEV_PAGES && off != 0; e++) {
-        uint64_t i = 0;
-        while (i < BLOCK && reach[e * BLOCK + i].kind == 0) {
-            i++;
-        }
-        to = i == BLOCK ? e * BLOCK : DEV_PAGES;
-    }
-    if (off == 0 || to == DEV_PAGES) {
-        return;
-    }
-    uint64_t page = start + off / PAGE;
-    uint64_t place = 0;
-    memcpy(broken, dmain.mem + page * PAGE, PAGE);
-    memcpy(&place, broken + off % PAGE, 8);
-    whole_from = place & OSTORE_PLACE_PAGE;
-    whole_to = to;
-    place = (place & ~OSTORE_PLACE_PAGE) | to;
-    memcpy(broken + off % PAGE, &place, 8);
-    const struct ostore_reach at = reach[start];
-    break_open(page, 0);
+    check(at[1] != DEV_PAGES, "a node's second copy");
+    uint64_t b0 = place_flip(at[0], 2 * (uint32_t)below(2));
+    memcpy(broken2, broken, PAGE);
+    uint64_t b1 = place_flip(at[1], 2 * (uint32_t)below(2));
+    view_clear();
+    over[b0] = broken2;
+    over[b1] = broken;
+    over_list[over_n++] = (uint32_t)b0;
+    over_list[over_n++] = (uint32_t)b1;
+    reports_allowed = 1;
+    reports_n = 0;
+    check(ostore_open(&vst, &dview, DEV_PAGES) == 0, "a store with a node lost opens");
     compare(&vst, &live, 0);
-    reads_after_break(&at);
+    reads_after_break(&a, 1);
+    int named[2] = { 0, 0 };
+    for (uint32_t r = 0; r < reports_n && r < REPORTS_MAX; r++) {
+        check(report_place[r] == at[0] || report_place[r] == at[1], "a report names a lost copy");
+        named[report_place[r] == at[1]] = 1;
+    }
+    check(named[0] && named[1], "both copies of the lost node reported");
     break_done();
 }
 
@@ -1258,8 +1185,7 @@ static void run_seed(uint64_t seed) {
     }
     op_flush(0);
     for (uint32_t b = 0; b < 8; b++) {
-        op_break_load();
-        op_break_whole();
+        op_break_both();
     }
     op_reopen();
 }
@@ -1467,11 +1393,12 @@ static void family(void) {
 }
 
 /* An object of 80 blocks with a page in each, so that the level-2 node
- * above them is dense with two places a child, which the random phase's
- * objects of three blocks never make; a clone of it written at its even
- * blocks, the original then at its first ten; flushed, opened again,
+ * above them is dense, two places and a check a child, which the random
+ * phase's objects of three blocks never make; a clone of it written at its
+ * even blocks, the original then at its first ten; flushed, opened again,
  * verified, read back; then every page of the dense nodes broken in turn,
- * each survived and reported, every block still read. */
+ * each survived and reported, every block still read; then the original's
+ * dense node broken in both copies, at a different child in each. */
 #define DENSE_BLOCKS 80
 
 static int dense_second; /* the original's first ten blocks written the second time */
@@ -1487,8 +1414,9 @@ static uint64_t dense_seed(uint64_t rec, uint64_t page, uint64_t block) {
     return (from << 40 | block) * 2 + 1;
 }
 
-static void dense_check(struct ostore* s) {
-    for (uint64_t rec = 2; rec <= 3; rec++) {
+/* The dense objects' blocks read back, from record from to the clone. */
+static void dense_check(struct ostore* s, uint64_t from) {
+    for (uint64_t rec = from; rec <= 3; rec++) {
         for (uint64_t b = 0; b < DENSE_BLOCKS; b++) {
             check(
                 ostore_block_read(s, rec, b, readbuf, &nodes[0]) == 0,
@@ -1531,8 +1459,6 @@ static void dense_write(uint64_t rec, uint64_t from, uint64_t to, uint64_t step)
 
 static uint64_t dense_gen;
 
-static void dense_place2(uint64_t start, uint32_t way);
-
 /* A cut of the dense objects' flush: the objects whole, or none. */
 static void dense_view(uint32_t k, int drops) {
     int sb = view_build(k, drops);
@@ -1542,13 +1468,57 @@ static void dense_view(uint32_t k, int drops) {
     check(vst.flushed == (sb ? dense_gen : 1), "the dense cut's generation");
     check(ostore_verify(&vst, vreach, 0) == 0, "the dense objects cut off after a write verify");
     if (sb) {
-        dense_check(&vst);
+        dense_check(&vst, 2);
     } else {
         check(ostore_record(&vst, 2) == NULL, "no object before the dense objects' flush");
     }
     view_clear();
     stat_cuts++;
     stat_drops += drops;
+}
+
+/* The original's level-2 node broken in both copies, child 0's first
+ * place in the first and child 1's in the second: each copy fails its
+ * check, so the node is lost though the two together hold every byte of
+ * it. Every block of the original fails by name, both copies of the node
+ * are reported and nothing else, and the clone's blocks, under a level-2
+ * node of its own, read. */
+static void dense_lost(void) {
+    uint64_t at[2] = { DEV_PAGES, DEV_PAGES };
+    for (uint64_t q = 0; q < DEV_PAGES; q++) {
+        const struct ostore_reach* r = &reach[q];
+        if (r->kind == OSTORE_AT_NODE && r->level == 2 && r->record == 2
+            && thing_start(reach, q) == q)
+        {
+            at[r->copy] = q;
+        }
+    }
+    check(at[0] != DEV_PAGES && at[1] != DEV_PAGES, "the original's dense node, both copies");
+    view_clear();
+    for (uint32_t c = 0; c < 2; c++) {
+        uint64_t page = at[c] + (uint64_t)BLOCK * HASH / PAGE; /* the first places */
+        uint8_t* buf = c == 0 ? broken : broken2;
+        memcpy(buf, dmain.mem + page * PAGE, PAGE);
+        buf[8 * c] ^= 1;
+        over[page] = buf;
+        over_list[over_n++] = (uint32_t)page;
+    }
+    reports_allowed = 1;
+    reports_n = 0;
+    check(ostore_open(&vst, &dview, DEV_PAGES) == 0, "the dense objects with a node lost open");
+    for (uint64_t b = 0; b < DENSE_BLOCKS; b++) {
+        check(
+            ostore_block_read(&vst, 2, b, readbuf, &nodes[0]) == OSTORE_E_IO,
+            "a block under the lost node fails");
+    }
+    dense_check(&vst, 3);
+    int named[2] = { 0, 0 };
+    for (uint32_t r = 0; r < reports_n && r < REPORTS_MAX; r++) {
+        check(report_place[r] == at[0] || report_place[r] == at[1], "a report names a lost copy");
+        named[report_place[r] == at[1]] = 1;
+    }
+    check(named[0] && named[1], "both copies of the lost node reported");
+    break_done();
 }
 
 static void dense(void) {
@@ -1570,12 +1540,12 @@ static void dense(void) {
     journal_reset();
     check(ostore_open(&st, &dmain, DEV_PAGES) == 0, "the dense objects open");
     check(ostore_verify(&st, reach, 1) == 0, "the dense objects verify");
-    dense_check(&st);
+    dense_check(&st, 2);
     uint64_t dense_pages = 0;
     for (uint64_t p = 0; p < DEV_PAGES; p++) {
         dense_pages += reach[p].kind == OSTORE_AT_NODE && reach[p].level == 2;
     }
-    check(dense_pages >= 4 * 6, "the level-2 nodes dense, six pages a copy");
+    check(dense_pages >= 4 * OSTORE_NODE_PAGES, "the level-2 nodes dense, seven pages a copy");
     /* Every page of every copy once, by a bit or by random bytes, and each
      * copy once more by a child's place, its first or its second. */
     uint64_t p = 0;
@@ -1596,75 +1566,11 @@ static void dense(void) {
                 }
             }
             break_open(at, 0);
-            dense_check(&vst);
+            dense_check(&vst, 2);
             break_done();
         }
     }
-    for (uint64_t q = 0; q < DEV_PAGES; q++) {
-        if (reach[q].kind == OSTORE_AT_NODE && reach[q].level == 2 && thing_start(reach, q) == q) {
-            for (uint32_t way = 0; way < 4; way++) {
-                dense_place2(q, way);
-            }
-        }
-    }
-}
-
-/* A dense node copy at start with a stored child's second place broken
- * so that ptr_ok refuses the copy, each way by one of its checks of a
- * second place: 0, a page of the free-space area at the device's end, in
- * use, in another extent and given the child's bytes, which only the range
- * of places refuses; 1, a free page in another extent given the child's
- * bytes, which only in_use refuses; 2, the first place itself, which only
- * the rule that a node's copies lie in two extents refuses; 3, its own
- * page as a block written whole, which the form refuses: without it,
- * node_resolve would read a whole block of 512 pages at that place to
- * judge the copy, which here runs past the device and ends the run, so
- * the form is what keeps every read at a second place to the size of the
- * first's. Survived and reported, every block read. */
-static void dense_place2(uint64_t start, uint32_t way) {
-    const uint8_t* node = dmain.mem + start * PAGE;
-    uint32_t       i = 0;
-    while (i < BLOCK && memcmp(node + (uint64_t)i * HASH, zero_hash[1], HASH) == 0) {
-        i++;
-    }
-    check(i < BLOCK, "a stored child of a dense node");
-    uint64_t off = (uint64_t)BLOCK * HASH + (uint64_t)BLOCK * 8 + 8 * (uint64_t)i;
-    uint64_t first = 0;
-    uint64_t second = 0;
-    memcpy(&first, node + off - (uint64_t)BLOCK * 8, 8);
-    memcpy(&second, node + off, 8);
-    check(second >> 60 == OSTORE_FORM_SPARSE1, "a level-1 node of one page under the dense node");
-    uint64_t page = start + off / PAGE;
-    memcpy(broken, dmain.mem + page * PAGE, PAGE);
-    if (way == 2) {
-        second = first;
-    } else if (way == 3) {
-        second = (second & OSTORE_PLACE_PAGE) | (uint64_t)OSTORE_FORM_WHOLE << 60;
-    } else {
-        /* way 0 a page of the free-space area's second copy, at the end,
-         * in use and outside what places name; way 1 a free page */
-        uint64_t e = (first & OSTORE_PLACE_PAGE) / BLOCK;
-        uint32_t kind = way == 0 ? OSTORE_AT_FIXED : 0;
-        uint64_t q = DEV_PAGES;
-        for (uint64_t x = DEV_PAGES / 2; x < DEV_PAGES && q == DEV_PAGES; x++) {
-            if (reach[x].kind == kind && x / BLOCK != e) {
-                q = x;
-            }
-        }
-        for (uint64_t x = 1; x < DEV_PAGES && q == DEV_PAGES && way == 1; x++) {
-            if (reach[x].kind == 0 && x / BLOCK != e) {
-                q = x;
-            }
-        }
-        check(q != DEV_PAGES, "a page in another extent to move a place to");
-        memcpy(broken2, dmain.mem + (second & OSTORE_PLACE_PAGE) * PAGE, PAGE);
-        extra_page = q;
-        second = (second & ~OSTORE_PLACE_PAGE) | q;
-    }
-    memcpy(broken + off % PAGE, &second, 8);
-    break_open(page, 0);
-    dense_check(&vst);
-    break_done();
+    dense_lost();
 }
 
 /* Objects of every height, written at their far ends; a grow of one
