@@ -95,16 +95,17 @@ int store_tx_room(uint32_t new_entries, uint32_t revisions);
 /* A new revision of block index of a space, from src (SYS_BLOCK_SIZE bytes):
  * a delta against m, its manifest as loaded, when STORE_DELTA_MAX pages or
  * fewer differ from it, else whole; m refilled with the new revision's.
- * NULL for a block the caller never loaded, whose revision is whole. The
- * pages that differ are found against shadow, the block's bytes as m
- * describes them (docs/revisions.md 3), or by hashing every page when it
- * is NULL. held, when not NULL, has a bit per page (bit i % 64 of word
- * i / 64) set where src or shadow may hold other than zeros; a page
- * without it is zero in both and neither is read there, which on memory
- * the host backs a page at a time spares a fault for each page it has
- * none for. The revision is written to a free extent, hashed by the page,
- * its entry moved on, in the transaction being built (opened by the first
- * write). 0, or SYS_E_FULL. */
+ * NULL for a block the caller never loaded, whose revision is whole, and
+ * then shadow and held are NULL too. The pages that differ are found
+ * against shadow, the block's bytes as m describes them
+ * (docs/revisions.md 3), or by hashing every page when it is NULL. held,
+ * when not NULL, has a bit per page (bit i % 64 of word i / 64) set where
+ * src or shadow may hold other than zeros; a page without it is zero in
+ * both and neither is read there, which on memory the host backs a page
+ * at a time spares a fault for each page it has none for. The revision is
+ * written to a free extent, hashed by the page, its entry moved on, in
+ * the transaction being built (opened by the first write). 0, or
+ * SYS_E_FULL. */
 int64_t store_tx_write(
     uint32_t               space,
     uint32_t               index,

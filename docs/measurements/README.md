@@ -98,6 +98,7 @@ is over boots. The entry has the method and the spread.
 | **The key-value store, the tree and the sync** | | | |
 | a small object in the block pool, of the host's memory: a heap of one block, a heap and a small table | 4 KiB, 20 KiB | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
 | a put in a transaction of 10,000, block 0's pages touched first; `kv_get` | 953 to 959 ns; 208 to 250 ns | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
+| a transaction of one put and `kv_commit`, in block 0 | 19.0 to 20.3 µs | 2026-11-13 | [whole-revision-zero-pages](whole-revision-zero-pages.md) |
 | `cell_space_open` and `cell_kv_open` of a store of 84 blocks | 1 ms | 2026-11-12 | [demand-loading](demand-loading.md) |
 | a transaction of one put and `kv_commit`, in block 0 | 24.7 to 25.7 µs | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
 | the first such transaction after a `cell_commit`, its pages faulted again and the shadow taken | 1.08 to 1.33 ms | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |

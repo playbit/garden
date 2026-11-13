@@ -3,6 +3,8 @@
  * format (version 2), docs/m2.md 2 and 3 and docs/revisions.md the reasons. */
 #include "sv/store.h"
 
+#include <stdbool.h>
+
 #include "cell/sys.h"
 #include "sv/linux.h"
 #include "sv/mem.h"
@@ -179,6 +181,9 @@ static union { /* a delta extent's image: slot 0 as the head's struct, the rest 
     struct manifest_head head;
     uint8_t              bytes[SYS_BLOCK_SIZE];
 } delta_buf;
+/* Zeros, never written: a whole revision's zero pages. Not const, so that
+ * it is in .bss and not 2 MiB of sv's image. */
+static uint8_t zero_block[SYS_BLOCK_SIZE];
 
 static void require_store(void) {
     if (fd < 0) {
@@ -1050,6 +1055,12 @@ static void entry_retire(struct block_entry* b) {
 
 /* ---- Deltas (docs/revisions.md 3) ------------------------------------ */
 
+/* Whether held (store_tx_write) has no bit for page i: zero in src and in
+ * the shadow, and read in neither. */
+static bool page_unheld(const uint64_t* held, uint32_t i) {
+    return held != NULL && ((held[i / 64] >> (i % 64)) & 1) == 0;
+}
+
 /* Every page hashed and set against the manifest, the parent's: the zero
  * page, which a whole revision stored at its slot and a delta leaves
  * unlocated (decision 5); the same page as the parent's; or its own. A
@@ -1059,7 +1070,7 @@ static uint32_t tx_classify(
     const uint8_t* src, const struct store_manifest* m, const uint64_t* held) {
     uint32_t own = 0;
     for (uint32_t i = 0; i < STORE_PAGES; i++) {
-        if (held != NULL && ((held[i / 64] >> (i % 64)) & 1) == 0) {
+        if (page_unheld(held, i)) {
             memcpy(new_hash[i], zero_hash, SHA256_SIZE);
             page_state[i] = PAGE_ZERO;
             continue;
@@ -1101,8 +1112,7 @@ static uint32_t tx_classify_shadow(
     uint32_t own = 0;
     for (uint32_t i = 0; i < STORE_PAGES; i++) {
         uint64_t off = (uint64_t)i * SYS_PAGE_SIZE;
-        int      unheld = held != NULL && ((held[i / 64] >> (i % 64)) & 1) == 0;
-        if (unheld || !page_differs(src + off, shadow + off)) {
+        if (page_unheld(held, i) || !page_differs(src + off, shadow + off)) {
             memcpy(new_hash[i], m->hash[i], SHA256_SIZE);
             page_state[i] = memcmp(m->hash[i], zero_hash, SHA256_SIZE) == 0 ? PAGE_ZERO : PAGE_SAME;
             continue;
@@ -1285,9 +1295,14 @@ static struct block_entry* tx_entry(uint32_t space, uint32_t index) {
 }
 
 /* A whole revision: every page in extent e at its slot, its manifest
- * implied, from new_hash when the classification hashed the pages. */
+ * implied, from new_hash when the classification hashed the pages. A page
+ * held has no bit for is written from zero_block and not read in src, as
+ * store_tx_write promises: a read there would map the host's zero page
+ * under src, and a cell's next store to the page would have the host copy
+ * it, an invalidation every VM hears and a second stage-2 fault
+ * (docs/measurements/whole-revision-zero-pages.md). */
 static void tx_write_whole(
-    uint32_t e, const uint8_t* src, struct store_manifest* m, uint8_t* hash) {
+    uint32_t e, const uint8_t* src, const uint64_t* held, struct store_manifest* m, uint8_t* hash) {
     if (m == &tx_manifest) {
         pages_hash(src, m, hash);
     } else {
@@ -1297,7 +1312,15 @@ static void tx_write_whole(
     for (uint32_t i = 0; i < STORE_PAGES; i++) {
         m->loc[i] = e << 16 | i;
     }
-    write_at(extent_offset(e), src, SYS_BLOCK_SIZE);
+    uint32_t j = 0;
+    for (uint32_t i = 0; i < STORE_PAGES; i = j) { /* a write per run of pages unheld or not */
+        bool zero = page_unheld(held, i);
+        for (j = i + 1; j < STORE_PAGES && page_unheld(held, j) == zero; j++) {}
+        write_at(
+            extent_offset(e) + (uint64_t)i * SYS_PAGE_SIZE,
+            zero ? zero_block : src + (uint64_t)i * SYS_PAGE_SIZE,
+            (uint64_t)(j - i) * SYS_PAGE_SIZE);
+    }
     st_whole++;
 }
 
@@ -1341,8 +1364,8 @@ int64_t store_tx_write(
         manifest_check(m, b);
         own = shadow != NULL ? tx_classify_shadow(src, shadow, m, held) : tx_classify(src, m, held);
         delta = own <= STORE_DELTA_MAX;
-    } else if (shadow != NULL) {
-        sv_die("store: a shadow of a block the caller never loaded");
+    } else if (shadow != NULL || held != NULL) { /* pages_hash reads every page */
+        sv_die("store: a shadow or held pages of a block the caller never loaded");
     } else {
         m = &tx_manifest; /* a block the caller never loaded: its manifest kept here */
         tx_unloaded++;
@@ -1354,7 +1377,7 @@ int64_t store_tx_write(
         write_at(extent_offset((uint32_t)e), delta_buf.bytes, bytes);
         st_deltas++;
     } else {
-        tx_write_whole((uint32_t)e, src, m, hash);
+        tx_write_whole((uint32_t)e, src, held, m, hash);
         own = STORE_PAGES;
     }
     entry_retire(b);
