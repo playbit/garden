@@ -842,22 +842,17 @@ anywhere: no packages, no init system, no shell inside the image.
   (docs/measurements/m7-a2-wgpu.md). The `gpu` cell's line at a stream's
   end says how long `vzrun`'s next frame for the stream came after a
   frame of the client's went onto the ring, on average over the stream.
-  `dawntest=surface` on `vzrun`'s line, in a boot by hand, runs its
-  self-test before the VM starts: Dawn's wire server driven through
-  bytes by Dawn's own client, frames of a gradient drawn on a surface
-  through the calls a stream's server is given and a row of it read
-  back and checked, with the times; `dawntrace=<file>` writes the
-  client's bytes, the reference the library's surface calls will be
-  checked against and the source of `tests/gpugradient`'s recorded
-  bytes. With `display=1`
+  With `display=1`
   beside `gpu=<cell>` the window has a WebGPU surface (docs/m7.md 6),
   which the first stream that asks is given: `./run.sh display=1 gpu=0
-  _build/apps/gpu.bin _build/tests/gpugradient.bin` has a cell draw a
-  moving gradient on it for 1,200 frames, one at every tick of the
-  screen that says a drawable is there, from bytes recorded from that
-  self-test, and prints the frames a second, the ticks that went by
-  without a frame and those that said no drawable, and `vzrun` how
-  many of the frames were drawn on a drawable
+  _build/apps/gpu.bin _build/tests/gpugradient.g.bin` has
+  `tests.gpugradient` draw a moving gradient on it through `wgpu`'s
+  surface calls for 1,200 frames, one at every tick of the screen that
+  says a drawable is there (`wgpu.runsurface`, `wgpu.tick`,
+  `wgpu.surface.configure`, `getcurrenttexture` and `present`), and
+  print the frames a second, the ticks that went by without a frame
+  and those that said no drawable, an error of the device's failing
+  it, and `vzrun` how many of the frames were drawn on a drawable
   and how many found none, and how long they took from Dawn's present
   to the glass; without `display=` it says that there is no surface.
   The surface is the window's size in the screen's pixels: resize the

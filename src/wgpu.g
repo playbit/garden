@@ -20,6 +20,16 @@
 -- returned at once, Dawn's uncaptured error, and its loss, the program
 -- reads on a channel of the connection, g.events (Event).
 --
+-- A program that draws in the window runs inside runsurface instead,
+-- which asks for the window's surface as it opens the stream and gives
+-- the block the surface beside the connection: wgpu.surface configures
+-- it, gives the frame's texture and presents it. When to draw is not
+-- WebGPU's, and is the window's here (docs/m7.md 6): tick waits for the
+-- screen's next tick, which says whether a drawable is there for the
+-- frame, wake for the display to wake from its sleep, and g.window says
+-- what the surface is as vzrun last said it, its size and whether the
+-- display sleeps.
+--
 -- The layouts are those of Dawn at chromium/7895, GPU_DAWN in cell/gpu.h,
 -- from the package's generated WireCmd_autogen.cpp: a command is its
 -- Transfer struct, then what the struct points at, each piece padded to
@@ -28,7 +38,7 @@
 -- WireCmd. A rec here is a Transfer struct, field for field, with C's
 -- padding written as fields and left 0. The gpu cell says which Dawn it
 -- serves, and run refuses another. The bytes were checked against Dawn's
--- own client doing the same job (vzrun's dawntrace=, docs/m7.md 5).
+-- own client doing the same job (docs/m7.md 5 says how).
 --
 -- Ids: a type of object's ids start at 1 and grow by one, which is what
 -- Dawn's server takes; none is used twice here, so every generation is 0.
@@ -53,6 +63,13 @@
 -- given returns is printed then. The library reads the gpu cell's frames
 -- only while it waits, for an answer or for room in its queue, so what
 -- the server says after the last such wait is never read.
+--
+-- window is the program's too, and changes as the calls that wait read
+-- what vzrun says of the surface (Window). surfacedevice is the device
+-- the surface was last configured with, which the frame's texture names;
+-- lasttick the tick that came last, ticked once it has, asked while a
+-- tick asked for has not, and stale when the surface was configured
+-- since that tick was asked for.
 type Gpu = rec
   tx wchan Note,
   rx rchan Note,
@@ -82,14 +99,32 @@ type Gpu = rec
   chunkfuture u64,
   chunkstatus u32,
   chunkdata int,
-  chunkdatalen int;
+  chunkdatalen int,
+  window Window,
+  surfacedevice u32,
+  lasttick Tick,
+  ticked bool,
+  asked bool,
+  stale bool;
 
 -- Connects to the gpu cell, whose Channel is this cell's boot capability,
 -- opens the stream and runs body with the connection, then sends what the
 -- batch still holds: a body that ends the cell with exit sends none of
 -- it. The program's own boot endpoint is this one: a program that runs
 -- this has no other.
-fn run body (fn ref Gpu) = {
+fn run body (fn ref Gpu) = connect false { g => body g; };
+
+-- run, with the window's surface: the stream is opened asking for it, and
+-- body is given it beside the connection, or None when there is no
+-- window or another stream has the surface, which one stream has at a
+-- time (docs/m7.md 6). g.window says what it is.
+fn runsurface body (fn ref Gpu, opt Surface) = connect true { g =>
+  body g (if g.window.width == 0 then None else Some Surface { SURFACE });
+};
+
+-- What run and runsurface do, the stream opened with the surface's id
+-- when surface is true.
+fn connect surface bool, body (fn ref Gpu) = {
   let tx, rx = endpoint Note;
   if !send tx Note { kind = NOTE_QUEUE } then fail "the GPU's cell closed this cell's Channel: it refused the client, or there is none (run beside apps/gpu, with gpu=<its cell>)";
   let q = try recv rx;
@@ -109,7 +144,7 @@ fn run body (fn ref Gpu) = {
   if ours.len != QUEUE || theirs.len != QUEUE then fail "queues of another size than GPU_QUEUE";
   let post, events = channel Event EVENTS;
   var g = Gpu { tx = tx, rx = rx, ours = ours, theirs = theirs, events = events, post = post, stream = q.stream };
-  frame g GPU_OPEN (encode Open { instance = INSTANCE }) "";
+  frame g GPU_OPEN (encode Open { instance = INSTANCE, surface = (if surface then SURFACE else 0) }) "";
   while !g.opened { if g.gone != 0 then gone g; if !take g "" then idle g; };
   body g;
   flush g;
@@ -117,6 +152,65 @@ fn run body (fn ref Gpu) = {
   while more {
     select { recv g.events e => { print "wgpu: unread: "; say e; }; default => { more = false; }; };
   };
+};
+
+-- The window's surface as vzrun last said it, g.window (cell/gpu.h,
+-- struct gpu_surface): its size in the screen's pixels, at which a frame
+-- is shown a pixel of it on a pixel of the screen; how many of those the
+-- screen has to a point, the Mac's unit of length; the screen's time from
+-- tick to tick; and whether the display sleeps, which it does while
+-- nothing of the window is shown. Zeros for a stream that has no
+-- surface. It changes inside the calls that wait, when the window was
+-- resized or moved to a screen of another scale and when it is hidden or
+-- shown: a program configures the surface anew at a size that is not the
+-- one it has, and draws nothing while the display sleeps.
+type Window = rec
+  width u32,
+  height u32,
+  scale u32,
+  periodns u32,
+  asleep bool;
+
+-- A tick of the screen, as tick gives it (cell/gpu.h, struct gpu_vsync):
+-- count, the screen's refreshes so far, so that two ticks say how many
+-- went by between them, and whether a drawable is there for the frame
+-- the program draws on the surface next.
+type Tick = rec count u64, drawable bool;
+
+-- Asks for the screen's next tick and waits for it, sending the batch
+-- first, as every call that waits does. A program draws a frame on the
+-- surface at a tick that says a drawable, and at one that says none
+-- draws nothing and asks again: a frame drawn then is one Dawn refuses.
+-- After a configure it asks for a tick before it draws, since one asked
+-- for before may have been said before vzrun had the configure. Without
+-- a window there is no tick, and the stream ends.
+--
+-- None when the display sleeps, or goes to sleep before the tick has
+-- come: wake waits for it to wake. A tick asked for before the sleep
+-- stays asked for and comes after the wake (cell/gpu.h, struct
+-- gpu_surface), so it is not asked for again, which could bring a second
+-- answer, said before the frame drawn at the first had taken its
+-- drawable. One that came while the display slept is not drawn at, and
+-- nor is one asked for before a configure, as after a wake with a new
+-- size: it is waited for and let go, and the next asked for.
+fn tick g ref Gpu -> opt Tick = {
+  flush g;
+  if g.window.asleep then return None;
+  if g.asked && g.stale then {
+    while !g.ticked && !g.window.asleep { if g.gone != 0 then gone g; if !take g "" then idle g; };
+    if !g.ticked then return None;
+  };
+  if !g.asked then { g.ticked = false; g.stale = false; g.asked = true; frame g GPU_VSYNC "" ""; };
+  while !g.ticked && !g.window.asleep { if g.gone != 0 then gone g; if !take g "" then idle g; };
+  if g.ticked then Some g.lasttick else None;
+};
+
+-- Returns once the display is awake, at once when it is: what a program
+-- waits for after tick said that it sleeps. g.window is then the
+-- surface's size for the wake.
+fn wake g ref Gpu = {
+  flush g;
+  while g.window.asleep { if g.gone != 0 then gone g; if !take g "" then idle g; };
 };
 
 -- What a device says unasked, as g.events gives it: an Error, Dawn's
@@ -180,6 +274,10 @@ type ComputePassEncoder = rec id u32;
 type RenderPassEncoder = rec id u32;
 type CommandBuffer = rec id u32;
 
+-- The window's surface, which runsurface gives a program: GPUCanvasContext,
+-- webgpu.h's WGPUSurface.
+type Surface = rec id u32;
+
 -- What the calls take: WebGPU's descriptors, as far as this library goes.
 
 -- GPUBufferDescriptor: size bytes, for what usage says, the BUFFER_ flags
@@ -228,8 +326,11 @@ const TEXTURE_TEXTURE_BINDING u64 = 4;
 const TEXTURE_STORAGE_BINDING u64 = 8;
 const TEXTURE_RENDER_ATTACHMENT u64 = 16;
 
--- GPUTextureFormat: the one this library has drawn into so far.
+-- GPUTextureFormat: the two this library has drawn into so far, a
+-- texture's and the surface's.
 const FORMAT_RGBA8UNORM u32 = 22;
+
+const FORMAT_BGRA8UNORM u32 = 27;
 
 -- GPUBindGroupLayoutEntry with a GPUBufferBindingLayout: binding holds a
 -- buffer of the GPUBufferBindingType buffer says, BINDING_, seen by the
@@ -323,6 +424,37 @@ type TexelCopyBufferInfo = rec
   bytesperrow u32,
   rowsperimage u32;
 
+-- GPUCanvasConfiguration, webgpu.h's WGPUSurfaceConfiguration: the
+-- surface's textures made by device, of format, width by height pixels,
+-- for what usage says, the TEXTURE_ flags added together, the zero value
+-- for TEXTURE_RENDER_ATTACHMENT; shown over what is behind the window by
+-- the WGPUCompositeAlphaMode that is ALPHA_, and at the screen's refresh
+-- by the WGPUPresentMode that is PRESENT_, the zero values for webgpu.h's
+-- Auto and Undefined, which leave both to Dawn. No view formats.
+type SurfaceConfiguration = rec
+  device Device,
+  format u32,
+  usage u64,
+  width u32,
+  height u32,
+  alphamode u32,
+  presentmode u32;
+
+-- WGPUCompositeAlphaMode: the picture opaque, or its colors already
+-- multiplied by its alpha, WebGPU's two.
+const ALPHA_OPAQUE u32 = 1;
+
+const ALPHA_PREMULTIPLIED u32 = 2;
+
+-- WGPUPresentMode: FIFO shows every frame presented, each at a refresh of
+-- the screen; IMMEDIATE shows a frame at once, torn where the screen was
+-- in the middle of a refresh.
+const PRESENT_FIFO u32 = 1;
+
+const PRESENT_FIFO_RELAXED u32 = 2;
+const PRESENT_IMMEDIATE u32 = 3;
+const PRESENT_MAILBOX u32 = 4;
+
 -- GPUErrorType: an Error's kind.
 const ERROR_VALIDATION u32 = 2;
 
@@ -384,7 +516,8 @@ const GPU_GONE u16 = 5;
 const GPU_SURFACE u16 = 6;
 
 -- cell/gpu.h, struct gpu_open: the instance's handle, which vzrun
--- injects its own under, and no surface.
+-- injects its own under, and the surface's, under which it injects the
+-- window's, 0 for none.
 type Open = rec
   instance u32,
   instancegen u32,
@@ -394,6 +527,9 @@ type Open = rec
 -- The instance's id, which every request with a future names as its
 -- event manager.
 const INSTANCE u32 = 1;
+
+-- The surface's id, which runsurface opens the stream with.
+const SURFACE u32 = 1;
 
 -- A frame into this cell's queue, its payload a and then b, the two
 -- bytes at a time as they are, and zeros to a multiple of 8: waits for
@@ -475,14 +611,40 @@ fn take g ref Gpu, into view byte -> bool = {
 -- A frame that wraps around the queue's end, put together.
 global got fix FRAME_MAX byte;
 
--- A frame of the gpu cell's, by its kind. No surface was asked for, so a
--- tick or a surface's change says nothing here.
+-- A frame of the gpu cell's, by its kind: the answers of the wire, the
+-- answer to the open, the stream's end, a tick, cell/gpu.h's struct
+-- gpu_vsync, and what the surface is now, which comes at any time once
+-- the stream has it.
 fn arrived g ref Gpu, kind u16, p view byte, into view byte = {
   if kind == GPU_WIRE then { answers g p into; return; };
-  if kind == GPU_OPEN && p.len == 20 && !g.opened then { g.opened = true; return; };
+  if kind == GPU_OPEN && p.len == 20 && !g.opened then {
+    g.window = window p;
+    g.opened = true;
+    return;
+  };
   if kind == GPU_GONE && p.len == 8 && load u32 p 0 != 0 then { g.gone = load u32 p 0; return; };
-  if kind == GPU_VSYNC || kind == GPU_SURFACE then return;
+  if kind == GPU_VSYNC && p.len == 16 then {
+    g.lasttick = Tick { load u64 p 0, load u32 p 8 % 2 == 1 };
+    g.ticked = true;
+    g.asked = false;
+    return;
+  };
+  if kind == GPU_SURFACE && p.len == 20 then {
+    let w = window p;
+    if w.width == 0 then fail "a GPU_SURFACE of no surface";
+    g.window = w;
+    return;
+  };
   fail "a frame of the GPU cell's of a kind it does not send";
+};
+
+-- cell/gpu.h, struct gpu_surface, as a Window: a width, a height and a
+-- scale that are all 0, for no surface, or none 0; the period; and the
+-- flags, of which GPU_SURFACE_ASLEEP, 1, is the one.
+fn window p view byte -> Window = {
+  let w = Window { width = load u32 p 0, height = load u32 p 4, scale = load u32 p 16, periodns = load u32 p 8, asleep = load u32 p 12 % 2 == 1 };
+  if (w.width == 0 || w.height == 0 || w.scale == 0) && (w.width != 0 || w.height != 0 || w.scale != 0) then fail "a surface of no size or no scale";
+  w;
 };
 
 -- The stream is over: vzrun or the gpu cell ended it, with the reason of
@@ -831,7 +993,8 @@ type Stage = rec
   entry Str,
   constants u64;
 
--- ComputePipelineGetBindGroupLayoutTransfer.
+-- ComputePipelineGetBindGroupLayoutTransfer and
+-- RenderPipelineGetBindGroupLayoutTransfer.
 type GetBindGroupLayout = rec
   size u64,
   cmd u32,
@@ -1119,6 +1282,28 @@ type CopyBufferDesc = rec
   buffer u32,
   pad u32;
 
+-- WGPUSurfaceConfigurationTransfer, with no view formats after it.
+type SurfaceConfigDesc = rec
+  next u32,
+  device u32,
+  format u32,
+  pad u32,
+  usage u64,
+  width u32,
+  height u32,
+  viewformats u64,
+  alphamode u32,
+  presentmode u32;
+
+-- SurfaceGetCurrentTextureTransfer: the surface, the device it was
+-- configured with and the texture's handle.
+type GetCurrentTexture = rec
+  size u64,
+  cmd u32,
+  surface u32,
+  device u32,
+  texture Handle;
+
 -- The commands' numbers, WireCmd, counted from ChunkedCommand at 0.
 const CMD_CHUNKED u32 = 0;
 
@@ -1155,6 +1340,10 @@ const CMD_RENDER_PASS_ENCODER_END u32 = 109;
 const CMD_RENDER_PASS_ENCODER_SET_BIND_GROUP u32 = 118;
 const CMD_RENDER_PASS_ENCODER_SET_PIPELINE u32 = 123;
 const CMD_RENDER_PASS_ENCODER_SET_VERTEX_BUFFER u32 = 127;
+const CMD_RENDER_PIPELINE_GET_BIND_GROUP_LAYOUT u32 = 130;
+const CMD_SURFACE_CONFIGURE u32 = 139;
+const CMD_SURFACE_GET_CURRENT_TEXTURE u32 = 140;
+const CMD_SURFACE_PRESENT u32 = 141;
 const CMD_TEXTURE_CREATE_VIEW u32 = 146;
 const CMD_UNREGISTER_OBJECT u32 = 152;
 

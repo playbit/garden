@@ -120,30 +120,6 @@ void garden_gpu_null(void);
 // there is none.
 int garden_gpu_events(void);
 
-// Makes a Dawn instance on Metal, puts a wire server over it and drives it
-// with Dawn's own wire client through two buffers: adapter and device, a
-// surface made from layer, a CAMetalLayer, and injected into the server,
-// configured by the client, four frames of a moving gradient drawn on it
-// and presented, and a row of a fifth read back and checked. Prints what
-// it did and how long it took. With trace_path, the bytes sent to the
-// server are written there, each flush after its length: the bytes of a
-// cell that draws. 0 when all of it worked; a null layer fails.
-int garden_dawn_selftest(const char* trace_path, void* layer);
-
-// Between the two files of the self-test, not for Swift: the client's half,
-// given the instance and the surface the wire reserved, the surface's size
-// in pixels and a function that turns both sides once (0 when a side
-// refused the other's bytes). 1 when it worked.
-struct WGPUInstanceImpl;
-struct WGPUSurfaceImpl;
-int garden_dawn_surface_test(
-    struct WGPUInstanceImpl* instance,
-    struct WGPUSurfaceImpl*  surface,
-    uint32_t                 width,
-    uint32_t                 height,
-    int (*pump)(void*),
-    void* ctx);
-
 #ifdef __cplusplus
 }
 #endif

@@ -166,6 +166,7 @@ fn triangle g ref wgpu.Gpu, dev wgpu.Device, queue wgpu.Queue, nothing bool, fre
   targets[0] = wgpu.ColorTargetState { wgpu.FORMAT_RGBA8UNORM, wgpu.COLOR_WRITE_ALL };
   let desc = wgpu.RenderPipelineDescriptor { plan, module, module, wgpu.TOPOLOGY_TRIANGLE_LIST };
   let pipeline = wgpu.device.createrenderpipeline g dev desc "vs" buffers[0..1] attributes[0..1] "fs" targets[0..1];
+  let same = wgpu.renderpipeline.getbindgrouplayout g pipeline 0;
   let size = wgpu.Extent3D { u32 SIDE, u32 SIDE, 1 };
   let texture = wgpu.device.createtexture g dev wgpu.TextureDescriptor { size, wgpu.FORMAT_RGBA8UNORM, wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC };
   let view = wgpu.texture.createview g texture;
@@ -212,6 +213,7 @@ fn triangle g ref wgpu.Gpu, dev wgpu.Device, queue wgpu.Queue, nothing bool, fre
   wgpu.buffer.release g vertices;
   wgpu.textureview.release g view;
   wgpu.texture.release g texture;
+  wgpu.bindgrouplayout.release g same;
   wgpu.renderpipeline.release g pipeline;
   wgpu.pipelinelayout.release g plan;
   wgpu.bindgrouplayout.release g layout;

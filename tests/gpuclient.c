@@ -4,9 +4,9 @@
  *       _build/tests/gpuclient.bin _build/tests/gpuclient.bin
  * It asks the GPU's cell for its queues, gets them with its stream
  * number, opens the stream and asks Dawn's wire server in vzrun for an
- * adapter, with the bytes Dawn's own wire client sends for that (recorded
- * with vzrun's dawntrace=, docs/m7.md decision 21): the answer has to say
- * success. Those 72 bytes are all the WebGPU this cell speaks: the
+ * adapter, with the bytes Dawn's own wire client sends for that, which
+ * src/wgpu.g's requestadapter sends too (docs/m7.md 5): the answer has to
+ * say success. Those 72 bytes are all the WebGPU this cell speaks: the
  * library, src/wgpu.g, is for programs in the language (docs/m7.md 5).
  *
  * What it does next goes by its stream number, so that three of them show

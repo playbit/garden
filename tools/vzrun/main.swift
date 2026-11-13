@@ -45,11 +45,7 @@
 // that a stream of the ring may take, a layer Dawn owns over the display's
 // (SurfaceView below; docs/m7.md 6); with wgpu=null as well, every
 // stream's adapter is Dawn's Null backend's, whatever the stream asks
-// for (dawn.cc; docs/m7.md 6). With dawntest=surface, before the VM
-// starts, vzrun drives the Dawn it links through its wire server with
-// Dawn's own client, frames drawn on a surface, and prints what that took
-// (dawn.cc; docs/m7.md 2); dawntrace=<file> writes the client's bytes
-// there. Always, a fifth port: the time port (time.swift; docs/time.md), on
+// for (dawn.cc; docs/m7.md 6). Always, a fifth port: the time port (time.swift; docs/time.md), on
 // which sv asks for the Mac's time and zone and vzrun answers, and says
 // unasked when the Mac woke or its clock or zone changed; time=host on the
 // kernel's line tells sv to use it. With pause=<seconds>, three seconds
@@ -82,7 +78,7 @@ func fail(_ message: String, status: Int32 = 1) -> Never {
 }
 
 let usage =
-    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [fullscreen=1] [agent=<socket>] [peer=<socket>] [gpu=1] [wgpu=null] [dawntest=surface] [dawntrace=<file>] [pid=<file>] [pause=<seconds>]"
+    "usage: vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus> [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1] [fullscreen=1] [agent=<socket>] [peer=<socket>] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]"
 let args = CommandLine.arguments
 if args.count < 6 || args.count > 18 {
     fail(usage)
@@ -117,8 +113,6 @@ var peerPath: String? = nil // the peer port's socket (docs/kvts.md 5)
 var peer: PortBridge? = nil
 var gpuPort: GPUPort? = nil // the GPU port and the ring's device, with gpu=1 (docs/m7.md 3)
 var wgpuNull = false // wgpu=null: every stream of the ring on Dawn's Null backend (docs/m7.md 6)
-var dawnSurface = false // dawntest=surface: Dawn's self-test before the VM starts, frames drawn on a surface (docs/m7.md 2)
-var dawnTrace: String? = nil // dawntrace=<file>: the bytes the self-test's client sends
 var pauseSeconds: Double? = nil // pause=<seconds>: the VM paused that long, three seconds in
 let timePort = TimePort() // the time port (docs/time.md)
 for arg in args.dropFirst(6) {
@@ -134,10 +128,6 @@ for arg in args.dropFirst(6) {
         gpuPort = GPUPort()
     } else if arg == "wgpu=null" {
         wgpuNull = true
-    } else if arg == "dawntest=surface" {
-        dawnSurface = true
-    } else if arg.hasPrefix("dawntrace=") {
-        dawnTrace = String(arg.dropFirst("dawntrace=".count))
     } else if arg == "background=1" {
         background = true
     } else if arg == "fullscreen=1" {
@@ -863,15 +853,6 @@ func gardenDrawableFits(_ layer: UnsafeMutableRawPointer, _ drawable: UnsafeMuta
     return fits ? 1 : 0
 }
 
-// For dawn.cc's self-test, which asks on its own thread: the layer's next
-// drawable, retained, or nil while the layer is not configured.
-@_cdecl("garden_layer_next_drawable")
-func gardenLayerNextDrawable(_ layer: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
-    let l = Unmanaged<CAMetalLayer>.fromOpaque(layer).takeUnretainedValue()
-    guard l.device != nil, let d = l.nextDrawable() else { return nil }
-    return Unmanaged<AnyObject>.passRetained(d).toOpaque()
-}
-
 final class EventView: NSView {
     let writer: Int32
     var report = [UInt8]()
@@ -1210,16 +1191,6 @@ final class Delegate: NSObject, VZVirtualMachineDelegate {
 }
 let delegate = Delegate()
 let vm = VZVirtualMachine(configuration: config)
-if dawnTrace != nil && !dawnSurface { fail("dawntrace= needs dawntest=surface") }
-if dawnSurface {
-    // Dawn's wire server driven through bytes by Dawn's own client, on Metal
-    // (tools/vzrun/dawn.cc), before the VM starts. The frames are drawn on a
-    // layer that is in no window: Dawn takes its drawables and presents
-    // them all the same.
-    let layer = CAMetalLayer()
-    let raw = Unmanaged.passUnretained(layer).toOpaque()
-    if garden_dawn_selftest(dawnTrace, raw) != 0 { fail("dawntest: Dawn's self-test failed") }
-}
 // The window's surface, when there is a window and a GPU port: the layer
 // and the view that shows it are made here, before the ring is served,
 // since Dawn speaks to the view from the ring's thread: when a stream

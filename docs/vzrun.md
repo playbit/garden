@@ -418,26 +418,9 @@ The design and the numbers are in docs/m7.md section 2.
   It is the one third-party code in the repository's programs
   (docs/project.md decision 10), and it is here because the Mac's GPU
   is: Dawn will own the Metal layer of the window.
-- **Two C++ files**, tools/vzrun/dawn.cc and dawn_selftest.cc, since
-  Dawn's wire server is a C++ class. Two, because Dawn native's C++
-  header and its wire client's define the same names. Swift imports
-  them, and gpuring.c, through tools/vzrun/bridge.h.
-- **The self-test.** `dawntest=surface` runs, before the VM starts,
-  Dawn's wire server over a native instance on Metal, driven through
-  bytes by Dawn's own wire client: an adapter and a device, a surface
-  made of a `CAMetalLayer` that is in no window, injected into the
-  server and configured by the client, four frames of a moving gradient
-  drawn and presented, and a row of a fifth read back and compared with
-  the shader's arithmetic. An error the device reports fails the test.
-  The server makes no spontaneous callbacks: Dawn completes its events
-  when the test asks it to, and everything runs on one thread.
-  `dawntrace=<file>` writes the client's bytes, each flush after its
-  length. It needs `dawntest=surface`, and a file that cannot be
-  written fails the test. The app language's `wgpu` (src/wgpu.g) does
-  the rest of a client's work itself, and the self-test stays for what
-  it does not do yet: its trace is the reference the library's calls
-  of the surface will be checked against (docs/m7.md decision 21), and
-  where `tests/gpugradient`'s bytes are from.
+- **One C++ file**, tools/vzrun/dawn.cc, since Dawn's wire server is a
+  C++ class. Swift imports it, and gpuring.c, through
+  tools/vzrun/bridge.h.
 - **The streams' servers.** A wire server per open stream of the ring
   (section 7), over one native instance that is made when the first
   stream opens, on whatever backend the client's adapter request names;
@@ -525,10 +508,7 @@ The design and the numbers are in docs/m7.md section 2.
   tick's telling makes as well; a drawable that waits is taken by the
   ring's thread alone, and one handed over while it waits is released.
   A frame asked for with no drawable there gets none, and nothing on
-  the ring's thread waits for the screen. The self-test goes the same
-  way, through the same four calls: it asks its layer for a drawable
-  before each turn and hands that over, and it fails when a frame found
-  none.
+  the ring's thread waits for the screen.
 - **What it says.** At a surface stream's end `vzrun` prints how many
   frames were drawn and how many were asked for with no drawable
   there, and how long the frames took from Dawn's present to the
