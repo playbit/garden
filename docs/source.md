@@ -1,18 +1,19 @@
 # The source graph, and a Garden that runs its own source
 
-Status: specification; steps S1 to S3, L1 and L2 of its plan are built: init
+Status: specification; steps S1 to S3 and L1 to L3 of its plan are built: init
 (section 8, but for the root function in the language), the image cache
 with start by hash, the boot space, restart and the way back
 (section 9, with a root that is an `sv`, an init and a line of hashes
 until the root is a function), namespaces and files (section 2, but
 for the `image` kind; docs/lang.md 2, "Namespaces and files", states
 what is built), the two hashes (section 3, but for the programs a
-program starts; docs/lang.md 2, "The two hashes"), and of section 6,
-on a directory, the check, `lang check src` (docs/lang.md 2, "The
-tree's check"), and `list`, `show` and `find` (docs/lang.md 2,
-"Reading": by the tree's names alone, so no session and no commit, and
-`list` without the text hashes), and the full name with its `@` as the
-language's (section 2; L3a). Nothing else is. It replaces
+program starts; docs/lang.md 2, "The two hashes"), the full name with
+its `@` as the language's (section 2; L3a), and the graph on the Mac
+(sections 4, 6 and 7 but a merge, `apps` and `build`; docs/lang.md 2,
+"The source graph", states what is built, and docs/store.md, "The
+source graph", holds its bytes), whose check, `list`, `show` and `find`
+also read a directory (docs/lang.md 2, "The tree's check" and
+"Reading"). Nothing else is. It replaces
 [docs/lang.md](lang.md) section 6 and step A10 of
 [docs/lang_plan.md](lang_plan.md), brings forward half of the "toolchain
 cell" of [docs/project.md](project.md) section 6, and moved out of `sv`
@@ -373,91 +374,8 @@ Garden's without knowing what it is.
 
 ### The bytes
 
-These move to docs/store.md with the code that writes them (L3c). All
-integers are little-endian, as there.
-
-Root 0, the tree:
-
-| key | value |
-|---|---|
-| `0x6F` (`o`) and an object's hash, 33 bytes | the object: a kind byte and its bytes. The hash is SHA-256 of the value, unkeyed, so that two Gardens name one object alike whatever their trees' hash keys are |
-| `0x72` (`r`), the writing Garden's replica id as 8 bytes, big-endian, and a ref's name | a commit's hash, 32 bytes |
-
-Root 1, a plain map:
-
-| key | value |
-|---|---|
-| `0x73` (`s`) and a session's name | the session entry below |
-
-An object is read by its hash and hashed when read: one that is not its
-key's is refused, with the operation.
-
-**A definition**, kind 1: its full form, as `lang full` prints it, the
-comment lines with it and the line feed at its end. So the object's
-hash is the definition's text hash (section 3).
-
-**A namespace**, kind 2:
-
-| offset | size | field | contents |
-|---|---|---|---|
-| 0 | 4 | comment | the bytes of the namespace's comment, 0 for none |
-| 4 | 4 | entries | its definitions and free comments, 0 to 4,096 |
-| 8 | 4 | children | its child namespaces and images |
-| 12 | 4 | | zero |
-| 16 | comment | | the comment's lines as its file has them, each `--`, its text and a line feed |
-
-then the entries in their order, each one of
-
-| tag | then |
-|---|---|
-| `0x64` (`d`), a definition | the length of its name, 1 byte; the name; its text hash, 32 bytes |
-| `0x63` (`c`), a free comment | the length of its lines, 4 bytes; the lines, as the comment's above |
-
-then the children in the order of their names' bytes, each a tag, `0x6E`
-(`n`) for a namespace or `0x69` (`i`) for an image, the length of its
-name in 1 byte, the name, and 32 bytes: the child namespace's hash, or
-for an image the content hash it holds (section 8; nothing writes one
-before G2). No two definitions of a namespace share a name, and no
-definition and child do. The mark a file has at its top when the
-namespace has no comment and begins with a heading is not stored: it is
-what an empty comment before a `c` entry is written as. A namespace
-with no entry and no child is an object like any other, an empty file's,
-and a tree with no namespace is the root's alone.
-
-**A commit**, kind 3:
-
-| offset | size | field | contents |
-|---|---|---|---|
-| 0 | 32 | root | the root namespace's hash |
-| 32 | 8 | clock | the tree's clock of the transaction that wrote it (docs/kvt.md); zero for an automatic merge |
-| 40 | 1 | parents | 0, 1 or 2 |
-| 41 | 1 | author | its bytes, 0 to 255 |
-| 42 | 2 | | zero |
-| 44 | 4 | message | its bytes, 0 to 65,536 |
-| 48 | 32 × parents | | the parents' hashes, the lower first |
-| | author | | whatever the caller says it is: nothing checks it |
-| | message | | |
-
-An object whose bytes are not exactly one of these, with a count out of
-range, a name of no bytes or bytes after its end, is refused where it is
-read. A layout that changes takes a new kind byte.
-
-**A session entry:**
-
-| offset | size | field | contents |
-|---|---|---|---|
-| 0 | 4 | version | 1 |
-| 4 | 4 | flags | zero; L4 marks a conflict session here |
-| 8 | 32 | base | the commit it was opened on or last committed; zero when the ref had none |
-| 40 | 32 | root | its working root namespace |
-| 72 | 1 | ref | the length of the ref's name, then the name |
-
-A new store is made in this order: root 1 forked from root 0 while
-root 0 is empty, since a fork of a tree is a tree; then root 0 made a
-tree (`kvt_init`), with a hash key and a replica id that the embedder
-gives: a cell's from its store's space id (docs/kvt.md decision 12),
-`lang`'s on the Mac random at the store's making, since that store
-syncs with nothing.
+The keys, the objects, the session entry and the order a store is made
+in are docs/store.md's, "The source graph": the format's contract.
 
 ### A write is an import
 
@@ -474,8 +392,9 @@ flowchart LR
   namespaces and definitions become the files of a tree in memory, a
   stored definition as its full form, and the compiler reads them as it
   reads `src/`: one unit. That is milliseconds for the trees there
-  are, which L3 measures, and nothing in the compiler is incremental to
-  keep in step.
+  are, 2 ms to read and write `src/` and 18 ms the largest tree written
+  so far (docs/measurements/l3c-source-graph.md), and nothing in the
+  compiler is incremental to keep in step.
 - **Every write is that tree edited and read again.** A put splices its
   text, in the short form as a person wrote it, into the namespace's
   file among the stored full forms; a delete drops an entry; an import
@@ -596,8 +515,10 @@ does to the gateway today.
   (docs/store.md), read whole, written back whole through a rename
   when the operation changed it, and locked for the length of a
   command, so that several agents' commands take turns. A text comes
-  on the standard input. L3 builds every operation but `apps`, `build`
-  and a merge.
+  on the standard input. Every operation but `apps`, `build` and a
+  merge is built, with `import` and `export`, and with `abort` and the
+  writes taking the session's name first (docs/lang.md 2, "The source
+  graph").
 
 ## 7) The mirror
 
@@ -613,7 +534,13 @@ does to the gateway today.
   compiler does, and an export leaves it where it is. An export writes
   every namespace's file, removes a `.g` file and a directory left
   empty that the tree has no namespace for, and takes a session too,
-  recording the session's base. An import of a directory with no
+  recording the session's base. A namespace that holds nothing and has
+  namespaces under it is a directory and no file, as `src/apps/` is,
+  and a directory that holds no namespace's file is no namespace, so
+  that an export and the directory it came from list the same files.
+  On the Mac the import is a write of a session, `lang graph <store>
+  import`, and the mirror's import is that session opened, the write and
+  its commit. An import of a directory with no
   `.base` is based on the ref's head, and one into a ref with no commit
   is its first whatever `.base` says. An import that changes nothing
   commits nothing and says the root's hash. Until L4, one whose `.base`
@@ -1042,7 +969,8 @@ The end state, each item to be met on the Mac and written up with its
 step:
 
 1. `make` imports `src/`, exports it byte for byte and imports
-   again for the same root hash.
+   again for the same root hash. Met in L3c: `lang/roundtrip.sh src`
+   in every build (docs/measurements/l3c-source-graph.md).
 2. A type renamed across the tree changes text hashes and no code hash;
    two functions that differ only in the names of their locals have one
    code hash; a changed function changes the code hash of every program
@@ -1102,8 +1030,9 @@ Open:
 - Where the unit's megabyte, counted over full forms (section 4),
   meets a tree. The full forms of `src/` are 9 per cent longer than its
   files, and those of the largest tree written so far, 606 KiB in 50
-  files, 22 per cent: 738 KiB. At that rate a tree of files past about
-  860 KiB does not fit, and that tree is seven tenths of it.
+  files, 26 per cent: 746 KiB (docs/measurements/l3c-source-graph.md).
+  At that rate a tree of files past about 833 KiB does not fit, and
+  that tree is 73 per cent of it.
 - What a namespace's check demands of what no program reaches. A
   definition no program reaches is checked, and passes the stacks pass
   and the coroutine pass, as the ones reached do (docs/lang.md 2, "The

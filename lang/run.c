@@ -215,9 +215,9 @@ static uint32_t root_checks(
  * again: 180 microseconds a root with 4,000 definitions no program
  * reaches, 0.7 s for that tree, under the sanitizers. One run for all of
  * them would count their stacks together, which is no program's count.
- * The reports of a program are not printed: one line says what was
- * checked. */
-int run_tree(struct checker* ck, char* after) {
+ * The reports of a program are not printed: one line on out says what
+ * was checked, nothing for none, which is how a commit checks a tree. */
+int run_tree(struct checker* ck, char* after, FILE* out) {
     static uint8_t covered[DEFS_MAX];
     uint32_t       count = ck->def_count;
     uint32_t       defs = 0;
@@ -252,6 +252,8 @@ int run_tree(struct checker* ck, char* after) {
             return errors == UINT32_MAX ? 2 : 1;
         }
     }
-    printf("%u definitions, %u programs\n", defs, programs);
+    if (out != NULL) {
+        fprintf(out, "%u definitions, %u programs\n", defs, programs);
+    }
     return 0;
 }

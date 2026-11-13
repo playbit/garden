@@ -127,8 +127,11 @@ clean:
 # builds none. The tests compile the C of every clean program with the cell
 # flags, which they take from CELL_CC, against the runtime's headers.
 # lib/sha256.c, the two hashes' (lang/hash.c), is on the SHA-256
-# instructions, as in the store's tests below.
-_build/lang: $(sort $(wildcard lang/*.c)) lib/sha256.c $(wildcard lang/*.h) lib/sha256.h Makefile
+# instructions, as in the store's tests below; lib/kv.c and lib/kvt.c are
+# the source graph's store (lang/graph.c).
+LANG_LIB := lib/sha256.c lib/kv.c lib/kvt.c
+LANG_LIB_H := lib/sha256.h lib/kv.h lib/kvt.h
+_build/lang: $(sort $(wildcard lang/*.c)) $(LANG_LIB) $(wildcard lang/*.h) $(LANG_LIB_H) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
 	@mkdir -p $(@D)
@@ -140,6 +143,21 @@ _build/lang.ok: _build/lang lang/test.sh $(shell find lang/test \( -type f -o -t
     docs/lang.md docs/lang_research.md $(wildcard cell/*.h lib/*.h) Makefile | $(FORMAT_G)
 	@echo "test _build/lang"
 	@CELL_CC="$(APP_CC)" lang/test.sh
+	@touch $@
+
+# The source graph's model test (lang/test/graph_test.c, docs/source_plan.md
+# L3c): the graph without lang's command line, under ASan and UBSan like
+# the store's tests below, on two stores in memory.
+GRAPH_TEST := $(filter-out lang/main.c lang/cmdgraph.c,$(sort $(wildcard lang/*.c))) lang/test/graph_test.c $(LANG_LIB)
+_build/graphtest: $(GRAPH_TEST) $(wildcard lang/*.h) $(LANG_LIB_H) Makefile
+	@echo "build $@"
+	@$(HOST_CC_CHECK)
+	@mkdir -p $(@D)
+	@$(HOST_CC) $(HOST_FLAGS) -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
+
+_build/graphtest.ok: _build/graphtest
+	@echo "test $<"
+	@$<
 	@touch $@
 
 # ---- the key-value store's tests -----------------------------------------
@@ -266,6 +284,14 @@ _build/src.ok: $(SRC_TREE) $(APP_LANG) | _build/lang.ok $(FORMAT_G)
 	@$(APP_LANG) check $(APP_SRC)
 	@touch $@
 
+# Acceptance 1 of docs/source.md 12, the mirror's round trip (lang/roundtrip.sh):
+# src/ imported into an empty graph, exported byte for byte, and the export
+# imported into a second empty graph for the same root.
+_build/roundtrip.ok: $(SRC_TREE) $(APP_LANG) lang/roundtrip.sh | _build/lang.ok $(FORMAT_G)
+	@echo "test the graph's round trip of $(APP_SRC)"
+	@lang/roundtrip.sh $(APP_SRC)
+	@touch $@
+
 $(G_APPS:%=_build/obj/apps/%.o): _build/obj/apps/%.o: _build/obj/apps/%.c Makefile
 	$(call compile,$(CELL_FLAGS))
 
@@ -337,7 +363,7 @@ _build/sv: $(SV_OBJS)
 
 -include $(patsubst %.o,%.d,$(CELL_OBJS) $(SV_OBJS) $(APPS:%=_build/obj/apps/%.o))
 
-build: _build/lang.ok $(LIB_TESTS_OK) _build/app.env $(APP_BINS) _build/src.ok _build/sv
+build: _build/lang.ok $(LIB_TESTS_OK) _build/app.env $(APP_BINS) _build/src.ok _build/graphtest.ok _build/roundtrip.ok _build/sv
 
 # ---- the Garden image: initramfs and the VZ runner (macOS only) ------------
 ifeq ($(MACOS),)

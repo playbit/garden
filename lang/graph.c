@@ -1,0 +1,2533 @@
+/* lang/graph.c: the source graph (docs/source.md 4 and 6; the bytes are
+ * docs/store.md, "The source graph"), over the tree of lib/kvt.c.
+ *
+ * Root 0 of the store is a tree of objects, each named by the SHA-256 of
+ * its value, and of refs; root 1 is a plain map of sessions. An object is
+ * hashed when it is read and refused when it is not its key's or not
+ * exactly one of the layouts.
+ *
+ * Every operation reads its tree whole: the namespace objects from the
+ * root down and their definitions become a model (lang/graph.h), the model
+ * becomes the files of a unit in memory (lang/tree.c), numbered as
+ * lang/dir.c numbers a directory's, and the compiler parses and resolves
+ * the unit as it does src/. A write edits the model, or reads a directory
+ * in its place, and the unit is parsed and resolved again; then every
+ * definition is rendered in its full form and hashed, and the objects that
+ * are not in the store are written, with the namespaces from them to the
+ * root and the session's entry (docs/source.md 4, "A write is an import").
+ * So the graph is at every moment the import of its own export.
+ *
+ * A read operation opens a reader on each root for its length; a write
+ * keeps them and opens the one writer for its transactions.
+ *
+ * Decisions: a namespace that has children and holds nothing has no file,
+ * a directory alone, as src/apps is; every other namespace has a file,
+ * an empty one when it holds nothing. A namespace with no file and no
+ * child that has one, an empty directory, is not stored. An entry of the
+ * kind image is refused where it is read: nothing writes one before G2.
+ * A free comment's and a namespace comment's lines are stored as the
+ * canonical file writes them (lang/fmt.c), so a file that is its own
+ * canonical form exports as itself. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "lang/graph.h"
+
+#define KEY_OBJECT  0x6Fu /* o */
+#define KEY_REF     0x72u /* r */
+#define KEY_SESSION 0x73u /* s */
+#define TAG_DEF     0x64u /* d */
+#define TAG_FREE    0x63u /* c */
+#define TAG_NS      0x6Eu /* n */
+#define TAG_IMAGE   0x69u /* i */
+
+enum object_kind { KIND_DEF = 1, KIND_NS = 2, KIND_COMMIT = 3 };
+
+#define NS_HEAD         16u /* comment, entries, children, zero */
+#define COMMIT_HEAD     48u
+#define SESSION_HEAD    73u /* version, flags, base, root, the ref's length */
+#define SESSION_MAX     (SESSION_HEAD + GRAPH_NAME_MAX)
+#define REF_KEY_MAX     (1u + 8u + GRAPH_NAME_MAX)
+#define SESSION_KEY_MAX (1u + GRAPH_NAME_MAX)
+#define DIR_ENTRIES     (2u * NS_MAX + 1u) /* a namespace's children as a directory's entries */
+#define PATH_BYTES      (NS_DEPTH_MAX * (NAME_MAX_BYTES + 1u) + 3u)
+
+static const uint8_t zero_hash[32];
+
+/* ---- bytes ---------------------------------------------------------------- */
+
+static uint32_t get32(const uint8_t* b) {
+    return (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
+}
+
+static uint64_t get64(const uint8_t* b) {
+    return (uint64_t)get32(b) | (uint64_t)get32(b + 4) << 32;
+}
+
+static void put32(uint8_t* b, uint32_t v) {
+    for (uint32_t i = 0; i < 4; i++) {
+        b[i] = (uint8_t)(v >> (8 * i));
+    }
+}
+
+static void put64(uint8_t* b, uint64_t v) {
+    put32(b, (uint32_t)v);
+    put32(b + 4, (uint32_t)(v >> 32));
+}
+
+static void hex(const uint8_t h[32], char out[65]) {
+    static const char digits[] = "0123456789abcdef";
+    for (uint32_t i = 0; i < 32; i++) {
+        out[2 * i] = digits[h[i] >> 4];
+        out[2 * i + 1] = digits[h[i] & 15];
+    }
+    out[64] = 0;
+}
+
+static int hex_digit(char c) {
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+/* 64 lowercase hexadecimal digits and nothing else: 1 and the hash. */
+static int unhex(const char* s, uint8_t h[32]) {
+    if (strlen(s) != 64) {
+        return 0;
+    }
+    for (uint32_t i = 0; i < 32; i++) {
+        int a = hex_digit(s[2 * i]);
+        int b = hex_digit(s[2 * i + 1]);
+        if (a < 0 || b < 0) {
+            return 0;
+        }
+        h[i] = (uint8_t)(a << 4 | b);
+    }
+    return 1;
+}
+
+static void print_hash(struct graph* g, const uint8_t h[32]) {
+    char s[65];
+    memcpy(g->last, h, 32);
+    hex(h, s);
+    printf("%s\n", s);
+}
+
+/* ---- names ---------------------------------------------------------------- */
+
+static int is_lower(uint8_t c) {
+    return c >= 'a' && c <= 'z';
+}
+
+static int is_upper(uint8_t c) {
+    return c >= 'A' && c <= 'Z';
+}
+
+static int is_digit(uint8_t c) {
+    return c >= '0' && c <= '9';
+}
+
+/* A namespace's name: the lexer's lower word, at most NAME_MAX_BYTES. */
+static int ns_word(const uint8_t* s, uint32_t len) {
+    if (len == 0 || len > NAME_MAX_BYTES || !is_lower(s[0])) {
+        return 0;
+    }
+    for (uint32_t i = 1; i < len; i++) {
+        if (!is_lower(s[i]) && !is_digit(s[i])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* A definition's name: a lower word, or an upper one [A-Z][a-zA-Z0-9_]*. */
+static int def_word(const uint8_t* s, uint32_t len) {
+    if (len == 0 || len > NAME_MAX_BYTES) {
+        return 0;
+    }
+    if (is_lower(s[0])) {
+        return ns_word(s, len);
+    }
+    if (!is_upper(s[0])) {
+        return 0;
+    }
+    for (uint32_t i = 1; i < len; i++) {
+        if (!is_lower(s[i]) && !is_upper(s[i]) && !is_digit(s[i]) && s[i] != '_') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* A session's or a ref's name: 1 to 64 bytes of a-z, 0-9 and "-". */
+static int handle_word(const char* s) {
+    size_t len = strlen(s);
+    if (len == 0 || len > GRAPH_NAME_MAX) {
+        return 0;
+    }
+    for (size_t i = 0; i < len; i++) {
+        uint8_t c = (uint8_t)s[i];
+        if (!is_lower(c) && !is_digit(c) && c != '-') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Lines as a file has them: each "--", the rest of the line and a line feed. */
+static int lines_ok(const uint8_t* s, uint32_t len) {
+    uint32_t i = 0;
+    /* Bound: each turn consumes a line. */
+    while (i < len) {
+        if (len - i < 3 || s[i] != '-' || s[i + 1] != '-') {
+            return 0;
+        }
+        uint32_t j = i + 2;
+        while (j < len && s[j] != '\n') {
+            j++;
+        }
+        if (j == len) {
+            return 0;
+        }
+        i = j + 1;
+    }
+    return 1;
+}
+
+/* Whether lines that lines_ok holds say nothing: each a bare "--", which
+ * a file writes for a namespace with no comment and which is no comment. */
+static int lines_empty(const uint8_t* s, uint32_t len) {
+    uint32_t col = 0; /* in the line: 0 and 1 are its "--" */
+    for (uint32_t i = 0; i < len; i++) {
+        uint8_t c = s[i];
+        if (c == '\n') {
+            col = 0;
+            continue;
+        }
+        if (col >= 2 && c != ' ' && c != '\t' && c != '\r') {
+            return 0;
+        }
+        col++;
+    }
+    return 1;
+}
+
+/* ---- the store: objects ------------------------------------------------- */
+
+static void object_key(uint8_t key[33], const uint8_t hash[32]) {
+    key[0] = KEY_OBJECT;
+    memcpy(key + 1, hash, 32);
+}
+
+static const char* kind_name(uint8_t kind) {
+    return kind == KIND_DEF ? "definition" : kind == KIND_NS ? "namespace" : "commit";
+}
+
+/* The object hash names in the tree txn reads: its bytes after the kind
+ * byte, valid while txn is open and, for the writer, until its next write.
+ * 1, or 0 said: absent, not its key's, or not of the kind. */
+static int object_get(
+    struct graph*   g,
+    int64_t         txn,
+    const uint8_t   hash[32],
+    uint8_t         kind,
+    const uint8_t** bytes,
+    uint32_t*       len) {
+    uint8_t          key[33];
+    uint8_t          h[32];
+    char             s[65];
+    struct kvt_entry e;
+    object_key(key, hash);
+    hex(hash, s);
+    if (kvt_get(&g->t, txn, key, sizeof key, &e) < 0) {
+        fprintf(stderr, "lang: the store has no object %s\n", s);
+        return 0;
+    }
+    sha256(e.value, e.value_len, h);
+    if (e.value_len == 0 || memcmp(h, hash, 32) != 0) {
+        fprintf(stderr, "lang: the object under %s is not its key's\n", s);
+        return 0;
+    }
+    if (e.value[0] != kind) {
+        fprintf(stderr, "lang: the object %s is not a %s\n", s, kind_name(kind));
+        return 0;
+    }
+    *bytes = e.value + 1;
+    *len = e.value_len - 1;
+    return 1;
+}
+
+/* The object kind and the len bytes at value + 1, whose kind byte value[0]
+ * the caller wrote, into the store under their hash, which is set: put
+ * when absent. 1, or 0 said. */
+static int object_put(struct graph* g, uint8_t* value, uint32_t len, uint8_t hash[32]) {
+    uint8_t          key[33];
+    struct kvt_entry e;
+    if (len > GRAPH_OBJECT_MAX) {
+        fprintf(
+            stderr,
+            "lang: a %s of %u bytes, more than an object holds\n",
+            kind_name(value[0]),
+            len);
+        return 0;
+    }
+    sha256(value, (uint64_t)len + 1, hash);
+    object_key(key, hash);
+    if (kvt_get(&g->t, KV_WRITER, key, sizeof key, &e) >= 0) {
+        return 1;
+    }
+    int64_t r = kvt_put(&g->t, KV_WRITER, key, sizeof key, value, len + 1);
+    if (r < 0) {
+        fprintf(stderr, "lang: the store refused an object (%lld)\n", (long long)r);
+        return 0;
+    }
+    g->puts++;
+    return 1;
+}
+
+/* ---- the store: the namespace object -------------------------------------- */
+
+/* An entry or a child of a namespace object, at off: its tag, its name or
+ * text, its hash, and the bytes it takes. */
+struct ns_item {
+    uint8_t        tag;
+    const uint8_t* name;
+    uint32_t       name_len;
+    const uint8_t* text; /* a free comment's lines */
+    uint32_t       text_len;
+    const uint8_t* hash;
+    uint32_t       size;
+};
+
+/* The item at off of the len bytes at b, an entry or a child: 1, or 0
+ * when it is not one. */
+static int item_at(const uint8_t* b, uint32_t len, uint32_t off, int child, struct ns_item* it) {
+    memset(it, 0, sizeof *it);
+    if (off >= len) {
+        return 0;
+    }
+    it->tag = b[off];
+    if (!child && it->tag == TAG_FREE) {
+        if (len - off < 5) {
+            return 0;
+        }
+        it->text_len = get32(b + off + 1);
+        if (it->text_len < 3 || it->text_len > len - off - 5) {
+            return 0;
+        }
+        it->text = b + off + 5;
+        it->size = 5 + it->text_len;
+        return lines_ok(it->text, it->text_len);
+    }
+    if (child ? it->tag != TAG_NS && it->tag != TAG_IMAGE : it->tag != TAG_DEF) {
+        return 0;
+    }
+    if (len - off < 2) {
+        return 0;
+    }
+    it->name_len = b[off + 1];
+    if (it->name_len == 0 || it->name_len > len - off - 2 || len - off - 2 - it->name_len < 32) {
+        return 0;
+    }
+    it->name = b + off + 2;
+    it->hash = it->name + it->name_len;
+    it->size = 2 + it->name_len + 32;
+    return child ? ns_word(it->name, it->name_len) : def_word(it->name, it->name_len);
+}
+
+struct name_ref {
+    const uint8_t* s;
+    uint32_t       len;
+};
+
+static int name_order(const void* a, const void* b) {
+    const struct name_ref* x = a;
+    const struct name_ref* y = b;
+    uint32_t               n = x->len < y->len ? x->len : y->len;
+    int                    c = memcmp(x->s, y->s, n);
+    return c != 0 ? c : x->len < y->len ? -1 : x->len > y->len ? 1 : 0;
+}
+
+/* A namespace object parsed: the offsets of its parts. */
+struct ns_object {
+    const uint8_t* b;
+    uint32_t       len;
+    uint32_t       comment_len;
+    uint32_t       entries;
+    uint32_t       children;
+    uint32_t       entries_off;
+    uint32_t       children_off;
+};
+
+/* The len bytes at b as a namespace object, every part checked: no count
+ * out of range, no name of no bytes, the children in the order of their
+ * names, no two names alike among the definitions and the children, no
+ * byte after its end. 1, or 0 said. */
+static int ns_parse(const uint8_t* b, uint32_t len, struct ns_object* o, const char* what) {
+    static struct name_ref names[NS_ENTRIES_MAX + NS_MAX];
+    uint32_t               count = 0;
+    struct ns_item         it;
+    memset(o, 0, sizeof *o);
+    o->b = b;
+    o->len = len;
+    if (len < NS_HEAD || get32(b + 12) != 0) {
+        goto bad;
+    }
+    o->comment_len = get32(b);
+    o->entries = get32(b + 4);
+    o->children = get32(b + 8);
+    if (o->comment_len > len - NS_HEAD || !lines_ok(b + NS_HEAD, o->comment_len)
+        || (o->comment_len != 0 && lines_empty(b + NS_HEAD, o->comment_len))
+        || o->entries > NS_ENTRIES_MAX || o->children > NS_MAX)
+    {
+        goto bad;
+    }
+    uint32_t off = NS_HEAD + o->comment_len;
+    o->entries_off = off;
+    for (uint32_t i = 0; i < o->entries; i++) {
+        if (!item_at(b, len, off, 0, &it)) {
+            goto bad;
+        }
+        if (it.tag == TAG_DEF) {
+            names[count++] = (struct name_ref){ it.name, it.name_len };
+        }
+        off += it.size;
+    }
+    o->children_off = off;
+    struct name_ref prev = { NULL, 0 };
+    for (uint32_t i = 0; i < o->children; i++) {
+        if (!item_at(b, len, off, 1, &it)) {
+            goto bad;
+        }
+        struct name_ref here = { it.name, it.name_len };
+        if (i > 0 && name_order(&prev, &here) >= 0) {
+            goto bad;
+        }
+        prev = here;
+        names[count++] = here;
+        off += it.size;
+    }
+    if (off != len) {
+        goto bad;
+    }
+    qsort(names, count, sizeof names[0], name_order);
+    for (uint32_t i = 1; i < count; i++) {
+        if (name_order(&names[i - 1], &names[i]) == 0) {
+            goto bad;
+        }
+    }
+    return 1;
+bad:
+    fprintf(stderr, "lang: the namespace object %s is not one\n", what);
+    return 0;
+}
+
+/* ---- the store: the commit object ------------------------------------------ */
+
+struct commit {
+    const uint8_t* root;
+    uint64_t       clock;
+    uint32_t       parents;
+    const uint8_t* parent; /* 32 bytes each */
+    const uint8_t* author;
+    uint32_t       author_len;
+    const uint8_t* message;
+    uint32_t       message_len;
+};
+
+static int commit_get(struct graph* g, int64_t txn, const uint8_t hash[32], struct commit* c) {
+    const uint8_t* b = NULL;
+    uint32_t       len = 0;
+    char           s[65];
+    if (!object_get(g, txn, hash, KIND_COMMIT, &b, &len)) {
+        return 0;
+    }
+    memset(c, 0, sizeof *c);
+    if (len >= COMMIT_HEAD) {
+        c->root = b;
+        c->clock = get64(b + 32);
+        c->parents = b[40];
+        c->author_len = b[41];
+        c->message_len = get32(b + 44);
+        c->parent = b + COMMIT_HEAD;
+        c->author = c->parent + 32 * c->parents;
+        c->message = c->author + c->author_len;
+        if (c->parents <= 2 && b[42] == 0 && b[43] == 0 && c->message_len <= GRAPH_MESSAGE_MAX
+            && len == COMMIT_HEAD + 32 * c->parents + c->author_len + c->message_len
+            && (c->parents < 2 || memcmp(c->parent, c->parent + 32, 32) < 0))
+        {
+            return 1;
+        }
+    }
+    hex(hash, s);
+    fprintf(stderr, "lang: the commit object %s is not one\n", s);
+    return 0;
+}
+
+/* ---- the store: refs and sessions ------------------------------------------- */
+
+struct session {
+    char    name[GRAPH_NAME_MAX + 1];
+    char    ref[GRAPH_NAME_MAX + 1];
+    uint8_t base[32]; /* zero for none */
+    uint8_t root[32];
+};
+
+static uint64_t replica_id(struct graph* g) {
+    struct kvt_info info;
+    if (kvt_info(&g->t, g->r0, &info) != 0) {
+        return 0; /* graph_valid saw to it that root 0 is a tree */
+    }
+    return info.meta.replica_id;
+}
+
+static uint32_t ref_key(uint8_t* key, uint64_t replica, const char* name) {
+    uint32_t len = (uint32_t)strlen(name);
+    key[0] = KEY_REF;
+    for (uint32_t i = 0; i < 8; i++) {
+        key[1 + i] = (uint8_t)(replica >> (56 - 8 * i));
+    }
+    memcpy(key + 9, name, len);
+    return 9 + len;
+}
+
+/* This Garden's ref of the name in the tree txn reads: 1 and its commit, 0
+ * for none, -1 said for a value that is not a hash. */
+static int ref_get(struct graph* g, int64_t txn, const char* name, uint8_t hash[32]) {
+    uint8_t          key[REF_KEY_MAX];
+    struct kvt_entry e;
+    uint32_t         len = ref_key(key, replica_id(g), name);
+    if (kvt_get(&g->t, txn, key, len, &e) < 0) {
+        return 0;
+    }
+    if (e.value_len != 32) {
+        fprintf(stderr, "lang: the ref %s does not hold a commit's hash\n", name);
+        return -1;
+    }
+    memcpy(hash, e.value, 32);
+    return 1;
+}
+
+/* Whether any Garden's ref has the name. */
+static int ref_named(struct graph* g, const char* name) {
+    struct kvt_cursor c;
+    uint8_t           start = KEY_REF;
+    size_t            len = strlen(name);
+    /* Bound: the refs of the store, the keys from "r" on. */
+    for (int64_t r = kvt_seek(&g->t, g->r0, &c, &start, 1); r == 0 && c.key[0] == KEY_REF;
+         r = kvt_next(&g->t, &c))
+    {
+        if (c.key_len == 9 + len && memcmp(c.key + 9, name, len) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* A session entry's bytes as a session: 1, or 0 said. */
+static int session_parse(const uint8_t* b, uint32_t len, const char* name, struct session* s) {
+    memset(s, 0, sizeof *s);
+    if (len >= SESSION_HEAD && get32(b) == 1 && get32(b + 4) == 0 && b[72] >= 1
+        && b[72] <= GRAPH_NAME_MAX && len == SESSION_HEAD + b[72])
+    {
+        memcpy(s->ref, b + SESSION_HEAD, b[72]);
+        if (handle_word(s->ref)) {
+            snprintf(s->name, sizeof s->name, "%s", name);
+            memcpy(s->base, b + 8, 32);
+            memcpy(s->root, b + 40, 32);
+            return 1;
+        }
+    }
+    fprintf(stderr, "lang: the entry of the session %s is not one\n", name);
+    return 0;
+}
+
+static uint32_t session_key(uint8_t* key, const char* name) {
+    uint32_t len = (uint32_t)strlen(name);
+    key[0] = KEY_SESSION;
+    memcpy(key + 1, name, len);
+    return 1 + len;
+}
+
+/* The session of the name: 1, 0 for none, -1 said. */
+static int session_get(struct graph* g, const char* name, struct session* s) {
+    uint8_t        key[SESSION_KEY_MAX];
+    const uint8_t* v = NULL;
+    if (!handle_word(name)) {
+        return 0;
+    }
+    int64_t len = kv_get(g->s, g->r1, key, session_key(key, name), &v);
+    if (len < 0) {
+        return 0;
+    }
+    return session_parse(v, (uint32_t)len, name, s) ? 1 : -1;
+}
+
+/* The session's entry written, in a transaction of its own on root 1. */
+static int session_put(struct graph* g, const struct session* s) {
+    uint8_t  key[SESSION_KEY_MAX];
+    uint8_t  v[SESSION_MAX];
+    uint32_t ref_len = (uint32_t)strlen(s->ref);
+    memset(v, 0, SESSION_HEAD);
+    put32(v, 1);
+    memcpy(v + 8, s->base, 32);
+    memcpy(v + 40, s->root, 32);
+    v[72] = (uint8_t)ref_len;
+    memcpy(v + SESSION_HEAD, s->ref, ref_len);
+    int64_t w = kv_begin_write(g->s, 1);
+    if (w < 0) {
+        fprintf(stderr, "lang: the store has no writer for its sessions (%lld)\n", (long long)w);
+        return 0;
+    }
+    int64_t r = kv_put(g->s, w, key, session_key(key, s->name), v, SESSION_HEAD + ref_len);
+    if (r < 0 || kv_commit(g->s, w) < 0) {
+        fprintf(stderr, "lang: the store refused the session %s (%lld)\n", s->name, (long long)r);
+        if (r < 0) {
+            kv_abort(g->s, w);
+        }
+        return 0;
+    }
+    g->changed = 1;
+    return 1;
+}
+
+/* Calls fn on every session, in the order of their names: the count, or
+ * -1 said. */
+static int64_t sessions_each(struct graph* g, void (*fn)(const struct session*)) {
+    struct kv_cursor c;
+    uint8_t          start = KEY_SESSION;
+    int64_t          count = 0;
+    /* Bound: the entries of root 1 from "s" on, at most GRAPH_SESSIONS_MAX. */
+    for (int64_t r = kv_seek(g->s, g->r1, &c, &start, 1); r == 0 && c.key[0] == KEY_SESSION;
+         r = kv_next(g->s, &c))
+    {
+        char           name[GRAPH_NAME_MAX + 1];
+        struct session s;
+        if (c.key_len < 2 || c.key_len > SESSION_KEY_MAX) {
+            fputs("lang: the store holds a session entry of no name\n", stderr);
+            return -1;
+        }
+        memcpy(name, c.key + 1, c.key_len - 1);
+        name[c.key_len - 1] = 0;
+        if (!handle_word(name) || !session_parse(c.value, c.value_len, name, &s)) {
+            fprintf(stderr, "lang: the store holds a session entry that is not one\n");
+            return -1;
+        }
+        if (fn != NULL) {
+            fn(&s);
+        }
+        count++;
+    }
+    return count;
+}
+
+/* ---- where an operation reads ------------------------------------------------ */
+
+enum where_kind { W_SESSION, W_REF, W_COMMIT };
+
+struct where {
+    enum where_kind kind;
+    uint8_t         commit[32]; /* a session's base; zero for none */
+    uint8_t         root[32];
+    struct session  s;
+};
+
+/* A session's name, a ref's name or 64 digits of a commit: 1, or 0 said. */
+static int where_get(struct graph* g, const char* name, struct where* w) {
+    struct commit c;
+    memset(w, 0, sizeof *w);
+    if (unhex(name, w->commit)) {
+        w->kind = W_COMMIT;
+    } else {
+        int s = session_get(g, name, &w->s);
+        if (s < 0) {
+            return 0;
+        }
+        if (s > 0) {
+            w->kind = W_SESSION;
+            memcpy(w->commit, w->s.base, 32);
+            memcpy(w->root, w->s.root, 32);
+            return 1;
+        }
+        int r = handle_word(name) ? ref_get(g, g->r0, name, w->commit) : 0;
+        if (r < 0) {
+            return 0;
+        }
+        if (r == 0) {
+            fprintf(stderr, "lang: no session, ref or commit is named %s\n", name);
+            return 0;
+        }
+        w->kind = W_REF;
+    }
+    if (!commit_get(g, g->r0, w->commit, &c)) {
+        return 0;
+    }
+    memcpy(w->root, c.root, 32);
+    return 1;
+}
+
+static int session_named(struct graph* g, const char* name, struct session* s) {
+    int r = session_get(g, name, s);
+    if (r == 0) {
+        fprintf(stderr, "lang: no session is named %s\n", name);
+    }
+    return r > 0;
+}
+
+/* ---- the model ------------------------------------------------------------------ */
+
+/* The len bytes at s into the model's pool: their offset, or UINT32_MAX
+ * said. */
+static uint32_t pool_add(struct graph_model* m, const void* s, uint32_t len) {
+    if (len > GRAPH_TEXT_MAX - m->text_len) {
+        fprintf(stderr, "lang: the tree's texts are more than %u bytes\n", GRAPH_TEXT_MAX);
+        return UINT32_MAX;
+    }
+    uint32_t off = m->text_len;
+    memcpy(m->text + off, s, len);
+    m->text_len += len;
+    return off;
+}
+
+static void model_clear(struct graph_model* m) {
+    memset(&m->ns[0], 0, 2 * sizeof m->ns[0]);
+    m->ns_count = 2; /* 0 is none, 1 the root */
+    m->e_count = 1;
+    m->text_len = 0;
+}
+
+/* A new namespace of the model under parent: its index, or 0 said. */
+static uint32_t model_ns_new(
+    struct graph_model* m, uint32_t parent, const void* name, uint32_t len) {
+    if (m->ns_count == NS_MAX + 1) {
+        fprintf(stderr, "lang: more than %u namespaces\n", NS_MAX);
+        return 0;
+    }
+    uint32_t         off = pool_add(m, name, len);
+    struct graph_ns* n = &m->ns[m->ns_count];
+    if (off == UINT32_MAX) {
+        return 0;
+    }
+    memset(n, 0, sizeof *n);
+    n->parent = parent;
+    n->name = off;
+    n->name_len = (uint8_t)len;
+    return m->ns_count++;
+}
+
+/* A new entry, its name and text copied into the pool: its index, or 0
+ * said. It is in no namespace's list yet. */
+static uint32_t model_entry_new(
+    struct graph_model* m,
+    uint8_t             kind,
+    const void*         name,
+    uint32_t            name_len,
+    const void*         text,
+    uint32_t            len) {
+    if (m->e_count == GRAPH_ENTRIES_MAX) {
+        fprintf(stderr, "lang: more than %u entries in the tree\n", GRAPH_ENTRIES_MAX);
+        return 0;
+    }
+    uint32_t noff = pool_add(m, name, name_len);
+    uint32_t toff = noff == UINT32_MAX ? UINT32_MAX : pool_add(m, text, len);
+    if (toff == UINT32_MAX) {
+        return 0;
+    }
+    struct graph_entry* e = &m->e[m->e_count];
+    memset(e, 0, sizeof *e);
+    e->kind = kind;
+    e->name = noff;
+    e->name_len = (uint8_t)name_len;
+    e->text = toff;
+    e->len = len;
+    return m->e_count++;
+}
+
+/* Entry e into namespace n's list after entry after, or at its head for 0. */
+static void model_insert(struct graph_model* m, uint32_t n, uint32_t after, uint32_t e) {
+    struct graph_ns* ns = &m->ns[n];
+    if (after == 0) {
+        m->e[e].next = ns->first;
+        ns->first = e;
+    } else {
+        m->e[e].next = m->e[after].next;
+        m->e[after].next = e;
+    }
+    if (ns->last == after) {
+        ns->last = e;
+    }
+    ns->count++;
+}
+
+static void model_append(struct graph_model* m, uint32_t n, uint32_t e) {
+    model_insert(m, n, m->ns[n].last, e);
+}
+
+/* Entry e out of namespace n's list. */
+static void model_unlink(struct graph_model* m, uint32_t n, uint32_t e) {
+    struct graph_ns* ns = &m->ns[n];
+    uint32_t         prev = 0;
+    /* Bound: the namespace's entries. */
+    for (uint32_t x = ns->first; x != 0; prev = x, x = m->e[x].next) {
+        if (x != e) {
+            continue;
+        }
+        if (prev == 0) {
+            ns->first = m->e[x].next;
+        } else {
+            m->e[prev].next = m->e[x].next;
+        }
+        if (ns->last == e) {
+            ns->last = prev;
+        }
+        m->e[e].next = 0;
+        ns->count--;
+        return;
+    }
+}
+
+/* The definition of namespace n named so: its entry and, in *prev, the one
+ * before it; 0 for none. */
+static uint32_t model_find(
+    const struct graph_model* m, uint32_t n, const char* name, uint32_t len, uint32_t* prev) {
+    uint32_t before = 0;
+    for (uint32_t x = m->ns[n].first; x != 0; before = x, x = m->e[x].next) {
+        const struct graph_entry* e = &m->e[x];
+        if (e->kind == GE_DEF && e->name_len == len && memcmp(m->text + e->name, name, len) == 0) {
+            if (prev != NULL) {
+                *prev = before;
+            }
+            return x;
+        }
+    }
+    return 0;
+}
+
+static uint32_t model_child(const struct graph_model* m, uint32_t n, const char* s, uint32_t len) {
+    for (uint32_t c = 2; c < m->ns_count; c++) {
+        const struct graph_ns* ns = &m->ns[c];
+        if (ns->parent == n && !ns->gone && ns->name_len == len
+            && memcmp(m->text + ns->name, s, len) == 0)
+        {
+            return c;
+        }
+    }
+    return 0;
+}
+
+/* The namespace of the full name path, "" the root's; with create, made
+ * where it is not. 0, said, for one that is none or no name of one. */
+static uint32_t model_ns_path(struct graph_model* m, const char* path, int create) {
+    uint32_t    n = 1;
+    const char* s = path;
+    /* Bound: each turn consumes a word and its dot. */
+    while (*s != 0) {
+        const char* dot = strchr(s, '.');
+        uint32_t    len = dot != NULL ? (uint32_t)(dot - s) : (uint32_t)strlen(s);
+        uint32_t    c = model_child(m, n, s, len);
+        if (c == 0 && create && ns_word((const uint8_t*)s, len)) {
+            c = model_ns_new(m, n, s, len);
+        }
+        if (c == 0) {
+            fprintf(stderr, "lang: no namespace is named %s\n", path);
+            return 0;
+        }
+        n = c;
+        s = dot != NULL ? dot + 1 : s + len;
+        if (dot != NULL && *s == 0) {
+            fprintf(stderr, "lang: no namespace is named %s\n", path);
+            return 0;
+        }
+    }
+    return n;
+}
+
+/* A full name split at its last dot: the namespace's path into ns, the
+ * name into *name. 0, said, when either part does not fit. */
+static int split_name(const char* full, char ns[PATH_BYTES], const char** name) {
+    const char* dot = strrchr(full, '.');
+    size_t      len = dot != NULL ? (size_t)(dot - full) : 0;
+    if (len >= PATH_BYTES) {
+        fprintf(stderr, "lang: %s is no definition's name\n", full);
+        return 0;
+    }
+    memcpy(ns, full, len);
+    ns[len] = 0;
+    *name = dot != NULL ? dot + 1 : full;
+    return 1;
+}
+
+static int has_dir(const struct graph_model* m, uint32_t n) {
+    for (uint32_t c = 2; c < m->ns_count; c++) {
+        if (m->ns[c].parent == n && !m->ns[c].gone) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int has_file(const struct graph_model* m, uint32_t n) {
+    return m->ns[n].comment_len != 0 || m->ns[n].count != 0 || !has_dir(m, n);
+}
+
+/* ---- the model from the store -------------------------------------------------- */
+
+/* One namespace object into namespace n of the model: its comment, its
+ * entries with their definitions' texts, its children made and their
+ * hashes in queue. 1, or 0 said. */
+static int model_ns_load(struct graph* g, uint32_t n, uint8_t (*queue)[32]) {
+    struct graph_model* m = g->m;
+    const uint8_t*      b = NULL;
+    uint32_t            len = 0;
+    struct ns_object    o;
+    struct ns_item      it;
+    char                s[65];
+    hex(queue[n], s);
+    if (!object_get(g, g->r0, queue[n], KIND_NS, &b, &len) || !ns_parse(b, len, &o, s)) {
+        return 0;
+    }
+    m->ns[n].comment = pool_add(m, b + NS_HEAD, o.comment_len);
+    m->ns[n].comment_len = o.comment_len;
+    if (m->ns[n].comment == UINT32_MAX) {
+        return 0;
+    }
+    uint32_t off = o.entries_off;
+    for (uint32_t i = 0; i < o.entries; i++, off += it.size) {
+        const uint8_t* text = NULL;
+        uint32_t       text_len = 0;
+        item_at(b, len, off, 0, &it);
+        uint8_t kind = it.tag == TAG_DEF ? GE_DEF : GE_FREE;
+        if (kind == GE_DEF) {
+            if (!object_get(g, g->r0, it.hash, KIND_DEF, &text, &text_len)) {
+                return 0;
+            }
+            if (text_len == 0 || text[text_len - 1] != '\n') {
+                hex(it.hash, s);
+                fprintf(stderr, "lang: the definition object %s does not end its line\n", s);
+                return 0;
+            }
+        } else {
+            text = it.text;
+            text_len = it.text_len;
+        }
+        uint32_t e = model_entry_new(m, kind, it.name, it.name_len, text, text_len);
+        if (e == 0) {
+            return 0;
+        }
+        model_append(m, n, e);
+    }
+    for (uint32_t i = 0; i < o.children; i++, off += it.size) {
+        item_at(b, len, off, 1, &it);
+        if (it.tag == TAG_IMAGE) {
+            fprintf(
+                stderr,
+                "lang: the namespace %s holds an image, which nothing reads before G2\n",
+                s);
+            return 0;
+        }
+        uint32_t c = model_ns_new(m, n, it.name, it.name_len);
+        if (c == 0) {
+            return 0;
+        }
+        memcpy(queue[c], it.hash, 32);
+    }
+    return 1;
+}
+
+/* The tree of the root namespace object root into g->m. 1, or 0 said. */
+static int model_load(struct graph* g, const uint8_t root[32]) {
+    static uint8_t queue[NS_MAX + 1][32];
+    model_clear(g->m);
+    memcpy(queue[1], root, 32);
+    /* Bound: each namespace once; model_ns_new stops at NS_MAX. */
+    for (uint32_t n = 1; n < g->m->ns_count; n++) {
+        if (!model_ns_load(g, n, queue)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* ---- the unit from the model ------------------------------------------------- */
+
+struct dir_entry {
+    char     name[NAME_MAX_BYTES + 3];
+    uint32_t ns; /* the model's */
+    uint8_t  file;
+};
+
+static int dir_order(const void* a, const void* b) {
+    return strcmp(((const struct dir_entry*)a)->name, ((const struct dir_entry*)b)->name);
+}
+
+static int text_add(char* at, uint32_t room, uint32_t* len, const char* s, uint32_t n) {
+    if (n > room - *len) {
+        return 0;
+    }
+    memcpy(at + *len, s, n);
+    *len += n;
+    return 1;
+}
+
+/* The file of model namespace n into the unit as namespace in, named
+ * path: its comment, or the mark that it has none before a heading, then
+ * its entries with an empty line between two, so that a free comment is
+ * one and a definition's comment stays its. 1, or 0 said. */
+static int unit_file(struct graph* g, uint32_t n, uint32_t in, const char* path) {
+    struct graph_model* m = g->m;
+    struct graph_ns*    ns = &m->ns[n];
+    uint32_t            room = 0;
+    uint32_t            len = 0;
+    char*               at = tree_room(&g->u, &room);
+    int                 ok = at != NULL;
+    if (ok && ns->comment_len != 0) {
+        ok = text_add(at, room, &len, m->text + ns->comment, ns->comment_len)
+          && text_add(at, room, &len, "\n", 1);
+    } else if (ok && ns->first != 0 && m->e[ns->first].kind == GE_FREE) {
+        ok = text_add(at, room, &len, "--\n\n", 4);
+    }
+    /* Bound: the namespace's entries. */
+    for (uint32_t e = ns->first; ok && e != 0; e = m->e[e].next) {
+        ok = text_add(at, room, &len, m->text + m->e[e].text, m->e[e].len)
+          && (m->e[e].next == 0 || text_add(at, room, &len, "\n", 1));
+    }
+    if (at != NULL && !ok) {
+        fprintf(stderr, "lang: the tree's text, as full forms, is more than %u bytes\n", SRC_MAX);
+    }
+    struct file* f = ok ? tree_file(&g->u, in, path, len) : NULL;
+    if (f == NULL) {
+        return 0;
+    }
+    ns->file = (uint32_t)(f - g->u.files) + 1;
+    return 1;
+}
+
+/* The entries of model namespace mn as a directory's: each child's
+ * directory when it has children, its file when it has one, and the
+ * root's own file. Sorted as lang/dir.c sorts a directory. */
+static uint32_t dir_list(const struct graph_model* m, uint32_t mn, int root, struct dir_entry* d) {
+    uint32_t count = 0;
+    if (root && has_file(m, mn)) {
+        snprintf(d[count].name, sizeof d[count].name, "prelude.g");
+        d[count].ns = mn;
+        d[count++].file = 1;
+    }
+    for (uint32_t c = 2; c < m->ns_count; c++) {
+        const struct graph_ns* ns = &m->ns[c];
+        if (ns->parent != mn || ns->gone) {
+            continue;
+        }
+        if (has_dir(m, c)) {
+            snprintf(d[count].name, sizeof d[count].name, "%.*s", ns->name_len, m->text + ns->name);
+            d[count].ns = c;
+            d[count++].file = 0;
+        }
+        if (has_file(m, c)) {
+            snprintf(
+                d[count].name, sizeof d[count].name, "%.*s.g", ns->name_len, m->text + ns->name);
+            d[count].ns = c;
+            d[count++].file = 1;
+        }
+    }
+    qsort(d, count, sizeof d[0], dir_order);
+    return count;
+}
+
+/* The unit of the model, in g->u: the namespaces numbered breadth first
+ * and each namespace's children in the order of their directory entries'
+ * bytes, as lang/dir.c reads the export, so that the definitions are
+ * numbered alike. 1, or 0 said. */
+static int unit_make(struct graph* g) {
+    static struct dir_entry d[DIR_ENTRIES];
+    static uint32_t         model_of[NS_MAX];
+    struct graph_model*     m = g->m;
+    struct unit*            u = &g->u;
+    run_unit(u, g->unit_mem, 1);
+    tree_begin(u);
+    for (uint32_t n = 1; n < m->ns_count; n++) {
+        m->ns[n].file = 0;
+    }
+    model_of[NS_ROOT] = 1;
+    /* Bound: each namespace of the unit once; tree_ns stops at NS_MAX. */
+    for (uint32_t un = NS_ROOT; un < u->ns_count; un++) {
+        uint32_t mn = model_of[un];
+        char     dir[PATH_BYTES];
+        if (un != NS_ROOT && !has_dir(m, mn)) {
+            continue;
+        }
+        ns_str(u, un, dir, sizeof dir);
+        for (char* c = dir; *c != 0; c++) {
+            *c = *c == '.' ? '/' : *c;
+        }
+        uint32_t count = dir_list(m, mn, un == NS_ROOT, d);
+        for (uint32_t i = 0; i < count; i++) {
+            char     path[2 * PATH_BYTES];
+            uint32_t len = (uint32_t)strlen(d[i].name);
+            snprintf(path, sizeof path, "%s%s%s", dir, dir[0] != 0 ? "/" : "", d[i].name);
+            uint32_t in =
+                d[i].ns == mn ? un : tree_ns(u, un, d[i].name, d[i].file ? len - 2 : len, path);
+            if (in == 0) {
+                return 0;
+            }
+            model_of[in] = d[i].ns;
+            if (!d[i].file) {
+                u->nss[in].dir = 1;
+            } else if (!unit_file(g, d[i].ns, in, path)) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+/* Whether the parsed unit's files hold the model's entries: a definition
+ * object that is two definitions, or another's, is refused here. 1, or 0
+ * said. */
+static int unit_matches(struct graph* g) {
+    const struct graph_model* m = g->m;
+    const struct unit*        u = &g->u;
+    for (uint32_t n = 1; n < m->ns_count; n++) {
+        const struct graph_ns* ns = &m->ns[n];
+        if (ns->gone || ns->file == 0) {
+            continue;
+        }
+        const struct file* f = &u->files[ns->file - 1];
+        uint32_t           e = f->entries;
+        int                ok = f->tail == 0;
+        if (ns->comment_len != 0 || (ns->first != 0 && m->e[ns->first].kind == GE_FREE)) {
+            ok = ok && e != 0 && u->nodes[e].kind == N_FREE;
+            e = ok ? u->nodes[e].next : 0;
+        }
+        /* Bound: the namespace's entries, beside the file's. */
+        for (uint32_t x = ns->first; ok && x != 0; x = m->e[x].next) {
+            const struct graph_entry* me = &m->e[x];
+            if (e == 0) {
+                ok = 0;
+                break;
+            }
+            const struct tok* t = &u->toks[u->nodes[e].tok];
+            ok = me->kind == GE_FREE
+                   ? u->nodes[e].kind == N_FREE
+                   : u->nodes[e].kind != N_FREE && t->len == me->name_len
+                         && memcmp(u->src + t->off, m->text + me->name, t->len) == 0;
+            e = u->nodes[e].next;
+        }
+        if (!ok || e != 0) {
+            fprintf(
+                stderr,
+                "lang: %s does not read back as its namespace's entries\n",
+                u->paths + f->path);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* ---- the model from a unit --------------------------------------------------- */
+
+/* The namespace comment and the entries of the unit's file f into model
+ * namespace n, each definition rendered in form. 1, or 0 said. */
+static int model_file(
+    struct graph* g, struct graph_model* m, uint32_t n, uint32_t f, enum fmt_form form) {
+    struct unit* u = &g->u;
+    uint32_t     e = u->files[f].entries;
+    if (u->files[f].tail != 0) {
+        fprintf(
+            stderr,
+            "lang: internal: %s has comments after its entries\n",
+            u->paths + u->files[f].path);
+        return 0;
+    }
+    if (e != 0 && u->nodes[e].kind == N_FREE) {
+        /* the namespace's comment, or the mark that it has none */
+        if (!fmt_free_empty(u, e)) {
+            fmt_start(u);
+            fmt_free(u, e);
+            m->ns[n].comment = pool_add(m, u->out, u->out_len);
+            m->ns[n].comment_len = u->out_len;
+            if (m->ns[n].comment == UINT32_MAX) {
+                return 0;
+            }
+        }
+        e = u->nodes[e].next;
+    }
+    /* Bound: the file's entries. */
+    for (; e != 0; e = u->nodes[e].next) {
+        const struct tok* t = &u->toks[u->nodes[e].tok];
+        int               free = u->nodes[e].kind == N_FREE;
+        if (free) {
+            fmt_start(u);
+            fmt_free(u, e);
+        } else {
+            fmt_one(u, e, form);
+        }
+        if (u->out_overflow) {
+            fprintf(stderr, "lang: a definition's rendering is more than %u bytes\n", OUT_MAX);
+            return 0;
+        }
+        uint32_t x = model_entry_new(
+            m, free ? GE_FREE : GE_DEF, u->src + t->off, free ? 0 : t->len, u->out, u->out_len);
+        if (x == 0) {
+            return 0;
+        }
+        model_append(m, n, x);
+    }
+    return 1;
+}
+
+static void files_of(struct graph* g) {
+    memset(g->file_of, 0, sizeof g->file_of);
+    for (uint32_t f = 0; f < g->u.file_count; f++) {
+        g->file_of[g->u.files[f].ns] = f + 1;
+    }
+}
+
+/* The parsed unit as model m, each definition rendered in form: its
+ * namespaces as the unit numbers them, so that the model's index of one is
+ * the unit's, and those with no file and no child that has one gone. 1, or
+ * 0 said. */
+static int model_from_unit(struct graph* g, struct graph_model* m, enum fmt_form form) {
+    struct unit* u = &g->u;
+    model_clear(m);
+    files_of(g);
+    memset(g->ns_stored, 0, sizeof g->ns_stored);
+    for (uint32_t n = u->ns_count; n-- > NS_ROOT + 1;) {
+        if (g->file_of[n] != 0 || g->ns_stored[n]) {
+            g->ns_stored[n] = 1;
+            g->ns_stored[u->nss[n].parent] = 1;
+        }
+    }
+    for (uint32_t n = NS_ROOT + 1; n < u->ns_count; n++) {
+        const char* name = u->paths + u->nss[n].name;
+        if (model_ns_new(m, u->nss[n].parent, name, (uint32_t)strlen(name)) != n) {
+            return 0;
+        }
+        m->ns[n].gone = !g->ns_stored[n];
+    }
+    for (uint32_t n = NS_ROOT; n < u->ns_count; n++) {
+        if (g->file_of[n] != 0 && !model_file(g, m, n, g->file_of[n] - 1, form)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* ---- the tree's objects ----------------------------------------------------- */
+
+static int obj_add(struct graph* g, uint32_t* len, const void* s, uint32_t n) {
+    if (n > GRAPH_OBJECT_MAX - *len) {
+        return 0;
+    }
+    memcpy(g->obj + 1 + *len, s, n);
+    *len += n;
+    return 1;
+}
+
+/* A definition rendered in its full form: its text hash in hash, the
+ * object written when txn is the writer. 1, or 0 said. */
+static int def_store(struct graph* g, uint32_t node, int write, uint8_t hash[32]) {
+    struct unit* u = &g->u;
+    fmt_one(u, node, FMT_FULL);
+    if (u->out_overflow || u->out_len > GRAPH_OBJECT_MAX) {
+        fprintf(stderr, "lang: a definition's full form is more than an object holds\n");
+        return 0;
+    }
+    g->def[0] = KIND_DEF;
+    memcpy(g->def + 1, u->out, u->out_len);
+    if (write) {
+        return object_put(g, g->def, u->out_len, hash);
+    }
+    sha256(g->def, (uint64_t)u->out_len + 1, hash);
+    return 1;
+}
+
+/* The entries of file f, after its comment, into the object being
+ * assembled. */
+static int ns_entries(struct graph* g, uint32_t f, int write, uint32_t* len, uint32_t* count) {
+    struct unit* u = &g->u;
+    uint32_t     e = u->files[f].entries;
+    if (e != 0 && u->nodes[e].kind == N_FREE) {
+        e = u->nodes[e].next; /* the comment, or the mark */
+    }
+    /* Bound: the file's entries, at most NS_ENTRIES_MAX (lang/parse.c). */
+    for (; e != 0; e = u->nodes[e].next, (*count)++) {
+        uint8_t head[5];
+        if (u->nodes[e].kind == N_FREE) {
+            fmt_start(u);
+            fmt_free(u, e);
+            head[0] = TAG_FREE;
+            put32(head + 1, u->out_len);
+            if (!obj_add(g, len, head, 5) || !obj_add(g, len, u->out, u->out_len)) {
+                return 0;
+            }
+            continue;
+        }
+        const struct tok* t = &u->toks[u->nodes[e].tok];
+        uint8_t           hash[32];
+        head[0] = TAG_DEF;
+        head[1] = (uint8_t)t->len;
+        if (!obj_add(g, len, head, 2) || !obj_add(g, len, u->src + t->off, t->len)) {
+            return 0;
+        }
+        if (!def_store(g, e, write, hash) || !obj_add(g, len, hash, 32)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+struct child_ref {
+    const char* name;
+    uint32_t    ns;
+};
+
+static int child_order(const void* a, const void* b) {
+    return strcmp(((const struct child_ref*)a)->name, ((const struct child_ref*)b)->name);
+}
+
+/* Namespace n's object, from its file and its children's objects: its
+ * hash in g->ns_hash[n], the object written with write. 1, or 0 said. */
+static int ns_store(struct graph* g, uint32_t n, int write) {
+    static struct child_ref c[NS_MAX];
+    struct unit*            u = &g->u;
+    uint32_t                len = NS_HEAD;
+    uint32_t                entries = 0;
+    uint32_t                children = 0;
+    memset(g->obj, 0, 1 + NS_HEAD);
+    g->obj[0] = KIND_NS;
+    uint32_t f = g->file_of[n];
+    if (f != 0) {
+        uint32_t e = u->files[f - 1].entries;
+        if (e != 0 && u->nodes[e].kind == N_FREE && !fmt_free_empty(u, e)) {
+            fmt_start(u);
+            fmt_free(u, e);
+            put32(g->obj + 1, u->out_len);
+            if (!obj_add(g, &len, u->out, u->out_len)) {
+                goto big;
+            }
+        }
+        if (!ns_entries(g, f - 1, write, &len, &entries)) {
+            goto big;
+        }
+    }
+    for (uint32_t x = n + 1; x < u->ns_count; x++) {
+        if (u->nss[x].parent == n && g->ns_stored[x]) {
+            c[children++] = (struct child_ref){ u->paths + u->nss[x].name, x };
+        }
+    }
+    qsort(c, children, sizeof c[0], child_order);
+    for (uint32_t i = 0; i < children; i++) {
+        uint8_t head[2] = { TAG_NS, (uint8_t)strlen(c[i].name) };
+        if (!obj_add(g, &len, head, 2) || !obj_add(g, &len, c[i].name, head[1])
+            || !obj_add(g, &len, g->ns_hash[c[i].ns], 32))
+        {
+            goto big;
+        }
+    }
+    put32(g->obj + 1 + 4, entries);
+    put32(g->obj + 1 + 8, children);
+    if (write) {
+        return object_put(g, g->obj, len, g->ns_hash[n]);
+    }
+    sha256(g->obj, (uint64_t)len + 1, g->ns_hash[n]);
+    return 1;
+big:
+    if (!u->out_overflow) {
+        char name[PATH_BYTES];
+        fprintf(
+            stderr,
+            "lang: the namespace %s is more than an object holds\n",
+            ns_str(u, n, name, sizeof name));
+    }
+    return 0;
+}
+
+/* The parsed and resolved unit's objects, from its definitions to its
+ * root, whose hash is set; written into the store when write is set, the
+ * writer open. A namespace with no file and no child that has one is not
+ * stored. 1, or 0 said. */
+static int tree_store(struct graph* g, int write, uint8_t root[32]) {
+    struct unit* u = &g->u;
+    files_of(g);
+    memset(g->ns_stored, 0, sizeof g->ns_stored);
+    g->ns_stored[NS_ROOT] = 1;
+    /* Bound: each namespace once; a child's index is above its parent's. */
+    for (uint32_t n = u->ns_count; n-- > NS_ROOT;) {
+        if (n != NS_ROOT && g->file_of[n] == 0 && !g->ns_stored[n]) {
+            continue;
+        }
+        g->ns_stored[n] = 1;
+        g->ns_stored[u->nss[n].parent] = 1;
+        if (!ns_store(g, n, write)) {
+            return 0;
+        }
+    }
+    memcpy(root, g->ns_hash[NS_ROOT], 32);
+    return 1;
+}
+
+/* ---- reading a tree ------------------------------------------------------------ */
+
+/* The tree of root into g->m and the unit, parsed and its names entered:
+ * what every operation that reads does first. With resolve, resolved for
+ * the renderers. 0, or the status said. */
+static int tree_read(struct graph* g, const uint8_t root[32], int resolve) {
+    if (!model_load(g, root) || !unit_make(g)) {
+        return 2;
+    }
+    if (parse(&g->u) != 0) {
+        fputs("lang: the stored tree does not parse\n", stderr);
+        return 2;
+    }
+    if (!unit_matches(g)) {
+        return 2;
+    }
+    if (check_begin(g->ck, &g->u) != 0) {
+        fputs("lang: the stored tree's names are not a table\n", stderr);
+        return 2;
+    }
+    if (resolve) {
+        resolve_all(g->ck);
+    }
+    return 0;
+}
+
+/* The edited model read as a tree: refused, with nothing changed, when its
+ * text does not parse or its names are not a table, which the parser and
+ * the checker said; then resolved for the renderers. 0, or the status. */
+static int edit_read(struct graph* g) {
+    if (!unit_make(g)) {
+        return 2;
+    }
+    if (parse(&g->u) != 0) {
+        return 1;
+    }
+    if (!unit_matches(g)) {
+        return 2;
+    }
+    if (check_begin(g->ck, &g->u) != 0) {
+        return 1;
+    }
+    resolve_all(g->ck);
+    return 0;
+}
+
+/* The objects of the unit, parsed and resolved, into the store, those it
+ * holds already left as they are, and the session's root moved to them:
+ * the root printed. A tree whose objects are all there is the session's
+ * own, or one it had, and costs no transaction. */
+static int session_store(struct graph* g, struct session* s) {
+    uint8_t root[32];
+    int64_t w = kvt_begin_write(&g->t, 0, g->now_ms);
+    if (w < 0) {
+        fprintf(stderr, "lang: the store has no writer (%lld)\n", (long long)w);
+        return 2;
+    }
+    g->puts = 0;
+    if (!tree_store(g, 1, root)) {
+        kvt_abort(&g->t, w);
+        return 2;
+    }
+    if (g->puts == 0) {
+        kvt_abort(&g->t, w);
+    } else if (kvt_commit(&g->t, w) < 0) {
+        fputs("lang: the store refused the tree's commit\n", stderr);
+        return 2;
+    } else {
+        g->changed = 1;
+    }
+    if (memcmp(root, s->root, 32) != 0) {
+        memcpy(s->root, root, 32);
+        if (!session_put(g, s)) {
+            return 2;
+        }
+    }
+    print_hash(g, s->root);
+    return 0;
+}
+
+/* ---- the operations -------------------------------------------------------------- */
+
+size_t graph_work_bytes(void) {
+    size_t passes = run_pass_bytes(RUN_BUILD);
+    if (run_pass_bytes(RUN_HASH) > passes) {
+        passes = run_pass_bytes(RUN_HASH);
+    }
+    size_t round = (sizeof(struct checker) + passes + 15) & ~(size_t)15;
+    size_t model = (sizeof(struct graph_model) + 15) & ~(size_t)15;
+    size_t object = (GRAPH_OBJECT_MAX + 1 + 15) & ~(size_t)15;
+    return run_unit_bytes() + round + 2 * model + 2 * object;
+}
+
+void graph_attach(struct graph* g, struct kv* s, char* work, uint64_t now_ms) {
+    size_t passes = run_pass_bytes(RUN_BUILD);
+    if (run_pass_bytes(RUN_HASH) > passes) {
+        passes = run_pass_bytes(RUN_HASH);
+    }
+    size_t round = (sizeof(struct checker) + passes + 15) & ~(size_t)15;
+    size_t model = (sizeof(struct graph_model) + 15) & ~(size_t)15;
+    size_t object = (GRAPH_OBJECT_MAX + 1 + 15) & ~(size_t)15;
+    memset(g, 0, sizeof *g);
+    g->s = s;
+    g->now_ms = now_ms;
+    g->r0 = -1;
+    g->r1 = -1;
+    kvt_attach(&g->t, s);
+    g->unit_mem = work;
+    g->ck = (struct checker*)(void*)(work + run_unit_bytes());
+    g->passes = (char*)(g->ck + 1);
+    g->m = (struct graph_model*)(void*)(work + run_unit_bytes() + round);
+    g->text = (struct graph_model*)(void*)((char*)g->m + model);
+    g->def = (uint8_t*)g->text + model;
+    g->obj = g->def + object;
+}
+
+int graph_make(struct graph* g, const uint8_t hash_key[32], uint64_t replica_id) {
+    int64_t f = kv_fork(g->s, 0);
+    if (f != 1) {
+        fprintf(stderr, "lang: the new store has no root 1 (%lld)\n", (long long)f);
+        return 2;
+    }
+    int64_t r = kvt_init(&g->t, 0, hash_key, replica_id, KVT_BRANCH_FACTOR);
+    if (r != 0) {
+        fprintf(stderr, "lang: the new store's root 0 is no tree (%lld)\n", (long long)r);
+        return 2;
+    }
+    g->changed = 1;
+    return 0;
+}
+
+int graph_valid(struct graph* g) {
+    struct kvt_info info;
+    int64_t         r0 = kv_begin_read(g->s, 0);
+    int64_t         r1 = kv_begin_read(g->s, 1);
+    int             ok = r0 >= 0 && r1 >= 0 && kvt_info(&g->t, r0, &info) == 0
+                      && kvt_info(&g->t, r1, &info) != 0;
+    if (r0 >= 0) {
+        kv_end_read(g->s, r0);
+    }
+    if (r1 >= 0) {
+        kv_end_read(g->s, r1);
+    }
+    if (!ok) {
+        fputs(
+            "lang: the store is not a source graph's: no tree in root 0, or no plain map in "
+            "root 1\n",
+            stderr);
+        return 2;
+    }
+    return 0;
+}
+
+/* The readers of an operation, opened and closed around it. */
+static int begin(struct graph* g) {
+    g->r0 = kv_begin_read(g->s, 0);
+    g->r1 = kv_begin_read(g->s, 1);
+    if (g->r0 < 0 || g->r1 < 0) {
+        fputs("lang: the store has no reader free\n", stderr);
+        return 0;
+    }
+    return 1;
+}
+
+static int end(struct graph* g, int status) {
+    if (g->r0 >= 0) {
+        kv_end_read(g->s, g->r0);
+    }
+    if (g->r1 >= 0) {
+        kv_end_read(g->s, g->r1);
+    }
+    g->r0 = -1;
+    g->r1 = -1;
+    return status;
+}
+
+/* ---- open, sessions, abort --------------------------------------------------- */
+
+static uint32_t    session_count;
+static const char* session_clash;
+static int         session_clashes;
+
+static void session_seen(const struct session* s) {
+    session_count++;
+    if (session_clash != NULL && strcmp(s->ref, session_clash) == 0) {
+        session_clashes = 1;
+    }
+}
+
+/* The empty namespace written when absent: an empty tree's root. */
+static int empty_root(struct graph* g, uint8_t root[32]) {
+    memset(g->obj, 0, 1 + NS_HEAD);
+    g->obj[0] = KIND_NS;
+    sha256(g->obj, 1 + NS_HEAD, root);
+    uint8_t          key[33];
+    struct kvt_entry e;
+    object_key(key, root);
+    if (kvt_get(&g->t, g->r0, key, sizeof key, &e) >= 0) {
+        return 1;
+    }
+    int64_t w = kvt_begin_write(&g->t, 0, g->now_ms);
+    if (w < 0 || !object_put(g, g->obj, NS_HEAD, root) || kvt_commit(&g->t, w) < 0) {
+        if (w >= 0) {
+            kvt_abort(&g->t, w);
+        }
+        fputs("lang: the store refused the empty namespace\n", stderr);
+        return 0;
+    }
+    g->changed = 1;
+    return 1;
+}
+
+int graph_open(struct graph* g, const char* ref, const char* session) {
+    struct session s;
+    uint8_t        hash[32];
+    struct commit  c;
+    if (!begin(g)) {
+        return end(g, 2);
+    }
+    if (!handle_word(ref) || !handle_word(session) || unhex(session, hash) || unhex(ref, hash)) {
+        fprintf(
+            stderr,
+            "lang: a session's and a ref's name is 1 to %u bytes of a-z, 0-9 and -, and not a "
+            "commit's digits\n",
+            GRAPH_NAME_MAX);
+        return end(g, 2);
+    }
+    session_count = 0;
+    session_clash = session;
+    session_clashes = 0;
+    if (sessions_each(g, session_seen) < 0) {
+        return end(g, 2);
+    }
+    int named = session_get(g, session, &s);
+    if (named != 0 || session_clashes || ref_named(g, session) || session_get(g, ref, &s) != 0
+        || strcmp(ref, session) == 0)
+    {
+        fprintf(stderr, "lang: %s or %s is a session's or a ref's name already\n", session, ref);
+        return end(g, 2);
+    }
+    if (session_count >= GRAPH_SESSIONS_MAX) {
+        fprintf(stderr, "lang: %u sessions are open\n", GRAPH_SESSIONS_MAX);
+        return end(g, 2);
+    }
+    memset(&s, 0, sizeof s);
+    snprintf(s.name, sizeof s.name, "%s", session);
+    snprintf(s.ref, sizeof s.ref, "%s", ref);
+    int r = ref_get(g, g->r0, ref, s.base);
+    if (r < 0) {
+        return end(g, 2);
+    }
+    if (r > 0) {
+        if (!commit_get(g, g->r0, s.base, &c)) {
+            return end(g, 2);
+        }
+        memcpy(s.root, c.root, 32);
+    } else if (!empty_root(g, s.root)) {
+        return end(g, 2);
+    }
+    if (!session_put(g, &s)) {
+        return end(g, 2);
+    }
+    print_hash(g, s.root);
+    return end(g, 0);
+}
+
+static void session_print(const struct session* s) {
+    char base[65];
+    hex(s->base, base);
+    printf("%s %s %s\n", s->name, s->ref, memcmp(s->base, zero_hash, 32) == 0 ? "none" : base);
+}
+
+int graph_sessions(struct graph* g) {
+    if (!begin(g)) {
+        return end(g, 2);
+    }
+    return end(g, sessions_each(g, session_print) < 0 ? 2 : 0);
+}
+
+int graph_abort(struct graph* g, const char* session) {
+    struct session s;
+    uint8_t        key[SESSION_KEY_MAX];
+    if (!begin(g) || !session_named(g, session, &s)) {
+        return end(g, 2);
+    }
+    int64_t w = kv_begin_write(g->s, 1);
+    if (w < 0 || kv_del(g->s, w, key, session_key(key, session)) < 0 || kv_commit(g->s, w) < 0) {
+        if (w >= 0) {
+            kv_abort(g->s, w);
+        }
+        fprintf(stderr, "lang: the store refused the abort of %s\n", session);
+        return end(g, 2);
+    }
+    g->changed = 1;
+    return end(g, 0);
+}
+
+/* ---- the writes ---------------------------------------------------------------- */
+
+/* A text a put or a replace brings, parsed alone as a file of the root
+ * namespace into g->text, each definition as its author wrote it: 0, or
+ * 1 having said why it does not parse, 2 for anything else. */
+static int text_read(struct graph* g, const char* text, uint32_t len) {
+    struct unit* u = &g->u;
+    uint32_t     room = 0;
+    run_unit(u, g->unit_mem, 0);
+    tree_begin(u);
+    char* at = tree_room(u, &room);
+    if (at == NULL || len > room) {
+        fprintf(stderr, "lang: the text is more than %u bytes\n", SRC_MAX);
+        return 2;
+    }
+    memcpy(at, text, len);
+    if (tree_file(u, NS_ROOT, "the text", len) == NULL) {
+        return 2;
+    }
+    if (parse(u) != 0) {
+        return 1;
+    }
+    return model_from_unit(g, g->text, FMT_WRITTEN) ? 0 : 2;
+}
+
+/* Whether the text's definitions are named alike, two of them. */
+static int text_twice(const struct graph_model* t) {
+    for (uint32_t a = t->ns[1].first; a != 0; a = t->e[a].next) {
+        for (uint32_t b = t->e[a].next; b != 0; b = t->e[b].next) {
+            if (t->e[a].kind == GE_DEF && t->e[b].kind == GE_DEF
+                && t->e[a].name_len == t->e[b].name_len
+                && memcmp(t->text + t->e[a].name, t->text + t->e[b].name, t->e[a].name_len) == 0)
+            {
+                fprintf(
+                    stderr,
+                    "lang: the text defines %.*s twice\n",
+                    t->e[a].name_len,
+                    t->text + t->e[a].name);
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+/* Entry x of the text, copied into the tree's model: its index, or 0. */
+static uint32_t text_copy(struct graph* g, uint32_t x) {
+    const struct graph_entry* e = &g->text->e[x];
+    return model_entry_new(
+        g->m, e->kind, g->text->text + e->name, e->name_len, g->text->text + e->text, e->len);
+}
+
+/* The session and its tree into g->m: 0, or the status said. */
+static int session_tree(struct graph* g, const char* session, struct session* s) {
+    if (!session_named(g, session, s) || !model_load(g, s->root)) {
+        return 2;
+    }
+    return 0;
+}
+
+/* The edited model as the session's tree. */
+static int write_model(struct graph* g, struct session* s) {
+    int status = edit_read(g);
+    return status != 0 ? status : session_store(g, s);
+}
+
+static int put(
+    struct graph* g,
+    const char*   session,
+    const char*   path,
+    const char*   text,
+    uint32_t      len,
+    const char*   after) {
+    struct session s;
+    int            status = text_read(g, text, len);
+    if (status != 0 || text_twice(g->text)) {
+        return status != 0 ? status : 1;
+    }
+    struct graph_model* t = g->text;
+    if (t->ns[1].comment_len != 0) {
+        /* the text's top comment: a heading, as every free comment of a put */
+        uint32_t x = model_entry_new(
+            t, GE_FREE, "", 0, t->text + t->ns[1].comment, t->ns[1].comment_len);
+        if (x == 0) {
+            return 2;
+        }
+        model_insert(t, 1, 0, x);
+    }
+    if ((status = session_tree(g, session, &s)) != 0) {
+        return status;
+    }
+    uint32_t n = model_ns_path(g->m, path, 1);
+    if (n == 0) {
+        return 2;
+    }
+    uint32_t at = g->m->ns[n].last;
+    if (after != NULL && (at = model_find(g->m, n, after, (uint32_t)strlen(after), NULL)) == 0) {
+        fprintf(
+            stderr,
+            "lang: %s has no definition %s\n",
+            path[0] != 0 ? path : "the root namespace",
+            after);
+        return 2;
+    }
+    /* Bound: the text's entries. A definition that exists is replaced
+     * where it stands; what is new goes after at, together. */
+    for (uint32_t x = t->ns[1].first; x != 0; x = t->e[x].next) {
+        uint32_t prev = 0;
+        uint32_t old =
+            t->e[x].kind == GE_DEF
+                ? model_find(g->m, n, t->text + t->e[x].name, t->e[x].name_len, &prev)
+                : 0;
+        uint32_t e = text_copy(g, x);
+        if (e == 0) {
+            return 2;
+        }
+        if (old != 0) {
+            model_unlink(g->m, n, old);
+            model_insert(g->m, n, prev, e);
+            at = at == old ? e : at;
+        } else {
+            model_insert(g->m, n, at, e);
+            at = e;
+        }
+    }
+    return write_model(g, &s);
+}
+
+int graph_put(
+    struct graph* g,
+    const char*   session,
+    const char*   ns,
+    const char*   text,
+    uint32_t      len,
+    const char*   after) {
+    if (!begin(g)) {
+        return end(g, 2);
+    }
+    return end(g, put(g, session, ns, text, len, after));
+}
+
+static int replace(
+    struct graph* g, const char* session, const char* path, const char* text, uint32_t len) {
+    struct session s;
+    int            status = text_read(g, text, len);
+    if (status != 0) {
+        return status;
+    }
+    if ((status = session_tree(g, session, &s)) != 0) {
+        return status;
+    }
+    uint32_t n = model_ns_path(g->m, path, 1);
+    if (n == 0) {
+        return 2;
+    }
+    struct graph_ns*    ns = &g->m->ns[n];
+    struct graph_model* t = g->text;
+    ns->first = ns->last = 0;
+    ns->count = 0;
+    ns->comment = pool_add(g->m, t->text + t->ns[1].comment, t->ns[1].comment_len);
+    ns->comment_len = t->ns[1].comment_len;
+    if (ns->comment == UINT32_MAX) {
+        return 2;
+    }
+    for (uint32_t x = t->ns[1].first; x != 0; x = t->e[x].next) {
+        uint32_t e = text_copy(g, x);
+        if (e == 0) {
+            return 2;
+        }
+        model_append(g->m, n, e);
+    }
+    return write_model(g, &s);
+}
+
+int graph_replace(
+    struct graph* g, const char* session, const char* ns, const char* text, uint32_t len) {
+    if (!begin(g)) {
+        return end(g, 2);
+    }
+    return end(g, replace(g, session, ns, text, len));
+}
+
+static int delete(struct graph* g, const char* session, const char* name) {
+    struct session s;
+    char           path[PATH_BYTES];
+    const char*    last = NULL;
+    int            status = session_tree(g, session, &s);
+    if (status != 0) {
+        return status;
+    }
+    if (!split_name(name, path, &last)) {
+        return 2;
+    }
+    uint32_t n = model_ns_path(g->m, path, 0);
+    uint32_t e = n != 0 ? model_find(g->m, n, last, (uint32_t)strlen(last), NULL) : 0;
+    if (e != 0) {
+        model_unlink(g->m, n, e);
+        return write_model(g, &s);
+    }
+    uint32_t c = n != 0 ? model_child(g->m, n, last, (uint32_t)strlen(last)) : 0;
+    if (c == 0) {
+        fprintf(stderr, "lang: no definition or namespace is named %s\n", name);
+        return 2;
+    }
+    if (g->m->ns[c].count != 0 || has_dir(g->m, c)) {
+        fprintf(stderr, "lang: the namespace %s holds something\n", name);
+        return 2;
+    }
+    g->m->ns[c].gone = 1;
+    return write_model(g, &s);
+}
+
+int graph_delete(struct graph* g, const char* session, const char* name) {
+    if (!begin(g)) {
+        return end(g, 2);
+    }
+    return end(g, delete(g, session, name));
+}
+
+static int place(struct graph* g, const char* session, const char* name, const char* after) {
+    struct session s;
+    char           path[PATH_BYTES];
+    const char*    last = NULL;
+    int            status = session_tree(g, session, &s);
+    if (status != 0) {
+        return status;
+    }
+    if (!split_name(name, path, &last)) {
+        return 2;
+    }
+    uint32_t n = model_ns_path(g->m, path, 0);
+    uint32_t e = n != 0 ? model_find(g->m, n, last, (uint32_t)strlen(last), NULL) : 0;
+    uint32_t at = 0;
+    if (e == 0) {
+        fprintf(stderr, "lang: no definition is named %s\n", name);
+        return 2;
+    }
+    if (after != NULL) {
+        at = model_find(g->m, n, after, (uint32_t)strlen(after), NULL);
+        if (at == 0 || at == e) {
+            fprintf(
+                stderr,
+                "lang: %s has no other definition %s\n",
+                path[0] != 0 ? path : "the root namespace",
+                after);
+            return 2;
+        }
+    }
+    model_unlink(g->m, n, e);
+    model_insert(g->m, n, at, e);
+    return write_model(g, &s);
+}
+
+int graph_place(struct graph* g, const char* session, const char* name, const char* after) {
+    if (!begin(g)) {
+        return end(g, 2);
+    }
+    return end(g, place(g, session, name, after));
+}
+
+/* A move: the session's tree read and resolved, every definition
+ * rendered in its full form with the references to from named to, the
+ * definition itself named so, into another namespace at its end. */
+static int move(struct graph* g, const char* session, const char* from, const char* to) {
+    static struct fmt_rename r[1 + VARIANTS_MAX];
+    static char              full[VARIANTS_MAX][2 * PATH_BYTES];
+    struct session           s;
+    char                     from_ns[PATH_BYTES];
+    char                     to_ns[PATH_BYTES];
+    const char*              from_name = NULL;
+    const char*              to_name = NULL;
+    if (!session_named(g, session, &s)) {
+        return 2;
+    }
+    int status = tree_read(g, s.root, 1);
+    if (status != 0) {
+        return status;
+    }
+    if (!split_name(from, from_ns, &from_name) || !split_name(to, to_ns, &to_name)) {
+        return 2;
+    }
+    uint32_t d = names_full(g->ck, from);
+    if (d == 0 || g->ck->defs[d].kind == D_VARIANT) {
+        fprintf(stderr, "lang: no definition is named %s\n", from);
+        return 2;
+    }
+    if (!def_word((const uint8_t*)to_name, (uint32_t)strlen(to_name))) {
+        fprintf(stderr, "lang: %s is no definition's name\n", to);
+        return 2;
+    }
+    struct unit* u = &g->u;
+    uint32_t     count = 0;
+    uint32_t     ns = g->ck->defs[d].ns;
+    r[count++] = (struct fmt_rename){ ns, from_name, to };
+    const struct node* body = &u->nodes[u->nodes[g->ck->defs[d].node].a];
+    if (u->nodes[g->ck->defs[d].node].kind == N_TYPE && body->kind == N_ENUM
+        && strcmp(from_ns, to_ns) != 0)
+    {
+        /* its constructors are names of its namespace, and move with it */
+        for (uint32_t v = body->a; v != 0 && count <= VARIANTS_MAX; v = u->nodes[v].next) {
+            const struct tok* t = &u->toks[u->nodes[v].tok];
+            snprintf(
+                full[count - 1],
+                sizeof full[0],
+                "%s%s%.*s",
+                to_ns,
+                to_ns[0] != 0 ? "." : "",
+                (int)t->len,
+                u->src + t->off);
+            r[count] = (struct fmt_rename){
+                ns, full[count - 1] + strlen(full[count - 1]) - t->len, full[count - 1]
+            };
+            count++;
+        }
+    }
+    u->renames = r;
+    u->rename_count = count;
+    u->rename_node = g->ck->defs[d].node;
+    u->rename_name = to_name;
+    if (!model_from_unit(g, g->m, FMT_FULL)) {
+        return 2;
+    }
+    uint32_t prev = 0;
+    uint32_t e = model_find(g->m, ns, from_name, (uint32_t)strlen(from_name), &prev);
+    uint32_t dst = model_ns_path(g->m, to_ns, 1);
+    if (e == 0 || dst == 0) {
+        return 2;
+    }
+    struct graph_entry* me = &g->m->e[e];
+    me->name = pool_add(g->m, to_name, (uint32_t)strlen(to_name));
+    me->name_len = (uint8_t)strlen(to_name);
+    if (me->name == UINT32_MAX) {
+        return 2;
+    }
+    if (dst != ns) {
+        model_unlink(g->m, ns, e);
+        model_append(g->m, dst, e);
+    }
+    return write_model(g, &s);
+}
+
+int graph_move(struct graph* g, const char* session, const char* from, const char* to) {
+    if (!begin(g)) {
+        return end(g, 2);
+    }
+    return end(g, move(g, session, from, to));
+}
+
+static int import(
+    struct graph* g, const char* session, const uint8_t* base, graph_loader load, void* arg) {
+    struct session s;
+    if (!session_named(g, session, &s)) {
+        return 2;
+    }
+    if (base != NULL && memcmp(s.base, zero_hash, 32) != 0 && memcmp(base, s.base, 32) != 0) {
+        char a[65];
+        char b[65];
+        hex(base, a);
+        hex(s.base, b);
+        fprintf(
+            stderr,
+            "lang: the directory is of %s and the session of %s: that is a merge, which L4 "
+            "brings\n",
+            a,
+            b);
+        return 2;
+    }
+    run_unit(&g->u, g->unit_mem, 1);
+    tree_begin(&g->u);
+    if (!load(&g->u, arg)) {
+        return 2;
+    }
+    if (parse(&g->u) != 0 || check_begin(g->ck, &g->u) != 0) {
+        return 1;
+    }
+    resolve_all(g->ck);
+    return session_store(g, &s);
+}
+
+int graph_import(
+    struct graph* g, const char* session, const uint8_t* base, graph_loader load, void* arg) {
+    if (!begin(g)) {
+        return end(g, 2);
+    }
+    return end(g, import(g, session, base, load, arg));
+}
+
+/* ---- commit -------------------------------------------------------------------- */
+
+static int commit(struct graph* g, const char* session, const char* message, const char* author) {
+    struct session s;
+    struct commit  base;
+    uint8_t        head[32];
+    uint8_t        hash[32];
+    size_t         message_len = strlen(message);
+    size_t         author_len = strlen(author);
+    if (message_len > GRAPH_MESSAGE_MAX || author_len > GRAPH_AUTHOR_MAX) {
+        fprintf(
+            stderr,
+            "lang: a message is at most %u bytes and an author %u\n",
+            GRAPH_MESSAGE_MAX,
+            GRAPH_AUTHOR_MAX);
+        return 2;
+    }
+    if (!session_named(g, session, &s)) {
+        return 2;
+    }
+    int has_base = memcmp(s.base, zero_hash, 32) != 0;
+    int r = ref_get(g, g->r0, s.ref, head);
+    if (r < 0) {
+        return 2;
+    }
+    if ((r > 0) != has_base || (has_base && memcmp(head, s.base, 32) != 0)) {
+        fprintf(
+            stderr,
+            "lang: the ref %s no longer holds the session's base: that is a merge, which L4 "
+            "brings\n",
+            s.ref);
+        return 2;
+    }
+    if (has_base) {
+        if (!commit_get(g, g->r0, s.base, &base)) {
+            return 2;
+        }
+        if (memcmp(base.root, s.root, 32) == 0) {
+            fputs("lang: nothing to commit: the session's root is its base's\n", stderr);
+            return 2;
+        }
+    }
+    int status = tree_read(g, s.root, 0);
+    if (status != 0) {
+        return status;
+    }
+    if ((status = run_tree(g->ck, g->passes, NULL)) != 0) {
+        return status;
+    }
+    int64_t w = kvt_begin_write(&g->t, 0, g->now_ms);
+    if (w < 0) {
+        fprintf(stderr, "lang: the store has no writer (%lld)\n", (long long)w);
+        return 2;
+    }
+    uint8_t* b = g->obj + 1;
+    g->obj[0] = KIND_COMMIT;
+    memset(b, 0, COMMIT_HEAD);
+    memcpy(b, s.root, 32);
+    put64(b + 32, g->t.w.clock);
+    b[40] = (uint8_t)has_base;
+    b[41] = (uint8_t)author_len;
+    put32(b + 44, (uint32_t)message_len);
+    uint32_t len = COMMIT_HEAD;
+    if (has_base) {
+        memcpy(b + len, s.base, 32);
+        len += 32;
+    }
+    memcpy(b + len, author, author_len);
+    len += (uint32_t)author_len;
+    memcpy(b + len, message, message_len);
+    len += (uint32_t)message_len;
+    uint8_t  key[REF_KEY_MAX];
+    uint32_t key_len = ref_key(key, replica_id(g), s.ref);
+    if (!object_put(g, g->obj, len, hash) || kvt_put(&g->t, w, key, key_len, hash, 32) < 0
+        || kvt_commit(&g->t, w) < 0)
+    {
+        kvt_abort(&g->t, w);
+        fputs("lang: the store refused the commit\n", stderr);
+        return 2;
+    }
+    g->changed = 1;
+    memcpy(s.base, hash, 32);
+    if (!session_put(g, &s)) {
+        return 2;
+    }
+    print_hash(g, hash);
+    return 0;
+}
+
+int graph_commit(struct graph* g, const char* session, const char* message, const char* author) {
+    if (!begin(g)) {
+        return end(g, 2);
+    }
+    return end(g, commit(g, session, message, author));
+}
+
+/* ---- reading ------------------------------------------------------------------- */
+
+/* The tree at where read: 0, or the status said. */
+static int where_tree(struct graph* g, const char* where, int resolve, struct where* w) {
+    if (!where_get(g, where, w)) {
+        return 2;
+    }
+    return tree_read(g, w->root, resolve);
+}
+
+static int write_out(const struct unit* u) {
+    if (u->out_overflow) {
+        fprintf(stderr, "lang: the rendering does not fit %u bytes\n", OUT_MAX);
+        return 2;
+    }
+    if (fwrite(u->out, 1, u->out_len, stdout) != u->out_len) {
+        fputs("lang: cannot write the rendering\n", stderr);
+        return 2;
+    }
+    return 0;
+}
+
+int graph_show(struct graph* g, const char* where, const char* name) {
+    struct where w;
+    int          status = begin(g) ? where_tree(g, where, 1, &w) : 2;
+    if (status == 0) {
+        status = read_show(g->ck, name);
+    }
+    return end(g, status != 0 ? status : write_out(&g->u));
+}
+
+int graph_find(struct graph* g, const char* where, const char* name) {
+    struct where w;
+    int          status = begin(g) ? where_tree(g, where, 1, &w) : 2;
+    if (status == 0) {
+        status = read_find(g->ck, name);
+    }
+    return end(g, status != 0 ? status : write_out(&g->u));
+}
+
+int graph_list(struct graph* g, const char* where, const char* path) {
+    static uint8_t hashes[NS_ENTRIES_MAX][32];
+    struct where   w;
+    int            status = begin(g) ? where_tree(g, where, 1, &w) : 2;
+    if (status != 0) {
+        return end(g, status);
+    }
+    struct unit* u = &g->u;
+    uint32_t     n = model_ns_path(g->m, path != NULL ? path : "", 0);
+    if (n == 0) {
+        return end(g, 2);
+    }
+    /* the model's namespace is the unit's of the same file, or of none */
+    uint32_t un = NS_ROOT;
+    if (n != 1) {
+        un = 0;
+        for (uint32_t i = NS_ROOT + 1; i < u->ns_count; i++) {
+            char name[PATH_BYTES];
+            if (strcmp(ns_str(u, i, name, sizeof name), path) == 0) {
+                un = i;
+            }
+        }
+    }
+    uint32_t count = 0;
+    uint32_t f = g->m->ns[n].file;
+    if (f != 0) {
+        for (uint32_t e = u->files[f - 1].entries; e != 0; e = u->nodes[e].next) {
+            if (u->nodes[e].kind != N_FREE) {
+                fmt_one(u, e, FMT_FULL);
+                g->def[0] = KIND_DEF;
+                memcpy(g->def + 1, u->out, u->out_len);
+                sha256(g->def, (uint64_t)u->out_len + 1, hashes[count++]);
+            }
+        }
+    }
+    fmt_list(u, un, &hashes[0][0]);
+    return end(g, write_out(u));
+}
+
+int graph_check(struct graph* g, const char* where) {
+    struct where w;
+    int          status = begin(g) ? where_tree(g, where, 0, &w) : 2;
+    if (status == 0) {
+        status = run_tree(g->ck, g->passes, stdout);
+    }
+    return end(g, status);
+}
+
+int graph_hash(struct graph* g, const char* where, const char* name) {
+    struct where w;
+    int          status = begin(g) ? where_tree(g, where, 0, &w) : 2;
+    if (status == 0) {
+        status = run_hash(g->ck, g->passes, name);
+    }
+    return end(g, status);
+}
+
+int graph_tree(struct graph* g, const char* where, uint8_t root[32]) {
+    struct where w;
+    int          status = begin(g) && where_get(g, where, &w) ? 0 : 2;
+    if (status == 0) {
+        memcpy(root, w.root, 32);
+        status = model_load(g, w.root) ? 0 : 2;
+    }
+    return end(g, status);
+}
+
+int graph_export(
+    struct graph* g, const char* where, graph_file_fn file, void* arg, uint8_t base[32]) {
+    struct where w;
+    int          status = begin(g) ? where_tree(g, where, 1, &w) : 2;
+    if (status != 0) {
+        return end(g, status);
+    }
+    memcpy(base, w.commit, 32);
+    struct unit* u = &g->u;
+    for (uint32_t f = 0; f < u->file_count; f++) {
+        fmt_file(u, f, FMT_SHORT);
+        if (u->out_overflow) {
+            fprintf(
+                stderr,
+                "lang: the rendering of %s does not fit %u bytes\n",
+                u->paths + u->files[f].path,
+                OUT_MAX);
+            return end(g, 2);
+        }
+        if (file(arg, u->paths + u->files[f].path, u->out, u->out_len) != 0) {
+            return end(g, 2);
+        }
+    }
+    return end(g, 0);
+}
+
+/* ---- log ------------------------------------------------------------------------ */
+
+/* The clock's physical part as a date and time in UTC, from days since
+ * 1970 by the civil calendar (Howard Hinnant's days_from_civil, inverted). */
+static void clock_str(uint64_t clock, char* out, size_t max) {
+    uint64_t ms = (clock >> 16) + KVT_EPOCH_MS;
+    int64_t  days = (int64_t)(ms / 86400000u);
+    uint64_t in_day = ms % 86400000u;
+    int64_t  z = days + 719468;
+    int64_t  era = z / 146097;
+    int64_t  doe = z - era * 146097;
+    int64_t  yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    int64_t  doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    int64_t  mp = (5 * doy + 2) / 153;
+    int64_t  day = doy - (153 * mp + 2) / 5 + 1;
+    int64_t  month = mp < 10 ? mp + 3 : mp - 9;
+    int64_t  year = yoe + era * 400 + (month <= 2);
+    snprintf(
+        out,
+        max,
+        "%04lld-%02lld-%02lldT%02u:%02u:%02uZ",
+        (long long)year,
+        (long long)month,
+        (long long)day,
+        (unsigned)(in_day / 3600000u),
+        (unsigned)(in_day / 60000u % 60u),
+        (unsigned)(in_day / 1000u % 60u));
+}
+
+int graph_log(struct graph* g, const char* where) {
+    struct where w;
+    if (!begin(g) || !where_get(g, where, &w)) {
+        return end(g, 2);
+    }
+    uint8_t at[32];
+    memcpy(at, w.commit, 32);
+    /* Bound: GRAPH_LOG_MAX commits, the first parent each. */
+    for (uint32_t i = 0; i < GRAPH_LOG_MAX && memcmp(at, zero_hash, 32) != 0; i++) {
+        struct commit c;
+        char          s[65];
+        char          date[32];
+        if (!commit_get(g, g->r0, at, &c)) {
+            return end(g, 2);
+        }
+        uint32_t line = 0;
+        while (line < c.message_len && c.message[line] != '\n') {
+            line++;
+        }
+        hex(at, s);
+        clock_str(c.clock, date, sizeof date);
+        printf(
+            "%s %s %.*s%s%.*s\n",
+            s,
+            date,
+            (int)c.author_len,
+            (const char*)c.author,
+            c.author_len != 0 ? ": " : "",
+            (int)line,
+            (const char*)c.message);
+        if (c.parents == 0) {
+            memset(at, 0, 32);
+        } else {
+            memcpy(at, c.parent, 32);
+        }
+    }
+    return end(g, 0);
+}
+
+/* ---- diff ----------------------------------------------------------------------- */
+
+/* A namespace's definitions from its object: name and hash, in order. */
+struct def_list {
+    uint32_t       count;
+    const uint8_t* name[NS_ENTRIES_MAX];
+    uint8_t        len[NS_ENTRIES_MAX];
+    const uint8_t* hash[NS_ENTRIES_MAX];
+};
+
+static void def_list(const struct ns_object* o, struct def_list* l) {
+    struct ns_item it;
+    uint32_t       off = o->entries_off;
+    l->count = 0;
+    for (uint32_t i = 0; i < o->entries; i++, off += it.size) {
+        item_at(o->b, o->len, off, 0, &it);
+        if (it.tag == TAG_DEF) {
+            l->name[l->count] = it.name;
+            l->len[l->count] = (uint8_t)it.name_len;
+            l->hash[l->count++] = it.hash;
+        }
+    }
+}
+
+static int def_index(const struct def_list* l, const uint8_t* name, uint32_t len) {
+    for (uint32_t i = 0; i < l->count; i++) {
+        if (l->len[i] == len && memcmp(l->name[i], name, len) == 0) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static void diff_line(char mark, const char* path, const uint8_t* name, uint32_t len) {
+    printf("%c %s%s%.*s\n", mark, path, path[0] != 0 ? "." : "", (int)len, (const char*)name);
+}
+
+struct diff_pair {
+    uint8_t a[32]; /* zero for none */
+    uint8_t b[32];
+    char    path[PATH_BYTES];
+};
+
+/* The definitions and namespaces of one pair of namespace objects that
+ * differ, the pairs of children that differ pushed. */
+static int diff_ns(struct graph* g, struct diff_pair* p, struct diff_pair* stack, uint32_t* top) {
+    static struct def_list la;
+    static struct def_list lb;
+    struct ns_object       oa;
+    struct ns_object       ob;
+    const uint8_t*         b = NULL;
+    uint32_t               len = 0;
+    int                    has_a = memcmp(p->a, zero_hash, 32) != 0;
+    int                    has_b = memcmp(p->b, zero_hash, 32) != 0;
+    static const uint8_t   empty[NS_HEAD];
+    if (has_a ? !object_get(g, g->r0, p->a, KIND_NS, &b, &len) || !ns_parse(b, len, &oa, p->path)
+              : !ns_parse(empty, NS_HEAD, &oa, p->path))
+    {
+        return 0;
+    }
+    if (has_b ? !object_get(g, g->r0, p->b, KIND_NS, &b, &len) || !ns_parse(b, len, &ob, p->path)
+              : !ns_parse(empty, NS_HEAD, &ob, p->path))
+    {
+        return 0;
+    }
+    def_list(&oa, &la);
+    def_list(&ob, &lb);
+    int names = 0; /* a definition differs */
+    for (uint32_t i = 0; i < la.count; i++) {
+        int j = def_index(&lb, la.name[i], la.len[i]);
+        if (j < 0 || memcmp(la.hash[i], lb.hash[j], 32) != 0) {
+            diff_line(j < 0 ? '-' : '~', p->path, la.name[i], la.len[i]);
+            names = 1;
+        }
+    }
+    for (uint32_t j = 0; j < lb.count; j++) {
+        if (def_index(&la, lb.name[j], lb.len[j]) < 0) {
+            diff_line('+', p->path, lb.name[j], lb.len[j]);
+            names = 1;
+        }
+    }
+    /* the comment, the free comments and the order: what is left of the
+     * namespace when its definitions agree */
+    uint32_t ea = oa.children_off - NS_HEAD;
+    uint32_t eb = ob.children_off - NS_HEAD;
+    if (has_a && has_b && !names
+        && (ea != eb || oa.comment_len != ob.comment_len || oa.entries != ob.entries
+            || memcmp(oa.b + NS_HEAD, ob.b + NS_HEAD, ea) != 0))
+    {
+        printf("~ namespace %s\n", p->path[0] != 0 ? p->path : "(the root)");
+    }
+    /* the children, both lists in the order of their names */
+    struct ns_item ia;
+    struct ns_item ib;
+    uint32_t       i = 0;
+    uint32_t       j = 0;
+    uint32_t       offa = oa.children_off;
+    uint32_t       offb = ob.children_off;
+    /* Bound: the two lists' children, one or two consumed a turn. */
+    while (i < oa.children || j < ob.children) {
+        int c = 0;
+        if (i < oa.children) {
+            item_at(oa.b, oa.len, offa, 1, &ia);
+        }
+        if (j < ob.children) {
+            item_at(ob.b, ob.len, offb, 1, &ib);
+        }
+        if (i == oa.children) {
+            c = 1;
+        } else if (j == ob.children) {
+            c = -1;
+        } else {
+            struct name_ref x = { ia.name, ia.name_len };
+            struct name_ref y = { ib.name, ib.name_len };
+            c = name_order(&x, &y);
+        }
+        if (*top == 2 * NS_MAX) {
+            fputs("lang: the diff has more namespaces than it can follow\n", stderr);
+            return 0;
+        }
+        struct diff_pair* q = &stack[*top];
+        memset(q, 0, sizeof *q);
+        const struct ns_item* it = c <= 0 ? &ia : &ib;
+        snprintf(
+            q->path,
+            sizeof q->path,
+            "%s%s%.*s",
+            p->path,
+            p->path[0] != 0 ? "." : "",
+            (int)it->name_len,
+            (const char*)it->name);
+        if (c <= 0) {
+            memcpy(q->a, ia.hash, 32);
+            offa += ia.size;
+            i++;
+        }
+        if (c >= 0) {
+            memcpy(q->b, ib.hash, 32);
+            offb += ib.size;
+            j++;
+        }
+        if ((c <= 0 && ia.tag == TAG_IMAGE) || (c >= 0 && ib.tag == TAG_IMAGE)) {
+            if (c != 0 || memcmp(q->a, q->b, 32) != 0) {
+                printf("%c %s\n", c < 0 ? '-' : c > 0 ? '+' : '~', q->path);
+            }
+            continue;
+        }
+        if (memcmp(q->a, q->b, 32) != 0) {
+            (*top)++;
+        }
+    }
+    return 1;
+}
+
+int graph_diff(struct graph* g, const char* a, const char* b) {
+    static struct diff_pair stack[2 * NS_MAX + 1];
+    struct where            wa;
+    struct where            wb;
+    if (!begin(g) || !where_get(g, a, &wa) || !where_get(g, b, &wb)) {
+        return end(g, 2);
+    }
+    uint32_t top = 1;
+    memset(&stack[0], 0, sizeof stack[0]);
+    memcpy(stack[0].a, wa.root, 32);
+    memcpy(stack[0].b, wb.root, 32);
+    if (memcmp(wa.root, wb.root, 32) == 0) {
+        return end(g, 0);
+    }
+    /* Bound: a pair for each namespace that differs, and a tree holds at
+     * most NS_MAX, as model_load holds it to. A namespace object is named
+     * by its content and can be the child of many, so a store that is not
+     * one lang wrote could make the walk's pairs grow without the trees'
+     * namespaces doing so: they are counted. */
+    uint32_t visited = 0;
+    while (top > 0) {
+        if (++visited > 2 * NS_MAX) {
+            fprintf(stderr, "lang: the two trees have more than %u namespaces\n", NS_MAX);
+            return end(g, 2);
+        }
+        struct diff_pair p = stack[--top];
+        if (!diff_ns(g, &p, stack, &top)) {
+            return end(g, 2);
+        }
+    }
+    return end(g, 0);
+}

@@ -79,7 +79,7 @@ later. Everything is whole-program and deterministic: the same input
 gives the same C, byte for byte, with no table iterated in address order.
 
 ```
-lang/main.c       the commands: fmt, check, build, hash, of a source tree or a text; full, list, show, find of a tree; later put
+lang/main.c       the commands: fmt, check, build, hash, of a source tree or a text; full, list, show, find of a tree; graph
 lang/run.c        a run without the command line: the unit's memory, a program's checks and C, the tree's check, a hash
 lang/lex.c        tokens into a fixed array
 lang/parse.c      recursive descent with a nesting limit; the grammar of lang.md 2
@@ -103,10 +103,15 @@ lang/crt.c        the generated runtime: the frames, the channels, the scheduler
 lang/crtsv.c      its side toward sv: channels across cells, the events, spawn, a spawned cell's entry
 lang/sys.c        the sys surface: op name to signature
 lang/tree.c       the files and namespaces of a unit, from memory (lang.md 2)
-lang/dir.c        a unit read from a directory or a file: the one part beside main.c that needs a file system
+lang/dir.c        a unit read from a directory or a file: with mirror.c and cmdgraph.c, the parts beside main.c that need a file system
+lang/graph.c      the source graph over lib/kvt.c: objects, namespaces, commits, refs, sessions; every operation (docs/source.md 6)
+lang/mirror.c     the graph's mirror: a tree exported to a directory, a directory imported into a session
+lang/cmdgraph.c   lang graph: the store in a file, locked, read whole and written back; the operations' arguments
 lang/resolve.c    what each name refers to by the namespace rule, and the program a root reaches
 src/prelude.g     the prelude, the root namespace: what print expands to, and what the third app needs
 lang/test.sh      runs lang/test/*.g and the trees lang/test/*/
+lang/test/graph_test.c  the graph's model test, _build/graphtest
+lang/roundtrip.sh the mirror's round trip of src/ (docs/source.md 12, acceptance 1)
 ```
 
 A shape to start from, not a contract: a file splits when it passes about

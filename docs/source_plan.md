@@ -1,7 +1,7 @@
 # Implementing the source graph and boot by hash
 
-Status: plan; S1, S2, S3, L1 and L2 are built, the other L steps and the G
-steps are not. The design is [docs/source.md](source.md); this file is
+Status: plan; S1, S2, S3, L1, L2 and L3 are built, the other L steps and
+the G steps are not. The design is [docs/source.md](source.md); this file is
 the order it gets built in and where each step stands. A step is one pull request. A step
 that changes `cell/sys.h`, `sv` or a stored format settles its shapes
 and numbers in a note in its pull request before any code, as docs/m1.md
@@ -17,7 +17,7 @@ land and goes with the last step, G4.
 | S3 | the boot space, restart and the way back | S2 | done |
 | L1 | namespaces and files | | done |
 | L2 | the two hashes | L1 | done |
-| L3 | the graph on the Mac | L2 | the note is written (docs/source.md 2, 4, 6, 7); L3a and L3b are built, L3c is not |
+| L3 | the graph on the Mac | L2 | done |
 | L4 | merge | L3 | not started |
 | L5 | programs as values and the app index | L3 | not started |
 | G1 | the source cell | L3, S1 | not started |
@@ -222,22 +222,23 @@ Three pull requests, each a concern of its own, in this order:
   changed: the tests are the ones there were. The graph is the second
   caller of both, and the source cell of G1 the third. Diagnostics
   through a sink, which a cell needs and `lang` does not, wait for G1.
-- **L3c, the graph.** `lang/graph.c` over `lib/kvt.c`: objects,
-  namespaces, commits, refs, sessions, and the operations of
-  docs/source.md 6 but `apps`, `build` and a merge, on a store in a
-  buffer that `lang` reads from and writes to a file: `lang graph
-  <store> <operation>`, with `import` and `export`. Every write is an
-  import of the tree in memory (docs/source.md 4). `_build/graphtest`,
-  the model test: random puts, replaces, deletes, moves, places and
-  commits against a list of names and texts, every old commit read
-  back equal to the model's copy of it, its order included, and after
-  every write the export imported into an empty store for the same
-  root. The bytes move from docs/source.md 4 into docs/store.md.
-  *Observable:* acceptance 1: `make` runs the round trip on `src/` on
-  every build, and fails the build when it does not hold. *Measured:*
-  the import of `src/`; a put and its check; the store's size for the
-  tree; a tree's full forms against its files, for the unit's
-  megabyte.
+- **L3c, the graph.** Built (docs/lang.md 2, "The source graph"; the
+  bytes are docs/store.md's, "The source graph"). `lang/graph.c` over
+  `lib/kvt.c` holds the objects, namespaces, commits, refs and sessions
+  and the operations of docs/source.md 6 but `apps`, `build` and a
+  merge, on a store the embedder gives; `lang/mirror.c` exports to and
+  imports from a directory; `lang graph <store> <operation>`
+  (`lang/cmdgraph.c`) is the store in a file. `_build/graphtest`
+  (`lang/test/graph_test.c`) is the model test: random puts, replaces,
+  deletes, moves, places and commits against a model of names and
+  texts, every old commit read back equal to the model's copy, its
+  order included, and after every write the export imported into an
+  empty store for the same root. Acceptance 1 is `lang/roundtrip.sh
+  src` in every build. The numbers are in
+  docs/measurements/l3c-source-graph.md. The note held but in one
+  place: a namespace that holds nothing and has namespaces under it is
+  a directory with no file (docs/source.md 7), since `src/apps/` is
+  one and an export writing a file for it would not be `src/`.
 - **The note settled:** the objects' bytes and the keys, the limits,
   how a write is made and what it refuses, what a bare name means in
   stored text, where an operation reads, the mirror's rules without a

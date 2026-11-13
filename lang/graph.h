@@ -1,0 +1,151 @@
+/* lang/graph.h: the source graph (docs/source.md 4 and 6; its bytes are
+ * docs/store.md, "The source graph"): definitions, namespaces and commits
+ * as objects named by their content in root 0 of a key-value store, a
+ * tree (lib/kvt.c), with the refs beside them, and the sessions in root 1,
+ * a plain map. Every operation reads its tree whole into the compiler as a
+ * unit of files in memory, and every write is that tree edited and read
+ * again (docs/source.md 4, "A write is an import").
+ *
+ * The embedder gives the store, open, the work memory, the time and, for
+ * a new store, the hash key and the replica id; the graph reads no file
+ * system and never exits the process. A directory is read and written by
+ * the embedder's functions (lang/mirror.c on the Mac). Each operation
+ * prints what it says on stdout and what is wrong on stderr, and returns
+ * a status as lang's commands do: 0, 1 for a diagnostic of the language,
+ * 2 for anything else. */
+#ifndef LANG_GRAPH_H
+#define LANG_GRAPH_H
+
+#include "lang/run.h"
+#include "lib/kvt.h"
+
+/* docs/source.md 4, the limits. */
+#define GRAPH_SESSIONS_MAX 16u
+#define GRAPH_NAME_MAX     64u /* a session's or a ref's name */
+#define GRAPH_AUTHOR_MAX   255u
+#define GRAPH_MESSAGE_MAX  65536u
+#define GRAPH_LOG_MAX      65536u
+#define GRAPH_OBJECT_MAX   (KVT_VALUE_MAX - 1u) /* an object's bytes after its kind byte */
+
+/* The model a write edits: a tree's namespaces and their entries in their
+ * order, the texts in one pool. The texts of a tree read from the store
+ * are full forms; a text a put brings is as its author wrote it, and the
+ * parser reads both. Entries for the unit's definitions and free
+ * comments, which a megabyte of text bounds well below this. */
+#define GRAPH_ENTRIES_MAX (1u << 17)
+#define GRAPH_TEXT_MAX    (4u * SRC_MAX)
+
+enum graph_entry_kind { GE_DEF = 1, GE_FREE = 2 };
+
+struct graph_entry {
+    uint8_t  kind;
+    uint8_t  name_len; /* a definition's */
+    uint32_t name;     /* offsets into the pool */
+    uint32_t text;
+    uint32_t len;
+    uint32_t next; /* the namespace's next entry, 0 for none */
+};
+
+struct graph_ns {
+    uint32_t parent; /* 0 for the root, which is 1 */
+    uint32_t name;   /* in the pool */
+    uint8_t  name_len;
+    uint8_t  gone; /* deleted */
+    uint32_t comment;
+    uint32_t comment_len;
+    uint32_t first; /* its entries */
+    uint32_t last;
+    uint32_t count;
+    uint32_t file; /* its file in the unit, plus one; 0 for none */
+};
+
+struct graph_model {
+    struct graph_ns    ns[NS_MAX + 1]; /* 0 is none, 1 the root */
+    uint32_t           ns_count;
+    struct graph_entry e[GRAPH_ENTRIES_MAX];
+    uint32_t           e_count; /* 0 is none */
+    char               text[GRAPH_TEXT_MAX];
+    uint32_t           text_len;
+};
+
+/* Reads a tree into the unit, which tree_begin has readied: 1, or 0 when
+ * it said what is wrong. */
+typedef int (*graph_loader)(struct unit* u, void* arg);
+/* Takes a file of an export: its path under the tree's root,
+ * "apps/clicker.g", and its bytes. 0, or nonzero when it said what is
+ * wrong. */
+typedef int (*graph_file_fn)(void* arg, const char* path, const char* bytes, uint32_t len);
+
+struct graph {
+    struct kv*          s; /* the embedder's, open */
+    struct kvt          t;
+    uint64_t            now_ms;   /* the embedder's time, for a write's clock */
+    int                 changed;  /* an operation committed a transaction */
+    uint32_t            puts;     /* objects a write put that the store did not hold */
+    uint8_t             last[32]; /* the hash the last operation printed: a root, a commit */
+    int64_t             r0;       /* the operation's readers of root 0 and root 1 */
+    int64_t             r1;
+    struct unit         u;
+    char*               unit_mem;
+    struct checker*     ck;
+    char*               passes;
+    struct graph_model* m;    /* the tree */
+    struct graph_model* text; /* a text a put or a replace brings */
+    uint8_t*            def;  /* a definition object being written: its kind byte, then its bytes */
+    uint8_t*            obj;  /* a namespace or commit object being assembled, the same */
+    uint32_t            file_of[NS_MAX];     /* each namespace's file in the unit, plus one */
+    uint8_t             ns_hash[NS_MAX][32]; /* each namespace's object, as stored */
+    uint8_t             ns_stored[NS_MAX];   /* it has an object: a file, or a child that has one */
+};
+
+/* The bytes of the work memory graph_attach takes. */
+size_t graph_work_bytes(void);
+/* Readies g on the store s, open and writable, with work: graph_work_bytes
+ * of it, aligned as malloc aligns. */
+void graph_attach(struct graph* g, struct kv* s, char* work, uint64_t now_ms);
+/* An empty store made the source graph's: root 1 forked from root 0, then
+ * root 0 a tree of the hash key and the replica id. 0, or 2 said. */
+int graph_make(struct graph* g, const uint8_t hash_key[32], uint64_t replica_id);
+/* Whether the store is a graph's: 0, or 2 said. */
+int graph_valid(struct graph* g);
+
+/* The operations of docs/source.md 6. where is a session's name, a ref's
+ * name or 64 hexadecimal digits of a commit. */
+int graph_open(struct graph* g, const char* ref, const char* session);
+int graph_sessions(struct graph* g);
+int graph_abort(struct graph* g, const char* session);
+int graph_put(
+    struct graph* g,
+    const char*   session,
+    const char*   ns,
+    const char*   text,
+    uint32_t      len,
+    const char*   after);
+int graph_replace(
+    struct graph* g, const char* session, const char* ns, const char* text, uint32_t len);
+int graph_delete(struct graph* g, const char* session, const char* name);
+int graph_move(struct graph* g, const char* session, const char* from, const char* to);
+int graph_place(struct graph* g, const char* session, const char* name, const char* after);
+/* The session's tree becomes what load reads. base, when not NULL, is the
+ * commit the tree was exported from, which must be the session's base
+ * unless the session has none. */
+int graph_import(
+    struct graph* g, const char* session, const uint8_t* base, graph_loader load, void* arg);
+int graph_commit(struct graph* g, const char* session, const char* message, const char* author);
+int graph_show(struct graph* g, const char* where, const char* name);
+int graph_list(struct graph* g, const char* where, const char* ns);
+int graph_find(struct graph* g, const char* where, const char* name);
+int graph_check(struct graph* g, const char* where);
+int graph_hash(struct graph* g, const char* where, const char* name);
+int graph_log(struct graph* g, const char* where);
+int graph_diff(struct graph* g, const char* a, const char* b);
+/* Every namespace's file of the tree at where through file, and in base
+ * the commit it is: a commit's own hash, a session's base, zero for none. */
+int graph_export(
+    struct graph* g, const char* where, graph_file_fn file, void* arg, uint8_t base[32]);
+
+/* For the model test: the root namespace's hash at where, and the tree
+ * read into g->m, its entries in their order. 0, or 2 said. */
+int graph_tree(struct graph* g, const char* where, uint8_t root[32]);
+
+#endif

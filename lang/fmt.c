@@ -53,6 +53,7 @@ struct fmt {
     struct unit*  u;
     uint32_t      line_start; /* u->out offset where the current line began */
     enum fmt_form form;
+    int           own; /* the definition being rendered is a move's: its own name is renamed */
 };
 
 /* ---- output ----------------------------------------------------------- */
@@ -83,6 +84,20 @@ static const struct node* at(const struct fmt* f, uint32_t n);
 static void put_ref(struct fmt* f, uint32_t n, uint32_t tok, uint32_t qual) {
     const struct unit* u = f->u;
     uint32_t           ns = f->form != FMT_WRITTEN && u->ref_ns != NULL ? u->ref_ns[n] : 0;
+    if (ns != 0 && f->form == FMT_FULL) {
+        const struct tok* t = &u->toks[tok];
+        /* Bound: a move's renames, a definition and its constructors. */
+        for (uint32_t i = 0; i < u->rename_count; i++) {
+            const struct fmt_rename* r = &u->renames[i];
+            if (r->ns == ns && strlen(r->name) == t->len
+                && memcmp(r->name, u->src + t->off, t->len) == 0)
+            {
+                put_s(f, "@");
+                put_s(f, r->to);
+                return;
+            }
+        }
+    }
     if (ns == 0) {
         /* as written: a full name keeps its "@", and one of nothing stays
          * what it was in every form */
@@ -109,6 +124,21 @@ static void put_ref(struct fmt* f, uint32_t n, uint32_t tok, uint32_t qual) {
     for (uint32_t i = count; i > 0; i--) {
         put_s(f, u->paths + u->nss[chain[i - 1]].name);
         put_s(f, ".");
+    }
+    put_tok(f, tok);
+}
+
+/* The function a "return ... from" leaves: its name, as the move that
+ * renames the function being rendered writes it. */
+static void put_from(struct fmt* f, uint32_t tok) {
+    const struct unit* u = f->u;
+    if (f->own) {
+        const struct tok* a = &u->toks[tok];
+        const struct tok* b = &u->toks[u->nodes[u->rename_node].tok];
+        if (a->len == b->len && memcmp(u->src + a->off, u->src + b->off, a->len) == 0) {
+            put_s(f, u->rename_name);
+            return;
+        }
     }
     put_tok(f, tok);
 }
@@ -489,7 +519,7 @@ static void fmt_expr(struct fmt* f, uint32_t n, int need, uint32_t flags, uint32
             }
             if (e->b != 0) {
                 put_s(f, " from ");
-                put_tok(f, at(f, e->b)->tok);
+                put_from(f, at(f, e->b)->tok);
             }
             break;
         case N_BREAK:    put_s(f, "break"); break;
@@ -588,7 +618,9 @@ static void fmt_comment(struct fmt* f, uint32_t n) {
 /* A definition's name where it is defined, or name in its place when one
  * is given: a listing writes the full name there (lang/read.c). */
 static void put_name(struct fmt* f, uint32_t tok, const char* name) {
-    if (name != NULL) {
+    if (name == NULL && f->own) {
+        put_s(f, f->u->rename_name);
+    } else if (name != NULL) {
         put_s(f, name);
     } else {
         put_tok(f, tok);
@@ -690,6 +722,7 @@ static void fmt_def_body(struct fmt* f, const struct node* d, uint32_t flags) {
 
 static void fmt_def(struct fmt* f, uint32_t n) {
     const struct node* d = at(f, n);
+    f->own = f->form == FMT_FULL && f->u->rename_name != NULL && n == f->u->rename_node;
     for (uint32_t c = d->d; c != 0; c = at(f, c)->next) {
         fmt_comment(f, c);
     }
@@ -719,6 +752,7 @@ static void fmt_begin(struct fmt* f, struct unit* u, enum fmt_form form) {
     f->u = u;
     f->line_start = 0;
     f->form = form;
+    f->own = 0;
     u->out_len = 0;
     u->out_overflow = 0;
 }
@@ -743,7 +777,7 @@ static uint32_t lines_from(const struct unit* u, uint32_t from) {
 }
 
 /* Whether a free comment says nothing: every line of it a bare "--". */
-static int free_empty(const struct unit* u, uint32_t e) {
+int fmt_free_empty(const struct unit* u, uint32_t e) {
     for (uint32_t c = u->nodes[e].a; c != 0; c = u->nodes[c].next) {
         const struct tok* t = &u->toks[u->nodes[c].tok];
         /* Bound: the bytes of the line. */
@@ -764,7 +798,7 @@ void fmt_file(struct unit* u, uint32_t file, enum fmt_form form) {
     /* An empty comment at the top says that the namespace has none and
      * that the free comment after it is a heading; with no free comment
      * after it there is nothing to tell apart, and it is not written. */
-    if (first != 0 && u->nodes[first].kind == N_FREE && free_empty(u, first)
+    if (first != 0 && u->nodes[first].kind == N_FREE && fmt_free_empty(u, first)
         && (u->nodes[first].next == 0 || u->nodes[u->nodes[first].next].kind != N_FREE))
     {
         first = u->nodes[first].next;
@@ -779,7 +813,7 @@ void fmt_file(struct unit* u, uint32_t file, enum fmt_form form) {
             if (before != 0 && u->nodes[before].kind != N_FREE) {
                 newline(&f, 0);
             }
-            if (e == first && free_empty(u, e)) {
+            if (e == first && fmt_free_empty(u, e)) {
                 /* the empty comment at the top has one form */
                 put_s(&f, "--");
                 newline(&f, 0);
@@ -892,7 +926,7 @@ static uint32_t ns_comment(const struct unit* u, uint32_t ns) {
     for (uint32_t i = 0; i < u->file_count; i++) {
         uint32_t first = u->files[i].entries;
         if (u->files[i].ns == ns && first != 0 && u->nodes[first].kind == N_FREE
-            && !free_empty(u, first))
+            && !fmt_free_empty(u, first))
         {
             return u->nodes[first].a;
         }
@@ -905,6 +939,15 @@ static void fmt_more(struct fmt* f, struct unit* u) {
     f->u = u;
     f->line_start = u->out_len;
     f->form = FMT_SHORT;
+    f->own = 0;
+}
+
+void fmt_free(struct unit* u, uint32_t e) {
+    struct fmt f;
+    fmt_more(&f, u);
+    for (uint32_t c = u->nodes[e].a; c != 0; c = u->nodes[c].next) {
+        fmt_comment(&f, c);
+    }
 }
 
 void fmt_start(struct unit* u) {
@@ -932,11 +975,13 @@ void fmt_comments(struct unit* u, uint32_t def) {
     }
 }
 
-void fmt_list(struct unit* u, uint32_t ns) {
-    struct fmt f;
-    char       name[NS_DEPTH_MAX * (NAME_MAX_BYTES + 1)];
-    int        any = 0;        /* a line was written */
-    int        after_free = 0; /* the entry before was a free comment */
+void fmt_list(struct unit* u, uint32_t ns, const uint8_t* hashes) {
+    static const char hex[] = "0123456789abcdef";
+    struct fmt        f;
+    char              name[NS_DEPTH_MAX * (NAME_MAX_BYTES + 1)];
+    int               any = 0;        /* a line was written */
+    int               after_free = 0; /* the entry before was a free comment */
+    uint32_t          defs = 0;       /* definitions listed so far */
     fmt_begin(&f, u, FMT_SHORT);
     for (uint32_t i = 0; i < u->file_count; i++) {
         if (u->files[i].ns != ns) {
@@ -944,7 +989,7 @@ void fmt_list(struct unit* u, uint32_t ns) {
         }
         /* Bound: the file's entries, which the parser counted. */
         for (uint32_t e = u->files[i].entries; e != 0; e = u->nodes[e].next) {
-            if (e == u->files[i].entries && u->nodes[e].kind == N_FREE && free_empty(u, e)) {
+            if (e == u->files[i].entries && u->nodes[e].kind == N_FREE && fmt_free_empty(u, e)) {
                 continue; /* the mark at the top that the namespace has no comment */
             }
             if (any && (after_free || u->nodes[e].kind == N_FREE)) {
@@ -958,6 +1003,16 @@ void fmt_list(struct unit* u, uint32_t ns) {
                 }
                 continue;
             }
+            if (hashes != NULL) {
+                char digits[2 * 32 + 1];
+                for (uint32_t i = 0; i < 32; i++) {
+                    digits[2 * i] = hex[hashes[32 * defs + i] >> 4];
+                    digits[2 * i + 1] = hex[hashes[32 * defs + i] & 15];
+                }
+                digits[64] = ' ';
+                put(&f, digits, sizeof digits);
+            }
+            defs++;
             head(&f, e, NULL);
             put_sentence(&f, u->nodes[e].d);
             newline(&f, 0);

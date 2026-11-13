@@ -54,6 +54,11 @@
  *                             definition of the text, so it builds more
  *                             than its main's hash covers
  *
+ * Of the source graph, a store in a file (lang/cmdgraph.c, docs/lang.md 2,
+ * "The source graph"):
+ *
+ *   lang graph store operation [arguments]
+ *
  * A program is its root and what the root reaches (lang/resolve.c); only
  * that is checked and emitted, whatever else the tree holds.
  * Decision: a text sees the root namespace of the tree beside the
@@ -71,7 +76,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include "lang/run.h"
+#include "lang/mirror.h"
 
 enum command { C_FMT, C_FULL, C_CHECK, C_BUILD, C_HASH, C_LIST, C_SHOW, C_FIND };
 
@@ -81,7 +86,8 @@ static int usage(void) {
         "lang full dir file | lang full dir name | lang hash dir name\n"
         "       lang list dir [namespace] | lang show dir name | lang find dir name\n"
         "       lang fmt file.g | lang check file.g [name] | lang build file.g | "
-        "lang hash file.g name\n",
+        "lang hash file.g name\n"
+        "       lang graph store operation [arguments]\n",
         stderr);
     return 2;
 }
@@ -172,7 +178,7 @@ static int read_out(struct checker* ck, struct unit* u, enum command cmd, const 
             fprintf(stderr, "lang: no namespace named %s\n", name);
             return 2;
         }
-        fmt_list(u, ns);
+        fmt_list(u, ns, NULL);
     } else {
         status = cmd == C_SHOW ? read_show(ck, name) : read_find(ck, name);
     }
@@ -182,6 +188,9 @@ static int read_out(struct checker* ck, struct unit* u, enum command cmd, const 
 int main(int argc, char** argv) {
     enum command cmd = C_FMT;
     struct stat  sb;
+    if (argc >= 2 && strcmp(argv[1], "graph") == 0) {
+        return graph_main(argc, argv);
+    }
     if (argc < 3 || argc > 4) {
         return usage();
     }
@@ -252,7 +261,7 @@ int main(int argc, char** argv) {
         struct checker* ck = (struct checker*)(void*)(arena + unit);
         uint32_t        errors = check_begin(ck, &u);
         if (whole) {
-            status = run_tree(ck, (char*)(ck + 1));
+            status = run_tree(ck, (char*)(ck + 1), stdout);
         } else if (cmd == C_CHECK || cmd == C_BUILD) {
             status = run_program(ck, (char*)(ck + 1), name, cmd == C_BUILD);
         } else if (cmd == C_HASH) {

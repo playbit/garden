@@ -501,6 +501,88 @@ hashed.
   renamed where no check can fail builds the same image under another
   hash. The hash does not cover the toolchain (docs/source.md 10).
 
+### The source graph
+
+The tree can be held in a graph as well as in a directory
+(docs/source.md 4, which is the design; the bytes are docs/store.md's,
+"The source graph"): definitions, namespaces and commits as objects
+named by their content, in root 0 of a key-value store that is a tree
+(docs/kvt.md), refs beside them, and sessions, uncommitted work, in
+root 1. On the Mac `src/` stays the source; the graph is a tool and the
+test of the mirror between the two.
+
+- **`lang graph <store> <operation> [arguments]`.** The store is a file
+  holding a key-value store's bytes, made when it does not exist with a
+  random hash key and replica id, since it syncs with nothing. A
+  command locks `<store>.lock` for its length, so that several agents'
+  commands take turns, reads the file whole, and writes it back through
+  a rename when the operation succeeded and changed it, so that a
+  command that fails leaves the file as it was; once the file has four blocks
+  of 2 MiB, a command that made it take a block compacts it first.
+- **Every operation reads its tree whole.** The namespaces and
+  definitions of the tree it names become files in memory, each stored
+  definition in its full form, and the compiler reads them as it reads
+  `src/`, numbering them as it numbers the export's, so that `list`,
+  `show`, `find`, `check` and `hash` print what the same commands print
+  of the exported directory. A tree's full forms are its text, which is
+  why it meets the unit's megabyte before its files do (docs/source.md
+  12).
+- **Every write is that tree edited and read again.** A text a write
+  brings is parsed alone first and can be written in the short form, as
+  a file is; then it is put into the tree's files, the tree is parsed
+  and resolved, and every definition is rendered in its full form and
+  hashed: the objects that are new are written, with the namespaces
+  above them, and the session's entry. A write refuses a text that does
+  not parse and a tree whose names are not a table, a name twice in a
+  namespace, a namespace and a definition of one name or a limit
+  passed, and changes nothing then. Every other error, a reference to
+  nothing, a type that does not fit, is the session's to have and a
+  commit's to refuse. A write prints the session's new root.
+- **Where an operation reads**, `<where>` below, is a session's name, a
+  ref's name, which is its head, or 64 hexadecimal digits of a commit.
+  A name of a session or a ref is 1 to 64 bytes of `a` to `z`, `0` to
+  `9` and `-`, and not 64 such digits. A namespace is named by its full
+  name, the root by `""`; a definition by its full name, but after
+  `after`, which names an entry of the same namespace by its own name.
+- **The operations.** Sessions, writes and history:
+
+  | operation | what it does |
+  |---|---|
+  | `open <ref> <session>` | a session on the ref's head, or on an empty tree when the ref has no commit; refused when either name is a session's or a ref's, or 16 sessions are open. Prints its root |
+  | `sessions` | each session's name, ref and base, `none` for none |
+  | `abort <session>` | the session dropped; what it wrote stays |
+  | `put <session> <namespace> [after <name>] < text` | the text's definitions and free comments into the namespace, made when it is not there: a definition that exists is replaced where it stands, and what is new goes after the entry named, or at the end, together, in the text's order; the free comment at the text's top is a heading too |
+  | `replace <session> <namespace> < text` | the namespace's comment, entries and order become the text's, as a file's: what it does not define is deleted |
+  | `delete <session> <name>` | the definition removed, or the namespace, when it holds no entry and no namespace |
+  | `move <session> <name> <name>` | the definition renamed, every reference to it rendered with the new full name, a type's constructors with it; into another namespace it goes at that namespace's end |
+  | `place <session> <name> [after <name>]` | the definition moved within its namespace: after another, or to the top |
+  | `import <session> <directory>` | the session's tree becomes the directory's, read as `src/` is; refused when the directory's `.base` is not the session's base, unless the session has none: that is a merge |
+  | `commit <session> <message> [author]` | a commit of the session's tree onto its base, and the ref moved to it; refused when the tree does not check (the tree's check, above), when its root is its base's, and when the ref no longer holds the session's base, which is the merge L4 brings. Prints the commit's hash; the session stays open on it |
+  | `log <where>` | the commits from it back, the first parent each: the hash, the time of its clock in UTC, its author and its message's first line |
+  | `diff <where> <where>` | the names that differ, `- name`, `+ name` and `~ name` for a definition gone, new and changed, and `~ namespace name` for a namespace whose comment, headings or order changed with no definition |
+
+  and the reading of a tree: `show <where> <name>`, `list <where>
+  [namespace]`, `find <where> <name>`, `check <where>` and `hash <where>
+  <name>`, which print what `lang show`, `list`, `find`, `check` and
+  `hash` print of a directory, but that `list` begins each definition's
+  line with its text hash; and `export <where> <directory>`.
+- **The mirror** (docs/source.md 7). `export` writes the tree as `src/`
+  is, each namespace's file in its short form, and only the files whose
+  bytes changed; removes every `.g` file and every directory left empty
+  that the tree has no namespace for, leaving other files and names that
+  begin with `.` where they are; and writes `<directory>/.base`, the
+  commit the tree is, a session's base, 64 hexadecimal digits and a line
+  feed, zeros for a session on nothing. A namespace that has namespaces
+  under it and holds nothing is a directory and no file, as `src/apps/`
+  is; every other namespace has its file, an empty one when it holds
+  nothing; a directory that holds no namespace's file is no namespace.
+  So `src/` round-trips: `make` imports it into an empty graph and
+  commits it, exports the commit, compares every `.g` file and the two
+  lists of them with `src/`, and imports the export into a second empty
+  graph for the same root (`lang/roundtrip.sh`, acceptance 1 of
+  docs/source.md 12). The mirror's import of docs/source.md 7, a session
+  on the base and a commit of it, is `open`, `import` and `commit`.
+
 ### Expressions and statements
 
 ```
@@ -1466,11 +1548,12 @@ The source of truth is a graph, not files:
   whole definition replaces its predecessor; there are no line edits) and
   `find` (by name, by type, by what it refers to). An edit is a new node;
   history is the old nodes.
-- **Where it lives.** On the Mac, where apps are compiled today, SQLite is
-  a fine prototype. On the OS the store is a persistent object with this
-  schema, read by the same inspector that reads capabilities and the scene
-  tree (docs/project.md, M5), so the desktop graph and the code graph are one
-  graph. SQLite does not pass the third-party policy and is not needed.
+- **Where it lives.** In a key-value store of our own, a tree (section
+  2, "The source graph"; docs/source.md 4): on the Mac a file that
+  `lang graph` reads, and on the OS the source cell's default store
+  (docs/source.md 1), read by the same inspector that reads capabilities
+  and the scene tree (docs/project.md, M5), so the desktop graph and the
+  code graph are one graph.
 
 ## 7) Scope for a first version
 

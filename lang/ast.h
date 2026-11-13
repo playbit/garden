@@ -152,6 +152,15 @@ struct file {
     uint32_t errors;    /* the parser's */
 };
 
+/* A definition renamed by a move of the source graph (lang/graph.c): in
+ * the full form, a reference to the definition named name in namespace ns
+ * is written as "@" and to, a full name. */
+struct fmt_rename {
+    uint32_t    ns;
+    const char* name;
+    const char* to;
+};
+
 /* One compile: the source, its tokens, its nodes and the rendering, all in
  * one allocation made at start and released at exit. */
 struct unit {
@@ -184,6 +193,14 @@ struct unit {
     char*     out;
     uint32_t  out_len;
     int       out_overflow; /* the rendering did not fit OUT_MAX */
+    /* A move's renames, which only the full form applies: the references
+     * renames[0..rename_count) name, and the definition at rename_node,
+     * whose own name, where it is defined and after "return ... from", is
+     * written as rename_name. 0 and NULL for none. */
+    const struct fmt_rename* renames;
+    uint32_t                 rename_count;
+    uint32_t                 rename_node;
+    const char*              rename_name;
 };
 
 /* Builds the tree of every file's tokens into u->nodes, each file's
@@ -215,6 +232,13 @@ void fmt_file(struct unit* u, uint32_t file, enum fmt_form form);
 /* The same for one definition, def its node. */
 void fmt_one(struct unit* u, uint32_t def, enum fmt_form form);
 
+/* The lines of the free comment at node e, each "--", its text and a line
+ * feed, added where u->out ends. */
+void fmt_free(struct unit* u, uint32_t e);
+/* Whether the free comment at node e says nothing: every line a bare "--",
+ * which at the top of a file marks that the namespace has no comment. */
+int fmt_free_empty(const struct unit* u, uint32_t e);
+
 /* Listings, which read like the source and are not it (docs/lang.md 2,
  * "Reading"; lang/read.c), in the short form.
  * fmt_list renders the listing of namespace ns into u->out, from its
@@ -225,7 +249,10 @@ void fmt_one(struct unit* u, uint32_t def, enum fmt_form form);
  * empty line, the
  * namespaces under it, each "namespace", its full name and the first
  * sentence of its comment. */
-void fmt_list(struct unit* u, uint32_t ns);
+/* With hashes, 32 bytes for each definition of the namespace's file in
+ * its order, each definition's line begins with its hash in hexadecimal
+ * and a space: the source graph's listing (lang/graph.c). */
+void fmt_list(struct unit* u, uint32_t ns, const uint8_t* hashes);
 /* The pieces of the other listings, each added where u->out ends:
  * fmt_start empties it. fmt_text adds s. fmt_head adds the head of the
  * definition at node def, on one line with no line end: all of it but a

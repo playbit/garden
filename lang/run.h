@@ -4,6 +4,7 @@
 #define LANG_RUN_H
 
 #include <stddef.h>
+#include <stdio.h>
 #include "lang/emit.h"
 #include "lang/hash.h"
 
@@ -30,10 +31,11 @@ size_t run_pass_bytes(enum run_kind kind);
  * every definition of the unit's text with its main as the root, checked
  * (RUN_CHECK), its stack and suspension reports on stdout; with build
  * (RUN_BUILD) its C on stdout in their place.
- * run_tree: the tree's check (RUN_BUILD), one line on stdout when clean.
+ * run_tree: the tree's check (RUN_BUILD), one line on out when clean, or
+ * none for out NULL.
  * run_hash: a definition's two hashes (RUN_HASH), one line on stdout. */
 int run_program(struct checker* ck, char* passes, const char* name, int build);
-int run_tree(struct checker* ck, char* passes);
+int run_tree(struct checker* ck, char* passes, FILE* out);
 int run_hash(struct checker* ck, char* passes, const char* name);
 
 #endif

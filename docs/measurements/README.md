@@ -129,4 +129,5 @@ is over boots. The entry has the method and the spread.
 | the build of one app in C, `tools/build-app.sh apps/hello.c` | 129 to 139 ms | 2026-11-11 | [build-app](build-app.md) |
 | the build of one app in the app language, `apps.hello.main`; `apps.clicker.main`, 63 definitions | 143 to 155 ms; 260 to 278 ms | 2026-11-11 | [build-app](build-app.md) |
 | the compiler's tests, `lang/test.sh`, 433 runs of the compiler | 9.9 to 10.2 s | 2026-11-10 | [host-asan-start](host-asan-start.md) |
+| the source graph: `src/` imported into an empty session, `lang graph ... import`; a put of one definition; the check after it, as `-O2` and with the build's compiler | 4.5 and 14.3 ms; 3.8 and 13.0 ms; 6.5 and 20.2 ms | 2026-11-12 | [l3c-source-graph](l3c-source-graph.md) |
 | the two hashes of a program, `lang hash`, of which the hashing itself | 12.7 to 21.6 ms, median 13.9; 20 to 143 µs | 2026-11-10 | [host-asan-start](host-asan-start.md); the hashing, [l2-hashes](l2-hashes.md) |

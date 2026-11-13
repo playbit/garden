@@ -56,12 +56,15 @@ src/                  the source tree of the app language (docs/lang.md 2): a
 src/apps/<name>.g     apps in the app language: the program apps.<name>.main,
                       compiled to C by lang build; the image is
                       _build/apps/<name>.g.bin
-lang/                 the app language's compiler, a Mac tool (docs/lang.md)
+lang/                 the app language's compiler, a Mac tool (docs/lang.md),
+                      and the source graph on the Mac (lang/graph.c,
+                      docs/source.md 4)
 lib/                  code built into more than one program: lib/sha256.c,
                       the content address, into sv and the apps' side of
                       the cell runtime; lib/kv.c, the key-value store
-                      (docs/kv.md), into the cell runtime and the Mac test
-                      lib/test/kv_test.c, which the Makefile runs
+                      (docs/kv.md), into the cell runtime, the source
+                      graph's lang and the Mac test lib/test/kv_test.c,
+                      which the Makefile runs
 Makefile              builds everything; nothing else builds Garden itself
 docs/                 maintained documentation and measurements
 tools/                scripts and procedures; tools/agent-code-review.md is how a
@@ -862,6 +865,15 @@ anywhere: no packages, no init system, no shell inside the image.
   build`, `lang hash`, `lang list`, `lang show` and `lang find` must
   do, the C of every clean program
   compiled with the cell flags; a compiler that fails them builds no app.
+  It builds and runs `_build/graphtest` too, the source graph's model
+  test (`lang/test/graph_test.c`), under ASan and UBSan, and
+  `lang/roundtrip.sh src`, the mirror's round trip: `src/` imported
+  into an empty graph, exported byte for byte and imported again for
+  the same root; either failing fails the build. `lang graph <store>
+  <operation>` holds a tree in a graph in a file (docs/lang.md 2, "The
+  source graph"): `open`, `put`, `replace`, `delete`, `move`, `place`,
+  `import`, `commit`, `export` and the reading operations, `src/`
+  staying the source.
   The language's source is a tree, `src/` (docs/lang.md 2, "Namespaces
   and files"): a file is a namespace, so `src/apps/clicker.g` holds every
   definition of `apps.clicker` and its `main` is `apps.clicker.main`; a

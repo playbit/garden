@@ -9,8 +9,9 @@ it is and docs/revisions.md why revisions are by the page; this file says
 only what it is. `sv/store.c` writes everything here but the heap header,
 which the cell runtime writes, the key-value store's pages, which
 `lib/kv.c` writes, the image cache's entries, which `apps/init.c`
-writes, and the boot space's slots, which `apps/init.c` writes and `sv`
-reads and counts the attempts of.
+writes, the boot space's slots, which `apps/init.c` writes and `sv`
+reads and counts the attempts of, and the source graph's entries, which
+`lang/graph.c` writes.
 
 Version 2 replaced version 1 before anyone kept data in a store: a
 version 1 superblock is refused at open with a message naming the image,
@@ -441,6 +442,123 @@ was pushed or pinned since the last halt or collection, and costs a push
 again. A stage, an activation and a `GOOD` commit it with the boot space
 in one transaction, with `SYNC`: a root's images are the first thing in
 this store that must not be lost.
+
+## The source graph
+
+A key-value store that holds the source graph (docs/source.md 4) has
+root 0 a tree (above) of objects and refs, and root 1 a plain map of
+sessions. On the Mac the store is a file that `lang graph` reads whole
+(docs/lang.md 2, "The source graph"): the store's pages from its first
+byte, a whole number of blocks, at most `KV_BLOCKS_MAX`. In a Garden it
+will be the source cell's default store (docs/source.md 1), which no
+step has made yet. `lang/graph.c` writes everything here.
+
+A new store is made in this order: root 1 forked from root 0 while
+root 0 is empty, which a fork of an empty root allows and which makes
+root 1 a plain map; then root 0 made a tree (`kvt_init`) of branch
+factor 32 with a hash key and a replica id that the embedder gives: on
+the Mac random at the store's making, since that store syncs with
+nothing.
+
+Root 0, the tree, holds two kinds of entry, told apart by the user key's
+first byte:
+
+| key | value |
+|---|---|
+| `0x6F` (`o`) and an object's hash, 33 bytes | the object: a kind byte and its bytes. The hash is SHA-256 of the value, unkeyed, so that two Gardens name one object alike whatever their trees' hash keys are |
+| `0x72` (`r`), the writing Garden's replica id as 8 bytes, big-endian, and a ref's name | a commit's hash, 32 bytes |
+
+Root 1, a plain map:
+
+| key | value |
+|---|---|
+| `0x73` (`s`) and a session's name | the session entry below |
+
+A ref's and a session's name is 1 to 64 bytes of `a` to `z`, `0` to `9`
+and `-`. A Garden writes only its own refs. A store whose root 0 is not
+a tree or whose root 1 is one is not a source graph's, and is refused.
+A write puts its objects and refs in one transaction of root 0 and the
+session's entry in one of root 1: the two are made durable together by
+whatever writes the store's space, on the Mac the file written whole
+once a command has succeeded.
+
+An object is read by its hash and hashed when it is read: one that is
+not its key's is refused, with the operation that read it. So is one
+whose bytes are not exactly one of the kinds below, with a count out of
+range, a name of no bytes or bytes after its end. A layout that changes
+takes a new kind byte. All integers are little-endian, but the replica
+id in a ref's key.
+
+**A definition**, kind 1: its full form, as `lang full` prints it, the
+comment lines with it and the line feed at its end. So the object's
+hash is the definition's text hash (docs/lang.md 2, "The two hashes").
+A definition object is read back as one definition of the name its
+namespace gives it, and refused otherwise. One that is that definition
+and not in its canonical full form, and lines of a comment that are not
+as the canonical file writes them, are read as what they say: `lang`
+writes neither, and the next write of their tree stores them in that
+form, under other hashes.
+
+**A namespace**, kind 2:
+
+| offset | size | field | contents |
+|---|---|---|---|
+| 0 | 4 | comment | the bytes of the namespace's comment, 0 for none |
+| 4 | 4 | entries | its definitions and free comments, 0 to 4,096 |
+| 8 | 4 | children | its child namespaces and images, 0 to 1,024 |
+| 12 | 4 | | zero |
+| 16 | comment | | the comment's lines as its file has them in its canonical form, each `--`, its text and a line feed; not every line a bare `--`, which is no comment |
+
+then the entries in their order, each one of
+
+| tag | then |
+|---|---|
+| `0x64` (`d`), a definition | the length of its name, 1 byte; the name, 1 to 64 bytes, a lower word or an upper one (docs/lang.md 2, "Lexical"); its text hash, 32 bytes |
+| `0x63` (`c`), a free comment | the length of its lines, 4 bytes, at least 3; the lines, as the comment's above |
+
+then the children in the order of their names' bytes, each a tag, `0x6E`
+(`n`) for a namespace or `0x69` (`i`) for an image, the length of its
+name in 1 byte, the name, a lower word of 1 to 64 bytes, and 32 bytes:
+the child namespace's hash, or for an image the content hash it holds
+(docs/source.md 8). Nothing writes an image before G2, and `lang`
+refuses a namespace that holds one where it reads it. No two
+definitions of a namespace share a name, and no definition and child
+do. The mark a file has at its top when the namespace has no comment
+and begins with a heading is not stored: it is what an empty comment
+before a `c` entry is written as. A namespace that holds no comment and
+no entry is an empty file's when it has no child, and a directory's
+alone when it has one. The empty namespace is 17 bytes, the kind byte
+and sixteen zeros: an empty tree's root, which a session on a ref with
+no commit begins with. A directory that holds no namespace's file is
+not stored.
+
+**A commit**, kind 3:
+
+| offset | size | field | contents |
+|---|---|---|---|
+| 0 | 32 | root | the root namespace's hash |
+| 32 | 8 | clock | the tree's clock of the transaction that wrote it (docs/kvt.md); zero for an automatic merge |
+| 40 | 1 | parents | 0, 1 or 2 |
+| 41 | 1 | author | its bytes, 0 to 255 |
+| 42 | 2 | | zero |
+| 44 | 4 | message | its bytes, 0 to 65,536 |
+| 48 | 32 × parents | | the parents' hashes, the lower first |
+| | author | | whatever the caller says it is: nothing checks it |
+| | message | | |
+
+**A session entry**, 73 bytes and its ref's name:
+
+| offset | size | field | contents |
+|---|---|---|---|
+| 0 | 4 | version | 1 |
+| 4 | 4 | flags | zero; L4 marks a conflict session here |
+| 8 | 32 | base | the commit it was opened on or last committed; zero when the ref had none |
+| 40 | 32 | root | its working root namespace |
+| 72 | 1 | ref | the length of the ref's name, then the name |
+
+Nothing is reclaimed: an object stays when nothing names it, a session's
+when it is aborted (docs/source.md 4). The pages a write copies are the
+key-value store's, which a compaction reclaims (docs/kv.md 4).
 
 ## The boot space
 
