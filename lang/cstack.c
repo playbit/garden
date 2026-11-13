@@ -413,6 +413,62 @@ void xmap(struct emitter* em, uint32_t n, char* out) {
     eline(em, "%s.len = %s == (void*)0 ? 0 : (int64_t)%s.size;", out, p, info);
 }
 
+/* displaymap d k -> opt view byte: the Display's frame buffer k mapped as
+ * a Memory object is (cell/mmu_window.c), at the address and size sv
+ * reported, the same address again for a buffer mapped before; None when
+ * sv refused: a buffer that is not 0 or 1, or a Display that is the
+ * sender's word and none, or holds no WRITE. */
+void xdisplaymap(struct emitter* em, uint32_t n, char* out) {
+    uint32_t h = at(em, n)->b;
+    char     v[CX_MAX];
+    char     k[CX_MAX];
+    char     info[CX_MAX];
+    char     p[CX_MAX];
+    char     init[CX_MAX * 3 + 48];
+    xemit(em, h, v);
+    xemit(em, at(em, h)->next, k);
+    temp_c(em, "struct sys_mem_info", NULL, info);
+    snprintf(
+        init,
+        sizeof init,
+        "%s < 0 || %s > 1 ? (void*)0 : cell_display_map(%s, (uint32_t)%s, &%s)",
+        k,
+        k,
+        v,
+        k,
+        info);
+    temp_c(em, "void*", init, p);
+    temp_new(em, ntype(em, n), out); /* an opt view is the view, its data null for None */
+    eline(em, "%s.data = (uint8_t*)%s;", out, p);
+    eline(em, "%s.len = %s == (void*)0 ? 0 : (int64_t)%s.size;", out, p, info);
+}
+
+/* displaypresent d k -> opt int: buffer k is the next frame, its number
+ * the result; None when sv refused: the frame before it is not on screen
+ * yet (SYS_E_FULL), which a frame event says when it is, a buffer that is
+ * not 0 or 1, or a Display that is none or holds no WRITE. */
+void xdisplaypresent(struct emitter* em, uint32_t n, char* out) {
+    uint32_t h = at(em, n)->b;
+    char     v[CX_MAX];
+    char     k[CX_MAX];
+    char     r[CX_MAX];
+    char     init[CX_MAX * 3 + 48];
+    xemit(em, h, v);
+    xemit(em, at(em, h)->next, k);
+    snprintf(
+        init,
+        sizeof init,
+        "%s < 0 || %s > 1 ? SYS_E_INVALID : cell_display_present(%s, (uint32_t)%s)",
+        k,
+        k,
+        v,
+        k);
+    temp_init(em, TY_INT, init, r);
+    temp_new(em, ntype(em, n), out);
+    eline(em, "%s.tag = (uint8_t)(%s >= 0);", out, r);
+    eline(em, "%s.v = %s.tag ? %s : 0;", out, out, r);
+}
+
 void xempty(struct emitter* em, uint32_t n, char* out) {
     if (varsize(em, ntype(em, n))) {
         xnew(em, n, out);

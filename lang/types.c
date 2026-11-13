@@ -248,11 +248,11 @@ static uint8_t con_of_word(const struct checker* ck, uint32_t tok) {
     return TY_NONE;
 }
 
-/* cap Memory, cap Channel, cap Any: the capability kinds of cell/sys.h,
+/* cap Memory, cap Channel, cap Any, cap Display: the capability kinds of cell/sys.h,
  * known by their words; lib.Memory is a definition of lib and no kind. */
 uint32_t resolve_cap_name(struct checker* ck, uint32_t tok) {
     if (ck->u->toks[tok].qual) {
-        check_error(ck, 5, "UnknownType", "cap takes Memory, Channel or Any");
+        check_error(ck, 5, "UnknownType", "cap takes Memory, Channel, Any or Display");
         return TY_ERR;
     }
     if (tok_is(ck, tok, "Memory")) {
@@ -264,14 +264,17 @@ uint32_t resolve_cap_name(struct checker* ck, uint32_t tok) {
     if (tok_is(ck, tok, "Any")) {
         return type_new(ck, TY_CAP, CAP_ANY, 0);
     }
-    check_error(ck, 5, "UnknownType", "cap takes Memory, Channel or Any");
+    if (tok_is(ck, tok, "Display")) {
+        return type_new(ck, TY_CAP, CAP_DISPLAY, 0);
+    }
+    check_error(ck, 5, "UnknownType", "cap takes Memory, Channel, Any or Display");
     return TY_ERR;
 }
 
 static uint32_t cap_of_name(struct checker* ck, uint32_t n) {
     const struct node* t = &ck->u->nodes[n];
     if (t->kind != N_TNAME) {
-        check_error(ck, 5, "UnknownType", "cap takes Memory, Channel or Any");
+        check_error(ck, 5, "UnknownType", "cap takes Memory, Channel, Any or Display");
         return TY_ERR;
     }
     return resolve_cap_name(ck, t->tok);
@@ -633,8 +636,10 @@ static void tw_type(struct checker* ck, struct tw* w, uint32_t t, uint32_t depth
         [TY_LINK] = "link ",   [TY_OPT] = "opt ",   [TY_PACKED] = "packed ", [TY_WCHAN] = "wchan ",
         [TY_RCHAN] = "rchan ", [TY_TASK] = "task ", [TY_FIX] = "fix ",       [TY_BOUND] = "bound ",
     };
-    static const char* const cap_names[] = { "cap Memory", "cap Channel", "cap Any" };
-    const struct type*       ty = &ck->types[t];
+    static const char* const cap_names[] = {
+        "cap Memory", "cap Channel", "cap Any", "cap Display"
+    };
+    const struct type* ty = &ck->types[t];
     if (depth > PARSE_DEPTH_MAX) {
         tw_puts(w, "...");
         return;

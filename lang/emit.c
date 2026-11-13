@@ -218,9 +218,10 @@ static void tname_in(struct emitter* em, uint32_t t, char* buf, uint32_t max, ui
             sappend(
                 buf,
                 max,
-                x->a == CAP_MEMORY ? "capmem"
-                : x->a == CAP_CHANNEL
-                    ? "capchan"
+                x->a == CAP_MEMORY    ? "capmem"
+                : x->a == CAP_CHANNEL ? "capchan"
+                : x->a == CAP_DISPLAY
+                    ? "capdisp"
                     : "cap");
             return;
         case TY_WCHAN: sappend(buf, max, "wchan_"); break;

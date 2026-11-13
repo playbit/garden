@@ -75,7 +75,7 @@ enum type_kind {
     TY_KIND_COUNT
 };
 
-enum cap_kind { CAP_MEMORY, CAP_CHANNEL, CAP_ANY };
+enum cap_kind { CAP_MEMORY, CAP_CHANNEL, CAP_ANY, CAP_DISPLAY };
 
 struct type {
     uint8_t  kind;
@@ -397,11 +397,13 @@ enum sys_special {
     SB_DECODE,
     SB_SLEEP,
     SB_EMPTY,
-    SB_CLONE, /* clone h: a second handle with the same right (lang.md 4) */
-    SB_DROP,  /* drop h: the handle's early drop, which ends its binding */
-    SB_LOAD,  /* load T bytes off -> T: a number read from bytes (lang.md 2) */
-    SB_CONV,  /* int e, u32 e, ...: a number as another width, checked (lang.md 2) */
-    SB_COMMIT /* commit a b: persistent roots written back, durable (lang.md 3) */
+    SB_CLONE,       /* clone h: a second handle with the same right (lang.md 4) */
+    SB_DROP,        /* drop h: the handle's early drop, which ends its binding */
+    SB_LOAD,        /* load T bytes off -> T: a number read from bytes (lang.md 2) */
+    SB_CONV,        /* int e, u32 e, ...: a number as another width, checked (lang.md 2) */
+    SB_COMMIT,      /* commit a b: persistent roots written back, durable (lang.md 3) */
+    SB_DISPLAYINFO, /* displayinfo T d -> opt T: the Display's mode and last frame */
+    SB_FRAMES       /* frames T -> rchan T: the cell's frame events, typed */
 };
 
 struct builtin {

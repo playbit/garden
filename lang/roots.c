@@ -881,14 +881,16 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
             return;
         case SB_CHANNEL:
         case SB_ENDPOINT:
+        case SB_FRAMES:
         case SB_DECODE:
-            if (out->type != TY_ERR && bi->special != SB_DECODE) {
+        case SB_DISPLAYINFO:
+            if (out->type != TY_ERR && bi->special != SB_DECODE && bi->special != SB_DISPLAYINFO) {
                 handle_check(st, out->type);
             } else if (out->type != TY_ERR) {
                 msg_check(st, ty(st, out->type)->a);
             }
-            if (bi->special == SB_DECODE) {
-                /* the type's words, then the bytes */
+            if (bi->special == SB_DECODE || bi->special == SB_DISPLAYINFO) {
+                /* the type's words, then the bytes, or the Display: a use */
                 uint32_t a = args;
                 while (a != 0 && at(st, a)->next != 0) {
                     a = at(st, a)->next;
@@ -974,10 +976,13 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         return;
     }
     uint32_t na = walk_args(st, args, ty(st, sig)->a, xa, 0);
-    if (strcmp(bi->name, "map") == 0 && na == 1) {
+    if ((strcmp(bi->name, "map") == 0 && na == 1)
+        || (strcmp(bi->name, "displaymap") == 0 && na == 2))
+    {
         /* Decision: a view of a mapped object is rooted at the handle it
          * was mapped through, and a handle that is not a place is never
-         * dropped, so the view lives for the program. */
+         * dropped, so the view lives for the program. A frame buffer of
+         * the Display is mapped the same way and rooted the same way. */
         out->root = xa[0].is_place ? xa[0].place : root_of(R_STATIC, 0);
         out->place = out->root;
     }

@@ -25,7 +25,6 @@ Only some of these are the language. Each item names its layer:
 | | what | layer | needed by (docs/m7.md 9) |
 |---|---|---|---|
 | 1 | Capabilities that come with some kinds of message | types and system | B0 |
-| 2 | The Display's ops and its frame event | runtime, a capability kind | B0, and B2's capture |
 | 3 | The Input's records as events | runtime, a capability kind | B0 |
 | 4 | Handles in a collection | semantics; syntax for a `select` over one | B0; A3's `wgpu` events, which go around it |
 | 6 | The wall clock and the time zone | runtime | the trial's desktop, not B0 |
@@ -59,8 +58,8 @@ that a client of the `gpu` cell in the language receives its queues
   capability, whose kind changes with the message's: the Display
   (`DISPLAY`), the Input (`INPUT`), a Channel with SEND and RECV
   (`CLIENT`), Memory (`GPU_RING`). The compositor reads these from init
-  (B0). The language has no capability kind for the Display or the
-  Input: a handle in a message is a `wchan`, an `rchan`, a `cap Memory`
+  (B0). The language has no capability kind for the Input: a handle in
+  a message is a `wchan`, an `rchan`, a `cap Memory`, a `cap Display`
   or a `cell`, and `cap Any` and `cap Channel` stay in their cell. A
   `CLIENT`'s Channel is one capability with both directions, where a
   handle of the language has one (`endpoint T` makes the two from the
@@ -70,11 +69,11 @@ No syntax is missing. The ways to give it:
 
 - **System: the C message laid out as the language reads it**, as
   `struct gpu_note` is: an `opt` slot for the capability, its tag set
-  when the message has one. For the boot message that needs the kinds
-  of item 2 and 3 first, and a two-way Channel stays unsaid; the trial
+  when the message has one. For the boot message that needs the kind
+  of item 3 first, and a two-way Channel stays unsaid; the trial
   sent its compositor a boot message of its own, in a layout the
   language reads, and a second endpoint for the `gpu` cell's queues.
-- **Types: `cap Display` and `cap Input`**, as `cap Memory` is, and a
+- **Types: `cap Input`**, as `cap Memory` and `cap Display` are, and a
   way to take a two-way Channel out of a message as a `wchan` and an
   `rchan`. The `cap Name` form exists; these are kinds in
   `lang/types.c` and the descriptor, and an import of one capability as
@@ -83,25 +82,6 @@ No syntax is missing. The ways to give it:
   enum, with a descriptor per variant chosen by the tag, so that each
   kind of message has its own handles. Larger than the system's way and
   not needed while the C side can be laid out to match.
-
-## 2) The Display's ops and its frame event
-
-**Today.** `SYS_OP_DISPLAY_INFO`, `SYS_OP_DISPLAY_MAP` and
-`SYS_OP_DISPLAY_PRESENT` (`cell/sys.h`) are not in the sys surface, and
-there is no `cap Display` (item 1). `SYS_EVENT_FRAME`, a frame shown,
-with when and the screen's period, is dropped by the runtime, which
-takes a message, a `TAKEN` and a `CLOSED` and counts every other event
-as dropped (`lang/crtsv.c`). The software compositor's clock is that
-event.
-
-**Needed.** The kind, the three ops as builtins returning `opt` where
-`sv` can refuse, and the frame event as something a coroutine waits on.
-The shape that needs no syntax is an `rchan` of a `rec` the runtime
-feeds, which `recv` and `select` already take.
-
-**Layer.** Runtime and one capability kind. Not only for the twin: the
-Display stays after B2 for the capture without a surface
-(docs/m7.md 7).
 
 ## 3) The Input's records as events
 

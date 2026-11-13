@@ -825,6 +825,18 @@ void try_fail(struct emitter* em, uint32_t v) {
         emit_fail(em, "map failed");
         return;
     }
+    if (is_builtin_call(em, v, "displayinfo")) {
+        emit_fail(em, "displayinfo failed");
+        return;
+    }
+    if (is_builtin_call(em, v, "displaymap")) {
+        emit_fail(em, "displaymap failed");
+        return;
+    }
+    if (is_builtin_call(em, v, "displaypresent")) {
+        emit_fail(em, "displaypresent failed");
+        return;
+    }
     if (op == NULL || em->co_root == 0) {
         emit_fail(em, "try failed");
         return;

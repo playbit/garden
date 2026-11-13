@@ -154,6 +154,8 @@ struct emitter {
     uint8_t  argsdone[GNODES_MAX]; /* its arguments' record was declared */
     uint32_t boot_tag;             /* the message type of the program's endpoint T, 0 for none */
     uint32_t boot_type;
+    uint32_t frames_tag; /* the message type of the program's frames T, 0 for none */
+    uint32_t frames_type;
     uint8_t  cross_open; /* a type being computed met one still open (lang/cmsg.c) */
     uint32_t cross_depth;
     uint8_t  cross[TYPES_MAX];     /* whether a message type crosses cells (lang/cmsg.c) */
@@ -427,6 +429,10 @@ void emit_msg_table(struct emitter* em);
 /* The forms over bytes and the boot channel (lang.md 2, "The ABI, generated"). */
 void xendpoint(struct emitter* em, uint32_t n, char* out);
 void xdecode(struct emitter* em, uint32_t n, char* out);
+void xframes(struct emitter* em, uint32_t n, char* out);
+void xdisplayinfo(struct emitter* em, uint32_t n, char* out);
+void xdisplaymap(struct emitter* em, uint32_t n, char* out);
+void xdisplaypresent(struct emitter* em, uint32_t n, char* out);
 void xencode(struct emitter* em, uint32_t n, const char* dst); /* into the arr byte at dst */
 void xsendraw(struct emitter* em, uint32_t n, char* out);
 void xstore(struct emitter* em, uint32_t n);

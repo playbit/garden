@@ -710,12 +710,14 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
                 xdrop(em, n);
             }
             return;
-        case SB_ENDPOINT: xendpoint(em, n, out); return;
-        case SB_DECODE:   xdecode(em, n, out); return;
-        case SB_LOAD:     xload(em, n, out); return;
-        case SB_CONV:     xconv(em, n, out); return;
-        case SB_EMPTY:    xempty(em, n, out); return;
-        default:          break;
+        case SB_ENDPOINT:    xendpoint(em, n, out); return;
+        case SB_FRAMES:      xframes(em, n, out); return;
+        case SB_DECODE:      xdecode(em, n, out); return;
+        case SB_DISPLAYINFO: xdisplayinfo(em, n, out); return;
+        case SB_LOAD:        xload(em, n, out); return;
+        case SB_CONV:        xconv(em, n, out); return;
+        case SB_EMPTY:       xempty(em, n, out); return;
+        default:             break;
     }
     if (sys_op_name(bi->name) != NULL) {
         xsys(em, bi->name, n, out);
@@ -749,6 +751,14 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
     }
     if (strcmp(bi->name, "map") == 0) {
         xmap(em, n, out);
+        return;
+    }
+    if (strcmp(bi->name, "displaymap") == 0) {
+        xdisplaymap(em, n, out);
+        return;
+    }
+    if (strcmp(bi->name, "displaypresent") == 0) {
+        xdisplaypresent(em, n, out);
         return;
     }
     if (strcmp(bi->name, "sendraw") == 0) {

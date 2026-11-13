@@ -77,7 +77,7 @@ static uint32_t type_from_exprs(struct checker* ck, uint32_t* c) {
     if (tok_is(ck, tok, "cap")) {
         uint32_t k = *c;
         if (k == 0 || at(ck, k)->kind != N_NAME) {
-            check_error(ck, 5, "UnknownType", "cap takes Memory, Channel or Any");
+            check_error(ck, 5, "UnknownType", "cap takes Memory, Channel, Any or Display");
             return TY_ERR;
         }
         *c = at(ck, k)->next;
@@ -547,7 +547,9 @@ static uint32_t call_builtin(
         }
         case SB_CHANNEL:
         case SB_ENDPOINT:
-        case SB_DECODE:   {
+        case SB_DECODE:
+        case SB_DISPLAYINFO:
+        case SB_FRAMES:      {
             uint32_t c = args;
             uint32_t t = type_from_exprs(ck, &c);
             if (bi->special == SB_CHANNEL && c != 0) {
@@ -573,14 +575,31 @@ static uint32_t call_builtin(
                 }
                 c = at(ck, c)->next;
             }
+            if (bi->special == SB_DISPLAYINFO) {
+                /* the type its report is read as, then the Display: used in
+                 * place, as map uses a Memory capability */
+                if (c == 0) {
+                    check_error(ck, 9, "Arity", "displayinfo takes a type and the Display");
+                    return TY_ERR;
+                }
+                uint32_t want = type_new(ck, TY_CAP, CAP_DISPLAY, 0);
+                uint32_t dt = check_expr(ck, c, want, 0, NULL);
+                if (!type_fits(ck, dt, want, 0)) {
+                    type_error(ck, want, dt);
+                }
+                c = at(ck, c)->next;
+            }
             if (c != 0) {
                 check_error(ck, 9, "Arity", "%s has too many arguments", bi->name);
             }
             if (t == TY_ERR) {
                 return TY_ERR;
             }
-            if (bi->special == SB_DECODE) {
+            if (bi->special == SB_DECODE || bi->special == SB_DISPLAYINFO) {
                 return type_new(ck, TY_OPT, t, 0);
+            }
+            if (bi->special == SB_FRAMES) {
+                return type_new(ck, TY_RCHAN, t, 0); /* the cell's frame events, typed */
             }
             /* channel T gives its two handles, the wchan first (lang.md 4); so does
              * endpoint T, the cell's boot channel: what it sends to its peer

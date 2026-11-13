@@ -121,7 +121,7 @@ static uint8_t cross_part(struct emitter* em, uint32_t t, uint32_t* bad) {
     switch (x->kind) {
         case TY_TASK: *bad = t; return 3;
         case TY_CAP:
-            if (x->a == CAP_MEMORY) {
+            if (x->a == CAP_MEMORY || x->a == CAP_DISPLAY) {
                 return 0;
             }
             *bad = t;
@@ -1137,6 +1137,127 @@ void xdecode(struct emitter* em, uint32_t n, char* out) {
     eline(em, "} else {");
     em->indent++;
     eline(em, "g_malformed++;");
+    eclose(em);
+}
+
+/* The type a report or an event of sv's is read as, as decode reads
+ * bytes: fixed-size and flat, with no handle. 1, or 0 refused. */
+static int sys_record_ok(struct emitter* em, uint32_t t, const char* what) {
+    char buf[TYPE_STR_MAX];
+    if (type_refused(em, t)) {
+        return 0;
+    }
+    if (has_handle(em->st, t)) {
+        refuse(
+            em,
+            E_SCHEMA,
+            "Schema",
+            "%s %s holds a handle, which sv's bytes cannot carry",
+            what,
+            type_str(em->ck, t, buf));
+        return 0;
+    }
+    if (varsize(em, t)) {
+        refuse(
+            em,
+            E_SCHEMA,
+            "Schema",
+            "%s %s: a type of variable size, where sv writes a fixed record",
+            what,
+            type_str(em->ck, t, buf));
+        return 0;
+    }
+    return 1;
+}
+
+/* frames T -> rchan T: the record the runtime feeds with the cell's FRAME
+ * events (cell/sys.h SYS_EVENT_FRAME: the frame, when it was shown, the
+ * period, three uint64_t), each verified as a T as a message is, which
+ * the C compiler holds to the payload's 24 bytes. Decision: one type a
+ * program, as the boot channel's, so that the record is made before main
+ * runs (lang/crtsv.c g_boot_start) and no frame shown before the first
+ * use of frames is lost; the record is the cell's for its life, so a
+ * frames T does not make another and the drops of its handles reach
+ * nothing. */
+void xframes(struct emitter* em, uint32_t n, char* out) {
+    uint32_t t = ntype(em, n);
+    char     cb[CX_MAX];
+    strcpy(out, "0");
+    if (t == TY_ERR || ty(em, t)->kind != TY_RCHAN) {
+        return;
+    }
+    uint32_t msg = ty(em, t)->a;
+    if (!sys_record_ok(em, msg, "frames")) {
+        return;
+    }
+    if (em->frames_tag == 0) {
+        em->frames_tag = msg_tag(em, msg);
+        em->frames_type = msg;
+    } else if (em->frames_type != msg) {
+        char want[TYPE_STR_MAX];
+        char got[TYPE_STR_MAX];
+        refuse(
+            em,
+            8,
+            "Type",
+            "frames %s: the frame events are %s in this program",
+            type_str(em->ck, msg, got),
+            type_str(em->ck, em->frames_type, want));
+        return;
+    }
+    eline(
+        em,
+        "_Static_assert(sizeof(%s) == 3 * sizeof(uint64_t), \"frames T: a frame event is three "
+        "uint64_t (cell/sys.h SYS_EVENT_FRAME)\");",
+        ctype(em, msg, cb));
+    temp_c(em, "int64_t", "g_frames_chan", out);
+}
+
+/* displayinfo T d -> opt T: DISPLAY_INFO's report, struct sys_display_info,
+ * read as a T the way decode reads bytes, copied and then checked, which
+ * the C compiler holds to the report's size; None when sv refused, which a
+ * Display that is the sender's word and none brings about. */
+void xdisplayinfo(struct emitter* em, uint32_t n, char* out) {
+    uint32_t t = ntype(em, n);
+    uint32_t a = at(em, n)->b;
+    char     d[CX_MAX];
+    char     fn[CX_MAX];
+    char     cb[CX_MAX];
+    char     info[CX_MAX];
+    strcpy(out, "0");
+    if (t == TY_ERR || ty(em, t)->kind != TY_OPT) {
+        return;
+    }
+    uint32_t elem = ty(em, t)->a;
+    if (!sys_record_ok(em, elem, "displayinfo")) {
+        return;
+    }
+    while (a != 0 && at(em, a)->next != 0) { /* the type's words, then the Display */
+        a = at(em, a)->next;
+    }
+    if (a == 0) {
+        return;
+    }
+    xemit(em, a, d);
+    check_fn(em, elem, fn);
+    eline(
+        em,
+        "_Static_assert(sizeof(%s) == sizeof(struct sys_display_info), \"displayinfo T: T is not "
+        "the size of struct sys_display_info\");",
+        ctype(em, elem, cb));
+    temp_c(em, "struct sys_display_info", NULL, info);
+    temp_new(em, t, out);
+    eline(em, "memset(&%s, 0, sizeof %s);", out, out);
+    eline(em, "if (cell_display_info(%s, &%s) == 0) {", d, info);
+    em->indent++;
+    eline(em, "memcpy(&%s.v, &%s, sizeof %s.v);", out, info, out);
+    eline(
+        em,
+        "%s.tag = (uint8_t)%s((const uint8_t*)&%s.v, (int64_t)sizeof %s.v);",
+        out,
+        fn,
+        out,
+        out);
     eclose(em);
 }
 

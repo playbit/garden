@@ -29,6 +29,14 @@ static const struct builtin builtins[] = {
                                              toward zero, since the prelude's float printer needs
                                              it; out of range ends the cell */
     { "sendraw", "cap Channel, view byte, opt cap Any -> bool", SB_NONE },
+    /* the Display (cell/sys.h DISPLAY_INFO, DISPLAY_MAP, DISPLAY_PRESENT;
+     * docs/m4.md 2). Decision: opt, None for sv's refusal, as map's: a
+     * capability that arrived is the sender's word, and a present before
+     * the last is on screen is the program's pacing to meet */
+    { "displayinfo", "", SB_DISPLAYINFO }, /* displayinfo T d -> opt T: sys_display_info */
+    { "displaymap", "cap Display, int -> opt view byte", SB_NONE },
+    { "displaypresent", "cap Display, int -> opt int", SB_NONE }, /* the frame's number */
+    { "frames", "", SB_FRAMES }, /* frames T -> rchan T: the cell's FRAME events, typed */
     /* bytes (lang.md 2, "The ABI, generated"; docs/lang_plan.md A6c) */
     { "encode", "T -> arr byte", SB_NONE },    /* a flat value's bytes: the inverse of decode */
     { "store", "view byte, int, T", SB_NONE }, /* store bytes off v: v's bytes at off, checked */
@@ -140,9 +148,10 @@ static uint32_t sig_type(struct checker* ck, const char** s) {
     if (word_is(word, len, "cap")) {
         len = sig_word(s, &word);
         uint32_t kind =
-            word_is(word, len, "Memory") ? CAP_MEMORY
-            : word_is(word, len, "Channel")
-                ? CAP_CHANNEL
+            word_is(word, len, "Memory")    ? CAP_MEMORY
+            : word_is(word, len, "Channel") ? CAP_CHANNEL
+            : word_is(word, len, "Display")
+                ? CAP_DISPLAY
                 : CAP_ANY;
         return type_new(ck, TY_CAP, kind, 0);
     }

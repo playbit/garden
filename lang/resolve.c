@@ -346,7 +346,7 @@ static void name_ref(struct resolver* rs, uint32_t n, uint32_t tok, uint32_t qua
     }
 }
 
-/* The word after cap, Memory, Channel or Any, is a capability kind by its
+/* The word after cap, Memory, Channel, Any or Display, is a capability kind by its
  * text (lang/types.c resolve_cap_name) and never a name: a type Memory in
  * sight does not make "cap Memory" a reference to it. */
 static void kind_word(struct resolver* rs, uint32_t n) {
@@ -391,9 +391,11 @@ static int types_follow(struct resolver* rs, uint32_t head) {
         case SB_CHANNEL:
         case SB_ENDPOINT:
         case SB_DECODE:
-        case SB_LOAD:     return 1;
-        case SB_EMPTY:    return tok_word(rs, h->tok, "vec") ? 1 : 2;
-        default:          return 0;
+        case SB_DISPLAYINFO:
+        case SB_FRAMES:
+        case SB_LOAD:        return 1;
+        case SB_EMPTY:       return tok_word(rs, h->tok, "vec") ? 1 : 2;
+        default:             return 0;
     }
 }
 
