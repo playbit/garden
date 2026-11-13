@@ -754,6 +754,18 @@ anywhere: no packages, no init system, no shell inside the image.
   more adapters, asks for 6,000 before it takes an answer, more than
   the queue toward it holds, then for 60,000 as fast as it can write
   them, more than its own queue holds, and gets every one in order.
+  `src/wgpu.g` and `src/wgpu/` are `wgpu`, WebGPU in the language for a
+  client of the `gpu` cell, its names WebGPU's in lower case and an
+  interface's methods under its name, `wgpu.device.createbuffer`
+  (docs/m7.md 5). `./run.sh gpu=0 _build/apps/gpu.bin
+  _build/apps/wgputest.g.bin` is its test: an adapter and a device over
+  the wire, a WGSL compute shader made in the cell, a million numbers
+  written, squared and read back through a mapping of 4 MiB, every one
+  checked. `apps.wgpubench` beside the `gpu` cell prints an empty
+  submit's round trip to its work done and a 16 MiB write and read
+  (docs/measurements/m7-a2-wgpu.md). The `gpu` cell's line at a stream's
+  end says how long `vzrun`'s next frame for the stream came after a
+  frame of the client's went onto the ring, on average over the stream.
   `dawntest=metal` or `dawntest=null` on `vzrun`'s line, in a boot by hand,
   runs its self-test before the VM starts: Dawn's wire server driven
   through bytes by Dawn's own client, an adapter and a device, a WGSL

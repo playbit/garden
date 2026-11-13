@@ -57,13 +57,17 @@ struct client {
     uint32_t       our_tail;   /* read up to here, as it said */
     uint32_t       told_head;  /* what the last note to it said */
     uint32_t       told_tail;
-    uint64_t       pending;   /* the seq of a note it has not taken yet, or 0 */
-    uint32_t       cell;      /* its cell's index, as init names it */
-    uint8_t        used;      /* init named a client for this place, once */
-    uint8_t        open;      /* vzrun has a wire server for it */
-    uint8_t        close_due; /* a GPU_CLOSE for it waits for room in the ring */
-    uint8_t        over;      /* its stream ended: nothing more is taken or given */
-    uint8_t        gone;      /* the cell ended, or closed its end */
+    uint64_t       pending; /* the seq of a note it has not taken yet, or 0 */
+    uint64_t       asked;   /* when a frame of its went onto the ring with none of */
+                            /* vzrun's for it since, in ticks, or 0               */
+    uint64_t answers;       /* frames of vzrun's for it that came after one of its */
+    uint64_t waited;        /* and the ticks from that frame to each              */
+    uint32_t cell;          /* its cell's index, as init names it */
+    uint8_t  used;          /* init named a client for this place, once */
+    uint8_t  open;          /* vzrun has a wire server for it */
+    uint8_t  close_due;     /* a GPU_CLOSE for it waits for room in the ring */
+    uint8_t  over;          /* its stream ended: nothing more is taken or given */
+    uint8_t  gone;          /* the cell ended, or closed its end */
 };
 
 static struct client    clients[GPU_STREAMS_MAX]; /* by place: a stream's number minus one */
@@ -126,14 +130,18 @@ static int give(struct client* c, const struct gpu_frame* f, const void* bytes) 
     return 1;
 }
 
-/* A note to a client, with capabilities when it is the one that carries
- * the queues. A send that fails means the client's end is closed. */
+/* A note to a client, with the two capabilities and its slots' tags when
+ * it is the one that carries the queues (cell/gpu.h). A send that fails
+ * means the client's end is closed. */
 static void client_gone(struct client* c);
 static void send_note(
     struct client* c, uint32_t kind, uint32_t head, const int64_t* caps, uint64_t n) {
     struct gpu_note note = {
         .kind = kind, .head = head, .tail = c->their_tail, .stream = (uint32_t)(c - clients) + 1
     };
+    cell_assert(n == 0 || n == 2);
+    note.mine.tag = (uint8_t)(n == 2);
+    note.theirs.tag = (uint8_t)(n == 2);
     int64_t r = cell_msg_send(c->endpoint, &note, sizeof note, caps, n, 0);
     if (r < 0) {
         for (uint64_t i = 0; i < n; i++) { /* they did not move */
@@ -191,6 +199,15 @@ static void end_stream(struct client* c, uint32_t reason, const char* why) {
 static void client_gone(struct client* c) {
     if (c->gone) {
         return;
+    }
+    if (c->answers != 0) { /* the stream's round trips as seen from here */
+        SAY("gpu: stream ");
+        put_u64((uint64_t)(c - clients) + 1);
+        SAY(": ");
+        put_u64(c->answers);
+        SAY(" of vzrun's frames came after one of its client's, ");
+        put_u64(ns(c->waited / c->answers));
+        SAY(" ns after it went onto the ring on average\n");
     }
     end_stream(c, 0, "its client is gone");
     c->gone = 1;
@@ -257,12 +274,12 @@ static int make_queues(struct client* c) {
     c->our_mem = own;
     c->theirs = q;
     c->ours = o;
-    send_note(c, GPU_NOTE_QUEUE, 0, caps, 2);
+    send_note(c, GPU_NOTE_QUEUE, GPU_DAWN, caps, 2);
     return 1;
 }
 
 /* A message on a client's Channel: a note. None of a client's carries a
- * capability. */
+ * capability, and its slots say so. */
 static void note(struct client* c, const struct sys_event* e) {
     struct gpu_note n;
     int             ok = !c->over && e->size == sizeof n && e->ncaps == 0;
@@ -271,6 +288,9 @@ static void note(struct client* c, const struct sys_event* e) {
     }
     if (ok) {
         memcpy(&n, e->payload, sizeof n);
+        ok = gpu_note_slots(&n) == 0;
+    }
+    if (ok) {
         if (n.kind == GPU_NOTE_QUEUE) {
             ok = c->ours == NULL;
             if (ok && !make_queues(c)) {
@@ -479,6 +499,9 @@ static int from_client(struct client* c) {
     c->their_tail = next;
     c->open = 1;
     frames_out++;
+    if (c->asked == 0) {
+        c->asked = cell_ticks();
+    }
     return 1;
 }
 
@@ -560,6 +583,11 @@ static uint32_t to_clients(void) {
             if (is_gone) {
                 c->open = 0; /* vzrun dropped its server: no GPU_CLOSE */
                 end_stream(c, 0, "vzrun ended it");
+            }
+            if (c->asked != 0) {
+                c->waited += cell_ticks() - c->asked;
+                c->answers++;
+                c->asked = 0;
             }
             frames_in++;
         }

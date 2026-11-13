@@ -120,6 +120,9 @@ is over boots. The entry has the method and the spread.
 | the same fullscreen, the surface at its size in points, nobody at the Mac | 6.9 to 7.1 ms | 2026-11-11 | [m7-b1-surface-size](m7-b1-surface-size.md) |
 | the same in a window with presents that do not wait for the screen | 8.1 to 8.2 ms | 2026-11-10 | [m7-b1-latency](m7-b1-latency.md) |
 | a tick of the screen to its `GPU_VSYNC` on the ring | 12 to 13 µs | 2026-11-10 | [m7-b1-surface](m7-b1-surface.md) |
+| an empty submit and its work-done answer, from a client in the language through the `gpu` cell | 1.52 to 1.82 ms; from the `gpu` cell's frame onto the ring to `vzrun`'s next, mean of the run, 1.43 to 1.58 | 2026-11-12 | [m7-a2-wgpu](m7-a2-wgpu.md) |
+| 16 MiB written into a buffer from a client in the language, after the first | 2,102 to 2,707 MiB/s | 2026-11-12 | [m7-a2-wgpu](m7-a2-wgpu.md) |
+| 16 MiB of a buffer mapped and read by a client in the language, after the first | 3,635 to 3,777 MiB/s | 2026-11-12 | [m7-a2-wgpu](m7-a2-wgpu.md) |
 | **The app language** | | | |
 | a `push` on a `vec byte`, the pages mapped | 1.13 to 1.20 ns | 2026-11-07 | [lang-a5-growable-values](lang-a5-growable-values.md) |
 | a round trip between two coroutines in one cell | 16.7 to 18.0 ns | 2026-11-09 | [lang-a7-actors](lang-a7-actors.md) |

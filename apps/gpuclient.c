@@ -119,8 +119,12 @@ static void take_event(void) {
         fail("the GPU's cell is gone, or sent what is not a note");
     } else {
         memcpy(&n, e->payload, sizeof n);
-        if (n.kind == GPU_NOTE_QUEUE && theirs == NULL && e->ncaps == 2) {
+        int slots = gpu_note_slots(&n);
+        if (n.kind == GPU_NOTE_QUEUE && theirs == NULL && e->ncaps == 2 && slots == 2) {
             struct sys_mem_info mine, its;
+            if (n.head != GPU_DAWN) {
+                fail("the GPU's cell serves a Dawn this cell was not written against");
+            }
             ours = cell_mem_map((int64_t)e->caps[0], &mine);
             theirs = cell_mem_map((int64_t)e->caps[1], &its);
             if (ours == NULL || theirs == NULL || mine.size != GPU_QUEUE || its.size != GPU_QUEUE
@@ -129,7 +133,7 @@ static void take_event(void) {
                 fail("mapping the queues");
             }
             stream = n.stream;
-        } else if (n.kind == GPU_NOTE_MOVED && theirs != NULL && e->ncaps == 0) {
+        } else if (n.kind == GPU_NOTE_MOVED && theirs != NULL && e->ncaps == 0 && slots == 0) {
             their_head = n.head;
             our_tail = n.tail;
         } else if (n.kind == GPU_NOTE_REFUSED) {

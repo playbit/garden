@@ -23,13 +23,14 @@ Only some of these are the language. Each item names its layer:
 
 | | what | layer | needed by (docs/m7.md 9) |
 |---|---|---|---|
-| 1 | Capabilities that come with some kinds of message | system for the `gpu` cell; types and system for the boot message | A2, B0 |
+| 1 | Capabilities that come with some kinds of message | types and system | B0 |
 | 2 | The Display's ops and its frame event | runtime, a capability kind | B0, and B2's capture |
 | 3 | The Input's records as events | runtime, a capability kind | B0 |
 | 4 | Handles in a collection | semantics; syntax for a `select` over one | B0 |
 | 5 | Bit operators | syntax and semantics | B0, to read `cell/scene.h` |
 | 6 | The wall clock and the time zone | runtime | the trial's desktop, not B0 |
 | 7 | A `clone` that can be refused | runtime | the trial's desktop, not B0 |
+| 8 | Bytes copied from one view to another | runtime | A2's `wgpu`, which goes around it |
 
 ## 1) Capabilities that come with some kinds of message
 
@@ -49,14 +50,11 @@ it: neither `if let` nor `match` can take it out of the record.
 
 The C protocols say it another way: the capabilities travel beside a
 payload that has no slot for them, and the message's kind says how many
-there are.
+there are. `struct gpu_note` (`cell/gpu.h`) was one and is laid out as
+the language reads it now, a slot for each of its two capabilities, so
+that a client of the `gpu` cell in the language receives its queues
+(docs/m7.md 4). The one left:
 
-- **`struct gpu_note`** (`cell/gpu.h`), 16 bytes. The `gpu` cell's
-  answer to `GPU_NOTE_QUEUE` carries two Memory capabilities, the
-  client's queue and a READ clone of the `gpu` cell's, and every
-  `GPU_NOTE_MOVED` and `GPU_NOTE_REFUSED` carries none. No message type
-  of the language reads both, so a client in the language cannot get
-  its queues. It is wgpu's first need (A2).
 - **`struct sys_boot_message`** (`cell/sys.h`), with at most one
   capability, whose kind changes with the message's: the Display
   (`DISPLAY`), the Input (`INPUT`), a Channel with SEND and RECV
@@ -70,16 +68,12 @@ there are.
 
 No syntax is missing. The ways to give it:
 
-- **System: the C message laid out as the language reads it.** For the
-  `gpu` cell: `struct gpu_note` gains two `opt` slots, a tag byte and a
-  handle word each, with the tags set on the `QUEUE` answer and zero on
-  every other note, in both directions. `cell/gpu.h`, `apps/gpu.c` and
-  `apps/gpuclient.c` change and the compiler does not; every note grows
-  by the two slots. This is the one A2 needs. For the boot message the
-  same layout needs the kinds of item 2 and 3 first, and a two-way
-  Channel stays unsaid; the trial sent its compositor a boot message of
-  its own, in a layout the language reads, and a second endpoint for
-  the `gpu` cell's queues.
+- **System: the C message laid out as the language reads it**, as
+  `struct gpu_note` is: an `opt` slot for the capability, its tag set
+  when the message has one. For the boot message that needs the kinds
+  of item 2 and 3 first, and a two-way Channel stays unsaid; the trial
+  sent its compositor a boot message of its own, in a layout the
+  language reads, and a second endpoint for the `gpu` cell's queues.
 - **Types: `cap Display` and `cap Input`**, as `cap Memory` is, and a
   way to take a two-way Channel out of a message as a `wchan` and an
   `rchan`. The `cap Name` form exists; these are kinds in
@@ -191,3 +185,21 @@ twin does not need it; the trial's review found the refusal reachable
 (docs/glang-feedback-1.md 3, item 2).
 
 **Layer.** Runtime.
+
+## 8) Bytes copied from one view to another
+
+**Today.** A view's elements are written one at a time, `dst[i] =
+src[i]`, each index checked, and a fixed-size value is written whole
+with `store`. There is no form for n bytes from one view into another.
+`wgpu` moves every byte a program writes to the GPU or reads back
+through the queues, so it copies a page at a time, a `store` of a
+4 KiB record that `decode` made of the source, and byte by byte for the
+rest (src/wgpu.g, `blit`). That is two copies of each page; how much of
+a 16 MiB write's or read's time they take, at 2.1 to 3.9 GB/s for the
+whole, was not measured apart (docs/measurements/m7-a2-wgpu.md).
+
+**Needed.** A builtin that copies n bytes of one view into another at
+an offset, both ranges checked once, as the runtime's `memcpy` does it.
+
+**Layer.** Runtime.
+

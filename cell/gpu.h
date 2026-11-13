@@ -427,13 +427,13 @@ static inline void gpu_wake(struct gpu_queue* i) {
  * since an object has one writer (docs/mailbox.md 5), and reads the
  * other's. The gpu cell makes both, so that their size is its own and not
  * a client's word: the client asks with a GPU_NOTE_QUEUE, and the answer
- * is one with two capabilities and the client's stream number, or a
- * GPU_NOTE_REFUSED. Frames are the ones above. A client sends GPU_OPEN
- * once and then GPU_WIRE and GPU_VSYNC; the stream field of what it sends
- * is ignored, and the gpu cell writes the client's number in its place.
- * It is sent the GPU_OPEN that answers its own, GPU_WIRE, GPU_VSYNC,
- * GPU_SURFACE when it has the surface, and, at most once, GPU_GONE,
- * after which nothing more of its is taken.
+ * is one with two capabilities, the client's stream number and the Dawn
+ * behind the ring, or a GPU_NOTE_REFUSED. Frames are the ones above. A
+ * client sends GPU_OPEN once and then GPU_WIRE and GPU_VSYNC; the stream
+ * field of what it sends is ignored, and the gpu cell writes the client's
+ * number in its place. It is sent the GPU_OPEN that answers its own,
+ * GPU_WIRE, GPU_VSYNC, GPU_SURFACE when it has the surface, and, at most
+ * once, GPU_GONE, after which nothing more of its is taken.
  *
  * No index lives in that memory. A side says how far it has written its
  * own queue, and how far it has read the other's, in a GPU_NOTE_MOVED on
@@ -457,28 +457,62 @@ static inline void gpu_wake(struct gpu_queue* i) {
  * A side that waits for room in its own queue goes on taking what the
  * other sends it. The gpu cell does; a client that does not keeps the
  * frames behind the one it has no room for waiting in the ring, the
- * other clients' among them. */
+ * other clients' among them.
+ *
+ * A note has a slot for each capability one can carry, as a client in
+ * the app language reads a message: its type has the handles at fixed
+ * offsets, each an opt, a tag byte and the handle's word, and the
+ * message's capabilities fill the slots whose tag is 1, in order
+ * (docs/lang.md 3). So a note says in its slots what came with it: both
+ * tags 1 on the answer to GPU_NOTE_QUEUE, which has the two
+ * capabilities, and 0 on every other note, either way, which has none.
+ * The sender writes 0 into a slot's other bytes; the receiver takes the
+ * capabilities from the message, never the handle's word, and a note
+ * whose tags do not say what came with it is no note. */
 #define GPU_NOTE_QUEUE 1   /* from a client: its queues, please. From the gpu cell,   */
                            /* with two capabilities: the client's queue, READ and    */
-                           /* WRITE, and the gpu cell's, READ; stream is its number   */
+                           /* WRITE, and the gpu cell's, READ; stream is its number,  */
+                           /* head is GPU_DAWN, which a client of another refuses     */
 #define GPU_NOTE_MOVED 2   /* head: my queue is written up to here; tail: yours is     */
                            /* read up to here                                          */
 #define GPU_NOTE_REFUSED 3 /* from the gpu cell, in place of the queues, or to a    */
                            /* client that sent what is no note before it had them: */
                            /* no stream; head is the GPU_GONE_* reason             */
+struct gpu_slot {          /* a capability's place in a note: an opt of a handle */
+    uint8_t  tag;          /* 1: the message has the capability for this slot   */
+    uint8_t  pad[7];
+    uint64_t handle; /* 0 from a sender; a receiver in the language finds its handle here */
+};
 struct gpu_note {
-    uint32_t kind;
-    uint32_t head;
-    uint32_t tail;
-    uint32_t stream;
+    uint32_t        kind;
+    uint32_t        head;
+    uint32_t        tail;
+    uint32_t        stream;
+    struct gpu_slot mine;   /* the answer to GPU_NOTE_QUEUE: the client's queue */
+    struct gpu_slot theirs; /* and the gpu cell's */
 };
 #define GPU_NOTE_TAIL (GPU_QUEUE / 4)
+
+/* The capabilities a note's slots say it carries, 0 or 2, or -1 for slots
+ * that are neither: a receiver takes a note for one only when this is the
+ * number of capabilities that came with it. */
+static inline int gpu_note_slots(const struct gpu_note* n) {
+    if (n->mine.tag == 0 && n->theirs.tag == 0) {
+        return 0;
+    }
+    return n->mine.tag == 1 && n->theirs.tag == 1 ? 2 : -1;
+}
 
 _Static_assert(sizeof(struct gpu_queue) == 192, "three cache lines");
 _Static_assert(sizeof(struct gpu_open) == 16, "two handles");
 _Static_assert(sizeof(struct gpu_surface) == 20, "a size, a period, flags and a scale");
 _Static_assert(sizeof(struct gpu_vsync) == 16, "a count, flags and padding");
-_Static_assert(sizeof(struct gpu_note) == 16, "four words");
+_Static_assert(sizeof(struct gpu_slot) == 16, "a tag, its padding and a handle's word");
+_Static_assert(sizeof(struct gpu_note) == 48, "four words and two slots");
+_Static_assert(
+    __builtin_offsetof(struct gpu_note, mine) == 16
+        && __builtin_offsetof(struct gpu_note, theirs) == 32,
+    "the slots where the language's layout of two opt handles after four words has them");
 _Static_assert(
     GPU_NOTE_TAIL <= GPU_QUEUE - 8 - GPU_FRAME_MAX,
     "a writer without room for the largest frame has GPU_NOTE_TAIL bytes untold");

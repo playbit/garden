@@ -1,0 +1,796 @@
+-- wgpu: WebGPU for a cell (docs/m7.md 5), a client of Dawn's wire
+-- protocol, dawn_wire, spoken to the gpu cell (apps/gpu.c), which relays
+-- it to Dawn in vzrun. The names and meanings are WebGPU's, lowercased,
+-- since a name of the language is one: an interface's methods are the
+-- namespace under this one that is the interface's name, so that
+-- device.createBuffer is wgpu.device.createbuffer and
+-- passEncoder.dispatchWorkgroups is wgpu.computepass.dispatchworkgroups;
+-- navigator.gpu.requestAdapter is requestadapter here.
+--
+-- A program runs inside run, which connects to the gpu cell over the boot
+-- channel and gives the program's block the connection, a ref Gpu, which
+-- every call takes first. A call that makes an object appends its wire
+-- command to a batch and returns at once: the object is named by an id
+-- this side chooses (Dawn's ObjectHandle). The batch goes to the gpu cell
+-- when a call needs an answer, or when it is full. The calls that wait,
+-- requestadapter, wgpu.adapter.requestdevice,
+-- wgpu.queue.onsubmittedworkdone and wgpu.buffer.mapasync, park the
+-- program's coroutine until their answer has come, and say whether it
+-- was a success; the error the device reports of a call that returned at
+-- once, Dawn's uncaptured error, is printed and counted in the
+-- connection, and so is the device's loss.
+--
+-- The layouts are those of Dawn at chromium/7895, GPU_DAWN in cell/gpu.h,
+-- from the package's generated WireCmd_autogen.cpp: a command is its
+-- Transfer struct, then what the struct points at, each piece padded to
+-- 8 bytes, in the order its Serialize function writes them. The first 8
+-- bytes of a command are its whole size and the next 4 its number,
+-- WireCmd. A rec here is a Transfer struct, field for field, with C's
+-- padding written as fields and left 0. The gpu cell says which Dawn it
+-- serves, and run refuses another. The bytes were checked against Dawn's
+-- own client doing the same job (vzrun's dawntrace=, docs/m7.md 5).
+--
+-- Ids: a type of object's ids start at 1 and grow by one, which is what
+-- Dawn's server takes; none is used twice here, so every generation is 0.
+-- A future's id, which the answer brings back, counts the same way.
+
+-- The connection to the gpu cell, which run makes: the boot channel's
+-- two handles, the two queues and where each stands (cell/gpu.h, "A
+-- client and the gpu cell"), and the state of the wire. Counts of a
+-- queue's bytes are ints that never wrap, cut to 32 bits in a note.
+type Gpu = rec
+  tx wchan Note,
+  rx rchan Note,
+  ours view byte,
+  theirs view byte,
+  ourhead int,
+  ourtail int,
+  theirhead int,
+  theirtail int,
+  toldhead int,
+  toldtail int,
+  stream u32,
+  opened bool,
+  gone u32,
+  ids fix 32 u32,
+  future u64,
+  answered u64,
+  status u32,
+  lostfuture u64,
+  lost bool,
+  errors int,
+  chunkat int,
+  chunktotal int,
+  chunkfuture u64,
+  chunkstatus u32,
+  chunkdata int,
+  chunkdatalen int;
+
+-- Connects to the gpu cell, whose Channel is this cell's boot capability,
+-- opens the stream and runs body with the connection, then sends what the
+-- batch still holds: a body that ends the cell with exit sends none of
+-- it. The program's own boot endpoint is this one: a program that runs
+-- this has no other.
+fn run body (fn ref Gpu) = {
+  let tx, rx = endpoint Note;
+  if !send tx Note { kind = NOTE_QUEUE } then fail "the GPU's cell closed this cell's Channel: it refused the client, or there is none (run beside apps/gpu, with gpu=<its cell>)";
+  let q = try recv rx;
+  if q.kind == NOTE_REFUSED then {
+    print "wgpu: FAILED: the GPU's cell refused this cell a stream: GPU_GONE reason " q.head "\n";
+    exit 1;
+  };
+  if q.kind != NOTE_QUEUE then fail "the GPU's cell answered with what is not its queues";
+  if q.head != DAWN then {
+    print "wgpu: FAILED: the GPU's cell serves Dawn " q.head ", and this library is written against " DAWN "\n";
+    exit 1;
+  };
+  assert q.mine;
+  assert q.theirs;
+  let ours = try map q.mine;
+  let theirs = try map q.theirs;
+  if ours.len != QUEUE || theirs.len != QUEUE then fail "queues of another size than GPU_QUEUE";
+  var g = Gpu { tx = tx, rx = rx, ours = ours, theirs = theirs, stream = q.stream };
+  frame g GPU_OPEN (encode Open { instance = INSTANCE }) "";
+  while !g.opened { if g.gone != 0 then gone g; if !take g "" then idle g; };
+  body g;
+  flush g;
+};
+
+-- InstanceRequestAdapterTransfer and WGPURequestAdapterOptionsTransfer:
+-- the adapter of the Metal backend, no other option. None when Dawn has
+-- none to give.
+fn requestadapter g ref Gpu -> opt Adapter = {
+  room g 72;
+  let start = len;
+  let future = newfuture g;
+  let id = newid g OBJ_ADAPTER;
+  put RequestAdapter { cmd = CMD_INSTANCE_REQUEST_ADAPTER, instance = INSTANCE, manager = Handle { INSTANCE, 0 }, future = future, adapter = Handle { id, 0 }, hasoptions = 1 } 48;
+  put AdapterOptions { backend = BACKEND_METAL } 24;
+  done start;
+  if wait g future "" != STATUS_SUCCESS then return None;
+  Some Adapter { id };
+};
+
+-- The objects, each named by the id this side gave it.
+
+type Adapter = rec id u32;
+type Device = rec id u32;
+type Queue = rec id u32;
+type Buffer = rec id u32;
+type ShaderModule = rec id u32;
+type ComputePipeline = rec id u32;
+type BindGroupLayout = rec id u32;
+type BindGroup = rec id u32;
+type CommandEncoder = rec id u32;
+type ComputePassEncoder = rec id u32;
+type CommandBuffer = rec id u32;
+
+-- What the calls take: WebGPU's descriptors, as far as this library goes.
+
+-- GPUBufferDescriptor: size bytes, for what usage says, the BUFFER_ flags
+-- added together. Not mapped at creation.
+type BufferDescriptor = rec size u64, usage u64;
+
+-- GPUBindGroupEntry with a GPUBufferBinding: size bytes of buffer from
+-- offset, at binding.
+type BindGroupEntry = rec
+  binding u32,
+  buffer Buffer,
+  offset u64,
+  size u64;
+
+-- GPUBufferUsage.
+const BUFFER_MAP_READ u64 = 1;
+
+const BUFFER_MAP_WRITE u64 = 2;
+const BUFFER_COPY_SRC u64 = 4;
+const BUFFER_COPY_DST u64 = 8;
+const BUFFER_INDEX u64 = 16;
+const BUFFER_VERTEX u64 = 32;
+const BUFFER_UNIFORM u64 = 64;
+const BUFFER_STORAGE u64 = 128;
+const BUFFER_INDIRECT u64 = 256;
+
+-- GPUMapMode.
+const MAP_READ u64 = 1;
+
+const MAP_WRITE u64 = 2;
+
+-- The rest of a buffer from an offset.
+const WHOLE_SIZE u64 = 0xFFFFFFFFFFFFFFFF;
+
+-- The connection, below: what run and the calls use, and nothing a
+-- program calls.
+
+-- The Dawn this library is written against, GPU_DAWN of cell/gpu.h.
+const DAWN u32 = 7895;
+
+-- cell/gpu.h: a queue's size, a frame's largest payload, and the bytes a
+-- side reads before it says so in a note of its tail alone.
+const QUEUE int = 2097152;
+
+const FRAME_MAX int = 1048576;
+const NOTE_TAIL int = 524288;
+const WRAP int = 4294967296;
+
+-- cell/gpu.h, struct gpu_note: kind, the counts, the client's stream and
+-- a slot for each of the two capabilities of the answer to NOTE_QUEUE.
+type Note = rec
+  kind u32,
+  head u32,
+  tail u32,
+  stream u32,
+  mine opt cap Memory,
+  theirs opt cap Memory;
+
+const NOTE_QUEUE u32 = 1;
+const NOTE_MOVED u32 = 2;
+const NOTE_REFUSED u32 = 3;
+
+-- cell/gpu.h, struct gpu_frame, the header before every payload, and the
+-- kinds a client sends and is sent.
+type Frame = rec size u32, kind u16, stream u16;
+
+const GPU_WIRE u16 = 1;
+const GPU_OPEN u16 = 2;
+const GPU_VSYNC u16 = 4;
+const GPU_GONE u16 = 5;
+const GPU_SURFACE u16 = 6;
+
+-- cell/gpu.h, struct gpu_open: the instance's handle, which vzrun
+-- injects its own under, and no surface.
+type Open = rec
+  instance u32,
+  instancegen u32,
+  surface u32,
+  surfacegen u32;
+
+-- The instance's id, which every request with a future names as its
+-- event manager.
+const INSTANCE u32 = 1;
+
+-- A frame into this cell's queue, its payload a and then b, the two
+-- bytes at a time as they are, and zeros to a multiple of 8: waits for
+-- room, taking what the gpu cell sends meanwhile (cell/gpu.h asks it of a
+-- writer), and says so in a note. A GPU_WIRE frame is whole commands,
+-- each a multiple of 8 with its padding, so its size counts the zeros
+-- that end the last one: a write command whose data is 4 bytes past a
+-- multiple of 8 says it is that much longer than its data.
+fn frame g ref Gpu, kind u16, a view byte, b view byte = {
+  let n = a.len + b.len;
+  if n > FRAME_MAX then fail "a frame larger than GPU_FRAME_MAX";
+  let size = 8 + pad8 n;
+  let payload = if kind == GPU_WIRE then pad8 n else n;
+  while QUEUE - (g.ourhead - g.ourtail) < size {
+    if g.gone != 0 then gone g;
+    if !take g "" then idle g;
+  };
+  store g.ours (g.ourhead % QUEUE) Frame { size = u32 payload, kind = kind };
+  into g.ours (g.ourhead + 8) a 0 a.len;
+  into g.ours (g.ourhead + 8 + a.len) b 0 b.len;
+  for k in 8 + n..size { g.ours[(g.ourhead + k) % QUEUE] = 0; };
+  g.ourhead = g.ourhead + size;
+  tell g;
+};
+
+-- The note that says where the two queues stand, if one is due: the
+-- head moved, or NOTE_TAIL bytes are read and not told (cell/gpu.h).
+-- send parks the coroutine until the gpu cell has taken the note, so
+-- there is never more than one on its way.
+fn tell g ref Gpu = {
+  if g.ourhead == g.toldhead && g.theirtail - g.toldtail < NOTE_TAIL then return;
+  g.toldhead = g.ourhead;
+  g.toldtail = g.theirtail;
+  if !send g.tx Note { kind = NOTE_MOVED, head = u32 (g.ourhead % WRAP), tail = u32 (g.theirtail % WRAP) } then fail "a note to the GPU's cell, which is gone";
+};
+
+-- Nothing to take: the note that is due, then a sleep until the gpu cell
+-- says something.
+fn idle g ref Gpu = { tell g; note g (try recv g.rx); };
+
+-- A note of the gpu cell's: how far it has written its queue and read
+-- this cell's.
+fn note g ref Gpu, n Note = {
+  if n.kind == NOTE_REFUSED then {
+    print "wgpu: FAILED: the GPU's cell ended this cell's stream: GPU_GONE reason " n.head "\n";
+    exit 1;
+  };
+  if n.kind != NOTE_MOVED then fail "a note of the GPU cell's that is not one";
+  let head = g.theirhead + (int n.head - g.theirhead % WRAP + WRAP) % WRAP;
+  let tail = g.ourtail + (int n.tail - g.ourtail % WRAP + WRAP) % WRAP;
+  if head - g.theirtail > QUEUE || head % 8 != 0 || tail > g.ourhead || tail % 8 != 0 then fail "a note of the GPU cell's that says what no reader and writer do";
+  g.theirhead = head;
+  g.ourtail = tail;
+};
+
+-- The next frame of the gpu cell's queue, read in place, or copied into
+-- got when it wraps around the queue's end: false when there is none.
+-- into is where a mapped range that arrives goes (wgpu.buffer.mapasync).
+fn take g ref Gpu, into view byte -> bool = {
+  if g.theirhead == g.theirtail then return false;
+  let o = g.theirtail % QUEUE;
+  let f = try decode Frame g.theirs[o..o + 8];
+  let n = int f.size;
+  let size = 8 + pad8 n;
+  if n > FRAME_MAX || size > g.theirhead - g.theirtail then fail "a frame of the GPU cell's that is not one";
+  let p = (o + 8) % QUEUE;
+  if QUEUE - p >= n then {
+    arrived g f.kind g.theirs[p..p + n] into;
+  } else {
+    blit got[0..FRAME_MAX] 0 g.theirs p (QUEUE - p);
+    blit got[0..FRAME_MAX] (QUEUE - p) g.theirs 0 (n - QUEUE + p);
+    arrived g f.kind got[0..n] into;
+  };
+  g.theirtail = g.theirtail + size;
+  tell g;
+  true;
+};
+
+-- A frame that wraps around the queue's end, put together.
+global got fix FRAME_MAX byte;
+
+-- A frame of the gpu cell's, by its kind. No surface was asked for, so a
+-- tick or a surface's change says nothing here.
+fn arrived g ref Gpu, kind u16, p view byte, into view byte = {
+  if kind == GPU_WIRE then { answers g p into; return; };
+  if kind == GPU_OPEN && p.len == 20 && !g.opened then { g.opened = true; return; };
+  if kind == GPU_GONE && p.len == 8 && load u32 p 0 != 0 then { g.gone = load u32 p 0; return; };
+  if kind == GPU_VSYNC || kind == GPU_SURFACE then return;
+  fail "a frame of the GPU cell's of a kind it does not send";
+};
+
+-- The stream is over: vzrun or the gpu cell ended it, with the reason of
+-- cell/gpu.h's GPU_GONE_.
+fn gone g ref Gpu = {
+  print "wgpu: FAILED: the stream is over: GPU_GONE reason " g.gone "\n";
+  exit 1;
+};
+
+-- What the batch holds goes to the gpu cell, as one GPU_WIRE frame.
+fn flush g ref Gpu = { if len == 0 then return; frame g GPU_WIRE batch[0..len] ""; len = 0; };
+
+-- The commands not yet sent, whole, back to back, and how many bytes
+-- they take.
+global batch fix FRAME_MAX byte;
+
+global len int;
+
+-- Room for a command of n bytes in the batch: what is there goes first
+-- when it would not fit, so that no command is cut.
+fn room g ref Gpu, n int = {
+  if n > FRAME_MAX then fail "a command larger than a frame";
+  if FRAME_MAX - len < n then flush g;
+};
+
+-- A Transfer struct of n bytes into the batch, and zeros to the next
+-- multiple of 8, which is where the wire has the next piece.
+fn put v, n int = {
+  let m = pad8 n;
+  store batch[0..FRAME_MAX] len v;
+  for i in len + n..len + m { batch[i] = 0; };
+  len = len + m;
+};
+
+-- A string's or an array's bytes into the batch, and zeros to the next
+-- multiple of 8.
+fn text s view byte = {
+  blit batch[0..FRAME_MAX] len s 0 s.len;
+  for i in len + s.len..len + pad8 s.len { batch[i] = 0; };
+  len = len + pad8 s.len;
+};
+
+-- The size of the command that began at start, into its first 8 bytes.
+fn done start int = store batch[0..FRAME_MAX] start (u64 (len - start));
+
+fn pad8 n int -> int = (n + 7) / 8 * 8;
+
+-- A new id for an object of the kind OBJ_.
+fn newid g ref Gpu, kind u32 -> u32 = { let k = int kind; g.ids[k] = g.ids[k] + 1; g.ids[k]; };
+
+fn newfuture g ref Gpu -> u64 = { g.future = g.future + 1; g.future; };
+
+-- The batch to the gpu cell, then what it sends until the answer to
+-- future has come: its status. A mapped range goes into into.
+fn wait g ref Gpu, future u64, into view byte -> u32 = {
+  flush g;
+  while g.answered != future { if g.gone != 0 then gone g; if !take g into then idle g; };
+  g.status;
+};
+
+-- UnregisterObjectTransfer: this side's reference to the object of the
+-- kind OBJ_ is gone. The wire names the id alone.
+fn unregister g ref Gpu, kind u32, id u32 = {
+  room g 24;
+  put Unregister { 24, CMD_UNREGISTER_OBJECT, kind, id, 0 } 24;
+};
+
+-- The return commands of a GPU_WIRE frame, whole, back to back.
+fn answers g ref Gpu, p view byte, into view byte = {
+  var k = 0;
+  while k < p.len {
+    if p.len - k < 16 then fail "an answer of the server's that does not fit its frame";
+    let size = load u64 p k;
+    if size < 16 || size % 8 != 0 || size > u64 (p.len - k) then fail "an answer of the server's that does not fit its frame";
+    answer g p[k..k + int size] into;
+    k = k + int size;
+  };
+};
+
+-- One return command, by its number. The layouts, each after the size at
+-- 0 and the number at 8:
+--
+-- - The answers to a future, Return*CallbackTransfer: the event manager
+--   at 12, the future at 24, the status at 32, the message's
+--   WGPUStringViewTransfer at 40, then what each has more, then the
+--   message's bytes: at 56 for ReturnQueueWorkDoneCallback and
+--   ReturnDeviceLostCallback, whose status is the reason; at 64 for
+--   ReturnAdapterRequestDeviceCallback and ReturnBufferMapAsyncCallback,
+--   which has the mapped range's length at 56 and its bytes after the
+--   message's; at 72 for ReturnInstanceRequestAdapterCallback. The
+--   adapter's and the device's limits and features after them are not
+--   read.
+-- - ReturnDeviceUncapturedErrorCallback and ReturnDeviceLoggingCallback:
+--   the device at 12, the type at 20, the message at 24, its bytes at 40.
+--
+-- Any other is not read: no call here asks for it.
+fn answer g ref Gpu, c view byte, into view byte = {
+  let cmd = load u32 c 8;
+  if cmd == CMD_CHUNKED then { chunk g c into; return; };
+  if cmd == RETURN_INSTANCE_REQUEST_ADAPTER then { answered g c 72 "requestadapter"; return; };
+  if cmd == RETURN_ADAPTER_REQUEST_DEVICE then { answered g c 64 "requestdevice"; return; };
+  if cmd == RETURN_QUEUE_WORK_DONE then { answered g c 56 "onsubmittedworkdone"; return; };
+  if cmd == RETURN_BUFFER_MAP_ASYNC then {
+    answered g c 64 "mapasync";
+    let data = 64 + pad8 (message c 40 64).len;
+    let datalen = load u64 c 56;
+    if data > c.len || datalen > u64 (c.len - data) || datalen > u64 into.len then fail "a mapped range that does not fit its answer or where it goes";
+    blit into 0 c data (int datalen);
+    return;
+  };
+  if cmd == RETURN_DEVICE_UNCAPTURED_ERROR && c.len >= 40 then {
+    g.errors = g.errors + 1;
+    print "wgpu: device error: " (message c 24 40) "\n";
+    return;
+  };
+  if cmd == RETURN_DEVICE_LOGGING && c.len >= 40 then {
+    print "wgpu: device: " (message c 24 40) "\n";
+    return;
+  };
+  if cmd == RETURN_DEVICE_LOST && c.len >= 56 then {
+    if load u64 c 24 == g.lostfuture then g.lost = true;
+    print "wgpu: device lost: " (message c 40 56) "\n";
+    return;
+  };
+};
+
+-- The answer to a future, of a command at least fixed bytes long: its
+-- future and status are what wait looks at. A status that is no success
+-- is printed with its message.
+fn answered g ref Gpu, c view byte, fixed int, what view byte = {
+  if c.len < fixed then fail "an answer shorter than its kind";
+  g.answered = load u64 c 24;
+  g.status = load u32 c 32;
+  if g.status != STATUS_SUCCESS then print "wgpu: " what ": status " g.status ": " (message c 40 fixed) "\n";
+};
+
+-- The message of a command whose WGPUStringViewTransfer is at view and
+-- its bytes at bytes: none when it has no data.
+fn message c view byte, view int, bytes int -> view byte = {
+  if c[view] == 0 then return c[0..0];
+  let n = load u64 c (view + 8);
+  if bytes > c.len || n > u64 (c.len - bytes) then fail "a message that does not fit its answer";
+  c[bytes..bytes + int n];
+};
+
+-- ChunkedCommandTransfer: a piece of a command larger than the server
+-- writes at once, which for vzrun is GPU_FRAME_MAX (docs/m7.md decision
+-- 20): its size and number, an id, the whole command's size at 24, the
+-- piece's at 32 and the piece from 40. The pieces come in order. The one
+-- command that long here is the answer to a map of more than a frame,
+-- and its mapped range goes into into as the pieces come; the head of the
+-- answer is in the first.
+fn chunk g ref Gpu, c view byte, into view byte = {
+  if c.len < 40 then fail "a chunked command shorter than its header";
+  let total = int (load u64 c 24);
+  let n = int (load u32 c 32);
+  if n > c.len - 40 then fail "a chunked command larger than its frame";
+  let piece = c[40..40 + n];
+  if g.chunkat == 0 then {
+    if n < 64 || int (load u64 piece 0) != total || load u32 piece 8 != RETURN_BUFFER_MAP_ASYNC then fail "a chunked answer that is not a mapped range";
+    g.chunktotal = total;
+    g.chunkfuture = load u64 piece 24;
+    g.chunkstatus = load u32 piece 32;
+    let m = message piece 40 64;
+    g.chunkdata = 64 + pad8 m.len;
+    g.chunkdatalen = int (load u64 piece 56);
+    if g.chunkdata > n || g.chunkdatalen > total - g.chunkdata || g.chunkdatalen > into.len then fail "a mapped range that does not fit its answer or where it goes";
+    if g.chunkstatus != STATUS_SUCCESS then print "wgpu: mapasync: status " g.chunkstatus ": " m "\n";
+  } else if total != g.chunktotal then fail "a piece of another chunked command";
+  let lo = if g.chunkat > g.chunkdata then g.chunkat else g.chunkdata;
+  let end = g.chunkat + n;
+  let hi = if end < g.chunkdata + g.chunkdatalen then end else g.chunkdata + g.chunkdatalen;
+  if hi > lo then blit into (lo - g.chunkdata) piece (lo - g.chunkat) (hi - lo);
+  g.chunkat = end;
+  if g.chunkat > total then fail "a chunked command longer than it said";
+  if g.chunkat == total then {
+    g.answered = g.chunkfuture;
+    g.status = g.chunkstatus;
+    g.chunkat = 0;
+  };
+};
+
+-- n bytes from src at s into the queue q at the count pos, around its end.
+fn into q view byte, pos int, src view byte, s int, n int = {
+  let o = pos % QUEUE;
+  let first = if QUEUE - o < n then QUEUE - o else n;
+  blit q o src s first;
+  blit q 0 src (s + first) (n - first);
+};
+
+-- n bytes from src at s to dst at d, a page at a time where there is one.
+fn blit dst view byte, d int, src view byte, s int, n int = {
+  var k = 0;
+  while n - k >= 4096 {
+    store dst (d + k) (try decode Page src[s + k..s + k + 4096]);
+    k = k + 4096;
+  };
+  while k < n { dst[d + k] = src[s + k]; k = k + 1; };
+};
+
+type Page = rec b fix 4096 byte;
+
+fn fail what view byte = { print "wgpu: FAILED: " what "\n"; exit 1; };
+
+-- The wire's records and numbers.
+
+-- Dawn's ObjectHandle.
+type Handle = rec id u32, gen u32;
+
+-- WGPUStringViewTransfer: whether there is a string, a bool and its
+-- padding here, and its length.
+type Str = rec has u64, len u64;
+
+fn nolabel -> Str = Str { 0, WHOLE_SIZE };
+
+-- A method's command with no more than the object: BufferUnmapTransfer,
+-- ComputePassEncoderEndTransfer.
+type Head = rec size u64, cmd u32, self u32;
+
+-- A command that makes an object from a descriptor that follows it:
+-- DeviceCreateShaderModuleTransfer, DeviceCreateComputePipelineTransfer,
+-- DeviceCreateBindGroupTransfer, and DeviceGetQueueTransfer with none.
+type Make = rec
+  size u64,
+  cmd u32,
+  self u32,
+  result Handle;
+
+-- A command that makes an object from a descriptor it may leave out, and
+-- here does: DeviceCreateCommandEncoderTransfer,
+-- CommandEncoderBeginComputePassTransfer, CommandEncoderFinishTransfer.
+type MakeDefault = rec
+  size u64,
+  cmd u32,
+  self u32,
+  hasdescriptor u32,
+  result Handle,
+  pad u32;
+
+-- A request whose answer brings its future back:
+-- QueueOnSubmittedWorkDoneTransfer.
+type Ask = rec
+  size u64,
+  cmd u32,
+  self u32,
+  manager Handle,
+  future u64;
+
+-- InstanceRequestAdapterTransfer.
+type RequestAdapter = rec
+  size u64,
+  cmd u32,
+  instance u32,
+  manager Handle,
+  future u64,
+  adapter Handle,
+  hasoptions u32,
+  pad u32;
+
+-- WGPURequestAdapterOptionsTransfer.
+type AdapterOptions = rec
+  next u32,
+  featurelevel u32,
+  power u32,
+  fallback u32,
+  backend u32,
+  surface u32;
+
+-- AdapterRequestDeviceTransfer: the device's future, and the future its
+-- loss answers.
+type RequestDevice = rec
+  size u64,
+  cmd u32,
+  adapter u32,
+  manager Handle,
+  future u64,
+  device Handle,
+  lost u64;
+
+-- WGPUDeviceDescriptorTransfer: no feature, the default limits.
+type DeviceDescriptor = rec
+  next u32,
+  pad u32,
+  label Str,
+  features u64,
+  haslimits u32,
+  pad2 u32,
+  queue Labelled;
+
+-- A descriptor that is a label and nothing else:
+-- WGPUQueueDescriptorTransfer, WGPUShaderModuleDescriptorTransfer.
+type Labelled = rec next u32, pad u32, label Str;
+
+-- DeviceCreateBufferTransfer. The two lengths are of what a memory
+-- transfer service says of a mappable buffer's handles; Dawn's default
+-- service, which copies a mapping's bytes into the answer, says nothing.
+type CreateBuffer = rec
+  size u64,
+  cmd u32,
+  device u32,
+  result Handle,
+  readhandle u64,
+  writehandle u64;
+
+-- WGPUBufferDescriptorTransfer.
+type BufferDesc = rec
+  next u32,
+  pad u32,
+  label Str,
+  usage u64,
+  size u64,
+  mapped u32,
+  pad2 u32;
+
+-- WGPUShaderSourceWGSLTransfer, chained to the module's descriptor: the
+-- chain's sType and hasNext, then the source's string.
+type Wgsl = rec stype u32, hasnext u32, code Str;
+
+-- WGPUComputePipelineDescriptorTransfer with its WGPUComputeStateTransfer:
+-- the layout 0 is "auto", the one Dawn derives from the shader.
+type ComputePipelineDesc = rec
+  next u32,
+  pad u32,
+  label Str,
+  layout u32,
+  pad2 u32,
+  stage Stage;
+
+-- WGPUComputeStateTransfer: the module, its entry point's name, which
+-- follows the descriptor, and no constants.
+type Stage = rec
+  next u32,
+  module u32,
+  entry Str,
+  constants u64;
+
+-- ComputePipelineGetBindGroupLayoutTransfer.
+type GetBindGroupLayout = rec
+  size u64,
+  cmd u32,
+  self u32,
+  index u32,
+  result Handle,
+  pad u32;
+
+-- WGPUBindGroupDescriptorTransfer, the entries after it.
+type BindGroupDesc = rec
+  next u32,
+  pad u32,
+  label Str,
+  layout u32,
+  pad2 u32,
+  entries u64;
+
+-- WGPUBindGroupEntryTransfer: a buffer's, with no sampler and no view.
+type BindGroupEntryDesc = rec
+  next u32,
+  binding u32,
+  buffer u32,
+  pad u32,
+  offset u64,
+  size u64,
+  sampler u32,
+  textureview u32;
+
+-- ComputePassEncoderSetPipelineTransfer.
+type SetPipeline = rec
+  size u64,
+  cmd u32,
+  self u32,
+  pipeline u32,
+  pad u32;
+
+-- ComputePassEncoderSetBindGroupTransfer, with no dynamic offsets.
+type SetBindGroup = rec
+  size u64,
+  cmd u32,
+  self u32,
+  index u32,
+  group u32,
+  offsets u64;
+
+-- ComputePassEncoderDispatchWorkgroupsTransfer.
+type Dispatch = rec
+  size u64,
+  cmd u32,
+  self u32,
+  x u32,
+  y u32,
+  z u32,
+  pad u32;
+
+-- CommandEncoderCopyBufferToBufferTransfer.
+type CopyBufferToBuffer = rec
+  size u64,
+  cmd u32,
+  self u32,
+  source u32,
+  pad u32,
+  sourceoffset u64,
+  destination u32,
+  pad2 u32,
+  destinationoffset u64,
+  copysize u64;
+
+-- QueueSubmitTransfer: the command buffers' ids follow it.
+type Submit = rec
+  size u64,
+  cmd u32,
+  self u32,
+  count u64;
+
+-- QueueWriteBufferTransfer: the data follows it.
+type WriteBuffer = rec
+  size u64,
+  cmd u32,
+  queue u32,
+  buffer u32,
+  pad u32,
+  offset u64,
+  datasize u64;
+
+-- BufferMapAsyncTransfer.
+type MapAsync = rec
+  size u64,
+  cmd u32,
+  buffer u32,
+  manager Handle,
+  future u64,
+  mode u64,
+  offset u64,
+  mapsize u64;
+
+-- UnregisterObjectTransfer.
+type Unregister = rec
+  size u64,
+  cmd u32,
+  kind u32,
+  id u32,
+  pad u32;
+
+-- The commands' numbers, WireCmd, counted from ChunkedCommand at 0.
+const CMD_CHUNKED u32 = 0;
+
+const CMD_ADAPTER_REQUEST_DEVICE u32 = 1;
+const CMD_BUFFER_MAP_ASYNC u32 = 6;
+const CMD_BUFFER_UNMAP u32 = 8;
+const CMD_COMMAND_ENCODER_BEGIN_COMPUTE_PASS u32 = 11;
+const CMD_COMMAND_ENCODER_COPY_BUFFER_TO_BUFFER u32 = 14;
+const CMD_COMMAND_ENCODER_FINISH u32 = 18;
+const CMD_COMPUTE_PASS_ENCODER_DISPATCH_WORKGROUPS u32 = 27;
+const CMD_COMPUTE_PASS_ENCODER_END u32 = 29;
+const CMD_COMPUTE_PASS_ENCODER_SET_BIND_GROUP u32 = 33;
+const CMD_COMPUTE_PASS_ENCODER_SET_PIPELINE u32 = 36;
+const CMD_COMPUTE_PIPELINE_GET_BIND_GROUP_LAYOUT u32 = 39;
+const CMD_DEVICE_CREATE_BIND_GROUP u32 = 41;
+const CMD_DEVICE_CREATE_BUFFER u32 = 43;
+const CMD_DEVICE_CREATE_COMMAND_ENCODER u32 = 44;
+const CMD_DEVICE_CREATE_COMPUTE_PIPELINE u32 = 45;
+const CMD_DEVICE_CREATE_SHADER_MODULE u32 = 59;
+const CMD_DEVICE_GET_QUEUE u32 = 63;
+const CMD_INSTANCE_REQUEST_ADAPTER u32 = 75;
+const CMD_QUEUE_ON_SUBMITTED_WORK_DONE u32 = 81;
+const CMD_QUEUE_SUBMIT u32 = 83;
+const CMD_QUEUE_WRITE_BUFFER u32 = 84;
+const CMD_UNREGISTER_OBJECT u32 = 152;
+
+-- The return commands' numbers, the same count.
+const RETURN_ADAPTER_REQUEST_DEVICE u32 = 153;
+
+const RETURN_BUFFER_MAP_ASYNC u32 = 154;
+const RETURN_DEVICE_LOGGING u32 = 157;
+const RETURN_DEVICE_LOST u32 = 158;
+const RETURN_DEVICE_UNCAPTURED_ERROR u32 = 160;
+const RETURN_INSTANCE_REQUEST_ADAPTER u32 = 161;
+const RETURN_QUEUE_WORK_DONE u32 = 162;
+
+-- The wire's ObjectType, for an id's kind and for release.
+const OBJ_ADAPTER u32 = 0;
+
+const OBJ_BIND_GROUP u32 = 1;
+const OBJ_BIND_GROUP_LAYOUT u32 = 2;
+const OBJ_BUFFER u32 = 3;
+const OBJ_COMMAND_BUFFER u32 = 4;
+const OBJ_COMMAND_ENCODER u32 = 5;
+const OBJ_COMPUTE_PIPELINE u32 = 6;
+const OBJ_DEVICE u32 = 7;
+const OBJ_QUEUE u32 = 12;
+const OBJ_SHADER_MODULE u32 = 17;
+const OBJ_COMPUTE_PASS_ENCODER u32 = 22;
+
+-- webgpu.h's values: the backend, the WGSL source's sType, and the
+-- success every status has as 1.
+const BACKEND_METAL u32 = 5;
+
+const STYPE_SHADER_SOURCE_WGSL u32 = 2;
+const STATUS_SUCCESS u32 = 1;
