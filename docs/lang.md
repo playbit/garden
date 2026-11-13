@@ -1094,9 +1094,25 @@ flowchart TB
   or into an enum's variant makes the message malformed, the variant
   even when the tag names it, since its bytes are another variant's once
   the tag changes and no program makes such a link (an arm binds a
-  copy); and so does a bare `link` of 0, which is no value. A link read from a message is so a value the check read, its
-  own links included, and is aligned for its type, since the runtime
-  copies every message to a place aligned for its type.
+  copy); and so does a bare `link` of 0, which is no value. A link read
+  from a message is so a value the check read, its own links included,
+  and is aligned for its type, since the runtime copies every message to
+  a place aligned for its type. A value of a type that crosses cells
+  (below) and holds a link is checked the same where it leaves its cell,
+  as `commit` checks a root: by `send` and a `select`'s send case, on
+  every channel, between coroutines too, by `spawn` for an argument, by
+  `encode` and by `store`; a `select` checks every send case's value it
+  evaluates, whichever case runs. A link the program left on what is no
+  value now, an element past a bound's length or the value of an `opt`
+  that became `None`, ends the cell with a line that names the statement
+  (`main:10 send: a link in the value lands on no value of its type`),
+  since the reader would drop the value as malformed and the sender
+  would never hear of it. A value of a type that stays in its cell,
+  variable-size or holding a `task` or a capability of no known kind,
+  sent between coroutines, is not checked, since no check reads it. The
+  check costs 1.63 to 1.74 ns a link, so that the 65,000 of the largest
+  root come to about 0.11 ms, about 1% of its `commit`
+  (docs/measurements/lang-link-check.md).
   `encode v` is a flat value's bytes as an `arr byte`, the inverse, and
   `store` and `load` the typed accesses into bytes a program shares
   through a mapped object (section 2's table): a value is its own

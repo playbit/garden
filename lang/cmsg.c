@@ -39,6 +39,10 @@
  *    g_okr are named by the type ids of the target and the root, which no
  *    two types share, where names could not be told apart: a rec may be
  *    named Item_in_X.
+ *  - A value that holds a link is checked the same where it leaves the
+ *    cell, by send, a select's send case, spawn, encode and store
+ *    (out_check), which end the cell where its reader's check would
+ *    refuse it.
  *  - encode v: a flat value's bytes as an arr byte, the inverse of decode,
  *    which is how a program sends a C struct on a channel of bytes.
  *  - sendraw ch bytes gift: MSG_SEND of a view with a READ clone of the
@@ -787,6 +791,45 @@ const char* check_fn(struct emitter* em, uint32_t t, char* buf) {
     return buf;
 }
 
+/* A value of t leaving the cell (send, select, spawn, encode, store), at the
+ * address p, a pointer to its C type, checked as the check of whoever
+ * reads it will check it, and the cell ended with what where that check
+ * would refuse it, as commit does a root (lang/croot.c): a reader drops a
+ * malformed message and counts it, so the sender would never hear of its
+ * mistake. Decision: only where t crosses cells and holds a link, the one
+ * part of a value the program made that the check can find wrong, since
+ * its tags, lengths and opts are the language's own, while a link may
+ * land on what is no value now, an element past a bound's length or the
+ * value of an opt that became None; and on every channel, so that a
+ * program that leaves a link dangling fails the same between coroutines
+ * as across cells. An arr's check takes its elements alone. */
+void out_check(struct emitter* em, uint32_t t, const char* p, const char* what) {
+    const struct type* x = ty(em, t);
+    char               elem[CX_MAX];
+    char               fn[CX_MAX];
+    char               cb[CX_MAX];
+    if (t == TY_ERR || !has_link(em->st, x->kind == TY_ARR ? x->a : t)
+        || !msg_sv_ok(em, t, elem, 0))
+    {
+        return;
+    }
+    check_fn(em, t, fn);
+    if (x->kind == TY_ARR) {
+        eline(
+            em,
+            "if (!%s((const uint8_t*)(%s + 1), (%s)->len * (int64_t)sizeof(%s))) {",
+            fn,
+            p,
+            p,
+            ctype(em, x->a, cb));
+    } else {
+        eline(em, "if (!%s((const uint8_t*)(%s), (int64_t)sizeof *(%s))) {", fn, p, p);
+    }
+    em->indent++;
+    emit_fail(em, what);
+    eclose(em);
+}
+
 /* The handles of t, a part of the message type whose C type is ct, at the
  * member path, as descriptor entries into the declarations; the count is
  * returned. A handle counts where lang/stacks.c's desc_walk let it: in a
@@ -1121,6 +1164,7 @@ void xencode(struct emitter* em, uint32_t n, const char* dst) {
         snprintf(src, sizeof src, "&%s", tmp);
         snprintf(sz, sizeof sz, "(int64_t)sizeof %s", tmp);
     }
+    out_check(em, t, src, "encode: a link in the value lands on no value of its type");
     eline(em, "%s->len = %s;", dst, sz);
     eline(em, "memcpy(%s + 1, %s, (size_t)%s->len);", dst, src, dst);
 }
@@ -1195,6 +1239,8 @@ void xstore(struct emitter* em, uint32_t n) {
     temp_init(em, t, x, tmp);
     snprintf(size, sizeof size, "sizeof %s", tmp);
     bytes_check(em, v, o, size, "store out of bounds");
+    snprintf(size, sizeof size, "&%s", tmp);
+    out_check(em, t, size, "store: a link in the value lands on no value of its type");
     eline(em, "__asm__ volatile(\"dmb ish\" ::: \"memory\");");
     eline(em, "memcpy(%s.data + %s, &%s, sizeof %s);", v, o, tmp, tmp);
 }

@@ -420,6 +420,7 @@ int msg_sv_ok(struct emitter* em, uint32_t t, char* elem, int report);
  * framing, every tag, every length, every link); emitted once into the
  * declarations; the name into buf. */
 const char* check_fn(struct emitter* em, uint32_t t, char* buf);
+void        out_check(struct emitter* em, uint32_t t, const char* p, const char* what);
 /* The message table, the descriptors and g_msg_ok into the declarations
  * (lang/crt.c, lang/crtsv.c). */
 void emit_msg_table(struct emitter* em);

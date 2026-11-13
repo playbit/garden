@@ -417,6 +417,9 @@ void xspawn(struct emitter* em, uint32_t n, char* out) {
     uint32_t i = 0;
     for (uint32_t a = args; a != 0 && i < k; a = at(em, a)->next, i++) {
         eline(em, "%s.p%u = %s;", rec, i, vals[i]);
+        char addr[CX_MAX + 16];
+        snprintf(addr, sizeof addr, "&%s.p%u", rec, i);
+        out_check(em, pts[i], addr, "spawn: a link in an argument lands on no value of its type");
         if (has_handle(em->st, pts[i])) {
             eline(em, "if (!g_msg_out(%u, &%s.p%u, &%s)) {", msg_tag(em, pts[i]), rec, i, x);
             em->indent++;
@@ -642,6 +645,9 @@ void xsend(struct emitter* em, uint32_t n, char* out) {
         value_size(em, elem, slot, sz);
         snprintf(init, sizeof init, "g_send(%s, &%s, %s)", c, slot, sz);
     }
+    char addr[CX_MAX + 1];
+    snprintf(addr, sizeof addr, varsize(em, elem) ? "%s" : "&%s", slot);
+    out_check(em, elem, addr, "send: a link in the value lands on no value of its type");
     consume(em, v);
     temp_c(em, "int", init, r);
     park_glue(em, r, "g_send_resume(co)");
@@ -901,7 +907,13 @@ void emit_for_chan(struct emitter* em, uint32_t n) {
  * is no zero value to bind, where Go's recv case would yield one). The
  * bodies are an if chain after the choice, so break and continue inside
  * them reach the enclosing loop. A value offered by a send case that did
- * not run keeps its handles nowhere: they drop. */
+ * not run keeps its handles nowhere: they drop. Each send case's value is
+ * checked as send checks one (lang/cmsg.c out_check) where it is
+ * evaluated, whichever case runs, so that a dangling link ends the cell
+ * whatever the other cases do. */
+static const char sel_link[] =
+    "select: a link in a send case's value lands on no value of its type";
+
 void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want) {
     const struct node* e = at(em, n);
     uint32_t           count = 0;
@@ -949,12 +961,16 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
         } else if (varsize(em, elem)) {
             xemit(em, cs->b, vals[count]);
             value_size(em, elem, vals[count], sizes[count]);
+            out_check(em, elem, vals[count], sel_link);
             consume(em, cs->b);
         } else {
+            char addr[CX_MAX + 1];
             xemit(em, cs->b, v);
             coerce(em, v, ntype(em, cs->b), elem, v);
             temp_init(em, elem, v, vals[count]);
             value_size(em, elem, vals[count], sizes[count]);
+            snprintf(addr, sizeof addr, "&%s", vals[count]);
+            out_check(em, elem, addr, sel_link);
             consume(em, cs->b);
         }
         count++;

@@ -1015,11 +1015,16 @@ anywhere: no packages, no init system, no shell inside the image.
   walked in key order), `tests.memory` (the twin of `tests/memory.c`,
   with the refusals a program meets as `None`: a `memcreate` of a size
   that is not whole pages and of more than the pool holds, and a `map`
-  once its window region is full) and `tests.grow`
+  once its window region is full), `tests.grow`
   (1 MiB of `push` on a `vec byte`, timed on fresh RAM, after a trim and
   with the pages mapped, then the elements read back with and without a
   bounds check; the numbers of
-  docs/measurements/lang-a5-growable-values.md);
+  docs/measurements/lang-a5-growable-values.md) and `tests.linkbench`
+  (the check of a value's links timed against twins of the same bytes
+  with numbers where the links are: three persistent roots of 65,000
+  items committed in turn, 16,000 items decoded, 240 sent and received
+  in the cell; with `incognito=1`, since every commit writes a megabyte;
+  the numbers of docs/measurements/lang-link-check.md);
   `tests.fetch` (the coroutine example of docs/lang.md 4 in one cell: a
   server and two fetches of an `arr byte` over a reply channel, joined
   by `await a, b`), `tests.actors` (the actors example across cells:
