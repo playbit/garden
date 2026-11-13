@@ -36,6 +36,7 @@ static int64_t  pagemap_fd = -1; /* /proc/self/pagemap, likewise */
  * (Documentation/admin-guide/mm/pagemap.rst): bit 63, the page is
  * present; bit 56, it is mapped exclusively, here and nowhere else. */
 #define PAGEMAP_PRESENT   (UINT64_C(1) << 63)
+#define PAGEMAP_SWAP      (UINT64_C(1) << 62)
 #define PAGEMAP_EXCLUSIVE (UINT64_C(1) << 56)
 
 /* sv's static data, which the kernel maps with the program and backs when
@@ -63,8 +64,12 @@ static struct {
 } refused[ROOM_USES];
 
 void room_init(uint64_t host_page) {
-    if (host_page == 0 || (host_page & (host_page - 1)) != 0 || SYS_BLOCK_SIZE % host_page != 0) {
-        sv_die("the host's page size (AT_PAGESZ) is not a power of two that divides a block");
+    if (host_page < SYS_PAGE_SIZE || (host_page & (host_page - 1)) != 0
+        || SYS_BLOCK_SIZE % host_page != 0)
+    {
+        sv_die(
+            "the host's page size (AT_PAGESZ) is not a power of two from 4 KiB that divides a "
+            "block");
     }
     page = host_page;
     meminfo_fd = linux_openat(LINUX_AT_FDCWD, "/proc/meminfo", LINUX_O_RDONLY | LINUX_O_CLOEXEC);
@@ -137,6 +142,37 @@ uint64_t room_absent(const uint8_t* at, uint64_t size) {
     return absent;
 }
 
+uint64_t room_page(void) {
+    if (page == 0) {
+        sv_die("bug: the host's page size asked before room_init");
+    }
+    return page;
+}
+
+void room_present(const uint8_t* at, uint64_t size, uint64_t* present) {
+    static uint64_t entries[SYS_BLOCK_SIZE / SYS_PAGE_SIZE]; /* a block at the smallest page */
+    if (!sv_locked()) {
+        sv_die("bug: the host's pages looked at without the lock");
+    }
+    if (page == 0 || (uint64_t)(uintptr_t)at % page != 0 || size % page != 0
+        || size > SYS_BLOCK_SIZE)
+    {
+        sv_die("bug: room_present before room_init, or of a range that is not a block's pages");
+    }
+    uint64_t n = size / page;
+    int64_t  r = linux_pread64(
+        pagemap_fd, entries, n * sizeof entries[0], (uint64_t)(uintptr_t)at / page * 8);
+    if (r != (int64_t)(n * sizeof entries[0])) {
+        sv_die("cannot read /proc/self/pagemap for a unit of the block pool");
+    }
+    memset(present, 0, (n + 63) / 64 * sizeof present[0]);
+    for (uint64_t i = 0; i < n; i++) {
+        if ((entries[i] & (PAGEMAP_PRESENT | PAGEMAP_SWAP)) != 0) {
+            present[i / 64] |= UINT64_C(1) << (i % 64);
+        }
+    }
+}
+
 /* "MemAvailable:" of /proc/meminfo, in bytes: the kernel's estimate of
  * what can be had without swapping, which is the free pages less the
  * zones' reserves (the high watermarks), and the page cache and the slab
@@ -191,9 +227,10 @@ static int holds(uint64_t have, uint64_t owe, uint64_t bytes) {
 /* What sv has promised and the host has not backed, in two parts. Its
  * own mappings: its static data and the display's buffers (room_own),
  * promised whole. And the blocks of the Memory pool that hold an object
- * (sv/cap.h, memory_owed). The block pool owes nothing: a unit is written
- * whole where it is taken (sv/space.c, unit_free). And a cell's RAM is in
- * neither: sv/room.h says what that leaves. */
+ * (sv/cap.h, memory_owed). The block pool owes nothing: a unit's pages
+ * are written where it is taken (sv/space.c, unit_free). And a cell's RAM
+ * is in neither, nor what a cell writes into a small unit's pages that
+ * were zero: sv/room.h says what that leaves. */
 uint64_t room_now(void) {
     uint64_t owe = own_owed() + memory_owed();
     uint64_t have = available();

@@ -69,7 +69,8 @@ is over boots. The entry has the method and the spread.
 | a Channel made and both ends dropped, three doorbells | 87.1 to 87.7 µs | 2026-11-11 | [pool-share](pool-share.md) |
 | **Cells** | | | |
 | a cell that waits, of the host's memory: in a slot after the eighth, and in the first eight | 0.50 to 0.55 MiB, and 4.0 | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
-| cells that wait at once with 2,048 MiB and the pools empty: what the memory holds by `sv`'s count at startup, and the most a line's eight trees make | about 1,790, and 958 to 967 with 1.3 GiB free, none refused for the memory | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
+| cells that wait at once with 2,048 MiB and the pools empty: what the memory holds by `sv`'s count at startup | about 1,783 | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
+| the most a line's eight trees of `apps/cells` make | 958 to 967 with 1.3 GiB free, none refused for the memory | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | `sv`'s question to the machine's memory at a start, the answer yes | 0.7 µs | 2026-11-12 | [memory-room](memory-room.md) |
 | what the cells may touch past their count before the kernel's panic, four trees of `apps/swell` | 120 MiB | 2026-11-12 | [memory-room](memory-room.md) |
 | a SPAWN to the new cell's first message, into a slot never used, beside 10 to 121 cells | 1.8 to 2.1 ms in four boots; 2.6 to 11.5 in a fifth, the Mac busy | 2026-11-12 | [descriptor-table](descriptor-table.md) |
@@ -85,14 +86,17 @@ is over boots. The entry has the method and the spread.
 | `COMMIT` of 1 block without, to its event | 8.6 to 9.8 ms | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |
 | `COMMIT` of 32 blocks with `SYNC` | 102 to 144 ms | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |
 | a commit of one page, bytes written | 24,576 | 2026-11-09 | [k5-steps-2-4-page-revisions](k5-steps-2-4-page-revisions.md) |
-| a snapshot mapping of 1 block: copied, shared, from the drive | 84 to 93, 44 to 50 and 83 in one boot of eight, 760 to 809 µs | 2026-11-12 | [memslot-wait](memslot-wait.md) |
+| a commit of one page of block 0, `apps/pages`'s thousand | 369 to 468 µs | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
+| a snapshot mapping of 1 block, block 0: copied, shared, from the drive | 55 to 58, 44 to 45, 768 to 778 µs | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
 | a snapshot mapping of 32 blocks: copied, shared, from the drive | 1.7 to 2.2 ms, 0.45 to 0.57, 24.2 to 25.9 | 2026-11-12 | [memslot-wait](memslot-wait.md) |
 | `REVISION` after a commit | 740 to 3,201 µs | 2026-11-09 | [k6-snapshots](k6-snapshots.md) |
 | fill 64 MiB, a Memory object, the cell's first touch | 39.0 to 42.1 ms | 2026-11-10 | [memory-object-blocks](memory-object-blocks.md) |
 | **The key-value store, the tree and the sync** | | | |
-| a put in a transaction of 10,000; `kv_get` | 180 ns; 166 ns | 2026-11-08 | [k1-step-4-numbers](k1-step-4-numbers.md) |
-| a transaction of one put and `kv_commit` | 12.5 µs | 2026-11-08 | [k1-step-4-numbers](k1-step-4-numbers.md) |
-| a put into the tree, in a transaction of 10,000 | 8.1 µs | 2026-11-08 | [k2-step-4-numbers](k2-step-4-numbers.md) |
+| a small object in the block pool, of the host's memory: a heap of one block, a heap and a small table | 4 KiB, 20 KiB | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
+| a put in a transaction of 10,000, block 0's pages touched first; `kv_get` | 953 to 959 ns; 208 to 250 ns | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
+| a transaction of one put and `kv_commit`, in block 0 | 24.7 to 25.7 µs | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
+| the first such transaction after a `cell_commit`, its pages faulted again and the shadow taken | 1.08 to 1.33 ms | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
+| a put into the tree, in a transaction of 10,000 | 8.2 to 9.0 µs | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
 | a transaction of one put into the tree | 95 µs | 2026-11-09 | [k5-steps-2-4-page-revisions](k5-steps-2-4-page-revisions.md) |
 | a diff of two forks 10 and 1,000 entries apart | 20 and 52 µs | 2026-11-08 | [k2-step-4-numbers](k2-step-4-numbers.md) |
 | a pull over the boot Channel, 10 and 1,000 entries apart | 1.0 and 25.2 ms | 2026-11-08 | [k3-step-4-numbers](k3-step-4-numbers.md) |

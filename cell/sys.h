@@ -253,9 +253,13 @@
  * each, allocated in runs for a SPACE_MAP so that a run is one array. */
 #define SYS_SPACE_WINDOW_IPA SYS_U64(0x100000000)
 #define SYS_SPACE_WINDOWS    2048
-/* Host memory for blocks: 1 GiB in units of one block, so that a 900 MiB
- * blob fits M2's eager mapping. A block's pages stay in it while any cell
- * maps the block or it holds writes not yet committed. */
+/* Host memory for blocks: 1 GiB in units of one block on the host's huge
+ * pages, so that a 900 MiB blob fits M2's eager mapping. A block's pages
+ * stay in it while any cell maps the block or it holds writes not yet
+ * committed. Block 0 of every space is not in it: sv holds it in a unit
+ * of its own on the host's small pages, which takes what the block holds
+ * and no more (sv/space.c), so that a small object costs what it
+ * touches. */
 #define SYS_BLOCK_POOL_SIZE SYS_U64(0x40000000)
 /* Where a cell sees its heap: the first address of the high half, which
  * TTBR1_EL1 translates with T1SZ 16 (48-bit VA), block i at the base plus

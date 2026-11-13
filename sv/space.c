@@ -12,9 +12,23 @@
 #include "sv/store.h"
 #include "sv/sv.h"
 
-#define UNITS        (SYS_BLOCK_POOL_SIZE / SYS_BLOCK_SIZE)
+/* Two kinds of unit (docs/revisions.md 3, "The pool"): block 0 of every
+ * space, and its shadows and old revisions, on the host's small pages,
+ * where a unit holds the pages its block holds and no more; every later
+ * block on a huge page, 2 MiB at once, where a large object is 10 to 40
+ * times faster to write than on small pages
+ * (docs/measurements/pool-small-block-zero.md). The huge units are the
+ * pool cell/sys.h names, SYS_BLOCK_POOL_SIZE. The small ones are as many,
+ * so that as many spaces can be mapped as when every block 0 took a huge
+ * unit: 512, whose cost is their manifests, 18 KiB each, 9 MiB of sv's
+ * data that the host backs as they are used (a smaller manifest for a
+ * small unit, and more of them, is a step of its own). */
+#define UNITS_HUGE   (SYS_BLOCK_POOL_SIZE / SYS_BLOCK_SIZE)
+#define UNITS_SMALL  512
+#define UNITS        (UNITS_HUGE + UNITS_SMALL) /* the huge first, then the small */
 #define NONE         UINT32_MAX
-#define MEMSLOT_BASE CELL_MEMSLOTS_MAX /* above the Memory mappings' ids (sv/cell.h) */
+#define PAGE_WORDS   (STORE_PAGES / 64) /* a bit per page of a block */
+#define MEMSLOT_BASE CELL_MEMSLOTS_MAX  /* above the Memory mappings' ids (sv/cell.h) */
 
 /* One block's pages, while a window maps it or it holds dirt. A block's
  * unit is where live windows map it; its shadow holds the committed
@@ -36,10 +50,15 @@ struct unit {
                            never written; NONE for every other unit */
 };
 
-static uint8_t*              pool;
+static uint8_t*              pool_huge;  /* the huge units, from a block boundary */
+static uint8_t*              pool_small; /* the small units, likewise */
 static struct unit           units[UNITS];
 static struct store_manifest manifests[UNITS]; /* each unit's revision, by the page */
 static struct store_manifest ram_manifest;     /* the RAM snapshot's blocks, in turn */
+/* A block read for a small unit, whole, before the room for its pages is
+ * asked: its pages that are not zero are then copied into the unit. */
+static uint8_t               staged[SYS_BLOCK_SIZE];
+static struct store_manifest staged_manifest;
 
 /* Every entry here runs under sv's lock (docs/m3.md 1): the units and the
  * windows are every cell's. */
@@ -49,8 +68,19 @@ static void locked(void) {
     }
 }
 
+/* Whether unit u is on small pages, and whether block index takes one. */
+static int unit_small(uint32_t u) {
+    return u >= UNITS_HUGE;
+}
+
 static uint8_t* unit_pages(uint32_t u) {
-    return pool + (uint64_t)u * SYS_BLOCK_SIZE;
+    return unit_small(u)
+             ? pool_small + (uint64_t)(u - UNITS_HUGE) * SYS_BLOCK_SIZE
+             : pool_huge + (uint64_t)u * SYS_BLOCK_SIZE;
+}
+
+static int block_small(uint32_t index) {
+    return index == 0;
 }
 
 static uint64_t window_ipa(uint32_t w) {
@@ -61,19 +91,40 @@ static uint32_t window_slot(uint32_t w) {
     return MEMSLOT_BASE + w;
 }
 
-void space_init(void) {
-    /* One block more than the pool, so that it can start on a block boundary:
-     * a window is one memslot of one block, and the host can then back it
-     * with a block mapping of its own. */
+/* count units of address space from a block boundary: one block more is
+ * mapped, so that the units can start on one. A mapping of its own for
+ * each kind, since the kernel refuses one mapping larger than the
+ * machine's memory (mm/util.c, __vm_enough_memory, OVERCOMMIT_GUESS), and
+ * the two kinds together are 2 GiB. */
+static uint8_t* pool_map(uint64_t count) {
     int64_t p = linux_mmap(
-        SYS_BLOCK_POOL_SIZE + SYS_BLOCK_SIZE,
+        count * SYS_BLOCK_SIZE + SYS_BLOCK_SIZE,
         LINUX_PROT_READ | LINUX_PROT_WRITE,
         LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS,
         -1);
     if (p < 0) {
         sv_die("cannot map the block pool");
     }
-    pool = (uint8_t*)(uintptr_t)(((uint64_t)p + SYS_BLOCK_SIZE - 1) & ~(SYS_BLOCK_SIZE - 1));
+    return (uint8_t*)(uintptr_t)(((uint64_t)p + SYS_BLOCK_SIZE - 1) & ~(SYS_BLOCK_SIZE - 1));
+}
+
+void space_init(void) {
+    /* A window is one memslot of one block, and KVM maps it with a
+     * stage-2 block where the host backs it with a huge page, which it
+     * looks for when the low 21 bits of the IPA and the host address agree
+     * (Documentation/virt/kvm/api.rst, 4.35 KVM_SET_USER_MEMORY_REGION;
+     * arch/arm64/kvm/mmu.c, transparent_hugepage_adjust): so the huge
+     * units start on a block boundary. The small units' memslots are the
+     * same, onto pages the host backs one at a time, so KVM maps them a
+     * page at a time: a stage-2 fault for each page a cell touches
+     * first. */
+    pool_huge = pool_map(UNITS_HUGE);
+    pool_small = pool_map(UNITS_SMALL);
+    if (linux_madvise(pool_small, (uint64_t)UNITS_SMALL * SYS_BLOCK_SIZE, LINUX_MADV_NOHUGEPAGE)
+        < 0)
+    {
+        sv_die("cannot put the block pool's small units on small pages");
+    }
     for (uint32_t u = 0; u < UNITS; u++) {
         units[u].space = NONE;
         units[u].shadow = NONE;
@@ -93,7 +144,8 @@ void space_windows_empty(struct window* windows) {
 /* ---- Units ------------------------------------------------------------ */
 
 static uint32_t unit_find(uint32_t space, uint32_t index) {
-    for (uint32_t u = 0; u < UNITS; u++) {
+    uint32_t end = block_small(index) ? UNITS : UNITS_HUGE;
+    for (uint32_t u = block_small(index) ? UNITS_HUGE : 0; u < end; u++) {
         if (units[u].space == space && units[u].index == index && !units[u].snapshot
             && units[u].shadow_of == NONE)
         {
@@ -103,19 +155,60 @@ static uint32_t unit_find(uint32_t space, uint32_t index) {
     return NONE;
 }
 
-/* A free unit, or NONE: the lowest, when the machine has the memory for
- * it (sv/room.h). A unit is written whole where it is taken, a block
- * read in or copied, so what it takes of the host is its pages that are
- * not in memory, asked here; and a unit that was taken before is in
- * memory still, since nothing gives a free unit's pages back. The units
- * ever taken are the lowest, so the lowest free one costs the least. */
-static uint32_t unit_free(void) {
-    uint32_t u;
-    for (u = 0; u < UNITS && units[u].space != NONE; u++) {}
-    if (u == UNITS) {
+/* Unit u is free: its space NONE, and a small unit's pages given back to
+ * the host, so that a free small unit holds none of the machine's and
+ * reads as zero (LINUX_MADV_DONTNEED, sv/linux.h). Nothing maps it: a
+ * window's release, a commit or an eviction frees a unit once the last
+ * window has gone. A huge unit keeps its pages for the next block, which
+ * is written over it whole. */
+static void unit_release(uint32_t u) {
+    if (units[u].maps != 0) {
+        sv_die("bug: a unit freed while a window maps it");
+    }
+    units[u].space = NONE;
+    if (unit_small(u) && linux_madvise(unit_pages(u), SYS_BLOCK_SIZE, LINUX_MADV_DONTNEED) < 0) {
+        sv_die("cannot give a small unit's pages back to the host");
+    }
+}
+
+/* What the host pages holding the pages set in pages take of the machine,
+ * in bytes: a host page for every one that holds a page of them. */
+static uint64_t pages_bytes(const uint64_t pages[PAGE_WORDS]) {
+    uint64_t host = room_page();
+    uint32_t per = (uint32_t)(host / SYS_PAGE_SIZE); /* store pages a host page */
+    uint64_t bytes = 0;
+    for (uint32_t i = 0; i < STORE_PAGES; i += per) {
+        uint32_t any = 0;
+        for (uint32_t k = i; k < i + per; k++) {
+            any |= (uint32_t)(pages[k / 64] >> (k % 64)) & 1;
+        }
+        bytes += any ? host : 0;
+    }
+    return bytes;
+}
+
+/* A free unit of the kind, or NONE: the lowest, when the machine has the
+ * memory for it (sv/room.h). A unit's pages are written where it is
+ * taken. A huge unit is written whole, a block read in or copied, so what
+ * it takes of the host is its pages that are not in memory, asked here;
+ * and a huge unit that was taken before is in memory still, since nothing
+ * gives a free huge unit's pages back, and the units ever taken are the
+ * lowest, so the lowest free one costs the least. A small unit is zero
+ * and holds nothing when free, and is given only the pages of its block
+ * that are not zero: bytes, which the caller counted, is what it takes. */
+static uint32_t unit_free(int small, uint64_t bytes) {
+    uint32_t u = small ? UNITS_HUGE : 0;
+    uint32_t end = small ? UNITS : UNITS_HUGE;
+    while (u < end && units[u].space != NONE) {
+        u++;
+    }
+    if (u == end) {
         return NONE;
     }
-    return room_has(room_absent(unit_pages(u), SYS_BLOCK_SIZE), ROOM_UNIT) ? u : NONE;
+    if (!small) {
+        bytes = room_absent(unit_pages(u), SYS_BLOCK_SIZE);
+    }
+    return room_has(bytes, ROOM_UNIT) ? u : NONE;
 }
 
 /* Unit u's shadow, if it has one, is its shadow no more: free when no
@@ -132,53 +225,186 @@ static void unit_detach(uint32_t u) {
     units[s].shadow_of = NONE;
     units[u].shadow = NONE;
     if (units[s].maps == 0) {
-        units[s].space = NONE;
+        unit_release(s);
     } else {
         units[s].snapshot = 1;
     }
 }
 
-/* A unit for a mapping: a free one, or a shadow's that no window maps,
- * since such a shadow is disposable (the block it shadows is hashed at
- * its commit instead) and a mapping is not: the pool holds as many
- * mappings as it did before shadows. NONE when every unit is mapped or
- * dirty, or when the free ones are more than the machine's memory holds
- * and no shadow is there to take, whose unit is in memory. */
-static uint32_t unit_take(void) {
-    uint32_t u = unit_free();
+/* A unit of the kind for a mapping: a free one, or a shadow's of the kind
+ * that no window maps, since such a shadow is disposable (the block it
+ * shadows is hashed at its commit instead) and a mapping is not: each
+ * kind holds as many mappings as it did before shadows. NONE when every
+ * unit of the kind is mapped or dirty, or when the free ones are more
+ * than the machine's memory holds and no shadow is there to take. A huge
+ * shadow's unit is in memory; a small one's pages go back to the host
+ * when it is taken, and bytes are asked for again. */
+static uint32_t unit_take(int small, uint64_t bytes) {
+    uint32_t u = unit_free(small, bytes);
     if (u != NONE) {
         return u;
     }
-    for (u = 0; u < UNITS; u++) {
+    uint32_t end = small ? UNITS : UNITS_HUGE;
+    for (u = small ? UNITS_HUGE : 0; u < end; u++) {
         if (units[u].shadow_of != NONE && units[u].maps == 0) {
             unit_detach(units[u].shadow_of);
             if (units[u].space != NONE) {
                 sv_die("bug: an evicted shadow still in use");
             }
-            return u;
+            return !small || room_has(bytes, ROOM_UNIT) ? u : NONE;
         }
     }
     return NONE;
 }
 
+/* Whether unit_take could find a unit of the kind, the machine's memory
+ * aside: one free, or a shadow no window maps. Asked before a small
+ * block is read, so that a full pool refuses before 2 MiB is read and
+ * verified under the lock, as it did when the unit came first. */
+static int unit_takeable(int small) {
+    uint32_t end = small ? UNITS : UNITS_HUGE;
+    for (uint32_t u = small ? UNITS_HUGE : 0; u < end; u++) {
+        if (units[u].space == NONE || (units[u].shadow_of != NONE && units[u].maps == 0)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Unit s's fields as a fresh unit's of block index of space, its content
+ * written: no window, no dirt, no shadow, a shadow of nothing. */
+static void unit_set(uint32_t s, uint32_t space, uint32_t index) {
+    memset(&units[s], 0, sizeof units[s]);
+    units[s].space = space;
+    units[s].index = index;
+    units[s].shadow = NONE;
+    units[s].shadow_of = NONE;
+}
+
+/* Whether a page holds nothing but zeros. */
+static int page_zero(const uint8_t* p) {
+    const uint64_t* w = (const uint64_t*)(const void*)p;
+    uint64_t        any = 0;
+    for (uint32_t k = 0; k < SYS_PAGE_SIZE / 8; k++) {
+        any |= w[k];
+    }
+    return any == 0;
+}
+
+/* The pages of small unit u that the host has a page for (room_present),
+ * a bit each, or'ed into pages: the ones that may hold other than zeros.
+ * A page it has none for is zero, given back or never written. */
+static void unit_present(uint32_t u, uint64_t pages[PAGE_WORDS]) {
+    uint64_t present[PAGE_WORDS];
+    room_present(unit_pages(u), SYS_BLOCK_SIZE, present);
+    uint32_t per = (uint32_t)(room_page() / SYS_PAGE_SIZE);
+    for (uint32_t i = 0; i < STORE_PAGES; i++) {
+        uint32_t h = i / per;
+        pages[i / 64] |= ((present[h / 64] >> (h % 64)) & 1) << (i % 64);
+    }
+}
+
+/* The pages of small unit u that are not zero, a bit each: of those the
+ * host has a page for, the ones that are not zero, since a page a cell
+ * only read is the host's zero page. */
+static void unit_pages_held(uint32_t u, uint64_t pages[PAGE_WORDS]) {
+    memset(pages, 0, PAGE_WORDS * sizeof pages[0]);
+    unit_present(u, pages);
+    for (uint32_t i = 0; i < STORE_PAGES; i++) {
+        if (((pages[i / 64] >> (i % 64)) & 1) != 0
+            && page_zero(unit_pages(u) + (uint64_t)i * SYS_PAGE_SIZE))
+        {
+            pages[i / 64] &= ~(SYS_U64(1) << (i % 64));
+        }
+    }
+}
+
+/* The pages set in pages copied from src into small unit s, which holds
+ * no page of the host's, as unit_release left it: the rest of it stays
+ * zero and the host gives it no page. */
+static void unit_fill(uint32_t s, const uint8_t* src, const uint64_t pages[PAGE_WORDS]) {
+    uint64_t had[PAGE_WORDS] = { 0 };
+    unit_present(s, had);
+    for (uint32_t k = 0; k < PAGE_WORDS; k++) {
+        if (had[k] != 0) {
+            sv_die("bug: a small unit taken with pages of the host's in it");
+        }
+    }
+    for (uint32_t i = 0; i < STORE_PAGES; i++) {
+        if (((pages[i / 64] >> (i % 64)) & 1) != 0) {
+            uint64_t off = (uint64_t)i * SYS_PAGE_SIZE;
+            memcpy(unit_pages(s) + off, src + off, SYS_PAGE_SIZE);
+        }
+    }
+}
+
+/* The block's committed revision in a unit of its kind, a free one or a
+ * disposable shadow's (unit_take): read straight into a huge unit, which
+ * is written whole, or for a small one read into staged first and its
+ * pages that are not zero copied, once the machine has the room for
+ * them. The unit's fields are the caller's to set. NONE with *err
+ * SYS_E_FULL or SYS_E_IO, the latter reported by the store; a unit taken
+ * stays free then. */
+static uint32_t unit_read(uint32_t space, uint32_t index, int64_t* err) {
+    if (!block_small(index)) {
+        uint32_t u = unit_take(0, 0);
+        if (u == NONE) {
+            *err = SYS_E_FULL;
+            return NONE;
+        }
+        if (store_block_read(space, index, unit_pages(u), &manifests[u]) < 0) {
+            *err = SYS_E_IO;
+            return NONE;
+        }
+        return u;
+    }
+    if (!unit_takeable(1)) {
+        *err = SYS_E_FULL;
+        return NONE;
+    }
+    if (store_block_read(space, index, staged, &staged_manifest) < 0) {
+        *err = SYS_E_IO;
+        return NONE;
+    }
+    uint64_t pages[PAGE_WORDS];
+    store_manifest_pages(&staged_manifest, pages);
+    uint32_t u = unit_take(1, pages_bytes(pages));
+    if (u == NONE) {
+        *err = SYS_E_FULL;
+        return NONE;
+    }
+    unit_fill(u, staged, pages);
+    memcpy(&manifests[u], &staged_manifest, sizeof manifests[u]);
+    return u;
+}
+
 /* The shadow of unit u (docs/revisions.md 3, docs/snapshots.md 2): a unit
- * with u's pages copied in, the committed content, taken while u is
- * clean; the commit that writes u diffs against it, and snapshot windows
- * map it. From a free unit, or with take from one a mapping may have. 0,
- * or SYS_E_FULL. */
+ * of its kind with u's pages copied in, the committed content, taken
+ * while u is clean; the commit that writes u diffs against it, and
+ * snapshot windows map it. From a free unit, or with take from one a
+ * mapping may have. A huge unit is copied whole; a small one's pages that
+ * are not zero. 0, or SYS_E_FULL. */
 static int64_t unit_shadow(uint32_t u, int take) {
     if (units[u].dirt || units[u].shadow != NONE) {
         sv_die("bug: a shadow of a dirty or shadowed unit");
     }
-    uint32_t s = take ? unit_take() : unit_free();
+    int      small = unit_small(u);
+    uint64_t pages[PAGE_WORDS];
+    uint64_t bytes = 0;
+    if (small) {
+        unit_pages_held(u, pages);
+        bytes = pages_bytes(pages);
+    }
+    uint32_t s = take ? unit_take(small, bytes) : unit_free(small, bytes);
     if (s == NONE) {
         return SYS_E_FULL;
     }
-    memcpy(unit_pages(s), unit_pages(u), SYS_BLOCK_SIZE);
-    memset(&units[s], 0, sizeof units[s]);
-    units[s].space = units[u].space;
-    units[s].index = units[u].index;
-    units[s].shadow = NONE;
+    if (small) {
+        unit_fill(s, unit_pages(u), pages);
+    } else {
+        memcpy(unit_pages(s), unit_pages(u), SYS_BLOCK_SIZE);
+    }
+    unit_set(s, units[u].space, units[u].index);
     units[s].shadow_of = u;
     units[u].shadow = s;
     return 0;
@@ -191,17 +417,12 @@ static int64_t unit_shadow_read(uint32_t u) {
     if (!units[u].dirt || units[u].shadow != NONE) {
         sv_die("bug: a shadow read for a clean or shadowed unit");
     }
-    uint32_t s = unit_take();
+    int64_t  err = 0;
+    uint32_t s = unit_read(units[u].space, units[u].index, &err);
     if (s == NONE) {
-        return SYS_E_FULL;
+        return err;
     }
-    if (store_block_read(units[u].space, units[u].index, unit_pages(s), &manifests[s]) < 0) {
-        return SYS_E_IO; /* s stays free */
-    }
-    memset(&units[s], 0, sizeof units[s]);
-    units[s].space = units[u].space;
-    units[s].index = units[u].index;
-    units[s].shadow = NONE;
+    unit_set(s, units[u].space, units[u].index);
     units[s].shadow_of = u;
     units[u].shadow = s;
     return 0;
@@ -216,20 +437,10 @@ static uint32_t unit_load(uint32_t space, uint32_t index, int64_t* err) {
     if (u != NONE) {
         return u;
     }
-    u = unit_take();
-    if (u == NONE) {
-        *err = SYS_E_FULL;
-        return NONE;
+    u = unit_read(space, index, err);
+    if (u != NONE) {
+        unit_set(u, space, index);
     }
-    if (store_block_read(space, index, unit_pages(u), &manifests[u]) < 0) {
-        *err = SYS_E_IO;
-        return NONE;
-    }
-    memset(&units[u], 0, sizeof units[u]);
-    units[u].space = space;
-    units[u].index = index;
-    units[u].shadow = NONE;
-    units[u].shadow_of = NONE;
     return u;
 }
 
@@ -314,10 +525,10 @@ static void unit_idle(uint32_t u) {
         units[s].shadow_of = NONE;
         units[u].shadow = NONE;
         if (units[s].maps == 0) {
-            units[s].space = NONE;
+            unit_release(s);
         }
     }
-    units[u].space = NONE;
+    unit_release(u);
 }
 
 /* Window w of cell c as a memslot, read-only or writable, made anew: the
@@ -830,12 +1041,21 @@ static void commit_write(const uint32_t* spaces, uint32_t n) {
                 continue;
             }
             uint32_t s = unit->shadow;
+            uint64_t held[PAGE_WORDS]; /* a small unit's: what it or its shadow may hold */
+            if (unit_small(u)) {
+                memset(held, 0, sizeof held);
+                unit_present(u, held);
+                if (s != NONE) {
+                    unit_present(s, held);
+                }
+            }
             if (store_tx_write(
                     unit->space,
                     unit->index,
                     unit_pages(u),
                     &manifests[u],
-                    s == NONE ? NULL : unit_pages(s))
+                    s == NONE ? NULL : unit_pages(s),
+                    unit_small(u) ? held : NULL)
                 < 0)
             {
                 sv_die("store: no room after the room check");
@@ -843,7 +1063,7 @@ static void commit_write(const uint32_t* spaces, uint32_t n) {
             unit_detach(u); /* the shadow freed, or pinned as the old revision */
             unit->dirt = 0;
             if (unit->maps == 0) {
-                unit->space = NONE;
+                unit_release(u);
             }
             break;
         }
@@ -1033,36 +1253,43 @@ uint32_t space_boot_spaces(const char* path) {
 /* What the heap of the image at path takes of the machine when a cell of
  * the image maps it, which the runtime does before the cell's main, every
  * block, and takes no refusal of (cell/heap.c): for each block of the
- * heap that no unit holds, one for a heap not made yet, the pages that
- * are not in memory of the unit it will be given, which are the lowest
- * free ones (unit_free). A unit taken before costs nothing again, so a
- * cell of an image whose last cell has ended asks for no more than its
- * own. Nothing for a block that finds no free unit: its map takes a
- * shadow's, which is in memory, or is refused for the pool. What a start
- * asks the machine for with the cell's own (sv/main.c, start_memory).
- * Bound: the units, twice. */
+ * heap that no unit holds, what the unit it will be given takes. Block
+ * 0's small unit takes the pages of its revision that are not zero, by
+ * the drive's account (store_block_pages), nothing for a heap not made
+ * yet or never committed. A later block's huge unit takes its pages that
+ * are not in memory, of the lowest free ones (unit_free): a unit taken
+ * before costs nothing again, so a cell of an image whose last cell has
+ * ended asks for no more than its own. Nothing for a block that finds no
+ * free unit: its map takes a shadow's, or is refused for the pool. What a
+ * start asks the machine for with the cell's own (sv/main.c,
+ * start_memory). Bound: the units, twice. */
 uint64_t space_boot_fresh(const char* path) {
     locked();
-    int64_t  space = boot_space_find(path, 0);
-    uint64_t need = 1; /* boot_space makes a heap with one block */
-    if (space >= 0) {
-        uint64_t id[2];
-        uint64_t blocks;
-        uint64_t generation;
-        uint64_t flags;
-        store_space_info((uint32_t)space, id, &blocks, &generation, &flags);
-        uint64_t held = 0;
-        for (uint32_t u = 0; u < UNITS; u++) {
-            held += units[u].space == (uint32_t)space && !units[u].snapshot
-                 && units[u].shadow_of == NONE;
-        }
-        if (held > blocks) {
-            sv_die("bug: more units hold a heap's blocks than it has");
-        }
-        need = blocks - held;
+    int64_t space = boot_space_find(path, 0);
+    if (space < 0) {
+        return 0; /* boot_space makes a heap of one block, with no revision */
     }
+    uint64_t id[2];
+    uint64_t blocks;
+    uint64_t generation;
+    uint64_t flags;
+    store_space_info((uint32_t)space, id, &blocks, &generation, &flags);
     uint64_t fresh = 0;
-    for (uint32_t u = 0; u < UNITS && need != 0; u++) {
+    if (unit_find((uint32_t)space, 0) == NONE) {
+        uint64_t pages[PAGE_WORDS];
+        store_block_pages((uint32_t)space, 0, pages);
+        fresh += pages_bytes(pages);
+    }
+    uint64_t held = 0; /* of the later blocks */
+    for (uint32_t u = 0; u < UNITS_HUGE; u++) {
+        held += units[u].space == (uint32_t)space && !units[u].snapshot
+             && units[u].shadow_of == NONE;
+    }
+    if (held > blocks - 1) {
+        sv_die("bug: more units hold a heap's blocks than it has");
+    }
+    uint64_t need = blocks - 1 - held;
+    for (uint32_t u = 0; u < UNITS_HUGE && need != 0; u++) {
         if (units[u].space == NONE) {
             fresh += room_absent(unit_pages(u), SYS_BLOCK_SIZE);
             need--;
@@ -1091,32 +1318,47 @@ void space_default_store(struct cell* c, const char* path, int fork) {
 
 void space_report(void) {
     locked();
-    uint32_t live = 0;
-    uint32_t shadows = 0;
-    uint32_t pinned = 0;
+    uint32_t live[2] = { 0, 0 }; /* huge, small */
+    uint32_t shadows[2] = { 0, 0 };
+    uint32_t pinned[2] = { 0, 0 };
     for (uint32_t u = 0; u < UNITS; u++) {
+        uint32_t k = (uint32_t)unit_small(u);
         if (units[u].space == NONE) {
             continue;
         }
         if (units[u].shadow_of != NONE) {
-            shadows++;
+            shadows[k]++;
         } else if (units[u].snapshot) {
-            pinned++;
+            pinned[k]++;
         } else {
-            live++;
+            live[k]++;
         }
     }
-    if (live + shadows + pinned == 0) {
+    /* What the pool holds of the host's memory, in use or not: a huge
+     * unit's pages are kept once written, a small one's given back when
+     * it is freed. */
+    uint64_t absent = room_absent(pool_huge, (uint64_t)UNITS_HUGE * SYS_BLOCK_SIZE)
+                    + room_absent(pool_small, (uint64_t)UNITS_SMALL * SYS_BLOCK_SIZE);
+    uint64_t held = (uint64_t)UNITS * SYS_BLOCK_SIZE - absent;
+    if (live[0] + live[1] + shadows[0] + shadows[1] + pinned[0] + pinned[1] == 0 && held == 0) {
         return;
     }
+    static const char* const kind[2] = { " huge units ", " small units " };
+    static const uint32_t    count[2] = { UNITS_HUGE, UNITS_SMALL };
     print_str(SV_STDERR, "sv: pool: ");
-    print_u64(SV_STDERR, live);
-    print_str(SV_STDERR, " units hold blocks, ");
-    print_u64(SV_STDERR, shadows);
-    print_str(SV_STDERR, " are shadows, ");
-    print_u64(SV_STDERR, pinned);
-    print_str(SV_STDERR, " old revisions pinned, of ");
-    print_u64(SV_STDERR, UNITS);
+    print_u64(SV_STDERR, held >> 10);
+    print_str(SV_STDERR, " KiB of the host's");
+    for (uint32_t k = 0; k < 2; k++) {
+        print_str(SV_STDERR, "; of ");
+        print_u64(SV_STDERR, count[k]);
+        print_str(SV_STDERR, kind[k]);
+        print_u64(SV_STDERR, live[k]);
+        print_str(SV_STDERR, " hold blocks, ");
+        print_u64(SV_STDERR, shadows[k]);
+        print_str(SV_STDERR, " are shadows, ");
+        print_u64(SV_STDERR, pinned[k]);
+        print_str(SV_STDERR, " old revisions pinned");
+    }
     print_str(SV_STDERR, "\n");
 }
 
@@ -1194,7 +1436,8 @@ void space_snapshot(struct cell* c) {
     /* Every block, through the transaction a COMMIT takes: the pages are
      * the cell's RAM, the host's view of it. */
     for (uint32_t i = 0; i < RAM_BLOCKS; i++) {
-        if (store_tx_write((uint32_t)space, i, c->ram + (uint64_t)i * SYS_BLOCK_SIZE, NULL, NULL)
+        if (store_tx_write(
+                (uint32_t)space, i, c->ram + (uint64_t)i * SYS_BLOCK_SIZE, NULL, NULL, NULL)
             < 0)
         {
             sv_die("store: no room after the room check");

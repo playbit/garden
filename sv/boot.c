@@ -299,7 +299,7 @@ static int count_attempt(uint32_t space, uint32_t k) {
         return 0;
     }
     s->attempts++;
-    if (store_tx_write(space, k, slot_buf, &slot_manifest, NULL) < 0) {
+    if (store_tx_write(space, k, slot_buf, &slot_manifest, NULL, NULL) < 0) {
         sv_die("store: no room after the room check");
     }
     (void)store_tx_end();

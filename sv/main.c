@@ -893,7 +893,7 @@ static uint32_t cells_limit_machine(uint64_t fds, const char** from) {
 
 /* The limit, once, before any cell: cells=<n>, or the machine's; and the
  * line that says it, with what the machine's memory holds now, before any
- * cell: "sv: cells: the machine's memory holds about 1792 more at 1 MiB a
+ * cell: "sv: cells: the machine's memory holds about 1783 more at 1 MiB a
  * cell; at most 131072 at once, every index there is". About: the number
  * is the room there is now over SV_CELL_RAM, what a start past the first
  * eight slots asks for, and each start asks again.

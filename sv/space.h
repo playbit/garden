@@ -30,7 +30,8 @@ void space_init(void);
  * free: before a cell of the slot maps a space or another's op walks the
  * slots. */
 void space_windows_empty(struct window* windows);
-/* At the end of a run: the pool's units in use, by role (docs/snapshots.md 2). */
+/* At the end of a run: what the pool holds of the host's memory, and its
+ * units in use by kind and by role (docs/snapshots.md 2). */
 void space_report(void);
 
 /* The ops, each validating its slot as cell/sys.h says: the result. */

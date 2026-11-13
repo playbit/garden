@@ -159,16 +159,30 @@ someone has, there is.
 
 ## 3) The commit
 
+- **The pool.** A loaded block is in a unit of `sv`'s block pool, of
+  one of two kinds. Block 0 of every space is in a small unit, on the
+  host's small pages, which holds the pages of the block that are not
+  zero and no more: a small object, a heap of one block, a small table,
+  takes kilobytes of the host where it took 2 MiB, and 4 MiB with a
+  shadow. Every later block is in a huge unit, 2 MiB on one huge page,
+  as a large object needs: written on small pages it is 10 to 40 times
+  slower, a stage-2 fault for each page where a huge page is one for
+  2 MiB (docs/measurements/pool-small-block-zero.md). 512 of each kind;
+  a free small unit holds none of the host's, its pages given back
+  (`MADV_DONTNEED`), a free huge unit keeps its pages for the next block.
 - **The shadow.** A writable window's first store in a transaction
   already leaves the cell (docs/m2.md 3). Before `sv` opens the window it
-  copies the block's unit to a free unit of the pool, the shadow, 2 MiB
-  in about 60 µs on a unit used before and several hundred on one the
-  host has not faulted in; a unit that is dirty already, or a pool with
-  no free unit, gets none. A shadow no window maps is disposable: a
-  mapping that finds no free unit takes such a shadow's, and that block
-  is hashed at its commit, so the pool holds as many mappings as it did
-  without shadows, 512 units less the dirty ones, and a commit's line
-  says how many of its blocks were hashed without one. Snapshot windows
+  copies the block's unit to a free unit of its kind, the shadow: a huge
+  unit's 2 MiB in about 60 µs on a unit used before and several hundred
+  on one the host has not faulted in; a small unit's pages that hold
+  something other than zeros, which the host's page map says it has a
+  page for, and nothing else. A unit that is dirty already, or with no
+  free unit of its kind, gets none. A shadow no window maps is
+  disposable: a mapping that finds no free unit of its kind takes such
+  a shadow's, and that block is hashed at its commit, so each kind holds
+  as many mappings as it did without shadows, 512 units less the dirty
+  ones, and a commit's line says how many of its blocks were hashed
+  without one. Snapshot windows
   map a shadow too, since it is the committed content, and keep it
   (docs/snapshots.md 2). Otherwise the shadow stays with the
   unit until the commit that writes the block, through a cell's exit
@@ -180,10 +194,13 @@ someone has, there is.
   and a page that is its shadow's is what the manifest says, the zero
   page or the parent's. Without a shadow every page is hashed and
   compared to the parent's manifest, 2 MiB of hashing, 1 ms, the same
-  answer slower.
+  answer slower. For a small unit only the pages the host has a page
+  for, in the unit or its shadow, are looked at: the rest are zero in
+  both, and reading them would be a fault each in `sv` for the host's
+  zero page.
 - **The parent's manifest** is in memory for every loaded unit, read or
   computed when the unit was loaded, so that the unchanged pages' hashes
-  and locations are at hand, 18 KiB a unit.
+  and locations are at hand, 18 KiB a unit, of either kind.
 - **The delta.** The changed pages are hashed, the manifest is built from
   the parent's with the changed pages' new hashes and their new locations
   in the fresh extent, the fold is applied, the manifest's hash is the
@@ -239,6 +256,14 @@ pages go to their places, zero pages are zeroed, and every page is hashed
 against the manifest. Any mismatch fails the revision, reported once as
 today, and the parent is read; when both fail the map returns
 `SYS_E_IO`. The manifest read stays with the unit for the next commit.
+A huge unit is read into whole. A small unit is not written where its
+block is zero: the block is read into a buffer of `sv`'s, verified, the
+pages its manifest says are not the zero page counted, the machine
+asked for that much (sv/room.h), and those pages copied into the unit,
+which is zero already. Before a cell starts, its heap's block 0 is
+counted without reading the block, since a cell's runtime maps its heap
+and takes no refusal: a delta's located pages from its head, one page
+read; every page of a whole revision; none without a revision.
 
 ## 5) In `sv`
 
@@ -248,7 +273,8 @@ today, and the parent is read; when both fail the map returns
 - `sv/space.c`: the shadow unit taken at `window_open`, handed to
   `store_tx_write` at commit, freed after; and the manifest kept per
   unit, filled by every load and handed to every write, since the pool
-  is where a loaded block lives. A unit's content is what it was.
+  is where a loaded block lives. A unit's content is what it was. The
+  two kinds of unit, each block's chosen by its index.
 - `tools/corrupt.sh page <extent> <slot>`: one page broken, for the test.
 - `cell/sys.h`: nothing. The commit's result, `COMMITTED`, `REVISION`
   and the snapshot mapping are as they are.
@@ -271,18 +297,18 @@ today, and the parent is read; when both fail the map returns
   `tools/corrupt.sh page` on the current revision's page between boots:
   the next boot reports the page and uses the parent. The bytes are `sv`'s:
   the pages in every commit line, the totals in its report.
-- **`apps/pressure`**: a space of three fifths of the pool's units, 307
-  of 512, a byte stored in every block, which with the heap maps 308
-  units and fills the rest with shadows; then a snapshot of block 0 onto
-  its shadow, a snapshot of the last block, which got no shadow, read
-  into a unit that becomes its shadow by taking an unmapped shadow's,
-  and a fresh space's mapping, which takes one too; a commit of both
-  spaces, whose line says how many blocks were hashed without a shadow;
-  four blocks read back from the drive: block 1, whose shadow was
-  evicted, the last block, block 0 and the fresh space's; and a
-  snapshot under a read-only window after the writer closed, which maps
-  the shadow, so that a writable map after it splits nothing
-  (docs/snapshots.md 6).
+- **`apps/pressure`**: a space of three fifths of the pool's huge
+  units, 307 blocks, 306 of them in huge units of 512, a byte stored in
+  every block, which fills the rest of the huge units with shadows; then
+  a snapshot of block 0 onto its small shadow, a snapshot of the last
+  block, which got no shadow, read into a unit that becomes its shadow
+  by taking an unmapped shadow's, and the mapping of a fresh space's
+  block 1, which takes one too; a commit of both spaces, whose line says
+  how many blocks were hashed without a shadow; four blocks read back
+  from the drive: block 1, whose shadow was evicted, the last block,
+  block 0 and the fresh space's; and a snapshot under a read-only window
+  after the writer closed, which maps the shadow, so that a writable map
+  after it splits nothing (docs/snapshots.md 6).
 - The apps of M2 to K4 unchanged: `apps/counter`, `apps/race` with
   `apps/writer`, `apps/bench`, `apps/notes`, `apps/board`,
   `apps/kv`, `apps/kvt`, `apps/kvsync`, `apps/revision` with
@@ -387,7 +413,8 @@ What else was considered is in parentheses.
    bookkeeping buys nothing over a whole revision, which also resets the
    fold. (Always a delta: a block changed everywhere would still fold its
    way to a whole one, in more steps.)
-8. **The manifest in memory per unit**, 18 KiB, 9 MiB over the pool. The
+8. **The manifest in memory per unit**, 18 KiB, 18 MiB over the pool's
+   1,024 units, the host backing each as its unit is first used. The
    commit needs the parent's hashes and locations, and the load has them
    in hand. (Reading the manifest from the drive at commit: 20 KiB a
    dirty block on the commit path.)

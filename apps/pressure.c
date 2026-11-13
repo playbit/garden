@@ -1,22 +1,24 @@
 /* apps/pressure: the pool under shadows (docs/revisions.md 3). A space of
- * three fifths of the pool's units mapped and a byte stored in every
- * block: with the heap, the mappings and the shadows the stores take fill
- * the pool. Then a snapshot of block 0, which maps its shadow and takes
- * nothing; a snapshot mapping of the last block, which got no shadow at
- * its store: its committed revision is read into a unit that becomes its
- * shadow, taking a shadow no window maps (docs/snapshots.md 2); a fresh
- * space's mapping, which takes a shadow's unit too, since a shadow is
- * disposable and a mapping is not; a commit of all of it, whose line says
- * how many blocks were hashed without a shadow; the blocks read back from
- * the drive: block 1, whose shadow was evicted, the last block, block 0
- * diffed by its shadow under the snapshot, and the fresh space's; and
- * last, a snapshot under a read-only window after the writer closed,
- * which maps the shadow the writer's snapshot made, so that a writable
- * map after it finds the unit without snapshot windows of its own. */
+ * three fifths of the pool's huge units mapped and a byte stored in every
+ * block: the mappings and the shadows the stores take fill the huge
+ * units, which hold every block but a space's block 0, whose units are
+ * the small ones. Then a snapshot of block 0, which maps its small
+ * shadow and takes nothing; a snapshot mapping of the last block, which
+ * got no shadow at its store: its committed revision is read into a unit
+ * that becomes its shadow, taking a shadow no window maps
+ * (docs/snapshots.md 2); the mapping of a fresh space's block 1, which
+ * takes a shadow's unit too, since a shadow is disposable and a mapping
+ * is not; a commit of all of it, whose line says how many blocks were
+ * hashed without a shadow; the blocks read back from the drive: block 1,
+ * whose shadow was evicted, the last block, block 0 diffed by its shadow
+ * under the snapshot, and the fresh space's; and last, a snapshot under a
+ * read-only window after the writer closed, which maps the shadow the
+ * writer's snapshot made, so that a writable map after it finds the unit
+ * without snapshot windows of its own. */
 #include "cell/cell.h"
 
-#define UNITS  (SYS_BLOCK_POOL_SIZE / SYS_BLOCK_SIZE)
-#define BLOCKS (UNITS * 3 / 5) /* 307 of 512: the rest the shadows fill */
+#define UNITS  (SYS_BLOCK_POOL_SIZE / SYS_BLOCK_SIZE) /* the huge units */
+#define BLOCKS (UNITS * 3 / 5) /* 307, 306 on huge units of 512: the rest the shadows fill */
 #define SAY(s) cell_write(s, sizeof s - 1)
 #define EXPECT(cond, what) \
     do {                   \
@@ -79,8 +81,8 @@ void cell_main(const struct sys_boot_info* boot) {
     for (uint64_t b = 0; b < BLOCKS; b++) {
         p[b * SYS_BLOCK_SIZE] = 1;
     }
-    SAY("pressure: a byte in each of three fifths of the pool's units: their shadows fill the "
-        "pool\n");
+    SAY("pressure: a byte in each of three fifths of the pool's huge units: their shadows fill "
+        "them\n");
     int64_t again = cell_space_open(id); /* a handle of its own for the snapshots */
     EXPECT(again > 0, "the space by id");
     uint64_t va0 = cell_space_reserve(again, 1);
@@ -100,12 +102,12 @@ void cell_main(const struct sys_boot_info* boot) {
     SAY("pressure: a snapshot of the last block mapped: its revision read into a unit that is its"
         " shadow now\n");
     uint64_t id2[2];
-    int64_t  fresh = cell_space_create(1, 0, id2);
+    int64_t  fresh = cell_space_create(2, 0, id2);
     EXPECT(fresh > 0, "a fresh space");
-    uint8_t* q = cell_space_map(fresh, 0, 1);
+    uint8_t* q = cell_space_map(fresh, 1, 1); /* block 1: a huge unit */
     EXPECT(q != NULL, "the fresh space maps under the shadows");
     q[0] = 1;
-    SAY("pressure: a fresh space mapped and written, on a shadow's unit\n");
+    SAY("pressure: a fresh space's block 1 mapped and written, on a shadow's unit\n");
     int64_t both[2] = { big, fresh };
     EXPECT(cell_commit(both, 2, 0) > 0, "the commit of both spaces");
     EXPECT(cell_space_close(again) == 0, "the snapshot closes");
@@ -115,23 +117,23 @@ void cell_main(const struct sys_boot_info* boot) {
     read_back(id, 1, "block 1, its shadow evicted");
     read_back(id, BLOCKS - 1, "the last block, its shadow read from the drive");
     read_back(id, 0, "block 0, diffed by its shadow under a snapshot");
-    read_back(id2, 0, "the fresh space's block");
+    read_back(id2, 1, "the fresh space's block");
     /* A snapshot under a read-only window after the writer closed: the fresh
      * space, clean now, with its writable window and a READ clone's beside
      * it. The first snapshot copies, under the writer; the writer's handle
      * closes; the second maps that shadow, not the unit, so that the writable
      * map after it has no snapshot windows to split off. */
     int64_t ro = cell_cap_clone(fresh, SYS_RIGHT_READ);
-    EXPECT(ro > 0 && cell_space_map(ro, 0, 1) != NULL, "a read-only window beside the writer's");
+    EXPECT(ro > 0 && cell_space_map(ro, 1, 1) != NULL, "a read-only window beside the writer's");
     int64_t  s1 = cell_space_open(id2);
     uint64_t v1 = s1 > 0 ? cell_space_reserve(s1, 1) : 0;
-    EXPECT(v1 != 0 && cell_space_snapshot_at(s1, 0, 1, v1, NULL) == 0, "a snapshot, the copy");
+    EXPECT(v1 != 0 && cell_space_snapshot_at(s1, 1, 1, v1, NULL) == 0, "a snapshot, the copy");
     EXPECT(cell_space_close(fresh) == 0, "the writer's handle closes");
     int64_t  s2 = cell_space_open(id2);
     uint64_t v2 = s2 > 0 ? cell_space_reserve(s2, 1) : 0;
-    EXPECT(v2 != 0 && cell_space_snapshot_at(s2, 0, 1, v2, NULL) == 0, "a snapshot after");
+    EXPECT(v2 != 0 && cell_space_snapshot_at(s2, 1, 1, v2, NULL) == 0, "a snapshot after");
     int64_t w2 = cell_space_open(id2);
-    EXPECT(w2 > 0 && cell_space_map(w2, 0, 1) != NULL, "a writable map after both snapshots");
+    EXPECT(w2 > 0 && cell_space_map(w2, 1, 1) != NULL, "a writable map after both snapshots");
     EXPECT(
         ((const uint8_t*)(uintptr_t)v1)[0] == 1 && ((const uint8_t*)(uintptr_t)v2)[0] == 1,
         "both snapshots read the committed byte");

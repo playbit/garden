@@ -25,7 +25,15 @@
  * that is in no sum here until it is touched: what sv keeps free is what
  * there is for it, and cells that together touch more end the run as
  * before (apps/swell). Closing that is a cell's RAM promised by the
- * page and charged like a share of a pool; not built. */
+ * page and charged like a share of a pool; not built. The same holds for
+ * a small unit of the block pool, block 0 of a space: it is asked for
+ * the pages of its block that are not zero, and a page a cell writes
+ * into it later the host backs at the fault (sv/space.c, unit_free).
+ * Only a space's own unit for its block 0 is written to; its shadows and
+ * old revisions are copies whose pages were asked for. So that is up to
+ * 2 MiB a space beside what was asked, 512 MiB over the store's 256
+ * spaces, whichever cells write them. Promising a small unit's pages as
+ * they would be for a cell's RAM closes it too; not built. */
 #ifndef SV_ROOM_H
 #define SV_ROOM_H
 
@@ -54,6 +62,17 @@ void room_own(const uint8_t* at, uint64_t size);
  * own for: what a write to every page of it would take from the machine.
  * at and size are whole host pages. */
 uint64_t room_absent(const uint8_t* at, uint64_t size);
+
+/* The host's page size, from room_init. */
+uint64_t room_page(void);
+
+/* A bit in present (bit i % 64 of word i / 64) for each host page i of
+ * [at, at + size) that the host has a page or a swap entry for: the pages
+ * that may hold something other than zeros, since a private anonymous
+ * page the host has neither for reads as zero. at and size are whole host
+ * pages, size at most SYS_BLOCK_SIZE; present has room for a block's host
+ * pages. */
+void room_present(const uint8_t* at, uint64_t size, uint64_t* present);
 
 /* Does the machine hold bytes more, beside what sv has promised and what
  * it keeps free? 1, or 0, counted under use for the report. Nothing is

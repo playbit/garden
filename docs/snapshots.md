@@ -108,7 +108,12 @@ flowchart LR
 ## 2) The pool's rules
 
 The unit's fields stay: `space`, `index`, `maps`, `dirt`, `snapshot`,
-`shadow`, `shadow_of`. Their meaning after K6:
+`shadow`, `shadow_of`. The pool has two kinds of unit
+(docs/revisions.md 3): block 0 of a space is in a small unit, on the
+host's small pages, and every later block in a huge one. A block's
+shadow and old revisions are of its kind, so the rules below hold for
+each kind on its own, and a unit is taken and evicted among its kind.
+The meaning of the fields after K6:
 
 | unit | `shadow_of` | `snapshot` | found by `unit_find` | mapped by |
 |---|---|---|---|---|
@@ -150,7 +155,7 @@ The operations, each under `sv`'s lock:
   snapshot windows sharing it, and is free too when nothing maps it. A
   dirty unit keeps its dirt and its shadow, as K5 says.
 - **Eviction** (`unit_take`): a shadow with `maps` 0, never one with
-  windows.
+  windows, of the kind the mapping needs.
 - **`REVISION`**: to every cell with a snapshot window onto the space, as
   docs/kvr.md 2 says, whichever unit the window maps.
 

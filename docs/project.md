@@ -521,12 +521,15 @@ what follows them are not started.
    language and drawing with it. The plan, and what of it is built, is
    in [docs/m7.md](m7.md).
 10. **Persistent memory bounded by storage.** A mapped block of
-    a space takes a unit of `sv`'s block pool, 512 units of 2 MiB for
-    every cell together, for as long as a window maps it or it holds
-    writes not yet committed, and the runtime maps a cell's whole heap
-    before the cell runs. So one cell that maps or dirties the pool ends
-    the next at its boot, and no heap can be larger than the pool,
-    whatever its address space. A share of the pool for each cell would
+    a space takes a unit of `sv`'s block pool for as long as a window
+    maps it or it holds writes not yet committed, and the runtime maps a
+    cell's whole heap before the cell runs. Block 0 of a space takes a
+    small unit, one of 512 on the host's small pages that holds the
+    block's pages that are not zero, so that a small object costs what
+    it touches; every later block a huge unit, one of 512 of 2 MiB for
+    every cell together (docs/revisions.md 3, "The pool"). So one cell
+    that maps or dirties the pool ends the next at its boot, and no heap
+    can be larger than the pool, whatever its address space. A share of the pool for each cell would
     bound that and is the wrong bound: what limits a cell's persistent
     memory is the machine's storage, and RAM is a cache of it. The
     design, with no specification yet:
@@ -555,8 +558,12 @@ what follows them are not started.
       the source graph, under the name its cell was started with
       ([docs/lang.md](lang.md) 3, "Persistent roots").
 
-    Open: the unit held in RAM, 2 MiB today, where a smaller one costs
-    stage-2 faults and saves RAM for small objects; the store's format
+    Open: the unit held in RAM past an object's first block, 2 MiB
+    today, where a smaller one costs a stage-2 fault a page and saves
+    RAM for objects that touch few pages of a block
+    (docs/measurements/pool-small-block-zero.md); a small unit's
+    manifest, 18 KiB whatever the block holds, which bounds how many
+    small objects can be loaded at once; the store's format
     for millions of blocks and for a block known by its hash and not on
     this machine ([docs/store.md](store.md)); how `sv` evicts under KVM;
     and `sv`'s walk of every window at every commit, which has to

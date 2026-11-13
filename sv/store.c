@@ -965,6 +965,41 @@ int64_t store_block_read(uint32_t space, uint32_t index, uint8_t* dst, struct st
     return -1;
 }
 
+void store_manifest_pages(const struct store_manifest* m, uint64_t pages[STORE_PAGES / 64]) {
+    memset(pages, 0, STORE_PAGES / 8);
+    for (uint32_t i = 0; i < STORE_PAGES; i++) {
+        if (memcmp(m->hash[i], zero_hash, SHA256_SIZE) != 0) {
+            pages[i / 64] |= SYS_U64(1) << (i % 64);
+        }
+    }
+}
+
+void store_block_pages(uint32_t space, uint32_t index, uint64_t pages[STORE_PAGES / 64]) {
+    locked();
+    require_store();
+    if (space >= space_count || index >= table.spaces[space].blocks) {
+        sv_die("store: block_pages arguments not checked by the caller");
+    }
+    const struct block_entry* b = block_find(space, index);
+    memset(pages, 0, STORE_PAGES / 8);
+    if (b == NULL) {
+        return;
+    }
+    static union { /* the head's slot, as the head's struct and as bytes */
+        struct manifest_head head;
+        uint8_t              bytes[SYS_PAGE_SIZE];
+    } slot0;
+    if ((b->flags & ENTRY_DELTA) != 0) {
+        read_at(extent_offset(b->extent), slot0.bytes, sizeof slot0.bytes);
+    }
+    int head = (b->flags & ENTRY_DELTA) != 0 && slot0.head.magic == HEAD_MAGIC;
+    for (uint32_t i = 0; i < STORE_PAGES; i++) {
+        if (!head || slot0.head.loc[i] != 0) { /* a broken head: every page */
+            pages[i / 64] |= SYS_U64(1) << (i % 64);
+        }
+    }
+}
+
 /* ---- Transactions ----------------------------------------------------- */
 
 /* A free extent, round robin so that a freed one is not rewritten at once:
@@ -1017,11 +1052,18 @@ static void entry_retire(struct block_entry* b) {
 
 /* Every page hashed and set against the manifest, the parent's: the zero
  * page, which a whole revision stored at its slot and a delta leaves
- * unlocated (decision 5); the same page as the parent's; or its own. The
+ * unlocated (decision 5); the same page as the parent's; or its own. A
+ * page held does not have (store_tx_write) is the zero page, unread. The
  * count of its own. */
-static uint32_t tx_classify(const uint8_t* src, const struct store_manifest* m) {
+static uint32_t tx_classify(
+    const uint8_t* src, const struct store_manifest* m, const uint64_t* held) {
     uint32_t own = 0;
     for (uint32_t i = 0; i < STORE_PAGES; i++) {
+        if (held != NULL && ((held[i / 64] >> (i % 64)) & 1) == 0) {
+            memcpy(new_hash[i], zero_hash, SHA256_SIZE);
+            page_state[i] = PAGE_ZERO;
+            continue;
+        }
         sha256(src + (uint64_t)i * SYS_PAGE_SIZE, SYS_PAGE_SIZE, new_hash[i]);
         if (memcmp(new_hash[i], zero_hash, SHA256_SIZE) == 0) {
             page_state[i] = PAGE_ZERO;
@@ -1048,14 +1090,19 @@ static int page_differs(const uint8_t* a, const uint8_t* b) {
 
 /* tx_classify by the shadow (docs/revisions.md 3): a page that is its
  * shadow's is what the manifest says it is, the zero page or the parent's
- * page, and only the pages that differ are hashed. The states and the
- * hashes come out as tx_classify's would. The count of its own. */
+ * page, and only the pages that differ are hashed; a page held does not
+ * have (store_tx_write) is zero in both, and is not read. The states and
+ * the hashes come out as tx_classify's would. The count of its own. */
 static uint32_t tx_classify_shadow(
-    const uint8_t* src, const uint8_t* shadow, const struct store_manifest* m) {
+    const uint8_t*               src,
+    const uint8_t*               shadow,
+    const struct store_manifest* m,
+    const uint64_t*              held) {
     uint32_t own = 0;
     for (uint32_t i = 0; i < STORE_PAGES; i++) {
         uint64_t off = (uint64_t)i * SYS_PAGE_SIZE;
-        if (!page_differs(src + off, shadow + off)) {
+        int      unheld = held != NULL && ((held[i / 64] >> (i % 64)) & 1) == 0;
+        if (unheld || !page_differs(src + off, shadow + off)) {
             memcpy(new_hash[i], m->hash[i], SHA256_SIZE);
             page_state[i] = memcmp(m->hash[i], zero_hash, SHA256_SIZE) == 0 ? PAGE_ZERO : PAGE_SAME;
             continue;
@@ -1259,7 +1306,8 @@ int64_t store_tx_write(
     uint32_t               index,
     const uint8_t*         src,
     struct store_manifest* m,
-    const uint8_t*         shadow) {
+    const uint8_t*         shadow,
+    const uint64_t*        held) {
     locked();
     require_store();
     if (space >= space_count || index >= table.spaces[space].blocks) {
@@ -1291,7 +1339,7 @@ int64_t store_tx_write(
     uint8_t  hash[SHA256_SIZE];
     if (m != NULL) {
         manifest_check(m, b);
-        own = shadow != NULL ? tx_classify_shadow(src, shadow, m) : tx_classify(src, m);
+        own = shadow != NULL ? tx_classify_shadow(src, shadow, m, held) : tx_classify(src, m, held);
         delta = own <= STORE_DELTA_MAX;
     } else if (shadow != NULL) {
         sv_die("store: a shadow of a block the caller never loaded");

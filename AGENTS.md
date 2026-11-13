@@ -431,7 +431,7 @@ anywhere: no packages, no init system, no shell inside the image.
   ends every cell of the tree in one burst, and says how long that
   took. `sv` asks the machine's memory at every start and refuses the
   one it has no room for with `SYS_E_FULL`: its "cells" line at startup
-  says about how many more the memory holds then, 1,792 with 2,048 MiB
+  says about how many more the memory holds then, 1,783 with 2,048 MiB
   at the megabyte a start asks for, and the limit of slots beside it,
   and its lines at the end the most cells that lived at once and how
   often the memory had no room. `cells=<n>` before the image caps the
@@ -581,11 +581,12 @@ anywhere: no packages, no init system, no shell inside the image.
   broke a page, and with `fork=0` leaving the originals as they were),
   `apps/pressure` (the pool under shadows, docs/revisions.md 3 and
   docs/snapshots.md 2: a byte stored in each block of a space three
-  fifths of the pool, whose shadows fill the rest, then a snapshot of
-  the last block, read from the drive into a unit that becomes its
-  shadow, one of block 0 onto its shadow, and a fresh space that maps
-  by taking a shadow's unit, a commit whose line says how many blocks
-  were hashed without one, and four blocks read back from the drive),
+  fifths of the pool's huge units, whose shadows fill the rest, then a
+  snapshot of the last block, read from the drive into a unit that
+  becomes its shadow, one of block 0 onto its small shadow, and a fresh
+  space whose block 1 maps by taking a shadow's unit, a commit whose
+  line says how many blocks were hashed without one, and four blocks
+  read back from the drive),
   `apps/time` (the wall clock and the time zone, docs/time.md 7: the
   clock once a second for twelve seconds as a date in UTC and as the
   time of day in the Mac's zone, with its offset and name, and a line

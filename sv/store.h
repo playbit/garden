@@ -75,6 +75,16 @@ int store_block_has(uint32_t space, uint32_t index);
  * reported; zero, with the zero page's manifest, when it has none. -1
  * when both revisions fail, reported. */
 int64_t store_block_read(uint32_t space, uint32_t index, uint8_t* dst, struct store_manifest* m);
+/* The pages of m's revision that are not the zero page, a bit each in
+ * pages (bit i % 64 of word i / 64): what a block holds that a page of
+ * zeros does not. */
+void store_manifest_pages(const struct store_manifest* m, uint64_t pages[STORE_PAGES / 64]);
+/* The same for the block's current revision as the drive says it before a
+ * read, for a count of what loading the block will take: no page without
+ * a revision, every page of a whole one, a delta's located pages from its
+ * head, one page read. Unverified: the read that loads the block may find
+ * the revision broken and take its parent, so the count is an estimate. */
+void store_block_pages(uint32_t space, uint32_t index, uint64_t pages[STORE_PAGES / 64]);
 
 /* ---- Transactions (docs/m2.md 3) -------------------------------------- */
 
@@ -88,7 +98,11 @@ int store_tx_room(uint32_t new_entries, uint32_t revisions);
  * NULL for a block the caller never loaded, whose revision is whole. The
  * pages that differ are found against shadow, the block's bytes as m
  * describes them (docs/revisions.md 3), or by hashing every page when it
- * is NULL. The revision is written to a free extent, hashed by the page,
+ * is NULL. held, when not NULL, has a bit per page (bit i % 64 of word
+ * i / 64) set where src or shadow may hold other than zeros; a page
+ * without it is zero in both and neither is read there, which on memory
+ * the host backs a page at a time spares a fault for each page it has
+ * none for. The revision is written to a free extent, hashed by the page,
  * its entry moved on, in the transaction being built (opened by the first
  * write). 0, or SYS_E_FULL. */
 int64_t store_tx_write(
@@ -96,7 +110,8 @@ int64_t store_tx_write(
     uint32_t               index,
     const uint8_t*         src,
     struct store_manifest* m,
-    const uint8_t*         shadow);
+    const uint8_t*         shadow,
+    const uint64_t*        held);
 /* Closes the transaction, if one was opened: the generation now current,
  * printed as one line with the time since its first write. Durable at the
  * end of the next flush to begin. */
