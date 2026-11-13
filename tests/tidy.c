@@ -1,0 +1,128 @@
+/* tests/tidy: the cell beside tests/hoard. At the hoard's knock, while the
+ * hoard holds its share of the block pool dirty, it writes a space of as
+ * many blocks as the pool has huge units, a byte in each and a commit
+ * every 32, and reads every block back: a load evicts its own clean
+ * blocks, and nothing of the hoard's. It answers, and waits until the
+ * hoard has gone; then a cell it spawns does the same: a cell started
+ * after the hoard's end has the pool. Its exit code is 0 when both did. */
+#include "cell/cell.h"
+
+#define BLOCKS (SYS_BLOCK_POOL_SIZE / SYS_BLOCK_SIZE) /* 512 */
+#define BATCH  32
+#define SAY(s) cell_write(s, sizeof s - 1)
+
+static void put_str(const char* s) {
+    uint64_t n = 0;
+    while (s[n] != 0) {
+        n++;
+    }
+    cell_write(s, n);
+}
+
+/* The oldest unread event that is not a COMMITTED: the rounds commit
+ * without SYNC, and each flush that makes one durable says so. */
+static const struct sys_event* event(void) {
+    for (;;) {
+        const struct sys_event* e = cell_event_wait();
+        if (e->kind != SYS_EVENT_COMMITTED) {
+            return e;
+        }
+        cell_event_done();
+    }
+}
+
+/* A space of BLOCKS blocks written, BATCH blocks to a commit, read back
+ * and closed. Every access is served or sv ends the cell. */
+static int round(void) {
+    uint64_t id[2];
+    int64_t  h = cell_space_create(BLOCKS, 0, id);
+    uint8_t* p = h > 0 ? cell_space_map(h, 0, BLOCKS) : NULL;
+    if (p == NULL) {
+        return 0;
+    }
+    for (uint64_t b = 0; b < BLOCKS; b++) {
+        p[b * SYS_BLOCK_SIZE] = (uint8_t)(b | 1);
+        if ((b + 1) % BATCH == 0 && cell_commit(&h, 1, 0) <= 0) {
+            return 0;
+        }
+    }
+    for (uint64_t b = 0; b < BLOCKS; b++) {
+        if (((volatile uint8_t*)p)[b * SYS_BLOCK_SIZE] != (uint8_t)(b | 1)) {
+            return 0;
+        }
+    }
+    return cell_space_close(h) == 0;
+}
+
+/* Entry 1: a round, and the answer on the SEND end of its first message. */
+static void after(void) {
+    const struct sys_event* e = event();
+    if (e->kind != SYS_EVENT_MESSAGE || e->ncaps != 1) {
+        cell_exit(1);
+    }
+    int64_t out = (int64_t)e->caps[0];
+    cell_event_done();
+    int ok = round();
+    put_str(
+        ok ? "tidy: a cell after the hoard's end wrote, committed and read 512 blocks\n"
+           : "tidy: FAILED: a cell after the hoard's end could not write its blocks\n");
+    (void)cell_msg_send(out, ok ? "y" : "n", 1, NULL, 0, 0);
+    cell_exit(ok ? 0 : 1);
+}
+
+/* A cell of entry 1 to its answer: 1 when it said it did its round; an
+ * end without an answer, sv's, is a CLOSED. */
+static int round_after(void) {
+    int64_t send;
+    int64_t recv = cell_channel_create(1, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &send);
+    if (recv <= 0 || hcall(SYS_OP_MSG_RECV, (uint64_t)recv, 1, 0, 0, 0, 0) != 1) {
+        return 0;
+    }
+    int64_t cell = cell_spawn(1, NULL, 0, &send, 1);
+    if (cell <= 0) {
+        return 0;
+    }
+    const struct sys_event* e = event();
+    int said = e->kind == SYS_EVENT_MESSAGE && e->size == 1 && e->payload[0] == 'y';
+    cell_event_done();
+    if (!said) {
+        SAY("tidy: FAILED: the cell it spawned for its second round was ended\n");
+    }
+    return said;
+}
+
+void cell_main(const struct sys_boot_info* boot) {
+    if (boot->entry == 1) {
+        after();
+    }
+    int64_t boot_cap = (int64_t)boot->boot_cap;
+    if (boot_cap == 0) {
+        SAY("tidy: no hoard beside it\n");
+        cell_exit(1);
+    }
+    const struct sys_event* e = cell_event_wait();
+    int                     knock = e->kind == SYS_EVENT_MESSAGE;
+    cell_event_done();
+    if (!knock) {
+        SAY("tidy: FAILED: the hoard's end before its knock\n");
+        cell_exit(1);
+    }
+    int ok = round();
+    put_str(
+        ok ? "tidy: wrote, committed and read 512 blocks beside the hoard's share\n"
+           : "tidy: FAILED: could not write its blocks beside the hoard\n");
+    if (!ok || cell_msg_send(boot_cap, "y", 1, NULL, 0, 0) != 0) {
+        cell_exit(1);
+    }
+    /* A pull with a credit: the hoard's next knock, or CLOSED once it has
+     * gone (docs/mailbox.md 4). */
+    if (hcall(SYS_OP_MSG_RECV, (uint64_t)boot_cap, 1, 0, 0, 0, 0) != 1) {
+        cell_exit(1);
+    }
+    e = event();
+    int gone = e->kind == SYS_EVENT_CLOSED;
+    cell_event_done();
+    put_str(
+        gone ? "tidy: the hoard has gone\n" : "tidy: the hoard knocked again, holding the pool\n");
+    cell_exit(round_after() ? 0 : 1);
+}

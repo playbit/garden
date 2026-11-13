@@ -162,7 +162,10 @@ someone has, there is.
 - **The pool.** A loaded block is in a unit of `sv`'s block pool, of
   one of two kinds. A block is loaded at the first access through a
   window that maps it, not at the map, and stays while a window maps it
-  or it holds writes not yet committed; a load that finds no unit of its
+  or it holds writes not yet committed, until a commit writes them or
+  they go with the space's last capability, half of each kind at most
+  for the cells charged to one slot (docs/m6.md decision 5,
+  `SYS_DIRTY_SHARE`); a load that finds no unit of its
   kind free takes a disposable shadow's (below), else evicts the clean
   block taken longest ago from every window onto it, which loads it
   again at its next access (docs/project.md 10; sv/space.c,
@@ -193,7 +196,9 @@ someone has, there is.
   map a shadow too, since it is the committed content, and keep it
   (docs/snapshots.md 2). Otherwise the shadow stays with the
   unit until the commit that writes the block, through a cell's exit
-  like the dirt itself, and through a commit the store refused.
+  like the dirt itself while another capability to the space lives, and
+  through a commit the store refused; it goes with the dirt when that
+  is discarded.
 - **The diff.** At commit, a dirty block with a shadow is compared to it
   page by page, every byte of a page folded into one, which `sv`'s
   compiler vectorizes (its `memcmp` is a byte loop), 2 MiB in well under

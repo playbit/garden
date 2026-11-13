@@ -263,6 +263,25 @@
  * which takes what the block holds and no more (sv/space.c), so that a
  * small object costs what it touches. */
 #define SYS_BLOCK_POOL_SIZE SYS_U64(0x40000000)
+/* A slot's share of the block pool's units that hold writes not yet
+ * committed, in units of each kind: of the huge units, and as many of
+ * the small ones that hold the spaces' blocks 0. A unit with such writes
+ * cannot be evicted, so without it a program that stores and never
+ * commits fills the pool, and every other cell's first access to a block
+ * of the kind then ends that cell. A store that would make a clean block
+ * dirty past the share ends the storing cell instead, with a line that
+ * names it, since a store has no result to return (docs/project.md 10).
+ * A dirty unit is charged to the slot of the cell whose store found it
+ * clean, as SYS_MEMORY_SHARE charges, until a commit writes it or its
+ * space's last capability goes, which discards the writes, so that what
+ * a cell leaves uncommitted at its end is charged on only while another
+ * holder can still commit it. Half, where the others are an eighth: the
+ * largest transaction a program makes, tests/bench's 512 MiB, is 255 huge
+ * units and a small one, and a program at its share leaves the other
+ * half of the pool to every other cell. A quota and no reservation: two
+ * programs at theirs fill it. It goes when a block's writes can leave RAM
+ * for the drive before their commit (docs/project.md 10). */
+#define SYS_DIRTY_SHARE (SYS_BLOCK_POOL_SIZE / SYS_BLOCK_SIZE / 2)
 /* Where a cell sees its heap: the first address of the high half, which
  * TTBR1_EL1 translates with T1SZ 16 (48-bit VA), block i at the base plus
  * i blocks, in every cell and every run, so that a pointer into the heap
@@ -1037,7 +1056,11 @@ struct sys_boot_slot {
      * before anything moves: each 0 or a Channel endpoint handle, the two not
      * the same object. SYS_CELL_ANY as the slot is the lowest free one, which
      * is what a load at run time asks for; init names the slot of an image's
-     * place on the line, so that a cell's index is the one typed. */
+     * place on the line, so that a cell's index is the one typed. A slot is
+     * free for a start when no cell runs in it and its share holds no unit
+     * with writes not yet committed and no live cell spawned under it
+     * (SYS_DIRTY_SHARE), whose writes the started cell would be charged
+     * with. */
     #define SYS_CELL_ANY (~SYS_U64(0))
 struct sys_cell_start {   /* 288 bytes */
     uint64_t image;       /* a Memory handle, READ, holding the image */

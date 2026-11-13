@@ -57,6 +57,8 @@ enum space_access {
                                  it into: the cell ends, the run goes on (space_access_say) */
     SPACE_ACCESS_NO_REVISION, /* no revision of the block verifies, which the store reported:
                                  likewise */
+    SPACE_ACCESS_LIMIT,       /* a store would make a clean block dirty past the share of the
+                                 storing cell's slot (cell/sys.h, SYS_DIRTY_SHARE): likewise */
 };
 
 /* A store the cell made faulted at ipa, in the window region with no
@@ -70,15 +72,22 @@ enum space_access space_store(struct cell* c, uint64_t ipa);
  * remapping it at that moment and it is back by now (docs/m3.md 4). */
 enum space_access space_load(struct cell* c, uint64_t ipa);
 /* The rest of the line that says why the access at ipa ended cell c, for
- * SPACE_ACCESS_NO_UNIT and SPACE_ACCESS_NO_REVISION: the block, the space
- * and, for the first, what holds the pool's units of the block's kind. */
+ * SPACE_ACCESS_NO_UNIT, SPACE_ACCESS_NO_REVISION and SPACE_ACCESS_LIMIT:
+ * the block, the space and, for the first, what holds the pool's units of
+ * the block's kind, for the last, what the slot's cells hold dirty. */
 void space_access_say(const struct cell* c, uint64_t ipa, enum space_access why);
 
 /* Unmaps every window the capability in slot cap_index of c mapped (for
  * CAP_DROP), or every window of c (when it is done). Writes through them
- * stay with their blocks until a commit. */
+ * stay with their blocks until a commit, or until space_discard. */
 void space_release_cap(struct cell* c, uint32_t cap_index);
 void space_release_cell(struct cell* c);
+/* The last capability to the space went, from a table or a message
+ * (sv/cell.c, cap_release): its writes not yet committed go with it, its
+ * units free and no longer charged to any share, so that the next to open
+ * it, by id or by an image's name, reads what was committed, as the next
+ * boot would (docs/m2.md 1: uncommitted writes are lost with the cell). */
+void space_discard(uint32_t space);
 
 /* The heap of the image at path: the space whose id sv derives from the
  * path, created with one block the first time; with fork, a copy-on-write

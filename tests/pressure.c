@@ -1,23 +1,33 @@
-/* tests/pressure: the pool under shadows (docs/revisions.md 3). A space of
- * three fifths of the pool's huge units mapped and a byte stored in every
- * block: the mappings and the shadows the stores take fill the huge
- * units, which hold every block but a space's block 0, whose units are
- * the small ones. Then a snapshot of block 0, which maps its small
- * shadow and takes nothing; a snapshot mapping of the last block, which
- * got no shadow at its store: its committed revision is read into a unit
- * that becomes its shadow, taking a shadow no window maps
+/* tests/pressure: the pool under shadows (docs/revisions.md 3). A space
+ * mapped, CLEAN of its blocks loaded and then a byte stored in each of
+ * its first DIRTY: the loaded blocks and the stores' blocks and shadows
+ * fill the huge units, which hold every block but a space's block 0,
+ * whose units are the small ones, and the last stores find no free unit
+ * for a shadow and take an earlier store's. The stores are fewer than a
+ * share of the pool may hold uncommitted (cell/sys.h, SYS_DIRTY_SHARE),
+ * so clean blocks fill the rest. Then a snapshot of block 0, which maps
+ * its small shadow and takes nothing; a snapshot mapping of the last
+ * block stored into, which got no shadow: its committed revision is read
+ * into a unit that becomes its shadow, taking a shadow no window maps
  * (docs/snapshots.md 2); the first store to a fresh space's block 1,
- * whose load takes a shadow's unit too, since a shadow is disposable and
- * a loaded block is not (docs/project.md 10); a commit of all of it, whose line says how many
- * blocks were hashed without a shadow; the blocks read back from the drive: block 1, whose shadow
- * was evicted, the last block, block 0 diffed by its shadow under the snapshot, and the fresh
- * space's; and last, a snapshot under a read-only window after the writer closed, which maps the
- * shadow the writer's snapshot made, so that a writable map after it finds the unit without
- * snapshot windows of its own. */
+ * whose load takes a shadow's unit too, since a shadow is given up before
+ * a clean block is evicted (docs/project.md 10; sv's pool line says none
+ * was); a commit of all of it, whose line says how many blocks were
+ * hashed without a shadow; the blocks read back from the drive: block 1,
+ * whose shadow a later store took, the last block stored into, block 0
+ * diffed by its shadow under the snapshot, and the fresh space's; and
+ * last, a snapshot under a read-only window after the writer closed,
+ * which maps the shadow the writer's snapshot made, so that a writable
+ * map after it finds the unit without snapshot windows of its own. */
 #include "cell/cell.h"
 
-#define UNITS  (SYS_BLOCK_POOL_SIZE / SYS_BLOCK_SIZE) /* the huge units */
-#define BLOCKS (UNITS * 3 / 5) /* 307, 306 on huge units of 512: the rest the shadows fill */
+#define UNITS (SYS_BLOCK_POOL_SIZE / SYS_BLOCK_SIZE) /* the huge units, 512 */
+#define DIRTY (UNITS * 2 / 5) /* 204 blocks stored into: block 0 and 203 huge ones */
+#define SHORT 8               /* of them the last stores, which find no free unit for a shadow */
+/* The blocks loaded first: so many that the stores' blocks and shadows
+ * fill the rest of the huge units but for SHORT shadows. 122. */
+#define CLEAN  (UNITS - 2 * (DIRTY - 1) + 2 * SHORT)
+#define BLOCKS (DIRTY + CLEAN) /* the clean ones after the stored ones */
 #define SAY(s) cell_write(s, sizeof s - 1)
 #define EXPECT(cond, what) \
     do {                   \
@@ -74,14 +84,17 @@ void cell_main(const struct sys_boot_info* boot) {
     (void)boot;
     uint64_t id[2];
     int64_t  big = cell_space_create(BLOCKS, 0, id);
-    EXPECT(big > 0, "a space of 300 blocks");
+    EXPECT(big > 0, "a space of 326 blocks");
     uint8_t* p = cell_space_map(big, 0, BLOCKS);
     EXPECT(p != NULL, "the space maps");
-    for (uint64_t b = 0; b < BLOCKS; b++) {
+    for (uint64_t b = DIRTY; b < BLOCKS; b++) {
+        EXPECT(((volatile uint8_t*)p)[b * SYS_BLOCK_SIZE] == 0, "a loaded block reads zero");
+    }
+    for (uint64_t b = 0; b < DIRTY; b++) {
         p[b * SYS_BLOCK_SIZE] = 1;
     }
-    SAY("pressure: a byte in each of three fifths of the pool's huge units: their shadows fill "
-        "them\n");
+    SAY("pressure: 122 blocks loaded, then a byte in each of 204: blocks and their shadows fill "
+        "the huge units\n");
     int64_t again = cell_space_open(id); /* a handle of its own for the snapshots */
     EXPECT(again > 0, "the space by id");
     uint64_t va0 = cell_space_reserve(again, 1);
@@ -91,7 +104,7 @@ void cell_main(const struct sys_boot_info* boot) {
     SAY("pressure: a snapshot of block 0 mapped, onto its shadow\n");
     uint64_t va = cell_space_reserve(again, 1);
     EXPECT(va != 0, "room for the snapshot");
-    int64_t r = cell_space_snapshot_at(again, BLOCKS - 1, 1, va, NULL);
+    int64_t r = cell_space_snapshot_at(again, DIRTY - 1, 1, va, NULL);
     if (r != 0) {
         SAY("pressure: the snapshot refused with ");
         put_i64(r);
@@ -110,11 +123,11 @@ void cell_main(const struct sys_boot_info* boot) {
     int64_t both[2] = { big, fresh };
     EXPECT(cell_commit(both, 2, 0) > 0, "the commit of both spaces");
     EXPECT(cell_space_close(again) == 0, "the snapshot closes");
-    /* The committed bytes, from the drive: block 1, whose shadow the last
-     * block's snapshot evicted, the last block, block 0, diffed by the shadow
-     * its snapshot mapped, and the fresh space's block. */
+    /* The committed bytes, from the drive: block 1, whose shadow a later
+     * store's load took, the last block stored into, block 0, diffed by the
+     * shadow its snapshot mapped, and the fresh space's block. */
     read_back(id, 1, "block 1, its shadow evicted");
-    read_back(id, BLOCKS - 1, "the last block, its shadow read from the drive");
+    read_back(id, DIRTY - 1, "the last block, its shadow read from the drive");
     read_back(id, 0, "block 0, diffed by its shadow under a snapshot");
     read_back(id2, 1, "the fresh space's block");
     /* A snapshot under a read-only window after the writer closed: the fresh

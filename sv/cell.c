@@ -570,6 +570,7 @@ static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
     c->exit_code = code;
     lend_finish(c);
     space_release_cell(c); /* its windows go; uncommitted writes stay with their blocks */
+                           /* until a space's last capability goes, below (cap_release) */
     if (c->snapshot) {
         space_snapshot(c);
     }
@@ -1043,7 +1044,8 @@ static struct share* share_of(uint32_t owner) {
  * cell that has ended, or whose slot runs another cell by now, is inert.
  * An object nothing holds any more is freed, its slot's share charged no
  * longer: here, or for an endpoint in the discard_run that every caller
- * runs after its releases. */
+ * runs after its releases; a space's writes not yet committed go with it
+ * (space_discard). */
 static void cap_release(uint32_t object, uint32_t rights) {
     struct object* o = object_at(object);
     if (o->kind == SYS_OBJ_CELL && sv_cell(o->cell)->incarnation == o->incarnation) {
@@ -1069,6 +1071,9 @@ static void cap_release(uint32_t object, uint32_t rights) {
         }
         unheld_list[unheld_count++] = object;
     } else {
+        if (o->kind == SYS_OBJ_SPACE) {
+            space_discard(o->space);
+        }
         object_free(object, share_of(o->owner));
     }
 }
@@ -2508,8 +2513,9 @@ static void cell_drain(struct cell* c) {
  * In the first three the instruction runs again in the cell, whether the
  * host decoded it or not: sv completes no access. A first access that
  * finds no unit of the pool to load the block into, or no revision of it
- * that verifies, has no result to return: the cell ends there, as at a
- * fault, and the run goes on. */
+ * that verifies, and a store that would take the cell's share past what
+ * it may hold uncommitted (cell/sys.h, SYS_DIRTY_SHARE), have no result
+ * to return: the cell ends there, as at a fault, and the run goes on. */
 static void cell_access(struct cell* c, const struct vm_exit* e) {
     enum space_access r = e->is_write ? space_store(c, e->addr) : space_load(c, e->addr);
     switch (r) {
@@ -2520,6 +2526,7 @@ static void cell_access(struct cell* c, const struct vm_exit* e) {
             return;
         case SPACE_ACCESS_NO_UNIT:
         case SPACE_ACCESS_NO_REVISION:
+        case SPACE_ACCESS_LIMIT:
             cell_out_flush(c);
             say(c, e->is_write ? "ended at a store to " : "ended at a load from ");
             print_hex(SV_STDERR, e->addr);

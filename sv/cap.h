@@ -58,8 +58,14 @@ struct receiver {
  * stays charged to the slot, so that a cell cannot shed its charge by
  * handing what it made to another and ending. */
 struct share {
-    uint64_t bytes;   /* of the Memory pool, in whole units */
-    uint32_t objects; /* entries of the object table */
+    uint64_t bytes;    /* of the Memory pool, in whole units */
+    uint32_t objects;  /* entries of the object table */
+    uint32_t dirty[2]; /* units of the block pool with writes not yet committed, huge and */
+                       /* small, the slot's cells' stores having found them clean; kept by */
+                       /* sv/space.c (cell/sys.h, SYS_DIRTY_SHARE) */
+    uint32_t cells;    /* the live cells charged to the slot, runnable or waiting: the */
+                       /* slot's own and those spawned under it (sv/main.c, */
+                       /* sv_cell_state_set) */
 };
 
 /* The owner of an object sv made for itself: charged to no slot. */

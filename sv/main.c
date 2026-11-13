@@ -651,6 +651,12 @@ static uint32_t* state_count(enum cell_state state) {
     sv_die("bug: a cell in no state");
 }
 
+/* The share c is charged to, by its slot, which may be one being made and
+ * not in use yet: a started cell's own. */
+static struct share* charged_share(const struct cell* c) {
+    return &sv_cell_slot(c->charged)->share;
+}
+
 void sv_cell_state_set(struct cell* c, enum cell_state state) {
     if (!sv_locked()) {
         sv_die("bug: a cell's state written without the lock");
@@ -666,6 +672,14 @@ void sv_cell_state_set(struct cell* c, enum cell_state state) {
     if (to != NULL) {
         (*to)++;
     }
+    /* The cells live on a share: one comes to life, or one ends. */
+    if ((from == NULL) != (to == NULL)) {
+        struct share* share = charged_share(c);
+        if (to == NULL && share->cells == 0) {
+            sv_die("bug: a share's live cells below zero");
+        }
+        share->cells = to != NULL ? share->cells + 1 : share->cells - 1;
+    }
     c->state = state;
     if (cells_runnable + cells_waiting > cells_live_most) {
         cells_live_most = cells_runnable + cells_waiting;
@@ -676,8 +690,11 @@ static void exits_owed_check(uint32_t marked);
 
 /* The two counts against the table's: a state written around
  * sv_cell_state_set ends sv here with a message, where it would have been
- * a deadlock reported wrongly, or one that was not reported. And the
- * exits owed to init against the cells marked so (exits_owed_check). A
+ * a deadlock reported wrongly, or one that was not reported. The live
+ * cells the shares count, together, against the same: a count left on a
+ * share would have every start pass its slot over for the run
+ * (slot_share_held). And the exits owed to init against the cells marked
+ * so (exits_owed_check). A
  * walk of every slot, so only where a cell ends and where the run does:
  * about 15 ns a slot with nothing of it cached, on the Mac
  * (docs/measurements/cells-table.md), 7 us of a cell's end beside 500
@@ -686,7 +703,9 @@ static void cells_count_check(void) {
     uint32_t runnable = 0;
     uint32_t waiting = 0;
     uint32_t owed = 0;
+    uint64_t shared = 0;                           /* the shares' live cells */
     for (uint32_t i = 0; i < sv_cell_count; i++) { /* Bound: the slots */
+        shared += sv_cell(i)->share.cells;
         switch (sv_cell(i)->state) {
             case CELL_RUNNABLE: runnable++; break;
             case CELL_WAITING:  waiting++; break;
@@ -697,6 +716,9 @@ static void cells_count_check(void) {
     }
     if (runnable != cells_runnable || waiting != cells_waiting) {
         sv_die("bug: the cells counted runnable and waiting are not the table's");
+    }
+    if (shared != (uint64_t)runnable + waiting) {
+        sv_die("bug: the live cells the shares count are not the table's");
     }
     exits_owed_check(owed);
 }
@@ -1073,8 +1095,24 @@ static int slot_reserved(uint32_t index) {
     return index < SV_INIT_SLOT && reserved[index];
 }
 
+/* Whether slot i's share is held by more than objects (cell/sys.h,
+ * SYS_DIRTY_SHARE): by units of the block pool with writes not yet
+ * committed, which a program charged to the slot left in spaces another
+ * cell still holds, or by a live cell charged to it, spawned by such a
+ * program and outliving it through a Cell capability sent away, which may
+ * write more. A cell started there would be charged with those writes and
+ * ended at a store that its own did not take past the share, so a start
+ * passes the slot over until the writes are committed or let go of and
+ * the cells have ended; a spawned cell, charged to its spawner's share,
+ * may take it. */
+static bool slot_share_held(uint32_t i) {
+    const struct share* share = &sv_cell(i)->share;
+    return share->dirty[0] + share->dirty[1] != 0 || share->cells != 0;
+}
+
 /* The index of a slot for a cell at run time: the lowest one a cell left,
- * or the next never used; SYS_E_FULL when every slot of the table runs a
+ * or the next never used; for a start, not one whose share holds dirty
+ * units or live cells (slot_share_held); SYS_E_FULL when every slot of the table runs a
  * cell or keeps one whose EXITED init's queue has no room for yet ("The
  * exits owed to init" below), which is done and not free. The lowest:
  * cell/sys.h says so of SYS_CELL_ANY, and a cell's index is what a person
@@ -1086,9 +1124,9 @@ static int slot_reserved(uint32_t index) {
  * beside 500 slots and 75 us beside 5,000, of the 3 ms a start takes
  * (docs/measurements/cells-table.md): no list of the free slots before a
  * start is that much cheaper. */
-static int64_t free_slot(void) {
+static int64_t free_slot(bool start) {
     for (uint32_t i = 0; i < sv_cell_count; i++) { /* Bound: the slots; one a cell left */
-        if (sv_cell(i)->state == CELL_FREE && !slot_reserved(i)) {
+        if (sv_cell(i)->state == CELL_FREE && !slot_reserved(i) && !(start && slot_share_held(i))) {
             return (int64_t)i;
         }
     }
@@ -1101,10 +1139,14 @@ static int64_t free_slot(void) {
 
 /* The index a CELL_START names when a cell may start there: a slot in use
  * that is free, or the next never used, SYS_E_FULL when that is one more
- * than the limit; SYS_E_INVALID otherwise. */
+ * than the limit or a free slot whose share holds dirty units
+ * (slot_share_held); SYS_E_INVALID otherwise. */
 static int64_t named_slot(uint64_t index) {
     if (index < sv_cell_count) {
-        return sv_cell(index)->state == CELL_FREE ? (int64_t)index : SYS_E_INVALID;
+        if (sv_cell(index)->state != CELL_FREE) {
+            return SYS_E_INVALID;
+        }
+        return slot_share_held((uint32_t)index) ? SYS_E_FULL : (int64_t)index;
     }
     if (index != sv_cell_count || index >= SYS_CELL_INDEX_LIMIT) {
         return SYS_E_INVALID;
@@ -1214,7 +1256,7 @@ int64_t sv_cell_start(
     if (r < 0) {
         return r;
     }
-    int64_t index = a->slot == SYS_CELL_ANY ? free_slot() : named_slot(a->slot);
+    int64_t index = a->slot == SYS_CELL_ANY ? free_slot(true) : named_slot(a->slot);
     if (index < 0) {
         return index;
     }
@@ -1307,7 +1349,7 @@ int64_t sv_cell_spawn(
     if (r < 0) {
         return r;
     }
-    int64_t index = free_slot();
+    int64_t index = free_slot(false);
     if (index < 0) {
         return index;
     }
@@ -1342,10 +1384,12 @@ int64_t sv_cell_spawn(
     /* One share for a cell and all it spawns (cell/sys.h, SYS_MEMORY_SHARE):
      * the spawner's, which is its own spawner's, and so the share of the
      * cell that was started. cell_prepare gave the cell its slot's. */
-    if (c->charged != c->index) {
-        sv_die("bug: a prepared cell that is not charged to its own slot");
+    if (c->charged != c->index || c->state != CELL_RUNNABLE) {
+        sv_die("bug: a prepared cell that is not charged to its own slot, or not live");
     }
+    charged_share(c)->cells--; /* live since cell_prepare: counted on its slot's */
     c->charged = parent->charged;
+    charged_share(c)->cells++;
     cell_first_message(c, payload, size, caps, ncaps);
     int64_t object = object_create_cell(
         c->index, c->incarnation, parent->charged, cell_share(parent));

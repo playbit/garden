@@ -42,7 +42,10 @@ struct unit {
     uint32_t maps;      /* windows onto it, over every cell */
     uint32_t writers;   /* of those, live windows of a capability with WRITE */
     uint32_t snaps;     /* of those, snapshot windows */
-    uint32_t dirt;      /* 1 once a cell stored through a window, until a commit writes it */
+    uint32_t dirt;      /* 1 once a cell stored through a window, until a commit writes it or
+                           the space's last capability goes (space_discard) */
+    uint32_t charged;   /* while dirt: the slot whose share the unit is charged to, the
+                           storing cell's (cell_share); NONE while clean */
     uint32_t snapshot;  /* 1: an old revision, never found for a mapping, never dirty,
                            freed with its last window (docs/kvr.md 2) */
     uint32_t shadow;    /* the unit holding this one's committed content, taken while it
@@ -64,14 +67,17 @@ static uint8_t               staged[SYS_BLOCK_SIZE];
 static struct store_manifest staged_manifest;
 static uint64_t              taken_count; /* units taken so far: unit_set's stamp */
 
-/* What the windows' first accesses did (docs/project.md 10), for the line
- * at the end of a run. */
+/* What the windows' first accesses did (docs/project.md 10), and what the
+ * slots held dirty, for the lines at the end of a run. */
 static struct {
-    uint64_t fills;     /* first accesses, each a block given to a window */
-    uint64_t loads;     /* blocks put into a unit, read or zero, for a fill or a snapshot */
-    uint64_t fill_ns;   /* the time of the fills under the lock, together */
-    uint64_t fill_most; /* and of the longest */
-    uint64_t evictions; /* clean units taken from their windows for another block */
+    uint64_t fills;         /* first accesses, each a block given to a window */
+    uint64_t loads;         /* blocks put into a unit, read or zero, for a fill or a snapshot */
+    uint64_t fill_ns;       /* the time of the fills under the lock, together */
+    uint64_t fill_most;     /* and of the longest */
+    uint64_t evictions;     /* clean units taken from their windows for another block */
+    uint32_t dirty_most[2]; /* the most units of each kind, huge and small, one slot's cells
+                               held dirty at once (cell/sys.h, SYS_DIRTY_SHARE) */
+    uint64_t discards;      /* dirty units whose writes went with their space's last capability */
 } fills;
 
 /* Every entry here runs under sv's lock (docs/m3.md 1): the units and the
@@ -383,9 +389,50 @@ static void unit_set(uint32_t s, uint32_t space, uint32_t index) {
     memset(&units[s], 0, sizeof units[s]);
     units[s].space = space;
     units[s].index = index;
+    units[s].charged = NONE;
     units[s].shadow = NONE;
     units[s].shadow_of = NONE;
     units[s].taken = ++taken_count;
+}
+
+/* ---- What a slot holds dirty (cell/sys.h, SYS_DIRTY_SHARE) ------------- */
+
+_Static_assert(
+    SYS_DIRTY_SHARE >= 1 && SYS_DIRTY_SHARE <= UNITS_HUGE && SYS_DIRTY_SHARE <= UNITS_SMALL,
+    "a slot's share of dirty units is at least one and no more than a kind has");
+
+/* Unit u, clean, dirty from now on: charged to the share of c, the cell
+ * whose store found it clean, which has room for it (dirt_refused). The
+ * charge is the slot's and stays with the unit, whoever stores into it
+ * next or commits it, and whatever becomes of the cell, until unit_clean. */
+static void unit_charge(struct cell* c, uint32_t u) {
+    struct share* share = cell_share(c);
+    uint32_t      k = (uint32_t)unit_small(u);
+    if (units[u].dirt || units[u].charged != NONE || share->dirty[k] >= SYS_DIRTY_SHARE) {
+        sv_die("bug: dirt charged twice, or past the share");
+    }
+    share->dirty[k]++;
+    units[u].charged = c->charged;
+    units[u].dirt = 1;
+    if (share->dirty[k] > fills.dirty_most[k]) {
+        fills.dirty_most[k] = share->dirty[k];
+    }
+}
+
+/* Unit u's writes committed or discarded: clean, and the share it was
+ * charged to charged for it no longer. */
+static void unit_clean(uint32_t u) {
+    if (!units[u].dirt || units[u].charged == NONE) {
+        sv_die("bug: a clean unit cleaned, or a dirty one charged to no slot");
+    }
+    struct share* share = &sv_cell(units[u].charged)->share;
+    uint32_t      k = (uint32_t)unit_small(u);
+    if (share->dirty[k] == 0) {
+        sv_die("bug: a share's dirty units below zero");
+    }
+    share->dirty[k]--;
+    units[u].charged = NONE;
+    units[u].dirt = 0;
 }
 
 /* Whether a page holds nothing but zeros. */
@@ -751,6 +798,32 @@ void space_release_cell(struct cell* c) {
     c->space_keep = 0;
 }
 
+/* Nothing can map the space now, so what holds it is dirt and the dirty
+ * units' shadows: a clean unit goes with its last window (window_release),
+ * an old revision with its last snapshot window, and a window needs a
+ * capability. Each dirty unit clean and free, its shadow with it; then no
+ * unit holds the space. */
+void space_discard(uint32_t space) {
+    locked();
+    for (uint32_t u = 0; u < UNITS; u++) {
+        if (units[u].space != space || units[u].shadow_of != NONE) {
+            continue; /* a shadow goes with its block */
+        }
+        if (units[u].maps != 0 || !units[u].dirt || units[u].snapshot) {
+            sv_die("bug: a space without a capability has a unit mapped, clean or pinned");
+        }
+        unit_detach(u); /* the shadow free: no window maps it */
+        unit_clean(u);
+        unit_release(u);
+        fills.discards++;
+    }
+    for (uint32_t u = 0; u < UNITS; u++) {
+        if (units[u].space == space) {
+            sv_die("bug: a unit left of a space without a capability");
+        }
+    }
+}
+
 /* ---- Handles and ids -------------------------------------------------- */
 
 /* A handle with rights to a space, through the one object for it, made
@@ -1073,17 +1146,34 @@ static int64_t commit_spaces(
 
 /* ---- Opening and closing windows (docs/m2.md 3) ----------------------- */
 
-/* Unit u dirty, for a store about to land in it: its shadow taken first
- * when it is clean and has none, the block as committed; none when no
- * unit of its kind is free, and the commit hashes. */
-static void unit_dirty(uint32_t u) {
+/* Unit u dirty, for a store of cell c's about to land in it: when it is
+ * clean, its shadow taken first if it has none, the block as committed,
+ * none when no unit of its kind is free, and the commit hashes; and the
+ * unit charged to c's share. A unit dirty already is charged already. */
+static void unit_dirty(struct cell* c, uint32_t u) {
     if (units[u].snaps != 0) {
         sv_die("bug: a store under snapshot windows"); /* the writable window split them off */
     }
-    if (!units[u].dirt && units[u].shadow == NONE) {
+    if (units[u].dirt) {
+        return;
+    }
+    if (units[u].shadow == NONE) {
         (void)unit_shadow(u, 0);
     }
-    units[u].dirt = 1;
+    unit_charge(c, u);
+}
+
+/* Whether a store through window win of cell c is refused: c's share
+ * holds SYS_DIRTY_SHARE units of the block's kind dirty already, and the
+ * store would make one more, the block's unit being clean or not loaded
+ * yet. Asked before a load, so that a refused store loads nothing; the
+ * walk for a unit another window loaded only at a full share. */
+static int dirt_refused(struct cell* c, const struct window* win) {
+    if (cell_share(c)->dirty[block_small(win->index)] < SYS_DIRTY_SHARE) {
+        return 0;
+    }
+    uint32_t u = win->unit != NONE ? win->unit : unit_find(win->space, win->index);
+    return u == NONE || !units[u].dirt;
 }
 
 /* Window w of cell c, writable, with a unit, after a store to it: its
@@ -1099,7 +1189,7 @@ static void window_open(struct cell* c, uint32_t w) {
          * before the lock is released. */
         sv_die("bug: a store left the cell at an open window");
     }
-    unit_dirty(win->unit);
+    unit_dirty(c, win->unit);
     window_remap(c, w, 1);
     win->flags |= WINDOW_OPEN;
 }
@@ -1149,7 +1239,7 @@ static enum space_access window_fill(struct cell* c, uint32_t w, int store) {
         return err == SYS_E_IO ? SPACE_ACCESS_NO_REVISION : SPACE_ACCESS_NO_UNIT;
     }
     if (store) {
-        unit_dirty(u);
+        unit_dirty(c, u);
     }
     window_attach(c, w, u, store);
     if (store) {
@@ -1191,6 +1281,9 @@ enum space_access space_store(struct cell* c, uint64_t ipa) {
     {
         return SPACE_ACCESS_DEAD;
     }
+    if (dirt_refused(c, &c->windows[w])) {
+        return SPACE_ACCESS_LIMIT;
+    }
     if (c->windows[w].unit == NONE) {
         return window_fill(c, w, 1);
     }
@@ -1214,7 +1307,8 @@ void space_access_say(const struct cell* c, uint64_t ipa, enum space_access why)
     locked();
     uint32_t w = window_of(ipa);
     if (w == SYS_SPACE_WINDOWS || c->windows[w].space == NONE
-        || (why != SPACE_ACCESS_NO_UNIT && why != SPACE_ACCESS_NO_REVISION))
+        || (why != SPACE_ACCESS_NO_UNIT && why != SPACE_ACCESS_NO_REVISION
+            && why != SPACE_ACCESS_LIMIT))
     {
         sv_die("bug: a refused access said of no window, or not refused");
     }
@@ -1232,7 +1326,25 @@ void space_access_say(const struct cell* c, uint64_t ipa, enum space_access why)
         print_str(SV_STDERR, " has no revision that verifies\n");
         return;
     }
-    int      small = block_small(win->index);
+    int small = block_small(win->index);
+    if (why == SPACE_ACCESS_LIMIT) {
+        const struct share* share = &sv_cell(c->charged)->share;
+        print_str(SV_STDERR, " is clean, and a store would make one ");
+        print_str(SV_STDERR, small ? "small" : "huge");
+        print_str(
+            SV_STDERR,
+            " unit more hold writes not yet committed than the share of the cells"
+            " charged to slot ");
+        print_u64(SV_STDERR, c->charged);
+        print_str(SV_STDERR, ", SYS_DIRTY_SHARE, ");
+        print_u64(SV_STDERR, SYS_DIRTY_SHARE);
+        print_str(SV_STDERR, " of each kind: they hold ");
+        print_u64(SV_STDERR, share->dirty[0]);
+        print_str(SV_STDERR, " huge and ");
+        print_u64(SV_STDERR, share->dirty[1]);
+        print_str(SV_STDERR, " small\n");
+        return;
+    }
     uint32_t dirty = 0;
     uint32_t pinned = 0;
     uint32_t free = 0;
@@ -1350,7 +1462,7 @@ static void commit_write(const uint32_t* spaces, uint32_t n) {
                 sv_die("store: no room after the room check");
             }
             unit_detach(u); /* the shadow freed, or pinned as the old revision */
-            unit->dirt = 0;
+            unit_clean(u);
             if (unit->maps == 0) {
                 unit_release(u);
             }
@@ -1601,6 +1713,17 @@ void space_report(void) {
     uint64_t absent = room_absent(pool_huge, (uint64_t)UNITS_HUGE * SYS_BLOCK_SIZE)
                     + room_absent(pool_small, (uint64_t)UNITS_SMALL * SYS_BLOCK_SIZE);
     uint64_t held = (uint64_t)UNITS * SYS_BLOCK_SIZE - absent;
+    if (fills.dirty_most[0] + fills.dirty_most[1] != 0) {
+        print_str(SV_STDERR, "sv: pool: writes not yet committed: at most ");
+        print_u64(SV_STDERR, fills.dirty_most[0]);
+        print_str(SV_STDERR, " huge and ");
+        print_u64(SV_STDERR, fills.dirty_most[1]);
+        print_str(SV_STDERR, " small units held dirty by one slot's cells at once, of ");
+        print_u64(SV_STDERR, SYS_DIRTY_SHARE);
+        print_str(SV_STDERR, " of each kind; ");
+        print_u64(SV_STDERR, fills.discards);
+        print_str(SV_STDERR, " dirty units discarded with their space's last capability\n");
+    }
     if (fills.fills != 0 || fills.evictions != 0) {
         print_str(SV_STDERR, "sv: pool: ");
         print_u64(SV_STDERR, fills.fills);

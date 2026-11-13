@@ -599,13 +599,15 @@ anywhere: no packages, no init system, no shell inside the image.
   revision before the last after `tools/corrupt.sh page <extent> <slot>`
   broke a page, and with `fork=0` leaving the originals as they were),
   `tests/pressure` (the pool under shadows, docs/revisions.md 3 and
-  docs/snapshots.md 2: a byte stored in each block of a space three
-  fifths of the pool's huge units, whose shadows fill the rest, then a
-  snapshot of the last block, read from the drive into a unit that
-  becomes its shadow, one of block 0 onto its small shadow, and a fresh
-  space whose block 1 is loaded at its first store by taking a shadow's
-  unit, a commit whose line says how many blocks were hashed without
-  one, and four blocks read back from the drive),
+  docs/snapshots.md 2: 122 blocks of a space loaded, then a byte stored
+  in each of 204 others, fewer than a slot may hold uncommitted, whose
+  shadows fill the rest of the huge units, the last stores' none, then a
+  snapshot of the last block stored into, read from the drive into a
+  unit that becomes its shadow, one of block 0 onto its small shadow,
+  and a fresh space whose block 1 is loaded at its first store by
+  taking a shadow's unit before any clean block is evicted, a commit
+  whose line says how many blocks were hashed without one, and four
+  blocks read back from the drive),
   `tests/evict` (the pool a cache of what cells touch, docs/project.md
   10, with `incognito=1`: a space of 640 blocks, a quarter more than the
   pool's huge units, written and committed in batches, what a first
@@ -617,11 +619,23 @@ anywhere: no packages, no init system, no shell inside the image.
   of NOP round trips beside a cell that reads the space in a loop say
   what a doorbell waits while another cell's loads hold `sv`'s lock;
   `sv`'s pool line at the end counts the first accesses, the blocks loaded
-  and the units evicted), `tests/dirty` (a first access with no unit to
-  load into, with `incognito=1` beside `tests/hello`: a byte stored in
-  each of 600 blocks, none committed, until every huge unit holds writes
-  not yet committed; `sv` ends the cell at the next store with a line
-  that says what holds the pool's units, and `tests/hello` runs on),
+  and the units evicted), `tests/dirty` (a program that stores and never
+  commits, with `incognito=1` beside `tests/hello`: a byte stored in
+  each of 600 blocks, none committed, until its slot holds half the
+  pool's huge units dirty, `SYS_DIRTY_SHARE`; `sv` ends the cell at the
+  next store with a line that names the share and what the slot holds,
+  the writes go with the space, and `tests/hello` runs on),
+  `tests/hoard` with `tests/tidy` (one program's uncommitted writes do
+  not end another cell, docs/m6.md decision 5, with `incognito=1`: a
+  cell the hoard spawns stores into 256 blocks, the whole share, and
+  exits without a commit, and the hoard then stores into 256 of its own,
+  which it can only because the spawned cell's went with it; tidy writes,
+  commits in batches and reads back a space of 512 blocks while the
+  hoard holds its share; the hoard's next store, past the share, ends
+  it with `sv`'s line, its writes are discarded, and a cell tidy spawns
+  then does tidy's round again; tidy exits 0, and `sv`'s pool line says
+  514 dirty units were discarded and at most 256 huge ones held by one
+  slot),
   `tests/time` (the wall clock and the time zone, docs/time.md 7: the
   clock once a second for twelve seconds as a date in UTC and as the
   time of day in the Mac's zone, with its offset and name, and a line

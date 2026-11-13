@@ -531,10 +531,15 @@ what follows them are not started.
     built is the rest of this item: a block with writes not yet
     committed stays in its unit, so what all cells have written and not
     committed is bounded by the pool, and a first access that finds
-    every unit dirty or pinned ends its cell with a message. A share of
-    the pool for each cell would bound that and is the wrong bound: what
-    limits a cell's persistent memory is the machine's storage, and RAM
-    is a cache of it. The design, with no specification yet:
+    every unit dirty or pinned ends its cell with a message. Until that
+    is built, the cells charged to one slot may hold half of each kind's
+    units dirty (`SYS_DIRTY_SHARE`), the store that would pass it ends
+    the storing cell, and a space's writes not yet committed go with its
+    last capability, so that a program that never commits is ended
+    itself and leaves the other half to the rest. A share of the pool
+    for each cell is the wrong bound past that step: what limits a
+    cell's persistent memory is the machine's storage, and RAM is a
+    cache of it. The design, with no specification yet:
     - **An address is a name, not a reservation.** The persistent half
       is all that `TTBR1_EL1` translates, 256 TiB, and a root reserves
       address space as a data stack does. What a cell has mapped at one
@@ -548,9 +553,10 @@ what follows them are not started.
       docs/measurements/demand-loading.md). A block with writes not yet
       committed leaves RAM too, to an extent no revision names, so that
       RAM does not bound what a cell writes between commits. No cell
-      has a share of the block pool. `MAP` goes with this step, since a
-      mapping is then address space and nothing else; `MEM_CREATE`
-      stays, for the volatile buffers a cell hands to another.
+      has a share of the block pool then, and `SYS_DIRTY_SHARE` goes.
+      `MAP` goes with this step, since a mapping is then address space
+      and nothing else; `MEM_CREATE` stays, for the volatile buffers a
+      cell hands to another.
     - **Growth waits, for a bounded time.** An object grows when it
       needs more of the local store than it has: a store into a page it
       never had, or a commit's revision beside its parent's. `sv` finds
