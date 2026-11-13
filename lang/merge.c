@@ -951,21 +951,11 @@ static void conflict_line(
 
 /* ---- the outcomes ------------------------------------------------------------------- */
 
-/* The tree of root read and checked as a commit is: 0, or the status said. */
+/* The tree of root read and checked as a commit is, its apps folded into
+ * g->apps for the index of the ref it moves to: 0, or the status said. */
 static int tree_checks(struct graph* g, const uint8_t root[32]) {
     int status = graph_tree_read(g, root, 0);
-    return status != 0 ? status : run_tree(g->ck, g->passes, NULL);
-}
-
-/* The ref moved to commit by the writer of root 0, which is open. */
-static int ref_move(struct graph* g, int64_t w, const char* ref, const uint8_t commit[32]) {
-    uint8_t  key[REF_KEY_MAX];
-    uint32_t len = graph_ref_key(key, graph_replica_id(g), ref);
-    if (kvt_put(&g->t, w, key, len, commit, 32) < 0) {
-        fprintf(stderr, "lang: the store refused the ref %s\n", ref);
-        return 0;
-    }
-    return 1;
+    return status != 0 ? status : run_tree(g->ck, g->passes, NULL, g->apps);
 }
 
 /* A session that is not new, moved on to the commit and its root, its
@@ -993,7 +983,7 @@ static int forward(
         return status;
     }
     int64_t w = kvt_begin_write(&g->t, 0, g->now_ms);
-    if (w < 0 || !ref_move(g, w, ref, o) || kvt_commit(&g->t, w) < 0) {
+    if (w < 0 || !graph_ref_move(g, w, ref, o) || kvt_commit(&g->t, w) < 0) {
         if (w >= 0) {
             kvt_abort(&g->t, w);
         }
@@ -1001,6 +991,9 @@ static int forward(
         return 2;
     }
     g->changed = 1;
+    if (!graph_index_put(g, ref, o, g->apps)) {
+        return 2;
+    }
     if (s != NULL && !fresh && !session_on(g, s, o, root)) {
         return 2;
     }
@@ -1009,8 +1002,9 @@ static int forward(
 }
 
 /* The merged tree's objects written and, for a clean merge, the automatic
- * commit of the two heads and the ref moved to it: the root in root, the
- * commit in commit. 1, or 0 said. */
+ * commit of the two heads and the ref moved to it, then the ref's app
+ * index, of the apps the check folded: the root in root, the commit in
+ * commit. 1, or 0 said. */
 static int merged_store(
     struct graph*  g,
     const char*    ref,
@@ -1027,7 +1021,7 @@ static int merged_store(
     if (!graph_tree_store(g, 1, root)
         || (clean
             && (!graph_commit_put(g, root, parents, 2, 0, "", "", commit)
-                || !ref_move(g, w, ref, commit))))
+                || !graph_ref_move(g, w, ref, commit))))
     {
         kvt_abort(&g->t, w);
         return 0;
@@ -1041,7 +1035,7 @@ static int merged_store(
         return 0;
     }
     g->changed = 1;
-    return 1;
+    return !clean || graph_index_put(g, ref, commit, g->apps);
 }
 
 static void conflicts_print(FILE* out) {
@@ -1108,11 +1102,21 @@ int graph_merge_into(
     }
     int clean = conflict_count == 0;
     if (clean) {
-        /* the check reads the tree unresolved, and the store wants it resolved */
-        clean = (status = graph_edit_read(g, 0)) == 0 && run_tree(g->ck, g->passes, NULL) == 0;
-        if (status != 0 || (status = graph_edit_read(g, 1)) != 0) {
-            return status;
+        /* the check reads the tree unresolved, and the store wants it
+         * resolved; it folds the apps for the ref's index.
+         * Decision: a check that fails with status 2, a fault said,
+         * refuses the merge: a merge session would hold nothing to
+         * resolve, and its commit would fail the same way. A tree whose
+         * apps pass the index's limits does not check, status 1, and is
+         * a merge session, in which apps can be deleted */
+        int checked = 0;
+        if ((status = graph_edit_read(g, 0)) == 0) {
+            checked = run_tree(g->ck, g->passes, NULL, g->apps);
         }
+        if (status != 0 || checked == 2 || (status = graph_edit_read(g, 1)) != 0) {
+            return status != 0 ? status : 2;
+        }
+        clean = checked == 0;
     }
     if (!clean && s == NULL) {
         conflicts_print(stdout);

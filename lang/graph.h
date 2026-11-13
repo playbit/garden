@@ -95,6 +95,7 @@ struct graph {
     struct graph_model* text; /* a text a put or a replace brings */
     uint8_t*            def;  /* a definition object being written: its kind byte, then its bytes */
     uint8_t*            obj;  /* a namespace or commit object being assembled, the same */
+    struct apps*        apps; /* the apps a ref's advance folds, outside the passes, or read */
     uint32_t            file_of[NS_MAX];     /* each namespace's file in the unit, plus one */
     uint8_t             ns_hash[NS_MAX][32]; /* each namespace's object, as stored */
     uint8_t             ns_stored[NS_MAX];   /* it has an object: a file, or a child that has one */
@@ -149,6 +150,11 @@ int graph_check(struct graph* g, const char* where);
 int graph_hash(struct graph* g, const char* where, const char* name);
 int graph_log(struct graph* g, const char* where);
 int graph_diff(struct graph* g, const char* a, const char* b);
+/* The apps at the ref's head on out, a line each in the order of their
+ * full names (lang/apps.c, apps_print), from the ref's app index, which a
+ * scan of the head's tree writes first when it is not current
+ * (docs/source.md 11; lang/index.c). */
+int graph_apps(struct graph* g, const char* ref, FILE* out);
 /* Every namespace's file of the tree at where through file, and in base
  * the commit it is: a commit's own hash, a session's base, zero for none. */
 int graph_export(
@@ -157,5 +163,15 @@ int graph_export(
 /* For the model test: the root namespace's hash at where, and the tree
  * read into g->m, its entries in their order. 0, or 2 said. */
 int graph_tree(struct graph* g, const char* where, uint8_t root[32]);
+/* For the model test: the ref's app index as bytes, each entry of its
+ * range in the order of the keys as the key's length (2 bytes), the key,
+ * the value's length (4) and the value; as root 1 holds it (scan 0), or
+ * as a scan of the ref's head would write it (scan 1). At most max bytes
+ * at out, their count in len. 0, or 2 said. */
+int graph_index_image(
+    struct graph* g, const char* ref, int scan, uint8_t* out, uint32_t max, uint32_t* len);
+/* For the model test: the header of the ref's app index deleted, so that
+ * apps finds the index not current. 0, or 2 said. */
+int graph_index_drop(struct graph* g, const char* ref);
 
 #endif

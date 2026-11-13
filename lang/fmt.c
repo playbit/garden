@@ -678,6 +678,8 @@ static void fmt_type_def(struct fmt* f, const struct node* d, const char* name, 
         }
         put_s(f, "rec");
         fmt_fields(f, body->a, count > 3 && !flat);
+    } else if (body->kind != N_ENUM) {
+        fmt_type(f, d->a); /* a named type's structure */
     } else {
         put_s(f, "enum ");
         for (uint32_t v = body->a; v != 0; v = at(f, v)->next) {

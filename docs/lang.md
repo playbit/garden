@@ -11,8 +11,9 @@ fixed-size and of the growable values on their data stacks, the
 coroutines and channels inside a cell, with their single-owner handles
 and the stacks each coroutine owns, the boot channel with the forms over
 bytes, named constants and the zero defaults of a named construction,
-channels, capabilities and `spawn` across cells, and persistent roots of
-fixed-size types exist: `tests.hello`, `tests.tree`, `tests.memory`,
+channels, capabilities and `spawn` across cells, persistent roots of
+fixed-size types, and named types, `prog` and constants of a record
+(docs/source_plan.md L5) exist: `tests.hello`, `tests.tree`, `tests.memory`,
 `tests.clicker`, `tests.ping`, `tests.readonly`, `tests.counter` and
 `tests.uncommitted` run beside their C twins, `tests.fetch` and
 `tests.pingpong` are coroutines in one cell, `tests.actors` and `tests.ask`
@@ -101,7 +102,7 @@ its last argument ends and needs no brackets:
 ```
 int byte float bool            one token each: i64, u8, f64, one byte
 i8 i16 i32 u16 u32 u64 f32     the narrow widths, where the width matters
-Name                           a rec or enum
+Name                           a rec, an enum or a named type
 fix 4 int                      fixed array, inline
 arr byte                       sized at construction, then frozen, inline (length prefix)
 bound 64 byte                  inline capacity of 64; grows and shrinks within it
@@ -115,6 +116,7 @@ cap Channel                    a capability handle of a kind: Memory, Channel, A
 wchan Item  rchan Item         the write end and the read end of a channel of Item (section 4)
 task int                       a running coroutine, its result awaited once (section 4)
 cell                           a cell spawn started; its drop ends the cell (section 4)
+prog Msg                       a program's hash, 32 bytes; Msg what it speaks on its boot endpoint
 ```
 
 Storage rules: a value is laid out inline and contains no pointers; every
@@ -148,6 +150,26 @@ one without a count lies on a data stack. The count stands first, where
 argument ends: after the element type it would make `channel arr byte 1`
 read two ways, a channel of depth 1 or one of `arr 1 byte`.
 
+A `prog T` is a program's code hash ("The two hashes"), laid out as a
+`fix 32 byte`: flat, with a zero value, so it crosses cells and comes
+out of bytes like any value (docs/source.md 11). `prog f` is the hash of
+the program rooted at `f`, a function of the tree named by a lower name
+or a full name, with no parameters (`E009`) and no type variables or
+block parameters (`E011`); anything else after `prog` is `E008`. Its
+type is `prog T`, `T` the type of the `endpoint T` calls in what `f`
+reaches by reference, not through another `prog`, read before any body
+is checked: `arr byte` when there is none, which is what a C image is to
+the checker; two types are `E008` and one that names a type variable
+`E011`. Two `prog`s fit when their `T` is one type, so a `prog scene.Msg`
+is no `prog arr byte`. A hash that arrived as data becomes one by
+`decode prog T b`, `None` unless `b` is 32 bytes, or in a field of a
+record that is decoded: nothing in the 32 bytes can be checked, and the
+type is the sender's word. A function a `prog` names is a program of the
+tree's check, as a `main` is ("The tree's check"). The emitter refuses
+`prog f` in a program (`E036`) until spawn of a `prog` (lang_plan.md
+A8g) and `start` (docs/source_plan.md G4): `f` is checked to be hashed,
+so it is in the program, and all of a checked program is emitted.
+
 ### Definitions
 
 A function is `fn name params -> type = expr;`. A parameter is `name type`
@@ -176,8 +198,37 @@ const LIMIT int = 4 * 1024;                 -- folded with checked arithmetic
 persist boots int;                      -- a persistent root, an entry of the instance's table (section 3)
 ```
 
+A **named type** is `type Name = T;`, `T` any type but the name of a
+rec, an enum or another named type, which would be a second name for a
+type that has one (`E008`); one that holds itself with no rec between
+has no layout (`E025`). It is a type of its own: two types are one when
+they have one full name, as two records are, so two named types of one
+structure never fit each other. A value fits across the name at the top
+and only there, Go's rule for a defined type: an `arr byte` fits where a
+`Msg` is wanted and a `Msg` where an `arr byte` is, so `encode`'s bytes
+go out on a `wchan Msg` and a `Msg` received is read by `load` and
+`decode` as bytes are; but a `wchan Msg` is no `wchan arr byte`, a `vec
+Msg` no `vec arr byte` and a `prog Msg` no `prog arr byte`. A named
+number keeps its operators and takes a literal it can hold, `n + 1`, but
+is no other number: `Count + int` is `E008`. A named type has no fields,
+and a generic function given a `Msg` and an `arr byte` makes two
+instances. To the code it is its structure: the emitted C and the code
+hash are the structure's ("The two hashes"), so a program written with
+`endpoint Msg` builds its twin's image, written with `endpoint arr
+byte`, byte for byte.
+
+```
+type Msg = arr byte;                    -- arr byte under a name of its own
+type Count = int;
+type Hello = rec kind u32, n Count;
+
+fn hello out wchan Msg, n Count -> bool = send out (encode Hello { 1, n + 1 });
+fn kind m Msg -> u32 = load u32 m 0;    -- a Msg is read as bytes are
+```
+
 A constant is `const NAME T = e;`: `T` a scalar type (the integer types,
-`byte`, the floats, `bool`) or `arr byte`, and `e` an expression of
+`byte`, the floats, `bool`, or a named type of one), `arr byte` or a
+record (below), and `e` an expression of
 literals, other constants and the operators, which the compiler folds with
 checked arithmetic, so an overflow, a division by zero or a shift by the
 width or more in it is a compile error naming the constant; for `arr byte`
@@ -188,6 +239,35 @@ required, a `fix` or `bound` count or a `channel`'s depth, a constant
 stands too. Constants resolve in any order like every definition; a
 constant defined through itself, directly or through other constants and
 globals, is a cycle (`E017`).
+
+A **constant of a record** is of a `rec` each of whose fields is a
+scalar, a `bound n byte` or a `prog T`; any other field is refused,
+naming it (`E008`: `field xs is fix 2 int, which waits for a constant
+that needs one`). Its value is a construction of the rec, named or
+positional: a scalar field folded as a scalar constant is, a `bound n
+byte` field a string literal or a string constant of at most `n` bytes
+(`E010` past it), a `prog T` field `prog f`, and a field left out zero.
+No program reads one yet: the emitter refuses one in a program
+(`E036`), and its reader is the app index (docs/source.md 11), which
+holds it as `encode` lays out the rec, C's layout with natural alignment
+on aarch64, a `prog` as its program's code hash. The front end computes
+that layout (`lang/layout.c`), for a rec of at most 4,294,967,295 bytes,
+and the C of every program that declares such a rec asserts its size,
+its alignment and each field's offset with `_Static_assert`, so that the
+C compiler checks it. The prelude's `App`
+is such a record, `type App = rec name bound 64 byte, about bound 256
+byte, main prog scene.Msg;`, 368 bytes, and an app is a constant of it,
+`tests.clicker.APP`.
+
+```
+type Card = rec name bound 16 byte, n int, main prog arr byte;
+
+fn quiet = exit 0;
+
+const NAME arr byte = "quiet";
+const QUIET Card = Card { name = NAME, n = 4 * 1024, main = prog quiet };
+const BLANK Card = Card { };            -- an empty name, 0 and the zero prog
+```
 
 An untyped parameter is a generic one, monomorphized at each use. A
 function value is passed as a trailing block and is a compile-time entity
@@ -286,7 +366,8 @@ namespace it is in; where it is stored says so.
   enum's variant, or nothing, is refused with the name to write (`Two
   does not name lib.Two here`).
 - **The prelude** is the definitions of the root namespace, `src/prelude.g`:
-  the printers `print` expands to. They resolve from everywhere, so
+  the printers `print` expands to, and `App`, the record an app's
+  constant is of (docs/source.md 11). They resolve from everywhere, so
   every program has them.
 - **A program** is a function, named by its full name, and everything
   it reaches, in the order reached. `lang build src tests.hello.main`
@@ -313,11 +394,24 @@ namespace it is in; where it is stored says so.
   tree as a commit of it is held to (docs/source.md 6), in three steps,
   each run when the one before is clean. Every definition resolves and
   is checked, whether or not a program reaches it, in one pass, so that
-  a type error is said once. Then every function named `main` is a
-  program, held to what `lang build` of it would refuse, the stacks
-  pass, the coroutine pass and the emitter's refusals, with no C
-  written: a tree that checks holds no `main` that does not build, and
-  a function named `main` that is no program's root is refused. Then
+  a type error is said once; and the tree's apps (docs/source.md 11),
+  the constants of the root namespace's `App` when it is a `rec`, are
+  held to what the app index holds, each refusal `E004` at the
+  constant: more than 4,096 apps, said at the 4,097th; more than 4 MiB
+  of their entries, said at the one that passes it; and an entry of
+  more than a value of the store, 1 MiB, counted as the entry's 40
+  bytes, the record's size in its layout ("Definitions") and the full
+  name, `E004 x.APP:0 Limit its app entry is 2000157 bytes, past the
+  1048576 a value of the store holds`. So what the check passes a ref
+  can advance to, and a merged tree past a limit is a merge session, in
+  which apps can be deleted. Then every function named `main`, and
+  every function a `prog` names ("Types"), is a program, held to what
+  `lang build` of it would refuse, the stacks pass, the coroutine pass
+  and the emitter's refusals, with no C written, and counted once
+  however many `prog`s name it: a tree that checks holds no `main` and
+  no program a `prog` names that does not build, whatever the function
+  is called, and a function named `main` that is no program's root is
+  refused. Then
   every definition no root has reached so far is a root of its own for
   the stacks pass and the coroutine pass, since a root that escapes or
   a handle moved twice is as wrong in a function nothing calls yet; a
@@ -464,9 +558,25 @@ hashed.
     the function with the types bound to its variables, which is what
     the compiler checks and emits. A `print` refers to the prelude's
     printers.
+  - A named type is its structure. After a clean check every type is
+    made its structure (`check_structural`), so the hasher and the
+    emitter see no name and `endpoint Msg` is hashed as `endpoint arr
+    byte` is. A named type's own code hash is its structure's as a node
+    alone, SHA-256 of the byte 0x10 and the type's bytes, as a
+    persistent root's schema of such a type is (below).
+  - A `prog T` is its type byte alone, since no code depends on `T`.
+    `prog f` is its expression byte and a reference to `f`'s instance,
+    so the code hash of whatever holds a `prog` changes with anything
+    `f`'s program reaches, and its text hash does not; a `prog f` in
+    `f`'s own reach is a cycle, hashed as a unit (below).
   - A constant is its type and its folded value, so `const K int = 4 *
     1024;` and `const J int = 4096;` have one code hash, and a count
-    named by a constant is hashed as its value.
+    named by a constant is hashed as its value. A constant of a record
+    is its rec and each field's folded value in field order, a `prog`'s
+    as a reference to the program's instance: its code hash changes
+    with a field, with the rec's structure and with anything the program
+    reaches, and not with how the value is written, where the constant
+    is or what its rec and fields are called.
   - A function's own bare name is in its code hash, since a failed
     check prints it, and so is the statement a check is in, by the
     body's shape. A global's and a persistent root's full name is in
@@ -544,9 +654,9 @@ The tree can be held in a graph as well as in a directory
 (docs/source.md 4, which is the design; the bytes are docs/store.md's,
 "The source graph"): definitions, namespaces and commits as objects
 named by their content, in root 0 of a key-value store that is a tree
-(docs/kvt.md), refs beside them, and sessions, uncommitted work, in
-root 1. On the Mac `src/` stays the source; the graph is a tool and the
-test of the mirror between the two.
+(docs/kvt.md), refs beside them, and sessions, uncommitted work, and
+the app index in root 1. On the Mac `src/` stays the source; the graph
+is a tool and the test of the mirror between the two.
 
 - **`lang graph <store> <operation> [arguments]`.** The store is a file
   holding a key-value store's bytes, made when it does not exist with a
@@ -595,16 +705,19 @@ test of the mirror between the two.
   | `place <session> <name> [after <name>]` | the definition moved within its namespace: after another, or to the top |
   | `import <session> <directory>` | the session's tree becomes the directory's, read as `src/` is; when the directory's `.base` is another commit than the session's base, an unedited session moves to that commit first, so that its commit is the merge, and an edited one is refused |
   | `commit <session> <message> [author]` | a commit of the session's tree onto its base, and the ref moved to it; refused when the tree does not check (the tree's check, above), while the session holds conflicts, and when its root is its base's unless it is a merge session, whose commit has both parents. When the ref no longer holds the session's base, the commit is written beside it and merged into the ref as `merge` does, ours the session's: the automatic commit, or this session the merge session, status 3. Prints the commit's hash, or the merge session's root and its conflicts; the session stays open on it |
-  | `merge <ref> <where> [session]` | the commit at `<where>`, a ref or a commit (a session's work has no commit), merged into the ref, whose name is no session's (docs/source.md 5): nothing to do; a fast-forward once its tree checks, which is how a ref with no commit is branched from another; the automatic commit of a clean merge that checks, both heads its parents, a zero clock, no author and no message, the ref moved to it; or, when it has conflicts or does not check, the merge session named, its base the ref's head and its conflicts holding the head's side, status 3, and without a name a refusal that prints the conflicts. A merged tree that does not parse or whose names are not a table is refused with nothing changed. Prints the commit, or the session's root and its conflicts |
+  | `merge <ref> <where> [session]` | the commit at `<where>`, a ref or a commit (a session's work has no commit), merged into the ref, whose name is no session's (docs/source.md 5): nothing to do; a fast-forward once its tree checks, which is how a ref with no commit is branched from another; the automatic commit of a clean merge that checks, both heads its parents, a zero clock, no author and no message, the ref moved to it; or, when it has conflicts or does not check, the merge session named, its base the ref's head and its conflicts holding the head's side, status 3, and without a name a refusal that prints the conflicts. A merged tree that does not parse or whose names are not a table is refused with nothing changed, and so is one whose check fails with status 2, a fault, which a merge session could not resolve; one whose apps pass the app index's limits does not check, and is a merge session. Prints the commit, or the session's root and its conflicts |
   | `conflicts <session>` | a merge session's conflicts, a line each in the order of their names: `both`, `deleted` (one side changed it, the other deleted it) or `rebound` (the merged tree reads a bare name in it otherwise), `comment` for a namespace's comment, the full name, and the base's, ours and theirs text hashes, `none` for none. A write that names a conflict clears it: a `put` or a `delete` of the name, a `move` from it, a `replace` or a `delete` of its namespace, which names the namespace's comment and its definitions and not the namespaces under it, an `import` |
   | `log <where>` | the commits from it back, the first parent each, which for a commit of two is the one of the lower hash, so that a ref's log past a merge may go down the side merged in: the hash, the time of its clock in UTC, `merge` for an automatic merge's, its author and its message's first line |
   | `diff <where> <where>` | the names that differ, `- name`, `+ name` and `~ name` for a definition gone, new and changed, and `~ namespace name` for a namespace whose comment, headings or order changed with no definition |
+  | `apps <ref>` | the apps at the ref's head (docs/source.md 11), a line each in the order of their full names: the constant's full name, its program's hash, the record's `name`, `--` and its `about`, `tests.clicker.APP <64 digits> Clicker -- Twelve rects that turn on and off at a click`, and for an entry of another `App` than the one `lang` decodes, its full name, `-`, `schema` and the schema. Read from the ref's app index, which every advance of the ref, a commit, a fast-forward and an automatic merge commit, writes from the apps the tree's check folded, right after the transaction that moved the ref, a failed write failing the operation; an index whose header is missing, names another commit than the head or counts other than its range is written again from a scan of the head first |
 
   and the reading of a tree: `show <where> <name>`, `list <where>
   [namespace]`, `find <where> <name>`, `check <where>` and `hash <where>
   <name>`, which print what `lang show`, `list`, `find`, `check` and
   `hash` print of a directory, but that `list` begins each definition's
-  line with its text hash; and `export <where> <directory>`.
+  line with its text hash; and `export <where> <directory>`. `lang apps
+  <directory>` is the scan of a directory, step 1 of the tree's check
+  and the fold, and prints what `apps` prints; it writes nothing.
 - **The mirror** (docs/source.md 7). `export` writes the tree as `src/`
   is, each namespace's file in its short form, and only the files whose
   bytes changed; removes every `.g` file and every directory left empty
@@ -1513,6 +1626,7 @@ flowchart TB
   | `fix n T` | `n` zeros of `T`, when `T` has one |
   | `rec` | every field's zero, when every field has one |
   | `enum`, `packed` | the first variant with its fields' zeros, when they have them (`Idle`, or `Circle { 0 }`) |
+  | `prog T` | 32 zero bytes, a hash that names no program |
   | `ref`, `view`, a bare `link`, a handle (`wchan`, `rchan`, `task`, `cell`, `cap`), anything holding one | none: the field must be named |
 
   A bare `link T` has no zero since 0 is no offset to a value and the type
@@ -1958,18 +2072,31 @@ checked alone (`check add`), since the store knows its dependencies.
 
 The codes, by the step that reports them: the front end's `E001
 Unexpected` (a keyword in the way is named as one: `got the keyword
-"at"`), `E002 Lexical`, `E003 Nesting`, `E004 Limit`; the checker's
+"at"`), `E002 Lexical`, `E003 Nesting`, `E004 Limit` (and the tree's
+check's, at a constant, for apps past what the app index holds: `more
+than 4096 apps`, `more than 4194304 bytes of app entries`, and `its app
+entry is 2000157 bytes, past the 1048576 a value of the store holds`,
+or `more than 4294967295 bytes` for an `App` past the layout's 32 bits;
+"The tree's check"); the checker's
 `E005 UnknownType`, `E006 Duplicate` (a definition named `Some` or
 `None` among them: `None is the opt constructor`), `E007 Unresolved`,
-`E008 Type`, `E009 Arity` (an argument or field count, and a named
-construction that leaves out a field whose type has no zero value: `Node
-needs field r: ref int has no zero value`), `E010 Literal` (a literal
-that fits no context, a count that is not a literal or a constant from 1
-to its limit, and a constant's value that is not literals, constants and
-operators, or overflows, divides by zero or shifts by the width or
-more), `E011 Generic`, `E012 NonExhaustive`, `E013 Discarded`, `E014
-Immutable`, `E015 Escape`, `E016 ReturnFrom`, `E017 Recursion` (a cycle
-of calls, and a constant defined
+`E008 Type` (among them a named type of a rec, an enum or another named
+type: `a named type is no second name for the rec Point`; a `prog` of
+what is no function of the tree, or of a program whose boot channel has
+two types; and a field of a constant of a record that is no scalar,
+`bound n byte` or `prog T`), `E009 Arity` (an argument or field count, a
+named construction that leaves out a field whose type has no zero value:
+`Node needs field r: ref int has no zero value`, and a `prog` of a
+function with parameters), `E010 Literal` (a literal that fits no
+context, a count that is not a literal or a constant from 1 to its
+limit, a constant's value that is not literals, constants and operators,
+or overflows, divides by zero or shifts by the width or more, and a
+string longer than its `bound`
+in a constant of a record: `field name holds at most 8 bytes, got 12`),
+`E011 Generic` (among them a `prog` of a template, or of a program whose
+boot type names a type variable), `E012
+NonExhaustive`, `E013 Discarded`, `E014 Immutable`, `E015 Escape`, `E016
+ReturnFrom`, `E017 Recursion` (a cycle of calls, and a constant defined
 through itself: `A -> B -> A`), `E019 Place`, `E020 Flow`; the memory
 model's `E021 RootEscapes` (a reference returned, bound or stored past
 its root, or a `var` reference retargeted to a shorter-lived one: `root
@@ -1979,7 +2106,8 @@ capability under a live reference rooted in it: `what under binding`),
 copy, a copy that holds links stored, a construction holding a link kept
 elsewhere), `E024 NotFlat` (a message or persistent root type holding a
 `ref` or `view`, and a persistent root's holding a handle), `E025
-Schema` (a type with no layout: one that holds itself, a `bound` of a
+Schema` (a type with no layout: one that holds itself, a named type
+among them, `Loop contains itself`, a `bound` of a
 variable-size element, a capability without a fixed offset in a message;
 a value holding a handle given to `encode`, `store` or `decode`, which
 bytes cannot carry; and, from the emitter, a message type on the boot
@@ -2001,10 +2129,13 @@ type other than an `arr` of fixed-size elements on the boot channel,
 among `spawn`'s arguments, as the values of a channel given to either,
 or in `decode`: with the program that sends one), `E030 Persistent` (a
 spawn whose function reaches a root, and in a program that spawns a
-global whose initializer does: A8g), `E031 Raw` (`raw fn`, `asm`, `at`, `align`, `section`: A9), and
-`E032 Undefined` (a function declared without a body is called); the
-checker's `E034 Select`
-(a `select` with no cases) and `E035 Timer` (`sleep`, until `sv` has a
+global whose initializer does: A8g), `E031 Raw` (`raw fn`, `asm`, `at`, `align`, `section`: A9),
+`E036 Prog` (`prog f` in a program, until spawn of a `prog`, A8g, and
+`start`, docs/source_plan.md G4: `prog worker: a program's hash in
+another's image waits for ...`; and a constant of a record in one, until
+a program reads one: `CARD: a constant of a record, which no program
+reads yet`), and `E032 Undefined` (a function declared without a body
+is called); the checker's `E034 Select` (a `select` with no cases) and `E035 Timer` (`sleep`, until `sv` has a
 timer op); a global whose initializer suspends is `E020 Flow`, and a
 value holding a handle discarded in statement position `E013 Discarded`;
 and the names table's `E028 Namespace` (a namespace and a definition of

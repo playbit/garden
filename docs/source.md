@@ -1,6 +1,6 @@
 # The source graph, and a Garden that runs its own source
 
-Status: specification; steps S1 to S3 and L1 to L4 of its plan are built: init
+Status: specification; steps S1 to S3 and L1 to L5 of its plan are built: init
 (section 8, but for the root function in the language), the image cache
 with start by hash, the boot space, restart and the way back
 (section 9, with a root that is an `sv`, an init and a line of hashes
@@ -8,12 +8,15 @@ until the root is a function), namespaces and files (section 2, but
 for the `image` kind; docs/lang.md 2, "Namespaces and files", states
 what is built), the two hashes (section 3, but for the programs a
 program starts; docs/lang.md 2, "The two hashes"), the full name with
-its `@` as the language's (section 2; L3a), and the graph on the Mac
-(sections 4 to 7 but `apps` and `build`, the merge of section 5
+its `@` as the language's (section 2; L3a), the graph on the Mac
+(sections 4 to 7 but `build`, the merge of section 5
 among it, on the Mac; docs/lang.md 2, "The source graph", states what
 is built, and docs/store.md, "The source graph", holds its bytes), whose check, `list`, `show` and `find`
 also read a directory (docs/lang.md 2, "The tree's check" and
-"Reading"). Nothing else is. It replaces
+"Reading"), and programs as values and the app index on the Mac
+(section 11 and the `apps` of section 6, but what an instance does with
+them, which is G3's; docs/lang.md 2 states `prog`, named types and
+constants of a record). Nothing else is. It replaces
 [docs/lang.md](lang.md) section 6 and step A10 of
 [docs/lang_plan.md](lang_plan.md), brings forward half of the "toolchain
 cell" of [docs/project.md](project.md) section 6, and moved out of `sv`
@@ -351,8 +354,9 @@ Garden's without knowing what it is.
   ref's, which is where private art, a person's settings and an
   experiment live: an export takes a session as it takes a commit
   (section 7), so a build can be made from one.
-- **The app index** is in root 1 too: derived from the graph, one entry
-  per app of each of this Garden's refs, and never synced (section 11).
+- **The app index** is in root 1 too: derived from the graph, a header
+  and one entry per app for each of this Garden's refs, written with
+  every advance of the ref, and never synced (section 11).
 - **Nothing is reclaimed.** A deletion in a tree is a tombstone that
   wins over the other Garden's copy, so sweeping an object here could
   take it from a Garden that still names it. The objects of abandoned
@@ -375,12 +379,15 @@ Garden's without knowing what it is.
   | a message | 65,536 bytes | |
   | a history walk | 65,536 commits | the bound of `log`, and of the commits a merge walks from the two heads to their base |
   | conflicts a merge | 65,536 | a session's are read whole by `conflicts` |
+  | apps a tree | 4,096 | `APPS_MAX`: the fold holds every entry until the index is written; the tree's check refuses a tree past it, at the 4,097th constant (`E004`) |
+  | their entries | 4 MiB | `APPS_BYTES_MAX`, the same buffer: 4,096 entries of section 11's `App` fit it whatever their full names, so a larger `App` meets it first; the check refuses past it, at the entry that passes it |
+  | an app's entry | 1 MiB | `KV_VALUE_MAX`: an entry is one value of root 1; the check refuses a constant whose entry passes it |
 
 ### The bytes
 
-The keys, the objects, the session and conflict entries and the order
-a store is made in are docs/store.md's, "The source graph": the
-format's contract.
+The keys, the objects, the session and conflict entries, the app
+index's header and entries and the order a store is made in are
+docs/store.md's, "The source graph": the format's contract.
 
 ### A write is an import
 
@@ -544,12 +551,13 @@ does to the gateway today.
 | `abort` | the session dropped |
 | `log`, `diff a b` | the history of a ref; the names that differ between two commits |
 | `hash name` | a definition's code hash; for an entry of the kind `image`, the content hash it holds |
-| `apps ref` | the apps at the ref's head, from the index: each constant's full name, its program's hash and what the record says (section 11) |
+| `apps ref` | the apps at the ref's head, from the index: each constant's full name, its program's hash and what the record says, in the order of the full names (section 11) |
 | `build name` | the program's image made and cached (section 10), or the diagnostics |
 
 - **A namespace checks** when every definition in it resolves and
-  types, and every function named `main` or named by a `prog`
-  (section 8) passes the whole-program checks as a program. Section 12
+  types, its apps fit the app index (section 4's limits), and every
+  function named `main` or named by a `prog` (section 8) passes the
+  whole-program checks as a program. Section 12
   asks what to demand of what no program reaches.
 - **A put may leave a session that does not check.** An edit of several
   definitions passes through states that do not; only the commit is
@@ -568,9 +576,11 @@ does to the gateway today.
   (docs/store.md), read whole, written back whole through a rename
   when the operation changed it, and locked for the length of a
   command, so that several agents' commands take turns. A text comes
-  on the standard input. Every operation but `apps` and `build` is
-  built, with `import` and `export`, and with `abort` and the writes
-  taking the session's name first (docs/lang.md 2, "The source graph").
+  on the standard input. Every operation but `build` is built, with
+  `import` and `export`, and with `abort` and the writes taking the
+  session's name first (docs/lang.md 2, "The source graph"); `apps` is
+  built with the index it reads, and `lang apps <directory>` is its scan
+  of a directory, the same lines with nothing written.
   A merge that made a merge session ends with status 3, done and
   waiting for a person, on which the store is written as on 0.
 
@@ -694,14 +704,16 @@ sequenceDiagram
   (section 9). The kernel keeps `init=` and `root=` for itself and
   hands neither to its init, so the words here are `first=` and, in
   section 9, `system=`.
-- **The root function in the language** needs three things the language
-  lacks, each a small builtin whose shape its step settles:
+- **The root function in the language** needs three builtins, each a
+  small one whose shape its step settles; the first is built:
   - `prog f`: the hash of a program, a constant the compiler computes.
-    `f` is a function, giving its code hash, or an entry of kind
-    `image`, giving the content hash. Because the hash is in the root's
-    code, the root's own hash covers every program it names. Its type
-    is `prog T`, `T` what the program speaks on its boot endpoint
-    (section 11).
+    `f` is a function, giving its code hash, or, from G4, an entry of
+    kind `image`, giving the content hash. Because the hash is in the
+    root's code, the root's own hash covers every program it names. Its
+    type is `prog T`, `T` what the program speaks on its boot endpoint
+    (section 11). Built in L5 (docs/lang.md 2, "Types"), but that a
+    program may not hold one yet (`E036`): G4 settles how a starter's
+    image holds another program's hash without its code.
   - `start`: a cell from a `prog T`, a label and a boot endpoint of
     `T`, over `CELL_START` and the cache. The hash is a `prog` the root
     names or a value that arrived as data, which is how an app the root
@@ -898,7 +910,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-  K["const APP App<br/>name, about, main = prog main"] -- "a ref advances:<br/>checked and folded" --> X["the app index, root 1<br/>key: a, ref, full name<br/>value: the folded record"]
+  K["const APP App<br/>name, about, main = prog main"] -- "a ref advances:<br/>checked and folded" --> X["the app index, root 1<br/>a header a ref, an entry an app<br/>key: a, ref, SHA-256 of the full name<br/>value: schema, record, full name"]
   X -- "apps ref" --> S["source cell"]
   S --> W["gateway"]
   W -- "agent port" --> M["garden src apps<br/>garden_apps"]
@@ -918,21 +930,40 @@ flowchart LR
   `prog T`, `T` the type of the `endpoint T` that `f`'s program names,
   of which a program has at most one (docs/lang.md 2). An entry of the kind `image`
   is a `prog arr byte`, which is what a C peer's payload is to the
-  language. The value is the program's hash and nothing more: the type
+  language, and so is a program that names no `endpoint`: the checker
+  cannot tell a C image that never reads its boot Channel from one that
+  reads bytes on it, so `prog arr byte` says "bytes, or nothing", and a
+  program ported from C keeps its type. Its starter gives it a Channel
+  that it never opens, as `sv` does today. The value is the program's
+  hash and nothing more: the type
   is the checker's, which works on names, and the code hash erases
   them (section 3), so nothing in the 32 bytes tells a compositor's
   client from any other program that sends bytes. A hash that arrived
-  as data is a `prog T` on its sender's word. That costs no safety
+  as data is a `prog T` on its sender's word: 32 flat bytes, decoded
+  like any value, by `decode prog T b`, which is `None` unless `b` is
+  32 bytes, as a field of a message whose type the receiver names, or
+  inside a record decoded, an `App` from an index entry; there is no
+  conversion word. That costs no safety
   where the peer trusts no message, as the compositor trusts no client
   (docs/m4.md 3); it is what keeps a root, and a list of apps, from
   wiring a program to a peer it does not speak to.
-- **The compositor's clients get a type of their own.** A client in
-  the language names `endpoint arr byte` today and encodes the records
-  of `cell/scene.h` by hand, so every client is a `prog arr byte`, and
-  so is every C image. `scene.Msg` is a nominal type for what a client
-  puts on its boot endpoint, and the clients name it from the step
-  that builds `prog`. A `prog scene.Msg` is then a compositor's client
-  to the checker.
+- **The compositor's clients get a type of their own.** A client
+  encodes the records of `cell/scene.h` by hand, and a client that
+  named `endpoint arr byte` would be a `prog arr byte`, as every C
+  image is. `scene.Msg`, in `src/scene.g`, the namespace of the
+  compositor's protocol in the language, is `arr byte` under a name of
+  its own: a named type (docs/lang.md 2, "Definitions"), whose values
+  fit across the name at the top and only there, Go's rule for a
+  defined type. A client puts `encode`'s bytes on a `wchan scene.Msg`
+  and reads a `scene.Msg` with `load` and `decode` as it read bytes,
+  and a `prog scene.Msg` is no `prog arr byte`: a compositor's client
+  to the checker. To the code a named type is its structure, so
+  `tests.clicker`, which names `endpoint scene.Msg`, is the image it was
+  with `endpoint arr byte`, byte for byte. It keeps its own copy of the
+  protocol's constants and records, which move into `scene` with a
+  second client in the language; once the compositor is in the
+  language, `scene.Msg` can become an enum of the messages, which
+  changes `cell/scene.h` and every C client.
 - **An app is a constant** of the type `App`, a record in the root
   namespace, that names a program:
 
@@ -948,9 +979,18 @@ flowchart LR
     main = prog main };
   ```
 
-  The fields and their types are the step's to settle; the shape is
-  what is decided. A function is an app because such a constant names
-  it:
+  `App` is in `src/prelude.g`, on one line, and `tests.clicker.APP` is
+  the first app. A tree whose root `App` is no `rec`, or that has none,
+  has no apps. `App`'s fields are fixed-size, so that `decode App` reads
+  an entry in place: `name` and `about` are `bound`s, 64 bytes for a
+  line of a list and 256 for a sentence or two, and the record is 368
+  bytes, C's layout, `name` at 0, `about` at 72 and `main` at 336. It
+  has no label, which the starter chooses as `garden start` has it; no
+  icon, which arrives with what draws one; and no version, which the
+  entry's schema says. An app is a constant of a record (docs/lang.md
+  2, "Definitions"), which the checker folds; the emitter refuses one in
+  a program (`E036`) until a program reads one, and the index is its
+  reader. A function is an app because such a constant names it:
   - What the list shows is not in the program's hash. A new name or
     description changes the constant's code hash and leaves the
     program's, so its cached image and every root that names it stand.
@@ -963,11 +1003,16 @@ flowchart LR
     C program has no `App` and is in no list of apps; it is started by
     its hash or its full name, below.
 - **The app index** is what a list reads. For each ref of this Garden
-  it holds one entry per constant of the type `App` at the ref's head:
-  key `a`, the ref's name and the constant's full name; value the
-  constant's folded value in the bytes `encode` gives a record, so
-  that a program in the language lists the apps with one scan of a
-  range and `decode`s each entry as an `App`. The entry holds the
+  it holds a header, at key `a`, the ref's name and a zero byte, with
+  the commit its entries were folded from and their count; and one
+  entry per constant of the root namespace's `App` at the ref's head,
+  at that key and SHA-256 of the constant's full name, which can be
+  longer than a key holds. An entry is its version and lengths, the
+  schema, the constant's folded value in the bytes `encode` gives a
+  record, and the full name
+  (docs/store.md, "The source graph"), so that a program in the
+  language lists the apps with one scan of a range and `decode`s the
+  record of each entry whose schema is its `App`. The entry holds the
   program's hash, since `prog` folded it into the record.
   - It is in root 1 of the source cell's store, beside the sessions,
     and is never synced. It is derived data (decision 8), and two
@@ -975,16 +1020,48 @@ flowchart LR
     writers, which section 4 keeps out of the synced root.
   - The source cell writes it in the store commit that advances the
     ref, whether by a commit, a merge or the replicator's notice, so
-    the index is never ahead of or behind the head.
-  - An entry is rewritten when its constant's code hash changes: when
-    the record was edited, or when anything its program reaches was,
-    which the constant's own text does not show.
+    the index is never ahead of or behind the head. On the Mac every
+    advance of a ref, a commit, a fast-forward and an automatic merge
+    commit, folds the apps after step 1 of the tree's check that it
+    runs anyway, when every definition is checked in one checker, so
+    that the fold costs the hashing of each app's program and no second
+    check; and writes the ref's range in a transaction of root 1 right
+    after the one of root 0 that moved the ref, the file holding both
+    or neither. The limits of section 4 are the tree's check's, each an
+    `E004` at the constant, so a tree past one does not check: no ref
+    advances to it, and a merge that makes one is a merge session, in
+    which apps can be deleted. The fold fails only for a fault.
+  - An entry is written again when its bytes change: when the record
+    was edited, or when anything its program reaches was, which changes
+    the program's hash in it and which the constant's own text does not
+    show. The constant's own code hash is not in it: it is a function of
+    the schema and the record.
+  - **The schema** is the code hash of the `App` the entry was folded
+    with, as a persistent root's entry carries its type's
+    (docs/store.md), since the language keeps no version numbers for
+    its data. A code hash is structural, so a reader decodes an entry
+    exactly when its schema is the code hash of the `App` it was built
+    with, where a check of the size alone would decode a record whose
+    fields were reordered, or retyped at one size, into garbage. `lang`'s
+    reader holds the code hash of `src/prelude.g`'s `App`, and `make`
+    fails when the two part, so that a field arrives with what reads
+    it; an entry of another `App` is listed by its full name and its
+    schema. At a ref's head the index holds the head's `App`, so a
+    reader of another is a program built from another commit.
   - **The invariant:** a ref's entries are what a scan of its head's
-    constants of the type `App` gives. A store without the index is
-    given one by that scan, and the graph's model test compares the
-    two after every commit.
-- **The list.** `apps ref` (section 6) answers from the index.
-  `garden src apps` prints it, and `garden_apps` with an `instance`
+    constants of the type `App` gives. An index whose header is
+    missing, as a store's from before the index is, is of another
+    version, names another commit than the head or counts other than
+    the entries in its range is written again from that scan when
+    `apps` reads it. The graph's model test compares the index with the scan after
+    every commit, fast-forward and merge, 442 times a run, and has
+    `apps` give back the index of a header it dropped.
+- **The list.** `apps ref` (section 6) answers from the index. On the
+  Mac `lang graph <store> apps <ref>` prints a line per app in the
+  order of the full names, `tests.clicker.APP <the program's hash>
+  Clicker -- Twelve rects that turn on and off at a click`, and `lang
+  apps <directory>` the same of a directory, by the scan. In an
+  instance `garden src apps` prints it, and `garden_apps` with an `instance`
   gives an agent what that instance can start; without an instance the
   tool lists the repository as it does today, which is where a program
   not yet imported and every C program are found.
@@ -1013,7 +1090,12 @@ flowchart LR
   data, a launcher's, is checked when it runs, and that check is the
   guard in both cases: the image lists the namespaces it needs, and a
   start that binds too few is refused with a message that names the
-  program and the namespace, `chess needs shared`.
+  program and the namespace, `chess needs shared`. Until spawn of a
+  `prog` (lang_plan.md A8g) and `start` (G4) the emitter refuses `prog
+  f` in a program (`E036`): the checker checks `f` to hash it, so `f`
+  is in the starter's checked program, and everything checked is
+  emitted. How a starter holds another program's hash without its code
+  is the step's that first emits one.
 - **A launcher in Garden** is not in this plan. It will be a
   compositor's client that reads the index through `apps` and asks
   init to start what was picked, with two fields beside the list, one
@@ -1059,14 +1141,23 @@ step:
     before and after init; a start by hash on a hit against
     `CELL_START` today; a build through the port; a restart; the import
     of the tree; a collection; a commit with the app index against one
-    without.
+    without, measured in L5 (docs/measurements/l5-app-index.md).
 11. An agent lists an instance's apps through `garden mcp` and starts
     one by the hash listed. An edit of that app's function, committed,
     changes the hash its entry gives and nothing else in it; an edit of
     its description changes the entry and not the program's hash. A
     function with no record is not listed and starts by its full name,
     and so does a C program. An `App` that names a program of another
-    endpoint type is refused by the checker.
+    endpoint type is refused by the checker. Met on the Mac in L5, in
+    `lang/test.sh`: `src/` imported into a graph lists
+    `tests.clicker.APP` alone, `tests.hello` in no list, with `lang
+    hash`'s code hash of `tests.clicker.main`; that function edited and
+    committed changes the hash in the line and nothing else, its about
+    edited changes the line and not the hash; and a constant of a record
+    of `App`'s fields that names a program of no endpoint, a `prog arr
+    byte`, for its `prog Msg` is `E008` (lang/test/err_const_app.g). The list
+    of an instance through `garden mcp`, and a start by the hash listed
+    or by a full name, are G3's.
 
 Open:
 
@@ -1114,10 +1205,6 @@ Open:
 - A cell made by `SPAWN` under a replicator gets no owner Channel since
   init, which never hears of a spawn. Its image's store is filled
   through its parent's while the parent lives.
-- What `T` is for the `prog` of a program that names no `endpoint`.
-- How a hash that arrived as data is written as a `prog T`, and whether
-  an index entry carries the code hash of the `App` it was folded with,
-  so that a reader built with another `App` knows before it decodes.
 - What an app's icon is: pixels in the record, which every scan of the
   index then reads, or the hash of a constant that holds them, which
   the language cannot yet write.
@@ -1284,3 +1371,28 @@ Each of these is open to being overruled:
     ref's head for a merge into it, the session's own new commit for a
     commit that found its ref moved, so that the work in hand is the
     tree being resolved and the other side's text is the one listed.
+43. **A program that names no `endpoint` is a `prog arr byte`**, as a C
+    image is, over a type of its own for a program that speaks nothing:
+    the checker cannot tell a C image that never reads its boot Channel
+    from one that reads bytes, a program ported from C keeps its type,
+    and no type word is needed that no value has.
+44. **`scene.Msg` is `arr byte` under a name, a named type with Go's
+    rule**, a value fitting across the name at the top only, over a
+    record of one field, which would not cross cells today and would
+    have every client wrap and unwrap its bytes and change its
+    program's hash.
+45. **A constant of a record is folded for the index and refused in a
+    program until a program reads one**, over emitting it now as a C
+    compound literal that nothing calls for.
+46. **The index has a header for each ref and hashes the full name in
+    its key, and an entry carries `App`'s code hash as its schema**,
+    over entries alone keyed by the full name: a header tells a missing
+    index from an empty one and from one a moved ref left behind, a full
+    name can be longer than a key, and a schema has a reader decode
+    exactly the entries of the `App` it knows, where a size alone lets
+    reordered fields through.
+47. **A hash that arrived as data is decoded, `decode prog T b`, with no
+    conversion word**, over `prog T h` from a `fix 32 byte`: a `prog T`
+    is 32 flat bytes like any value, and the word would be a second way
+    to say what `decode` says, told from `prog f` by its arguments
+    alone.

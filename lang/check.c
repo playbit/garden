@@ -132,8 +132,37 @@ static void check_fields(struct checker* ck, uint32_t fields) {
     }
 }
 
+/* A named type, "type Msg = arr byte;": its structure, which is any type
+ * but the name of one (lang.md 2, "Definitions"). A named type of a rec,
+ * an enum or another named type would be a second name for a nominal
+ * type. Types built from names are fine: "type L = opt link Node;". */
+static void check_named(struct checker* ck, uint32_t d) {
+    uint32_t tn = ck->u->nodes[ck->defs[d].node].a;
+    uint32_t t = resolve_type(ck, tn);
+    if (t != TY_ERR && ck->u->nodes[tn].kind == N_TNAME) {
+        const struct type* x = &ck->types[t];
+        char               buf[TYPE_STR_MAX];
+        check_error(
+            ck,
+            8,
+            "Type",
+            "a named type is no second name for the %s %s",
+            x->name != 0 ? "named type"
+            : x->kind == TY_REC
+                ? "rec"
+                : "enum",
+            type_str(ck, t, buf));
+        t = TY_ERR;
+    }
+    ck->defs[d].type = t;
+}
+
 static void check_type_def(struct checker* ck, uint32_t d) {
     const struct node* body = &ck->u->nodes[ck->u->nodes[ck->defs[d].node].a];
+    if (type_def_named(ck, d)) {
+        check_named(ck, d);
+        return;
+    }
     if (body->kind == N_REC) {
         check_fields(ck, body->a);
         return;
@@ -347,6 +376,24 @@ static uint32_t gnode_new(struct checker* ck) {
     return g;
 }
 
+/* The bucket of an instance, by what tells it apart. */
+static uint32_t instance_hash(
+    uint32_t d, const uint32_t* bindings, const uint32_t* blocks, uint32_t nblocks) {
+    uint32_t h = d * 2654435761u;
+    for (uint32_t k = 0; k < FN_VARS_MAX; k++) {
+        h = (h ^ bindings[k]) * 16777619u;
+    }
+    for (uint32_t k = 0; k < nblocks; k++) {
+        h = (h ^ blocks[k]) * 16777619u;
+    }
+    return h & (GNODES_MAX - 1);
+}
+
+/* The bucket of a block's graph node. */
+static uint32_t block_hash(uint32_t block) {
+    return (block * 2246822519u) & (GNODES_MAX - 1);
+}
+
 /* The instance of d with these bindings and blocks, made when new and, when
  * the function has a body, queued for its check. */
 uint32_t instance_get(
@@ -355,14 +402,7 @@ uint32_t instance_get(
     const uint32_t* bindings,
     const uint32_t* blocks,
     uint32_t        nblocks) {
-    uint32_t h = d * 2654435761u;
-    for (uint32_t k = 0; k < FN_VARS_MAX; k++) {
-        h = (h ^ bindings[k]) * 16777619u;
-    }
-    for (uint32_t k = 0; k < nblocks; k++) {
-        h = (h ^ blocks[k]) * 16777619u;
-    }
-    h &= GNODES_MAX - 1;
+    uint32_t h = instance_hash(d, bindings, blocks, nblocks);
     for (uint32_t g = ck->gnode_buckets[h]; g != 0; g = ck->gnodes[g].chain) {
         const struct gnode* gn = &ck->gnodes[g];
         if (gn->kind == G_FN && gn->def == d && gn->nblocks == nblocks
@@ -407,7 +447,7 @@ void persist_named(struct checker* ck, uint32_t d) {
 /* The graph node of a block that is a function value: the calls inside it
  * are its edges, and the instance that calls the block has an edge to it. */
 uint32_t block_gnode(struct checker* ck, uint32_t block) {
-    uint32_t h = (block * 2246822519u) & (GNODES_MAX - 1);
+    uint32_t h = block_hash(block);
     for (uint32_t g = ck->gnode_buckets[h]; g != 0; g = ck->gnodes[g].chain) {
         if (ck->gnodes[g].kind == G_BLOCK && ck->gnodes[g].def == block) {
             return g;
@@ -621,6 +661,7 @@ uint32_t check_begin(struct checker* ck, struct unit* u) {
     ck->depth = 0;
     ck->var_def = 0;
     ck->conflict = 0;
+    ck->cfield_count = 0;
     memset(ck->ntype, 0, sizeof(uint32_t) * u->node_count);
     memset(ck->ninst, 0, sizeof(uint32_t) * u->node_count);
     memset(u->tok_def, 0xFF, sizeof(uint32_t) * u->tok_count);
@@ -640,4 +681,45 @@ uint32_t check(struct checker* ck) {
     }
     check_cycles(ck);
     return ck->errors;
+}
+
+/* The passes after the checker read types from the nodes, the definitions
+ * and the instances, and check an instance again to put its types on the
+ * nodes (check_instance). Each such type is made its structure here, once,
+ * and a named type is made as its structure from here on (type_of_def), so
+ * a check again finds the instance it found: an instance's bucket is
+ * keyed by its bindings, which are made their structures too. Two
+ * instances that differ only by a name, an id called with a Msg and with
+ * an arr byte, are then one key, and a lookup finds the later; both have
+ * one body, as two types of one structure given to one function have
+ * (lang.md 2, "The two hashes"). */
+void check_structural(struct checker* ck) {
+    for (uint32_t n = 0; n < ck->u->node_count; n++) {
+        if (ck->ntype[n] != 0) {
+            ck->ntype[n] = type_plain(ck, ck->ntype[n]);
+        }
+    }
+    for (uint32_t d = 1; d < ck->def_count; d++) {
+        if (ck->defs[d].type != 0) {
+            ck->defs[d].type = type_plain(ck, ck->defs[d].type);
+        }
+    }
+    memset(ck->gnode_buckets, 0, sizeof ck->gnode_buckets);
+    for (uint32_t g = 1; g < ck->gnode_count; g++) {
+        struct gnode* gn = &ck->gnodes[g];
+        uint32_t      h;
+        if (gn->kind == G_FN) {
+            for (uint32_t k = 0; k < FN_VARS_MAX; k++) {
+                if (gn->bindings[k] != 0) {
+                    gn->bindings[k] = type_plain(ck, gn->bindings[k]);
+                }
+            }
+            h = instance_hash(gn->def, gn->bindings, gn->blocks, gn->nblocks);
+        } else {
+            h = block_hash(gn->def);
+        }
+        gn->chain = ck->gnode_buckets[h];
+        ck->gnode_buckets[h] = g;
+    }
+    ck->structural = 1;
 }

@@ -1,5 +1,5 @@
 -- expect: E006 Item:0 Duplicate Item is defined twice
--- expect: E008 BAD:1 Type a constant is a scalar or an arr byte, not Item
+-- expect: E008 BAD:1 Type a constant is a scalar, an arr byte or a rec, not opt int
 -- expect: E010 OVER:1 Literal overflow in i8
 -- expect: E010 ZERO:1 Literal division by zero
 -- expect: E017 A:1 Recursion A -> B -> A
@@ -12,15 +12,15 @@
 -- expect: E008 MIXED:1 Type expected byte, got u64
 -- expect: E008 BOTH:1 Type expected i8, got int
 -- expect: E010 BOTH:1 Literal overflow in i8
--- What a constant may not be (lang.md 2 and 5): named like a type, of a
--- rec type, an overflow or a division by zero in its value, a cycle through
+-- What a constant may not be (lang.md 2 and 5): named like a type, of an
+-- opt type, an overflow or a division by zero in its value, a cycle through
 -- another constant, a call, a global or a function's result in its value, a
 -- constant in a type position, a constant assigned to, a negative count,
 -- and operands of two types, which is that error alone, the fold of the
 -- two in either type being no value: but for an overflow in an operand,
 -- which is one.
 type Item = rec id int, w float;
-const BAD Item = Item { 1, 2 };
+const BAD opt int = None;
 const OVER i8 = 100 + 100;
 const ZERO int = 1 / (2 - 2);
 const A int = B;

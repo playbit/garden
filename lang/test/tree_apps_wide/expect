@@ -1,0 +1,8 @@
+$ check
+= 1
+E004 x.APP:0 Limit its app entry is more than 4294967295 bytes, past the 1048576 a value of the store holds
+$ apps
+= 1
+E004 x.APP:0 Limit its app entry is more than 4294967295 bytes, past the 1048576 a value of the store holds
+$ fmt
+= 0

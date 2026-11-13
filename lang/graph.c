@@ -2,7 +2,9 @@
  * docs/store.md, "The source graph"), over the tree of lib/kvt.c.
  *
  * Root 0 of the store is a tree of objects, each named by the SHA-256 of
- * its value, and of refs; root 1 is a plain map of sessions. An object is
+ * its value, and of refs; root 1 is a plain map of sessions, and of the
+ * app index of each ref (lang/index.c), which a ref's advance writes right
+ * after the transaction of root 0 that moved it. An object is
  * hashed when it is read and refused when it is not its key's or not
  * exactly one of the layouts.
  *
@@ -127,8 +129,7 @@ static int def_word(const uint8_t* s, uint32_t len) {
     return 1;
 }
 
-/* A session's or a ref's name: 1 to 64 bytes of a-z, 0-9 and "-". */
-static int handle_word(const char* s) {
+int graph_handle_word(const char* s) {
     size_t len = strlen(s);
     if (len == 0 || len > GRAPH_NAME_MAX) {
         return 0;
@@ -454,7 +455,9 @@ uint64_t graph_replica_id(struct graph* g) {
     return info.meta.replica_id;
 }
 
-uint32_t graph_ref_key(uint8_t* key, uint64_t replica, const char* name) {
+/* The key of the replica's ref of the name into key, REF_KEY_MAX bytes:
+ * its length. */
+static uint32_t ref_key(uint8_t* key, uint64_t replica, const char* name) {
     uint32_t len = (uint32_t)strlen(name);
     key[0] = KEY_REF;
     for (uint32_t i = 0; i < 8; i++) {
@@ -469,7 +472,7 @@ uint32_t graph_ref_key(uint8_t* key, uint64_t replica, const char* name) {
 int graph_ref_get(struct graph* g, int64_t txn, const char* name, uint8_t hash[32]) {
     uint8_t          key[REF_KEY_MAX];
     struct kvt_entry e;
-    uint32_t         len = graph_ref_key(key, graph_replica_id(g), name);
+    uint32_t         len = ref_key(key, graph_replica_id(g), name);
     if (kvt_get(&g->t, txn, key, len, &e) < 0) {
         return 0;
     }
@@ -478,6 +481,16 @@ int graph_ref_get(struct graph* g, int64_t txn, const char* name, uint8_t hash[3
         return -1;
     }
     memcpy(hash, e.value, 32);
+    return 1;
+}
+
+int graph_ref_move(struct graph* g, int64_t w, const char* ref, const uint8_t commit[32]) {
+    uint8_t  key[REF_KEY_MAX];
+    uint32_t len = ref_key(key, graph_replica_id(g), ref);
+    if (kvt_put(&g->t, w, key, len, commit, 32) < 0) {
+        fprintf(stderr, "lang: the store refused the ref %s\n", ref);
+        return 0;
+    }
     return 1;
 }
 
@@ -504,7 +517,7 @@ static int session_parse(const uint8_t* b, uint32_t len, const char* name, struc
         && b[104] <= GRAPH_NAME_MAX && len == SESSION_HEAD + b[104])
     {
         memcpy(s->ref, b + SESSION_HEAD, b[104]);
-        if (handle_word(s->ref)) {
+        if (graph_handle_word(s->ref)) {
             snprintf(s->name, sizeof s->name, "%s", name);
             memcpy(s->base, b + 8, 32);
             memcpy(s->root, b + 40, 32);
@@ -527,7 +540,7 @@ static uint32_t session_key(uint8_t* key, const char* name) {
 int graph_session_get(struct graph* g, const char* name, struct session* s) {
     uint8_t        key[SESSION_KEY_MAX];
     const uint8_t* v = NULL;
-    if (!handle_word(name)) {
+    if (!graph_handle_word(name)) {
         return 0;
     }
     int64_t len = kv_get(g->s, g->r1, key, session_key(key, name), &v);
@@ -584,7 +597,7 @@ static int64_t sessions_each(struct graph* g, void (*fn)(const struct session*))
         }
         memcpy(name, c.key + 1, c.key_len - 1);
         name[c.key_len - 1] = 0;
-        if (!handle_word(name) || !session_parse(c.value, c.value_len, name, &s)) {
+        if (!graph_handle_word(name) || !session_parse(c.value, c.value_len, name, &s)) {
             fprintf(stderr, "lang: the store holds a session entry that is not one\n");
             return -1;
         }
@@ -615,7 +628,7 @@ int graph_where_get(struct graph* g, const char* name, struct where* w) {
             memcpy(w->root, w->s.root, 32);
             return 1;
         }
-        int r = handle_word(name) ? graph_ref_get(g, g->r0, name, w->commit) : 0;
+        int r = graph_handle_word(name) ? graph_ref_get(g, g->r0, name, w->commit) : 0;
         if (r < 0) {
             return 0;
         }
@@ -1458,7 +1471,8 @@ size_t graph_work_bytes(void) {
     size_t round = (sizeof(struct checker) + passes + 15) & ~(size_t)15;
     size_t model = (sizeof(struct graph_model) + 15) & ~(size_t)15;
     size_t object = (GRAPH_OBJECT_MAX + 1 + 15) & ~(size_t)15;
-    return run_unit_bytes() + round + 2 * model + 2 * object;
+    size_t apps = (sizeof(struct apps) + 15) & ~(size_t)15;
+    return run_unit_bytes() + round + 2 * model + 2 * object + apps;
 }
 
 void graph_attach(struct graph* g, struct kv* s, char* work, uint64_t now_ms) {
@@ -1482,6 +1496,7 @@ void graph_attach(struct graph* g, struct kv* s, char* work, uint64_t now_ms) {
     g->text = (struct graph_model*)(void*)((char*)g->m + model);
     g->def = (uint8_t*)g->text + model;
     g->obj = g->def + object;
+    g->apps = (struct apps*)(void*)(g->obj + object); /* after the rest, outside the passes */
 }
 
 int graph_make(struct graph* g, const uint8_t hash_key[32], uint64_t replica_id) {
@@ -1587,7 +1602,7 @@ static int empty_root(struct graph* g, uint8_t root[32]) {
 static int session_free(struct graph* g, const char* ref, const char* session) {
     struct session s;
     uint8_t        hash[32];
-    if (!handle_word(ref) || !handle_word(session) || graph_unhex(session, hash)
+    if (!graph_handle_word(ref) || !graph_handle_word(session) || graph_unhex(session, hash)
         || graph_unhex(ref, hash))
     {
         fprintf(
@@ -2201,11 +2216,16 @@ static int commit(struct graph* g, const char* session, const char* message, con
     }
     memcpy(parents, s.base, 32);
     memcpy(parents + 32 * has_base, s.other, 32);
+    /* the ref moved on from the session's base: the commit is written
+     * beside it and merged into it, the session its merge session if the
+     * merge is not clean, and the merge folds the apps of what it moves
+     * the ref to; otherwise the check folds them, for the ref's index */
+    int moved = memcmp(head, s.base, 32) != 0;
     int status = graph_tree_read(g, s.root, 0);
     if (status != 0) {
         return status;
     }
-    if ((status = run_tree(g->ck, g->passes, NULL)) != 0) {
+    if ((status = run_tree(g->ck, g->passes, NULL, moved ? NULL : g->apps)) != 0) {
         return status;
     }
     int64_t w = kvt_begin_write(&g->t, 0, g->now_ms);
@@ -2213,15 +2233,9 @@ static int commit(struct graph* g, const char* session, const char* message, con
         fprintf(stderr, "lang: the store has no writer (%lld)\n", (long long)w);
         return 2;
     }
-    /* the ref moved on from the session's base: the commit is written
-     * beside it and merged into it, the session its merge session if the
-     * merge is not clean */
-    int      moved = memcmp(head, s.base, 32) != 0;
     uint32_t count = (uint32_t)has_base + (uint32_t)merging;
-    uint8_t  key[REF_KEY_MAX];
-    uint32_t key_len = graph_ref_key(key, graph_replica_id(g), s.ref);
     if (!graph_commit_put(g, s.root, parents, count, g->t.w.clock, author, message, hash)
-        || (!moved && kvt_put(&g->t, w, key, key_len, hash, 32) < 0) || kvt_commit(&g->t, w) < 0)
+        || (!moved && !graph_ref_move(g, w, s.ref, hash)) || kvt_commit(&g->t, w) < 0)
     {
         kvt_abort(&g->t, w);
         fputs("lang: the store refused the commit\n", stderr);
@@ -2235,6 +2249,9 @@ static int commit(struct graph* g, const char* session, const char* message, con
             return 2;
         }
         return graph_merge_into(g, s.ref, head, hash, 1, &s, 0);
+    }
+    if (!graph_index_put(g, s.ref, hash, g->apps)) {
+        return 2;
     }
     memcpy(s.base, hash, 32);
     memset(s.other, 0, 32);
@@ -2255,7 +2272,7 @@ int graph_merge(struct graph* g, const char* ref, const char* where, const char*
     if (!graph_begin(g)) {
         return graph_end(g, 2);
     }
-    if (!handle_word(ref) || graph_unhex(ref, hash)) {
+    if (!graph_handle_word(ref) || graph_unhex(ref, hash)) {
         fprintf(stderr, "lang: %s is no ref's name\n", ref);
         return graph_end(g, 2);
     }
@@ -2385,7 +2402,7 @@ int graph_check(struct graph* g, const char* where) {
     struct where w;
     int          status = graph_begin(g) ? where_tree(g, where, 0, &w) : 2;
     if (status == 0) {
-        status = run_tree(g->ck, g->passes, stdout);
+        status = run_tree(g->ck, g->passes, stdout, NULL);
     }
     return graph_end(g, status);
 }

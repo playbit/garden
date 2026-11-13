@@ -1,6 +1,6 @@
 # Implementing the source graph and boot by hash
 
-Status: plan; S1, S2, S3, L1, L2, L3 and L4 are built, L5 and the G
+Status: plan; S1, S2, S3, L1, L2, L3, L4 and L5 are built, the G
 steps are not. The design is [docs/source.md](source.md); this file is
 the order it gets built in and where each step stands. A step is one pull request. A step
 that changes `cell/sys.h`, `sv` or a stored format settles its shapes
@@ -19,7 +19,7 @@ land and goes with the last step, G4.
 | L2 | the two hashes | L1 | done |
 | L3 | the graph on the Mac | L2 | done |
 | L4 | merge | L3 | done |
-| L5 | programs as values and the app index | L3 | not started |
+| L5 | programs as values and the app index | L3 | done |
 | G1 | the source cell | L3, S1 | not started |
 | G2 | building through the host | G1, S2 | not started |
 | G3 | the loop, end to end | G2, S3, L4, L5 | not started |
@@ -281,33 +281,41 @@ clean merge of a tree of 2,000 definitions is its check and 2.6 ms at
 
 ### L5 Programs as values and the app index
 
-docs/source.md 11 is the design. On the Mac alone, as L3 and L4 are;
-G3 brings it to an instance.
+Built on the Mac (docs/source.md 11; docs/lang.md 2 states the
+language's part, and the index's bytes are docs/store.md's, "The source
+graph"); G3 brings it to an instance. Named types, `type Msg = arr
+byte;`, whose values fit across the name at the top only and which the
+code sees as their structure; `scene.Msg` in `src/scene.g`, which
+`tests.clicker` names, its image the same bytes. `prog T` and `prog f`
+(`lang/call.c`): `T` read from the endpoint calls of what `f` reaches
+before any body is checked, `arr byte` for none, a function a `prog`
+names a program of the tree's check, and `prog f` in a program refused
+with `E036` until spawn of a `prog` and `start`. Constants of a record
+whose fields are scalars, `bound n byte` and `prog T`, laid out by the
+front end (`lang/layout.c`) and held to the C compiler's layout by
+static assertions; `App` in `src/prelude.g` and `tests.clicker.APP`.
+The app index (`lang/apps.c`, `lang/index.c`): folded after step 1 of
+the tree's check of every advance of a ref and written right after the
+ref moves, rebuilt by the scan where its header does not name the head;
+`apps` as an operation, `lang apps` of a directory. `_build/graphtest`
+puts apps into its random trees and compares the index with the scan
+after every commit, fast-forward and merge; `lang/test.sh`, on `src/`
+through a graph, lists `tests.clicker.APP` alone with `lang hash`'s
+hash of its `main`, the hash alone changed by an edit of that function
+and the line and not the hash by one of its about. The numbers
+are in docs/measurements/l5-app-index.md: at `-O2` the index costs a
+commit of one definition 4.4 ms on a tree of 1,000 apps, 3 per cent,
+and nothing the rounds resolve on `src/`, and `apps` from the index
+takes 4.1 ms with a thousand.
 
-- **Builds:** `prog f` of a function in the compiler, the program's
-  hash as a constant of the type `prog T`, with `T` the program's boot
-  endpoint type; a `prog` making its function a root that the
-  namespace's check holds to the whole-program checks. `scene.Msg`,
-  and `tests.clicker` naming it in place of `endpoint arr byte`. `App`
-  in the root namespace and a constant of it for `tests.clicker`. The
-  app index in `lang/graph.c`, written with every advance of a ref and
-  rebuilt by a scan where it is missing; `apps` as an operation and a
-  command of `lang`.
-- **Observable:** in `lang/test.sh`: an `App` that names a program of
-  another endpoint type refused with the type diagnostic; a `prog`'s
-  value equal to `lang hash` of its function. In the model test: the
-  index equal to the scan after every commit and merge. On `src/`:
-  `tests.clicker`'s function edited changes the hash in its entry and
-  nothing else, its description edited changes the entry and not the
-  program's hash, `tests.hello` is in no list. `tests.clicker` prints its
-  transcript and its frames hash as before.
-- **Measured:** a commit of one definition with the index against one
-  without, on `src/` and on a tree of 1,000 apps; `apps` for both.
-- **The note settles:** `T` for a program that names no `endpoint`;
-  what `scene.Msg` is under its name; `App`'s fields and their types;
-  the index's key and value bytes, into docs/store.md with the graph's;
-  whether an entry carries the code hash of its `App`; how a hash that
-  arrived as data is written as a `prog T`.
+- **The note settled** (PR 145): `T` `arr byte` for a program that
+  names no `endpoint`; `scene.Msg` as a named type with Go's rule over
+  a record of one field; `App`'s three fixed-size fields; constants of
+  a record, folded and refused in a program until one reads them; the
+  index's header for each ref, the full name hashed in the key, and the
+  schema in each entry, which `make` holds `lang`'s reader to;
+  `decode` for a hash that arrived as data: docs/source.md 11,
+  docs/store.md, decisions 43 to 47.
 
 ## Where they meet
 

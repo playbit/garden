@@ -35,6 +35,8 @@
  *   tok_local for every name that is a local's, the position of its
  *             binding among the bindings in scope there, from 1: what
  *             the code hash writes where the name stood (lang/hash.c).
+ * and it marks each function a prog names (struct def, named): a program
+ * of its own, whatever its name (docs/source.md 6).
  *
  * The program is its roots and what they reach, in the order reached:
  * breadth first, each definition's references in the order written. A
@@ -119,8 +121,10 @@ void program_add(struct checker* ck, uint32_t d) {
     }
     def->in_prog = 1;
     /* How many definitions of the program so far have this bare name: the
-     * emitted C names the second "2_name" (lang/emit.c). */
-    uint32_t* slot = bare_slot(ck, def->tok);
+     * emitted C names the second "2_name" (lang/emit.c). Decision: not a
+     * named type, which the C writes as its structure and never by a name,
+     * so that naming a type changes no other definition's C name. */
+    uint32_t* slot = type_def_named(ck, d) ? NULL : bare_slot(ck, def->tok);
     if (slot != NULL) {
         def->same = *slot != 0 ? ck->defs[*slot].same + 1 : 0;
         *slot = d;
@@ -369,13 +373,10 @@ static int tok_word(const struct resolver* rs, uint32_t tok, const char* word) {
     return length(rs, tok) == strlen(word) && memcmp(text(rs, tok), word, strlen(word)) == 0;
 }
 
-/* Whether the call's head is a builtin that reads a type from its
- * arguments, as the checker's type_from_exprs does (lang/call.c): channel,
- * endpoint, decode, load and the empty values vec, fix and bound; the
- * name of one that is no local and no definition. 0 for no, 1 when the
- * type is the first argument, 2 when a count stands before it (fix n T,
- * bound n T). */
-static int types_follow(struct resolver* rs, uint32_t head) {
+/* The builtin a call's head names, index plus one as sys_lookup gives it:
+ * the name of one that is no local and no definition; 0 for any other
+ * head. */
+static uint32_t builtin_at(struct resolver* rs, uint32_t head) {
     const struct node* h = at(rs, head);
     if (h->kind != N_NAME || h->a != 0 || rs->u->toks[h->tok].kind != T_LOWER
         || rs->u->toks[h->tok].full || is_local(rs, text(rs, h->tok), length(rs, h->tok))
@@ -383,7 +384,15 @@ static int types_follow(struct resolver* rs, uint32_t head) {
     {
         return 0;
     }
-    uint32_t s = sys_lookup(text(rs, h->tok), length(rs, h->tok));
+    return sys_lookup(text(rs, h->tok), length(rs, h->tok));
+}
+
+/* Whether the builtin s, which a call's head names (builtin_at), reads a
+ * type from its arguments, as the checker's type_from_exprs does
+ * (lang/call.c): channel, endpoint, decode, load and the empty values vec,
+ * fix and bound. 0 for no, 1 when the type is the first argument, 2 when a
+ * count stands before it (fix n T, bound n T). */
+static int types_follow(struct resolver* rs, uint32_t s, uint32_t head) {
     if (s == 0) {
         return 0;
     }
@@ -395,7 +404,7 @@ static int types_follow(struct resolver* rs, uint32_t head) {
         case SB_FRAMES:
         case SB_INPUTS:
         case SB_LOAD:        return 1;
-        case SB_EMPTY:       return tok_word(rs, h->tok, "vec") ? 1 : 2;
+        case SB_EMPTY:       return tok_word(rs, at(rs, head)->tok, "vec") ? 1 : 2;
         default:             return 0;
     }
 }
@@ -409,7 +418,7 @@ static void walk(struct resolver* rs, uint32_t n);
  * is a local and a constant again ("load int cap OFF"). */
 static uint32_t type_run(struct resolver* rs, uint32_t a) {
     static const char* const cons[] = {
-        "arr", "vec", "view", "ref", "link", "opt", "wchan", "rchan", "packed", "task",
+        "arr", "vec", "view", "ref", "link", "opt", "wchan", "rchan", "packed", "task", "prog",
     };
     /* Bound: every turn consumes an argument or returns. */
     while (a != 0 && at(rs, a)->kind == N_NAME) {
@@ -448,6 +457,22 @@ static uint32_t type_run(struct resolver* rs, uint32_t a) {
 static void walk_list(struct resolver* rs, uint32_t n) {
     for (; n != 0; n = at(rs, n)->next) {
         walk(rs, n);
+    }
+}
+
+/* prog f, its argument walked as the name it is, by the rule a call's head
+ * is: a function f names is marked, since it is a program the tree's check
+ * holds to what a build refuses (lang/run.c run_tree). What is no
+ * function is the checker's to refuse (lang/call.c check_prog). */
+static void prog_named(struct resolver* rs, uint32_t args) {
+    if (args == 0 || at(rs, args)->next != 0 || at(rs, args)->kind != N_NAME
+        || rs->u->tok_local[at(rs, args)->tok] != 0)
+    {
+        return;
+    }
+    uint32_t d = rs->u->tok_def[at(rs, args)->tok];
+    if (d != 0 && d != UINT32_MAX && rs->ck->defs[d].kind == D_FN) {
+        rs->ck->defs[d].named = 1;
     }
 }
 
@@ -558,7 +583,8 @@ static void walk(struct resolver* rs, uint32_t n) {
             }
             break;
         case N_CALL: {
-            int      types = types_follow(rs, e->a);
+            uint32_t s = builtin_at(rs, e->a);
+            int      types = types_follow(rs, s, e->a);
             uint32_t a = e->b;
             walk(rs, e->a);
             if (types == 2 && a != 0) {
@@ -574,6 +600,9 @@ static void walk(struct resolver* rs, uint32_t n) {
                 } else {
                     walk(rs, a);
                 }
+            }
+            if (s != 0 && sys_at(s)->special == SB_PROG) {
+                prog_named(rs, e->b);
             }
             break;
         }
@@ -694,6 +723,10 @@ static void resolve_def(struct checker* ck, uint32_t d, int report) {
             const struct node* body = at(&rs, n->a);
             if (body->kind == N_REC) {
                 walk_list(&rs, body->a);
+                break;
+            }
+            if (body->kind != N_ENUM) {
+                walk(&rs, n->a); /* a named type's structure */
                 break;
             }
             for (uint32_t v = body->a; v != 0; v = at(&rs, v)->next) {

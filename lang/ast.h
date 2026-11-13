@@ -28,7 +28,7 @@ enum node_kind {
     /* The definitions. Every definition keeps the comments that precede it,
      * and those inside it, in d (lang.md 2, "Lexical"). */
     N_COMMENT, /* tok = the comment */
-    N_TYPE,    /* tok = name, a = N_REC or N_ENUM, d = comments */
+    N_TYPE,    /* tok = name, a = N_REC, N_ENUM or a type (a named type), d = comments */
     N_FN,      /* tok = name, a = params (N_PARAM), b = result types, c = body or
                   0 for a declaration, d = comments, flags & NF_RAW */
     N_GLOBAL,  /* tok = name, a = type, b = initializer or 0, c = attributes

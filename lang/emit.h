@@ -41,6 +41,7 @@
 #define E_PERSISTENT 30 /* Persistent: a root a spawned cell reaches (A8g) */
 #define E_RAW        31 /* Raw: raw fn, asm, at, align, section (A9) */
 #define E_UNDEFINED  32 /* Undefined: a function declared without a body is called */
+#define E_PROG       36 /* Prog: prog f (until A8g and G4) or a constant of a rec in a program */
 
 /* ---- the scope ----------------------------------------------------------- */
 
@@ -139,6 +140,7 @@ struct emitter {
     uint8_t  checkfn[TYPES_MAX]; /* its g_check function */
     uint8_t  fitsfn[TYPES_MAX];  /* its g_fits function (lang/croot.c) */
     uint8_t  cap_drop;           /* g_cap_drop was emitted */
+    uint8_t  prog_decl;          /* struct g_prog was emitted */
     uint8_t  rt_protos;          /* the runtime's drop prototypes were emitted */
     /* coroutines (lang/cco.c) */
     uint32_t co_root;              /* the root instance being emitted as a state machine, else 0 */

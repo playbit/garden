@@ -143,8 +143,9 @@ static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_
  * the largest variant at the variants' alignment, an opt of a value is a
  * byte tag and the value, an opt of a reference is the reference with 0
  * for None; a handle (cap, wchan, rchan, cell, task) is 8 bytes as cell/sys.h
- * defines one; a link is a 4-byte offset; a view is 16 bytes. A4 emits C
- * that matches, and the message descriptors below are offsets in it.
+ * defines one; a link is a 4-byte offset; a view is 16 bytes; a prog is a
+ * code hash, 32 bytes whatever it speaks. A4 emits C that matches, and the
+ * message descriptors below are offsets in it.
  * Decision: a vec, arr or bound element may not grow (a value grows only
  * on top of its stack), a rec or variant holds at most one growable part,
  * and a bound's element is fixed-size, since its capacity is inline.
@@ -201,6 +202,10 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
         case TY_LINK:
             tinfo_scalar(info, 4);
             info->has_link = 1;
+            break;
+        case TY_PROG: /* a program's code hash, laid out as a fix 32 byte is */
+            tinfo_scalar(info, 1);
+            info->size = 32;
             break;
         case TY_OPT:
             in = tinfo_get(st, ty_->a, depth + 1);
@@ -594,6 +599,14 @@ static void walk_defs(struct stacks* st) {
             case D_TYPE: {
                 uint32_t t = type_of_def(ck, d);
                 tinfo_get(st, t, 0);
+                if (type_def_named(ck, d)) {
+                    /* Decision: a named type's shape is said here, as a
+                     * rec's is; the message types in it are said where a
+                     * value of it is, as they are for its structure written
+                     * there, so that the table of messages, and the C, is
+                     * the structure's. */
+                    break;
+                }
                 const struct node* body = at(st, at(st, def->node)->a);
                 for (uint32_t v = body->a; v != 0; v = at(st, v)->next) {
                     uint32_t fields = body->kind == N_REC ? v : at(st, v)->a;

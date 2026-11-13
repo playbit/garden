@@ -1,0 +1,15 @@
+$ check
+= 0
+4 definitions, 2 programs
+$ hash app.starter
+= 0
+4174de5ac488b990c424f17aa8b81f4887e79b011041f1dd8c92df91ea3c4043 9ee9d39f074a2d7ac2d6fac814988b8860af0ffd40d0a3f2b520ee78293b94a9 app.starter
+$ hash app.worker
+= 0
+b4310b8bcb306343f47b06d2148124e14d0033e37a68cf37f500c2f726dce2c4 6520595079fff361fb8a79357f3708254dd0cb7a93b3090756da932b3a2a58e5 app.worker
+$ hash lib.worker
+= 0
+b4310b8bcb306343f47b06d2148124e14d0033e37a68cf37f500c2f726dce2c4 6520595079fff361fb8a79357f3708254dd0cb7a93b3090756da932b3a2a58e5 lib.worker
+$ full app.starter
+= 0
+fn starter = { let p = prog @app.worker; let q = prog @app.worker; let r = prog @app.main; };

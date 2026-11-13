@@ -6,8 +6,11 @@
  * expression of literals, other constants and the operators, folded here
  * with checked arithmetic, so that an overflow or a division by zero in it
  * is a compile error naming the constant rather than a fault at run time.
- * A constant has no storage and no address: the emitter writes the folded
- * value as a C literal where the name stands (lang/cexpr.c). The checker
+ * T may also be a rec whose fields are scalars, bound n byte and prog T,
+ * and e a construction of it, each field folded (docs/source.md 11: an
+ * App). A constant has no storage and no address: the emitter writes the
+ * folded value as a C literal where the name stands (lang/cexpr.c), and
+ * refuses a constant of a rec, which no program reads yet. The checker
  * types e as it types any expression (lang/expr.c), so a literal in it
  * takes the constant's type, and the fold reads the types it left on the
  * nodes. Decisions where lang.md leaves a rule open are marked "Decision:". */
@@ -72,6 +75,7 @@ static int fold(struct checker* ck, uint32_t n, struct cval* out);
 static int fold_literal(struct checker* ck, uint32_t n, uint32_t t, struct cval* out) {
     int      negative = 0;
     uint32_t inner = n;
+    t = type_scalar(ck, t); /* a value is folded as its scalar, a named one's too */
     /* Bound: a literal nests at most as deep as the parser allowed. */
     while (at(ck, inner)->kind == N_UNARY) {
         negative = !negative;
@@ -109,10 +113,10 @@ static int fold_name(struct checker* ck, uint32_t n, struct cval* out) {
         return 0; /* reported where it failed, or a string in a number */
     }
     memset(out, 0, sizeof *out);
-    out->type = def->type;
-    if (type_is_float(def->type)) {
+    out->type = type_scalar(ck, def->type);
+    if (type_is_float(out->type)) {
         memcpy(&out->f, &def->value, sizeof out->f);
-    } else if (type_is_unsigned(def->type)) {
+    } else if (type_is_unsigned(out->type)) {
         out->u = def->value;
     } else {
         memcpy(&out->i, &def->value, sizeof out->i);
@@ -313,13 +317,235 @@ static int fold(struct checker* ck, uint32_t n, struct cval* out) {
     }
 }
 
+/* A folded scalar's bits, as a constant of type t keeps them (struct
+ * def.value). */
+static uint64_t cval_bits(const struct checker* ck, uint32_t t, const struct cval* cv) {
+    uint64_t bits;
+    if (type_is_float(type_scalar(ck, t))) {
+        memcpy(&bits, &cv->f, sizeof bits);
+    } else if (type_is_unsigned(type_scalar(ck, t))) {
+        bits = cv->u;
+    } else {
+        memcpy(&bits, &cv->i, sizeof bits);
+    }
+    return bits;
+}
+
+/* ---- strings ------------------------------------------------------------ */
+
+/* Decision: the escapes are \n, \t, \r, \0, \" and \\, and no other. */
+int str_escape(char c) {
+    switch (c) {
+        case 'n':  return '\n';
+        case 't':  return '\t';
+        case 'r':  return '\r';
+        case '0':  return 0;
+        case '"':  return '"';
+        case '\\': return '\\';
+        default:   return -1;
+    }
+}
+
+uint32_t str_decode(const struct checker* ck, uint32_t n, uint8_t* out, uint32_t max) {
+    const struct tok* tk = &ck->u->toks[at(ck, n)->tok];
+    const char*       s = ck->u->src + tk->off + 1; /* inside the quotes */
+    uint32_t          len = tk->len - 2;
+    uint32_t          count = 0;
+    for (uint32_t i = 0; i < len; i++, count++) {
+        int c = (uint8_t)s[i];
+        if (s[i] == '\\') {
+            c = i + 1 < len ? str_escape(s[i + 1]) : -1;
+            if (c < 0) {
+                return UINT32_MAX;
+            }
+            i++;
+        }
+        if (count < max) {
+            out[count] = (uint8_t)c;
+        }
+    }
+    return count;
+}
+
+/* ---- constants of a rec --------------------------------------------------- */
+
+int const_field(const struct checker* ck, uint32_t t) {
+    const struct type* x = &ck->types[t];
+    if (is_scalar(type_scalar(ck, t))) {
+        return CF_SCALAR;
+    }
+    if (x->kind == TY_BOUND && type_scalar(ck, x->a) == TY_BYTE) {
+        return CF_BOUND;
+    }
+    return x->kind == TY_PROG ? CF_PROG : CF_NONE;
+}
+
+static uint32_t rec_fields(const struct checker* ck, uint32_t t) {
+    return at(ck, at(ck, ck->defs[ck->types[t].a].node)->a)->a;
+}
+
+/* The string literal a bound n byte field's value v is: v itself, or the
+ * literal of the string constant v names; 0 for anything else. */
+static uint32_t str_node(struct checker* ck, uint32_t v) {
+    if (at(ck, v)->kind == N_STR) {
+        return v;
+    }
+    uint32_t tok = at(ck, v)->tok;
+    uint32_t d =
+        at(ck, v)->kind == N_NAME && ck->u->toks[tok].kind == T_UPPER ? names_lookup(ck, tok) : 0;
+    if (d == 0 || ck->defs[d].kind != D_CONST || !is_str_type(ck, ck->defs[d].type)) {
+        return 0;
+    }
+    return (uint32_t)ck->defs[d].value;
+}
+
+/* Field f of a constant's construction, of type ft, whose value is v,
+ * folded into *out as checker.cfields keeps it; 0 when it is no constant,
+ * said, or failed where it was said. */
+static int fold_field(struct checker* ck, uint32_t f, uint32_t ft, uint32_t v, uint64_t* out) {
+    int         flen = tok_len(ck, at(ck, f)->tok);
+    const char* fname = tok_text(ck, at(ck, f)->tok);
+    if (ck->ntype[v] == TY_ERR) {
+        return 0; /* a constant or a prog that failed, said where it failed */
+    }
+    switch (const_field(ck, ft)) {
+        case CF_SCALAR: {
+            struct cval cv;
+            if (!fold(ck, v, &cv)) {
+                return 0;
+            }
+            *out = cval_bits(ck, ft, &cv);
+            return 1;
+        }
+        case CF_BOUND: {
+            uint32_t s = str_node(ck, v);
+            uint32_t len = s != 0 ? str_decode(ck, s, NULL, 0) : 0;
+            if (s == 0) {
+                check_error(
+                    ck,
+                    10,
+                    "Literal",
+                    "field %.*s is a string literal or a string constant",
+                    flen,
+                    fname);
+            } else if (len == UINT32_MAX) {
+                check_error(ck, 10, "Literal", "field %.*s holds an unknown escape", flen, fname);
+            } else if (len > ck->types[ft].b) {
+                check_error(
+                    ck,
+                    10,
+                    "Literal",
+                    "field %.*s holds at most %u bytes, got %u",
+                    flen,
+                    fname,
+                    ck->types[ft].b,
+                    len);
+            } else {
+                *out = s;
+                return 1;
+            }
+            return 0;
+        }
+        case CF_PROG: {
+            uint32_t b = at(ck, v)->kind == N_CALL ? builtin_of(ck, v) : 0;
+            if (b == 0 || sys_at(b)->special != SB_PROG) {
+                check_error(ck, 10, "Literal", "field %.*s is a prog f", flen, fname);
+                return 0;
+            }
+            *out = ck->ninst[v];
+            return 1;
+        }
+        default: return 0; /* refused with the rec's fields */
+    }
+}
+
+/* A constant of a rec (docs/source.md 11): each field of the rec a scalar,
+ * a bound n byte or a prog T, and the value a construction of it, checked
+ * as any construction is but that a bound n byte field takes a string
+ * (X_CONST, lang/call.c check_cons); then each field folded, a scalar as a
+ * scalar constant's value, a string of at most n bytes, a prog f.
+ * Decision: the folded fields are kept in the checker's table, in field
+ * order from def.value, so that the hasher and the layout (lang/hash.c,
+ * lang/layout.c) read the value with nothing folded again and nothing
+ * allocated: a scalar's bits as def.value keeps a scalar constant's, a
+ * bound's string literal (N_STR, its own or a string constant's) and 0 for
+ * the empty bound, a prog's instance of the program's root function and 0
+ * for the zero prog; a field the construction leaves out is 0, its type's
+ * zero. A nested rec, a fix, an enum and every other field wait for a
+ * constant that needs one. */
+static void check_const_rec(struct checker* ck, uint32_t d, uint32_t t) {
+    struct def*        def = &ck->defs[d];
+    const struct node* c = at(ck, def->node);
+    const struct node* e = at(ck, c->b);
+    char               buf[TYPE_STR_MAX];
+    char               rec[TYPE_STR_MAX];
+    struct place       pl;
+    uint32_t           nf = 0;
+    for (uint32_t p = rec_fields(ck, t); p != 0; p = at(ck, p)->next, nf++) {
+        uint32_t ft = field_type(ck, p);
+        if (ft == TY_ERR) {
+            return; /* said at the rec */
+        }
+        if (const_field(ck, ft) == CF_NONE) {
+            check_error(
+                ck,
+                8,
+                "Type",
+                "a constant of %s: field %.*s is %s, which waits for a constant that needs one",
+                type_str(ck, t, rec),
+                tok_len(ck, at(ck, p)->tok),
+                tok_text(ck, at(ck, p)->tok),
+                type_str(ck, ft, buf));
+            return;
+        }
+    }
+    uint32_t errors = ck->errors;
+    uint32_t v = check_expr(ck, c->b, t, e->kind == N_CONS ? X_CONST : 0, &pl);
+    if (v == TY_ERR || ck->errors != errors) {
+        return;
+    }
+    if (!type_fits(ck, v, t, 0)) {
+        type_error(ck, t, v);
+        return;
+    }
+    if (e->kind != N_CONS) {
+        check_error(ck, 10, "Literal", "a constant of a rec is a construction of it");
+        return;
+    }
+    if (nf > CFIELDS_MAX - ck->cfield_count) {
+        check_error(ck, 4, "Limit", "more than %u fields in the constants of records", CFIELDS_MAX);
+        return;
+    }
+    uint64_t* fields = &ck->cfields[ck->cfield_count];
+    memset(fields, 0, sizeof fields[0] * nf);
+    /* Bound: the construction's fields, which check_cons matched to the
+     * rec's, named or each in its place. */
+    uint32_t place = 0;
+    for (uint32_t a = e->a; a != 0; a = at(ck, a)->next, place++) {
+        uint32_t named = at(ck, a)->kind == N_NAMED;
+        uint32_t i = 0;
+        uint32_t f = rec_fields(ck, t);
+        while (named ? !tok_eq(ck, at(ck, f)->tok, at(ck, a)->tok) : i != place) {
+            f = at(ck, f)->next;
+            i++;
+        }
+        if (!fold_field(ck, f, field_type(ck, f), named ? at(ck, a)->a : a, &fields[i])) {
+            return;
+        }
+    }
+    def->value = ck->cfield_count;
+    ck->cfield_count += nf;
+    def->type = t;
+}
+
 /* ---- the definition ----------------------------------------------------- */
 
 /* The constant's type, then its value typed against it as any expression
  * is and folded. Decision: the type is a scalar, so that the value is a C
  * literal, or arr byte, a named string literal, whose value is the literal
- * itself and whose every use is that literal; a constant of a rec, an
- * enum or anything else waits for a program that wants one. */
+ * itself and whose every use is that literal, or a rec of those a
+ * constant's field may be (check_const_rec); a constant of an enum or
+ * anything else waits for a program that wants one. */
 void check_const(struct checker* ck, uint32_t d) {
     struct def*        def = &ck->defs[d];
     const struct node* c = at(ck, def->node);
@@ -330,9 +556,17 @@ void check_const(struct checker* ck, uint32_t d) {
         return;
     }
     ck->stmt = 1;
-    if (!is_scalar(t) && !is_str_type(ck, t)) {
+    if (ck->types[t].kind == TY_REC) {
+        check_const_rec(ck, d, t);
+        return;
+    }
+    if (!is_scalar(type_scalar(ck, t)) && !is_str_type(ck, t)) {
         check_error(
-            ck, 8, "Type", "a constant is a scalar or an arr byte, not %s", type_str(ck, t, buf));
+            ck,
+            8,
+            "Type",
+            "a constant is a scalar, an arr byte or a rec, not %s",
+            type_str(ck, t, buf));
         return;
     }
     struct place pl;
@@ -357,13 +591,7 @@ void check_const(struct checker* ck, uint32_t d) {
     if (!fold(ck, c->b, &cv)) {
         return;
     }
-    if (type_is_float(t)) {
-        memcpy(&def->value, &cv.f, sizeof def->value);
-    } else if (type_is_unsigned(t)) {
-        def->value = cv.u;
-    } else {
-        memcpy(&def->value, &cv.i, sizeof def->value);
-    }
+    def->value = cval_bits(ck, t, &cv);
     def->type = t;
 }
 
@@ -419,10 +647,10 @@ uint32_t const_count(struct checker* ck, uint32_t n, uint64_t max) {
             if (t == TY_ERR) {
                 return 0; /* reported where it failed */
             }
-            if (type_is_integer(t)) {
+            if (type_is_integer(type_scalar(ck, t))) {
                 int64_t i;
                 memcpy(&i, &ck->defs[d].value, sizeof i);
-                ok = type_is_unsigned(t) || i >= 0;
+                ok = type_is_unsigned(type_scalar(ck, t)) || i >= 0;
                 v = ck->defs[d].value;
             }
         }
@@ -479,7 +707,8 @@ static int has_zero(struct checker* ck, uint32_t t, uint32_t depth) {
         case TY_OPT:
         case TY_ARR:
         case TY_BOUND:
-        case TY_VEC:    return 1;
+        case TY_VEC:
+        case TY_PROG:   return 1;
         case TY_FIX:
         case TY_PACKED: return has_zero(ck, ty->a, depth + 1);
         case TY_REC:

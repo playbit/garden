@@ -12,7 +12,7 @@
 -- are constants under the header's names, the messages are recs whose
 -- layout is the C structs', built by naming the fields that matter (the
 -- rest are zero, as the C memsets them), sent as their bytes on the boot
--- channel (endpoint arr byte, encode, send, and sendraw where a
+-- channel (endpoint scene.Msg, encode, send, and sendraw where a
 -- capability goes with the message) and received as bytes that decode
 -- verifies per kind after the leading word is read; the ring of node
 -- records is a Memory object written with store at the ring's head.
@@ -23,11 +23,14 @@
 -- run: ... one line per pointer and key message of tests/clicker.input
 -- run: clicker: 14 pointer messages, 2 key messages; on: 16
 
+-- What a list of apps shows of this program, and the program.
+const APP App = App { name = "Clicker", about = "Twelve rects that turn on and off at a click", main = prog main };
+
 fn main = {
   let ring = try memcreate RING_SIZE;
   let bytes = try map ring;
   store bytes 0 Ring { magic = RING_MAGIC, size = u32 RING_SIZE };
-  let out, inbox = endpoint arr byte;
+  let out, inbox = endpoint scene.Msg;
   try sendraw out (encode Up { kind = KIND_RING, tag = 1 }) (Some ring);
   try send out (encode Up { kind = KIND_INFO });
   let reply = try recv inbox;
@@ -298,7 +301,7 @@ type Resource = rec
 -- for code points 32 to 126 in a row, a glyph of 5 x 9 drawn in each one
 -- pixel in from the left and three down, RGBA8 premultiplied white; the
 -- hash of the atlas is the name text nodes use.
-fn sendfont ch wchan arr byte -> fix 32 byte = {
+fn sendfont ch wchan scene.Msg -> fix 32 byte = {
   let obj = try memcreate 49152;
   let px = try map obj;
   for i in 0..48640 { px[i] = 0; };

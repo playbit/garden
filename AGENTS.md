@@ -964,8 +964,8 @@ anywhere: no packages, no init system, no shell inside the image.
   with the host clang and runs `lang/test.sh`, whose programs in
   `lang/test/`, texts and small source trees, and the examples in
   `docs/lang.md` say what `lang fmt`, `lang full`, `lang check`, `lang
-  build`, `lang hash`, `lang list`, `lang show` and `lang find` must
-  do, the C of every clean program
+  build`, `lang hash`, `lang list`, `lang show`, `lang find` and `lang
+  apps` must do, the C of every clean program
   compiled with the cell flags; a compiler that fails them builds no app.
   Each of those programs is then linked with the runtime as an app is,
   `_build/lang-link.ok`, a target of its own that a change of the
@@ -978,8 +978,9 @@ anywhere: no packages, no init system, no shell inside the image.
   the same root; either failing fails the build. `lang graph <store>
   <operation>` holds a tree in a graph in a file (docs/lang.md 2, "The
   source graph"): `open`, `put`, `replace`, `delete`, `move`, `place`,
-  `import`, `commit`, `merge`, `conflicts`, `export` and the reading
-  operations, `src/` staying the source; a merge that leaves a merge
+  `import`, `commit`, `merge`, `conflicts`, `export`, `apps` (the apps
+  at a ref's head, from an index every advance of the ref writes) and
+  the reading operations, `src/` staying the source; a merge that leaves a merge
   session to resolve ends with status 3.
   The language's source is a tree, `src/` (docs/lang.md 2, "Namespaces
   and files"): a file is a namespace, so `src/tests/clicker.g` holds every
@@ -1025,11 +1026,15 @@ anywhere: no packages, no init system, no shell inside the image.
   gone; a
   program's hash is its root function's code hash, `lang hash src
   tests.hello.main`, and `-` stands for the code hash of a function that
-  is a template. A text, `lang check file.g`,
+  is a template. `lang apps src` prints the apps of a tree: each
+  constant of `App`, its program's hash, its name and its about. A
+  text, `lang check file.g`,
   is definitions put into the root namespace beside the prelude: the
   compiler's tests are texts.
   An app written in the language is a namespace with a `main`,
-  `src/apps/<name>.g`: the program `apps.<name>.main`, built
+  `src/apps/<name>.g`, and a constant of `App`, the record in
+  `src/prelude.g`, that names `prog main`, which puts it in a list of
+  apps (`tests.clicker.APP`): the program `apps.<name>.main`, built
   through `_build/obj/apps/<name>.g.c` and linked as a C app is, to
   `_build/apps/<name>.g.bin`; a test is the same under `tests`, from
   `src/tests/<name>.g` to `_build/tests/<name>.g.bin`, and every

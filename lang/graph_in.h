@@ -15,10 +15,11 @@
 
 #include "lang/graph.h"
 
-/* The first byte of a user key: an object and a ref in root 0, a session
- * and a conflict in root 1. */
+/* The first byte of a user key: an object and a ref in root 0, a session,
+ * a conflict and an app index in root 1. */
 #define KEY_OBJECT   0x6Fu /* o */
 #define KEY_REF      0x72u /* r */
+#define KEY_APPS     0x61u /* a, in root 1: a ref's app index, its header and its entries */
 #define KEY_CONFLICT 0x63u /* c, in root 1: a merge session's conflict */
 #define KEY_SESSION  0x73u /* s */
 /* The tags of a namespace object's entries and children. */
@@ -59,6 +60,8 @@ static inline void put64(uint8_t* b, uint64_t v) {
     put32(b + 4, (uint32_t)(v >> 32));
 }
 
+/* A session's or a ref's name: 1 to 64 bytes of a-z, 0-9 and "-". */
+int graph_handle_word(const char* s);
 /* A hash as 64 lowercase hexadecimal digits. */
 void graph_hex(const uint8_t h[32], char out[65]);
 /* 64 lowercase hexadecimal digits and nothing else: 1 and the hash. */
@@ -160,12 +163,13 @@ int graph_commit_put(
 
 /* This Garden's replica id, which its refs' keys carry. */
 uint64_t graph_replica_id(struct graph* g);
-/* The key of the replica's ref of the name into key, REF_KEY_MAX bytes:
- * its length. */
-uint32_t graph_ref_key(uint8_t* key, uint64_t replica, const char* name);
 /* This Garden's ref of the name in the tree txn reads: 1 and its commit, 0
  * for none, -1 said for a value that is not a hash. */
 int graph_ref_get(struct graph* g, int64_t txn, const char* name, uint8_t hash[32]);
+/* This Garden's ref of the name moved to commit by the writer of root 0,
+ * w, which is open: the one place a ref advances, by a commit, a
+ * fast-forward or an automatic merge commit. 1, or 0 said. */
+int graph_ref_move(struct graph* g, int64_t w, const char* ref, const uint8_t commit[32]);
 
 struct session {
     char    name[GRAPH_NAME_MAX + 1];
@@ -251,6 +255,17 @@ int graph_tree_store(struct graph* g, int write, uint8_t root[32]);
 /* The objects of the unit, parsed and resolved, into the store, and the
  * session's root moved to them: the root printed. 0, or the status said. */
 int graph_session_store(struct graph* g, struct session* s);
+
+/* ---- the app index: lang/index.c ----------------------------------------------------- */
+
+/* The app index of the ref made the apps a, which the tree's check of
+ * commit folded, commit being the ref's head now: in one transaction of
+ * root 1, the ref's range read, the entries a does not hold deleted, those
+ * new or changed put, and the header put with the count and the commit;
+ * nothing else in root 1 touched. Called right after the transaction of
+ * root 0 that moved the ref, so that a ref advances with its index. Sorts
+ * a by key. 1, or 0 said. */
+int graph_index_put(struct graph* g, const char* ref, const uint8_t commit[32], struct apps* a);
 
 /* ---- the merge: lang/merge.c ------------------------------------------------------- */
 

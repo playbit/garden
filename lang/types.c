@@ -23,6 +23,7 @@ void types_init(struct checker* ck) {
         t->kind = (uint8_t)k;
     }
     ck->type_count = TY_CELL + 1;
+    ck->structural = 0;
 }
 
 /* Whether the fields of a type of this kind are types (a, or a and b). */
@@ -42,7 +43,8 @@ static int kind_has_elem(uint8_t kind) {
         case TY_TASK:
         case TY_FN:
         case TY_TUPLE:
-        case TY_LIST:   return 1;
+        case TY_LIST:
+        case TY_PROG:   return 1;
         default:        return 0;
     }
 }
@@ -51,17 +53,13 @@ static int kind_has_b(uint8_t kind) {
     return kind == TY_FN || kind == TY_LIST;
 }
 
-uint32_t type_new(struct checker* ck, uint8_t kind, uint32_t a, uint32_t b) {
-    if (kind <= TY_CELL) {
-        return kind; /* a scalar is its own id */
-    }
-    if (kind_has_elem(kind) && (a == TY_ERR || (kind_has_b(kind) && b == TY_ERR))) {
-        return TY_ERR; /* what failed stays failed */
-    }
-    uint32_t h = (kind * 2654435761u ^ a * 40503u ^ b * 2246822519u) & (TYPES_MAX - 1);
+/* The type of this kind, a and b under the name, 0 for none, made when new. */
+static uint32_t intern(struct checker* ck, uint8_t kind, uint32_t a, uint32_t b, uint32_t name) {
+    uint32_t h =
+        (kind * 2654435761u ^ a * 40503u ^ b * 2246822519u ^ name * 3266489917u) & (TYPES_MAX - 1);
     for (uint32_t t = ck->type_buckets[h]; t != 0; t = ck->types[t].chain) {
         const struct type* ty = &ck->types[t];
-        if (ty->kind == kind && ty->a == a && ty->b == b) {
+        if (ty->kind == kind && ty->a == a && ty->b == b && ty->name == name) {
             return t;
         }
     }
@@ -74,6 +72,8 @@ uint32_t type_new(struct checker* ck, uint8_t kind, uint32_t a, uint32_t b) {
     ty->kind = kind;
     ty->a = a;
     ty->b = b;
+    ty->name = name;
+    ty->plain = 0;
     ty->has_var =
         kind == TY_VAR
         || (kind_has_elem(kind)
@@ -81,6 +81,24 @@ uint32_t type_new(struct checker* ck, uint8_t kind, uint32_t a, uint32_t b) {
     ty->chain = ck->type_buckets[h];
     ck->type_buckets[h] = t;
     return t;
+}
+
+uint32_t type_new(struct checker* ck, uint8_t kind, uint32_t a, uint32_t b) {
+    if (kind <= TY_CELL) {
+        return kind; /* a scalar is its own id */
+    }
+    if (kind_has_elem(kind) && (a == TY_ERR || (kind_has_b(kind) && b == TY_ERR))) {
+        return TY_ERR; /* what failed stays failed */
+    }
+    return intern(ck, kind, a, b, 0);
+}
+
+int type_def_named(const struct checker* ck, uint32_t d) {
+    if (ck->defs[d].kind != D_TYPE) {
+        return 0;
+    }
+    uint8_t body = ck->u->nodes[ck->u->nodes[ck->defs[d].node].a].kind;
+    return body != N_REC && body != N_ENUM;
 }
 
 /* The list of items[0..count), built from the end. */
@@ -92,10 +110,25 @@ uint32_t type_list(struct checker* ck, const uint32_t* items, uint32_t count) {
     return l;
 }
 
+/* A rec's or an enum's type is its definition. A named type's is its
+ * structure, resolved by check_def, under its name, and after a clean
+ * check the structure alone (check_structural). TY_ERR while it fails or
+ * is being resolved, which resolve_name says. */
 uint32_t type_of_def(struct checker* ck, uint32_t d) {
     const struct node* n = &ck->u->nodes[ck->defs[d].node];
-    uint8_t            k = ck->u->nodes[n->a].kind == N_REC ? TY_REC : TY_ENUM;
-    return type_new(ck, k, d, 0);
+    if (!type_def_named(ck, d)) {
+        uint8_t k = ck->u->nodes[n->a].kind == N_REC ? TY_REC : TY_ENUM;
+        return type_new(ck, k, d, 0);
+    }
+    uint32_t s = ck->defs[d].type;
+    if (s == 0 || s == TY_ERR) {
+        return TY_ERR;
+    }
+    if (ck->structural) {
+        return type_plain(ck, s);
+    }
+    const struct type* x = &ck->types[s];
+    return intern(ck, x->kind, x->a, x->b, d);
 }
 
 /* The type of a result list: no value, the one type, or a tuple. */
@@ -156,7 +189,7 @@ int type_is_reference(const struct checker* ck, uint32_t t) {
 }
 
 int type_is_bool_or_opt(const struct checker* ck, uint32_t t) {
-    return t == TY_BOOL || ck->types[t].kind == TY_OPT;
+    return ck->types[t].kind == TY_BOOL || ck->types[t].kind == TY_OPT;
 }
 
 /* A handle (lang.md 4, "Handles are single-owner"): what a holder has is a
@@ -238,7 +271,7 @@ static uint8_t con_of_word(const struct checker* ck, uint32_t tok) {
         { "arr", TY_ARR },     { "vec", TY_VEC },   { "view", TY_VIEW },     { "ref", TY_REF },
         { "link", TY_LINK },   { "opt", TY_OPT },   { "packed", TY_PACKED }, { "wchan", TY_WCHAN },
         { "rchan", TY_RCHAN }, { "task", TY_TASK }, { "cap", TY_CAP },       { "fix", TY_FIX },
-        { "bound", TY_BOUND },
+        { "bound", TY_BOUND }, { "prog", TY_PROG },
     };
     for (uint32_t i = 0; i < sizeof cons / sizeof cons[0]; i++) {
         if (tok_is(ck, tok, cons[i].word)) {
@@ -317,10 +350,37 @@ static uint32_t type_variable(struct checker* ck, uint32_t tok) {
     return TY_ERR;
 }
 
+/* A named type that its own body reaches with no rec or enum in between
+ * holds itself and has no layout, "type A = vec A;": said at it, as the
+ * stacks pass says it of a rec (E025). */
+static void named_cycle(struct checker* ck, uint32_t d) {
+    uint32_t saved_def = ck->def;
+    uint32_t saved_stmt = ck->stmt;
+    uint32_t tok = ck->defs[d].tok;
+    ck->def = d;
+    ck->stmt = 0;
+    check_error(ck, 25, "Schema", "%.*s contains itself", tok_len(ck, tok), tok_text(ck, tok));
+    ck->def = saved_def;
+    ck->stmt = saved_stmt;
+}
+
 static uint32_t resolve_name(struct checker* ck, uint32_t tok) {
     uint32_t d = names_lookup(ck, tok);
+    if (d != 0 && ck->defs[d].kind == D_TYPE && type_def_named(ck, d)) {
+        if (ck->defs[d].state == DS_CHECKING) {
+            named_cycle(ck, d);
+            return TY_ERR;
+        }
+        check_def(ck, d); /* its structure, which its type is made of */
+        return type_of_def(ck, d);
+    }
     if (d != 0 && ck->defs[d].kind == D_TYPE) {
-        if (ck->defs[d].state == DS_NEW) {
+        /* Decision: a rec or an enum that a named type's body names is not
+         * checked from there, since its type is its definition alone: a
+         * rec whose field names the named type back, "type L = opt link
+         * N; type N = rec next L;", would find the named type's structure
+         * half made. It is checked where the program reaches it. */
+        if (ck->defs[d].state == DS_NEW && !(ck->def != 0 && type_def_named(ck, ck->def))) {
             check_def(ck, d);
         }
         return type_of_def(ck, d);
@@ -421,6 +481,20 @@ uint32_t resolve_type(struct checker* ck, uint32_t n) {
 
 /* ---- fits and unify --------------------------------------------------- */
 
+/* A named type's structure as its definition says it, the names inside it
+ * kept; t itself for any other type. */
+static uint32_t unnamed(const struct checker* ck, uint32_t t) {
+    uint32_t d = ck->types[t].name;
+    return d != 0 ? ck->defs[d].type : t;
+}
+
+/* Whether a value of from fits where to is wanted across a name at the top:
+ * one of the two a named type and the other its structure. */
+static int across(const struct checker* ck, uint32_t from, uint32_t to) {
+    return (ck->types[from].name != 0) != (ck->types[to].name != 0)
+        && unnamed(ck, from) == unnamed(ck, to);
+}
+
 /* Whether a value of type from may stand where to is expected, with the
  * implicit conversions of lang.md 2: a place at a ref parameter, a sized
  * value as a view of the whole, a T as opt T, a ref T stored into a link T,
@@ -433,6 +507,19 @@ int type_fits(struct checker* ck, uint32_t from, uint32_t to, int is_place) {
     }
     const struct type* f = &ck->types[from];
     const struct type* t = &ck->types[to];
+    /* A named type is not its structure (lang.md 2, "Definitions"): a value
+     * fits across the name at the top, the structure where the named type
+     * is wanted and back, and only there, so a wchan Msg is no wchan arr
+     * byte; two named types never fit each other. Go's rule for a defined
+     * type. Decision: past that, the implicit conversions into a named
+     * type are its structure's, so an int fits a named opt int; and an opt
+     * is fitted element to element, so an opt Msg fits an opt arr byte. */
+    if (f->name != 0 && t->name != 0) {
+        return 0;
+    }
+    if (across(ck, from, to)) {
+        return 1;
+    }
     switch (t->kind) {
         case TY_OPT:
             if (f->kind == TY_OPT) {
@@ -492,9 +579,35 @@ static void bind_failed(struct checker* ck, uint32_t pat, uint32_t* bindings) {
     }
 }
 
-int type_unify(
-    struct checker* ck, uint32_t pat, uint32_t actual, uint32_t* bindings, int is_place) {
+/* Variable k met with actual: bound to it when unbound, else the type it
+ * is bound to must be actual. Decision: a value fits a variable bound to
+ * its named type or to its structure across the name, the binding kept:
+ * "send out (encode x)" with out a wchan Msg sends bytes as a Msg. Bound
+ * by a value first, the variable is that value's type, and a later part of
+ * a type must be it: "fn put v T, ch wchan T" is refused an arr byte and a
+ * wchan Msg, which ch first would take. */
+static int unify_var(struct checker* ck, uint32_t k, uint32_t actual, uint32_t* bindings, int top) {
+    if (bindings[k] == 0) {
+        bindings[k] = actual;
+        return 1;
+    }
+    if (bindings[k] == actual || (top && across(ck, actual, bindings[k]))) {
+        return 1;
+    }
+    ck->conflict = k + 1;
+    return 0;
+}
+
+/* unify where top says whether actual is a value's whole type, where a
+ * named type fits across its name (type_fits), or a part of one, where a
+ * named type is only itself. */
+static int unify(
+    struct checker* ck, uint32_t pat, uint32_t actual, uint32_t* bindings, int is_place, int top) {
     const struct type* p = &ck->types[pat];
+    const struct type* a = &ck->types[actual];
+    if (!top && (p->name != 0 || a->name != 0) && pat != actual && p->kind != TY_VAR) {
+        return 0; /* wchan Msg is no wchan arr byte, and no wchan T of a structure */
+    }
     if (!p->has_var) {
         return type_fits(ck, actual, pat, is_place);
     }
@@ -506,51 +619,50 @@ int type_unify(
         return 1;
     }
     if (p->kind == TY_VAR) {
-        if (bindings[p->a] == 0) {
-            bindings[p->a] = actual;
-            return 1;
-        }
-        if (bindings[p->a] == actual) {
-            return 1;
-        }
-        ck->conflict = p->a + 1;
-        return 0;
+        return unify_var(ck, p->a, actual, bindings, top);
     }
-    const struct type* a = &ck->types[actual];
     switch (p->kind) {
         case TY_OPT:
             if (a->kind == TY_OPT) {
-                return type_unify(ck, p->a, a->a, bindings, 0);
+                return unify(ck, p->a, a->a, bindings, 0, top);
             }
-            return type_unify(ck, p->a, actual, bindings, is_place);
+            return unify(ck, p->a, actual, bindings, is_place, top);
         case TY_LINK:
             return (a->kind == TY_REF || a->kind == TY_LINK)
-                && type_unify(ck, p->a, a->a, bindings, 0);
+                && unify(ck, p->a, a->a, bindings, 0, 0);
         case TY_REF:
             if (a->kind == TY_REF) {
-                return type_unify(ck, p->a, a->a, bindings, 0);
+                return unify(ck, p->a, a->a, bindings, 0, 0);
             }
-            return is_place && type_unify(ck, p->a, actual, bindings, 0);
+            return is_place && unify(ck, p->a, actual, bindings, 0, 0);
         case TY_VIEW: {
             uint32_t v = type_through(ck, actual);
-            return type_is_sized(ck, v) && type_unify(ck, p->a, ck->types[v].a, bindings, 0);
+            return type_is_sized(ck, v) && unify(ck, p->a, ck->types[v].a, bindings, 0, 0);
         }
-        case TY_PACKED: return a->kind == TY_ENUM && type_unify(ck, p->a, actual, bindings, 0);
+        case TY_PACKED: return a->kind == TY_ENUM && unify(ck, p->a, actual, bindings, 0, 0);
         case TY_FIX:
         case TY_BOUND:
-            return a->kind == p->kind && a->b == p->b && type_unify(ck, p->a, a->a, bindings, 0);
+            return a->kind == p->kind && a->b == p->b && unify(ck, p->a, a->a, bindings, 0, 0);
         case TY_FN:
-        case TY_LIST:
-            return a->kind == p->kind && type_unify(ck, p->a, a->a, bindings, 0)
-                && type_unify(ck, p->b, a->b, bindings, 0);
-        case TY_TUPLE:
+            return a->kind == p->kind && unify(ck, p->a, a->a, bindings, 0, 0)
+                && unify(ck, p->b, a->b, bindings, 0, 0);
+        case TY_LIST: /* top: a tuple's, whose elements are values, as type_fits has them */
+            return a->kind == p->kind && unify(ck, p->a, a->a, bindings, 0, top)
+                && unify(ck, p->b, a->b, bindings, 0, top);
+        case TY_TUPLE: return a->kind == p->kind && unify(ck, p->a, a->a, bindings, 0, 1);
         case TY_ARR:
         case TY_VEC:
         case TY_WCHAN:
         case TY_RCHAN:
-        case TY_TASK:  return a->kind == p->kind && type_unify(ck, p->a, a->a, bindings, 0);
+        case TY_TASK:
+        case TY_PROG:  return a->kind == p->kind && unify(ck, p->a, a->a, bindings, 0, 0);
         default:       return 0;
     }
+}
+
+int type_unify(
+    struct checker* ck, uint32_t pat, uint32_t actual, uint32_t* bindings, int is_place) {
+    return unify(ck, pat, actual, bindings, is_place, 1);
 }
 
 /* t with every bound variable replaced. An unbound one stays. */
@@ -565,6 +677,52 @@ uint32_t type_subst(struct checker* ck, uint32_t t, const uint32_t* bindings) {
     uint32_t a = type_subst(ck, ty->a, bindings);
     uint32_t b = kind_has_b(ty->kind) ? type_subst(ck, ty->b, bindings) : ty->b;
     return type_new(ck, ty->kind, a, b);
+}
+
+uint32_t type_plain(struct checker* ck, uint32_t t) {
+    const struct type* ty = &ck->types[t];
+    if (ty->plain != 0) {
+        return ty->plain;
+    }
+    uint32_t p = t;
+    if (ty->name != 0) {
+        p = type_plain(ck, ck->defs[ty->name].type);
+    } else if (kind_has_elem(ty->kind)) {
+        uint32_t a = type_plain(ck, ty->a);
+        uint32_t b = kind_has_b(ty->kind) ? type_plain(ck, ty->b) : ty->b;
+        p = type_new(ck, ty->kind, a, b);
+    }
+    ck->types[t].plain = p;
+    return p;
+}
+
+uint32_t type_scalar(const struct checker* ck, uint32_t t) {
+    const struct type* ty = &ck->types[t];
+    return ty->name != 0 && ty->kind <= TY_CELL ? ty->kind : t;
+}
+
+const char* type_word(uint8_t kind) {
+    static const char* const words[TY_KIND_COUNT] = {
+        [TY_ARR] = "arr",     [TY_VEC] = "vec",   [TY_VIEW] = "view",     [TY_REF] = "ref",
+        [TY_LINK] = "link",   [TY_OPT] = "opt",   [TY_PACKED] = "packed", [TY_WCHAN] = "wchan",
+        [TY_RCHAN] = "rchan", [TY_TASK] = "task", [TY_FIX] = "fix",       [TY_BOUND] = "bound",
+        [TY_CAP] = "cap",     [TY_PROG] = "prog",
+    };
+    if (kind >= TY_INT && kind <= TY_CELL) {
+        return scalar_names[kind];
+    }
+    return kind < TY_KIND_COUNT ? words[kind] : NULL;
+}
+
+const char* cap_word(uint32_t kind) {
+    switch (kind) {
+        case CAP_MEMORY:  return "Memory";
+        case CAP_CHANNEL: return "Channel";
+        case CAP_ANY:     return "Any";
+        case CAP_DISPLAY: return "Display";
+        case CAP_INPUT:   return "Input";
+        default:          return NULL;
+    }
 }
 
 /* ---- the unification of branches -------------------------------------- */
@@ -638,6 +796,7 @@ static void tw_type(struct checker* ck, struct tw* w, uint32_t t, uint32_t depth
         [TY_ARR] = "arr ",     [TY_VEC] = "vec ",   [TY_VIEW] = "view ",     [TY_REF] = "ref ",
         [TY_LINK] = "link ",   [TY_OPT] = "opt ",   [TY_PACKED] = "packed ", [TY_WCHAN] = "wchan ",
         [TY_RCHAN] = "rchan ", [TY_TASK] = "task ", [TY_FIX] = "fix ",       [TY_BOUND] = "bound ",
+        [TY_PROG] = "prog ",
     };
     static const char* const cap_names[] = {
         "cap Memory", "cap Channel", "cap Any", "cap Display", "cap Input"
@@ -645,6 +804,11 @@ static void tw_type(struct checker* ck, struct tw* w, uint32_t t, uint32_t depth
     const struct type* ty = &ck->types[t];
     if (depth > PARSE_DEPTH_MAX) {
         tw_puts(w, "...");
+        return;
+    }
+    if (ty->name != 0) {
+        uint32_t tok = ck->defs[ty->name].tok; /* written as a rec's name is */
+        tw_put(w, tok_text(ck, tok), (uint32_t)tok_len(ck, tok));
         return;
     }
     switch (ty->kind) {
@@ -671,6 +835,7 @@ static void tw_type(struct checker* ck, struct tw* w, uint32_t t, uint32_t depth
         case TY_WCHAN:
         case TY_RCHAN:
         case TY_TASK:
+        case TY_PROG:
             tw_puts(w, con_names[ty->kind]);
             tw_type(ck, w, ty->a, depth + 1);
             break;

@@ -1,0 +1,12 @@
+$ check
+= 1
+E036 app.again:1 Prog prog app.again: a program's hash in another's image waits for spawn of a prog (lang_plan.md A8g) and start (source_plan.md G4)
+$ hash app.starter
+= 0
+4174de5ac488b990c424f17aa8b81f4887e79b011041f1dd8c92df91ea3c4043 5731f671b801108198e9113705abd3e7a25add3daf0434cf93d00c1055cf923a app.starter
+$ hash app.worker
+= 0
+e06fc5a3cf9a1ba5b967ab78c2fd3ddeba082a1c3d1a9d552b78b074ab44c7f4 4e0c1e9b1b5a9d2d319138b4ecfc78097f8b37a7899cc92446337db6cb544c5e app.worker
+$ hash app.again
+= 0
+e403d1161a56202e43c445340bcd8cb35e4d45a8f56cff099eb1a422240a9763 d7a53fa4afc57de2db8e91999575dd88c709f345dec3ad00247143cb4ef5a69c app.again

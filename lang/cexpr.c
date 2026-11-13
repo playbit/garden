@@ -111,20 +111,6 @@ static void xliteral(struct emitter* em, uint32_t n, char* out) {
         out, CX_MAX, "(%s)%s%llu%s", cb, sign, (unsigned long long)mag, is_unsigned ? "ULL" : "LL");
 }
 
-/* The value of a backslash escape, or -1. Decision: the escapes are \n,
- * \t, \r, \0, \" and \\, and no other. */
-static int escape_value(char c) {
-    switch (c) {
-        case 'n':  return '\n';
-        case 't':  return '\t';
-        case 'r':  return '\r';
-        case '0':  return 0;
-        case '"':  return '"';
-        case '\\': return '\\';
-        default:   return -1;
-    }
-}
-
 uint32_t str_literal_tok(struct emitter* em, uint32_t n) {
     const struct node* e = at(em, n);
     if (e->kind == N_STR) {
@@ -148,7 +134,7 @@ static uint32_t str_count(struct emitter* em, const struct tok* tk) {
     uint32_t    count = 0;
     for (uint32_t i = 0; i < len; i++) {
         if (s[i] == '\\') {
-            if (i + 1 >= len || escape_value(s[i + 1]) < 0) {
+            if (i + 1 >= len || str_escape(s[i + 1]) < 0) {
                 check_error(
                     em->ck, 10, "Literal", "unknown escape \\%c", i + 1 < len ? s[i + 1] : ' ');
                 break;
@@ -168,7 +154,7 @@ static void str_bytes(struct emitter* em, const struct tok* tk, uint32_t* k, uin
     for (uint32_t i = 0; i < len && *k < total; i++, (*k)++) {
         int c = (uint8_t)s[i];
         if (s[i] == '\\' && i + 1 < len) {
-            c = escape_value(s[i + 1]);
+            c = str_escape(s[i + 1]);
             i++;
         }
         eprintf(em, "%s%d%s", *k % 20 == 0 ? "    " : " ", c, *k + 1 < total ? "," : "");
@@ -241,13 +227,26 @@ static void xzero(struct emitter* em, uint32_t t, uint32_t tag, char* out) {
 
 /* A constant where its name stands: the folded value as a C literal of its
  * type, since a constant has no storage (lang.md 2; lang/const.c); a
- * string constant is its literal, emitted as the literal would be. */
+ * string constant is its literal, emitted as the literal would be. A
+ * constant of a rec is refused: the app index reads one (docs/source.md
+ * 11), and a program that reads one comes with the step that needs it. */
 static void xconst(struct emitter* em, uint32_t d, char* out) {
     const struct def* def = &em->ck->defs[d];
     uint32_t          t = def->type;
     char              cb[CX_MAX];
     if (t == TY_ERR) {
         strcpy(out, "0");
+        return;
+    }
+    if (ty(em, t)->kind == TY_REC) {
+        char name[DEF_STR_MAX];
+        strcpy(out, "0");
+        refuse(
+            em,
+            E_PROG,
+            "Prog",
+            "%s: a constant of a record, which no program reads yet",
+            def_str(em->ck, d, name));
         return;
     }
     if (ty(em, t)->kind == TY_ARR) {

@@ -59,12 +59,15 @@ static int is_literal(const struct checker* ck, uint32_t n) {
 
 /* The type a literal takes from what is expected: through an opt, since a
  * T is an opt T; none when nothing numeric is expected. Decision: with no
- * context an integer literal is an int and a decimal a float. */
+ * context an integer literal is an int and a decimal a float. A named type
+ * of a number is one: "type Count = int;" types a literal as a Count, the
+ * scalar's operators take two Counts and give one (type_scalar), and a
+ * Count and an int are not added, as two types are not. */
 static uint32_t literal_target(const struct checker* ck, uint32_t expected) {
     if (ck->types[expected].kind == TY_OPT) {
         expected = ck->types[expected].a;
     }
-    return type_is_numeric(expected) ? expected : 0;
+    return type_is_numeric(type_scalar(ck, expected)) ? expected : 0;
 }
 
 static int int_fits(uint32_t t, int negative, uint64_t mag) {
@@ -87,7 +90,7 @@ static uint32_t check_literal(struct checker* ck, uint32_t n, uint32_t expected,
     const char*        text = tok_text(ck, e->tok);
     int                len = tok_len(ck, e->tok);
     if (e->kind == N_DEC) {
-        if (t == 0 || type_is_float(t)) {
+        if (t == 0 || type_is_float(type_scalar(ck, t))) {
             return t == 0 ? TY_FLOAT : t;
         }
         char buf[TYPE_STR_MAX];
@@ -106,7 +109,7 @@ static uint32_t check_literal(struct checker* ck, uint32_t n, uint32_t expected,
     if (t == 0) {
         t = TY_INT;
     }
-    if (!tok_u64(ck, e->tok, &mag) || !int_fits(t, negative, mag)) {
+    if (!tok_u64(ck, e->tok, &mag) || !int_fits(type_scalar(ck, t), negative, mag)) {
         char buf[TYPE_STR_MAX];
         check_error(
             ck,
@@ -369,7 +372,7 @@ static int field_chain(const struct checker* ck, uint32_t n) {
 static void check_cond(struct checker* ck, uint32_t n) {
     struct place pl;
     uint32_t     c = check_expr(ck, n, 0, 0, &pl);
-    if (c == TY_BOOL || c == TY_ERR) {
+    if (type_scalar(ck, c) == TY_BOOL || c == TY_ERR) {
         return;
     }
     if (ck->types[c].kind != TY_OPT) {
@@ -879,7 +882,7 @@ static uint32_t check_prefix(struct checker* ck, uint32_t n, struct place* pl) {
             /* Decision: try on a bool has no value, since it consumes the
              * bool (lang.md 4); try on an opt T is the T. */
             uint32_t v = check_expr(ck, e->a, 0, 0, NULL);
-            if (v == TY_BOOL) {
+            if (type_scalar(ck, v) == TY_BOOL) {
                 return TY_UNIT;
             }
             if (ck->types[v].kind == TY_OPT) {
@@ -983,7 +986,7 @@ static uint32_t check_binary(struct checker* ck, uint32_t n, uint32_t expected) 
     int bits = op == T_AMP || op == T_BAR || op == T_CARET || op == T_SHL || op == T_SHR;
     int arith =
         bits || op == T_PLUS || op == T_MINUS || op == T_STAR || op == T_SLASH || op == T_PERCENT;
-    uint32_t hint = arith && type_is_numeric(expected) ? expected : 0;
+    uint32_t hint = arith && type_is_numeric(type_scalar(ck, expected)) ? expected : 0;
     uint32_t l;
     uint32_t r;
     /* The literal side takes the other side's type (lang.md 2, "Lexical"). */
@@ -1000,7 +1003,8 @@ static uint32_t check_binary(struct checker* ck, uint32_t n, uint32_t expected) 
     /* Decision: the bit operators take the unsigned integers alone, both
      * operands of one type as every operator's, the count of a shift too:
      * a signed value has no bits to say, and >> is so always logical. */
-    if (bits && !type_is_unsigned(l)) {
+    uint32_t ls = type_scalar(ck, l);
+    if (bits && !type_is_unsigned(ls)) {
         check_error(
             ck,
             8,
@@ -1011,7 +1015,7 @@ static uint32_t check_binary(struct checker* ck, uint32_t n, uint32_t expected) 
             type_str(ck, l, buf));
         return TY_ERR;
     }
-    int ok = type_is_numeric(l) || (!arith && l == TY_BOOL && (op == T_EQEQ || op == T_NE));
+    int ok = type_is_numeric(ls) || (!arith && ls == TY_BOOL && (op == T_EQEQ || op == T_NE));
     if (!ok) {
         check_error(
             ck,
@@ -1049,8 +1053,9 @@ static uint32_t check_unary(struct checker* ck, uint32_t n, uint32_t expected) {
         }
         return check_literal(ck, inner, expected, negative);
     }
-    uint32_t v = check_expr(ck, e->a, type_is_numeric(expected) ? expected : 0, 0, NULL);
-    if (v != TY_ERR && !type_is_numeric(v)) {
+    uint32_t v = check_expr(
+        ck, e->a, type_is_numeric(type_scalar(ck, expected)) ? expected : 0, 0, NULL);
+    if (v != TY_ERR && !type_is_numeric(type_scalar(ck, v))) {
         check_error(ck, 8, "Type", "- on %s", type_str(ck, v, buf));
         return TY_ERR;
     }
@@ -1150,7 +1155,7 @@ uint32_t check_expr(
             break;
         }
         case N_CALL:     t = check_call(ck, n, expected, flags); break;
-        case N_CONS:     t = check_cons(ck, n); break;
+        case N_CONS:     t = check_cons(ck, n, flags); break;
         case N_BLOCK:    t = check_block(ck, n, expected, flags); break;
         case N_UNARY:    t = check_unary(ck, n, expected); break;
         case N_BINARY:   t = check_binary(ck, n, expected); break;

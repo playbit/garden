@@ -76,7 +76,7 @@ static const uint8_t type_byte[TY_KIND_COUNT] = {
     [TY_ENUM] = HT_NAMED, [TY_FIX] = 16,   [TY_ARR] = 17,  [TY_BOUND] = 18, [TY_VEC] = 19,
     [TY_VIEW] = 20,       [TY_REF] = 21,   [TY_LINK] = 22, [TY_OPT] = 23,   [TY_PACKED] = 24,
     [TY_WCHAN] = 25,      [TY_RCHAN] = 26, [TY_TASK] = 27, [TY_CAP] = 28,   [TY_FN] = 29,
-    [TY_TUPLE] = 30,      [TY_RANGE] = 31, [TY_VAR] = 32,
+    [TY_TUPLE] = 30,      [TY_RANGE] = 31, [TY_VAR] = 32,  [TY_PROG] = 33,
 };
 
 /* A capability kind's byte, after cap's. */
@@ -140,6 +140,7 @@ enum {
     X_CONTINUE = 40,
     X_ASSERT = 41,
     X_PANIC = 42,
+    X_PROG = 43, /* prog f: a reference to f's instance */
 };
 
 /* ---- the hasher's tables ------------------------------------------------ */
@@ -275,7 +276,7 @@ static void put_type(struct hasher* h, uint32_t t) {
             break;
         case TY_TUPLE: put_type_list(h, x->a, NULL); break;
         case TY_VAR:   put_u32(h, x->a); break;
-        default:       break; /* a scalar: its byte */
+        default:       break; /* a scalar, and a prog, whose T no code depends on: its byte */
     }
 }
 
@@ -329,6 +330,10 @@ static void put_name(struct hasher* h, uint32_t tok) {
         return;
     }
     if (d != 0) {
+        if (type_def_named(ck, d)) {
+            internal("a named type where no type is written"); /* put_list writes one */
+            return;
+        }
         switch (ck->defs[d].kind) {
             case D_VARIANT:
                 put_u8(h, X_VARIANT);
@@ -360,10 +365,97 @@ static void put_name(struct hasher* h, uint32_t tok) {
 
 static void put_expr(struct hasher* h, uint32_t n);
 
+static void put_word(struct hasher* h, const char* word) {
+    put_u8(h, X_WORD);
+    put_str(h, word, (uint32_t)strlen(word));
+}
+
+/* A type where it is written as an expression, after channel, endpoint,
+ * decode or load and in an empty value, as the words that write it are
+ * hashed: a word each for a scalar and a prefix, a count as its literal, a
+ * rec or an enum as a reference. Returns how many words; writes them with
+ * write set. Bounded as put_type is. */
+static uint32_t put_words(struct hasher* h, uint32_t t, int write) {
+    struct checker*    ck = h->ck;
+    const struct type* x = &ck->types[t];
+    uint32_t           n = 0;
+    switch (x->kind) {
+        case TY_REC:
+        case TY_ENUM:
+            if (write) {
+                put_u8(h, X_REF);
+                put_ref(h, def_node(x->a));
+            }
+            return 1;
+        case TY_CAP:
+            if (cap_word(x->a) == NULL) {
+                internal("a capability of no kind's word");
+                return 2;
+            }
+            if (write) {
+                put_word(h, type_word(x->kind));
+                put_word(h, cap_word(x->a));
+            }
+            return 2;
+        case TY_FIX:
+        case TY_BOUND:
+            if (write) {
+                put_word(h, type_word(x->kind));
+                put_u8(h, X_INT);
+                put_u64(h, x->b);
+            }
+            return 2 + put_words(h, x->a, write);
+        case TY_FN: /* no expression writes one: words that tell it apart */
+            if (write) {
+                put_word(h, "fn");
+            }
+            n = 2;
+            for (uint32_t l = x->a; l != 0; l = ck->types[l].b) {
+                n += put_words(h, ck->types[l].a, write);
+            }
+            if (write) {
+                put_word(h, "->");
+            }
+            for (uint32_t l = x->b; l != 0; l = ck->types[l].b) {
+                n += put_words(h, ck->types[l].a, write);
+            }
+            return n;
+        default:
+            if (type_word(x->kind) == NULL) {
+                internal("a named type of no type word");
+            }
+            if (write) {
+                put_word(h, type_word(x->kind));
+            }
+            return x->kind <= TY_CELL ? 1 : 1 + put_words(h, x->a, write);
+    }
+}
+
+/* The named type a list's item names, where a type is written as an
+ * expression: 0 for any other item. */
+static uint32_t named_item(const struct hasher* h, uint32_t n) {
+    const struct node* e = at(h, n);
+    uint32_t           d = e->kind == N_NAME ? named_def(h, e->tok) : 0;
+    return d != 0 && type_def_named(h->ck, d) ? d : 0;
+}
+
+/* A list, with a named type in it written as its structure's words, so
+ * that "endpoint Msg" is hashed as "endpoint arr byte" is (lang.md 2, "The
+ * two hashes": a named type is its structure to the code). */
 static void put_list(struct hasher* h, uint32_t n) {
-    put_u32(h, list_count(h, n));
+    uint32_t count = 0;
+    for (uint32_t m = n; m != 0; m = at(h, m)->next) {
+        uint32_t d = named_item(h, m);
+        count += d != 0 ? put_words(h, h->ck->defs[d].type, 0) : 1;
+    }
+    put_u32(h, count);
     for (; n != 0; n = at(h, n)->next) {
-        put_expr(h, n);
+        uint32_t d = named_item(h, n);
+        if (d != 0) {
+            put_words(h, h->ck->defs[d].type, 1);
+        } else {
+            put_expr(h, n);
+        }
     }
 }
 
@@ -415,6 +507,13 @@ static void put_call(struct hasher* h, uint32_t n) {
             put_u8(h, X_PRINT);
             put_list(h, e->b);
             put_printers(h);
+            return;
+        }
+        if (s != 0 && sys_at(s)->special == SB_PROG) {
+            /* the program's code hash: so the hash of what holds it covers
+             * what the program reaches, a cycle when it holds itself */
+            put_u8(h, X_PROG);
+            put_instance(h, n);
             return;
         }
     }
@@ -655,9 +754,17 @@ static void put_full_name(struct hasher* h, uint32_t d) {
     put_str(h, name, (uint32_t)strlen(name));
 }
 
+/* A rec or an enum. A named type is its structure as put_type writes it, so
+ * its code hash is its structure's, the one hash_type gives a type that is
+ * no rec or enum; no other node refers to it, since every type is its
+ * structure to the hasher (lang/check.c, check_structural). */
 static void body_type(struct hasher* h, uint32_t d) {
     struct checker*    ck = h->ck;
     const struct node* body = at(h, at(h, ck->defs[d].node)->a);
+    if (type_def_named(ck, d)) {
+        put_type(h, ck->defs[d].type);
+        return;
+    }
     if (body->kind == N_REC) {
         put_u8(h, K_REC);
         put_u32(h, list_count(h, body->a));
@@ -672,6 +779,45 @@ static void body_type(struct hasher* h, uint32_t d) {
         put_u32(h, list_count(h, at(h, v)->a));
         for (uint32_t p = at(h, v)->a; p != 0; p = at(h, p)->next) {
             put_type(h, field_type(ck, p));
+        }
+    }
+}
+
+/* A constant of a rec, after the reference to the rec put_type wrote: each
+ * field's folded value in field order (lang/const.c), a scalar's as a
+ * scalar constant's value is written, a bound's bytes as a string, and a
+ * prog as prog f is, X_PROG and a reference to the program's instance, or
+ * X_NONE for the zero prog a construction left out. So its code hash
+ * changes with the rec, a field's value and the program's code hash, and
+ * not with a name. */
+static void put_const_rec(struct hasher* h, uint32_t d) {
+    struct checker*    ck = h->ck;
+    const struct def*  def = &ck->defs[d];
+    const uint64_t*    v = &ck->cfields[def->value];
+    const struct node* body = at(h, at(h, ck->defs[ck->types[def->type].a].node)->a);
+    uint32_t           i = 0;
+    for (uint32_t p = body->a; p != 0; p = at(h, p)->next, i++) {
+        switch (const_field(ck, field_type(ck, p))) {
+            case CF_SCALAR: put_u64(h, v[i]); break;
+            case CF_BOUND:  {
+                uint32_t len = v[i] != 0 ? str_decode(ck, (uint32_t)v[i], NULL, 0) : 0;
+                put_u32(h, len);
+                if (h->len + len > HASH_BYTES_MAX) {
+                    h->overflow = 1;
+                    return;
+                }
+                h->len += len != 0 ? str_decode(ck, (uint32_t)v[i], h->bytes + h->len, len) : 0;
+                break;
+            }
+            case CF_PROG:
+                if (v[i] == 0) {
+                    put_u8(h, X_NONE);
+                    break;
+                }
+                put_u8(h, X_PROG);
+                put_ref(h, inst_node((uint32_t)v[i]));
+                break;
+            default: internal("a field of a constant the checker did not fold"); break;
         }
     }
 }
@@ -693,6 +839,8 @@ static void body_def(struct hasher* h, uint32_t d) {
             put_type(h, def->type);
             if (ck->types[def->type].kind == TY_ARR) {
                 put_tok(h, at(h, (uint32_t)def->value)->tok); /* the literal as written */
+            } else if (ck->types[def->type].kind == TY_REC) {
+                put_const_rec(h, d);
             } else {
                 put_u64(h, def->value);
             }

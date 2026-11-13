@@ -2,7 +2,7 @@
 -- expect: E001 ?:0 Unexpected expected a name, got "="
 -- expect: E001 ?:0 Unexpected expected a name, got "1"
 -- expect: E001 ?:0 Unexpected expected a type name, got "item"
--- expect: E001 Item:0 Unexpected expected "rec" or "enum", got "int"
+-- expect: E001 Item:0 Unexpected expected a type, got "4"
 -- expect: E001 Item:0 Unexpected expected a type, got ";"
 -- expect: E001 Shape:0 Unexpected expected a variant, got "circle"
 -- expect: E001 Shape:0 Unexpected expected a variant, got ";"
@@ -24,7 +24,7 @@ stray;
 fn = 1;
 fn 1 = 1;
 type item = rec a int;
-type Item = int;
+type Item = 4;
 type Item = rec a;
 type Shape = enum circle;
 type Shape = enum Circle r float | ;

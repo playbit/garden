@@ -2,7 +2,8 @@
  * not the command line (docs/source_plan.md L3b): the memory a run needs
  * and how it is laid out, and what lang/main.c's commands do once a unit
  * is read and parsed and its checker begun (check_begin): a program's
- * checks and its C, the tree's check, a definition's two hashes.
+ * checks and its C, the tree's check, the scan of a tree's apps, a
+ * definition's two hashes.
  *
  * A run's memory is two pieces, which lang/main.c takes as one allocation:
  * the unit's tables with its text, and after the checker what the passes
@@ -116,6 +117,7 @@ int run_hash(struct checker* ck, char* after, const char* name) {
     if (program_reach(ck) != 0 || check(ck) != 0) {
         return 1;
     }
+    check_structural(ck);
     return hash_print((struct hasher*)(void*)after, ck, ck->root, name, stdout) != 0 ? 2 : 0;
 }
 
@@ -132,6 +134,7 @@ int run_program(struct checker* ck, char* after, const char* name, int bld) {
     }
     uint32_t errors = check(ck);
     if (errors == 0) {
+        check_structural(ck);
         errors = stacks(st, ck, bld ? NULL : stdout);
     }
     if (errors == 0) {
@@ -174,6 +177,7 @@ static uint32_t root_checks(
         errors = check(ck);
     }
     if (errors == 0) {
+        check_structural(ck);
         errors = stacks(st, ck, NULL);
     }
     if (errors == 0) {
@@ -188,6 +192,21 @@ static uint32_t root_checks(
     return errors;
 }
 
+/* Step 1 of the tree's check (run_tree): every definition of the tree a
+ * root, resolved and checked in one checker, counted in defs. Returns the
+ * errors, each said. */
+static uint32_t every_definition(struct checker* ck, uint32_t* defs) {
+    /* Bound: one turn per definition of the unit. */
+    for (uint32_t d = 1; d < ck->def_count; d++) {
+        if (ck->defs[d].kind != D_VARIANT) {
+            program_add(ck, d);
+            (*defs)++;
+        }
+    }
+    uint32_t errors = program_reach(ck);
+    return errors != 0 ? errors : check(ck);
+}
+
 /* The tree's check, lang check dir: what docs/source.md 6 asks of a
  * namespace before a commit of it may advance a ref. Three steps, each
  * run only when the one before is clean:
@@ -195,12 +214,18 @@ static uint32_t root_checks(
  * 1. Every definition of the tree is a root: each resolves, and each is
  *    checked, a function without type variables or block parameters as
  *    its one instance. One pass, so a type error is said once however
- *    many programs reach it.
- * 2. Every function named main is a program: checked as lang build dir
- *    program does it, the stacks pass, the coroutine pass and the
- *    emitter's refusals, with no C written. So a tree that checks holds
- *    no main that does not build, and a function named main that is no
- *    program's root, one with a parameter, is refused as build refuses it.
+ *    many programs reach it. Then the tree's apps are held to the app
+ *    index's limits (lang/apps.c, apps_check), whether or not this run
+ *    folds them, so that what the check passes an advance takes. With
+ *    apps, they are folded then, for the index of the ref the tree
+ *    advances (lang/index.c); a fold that fails, a fault, is status 2.
+ * 2. Every function named main, and every function a prog names
+ *    (docs/source.md 6), is a program: checked as lang build dir program
+ *    does it, the stacks pass, the coroutine pass and the emitter's
+ *    refusals, with no C written. So a tree that checks holds no main and
+ *    no program a prog names that does not build, and a function named
+ *    main that is no program's root, one with a parameter, is refused as
+ *    build refuses it. Each is counted once, however many progs name it.
  * 3. Every definition that no root so far reached is a root of its own,
  *    in the order written, for the stacks pass and the coroutine pass:
  *    what those say of a function (a root that escapes, a handle moved
@@ -232,24 +257,33 @@ static uint32_t root_checks(
  * them would count their stacks together, which is no program's count.
  * The reports of a program are not printed: one line on out says what
  * was checked, nothing for none, which is how a commit checks a tree. */
-int run_tree(struct checker* ck, char* after, FILE* out) {
+int run_tree(struct checker* ck, char* after, FILE* out, struct apps* apps) {
     static uint8_t covered[DEFS_MAX];
+    static uint8_t named[DEFS_MAX];
     uint32_t       count = ck->def_count;
     uint32_t       defs = 0;
     uint32_t       programs = 0;
-    for (uint32_t d = 1; d < count; d++) {
-        if (ck->defs[d].kind != D_VARIANT) {
-            program_add(ck, d);
-            defs++;
-        }
-    }
-    if (program_reach(ck) != 0 || check(ck) != 0) {
+    if (every_definition(ck, &defs) != 0 || apps_check(ck) != 0) {
         return 1;
     }
-    memset(covered, 0, sizeof covered);
-    /* Bound, both loops: one turn per definition of the unit. */
+    /* What step 1's resolver marked, read before step 2's check_begin
+     * makes the definitions again. */
     for (uint32_t d = 1; d < count; d++) {
-        if (ck->defs[d].kind != D_FN || !tok_is(ck, ck->defs[d].tok, "main")) {
+        named[d] = ck->defs[d].kind == D_FN && ck->defs[d].named;
+    }
+    /* The apps, while every definition is checked in this one checker,
+     * with the hasher in the passes, which step 2 begins afresh: the fold
+     * costs the hashing of each app's program and no second check. */
+    if (apps != NULL) {
+        int status = apps_fold(ck, (struct hasher*)(void*)after, apps);
+        if (status != 0) {
+            return status;
+        }
+    }
+    memset(covered, 0, sizeof covered);
+    /* Bound, all three loops: one turn per definition of the unit. */
+    for (uint32_t d = 1; d < count; d++) {
+        if (ck->defs[d].kind != D_FN || !(named[d] || tok_is(ck, ck->defs[d].tok, "main"))) {
             continue;
         }
         uint32_t errors = root_checks(ck, after, d, count, 1, covered);
@@ -271,4 +305,13 @@ int run_tree(struct checker* ck, char* after, FILE* out) {
         fprintf(out, "%u definitions, %u programs\n", defs, programs);
     }
     return 0;
+}
+
+/* The scan of a tree's apps: step 1 of its check, then the fold. */
+int run_apps(struct checker* ck, char* after, struct apps* apps) {
+    uint32_t defs = 0;
+    if (every_definition(ck, &defs) != 0 || apps_check(ck) != 0) {
+        return 1;
+    }
+    return apps_fold(ck, (struct hasher*)(void*)after, apps);
 }

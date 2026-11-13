@@ -10,8 +10,6 @@
 #include <string.h>
 #include "lang/check.h"
 
-#define FIELDS_MAX 256u /* fields of one rec or variant */
-
 static const struct node* at(const struct checker* ck, uint32_t n) {
     return &ck->u->nodes[n];
 }
@@ -58,7 +56,7 @@ static uint32_t type_from_exprs(struct checker* ck, uint32_t* c) {
     } cons[] = {
         { "arr", TY_ARR },       { "vec", TY_VEC },   { "view", TY_VIEW },   { "ref", TY_REF },
         { "link", TY_LINK },     { "opt", TY_OPT },   { "wchan", TY_WCHAN }, { "rchan", TY_RCHAN },
-        { "packed", TY_PACKED }, { "task", TY_TASK },
+        { "packed", TY_PACKED }, { "task", TY_TASK }, { "prog", TY_PROG },
     };
     for (uint32_t i = 0; i < sizeof cons / sizeof cons[0]; i++) {
         if (tok_is(ck, tok, cons[i].word)) {
@@ -351,7 +349,7 @@ static uint32_t call_param(struct checker* ck, uint32_t b, uint32_t args, uint32
 /* Decision: print takes numbers, bools and bytes (anything a view byte
  * takes), each argument on its own. */
 static int is_printable(struct checker* ck, uint32_t t) {
-    uint32_t through = type_through(ck, t);
+    uint32_t through = type_scalar(ck, type_through(ck, t));
     return type_is_numeric(through) || through == TY_BOOL
         || type_fits(ck, t, type_new(ck, TY_VIEW, TY_BYTE, 0), 0);
 }
@@ -403,7 +401,7 @@ static uint32_t check_conv(struct checker* ck, uint32_t name, uint32_t args) {
     if (from == TY_ERR || to == TY_ERR) {
         return TY_ERR;
     }
-    if (!type_is_numeric(from)) {
+    if (!type_is_numeric(type_scalar(ck, from))) {
         check_error(
             ck,
             8,
@@ -414,7 +412,7 @@ static uint32_t check_conv(struct checker* ck, uint32_t name, uint32_t args) {
             type_str(ck, from, buf));
         return TY_ERR;
     }
-    if (type_is_float(from) && !type_is_float(to)) {
+    if (type_is_float(type_scalar(ck, from)) && !type_is_float(to)) {
         check_error(
             ck,
             8,
@@ -435,7 +433,7 @@ static uint32_t check_load(struct checker* ck, uint32_t args) {
     uint32_t t = type_from_exprs(ck, &c);
     uint32_t view = type_new(ck, TY_VIEW, TY_BYTE, 0);
     char     buf[TYPE_STR_MAX];
-    if (t != TY_ERR && !type_is_numeric(t)) {
+    if (t != TY_ERR && !type_is_numeric(type_scalar(ck, t))) {
         check_error(ck, 8, "Type", "load takes a number type, got %s", type_str(ck, t, buf));
         t = TY_ERR;
     }
@@ -456,6 +454,349 @@ static uint32_t check_load(struct checker* ck, uint32_t args) {
         check_error(ck, 9, "Arity", "load has too many arguments");
     }
     return t;
+}
+
+/* ---- endpoint T and prog f ------------------------------------------------- */
+
+/* The token of a type variable of d that the type endpoint call n reads
+ * names: a letter of d's signature, which only an instance binds, and no
+ * definition's name; 0 for none. d's signature is resolved. */
+static uint32_t endpoint_var(const struct checker* ck, uint32_t n, uint32_t d) {
+    const struct def* def = &ck->defs[d];
+    if (def->kind != D_FN) {
+        return 0;
+    }
+    for (uint32_t a = at(ck, n)->b; a != 0; a = at(ck, a)->next) {
+        const struct node* e = at(ck, a);
+        if (e->kind != N_NAME || e->a != 0 || !is_upper(ck, e->tok) || ck->u->toks[e->tok].full
+            || ck->u->tok_def[e->tok] != 0)
+        {
+            continue;
+        }
+        for (uint32_t k = 0; k < def->nvars; k++) {
+            if (tok_eq(ck, def->vars[k], e->tok)) {
+                return e->tok;
+            }
+        }
+    }
+    return 0;
+}
+
+/* endpoint T: the cell's boot channel typed, its two handles, the wchan
+ * first (lang.md 4): what the cell sends to its peer and what it receives
+ * from it. The type is kept on the node once read, where the check of the
+ * call finds it: prog_boot reads it before the function it stands in is
+ * checked, and what is wrong with it is said once (Decision). A type that
+ * names a type variable is read again in each instance, which binds it. */
+static uint32_t endpoint_type(struct checker* ck, uint32_t n) {
+    if (ck->ntype[n] != 0 && endpoint_var(ck, n, ck->def) == 0) {
+        return ck->ntype[n];
+    }
+    uint32_t c = at(ck, n)->b;
+    uint32_t t = type_from_exprs(ck, &c);
+    uint32_t r = TY_ERR;
+    if (c != 0) {
+        check_error(ck, 9, "Arity", "endpoint has too many arguments");
+    }
+    if (t != TY_ERR) {
+        uint32_t handles[2];
+        handles[0] = type_new(ck, TY_WCHAN, t, 0);
+        handles[1] = type_new(ck, TY_RCHAN, t, 0);
+        r = type_new(ck, TY_TUPLE, type_list(ck, handles, 2), 0);
+    }
+    ck->ntype[n] = r;
+    return r;
+}
+
+/* (lang/resolve.c builtin_at) */
+uint32_t builtin_of(const struct checker* ck, uint32_t n) {
+    const struct node* h = at(ck, at(ck, n)->a);
+    const struct unit* u = ck->u;
+    if (h->kind != N_NAME || h->a != 0 || u->toks[h->tok].kind != T_LOWER || u->toks[h->tok].full
+        || u->tok_local[h->tok] != 0 || u->tok_def[h->tok] != 0)
+    {
+        return 0;
+    }
+    return sys_lookup(tok_text(ck, h->tok), u->toks[h->tok].len);
+}
+
+/* What prog_boot carries through its walk of the program rooted at f. */
+struct boot {
+    uint32_t f;
+    uint32_t def; /* where the prog stands, for its messages */
+    uint32_t stmt;
+    uint32_t type;   /* the first endpoint's T, names intact; 0 before one */
+    uint32_t in;     /* the definition that endpoint stands in */
+    uint32_t queued; /* the definitions in ck->boot_queue */
+    int      failed; /* said, or said where it is wrong */
+};
+
+/* d queued, when the walk has not met it. */
+static void boot_visit(struct checker* ck, struct boot* b, uint32_t d) {
+    if (ck->defs[d].kind == D_VARIANT) {
+        d = ck->defs[d].owner;
+    }
+    if (ck->defs[d].boot_seen == b->f) {
+        return;
+    }
+    ck->defs[d].boot_seen = b->f;
+    ck->boot_queue[b->queued++] = d; /* bounded by DEFS_MAX: each definition once */
+}
+
+/* The endpoint call n, in d at its statement stmt: its T, read in d as d's
+ * check reads it, the first one found or the same type as that one. */
+static void boot_endpoint(
+    struct checker* ck, struct boot* b, uint32_t n, uint32_t d, uint32_t stmt) {
+    char name[DEF_STR_MAX];
+    char in[DEF_STR_MAX];
+    if (ck->defs[d].kind == D_FN && fn_sig(ck, d) == TY_ERR) {
+        b->failed = 1; /* said at d's signature */
+        return;
+    }
+    uint32_t var = endpoint_var(ck, n, d);
+    if (var != 0) {
+        check_error(
+            ck,
+            11,
+            "Generic",
+            "prog %s: the boot channel's messages in %s name %.*s, a type variable",
+            def_str(ck, b->f, name),
+            def_str(ck, d, in),
+            tok_len(ck, var),
+            tok_text(ck, var));
+        b->failed = 1;
+        return;
+    }
+    uint32_t inst = ck->inst;
+    uint32_t sigfn = ck->sigfn;
+    ck->def = d;
+    ck->stmt = stmt;
+    ck->inst = 0;
+    ck->sigfn = 0;
+    uint32_t t = endpoint_type(ck, n);
+    ck->def = b->def;
+    ck->stmt = b->stmt;
+    ck->inst = inst;
+    ck->sigfn = sigfn;
+    if (t == TY_ERR) {
+        b->failed = 1; /* said at the endpoint */
+        return;
+    }
+    uint32_t msg = ck->types[ck->types[ck->types[t].a].a].a; /* the tuple's wchan's element */
+    if (b->type == 0) {
+        b->type = msg;
+        b->in = d;
+    } else if (msg != b->type) {
+        char x[TYPE_STR_MAX];
+        char y[TYPE_STR_MAX];
+        char first[DEF_STR_MAX];
+        check_error(
+            ck,
+            8,
+            "Type",
+            "prog %s: the boot channel's messages are %s in %s and %s in %s",
+            def_str(ck, b->f, name),
+            type_str(ck, b->type, x),
+            def_str(ck, b->in, first),
+            type_str(ck, msg, y),
+            def_str(ck, d, in));
+        b->failed = 1;
+    }
+}
+
+static void boot_list(struct checker* ck, struct boot* b, uint32_t n, uint32_t d, uint32_t stmt);
+
+/* The node n of d at its statement stmt: a reference queued, an endpoint
+ * read, and the nodes under it, but for a prog's argument, which is
+ * another program's root. Bounded recursion: as deep as the tree the
+ * parser bounded. */
+static void boot_node(struct checker* ck, struct boot* b, uint32_t n, uint32_t d, uint32_t stmt) {
+    const struct node* e = at(ck, n);
+    if (ck->u->ref_ns[n] != 0) {
+        boot_visit(ck, b, ck->u->tok_def[e->tok]);
+    }
+    uint32_t s = e->kind == N_CALL ? builtin_of(ck, n) : 0;
+    if (s != 0 && sys_at(s)->special == SB_PROG) {
+        return;
+    }
+    if (s != 0 && sys_at(s)->special == SB_ENDPOINT) {
+        boot_endpoint(ck, b, n, d, stmt);
+        return;
+    }
+    boot_list(ck, b, e->a, d, stmt);
+    boot_list(ck, b, e->b, d, stmt);
+    boot_list(ck, b, e->c, d, stmt);
+}
+
+static void boot_list(struct checker* ck, struct boot* b, uint32_t n, uint32_t d, uint32_t stmt) {
+    for (; n != 0 && !b->failed; n = at(ck, n)->next) {
+        boot_node(ck, b, n, d, stmt);
+    }
+}
+
+/* What the definition d refers to and the endpoints it reads, each at the
+ * statement the checker counts it in: a function's outermost block
+ * numbers them from 1, a body that is one expression and a value are 1. */
+static void boot_def(struct checker* ck, struct boot* b, uint32_t d) {
+    const struct node* n = at(ck, ck->defs[d].node);
+    uint32_t           stmt = 1;
+    switch (n->kind) {
+        case N_FN:
+            boot_list(ck, b, n->a, d, 0);
+            boot_list(ck, b, n->b, d, 0);
+            if (n->c == 0 || at(ck, n->c)->kind != N_BLOCK) {
+                boot_list(ck, b, n->c, d, 1);
+                break;
+            }
+            for (uint32_t s = at(ck, n->c)->b; s != 0 && !b->failed; s = at(ck, s)->next) {
+                boot_node(ck, b, s, d, stmt++);
+            }
+            break;
+        case N_GLOBAL:
+        case N_CONST:
+            boot_list(ck, b, n->a, d, 0);
+            boot_list(ck, b, n->b, d, 1);
+            boot_list(ck, b, n->c, d, 0);
+            break;
+        case N_TYPE:
+        case N_PERSIST: boot_list(ck, b, n->a, d, 0); break;
+        default:        break;
+    }
+}
+
+/* The boot type of the program rooted at f, names intact: the T of every
+ * endpoint T in what f reaches by reference (lang/resolve.c: calls, go,
+ * spawn, globals and their initializers, constants, types), and not
+ * through a prog, whose program is another's (docs/source.md 11). None is
+ * arr byte, what a C image is to the checker; two different types are
+ * refused, as the emitter refuses them in one program (lang/cmsg.c
+ * xendpoint), and so is one that names a type variable, which no program
+ * has. Once per function, before any body is checked: a prog's type is
+ * known where it stands.
+ * Decision: read from the resolver's tables after program_reach, each
+ * reference a node the resolver marked (unit.ref_ns), which a local does
+ * not hide; a walk of the definitions reached, each once (struct def,
+ * boot_seen), in a queue of the checker's, so nothing is allocated and
+ * the resolver keeps no table for it. The printers print expands to, which
+ * the resolver adds with no reference (reach_printers), are not followed:
+ * they are the prelude's, and write to the console.
+ * Messages are said where the prog stands, once, since the type is kept:
+ * the endpoint's own in its function. */
+static uint32_t prog_boot(struct checker* ck, uint32_t f) {
+    struct def* def = &ck->defs[f];
+    struct boot b;
+    if (def->boot != 0) {
+        return def->boot;
+    }
+    memset(&b, 0, sizeof b);
+    b.f = f;
+    b.def = ck->def;
+    b.stmt = ck->stmt;
+    boot_visit(ck, &b, f);
+    for (uint32_t i = 0; i < b.queued && !b.failed; i++) {
+        boot_def(ck, &b, ck->boot_queue[i]);
+    }
+    def->boot = b.failed ? TY_ERR : b.type != 0 ? b.type : type_new(ck, TY_ARR, TY_BYTE, 0);
+    return def->boot;
+}
+
+/* What a definition that is no function is, for a message. */
+static const char* def_kind_word(uint8_t kind) {
+    switch (kind) {
+        case D_TYPE:    return "a type";
+        case D_GLOBAL:  return "a global";
+        case D_PERSIST: return "a persistent root";
+        case D_CONST:   return "a constant";
+        case D_VARIANT: return "a variant";
+        default:        return "no function";
+    }
+}
+
+/* The function prog's one argument names as a call's head is named, or 0,
+ * said, when it names none. */
+static uint32_t prog_fn(struct checker* ck, uint32_t args) {
+    if (count_list(ck, args) != 1) {
+        check_error(ck, 9, "Arity", "prog takes 1 argument, got %u", count_list(ck, args));
+        return 0;
+    }
+    const struct node* a = at(ck, args);
+    if (a->kind != N_NAME) {
+        check_error(ck, 8, "Type", "prog takes a function by its name");
+        return 0;
+    }
+    int         len = tok_len(ck, a->tok);
+    const char* text = tok_text(ck, a->tok);
+    uint32_t    f = names_lookup(ck, a->tok);
+    if (scope_find(ck, a->tok) != 0) {
+        check_error(ck, 8, "Type", "prog takes a function, and %.*s is a local", len, text);
+    } else if (f == 0 && sys_lookup(text, ck->u->toks[a->tok].len) != 0) {
+        check_error(
+            ck, 8, "Type", "prog takes a function of the tree, and %.*s is a builtin", len, text);
+    } else if (f == 0) {
+        check_error(ck, 7, "Unresolved", "%.*s", len, text);
+    } else if (ck->defs[f].kind != D_FN) {
+        check_error(
+            ck,
+            8,
+            "Type",
+            "prog takes a function, and %.*s is %s",
+            len,
+            text,
+            def_kind_word(ck->defs[f].kind));
+    } else {
+        return f;
+    }
+    return 0;
+}
+
+/* prog f: the code hash of the program rooted at f, of the type prog T, T
+ * what the program speaks on its boot endpoint (docs/source.md 8, 11). f
+ * is a function of the tree with no parameters, since a start gives a
+ * program its boot endpoint alone, and no template, which has no code
+ * hash. Its instance is kept on the node for the hash (lang/hash.c), with
+ * no edge to it: the program runs in a cell of its own, and one that
+ * names itself is no recursion. A result or no body is a program's root
+ * that a build refuses, which the tree's check says of f as a program
+ * (lang/run.c run_tree). */
+static uint32_t check_prog(struct checker* ck, uint32_t n, uint32_t args) {
+    char     name[DEF_STR_MAX];
+    uint32_t f = prog_fn(ck, args);
+    uint32_t sig = f != 0 ? fn_sig(ck, f) : TY_ERR;
+    if (sig == TY_ERR) {
+        return TY_ERR; /* said, at the prog or at f */
+    }
+    uint32_t params = count_types(ck, ck->types[sig].a);
+    int      blocks = 0;
+    for (uint32_t l = ck->types[sig].a; l != 0; l = ck->types[l].b) {
+        blocks |= ck->types[ck->types[l].a].kind == TY_FN;
+    }
+    if (ck->defs[f].nvars != 0 || blocks) {
+        check_error(
+            ck,
+            11,
+            "Generic",
+            "prog %s: a function with type variables or block parameters has no code hash",
+            def_str(ck, f, name));
+        return TY_ERR;
+    }
+    if (params != 0) {
+        check_error(
+            ck,
+            9,
+            "Arity",
+            "prog %s: a program takes no parameters, got %u",
+            def_str(ck, f, name),
+            params);
+        return TY_ERR;
+    }
+    uint32_t none[FN_VARS_MAX] = { 0 };
+    uint32_t boot = prog_boot(ck, f);
+    ck->ninst[n] = instance_get(ck, f, none, NULL, 0);
+    if (boot == TY_ERR) {
+        return TY_ERR;
+    }
+    uint32_t t = type_new(ck, TY_PROG, boot, 0);
+    return ck->structural ? type_plain(ck, t) : t; /* a check again, after check_structural */
 }
 
 static uint32_t call_builtin(
@@ -545,8 +886,9 @@ static uint32_t call_builtin(
             }
             return type_new(ck, TY_REF, elem, 0);
         }
+        case SB_ENDPOINT:    return endpoint_type(ck, n);
+        case SB_PROG:        return check_prog(ck, n, args);
         case SB_CHANNEL:
-        case SB_ENDPOINT:
         case SB_DECODE:
         case SB_DISPLAYINFO:
         case SB_FRAMES:
@@ -602,9 +944,8 @@ static uint32_t call_builtin(
             if (bi->special == SB_FRAMES || bi->special == SB_INPUTS) {
                 return type_new(ck, TY_RCHAN, t, 0); /* the cell's events of a kind, typed */
             }
-            /* channel T gives its two handles, the wchan first (lang.md 4); so does
-             * endpoint T, the cell's boot channel: what it sends to its peer
-             * and what it receives from it. */
+            /* channel T gives its two handles, the wchan first (lang.md 4), as
+             * endpoint T does (endpoint_type). */
             uint32_t handles[2];
             handles[0] = type_new(ck, TY_WCHAN, t, 0);
             handles[1] = type_new(ck, TY_RCHAN, t, 0);
@@ -821,7 +1162,16 @@ uint32_t check_start(struct checker* ck, uint32_t n, int spawn) {
 
 /* ---- construction ------------------------------------------------------- */
 
-uint32_t check_cons(struct checker* ck, uint32_t n) {
+/* In a constant's construction (X_CONST) a bound n byte field takes a
+ * string, which lang/const.c measures and folds, and refuses unless it is
+ * a literal or a string constant; nowhere else does an arr fit a bound. */
+static int const_string(const struct checker* ck, uint32_t flags, uint32_t from, uint32_t to) {
+    const struct type* f = &ck->types[from];
+    return (flags & X_CONST) != 0 && const_field(ck, to) == CF_BOUND && f->kind == TY_ARR
+        && type_scalar(ck, f->a) == TY_BYTE;
+}
+
+uint32_t check_cons(struct checker* ck, uint32_t n, uint32_t flags) {
     const struct node* e = at(ck, n);
     int                len = tok_len(ck, e->tok);
     const char*        text = tok_text(ck, e->tok);
@@ -839,6 +1189,10 @@ uint32_t check_cons(struct checker* ck, uint32_t n) {
     } else if (ck->defs[d].kind == D_TYPE) {
         check_def(ck, d);
         const struct node* body = at(ck, at(ck, ck->defs[d].node)->a);
+        if (type_def_named(ck, d)) {
+            check_error(ck, 8, "Type", "%.*s is a named type, which has no fields", len, text);
+            return TY_ERR;
+        }
         if (body->kind != N_REC) {
             check_error(ck, 8, "Type", "%.*s is an enum: construct one of its variants", len, text);
             return TY_ERR;
@@ -877,7 +1231,7 @@ uint32_t check_cons(struct checker* ck, uint32_t n) {
             uint32_t     ft = field_type(ck, f);
             struct place pl;
             uint32_t     t = check_expr(ck, a, ft, 0, &pl);
-            if (!type_fits(ck, t, ft, 0)) {
+            if (!type_fits(ck, t, ft, 0) && !const_string(ck, flags, t, ft)) {
                 type_error(ck, ft, t);
             }
         }
@@ -918,7 +1272,7 @@ uint32_t check_cons(struct checker* ck, uint32_t n) {
         uint32_t     ft = field_type(ck, f);
         struct place pl;
         uint32_t     t = check_expr(ck, at(ck, a)->a, ft, 0, &pl);
-        if (!type_fits(ck, t, ft, 0)) {
+        if (!type_fits(ck, t, ft, 0) && !const_string(ck, flags, t, ft)) {
             type_error(ck, ft, t);
         }
     }

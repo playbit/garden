@@ -60,7 +60,7 @@ static int usage(void) {
         "       lang graph store merge ref where [session] | conflicts session\n"
         "       lang graph store show where name | list where [namespace] | find where name\n"
         "       lang graph store check where | hash where name | log where | diff where where\n"
-        "       lang graph store export where dir\n",
+        "       lang graph store export where dir | apps ref\n",
         stderr);
     return 2;
 }
@@ -130,6 +130,8 @@ static int operation(struct graph* g, int argc, char** argv) {
         return graph_diff(g, argv[1], argv[2]);
     } else if (strcmp(op, "export") == 0 && argc == 3) {
         return mirror_export(g, argv[1], argv[2]);
+    } else if (strcmp(op, "apps") == 0 && argc == 2) {
+        return graph_apps(g, argv[1], stdout);
     }
     return usage();
 }

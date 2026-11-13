@@ -36,9 +36,9 @@
 #                        definition's and which the compiler skips, what the
 #                        compiler must do with it: one block per command,
 #     $ <command> [name] `lang <command> lang/test/<name> [name]` for fmt,
-#                        full, check, build, hash, list, show and find, the
-#                        name a definition's or, for fmt and full, a file's
-#                        path and, for list, a namespace's; or
+#                        full, check, build, hash, list, show, find and
+#                        apps, the name a definition's or, for fmt and
+#                        full, a file's path and, for list, a namespace's; or
 #                        "cc <program>": its C compiles with the cell flags
 #                        and -Werror; the Makefile then links it with the
 #                        runtime (below)
@@ -361,6 +361,179 @@ same "moved: code of the function" "$(code_of hash_move_a lib.sum)" "$(code_of h
 same "constants: one value" "$(code_of hash_move_a k.K)" "$(code_of hash_move_a j.J)"
 same "constants: their readers" "$(code_of hash_move_a k.size)" "$(code_of hash_move_a j.size)"
 differ "globals: two full names" "$(code_of hash_move_a g1.count)" "$(code_of hash_move_a g2.count)"
+
+# A named type is its structure to the code: a program written with
+# scene.Msg and its twin written with arr byte have one code hash and emit
+# one C, byte for byte; so does a rec that refers back to itself through a
+# named type; and the named type's own code hash is its structure's, a
+# node alone over arr byte's two bytes (lang/hash.c, put_type).
+differ "named: text of app.main" "$(text_of hash_named_a app.main)" "$(text_of hash_named_b app.main)"
+same "named: code of app.main" "$(code_of hash_named_a app.main)" "$(code_of hash_named_b app.main)"
+same "named: code of app.Node" "$(code_of hash_named_a app.Node)" "$(code_of hash_named_b app.Node)"
+same "named: a capability's kind" "$(code_of hash_cap named.get)" "$(code_of hash_cap plain.get)"
+differ "named: another capability's kind" "$(code_of hash_cap named.get)" "$(code_of hash_cap any.get)"
+same "named: code of scene.Msg" "$(code_of hash_named_a scene.Msg)" \
+  "$(printf '\020\021\004' | shasum -a 256 | cut -d ' ' -f 1)"
+"$LANG" build lang/test/hash_named_a app.main > "$OUT/hash_named_a.c" 2>&1 || true
+"$LANG" build lang/test/hash_named_b app.main > "$OUT/hash_named_b.c" 2>&1 || true
+if cmp -s "$OUT/hash_named_a.c" "$OUT/hash_named_b.c"; then
+  passed=$((passed + 1))
+else
+  diff "$OUT/hash_named_a.c" "$OUT/hash_named_b.c" >&2 || true
+  fail hashes "named: the C of app.main is not its twin's"
+fi
+
+# prog f is the code hash of f's program (docs/source.md 11): what holds
+# one changes with what the program reaches and keeps its text, and a
+# program's own code hash is the same whether or not a prog names it.
+differ "prog: code of the holder" "$(code_of hash_prog_a app.starter)" "$(code_of hash_prog_b app.starter)"
+same "prog: text of the holder" "$(text_of hash_prog_a app.starter)" "$(text_of hash_prog_b app.starter)"
+differ "prog: code of the program" "$(code_of hash_prog_a app.worker)" "$(code_of hash_prog_b app.worker)"
+same "prog: a program a prog names or none" "$(code_of hash_prog_a app.worker)" "$(code_of hash_prog_a lib.worker)"
+
+# A constant of a rec is its type and its folded fields (docs/source.md 11):
+# its code hash changes with a field's value and with what the program a
+# prog field names is, and not with how a value is written, where the
+# constant is or what its rec and fields are called.
+same "constant of a rec: folded" "$(code_of hash_const_rec_a app.APP)" "$(code_of hash_const_rec_a app.FOLD)"
+differ "constant of a rec: a scalar field" "$(code_of hash_const_rec_a app.APP)" "$(code_of hash_const_rec_a app.TWO)"
+differ "constant of a rec: a bound field" "$(code_of hash_const_rec_a app.APP)" "$(code_of hash_const_rec_a app.NAME)"
+differ "constant of a rec: the zero prog" "$(code_of hash_const_rec_a app.APP)" "$(code_of hash_const_rec_a app.ZERO)"
+same "constant of a rec: moved" "$(code_of hash_const_rec_a app.APP)" "$(code_of hash_const_rec_a moved.APP)"
+same "constant of a rec: its rec renamed" "$(code_of hash_const_rec_a app.APP)" "$(code_of hash_const_rec_a renamed.APP)"
+differ "constant of a rec: its program's body" "$(code_of hash_const_rec_a app.APP)" "$(code_of hash_const_rec_b app.APP)"
+same "constant of a rec: text with its program's body" "$(text_of hash_const_rec_a app.APP)" "$(text_of hash_const_rec_b app.APP)"
+
+# The app index (docs/source.md 11; docs/source_plan.md L5), of src/ in a
+# graph of its own: after the import, the line of tests.clicker.APP alone,
+# whose hash is the code hash of tests.clicker.main, its prog's value, and
+# no line of tests.hello or of anything else; lang apps src the same. The
+# program edited and committed: the line's hash changes and nothing else
+# in it; the about edited: the line changes and the hash does not. A ref
+# branched by a fast-forward lists the same lines, and a ref with no commit
+# is refused. The reader of lang/apps.c decodes src/prelude.g's App: its
+# APP_SCHEMA is that App's code hash, so that App changed without its
+# reader fails here.
+APPS="$OUT/apps"
+rm -rf "$APPS"
+mkdir -p "$APPS"
+app_graph() { # <operation> [arguments]: lang graph on the store, its stdout in $APPS/out
+  "$LANG" graph "$APPS/store" "$@" > "$APPS/out" 2> "$APPS/err" || {
+    cat "$APPS/err" >&2
+    return 1
+  }
+}
+app_lines() { # <what> <ref> <expected line>: apps of the ref prints the line alone
+  printf '%s\n' "$3" > "$APPS/want"
+  if ! app_graph apps "$2"; then
+    fail apps "$1: lang graph apps $2 failed"
+  elif ! cmp -s "$APPS/want" "$APPS/out"; then
+    diff "$APPS/want" "$APPS/out" >&2 || true
+    fail apps "$1: the lines of apps $2 differ"
+  else
+    passed=$((passed + 1))
+  fi
+}
+about="Twelve rects that turn on and off at a click"
+hash_src="$("$LANG" hash src tests.clicker.main 2> /dev/null | cut -d ' ' -f 2)"
+line="tests.clicker.APP $hash_src Clicker -- $about"
+if app_graph open main w && app_graph import w src && app_graph commit w "src"; then
+  app_lines "the import" main "$line"
+  "$LANG" apps src > "$APPS/scan" 2>&1 || true
+  if [ "$(cat "$APPS/scan")" = "$line" ]; then
+    passed=$((passed + 1))
+  else
+    fail apps "lang apps src printed '$(cat "$APPS/scan")', expected '$line'"
+  fi
+  # one statement more in main
+  "$LANG" fmt src tests.clicker.main |
+    awk '/^  exit 0;$/ { print "  print \"edited\\n\";" } { print }' > "$APPS/main.g"
+  if app_graph put w tests.clicker < "$APPS/main.g" && app_graph commit w "main edited" &&
+    app_graph hash main tests.clicker.main; then
+    hash_edited="$(cut -d ' ' -f 2 "$APPS/out")"
+    differ "apps: the program's hash, edited" "$hash_src" "$hash_edited"
+    app_lines "main edited" main "tests.clicker.APP $hash_edited Clicker -- $about"
+  else
+    fail apps "the edit of tests.clicker.main was not committed"
+  fi
+  "$LANG" fmt src tests.clicker.APP | sed "s/about = \"$about\"/about = \"Twelve rects, edited\"/" > "$APPS/app.g"
+  if app_graph put w tests.clicker < "$APPS/app.g" && app_graph commit w "about edited"; then
+    app_lines "the about edited" main "tests.clicker.APP ${hash_edited:-} Clicker -- Twelve rects, edited"
+  else
+    fail apps "the edit of tests.clicker.APP was not committed"
+  fi
+  if app_graph merge other main; then
+    app_lines "a ref branched" other "tests.clicker.APP ${hash_edited:-} Clicker -- Twelve rects, edited"
+  else
+    fail apps "the ref other was not branched from main"
+  fi
+  status=0
+  "$LANG" graph "$APPS/store" apps nothing > /dev/null 2> "$APPS/err" || status=$?
+  if [ "$status" = 2 ] && [ "$(cat "$APPS/err")" = "lang: no ref is named nothing" ]; then
+    passed=$((passed + 1))
+  else
+    fail apps "apps of a ref with no commit: status $status, $(cat "$APPS/err")"
+  fi
+else
+  fail apps "src/ was not imported and committed"
+fi
+same "apps: APP_SCHEMA, the code hash of src's App" \
+  "$(tr -d '\n' < lang/apps.c | sed -n 's/.*APP_SCHEMA\[\] = *"\([0-9a-f]*\)".*/\1/p')" \
+  "$("$LANG" hash src App 2> /dev/null | cut -d ' ' -f 2)"
+
+# The app index's limits are the tree's check's (lang/apps.c, apps_check;
+# an entry past the store's value is lang/test/tree_apps_entry): a tree of
+# 4,097 apps is refused once, at the last; and two refs whose apps' entries
+# each fit the index's 4 MiB, 2 and 3 entries of a megabyte, merge into a
+# tree whose 5 do not, which is a merge session, status 3, as any merged
+# tree that does not check is. One app deleted in it, it commits.
+LIMITS="$OUT/apps-limits"
+rm -rf "$LIMITS"
+mkdir -p "$LIMITS/count" "$LIMITS/base"
+printf 'type App = rec n int;\n' > "$LIMITS/count/prelude.g"
+awk 'BEGIN { for (i = 1; i <= 2048; i++) printf "const A%d App = App { n = %d };\n", i, i }' \
+  > "$LIMITS/count/a.g"
+awk 'BEGIN { for (i = 1; i <= 2049; i++) printf "const B%d App = App { n = %d };\n", i, i }' \
+  > "$LIMITS/count/b.g"
+status=0
+"$LANG" check "$LIMITS/count" > "$LIMITS/out" 2>&1 || status=$?
+if [ "$status" = 1 ] && [ "$(cat "$LIMITS/out")" = "E004 b.B2049:0 Limit more than 4096 apps" ]; then
+  passed=$((passed + 1))
+else
+  fail apps "4,097 apps: status $status, $(cat "$LIMITS/out")"
+fi
+limit_graph() { # <status> <operation> [arguments]: lang graph on the store ends with the status
+  want="$1"
+  shift
+  status=0
+  "$LANG" graph "$LIMITS/store" "$@" > "$LIMITS/out" 2> "$LIMITS/err" || status=$?
+  [ "$status" = "$want" ] || {
+    cat "$LIMITS/err" >&2
+    fail apps "lang graph $*: status $status, expected $want"
+    return 1
+  }
+}
+printf 'type App = rec about bound 1000000 byte;\n' > "$LIMITS/base/prelude.g"
+printf 'const A%d App = App { about = "a" };\n' 1 2 > "$LIMITS/a.g"
+printf 'const B%d App = App { about = "b" };\n' 1 2 3 > "$LIMITS/b.g"
+if limit_graph 0 open main w && limit_graph 0 import w "$LIMITS/base" &&
+  limit_graph 0 commit w base && limit_graph 0 merge other main &&
+  limit_graph 0 put w a < "$LIMITS/a.g" && limit_graph 0 commit w "two apps" &&
+  limit_graph 0 open other v && limit_graph 0 put v b < "$LIMITS/b.g" &&
+  limit_graph 0 commit v "three apps" && limit_graph 3 merge main other s; then
+  if [ "$(cat "$LIMITS/err")" = "E004 b.B3:0 Limit more than 4194304 bytes of app entries" ]; then
+    passed=$((passed + 1))
+  else
+    fail apps "a merge past 4 MiB of entries said '$(cat "$LIMITS/err")'"
+  fi
+  if limit_graph 0 delete s b.B3 && limit_graph 0 commit s merged && limit_graph 0 apps main; then
+    if [ "$(wc -l < "$LIMITS/out")" -eq 4 ]; then
+      passed=$((passed + 1))
+    else
+      fail apps "the merge committed lists $(wc -l < "$LIMITS/out") apps, expected 4"
+    fi
+  fi
+fi
 
 # The text hash is SHA-256 over 0x01 and the full form.
 same "text: the full form" "$(text_of hash_full scene.draw)" \

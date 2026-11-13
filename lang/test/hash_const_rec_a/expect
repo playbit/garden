@@ -1,0 +1,9 @@
+$ check
+= 0
+10 definitions, 1 programs
+$ hash app.APP
+= 0
+e6babc6d884239566309ea8264b212bbbedff174e27d199502f00dec4cb38943 75da99d2ada9d277b26fa77a5dfc6b3b92d607ede7d1a5f08c41e21f93a0bc92 app.APP
+$ hash app.ZERO
+= 0
+75658ad08ee5c22648e49bb93c3d70858548e3bf440e8f29a3688dcd7f8d0be0 1cf6711eab34c0ee254ffdb1f7a24e891546552f6812500f49080e143e0f04c7 app.ZERO

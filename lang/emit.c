@@ -38,6 +38,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "lang/emit.h"
+#include "lang/layout.h"
 
 static const struct node* at(const struct emitter* em, uint32_t n) {
     return &em->ck->u->nodes[n];
@@ -196,7 +197,9 @@ static void sappend(char* buf, uint32_t max, const char* fmt, ...) {
 /* The structural name of t inside a C name: a scalar's word, a definition's
  * name, a constructor word and its argument joined by "_", a fix with its
  * count, a tuple with its arity: "opt_ref_Item", "fix4_byte",
- * "tup2_int_int". Prefix words of fixed arity, so the name is unique. */
+ * "tup2_int_int". Prefix words of fixed arity, so the name is unique. A
+ * prog's T is in it too, "opt_prog_arr_byte", though a prog is one C type
+ * whatever its T (ctype): two types that hold a prog are two names. */
 static void tname_in(struct emitter* em, uint32_t t, char* buf, uint32_t max, uint32_t depth) {
     const struct type* x = ty(em, t);
     char               tmp[40];
@@ -229,6 +232,7 @@ static void tname_in(struct emitter* em, uint32_t t, char* buf, uint32_t max, ui
         case TY_WCHAN: sappend(buf, max, "wchan_"); break;
         case TY_RCHAN: sappend(buf, max, "rchan_"); break;
         case TY_TASK:  sappend(buf, max, "task_"); break;
+        case TY_PROG:  sappend(buf, max, "prog_"); break;
         case TY_TUPLE: {
             sappend(buf, max, "tup%u", count_types(em->ck, x->a));
             for (uint32_t l = x->a; l != 0; l = ty(em, l)->b) {
@@ -262,7 +266,8 @@ int type_refused(struct emitter* em, uint32_t t) {
         case TY_CELL:
         case TY_WCHAN:
         case TY_RCHAN:
-        case TY_TASK:   return 0;
+        case TY_TASK:
+        case TY_PROG:   return 0;
         case TY_OPT:
         case TY_REF:
         case TY_LINK:
@@ -364,6 +369,38 @@ static void size_fn_def(struct emitter* em, uint32_t t, uint32_t e) {
     ebuf_printf(&em->types, "    default: return (int64_t)sizeof(struct T_%s);\n    }\n}\n", name);
 }
 
+/* The front end's layout of a rec a constant may be of (lang/layout.c),
+ * held to the C compiler's: its size, its alignment and each field's
+ * offset, asserted where the struct is declared, so that every program
+ * compiled with such a rec checks the layout a constant is folded in.
+ * Static assertions emit no code. */
+static void layout_asserts(struct emitter* em, uint32_t t, uint32_t fields, const char* name) {
+    struct rec_layout l;
+    if (!rec_layout(em->ck, t, &l)) {
+        return;
+    }
+    ebuf_printf(
+        &em->types,
+        "_Static_assert(sizeof(struct T_%s) == %u && _Alignof(struct T_%s) == %u, "
+        "\"lang/layout.c: %s\");\n",
+        name,
+        l.size,
+        name,
+        l.align,
+        name);
+    uint32_t i = 0;
+    for (uint32_t p = fields; p != 0; p = at(em, p)->next, i++) {
+        char fname[40];
+        ebuf_printf(
+            &em->types,
+            "_Static_assert(__builtin_offsetof(struct T_%s, f_%s) == %u, \"lang/layout.c: %s\");\n",
+            name,
+            tok_cstr(em, at(em, p)->tok, fname),
+            l.offset[i],
+            name);
+    }
+}
+
 /* A rec as a struct of its fields in declaration order, an enum as a byte
  * tag and a union of its variants' fields (lang.md 3, "What the compiler
  * settles"): C's natural alignment reproduces the layout of lang/stacks.c.
@@ -402,6 +439,7 @@ static void type_decl_def(struct emitter* em, uint32_t t) {
                 tok_cstr(em, at(em, p)->tok, fname));
         }
         ebuf_printf(&em->types, "};\n");
+        layout_asserts(em, t, body->a, name);
         if (varsize(em, t)) {
             size_fn_def(em, t, t);
         }
@@ -533,7 +571,8 @@ static void type_decl(struct emitter* em, uint32_t t) {
  * link and an opt link are the int32_t offset with 0 for None, a packed
  * enum is the enum's struct; a wchan and an rchan are the int64_t index of their
  * channel in the cell's table and a task the int64_t of its frame's index
- * and generation (lang/crt.c), handles like a capability's, 0 for none. */
+ * and generation (lang/crt.c), handles like a capability's, 0 for none; a
+ * prog is struct g_prog, the 32 bytes of a code hash. */
 const char* ctype(struct emitter* em, uint32_t t, char* buf) {
     const struct type* x = ty(em, t);
     char               name[CX_MAX];
@@ -546,6 +585,15 @@ const char* ctype(struct emitter* em, uint32_t t, char* buf) {
         case TY_RCHAN:
         case TY_TASK:  strcpy(buf, "int64_t"); return buf;
         case TY_LINK:  strcpy(buf, "int32_t"); return buf;
+        case TY_PROG:
+            /* a program's code hash, 32 bytes as a fix 32 byte's, one C type
+             * whatever the program speaks, which no code depends on */
+            if (!em->prog_decl) {
+                em->prog_decl = 1;
+                ebuf_printf(&em->types, "struct g_prog {\n    uint8_t a[32];\n};\n");
+            }
+            strcpy(buf, "struct g_prog");
+            return buf;
         case TY_REF:
             ctype(em, x->a, buf);
             strcat(buf, "*");

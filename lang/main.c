@@ -40,6 +40,11 @@
  *                                    the text hash, the code hash and the
  *                                    name; a program's hash is its root's
  *                                    code hash
+ *   lang apps src                    the tree's apps, the scan of the app
+ *                                    index (lang/apps.c, docs/source.md
+ *                                    11): a line an app, as lang graph
+ *                                    store apps ref prints them; nothing
+ *                                    written
  *
  * Of a text, any number of definitions put into the root namespace, which
  * is how the compiler's tests and the documentation's examples are written:
@@ -78,13 +83,14 @@
 #include <sys/stat.h>
 #include "lang/mirror.h"
 
-enum command { C_FMT, C_FULL, C_CHECK, C_BUILD, C_HASH, C_LIST, C_SHOW, C_FIND };
+enum command { C_FMT, C_FULL, C_CHECK, C_BUILD, C_HASH, C_LIST, C_SHOW, C_FIND, C_APPS };
 
 static int usage(void) {
     fputs(
         "usage: lang build dir program | lang check dir [program] | lang fmt dir [file | name] | "
         "lang full dir file | lang full dir name | lang hash dir name\n"
-        "       lang list dir [namespace] | lang show dir name | lang find dir name\n"
+        "       lang list dir [namespace] | lang show dir name | lang find dir name | "
+        "lang apps dir\n"
         "       lang fmt file.g | lang check file.g [name] | lang build file.g | "
         "lang hash file.g name\n"
         "       lang graph store operation [arguments]\n",
@@ -210,6 +216,8 @@ int main(int argc, char** argv) {
         cmd = C_SHOW;
     } else if (strcmp(argv[1], "find") == 0) {
         cmd = C_FIND;
+    } else if (strcmp(argv[1], "apps") == 0) {
+        cmd = C_APPS;
     } else {
         return usage();
     }
@@ -224,8 +232,9 @@ int main(int argc, char** argv) {
      * nothing for check, a definition for full and hash; a text is rendered
      * whole and built from its main, and hash takes one of its definitions.
      * The reading commands are a tree's: a namespace or nothing for list, a
-     * name for show and find. */
-    if (reading         ? (!tree || (name == NULL && cmd != C_LIST))
+     * name for show and find; apps a tree's alone. */
+    if (cmd == C_APPS   ? (!tree || name != NULL)
+        : reading       ? (!tree || (name == NULL && cmd != C_LIST))
         : cmd == C_HASH ? name == NULL
         : tree          ? (name == NULL && cmd != C_FMT && cmd != C_CHECK)
                         : (cmd == C_FULL || (name != NULL && cmd != C_CHECK)))
@@ -235,10 +244,14 @@ int main(int argc, char** argv) {
     int plain = !tree && cmd == C_FMT; /* a text rendered as written: no names needed */
     int whole = cmd == C_CHECK && tree && name == NULL; /* the tree's check */
     /* One allocation: the unit, then the checker and what the run's passes
-     * need after it (lang/run.c). */
-    enum run_kind kind = cmd == C_HASH ? RUN_HASH : cmd == C_BUILD || whole ? RUN_BUILD : RUN_CHECK;
-    size_t        unit = run_unit_bytes();
-    char* arena = malloc(unit + (plain ? 0 : sizeof(struct checker) + run_pass_bytes(kind)));
+     * need after it (lang/run.c), and for apps the fold's entries. */
+    enum run_kind kind = cmd == C_BUILD || whole ? RUN_BUILD : RUN_CHECK;
+    if (cmd == C_HASH || cmd == C_APPS) {
+        kind = RUN_HASH; /* the hasher, which the fold of apps uses */
+    }
+    size_t unit = run_unit_bytes();
+    size_t run = plain ? 0 : (sizeof(struct checker) + run_pass_bytes(kind) + 15) & ~(size_t)15;
+    char*  arena = malloc(unit + run + (cmd == C_APPS ? sizeof(struct apps) : 0));
     if (arena == NULL) {
         fputs("lang: out of memory\n", stderr);
         return 2;
@@ -261,7 +274,13 @@ int main(int argc, char** argv) {
         struct checker* ck = (struct checker*)(void*)(arena + unit);
         uint32_t        errors = check_begin(ck, &u);
         if (whole) {
-            status = run_tree(ck, (char*)(ck + 1), stdout);
+            status = run_tree(ck, (char*)(ck + 1), stdout, NULL);
+        } else if (cmd == C_APPS) {
+            struct apps* apps = (struct apps*)(void*)(arena + unit + run);
+            status = run_apps(ck, (char*)(ck + 1), apps);
+            if (status == 0) {
+                status = apps_print(apps, stdout);
+            }
         } else if (cmd == C_CHECK || cmd == C_BUILD) {
             status = run_program(ck, (char*)(ck + 1), name, cmd == C_BUILD);
         } else if (cmd == C_HASH) {

@@ -689,6 +689,24 @@ static void xconv(struct emitter* em, uint32_t n, char* out) {
 
 /* ---- builtins ------------------------------------------------------------- */
 
+/* prog f, refused (lang.md 5). f is in this program to be checked and
+ * hashed, and every function of a checked program is emitted, so f's code
+ * would be in this image; how a starter holds another program's hash and
+ * not its code is for the steps that first start one. A prog T value is
+ * emitted, as 32 bytes (ctype). */
+static void xprog(struct emitter* em, uint32_t n, char* out) {
+    char     name[DEF_STR_MAX];
+    uint32_t a = at(em, n)->b;
+    strcpy(out, "0");
+    refuse(
+        em,
+        E_PROG,
+        "Prog",
+        "prog %s: a program's hash in another's image waits for spawn of a prog (lang_plan.md "
+        "A8g) and start (source_plan.md G4)",
+        def_str(em->ck, names_lookup(em->ck, at(em, a)->tok), name));
+}
+
 static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
     const struct builtin* bi = sys_at(s);
     uint32_t              args = at(em, n)->b;
@@ -718,6 +736,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         case SB_LOAD:        xload(em, n, out); return;
         case SB_CONV:        xconv(em, n, out); return;
         case SB_EMPTY:       xempty(em, n, out); return;
+        case SB_PROG:        xprog(em, n, out); return;
         default:             break;
     }
     if (sys_op_name(bi->name) != NULL) {

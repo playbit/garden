@@ -17,7 +17,20 @@
  * with a comment; a put writes a reference into its own namespace as the
  * bare name, which the graph stores in full. References only go to
  * definitions made before, so a cycle needs a move onto a name that a
- * stale reference holds.
+ * stale reference holds. Some definitions are programs, "fn <name> = exit
+ * (<k> + @<full name> () ...);", and some are apps (docs/source.md 11),
+ * constants of the root namespace's App, which each tree holds from its
+ * start and which no write takes away: "const <Name> @App = @App { name =
+ * ..., about = ..., main = prog @<a program> };", or with main left out,
+ * the zero program. A function's references go to functions, a program's
+ * to functions, an app's to a program: a reference to another kind does
+ * not check.
+ *
+ * After every commit, fast-forward and merge that moved a ref, the ref's
+ * app index as the store holds it, its header and its entries, must be
+ * byte for byte what a scan of the ref's head writes; every third time the
+ * header is deleted, and apps must list the same lines and give the same
+ * index back.
  *
  * The second phase (L4) branches two refs from the head by merges, writes
  * on each at random, and merges them: the model's merge, the name merge
@@ -43,14 +56,21 @@
 #define REFS_N    3u
 #define COMMITS_N 128u
 #define SERIAL    (1u << 18)
+#define IMAGE_MAX (1u << 20) /* an app index's image: entries of some 450 bytes, at most DEFS_N */
 #define DIR       "_build/graphtest.dir"
 #define LOG       "_build/graphtest.log"
 
 static const char* const ns_path[NS_N] = { "", "a", "a.b", "c", "d" };
 static const int         ns_parent[NS_N] = { -1, 0, 1, 0, 0 };
 
+/* What a definition is: a function, a program, an app, or the App; and
+ * the first letter of a new one's name. */
+enum { K_FN, K_PROG, K_APP, K_TYPE };
+static const char* const kind_prefix[] = { "f", "p", "A", "" };
+
 struct mdef {
     int      live;
+    int      kind;
     int      ns;
     int      comment;
     uint32_t id;
@@ -107,6 +127,12 @@ static uint32_t        done[3]; /* commits made, refused for no check, refused f
 static uint32_t        writes;  /* writes read back, exported and imported */
 static const char*     sess = "work"; /* the session the writes go to */
 static uint32_t        name_next;     /* a new definition's name: f and this, never used before */
+static uint8_t*        image_a;       /* an app index as stored, and as scanned */
+static uint8_t*        image_b;
+static char            apps_a[SERIAL]; /* the lines of apps */
+static char            apps_b[SERIAL];
+static uint32_t        indexes[3]; /* app indexes compared with a scan, their entries, and of them
+                                       those given back by apps */
 
 int64_t kv_host_grow(struct kv* s) {
     (void)s;
@@ -150,24 +176,61 @@ static void full_name(const struct mdef* d, char* out, size_t max) {
     snprintf(out, max, "%s%s%s", ns_path[d->ns], d->ns != 0 ? "." : "", d->name);
 }
 
+/* Reference i of d as written: in full, or into its own namespace as the
+ * bare name, as a person writes it. */
+static int ref_text(const struct mdef* d, uint32_t i, int short_form, char* out, size_t max) {
+    const char* r = d->ref[i];
+    const char* dot = strrchr(r, '.');
+    size_t      len = dot != NULL ? (size_t)(dot - r) : 0;
+    int own = short_form && strlen(ns_path[d->ns]) == len && memcmp(ns_path[d->ns], r, len) == 0;
+    return snprintf(out, max, own ? "%s" : "@%s", own ? (dot != NULL ? dot + 1 : r) : r);
+}
+
 /* The definition's text: in full, or with a reference into its own
  * namespace as the bare name, as a person writes it. */
 static int def_text(const struct mdef* d, int short_form, char* out, size_t max) {
-    int n = snprintf(out, max, "%sfn %s -> int = %u", d->comment ? "-- note\n" : "", d->name, d->k);
-    for (uint32_t i = 0; i < d->refs; i++) {
-        const char* r = d->ref[i];
-        const char* dot = strrchr(r, '.');
-        size_t      len = dot != NULL ? (size_t)(dot - r) : 0;
-        int         own = short_form && strlen(ns_path[d->ns]) == len
-                       && memcmp(ns_path[d->ns], r, len) == 0;
+    int n = snprintf(out, max, "%s", d->comment ? "-- note\n" : "");
+    if (d->kind == K_TYPE) {
+        return n
+             + snprintf(
+                   out + n,
+                   max - (size_t)n,
+                   "type %s = rec name bound 64 byte, about bound 256 byte, main prog arr byte;\n",
+                   d->name);
+    }
+    if (d->kind == K_APP) {
         n += snprintf(
             out + n,
             max - (size_t)n,
-            own ? " + %s ()" : " + @%s ()",
-            own ? (dot != NULL ? dot + 1 : r) : r);
+            "const %s @App = @App { name = \"app %u\", about = \"about %u\"",
+            d->name,
+            d->k,
+            d->k * 7);
+        if (d->refs > 0) {
+            n += snprintf(out + n, max - (size_t)n, ", main = prog ");
+            n += ref_text(d, 0, short_form, out + n, max - (size_t)n);
+        }
+        return n + snprintf(out + n, max - (size_t)n, " };\n");
     }
-    n += snprintf(out + n, max - (size_t)n, ";\n");
+    if (d->kind == K_PROG) {
+        n += snprintf(
+            out + n, max - (size_t)n, "fn %s = exit %s%u", d->name, d->refs ? "(" : "", d->k);
+    } else {
+        n += snprintf(out + n, max - (size_t)n, "fn %s -> int = %u", d->name, d->k);
+    }
+    for (uint32_t i = 0; i < d->refs; i++) {
+        n += snprintf(out + n, max - (size_t)n, " + ");
+        n += ref_text(d, i, short_form, out + n, max - (size_t)n);
+        n += snprintf(out + n, max - (size_t)n, " ()");
+    }
+    n += snprintf(out + n, max - (size_t)n, "%s;\n", d->kind == K_PROG && d->refs ? ")" : "");
     return n;
+}
+
+/* The kind a definition of the kind refers to: a function's and a
+ * program's references call functions, an app's names a program. */
+static int ref_kind(int kind) {
+    return kind == K_APP ? K_PROG : K_FN;
 }
 
 static int def_find(const struct model* x, const char* full) {
@@ -296,7 +359,8 @@ static void serial_count(const struct model* x, char* out) {
 }
 
 /* Whether the model's tree checks: every reference to a definition that
- * is there, and no cycle of calls among them. */
+ * is there and of the kind it refers to, and no cycle of calls among
+ * them. */
 static int model_checks(const struct model* x) {
     static int to[DEFS_N][REFS_N];
     static int state[DEFS_N];
@@ -304,7 +368,7 @@ static int model_checks(const struct model* x) {
         state[i] = 0;
         for (uint32_t r = 0; x->d[i].live && r < x->d[i].refs; r++) {
             to[i][r] = def_find(x, x->d[i].ref[r]);
-            if (to[i][r] < 0) {
+            if (to[i][r] < 0 || x->d[to[i][r]].kind != ref_kind(x->d[i].kind)) {
                 return 0;
             }
         }
@@ -391,9 +455,79 @@ static void root_now(uint8_t root[32]) {
     need(graph_tree(&ga, sess, root) == 0, "the session's tree reads back");
 }
 
+/* The lines apps prints of the ref, into out. */
+static void apps_lines(const char* ref, char* out) {
+    FILE* f = fmemopen(out, SERIAL, "w");
+    need(f != NULL, "a stream in memory");
+    int status = graph_apps(&ga, ref, f);
+    fputc(0, f);
+    fclose(f);
+    need(status == 0, "apps of %s: status %d", ref, status);
+}
+
+/* The ref's app index, as the store holds it, is byte for byte what a scan
+ * of its head writes, the header naming the head. Every third time the
+ * header is deleted: apps then finds the index not current, lists the
+ * same lines as from the index, and gives the same index back. */
+static void index_is_scan(const char* ref) {
+    uint32_t a_len = 0;
+    uint32_t b_len = 0;
+    need(graph_index_image(&ga, ref, 0, image_a, IMAGE_MAX, &a_len) == 0, "%s's index reads", ref);
+    need(graph_index_image(&ga, ref, 1, image_b, IMAGE_MAX, &b_len) == 0, "%s's head scans", ref);
+    need(
+        a_len == b_len && memcmp(image_a, image_b, a_len) == 0,
+        "%s's app index is the scan of its head (%u bytes, the scan's %u)",
+        ref,
+        a_len,
+        b_len);
+    /* Bound: the image's entries, each at least 6 bytes; the first is the header. */
+    for (uint32_t at = 0; at < a_len; indexes[1]++) {
+        uint32_t key_len = (uint32_t)image_a[at] | (uint32_t)image_a[at + 1] << 8;
+        at += 2 + key_len;
+        at += 4
+            + ((uint32_t)image_a[at] | (uint32_t)image_a[at + 1] << 8
+               | (uint32_t)image_a[at + 2] << 16 | (uint32_t)image_a[at + 3] << 24);
+    }
+    indexes[1]--;
+    if (indexes[0]++ % 3 != 0) {
+        return;
+    }
+    apps_lines(ref, apps_a);
+    need(graph_index_drop(&ga, ref) == 0, "%s's index header deleted", ref);
+    apps_lines(ref, apps_b);
+    need(
+        strcmp(apps_a, apps_b) == 0,
+        "apps of %s from a scan is apps from its index:\n%s--- from the index:\n%s",
+        ref,
+        apps_b,
+        apps_a);
+    need(graph_index_image(&ga, ref, 0, image_b, IMAGE_MAX, &b_len) == 0, "%s's index reads", ref);
+    need(
+        a_len == b_len && memcmp(image_a, image_b, a_len) == 0,
+        "apps gives %s's index back as it was",
+        ref);
+    indexes[2]++;
+}
+
 /* ---- the operations ------------------------------------------------------------ */
 
-/* A new definition in namespace n, its references to live definitions made before it. */
+/* New references for d, to live definitions of the kind it refers to
+ * among the first limit: up to REFS_N calls, or an app's one program or
+ * none. */
+static void refs_pick(struct mdef* d, uint32_t limit) {
+    uint32_t most = d->kind == K_APP ? 1 : d->kind == K_TYPE ? 0 : REFS_N;
+    d->refs = 0;
+    for (uint32_t t = 0; t < 4 && d->refs < most && limit > 0; t++) {
+        uint32_t j = below(limit);
+        if (m.d[j].live && m.d[j].kind == ref_kind(d->kind) && (d->kind == K_APP || below(2) == 0))
+        {
+            full_name(&m.d[j], d->ref[d->refs++], sizeof d->ref[0]);
+        }
+    }
+}
+
+/* A new definition in namespace n, its references to live definitions
+ * made before it: a function, a program now and then, an app. */
 static int def_new(int n) {
     need(m.defs < DEFS_N, "the model has room");
     struct mdef* d = &m.d[m.defs];
@@ -403,13 +537,10 @@ static int def_new(int n) {
     d->id = m.defs;
     d->k = below(100);
     d->comment = below(3) == 0;
-    snprintf(d->name, sizeof d->name, "f%u", name_next++);
-    for (uint32_t t = 0; t < 4 && d->refs < REFS_N && m.defs > 0; t++) {
-        uint32_t j = below(m.defs);
-        if (m.d[j].live && below(2) == 0) {
-            full_name(&m.d[j], d->ref[d->refs++], sizeof d->ref[0]);
-        }
-    }
+    uint32_t r = below(10);
+    d->kind = r < 2 ? K_PROG : r < 4 ? K_APP : K_FN;
+    snprintf(d->name, sizeof d->name, "%s%u", kind_prefix[d->kind], name_next++);
+    refs_pick(d, m.defs);
     return (int)m.defs++;
 }
 
@@ -417,13 +548,7 @@ static int def_new(int n) {
 static void def_redo(struct mdef* d) {
     d->k = below(100);
     d->comment = below(3) == 0;
-    d->refs = 0;
-    for (uint32_t t = 0; t < 4 && d->refs < REFS_N; t++) {
-        uint32_t j = below(d->id);
-        if (j < d->id && m.d[j].live && below(2) == 0) {
-            full_name(&m.d[j], d->ref[d->refs++], sizeof d->ref[0]);
-        }
-    }
+    refs_pick(d, d->id);
 }
 
 static int entry_of(const struct mns* ns, int def) {
@@ -451,6 +576,21 @@ static void expect(int status, int want, const char* what) {
     need(status == want, "%s: status %d, expected %d", what, status, want);
 }
 
+/* The App, the type of the apps, in the root namespace: put once, at a
+ * run's start, and never deleted, moved or put again. */
+static void app_type(void) {
+    need(m.defs < DEFS_N, "the model has room");
+    struct mdef* d = &m.d[m.defs];
+    memset(d, 0, sizeof *d);
+    d->live = 1;
+    d->kind = K_TYPE;
+    d->id = m.defs;
+    snprintf(d->name, sizeof d->name, "App");
+    int len = def_text(d, 1, text, sizeof text);
+    entry_insert(&m.ns[0], m.ns[0].count, (struct mentry){ (int)m.defs++, "" });
+    expect(graph_put(&ga, sess, "", text, (uint32_t)len, NULL), 0, "the App");
+}
+
 static void op_put(void) {
     int         n = (int)below(NS_N);
     struct mns* ns = &m.ns[n];
@@ -471,6 +611,9 @@ static void op_put(void) {
         int existing = -1;
         if (below(3) == 0 && ns->count > 0) {
             existing = ns->e[below(ns->count)].def;
+        }
+        if (existing >= 0 && m.d[existing].kind == K_TYPE) {
+            existing = -1; /* the App stays as it is */
         }
         if (existing >= 0 && strstr(text, m.d[existing].name) == NULL) {
             def_redo(&m.d[existing]);
@@ -516,7 +659,7 @@ static void op_replace(void) {
     }
     for (uint32_t i = 0; i < old.count; i++) {
         struct mentry e = old.e[i];
-        if (e.def >= 0 && below(5) == 0) {
+        if (e.def >= 0 && m.d[e.def].kind != K_TYPE && below(5) == 0) {
             m.d[e.def].live = 0;
             continue;
         }
@@ -539,11 +682,11 @@ static void op_replace(void) {
     expect(graph_replace(&ga, sess, ns_path[n], text, (uint32_t)len), 0, "a replace");
 }
 
-/* A live definition: its index, -1 for none. */
+/* A live definition, not the App: its index, -1 for none. */
 static int def_pick(void) {
     for (uint32_t t = 0; t < 8 && m.defs > 0; t++) {
         uint32_t i = below(m.defs);
-        if (m.d[i].live) {
+        if (m.d[i].live && m.d[i].kind != K_TYPE) {
             return (int)i;
         }
     }
@@ -589,7 +732,7 @@ static void op_move(void) {
     if (below(3) == 0) {
         dst = x->ns; /* a rename in place */
     }
-    snprintf(name, sizeof name, "r%u", (uint32_t)below(1000));
+    snprintf(name, sizeof name, x->kind == K_APP ? "R%u" : "r%u", (uint32_t)below(1000));
     snprintf(to, sizeof to, "%s%s%s", ns_path[dst], dst != 0 ? "." : "", name);
     if (def_find(&m, to) >= 0) {
         return;
@@ -645,7 +788,8 @@ static void op_mend(void) {
             int d = m.ns[n].e[e].def;
             int bad = 0;
             for (uint32_t r = 0; d >= 0 && r < m.d[d].refs; r++) {
-                bad |= def_find(&m, m.d[d].ref[r]) < 0;
+                int to = def_find(&m, m.d[d].ref[r]);
+                bad |= to < 0 || m.d[to].kind != ref_kind(m.d[d].kind);
             }
             if (bad) {
                 def_redo(&m.d[d]);
@@ -686,6 +830,7 @@ static void op_commit(void) {
         memcpy(s->hash, ga.last, 32); /* what the commit printed */
         base = m;
         verify_commits();
+        index_is_scan("main");
     }
 }
 
@@ -714,7 +859,7 @@ static void refusals(void) {
     expect(graph_open(&ga, "main", "main"), 2, "a session named as its ref");
     int a = def_pick();
     int b = def_pick();
-    if (a >= 0 && b >= 0 && a != b) {
+    if (a >= 0 && b >= 0 && a != b && (m.d[a].kind == K_APP) == (m.d[b].kind == K_APP)) {
         char from[64];
         char to[64];
         full_name(&m.d[a], from, sizeof from);
@@ -739,6 +884,8 @@ static void run(uint64_t seed) {
     commit_count = 0;
     store_new(&kv_a, buf_a, &ga, 1);
     need(graph_open(&ga, "main", "work") == 0, "the session opens");
+    app_type();
+    verify();
     for (op_now = 0; op_now < OPS; op_now++) {
         uint32_t r = below(100);
         now_ms += 1 + below(5);
@@ -1190,12 +1337,33 @@ static int ns_text(const struct model* x, int i, char* out, size_t max) {
     return len;
 }
 
+/* Whether the conflicts hold one of the comment of namespace ns. */
+static int comment_conflict(const char* ns) {
+    for (uint32_t i = 0; i < want_n; i++) {
+        const char* name = strchr(want[i], ' ') + 1;
+        if (strncmp(name, "comment ", 8) == 0
+            && (strcmp(name + 8, ns) == 0 || (ns[0] == 0 && strcmp(name + 8, "(the root)") == 0)))
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* Every conflict of the session cleared by a write that names it: the
  * definition put again where the session holds it, deleted where it does
- * not, a comment's namespace replaced by what it holds. */
+ * not, a comment's namespace replaced by what it holds, which clears the
+ * conflicts of the definitions in it too, so that a delete of one the
+ * replace left out would name nothing. */
 static void resolve(const char* session) {
     for (uint32_t i = 0; i < want_n; i++) {
-        char* name = strchr(want[i], ' ') + 1;
+        char*       name = strchr(want[i], ' ') + 1;
+        const char* dot = strrchr(name, '.');
+        char        ns[64];
+        snprintf(ns, sizeof ns, "%.*s", dot != NULL ? (int)(dot - name) : 0, name);
+        if (strncmp(name, "comment ", 8) != 0 && comment_conflict(ns)) {
+            continue;
+        }
         if (strncmp(name, "comment ", 8) == 0) {
             const char* ns = name + 8;
             int         n = 0;
@@ -1263,6 +1431,7 @@ static void side_writes(
     if (want_status == 0) {
         memcpy(head, ga.last, 32);
         *side = m;
+        index_is_scan(ref);
     }
     expect(graph_abort(&ga, session), 0, "a side's abort");
     sess = "work";
@@ -1294,8 +1463,10 @@ static int merge_apart(
         uint8_t first[32];
         memcpy(first, ga.last, 32);
         tree_is_merge(rx, "the clean merge");
+        index_is_scan(rx);
         expect(graph_merge(&ga, ry, hx, NULL), 0, "the clean merge the other way");
         need(memcmp(first, ga.last, 32) == 0, "a clean merge both ways is one commit");
+        index_is_scan(ry);
         merges[0]++;
         return 1;
     }
@@ -1309,6 +1480,7 @@ static int merge_apart(
         expect(
             graph_commit(&ga, "mg", "merged", "graphtest"), 0, "a resolved merge session's commit");
         tree_is_merge(rx, "the resolved merge");
+        index_is_scan(rx);
         merges[1]++;
     } else {
         expect(graph_commit(&ga, "mg", "merged", "graphtest"), 1, "a merge that does not check");
@@ -1372,6 +1544,9 @@ static void moved_commit(const char* rx, const struct model* at) {
     int status = graph_commit(&ga, "s3", "the second", "graphtest");
     if (!model_checks(&sy_m) || strcmp(a, b) == 0 || !moved) {
         expect(status, !model_checks(&sy_m) ? 1 : strcmp(a, b) == 0 ? 2 : 0, "a second commit");
+        if (status == 0) {
+            index_is_scan(rx);
+        }
     } else {
         model_merge(at, 0, 1);
         other = mm;
@@ -1379,6 +1554,7 @@ static void moved_commit(const char* rx, const struct model* at) {
         int clean = want_n == 0 && model_checks(&mm);
         expect(status, clean ? 0 : 3, "a commit whose ref moved");
         tree_is_either(clean ? rx : "s3", &mm, &other, "the moved commit's merge");
+        index_is_scan(rx);
         if (!clean) {
             conflicts_are("s3");
         }
@@ -1403,7 +1579,9 @@ static void phase_two(void) {
         snprintf(ry, sizeof ry, "y%u", r);
         expect(graph_merge(&ga, rx, "main", NULL), 0, "a ref branched by a merge");
         memcpy(kb, ga.last, 32);
+        index_is_scan(rx);
         expect(graph_merge(&ga, ry, "main", NULL), 0, "a second ref branched");
+        index_is_scan(ry);
         memcpy(kx, kb, 32);
         memcpy(ky, kb, 32);
         sx_m = base;
@@ -1425,6 +1603,7 @@ static void phase_two(void) {
         } else if (memcmp(kx, kb, 32) == 0) {
             expect(graph_merge(&ga, rx, hy, NULL), 0, "a fast-forward");
             need(memcmp(ga.last, ky, 32) == 0, "a fast-forward moves the ref to the commit");
+            index_is_scan(rx);
             now = sy_m;
         } else if (merge_apart(rx, ry, kx, ky, &base)) {
             now = mm;
@@ -1447,6 +1626,9 @@ static void branch(const char* x_text) {
     expect(graph_commit(&ga, "w", "base", "graphtest"), 0, "the base");
     expect(graph_merge(&ga, "x", "main", NULL), 0, "x branched");
     expect(graph_merge(&ga, "y", "main", NULL), 0, "y branched");
+    index_is_scan("main");
+    index_is_scan("x");
+    index_is_scan("y");
     expect(graph_open(&ga, "x", "sx"), 0, "x's session");
     expect(graph_open(&ga, "y", "sy"), 0, "y's session");
 }
@@ -1460,6 +1642,8 @@ static void commit_both(void) {
     memcpy(dir_kx, ga.last, 32);
     expect(graph_commit(&ga, "sy", "y", "graphtest"), 0, "y's commit");
     memcpy(dir_ky, ga.last, 32);
+    index_is_scan("x");
+    index_is_scan("y");
 }
 
 /* The definitions of namespace x at where, in their order, each with its
@@ -1512,12 +1696,14 @@ static void directed(void) {
     hex_of(dir_ky, hy);
     expect(graph_merge(&ga, "x", hy, NULL), 0, "the merge of two runs");
     hex_of(ga.last, first);
+    index_is_scan("x");
     order_is(
         "x",
         memcmp(dir_kx, dir_ky, 32) < 0 ? "a1 b2 p5 q6 r7 u8 v9 w10" : "a1 b2 u8 v9 w10 p5 q6 r7",
         "two runs added at the end");
     expect(graph_merge(&ga, "y", hx, NULL), 0, "the merge of two runs the other way");
     hex_of(ga.last, hx);
+    index_is_scan("y");
     need(strcmp(first, hx) == 0, "two runs merged both ways are one commit");
     /* one side moves a definition the other edits: the edit in the new place */
     branch(abcd);
@@ -1526,6 +1712,7 @@ static void directed(void) {
     commit_both();
     hex_of(dir_ky, hy);
     expect(graph_merge(&ga, "x", hy, NULL), 0, "a move and an edit");
+    index_is_scan("x");
     order_is("x", "b2 c3 a11 d4", "a move and an edit");
     /* the price: an entry put after one the other side moved stays */
     branch("fn a -> int = 1;\n\nfn b -> int = 2;\n\nfn c -> int = 3;\n");
@@ -1534,6 +1721,7 @@ static void directed(void) {
     commit_both();
     hex_of(dir_ky, hy);
     expect(graph_merge(&ga, "x", hy, NULL), 0, "a move and a put after it");
+    index_is_scan("x");
     order_is("x", "z9 b2 c3 a1", "a put after an entry moved away");
     /* one definition edited differently: a conflict by name; a session
      * aborted takes its conflicts with it */
@@ -1574,6 +1762,7 @@ static void directed(void) {
     conflicts_are("mg");
     expect(
         graph_commit(&ga, "mg", "merged", "graphtest"), 0, "the merge kept without the namespace");
+    index_is_scan("x");
     /* a clean merge that does not check commits nothing */
     branch(abcd);
     expect(graph_delete(&ga, "sx", "x.a"), 0, "a delete");
@@ -1602,7 +1791,11 @@ int main(void) {
     buf_a = aligned_alloc(KV_PAGE_SIZE, (size_t)CAPACITY * KV_BLOCK_SIZE);
     buf_b = aligned_alloc(KV_PAGE_SIZE, (size_t)CAPACITY * KV_BLOCK_SIZE);
     work = malloc(graph_work_bytes());
-    need(buf_a != NULL && buf_b != NULL && work != NULL, "memory");
+    image_a = malloc(IMAGE_MAX);
+    image_b = malloc(IMAGE_MAX);
+    need(
+        buf_a != NULL && buf_b != NULL && work != NULL && image_a != NULL && image_b != NULL,
+        "memory");
     for (uint64_t seed = 1; seed <= SEEDS; seed++) {
         run(seed);
         phase_two();
@@ -1613,7 +1806,8 @@ int main(void) {
         "graphtest: %u seeds of %u operations: %u writes read back, exported and imported "
         "again; %u commits, %u refused as not checking, %u as changing nothing; merges: %u "
         "clean both ways, %u sessions resolved and committed, %u refused as not checking, %u "
-        "commits merged into a moved ref; the directed cases\n",
+        "commits merged into a moved ref; %u app indexes the scan of their ref's head, %u "
+        "entries in them, %u given back by apps without their header; the directed cases\n",
         SEEDS,
         OPS,
         writes,
@@ -1623,6 +1817,9 @@ int main(void) {
         merges[0],
         merges[1],
         merges[2],
-        merges[3]);
+        merges[3],
+        indexes[0],
+        indexes[1],
+        indexes[2]);
     return 0;
 }

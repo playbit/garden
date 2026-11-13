@@ -28,6 +28,8 @@
 #define PRINT_ARGS_MAX 32u                   /* arguments of one print, as a call's */
 #define FN_BLOCKS_MAX  4u                    /* block parameters of one function */
 #define VARIANTS_MAX   256u                  /* variants of one enum, and arms of one match */
+#define FIELDS_MAX     256u                  /* fields of one rec or variant */
+#define CFIELDS_MAX    (1u << 16)            /* the folded fields of the constants of records */
 #define SYS_MAX        64u                   /* builtins, lang/sys.c */
 #define TYPE_STR_MAX   256u                  /* a type in a message */
 /* A definition's full name: its namespaces, a "." after each, and its name. */
@@ -72,16 +74,25 @@ enum type_kind {
     TY_LIST,  /* a = head, b = tail: a cons cell of a type list; 0 is the empty list */
     TY_RANGE, /* 0..n */
     TY_VAR,   /* a = the variable's index in its function or builtin */
+    TY_PROG,  /* a = element: a program's code hash, typed by what it speaks on its boot
+                 endpoint (docs/source.md 11); 32 bytes, whatever the element */
     TY_KIND_COUNT
 };
 
 enum cap_kind { CAP_MEMORY, CAP_CHANNEL, CAP_ANY, CAP_DISPLAY, CAP_INPUT };
 
+/* A named type, "type Msg = arr byte;" (lang.md 2, "Definitions"), is
+ * interned as its structure's kind, a and b with its definition as name,
+ * so every pass that switches on a kind sees the structure; only fits,
+ * unify, type_str and the scalar's operators read the name. After a clean
+ * check the passes that follow it read no name at all (check_structural). */
 struct type {
     uint8_t  kind;
     uint8_t  has_var; /* a TY_VAR somewhere inside */
     uint32_t a;
     uint32_t b;
+    uint32_t name;  /* a named type's D_TYPE definition; 0 for every other type */
+    uint32_t plain; /* type_plain's answer once asked: the type with every name erased */
     uint32_t chain; /* the next type in the same hash bucket */
 };
 
@@ -98,6 +109,7 @@ struct def {
     uint8_t  rooted;   /* D_FN: an instance with no bindings was made as a root */
     uint8_t  in_prog;  /* in checker.prog; a variant's is its enum's */
     uint8_t  resolved; /* lang/resolve.c walked it */
+    uint8_t  named;    /* D_FN: a prog names it, so it is a program (lang/resolve.c) */
     uint32_t ns;       /* the namespace it is a name of; a variant's is its enum's */
     uint32_t file;     /* the file it is written in */
     uint32_t same;     /* how many definitions earlier in the program have its bare name: the
@@ -105,14 +117,19 @@ struct def {
     uint32_t node;     /* the definition node; a variant's N_VARIANT */
     uint32_t owner;    /* D_VARIANT: the enum's definition */
     uint32_t tok;      /* the name */
-    uint32_t type;     /* D_TYPE: TY_REC or TY_ENUM; D_GLOBAL, D_PERSIST, D_CONST: the type; D_FN:
-                          the TY_FN signature, with TY_VARs; TY_ERR when it failed */
+    uint32_t type;     /* D_TYPE: a named type's structure, 0 for a rec or an enum, whose type is
+                          made where it is named (type_of_def); D_GLOBAL, D_PERSIST, D_CONST: the
+                          type; D_FN: the TY_FN signature, with TY_VARs; TY_ERR when it failed */
     uint64_t value;    /* D_CONST: the folded value's bits (lang/const.c): a signed integer or a
                           bool as its int64_t, an unsigned one as its uint64_t, a float as its
-                          double; for an arr byte the N_STR node */
+                          double; for an arr byte the N_STR node; for a rec the index in
+                          checker.cfields of its first field's, its construction the node's b */
     uint32_t
         vars[FN_VARS_MAX]; /* D_FN: each variable's token: a letter, or the untyped parameter */
     uint32_t root;         /* D_GLOBAL: the first persistent root its initializer names, or 0 */
+    uint32_t boot;      /* D_FN a prog names: its program's boot type, what prog_boot found, names
+                           intact; 0 until asked, TY_ERR when that failed */
+    uint32_t boot_seen; /* the function whose program prog_boot last found this in */
 };
 
 enum bind_kind {
@@ -183,8 +200,9 @@ struct checker {
      * (lang/resolve.c); what is checked and emitted */
     uint32_t prog[DEFS_MAX];
     uint32_t prog_count;
-    uint32_t bare[NAMES_MAX]; /* the last definition of the program by its bare name */
-    uint32_t root;            /* the program's root function, for build; 0 for none */
+    uint32_t bare[NAMES_MAX];      /* the last definition of the program by its bare name */
+    uint32_t root;                 /* the program's root function, for build; 0 for none */
+    uint32_t boot_queue[DEFS_MAX]; /* prog_boot's walk: the definitions a program reaches */
     /* types */
     struct type types[TYPES_MAX];
     uint32_t    type_count;
@@ -192,6 +210,7 @@ struct checker {
     uint32_t    sys_sig[SYS_MAX]; /* the TY_FN of each builtin that has one */
     uint32_t    conflict;         /* unify: the variable bound twice, plus one; 0 for none */
     uint32_t var_def; /* type_str: the definition whose variables TY_VAR names, 0 for a builtin */
+    uint8_t  structural; /* check_structural ran: a named type is made as its structure */
     /* scopes and frames */
     struct bind  scope[SCOPE_MAX];
     uint32_t     scope_len;
@@ -220,6 +239,10 @@ struct checker {
     uint32_t depth; /* nested definition checks */
     uint32_t chain[PARSE_DEPTH_MAX]; /* the definitions being checked, outermost first: a
                                         constant that meets one of them is a cycle */
+    /* the constants of a rec: each one's folded fields, in field order from
+     * its def.value (lang/const.c) */
+    uint64_t cfields[CFIELDS_MAX];
+    uint32_t cfield_count;
     uint32_t errors;
 };
 
@@ -233,6 +256,13 @@ uint32_t check_begin(struct checker* ck, struct unit* u);
  * the error count, having printed one line per error in the format of
  * lang.md section 5. */
 uint32_t check(struct checker* ck);
+/* After a clean check, before the passes after it (the stacks, the
+ * coroutines, the emitter, the hasher): every type the checker left, on a
+ * node, a definition and an instance's bindings, made its structure, and
+ * from then on a named type is made as its structure wherever it is named,
+ * so that those passes see no name (lang.md 2, "The two hashes": a named
+ * type is its structure to the code). */
+void check_structural(struct checker* ck);
 
 /* One diagnostic line: E<code> <definition>:<statement> <kind> <details>. */
 void check_error(struct checker* ck, int code, const char* kind, const char* fmt, ...);
@@ -271,8 +301,9 @@ struct place {
     uint8_t  writable; /* a var, a global, or reached through a reference */
 };
 
-#define X_STMT 1u /* the value is unused: a bool or opt here is an error */
-#define X_TOP  2u /* a definition's outermost block: its statements are numbered */
+#define X_STMT  1u /* the value is unused: a bool or opt here is an error */
+#define X_TOP   2u /* a definition's outermost block: its statements are numbered */
+#define X_CONST 4u /* a constant's construction: its bound n byte fields take strings */
 
 uint32_t check_expr(
     struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags, struct place* pl);
@@ -286,23 +317,39 @@ void     immutable_error(struct checker* ck, const struct place* pl);
 
 uint32_t check_call(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags);
 uint32_t check_start(struct checker* ck, uint32_t n, int spawn);
-uint32_t check_cons(struct checker* ck, uint32_t n);
+uint32_t check_cons(struct checker* ck, uint32_t n, uint32_t flags);
+/* The builtin a call names by its head, index plus one, from what the
+ * resolver found: a lower word, no local's and no definition's; 0 for any
+ * other call. */
+uint32_t builtin_of(const struct checker* ck, uint32_t n);
 uint32_t count_list(const struct checker* ck, uint32_t n);
 uint32_t count_types(const struct checker* ck, uint32_t l);
 
 /* ---- lang/const.c ----------------------------------------------------- */
 
-/* Checks a constant: its scalar type and its value, folded. */
+/* Checks a constant: its type, a scalar, an arr byte or a rec of what
+ * const_field takes, and its value, folded. */
 void check_const(struct checker* ck, uint32_t d);
+/* What a field of type t is to a constant of a rec: a scalar, a bound n
+ * byte or a prog T; CF_NONE for any other type, which waits for a constant
+ * that needs one. */
+enum cfield_kind { CF_NONE, CF_SCALAR, CF_BOUND, CF_PROG };
+int const_field(const struct checker* ck, uint32_t t);
+/* The value of a backslash escape in a string literal, or -1 for none. */
+int str_escape(char c);
+/* The bytes the string literal at node n denotes, its escapes read: at
+ * most max of them written to out, and their count returned, or
+ * UINT32_MAX when it holds an escape that is none. */
+uint32_t str_decode(const struct checker* ck, uint32_t n, uint8_t* out, uint32_t max);
 /* A constant named where one being checked is: the cycle, reported once. */
 void const_cycle(struct checker* ck, uint32_t d);
 /* The count a literal or a constant names where a fix, bound or channel
  * takes one: 1 to max, else E010 and 0. n is 0 when nothing stands there. */
 uint32_t const_count(struct checker* ck, uint32_t n, uint64_t max);
 /* Whether every value of t has a zero: all-zero bytes that are a value of
- * t (lang.md 3): a number, a bool, an opt, an arr, vec or bound, a fix or
- * packed of one, a rec whose fields all have one, an enum whose first
- * variant's fields all have one. Not a ref, view, link or handle. */
+ * t (lang.md 3): a number, a bool, an opt, an arr, vec or bound, a prog, a
+ * fix or packed of one, a rec whose fields all have one, an enum whose
+ * first variant's fields all have one. Not a ref, view, link or handle. */
 int type_has_zero(struct checker* ck, uint32_t t);
 
 /* ---- lang/names.c ----------------------------------------------------- */
@@ -384,6 +431,19 @@ int      type_fits(struct checker* ck, uint32_t from, uint32_t to, int is_place)
 int type_unify(struct checker* ck, uint32_t pat, uint32_t actual, uint32_t* bindings, int is_place);
 uint32_t    type_subst(struct checker* ck, uint32_t t, const uint32_t* bindings);
 const char* type_str(struct checker* ck, uint32_t t, char* buf);
+/* Whether the type definition d is a named type: its body a type, not a
+ * rec or an enum. */
+int type_def_named(const struct checker* ck, uint32_t d);
+/* t with every name erased, at every depth: what the code sees. */
+uint32_t type_plain(struct checker* ck, uint32_t t);
+/* The scalar t is to an operator: a scalar's own id, a named type's of a
+ * scalar, or t itself for any other type. */
+uint32_t type_scalar(const struct checker* ck, uint32_t t);
+/* The word a type of this kind is written with, "int", "arr", "fix", "cap";
+ * NULL for a kind no word writes. And a capability kind's, "Memory",
+ * NULL for no kind: every kind of enum cap_kind has its word. */
+const char* type_word(uint8_t kind);
+const char* cap_word(uint32_t kind);
 
 /* ---- lang/sys.c ------------------------------------------------------- */
 
@@ -404,7 +464,8 @@ enum sys_special {
     SB_COMMIT,      /* commit a b: persistent roots written back, durable (lang.md 3) */
     SB_DISPLAYINFO, /* displayinfo T d -> opt T: the Display's mode and last frame */
     SB_FRAMES,      /* frames T -> rchan T: the cell's frame events, typed */
-    SB_INPUTS       /* inputs T -> rchan T: the cell's input events, typed */
+    SB_INPUTS,      /* inputs T -> rchan T: the cell's input events, typed */
+    SB_PROG         /* prog f: the program rooted at f, its code hash (docs/source.md 8, 11) */
 };
 
 struct builtin {

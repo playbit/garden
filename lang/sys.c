@@ -72,6 +72,8 @@ static const struct builtin builtins[] = {
     { "vec", "", SB_EMPTY },     /* a type written as a value is its empty value */
     { "bound", "", SB_EMPTY },
     { "fix", "", SB_EMPTY },
+    /* programs (docs/source.md 8, 11) */
+    { "prog", "", SB_PROG }, /* prog f -> prog T: f's code hash, T its boot endpoint's type */
 };
 
 #define BUILTIN_COUNT (sizeof builtins / sizeof builtins[0])
