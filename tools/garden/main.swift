@@ -111,7 +111,7 @@ func bootSpec(_ words: [String]) throws -> BootSpec {
 func bootCommand(_ instance: Instance) throws {
     let r = try boot(instance, try bootSpec(rest))
     close(r.connection.fd)
-    if let path = r.created { say("garden: created \(path) (sparse, 8193 extents of 2 MiB)") }
+    if let path = r.created { say("garden: created \(path) (sparse, 8192 extents of 2 MiB)") }
     say("garden: \(name) is up as pid \(r.pid) after \(r.ms) ms; pong in \(r.us) us")
     showConsole(instance, lines)
 }

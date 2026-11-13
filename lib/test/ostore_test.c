@@ -623,10 +623,28 @@ static void m_commit(uint32_t np) {
     for (uint32_t p = 0; p < np; p++) {
         struct mobj*   o = &live.o[picks[p].obj];
         struct mblock* b = &o->b[picks[p].slot];
+        /* Half the writes say which pages may have changed, the pages that
+         * did and a few more, as sv's diff against a shadow does; a page
+         * of zeros before and after without its bit is garbage in src,
+         * which the core must not read. */
+        uint64_t chg[BLOCK / 64];
+        int      say = below(2) == 0;
+        memset(chg, 0, sizeof chg);
         for (uint32_t i = 0; i < BLOCK; i++) {
-            page_fill(srcbuf + (uint64_t)i * PAGE, picks[p].seed[i]);
+            if (picks[p].seed[i] != b->seed[i] || below(16) == 0) {
+                chg[i / 64] |= 1ull << (i % 64);
+            }
+            int unread = say && (chg[i / 64] >> (i % 64) & 1) == 0 && picks[p].seed[i] == 0;
+            if (unread) {
+                memset(srcbuf + (uint64_t)i * PAGE, 0xa5, PAGE);
+            } else {
+                page_fill(srcbuf + (uint64_t)i * PAGE, picks[p].seed[i]);
+            }
         }
-        check(ostore_tx_write(&st, 2 + picks[p].obj, b->block, srcbuf, &nodes[p]) == 0, "a write");
+        check(
+            ostore_tx_write(&st, 2 + picks[p].obj, b->block, srcbuf, say ? chg : NULL, &nodes[p])
+                == 0,
+            "a write");
         block_set(b, picks[p].seed);
         check(memcmp(nodes[p].hash, b->hash, sizeof b->hash) == 0, "the node a write leaves");
     }
@@ -791,6 +809,19 @@ static void op_read(void) {
         const struct mblock* b = &o->b[below(o->nb)];
         check(ostore_block_read(&st, 2 + k, b->block, readbuf, &nodes[0]) == 0, "a read");
         check(memcmp(nodes[0].hash, b->hash, sizeof b->hash) == 0, "a read is the model's");
+        /* Its pages that are not zeros by its node alone: those, or every
+         * page of a block written whole. */
+        uint64_t pages[BLOCK / 64];
+        int      all = 1;
+        int      over = 0;
+        check(ostore_block_pages(&st, 2 + k, b->block, pages) == 0, "a block's pages");
+        for (uint32_t i = 0; i < BLOCK; i++) {
+            int set = (int)(pages[i / 64] >> (i % 64) & 1);
+            all &= set;
+            over |= set && b->seed[i] == 0;
+            check(set || b->seed[i] == 0, "a block's pages hold its pages");
+        }
+        check(!over || all, "a block's pages hold no other but a whole block's");
         return;
     }
     uint64_t block = below(blocks_of(o->size));
@@ -800,6 +831,11 @@ static void op_read(void) {
         }
     }
     check(ostore_block_read(&st, 2 + k, block, readbuf, &nodes[0]) == 0, "a read of zeros");
+    uint64_t pages[BLOCK / 64];
+    check(ostore_block_pages(&st, 2 + k, block, pages) == 0, "a block of zeros' pages");
+    for (uint32_t w = 0; w < BLOCK / 64; w++) {
+        check(pages[w] == 0, "a block of zeros has no page");
+    }
     for (uint32_t i = 0; i < BLOCK; i++) {
         check(memcmp(nodes[0].hash[i], zero_hash[0], HASH) == 0, "a block never written is zeros");
     }
@@ -955,9 +991,12 @@ static uint64_t place_flip(uint64_t p, uint32_t how) {
     }
     check(found, "a stored child whose place to break");
     uint64_t page = start + off / PAGE;
-    uint8_t* at = broken + off % PAGE + 8 * (bytes == 16 ? below(2) : 0);
+    uint8_t* at = broken + off % PAGE;
     how = how < 3 ? how : (uint32_t)below(3);
     memcpy(broken, dmain.mem + page * PAGE, PAGE);
+    if (bytes == 16 && below(2) && !all_zero(at + 8, 8)) {
+        at += 8; /* the second place, where there is one: a whole block's is 0 */
+    }
     uint64_t was = 0;
     uint64_t q = DEV_PAGES;
     memcpy(&was, at, 8);
@@ -1236,6 +1275,7 @@ static void records(void) {
         check(ostore_create(&st, id, 1 + i % 600, 0) == (int64_t)(2 + i), "a create of the table");
     }
     uint64_t id[2] = { OSTORE_RECORDS_MAX, 7 };
+    check(ostore_room(&st, id, 1) == 0, "no room past the table");
     check(ostore_create(&st, id, 1, 0) == OSTORE_E_FULL, "a create past the table refused");
     check(ostore_flush_begin(&st) != 0, "the table flushed");
     ostore_flush_write(&st);
@@ -1317,8 +1357,9 @@ static void index_grow(void) {
 static void bucket(void) {
     fresh(103);
     phase = "bucket";
-    uint64_t made = 0;
-    for (uint64_t k = 1; made <= OSTORE_BUCKET_SLOTS && k < 1000000; k++) {
+    static uint64_t ids[OSTORE_BUCKET_SLOTS + 2][2]; /* every one of bucket 0 at any count */
+    uint64_t        found = 0;
+    for (uint64_t k = 1; found < OSTORE_BUCKET_SLOTS + 2 && k < 1000000; k++) {
         uint8_t  in[32];
         uint8_t  h[HASH];
         uint64_t id[2] = { k, 0x1234 };
@@ -1327,16 +1368,23 @@ static void bucket(void) {
         memcpy(in + 16, id, 16);
         sha256(in, sizeof in, h);
         memcpy(&v, h, 8);
-        if ((v & 63) != 0) {
-            continue;
+        if ((v & 63) == 0) {
+            ids[found][0] = id[0];
+            ids[found][1] = id[1];
+            found++;
         }
-        int64_t e = ostore_create(&st, id, 1, 0);
-        check(
-            made < OSTORE_BUCKET_SLOTS ? e == (int64_t)(2 + made) : e == OSTORE_E_FULL,
-            "a bucket fills and refuses");
-        made++;
     }
-    check(made == OSTORE_BUCKET_SLOTS + 1, "ids for one bucket");
+    check(found == OSTORE_BUCKET_SLOTS + 2, "ids for one bucket");
+    for (uint64_t m = 0; m <= OSTORE_BUCKET_SLOTS; m++) {
+        uint64_t two = OSTORE_BUCKET_SLOTS - m >= 2; /* room for this id and the next */
+        check(ostore_room(&st, ids[m], 2) == (int)two, "room for two as two creates find it");
+        check(
+            ostore_room(&st, ids[m], 1) == (m < OSTORE_BUCKET_SLOTS), "room as a create finds it");
+        int64_t e = ostore_create(&st, ids[m], 1, 0);
+        check(
+            m < OSTORE_BUCKET_SLOTS ? e == (int64_t)(2 + m) : e == OSTORE_E_FULL,
+            "a bucket fills and refuses");
+    }
     for (uint64_t k = 1; k < 64; k++) { /* an id of the other bucket */
         uint8_t  in[32];
         uint8_t  h[HASH];
@@ -1347,6 +1395,7 @@ static void bucket(void) {
         sha256(in, sizeof in, h);
         memcpy(&v, h, 8);
         if ((v & 1) != 0) {
+            check(ostore_room(&st, id, 1) == 1, "room in another bucket");
             check(ostore_create(&st, id, 1, 0) >= 0, "another bucket takes a create");
             break;
         }
@@ -1451,7 +1500,7 @@ static void dense_write(uint64_t rec, uint64_t from, uint64_t to, uint64_t step)
             memset(srcbuf, 0, BLOCK_BYTES);
             page_fill(srcbuf, dense_seed(rec, 0, list[k]));
             page_fill(srcbuf + PAGE, dense_seed(rec, 1, list[k]));
-            check(ostore_tx_write(&st, rec, list[k], srcbuf, &nodes[k]) == 0, "a write");
+            check(ostore_tx_write(&st, rec, list[k], srcbuf, NULL, &nodes[k]) == 0, "a write");
         }
         (void)ostore_tx_end(&st);
     }
@@ -1591,7 +1640,9 @@ static void limits(void) {
     memset(srcbuf, 0, BLOCK_BYTES);
     srcbuf[7 * PAGE] = 1;
     check(ostore_tx_begin(&st, 1) == 0, "a begin");
-    check(ostore_tx_write(&st, 2, 0, srcbuf, &nodes[0]) == OSTORE_E_INVALID, "a page past refused");
+    check(
+        ostore_tx_write(&st, 2, 0, srcbuf, NULL, &nodes[0]) == OSTORE_E_INVALID,
+        "a page past refused");
     (void)ostore_tx_end(&st);
     check(m_create(OSTORE_SIZE_MAX, 0) == 3, "an object of the largest size");
     static const uint64_t far[3] = { 0, 1ull << 18, (1ull << 27) - 1 };

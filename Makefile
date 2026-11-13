@@ -188,10 +188,8 @@ $(LIB_TESTS_OK): %.ok: %
 
 # ---- the object store's test ---------------------------------------------
 # lib/ostore.c is the store of format version 3 (lib/ostore.h), which sv
-# is to keep its store with; sv runs version 2 (sv/store.c) until then.
-# Its model test runs under ASan and UBSan beside the rest of the build
-# and gates nothing yet, since nothing links it; the core is also compiled
-# with sv's flags to an object nothing links, so that it stays fit for sv.
+# keeps its store with (sv/store.c embeds it). Its model test runs under
+# ASan and UBSan, and a core that fails it builds no sv.
 _build/ostoretest: lib/ostore.c lib/sha256.c lib/test/ostore_test.c lib/ostore.h lib/sha256.h Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
@@ -355,12 +353,12 @@ _build/app.env: $(APP_LANG) _build/lang.ok $(LIB_TESTS_OK) $(APP_OBJS)
 	@mv $@.tmp $@
 
 # ---- sv ------------------------------------------------------------------
-# sv takes from lib/ what it uses: the content address. The store's
-# lib/kv.c is the cells' and the Mac test's; sv never reads a store
-# (docs/kv.md 5).
+# sv takes from lib/ what it uses: the content address and the object
+# store's core. The key-value store, lib/kv.c, is the cells' and the Mac
+# test's; sv never reads a store a cell keeps (docs/kv.md 5).
 SV_C_OBJS := $(patsubst %.c,_build/obj/%.o,$(sort $(wildcard sv/*.c)))
 SV_S_OBJS := $(patsubst %.S,_build/obj/%.o,$(sort $(wildcard sv/*.S)))
-SV_OBJS := $(SV_C_OBJS) $(SV_S_OBJS) _build/obj/lib/sha256.o
+SV_OBJS := $(SV_C_OBJS) $(SV_S_OBJS) _build/obj/lib/sha256.o _build/obj/lib/ostore.o
 
 $(SV_C_OBJS) _build/obj/lib/sha256.o _build/obj/lib/ostore.o: _build/obj/%.o: %.c Makefile
 	$(call compile,$(SV_FLAGS))
@@ -370,7 +368,7 @@ $(SV_S_OBJS): _build/obj/%.o: %.S Makefile
 # Static, non-PIE, no interpreter. --no-pie is lld's default, spelled out
 # because clang's own -no-pie trips -Wunused-command-line-argument.
 # Acceptance 4: static, no undefined symbols, no interpreter.
-_build/sv: $(SV_OBJS)
+_build/sv: $(SV_OBJS) _build/ostoretest.ok
 	@echo "link $@"
 	@$(CC) $(SV_TARGET) -nostdlib -static -fuse-ld=lld -Wl,--no-pie $(SV_OBJS) -o $@
 	@if $(READELF) -l $@ | grep -q -E 'INTERP|DYNAMIC'; then \
@@ -384,10 +382,10 @@ _build/sv: $(SV_OBJS)
 	  exit 1; \
 	fi
 
--include $(patsubst %.o,%.d,$(CELL_OBJS) $(SV_OBJS) _build/obj/lib/ostore.o $(APPS:%=_build/obj/%.o))
+-include $(patsubst %.o,%.d,$(CELL_OBJS) $(SV_OBJS) $(APPS:%=_build/obj/%.o))
 
 build: _build/lang.ok $(LIB_TESTS_OK) _build/app.env $(APP_BINS) _build/src.ok _build/graphtest.ok _build/roundtrip.ok _build/sv \
-    _build/ostoretest.ok _build/obj/lib/ostore.o
+    _build/ostoretest.ok
 
 # ---- the Garden image: initramfs and the VZ runner (macOS only) ------------
 ifeq ($(MACOS),)
@@ -502,12 +500,12 @@ _build/garden: $(wildcard tools/garden/*.swift)
 	@swiftc -O tools/garden/*.swift -o $@
 
 # The store: a sparse disk image that vzrun attaches as a virtio-blk device
-# and sv keeps its own layout on (docs/m2.md 2): 8193 extents of 2 MiB, the
-# first for metadata. Created empty once; sv formats it on the first boot;
-# deleting it wipes the store.
+# and sv keeps its own layout on (docs/store.md): 16 GiB, 8192 extents of
+# 2 MiB, the most the store's core takes. Created empty once; sv formats
+# it on the first boot; deleting it wipes the store.
 _build/store.img:
-	@echo "create $@ (sparse, 8193 extents of 2 MiB)"
-	@dd if=/dev/zero of=$@ bs=2097152 count=0 seek=8193 2>/dev/null
+	@echo "create $@ (sparse, 8192 extents of 2 MiB)"
+	@dd if=/dev/zero of=$@ bs=2097152 count=0 seek=8192 2>/dev/null
 endif
 
 # ---- clangd --------------------------------------------------------------

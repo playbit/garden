@@ -460,7 +460,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
         // A named instance's own store, sparse, as the Makefile makes _build/store.img;
         // said by the caller, since stdout is the server's channel.
         let fd = open(instance.storePath, O_WRONLY | O_CREAT, 0o644)
-        if fd < 0 || ftruncate(fd, off_t(8193) * 2_097_152) < 0 { throw Failure("cannot create \(instance.storePath)") }
+        if fd < 0 || ftruncate(fd, off_t(8192) * 2_097_152) < 0 { throw Failure("cannot create \(instance.storePath)") }
         close(fd)
         created = instance.storePath
     }

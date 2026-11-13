@@ -1,221 +1,344 @@
-# The store on disk: format version 2
+# The store on disk: format version 3
 
 This is the compatibility contract for `_build/store.img` and for any block
 device `sv` keeps a store on. AGENTS.md's rule that superseded unreleased
 shapes are deleted stops at this file: once a person has kept data in a
 store, a change to anything below gets a new format version and a written
-way to read the old one. docs/m2.md section 2 says why the layout is what
-it is and docs/revisions.md why revisions are by the page; this file says
-only what it is. `sv/store.c` writes everything here but the heap header,
-which the cell runtime writes, the key-value store's pages, which
-`lib/kv.c` writes, the image cache's entries, which `apps/init.c`
+way to read the old one. `lib/ostore.c` writes everything here but the
+heap header, which the cell runtime writes, the key-value store's pages,
+which `lib/kv.c` writes, the image cache's entries, which `apps/init.c`
 writes, the boot space's slots, which `apps/init.c` writes and `sv`
 reads and counts the attempts of, the source graph's entries, which
 `lang/graph.c` writes, and a program's persistent roots, their entries
 and their objects, which the code `lang/croot.c` emits into the program
 writes.
 
-Version 2 replaced version 1 before anyone kept data in a store: a
-version 1 superblock is refused at open with a message naming the image,
-and there is no converter (docs/revisions.md decision 6). Version 1's
-shapes are in this file's history, not here.
+Version 3 replaced version 2 before anyone kept data in a store: a
+version 2 superblock is refused at open with a message naming the image,
+and there is no converter. Version 2's shapes are in this file's history,
+not here.
 
 All integers are little-endian. Sizes are bytes unless the name says
-otherwise. A hash is SHA-256, 32 bytes. A **page** is 4,096 bytes; a
-**slot** is a page's place in an extent, 0 to 511.
+otherwise. A hash is SHA-256, 32 bytes. A **page** is 4,096 bytes. A
+**block** is 512 pages of an object, 2 MiB, from a multiple of 512.
 
 ## The device
 
-The device is divided into **extents** of 2,097,152 bytes (2 MiB),
-numbered from 0 at byte 0. Extent 0 holds the metadata below. Extents 1 to
-8192 hold revisions. A device must hold at least 8193 extents, which is
-17,181,966,336 bytes; bytes beyond that are not used. `sv` refuses a
-smaller device.
+The device is pages numbered from 0. A **place** is a page number in the
+low 60 bits of 64, with a **form** in the top four (below); a place of 0
+is no place. An **extent** is 512 pages of the device from a multiple of
+512. A device is a whole number of extents, P pages. `sv` takes for P
+the device's size in whole extents, at most 4,194,304 pages (16 GiB):
+the first 16 GiB of a larger device, whose pages after them it does not
+touch. It refuses a device of fewer than 65,536 pages (256 MiB). That
+bound is `sv`'s, which holds the bitmap in memory whole at a fixed size:
+nothing below depends on it, and the layout follows from P whatever it
+is. The `Makefile` and `garden` make store images of 16 GiB.
 
-## Extent 0: the metadata
+| pages | what |
+|---|---|
+| 0 | superblock A |
+| 1 | superblock B |
+| 2 to 2 + 2 I − 1 | the free-space area, first copy |
+| 2 + 2 I to P − 3 − 2 I | pages given out by the bit: data pages, nodes, the pages of objects 0 and 1 |
+| P − 2 − 2 I to P − 3 | the free-space area, second copy |
+| P − 2 | superblock A, second copy |
+| P − 1 | superblock B, second copy |
 
-| offset | size | what |
-|---|---|---|
-| 0 | 4,096 | superblock A |
-| 4,096 | 4,096 | superblock B |
-| 262,144 | 540,672 | table slot 0 |
-| 1,048,576 | 540,672 | table slot 1 |
+I is the count of the free-space area's **items**, which follows from P
+(below): 3 for 256 MiB, 131 for 16 GiB.
 
-Everything else in extent 0 is zero.
-
-### The superblock
+## The superblock
 
 | offset | size | field | contents |
 |---|---|---|---|
 | 0 | 8 | magic | the bytes `GRDNSTOR`, which is the integer `0x524F54534E445247` |
-| 8 | 8 | version | 2 |
+| 8 | 8 | version | 3 |
 | 16 | 8 | generation | the store's generation: greater than the previous flush's whenever anything changed, at least 1 |
-| 24 | 8 | table_slot | 0 or 1: the table slot this superblock names |
-| 32 | 8 | spaces | space entries in use in that slot, 0 to 256 |
-| 40 | 8 | blocks | block entries in use in that slot, 0 to 4,096 |
-| 48 | 32 | table_hash | the hash of the 540,672 bytes of that table slot |
-| 80 | 32 | hash | the hash of this superblock's 4,096 bytes with these 32 zero |
-| 112 | 16 | identity | 16 random bytes that name this store among stores, drawn when it was formatted and never changed, never zero |
-| 128 | 3,968 | | zero |
+| 24 | 16 | identity | 16 random bytes that name this store among stores, drawn when it was formatted and never changed, never zero |
+| 40 | 8 | pages | P, the device's size in pages |
+| 48 | 56 | objects | a pointer (below) to object 0's level-1 node |
+| 104 | 8 | objects_height | 1 |
+| 112 | 8 | objects_size | object 0's size in pages, 1 to 64 |
+| 120 | 32 | free_hash | the hash of the free-space area's top item |
+| 152 | 8 | free_home | 0 or 1: the home that holds that item's current version |
+| 160 | 8 | free_pages | the bits that are 0 in the bitmap this superblock names |
+| 168 | 8 | deleting | zero |
+| 176 | 32 | hash | the hash of this superblock's 4,096 bytes with these 32 zero |
+| 208 | 3,888 | | zero |
 
 A superblock **verifies** when its magic and version are these, its hash
-matches, and every field is in its range. The two copies are written in
-turn: a flush writes the copy that is not current, so one copy is always
-whole.
+matches, `pages` is the device's and every field is in its range. A and
+B are written in turn: a flush writes the one that is not current, at
+its page at the front and at its page at the end, so that one of A and
+B is always whole and each has a second copy.
 
-### The table
+## Free space
 
-A table slot is 256 space entries of 64 bytes followed by 4,096 block
-entries of 128 bytes, 540,672 bytes in all, hashed whole. The first
-`spaces` space entries and the first `blocks` block entries are in use;
-the rest are zero. Every space `sv` knows is written, including one that
-has no revision yet.
+One bit a page of the device: 1 for in use. Bit p is bit p mod 64 of the
+64-bit word p / 64 of the **bitmap**, which is cut into pages of 32,768
+bits. The pages that hold superblocks and the free-space area's two
+copies are always in use, and so are the bits past P in the bitmap's
+last page.
 
-A space entry:
+The area's **items** are the bitmap's pages, B of them, P / 32,768
+rounded up, then the pages of a tree of hashes above them: a level of
+B / 102 rounded up **hash pages**, then levels of a hundred-and-second
+as many, until a level is one page. They are numbered in that order,
+item 0 the bitmap's first page and item I − 1 the one top page.
 
-| offset | size | field | contents |
-|---|---|---|---|
-| 0 | 16 | id | the space's id, 128 bits, never zero |
-| 16 | 8 | flags | bit 0: synced, which nothing reads in version 2; other bits zero |
-| 24 | 8 | blocks | the space's size in blocks, at least 1 |
-| 32 | 8 | generation | the transaction that last changed any of its blocks, 0 for none |
-| 40 | 24 | | zero |
-
-A block entry, one per block that has a revision:
+A hash page holds an entry for each of the 102 items of the level below
+that it covers, in order, and zeros after:
 
 | offset | size | field | contents |
 |---|---|---|---|
-| 0 | 4 | space | the index of the space's entry, below `spaces` |
-| 4 | 4 | index | the block's number in its space, below that space's `blocks` |
-| 8 | 8 | generation | the transaction that wrote the current revision |
-| 16 | 8 | parent_generation | the transaction that wrote the parent revision, 0 for none |
-| 24 | 4 | extent | the current revision's extent, 1 to 8192 |
-| 28 | 4 | parent_extent | the parent revision's extent, 1 to 8192, or 0 for none |
-| 32 | 32 | hash | the current revision's hash: the hash of its manifest, the 512 page hashes in page order, 16,384 bytes |
-| 64 | 32 | parent_hash | the parent revision's hash, zero when there is none |
-| 96 | 2 | flags | bit 0: the current revision is a delta; bit 1: the parent is a delta; other bits zero |
-| 98 | 2 | | zero |
-| 100 | 12 | extents | the extents the current revision names, six `uint16_t`: `extent` first, then the others in any order, 0 after the last; one extent, `extent`, for a whole revision |
-| 112 | 12 | parent_extents | the parent's, likewise; all zero when there is no parent |
-| 124 | 4 | | zero |
+| 0 | 32 | hash | the hash of that item's 4,096 bytes |
+| 32 | 8 | home | 0 or 1: the home that holds that item's current version |
 
-No two block entries name the same space and index. A list names no
-extent twice and none after a zero. A block of a space with no entry has
-no revision and reads as zero.
+Each item has two **homes**, and each home is written twice: home h of
+item i is page 2 + 2 i + h, and again page P − 2 − 2 I + 2 i + h. A new
+version of an item goes to the home that does not hold its current one,
+at both pages. The top item's hash and home are in the superblock.
 
-## Extents 1 to 8192: revisions
+## Objects
 
-A revision is one block's content, 512 pages, described by its
-**manifest**: for each page its hash and its **location**, the extent and
-slot that hold it, or none for the zero page. The hash of the manifest's
-16,384 bytes is the revision's hash, the one in the entry. A revision is
-written in one extent, whole or as a delta, and names that extent and the
-extents its unchanged pages still lie in, at most six in all, in its
-entry's list.
+An **object** is an id of 128 bits, never zero, a size in pages from 1
+to 2^36, and pages, of which those never written are zeros. Nothing is
+stored past its size: every child there is zero. It is what
+`cell/sys.h` calls a space.
 
-### The zero page
+An object's pages are the leaves of a tree whose every **node** has 512
+children. A level-1 node's children are the 512 pages of one block; a
+node of level l above 1 has 512 nodes of level l − 1 as children. An
+object's **height**, 1 to 4, is the lowest whose one node covers its
+size: 512 pages, 2^18, 2^27, 2^36.
 
-A page of 4,096 zero bytes has the hash of those bytes and location 0; no
-extent holds it. A block that was never written has no entry at all.
+### Hashes
 
-### A whole extent
+A page's hash is the hash of its 4,096 bytes. A node's hash is the hash
+of its 512 children's hashes in order, 16,384 bytes. The **zero hash**
+of level 0 is the hash of a page of zeros, and of level l the hash of
+512 zero hashes of level l − 1. A child whose every page is zero has the
+zero hash of its level, and nothing is stored for it.
 
-512 pages, page i at slot i, with no head. Its manifest is implied: page
-i's hash is the hash of its 4,096 bytes, and its location is this extent
-at slot i, for every page, the zero pages too. A whole revision's list is
-its extent alone.
+A level-1 node's hash is its block's **revision hash**. The top node's
+hash, with the height, names the object's content.
 
-### A delta extent
+### A pointer
 
-| slot | contents |
-|---|---|
-| 0 | the head, below |
-| 1 to 4 | the 512 page hashes, page i's at offset 32 i from the start of slot 1 |
-| 5 to 5 + count − 1 | the revision's pages in this extent, in page order: the pages that changed, and any a fold moved in from an extent the revision no longer names |
-| the rest | not read: an extent freed and used again keeps old bytes there |
-
-The head:
+What a node holds for a child, a record for its object's top node, and
+the superblock for object 0's. Where it is held whole it is 56 bytes:
 
 | offset | size | field | contents |
 |---|---|---|---|
-| 0 | 8 | magic | the bytes `GRDNPAGE`, which is the integer `0x454741504E445247` |
-| 8 | 8 | version | 2 |
-| 16 | 4 | space | the index of the space entry that wrote the delta, for a person: a fork shares the extent under another space, so a reader checks `index` and `generation` against the entry, not this |
-| 20 | 4 | index | the block's number in its space, the entry's |
-| 24 | 8 | generation | the transaction that wrote it, the entry's `generation` or `parent_generation` |
-| 32 | 4 | count | the pages at slots 5 on, 0 to 507: those the revision holds in this extent |
-| 36 | 4 | | zero |
-| 40 | 2,048 | locations | page i's location at 40 + 4 i, a `uint32_t`: `extent << 16 | slot`, or 0 for the zero page |
-| 2,088 | 2,008 | | zero |
+| 0 | 32 | hash | the child's hash |
+| 32 | 8 | place | the child's place, or 0 |
+| 40 | 8 | place 2 | its second copy's place, or 0 |
+| 48 | 8 | check | for a node, the first 8 bytes of the hash of the node's bytes as stored; else 0 |
 
-The locations obey the head and the entry: every nonzero one names a
-slot below 512 of an extent in the entry's list for this revision; those
-naming this extent are its own pages, at slots 5 to 5 + count − 1 in
-page order, `count` of them in all; the others name pages of the extents
-the list also holds, whole or delta, at the slots those extents hold them.
+The form in a place's top four bits says what lies there:
 
-### Extents in use
+| form | what | pages |
+|---|---|---|
+| 0 | a data page | 1 |
+| 1 | a level-1 node, sparse, one place a child | 1 |
+| 2 | a level-1 node, dense, one place a child | 5 |
+| 3 | a node above level 1, dense | 7 |
+| 4 | a block written whole | 512, an extent |
+| 5 | a level-1 node of object 0 or 1, sparse, two places a child | 1 |
+| 6 | a node above level 1, sparse | 1 |
 
-An extent is **in use** when any block entry names it in `extents` or
-`parent_extents`; several entries may, since a forked space shares its
-parent's revisions, and several revisions of one block may, since a delta
-keeps its unchanged pages where they are. Every other extent is free and
-its content means nothing.
+- A pointer with the zero hash of its level has no place and no check.
+- A pointer with another hash and no place names a child that is known
+  and not on this device. Nothing writes one, and the trees of objects 0
+  and 1 never have one: a store whose superblock, record 1 or a node of
+  object 0 or 1 points to a child by a hash with no place is refused.
+- A node has two places, of one form, in different extents, and a check.
+  Its two copies are the same bytes.
+- A data page of an object has one place. A page of object 0 or 1 has
+  two, in different extents, the same bytes at both. Neither has a
+  check.
+- A block written whole has one place, the first page of an extent, and
+  no check.
+- Every place lies among the pages given out by the bit.
+
+### A node as stored
+
+**Dense, level 1** (form 2), 20,480 bytes:
+
+| offset | size | contents |
+|---|---|---|
+| 0 | 16,384 | the 512 children's hashes, child i's at 32 i |
+| 16,384 | 4,096 | the 512 children's places, child i's at 16,384 + 8 i |
+
+**Dense, above level 1** (form 3), 28,672 bytes:
+
+| offset | size | contents |
+|---|---|---|
+| 0 | 16,384 | the 512 children's hashes |
+| 16,384 | 4,096 | their places |
+| 20,480 | 4,096 | their second places |
+| 24,576 | 4,096 | their checks |
+
+**Sparse** (forms 1, 5 and 6), one page: an entry for each child that is
+not zero, in the order of their indices, then zeros to the page's end.
+A child without an entry is zero.
+
+| offset | size | field | contents |
+|---|---|---|---|
+| 0 | 2 | index | the child's, 0 to 511 |
+| 2 | 6 | | zero |
+| 8 | 8 | place | |
+| 16 | 8 | place 2 | forms 5 and 6 only |
+| 24 | 8 | check | form 6 only |
+| the last 32 | 32 | hash | |
+
+An entry is 48 bytes in form 1, 56 in form 5 and 64 in form 6, so a
+sparse node holds at most 85, 73 and 64 children. A node is stored
+sparse when its children that are not zero fit, and dense otherwise; a
+level-1 node of object 0 or 1 is always sparse.
+
+A level-2 node's children are level-1 nodes of form 1 or 2 or blocks
+written whole. A node's children above that are nodes of form 3 or 6.
+
+### A block written whole
+
+512 pages in one extent, page i of the block at page i of the extent,
+zeros stored as zeros, and no node: its page hashes are computed when it
+is read, and their hash is the pointer's.
+
+### Object 0: the records
+
+Object 0's pages hold **records** of 256 bytes, record n at byte 256 n,
+sixteen a page. Its one level-1 node, of form 5, is what the superblock
+points to. This version's limit on the store is 1,024 records and 64
+buckets, so at most 1,022 objects: few enough that object 0's tree and
+object 1's are each that one node, which could hold 73 children. A
+store with more is refused. A larger table needs shapes this version
+does not have, a node above level 1 for object 0 among them, and is a
+change to this file. Record 0 is the head:
+
+| offset | size | field | contents |
+|---|---|---|---|
+| 0 | 8 | free | zero |
+| 8 | 8 | count | the records in the table, 2 to 1,024; object 0 is count / 16 pages, rounded up |
+| 16 | 8 | used | the records of objects: count − 2 |
+| 24 | 232 | | zero |
+
+Record n, 2 ≤ n < count, is an object's. Records from count on are
+zero.
+
+| offset | size | field | contents |
+|---|---|---|---|
+| 0 | 16 | id | the object's id, never zero |
+| 16 | 8 | flags | bit 0: in use, always set; bit 1: synced, which the store keeps as given; other bits zero |
+| 24 | 8 | size | the object's size in pages, 1 to 2^36 |
+| 32 | 8 | generation | the transaction that last changed any of its pages, 0 for none; a clone's is its original's when it was made |
+| 40 | 8 | height | 1 to 4: the lowest that covers size |
+| 48 | 56 | top | a pointer to its top node: at height 1 a level-1 node or a block written whole, above that a node of form 3 or 6 |
+| 104 | 8 | owner | zero |
+| 112 | 8 | first | zero |
+| 120 | 8 | next | zero |
+| 128 | 8 | previous | zero |
+| 136 | 8 | relative | the next record of its family, or 0 |
+| 144 | 8 | progress | zero |
+| 152 | 104 | | zero |
+
+A **family** is an object and the objects cloned from a member of it.
+Its members' `relative` fields make one ring, of 2 to 16 records; an
+object with no relative has 0. Two objects share a node, a page or a
+whole block only when they are of one family and it lies at the same
+position in both.
+
+Record 1 is object 1's: its id zero, its flags bit 0 alone, its size
+the index's buckets, its height 1, its generation and every other field
+zero but `top`, a pointer to a node of form 5, or the zero pointer of
+level 1 while every bucket is empty.
+
+### Object 1: the index of ids
+
+Object 1's pages are **buckets**, 1 to 64 of them, one a page:
+
+| offset | size | field | contents |
+|---|---|---|---|
+| 0 | 8 | count | slots in use, 0 to 127, packed from the first |
+| 8 | 24 | | zero |
+| 32 | 4,064 | slots | 127 of 32 bytes: an id (16), its record's number (8), zero (8); zero past count |
+
+An id's bucket among n: h is the first 8 bytes, as an integer, of the
+hash of the store's identity followed by the id; m is the largest power
+of two not above n; the bucket is h mod m, or h mod 2 m when h mod m is
+below n − m. Every record of an object is in the index once, in that
+bucket.
 
 ## Reading
 
-1. Read both superblocks. If both are all zero the device is empty and
-   `sv` formats it. Otherwise keep the copies that verify; if neither does,
-   refuse: a copy whose magic is right and whose version is 1 is a version
-   1 image, said so by name; anything else is corrupt.
-2. Of the copies that verify, take the one with the higher generation, A
-   on a tie. Read the table slot it names and check `table_hash`. If the
-   check fails, take the other copy, if it verifies and its table does;
-   otherwise refuse.
-3. Every entry must be in range as the tables above say, every list as
-   above, or the store is refused as corrupt.
-4. A revision is checked when it is first read: a whole one by hashing its
-   512 pages and the hashes, which must give the entry's hash; a delta by
-   its head (magic, version, `index`, `generation`, `count`, the zero
-   fields), the hash of its slots 1 to 4, which must give the entry's
-   hash, its locations against the rules above, and then every page
-   gathered from where its location says against its hash in the
-   manifest. One that fails is reported, naming what failed, and its
-   parent is used; a block whose two revisions both fail cannot be mapped.
+1. Read the four superblock pages. If all are zero the device is empty
+   and `sv` formats it. Otherwise keep the copies that verify, report
+   those that do not, and take the highest generation, A before B and
+   the front before the end among equals. If none verifies, refuse: a
+   copy whose magic is right and whose version is 2 is a version 2
+   image, said so by name; anything else is corrupt.
+2. Read the free-space area from the superblock's entry down: each item
+   from its current home at the front, or at the end when the front's
+   bytes do not hash to the entry's, which is reported. The bitmap must
+   have the fixed pages in use and as many zeros as `free_pages`.
+3. Read object 0's node and pages, then object 1's, each from its
+   second place when its first fails, reported. Every record, the head,
+   the rings of families and the index must be as above.
+4. When any item, node or page of steps 2 and 3 fails at both its
+   places, or a rule of this file is broken, refuse the store as
+   corrupt. An older superblock is not tried in its place: once a flush
+   has ended, the pages that only the state before it named may have
+   been written again.
+5. A node is read from its first place. Its bytes must give the
+   pointer's check, decode as its form says, and give the pointer's
+   hash from the children's hashes. A copy that fails is reported and
+   the second is read; when both fail the node is lost, and every block
+   under it cannot be read.
+6. A block is read through its level-1 node, every page checked against
+   its hash there, or as a whole extent, its 512 pages hashed and their
+   hash checked against the pointer's. A page that fails is reported
+   and its block cannot be read: there is no older revision to read in
+   its place.
 
 `sv` never repairs a store in place and never formats a device that is not
 all zero.
 
 ## Writing
 
-Formatting writes table slot 0 with no entries, then both superblock copies
-at generation 1, naming slot 0, with a fresh identity.
+Formatting writes the bitmap with the fixed pages in use, object 0 with
+its head and record 1, and all four superblock pages at generation 1,
+with a fresh identity.
 
-A **transaction** writes a revision per dirty block, each to a free extent,
-as a delta of the pages that changed against the block's revision as
-loaded when at most 256 changed, else whole, and moves the entry on: the
-current revision becomes the parent, the parent's extents stop being
-named by this entry, and the lists carry the new revision's extents. A
-block loaded from no revision is written against the zero page.
+A **transaction** writes, for each block it changed, the pages that
+differ from the block as loaded, each to a page that is free, and the
+block's level-1 node at two places; or the block whole, to a free
+extent. It then writes each node above that changed, at two places, up
+to the object's top, and the object's record carries the new top. What
+it replaced, a page, a node or a whole block, is **released** unless a
+relative of the object still has it at that position. Where a
+transaction puts its pages is not part of the format: a reader assumes
+nothing of a block's pages but what its node says.
 
-A **flush** makes the transactions and table changes since the last one
-durable, in this order: the table to the slot the current superblock does
-not name; `fsync`; the superblock to the copy that is not current, naming
-that slot and the new generation; `fsync`. Every transaction takes the
-next generation when it starts; a flush of table changes with no
-transaction takes the next one itself, so that two superblocks at one
-generation always name the same content. An extent in use by the superblock on disk is
-never overwritten; an extent that stops being in use is written again only
-after the flush that made it stop.
+A **flush** makes the transactions and record changes since the last
+one durable, in this order: the changed pages of objects 1 and 0 at two
+new places each, with their nodes; the changed pages of the bitmap and
+the hash pages above them, each to the home that does not hold its
+current version, at both copies; `fsync`; the superblock that is not
+current, at the front and at the end, naming the new generation;
+`fsync`. Every transaction that was given a block takes the next
+generation, whether or not the block's bytes changed, as a `COMMIT` of
+what was dirty does (`cell/sys.h`); a flush of record changes with no
+transaction takes the next one itself.
 
-A flush writes the table as it was at one moment, its begin, and `sv`
+A page in use by the superblock on disk is never overwritten. A page
+that is released is written again only after the flush that made its
+release durable has ended: the bitmap a flush writes has it free, and
+`sv` gives it out again once that flush's superblock is on the drive.
+A flush writes the state as it was at one moment, its begin, and `sv`
 goes on while it is written (docs/m3.md 3): a transaction that ends
-after the begin is not in that table, and takes the flush after it to
-be durable. So "the flush that made it stop" is the first one that
-began after the extent stopped being in use, and the extent is free
-when that flush has ended: until then the table of a flush that was
-being written when it stopped, which names it, may be the one a
-superblock on disk names.
+after the begin is in the flush after it.
 
 ## The heap header
 

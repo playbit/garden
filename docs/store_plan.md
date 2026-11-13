@@ -1,17 +1,17 @@
 # The store, version 3: objects as hash trees
 
-Status: plan. Step 1 of section 9 is built: the core,
-`lib/ostore.c`, and its model test, which no program but the test
-links yet. Version 2, which `sv` runs, is [docs/store.md](store.md),
-`sv/store.c` and [docs/revisions.md](revisions.md). Section 10 lists
+Status: plan. Steps 1 and 2 of section 9 are built: the core,
+`lib/ostore.c`, with its model test, and `sv` on it, `sv/store.c`
+embedding the core; version 2 is gone, and
+[docs/store.md](store.md) is version 3's contract. Section 10 lists
 the decisions and says which are Rasmus's, taken on 2026-11-12, and
 which are this plan's own, which a step that finds a reason changes
-here, in its pull request.
+here, in its pull request; section 11 says what step 2 changed of the
+mechanism and why.
 
-This file is a plan, in the tree while version 3 is being built: the
-step that puts `sv` on it makes docs/store.md version 3's contract,
-each step lifts what it ships into the permanent documents, and the
-last step removes the file.
+This file is a plan, in the tree while version 3 is being built: each
+step lifts what it ships into the permanent documents, and the last
+step removes the file.
 
 ## Goal
 
@@ -253,8 +253,11 @@ read of it: 20 KiB of hashing, or 28 KiB for a dense node above level
   message: at half load that is eight standard deviations out.
 - Free records are a list through the records, its head in record 0.
 - **Objects 0 and 1 are held in RAM whole**, at most 1,024 records
-  (64 pages) and 32 buckets for now; linear hashing keeps the index at
-  most half full, 17 buckets for 1,022 objects. At these limits each
+  (64 pages) and 64 buckets for now; linear hashing splits a bucket
+  once the index is a quarter full, so that a bucket not yet split,
+  which takes twice the average, is at most half full: 33 buckets for
+  1,022 objects (step 2 found a bucket full at 919 objects when the
+  split came at half the average). At these limits each
   one's level 1 node is one sparse page, so a flush needs no run longer
   than a page and cannot fail for the free space's fragmentation.
 
@@ -298,7 +301,7 @@ One bit a page, 1 for in use, and no count on the drive (decision 4).
   which: those released for the next flush, and those released before
   the flush in flight began, 1 MiB together for 16 GiB.
 - **A reserve** of one sixty-fourth of the device (decision 7), 1,024
-  pages at the smallest: more than the largest flush, 196 pages, and
+  pages at the smallest: more than the largest flush, 260 pages, and
   an extent. A cell's transaction that would go into it is refused
   with `SYS_E_FULL`; a delete and `sv`'s own flush may use it.
 - **Room is taken when a transaction begins**, for the blocks it may
@@ -430,10 +433,11 @@ sequenceDiagram
   wrote until step 4: the compaction zeroes what it frees, which the
   store does not keep, or an op discards a range if zeroing measures
   too slow.
-- **`tools/corrupt.sh`** breaks a page, a node and a superblock, and
-  the tests that expect a block's previous value today (docs/m2.md 7,
-  acceptance 4; `tests/pages`) expect a named failure for a data page
-  and the second copy for a node.
+- **`tools/corrupt.sh`** breaks a page, a node's copy or both and a
+  superblock's copy or both, and the tests that expected a block's
+  previous value (docs/m2.md 7, acceptance 4; `tests/pages`) expect a
+  named failure for a data page and the second copy for a node or a
+  superblock: built in step 2.
 
 ## 9) Order of work
 
@@ -443,7 +447,7 @@ Nothing is released, so a step may change the format again.
 |---|---|---|
 | 0 | measure a block read as scattered reads, and a flush by its steps | done (docs/measurements/store-plan-reads-and-flush.md) |
 | 1 | the core and its model test on the Mac, run by every `make`; `sv` unchanged | done (rsms/garden#139) |
-| 2 | `sv` on version 3 at what version 2 does; version 2 and its tests removed; docs/store.md version 3's contract | not started |
+| 2 | `sv` on version 3 at what version 2 does; version 2 and its tests removed; docs/store.md version 3's contract | done (docs/measurements/store-v3.md) |
 | 3 | delete, the owner, a move, in `cell/sys.h`, with the names layer of docs/lang.md 3 | not started |
 | 4 | the key-value library gives pages back | not started |
 
@@ -455,11 +459,11 @@ Nothing is released, so a step may change the format again.
   does for the key-value store (decision 8).
 - **Step 2** is high blast radius: it changes the contract of
   docs/store.md, which needs Rasmus's word, and every program that
-  keeps data runs on it. It carries a measurements entry: a commit of
-  one page into an object of one page, a full block and 1 GiB, against
-  today's 369 to 468 µs and 24,576 bytes
-  (docs/measurements/pool-small-block-zero.md), and a hundred thousand
-  small objects created, committed and opened again.
+  keeps data runs on it. Its measurements entry,
+  docs/measurements/store-v3.md, has a commit of one page into an
+  object of one page, a full block and 1 GiB, and as many small
+  objects as the core's limit holds, 1,017 beside a cell's heap and
+  store, created, committed and opened again, by `tests/objbench`.
 
 With docs/project.md item 10 and not before: holding what a pinned
 reader alone reaches, dropping a closed object's local copy, and
@@ -543,3 +547,53 @@ names layer's; when a closed object's local copy may go and how `sv`
 learns that another machine holds it; the wait of about 2 ms when
 every run is asked for before it is read
 (docs/measurements/store-plan-reads-and-flush.md).
+
+## 11) What step 2 changed
+
+What building `sv` on the core found, against sections 2 to 7:
+
+- **A transaction given a block takes a generation**, changed or not.
+  The core took one only when a block changed; a `COMMIT` of blocks a
+  cell stored to without changing them then left nothing for the
+  flush the commit asks for, and its `SYS_EVENT_COMMITTED` would not
+  come (cell/sys.h, `SYS_OP_COMMIT`). Version 2 wrote a revision for
+  every dirty block, so its commits always took one.
+- **The commit's diff is the core's `changed` bits.** `sv` compares a
+  dirty block with its shadow and knows which pages of a small unit
+  the host holds (docs/revisions.md 3); `ostore_tx_write` takes a bit
+  a page that may differ, hashes only those, and reads no page of
+  zeros that has none, a block written whole writing its pages of
+  zeros from zeros.
+- **A node and the pages after it in one read** is a read of up to
+  eight pages from the node's first copy, by measurement: two reads
+  took 256 µs a load under `sv`'s lock, eight pages 70 and 32 pages 74
+  to 77, for objects of one page loaded in a scattered order
+  (docs/measurements/store-v3.md). In the order a commit wrote them
+  the guest's readahead brings the next pages in either way. The read
+  ends at the first page the bitmap says is free: a page never written
+  is in no cache, and its read waited behind a flush's `fsync`, under
+  `sv`'s lock.
+- **The free-space area is read in one read at open**, its front copy
+  whole, 262 pages at 16 GiB; an item a read took 131 reads.
+- **A heap's block 0 is counted by its node** before a cell starts
+  (`ostore_block_pages`), as version 2 counted it by its delta's head.
+- **The RAM snapshot reads each block for its node** before writing
+  it, since a write is against the node as read; version 2 wrote it
+  whole with no manifest.
+- **The index splits at a quarter load**, up to 64 buckets: split at
+  half, a bucket not yet split held twice the average and filled at
+  919 objects in `tests/objbench`, against the eight standard
+  deviations section 4 asks for.
+- **The core's small copies and compares are the compiler's builtins**,
+  and hashes are compared a word at a time: `sv` is built with
+  `-fno-builtin`, and a word copied or a hash compared was a call to a
+  byte loop, a commit of whole blocks 10 to 15% slower than version 2's
+  and a block's load from the drive slower too, where it is four times
+  faster now (docs/measurements/store-v3.md).
+- **`sv` uses the first 16 GiB of a device**, the most the core's
+  bitmap holds, and the `Makefile` and `garden` make 16 GiB images,
+  where version 2 took 16 GiB and an extent of metadata.
+- **Not built**: a small unit's level 1 node in its sparse form
+  (section 7); every unit's node is 20 KiB in `sv`'s memory, as the
+  manifest was 18. Reading the pages of objects 0 and 1 at open is a
+  read a page, about 80 reads with every record in use, 11 ms.

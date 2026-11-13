@@ -50,15 +50,15 @@ int64_t space_op_commit(struct cell* c, const struct sys_slot* s);
 
 /* What space_store and space_load answer. */
 enum space_access {
-    SPACE_ACCESS_AGAIN,       /* the window has memory now: the access runs again in the cell */
-    SPACE_ACCESS_DEAD,        /* ipa is in no window of the cell's, or the cell may not store
-                                 there: the cell's death, which the caller declares */
-    SPACE_ACCESS_NO_UNIT,     /* the block's first access found no unit of the pool to load
-                                 it into: the cell ends, the run goes on (space_access_say) */
-    SPACE_ACCESS_NO_REVISION, /* no revision of the block verifies, which the store reported:
-                                 likewise */
-    SPACE_ACCESS_LIMIT,       /* a store would make a clean block dirty past the share of the
-                                 storing cell's slot (cell/sys.h, SYS_DIRTY_SHARE): likewise */
+    SPACE_ACCESS_AGAIN,      /* the window has memory now: the access runs again in the cell */
+    SPACE_ACCESS_DEAD,       /* ipa is in no window of the cell's, or the cell may not store
+                                there: the cell's death, which the caller declares */
+    SPACE_ACCESS_NO_UNIT,    /* the block's first access found no unit of the pool to load
+                                it into: the cell ends, the run goes on (space_access_say) */
+    SPACE_ACCESS_UNREADABLE, /* the block cannot be read here, a page or a node of it
+                                failing, which the store reported: likewise */
+    SPACE_ACCESS_LIMIT,      /* a store would make a clean block dirty past the share of the
+                                storing cell's slot (cell/sys.h, SYS_DIRTY_SHARE): likewise */
 };
 
 /* A store the cell made faulted at ipa, in the window region with no
@@ -72,7 +72,7 @@ enum space_access space_store(struct cell* c, uint64_t ipa);
  * remapping it at that moment and it is back by now (docs/m3.md 4). */
 enum space_access space_load(struct cell* c, uint64_t ipa);
 /* The rest of the line that says why the access at ipa ended cell c, for
- * SPACE_ACCESS_NO_UNIT, SPACE_ACCESS_NO_REVISION and SPACE_ACCESS_LIMIT:
+ * SPACE_ACCESS_NO_UNIT, SPACE_ACCESS_UNREADABLE and SPACE_ACCESS_LIMIT:
  * the block, the space and, for the first, what holds the pool's units of
  * the block's kind, for the last, what the slot's cells hold dirty. */
 void space_access_say(const struct cell* c, uint64_t ipa, enum space_access why);
@@ -114,17 +114,19 @@ int space_boot_busy(const char* path);
  * cell of the image at path without fork: one for each of the two spaces
  * that has no object yet (docs/mailbox.md 6: a spawn is refused up front). */
 uint32_t space_boot_objects(const char* path);
-/* How many entries of the store's table they would create: one for each
- * of the two spaces the store does not have yet. */
-uint32_t space_boot_spaces(const char* path);
+/* Whether the store has room for the spaces they would create, the two
+ * the store does not have yet: its records and its index's slots
+ * (store_space_room). */
+int space_boot_room(const char* path);
 
 /* snapshot=<cell> (docs/m2.md 1, 5): the cell's RAM is a space of 32
  * blocks under an id derived from the image path and the cell's index.
  * space_snapshot_check, at boot: the space from the previous run, if any,
- * every block read and verified, reported. space_snapshot, at the cell's
- * exit: every block of its RAM as one transaction, flushed, reported; a
- * store without room reports that instead. Registers are not in it and
- * nothing restores it in M2. */
+ * every block read and verified, reported; a space a cell grew past 32
+ * blocks is reported and not read. space_snapshot, at the cell's exit:
+ * every block of its RAM as one transaction, flushed, reported; a store
+ * without room, or a unit that holds a block of the space, reports that
+ * instead. Registers are not in it and nothing restores it in M2. */
 void space_snapshot_check(struct cell* c);
 void space_snapshot(struct cell* c);
 

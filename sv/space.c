@@ -20,9 +20,10 @@
  * (docs/measurements/pool-small-block-zero.md). The huge units are the
  * pool cell/sys.h names, SYS_BLOCK_POOL_SIZE. The small ones are as many,
  * so that as many spaces can be mapped as when every block 0 took a huge
- * unit: 512, whose cost is their manifests, 18 KiB each, 9 MiB of sv's
- * data that the host backs as they are used (a smaller manifest for a
- * small unit, and more of them, is a step of its own). */
+ * unit: 512, whose cost is their level-1 nodes, 20 KiB each, 10 MiB of
+ * sv's data that the host backs as they are used (a small unit's node in
+ * its sparse form, a page, and more of them, is a step of its own:
+ * docs/store_plan.md 7). */
 #define UNITS_HUGE   (SYS_BLOCK_POOL_SIZE / SYS_BLOCK_SIZE)
 #define UNITS_SMALL  512
 #define UNITS        (UNITS_HUGE + UNITS_SMALL) /* the huge first, then the small */
@@ -56,16 +57,18 @@ struct unit {
                            order evictions go in, the oldest first (unit_victim) */
 };
 
-static uint8_t*              pool_huge;  /* the huge units, from a block boundary */
-static uint8_t*              pool_small; /* the small units, likewise */
-static struct unit           units[UNITS];
-static struct store_manifest manifests[UNITS]; /* each unit's revision, by the page */
-static struct store_manifest ram_manifest;     /* the RAM snapshot's blocks, in turn */
+static uint8_t*            pool_huge;  /* the huge units, from a block boundary */
+static uint8_t*            pool_small; /* the small units, likewise */
+static struct unit         units[UNITS];
+static struct ostore_block nodes[UNITS]; /* each unit's level-1 node: its pages' hashes, places */
+static struct ostore_block ram_node;     /* the RAM snapshot's blocks', in turn */
 /* A block read for a small unit, whole, before the room for its pages is
- * asked: its pages that are not zero are then copied into the unit. */
-static uint8_t               staged[SYS_BLOCK_SIZE];
-static struct store_manifest staged_manifest;
-static uint64_t              taken_count; /* units taken so far: unit_set's stamp */
+ * asked: its pages that are not zero are then copied into the unit. The
+ * RAM snapshot reads a block here for its node before writing it. */
+static uint8_t             staged[SYS_BLOCK_SIZE];
+static struct ostore_block staged_node;
+static uint64_t            taken_count; /* units taken so far: unit_set's stamp */
+_Static_assert(UNITS <= OSTORE_TX_BLOCKS_MAX, "a COMMIT's blocks: every unit of the pool");
 
 /* What the windows' first accesses did (docs/project.md 10), and what the
  * slots held dirty, for the lines at the end of a run. */
@@ -270,16 +273,15 @@ static uint32_t unit_disposable(int small) {
  * the drive holds as it is, so that the windows that map it can load it
  * again at their next access. Clean: no store since its commit, so a
  * unit with writes not yet committed stays (until they can leave RAM to
- * an extent no revision names, a later step). No shadow, since a clean
- * unit has one only where a split gave its snapshot windows the copy,
- * which is then the block's content too, and nothing that snapshot
+ * places no committed state reaches, a later step). No shadow, since a
+ * clean unit has one only where a split gave its snapshot windows the
+ * copy, which is then the block's content too, and nothing that snapshot
  * windows map, the block's unit or a shadow or an old revision: a
  * snapshot is the revision committed when it was taken, pinned until its
  * holder lets go (docs/kvr.md 2), and the drive keeps no more than a
- * block's current revision and its parent (docs/snapshots.md decision 7,
- * which this keeps). And mapped: a clean unit no window maps is free
- * already (unit_idle), and one taken for an op that has not mapped it yet
- * is the op's. */
+ * block's current revision (docs/store_plan.md decision 3). And mapped:
+ * a clean unit no window maps is free already (unit_idle), and one taken
+ * for an op that has not mapped it yet is the op's. */
 static int unit_evictable(uint32_t u) {
     const struct unit* x = &units[u];
     return x->space != NONE && x->shadow_of == NONE && !x->snapshot && !x->dirt && x->shadow == NONE
@@ -497,8 +499,8 @@ static void unit_fill(uint32_t s, const uint8_t* src, const uint64_t pages[PAGE_
  * written whole, or for a small one read into staged first and its pages
  * that are not zero copied, once the machine has the room for them. The
  * unit's fields are the caller's to set. NONE with *err SYS_E_FULL or
- * SYS_E_IO, the latter reported by the store; a unit taken stays free
- * then. */
+ * SYS_E_IO, the latter when the block cannot be read here, reported by
+ * the store; a unit taken stays free then. */
 static uint32_t unit_read(uint32_t space, uint32_t index, uint32_t keep, int64_t* err) {
     if (!block_small(index)) {
         uint32_t u = unit_take(0, 0, keep);
@@ -506,7 +508,7 @@ static uint32_t unit_read(uint32_t space, uint32_t index, uint32_t keep, int64_t
             *err = SYS_E_FULL;
             return NONE;
         }
-        if (store_block_read(space, index, unit_pages(u), &manifests[u]) < 0) {
+        if (store_block_read(space, index, unit_pages(u), &nodes[u]) < 0) {
             *err = SYS_E_IO;
             return NONE;
         }
@@ -516,19 +518,19 @@ static uint32_t unit_read(uint32_t space, uint32_t index, uint32_t keep, int64_t
         *err = SYS_E_FULL;
         return NONE;
     }
-    if (store_block_read(space, index, staged, &staged_manifest) < 0) {
+    if (store_block_read(space, index, staged, &staged_node) < 0) {
         *err = SYS_E_IO;
         return NONE;
     }
     uint64_t pages[PAGE_WORDS];
-    store_manifest_pages(&staged_manifest, pages);
+    store_node_pages(&staged_node, pages);
     uint32_t u = unit_take(1, pages_bytes(pages), keep);
     if (u == NONE) {
         *err = SYS_E_FULL;
         return NONE;
     }
     unit_fill(u, staged, pages);
-    memcpy(&manifests[u], &staged_manifest, sizeof manifests[u]);
+    memcpy(&nodes[u], &staged_node, sizeof nodes[u]);
     return u;
 }
 
@@ -566,7 +568,7 @@ static int64_t unit_shadow(uint32_t u, int take) {
 
 /* The shadow of a dirty unit that got none at its first store, the pool
  * being full then: its committed revision read from the drive into a
- * unit, which is what its manifest describes. 0, SYS_E_FULL or SYS_E_IO. */
+ * unit, which is what its node describes. 0, SYS_E_FULL or SYS_E_IO. */
 static int64_t unit_shadow_read(uint32_t u) {
     if (!units[u].dirt || units[u].shadow != NONE) {
         sv_die("bug: a shadow read for a clean or shadowed unit");
@@ -583,9 +585,9 @@ static int64_t unit_shadow_read(uint32_t u) {
 }
 
 /* The block's pages: the unit it is loaded in, or a unit taken with its
- * content read in (zero when it has no revision), keep left alone. NONE
- * with *err set when the pool has no unit for it or no revision
- * verifies, the latter reported by the store. */
+ * content read in (zero when it holds only zeros), keep left alone. NONE
+ * with *err set when the pool has no unit for it or it cannot be read
+ * here, the latter reported by the store. */
 static uint32_t unit_load(uint32_t space, uint32_t index, uint32_t keep, int64_t* err) {
     uint32_t u = unit_find(space, index);
     if (u != NONE) {
@@ -676,7 +678,7 @@ static void unit_idle(uint32_t u) {
         if (units[s].shadow_of != u || units[s].snapshot) {
             sv_die("bug: a shadow of another unit, or pinned");
         }
-        memcpy(&manifests[s], &manifests[u], sizeof manifests[s]);
+        memcpy(&nodes[s], &nodes[u], sizeof nodes[s]);
         units[s].shadow_of = NONE;
         units[u].shadow = NONE;
         if (units[s].maps == 0) {
@@ -1066,8 +1068,8 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
     /* A live window loads nothing here: its block is loaded at the cell's
      * first access to it (docs/project.md 10). A snapshot window is
      * loaded now, since it is the revision committed at the map, which a
-     * load at a later access would not find once two commits had passed
-     * (the drive keeps a block's current revision and its parent), and
+     * load at a later access would not find once a commit had passed
+     * (the drive keeps a block's current revision alone), and
      * pinned, never evicted, until it goes (unit_evictable). */
     for (uint64_t i = 0; i < count; i++) {
         uint32_t w = w0 + (uint32_t)i;
@@ -1236,7 +1238,7 @@ static enum space_access window_fill(struct cell* c, uint32_t w, int store) {
     int64_t        err = 0;
     uint32_t       u = unit_for_window(win->space, win->index, writable, 0, keep, &err);
     if (u == NONE) {
-        return err == SYS_E_IO ? SPACE_ACCESS_NO_REVISION : SPACE_ACCESS_NO_UNIT;
+        return err == SYS_E_IO ? SPACE_ACCESS_UNREADABLE : SPACE_ACCESS_NO_UNIT;
     }
     if (store) {
         unit_dirty(c, u);
@@ -1307,7 +1309,7 @@ void space_access_say(const struct cell* c, uint64_t ipa, enum space_access why)
     locked();
     uint32_t w = window_of(ipa);
     if (w == SYS_SPACE_WINDOWS || c->windows[w].space == NONE
-        || (why != SPACE_ACCESS_NO_UNIT && why != SPACE_ACCESS_NO_REVISION
+        || (why != SPACE_ACCESS_NO_UNIT && why != SPACE_ACCESS_UNREADABLE
             && why != SPACE_ACCESS_LIMIT))
     {
         sv_die("bug: a refused access said of no window, or not refused");
@@ -1322,8 +1324,8 @@ void space_access_say(const struct cell* c, uint64_t ipa, enum space_access why)
     print_u64(SV_STDERR, win->index);
     print_str(SV_STDERR, " of space ");
     print_id(id);
-    if (why == SPACE_ACCESS_NO_REVISION) {
-        print_str(SV_STDERR, " has no revision that verifies\n");
+    if (why == SPACE_ACCESS_UNREADABLE) {
+        print_str(SV_STDERR, " cannot be read here, which the store said\n");
         return;
     }
     int small = block_small(win->index);
@@ -1409,64 +1411,97 @@ static void commit_close(const uint32_t* spaces, uint32_t n) {
 
 /* ---- COMMIT ------------------------------------------------------------- */
 
-/* Pass 1: the dirty units of these spaces: the revisions the transaction
- * writes, and how many of them are a block's first. */
-static void commit_count(
-    const uint32_t* spaces, uint32_t n, uint32_t* revisions, uint32_t* new_entries) {
-    *revisions = 0;
-    *new_entries = 0;
+/* A dirty block a COMMIT writes: its unit, keyed by its space and its
+ * index, so that sorted by the key the transaction's writes come as the
+ * store takes them, space by space, each space's blocks in increasing
+ * order (store_tx_write). */
+struct commit_block {
+    uint64_t key;
+    uint32_t unit;
+    uint32_t zero;
+};
+
+static struct commit_block commit_blocks[UNITS];
+
+static void commit_sift(struct commit_block* a, uint32_t root, uint32_t n) {
+    for (uint32_t k = 0; k < 32; k++) { /* Bound: the depth of a heap of UNITS */
+        uint32_t c = 2 * root + 1;
+        if (c >= n) {
+            return;
+        }
+        if (c + 1 < n && a[c + 1].key > a[c].key) {
+            c++;
+        }
+        if (a[root].key >= a[c].key) {
+            return;
+        }
+        struct commit_block x = a[root];
+        a[root] = a[c];
+        a[c] = x;
+        root = c;
+    }
+}
+
+/* Heapsort by key: no recursion, n log n. */
+static void commit_sort(struct commit_block* a, uint32_t n) {
+    for (uint32_t i = n / 2; i-- > 0;) {
+        commit_sift(a, i, n);
+    }
+    for (uint32_t end = n; end > 1; end--) {
+        struct commit_block x = a[0];
+        a[0] = a[end - 1];
+        a[end - 1] = x;
+        commit_sift(a, 0, end - 1);
+    }
+}
+
+/* Pass 1: the dirty units of these spaces, the blocks the transaction
+ * writes, into commit_blocks in the order the store takes them. Their
+ * count. */
+static uint32_t commit_list(const uint32_t* spaces, uint32_t n) {
+    uint32_t count = 0;
     for (uint32_t u = 0; u < UNITS; u++) {
         if (units[u].space == NONE || !units[u].dirt) {
             continue;
         }
         for (uint32_t i = 0; i < n; i++) {
             if (spaces[i] == units[u].space) {
-                (*revisions)++;
-                *new_entries += !store_block_has(units[u].space, units[u].index);
+                uint64_t key = (uint64_t)units[u].space << 32 | units[u].index;
+                commit_blocks[count++] = (struct commit_block){ key, u, 0 };
                 break;
             }
         }
     }
+    commit_sort(commit_blocks, count);
+    return count;
 }
 
-/* Pass 2: a revision for every dirty unit of these spaces; the room was
- * checked, so a refusal here is a bug. A unit nothing maps is free after. */
-static void commit_write(const uint32_t* spaces, uint32_t n) {
-    for (uint32_t u = 0; u < UNITS; u++) {
+/* Pass 2: every block of the list written, in its order; the room was
+ * taken at the begin. A unit nothing maps is free after. */
+static void commit_write(uint32_t count) {
+    for (uint32_t k = 0; k < count; k++) {
+        uint32_t     u = commit_blocks[k].unit;
         struct unit* unit = &units[u];
-        if (unit->space == NONE || !unit->dirt) {
-            continue;
+        uint32_t     s = unit->shadow;
+        uint64_t     held[PAGE_WORDS]; /* a small unit's: what it or its shadow may hold */
+        if (unit_small(u)) {
+            memset(held, 0, sizeof held);
+            unit_present(u, held);
+            if (s != NONE) {
+                unit_present(s, held);
+            }
         }
-        for (uint32_t i = 0; i < n; i++) {
-            if (spaces[i] != unit->space) {
-                continue;
-            }
-            uint32_t s = unit->shadow;
-            uint64_t held[PAGE_WORDS]; /* a small unit's: what it or its shadow may hold */
-            if (unit_small(u)) {
-                memset(held, 0, sizeof held);
-                unit_present(u, held);
-                if (s != NONE) {
-                    unit_present(s, held);
-                }
-            }
-            if (store_tx_write(
-                    unit->space,
-                    unit->index,
-                    unit_pages(u),
-                    &manifests[u],
-                    s == NONE ? NULL : unit_pages(s),
-                    unit_small(u) ? held : NULL)
-                < 0)
-            {
-                sv_die("store: no room after the room check");
-            }
-            unit_detach(u); /* the shadow freed, or pinned as the old revision */
-            unit_clean(u);
-            if (unit->maps == 0) {
-                unit_release(u);
-            }
-            break;
+        store_tx_write(
+            unit->space,
+            unit->index,
+            unit_pages(u),
+            &nodes[u],
+            s == NONE ? NULL : unit_pages(s),
+            unit_small(u) ? held : NULL);
+        unit_detach(u); /* the shadow freed, or pinned as the old revision */
+        unit_clean(u);
+        if (unit->maps == 0) {
+            unit_release(u);
         }
     }
 }
@@ -1513,13 +1548,11 @@ int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
         return r;
     }
     commit_close(spaces, n); /* first: nothing writes the blocks from here on */
-    uint32_t revisions;
-    uint32_t new_entries;
-    commit_count(spaces, n, &revisions, &new_entries);
-    if (!store_tx_room(new_entries, revisions)) {
+    uint32_t revisions = commit_list(spaces, n);
+    if (revisions != 0 && store_tx_begin(revisions) < 0) {
         return SYS_E_FULL; /* the dirt stays with the units; the next store opens again */
     }
-    commit_write(spaces, n);
+    commit_write(revisions);
     int64_t generation = store_tx_end();
     revision_notify(spaces, n, (uint64_t)generation);
     if ((s->flags & SYS_COMMIT_SYNC) != 0) {
@@ -1605,7 +1638,13 @@ static int64_t boot_space(struct cell* c, const char* path, int store, int fork)
         store_random_id(fid);
         int64_t f = store_space_fork((uint32_t)space, fid);
         if (f < 0) {
-            sv_die("no room in the store for a fork of a cell's heap or default store");
+            /* A space and its forks are one family, and nothing deletes a
+             * fork until docs/store_plan.md step 3. */
+            _Static_assert(OSTORE_FAMILY_MAX == 16, "the message names the family's limit");
+            sv_die(
+                "no room in the store for a fork of a cell's heap or default store: a space "
+                "and its forks are at most 16 and nothing deletes a fork yet, or the store "
+                "holds as many spaces as it can");
         }
         print_str(SV_STDERR, "sv: cell ");
         print_u64(SV_STDERR, c->index);
@@ -1640,22 +1679,22 @@ uint32_t space_boot_objects(const char* path) {
     return n;
 }
 
-uint32_t space_boot_spaces(const char* path) {
+int space_boot_room(const char* path) {
     locked();
+    uint64_t ids[4];
     uint32_t n = 0;
     for (int store = 0; store < 2; store++) { /* the heap, then the default store */
-        if (boot_space_find(path, store) < 0) {
-            n++;
-        }
+        boot_space_id(path, store, ids + 2 * n);
+        n += store_space_find(ids + 2 * n) < 0;
     }
-    return n;
+    return store_space_room(ids, n);
 }
 
 /* What the heap of the image at path takes of the machine before the
  * cell's main: its block 0, whose header the runtime reads at start
- * (cell/heap.c), when no unit holds it: the pages of its revision that are
- * not zero, by the drive's account (store_block_pages), nothing for a heap
- * not made yet or never committed. Its later blocks are loaded at their
+ * (cell/heap.c), when no unit holds it: the pages of it that are not zero,
+ * by its node on the drive (store_block_pages), nothing for a heap not
+ * made yet or never committed. Its later blocks are loaded at their
  * first access, each into a huge unit that the machine has room for or
  * one evicted from a clean block (unit_take), so a start does not ask for
  * them, and a heap larger than the pool starts. What a start asks the
@@ -1664,7 +1703,7 @@ uint64_t space_boot_fresh(const char* path) {
     locked();
     int64_t space = boot_space_find(path, 0);
     if (space < 0 || unit_find((uint32_t)space, 0) != NONE) {
-        return 0; /* boot_space makes a heap of one block, with no revision */
+        return 0; /* boot_space makes a heap of one block, of zeros */
     }
     uint64_t pages[PAGE_WORDS];
     store_block_pages((uint32_t)space, 0, pages);
@@ -1794,12 +1833,17 @@ void space_snapshot_check(struct cell* c) {
     uint64_t generation;
     uint64_t flags;
     store_space_info((uint32_t)space, sid, &blocks, &generation, &flags);
-    if (blocks != RAM_BLOCKS) {
-        sv_die("a snapshot space of the wrong size");
+    if (blocks != RAM_BLOCKS) { /* grown by a cell that opened it by its id */
+        print_str(SV_STDERR, ": ");
+        print_u64(SV_STDERR, blocks);
+        print_str(SV_STDERR, " blocks where a snapshot has ");
+        print_u64(SV_STDERR, RAM_BLOCKS);
+        print_str(SV_STDERR, ", not read\n");
+        return;
     }
     uint32_t verified = 0;
     for (uint32_t i = 0; i < RAM_BLOCKS; i++) { /* failures are reported by the store */
-        verified += store_block_read((uint32_t)space, i, block, &ram_manifest) == 0;
+        verified += store_block_read((uint32_t)space, i, block, &ram_node) == 0;
     }
     print_str(SV_STDERR, ": ");
     print_u64(SV_STDERR, verified);
@@ -1810,41 +1854,61 @@ void space_snapshot_check(struct cell* c) {
     print_str(SV_STDERR, "\n");
 }
 
+/* Whether a unit holds a block of the space for a window or for writes
+ * not yet committed. An old revision is not one: it is never written. */
+static int space_held(uint32_t space) {
+    for (uint32_t u = 0; u < UNITS; u++) {
+        if (units[u].space == space && !units[u].snapshot) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 void space_snapshot(struct cell* c) {
     locked();
     uint64_t start_ns = sv_now_ns();
     uint64_t id[2];
     snapshot_id(c, id);
     int64_t space = store_space_find(id);
+    /* The snapshot is written behind the pool: a unit of the space, which
+     * any cell may hold by opening the id, would keep the node it was
+     * loaded with, show what the block held before and, at its cell's
+     * next COMMIT, be written against a node the block no longer has. */
+    if (space >= 0 && space_held((uint32_t)space)) {
+        say_snapshot(c, id);
+        print_str(SV_STDERR, ": a cell holds blocks of it, not taken\n");
+        return;
+    }
     if (space < 0) {
         space = store_space_create(id, RAM_BLOCKS, 0);
     }
-    uint32_t new_entries = 0;
-    if (space >= 0) {
-        for (uint32_t i = 0; i < RAM_BLOCKS; i++) {
-            new_entries += !store_block_has((uint32_t)space, i);
-        }
-    }
-    if (space < 0 || !store_tx_room(new_entries, RAM_BLOCKS)) {
+    if (space < 0 || store_tx_begin(RAM_BLOCKS) < 0) {
         say_snapshot(c, id);
         print_str(SV_STDERR, ": no room in the store, not taken\n");
         return;
     }
     /* Every block, through the transaction a COMMIT takes: the pages are
-     * the cell's RAM, the host's view of it. */
+     * the cell's RAM, the host's view of it, written against the block's
+     * node as the drive has it, which a read of the block gives; the read
+     * of a block of this object between the transaction's writes of the
+     * blocks before it sees the tree before the transaction, which is the
+     * block's (lib/ostore.h). A block that cannot be read is not written,
+     * the store having said why. */
+    uint32_t unread = 0;
     for (uint32_t i = 0; i < RAM_BLOCKS; i++) {
-        if (store_tx_write(
-                (uint32_t)space, i, c->ram + (uint64_t)i * SYS_BLOCK_SIZE, NULL, NULL, NULL)
-            < 0)
-        {
-            sv_die("store: no room after the room check");
+        if (store_block_read((uint32_t)space, i, staged, &ram_node) < 0) {
+            unread++;
+            continue;
         }
+        store_tx_write(
+            (uint32_t)space, i, c->ram + (uint64_t)i * SYS_BLOCK_SIZE, &ram_node, NULL, NULL);
     }
     (void)store_tx_end();
     uint64_t generation = sv_flush();
     say_snapshot(c, id);
     print_str(SV_STDERR, ": ");
-    print_u64(SV_STDERR, RAM_BLOCKS);
+    print_u64(SV_STDERR, RAM_BLOCKS - unread);
     print_str(SV_STDERR, " blocks on the drive at generation ");
     print_u64(SV_STDERR, generation);
     print_str(SV_STDERR, ", in ");

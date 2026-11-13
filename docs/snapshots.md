@@ -92,7 +92,7 @@ flowchart LR
 - **A snapshot of a dirty block** maps its shadow. A dirty block with no
   shadow, because the pool had no free unit at its first store, reads
   its committed revision into a unit, as today, and that unit becomes
-  the shadow: its content is what the manifest describes, so the commit
+  the shadow: its content is what the unit's level 1 node describes, so the commit
   diffs against it as against any shadow.
 - **At the commit** the live unit becomes the committed content again.
   The shadow is detached: freed when no window maps it, else kept as the
@@ -155,7 +155,7 @@ The operations, each under `sv`'s lock:
   block, evictable while nothing maps it.
 - **A live window released**, the unit's last, the unit clean: the unit
   is free; when it has a shadow, the shadow, which holds the same
-  content, takes over as the block's unit with the unit's manifest, its
+  content, takes over as the block's unit with the unit's node, its
   snapshot windows sharing it, and is free too when nothing maps it. A
   dirty unit keeps its dirt and its shadow, as K5 says.
 - **Eviction** (`unit_take`), of the kind the load needs: a shadow with
@@ -181,10 +181,10 @@ Invariants, asserted where they are cheap: a snapshot window is never
 writable; a unit a snapshot window maps that is not the block's unit is
 its shadow or an old revision; a dirty unit has no snapshot windows of
 its own, they are on its shadow; a unit with snapshot windows has no
-shadow; the shadow's content is what the unit's manifest describes
+shadow; the shadow's content is what the unit's level 1 node describes
 (docs/revisions.md 3), which holds because it is copied while the unit is
 clean or read from the revision, and never written, and is why a shadow
-can take the unit's place with its manifest.
+can take the unit's place with its node.
 
 ## 3) The root in the meta page
 
@@ -315,7 +315,7 @@ by number.
    mid-session names a later root. `tests/revflood` is the test of
    docs/kvr.md 2's bound on pending `REVISION`s.
 4. The measurements and the docs: docs/kvr.md's later list and section 1,
-   docs/revisions.md 8's later list, AGENTS.md. Observable: acceptance 4.
+   docs/revisions.md, AGENTS.md. Observable: acceptance 4.
    docs/measurements/k6-snapshots.md has acceptance 4's rows before and
    after. `sv` prints the pool's units by role at the end of a run.
 
@@ -373,4 +373,4 @@ What else was considered is in parentheses.
    maps, the block's own among them, and an old revision: a snapshot's
    window loads at the map and keeps its unit, since a load at a later
    access would read whatever is committed then, and the drive keeps
-   no older revision than a block's parent.
+   no revision but the current one (docs/store.md, "Reading").

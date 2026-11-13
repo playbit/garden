@@ -32,8 +32,8 @@
  * into it later the host backs at the fault (sv/space.c, unit_free).
  * Only a space's own unit for its block 0 is written to; its shadows and
  * old revisions are copies whose pages were asked for. So that is up to
- * 2 MiB a space beside what was asked, 512 MiB over the store's 256
- * spaces, whichever cells write them. Promising a small unit's pages as
+ * 2 MiB a space beside what was asked, 1 GiB over the pool's 512 small
+ * units, whichever cells write them. Promising a small unit's pages as
  * they would be for a cell's RAM closes it too; not built. */
 #ifndef SV_ROOM_H
 #define SV_ROOM_H

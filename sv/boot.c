@@ -23,16 +23,16 @@
 
 #define ENV_MAX 64 /* the words sv keeps of its environment; more is refused */
 
-static const char**          env;  /* as the kernel or the last life gave it */
-static const char*           self; /* the file this sv was executed from */
-static uint8_t               self_hash[SHA256_SIZE];
-static uint8_t               slot_buf[SYS_BLOCK_SIZE] __attribute__((aligned(16)));
-static struct store_manifest slot_manifest;
-static int64_t               root_slot = -1; /* -1: a test run */
-static int                   root_by_system; /* system= chose it */
-static int                   root_on_trial;  /* current, and not the root good holds */
-static int                   root_fallback;  /* on trial, and good holds a root to fall back to */
-static const char* const     slot_names[SYS_BOOT_SLOTS] = { "current", "good", "trial" };
+static const char**        env;  /* as the kernel or the last life gave it */
+static const char*         self; /* the file this sv was executed from */
+static uint8_t             self_hash[SHA256_SIZE];
+static uint8_t             slot_buf[SYS_BLOCK_SIZE] __attribute__((aligned(16)));
+static struct ostore_block slot_node;
+static int64_t             root_slot = -1; /* -1: a test run */
+static int                 root_by_system; /* system= chose it */
+static int                 root_on_trial;  /* current, and not the root good holds */
+static int                 root_fallback;  /* on trial, and good holds a root to fall back to */
+static const char* const   slot_names[SYS_BOOT_SLOTS] = { "current", "good", "trial" };
 
 /* The value of key=<value> in the environment, or NULL (sv/main.c's
  * env_value, here for the environment boot_start kept). */
@@ -233,7 +233,7 @@ static const char* slot_check(void) {
  * a refusal said with the slot's name. A block that fails its hash is the
  * store's to report, and no root. */
 static const char* slot_load(uint32_t space, uint32_t k) {
-    if (store_block_read(space, k, slot_buf, &slot_manifest) < 0) {
+    if (store_block_read(space, k, slot_buf, &slot_node) < 0) {
         print_str(SV_STDERR, "sv: boot: slot ");
         print_str(SV_STDERR, slot_names[k]);
         print_str(SV_STDERR, " cannot be read: not a root\n");
@@ -295,13 +295,11 @@ static uint32_t choose_system(uint32_t space, const char* w) {
  * when the store has no room for the write. */
 static int count_attempt(uint32_t space, uint32_t k) {
     struct sys_boot_slot* s = (struct sys_boot_slot*)slot_buf;
-    if (!store_tx_room(!store_block_has(space, k), 1)) {
+    if (store_tx_begin(1) < 0) {
         return 0;
     }
     s->attempts++;
-    if (store_tx_write(space, k, slot_buf, &slot_manifest, NULL, NULL) < 0) {
-        sv_die("store: no room after the room check");
-    }
+    store_tx_write(space, k, slot_buf, &slot_node, NULL, NULL);
     (void)store_tx_end();
     (void)store_flush();
     return 1;

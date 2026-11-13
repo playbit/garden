@@ -3,13 +3,15 @@
  * written in block 0 and committed, which the commit line shows as one
  * page; a byte in every block, 32 pages; the same page of block 0 written
  * and committed a thousand times, the commits timed; ten pages of block 0
- * one per commit, which from the fourth on fold an extent into the new
- * delta, two pages a commit and three at the tenth; then a snapshot
- * mapping of the store reads
- * every page back. Every later boot checks
- * what the one before left, or the revision before it after
- * tools/corrupt.sh page broke a page, and commits one more. With fork=0
- * the boot runs on forks and leaves the originals as they were. */
+ * one per commit, which once the block's pages lie in eight runs fold its
+ * shortest run into the new one; then a snapshot mapping of the store
+ * reads every page back. Every later boot checks what the one before
+ * left and commits one more. After tools/corrupt.sh node broke a copy of
+ * block 0's node the other serves and the boot goes on; after
+ * tools/corrupt.sh page broke page 7's page the boot ends at its first
+ * access to block 0, which the store names (docs/store.md, "Reading").
+ * With fork=0 the boot runs on forks and leaves the originals as they
+ * were. */
 #include "cell/cell.h"
 
 #define BLOCKS     32
@@ -71,8 +73,8 @@ static uint64_t* page7(uint8_t* p) {
 }
 
 /* The marks the first boot left: the byte in block 0, one in page 3 of
- * every block, the ten pages' numbers, and page 7's value, last or the
- * one before it. */
+ * every block, the ten pages' numbers, and page 7's value, the last
+ * committed. */
 static void check(const uint8_t* p, uint64_t last, const char* where) {
     EXPECT(p[0] == MARK, "the byte in block 0");
     for (uint64_t b = 0; b < BLOCKS; b++) {
@@ -86,13 +88,10 @@ static void check(const uint8_t* p, uint64_t last, const char* where) {
     put_str(where);
     SAY(": page 7 of block 0 holds ");
     put_u64(v);
-    if (v == last) {
-        SAY(", the last commit\n");
-    } else if (v + 1 == last) {
-        SAY(", the revision before the last: the parent was used\n");
-    } else {
-        fail("page 7 holds neither the last value nor the one before");
+    if (v != last) {
+        fail("page 7 holds another value than the last committed");
     }
+    SAY(", the last commit\n");
 }
 
 /* The store at its committed revision: block 0 alone first, timed, the
@@ -138,8 +137,9 @@ void cell_main(const struct sys_boot_info* boot) {
         check(p, rec->last, "boot");
         rec->last = *page7(p) + 1;
         *page7(p) = rec->last;
-        /* the store first, alone, so that its commit line names its extent
-         * for tools/corrupt.sh page; then the record */
+        /* the store first, alone, so that its commit line names block
+         * 0's node and page 7's page for tools/corrupt.sh; then the
+         * record */
         EXPECT(cell_commit(&handle, 1, 0) > 0, "the boot's commit of the store");
         EXPECT(cell_commit(both, 1, 0) > 0, "the boot's commit of the record");
         SAY("pages: boot ");
@@ -174,8 +174,8 @@ void cell_main(const struct sys_boot_info* boot) {
         *page(p, i) = i;
         EXPECT(cell_commit(&handle, 1, 0) > 0, "one of the ten pages commits");
     }
-    SAY("pages: ten pages of block 0 committed one at a time: the fourth and every one after"
-        " fold an extent, two pages a commit, the tenth three\n");
+    SAY("pages: ten pages of block 0 committed one at a time: once the block lies in eight"
+        " runs, each commit writes its shortest run again with its page, the fold\n");
     rec->last = ROUNDS;
     EXPECT(cell_commit(both, 2, 0) > 0, "the record commits with the store");
     snapshot_check(ROUNDS);

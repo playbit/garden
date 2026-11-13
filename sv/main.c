@@ -736,12 +736,14 @@ static int cell_live(const struct cell* c) {
  * for the new cell and charges to no slot, a Space object for the heap
  * and for the store where the image's has none now (a parent under fork=
  * runs on forks, and an object nothing holds is freed), and the store's
- * table entries for the two where the store has none. What a start wires
+ * records and index slots for the two where the store has none
+ * (store_space_room). What a start wires
  * beyond that, a client's Channel or an owner's, its starter made before
  * it asked. */
 static int64_t start_room(const char* name, const struct share* share, uint32_t own) {
-    if (store_space_count() + space_boot_spaces(name) > STORE_SPACES_MAX) {
-        return SYS_E_FULL; /* the store's table: boot_space dies where it cannot create */
+    if (!space_boot_room(name)) {
+        return SYS_E_FULL; /* the store's records and index: boot_space dies where it cannot create
+                            */
     }
     if (objects_room(share) < own) {
         return SYS_E_FULL; /* the caller's share of the table, or the table */

@@ -11,6 +11,16 @@ void* memcpy(void* restrict dst, const void* restrict src, size_t n);
 void* memset(void* dst, int c, size_t n);
 int   memcmp(const void* a, const void* b, size_t n);
 
+/* sv is built with -fno-builtin, so that a call to memcpy is the call
+ * written; the core copies and compares a word, a hash, an entry, sizes
+ * the compiler knows, which it expands in place only when they are named
+ * as its builtins. As calls they were a call every eight bytes of a page
+ * that is_zero read and a byte loop every hash compared. A size it does
+ * not know is still a call to the embedder's function. */
+#define memcpy(d, s, n) __builtin_memcpy(d, s, n)
+#define memset(d, c, n) __builtin_memset(d, c, n)
+#define memcmp(a, b, n) __builtin_memcmp(a, b, n)
+
 #define PAGE   OSTORE_PAGE_SIZE
 #define BLOCK  OSTORE_BLOCK_PAGES
 #define HASH   OSTORE_HASH_SIZE
@@ -79,11 +89,29 @@ _Static_assert(
     OSTORE_DEVICE_MIN / 64 > OSTORE_FLUSH_PAGES_MAX + BLOCK,
     "after a flush's pages the reserve still spans two extents");
 _Static_assert(OSTORE_ITEMS_MAX >= OSTORE_BITMAP_MAX + 2 + 1, "128 bitmap pages, 2, 1");
+_Static_assert(2 * OSTORE_ITEMS_MAX <= BLOCK, "the free-space area's front copy fits s->run");
+_Static_assert(OSTORE_PREFETCH >= 5, "a level-1 node, dense, fits the window of its read");
 _Static_assert(
-    OSTORE_BUCKETS_MAX* OSTORE_BUCKET_SLOTS >= 2 * OSTORE_RECORDS_MAX,
-    "the index at half load holds every record");
+    OSTORE_BUCKETS_MAX* OSTORE_BUCKET_SLOTS >= 4 * OSTORE_RECORDS_MAX,
+    "the index at a quarter load holds every record");
 
 /* ---- Small things ----------------------------------------------------- */
+
+/* Whether two hashes are equal: four words, with no call, which memcmp
+ * would be in sv (above). */
+static int hash_eq(const void* a, const void* b) {
+    const uint8_t* x = a;
+    const uint8_t* y = b;
+    uint64_t       d = 0;
+    for (uint32_t i = 0; i < HASH; i += 8) {
+        uint64_t p;
+        uint64_t q;
+        memcpy(&p, x + i, 8);
+        memcpy(&q, y + i, 8);
+        d |= p ^ q;
+    }
+    return d == 0;
+}
 
 static void need(const struct ostore* s, int ok, const char* what) {
     if (!ok) {
@@ -91,18 +119,17 @@ static void need(const struct ostore* s, int ok, const char* what) {
     }
 }
 
-/* Whether n bytes are zeros, eight at a time. */
+/* Whether n bytes are zeros, a word at a time, stopping at the first that
+ * is not: a page that is not zeros is known by its first bytes. */
 static int is_zero(const void* p, uint64_t n) {
     const uint8_t* b = p;
     uint64_t       any = 0;
     uint64_t       i = 0;
-    for (; i + 8 <= n; i += 8) {
-        uint64_t w;
-        memcpy(&w, b + i, 8);
-        any |= w;
+    for (; i + 8 <= n && any == 0; i += 8) { /* Bound: n */
+        memcpy(&any, b + i, 8);
     }
-    for (; i < n; i++) {
-        any |= b[i];
+    for (; i < n && any == 0; i++) {
+        any = b[i];
     }
     return any == 0;
 }
@@ -172,7 +199,7 @@ static void bit_clear(uint64_t* m, uint64_t p) {
 }
 
 static int zero_at(const struct ostore* s, const struct ostore_ptr* x, uint32_t level) {
-    return memcmp(x->hash, s->zero_hash[level], HASH) == 0;
+    return hash_eq(x->hash, s->zero_hash[level]);
 }
 
 static void set_zero(const struct ostore* s, struct ostore_ptr* x, uint32_t level) {
@@ -737,34 +764,56 @@ static int copy_ok(
     uint32_t form = form_of(x->place[0]);
     uint8_t  h[HASH];
     return node_decode(s, b, form, level, n) && node_sums(s, b, form, n, h) == x->check
-        && memcmp(h, x->hash, HASH) == 0;
+        && hash_eq(h, x->hash);
 }
 
-/* The node x names into n: its first copy, or its second when the first
- * fails, which is reported; 0, both reported, when both fail and the node
- * is lost. A copy that gives the check is the bytes that were written, so
- * no copy is judged against its twin. */
-static int node_read(
-    struct ostore* s, const struct ostore_ptr* x, uint32_t level, struct ostore_node* n) {
+static void node_need(const struct ostore* s, const struct ostore_ptr* x) {
     uint32_t form = form_of(x->place[0]);
     uint32_t len = form_pages(form);
     need(
         s,
         len > 0 && len <= OSTORE_NODE_PAGES && form != OSTORE_FORM_PAGE && x->place[1] != 0,
         "store: a node read that is no node");
-    for (uint32_t c = 0; c < 2; c++) {
+}
+
+/* A copy of the node x names that failed, reported: the first, after
+ * which the second is read, or the second, and the node is lost. */
+static void node_failed(struct ostore* s, const struct ostore_ptr* x, uint32_t c) {
+    report(
+        s,
+        OSTORE_R_NODE,
+        pg(x->place[c]),
+        c == 0 ? "a node's first copy fails: the second is read"
+               : "a node's second copy fails too: the node is lost");
+}
+
+/* The node x names into n from its copies from copy from on: the first
+ * that gives the check and the hash, a copy that does not reported; 0
+ * when none does and the node is lost. A copy that gives the check is the
+ * bytes that were written, so no copy is judged against its twin. */
+static int node_read_from(
+    struct ostore*           s,
+    const struct ostore_ptr* x,
+    uint32_t                 level,
+    struct ostore_node*      n,
+    uint32_t                 from) {
+    node_need(s, x);
+    uint32_t len = form_pages(form_of(x->place[0]));
+    for (uint32_t c = from; c < 2; c++) {
         dev_read(s, pg(x->place[c]), s->nbuf[0], len);
         if (copy_ok(s, s->nbuf[0], x, level, n)) {
             return 1;
         }
-        report(
-            s,
-            OSTORE_R_NODE,
-            pg(x->place[c]),
-            c == 0 ? "a node's first copy fails: the second is read"
-                   : "a node's second copy fails too: the node is lost");
+        node_failed(s, x, c);
     }
     return 0;
+}
+
+/* The node x names into n: its first copy, or its second when the first
+ * fails; 0 when both fail and the node is lost. */
+static int node_read(
+    struct ostore* s, const struct ostore_ptr* x, uint32_t level, struct ostore_node* n) {
+    return node_read_from(s, x, level, n, 0);
 }
 
 /* A node of level level written now: no write when it is zeros, else two
@@ -773,7 +822,7 @@ static void upper_write(
     struct ostore* s, const struct ostore_node* n, uint32_t level, struct ostore_ptr* out) {
     uint32_t form = node_encode(s, n, level, 0, s->nenc);
     out->check = node_sums(s, s->nenc, form, n, out->hash);
-    if (memcmp(out->hash, s->zero_hash[level], HASH) == 0) {
+    if (hash_eq(out->hash, s->zero_hash[level])) {
         set_zero(s, out, level);
         return;
     }
@@ -785,6 +834,7 @@ static void upper_write(
     out->place[0] = mk(form, at[0]);
     out->place[1] = mk(form, at[1]);
     s->st_nodes++;
+    s->st_node_pages += 2 * len;
 }
 
 /* ---- Sorting places --------------------------------------------------- */
@@ -882,11 +932,34 @@ int64_t ostore_find(const struct ostore* s, const uint64_t id[2]) {
     return OSTORE_E_NOTFOUND;
 }
 
-/* One bucket more when the index is past half full: the one at the split
- * pointer gives the new one the ids that one bit more addresses there. */
+int ostore_room(const struct ostore* s, const uint64_t* ids, uint32_t n) {
+    if (n > OSTORE_RECORDS_MAX - s->table.head.count) {
+        return 0;
+    }
+    uint64_t buckets = s->table.rec[1].size;
+    for (uint32_t i = 0; i < n; i++) { /* Bound: n <= OSTORE_RECORDS_MAX, two in sv */
+        uint64_t b = bucket_of(id_hash(s, ids + 2 * i), buckets);
+        uint64_t k = s->index.bucket[b].count;
+        for (uint32_t j = 0; j < n; j++) {
+            k += bucket_of(id_hash(s, ids + 2 * j), buckets) == b;
+        }
+        if (k > OSTORE_BUCKET_SLOTS) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* One bucket more when the index is past a quarter full: the one at the
+ * split pointer gives the new one the ids that one bit more addresses
+ * there. A quarter, since the buckets not yet split take twice the
+ * average: at half the average, as this split at first, the bucket at the
+ * pointer expects 115 of its 127 slots at 922 objects, and tests/objbench
+ * found one full at 919. At a quarter it expects at most half, with a full
+ * one eight standard deviations out. */
 static void index_split(struct ostore* s) {
     uint64_t n = s->table.rec[1].size;
-    if (2 * s->table.head.used <= OSTORE_BUCKET_SLOTS * n) {
+    if (4 * s->table.head.used <= OSTORE_BUCKET_SLOTS * n) {
         return;
     }
     need(s, n < OSTORE_BUCKETS_MAX, "store: the index past its buckets");
@@ -1050,10 +1123,12 @@ static int64_t path_to(
     return 0;
 }
 
-/* A level-1 node's pages into dst, a read a run of consecutive places,
- * each checked against its hash: s->page_state[i] is 1 for each that
- * fails, and their count is returned. */
-static uint32_t pages_gather(struct ostore* s, const struct ostore_node* n, uint8_t* dst) {
+/* A level-1 node's pages into dst, a read a run of consecutive places but
+ * for the part of a run that s->pre holds already, the wn pages from place
+ * wfirst, each checked against its hash: s->page_state[i] is 1 for each
+ * that fails, and their count is returned. */
+static uint32_t pages_gather(
+    struct ostore* s, const struct ostore_node* n, uint8_t* dst, uint64_t wfirst, uint32_t wn) {
     uint32_t count = 0;
     uint32_t bad = 0;
     for (uint32_t i = 0; i < BLOCK; i++) {
@@ -1074,13 +1149,21 @@ static uint32_t pages_gather(struct ostore* s, const struct ostore_node* n, uint
         while (k + len < count && s->sort[k + len].place == s->sort[k].place + len) {
             len++;
         }
-        dev_read(s, s->sort[k].place, s->run, len);
+        uint64_t at = s->sort[k].place;
+        uint32_t held = 0; /* the run's first pages that the window holds */
+        if (at >= wfirst && at < wfirst + wn) {
+            held = wfirst + wn - at < len ? (uint32_t)(wfirst + wn - at) : len;
+        }
+        if (held < len) {
+            dev_read(s, at + held, s->run, len - held);
+        }
         for (uint32_t j = 0; j < len; j++) {
-            uint32_t i = s->sort[k + j].page;
-            uint8_t  h[HASH];
-            memcpy(dst + (uint64_t)i * PAGE, s->run[j], PAGE);
-            sha256(s->run[j], PAGE, h);
-            if (memcmp(h, n->child[i].hash, HASH) != 0) {
+            uint32_t       i = s->sort[k + j].page;
+            const uint8_t* b = j < held ? s->pre[at - wfirst + j] : s->run[j - held];
+            uint8_t        h[HASH];
+            memcpy(dst + (uint64_t)i * PAGE, b, PAGE);
+            sha256(b, PAGE, h);
+            if (!hash_eq(h, n->child[i].hash)) {
                 s->page_state[i] = 1;
                 bad++;
             }
@@ -1098,15 +1181,43 @@ static void block_out(const struct ostore_node* n, struct ostore_block* out) {
 }
 
 /* A block stored as pages and a node: the node, its first copy alone
- * unless that fails, and the pages it names, each against its hash. A
- * page that fails is a bad page: the node that names it gave its check. */
+ * unless that fails, and the pages it names, each against its hash. The
+ * first copy is read with the pages in use after it in its extent, up to
+ * OSTORE_PREFETCH pages in all, in one read, since a commit puts the pages
+ * it writes there (runs_place): a small object loads in that read. A page
+ * that fails is a bad page: the node that names it gave its check. */
 static int64_t block_nodes(
     struct ostore* s, const struct ostore_ptr* x, uint8_t* dst, struct ostore_block* out) {
     struct ostore_node* n = &s->walk[1];
-    if (!node_read(s, x, 1, n)) {
-        return OSTORE_E_IO;
+    node_need(s, x);
+    uint64_t at = pg(x->place[0]);
+    uint32_t len = form_pages(form_of(x->place[0]));
+    uint64_t end = (at / BLOCK + 1) * BLOCK;
+    end = end < s->area_end ? end : s->area_end;
+    uint32_t wn = end - at < len ? (uint32_t)(end - at) : len;
+    /* The window ends at the first free page after the node: a free page
+     * holds nothing of this block, and one never written since the host
+     * started is in no cache, so its read waits for the drive, behind a
+     * flush's fsync when one is in flight, under the embedder's lock. */
+    while (wn < OSTORE_PREFETCH && at + wn < end && bit(s->live, at + wn)) {
+        wn++;
     }
-    if (pages_gather(s, n, dst) > 0) {
+    int pre = wn >= len; /* else a node past its extent's end, which no write makes */
+    if (pre) {
+        dev_read(s, at, s->pre, wn);
+    }
+    if (!pre || !copy_ok(s, s->pre[0], x, 1, n)) {
+        uint32_t from = 0;
+        if (pre) {
+            node_failed(s, x, 0);
+            from = 1;
+        }
+        wn = 0; /* the window is no node's: none of its pages is taken */
+        if (!node_read_from(s, x, 1, n, from)) {
+            return OSTORE_E_IO;
+        }
+    }
+    if (pages_gather(s, n, dst, at, wn) > 0) {
         for (uint32_t i = 0; i < BLOCK; i++) {
             if (s->page_state[i]) {
                 report(s, OSTORE_R_PAGE, pg(n->child[i].place[0]), "a page fails its hash");
@@ -1129,7 +1240,7 @@ static int64_t block_whole(
     }
     uint8_t h[HASH];
     sha256(out->hash, sizeof out->hash, h);
-    if (memcmp(h, x->hash, HASH) != 0) {
+    if (!hash_eq(h, x->hash)) {
         report(s, OSTORE_R_WHOLE, at, "a block written whole fails its hash");
         return OSTORE_E_IO;
     }
@@ -1216,6 +1327,40 @@ int64_t ostore_block_next(struct ostore* s, uint64_t rec, uint64_t from) {
     }
     need(s, 0, "store: block_next past its bound");
     return OSTORE_E_NOTFOUND;
+}
+
+int64_t ostore_block_pages(
+    struct ostore* s, uint64_t rec, uint64_t block, uint64_t pages[OSTORE_BLOCK_PAGES / 64]) {
+    const struct ostore_record* r = ostore_record(s, rec);
+    if (r == NULL || block >= blocks_of(r)) {
+        return OSTORE_E_INVALID;
+    }
+    memset(pages, 0, BLOCK / 8);
+    struct ostore_ptr x;
+    int64_t           e = path_to(s, r, block, &x);
+    if (e < 0) {
+        return e;
+    }
+    if (zero_at(s, &x, 1)) {
+        return 0;
+    }
+    if (x.place[0] == 0) {
+        report(s, OSTORE_R_NODE, 0, "a block known and not on this machine");
+        return OSTORE_E_IO;
+    }
+    if (form_of(x.place[0]) == OSTORE_FORM_WHOLE) {
+        memset(pages, 0xff, BLOCK / 8);
+        return 0;
+    }
+    if (!node_read(s, &x, 1, &s->walk[1])) {
+        return OSTORE_E_IO;
+    }
+    for (uint32_t i = 0; i < BLOCK; i++) {
+        if (!zero_at(s, &s->walk[1].child[i], 0)) {
+            bit_set(pages, i);
+        }
+    }
+    return 0;
 }
 
 /* ---- Relatives -------------------------------------------------------- */
@@ -1355,7 +1500,6 @@ int64_t ostore_tx_begin(struct ostore* s, uint64_t blocks) {
     s->tx_blocks = blocks;
     s->tx_written = 0;
     s->tx_rec = 0;
-    s->tx_any = 0;
     return 0;
 }
 
@@ -1470,11 +1614,11 @@ static uint32_t classify(struct ostore* s, const struct ostore_block* node, uint
     uint32_t changed = 0;
     *own = 0;
     for (uint32_t i = 0; i < BLOCK; i++) {
-        int was_zero = memcmp(node->hash[i], s->zero_hash[0], HASH) == 0;
-        if (memcmp(s->page_hash[i], s->zero_hash[0], HASH) == 0) {
+        int was_zero = hash_eq(node->hash[i], s->zero_hash[0]);
+        if (hash_eq(s->page_hash[i], s->zero_hash[0])) {
             s->page_state[i] = PAGE_ZERO;
             changed += !was_zero;
-        } else if (memcmp(s->page_hash[i], node->hash[i], HASH) == 0) {
+        } else if (hash_eq(s->page_hash[i], node->hash[i])) {
             need(s, node->place[i] != 0, "store: a page kept that has no place");
             s->page_state[i] = PAGE_SAME;
         } else {
@@ -1577,11 +1721,21 @@ static void runs_write(struct ostore* s, const uint8_t* src, uint32_t nseg) {
 }
 
 /* A block written whole into a wholly free extent: page i at its page i,
- * zeros too, and no node stored. */
+ * zeros too, and no node stored. A write a run of pages of zeros or not,
+ * the zeros from s->run and never from src, which ostore_tx_write may not
+ * read there. */
 static void write_whole(struct ostore* s, uint64_t e, const uint8_t* src, struct ostore_ptr* nw) {
     uint64_t at = e * BLOCK;
     take(s, at, BLOCK);
-    dev_write(s, at, src, BLOCK);
+    uint32_t j = 0;
+    for (uint32_t i = 0; i < BLOCK; i = j) { /* Bound: a run a turn, j past i */
+        int zero = s->page_state[i] == PAGE_ZERO;
+        for (j = i + 1; j < BLOCK && (s->page_state[j] == PAGE_ZERO) == zero; j++) {}
+        if (zero) {
+            memset(s->run, 0, (uint64_t)(j - i) * PAGE);
+        }
+        dev_write(s, at + i, zero ? s->run[0] : src + (uint64_t)i * PAGE, j - i);
+    }
     for (uint32_t i = 0; i < BLOCK; i++) {
         s->page_new[i] = at + i;
     }
@@ -1648,15 +1802,25 @@ static void write_nodes(
     nw->place[0] = mk(form, places[0]);
     nw->place[1] = mk(form, places[1]);
     s->st_nodes++;
+    s->st_node_pages += 2 * len;
 }
 
-/* The hash of each page of a block to write, a page of zeros known
- * without one: 0 when a page at or past the object's size is not zeros. */
+/* The hash of each page of a block to write: the node's for a page that
+ * changed has no bit for (ostore_tx_write), the zero hash for a page of
+ * zeros, known without hashing it, else its hash. 0 when a page at or past
+ * the object's size is not zeros. */
 static int src_hash(
-    struct ostore* s, const struct ostore_record* r, uint64_t block, const uint8_t* src) {
+    struct ostore*              s,
+    const struct ostore_record* r,
+    uint64_t                    block,
+    const uint8_t*              src,
+    const uint64_t*             changed,
+    const struct ostore_block*  node) {
     for (uint32_t i = 0; i < BLOCK; i++) {
         const uint8_t* page = src + (uint64_t)i * PAGE;
-        if (is_zero(page, PAGE)) { /* far cheaper than its hash, and common */
+        if (changed != NULL && !bit(changed, i)) {
+            memcpy(s->page_hash[i], node->hash[i], HASH);
+        } else if (is_zero(page, PAGE)) { /* far cheaper than its hash, and common */
             memcpy(s->page_hash[i], s->zero_hash[0], HASH);
         } else {
             sha256(page, PAGE, s->page_hash[i]);
@@ -1664,7 +1828,7 @@ static int src_hash(
     }
     uint64_t first = block * BLOCK;
     for (uint64_t i = r->size > first ? r->size - first : 0; i < BLOCK; i++) {
-        if (memcmp(s->page_hash[i], s->zero_hash[0], HASH) != 0) {
+        if (!hash_eq(s->page_hash[i], s->zero_hash[0])) {
             return 0;
         }
     }
@@ -1696,7 +1860,12 @@ static void block_store(
 }
 
 int64_t ostore_tx_write(
-    struct ostore* s, uint64_t rec, uint64_t block, const uint8_t* src, struct ostore_block* node) {
+    struct ostore*       s,
+    uint64_t             rec,
+    uint64_t             block,
+    const uint8_t*       src,
+    const uint64_t*      changed,
+    struct ostore_block* node) {
     need(s, s->tx_open, "store: a write outside a transaction");
     const struct ostore_record* r = ostore_record(s, rec);
     if (r == NULL || block >= blocks_of(r)) {
@@ -1707,9 +1876,10 @@ int64_t ostore_tx_write(
         s,
         rec == s->tx_rec ? block > s->tx_block : r->generation != s->tx_gen,
         "store: an object's blocks out of order, or its writes apart");
-    if (!src_hash(s, r, block, src)) {
+    if (!src_hash(s, r, block, src, changed, node)) {
         return OSTORE_E_INVALID; /* a page past the size: refused, the rest goes on */
     }
+    set_zero(s, &s->tx_last, 1);
     s->tx_written++;
     if (rec != s->tx_rec) {
         object_finish(s);
@@ -1721,16 +1891,14 @@ int64_t ostore_tx_write(
     path_old(s, block, old);
     uint8_t h[HASH];
     sha256(node->hash, sizeof node->hash, h);
-    need(
-        s,
-        memcmp(h, old[1].hash, HASH) == 0,
-        "store: a block written against a node it does not have");
+    need(s, hash_eq(h, old[1].hash), "store: a block written against a node it does not have");
     uint32_t own = 0;
     if (classify(s, node, &own) == 0) {
         return 0;
     }
     struct ostore_ptr nw;
     block_store(s, src, node, own, &nw);
+    s->tx_last = nw;
     for (uint32_t i = 0; i < BLOCK; i++) {
         uint64_t was = node->place[i];
         s->cand[i] = was != 0 && was != s->page_new[i] ? was : 0;
@@ -1745,8 +1913,11 @@ int64_t ostore_tx_write(
         s->path[2].dirty = 1;
     }
     s->tx_obj = 1;
-    s->tx_any = 1;
     return 0;
+}
+
+void ostore_tx_last(const struct ostore* s, struct ostore_ptr* out) {
+    *out = s->tx_last;
 }
 
 int64_t ostore_tx_end(struct ostore* s) {
@@ -1754,7 +1925,7 @@ int64_t ostore_tx_end(struct ostore* s) {
     object_finish(s);
     ranges_free(s);
     s->tx_open = 0;
-    if (s->tx_any) {
+    if (s->tx_written > 0) {
         s->generation = s->tx_gen;
         s->st_commits++;
         s->changed = 1;
@@ -1771,14 +1942,20 @@ static uint64_t item_page(const struct ostore* s, uint32_t i, uint32_t h, uint32
 }
 
 /* An item's current version into buf from the copy that hashes right, the
- * front first: 1, or 0 when neither does; a copy that fails is reported. */
-static int item_read(struct ostore* s, uint32_t i, uint8_t* buf) {
+ * front first, taken from front, the front copy of the area as read in
+ * one read, when it is given: 1, or 0 when neither does; a copy that
+ * fails is reported. */
+static int item_read(struct ostore* s, uint32_t i, uint8_t* buf, const uint8_t* front) {
     for (uint32_t c = 0; c < 2; c++) {
         uint64_t at = item_page(s, i, s->item_home[i], c);
         uint8_t  h[HASH];
-        dev_read(s, at, buf, 1);
+        if (c == 0 && front != NULL) {
+            memcpy(buf, front + (at - 2) * PAGE, PAGE);
+        } else {
+            dev_read(s, at, buf, 1);
+        }
         sha256(buf, PAGE, h);
-        if (memcmp(h, s->item_hash[i], HASH) == 0) {
+        if (hash_eq(h, s->item_hash[i])) {
             return 1;
         }
         report(s, OSTORE_R_FREE, at, "a free-space page fails its hash");
@@ -1855,16 +2032,19 @@ static int bitmap_load(struct ostore* s) {
 
 /* The free-space area from the superblock's top entry down: each item
  * from its current home, each hash page's entries naming the next level's.
- * 0 when an item fails in both copies, or is not what it must be. */
+ * The area's front copy is read first in one read, 262 pages at 16 GiB,
+ * where an item a read was 12 ms of an open. 0 when an item fails in both
+ * copies, or is not what it must be. */
 static int free_load(struct ostore* s, const struct super* sb) {
     uint32_t top = s->items - 1;
     memcpy(s->item_hash[top], sb->free_hash, HASH);
     s->item_home[top] = (uint8_t)sb->free_home;
+    dev_read(s, 2, s->run, 2 * (uint64_t)s->items);
     for (uint32_t k = s->free_levels; k-- > 0;) {
         for (uint32_t j = 0; j < s->level_count[k]; j++) {
             uint32_t i = s->level_first[k] + j;
             uint8_t* page = (uint8_t*)s->fl_item[i];
-            if (!item_read(s, i, page) || (k > 0 && !entries_load(s, k, j, page))) {
+            if (!item_read(s, i, page, s->run[0]) || (k > 0 && !entries_load(s, k, j, page))) {
                 return 0;
             }
         }
@@ -1943,7 +2123,7 @@ static int object_flush(
         struct ostore_ptr* c = &node->child[i];
         uint8_t            h[HASH];
         sha256(page[i], PAGE, h);
-        if (memcmp(h, c->hash, HASH) == 0) {
+        if (hash_eq(h, c->hash)) {
             continue; /* written back as it was */
         }
         moved = 1;
@@ -1953,7 +2133,7 @@ static int object_flush(
         memcpy(c->hash, h, HASH);
         c->place[0] = 0;
         c->place[1] = 0;
-        if (memcmp(h, s->zero_hash[0], HASH) != 0) {
+        if (!hash_eq(h, s->zero_hash[0])) {
             idx[n++] = i;
         }
     }
@@ -1962,7 +2142,7 @@ static int object_flush(
     }
     struct ostore_ptr nw;
     node_hash(s, node, nw.hash);
-    if (memcmp(nw.hash, s->zero_hash[1], HASH) == 0) {
+    if (hash_eq(nw.hash, s->zero_hash[1])) {
         set_zero(s, &nw, 1);
     } else {
         object_place(s, node, page, idx, n, &nw);
@@ -2018,7 +2198,7 @@ static void free_flush(struct ostore* s) {
             img[w] = s->live[w0 + w] & ~s->prior[w0 + w];
         }
         sha256(img, PAGE, s->fl_item_hash[b]);
-        s->fl_item_written[b] = memcmp(s->fl_item_hash[b], s->item_hash[b], HASH) != 0;
+        s->fl_item_written[b] = !hash_eq(s->fl_item_hash[b], s->item_hash[b]);
     }
     for (uint32_t k = 1; k < s->free_levels; k++) {
         for (uint32_t j = 0; j < s->level_count[k]; j++) {
@@ -2138,6 +2318,32 @@ uint64_t ostore_flush_end(struct ostore* s) {
     return s->flushed;
 }
 
+void ostore_stats(const struct ostore* s, struct ostore_stats* out) {
+    memset(out, 0, sizeof *out);
+    out->identity[0] = s->identity[0];
+    out->identity[1] = s->identity[1];
+    out->generation = s->generation;
+    out->flushed = s->flushed;
+    /* The generation a flush begun now would take, or with nothing
+     * changed the newest one a flush took, on the drive already or on its
+     * way there (ostore_flush_begin). */
+    out->target =
+        !s->changed ? s->flush_gen
+        : s->generation == s->flush_gen
+            ? s->generation + 1
+            : s->generation;
+    out->pages = s->pages;
+    out->free_pages = s->free_pages;
+    out->objects = s->table.head.used;
+    out->commits = s->st_commits;
+    out->whole = s->st_whole;
+    out->nodes = s->st_nodes;
+    out->node_pages = s->st_node_pages;
+    out->data_pages = s->st_pages;
+    out->folds = s->st_folds;
+    out->flushes = s->st_flushes;
+}
+
 /* ---- Format and open -------------------------------------------------- */
 
 int64_t ostore_format(struct ostore* s, void* dev, uint64_t pages, const uint64_t identity[2]) {
@@ -2200,7 +2406,7 @@ static int super_ok(const struct ostore* s, const uint8_t* page, struct super* s
     memcpy(&c, sb, sizeof c);
     memset(c.hash, 0, HASH);
     sha256(&c, sizeof c, h);
-    return memcmp(h, sb->hash, HASH) == 0;
+    return hash_eq(h, sb->hash);
 }
 
 /* The four copies: the newest that verifies, A before B and the front
@@ -2243,7 +2449,7 @@ static int rec_page_read(struct ostore* s, const struct ostore_ptr* x, uint8_t* 
         uint8_t h[HASH];
         dev_read(s, pg(x->place[c]), dst, 1);
         sha256(dst, PAGE, h);
-        if (memcmp(h, x->hash, HASH) == 0) {
+        if (hash_eq(h, x->hash)) {
             return 1;
         }
         report(s, OSTORE_R_RECORD, pg(x->place[c]), "a page of the store's records fails its hash");
@@ -2471,7 +2677,7 @@ static int holds(struct ostore* s, uint64_t place, const uint8_t hash[HASH], uin
     if (level == 0) {
         dev_read(s, pg(place), s->hbuf, 1);
         sha256(s->hbuf, PAGE, h);
-        return memcmp(h, hash, HASH) == 0;
+        return hash_eq(h, hash);
     }
     need(s, form_of(place) == OSTORE_FORM_WHOLE, "store: a node judged as a block");
     struct sha256 st;
@@ -2483,7 +2689,7 @@ static int holds(struct ostore* s, uint64_t place, const uint8_t hash[HASH], uin
         sha256_update(&st, ph, HASH);
     }
     sha256_final(&st, h);
-    return memcmp(h, hash, HASH) == 0;
+    return hash_eq(h, hash);
 }
 
 /* Both copies of the node x names, each checked as a read checks it and
@@ -2545,7 +2751,7 @@ static void verify_fixed(struct ostore* s) {
             uint8_t  h[HASH];
             dev_read(s, p, s->hbuf, 1);
             sha256(s->hbuf, PAGE, h);
-            if (memcmp(h, s->item_hash[i], HASH) != 0) {
+            if (!hash_eq(h, s->item_hash[i])) {
                 report(s, OSTORE_R_FREE, p, "a free-space page fails its hash");
             } else if (
                 i < s->bitmap_pages
@@ -2589,7 +2795,7 @@ static void verify_table(
             continue;
         }
         sha256(mem[i < pages ? i : 0], PAGE, h);
-        if (i >= pages || memcmp(h, x->hash, HASH) != 0) {
+        if (i >= pages || !hash_eq(h, x->hash)) {
             report(s, OSTORE_R_CHECK, pg(x->place[0]), "a page of records not the one in memory");
         }
         for (uint32_t c = 0; c < 2; c++) {

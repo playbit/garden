@@ -1,10 +1,9 @@
-/* lib/ostore.h: the object store, format version 3: the core that sv will
- * keep its store with, and that lib/test/ostore_test.c tests against a
- * model on the Mac in every build. sv runs version 2 (sv/store.c,
- * docs/store.md) and does not link this yet; docs/store.md becomes this
- * format's contract when it does. Freestanding and without I/O: the
- * embedder owns the struct ostore and defines the ostore_host_* functions
- * below, the device among them. Every table here is fixed, nothing
+/* lib/ostore.h: the object store, format version 3: the core sv keeps its
+ * store with (sv/store.c embeds it), and that lib/test/ostore_test.c tests
+ * against a model on the Mac in every build. docs/store.md is the format's
+ * contract. Freestanding and without I/O: the embedder owns the struct
+ * ostore and defines the ostore_host_* functions below, the device among
+ * them. Every table here is fixed, nothing
  * allocates, every loop is bounded by a constant below or by the device's
  * size, and no function recurses. Tier A: what stands between an app and
  * its data.
@@ -48,9 +47,9 @@
  *   the top entry is in the superblock.
  *
  * Nodes, data and the free space are written by a transaction and by the
- * flush (docs/store.md, "Writing", is version 2's equivalent): what a
- * place was is free again at the end of the flush that made its release
- * durable, and a superblock names nothing that was overwritten. */
+ * flush (docs/store.md, "Writing"): what a place was is free again at the
+ * end of the flush that made its release durable, and a superblock names
+ * nothing that was overwritten. */
 #ifndef LIB_OSTORE_H
 #define LIB_OSTORE_H
 
@@ -72,14 +71,16 @@
 #define OSTORE_DEVICE_MAX (1u << 22)
 #define OSTORE_EXTENT_MAX (OSTORE_DEVICE_MAX / OSTORE_BLOCK_PAGES)
 
-/* Objects 0 and 1 are held in RAM whole. 1,024 records are 64 pages, and
- * linear hashing keeps the index at most half full, at most 17 buckets for
- * 1,022 objects: both stay below the 73 children a node of two places a
- * child holds in one page (OSTORE_SPARSE2_MAX), so their level-1 nodes are
- * always one page and the flush needs no run of pages longer than one. */
+/* Objects 0 and 1 are held in RAM whole. 1,024 records are 64 pages.
+ * Linear hashing splits a bucket once the index is a quarter full, so that
+ * a bucket not yet split, which takes twice the average, is at most half
+ * full: at most 33 buckets for 1,022 objects. Both stay below the 73
+ * children a node of two places a child holds in one page
+ * (OSTORE_SPARSE2_MAX), so their level-1 nodes are always one page and the
+ * flush needs no run of pages longer than one. */
 #define OSTORE_RECORDS_MAX  1024
 #define OSTORE_TABLE_PAGES  (OSTORE_RECORDS_MAX / 16)
-#define OSTORE_BUCKETS_MAX  32
+#define OSTORE_BUCKETS_MAX  64
 #define OSTORE_BUCKET_SLOTS 127
 #define OSTORE_FAMILY_MAX   16 /* an object and its relatives: a 17th clone is refused */
 
@@ -92,6 +93,15 @@
 /* The pages a flush may take beyond the reserve: every page of objects 0
  * and 1 twice and their two nodes twice. */
 #define OSTORE_FLUSH_PAGES_MAX (2 * (OSTORE_TABLE_PAGES + OSTORE_BUCKETS_MAX) + 4)
+
+/* A block's node is read in one read with the pages in use after it, up to
+ * this many pages in all where the extent has them: a small object's last
+ * commit put its pages there, so that it loads in that read
+ * (docs/store_plan.md 5). Eight: a sparse node and seven pages, a dense one
+ * and three. A thousand objects of one page loaded in a scattered order
+ * took 256 us each under sv's lock as two reads, 70 in one read of eight
+ * pages and 74 to 77 of 32 (docs/measurements/store-v3.md). */
+#define OSTORE_PREFETCH 8
 
 /* A block's pages lie in at most this many runs of consecutive places when
  * the free space allows it (the fold); a block in more is read run by run.
@@ -169,7 +179,7 @@ struct ostore_node {
 };
 
 /* A loaded block's level-1 node as the embedder keeps it beside the
- * block's bytes (version 2's manifest): ostore_block_read fills it,
+ * block's bytes, what version 2 kept as a manifest: ostore_block_read fills it,
  * ostore_tx_write reads and refills it. 20 KiB. */
 struct ostore_block {
     uint8_t  hash[OSTORE_BLOCK_PAGES][OSTORE_HASH_SIZE];
@@ -266,6 +276,24 @@ struct ostore_sort {
     uint32_t zero;
 };
 
+/* What ostore_stats says, for the embedder's lines. */
+struct ostore_stats {
+    uint64_t identity[2];
+    uint64_t generation; /* the newest transaction's or flush's */
+    uint64_t flushed;    /* on the drive: the last flush ended */
+    uint64_t target;     /* what flushed is once everything so far is on the drive */
+    uint64_t pages;      /* P */
+    uint64_t free_pages;
+    uint64_t objects; /* records of objects, the cells' */
+    uint64_t commits; /* the counts since open or format */
+    uint64_t whole;   /* blocks written whole */
+    uint64_t nodes;   /* nodes written, each twice */
+    uint64_t node_pages;
+    uint64_t data_pages; /* pages of data written, whole blocks' too */
+    uint64_t folds;
+    uint64_t flushes;
+};
+
 /* The store. Every field is the core's; the embedder allocates it and
  * reads nothing but through the functions below. */
 struct ostore {
@@ -324,7 +352,6 @@ struct ostore {
 
     /* A transaction. */
     uint32_t            tx_open;
-    uint32_t            tx_any; /* a block changed: the transaction takes a generation */
     uint32_t            tx_obj; /* a block of the object being written changed */
     uint32_t            tx_nranges;
     uint32_t            tx_pair; /* the next pair of tx_range a node takes */
@@ -334,6 +361,7 @@ struct ostore {
     uint64_t            tx_rec; /* the object being written, 0 for none yet */
     uint64_t            tx_block;
     struct ostore_ptr   tx_top;                  /* its new top so far */
+    struct ostore_ptr   tx_last;                 /* the level-1 pointer the last write stored */
     struct ostore_path  path[OSTORE_LEVELS + 1]; /* levels 2 to 4 */
     struct ostore_range tx_range[OSTORE_TX_BLOCKS_MAX * 8];
 
@@ -353,6 +381,7 @@ struct ostore {
 
     /* Scratch, a buffer each for what uses it. */
     uint8_t  run[OSTORE_BLOCK_PAGES][OSTORE_PAGE_SIZE]; /* a run, a block at most with its node */
+    uint8_t  pre[OSTORE_PREFETCH][OSTORE_PAGE_SIZE];    /* a node and the pages after it */
     uint8_t  nbuf[2][OSTORE_NODE_PAGES * OSTORE_PAGE_SIZE]; /* a node's copies */
     uint8_t  nenc[OSTORE_NODE_PAGES * OSTORE_PAGE_SIZE];    /* a node encoded */
     uint8_t  hbuf[OSTORE_PAGE_SIZE];                        /* a page checked */
@@ -378,6 +407,7 @@ struct ostore {
     uint64_t st_commits;
     uint64_t st_whole;
     uint64_t st_nodes;
+    uint64_t st_node_pages;
     uint64_t st_pages;
     uint64_t st_folds;
     uint64_t st_flushes;
@@ -403,6 +433,12 @@ const struct ostore_record* ostore_record(const struct ostore* s, uint64_t rec);
  * full) or OSTORE_E_INVALID. flags: OSTORE_REC_SYNCED or 0. Its record is
  * written at the flush. */
 int64_t ostore_create(struct ostore* s, const uint64_t id[2], uint64_t pages, uint64_t flags);
+/* Whether ostore_create of n objects under ids, two words an id, none of
+ * them the store's, has room for each in turn: the table, and each id's
+ * bucket of the index with the others that fall in it. A split moves a
+ * bucket's ids out of it and none in, so a yes holds through the
+ * creates' splits; a no may be one a create would have taken. */
+int ostore_room(const struct ostore* s, const uint64_t* ids, uint32_t n);
 /* pages more pages of zeros at the object's end: its new size, or
  * OSTORE_E_FULL (past OSTORE_SIZE_MAX, or no room for the nodes a taller
  * tree needs, which are written now). */
@@ -421,6 +457,12 @@ int64_t ostore_block_read(
 /* The first block at or after from that holds a page that is not zero,
  * or OSTORE_E_NOTFOUND. */
 int64_t ostore_block_next(struct ostore* s, uint64_t rec, uint64_t from);
+/* The pages of block block that are not zeros, a bit each (bit i % 64 of
+ * word i / 64), by its level-1 node alone, its pages unread: every page of
+ * a block written whole. 0, or OSTORE_E_IO when a node on its path or its
+ * own is lost, reported. */
+int64_t ostore_block_pages(
+    struct ostore* s, uint64_t rec, uint64_t block, uint64_t pages[OSTORE_BLOCK_PAGES / 64]);
 
 /* A transaction of up to blocks blocks: 0, or OSTORE_E_FULL when the
  * device has not the room for it above its reserve, which is checked here
@@ -430,12 +472,28 @@ int64_t ostore_tx_begin(struct ostore* s, uint64_t blocks);
  * read: the pages that changed are written, as one run with the node's
  * first copy at its start, or the block whole; the replaced places that
  * no relative holds at the same position are released; node refilled.
- * An object's blocks come in increasing order, an object's writes
- * together. 0, or OSTORE_E_INVALID (a page past the size not zero). */
+ * changed, when not NULL, has a bit for each page that may differ from
+ * the node's (bit i % 64 of word i / 64): a page without it is the node's
+ * page, its hash taken from node, and where the node has zeros src is not
+ * read there; only a page with it is hashed. An object's blocks come in
+ * increasing order, an object's writes together. 0, or OSTORE_E_INVALID (a
+ * page past the size not zero). */
 int64_t ostore_tx_write(
-    struct ostore* s, uint64_t rec, uint64_t block, const uint8_t* src, struct ostore_block* node);
+    struct ostore*       s,
+    uint64_t             rec,
+    uint64_t             block,
+    const uint8_t*       src,
+    const uint64_t*      changed,
+    struct ostore_block* node);
+/* The level-1 pointer the last ostore_tx_write stored: its node's two
+ * places, or its whole extent; zero when it stored nothing, a block
+ * unchanged or of zeros. For a person's line. */
+void ostore_tx_last(const struct ostore* s, struct ostore_ptr* out);
 /* The nodes above the blocks written, twice, and the records: the
- * transaction's generation. Durable at the end of the next flush to begin. */
+ * transaction's generation, a new one when a block was written, changed
+ * or not, so that a commit of what was dirty is followed by a flush as
+ * every commit is (cell/sys.h, SYS_OP_COMMIT). Durable at the end of the
+ * next flush to begin. */
 int64_t ostore_tx_end(struct ostore* s);
 
 /* A flush makes everything before its begin durable, in three steps, one
@@ -447,6 +505,9 @@ int64_t ostore_tx_end(struct ostore* s);
 uint64_t ostore_flush_begin(struct ostore* s);
 void     ostore_flush_write(struct ostore* s);
 uint64_t ostore_flush_end(struct ostore* s);
+
+/* The store's generations, size and counts. */
+void ostore_stats(const struct ostore* s, struct ostore_stats* out);
 
 /* Every page the store reaches read and checked, and every rule of the
  * format: the bitmap is exactly what is reached, nothing is reached twice

@@ -1083,7 +1083,7 @@ flowchart TB
     could hold its growth until then: a space made earlier and not named
     by the table at once would stay in the store when the boot ends
     without a commit, and nothing deletes one. That costs every such
-    root one of the store's 256 spaces from the program's first start,
+    root one of the store's 1,022 objects from the program's first start,
     whether the program ever commits it or not, and the first start
     0.2 ms of `sv`'s commit for one root, 1 ms for 32, with no wait for
     the drive. A start

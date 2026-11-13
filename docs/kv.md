@@ -499,8 +499,11 @@ flowchart LR
   pattern, and `by/<author>/<n>`, one `kv_commit`, then `cell_commit` of
   heap, store and photo together without `SYNC` and the event; then a
   reader lists `note/` in order and opens every photo. With
-  `tools/corrupt.sh super newer` between two boots, the last note and its
-  photo are gone together: the transaction held across three spaces.
+  `tools/corrupt.sh super newer both` between two boots, both copies of
+  the newer superblock broken, the next boot runs from the older one and
+  the last note and its photo are gone together: the transaction held
+  across three spaces; with `super newer` alone the newer's copy at the
+  device's end serves and nothing is lost.
 - **`tests/kvbench`**: the numbers of acceptance 5.
 
 ## 7) K2 and K3
@@ -524,8 +527,8 @@ flowchart LR
    transaction of the first boot's commit has the blocks the frontier
    moved through plus one.
 4. `tests/notes` on three boots: one, two, three notes in key order, every
-   photo opening and checking; after `tools/corrupt.sh super newer` the
-   next boot has one note and one photo fewer, both gone.
+   photo opening and checking; after `tools/corrupt.sh super newer
+   both` the next boot has one note and one photo fewer, both gone.
 5. docs/measurements/ has, from `tests/kvbench`, with machine, host page
    size and nesting: a `kv_put` and `kv_commit` of one 16-byte key and
    32-byte value into a store of 10,000 entries; the blocks of the

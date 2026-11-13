@@ -426,20 +426,23 @@ The design:
   copy-on-write fork of one, which content-addressed revisions give for
   nothing. Other spaces a child may open are capabilities granted at spawn.
 - Spaces live in `sv`'s own layout on a block device (a virtio-blk image
-  now, NVMe later): two superblocks, a table of spaces and of blocks with
-  the current and the parent revision of each, named by extent and SHA-256,
-  and 2 MiB extents. Read eagerly at first, mapped on demand later.
+  now, NVMe later), format version 3 ([docs/store.md](store.md)): a space
+  is an object, a hash tree of its pages shaped like a page table whose
+  top hash names its state; the table of objects and the index of their
+  ids are objects too, written twice, and free space is a bit a page. A
+  block is loaded at the first access to it and evicted when clean.
 - **Commit, not msync.** Persistence is explicit: `COMMIT(spaces)` on
   request, on quiesce, before hot reload. `sv` knows the dirty blocks by
   write protection: every mapping of a block is read-only at stage 2 until
   the cell's first write to it, one exit (`KVM_MEM_READONLY`; docs/m2.md
-  3), and closes again at the commit. `sv` writes a new revision for every
-  dirty block, then flips the superblock. Any set of spaces is a transaction: after a crash
+  3), and closes again at the commit. `sv` writes the pages of every
+  dirty block that changed and the nodes above them, then flips the
+  superblock. Any set of spaces is a transaction: after a crash
   all of it is there or none of it, never a torn block. Durable before the
   call returns with `SYNC`, at the next flush otherwise, with an event when
   it is. Copy-on-commit, like LMDB or ZFS: the block is the unit of
-  mapping and of dirt, and a revision is the block whole or a delta of
-  the 4 KiB pages that changed (docs/revisions.md).
+  mapping and of dirt, and a commit writes the 4 KiB pages that changed,
+  the block whole when most of it did (docs/revisions.md).
 - **Rules for persistent memory**: no pointer leaves the heap, no pointer
   into the volatile half, no function pointers; type ids for the runtime to
   resolve. In debug builds the commit scans dirty pages for aligned words
@@ -551,7 +554,7 @@ what follows them are not started.
       evicted when the pool is short: built, in `sv` alone, the oldest
       clean block loaded the first to go (sv/space.c, `unit_take`;
       docs/measurements/demand-loading.md). A block with writes not yet
-      committed leaves RAM too, to an extent no revision names, so that
+      committed leaves RAM too, to places no committed state reaches, so that
       RAM does not bound what a cell writes between commits. No cell
       has a share of the block pool then, and `SYS_DIRTY_SHARE` goes.
       `MAP` goes with this step, since a mapping is then address space
@@ -559,7 +562,8 @@ what follows them are not started.
       cell hands to another.
     - **Growth waits, for a bounded time.** An object grows when it
       needs more of the local store than it has: a store into a page it
-      never had, or a commit's revision beside its parent's. `sv` finds
+      never had, or a commit's pages beside those they replace, until
+      the flush that frees those. `sv` finds
       both at the cell's first write to a block in a transaction. It
       first evicts from the drive what no cell has open and another
       machine holds; when that frees nothing the cell ends with a
@@ -572,20 +576,22 @@ what follows them are not started.
     today, where a smaller one costs a stage-2 fault a page and saves
     RAM for objects that touch few pages of a block
     (docs/measurements/pool-small-block-zero.md); a small unit's
-    manifest, 18 KiB whatever the block holds, which bounds how many
+    level 1 node, 20 KiB whatever the block holds, which bounds how many
     small objects can be loaded at once; the order evictions go in,
     first in first out today, since `sv` sees no access bits; and
     `sv`'s walk of every window at every commit, which has to become a
     count of the open ones.
 
-    The store's format for all of this is version 3, planned in
-    [docs/store_plan.md](store_plan.md) and being built: `sv`'s store
-    ends at objects with one owner, an object is a hash tree shaped
-    like a page table whose top hash names its state, a small object
-    takes its pages of the drive and no extent, the store's own
-    records are written twice and there is no parent revision, and a
-    clone copies one pointer. Version 2 ([docs/store.md](store.md)) is
-    what runs until its step 2.
+    The store's format for all of this is version 3
+    ([docs/store.md](store.md)), planned in
+    [docs/store_plan.md](store_plan.md), whose steps 1 and 2 are built:
+    `sv`'s store ends at objects, an object is a hash tree shaped like
+    a page table whose top hash names its state, a small object takes
+    its pages of the drive and no extent, the store's own records are
+    written twice and there is no parent revision, and a clone copies
+    one pointer. Not built: an object's owner and its deletion, more
+    objects than the 1,022 the core holds in memory, and the key-value
+    store giving pages back.
 11. **Process mode** for the cell ABI (same binary runs as a host process with
     a trampoline instead of a doorbell) when CI or non-nesting Macs need it.
 12. **The source graph and boot by hash.** The app language's source as

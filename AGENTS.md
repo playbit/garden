@@ -72,9 +72,9 @@ lib/                  code built into more than one program: lib/sha256.c,
                       (docs/kv.md), into the cell runtime, the source
                       graph's lang and the Mac test lib/test/kv_test.c,
                       which the Makefile runs; lib/ostore.c, the store of
-                      format version 3 (lib/ostore.h), which sv is to keep
-                      its store with and does not link yet, into the Mac
-                      test lib/test/ostore_test.c
+                      format version 3 (lib/ostore.h, docs/store.md), into
+                      sv, which keeps its store with it (sv/store.c), and
+                      the Mac test lib/test/ostore_test.c
 Makefile              builds everything; nothing else builds Garden itself
 docs/                 maintained documentation and measurements
 tools/                scripts and procedures; tools/agent-code-review.md is how a
@@ -258,9 +258,10 @@ anywhere: no packages, no init system, no shell inside the image.
     `/garden` and `/proc` mount points, a static `/dev/console`; `sv` mounts
     devtmpfs on `/dev` for every other node, and proc on `/proc`, where
     it reads what memory the machine has left), creates the sparse store image
-    `_build/store.img` when it is missing (deleting it wipes the store; a
-    store from before K6 holds meta pages the runtime refuses with a
-    message, and goes the same way) and
+    `_build/store.img`, 16 GiB, when it is missing (deleting it wipes the
+    store; a store of format version 2, from before the store's step 2
+    of docs/store_plan.md, `sv` refuses with a message naming the
+    version, and it goes the same way) and
     builds `_build/vzrun.app`, the runner as an app bundle so that `garden
     boot` can launch it as the person would, with `_build/vzrun` a link to
     its binary. The first build downloads 160 MB and takes about
@@ -508,7 +509,12 @@ anywhere: no packages, no init system, no shell inside the image.
   store line shows), `tests/counter` (the heap's record counts the boots:
   1, then 2; two of them in one boot share the heap and count on; with
   `fork=1` before the images the second runs on a copy-on-write fork and
-  both print the same), `tests/uncommitted` (one increment committed, a
+  both print the same; every boot with `fork=`, this test's or another's,
+  forks a heap and a store for good, a space and its forks are at most
+  16 and nothing deletes a fork yet, so the sixteenth boot with `fork=`
+  of one image on one store image ends `sv` with a message, and
+  `incognito=1` forks on a clone the run throws away),
+  `tests/uncommitted` (one increment committed, a
   second not: the next boot is one ahead, not two), `tests/header` (29
   heap headers, each written into its own heap and a child spawned onto
   it: the nine that are a heap's, whole or part-written, are completed
@@ -545,9 +551,12 @@ anywhere: no packages, no init system, no shell inside the image.
   everything back and commits one more entry as three blocks),
   `tests/notes` (a note, its index entry and a photo space per boot in
   the cell's default store, committed with the heap in one transaction;
-  `tools/corrupt.sh super newer` between boots loses the last note and
-  its photo together; with `fork=0` the boot posts into forks of heap
-  and store and the next boot finds the count as it was),
+  `tools/corrupt.sh super newer` between boots breaks the newer
+  superblock's front copy, its copy at the end serves and nothing is
+  lost, and `super newer both` has the next boot run from the older
+  superblock, without the last note and its photo together; with
+  `fork=0` the boot posts into forks of heap and store and the next
+  boot finds the count as it was),
   `tests/kvbench` (the store's numbers of docs/kv.md 8, acceptance 5;
   each run adds about 150 blocks to the store image), `tests/kvt` (the
   default store's root as a tree, docs/kvt.md: 1,000 entries in two
@@ -559,7 +568,8 @@ anywhere: no packages, no init system, no shell inside the image.
   docs/kvts.md 5: two of them with `fork=1`, the second on forks of heap
   and store, say HELLO with their replica ids, the lower serves the
   higher's pull and then pulls back, and both print one root hash over
-  6 entries, more on every boot; with `peer=<cell>` the cell's boot
+  6 entries, more on every boot, fifteen boots on one store image
+  without `incognito=1` (`fork=` under `tests/counter`); with `peer=<cell>` the cell's boot
   capability is instead the Channel to another Garden through the peer
   port, and `garden link` joins two instances booted with it),
   `tests/kvsyncbench` (the sync's numbers of docs/kvts.md 7, acceptance
@@ -593,11 +603,22 @@ anywhere: no packages, no init system, no shell inside the image.
   notice), `tests/pages` (page revisions, docs/revisions.md 6: its
   default store used raw and grown to 32 blocks, one byte committed as
   one page, a byte in every block as 32, the same page committed a
-  thousand times and timed, ten pages one per commit with the fold from
-  the fourth on, a snapshot reading it all back; every later
-  boot checks the value before and commits one more, finding the
-  revision before the last after `tools/corrupt.sh page <extent> <slot>`
-  broke a page, and with `fork=0` leaving the originals as they were),
+  thousand times and timed, ten pages one per commit with the fold
+  once the block lies in eight runs, a snapshot reading it all back;
+  every later boot checks the value before and commits one more, after
+  `tools/corrupt.sh node` broke a copy of block 0's node too, the other
+  serving, and ends at its first access to block 0, the store naming
+  the page, after `tools/corrupt.sh page` broke page 7's; with
+  `fork=0` leaving the originals as they were),
+  `tests/objbench` (the object store's numbers, docs/store_plan.md
+  step 2: a commit of one page into an object of one page, of a full
+  block and of 1 GiB, 200 times each and timed, the bytes in `sv`'s
+  commit lines; then objects of one page created and committed 64 to a
+  commit until the store's records are full, 1,017 beside the heap and
+  the store; the next boot opens each by id in a scattered order and
+  times its first read, and `sv`'s open line says what opening the
+  store with them took; with `incognito=1`, or on an image of its own
+  for the second boot),
   `tests/pressure` (the pool under shadows, docs/revisions.md 3 and
   docs/snapshots.md 2: 122 blocks of a space loaded, then a byte stored
   in each of 204 others, fewer than a slot may hold uncommitted, whose
@@ -895,22 +916,28 @@ anywhere: no packages, no init system, no shell inside the image.
   its ring's header and is dropped, the others untouched. The compositor
   exits when its last client is gone, unless a gateway is there to load
   more (docs/m6.md 5).
-  `tools/corrupt.sh extent <n>`, `tools/corrupt.sh page <n> <slot>` and
-  `tools/corrupt.sh super <A|B|newer>` break a revision, one page of one
-  or a superblock copy of `_build/store.img` between boots, so that the
-  next boot has to recover: the counter then prints its previous value
-  again, from the parent revision or the older superblock (docs/m2.md 7,
-  acceptance 4 and 5). `tests/board` (a graph
+  `tools/corrupt.sh page <n>`, `tools/corrupt.sh node <n> [<m>]` and
+  `tools/corrupt.sh super <A|B|newer> [both]` break a data page, a
+  node's copy or both, or a superblock's front copy or both, of
+  `_build/store.img` or of the image `-f <image>` names, between boots;
+  `sv`'s commit line names where its first block went, `node at page
+  <n> and <m>, pages from <p>` (docs/store.md, "Reading"). After a
+  broken node copy or superblock copy the next boot reads the other
+  and the counter goes on; after a broken data page or both copies of
+  a node the next boot names what failed and the cell ends at its first
+  access to the block (docs/m2.md 7, acceptance 4 and 5).
+  `tests/board` (a graph
   of records in the heap and a 64 MiB photo space per post, committed
   together without `SYNC`; every boot posts one, waits for the event,
   opens every photo and refuses a READ-only commit; after a broken
-  superblock a post and its photo are gone together), `tests/bench` (the
-  M2 numbers of docs/m2.md 7, acceptance 9; each run adds 576 MiB of
-  revisions to the store image, which deleting `_build/store.img`
+  superblock copy the other serves and every post is there),
+  `tests/bench` (the M2 numbers of docs/m2.md 7, acceptance 9; each run
+  adds 576 MiB to the store image, which deleting `_build/store.img`
   wipes). `snapshot=<cell>` before the images commits that cell's RAM as
-  a space of 32 blocks when it exits and, on the next boot with the
-  flag, reads the previous run's back and says how many verify
-  (acceptance 10); nothing restores it.
+  a space of 32 blocks when it exits, unless a cell holds blocks of that
+  space, which `sv` then says, and, on the next boot with the flag,
+  reads the previous run's back and says how many verify (acceptance
+  10), or that a cell grew it and it is not read; nothing restores it.
 - **Measure:** `tests/hello` prints the synchronous and batched round-trip
   numbers. Record them per section 2.5, naming the Garden image as the host
   and the kernel's page size (4 KiB on the Mac; the Pi uses 16 KiB).
@@ -936,8 +963,7 @@ anywhere: no packages, no init system, no shell inside the image.
   free-space page, a page of the records or a data page broken, and a
   node in both its copies, whose blocks then fail by name; then the
   index grown and objects with dense nodes, each cut and broken, and
-  the limits and refusals; and compiles `lib/ostore.c` with `sv`'s
-  flags, which nothing links yet.
+  the limits and refusals; a core that fails it builds no `sv`.
 - **The app language:** `make` also builds `_build/lang` from `lang/`
   with the host clang and runs `lang/test.sh`, whose programs in
   `lang/test/`, texts and small source trees, and the examples in

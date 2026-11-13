@@ -2525,7 +2525,7 @@ static void cell_access(struct cell* c, const struct vm_exit* e) {
             }
             return;
         case SPACE_ACCESS_NO_UNIT:
-        case SPACE_ACCESS_NO_REVISION:
+        case SPACE_ACCESS_UNREADABLE:
         case SPACE_ACCESS_LIMIT:
             cell_out_flush(c);
             say(c, e->is_write ? "ended at a store to " : "ended at a load from ");

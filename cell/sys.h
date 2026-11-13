@@ -606,13 +606,17 @@
                                   /* loads nothing: a block is loaded at the   */
                                   /* first access through its window, and the  */
                                   /* cell ends there when the block pool has   */
-                                  /* no unit for it or no revision verifies. A */
-                                  /* SNAPSHOT map loads its blocks: SYS_E_FULL */
-                                  /* when the pool has no unit, SYS_E_IO when  */
-                                  /* a block's revisions fail their hash.      */
+                                  /* no unit for it or the block cannot be     */
+                                  /* read: a page fails its hash, or both      */
+                                  /* copies of a node do. A SNAPSHOT map loads */
+                                  /* its blocks: SYS_E_FULL when the pool has  */
+                                  /* no unit, SYS_E_IO when a block cannot be  */
+                                  /* read.                                     */
 #define SYS_OP_SPACE_GROW 14      /* a = handle (WRITE), b = blocks to add, at */
                                   /* least 1. result = the new block count, or */
-                                  /* SYS_E_FULL past SYS_SPACE_BLOCKS_MAX.     */
+                                  /* SYS_E_FULL past SYS_SPACE_BLOCKS_MAX or   */
+                                  /* without room in the store for the nodes a */
+                                  /* taller tree needs.                        */
 #define SYS_OP_COMMIT 15          /* a = IPA of an int64_t handles[count],     */
                                   /* b = count, 1..SYS_TX_SPACES_MAX; flags =  */
                                   /* SYS_COMMIT_SYNC or 0. Every dirty block of */
@@ -621,9 +625,10 @@
                                   /* current (unchanged when nothing was       */
                                   /* dirty); SYS_E_RIGHTS when a handle lacks  */
                                   /* WRITE, before anything is written;        */
-                                  /* SYS_E_FULL when the store lacks entries   */
-                                  /* or extents, likewise before. With SYNC    */
-                                  /* the transaction is on the drive when the  */
+                                  /* SYS_E_FULL when the store has no room for */
+                                  /* the transaction's pages and nodes,        */
+                                  /* likewise before. With SYNC the            */
+                                  /* transaction is on the drive when the      */
                                   /* doorbell returns; without, it is written  */
                                   /* and the flush begins within SYS_FLUSH_NS, */
                                   /* after a flush being written then, or as   */
@@ -914,8 +919,9 @@
                                /* and of the kind the op wants                 */
 #define SYS_E_UNSUPPORTED (-2) /* unknown op                                   */
 #define SYS_E_BOUNDS      (-3) /* an IPA range is not inside the cell's RAM    */
-#define SYS_E_IO          (-4) /* the host write failed, or a block's         */
-                               /* revisions both fail their hash               */
+#define SYS_E_IO          (-4) /* the host write failed, or a block cannot be  */
+                               /* read: a page fails its hash, or both copies  */
+                               /* of a node do                                 */
 #define SYS_E_FULL (-5)        /* no free slot, object, pool space, window or  */
                                /* queue room, the slot's share of the pool or  */
                                /* the table is spent, the host refused a new   */

@@ -82,32 +82,33 @@ is over boots. The entry has the method and the spread.
 | `memset` of 4 KiB and of 4.6 MiB, `tests/membench` | 31.0 to 32.0 ns, and 61.4 to 65.6 µs | 2026-11-12 | [memset-memcpy](memset-memcpy.md) |
 | `memcpy` of 4 KiB, on 16 bytes and off them, and of 4.6 MiB | 31.5 to 31.7 and 43.6 to 43.9 ns, and 74.5 to 82.6 µs | 2026-11-12 | [memset-memcpy](memset-memcpy.md) |
 | **The store** | | | |
-| `COMMIT` of 1 block with `SYNC` | 9.3 to 10.6 ms | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |
-| `COMMIT` of 1 block without, to its event | 8.6 to 9.8 ms | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |
-| `COMMIT` of 32 blocks with `SYNC` | 102 to 144 ms | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |
-| a flush's two `fsync`s, and its table hashed and written | 5.4 to 5.9 and 4.0 to 4.1 ms, 0.19 to 0.20 ms | 2026-11-12 | [store-plan-reads-and-flush](store-plan-reads-and-flush.md) |
+| `COMMIT` of 1 block with `SYNC` | 8.1 to 8.7 ms | 2026-11-13 | [store-v3](store-v3.md) |
+| `COMMIT` of 1 block without, to its event | 8.1 to 9.0 ms | 2026-11-13 | [store-v3](store-v3.md) |
+| `COMMIT` of 32 blocks written whole, with `SYNC` | 68.5 to 70.2 ms | 2026-11-13 | [store-v3](store-v3.md) |
+| a flush's two `fsync`s | 5.4 to 5.9 and 4.0 to 4.1 ms | 2026-11-12 | [store-plan-reads-and-flush](store-plan-reads-and-flush.md) |
+| a flush alone, the records changed, `tests/bench` | 8.6 to 9.1 ms | 2026-11-13 | [store-v3](store-v3.md) |
 | a read from the drive, the cache cold: 4 KiB, 32 KiB, 256 KiB, 2 MiB | 90 to 94 µs, 122 to 139, 175 to 250, 510 to 750 | 2026-11-12 | [store-plan-reads-and-flush](store-plan-reads-and-flush.md) |
-| a commit of one page, bytes written | 24,576 | 2026-11-09 | [k5-steps-2-4-page-revisions](k5-steps-2-4-page-revisions.md) |
-| a commit of one page of block 0, `tests/pages`'s thousand | 369 to 468 µs | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
-| a snapshot mapping of 1 block, block 0: copied, shared, from the drive | 55 to 58, 44 to 45, 768 to 778 µs | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
-| a snapshot mapping of 32 blocks: copied, shared, from the drive | 1.7 to 2.2 ms, 0.45 to 0.57, 24.2 to 25.9 | 2026-11-12 | [memslot-wait](memslot-wait.md) |
-| a block's first access through a live window, from the cell: read from the drive and verified, never written, loaded already through another window | 834 to 909 µs, 149 to 154, 127 to 133 | 2026-11-12 | [demand-loading](demand-loading.md) |
-| a cell's round trips beside a cell whose every access loads a block, mean | 292 to 311 µs | 2026-11-12 | [demand-loading](demand-loading.md) |
-| `REVISION` after a commit | 740 to 3,201 µs | 2026-11-09 | [k6-snapshots](k6-snapshots.md) |
+| a commit of one page, bytes written: into an object of one page, of a full block, of 1 GiB whose block is full | 12,288, 45,056, 102,400 | 2026-11-13 | [store-v3](store-v3.md) |
+| a commit of one page of block 0, `tests/pages`'s thousand | 293 to 315 µs | 2026-11-13 | [store-v3](store-v3.md) |
+| a snapshot mapping of 1 block, block 0: copied, shared, from the drive | 52 to 54, 41 to 56, 82 to 84 µs | 2026-11-13 | [store-v3](store-v3.md) |
+| a snapshot mapping of 32 blocks: copied, shared, from the drive | 1.46 to 1.62 ms, 0.31 to 0.33, 2.56 to 2.82 | 2026-11-13 | [store-v3](store-v3.md) |
+| a block's first access through a live window, from the cell: read from the drive and verified, never written, loaded already through another window | 179 to 195 µs, 144 to 150, 124 to 131 | 2026-11-13 | [store-v3](store-v3.md) |
+| a small object's first read, which loads it, 1,017 objects of one page in a scattered order; the store opened with every record in use | 143 µs; 15.6 to 17.9 ms | 2026-11-13 | [store-v3](store-v3.md) |
+| a cell's round trips beside a cell whose every access loads a block, mean | 91 to 95 µs | 2026-11-13 | [store-v3](store-v3.md) |
+| `REVISION` after a commit | 787 to 950 µs | 2026-11-13 | [store-v3](store-v3.md) |
 | fill 64 MiB, a Memory object, the cell's first touch | 39.0 to 42.1 ms | 2026-11-10 | [memory-object-blocks](memory-object-blocks.md) |
 | **The key-value store, the tree and the sync** | | | |
 | a small object in the block pool, of the host's memory: a heap of one block, a heap and a small table | 4 KiB, 20 KiB | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
 | a put in a transaction of 10,000, block 0's pages touched first; `kv_get` | 953 to 959 ns; 208 to 250 ns | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
-| a transaction of one put and `kv_commit`, in block 0 | 19.0 to 20.3 µs | 2026-11-13 | [whole-revision-zero-pages](whole-revision-zero-pages.md) |
+| a transaction of one put and `kv_commit`, in block 0 | 18.3 to 18.9 µs | 2026-11-13 | [store-v3](store-v3.md) |
 | `cell_space_open` and `cell_kv_open` of a store of 84 blocks | 1 ms | 2026-11-12 | [demand-loading](demand-loading.md) |
-| a transaction of one put and `kv_commit`, in block 0 | 24.7 to 25.7 µs | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
-| the first such transaction after a `cell_commit`, its pages faulted again and the shadow taken | 1.08 to 1.33 ms | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
+| the first such transaction after a `cell_commit`, its pages faulted again and the shadow taken | 0.63 to 0.95 ms | 2026-11-13 | [store-v3](store-v3.md) |
 | a put into the tree, in a transaction of 10,000 | 8.2 to 9.0 µs | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
-| a transaction of one put into the tree | 95 µs | 2026-11-09 | [k5-steps-2-4-page-revisions](k5-steps-2-4-page-revisions.md) |
+| a transaction of one put into the tree | 59 to 62 µs | 2026-11-13 | [store-v3](store-v3.md) |
 | a diff of two forks 10 and 1,000 entries apart | 20 and 52 µs | 2026-11-08 | [k2-step-4-numbers](k2-step-4-numbers.md) |
-| a pull over the boot Channel, 10 and 1,000 entries apart | 1.0 and 25.2 ms | 2026-11-08 | [k3-step-4-numbers](k3-step-4-numbers.md) |
-| the replicator's direct pull, 1,000 apart | 45.1 and 43.6 ms | 2026-11-09 | [k6-snapshots](k6-snapshots.md) |
-| a commit on one Garden to the program's notice on the other | 11.8 and 34.0 ms | 2026-11-09 | [k6-snapshots](k6-snapshots.md) |
+| a pull over the boot Channel, 10 and 1,000 entries apart | 0.88 to 1.21 and 19.6 to 23.9 ms | 2026-11-13 | [store-v3](store-v3.md) |
+| the replicator's direct pull, 1,000 apart | 25.5 to 47.3 ms | 2026-11-13 | [store-v3](store-v3.md) |
+| a commit on one Garden to the program's notice on the other | 38.3 ms | 2026-11-13 | [store-v3](store-v3.md) |
 | **The display and input** | | | |
 | the composite of 1,000 rects, budget 4 ms | 1.6 to 2.6 ms idle, 1.0 to 1.1 ms busy | 2026-11-07 | [m4-step-8-numbers](m4-step-8-numbers.md) |
 | `NODE_PUT`, per node | 1,584 ns idle, 1,078 busy | 2026-11-07 | [m4-step-8-numbers](m4-step-8-numbers.md) |
