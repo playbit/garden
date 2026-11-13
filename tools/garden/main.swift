@@ -81,8 +81,9 @@ func showConsole(_ instance: Instance, _ n: Int) {
 // sv's memory display, as the tests run) or background=1 (the window
 // without the keyboard); display=<W>x<H> sizes it; incognito=1 runs on a
 // clone of the store image that the run throws away; every other name=value
-// word is sv's, and the rest are the images; with none, the instance boots
-// a root of its boot space, current's or system=<root>'s.
+// word is sv's, but wgpu=null and pause=<seconds>, which are vzrun's, and
+// the rest are the images; with none, the instance boots a root of its
+// boot space, current's or system=<root>'s.
 func bootSpec(_ words: [String]) throws -> BootSpec {
     var spec = BootSpec()
     for a in words {

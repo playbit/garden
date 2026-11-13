@@ -16,9 +16,9 @@
 -- requestadapter, wgpu.adapter.requestdevice,
 -- wgpu.queue.onsubmittedworkdone and wgpu.buffer.mapasync, park the
 -- program's coroutine until their answer has come, and say whether it
--- was a success; the error the device reports of a call that returned at
--- once, Dawn's uncaptured error, is printed and counted in the
--- connection, and so is the device's loss.
+-- was a success. What the device says unasked, the error of a call that
+-- returned at once, Dawn's uncaptured error, and its loss, the program
+-- reads on a channel of the connection, g.events (Event).
 --
 -- The layouts are those of Dawn at chromium/7895, GPU_DAWN in cell/gpu.h,
 -- from the package's generated WireCmd_autogen.cpp: a command is its
@@ -36,13 +36,30 @@
 
 -- The connection to the gpu cell, which run makes: the boot channel's
 -- two handles, the two queues and where each stands (cell/gpu.h, "A
--- client and the gpu cell"), and the state of the wire. Counts of a
--- queue's bytes are ints that never wrap, cut to 32 bits in a note.
+-- client and the gpu cell"), the device's events, and the state of the
+-- wire. Counts of a queue's bytes are ints that never wrap, cut to 32
+-- bits in a note.
+--
+-- events is the program's: the device's errors and its loss, each an
+-- Event, in the order they came. The library sends one as it reads it
+-- from the gpu cell's frames, which it does inside the calls that wait
+-- and while it waits for room, and never waits for the program to take
+-- one: an Event that finds the channel full, EVENTS of them unread, is
+-- printed and not sent. So a program reads the channel with a select
+-- that has a default, after a call that waits, and waits for the loss
+-- itself with wgpu.device.lost: a recv when nothing is there waits for
+-- what nothing will send, which the runtime reports as a deadlock. What
+-- the library has read and the program has not when the block run was
+-- given returns is printed then. The library reads the gpu cell's frames
+-- only while it waits, for an answer or for room in its queue, so what
+-- the server says after the last such wait is never read.
 type Gpu = rec
   tx wchan Note,
   rx rchan Note,
   ours view byte,
   theirs view byte,
+  events rchan Event,
+  post wchan Event,
   ourhead int,
   ourtail int,
   theirhead int,
@@ -56,9 +73,10 @@ type Gpu = rec
   future u64,
   answered u64,
   status u32,
+  backend u32,
   lostfuture u64,
-  lost bool,
-  errors int,
+  lostdevice u32,
+  lostcame bool,
   chunkat int,
   chunktotal int,
   chunkfuture u64,
@@ -89,16 +107,44 @@ fn run body (fn ref Gpu) = {
   let ours = try map q.mine;
   let theirs = try map q.theirs;
   if ours.len != QUEUE || theirs.len != QUEUE then fail "queues of another size than GPU_QUEUE";
-  var g = Gpu { tx = tx, rx = rx, ours = ours, theirs = theirs, stream = q.stream };
+  let post, events = channel Event EVENTS;
+  var g = Gpu { tx = tx, rx = rx, ours = ours, theirs = theirs, events = events, post = post, stream = q.stream };
   frame g GPU_OPEN (encode Open { instance = INSTANCE }) "";
   while !g.opened { if g.gone != 0 then gone g; if !take g "" then idle g; };
   body g;
   flush g;
+  var more = true;
+  while more {
+    select { recv g.events e => { print "wgpu: unread: "; say e; }; default => { more = false; }; };
+  };
+};
+
+-- What a device says unasked, as g.events gives it: an Error, Dawn's
+-- uncaptured error, of a call that returned at once, of the kind of
+-- GPUErrorType that is ERROR_; or its loss, Lost, for the reason of
+-- GPUDeviceLostReason that is LOST_, which comes once. Each with Dawn's
+-- message.
+type Event = enum Error device Device, kind u32, message arr byte | Lost device Device, reason u32, message arr byte;
+
+-- How many Events g.events holds unread.
+const EVENTS int = 16;
+
+-- An Event as a line, the way this library prints one.
+fn say e Event = match e {
+  Error d k m => print "device " d.id " error, kind " k ": " m "\n";
+  Lost d r m => print "device " d.id " lost, reason " r ": " m "\n";
+};
+
+-- An Event to the program, if g.events has room for it, else printed.
+fn deliver g ref Gpu, e Event = select {
+  send g.post e => { };
+  default => { print "wgpu: g.events is full, so this is not on it: "; say e; };
 };
 
 -- InstanceRequestAdapterTransfer and WGPURequestAdapterOptionsTransfer:
--- the adapter of the Metal backend, no other option. None when Dawn has
--- none to give.
+-- the adapter of the Metal backend, no other option; vzrun's wgpu=null
+-- gives the Null backend's whatever is asked (docs/m7.md 6), which
+-- Adapter.backend says. None when Dawn has none to give.
 fn requestadapter g ref Gpu -> opt Adapter = {
   room g 72;
   let start = len;
@@ -108,21 +154,30 @@ fn requestadapter g ref Gpu -> opt Adapter = {
   put AdapterOptions { backend = BACKEND_METAL } 24;
   done start;
   if wait g future "" != STATUS_SUCCESS then return None;
-  Some Adapter { id };
+  Some Adapter { id, g.backend };
 };
 
 -- The objects, each named by the id this side gave it.
 
-type Adapter = rec id u32;
+-- An adapter, and the backend it is of, Dawn's WGPUAdapterInfo.backendType,
+-- which WebGPU's GPUAdapterInfo does not have: BACKEND_METAL, or
+-- BACKEND_NULL, which runs nothing and keeps no contents.
+type Adapter = rec id u32, backend u32;
+
 type Device = rec id u32;
 type Queue = rec id u32;
 type Buffer = rec id u32;
+type Texture = rec id u32;
+type TextureView = rec id u32;
 type ShaderModule = rec id u32;
 type ComputePipeline = rec id u32;
+type RenderPipeline = rec id u32;
 type BindGroupLayout = rec id u32;
+type PipelineLayout = rec id u32;
 type BindGroup = rec id u32;
 type CommandEncoder = rec id u32;
 type ComputePassEncoder = rec id u32;
+type RenderPassEncoder = rec id u32;
 type CommandBuffer = rec id u32;
 
 -- What the calls take: WebGPU's descriptors, as far as this library goes.
@@ -155,6 +210,137 @@ const BUFFER_INDIRECT u64 = 256;
 const MAP_READ u64 = 1;
 
 const MAP_WRITE u64 = 2;
+
+-- GPUExtent3D and GPUOrigin3D.
+type Extent3D = rec width u32, height u32, depthorarraylayers u32;
+
+type Origin3D = rec x u32, y u32, z u32;
+
+-- GPUTextureDescriptor: a 2D texture of size and format, for what usage
+-- says, the TEXTURE_ flags added together; one mip level, one sample.
+type TextureDescriptor = rec size Extent3D, format u32, usage u64;
+
+-- GPUTextureUsage.
+const TEXTURE_COPY_SRC u64 = 1;
+
+const TEXTURE_COPY_DST u64 = 2;
+const TEXTURE_TEXTURE_BINDING u64 = 4;
+const TEXTURE_STORAGE_BINDING u64 = 8;
+const TEXTURE_RENDER_ATTACHMENT u64 = 16;
+
+-- GPUTextureFormat: the one this library has drawn into so far.
+const FORMAT_RGBA8UNORM u32 = 22;
+
+-- GPUBindGroupLayoutEntry with a GPUBufferBindingLayout: binding holds a
+-- buffer of the GPUBufferBindingType buffer says, BINDING_, seen by the
+-- stages visibility says, the STAGE_ flags added together.
+type BindGroupLayoutEntry = rec binding u32, visibility u64, buffer u32;
+
+-- GPUBufferBindingType.
+const BINDING_UNIFORM u32 = 2;
+
+const BINDING_STORAGE u32 = 3;
+const BINDING_READ_ONLY_STORAGE u32 = 4;
+
+-- GPUShaderStage.
+const STAGE_VERTEX u64 = 1;
+
+const STAGE_FRAGMENT u64 = 2;
+const STAGE_COMPUTE u64 = 4;
+
+-- GPURenderPipelineDescriptor, what is not of variable size, which
+-- wgpu.device.createrenderpipeline takes beside it: the layout, the zero
+-- value for "auto", the one Dawn derives from the shaders; the modules of
+-- the vertex and the fragment stage; and the GPUPrimitiveTopology,
+-- TOPOLOGY_, the zero value for triangle-list. No depth, stencil or
+-- multisampling.
+type RenderPipelineDescriptor = rec
+  layout PipelineLayout,
+  vertex ShaderModule,
+  fragment ShaderModule,
+  topology u32;
+
+-- GPUVertexBufferLayout without its attributes, which follow it in the
+-- attributes wgpu.device.createrenderpipeline takes: attributecount of
+-- them for each buffer in turn. The step mode is STEP_, the zero value
+-- for vertex.
+type VertexBufferLayout = rec arraystride u64, stepmode u32, attributecount u32;
+
+-- GPUVertexAttribute, of the GPUVertexFormat that is VERTEX_.
+type VertexAttribute = rec format u32, offset u64, shaderlocation u32;
+
+-- GPUColorTargetState with no blending: a fragment stage's output at its
+-- location, written into a target of format through writemask, the
+-- COLOR_WRITE_ flags added together.
+type ColorTargetState = rec format u32, writemask u64;
+
+-- GPUPrimitiveTopology.
+const TOPOLOGY_TRIANGLE_LIST u32 = 4;
+
+-- GPUVertexStepMode.
+const STEP_VERTEX u32 = 1;
+
+const STEP_INSTANCE u32 = 2;
+
+-- GPUVertexFormat: the one this library has drawn with so far.
+const VERTEX_FLOAT32X2 u32 = 29;
+
+-- GPUColorWrite.ALL.
+const COLOR_WRITE_ALL u64 = 15;
+
+-- GPURenderPassColorAttachment: view, cleared to clearvalue first or
+-- loaded as it is, by the GPULoadOp that is LOAD_, and what is drawn
+-- kept or not, by the GPUStoreOp that is STORE_.
+type RenderPassColorAttachment = rec
+  view TextureView,
+  clearvalue Color,
+  loadop u32,
+  storeop u32;
+
+-- GPUColor.
+type Color = rec
+  r float,
+  g float,
+  b float,
+  a float;
+
+-- GPULoadOp and GPUStoreOp.
+const LOAD_LOAD u32 = 1;
+
+const LOAD_CLEAR u32 = 2;
+const STORE_STORE u32 = 1;
+const STORE_DISCARD u32 = 2;
+
+-- GPUTexelCopyTextureInfo: texture's mip level miplevel from origin, all
+-- of its aspects.
+type TexelCopyTextureInfo = rec texture Texture, miplevel u32, origin Origin3D;
+
+-- GPUTexelCopyBufferInfo: buffer from offset, bytesperrow a row and
+-- rowsperimage rows an image; 0 for either is WebGPU's undefined.
+type TexelCopyBufferInfo = rec
+  buffer Buffer,
+  offset u64,
+  bytesperrow u32,
+  rowsperimage u32;
+
+-- GPUErrorType: an Error's kind.
+const ERROR_VALIDATION u32 = 2;
+
+const ERROR_OUT_OF_MEMORY u32 = 3;
+const ERROR_INTERNAL u32 = 4;
+const ERROR_UNKNOWN u32 = 5;
+
+-- GPUDeviceLostReason, Dawn's: a Lost's reason.
+const LOST_UNKNOWN u32 = 1;
+
+const LOST_DESTROYED u32 = 2;
+const LOST_CALLBACK_CANCELLED u32 = 3;
+const LOST_FAILED_CREATION u32 = 4;
+
+-- Dawn's WGPUBackendType, an Adapter's backend.
+const BACKEND_NULL u32 = 1;
+
+const BACKEND_METAL u32 = 5;
 
 -- The rest of a buffer from an offset.
 const WHOLE_SIZE u64 = 0xFFFFFFFFFFFFFFFF;
@@ -386,9 +572,10 @@ fn answers g ref Gpu, p view byte, into view byte = {
 --   ReturnDeviceLostCallback, whose status is the reason; at 64 for
 --   ReturnAdapterRequestDeviceCallback and ReturnBufferMapAsyncCallback,
 --   which has the mapped range's length at 56 and its bytes after the
---   message's; at 72 for ReturnInstanceRequestAdapterCallback. The
---   adapter's and the device's limits and features after them are not
---   read.
+--   message's; at 72 for ReturnInstanceRequestAdapterCallback, whose
+--   has_info at 56 says that a WGPUAdapterInfoTransfer follows the
+--   message's bytes, with the backend type at its 72. The adapter's and
+--   the device's limits and features after them are not read.
 -- - ReturnDeviceUncapturedErrorCallback and ReturnDeviceLoggingCallback:
 --   the device at 12, the type at 20, the message at 24, its bytes at 40.
 --
@@ -396,7 +583,15 @@ fn answers g ref Gpu, p view byte, into view byte = {
 fn answer g ref Gpu, c view byte, into view byte = {
   let cmd = load u32 c 8;
   if cmd == CMD_CHUNKED then { chunk g c into; return; };
-  if cmd == RETURN_INSTANCE_REQUEST_ADAPTER then { answered g c 72 "requestadapter"; return; };
+  if cmd == RETURN_INSTANCE_REQUEST_ADAPTER then {
+    answered g c 72 "requestadapter";
+    g.backend = 0;
+    if load u32 c 56 == 0 then return;
+    let info = 72 + pad8 (message c 40 72).len;
+    if info + 96 > c.len then fail "an adapter's answer shorter than its info";
+    g.backend = load u32 c (info + 72);
+    return;
+  };
   if cmd == RETURN_ADAPTER_REQUEST_DEVICE then { answered g c 64 "requestdevice"; return; };
   if cmd == RETURN_QUEUE_WORK_DONE then { answered g c 56 "onsubmittedworkdone"; return; };
   if cmd == RETURN_BUFFER_MAP_ASYNC then {
@@ -407,18 +602,21 @@ fn answer g ref Gpu, c view byte, into view byte = {
     blit into 0 c data (int datalen);
     return;
   };
-  if cmd == RETURN_DEVICE_UNCAPTURED_ERROR && c.len >= 40 then {
-    g.errors = g.errors + 1;
-    print "wgpu: device error: " (message c 24 40) "\n";
+  if cmd == RETURN_DEVICE_UNCAPTURED_ERROR then {
+    if c.len < 40 then fail "an answer shorter than its kind";
+    deliver g Error { Device { load u32 c 12 }, load u32 c 20, copy message c 24 40 };
     return;
   };
-  if cmd == RETURN_DEVICE_LOGGING && c.len >= 40 then {
+  if cmd == RETURN_DEVICE_LOGGING then {
+    if c.len < 40 then fail "an answer shorter than its kind";
     print "wgpu: device: " (message c 24 40) "\n";
     return;
   };
-  if cmd == RETURN_DEVICE_LOST && c.len >= 56 then {
-    if load u64 c 24 == g.lostfuture then g.lost = true;
-    print "wgpu: device lost: " (message c 40 56) "\n";
+  if cmd == RETURN_DEVICE_LOST then {
+    if c.len < 56 then fail "an answer shorter than its kind";
+    if load u64 c 24 != g.lostfuture || g.lostcame then fail "a device's loss that no device here has to come";
+    g.lostcame = true;
+    deliver g Lost { Device { g.lostdevice }, load u32 c 32, copy message c 40 56 };
     return;
   };
 };
@@ -738,6 +936,189 @@ type Unregister = rec
   id u32,
   pad u32;
 
+-- WGPUTextureDescriptorTransfer, with no view formats after it.
+type TextureDesc = rec
+  next u32,
+  pad u32,
+  label Str,
+  usage u64,
+  dimension u32,
+  size Extent3D,
+  format u32,
+  miplevels u32,
+  samples u32,
+  pad2 u32,
+  viewformats u64;
+
+-- WGPUBindGroupLayoutDescriptorTransfer, the entries after it.
+type BindGroupLayoutDesc = rec
+  next u32,
+  pad u32,
+  label Str,
+  entries u64;
+
+-- WGPUBindGroupLayoutEntryTransfer: a buffer's binding, its
+-- WGPUBufferBindingLayoutTransfer from buffernext, then the sampler's,
+-- the texture's and the storage texture's, which a type of 0 says are
+-- not used, Dawn's BindingNotUsed; their view dimension is WebGPU's
+-- default all the same, as Dawn's own client writes it.
+type BindGroupLayoutEntryDesc = rec
+  next u32,
+  binding u32,
+  visibility u64,
+  arraysize u32,
+  pad u32,
+  buffernext u32,
+  buffertype u32,
+  dynamicoffset u32,
+  pad2 u32,
+  minbindingsize u64,
+  samplernext u32,
+  samplertype u32,
+  texturenext u32,
+  sampletype u32,
+  textureview u32,
+  multisampled u32,
+  storagenext u32,
+  access u32,
+  storageformat u32,
+  storageview u32;
+
+-- WGPUPipelineLayoutDescriptorTransfer, the bind group layouts' ids after
+-- it.
+type PipelineLayoutDesc = rec
+  next u32,
+  pad u32,
+  label Str,
+  layouts u64,
+  immediatesize u32,
+  pad2 u32;
+
+-- WGPURenderPipelineDescriptorTransfer. What follows it, in the order
+-- Dawn's serializer writes it: the vertex stage's entry point's name,
+-- its buffers' WGPUVertexBufferLayoutTransfers, each buffer's
+-- WGPUVertexAttributeTransfers, buffer after buffer, the fragment
+-- stage's RenderStage, its entry point's name and its targets'
+-- WGPUColorTargetStateTransfers.
+type RenderPipelineDesc = rec
+  next u32,
+  pad u32,
+  label Str,
+  layout u32,
+  pad2 u32,
+  vertex RenderStage,
+  primitive PrimitiveDesc,
+  hasdepthstencil u32,
+  multisample MultisampleDesc,
+  hasfragment u32;
+
+-- WGPUVertexStateTransfer and WGPUFragmentStateTransfer, which are the
+-- same: the module, its entry point's name, no constants, and how many
+-- buffers or targets.
+type RenderStage = rec
+  next u32,
+  module u32,
+  entry Str,
+  constants u64,
+  count u64;
+
+-- WGPUPrimitiveStateTransfer: the topology, the rest Dawn's defaults.
+type PrimitiveDesc = rec
+  next u32,
+  topology u32,
+  stripindexformat u32,
+  frontface u32,
+  cullmode u32,
+  unclippeddepth u32;
+
+-- WGPUMultisampleStateTransfer: one sample, every bit of the mask.
+type MultisampleDesc = rec
+  next u32,
+  count u32,
+  mask u32,
+  alphatocoverage u32;
+
+-- WGPUVertexBufferLayoutTransfer.
+type VertexBufferDesc = rec
+  next u32,
+  stepmode u32,
+  arraystride u64,
+  attributes u64;
+
+-- WGPUVertexAttributeTransfer.
+type VertexAttributeDesc = rec
+  next u32,
+  format u32,
+  offset u64,
+  shaderlocation u32,
+  pad u32;
+
+-- WGPUColorTargetStateTransfer, with no blend after it.
+type ColorTargetDesc = rec
+  next u32,
+  format u32,
+  hasblend u32,
+  pad u32,
+  writemask u64;
+
+-- WGPURenderPassDescriptorTransfer, the color attachments after it: no
+-- depth or stencil, no occlusion query, no timestamps.
+type RenderPassDesc = rec
+  next u32,
+  pad u32,
+  label Str,
+  colors u64,
+  hasdepthstencil u32,
+  occlusionqueryset u32,
+  hastimestampwrites u32,
+  pad2 u32;
+
+-- WGPURenderPassColorAttachmentTransfer, with no resolve target.
+type ColorAttachmentDesc = rec
+  next u32,
+  view u32,
+  depthslice u32,
+  resolvetarget u32,
+  loadop u32,
+  storeop u32,
+  clearvalue Color;
+
+-- RenderPassEncoderSetVertexBufferTransfer.
+type SetVertexBuffer = rec
+  size u64,
+  cmd u32,
+  self u32,
+  slot u32,
+  buffer u32,
+  offset u64,
+  buffersize u64;
+
+-- RenderPassEncoderDrawTransfer.
+type Draw = rec
+  size u64,
+  cmd u32,
+  self u32,
+  vertexcount u32,
+  instancecount u32,
+  firstvertex u32,
+  firstinstance u32;
+
+-- WGPUTexelCopyTextureInfoTransfer.
+type CopyTextureDesc = rec
+  texture u32,
+  miplevel u32,
+  origin Origin3D,
+  aspect u32;
+
+-- WGPUTexelCopyBufferInfoTransfer: its WGPUTexelCopyBufferLayoutTransfer,
+-- then the buffer.
+type CopyBufferDesc = rec
+  offset u64,
+  bytesperrow u32,
+  rowsperimage u32,
+  buffer u32,
+  pad u32;
+
 -- The commands' numbers, WireCmd, counted from ChunkedCommand at 0.
 const CMD_CHUNKED u32 = 0;
 
@@ -745,7 +1126,9 @@ const CMD_ADAPTER_REQUEST_DEVICE u32 = 1;
 const CMD_BUFFER_MAP_ASYNC u32 = 6;
 const CMD_BUFFER_UNMAP u32 = 8;
 const CMD_COMMAND_ENCODER_BEGIN_COMPUTE_PASS u32 = 11;
+const CMD_COMMAND_ENCODER_BEGIN_RENDER_PASS u32 = 12;
 const CMD_COMMAND_ENCODER_COPY_BUFFER_TO_BUFFER u32 = 14;
+const CMD_COMMAND_ENCODER_COPY_TEXTURE_TO_BUFFER u32 = 16;
 const CMD_COMMAND_ENCODER_FINISH u32 = 18;
 const CMD_COMPUTE_PASS_ENCODER_DISPATCH_WORKGROUPS u32 = 27;
 const CMD_COMPUTE_PASS_ENCODER_END u32 = 29;
@@ -753,15 +1136,26 @@ const CMD_COMPUTE_PASS_ENCODER_SET_BIND_GROUP u32 = 33;
 const CMD_COMPUTE_PASS_ENCODER_SET_PIPELINE u32 = 36;
 const CMD_COMPUTE_PIPELINE_GET_BIND_GROUP_LAYOUT u32 = 39;
 const CMD_DEVICE_CREATE_BIND_GROUP u32 = 41;
+const CMD_DEVICE_CREATE_BIND_GROUP_LAYOUT u32 = 42;
 const CMD_DEVICE_CREATE_BUFFER u32 = 43;
 const CMD_DEVICE_CREATE_COMMAND_ENCODER u32 = 44;
 const CMD_DEVICE_CREATE_COMPUTE_PIPELINE u32 = 45;
+const CMD_DEVICE_CREATE_PIPELINE_LAYOUT u32 = 52;
+const CMD_DEVICE_CREATE_RENDER_PIPELINE u32 = 55;
 const CMD_DEVICE_CREATE_SHADER_MODULE u32 = 59;
+const CMD_DEVICE_CREATE_TEXTURE u32 = 60;
+const CMD_DEVICE_DESTROY u32 = 61;
 const CMD_DEVICE_GET_QUEUE u32 = 63;
 const CMD_INSTANCE_REQUEST_ADAPTER u32 = 75;
 const CMD_QUEUE_ON_SUBMITTED_WORK_DONE u32 = 81;
 const CMD_QUEUE_SUBMIT u32 = 83;
 const CMD_QUEUE_WRITE_BUFFER u32 = 84;
+const CMD_RENDER_PASS_ENCODER_DRAW u32 = 105;
+const CMD_RENDER_PASS_ENCODER_END u32 = 109;
+const CMD_RENDER_PASS_ENCODER_SET_BIND_GROUP u32 = 118;
+const CMD_RENDER_PASS_ENCODER_SET_PIPELINE u32 = 123;
+const CMD_RENDER_PASS_ENCODER_SET_VERTEX_BUFFER u32 = 127;
+const CMD_TEXTURE_CREATE_VIEW u32 = 146;
 const CMD_UNREGISTER_OBJECT u32 = 152;
 
 -- The return commands' numbers, the same count.
@@ -784,13 +1178,21 @@ const OBJ_COMMAND_BUFFER u32 = 4;
 const OBJ_COMMAND_ENCODER u32 = 5;
 const OBJ_COMPUTE_PIPELINE u32 = 6;
 const OBJ_DEVICE u32 = 7;
+const OBJ_PIPELINE_LAYOUT u32 = 10;
 const OBJ_QUEUE u32 = 12;
+const OBJ_RENDER_PIPELINE u32 = 14;
 const OBJ_SHADER_MODULE u32 = 17;
+const OBJ_TEXTURE u32 = 20;
+const OBJ_TEXTURE_VIEW u32 = 21;
 const OBJ_COMPUTE_PASS_ENCODER u32 = 22;
+const OBJ_RENDER_PASS_ENCODER u32 = 24;
 
--- webgpu.h's values: the backend, the WGSL source's sType, and the
--- success every status has as 1.
-const BACKEND_METAL u32 = 5;
-
+-- webgpu.h's values: the WGSL source's sType, and the success every
+-- status has as 1.
 const STYPE_SHADER_SOURCE_WGSL u32 = 2;
+
+const DIMENSION_2D u32 = 2;
+const VIEW_2D u32 = 2;
+const ASPECT_ALL u32 = 1;
+const UNDEFINED u32 = 0xFFFFFFFF;
 const STATUS_SUCCESS u32 = 1;

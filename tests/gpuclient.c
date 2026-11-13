@@ -6,8 +6,8 @@
  * number, opens the stream and asks Dawn's wire server in vzrun for an
  * adapter, with the bytes Dawn's own wire client sends for that (recorded
  * with vzrun's dawntrace=, docs/m7.md decision 21): the answer has to say
- * success. Until the wgpu library exists, those 72 bytes are all the
- * WebGPU there is in a cell.
+ * success. Those 72 bytes are all the WebGPU this cell speaks: the
+ * library, src/wgpu.g, is for programs in the language (docs/m7.md 5).
  *
  * What it does next goes by its stream number, so that three of them show
  * the three ends a stream has:

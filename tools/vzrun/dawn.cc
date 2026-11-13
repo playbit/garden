@@ -1,11 +1,12 @@
 // tools/vzrun/dawn.cc: Dawn inside vzrun (docs/m7.md 2): the native
 // instance on Metal, or on Dawn's Null backend, a wire server over it, and a
-// self-test that drives the server the way a cell will: through bytes.
-// Dawn's own wire client stands in for the client that is not written yet,
-// in this process, with a buffer each way in place of the GPU ring. The
-// bytes that cross are counted and, when asked, written to a file: they are
-// what a client of our own has to produce for the same job, and the
-// reference it is checked against (docs/m7.md decision 21).
+// self-test that drives the server through bytes with Dawn's own wire
+// client, in this process, with a buffer each way in place of the GPU ring:
+// frames drawn on a surface, which the client of our own, the app
+// language's wgpu (src/wgpu.g), does not do yet. The bytes that cross are
+// counted and, when asked, written to a file: they are what it has to
+// produce for the same job, and the reference it will be checked against
+// (docs/m7.md decision 21).
 //
 // And the streams of the GPU ring (docs/m7.md 6), at the end: a wire server
 // each over one native instance, fed by tools/vzrun/gpuring.c, which owns
@@ -119,7 +120,11 @@ void                 selftest_hand_drawable();
 bool                 selftest_surface_done();
 }  // namespace
 
-int garden_dawn_selftest(int null_backend, const char* trace_path, void* layer) {
+int garden_dawn_selftest(const char* trace_path, void* layer) {
+    if (layer == nullptr) {
+        fprintf(stderr, "vzrun: dawn: the self-test has no layer to draw on\n");
+        return 1;
+    }
     auto t_all = std::chrono::steady_clock::now();
     const DawnProcTable& native = dawn::native::GetProcs();
 
@@ -127,7 +132,7 @@ int garden_dawn_selftest(int null_backend, const char* trace_path, void* layer) 
     auto t0 = std::chrono::steady_clock::now();
     auto instance = std::make_unique<dawn::native::Instance>();
     WGPURequestAdapterOptions options = WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
-    options.backendType = null_backend ? WGPUBackendType_Null : WGPUBackendType_Metal;
+    options.backendType = WGPUBackendType_Metal;
     std::vector<dawn::native::Adapter> adapters = instance->EnumerateAdapters(&options);
     if (adapters.empty()) {
         fprintf(stderr, "vzrun: dawn: no adapter\n");
@@ -161,9 +166,9 @@ int garden_dawn_selftest(int null_backend, const char* trace_path, void* layer) 
     dawn::wire::WireClientDescriptor clientDesc = {};
     clientDesc.serializer = toServer.get();
     auto client = std::make_unique<dawn::wire::WireClient>(clientDesc);
-    WGPUSurface surface = layer != nullptr ? surface_of_layer(instance->Get(), layer) : nullptr;
+    WGPUSurface surface = surface_of_layer(instance->Get(), layer);
     dawn::wire::WireServerDescriptor serverDesc = {};
-    serverDesc.procs = surface != nullptr ? selftest_surface(layer, surface) : &native;
+    serverDesc.procs = selftest_surface(layer, surface);
     serverDesc.serializer = toClient.get();
     serverDesc.useSpontaneousCallbacks = false;
     auto server = std::make_unique<dawn::wire::WireServer>(serverDesc);
@@ -174,15 +179,13 @@ int garden_dawn_selftest(int null_backend, const char* trace_path, void* layer) 
         Pipe*                   toServer;
         Pipe*                   toClient;
         dawn::native::Instance* instance;
-        bool                    surface;
-    } wires = {toServer.get(), toClient.get(), instance.get(), surface != nullptr};
-    // One turn of both sides: the client's bytes to the server, the
-    // server's events, its bytes to the client. 0 when a side refused.
+    } wires = {toServer.get(), toClient.get(), instance.get()};
+    // One turn of both sides: a drawable handed over, the client's bytes to
+    // the server, the server's events, its bytes to the client. 0 when a
+    // side refused.
     auto pump = [](void* ctx) -> int {
         Pump* w = static_cast<Pump*>(ctx);
-        if (w->surface) {
-            selftest_hand_drawable();
-        }
+        selftest_hand_drawable();
         if (!w->toServer->Flush()) {
             fprintf(stderr, "vzrun: dawn: the server refused the client's commands\n");
             return 0;
@@ -195,18 +198,13 @@ int garden_dawn_selftest(int null_backend, const char* trace_path, void* layer) 
         return 1;
     };
 
-    // The one object both sides agree on before any command; with a layer,
-    // the surface is a second: the client reserves a handle for it, saying
-    // what it can be configured with, and the server is given the real one.
+    // The one object both sides agree on before any command, and the
+    // surface a second: the client reserves a handle for it, saying what it
+    // can be configured with, and the server is given the real one.
     auto reserved = client->ReserveInstance();
     int  ok = 0;
     if (!server->InjectInstance(instance->Get(), reserved.handle)) {
         fprintf(stderr, "vzrun: dawn: cannot inject the instance\n");
-    } else if (layer == nullptr) {
-        ok = garden_dawn_client_test(reserved.instance, pump, &wires, null_backend);
-        if (!pump(&wires)) {
-            ok = 0;
-        }
     } else {
         WGPUTextureFormat      format = WGPUTextureFormat_BGRA8Unorm;
         WGPUPresentMode        mode = WGPUPresentMode_Fifo;
@@ -244,10 +242,10 @@ int garden_dawn_selftest(int null_backend, const char* trace_path, void* layer) 
     server.reset();
     client->Disconnect();
     client.reset();
+    if (!selftest_surface_done()) {
+        ok = 0;
+    }
     if (surface != nullptr) {
-        if (!selftest_surface_done()) {
-            ok = 0;
-        }
         native.surfaceRelease(surface);
     }
     if (trace != nullptr && (fclose(trace) != 0 || toServer->traceFailed)) {
@@ -519,6 +517,21 @@ void drop(Stream* s) {
 // made asynchronously, waits for the look as before.
 garden_gpu_done gDone = nullptr;
 
+// wgpu=null (garden_gpu_null): every adapter a server asks for is the Null
+// backend's. The client's options are kept but for the backend.
+bool gNull = false;
+
+WGPUFuture request_adapter(WGPUInstance instance,
+                           WGPURequestAdapterOptions const* options,
+                           WGPURequestAdapterCallbackInfo info) {
+    WGPURequestAdapterOptions null = WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
+    if (options != nullptr) {
+        null = *options;
+    }
+    null.backendType = WGPUBackendType_Null;
+    return dawn::native::GetProcs().instanceRequestAdapter(instance, &null, info);
+}
+
 void work_done(WGPUQueueWorkDoneStatus, WGPUStringView, void*, void*) {
     garden_gpu_done done = __atomic_load_n(&gDone, __ATOMIC_SEQ_CST);
     if (done != nullptr) { // null in the self-test, which has no ring
@@ -548,10 +561,14 @@ WGPUFuture queue_work_done(WGPUQueue queue, WGPUQueueWorkDoneCallbackInfo info) 
 
 namespace {
 
-// Dawn native's calls for the streams' servers: the surface's four, and
-// the two after which work is done (above).
+// Dawn native's calls for the streams' servers: the surface's four, the
+// two after which work is done, and with wgpu=null the adapter's request
+// (above).
 void use_server_calls() {
     gProcs = dawn::native::GetProcs();
+    if (gNull) {
+        gProcs.instanceRequestAdapter = request_adapter;
+    }
     gProcs.surfaceGetCurrentTexture = surface_texture;
     gProcs.surfacePresent = surface_present;
     gProcs.surfaceConfigure = surface_configure;
@@ -666,7 +683,8 @@ int garden_gpu_open(uint32_t stream,
         gInstance = instance.release();
         gStreams = new Stream[GPU_STREAMS_MAX];
         use_server_calls();
-        fprintf(stderr, "vzrun: gpu: Dawn's instance in %.1f ms\n", ms_since(t0));
+        fprintf(stderr, "vzrun: gpu: Dawn's instance in %.1f ms%s\n", ms_since(t0),
+                gNull ? ", every adapter of it the Null backend's (wgpu=null)" : "");
     }
     Stream* s = stream_at(stream);
     if (s == nullptr) {
@@ -711,6 +729,10 @@ int garden_gpu_open(uint32_t stream,
         gShown(1);
     }
     return 0;
+}
+
+void garden_gpu_null(void) {
+    gNull = true;
 }
 
 uint32_t garden_gpu_surface_stream(void) {

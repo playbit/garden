@@ -373,12 +373,13 @@ struct BootResult {
 }
 
 // What garden boot starts (docs/m6.md 7): the images as cells in order,
-// sv's name=value options, and the window: in the foreground by default,
+// the name=value options, sv's but for the two vzrun's that boot sends to
+// vzrun, and the window: in the foreground by default,
 // shown without the keyboard with background, none with offscreen, where
 // sv runs the memory display as the headless tests do.
 struct BootSpec {
     var images: [String] = [] // paths, relative to the repository or absolute inside it; none boots the boot space
-    var options: [String] = [] // sv's name=value words
+    var options: [String] = [] // sv's name=value words, and vzrun's wgpu=null and pause=<seconds>
     var size: String? = nil // the display's <W>x<H>; vzrun's 1280x800 without
     var offscreen = false
     var background = false
@@ -387,8 +388,8 @@ struct BootSpec {
 }
 
 // run.sh's job without the build: sv's options before the --, the images
-// after it as paths on the share, display=, background= and incognito= as
-// vzrun's own.
+// after it as paths on the share, display=, background=, incognito=,
+// gpu=1, wgpu=null and pause= as vzrun's own.
 // vzrun is launched through LaunchServices, by open, as the person would
 // launch it: since macOS 14 a process may not take the front unless the
 // user launched it or the application in front yields, and open counts as
@@ -410,7 +411,21 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     }
     var options = ""
     var gpu = false // gpu=<cell> is sv's and asks vzrun for the GPU port and the ring's device (docs/m7.md 3)
+    // vzrun's words, which sv never sees: wgpu=null, every stream on a
+    // WebGPU that runs nothing (docs/m7.md 6), and pause=<seconds>, the VM
+    // paused that long three seconds after vzrun starts (docs/time.md 7),
+    // which a boot slow to answer has inside its wait for the gateway. Each
+    // once: vzrun lets the last of two win, and repeats enough take its
+    // line past its cap, which it refuses before it writes the pid file
+    // this waits for.
+    var vzrunWords: [String] = []
     for a in spec.options {
+        if a == "wgpu=null" || a.hasPrefix("pause=") {
+            let key = a.hasPrefix("pause=") ? "pause=" : a
+            if vzrunWords.contains(where: { $0.hasPrefix(key) }) { throw Failure("\(a): \(key) given twice") }
+            vzrunWords.append(a)
+            continue
+        }
         if a.hasPrefix("gpu=") { gpu = true }
         if a.hasPrefix("frames=") {
             try? FileManager.default.createDirectory(atPath: "_build/frames", withIntermediateDirectories: true)
@@ -464,6 +479,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     // devices are the same across a restart. Init refuses a role without its port.
     argv.append("peer=" + instance.peerSocketPath)
     if gpu { argv.append("gpu=1") }
+    argv += vzrunWords
     try? FileManager.default.removeItem(atPath: instance.pidPath)
     try? FileManager.default.removeItem(atPath: instance.consolePath)
     let start = DispatchTime.now().uptimeNanoseconds

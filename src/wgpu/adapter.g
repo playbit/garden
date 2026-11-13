@@ -2,9 +2,12 @@
 
 -- AdapterRequestDeviceTransfer and WGPUDeviceDescriptorTransfer: a
 -- device with no feature and the default limits. None when Dawn makes
--- none. The device's loss, if it comes, is printed and set in the
--- connection (wgpu, answer).
+-- none, once that device's loss, LOST_FAILED_CREATION, has come too,
+-- which Dawn's server sends with the answer. Its errors and its loss
+-- come on g.events (wgpu.Gpu). A connection has one device at a time:
+-- another may be asked for once the loss of the one before has come.
 fn requestdevice g ref Gpu, adapter Adapter -> opt Device = {
+  if g.lostdevice != 0 && !g.lostcame then fail "requestdevice: a second device while the first is not lost";
   room g 112;
   let start = len;
   let future = newfuture g;
@@ -14,8 +17,11 @@ fn requestdevice g ref Gpu, adapter Adapter -> opt Device = {
   put DeviceDescriptor { label = nolabel (), queue = Labelled { label = nolabel () } } 64;
   done start;
   g.lostfuture = lost;
-  if wait g future "" != STATUS_SUCCESS then return None;
-  Some Device { id };
+  g.lostdevice = id;
+  g.lostcame = false;
+  if wait g future "" == STATUS_SUCCESS then return Some Device { id };
+  while !g.lostcame { if g.gone != 0 then gone g; if !take g "" then idle g; };
+  None;
 };
 
 fn release g ref Gpu, adapter Adapter = unregister g OBJ_ADAPTER adapter.id;

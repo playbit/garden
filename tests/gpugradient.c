@@ -6,9 +6,9 @@
  *   ./run.sh display=1 gpu=0 _build/apps/gpu.bin _build/tests/gpugradient.bin
  * Without display= there is no surface, and it says so.
  *
- * There is no WebGPU library in a cell yet (docs/m7.md 5). What this cell
- * sends is what Dawn's own wire client sent for the same job in vzrun's
- * self-test, recorded with
+ * The WebGPU library, src/wgpu.g, has no calls of a surface yet
+ * (docs/m7.md 5). What this cell sends is what Dawn's own wire client
+ * sent for the same job in vzrun's self-test, recorded with
  *   vzrun ... dawntest=surface dawntrace=<file>
  * at chromium/7895 (docs/m7.md decision 21; tools/vzrun/dawn_selftest.cc
  * has the job, with the shader's source): the adapter's request, the
@@ -17,7 +17,8 @@
  * the frame's number, which is the shader's uniform; the generation of the
  * five handles a frame makes and releases, each one more than the frame
  * before; and the future of the submit's work-done answer. So it can draw
- * this and nothing else, and it goes when the library can draw it.
+ * this and nothing else, and it goes when the library can draw on the
+ * surface.
  *
  * Each frame: a GPU_VSYNC, and when the tick's answer says that a
  * drawable is there (GPU_VSYNC_DRAWABLE), the frame's commands in one

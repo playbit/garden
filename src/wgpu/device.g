@@ -73,4 +73,89 @@ fn createcommandencoder g ref Gpu, device Device -> CommandEncoder = {
   CommandEncoder { id };
 };
 
+-- DeviceCreateTextureTransfer and WGPUTextureDescriptorTransfer.
+fn createtexture g ref Gpu, device Device, desc TextureDescriptor -> Texture = {
+  room g 96;
+  let start = len;
+  let id = newid g OBJ_TEXTURE;
+  put Make { cmd = CMD_DEVICE_CREATE_TEXTURE, self = device.id, result = Handle { id, 0 } } 24;
+  put TextureDesc { label = nolabel (), usage = desc.usage, dimension = DIMENSION_2D, size = desc.size, format = desc.format, miplevels = 1, samples = 1 } 72;
+  done start;
+  Texture { id };
+};
+
+-- DeviceCreateBindGroupLayoutTransfer, WGPUBindGroupLayoutDescriptorTransfer
+-- and a WGPUBindGroupLayoutEntryTransfer per entry.
+fn createbindgrouplayout g ref Gpu, device Device, entries view BindGroupLayoutEntry -> BindGroupLayout = {
+  room g (56 + 88 * entries.len);
+  let start = len;
+  let id = newid g OBJ_BIND_GROUP_LAYOUT;
+  put Make { cmd = CMD_DEVICE_CREATE_BIND_GROUP_LAYOUT, self = device.id, result = Handle { id, 0 } } 24;
+  put BindGroupLayoutDesc { label = nolabel (), entries = u64 entries.len } 32;
+  for e in entries {
+    put BindGroupLayoutEntryDesc { binding = e.binding, visibility = e.visibility, buffertype = e.buffer, textureview = VIEW_2D, storageview = VIEW_2D } 88;
+  };
+  done start;
+  BindGroupLayout { id };
+};
+
+-- DeviceCreatePipelineLayoutTransfer, WGPUPipelineLayoutDescriptorTransfer
+-- and the bind group layouts' ids, group 0 first.
+fn createpipelinelayout g ref Gpu, device Device, layouts view BindGroupLayout -> PipelineLayout = {
+  room g (64 + pad8 (4 * layouts.len));
+  let start = len;
+  let id = newid g OBJ_PIPELINE_LAYOUT;
+  put Make { cmd = CMD_DEVICE_CREATE_PIPELINE_LAYOUT, self = device.id, result = Handle { id, 0 } } 24;
+  put PipelineLayoutDesc { label = nolabel (), layouts = u64 layouts.len } 40;
+  for i in 0..layouts.len { store batch[0..FRAME_MAX] (len + 4 * i) layouts[i].id; };
+  for i in len + 4 * layouts.len..len + pad8 (4 * layouts.len) { batch[i] = 0; };
+  len = len + pad8 (4 * layouts.len);
+  done start;
+  PipelineLayout { id };
+};
+
+-- DeviceCreateRenderPipelineTransfer, WGPURenderPipelineDescriptorTransfer
+-- and what follows it: the pipeline of desc that draws with desc.vertex's
+-- entry point vertexentry, whose inputs are buffers, each with the next
+-- attributecount of attributes, and desc.fragment's fragmententry, whose
+-- outputs go to targets, one a location.
+fn createrenderpipeline g ref Gpu, device Device, desc RenderPipelineDescriptor, vertexentry view byte, buffers view VertexBufferLayout, attributes view VertexAttribute, fragmententry view byte, targets view ColorTargetState -> RenderPipeline = {
+  var n = 0;
+  for b in buffers { n = n + int b.attributecount; };
+  if n != attributes.len then fail "createrenderpipeline: buffers whose attributes are not the attributes given";
+  room g (184 + pad8 vertexentry.len + 24 * buffers.len + 24 * attributes.len + pad8 fragmententry.len + 24 * targets.len);
+  let start = len;
+  let id = newid g OBJ_RENDER_PIPELINE;
+  put Make { cmd = CMD_DEVICE_CREATE_RENDER_PIPELINE, self = device.id, result = Handle { id, 0 } } 24;
+  put RenderPipelineDesc { label = nolabel (), layout = desc.layout.id, vertex = RenderStage { module = desc.vertex.id, entry = Str { 1, u64 vertexentry.len }, count = u64 buffers.len }, primitive = PrimitiveDesc { topology = desc.topology }, multisample = MultisampleDesc { count = 1, mask = UNDEFINED }, hasfragment = 1 } 120;
+  text vertexentry;
+  for b in buffers {
+    put VertexBufferDesc { stepmode = b.stepmode, arraystride = b.arraystride, attributes = u64 b.attributecount } 24;
+  };
+  for a in attributes {
+    put VertexAttributeDesc { format = a.format, offset = a.offset, shaderlocation = a.shaderlocation } 24;
+  };
+  put RenderStage { module = desc.fragment.id, entry = Str { 1, u64 fragmententry.len }, count = u64 targets.len } 40;
+  text fragmententry;
+  for t in targets { put ColorTargetDesc { format = t.format, writemask = t.writemask } 24; };
+  done start;
+  RenderPipeline { id };
+};
+
+-- DeviceDestroyTransfer: the device and what was made of it are gone at
+-- once. Its loss follows, LOST_DESTROYED, on g.events.
+fn destroy g ref Gpu, device Device = {
+  room g 16;
+  put Head { 16, CMD_DEVICE_DESTROY, device.id } 16;
+};
+
+-- GPUDevice.lost: returns once the device is lost, which it may already
+-- be. The loss is the Lost on g.events, with its reason and Dawn's
+-- message.
+fn lost g ref Gpu, device Device = {
+  if device.id != g.lostdevice then fail "lost: a device other than the connection's";
+  flush g;
+  while !g.lostcame { if g.gone != 0 then gone g; if !take g "" then idle g; };
+};
+
 fn release g ref Gpu, device Device = unregister g OBJ_DEVICE device.id;

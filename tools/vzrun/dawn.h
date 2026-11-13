@@ -107,6 +107,12 @@ int garden_gpu_wire(uint32_t stream, const void* bytes, uint32_t size);
 // GPU_CLOSE: the stream's server and every object it held go. Nothing for
 // a stream that is not open.
 void garden_gpu_close(uint32_t stream);
+// wgpu=null, for Swift, before the ring is served: every stream's
+// adapter is the Null backend's, whatever its client asks for
+// (docs/m7.md 6). The Null backend validates every command and answers
+// every request as the others do, and runs nothing and keeps no
+// contents: what a client gets back is not what it drew or computed.
+void garden_gpu_null(void);
 // Dawn's events, once: every device's tick, the callbacks that are due
 // written to their streams, and every stream's bytes out. 1 when Dawn
 // says more work is under way, whose end no frame will announce, so that
@@ -114,27 +120,22 @@ void garden_gpu_close(uint32_t stream);
 // there is none.
 int garden_gpu_events(void);
 
-// Makes a Dawn instance on Metal, or on the Null backend when null_backend
-// is nonzero, puts a wire server over it and drives it with Dawn's own wire
-// client through two buffers: adapter and device, a shader compiled from
-// WGSL, a compute pass over a million numbers, the result read back. Prints
-// what it did and how long it took. With trace_path, the bytes sent to the
-// server are written there, each flush after its length. 0 when all of it
-// worked. With layer, a CAMetalLayer, the job is another, on Metal: a
-// surface made from the layer and injected into the server, configured by
-// the client, and four frames of a moving gradient drawn on it and
-// presented; the trace then holds the bytes of a cell that draws.
-int garden_dawn_selftest(int null_backend, const char* trace_path, void* layer);
+// Makes a Dawn instance on Metal, puts a wire server over it and drives it
+// with Dawn's own wire client through two buffers: adapter and device, a
+// surface made from layer, a CAMetalLayer, and injected into the server,
+// configured by the client, four frames of a moving gradient drawn on it
+// and presented, and a row of a fifth read back and checked. Prints what
+// it did and how long it took. With trace_path, the bytes sent to the
+// server are written there, each flush after its length: the bytes of a
+// cell that draws. 0 when all of it worked; a null layer fails.
+int garden_dawn_selftest(const char* trace_path, void* layer);
 
 // Between the two files of the self-test, not for Swift: the client's half,
-// given the instance the wire reserved and a function that turns both
-// sides once (0 when a side refused the other's bytes). 1 when it worked.
+// given the instance and the surface the wire reserved, the surface's size
+// in pixels and a function that turns both sides once (0 when a side
+// refused the other's bytes). 1 when it worked.
 struct WGPUInstanceImpl;
 struct WGPUSurfaceImpl;
-int garden_dawn_client_test(
-    struct WGPUInstanceImpl* instance, int (*pump)(void*), void* ctx, int null_backend);
-// The same for the surface's job: the instance and the surface the wire
-// reserved, the surface's size in pixels.
 int garden_dawn_surface_test(
     struct WGPUInstanceImpl* instance,
     struct WGPUSurfaceImpl*  surface,

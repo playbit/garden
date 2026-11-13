@@ -23,6 +23,7 @@ fn bench g ref wgpu.Gpu = {
   let freq = hz ();
   if freq == 0 then fail "CNTFRQ_EL0 is zero";
   let adapter = try wgpu.requestadapter g;
+  if adapter.backend == wgpu.BACKEND_NULL then fail "on Dawn's Null backend, which runs nothing and keeps no contents, there is nothing to time: run it without wgpu=null";
   let dev = try wgpu.adapter.requestdevice g adapter;
   let queue = wgpu.device.getqueue g dev;
   for i in 0..10 { empty g dev queue; };
@@ -76,10 +77,15 @@ fn bench g ref wgpu.Gpu = {
   wgpu.buffer.release g readback;
   wgpu.buffer.release g storage;
   if !wgpu.queue.onsubmittedworkdone g queue then fail "the work done after the releases";
-  if g.errors != 0 then {
-    print "wgpubench: FAILED: the device reported " g.errors " errors\n";
-    exit 1;
+  var errors = 0;
+  var more = true;
+  while more {
+    select {
+      recv g.events e => { print "wgpubench: "; wgpu.say e; errors = errors + 1; };
+      default => { more = false; };
+    };
   };
+  if errors != 0 then { print "wgpubench: FAILED: the device said " errors " things\n"; exit 1; };
   wgpu.queue.release g queue;
   wgpu.device.release g dev;
   wgpu.adapter.release g adapter;

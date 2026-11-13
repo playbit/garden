@@ -26,7 +26,7 @@ Only some of these are the language. Each item names its layer:
 | 1 | Capabilities that come with some kinds of message | types and system | B0 |
 | 2 | The Display's ops and its frame event | runtime, a capability kind | B0, and B2's capture |
 | 3 | The Input's records as events | runtime, a capability kind | B0 |
-| 4 | Handles in a collection | semantics; syntax for a `select` over one | B0 |
+| 4 | Handles in a collection | semantics; syntax for a `select` over one | B0; A3's `wgpu` events, which go around it |
 | 5 | Bit operators | syntax and semantics | B0, to read `cell/scene.h` |
 | 6 | The wall clock and the time zone | runtime | the trial's desktop, not B0 |
 | 7 | A `clone` that can be refused | runtime | the trial's desktop, not B0 |
@@ -134,6 +134,19 @@ that says the same thing eight times (docs/glang-feedback-1.md 3).
 - **A `select` over a collection** of channels that yields the index of
   the one that is ready, which the trial recommended. It needs the
   first as well, since the collection holds handles.
+
+`wgpu` is the second user (docs/m7.md 5). Its calls run in the
+program's coroutine and read the `gpu` cell's queue there, inside the
+calls that wait, so the device's errors and its loss, which the server
+sends unasked, reach the program's channel for them, `g.events`, only
+while some call of the library's waits. A coroutine of the library's
+own that read the queue all the time would let a program `recv` on
+that channel and wait; but each call that waits would then have to be
+woken by that coroutine when its answer comes, which takes a channel a
+waiting call, found by the answer's future: handles in a table. So a
+program reads `g.events` with a `select` that has a `default`, after a
+call that waits, and waits for a loss with `wgpu.device.lost`, which
+takes the queue's frames until it has come.
 
 **Layer.** Semantics; the second is syntax too.
 

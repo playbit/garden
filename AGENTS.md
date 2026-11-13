@@ -696,7 +696,9 @@ anywhere: no packages, no init system, no shell inside the image.
   without taking the keyboard, `offscreen=1` runs without one, on the
   memory display as `run.sh` does, and `incognito=1` runs on a clone of
   the store image that the run throws away, so that instances can run
-  side by side and a test leaves the store as it found it; and `garden
+  side by side and a test leaves the store as it found it, and
+  `pause=<seconds>` and `wgpu=null` go to `vzrun` as `run.sh` sends
+  them; and `garden
   ping`, `input` (events in the script's
   words, or `-f <file>` at the file's times), `push <image>` (the image
   into init's image cache, kept in init's store from boot to boot and
@@ -787,19 +789,32 @@ anywhere: no packages, no init system, no shell inside the image.
   _build/tests/wgputest.g.bin` is its test: an adapter and a device over
   the wire, a WGSL compute shader made in the cell, a million numbers
   written, squared and read back through a mapping of 4 MiB, every one
-  checked. `tests.wgpubench` beside the `gpu` cell prints an empty
+  checked; and a triangle drawn through a render pipeline into a
+  texture of 64 by 64, copied to a buffer and read back, every pixel
+  checked and the SHA-256 of them printed, the same on every run on one
+  machine; a shader that does not compile, whose error the program
+  reads on the device's events, a channel of the connection; and the
+  device destroyed, whose loss comes there too. With `wgpu=null` before
+  the images, a word of `vzrun`'s that `run.sh` and `garden boot` pass
+  on and `sv` never sees, and one for a run without a window, every
+  stream's adapter is Dawn's Null backend's whatever it asks for, and
+  the same test calls every function of the library once:
+  the Null backend runs nothing and keeps no contents, so the run shows
+  that the server took every command and every answer came back, which
+  keeps the library's hand-written commands equal to what Dawn's server
+  takes (docs/m7.md 6). `tests.wgpubench` beside the `gpu` cell prints an empty
   submit's round trip to its work done and a 16 MiB write and read
   (docs/measurements/m7-a2-wgpu.md). The `gpu` cell's line at a stream's
   end says how long `vzrun`'s next frame for the stream came after a
   frame of the client's went onto the ring, on average over the stream.
-  `dawntest=metal` or `dawntest=null` on `vzrun`'s line, in a boot by hand,
-  runs its self-test before the VM starts: Dawn's wire server driven
-  through bytes by Dawn's own client, an adapter and a device, a WGSL
-  compute shader over a million numbers and the result read back, with
-  the times; `dawntrace=<file>` writes the client's bytes;
-  `dawntest=surface` is the test's other job, a gradient drawn on a
-  surface, through the calls a stream's server is given, and a row of
-  it read back and checked. With `display=1`
+  `dawntest=surface` on `vzrun`'s line, in a boot by hand, runs its
+  self-test before the VM starts: Dawn's wire server driven through
+  bytes by Dawn's own client, frames of a gradient drawn on a surface
+  through the calls a stream's server is given and a row of it read
+  back and checked, with the times; `dawntrace=<file>` writes the
+  client's bytes, the reference the library's surface calls will be
+  checked against and the source of `tests/gpugradient`'s recorded
+  bytes. With `display=1`
   beside `gpu=<cell>` the window has a WebGPU surface (docs/m7.md 6),
   which the first stream that asks is given: `./run.sh display=1 gpu=0
   _build/apps/gpu.bin _build/tests/gpugradient.bin` has a cell draw a
