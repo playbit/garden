@@ -452,12 +452,21 @@ static void xfield(struct emitter* em, uint32_t n, char* out) {
     if (decl == TY_ERR) {
         return;
     }
+    /* An opt field a condition narrowed (lang/expr.c check_cond) reads as
+     * its value, as a narrowed name does (xname, EB_NARROW): the opt of a
+     * ref or a view is the pointer or the pair itself, null for None, and
+     * any other opt's value is .v. A link's read is the same either way. */
+    uint32_t t = ntype(em, n);
+    int narrowed = ty(em, decl)->kind == TY_OPT && ty(em, t)->kind != TY_OPT && !is_ref_type(em, t);
     if (ty(em, decl)->kind == TY_LINK
         || (ty(em, decl)->kind == TY_OPT && ty(em, ty(em, decl)->a)->kind == TY_LINK))
     {
         link_read(em, ntype(em, n), out, out);
     } else if (varsize(em, decl)) {
-        snprintf(tmp, sizeof tmp, "(&%s)", out);
+        snprintf(tmp, sizeof tmp, "(&%s%s)", out, narrowed ? ".v" : "");
+        strcpy(out, tmp);
+    } else if (narrowed) {
+        snprintf(tmp, sizeof tmp, "%s.v", out);
         strcpy(out, tmp);
     }
 }

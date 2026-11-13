@@ -647,7 +647,15 @@ Integer arithmetic is checked in debug builds; wrapping is explicit.
   address. Assigning a `ref T` to it stores the offset; the target must
   lie in the same array or pool, which is checked.
 - An `opt` in a condition is narrowed in the branch it guards, and after
-  `assert r;`. `match` with `Some x` and `None` also works.
+  `assert r;`: a `let` or a parameter named bare, or a field of one
+  reached through no reference, `n.mine` or `o.n.mine`. A `let` and a
+  parameter are immutable through their fields and never referenced, so
+  nothing in the branch can change such a field. A `var` is not narrowed,
+  nor a field reached through a `ref`, nor a field whose value is itself
+  an `opt`; `if let` binds those. A handle in a narrowed field is used in
+  place, `map n.mine`, and stays the record's (section 4): that is how a
+  program reads a message that carries a capability only sometimes.
+  `match` with `Some x` and `None` also works.
 - References are read-write. A read-only form comes with the first API
   that needs one.
 
@@ -1632,10 +1640,6 @@ first-version goal.
   copies a record with them right after the cell was woken. The
   generated runtime uses none. A program with no float could be compiled
   without them altogether.
-- An optional handle in a record, `reply opt wchan int`, can be sent and
-  received but not used: `if let` and `match` move it out of the record,
-  which a field cannot do, and no form narrows a field in place. A
-  message that sometimes carries a capability needs one.
 - The runtime's scene library (cell/scene.c) is one object: its font,
   its ring and its channel share state that only `cell_scene_open` sets,
   so a program that owns its channel in the language cannot borrow the

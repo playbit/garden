@@ -266,7 +266,8 @@ static uint32_t check_field(struct checker* ck, uint32_t n, struct place* pl) {
     *pl = bp;
     pl->is_place = 1;
     pl->writable = bp.writable || via_ref;
-    return read_type(ck, field_type(ck, f));
+    uint32_t narrowed = scope_field_type(ck, n); /* check_cond */
+    return narrowed != 0 ? narrowed : read_type(ck, field_type(ck, f));
 }
 
 static uint32_t check_index(struct checker* ck, uint32_t n, struct place* pl) {
@@ -334,25 +335,55 @@ static uint32_t check_block(struct checker* ck, uint32_t n, uint32_t expected, u
     return check_stmts(ck, n, expected, flags);
 }
 
+/* Whether n is a chain of fields that ends at a name, n.f or n.f.g. */
+static int field_chain(const struct checker* ck, uint32_t n) {
+    for (uint32_t depth = 0; depth <= PARSE_DEPTH_MAX; depth++) {
+        const struct node* e = at(ck, n);
+        if (e->kind == N_NAME) {
+            return 1;
+        }
+        if (e->kind != N_FIELD) {
+            return 0;
+        }
+        n = e->a;
+    }
+    return 0;
+}
+
 /* The condition of an if or assert: a bool, or an opt, which narrows the
- * let or parameter it names in what the condition guards. Decision: a var
- * is not narrowed, since the branch could reassign it; use if let. Returns
- * the narrowed binding, or 0. */
-static uint32_t check_cond(struct checker* ck, uint32_t n, uint32_t* elem) {
+ * let or parameter it names in what the condition guards, from here to
+ * the end of the scope the caller pops; or a field of one, n.f, reached
+ * through no reference: a let and a parameter are immutable through their
+ * fields and never referenced (lang.md 2), so nothing in the branch can
+ * change it, and a handle narrowed there is used in place, map n.f, while
+ * the record goes on holding it. Decision: a var is not narrowed, since
+ * the branch could reassign it, nor anything reached through a ref, which
+ * a callee could change; use if let. Nor a field whose value is itself an
+ * opt, opt opt T: the emitter reads a narrowed field as the opt's value
+ * when the field is declared opt and typed as something else (lang/cexpr.c
+ * xfield), which holds only when narrowing takes one opt away; if let
+ * takes the inner one, as it does a name's. */
+static void check_cond(struct checker* ck, uint32_t n) {
     struct place pl;
     uint32_t     c = check_expr(ck, n, 0, 0, &pl);
-    *elem = 0;
     if (c == TY_BOOL || c == TY_ERR) {
-        return 0;
+        return;
     }
     if (ck->types[c].kind != TY_OPT) {
         char buf[TYPE_STR_MAX];
         check_error(ck, 8, "Type", "expected bool or opt, got %s", type_str(ck, c, buf));
-        return 0;
+        return;
     }
     if (at(ck, n)->kind == N_NAME && pl.bind != 0 && ck->scope[pl.bind].kind != B_VAR) {
-        *elem = ck->types[c].a;
-        return pl.bind;
+        scope_narrow(ck, pl.bind, ck->types[c].a);
+        return;
+    }
+    uint32_t elem = ck->types[c].a;
+    if (at(ck, n)->kind == N_FIELD && field_chain(ck, n) && pl.bind != 0 && !pl.writable
+        && ck->types[elem].kind != TY_OPT)
+    {
+        scope_narrow_field(ck, n, elem);
+        return;
     }
     /* A value holding a handle that is tested and lies nowhere: the test
      * is all that looks at it, and nothing would drop the handle (the
@@ -370,7 +401,6 @@ static uint32_t check_cond(struct checker* ck, uint32_t n, uint32_t* elem) {
         char buf[TYPE_STR_MAX];
         check_error(ck, 13, "Discarded", "%s", type_str(ck, c, buf));
     }
-    return 0;
 }
 
 static uint32_t check_if(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
@@ -388,11 +418,7 @@ static uint32_t check_if(struct checker* ck, uint32_t n, uint32_t expected, uint
         }
         scope_bind(ck, B_LET, e->tok, x, 0);
     } else {
-        uint32_t elem;
-        uint32_t narrowed = check_cond(ck, e->a, &elem);
-        if (narrowed != 0) {
-            scope_narrow(ck, narrowed, elem);
-        }
+        check_cond(ck, e->a); /* narrowed until the pop below */
     }
     uint32_t tt = check_expr(ck, e->b, expected, e->c == 0 ? X_STMT : stmt, NULL);
     scope_pop(ck, mark);
@@ -1054,11 +1080,7 @@ static uint32_t check_asm(struct checker* ck, uint32_t n) {
 }
 
 static uint32_t check_assert(struct checker* ck, uint32_t n) {
-    uint32_t elem;
-    uint32_t narrowed = check_cond(ck, at(ck, n)->a, &elem);
-    if (narrowed != 0) {
-        scope_narrow(ck, narrowed, elem); /* until the enclosing block ends */
-    }
+    check_cond(ck, at(ck, n)->a); /* narrowed until the enclosing block ends */
     return TY_UNIT;
 }
 

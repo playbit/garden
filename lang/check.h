@@ -119,6 +119,7 @@ enum bind_kind {
     B_VAR,    /* mutable */
     B_PARAM,  /* a function parameter: immutable; a fn-typed one is a block */
     B_NARROW, /* an opt narrowed by if or assert: node = the binding it narrows */
+    B_FIELD,  /* an opt field narrowed by if or assert: node = the condition's N_FIELD; no name */
 };
 
 struct bind {
@@ -126,8 +127,8 @@ struct bind {
     uint32_t    tok;  /* the name, or 0 when word names it */
     const char* word; /* a name no token spells: "it", a block's implicit parameter */
     uint32_t    type;
-    uint32_t    node; /* B_NARROW: the index of the narrowed binding; B_PARAM: the block node for a
-                         fn-typed parameter, else 0 */
+    uint32_t    node; /* B_NARROW: the index of the narrowed binding; B_FIELD: the field's node in
+                         the condition; B_PARAM: the block node for a fn-typed parameter, else 0 */
 };
 
 /* ---- instances and the call graph (lang/check.c) ---------------------- */
@@ -318,6 +319,8 @@ uint32_t scope_find(struct checker* ck, uint32_t tok);
 uint32_t scope_bind(struct checker* ck, uint8_t kind, uint32_t tok, uint32_t type, uint32_t node);
 uint32_t scope_bind_word(struct checker* ck, uint8_t kind, const char* word, uint32_t type);
 void     scope_narrow(struct checker* ck, uint32_t bind, uint32_t type);
+void     scope_narrow_field(struct checker* ck, uint32_t field, uint32_t type);
+uint32_t scope_field_type(struct checker* ck, uint32_t field);
 void     scope_pop(struct checker* ck, uint32_t mark);
 
 /* ---- lang/resolve.c --------------------------------------------------- */

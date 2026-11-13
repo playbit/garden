@@ -5,6 +5,7 @@
 -- expect: E027 started:3 Moved rx moved at started:2
 -- expect: E027 dropped:3 Moved tx dropped at dropped:2
 -- expect: E027 part:1 Moved h.h is part of h
+-- expect: E027 narrowed:1 Moved h.o is part of h
 -- expect: E027 glob:1 Moved g is a global
 -- expect: E027 copied:1 Moved copy r holds a handle
 -- expect: E027 each:1 Moved for over hs copies a handle
@@ -13,11 +14,13 @@
 -- Handles are single-owner (lang.md 4): a handle bound to another name,
 -- passed to a function, sent, stored in a construction or given to go
 -- moves, and the name it came from is dead; so is a dropped one. A handle
--- inside a value moves with the whole value: a field, a global and a copy
--- are refused, as is for over elements that hold one. A binding of a
+-- inside a value moves with the whole value: a field, a narrowed opt field
+-- among them, a global and a copy are refused, as is for over elements
+-- that hold one. A binding of a
 -- loop's outside may not move inside the loop. A move in one branch is a
 -- move after the if; the other branch may still use the handle.
 type Holder = rec h wchan int;
+type Maybe = rec o opt wchan int;
 fn take t wchan int;
 fn sink r rchan int = { let v = recv r; };
 global g opt wchan int = None;
@@ -28,6 +31,7 @@ fn store = { let tx, rx = channel int; let r = Holder { tx }; try send tx 1; };
 fn started = { let tx, rx = channel int; let t = go sink rx; let v = recv rx; };
 fn dropped = { let tx, rx = channel int; drop tx; try send tx 1; };
 fn part h Holder = { let t = h.h; };
+fn narrowed h Maybe = if h.o then { let t = h.o; };
 fn glob = { let t = g; };
 fn copied r ref Holder = { let c = copy r; };
 fn each hs vec Holder = { for h in hs { try send h.h 1; }; };

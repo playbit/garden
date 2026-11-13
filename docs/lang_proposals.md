@@ -42,7 +42,10 @@ way in the runtime skips a handle whose tag in the payload is 0, counts
 the message's capabilities against the rest, and drops and counts a
 message whose size or count does not match (`lang/crtsv.c`,
 `g_msg_in`). So a message's handles have slots in its payload, and the
-payload says which are there.
+payload says which are there. A program uses a handle that arrived in
+such a slot in place, in the branch of a condition that tests it (`if
+n.mine then map n.mine`, docs/lang.md 2), and the record goes on holding
+it: neither `if let` nor `match` can take it out of the record.
 
 The C protocols say it another way: the capabilities travel beside a
 payload that has no slot for them, and the message's kind says how many

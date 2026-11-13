@@ -220,6 +220,9 @@ uint32_t scope_find(struct checker* ck, uint32_t tok) {
     }
     for (uint32_t i = ck->scope_len; i > 1; i--) {
         const struct bind* b = &ck->scope[i - 1];
+        if (b->kind == B_FIELD) {
+            continue; /* no name */
+        }
         if (b->word != NULL ? tok_is(ck, tok, b->word) : tok_eq(ck, b->tok, tok)) {
             return i - 1;
         }
@@ -257,6 +260,9 @@ uint32_t scope_bind(struct checker* ck, uint8_t kind, uint32_t tok, uint32_t typ
 uint32_t scope_bind_word(struct checker* ck, uint8_t kind, const char* word, uint32_t type) {
     for (uint32_t i = ck->scope_len; i > 1; i--) {
         const struct bind* b = &ck->scope[i - 1];
+        if (b->kind == B_FIELD) {
+            continue; /* no name */
+        }
         if (b->word != NULL ? strcmp(b->word, word) == 0 : tok_is(ck, b->tok, word)) {
             check_error(ck, 6, "Duplicate", "%s is already bound", word);
             return 0;
@@ -290,6 +296,57 @@ void scope_narrow(struct checker* ck, uint32_t bind, uint32_t type) {
     b->word = ck->scope[bind].word;
     b->type = type;
     b->node = bind;
+}
+
+/* Narrows the field read at node field, n.f or n.f.g, to type until the
+ * scope it is pushed in ends: lang/expr.c check_cond has checked that it
+ * is a chain of fields of a let or a parameter, which nothing can change
+ * while the name is visible, since such a name is immutable through its
+ * fields, never referenced and never shadowed. */
+void scope_narrow_field(struct checker* ck, uint32_t field, uint32_t type) {
+    if (ck->scope_len == SCOPE_MAX) {
+        check_error(ck, 4, "Limit", "more than %u bindings", SCOPE_MAX);
+        return;
+    }
+    struct bind* b = &ck->scope[ck->scope_len++];
+    b->kind = B_FIELD;
+    b->tok = 0;
+    b->word = NULL;
+    b->type = type;
+    b->node = field;
+}
+
+/* Whether the field reads at a and b are one chain: the same fields, in
+ * order, of the same name. */
+static int same_fields(const struct checker* ck, uint32_t a, uint32_t b) {
+    for (uint32_t depth = 0; depth <= PARSE_DEPTH_MAX; depth++) {
+        const struct node* x = &ck->u->nodes[a];
+        const struct node* y = &ck->u->nodes[b];
+        if (x->kind != y->kind || !tok_eq(ck, x->tok, y->tok)) {
+            return 0;
+        }
+        if (x->kind == N_NAME) {
+            return 1;
+        }
+        if (x->kind != N_FIELD) {
+            return 0;
+        }
+        a = x->a;
+        b = y->a;
+    }
+    return 0;
+}
+
+/* The type a narrowing gives the field read at node field, or 0 when no
+ * narrowing in scope names that chain. */
+uint32_t scope_field_type(struct checker* ck, uint32_t field) {
+    for (uint32_t i = ck->scope_len; i > 1; i--) {
+        const struct bind* b = &ck->scope[i - 1];
+        if (b->kind == B_FIELD && same_fields(ck, b->node, field)) {
+            return b->type;
+        }
+    }
+    return 0;
 }
 
 void scope_pop(struct checker* ck, uint32_t mark) {
