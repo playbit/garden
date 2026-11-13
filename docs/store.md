@@ -608,8 +608,7 @@ another. `commit` puts the roots it names in one write transaction, each
 entry at the transaction's clock, an object's id again with it, and
 commits the store's space with every named object's space in one
 transaction with `SYNC`. A later version of the entry, with the schema
-itself or the former names of a renamed root (docs/lang_plan.md A8c,
-A8d), takes the next version number. The size and the hash this one has
+itself (docs/lang_plan.md A8c), takes the next version number. The size and the hash this one has
 do not tell a record that gained fields at its end from another type: a
 hash does not say that one shape begins another, and `rec a int, b
 byte` and `rec a int, b byte, c byte` are both 16 bytes. So A8c's entry

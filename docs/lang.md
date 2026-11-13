@@ -1436,10 +1436,12 @@ flowchart TB
       the rules are held. A check at build, of a root's type against
       the forms it had in earlier commits of the source graph
       (docs/source.md), is not designed (section 8).
-  - **A renamed root keeps its data (A8d).** The source store's `move`
-    knows the name a root had (docs/source.md 6). The image lists a
-    root's former names, and a start that finds data under one keeps it
-    under the new name.
+  - **A root's name does not change.** Its key is its name, so a root
+    renamed, or moved to another namespace of its program, is another
+    root: it starts as its zero value, and what was kept under the old
+    name stays there. It is the rule a field has ("A type that
+    changed", above), and nothing follows a root from one name to
+    another.
   - **A namespace the starter gives (A8e).** `persist palette Palette in
     shared;` is a root in a namespace that is not the cell's own.
     `shared` is the program's name for it, as a parameter's name is,

@@ -1,6 +1,6 @@
 # Implementing the Garden app language
 
-Status: A1 to A7, A8a, A8b, B1 and B2 are built; A8c to A8g, A9, A10,
+Status: A1 to A7, A8a, A8b, B1 and B2 are built; A8c, A8e to A8g, A9, A10,
 A11 and A12 to A12c are not.
 [docs/lang.md](lang.md) states the language; this file is the order in
 which it gets built and what each step proves. docs/project.md section 7
@@ -137,7 +137,6 @@ flowchart LR
   A5 --> A8a
   A8a --> A8b["A8b roots not fixed-size, objects of their own"] --> A8f["A8f obj T"]
   A8a --> A8c["A8c the schema kept, a type that changed"]
-  A8a --> A8d["A8d a renamed root's former names"]
   A8a --> A8e["A8e persist in a namespace the starter gives"] --> A8g["A8g the spawn side#59; a name and a table per cell"]
   A7 --> A8g
   L5["L5 spawn of a prog, docs/source_plan.md"] -.-> A8g
@@ -749,8 +748,9 @@ checker and the emitter.
 
 The design is docs/lang.md 3, "Persistent roots", with docs/project.md
 item 10 and docs/concurrency.md 5.1; M2's spaces and the key-value
-store's tree (docs/kvt.md) are the runtime below it. Seven steps, each a
-change of its own; the refusals of a step not yet built name it (lang.md
+store's tree (docs/kvt.md) are the runtime below it. Six steps, each a
+change of its own, with no A8d, since a root's name does not change
+(lang.md 3); the refusals of a step not yet built name it (lang.md
 5, `E030`).
 
 #### A8a Fixed-size roots, entries of the instance's table
@@ -903,13 +903,6 @@ reads what an earlier form wrote and what a later one wrote. There is no
 - **Measured:** the start of a root whose entry is of the program's
   shape against A8a's; a start that walks; the rewrite of
   `tests.chain`'s object after its element gained a field.
-
-#### A8d A renamed root's former names
-
-- **Builds:** the image's list of each root's former names, from the
-  source graph's `move` (docs/source.md 6); a start that finds data
-  under a former name keeps it under the new one.
-- **Observable:** a root moved by `lang graph move` keeps its value.
 
 #### A8e Roots in a namespace the starter gives
 
@@ -1076,7 +1069,7 @@ hash, which waits for a blob (docs/blobs.md); `slice n T`; and a
 | B2 | mailbox Channels, pull receive, the taken event, holder counts, `SPAWN`, the Cell kind, exclusive WRITE | `cell/sys.h`, `sv/cap.c`, `sv/cell.c`, `cell/hcall.c` | ABI: its own note, flagged, human review |
 | A8a | nothing in `sv` or `cell/`; generated code over the default store's tree | `cell/kv.c`, `lib/kvt.c` used, not changed | none |
 | A8b | runs of the space slots that grow: a block mapped at its first touch, after a grow when past the space's end, by the fault handler's second classification, a translation fault in the space slots; no change to `sv`, `cell/sys.h` or the tables | `cell/vectors.S`, `cell/mmu_space.c`, `cell/cell.h` | exception vectors: flagged, human review |
-| A8c to A8g | each step's own note; A8c's development start is a bit in what a cell is told at its start; A8g gives a spawned cell a name and a table of its own, which `SPAWN` and `sv`'s store do not do today | `cell/sys.h` and `sv/` for A8c's bit and for A8g | ABI: flagged, human review |
+| A8c, A8e to A8g | each step's own note; A8c's development start is a bit in what a cell is told at its start; A8g gives a spawned cell a name and a table of its own, which `SPAWN` and `sv`'s store do not do today | `cell/sys.h` and `sv/` for A8c's bit and for A8g | ABI: flagged, human review |
 | A11, A12 to A12c | nothing in `sv` or `cell/sys.h`; A12b gives an object's run a second part that grows and its header a count | `cell/mmu_space.c`, `cell/cell.h` for A12b, if the run's split is the runtime's | A12b: what a cell may map, flagged if `cell/` changes |
 | A9 | `cell/` rewritten a file at a time | `cell/*.c` | everything a cell may touch: flagged, per file |
 
