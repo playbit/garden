@@ -1069,9 +1069,27 @@ anywhere: no packages, no init system, no shell inside the image.
   `tests.settings.brush` kept as `brush.size`, its name relative to the
   program's namespace, committed in one statement with a root of the
   program's own; `garden link` with a replicator carries such a root
-  to another instance's next start). The
-  C apps stay beside their twins until the language is stable, so that
-  nothing in the OS waits on it.
+  to another instance's next start), and five whose roots are not
+  fixed-size, each an object of its own, a space mapped in the high
+  half that grows as the root does (docs/lang.md 3; docs/store.md, "A
+  persistent root's object"): `tests.chain` (a list of 100,000 more
+  entries a boot, each linked to the one before, committed, then walked
+  back by its links at the next start; the first start makes the
+  object), `tests.growlost` (its twin that grows 3.2 MB past its commit
+  and finds the committed length at the next start), `tests.sized` (an
+  `arr`, a `packed` enum and an enum holding an `arr` beside a
+  fixed-size root, all four committed in one statement and printed at
+  the next start), `tests.rootlimit` (with `incognito=1`: one of 32
+  roots, each a 56th of the space slots the store leaves, grown until
+  `persist r0: grew past its run of 55 blocks of 2 MiB` and a fault
+  record) and `tests.rootgrow` (with `incognito=1`: `tests.grow`'s
+  megabyte of `push` on a persistent `vec byte`, into blocks the space
+  did not have, over blocks clean since a commit and over blocks
+  written since, and a commit with `SYNC` after each; the numbers of
+  docs/measurements/lang-a8b-growable-roots.md). Under `fork=` a
+  program whose forked table names an object ends at its start, since
+  the fork does not copy the object. The C apps stay beside their twins
+  until the language is stable, so that nothing in the OS waits on it.
 
 Keep the codebase small, direct and easy to audit. Prefer a hundred lines you
 can read in one sitting to a dependency.

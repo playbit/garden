@@ -30,6 +30,11 @@
 #define ROOT_VALUE_MAX (KVT_VALUE_MAX - ROOT_HEAD)
 #define ROOT_KEY_MAX   KVT_KEY_MAX
 #define ROOT_SLOTS     (2u * DEFS_MAX) /* the table of keys: half full at most */
+/* Any other root is an object of its own (lang/croot.c), a space mapped at
+ * a run of the space slots that grows (cell/cell.h, cell_space_run): at
+ * most CELL_RUNS_MAX of them, whose spaces with the default store's are
+ * fewer than one COMMIT takes, SYS_TX_SPACES_MAX. */
+#define ROOT_OBJECTS_MAX 32u
 
 /* ---- the shape of a type ---------------------------------------------- */
 
@@ -159,7 +164,8 @@ struct stacks {
     uint32_t     loop_floor;            /* the scope depth of the innermost loop, 0 outside loops: a
                                            binding below it is the loop's outside */
     /* results */
-    uint32_t globals;  /* stacks taken by globals and persistent roots */
+    uint32_t globals;  /* stacks taken by variable-size globals */
+    uint32_t objects;  /* persistent roots that are objects of their own */
     uint32_t count;    /* the program's stack count */
     uint32_t count_at; /* the graph node that reaches the count */
 };

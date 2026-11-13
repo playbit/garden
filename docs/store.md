@@ -11,8 +11,9 @@ which the cell runtime writes, the key-value store's pages, which
 `lib/kv.c` writes, the image cache's entries, which `apps/init.c`
 writes, the boot space's slots, which `apps/init.c` writes and `sv`
 reads and counts the attempts of, the source graph's entries, which
-`lang/graph.c` writes, and a program's persistent roots, which the code
-`lang/croot.c` emits into the program writes.
+`lang/graph.c` writes, and a program's persistent roots, their entries
+and their objects, which the code `lang/croot.c` emits into the program
+writes.
 
 Version 2 replaced version 1 before anyone kept data in a store: a
 version 1 superblock is refused at open with a message naming the image,
@@ -446,42 +447,87 @@ this store that must not be lost.
 
 ## A persistent root's entry
 
-A cell of a program in the app language keeps each persistent root of a
-fixed-size type (docs/lang.md 3, "Persistent roots") as an entry of the
-tree (above) that is root 0 of the cell's default store (docs/kv.md 5),
-the instance's table, with the hash key and replica id the runtime
-derives for that store (`cell_store_tree_key`), so that the replicator
-carries an entry to another Garden and merges it by its clock
-(docs/kvr.md). A commit makes root 0 a tree when it is still an empty
-root. The key is the root's name relative to the namespace of the
-program's root function, or its full name when the root lies outside
-it: lower-case words of letters and digits joined by `.`, 1 to 510
-bytes, `count` or `brush.size`. A key that is no such name is no root's.
-The value:
+A cell of a program in the app language keeps each persistent root
+(docs/lang.md 3, "Persistent roots") as an entry of the tree (above)
+that is root 0 of the cell's default store (docs/kv.md 5), the
+instance's table, with the hash key and replica id the runtime derives
+for that store (`cell_store_tree_key`), so that the replicator carries
+an entry to another Garden and merges it by its clock (docs/kvr.md). A
+commit makes root 0 a tree when it is still an empty root. The key is
+the root's name relative to the namespace of the program's root
+function, or its full name when the root lies outside it: lower-case
+words of letters and digits joined by `.`, 1 to 510 bytes, `count` or
+`brush.size`. A key that is no such name is no root's. A root of a
+fixed-size type keeps its bytes in the entry; any other, one that grows
+or is sized at construction, keeps the id of its object (below). The
+value:
+
+| offset | size | field | contents |
+|---|---|---|---|
+| 0 | 1 | version | 1 |
+| 1 | 1 | kind | 0: the root's bytes follow; 1: its object's id follows |
+| 2 | 2 | | zero |
+| 4 | 4 | size | the bytes after the header, `n`: the root's, 0 to 1,048,495, for kind 0; 16 for kind 1 |
+| 8 | 32 | schema | the root's schema hash: the code hash of its type (docs/source.md 3), a rec's or an enum's its definition's; of any other type, `fix`, `bound`, `opt`, `link`, `vec`, `arr` and `packed` around a scalar or one rec or enum, SHA-256 of the byte 0x10 and the type's bytes as a code hash writes a definition's (`lang/hash.c`, `hash_type`), its reference the byte 0 and that rec's or enum's code hash |
+| 40 | n | value | kind 0: the root's bytes, laid out as C lays out its type with natural alignment on aarch64 (docs/lang.md 3, "What the compiler settles"); a `link` in it is 4 bytes, the offset from the link's own field to its target, 0 for `None`, and lands on a value of its type in these bytes, which the read checks (docs/lang.md 3, "Messages are flat"). Kind 1: the object's space id, 16 bytes |
+
+A start reads every root's entry before the program runs. A root 0 that
+holds entries and is no tree, a store some other program wrote, ends the
+cell then. No entry, or a tombstone, is the root's zero value, its
+all-zero bytes, for a root of a fixed-size type; for any other, the
+start makes its object (below) and puts its entry. An entry whose
+version or zero bytes are not as the table says, whose schema is not the
+root's, whose kind or size is not the type's, or, of kind 0, whose value
+is not one of the type, a `bool` neither 0 nor 1, an enum's tag past its
+variants, or a `bound`'s length past its capacity, ends the cell with a
+line that names the root: bytes written as one type are never read as
+another. `commit` puts the roots it names in one write transaction, each
+entry at the transaction's clock, an object's id again with it, and
+commits the store's space with every named object's space in one
+transaction with `SYNC`. A later version of the entry, with the schema
+itself or the former names of a renamed root (docs/lang_plan.md A8c,
+A8d), takes the next version number; the size this one has is what lets
+a record that gained fields at its end read an entry of the shorter size
+(A8c).
+
+## A persistent root's object
+
+A root whose type is not fixed-size is a space of its own
+(docs/lang_plan.md A8b), whose id its entry holds. The space is this
+Garden's: the replicator carries the entry and not the space, so another
+Garden's entry names a space that is not there. Its first 64 bytes are a
+header, and the root's value follows:
 
 | offset | size | field | contents |
 |---|---|---|---|
 | 0 | 1 | version | 1 |
 | 1 | 3 | | zero |
-| 4 | 4 | size | the root's bytes, `n`: 0 to 1,048,495 |
-| 8 | 32 | schema | the root's schema hash: the code hash of its type (docs/source.md 3), a rec's or an enum's its definition's; of any other type, `fix`, `bound` and `opt` around a scalar or one rec or enum, SHA-256 of the byte 0x10 and the type's bytes as a code hash writes a definition's (`lang/hash.c`, `hash_type`), its reference the byte 0 and that rec's or enum's code hash |
-| 40 | n | value | the root's bytes, laid out as C lays out its type with natural alignment on aarch64 (docs/lang.md 3, "What the compiler settles"); a `link` in it is 4 bytes, the offset from the link's own field to its target, 0 for `None`, and lands on a value of its type in these bytes, which the read checks (docs/lang.md 3, "Messages are flat") |
+| 4 | 4 | offset | where the value begins: 64 |
+| 8 | 32 | schema | the root's schema hash, as its entry's |
+| 40 | 16 | table | the space id of the default store whose table names the object: the store the object belongs to |
+| 56 | 8 | | zero |
+| 64 | | value | the root's value, laid out as C lays out its type with natural alignment on aarch64, a variable-size value as docs/lang.md 3, "What the emitter settled", says: an `arr` or `vec` its length, 8 bytes, then its elements; a rec its fixed fields, then its one variable-size field; a `packed` value the enum's layout cut at the end of the live variant. A `link` is 4 bytes, the offset from its own field to its target, 0 for `None` |
 
-A start reads every root's entry before the program runs. A root 0 that
-holds entries and is no tree, a store some other program wrote, ends the
-cell then. No entry, or a tombstone, is the root's zero value, its
-all-zero bytes. An entry whose version or zero bytes are not as the
-table says, whose schema is not the root's, whose size is not the
-type's, or whose value is not one of the type, a `bool` neither 0 nor 1,
-an enum's tag past its variants, or a `bound`'s length past its
-capacity, ends the cell with a line that names the root: bytes written
-as one type are never read as another. `commit` puts the roots it names
-in one write transaction, each entry at the transaction's clock, and
-commits the store's space alone with `SYNC`. A later version of the
-entry, with the schema itself or the former names of a renamed root
-(docs/lang_plan.md A8c, A8d), takes the next version number; the size
-this one has is what lets a record that gained fields at its end read an
-entry of the shorter size (A8c).
+The space has as many blocks as the value has grown into, and may have
+more: a block the value grew into and no commit wrote reads as zero, and
+the space keeps its count, since `sv` has no op that shrinks a space.
+All-zero bytes after the header are the type's empty value. A start that
+finds no entry makes the space, writes the header and puts the entry, and
+commits the space and the store in one transaction without `SYNC`, so
+that the two reach the drive in one flush: the drive holds no entry
+naming no object, and no object no entry names, but for a start that
+ends between the space's creation and its commit, or a flush that falls
+between the two, which leaves a space of one zero block that nothing
+names (docs/lang.md 3, "Where it is kept"). A start that finds one opens
+the space by its id and ends the cell with a line that names the root
+when the space is not on this machine, or its header's version, offset,
+schema or table is not as above, or the value's lengths and tags reach
+past the space's blocks, or past the root's run, the space slots its
+blocks may be mapped at: a space larger than the run, which two cells of
+one image growing the root at once can make, opens while the value fits
+the run, since the blocks past it are never mapped. Nothing else in the
+value is checked at the start (docs/lang.md 3, "What an object is
+trusted with").
 
 ## The source graph
 

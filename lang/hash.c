@@ -1024,15 +1024,18 @@ int hash_code(struct hasher* h, struct checker* ck, uint32_t d, uint8_t out[SHA2
 /* A persistent root's type is kept beside its value (docs/store.md, "A
  * persistent root's entry"), and its schema hash is the code hash of that
  * type (docs/source.md 3): a rec's or an enum's is its definition's. Any
- * other fixed-size type is prefix words, fix, bound, opt and link, around a
- * scalar or one rec or enum, and has no definition: it is hashed as a node
- * alone whose body is the type as a definition's body writes it, its one
- * reference the code hash of the rec or enum. */
+ * other type a root may have is prefix words, fix, bound, opt, link, and
+ * for a root that is an object of its own vec, arr and packed (lang_plan.md
+ * A8b), around a scalar or one rec or enum, and has no definition: it is
+ * hashed as a node alone whose body is the type as a definition's body
+ * writes it, its one reference the code hash of the rec or enum. */
 int hash_type(struct hasher* h, struct checker* ck, uint32_t t, uint8_t out[SHA256_SIZE]) {
     uint32_t inner = t;
     for (uint32_t depth = 0; depth < PARSE_DEPTH_MAX; depth++) { /* Bound: a type nests that far */
         uint8_t k = ck->types[inner].kind;
-        if (k != TY_FIX && k != TY_BOUND && k != TY_OPT && k != TY_LINK) {
+        if (k != TY_FIX && k != TY_BOUND && k != TY_OPT && k != TY_LINK && k != TY_VEC
+            && k != TY_ARR && k != TY_PACKED)
+        {
             break;
         }
         inner = ck->types[inner].a;

@@ -277,8 +277,12 @@ In `cell/cell.h`, implemented in `cell/stack.c`:
   hands out the same pages.
 - **docs/m2.md 4: the high half is the persistent half.** The stacks are
   in the low half, volatile, rebuilt by every boot from a zero `.bss`;
-  a persistent root's stack (lang.md 3) is a blob in the high half with
-  no growth handler, and is A8's.
+  a persistent root that is not fixed-size (lang.md 3) is a run of the
+  space slots in the high half, whose blocks the same vector maps at
+  their first touch by a second classification, a translation fault in
+  the slots, and `cell_space_fault` (cell/mmu_space.c; lang_plan.md
+  A8b), a block and one to four hcalls where a stack takes a page from
+  the pool and none.
 - **The stage-2 side is sv's.** RAM is one writable
   memslot; a stack page's first touch in the cell's life is a stage-2
   fault KVM resolves without sv, and that is the first-touch cost

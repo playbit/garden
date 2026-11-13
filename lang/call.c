@@ -650,8 +650,8 @@ static uint32_t call_builtin(
              * transaction of the instance's table and made durable (lang.md
              * 3). Decision: a statement, as print is, of one or more roots,
              * each by its name and whole, since an entry is a root's whole
-             * value; what lang/stacks.c says of a root, and the refusal of
-             * a root whose type is not fixed-size (A8b), hold for it. */
+             * value and an object is committed whole; what lang/stacks.c
+             * says of a root holds for it. */
             if (!(flags & X_STMT)) {
                 check_error(ck, 8, "Type", "commit is a statement");
             }

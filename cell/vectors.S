@@ -7,12 +7,15 @@
  * IRQ, FIQ and SError entries. The cell runs EL1h, so the second group is the
  * live one. All 16 go to the same handler.
  *
- * One exception continues the cell: a Data Abort from the current EL that is
- * a translation fault at level 2 or 3 on a page of a declared data stack
- * (docs/stacks.md 4). The handler classifies it with x0 and x1 stashed in
- * TPIDR_EL1 and TPIDR_EL0 and nothing else touched, saves the caller-saved
- * registers on the native stack, has cell_stack_fault (cell/stack.c) map
- * the page from the pool, restores them and returns with eret, so that the
+ * Two exceptions continue the cell, each a Data Abort from the current EL
+ * that is a translation fault at level 2 or 3: on a page of a declared data
+ * stack (docs/stacks.md 4), and in the high half on a block of the space
+ * slots (SYS_SPACE_VA), where a run that grows may want it (cell/mmu_space.c,
+ * docs/lang.md 3, "Persistent roots"). The handler classifies it with x0
+ * and x1 stashed in TPIDR_EL1 and TPIDR_EL0 and nothing else touched, saves
+ * the caller-saved registers on the native stack, has cell_stack_fault
+ * (cell/stack.c) map the page from the pool or cell_space_fault map the
+ * block, restores them and returns with eret, so that the
  * instruction retries (Arm ARM, "Exception entry": ELR_EL1 holds the
  * address of the instruction that faulted; "Exception return": ERET
  * restores PC from ELR_EL1 and PSTATE, the flags included, from SPSR_EL1).
@@ -44,6 +47,41 @@
 // temporary on this target, x30 what bl overwrites), 20 registers, 160
 // bytes, 16-byte aligned as SCTLR_EL1.SA requires of sp.
 #define SAVE_SIZE 160
+
+// The page-in around fn: x0..x18 and x30 on the native stack, fn(FAR_EL1),
+// then either eret, the registers restored, or with fn's nonzero result the
+// restore and record path at 2 below. The flags need no saving: eret
+// restores PSTATE from SPSR_EL1.
+.macro page_in fn
+  sub sp, sp, #SAVE_SIZE
+  stp x2, x3, [sp, #16]
+  stp x4, x5, [sp, #32]
+  stp x6, x7, [sp, #48]
+  stp x8, x9, [sp, #64]
+  stp x10, x11, [sp, #80]
+  stp x12, x13, [sp, #96]
+  stp x14, x15, [sp, #112]
+  stp x16, x17, [sp, #128]
+  stp x18, x30, [sp, #144]
+  mrs x0, tpidr_el1
+  mrs x1, tpidr_el0
+  stp x0, x1, [sp, #0]
+  mrs x0, far_el1
+  bl \fn                            // 0 with the page or block mapped, 1 with the
+  cbnz x0, 2f                        // record path to take, its message written
+  ldp x0, x1, [sp, #0]
+  ldp x2, x3, [sp, #16]
+  ldp x4, x5, [sp, #32]
+  ldp x6, x7, [sp, #48]
+  ldp x8, x9, [sp, #64]
+  ldp x10, x11, [sp, #80]
+  ldp x12, x13, [sp, #96]
+  ldp x14, x15, [sp, #112]
+  ldp x16, x17, [sp, #128]
+  ldp x18, x30, [sp, #144]
+  add sp, sp, #SAVE_SIZE
+  eret                               // the instruction retries
+.endm
 
   .section .text.vectors, "ax"
   .balign 2048
@@ -83,6 +121,7 @@ cell_fault_entry:
   // cell_stack_count, at most 64 (cell_init asserts it), refuses both and
   // every undeclared stack.
   mrs x0, far_el1
+  tbnz x0, #63, 5f                   // the high half: the space slots, below
   mov x1, #SYS_DATA_STACK_VA
   sub x0, x0, x1
   tbnz x0, #30, 3f
@@ -91,42 +130,26 @@ cell_fault_entry:
   ldr w1, [x1, :lo12:cell_stack_count]
   cmp x0, x1
   b.hs 3f
+  page_in cell_stack_fault           // cell/stack.c: 1 when the pool is empty
 
-  // A page-in. The flags need no saving: eret restores PSTATE from SPSR_EL1.
-  sub sp, sp, #SAVE_SIZE
-  stp x2, x3, [sp, #16]
-  stp x4, x5, [sp, #32]
-  stp x6, x7, [sp, #48]
-  stp x8, x9, [sp, #64]
-  stp x10, x11, [sp, #80]
-  stp x12, x13, [sp, #96]
-  stp x14, x15, [sp, #112]
-  stp x16, x17, [sp, #128]
-  stp x18, x30, [sp, #144]
-  mrs x0, tpidr_el1
-  mrs x1, tpidr_el0
-  stp x0, x1, [sp, #0]
-  mrs x0, far_el1
-  bl cell_stack_fault                // cell/stack.c: 0 with the page mapped, 1 with the
-  cbnz x0, 2f                        // pool empty and the message written
-  ldp x0, x1, [sp, #0]
-  ldp x2, x3, [sp, #16]
-  ldp x4, x5, [sp, #32]
-  ldp x6, x7, [sp, #48]
-  ldp x8, x9, [sp, #64]
-  ldp x10, x11, [sp, #80]
-  ldp x12, x13, [sp, #96]
-  ldp x14, x15, [sp, #112]
-  ldp x16, x17, [sp, #128]
-  ldp x18, x30, [sp, #144]
-  add sp, sp, #SAVE_SIZE
-  eret                               // the instruction retries
+5:// The high half: a slot of the space region is SYS_SPACE_VA plus less than
+  // SYS_SPACE_SLOTS blocks, 4 GiB (cell/sys.h asserts it), so with x0 = FAR -
+  // SYS_SPACE_VA anything outside it, below wrapping to a huge value, has a
+  // bit at 32 or above. Whether the slot is a run's is cell_space_fault's
+  // to say. The heap's blocks are mapped at init and fault on no first
+  // touch; a touch beyond them takes the record path from there too.
+  movz x1, #((SYS_SPACE_VA >> 48) & 0xffff), lsl #48
+  movk x1, #((SYS_SPACE_VA >> 32) & 0xffff), lsl #32
+  sub x0, x0, x1
+  lsr x0, x0, #32
+  cbnz x0, 3f
+  page_in cell_space_fault           // cell/mmu_space.c: 1 when no run may have it
 
-2:                                   // the pool is empty: the record path, with every
-  ldp x0, x1, [sp, #0]               // register as it was at the fault. ESR_EL1, ELR_EL1
-  msr tpidr_el1, x0                  // and FAR_EL1 still hold the fault: the message's
-  msr tpidr_el0, x1                  // doorbell store leaves the cell at stage 2 and
-  ldp x2, x3, [sp, #16]              // takes no EL1 exception.
+2:                                   // the record path after a page-in that could not
+  ldp x0, x1, [sp, #0]               // map: every register as it was at the fault.
+  msr tpidr_el1, x0                  // ESR_EL1, ELR_EL1 and FAR_EL1 still hold the
+  msr tpidr_el0, x1                  // fault: the message's doorbell store leaves the cell
+  ldp x2, x3, [sp, #16]              // at stage 2 and takes no EL1 exception.
   ldp x4, x5, [sp, #32]
   ldp x6, x7, [sp, #48]
   ldp x8, x9, [sp, #64]

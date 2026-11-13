@@ -855,7 +855,7 @@ flowchart TB
     SN["stack k at 4 + 2k GiB, k < 64"]
   end
   subgraph high["TTBR1, persistent: 2 MiB blocks mapped where the runtime chooses (docs/m2.md)"]
-    P0["persist doc, a root whose type is not fixed-size (A8b)#59; a stack whose pages are a space of its own"]
+    P0["persist doc, a root whose type is not fixed-size (A8b)#59; a run of the space slots whose blocks are a space of its own"]
     P1["the default store#59; root 0 a tree: every fixed-size root an entry (A8a)"]
   end
   RAM -- "page pool backs" --> S0
@@ -949,11 +949,10 @@ flowchart TB
   moves above the IPA space (docs/stacks.md).
 - **Persistent roots (lang_plan.md A8).** `persist name T;` declares
   state that outlives the cell. A root of a fixed-size type is built
-  (A8a); one whose type is not fixed-size, a `vec` or an `arr` in it,
-  parses and checks, and a build refuses it, `E030 doc:0 Persistent
-  persist doc, whose type is not fixed-size (A8b)`. A root declares no
-  capacity, since it reserves address space as a data stack does
-  (docs/project.md, item 10).
+  (A8a), and so is one whose type is not fixed-size, a `vec`, an `arr`
+  or a `packed` in it (A8b). A root declares no capacity, since it
+  reserves address space as a data stack does (docs/project.md, item
+  10).
   - **Its name.** A cell is started under a name in one namespace with
     the source graph, `cell.foo`, and a root is kept under that name
     and its own name relative to the program's namespace: `persist
@@ -972,7 +971,18 @@ flowchart TB
     cell was started under (docs/kv.md 5), so two cells of one image
     share it, as they share the heap, under its single-writer
     convention (docs/m2.md 1): two of them that both commit break the
-    store, which has one writer, and a table per cell ends that.
+    store, which has one writer, and a table per cell ends that. A root
+    that is an object is shared more closely still (A8b): the two cells
+    open the one space the table names and map its blocks live, so each
+    sees the other's writes as they happen, where a fixed-size root is
+    each cell's own copy until a commit; one that grows the space past
+    what the other mapped is no fault, the other maps the new blocks at
+    its touch and grows the space only where `sv` says the touch is past
+    its end now; two that grow it at once may grow the space past the
+    root's run, whose blocks past it are never mapped and which the
+    next start opens while the value fits the run; and two that start
+    at once on a table that names no object each make one, of which the
+    table keeps the later.
   - **Where it is kept.** A root of a fixed-size type is an entry in
     one key-value table per instance (docs/kv.md), keyed by its name:
     read before `main`, read and written as plain memory, written back
@@ -1002,7 +1012,63 @@ flowchart TB
     The sign bit still tells the two halves apart. Every root is opened
     before `main` runs: a cell whose roots are not on this machine yet
     waits in its start, where whoever started it sees that, and the
-    program has no failure path for its roots.
+    program has no failure path for its roots. Built (A8b): the root's
+    entry holds the id of its object, a space whose first 64 bytes are
+    a header with the root's schema hash and the id of the store whose
+    table names it, its value after them (docs/store.md, "A persistent
+    root's object"). The object is mapped at a run of the space slots
+    (cell/cell.h, `cell_space_run`), an equal share of the 1,792 the
+    default store leaves to each such root of the program, at most 32 of
+    them (`E033`), and the root is a pointer into it, read and written as
+    a variable-size global is. A start that finds no entry for the root
+    makes its object, empty, with its header, puts the entry and commits
+    both in one transaction without `SYNC`, so that they reach the drive
+    in one flush; then the root is its type's empty value, as a root
+    with no object would be, until a commit. Decision: made at the start
+    that finds none and not at the first `commit`, since the root's
+    address may not move while the cell runs and nothing but a space
+    could hold its growth until then: a space made earlier and not named
+    by the table at once would stay in the store when the boot ends
+    without a commit, and nothing deletes one. That costs every such
+    root one of the store's 256 spaces from the program's first start,
+    whether the program ever commits it or not, and the first start
+    0.2 ms of `sv`'s commit for one root, 1 ms for 32, with no wait for
+    the drive. A start
+    that ends between the object's creation and that commit, or a flush
+    of another cell's that falls between the two, still leaves a space
+    of one zero block that no entry names: no op of today's `sv` closes
+    that, and the store's format version 3, where an object has an
+    owner, does. Waiting for an object that is not on this machine is
+    not built, since nothing carries objects between machines yet: the
+    start ends the cell, `persist doc: its object is not on this
+    machine`. A store mapped without `WRITE`, which `sv` gives no cell
+    today, ends the start that has an object to make, `persist doc: the
+    store is mapped without WRITE, so its object cannot be made`. A cell
+    on a fork of its store (`fork=`, docs/m2.md 5) finds the forked
+    table naming the object of the store it was forked from, which the
+    fork does not copy, and ends at its start, `persist doc: its object
+    is another table's, a fork's or another Garden's`, before it writes
+    anything; one whose forked table names none makes its own, which the
+    fork's table keeps.
+  - **What an object is trusted with.** An entry may come from another
+    Garden, so A8a checks every byte of it. An object never does: the
+    replicator carries the entry and not the space, the space is made
+    and written by this program on this machine, and `sv` hashes every
+    block it writes and ends a cell that loads one whose hash fails. And
+    an object may be gigabytes, which a check of every byte at every
+    start would load from the drive, where a start now loads a block at
+    its first touch. So the start checks the entry, the object's header,
+    its schema hash and table against the program's, and the value's
+    extent, its lengths and tags read as `g_size` reads them and each
+    compared before it is multiplied, against the object's blocks and
+    the root's run (`g_fits_<type>`, lang/croot.c), which keeps every
+    index the program checks against a length inside the object. It
+    does not check a tag or a link inside an element, nor does `commit`
+    check one: a link the program left dangling, after a `trim` of the
+    vec it pointed into, reads back as it was committed, as the running
+    program would have read it. What remains is another writer: today any cell
+    that learns the space's id may open it with `WRITE`, which the
+    store's format version 3, where an object has an owner, ends.
   - **What may persist.** A type with no `ref`, `view` or handle at any
     depth (`E024 held:0 NotFlat Held holds wchan int`), since a
     capability is this cell's and this run's, with a zero value, which
@@ -1025,8 +1091,16 @@ flowchart TB
     `COMMIT` of the store's space alone with `SYNC`, so that the
     statement ends with them on the drive, and a store with no room
     ends the cell with a line that names the root. What was not
-    committed is gone at the next start. A root an object holds is
-    committed the same way, its space in the same `COMMIT` (A8b).
+    committed is gone at the next start. Built (A8b): a root that is an
+    object has its entry put again in the same transaction, so that the
+    commit's clock names this machine's object, and its space is in the
+    same `COMMIT` as the store's, one transaction for every root the
+    statement names, which waits for the drive with `SYNC` as A8a's
+    does. What was not committed is gone at the next start, an object's
+    growth with it: its blocks read as they were committed, a block it
+    grew into reads as zero, and its value's lengths are the committed
+    ones. `trim` of a root's vec empties it and keeps its blocks, since
+    `sv` has no op that shrinks a space.
   - **A spawned cell** reads no table yet: it would share its
     spawner's store, which one cell writes. So a spawn whose function
     reaches a root, through what it calls, is refused, `E030 main:1
@@ -1041,7 +1115,40 @@ flowchart TB
     first: `reserve xs n` says whether there is room for `n` more
     elements of `xs` and holds that room, so that those `push`es cannot
     fail. It is a builtin, as `push` and `trim` are, and no keyword; it
-    is built when a program needs it.
+    is built when a program needs it. Built: growth writes past the
+    value's length as on a data stack, with no check. A touch of a
+    block of the root's run that has no mapping is a translation fault
+    at level 2 in the high half, which the runtime resolves inside the
+    cell as it does a stack's page (cell/vectors.S, cell/mmu_space.c):
+    it maps the block, one hcall, and when `sv` refuses the map because
+    the block is past the space's end, grows the space to it and maps
+    it, three or four, and the instruction retries. A block is
+    mapped at its first touch, a read's too, so that a start maps what
+    the program touches; the doorbell those hcalls ring also serves any
+    slots the interrupted code had pushed and not rung. Measured
+    (docs/measurements/lang-a8b-growable-roots.md): a megabyte of `push`
+    into a block the space did not have, its first touch `sv`'s first
+    load too, 3.3 to 3.6 ms where a volatile `vec`'s on fresh RAM is
+    1.4; over blocks mapped and clean since a commit, where the host
+    tracks the first write to each page, 1.6 ms; over blocks written
+    since, 1.1 to 1.2 ms, a volatile `vec`'s on mapped pages; and a
+    commit of it with `SYNC` 13.5 to 18 ms, the wait for the drive most
+    of it. The limits, each a line that
+    names the root, then the fault record: the root's run, `persist r0:
+    grew past its run of 55 blocks of 2 MiB`, after which a guard of
+    slots, one more than the root's elements fill, is never mapped, so
+    that no store of an element lands in the next root's run, and since
+    the runtime's `memset` and `memcpy` store upward (cell/mem.c), a copy
+    longer than the run touches the guard before anything after it; the
+    space's 2,048 blocks; the cell's 2,048 windows; and `sv`'s own,
+    which `sv` ends the cell at with its line: a block it has no unit
+    of its pool to load into, every one of its 512 units of 2 MiB
+    holding writes not yet committed, the whole Garden's. Growth before
+    a commit holds those units, so a root that grows by more than the
+    pool between two commits ends there, and sooner once a program's
+    share of those units is a limit of its own, which is being built: a
+    program that grows a root that far commits on the way, which makes
+    the units clean and `sv` free to evict them.
   - **A renamed root keeps its data (A8d).** The source store's `move`
     knows the name a root had (docs/source.md 6). The image lists a
     root's former names, and a start that finds data under one keeps it
@@ -1170,8 +1277,10 @@ flowchart TB
   place is an optimization to measure. An instance's stacks are
   numbered from its base, every callee's base is above everything its
   callers hold at once, and the count is the highest base plus need; a
-  fixed-size global is static data, a variable-size one and every
-  persistent root a stack of their own. Roots are ranked by lifetime: a
+  fixed-size global is static data and a variable-size one a stack of
+  its own; a persistent root takes no stack: a fixed-size one is static
+  data, any other its object in the high half ("Persistent roots",
+  above). Roots are ranked by lifetime: a
   reference may be bound or stored only where its root lives at least as
   long, returned only when rooted in a `ref` or `view` parameter, static
   data or a definition, and a `var` reference keeps the root it was
@@ -1610,15 +1719,15 @@ dropped at actors:5`, the place being where it happened; and the moves
 section 4 refuses: `r.reply is part of r`, `q is a global`, `copy r
 holds a handle`, `for over hs copies a handle`, `tx moved in a loop`);
 the stacks pass's `E033 Persist` (a persistent root whose type has no
-zero value, is larger than an entry, a key longer than a tree's, and two
-roots of one key: `a.lib.k and lib.k are both kept as lib.k`); the emitter's refusals of what a later step
+zero value, is larger than an entry, a key longer than a tree's, two
+roots of one key: `a.lib.k and lib.k are both kept as lib.k`, and a 33rd
+root that is not fixed-size); the emitter's refusals of what a later step
 brings, each naming the construct: `E029 Actor` (a variable-size message
 type other than an `arr` of fixed-size elements on the boot channel,
 among `spawn`'s arguments, as the values of a channel given to either,
 or in `decode`: with the program that sends one), `E030 Persistent` (a
-root whose type is not fixed-size: A8b; a spawn whose function reaches a
-root, and in a program that spawns a global whose initializer does:
-A8g), `E031 Raw` (`raw fn`, `asm`, `at`, `align`, `section`: A9), and
+spawn whose function reaches a root, and in a program that spawns a
+global whose initializer does: A8g), `E031 Raw` (`raw fn`, `asm`, `at`, `align`, `section`: A9), and
 `E032 Undefined` (a function declared without a body is called); the
 checker's `E034 Select`
 (a `select` with no cases) and `E035 Timer` (`sleep`, until `sv` has a

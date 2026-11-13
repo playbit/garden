@@ -12,9 +12,10 @@
  * their data stacks (lang/cstack.c); A6 the coroutines and channels of
  * lang.md 4 (lang/cco.c, with the generated scheduler in lang/crt.c); A6b
  * the handles that move and drop (lang.md 4, "Handles are single-owner"),
- * the stacks a coroutine owns and any value over a channel. Every actor,
- * persistent root and raw form is still refused with a diagnostic naming
- * the step that brings it (lang.md 5, E029 to E032). */
+ * the stacks a coroutine owns and any value over a channel; A8a and A8b
+ * the persistent roots (lang/croot.c). What is not built yet is refused
+ * with a diagnostic naming the step that brings it (lang.md 5, E029 to
+ * E032). */
 #ifndef LANG_EMIT_H
 #define LANG_EMIT_H
 
@@ -36,12 +37,10 @@
 
 /* ---- the refusals (lang.md 5) ----------------------------------------- */
 
-#define E_ACTOR 29 /* Actor: a variable-size message across cells or decoded */
-#define E_PERSISTENT                                                                              \
-    30 /* Persistent: a root whose type is not fixed-size (A8b), one a spawned cell reaches (A8g) \
-        */
-#define E_RAW       31 /* Raw: raw fn, asm, at, align, section (A9) */
-#define E_UNDEFINED 32 /* Undefined: a function declared without a body is called */
+#define E_ACTOR      29 /* Actor: a variable-size message across cells or decoded */
+#define E_PERSISTENT 30 /* Persistent: a root a spawned cell reaches (A8g) */
+#define E_RAW        31 /* Raw: raw fn, asm, at, align, section (A9) */
+#define E_UNDEFINED  32 /* Undefined: a function declared without a body is called */
 
 /* ---- the scope ----------------------------------------------------------- */
 
@@ -138,6 +137,7 @@ struct emitter {
     uint32_t ats[ATFNS_MAX][2];  /* the g_at functions emitted: a type, a link's target in it */
     uint32_t at_count;
     uint8_t  checkfn[TYPES_MAX]; /* its g_check function */
+    uint8_t  fitsfn[TYPES_MAX];  /* its g_fits function (lang/croot.c) */
     uint8_t  cap_drop;           /* g_cap_drop was emitted */
     uint8_t  rt_protos;          /* the runtime's drop prototypes were emitted */
     /* coroutines (lang/cco.c) */
@@ -436,9 +436,11 @@ void xsha256(struct emitter* em, uint32_t n, char* out);
 /* ---- lang/croot.c ----------------------------------------------------------- */
 
 /* Every persistent root of the program: a fixed-size one's static data,
- * schema hash and read before main, with the table's runtime, into the
- * declarations; a refusal for one whose type is not fixed-size (A8b). Returns how many
- * are entries, or UINT32_MAX, said, for a fault of the compiler's. */
+ * any other's pointer into its object, each one's schema hash, and the
+ * load before main that reads their entries and opens or makes the
+ * objects, with the table's runtime, into the declarations. Returns how
+ * many roots there are, or UINT32_MAX, said, for a fault of the
+ * compiler's. */
 uint32_t emit_roots(struct emitter* em);
 /* commit a b: the roots named written back and made durable (lang.md 3). */
 void xcommit(struct emitter* em, uint32_t n);

@@ -194,6 +194,29 @@ void cell_space_unmap(int64_t handle);
 int64_t cell_space_snapshot_at(
     int64_t handle, uint64_t first, uint64_t count, uint64_t va, struct sys_space_info* info);
 
+/* A run that grows (docs/lang.md 3, "Persistent roots"; lang/croot.c, a
+ * persistent root that is an object): cell_space_run reserves slots and,
+ * after them, guard slots for the handle's space, maps its block 0 at the
+ * first (info receives sv's report) and keeps the run for the cell's life.
+ * A later touch of a block of the run that has no mapping maps it, and
+ * grows the space first when sv says the block is past its end: a
+ * stage-1 fault the runtime resolves inside the cell (cell/vectors.S),
+ * with one hcall to map a block of the space and, past its end, a refused
+ * map, a grow or two and the map. A touch in the guard slots, or a block
+ * sv will not give, ends the cell with a line that begins with name and
+ * says the limit, then the fault record. Returns 0 with *va the run's address;
+ * SYS_E_FULL when CELL_RUNS_MAX runs are kept or no free run of slots is
+ * that long; or sv's error for the map, with nothing kept. */
+#define CELL_RUNS_MAX 32
+int64_t cell_space_run(
+    int64_t                handle,
+    uint64_t               slots,
+    uint64_t               guard,
+    const char*            name,
+    uint64_t               name_len,
+    uint64_t*              va,
+    struct sys_space_info* info);
+
 /* The key-value store (docs/kv.md; lib/kv.h; cell/kv.c). cell_kv_open
  * maps the space of handle whole at a run of KV_BLOCKS_MAX slots and opens
  * the store in it, s the app's own struct kv: 0, or SYS_E_FULL for no
@@ -277,6 +300,11 @@ extern uint32_t cell_fault_depth;
  * mapped or 1 when the pool is empty, the message written. */
 void    cell_stack_init(void);
 int64_t cell_stack_fault(uint64_t far);
+/* Internal, between cell/vectors.S and cell/mmu_space.c: the map, after a
+ * grow when it is past the space's end, of the block a translation fault
+ * at far found unmapped in the slots; 0 with the block mapped, 1 when far
+ * is no run's or the run cannot have the block, its line written. */
+int64_t cell_space_fault(uint64_t far);
 
 /* Internal, between cell/hcall.c, cell/heap.c and cell/mmu_space.c: the
  * heap's handle, its mapping at init, and count blocks installed at va in

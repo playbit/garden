@@ -7,13 +7,16 @@
  * at whatever alignment they have, and the pairs between them at addresses
  * on 16 bytes, so that none of those straddles a cache line. The three
  * overlap, and every byte stored is one of the call's. Below 16 bytes a
- * call is a loop of bytes. A word is loaded and stored at any address: a
- * plain access to Normal memory with SCTLR_EL1.A clear (cell/mmu.S), and
- * every mapping of a cell is Normal but the doorbell page, which neither
- * function is given. The file is compiled with -mgeneral-regs-only, since
- * the exception path calls it, and -fno-builtin, which keeps the compiler
- * from turning a loop here into a call to itself. The numbers are
- * docs/measurements/memset-memcpy.md. */
+ * call is a loop of bytes. Decision: the stores go up, the last pair after
+ * the body, so that the first store past a mapping is at its end: a run
+ * that grows (cell/mmu_space.c) ends with guard slots, and a copy that
+ * runs past it must touch the guard before anything after it. A word is
+ * loaded and stored at any address: a plain access to Normal memory with
+ * SCTLR_EL1.A clear (cell/mmu.S), and every mapping of a cell is Normal
+ * but the doorbell page, which neither function is given. The file is
+ * compiled with -mgeneral-regs-only, since the exception path calls it,
+ * and -fno-builtin, which keeps the compiler from turning a loop here into
+ * a call to itself. The numbers are docs/measurements/memset-memcpy.md. */
 #include "cell/cell.h"
 
 /* A 64-bit word at any address that may alias any object. */
@@ -38,9 +41,9 @@ void* memset(void* dst, int c, size_t n) {
     word*    head = (word*)(void*)d;
     word*    tail = (word*)(void*)(d + (n - 16));
     head[0] = w, head[1] = w;
-    tail[0] = w, tail[1] = w;
     size_t at = body_start(d);
     if (at >= n - 16) {
+        tail[0] = w, tail[1] = w;
         return dst; /* the head and the tail met */
     }
     /* Whole pairs from at, the last reaching into the tail and never past
@@ -56,6 +59,7 @@ void* memset(void* dst, int c, size_t n) {
     for (size_t i = 0; i < pairs % 4; i++, q += 2) {
         q[0] = w, q[1] = w;
     }
+    tail[0] = w, tail[1] = w;
     return dst;
 }
 
@@ -81,9 +85,9 @@ void* memcpy(void* restrict dst, const void* restrict src, size_t n) {
     word*       dh = (word*)(void*)d;
     word*       dt = (word*)(void*)(d + (n - 16));
     dh[0] = h0, dh[1] = h1;
-    dt[0] = t0, dt[1] = t1;
     size_t at = body_start(d);
     if (at >= n - 16) {
+        dt[0] = t0, dt[1] = t1;
         return dst; /* the head and the tail met */
     }
     /* Whole pairs from at, the last reaching into the tail and never past
@@ -103,6 +107,7 @@ void* memcpy(void* restrict dst, const void* restrict src, size_t n) {
         uint64_t w0 = r[0], w1 = r[1];
         q[0] = w0, q[1] = w1;
     }
+    dt[0] = t0, dt[1] = t1;
     return dst;
 }
 

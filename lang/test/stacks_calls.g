@@ -1,17 +1,16 @@
 -- expect: ok
--- stacks: stacks 9
--- stacks: root doc 0
--- stacks: global log 1
--- stacks: fn fill 7..7 tmp=7
+-- stacks: stacks 8
+-- stacks: global log 0
+-- stacks: fn fill 6..6 tmp=6
 -- stacks: fn count none
--- stacks: fn fetch 7..7 tmp=7
--- stacks: fn twice 7..8 a=7 b=8
--- stacks: fn main 2..6 xs=2 ys=3 tmp=4 name=4 tmp=5 tmp=6
+-- stacks: fn fetch 6..6 tmp=6
+-- stacks: fn twice 6..7 a=6 b=7
+-- stacks: fn main 1..5 xs=1 ys=2 tmp=3 name=3 tmp=4 tmp=5
 -- stacks: block main:6 none
--- stacks: fn each xs=vec int {main:6} 7..7 xs=7
--- build: E030 doc:0 Persistent persist doc, whose type is not fixed-size (A8b)
--- Stacks over the call graph (lang.md 3): a persistent root and a
--- variable-size global each take a stack of their own first; every
+-- stacks: fn each xs=vec int {main:6} 6..6 xs=6
+-- Stacks over the call graph (lang.md 3): a variable-size global takes a
+-- stack of its own first, and a persistent root none, since it is an
+-- object of its own in the high half (lang.md 3, "Persistent roots"); every
 -- variable-size local, parameter copied in and temporary has a stack of
 -- its own while it is live, assigned lowest-free in order and given back
 -- at the end of its scope or statement; a callee's stacks begin above

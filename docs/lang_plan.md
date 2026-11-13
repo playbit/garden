@@ -1,7 +1,7 @@
 # Implementing the Garden app language
 
-Status: A1 to A7, A8a, B1 and B2 are built; A8b to A8g, A9 and A10 are
-not.
+Status: A1 to A7, A8a, A8b, B1 and B2 are built; A8c to A8g, A9 and A10
+are not.
 [docs/lang.md](lang.md) states the language; this file is the order in
 which it gets built and what each step proves. docs/project.md section 7
 makes it the app language: new apps are written in it, and the C apps
@@ -771,9 +771,9 @@ Done.
   static data, read and written as a global is. `commit a b;`, a builtin
   statement of one or more roots by name: one transaction of the table,
   then `COMMIT` of the store's space with `SYNC`. Refused at build,
-  naming the step: a root whose type is not fixed-size (A8b); a spawn
-  whose function reaches a root, and in a program that spawns a global
-  whose initializer does (A8g).
+  naming the step: a root whose type is not fixed-size (A8b, since
+  built); a spawn whose function reaches a root, and in a program that
+  spawns a global whose initializer does (A8g).
 - **Observable:** `tests.counter`, the twin of `tests/counter.c`, prints
   1, then 2 on the next boot; `tests.uncommitted` is one ahead on the next
   boot, not two; `tests.settings` keeps `tests.settings.brush.size` as
@@ -784,8 +784,8 @@ Done.
   `lang/test.sh` has the refusals: a type that may not persist, one with
   no zero value, a value larger than an entry, two roots of one key
   (`lang/test/tree_persist/`), a commit of what is not a root, a
-  growable root's build, a spawn and an initializer that reach a root,
-  and the capacity form, which no longer parses.
+  spawn and an initializer that reach a root, and the capacity form,
+  which no longer parses; a growable root's build was one until A8b.
 - **Deletes:** the capacity form, `persist doc Doc 4;`. Keeps the C
   `tests/counter` and `tests/uncommitted`, which test `sv`'s heap, which
   no root uses.
@@ -797,16 +797,57 @@ Done.
 
 #### A8b Roots that are not fixed-size, objects of their own
 
-- **Builds:** a root whose type is not fixed-size, one that grows
-  (`vec`, anything holding one) or is sized at construction (`arr`,
-  `packed`), as a memory object of its own, a space whose region is
-  the root's data stack in the high half at an address the runtime
-  chooses, opened before `main`, created at the first commit; `commit`
-  of it in the same `COMMIT` as the table's; growth that ends the cell
-  with a message naming the root when the store has no room
-  (docs/project.md item 10), and `reserve` when a program needs one.
-- **Observable:** a list that grows across boots, committed and read
-  back; one machine writing it at a time.
+Done.
+
+- **Builds:** a root whose type is not fixed-size, one that grows (`vec`,
+  anything holding one) or is sized at construction (`arr`, `packed`), as
+  a memory object of its own: a space whose id the root's entry in the
+  table holds, an entry of a second kind (docs/store.md, "A persistent
+  root's entry"), with a 64-byte header holding the schema hash and the
+  id of the store whose table names it (docs/store.md, "A persistent
+  root's object"), mapped at a run of the space slots in the high half
+  at an address the runtime chooses, an equal share of what the default
+  store leaves to each such root, at most 32 a program (`E033`). Opened
+  before `main`, its header and its value's extent checked and nothing
+  more (docs/lang.md 3, "What an object is trusted with"); made, empty,
+  at the start that finds none, with its entry in one `COMMIT` without
+  `SYNC`. Decision: the plan said the first commit. A root's address may
+  not move while the cell runs, so until that commit its growth would
+  have to live in RAM's pool or Memory objects, 64 MiB at most, and be
+  copied and remapped at the commit; and a space made earlier and not
+  named by the table at once stays in the store when the boot ends
+  without a commit, since no op deletes one. Growth with no capacity
+  check: a block of the run is mapped at its first touch, after a grow
+  of the space when it is past the end, by the runtime's fault handler
+  for a translation fault in the space slots (`cell/vectors.S`,
+  `cell/mmu_space.c`, `cell_space_run`); past the run, the space, the
+  windows or the block pool the cell ends with a line naming the root.
+  `commit` of roots of both kinds in one transaction, each object's
+  space in the same `COMMIT` as the store's, with `SYNC`. `trim` of a
+  root empties it and keeps its blocks. `reserve` is not built: no
+  program needs it yet.
+- **Observable:** `tests.chain` grows a list by 100,000 entries a boot,
+  each linked to the one before, commits it and walks it back by its
+  links at the next start; `tests.growlost` grows by 3.2 MB past its
+  commit and finds the committed length at the next start;
+  `tests.sized` keeps an `arr`, a `packed` enum and an enum holding an
+  `arr` beside a fixed-size root, all committed in one statement;
+  `tests.rootlimit` grows one of 32 roots to the end of its run, `persist
+  r0: grew past its run of 55 blocks of 2 MiB`; a root whose type
+  changed ends the cell, `persist chain: its entry holds another type`,
+  and a cell on a fork of its store, `persist chain: its object is
+  another table's, a fork's or another Garden's`. `lang/test.sh` has the
+  clean program (`build_persist_obj`) and the refusal of a 33rd root
+  that is not fixed-size; the build of such a root no longer refuses.
+- **Measured:** `tests.rootgrow`, `tests.grow`'s megabyte of `push` on a
+  persistent `vec byte` (docs/measurements/lang-a8b-growable-roots.md):
+  into blocks the space did not have, 3.3 to 3.6 ms, where `tests.grow`
+  on fresh RAM is 1.4; over blocks mapped and clean since a commit, 1.6
+  ms; over blocks written since, 1.1 to 1.2 ms, a volatile `vec`'s on
+  mapped pages; a commit of it with `SYNC`, 13.5 to 18 ms. A start that
+  makes one object commits it in 0.2 ms of `sv`'s; one that opens it
+  loads its block 0 at the first touch, about 1.2 ms. `tests/hello`'s
+  round trip is as it was: the page-in path has one more instruction.
 
 #### A8c The schema kept, the append rule and migrate
 
@@ -898,7 +939,8 @@ which build what [docs/source.md](source.md) specifies.
 | B1 | stack entries and guards in the constant level-1 table, 64 level-2 tables in `.bss`, the data-abort path, the page pool, a constant native stack | `cell/mmu.S`, `cell/vectors.S`, `cell/stack.c`, `cell/cell.ld`, `cell/sys.h` | MMU and vectors: flagged, human review |
 | B2 | mailbox Channels, pull receive, the taken event, holder counts, `SPAWN`, the Cell kind, exclusive WRITE | `cell/sys.h`, `sv/cap.c`, `sv/cell.c`, `cell/hcall.c` | ABI: its own note, flagged, human review |
 | A8a | nothing in `sv` or `cell/`; generated code over the default store's tree | `cell/kv.c`, `lib/kvt.c` used, not changed | none |
-| A8b to A8g | each step's own note; A8g gives a spawned cell a name and a table of its own, which `SPAWN` and `sv`'s store do not do today | `cell/sys.h` and `sv/` for A8g | ABI: flagged, human review |
+| A8b | runs of the space slots that grow: a block mapped at its first touch, after a grow when past the space's end, by the fault handler's second classification, a translation fault in the space slots; no change to `sv`, `cell/sys.h` or the tables | `cell/vectors.S`, `cell/mmu_space.c`, `cell/cell.h` | exception vectors: flagged, human review |
+| A8c to A8g | each step's own note; A8g gives a spawned cell a name and a table of its own, which `SPAWN` and `sv`'s store do not do today | `cell/sys.h` and `sv/` for A8g | ABI: flagged, human review |
 | A9 | `cell/` rewritten a file at a time | `cell/*.c` | everything a cell may touch: flagged, per file |
 
 Track A's other steps change nothing below `apps/`.

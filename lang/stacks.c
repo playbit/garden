@@ -518,8 +518,9 @@ void handle_check(struct stacks* st, uint32_t t) {
  * links: their targets are parts of the root's own value, which a copy
  * keeps, and an entry, read on its bytes' word, which may be another
  * Garden's, is checked as decode checks a message (lang/cmsg.c), each link
- * landing on a value of its type. Any other root takes a stack, whose
- * region is the object A8b gives it. */
+ * landing on a value of its type. Any other root is an object of its own
+ * (lang/croot.c), whose region is a run of the space slots in the high
+ * half and no data stack: at most ROOT_OBJECTS_MAX of them. */
 static void persist_check(struct stacks* st, uint32_t d) {
     struct checker* ck = st->ck;
     uint32_t        t = ck->defs[d].type;
@@ -550,7 +551,15 @@ static void persist_check(struct stacks* st, uint32_t d) {
         return;
     }
     if (is_varsize(st, t)) {
-        st->global_stack[d] = st->globals++;
+        if (++st->objects > ROOT_OBJECTS_MAX) {
+            check_error(
+                ck,
+                E_PERSIST,
+                "Persist",
+                "%s is not fixed-size, and a program keeps at most %u such roots",
+                type_str(ck, t, x),
+                ROOT_OBJECTS_MAX);
+        }
         return;
     }
     uint32_t size = tinfo_get(st, t, 0)->size;
@@ -800,7 +809,7 @@ void report_name(struct stacks* st, FILE* out, uint32_t g) {
     }
 }
 
-/* One line per item: the count, each global and root on a stack, each
+/* One line per item: the count, each global on a stack, each
  * instance and block with its stacks and what is on them (lang.md 5).
  * Decision: an instance is named by its function, each type variable's
  * binding and the definition and statement each of its blocks is written
@@ -812,12 +821,7 @@ static void report(struct stacks* st, FILE* out) {
         uint32_t d = ck->prog[i];
         if (st->global_stack[d] != NO_STACK && !def_is_prelude(ck, d)) {
             char name[DEF_STR_MAX];
-            fprintf(
-                out,
-                "%s %s %u\n",
-                ck->defs[d].kind == D_PERSIST ? "root" : "global",
-                def_str(ck, d, name),
-                st->global_stack[d]);
+            fprintf(out, "global %s %u\n", def_str(ck, d, name), st->global_stack[d]);
         }
     }
     for (uint32_t g = 1; g < ck->gnode_count; g++) {
@@ -866,6 +870,7 @@ uint32_t stacks(struct stacks* st, struct checker* ck, FILE* out) {
     st->item_count = 1; /* index 0 ends a list */
     st->msg_count = 0;
     st->globals = 0;
+    st->objects = 0;
     walk_defs(st);
     persist_keys(st);
     graph_order(st);
