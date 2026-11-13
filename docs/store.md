@@ -447,7 +447,7 @@ this store that must not be lost.
 
 A key-value store that holds the source graph (docs/source.md 4) has
 root 0 a tree (above) of objects and refs, and root 1 a plain map of
-sessions. On the Mac the store is a file that `lang graph` reads whole
+sessions and their conflicts. On the Mac the store is a file that `lang graph` reads whole
 (docs/lang.md 2, "The source graph"): the store's pages from its first
 byte, a whole number of blocks, at most `KV_BLOCKS_MAX`. In a Garden it
 will be the source cell's default store (docs/source.md 1), which no
@@ -473,6 +473,7 @@ Root 1, a plain map:
 | key | value |
 |---|---|
 | `0x73` (`s`) and a session's name | the session entry below |
+| `0x63` (`c`), a merge session's name, a zero byte, and SHA-256 of the conflict's subject byte and its full name, 32 bytes | the conflict entry below |
 
 A ref's and a session's name is 1 to 64 bytes of `a` to `z`, `0` to `9`
 and `-`. A Garden writes only its own refs. A store whose root 0 is not
@@ -542,22 +543,51 @@ not stored.
 | 41 | 1 | author | its bytes, 0 to 255 |
 | 42 | 2 | | zero |
 | 44 | 4 | message | its bytes, 0 to 65,536 |
-| 48 | 32 × parents | | the parents' hashes, the lower first |
+| 48 | 8 | generation | 1 with no parent, else 1 + the largest of the parents': a function of the parents, which a merge's walk to the base goes by (docs/source.md 5) |
+| 56 | 32 × parents | | the parents' hashes, the lower first |
 | | author | | whatever the caller says it is: nothing checks it |
 | | message | | |
 
-**A session entry**, 73 bytes and its ref's name:
+A commit with no parent whose generation is not 1, or with parents whose
+generation is less than 2, is refused where it is read; a merge's walk
+refuses one whose generation is not 1 + its parents' largest.
+
+**A session entry**, 105 bytes and its ref's name:
 
 | offset | size | field | contents |
 |---|---|---|---|
-| 0 | 4 | version | 1 |
-| 4 | 4 | flags | zero; L4 marks a conflict session here |
-| 8 | 32 | base | the commit it was opened on or last committed; zero when the ref had none |
+| 0 | 4 | version | 2 |
+| 4 | 4 | flags | zero |
+| 8 | 32 | base | the commit it was opened on or last committed, or for a merge session the ref's head it merges into; zero when the ref had none |
 | 40 | 32 | root | its working root namespace |
-| 72 | 1 | ref | the length of the ref's name, then the name |
+| 72 | 32 | other | the commit a merge session merges in; zero for a session that is not one |
+| 104 | 1 | ref | the length of the ref's name, then the name |
+
+**A conflict entry**, one for each conflict a merge session holds
+(docs/source.md 5), 100 bytes and the full name. The full name is hashed
+in the key because it can be 584 bytes, eight namespaces and a name, and
+a key holds 511; the zero byte ends the session's name, which never
+holds one, so that the conflicts of one session are the keys from its
+prefix on and no other's.
+
+| offset | size | field | contents |
+|---|---|---|---|
+| 0 | 1 | kind | 1: both heads changed it, differently; 2: one changed it and the other deleted it; 3: rebound, the merged tree reads it otherwise than the text the merge took |
+| 1 | 1 | subject | 1: a definition; 2: a namespace's comment, of kind 1 or 2 |
+| 2 | 2 | name | the full name's bytes, 1 to 584; 0 for the root namespace's comment |
+| 4 | 32 | base | the base's text hash, zero for none |
+| 36 | 32 | ours | the text hash of the side the session holds, zero for none |
+| 68 | 32 | theirs | the other side's text hash, zero for none |
+| 100 | name | | the full name: `apps.clicker.put`, or a namespace's, `apps.clicker` |
+
+A comment's text hash is SHA-256 of its lines as the namespace object
+holds them, and zero means no comment. A rebound definition's three
+hashes are its name's texts as for any definition; what it reads as now
+is the session's own text.
 
 Nothing is reclaimed: an object stays when nothing names it, a session's
-when it is aborted (docs/source.md 4). The pages a write copies are the
+when it is aborted (docs/source.md 4); an abort deletes the session's
+entry and its conflict entries. The pages a write copies are the
 key-value store's, which a compaction reclaims (docs/kv.md 4).
 
 ## The boot space

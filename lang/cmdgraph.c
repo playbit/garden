@@ -57,6 +57,7 @@ static int usage(void) {
         "       lang graph store delete session name | move session name name\n"
         "       lang graph store place session name [after name] | import session dir\n"
         "       lang graph store commit session message [author]\n"
+        "       lang graph store merge ref where [session] | conflicts session\n"
         "       lang graph store show where name | list where [namespace] | find where name\n"
         "       lang graph store check where | hash where name | log where | diff where where\n"
         "       lang graph store export where dir\n",
@@ -109,6 +110,10 @@ static int operation(struct graph* g, int argc, char** argv) {
         return mirror_import(g, argv[1], argv[2]);
     } else if (strcmp(op, "commit") == 0 && (argc == 3 || argc == 4)) {
         return graph_commit(g, argv[1], argv[2], argc == 4 ? argv[3] : "");
+    } else if (strcmp(op, "merge") == 0 && (argc == 3 || argc == 4)) {
+        return graph_merge(g, argv[1], argv[2], argc == 4 ? argv[3] : NULL);
+    } else if (strcmp(op, "conflicts") == 0 && argc == 2) {
+        return graph_conflicts(g, argv[1], stdout);
     } else if (strcmp(op, "show") == 0 && argc == 3) {
         return graph_show(g, argv[1], argv[2]);
     } else if (strcmp(op, "list") == 0 && (argc == 2 || argc == 3)) {
@@ -285,7 +290,7 @@ int graph_main(int argc, char** argv) {
     /* A command is whole or nothing: one that failed, a commit whose session
      * could not follow its ref or a usage error on a store that did not
      * exist, leaves the file as it was. */
-    if (graph.changed && status == 0) {
+    if (graph.changed && (status == 0 || status == 3)) {
         if (!store_compact(&store, &before) || !store_write(path, base, store.blocks)) {
             status = 2;
         }

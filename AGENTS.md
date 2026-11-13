@@ -878,14 +878,16 @@ anywhere: no packages, no init system, no shell inside the image.
   do, the C of every clean program
   compiled with the cell flags; a compiler that fails them builds no app.
   It builds and runs `_build/graphtest` too, the source graph's model
-  test (`lang/test/graph_test.c`), under ASan and UBSan, and
+  test (`lang/test/graph_test.c`), its writes and then its merges, under
+  ASan and UBSan, and
   `lang/roundtrip.sh src`, the mirror's round trip: `src/` imported
   into an empty graph, exported byte for byte and imported again for
   the same root; either failing fails the build. `lang graph <store>
   <operation>` holds a tree in a graph in a file (docs/lang.md 2, "The
   source graph"): `open`, `put`, `replace`, `delete`, `move`, `place`,
-  `import`, `commit`, `export` and the reading operations, `src/`
-  staying the source.
+  `import`, `commit`, `merge`, `conflicts`, `export` and the reading
+  operations, `src/` staying the source; a merge that leaves a merge
+  session to resolve ends with status 3.
   The language's source is a tree, `src/` (docs/lang.md 2, "Namespaces
   and files"): a file is a namespace, so `src/apps/clicker.g` holds every
   definition of `apps.clicker` and its `main` is `apps.clicker.main`; a

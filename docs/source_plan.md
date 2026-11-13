@@ -1,7 +1,7 @@
 # Implementing the source graph and boot by hash
 
-Status: plan; S1, S2, S3, L1, L2 and L3 are built, the other L steps and
-the G steps are not. The design is [docs/source.md](source.md); this file is
+Status: plan; S1, S2, S3, L1, L2, L3 and L4 are built, L5 and the G
+steps are not. The design is [docs/source.md](source.md); this file is
 the order it gets built in and where each step stands. A step is one pull request. A step
 that changes `cell/sys.h`, `sv` or a stored format settles its shapes
 and numbers in a note in its pull request before any code, as docs/m1.md
@@ -18,7 +18,7 @@ land and goes with the last step, G4.
 | L1 | namespaces and files | | done |
 | L2 | the two hashes | L1 | done |
 | L3 | the graph on the Mac | L2 | done |
-| L4 | merge | L3 | not started |
+| L4 | merge | L3 | done |
 | L5 | programs as values and the app index | L3 | not started |
 | G1 | the source cell | L3, S1 | not started |
 | G2 | building through the host | G1, S2 | not started |
@@ -253,18 +253,31 @@ Three pull requests, each a concern of its own, in this order:
 
 ### L4 Merge
 
-- **Builds:** the common ancestor by a bounded walk; the three-way
-  merge over namespaces; the merge of a namespace's order as a list
-  (docs/source.md 5); the automatic commit; the conflict session;
-  `merge` as a command.
-- **Observable:** acceptance 3, in the model test: two sessions of
-  random edits from one base; the merge one way and the other give one
-  root; the conflicts are exactly the names both changed differently;
-  a merge whose result does not check commits nothing; a run that one
-  side added or moved is together in the result, and no order
-  conflicts.
-- **Measured:** a merge of two commits 10 and 1,000 definitions apart.
-- **The note settles:** the list merge's algorithm and its ties.
+Built (docs/source.md 5; the bytes are docs/store.md's, "The source
+graph"). `lang/merge.c` walks from the two heads to their base by the
+commits' generations, which a commit now holds, merges the three trees
+by namespace object into the compiler's model, `lang/order.c` merging a
+namespace's order as a list, and reads the result: nothing to do, a
+fast-forward, the automatic commit of a clean merge that checks, or a
+merge session whose conflicts are entries of root 1, each cleared by a
+write that names it. `merge` and `conflicts` are operations and
+commands; a `commit` whose ref moved and an `import` of a directory on
+another base are merges. `_build/graphtest`'s second phase is acceptance
+3: refs branched by merges, random writes on each, the merge one way and
+the other one commit when clean, its tree and its conflicts the model's,
+a merge that does not check committed by nothing, a commit into a moved
+ref; and the directed cases, each side's three definitions added at the
+end together, a move and an edit, the note's price, a conflict by name,
+a rebound name. The numbers are in docs/measurements/l4-merge.md: a
+clean merge of a tree of 2,000 definitions is its check and 2.6 ms at
+10 definitions apart, 3.8 at 1,000, at `-O2`.
+
+- **The note settled** (PR 134): the walk by generation over two whole
+  histories, whose bound would have stopped every merge into a long
+  history; the list merge's skeleton and gaps and its ties; a rebound
+  bare name as a conflict; ours as the side the session's work is on;
+  the session entry's version 2 and the conflict entry: docs/source.md
+  5, decisions 39 to 42.
 
 ### L5 Programs as values and the app index
 

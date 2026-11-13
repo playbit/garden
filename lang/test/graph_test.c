@@ -17,8 +17,15 @@
  * with a comment; a put writes a reference into its own namespace as the
  * bare name, which the graph stores in full. References only go to
  * definitions made before, so a cycle needs a move onto a name that a
- * stale reference holds. The graph's own lines on stdout and its
- * refusals on stderr go to _build/graphtest.log. */
+ * stale reference holds.
+ *
+ * The second phase (L4) branches two refs from the head by merges, writes
+ * on each at random, and merges them: the model's merge, the name merge
+ * and the note's list merge written again from PR 134's note, is the
+ * truth for the merged tree and its conflicts, and a clean merge that
+ * checks must be one commit both ways. Then the directed cases of
+ * acceptance 3 and the note's worked examples. The graph's own lines on
+ * stdout and its refusals on stderr go to _build/graphtest.log. */
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -98,6 +105,8 @@ static char            serial_a[SERIAL];
 static char            serial_b[SERIAL];
 static uint32_t        done[3]; /* commits made, refused for no check, refused for no change */
 static uint32_t        writes;  /* writes read back, exported and imported */
+static const char*     sess = "work"; /* the session the writes go to */
+static uint32_t        name_next;     /* a new definition's name: f and this, never used before */
 
 int64_t kv_host_grow(struct kv* s) {
     (void)s;
@@ -348,7 +357,7 @@ static void store_new(struct kv* s, uint8_t* buf, struct graph* g, uint64_t repl
 static void verify(void) {
     uint8_t root_a[32];
     uint8_t root_b[32];
-    need(graph_tree(&ga, "work", root_a) == 0, "the session's tree reads back");
+    need(graph_tree(&ga, sess, root_a) == 0, "the session's tree reads back");
     serial_graph(ga.m, serial_a);
     serial_count(&m, serial_b);
     need(
@@ -356,7 +365,7 @@ static void verify(void) {
         "the tree is the model's:\n%s--- the model's:\n%s",
         serial_a,
         serial_b);
-    need(mirror_export(&ga, "work", DIR) == 0, "the session exports");
+    need(mirror_export(&ga, sess, DIR) == 0, "the session exports");
     store_new(&kv_b, buf_b, &gb, 2);
     need(graph_open(&gb, "main", "t") == 0, "an empty store's session opens");
     need(mirror_import(&gb, "t", DIR) == 0, "the export imports");
@@ -379,7 +388,7 @@ static void verify_commits(void) {
 }
 
 static void root_now(uint8_t root[32]) {
-    need(graph_tree(&ga, "work", root) == 0, "the session's tree reads back");
+    need(graph_tree(&ga, sess, root) == 0, "the session's tree reads back");
 }
 
 /* ---- the operations ------------------------------------------------------------ */
@@ -394,7 +403,7 @@ static int def_new(int n) {
     d->id = m.defs;
     d->k = below(100);
     d->comment = below(3) == 0;
-    snprintf(d->name, sizeof d->name, "f%u", d->id);
+    snprintf(d->name, sizeof d->name, "f%u", name_next++);
     for (uint32_t t = 0; t < 4 && d->refs < REFS_N && m.defs > 0; t++) {
         uint32_t j = below(m.defs);
         if (m.d[j].live && below(2) == 0) {
@@ -481,7 +490,7 @@ static void op_put(void) {
     }
     make_ns(&m, n);
     expect(
-        graph_put(&ga, "work", ns_path[n], text, (uint32_t)len, after >= 0 ? after_name : NULL),
+        graph_put(&ga, sess, ns_path[n], text, (uint32_t)len, after >= 0 ? after_name : NULL),
         0,
         "a put");
     text[0] = 0;
@@ -527,7 +536,7 @@ static void op_replace(void) {
         len += snprintf(text + len, sizeof text - (size_t)len, "\n");
     }
     make_ns(&m, n);
-    expect(graph_replace(&ga, "work", ns_path[n], text, (uint32_t)len), 0, "a replace");
+    expect(graph_replace(&ga, sess, ns_path[n], text, (uint32_t)len), 0, "a replace");
 }
 
 /* A live definition: its index, -1 for none. */
@@ -551,7 +560,7 @@ static void op_delete(void) {
     full_name(&m.d[d], full, sizeof full);
     entry_remove(ns, (uint32_t)entry_of(ns, d));
     m.d[d].live = 0;
-    expect(graph_delete(&ga, "work", full), 0, "a delete");
+    expect(graph_delete(&ga, sess, full), 0, "a delete");
 }
 
 static void op_delete_ns(void) {
@@ -560,7 +569,7 @@ static void op_delete_ns(void) {
             && !has_child(&m, (int)n))
         {
             m.ns[n].present = 0;
-            expect(graph_delete(&ga, "work", ns_path[n]), 0, "a namespace's delete");
+            expect(graph_delete(&ga, sess, ns_path[n]), 0, "a namespace's delete");
             return;
         }
     }
@@ -601,7 +610,7 @@ static void op_move(void) {
         make_ns(&m, dst);
         entry_insert(&m.ns[dst], m.ns[dst].count, (struct mentry){ d, "" });
     }
-    expect(graph_move(&ga, "work", from, to), 0, "a move");
+    expect(graph_move(&ga, sess, from, to), 0, "a move");
 }
 
 static void op_place(void) {
@@ -619,12 +628,12 @@ static void op_place(void) {
         uint32_t i = below(ns->count);
         if (ns->e[i].def >= 0) {
             entry_insert(ns, i + 1, e);
-            expect(graph_place(&ga, "work", full, m.d[ns->e[i].def].name), 0, "a place after");
+            expect(graph_place(&ga, sess, full, m.d[ns->e[i].def].name), 0, "a place after");
             return;
         }
     }
     entry_insert(ns, 0, e);
-    expect(graph_place(&ga, "work", full, NULL), 0, "a place at the top");
+    expect(graph_place(&ga, sess, full, NULL), 0, "a place at the top");
 }
 
 /* Every definition of a namespace that refers to one that is not there
@@ -644,7 +653,7 @@ static void op_mend(void) {
             }
         }
         if (len > 0) {
-            expect(graph_put(&ga, "work", ns_path[n], text, (uint32_t)len, NULL), 0, "a mend");
+            expect(graph_put(&ga, sess, ns_path[n], text, (uint32_t)len, NULL), 0, "a mend");
             verify();
             writes++;
         }
@@ -723,6 +732,7 @@ static void run(uint64_t seed) {
     memset(&m, 0, sizeof m);
     m.ns[0].present = 1;
     base = m;
+    name_next = 0;
     for (uint32_t i = 0; i < commit_count; i++) {
         free(commits[i].serial);
     }
@@ -760,6 +770,832 @@ static void run(uint64_t seed) {
     verify_commits();
 }
 
+/* ---- the second phase: merges (docs/source_plan.md L4) ------------------------ */
+
+/* Rounds of two refs branched from the main ref's head by a merge into a
+ * ref with no commit, a session of random writes on each committed, and
+ * the two heads merged one way and the other. The model's merge is the
+ * truth: names three-way by their full forms, a namespace's comment the
+ * same, free comments by text and occurrence, and the order merged as a
+ * list by the rule of PR 134's note, written again here from the note. A
+ * clean merge that checks is one commit both ways; any other is refused
+ * without a session and is a merge session with one, whose tree is the
+ * model's, whose conflicts are exactly the model's, and which commits once
+ * each conflict is cleared by a write that names it. Then two sessions on
+ * one of the refs commit in turn, so that the second commit finds its ref
+ * moved and is merged in. */
+
+#define ROUNDS    4u
+#define SIDE_OPS  12u
+#define WANT_MAX  256u
+#define KEY_BYTES 48u
+#define IDS_N     (3u * ENTRIES_N)
+
+enum { TAKE_X = 1, TAKE_Y, THREE };
+
+static struct model sx_m; /* the two sides, and the merge */
+static struct model sy_m;
+static struct model mm;
+static char         want[WANT_MAX][80]; /* the conflicts, as "both a.f3" */
+static uint32_t     want_n;
+static char         got_lines[SERIAL];
+static uint32_t merges[4]; /* clean commits, merge sessions resolved, refused as not checking, moved
+                              commits merged */
+
+static int under(int i, int n) {
+    for (int k = i; k >= 0; k = ns_parent[k]) {
+        if (k == n) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Namespace n and every namespace under it as text: what its object's
+ * hash names. */
+static void subtree(const struct model* x, int n, char* out) {
+    int len = 0;
+    out[0] = 0;
+    for (uint32_t i = 0; i < NS_N; i++) {
+        const struct mns* ns = &x->ns[i];
+        if (!under((int)i, n)) {
+            continue;
+        }
+        len += snprintf(out + len, SERIAL - (size_t)len, "N%u %d\n", i, ns->present);
+        if (!ns->present) {
+            continue;
+        }
+        len += snprintf(out + len, SERIAL - (size_t)len, "C %s", ns->comment);
+        for (uint32_t e = 0; e < ns->count; e++) {
+            if (ns->e[e].def < 0) {
+                len += snprintf(out + len, SERIAL - (size_t)len, "F %s", ns->e[e].text);
+            } else {
+                len += def_text(&x->d[ns->e[e].def], 0, out + len, SERIAL - (size_t)len);
+            }
+        }
+    }
+}
+
+/* An entry's key: "D" and a definition's name, or "F", a free comment's
+ * text and its occurrence of that text before it in the namespace. */
+static void entry_key(
+    const struct model* x, const struct mns* ns, uint32_t e, char out[KEY_BYTES]) {
+    if (ns->e[e].def >= 0) {
+        snprintf(out, KEY_BYTES, "D%s", x->d[ns->e[e].def].name);
+        return;
+    }
+    uint32_t occ = 0;
+    for (uint32_t i = 0; i < e; i++) {
+        occ += ns->e[i].def < 0 && strcmp(ns->e[i].text, ns->e[e].text) == 0;
+    }
+    snprintf(out, KEY_BYTES, "F%s#%u", ns->e[e].text, occ);
+}
+
+struct okey {
+    char key[KEY_BYTES];
+    int  side[3]; /* the entry's index on the base, x and y, -1 for none */
+};
+
+static struct okey keys[IDS_N];
+static uint32_t    key_n;
+
+static uint32_t key_id(const char* k) {
+    for (uint32_t i = 0; i < key_n; i++) {
+        if (strcmp(keys[i].key, k) == 0) {
+            return i;
+        }
+    }
+    need(key_n < IDS_N, "room for the keys");
+    snprintf(keys[key_n].key, KEY_BYTES, "%s", k);
+    keys[key_n].side[0] = keys[key_n].side[1] = keys[key_n].side[2] = -1;
+    return key_n++;
+}
+
+/* The note's list merge, from the note: lists of ids in their orders,
+ * lo and hi the heads by commit hash. */
+static uint32_t list_merge(
+    const uint32_t* b,
+    uint32_t        nb,
+    const uint32_t* lo,
+    uint32_t        nl,
+    const uint32_t* hi,
+    uint32_t        nh,
+    const int*      kept,
+    uint32_t*       out) {
+    static int      pos[IDS_N];
+    static int      moved[2][IDS_N];
+    static int      held[2][IDS_N];
+    static int      skel[IDS_N];
+    const uint32_t* side[2] = { lo, hi };
+    uint32_t        n[2] = { nl, nh };
+    for (uint32_t i = 0; i < key_n; i++) {
+        pos[i] = -1;
+        moved[0][i] = moved[1][i] = held[0][i] = held[1][i] = skel[i] = 0;
+    }
+    for (uint32_t i = 0; i < nb; i++) {
+        pos[b[i]] = (int)i;
+    }
+    for (int s = 0; s < 2; s++) {
+        uint32_t seq[ENTRIES_N];
+        int      dp[ENTRIES_N];
+        int      pred[ENTRIES_N];
+        int      on[ENTRIES_N];
+        uint32_t k = 0;
+        for (uint32_t i = 0; i < n[s]; i++) {
+            held[s][side[s][i]] = 1;
+            if (pos[side[s][i]] >= 0) {
+                seq[k++] = side[s][i];
+            }
+        }
+        int best = -1;
+        for (uint32_t i = 0; i < k; i++) {
+            dp[i] = 1;
+            pred[i] = -1;
+            on[i] = 0;
+            for (uint32_t j = 0; j < i; j++) {
+                if (pos[seq[j]] < pos[seq[i]] && dp[j] + 1 > dp[i]) {
+                    dp[i] = dp[j] + 1;
+                    pred[i] = (int)j;
+                }
+            }
+            if (best < 0 || dp[i] > dp[best]) {
+                best = (int)i;
+            }
+        }
+        for (int i = best; i >= 0; i = pred[i]) {
+            on[i] = 1;
+        }
+        for (uint32_t i = 0; i < k; i++) {
+            moved[s][seq[i]] = !on[i];
+        }
+    }
+    uint32_t skeleton[ENTRIES_N];
+    uint32_t sn = 0;
+    for (uint32_t i = 0; i < nb; i++) {
+        if (kept[b[i]] && !moved[0][b[i]] && !moved[1][b[i]]) {
+            skel[b[i]] = (int)++sn;
+            skeleton[sn - 1] = b[i];
+        }
+    }
+    uint32_t count = 0;
+    for (uint32_t g = 0; g <= sn; g++) {
+        if (g > 0) {
+            out[count++] = skeleton[g - 1];
+        }
+        for (int s = 0; s < 2; s++) {
+            uint32_t gap = 0;
+            for (uint32_t i = 0; i < n[s]; i++) {
+                uint32_t x = side[s][i];
+                if (skel[x]) {
+                    gap = (uint32_t)skel[x];
+                    continue;
+                }
+                int placer = pos[x] >= 0 ? (moved[0][x] ? 0 : 1) : (held[0][x] ? 0 : 1);
+                if (kept[x] && placer == s && gap == g) {
+                    out[count++] = x;
+                }
+            }
+        }
+    }
+    return count;
+}
+
+static void want_add(const char* kind, int comment, const char* name) {
+    need(want_n < WANT_MAX, "room for the conflicts");
+    snprintf(
+        want[want_n++],
+        sizeof want[0],
+        "%s%s %s",
+        kind,
+        comment ? " comment" : "",
+        name[0] != 0 ? name : "(the root)");
+}
+
+/* Three texts merged: 0 x's, 1 y's, -1 a conflict. */
+static int three(const char* b, const char* x, const char* y) {
+    if (strcmp(x, y) == 0 || strcmp(b, y) == 0) {
+        return 0;
+    }
+    return strcmp(b, x) == 0 ? 1 : -1;
+}
+
+/* Namespace i of side src into the merge, its definitions copied. */
+static void take_ns(const struct model* src, int i) {
+    mm.ns[i] = src->ns[i];
+    for (uint32_t e = 0; e < mm.ns[i].count; e++) {
+        int d = mm.ns[i].e[e].def;
+        if (d >= 0) {
+            need(mm.defs < DEFS_N, "room in the merge");
+            mm.d[mm.defs] = src->d[d];
+            mm.d[mm.defs].id = mm.defs;
+            mm.ns[i].e[e].def = (int)mm.defs++;
+        }
+    }
+}
+
+/* The three-way merge of namespace i: comment, definitions, free comments
+ * and their order, ours x or y; lo_x when x's head has the lower hash. */
+static void three_ns(const struct model* bm, int i, int ours_x, int lo_x) {
+    const struct model* side[3] = { bm, &sx_m, &sy_m };
+    const struct mns*   ns[3] = { &bm->ns[i], &sx_m.ns[i], &sy_m.ns[i] };
+    struct mns*         out = &mm.ns[i];
+    static char         text[3][256];
+    memset(out, 0, sizeof *out);
+    int c = three(ns[0]->comment, ns[1]->comment, ns[2]->comment);
+    if (c < 0) {
+        want_add(
+            ns[1]->comment[0] == 0 || ns[2]->comment[0] == 0 ? "deleted" : "both", 1, ns_path[i]);
+        c = ours_x ? 0 : 1;
+    }
+    snprintf(out->comment, sizeof out->comment, "%s", ns[1 + c]->comment);
+    key_n = 0;
+    uint32_t list[3][ENTRIES_N];
+    for (int k = 0; k < 3; k++) {
+        for (uint32_t e = 0; e < ns[k]->count; e++) {
+            char key[KEY_BYTES];
+            entry_key(side[k], ns[k], e, key);
+            uint32_t id = key_id(key);
+            keys[id].side[k] = (int)e;
+            list[k][e] = id;
+        }
+    }
+    int      kept[IDS_N];
+    int      from[IDS_N]; /* the side whose entry it is */
+    uint32_t order[IDS_N];
+    for (uint32_t id = 0; id < key_n; id++) {
+        const struct okey* k = &keys[id];
+        from[id] = k->side[1] >= 0 ? 1 : k->side[2] >= 0 ? 2 : 0;
+        if (k->key[0] == 'F') {
+            kept[id] = k->side[0] >= 0 ? k->side[1] >= 0 && k->side[2] >= 0
+                                       : k->side[1] >= 0 || k->side[2] >= 0;
+            continue;
+        }
+        for (int s = 0; s < 3; s++) {
+            text[s][0] = 0;
+            if (k->side[s] >= 0) {
+                def_text(&side[s]->d[ns[s]->e[k->side[s]].def], 0, text[s], sizeof text[s]);
+            }
+        }
+        int r = three(text[0], text[1], text[2]);
+        if (r < 0) {
+            char full[64];
+            snprintf(full, sizeof full, "%s%s%s", ns_path[i], i != 0 ? "." : "", k->key + 1);
+            want_add(text[1][0] == 0 || text[2][0] == 0 ? "deleted" : "both", 0, full);
+            r = ours_x ? 0 : 1;
+        }
+        kept[id] = k->side[1 + r] >= 0;
+        from[id] = 1 + r;
+    }
+    const uint32_t* lo = lo_x ? list[1] : list[2];
+    const uint32_t* hi = lo_x ? list[2] : list[1];
+    uint32_t        n = list_merge(
+        list[0],
+        ns[0]->count,
+        lo,
+        lo_x ? ns[1]->count : ns[2]->count,
+        hi,
+        lo_x ? ns[2]->count : ns[1]->count,
+        kept,
+        order);
+    for (uint32_t j = 0; j < n; j++) {
+        const struct okey* k = &keys[order[j]];
+        int                s = from[order[j]];
+        struct mentry      e = ns[s]->e[k->side[s]];
+        if (e.def >= 0) {
+            need(mm.defs < DEFS_N, "room in the merge");
+            mm.d[mm.defs] = side[s]->d[e.def];
+            mm.d[mm.defs].id = mm.defs;
+            e.def = (int)mm.defs++;
+        }
+        need(out->count < ENTRIES_N, "room in a merged namespace");
+        out->e[out->count++] = e;
+    }
+}
+
+/* The model's merge of the two sides from the base into mm, the
+ * conflicts into want. */
+static void model_merge(const struct model* bm, int ours_x, int lo_x) {
+    static char sb[SERIAL];
+    static char sxs[SERIAL];
+    static char sys[SERIAL];
+    int         mode[NS_N];
+    memset(&mm, 0, sizeof mm);
+    want_n = 0;
+    for (uint32_t i = 0; i < NS_N; i++) {
+        int up = i == 0 ? THREE : mode[ns_parent[i]];
+        if (up != THREE) {
+            mode[i] = up;
+        } else {
+            subtree(bm, (int)i, sb);
+            subtree(&sx_m, (int)i, sxs);
+            subtree(&sy_m, (int)i, sys);
+            mode[i] = strcmp(sxs, sys) == 0 || strcmp(sb, sys) == 0 ? TAKE_X
+                    : strcmp(sb, sxs) == 0
+                        ? TAKE_Y
+                        : THREE;
+        }
+        if (mode[i] == TAKE_X) {
+            take_ns(&sx_m, (int)i);
+        } else if (mode[i] == TAKE_Y) {
+            take_ns(&sy_m, (int)i);
+        } else {
+            three_ns(bm, (int)i, ours_x, lo_x);
+        }
+    }
+    /* a namespace merged three ways is there when both sides hold it or
+     * when it holds anything, a namespace under it among that */
+    for (uint32_t i = NS_N; i-- > 0;) {
+        if (mode[i] == THREE) {
+            mm.ns[i].present =
+                i == 0 || (sx_m.ns[i].present && sy_m.ns[i].present) || mm.ns[i].comment[0] != 0
+                || mm.ns[i].count != 0 || has_child(&mm, (int)i);
+        }
+    }
+    for (uint32_t i = 1; i < NS_N; i++) {
+        need(
+            !mm.ns[i].present || mm.ns[ns_parent[i]].present,
+            "a merged namespace's parent is there");
+    }
+}
+
+/* The tree at where is the merge's. */
+static void tree_is_merge(const char* where, const char* what) {
+    uint8_t root[32];
+    need(graph_tree(&ga, where, root) == 0, "%s reads back", what);
+    serial_graph(ga.m, serial_a);
+    serial_count(&mm, serial_b);
+    need(
+        strcmp(serial_a, serial_b) == 0,
+        "%s is the model's merge:\n%s--- the model's:\n%s",
+        what,
+        serial_a,
+        serial_b);
+}
+
+static int line_order(const void* a, const void* b) {
+    return strcmp(*(const char* const*)a, *(const char* const*)b);
+}
+
+/* The session's conflicts are the model's. */
+static void conflicts_are(const char* session) {
+    static char* got[WANT_MAX];
+    static char* exp[WANT_MAX];
+    uint32_t     n = 0;
+    FILE*        f = fmemopen(got_lines, sizeof got_lines, "w");
+    need(f != NULL, "a stream in memory");
+    expect(graph_conflicts(&ga, session, f), 0, "the conflicts");
+    fputc(0, f);
+    fclose(f);
+    for (char* line = strtok(got_lines, "\n"); line != NULL && n < WANT_MAX;
+         line = strtok(NULL, "\n"))
+    {
+        /* the kind, maybe "comment", the name: what precedes the three hashes */
+        char* end = line + strlen(line);
+        for (int k = 0; k < 3 && end > line; k++) {
+            while (end > line && end[-1] != ' ') {
+                end--;
+            }
+            *--end = 0;
+        }
+        got[n++] = line;
+    }
+    for (uint32_t i = 0; i < want_n; i++) {
+        exp[i] = want[i];
+    }
+    qsort(got, n, sizeof got[0], line_order);
+    qsort(exp, want_n, sizeof exp[0], line_order);
+    need(n == want_n, "%u conflicts, the model says %u", n, want_n);
+    for (uint32_t i = 0; i < n; i++) {
+        need(strcmp(got[i], exp[i]) == 0, "the conflict %s, the model says %s", got[i], exp[i]);
+    }
+}
+
+/* A namespace of the merge as the text of a replace, in full. */
+static int ns_text(const struct model* x, int i, char* out, size_t max) {
+    const struct mns* ns = &x->ns[i];
+    int               len = 0;
+    if (ns->comment[0] != 0) {
+        len += snprintf(out + len, max - (size_t)len, "%s\n", ns->comment);
+    } else if (ns->count > 0 && ns->e[0].def < 0) {
+        len += snprintf(out + len, max - (size_t)len, "--\n\n");
+    }
+    for (uint32_t e = 0; e < ns->count; e++) {
+        if (ns->e[e].def >= 0) {
+            len += def_text(&x->d[ns->e[e].def], 0, out + len, max - (size_t)len);
+        } else {
+            len += snprintf(out + len, max - (size_t)len, "%s", ns->e[e].text);
+        }
+        len += snprintf(out + len, max - (size_t)len, "\n");
+    }
+    return len;
+}
+
+/* Every conflict of the session cleared by a write that names it: the
+ * definition put again where the session holds it, deleted where it does
+ * not, a comment's namespace replaced by what it holds. */
+static void resolve(const char* session) {
+    for (uint32_t i = 0; i < want_n; i++) {
+        char* name = strchr(want[i], ' ') + 1;
+        if (strncmp(name, "comment ", 8) == 0) {
+            const char* ns = name + 8;
+            int         n = 0;
+            for (uint32_t k = 0; k < NS_N; k++) {
+                n = strcmp(ns, ns_path[k]) == 0 || (k == 0 && strcmp(ns, "(the root)") == 0)
+                      ? (int)k
+                      : n;
+            }
+            int len = ns_text(&mm, n, text, sizeof text);
+            expect(
+                graph_replace(&ga, session, ns_path[n], text, (uint32_t)len),
+                0,
+                "a comment's conflict replaced");
+            continue;
+        }
+        int d = def_find(&mm, name);
+        if (d >= 0) {
+            int len = def_text(&mm.d[d], 0, text, sizeof text);
+            expect(
+                graph_put(&ga, session, ns_path[mm.d[d].ns], text, (uint32_t)len, NULL),
+                0,
+                "a conflict put again");
+        } else {
+            expect(graph_delete(&ga, session, name), 0, "a conflict deleted");
+        }
+    }
+    want_n = 0;
+    conflicts_are(session);
+}
+
+/* SIDE_OPS random writes into session in model m, then committed: the
+ * head after it in head, the side's model into side. */
+static void side_writes(
+    const char* session, const char* ref, struct model* side, uint8_t head[32]) {
+    sess = session;
+    m = *side;
+    expect(graph_open(&ga, ref, session), 0, "a side's session");
+    for (uint32_t i = 0; i < SIDE_OPS; i++) {
+        uint32_t r = below(100);
+        now_ms += 1 + below(5);
+        ga.now_ms = now_ms;
+        if (r < 40) {
+            op_put();
+        } else if (r < 52) {
+            op_replace();
+        } else if (r < 66) {
+            op_delete();
+        } else if (r < 68) {
+            op_delete_ns();
+        } else if (r < 76) {
+            op_move();
+        } else {
+            op_place();
+        }
+        verify();
+        writes++;
+    }
+    op_mend();
+    char a[SERIAL];
+    char b[SERIAL];
+    serial_model(&m, a);
+    serial_model(side, b);
+    int want_status = !model_checks(&m) ? 1 : strcmp(a, b) == 0 ? 2 : 0;
+    expect(graph_commit(&ga, session, "a side", "graphtest"), want_status, "a side's commit");
+    if (want_status == 0) {
+        memcpy(head, ga.last, 32);
+        *side = m;
+    }
+    expect(graph_abort(&ga, session), 0, "a side's abort");
+    sess = "work";
+}
+
+static const uint8_t graph_zero_hash_of_test[32];
+
+static void hex_of(const uint8_t h[32], char out[65]) {
+    for (uint32_t k = 0; k < 32; k++) {
+        snprintf(out + 2 * k, 3, "%02x", h[k]);
+    }
+}
+
+/* A merge of the two heads that are apart, into the ref rx of head kx,
+ * as merge, both ways, or into a session. */
+static int merge_apart(
+    const char*         rx,
+    const char*         ry,
+    const uint8_t       kx[32],
+    const uint8_t       ky[32],
+    const struct model* bm) {
+    char hx[65];
+    char hy[65];
+    hex_of(kx, hx);
+    hex_of(ky, hy);
+    model_merge(bm, 1, memcmp(kx, ky, 32) < 0);
+    if (want_n == 0 && model_checks(&mm)) {
+        expect(graph_merge(&ga, rx, hy, NULL), 0, "a clean merge");
+        uint8_t first[32];
+        memcpy(first, ga.last, 32);
+        tree_is_merge(rx, "the clean merge");
+        expect(graph_merge(&ga, ry, hx, NULL), 0, "the clean merge the other way");
+        need(memcmp(first, ga.last, 32) == 0, "a clean merge both ways is one commit");
+        merges[0]++;
+        return 1;
+    }
+    expect(graph_merge(&ga, rx, hy, NULL), 1, "a merge that is not clean, with no session");
+    expect(graph_merge(&ga, rx, hy, "mg"), 3, "a merge session");
+    tree_is_merge("mg", "the merge session");
+    conflicts_are("mg");
+    resolve("mg");
+    tree_is_merge("mg", "the resolved merge session");
+    if (model_checks(&mm)) {
+        expect(
+            graph_commit(&ga, "mg", "merged", "graphtest"), 0, "a resolved merge session's commit");
+        tree_is_merge(rx, "the resolved merge");
+        merges[1]++;
+    } else {
+        expect(graph_commit(&ga, "mg", "merged", "graphtest"), 1, "a merge that does not check");
+        merges[2]++;
+    }
+    int held = model_checks(&mm);
+    expect(graph_abort(&ga, "mg"), 0, "the merge session's abort");
+    return held;
+}
+
+/* The tree at where is one of the two merges a commit can make, its
+ * other parent's hash unknown before it is written. */
+static void tree_is_either(
+    const char* where, const struct model* a, const struct model* b, const char* what) {
+    static char sa[SERIAL];
+    uint8_t     root[32];
+    need(graph_tree(&ga, where, root) == 0, "%s reads back", what);
+    serial_graph(ga.m, serial_a);
+    serial_count(a, sa);
+    serial_count(b, serial_b);
+    need(
+        strcmp(serial_a, sa) == 0 || strcmp(serial_a, serial_b) == 0,
+        "%s is a model's merge:\n%s",
+        what,
+        serial_a);
+}
+
+/* Two sessions on the ref rx, whose head's model is at: the first commits,
+ * and the second's commit finds the ref moved and merges into it. */
+static void moved_commit(const char* rx, const struct model* at) {
+    static struct model other;
+    uint8_t             k2[32];
+    memset(k2, 0, 32);
+    sx_m = *at;
+    sy_m = *at;
+    expect(graph_open(&ga, rx, "s3"), 0, "the second session");
+    side_writes("s2", rx, &sx_m, k2);
+    sess = "s3";
+    m = sy_m;
+    for (uint32_t i = 0; i < SIDE_OPS / 2; i++) {
+        uint32_t r = below(100);
+        now_ms += 1 + below(5);
+        ga.now_ms = now_ms;
+        if (r < 50) {
+            op_put();
+        } else if (r < 70) {
+            op_delete();
+        } else {
+            op_place();
+        }
+        verify();
+        writes++;
+    }
+    op_mend();
+    char a[SERIAL];
+    char b[SERIAL];
+    serial_model(&m, a);
+    serial_model(at, b);
+    sy_m = m;
+    int moved = memcmp(k2, graph_zero_hash_of_test, 32) != 0;
+    int status = graph_commit(&ga, "s3", "the second", "graphtest");
+    if (!model_checks(&sy_m) || strcmp(a, b) == 0 || !moved) {
+        expect(status, !model_checks(&sy_m) ? 1 : strcmp(a, b) == 0 ? 2 : 0, "a second commit");
+    } else {
+        model_merge(at, 0, 1);
+        other = mm;
+        model_merge(at, 0, 0);
+        int clean = want_n == 0 && model_checks(&mm);
+        expect(status, clean ? 0 : 3, "a commit whose ref moved");
+        tree_is_either(clean ? rx : "s3", &mm, &other, "the moved commit's merge");
+        if (!clean) {
+            conflicts_are("s3");
+        }
+        merges[3]++;
+    }
+    expect(graph_abort(&ga, "s3"), 0, "the second session's abort");
+    sess = "work";
+}
+
+static void phase_two(void) {
+    static struct model now; /* the model of the x ref's head */
+    if (commit_count == 0) {
+        return;
+    }
+    for (uint32_t r = 0; r < ROUNDS; r++) {
+        char    rx[8];
+        char    ry[8];
+        uint8_t kb[32];
+        uint8_t kx[32];
+        uint8_t ky[32];
+        snprintf(rx, sizeof rx, "x%u", r);
+        snprintf(ry, sizeof ry, "y%u", r);
+        expect(graph_merge(&ga, rx, "main", NULL), 0, "a ref branched by a merge");
+        memcpy(kb, ga.last, 32);
+        expect(graph_merge(&ga, ry, "main", NULL), 0, "a second ref branched");
+        memcpy(kx, kb, 32);
+        memcpy(ky, kb, 32);
+        sx_m = base;
+        sy_m = base;
+        /* the second side's new names begin seven after the first's, so
+         * that the two sometimes add one name */
+        uint32_t names = name_next;
+        side_writes("sx", rx, &sx_m, kx);
+        uint32_t after_x = name_next;
+        name_next = names + 7;
+        side_writes("sy", ry, &sy_m, ky);
+        name_next = name_next > after_x ? name_next : after_x;
+        char hy[65];
+        hex_of(ky, hy);
+        now = sx_m;
+        if (memcmp(ky, kb, 32) == 0) {
+            expect(graph_merge(&ga, rx, hy, NULL), 0, "nothing to merge");
+            need(memcmp(ga.last, kx, 32) == 0, "nothing to merge leaves the ref");
+        } else if (memcmp(kx, kb, 32) == 0) {
+            expect(graph_merge(&ga, rx, hy, NULL), 0, "a fast-forward");
+            need(memcmp(ga.last, ky, 32) == 0, "a fast-forward moves the ref to the commit");
+            now = sy_m;
+        } else if (merge_apart(rx, ry, kx, ky, &base)) {
+            now = mm;
+        }
+        moved_commit(rx, &now);
+    }
+}
+
+/* ---- the directed cases of acceptance 3 and the note's examples ----------------- */
+
+static uint8_t dir_kx[32];
+static uint8_t dir_ky[32];
+
+/* A fresh store whose main ref holds namespace x as the text, and the refs
+ * x and y branched from it with a session each, sx and sy. */
+static void branch(const char* x_text) {
+    store_new(&kv_a, buf_a, &ga, 1);
+    expect(graph_open(&ga, "main", "w"), 0, "a directed case's session");
+    expect(graph_replace(&ga, "w", "x", x_text, (uint32_t)strlen(x_text)), 0, "the base's text");
+    expect(graph_commit(&ga, "w", "base", "graphtest"), 0, "the base");
+    expect(graph_merge(&ga, "x", "main", NULL), 0, "x branched");
+    expect(graph_merge(&ga, "y", "main", NULL), 0, "y branched");
+    expect(graph_open(&ga, "x", "sx"), 0, "x's session");
+    expect(graph_open(&ga, "y", "sy"), 0, "y's session");
+}
+
+static void put_x(const char* session, const char* t) {
+    expect(graph_put(&ga, session, "x", t, (uint32_t)strlen(t), NULL), 0, "a directed put");
+}
+
+static void commit_both(void) {
+    expect(graph_commit(&ga, "sx", "x", "graphtest"), 0, "x's commit");
+    memcpy(dir_kx, ga.last, 32);
+    expect(graph_commit(&ga, "sy", "y", "graphtest"), 0, "y's commit");
+    memcpy(dir_ky, ga.last, 32);
+}
+
+/* The definitions of namespace x at where, in their order, each with its
+ * constant: "a1 b2". */
+static void order_of(const char* where, char* out, size_t max) {
+    uint8_t root[32];
+    size_t  len = 0;
+    need(graph_tree(&ga, where, root) == 0, "%s reads back", where);
+    out[0] = 0;
+    for (uint32_t n = 2; n < ga.m->ns_count; n++) {
+        const struct graph_ns* ns = &ga.m->ns[n];
+        if (ns->parent != 1 || ns->name_len != 1 || ga.m->text[ns->name] != 'x') {
+            continue;
+        }
+        for (uint32_t e = ns->first; e != 0; e = ga.m->e[e].next) {
+            const struct graph_entry* x = &ga.m->e[e];
+            const char*               t = ga.m->text + x->text;
+            const char*               eq = memchr(t, '=', x->len);
+            len += (size_t)snprintf(
+                out + len,
+                max - len,
+                "%s%.*s%d",
+                len != 0 ? " " : "",
+                x->name_len,
+                ga.m->text + x->name,
+                eq != NULL ? atoi(eq + 1) : -1);
+        }
+    }
+}
+
+static void order_is(const char* where, const char* want_order, const char* what) {
+    char got[256];
+    order_of(where, got, sizeof got);
+    need(strcmp(got, want_order) == 0, "%s: %s, expected %s", what, got, want_order);
+}
+
+static void directed(void) {
+    const char* abcd =
+        "fn a -> int = 1;\n\nfn b -> int = 2;\n\nfn c -> int = 3;\n\nfn d -> int = 4;\n";
+    char hx[65];
+    char hy[65];
+    char first[65];
+    /* each side adds three at the end: each side's three together, the
+     * lower head's first, one commit both ways */
+    branch("fn a -> int = 1;\n\nfn b -> int = 2;\n");
+    put_x("sx", "fn p -> int = 5;\n\nfn q -> int = 6;\n\nfn r -> int = 7;\n");
+    put_x("sy", "fn u -> int = 8;\n\nfn v -> int = 9;\n\nfn w -> int = 10;\n");
+    commit_both();
+    hex_of(dir_kx, hx);
+    hex_of(dir_ky, hy);
+    expect(graph_merge(&ga, "x", hy, NULL), 0, "the merge of two runs");
+    hex_of(ga.last, first);
+    order_is(
+        "x",
+        memcmp(dir_kx, dir_ky, 32) < 0 ? "a1 b2 p5 q6 r7 u8 v9 w10" : "a1 b2 u8 v9 w10 p5 q6 r7",
+        "two runs added at the end");
+    expect(graph_merge(&ga, "y", hx, NULL), 0, "the merge of two runs the other way");
+    hex_of(ga.last, hx);
+    need(strcmp(first, hx) == 0, "two runs merged both ways are one commit");
+    /* one side moves a definition the other edits: the edit in the new place */
+    branch(abcd);
+    expect(graph_place(&ga, "sx", "x.a", "c"), 0, "a place");
+    put_x("sy", "fn a -> int = 11;\n");
+    commit_both();
+    hex_of(dir_ky, hy);
+    expect(graph_merge(&ga, "x", hy, NULL), 0, "a move and an edit");
+    order_is("x", "b2 c3 a11 d4", "a move and an edit");
+    /* the price: an entry put after one the other side moved stays */
+    branch("fn a -> int = 1;\n\nfn b -> int = 2;\n\nfn c -> int = 3;\n");
+    expect(graph_place(&ga, "sx", "x.a", "c"), 0, "a move to the end");
+    expect(graph_put(&ga, "sy", "x", "fn z -> int = 9;\n", 17, "a"), 0, "a put after a");
+    commit_both();
+    hex_of(dir_ky, hy);
+    expect(graph_merge(&ga, "x", hy, NULL), 0, "a move and a put after it");
+    order_is("x", "z9 b2 c3 a1", "a put after an entry moved away");
+    /* one definition edited differently: a conflict by name; a session
+     * aborted takes its conflicts with it */
+    branch(abcd);
+    put_x("sx", "fn b -> int = 20;\n");
+    put_x("sy", "fn b -> int = 21;\n");
+    commit_both();
+    hex_of(dir_ky, hy);
+    expect(graph_merge(&ga, "x", hy, NULL), 1, "two edits of one definition");
+    expect(graph_merge(&ga, "x", hy, "mg"), 3, "two edits into a session");
+    want_n = 0;
+    want_add("both", 0, "x.b");
+    conflicts_are("mg");
+    order_is("mg", "a1 b20 c3 d4", "the session holds ours");
+    expect(graph_abort(&ga, "mg"), 0, "the merge session's abort");
+    expect(graph_open(&ga, "x", "mg"), 0, "a session of the name again");
+    want_n = 0;
+    conflicts_are("mg");
+    expect(graph_merge(&ga, "mg", "main", NULL), 2, "a merge into a session's name");
+    /* a comment changed on one side of a namespace the other deleted: the
+     * namespace gone from the merge, its conflict kept so by a delete */
+    branch("-- about x\n\nfn a -> int = 1;\n");
+    expect(graph_delete(&ga, "sx", "x.a"), 0, "a delete");
+    expect(graph_delete(&ga, "sx", "x"), 0, "the namespace's delete");
+    const char* changed = "-- about x, changed\n\nfn a -> int = 1;\n";
+    expect(
+        graph_replace(&ga, "sy", "x", changed, (uint32_t)strlen(changed)),
+        0,
+        "the comment changed");
+    commit_both();
+    hex_of(dir_ky, hy);
+    expect(graph_merge(&ga, "x", hy, "mg"), 3, "a comment against a deleted namespace");
+    want_n = 0;
+    want_add("deleted", 1, "x");
+    conflicts_are("mg");
+    expect(graph_delete(&ga, "mg", "x"), 0, "a delete of the namespace the session does not hold");
+    want_n = 0;
+    conflicts_are("mg");
+    expect(
+        graph_commit(&ga, "mg", "merged", "graphtest"), 0, "the merge kept without the namespace");
+    /* a clean merge that does not check commits nothing */
+    branch(abcd);
+    expect(graph_delete(&ga, "sx", "x.a"), 0, "a delete");
+    put_x("sy", "fn e -> int = @x.a ();\n");
+    commit_both();
+    hex_of(dir_ky, hy);
+    order_of("x", first, sizeof first);
+    expect(graph_merge(&ga, "x", hy, NULL), 1, "a merge that does not check");
+    order_is("x", first, "a merge that does not check leaves the ref");
+    /* a bare name the merge reads otherwise: rebound */
+    branch("fn a -> int = 1;\n");
+    expect(
+        graph_put(&ga, "sx", "", "fn push xs ref vec int, x int = { };\n", 37, NULL), 0, "a push");
+    put_x("sy", "fn grow = { var v = vec int; push v 1; };\n");
+    commit_both();
+    hex_of(dir_ky, hy);
+    expect(graph_merge(&ga, "x", hy, "mg"), 3, "a rebound name");
+    want_n = 0;
+    want_add("rebound", 0, "x.grow");
+    conflicts_are("mg");
+}
+
 int main(void) {
     err_fd = dup(2);
     need(freopen(LOG, "w", stdout) != NULL && dup2(fileno(stdout), 2) == 2, "the log opens");
@@ -769,16 +1605,24 @@ int main(void) {
     need(buf_a != NULL && buf_b != NULL && work != NULL, "memory");
     for (uint64_t seed = 1; seed <= SEEDS; seed++) {
         run(seed);
+        phase_two();
     }
+    directed();
     dprintf(
         err_fd,
         "graphtest: %u seeds of %u operations: %u writes read back, exported and imported "
-        "again; %u commits, %u refused as not checking, %u as changing nothing\n",
+        "again; %u commits, %u refused as not checking, %u as changing nothing; merges: %u "
+        "clean both ways, %u sessions resolved and committed, %u refused as not checking, %u "
+        "commits merged into a moved ref; the directed cases\n",
         SEEDS,
         OPS,
         writes,
         done[0],
         done[1],
-        done[2]);
+        done[2],
+        merges[0],
+        merges[1],
+        merges[2],
+        merges[3]);
     return 0;
 }

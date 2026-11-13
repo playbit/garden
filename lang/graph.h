@@ -12,7 +12,9 @@
  * the embedder's functions (lang/mirror.c on the Mac). Each operation
  * prints what it says on stdout and what is wrong on stderr, and returns
  * a status as lang's commands do: 0, 1 for a diagnostic of the language,
- * 2 for anything else. */
+ * 2 for anything else; and 3 for a merge that is done and waits for a
+ * person, its conflicts in a session, which the embedder keeps as it keeps
+ * what 0 leaves. */
 #ifndef LANG_GRAPH_H
 #define LANG_GRAPH_H
 
@@ -132,6 +134,14 @@ int graph_place(struct graph* g, const char* session, const char* name, const ch
 int graph_import(
     struct graph* g, const char* session, const uint8_t* base, graph_loader load, void* arg);
 int graph_commit(struct graph* g, const char* session, const char* message, const char* author);
+/* The commit at where, a ref or a commit's digits, merged into the ref
+ * (docs/source.md 5): session, when not NULL, names the merge session to
+ * make if the merge is not clean. 0, 3 when it made one, or the status. */
+int graph_merge(struct graph* g, const char* ref, const char* where, const char* session);
+/* A merge session's conflicts on out, a line each in the order of their
+ * names: the kind, "comment" for a namespace's, the full name, and base,
+ * ours and theirs as 64 digits or "none". */
+int graph_conflicts(struct graph* g, const char* session, FILE* out);
 int graph_show(struct graph* g, const char* where, const char* name);
 int graph_list(struct graph* g, const char* where, const char* ns);
 int graph_find(struct graph* g, const char* where, const char* name);

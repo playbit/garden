@@ -1,6 +1,6 @@
 # The source graph, and a Garden that runs its own source
 
-Status: specification; steps S1 to S3 and L1 to L3 of its plan are built: init
+Status: specification; steps S1 to S3 and L1 to L4 of its plan are built: init
 (section 8, but for the root function in the language), the image cache
 with start by hash, the boot space, restart and the way back
 (section 9, with a root that is an `sv`, an init and a line of hashes
@@ -9,9 +9,9 @@ for the `image` kind; docs/lang.md 2, "Namespaces and files", states
 what is built), the two hashes (section 3, but for the programs a
 program starts; docs/lang.md 2, "The two hashes"), the full name with
 its `@` as the language's (section 2; L3a), and the graph on the Mac
-(sections 4, 6 and 7 but a merge, `apps` and `build`; docs/lang.md 2,
-"The source graph", states what is built, and docs/store.md, "The
-source graph", holds its bytes), whose check, `list`, `show` and `find`
+(sections 4 to 7 but `apps` and `build`, the merge of section 5
+among it, on the Mac; docs/lang.md 2, "The source graph", states what
+is built, and docs/store.md, "The source graph", holds its bytes), whose check, `list`, `show` and `find`
 also read a directory (docs/lang.md 2, "The tree's check" and
 "Reading"). Nothing else is. It replaces
 [docs/lang.md](lang.md) section 6 and step A10 of
@@ -370,12 +370,14 @@ Garden's without knowing what it is.
   | a session's and a ref's name | 1 to 64 bytes of `a` to `z`, `0` to `9` and `-` | a key, and a word on a command line |
   | an author | 255 bytes | one length byte |
   | a message | 65,536 bytes | |
-  | a history walk | 65,536 commits | the bound of `log`, and of the common ancestor in L4 |
+  | a history walk | 65,536 commits | the bound of `log`, and of the commits a merge walks from the two heads to their base |
+  | conflicts a merge | 65,536 | a session's are read whole by `conflicts` |
 
 ### The bytes
 
-The keys, the objects, the session entry and the order a store is made
-in are docs/store.md's, "The source graph": the format's contract.
+The keys, the objects, the session and conflict entries and the order
+a store is made in are docs/store.md's, "The source graph": the
+format's contract.
 
 ### A write is an import
 
@@ -426,42 +428,86 @@ flowchart LR
 
 - **A commit advances a ref only as a descendant** of what the ref
   holds. Otherwise the two are merged first.
-- **Merge is three-way over names.** The base is the nearest common
-  ancestor. The two sides' namespaces are compared with the base's by
-  descending only where hashes differ, so the work is proportional to
-  what changed. For each full name:
+- **The base is the nearest common ancestor**, found by a walk from
+  the two heads in the order of the commits' generations, largest
+  first: a commit holds its generation, 1 with no parent and else 1 +
+  the largest of its parents' (docs/store.md), so a commit's children
+  are all walked before it. Each commit is marked by the heads that
+  reach it; one both reach is a nearest common ancestor and makes what
+  is below it stale, and the walk ends when everything it holds is
+  stale. It is exact, and it goes as far as the heads' divergence, not
+  their history: the bound of 65,536 commits (section 4) is a bound on
+  that. Of several nearest common ancestors, a criss-cross, the base is
+  the one of the lowest hash; with none, two trees imported apart, it is
+  the empty namespace. When the commit merged in is the ref's head or
+  below it there is nothing to do; when the ref's head is below it, or
+  the ref has no commit, the ref moves to it once its tree checks: a
+  fast-forward, which is how a ref is branched from another.
+- **Merge is three-way over names.** The two sides' namespaces are
+  compared with the base's by descending only where hashes differ: a
+  namespace both heads hold alike, or that only one changed, is taken
+  whole from that side. For each full name:
   - changed on one side: that side's;
   - the same on both: that;
   - changed differently on both, or changed on one and deleted on the
     other: a **conflict**.
 
   A namespace's comment is merged the same way, as one more thing the
-  namespace holds.
-- **The order is merged as a list, after the names**, and never
-  conflicts. The definitions the merge above kept are the list's. Those
-  that neither side moved stay in the base's order. An entry, or a run
-  of entries, that one side added or moved stands where that side put
-  it: after the entry before it there, the run kept together. Where
-  both sides put entries after the same one, the side whose commit hash
-  is lower goes first; where both moved one entry, that side decides. A
-  free comment is the same entry on both sides when its text is, those
-  of one text matched in the order they stand, and one that a side
-  changed is that side's new one where the old one was. A wrong order
-  costs a reader a heading a line off and the checker nothing, so a
-  merge does not stop for it. The algorithm and its ties are the
-  step's note's to settle; what is fixed here is that the result is a
-  function of the two heads and their base.
-- **Then the result is checked.** Text hashes say who edited what; only
-  the checker says whether the two sets of edits still fit together.
+  namespace holds. A namespace one head deleted, which holds nothing
+  once merged, is gone.
+- **The order is merged as a list, after the names** (lang/order.c),
+  and never conflicts. The two heads are taken in the order of their
+  commit hashes, the lower first, so that a merge one way and the
+  other is one computation. A definition is the same entry on all three
+  sides by its name, a free comment by its text and its occurrence of
+  that text; the list holds the definitions the merge above kept, a
+  free comment of the base that both sides still hold, and one a side
+  added, so that a free comment a side changed is the old one gone and
+  the new one placed. What a side moved is what a longest increasing
+  run of its base entries' base positions leaves out, the run's
+  predecessor the earliest on a tie and the run the one that ends
+  first. The base's entries no side moved are the skeleton, in the
+  base's order. Every other entry is placed by the side that moved or
+  added it, the lower head when both did, and falls in the gap after the
+  nearest skeleton entry before it on that side, or at the top; a gap
+  holds the lower head's entries in its order, then the higher's. So a
+  run that one side added or moved stands together, where both sides
+  put entries in one place the lower head's go first, and the result is
+  a function of the two heads and their base. An entry put directly
+  after one the other side moved away stays in its gap and does not
+  follow it, since following can make a cycle: with a base `p c1 c2 q`,
+  one side `c1 c2 q p` and the other `p q c1 c2`, p would follow q and
+  q p. A wrong order costs a reader a heading a line off and the
+  checker nothing, so a merge does not stop for it.
+- **Then the result is read and checked.** Text hashes say who edited
+  what; only the checker says whether the two sets of edits still fit
+  together. A merged tree that does not parse or whose names are not a
+  table, a definition and a namespace of one name or a limit passed, is
+  refused and changes nothing, since no session can hold it. A
+  definition whose full form in the merged tree is not the text the
+  merge took reads a bare name otherwise than its side did (decision
+  37), a function `push` from one side beside a caller of the builtin
+  from the other: a **rebound** conflict, which the session holds as the
+  merged tree reads it.
 - **A clean merge that checks makes an automatic commit:** the merged
   root, the two parents, a zero clock, no author and no message. It is a
   function of its parents alone, so two Gardens that merge the same two
   heads make the same commit and need no third.
 - **Anything else becomes a session** holding the merged namespace, with
   each conflict listed as a name and its three text hashes: base, ours,
-  theirs. A person or a model resolves it by putting whole definitions
-  and committing with both parents. There are no conflict markers and no
-  merging inside a definition.
+  theirs (docs/store.md, "A conflict entry"). A conflicted name holds
+  ours, its text or its absence, ours being the side the session's work
+  is on: the ref's head for `merge`, the session's own new commit for a
+  `commit` that found its ref moved. The session's base is the ref's
+  head and its other the commit merged in. A person or a model
+  resolves each conflict by a write that names it, a `put` or a `delete`
+  of the name (a delete of a definition, or of a namespace whose comment
+  conflicted, that the session no longer holds keeps it deleted), a
+  `move` from it, a `replace` of its namespace or an `import`; a delete
+  or a replace of a namespace names its comment and the definitions in
+  it, not the namespaces under it. It commits with both parents once
+  none is left, and that commit may keep the base's root whole. There are no conflict markers
+  and no merging inside a definition.
 - **When the replicator fills the store** the source cell hears the
   notice (docs/kvr.md 5) and compares each of its refs with the other
   replicas' ref of the same name: equal, nothing; theirs a descendant of
@@ -489,7 +535,9 @@ does to the gateway today.
 | `delete name`, `move name name` | the entry removed or renamed; a move rewrites every definition that refers to it, and one into another namespace puts the definition at that namespace's end. A persistent root's move is kept as a former name of the root, which its image lists, so that a start finds what was stored under the old name (docs/lang.md 3). A delete of a namespace's name removes a namespace that holds nothing |
 | `place name [after name]` | the definition moved within its namespace: after another, or to the top |
 | `check` | the session's namespace checked; the diagnostics of docs/lang.md 5 |
-| `commit message` | a commit of the session, refused unless it checks; the ref advanced or the merge of section 5 |
+| `commit message` | a commit of the session, refused unless it checks or while it holds conflicts; the ref advanced, or, when the ref moved on, the commit merged into it as `merge` does, the session the merge session if that is not clean |
+| `merge ref where [session]` | the commit at where, a ref or a commit, merged into the ref (section 5), refused when the ref's name is a session's: nothing to do, a fast-forward, the automatic commit, or the merge session named, which without a name is a refusal |
+| `conflicts session` | a merge session's conflicts, each its kind, its name and its three text hashes |
 | `abort` | the session dropped |
 | `log`, `diff a b` | the history of a ref; the names that differ between two commits |
 | `hash name` | a definition's code hash; for an entry of the kind `image`, the content hash it holds |
@@ -507,18 +555,21 @@ does to the gateway today.
   name, which is its head, or a commit by the 64 digits of its hash. A
   session never has a ref's name, so a name is one or the other.
 - **A commit is refused** when the session does not check, with the
-  diagnostics; when its root is its base's, since there is nothing to
-  commit; and until L4, when the ref no longer holds the session's
-  base, since that is a merge. Nothing is changed by a refusal.
+  diagnostics; while it holds conflicts; and when its root is its
+  base's and it is not a merge session, since there is nothing to
+  commit. Nothing is changed by a refusal. When the ref no longer holds
+  the session's base, the commit is written beside it and merged into
+  the ref.
 - **On the Mac** the operations are `lang graph <store> <operation>`,
   the store a file that holds a key-value store's bytes
   (docs/store.md), read whole, written back whole through a rename
   when the operation changed it, and locked for the length of a
   command, so that several agents' commands take turns. A text comes
-  on the standard input. Every operation but `apps`, `build` and a
-  merge is built, with `import` and `export`, and with `abort` and the
-  writes taking the session's name first (docs/lang.md 2, "The source
-  graph").
+  on the standard input. Every operation but `apps` and `build` is
+  built, with `import` and `export`, and with `abort` and the writes
+  taking the session's name first (docs/lang.md 2, "The source graph").
+  A merge that made a merge session ends with status 3, done and
+  waiting for a person, on which the store is written as on 0.
 
 ## 7) The mirror
 
@@ -543,8 +594,10 @@ does to the gateway today.
   its commit. An import of a directory with no
   `.base` is based on the ref's head, and one into a ref with no commit
   is its first whatever `.base` says. An import that changes nothing
-  commits nothing and says the root's hash. Until L4, one whose `.base`
-  is not the ref's head is refused: it is the merge.
+  commits nothing and says the root's hash. One whose `.base` is not
+  the session's base moves an unedited session to that commit, so that
+  its commit is the merge of section 5; an edited session is refused,
+  since the import would drop its edits.
 - **The round trip is tested on every build.** `make` imports
   `src/` into an empty graph, exports it, compares every `.g` file's
   bytes with `src/`'s and the two lists of them, and imports the
@@ -981,7 +1034,9 @@ step:
    add three definitions at the end of one namespace merge with each
    side's three together, in the same order on both Gardens, and one
    that moves a definition the other edits merges to the edit in the
-   new place.
+   new place. Met in L4: the model test's second phase and its directed
+   cases (`_build/graphtest`, lang/test/graph_test.c;
+   docs/measurements/l4-merge.md has the costs).
 4. Two Gardens linked by `garden link` that each commit to `main`
    end on one commit, the same on both.
 5. Every test recipe of AGENTS.md 4 that names a role runs through init
@@ -1020,13 +1075,6 @@ Open:
   has no name: it changes a heading by giving the namespace's whole
   text again. Nothing puts a definition directly after a heading but
   that, or a `put` after the definition before it.
-- What a merge does when the two sides' texts, read together, give a
-  bare name another meaning than either side stored (section 2, "A
-  bare name is read by the rule every time"): one side adds a function
-  named `push`, the other a caller of the builtin. The merged tree is
-  read like any write, so the caller is rewritten and the result is
-  still a function of the two heads and their base; whether that is a
-  conflict to show a person is L4's note's.
 - Where the unit's megabyte, counted over full forms (section 4),
   meets a tree. The full forms of `src/` are 9 per cent longer than its
   files, and those of the largest tree written so far, 606 KiB in 50
@@ -1211,3 +1259,25 @@ Each of these is open to being overruled:
     canonical there** until the source cell (section 7). A store in a
     file under `_build/` is made again by one import; what a session
     commits there reaches git as an export.
+39. **A commit holds its generation**, and a merge's walk to the base
+    goes by it, over a walk of the two heads' whole histories. Both are
+    exact; the whole histories would make the bound of 65,536 commits a
+    wall that every merge into a ref with a longer history meets for
+    good, where by generation it bounds the heads' divergence. The
+    number is a function of the parents, so an automatic merge commit
+    stays one.
+40. **The order is merged by a skeleton and its gaps**: what no side
+    moved, by a longest increasing run, in the base's order, and every
+    other entry in the gap after the nearest skeleton entry before it on
+    the side that placed it, over an entry following the one before it
+    wherever that went. Following can make a cycle; the gap keeps a run
+    together and costs an entry put after one the other side moved away
+    its place beside it.
+41. **A bare name the merge rebinds is a conflict**, over the rewrite a
+    write makes silently (decision 37). A write's author sees the text
+    they put; a merge's reader did not write either side, and a call
+    that now calls another function is a change no one made.
+42. **A conflicted name holds the side the session's work is on**: the
+    ref's head for a merge into it, the session's own new commit for a
+    commit that found its ref moved, so that the work in hand is the
+    tree being resolved and the other side's text is the one listed.
