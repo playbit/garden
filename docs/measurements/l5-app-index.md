@@ -66,18 +66,15 @@ What to take from it:
 **The check of `src/` is slow, and not because of this step.**
 `lang check src` at `-O2` takes 4.2 s on main (`d32442b`, 522
 definitions) and on this branch alike, where it took 1.85 s at `b8f4821`
-with 324 definitions, while each program of `src/` checked alone takes
-about 21 ms. So nearly all of a commit of `src/` is
-step 3 of the tree's check, which checks every definition no program
-reaches as a root of its own from a fresh `check_begin` of the whole
-tree (docs/lang.md 2, "The tree's check"): roots times the tree, which
-the 198 definitions added to `src/` since `b8f4821`, 110 of them
-`src/wgpu/`'s, made 2.4 times as long. That is a
-change of its own; this entry records it because every commit through
-the graph pays it.
+with 324 definitions; each program of `src/` checked alone takes about
+21 ms. Where the rest goes is a change of its own: its first
+measurement puts it in step 2 of the tree's check, the emitter's search
+of a coroutine frame's text, and not in step 3, which takes about half a
+millisecond on `src/`. This entry records it because every commit
+through the graph pays it.
 
 Not measured: the same with the build's compiler, under ASan and UBSan,
 which is about three times slower throughout (docs/measurements/l4-merge.md)
 and whose commit of `src/` is the same check; an index of thousands of
-refs; a fold past its limits, 4,096 apps or 4 MiB of entries, which
-refuses the advance.
+refs; a tree past the index's limits, 4,096 apps or 4 MiB of entries,
+which the tree's check refuses.
