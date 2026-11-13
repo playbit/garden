@@ -609,9 +609,13 @@ entry at the transaction's clock, an object's id again with it, and
 commits the store's space with every named object's space in one
 transaction with `SYNC`. A later version of the entry, with the schema
 itself or the former names of a renamed root (docs/lang_plan.md A8c,
-A8d), takes the next version number; the size this one has is what lets
-a record that gained fields at its end read an entry of the shorter size
-(A8c).
+A8d), takes the next version number. The size and the hash this one has
+do not tell a record that gained fields at its end from another type: a
+hash does not say that one shape begins another, and `rec a int, b
+byte` and `rec a int, b byte, c byte` are both 16 bytes. So A8c's entry
+holds the schema, the names and types of the type's fields and variants,
+and its start reads an entry of an earlier form of the type and of a
+later one (docs/lang.md 3, "A type that changed").
 
 ## A persistent root's object
 
@@ -650,7 +654,11 @@ blocks may be mapped at: a space larger than the run, which two cells of
 one image growing the root at once can make, opens while the value fits
 the run, since the blocks past it are never mapped. Nothing else in the
 value is checked at the start (docs/lang.md 3, "What an object is
-trusted with").
+trusted with"). An object whose schema is not the root's ends the cell
+whatever the change; A8c is to keep an object's schema with it and to
+have a start rewrite an object of an earlier form of the type into a
+new one, which the entry then names (docs/lang.md 3, "A type that
+changed").
 
 ## The source graph
 

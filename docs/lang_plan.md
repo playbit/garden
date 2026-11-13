@@ -136,7 +136,7 @@ flowchart LR
   M2["M2 persistent blocks"] --> A8a["A8a fixed-size roots, entries of the table"]
   A5 --> A8a
   A8a --> A8b["A8b roots not fixed-size, objects of their own"] --> A8f["A8f obj T"]
-  A8a --> A8c["A8c the schema kept, the append rule, migrate"]
+  A8a --> A8c["A8c the schema kept, a type that changed"]
   A8a --> A8d["A8d a renamed root's former names"]
   A8a --> A8e["A8e persist in a namespace the starter gives"] --> A8g["A8g the spawn side#59; a name and a table per cell"]
   A7 --> A8g
@@ -854,17 +854,56 @@ Done.
   loads its block 0 at the first touch, about 1.2 ms. `tests/hello`'s
   round trip is as it was: the page-in path has one more instruction.
 
-#### A8c The schema kept, the append rule and migrate
+#### A8c The schema kept and a type that changed
 
-- **Builds:** the root's schema kept with its data, so that a program
-  that is not the root's own can show its value; a record that gained
-  fields at its end read from entries of the shorter size, the new
-  fields their zero values; `migrate` from the old type to the new,
-  demanded by name when the schema hash changes otherwise. The entry's
-  header already has the size and the hash this needs.
-- **Observable:** a field added at a record's end needs nothing; a field
-  inserted is a compile error without `migrate`, and with it the next
-  boot converts the data and says so.
+The rules are docs/lang.md 3, "A type that changed": a stored type gains
+fields and variants at an end and changes in no other way, and a program
+reads what an earlier form wrote and what a later one wrote. There is no
+`migrate`.
+
+- **Builds:** the root's schema in every entry, the entry's next
+  version (docs/store.md, "A persistent root's entry"): the names and
+  the types of fields and variants at every depth and the counts, a
+  type's own name left out, with a kind for a `slice` and for the
+  counted `arr` and `buffer` from its first form, since A12b changes
+  what an entry holds too and whichever of the two is built second
+  reads the other's. The schema hash as the hash of those bytes, so
+  that an entry of the program's own shape is known by one comparison
+  and read as A8a reads it. The start's read of any other entry as one
+  walk over the entry's schema and the program's: a field the entry
+  lacks its zero value; a field the program lacks kept beside the root
+  and written back by `commit`; any other difference, and an enum's
+  value of a variant the program does not know, the end of the cell
+  with a line that names the root and what differs, the entry left as
+  it was. `deprecated` after a field's type: the source's alone, a read
+  allowed and a write refused at build. The development start: an
+  option of the start under which a root whose entry cannot be read is
+  its zero value, with the warning in the log. For a root that is an
+  object: its schema kept with it, an object of an earlier shape
+  rewritten at the start into a new one that the entry names in one
+  commit, with a line that says what was converted and how long it
+  took, and an object of a later shape the end of the cell.
+- **The step's note settles:** the schema's bytes; where the fields a
+  program does not know are kept while it runs; how a record with a
+  deprecated field is constructed whole; the form of the development
+  start, which is a word of the start and a bit in what a cell is told
+  at its start; where an object's schema lies; and whether an entry of
+  version 1 is still read, nothing being released.
+- **Observable:** `type User = rec name str, age int;` committed, then
+  `rec name str, age int deprecated, born int, email str` reads it with
+  `born` 0 and `email` `""`; the first program, started again on what
+  the second committed, reads `name` and `age` and commits, and the
+  second then finds `born` and `email` as it left them; two instances
+  joined by `garden link` with a replicator, one on each form, each
+  read the other's entry; `rec name str, born int` on the first's entry
+  ends the cell with its line and leaves the entry, and a development
+  start of it prints the warning and reads an empty user; a `buffer` of
+  records whose element gained a field is rewritten at the start, says
+  so, and reads back every element. Until A12 the same with a counted
+  byte array for the string.
+- **Measured:** the start of a root whose entry is of the program's
+  shape against A8a's; a start that walks; the rewrite of
+  `tests.chain`'s object after its element gained a field.
 
 #### A8d A renamed root's former names
 
@@ -1038,7 +1077,7 @@ hash, which waits for a blob (docs/blobs.md); `slice n T`; and a
 | B2 | mailbox Channels, pull receive, the taken event, holder counts, `SPAWN`, the Cell kind, exclusive WRITE | `cell/sys.h`, `sv/cap.c`, `sv/cell.c`, `cell/hcall.c` | ABI: its own note, flagged, human review |
 | A8a | nothing in `sv` or `cell/`; generated code over the default store's tree | `cell/kv.c`, `lib/kvt.c` used, not changed | none |
 | A8b | runs of the space slots that grow: a block mapped at its first touch, after a grow when past the space's end, by the fault handler's second classification, a translation fault in the space slots; no change to `sv`, `cell/sys.h` or the tables | `cell/vectors.S`, `cell/mmu_space.c`, `cell/cell.h` | exception vectors: flagged, human review |
-| A8c to A8g | each step's own note; A8g gives a spawned cell a name and a table of its own, which `SPAWN` and `sv`'s store do not do today | `cell/sys.h` and `sv/` for A8g | ABI: flagged, human review |
+| A8c to A8g | each step's own note; A8c's development start is a bit in what a cell is told at its start; A8g gives a spawned cell a name and a table of its own, which `SPAWN` and `sv`'s store do not do today | `cell/sys.h` and `sv/` for A8c's bit and for A8g | ABI: flagged, human review |
 | A11, A12 to A12c | nothing in `sv` or `cell/sys.h`; A12b gives an object's run a second part that grows and its header a count | `cell/mmu_space.c`, `cell/cell.h` for A12b, if the run's split is the runtime's | A12b: what a cell may map, flagged if `cell/` changes |
 | A9 | `cell/` rewritten a file at a time | `cell/*.c` | everything a cell may touch: flagged, per file |
 

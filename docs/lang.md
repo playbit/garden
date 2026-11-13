@@ -488,7 +488,12 @@ hashed.
   type a fixed-size root has, prefix words around a scalar or one rec or
   enum, is hashed as a node alone whose body is the type as a
   definition's body writes it (`lang/hash.c`, `hash_type`). A
-  persistent root's own code hash is its full name and its type.
+  persistent root's own code hash is its full name and its type. A code
+  hash has no field's or variant's name in it, so `rec x int, y int`
+  and `rec y int, x int` are one schema today, and a root whose two
+  fields of one type were exchanged reads each as the other. A8c makes
+  the schema hash the hash of the stored schema, which has those names
+  (section 3, "A type that changed").
 - **So** renaming a type, a field, a variant, a constant, a parameter
   or a local changes text hashes and no code hash, and so does moving a
   function, a type or a constant to another namespace. Two types of one
@@ -1202,6 +1207,120 @@ flowchart TB
     share of those units is a limit of its own, which is being built: a
     program that grows a root that far commits on the way, which makes
     the units clean and `sv` free to evict them.
+  - **A type that changed (A8c), decided and not built.** A stored
+    root's type changes by three rules, and under them a program reads
+    a value an earlier form of the type wrote and one a later form
+    wrote, with no version number and no function that converts:
+    - a type keeps its meaning once a value of it is stored;
+    - a record gains fields at its end and an enum gains variants at
+      its end, and neither loses one: a field no longer used is marked
+      `deprecated`;
+    - a field's name and its type do not change. That is shallow: the
+      rec or the enum that is a field's type may gain fields and
+      variants of its own.
+
+    The example is in the words of A11 and A12, a `str` for a string:
+
+    ```
+    type User = rec name str, age int;                                  -- day 1
+    type User = rec name str, age int deprecated, born int;             -- day 2
+    type User = rec name str, age int deprecated, born int, email str;  -- day 3
+    persist user User;
+
+    fn main = {
+      if user.born == 0 then user.born = year () - user.age;  -- day 2: plain code, at each start
+      -- ...
+    };
+    fn year -> int;                                           -- declared here, defined elsewhere
+    ```
+
+    Day 2 could not have renamed `age` to `born`: that is another field,
+    and the start would end the cell. Day 3 needs no code: `email` reads
+    `""` from what day 2 wrote.
+
+    ```mermaid
+    flowchart TD
+      E["a root's entry#59; its schema and its value"] --> Q{"the entry's schema against the program's type, record by record"}
+      Q -- "equal" --> S["read as it is"]
+      Q -- "the program's has more at an end" --> O["read#59; the new fields are their zero values"]
+      Q -- "the entry's has more at an end" --> N["read#59; the fields the program does not know are kept, and commit writes them back"]
+      Q -- "anything else" --> X["the cell ends and the entry is left as it was#59; a development start reads the zero value and logs it"]
+    ```
+
+    - **A value from before.** A field the stored value lacks reads as
+      its type's zero value, which every type that may persist has. A
+      variant the stored value's enum lacks is never its tag.
+    - **A value from after.** It comes from another of the person's
+      machines, where a later program committed it, or it is this
+      machine's own after the instance went back to an earlier root
+      (docs/store.md, "The boot space"). The program reads the fields it
+      knows. The others are kept beside the root, a slice's elements
+      with it, and `commit` writes them back as they were: a commit
+      writes a root whole and an entry merges whole, so a program that
+      dropped them would drop them on every machine. One value it
+      cannot hold: an enum's of a variant it does not know, which ends
+      the cell at its start as any other difference does.
+    - **What is compared** is the shape of the root's type at every
+      depth: the names and the types of fields and of variants, in
+      their order, and the count of an `arr n T` and a `buffer n T`. A
+      type's own name is not in it, so renaming or moving a type changes
+      nothing stored. Neither is `deprecated`, which is the source's
+      alone: a deprecated field may be read and is never written, which
+      the compiler refuses.
+    - **Any other change**, a field removed, renamed, of another type,
+      moved or put between two others, and the same of a variant, ends
+      the cell at its start with a line that names the root and what
+      differs, and leaves the entry as it was: a program never writes
+      over a value it cannot read. Dropping the value is not the
+      default, since of two machines running the two forms each would
+      drop the other's.
+    - **A development start.** Whoever starts a cell may say that data
+      it cannot read is dropped: the root is then its zero value, as at
+      a first start, and the log says so, `<time>: <source>: warning:
+      dropping incompatible data of type User for persist user (dev
+      mode)`. It is an option of the start and not of the source or the
+      image, so that no program is shipped with it; its form is A8c's
+      to settle.
+    - **Why the schema is in the entry.** The size and the hash an
+      entry has today (A8a) cannot tell a type that gained a field from
+      another type. A hash does not say that one shape begins another.
+      A size does not either: `rec a int, b byte` and `rec a int, b
+      byte, c byte` are both 16 bytes, `c` lying where the padding was.
+      And a field appended to a record inside the root moves what lies
+      behind that record: with `type A = rec a int, b B, c int;` and
+      `type B = rec x int, y int;`, `c` is at 24, and at 32 once `B`
+      gains `z`. So every entry holds its schema, and the start's read
+      is one walk over the entry's schema and the program's, the same
+      walk for a value from before and one from after. In memory the
+      root is always of the program's own shape, static data as today,
+      so a read or a write is still a load or a store. The schema is
+      also what lets a program that is not the root's own show its
+      value.
+    - **A root that is an object** follows the same rules. It is read
+      and written in place, at offsets the program has compiled in, and
+      every change the rules allow moves its elements: a field appended
+      to the element's type makes each element larger, and one appended
+      to the root's record, which goes behind its other fixed-size
+      fields and before the field that grows, moves where the elements
+      begin. So a start that finds an object of an earlier shape
+      rewrites it once: it copies the value into a new object in the
+      program's shape, the copy a compaction makes ("Slices", below),
+      and one commit makes the entry name the new object, so that a
+      start that ends before that commit finds the old one whole; the
+      console says what was converted and how long it took. The old
+      object stays in the store until `sv` can delete an object, which
+      no op of today's does. An object of a later shape
+      ends the cell: it cannot be read in place, and a copy into the
+      earlier shape would drop the fields the program does not know. An
+      object is this Garden's alone, so that happens only when an
+      instance goes back to an earlier program after a later one
+      converted the object; `garden try` runs a root on a clone of the
+      store. A development start makes a new, empty object. What the
+      rewrite costs is not measured.
+    - **At build.** The compiler sees no store, so the start is where
+      the rules are held. A check at build, of a root's type against
+      the forms it had in earlier commits of the source graph
+      (docs/source.md), is not designed (section 8).
   - **A renamed root keeps its data (A8d).** The source store's `move`
     knows the name a root had (docs/source.md 6). The image lists a
     root's former names, and a start that finds data under one keeps it
@@ -1303,16 +1422,13 @@ flowchart TB
   kept with its data, and a hash of it in the image; there is no version
   number. Built (A8a): the hash, the code hash of the root's type
   (docs/source.md 3), in every entry and in the image, and a start that
-  finds another ends the cell; the schema itself and what follows are
-  A8c's. A new image whose hash differs must define `migrate` from the
-  old type to the new, which the compiler demands by name. The stored
-  schema is what tells a record that only gained fields from another
-  type, and what lets a program that is not the root's own show its
-  value. A record that gained fields at its end
-  is the exception: it needs no `migrate`, and the new fields read as
-  their zero values from data written before them. A new field of a
-  type with no zero value, and a field added to the element type of an
-  array, whose elements all move, need one.
+  finds another ends the cell, whatever the change. Decided (A8c): the
+  schema itself in every entry, and a new image that reads what an
+  earlier one wrote, and an earlier image what a new one wrote, by the
+  rules of "A type that changed" above. There is no `migrate`: a type
+  that only gained fields needs no code, a change of what the data
+  means is plain code in `main`, and any other change of a root's type
+  ends the cell at its start.
 - **One vCPU, no threads.** Concurrency inside a cell is coroutines and
   across cells is actors; section 4.
 - **What the compiler settles (lang_plan.md A3).** The rules
@@ -1983,7 +2099,10 @@ first-version goal.
   data stacks and worth doing when that map is next touched.
 - Persistent roots (section 3) leave to the rest of A8: how a spawn
   writes the new cell's name; the words that make and open an `obj T`;
-  the form a root's schema is stored in; and large bytes
+  the form a root's schema is stored in, and a check at build of a
+  root's type against the forms it had in earlier commits of the source
+  graph, which would refuse a change the start now ends the cell for;
+  and large bytes
   that never change, named by their hash, which a `slice` past a
   threshold is to be kept as (section 3, "Slices") and which is not
   designed (docs/blobs.md has the questions).

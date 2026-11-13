@@ -281,7 +281,10 @@ hashes", which states what is built; `lang/hash.c` holds the bytes).
   endpoint when that type differs from another only by its name, which
   a code hash erases; the type of a `prog` says it (section 11).
 - **The schema hash** docs/lang.md 3 asks for is the code hash of a
-  persistent root's type.
+  persistent root's type today. A stored value's shape is told by the
+  names of its fields and variants, which a code hash erases, so
+  docs/lang_plan.md A8c makes it the hash of the root's stored schema
+  (docs/lang.md 3, "A type that changed").
 
 Equal code hashes mean the same behaviour, and the same image from one
 toolchain: the emitted C may differ in its identifiers, which a flat
