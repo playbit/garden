@@ -126,6 +126,28 @@ offset too; a `packed` enum can be pointed into but not overwritten;
 `bound` keeps a small string inside a record so the record stays fixed-size
 and indexable.
 
+Decided and not built (lang_plan.md A11 and A12): the array words
+change, and a read-only array joins them. Until then the table above is
+what the compiler takes.
+
+| today | to be | |
+|---|---|---|
+| `fix n T` | `arr n T` | `n` elements, the count in the type |
+| `arr T` | `arr T` | as it is: sized at construction, its elements written in place |
+| `bound n T` | `buffer n T` | up to `n` elements, the count in the type |
+| `vec T` | `buffer T` | grow-only, as it is |
+| `view T` | `view T` | as it is: a window, an address and a length, read and written |
+| | `slice T` | a read-only array, 16 bytes: a borrow as a local or a parameter, kept by its holder as a field (section 3, "Slices") |
+| | `str` | `slice byte`: text, UTF-8 by convention, which nothing checks |
+
+One word then says whether a length changes, `buffer`, or is set once,
+`arr`, and a count before the element type says that the size is the
+type's, so that the value lies in a frame, a record or an element, where
+one without a count lies on a data stack. The count stands first, where
+`fix` and `bound` have it, so that a type still ends where its last
+argument ends: after the element type it would make `channel arr byte 1`
+read two ways, a channel of depth 1 or one of `arr 1 byte`.
+
 ### Definitions
 
 A function is `fn name params -> type = expr;`. A parameter is `name type`
@@ -1037,7 +1059,9 @@ flowchart TB
     region is a space (docs/m2.md section 4), mapped in the high half at
     an address the runtime chooses, so the same root may sit elsewhere
     next boot. Its pages do not merge, so one machine writes it at a
-    time. Which of the two a root is, the compiler knows from its type.
+    time. Which of the two a root is, the compiler knows from its type;
+    a `slice` is to count as its 16 bytes there, so that a record with
+    strings stays an entry ("Slices", below).
     The sign bit still tells the two halves apart. Every root is opened
     before `main` runs: a cell whose roots are not on this machine yet
     waits in its start, where whoever started it sees that, and the
@@ -1267,8 +1291,10 @@ flowchart TB
   so that a C peer's payload is an `arr byte`; a `task` and a capability
   of no known kind (`cap Any`, `cap Channel`) stay in their cell; any
   other variable-size value across cells waits for the program that
-  sends one (`E029`), and a message is at most `SYS_MSG_MAX` bytes until
-  `move` lands. A channel's handle crosses when the channel's values do.
+  sends one (`E029`), a fixed-size record with slices being the first
+  decided ("Slices", below), and a message is at most `SYS_MSG_MAX` bytes
+  until `move` lands. A channel's handle crosses when the channel's
+  values do.
   The kind and rights of a capability that arrives are the sender's
   word, since no op says them: a wrong one reads as a closed channel
   where it is used and never ends the cell there.
@@ -1373,6 +1399,99 @@ flowchart TB
   over the place it reads from (`x = Item { s = x.s }`) keeps the
   write-before-read guarantee above and a named field built in place is
   never cleared before it is read.
+- **Slices (lang_plan.md A12), decided and not built.** `slice T` is a
+  read-only array, and `str` is `slice byte`. It is what a record that
+  persists holds a string in: a `bound`'s capacity is part of its type,
+  and a stored root's type does not change under its data, so a string
+  in a `bound` can never be given more room.
+
+  ```mermaid
+  flowchart LR
+    subgraph cell["a value in the cell"]
+      R["the record#59; each slice 16 bytes"] -- "a long slice: a length, and an offset from the field" --> E["elements, written once#59; a replaced slice's stay, dead"]
+    end
+    cell -- "commit of an entry, send, any copy#59; the record and the live elements" --> P["an entry, a message, the copy#59; no dead elements"]
+    P -- "the start's read, decode#59; every length and offset checked" --> cell
+  ```
+
+  - **The form.** A slice is 16 bytes wherever it is, so a record with
+    slices is fixed-size: its fields lie at constant offsets, it holds
+    as many slices as it likes, and it may be an element. Elements that
+    fit 15 bytes are in the 16. Sixteen zero bytes are the empty slice,
+    which is the type's zero value, so a `str` field added at a
+    record's end reads `""` from data written before it. More elements
+    are a length and an offset from the field itself, as a `link`'s is,
+    to elements in the value that holds the field, so that the value is
+    self-contained bytes that may be mapped anywhere and carried to
+    another machine. With `type User = rec name str, age int, email
+    str;`, 40 bytes:
+
+    | offset | field | holds |
+    |---|---|---|
+    | 0 | `name` | `Ada`: 3 bytes, in the 16 |
+    | 16 | `age` | 36 |
+    | 24 | `email` | the length 25, and the offset to 40 |
+    | 40 | | `ada@a-long-domain.example`, written once |
+
+    Which bits say what is the build's to settle, with one case kept
+    free for an array named by its hash (below).
+  - **Where the elements are.** With the value that holds the slice:
+    behind it when its size is fixed, a record or an `arr n T` of them,
+    and in a second part of its region when it grows, a `buffer` of
+    records, whose own elements stay contiguous.
+  - **Assignment and copies.** Assigning to a slice field copies the new
+    elements in behind those already there and leaves the old ones
+    dead. Nothing is written over, which is what keeps a borrow taken
+    earlier reading what it read. A copy of the holding value, by `let`,
+    `push`, an assignment, a `send` or the `commit` of an entry, writes
+    the record and the live elements alone, so a copy holds no dead
+    ones, and it is never pinned as a copy of a value that holds links
+    is.
+  - **A local or a parameter** of the type is a borrow: the same 16
+    bytes, the long form an address into its root, rooted as a `view`
+    is and never written through, so passing one copies nothing. An
+    `arr`, a `buffer` or a `view` is borrowed as a slice where one is
+    expected, a range of a slice is a slice, and `copy s` is an `arr` of
+    the slice's elements, for a program that wants to write them. A
+    string literal is a `str` in static data, and binding it copies
+    nothing, where today it is an `arr byte` copied onto the binding's
+    stack; a constant of one is a `str`.
+  - **Elements** are of a fixed-size type that holds no slice. A slice
+    of slices, `slice str` for a note's tags, follows when a program
+    needs one; the form does not rule it out.
+  - **In a persistent root** a slice counts as its 16 bytes when the
+    compiler decides whether the root's type is fixed-size, so `persist
+    user User;` is an entry of the table and merges between a person's
+    machines as every entry does, whole; two roots merge apart. The
+    entry holds the record and its live elements, 1,048,495 bytes
+    together at most. The record's part is known when the program is
+    compiled (`E033`); the elements' is not, and a `commit` of a larger
+    value ends the cell before it writes anything, with a line that
+    names the root and the size, as a store with no room does. In the
+    cell such a root keeps its dead elements until the next start. A
+    root that is an object is written in place, so a replaced slice's
+    elements stay in it on the drive: the object's header counts them,
+    and nothing compacts them until a program shows the need, when a
+    start, where no borrow points into the object yet, compacts one
+    whose dead elements outweigh its live ones.
+  - **In a message** a fixed-size record with slices crosses cells in
+    the entry's form, the record and then its live elements, within
+    `SYS_MSG_MAX` together; `decode` checks every length and offset
+    against the message, and the received value's slices borrow the
+    message's bytes.
+  - **Large arrays.** An array past a threshold is to be kept outside
+    its entry under the hash of its bytes, the entry holding its length
+    and the hash: elements written once cannot change under their hash
+    or conflict between machines, and the record's other fields then
+    change without the array being written or sent again, where an
+    entry is written and sent whole. That is a blob, which is not
+    designed ([docs/blobs.md](blobs.md)). Until it is, the entry's limit
+    stands, and large bytes are a root of their own that is an object,
+    `persist photo vec byte;` today, on one machine.
+  - **Left out:** a `buffer` inside an element, which needs free lists
+    or a collector that moves what it keeps, a heap. A root's own
+    `buffer`, `link`s between its elements and `obj T` (A8f) serve
+    those cases. And `slice n T`, until a program needs one.
 
 ## 4) Concurrency: coroutines in a cell, actors across cells
 
@@ -1845,7 +1964,8 @@ one `persist` root; the `sys` surface over `cell/sys.h`;
 `spawn` and `cell`; `print`; the `raw` subset for the runtime.
 
 Out, until an app needs it: `stack T` (grow-shrink), slot and slice pools
-as a library, strings beyond `arr byte` and `print`, read-only references,
+as a library, strings beyond `arr byte` and `print`, which `str` is to
+bring (section 3, "Slices"), read-only references beyond a `slice`,
 `sleep` and timers, `move` on a send (hand over
 memory without a copy), a variable-size message across cells other than
 an `arr`, a `select` that waits on a send to another cell, modules beyond one program, traits or interfaces (ADTs are the
@@ -1864,8 +1984,9 @@ first-version goal.
 - Persistent roots (section 3) leave to the rest of A8: how a spawn
   writes the new cell's name; the words that make and open an `obj T`;
   the form a root's schema is stored in; and large bytes
-  that never change, named by their hash, which nothing here covers
-  (docs/blobs.md has the questions).
+  that never change, named by their hash, which a `slice` past a
+  threshold is to be kept as (section 3, "Slices") and which is not
+  designed (docs/blobs.md has the questions).
 - A root's key depends on the namespace of the program's root function,
   which a program's hash does not cover, since a function's code hash
   holds its bare name (section 2, "The two hashes"): two programs of one

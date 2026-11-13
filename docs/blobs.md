@@ -17,6 +17,11 @@ where most of a large Garden's bytes would be, and so where a machine
 that holds part of the whole decides which part.
 
 A table entry or a record would name a blob by its hash and its size.
+In the app language that is to be a `slice` past a threshold
+(docs/lang.md 3, "Slices"): a slice's elements are written once, so
+their hash can name them, and the 16 bytes of a slice keep a case free
+for it. Until a blob exists, large bytes are a root of their own that is
+an object, on one machine.
 
 ## What Garden has that is close
 

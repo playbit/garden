@@ -1,7 +1,7 @@
 # Implementing the Garden app language
 
-Status: A1 to A7, A8a, A8b, B1 and B2 are built; A8c to A8g, A9 and A10
-are not.
+Status: A1 to A7, A8a, A8b, B1 and B2 are built; A8c to A8g, A9, A10,
+A11 and A12 to A12c are not.
 [docs/lang.md](lang.md) states the language; this file is the order in
 which it gets built and what each step proves. docs/project.md section 7
 makes it the app language: new apps are written in it, and the C apps
@@ -142,6 +142,11 @@ flowchart LR
   A7 --> A8g
   L5["L5 spawn of a prog, docs/source_plan.md"] -.-> A8g
   A2 --> A10["A10 the store's operations"]
+  A5 --> A11["A11 the array words#59; buffer, and a count in arr and buffer"] --> A12["A12 slice T and str"]
+  A12 --> A12b["A12b slices in persistent roots"]
+  A8b --> A12b
+  A12 --> A12c["A12c slices across cells"]
+  A7 --> A12c
 ```
 
 Each step is one change (AGENTS.md 3): `make` passes and
@@ -932,6 +937,99 @@ which build what [docs/source.md](source.md) specifies.
   the type; `lang show insert` prints the canonical definition; a `put`
   that fails `check` leaves the file as it was.
 
+### A11 The array words
+
+The design is docs/lang.md 2, "Types", its second table.
+
+- **Builds:** `vec T` under the word `buffer T`; `fix n T` as `arr n T`
+  and `bound n T` as `buffer n T`, the count before the element type,
+  where `fix` and `bound` have it. Nothing else changes: a counted `arr`
+  has no length in front, as a `fix` has none; a counted `buffer` is
+  full at its count, and the `push` past it ends the cell as a `bound`'s
+  does (`bound full`); both `buffer`s have the operations `vec` and
+  `bound` share, `push`, `trim` and the assignment of a whole value.
+  `push` keeps its name and its form. A count may be a constant, as
+  today, and so may a channel's depth, so `channel arr Item DEPTH` is
+  told from an `arr` of `Item` elements where names are resolved, not
+  where the text is parsed. A type word is not reserved as the name of a
+  local, a field or a namespace, so `wgpu`'s field and namespace
+  `buffer` stand.
+- **Observable:** `src/`, the compiler's tests and the examples of
+  docs/lang.md in the new words, and the C of every program byte for
+  byte what it was.
+- **Deletes:** the words `vec`, `fix` and `bound`, which no longer
+  parse, and the first table's rows for them.
+
+### A12 `slice T` and `str`
+
+The design is docs/lang.md 3, "Slices". Three steps.
+
+- **Builds:** the type `slice T`, 16 bytes, of a fixed-size `T` that
+  holds no slice, and `str`, which is `slice byte`: the bits of the 16
+  bytes, with elements that fit 15 bytes in them, sixteen zero bytes the
+  empty slice and the zero value, and one case kept free for an array
+  named by its hash; a local or a parameter of the type as a read-only
+  borrow with a root, as a `view` has one; an `arr`, a `buffer` or a
+  `view` borrowed as a slice where one is expected, a range of a slice,
+  `len`, an index, `for`, and `copy s` as an `arr`; a string literal
+  typed `str` in static data and never copied at its binding, a
+  constant of one a `str`, and the prelude's printers taking one; a
+  slice as a field of a record on a data stack, its elements behind a
+  value of a fixed size and in a second part of the region of one that
+  grows; the assignment that copies elements in and leaves the old ones
+  dead; and every copy of a holding value, a `let`, a `push`, an
+  assignment and a result, as the record and its live elements.
+- **Observable:** a program that keeps records with names of both
+  lengths in a `buffer`, replaces some, copies the buffer and prints
+  both; a write through a slice and a slice of slices refused when the
+  program is compiled; a literal bound with no data stack, by the stack
+  report's count.
+- **Measured:** a `str` argument against an `arr byte` copied onto the
+  parameter's stack, and a copy of a `buffer` of records with slices
+  against the same records with `bound`s.
+- **Deletes:** the literal as an `arr byte` copied at its binding, and
+  `const NAME arr byte = "..."`, which becomes `const NAME str`.
+
+#### A12b Slices in persistent roots
+
+- **Builds:** a slice counted as its 16 bytes where the compiler decides
+  whether a root is an entry or an object, so a record with slices is an
+  entry; the entry's value as the record and its live elements, each
+  slice's length and offset checked by the read at a start and by
+  `commit` before it writes (docs/store.md, "A persistent root's entry",
+  gains the form); `commit` of a value past an entry's 1,048,495 bytes
+  ending the cell before it writes, with a line that names the root and
+  the size; in a root that is an object, the two parts that grow in one
+  run of slots, the buffer's elements and the slices', and the count of
+  dead elements in the object's header (docs/store.md, "A persistent
+  root's object").
+- **Observable:** `persist user User;` with `name str, age int, email
+  str` keeps a name longer than 15 bytes from boot to boot, takes a
+  longer one, and reaches another instance through `garden link` with a
+  replicator; a `str` field added at the record's end reads `""` once
+  A8c reads a record that gained fields; a commit past the limit ends
+  the cell with its line and leaves the entry as it was; an object
+  whose slices were replaced says how many bytes of it are dead.
+- **Measured:** the start and the commit of a root with slices against
+  the same bytes in `bound`s, as docs/measurements/lang-link-check.md
+  did for links.
+
+#### A12c Slices across cells
+
+- **Builds:** a fixed-size record with slices as a message type: the
+  payload the entry's form, within `SYS_MSG_MAX`; `decode`'s check of
+  every length and offset; the received value's slices as borrows of
+  the message's bytes; `E029` no longer refusing the shape.
+- **Observable:** two cells that exchange such records, a string of
+  each length in them; a message whose slice points past its end
+  dropped as malformed.
+
+Not steps yet, each built when a program needs it: a slice of slices
+(`slice str`); the compaction of an object at a start, when its dead
+elements outweigh its live ones; an array past a threshold kept by its
+hash, which waits for a blob (docs/blobs.md); `slice n T`; and a
+`buffer` inside an element, which this plan leaves out.
+
 ## 4) What the OS changes, by step
 
 | step | change | where | review |
@@ -941,6 +1039,7 @@ which build what [docs/source.md](source.md) specifies.
 | A8a | nothing in `sv` or `cell/`; generated code over the default store's tree | `cell/kv.c`, `lib/kvt.c` used, not changed | none |
 | A8b | runs of the space slots that grow: a block mapped at its first touch, after a grow when past the space's end, by the fault handler's second classification, a translation fault in the space slots; no change to `sv`, `cell/sys.h` or the tables | `cell/vectors.S`, `cell/mmu_space.c`, `cell/cell.h` | exception vectors: flagged, human review |
 | A8c to A8g | each step's own note; A8g gives a spawned cell a name and a table of its own, which `SPAWN` and `sv`'s store do not do today | `cell/sys.h` and `sv/` for A8g | ABI: flagged, human review |
+| A11, A12 to A12c | nothing in `sv` or `cell/sys.h`; A12b gives an object's run a second part that grows and its header a count | `cell/mmu_space.c`, `cell/cell.h` for A12b, if the run's split is the runtime's | A12b: what a cell may map, flagged if `cell/` changes |
 | A9 | `cell/` rewritten a file at a time | `cell/*.c` | everything a cell may touch: flagged, per file |
 
 Track A's other steps change nothing below `apps/`.
