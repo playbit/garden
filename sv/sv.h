@@ -152,6 +152,11 @@ void     sv_flush_later(struct cell* c);
 void sv_lock(void);
 void sv_unlock(void);
 int  sv_locked(void);
+/* The calling thread, which holds the lock, on SCHED_FIFO's lowest
+ * priority for the rest of its hold when it is on the default policy:
+ * for a memslot's call (sv/vm_kvm.c, memslot_set). sv_unlock puts it back
+ * on the default policy once the lock is free. */
+void sv_hold_realtime(void);
 /* The calling thread's number: 0 for the main thread, 1 + the cell's index
  * for a cell's thread, SV_THREAD_FLUSH for the flush thread (TPIDR_EL0,
  * set at clone). The flush thread's is no cell's however many cells there

@@ -271,11 +271,14 @@ anywhere: no packages, no init system, no shell inside the image.
     sleeps: KVM waits for one whenever a memslot is set, which a cell's
     start and every mapping do under `sv`'s lock. It is one half of
     what takes most of that wait away; the other is `sv`'s, the call
-    made at real-time priority (sv/vm_kvm.c, `memslot_set`): with both
-    a start waits 0.5 ms or more for its RAM's memslot one time in
-    sixty while three trees of cells grow, where it was one in six, and
-    a memslot is set in 17 us for 43; a line without the word runs the
-    same with the wait for CPU 0 (docs/measurements/memslot-wait.md).
+    made at real-time priority and the thread back on the default
+    policy once it gives the lock up (sv/vm_kvm.c, `memslot_set`):
+    with both a start waited 0.5 ms or more for its RAM's memslot one
+    time in sixty while three trees of cells grew, where it was one in
+    six, and a memslot is set in 17 us for 43; since the step back
+    waits after the lock, a memslot call holds it 0.5 ms or more in
+    two of 4,438; a line without the word runs the same with the wait
+    for CPU 0 (docs/measurements/memslot-wait.md and hold-realtime.md).
     Image paths go after `--`, which the kernel passes to init verbatim;
     `share=garden` before it makes `sv` mount the share at `/garden` first.
     `sv` opens the store at `/dev/vda` and refuses to run without it.

@@ -16,6 +16,7 @@
 #include "sv/kvm_abi.h"
 #include "sv/mem.h"
 #include "sv/print.h"
+#include "sv/sv.h"
 #include "sv/linux.h"
 
 static void fail(const char* what, int64_t err) {
@@ -222,20 +223,10 @@ int64_t vm_ram_alloc(
     return -1;
 }
 
-/* The calling thread's policy, set or the end: a host that refuses it is
- * one sv cannot keep its threads' policies on. */
-static void thread_policy(int64_t policy, int32_t priority) {
-    struct linux_sched_param param = { .priority = priority };
-    int64_t                  r = linux_sched_setscheduler(0, policy, &param);
-    if (r < 0) {
-        fail("sched_setscheduler around KVM_SET_USER_MEMORY_REGION", r);
-        linux_exit_group(2);
-    }
-}
-
 /* KVM_SET_USER_MEMORY_REGION (api.rst 4.35), with the calling thread on
- * the real-time policy for the call when it is on the default one. The
- * ioctl's result.
+ * the real-time policy from the call until it gives sv's lock up when it
+ * is on the default one (sv/main.c, sv_hold_realtime). The ioctl's
+ * result.
  *
  * The call ends in a grace period of the VM's SRCU (Linux 7.3.3,
  * virt/kvm/kvm_main.c, kvm_swap_active_memslots,
@@ -257,39 +248,27 @@ static void thread_policy(int64_t policy, int32_t priority) {
  *   its CPU while it slept, 0.5 to 1.2 ms.
  *
  * Both under sv's lock. A SCHED_FIFO thread is not preempted by one of
- * the default policy, so the first does not happen. The second is made
- * rarer and not cured: the thread has its CPU the moment it wakes, from
- * the thread that was given it, and that thread is there to be picked
- * when this one steps back, since the kernel reschedules a thread that
- * changes to the default class (kernel/sched/fair.c, switched_to_fair).
- * One call in 130 under three trees of apps/cells then waits 0.3 to
- * 1.0 ms in the step back, the lock still held; the entry says what
- * would cure that and what it would cost.
+ * the default policy, so the first does not happen, and it has its CPU
+ * the moment it wakes, from the thread that was given it. It steps back
+ * once the lock is free and not after the call: the kernel reschedules a
+ * thread that changes to the default class (kernel/sched/fair.c,
+ * switched_to_fair), and the thread it took the CPU from is there to be
+ * picked, which in the step back after the call kept the lock 0.3 to
+ * 1 ms in one call of 130 under three trees of apps/cells
+ * (docs/measurements/hold-realtime.md).
  *
  * The lowest real-time priority, one below the Display's holder's
  * (sv/main.c, sv_thread_policy), so the holder is above every cell in
- * this too. That matters for a delete: adding a memslot takes 10 to
- * 20 us, and deleting one unmaps what the cell touched of it, the
- * thread's own work, 75 us for a window of one block and 13 to 15 ms for
- * a mapping of 256, which it does at this priority. A thread that is real
- * time already, the holder's or the main thread, is left as it is.
- *
- * A thread's policy changes only under sv's lock (sv_thread_policy),
- * which every caller of vm_make, vm_map and vm_unmap holds once sv has
- * threads, so the policy read here is the one to put back. */
+ * this too. That matters for what the hold does after the call, which
+ * is the thread's own work at this priority: deleting a memslot unmaps
+ * what the cell touched of it, 75 us for a window of one block and 13 to
+ * 15 ms for a mapping of 256, and a commit closes its windows and then
+ * hashes the blocks, 47 to 61 ms for 32 and 0.39 to 0.45 s for 256. A
+ * thread that is real time already, the holder's or the main thread, is
+ * left as it is. */
 static int64_t memslot_set(int64_t vm_fd, struct kvm_userspace_memory_region* region) {
-    int64_t policy = linux_sched_getscheduler(0);
-    if (policy < 0) {
-        fail("sched_getscheduler", policy);
-        linux_exit_group(2);
-    }
-    if (policy != LINUX_SCHED_OTHER) {
-        return linux_ioctl(vm_fd, KVM_SET_USER_MEMORY_REGION, region);
-    }
-    thread_policy(LINUX_SCHED_FIFO, 1);
-    int64_t r = linux_ioctl(vm_fd, KVM_SET_USER_MEMORY_REGION, region);
-    thread_policy(LINUX_SCHED_OTHER, 0);
-    return r;
+    sv_hold_realtime();
+    return linux_ioctl(vm_fd, KVM_SET_USER_MEMORY_REGION, region);
 }
 
 int64_t vm_map(

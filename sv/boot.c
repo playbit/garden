@@ -570,7 +570,8 @@ static void next_env(const char** out, int64_t slot) {
 }
 
 /* The execve, on the default policy: a thread's policy survives it, and
- * the Display's holder's thread is SCHED_FIFO. */
+ * the Display's holder's thread is SCHED_FIFO, as is one whose hold set a
+ * memslot (sv/main.c, sv_hold_realtime). */
 static _Noreturn void execute(const char* path, int64_t slot) {
     static const char* envp[ENV_MAX + 4];
     const char*        argv[2] = { path, NULL };

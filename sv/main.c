@@ -25,6 +25,8 @@
  * again with no image instead of powering off. Run as a normal process it
  * exits with the first non-zero cell exit code, or 0.
  */
+#include <stdbool.h>
+
 #include "cell/sys.h"
 #include "sv/port.h"
 #include "sv/boot.h"
@@ -207,7 +209,8 @@ void sv_lock(void) {
     lock_owner = 1 + sv_thread();
 }
 
-void sv_unlock(void) {
+/* The lock given up and its waiter woken; nothing else. */
+static void lock_release(void) {
     if (lock_owner != 1 + sv_thread()) {
         sv_die("bug: unlock by a thread that does not hold the lock");
     }
@@ -221,6 +224,98 @@ void sv_unlock(void) {
 
 int sv_locked(void) {
     return lock_owner == 1 + sv_thread();
+}
+
+/* A hold at real time (docs/measurements/memslot-wait.md and
+ * hold-realtime.md). A memslot's call is made at SCHED_FIFO's lowest
+ * priority (sv/vm_kvm.c, memslot_set says why), and the thread steps back
+ * to the default policy when it gives the lock up, not after the call:
+ * the kernel reschedules a thread that changes to the default class
+ * (Linux 7.3.3, kernel/sched/fair.c, switched_to_fair) and may give its
+ * CPU to the thread it took it from when it woke, which under the lock
+ * kept every other cell waiting 0.3 to 1 ms in one call of 130. After the
+ * lock it costs this thread a turn and nobody the lock. One step up a
+ * hold, however many memslots it sets.
+ *
+ * hold_raised is its holder's: set by sv_hold_realtime, cleared by
+ * sv_unlock, by the setup before it makes the threads (sv_main), and by a
+ * policy the thread sets itself under the lock (sv_thread_policy), which
+ * is its policy from then. policy_changes counts the policies set on
+ * another thread's behalf, a thread that has held the lock (sv_thread_policy,
+ * when a cell becomes or stops being the Display's holder in another
+ * cell's op): one that lands while that thread steps back after the lock
+ * may be undone by the step back, so the thread looks. A thread just
+ * made (slot_thread) has never held the lock and is not counted. */
+static bool     hold_raised;
+static uint32_t policy_changes; /* atomic, changed under the lock */
+
+/* The calling thread's policy, set or the end. */
+static void policy_set(int64_t policy, int32_t priority) {
+    struct linux_sched_param param = { .priority = priority };
+    if (linux_sched_setscheduler(0, policy, &param) < 0) {
+        sv_die("sched_setscheduler of the calling thread failed");
+    }
+}
+
+/* c's thread on the policy c's place asks for (sv_thread_policy). */
+static void thread_policy_apply(const struct cell* c) {
+    int                      holder = c == sv_display_holder;
+    struct linux_sched_param param = { .priority = holder ? 2 : 0 };
+    if (linux_sched_setscheduler(c->tid, holder ? LINUX_SCHED_FIFO : LINUX_SCHED_OTHER, &param) < 0)
+    {
+        sv_die("sched_setscheduler of a cell's thread failed");
+    }
+}
+
+void sv_hold_realtime(void) {
+    if (!sv_locked()) {
+        sv_die("bug: a hold at real time without the lock");
+    }
+    if (hold_raised) {
+        return;
+    }
+    int64_t policy = linux_sched_getscheduler(0);
+    if (policy < 0) {
+        sv_die("sched_getscheduler failed");
+    }
+    if (policy != LINUX_SCHED_OTHER) {
+        return; /* the Display's holder's or the main thread's, left as it is */
+    }
+    policy_set(LINUX_SCHED_FIFO, 1);
+    hold_raised = true;
+}
+
+/* The step back of a hold that was raised, the lock free. When a policy
+ * was set on another thread's behalf meanwhile, it may have been this
+ * thread's and landed before the step back, which undid it: the thread
+ * sets its own again under the lock, where nothing else sets it. The
+ * main thread is never raised once sv runs (main_thread_priority), and
+ * nothing sets the flush thread's policy but itself. */
+static void hold_step_back(uint32_t seen) {
+    policy_set(LINUX_SCHED_OTHER, 0);
+    if (__atomic_load_n(&policy_changes, __ATOMIC_SEQ_CST) == seen) {
+        return;
+    }
+    uint64_t t = sv_thread();
+    if (t == 0 || t == SV_THREAD_FLUSH) {
+        return;
+    }
+    sv_lock();
+    sv_thread_policy(sv_cell_slot(t - 1));
+    lock_release();
+}
+
+void sv_unlock(void) {
+    if (!sv_locked()) {
+        sv_die("bug: unlock by a thread that does not hold the lock");
+    }
+    bool     raised = hold_raised;
+    uint32_t seen = __atomic_load_n(&policy_changes, __ATOMIC_SEQ_CST);
+    hold_raised = false;
+    lock_release();
+    if (raised) {
+        hold_step_back(seen);
+    }
 }
 
 /* ---- The main thread's resources, the tick and the flush ---------------- */
@@ -1061,7 +1156,7 @@ static int64_t slot_thread(struct cell* c) {
     if (r < 0) {
         return r;
     }
-    sv_thread_policy(c);
+    thread_policy_apply(c); /* a thread just made: no hold of its own to step back from */
     if (c->index == sv_cell_count) {
         sv_cell_count++;
     }
@@ -1563,18 +1658,25 @@ void sv_cell_exited(struct cell* c, int64_t code, uint32_t fault) {
 /* The Display's holder at SCHED_FIFO priority 2, above every cell and
  * below the main thread (docs/m4.md 2); every other cell's thread on the
  * default policy. Not the lowest priority, 1: a cell's thread has that
- * one while it sets a memslot (sv/vm_kvm.c, memslot_set), which is
- * milliseconds of work when it deletes a large one. */
+ * one from a memslot's call until it gives the lock up (sv/vm_kvm.c,
+ * memslot_set; sv_hold_realtime), which is milliseconds of work when it
+ * deletes a large one and more when its hold commits. The policy set
+ * here is the thread's for the rest of a hold that is its own, and a
+ * thread stepping back after its hold looks again when it is another's
+ * (hold_step_back). */
 void sv_thread_policy(struct cell* c) {
+    if (!sv_locked()) {
+        sv_die("bug: a thread's policy set without the lock");
+    }
     if (!c->has_thread) {
         return; /* slot_thread sets it when the thread is made */
     }
-    int                      holder = c == sv_display_holder;
-    struct linux_sched_param param = { .priority = holder ? 2 : 0 };
-    if (linux_sched_setscheduler(c->tid, holder ? LINUX_SCHED_FIFO : LINUX_SCHED_OTHER, &param) < 0)
-    {
-        sv_die("sched_setscheduler of a cell's thread failed");
+    if (sv_thread() == 1 + c->index) {
+        hold_raised = false;
+    } else {
+        (void)__atomic_add_fetch(&policy_changes, 1, __ATOMIC_SEQ_CST);
     }
+    thread_policy_apply(c);
 }
 
 /* One tick, SYS_FLUSH_NS from now. */
@@ -1592,10 +1694,13 @@ static void timer_arm(void) {
  * (SCHED_FIFO: deterministic, unlike SCHED_RR), so that it answers a
  * descriptor the moment it is readable whatever the cells are doing; the
  * cell threads keep the default policy, but for the Display's holder's
- * (sv_thread_policy) and for a memslot's call (sv/vm_kvm.c, memslot_set).
- * After the threads are made, since a thread inherits the policy it is
- * made under. */
+ * (sv_thread_policy) and for a hold that sets a memslot (sv/vm_kvm.c,
+ * memslot_set). After the threads are made, since a thread inherits the
+ * policy it is made under. */
 static void main_thread_priority(void) {
+    if (hold_raised) {
+        sv_die("bug: the main thread still raised for the setup's hold");
+    }
     int64_t max = linux_sched_get_priority_max(LINUX_SCHED_FIFO);
     if (max < 0) {
         sv_die("sched_get_priority_max failed");
@@ -2168,6 +2273,13 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     boot(envp, argc, argv);
     sv_start_ns = sv_now_ns();
 
+    /* The setup's memslots raised this thread (sv_hold_realtime), and a
+     * thread inherits the policy it is made under: back on the default
+     * one before the cells' threads and the flush thread are made. */
+    if (hold_raised) {
+        policy_set(LINUX_SCHED_OTHER, 0);
+        hold_raised = false;
+    }
     /* No thread runs a cell before every thread exists. */
     for (uint32_t i = 0; i < sv_cell_count; i++) {
         if (sv_cell(i)->state != CELL_FREE && cell_thread_start(sv_cell(i)) < 0) {
