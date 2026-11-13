@@ -22,9 +22,9 @@ port of the console device that `vzrun` bridges to a socket, two of them
 joined by `garden`; on a Pi, later, its host's TCP. Nothing in `sv` or the
 cell knows which. The engine is sans-io, in the owning cell.
 
-Observable: `_build/kvtstest` passes; two cells of `apps/kvsync` in one
+Observable: `_build/kvtstest` passes; two cells of `tests/kvsync` in one
 Garden, over the boot Channel, end with one root hash; two Gardens on the
-Mac, each running `apps/kvsync`, joined by `garden link`, end with one root
+Mac, each running `tests/kvsync`, joined by `garden link`, end with one root
 hash, which both find on their next boot.
 
 ## Scope
@@ -62,7 +62,7 @@ hash, which both find on their next boot.
 ```mermaid
 flowchart LR
   subgraph A["Garden A"]
-    CA["cell: apps/kvsync<br/>the tree in its store<br/>lib/kvts: puller and server"] -- "messages" --> SA["sv: the peer Channel"]
+    CA["cell: tests/kvsync<br/>the tree in its store<br/>lib/kvts: puller and server"] -- "messages" --> SA["sv: the peer Channel"]
     SA -- "bytes" --> PA["console port 2"]
   end
   subgraph mac["the Mac"]
@@ -72,7 +72,7 @@ flowchart LR
   subgraph B["Garden B"]
     VB --> PB["console port 2"]
     PB -- "bytes" --> SB["sv: the peer Channel"]
-    SB -- "messages" --> CB["cell: apps/kvsync<br/>the same tree, by key"]
+    SB -- "messages" --> CB["cell: tests/kvsync<br/>the same tree, by key"]
   end
 ```
 
@@ -238,8 +238,8 @@ end, since one session at a time is the rule.
   the app sends in pieces of `SYS_MSG_MAX`. The loop is one `WAIT`, as
   the gateway's is. No boot message and no new kind: a program that
   syncs over the boot Channel syncs over the peer Channel unchanged.
-- **`apps/kvsync`** holds a tree in its default store's root 0 and the
-  peer Channel, or, beside a second `apps/kvsync` in one Garden, the boot
+- **`tests/kvsync`** holds a tree in its default store's root 0 and the
+  peer Channel, or, beside a second `tests/kvsync` in one Garden, the boot
   Channel between the two cells, which carries the same bytes. Each side
   says HELLO with the replica id its store's id and the store's identity
   give it (docs/kvt.md 5: one image in two Gardens is one tree key and
@@ -280,8 +280,8 @@ end, since one session at a time is the rule.
   an error and never fault; a pull abandoned half way leaves the tree as
   it was; the bytes and frames of a pull 10 and 1,000 entries apart
   recorded.
-- **`apps/kvsync`**: section 5.
-- **`apps/kvsyncbench`**: the numbers of acceptance 4: a snapshot of
+- **`tests/kvsync`**: section 5.
+- **`tests/kvsyncbench`**: the numbers of acceptance 4: a snapshot of
   10,000 entries into an empty peer, then pulls 10 and 1,000 entries
   apart, each in frames and bytes each way, round trips and time, over
   the boot Channel beside itself or through `garden link`; nothing is
@@ -292,17 +292,17 @@ end, since one session at a time is the rule.
 
 1. `_build/kvtstest` passes on every build under the sanitizers, with
    every check of section 6.
-2. Two `apps/kvsync` in one Garden: both print one root hash after the two
+2. Two `tests/kvsync` in one Garden: both print one root hash after the two
    pulls; a reboot of both prints it again.
 3. Two Gardens on the Mac, `garden boot -n a gateway=0 peer=1
-   _build/apps/gateway.bin _build/apps/kvsync.bin`, the same as `b`,
+   _build/apps/gateway.bin _build/tests/kvsync.bin`, the same as `b`,
    `garden link a b`: both print one root hash; `garden halt` both;
    booted and linked again, both print one hash over the entries of both
    boots.
 4. docs/measurements/ has: a pull 10 and 1,000 entries apart between two
    cells, in frames, bytes, round trips and time; the snapshot of 10,000
    entries; the same through `garden link` between two Gardens.
-5. `apps/hello`, the K1 and K2 apps, `apps/gateway` and `garden`
+5. `tests/hello`, the K1 and K2 apps, `apps/gateway` and `garden`
    unchanged.
 6. `lib/kvts.c` allocates nothing, every buffer is fixed, every loop is
    bounded, no function recurses, and nothing a peer sends can make a
@@ -318,7 +318,7 @@ The steps it was built in, which docs/measurements/ names by number.
    a snapshot of nothing. The leaves of a pull are decided by point
    lookups, not a merge-join: a pull never removes what only the puller
    has.
-2. `apps/kvsync` over the boot Channel between two cells; acceptance 2.
+2. `tests/kvsync` over the boot Channel between two cells; acceptance 2.
    The two cells are one image with `fork=1`, so the second runs on forks
    of the heap and the store and the two stores are two, under the same
    key once the higher side has adopted it. The root hash is over 6

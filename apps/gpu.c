@@ -39,7 +39,7 @@
  *
  * The cell exits when its last client is gone, or at once when it has
  * none.
- *   ./run.sh gpu=0 _build/apps/gpu.bin _build/apps/gpuclient.bin */
+ *   ./run.sh gpu=0 _build/apps/gpu.bin _build/tests/gpuclient.bin */
 #include "cell/cell.h"
 #include "cell/gpu.h"
 

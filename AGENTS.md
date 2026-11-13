@@ -48,14 +48,21 @@ cell/sys.h             the ABI between sv and cells, single source of truth
 sv/                   host supervisor (Linux/KVM); sv/linux.h is its syscall layer
 cell/                 cell runtime linked into every app; cell/sys.h is the
                       interface between sv and cells, single source of truth
-apps/<name>.c         apps, one source file each, each a flat binary image
+apps/<name>.c         the cells the system runs, one source file each, each
+                      a flat binary image: init, the compositor, the
+                      gateway, the GPU's cell and the replicator
+tests/<name>.c        the tests, benchmarks and acceptance demos, the same:
+                      the image is _build/tests/<name>.bin
 src/                  the source tree of the app language (docs/lang.md 2): a
                       file is a namespace: its comment, then its definitions
                       in the order their author gave them; src/prelude.g,
                       the root's, is the prelude
 src/apps/<name>.g     apps in the app language: the program apps.<name>.main,
                       compiled to C by lang build; the image is
-                      _build/apps/<name>.g.bin
+                      _build/apps/<name>.g.bin. None yet
+src/tests/<name>.g    the tests and examples in the app language, the same:
+                      the program tests.<name>.main, the image
+                      _build/tests/<name>.g.bin
 lang/                 the app language's compiler, a Mac tool (docs/lang.md),
                       and the source graph on the Mac (lang/graph.c,
                       docs/source.md 4)
@@ -115,7 +122,7 @@ These are implementation constraints, not suggestions.
 ### 2.5 Measurement is part of the work
 
 - Any change on the cell-to-`sv` path (ring, doorbell, exit handling, MMU
-  setup) is measured with `apps/hello` before and after, and the numbers go in
+  setup) is measured with `tests/hello` before and after, and the numbers go in
   an entry of their own, a new file under `docs/measurements/`, with machine,
   kernel, host page size and whether the host was nested.
   [docs/measurements/README.md](docs/measurements/README.md) says how an
@@ -131,8 +138,8 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
 
 - **Tiers.** Tier A: `abi/`, `sv/`, `cell/` (a violated invariant means a cell
   escapes, data is corrupted, or authority is bypassed). Tier B: the `Makefile`,
-  `docs/`, tooling. Tier C and exempt: `apps/` and examples; write those in
-  plain idiomatic code without assertions or limits added just to satisfy this
+  `docs/`, tooling. Tier C and exempt: `apps/`, `tests/` and examples; write those
+  in plain idiomatic code without assertions or limits added just to satisfy this
   section.
 - **Simple, explicit control flow.** No recursion. Every loop has an obvious
   bound. No function longer than about 70 lines.
@@ -158,20 +165,20 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
    acceptance criterion the change serves. No mixed feature + refactor + infra
    patches.
 3. **Minimal patch.** Apply KISS, YAGNI and the rule of three explicitly.
-4. **Test.** The test is running it: build, run `apps/hello` on the Garden
-   image (`make` then `./run.sh _build/apps/hello.bin`; and on the Pi
+4. **Test.** The test is running it: build, run `tests/hello` on the Garden
+   image (`make` then `./run.sh _build/tests/hello.bin`; and on the Pi
    when available), check the acceptance criteria in docs/project.md.
    Add a test only when the confidence gained justifies its ongoing cost; a
    deliberate-fault app is a test, a unit-test framework is not (yet). Remove
    obsolete tests when removing behavior. Do not add tests whose only purpose
    is to keep deleted code absent.
 5. **Incremental.** The program works at every step. A change that leaves
-   `make` or `apps/hello` broken is not done.
+   `make` or `tests/hello` broken is not done.
 6. **Version control.**
    - Commit messages state what changed and why in plain language.
    - Put the URI of the agent chat used for the change in every PR
      description as inline code.
-   - Before committing, `make` passes with `-Werror` and `apps/hello`
+   - Before committing, `make` passes with `-Werror` and `tests/hello`
      runs. Before pushing or opening a PR, every failure is fixed.
    - Serialize git index writes: never run `git add`, `git commit`, `git rm`,
      `git mv` or similar in parallel.
@@ -237,7 +244,7 @@ Mac; nothing compiles on the OS itself for now. There is no distribution
 anywhere: no packages, no init system, no shell inside the image.
 
 - **Mac (M3 or later, macOS 15 or later).** The dev loop is two commands:
-  `make` builds everything, and `./run.sh _build/apps/hello.bin` boots
+  `make` builds everything, and `./run.sh _build/tests/hello.bin` boots
   the image with this repository shared over virtio-fs as `garden` and has
   `sv` run the images from the share (`tools/run.sh` does both). A run ends
   when `sv` powers the VM off, and the result of a run is what was printed:
@@ -247,7 +254,7 @@ anywhere: no packages, no init system, no shell inside the image.
     stable tarball with `linux/garden.config` on top of `tinyconfig`, on a
     case-sensitive volume it creates under `_build/`. `make` runs it
     when the kernel is missing or the configuration changed, writes
-    `_build/initramfs.cpio` (`sv` as `/init`, the images under `/apps`, the
+    `_build/initramfs.cpio` (`sv` as `/init`, the images under `/apps` and `/tests`, the
     `/garden` and `/proc` mount points, a static `/dev/console`; `sv` mounts
     devtmpfs on `/dev` for every other node, and proc on `/proc`, where
     it reads what memory the machine has left), creates the sparse store image
@@ -264,7 +271,7 @@ anywhere: no packages, no init system, no shell inside the image.
     `display=` attaches `vzrun`'s own virtio-gpu device of that size, at
     the screen's rate, and shows the VM in a window (docs/vzrun.md 1).
     The shipped form, with no share:
-    `_build/vzrun _build/linux/Image _build/initramfs.cpio "console=hvc0 thp_anon=2M:always driver_async_probe=virtio-pci srcutree.convert_to_big=1 -- /apps/hello.bin" 2048 4 disk=_build/store.img`.
+    `_build/vzrun _build/linux/Image _build/initramfs.cpio "console=hvc0 thp_anon=2M:always driver_async_probe=virtio-pci srcutree.convert_to_big=1 -- /tests/hello.bin" 2048 4 disk=_build/store.img`.
     `thp_anon=2M:always` gives `sv`'s pools huge pages, so that a cell's
     first touch of a block is one nested fault instead of 512
     (linux/garden.config, the last section).
@@ -332,7 +339,8 @@ anywhere: no packages, no init system, no shell inside the image.
   (`gmake` from Homebrew on a Mac whose `make` is the system's 3.81,
   which the `Makefile` refuses, section 5). It produces
   `_build/sv` (`sv/` is the source directory, so the binary cannot be `./sv`)
-  and `_build/apps/<name>.bin`; on macOS also the initramfs and `vzrun`.
+  and `_build/apps/<name>.bin` and `_build/tests/<name>.bin`; on macOS
+  also the initramfs and `vzrun`.
   One `Makefile`, no cmake or cargo. It rebuilds what is out of date:
   every object lists the headers it read and the `Makefile` itself, so a
   build after no change runs the formatter and nothing else, and
@@ -341,12 +349,14 @@ anywhere: no packages, no init system, no shell inside the image.
   it: an image is not a goal of it, and it refuses one, naming the
   script.
 - **Build one app:** `tools/build-app.sh <app>`, the app its C source,
-  `apps/<name>.c`, or its program as `lang` names it,
-  `apps.<name>.main`: `tools/build-app.sh apps/hello.c` writes
-  `_build/apps/hello.bin`, `tools/build-app.sh apps.hello.main` writes
-  `_build/apps/hello.g.bin`, and each prints the image's path. It runs
+  `apps/<name>.c` or `tests/<name>.c`, or its program as `lang` names
+  it, `apps.<name>.main` or `tests.<name>.main`, the image under
+  `_build/apps` or `_build/tests` by the same word:
+  `tools/build-app.sh tests/hello.c` writes
+  `_build/tests/hello.bin`, `tools/build-app.sh tests.hello.main` writes
+  `_build/tests/hello.g.bin`, and each prints the image's path. It runs
   that image's steps of the whole build and nothing else: for a program
-  `_build/lang build src apps.<name>.main`, then the C compiler, the
+  `_build/lang build src tests.<name>.main`, then the C compiler, the
   link with the runtime's objects and `cell/cell.ld`, and
   `llvm-objcopy`, in a tenth to a third of a second
   (docs/measurements/build-app.md) where the whole build takes tens.
@@ -379,29 +389,29 @@ anywhere: no packages, no init system, no shell inside the image.
   runs `lang` for every program, and the C compiler and the linker for
   those whose C changed. The
   image is what a run reads: `garden load` and the boot of an image on
-  the share both take `_build/apps/<name>.bin` from the Mac, so no
+  the share both take `_build/tests/<name>.bin` from the Mac, so no
   reboot and no initramfs follow the build of one app; the initramfs
   holds the images only for the shipped form without a share.
-- **Run:** `./run.sh _build/apps/hello.bin` on the Mac, after `make`.
-  Several images run as several cells: `./run.sh _build/apps/hello.bin
-  _build/apps/wait.bin`. The other tests: `apps/fault` (a fault record, the
-  run ends), `apps/memory` (a Memory object created, mapped, written and
-  read, and one of two blocks mapped on a block boundary), `apps/wait`
+- **Run:** `./run.sh _build/tests/hello.bin` on the Mac, after `make`.
+  Several images run as several cells: `./run.sh _build/tests/hello.bin
+  _build/tests/wait.bin`. The other tests: `tests/fault` (a fault record, the
+  run ends), `tests/memory` (a Memory object created, mapped, written and
+  read, and one of two blocks mapped on a block boundary), `tests/wait`
   (a cell that only waits: not run while others work, and a reported
-  deadlock once nothing else can run), `apps/hog` with `apps/neighbour`
+  deadlock once nothing else can run), `tests/hog` with `tests/neighbour`
   (a slot's share of `sv`'s Memory pool, with `incognito=1`: the hog
   takes objects until `sv` refuses, at 64 MiB, the neighbour beside it
   is then given 1 MiB, and the hog drops all it took and takes the same
   again; then a cell spawned by a cell it spawned, neither with a share
   of its own, gets nothing while the hog holds its share, a cell it
   spawns after dropping 8 MiB gets those and the hog none of them, and
-  the hog has them again once that cell is ended), `apps/churn` (what a cell gives back is its to have again:
+  the hog has them again once that cell is ended), `tests/churn` (what a cell gives back is its to have again:
   2,000 objects of 64 KiB and 16 of 4 MiB each found zero when new,
   2,000 of 1 MiB and 2,000 Channels made and dropped and timed, 150
   cells spawned and ended, and 20 that each end with two Channels
   parked in each other's queues, which `sv` discards where the cell
   ends; `sv`'s "objects" line at the end of every
-  run says what is left in use, its own), `apps/channel`
+  run says what is left in use, its own), `tests/channel`
   (the mailbox end to end in one cell, docs/mailbox.md 11: a Channel of
   depth 1 with a SEND-only and a RECV-only end, a send taken at once,
   one into the buffer and one pending with its TAKEN, several events
@@ -412,13 +422,13 @@ anywhere: no packages, no init system, no shell inside the image.
   doorbell, which a refused send does not wait in, 128 sends pending and
   the 129th refused, twenty capabilities with RECV on one endpoint, each
   pulled on, and a message arriving once when all but one are dropped;
-  beside `apps/wait` its knock on the boot
-  Channel wakes the other cell), `apps/spawn` (SPAWN: two cells of entry
+  beside `tests/wait` its knock on the boot
+  Channel wakes the other cell), `tests/spawn` (SPAWN: two cells of entry
   1 from a clone of a SEND end each, their lines back on the parent's
   RECV end, then an entry 2 that only waits, ended by the drop of its
   Cell handle, which closes the Channel, one whose Cell handle a
   discarded message held, and one more ended by the parent's exit with
-  its handle held), `apps/refuse` (a start the host refuses is a result,
+  its handle held), `tests/refuse` (a start the host refuses is a result,
   docs/m6.md 5: two spawns, one into a slot never used and one into the
   slot it left, then 63 cells that wait, which fill the first chunk of
   `sv`'s table of cells, and a spawn into slot 64, the first of a chunk
@@ -430,7 +440,7 @@ anywhere: no packages, no init system, no shell inside the image.
   and succeeds, and `sv`'s "starts the host refused" line names the
   call; the chunk's part is 65 cells at once, and where `sv` has no
   room for them, with `cells=` below 65 or less memory, it says so and
-  ends as after the first two), `apps/cells` (as many cells as the
+  ends as after the first two), `tests/cells` (as many cells as the
   machine's memory holds,
   docs/m6.md 5: a tree from one image, a root, branches and a hundred
   leaves a branch, each leaf heard before the next is spawned, until a
@@ -454,27 +464,27 @@ anywhere: no packages, no init system, no shell inside the image.
   `cells=250 first=3`, the image three times and
   `_build/apps/init.bin` after them, the burst is more ends
   than init's queues hold, and `sv`'s "exits owed to init" line says
-  how many waited and that none was never told), `apps/promise` (memory
+  how many waited and that none was never told), `tests/promise` (memory
   `sv` promised is memory the cells after it do not get, docs/m6.md 5,
   with `incognito=1` and the image three times: each root makes 64 MiB
   of Memory objects and touches none, spawns cells that take 6 MiB of
   their RAM and wait until a SPAWN is `SYS_E_FULL` for the memory,
   some 245 cells between the three, then writes and reads back every
-  page of its 64 MiB beside them), `apps/swell` (what `sv` does not
+  page of its 64 MiB beside them), `tests/swell` (what `sv` does not
   refuse yet, the same section, with `incognito=1` and the image four
   times: cells that take 6 MiB each until a SPAWN is refused, then
   each root touches 48 MiB of its own
   RAM, which no start was counted as; the lines say how far they came
   before the kernel's panic, and `vzrun` gives up on the guest after
   two minutes; alone, a root has room for its 48 MiB and the run
-  ends), `apps/readonly` (a write
+  ends), `tests/readonly` (a write
   through a READ-only clone: a permission fault, the run ends),
-  `apps/ping` with `apps/pong` (a READ clone and 64 KiB cross between two
+  `tests/ping` with `tests/pong` (a READ clone and 64 KiB cross between two
   cells, then 1,000 message round trips timed three times: standing,
   with the send and the WAIT in one doorbell, which `sv` hands off, and
   counted by a MSG_RECV before each WAIT; `sv`'s "hand-offs" line says
   1002 taken, or one fewer when pong was not yet waiting at one of the
-  two pairs before the passes), `apps/handoff` (the hand-off,
+  two pairs before the passes), `tests/handoff` (the hand-off,
   docs/m3.md 2, with `incognito=1`: a cell that sends and waits in one
   doorbell lends its thread to the cell it woke; an exit and a round
   trip in two doorbells a side and in one, three passes, a doorbell that
@@ -489,78 +499,78 @@ anywhere: no packages, no init system, no shell inside the image.
   borrowed cell's; with `compositor=0` before it, as the Display's holder,
   which neither lends nor borrows: 200 refused, and 1 taken between two
   of its cells that ends when the borrowed one is given the Display),
-  `apps/idregs` (the ID registers a
+  `tests/idregs` (the ID registers a
   cell sees, checked against the ISA baseline in `cell/sys.h`),
-  `apps/space` (a record across three heap blocks, kept from boot to
+  `tests/space` (a record across three heap blocks, kept from boot to
   boot; the space ops through the raw ring and their refusals; a space
   mapped in the high half, written, committed, closed and read back by
   id; every boot adds two spaces to the store, which the next boot's
-  store line shows), `apps/counter` (the heap's record counts the boots:
+  store line shows), `tests/counter` (the heap's record counts the boots:
   1, then 2; two of them in one boot share the heap and count on; with
   `fork=1` before the images the second runs on a copy-on-write fork and
-  both print the same), `apps/uncommitted` (one increment committed, a
-  second not: the next boot is one ahead, not two), `apps/header` (29
+  both print the same), `tests/uncommitted` (one increment committed, a
+  second not: the next boot is one ahead, not two), `tests/header` (29
   heap headers, each written into its own heap and a child spawned onto
   it: the nine that are a heap's, whole or part-written, are completed
   and the child runs; the twenty that are not end the child with a
   fault record each and are left as written; nothing committed; alone
   and without `fork=`),
-  `apps/share` (two
+  `tests/share` (two
   of it at once on one new heap, or up to eight, with `incognito=1` since
   its commits are real: the cells look for the root together, one records
   it and the others get it back; each allocates 3,000 tagged pieces while
   the others do and commit, and finds every tag intact, the root the
-  one it was given and recorded by no two cells), `apps/race` with
-  `apps/writer` (20 commits of 32 blocks with `SYNC` while the other
-  cell fills them on another core; `apps/race` alone on the next boot
-  verifies every revision, docs/m3.md 6), `apps/stack` (two data stacks:
+  one it was given and recorded by no two cells), `tests/race` with
+  `tests/writer` (20 commits of 32 blocks with `SYNC` while the other
+  cell fills them on another core; `tests/race` alone on the next boot
+  verifies every revision, docs/m3.md 6), `tests/stack` (two data stacks:
   1 MiB written on one and a page on the other and read back, the first
   trimmed to a page and grown again, then the page-in numbers of
-  docs/stacks.md 7), `apps/membench` (the runtime's `memset` and
+  docs/stacks.md 7), `tests/membench` (the runtime's `memset` and
   `memcpy`, cell/mem.c: every length 0 to 300 at every alignment 0 to
   15 with guard bytes either side, then 64 bytes, 4 KiB, 1 MiB and
   4.6 MiB timed at aligned and unaligned addresses,
-  docs/measurements/memset-memcpy.md), `apps/boundary` (a single register's store across
+  docs/measurements/memset-memcpy.md), `tests/boundary` (a single register's store across
   the boundary of two space windows with both closed, only the first and
   only the second, the two blocks mapped as neighbours and then apart in
   IPA, and the runtime's `memcpy` across it right after a commit, every
   byte read back as stored, docs/m3.md 4; with `incognito=1`, since each
-  run leaves three spaces in the store), `apps/guard` (a write into the
+  run leaves three spaces in the store), `tests/guard` (a write into the
   guard GiB above
-  stack 0: a fault record, the run ends), `apps/kv` (the key-value
+  stack 0: a fault record, the run ends), `tests/kv` (the key-value
   store of docs/kv.md in a cell: its first boot fills 1,000 entries,
   pins a reader across a write, aborts, rolls back to a savepoint, forks
   and lands, opens the same space READ-only, earns every refusal,
   compacts and commits store and heap with `SYNC`; the next boot reads
   everything back and commits one more entry as three blocks),
-  `apps/notes` (a note, its index entry and a photo space per boot in
+  `tests/notes` (a note, its index entry and a photo space per boot in
   the cell's default store, committed with the heap in one transaction;
   `tools/corrupt.sh super newer` between boots loses the last note and
   its photo together; with `fork=0` the boot posts into forks of heap
   and store and the next boot finds the count as it was),
-  `apps/kvbench` (the store's numbers of docs/kv.md 8, acceptance 5;
-  each run adds about 150 blocks to the store image), `apps/kvt` (the
+  `tests/kvbench` (the store's numbers of docs/kv.md 8, acceptance 5;
+  each run adds about 150 blocks to the store image), `tests/kvt` (the
   default store's root as a tree, docs/kvt.md: 1,000 entries in two
   orders into two roots give one hash, edits on both sides, the diff
   listed, a merge both ways gives one hash again, the host's time printed
-  as a date; the next boot finds the merged entries), `apps/kvtbench` (the
+  as a date; the next boot finds the merged entries), `tests/kvtbench` (the
   tree's numbers of docs/kvt.md 7, acceptance 4; each run adds two stores
-  to the image), `apps/kvsync` (two trees synced over a Channel,
+  to the image), `tests/kvsync` (two trees synced over a Channel,
   docs/kvts.md 5: two of them with `fork=1`, the second on forks of heap
   and store, say HELLO with their replica ids, the lower serves the
   higher's pull and then pulls back, and both print one root hash over
   6 entries, more on every boot; with `peer=<cell>` the cell's boot
   capability is instead the Channel to another Garden through the peer
   port, and `garden link` joins two instances booted with it),
-  `apps/kvsyncbench` (the sync's numbers of docs/kvts.md 7, acceptance
+  `tests/kvsyncbench` (the sync's numbers of docs/kvts.md 7, acceptance
   4: a snapshot of 10,000 entries, then pulls 10 and 1,000 apart, in
   frames, bytes, round trips and time, over the boot Channel with
-  `fork=1` or through `garden link`; nothing committed), `apps/revflood`
+  `fork=1` or through `garden link`; nothing committed), `tests/revflood`
   (a cell cannot fill `sv`'s table of pending REVISIONs, docs/kvr.md 2:
   five rounds of a hundred snapshot handles to its own space, a commit
   and the handles closed, the queue never drained between; sv lives and
-  the queue's events are counted at the end), `apps/revision`
-  with `apps/revreader` (the reader in another cell, docs/kvr.md 2: the
+  the queue's events are counted at the end), `tests/revision`
+  with `tests/revreader` (the reader in another cell, docs/kvr.md 2: the
   writer commits ten rounds with its live store a round ahead, closing
   its store between rounds so that the reader's snapshots take every
   path of the pool (docs/snapshots.md 6), the reader reads each
@@ -573,14 +583,14 @@ anywhere: no packages, no init system, no shell inside the image.
   tree and its root in the meta page its watch maps (docs/snapshots.md
   4), straight
   into a store no cell holds, or through the holder's runtime while it
-  runs), `apps/journal` (a program whose store the replicator syncs: an
+  runs), `tests/journal` (a program whose store the replicator syncs: an
   entry per boot, every entry printed; it exits without a replicator and
   stays with one, printing again at every notice that its store was
-  filled), `apps/kvrbench` (the replicator's numbers of docs/kvr.md 8,
+  filled), `tests/kvrbench` (the replicator's numbers of docs/kvr.md 8,
   acceptance 6: 1,000 entries on an odd boot, 10 on an even one, exiting
   on the first two boots and staying after, the pulls timed by the
   replicator and a commit's time printed against the other side's
-  notice), `apps/pages` (page revisions, docs/revisions.md 6: its
+  notice), `tests/pages` (page revisions, docs/revisions.md 6: its
   default store used raw and grown to 32 blocks, one byte committed as
   one page, a byte in every block as 32, the same page committed a
   thousand times and timed, ten pages one per commit with the fold from
@@ -588,7 +598,7 @@ anywhere: no packages, no init system, no shell inside the image.
   boot checks the value before and commits one more, finding the
   revision before the last after `tools/corrupt.sh page <extent> <slot>`
   broke a page, and with `fork=0` leaving the originals as they were),
-  `apps/pressure` (the pool under shadows, docs/revisions.md 3 and
+  `tests/pressure` (the pool under shadows, docs/revisions.md 3 and
   docs/snapshots.md 2: a byte stored in each block of a space three
   fifths of the pool's huge units, whose shadows fill the rest, then a
   snapshot of the last block, read from the drive into a unit that
@@ -596,7 +606,7 @@ anywhere: no packages, no init system, no shell inside the image.
   space whose block 1 is loaded at its first store by taking a shadow's
   unit, a commit whose line says how many blocks were hashed without
   one, and four blocks read back from the drive),
-  `apps/evict` (the pool a cache of what cells touch, docs/project.md
+  `tests/evict` (the pool a cache of what cells touch, docs/project.md
   10, with `incognito=1`: a space of 640 blocks, a quarter more than the
   pool's huge units, written and committed in batches, what a first
   access costs by kind of block, then the whole space in one map that
@@ -607,12 +617,12 @@ anywhere: no packages, no init system, no shell inside the image.
   of NOP round trips beside a cell that reads the space in a loop say
   what a doorbell waits while another cell's loads hold `sv`'s lock;
   `sv`'s pool line at the end counts the first accesses, the blocks loaded
-  and the units evicted), `apps/dirty` (a first access with no unit to
-  load into, with `incognito=1` beside `apps/hello`: a byte stored in
+  and the units evicted), `tests/dirty` (a first access with no unit to
+  load into, with `incognito=1` beside `tests/hello`: a byte stored in
   each of 600 blocks, none committed, until every huge unit holds writes
   not yet committed; `sv` ends the cell at the next store with a line
-  that says what holds the pool's units, and `apps/hello` runs on),
-  `apps/time` (the wall clock and the time zone, docs/time.md 7: the
+  that says what holds the pool's units, and `tests/hello` runs on),
+  `tests/time` (the wall clock and the time zone, docs/time.md 7: the
   clock once a second for twelve seconds as a date in UTC and as the
   time of day in the Mac's zone, with its offset and name, and a line
   when the wall clock stepped against the monotonic clock; with
@@ -620,7 +630,7 @@ anywhere: no packages, no init system, no shell inside the image.
   five, which stops the guest's clocks as the Mac's sleep does: `sv`
   says `stepped +5249.989 ms` and the lines go on at the Mac's time;
   `TZ=Asia/Kolkata ./run.sh ...` shows another zone),
-  `apps/stall` (what a doorbell waits for while another cell's
+  `tests/stall` (what a doorbell waits for while another cell's
   transactions are made durable, docs/m3.md 3, with `incognito=1`: two
   seconds of NOP round trips beside a cell it spawns that commits one
   page with `SYNC` in a loop, beside one that commits without and waits
@@ -631,7 +641,7 @@ anywhere: no packages, no init system, no shell inside the image.
   `incognito=1`, which is `vzrun`'s: the store on a copy-on-write clone
   of `_build/store.img` that the run throws away, so that a test leaves
   the image as it found it (docs/vzrun.md 3), `pause=<seconds>`, the
-  test of `apps/time` above, and `display=1` (or
+  test of `tests/time` above, and `display=1` (or
   `display=<W>x<H>`), also `vzrun`'s: the VM gets a
   display and a window on the Mac, and `sv` puts its first frame up
   (docs/m4.md 2); the window is `vzrun`'s own virtio-gpu device, and the
@@ -648,24 +658,24 @@ anywhere: no packages, no init system, no shell inside the image.
   keyboard and pointer, as records on a port of a virtio console
   device that `vzrun`'s own view writes (docs/vzrun.md 2), which `sv`
   finds at boot and gives to the compositor as the Input with the
-  Display; `apps/framebuffer` prints every record it gets as the holder
+  Display; `tests/framebuffer` prints every record it gets as the holder
   (docs/m5.md 2 and 3).
   `input=<file>` before the images replays a text file on the share,
   one event per line with its time in milliseconds from `sv`'s start
   (`300 move 100 80`, `900 down left`, `1200 wheel 0 -3`, `1500 key 30
   down`), through the same path as the devices: `./run.sh compositor=0
-  input=apps/framebuffer.input _build/apps/framebuffer.bin` prints the
-  ten records of apps/framebuffer.input. The compositor routes input
-  (docs/m5.md 4): `apps/clicker` beside it with `input=apps/clicker.input`
+  input=tests/framebuffer.input _build/tests/framebuffer.bin` prints the
+  ten records of tests/framebuffer.input. The compositor routes input
+  (docs/m5.md 4): `tests/clicker` beside it with `input=tests/clicker.input`
   prints every pointer and key message and turns its rects on and off,
-  `apps/typer` with `input=apps/typer.input` types "Hello Garden" into
+  `tests/typer` with `input=tests/typer.input` types "Hello Garden" into
   its field; with `display=1` instead the hand does it, four seconds
   each. Two clickers beside the compositor show that only the tile
-  under the pointer hears. `apps/list` with `input=apps/list.input`
+  under the pointer hears. `tests/list` with `input=tests/list.input`
   scrolls a hundred lines by the wheel in the compositor, clamped at
   both ends, the cell only printing where it stopped (docs/m5.md 8
-  step 4); `apps/slide`'s list scrolls by the wheel too. `apps/inputbench`
-  with `input=apps/inputbench.input`, alone or with two `apps/hello`
+  step 4); `tests/slide`'s list scrolls by the wheel too. `tests/inputbench`
+  with `input=tests/inputbench.input`, alone or with two `tests/hello`
   beside it, prints a record's delay to the cell's message and a
   click's to its frame over 12 and 1,000 rects, and the compositor's
   last line its hit tests and its input-to-screen times (docs/m5.md 7,
@@ -726,7 +736,7 @@ anywhere: no packages, no init system, no shell inside the image.
   `garden_activate`, `garden_good`, `garden_apps`
   (every app's source, its header's first sentence and its image),
   `garden_build` (`tools/build-app.sh` above, `app` the C source or the
-  program, `apps.<name>.main`, the image's name and size as the result,
+  program, `apps.<name>.main` or `tests.<name>.main`, the image's name and size as the result,
   and the script's or the compiler's lines with `isError` when it failed,
   so that an agent builds the app it wrote and loads it without the
   whole build),
@@ -745,7 +755,7 @@ anywhere: no packages, no init system, no shell inside the image.
   from the Mac, and the Channel to the GPU port, on which a message of one
   byte wakes `vzrun` and `vzrun`'s knock arrives as one; the word is also
   `vzrun`'s `gpu=1`, which `run.sh` and `garden boot` add. `./run.sh gpu=0
-  _build/apps/gpuring.bin` is the ring's test: the cell maps the ring,
+  _build/tests/gpuring.bin` is the ring's test: the cell maps the ring,
   waits for `vzrun`'s hello and sends a frame for a stream it never
   opened, which `vzrun` answers with `GPU_GONE`; it prints that round trip with both
   sides awake, with `vzrun` asleep and with both asleep, sends more
@@ -762,8 +772,8 @@ anywhere: no packages, no init system, no shell inside the image.
   `gpu=` line is its client, with a Channel to it as its boot
   capability, and it relays each client's frames to `vzrun` under a
   stream number and `vzrun`'s back. `./run.sh gpu=0 _build/apps/gpu.bin
-  _build/apps/gpuclient.bin _build/apps/gpuclient.bin
-  _build/apps/gpuclient.bin` is its test: each client asks Dawn for an
+  _build/tests/gpuclient.bin _build/tests/gpuclient.bin
+  _build/tests/gpuclient.bin` is its test: each client asks Dawn for an
   adapter and is given one; the first then sends bytes that are no
   command and the third a frame of no kind, which ends the stream of
   each, by `vzrun` and by the GPU's cell; the second goes on, times 200
@@ -774,10 +784,10 @@ anywhere: no packages, no init system, no shell inside the image.
   client of the `gpu` cell, its names WebGPU's in lower case and an
   interface's methods under its name, `wgpu.device.createbuffer`
   (docs/m7.md 5). `./run.sh gpu=0 _build/apps/gpu.bin
-  _build/apps/wgputest.g.bin` is its test: an adapter and a device over
+  _build/tests/wgputest.g.bin` is its test: an adapter and a device over
   the wire, a WGSL compute shader made in the cell, a million numbers
   written, squared and read back through a mapping of 4 MiB, every one
-  checked. `apps.wgpubench` beside the `gpu` cell prints an empty
+  checked. `tests.wgpubench` beside the `gpu` cell prints an empty
   submit's round trip to its work done and a 16 MiB write and read
   (docs/measurements/m7-a2-wgpu.md). The `gpu` cell's line at a stream's
   end says how long `vzrun`'s next frame for the stream came after a
@@ -792,7 +802,7 @@ anywhere: no packages, no init system, no shell inside the image.
   it read back and checked. With `display=1`
   beside `gpu=<cell>` the window has a WebGPU surface (docs/m7.md 6),
   which the first stream that asks is given: `./run.sh display=1 gpu=0
-  _build/apps/gpu.bin _build/apps/gpugradient.bin` has a cell draw a
+  _build/apps/gpu.bin _build/tests/gpugradient.bin` has a cell draw a
   moving gradient on it for 1,200 frames, one at every tick of the
   screen that says a drawable is there, from bytes recorded from that
   self-test, and prints the frames a second, the ticks that went by
@@ -809,13 +819,13 @@ anywhere: no packages, no init system, no shell inside the image.
   has init give that cell, as its boot capability, the Channel to the peer port,
   a second console port that `vzrun` bridges to a socket (docs/kvts.md
   5); `garden boot -n a gateway=0 peer=1 _build/apps/gateway.bin
-  _build/apps/kvsync.bin`, the same as `b`, then `garden link a b` copies
+  _build/tests/kvsync.bin`, the same as `b`, then `garden link a b` copies
   bytes between the two instances' peer sockets until a cell of each has
   exited, and both print one root hash; an instance named `-n` runs on a
   store image of its own, `_build/<name>.store.img`, made when missing.
   `replicator=<cell>` has init make that cell the replicator (docs/kvr.md 3):
   `garden boot -n a gateway=0 replicator=1 _build/apps/gateway.bin
-  _build/apps/replicator.bin _build/apps/journal.bin`, the same as `b`,
+  _build/apps/replicator.bin _build/tests/journal.bin`, the same as `b`,
   then `garden link -w 4 a b`: each journal's entry reaches the other's
   store, while the journals run or after they exit; `garden link` with
   `-w` lasts that long and leaves the agent sockets alone, so that a
@@ -823,36 +833,36 @@ anywhere: no packages, no init system, no shell inside the image.
   a cell of each side has exited. `compositor=<cell>` has init give that cell the
   Display, which it finds in the first message on its boot endpoint, and `frames=<n>`
   writes the first n presented frames to `_build/frames/<n>.png` with
-  their hashes on the console. `apps/framebuffer` with `compositor=0` presents
+  their hashes on the console. `tests/framebuffer` with `compositor=0` presents
   sixty frames of a moving gradient and prints when each was shown, with
   `display=1` in the window, without it on the memory display.
-  `apps/deadline` with `compositor=0 display=1` presents 120 frames at
+  `tests/deadline` with `compositor=0 display=1` presents 120 frames at
   each of nine delays after the vblank and counts how many made the next
   one: how late a present can be on this host. `apps/compositor` with
-  `compositor=0` and `apps/rects` beside it: the compositor (docs/m4.md
+  `compositor=0` and `tests/rects` beside it: the compositor (docs/m4.md
   4, in C for now) holds the Display, composites every client's tree
   into a tile and answers each present with a frame message;
-  `apps/rects` draws a background, three rects, a clipped group, a disc
+  `tests/rects` draws a background, three rects, a clipped group, a disc
   image at its size and three times it and a megabyte of gradient at
   half its side, then earns every refusal a record or a resource can
   (acceptance 7) and exits; two of them are two tiles whose second
   sender's images the compositor holds already, and `frames=<n>` gives
   the PNGs and hashes to compare (docs/measurements/m4-step-4-compositor.md
-  and m4-step-5-images.md). `apps/slide` beside the compositor: a rect crosses the tile in a
+  and m4-step-5-images.md). `tests/slide` beside the compositor: a rect crosses the tile in a
   second and twenty lines of text scroll inside a clipping group for
   two, the compositor drawing every frame in between; it checks 120
   frame messages' numbers and times, then shows the end without motion
-  for the hash to compare (docs/m4.md 8 step 6). `apps/board` beside
+  for the hash to compare (docs/m4.md 8 step 6). `tests/board` beside
   the compositor also shows its view for three seconds: a line of text
   and a thumbnail per message, in the runtime's font (cell/font.c),
   which `frames=3` captures as M4's screenshot (docs/m4.md 8 step 7).
-  `apps/scenebench` beside the compositor, alone or with one or two
-  `apps/hello` as busy cells, prints what an empty frame, 100 and 1,000
+  `tests/scenebench` beside the compositor, alone or with one or two
+  `tests/hello` as busy cells, prints what an empty frame, 100 and 1,000
   rects, a full-tile image and 50 lines of text cost to composite, how
   long a present takes to be shown, and the time of a put; the
   compositor's last line has its turns after a vblank. The budget is
   1,000 rects within 4 ms (docs/m4.md 7, acceptance 11; the numbers in
-  docs/measurements/m4-step-8-numbers.md). `apps/badring` beside them corrupts
+  docs/measurements/m4-step-8-numbers.md). `tests/badring` beside them corrupts
   its ring's header and is dropped, the others untouched. The compositor
   exits when its last client is gone, unless a gateway is there to load
   more (docs/m6.md 5).
@@ -861,18 +871,18 @@ anywhere: no packages, no init system, no shell inside the image.
   or a superblock copy of `_build/store.img` between boots, so that the
   next boot has to recover: the counter then prints its previous value
   again, from the parent revision or the older superblock (docs/m2.md 7,
-  acceptance 4 and 5). `apps/board` (a graph
+  acceptance 4 and 5). `tests/board` (a graph
   of records in the heap and a 64 MiB photo space per post, committed
   together without `SYNC`; every boot posts one, waits for the event,
   opens every photo and refuses a READ-only commit; after a broken
-  superblock a post and its photo are gone together), `apps/bench` (the
+  superblock a post and its photo are gone together), `tests/bench` (the
   M2 numbers of docs/m2.md 7, acceptance 9; each run adds 576 MiB of
   revisions to the store image, which deleting `_build/store.img`
   wipes). `snapshot=<cell>` before the images commits that cell's RAM as
   a space of 32 blocks when it exits and, on the next boot with the
   flag, reads the previous run's back and says how many verify
   (acceptance 10); nothing restores it.
-- **Measure:** `apps/hello` prints the synchronous and batched round-trip
+- **Measure:** `tests/hello` prints the synchronous and batched round-trip
   numbers. Record them per section 2.5, naming the Garden image as the host
   and the kernel's page size (4 KiB on the Mac; the Pi uses 16 KiB).
 - **The store's test:** `make` builds `_build/kvtest` from `lib/kv.c`
@@ -918,15 +928,15 @@ anywhere: no packages, no init system, no shell inside the image.
   operations, `src/` staying the source; a merge that leaves a merge
   session to resolve ends with status 3.
   The language's source is a tree, `src/` (docs/lang.md 2, "Namespaces
-  and files"): a file is a namespace, so `src/apps/clicker.g` holds every
-  definition of `apps.clicker` and its `main` is `apps.clicker.main`; a
-  directory `src/apps/clicker/` would hold the namespaces under it, and
+  and files"): a file is a namespace, so `src/tests/clicker.g` holds every
+  definition of `tests.clicker` and its `main` is `tests.clicker.main`; a
+  directory `src/tests/clicker/` would hold the namespaces under it, and
   `src/prelude.g` is the root's. A name is found in its own namespace, then in
-  the enclosing ones, else it is written qualified, `apps.clicker.put`;
+  the enclosing ones, else it is written qualified, `tests.clicker.put`;
   there are no imports. The root's definitions are the prelude, which
   every program has. A program is a function and what it reaches: `lang
-  build src apps.hello.main` prints its C and `lang check src
-  apps.hello.main` its reports, whatever else the tree holds; `lang check
+  build src tests.hello.main` prints its C and `lang check src
+  tests.hello.main` its reports, whatever else the tree holds; `lang check
   src`, with no program, checks every definition of the tree, reached or
   not, and holds every function named `main` to what a build of it
   refuses, and `make` runs it in every build; `lang fmt
@@ -942,85 +952,87 @@ anywhere: no packages, no init system, no shell inside the image.
   `lang fmt src <name>` prints one definition's short form and `lang
   full src <name>` its full form, every reference as `@` and its full
   name, and `lang full src <file>` a file's. A full name,
-  `@apps.clicker.put`, may be written in a file too: it names that
+  `@tests.clicker.put`, may be written in a file too: it names that
   definition from anywhere, whatever local or nearer definition has the
   name, and the formatter shortens it unless nothing shorter reads
   back. To read the tree, ask by name in place of opening a file
-  (docs/lang.md 2, "Reading"): `lang list src apps.clicker` prints a
+  (docs/lang.md 2, "Reading"): `lang list src tests.clicker` prints a
   namespace a line a definition, its signature and the first sentence
   of its comment, with its headings and the namespaces under it, `lang
-  list src` the root's; `lang show src apps.clicker.rect` prints a
+  list src` the root's; `lang show src tests.clicker.rect` prints a
   definition and, after it, the comment and the signature of everything
   it refers to; `lang find src put` prints the definitions of that
   name, by a full name or its last words, and under each the places
-  that refer to it, as `apps.clicker.main:11`, resolved, so that a
+  that refer to it, as `tests.clicker.main:11`, resolved, so that a
   comment's or a local's use of the name is none. `lang hash src <name>` prints a definition's two hashes
   (docs/lang.md 2, "The two hashes"), the text hash, over the full form,
   and the code hash, over what the emitted code depends on with the
   names of types, fields, variants, constants, parameters and locals
   gone; a
   program's hash is its root function's code hash, `lang hash src
-  apps.hello.main`, and `-` stands for the code hash of a function that
+  tests.hello.main`, and `-` stands for the code hash of a function that
   is a template. A text, `lang check file.g`,
   is definitions put into the root namespace beside the prelude: the
   compiler's tests are texts.
   An app written in the language is a namespace with a `main`,
   `src/apps/<name>.g`: the program `apps.<name>.main`, built
   through `_build/obj/apps/<name>.g.c` and linked as a C app is, to
-  `_build/apps/<name>.g.bin`. `apps.hello` is the twin of `apps/hello.c`
-  and prints the same lines (`./run.sh _build/apps/hello.g.bin`);
-  `apps.panic` ends with a fault record whose ELR is the `panic`;
-  `apps.tree` (the binary tree of docs/lang.md in one grow-only array,
-  walked in key order), `apps.memory` (the twin of `apps/memory.c`,
+  `_build/apps/<name>.g.bin`; a test is the same under `tests`, from
+  `src/tests/<name>.g` to `_build/tests/<name>.g.bin`, and every
+  program in the language so far is one. `tests.hello` is the twin of `tests/hello.c`
+  and prints the same lines (`./run.sh _build/tests/hello.g.bin`);
+  `tests.panic` ends with a fault record whose ELR is the `panic`;
+  `tests.tree` (the binary tree of docs/lang.md in one grow-only array,
+  walked in key order), `tests.memory` (the twin of `tests/memory.c`,
   with the refusals a program meets as `None`: a `memcreate` of a size
   that is not whole pages and of more than the pool holds, and a `map`
-  once its window region is full) and `apps.grow`
+  once its window region is full) and `tests.grow`
   (1 MiB of `push` on a `vec byte`, timed on fresh RAM, after a trim and
   with the pages mapped, then the elements read back with and without a
   bounds check; the numbers of
   docs/measurements/lang-a5-growable-values.md);
-  `apps.fetch` (the coroutine example of docs/lang.md 4 in one cell: a
+  `tests.fetch` (the coroutine example of docs/lang.md 4 in one cell: a
   server and two fetches of an `arr byte` over a reply channel, joined
-  by `await a, b`), `apps.actors` (the actors example across cells:
+  by `await a, b`), `tests.actors` (the actors example across cells:
   two workers and a cell that only waits, each a cell `spawn` started
   from this image with handles of two channels; three results summed,
   `drop jobs` ending both workers, the drop of the third's `cell` handle
   ending it, which `sv` reports as `stopped`, and the results channel's
   close ending main's loop; a worker's own line is `exit 0` or
-  `stopped`, by whether it was done when main returned), `apps.ping`
-  (the twin of `apps/ping.c` and `apps/pong.c` in one image: pong
+  `stopped`, by whether it was done when main returned), `tests.ping`
+  (the twin of `tests/ping.c` and `tests/pong.c` in one image: pong
   spawned with a READ clone of a 64 KiB Memory object and two channels,
   the pattern verified, 1,000 round trips timed; the numbers of
-  docs/measurements/lang-a7-actors.md), `apps.ask` with `apps.answer`
-  (two images on the boot Channel, `./run.sh _build/apps/ask.g.bin
-  _build/apps/answer.g.bin`: each request a number and the `wchan int`
+  docs/measurements/lang-a7-actors.md), `tests.ask` with `tests.answer`
+  (two images on the boot Channel, `./run.sh _build/tests/ask.g.bin
+  _build/tests/answer.g.bin`: each request a number and the `wchan int`
   to answer on, a capability in a typed message, three squares back,
   the answering cell's loop ended by the asking cell's exit),
-  `apps.readonly` (the twin of `apps/readonly.c`: a store through the
+  `tests.readonly` (the twin of `tests/readonly.c`: a store through the
   mapping of a `clone` of a Memory capability, a fault record, the run
-  ends), `apps.closed` (a `try
+  ends), `tests.closed` (a `try
   send` on a channel whose last `rchan` dropped: the failed check, then a
-  fault record, the run ends), `apps.pingpong` (1,000,000 values
+  fault record, the run ends), `tests.pingpong` (1,000,000 values
   between two coroutines over two unbuffered channels, timed; the
   numbers of docs/measurements/lang-a6-coroutines.md and
   lang-a6b-handles.md),
-  `apps.stacksout` (a `go` loop that runs out of data stacks: the
+  `tests.stacksout` (a `go` loop that runs out of data stacks: the
   cell ends with the root's name and need, then a fault record) and
-  `apps.cogrow` (`apps.grow`'s 1 MiB fill inside a coroutine `go`
+  `tests.cogrow` (`tests.grow`'s 1 MiB fill inside a coroutine `go`
   started, on stacks of its own; the numbers of
-  docs/measurements/lang-a6b-handles.md) and `apps.clicker` (the twin of `apps/clicker.c`, the
+  docs/measurements/lang-a6b-handles.md) and `tests.clicker` (the twin of `tests/clicker.c`, the
   compositor client in the language: the protocol of `cell/scene.h` as
   `rec`s sent as bytes on the boot channel, `endpoint arr byte`, and
   decoded per kind, the ring written with `store`; beside the compositor
-  with `input=apps/clicker.input` it prints the C clicker's transcript
+  with `input=tests/clicker.input` it prints the C clicker's transcript
   and its frames hash the same), and three that keep persistent roots,
   entries of the instance's table (docs/lang.md 3, "Persistent roots";
   docs/store.md, "A persistent root's entry"), whose runs leave the
-  store changed: `apps.counter` (the twin of `apps/counter.c`: a root
+  store changed: `tests.counter` (the twin of `tests/counter.c`: a root
   read before `main` and committed with `SYNC`, 1 on the first boot, 2
-  on the next), `apps.uncommitted` (the twin of `apps/uncommitted.c`:
-  one ahead on the next boot, not two) and `apps.settings` (a root of
-  `apps.settings.brush` kept as `brush.size`, its name relative to the
+  on the next), `tests.uncommitted` (the twin of `tests/uncommitted.c`:
+  one ahead on the next boot, not two) and `tests.settings` (a root of
+  `tests.settings.brush` kept as `brush.size`, its name relative to the
   program's namespace, committed in one statement with a root of the
   program's own; `garden link` with a replicator carries such a root
   to another instance's next start). The

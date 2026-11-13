@@ -13,10 +13,10 @@
  * (docs/measurements/memory-room.md): the starts in flight, cells whose
  * start was granted and whose first pages are not touched yet, 3.2 MiB
  * with eight trees spawning at once; a start that takes more than
- * SV_CELL_RAM, 8.5 MiB for a cell of apps/swell, whose image is laid out
+ * SV_CELL_RAM, 8.5 MiB for a cell of tests/swell, whose image is laid out
  * over four huge pages; and cells that touch more of their RAM as they
  * run, of which the tree's largest are the compositor, 16 MiB at its
- * end, and apps/stack, 22: 9 and 15 more than their starts were counted
+ * end, and tests/stack, 22: 9 and 15 more than their starts were counted
  * as. 29 MiB together, and 32 kept. Under it the kernel has 11 MiB of
  * its own on a machine of 2 GiB: MemAvailable is 0 where the free pages
  * are the zone's high watermark, 33 MiB, and an allocation finds none at
@@ -24,7 +24,7 @@
  * Those were measured when every start was counted as 7 MiB and a cell
  * zeroed its .bss. A start from the eighth slot on is counted as 1 MiB
  * now and takes half of it (sv/main.c, SV_CELL_RAM), so less is in
- * flight; what the compositor and apps/stack touch past their count was
+ * flight; what the compositor and tests/stack touch past their count was
  * not measured again. */
 #define ROOM_KEPT (SYS_U64(32) << 20)
 

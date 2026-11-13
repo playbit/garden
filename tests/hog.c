@@ -1,0 +1,237 @@
+/* tests/hog: a cell that takes Memory objects without end, and beside it
+ * tests/neighbour, which must still get one (cell/sys.h, SYS_MEMORY_SHARE).
+ * The hog creates objects of 4 MiB and keeps every handle until sv
+ * refuses, then objects of 64 KiB, the pool's unit, until sv refuses those
+ * too, so that nothing it may have is left; it says what it got and knocks
+ * on the boot Channel. The neighbour answers whether its own MEM_CREATE
+ * was served while the hog holds what it took. Then the hog drops every
+ * handle and takes the same again: what it gave back is its to have.
+ * Last, a cell it spawns has no share of its own (sv/sv.h, cell_share),
+ * and neither has one that cell spawns: such a cell's cell, spawned while
+ * the hog holds its share, gets nothing, a cell spawned after the hog
+ * dropped 8 MiB gets those and the hog none of them, and once that cell
+ * is ended by the drop of its Cell handle the hog has them again. Its
+ * exit code is 0 when the neighbour got its memory, the second taking
+ * was the first's and the spawned cells got what the hog left.
+ *
+ *   ./run.sh incognito=1 _build/tests/hog.bin _build/tests/neighbour.bin
+ *
+ * 4 MiB a piece first, so that the handles, at most SYS_CAP_SLOTS - 1,
+ * are not what runs out before the memory does. */
+#include "cell/cell.h"
+
+#define PIECE (4 * 1024 * 1024)
+#define CRUMB (64 * 1024)
+
+static void put_str(const char* s) {
+    uint64_t n = 0;
+    while (s[n] != 0) {
+        n++;
+    }
+    cell_write(s, n);
+}
+
+static void put_u64(uint64_t v) {
+    char     buf[20];
+    uint64_t i = sizeof buf;
+    do {
+        buf[--i] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v != 0);
+    cell_write(buf + i, sizeof buf - i);
+}
+
+static int64_t  held[SYS_CAP_SLOTS];
+static uint64_t held_count;
+
+/* Objects of size until sv refuses or the handles are spent: how many,
+ * each handle kept, and the refusal at *refusal. */
+static uint64_t take(uint64_t size, uint64_t handles, int64_t* refusal) {
+    uint64_t n = 0;
+    *refusal = 0;
+    while (n < handles) {
+        int64_t r = cell_mem_create(size);
+        if (r < 0) {
+            *refusal = r;
+            break;
+        }
+        held[held_count++] = r;
+        n++;
+    }
+    return n;
+}
+
+/* Everything sv lets the cell have, said in a line; 1 when it ended in
+ * SYS_E_FULL. */
+static int take_all(uint64_t* pieces, uint64_t* crumbs) {
+    int64_t r;
+    *pieces = take(PIECE, SYS_CAP_SLOTS / 2, &r);
+    *crumbs = r == SYS_E_FULL ? take(CRUMB, SYS_CAP_SLOTS / 4, &r) : 0;
+    put_str("hog: ");
+    put_u64(*pieces);
+    put_str(" objects of 4 MiB and ");
+    put_u64(*crumbs);
+    put_str(" of 64 KiB, ");
+    put_u64((*pieces * PIECE + *crumbs * CRUMB) / 1024);
+    put_str(r == SYS_E_FULL ? " KiB, then SYS_E_FULL\n" : " KiB, then no refusal or another\n");
+    return r == SYS_E_FULL;
+}
+
+/* Entry 1, a cell the hog or its entry 2 spawned: it takes all sv lets it
+ * have, says how many KiB that was on the SEND end it was given, and
+ * waits, holding them, for the drop of its Cell handle to end it. */
+static void spawned(void) {
+    const struct sys_event* e = cell_event_wait();
+    if (e->kind != SYS_EVENT_MESSAGE || e->ncaps != 1) {
+        put_str("hog: a spawned cell without its first message\n");
+        cell_exit(1);
+    }
+    int64_t out = (int64_t)e->caps[0];
+    cell_event_done();
+    int64_t  r;
+    uint64_t kib = take(PIECE, SYS_CAP_SLOTS / 2, &r) * (PIECE / 1024);
+    if (r == SYS_E_FULL) {
+        kib += take(CRUMB, SYS_CAP_SLOTS / 4, &r) * (CRUMB / 1024);
+    }
+    if (r != SYS_E_FULL || cell_msg_send(out, &kib, sizeof kib, NULL, 0, 0) != 0) {
+        put_str("hog: a spawned cell that was not refused, or could not say so\n");
+        cell_exit(1);
+    }
+    (void)cell_wait();
+    cell_exit(1); /* nothing can wake it: it holds the only SEND end */
+}
+
+/* A cell of that entry, and what it says was got, in KiB, on a Channel made
+ * for it; the Cell handle at *cell, the RECV end at *recv, pulled from
+ * with two credits, the answer's and the one that becomes CLOSED when the
+ * cell's SEND end is gone (docs/mailbox.md 2). 0 when the spawn or the
+ * answer failed. */
+static int spawn_one(uint64_t entry, int64_t* cell, int64_t* recv, uint64_t* kib) {
+    int64_t send;
+    *recv = cell_channel_create(1, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &send);
+    if (*recv <= 0 || hcall(SYS_OP_MSG_RECV, (uint64_t)*recv, 2, 0, 0, 0, 0) != 2) {
+        return 0;
+    }
+    *cell = cell_spawn(entry, NULL, 0, &send, 1);
+    if (*cell <= 0) {
+        return 0;
+    }
+    const struct sys_event* e = cell_event_wait();
+    int                     said = e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)*recv
+                                && e->size == sizeof *kib;
+    if (said) {
+        memcpy(kib, e->payload, sizeof *kib);
+    }
+    cell_event_done();
+    return said;
+}
+
+/* Entry 2, between the hog and a cell of entry 1: it spawns that cell,
+ * passes on what it says it got, and waits as it does, holding its Cell
+ * handle, so that the hog's drop of this cell's ends both. */
+static void between(void) {
+    const struct sys_event* e = cell_event_wait();
+    if (e->kind != SYS_EVENT_MESSAGE || e->ncaps != 1) {
+        put_str("hog: a spawned cell without its first message\n");
+        cell_exit(1);
+    }
+    int64_t out = (int64_t)e->caps[0];
+    cell_event_done();
+    int64_t  cell;
+    int64_t  recv;
+    uint64_t kib;
+    if (!spawn_one(1, &cell, &recv, &kib) || cell_msg_send(out, &kib, sizeof kib, NULL, 0, 0) != 0)
+    {
+        put_str("hog: a spawned cell that could not spawn, or could not say what its cell got\n");
+        cell_exit(1);
+    }
+    (void)cell_wait();
+    cell_exit(1); /* nothing can wake it, as the cell of entry 1 */
+}
+
+/* The spawned cell ended by the drop of its Cell handle: 1 once its SEND
+ * end's close is heard, by when sv has freed everything it held. A cell
+ * it spawned is stopped by then and ends a moment later, which is why
+ * the one that goes through entry 2 holds nothing when it is dropped. */
+static int end_one(int64_t cell, int64_t recv) {
+    if (cell_cap_drop(cell) != 0) {
+        return 0;
+    }
+    const struct sys_event* e = cell_event_wait();
+    int                     closed = e->kind == SYS_EVENT_CLOSED && e->endpoint == (uint64_t)recv;
+    cell_event_done();
+    return closed && cell_cap_drop(recv) == 0;
+}
+
+/* The hog holds its whole share, in pieces of 4 MiB: what a cell it
+ * spawns may have is what the hog leaves of it. 1 when that held. */
+static int spawned_share(void) {
+    int64_t  cell;
+    int64_t  recv;
+    uint64_t kib = 1;
+    if (!spawn_one(2, &cell, &recv, &kib) || kib != 0 || !end_one(cell, recv)) {
+        put_str("hog: a cell of a cell it spawned got memory past the hog's share, or none ran\n");
+        return 0;
+    }
+    put_str("hog: a cell of a cell it spawned got 0 KiB while the hog holds its share\n");
+    if (cell_cap_drop(held[0]) != 0 || cell_cap_drop(held[1]) != 0) {
+        return 0;
+    }
+    if (!spawn_one(1, &cell, &recv, &kib) || kib != 2 * PIECE / 1024) {
+        put_str("hog: a cell it spawned did not get the 8 MiB the hog dropped\n");
+        return 0;
+    }
+    if (cell_mem_create(CRUMB) != SYS_E_FULL) {
+        put_str("hog: the hog got memory while its spawned cell holds the rest of its share\n");
+        return 0;
+    }
+    put_str("hog: 8 MiB dropped, a cell it spawned got 8192 KiB, and the hog none\n");
+    if (!end_one(cell, recv)) {
+        return 0;
+    }
+    held[0] = cell_mem_create(PIECE);
+    held[1] = cell_mem_create(PIECE);
+    if (held[0] <= 0 || held[1] <= 0 || cell_mem_create(CRUMB) != SYS_E_FULL) {
+        put_str("hog: what its spawned cell held did not come back to the hog\n");
+        return 0;
+    }
+    put_str("hog: the spawned cell ended, and the hog took the 8 MiB again\n");
+    return 1;
+}
+
+void cell_main(const struct sys_boot_info* boot) {
+    if (boot->entry == 1) {
+        spawned();
+    }
+    if (boot->entry == 2) {
+        between();
+    }
+    uint64_t pieces;
+    uint64_t crumbs;
+    if (!take_all(&pieces, &crumbs) || boot->boot_cap == 0) {
+        cell_exit(1);
+    }
+    if (cell_msg_send((int64_t)boot->boot_cap, "go", 2, NULL, 0, 0) != 0) {
+        put_str("hog: no neighbour to knock on\n");
+        cell_exit(1);
+    }
+    const struct sys_event* e = cell_event_wait();
+    int got = e->kind == SYS_EVENT_MESSAGE && e->size == 1 && e->payload[0] == 'y';
+    cell_event_done();
+    put_str(got ? "hog: the neighbour got its memory\n" : "hog: the neighbour was refused\n");
+    for (uint64_t i = 0; i < held_count; i++) {
+        if (cell_cap_drop(held[i]) != 0) {
+            put_str("hog: a drop was refused\n");
+            cell_exit(1);
+        }
+    }
+    held_count = 0;
+    uint64_t again;
+    uint64_t again_crumbs;
+    int      same = take_all(&again, &again_crumbs) && again == pieces && again_crumbs == crumbs;
+    put_str(
+        same ? "hog: dropped it all and took the same again\n"
+             : "hog: what it dropped did not come back\n");
+    int tree = same && pieces >= 2 && spawned_share();
+    cell_exit(got && same && tree ? 0 : 1);
+}

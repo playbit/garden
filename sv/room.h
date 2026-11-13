@@ -25,7 +25,7 @@
  * (sv/main.c, SV_CELL_RAM), and what a cell touches of its 64 MiB past
  * that is in no sum here until it is touched: what sv keeps free is what
  * there is for it, and cells that together touch more end the run as
- * before (apps/swell). Closing that is a cell's RAM promised by the
+ * before (tests/swell). Closing that is a cell's RAM promised by the
  * page and charged like a share of a pool; not built. The same holds for
  * a small unit of the block pool, block 0 of a space: it is asked for
  * the pages of its block that are not zero, and a page a cell writes

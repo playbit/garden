@@ -1,11 +1,13 @@
 #!/bin/sh
 # tools/build-app.sh <app>: one app's image from its source, and nothing
-# else (AGENTS.md section 4). An app is a C source, apps/<name>.c relative
-# to the repository, or a program of the app language's source tree named
-# as lang names it, apps.<name>.main (docs/lang.md 2):
+# else (AGENTS.md section 4). An app is a C source relative to the
+# repository, apps/<name>.c for a cell the system runs or tests/<name>.c
+# for a test, or a program of the app language's source tree named as lang
+# names it, apps.<name>.main or tests.<name>.main (docs/lang.md 2); its
+# image goes under _build/apps or _build/tests, by the same word:
 #
-#   tools/build-app.sh apps/hello.c       writes _build/apps/hello.bin
-#   tools/build-app.sh apps.hello.main    writes _build/apps/hello.g.bin
+#   tools/build-app.sh tests/hello.c      writes _build/tests/hello.bin
+#   tools/build-app.sh tests.hello.main   writes _build/tests/hello.g.bin
 #
 # It runs what the whole build runs for that image: for a program the app
 # language's compiler, then the C compiler, the link with the cell runtime
@@ -27,25 +29,28 @@ die() {
   exit 1
 }
 
-[ $# -eq 1 ] || die "usage: $0 <apps/<name>.c | apps.<name>.main>"
+usage="apps/<name>.c, tests/<name>.c or a program, apps.<name>.main or tests.<name>.main"
+[ $# -eq 1 ] || die "usage: $0 <$usage>"
 case "$1" in
-apps/*.c)
-  name=${1#apps/}
+apps/*.c | tests/*.c)
+  dir=${1%%/*}
+  name=${1#*/}
   name=${name%.c}
   program=
   source=$1
-  image=_build/apps/$name.bin
+  image=_build/$dir/$name.bin
   ;;
-apps.*.main)
-  name=${1#apps.}
+apps.*.main | tests.*.main)
+  dir=${1%%.*}
+  name=${1#*.}
   name=${name%.main}
   program=$1
-  image=_build/apps/$name.g.bin
+  image=_build/$dir/$name.g.bin
   ;;
 *) name= ;;
 esac
 case "$name" in
-'' | *[!A-Za-z0-9_]*) die "$1: not apps/<name>.c or a program, apps.<name>.main" ;;
+'' | *[!A-Za-z0-9_]*) die "$1: not $usage" ;;
 esac
 [ -n "$program" ] || [ -f "$source" ] || die "$source: no such file"
 
@@ -89,12 +94,12 @@ $APP_LD $APP_OBJS "$tmp/$name.o" -o "$tmp/$name.elf"
 start="$("$APP_NM" "$tmp/$name.elf" | awk '$3 == "_start" { print $1 }')"
 [ "$start" = "$APP_START" ] || die "$image: _start is at 0x$start, not 0x$APP_START"
 "$APP_OBJCOPY" -O binary "$tmp/$name.elf" "$tmp/$name.bin"
-mkdir -p _build/apps
+mkdir -p "_build/$dir"
 mv -f "$tmp/$name.bin" "$image"
 # The whole build made this image from an executable it keeps, and takes
 # an image newer than that for done. This image is newer and may be of a
 # source that is put back later with the C it gives unchanged, which make
 # would not see: without the executable make links and copies again.
-elf=_build/elf_app/${image#_build/apps/}
+elf=_build/elf_app/${image#_build/}
 rm -f "${elf%.bin}.elf"
 echo "$image"

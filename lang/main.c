@@ -4,10 +4,10 @@
  * Of a source tree, a directory in which a file is a namespace
  * (lang/dir.c):
  *
- *   lang build src apps.hello.main   the program rooted at that function:
+ *   lang build src tests.hello.main   the program rooted at that function:
  *                                    checks, the stacks and coroutine passes,
  *                                    its C on stdout (lang_plan.md A4, A6)
- *   lang check src apps.hello.main   the same without the C: the stack
+ *   lang check src tests.hello.main   the same without the C: the stack
  *                                    report and the suspension report on
  *                                    stdout when clean (lang.md 5)
  *   lang check src                   the tree's check (lang/run.c, run_tree):
@@ -17,26 +17,26 @@
  *                                    definitions and the programs counted
  *   lang fmt src                     the path of every file that is not its
  *                                    own canonical form, one per line
- *   lang fmt src src/apps/hello.g    the canonical form of that file, named
+ *   lang fmt src src/tests/hello.g    the canonical form of that file, named
  *                                    as the list names it: every reference
  *                                    short, the definitions in the order
  *                                    written
- *   lang fmt src apps.hello.main     the short form of one definition
- *   lang full src apps.hello.main    its full form
- *   lang full src src/apps/hello.g   the file with every definition in its
+ *   lang fmt src tests.hello.main     the short form of one definition
+ *   lang full src tests.hello.main    its full form
+ *   lang full src src/tests/hello.g   the file with every definition in its
  *                                    full form: what reads back as the same
  *                                    tree whatever else is added to it
- *   lang list src apps.clicker       the namespace's listing (lang/fmt.c,
+ *   lang list src tests.clicker       the namespace's listing (lang/fmt.c,
  *                                    fmt_list): a line a definition, the
  *                                    headings, the namespaces under it; the
  *                                    root's without a name
- *   lang show src apps.clicker.put   the definition, then the comment and
+ *   lang show src tests.clicker.put   the definition, then the comment and
  *                                    the head of each definition it refers
  *                                    to (lang/read.c)
  *   lang find src put                the definitions named so, by a full
  *                                    name or its last words, and under each
  *                                    the places that refer to it
- *   lang hash src apps.hello.main    its two hashes (lang/hash.c): one line,
+ *   lang hash src tests.hello.main    its two hashes (lang/hash.c): one line,
  *                                    the text hash, the code hash and the
  *                                    name; a program's hash is its root's
  *                                    code hash

@@ -52,8 +52,8 @@ Settled here unless marked as open.
   space of declared capacity, named by id from the heap's root record,
   mapped where the runtime chooses (lang.md 3).
 - **Superseded shapes go, once the language is stable.** A C app and its
-  twin in the language build side by side (`apps/hello.c` and
-  `apps.hello`, to `_build/apps/hello.bin` and `_build/apps/hello.g.bin`),
+  twin in the language build side by side (`tests/hello.c` and
+  `tests.hello`, to `_build/tests/hello.bin` and `_build/tests/hello.g.bin`),
   so that nothing in the OS waits on the language; the C apps go together
   when the language is stable, not one by one as their twins land.
   Each `cell/` C file goes when it is rewritten.
@@ -145,7 +145,7 @@ flowchart LR
 ```
 
 Each step is one change (AGENTS.md 3): `make` passes and
-`apps/hello` runs at its end. A step names what it builds, what can be
+`tests/hello` runs at its end. A step names what it builds, what can be
 observed when it is done, what is measured, and what it deletes.
 
 ### A1 Front end and renderer
@@ -229,20 +229,20 @@ Done.
   `print` by expansion into the prelude's functions; string literals as
   static `arr byte`. The `Makefile` builds `_build/lang`, runs the tests,
   which compile the C of every clean program with the cell flags, then
-  builds each program `apps.<name>.main` of the source tree, `src/`,
-  through `_build/obj/apps/<name>.g.c` with
+  builds each program `tests.<name>.main` of the source tree, `src/`,
+  through `_build/obj/tests/<name>.g.c` with
   the cell flags and links it as a C app is linked, to
-  `_build/apps/<name>.g.bin`.
-- **Observable:** `apps.hello` prints the lines `apps/hello.c` prints.
-  `apps/panic` in the language ends with a fault record whose ELR is the
-  `panic`, after its message. `apps/fault` stays in C: a load from
+  `_build/tests/<name>.g.bin`.
+- **Observable:** `tests.hello` prints the lines `tests/hello.c` prints.
+  `tests/panic` in the language ends with a fault record whose ELR is the
+  `panic`, after its message. `tests/fault` stays in C: a load from
   address 0 has no form in the language until A9, where it becomes a
   test of the runtime package.
 - **Measured:** hello's synchronous and batched numbers, three boots
-  each, against `apps/hello.c` on the same machine and kernel, recorded
+  each, against `tests/hello.c` on the same machine and kernel, recorded
   in docs/measurements/. Within noise is the acceptance; the generated
   ring code is on the path.
-- **Deletes:** nothing: `apps/hello.c` stays beside its twin (section 1).
+- **Deletes:** nothing: `tests/hello.c` stays beside its twin (section 1).
 - **Done.** `lang build file.g` prints the C.
 
 ### B1 Data stacks in the cell runtime
@@ -264,8 +264,8 @@ sections cited in the code.
   makes the native stack a constant 1 MiB; `cell_stack_trim`, valid to
   invalid with `tlbi` by VA. The constants and their reasons in
   `cell/sys.h`; `cell/cell.ld`'s stack assertion becomes the pool's.
-- **Observable:** `apps/stack` in C declares two stacks, writes 1 MiB on
-  one and a page on the other, trims, and reads back. `apps/guard`
+- **Observable:** `tests/stack` in C declares two stacks, writes 1 MiB on
+  one and a page on the other, trims, and reads back. `tests/guard`
   touches the guard GiB and ends with a fault record; the run ends.
 - **Measured:** one page-in fault inside the cell, in ticks; a first touch
   of a RAM page never touched before, which also faults at stage 2, with
@@ -293,17 +293,17 @@ sections cited in the code.
   nothing, since each stack holds one value at its base and its length
   is the top. Generated code writes past the length and adds one, with
   no check: B1's handler makes that safe.
-- **Observable:** the binary tree of lang.md in `apps/tree`, with an
-  in-order walk that checks the order; `apps/memory` and `apps/readonly`
+- **Observable:** the binary tree of lang.md in `tests/tree`, with an
+  in-order walk that checks the order; `tests/memory` and `tests/readonly`
   in the language, `map` returning a `view byte` rooted at the handle.
 - **Measured:** growing a `vec byte` to 1 MiB against B1's raw number.
   Generated code should add nothing measurable; the number is recorded
   either way.
 - **Deletes:** nothing: the C apps go together once the language is stable
-  (section 1), and `apps/memory.c` checks what its twin cannot say.
-- **Done**, but for `apps/readonly` in the language, which came with
-  A7. `apps.memory` has no form for the hex handle and address, a stale
-  handle or handle 0, which `apps/memory.c` checks: a capability is
+  (section 1), and `tests/memory.c` checks what its twin cannot say.
+- **Done**, but for `tests/readonly` in the language, which came with
+  A7. `tests.memory` has no form for the hex handle and address, a stale
+  handle or handle 0, which `tests/memory.c` checks: a capability is
   opaque and a view has no address. `memcreate` and `map` are `opt`
   since, so the refusals of a size and of a full window region it
   meets as `None`.
@@ -328,7 +328,7 @@ sections cited in the code.
   first, as `WRITE` copies it (lang.md 2).
 - **Observable:** the coroutine example of lang.md 4 with two in-cell
   producers; the actors example with `go worker` in place of `spawn`;
-  `apps/closed`, where `try send` on a closed channel ends the cell with
+  `tests/closed`, where `try send` on a closed channel ends the cell with
   the message; the same program prints the same lines on every run.
 - **Measured:** one message round trip between two coroutines, in ns,
   and `WAIT` once per quiescence. This is the number the mailbox's in-cell
@@ -369,9 +369,9 @@ nothing under `cell/` or `sv/` moves.
   spelling is settled (`send tx (move xs)`) and it comes with the app
   that needs it.
 - **Observable:** lang.md 4's example, as written there, as
-  `apps.fetch` with two in-cell producers of `arr byte`; `apps.actors`
+  `tests.fetch` with two in-cell producers of `arr byte`; `tests.actors`
   with `let jobs, work = channel int`, one cloned pair for a second
-  worker and `drop jobs` ending both; `apps.closed` unchanged in
+  worker and `drop jobs` ending both; `tests.closed` unchanged in
   meaning; a program that uses a moved handle, refused; a program whose
   `go` runs out of stacks, ending with the message; the same lines on
   every run.
@@ -392,7 +392,7 @@ nothing under `cell/` or `sv/` moves.
 ### A6c The second app: the boot channel and the forms over bytes
 
 Done. The second app, written to find what the language lacks for a
-real program: `apps.clicker`, the twin of `apps/clicker.c`
+real program: `tests.clicker`, the twin of `tests/clicker.c`
 (docs/m5.md 6), a compositor client that speaks the protocol of
 `cell/scene.h` itself: its messages are `rec`s whose layout is the C
 structs', sent as their bytes on the boot channel and received as bytes
@@ -412,8 +412,8 @@ written in the language. Nothing under `cell/` or `sv/` changed.
   `u32 e`, `float e`, checked, which a C ABI's widths made unavoidable;
   `arr E` as a message whose length is the message's size, so a C peer's
   payload is an `arr byte`.
-- **Observable:** `./run.sh compositor=0 input=apps/clicker.input
-  frames=250 _build/apps/compositor.bin _build/apps/clicker.g.bin` prints
+- **Observable:** `./run.sh compositor=0 input=tests/clicker.input
+  frames=250 _build/apps/compositor.bin _build/tests/clicker.g.bin` prints
   the C clicker's transcript on the same script and its frames hash the
   same; `lang/test/build_bytes.g`, `build_bytes_later.g`, `err_bytes.g`
   and `err_bytes_flat.g`; lang.md 2's answering cell builds.
@@ -459,11 +459,11 @@ plus the parser's message for a keyword in the way. Nothing under
   its header spells them (`KIND_POINTER`); the renderer prints `const
   KIND_PRESENT u32 = 3;`. A keyword where a name could stand is reported
   as `got the keyword "at"`.
-- **Observable:** `apps.clicker` rewritten with both forms: the
+- **Observable:** `tests.clicker` rewritten with both forms: the
   protocol's kinds, pointer kinds, colors and node ids as constants under
   cell/scene.h's names, and `rect`, `line` and the background node as
   constructions of the fields that matter; beside the compositor on
-  `apps/clicker.input` it prints the transcript it printed before, its
+  `tests/clicker.input` it prints the transcript it printed before, its
   frames hash the same and its exit count is the same, on two boots.
   `lang/test/build_zero.g` (every kind of zero, a construction assigned
   over the place it reads, one pushed, a variant by name, `Fixed { }`),
@@ -510,10 +510,10 @@ each. Nothing under `cell/` or `sv/` changed.
   whose argument suspends, so the other coroutine's line is out whole
   before anything of it is written; a line of 4,207 bytes in two
   `WRITE`s; two prints of literals alone pushed with one doorbell.
-  `apps.clicker` begins its message lines with `CLICKER`; beside the
-  compositor on `apps/clicker.input` it prints the transcript it printed
-  before and its frames hash the same, on two boots. `apps.hello`,
-  `apps.pingpong`, `apps.fetch` and `apps.actors` print every line
+  `tests.clicker` begins its message lines with `CLICKER`; beside the
+  compositor on `tests/clicker.input` it prints the transcript it printed
+  before and its frames hash the same, on two boots. `tests.hello`,
+  `tests.pingpong`, `tests.fetch` and `tests.actors` print every line
   the same.
 - **Measured:** docs/measurements/lang-a6e-print.md: the exit counts,
   the clicker's transcript and hashes unchanged on two boots, hello's
@@ -570,19 +570,19 @@ Done, as the note says.
   is 96 bytes with `ncaps` and `caps[8]`, the payload 4,000; the boot
   info gains `entry`. The scene ring's tail moves into the compositor's
   `FRAME` message, since the compositor holds a READ clone of the ring.
-- **Observable:** `apps/channel` rewritten for the mailbox, its eleven
-  lines docs/mailbox.md 11's acceptance 1; `apps/ping` and `apps/pong`
+- **Observable:** `tests/channel` rewritten for the mailbox, its eleven
+  lines docs/mailbox.md 11's acceptance 1; `tests/ping` and `tests/pong`
   time 1,000 round trips standing and 1,000 counted, with a READ clone
-  crossing first; `apps/readonly` through `CAP_CLONE`; `apps/spawn`,
+  crossing first; `tests/readonly` through `CAP_CLONE`; `tests/spawn`,
   new: two children of entry 1 from a clone of a SEND end each, their
   lines back, then an entry 2 that only waits, ended by the drop of its
   Cell handle while it sleeps in WAIT, which the parent hears as
   `CLOSED`, and one more ended by the parent's exit with its handle
-  held; `apps/kv`,
-  `apps/board` and `apps/space` narrow by `CAP_CLONE`; `apps/wait` still
-  reports its deadlock; `apps.clicker` prints the C clicker's
+  held; `tests/kv`,
+  `tests/board` and `tests/space` narrow by `CAP_CLONE`; `tests/wait` still
+  reports its deadlock; `tests.clicker` prints the C clicker's
   transcript and its frames hash the same; the compositor and its
-  clients, the gateway with `garden`, `apps/kvsync` through `garden
+  clients, the gateway with `garden`, `tests/kvsync` through `garden
   link`, as before.
 - **Measured:** docs/measurements/lang-b2-mailbox.md: ping and pong
   before and after, standing and counted (the pull costs no exit: two
@@ -633,7 +633,7 @@ Done, as the note says.
   makers die where they cannot make and any cell may `SPAWN`; a slot the
   compositor, the gateway or the replicator left is never reused, since
   the role's pointer names it for the run.
-- **Findings:** `apps/deadline` fails at its second event, which is the
+- **Findings:** `tests/deadline` fails at its second event, which is the
   Input boot message, and `garden test`'s oversize record gets its
   refusal only with the next record's flush. Neither is this step's.
 - **Deletes:** `MSG_SEND`'s rights argument and the copy of one
@@ -641,7 +641,7 @@ Done, as the note says.
   `cap_rights` in `struct message`; `cell_holds_recv` and
   `oldest_queued` as the taker rule; the ring sent with WRITE and
   `tail` in `struct scene_ring`; the self-send that narrowed a handle in
-  `apps/kv`, `apps/board`, `apps/space`, `apps/readonly`; the mailbox
+  `tests/kv`, `tests/board`, `tests/space`, `tests/readonly`; the mailbox
   and exclusive-WRITE questions of lang.md 8; the "ABI change for M1's
   successor" sentence of lang.md 4.
 
@@ -674,15 +674,15 @@ checker and the emitter.
   a poll. `endpoint T` is a record of the same kind over the boot
   capability, made before `main` runs. `clone m` of a Memory
   capability, a READ clone; the `cell` handle's drop, `CAP_DROP`.
-- **Observable:** `apps.actors`, the actors example of lang.md 4 with
+- **Observable:** `tests.actors`, the actors example of lang.md 4 with
   `spawn worker`: two workers and a cell that only waits, three results
   summed, the workers ended by `drop jobs`, the waiting cell by the drop
   of its `cell` handle, which `sv` reports as `stopped`, the results
-  channel closing with its last sender. `apps.ping`, ping and pong
+  channel closing with its last sender. `tests.ping`, ping and pong
   across two cells, a READ clone of a 64 KiB Memory object as an
-  argument of `spawn`. `apps.ask` with `apps.answer`, two images on
-  the boot Channel, a `wchan int` in each request. `apps.readonly`,
-  the twin of `apps/readonly.c` through `clone`. `lang/test/build_cells.g`
+  argument of `spawn`. `tests.ask` with `tests.answer`, two images on
+  the boot Channel, a `wchan int` in each request. `tests.readonly`,
+  the twin of `tests/readonly.c` through `clone`. `lang/test/build_cells.g`
   on the image: a channel that crosses with values buffered and a sender
   parked, a Memory capability and a `cell` handle in messages, a select
   over a channel of the cell and one across cells, two receivers of one
@@ -690,7 +690,7 @@ checker and the emitter.
   a cell that is gone, a seventeenth send into a full queue, an empty
   string, a select with default polling another cell, sixteen requests
   of five handles each buffered before their cell ran, twenty unbuffered
-  channels whose `rchan`s left. `apps.clicker` beside the compositor
+  channels whose `rchan`s left. `tests.clicker` beside the compositor
   prints the C clicker's lines and its frames hash the same.
 - **Measured:** docs/measurements/lang-a7-actors.md: ping and pong in
   the language against the C twins, two exits a round trip per cell in
@@ -726,7 +726,7 @@ checker and the emitter.
   unmapped under its view, a function's result excepted; the generated
   runtime is compiled without FP and SIMD registers.
 - **Findings:** an optional handle in a record cannot be used in place
-  (lang.md 8), so `apps.ping` is one image that spawns pong, where a
+  (lang.md 8), so `tests.ping` is one image that spawns pong, where a
   twin on the boot Channel would need a message that sometimes carries
   the Memory capability.
 - **Left for the program that needs it:** a variable-size message across
@@ -736,9 +736,9 @@ checker and the emitter.
   `G_WAIT_EVENT` of A6c's endpoint path; the `E029` refusals of `spawn`,
   `cell` and a capability in a message; `sendraw`'s `wchan`, `rchan` and
   `cap Channel` gifts; the tag arguments of `g_send` and `g_recv`; the
-  in-cell `apps.actors`, whose shape `lang/test/build_chan.g` and
-  `apps.pingpong` still run. The C `apps/ping`, `apps/pong`,
-  `apps/channel` and `apps/readonly` go with the rest once the language
+  in-cell `tests.actors`, whose shape `lang/test/build_chan.g` and
+  `tests.pingpong` still run. The C `tests/ping`, `tests/pong`,
+  `tests/channel` and `tests/readonly` go with the rest once the language
   is stable (section 1).
 
 ### A8 Persistent roots
@@ -774,9 +774,9 @@ Done.
   naming the step: a root whose type is not fixed-size (A8b); a spawn
   whose function reaches a root, and in a program that spawns a global
   whose initializer does (A8g).
-- **Observable:** `apps.counter`, the twin of `apps/counter.c`, prints
-  1, then 2 on the next boot; `apps.uncommitted` is one ahead on the next
-  boot, not two; `apps.settings` keeps `apps.settings.brush.size` as
+- **Observable:** `tests.counter`, the twin of `tests/counter.c`, prints
+  1, then 2 on the next boot; `tests.uncommitted` is one ahead on the next
+  boot, not two; `tests.settings` keeps `tests.settings.brush.size` as
   `brush.size`, two roots committed in one statement; an entry written
   as another type ends the cell (`persist count: its entry holds
   another type`); two instances joined by `garden link` with a
@@ -787,12 +787,12 @@ Done.
   growable root's build, a spawn and an initializer that reach a root,
   and the capacity form, which no longer parses.
 - **Deletes:** the capacity form, `persist doc Doc 4;`. Keeps the C
-  `apps/counter` and `apps/uncommitted`, which test `sv`'s heap, which
+  `tests/counter` and `tests/uncommitted`, which test `sv`'s heap, which
   no root uses.
 - **Measured:** nothing on the cell-to-`sv` path: a program with no root
-  emits the C it did, byte for byte, so `apps.hello`'s start is as it
+  emits the C it did, byte for byte, so `tests.hello`'s start is as it
   was. A program with roots maps its default store and reads its
-  entries before `main`; `apps.counter`'s whole run, the read, a commit
+  entries before `main`; `tests.counter`'s whole run, the read, a commit
   with `SYNC` and the line, is 14 ms of wall time on the Mac.
 
 #### A8b Roots that are not fixed-size, objects of their own
@@ -864,7 +864,7 @@ Done.
   `cell/mmu_window.c` first, since it uses four of the seven raw things
   in 64 lines; `cell/hcall.c`, the ring and the doorbell; B1's
   `cell/stack.c`; `cell/mem.c`; `cell_init`. `start.S`, `vectors.S` and
-  `mmu.S` stay as they are. A test app that needs `raw`, as `apps/idregs`
+  `mmu.S` stay as they are. A test app that needs `raw`, as `tests/idregs`
   does, belongs to the runtime package.
 - **Observable:** `cell/` is three `.S` files, `sys.h`, `pgtable.h` and
   the language's runtime. Every app still runs.

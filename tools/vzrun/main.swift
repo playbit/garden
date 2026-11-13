@@ -65,7 +65,7 @@ import AppKit
 import Foundation
 import Virtualization
 
-// Long enough for apps/hello's million synchronous round trips (M0 measured
+// Long enough for tests/hello's million synchronous round trips (M0 measured
 // 33 s nested); a guest that is still up after this has hung.
 let timeoutSeconds = 120.0
 

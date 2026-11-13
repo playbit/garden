@@ -62,7 +62,7 @@ Each is an afternoon, and each can overturn part of the design.
   run that made a GPU ring powers off where it would restart
   (`sv/main.c`).
 - **Before G1:** `lang` built freestanding and run in a cell on
-  `apps.clicker`'s source held in memory. Whether its arenas fit a
+  `tests.clicker`'s source held in memory. Whether its arenas fit a
   cell's 64 MiB and what the shim for its C library comes to.
 - **Before G2:** 200 KiB each way over a console port. Whether the port's
   rate makes a build through it slower than a person will wait.
@@ -96,8 +96,8 @@ capability. A note first.
 - **Observable:** acceptance 5 of docs/source.md: every recipe of
   AGENTS.md 4 that names a role, each cell's lines and the `frames=`
   hashes as today, and the list of `sv`'s lines that changed. The bare
-  form runs `apps/hello` as before.
-- **Measured:** `apps/hello` alone and beside init, before and after; a
+  form runs `tests/hello` as before.
+- **Measured:** `tests/hello` alone and beside init, before and after; a
   load to its first frame against docs/measurements/m6-step-5-mcp.md.
 - **Deletes:** the four role options, `sv_gateway_cell`,
   `sv_compositor_endpoint` and the wiring behind them in `sv/main.c`.
@@ -120,7 +120,7 @@ capability. A note first.
   programs it starts come with G2, the `sv` it requires with S3.
 - **Observable:** ten rounds of load, stop and load; 100 distinct images
   pushed, then a collection that leaves the pinned and the running;
-  `apps/counter` loaded under one label counts on across two images;
+  `tests/counter` loaded under one label counts on across two images;
   `garden stop` and `garden halt` as today.
 - **Measured:** a start on a hit against a load today; a collection;
   the cache's open at its cap.
@@ -145,7 +145,7 @@ parses a space a cell wrote. A note first, after the trial above.
   `garden stage`, `activate` and `try`, and `garden boot system=<hash>`.
 - **Observable:** a second root (the same init, a line naming another
   compositor image) staged, tried in an incognito instance, activated:
-  the instance restarts under it and `apps/counter` counts on. Acceptance
+  the instance restarts under it and `tests/counter` counts on. Acceptance
   6: an init that faults at start, tried twice, then the good root, with
   a line saying so and nobody's hand. Acceptance 9: a slot naming
   another `sv`, whose first line shows the other hash.
@@ -160,7 +160,7 @@ parses a space a cell wrote. A note first, after the trial above.
 ### L1 Namespaces and files
 
 - **Builds:** a directory as the compiler's input (`lang build src
-  apps.hello.main`); the resolution rule and qualified names; a file
+  tests.hello.main`); the resolution rule and qualified names; a file
   per namespace, its definitions and free comments in the order
   written; the new
   refusal (a namespace and a definition of one name); the short and
@@ -169,7 +169,7 @@ parses a space a cell wrote. A note first, after the trial above.
   image names they have today from there. `garden_build` and the server's
   instructions name programs.
 - **Observable:** every `.g` app of AGENTS.md 4 prints what it prints
-  today; `apps/clicker`'s frames hash the same; `lang fmt` of the tree
+  today; `tests/clicker`'s frames hash the same; `lang fmt` of the tree
   changes nothing; a definition moved to another namespace and referred
   to qualified builds the same image.
 - **Measured:** the one-app build of a `.g` app against the 208 to
@@ -207,7 +207,7 @@ Three pull requests, each a concern of its own, in this order:
 
 - **L3a, `@` in the language.** Built (docs/lang.md 2, "Two
   renderings"). The lexer, the parser and the resolver read
-  `@apps.clicker.put`; the short form writes one where nothing shorter
+  `@tests.clicker.put`; the short form writes one where nothing shorter
   reads back, and the formatter shortens every other. `lang/test.sh`
   writes `src/` and every test tree with each file in its full form and
   holds the copy to two things: its full form is itself, and its short
@@ -237,7 +237,7 @@ Three pull requests, each a concern of its own, in this order:
   src` in every build. The numbers are in
   docs/measurements/l3c-source-graph.md. The note held but in one
   place: a namespace that holds nothing and has namespaces under it is
-  a directory with no file (docs/source.md 7), since `src/apps/` is
+  a directory with no file (docs/source.md 7), since `src/tests/` is
   one and an export writing a file for it would not be `src/`.
 - **The note settled:** the objects' bytes and the keys, the limits,
   how a write is made and what it refuses, what a bare name means in
@@ -288,8 +288,8 @@ G3 brings it to an instance.
   hash as a constant of the type `prog T`, with `T` the program's boot
   endpoint type; a `prog` making its function a root that the
   namespace's check holds to the whole-program checks. `scene.Msg`,
-  and `apps.clicker` naming it in place of `endpoint arr byte`. `App`
-  in the root namespace and a constant of it for `apps.clicker`. The
+  and `tests.clicker` naming it in place of `endpoint arr byte`. `App`
+  in the root namespace and a constant of it for `tests.clicker`. The
   app index in `lang/graph.c`, written with every advance of a ref and
   rebuilt by a scan where it is missing; `apps` as an operation and a
   command of `lang`.
@@ -297,9 +297,9 @@ G3 brings it to an instance.
   another endpoint type refused with the type diagnostic; a `prog`'s
   value equal to `lang hash` of its function. In the model test: the
   index equal to the scan after every commit and merge. On `src/`:
-  `apps.clicker`'s function edited changes the hash in its entry and
+  `tests.clicker`'s function edited changes the hash in its entry and
   nothing else, its description edited changes the entry and not the
-  program's hash, `apps.hello` is in no list. `apps.clicker` prints its
+  program's hash, `tests.hello` is in no list. `tests.clicker` prints its
   transcript and its frames hash as before.
 - **Measured:** a commit of one definition with the index against one
   without, on `src/` and on a tree of 1,000 apps; `apps` for both.
@@ -342,12 +342,12 @@ note first, after the trial above.
   source cell; the toolchain id; the image and its list of started
   programs into the cache; init asking for a build on a miss.
   `make` writes the `image` entries of `src/c/`.
-- **Observable:** `garden src build apps.hello.main`, then a start by
-  the hash it printed, prints `apps.hello`'s lines. A definition put
+- **Observable:** `garden src build tests.hello.main`, then a start by
+  the hash it printed, prints `tests.hello`'s lines. A definition put
   and committed gives a new hash, a miss, a build and the changed
   behaviour. With the C compiler taken away the start fails, naming the
   hash and why.
-- **Measured:** a build of `apps/hello` and of `apps/clicker` through
+- **Measured:** a build of `tests/hello` and of `tests/clicker` through
   the port, in bytes each way and milliseconds, against the one-app
   build on the Mac.
 - **The note settles:** the port's records; what the service may read

@@ -169,9 +169,9 @@ garden/
   sv/                   host supervisor for Linux/KVM, freestanding C + asm
   cell/                 cell runtime, freestanding C + asm, linker script;
                         cell/sys.h is the interface shared with sv
-  apps/hello.c          first app, links against cell/; apps.hello is its
+  tests/hello.c          first app, links against cell/; tests.hello is its
                         twin in the app language (docs/lang.md)
-  Makefile              clang + lld, produces sv and _build/apps/hello.bin
+  Makefile              clang + lld, produces sv and _build/tests/hello.bin
   docs/measurements/    numbers: an entry per measurement, with machine
                         and mode; README.md has what it costs now
 ```
@@ -306,7 +306,7 @@ the ring and a blocking `WAIT`, and persistence (docs/m2.md) came after M0.
 Not there: an in-kernel GIC, timers and interrupts into a cell, more than
 one vCPU in a cell, process mode.
 
-### `cell` (cell runtime) and `apps/hello`
+### `cell` (cell runtime) and `tests/hello`
 
 Freestanding C and assembly for `aarch64-unknown-none-elf`, compiled with
 `-mgeneral-regs-only` (no FP/SIMD in the runtime), linked with a linker script
@@ -348,7 +348,7 @@ uint64_t cell_ticks(void);                         // CNTVCT_EL0 (isb before the
 uint64_t cell_ticks_per_second(void);              // CNTFRQ_EL0
 ```
 
-`apps/hello.c` (and `apps.hello`, its twin in the app language, which
+`tests/hello.c` (and `tests.hello`, its twin in the app language, which
 prints the same lines and measures the same, lang_plan.md A4):
 1. `cell_write("hello from cell\n")`.
 2. Synchronous benchmark: 1,000,000 × `hcall(NOP)`. Report ns per round trip.
@@ -374,7 +374,7 @@ Everything builds on macOS directly with Homebrew LLVM (`clang`, `lld`,
 ### Acceptance
 
 1. `make` succeeds with `-Werror`.
-2. `./run.sh _build/apps/hello.bin` prints the greeting and both latency
+2. `./run.sh _build/tests/hello.bin` prints the greeting and both latency
    numbers and exits 0, on the Garden image on the Mac (nested). A Pi 5
    (native) waits for the Pi's milestone.
 3. A deliberate fault in the app (load from address 0) prints a fault record

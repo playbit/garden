@@ -95,7 +95,7 @@ int64_t vm_make(
  * be made is that one: asked before each host call of vm_ram_alloc and
  * vm_make, and by sv/cell.c before the two a start makes itself, a slot's
  * thread and the madvise that drops its RAM, so that each call's refusal, and
- * what it leaves to give back, can be had in a run (apps/refuse.c). */
+ * what it leaves to give back, can be had in a run (tests/refuse.c). */
 void vm_refuse_arm(uint64_t n);
 int  vm_refuse(void);
 /* Memslot number slot: host memory from vm_alloc_host (or a SYS_MEMSLOT_ALIGN

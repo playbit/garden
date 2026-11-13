@@ -245,36 +245,36 @@ that has the page and nothing else, which the replicator's watch is.
 
 ## 6) Programs
 
-- **`apps/revision`** and **`apps/revreader`** as docs/kvr.md 7, with the
+- **`tests/revision`** and **`tests/revreader`** as docs/kvr.md 7, with the
   writer closing its store's handle after every commit and opening it
   again before the next write, so that the reader's snapshot takes every
   path in turn: the shared unit while the writer holds nothing, the copy
   when the writer maps WRITE under it, the shadow while the writer is
   mid-round, and the old revision pinned across a commit. The reader
   prints a snapshot of 1 block and of 32 timed as before.
-- **`apps/pressure`** as docs/revisions.md 6, with its snapshot of block
+- **`tests/pressure`** as docs/revisions.md 6, with its snapshot of block
   0 now mapping the block's shadow and taking no unit, and a snapshot of
   a block that never got a shadow reading the committed revision into a
   unit that becomes its shadow, the commit line saying one fewer block
   hashed without one.
-- **`apps/kvt`**: every root hash it prints read back from the meta page
+- **`tests/kvt`**: every root hash it prints read back from the meta page
   too; **`lib/test/kv_test.c`**: the entry across forks, root sets, drops
   and compactions; **`lib/test/kvt_test.c`**: the meta page's hash equal
   to `kvt_root_hash` after every transaction.
-- The apps of K1 to K5 unchanged, `apps/pages` and `apps/bench` among
+- The apps of K1 to K5 unchanged, `tests/pages` and `tests/bench` among
   them: their numbers taken again where the pool changed.
 
 ## 7) Acceptance
 
-1. `./run.sh _build/apps/revision.bin _build/apps/revreader.bin`: ten
+1. `./run.sh _build/tests/revision.bin _build/tests/revreader.bin`: ten
    committed records read through snapshots that took each path, no
    torn read, a fault record at the end; the snapshot of 32 blocks
    under a millisecond when the writer is quiet.
 2. `_build/kvtest` and `_build/kvttest` pass with the entry's checks;
-   `apps/kv`, `apps/kvt`, `apps/kvsync` and the replicator apps run on a
+   `tests/kv`, `tests/kvt`, `tests/kvsync` and the replicator apps run on a
    fresh image as before; a version 1 meta page is refused.
-3. Two Gardens linked with `apps/replicator` and `apps/journal`, then
-   `apps/kvrbench`, as docs/kvr.md 8: the same convergence; `sv`'s store
+3. Two Gardens linked with `apps/replicator` and `tests/journal`, then
+   `tests/kvrbench`, as docs/kvr.md 8: the same convergence; `sv`'s store
    report and the replicator's lines show no store opened at a
    `REVISION`.
 4. docs/measurements/ has, before and after: a snapshot mapping of 1
@@ -293,7 +293,7 @@ by number.
 
 1. `sv/space.c`: the snapshot window onto the block's unit or shadow, the
    split at map time, the shadow kept while mapped, the eviction rule;
-   `apps/revision` closing its handle between rounds; `apps/pressure`'s
+   `tests/revision` closing its handle between rounds; `tests/pressure`'s
    expectations. Observable: acceptance 1, and every app of K5's list.
    A unit counts its writable windows and its snapshot windows beside
    its mappings.
@@ -312,7 +312,7 @@ by number.
    says so. After the replicator's own direct pull its close frees the
    block's unit, so that remap reads block 0 once. A pull records the
    remote root it pulled, not the one last hinted, since a hint
-   mid-session names a later root. `apps/revflood` is the test of
+   mid-session names a later root. `tests/revflood` is the test of
    docs/kvr.md 2's bound on pending `REVISION`s.
 4. The measurements and the docs: docs/kvr.md's later list and section 1,
    docs/revisions.md 8's later list, AGENTS.md. Observable: acceptance 4.

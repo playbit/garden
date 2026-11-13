@@ -301,7 +301,7 @@ AGENTS.md 2.5. Apple M5 Max, macOS 27.2, the Garden image under
 Virtualization.framework with nested virtualization, our kernel with
 4 KiB pages and `thp_anon=2M:always` from `run.sh`, `CNTFRQ_EL0`
 24 MHz (one tick is 41.7 ns, so a per-page number is an average over
-many pages). `apps/stack` takes the numbers; the full table is
+many pages). `tests/stack` takes the numbers; the full table is
 [docs/measurements/lang-b1-data-stacks.md](measurements/lang-b1-data-stacks.md).
 
 | Measurement | Result, three boots |
@@ -310,7 +310,7 @@ many pages). `apps/stack` takes the numbers; the full table is
 | the same on RAM the cell had never touched: the host's first touch too | 2,435, 2,427 and 2,361 ns per page; 9, 11 and 9 pages, one per 2 MiB block, at about 750 µs; about every second page at 1 to 10 µs |
 | growing by 1 MiB, 256 page-ins, warm RAM | 23.0, 23.1 and 22.0 µs; the same pages touched once mapped, 1.9 µs |
 | trim of 4,096 pages and 8 level-3 tables | 525, 507 and 503 µs: 124 ns per page, the TLBI mostly |
-| the pool with `apps/stack`'s image | 15,949 pages, 62.3 MiB |
+| the pool with `tests/stack`'s image | 15,949 pages, 62.3 MiB |
 
 - **The page-in** is about 108 ns, 2.6 ticks, from the exception to the
   retry. Growing by 1 MiB on warm RAM costs 23 µs in page-ins, against

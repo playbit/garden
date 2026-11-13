@@ -3,7 +3,7 @@
 # everything, boots the Garden image with this repository shared over
 # virtio-fs as "garden", and has sv run the images from the share:
 #
-#   tools/run.sh _build/apps/hello.bin
+#   tools/run.sh _build/tests/hello.bin
 #
 # Paths are relative to the repository. They go after "--" on the kernel
 # command line: the kernel passes everything after it to init as arguments

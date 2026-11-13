@@ -283,7 +283,7 @@ char* tree_room(struct unit* u, uint32_t* room);
 struct file* tree_file(struct unit* u, uint32_t ns, const char* path, uint32_t len);
 /* The child of ns named s, 0 for none. */
 uint32_t ns_child(const struct unit* u, uint32_t ns, const char* s, uint32_t len);
-/* "apps.clicker" for a namespace, "" for the root; returns buf. */
+/* "tests.clicker" for a namespace, "" for the root; returns buf. */
 const char* ns_str(const struct unit* u, uint32_t ns, char* buf, uint32_t max);
 
 /* ---- lang/dir.c: a unit from the file system ---------------------------- */

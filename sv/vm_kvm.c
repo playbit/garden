@@ -254,7 +254,7 @@ int64_t vm_ram_alloc(
  * thread that changes to the default class (kernel/sched/fair.c,
  * switched_to_fair), and the thread it took the CPU from is there to be
  * picked, which in the step back after the call kept the lock 0.3 to
- * 1 ms in one call of 130 under three trees of apps/cells
+ * 1 ms in one call of 130 under three trees of tests/cells
  * (docs/measurements/hold-realtime.md).
  *
  * The lowest real-time priority, one below the Display's holder's

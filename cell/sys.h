@@ -211,7 +211,7 @@
  * made that are not freed yet; a MEM_CREATE that would pass it is
  * SYS_E_FULL. An eighth, 64 MiB: the cells of one slot do not take the
  * pool from the others; the largest object an app makes today is
- * apps/bench's 64 MiB. Charged to the slot, not the cell, and until the
+ * tests/bench's 64 MiB. Charged to the slot, not the cell, and until the
  * object is freed, whoever holds it by then: a cell cannot shed its
  * charge by handing what it made to another and ending, and the slot's
  * next cell starts with what is left until that holder lets go. The slot

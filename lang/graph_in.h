@@ -32,7 +32,7 @@ enum object_kind { KIND_DEF = 1, KIND_NS = 2, KIND_COMMIT = 3 };
 #define NS_HEAD     16u /* comment, entries, children, zero */
 #define COMMIT_HEAD 56u /* root, clock, parents, author, zero, message, generation */
 #define REF_KEY_MAX (1u + 8u + GRAPH_NAME_MAX)
-/* A namespace's path, "apps.clicker", with room for the "/" and ".g" of
+/* A namespace's path, "tests.clicker", with room for the "/" and ".g" of
  * its file's. */
 #define PATH_BYTES (NS_DEPTH_MAX * (NAME_MAX_BYTES + 1u) + 3u)
 

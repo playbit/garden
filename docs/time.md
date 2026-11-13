@@ -187,20 +187,20 @@ A step forward costs nothing. `sv` steps and does not slew: a clock
 that is known wrong is right at once, and `SYS_OP_TIME` does not promise
 a clock that never goes back. An interval is timed with `SYS_OP_CLOCK`.
 The wall clock is for what two Gardens must agree on, and a program
-that subtracts two readings of it (`apps/kvrbench`, across two
+that subtracts two readings of it (`tests/kvrbench`, across two
 instances) has a step in its number when one fell between them.
 
 ## 7) Test
 
-`apps/time` prints the clock once a second for twelve seconds: as
+`tests/time` prints the clock once a second for twelve seconds: as
 nanoseconds, as a date in UTC, and as the time of day in the zone, with
 its offset and name; and a line when the wall clock moved against the
 monotonic clock by a millisecond or more.
 
-- `./run.sh _build/apps/time.bin`: `sv`'s first line, then twelve lines
+- `./run.sh _build/tests/time.bin`: `sv`'s first line, then twelve lines
   a second apart, in the Mac's zone. `TZ=Asia/Kolkata ./run.sh ...`
   shows another zone without changing the Mac's.
-- `./run.sh pause=5 _build/apps/time.bin`: `vzrun` pauses the VM three
+- `./run.sh pause=5 _build/tests/time.bin`: `vzrun` pauses the VM three
   seconds in, for five. `sv` says `stepped +5249.989 ms`, the cell says
   `the wall clock stepped +5249 ms`, and the lines go on at the Mac's
   time.

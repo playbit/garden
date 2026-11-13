@@ -731,7 +731,7 @@ static int64_t start_room(const char* name, const struct share* share, uint32_t 
  * is not: one mapping from the host, zero, which is every slot of it free
  * and never used. 0, or the host's negative errno with nothing made: a
  * host call of a start as the others are, so refuse=<n> has it refused
- * too (sv/vm.h, apps/refuse.c). A chunk made stays for the run, whatever
+ * too (sv/vm.h, tests/refuse.c). A chunk made stays for the run, whatever
  * becomes of the start it was made for. The size is whole units of
  * SYS_MEMSLOT_ALIGN, pages on every host. */
 #define SV_CHUNK_SIZE \
@@ -820,7 +820,7 @@ _Static_assert(SV_LINE_IMAGES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in the 
  *
  * SV_CELL_RAM, 1 MiB, in a slot from the eighth on, where the two ends of
  * the RAM are on the host's small pages: 0.55 MiB measured for each of
- * 250 cells that wait, apps/cells' leaves, and 1.2 for a small program in
+ * 250 cells that wait, tests/cells' leaves, and 1.2 for a small program in
  * the app language that ran. Of the 0.55: its slot's part of a chunk,
  * 142 KiB; and the rest the kernel's, for the VM, the vCPU, the thread
  * and the stage-2 tables, and the pages of its RAM that it touched, some
@@ -2192,7 +2192,7 @@ static void console_open(void) {
     }
 }
 
-/* refuse=<n>, a test's word (sv/vm.h, apps/refuse.c): the n-th host call
+/* refuse=<n>, a test's word (sv/vm.h, tests/refuse.c): the n-th host call
  * of the starts made from here, at run time, is refused. Called once the
  * line's cells and their threads exist, under the lock. */
 static void refuse_from_here(const char** envp) {

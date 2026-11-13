@@ -10,7 +10,8 @@
 #
 #   _build/sv                host supervisor, a static aarch64 Linux binary
 #                            (_build/ because sv/ is the source directory)
-#   _build/apps/<name>.bin   flat cell images
+#   _build/apps/<name>.bin   flat cell images: the cells the system runs
+#   _build/tests/<name>.bin  and the tests, benchmarks and demos
 #   _build/initramfs.cpio    sv as /init plus the images: the Garden image's
 #                            root file system (macOS only, see below)
 #   _build/vzrun.app         the Virtualization.framework runner (macOS only);
@@ -34,8 +35,8 @@ endif
 # with the compiler's tests before them, and several makes of an image at
 # once run those tests in one directory, where they fail each other.
 # tools/build-app.sh is the one way to build one app. Refused, then.
-ifneq ($(filter _build/apps/%,$(MAKECMDGOALS)),)
-$(error Makefile: an app's image is not a goal: tools/build-app.sh builds one app, from apps/<name>.c or apps.<name>.main, and make with no goal builds everything (AGENTS.md section 4))
+ifneq ($(filter _build/apps/% _build/tests/%,$(MAKECMDGOALS)),)
+$(error Makefile: an app's image is not a goal: tools/build-app.sh builds one app, from apps/<name>.c, tests/<name>.c, apps.<name>.main or tests.<name>.main, and make with no goal builds everything (AGENTS.md section 4))
 endif
 
 .DEFAULT_GOAL := all
@@ -222,20 +223,25 @@ $(CELL_LIB_OBJS): _build/obj/cell-lib/%.o: lib/%.c Makefile
 	$(call compile,$(CELL_FLAGS))
 
 # ---- apps ----------------------------------------------------------------
-# A C app is one source file, linked with the runtime: apps/<name>.c to
-# _build/apps/<name>.bin. An app in the language is a namespace under apps
-# of the source tree with a main, in src/apps/<name>.g: the program
-# apps.<name>.main (docs/lang.md 2, "Namespaces and files"), through its C
-# in _build/obj/apps/<name>.g.c to _build/apps/<name>.g.bin (docs/lang_plan.md
-# A4). The image keeps the .g, so that a C app and its twin in the language
-# build side by side until the language is stable.
-C_APPS := $(patsubst apps/%.c,%,$(sort $(wildcard apps/*.c)))
+# An image is an app, a cell the system runs, under apps, or a test, a
+# benchmark or an acceptance's demo, under tests; each is named by its
+# directory and its name, tests/hello, the stem of every rule below. A C
+# app is one source file, linked with the runtime: apps/<name>.c to
+# _build/apps/<name>.bin, tests/<name>.c to _build/tests/<name>.bin. An
+# app in the language is a namespace under apps or tests of the source
+# tree with a main, in src/apps/<name>.g or src/tests/<name>.g: the
+# program apps.<name>.main or tests.<name>.main (docs/lang.md 2,
+# "Namespaces and files"), through its C in _build/obj/tests/<name>.g.c to
+# _build/tests/<name>.g.bin (docs/lang_plan.md A4). The image keeps the
+# .g, so that a C app and its twin in the language build side by side
+# until the language is stable.
+C_APPS := $(patsubst %.c,%,$(sort $(wildcard apps/*.c tests/*.c)))
 # A file with no main is a namespace the apps share and no app. The main
 # is found by its text, "fn main" beginning a line, however it is spaced:
 # this list is made before the formatter has run.
-G_APPS := $(patsubst src/apps/%.g,%.g,$(sort $(shell grep -lE '^[[:space:]]*fn[[:space:]]+main([^A-Za-z0-9_]|$$)' src/apps/*.g 2> /dev/null)))
+G_APPS := $(patsubst src/%.g,%.g,$(sort $(shell grep -lE '^[[:space:]]*fn[[:space:]]+main([^A-Za-z0-9_]|$$)' $(wildcard src/apps/*.g src/tests/*.g) /dev/null)))
 APPS := $(C_APPS) $(G_APPS)
-APP_BINS := $(APPS:%=_build/apps/%.bin)
+APP_BINS := $(APPS:%=_build/%.bin)
 
 # What an image is made with, each a variable that the rules below use and
 # that tools/build-app.sh reads from the record further down, so that the
@@ -263,7 +269,7 @@ APP_RECORD := APP_LANG APP_SRC APP_CC APP_LD APP_OBJS APP_NM APP_OBJCOPY APP_STA
 # newer than this.
 APP_BEGAN := $(shell mkdir -p _build && touch _build/app.began)
 
-$(C_APPS:%=_build/obj/apps/%.o): _build/obj/apps/%.o: apps/%.c Makefile
+$(C_APPS:%=_build/obj/%.o): _build/obj/%.o: %.c Makefile
 	$(call compile,$(CELL_FLAGS))
 
 # A program is its root and what the root reaches, and what a name reaches
@@ -280,19 +286,19 @@ $(C_APPS:%=_build/obj/apps/%.o): _build/obj/apps/%.o: apps/%.c Makefile
 # changes with each.
 SRC_TREE := $(shell find src \( -type f -o -type d \) -not -path '*[ %]*')
 
-$(G_APPS:%=_build/obj/apps/%.c.stamp): _build/obj/apps/%.g.c.stamp: $(SRC_TREE) $(APP_LANG) | _build/lang.ok $(FORMAT_G)
-	@echo "lang apps.$*.main"
+$(G_APPS:%=_build/obj/%.c.stamp): _build/obj/%.g.c.stamp: $(SRC_TREE) $(APP_LANG) | _build/lang.ok $(FORMAT_G)
+	@echo "lang $(subst /,.,$*).main"
 	@mkdir -p $(@D)
-	@$(APP_LANG) build $(APP_SRC) apps.$*.main > $(@:.stamp=.tmp)
+	@$(APP_LANG) build $(APP_SRC) $(subst /,.,$*).main > $(@:.stamp=.tmp)
 	@if cmp -s $(@:.stamp=.tmp) $(@:.stamp=); then rm $(@:.stamp=.tmp); else mv $(@:.stamp=.tmp) $(@:.stamp=); fi
 	@touch $@
 
-$(G_APPS:%=_build/obj/apps/%.c): %: %.stamp ;
+$(G_APPS:%=_build/obj/%.c): %: %.stamp ;
 
 # The tree's check (lang/run.c, run_tree): every definition of src/
 # resolves and is checked, the ones no program reaches too, and every
-# function named main is one a build would not refuse, under src/apps
-# or not. It is what
+# function named main is one a build would not refuse, under src/apps,
+# src/tests or neither. It is what
 # docs/source.md 4 asks of the commit a ref points at, and until the graph
 # holds the source, src/ is that commit. After the images among build's
 # prerequisites: a program that does not check is said by its own build.
@@ -309,10 +315,10 @@ _build/roundtrip.ok: $(SRC_TREE) $(APP_LANG) lang/roundtrip.sh | _build/lang.ok 
 	@lang/roundtrip.sh $(APP_SRC)
 	@touch $@
 
-$(G_APPS:%=_build/obj/apps/%.o): _build/obj/apps/%.o: _build/obj/apps/%.c Makefile
+$(G_APPS:%=_build/obj/%.o): _build/obj/%.o: _build/obj/%.c Makefile
 	$(call compile,$(CELL_FLAGS))
 
-$(APPS:%=_build/elf_app/%.elf): _build/elf_app/%.elf: _build/obj/apps/%.o $(APP_OBJS) cell/cell.ld | $(LIB_TESTS_OK)
+$(APPS:%=_build/elf_app/%.elf): _build/elf_app/%.elf: _build/obj/%.o $(APP_OBJS) cell/cell.ld | $(LIB_TESTS_OK)
 	@echo "link $@"
 	@mkdir -p $(@D)
 	@$(APP_LD) $(APP_OBJS) $< -o $@
@@ -322,7 +328,7 @@ $(APPS:%=_build/elf_app/%.elf): _build/elf_app/%.elf: _build/obj/apps/%.o $(APP_
 	  exit 1; \
 	fi
 
-$(APP_BINS): _build/apps/%.bin: _build/elf_app/%.elf
+$(APP_BINS): _build/%.bin: _build/elf_app/%.elf
 	@echo "objcopy $@"
 	@mkdir -p $(@D)
 	@$(APP_OBJCOPY) -O binary $< $@
@@ -378,7 +384,7 @@ _build/sv: $(SV_OBJS)
 	  exit 1; \
 	fi
 
--include $(patsubst %.o,%.d,$(CELL_OBJS) $(SV_OBJS) _build/obj/lib/ostore.o $(APPS:%=_build/obj/apps/%.o))
+-include $(patsubst %.o,%.d,$(CELL_OBJS) $(SV_OBJS) _build/obj/lib/ostore.o $(APPS:%=_build/obj/%.o))
 
 build: _build/lang.ok $(LIB_TESTS_OK) _build/app.env $(APP_BINS) _build/src.ok _build/graphtest.ok _build/roundtrip.ok _build/sv \
     _build/ostoretest.ok _build/obj/lib/ostore.o
@@ -404,8 +410,9 @@ _build/linux/Image: linux/garden.config
 _build/linux/gen_init_cpio: _build/linux/Image
 	@[ -x $@ ] || { echo "Makefile: no $@: running linux/build.sh"; $(KERNEL); }
 
-# /init is sv; the images are under /apps; /garden is where sv mounts the
-# virtio-fs share. /dev/console is static because init's console is opened
+# /init is sv; the images are under /apps and /tests, as under _build;
+# /garden is where sv mounts the virtio-fs share. /dev/console is static
+# because init's console is opened
 # before anything is mounted, by the kernel or, when it had none yet, by sv
 # (sv/main.c, console_open); every other node comes from the devtmpfs
 # sv mounts on /dev, since the kernel mounts none for an initramfs
@@ -418,9 +425,10 @@ _build/initramfs.cpio: _build/sv $(APP_BINS) _build/linux/gen_init_cpio Makefile
 	  echo "dir /garden 0755 0 0"; \
 	  echo "dir /proc 0755 0 0"; \
 	  echo "dir /apps 0755 0 0"; \
+	  echo "dir /tests 0755 0 0"; \
 	  echo "file /init _build/sv 0755 0 0"; \
 	  for bin in $(sort $(APP_BINS)); do \
-	    echo "file /apps/$$(basename "$$bin") $$bin 0644 0 0"; \
+	    echo "file /$${bin#_build/} $$bin 0644 0 0"; \
 	  done; \
 	} > _build/initramfs.list
 	@_build/linux/gen_init_cpio _build/initramfs.list > $@

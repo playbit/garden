@@ -21,10 +21,10 @@ clock. Clocks are hybrid logical clocks over a wall clock `sv` gives
 through the ring. K3 runs the same comparison over a wire between two
 Gardens; K2 runs it between two roots of one store, in memory.
 
-Observable: `_build/kvttest` passes under the sanitizers; `apps/kvt`
+Observable: `_build/kvttest` passes under the sanitizers; `tests/kvt`
 builds the same entries in two orders in two roots and gets one hash,
 forks, edits both sides, merges both ways and gets one hash again;
-`apps/kvtbench` says what the tree costs over the map.
+`tests/kvtbench` says what the tree costs over the map.
 
 ## Scope
 
@@ -248,7 +248,7 @@ A put is one leaf hash, the leaf's `kv_put`, and per level two or three
 chunk hashes of about the branch factor times 32 bytes with their
 `kv_get` and `kv_put`: at a factor of 32 and four levels, about 12 KiB
 hashed and a dozen map operations, of which the first in a transaction
-copy their path. `apps/kvtbench` measures 8 µs a put in a batch and
+copy their path. `tests/kvtbench` measures 8 µs a put in a batch and
 62 µs a put in a transaction of its own
 (docs/measurements/k2-step-4-numbers.md). kvdb pays the same; its
 compact leaves save 31 bytes a small entry at the price of recomputing
@@ -339,13 +339,13 @@ sequenceDiagram
   merged both ways, equal root hashes after and the entries the model's
   last-writer-wins predicts; `KVT_E_CLOCK` after 65,535 transactions in
   one millisecond; the refusals; K1's crash copy.
-- **`apps/kvt`**: the default store's root 0 as a tree, with the key the
+- **`tests/kvt`**: the default store's root 0 as a tree, with the key the
   cell derives; a fork of it while empty as the second root; 1,000
   entries written into both in different orders, one root hash printed
   for both; then edits on both sides, a diff listed, a merge both ways,
   one hash again; `cell_time()` printed as a date, which should be the
   Mac's; `kvt_verify` throughout; the commit of the store with `SYNC`.
-- **`apps/kvtbench`**: 10,000 small entries put into a tree and into a
+- **`tests/kvtbench`**: 10,000 small entries put into a tree and into a
   plain root, in one transaction and as transactions of their own; a get
   of a present key; `kvt_verify` of the 10,000; the root hash; two forks
   10 entries apart, their diff in time and in nodes visited, and the
@@ -354,17 +354,17 @@ sequenceDiagram
 ## 7) Acceptance
 
 1. docs/store.md has "The tree" with every table of section 2 before
-   `apps/kvt` first writes one.
+   `tests/kvt` first writes one.
 2. `_build/kvttest` passes on every build under ASan and UBSan with every
    check of section 6, over at least four seeds per branch factor.
-3. `apps/kvt`: one hash for the two orders; one hash after the merges;
+3. `tests/kvt`: one hash for the two orders; one hash after the merges;
    the printed time within a second of the Mac's clock; every verify
    passes.
-4. docs/measurements/ has `apps/kvtbench`'s numbers with machine, host
+4. docs/measurements/ has `tests/kvtbench`'s numbers with machine, host
    page size and nesting: a put into a tree against the map, in a batch
    and alone; a get; the verify; the diffs and merges 10 and 1,000
    entries apart with the nodes visited.
-5. `apps/hello`, `apps/kv`, `apps/notes` and `apps/kvbench` unchanged.
+5. `tests/hello`, `tests/kv`, `tests/notes` and `tests/kvbench` unchanged.
 6. `lib/kvt.c` allocates nothing, every table in it is static, every loop
    is bounded by a constant or the entries of a level, no function
    recurses, and the same source runs in the cell and on the Mac.
@@ -393,7 +393,7 @@ The steps it was built in, which docs/measurements/ names by number.
    fork and root 0 apart, on odd and even milliseconds so that no clock
    ties, and checks the diff both ways and against an identical tree and
    an empty one.
-4. `apps/kvt`, `apps/kvtbench`, the measurements, AGENTS.md section 4.
+4. `tests/kvt`, `tests/kvtbench`, the measurements, AGENTS.md section 4.
    The diff counts the nodes it visits, for the bench.
 
 ## 9) Decisions

@@ -17,7 +17,7 @@ Environment:
 - The VM kernel uses 4 KiB pages. Memslots are still 64 KiB aligned, per spec.
 
 Task: implement M0 exactly as specified in docs/project.md section 4: `abi/abi.h`,
-`sv/`, `cell/`, `apps/hello/`, `build.sh`, `docs/measurements.md`, meeting
+`sv/`, `cell/`, `tests/hello/`, `build.sh`, `docs/measurements.md`, meeting
 all five acceptance criteria. Strict C11 and aarch64 assembly, freestanding,
 no libc, no third-party code. AGENTS.md section 2.6 (Tiger Style) binds
 `abi/`, `sv/` and `cell/`; `apps/` is exempt and written plainly.
@@ -40,7 +40,7 @@ You are in plan mode. Produce the plan and stop. The plan must contain:
 After the plan is approved, implement in this order, keeping the tree
 buildable at every step and committing after each step:
 1. `abi/abi.h` and the `build.sh` skeleton
-2. `cell/`: `_start`, vectors, MMU setup, `hcall`; `apps/hello` printing only
+2. `cell/`: `_start`, vectors, MMU setup, `hcall`; `tests/hello` printing only
    the greeting
 3. `sv/`: KVM setup and the exit loop; run hello end to end inside the VM
 4. the deliberate-fault test (acceptance 3)

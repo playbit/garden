@@ -288,7 +288,7 @@ read; every page of a whole revision; none without a revision.
 
 ## 6) Programs
 
-- **`apps/pages`**: its default store, used raw, grown to 32 blocks on
+- **`tests/pages`**: its default store, used raw, grown to 32 blocks on
   the first boot; one byte written in block 0 and committed: the commit's
   line says one page, and the drive got a page and a manifest, not 2 MiB;
   a byte in every block: 32 pages; the same page of block 0 written and
@@ -304,7 +304,7 @@ read; every page of a whole revision; none without a revision.
   `tools/corrupt.sh page` on the current revision's page between boots:
   the next boot reports the page and uses the parent. The bytes are `sv`'s:
   the pages in every commit line, the totals in its report.
-- **`apps/pressure`**: a space of three fifths of the pool's huge
+- **`tests/pressure`**: a space of three fifths of the pool's huge
   units, 307 blocks, 306 of them in huge units of 512, a byte stored in
   every block, which fills the rest of the huge units with shadows; then
   a snapshot of block 0 onto its small shadow, a snapshot of the last
@@ -316,22 +316,22 @@ read; every page of a whole revision; none without a revision.
   block 0 and the fresh space's; and a snapshot under a read-only window
   after the writer closed, which maps the shadow, so that a writable map
   after it splits nothing (docs/snapshots.md 6).
-- The apps of M2 to K4 unchanged: `apps/counter`, `apps/race` with
-  `apps/writer`, `apps/bench`, `apps/notes`, `apps/board`,
-  `apps/kv`, `apps/kvt`, `apps/kvsync`, `apps/revision` with
-  `apps/revreader`, `apps/replicator` with `apps/journal`; their numbers
+- The apps of M2 to K4 unchanged: `tests/counter`, `tests/race` with
+  `tests/writer`, `tests/bench`, `tests/notes`, `tests/board`,
+  `tests/kv`, `tests/kvt`, `tests/kvsync`, `tests/revision` with
+  `tests/revreader`, `apps/replicator` with `tests/journal`; their numbers
   taken again.
 
 ## 7) Acceptance
 
-1. `apps/pages` as section 6 says, every check printed.
+1. `tests/pages` as section 6 says, every check printed.
 2. Every app of M2 to K4 runs as before on a fresh image, and a version 1
    image is refused with its message.
 3. docs/measurements/ has, before and after: a commit of one page in a
-   block, in bytes written and time; `apps/kvt`'s 1,000 transactions of
-   one put; the tree store's commit with `SYNC`; `apps/revision`'s
+   block, in bytes written and time; `tests/kvt`'s 1,000 transactions of
+   one put; the tree store's commit with `SYNC`; `tests/revision`'s
    REVISION delay; the replicator's commit-to-notice time of K4 step 5;
-   `apps/bench`'s numbers; a block read back after 1,000 one-page
+   `tests/bench`'s numbers; a block read back after 1,000 one-page
    commits, in reads and time; and the shadow's cost per dirty block.
 4. Tiger style: the manifests, the shadows and every list fixed, every
    loop bounded by the pages, the extents or the spread, no recursion.
@@ -349,11 +349,11 @@ by number.
    commit and at read, 512 hashes of 4 KiB in place of one of 2 MiB, at
    the same cost. The pool keeps a manifest per unit; the RAM snapshot's
    blocks are written whole and read back through a manifest of their
-   own. `apps/revision` and `apps/revreader` time the REVISION delay by
+   own. `tests/revision` and `tests/revreader` time the REVISION delay by
    the host's monotonic clock, `SYS_OP_CLOCK`, since two cells' counters
    are not one clock and the wall clock may step (docs/time.md 6).
 2. Deltas: the diff by hashing every page against the parent's manifest,
-   the delta written, the fold; `apps/pages`; `tools/corrupt.sh page`.
+   the delta written, the fold; `tests/pages`; `tools/corrupt.sh page`.
    Observable: acceptance 1. A page of zeros is the zero page before it
    is the same page as the parent's, so the zero pages a whole revision
    stored are not carried as the revision's own. The commit checks the
@@ -370,7 +370,7 @@ by number.
 4. The measurements and the docs: docs/store.md for version 2,
    docs/m2.md 2 and 3, AGENTS.md. Observable: acceptance 3.
    docs/measurements/k5-steps-2-4-page-revisions.md has acceptance 3's
-   table, before and after; `apps/pages` times a snapshot of block 0
+   table, before and after; `tests/pages` times a snapshot of block 0
    after the thousand commits for it.
 
 Later, not in K5: a converter from version 1, the day data in one

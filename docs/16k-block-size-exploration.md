@@ -20,7 +20,7 @@ pages anyway, or if K5's shadow copies show up in a real workload.
 ## Facts about the mechanisms
 
 Read from the Linux 7.3.3 source (`arch/arm64/kvm/mmu.c`,
-`virt/kvm/kvm_main.c`) and from the cell's ID registers (`apps/idregs`).
+`virt/kvm/kvm_main.c`) and from the cell's ID registers (`tests/idregs`).
 
 - A VM has 32,767 memslots (`KVM_USER_MEM_SLOTS`). A window is one
   memslot per block, so **16 KiB cannot be the unit of mapping** under
@@ -38,14 +38,14 @@ Read from the Linux 7.3.3 source (`arch/arm64/kvm/mmu.c`,
 - **The dirty log forces page mappings** and `KVM_GET_DIRTY_LOG`
   re-protects the pages it reports; a log read before its memslot is
   deleted loses pages another core writes in between (seen under
-  `apps/race`: 503 of 512). Moving the memslot first (`KVM_MR_MOVE`
+  `tests/race`: 503 of 512). Moving the memslot first (`KVM_MR_MOVE`
   keeps the bitmap and unmaps under the MMU lock) closes it.
 - `sv` runs unchanged on a 16 KiB kernel: its memslots and ELF segments
   are 64 KiB aligned.
 
 ## The kernel page size, page against page
 
-`apps/bench` fills, the mapping size KVM gives a window.
+`tests/bench` fills, the mapping size KVM gives a window.
 
 | the Garden kernel | a window's stage-2 mapping | fill 64 MiB, a space | fill 64 MiB, a Memory object | fill 512 MiB |
 |---|---|---|---|---|
@@ -56,22 +56,22 @@ Read from the Linux 7.3.3 source (`arch/arm64/kvm/mmu.c`,
 
 A 16 KiB page fills 3.8 times faster than a 4 KiB page and a 2 MiB
 block 4.8 times faster again. Steady state follows the mapping size
-too: `apps/kvbench`'s scan of 11,002 entries is 461 µs with 2 MiB
-mappings and 865 µs with 16 KiB ones; `apps/kvbench`'s 100 MiB load is
+too: `tests/kvbench`'s scan of 11,002 entries is 461 µs with 2 MiB
+mappings and 865 µs with 16 KiB ones; `tests/kvbench`'s 100 MiB load is
 85 ms against 279, its compaction 62 ms against 318.
 
 ## The commit's cost, four ways to make it cheap
 
-`apps/bench`, `COMMIT` of 1 block with one word changed, and the fill
+`tests/bench`, `COMMIT` of 1 block with one word changed, and the fill
 that each way costs.
 
-| | 1-block commit, no `SYNC` | bytes written | fill 64 MiB, a space | `apps/kvbench`, 1,000 small transactions |
+| | 1-block commit, no `SYNC` | bytes written | fill 64 MiB, a space | `tests/kvbench`, 1,000 small transactions |
 |---|---|---|---|---|
 | 2 MiB revisions, before K5 | 1.6 ms | 2 MiB | 28 ms | 10 ms |
 | 16 KiB pages in the block, written whole | 1.7 to 1.8 ms | 2 MiB + a map | 25 to 28 ms | 10 ms |
 | 16 KiB pages, dirt from the dirty log, 4 KiB kernel | 0.53 to 0.58 ms | 32 KiB | 455 to 461 ms | 100 ms |
 | the same on the 16 KiB kernel | 0.48 to 0.55 ms | 32 KiB | 129 to 132 ms | 47 ms |
-| K5, what is built: 4 KiB pages, a shadow copy per dirty block | 0.39 to 0.42 ms | 24 KiB | 44 to 68 ms | (`apps/kvtbench` 95 µs a transaction) |
+| K5, what is built: 4 KiB pages, a shadow copy per dirty block | 0.39 to 0.42 ms | 24 KiB | 44 to 68 ms | (`tests/kvtbench` 95 µs a transaction) |
 
 The dirty log is a stage-2 fault per host page of every open window:
 free on a 16 KiB kernel, which page-maps the window anyway, and sixteen

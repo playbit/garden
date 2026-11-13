@@ -74,7 +74,7 @@ struct graph_model {
  * it said what is wrong. */
 typedef int (*graph_loader)(struct unit* u, void* arg);
 /* Takes a file of an export: its path under the tree's root,
- * "apps/clicker.g", and its bytes. 0, or nonzero when it said what is
+ * "tests/clicker.g", and its bytes. 0, or nonzero when it said what is
  * wrong. */
 typedef int (*graph_file_fn)(void* arg, const char* path, const char* bytes, uint32_t len);
 

@@ -50,7 +50,7 @@ the author.
 ### Scope
 
 A large PR is reviewed in areas, by subsystem (`sv/`, `cell/`, `lib/`,
-`lang/`, `apps/`, `docs/`) or by behaviour. An area includes its callers and
+`lang/`, `apps/`, `tests/`, `docs/`) or by behaviour. An area includes its callers and
 its effects across the boundary: a change to `cell/sys.h` is reviewed on both
 sides, in `sv` and in the cell runtime, and in every app that uses the op.
 Finish the Find and Refute passes for an area and post its review before
@@ -86,7 +86,7 @@ result). Returning nothing is fine.
 4. **Callers and cross-file effects.** Both sides of every protocol:
    `cell/sys.h` (sv and the cell runtime), `cell/scene.h` (the compositor and
    its clients), the sync frames of docs/kvts.md, the agent port of
-   docs/m6.md. The `.g` twins beside the C apps (`apps.clicker` must still
+   docs/m6.md. The `.g` twins beside the C apps (`tests.clicker` must still
    print the C clicker's transcript). The language: a change in `lang/` is
    checked by `lang/test.sh` and the examples in docs/lang.md.
 5. **Concurrency and resource bounds.** The invariants of
@@ -115,8 +115,8 @@ result). Returning nothing is fine.
    docs/measurements/README.md still has the old value. A change to what is drawn has frame hashes or screenshots. A change
    in `lib/` has its model test extended when the confidence is worth the
    cost; a removed behaviour has its test removed with it.
-8. **Conventions.** Tiger Style in Tier A (`sv/`, `cell/`), not in `apps/`,
-   which are written plain and earn no finding for a missing assertion.
+8. **Conventions.** Tiger Style in Tier A (`sv/`, `cell/`), not in `apps/`
+   and `tests/`, which are written plain and earn no finding for a missing assertion.
    Assertions paired across a boundary. Every syscall and ioctl result
    checked. Fixed-width integers, no implicit narrowing, sizes in bytes
    unless the name says otherwise, functions under about 70 lines. The Arm
@@ -132,7 +132,7 @@ For each finding, take the opposite position and try to disprove it from the
 code: the caller that already checks the bound, the lock that is held, the
 limit that cannot be reached. Where a check is cheap, run it: `make`
 runs the model tests of `lib/` under ASan and UBSan and the language's test
-suite on every build; `./run.sh _build/apps/<name>.bin` runs the app that
+suite on every build; `./run.sh _build/tests/<name>.bin` runs the test that
 exercises the path; a deliberate-fault app written in the review worktree,
 never committed, reproduces a cell-boundary finding. A run needs nested
 virtualization on the Mac; without it, say so under "not checked". Keep

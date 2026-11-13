@@ -41,7 +41,7 @@ Virtualization.framework with nested virtualization, 4 CPUs and
 VM there, so the synchronous round trip is the nested exit. Only M0
 ([m0.md](m0.md)) ran elsewhere, on an Ubuntu VM.
 
-`apps/hello` prints the two numbers most entries carry (docs/project.md
+`tests/hello` prints the two numbers most entries carry (docs/project.md
 section 4). Synchronous is one slot, one doorbell, one `KVM_RUN` return
 and re-entry per op. Batched is 1,000 pushed `NOP`s per doorbell. Both
 are timed with `CNTVCT_EL0` inside the cell and cross-checked against
@@ -59,27 +59,27 @@ is over boots. The entry has the method and the spread.
 | Quantity | Value | Measured | Entry |
 |---|---|---|---|
 | **The ring** | | | |
-| a synchronous round trip, `apps/hello` | 32.9 and 34.6 µs, a boot each | 2026-11-10 | [virtio-probe](virtio-probe.md) |
+| a synchronous round trip, `tests/hello` | 32.9 and 34.6 µs, a boot each | 2026-11-10 | [virtio-probe](virtio-probe.md) |
 | a batched op | 34 and 41 ns | 2026-11-10 | [virtio-probe](virtio-probe.md) |
 | a message round trip between two cells, the send and the `WAIT` in two doorbells a side | 100.9 µs, median of 30 boots (99.6 to 115.7) | 2026-11-10 | [hand-off](hand-off.md) |
 | the same in one doorbell a side, handed off | 61.4 µs (60.8 to 68.5) | 2026-11-10 | [hand-off](hand-off.md) |
-| a first store to a closed space window, per block, `apps/bench`'s 32 after a commit | 325 to 341 µs | 2026-11-12 | [memslot-wait](memslot-wait.md) |
+| a first store to a closed space window, per block, `tests/bench`'s 32 after a commit | 325 to 341 µs | 2026-11-12 | [memslot-wait](memslot-wait.md) |
 | a cell's round trips beside another cell's commits with `SYNC`, mean | 41 to 73 µs | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |
 | a Memory object of 1 MiB made and dropped, two doorbells | 65.0 to 65.5 µs | 2026-11-11 | [pool-share](pool-share.md) |
 | a Channel made and both ends dropped, three doorbells | 87.1 to 87.7 µs | 2026-11-11 | [pool-share](pool-share.md) |
 | **Cells** | | | |
 | a cell that waits, of the host's memory: in a slot after the eighth, and in the first eight | 0.50 to 0.55 MiB, and 4.0 | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | cells that wait at once with 2,048 MiB and the pools empty: what the memory holds by `sv`'s count at startup | about 1,783 | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
-| the most a line's eight trees of `apps/cells` make | 958 to 967 with 1.3 GiB free, none refused for the memory | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
+| the most a line's eight trees of `tests/cells` make | 958 to 967 with 1.3 GiB free, none refused for the memory | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | `sv`'s question to the machine's memory at a start, the answer yes | 0.7 µs | 2026-11-12 | [memory-room](memory-room.md) |
-| what the cells may touch past their count before the kernel's panic, four trees of `apps/swell` | 120 MiB | 2026-11-12 | [memory-room](memory-room.md) |
+| what the cells may touch past their count before the kernel's panic, four trees of `tests/swell` | 120 MiB | 2026-11-12 | [memory-room](memory-room.md) |
 | a SPAWN to the new cell's first message, into a slot never used, beside 10 to 121 cells | 1.8 to 2.1 ms in four boots; 2.6 to 11.5 in a fifth, the Mac busy | 2026-11-12 | [descriptor-table](descriptor-table.md) |
-| the same beside two other trees of `apps/cells` growing, at a tree's 10th cell and its 100th, the median of 30 boots | 2.86 and 3.48 ms | 2026-11-12 | [sched-mc](sched-mc.md) |
-| a memslot call under `sv`'s lock while three trees of `apps/cells` grow, about three to a start: the step up to real time and the ioctl | 18.6 µs at the median, 106 at the 99th of a hundred; 0.5 ms or more in 2 of 4,438 calls; the step back to the default policy, after the lock, 3 µs at the median, 0.3 ms or more in one hold of 34, at most 5.5 ms | 2026-11-12 | [hold-realtime](hold-realtime.md) |
+| the same beside two other trees of `tests/cells` growing, at a tree's 10th cell and its 100th, the median of 30 boots | 2.86 and 3.48 ms | 2026-11-12 | [sched-mc](sched-mc.md) |
+| a memslot call under `sv`'s lock while three trees of `tests/cells` grow, about three to a start: the step up to real time and the ioctl | 18.6 µs at the median, 106 at the 99th of a hundred; 0.5 ms or more in 2 of 4,438 calls; the step back to the default policy, after the lock, 3 µs at the median, 0.3 ms or more in one hold of 34, at most 5.5 ms | 2026-11-12 | [hold-realtime](hold-realtime.md) |
 | a megabyte of data stack touched for the first time: on huge pages, and in the small-page start of a later slot's RAM | 1.3 to 1.4 ms, and 8.0 to 8.2 | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | a cell's end in a burst of 122 | 0.4 to 0.7 ms | 2026-11-12 | [memory-room](memory-room.md) |
 | **The cell runtime** | | | |
-| `memset` of 4 KiB and of 4.6 MiB, `apps/membench` | 31.0 to 32.0 ns, and 61.4 to 65.6 µs | 2026-11-12 | [memset-memcpy](memset-memcpy.md) |
+| `memset` of 4 KiB and of 4.6 MiB, `tests/membench` | 31.0 to 32.0 ns, and 61.4 to 65.6 µs | 2026-11-12 | [memset-memcpy](memset-memcpy.md) |
 | `memcpy` of 4 KiB, on 16 bytes and off them, and of 4.6 MiB | 31.5 to 31.7 and 43.6 to 43.9 ns, and 74.5 to 82.6 µs | 2026-11-12 | [memset-memcpy](memset-memcpy.md) |
 | **The store** | | | |
 | `COMMIT` of 1 block with `SYNC` | 9.3 to 10.6 ms | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |
@@ -88,7 +88,7 @@ is over boots. The entry has the method and the spread.
 | a flush's two `fsync`s, and its table hashed and written | 5.4 to 5.9 and 4.0 to 4.1 ms, 0.19 to 0.20 ms | 2026-11-12 | [store-plan-reads-and-flush](store-plan-reads-and-flush.md) |
 | a read from the drive, the cache cold: 4 KiB, 32 KiB, 256 KiB, 2 MiB | 90 to 94 µs, 122 to 139, 175 to 250, 510 to 750 | 2026-11-12 | [store-plan-reads-and-flush](store-plan-reads-and-flush.md) |
 | a commit of one page, bytes written | 24,576 | 2026-11-09 | [k5-steps-2-4-page-revisions](k5-steps-2-4-page-revisions.md) |
-| a commit of one page of block 0, `apps/pages`'s thousand | 369 to 468 µs | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
+| a commit of one page of block 0, `tests/pages`'s thousand | 369 to 468 µs | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
 | a snapshot mapping of 1 block, block 0: copied, shared, from the drive | 55 to 58, 44 to 45, 768 to 778 µs | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
 | a snapshot mapping of 32 blocks: copied, shared, from the drive | 1.7 to 2.2 ms, 0.45 to 0.57, 24.2 to 25.9 | 2026-11-12 | [memslot-wait](memslot-wait.md) |
 | a block's first access through a live window, from the cell: read from the drive and verified, never written, loaded already through another window | 834 to 909 µs, 149 to 154, 127 to 133 | 2026-11-12 | [demand-loading](demand-loading.md) |
@@ -130,13 +130,13 @@ is over boots. The entry has the method and the spread.
 | **The app language** | | | |
 | a `push` on a `vec byte`, the pages mapped | 1.13 to 1.20 ns | 2026-11-07 | [lang-a5-growable-values](lang-a5-growable-values.md) |
 | a round trip between two coroutines in one cell | 16.7 to 18.0 ns | 2026-11-09 | [lang-a7-actors](lang-a7-actors.md) |
-| a round trip between two cells, `apps/ping.g` | 99.6 to 101.5 µs | 2026-11-09 | [lang-a7-actors](lang-a7-actors.md) |
+| a round trip between two cells, `src/tests/ping.g` | 99.6 to 101.5 µs | 2026-11-09 | [lang-a7-actors](lang-a7-actors.md) |
 | **Boot and build** | | | |
 | the kernel to `Run /init`, four virtio devices | 22.5 to 27.9 ms, mean 25.2 of 20 | 2026-11-10 | [virtio-probe](virtio-probe.md) |
 | `sv`'s first instruction; every cell made | mean 23.0 ms; 35.1 ms | 2026-11-10 | [virtio-probe](virtio-probe.md) |
 | `garden boot` with a window, to the gateway's pong | 313 to 391 ms, mean 353 | 2026-11-10 | [virtio-probe](virtio-probe.md) |
-| the build of one app in C, `tools/build-app.sh apps/hello.c` | 129 to 139 ms | 2026-11-11 | [build-app](build-app.md) |
-| the build of one app in the app language, `apps.hello.main`; `apps.clicker.main`, 63 definitions | 143 to 155 ms; 260 to 278 ms | 2026-11-11 | [build-app](build-app.md) |
+| the build of one app in C, `tools/build-app.sh tests/hello.c` | 129 to 139 ms | 2026-11-11 | [build-app](build-app.md) |
+| the build of one app in the app language, `tests.hello.main`; `tests.clicker.main`, 63 definitions | 143 to 155 ms; 260 to 278 ms | 2026-11-11 | [build-app](build-app.md) |
 | the compiler's tests, `lang/test.sh`, 433 runs of the compiler | 9.9 to 10.2 s | 2026-11-10 | [host-asan-start](host-asan-start.md) |
 | the source graph: `src/` imported into an empty session, `lang graph ... import`; a put of one definition; the check after it, as `-O2` and with the build's compiler | 4.5 and 14.3 ms; 3.8 and 13.0 ms; 6.5 and 20.2 ms | 2026-11-12 | [l3c-source-graph](l3c-source-graph.md) |
 | the source graph's merge of two commits of a tree of 2,000 definitions, `lang graph ... merge`: 10 and 1,000 definitions apart, clean, which is a check of the tree and 2.6 and 3.8 ms; 500 conflicts into a merge session, as `-O2` | 62.5 and 63.9 ms; 7.5 ms | 2026-11-12 | [l4-merge](l4-merge.md) |

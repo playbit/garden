@@ -432,7 +432,7 @@ sequenceDiagram
   too slow.
 - **`tools/corrupt.sh`** breaks a page, a node and a superblock, and
   the tests that expect a block's previous value today (docs/m2.md 7,
-  acceptance 4; `apps/pages`) expect a named failure for a data page
+  acceptance 4; `tests/pages`) expect a named failure for a data page
   and the second copy for a node.
 
 ## 9) Order of work

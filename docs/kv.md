@@ -27,10 +27,10 @@ and merge by record. K3 syncs stores between Gardens over a transport, so
 that cells on different machines share one logical workspace
 (docs/concurrency.md 5.1).
 
-Observable, K1: `apps/kv` keeps its entries from boot to boot and earns
-every refusal; `apps/notes` commits a note, its photo space and the heap
+Observable, K1: `tests/kv` keeps its entries from boot to boot and earns
+every refusal; `tests/notes` commits a note, its photo space and the heap
 in one store transaction; `_build/kvtest` passes under the sanitizers;
-`apps/kvbench` says what a small transaction costs in blocks written.
+`tests/kvbench` says what a small transaction costs in blocks written.
 
 ## Scope
 
@@ -383,10 +383,10 @@ flowchart LR
   nothing is open.
 - **What it costs.** The store transaction after a compaction is every
   block the copy wrote plus block 0: for 400 MiB live, 200 blocks and about
-  300 ms of hashing and writing at the doorbell, measured by `apps/kvbench`.
+  300 ms of hashing and writing at the doorbell, measured by `tests/kvbench`.
   The pages read are memory. The policy is the app's: the library never
   compacts on its own; `kv_stat` reports the store's blocks, free blocks
-  and frontier, and `apps/kv` compacts once its writes are in and shows
+  and frontier, and `tests/kv` compacts once its writes are in and shows
   the blocks it freed.
 - **The space never shrinks.** A freed block is the next frontier; the
   store's size in blocks is its high-water mark until there is a
@@ -486,7 +486,7 @@ flowchart LR
   root, `KV_E_FULL` at a capacity of 8 blocks and room again after
   compaction, a wrong magic, and a byte the test flips in a page that
   `kv_verify` reports.
-- **`apps/kv`**: the store's id in the heap's root record, created on the
+- **`tests/kv`**: the store's id in the heap's root record, created on the
   first boot; 1,000 keys with values of three sizes (inline, a run of two
   pages, `KV_VALUE_MAX`), a reader across a write, abort, a savepoint and
   its rollback, a fork that diverges and is dropped, `kv_root_set`,
@@ -494,14 +494,14 @@ flowchart LR
   `SYNC`; the next boot checks every entry. Every refusal; a line with the
   store's blocks, free blocks and frontier. `sv`'s commit line says how
   many blocks each store transaction had.
-- **`apps/notes`**, the small real program: each boot a note, `note/<n>`
+- **`tests/notes`**, the small real program: each boot a note, `note/<n>`
   with its text and the id of a photo space of 8 blocks filled with a
   pattern, and `by/<author>/<n>`, one `kv_commit`, then `cell_commit` of
   heap, store and photo together without `SYNC` and the event; then a
   reader lists `note/` in order and opens every photo. With
   `tools/corrupt.sh super newer` between two boots, the last note and its
   photo are gone together: the transaction held across three spaces.
-- **`apps/kvbench`**: the numbers of acceptance 5.
+- **`tests/kvbench`**: the numbers of acceptance 5.
 
 ## 7) K2 and K3
 
@@ -514,19 +514,19 @@ flowchart LR
 ## 8) Acceptance, K1
 
 1. docs/store.md has "The key-value store" with every table of section 2
-   before `apps/kv` first writes a store; the magic and version are in the
+   before `tests/kv` first writes a store; the magic and version are in the
    meta page.
 2. `_build/kvtest` passes on every build under ASan and UBSan, with every
    check section 6 lists, over at least eight seeds and a few thousand
    operations each.
-3. `apps/kv` on two boots: every entry of the first boot is read on the
+3. `tests/kv` on two boots: every entry of the first boot is read on the
    second with the same bytes; every refusal is earned; the store
    transaction of the first boot's commit has the blocks the frontier
    moved through plus one.
-4. `apps/notes` on three boots: one, two, three notes in key order, every
+4. `tests/notes` on three boots: one, two, three notes in key order, every
    photo opening and checking; after `tools/corrupt.sh super newer` the
    next boot has one note and one photo fewer, both gone.
-5. docs/measurements/ has, from `apps/kvbench`, with machine, host page
+5. docs/measurements/ has, from `tests/kvbench`, with machine, host page
    size and nesting: a `kv_put` and `kv_commit` of one 16-byte key and
    32-byte value into a store of 10,000 entries; the blocks of the
    `cell_commit` after one such transaction and after 1,000; the
@@ -535,7 +535,7 @@ flowchart LR
    a fork, in time and pages; a load of 100 MiB of 4 KiB values, the
    deletion of half, the compaction, and the store transaction after it;
    `cell_kv_open` and `kv_verify` of that store.
-6. `apps/hello`, `apps/space`, `apps/board` and `apps/counter` unchanged:
+6. `tests/hello`, `tests/space`, `tests/board` and `tests/counter` unchanged:
    the runtime's slot reservation changes nothing they see.
 7. `lib/kv.c` allocates nothing, every table in it is static, every loop
    is bounded by a `KV_*` constant, no function recurses, and it is the
@@ -557,8 +557,8 @@ The steps it was built in, which docs/measurements/ names by number.
    library and the test; acceptance 2. The meta page's root check bounds
    a root by the store's size and the free bitmap, not the frontier.
 3. `cell_space_reserve` and `cell_space_map_at`; `memcmp` in `cell/mem.c`;
-   `cell/kv.c`; `apps/kv`; acceptance 3 and 6.
-4. `apps/notes`, `apps/kvbench`, the measurements: acceptance 4 and 5;
+   `cell/kv.c`; `tests/kv`; acceptance 3 and 6.
+4. `tests/notes`, `tests/kvbench`, the measurements: acceptance 4 and 5;
    AGENTS.md section 4 names the three apps and the test, and its
    repository layout names `lib/kv.c`.
 
@@ -593,7 +593,7 @@ What else was considered is in parentheses.
    open: cleverer, and block 0 is dirty on every commit anyway.)
 5. **`kv_commit` is memory; the app calls `COMMIT`.** Transactions batch
    into one store transaction, and a store commits with the heap and other
-   spaces atomically, which `apps/notes` shows. (`COMMIT` inside
+   spaces atomically, which `tests/notes` shows. (`COMMIT` inside
    `kv_commit`: two blocks per transaction with no batching, and no
    atomicity with anything outside the store.)
 6. **Roots are numbered, `KV_ROOTS_MAX` of them; fork, set and drop.**

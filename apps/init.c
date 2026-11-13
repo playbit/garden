@@ -30,7 +30,7 @@
  * which is a key and no place, INIT_CELLS_MAX of them. While wiring the
  * line a failure ends the run, as sv's did; while serving the gateway,
  * every failure is the request's answer, with what was made undone.
- *   ./run.sh compositor=0 _build/apps/compositor.bin _build/apps/rects.bin
+ *   ./run.sh compositor=0 _build/apps/compositor.bin _build/tests/rects.bin
  * appends this image and first=2 to the line. */
 #include "cell/cell.h"
 #include "cell/init.h"

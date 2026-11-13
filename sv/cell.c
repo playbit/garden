@@ -758,7 +758,7 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
  * cannot observe the difference, so a program has nothing to choose. And
  * nothing changes for a doorbell that does not end in a WAIT slot: every
  * wake is made where it was made before, and what the doorbell costs more
- * is a look at its last slot (apps/hello and apps/ping with apps/pong,
+ * is a look at its last slot (tests/hello and tests/ping with tests/pong,
  * unchanged: docs/measurements/hand-off.md).
  *
  * Decision: exactly one. A doorbell that made two cells runnable is a
@@ -795,7 +795,7 @@ static int64_t op_mem_map(struct cell* c, const struct sys_slot* s) {
 static struct cell* handoff_from;
 static struct cell* handoff_to;
 
-/* For the report (cell_report), which is how apps/handoff's runs are
+/* For the report (cell_report), which is how tests/handoff's runs are
  * checked: counted where a lend begins and where it ends for the reason
  * named, not where the reason arose. */
 static struct {
@@ -915,8 +915,8 @@ static void holder_leave(struct cell* c, const struct cap* k) {
  * the cell's record of an endpoint it holds with RECV, and the holders.
  * Its handle, or SYS_E_FULL. The record is found, or its place for a new
  * one, by a walk of the endpoint's list (endpoint_enter), as long as the
- * cells that hold RECV on the endpoint: no doorbell of apps/hello's makes
- * one, nor a round trip of apps/ping's, which carries no capability. */
+ * cells that hold RECV on the endpoint: no doorbell of tests/hello's makes
+ * one, nor a round trip of tests/ping's, which carries no capability. */
 static int64_t cap_enter(struct cell* c, uint32_t object, uint32_t rights) {
     int64_t h = cap_alloc(&c->caps, object, rights);
     if (h > 0) {

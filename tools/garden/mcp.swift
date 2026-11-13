@@ -134,7 +134,7 @@ let instanceProperty = prop("string", "the instance, \"garden\" by default; anot
 let tools: [Tool] = [
     Tool(name: "garden_boot",
          description: "Boot an instance of Garden through vzrun and wait for its gateway's first pong. images are the cells, "
-             + "by index from 0, as paths relative to the repository (_build/apps/<name>.bin, built by make); gateway is "
+             + "by index from 0, as paths relative to the repository (_build/apps/<name>.bin or _build/tests/<name>.bin, built by make); gateway is "
              + "the index of the cell that serves this port, compositor the index of the one that holds the Display. The "
              + "desktop: images [\"_build/apps/compositor.bin\",\"_build/apps/gateway.bin\"], compositor 0, gateway 1; garden "
              + "adds init, _build/apps/init.bin, as the last cell, which holds every root capability and wires the roles. The VM "
@@ -160,8 +160,10 @@ let tools: [Tool] = [
          properties: [:], required: [], readOnly: false),
     Tool(name: "garden_apps",
          description: "The apps in the repository, one line each: the source (a program of the source tree src/ in the app "
-             + "language, apps.<name>.main, whose file is src/apps/<name>.g; apps/<name>.c in C), what its header says it is, "
-             + "and its image under _build/apps with its size when it is built. An app whose "
+             + "language, apps.<name>.main or tests.<name>.main, whose file is src/apps/<name>.g or src/tests/<name>.g; "
+             + "apps/<name>.c or tests/<name>.c in C), what its header says it is, and its image under _build/apps or "
+             + "_build/tests with its size when it is built. Under apps are the cells the system runs and the apps people use, "
+             + "under tests the tests, benchmarks and demos. An app whose "
              + "line calls it a client of the compositor has a GUI: garden_load it with client true. Read this before writing "
              + "an app: the one asked for may exist.",
          properties: [:], required: [], readOnly: true),
@@ -180,14 +182,16 @@ let tools: [Tool] = [
     Tool(name: "garden_build",
          description: "Build one app and nothing else: tools/build-app.sh, which writes _build/apps/<name>.bin from "
              + "apps/<name>.c, or <name>.g.bin from the program apps.<name>.main in the app language, which is the function "
-             + "main of src/apps/<name>.g and what it reaches in src/, with the whole build's flags and link, in a tenth "
+             + "main of src/apps/<name>.g and what it reaches in src/, and a test's under _build/tests from tests/<name>.c "
+             + "or tests.<name>.main the same way, with the whole build's flags and link, in a tenth "
              + "to a third of a second, touching no instance, nor sv, the initramfs, vzrun or garden: safe while instances "
              + "run and beside other builds of an app, of this one too. The result text names the image; a build that failed is an error result "
-             + "with the compiler's and the linker's lines. Then garden_load the image, which is read from _build/apps on "
+             + "with the compiler's and the linker's lines. Then garden_load the image, which is read from _build on "
              + "the Mac: no reboot. It builds nothing but the image: not the compiler, not the cell runtime. When the "
              + "Makefile or a source under cell/, lib/ or lang/ changed since the whole build, make, it refuses and says "
              + "to run make, which is for work on Garden itself and builds every image.",
-         properties: ["app": prop("string", "apps/<name>.c, a C source relative to the repository, or apps.<name>.main, a program of src/")],
+         properties: ["app": prop("string", "apps/<name>.c or tests/<name>.c, a C source relative to the repository, or "
+                                  + "apps.<name>.main or tests.<name>.main, a program of src/")],
          required: ["app"], readOnly: false),
     Tool(name: "garden_load",
          description: "Start a cell from an image without a reboot: a garden_push of the image into the instance's image cache and a "
@@ -376,8 +380,9 @@ struct ToolResult {
 
 // tools/build-app.sh <app>, the one-app build (AGENTS.md section 4), run as
 // a child in the repository with its stdout and stderr on one pipe, in
-// order. An app is its C source, apps/<name>.c, or a program of the source
-// tree, apps.<name>.main: the script's words, and it is the script that
+// order. An app is its C source, apps/<name>.c or tests/<name>.c, or a
+// program of the source tree, apps.<name>.main or tests.<name>.main: the
+// script's words, and it is the script that
 // says what is neither. It prints the path of the image it wrote and, when
 // it wrote none, why: what it has to say itself, or the compilers' and the
 // linker's lines. A build that failed is a Failure whose message is those
@@ -478,11 +483,11 @@ func instanceJSON(_ i: InstanceInfo) -> [String: Any] {
 // ---- The apps ----------------------------------------------------------------
 
 // An app in the repository: apps/<name>.c, or the program apps.<name>.main
-// of the source tree, whose namespace is the file src/apps/<name>.g; what
-// the comment at its top says it is (the first sentence, the
-// "apps/<name>.c:" or "apps.<name>:" opener dropped), which in a
-// namespace's file is the namespace's comment; and its image,
-// _build/apps/<name>.bin or <name>.g.bin.
+// of the source tree, whose namespace is the file src/apps/<name>.g, and a
+// test the same under tests; what the comment at its top says it is (the
+// first sentence, the "apps/<name>.c:" or "tests.<name>:" opener dropped),
+// which in a namespace's file is the namespace's comment; and its image,
+// _build/apps/<name>.bin or <name>.g.bin, or the same under _build/tests.
 struct AppInfo {
     let source: String
     let image: String
@@ -533,7 +538,7 @@ func appDescription(text: String) -> String {
             line = String(line.dropFirst(opener.count)).trimmingCharacters(in: .whitespaces)
             break
         }
-        if let colon = line.range(of: ": "), line.hasPrefix("apps/") || line.hasPrefix("apps."), words.isEmpty {
+        if let colon = line.range(of: ": "), ["apps/", "apps.", "tests/", "tests."].contains(where: line.hasPrefix), words.isEmpty {
             line = String(line[colon.upperBound...])
         }
         words += (words.isEmpty ? "" : " ") + line
@@ -544,23 +549,26 @@ func appDescription(text: String) -> String {
     return String(words.prefix(240))
 }
 
+// The apps first, then the tests.
 func apps() -> [AppInfo] {
-    let dir = repo + "/apps"
-    let names = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).sorted()
     var list: [AppInfo] = []
     func size(_ image: String) -> Int? {
         (try? FileManager.default.attributesOfItem(atPath: repo + "/" + image))?[.size] as? Int
     }
-    for n in names where n.hasSuffix(".c") {
-        let image = "_build/apps/" + String(n.dropLast(2)) + ".bin"
-        list.append(AppInfo(source: "apps/" + n, image: image, bytes: size(image), description: appDescription(dir + "/" + n)))
-    }
-    let tree = repo + "/src/apps"
-    for file in ((try? FileManager.default.contentsOfDirectory(atPath: tree)) ?? []).sorted() where file.hasSuffix(".g") {
-        if !hasMain(tree + "/" + file) { continue }
-        let n = String(file.dropLast(2))
-        let image = "_build/apps/" + n + ".g.bin"
-        list.append(AppInfo(source: "apps.\(n).main", image: image, bytes: size(image), description: appDescription(text: namespaceComment(tree + "/" + file))))
+    for top in ["apps", "tests"] {
+        let dir = repo + "/" + top
+        for n in ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).sorted() where n.hasSuffix(".c") {
+            let image = "_build/\(top)/" + String(n.dropLast(2)) + ".bin"
+            list.append(AppInfo(source: top + "/" + n, image: image, bytes: size(image), description: appDescription(dir + "/" + n)))
+        }
+        let tree = repo + "/src/" + top
+        for file in ((try? FileManager.default.contentsOfDirectory(atPath: tree)) ?? []).sorted() where file.hasSuffix(".g") {
+            if !hasMain(tree + "/" + file) { continue }
+            let n = String(file.dropLast(2))
+            let image = "_build/\(top)/" + n + ".g.bin"
+            list.append(AppInfo(source: "\(top).\(n).main", image: image, bytes: size(image),
+                                description: appDescription(text: namespaceComment(tree + "/" + file))))
+        }
     }
     return list
 }
@@ -643,7 +651,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let us = try input(c, events: events)
         return ToolResult(lines: ["\(events.count) records taken in \(us) us"], structured: ["records": events.count, "us": Int(us)])
     case "garden_build":
-        guard let app = try a.string("app") else { throw RPCError(-32602, "app: apps/<name>.c or apps.<name>.main") }
+        guard let app = try a.string("app") else { throw RPCError(-32602, "app: apps/<name>.c, tests/<name>.c, apps.<name>.main or tests.<name>.main") }
         let r = try build(app: app)
         return ToolResult(lines: r.lines + [r.line], structured: ["image": r.image, "bytes": r.bytes, "ms": Int(r.ms)])
     case "garden_load":
@@ -865,13 +873,13 @@ let instructions = "Garden is an operating system in which every app is a hardwa
     + "heading for the definitions that follow, and "
     + "the namespace's, which says what the app is, is the one at the top of the file), and a name found in "
     + "its own namespace, then the enclosing ones, else written qualified, apps.other.name (docs/lang.md 2; "
-    + "src/apps/clicker.g is a compositor client to start from). Its program is apps.<name>.main. Read the source by "
+    + "src/tests/clicker.g is a compositor client to start from). Its program is apps.<name>.main. Read the source by "
     + "name, in place of whole files (docs/lang.md 2, \"Reading\"): _build/lang list src apps.<name> prints a namespace a "
     + "line a definition, its signature and the first sentence of its comment, _build/lang show src apps.<name>.<definition> "
     + "a definition and the comment and signature of everything it refers to, and _build/lang find src <name> the "
     + "definitions of that name and the places that refer to each. Then garden_build that program ("
     + "tools/build-app.sh for that one image, a tenth to a third of a second, safe while instances run and beside "
-    + "other builds of an app; the whole build, make, is for a change to Garden itself, outside src/ and apps/, and never for "
+    + "other builds of an app; the whole build, make, is for a change to Garden itself, outside src/, apps/ and tests/, and never for "
     + "one app), garden_load its image, _build/apps/<name>.g.bin, as a client, drive it with garden_input, read what "
     + "is on screen with garden_tree, which says what is there and where and is the first thing to read; look at it with "
     + "garden_screenshot only when how it looks is the question, and take garden_pixels, a small rectangle as text, only for "
@@ -886,10 +894,10 @@ let instructions = "Garden is an operating system in which every app is a hardwa
     + "keeps. A "
     + "cell's end arrives as a log notification. Paths are relative to the repository. Instances share the store image: one at "
     + "a time, unless booted incognito, on a clone of it that the instance throws away, as a test should be. "
-    + "Which test apps stay: apps/inputbench stays until a key, with 12 rects of 40x40 at (37i, 53i) that toggle to ff40c080 on a "
-    + "click (1,000 rects after Enter, key 28), and apps/list stays through 25 wheel steps; apps/clicker and apps/typer exit four "
-    + "seconds after their first frame, apps/rects, apps/slide, apps/board and apps/framebuffer after their own scripts, and "
-    + "apps/hello is a benchmark that runs thirty seconds without drawing. To drive a short-lived app, load it, send the input "
+    + "Which test apps stay: tests/inputbench stays until a key, with 12 rects of 40x40 at (37i, 53i) that toggle to ff40c080 on a "
+    + "click (1,000 rects after Enter, key 28), and tests/list stays through 25 wheel steps; tests/clicker and tests/typer exit four "
+    + "seconds after their first frame, tests/rects, tests/slide, tests/board and tests/framebuffer after their own scripts, and "
+    + "tests/hello is a benchmark that runs thirty seconds without drawing. To drive a short-lived app, load it, send the input "
     + "and read the tree in one turn, as parallel tool calls; the server runs them in order."
 
 func dispatch(_ method: String, _ params: [String: Any]) throws -> [String: Any] {

@@ -301,18 +301,18 @@ sequenceDiagram
 
 ## 4) Acceptance
 
-1. `./run.sh compositor=0 display=1 _build/apps/framebuffer.bin`: the
+1. `./run.sh compositor=0 display=1 _build/tests/framebuffer.bin`: the
    window shows the discs, the cell's frame interval is the screen's
    period (8,333 µs on a 120 Hz screen), and `vzrun`'s last line counts
    as many presents as the cell's frames, at that rate.
 2. `sv`'s boot lines name the input port; moving
    the mouse, clicking, scrolling and typing over the window do in
-   `apps/clicker`, `apps/typer` and `apps/list` what their scripts do.
+   `tests/clicker`, `tests/typer` and `tests/list` what their scripts do.
 3. The kernel's image is smaller than M5 step 1's by what USB cost, and
    `Run /init` is earlier; the numbers in docs/measurements/.
 4. Every headless run is as it was: the memory display, the scripts,
    the hashes.
-5. The frames of `apps/slide` on the device hash as on the memory
+5. The frames of `tests/slide` on the device hash as on the memory
    display, which they did not in M4 step 2 either when the mode
    differed; with `display=1280x800` and a 60 Hz screen they do.
 
@@ -438,7 +438,7 @@ The design and the numbers are in docs/m7.md section 2.
   made of a `CAMetalLayer` that is in no window, injected into the
   server and configured by the client, four frames of a moving gradient
   drawn and presented, and a row of a fifth read back and compared with
-  the shader's arithmetic. Its trace is where `apps/gpugradient`'s
+  the shader's arithmetic. Its trace is where `tests/gpugradient`'s
   bytes are from.
 - **The streams' servers.** A wire server per open stream of the ring
   (section 7), over one native instance that is made when the first

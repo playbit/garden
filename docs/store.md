@@ -618,7 +618,7 @@ prefix on and no other's.
 | 4 | 32 | base | the base's text hash, zero for none |
 | 36 | 32 | ours | the text hash of the side the session holds, zero for none |
 | 68 | 32 | theirs | the other side's text hash, zero for none |
-| 100 | name | | the full name: `apps.clicker.put`, or a namespace's, `apps.clicker` |
+| 100 | name | | the full name: `tests.clicker.put`, or a namespace's, `tests.clicker` |
 
 A comment's text hash is SHA-256 of its lines as the namespace object
 holds them, and zero means no comment. A rebound definition's three

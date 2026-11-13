@@ -33,8 +33,8 @@ cell of its image with a first message.
 - **`sv`:** the counts, the queue's completion rule, the takers and their
   credits, the move of a capability, the Cell object, `SPAWN`, the cascade
   of closes and stops.
-- **The C runtime and the generated runtime** (section 9); `apps/ping`,
-  `apps/pong`, `apps/channel`, `apps/readonly` and `apps/spawn` as its
+- **The C runtime and the generated runtime** (section 9); `tests/ping`,
+  `tests/pong`, `tests/channel`, `tests/readonly` and `tests/spawn` as its
   tests (section 11).
 - **The scene ring's tail** is in the compositor's frame message (section
   5), so that no Memory object has two writers.
@@ -125,7 +125,7 @@ capability (`CAP_CLONE`) or at creation, so a close is final.
   event (endpoint = the handle its last pull named, size 8, the payload
   0) and its credits are cleared. A standing cell gets no event: it never
   asked for a message, and its `WAIT` goes on waiting for whatever else
-  it holds, which is what the compositor and `apps/wait` do. This is
+  it holds, which is what the compositor and `tests/wait` do. This is
   lang.md 4's drain-then-None.
 - **Closed for senders:** no capability with RECV on E exists. `MSG_SEND`
   on F returns `SYS_E_CLOSED`, and the messages queued at E at that moment
@@ -150,11 +150,11 @@ capability (`CAP_CLONE`) or at creation, so a close is final.
   `sv` asserts a count is nonzero before every decrement.
 - **What this means for the cells that run.** Two cells on the boot
   Channel: when one exits, the other's sends return `SYS_E_CLOSED`, and
-  its queued messages still arrive; `apps/pong` reads `apps/ping`'s last
+  its queued messages still arrive; `tests/pong` reads `tests/ping`'s last
   message after `ping` has exited. A client of the compositor that exits
   closes the compositor's end of its Channel: the compositor hears GONE
   and a late frame message to it is refused with `SYS_E_CLOSED`.
-  `apps/wait` beside `apps/hello` holds the boot Channel's endpoint 1, is
+  `tests/wait` beside `tests/hello` holds the boot Channel's endpoint 1, is
   standing, and waits; `hello` exits, nothing pends, and `sv` reports the
   deadlock.
 
@@ -436,9 +436,9 @@ flowchart LR
   fills more than its ring between two frames sees `SYS_E_FULL` from
   `cell_node_put` and presents and waits, which is what the protocol says
   a full ring is. cell/scene.c keeps the tail from the last frame;
-  `apps.clicker` reads it from its `Frame` record; `apps/compositor.c`
+  `tests.clicker` reads it from its `Frame` record; `apps/compositor.c`
   maps the ring READ and writes its `tail` into the frame message;
-  `apps/badring` sends a READ clone and corrupts its own header (decision
+  `tests/badring` sends a READ clone and corrupts its own header (decision
   7).
 - **The event and the message.** `struct sys_event` carries `uint32_t
   ncaps` and `uint64_t caps[SYS_MSG_CAPS]`, the handles the receiver now
@@ -491,7 +491,7 @@ sequenceDiagram
   the default store found by the image's name with no fork, which is how
   a second cell of one image gets them (sv/space.c `boot_space`
   derives the id from the path and gives each cell a handle; two
-  `apps/counter` in one boot share one heap,
+  `tests/counter` in one boot share one heap,
   docs/measurements/m6-step-3-cells-at-run-time.md). The spawned cell is
   not a client of the compositor. What a spawned entry may touch in the
   shared heap is the language's business (A8; a program of the language
@@ -518,7 +518,7 @@ sequenceDiagram
   cell has ended: what the cell made is charged to its spawner's share
   (docs/m6.md decision 5) until its own thread has ended it, a moment
   later, so a spawner that needs the room at once waits for the close
-  of a Channel the cell held, as `apps/hog` does; a cell that cell
+  of a Channel the cell held, as `tests/hog` does; a cell that cell
   spawned is stopped where it ends and ends a moment after it, each on
   its own thread. A cell asleep in `WAIT`
   is made runnable by the stop before it is woken, so that the deadlock
@@ -532,7 +532,7 @@ sequenceDiagram
   any other.
 - **The name** of a spawned cell, in `sv`'s lines, in `EXITED` and in the
   inspector, is its parent's name, `#` and the entry index:
-  `/garden/_build/apps/spawn.bin#1`. Its heap and store are its image's,
+  `/garden/_build/tests/spawn.bin#1`. Its heap and store are its image's,
   named by the path alone.
 - **The limit.** Live cells are bounded by the machine's memory, which
   `sv` asks at each start, and by `cells=<n>` (docs/m6.md 5, "How
@@ -540,7 +540,7 @@ sequenceDiagram
   Cell objects a started cell and the cells spawned under it hold at
   once by their one share of the table, `SYS_OBJECTS_SHARE` 128: a Cell object is freed when its capability is
   dropped (docs/m6.md decision 5), so a program that spawns a worker per
-  request and drops each handle spawns without end (apps/churn spawns
+  request and drops each handle spawns without end (tests/churn spawns
   150). Everything a spawn makes is
   counted before the slot is taken, and `SYS_E_FULL` is the answer when
   any of it is missing: the Cell object, charged to the spawner's share, which
@@ -707,9 +707,9 @@ flowchart TB
 ## 10) Measurements
 
 AGENTS.md 2.5: the ring's event path and `deliver` are under every
-cell. Before, three boots each: `./run.sh _build/apps/ping.bin
-_build/apps/pong.bin` (ns per round trip, exits per cell) and `./run.sh
-_build/apps/hello.bin` (sync and batched), with the machine, kernel,
+cell. Before, three boots each: `./run.sh _build/tests/ping.bin
+_build/tests/pong.bin` (ns per round trip, exits per cell) and `./run.sh
+_build/tests/hello.bin` (sync and batched), with the machine, kernel,
 host page size and that the host is nested under
 Virtualization.framework. After, in
 docs/measurements/lang-b2-mailbox.md:
@@ -719,12 +719,12 @@ docs/measurements/lang-b2-mailbox.md:
 | ping and pong, standing | the 1,000 round trips, both cells standing on the boot Channel |
 | ping and pong, counted | the same with `cell_msg_recv(ep, 1)` pushed before each `cell_wait` in both: the pull costs no exit, which the exit counts show |
 | hello | sync and batched, three boots, against the before numbers: `deliver`'s scan at every doorbell is the path |
-| the clicker | `./run.sh compositor=0 input=apps/clicker.input frames=250 _build/apps/compositor.bin _build/apps/clicker.g.bin`, the transcript word for word and frame 200's hash against the C clicker on the same image |
-| `apps/spawn` | the time from `SPAWN` to the spawned cell's first line, for the record |
+| the clicker | `./run.sh compositor=0 input=tests/clicker.input frames=250 _build/apps/compositor.bin _build/tests/clicker.g.bin`, the transcript word for word and frame 200's hash against the C clicker on the same image |
+| `tests/spawn` | the time from `SPAWN` to the spawned cell's first line, for the record |
 
 ## 11) Acceptance
 
-1. **`apps/channel`** in one cell: a Channel of depth 1 with a RECV-only
+1. **`tests/channel`** in one cell: a Channel of depth 1 with a RECV-only
    and a SEND-only endpoint from `CHANNEL_CREATE`; a send that completes
    at once and one that is pending, with its seq; the TAKEN event after
    the pull; `CAP_CLONE` with narrowed rights, and the WRITE refusal; a
@@ -744,30 +744,30 @@ docs/measurements/lang-b2-mailbox.md:
    does it behind a refused send or a refused pull
    pushed ahead of an exit that is no doorbell, a load from the doorbell
    page, which serves no slot; the knock on the boot Channel when it has
-   one, waking `apps/wait`.
-2. **`apps/ping` and `apps/pong`** on the mailbox API: the pattern through
+   one, waking `tests/wait`.
+2. **`tests/ping` and `tests/pong`** on the mailbox API: the pattern through
    a READ clone, 1,000 round trips standing, 1,000 with the send and the
    `WAIT` in one doorbell and 1,000 counted, each printed; `pong` reads
    `ping`'s last message after `ping` exited.
-3. **`apps/readonly`** gets its READ-only handle from `CAP_CLONE`, writes
+3. **`tests/readonly`** gets its READ-only handle from `CAP_CLONE`, writes
    through it, and the run ends with the fault record.
-4. **`apps/spawn`** (C): entry 0 creates a Channel with a RECV-only
+4. **`tests/spawn`** (C): entry 0 creates a Channel with a RECV-only
    endpoint for itself and a SEND-only one, spawns two cells of entry 1
    with a clone of the SEND end each, and prints the two identical lines
    they send back, in either order; then spawns an entry 2 that only
    waits, drops its Cell handle, and the console shows `sv` stopping it
    and the parent's line after. With `gateway=`, `EXITED` names
    `spawn.bin#2`.
-5. **`apps/wait`** still reports its deadlock, alone and beside
-   `apps/hello`.
+5. **`tests/wait`** still reports its deadlock, alone and beside
+   `tests/hello`.
 6. **Everything else unchanged:** the compositor with its clients, the
-   gateway with `garden`, `apps/kvsync` through `garden link`, the fault
-   tests, the scripted frames' hashes, `apps.clicker`'s transcript and
+   gateway with `garden`, `tests/kvsync` through `garden link`, the fault
+   tests, the scripted frames' hashes, `tests.clicker`'s transcript and
    hashes against the C clicker's.
 7. **The numbers** of section 10 in docs/measurements/.
 8. **`make`** green with `-Werror`, the lang tests and the store's
-   model tests passing; `AGENTS.md` 4 lists `apps/spawn` and
-   `apps/channel`.
+   model tests passing; `AGENTS.md` 4 lists `tests/spawn` and
+   `tests/channel`.
 
 ## 12) Order of work
 
@@ -784,12 +784,12 @@ The steps it was built in.
 4. **`cell/hcall.c`, `cell/cell.h`, `cell/scene.c`, `cell/scene.h`** and
    every app for the signatures and `caps[0]`; the ring's tail into the
    frame message; `apps/compositor.c` on a READ ring.
-5. **`lang/crt.c`, `lang/cmsg.c`, `apps.clicker`:** the layout, the
+5. **`lang/crt.c`, `lang/cmsg.c`, `tests.clicker`:** the layout, the
    clone in `sendraw`, the tail from the frame; the clicker against the
    C clicker.
-6. **The apps:** `apps/ping`, `apps/pong`, `apps/channel`,
-   `apps/readonly`, `apps/spawn`; `apps/kv`, `apps/board`, `apps/space`
-   on `CAP_CLONE`; `apps/wait` checked.
+6. **The apps:** `tests/ping`, `tests/pong`, `tests/channel`,
+   `tests/readonly`, `tests/spawn`; `tests/kv`, `tests/board`, `tests/space`
+   on `CAP_CLONE`; `tests/wait` checked.
 7. **The docs:** docs/measurements/lang-b2-mailbox.md; lang.md 2, 4 and
    8; lang_plan.md B2's "Done"; docs/m4.md 3's ring paragraph pointing
    here; AGENTS.md 4.

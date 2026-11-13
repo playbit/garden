@@ -12,7 +12,7 @@
  * it is on screen every client whose present it holds gets a frame
  * message. Step 4: groups and rects; images, text and motion are
  * refused until steps 5 to 7.
- *   ./run.sh compositor=0 frames=2 _build/apps/compositor.bin _build/apps/rects.bin */
+ *   ./run.sh compositor=0 frames=2 _build/apps/compositor.bin _build/tests/rects.bin */
 #include "cell/cell.h"
 #include "lib/sha256.h"
 

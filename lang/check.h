@@ -313,7 +313,7 @@ void names_build(struct checker* ck);
 uint32_t names_lookup(struct checker* ck, uint32_t tok);
 /* The definition named s in exactly the namespace ns; 0 for none. */
 uint32_t names_find(struct checker* ck, uint32_t ns, const char* s, uint32_t len);
-/* The definition with the full name s, "apps.hello.main"; 0 for none. */
+/* The definition with the full name s, "tests.hello.main"; 0 for none. */
 uint32_t names_full(struct checker* ck, const char* s);
 /* A definition's full name, for the compiler's own messages. */
 const char* def_str(const struct checker* ck, uint32_t d, char* buf);

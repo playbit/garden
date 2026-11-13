@@ -121,12 +121,12 @@ flowchart TB
 ## 2) The language: namespaces and files
 
 - **A namespace** is a path of names, written with dots:
-  `apps.clicker`, `scene`. A definition's **full name** is its namespace
-  and its name: `apps.clicker.main`. The text of a definition does not
+  `tests.clicker`, `scene`. A definition's **full name** is its namespace
+  and its name: `tests.clicker.main`. The text of a definition does not
   say which namespace it is in; where it is stored says so.
 - **A file is a namespace.** The tree's root is `src/` in the
-  repository. The file `src/apps/clicker.g` holds every definition of
-  the namespace `apps.clicker`, and the directory `src/apps/clicker/`
+  repository. The file `src/tests/clicker.g` holds every definition of
+  the namespace `tests.clicker`, and the directory `src/tests/clicker/`
   the namespaces under it, each a file of its own:
   `src/scene.g`, `src/scene/font.g`. A namespace has a file, a directory
   or both. The root namespace has no name for a file to carry: its
@@ -175,14 +175,14 @@ flowchart TB
 - **Two renderings.** The **short form** is what a person and a model
   read and what a file holds: every reference in the shortest form that
   resolves to its definition. The **full form** writes every reference
-  to a definition as `@` and its full name, `@apps.clicker.put`, and is
+  to a definition as `@` and its full name, `@tests.clicker.put`, and is
   what the graph stores and hashes, so that what a stored definition
   means does not depend on what else exists: the `@` tells a definition
   from a field of a local that has its namespace's name, and a root
   definition from a builtin of its name (docs/lang.md 2).
 - **`@` is the language's** (docs/lang.md 2, "A full name is the
   language's", states what is built). A
-  reference written `@apps.clicker.put` names the definition of that
+  reference written `@tests.clicker.put` names the definition of that
   full name from anywhere: no local hides it and no nearer definition
   takes its place. After the `@` the words are namespaces from the
   root until one is a definition of the namespace reached, and what
@@ -211,7 +211,7 @@ flowchart TB
   `src/` whole (section 7), and the compiler's tests stay single files.
 - **A program** is a function used as a root, named by its full name,
   and everything that function reaches: `lang build src
-  apps.hello.main`. The compiler stays whole-program (docs/lang.md 1);
+  tests.hello.main`. The compiler stays whole-program (docs/lang.md 1);
   the whole is what the root reaches in the tree.
 - `raw` stays refused outside the runtime (docs/lang.md 2, "Raw code");
   the runtime becomes a namespace when lang_plan.md A9 writes it.
@@ -300,7 +300,7 @@ flowchart LR
   K --> P["parent commit"]
   K --> N["namespace: the root<br/>its comment, its entries in their order"]
   N --> N2["namespace: apps"]
-  N2 --> N3["namespace: apps.clicker"]
+  N2 --> N3["namespace: tests.clicker"]
   N3 --> D["definition: main<br/>the full form"]
   N --> D2["definition: print"]
   W["session, in root 1 of the store<br/>base commit, working root"] -.-> N
@@ -586,7 +586,7 @@ does to the gateway today.
   every namespace's file, removes a `.g` file and a directory left
   empty that the tree has no namespace for, and takes a session too,
   recording the session's base. A namespace that holds nothing and has
-  namespaces under it is a directory and no file, as `src/apps/` is,
+  namespaces under it is a directory and no file, as `src/tests/` is,
   and a directory that holds no namespace's file is no namespace, so
   that an export and the directory it came from list the same files.
   On the Mac the import is a write of a session, `lang graph <store>
@@ -1052,7 +1052,7 @@ step:
 8. The cache after 100 edits and a collection holds the images the pins
    reach and no other.
 9. A root that names another `sv` boots under that `sv`.
-10. The numbers of AGENTS.md 2.5, in docs/measurements/: `apps/hello`
+10. The numbers of AGENTS.md 2.5, in docs/measurements/: `tests/hello`
     before and after init; a start by hash on a hit against
     `CELL_START` today; a build through the port; a restart; the import
     of the tree; a collection; a commit with the app index against one

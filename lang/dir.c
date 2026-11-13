@@ -1,7 +1,7 @@
 /* lang/dir.c: a unit read from the file system (docs/lang.md 2,
  * "Namespaces and files"). A source tree is a directory in which a file is
- * a namespace: src/apps/clicker.g holds every definition of the namespace
- * apps.clicker, and a directory holds the namespaces under the one it is
+ * a namespace: src/tests/clicker.g holds every definition of the namespace
+ * tests.clicker, and a directory holds the namespaces under the one it is
  * named for, so that a namespace has a file, a directory or both. The root
  * namespace has no name for a file to carry: its definitions are in
  * prelude.g of the tree's own directory, the one special case.

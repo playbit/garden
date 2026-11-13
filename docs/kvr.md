@@ -11,7 +11,7 @@ only with a message saying so). Section 10 lists the decisions.
 
 ## Goal
 
-Without a replicator, sync is a program's own business: apps/kvsync
+Without a replicator, sync is a program's own business: tests/kvsync
 carries the loop, and a Garden syncs a store only while that program runs
 and only if it was written to. K4 makes sync a property of a Garden. One
 system cell, the **replicator**, holds the peer Channel and keeps every
@@ -109,7 +109,7 @@ flowchart LR
   lock, so that one call is one consistent revision of the range. The
   windows are read-only whatever the capability's rights, READ suffices,
   and a store through one is a data abort: the fault record of
-  apps/readonly, not the opening of the window. Each block's window maps
+  tests/readonly, not the opening of the window. Each block's window maps
   the block's unit in the pool while nothing can write it, else its
   shadow, the committed content, which is never written and never dirty
   (docs/snapshots.md 2); the drive is read once for a block no one has
@@ -271,7 +271,7 @@ normal mode stays as it is, one transaction, for stores no cell holds.
   SYNC; answers ACK; and then hands the event to the program as it is, a
   message on `cell_sync_endpoint()` with the batch's words, so that a
   program showing its store may refresh. A program that passes over
-  endpoints it does not know, as apps/kvsync's loop does, loses nothing.
+  endpoints it does not know, as tests/kvsync's loop does, loses nothing.
 - **A writer open.** When the program holds the store's writer, the merge
   cannot begin (`KV_E_BUSY`); the runtime keeps the APPLY's two words as
   the one pending batch, releases the event, and applies at the next
@@ -303,7 +303,7 @@ normal mode stays as it is, one transaction, for stores no cell holds.
 
 ## 7) Programs
 
-- **`apps/revision`** and **`apps/revreader`**, two cells: the writer
+- **`tests/revision`** and **`tests/revreader`**, two cells: the writer
   sends its default store's id over the boot Channel, then writes a
   record and commits, ten times, waiting for the reader's word between;
   the reader opens the space by id, maps it as a snapshot, reads the
@@ -315,7 +315,7 @@ normal mode stays as it is, one transaction, for stores no cell holds.
   of a normal pull; an empty puller in collect mode gets every leaf and
   the key.
 - **`apps/replicator`**: section 3.
-- **`apps/journal`**: writes one entry, `<identity>-<boot>`, into its
+- **`tests/journal`**: writes one entry, `<identity>-<boot>`, into its
   default store's tree, making it one if it is none, commits heap and
   store, and prints every entry in key order. Without a sync Channel it
   exits; with one it stays, printing the entries again at every sync
@@ -324,20 +324,20 @@ normal mode stays as it is, one transaction, for stores no cell holds.
 
 ## 8) Acceptance
 
-1. `./run.sh _build/apps/revision.bin _build/apps/revreader.bin`: ten
+1. `./run.sh _build/tests/revision.bin _build/tests/revreader.bin`: ten
    committed records read through snapshots, ten `REVISION` events, no
    torn read, a fault record at the end.
 2. `_build/kvtstest` passes with the collect mode's checks.
 3. Two Gardens, `garden boot -n a gateway=0 replicator=1
    _build/apps/gateway.bin _build/apps/replicator.bin
-   _build/apps/journal.bin`, the same as `b`, `garden link a b`: both
+   _build/tests/journal.bin`, the same as `b`, `garden link a b`: both
    journals exit at once, each with its own entry; the replicators sync
    the two stores while no journal runs; `garden load` of the journal on
    each prints both entries. The direct path.
 4. The same with journals that stay: each journal prints the other's
    entry on a sync notice without exiting, and a journal loaded on `a`
    while `b`'s runs converges the same. The owner path, both ways.
-5. `apps/kvsync` with `peer=`, and every app of K1 to K3, unchanged; the
+5. `tests/kvsync` with `peer=`, and every app of K1 to K3, unchanged; the
    gateway and `garden` as before.
 6. docs/measurements/ has: a snapshot mapping of 1 and 32 blocks; the
    time from a commit to the holder's `REVISION`; a direct pull and an
@@ -353,8 +353,8 @@ normal mode stays as it is, one transaction, for stores no cell holds.
 The steps it was built in, which docs/measurements/ and the code name
 by number.
 
-1. `sv`: the snapshot mapping and `REVISION`; `apps/revision` and
-   `apps/revreader`. Observable: acceptance 1. `REVISION` is queued per
+1. `sv`: the snapshot mapping and `REVISION`; `tests/revision` and
+   `tests/revreader`. Observable: acceptance 1. `REVISION` is queued per
    cell with one entry per handle, the newest generation, and delivered
    after FRAME and before the hand. The runtime's
    `cell_kv_open_snapshot` maps block 0, then the rest, and compares the
@@ -371,7 +371,7 @@ by number.
    embedder feeds whole frames, one per call, and bytes past a frame that
    paused are `KVTS_E_STATE`.
 3. `apps/replicator`, `replicator=`, the boot messages, the rounds, the
-   direct path, the exclusion rule and `SYS_E_BUSY`; `apps/journal`;
+   direct path, the exclusion rule and `SYS_E_BUSY`; `tests/journal`;
    `run.sh` and `garden boot`. Observable: acceptance 3. The replicator
    hears EXITED for every other cell, as the gateway does, and scans the
    spaces again then: a held store is pulled at the next round after its
@@ -404,10 +404,10 @@ by number.
    capability, so that a store that becomes a tree under a running
    program is heard.
 5. The measurements, AGENTS.md, docs/concurrency.md 5.1 and 9.
-   Observable: acceptance 5 and 6. `apps/kvrbench` writes 1,000 entries
+   Observable: acceptance 5 and 6. `tests/kvrbench` writes 1,000 entries
    on an odd boot and 10 on an even one, exits on the first two boots and
    stays after, so that four links give the direct and the owner path at
-   both distances; `apps/revision` and `apps/revreader` give the
+   both distances; `tests/revision` and `tests/revreader` give the
    snapshot's and the REVISION's cost;
    docs/measurements/k4-step-5-numbers.md has them. A space is looked at
    only once its watch is in place, so that a commit between the

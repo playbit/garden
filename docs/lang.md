@@ -12,11 +12,11 @@ coroutines and channels inside a cell, with their single-owner handles
 and the stacks each coroutine owns, the boot channel with the forms over
 bytes, named constants and the zero defaults of a named construction,
 channels, capabilities and `spawn` across cells, and persistent roots of
-fixed-size types exist: `apps.hello`, `apps.tree`, `apps.memory`,
-`apps.clicker`, `apps.ping`, `apps.readonly`, `apps.counter` and
-`apps.uncommitted` run beside their C twins, `apps.fetch` and
-`apps.pingpong` are coroutines in one cell, `apps.actors` and `apps.ask`
-with `apps.answer` are cells that talk, and `apps.settings` keeps roots
+fixed-size types exist: `tests.hello`, `tests.tree`, `tests.memory`,
+`tests.clicker`, `tests.ping`, `tests.readonly`, `tests.counter` and
+`tests.uncommitted` run beside their C twins, `tests.fetch` and
+`tests.pingpong` are coroutines in one cell, `tests.actors` and `tests.ask`
+with `tests.answer` are cells that talk, and `tests.settings` keeps roots
 of a namespace under its own. docs/project.md section 7 makes it the app
 language: new apps are written in it, and the C apps stay beside their
 twins until it is stable. This file states the language; the
@@ -57,7 +57,7 @@ statement boundaries with two-space indentation.
   go await spawn select default raw asm at align section`. A keyword where a
   name could stand is reported as one (`expected a name, got the keyword
   "at"`), so that the reader knows the word is taken.
-- `@` directly before a word begins a full name, `@apps.clicker.put`
+- `@` directly before a word begins a full name, `@tests.clicker.put`
   ("Namespaces and files", "A full name is the language's"), and stands
   nowhere else:
   `@ x` and `@1` are `E002 Lexical`.
@@ -176,13 +176,13 @@ parameter that receives a block is declared with a parenthesized `fn` type:
 ### Namespaces and files
 
 A definition lives in a namespace, a path of lower words written with
-dots: `apps.clicker`, `scene`. Its **full name** is the namespace and its
-name, `apps.clicker.main`. The text of a definition does not say which
+dots: `tests.clicker`, `scene`. Its **full name** is the namespace and its
+name, `tests.clicker.main`. The text of a definition does not say which
 namespace it is in; where it is stored says so.
 
 - **A file is a namespace.** The tree's root is `src/`. The file
-  `src/apps/clicker.g` holds every definition of the namespace
-  `apps.clicker`, and a directory `src/apps/clicker/` would hold the
+  `src/tests/clicker.g` holds every definition of the namespace
+  `tests.clicker`, and a directory `src/tests/clicker/` would hold the
   namespaces under it, each a file of its own: a namespace has a file, a
   directory or both. The root namespace has no name for a file to
   carry: its definitions are in `src/prelude.g`, the one special case,
@@ -267,9 +267,9 @@ namespace it is in; where it is stored says so.
   the printers `print` expands to. They resolve from everywhere, so
   every program has them.
 - **A program** is a function, named by its full name, and everything
-  it reaches, in the order reached. `lang build src apps.hello.main`
+  it reaches, in the order reached. `lang build src tests.hello.main`
   emits the program rooted at that function, and `lang check src
-  apps.hello.main` checks it; no other definition of the tree is checked
+  tests.hello.main` checks it; no other definition of the tree is checked
   or emitted for it, and the root need not be called `main`. The tree
   itself has to be whole for any program to build: every file parses
   and no namespace has a name twice. A file that fails that, anywhere
@@ -282,11 +282,11 @@ namespace it is in; where it is stored says so.
   definition by its bare name, so a definition moved to another
   namespace and referred to by its new name builds the same image, byte
   for byte. The compiler's own diagnostics and reports name a definition
-  outside the root by its full name: `E008 apps.clicker.main:3`. A
+  outside the root by its full name: `E008 tests.clicker.main:3`. A
   syntax error where a definition has no name yet has only its
   namespace to give, so in a file of the tree it ends with its place:
-  `E001 apps.clicker.?:0 Unexpected expected a definition, got "}",
-  line 41 of src/apps/clicker.g`.
+  `E001 tests.clicker.?:0 Unexpected expected a definition, got "}",
+  line 41 of src/tests/clicker.g`.
 - **The tree's check.** `lang check src`, with no program, checks the
   tree as a commit of it is held to (docs/source.md 6), in three steps,
   each run when the one before is clean. Every definition resolves and
@@ -313,13 +313,13 @@ namespace it is in; where it is stored says so.
   resolves to its definition from where it stands, the locals in scope
   taken into account. `lang fmt src` lists the files that are not in
   their canonical form, every reference short and the empty lines where
-  "A file's form" puts them; `lang fmt src src/apps/hello.g`, a file named as that list
+  "A file's form" puts them; `lang fmt src src/tests/hello.g`, a file named as that list
   names it, prints the file's, which is how `tools/format.sh` rewrites
-  one; and `lang fmt src apps.hello.main` prints one definition's short
+  one; and `lang fmt src tests.hello.main` prints one definition's short
   form. The **full form**, `lang
-  full src apps.hello.main`, writes every reference to a definition, a
+  full src tests.hello.main`, writes every reference to a definition, a
   type, a constant and a variant constructor among them, as `@` and its
-  full name from the root, `@apps.clicker.put`, a root definition's
+  full name from the root, `@tests.clicker.put`, a root definition's
   being `@printint`, and is what the source graph stores and the text
   hash is over ("The two hashes"), so that what a stored definition
   means does not depend on what else exists. A local, a field, a
@@ -333,7 +333,7 @@ namespace it is in; where it is stored says so.
   a field of a local that has its namespace's name, `@scene.put scene`
   beside `scene.n`, and a root definition from a builtin or a type
   variable of its name, `@write` beside `write`.
-- **A full name is the language's.** `@apps.clicker.put`, where a
+- **A full name is the language's.** `@tests.clicker.put`, where a
   reference to a definition may stand, names the definition of that
   full name from anywhere. Its words are namespaces from the root until
   one is a definition of the namespace reached, and what follows that
@@ -349,7 +349,7 @@ namespace it is in; where it is stored says so.
   in an upper word. In an expression `@int` is the root's definition
   named `int`, or `E007` without one.
   - So a text may mix the two forms, and a tree with every file in its
-    full form, which `lang full src src/apps/hello.g` prints for one
+    full form, which `lang full src src/tests/hello.g` prints for one
     file, is the same tree: its full form is itself and its short form
     is the files'. The tests hold `src/` and every test tree to that.
   - The short form writes a full name in one case: where nothing
@@ -368,7 +368,7 @@ namespace it is in; where it is stored says so.
   `lib.widen`, and every other name in it as its file has it, short from
   the head's namespace: the `Shape` of `fn lib.widen s Shape` is
   `lib.Shape`.
-  - `lang list src apps.clicker` prints a namespace: its entries in
+  - `lang list src tests.clicker` prints a namespace: its entries in
     their order, a definition as its head and, after `--`, the first
     sentence of its comment, and a free comment, the namespace's own at
     the top and each heading, as its lines; then the namespaces under
@@ -378,23 +378,23 @@ namespace it is in; where it is stored says so.
     file's form"), is left out, so a listing that begins with a comment
     does not say whether it is the namespace's or a heading; the line of
     the namespace in the listing above it does.
-  - `lang show src apps.clicker.rect` prints the definition as its file
+  - `lang show src tests.clicker.rect` prints the definition as its file
     has it, with its comment, and after it every definition it refers
     to, in the order first referred to: its comment and its head, its
     full name standing where its name does. That is what a change to
     the definition has to know.
   - `lang find src put` prints every definition whose full name is the
-    name given or ends with it at a word, `apps.clicker.put` and any
+    name given or ends with it at a word, `tests.clicker.put` and any
     other namespace's `put`, each as its head with its full name, a
     variant constructor as `variant lib.Circle of lib.Shape`; and under
     each, indented, the places that refer to it, a definition and a
     statement as a diagnostic names them (section 5):
 
     ```text
-    fn apps.clicker.put ring view byte, n Node, text view byte
-      apps.clicker.main:11
-      apps.clicker.rect:1
-      apps.clicker.line:4
+    fn tests.clicker.put ring view byte, n Node, text view byte
+      tests.clicker.main:11
+      tests.clicker.rect:1
+      tests.clicker.line:4
     ```
 
     The references are the resolver's, so a name in a comment, a local
@@ -414,7 +414,7 @@ namespace it is in; where it is stored says so.
 ### The two hashes
 
 Every definition has two hashes, both SHA-256 (docs/source.md 3).
-`lang hash src apps.hello.main` prints them on one line with the name,
+`lang hash src tests.hello.main` prints them on one line with the name,
 the text hash first; `lang hash file.g name` does it for a definition
 of a text. The definition and what it reaches are checked first, and a
 failed check prints its diagnostics and no hash. The stacks and
@@ -497,7 +497,7 @@ hashed.
   told from `rec x opt link B, y opt link A`. A cycle of more than 256
   definitions is refused.
 - **A program's hash** is the code hash of its root function, for a
-  program named by its root: `lang build src apps.hello.main`. `lang
+  program named by its root: `lang build src tests.hello.main`. `lang
   build file.g` is not one: every definition of the text is a root
   there, so each is checked and a global `main` never names is in the
   image with its initializer, and `lang hash file.g main` is the hash
@@ -585,7 +585,7 @@ test of the mirror between the two.
   begin with `.` where they are; and writes `<directory>/.base`, the
   commit the tree is, a session's base, 64 hexadecimal digits and a line
   feed, zeros for a session on nothing. A namespace that has namespaces
-  under it and holds nothing is a directory and no file, as `src/apps/`
+  under it and holds nothing is a directory and no file, as `src/tests/`
   is; every other namespace has its file, an empty one when it holds
   nothing; a directory that holds no namespace's file is no namespace.
   So `src/` round-trips: `make` imports it into an empty graph and
@@ -713,7 +713,7 @@ function per op, with the ring behind it:
 | `CHANNEL_CREATE` | behind `channel T` and `channel T n` once a handle of the channel leaves the cell (section 4): the depth `n`, at most `SYS_CHANNEL_DEPTH`, SEND on one endpoint and RECV on the other; until then a channel is the cell's own and no op is involved |
 | `MSG_SEND` | behind `send` on a channel that crosses cells: the value's bytes as the payload, an `arr`'s elements alone, and its handles as the message's capabilities, placed by the type's descriptor (section 3); true at once, or the sender parks until `TAKEN`; false when no receiver is left, when every slot of the queue is used, or when `sv` will not carry the value's handles on that channel (section 4). The raw form is `fn sendraw ch cap Channel, msg view byte, gift opt cap Memory -> bool;`, the bytes with a READ clone of the gift as the message's one handle (`CAP_CLONE`, docs/mailbox.md 5), the giver's handle and mapping kept; false when the peer's queue is full or its direction is closed |
 | `MSG_RECV` | the scheduler's: one credit per coroutine parked in `recv` on a channel that crosses, pushed, so that the `WAIT` carries it (docs/mailbox.md 4) |
-| `CAP_CLONE` | `clone m` of a `cap Memory`, with READ: a second handle that reads and never writes, so a `store` through its mapping ends the cell with a fault record (`apps.readonly`); and behind a channel's handle that leaves the cell while another holder of the same side stays. `clone` of a `wchan` or `rchan` counts in the cell and is no op |
+| `CAP_CLONE` | `clone m` of a `cap Memory`, with READ: a second handle that reads and never writes, so a `store` through its mapping ends the cell with a fault record (`tests.readonly`); and behind a channel's handle that leaves the cell while another holder of the same side stays. `clone` of a `wchan` or `rchan` counts in the cell and is no op |
 | `SPAWN` | `spawn f args -> cell` (section 4): the entry is `f`, the arguments' record the first message, their handles its capabilities |
 | `WAIT` | the scheduler's (section 4), when every coroutine is suspended and one waits on a channel that crosses: the events of the completion queue go to their channels, a message verified as the channel's `T` (a malformed one is dropped and counted) |
 | the boot endpoint | `endpoint T -> wchan T, rchan T`, the Channel `sv` gave the cell at boot (section 4); `T` is a message type that crosses cells (section 3), one for the program (`E008` for a second), and a C peer's payload is an `arr byte`; its record is made before `main` runs, so that what the peer sent first is kept for the first `recv`; a cell with no boot channel ends with a message |
@@ -796,7 +796,7 @@ docs/project.md decision 9 holds until the compiler exists.
 
 ### Two programs
 
-The shape of `apps.hello` (its `main` holds the whole benchmark): a `nop`
+The shape of `tests.hello` (its `main` holds the whole benchmark): a `nop`
 whose result is read is synchronous, a loop of bare `nop`s is pushed and
 flushed once.
 
@@ -1227,8 +1227,8 @@ Channels. Inside a cell, concurrency is coroutines: cooperative,
 single-threaded, scheduled by the runtime on the completion queue. There
 are no threads, locks or atomics, and no data races: nothing runs at the
 same time inside a cell, and nothing is shared between cells except a
-Memory object passed by capability. `apps.fetch` is the first half of
-this example in one cell, and `apps.actors` the second across cells.
+Memory object passed by capability. `tests.fetch` is the first half of
+this example in one cell, and `tests.actors` the second across cells.
 
 ```
 fn main = {
@@ -1242,7 +1242,7 @@ fn fetch id int -> arr byte = {          -- suspends inside; the signature does 
   let src = open id;                     -- a call that suspends is written as a call
   try recv src;                          -- the document lands on fetch's own stack (section 3)
 };
-fn open id int -> rchan arr byte;        -- declared here, defined elsewhere (apps.fetch has one)
+fn open id int -> rchan arr byte;        -- declared here, defined elsewhere (tests.fetch has one)
 
 fn actors = {
   let jobs, work = channel int;          -- unbuffered, a wchan int and an rchan int: a send completes when a recv takes it
@@ -1408,7 +1408,7 @@ fn worker work rchan int, done wchan int = {
   made of the one capability `sv` gave the cell: a `wchan T` to the peer
   and an `rchan T` from it, whose drops reach nothing, since the Channel
   is the cell's for its life; a C peer's messages are an `arr byte`,
-  decoded per kind after the leading word is read (`apps.clicker`).
+  decoded per kind after the leading word is read (`tests.clicker`).
   What is different across cells, each marked `Decision:` in
   `lang/crtsv.c`: a value is taken when the receiving cell has it, not
   when a coroutine reads it (docs/mailbox.md decision 4). The runtime
@@ -1445,7 +1445,7 @@ fn worker work rchan int, done wchan int = {
   objects while a handle of it is held anywhere, of the 128 its cell
   and the cells spawned with it may have at once between them
   (`SYS_OBJECTS_SHARE`, docs/m6.md decision 5):
-  a fresh reply channel per request, as `apps.ask` makes, is freed when
+  a fresh reply channel per request, as `tests.ask` makes, is freed when
   both its handles have dropped. What came unasked takes nothing the
   cell cannot spare: a message with no receiver waits at the head of the
   completion queue when the record's stash, or the channel table for
@@ -1744,6 +1744,6 @@ first-version goal.
 - The runtime's scene library (cell/scene.c) is one object: its font,
   its ring and its channel share state that only `cell_scene_open` sets,
   so a program that owns its channel in the language cannot borrow the
-  runtime's font and `apps.clicker` carries the glyph table. A font the
+  runtime's font and `tests.clicker` carries the glyph table. A font the
   compositor holds, or a runtime function that gives the atlas's bytes,
   removes the copy; the language changes nothing either way.

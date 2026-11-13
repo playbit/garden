@@ -24,7 +24,7 @@
  * the objects, the model and a write's steps, is lang/graph_in.h's.
  *
  * Decisions: a namespace that has children and holds nothing has no file,
- * a directory alone, as src/apps is; every other namespace has a file,
+ * a directory alone, as src/tests is; every other namespace has a file,
  * an empty one when it holds nothing. A namespace with no file and no
  * child that has one, an empty directory, is not stored. An entry of the
  * kind image is refused where it is read: nothing writes one before G2.
