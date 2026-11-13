@@ -11,18 +11,25 @@
 struct cell;
 
 /* One of a cell's SYS_SPACE_WINDOWS space windows: a block of a space at
- * its IPA in the cell, a memslot of the cell's VM. They are the slot's,
- * reached through struct cell's windows (sv/cell.h) and read and written
- * by sv/space.c alone; whoever makes a slot has their storage and so
- * their size. */
+ * its IPA in the cell, and while the block is loaded for it a memslot of
+ * the cell's VM onto the block's unit. They are the slot's, reached
+ * through struct cell's windows (sv/cell.h) and read and written by
+ * sv/space.c alone; whoever makes a slot has their storage and so their
+ * size, 16 bytes a window. */
 struct window {
-    uint32_t unit;     /* the pool's unit it maps; UINT32_MAX when free */
-    uint32_t cap;      /* the slot index of the capability that mapped it */
-    uint32_t writable; /* the capability has WRITE: a store opens the window */
-    uint32_t open;     /* 1 while the memslot is writable: a store came, no commit since */
-    uint32_t snapshot; /* 1: a snapshot window, read-only whatever the rights, onto the
-                          block's committed content (docs/snapshots.md 2) */
+    uint32_t space; /* the store's index of the space; UINT32_MAX when the window is free */
+    uint32_t index; /* the block of it the window maps */
+    uint32_t unit;  /* the pool's unit it maps, through its memslot; UINT32_MAX while it
+                       has none: mapped and not touched since, or its unit evicted, and
+                       the cell's next access exits and loads it (docs/project.md 10) */
+    uint16_t cap;   /* the slot index of the capability that mapped it */
+    uint16_t flags; /* WINDOW_* below */
 };
+/* A window's flags. */
+#define WINDOW_WRITABLE 1u /* the capability has WRITE: a store opens the window */
+#define WINDOW_OPEN     2u /* the memslot is writable: a store came, no commit since */
+#define WINDOW_SNAPSHOT 4u /* a snapshot window, read-only whatever the rights, onto the */
+                           /* block's committed content (docs/snapshots.md 2) */
 
 /* Maps the block pool. Terminates sv if the host refuses. */
 void space_init(void);
@@ -41,17 +48,31 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s);
 int64_t space_op_grow(struct cell* c, const struct sys_slot* s);
 int64_t space_op_commit(struct cell* c, const struct sys_slot* s);
 
+/* What space_store and space_load answer. */
+enum space_access {
+    SPACE_ACCESS_AGAIN,       /* the window has memory now: the access runs again in the cell */
+    SPACE_ACCESS_DEAD,        /* ipa is in no window of the cell's, or the cell may not store
+                                 there: the cell's death, which the caller declares */
+    SPACE_ACCESS_NO_UNIT,     /* the block's first access found no unit of the pool to load
+                                 it into: the cell ends, the run goes on (space_access_say) */
+    SPACE_ACCESS_NO_REVISION, /* no revision of the block verifies, which the store reported:
+                                 likewise */
+};
+
 /* A store the cell made faulted at ipa, in the window region with no
  * writable memory behind it (docs/m2.md 3): the window of a capability
- * with WRITE that holds ipa opens, its block dirty from now on, and the
- * store runs again in the cell (docs/m3.md 4). -1 when ipa is not in such
- * a window: the cell's death, which the caller declares. */
-int64_t space_store(struct cell* c, uint64_t ipa);
-/* A load the cell made faulted at ipa: 0 when ipa is in a window the cell
- * maps, which another cell's commit was remapping at that moment and which
- * is back by now (docs/m3.md 4), so that the load runs again in the cell.
- * -1 when it is not. */
-int64_t space_load(struct cell* c, uint64_t ipa);
+ * with WRITE that holds ipa opens, its block loaded first when the window
+ * has no unit (docs/project.md 10) and dirty from now on, and the store
+ * runs again in the cell (docs/m3.md 4). */
+enum space_access space_store(struct cell* c, uint64_t ipa);
+/* A load the cell made faulted at ipa, in a window the cell maps: the
+ * block loaded when the window has no unit; else another cell's commit was
+ * remapping it at that moment and it is back by now (docs/m3.md 4). */
+enum space_access space_load(struct cell* c, uint64_t ipa);
+/* The rest of the line that says why the access at ipa ended cell c, for
+ * SPACE_ACCESS_NO_UNIT and SPACE_ACCESS_NO_REVISION: the block, the space
+ * and, for the first, what holds the pool's units of the block's kind. */
+void space_access_say(const struct cell* c, uint64_t ipa, enum space_access why);
 
 /* Unmaps every window the capability in slot cap_index of c mapped (for
  * CAP_DROP), or every window of c (when it is done). Writes through them
@@ -72,8 +93,10 @@ void space_heap(struct cell* c, const char* path, int fork);
  * the app first asks for it. */
 void space_default_store(struct cell* c, const char* path, int fork);
 /* The bytes of the machine's memory that the heap of the image at path
- * takes when a cell of it maps the heap: of the units its blocks that no
- * unit holds will be given, the pages that are not in memory. */
+ * takes before the cell's main: the pages of its block 0 that are not
+ * zero, when no unit holds the block, since the runtime reads the heap's
+ * header there at start. Its later blocks are loaded at their first
+ * access, which evicts a clean block's unit when the machine is short. */
 uint64_t space_boot_fresh(const char* path);
 /* Whether the replicator maps the heap or the default store of the image
  * at path with WRITE (docs/kvr.md 2): a cell of it cannot start now. */

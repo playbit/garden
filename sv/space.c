@@ -30,7 +30,8 @@
 #define PAGE_WORDS   (STORE_PAGES / 64) /* a bit per page of a block */
 #define MEMSLOT_BASE CELL_MEMSLOTS_MAX  /* above the Memory mappings' ids (sv/cell.h) */
 
-/* One block's pages, while a window maps it or it holds dirt. A block's
+/* One block's pages, from a window's first access to the block until no
+ * window maps it, or it is evicted, and while it holds dirt. A block's
  * unit is where live windows map it; its shadow holds the committed
  * content once the two part, which the commit diffs against and snapshot
  * windows map; an old revision is a shadow its commit detached, pinned by
@@ -48,6 +49,8 @@ struct unit {
                            was clean (docs/revisions.md 3); NONE when none */
     uint32_t shadow_of; /* for a shadow: the unit it shadows, never found for a mapping,
                            never written; NONE for every other unit */
+    uint64_t taken;     /* when the unit was taken, by the count of units taken: the
+                           order evictions go in, the oldest first (unit_victim) */
 };
 
 static uint8_t*              pool_huge;  /* the huge units, from a block boundary */
@@ -59,6 +62,17 @@ static struct store_manifest ram_manifest;     /* the RAM snapshot's blocks, in 
  * asked: its pages that are not zero are then copied into the unit. */
 static uint8_t               staged[SYS_BLOCK_SIZE];
 static struct store_manifest staged_manifest;
+static uint64_t              taken_count; /* units taken so far: unit_set's stamp */
+
+/* What the windows' first accesses did (docs/project.md 10), for the line
+ * at the end of a run. */
+static struct {
+    uint64_t fills;     /* first accesses, each a block given to a window */
+    uint64_t loads;     /* blocks put into a unit, read or zero, for a fill or a snapshot */
+    uint64_t fill_ns;   /* the time of the fills under the lock, together */
+    uint64_t fill_most; /* and of the longest */
+    uint64_t evictions; /* clean units taken from their windows for another block */
+} fills;
 
 /* Every entry here runs under sv's lock (docs/m3.md 1): the units and the
  * windows are every cell's. */
@@ -132,11 +146,13 @@ void space_init(void) {
     }
 }
 
-_Static_assert(NONE == UINT32_MAX, "a free window's unit is what sv/space.h says");
+_Static_assert(NONE == UINT32_MAX, "a free window's space and unit are what sv/space.h says");
+_Static_assert(SYS_CAP_SLOTS <= UINT16_MAX + 1, "a window's cap holds a slot index");
 
 void space_windows_empty(struct window* windows) {
     memset(windows, 0, SYS_SPACE_WINDOWS * sizeof *windows);
     for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) { /* Bound: a slot's windows */
+        windows[w].space = NONE;
         windows[w].unit = NONE;
     }
 }
@@ -231,40 +247,130 @@ static void unit_detach(uint32_t u) {
     }
 }
 
-/* A unit of the kind for a mapping: a free one, or a shadow's of the kind
- * that no window maps, since such a shadow is disposable (the block it
- * shadows is hashed at its commit instead) and a mapping is not: each
- * kind holds as many mappings as it did before shadows. NONE when every
- * unit of the kind is mapped or dirty, or when the free ones are more
- * than the machine's memory holds and no shadow is there to take. A huge
- * shadow's unit is in memory; a small one's pages go back to the host
- * when it is taken, and bytes are asked for again. */
-static uint32_t unit_take(int small, uint64_t bytes) {
-    uint32_t u = unit_free(small, bytes);
-    if (u != NONE) {
-        return u;
-    }
+/* A shadow of the kind that no window maps, or NONE: disposable, since
+ * the block it shadows is hashed at its commit instead (docs/revisions.md
+ * 3), and so the first unit given up for a block. */
+static uint32_t unit_disposable(int small) {
     uint32_t end = small ? UNITS : UNITS_HUGE;
-    for (u = small ? UNITS_HUGE : 0; u < end; u++) {
+    for (uint32_t u = small ? UNITS_HUGE : 0; u < end; u++) {
         if (units[u].shadow_of != NONE && units[u].maps == 0) {
+            return u;
+        }
+    }
+    return NONE;
+}
+
+/* Whether unit u may be evicted (docs/project.md 10): a block's unit that
+ * the drive holds as it is, so that the windows that map it can load it
+ * again at their next access. Clean: no store since its commit, so a
+ * unit with writes not yet committed stays (until they can leave RAM to
+ * an extent no revision names, a later step). No shadow, since a clean
+ * unit has one only where a split gave its snapshot windows the copy,
+ * which is then the block's content too, and nothing that snapshot
+ * windows map, the block's unit or a shadow or an old revision: a
+ * snapshot is the revision committed when it was taken, pinned until its
+ * holder lets go (docs/kvr.md 2), and the drive keeps no more than a
+ * block's current revision and its parent (docs/snapshots.md decision 7,
+ * which this keeps). And mapped: a clean unit no window maps is free
+ * already (unit_idle), and one taken for an op that has not mapped it yet
+ * is the op's. */
+static int unit_evictable(uint32_t u) {
+    const struct unit* x = &units[u];
+    return x->space != NONE && x->shadow_of == NONE && !x->snapshot && !x->dirt && x->shadow == NONE
+        && x->snaps == 0 && x->maps != 0;
+}
+
+/* The unit of the kind to evict, or NONE: the evictable one taken longest
+ * ago, never keep. First in, first out, since sv sees no access bits: a
+ * cell's accesses reach it only at a window's first, and KVM gives no
+ * account of the stage-2 entries' (a reference bit sampled by unmapping
+ * windows would be an exit per window per sample). What it costs to keep
+ * is the stamp, 8 bytes a unit, and this walk of the kind's 512 units at
+ * an eviction. A loop over more than the pool holds evicts each block
+ * before its next turn, as least recently used would. */
+static uint32_t unit_victim(int small, uint32_t keep) {
+    uint32_t end = small ? UNITS : UNITS_HUGE;
+    uint32_t best = NONE;
+    for (uint32_t u = small ? UNITS_HUGE : 0; u < end; u++) {
+        if (u != keep && unit_evictable(u) && (best == NONE || units[u].taken < units[best].taken))
+        {
+            best = u;
+        }
+    }
+    return best;
+}
+
+static void window_detach(struct cell* c, uint32_t w);
+
+/* Unit u evicted: every window onto it, in every cell, loses its memslot,
+ * so that the cell's next access there exits and loads the block again
+ * (window_fill), and u is free. A memslot deleted under a running vCPU is
+ * gone for it when the call returns (Documentation/virt/kvm/api.rst,
+ * 4.35 KVM_SET_USER_MEMORY_REGION: deleting a slot), as the commit's
+ * close relies on (commit_close). The walk stops at the unit's last
+ * window. */
+static void unit_evict(uint32_t u) {
+    if (!unit_evictable(u)) {
+        sv_die("bug: an eviction of a unit that may not be evicted");
+    }
+    for (uint32_t k = 0; k < sv_cell_count && units[u].maps != 0; k++) { /* Bound: the slots */
+        struct cell* c = sv_cell(k);
+        for (uint32_t w = 0; w < c->space_window_top; w++) {
+            if (c->windows[w].unit == u) {
+                window_detach(c, w);
+            }
+        }
+    }
+    if (units[u].maps != 0 || units[u].writers != 0) {
+        sv_die("bug: an evicted unit's windows are not all found");
+    }
+    unit_release(u);
+    fills.evictions++;
+}
+
+/* A unit of the kind for a block or a shadow, keep left alone: a free
+ * one; else a disposable shadow's (unit_disposable); else a clean block's,
+ * evicted. NONE when every unit of the kind is dirty, pinned or keep.
+ * The machine's memory decides too (sv/room.h): a free unit the machine
+ * has no room for is passed over for one given up, a huge unit's pages
+ * being in memory still and a small one's going back to the host, after
+ * which the room is asked again, a unit given up at a time. */
+static uint32_t unit_take(int small, uint64_t bytes, uint32_t keep) {
+    for (uint32_t turn = 0; turn <= UNITS_SMALL; turn++) { /* Bound: a turn frees a unit */
+        uint32_t u = unit_free(small, bytes);
+        if (u != NONE) {
+            return u;
+        }
+        u = unit_disposable(small);
+        if (u != NONE) {
             unit_detach(units[u].shadow_of);
             if (units[u].space != NONE) {
                 sv_die("bug: an evicted shadow still in use");
             }
-            return !small || room_has(bytes, ROOM_UNIT) ? u : NONE;
+        } else {
+            u = unit_victim(small, keep);
+            if (u == NONE) {
+                return NONE;
+            }
+            unit_evict(u);
+        }
+        if (!small) {
+            return room_has(room_absent(unit_pages(u), SYS_BLOCK_SIZE), ROOM_UNIT) ? u : NONE;
         }
     }
     return NONE;
 }
 
 /* Whether unit_take could find a unit of the kind, the machine's memory
- * aside: one free, or a shadow no window maps. Asked before a small
- * block is read, so that a full pool refuses before 2 MiB is read and
- * verified under the lock, as it did when the unit came first. */
-static int unit_takeable(int small) {
+ * aside: one free, a shadow no window maps, or one to evict. Asked before
+ * a small block is read, so that a full pool refuses before 2 MiB is read
+ * and verified under the lock, as it did when the unit came first. */
+static int unit_takeable(int small, uint32_t keep) {
     uint32_t end = small ? UNITS : UNITS_HUGE;
     for (uint32_t u = small ? UNITS_HUGE : 0; u < end; u++) {
-        if (units[u].space == NONE || (units[u].shadow_of != NONE && units[u].maps == 0)) {
+        if (units[u].space == NONE || (units[u].shadow_of != NONE && units[u].maps == 0)
+            || (u != keep && unit_evictable(u)))
+        {
             return 1;
         }
     }
@@ -279,6 +385,7 @@ static void unit_set(uint32_t s, uint32_t space, uint32_t index) {
     units[s].index = index;
     units[s].shadow = NONE;
     units[s].shadow_of = NONE;
+    units[s].taken = ++taken_count;
 }
 
 /* Whether a page holds nothing but zeros. */
@@ -338,16 +445,16 @@ static void unit_fill(uint32_t s, const uint8_t* src, const uint64_t pages[PAGE_
     }
 }
 
-/* The block's committed revision in a unit of its kind, a free one or a
- * disposable shadow's (unit_take): read straight into a huge unit, which
- * is written whole, or for a small one read into staged first and its
- * pages that are not zero copied, once the machine has the room for
- * them. The unit's fields are the caller's to set. NONE with *err
- * SYS_E_FULL or SYS_E_IO, the latter reported by the store; a unit taken
- * stays free then. */
-static uint32_t unit_read(uint32_t space, uint32_t index, int64_t* err) {
+/* The block's committed revision in a unit of its kind that unit_take
+ * gives, keep left alone: read straight into a huge unit, which is
+ * written whole, or for a small one read into staged first and its pages
+ * that are not zero copied, once the machine has the room for them. The
+ * unit's fields are the caller's to set. NONE with *err SYS_E_FULL or
+ * SYS_E_IO, the latter reported by the store; a unit taken stays free
+ * then. */
+static uint32_t unit_read(uint32_t space, uint32_t index, uint32_t keep, int64_t* err) {
     if (!block_small(index)) {
-        uint32_t u = unit_take(0, 0);
+        uint32_t u = unit_take(0, 0, keep);
         if (u == NONE) {
             *err = SYS_E_FULL;
             return NONE;
@@ -358,7 +465,7 @@ static uint32_t unit_read(uint32_t space, uint32_t index, int64_t* err) {
         }
         return u;
     }
-    if (!unit_takeable(1)) {
+    if (!unit_takeable(1, keep)) {
         *err = SYS_E_FULL;
         return NONE;
     }
@@ -368,7 +475,7 @@ static uint32_t unit_read(uint32_t space, uint32_t index, int64_t* err) {
     }
     uint64_t pages[PAGE_WORDS];
     store_manifest_pages(&staged_manifest, pages);
-    uint32_t u = unit_take(1, pages_bytes(pages));
+    uint32_t u = unit_take(1, pages_bytes(pages), keep);
     if (u == NONE) {
         *err = SYS_E_FULL;
         return NONE;
@@ -381,9 +488,9 @@ static uint32_t unit_read(uint32_t space, uint32_t index, int64_t* err) {
 /* The shadow of unit u (docs/revisions.md 3, docs/snapshots.md 2): a unit
  * of its kind with u's pages copied in, the committed content, taken
  * while u is clean; the commit that writes u diffs against it, and
- * snapshot windows map it. From a free unit, or with take from one a
- * mapping may have. A huge unit is copied whole; a small one's pages that
- * are not zero. 0, or SYS_E_FULL. */
+ * snapshot windows map it. From a free unit, or with take from any that
+ * unit_take gives but u. A huge unit is copied whole; a small one's pages
+ * that are not zero. 0, or SYS_E_FULL. */
 static int64_t unit_shadow(uint32_t u, int take) {
     if (units[u].dirt || units[u].shadow != NONE) {
         sv_die("bug: a shadow of a dirty or shadowed unit");
@@ -395,7 +502,7 @@ static int64_t unit_shadow(uint32_t u, int take) {
         unit_pages_held(u, pages);
         bytes = pages_bytes(pages);
     }
-    uint32_t s = take ? unit_take(small, bytes) : unit_free(small, bytes);
+    uint32_t s = take ? unit_take(small, bytes, u) : unit_free(small, bytes);
     if (s == NONE) {
         return SYS_E_FULL;
     }
@@ -418,7 +525,7 @@ static int64_t unit_shadow_read(uint32_t u) {
         sv_die("bug: a shadow read for a clean or shadowed unit");
     }
     int64_t  err = 0;
-    uint32_t s = unit_read(units[u].space, units[u].index, &err);
+    uint32_t s = unit_read(units[u].space, units[u].index, u, &err);
     if (s == NONE) {
         return err;
     }
@@ -429,17 +536,18 @@ static int64_t unit_shadow_read(uint32_t u) {
 }
 
 /* The block's pages: the unit it is loaded in, or a unit taken with its
- * content read in (zero when it has no revision). NONE with *err set when
- * the pool is full or no revision verifies, the latter reported by the
- * store. */
-static uint32_t unit_load(uint32_t space, uint32_t index, int64_t* err) {
+ * content read in (zero when it has no revision), keep left alone. NONE
+ * with *err set when the pool has no unit for it or no revision
+ * verifies, the latter reported by the store. */
+static uint32_t unit_load(uint32_t space, uint32_t index, uint32_t keep, int64_t* err) {
     uint32_t u = unit_find(space, index);
     if (u != NONE) {
         return u;
     }
-    u = unit_read(space, index, err);
+    u = unit_read(space, index, keep, err);
     if (u != NONE) {
         unit_set(u, space, index);
+        fills.loads++;
     }
     return u;
 }
@@ -451,7 +559,7 @@ static uint32_t unit_load(uint32_t space, uint32_t index, int64_t* err) {
  * none. A unit never carries both a shadow and snapshot windows, which
  * is what the split requires. NONE with *err as unit_load. */
 static uint32_t unit_committed(uint32_t space, uint32_t index, int64_t* err) {
-    uint32_t u = unit_load(space, index, err);
+    uint32_t u = unit_load(space, index, NONE, err);
     if (u == NONE) {
         return NONE;
     }
@@ -486,7 +594,7 @@ static int64_t unit_split(uint32_t u) {
         struct cell* c = sv_cell(k);
         for (uint32_t w = 0; w < c->space_window_top; w++) {
             struct window* win = &c->windows[w];
-            if (win->unit != u || !win->snapshot) {
+            if (win->unit != u || (win->flags & WINDOW_SNAPSHOT) == 0) {
                 continue;
             }
             if (vm_unmap(&c->vm, window_slot(w)) < 0
@@ -542,8 +650,8 @@ static void window_remap(struct cell* c, uint32_t w, int writable) {
     }
 }
 
-/* The walks of every cell's windows: a split, a commit's close
- * and its REVISIONs look at the windows of every slot in use, each up to
+/* The walks of every cell's windows: a split, an eviction, a commit's
+ * close and its REVISIONs look at the windows of every slot in use, each up to
  * the cell's space_window_top (sv/cell.h), which window_set raises and
  * window_release lowers: the windows a cell maps, two for most (its heap
  * and its store), where every slot's SYS_SPACE_WINDOWS were 41 KiB to read,
@@ -555,9 +663,32 @@ static void window_remap(struct cell* c, uint32_t w, int writable) {
  * 0.2 ms. A list of the windows onto a space would make it the windows
  * there are; not before a machine runs that many cells. */
 
-/* Unmaps window w of cell c, keeping its writes with the unit; a unit with
- * no window and no dirt is free again. */
-static void window_release(struct cell* c, uint32_t w) {
+/* Window w of cell c onto unit u, its memslot made: read-only, or
+ * writable for a store that opens it. The unit's counts with it. */
+static void window_attach(struct cell* c, uint32_t w, uint32_t u, int writable) {
+    struct window* win = &c->windows[w];
+    if (win->space == NONE || win->unit != NONE || units[u].space != win->space
+        || units[u].index != win->index)
+    {
+        sv_die("bug: a window given a unit while free, onto one, or onto another block");
+    }
+    if (vm_map(&c->vm, window_slot(w), window_ipa(w), SYS_BLOCK_SIZE, unit_pages(u), writable) < 0)
+    {
+        sv_die("cannot map a block into a cell");
+    }
+    win->unit = u;
+    units[u].maps++;
+    if ((win->flags & WINDOW_SNAPSHOT) != 0) {
+        units[u].snaps++;
+    } else if ((win->flags & WINDOW_WRITABLE) != 0) {
+        units[u].writers++;
+    }
+}
+
+/* Window w of cell c without its unit: its memslot deleted, the unit's
+ * counts without it, the window closed. Its writes stay with the unit; the
+ * caller decides what becomes of a unit no window maps. */
+static void window_detach(struct cell* c, uint32_t w) {
     struct window* win = &c->windows[w];
     if (vm_unmap(&c->vm, window_slot(w)) < 0) {
         sv_die("cannot unmap a space window");
@@ -567,21 +698,36 @@ static void window_release(struct cell* c, uint32_t w) {
         sv_die("a window onto a unit nothing maps");
     }
     u->maps--;
-    if (win->snapshot) {
+    if ((win->flags & WINDOW_SNAPSHOT) != 0) {
         u->snaps--;
-    } else if (win->writable) {
+    } else if ((win->flags & WINDOW_WRITABLE) != 0) {
         u->writers--;
     }
-    if (u->maps == 0 && !u->dirt && u->shadow_of == NONE) {
-        unit_idle(win->unit); /* a shadow stays with its block until the commit */
-    }
     win->unit = NONE;
+    win->flags &= (uint16_t)~WINDOW_OPEN;
+}
+
+/* Window w of cell c free again, keeping its writes with the unit; a unit
+ * with no window and no dirt is free again. A window that has no unit has
+ * no memslot either. */
+static void window_release(struct cell* c, uint32_t w) {
+    struct window* win = &c->windows[w];
+    uint32_t       u = win->unit;
+    if (u != NONE) {
+        window_detach(c, w);
+        if (units[u].maps == 0 && !units[u].dirt && units[u].shadow_of == NONE) {
+            unit_idle(u); /* a shadow stays with its block until the commit */
+        }
+    }
+    win->space = NONE;
+    win->index = 0;
     win->cap = 0;
-    win->writable = 0;
-    win->open = 0;
-    win->snapshot = 0;
+    win->flags = 0;
+    if (c->space_keep == w + 1) {
+        c->space_keep = 0;
+    }
     /* Bound: the cell's windows. */
-    while (c->space_window_top != 0 && c->windows[c->space_window_top - 1].unit == NONE) {
+    while (c->space_window_top != 0 && c->windows[c->space_window_top - 1].space == NONE) {
         c->space_window_top--;
     }
 }
@@ -589,7 +735,7 @@ static void window_release(struct cell* c, uint32_t w) {
 void space_release_cap(struct cell* c, uint32_t cap_index) {
     locked();
     for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
-        if (c->windows[w].unit != NONE && c->windows[w].cap == cap_index) {
+        if (c->windows[w].space != NONE && c->windows[w].cap == cap_index) {
             window_release(c, w);
         }
     }
@@ -598,10 +744,11 @@ void space_release_cap(struct cell* c, uint32_t cap_index) {
 void space_release_cell(struct cell* c) {
     locked();
     for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
-        if (c->windows[w].unit != NONE) {
+        if (c->windows[w].space != NONE) {
             window_release(c, w);
         }
     }
+    c->space_keep = 0;
 }
 
 /* ---- Handles and ids -------------------------------------------------- */
@@ -684,7 +831,7 @@ static int replicator_writes(uint32_t space) {
     }
     for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
         const struct window* win = &sv_replicator_cell->windows[w];
-        if (win->unit != NONE && win->writable && units[win->unit].space == space) {
+        if (win->space == space && (win->flags & WINDOW_WRITABLE) != 0) {
             return 1;
         }
     }
@@ -745,11 +892,9 @@ static int cap_maps_any(
     struct cell* c, uint32_t cap_index, uint32_t space, uint64_t first, uint64_t count) {
     for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
         const struct window* win = &c->windows[w];
-        if (win->unit == NONE || win->cap != cap_index) {
-            continue;
-        }
-        const struct unit* u = &units[win->unit];
-        if (u->space == space && u->index >= first && u->index < first + count) {
+        if (win->space == space && win->cap == cap_index && win->index >= first
+            && win->index < first + count)
+        {
             return 1;
         }
     }
@@ -760,7 +905,7 @@ static int cap_maps_any(
 static uint32_t windows_run(struct cell* c, uint64_t count) {
     uint64_t run = 0;
     for (uint32_t w = 0; w < SYS_SPACE_WINDOWS; w++) {
-        run = c->windows[w].unit == NONE ? run + 1 : 0;
+        run = c->windows[w].space == NONE ? run + 1 : 0;
         if (run == count) {
             return w + 1 - (uint32_t)count;
         }
@@ -773,8 +918,8 @@ static uint32_t windows_run(struct cell* c, uint64_t count) {
  * windows that share it when the map is writable (docs/snapshots.md 2).
  * NONE with *err as unit_load, or SYS_E_FULL from the split. */
 static uint32_t unit_for_window(
-    uint32_t space, uint32_t index, int writable, int snapshot, int64_t* err) {
-    uint32_t u = snapshot ? unit_committed(space, index, err) : unit_load(space, index, err);
+    uint32_t space, uint32_t index, int writable, int snapshot, uint32_t keep, int64_t* err) {
+    uint32_t u = snapshot ? unit_committed(space, index, err) : unit_load(space, index, keep, err);
     if (u != NONE && writable && !snapshot && units[u].snaps != 0) {
         *err = unit_split(u);
         if (*err < 0) {
@@ -784,26 +929,28 @@ static uint32_t unit_for_window(
     return u;
 }
 
-/* Window w of cell c onto unit u, read-only whatever the rights: the first
- * store opens it (docs/m2.md 3). The unit's counts with it. */
+/* Window w of cell c, free until now, onto block index of space through
+ * the capability in slot ci, with no unit and so no memslot: the cell's
+ * first access loads the block (window_fill), and its first store opens
+ * the window (docs/m2.md 3). */
 static void window_set(
-    struct cell* c, uint32_t w, uint32_t u, uint32_t ci, int writable, int snapshot) {
-    if (vm_map(&c->vm, window_slot(w), window_ipa(w), SYS_BLOCK_SIZE, unit_pages(u), 0) < 0) {
-        sv_die("cannot map a block into a cell");
+    struct cell* c,
+    uint32_t     w,
+    uint32_t     space,
+    uint32_t     index,
+    uint32_t     ci,
+    int          writable,
+    int          snapshot) {
+    struct window* win = &c->windows[w];
+    if (win->space != NONE || win->unit != NONE) {
+        sv_die("bug: a window set that is not free");
     }
-    c->windows[w].unit = u;
+    win->space = space;
+    win->index = index;
+    win->cap = (uint16_t)ci;
+    win->flags = (uint16_t)(snapshot ? WINDOW_SNAPSHOT : writable ? WINDOW_WRITABLE : 0);
     if (w >= c->space_window_top) {
         c->space_window_top = w + 1;
-    }
-    c->windows[w].cap = ci;
-    c->windows[w].writable = (uint32_t)(writable && !snapshot);
-    c->windows[w].open = 0;
-    c->windows[w].snapshot = (uint32_t)snapshot;
-    units[u].maps++;
-    if (snapshot) {
-        units[u].snaps++;
-    } else if (writable) {
-        units[u].writers++;
     }
 }
 
@@ -843,16 +990,27 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
         return SYS_E_BUSY; /* a live cell holds it: the replicator writes it later (docs/kvr.md 2)
                             */
     }
+    /* A live window loads nothing here: its block is loaded at the cell's
+     * first access to it (docs/project.md 10). A snapshot window is
+     * loaded now, since it is the revision committed at the map, which a
+     * load at a later access would not find once two commits had passed
+     * (the drive keeps a block's current revision and its parent), and
+     * pinned, never evicted, until it goes (unit_evictable). */
     for (uint64_t i = 0; i < count; i++) {
+        uint32_t w = w0 + (uint32_t)i;
+        window_set(c, w, space, (uint32_t)(first + i), ci, writable, snapshot);
+        if (!snapshot) {
+            continue;
+        }
         int64_t  err = 0;
-        uint32_t u = unit_for_window(space, (uint32_t)(first + i), writable, snapshot, &err);
+        uint32_t u = unit_for_window(space, (uint32_t)(first + i), 0, 1, NONE, &err);
         if (u == NONE) {
-            for (uint64_t k = 0; k < i; k++) { /* nothing of this call stays */
+            for (uint64_t k = 0; k <= i; k++) { /* nothing of this call stays */
                 window_release(c, w0 + (uint32_t)k);
             }
             return err;
         }
-        window_set(c, w0 + (uint32_t)i, u, ci, writable, snapshot);
+        window_attach(c, w, u, 0);
     }
     struct sys_space_info info = {
         .id = { id[0], id[1] },
@@ -915,31 +1073,94 @@ static int64_t commit_spaces(
 
 /* ---- Opening and closing windows (docs/m2.md 3) ----------------------- */
 
-/* Window w of cell c after a store to it: its block dirty, its memslot
- * writable. -1 when the window is not one the cell may write. */
-static int64_t window_open(struct cell* c, uint32_t w) {
-    struct window* win = &c->windows[w];
-    if (win->unit == NONE || !win->writable) {
-        return -1;
+/* Unit u dirty, for a store about to land in it: its shadow taken first
+ * when it is clean and has none, the block as committed; none when no
+ * unit of its kind is free, and the commit hashes. */
+static void unit_dirty(uint32_t u) {
+    if (units[u].snaps != 0) {
+        sv_die("bug: a store under snapshot windows"); /* the writable window split them off */
     }
-    if (win->open) {
+    if (!units[u].dirt && units[u].shadow == NONE) {
+        (void)unit_shadow(u, 0);
+    }
+    units[u].dirt = 1;
+}
+
+/* Window w of cell c, writable, with a unit, after a store to it: its
+ * block dirty, its memslot writable. */
+static void window_open(struct cell* c, uint32_t w) {
+    struct window* win = &c->windows[w];
+    if (win->unit == NONE || (win->flags & WINDOW_WRITABLE) == 0) {
+        sv_die("bug: a window opened with no unit, or not writable");
+    }
+    if ((win->flags & WINDOW_OPEN) != 0) {
         /* An open window is a writable memslot, and only the cell's own
          * thread opens one: a commit that remaps it leaves it closed
          * before the lock is released. */
         sv_die("bug: a store left the cell at an open window");
     }
-    uint32_t u = win->unit;
-    if (units[u].snaps != 0) {
-        sv_die("bug: a store under snapshot windows"); /* the writable map split them off */
-    }
-    if (!units[u].dirt && units[u].shadow == NONE) {
-        (void)unit_shadow(u, 0); /* before the store lands: the block as committed; none
-                                    when the pool is full, and the commit hashes */
-    }
-    units[u].dirt = 1;
+    unit_dirty(win->unit);
     window_remap(c, w, 1);
-    win->open = 1;
-    return 0;
+    win->flags |= WINDOW_OPEN;
+}
+
+/* The unit cell c's next fill leaves alone: the one the window its last
+ * fill gave a unit to maps now, or NONE when that window has none, its
+ * unit evicted, or is free (window_release). */
+static uint32_t cell_keep(const struct cell* c) {
+    if (c->space_keep == 0) {
+        return NONE;
+    }
+    if (c->space_keep > SYS_SPACE_WINDOWS || c->windows[c->space_keep - 1].space == NONE) {
+        sv_die("bug: a cell's last fill names a window it does not have"); /* window_release */
+    }
+    return c->windows[c->space_keep - 1].unit;
+}
+
+/* The first access to window w of cell c since it was mapped or its unit
+ * was evicted (docs/project.md 10): the block's unit found or loaded,
+ * split from snapshot windows that share it when the window is writable
+ * (unit_for_window; docs/snapshots.md 2 had that at the map), and the
+ * memslot made, writable with the block dirty when the access is a store,
+ * so that a first store is one exit as before. The block's load never
+ * evicts the unit of the window the cell's previous fill gave one to
+ * (cell_keep): an access across the boundary of two windows faults at
+ * each in turn and runs once both have memory, so the second taking the
+ * first's unit would have it fault for ever where the pool has one unit
+ * to give. The split's shadow may evict it, keeping only the block's own
+ * unit (unit_shadow): the first window then faults once more and its load
+ * keeps the second's, so the access runs a load later, or the cell ends
+ * there when that was the last unit to give. Only a data access gets
+ * here: the runtime maps windows non-executable (cell/mmu_space.c), and
+ * for a fetch from one that a cell's own tables make executable KVM
+ * injects an instruction abort into the cell, which ends it with its own
+ * fault record (arch/arm64/kvm/mmu.c, kvm_handle_guest_abort, ENOEXEC);
+ * KVM skips a cache maintenance instruction to an IPA with no memslot,
+ * which then has nothing in the pool to maintain (arch/arm64/kvm/mmu.c,
+ * kvm_handle_guest_abort). */
+static enum space_access window_fill(struct cell* c, uint32_t w, int store) {
+    struct window* win = &c->windows[w];
+    uint64_t       start = sv_now_ns();
+    int            writable = (win->flags & WINDOW_WRITABLE) != 0;
+    uint32_t       keep = cell_keep(c);
+    int64_t        err = 0;
+    uint32_t       u = unit_for_window(win->space, win->index, writable, 0, keep, &err);
+    if (u == NONE) {
+        return err == SYS_E_IO ? SPACE_ACCESS_NO_REVISION : SPACE_ACCESS_NO_UNIT;
+    }
+    if (store) {
+        unit_dirty(u);
+    }
+    window_attach(c, w, u, store);
+    if (store) {
+        win->flags |= WINDOW_OPEN;
+    }
+    c->space_keep = w + 1;
+    uint64_t ns = sv_now_ns() - start;
+    fills.fills++;
+    fills.fill_ns += ns;
+    fills.fill_most = ns > fills.fill_most ? ns : fills.fill_most;
+    return SPACE_ACCESS_AGAIN;
 }
 
 /* ---- An access that left the cell (docs/m2.md 3, docs/m3.md 4) ---------- */
@@ -962,22 +1183,91 @@ static uint32_t window_of(uint64_t ipa) {
  * first has memory, and once for each when neither has, and the two need
  * not be neighbours in IPA. So only the window that holds ipa is looked
  * at, and no length is. */
-int64_t space_store(struct cell* c, uint64_t ipa) {
+enum space_access space_store(struct cell* c, uint64_t ipa) {
     locked();
     uint32_t w = window_of(ipa);
-    if (w == SYS_SPACE_WINDOWS) {
-        return -1;
+    if (w == SYS_SPACE_WINDOWS || c->windows[w].space == NONE
+        || (c->windows[w].flags & WINDOW_WRITABLE) == 0)
+    {
+        return SPACE_ACCESS_DEAD;
     }
-    return window_open(c, w);
+    if (c->windows[w].unit == NONE) {
+        return window_fill(c, w, 1);
+    }
+    window_open(c, w);
+    return SPACE_ACCESS_AGAIN;
 }
 
-int64_t space_load(struct cell* c, uint64_t ipa) {
+enum space_access space_load(struct cell* c, uint64_t ipa) {
     locked();
     uint32_t w = window_of(ipa);
-    if (w == SYS_SPACE_WINDOWS || c->windows[w].unit == NONE) {
-        return -1;
+    if (w == SYS_SPACE_WINDOWS || c->windows[w].space == NONE) {
+        return SPACE_ACCESS_DEAD;
     }
-    return 0;
+    if (c->windows[w].unit == NONE) {
+        return window_fill(c, w, 0);
+    }
+    return SPACE_ACCESS_AGAIN;
+}
+
+void space_access_say(const struct cell* c, uint64_t ipa, enum space_access why) {
+    locked();
+    uint32_t w = window_of(ipa);
+    if (w == SYS_SPACE_WINDOWS || c->windows[w].space == NONE
+        || (why != SPACE_ACCESS_NO_UNIT && why != SPACE_ACCESS_NO_REVISION))
+    {
+        sv_die("bug: a refused access said of no window, or not refused");
+    }
+    const struct window* win = &c->windows[w];
+    uint64_t             id[2];
+    uint64_t             blocks;
+    uint64_t             generation;
+    uint64_t             flags;
+    store_space_info(win->space, id, &blocks, &generation, &flags);
+    print_str(SV_STDERR, "block ");
+    print_u64(SV_STDERR, win->index);
+    print_str(SV_STDERR, " of space ");
+    print_id(id);
+    if (why == SPACE_ACCESS_NO_REVISION) {
+        print_str(SV_STDERR, " has no revision that verifies\n");
+        return;
+    }
+    int      small = block_small(win->index);
+    uint32_t dirty = 0;
+    uint32_t pinned = 0;
+    uint32_t free = 0;
+    uint32_t clean = 0; /* evictable: the cell's kept one, or ones the room refused */
+    uint32_t kept = 0;
+    uint32_t end = small ? UNITS : UNITS_HUGE;
+    for (uint32_t u = small ? UNITS_HUGE : 0; u < end; u++) {
+        if (units[u].space == NONE) {
+            free++;
+        } else if (units[u].dirt) {
+            dirty++;
+        } else if (unit_evictable(u)) {
+            clean++;
+            kept += u == cell_keep(c);
+        } else {
+            pinned++;
+        }
+    }
+    print_str(SV_STDERR, " found no unit of the block pool to load it into: of the ");
+    print_u64(SV_STDERR, small ? UNITS_SMALL : UNITS_HUGE);
+    print_str(SV_STDERR, small ? " small units, " : " huge units, ");
+    print_u64(SV_STDERR, dirty);
+    print_str(SV_STDERR, " hold writes not yet committed, ");
+    print_u64(SV_STDERR, pinned);
+    print_str(SV_STDERR, " are pinned by snapshots or are shadows, ");
+    print_u64(SV_STDERR, clean);
+    print_str(SV_STDERR, " are clean, ");
+    print_u64(SV_STDERR, kept);
+    print_str(SV_STDERR, " of them the block of the cell's last first access, ");
+    print_u64(SV_STDERR, free);
+    print_str(SV_STDERR, " are free");
+    if (free != 0 || clean > kept) {
+        print_str(SV_STDERR, ", and the machine's memory has no room for another");
+    }
+    print_str(SV_STDERR, "\n");
 }
 
 /* Every open window onto these spaces closes, in every cell, before the
@@ -991,14 +1281,13 @@ static void commit_close(const uint32_t* spaces, uint32_t n) {
         struct cell* c = sv_cell(k);
         for (uint32_t w = 0; w < c->space_window_top; w++) {
             struct window* win = &c->windows[w];
-            if (win->unit == NONE || !win->open) {
+            if (win->unit == NONE || (win->flags & WINDOW_OPEN) == 0) {
                 continue;
             }
-            uint32_t space = units[win->unit].space;
             for (uint32_t i = 0; i < n; i++) {
-                if (spaces[i] == space) {
+                if (spaces[i] == win->space) {
                     window_remap(c, w, 0);
-                    win->open = 0;
+                    win->flags &= (uint16_t)~WINDOW_OPEN;
                     break;
                 }
             }
@@ -1081,7 +1370,7 @@ static void revision_notify(const uint32_t* spaces, uint32_t n, uint64_t generat
         uint64_t     told[SYS_CAP_SLOTS / 64] = { 0 }; /* a bit per capability: told once */
         for (uint32_t w = 0; w < c->space_window_top; w++) {
             struct window* win = &c->windows[w];
-            if (win->unit == NONE || !win->snapshot) {
+            if (win->unit == NONE || (win->flags & WINDOW_SNAPSHOT) == 0) {
                 continue;
             }
             uint32_t ci = win->cap;
@@ -1089,7 +1378,7 @@ static void revision_notify(const uint32_t* spaces, uint32_t n, uint64_t generat
                 continue;
             }
             for (uint32_t i = 0; i < n; i++) {
-                if (spaces[i] == units[win->unit].space) {
+                if (spaces[i] == win->space) {
                     told[ci / 64] |= SYS_U64(1) << (ci % 64);
                     cell_revision(
                         c, (uint64_t)cap_handle(&c->caps, &c->caps.slots[ci]), generation);
@@ -1250,52 +1539,24 @@ uint32_t space_boot_spaces(const char* path) {
     return n;
 }
 
-/* What the heap of the image at path takes of the machine when a cell of
- * the image maps it, which the runtime does before the cell's main, every
- * block, and takes no refusal of (cell/heap.c): for each block of the
- * heap that no unit holds, what the unit it will be given takes. Block
- * 0's small unit takes the pages of its revision that are not zero, by
- * the drive's account (store_block_pages), nothing for a heap not made
- * yet or never committed. A later block's huge unit takes its pages that
- * are not in memory, of the lowest free ones (unit_free): a unit taken
- * before costs nothing again, so a cell of an image whose last cell has
- * ended asks for no more than its own. Nothing for a block that finds no
- * free unit: its map takes a shadow's, or is refused for the pool. What a
- * start asks the machine for with the cell's own (sv/main.c,
- * start_memory). Bound: the units, twice. */
+/* What the heap of the image at path takes of the machine before the
+ * cell's main: its block 0, whose header the runtime reads at start
+ * (cell/heap.c), when no unit holds it: the pages of its revision that are
+ * not zero, by the drive's account (store_block_pages), nothing for a heap
+ * not made yet or never committed. Its later blocks are loaded at their
+ * first access, each into a huge unit that the machine has room for or
+ * one evicted from a clean block (unit_take), so a start does not ask for
+ * them, and a heap larger than the pool starts. What a start asks the
+ * machine for with the cell's own (sv/main.c, start_memory). */
 uint64_t space_boot_fresh(const char* path) {
     locked();
     int64_t space = boot_space_find(path, 0);
-    if (space < 0) {
+    if (space < 0 || unit_find((uint32_t)space, 0) != NONE) {
         return 0; /* boot_space makes a heap of one block, with no revision */
     }
-    uint64_t id[2];
-    uint64_t blocks;
-    uint64_t generation;
-    uint64_t flags;
-    store_space_info((uint32_t)space, id, &blocks, &generation, &flags);
-    uint64_t fresh = 0;
-    if (unit_find((uint32_t)space, 0) == NONE) {
-        uint64_t pages[PAGE_WORDS];
-        store_block_pages((uint32_t)space, 0, pages);
-        fresh += pages_bytes(pages);
-    }
-    uint64_t held = 0; /* of the later blocks */
-    for (uint32_t u = 0; u < UNITS_HUGE; u++) {
-        held += units[u].space == (uint32_t)space && !units[u].snapshot
-             && units[u].shadow_of == NONE;
-    }
-    if (held > blocks - 1) {
-        sv_die("bug: more units hold a heap's blocks than it has");
-    }
-    uint64_t need = blocks - 1 - held;
-    for (uint32_t u = 0; u < UNITS_HUGE && need != 0; u++) {
-        if (units[u].space == NONE) {
-            fresh += room_absent(unit_pages(u), SYS_BLOCK_SIZE);
-            need--;
-        }
-    }
-    return fresh;
+    uint64_t pages[PAGE_WORDS];
+    store_block_pages((uint32_t)space, 0, pages);
+    return pages_bytes(pages);
 }
 
 /* sv_cell_start's check: the replicator writes the heap or the default
@@ -1340,6 +1601,19 @@ void space_report(void) {
     uint64_t absent = room_absent(pool_huge, (uint64_t)UNITS_HUGE * SYS_BLOCK_SIZE)
                     + room_absent(pool_small, (uint64_t)UNITS_SMALL * SYS_BLOCK_SIZE);
     uint64_t held = (uint64_t)UNITS * SYS_BLOCK_SIZE - absent;
+    if (fills.fills != 0 || fills.evictions != 0) {
+        print_str(SV_STDERR, "sv: pool: ");
+        print_u64(SV_STDERR, fills.fills);
+        print_str(SV_STDERR, " first accesses gave a window its block, ");
+        print_u64(SV_STDERR, fills.loads);
+        print_str(SV_STDERR, " blocks were loaded into a unit, ");
+        print_u64(SV_STDERR, fills.evictions);
+        print_str(SV_STDERR, " clean units evicted; a first access ");
+        print_u64(SV_STDERR, fills.fills == 0 ? 0 : fills.fill_ns / fills.fills / 1000);
+        print_str(SV_STDERR, " us under the lock on average, the longest ");
+        print_u64(SV_STDERR, fills.fill_most / 1000);
+        print_str(SV_STDERR, " us\n");
+    }
     if (live[0] + live[1] + shadows[0] + shadows[1] + pinned[0] + pinned[1] == 0 && held == 0) {
         return;
     }

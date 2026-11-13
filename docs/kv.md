@@ -53,9 +53,10 @@ in one store transaction; `_build/kvtest` passes under the sanitizers;
   no free list, no reference counts (decision 3). It runs when the app
   says, with no transaction open.
 - **Out of K1:** readers in another cell (they need a mapping at the
-  committed revision, docs/hypercell.md 2); stores larger than the block
-  pool (demand mapping, docs/m2.md decision 13); per-block compaction and
-  page reuse under open readers; the inspector's reading of a store (M6
+  committed revision, docs/hypercell.md 2); stores of more than
+  `KV_BLOCKS_MAX` blocks, which the block pool no longer bounds since
+  `sv` loads a block at its first access and evicts clean ones
+  (docs/project.md 10); per-block compaction and page reuse under open readers; the inspector's reading of a store (M6
   lists spaces, not their structure); typed records, a schema and the
   language's `persist` roots over the store; values over `KV_VALUE_MAX`,
   which are spaces; the tree, the clocks and the sync of K2 and K3; the
@@ -134,7 +135,7 @@ In `lib/kv.h`, each with its reason there as here.
 | name | value | why |
 |---|---|---|
 | `KV_PAGE_SIZE` | 4,096 | LMDB's page and the smallest host page; 512 to a block; two entries of the largest key and inline value fit a leaf |
-| `KV_BLOCKS_MAX` | 256 | 512 MiB: a store, a heap and a photo fit the 1 GiB block pool together, since a store is mapped eagerly; 131,072 pages, so a page number is a `uint32_t`; the free bitmap is 256 bits |
+| `KV_BLOCKS_MAX` | 256 | 512 MiB, chosen when a store was mapped eagerly so that a store, a heap and a photo fit the 1 GiB block pool together; `sv` loads a block at its first access now (docs/project.md 10), and the number stays: 131,072 pages, so a page number is a `uint32_t`; the free bitmap is 256 bits |
 | `KV_PAGES_MAX` | 131,072 | `KV_BLOCKS_MAX` × 512: the move table's size |
 | `KV_KEY_MAX` | 511 | LMDB's and kvdb's limit, so that K2's encoding fits unchanged, and two maximal entries fit a leaf |
 | `KV_INLINE_MAX` | 1,024 | with `KV_KEY_MAX`, two entries fit a leaf (section 2, nodes), so a leaf is never underfull by construction |
@@ -429,9 +430,10 @@ flowchart LR
   the report's rights and the mapping; `kv_host_grow` is `cell_space_grow`
   of one block and `cell_space_map_at` of it; `kv_host_fail` is the
   runtime's fault path (`cell_assert`'s). `cell_kv_close(&store)` is
-  `cell_space_close`. A store of 256 blocks opens in about 400 ms today,
-  the eager map of docs/measurements/m2-step-7-numbers.md; demand
-  mapping is `sv`'s refinement (docs/m2.md decision 13), not the
+  `cell_space_close`. The map loads nothing: `sv` loads each block at
+  its first access (docs/project.md 10), so an open costs the blocks the
+  open reads, and a scan the blocks it reaches
+  (docs/measurements/demand-loading.md); that is `sv`'s, not the
   store's.
 - **The default store.** Every cell gets a store beside its heap: `sv`
   derives its id from the image path under its own salt, creates the
@@ -634,6 +636,6 @@ What else was considered is in parentheses.
 Open: whether the language's `persist` roots become typed records over a
 store, and what the heap keeps once an app has one (likely the store's
 id and little else); whether the source graph of docs/lang.md 6 is the
-first customer of `lib/kv.c` on the Mac, in place of SQLite; demand
-mapping, for a store larger than the pool; per-block compaction; the
-inspector's read-only path into a store.
+first customer of `lib/kv.c` on the Mac, in place of SQLite; a store of
+more than `KV_BLOCKS_MAX` blocks, which the pool no longer bounds;
+per-block compaction; the inspector's read-only path into a store.

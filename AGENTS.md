@@ -593,9 +593,25 @@ anywhere: no packages, no init system, no shell inside the image.
   fifths of the pool's huge units, whose shadows fill the rest, then a
   snapshot of the last block, read from the drive into a unit that
   becomes its shadow, one of block 0 onto its small shadow, and a fresh
-  space whose block 1 maps by taking a shadow's unit, a commit whose
-  line says how many blocks were hashed without one, and four blocks
-  read back from the drive),
+  space whose block 1 is loaded at its first store by taking a shadow's
+  unit, a commit whose line says how many blocks were hashed without
+  one, and four blocks read back from the drive),
+  `apps/evict` (the pool a cache of what cells touch, docs/project.md
+  10, with `incognito=1`: a space of 640 blocks, a quarter more than the
+  pool's huge units, written and committed in batches, what a first
+  access costs by kind of block, then the whole space in one map that
+  loads nothing, read and verified start to end, 640 first accesses
+  that evict the clean block loaded longest ago once the pool is full,
+  and back, 128 of them; a second cell spawned beside the 640 mapped
+  blocks writes, commits and reads back 16 of its own, and two seconds
+  of NOP round trips beside a cell that reads the space in a loop say
+  what a doorbell waits while another cell's loads hold `sv`'s lock;
+  `sv`'s pool line at the end counts the first accesses, the blocks loaded
+  and the units evicted), `apps/dirty` (a first access with no unit to
+  load into, with `incognito=1` beside `apps/hello`: a byte stored in
+  each of 600 blocks, none committed, until every huge unit holds writes
+  not yet committed; `sv` ends the cell at the next store with a line
+  that says what holds the pool's units, and `apps/hello` runs on),
   `apps/time` (the wall clock and the time zone, docs/time.md 7: the
   clock once a second for twelve seconds as a date in UTC and as the
   time of day in the Mac's zone, with its offset and name, and a line

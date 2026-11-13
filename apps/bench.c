@@ -4,7 +4,8 @@
  * and with; the first store to each of 32 blocks after a commit, which
  * opens their windows again (docs/m2.md 3); filling 64 MiB through a
  * space against the same fill of a Memory object; SPACE_MAP of 32 and of
- * 256 blocks with revisions, read and hashed. Every run leaves two spaces of
+ * 256 blocks with revisions, and a first load from each block, which
+ * reads and hashes it (docs/project.md 10). Every run leaves two spaces of
  * 288 blocks in the store: deleting _build/store.img wipes them. */
 #include "cell/cell.h"
 
@@ -104,7 +105,8 @@ void cell_main(const struct sys_boot_info* boot) {
     put_us(cell_ticks() - t0);
 
     /* 64 MiB through a Memory object, then through a space whose windows
-     * are closed: the same loop, plus one exit per block. */
+     * have no unit yet: the same loop, plus one exit per block, which
+     * loads the block (docs/project.md 10). */
     int64_t   mem = cell_mem_create(MEMORY_SIZE);
     uint64_t* m = cell_mem_map(mem, NULL);
     if (mem <= 0 || m == NULL) {
@@ -139,7 +141,7 @@ void cell_main(const struct sys_boot_info* boot) {
     commit_timed(small, SYS_COMMIT_SYNC, "1 block");
 
     /* 512 MiB written and committed, then both spaces mapped again from
-     * the store: read and hashed. */
+     * the store, and a word loaded from each block: read and hashed. */
     uint64_t* l = cell_space_map(large, 0, LARGE);
     if (l == NULL) {
         fail("SPACE_MAP of 256 blocks");
@@ -157,12 +159,31 @@ void cell_main(const struct sys_boot_info* boot) {
     uint64_t t1 = cell_ticks();
     l = cell_space_map(large, 0, LARGE);
     uint64_t t2 = cell_ticks();
-    if (s == NULL || l == NULL || s[1] != (1 ^ 2) || l[1] != (1 ^ 3)) {
-        fail("the spaces read back");
+    if (s == NULL || l == NULL) {
+        fail("the spaces map again");
     }
-    SAY("bench: SPACE_MAP of 32 blocks, read and hashed: ");
+    uint64_t t3 = cell_ticks();
+    for (uint64_t i = 0; i < SMALL; i++) {
+        uint64_t w = i * BLOCK_WORDS + 1; /* what fill wrote there */
+        if (((volatile uint64_t*)s)[w] != (w ^ 2)) {
+            fail("the small space reads back");
+        }
+    }
+    uint64_t t4 = cell_ticks();
+    for (uint64_t i = 0; i < LARGE; i++) {
+        uint64_t w = i * BLOCK_WORDS + 1;
+        if (((volatile uint64_t*)l)[w] != (w ^ 3)) {
+            fail("the large space reads back");
+        }
+    }
+    uint64_t t5 = cell_ticks();
+    SAY("bench: SPACE_MAP of 32 blocks with revisions: ");
     put_us(t1 - t0);
-    SAY("bench: SPACE_MAP of 256 blocks, read and hashed: ");
+    SAY("bench:   a first load from each, read and hashed: ");
+    put_us(t4 - t3);
+    SAY("bench: SPACE_MAP of 256 blocks with revisions: ");
     put_us(t2 - t1);
+    SAY("bench:   a first load from each, read and hashed: ");
+    put_us(t5 - t4);
     SAY("bench: ok\n");
 }

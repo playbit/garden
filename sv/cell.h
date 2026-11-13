@@ -158,6 +158,11 @@ struct cell {
      * (sv/space.c, window_set and window_release). 0 in a slot no cell
      * maps a space in. */
     uint32_t space_window_top;
+    /* The window the cell's last first access filled, plus one, 0 for
+     * none: whatever unit that window maps still is one the cell's next
+     * first access does not evict, since an access across the boundary of
+     * two windows needs both blocks at once (sv/space.c, window_fill). */
+    uint32_t space_keep;
 };
 
 /* Creates the VM, copies the image in, writes the boot state and readies

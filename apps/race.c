@@ -5,8 +5,9 @@
  * the writer, then COMMITS commits with SYNC while the writer fills the
  * space, each printed with its generation and its time, until the
  * writer says it is done. Alone, with the root record present, it is the
- * verifier: it maps every block, which fails with SYS_E_IO if a
- * revision's hash does not match its bytes, and says how many blocks
+ * verifier: it maps every block and reads each, whose first access sv
+ * ends the cell at when no revision of it matches its hash
+ * (docs/project.md 10), and says how many blocks
  * hold one round of the writer's pattern throughout: a block the writer
  * was filling at the close holds two, which is the writer's business
  * (docs/m2.md 1), not a torn revision.
@@ -45,7 +46,8 @@ static void fail(const char* what) {
     cell_exit(1);
 }
 
-/* The verifier: every block read and hashed by SPACE_MAP, then counted. */
+/* The verifier: every block read and hashed by sv at its first access,
+ * then counted. */
 static void verify(const struct record* r) {
     uint64_t id[2];
     memcpy(id, r->id, sizeof id);
@@ -55,7 +57,7 @@ static void verify(const struct record* r) {
     }
     const uint64_t* p = cell_space_map(space, 0, RACE_BLOCKS);
     if (p == NULL) {
-        fail("SPACE_MAP: a revision does not match its hash");
+        fail("SPACE_MAP of every block");
     }
     uint64_t whole = 0;
     uint64_t never = 0;

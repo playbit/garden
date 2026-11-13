@@ -254,12 +254,14 @@
 #define SYS_SPACE_WINDOW_IPA SYS_U64(0x100000000)
 #define SYS_SPACE_WINDOWS    2048
 /* Host memory for blocks: 1 GiB in units of one block on the host's huge
- * pages, so that a 900 MiB blob fits M2's eager mapping. A block's pages
- * stay in it while any cell maps the block or it holds writes not yet
- * committed. Block 0 of every space is not in it: sv holds it in a unit
- * of its own on the host's small pages, which takes what the block holds
- * and no more (sv/space.c), so that a small object costs what it
- * touches. */
+ * pages, a cache of what cells touch (docs/project.md 10). A block is
+ * loaded into a unit at the first access through a window that maps it,
+ * not at the map, and stays while a window maps it, until a load finds no
+ * free unit and evicts it: a block with writes not yet committed, or that
+ * a snapshot window maps, is not evicted. Block 0 of every space is not
+ * in it: sv holds it in a unit of its own on the host's small pages,
+ * which takes what the block holds and no more (sv/space.c), so that a
+ * small object costs what it touches. */
 #define SYS_BLOCK_POOL_SIZE SYS_U64(0x40000000)
 /* Where a cell sees its heap: the first address of the high half, which
  * TTBR1_EL1 translates with T1SZ 16 (48-bit VA), block i at the base plus
@@ -579,8 +581,16 @@
                                   /* revision with SNAPSHOT (docs/kvr.md 2);   */
                                   /* SYS_E_INVALID when the handle already     */
                                   /* maps one of the blocks or the range is    */
-                                  /* outside the space; SYS_E_IO when a        */
-                                  /* block's revisions fail their hash.        */
+                                  /* outside the space; SYS_E_BOUNDS when d is */
+                                  /* not in RAM; SYS_E_FULL when the cell has  */
+                                  /* no run of count free windows. A live map  */
+                                  /* loads nothing: a block is loaded at the   */
+                                  /* first access through its window, and the  */
+                                  /* cell ends there when the block pool has   */
+                                  /* no unit for it or no revision verifies. A */
+                                  /* SNAPSHOT map loads its blocks: SYS_E_FULL */
+                                  /* when the pool has no unit, SYS_E_IO when  */
+                                  /* a block's revisions fail their hash.      */
 #define SYS_OP_SPACE_GROW 14      /* a = handle (WRITE), b = blocks to add, at */
                                   /* least 1. result = the new block count, or */
                                   /* SYS_E_FULL past SYS_SPACE_BLOCKS_MAX.     */
@@ -1214,8 +1224,6 @@ _Static_assert(SYS_HEAP_VA == ~SYS_U64(0) << 48, "the heap starts the 48-bit hig
 _Static_assert(
     SYS_HEAP_BLOCKS_MAX* SYS_BLOCK_SIZE == SYS_U64(0x40000000),
     "the heap's blocks fill one level-2 table, 1 GiB");
-_Static_assert(
-    SYS_HEAP_BLOCKS_MAX* SYS_BLOCK_SIZE <= SYS_BLOCK_POOL_SIZE, "a whole heap fits the block pool");
 _Static_assert(SYS_SPACE_VA == SYS_HEAP_VA + (SYS_U64(1) << 40), "space slots one TiB up");
 _Static_assert(SYS_SPACE_SLOTS == SYS_SPACE_WINDOWS, "a slot per window");
 _Static_assert(

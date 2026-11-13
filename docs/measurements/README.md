@@ -91,11 +91,14 @@ is over boots. The entry has the method and the spread.
 | a commit of one page of block 0, `apps/pages`'s thousand | 369 to 468 µs | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
 | a snapshot mapping of 1 block, block 0: copied, shared, from the drive | 55 to 58, 44 to 45, 768 to 778 µs | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
 | a snapshot mapping of 32 blocks: copied, shared, from the drive | 1.7 to 2.2 ms, 0.45 to 0.57, 24.2 to 25.9 | 2026-11-12 | [memslot-wait](memslot-wait.md) |
+| a block's first access through a live window, from the cell: read from the drive and verified, never written, loaded already through another window | 834 to 909 µs, 149 to 154, 127 to 133 | 2026-11-12 | [demand-loading](demand-loading.md) |
+| a cell's round trips beside a cell whose every access loads a block, mean | 292 to 311 µs | 2026-11-12 | [demand-loading](demand-loading.md) |
 | `REVISION` after a commit | 740 to 3,201 µs | 2026-11-09 | [k6-snapshots](k6-snapshots.md) |
 | fill 64 MiB, a Memory object, the cell's first touch | 39.0 to 42.1 ms | 2026-11-10 | [memory-object-blocks](memory-object-blocks.md) |
 | **The key-value store, the tree and the sync** | | | |
 | a small object in the block pool, of the host's memory: a heap of one block, a heap and a small table | 4 KiB, 20 KiB | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
 | a put in a transaction of 10,000, block 0's pages touched first; `kv_get` | 953 to 959 ns; 208 to 250 ns | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
+| `cell_space_open` and `cell_kv_open` of a store of 84 blocks | 1 ms | 2026-11-12 | [demand-loading](demand-loading.md) |
 | a transaction of one put and `kv_commit`, in block 0 | 24.7 to 25.7 µs | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
 | the first such transaction after a `cell_commit`, its pages faulted again and the shadow taken | 1.08 to 1.33 ms | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
 | a put into the tree, in a transaction of 10,000 | 8.2 to 9.0 µs | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |

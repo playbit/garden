@@ -77,18 +77,18 @@ flowchart LR
 - **A unit is the committed content while it is clean**: no store since
   its commit, which `dirt` says. A snapshot window onto a clean unit with
   no writable window is the unit itself, shared with any read-only live
-  window: nothing can change it before a writable window is made, and
-  making one is an op.
+  window: nothing can change it before a writable window touches it,
+  which splits first.
 - **The committed content parts from the live content by a copy**, into
   a free unit, the shadow of docs/revisions.md 3, which the commit diffs
   against. K5 took it at the first store, lazily, since a writable
   window that never stores wants no copy. K6 keeps that where no snapshot
-  shares the unit, and takes it at map time where one does: when a
-  writable window is made onto a unit that snapshot windows share, the
-  snapshot windows move to the copy; when a snapshot is taken of a clean
-  unit under a writable window, the snapshot maps the copy. Either way
-  the first store finds the shadow in place and copies nothing, so a
-  store never needs a unit it cannot get.
+  shares the unit, and takes it before the first store where one does:
+  when a writable window's first access finds a unit that snapshot
+  windows share, the snapshot windows move to the copy; when a snapshot
+  is taken of a clean unit under a writable window, the snapshot maps
+  the copy. Either way the first store finds the shadow in place and
+  copies nothing.
 - **A snapshot of a dirty block** maps its shadow. A dirty block with no
   shadow, because the pool had no free unit at its first store, reads
   its committed revision into a unit, as today, and that unit becomes
@@ -100,7 +100,7 @@ flowchart LR
   window goes. The holders hear `REVISION` as before; one that remaps
   gets the live unit, clean, or its new shadow.
 - **The pool holds as many mappings as it did**: a shadow no window maps
-  is disposable and evicted for a mapping, as since K5 step 3; one that
+  is disposable and evicted for a load, as since K5 step 3; one that
   windows map is a mapping's and stays. A snapshot pins a unit of its own
   only for an old revision someone still reads, or for a block whose
   owner is writing, where the shadow exists anyway.
@@ -127,19 +127,23 @@ The operations, each under `sv`'s lock:
   block's unit, loaded if absent (the only read). If `U` is dirty: its
   shadow `S`, or, when it has none, a unit read from the committed
   revision that becomes its shadow; the window maps `S`. If `U` is clean
-  and a writable window maps it in any cell, or it has a shadow already:
+  and a writable window maps it in any cell (one that has touched it: a
+  live window gets its unit at its first access, docs/project.md 10),
+  or it has a shadow already:
   its shadow `S`, taken now as a copy of `U` when it has none; the
   window maps `S`. If `U` is clean with no writable window and no
   shadow: the window maps `U`. So a unit never carries both a shadow and
   snapshot windows, which is what the split below requires. A copy or a
   read that finds no unit fails the map with `SYS_E_FULL`, nothing of
   the call staying, as today.
-- **`SPACE_MAP` with WRITE**, live: `U` as above. If `U` is clean, has no
-  shadow and snapshot windows map it: a copy `S` is taken, `U`'s shadow,
-  and every snapshot window onto `U`, in every cell, is remapped onto
-  `S`, read-only as it was; `SYS_E_FULL` when no unit can be had. Then
-  the window maps `U`, read-only until its first store, as docs/m2.md 3
-  says.
+- **`SPACE_MAP` with WRITE**, live: no unit; the window's first
+  access, a load or a store, finds or loads `U` (`window_fill`). If `U`
+  is clean, has no shadow and snapshot windows map it: a copy `S` is
+  taken, `U`'s shadow, and every snapshot window onto `U`, in every
+  cell, is remapped onto `S`, read-only as it was. Then the window maps
+  `U`, read-only until its first store, as docs/m2.md 3 says, or
+  writable with `U` dirty when the access was the store. When no unit
+  can be had for `U` or for `S`, the cell ends at that access.
 - **The first store** (`window_open`): when `U` has no shadow, a copy is
   taken if a unit is free, as K5 step 3 does; when it has one, nothing.
   Either way the store lands in `U`.
@@ -154,8 +158,11 @@ The operations, each under `sv`'s lock:
   content, takes over as the block's unit with the unit's manifest, its
   snapshot windows sharing it, and is free too when nothing maps it. A
   dirty unit keeps its dirt and its shadow, as K5 says.
-- **Eviction** (`unit_take`): a shadow with `maps` 0, never one with
-  windows, of the kind the mapping needs.
+- **Eviction** (`unit_take`), of the kind the load needs: a shadow with
+  `maps` 0 first; else the block's unit taken longest ago that is
+  clean, has no shadow and no snapshot window maps, its live windows
+  losing their memslots (docs/project.md 10). Never a shadow with
+  windows, an old revision, or a unit a snapshot window maps.
 - **`REVISION`**: to every cell with a snapshot window onto the space, as
   docs/kvr.md 2 says, whichever unit the window maps.
 
@@ -327,10 +334,12 @@ What else was considered is in parentheses.
    2 MiB and 512 hashes per block per snapshot, and a unit held per
    watch. Pages shared between units: a window is one memslot over one
    unit, and 512 memslots per block is not a pool.)
-2. **The split at map time, never at a store.** A map is an op and can
-   say `SYS_E_FULL`; a store cannot, so the copy a snapshot needs is
-   taken when the writable window or the snapshot is made, and the first
-   store finds it. Where no snapshot shares the unit, the first store
+2. **The split before the first store, never at it.** A map is an op
+   and can say `SYS_E_FULL`; a store cannot, so the copy a snapshot
+   needs is taken when the snapshot is made, or at the writable live
+   window's first access, which loads its block (docs/project.md 10)
+   and ends the cell when no unit can be had, as a load does; the first
+   store finds the copy. Where no snapshot shares the unit, the first store
    copies lazily as K5 does, so that a writable window that never
    stores costs nothing. (A copy at every writable map: a program that
    maps 256 blocks and touches one would fill the pool with shadows.)
@@ -359,4 +368,9 @@ What else was considered is in parentheses.
    the pool holds as many mappings as it did, since a snapshot no longer
    takes a unit beside the shadow. (Evicting it and moving its windows
    to a fresh read of the revision: a read under pressure, for a reader
-   that may be mid-page.)
+   that may be mid-page.) Since clean blocks are evicted
+   (docs/project.md 10) the rule covers every unit a snapshot window
+   maps, the block's own among them, and an old revision: a snapshot's
+   window loads at the map and keeps its unit, since a load at a later
+   access would read whatever is committed then, and the drive keeps
+   no older revision than a block's parent.

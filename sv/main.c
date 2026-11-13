@@ -838,8 +838,10 @@ _Static_assert(SV_LINE_IMAGES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in the 
  *
  * With either a start asks for what an image has past the part that is in
  * the number, by the block, which sv itself writes into the RAM, and for
- * what the image's heap will take of the block pool, which the cell's
- * runtime maps before its main and takes no refusal of (cell/heap.c).
+ * the pages of the heap's block 0 the block pool will hold, which the
+ * cell's runtime reads before its main and takes no refusal of
+ * (cell/heap.c); the heap's later blocks are loaded at their first
+ * access, which evicts a clean block when the machine is short.
  *
  * A cell that touches more of its 64 MiB takes more, when it does, and
  * sv is not asked: the host backs a cell's RAM in the kernel, at the
@@ -1032,8 +1034,8 @@ static void cells_limit_set(const char** envp, uint32_t line_slots) {
  * that is asked for with it, by the block, since huge pages back a later
  * slot's RAM too from its third block on: sv writes the whole image into
  * the cell's RAM right after (sv/cell.c, cell_prepare), up to 64 MiB of
- * it. And the blocks the image's heap will take of the block pool
- * (sv/space.h). */
+ * it. And the heap's block 0, which the runtime reads before the cell's
+ * main (sv/space.h, space_boot_fresh). */
 static int64_t start_memory(uint32_t index, const char* name, uint64_t image_size) {
     int      huge = index < CELL_HUGE_SLOTS;
     uint64_t cell = huge ? SV_CELL_RAM_HUGE : SV_CELL_RAM;

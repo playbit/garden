@@ -160,7 +160,14 @@ someone has, there is.
 ## 3) The commit
 
 - **The pool.** A loaded block is in a unit of `sv`'s block pool, of
-  one of two kinds. Block 0 of every space is in a small unit, on the
+  one of two kinds. A block is loaded at the first access through a
+  window that maps it, not at the map, and stays while a window maps it
+  or it holds writes not yet committed; a load that finds no unit of its
+  kind free takes a disposable shadow's (below), else evicts the clean
+  block taken longest ago from every window onto it, which loads it
+  again at its next access (docs/project.md 10; sv/space.c,
+  `unit_take`). A unit with dirt, a shadow or a snapshot window is not
+  evicted (docs/snapshots.md 2). Block 0 of every space is in a small unit, on the
   host's small pages, which holds the pages of the block that are not
   zero and no more: a small object, a heap of one block, a small table,
   takes kilobytes of the host where it took 2 MiB, and 4 MiB with a
@@ -178,11 +185,11 @@ someone has, there is.
   something other than zeros, which the host's page map says it has a
   page for, and nothing else. A unit that is dirty already, or with no
   free unit of its kind, gets none. A shadow no window maps is
-  disposable: a mapping that finds no free unit of its kind takes such
-  a shadow's, and that block is hashed at its commit, so each kind holds
-  as many mappings as it did without shadows, 512 units less the dirty
-  ones, and a commit's line says how many of its blocks were hashed
-  without one. Snapshot windows
+  disposable: a load that finds no free unit of its kind takes such
+  a shadow's before it evicts a block, and that block is hashed at its
+  commit, so each kind holds as many loaded blocks as it did without
+  shadows, 512 units less the dirty ones, and a commit's line says how
+  many of its blocks were hashed without one. Snapshot windows
   map a shadow too, since it is the committed content, and keep it
   (docs/snapshots.md 2). Otherwise the shadow stays with the
   unit until the commit that writes the block, through a cell's exit

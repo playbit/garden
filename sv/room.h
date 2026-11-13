@@ -12,7 +12,8 @@
  * free (sv/room.c, ROOM_KEPT), and says whether the rest holds what is
  * asked. A cell's start, a Memory object's creation and a unit of the
  * block pool ask (sv/main.c, start_memory; sv/cap.c, object_create_memory;
- * sv/space.c, unit_free), and the answer no is SYS_E_FULL to the cell.
+ * sv/space.c, unit_free), and the answer no is SYS_E_FULL to the cell, or
+ * for a unit the eviction of a clean block's (sv/space.c, unit_take).
  *
  * What is promised and not backed sv does not keep a count of: it asks
  * the host which pages it has given (/proc/self/pagemap, room_absent),

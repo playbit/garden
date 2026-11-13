@@ -6,15 +6,14 @@
  * shadow and takes nothing; a snapshot mapping of the last block, which
  * got no shadow at its store: its committed revision is read into a unit
  * that becomes its shadow, taking a shadow no window maps
- * (docs/snapshots.md 2); the mapping of a fresh space's block 1, which
- * takes a shadow's unit too, since a shadow is disposable and a mapping
- * is not; a commit of all of it, whose line says how many blocks were
- * hashed without a shadow; the blocks read back from the drive: block 1,
- * whose shadow was evicted, the last block, block 0 diffed by its shadow
- * under the snapshot, and the fresh space's; and last, a snapshot under a
- * read-only window after the writer closed, which maps the shadow the
- * writer's snapshot made, so that a writable map after it finds the unit
- * without snapshot windows of its own. */
+ * (docs/snapshots.md 2); the first store to a fresh space's block 1,
+ * whose load takes a shadow's unit too, since a shadow is disposable and
+ * a loaded block is not (docs/project.md 10); a commit of all of it, whose line says how many
+ * blocks were hashed without a shadow; the blocks read back from the drive: block 1, whose shadow
+ * was evicted, the last block, block 0 diffed by its shadow under the snapshot, and the fresh
+ * space's; and last, a snapshot under a read-only window after the writer closed, which maps the
+ * shadow the writer's snapshot made, so that a writable map after it finds the unit without
+ * snapshot windows of its own. */
 #include "cell/cell.h"
 
 #define UNITS  (SYS_BLOCK_POOL_SIZE / SYS_BLOCK_SIZE) /* the huge units */

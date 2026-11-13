@@ -520,19 +520,21 @@ what follows them are not started.
    Dawn's wire in the app language, and the compositor rewritten in the
    language and drawing with it. The plan, and what of it is built, is
    in [docs/m7.md](m7.md).
-10. **Persistent memory bounded by storage.** A mapped block of
-    a space takes a unit of `sv`'s block pool for as long as a window
-    maps it or it holds writes not yet committed, and the runtime maps a
-    cell's whole heap before the cell runs. Block 0 of a space takes a
-    small unit, one of 512 on the host's small pages that holds the
-    block's pages that are not zero, so that a small object costs what
-    it touches; every later block a huge unit, one of 512 of 2 MiB for
-    every cell together (docs/revisions.md 3, "The pool"). So one cell
-    that maps or dirties the pool ends the next at its boot, and no heap
-    can be larger than the pool, whatever its address space. A share of the pool for each cell would
-    bound that and is the wrong bound: what limits a cell's persistent
-    memory is the machine's storage, and RAM is a cache of it. The
-    design, with no specification yet:
+10. **Persistent memory bounded by storage.** A block of a space takes
+    a unit of `sv`'s block pool from the first access through a window
+    that maps it, and gives it back when a load finds the pool short
+    and the block is clean (docs/revisions.md 3, "The pool"); that part
+    is built. Block 0 of a space takes a small unit, one of 512 on the
+    host's small pages that holds the block's pages that are not zero,
+    so that a small object costs what it touches; every later block a
+    huge unit, one of 512 of 2 MiB for every cell together. What is not
+    built is the rest of this item: a block with writes not yet
+    committed stays in its unit, so what all cells have written and not
+    committed is bounded by the pool, and a first access that finds
+    every unit dirty or pinned ends its cell with a message. A share of
+    the pool for each cell would bound that and is the wrong bound: what
+    limits a cell's persistent memory is the machine's storage, and RAM
+    is a cache of it. The design, with no specification yet:
     - **An address is a name, not a reservation.** The persistent half
       is all that `TTBR1_EL1` translates, 256 TiB, and a root reserves
       address space as a data stack does. What a cell has mapped at one
@@ -541,7 +543,9 @@ what follows them are not started.
       recycles, the least recently used first.
     - **RAM is a cache.** A window may exist without a unit, a block's
       unit is loaded at the window's first access, and a clean block is
-      evicted when the pool is short. A block with writes not yet
+      evicted when the pool is short: built, in `sv` alone, the oldest
+      clean block loaded the first to go (sv/space.c, `unit_take`;
+      docs/measurements/demand-loading.md). A block with writes not yet
       committed leaves RAM too, to an extent no revision names, so that
       RAM does not bound what a cell writes between commits. No cell
       has a share of the block pool. `MAP` goes with this step, since a
@@ -563,9 +567,10 @@ what follows them are not started.
     RAM for objects that touch few pages of a block
     (docs/measurements/pool-small-block-zero.md); a small unit's
     manifest, 18 KiB whatever the block holds, which bounds how many
-    small objects can be loaded at once; how `sv` evicts under KVM;
-    and `sv`'s walk of every window at every commit, which has to
-    become a count of the open ones.
+    small objects can be loaded at once; the order evictions go in,
+    first in first out today, since `sv` sees no access bits; and
+    `sv`'s walk of every window at every commit, which has to become a
+    count of the open ones.
 
     The store's format for all of this is version 3, planned in
     [docs/store_plan.md](store_plan.md) and being built: `sv`'s store

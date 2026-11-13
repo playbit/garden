@@ -2500,19 +2500,34 @@ static void cell_drain(struct cell* c) {
 }
 
 /* An access, outside the doorbell, to an IPA with no memory the cell may
- * access that way: a store to a space window closed by sv (docs/m2.md 3),
- * which opens; a load from a window of its own that another cell's commit
- * was remapping at that moment (docs/m3.md 4), which is mapped again now
- * that the lock is ours; or the cell's death. In the first two the
- * instruction runs again in the cell, whether the host decoded it or not:
- * sv completes no access. */
+ * access that way: the first to a space window, whose block is loaded
+ * (docs/project.md 10); a store to a space window closed by sv
+ * (docs/m2.md 3), which opens; a load from a window of its own that
+ * another cell's commit was remapping at that moment (docs/m3.md 4),
+ * which is mapped again now that the lock is ours; or the cell's death.
+ * In the first three the instruction runs again in the cell, whether the
+ * host decoded it or not: sv completes no access. A first access that
+ * finds no unit of the pool to load the block into, or no revision of it
+ * that verifies, has no result to return: the cell ends there, as at a
+ * fault, and the run goes on. */
 static void cell_access(struct cell* c, const struct vm_exit* e) {
-    int64_t r = e->is_write ? space_store(c, e->addr) : space_load(c, e->addr);
-    if (r == 0) {
-        if (e->kind == VM_EXIT_MMIO && vm_access_again(&c->vm) < 0) {
-            cell_dead(c, "the vCPU could not be run");
-        }
-        return;
+    enum space_access r = e->is_write ? space_store(c, e->addr) : space_load(c, e->addr);
+    switch (r) {
+        case SPACE_ACCESS_AGAIN:
+            if (e->kind == VM_EXIT_MMIO && vm_access_again(&c->vm) < 0) {
+                cell_dead(c, "the vCPU could not be run");
+            }
+            return;
+        case SPACE_ACCESS_NO_UNIT:
+        case SPACE_ACCESS_NO_REVISION:
+            cell_out_flush(c);
+            say(c, e->is_write ? "ended at a store to " : "ended at a load from ");
+            print_hex(SV_STDERR, e->addr);
+            print_str(SV_STDERR, ": ");
+            space_access_say(c, e->addr, r);
+            cell_finish(c, SYS_EXIT_FAULTED, 1);
+            return;
+        case SPACE_ACCESS_DEAD: break;
     }
     say(c, e->kind == VM_EXIT_MMIO ? "MMIO " : "data abort, not decoded, ");
     print_str(SV_STDERR, e->is_write ? "store" : "load");

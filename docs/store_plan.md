@@ -218,9 +218,10 @@ lost, reported, and every block under it fails by name. A pointer to a
 data page or a whole extent has no check: its hash covers its bytes.
 
 A data page that fails makes its block unreadable on this machine, by
-name, `SYS_E_IO` at the map: there is no parent revision to read in
-its place (decision 3), and no other place to try, since the node that
-names it gave its check.
+name: `SYS_E_IO` at a snapshot's map, and a live window's cell ended at
+an access that loads the block (docs/project.md item 10). There is no
+parent revision to read in its place (decision 3), and no other place
+to try, since the node that names it gave its check.
 
 What it costs on the drive:
 
