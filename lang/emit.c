@@ -5,9 +5,10 @@
  * lang/ccall.c write the bodies.
  *
  * The emitted file includes cell/sys.h and cell/cell.h, defines cell_main
- * and cell_stack_count, and uses nothing the runtime does not provide:
- * hcall, hcall_push, hcall_flush, cell_ticks, cell_ticks_per_second,
- * cell_mem_map, cell_stack_trim, memset, memcpy. It has no undefined
+ * and cell_stack_count, and uses nothing the runtime does not provide, the
+ * C compiler's own calls included (memmove, cell/mem.c): the Makefile's
+ * _build/lang-link.ok links every program of lang/test.sh with the runtime
+ * to hold it to that. It has no undefined
  * behavior by construction: checked arithmetic with __builtin_*_overflow,
  * a checked divisor, every index bounds-checked, every value assigned
  * before it is read, no pointer arithmetic the checker has not bounded.

@@ -407,7 +407,7 @@ flowchart LR
   uses `memcmp`, `memcpy` and `memset` and nothing else of a libc; it
   shifts slots with its own loop and rebuilds a fragmented page through a
   scratch page in `struct kv`, so it needs no `memmove`. `memcmp` is in
-  `cell/mem.c` with `memset` and `memcpy`. `lib/kv.c` is Tier A: it is
+  `cell/mem.c` with `memset`, `memcpy` and `memmove`. `lib/kv.c` is Tier A: it is
   what stands between an app and its data.
 - **Errors** are negative `int64_t` values distinct from `SYS_E_*`:
   `KV_E_INVALID` (a key of 0 or more than `KV_KEY_MAX` bytes, a value over

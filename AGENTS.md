@@ -532,11 +532,12 @@ anywhere: no packages, no init system, no shell inside the image.
   verifies every revision, docs/m3.md 6), `tests/stack` (two data stacks:
   1 MiB written on one and a page on the other and read back, the first
   trimmed to a page and grown again, then the page-in numbers of
-  docs/stacks.md 7), `tests/membench` (the runtime's `memset` and
-  `memcpy`, cell/mem.c: every length 0 to 300 at every alignment 0 to
-  15 with guard bytes either side, then 64 bytes, 4 KiB, 1 MiB and
-  4.6 MiB timed at aligned and unaligned addresses,
-  docs/measurements/memset-memcpy.md), `tests/boundary` (a single register's store across
+  docs/stacks.md 7), `tests/membench` (the runtime's `memset`,
+  `memcpy` and `memmove`, cell/mem.c: every length 0 to 300 at every
+  alignment 0 to 15 with guard bytes either side, `memmove`'s source at
+  every distance up to 80 bytes either way in one buffer, then `memset`
+  and `memcpy` of 64 bytes, 4 KiB, 1 MiB and 4.6 MiB timed at aligned
+  and unaligned addresses, docs/measurements/memset-memcpy.md), `tests/boundary` (a single register's store across
   the boundary of two space windows with both closed, only the first and
   only the second, the two blocks mapped as neighbours and then apart in
   IPA, and the runtime's `memcpy` across it right after a commit, every
@@ -966,6 +967,9 @@ anywhere: no packages, no init system, no shell inside the image.
   build`, `lang hash`, `lang list`, `lang show` and `lang find` must
   do, the C of every clean program
   compiled with the cell flags; a compiler that fails them builds no app.
+  Each of those programs is then linked with the runtime as an app is,
+  `_build/lang-link.ok`, a target of its own that a change of the
+  runtime reruns without the tests.
   It builds and runs `_build/graphtest` too, the source graph's model
   test (`lang/test/graph_test.c`), its writes and then its merges, under
   ASan and UBSan, and

@@ -751,7 +751,8 @@ static const char* fits_fn(struct emitter* em, uint32_t t, char* buf) {
  * large as all of them together, plus one, so that a store anywhere in an
  * element pushed at the run's end lands in the guard and never in the next
  * run. A whole value copied in, of any size, reaches the guard first too,
- * since the runtime's memset and memcpy store upward (cell/mem.c). */
+ * since the runtime's memset, memcpy and memmove store upward, memmove but
+ * for a destination that starts inside its source (cell/mem.c). */
 static void elem_sizes(struct emitter* em, uint32_t t, char* out, size_t max) {
     const struct type* x = &em->ck->types[t];
     char               cb[CX_MAX];

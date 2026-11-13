@@ -1,8 +1,11 @@
-/* tests/membench: the runtime's memset and memcpy (cell/mem.c), checked and
- * timed. The check: every length 0 to 300 at every alignment 0 to 15 of
- * the destination, and for memcpy of the source too, with guard bytes on
- * both sides that must be left as they were, memset with three values, the
- * last of them wider than a byte. The times: 64 bytes, 4 KiB, 1 MiB and
+/* tests/membench: the runtime's memset, memcpy and memmove (cell/mem.c),
+ * checked, and the first two timed. The check: every length 0 to 300 at
+ * every alignment 0 to 15 of the destination, and for memcpy of the source
+ * too, with guard bytes on both sides that must be left as they were,
+ * memset with three values, the last of them wider than a byte; memmove
+ * within one buffer, its source every distance from 80 bytes below the
+ * destination to 80 above, which covers both directions of overlap, the
+ * same range, ranges apart and every alignment of the source. The times: 64 bytes, 4 KiB, 1 MiB and
  * 4.6 MiB, the size of the struct the app language's compiler clears per
  * build, at a destination and source on 16 bytes and at one and three bytes
  * past it; the best and worst of five passes. Exit 0, or 1 at the first
@@ -13,11 +16,14 @@
 #define CHECK_ALIGN 16
 #define GUARD       32
 #define CHECK_SIZE  (GUARD + CHECK_ALIGN + CHECK_LEN + GUARD)
+#define MOVE_DIST   80 /* past a round of four pairs and its alignment */
+#define MOVE_SIZE   (GUARD + MOVE_DIST + CHECK_ALIGN + CHECK_LEN + MOVE_DIST + GUARD)
 #define BIG         (4710u * 1024u) /* 4.6 MiB */
 #define PASSES      5
 
 static uint8_t check_dst[CHECK_SIZE] __attribute__((aligned(16)));
 static uint8_t check_src[CHECK_SIZE] __attribute__((aligned(16)));
+static uint8_t check_move[MOVE_SIZE] __attribute__((aligned(16)));
 static uint8_t big_dst[BIG + 64] __attribute__((aligned(16)));
 static uint8_t big_src[BIG + 64] __attribute__((aligned(16)));
 
@@ -163,6 +169,39 @@ static uint64_t check_memcpy(void) {
     return calls;
 }
 
+/* memmove within check_move: the destination at alignment a past the
+ * buffer's middle part, the source delta bytes from it. A failure names
+ * both as offsets in the buffer. */
+static uint64_t check_memmove(void) {
+    uint64_t calls = 0;
+    for (uint64_t a = 0; a < CHECK_ALIGN; a++) {
+        for (int64_t delta = -MOVE_DIST; delta <= MOVE_DIST; delta++) {
+            uint64_t dst_at = GUARD + MOVE_DIST + a;
+            uint64_t src_at = (uint64_t)((int64_t)dst_at + delta);
+            for (uint64_t n = 0; n <= CHECK_LEN; n++) {
+                uint64_t salt = n + a * 1000 + (uint64_t)(delta + MOVE_DIST) * 100000;
+                for (uint64_t i = 0; i < MOVE_SIZE; i++) {
+                    check_move[i] = pattern(i, salt);
+                }
+                uint8_t* p = check_move + dst_at;
+                if (memmove(p, check_move + src_at, n) != p) {
+                    put_str("membench: FAILED: memmove did not return its destination\n");
+                    cell_exit(1);
+                }
+                calls++;
+                for (uint64_t i = 0; i < MOVE_SIZE; i++) {
+                    int     in = i >= dst_at && i < dst_at + n;
+                    uint8_t want = in ? pattern(i - dst_at + src_at, salt) : pattern(i, salt);
+                    if (check_move[i] != want) {
+                        wrong("memmove", dst_at, src_at, n, i, check_move[i], want);
+                    }
+                }
+            }
+        }
+    }
+    return calls;
+}
+
 struct size {
     const char* name;
     uint64_t    bytes;
@@ -216,12 +255,16 @@ void cell_main(const struct sys_boot_info* boot) {
     freq = cell_ticks_per_second();
     uint64_t sets = check_memset();
     uint64_t copies = check_memcpy();
+    uint64_t moves = check_memmove();
     put_str("check: ");
     put_u64(sets);
-    put_str(" memsets and ");
+    put_str(" memsets, ");
     put_u64(copies);
+    put_str(" memcpys and ");
+    put_u64(moves);
     put_str(
-        " memcpys, lengths 0 to 300 at alignments 0 to 15, every byte and guard as it should be\n");
+        " memmoves, lengths 0 to 300 at alignments 0 to 15, every byte and guard as it should "
+        "be\n");
 
     /* The first touch of the big buffers, outside the times. */
     for (uint64_t i = 0; i < sizeof big_src; i++) {

@@ -7,7 +7,8 @@
 #                        compiler must do with it, one of:
 #     -- expect: ok      `lang check` is silent, the rendering is a fixed
 #                        point and `lang build` emits C that compiles with
-#                        the cell flags and -Werror
+#                        the cell flags and -Werror; the Makefile then
+#                        links it with the runtime (below)
 #     -- expect: same    the same, and the file is its own rendering
 #     -- expect: <line>  `lang check` prints exactly these lines, in order
 #     -- fmt: ok         the rendering is a fixed point; check is not run
@@ -39,7 +40,8 @@
 #                        name a definition's or, for fmt and full, a file's
 #                        path and, for list, a namespace's; or
 #                        "cc <program>": its C compiles with the cell flags
-#                        and -Werror
+#                        and -Werror; the Makefile then links it with the
+#                        runtime (below)
 #     = <status>         the exit status, then
 #     <line>             exactly what the command prints, stderr before
 #                        stdout; for build, stderr alone
@@ -62,13 +64,18 @@
 # own tests are shapes of syntax whose names resolve to nothing, and
 # "-- fmt:" keeps them out of check.
 #
-# Intermediates go to _build/lang-test/.
+# Intermediates go to _build/lang-test/. Every object compiled is listed in
+# _build/lang-test/objects, and the Makefile's _build/lang-link.ok links each
+# with the runtime: C that needs what the runtime lacks, such as a function
+# the C compiler calls on its own, fails there. The link is the Makefile's,
+# so that a change of the runtime relinks them without running these again.
 set -eu
 cd "$(dirname "$0")/.."
 LANG=_build/lang
 OUT=_build/lang-test
 : "${CELL_CC:?lang/test.sh: CELL_CC is the cell compiler and its flags (run make)}"
 mkdir -p "$OUT"
+: > "$OUT/objects"
 failed=0
 passed=0
 
@@ -147,6 +154,7 @@ compiles() {
     cat "$OUT/$1.cc" >&2
     fail "$1" "its C does not compile with the cell flags"
   else
+    echo "$OUT/$1.o" >> "$OUT/objects"
     passed=$((passed + 1))
   fi
 }
@@ -233,6 +241,8 @@ tree_block() { # <test> <dir> <n> <command line> <status> <expected file>
     : > "$OUT/$t.out"
     if [ "$t_status" = 0 ] && ! $CELL_CC -c "$OUT/$t.c" -o "$OUT/$t.o" 2>> "$OUT/$t.err"; then
       t_status=cc
+    elif [ "$t_status" = 0 ]; then
+      echo "$OUT/$t.o" >> "$OUT/objects"
     fi
     ;;
   build)

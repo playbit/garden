@@ -331,6 +331,22 @@ $(APP_BINS): _build/%.bin: _build/elf_app/%.elf
 	@mkdir -p $(@D)
 	@$(APP_OBJCOPY) -O binary $< $@
 
+# Every program the compiler's tests compiled (lang/test.sh), linked with the
+# runtime as an app is: C that needs what the runtime lacks, such as the
+# memmove clang calls on its own for a copy it cannot prove apart, fails
+# here and not in the first app to meet it. A target of its own, so that a
+# change of the runtime relinks these, a second or two, without running the
+# tests again. Here, after the variables its prerequisites name.
+_build/lang-link.ok: _build/lang.ok $(APP_OBJS) cell/cell.ld
+	@echo "link the programs of lang/test.sh"
+	@while read -r o; do \
+	  $(APP_LD) $(APP_OBJS) "$$o" -o "$${o%.o}.elf" || { \
+	    echo "Makefile: $$o and the runtime do not link: lld names what is missing and who needs it" >&2; \
+	    exit 1; \
+	  }; \
+	done < _build/lang-test/objects
+	@touch $@
+
 # The record tools/build-app.sh builds one app with: the variables above as
 # a shell's assignments, so that no flag is written in the script. Every
 # build writes it, after the compiler and its tests, the store's tests and
@@ -344,7 +360,7 @@ $(APP_BINS): _build/%.bin: _build/elf_app/%.elf
 # leaves cell/, and so that a make always cures the script's refusal. No
 # value holds a quote.
 .PHONY: _build/app.env
-_build/app.env: $(APP_LANG) _build/lang.ok $(LIB_TESTS_OK) $(APP_OBJS)
+_build/app.env: $(APP_LANG) _build/lang.ok _build/lang-link.ok $(LIB_TESTS_OK) $(APP_OBJS)
 	@{ \
 	  echo "# $@: what tools/build-app.sh builds an app with. Written by make: the Makefile is the source."; \
 	  $(foreach v,$(APP_RECORD),echo "$(v)='$($(v))'";) \
@@ -384,7 +400,7 @@ _build/sv: $(SV_OBJS) _build/ostoretest.ok
 
 -include $(patsubst %.o,%.d,$(CELL_OBJS) $(SV_OBJS) $(APPS:%=_build/obj/%.o))
 
-build: _build/lang.ok $(LIB_TESTS_OK) _build/app.env $(APP_BINS) _build/src.ok _build/graphtest.ok _build/roundtrip.ok _build/sv \
+build: _build/lang.ok _build/lang-link.ok $(LIB_TESTS_OK) _build/app.env $(APP_BINS) _build/src.ok _build/graphtest.ok _build/roundtrip.ok _build/sv \
     _build/ostoretest.ok
 
 # ---- the Garden image: initramfs and the VZ runner (macOS only) ------------

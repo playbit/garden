@@ -1196,8 +1196,10 @@ flowchart TB
     grew past its run of 55 blocks of 2 MiB`, after which a guard of
     slots, one more than the root's elements fill, is never mapped, so
     that no store of an element lands in the next root's run, and since
-    the runtime's `memset` and `memcpy` store upward (cell/mem.c), a copy
-    longer than the run touches the guard before anything after it; the
+    the runtime's `memset`, `memcpy` and `memmove` store upward
+    (cell/mem.c), `memmove` but for a destination that starts inside its
+    source, a copy longer than the run touches the guard before anything
+    after it; the
     space's 2,048 blocks; the cell's 2,048 windows; and `sv`'s own,
     which `sv` ends the cell at with its line: a block it has no unit
     of its pool to load into, every one of its 512 units of 2 MiB

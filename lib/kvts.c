@@ -11,6 +11,7 @@
 #include <stddef.h>
 
 void* memcpy(void* restrict dst, const void* restrict src, size_t n);
+void* memmove(void* dst, const void* src, size_t n);
 void* memset(void* dst, int c, size_t n);
 int   memcmp(const void* a, const void* b, size_t n);
 
@@ -153,9 +154,7 @@ static int64_t io_whole(const struct kvts_io* io, uint32_t* size) {
 /* The frame at the front of in removed. */
 static void io_consume(struct kvts_io* io, uint32_t size) {
     uint32_t rest = io->in_len - size;
-    for (uint32_t i = 0; i < rest; i++) { /* a move, by hand: no memmove in the runtime */
-        io->in[i] = io->in[size + i];
-    }
+    memmove(io->in, io->in + size, rest);
     io->in_len = rest;
     io->frames_in++;
 }
