@@ -4,7 +4,8 @@ Status: a list kept while the items in it are open. Each says what a
 program needs that it cannot write today, who needs it, what is there
 now and the ways to give it. An item leaves this file when it is built,
 into docs/lang.md, or when it turns out to belong to the system, into
-the plan of the milestone that changes it. The trial that met most of
+the plan of the milestone that changes it, and the others keep their
+numbers, which other documents cite. The trial that met most of
 them, a desktop in the language (rsms/garden#89), reported other
 costs as well; those are in docs/glang-feedback-1.md 3 and 7.
 
@@ -27,7 +28,6 @@ Only some of these are the language. Each item names its layer:
 | 2 | The Display's ops and its frame event | runtime, a capability kind | B0, and B2's capture |
 | 3 | The Input's records as events | runtime, a capability kind | B0 |
 | 4 | Handles in a collection | semantics; syntax for a `select` over one | B0; A3's `wgpu` events, which go around it |
-| 5 | Bit operators | syntax and semantics | B0, to read `cell/scene.h` |
 | 6 | The wall clock and the time zone | runtime | the trial's desktop, not B0 |
 | 7 | A `clone` that can be refused | runtime | the trial's desktop, not B0 |
 | 8 | Bytes copied from one view to another | runtime | A2's `wgpu`, which goes around it |
@@ -149,23 +149,6 @@ call that waits, and waits for a loss with `wgpu.device.lost`, which
 takes the queue's frames until it has come.
 
 **Layer.** Semantics; the second is syntax too.
-
-## 5) Bit operators
-
-**Today.** The operators are C's without the bit operators, on purpose
-(docs/lang.md 2, "Expressions and statements"). The records of
-`cell/scene.h` pack fields and flags into words and a colour is
-`0xAARRGGBB`, so the twin takes them apart with `/` and `%`; a flag is
-tested as `f / FLAG % 2 == 1`, which is wrong when `FLAG` is not a
-power of two.
-
-**Needed.** `&`, `|`, `^`, `<<` and `>>` on the integer types, and
-what C gets wrong settled: their precedence against `==` (C's
-`a & b == c`), a shift by the width or more, which would end the cell
-as checked arithmetic does, and `>>` of a signed value. The trial
-recommended them on unsigned integers only.
-
-**Layer.** Syntax and semantics.
 
 ## 6) The wall clock and the time zone
 

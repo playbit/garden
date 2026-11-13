@@ -372,6 +372,7 @@ uint32_t resolve_cap_name(struct checker* ck, uint32_t tok);
 uint32_t type_through(const struct checker* ck, uint32_t t);
 uint32_t type_results(struct checker* ck, uint32_t list);
 int      type_is_integer(uint32_t t);
+int      type_is_unsigned(uint32_t t);
 int      type_is_float(uint32_t t);
 int      type_is_numeric(uint32_t t);
 int      type_is_sized(const struct checker* ck, uint32_t t);

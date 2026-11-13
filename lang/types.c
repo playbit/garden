@@ -121,6 +121,10 @@ int type_is_integer(uint32_t t) {
     return t == TY_INT || t == TY_BYTE || (t >= TY_I8 && t <= TY_U64);
 }
 
+int type_is_unsigned(uint32_t t) {
+    return t == TY_BYTE || t == TY_U16 || t == TY_U32 || t == TY_U64;
+}
+
 int type_is_float(uint32_t t) {
     return t == TY_FLOAT || t == TY_F32;
 }

@@ -31,7 +31,7 @@ enum tok_kind {
     T_EQ,
     T_FATARROW, /* => */
     T_ARROW,    /* -> */
-    T_BAR,      /* | between enum variants */
+    T_BAR,      /* | between enum variants, and the bit operator or */
     T_PLUS,
     T_MINUS,
     T_STAR,
@@ -46,7 +46,11 @@ enum tok_kind {
     T_GE,
     T_ANDAND,
     T_OROR,
-    T_FULL, /* "@" directly before a letter: the name after it is a full name */
+    T_AMP,   /* & */
+    T_CARET, /* ^ */
+    T_SHL,   /* << */
+    T_SHR,   /* >> */
+    T_FULL,  /* "@" directly before a letter: the name after it is a full name */
     /* Keywords, in the order of lex.c's table. */
     T_KW_FIRST,
     T_FN = T_KW_FIRST,

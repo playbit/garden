@@ -980,7 +980,9 @@ static uint32_t check_binary(struct checker* ck, uint32_t n, uint32_t expected) 
         }
         return TY_BOOL;
     }
-    int arith = op == T_PLUS || op == T_MINUS || op == T_STAR || op == T_SLASH || op == T_PERCENT;
+    int bits = op == T_AMP || op == T_BAR || op == T_CARET || op == T_SHL || op == T_SHR;
+    int arith =
+        bits || op == T_PLUS || op == T_MINUS || op == T_STAR || op == T_SLASH || op == T_PERCENT;
     uint32_t hint = arith && type_is_numeric(expected) ? expected : 0;
     uint32_t l;
     uint32_t r;
@@ -994,6 +996,20 @@ static uint32_t check_binary(struct checker* ck, uint32_t n, uint32_t expected) 
     }
     if (l == TY_ERR || r == TY_ERR) {
         return arith ? TY_ERR : TY_BOOL;
+    }
+    /* Decision: the bit operators take the unsigned integers alone, both
+     * operands of one type as every operator's, the count of a shift too:
+     * a signed value has no bits to say, and >> is so always logical. */
+    if (bits && !type_is_unsigned(l)) {
+        check_error(
+            ck,
+            8,
+            "Type",
+            "%.*s on %s: the bit operators take byte, u16, u32 and u64",
+            tok_len(ck, e->tok),
+            tok_text(ck, e->tok),
+            type_str(ck, l, buf));
+        return TY_ERR;
     }
     int ok = type_is_numeric(l) || (!arith && l == TY_BOOL && (op == T_EQEQ || op == T_NE));
     if (!ok) {

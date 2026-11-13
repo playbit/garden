@@ -119,6 +119,7 @@ static uint8_t lex_punct(char c, char next, uint32_t* out_len) {
         case '*': return T_STAR;
         case '/': return T_SLASH;
         case '%': return T_PERCENT;
+        case '^': return T_CARET;
         case '.':
             if (next == '.') {
                 *out_len = 2;
@@ -152,11 +153,19 @@ static uint8_t lex_punct(char c, char next, uint32_t* out_len) {
                 *out_len = 2;
                 return T_LE;
             }
+            if (next == '<') {
+                *out_len = 2;
+                return T_SHL;
+            }
             return T_LT;
         case '>':
             if (next == '=') {
                 *out_len = 2;
                 return T_GE;
+            }
+            if (next == '>') {
+                *out_len = 2;
+                return T_SHR;
             }
             return T_GT;
         case '&':
@@ -164,7 +173,7 @@ static uint8_t lex_punct(char c, char next, uint32_t* out_len) {
                 *out_len = 2;
                 return T_ANDAND;
             }
-            return 0;
+            return T_AMP;
         case '|':
             if (next == '|') {
                 *out_len = 2;

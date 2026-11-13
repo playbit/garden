@@ -157,15 +157,15 @@ persist boots int;                      -- a persistent root, an entry of the in
 A constant is `const NAME T = e;`: `T` a scalar type (the integer types,
 `byte`, the floats, `bool`) or `arr byte`, and `e` an expression of
 literals, other constants and the operators, which the compiler folds with
-checked arithmetic, so an overflow or a division by zero in it is a
-compile error naming the constant; for `arr byte` the value is a string
-literal. A constant has no storage and no address: it is a value wherever
-an expression of its type is, never a place, and the emitted C carries
-the folded value as a literal. Where a literal is required, a `fix` or
-`bound` count or a `channel`'s depth, a constant stands too. Constants
-resolve in any order like every definition; a constant defined through
-itself, directly or through other constants and globals, is a cycle
-(`E017`).
+checked arithmetic, so an overflow, a division by zero or a shift by the
+width or more in it is a compile error naming the constant; for `arr byte`
+the value is a string literal. A constant has no storage and no address:
+it is a value wherever an expression of its type is, never a place, and
+the emitted C carries the folded value as a literal. Where a literal is
+required, a `fix` or `bound` count or a `channel`'s depth, a constant
+stands too. Constants resolve in any order like every definition; a
+constant defined through itself, directly or through other constants and
+globals, is a cycle (`E017`).
 
 An untyped parameter is a generic one, monomorphized at each use. A
 function value is passed as a trailing block and is a compile-time entity
@@ -624,9 +624,33 @@ trunc x                 the integer part of a float, toward zero
 int e  u32 e  float e   a number as another type, by the type's name; out of range ends the cell
 ```
 
-Operators and precedence are C's minus the bit-twiddling surprises:
-`* / %`, `+ -`, `== != < <= > >=`, `&&`, `||`, with `!` and unary `-`.
+Operators and precedence are C's minus the bit-twiddling surprises,
+tightest first: `* / %`, `+ -`, `<< >>`, `&`, `^`, `|`, the range `..`,
+`== != < <= > >=`, `&&`, `||`, with `!` and unary `-` tighter than all.
 Integer arithmetic is checked in debug builds; wrapping is explicit.
+
+- **The bit operators** `&`, `|`, `^`, `<<` and `>>` stand where C has
+  them but for one place: above the comparisons, so that `f & CLIP !=
+  0` is `(f & CLIP) != 0`, where C reads `f & (CLIP != 0)`. Against `+`
+  and `-` and among themselves they are C's, so `a + b << 2` is `(a + b)
+  << 2` and `a | b & m` is `a | (b & m)`. So the one place a C reader
+  can be misled is a bit operator beside a comparison, and it reads the
+  way the line means: C's reading, `f & (CLIP != 0)`, would be a type
+  error here, since the bit operators take no `bool`.
+- They take the unsigned integer types alone, `byte`, `u16`, `u32` and
+  `u64`, both operands of one type as every binary operator's operands
+  are, a shift's count too: `x >> 8`'s literal is `x`'s type, and `x >>
+  n` with an `int` count is written `x >> u32 n`. A signed value is
+  `E008` (`& on int: the bit operators take byte, u16, u32 and u64`),
+  and converted first, `u64 x`, which ends the cell when `x` is
+  negative; so `>>` is always logical and no shift reaches a sign bit.
+- `<<` drops the bits it moves past the width, as a bit operation does:
+  it is no multiplication, which `*` is, checked. A shift by the width
+  or more ends the cell where it is, `shift by the width or more`, as a
+  zero divisor does. A constant folds them the same way, where such a
+  count is `E010` (`shift by 32, the width of u32 or more`).
+- There is no `~`: `x ^ M`, with `M` the type's every bit, flips them,
+  and `x & (M ^ f)` clears the bits of `f`.
 
 ### Binding and references
 
@@ -1693,9 +1717,10 @@ construction that leaves out a field whose type has no zero value: `Node
 needs field r: ref int has no zero value`), `E010 Literal` (a literal
 that fits no context, a count that is not a literal or a constant from 1
 to its limit, and a constant's value that is not literals, constants and
-operators, or overflows, or divides by zero), `E011 Generic`, `E012
-NonExhaustive`, `E013 Discarded`, `E014 Immutable`, `E015 Escape`, `E016
-ReturnFrom`, `E017 Recursion` (a cycle of calls, and a constant defined
+operators, or overflows, divides by zero or shifts by the width or
+more), `E011 Generic`, `E012 NonExhaustive`, `E013 Discarded`, `E014
+Immutable`, `E015 Escape`, `E016 ReturnFrom`, `E017 Recursion` (a cycle
+of calls, and a constant defined
 through itself: `A -> B -> A`), `E019 Place`, `E020 Flow`; the memory
 model's `E021 RootEscapes` (a reference returned, bound or stored past
 its root, or a `var` reference retargeted to a shorter-lived one: `root

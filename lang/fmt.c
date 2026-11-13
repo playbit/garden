@@ -47,7 +47,23 @@
 
 /* Precedence, loosest first; a child whose level is below what its place
  * needs is parenthesized. An if is open to the right and gets level 0. */
-enum { P_STMT = 0, P_OR, P_AND, P_CMP, P_RANGE, P_ADD, P_MUL, P_UNARY, P_PREFIX, P_APP, P_ATOM };
+enum {
+    P_STMT = 0,
+    P_OR,
+    P_AND,
+    P_CMP,
+    P_RANGE,
+    P_BOR,
+    P_XOR,
+    P_BAND,
+    P_SHIFT,
+    P_ADD,
+    P_MUL,
+    P_UNARY,
+    P_PREFIX,
+    P_APP,
+    P_ATOM
+};
 
 struct fmt {
     struct unit*  u;
@@ -233,6 +249,11 @@ static int prec(const struct fmt* f, uint32_t n) {
             switch (f->u->toks[e->tok].kind) {
                 case T_OROR:    return P_OR;
                 case T_ANDAND:  return P_AND;
+                case T_BAR:     return P_BOR;
+                case T_CARET:   return P_XOR;
+                case T_AMP:     return P_BAND;
+                case T_SHL:
+                case T_SHR:     return P_SHIFT;
                 case T_PLUS:
                 case T_MINUS:   return P_ADD;
                 case T_STAR:

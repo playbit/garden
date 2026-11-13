@@ -1210,7 +1210,10 @@ static uint32_t parse_unary(struct parser* p) {
 }
 
 /* The binary operators of lang.md 2, loosest first; level 3 (range) is
- * not associative, the others associate to the left. */
+ * not associative, the others associate to the left. The bit operators
+ * bind tighter than the comparisons and the range, and among themselves
+ * and against + - as in C, so that f & M != 0 is (f & M) != 0. */
+#define BINARY_LEVEL_TOP 9
 static int binary_level(uint8_t k) {
     switch (k) {
         case T_OROR:    return 0;
@@ -1222,17 +1225,22 @@ static int binary_level(uint8_t k) {
         case T_GT:
         case T_GE:      return 2;
         case T_DOTDOT:  return 3;
+        case T_BAR:     return 4;
+        case T_CARET:   return 5;
+        case T_AMP:     return 6;
+        case T_SHL:
+        case T_SHR:     return 7;
         case T_PLUS:
-        case T_MINUS:   return 4;
+        case T_MINUS:   return 8;
         case T_STAR:
         case T_SLASH:
-        case T_PERCENT: return 5;
+        case T_PERCENT: return BINARY_LEVEL_TOP;
         default:        return -1;
     }
 }
 
 static uint32_t parse_binary(struct parser* p, int level) {
-    if (level > 5) {
+    if (level > BINARY_LEVEL_TOP) {
         return parse_unary(p);
     }
     uint32_t left = parse_binary(p, level + 1);

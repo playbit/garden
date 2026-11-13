@@ -687,6 +687,38 @@ static void xarith(struct emitter* em, uint32_t n, char* out) {
     eclose(em);
 }
 
+/* & | ^ << >> on an unsigned type (lang.md 2): C's, cast back to the
+ * type, since C promotes a byte and a u16 to int, where the widest
+ * shift, 0xffff << 15, still fits. A shift drops the bits it moves past
+ * the width, and a count of the width or more ends the cell at the site,
+ * as a zero divisor does, where C's behavior is undefined. */
+static void xbits(struct emitter* em, uint32_t n, char* out) {
+    const struct node* e = at(em, n);
+    uint32_t           t = ntype(em, n);
+    uint8_t            op = tok_kind(em, e->tok);
+    char               a[CX_MAX];
+    char               b[CX_MAX];
+    char               ct[CX_MAX];
+    char               init[CX_MAX * 3 + 16];
+    xemit(em, e->a, a);
+    xemit(em, e->b, b);
+    if (op == T_SHL || op == T_SHR) {
+        unsigned width = t == TY_BYTE ? 8 : t == TY_U16 ? 16 : t == TY_U32 ? 32 : 64;
+        eline(em, "if (%s >= %u) {", b, width);
+        em->indent++;
+        emit_fail(em, "shift by the width or more");
+        eclose(em);
+    }
+    const char* sym =
+        op == T_AMP     ? "&"
+        : op == T_BAR   ? "|"
+        : op == T_CARET ? "^"
+        : op == T_SHL   ? "<<"
+                        : ">>";
+    snprintf(init, sizeof init, "(%s)(%s %s %s)", ctype(em, t, ct), a, sym, b);
+    temp_init(em, t, init, out);
+}
+
 static void xbinary(struct emitter* em, uint32_t n, char* out) {
     const struct node* e = at(em, n);
     uint8_t            op = tok_kind(em, e->tok);
@@ -706,6 +738,10 @@ static void xbinary(struct emitter* em, uint32_t n, char* out) {
     }
     if (op == T_PLUS || op == T_MINUS || op == T_STAR || op == T_SLASH || op == T_PERCENT) {
         xarith(em, n, out);
+        return;
+    }
+    if (op == T_AMP || op == T_BAR || op == T_CARET || op == T_SHL || op == T_SHR) {
+        xbits(em, n, out);
         return;
     }
     xemit(em, e->a, a);

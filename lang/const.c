@@ -34,10 +34,6 @@ static int is_signed(uint32_t t) {
     return t == TY_INT || t == TY_I8 || t == TY_I16 || t == TY_I32;
 }
 
-static int is_unsigned(uint32_t t) {
-    return t == TY_BYTE || t == TY_U16 || t == TY_U32 || t == TY_U64;
-}
-
 /* A constant's type: a scalar (not a cell, which is a handle). */
 static int is_scalar(uint32_t t) {
     return t == TY_BOOL || type_is_numeric(t);
@@ -116,7 +112,7 @@ static int fold_name(struct checker* ck, uint32_t n, struct cval* out) {
     out->type = def->type;
     if (type_is_float(def->type)) {
         memcpy(&out->f, &def->value, sizeof out->f);
-    } else if (is_unsigned(def->type)) {
+    } else if (type_is_unsigned(def->type)) {
         out->u = def->value;
     } else {
         memcpy(&out->i, &def->value, sizeof out->i);
@@ -141,7 +137,7 @@ static int fold_unary(struct checker* ck, uint32_t n, struct cval* out) {
         out->f = -v.f;
         return 1;
     }
-    if (is_unsigned(v.type)) {
+    if (type_is_unsigned(v.type)) {
         return v.u == 0 || overflow(ck, v.type);
     }
     if (v.i == INT64_MIN) {
@@ -201,12 +197,46 @@ static int fold_arith(
     return (!over && in_range(out)) || overflow(ck, a.type);
 }
 
+/* The bits of an unsigned integer type. */
+static uint64_t width_of(uint32_t t) {
+    return t == TY_BYTE ? 8 : t == TY_U16 ? 16 : t == TY_U32 ? 32 : 64;
+}
+
+/* & | ^ << >> on an unsigned type, which the checker saw: a shift's bits
+ * past the width go, as the emitted C drops them, and a count of the
+ * width or more, which ends a cell at run time, is an error here. */
+static int fold_bits(
+    struct checker* ck, uint8_t op, struct cval a, struct cval b, struct cval* out) {
+    char     buf[TYPE_STR_MAX];
+    uint64_t width = width_of(a.type);
+    uint64_t mask = width == 64 ? ~0ull : (1ull << width) - 1;
+    *out = a;
+    if ((op == T_SHL || op == T_SHR) && b.u >= width) {
+        check_error(
+            ck,
+            10,
+            "Literal",
+            "shift by %llu, the width of %s or more",
+            (unsigned long long)b.u,
+            type_str(ck, a.type, buf));
+        return 0;
+    }
+    switch (op) {
+        case T_AMP:   out->u = a.u & b.u; break;
+        case T_BAR:   out->u = a.u | b.u; break;
+        case T_CARET: out->u = a.u ^ b.u; break;
+        case T_SHL:   out->u = (a.u << b.u) & mask; break;
+        default:      out->u = a.u >> b.u; break;
+    }
+    return 1;
+}
+
 /* A comparison of two values of one type, as a bool. */
 static int compare(uint8_t op, const struct cval* a, const struct cval* b) {
     int c;
     if (type_is_float(a->type)) {
         c = a->f < b->f ? -1 : a->f > b->f ? 1 : 0;
-    } else if (is_unsigned(a->type)) {
+    } else if (type_is_unsigned(a->type)) {
         c = a->u < b->u ? -1 : a->u > b->u ? 1 : 0;
     } else {
         c = a->i < b->i ? -1 : a->i > b->i ? 1 : 0;
@@ -229,6 +259,9 @@ static int fold_binary(struct checker* ck, uint32_t n, struct cval* out) {
     if (!fold(ck, e->a, &a) || !fold(ck, e->b, &b)) {
         return 0;
     }
+    if (a.type != b.type) {
+        return 0; /* the checker said so; a fold in either type would say a wrong second error */
+    }
     memset(out, 0, sizeof *out);
     out->type = TY_BOOL;
     switch (op) {
@@ -239,6 +272,11 @@ static int fold_binary(struct checker* ck, uint32_t n, struct cval* out) {
         case T_STAR:
         case T_SLASH:
         case T_PERCENT: return fold_arith(ck, op, a, b, out);
+        case T_AMP:
+        case T_BAR:
+        case T_CARET:
+        case T_SHL:
+        case T_SHR:     return fold_bits(ck, op, a, b, out);
         default:        out->i = compare(op, &a, &b); return 1;
     }
 }
@@ -321,7 +359,7 @@ void check_const(struct checker* ck, uint32_t d) {
     }
     if (type_is_float(t)) {
         memcpy(&def->value, &cv.f, sizeof def->value);
-    } else if (is_unsigned(t)) {
+    } else if (type_is_unsigned(t)) {
         def->value = cv.u;
     } else {
         memcpy(&def->value, &cv.i, sizeof def->value);
@@ -384,7 +422,7 @@ uint32_t const_count(struct checker* ck, uint32_t n, uint64_t max) {
             if (type_is_integer(t)) {
                 int64_t i;
                 memcpy(&i, &ck->defs[d].value, sizeof i);
-                ok = is_unsigned(t) || i >= 0;
+                ok = type_is_unsigned(t) || i >= 0;
                 v = ck->defs[d].value;
             }
         }
