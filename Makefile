@@ -185,6 +185,23 @@ $(LIB_TESTS_OK): %.ok: %
 	@$<
 	@touch $@
 
+# ---- the object store's test ---------------------------------------------
+# lib/ostore.c is the store of format version 3 (lib/ostore.h), which sv
+# is to keep its store with; sv runs version 2 (sv/store.c) until then.
+# Its model test runs under ASan and UBSan beside the rest of the build
+# and gates nothing yet, since nothing links it; the core is also compiled
+# with sv's flags to an object nothing links, so that it stays fit for sv.
+_build/ostoretest: lib/ostore.c lib/sha256.c lib/test/ostore_test.c lib/ostore.h lib/sha256.h Makefile
+	@echo "build $@"
+	@$(HOST_CC_CHECK)
+	@mkdir -p $(@D)
+	@$(HOST_CC) $(HOST_FLAGS) -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
+
+_build/ostoretest.ok: _build/ostoretest
+	@echo "test $<"
+	@$<
+	@touch $@
+
 # ---- cell runtime --------------------------------------------------------
 # The runtime is built with -mgeneral-regs-only (no FP/SIMD in the runtime,
 # AGENTS.md section 5); apps are not, they may use SIMD. lib/ is code built
@@ -339,7 +356,7 @@ SV_C_OBJS := $(patsubst %.c,_build/obj/%.o,$(sort $(wildcard sv/*.c)))
 SV_S_OBJS := $(patsubst %.S,_build/obj/%.o,$(sort $(wildcard sv/*.S)))
 SV_OBJS := $(SV_C_OBJS) $(SV_S_OBJS) _build/obj/lib/sha256.o
 
-$(SV_C_OBJS) _build/obj/lib/sha256.o: _build/obj/%.o: %.c Makefile
+$(SV_C_OBJS) _build/obj/lib/sha256.o _build/obj/lib/ostore.o: _build/obj/%.o: %.c Makefile
 	$(call compile,$(SV_FLAGS))
 $(SV_S_OBJS): _build/obj/%.o: %.S Makefile
 	$(call compile,$(SV_FLAGS))
@@ -361,9 +378,10 @@ _build/sv: $(SV_OBJS)
 	  exit 1; \
 	fi
 
--include $(patsubst %.o,%.d,$(CELL_OBJS) $(SV_OBJS) $(APPS:%=_build/obj/apps/%.o))
+-include $(patsubst %.o,%.d,$(CELL_OBJS) $(SV_OBJS) _build/obj/lib/ostore.o $(APPS:%=_build/obj/apps/%.o))
 
-build: _build/lang.ok $(LIB_TESTS_OK) _build/app.env $(APP_BINS) _build/src.ok _build/graphtest.ok _build/roundtrip.ok _build/sv
+build: _build/lang.ok $(LIB_TESTS_OK) _build/app.env $(APP_BINS) _build/src.ok _build/graphtest.ok _build/roundtrip.ok _build/sv \
+    _build/ostoretest.ok _build/obj/lib/ostore.o
 
 # ---- the Garden image: initramfs and the VZ runner (macOS only) ------------
 ifeq ($(MACOS),)

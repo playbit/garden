@@ -64,7 +64,10 @@ lib/                  code built into more than one program: lib/sha256.c,
                       the cell runtime; lib/kv.c, the key-value store
                       (docs/kv.md), into the cell runtime, the source
                       graph's lang and the Mac test lib/test/kv_test.c,
-                      which the Makefile runs
+                      which the Makefile runs; lib/ostore.c, the store of
+                      format version 3 (lib/ostore.h), which sv is to keep
+                      its store with and does not link yet, into the Mac
+                      test lib/test/ostore_test.c
 Makefile              builds everything; nothing else builds Garden itself
 docs/                 maintained documentation and measurements
 tools/                scripts and procedures; tools/agent-code-review.md is how a
@@ -857,7 +860,16 @@ anywhere: no packages, no init system, no shell inside the image.
   `lib/test/kvts_test.c`, the sync's model test of docs/kvts.md 6: two
   stores in one process pulled both ways through a pipe that fragments
   the bytes, the snapshot, the refusals and hostile frames; a library
-  that fails any of them builds no app.
+  that fails any of them builds no app. It builds `_build/ostoretest`
+  from `lib/ostore.c` and `lib/test/ostore_test.c` the same way, beside
+  the rest, the model test of the object store of format version 3:
+  eight seeds of 250 operations against a model of each object's pages,
+  the device opened again at cuts after a single write, with the writes
+  since the last sync lost at random, and with a superblock, a node, a
+  free-space page, a page of the records or a data page broken, then
+  the index grown and objects with dense nodes, each cut and broken,
+  and the limits and refusals; and compiles `lib/ostore.c` with `sv`'s
+  flags, which nothing links yet.
 - **The app language:** `make` also builds `_build/lang` from `lang/`
   with the host clang and runs `lang/test.sh`, whose programs in
   `lang/test/`, texts and small source trees, and the examples in
