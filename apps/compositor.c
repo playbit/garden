@@ -1486,6 +1486,7 @@ static void resource_unsent(struct resource* r, const struct client* c) {
 static void client_gone(struct client* c) {
     c->gone = 1;
     c->presented = 0;
+    c->in_frame = 0; /* no frame message goes to a client that is gone */
     forget_client(c);
     c->root_first_child = 0;
     memset(c->nodes, 0, sizeof c->nodes);

@@ -14,8 +14,9 @@ bytes, named constants and the zero defaults of a named construction,
 channels, capabilities and `spawn` across cells, persistent roots of
 fixed-size types, and named types, `prog` and constants of a record
 (docs/source_plan.md L5) exist: `tests.hello`, `tests.tree`, `tests.memory`,
-`tests.clicker`, `tests.ping`, `tests.readonly`, `tests.counter` and
-`tests.uncommitted` run beside their C twins, `tests.fetch` and
+`tests.clicker`, `tests.framebuffer`, `tests.ping`, `tests.readonly`,
+`tests.counter`, `tests.uncommitted` and `apps.compositor`, the
+compositor, run beside their C twins, `tests.fetch` and
 `tests.pingpong` are coroutines in one cell, `tests.actors` and `tests.ask`
 with `tests.answer` are cells that talk, and `tests.settings` keeps roots
 of a namespace under its own. docs/project.md section 7 makes it the app
@@ -1971,8 +1972,10 @@ fn worker work rchan int, done wchan int = {
   (`select on channel 1 (a send to another cell, which a select does not
   wait for)`).
   A `select` with `default` and a `recv` case polls a channel across
-  cells: it reads the completion queue and leaves a request with `sv`,
-  which a later poll finds answered. Otherwise the scheduler reads the
+  cells: it reads the completion queue and leaves a request with `sv`
+  when none is out, and rings the channel's request when it was not yet
+  rung, so that a message `sv` holds for the channel is the poll's.
+  Otherwise the scheduler reads the
   completion queue when no coroutine is ready, so a cell whose
   coroutines never all suspend, and never poll, hears nothing from other
   cells. Each channel that crosses costs two of `sv`'s

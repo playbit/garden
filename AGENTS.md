@@ -59,7 +59,8 @@ src/                  the source tree of the app language (docs/lang.md 2): a
                       the root's, is the prelude
 src/apps/<name>.g     apps in the app language: the program apps.<name>.main,
                       compiled to C by lang build; the image is
-                      _build/apps/<name>.g.bin. None yet
+                      _build/apps/<name>.g.bin: apps.compositor, the
+                      compositor's twin (docs/m7.md 9, B0)
 src/tests/<name>.g    the tests and examples in the app language, the same:
                       the program tests.<name>.main, the image
                       _build/tests/<name>.g.bin
@@ -886,8 +887,11 @@ anywhere: no packages, no init system, no shell inside the image.
   each of nine delays after the vblank and counts how many made the next
   one: how late a present can be on this host. `apps/compositor` with
   `compositor=0` and `tests/rects` beside it: the compositor (docs/m4.md
-  4, in C for now) holds the Display, composites every client's tree
-  into a tile and answers each present with a frame message;
+  4, in C until B4 deletes it) holds the Display, composites every
+  client's tree into a tile and answers each present with a frame
+  message; `_build/apps/compositor.g.bin` in its place is its twin in
+  the language, `apps.compositor` (docs/m7.md 9, B0), which prints the
+  same lines and draws the same frames;
   `tests/rects` draws a background, three rects, a clipped group, a disc
   image at its size and three times it and a megabyte of gradient at
   half its side, then earns every refusal a record or a resource can
