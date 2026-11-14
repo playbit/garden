@@ -645,6 +645,44 @@ const char* ctype_val(struct emitter* em, uint32_t t, char* buf) {
 
 /* ---- variables, temporaries and labels ------------------------------------ */
 
+/* The slot of name, len bytes, in the set of the frame's field names: the
+ * one that holds it, or the empty one it goes in. A slot holds the offset
+ * of a name in the frame's text plus one, 0 for none; the name there ends
+ * at its line's ';', which no C name holds. The set stands for a search
+ * of the text, which took seconds once a frame had 20,000 fields
+ * (docs/measurements/lang-frame-fields.md). */
+static uint32_t* field_slot(struct emitter* em, const char* name, uint32_t len) {
+    uint32_t h = 2166136261u;
+    for (uint32_t i = 0; i < len; i++) {
+        h = (h ^ (uint8_t)name[i]) * 16777619u;
+    }
+    /* Bound: the set never fills (FRAME_FIELDS_SLOTS), so a turn finds an empty slot. */
+    for (uint32_t i = 0; i < FRAME_FIELDS_SLOTS; i++) {
+        uint32_t* slot = &em->co_fields[(h + i) & (FRAME_FIELDS_SLOTS - 1)];
+        if (*slot == 0) {
+            return slot;
+        }
+        const char* s = em->frame.s + *slot - 1;
+        if (strncmp(s, name, len) == 0 && s[len] == ';') {
+            return slot;
+        }
+    }
+    return NULL; /* unreachable */
+}
+
+void frame_field(struct emitter* em, const char* ct, const char* name) {
+    uint32_t len = (uint32_t)strlen(name);
+    uint32_t before = em->frame.len;
+    ebuf_printf(&em->frame, "    %s %s;\n", ct, name);
+    if (em->frame.len == before) {
+        return; /* past EMIT_FRAME_MAX, which fails the program (emit) */
+    }
+    uint32_t* slot = field_slot(em, name, len);
+    if (slot != NULL && *slot == 0) {
+        *slot = em->frame.len - 2 - len + 1; /* the name, before ";\n" */
+    }
+}
+
 /* Decision: inside a coroutine root every variable is a field of the frame
  * rather than a C local, the ones that no suspension point separates from
  * their uses included, so that resuming by a jump into the body (lang/cco.c)
@@ -663,15 +701,13 @@ const char* cvar(
     }
     /* one field per declaration: a name two sibling scopes declare, which
      * C locals kept apart, gets a suffix the second time */
-    char pat[CX_MAX + 8];
-    char uname[CX_MAX];
-    snprintf(pat, sizeof pat, " %s;\n", name);
-    if (strstr(em->frame.s, pat) != NULL) {
+    char      uname[CX_MAX];
+    uint32_t* slot = field_slot(em, name, (uint32_t)strlen(name));
+    if (slot != NULL && *slot != 0) {
         snprintf(uname, sizeof uname, "%s_%u", name, ++em->co_dups);
         name = uname;
     }
-    ebuf_printf(&em->frame, "    %s %s;\n", ct, name);
-    em->frame.s[em->frame.len < em->frame.max ? em->frame.len : em->frame.max - 1] = 0;
+    frame_field(em, ct, name);
     snprintf(out, CX_MAX, "fr->%s", name);
     if (init != NULL) {
         eline(em, "%s = %s;", out, init);

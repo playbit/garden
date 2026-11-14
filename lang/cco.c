@@ -59,13 +59,6 @@ static uint8_t tok_kind(const struct emitter* em, uint32_t tok) {
 
 /* ---- roots ---------------------------------------------------------------- */
 
-/* A field of the frame being emitted, outside cvar: the result and the
- * parameters. The buffer stays a C string for cvar's search. */
-static void frame_field(struct emitter* em, const char* ct, const char* name) {
-    ebuf_printf(&em->frame, "    %s %s;\n", ct, name);
-    em->frame.s[em->frame.len < em->frame.max ? em->frame.len : em->frame.max - 1] = 0;
-}
-
 const char* root_name(struct emitter* em, uint32_t g, char* buf) {
     char name[CX_MAX];
     inst_name(em, g, name);
@@ -161,7 +154,7 @@ void emit_coroutine(struct emitter* em, uint32_t g) {
     em->co_state = 0;
     em->co_dups = 0;
     em->frame.len = 0;
-    em->frame.s[0] = 0;
+    memset(em->co_fields, 0, sizeof em->co_fields);
     uint32_t       mark = scope_mark(em);
     struct eframe* fr = frame_push(em, EF_FN, 0);
     fr->gnode = g;

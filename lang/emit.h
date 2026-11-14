@@ -35,6 +35,14 @@
 #define REFUSALS_MAX   4096u       /* distinct refusals remembered, so each prints once */
 #define ATFNS_MAX      1024u       /* the g_at functions of one program: a type, a link's target */
 
+/* The set of a frame's field names (cvar): more slots than the frame's
+ * text holds fields, a field's line being 9 bytes or more, "    T x;\n",
+ * so that it never fills. */
+#define FRAME_FIELDS_SLOTS (1u << 17)
+_Static_assert(
+    FRAME_FIELDS_SLOTS > EMIT_FRAME_MAX / 9 && (FRAME_FIELDS_SLOTS & (FRAME_FIELDS_SLOTS - 1)) == 0,
+    "the set of a frame's field names never fills, and a mask indexes it");
+
 /* ---- the refusals (lang.md 5) ----------------------------------------- */
 
 #define E_ACTOR      29 /* Actor: a variable-size message across cells or decoded */
@@ -170,6 +178,9 @@ struct emitter {
     uint32_t reach[GNODES_MAX];       /* done: the first root the node reaches, or 0 */
     uint32_t reach_edge[GNODES_MAX];  /* open: the next edge to follow */
     uint32_t reach_stack[GNODES_MAX]; /* the open nodes */
+    /* the coroutine frame's field names, a set (cvar): each one's offset in
+     * frame.s, plus one */
+    uint32_t co_fields[FRAME_FIELDS_SLOTS];
 };
 
 /* ---- lang/emit.c ------------------------------------------------------- */
@@ -220,6 +231,10 @@ const char* def_cstr(struct emitter* em, uint32_t d, char* buf);
  * machine's resume jumps past every local declaration (lang/cco.c). The
  * name to use for it goes into out: name, or "fr->name". */
 const char* cvar(struct emitter* em, const char* ct, const char* name, const char* init, char* out);
+/* A field "ct name" of the coroutine frame being emitted, which has no
+ * field of that name: cvar's, and the result and the parameters of a root
+ * (lang/cco.c). */
+void frame_field(struct emitter* em, const char* ct, const char* name);
 /* A fresh temporary of type t; its name into buf. */
 const char* temp_new(struct emitter* em, uint32_t t, char* buf);
 /* The same, initialized: "T tN = init;" */
