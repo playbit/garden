@@ -28,10 +28,12 @@
 -- drawn, and the walk and what it calls are plain functions.
 --
 -- With a window the target is the window's surface (docs/m7.md 6),
--- configured at the Display's size times the screen's pixels to a point,
--- so that in the window as it is made a unit of the scene is that many
--- whole pixels of the glass each way and the picture is the Display's,
--- sharp: the shader finds a pixel's unit by dividing. Without a surface
+-- configured at the size the window has in the screen's pixels, whatever
+-- that becomes (fit). A unit of the scene is as many whole pixels of the
+-- glass each way as the screen has to a point, so the picture is sharp
+-- and the size the Mac's own programs have theirs: the vertex stage
+-- multiplies and the fragment stage finds a pixel's unit by dividing.
+-- Without a surface
 -- the target is a texture of the Display's size: capture copies it to a
 -- buffer, maps that and has the bytes arrive in the Display's own frame
 -- buffer, which the compositor then presents as it presents a frame it
@@ -41,8 +43,8 @@
 -- nothing a client chose but numbers it has checked: it is printed, and
 -- ends the compositor, as the device's loss does.
 
--- The pipeline's two stages. screen is the target's size in units of
--- the scene and how many pixels of the target a unit is each way. An
+-- The pipeline's two stages. screen is the target's size in pixels and
+-- how many of them a unit of the scene is each way. An
 -- instance is box, the quad on the target in units, x0, y0, x1, y1,
 -- already clipped; source, where its first
 -- pixel reads the texture, x and y, and how far a pixel of the node
@@ -51,7 +53,7 @@
 -- byte over red, green and blue, each multiplied by it, and the kind: 0
 -- a rect of the color, 1 an image, 2 a glyph, the color by its
 -- coverage. A texel of no alpha is not drawn.
-const SHADER arr byte = "@group(0) @binding(0) var<uniform> screen: vec4<u32>;\n@group(0) @binding(1) var image: texture_2d<u32>;\nstruct Quad {\n    @builtin(position) position: vec4<f32>,\n    @location(0) @interpolate(flat) corner: vec2<i32>,\n    @location(1) @interpolate(flat) source: vec4<u32>,\n    @location(2) @interpolate(flat) inset: vec2<u32>,\n    @location(3) @interpolate(flat) paint: vec2<u32>,\n};\n@vertex\nfn vs(@builtin(vertex_index) v: u32, @location(0) box: vec4<i32>, @location(1) source: vec4<u32>, @location(2) inset: vec2<u32>, @location(3) paint: vec2<u32>) -> Quad {\n    let x = f32(select(box.x, box.z, v == 1u || v == 4u || v == 5u));\n    let y = f32(select(box.y, box.w, v == 2u || v == 3u || v == 5u));\n    var q: Quad;\n    q.position = vec4<f32>(x / f32(screen.x) * 2.0 - 1.0, 1.0 - y / f32(screen.y) * 2.0, 0.0, 1.0);\n    q.corner = box.xy;\n    q.source = source;\n    q.inset = inset;\n    q.paint = paint;\n    return q;\n}\n@fragment\nfn fs(q: Quad) -> @location(0) vec4<f32> {\n    let color = vec4<u32>((q.paint.x >> 16u) & 255u, (q.paint.x >> 8u) & 255u, q.paint.x & 255u, q.paint.x >> 24u);\n    if (q.paint.y == 0u) {\n        return vec4<f32>(color) / 255.0;\n    }\n    let p = vec2<u32>(vec2<i32>(q.position.xy) / i32(screen.z) - q.corner) + q.inset;\n    let texel = textureLoad(image, q.source.xy + ((p * q.source.zw) >> vec2<u32>(16u, 16u)), 0);\n    if (texel.a == 0u) {\n        discard;\n    }\n    if (q.paint.y == 1u) {\n        return vec4<f32>(texel) / 255.0;\n    }\n    return vec4<f32>(color * texel.a / 255u) / 255.0;\n}\n";
+const SHADER arr byte = "@group(0) @binding(0) var<uniform> screen: vec4<u32>;\n@group(0) @binding(1) var image: texture_2d<u32>;\nstruct Quad {\n    @builtin(position) position: vec4<f32>,\n    @location(0) @interpolate(flat) corner: vec2<i32>,\n    @location(1) @interpolate(flat) source: vec4<u32>,\n    @location(2) @interpolate(flat) inset: vec2<u32>,\n    @location(3) @interpolate(flat) paint: vec2<u32>,\n};\n@vertex\nfn vs(@builtin(vertex_index) v: u32, @location(0) box: vec4<i32>, @location(1) source: vec4<u32>, @location(2) inset: vec2<u32>, @location(3) paint: vec2<u32>) -> Quad {\n    let x = f32(select(box.x, box.z, v == 1u || v == 4u || v == 5u) * i32(screen.z));\n    let y = f32(select(box.y, box.w, v == 2u || v == 3u || v == 5u) * i32(screen.z));\n    var q: Quad;\n    q.position = vec4<f32>(x / f32(screen.x) * 2.0 - 1.0, 1.0 - y / f32(screen.y) * 2.0, 0.0, 1.0);\n    q.corner = box.xy;\n    q.source = source;\n    q.inset = inset;\n    q.paint = paint;\n    return q;\n}\n@fragment\nfn fs(q: Quad) -> @location(0) vec4<f32> {\n    let color = vec4<u32>((q.paint.x >> 16u) & 255u, (q.paint.x >> 8u) & 255u, q.paint.x & 255u, q.paint.x >> 24u);\n    if (q.paint.y == 0u) {\n        return vec4<f32>(color) / 255.0;\n    }\n    let p = vec2<u32>(vec2<i32>(q.position.xy) / i32(screen.z) - q.corner) + q.inset;\n    let texel = textureLoad(image, q.source.xy + ((p * q.source.zw) >> vec2<u32>(16u, 16u)), 0);\n    if (texel.a == 0u) {\n        discard;\n    }\n    if (q.paint.y == 1u) {\n        return vec4<f32>(texel) / 255.0;\n    }\n    return vec4<f32>(color * texel.a / 255u) / 255.0;\n}\n";
 
 -- An instance as the vertex buffer holds it.
 type Instance = rec
@@ -82,8 +84,8 @@ const INSTANCE int = 48;
 const INSTANCES int = 8192;
 const STAGED int = 393216;
 
--- The shader's uniform: the target's size in units of the scene, and a
--- unit's pixels each way.
+-- The shader's uniform: the target's size in pixels, and a unit's
+-- pixels each way.
 type Screen = rec
   w u32,
   h u32,
@@ -104,8 +106,13 @@ type Image = rec
 -- What a frame is drawn with, made once: ids, which name the objects on
 -- the wire, and no handles. On the window's surface, onsurface, there is
 -- no target of the renderer's own and no buffer to read one back into.
+-- width, height and scale are what the target was last fitted to (fit).
 type Scene = rec
   onsurface bool,
+  fitted bool,
+  width u32,
+  height u32,
+  scale u32,
   surface wgpu.Surface,
   device wgpu.Device,
   queue wgpu.Queue,
@@ -147,9 +154,9 @@ global begun bool = false;
 global sp int = 0;
 
 -- The device, the pipeline, the buffers, the cursor's texture and the
--- target: the window's surface when there is one, s, configured for the
--- Display's size at the screen's scale, else a texture of the Display's
--- size and the buffer it is read back through.
+-- target: the window's surface when there is one, s, which fit
+-- configures, else a texture of the Display's size and the buffer it is
+-- read back through.
 fn start g ref wgpu.Gpu, s opt wgpu.Surface = {
   let adapter = try wgpu.requestadapter g;
   let device = try wgpu.adapter.requestdevice g adapter;
@@ -167,13 +174,10 @@ fn start g ref wgpu.Gpu, s opt wgpu.Surface = {
   let pipeline = wgpu.device.createrenderpipeline g device wgpu.RenderPipelineDescriptor { vertex = module, fragment = module } "vs" buffers[0..1] attributes[0..4] "fs" targets[0..1];
   let queue = wgpu.device.getqueue g device;
   let screen = wgpu.device.createbuffer g device wgpu.BufferDescriptor { 16, wgpu.BUFFER_UNIFORM + wgpu.BUFFER_COPY_DST };
-  let scale = if g.window.width == 0 then u32 1 else g.window.scale;
-  wgpu.queue.writebuffer g queue screen 0 (encode Screen { w = mode.w, h = mode.h, scale = scale });
   scene = Scene { device = device, queue = queue, pipeline = pipeline, layout = wgpu.renderpipeline.getbindgrouplayout g pipeline 0, screen = screen, instances = wgpu.device.createbuffer g device wgpu.BufferDescriptor { u64 STAGED, wgpu.BUFFER_VERTEX + wgpu.BUFFER_COPY_DST } };
   if let surface = s then {
     scene.onsurface = true;
     scene.surface = surface;
-    wgpu.surface.configure g surface wgpu.SurfaceConfiguration { device, wgpu.FORMAT_BGRA8UNORM, wgpu.TEXTURE_RENDER_ATTACHMENT, mode.w * scale, mode.h * scale, wgpu.ALPHA_OPAQUE, wgpu.PRESENT_FIFO };
   } else {
     scene.target = wgpu.device.createtexture g device wgpu.TextureDescriptor { wgpu.Extent3D { mode.w, mode.h, 1 }, wgpu.FORMAT_BGRA8UNORM, wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC };
     scene.targetview = wgpu.texture.createview g scene.target;
@@ -192,6 +196,29 @@ fn start g ref wgpu.Gpu, s opt wgpu.Surface = {
   };
   scene.cursor = picture g 11 19 arrow[0..836];
   wgpu.shadermodule.release g module;
+};
+
+-- The target fitted to what it is to show: without a surface the
+-- Display's size, a pixel a unit, once; on the surface the window's size
+-- in pixels and the screen's pixels to a point as vzrun last said them
+-- (g.window), the surface configured anew at that size when it is
+-- another, as after a window was resized or moved to another screen.
+-- Nothing while the display sleeps: a size said then is the wake's
+-- (cell/gpu.h). True when the target was fitted: the scene's size in
+-- units is then width and height divided by scale.
+fn fit g ref wgpu.Gpu -> bool = {
+  if scene.onsurface && g.window.asleep then return false;
+  let w = if scene.onsurface then g.window.width else mode.w;
+  let h = if scene.onsurface then g.window.height else mode.h;
+  let scale = if scene.onsurface then g.window.scale else 1;
+  if scene.fitted && w == scene.width && h == scene.height && scale == scene.scale then return false;
+  if scene.onsurface then wgpu.surface.configure g scene.surface wgpu.SurfaceConfiguration { scene.device, wgpu.FORMAT_BGRA8UNORM, wgpu.TEXTURE_RENDER_ATTACHMENT, w, h, wgpu.ALPHA_OPAQUE, wgpu.PRESENT_FIFO };
+  wgpu.queue.writebuffer g scene.queue scene.screen 0 (encode Screen { w = w, h = h, scale = scale });
+  scene.fitted = true;
+  scene.width = w;
+  scene.height = h;
+  scene.scale = scale;
+  true;
 };
 
 -- A texture of w by h from its bytes, RGBA, rows top down, and its bind

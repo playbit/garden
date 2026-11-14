@@ -54,6 +54,8 @@ fn main = {
 -- is gone, each frame drawn here, in software.
 fn run c ref Caps = {
   mode = try displayinfo Mode c.display;
+  displayw = int mode.w;
+  displayh = int mode.h;
   let b0 = try displaymap c.display 0;
   let b1 = try displaymap c.display 1;
   print "compositor: the display is " mode.w "x" mode.h "\n";
@@ -85,12 +87,24 @@ fn run c ref Caps = {
 -- the next tick asked for. The Display is held and nothing is presented
 -- on it.
 --
--- Without one each frame is drawn into a texture of the Display's size,
--- whose bytes arrive in the Display's frame buffer, which is presented
--- as one drawn here is; the Display's frame event is the clock, as it
--- is in software.
+-- The window's size is the desktop's (docs/m7.md 7): when the surface
+-- was fitted to a new one (gpu.fit), the display the compositor lays its
+-- tiles out on is the surface's size in units, the picture is drawn
+-- anew, and when that size is another than before every client that
+-- knows its tile's is told the new one in an INFO it did not ask for
+-- (retile). While the display sleeps no tick comes, so
+-- nothing is drawn and no client hears a frame; at the wake the picture
+-- is drawn anew. A compositor whose last client went while the display
+-- sleeps ends without the frame that would show the empty tile.
+--
+-- Without a window each frame is drawn into a texture of the Display's
+-- size, whose bytes arrive in the Display's frame buffer, which is
+-- presented as one drawn here is; the Display's frame event is the
+-- clock, as it is in software.
 fn rungpu c ref Caps, g ref wgpu.Gpu, s opt wgpu.Surface = {
   mode = try displayinfo Mode c.display;
+  displayw = int mode.w;
+  displayh = int mode.h;
   let b0 = try displaymap c.display 0;
   let b1 = try displaymap c.display 1;
   print "compositor: the display is " mode.w "x" mode.h "\n";
@@ -98,13 +112,28 @@ fn rungpu c ref Caps, g ref wgpu.Gpu, s opt wgpu.Surface = {
   if !window && (int mode.pitch != int mode.w * 4 || mode.pitch % 256 != 0) then fail "a Display whose rows are not a multiple of 256 bytes, which a copy of a texture to a buffer wants";
   gpu.start g s;
   if window then {
-    mode.period = u64 g.window.periodns;
-    print "compositor: drawing with the GPU, on the window's surface, " (mode.w * g.window.scale) "x" (mode.h * g.window.scale) " pixels of the window's " g.window.width "x" g.window.height ", a tick every " g.window.periodns " ns\n";
+    print "compositor: drawing with the GPU, on the window's surface\n";
+    onwindow g;
+    if g.window.asleep then print "compositor: the display sleeps\n";
   } else print "compositor: drawing with the GPU, into a texture read back to the Display\n";
   loop {
+    if gpu.fit g && window then {
+      let was = mode;
+      onwindow g;
+      dirty = true;
+      print "compositor: the surface is " g.window.width "x" g.window.height " pixels, " g.window.scale " to a unit, a tick every " g.window.periodns " ns: the display is " mode.w "x" mode.h "\n";
+      if mode.w != was.w || mode.h != was.h || mode.period != was.period then retile c;
+    };
     if window && (dirty || inflight) then wgpu.asktick g;
+    let slept = g.window.asleep;
     waitgpu c g;
     turn c;
+    if window && slept != g.window.asleep then {
+      if slept then {
+        dirty = true;
+        print "compositor: the display is awake\n";
+      } else print "compositor: the display sleeps\n";
+    };
     var draw = !window && dirty && !inflight;
     if window then {
       if let t = wgpu.ticked g then {
@@ -123,7 +152,32 @@ fn rungpu c ref Caps, g ref wgpu.Gpu, s opt wgpu.Surface = {
       composite c t0 t1;
     };
     gpu.said g;
-    if seen != 0 && live () == 0 && !dirty && !inflight && !stay then { summary (); return; };
+    if seen != 0 && live () == 0 && !stay && (!dirty && !inflight || window && g.window.asleep) then {
+      summary ();
+      return;
+    };
+  };
+};
+
+-- The display the compositor lays its tiles out on is the window's
+-- surface as vzrun last said it: its size in units and the screen's
+-- period. From the start, before the surface is fitted, so that a
+-- client that asks for its tile's size while a window that opened
+-- covered still sleeps is told the size it will have.
+fn onwindow g ref wgpu.Gpu = {
+  mode.w = g.window.width / g.window.scale;
+  mode.h = g.window.height / g.window.scale;
+  mode.period = u64 g.window.periodns;
+};
+
+-- The display's size or period changed: every client that has asked for
+-- its tile's size, and so has one that is no longer true, is told the
+-- new one in an INFO it did not ask for (cell/scene.h). One that has
+-- not asked yet gets it as its reply, and one whose cell is gone none.
+fn retile c ref Caps = {
+  let tiles = if seen == 0 then 1 else seen;
+  for k in 0..CLIENTS {
+    if clients[k].used && clients[k].informed && !clients[k].gone && !clients[k].dropped && !clients[k].leaving then tell c k (encode Info { kind = MSG_INFO, w = mode.w / u32 tiles, h = mode.h, period = mode.period }) "its tile's new size";
   };
 };
 
@@ -498,7 +552,8 @@ type Node = rec
   text fix 256 byte;
 
 -- A client: its slot is its tile, for the rest of the run; held is the
--- bytes of the resources it sent.
+-- bytes of the resources it sent, and informed that it has asked for
+-- its tile's size.
 type Client = rec
   used bool,
   gone bool,
@@ -508,6 +563,7 @@ type Client = rec
   moved bool,
   hasring bool,
   leaving bool,
+  informed bool,
   goneno int,
   cell u32,
   gen int,
@@ -539,6 +595,13 @@ type Hit = rec
   oy int;
 
 global mode Mode = Mode { };
+
+-- The Display's own size, which sv scales the pointer to, whatever the
+-- size of the display the compositor lays its tiles out on is: mode's,
+-- which on a window's surface is the surface's (rungpu).
+global displayw int = 1;
+
+global displayh int = 1;
 global stay bool = false;
 global clients fix 7 Client = fix 7 Client;
 global seen int = 0;
@@ -798,6 +861,7 @@ fn clientmsg c ref Caps, w ref Fwd = {
   };
   if kind == MSG_INFO then {
     let tiles = if seen == 0 then 1 else seen;
+    clients[k].informed = true;
     tell c k (encode Info { kind = MSG_INFO, w = mode.w / u32 tiles, h = mode.h, period = mode.period }) "the info reply";
     return;
   };
@@ -1530,8 +1594,8 @@ fn modifier code u32, down bool = {
 fn oninput c ref Caps, r Record = {
   inputrecords = inputrecords + 1;
   cursorshown = true;
-  pointerx = int r.x;
-  pointery = int r.y;
+  pointerx = int r.x * int mode.w / displayw;
+  pointery = int r.y * int mode.h / displayh;
   if r.kind == INPUT_MOVE then {
     dirty = true;
     if inputdirtyns == 0 then inputdirtyns = r.time;

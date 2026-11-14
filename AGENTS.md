@@ -944,8 +944,14 @@ anywhere: no packages, no init system, no shell inside the image.
   _build/apps/gateway.bin _build/apps/gpu.bin`, the compositor draws on
   the window's WebGPU surface at the screen's ticks and presents
   nothing on the Display, so that `frames=<n>` and `garden shot` show
-  nothing of it; `garden tree` reads the same tree. `apps/compositor.c`
-  on such a line drops the Channel and draws in software;
+  nothing of it; `garden tree` reads the same tree. The window's size
+  is then the desktop's: resize it, and the compositor says the
+  surface's size and the display it lays its tiles out on, in units of
+  as many pixels as the screen has to a point, and tells its clients
+  their tiles'; minimize or cover it, and it says that the display
+  sleeps and draws nothing until it says that it is awake.
+  `apps/compositor.c` on such a line drops the Channel and draws in
+  software;
   `tests/rects` draws a background, three rects, a clipped group, a disc
   image at its size and three times it and a megabyte of gradient at
   half its side, then earns every refusal a record or a resource can

@@ -172,9 +172,10 @@ struct scene_resource {      /* in the RESOURCE message; the bytes are in the ob
 #define SCENE_MSG_RING     1 /* client to compositor, with the ring's capability (READ) */
 #define SCENE_MSG_RESOURCE 2 /* with the object's capability (READ): a struct scene_resource */
 #define SCENE_MSG_PRESENT  3 /* the doorbell: the records up to head are a frame */
-#define SCENE_MSG_INFO     4 /* either way: the request, and the reply with the rest filled */
-#define SCENE_MSG_FRAME    5 /* compositor to client: a frame holding its present is on screen */
-#define SCENE_MSG_REFUSED  6 /* compositor to client: a record or a resource was not taken */
+#define SCENE_MSG_INFO     4 /* either way: the request, and the reply with the rest filled; */
+                             /* and unasked, when the display's size changed (below)        */
+#define SCENE_MSG_FRAME   5  /* compositor to client: a frame holding its present is on screen */
+#define SCENE_MSG_REFUSED 6  /* compositor to client: a record or a resource was not taken */
 #define SCENE_MSG_POINTER \
     7 /* compositor to client: the pointer over a node of its (docs/m5.md 4) */
 #define SCENE_MSG_KEY      8 /* compositor to client: a key, to the focus */
@@ -193,7 +194,16 @@ struct scene_msg_client {
     struct sys_cap_slot   object;   /* RING, RESOURCE: the object, tagged */
 };
 
-/* The INFO reply, the compositor's first message to a client. */
+/* The INFO reply, the compositor's first message to a client; and, sent
+ * unasked to a client that has had its reply, the client's tile as it
+ * is from then on when the display's size in units or its period
+ * changed: a window that was resized (docs/m7.md 7). A client that lays
+ * itself out by its tile's size does so anew, as tests/inputbench does
+ * its background. It comes among the client's other messages, before a
+ * frame it waits for as well as after, so a client that does nothing
+ * with it goes on to the next; the library below does that for a client
+ * that has not said it follows its tile's size (cell_scene_follow_size).
+ * A tile that changes because a client came or went is not said. */
 struct scene_msg_info {
     uint32_t kind;
     uint32_t w, h; /* the client's root: its tile */
@@ -280,7 +290,9 @@ struct scene_msg_refused {
 
 /* What the compositor sends back, as cell_scene_event hands it over. */
 union scene_reply {
-    uint32_t                  kind; /* SCENE_MSG_FRAME, _REFUSED, _POINTER or _KEY */
+    uint32_t kind; /* SCENE_MSG_FRAME, _REFUSED, _POINTER, _KEY, _SCROLLED, or, to a */
+                   /* client that follows its tile's size, an unasked _INFO        */
+    struct scene_msg_info     info;
     struct scene_msg_frame    frame;
     struct scene_msg_refused  refused;
     struct scene_msg_pointer  pointer;
@@ -300,13 +312,17 @@ union scene_reply {
  * compositor, a frame or a refusal, copied into reply; its kind. Both
  * waits release an event that is not the compositor's message, such as
  * a COMMITTED of the cell's own commits: a cell that wants those reads
- * them before it talks to the compositor. */
+ * them before it talks to the compositor. cell_scene_follow_size: from
+ * here on cell_scene_event hands over an INFO the compositor sent
+ * unasked, the tile's new size; without it such a message is taken and
+ * passed over, so that a client that waits for a frame gets a frame. */
 int64_t  cell_scene_open(const struct sys_boot_info* boot, struct scene_msg_info* info);
 int64_t  cell_node_put(const struct scene_node* n);
 int64_t  cell_node_delete(uint32_t id);
 int64_t  cell_present(void);
 int64_t  cell_resource_put(struct scene_resource* r, const void* bytes);
 uint32_t cell_scene_event(union scene_reply* reply);
+void     cell_scene_follow_size(void);
 /* The runtime's font (cell/font.c), sent as a resource the first time: the
  * hash text nodes name, 32 bytes. After cell_scene_open. */
 const uint8_t* cell_font(void);

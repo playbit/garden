@@ -13,6 +13,7 @@ static uint8_t*                    ring_data;     /* after the header */
 static uint64_t                    ring_capacity; /* SCENE_RING_SIZE minus the header */
 static uint64_t                    seq;           /* records written so far */
 static uint64_t                    tail; /* bytes the compositor has read: its last frame's */
+static int follows_size; /* cell_scene_follow_size: an INFO that comes unasked is the caller's */
 
 /* The next message from the compositor; an event that is not one is released. */
 static const struct sys_event* compositor_event(void) {
@@ -153,13 +154,25 @@ int64_t cell_resource_put(struct scene_resource* r, const void* bytes) {
     return cell_msg_send(compositor, &m, sizeof m, &clone, 1, 0);
 }
 
+void cell_scene_follow_size(void) {
+    follows_size = 1;
+}
+
 uint32_t cell_scene_event(union scene_reply* reply) {
     cell_assert(ring != NULL);
-    const struct sys_event* e = compositor_event();
-    cell_assert(e->size >= sizeof(uint32_t) && e->size <= sizeof *reply);
-    memset(reply, 0, sizeof *reply);
-    memcpy(reply, e->payload, e->size);
-    cell_event_done();
+    /* Bound: an INFO that comes unasked says a new size of the display,
+     * which the compositor is told ten times a second at most
+     * (docs/m7.md 6); any other message ends the loop. */
+    for (;;) {
+        const struct sys_event* e = compositor_event();
+        cell_assert(e->size >= sizeof(uint32_t) && e->size <= sizeof *reply);
+        memset(reply, 0, sizeof *reply);
+        memcpy(reply, e->payload, e->size);
+        cell_event_done();
+        if (reply->kind != SCENE_MSG_INFO || follows_size) {
+            break;
+        }
+    }
     if (reply->kind == SCENE_MSG_FRAME) {
         tail = reply->frame.tail; /* the room the compositor gave back */
     }
