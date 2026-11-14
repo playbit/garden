@@ -150,6 +150,66 @@ static uint32_t nth(const struct schema* s, uint32_t x, uint32_t i) {
     return c;
 }
 
+/* Whether x is a rec or a variant whose last field grows: one that gains
+ * fields before that field, at the end of its fixed ones (docs/lang.md 3,
+ * "A type that changed"). */
+static int grows(const struct schema* s, uint32_t x) {
+    uint8_t k = s->nodes[x].kind;
+    return (k == SCHEMA_REC || k == SCHEMA_VARIANT) && s->nodes[x].var;
+}
+
+/* What comes next in a walk of the children of a's x from ca and of b's y
+ * from cb: a pair, a child only a has, one only b has, or nothing. A rec
+ * or variant that grows pairs its fixed fields by position, its extra
+ * fixed fields before its growing one, and the two growing fields; any
+ * other pairs by position, the extras at the end. */
+enum { STEP_DONE, STEP_PAIR, STEP_A, STEP_B };
+static int step(
+    const struct schema* a,
+    uint32_t             x,
+    uint32_t             ca,
+    const struct schema* b,
+    uint32_t             y,
+    uint32_t             cb) {
+    int la = ca != 0 && grows(a, x) && a->nodes[ca].next == 0;
+    int lb = cb != 0 && grows(b, y) && b->nodes[cb].next == 0;
+    if (ca != 0 && cb != 0 && la == lb) {
+        return STEP_PAIR;
+    }
+    if (ca != 0 && !la) {
+        return STEP_A;
+    }
+    if (cb != 0 && !lb) {
+        return STEP_B;
+    }
+    return ca != 0 ? STEP_A : cb != 0 ? STEP_B : STEP_DONE;
+}
+
+/* b's child that a's child cx, the k-th of x, pairs with in y, by step's
+ * rule, or 0 when b has none. */
+static uint32_t paired(
+    const struct schema* a,
+    uint32_t             x,
+    uint32_t             cx,
+    uint64_t             k,
+    const struct schema* b,
+    uint32_t             y) {
+    uint32_t cy = b->nodes[y].child;
+    if (grows(a, x) && a->nodes[cx].next == 0) {
+        while (cy != 0 && b->nodes[cy].next != 0) { /* Bound: y's count */
+            cy = b->nodes[cy].next;
+        }
+        return grows(b, y) ? cy : 0;
+    }
+    for (uint64_t i = 0; i < k && cy != 0; i++) { /* Bound: y's count */
+        cy = b->nodes[cy].next;
+    }
+    if (cy != 0 && grows(b, y) && b->nodes[cy].next == 0) {
+        return 0; /* b's growing field, where a has a fixed one b lacks */
+    }
+    return cy;
+}
+
 /* ---- a line ---------------------------------------------------------------- */
 
 struct line {
@@ -620,6 +680,7 @@ struct frame {
     uint32_t label;
     uint8_t  elem;
     uint8_t  phase;
+    uint8_t  cut; /* a packed enum's: its bytes end at its live variant */
 };
 
 struct walk {
@@ -689,15 +750,30 @@ int64_t schema_compare(
                 puts0(&l, " in the program");
                 return SCHEMA_E_SHAPE;
             }
-            if (a->count != b->count) {
-                *more |= a->count > b->count ? SCHEMA_MORE_FROM : SCHEMA_MORE_TO;
+            if ((a->kind == SCHEMA_REC || a->kind == SCHEMA_VARIANT) && a->var != b->var) {
+                put_path(&l, key, from, &w);
+                puts0(&l, a->var ? " grows in its " : " is fixed-size in its ");
+                puts0(&l, what);
+                puts0(
+                    &l, a->var ? " and is fixed-size in the program" : " and grows in the program");
+                return SCHEMA_E_SHAPE;
             }
             f->ca = a->kind == SCHEMA_BACK ? 0 : a->child;
             f->cb = b->kind == SCHEMA_BACK ? 0 : b->child;
             continue;
         }
-        if (f->ca == 0 || f->cb == 0) {
+        int next = step(from, f->a, f->ca, to, f->b, f->cb);
+        if (next == STEP_DONE) {
             w.top--;
+            continue;
+        }
+        if (next != STEP_PAIR) {
+            *more |= next == STEP_A ? SCHEMA_MORE_FROM : SCHEMA_MORE_TO;
+            if (next == STEP_A) {
+                f->ca = from->nodes[f->ca].next;
+            } else {
+                f->cb = to->nodes[f->cb].next;
+            }
             continue;
         }
         uint32_t ca = f->ca;
@@ -806,7 +882,8 @@ int64_t schema_union(const struct schema* a, const struct schema* b, uint8_t* ou
             continue;
         }
         int named = x->kind == SCHEMA_REC || x->kind == SCHEMA_ENUM || x->kind == SCHEMA_VARIANT;
-        if (f->ca != 0 && f->cb != 0) {
+        int next = step(a, f->a, f->ca, b, f->b, f->cb);
+        if (next == STEP_PAIR) {
             uint32_t ca = f->ca;
             uint32_t cb = f->cb;
             f->ca = a->nodes[ca].next;
@@ -815,13 +892,13 @@ int64_t schema_union(const struct schema* a, const struct schema* b, uint8_t* ou
                 emit_name(&o, a, ca);
             }
             push(&w, ca, cb, 0, 0);
-        } else if (f->ca != 0 || f->cb != 0) {
-            const struct schema* s = f->ca != 0 ? a : b;
-            uint32_t             c = f->ca != 0 ? f->ca : f->cb;
+        } else if (next != STEP_DONE) {
+            const struct schema* s = next == STEP_A ? a : b;
+            uint32_t             c = next == STEP_A ? f->ca : f->cb;
             SCHEMA_ASSERT(named);
             emit_name(&o, s, c);
             emit_node(&o, s, c);
-            if (f->ca != 0) {
+            if (next == STEP_A) {
                 f->ca = a->nodes[c].next;
             } else {
                 f->cb = b->nodes[c].next;
@@ -840,26 +917,30 @@ int64_t schema_union(const struct schema* a, const struct schema* b, uint8_t* ou
 /* ---- where a link lands ----------------------------------------------------- */
 
 /* The child of x that covers rel bytes into x's value at v + base, live:
- * a field, an opt's value when it has one, an element below a bound's
- * length; its index at *k and its offset into x at *off. 0 for none: a
- * scalar, an enum's variant, padding, a dead part. */
+ * a field, a rec's growing last field past its fixed part too, an opt's
+ * value when it has one, an element below a length; its index at *k and
+ * its offset into x at *off. 0 for none: a scalar, an enum's variant,
+ * padding, a dead part. The caller has rel inside the value's bytes, so
+ * that a tag or a length read here is too. */
 static uint32_t covering(
     const struct schema* s,
     uint32_t             x,
     const uint8_t*       v,
     uint64_t             base,
     uint64_t             rel,
-    uint32_t*            k,
+    uint64_t*            k,
     uint64_t*            off) {
     const struct schema_node* n = &s->nodes[x];
     const struct schema_node* c = n->child != 0 ? &s->nodes[n->child] : NULL;
     switch (n->kind) {
         case SCHEMA_REC: {
-            uint32_t i = 0;
+            uint64_t i = 0;
             for (uint32_t f = n->child; f != 0; f = s->nodes[f].next, i++) { /* Bound: count */
-                if (rel >= s->nodes[f].off && rel < (uint64_t)s->nodes[f].off + s->nodes[f].size) {
+                const struct schema_node* fn = &s->nodes[f];
+                int last = n->var && fn->next == 0; /* the growing field: its parts follow */
+                if (rel >= fn->off && (rel < (uint64_t)fn->off + fn->size || last)) {
                     *k = i;
-                    *off = s->nodes[f].off;
+                    *off = fn->off;
                     return f;
                 }
             }
@@ -867,7 +948,9 @@ static uint32_t covering(
         }
         case SCHEMA_OPT: {
             uint64_t vo = roundup(1, c->align);
-            if (c->kind == SCHEMA_LINK || v[base] != 1 || rel < vo || rel >= vo + c->size) {
+            if (c->kind == SCHEMA_LINK || v[base] != 1 || rel < vo
+                || (rel >= vo + c->size && !c->var))
+            {
                 return 0;
             }
             *k = 0;
@@ -875,16 +958,21 @@ static uint32_t covering(
             return n->child;
         }
         case SCHEMA_ARRN:
-            *k = (uint32_t)(rel / c->size);
-            *off = (uint64_t)*k * c->size;
+            *k = rel / c->size;
+            *off = *k * c->size;
             return n->child;
-        case SCHEMA_BUFN: {
-            int64_t len = rd64(v + base);
-            if (rel < 8 || (rel - 8) / c->size >= (uint64_t)len) {
+        case SCHEMA_BUFN:
+        case SCHEMA_ARR:
+        case SCHEMA_BUF:  {
+            if (rel < 8) {
                 return 0;
             }
-            *k = (uint32_t)((rel - 8) / c->size);
-            *off = 8 + (uint64_t)*k * c->size;
+            int64_t len = rd64(v + base);
+            if (len < 0 || (rel - 8) / c->size >= (uint64_t)len) {
+                return 0;
+            }
+            *k = (rel - 8) / c->size;
+            *off = 8 + *k * c->size;
             return n->child;
         }
         default: return 0;
@@ -909,7 +997,7 @@ static int link_ok(
     uint64_t base = 0;
     uint64_t rel = (uint64_t)a;
     for (uint32_t d = 0; d <= SCHEMA_DEPTH_MAX; d++) { /* Bound: one level a turn */
-        uint32_t k;
+        uint64_t k;
         uint64_t off;
         if (rel == 0 && same(s, x, t)) {
             return 1;
@@ -1032,43 +1120,53 @@ struct conv {
     const struct schema* from;
     const struct schema* to;
     const uint8_t*       v;
+    uint64_t             n;
     uint8_t*             out;
+    uint64_t             cap;
+    uint32_t             flags;
     const char*          key;
     struct line          l;
     struct walk          w;
+    struct schema_conv   r;
 };
 
+static void reach(struct conv* c, uint64_t end) {
+    c->r.end = end > c->r.end ? end : c->r.end;
+}
+
 /* A link of from at sa, written at sb in to's layout: its target found by
- * its path in from's layout, the same path taken in to's. */
-static int64_t convert_link(struct conv* c, uint64_t sa, uint64_t sb, uint32_t t) {
+ * its path in from's layout, the same path taken in to's. One that lands
+ * on no value is the value's fault, or under SCHEMA_LOOSE written 0. */
+static int64_t convert_link(struct conv* c, uint64_t sa, uint64_t sb, uint32_t t, int opt) {
     int32_t off = rdlink(c->v + sa);
-    if (off == 0) {
-        memset(c->out + sb, 0, 4);
-        return 0;
+    int32_t w = 0;
+    int64_t a = (int64_t)sa + off;
+    if (off != 0 && (a < 0 || (uint64_t)a >= c->n)) {
+        goto loose;
     }
     uint32_t x = 1;
     uint32_t y = 1;
-    uint64_t rel = (uint64_t)((int64_t)sa + off); /* in the value: schema_check said so */
+    uint64_t rel = (uint64_t)a;
     uint64_t bx = 0;
     uint64_t by = 0;
-    for (uint32_t d = 0; d <= SCHEMA_DEPTH_MAX; d++) { /* Bound: one level a turn */
-        uint32_t k;
+    for (uint32_t d = 0; off != 0 && d <= SCHEMA_DEPTH_MAX; d++) { /* Bound: a level a turn */
+        uint64_t k;
         uint64_t o;
         if (rel == 0 && same(c->from, x, t)) {
             int64_t to = (int64_t)by - (int64_t)sb;
-            int32_t w = (int32_t)to;
+            w = (int32_t)to;
             if (to != w) {
                 return SCHEMA_E_LIMIT;
             }
-            memcpy(c->out + sb, &w, 4);
-            return 0;
+            break;
         }
         uint32_t cx = covering(c->from, x, c->v, bx, rel, &k, &o);
         if (cx == 0) {
-            return SCHEMA_E_VALUE;
+            goto loose;
         }
         const struct schema_node* nx = &c->from->nodes[x];
-        uint32_t cy = nx->kind == SCHEMA_REC ? nth(c->to, y, k) : c->to->nodes[y].child;
+        const struct schema_node* ny = &c->to->nodes[y];
+        uint32_t cy = nx->kind == SCHEMA_REC ? paired(c->from, x, cx, k, c->to, y) : ny->child;
         if (cy == 0) {
             put_path(&c->l, c->key, c->from, &c->w);
             puts0(&c->l, " links to ");
@@ -1076,71 +1174,178 @@ static int64_t convert_link(struct conv* c, uint64_t sa, uint64_t sb, uint32_t t
             puts0(&c->l, ", a field this program does not know");
             return SCHEMA_E_UNKNOWN;
         }
-        const struct schema_node* ny = &c->to->nodes[y];
-        uint64_t                  oy = o;
+        uint64_t oy = o;
         if (nx->kind == SCHEMA_REC) {
             oy = c->to->nodes[cy].off;
         } else if (nx->kind == SCHEMA_OPT) {
             oy = roundup(1, c->to->nodes[cy].align);
         } else if (nx->kind == SCHEMA_ARRN) {
-            oy = (uint64_t)k * c->to->nodes[ny->child].size;
-        } else if (nx->kind == SCHEMA_BUFN) {
-            oy = 8 + (uint64_t)k * c->to->nodes[ny->child].size;
+            oy = k * c->to->nodes[cy].size;
+        } else {
+            oy = 8 + k * c->to->nodes[cy].size; /* bound, arr, vec */
         }
         x = cx;
         y = cy;
         bx += o;
         by += oy;
         rel -= o;
+        if (d == SCHEMA_DEPTH_MAX) {
+            goto loose;
+        }
     }
-    return SCHEMA_E_VALUE;
+    if (c->out != 0) {
+        memcpy(c->out + sb, &w, 4);
+    }
+    return 0;
+loose:
+    if (!(c->flags & SCHEMA_LOOSE)) {
+        return SCHEMA_E_VALUE;
+    }
+    if (!opt) {
+        /* a bare link has no None, and 0 would land on the link itself */
+        put_path(&c->l, c->key, c->from, &c->w);
+        puts0(&c->l, " is a link on no value, which only an opt link can hold");
+        return SCHEMA_E_UNKNOWN;
+    }
+    c->r.loose++;
+    if (c->out != 0) {
+        memset(c->out + sb, 0, 4);
+    }
+    return 0;
 }
 
-/* A node pair entered: a leaf converted, a container's walk set up. */
+/* A tag at sb of to's node y, which a value of from's tag replaces: the
+ * part it heads zeroed when the tag changes, so that nothing of another
+ * variant's or of no value's is left in it. */
+static void put_tag(struct conv* c, uint64_t sb, uint32_t size, uint8_t tag) {
+    if (c->out != 0 && c->out[sb] != tag) {
+        /* a packed enum's room may end at its live variant: as far as cap */
+        memset(c->out + sb, 0, size < c->cap - sb ? size : c->cap - sb);
+        c->out[sb] = tag;
+    }
+}
+
+/* A length of an arr, a vec or a bound at sa, its elements of xs bytes
+ * after it, inside from's n bytes and, at sb with elements of ys, inside
+ * cap; written at sb. */
+static int64_t put_len(
+    struct conv* c, const struct frame* f, uint64_t max, uint64_t xs, uint64_t ys, uint64_t* len) {
+    int64_t l = rd64(c->v + f->sa);
+    if (l < 0 || (uint64_t)l > max || (uint64_t)l > (c->n - f->sa - 8) / xs) {
+        return SCHEMA_E_VALUE;
+    }
+    if ((uint64_t)l > (c->cap - f->sb - 8) / ys) {
+        return SCHEMA_E_LIMIT;
+    }
+    *len = (uint64_t)l;
+    reach(c, f->sb + 8 + *len * ys);
+    if (c->out != 0) {
+        memcpy(c->out + f->sb, &l, 8);
+    }
+    return 0;
+}
+
+/* Whether from's x and to's y are written alike and hold no link, so that
+ * a value of one is the other's bytes. */
+static int alike(const struct conv* c, uint32_t x, uint32_t y) {
+    const struct schema_node* a = &c->from->nodes[x];
+    const struct schema_node* b = &c->to->nodes[y];
+    return !a->link && a->end - a->start == b->end - b->start
+        && memcmp(c->from->bytes + a->start, c->to->bytes + b->start, a->end - a->start) == 0;
+}
+
+/* The bytes a value of x has from its frame's offset whatever its value: a
+ * fixed-size one's all, a variant's to its end from its enum's start, none
+ * for a variant with no fields, whose enum holds its tag; of a
+ * variable-size one, which a packed enum cut at its live variant can be,
+ * the tag of an enum, a packed one or an opt, the length of an arr or a
+ * vec, and of a rec or a variant nothing, each field checking its own. */
+static uint64_t extent(const struct schema_node* x) {
+    if (!x->var && x->kind == SCHEMA_VARIANT) {
+        return x->count != 0 ? (uint64_t)x->off + x->size : 0; /* no fields: the tag alone */
+    }
+    if (!x->var) {
+        return x->size;
+    }
+    switch (x->kind) {
+        case SCHEMA_ENUM:
+        case SCHEMA_PACKED:
+        case SCHEMA_OPT:    return 1;
+        case SCHEMA_ARR:
+        case SCHEMA_BUF:    return 8;
+        default:            return 0;
+    }
+}
+
+/* A node pair entered: a leaf converted, a container's walk set up; 1 when
+ * the pair is done. Every read is inside from's n bytes and every write
+ * inside cap, each checked where its offset is known. */
 static int64_t convert_enter(struct conv* c, struct frame* f) {
     const struct schema_node* x = &c->from->nodes[f->a];
     const struct schema_node* y = &c->to->nodes[f->b];
     const uint8_t*            v = c->v;
     uint8_t*                  out = c->out;
-    /* Decision: a part both shapes write alike and that holds no link is
-     * copied whole, its dead bytes too, which no reader reads. A variant's
-     * frame is at its enum's offset and its bytes at its union's, which the
-     * two enums may place apart when their other variants differ. */
-    if (!x->link && x->end - x->start == y->end - y->start
-        && memcmp(c->from->bytes + x->start, c->to->bytes + y->start, x->end - x->start) == 0)
-    {
+    /* Decision: a read needs only what a value of x has whatever it is. A
+     * write reaches what the program's own check of an object's extent
+     * holds a value of y to (lang/croot.c, g_fits): a node's whole fixed
+     * part, a variable-size enum's and opt's too, but for a packed enum's
+     * cut and the packed node itself, and for a variant its bytes, for a
+     * rec or variant that grows nothing, its fields reaching their own,
+     * since its growing field's offset is all it holds. */
+    uint64_t need = f->cut ? 1 : extent(x);
+    uint64_t room = y->size;
+    if (f->cut || y->kind == SCHEMA_PACKED) {
+        room = 1; /* the tag: the live variant reaches its own */
+    } else if (y->kind == SCHEMA_VARIANT || grows(c->to, f->b)) {
+        room = extent(y);
+    }
+    if (f->sa > c->n || need > c->n - f->sa) {
+        return SCHEMA_E_VALUE;
+    }
+    if (f->sb > c->cap || room > c->cap - f->sb) {
+        return SCHEMA_E_LIMIT;
+    }
+    reach(c, f->sb + room);
+    /* Decision: a fixed-size part both shapes write alike and that holds
+     * no link is copied whole, its dead bytes too, which no reader reads. A
+     * variant's frame is at its enum's offset and its bytes at its
+     * union's, which the two enums may place apart when their other
+     * variants differ. */
+    if (!x->var && !f->cut && alike(c, f->a, f->b)) {
         uint64_t xo = x->kind == SCHEMA_VARIANT ? x->off : 0;
         uint64_t yo = y->kind == SCHEMA_VARIANT ? y->off : 0;
         SCHEMA_ASSERT(x->size == y->size);
-        memcpy(out + f->sb + yo, v + f->sa + xo, x->size);
+        if (out != 0) {
+            memcpy(out + f->sb + yo, v + f->sa + xo, x->size);
+        }
         return 1;
     }
     switch (x->kind) {
         case SCHEMA_LINK: {
-            int64_t r = convert_link(c, f->sa, f->sb, resolve(c->from, x->child));
+            int64_t r = convert_link(c, f->sa, f->sb, resolve(c->from, x->child), 0);
             return r < 0 ? r : 1;
         }
         case SCHEMA_OPT: {
             if (c->from->nodes[x->child].kind == SCHEMA_LINK) {
                 uint32_t t = resolve(c->from, c->from->nodes[x->child].child);
-                int64_t  r = convert_link(c, f->sa, f->sb, t);
+                int64_t  r = convert_link(c, f->sa, f->sb, t, 1);
                 return r < 0 ? r : 1;
             }
             uint8_t tag = v[f->sa];
-            if (out[f->sb] != tag) {
-                memset(out + f->sb, 0, y->size);
-                out[f->sb] = tag;
+            if (tag > 1) {
+                return SCHEMA_E_VALUE;
             }
-            if (tag == 0) {
-                return 1;
-            }
+            put_tag(c, f->sb, y->size, tag);
             f->ca = x->child;
             f->cb = y->child;
-            f->n = 1;
-            return 0;
+            f->n = tag;
+            return tag == 0;
         }
         case SCHEMA_ENUM: {
             uint8_t tag = v[f->sa];
+            if (tag >= x->count) {
+                return SCHEMA_E_VALUE;
+            }
             if (tag >= y->count) {
                 put_path(&c->l, c->key, c->from, &c->w);
                 puts0(&c->l, " holds ");
@@ -1148,112 +1353,161 @@ static int64_t convert_enter(struct conv* c, struct frame* f) {
                 puts0(&c->l, ", a variant this program does not know");
                 return SCHEMA_E_UNKNOWN;
             }
-            if (out[f->sb] != tag) {
-                memset(out + f->sb, 0, y->size);
-                out[f->sb] = tag;
-            }
+            put_tag(c, f->sb, y->size, tag);
             f->ca = nth(c->from, f->a, tag);
             f->cb = nth(c->to, f->b, tag);
             f->n = 1;
             return 0;
         }
+        case SCHEMA_PACKED:
+            f->ca = x->child;
+            f->cb = y->child;
+            f->n = 1;
+            return 0;
         case SCHEMA_REC:
         case SCHEMA_VARIANT:
             f->ca = x->child;
             f->cb = y->child;
             return 0;
         case SCHEMA_ARRN: f->n = x->n; return 0;
-        case SCHEMA_BUFN: {
-            int64_t  len = rd64(v + f->sa);
-            uint32_t ys = c->to->nodes[y->child].size;
-            SCHEMA_ASSERT(len >= 0 && (uint64_t)len <= x->n && x->n == y->n);
-            memcpy(out + f->sb, &len, 8);
-            memset(out + f->sb + 8 + (uint64_t)len * ys, 0, ((uint64_t)y->n - (uint64_t)len) * ys);
-            f->n = (uint64_t)len;
+        case SCHEMA_BUFN:
+        case SCHEMA_ARR:
+        case SCHEMA_BUF:  {
+            uint64_t xs = c->from->nodes[x->child].size;
+            uint64_t ys = c->to->nodes[y->child].size;
+            uint64_t len;
+            int64_t  r = put_len(c, f, x->kind == SCHEMA_BUFN ? x->n : UINT64_MAX, xs, ys, &len);
+            if (r < 0) {
+                return r;
+            }
+            c->r.elements += len;
+            if (x->kind == SCHEMA_BUFN && out != 0) {
+                /* the elements past the length are no value's */
+                memset(out + f->sb + 8 + len * ys, 0, ((uint64_t)y->n - len) * ys);
+            }
+            if (alike(c, x->child, y->child)) {
+                if (out != 0) {
+                    memcpy(out + f->sb + 8, v + f->sa + 8, len * xs);
+                }
+                return 1;
+            }
+            f->n = len;
             return 0;
         }
         default: SCHEMA_ASSERT(0); return SCHEMA_E_VALUE; /* leaves are alike */
     }
 }
 
+/* The pair after f's entry: its next child pair pushed, 1, or 0 when it
+ * has none left. */
+static int convert_next(struct conv* c, struct frame* f) {
+    const struct schema*      from = c->from;
+    const struct schema*      to = c->to;
+    const struct schema_node* x = &from->nodes[f->a];
+    const struct schema_node* y = &to->nodes[f->b];
+    struct frame*             g;
+    switch (x->kind) {
+        case SCHEMA_OPT:
+        case SCHEMA_ENUM:
+        case SCHEMA_PACKED:
+            if (f->n == 0) {
+                return 0;
+            }
+            f->n = 0;
+            uint64_t ox = x->kind == SCHEMA_OPT ? roundup(1, from->nodes[f->ca].align) : 0;
+            uint64_t oy = x->kind == SCHEMA_OPT ? roundup(1, to->nodes[f->cb].align) : 0;
+            g = push(&c->w, f->ca, f->cb, f->sa + ox, f->sb + oy);
+            g->label = x->kind == SCHEMA_ENUM ? f->ca : 0;
+            g->cut = x->kind == SCHEMA_PACKED;
+            return 1;
+        case SCHEMA_REC:
+        case SCHEMA_VARIANT: {
+            /* Bound: the two lists' counts */
+            for (int next = step(from, f->a, f->ca, to, f->b, f->cb); next != STEP_DONE;
+                 next = step(from, f->a, f->ca, to, f->b, f->cb))
+            {
+                uint32_t ca = f->ca;
+                uint32_t cb = f->cb;
+                if (next == STEP_A) {
+                    f->ca = from->nodes[ca].next; /* a field only from has: dropped */
+                    continue;
+                }
+                if (next == STEP_B) {
+                    f->cb = to->nodes[cb].next; /* a field only to has: kept as out holds it */
+                    continue;
+                }
+                f->ca = from->nodes[ca].next;
+                f->cb = to->nodes[cb].next;
+                /* a variant's fields' offsets are its enum's, where it began */
+                g = push(&c->w, ca, cb, f->sa + from->nodes[ca].off, f->sb + to->nodes[cb].off);
+                g->label = ca;
+                return 1;
+            }
+            return 0;
+        }
+        case SCHEMA_ARRN:
+        case SCHEMA_BUFN:
+        case SCHEMA_ARR:
+        case SCHEMA_BUF:
+            if (f->i < f->n) {
+                uint64_t o = x->kind == SCHEMA_ARRN ? 0 : 8;
+                uint64_t xs = from->nodes[x->child].size;
+                uint64_t ys = to->nodes[y->child].size;
+                g = push(&c->w, x->child, y->child, f->sa + o + f->i * xs, f->sb + o + f->i * ys);
+                g->elem = 1;
+                f->i++;
+                return 1;
+            }
+            return 0;
+        default: return 0;
+    }
+}
+
 int64_t schema_convert(
     const struct schema* from,
     const uint8_t*       v,
+    uint64_t             n,
     const struct schema* to,
     uint8_t*             out,
+    uint64_t             cap,
+    uint32_t             flags,
     const char*          key,
-    char                 why[SCHEMA_WHY_MAX]) {
+    char                 why[SCHEMA_WHY_MAX],
+    struct schema_conv*  r) {
     struct conv c;
     memset(&c, 0, sizeof c);
     c.from = from;
     c.to = to;
     c.v = v;
+    c.n = n;
     c.out = out;
+    c.cap = cap;
+    c.flags = flags;
     c.key = key;
     c.l = (struct line){ why, 0 };
     why[0] = 0;
-    if (from->nodes[1].var || to->nodes[1].var) {
-        return SCHEMA_E_VALUE; /* an object's value (A8c, objects) */
-    }
     push(&c.w, 1, 1, 0, 0);
-    /* Bound: WALK_TURNS, the frames of from's value. */
-    for (uint64_t turn = 0; c.w.top > 0 && turn <= WALK_TURNS(from->nodes[1].size); turn++) {
-        struct frame*             f = &c.w.st[c.w.top - 1];
-        const struct schema_node* x = &from->nodes[f->a];
-        const struct schema_node* y = &to->nodes[f->b];
+    /* Bound: WALK_TURNS, the frames of a value of from in n bytes. */
+    int64_t e = 0;
+    for (uint64_t turn = 0; c.w.top > 0 && turn <= WALK_TURNS(n) && e >= 0; turn++) {
+        struct frame* f = &c.w.st[c.w.top - 1];
         if (f->phase == 0) {
             f->phase = 1;
-            int64_t r = convert_enter(&c, f);
-            if (r < 0) {
-                return r;
-            }
-            if (r == 1) {
+            e = convert_enter(&c, f);
+            if (e == 1) {
                 c.w.top--;
             }
             continue;
         }
-        switch (x->kind) {
-            case SCHEMA_OPT:
-            case SCHEMA_ENUM:
-                if (f->n != 0) {
-                    f->n = 0;
-                    uint64_t ox = x->kind == SCHEMA_OPT ? roundup(1, from->nodes[f->ca].align) : 0;
-                    uint64_t oy = x->kind == SCHEMA_OPT ? roundup(1, to->nodes[f->cb].align) : 0;
-                    struct frame* g = push(&c.w, f->ca, f->cb, f->sa + ox, f->sb + oy);
-                    g->label = x->kind == SCHEMA_ENUM ? f->ca : 0;
-                    continue;
-                }
-                break;
-            case SCHEMA_REC:
-            case SCHEMA_VARIANT:
-                if (f->ca != 0 && f->cb != 0) {
-                    uint32_t ca = f->ca;
-                    uint32_t cb = f->cb;
-                    f->ca = from->nodes[ca].next;
-                    f->cb = to->nodes[cb].next;
-                    /* a variant's fields' offsets are its enum's, where it began */
-                    struct frame* g = push(
-                        &c.w, ca, cb, f->sa + from->nodes[ca].off, f->sb + to->nodes[cb].off);
-                    g->label = ca;
-                    continue;
-                }
-                break;
-            case SCHEMA_ARRN:
-            case SCHEMA_BUFN:
-                if (f->i < f->n) {
-                    uint64_t      o = x->kind == SCHEMA_BUFN ? 8 : 0;
-                    uint64_t      xs = from->nodes[x->child].size;
-                    uint64_t      ys = to->nodes[y->child].size;
-                    struct frame* g = push(
-                        &c.w, x->child, y->child, f->sa + o + f->i * xs, f->sb + o + f->i * ys);
-                    g->elem = 1;
-                    f->i++;
-                    continue;
-                }
-                break;
-            default: break;
+        if (!convert_next(&c, f)) {
+            c.w.top--;
         }
-        c.w.top--;
+    }
+    if (r != 0) {
+        *r = c.r;
+    }
+    if (e < 0) {
+        return e;
     }
     return c.w.top == 0 ? 0 : SCHEMA_E_VALUE;
 }

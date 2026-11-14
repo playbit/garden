@@ -1,8 +1,8 @@
 # Implementing the Garden app language
 
-Status: A1 to A7, A8a, A8b, B1 and B2 are built, and A8c for a root that
-is an entry; A8c for an object and the development start, A8e to A8g,
-A9, A10, A11 and A12 to A12c are not.
+Status: A1 to A7, A8a, A8b, B1 and B2 are built, and A8c but for the
+development start; that, A8e to A8g, A9, A10, A11 and A12 to A12c are
+not.
 [docs/lang.md](lang.md) states the language; this file is the order in
 which it gets built and what each step proves. docs/project.md section 7
 makes it the app language: new apps are written in it, and the C apps
@@ -875,6 +875,18 @@ development start.
   directions and the refusal; through `garden link` with a replicator
   each of two instances reads the other's form. Measured:
   docs/measurements/lang-a8c-schema.md.
+- **Built (objects):** the object's header of version 2 with the schema
+  after it and the value at an offset after that (docs/store.md, "A
+  persistent root's object"); a start whose entry's schema hash is not
+  the program's rewrites the object before any root is mapped, or ends the
+  cell for a later form or a change the rules refuse; the walk over the
+  variable-size kinds in `lib/schema.c`, a growing record's fields
+  appended before its growing one, every length of the old value checked
+  against its blocks, an `opt link` that lands on no value written as
+  `None` and a bare one the end of the cell.
+  `tests.chainwide`, `tests.chain`'s later form, run under one image
+  path, shows the rewrite, the links walked back after it, and the
+  earlier form's refusal. Measured: docs/measurements/lang-a8c-objects.md.
 
 - **Builds:** the root's schema in every entry, the entry's next
   version (docs/store.md, "A persistent root's entry"): the names and

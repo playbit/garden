@@ -1141,13 +1141,20 @@ anywhere: no packages, no init system, no shell inside the image.
   _build/apps/replicator.bin`, the same as `b`, `garden link -w <s> a
   b`, `tests.userold` loaded on `a` and `tests.user` on `b`, whose
   first start makes its table a tree, then the two in turn: each reads
-  the other's entry; and five whose roots are not
+  the other's entry; and six whose roots are not
   fixed-size, each an object of its own, a space mapped in the high
   half that grows as the root does (docs/lang.md 3; docs/store.md, "A
   persistent root's object"): `tests.chain` (a list of 100,000 more
   entries a boot, each linked to the one before, committed, then walked
   back by its links at the next start; the first start makes the
-  object), `tests.growlost` (its twin that grows 3.2 MB past its commit
+  object), `tests.chainwide` (its later form, each entry a weight and the
+  chain a count before the entries, run under one image path with it,
+  `cp _build/tests/chain.g.bin _build/chain.bin`, two starts, then the
+  same with `chainwide`: the start rewrites the object, `persist chain:
+  its object rewritten from an earlier form, 200000 elements, 6400024
+  bytes, in 63.7 ms`, and walks the chain back by its links; `tests.chain`
+  after it ends, `its object is of a later form than this program's`),
+  `tests.growlost` (its twin that grows 3.2 MB past its commit
   and finds the committed length at the next start), `tests.sized` (an
   `arr`, a `packed` enum and an enum holding an `arr` beside a
   fixed-size root, all four committed in one statement and printed at

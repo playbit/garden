@@ -671,42 +671,58 @@ A root whose type is not fixed-size is a space of its own
 (docs/lang_plan.md A8b), whose id its entry holds. The space is this
 Garden's: the replicator carries the entry and not the space, so another
 Garden's entry names a space that is not there. Its first 64 bytes are a
-header, and the root's value follows:
+header, the root's schema follows (above), and the root's value follows
+that at the header's offset:
 
 | offset | size | field | contents |
 |---|---|---|---|
-| 0 | 1 | version | 1 |
-| 1 | 3 | | zero |
-| 4 | 4 | offset | where the value begins: 64 |
-| 8 | 32 | schema | the root's schema hash, as its entry's |
+| 0 | 1 | version | 2 |
+| 1 | 1 | | zero |
+| 2 | 2 | schema length | `s`, 1 to 4,096 |
+| 4 | 4 | offset | where the value begins: 64 + `s` rounded up to a multiple of 64 |
+| 8 | 32 | schema hash | SHA-256 of the schema, as its entry's |
 | 40 | 16 | table | the space id of the default store whose table names the object: the store the object belongs to |
 | 56 | 8 | | zero |
-| 64 | | value | the root's value, laid out as C lays out its type with natural alignment on aarch64, a variable-size value as docs/lang.md 3, "What the emitter settled", says: an `arr` or `vec` its length, 8 bytes, then its elements; a rec its fixed fields, then its one variable-size field; a `packed` value the enum's layout cut at the end of the live variant. A `link` is 4 bytes, the offset from its own field to its target, 0 for `None` |
+| 64 | s | schema | the root's schema, as its entry's |
+| 64 + s | | | zero to the offset |
+| offset | | value | the root's value, laid out as the schema's type is (above), a variable-size value as docs/lang.md 3, "What the emitter settled", says: an `arr` or `vec` its length, 8 bytes, then its elements; a rec its fixed fields, then its one variable-size field; a `packed` value the enum's layout cut at the end of the live variant. A `link` is 4 bytes, the offset from its own field to its target, 0 for `None` |
 
-The space has as many blocks as the value has grown into, and may have
-more: a block the value grew into and no commit wrote reads as zero, and
-the space keeps its count, since `sv` has no op that shrinks a space.
-All-zero bytes after the header are the type's empty value. A start that
-finds no entry makes the space, writes the header and puts the entry, and
-commits the space and the store in one transaction without `SYNC`, so
-that the two reach the drive in one flush: the drive holds no entry
-naming no object, and no object no entry names, but for a start that
-ends between the space's creation and its commit, or a flush that falls
-between the two, which leaves a space of one zero block that nothing
-names (docs/lang.md 3, "Where it is kept"). A start that finds one opens
-the space by its id and ends the cell with a line that names the root
-when the space is not on this machine, or its header's version, offset,
-schema or table is not as above, or the value's lengths and tags reach
-past the space's blocks, or past the root's run, the space slots its
-blocks may be mapped at: a space larger than the run, which two cells of
-one image growing the root at once can make, opens while the value fits
-the run, since the blocks past it are never mapped. Nothing else in the
-value is checked at the start (docs/lang.md 3, "What an object is
-trusted with"). An object whose schema is not the root's ends the cell
-whatever the change; A8c is to keep an object's schema with it and to
-have a start rewrite an object of an earlier form of the type into a
-new one, which the entry then names (docs/lang.md 3, "A type that
-changed").
+Version 1, with no schema and the value at 64, is not read: nothing was
+released (docs/lang_plan.md A8c). The space has as many blocks as the
+value has grown into, and may have more: a block the value grew into and
+no commit wrote reads as zero, and the space keeps its count, since `sv`
+has no op that shrinks a space. All-zero bytes after the schema are the
+type's empty value. A start that finds no entry makes the space, writes
+the header and the schema and puts the entry, and commits the space and
+the store in one transaction without `SYNC`, so that the two reach the
+drive in one flush: the drive holds no entry naming no object, and no
+object no entry names, but for a start that ends between the space's
+creation and its commit, or a flush that falls between the two, which
+leaves a space of one zero block that nothing names (docs/lang.md 3,
+"Where it is kept"). A start that finds an entry of the program's schema
+hash opens the space by its id and ends the cell with a line that names
+the root when the space is not on this machine, or its header's version,
+offset, schema or table is not as above, or the value's lengths and tags
+reach past the space's blocks, or past the root's run, the space slots
+its blocks may be mapped at: a space larger than the run, which two cells
+of one image growing the root at once can make, opens while the value
+fits the run, since the blocks past it are never mapped. Nothing else in
+the value is checked at the start (docs/lang.md 3, "What an object is
+trusted with").
+
+A start that finds an entry of another schema hash rewrites the object
+before any root is mapped (docs/lang.md 3, "A root that is an object"):
+it maps the object whole, checks its header and that its schema is what
+its hash and the entry's say, and compares the schema with the program's.
+An object of a later form, or of one the rules refuse, ends the cell and
+is left. One of an earlier form is converted into a new space in the
+program's form, its header and schema written, every length of the old
+value checked against the old space's blocks, an `opt link` that lands
+on no value written as `None` and a bare one the end of the cell; the
+entry is put again naming the new space,
+and the two are committed in one transaction without `SYNC` with the
+start's other objects, so that a start that ends before it finds the old
+object whole. The old space stays in the store: no op deletes one yet.
 
 ## The source graph
 

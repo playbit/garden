@@ -60,6 +60,17 @@ static void bound(struct w* w, uint32_t n) {
 
 static struct schema sa, sb;
 
+/* A fixed-size value of a converted over out as one of b. */
+static int64_t conv(
+    const struct schema* a,
+    const uint8_t*       v,
+    const struct schema* b,
+    uint8_t*             out,
+    const char*          key,
+    char*                why) {
+    return schema_convert(a, v, a->nodes[1].size, b, out, b->nodes[1].size, 0, key, why, NULL);
+}
+
 static void parse_ok(struct schema* s, const struct w* w) {
     int64_t r = schema_parse(s, w->b, w->n);
     CHECK(r == 0);
@@ -242,7 +253,7 @@ static void users(void) {
     CHECK(schema_compare(&sa, &sb, "user", "entry", why, &more) == 0 && more == SCHEMA_MORE_TO);
     CHECK(schema_check(&sa, (uint8_t*)&u1, sizeof u1) == 0);
     memset(&u2, 0, sizeof u2);
-    CHECK(schema_convert(&sa, (uint8_t*)&u1, &sb, (uint8_t*)&u2, "user", why) == 0);
+    CHECK(conv(&sa, (uint8_t*)&u1, &sb, (uint8_t*)&u2, "user", why) == 0);
     CHECK(u2.name.len == 3 && memcmp(u2.name.b, "ann", 3) == 0 && u2.age == 41);
     CHECK(u2.born == 0 && u2.email.len == 0);
     u2.born = 1985;
@@ -250,7 +261,7 @@ static void users(void) {
     memcpy(u2.email.b, "a@b.", 4);
     CHECK(schema_compare(&sb, &sa, "user", "entry", why, &more) == 0 && more == SCHEMA_MORE_FROM);
     memset(&back, 0, sizeof back);
-    CHECK(schema_convert(&sb, (uint8_t*)&u2, &sa, (uint8_t*)&back, "user", why) == 0);
+    CHECK(conv(&sb, (uint8_t*)&u2, &sa, (uint8_t*)&back, "user", why) == 0);
     CHECK(memcmp(&back, &u1, sizeof back) == 0);
     /* the union is the later form; the earlier program's commit over it */
     uint8_t u[SCHEMA_BYTES_MAX];
@@ -258,7 +269,7 @@ static void users(void) {
     CHECK(ul == (int64_t)b.n && memcmp(u, b.b, b.n) == 0);
     struct user2 kept = u2;
     back.age = 42;
-    CHECK(schema_convert(&sa, (uint8_t*)&back, &sb, (uint8_t*)&kept, "user", why) == 0);
+    CHECK(conv(&sa, (uint8_t*)&back, &sb, (uint8_t*)&kept, "user", why) == 0);
     CHECK(kept.age == 42 && kept.born == 1985 && kept.email.len == 4);
     CHECK(schema_check(&sb, (uint8_t*)&kept, sizeof kept) == 0);
 }
@@ -278,11 +289,11 @@ static void moved(void) {
     CHECK(sb.nodes[1].size == 40);
     CHECK(schema_compare(&sa, &sb, "a", "entry", why, &more) == 0 && more == SCHEMA_MORE_TO);
     memset(v2, 0, sizeof v2);
-    CHECK(schema_convert(&sa, (uint8_t*)v1, &sb, (uint8_t*)v2, "a", why) == 0);
+    CHECK(conv(&sa, (uint8_t*)v1, &sb, (uint8_t*)v2, "a", why) == 0);
     CHECK(v2[0] == 1 && v2[1] == 2 && v2[2] == 3 && v2[3] == 0 && v2[4] == 4);
     v2[3] = 9;
     memset(v3, 0, sizeof v3);
-    CHECK(schema_convert(&sb, (uint8_t*)v2, &sa, (uint8_t*)v3, "a", why) == 0);
+    CHECK(conv(&sb, (uint8_t*)v2, &sa, (uint8_t*)v3, "a", why) == 0);
     CHECK(memcmp(v1, v3, sizeof v1) == 0);
 }
 
@@ -305,11 +316,11 @@ static void variants(void) {
     s2.u.rect.h = 4;
     CHECK(schema_check(&sb, (uint8_t*)&s2, sizeof s2) == 0);
     memset(&s1, 0, sizeof s1);
-    CHECK(schema_convert(&sb, (uint8_t*)&s2, &sa, (uint8_t*)&s1, "s", why) == SCHEMA_E_UNKNOWN);
+    CHECK(conv(&sb, (uint8_t*)&s2, &sa, (uint8_t*)&s1, "s", why) == SCHEMA_E_UNKNOWN);
     CHECK(strcmp(why, "s holds Rect, a variant this program does not know") == 0);
     s1.tag = 1;
     s1.u.circle.r = 2;
-    CHECK(schema_convert(&sa, (uint8_t*)&s1, &sb, (uint8_t*)&s2, "s", why) == 0);
+    CHECK(conv(&sa, (uint8_t*)&s1, &sb, (uint8_t*)&s2, "s", why) == 0);
     CHECK(s2.tag == 1 && s2.u.circle.r == 2 && s2.u.rect.h == 0);
     s2.tag = 3;
     CHECK(schema_check(&sb, (uint8_t*)&s2, sizeof s2) == SCHEMA_E_VALUE);
@@ -340,10 +351,10 @@ static void variants(void) {
     uint8_t wide[16];
     memset(wide, 0, sizeof wide);
     CHECK(sa.nodes[1].size == 2 && sb.nodes[1].size == 16);
-    CHECK(schema_convert(&sa, small, &sb, wide, "e", why) == 0);
+    CHECK(conv(&sa, small, &sb, wide, "e", why) == 0);
     CHECK(wide[0] == 1 && wide[8] == 7 && wide[1] == 0);
     memset(small, 0, sizeof small);
-    CHECK(schema_convert(&sb, wide, &sa, small, "e", why) == 0);
+    CHECK(conv(&sb, wide, &sa, small, "e", why) == 0);
     CHECK(small[0] == 1 && small[1] == 7);
 }
 
@@ -370,7 +381,7 @@ static void links(void) {
     l1.head = (int32_t)((uint8_t*)&l1.b[2] - (uint8_t*)&l1.head);
     CHECK(schema_check(&sa, (uint8_t*)&l1, sizeof l1) == 0);
     memset(&l2, 0, sizeof l2);
-    CHECK(schema_convert(&sa, (uint8_t*)&l1, &sb, (uint8_t*)&l2, "list", why) == 0);
+    CHECK(conv(&sa, (uint8_t*)&l1, &sb, (uint8_t*)&l2, "list", why) == 0);
     CHECK(schema_check(&sb, (uint8_t*)&l2, sizeof l2) == 0);
     CHECK(l2.len == 3 && l2.b[2].v == 30);
     CHECK((uint8_t*)&l2.head + l2.head == (uint8_t*)&l2.b[2]);
@@ -380,13 +391,13 @@ static void links(void) {
         l2.b[i].w = 100 + i;
     }
     memset(&back, 0, sizeof back);
-    CHECK(schema_convert(&sb, (uint8_t*)&l2, &sa, (uint8_t*)&back, "list", why) == 0);
+    CHECK(conv(&sb, (uint8_t*)&l2, &sa, (uint8_t*)&back, "list", why) == 0);
     CHECK(memcmp(&back, &l1, sizeof back) == 0);
     /* the earlier program cuts the list to two and points head at the
      * first: its commit over the kept value */
     back.len = 2;
     back.head = (int32_t)((uint8_t*)&back.b[0] - (uint8_t*)&back.head);
-    CHECK(schema_convert(&sa, (uint8_t*)&back, &sb, (uint8_t*)&l2, "list", why) == 0);
+    CHECK(conv(&sa, (uint8_t*)&back, &sb, (uint8_t*)&l2, "list", why) == 0);
     CHECK(l2.len == 2 && l2.b[0].w == 100 && l2.b[1].w == 101 && l2.b[2].w == 0);
     CHECK((uint8_t*)&l2.head + l2.head == (uint8_t*)&l2.b[0]);
     CHECK(schema_check(&sb, (uint8_t*)&l2, sizeof l2) == 0);
@@ -447,10 +458,10 @@ static void many(void) {
         CHECK(schema_compare(&sa, &sb, "x", "entry", why, &more) == 0);
         CHECK(schema_check(&sa, v1, n) == 0);
         memset(v2, 0, sizeof v2);
-        CHECK(schema_convert(&sa, v1, &sb, v2, "x", why) == 0);
+        CHECK(conv(&sa, v1, &sb, v2, "x", why) == 0);
         CHECK(schema_check(&sb, v2, sb.nodes[1].size) == 0);
         memset(back, 0, sizeof back);
-        CHECK(schema_convert(&sb, v2, &sa, back, "x", why) == 0);
+        CHECK(conv(&sb, v2, &sa, back, "x", why) == 0);
         CHECK(memcmp(back, v1, n) == 0);
     }
 }
@@ -513,11 +524,11 @@ static void mutual(void) {
     CHECK(schema_check(&sa, v, sizeof v) == 0);
     CHECK(schema_compare(&sa, &sb, "r", "entry", why, &more) == 0 && more == SCHEMA_MORE_TO);
     memset(out, 0, sizeof out);
-    CHECK(schema_convert(&sa, v, &sb, out, "r", why) == 0);
+    CHECK(conv(&sa, v, &sb, out, "r", why) == 0);
     CHECK(schema_check(&sb, out, sizeof out) == 0);
     CHECK(memcmp(out, v, sizeof v) == 0);
     memset(back, 0, sizeof back);
-    CHECK(schema_convert(&sb, out, &sa, back, "r", why) == 0);
+    CHECK(conv(&sb, out, &sa, back, "r", why) == 0);
     CHECK(memcmp(back, v, sizeof v) == 0);
     /* a link to an int where a B is: refused */
     int32_t to_y = 12; /* r.a.b to r.bs[0].y's middle */
@@ -560,6 +571,336 @@ static void wide(void) {
     to = -792; /* f1 of xs[0]: an int's rec, no T */
     memcpy(v + 800, &to, 4);
     CHECK(schema_check(&sa, v, sizeof v) == SCHEMA_E_VALUE);
+}
+
+/* chain: rec boots int[, wide int], entries vec Entry, where Entry is rec
+ * boot int, n int, prev opt link Entry[, weight int]: an object's value,
+ * which grows (docs/lang.md 3, "A root that is an object"). */
+static void chain(struct w* w, int later) {
+    rec(w, later ? 3 : 2);
+    nm(w, "boots");
+    k(w, SCHEMA_INT);
+    if (later) {
+        nm(w, "wide");
+        k(w, SCHEMA_INT);
+    }
+    nm(w, "entries");
+    k(w, SCHEMA_BUF);
+    rec(w, later ? 4 : 3);
+    nm(w, "boot");
+    k(w, SCHEMA_INT);
+    nm(w, "n");
+    k(w, SCHEMA_INT);
+    nm(w, "prev");
+    k(w, SCHEMA_OPT);
+    k(w, SCHEMA_LINK);
+    k(w, SCHEMA_BACK);
+    u16(w, 0);
+    if (later) {
+        nm(w, "weight");
+        k(w, SCHEMA_INT);
+    }
+}
+struct entry1 {
+    int64_t boot, n;
+    int32_t prev;
+};
+struct entry2 {
+    int64_t boot, n;
+    int32_t prev;
+    int64_t weight;
+};
+
+/* An object's value converted between two forms, both ways: a field
+ * before the growing one, an element that grew, links between elements,
+ * the lengths bounded by the bytes, a link left on an element past the
+ * length, the measure; and a packed enum that gained a variant. */
+static void objects(void) {
+    struct w a = { .n = 0 }, b = { .n = 0 };
+    char     why[SCHEMA_WHY_MAX];
+    uint32_t more;
+    chain(&a, 0);
+    chain(&b, 1);
+    parse_ok(&sa, &a);
+    parse_ok(&sb, &b);
+    CHECK(sa.nodes[1].var && sa.nodes[1].size == 16 && sb.nodes[1].size == 24);
+    CHECK(schema_compare(&sa, &sb, "chain", "object", why, &more) == 0 && more == SCHEMA_MORE_TO);
+    CHECK(schema_compare(&sb, &sa, "chain", "object", why, &more) == 0 && more == SCHEMA_MORE_FROM);
+    uint8_t u[SCHEMA_BYTES_MAX];
+    CHECK(schema_union(&sa, &sb, u, sizeof u) == (int64_t)b.n && memcmp(u, b.b, b.n) == 0);
+    struct {
+        int64_t       boots, len;
+        struct entry1 e[3];
+    } v1;
+    memset(&v1, 0, sizeof v1);
+    v1.boots = 2;
+    v1.len = 3;
+    for (int i = 0; i < 3; i++) {
+        v1.e[i].n = i;
+        v1.e[i].prev = i == 0 ? 0 : (int32_t)((uint8_t*)&v1.e[i - 1] - (uint8_t*)&v1.e[i].prev);
+    }
+    struct schema_conv r;
+    CHECK(
+        schema_convert(&sa, (uint8_t*)&v1, sizeof v1, &sb, NULL, UINT64_MAX, 0, "chain", why, &r)
+        == 0);
+    CHECK(r.end == 24 + 3 * sizeof(struct entry2) && r.elements == 3 && r.loose == 0);
+    struct {
+        int64_t       boots, wide, len;
+        struct entry2 e[3];
+    } v2;
+    memset(&v2, 0xEE, sizeof v2);
+    memset(&v2, 0, 24);
+    CHECK(
+        schema_convert(
+            &sa, (uint8_t*)&v1, sizeof v1, &sb, (uint8_t*)&v2, sizeof v2, 0, "chain", why, &r)
+        == 0);
+    CHECK(v2.boots == 2 && v2.wide == 0 && v2.len == 3 && v2.e[2].n == 2);
+    CHECK((uint8_t*)&v2.e[2].prev + v2.e[2].prev == (uint8_t*)&v2.e[1]);
+    CHECK(v2.e[0].prev == 0);
+    /* back, the later fields dropped: the value as it was */
+    uint8_t back[sizeof v1];
+    memset(back, 0, sizeof back);
+    CHECK(
+        schema_convert(&sb, (uint8_t*)&v2, sizeof v2, &sa, back, sizeof back, 0, "chain", why, &r)
+        == 0);
+    CHECK(memcmp(back, &v1, sizeof v1) == 0);
+    /* a length past the bytes, a negative one, and too little room */
+    v1.len = 4;
+    CHECK(
+        schema_convert(&sa, (uint8_t*)&v1, sizeof v1, &sb, NULL, UINT64_MAX, 0, "chain", why, &r)
+        == SCHEMA_E_VALUE);
+    v1.len = -1;
+    CHECK(
+        schema_convert(&sa, (uint8_t*)&v1, sizeof v1, &sb, NULL, UINT64_MAX, 0, "chain", why, &r)
+        == SCHEMA_E_VALUE);
+    v1.len = 3;
+    CHECK(
+        schema_convert(
+            &sa, (uint8_t*)&v1, sizeof v1, &sb, (uint8_t*)&v2, sizeof v2 - 8, 0, "chain", why, &r)
+        == SCHEMA_E_LIMIT);
+    /* a link left on an element past the length, after a trim: refused,
+     * or with SCHEMA_LOOSE written 0 and counted */
+    v1.len = 2;
+    v1.e[1].prev = (int32_t)((uint8_t*)&v1.e[2] - (uint8_t*)&v1.e[1].prev);
+    CHECK(
+        schema_convert(&sa, (uint8_t*)&v1, sizeof v1, &sb, NULL, UINT64_MAX, 0, "chain", why, &r)
+        == SCHEMA_E_VALUE);
+    memset(&v2, 0, sizeof v2);
+    CHECK(
+        schema_convert(
+            &sa,
+            (uint8_t*)&v1,
+            sizeof v1,
+            &sb,
+            (uint8_t*)&v2,
+            sizeof v2,
+            SCHEMA_LOOSE,
+            "chain",
+            why,
+            &r)
+        == 0);
+    CHECK(r.loose == 1 && v2.len == 2 && v2.e[1].prev == 0);
+    /* a rec that grows against one that does not */
+    a.n = 0;
+    rec(&a, 1);
+    nm(&a, "boots");
+    k(&a, SCHEMA_INT);
+    parse_ok(&sa, &a);
+    CHECK(schema_compare(&sb, &sa, "chain", "object", why, &more) == SCHEMA_E_SHAPE);
+    CHECK(strcmp(why, "chain grows in its object and is fixed-size in the program") == 0);
+    /* packed enum Dot | Circle r float, gaining Rect w float, h float */
+    a.n = 0;
+    b.n = 0;
+    k(&a, SCHEMA_PACKED);
+    shape(&a, 0);
+    k(&b, SCHEMA_PACKED);
+    shape(&b, 1);
+    parse_ok(&sa, &a);
+    parse_ok(&sb, &b);
+    struct shape1 s1 = { 1, { { 2.5 } } };
+    struct shape2 s2;
+    memset(&s2, 0, sizeof s2);
+    CHECK(
+        schema_convert(
+            &sa, (uint8_t*)&s1, sizeof s1, &sb, (uint8_t*)&s2, sizeof s2, 0, "s", why, &r)
+        == 0);
+    CHECK(s2.tag == 1 && s2.u.circle.r == 2.5);
+    s2.tag = 2;
+    CHECK(
+        schema_convert(
+            &sb, (uint8_t*)&s2, sizeof s2, &sa, (uint8_t*)&s1, sizeof s1, 0, "s", why, &r)
+        == SCHEMA_E_UNKNOWN);
+}
+
+/* The review of #176's cases: a variable-size enum at the root whose
+ * value is its tag alone, a packed enum cut at its live variant with no
+ * byte more, a bare link left on no value, and a measure past its bound. */
+static void cut(void) {
+    struct w           a = { .n = 0 }, b = { .n = 0 };
+    char               why[SCHEMA_WHY_MAX];
+    struct schema_conv r;
+    /* enum A a int, b int | B v vec int, gaining C: one byte, tag 0 */
+    for (int later = 0; later < 2; later++) {
+        struct w* x = later ? &b : &a;
+        k(x, SCHEMA_ENUM);
+        u16(x, later ? 3 : 2);
+        nm(x, "A");
+        u16(x, 2);
+        nm(x, "a");
+        k(x, SCHEMA_INT);
+        nm(x, "b");
+        k(x, SCHEMA_INT);
+        nm(x, "B");
+        u16(x, 1);
+        nm(x, "v");
+        k(x, SCHEMA_BUF);
+        k(x, SCHEMA_INT);
+        if (later) {
+            nm(x, "C");
+            u16(x, 0);
+        }
+    }
+    parse_ok(&sa, &a);
+    parse_ok(&sb, &b);
+    uint8_t* one = malloc(1);
+    one[0] = 0;
+    CHECK(
+        schema_convert(&sa, one, 1, &sb, NULL, UINT64_MAX, SCHEMA_LOOSE, "e", why, &r)
+        == SCHEMA_E_VALUE);
+    free(one);
+    /* rec x int, p packed (Dot | Rect w int, h int), gaining y int before
+     * the growing p: x and Dot are 9 bytes, as the value is cut */
+    a.n = 0;
+    b.n = 0;
+    for (int later = 0; later < 2; later++) {
+        struct w* x = later ? &b : &a;
+        rec(x, later ? 3 : 2);
+        nm(x, "x");
+        k(x, SCHEMA_INT);
+        if (later) {
+            nm(x, "y");
+            k(x, SCHEMA_INT);
+        }
+        nm(x, "p");
+        k(x, SCHEMA_PACKED);
+        k(x, SCHEMA_ENUM);
+        u16(x, 2);
+        nm(x, "Dot");
+        u16(x, 0);
+        nm(x, "Rect");
+        u16(x, 2);
+        nm(x, "w");
+        k(x, SCHEMA_INT);
+        nm(x, "h");
+        k(x, SCHEMA_INT);
+    }
+    parse_ok(&sa, &a);
+    parse_ok(&sb, &b);
+    uint8_t* nine = malloc(9);
+    int64_t  x7 = 7;
+    memcpy(nine, &x7, 8);
+    nine[8] = 0;
+    uint8_t out[48];
+    memset(out, 0, sizeof out);
+    CHECK(schema_convert(&sa, nine, 9, &sb, out, 17, 0, "c", why, &r) == 0);
+    CHECK(memcmp(out, &x7, 8) == 0 && out[16] == 0 && r.end <= 17);
+    free(nine);
+    /* the reach of a variable-size enum or opt that is not cut: its whole
+     * fixed part, as the program's own check of an extent wants it (found
+     * by review: it reached its tag alone) */
+    a.n = 0;
+    b.n = 0;
+    for (int later = 0; later < 2; later++) {
+        struct w* x = later ? &b : &a;
+        rec(x, later ? 3 : 2);
+        nm(x, "x");
+        k(x, SCHEMA_INT);
+        if (later) {
+            nm(x, "y");
+            k(x, SCHEMA_INT);
+        }
+        nm(x, "t");
+        k(x, SCHEMA_OPT);
+        k(x, SCHEMA_BUF);
+        k(x, SCHEMA_INT);
+    }
+    parse_ok(&sa, &a);
+    parse_ok(&sb, &b);
+    uint8_t none[24];
+    memset(none, 0, sizeof none);
+    CHECK(schema_convert(&sa, none, sizeof none, &sb, NULL, UINT64_MAX, 0, "t", why, &r) == 0);
+    CHECK(r.end == sb.nodes[1].size && r.end == 32);
+    /* enum A | B v vec int | C big fix 4 int gaining D, live A: the whole
+     * enum, 40 bytes, as the program's check wants a fixed variant's */
+    a.n = 0;
+    b.n = 0;
+    for (int later = 0; later < 2; later++) {
+        struct w* x = later ? &b : &a;
+        k(x, SCHEMA_ENUM);
+        u16(x, later ? 4 : 3);
+        nm(x, "A");
+        u16(x, 0);
+        nm(x, "B");
+        u16(x, 1);
+        nm(x, "v");
+        k(x, SCHEMA_BUF);
+        k(x, SCHEMA_INT);
+        nm(x, "C");
+        u16(x, 1);
+        nm(x, "big");
+        k(x, SCHEMA_ARRN);
+        u32(x, 4);
+        k(x, SCHEMA_INT);
+        if (later) {
+            nm(x, "D");
+            u16(x, 0);
+        }
+    }
+    parse_ok(&sa, &a);
+    parse_ok(&sb, &b);
+    uint8_t ea[40];
+    memset(ea, 0, sizeof ea);
+    CHECK(schema_convert(&sa, ea, sizeof ea, &sb, NULL, UINT64_MAX, 0, "e", why, &r) == 0);
+    CHECK(r.end == 40 && sb.nodes[1].size == 40);
+    /* a bare link left on no value: no None to write */
+    a.n = 0;
+    rec(&a, 2);
+    nm(&a, "xs");
+    bound(&a, 2);
+    rec(&a, 1);
+    nm(&a, "v");
+    k(&a, SCHEMA_INT);
+    nm(&a, "l");
+    k(&a, SCHEMA_LINK);
+    rec(&a, 1);
+    nm(&a, "v");
+    k(&a, SCHEMA_INT);
+    parse_ok(&sa, &a);
+    struct {
+        int64_t len, v[2];
+        int32_t l;
+    } lv = { 1, { 1, 2 }, -8 }; /* to xs[1], past the length */
+    uint8_t lo[32];
+    memset(lo, 0, sizeof lo);
+    CHECK(
+        schema_convert(
+            &sa, (uint8_t*)&lv, sizeof lv, &sa, lo, sizeof lo, SCHEMA_LOOSE, "s", why, &r)
+        == SCHEMA_E_UNKNOWN);
+    CHECK(strcmp(why, "s.l is a link on no value, which only an opt link can hold") == 0);
+    /* a measure past its bound */
+    chain(&a, 0);
+    a.n = 0;
+    chain(&a, 0);
+    parse_ok(&sa, &a);
+    struct {
+        int64_t       boots, len;
+        struct entry1 e[3];
+    } v1;
+    memset(&v1, 0, sizeof v1);
+    v1.len = 3;
+    CHECK(
+        schema_convert(&sa, (uint8_t*)&v1, sizeof v1, &sa, NULL, 40, 0, "c", why, &r)
+        == SCHEMA_E_LIMIT);
 }
 
 /* What differs, said. */
@@ -628,6 +969,7 @@ static void hostile(void) {
     shape(&forms[n++], 1);
     list(&forms[n++], 0);
     list(&forms[n++], 1);
+    chain(&forms[n++], 1);
     srand(7);
     for (uint32_t f = 0; f < n; f++) {
         for (uint32_t len = 0; len < forms[f].n; len++) {
@@ -645,13 +987,27 @@ static void hostile(void) {
                 uint8_t  u[SCHEMA_BYTES_MAX];
                 CHECK(schema_compare(&sa, &sa, "x", "entry", why, &more) == 0 && more == 0);
                 CHECK(schema_union(&sa, &sa, u, sizeof u) == (int64_t)m.n);
+                if (sa.nodes[1].var) {
+                    /* random bytes as a value of an object's: every length
+                     * bounded by them, every write by the room */
+                    static uint8_t     v[4096];
+                    static uint8_t     out[1 << 16];
+                    struct schema_conv r;
+                    for (uint32_t i = 0; i < sizeof v; i++) {
+                        v[i] = (uint8_t)(rand() % 4 == 0 ? rand() : 0);
+                    }
+                    (void)schema_convert(
+                        &sa, v, sizeof v, &sa, NULL, UINT64_MAX, SCHEMA_LOOSE, "x", why, &r);
+                    (void)schema_convert(
+                        &sa, v, sizeof v, &sa, out, sizeof out, SCHEMA_LOOSE, "x", why, &r);
+                }
                 if (!sa.nodes[1].var && sa.nodes[1].size <= 1 << 16) {
                     static uint8_t v[1 << 16];
                     static uint8_t out[1 << 16];
                     memset(v, 0, sa.nodes[1].size);
                     if (schema_check(&sa, v, sa.nodes[1].size) == 0) {
                         memset(out, 0, sa.nodes[1].size);
-                        CHECK(schema_convert(&sa, v, &sa, out, "x", why) == 0);
+                        CHECK(conv(&sa, v, &sa, out, "x", why) == 0);
                     }
                 }
             }
@@ -695,6 +1051,8 @@ int main(void) {
     many();
     mutual();
     wide();
+    objects();
+    cut();
     differences();
     hostile();
     if (failed) {

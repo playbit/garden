@@ -100,7 +100,8 @@ int64_t schema_parse(struct schema* s, const uint8_t* bytes, uint32_t len);
 
 /* Whether a value of from reads as one of to by the rules of docs/lang.md
  * 3: the same kinds, counts and names at every node, either side's recs
- * and enums with more fields or variants at their end. 0 with *more the
+ * and enums with more fields or variants at their end, a rec or variant
+ * whose last field grows with more before that field. 0 with *more the
  * SCHEMA_MORE bits, or SCHEMA_E_SHAPE with why, a line naming the path
  * from key and what differs, where from is in "its <what>" and to in the
  * program. */
@@ -124,19 +125,38 @@ int64_t schema_union(const struct schema* a, const struct schema* b, uint8_t* ou
  * past a length or an opt with none. 0 or SCHEMA_E_VALUE. */
 int64_t schema_check(const struct schema* s, const uint8_t* v, uint64_t n);
 
-/* The value of from at v, which schema_check passed, written over out as
- * a value of to, from and to comparing with 0: each field both have
+/* The value of from in the n bytes at v written over out, cap bytes, as a
+ * value of to, from and to comparing with 0: each field both have
  * converted; a field only out's shape has kept as out holds it, zeroed
  * where the value around it changed (an element past a bound's length, a
  * variant or an opt whose tag changed); a link put at its target's place
- * in to's layout. 0, or SCHEMA_E_UNKNOWN with why: an enum value of a
- * variant to lacks, a link into a field to lacks. */
+ * in to's layout. A variable-size value, an object's (docs/lang.md 3, "A
+ * root that is an object"), has every length checked against n before it
+ * is read; with out NULL nothing is written, cap still bounds the value,
+ * and r says how far a write would reach. An entry's value has passed
+ * schema_check; an object's is the program's own (lang.md 3, "What an
+ * object is trusted with"), whose links may dangle after a trim: with
+ * SCHEMA_LOOSE such an opt link is written None, 0, and counted. 0, or
+ * SCHEMA_E_UNKNOWN with why, an enum value of a variant to lacks, a link
+ * into a field to lacks, or under SCHEMA_LOOSE a bare link on no value;
+ * SCHEMA_E_VALUE for a value that is not one of from in n bytes;
+ * SCHEMA_E_LIMIT for one past cap. */
+#define SCHEMA_LOOSE 1u
+struct schema_conv {
+    uint64_t end;      /* how far into out the value reaches */
+    uint64_t elements; /* the elements of arr, vec and buffer converted */
+    uint64_t loose;    /* the links written 0 under SCHEMA_LOOSE */
+};
 int64_t schema_convert(
     const struct schema* from,
     const uint8_t*       v,
+    uint64_t             n,
     const struct schema* to,
     uint8_t*             out,
+    uint64_t             cap,
+    uint32_t             flags,
     const char*          key,
-    char                 why[SCHEMA_WHY_MAX]);
+    char                 why[SCHEMA_WHY_MAX],
+    struct schema_conv*  r);
 
 #endif /* LIB_SCHEMA_H */

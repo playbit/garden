@@ -1252,7 +1252,12 @@ flowchart TB
     does not check a tag or a link inside an element, nor does `commit`
     check one: a link the program left dangling, after a `trim` of the
     vec it pointed into, reads back as it was committed, as the running
-    program would have read it. What remains is another writer: today any cell
+    program would have read it. A rewrite of an object of an earlier
+    form reads the whole value (A8c, "A type that changed", below):
+    every length it reads is checked against the old object's blocks
+    before it is used, an `opt link` that lands on no value, such a
+    dangling one, is written as `None`, and a bare `link` on none, which
+    has no `None`, ends the cell at the rewrite. What remains is another writer: today any cell
     that learns the space's id may open it with `WRITE`, which the
     store's format version 3, where an object has an owner, ends.
   - **What may persist.** A type with no `ref`, `view` or handle at any
@@ -1337,9 +1342,9 @@ flowchart TB
     share of those units is a limit of its own, which is being built: a
     program that grows a root that far commits on the way, which makes
     the units clean and `sv` free to evict them.
-  - **A type that changed (A8c): built for a root that is an entry;
-    for one that is an object, and the development start, decided and
-    not built.** A stored
+  - **A type that changed (A8c): built for a root that is an entry
+    and one that is an object; the development start decided and not
+    built.** A stored
     root's type changes by three rules, and under them a program reads
     a value an earlier form of the type wrote and one a later form
     wrote, with no version number and no function that converts:
@@ -1447,8 +1452,28 @@ flowchart TB
       object is this Garden's alone, so that happens only when an
       instance goes back to an earlier program after a later one
       converted the object; `garden try` runs a root on a clone of the
-      store. A development start makes a new, empty object. What the
-      rewrite costs is not measured.
+      store. A development start makes a new, empty object. Built (A8c,
+      objects): the object holds its schema after its header, the value
+      at an offset after it (docs/store.md, "A persistent root's
+      object"); a start whose entry's schema hash is the program's opens
+      the object as A8b did, and one of another hash rewrites it before
+      any root is mapped. The old object is mapped whole, its schema
+      checked against its hash and the entry's and compared with the
+      program's; the value is measured in the program's shape, a new
+      object of as many blocks made and the value converted into it by
+      the walk of `lib/schema.c`, which pairs a growing record's fixed
+      fields by position and its growing fields with each other, so that
+      fields appended before the growing one are read as the rules say;
+      then the entry names the new object, committed with the start's
+      other objects. The line is `persist chain: its object rewritten
+      from an earlier form, 200000 elements, 6400024 bytes, in 63.7 ms`,
+      and an object of a later form ends the cell, `persist chain: its
+      object is of a later form than this program's`. A rewrite writes
+      the whole new object before a commit, so one larger than `sv`'s
+      share of uncommitted writes for a program ends the cell there.
+      Measured (docs/measurements/lang-a8c-objects.md): 200,000 elements
+      of `tests.chain`, which gained a field each and a field before
+      them, 60 to 64 ms.
     - **Built (A8c, entries).** The schema is bytes, a node per type in
       pre-order with the names of fields and variants (docs/store.md, "A
       persistent root's schema"), which the compiler writes
@@ -1608,9 +1633,8 @@ flowchart TB
   number. Built (A8c, entries): the schema itself in every entry and in
   the image, its hash beside it, and a new image that reads what an
   earlier one wrote, and an earlier image what a new one wrote, by the
-  rules of "A type that changed" above; for a root that is an object
-  that is decided and not built, and a start that finds another schema
-  in its object ends the cell. There is no `migrate`: a type
+  rules of "A type that changed" above; an object of an earlier form is
+  rewritten once at a start. There is no `migrate`: a type
   that only gained fields needs no code, a change of what the data
   means is plain code in `main`, and any other change of a root's type
   ends the cell at its start.
