@@ -403,9 +403,15 @@ cell/gpu.h.
   `GPU_GONE` with `GPU_GONE_WIRE`, and the other streams go on. A
   `GPU_WIRE` for a stream that is not open is answered `GPU_GONE` with
   `GPU_GONE_NO_STREAM`.
-- **A guest that never asks.** With `gpu=1` and no `gpu=<cell>` on
-  `sv`'s line no setup record comes, and the thread waits in its read
-  until `vzrun` ends.
+- **A guest that never asks.** With `gpu=1` and no GPU cell, neither
+  `gpu=<cell>` on `sv`'s line nor `gpu=<hash>` on a root's (docs/m7.md
+  4), no setup record comes, and the thread waits in its read until
+  `vzrun` ends. `garden boot` gives `gpu=1` always, for a root that may
+  name one; with a window the surface stays hidden until a stream takes
+  it, so a desktop drawn in software shows as without the word. Its
+  display link runs at the screen's rate all the same, which a desktop
+  drawn in software pays for until docs/m7.md's B4 deletes that
+  renderer, after which every desktop has the link's use.
 
 ## 8) Dawn (M7)
 

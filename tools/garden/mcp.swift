@@ -246,13 +246,15 @@ let tools: [Tool] = [
          properties: ["cell": prop("integer", "the cell's index")], required: ["cell"], readOnly: false),
     Tool(name: "garden_stage",
          description: "Stage a root in the instance's boot space, its trial slot: the sv it requires, the init that wires it, and "
-             + "the compositor, the gateway (required), the replicator and the source cell it starts, each a hash in the image "
-             + "cache or an image path, pushed first. The result is the root's hash; the staged root runs only once garden_try or "
-             + "garden_activate boots it.",
+             + "the compositor, the gateway (required), the replicator, the source cell and the GPU cell it starts, each a hash in "
+             + "the image cache or an image path, pushed first; with a GPU cell, _build/apps/gpu.bin, the compositor "
+             + "_build/apps/compositor.g.bin draws with the GPU. The result is the root's hash; the staged root runs only once "
+             + "garden_try or garden_activate boots it.",
          properties: ["sv": prop("string", "the sv: _build/sv, or a hash"), "init": prop("string", "init: _build/apps/init.bin, or a hash"),
                       "compositor": prop("string", "the compositor's image or hash"), "gateway": prop("string", "the gateway's image or hash"),
                       "replicator": prop("string", "the replicator's image or hash"),
-                      "source": prop("string", "the source cell's image or hash")],
+                      "source": prop("string", "the source cell's image or hash"),
+                      "gpu": prop("string", "the GPU cell's image or hash")],
          required: ["sv", "init", "gateway"], readOnly: false),
     Tool(name: "garden_src",
          description: "An operation on the instance's source graph, which its source cell holds (docs/source.md 6): lang graph's, "
@@ -283,7 +285,10 @@ let tools: [Tool] = [
          description: "Make a root current and restart the instance into it, without a reboot of the VM: its cells end, the store is "
              + "flushed, sv executes the root's sv, which starts the root's init. The result comes once the restarted instance "
              + "answers: the root then declared good, or, when it failed twice and the instance fell back to good's root, an "
-             + "error naming both.",
+             + "error naming both. A run that made the GPU ring, a root with a gpu cell, powers the VM off where it would "
+             + "restart: then the result is an error at once that says whether garden_boot with no images and garden_good finish "
+             + "the activation, or the root failed at its start; on an incognito instance the store, and the activation with it, "
+             + "went with the VM.",
          properties: ["root": prop("string", "the root's hash, from garden_stage or garden_roots")], required: ["root"], readOnly: false),
     Tool(name: "garden_good",
          description: "Declare the root the instance was booted from, current, good: the root a failed root falls back to.",
@@ -724,7 +729,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
             throw RPCError(-32602, "sv, init and gateway")
         }
         var roles: [(key: String, image: String)] = []
-        for k in ["compositor", "gateway", "replicator", "source"] { if let x = try a.string(k) { roles.append((key: k, image: x)) } }
+        for k in ["compositor", "gateway", "replicator", "source", "gpu"] { if let x = try a.string(k) { roles.append((key: k, image: x)) } }
         let r = try stage(try connection(try a.instance), sv: sv, initImage: initImage, roles: roles)
         return ToolResult(lines: r.trial.lines + ["staged the root \(r.trial.root) in \(r.us) us"], structured: ["root": r.trial.root])
     case "garden_src":
@@ -929,9 +934,10 @@ let instructions = "Garden is an operating system in which every app is a hardwa
     + "garden_screenshot only when how it looks is the question, and take garden_pixels, a small rectangle as text, only for "
     + "exact pixels that neither the tree nor a picture gives; what runs with garden_cells, its printed lines with "
     + "garden_console, and end the instance with garden_halt. garden_boot with no images boots the root its boot space "
-    + "holds as current. A root is an sv, an init and the compositor, gateway, replicator and source cell it starts: garden_stage puts "
+    + "holds as current. A root is an sv, an init and the compositor, gateway, replicator, source and GPU cell it starts: garden_stage puts "
     + "one in the trial slot, garden_try boots it beside the instance, garden_activate restarts the instance into it and "
-    + "declares it good once it is up, and a root that fails twice falls back to good's; garden_roots lists the slots. "
+    + "declares it good once it is up (from a root with a GPU cell it powers the VM off instead, and its error says what "
+    + "finishes the activation), and a root that fails twice falls back to good's; garden_roots lists the slots. "
     + "A load is a garden_push of the image into the instance's "
     + "image cache, which outlives a boot and names an image by the SHA-256 of its bytes, and a garden_start of that hash "
     + "under a label; garden_images lists the cache and its pins, and garden_collect deletes what no pin or running cell "

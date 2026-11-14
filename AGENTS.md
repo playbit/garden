@@ -325,7 +325,10 @@ anywhere: no packages, no init system, no shell inside the image.
     holds another root, end the run and have
     `sv` execute itself with no image instead of powering off: a restart
     without a reboot of the VM, but for a run that made a GPU ring
-    (`gpu=`), which powers off instead, saying so. `sv` refuses with a message and powers
+    (`gpu=`, or a root's `gpu=<hash>`), which powers off instead, saying
+    so; `garden activate` then fails at once, saying whether `garden
+    boot` and `garden good` finish what it began or the root failed at
+    its start. `sv` refuses with a message and powers
     off when there is no root to boot, when no slot holds the root
     `system=` names, when a slot fails a check, saying which, and when
     a word means nothing on its line: `first=`, a role word, `fork=`,
@@ -772,7 +775,7 @@ anywhere: no packages, no init system, no shell inside the image.
   below), `test`, `console` and `halt` speak to it, and
   `instances` lists the instances. The boot space's: `garden stage
   sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>]
-  [source=<x>]` (each a
+  [source=<x>] [gpu=<x>]` (each a
   hash or an image pushed first; a root into the trial slot, its hash
   printed), `roots` (the three slots and which one booted), `try <root>`
   (a second instance, `<name>-try`, incognito on a clone of this one's
@@ -782,8 +785,11 @@ anywhere: no packages, no init system, no shell inside the image.
   image boots current, or `system=<root>`. A root's init runs under the
   name a test run's has, `/garden/_build/apps/init.bin`, so that the
   image cache is the one a test run filled, and starts the roles from
-  the cache under the labels `compositor`, `gateway`, `replicator` and
-  `source`, in slots 0 to 3. `garden mcp` serves the same to an
+  the cache under the labels `compositor`, `gateway`, `replicator`,
+  `source` and `gpu`, in slots 0 to 4: with `gpu=`, `sv` makes the GPU
+  ring for the root and opens the GPU port, and the compositor,
+  `_build/apps/compositor.g.bin`, draws with the GPU (docs/m7.md 4).
+  `garden mcp` serves the same to an
   agent as the Model Context Protocol over stdio (docs/m6.md 7):
   `claude mcp add garden -- <repo>/_build/garden mcp`, then the tools
   `garden_boot` (the images, none for the boot space, `system`, `sv`'s
@@ -811,7 +817,8 @@ anywhere: no packages, no init system, no shell inside the image.
   the GPU ring, a Memory object of three 2 MiB pieces that `vzrun` maps
   from the Mac, and the Channel to the GPU port, on which a message of one
   byte wakes `vzrun` and `vzrun`'s knock arrives as one; the word is also
-  `vzrun`'s `gpu=1`, which `run.sh` and `garden boot` add. `./run.sh gpu=0
+  `vzrun`'s `gpu=1`, which `run.sh` adds and `garden boot` always
+  does, for a root that names a GPU cell. `./run.sh gpu=0
   _build/tests/gpuring.bin` is the ring's test: the cell maps the ring,
   waits for `vzrun`'s hello and sends a frame for a stream it never
   opened, which `vzrun` answers with `GPU_GONE`; it prints that round trip with both

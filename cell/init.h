@@ -22,7 +22,7 @@
  * and commits it with SYNC, with its own store, at every change. A
  * root's line is words one space apart, each a role and an image's hash,
  * 64 lowercase hexadecimal digits: compositor=, gateway=, replicator=,
- * source=, each at most once, the gateway required, below
+ * source=, gpu=, each at most once, the gateway required, below
  * SYS_BOOT_LINE_MAX bytes (docs/store.md, "The boot space"). */
 #ifndef CELL_INIT_H
 #define CELL_INIT_H

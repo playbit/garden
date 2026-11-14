@@ -783,7 +783,8 @@
  * the cell first=<cell> names or the root's init: DISPLAY, INPUT twice,
  * SYSTEM, AGENT when the line has gateway= (a root's init: when the agent
  * port is open), PEER when it has peer= or replicator= (a root's init:
- * when the peer port is open), GPU_RING and GPU when it has gpu=, WORDS
+ * when the peer port is open), GPU_RING and GPU when it has gpu= (a
+ * root's init: when its line has gpu= and the GPU port is open), WORDS
  * with the boot space, an IMAGE per other image of a test run, and EXITED
  * as cells end.
  * Init sends the rest, and the same kinds on, to the cells it wires: the
@@ -900,7 +901,8 @@
  * is slot k. A slot is a struct sys_boot_slot, zero to 4 KiB, the sv
  * image at SYS_BOOT_SLOT_SV, init's image at SYS_BOOT_SLOT_INIT, each zero
  * after its size. Init writes it (STAGE, ACTIVATE, GOOD of cell/init.h);
- * sv reads it at a boot with no image, checks every field, and writes the
+ * sv reads it at a boot with no image, checks every field, looks in the
+ * line for a word gpu= and no further, and writes the
  * attempts of current while its root is not the one good holds. A root's hash is SHA-256 over the 8
  * bytes "GRDNROOT", a uint32_t SYS_ROOT_VERSION, the sv image's hash, init's, the line's length as
  * a uint32_t and the line, little-endian. */
@@ -919,8 +921,8 @@
 #define SYS_ROOT_MAGIC         SYS_U64(0x544F4F524E445247) /* "GRDNROOT" little-endian */
 #define SYS_ROOT_VERSION       1
 /* A root's line with its NUL, the slot's field: 13 words of the longest
- * role, 11 bytes, a hash in 64 hex digits and a space each, where four
- * roles take 296 bytes, so that the line holds every role init gains
+ * role, 11 bytes, a hash in 64 hex digits and a space each, where five
+ * roles take 365 bytes, so that the line holds every role init gains
  * while a root is init and a line (docs/source.md 8). */
 #define SYS_BOOT_LINE_MAX 1024
 /* How many boots of current without a GOOD sv makes before it boots good. */
@@ -1161,8 +1163,8 @@ struct sys_boot_slot {
     uint8_t  init_hash[32];           /* SHA-256 of init's image */
     uint8_t  zero[120];               /* zero */
     char     line[SYS_BOOT_LINE_MAX]; /* the line: compositor=, gateway=, replicator=, */
-                                      /* source= and a hash each, one space apart; */
-                                      /* NUL-padded */
+                                      /* source=, gpu= and a hash each, one space */
+                                      /* apart; NUL-padded */
 };
 
     /* What CELL_START reads at its b (docs/m6.md 5). boot and sync are checked

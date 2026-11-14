@@ -15,7 +15,7 @@
 //   garden pin [-n <name>] <name> <hash>
 //   garden unpin [-n <name>] <name>
 //   garden stop [-n <name>] [-w <seconds>] <cell>
-//   garden stage [-n <name>] sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>] [source=<x>]
+//   garden stage [-n <name>] sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>] [source=<x>] [gpu=<x>]
 //   garden roots|good [-n <name>]
 //   garden src [-n <name>] <operation> [words]
 //   garden src [-n <name>] import <directory> | export [<where>] <directory>
@@ -222,16 +222,16 @@ func withConnection(_ instance: Instance, _ body: (Connection) throws -> Void) t
 // ---- The boot space (docs/store.md, "The boot space") ------------------------
 
 // garden stage sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>]
-// [source=<x>]: each <x> a hash in the cache or an image file, pushed
+// [source=<x>] [gpu=<x>]: each <x> a hash in the cache or an image file, pushed
 // first; the root's hash. The line names the roles in apps/init.c's order,
 // root_keys.
 func stageCommand(_ instance: Instance) throws {
-    let roleKeys = ["compositor", "gateway", "replicator", "source"]
+    let roleKeys = ["compositor", "gateway", "replicator", "source", "gpu"]
     var parts: [String: String] = [:]
     for a in rest {
         guard let eq = a.firstIndex(of: "="), (["sv", "init"] + roleKeys).contains(String(a[..<eq])),
             parts[String(a[..<eq])] == nil
-        else { throw Failure("\(a): garden stage sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>] [source=<x>], each once") }
+        else { throw Failure("\(a): garden stage sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>] [source=<x>] [gpu=<x>], each once") }
         parts[String(a[..<eq])] = String(a[a.index(after: eq)...])
     }
     guard let sv = parts["sv"], let initImage = parts["init"], parts["gateway"] != nil else {

@@ -1035,10 +1035,14 @@ SHA-256 over the 8 bytes `GRDNROOT`, a 4-byte version 1, the `sv`
 image's hash, init's, the line's length as 4 bytes and the line's bytes
 without the padding. **The line** is words one space apart, each a role
 and the SHA-256 of the image init starts for it, 64 lowercase hexadecimal
-digits: `compositor=`, `gateway=`, `replicator=`, `source=`, each at
-most once, the gateway required; the four with their hashes are 296
-bytes. The images the line names live in the image cache, above, whose
-collection keeps every hash a slot names.
+digits: `compositor=`, `gateway=`, `replicator=`, `source=`, `gpu=`,
+each at most once, the gateway required; the five with their hashes are
+365 bytes. The images the line names live in the image cache, above, whose
+collection keeps every hash a slot names. `gpu=` came after the other
+four, with no new version: a line without it is read as before, an init
+from before it refuses a line that has it and an `sv` from before it
+makes no ring for one, so a root that pairs either with a GPU cell ends
+at its init's start.
 
 **What `sv` checks** before it trusts a slot, each a refusal that says
 which: the magic, the version, the state; both sizes at least 1 and
@@ -1046,8 +1050,11 @@ within their regions; the line's length below 1,024 and its bytes,
 before it no NUL and after it all NUL; SHA-256 of each image equal to
 its hash; the root's hash equal to the hash of the three. A slot that
 fails any is not a root, and nothing of it runs. `sv` reads no other
-field of a slot and parses none of the line's words: init does, reading
-the line from the slot that `sv`'s `WORDS` names.
+field of a slot, and of the line only whether a word begins `gpu=`: for
+such a root it opens the GPU port and makes the GPU ring, which it
+gives init (docs/m7.md 4), and for no other, since a run that made the
+ring does not restart (below). Init parses the line, reading it from
+the slot that `sv`'s `WORDS` names.
 
 Version 2 replaced version 1, whose line was at most 231 bytes, before
 anyone kept a root that could not be staged again from the image cache.
@@ -1077,6 +1084,11 @@ boots are not counted. When the init of a current ends, `sv` restarts
 only if good held another root to reach when the slot was chosen, and
 powers off otherwise: a life in which the root was declared good
 restarts once more at its init's end, into a boot that is not counted.
+A life that made the GPU ring, a test run's with `gpu=` or a root's
+whose line names a GPU cell, powers off where it would restart, saying
+so, since `vzrun` maps the ring's memory for the VM's life (docs/m7.md
+3): the next boot boots the boot space as a restart would have, and an
+activation from such a life is completed by that boot and a `GOOD`.
 `system=<root>` boots
 whichever slot holds the root, current, good, trial in that order, and
 counts nothing.

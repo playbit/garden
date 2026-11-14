@@ -100,6 +100,15 @@ func connectPath(_ path: String) throws -> Int32? {
     // Not inherited by a vzrun this process spawns: a copy of the socket in
     // vzrun would keep the connection open after garden closes it.
     _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+    // A write after vzrun closed the connection, as a VM that powered off
+    // does, is EPIPE, which sendRecord says is a connection lost, and not
+    // SIGPIPE, which ends garden, or a garden mcp, without a word.
+    var one: Int32 = 1
+    if setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size)) < 0 {
+        let e = errno
+        close(fd)
+        throw Failure("cannot set SO_NOSIGPIPE on a socket: \(String(cString: strerror(e)))")
+    }
     var addr = sockaddr_un()
     addr.sun_family = sa_family_t(AF_UNIX)
     let bytes = Array(path.utf8)
@@ -392,7 +401,7 @@ struct BootSpec {
 
 // run.sh's job without the build: sv's options before the --, the images
 // after it as paths on the share, display=, background=, incognito=,
-// gpu=1, wgpu=null and pause= as vzrun's own.
+// wgpu=null and pause= as vzrun's own, and its gpu=1 always.
 // vzrun is launched through LaunchServices, by open, as the person would
 // launch it: since macOS 14 a process may not take the front unless the
 // user launched it or the application in front yields, and open counts as
@@ -413,7 +422,6 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
         throw Failure("system= chooses a root of the boot space, which a line of images never boots")
     }
     var options = ""
-    var gpu = false // gpu=<cell> is sv's and asks vzrun for the GPU port and the ring's device (docs/m7.md 3)
     // vzrun's words, which sv never sees: wgpu=null, every stream on a
     // WebGPU that runs nothing (docs/m7.md 6), and pause=<seconds>, the VM
     // paused that long three seconds after vzrun starts (docs/time.md 7),
@@ -429,7 +437,6 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
             vzrunWords.append(a)
             continue
         }
-        if a.hasPrefix("gpu=") { gpu = true }
         if a.hasPrefix("frames=") {
             try? FileManager.default.createDirectory(atPath: "_build/frames", withIntermediateDirectories: true)
             for f in (try? FileManager.default.contentsOfDirectory(atPath: "_build/frames")) ?? [] where f.hasSuffix(".png") {
@@ -477,11 +484,13 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     if !spec.offscreen { argv.append("display=" + (spec.size ?? "1")) }
     if spec.background { argv.append("background=1") }
     argv += ["agent=" + instance.socketPath, "pid=" + instance.pidPath]
-    // The peer port always (docs/kvts.md 5, kvr.md 3): a root's line, which may name a
-    // replicator, is not known here, a test run may restart into such a root, and vzrun's
-    // devices are the same across a restart. Init refuses a role without its port.
+    // The peer port and the GPU port always (docs/kvts.md 5, kvr.md 3; docs/m7.md 3, 4): a
+    // root's line, which may name a replicator or a GPU cell, is not known here, a test run
+    // may restart into such a root, and vzrun's devices are the same across a restart. Init
+    // refuses a role without its port; sv makes the GPU ring only for a line that names a
+    // GPU cell, gpu=<cell> or a root's gpu=<hash>.
     argv.append("peer=" + instance.peerSocketPath)
-    if gpu { argv.append("gpu=1") }
+    argv.append("gpu=1")
     argv += vzrunWords
     try? FileManager.default.removeItem(atPath: instance.pidPath)
     try? FileManager.default.removeItem(atPath: instance.consolePath)
@@ -887,7 +896,7 @@ struct StageResult {
 }
 
 // A root into the trial slot: the sv's and init's images and the roles'
-// (compositor, gateway, replicator, source; the gateway required), each a
+// (compositor, gateway, replicator, source, gpu; the gateway required), each a
 // hash in the cache or a file pushed first. The line is the roles in that
 // order, apps/init.c's root_keys.
 func stage(_ c: Connection, sv: String, initImage: String, roles: [(key: String, image: String)]) throws -> StageResult {
@@ -964,10 +973,11 @@ struct ActivateResult {
 // asks it for the roots, until it says it was booted from current with
 // this root, or from good. Bytes sent as the restart begins are lost, and
 // an answer may come from the life before, which never answers ROOTS once
-// init has asked to halt: so every step retries, for 60 seconds. Then GOOD
-// when it came up from current. A root good holds already is not on trial:
-// sv counts no attempt for it and there is nothing to declare. A Failure
-// that is not lost leaves c open and the caller's; a lost one leaves none.
+// init has asked to halt: so every step retries, for 60 seconds, unless
+// vzrun ended meanwhile. Then GOOD when it came up from current. A root
+// good holds already is not on trial: sv counts no attempt for it and
+// there is nothing to declare. A Failure that is not lost leaves c open
+// and the caller's; a lost one leaves none.
 func activate(_ c: Connection, root: String) throws -> ActivateResult {
     let h = try parseHash(root)
     let want = hashHex(h[0..<32])
@@ -985,6 +995,29 @@ func activate(_ c: Connection, root: String) throws -> ActivateResult {
     var conn: Connection? = c
     var made = false // conn is one made here, c closed: a descriptor's number says nothing, being reused
     while DispatchTime.now().uptimeNanoseconds - start < 60_000_000_000 {
+        // vzrun ended: a VM that powered off where it would restart, as a run
+        // that made the GPU ring does (docs/m7.md 4), comes up from nothing.
+        // sv's line says which restart it was (sv/main.c, restart): the halt
+        // of the life before, for this activation, or the end of the
+        // activated root's init, a root that failed at its start.
+        if conn == nil, let pid = readPid(c.instance), !alive(pid) {
+            let tail = consoleTail(c.instance, 20)
+            let why = tail.last(where: { $0.contains("this run made a GPU ring") }) ?? ""
+            // An incognito instance's store was a clone that went with vzrun,
+            // and the activation with it: garden keeps no record of a boot's
+            // words, so the advice says so.
+            let incognito = "; on an instance booted incognito=1 the store went with vzrun, and the activation with it"
+            let next = why.contains("sv: halt:")
+                ? "the life before made a GPU ring, so sv powered off where it would restart into the root: garden boot "
+                    + "boots it, counting an attempt, and garden good declares it once it runs" + incognito
+                : why.contains("the root's init ended")
+                ? "the root's init ended in its first life, which made a GPU ring, so sv powered off where it would restart: "
+                    + "the root failed at its start; the next garden boot is its second attempt, which garden good declares "
+                    + "if it runs, and the boot after a second failure boots good" + incognito
+                : "the console says why"
+            throw Failure("\(c.instance.name)'s vzrun ended before it came up from the root \(want): \(next). The console:\n  "
+                + tail.joined(separator: "\n  "), lost: true)
+        }
         if conn == nil, let fd = try connectSocket(c.instance) {
             conn = Connection(instance: c.instance, fd: fd)
             made = true

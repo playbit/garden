@@ -575,7 +575,8 @@ static void give_line(void) {
 /* Init (docs/source.md 8): a boot endpoint whose other end sv keeps, and on
  * it every root capability: the Display, READ and WRITE; the Input, READ,
  * then WRITE; the System, READ and WRITE; the ports' Channels that are
- * open; with gpu= the GPU ring and its port's Channel; then the words, the
+ * open; with gpu=, or a root's line that names a GPU cell, the GPU ring
+ * and its port's Channel; then the words, the
  * line's of a test run or the root's, with the boot space as their
  * capability, and a test run's images. Init wires the rest with ordinary ops,
  * and hears EXITED for every other cell on this endpoint. */
@@ -2133,11 +2134,16 @@ static const char root_init_name[] = "/garden/_build/apps/init.bin";
 
 /* A boot from the boot space: init from the slot's image in its slot,
  * every slot below it free, and on its boot endpoint the root capabilities,
- * the ports that are open, and the boot space and the slot, whose line init
- * wires the roles from (docs/source.md 9). */
+ * the ports that are open, the GPU ring and its port when the line names a
+ * GPU cell, and the boot space and the slot, whose line init wires the
+ * roles from (docs/source.md 9). */
 static void boot_root_cells(const char** envp) {
     int agent = port_open(PORT_AGENT); /* init refuses a gateway without it */
     int peer = port_open(PORT_PEER);   /* and a replicator without this */
+    /* and a GPU cell without the ring and its port, which are made for a
+     * root that names one and for no other: a run that made the ring
+     * powers off where it would restart (restart). */
+    int gpu = boot_root_gpu() && port_open(PORT_GPU);
     sv_cell_count = SV_INIT_SLOT + 1;
     for (uint32_t i = 0; i <= SV_INIT_SLOT; i++) {
         (void)slot_make(i);
@@ -2163,7 +2169,7 @@ static void boot_root_cells(const char** envp) {
     memcpy(init->heap_name, init->name, sizeof init->heap_name);
     space_heap(init, init->heap_name, 0);
     space_default_store(init, init->heap_name, 0);
-    give_init(init, envp, 0, agent, peer, 0); /* a root's line names no GPU cell yet */
+    give_init(init, envp, 0, agent, peer, gpu);
 }
 
 /* The display and the input, before any cell exists to hold them. */

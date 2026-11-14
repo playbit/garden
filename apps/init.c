@@ -17,8 +17,8 @@
  * into, activates one from, declares one good in and lists. In a boot
  * from the boot space its words are the line of the slot WORDS names,
  * read from the boot space, and it starts the roles from the image cache
- * by hash, under the labels compositor, gateway, replicator and source,
- * in slots 0 to 3. The source cell runs under the label source in a test
+ * by hash, under the labels compositor, gateway, replicator, source and
+ * gpu, in slots 0 to 4. The source cell runs under the label source in a test
  * run too (start_source). It exits when
  * every cell it started has ended and there is no gateway, with the first
  * nonzero code it heard; a role cell that ends badly ends the run. A
@@ -1544,12 +1544,12 @@ static int64_t pin_request(const struct init_request* q) {
 
 /* A root's line names these roles; in a boot from the boot space each runs
  * under its label in the slot of its index. */
-#define ROOT_ROLES 4
+#define ROOT_ROLES 5
 static const char* const root_keys[ROOT_ROLES] = {
-    "compositor=", "gateway=", "replicator=", "source="
+    "compositor=", "gateway=", "replicator=", "source=", "gpu="
 };
 static const char* const root_labels[ROOT_ROLES] = {
-    "compositor", "gateway", "replicator", "source"
+    "compositor", "gateway", "replicator", "source", "gpu"
 };
 #define ROLE_GATEWAY 1
 
