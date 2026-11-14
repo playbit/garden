@@ -599,7 +599,7 @@ what follows them are not started.
     its pages of the drive and no extent, the store's own records are
     written twice and there is no parent revision, and a clone copies
     one pointer. Not built: an object's owner and its deletion, more
-    objects than the 1,022 the core holds in memory, and the key-value
+    objects than the 16,382 the core holds in memory, and the key-value
     store giving pages back.
 11. **Process mode** for the cell ABI (same binary runs as a host process with
     a trampoline instead of a doorbell) when CI or non-nesting Macs need it.

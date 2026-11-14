@@ -40,6 +40,9 @@
  *   head (struct ostore_head), record 1 object 1's. Object 1 is the index
  *   from id to record: linear hashing, a bucket a page (struct
  *   ostore_bucket), the hash SHA-256 of the store's identity and the id.
+ *   Both are trees as any object's whose pages have two places, and they
+ *   use of a level-1 node only its first 73 children and of a node above
+ *   only its first 64, so that every node of theirs is one sparse page.
  * - Free space is one bit a page, 1 for in use. Each bitmap page and each
  *   page of the tree of hashes above them (102 entries of a hash and a
  *   home, struct ostore_entry) has two homes, and a flush writes the one
@@ -62,27 +65,43 @@
 #define OSTORE_SIZE_MAX    (1ull << 36) /* an object's size in pages: what height 4 covers */
 #define OSTORE_VERSION     3
 
-/* The device: whole extents, 256 MiB to 16 GiB. The bitmap is held in RAM
- * whole (512 KiB at the largest); at the smallest the reserve, a
- * sixty-fourth, is 1,024 pages, more than an extent and more than the
- * largest flush (OSTORE_FLUSH_PAGES_MAX), so a flush always finds its
- * pages, and its second copies in another extent than its first. */
+/* The device: whole extents, 256 MiB to 64 GiB. The format has no largest
+ * device; this is the core's, which holds the bitmap in RAM whole, 2 MiB
+ * at the largest, twice more for the pages released, and a copy of the
+ * pages a flush writes: 8 MiB of tables, sized for the largest device
+ * whatever the device is (docs/store_plan.md 12 says what that costs and
+ * the way out of it). */
 #define OSTORE_DEVICE_MIN 65536u
-#define OSTORE_DEVICE_MAX (1u << 22)
+#define OSTORE_DEVICE_MAX (1u << 24)
 #define OSTORE_EXTENT_MAX (OSTORE_DEVICE_MAX / OSTORE_BLOCK_PAGES)
 
-/* Objects 0 and 1 are held in RAM whole. 1,024 records are 64 pages.
- * Linear hashing splits a bucket once the index is a quarter full, so that
- * a bucket not yet split, which takes twice the average, is at most half
- * full: at most 33 buckets for 1,022 objects. Both stay below the 73
- * children a node of two places a child holds in one page
- * (OSTORE_SPARSE2_MAX), so their level-1 nodes are always one page and the
- * flush needs no run of pages longer than one. */
-#define OSTORE_RECORDS_MAX  1024
+/* Objects 0 and 1 are held in RAM whole: 16,384 records, 1,024 pages, and
+ * the buckets they need. Linear hashing splits a bucket once the index is
+ * a quarter full, so that a bucket not yet split, which takes twice the
+ * average, is at most half full: 516 buckets for 16,382 objects. The
+ * format holds more (docs/store.md, "Object 0"); these are the core's,
+ * 6 MiB and as much again for a flush's copies. */
+#define OSTORE_RECORDS_MAX  16384
 #define OSTORE_TABLE_PAGES  (OSTORE_RECORDS_MAX / 16)
-#define OSTORE_BUCKETS_MAX  64
 #define OSTORE_BUCKET_SLOTS 127
-#define OSTORE_FAMILY_MAX   16 /* an object and its relatives: a 17th clone is refused */
+#define OSTORE_BUCKETS_MAX \
+    ((4 * OSTORE_RECORDS_MAX + OSTORE_BUCKET_SLOTS - 1) / OSTORE_BUCKET_SLOTS)
+#define OSTORE_FAMILY_MAX 16 /* an object and its relatives: a 17th clone is refused */
+
+/* The trees of objects 0 and 1 keep every node sparse, one page: of a
+ * level-1 node only children 0 to 72 are used (OSTORE_SPARSE2_MAX), of a
+ * node above only children 0 to 63 (OSTORE_UPPER_SPARSE_MAX). So a flush
+ * needs no run of free pages longer than one and cannot fail for the free
+ * space's fragmentation. The nodes of a tree of pages pages, level by
+ * level, and all of them at the most (a level 3 of one node is counted
+ * whether the tree has it or not). */
+#define OSTORE_OWN_FAN1      73
+#define OSTORE_OWN_FAN       64
+#define OSTORE_OWN_L1(pages) (((pages) + OSTORE_OWN_FAN1 - 1) / OSTORE_OWN_FAN1)
+#define OSTORE_OWN_UP(nodes) (((nodes) + OSTORE_OWN_FAN - 1) / OSTORE_OWN_FAN)
+#define OSTORE_OWN_NODES(pages)                                 \
+    (OSTORE_OWN_L1(pages) + OSTORE_OWN_UP(OSTORE_OWN_L1(pages)) \
+     + OSTORE_OWN_UP(OSTORE_OWN_UP(OSTORE_OWN_L1(pages))))
 
 /* A transaction: its blocks, and per block the pages it may take: every
  * page, the first copy of its node in their run, and the ranges taken at
@@ -90,9 +109,12 @@
 #define OSTORE_TX_BLOCKS_MAX  1024
 #define OSTORE_NODE_PAGES     7 /* the longest node, OSTORE_FORM_UPPER_DENSE */
 #define OSTORE_TX_BLOCK_PAGES (OSTORE_BLOCK_PAGES + 5 + 2 * 4 * OSTORE_NODE_PAGES)
-/* The pages a flush may take beyond the reserve: every page of objects 0
- * and 1 twice and their two nodes twice. */
-#define OSTORE_FLUSH_PAGES_MAX (2 * (OSTORE_TABLE_PAGES + OSTORE_BUCKETS_MAX) + 4)
+/* The pages a flush takes at the most: every page of objects 0 and 1 and
+ * every node of theirs, each at two places, 3,136. */
+#define OSTORE_FLUSH_PAGES_MAX                                                         \
+    (2                                                                                 \
+     * (OSTORE_TABLE_PAGES + OSTORE_OWN_NODES(OSTORE_TABLE_PAGES) + OSTORE_BUCKETS_MAX \
+        + OSTORE_OWN_NODES(OSTORE_BUCKETS_MAX)))
 
 /* A block's node is read in one read with the pages in use after it, up to
  * this many pages in all where the extent has them: a small object's last
@@ -111,12 +133,12 @@
 #define OSTORE_WHOLE_PAGES 256
 
 /* The free-space area: a bitmap page covers 32,768 pages; a hash page has
- * 102 entries. 128 bitmap pages at the largest device, two pages and one
- * of hashes above them: 131 items. */
+ * 102 entries. 512 bitmap pages at the largest device, 6 pages of hashes
+ * above them and one above those: 519 items. */
 #define OSTORE_BITMAP_BITS (OSTORE_PAGE_SIZE * 8)
 #define OSTORE_FREE_FANOUT 102
 #define OSTORE_BITMAP_MAX  (OSTORE_DEVICE_MAX / OSTORE_BITMAP_BITS)
-#define OSTORE_ITEMS_MAX   (OSTORE_BITMAP_MAX + 3)
+#define OSTORE_ITEMS_MAX   (OSTORE_BITMAP_MAX + OSTORE_BITMAP_MAX / OSTORE_FREE_FANOUT + 3)
 #define OSTORE_FREE_LEVELS 4
 
 /* A pointer's form, the top four bits of each of its places. A level-1
@@ -210,8 +232,8 @@ struct ostore_record {
 /* Record 0: the table's head. */
 struct ostore_head {
     uint64_t free;  /* the first free record: 0, since nothing deletes yet */
-    uint64_t count; /* records in the table, 2 to OSTORE_RECORDS_MAX: object 0 is count / 16 pages,
-                       rounded up */
+    uint64_t count; /* records in the table, 2 and up: object 0 is count / 16 pages, rounded
+                       up */
     uint64_t used;  /* records of objects in use: the index's entries */
     uint8_t  zero[232];
 };
@@ -294,8 +316,20 @@ struct ostore_stats {
     uint64_t flushes;
 };
 
-/* The store. Every field is the core's; the embedder allocates it and
- * reads nothing but through the functions below. */
+/* Object 0's or object 1's tree as memory holds it: each page's pointer
+ * and each node's, a level each, page q's at ptr[0][q] and node i of level
+ * l at ptr[l][i], which holds children i * fan to i * fan + fan - 1 of the
+ * level below (OSTORE_OWN_FAN1 at level 1, OSTORE_OWN_FAN above). */
+struct ostore_own {
+    struct ostore_ptr ptr[OSTORE_LEVELS][OSTORE_TABLE_PAGES];
+    uint8_t           dirty[OSTORE_TABLE_PAGES]; /* a page changed since a flush last took it */
+};
+
+/* The store. Every field is the core's; the embedder allocates it, zeros
+ * the first time, and reads nothing but through the functions below. Its
+ * tables are sized for the largest device and the most records, and an
+ * open or a format touches them as far as the device and the records
+ * reach. */
 struct ostore {
     void*    dev;
     uint64_t pages;       /* P */
@@ -316,39 +350,23 @@ struct ostore {
     uint32_t changed;    /* anything for the next flush */
     uint8_t  zero_hash[OSTORE_LEVELS + 1][OSTORE_HASH_SIZE]; /* a page; a block; ... */
 
-    /* Free space: in use (1) by the bit; released, free at the end of the
-     * next flush to begin; released before the flush in flight began, free
-     * at its end. */
-    uint64_t live[OSTORE_DEVICE_MAX / 64];
-    uint64_t next[OSTORE_DEVICE_MAX / 64];
-    uint64_t prior[OSTORE_DEVICE_MAX / 64];
-    uint16_t efree[OSTORE_EXTENT_MAX]; /* live zeros an extent */
-    uint64_t free_pages;               /* live zeros */
-    uint64_t next_pages;               /* bits set in next, and in prior */
+    /* Free space: the counts, and by the bitmap's page what a flush has to
+     * look at. */
+    uint64_t free_pages; /* live zeros */
+    uint64_t next_pages; /* bits set in next, and in prior */
     uint64_t prior_pages;
-    uint64_t reserve;    /* P / 64 */
+    uint64_t reserve;    /* what a cell's operation leaves free (layout) */
     uint64_t run_cursor; /* extents: where a run, and a second copy, are looked for */
     uint64_t copy_cursor;
     uint8_t  bitmap_dirty[OSTORE_BITMAP_MAX];
+    uint8_t  released[OSTORE_BITMAP_MAX]; /* REL_*: bits set in next, in prior */
     uint8_t  item_home[OSTORE_ITEMS_MAX]; /* the home holding each item's current version */
     uint8_t  item_hash[OSTORE_ITEMS_MAX][OSTORE_HASH_SIZE];
 
-    /* Objects 0 and 1, whole. */
-    union {
-        struct ostore_record rec[OSTORE_RECORDS_MAX];
-        struct ostore_head   head;
-        uint8_t              page[OSTORE_TABLE_PAGES][OSTORE_PAGE_SIZE];
-    } table;
-    union {
-        struct ostore_bucket bucket[OSTORE_BUCKETS_MAX];
-        uint8_t              page[OSTORE_BUCKETS_MAX][OSTORE_PAGE_SIZE];
-    } index;
-    struct ostore_ptr  table_top; /* object 0's: the superblock's */
-    uint64_t           table_size;
-    struct ostore_node table_node; /* object 0's level-1 node */
-    struct ostore_node index_node;
-    uint8_t            table_dirty[OSTORE_TABLE_PAGES];
-    uint8_t            index_dirty[OSTORE_BUCKETS_MAX];
+    /* Objects 0 and 1: object 0's top, the superblock's, and its size in
+     * pages; object 1's are in record 1. */
+    struct ostore_ptr table_top;
+    uint64_t          table_size;
 
     /* A transaction. */
     uint32_t            tx_open;
@@ -371,13 +389,12 @@ struct ostore {
     uint64_t fl_gen;
     uint32_t fl_writes;
     uint32_t fl_data_used;
-    struct ostore_write
-             fl_write[2 * (OSTORE_TABLE_PAGES + OSTORE_BUCKETS_MAX + 2 + OSTORE_ITEMS_MAX)];
-    uint8_t  fl_data[OSTORE_TABLE_PAGES + OSTORE_BUCKETS_MAX + 2][OSTORE_PAGE_SIZE];
-    uint64_t fl_item[OSTORE_ITEMS_MAX][OSTORE_PAGE_SIZE / 8];
     uint8_t  fl_item_written[OSTORE_ITEMS_MAX];
     uint8_t  fl_item_hash[OSTORE_ITEMS_MAX][OSTORE_HASH_SIZE];
     uint64_t fl_super[OSTORE_PAGE_SIZE / 8];
+    /* The nodes above level 1 of object 0 or 1 that a flush writes again,
+     * a child of each having changed: [l][i], levels 2 and 3. */
+    uint8_t own_touch[OSTORE_LEVELS][OSTORE_OWN_L1(OSTORE_TABLE_PAGES)];
 
     /* Scratch, a buffer each for what uses it. */
     uint8_t  run[OSTORE_BLOCK_PAGES][OSTORE_PAGE_SIZE]; /* a run, a block at most with its node */
@@ -393,14 +410,15 @@ struct ostore {
     struct ostore_node   walk[OSTORE_LEVELS + 1];      /* reads and ostore_block_next */
     struct ostore_node   rel[OSTORE_LEVELS + 1];       /* a relative's path */
     struct ostore_node   ver[OSTORE_LEVELS + 1];       /* ostore_verify's */
-    struct ostore_node   l1;                           /* a level-1 node being made */
+    struct ostore_node   l1;                           /* a node being made */
     struct ostore_node   alt;                          /* a node's second copy, verify's */
     uint64_t             rel_page[OSTORE_BLOCK_PAGES]; /* a relative's places of a block's pages */
     uint64_t             cand[OSTORE_BLOCK_PAGES];     /* the old places a write may release */
     struct ostore_range  seg[OSTORE_BLOCK_PAGES + 1]; /* a block's runs: used is the node's pages */
     uint32_t             run_at[OSTORE_BLOCK_PAGES];  /* the fold's runs of kept pages */
     uint32_t             run_len[OSTORE_BLOCK_PAGES];
-    struct ostore_reach* reach; /* ostore_verify's, the caller's */
+    uint8_t              mark[OSTORE_RECORDS_MAX]; /* the records a check of the table has seen */
+    struct ostore_reach* reach;                    /* ostore_verify's, the caller's */
     uint64_t             problems;
 
     /* The counts, for a person. */
@@ -411,6 +429,35 @@ struct ostore {
     uint64_t st_pages;
     uint64_t st_folds;
     uint64_t st_flushes;
+
+    /* The tables, from live on: an open and a format zero what is before
+     * them whole, and of them what the device's bitmap pages and the
+     * records reach. In
+     * use (1) by the bit; released, free at the end of the next flush to
+     * begin; released before the flush in flight began, free at its end;
+     * live zeros an extent. */
+    uint64_t live[OSTORE_DEVICE_MAX / 64];
+    uint64_t next[OSTORE_DEVICE_MAX / 64];
+    uint64_t prior[OSTORE_DEVICE_MAX / 64];
+    uint16_t efree[OSTORE_EXTENT_MAX];
+    /* Objects 0 and 1, whole: a page past their size holds nothing, and is
+     * zeroed when they grow into it. */
+    union {
+        struct ostore_record rec[OSTORE_RECORDS_MAX];
+        struct ostore_head   head;
+        uint8_t              page[OSTORE_TABLE_PAGES][OSTORE_PAGE_SIZE];
+    } table;
+    union {
+        struct ostore_bucket bucket[OSTORE_BUCKETS_MAX];
+        uint8_t              page[OSTORE_BUCKETS_MAX][OSTORE_PAGE_SIZE];
+    } index;
+    struct ostore_own own[2];
+    /* What a flush writes, copied at its begin for the thread that writes
+     * it: the changed pages of objects 0 and 1 and their nodes, and the
+     * changed items of the free-space area. */
+    struct ostore_write fl_write[OSTORE_FLUSH_PAGES_MAX + 2 * OSTORE_ITEMS_MAX];
+    uint8_t             fl_data[OSTORE_FLUSH_PAGES_MAX / 2][OSTORE_PAGE_SIZE];
+    uint64_t            fl_item[OSTORE_ITEMS_MAX][OSTORE_PAGE_SIZE / 8];
 };
 
 /* An all-zero device of pages pages, a whole number of extents within the
@@ -429,23 +476,25 @@ int64_t ostore_find(const struct ostore* s, const uint64_t id[2]);
 /* A record in use, or NULL. */
 const struct ostore_record* ostore_record(const struct ostore* s, uint64_t rec);
 /* A new object of pages pages of zeros: its record, or OSTORE_E_EXISTS,
- * OSTORE_E_FULL (the table at OSTORE_RECORDS_MAX, or the id's bucket
- * full) or OSTORE_E_INVALID. flags: OSTORE_REC_SYNCED or 0. Its record is
- * written at the flush. */
+ * OSTORE_E_FULL (the table at OSTORE_RECORDS_MAX, the id's bucket full,
+ * or less than the reserve free: the flush that writes the record takes
+ * its pages there) or OSTORE_E_INVALID. flags: OSTORE_REC_SYNCED or 0.
+ * Its record is written at the flush. */
 int64_t ostore_create(struct ostore* s, const uint64_t id[2], uint64_t pages, uint64_t flags);
 /* Whether ostore_create of n objects under ids, two words an id, none of
- * them the store's, has room for each in turn: the table, and each id's
- * bucket of the index with the others that fall in it. A split moves a
- * bucket's ids out of it and none in, so a yes holds through the
- * creates' splits; a no may be one a create would have taken. */
+ * them the store's, has room for each in turn: the reserve free, the
+ * table, and each id's bucket of the index with the others that fall in
+ * it. A split moves a bucket's ids out of it and none in, so a yes holds
+ * through the creates' splits; a no may be one a create would have taken.
+ * Of no objects, yes. */
 int ostore_room(const struct ostore* s, const uint64_t* ids, uint32_t n);
 /* pages more pages of zeros at the object's end: its new size, or
- * OSTORE_E_FULL (past OSTORE_SIZE_MAX, or no room for the nodes a taller
- * tree needs, which are written now). */
+ * OSTORE_E_FULL (past OSTORE_SIZE_MAX, less than the reserve free, or no
+ * room for the nodes a taller tree needs, which are written now). */
 int64_t ostore_grow(struct ostore* s, uint64_t rec, uint64_t pages);
 /* A clone of an object under a new id: the same pages, sharing every node,
  * a relative of it. Its record, or OSTORE_E_FULL (the family has
- * OSTORE_FAMILY_MAX), OSTORE_E_EXISTS. */
+ * OSTORE_FAMILY_MAX, or what refuses a create), OSTORE_E_EXISTS. */
 int64_t ostore_clone(struct ostore* s, uint64_t rec, const uint64_t id[2]);
 
 /* Block block of an object into dst (OSTORE_BLOCK_PAGES pages) and its

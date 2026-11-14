@@ -1653,7 +1653,7 @@ static int64_t boot_space(struct cell* c, const char* path, int store, int fork)
             sv_die(
                 "no room in the store for a fork of a cell's heap or default store: a space "
                 "and its forks are at most 16 and nothing deletes a fork yet, or the store "
-                "holds as many spaces as it can");
+                "holds as many spaces as it can, or is full to its reserve");
         }
         print_str(SV_STDERR, "sv: cell ");
         print_u64(SV_STDERR, c->index);

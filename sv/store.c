@@ -36,8 +36,10 @@ static void locked(void) {
 static int64_t     fd = -1;
 static const char* device = ""; /* the path store_open was given */
 /* The core's state: the free-space bitmap and objects 0 and 1 in memory
- * whole, a transaction's path and a flush's pages, its buffers. 6 MiB of
- * sv's data, which the host backs as it is touched. */
+ * whole, a transaction's path and a flush's pages, its buffers. Its tables
+ * are sized for a device of 64 GiB and 16,384 records whatever the device
+ * and the records are, 25 MiB of sv's data, which sv/room.c counts as
+ * promised whole (docs/store_plan.md 12). */
 static struct ostore st;
 static uint8_t       zero_hash[SHA256_SIZE]; /* of a page of zeros, at open */
 /* A flush (docs/store.md, "Writing"; docs/m3.md 3) is three steps, so that
@@ -311,11 +313,13 @@ void store_open(const char* path, uint64_t hwcap) {
     print_u64(SV_STDERR, size);
     print_str(SV_STDERR, " bytes\n");
     /* The device in whole extents, at most what the core's bitmap holds:
-     * the first 16 GiB of a larger one (docs/store.md, "The device"). */
+     * the first 64 GiB of a larger one (docs/store.md, "The device"). */
     uint64_t pages = size / SYS_BLOCK_SIZE * STORE_PAGES;
     if (pages > OSTORE_DEVICE_MAX) {
         pages = OSTORE_DEVICE_MAX;
-        print_str(SV_STDERR, "sv: store: its first 17179869184 bytes are the store\n");
+        print_str(SV_STDERR, "sv: store: its first ");
+        print_u64(SV_STDERR, pages * SYS_PAGE_SIZE);
+        print_str(SV_STDERR, " bytes are the store\n");
     }
     if (pages < OSTORE_DEVICE_MIN) {
         sv_die("store: the device is smaller than the format's 268435456 bytes");
@@ -446,7 +450,7 @@ int64_t store_space_grow(uint32_t space, uint64_t blocks) {
     }
     int64_t size = ostore_grow(&st, rec_of(space), blocks * STORE_PAGES);
     if (size == OSTORE_E_FULL) {
-        return SYS_E_FULL; /* no room for the nodes of a taller tree */
+        return SYS_E_FULL; /* inside the reserve, or no room for a taller tree's nodes */
     }
     if (size < 0) {
         sv_die("store: a grow the core refused");

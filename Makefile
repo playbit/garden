@@ -565,7 +565,7 @@ _build/garden: $(wildcard tools/garden/*.swift)
 
 # The store: a sparse disk image that vzrun attaches as a virtio-blk device
 # and sv keeps its own layout on (docs/store.md): 16 GiB, 8192 extents of
-# 2 MiB, the most the store's core takes. Created empty once; sv formats
+# 2 MiB; the store's core takes up to 64 GiB. Created empty once; sv formats
 # it on the first boot; deleting it wipes the store.
 _build/store.img:
 	@echo "create $@ (sparse, 8192 extents of 2 MiB)"

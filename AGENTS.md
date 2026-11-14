@@ -625,7 +625,7 @@ anywhere: no packages, no init system, no shell inside the image.
   step 2: a commit of one page into an object of one page, of a full
   block and of 1 GiB, 200 times each and timed, the bytes in `sv`'s
   commit lines; then objects of one page created and committed 64 to a
-  commit until the store's records are full, 1,017 beside the heap and
+  commit until the store's records are full, 16,377 beside the heap and
   the store; the next boot opens each by id in a scattered order and
   times its first read, and `sv`'s open line says what opening the
   store with them took; with `incognito=1`, or on an image of its own

@@ -32,16 +32,19 @@ void store_random_id(uint64_t id[2]);
 /* The space with this id: its index, or -1. */
 int64_t store_space_find(const uint64_t id[2]);
 /* A new space of blocks blocks with this id (nonzero, the caller's) and
- * flags (SYS_SPACE_*): its index, or SYS_E_FULL. Its blocks read as
- * zero. */
+ * flags (SYS_SPACE_*): its index, or SYS_E_FULL: the store's records or
+ * the id's bucket of the index full, or less than the store's reserve
+ * free (lib/ostore.h, ostore_create). Its blocks read as zero. */
 int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags);
 /* Whether store_space_create of n spaces under ids, two words an id, none
- * of them the store's, has room for every one: the records, and the
- * slots of the index's buckets the ids fall in (ostore_room). */
+ * of them the store's, has room for every one: the store's reserve free,
+ * the records, and the slots of the index's buckets the ids fall in
+ * (ostore_room). Of no spaces, yes. */
 int store_space_room(const uint64_t* ids, uint32_t n);
 /* A clone of space parent under a new id (docs/store_plan.md 6): its
- * index, or SYS_E_FULL, the store's records or the family full. The clone
- * shares every node and page of the parent until one of them commits. */
+ * index, or SYS_E_FULL: the family full, or what refuses a create. The
+ * clone shares every node and page of the parent until one of them
+ * commits. */
 int64_t store_space_fork(uint32_t parent, const uint64_t id[2]);
 /* Adds blocks zero blocks to a space: the new size, or SYS_E_FULL past
  * SYS_SPACE_BLOCKS_MAX or without room for the nodes a taller tree

@@ -16,7 +16,10 @@ program writes with `lib/schema.c`.
 Version 3 replaced version 2 before anyone kept data in a store: a
 version 2 superblock is refused at open with a message naming the image,
 and there is no converter. Version 2's shapes are in this file's history,
-not here.
+not here. Version 3 first held at most 1,022 objects, objects 0 and 1
+one node each. A store written then is a store by this file as it is.
+An `sv` built then takes a store that has since grown past that for one
+whose superblocks do not verify, and refuses it without writing to it.
 
 All integers are little-endian. Sizes are bytes unless the name says
 otherwise. A hash is SHA-256, 32 bytes. A **page** is 4,096 bytes. A
@@ -28,12 +31,15 @@ The device is pages numbered from 0. A **place** is a page number in the
 low 60 bits of 64, with a **form** in the top four (below); a place of 0
 is no place. An **extent** is 512 pages of the device from a multiple of
 512. A device is a whole number of extents, P pages. `sv` takes for P
-the device's size in whole extents, at most 4,194,304 pages (16 GiB):
-the first 16 GiB of a larger device, whose pages after them it does not
+the device's size in whole extents, at most 16,777,216 pages (64 GiB):
+the first 64 GiB of a larger device, whose pages after them it does not
 touch. It refuses a device of fewer than 65,536 pages (256 MiB). That
 bound is `sv`'s, which holds the bitmap in memory whole at a fixed size:
 nothing below depends on it, and the layout follows from P whatever it
-is. The `Makefile` and `garden` make store images of 16 GiB.
+is. A superblock's `pages` must be the P `sv` takes, so a device larger
+than the bound that was formatted under it is refused by an `sv` with a
+higher one: growing a store is not built. The `Makefile` and `garden`
+make store images of 16 GiB.
 
 | pages | what |
 |---|---|
@@ -46,7 +52,7 @@ is. The `Makefile` and `garden` make store images of 16 GiB.
 | P − 1 | superblock B, second copy |
 
 I is the count of the free-space area's **items**, which follows from P
-(below): 3 for 256 MiB, 131 for 16 GiB.
+(below): 3 for 256 MiB, 131 for 16 GiB, 519 for 64 GiB.
 
 ## The superblock
 
@@ -57,9 +63,9 @@ I is the count of the free-space area's **items**, which follows from P
 | 16 | 8 | generation | the store's generation: greater than the previous flush's whenever anything changed, at least 1 |
 | 24 | 16 | identity | 16 random bytes that name this store among stores, drawn when it was formatted and never changed, never zero |
 | 40 | 8 | pages | P, the device's size in pages |
-| 48 | 56 | objects | a pointer (below) to object 0's level-1 node |
-| 104 | 8 | objects_height | 1 |
-| 112 | 8 | objects_size | object 0's size in pages, 1 to 64 |
+| 48 | 56 | objects | a pointer (below) to object 0's top node |
+| 104 | 8 | objects_height | object 0's height, 1 to 4: the lowest that holds objects_size table pages (below) |
+| 112 | 8 | objects_size | object 0's table pages, 1 and up |
 | 120 | 32 | free_hash | the hash of the free-space area's top item |
 | 152 | 8 | free_home | 0 or 1: the home that holds that item's current version |
 | 160 | 8 | free_pages | the bits that are 0 in the bitmap this superblock names |
@@ -195,11 +201,13 @@ A child without an entry is zero.
 
 An entry is 48 bytes in form 1, 56 in form 5 and 64 in form 6, so a
 sparse node holds at most 85, 73 and 64 children. A node is stored
-sparse when its children that are not zero fit, and dense otherwise; a
-level-1 node of object 0 or 1 is always sparse.
+sparse when its children that are not zero fit, and dense otherwise;
+every node of object 0 or 1 is sparse, by where their pages lie (below).
 
 A level-2 node's children are level-1 nodes of form 1 or 2 or blocks
-written whole. A node's children above that are nodes of form 3 or 6.
+written whole, and in object 0 or 1 level-1 nodes of form 5. A node's
+children above that are nodes of form 3 or 6, and in object 0 or 1 of
+form 6.
 
 ### A block written whole
 
@@ -207,21 +215,55 @@ written whole. A node's children above that are nodes of form 3 or 6.
 zeros stored as zeros, and no node: its page hashes are computed when it
 is read, and their hash is the pointer's.
 
+### The trees of objects 0 and 1
+
+Objects 0 and 1 are the store's own records. Each is a tree as any
+object's, its nodes hashed as any node, with two differences. Its pages
+have two places each, so its level-1 nodes are of form 5. And it uses
+only some of each node's children, so that every node of it is sparse,
+one page: of a level-1 node children 0 to 72, and of a node above level
+1 children 0 to 63. Every other child is zero.
+
+```mermaid
+flowchart TB
+  S["the superblock, or record 1:<br/>the top's pointer, the height, the table pages"] --> T
+  T["a node above level 1, form 6:<br/>children 0 to 63 used"] --> A
+  T --> B["..."]
+  A["a level-1 node, form 5:<br/>children 0 to 72 used"] --> P0["table page 0"]
+  A --> P1["..."]
+  A --> P72["table page 72"]
+```
+
+Such an object's pages that hold anything are its **table pages**,
+numbered from 0 without the gaps. Table page q is child q mod 73 of
+level-1 node q / 73, counted the same way; level-1 node g is child g
+mod 64 of level-2 node g / 64; and so on up. As a page of the object,
+table page q is page
+
+    (q mod 73) + 512 ((q / 73) mod 64) + 512² ((q / 4,672) mod 64) + 512³ (q / 299,008)
+
+The object's size is its count of table pages, and its height the
+lowest whose one top node holds them: 1 up to 73 table pages, 2 up to
+4,672, 3 up to 299,008, 4 up to 19,136,512. A child that would hold
+only table pages past the size is zero.
+
+A flush that writes such an object therefore never needs two free pages
+in a row.
+
 ### Object 0: the records
 
-Object 0's pages hold **records** of 256 bytes, record n at byte 256 n,
-sixteen a page. Its one level-1 node, of form 5, is what the superblock
-points to. This version's limit on the store is 1,024 records and 64
-buckets, so at most 1,022 objects: few enough that object 0's tree and
-object 1's are each that one node, which could hold 73 children. A
-store with more is refused. A larger table needs shapes this version
-does not have, a node above level 1 for object 0 among them, and is a
-change to this file. Record 0 is the head:
+Object 0's table pages hold **records** of 256 bytes, sixteen a page:
+record n is at byte 256 (n mod 16) of table page n / 16. Its top node
+is what the superblock points to. `sv` holds objects 0 and 1 in memory
+whole and takes at most 16,384 records, 1,024 table pages, and the 517
+buckets they need, so at most 16,382 objects; a store with more it
+refuses. That bound is `sv`'s, as the device's is: the format holds
+306 million records at height 4. Record 0 is the head:
 
 | offset | size | field | contents |
 |---|---|---|---|
 | 0 | 8 | free | zero |
-| 8 | 8 | count | the records in the table, 2 to 1,024; object 0 is count / 16 pages, rounded up |
+| 8 | 8 | count | the records in the table, 2 and up; object 0 is count / 16 table pages, rounded up |
 | 16 | 8 | used | the records of objects: count − 2 |
 | 24 | 232 | | zero |
 
@@ -251,13 +293,14 @@ whole block only when they are of one family and it lies at the same
 position in both.
 
 Record 1 is object 1's: its id zero, its flags bit 0 alone, its size
-the index's buckets, its height 1, its generation and every other field
-zero but `top`, a pointer to a node of form 5, or the zero pointer of
-level 1 while every bucket is empty.
+the index's buckets, its height the lowest that holds them as table
+pages (above), its generation and every other field zero but `top`, a
+pointer to its top node, of form 5 at height 1 and of form 6 above, or
+the zero pointer of its height while every bucket is empty.
 
 ### Object 1: the index of ids
 
-Object 1's pages are **buckets**, 1 to 64 of them, one a page:
+Object 1's table pages are **buckets**, one a page, 1 and up:
 
 | offset | size | field | contents |
 |---|---|---|---|
@@ -283,9 +326,11 @@ bucket.
    from its current home at the front, or at the end when the front's
    bytes do not hash to the entry's, which is reported. The bitmap must
    have the fixed pages in use and as many zeros as `free_pages`.
-3. Read object 0's node and pages, then object 1's, each from its
-   second place when its first fails, reported. Every record, the head,
-   the rings of families and the index must be as above.
+3. Read object 0's nodes from its top down and its table pages, then
+   object 1's, each from its second place when its first fails,
+   reported. A node of theirs may have only the children their trees
+   use, and none past the size. Every record, the head, the rings of
+   families and the index must be as above.
 4. When any item, node or page of steps 2 and 3 fails at both its
    places, or a rule of this file is broken, refuse the store as
    corrupt. An older superblock is not tried in its place: once a flush
@@ -323,7 +368,8 @@ nothing of a block's pages but what its node says.
 
 A **flush** makes the transactions and record changes since the last
 one durable, in this order: the changed pages of objects 1 and 0 at two
-new places each, with their nodes; the changed pages of the bitmap and
+new places each, with every node above one up to the top; the changed
+pages of the bitmap and
 the hash pages above them, each to the home that does not hold its
 current version, at both copies; `fsync`; the superblock that is not
 current, at the front and at the end, naming the new generation;

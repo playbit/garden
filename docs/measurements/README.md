@@ -97,7 +97,9 @@ is over boots. The entry has the method and the spread.
 | a snapshot mapping of 1 block, block 0: copied, shared, from the drive | 52 to 54, 41 to 56, 82 to 84 µs | 2026-11-13 | [store-v3](store-v3.md) |
 | a snapshot mapping of 32 blocks: copied, shared, from the drive | 1.46 to 1.62 ms, 0.31 to 0.33, 2.56 to 2.82 | 2026-11-13 | [store-v3](store-v3.md) |
 | a block's first access through a live window, from the cell: read from the drive and verified, never written, loaded already through another window | 179 to 195 µs, 144 to 150, 124 to 131 | 2026-11-13 | [store-v3](store-v3.md) |
-| a small object's first read, which loads it, 1,017 objects of one page in a scattered order; the store opened with every record in use | 143 µs; 15.6 to 17.9 ms | 2026-11-13 | [store-v3](store-v3.md) |
+| a small object's first read, which loads it, in a scattered order: among 1,017 objects of one page, among 16,377 | 147 to 148 µs, 192 to 194 | 2026-11-13 | [store-limits](store-limits.md) |
+| the store opened: with 2 objects, with 1,022, with every record in use, 16,382 | 6.5 to 6.9 ms, 10.1 to 10.5, 72 to 82 | 2026-11-13 | [store-limits](store-limits.md) |
+| the core's tables in `sv`'s static data, promised whatever the store holds | 23.7 MiB | 2026-11-13 | [store-limits](store-limits.md) |
 | a cell's round trips beside a cell whose every access loads a block, mean | 91 to 95 µs | 2026-11-13 | [store-v3](store-v3.md) |
 | `REVISION` after a commit | 787 to 950 µs | 2026-11-13 | [store-v3](store-v3.md) |
 | fill 64 MiB, a Memory object, the cell's first touch | 39.0 to 42.1 ms | 2026-11-10 | [memory-object-blocks](memory-object-blocks.md) |

@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 
 #include "lib/sha256.h"
 
@@ -25,7 +26,8 @@
 #define BLOCK         OSTORE_BLOCK_PAGES
 #define BLOCK_BYTES   ((uint64_t)BLOCK * PAGE)
 #define HASH          OSTORE_HASH_SIZE
-#define DEV_PAGES     OSTORE_DEVICE_MIN /* 256 MiB */
+#define SMALL_PAGES   OSTORE_DEVICE_MIN /* 256 MiB: the device of all but two phases */
+#define BIG_PAGES     (1u << 23)        /* 32 GiB: a seed past what 16 GiB of tables held */
 #define SEEDS         8
 #define OPS           250 /* per seed */
 #define MODEL_OBJECTS 16
@@ -67,20 +69,21 @@ struct pick {
     uint64_t seed[BLOCK];
 };
 
-static struct ostore       st;  /* the store under test */
-static struct ostore       vst; /* a view of its device, opened beside it */
-static struct device       dmain;
-static struct device       dview = { NULL, 1 };
-static struct model        live;     /* what the store holds now */
-static struct model        durable;  /* as of the last flush ended */
-static struct model        flushing; /* as of the flush in flight's begin */
-static struct ostore_reach reach[DEV_PAGES];
-static struct ostore_reach vreach[DEV_PAGES];
-static uint8_t             zero_hash[OSTORE_LEVELS + 1][HASH];
-static uint8_t*            srcbuf;
-static uint8_t*            readbuf;
-static struct ostore_block nodes[TX_MAX];
-static struct pick         picks[TX_MAX];
+static struct ostore        st;  /* the store under test */
+static struct ostore        vst; /* a view of its device, opened beside it */
+static struct device        dmain;
+static struct device        dview = { NULL, 1 };
+static struct model         live;                    /* what the store holds now */
+static struct model         durable;                 /* as of the last flush ended */
+static struct model         flushing;                /* as of the flush in flight's begin */
+static uint64_t             dev_pages = SMALL_PAGES; /* the device of the phase running */
+static struct ostore_reach* reach;                   /* each BIG_PAGES entries, from main */
+static struct ostore_reach* vreach;
+static uint8_t              zero_hash[OSTORE_LEVELS + 1][HASH];
+static uint8_t*             srcbuf;
+static uint8_t*             readbuf;
+static struct ostore_block  nodes[TX_MAX];
+static struct pick          picks[TX_MAX];
 
 /* The journal of the writes since the last flush ended. */
 static uint64_t j_page[JOURNAL_MAX];
@@ -92,13 +95,13 @@ static uint32_t j_nsync;
 static int      journaling;
 
 /* A view: the pages that differ from the device's. */
-static const uint8_t* over[DEV_PAGES];
-static uint32_t       over_list[JOURNAL_MAX + 1];
-static uint32_t       over_n;
-static int32_t        first_of[DEV_PAGES];
-static int32_t        last_kept[DEV_PAGES];
-static int32_t        next_same[JOURNAL_MAX];
-static uint8_t        broken[PAGE];
+static const uint8_t** over; /* BIG_PAGES entries, as first_of and last_kept */
+static uint32_t        over_list[JOURNAL_MAX + 1];
+static uint32_t        over_n;
+static int32_t*        first_of;
+static int32_t*        last_kept;
+static int32_t         next_same[JOURNAL_MAX];
+static uint8_t         broken[PAGE];
 
 static uint64_t debug_page = ~0ull;
 static int      reports_allowed;
@@ -146,7 +149,7 @@ static uint64_t below(uint64_t n) {
 
 void ostore_host_read(void* dev, uint64_t page, void* buf, uint64_t pages) {
     const struct device* d = dev;
-    check(page + pages <= DEV_PAGES, "a read past the device");
+    check(page + pages <= dev_pages, "a read past the device");
     for (uint64_t i = 0; i < pages; i++) {
         uint64_t       p = page + i;
         const uint8_t* src = d->view && over[p] != NULL ? over[p] : dmain.mem + p * PAGE;
@@ -157,7 +160,7 @@ void ostore_host_read(void* dev, uint64_t page, void* buf, uint64_t pages) {
 void ostore_host_write(void* dev, uint64_t page, const void* buf, uint64_t pages) {
     const struct device* d = dev;
     check(!d->view, "a view written: open and verify write nothing");
-    check(page + pages <= DEV_PAGES, "a write past the device");
+    check(page + pages <= dev_pages, "a write past the device");
     for (uint64_t i = 0; i < pages; i++) {
         uint64_t p = page + i;
         if (journaling && j_n == JOURNAL_MAX) {
@@ -406,7 +409,7 @@ static void view_clear(void) {
 }
 
 static int is_super(uint64_t p) {
-    return p <= 1 || p >= DEV_PAGES - 2;
+    return p <= 1 || p >= dev_pages - 2;
 }
 
 /* The device after the first k writes of the journal, with drops each
@@ -501,7 +504,7 @@ static void crash_view(uint32_t k, int drops) {
         sb);
     phase = what;
     reports_allowed = 0;
-    check(ostore_open(&vst, &dview, DEV_PAGES) == 0, "the device cut off after a write opens");
+    check(ostore_open(&vst, &dview, dev_pages) == 0, "the device cut off after a write opens");
     check(vst.flushed == m->gen, "the cut opens at the generation of its superblock");
     check(ostore_verify(&vst, vreach, 0) == 0, "the device cut off after a write verifies");
     compare(&vst, m, 0);
@@ -886,7 +889,7 @@ static void op_flush(int split) {
 static void op_reopen(void) {
     phase = "reopen";
     reports_allowed = 0;
-    check(ostore_open(&st, &dmain, DEV_PAGES) == 0, "the store opens again");
+    check(ostore_open(&st, &dmain, dev_pages) == 0, "the store opens again");
     memcpy(&live, &durable, sizeof live);
     check(st.flushed == durable.gen, "the store opens at the last flush's generation");
     check(ostore_verify(&st, reach, 1) == 0, "the store verifies when opened again");
@@ -945,9 +948,9 @@ static int all_zero(const uint8_t* p, uint64_t n) {
 }
 
 /* A free page, as the last verify of the store found it, for a break
- * that moves a child, and what the view gives it: DEV_PAGES for none. */
+ * that moves a child, and what the view gives it: dev_pages for none. */
 static uint8_t  broken2[PAGE];
-static uint64_t extra_page = DEV_PAGES;
+static uint64_t extra_page = SMALL_PAGES;
 
 /* The place of a stored child broken in a copy of the node page p is part
  * of, which the node's hash does not cover and its check does: zeroed, as
@@ -961,7 +964,7 @@ static uint64_t place_flip(uint64_t p, uint32_t how) {
     uint64_t                   start = thing_start(reach, p);
     const struct ostore_reach* r = &reach[start];
     uint32_t                   len = 1;
-    while (len < OSTORE_NODE_PAGES && start + len < DEV_PAGES
+    while (len < OSTORE_NODE_PAGES && start + len < dev_pages
            && thing_start(reach, start + len) == start && reach[start + len].kind == OSTORE_AT_NODE)
     {
         len++;
@@ -998,15 +1001,15 @@ static uint64_t place_flip(uint64_t p, uint32_t how) {
         at += 8; /* the second place, where there is one: a whole block's is 0 */
     }
     uint64_t was = 0;
-    uint64_t q = DEV_PAGES;
+    uint64_t q = dev_pages;
     memcpy(&was, at, 8);
-    for (uint32_t t = 0; t < 100000 && how == 1 && r->level == 1 && q == DEV_PAGES; t++) {
-        uint64_t x = below(DEV_PAGES);
-        q = reach[x].kind == 0 && x > 0 ? x : DEV_PAGES;
+    for (uint32_t t = 0; t < 100000 && how == 1 && r->level == 1 && q == dev_pages; t++) {
+        uint64_t x = below(dev_pages);
+        q = reach[x].kind == 0 && x > 0 ? x : dev_pages;
     }
     if (how == 0) {
         memset(at, 0, 8);
-    } else if (q != DEV_PAGES) {
+    } else if (q != dev_pages) {
         memcpy(broken2, dmain.mem + (was & OSTORE_PLACE_PAGE) * PAGE, PAGE);
         extra_page = q;
         was = (was & ~OSTORE_PLACE_PAGE) | q;
@@ -1018,14 +1021,14 @@ static uint64_t place_flip(uint64_t p, uint32_t how) {
 }
 
 /* A page of kind want broken into broken: a bit of it, all of it, or for
- * a node a place it names. Its number, or DEV_PAGES when there is none. */
+ * a node a place it names. Its number, or dev_pages when there is none. */
 static uint64_t break_pick(uint32_t want) {
     uint64_t count = 0;
-    for (uint64_t p = 0; p < DEV_PAGES; p++) {
+    for (uint64_t p = 0; p < dev_pages; p++) {
         count += reach[p].kind == want;
     }
     if (count == 0) {
-        return DEV_PAGES;
+        return dev_pages;
     }
     uint64_t p = 0;
     for (uint64_t pick = below(count); reach[p].kind != want || pick-- != 0; p++) {}
@@ -1052,13 +1055,13 @@ static void break_open(uint64_t p, int pages) {
     view_clear();
     over[p] = broken;
     over_list[over_n++] = (uint32_t)p;
-    if (extra_page != DEV_PAGES) {
+    if (extra_page != dev_pages) {
         over[extra_page] = broken2;
         over_list[over_n++] = (uint32_t)extra_page;
     }
     reports_allowed = 1;
     reports_n = 0;
-    check(ostore_open(&vst, &dview, DEV_PAGES) == 0, "a store with a broken page opens");
+    check(ostore_open(&vst, &dview, dev_pages) == 0, "a store with a broken page opens");
     (void)ostore_verify(&vst, vreach, pages);
     check(reports_n > 0, "a broken page is reported");
     uint64_t start = thing_start(reach, p);
@@ -1071,7 +1074,7 @@ static void break_open(uint64_t p, int pages) {
 
 static void break_done(void) {
     reports_allowed = 0;
-    extra_page = DEV_PAGES;
+    extra_page = dev_pages;
     view_clear();
     stat_breaks++;
 }
@@ -1091,7 +1094,7 @@ static void op_break(void) {
     };
     uint32_t want = kinds[below(sizeof kinds / sizeof kinds[0])];
     uint64_t p = break_pick(want);
-    if (p == DEV_PAGES) {
+    if (p == dev_pages) {
         return;
     }
     break_open(p, want == OSTORE_AT_PAGE);
@@ -1115,7 +1118,7 @@ static void op_break_both(void) {
     phase = "break both copies";
     check(ostore_verify(&st, reach, 0) == 0, "the store verifies before a break");
     uint64_t count = 0;
-    for (uint64_t p = 0; p < DEV_PAGES; p++) {
+    for (uint64_t p = 0; p < dev_pages; p++) {
         const struct ostore_reach* r = &reach[p];
         count += r->kind == OSTORE_AT_NODE && r->record >= 2 && r->copy == 0
               && thing_start(reach, p) == p;
@@ -1123,7 +1126,7 @@ static void op_break_both(void) {
     if (count == 0) {
         return;
     }
-    uint64_t at[2] = { 0, DEV_PAGES };
+    uint64_t at[2] = { 0, dev_pages };
     for (uint64_t pick = below(count);; at[0]++) {
         const struct ostore_reach* r = &reach[at[0]];
         if (r->kind == OSTORE_AT_NODE && r->record >= 2 && r->copy == 0
@@ -1133,7 +1136,7 @@ static void op_break_both(void) {
         }
     }
     const struct ostore_reach a = reach[at[0]];
-    for (uint64_t q = 0; q < DEV_PAGES && at[1] == DEV_PAGES; q++) {
+    for (uint64_t q = 0; q < dev_pages && at[1] == dev_pages; q++) {
         const struct ostore_reach* r = &reach[q];
         if (r->kind == OSTORE_AT_NODE && r->record == a.record && r->level == a.level
             && r->pos == a.pos && r->copy == 1 && thing_start(reach, q) == q)
@@ -1141,7 +1144,7 @@ static void op_break_both(void) {
             at[1] = q;
         }
     }
-    check(at[1] != DEV_PAGES, "a node's second copy");
+    check(at[1] != dev_pages, "a node's second copy");
     uint64_t b0 = place_flip(at[0], 2 * (uint32_t)below(2));
     memcpy(broken2, broken, PAGE);
     uint64_t b1 = place_flip(at[1], 2 * (uint32_t)below(2));
@@ -1152,7 +1155,7 @@ static void op_break_both(void) {
     over_list[over_n++] = (uint32_t)b1;
     reports_allowed = 1;
     reports_n = 0;
-    check(ostore_open(&vst, &dview, DEV_PAGES) == 0, "a store with a node lost opens");
+    check(ostore_open(&vst, &dview, dev_pages) == 0, "a store with a node lost opens");
     compare(&vst, &live, 0);
     reads_after_break(&a, 1);
     int named[2] = { 0, 0 };
@@ -1198,16 +1201,29 @@ static void random_op(int any) {
 
 /* ---- Seeds and the limits --------------------------------------------- */
 
-/* A new device, formatted; the model empty at generation 1. */
-static void fresh(uint64_t seed) {
+/* A new device of pages pages, zeros: memory the host gives a page of when
+ * it is written, so that a large device costs what the store writes to
+ * it. */
+static void device(uint64_t pages) {
+    if (dmain.mem != NULL) {
+        check(munmap(dmain.mem, dev_pages * PAGE) == 0, "the last device unmapped");
+    }
+    dev_pages = pages;
+    extra_page = pages;
+    dmain.mem = mmap(NULL, pages * PAGE, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    check(dmain.mem != MAP_FAILED, "a device mapped");
+}
+
+/* A new device of pages pages, formatted; the model empty at generation 1. */
+static void fresh_on(uint64_t seed, uint64_t pages) {
     seed_now = seed;
     rng = seed * 0x9E3779B97F4A7C15ull + 1;
     op_now = 0;
     phase = "format";
-    memset(dmain.mem, 0, (uint64_t)DEV_PAGES * PAGE);
+    device(pages);
     journaling = 0;
     uint64_t id[2] = { rnd() | 1, rnd() };
-    check(ostore_format(&st, &dmain, DEV_PAGES, id) == 0, "a format");
+    check(ostore_format(&st, &dmain, dev_pages, id) == 0, "a format");
     journal_reset();
     journaling = 1;
     memset(&live, 0, sizeof live);
@@ -1216,9 +1232,13 @@ static void fresh(uint64_t seed) {
     reports_allowed = 0;
 }
 
-static void run_seed(uint64_t seed) {
-    fresh(seed);
-    for (op_now = 0; op_now < OPS; op_now++) {
+static void fresh(uint64_t seed) {
+    fresh_on(seed, SMALL_PAGES);
+}
+
+static void run_seed(uint64_t seed, uint64_t pages, uint32_t ops) {
+    fresh_on(seed, pages);
+    for (op_now = 0; op_now < ops; op_now++) {
         random_op(1);
         stat_ops++;
     }
@@ -1280,20 +1300,26 @@ static void records(void) {
     check(ostore_flush_begin(&st) != 0, "the table flushed");
     ostore_flush_write(&st);
     (void)ostore_flush_end(&st);
-    check(ostore_open(&st, &dmain, DEV_PAGES) == 0, "the full table opens");
+    check(ostore_open(&st, &dmain, dev_pages) == 0, "the full table opens");
     check(ostore_verify(&st, reach, 1) == 0, "the full table verifies");
+    check(
+        st.table_size == OSTORE_TABLE_PAGES && st.table.rec[1].size >= OSTORE_BUCKETS_MAX - 1
+            && st.table.rec[1].height == 2,
+        "the full table: every page and bucket the core has");
     for (uint64_t i = 0; i < OSTORE_RECORDS_MAX - 2; i++) {
         uint64_t x[2] = { i + 1, 7 };
         check(ostore_find(&st, x) == (int64_t)(2 + i), "every object found");
     }
 }
 
-/* The index grown a bucket at a time past what the random phase reaches,
- * a flush after each batch of creates cut every way crash_tests takes, a
- * page of object 0 or 1 or one of their nodes broken after it: the ids of
- * the state a cut holds found at their records, and no record after; six
- * pages broken after each, most of them those nodes, whose children have
- * two places each. */
+/* The table and the index grown past what the random phase reaches, from
+ * start objects made with no cut: rounds of 40 to 99 creates, a flush
+ * after each cut every way crash_tests takes, then pages of object 0 or 1
+ * or of their nodes broken, breaks of them: the ids of the state a cut
+ * holds found at their records, and no record after. From 0 the index
+ * splits bucket by bucket; from just below a count at which object 0's or
+ * object 1's tree gains a level (lib/ostore.h, OSTORE_OWN_FAN1), a cut
+ * falls on either side of the flush that writes the new top. */
 static uint64_t index_made;   /* ids 1 to it created */
 static uint64_t index_before; /* as of the last flush ended */
 static uint64_t index_gen;
@@ -1310,7 +1336,7 @@ static void index_check(struct ostore* s, uint64_t n) {
 static void index_view(uint32_t k, int drops) {
     int sb = view_build(k, drops);
     reports_allowed = 0;
-    check(ostore_open(&vst, &dview, DEV_PAGES) == 0, "the index cut off after a write opens");
+    check(ostore_open(&vst, &dview, dev_pages) == 0, "the index cut off after a write opens");
     check(vst.flushed == (sb ? index_gen : index_gen_before), "the index's cut's generation");
     check(ostore_verify(&vst, vreach, 0) == 0, "the index cut off after a write verifies");
     index_check(&vst, sb ? index_made : index_before);
@@ -1319,19 +1345,75 @@ static void index_view(uint32_t k, int drops) {
     stat_drops += drops;
 }
 
-static void index_grow(void) {
-    fresh(106);
+static void index_create(void) {
+    uint64_t id[2] = { index_made + 1, 0x77 };
+    check(ostore_create(&st, id, 1 + below(2048), 0) == (int64_t)(2 + index_made), "a create");
+    index_made++;
+}
+
+/* Every node above level 1 of objects 0 and 1, as the last verify found
+ * them: each copy broken in turn, by a bit, which the other copy survives;
+ * then both copies of one, which nothing survives: the store is refused
+ * as corrupt (docs/store.md, "Reading", 4). The nodes there were. */
+static uint32_t index_uppers(void) {
+    uint64_t at[2] = { dev_pages, dev_pages };
+    uint32_t n = 0;
+    for (uint64_t p = 0; p < dev_pages; p++) {
+        const struct ostore_reach* r = &reach[p];
+        if (r->kind != OSTORE_AT_NODE || r->record >= 2 || r->level < 2) {
+            continue;
+        }
+        n++;
+        if (at[r->copy] == dev_pages
+            && (r->copy == 0
+                || (at[0] != dev_pages && reach[at[0]].record == r->record
+                    && reach[at[0]].level == r->level && reach[at[0]].pos == r->pos)))
+        {
+            at[r->copy] = p;
+        }
+        memcpy(broken, dmain.mem + p * PAGE, PAGE);
+        broken[below(PAGE)] ^= (uint8_t)(1u << below(8));
+        break_open(p, 0);
+        index_check(&vst, index_made);
+        break_done();
+    }
+    if (at[0] != dev_pages && at[1] != dev_pages) {
+        view_clear();
+        memset(broken, 0x3c, PAGE);
+        over[at[0]] = broken;
+        over[at[1]] = broken;
+        over_list[over_n++] = (uint32_t)at[0];
+        over_list[over_n++] = (uint32_t)at[1];
+        reports_allowed = 1;
+        check(
+            ostore_open(&vst, &dview, dev_pages) == OSTORE_E_CORRUPT,
+            "a node of the records lost in both copies refuses the store");
+        break_done();
+    }
+    return n;
+}
+
+static void index_grow(uint64_t seed, uint64_t start, uint32_t rounds, uint32_t breaks) {
+    fresh(seed);
     phase = "index";
     index_made = 0;
     index_before = 0;
     index_gen_before = 1;
-    for (uint32_t round = 0; round < 8; round++) {
+    journaling = 0;
+    while (index_made < start) {
+        index_create();
+    }
+    if (start > 0) {
+        index_gen_before = ostore_flush_begin(&st);
+        check(index_gen_before != 0, "the first objects flushed");
+        ostore_flush_write(&st);
+        (void)ostore_flush_end(&st);
+        index_before = index_made;
+    }
+    journaling = 1;
+    for (uint32_t round = 0; round < rounds; round++) {
         for (uint64_t t = 40 + below(60); t > 0; t--) {
-            uint64_t id[2] = { index_made + 1, 0x77 };
-            check(
-                ostore_create(&st, id, 1 + below(2048), 0) == (int64_t)(2 + index_made),
-                "a create");
-            index_made++;
+            index_create();
         }
         index_gen = ostore_flush_begin(&st);
         check(index_gen != 0, "the index flushed");
@@ -1342,15 +1424,208 @@ static void index_grow(void) {
         index_before = index_made;
         index_gen_before = index_gen;
         check(ostore_verify(&st, reach, 0) == 0, "the index verifies");
-        for (uint32_t b = 0; b < 6; b++) {
+        for (uint32_t b = 0; b < breaks; b++) {
             uint64_t p = break_pick(below(3) == 0 ? OSTORE_AT_RECORD : OSTORE_AT_NODE);
-            check(p != DEV_PAGES, "a page of the records to break");
+            check(p != dev_pages, "a page of the records to break");
             break_open(p, 0);
             index_check(&vst, index_made);
             break_done();
         }
     }
+}
+
+/* The three places the trees of objects 0 and 1 are grown through: the
+ * index's first buckets; object 0's 74th page, at 1,167 objects, which
+ * gives it a second level; and object 1's 74th bucket, at 2,318. A third
+ * level takes 74,751 objects, more than the core holds. */
+static void index_grown(void) {
+    index_grow(106, 0, 8, 6);
     check(st.table.rec[1].size >= 8, "the index split into eight buckets or more");
+    index_grow(108, 1100, 4, 6);
+    check(st.table_size > OSTORE_OWN_FAN1, "object 0 of two levels");
+    check(index_uppers() == 2, "object 0's level-2 node, twice");
+    index_grow(109, 2250, 4, 6);
+    check(
+        st.table.rec[1].size > OSTORE_OWN_FAN1 && st.table.rec[1].height == 2,
+        "object 1 of two levels");
+    check(index_uppers() == 4, "a level-2 node of each of objects 0 and 1, twice");
+}
+
+/* Object 1 given its second level by a bucket that stays empty: ids
+ * chosen so that none falls in bucket 9 of 64, which is the bucket split
+ * when the 74th is made, so that the new bucket is a page of zeros and
+ * nothing is stored for it. The flush writes the new top all the same,
+ * for the bucket the create went into, and the store opens with every id
+ * found. */
+static void raise(void) {
+    fresh(113);
+    phase = "raise";
+    journaling = 0;
+    uint64_t made = 0;
+    for (uint64_t k = 1; made < 2400 && k < 100000; k++) {
+        uint8_t  in[32];
+        uint8_t  h[HASH];
+        uint64_t id[2] = { k, 0x4321 };
+        uint64_t v = 0;
+        memcpy(in, st.identity, 16);
+        memcpy(in + 16, id, 16);
+        sha256(in, sizeof in, h);
+        memcpy(&v, h, 8);
+        if ((v & 63) != 9) {
+            check(ostore_create(&st, id, 1, 0) == (int64_t)(2 + made), "a create beside bucket 9");
+            made++;
+        }
+        if (st.table.rec[1].size == OSTORE_OWN_FAN1 && st.changed) { /* 73 buckets on the drive */
+            check(ostore_flush_begin(&st) != 0, "the index of one level flushed");
+            ostore_flush_write(&st);
+            (void)ostore_flush_end(&st);
+            check(st.table.rec[1].height == 1, "object 1 of one level");
+        }
+    }
+    check(made == 2400 && st.index.bucket[OSTORE_OWN_FAN1].count == 0, "the 74th bucket empty");
+    check(ostore_flush_begin(&st) != 0, "the index of two levels flushed");
+    ostore_flush_write(&st);
+    (void)ostore_flush_end(&st);
+    check(
+        ostore_open(&st, &dmain, dev_pages) == 0 && ostore_verify(&st, reach, 0) == 0,
+        "the raised index opens and verifies");
+    check(
+        st.table.rec[1].height == 2 && ostore_record(&st, 2 + made) == NULL,
+        "object 1 of two levels");
+}
+
+/* The reserve (lib/ostore.c, layout): 8,000 objects, then the device
+ * filled by blocks written again and again with no flush until a begin is
+ * refused, then every record changed: the flush writes 500 pages of
+ * records and their nodes and goes into the reserve for them. Between its
+ * begin and its end a create, a grow and a begin are refused; the flush
+ * finds its pages; at its end what was released is free and a create is
+ * taken again. */
+static void room(void) {
+    fresh(111);
+    phase = "room";
+    journaling = 0;
+    check(m_create(MODEL_BLOCKS * BLOCK, 0) == 2, "the object that fills the device");
+    for (uint64_t i = 0; i < 8000; i++) {
+        uint64_t id[2] = { i + 1, 0x99 };
+        check(ostore_create(&st, id, 1, 0) == (int64_t)(3 + i), "a create before the device fills");
+    }
+    uint64_t refused = stat_full;
+    for (uint32_t round = 0; round < 2000 && stat_full == refused; round++) {
+        picks[0].obj = 0;
+        picks[0].slot = slot_at(&live.o[0], below(MODEL_BLOCKS));
+        for (uint32_t i = 0; i < BLOCK; i++) {
+            picks[0].seed[i] = rnd() | 1;
+        }
+        m_commit(1);
+    }
+    check(
+        st.free_pages >= st.reserve && st.free_pages - st.reserve < OSTORE_TX_BLOCK_PAGES + BLOCK,
+        "the device full to its reserve");
+    uint64_t id[2] = { 9000, 0x99 };
+    check(ostore_room(&st, id, 1) == 1, "room for a record at the reserve");
+    for (uint64_t i = 0; i < 8000; i++) {
+        check(ostore_grow(&st, 3 + i, 1) == 2, "a grow at the reserve");
+    }
+    check(ostore_flush_begin(&st) != 0, "the changed records' flush begins");
+    check(
+        st.free_pages < st.reserve && st.free_pages > BLOCK,
+        "the flush took its pages from the reserve and left an extent");
+    check(ostore_room(&st, id, 1) == 0, "no room for a record inside the reserve");
+    check(ostore_room(&st, id, 0) == 1, "room for no record, inside the reserve too");
+    check(ostore_create(&st, id, 1, 0) == OSTORE_E_FULL, "a create inside the reserve refused");
+    check(ostore_grow(&st, 3, 1) == OSTORE_E_FULL, "a grow inside the reserve refused");
+    check(ostore_tx_begin(&st, 1) == OSTORE_E_FULL, "a begin inside the reserve refused");
+    ostore_flush_write(&st);
+    (void)ostore_flush_end(&st);
+    check(st.free_pages >= st.reserve, "the flush's end frees what it replaced");
+    check(ostore_create(&st, id, 1, 0) == 8003, "a create taken again");
+    check(ostore_flush_begin(&st) != 0, "the last record flushed");
+    ostore_flush_write(&st);
+    (void)ostore_flush_end(&st);
+    check(
+        ostore_open(&st, &dmain, dev_pages) == 0 && ostore_verify(&st, reach, 0) == 0,
+        "the full device opens and verifies");
+}
+
+/* A store's memory used again for a smaller device, as an embedder may:
+ * on a device of 512 MiB blocks are written whole again and again with no
+ * flush, until pages released and not yet free lie past where the next
+ * device ends; then the same memory is formatted on a device of 258 MiB,
+ * whose last page of the bitmap is mostly past its end. A node's second
+ * copy goes to the last extent, a partly used one, so a block written
+ * twice releases a page there, and the flush moves and frees that page of
+ * the bitmap whole: with nothing left in it from the device before, the
+ * store verifies and opens again. */
+static void smaller(void) {
+    uint64_t pages = SMALL_PAGES + BLOCK;
+    fresh_on(114, 2 * SMALL_PAGES);
+    phase = "smaller";
+    journaling = 0;
+    check(m_create(MODEL_BLOCKS * BLOCK, 0) == 2, "an object on the larger device");
+    int left = 0;
+    for (uint32_t round = 0; round < 240 && !left; round++) {
+        picks[0].obj = 0;
+        picks[0].slot = slot_at(&live.o[0], round % MODEL_BLOCKS);
+        for (uint32_t i = 0; i < BLOCK; i++) {
+            picks[0].seed[i] = rnd() | 1;
+        }
+        m_commit(1);
+        /* In the page of the bitmap that holds the smaller device's end. */
+        for (uint64_t w = pages / 64; w < (SMALL_PAGES + OSTORE_BITMAP_BITS) / 64; w++) {
+            left |= st.next[w] != 0;
+        }
+    }
+    check(left, "pages released past where the smaller device ends");
+    fresh_on(115, pages);
+    phase = "smaller";
+    journaling = 0;
+    check(m_create(MODEL_BLOCKS * BLOCK, 0) == 2, "an object on the smaller device");
+    int last = 0;
+    for (uint32_t round = 0; round < 8; round++) {
+        picks[0].obj = 0;
+        picks[0].slot = slot_at(&live.o[0], 0);
+        memset(picks[0].seed, 0, sizeof picks[0].seed);
+        picks[0].seed[round] = rnd() | 1; /* a page and a sparse node */
+        m_commit(1);
+    }
+    for (uint64_t w = SMALL_PAGES / 64; w < pages / 64; w++) {
+        last |= st.next[w] != 0;
+    }
+    check(last, "a page released in the bitmap's last page");
+    op_flush(0);
+    op_reopen();
+}
+
+/* The largest device the core takes, of which the host gives the pages
+ * written: formatted, an object written at three blocks, flushed, opened
+ * again and read back. A node's second copy lies half the device away,
+ * past every page number a device of 16 GiB has. Not verified: that takes
+ * an entry a page of the device, and the buffers are a 32 GiB device's. */
+static void largest(void) {
+    fresh_on(112, OSTORE_DEVICE_MAX);
+    phase = "largest";
+    journaling = 0;
+    check(st.bitmap_pages == OSTORE_BITMAP_MAX && st.items <= OSTORE_ITEMS_MAX, "its free space");
+    check(m_create(MODEL_BLOCKS * BLOCK, 0) == 2, "an object of the largest device");
+    for (uint32_t p = 0; p < MODEL_BLOCKS; p++) {
+        picks[p].obj = 0;
+        picks[p].slot = slot_at(&live.o[0], p);
+        for (uint32_t i = 0; i < BLOCK; i++) {
+            picks[p].seed[i] = p == 0 || i % 7 == 0 ? rnd() | 1 : 0; /* whole; pages and a node */
+        }
+    }
+    m_commit(MODEL_BLOCKS);
+    check(ostore_flush_begin(&st) != 0, "the largest device flushed");
+    ostore_flush_write(&st);
+    (void)ostore_flush_end(&st);
+    check(ostore_open(&st, &dmain, dev_pages) == 0, "the largest device opens");
+    compare(&st, &live, 1);
+    const struct ostore_record* r = ostore_record(&st, 2);
+    check(
+        (r->top.place[1] & OSTORE_PLACE_PAGE) > OSTORE_DEVICE_MAX / 4,
+        "a second copy far into the device");
+    device(SMALL_PAGES);
 }
 
 /* Ids chosen into one bucket, until it is full and refuses a create. */
@@ -1404,7 +1679,7 @@ static void bucket(void) {
     ostore_flush_write(&st);
     (void)ostore_flush_end(&st);
     check(
-        ostore_open(&st, &dmain, DEV_PAGES) == 0 && ostore_verify(&st, reach, 1) == 0,
+        ostore_open(&st, &dmain, dev_pages) == 0 && ostore_verify(&st, reach, 1) == 0,
         "a full bucket opens and verifies");
 }
 
@@ -1513,7 +1788,7 @@ static void dense_view(uint32_t k, int drops) {
     int sb = view_build(k, drops);
     reports_allowed = 0;
     check(
-        ostore_open(&vst, &dview, DEV_PAGES) == 0, "the dense objects cut off after a write open");
+        ostore_open(&vst, &dview, dev_pages) == 0, "the dense objects cut off after a write open");
     check(vst.flushed == (sb ? dense_gen : 1), "the dense cut's generation");
     check(ostore_verify(&vst, vreach, 0) == 0, "the dense objects cut off after a write verify");
     if (sb) {
@@ -1533,8 +1808,8 @@ static void dense_view(uint32_t k, int drops) {
  * are reported and nothing else, and the clone's blocks, under a level-2
  * node of its own, read. */
 static void dense_lost(void) {
-    uint64_t at[2] = { DEV_PAGES, DEV_PAGES };
-    for (uint64_t q = 0; q < DEV_PAGES; q++) {
+    uint64_t at[2] = { dev_pages, dev_pages };
+    for (uint64_t q = 0; q < dev_pages; q++) {
         const struct ostore_reach* r = &reach[q];
         if (r->kind == OSTORE_AT_NODE && r->level == 2 && r->record == 2
             && thing_start(reach, q) == q)
@@ -1542,7 +1817,7 @@ static void dense_lost(void) {
             at[r->copy] = q;
         }
     }
-    check(at[0] != DEV_PAGES && at[1] != DEV_PAGES, "the original's dense node, both copies");
+    check(at[0] != dev_pages && at[1] != dev_pages, "the original's dense node, both copies");
     view_clear();
     for (uint32_t c = 0; c < 2; c++) {
         uint64_t page = at[c] + (uint64_t)BLOCK * HASH / PAGE; /* the first places */
@@ -1554,7 +1829,7 @@ static void dense_lost(void) {
     }
     reports_allowed = 1;
     reports_n = 0;
-    check(ostore_open(&vst, &dview, DEV_PAGES) == 0, "the dense objects with a node lost open");
+    check(ostore_open(&vst, &dview, dev_pages) == 0, "the dense objects with a node lost open");
     for (uint64_t b = 0; b < DENSE_BLOCKS; b++) {
         check(
             ostore_block_read(&vst, 2, b, readbuf, &nodes[0]) == OSTORE_E_IO,
@@ -1587,11 +1862,11 @@ static void dense(void) {
     (void)ostore_flush_end(&st);
     crash_tests(dense_view);
     journal_reset();
-    check(ostore_open(&st, &dmain, DEV_PAGES) == 0, "the dense objects open");
+    check(ostore_open(&st, &dmain, dev_pages) == 0, "the dense objects open");
     check(ostore_verify(&st, reach, 1) == 0, "the dense objects verify");
     dense_check(&st, 2);
     uint64_t dense_pages = 0;
-    for (uint64_t p = 0; p < DEV_PAGES; p++) {
+    for (uint64_t p = 0; p < dev_pages; p++) {
         dense_pages += reach[p].kind == OSTORE_AT_NODE && reach[p].level == 2;
     }
     check(dense_pages >= 4 * OSTORE_NODE_PAGES, "the level-2 nodes dense, seven pages a copy");
@@ -1668,37 +1943,49 @@ static void limits(void) {
     op_flush(0);
     op_reopen();
     memset(dmain.mem, 0, 8 * PAGE);
-    memset(dmain.mem + (uint64_t)(DEV_PAGES - 2) * PAGE, 0, 2 * PAGE);
-    check(ostore_open(&vst, &dmain, DEV_PAGES) == OSTORE_E_EMPTY, "a device of zeros is empty");
+    memset(dmain.mem + (uint64_t)(dev_pages - 2) * PAGE, 0, 2 * PAGE);
+    check(ostore_open(&vst, &dmain, dev_pages) == OSTORE_E_EMPTY, "a device of zeros is empty");
     memset(dmain.mem, 0x5a, PAGE);
     reports_allowed = 1;
-    check(ostore_open(&vst, &dmain, DEV_PAGES) == OSTORE_E_CORRUPT, "garbage refused");
+    check(ostore_open(&vst, &dmain, dev_pages) == OSTORE_E_CORRUPT, "garbage refused");
     reports_allowed = 0;
 }
 
 int main(void) {
-    dmain.mem = calloc(DEV_PAGES, PAGE);
     j_old = malloc((uint64_t)JOURNAL_MAX * PAGE);
     srcbuf = malloc(BLOCK_BYTES);
     readbuf = malloc(BLOCK_BYTES);
-    check(dmain.mem != NULL && j_old != NULL && srcbuf != NULL && readbuf != NULL, "the buffers");
+    reach = calloc(BIG_PAGES, sizeof *reach);
+    vreach = calloc(BIG_PAGES, sizeof *vreach);
+    over = calloc(BIG_PAGES, sizeof *over);
+    first_of = calloc(BIG_PAGES, sizeof *first_of);
+    last_kept = calloc(BIG_PAGES, sizeof *last_kept);
+    check(
+        j_old != NULL && srcbuf != NULL && readbuf != NULL && reach != NULL && vreach != NULL
+            && over != NULL && first_of != NULL && last_kept != NULL,
+        "the buffers");
     zero_hashes();
     if (getenv("OSTORE_DEBUG_PAGE") != NULL) {
         debug_page = strtoull(getenv("OSTORE_DEBUG_PAGE"), NULL, 10);
     }
     for (uint64_t seed = 1; seed <= SEEDS; seed++) {
-        run_seed(seed);
+        run_seed(seed, SMALL_PAGES, OPS);
     }
+    run_seed(SEEDS + 1, BIG_PAGES, 40);
+    largest();
+    smaller();
     fill();
+    room();
     records();
-    index_grow();
+    index_grown();
+    raise();
     bucket();
     family();
     dense();
     limits();
     printf(
-        "ostoretest: %d seeds, %" PRIu64 " operations, %" PRIu64 " commits (%" PRIu64
-        " refused for room), %" PRIu64 " flushes, %" PRIu64 " cuts (%" PRIu64
+        "ostoretest: %d seeds and one on 32 GiB, %" PRIu64 " operations, %" PRIu64
+        " commits (%" PRIu64 " refused for room), %" PRIu64 " flushes, %" PRIu64 " cuts (%" PRIu64
         " losing writes since a sync), %" PRIu64 " pages broken, %" PRIu64 " opens again: ok\n",
         SEEDS,
         stat_ops,
@@ -1709,7 +1996,6 @@ int main(void) {
         stat_drops,
         stat_breaks,
         stat_reopens);
-    free(dmain.mem);
     free(j_old);
     free(srcbuf);
     free(readbuf);

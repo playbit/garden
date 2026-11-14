@@ -1,13 +1,14 @@
 # The store, version 3: objects as hash trees
 
-Status: plan. Steps 1 and 2 of section 9 are built: the core,
-`lib/ostore.c`, with its model test, and `sv` on it, `sv/store.c`
-embedding the core; version 2 is gone, and
-[docs/store.md](store.md) is version 3's contract. Section 10 lists
-the decisions and says which are Rasmus's, taken on 2026-11-12, and
-which are this plan's own, which a step that finds a reason changes
-here, in its pull request; section 11 says what step 2 changed of the
-mechanism and why.
+Status: plan. Steps 1 and 2 of section 9 and the step after them are
+built: the core, `lib/ostore.c`, with its model test; `sv` on it,
+`sv/store.c` embedding the core; and the first limits lifted, the table
+of objects a tree. Version 2 is gone, and [docs/store.md](store.md) is
+version 3's contract. Section 10 lists the decisions and says which are
+Rasmus's and which are this plan's own, which a step that finds a
+reason changes here, in its pull request; section 11 says what step 2
+changed of the mechanism and why; section 12 is a debt the limits' step
+took on, and the way out of it.
 
 This file is a plan, in the tree while version 3 is being built: each
 step lifts what it ships into the permanent documents, and the last
@@ -104,10 +105,11 @@ whose first is a multiple of 512: what a block written whole takes.
 P is the device's size in pages, in the superblock; F and L follow
 from it. `sv` uses the whole device it is given, in whole extents, and
 refuses a superblock whose size is not the device's: growing a store
-is a step of its own. A device is 256 MiB to 16 GiB for now: the
-smallest so that the reserve (section 5) holds the largest flush with
-its second copies in another extent, the largest because the bitmaps
-of section 5 are arrays sized when the core is compiled.
+is a step of its own. A device is 256 MiB to 64 GiB for now: the
+smallest so that the reserve (section 5) leaves most of it to cells,
+the largest because the bitmaps of section 5 are arrays sized when the
+core is compiled, which costs memory whatever the device is (section
+12).
 
 The superblock, 4,096 bytes: the magic `GRDNSTOR`; version 3; the
 generation and the identity, as version 2's; P; the root of object 0
@@ -252,14 +254,23 @@ read of it: 20 KiB of hashing, or 28 KiB for a dense node above level
   chosen to fill one bucket. A full bucket refuses the create with a
   message: at half load that is eight standard deviations out.
 - Free records are a list through the records, its head in record 0.
-- **Objects 0 and 1 are held in RAM whole**, at most 1,024 records
-  (64 pages) and 64 buckets for now; linear hashing splits a bucket
-  once the index is a quarter full, so that a bucket not yet split,
-  which takes twice the average, is at most half full: 33 buckets for
-  1,022 objects (step 2 found a bucket full at 919 objects when the
-  split came at half the average). At these limits each
-  one's level 1 node is one sparse page, so a flush needs no run longer
-  than a page and cannot fail for the free space's fragmentation.
+- **Objects 0 and 1 are held in RAM whole**, at most 16,384 records
+  (1,024 pages) and 517 buckets for now (section 12); linear hashing
+  splits a bucket once the index is a quarter full, so that a bucket
+  not yet split, which takes twice the average, is at most half full:
+  516 buckets for 16,382 objects (step 2 found a bucket full at 919
+  objects when the split came at half the average).
+- **Their trees keep every node sparse** (decision 17): of a level 1
+  node only children 0 to 72 are used, and of a node above only
+  children 0 to 63, so that every node of theirs is one page of form 5
+  or 6, at any size. A flush therefore needs no run of free pages
+  longer than one and cannot fail for the free space's fragmentation,
+  and it writes a page a level above a changed page where a dense node
+  is six or seven: 24 KiB for one object's commit at 2,000 objects,
+  where dense nodes are 56. Table page q is child q mod 73 of level 1
+  node q / 73, and so on up; a tree is of one level up to 1,168
+  records, two up to 74,752, three up to 4.78 million, four up to 306
+  million. docs/store.md has the rule.
 
 A record:
 
@@ -300,10 +311,17 @@ One bit a page, 1 for in use, and no count on the drive (decision 4).
   today (`extent_pending`, sv/store.c). Two more bitmaps in RAM say
   which: those released for the next flush, and those released before
   the flush in flight began, 1 MiB together for 16 GiB.
-- **A reserve** of one sixty-fourth of the device (decision 7), 1,024
-  pages at the smallest: more than the largest flush, 260 pages, and
-  an extent. A cell's transaction that would go into it is refused
-  with `SYS_E_FULL`; a delete and `sv`'s own flush may use it.
+- **A reserve** of one sixty-fourth of the device (decision 7), and at
+  least the largest flush, an extent and a page (decision 18): 3,649
+  pages, 14 MiB, which is the larger of the two on a device under
+  912 MiB. The largest flush is every page of objects 0 and 1 and
+  every node of theirs, each twice, 3,136 pages. A cell's operation
+  that changes a record, a create, a clone, a grow or a transaction's
+  begin, is refused with `SYS_E_FULL` while less than the reserve is
+  free; a delete and `sv`'s own flush may use it. A flush has no way to
+  refuse, since what it writes was changed in memory already: every
+  operation it writes for began with the reserve free, so it finds its
+  pages, and their second copies in another extent.
 - **Room is taken when a transaction begins**, for the blocks it may
   write: each block's pages and its node's first copy in their run,
   checked as a count, and four pairs of seven-page ranges for the two
@@ -448,6 +466,7 @@ Nothing is released, so a step may change the format again.
 | 0 | measure a block read as scattered reads, and a flush by its steps | done (docs/measurements/store-plan-reads-and-flush.md) |
 | 1 | the core and its model test on the Mac, run by every `make`; `sv` unchanged | done (rsms/garden#139) |
 | 2 | `sv` on version 3 at what version 2 does; version 2 and its tests removed; docs/store.md version 3's contract | done (docs/measurements/store-v3.md) |
+| | the limits step 2 kept, lifted: objects 0 and 1 trees, 16,382 objects for 1,022, a device of 64 GiB for 16 | done (docs/measurements/store-limits.md) |
 | 3 | delete, the owner, a move, in `cell/sys.h`, with the names layer of docs/lang.md 3 | not started |
 | 4 | the key-value library gives pages back | not started |
 
@@ -462,8 +481,17 @@ Nothing is released, so a step may change the format again.
   keeps data runs on it. Its measurements entry,
   docs/measurements/store-v3.md, has a commit of one page into an
   object of one page, a full block and 1 GiB, and as many small
-  objects as the core's limit holds, 1,017 beside a cell's heap and
+  objects as the core's limit held then, 1,017 beside a cell's heap and
   store, created, committed and opened again, by `tests/objbench`.
+
+- **The limits' step** is high blast radius too: it changes the
+  contract where it says what objects 0 and 1 are. It adds no form and
+  keeps the version: a store written before it is a store after it.
+  Its model test grows the table and the index through the counts at
+  which each gains a level, with the cuts and the breaks of the other
+  phases, loses a node of theirs in both copies, fills a device to its
+  reserve, and runs a seed on a device of 32 GiB and a format of
+  64 GiB.
 
 With docs/project.md item 10 and not before: holding what a pinned
 reader alone reaches, dropping a closed object's local copy, and
@@ -472,7 +500,8 @@ fetching by hash.
 ## 10) Decisions
 
 What else was considered is in parentheses. Decisions 1 to 10 are
-Rasmus's, taken on 2026-11-12; 11 to 16 are this plan's.
+Rasmus's, taken on 2026-11-12; 11 to 16 are this plan's; 17 to 21 are
+Rasmus's, taken on 2026-11-13 for the step that lifted the limits.
 
 1. **`sv`'s store ends at objects; names live above it in tables.**
    The merge between machines exists only in the tree store in cells
@@ -541,6 +570,34 @@ Rasmus's, taken on 2026-11-12; 11 to 16 are this plan's.
     copies were each broken in a different entry, which the check gives
     up.)
 
+17. **Objects 0 and 1 keep every node one sparse page, by where
+    their pages lie.** No new form, a flush that needs single pages
+    only, and half the bytes a flush or fewer. (Dense nodes as any
+    object's, with a seventh form for a level 1 node of two places a
+    child: their pages at their natural offsets, and a flush that
+    needs runs of six and seven pages at two places, which a count of
+    free pages does not promise.)
+18. **The reserve is at least the largest flush and an extent.** One
+    constant and one compare an operation. (Counting what the next
+    flush owes, page by page as records change, and refusing an
+    operation it could not cover: 4 MiB held back on the smallest
+    device where this holds 14, for a count kept at every change.)
+19. **Objects 0 and 1 stay in RAM whole.** The pools of section 7 wait
+    for a store that needs more objects than the core holds: they save
+    nothing below that, and bring a record page that fails in the
+    middle of a run, a flush forced when a burst outruns the pool, and
+    a pointer to a record that dies with its page.
+20. **The version stays 3.** The trees of objects 0 and 1 at one node
+    are what version 3 had, so every store written before is read as
+    it is; an `sv` from before refuses one grown past its 1,022
+    objects as one whose superblock does not verify.
+21. **A device of at most 64 GiB and at most 16,382 objects, the
+    tables static.** Constants, and a debt: section 12. (1 TiB and
+    131,070 objects, chosen first, on the designer's word that a
+    static table costs nothing until touched. It does: `sv` counts its
+    static data as promised memory, and those limits took 228 MiB from
+    the cells of a machine of 2 GiB.)
+
 Open: several cells writing one shared namespace, where the key-value
 store allows one writer a table (docs/kv.md decision 8), which is the
 names layer's; when a closed object's local copy may go and how `sv`
@@ -580,7 +637,7 @@ What building `sv` on the core found, against sections 2 to 7:
 - **The RAM snapshot reads each block for its node** before writing
   it, since a write is against the node as read; version 2 wrote it
   whole with no manifest.
-- **The index splits at a quarter load**, up to 64 buckets: split at
+- **The index splits at a quarter load**: split at
   half, a bucket not yet split held twice the average and filled at
   919 objects in `tests/objbench`, against the eight standard
   deviations section 4 asks for.
@@ -590,10 +647,83 @@ What building `sv` on the core found, against sections 2 to 7:
   byte loop, a commit of whole blocks 10 to 15% slower than version 2's
   and a block's load from the drive slower too, where it is four times
   faster now (docs/measurements/store-v3.md).
-- **`sv` uses the first 16 GiB of a device**, the most the core's
-  bitmap holds, and the `Makefile` and `garden` make 16 GiB images,
-  where version 2 took 16 GiB and an extent of metadata.
+- **`sv` uses of a device what the core's bitmap holds**, its first
+  16 GiB then and its first 64 GiB since the limits' step, and the
+  `Makefile` and `garden` make 16 GiB images, where version 2 took
+  16 GiB and an extent of metadata.
 - **Not built**: a small unit's level 1 node in its sparse form
   (section 7); every unit's node is 20 KiB in `sv`'s memory, as the
-  manifest was 18. Reading the pages of objects 0 and 1 at open is a
-  read a page, about 80 reads with every record in use, 11 ms.
+  manifest was 18. Reading the pages of objects 0 and 1 at open was a
+  read a page then; it is a read a run of consecutive places since the
+  limits' step, which leaves 563 reads and 77 ms with every record in
+  use (docs/measurements/store-limits.md).
+
+## 12) Debt: memory paid for the limits, not for the store
+
+Taken on knowingly on 2026-11-13 (decision 21), so that the step that
+lifted the limits could be constants. It is to be paid back before
+Garden runs on a drive of more than 64 GiB or holds more than 16,382
+objects, and it is cheaper paid sooner: every Garden pays it now.
+
+**What is owed.** The core's tables are static arrays sized for the
+largest device and the most records (lib/ostore.h), and `sv` counts
+its static data as memory promised to it, touched or not
+(sv/room.c, `room_own`). So the limits cost memory that cells cannot
+have, whatever the store is:
+
+| | per unit of the limit | at 64 GiB and 16,384 records | what a store of 16 GiB with a few objects uses |
+|---|---|---|---|
+| the device's tables | 129 KiB a GiB | 8.1 MiB | 2.0 MiB |
+| the records' tables | 809 bytes a record | 12.6 MiB | a few pages |
+| buffers that do not grow | | 3.0 MiB | 3.0 MiB |
+| together | | 23.7 MiB, where it was 6.0 | 5 MiB |
+
+`sv`'s static data is 17.7 MiB larger than before the step, and a
+machine of 2 GiB starts 17 cells fewer of 1,781
+(docs/measurements/store-limits.md). At 1 TiB and 131,072 records the
+tables were 234 MiB, which is why the limits are not those. The same
+entry has two more costs of holding it all in tables of the largest
+size: a store of two objects opens in 6.7 ms where it took 4.1, the
+tables being in more places of `sv`'s memory, and a store with every
+record in use opens in 77 ms, every record page read.
+
+Three things make it so. The file systems people run large drives on
+do not do the first and the third: XFS, Btrfs and ZFS keep free extents
+in trees and load what they allocate from, and ext4 keeps the same bit
+a block on the drive and reads a group's bitmap when it allocates
+there.
+
+1. **All of the bitmap in memory, always**, so that an allocation is
+   a scan of memory with no read under `sv`'s lock.
+2. **Four bits a page where one is the map**: the bitmap, two more for
+   the pages released and not yet free (section 5), and the flush's
+   copy of the bitmap's changed pages, in a buffer sized for all of
+   them. The same for the records: a copy for the flush as large as
+   objects 0 and 1.
+3. **Paid for the limit and not for the device**, because the arrays
+   are static.
+
+**What else it costs.** A drive of more than 64 GiB is used up to
+64 GiB, and its superblock says 64 GiB: raising the limit afterwards
+does not give it the rest, since growing a store is not built
+(section 2). A store cannot hold more than 16,382 objects, and nothing
+deletes one until step 3.
+
+**The way out**, none of which changes the format: the bitmap is on the
+drive as pages hashed one by one under a tree, and the records as
+trees of pages.
+
+1. **The tables sized when the store is opened**, from the device and
+   from the records there are, mapped by `sv` then and grown with the
+   records, and counted by sv/room.c as what they are. A limit then
+   costs nothing, the device's can be the format's, and this debt is
+   paid. It is the first to do.
+2. **One bit a page**: the released pages as lists or by the bitmap's
+   page, and the flush's copies bounded, with a flush that outruns
+   them written in parts or under the lock.
+3. **Bitmap pages read when an extent is allocated from**, for drives
+   whose bitmap is too much to hold: 32 MiB a TiB. It needs the free
+   pages an extent counted without the bitmap, which the format does
+   not store.
+4. **Pools of record pages** (section 7, decision 19), for more
+   objects than memory should hold records of.

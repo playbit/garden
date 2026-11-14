@@ -15,7 +15,7 @@
 #define ROUNDS      200
 #define LARGE       512 /* blocks: 1 GiB */
 #define BATCH       SYS_TX_SPACES_MAX
-#define OBJECTS_MAX 1024
+#define OBJECTS_MAX 16384
 #define WORDS       (SYS_PAGE_SIZE / 8) /* a page's */
 
 struct record {

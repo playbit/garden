@@ -52,6 +52,10 @@ int   memcmp(const void* a, const void* b, size_t n);
 #define HOLDS_ALL  1 /* what the object had there, all of it; or a node could not be read */
 #define HOLDS_SOME 2 /* its own pointer at the position, in *x */
 
+/* What a page of the bitmap has bits for among the released (s->released). */
+#define REL_NEXT  1 /* in next: free at the end of the next flush to begin */
+#define REL_PRIOR 2 /* in prior: free at the end of the flush in flight */
+
 struct super { /* a superblock, 4,096 bytes */
     uint64_t          magic;
     uint64_t          version;
@@ -83,13 +87,20 @@ _Static_assert(OSTORE_UPPER_SPARSE_MAX * 64 == PAGE, "64 of 64");
 _Static_assert(DENSE_HASH + BLOCK * 8 == 5 * PAGE, "a dense level-1 node is 5 pages");
 _Static_assert(
     DENSE_HASH + BLOCK * 24 == OSTORE_NODE_PAGES * PAGE, "a dense node above level 1 is 7 pages");
-_Static_assert(OSTORE_TABLE_PAGES <= OSTORE_SPARSE2_MAX, "object 0's node is one page");
-_Static_assert(OSTORE_BUCKETS_MAX <= OSTORE_SPARSE2_MAX, "object 1's node is one page");
 _Static_assert(
-    OSTORE_DEVICE_MIN / 64 > OSTORE_FLUSH_PAGES_MAX + BLOCK,
-    "after a flush's pages the reserve still spans two extents");
-_Static_assert(OSTORE_ITEMS_MAX >= OSTORE_BITMAP_MAX + 2 + 1, "128 bitmap pages, 2, 1");
-_Static_assert(2 * OSTORE_ITEMS_MAX <= BLOCK, "the free-space area's front copy fits s->run");
+    OSTORE_OWN_FAN1 == OSTORE_SPARSE2_MAX && OSTORE_OWN_FAN == OSTORE_UPPER_SPARSE_MAX,
+    "a node of object 0 or 1 is one sparse page");
+_Static_assert(
+    OSTORE_OWN_UP(OSTORE_OWN_UP(OSTORE_OWN_L1(OSTORE_TABLE_PAGES))) == 1
+        && OSTORE_BUCKETS_MAX <= OSTORE_TABLE_PAGES,
+    "objects 0 and 1 are of three levels at the most, and object 1 fits object 0's tables");
+_Static_assert(
+    OSTORE_DEVICE_MIN > 2 * (OSTORE_FLUSH_PAGES_MAX + BLOCK),
+    "the smallest device holds the reserve and as much again");
+_Static_assert(
+    OSTORE_ITEMS_MAX >= OSTORE_BITMAP_MAX + (OSTORE_BITMAP_MAX + FANOUT - 1) / FANOUT + 1
+        && OSTORE_BITMAP_MAX <= FANOUT * FANOUT,
+    "the bitmap's pages, a level of hash pages above them and one above those");
 _Static_assert(OSTORE_PREFETCH >= 5, "a level-1 node, dense, fits the window of its read");
 _Static_assert(
     OSTORE_BUCKETS_MAX* OSTORE_BUCKET_SLOTS >= 4 * OSTORE_RECORDS_MAX,
@@ -289,7 +300,13 @@ static int layout(struct ostore* s, uint64_t pages) {
     s->area_first = 2 + 2 * (uint64_t)first;
     s->end_area = pages - 2 - 2 * (uint64_t)first;
     s->area_end = s->end_area;
+    /* What a cell's operation leaves free: a sixty-fourth, and at least the
+     * largest flush and an extent, so that a flush after any of them finds
+     * its pages, and their second copies in another extent. */
     s->reserve = pages / 64;
+    if (s->reserve < OSTORE_FLUSH_PAGES_MAX + BLOCK + 1) {
+        s->reserve = OSTORE_FLUSH_PAGES_MAX + BLOCK + 1;
+    }
     return 1;
 }
 
@@ -354,6 +371,7 @@ static void release(struct ostore* s, uint64_t page, uint64_t n, int prior) {
             "store: a place released twice or never taken");
         bit_set(prior ? s->prior : s->next, p);
         s->bitmap_dirty[p / OSTORE_BITMAP_BITS] = 1;
+        s->released[p / OSTORE_BITMAP_BITS] |= prior ? REL_PRIOR : REL_NEXT;
     }
     if (prior) {
         s->prior_pages += n;
@@ -590,12 +608,17 @@ static int ptr_ok(
         && p / BLOCK != q / BLOCK;
 }
 
-/* The context of a node's children by its level and form. */
-static uint32_t child_ctx(uint32_t level, uint32_t form) {
+/* The context of a node's children by its level and form, and by whether
+ * it is a node of object 0 or 1 (own), whose level-1 nodes have two places
+ * a child. */
+static uint32_t child_ctx(uint32_t level, uint32_t form, int own) {
     if (level == 1) {
         return two_places(form) ? CTX_PAGE2 : CTX_PAGE1;
     }
-    return level == 2 ? CTX_L1 : CTX_UPPER;
+    if (level == 2) {
+        return own ? CTX_TABLE : CTX_L1;
+    }
+    return CTX_UPPER;
 }
 
 /* A node's hash: of its 512 children's hashes in order, gathered into
@@ -614,9 +637,10 @@ static int sparse_decode(
     const uint8_t*       b,
     uint32_t             form,
     uint32_t             level,
+    int                  own,
     struct ostore_node*  n) {
     uint32_t es = entry_size(form);
-    uint32_t ctx = child_ctx(level, form);
+    uint32_t ctx = child_ctx(level, form, own);
     uint32_t k = 0;
     int64_t  last = -1;
     for (; k < PAGE / es; k++) {
@@ -653,14 +677,15 @@ static int node_decode(
     const uint8_t*       b,
     uint32_t             form,
     uint32_t             level,
+    int                  own,
     struct ostore_node*  n) {
     for (uint32_t i = 0; i < BLOCK; i++) {
         set_zero(s, &n->child[i], level - 1);
     }
     if (sparse(form)) {
-        return sparse_decode(s, b, form, level, n);
+        return sparse_decode(s, b, form, level, own, n);
     }
-    uint32_t ctx = child_ctx(level, form);
+    uint32_t ctx = child_ctx(level, form, own);
     for (uint32_t i = 0; i < BLOCK; i++) {
         struct ostore_ptr* c = &n->child[i];
         memcpy(c->hash, b + (uint64_t)i * HASH, HASH);
@@ -678,8 +703,8 @@ static int node_decode(
 
 /* n encoded into out, sparse when its children that are not zero fit a
  * page, else dense: at level 1 with one place a child, or two for object
- * 0's or 1's (table), which is always sparse; above level 1 with two
- * places and a check a child. Its form. */
+ * 0's or 1's (table); above level 1 with two places and a check a child.
+ * A node of object 0 or 1 is always sparse. Its form. */
 static uint32_t node_encode(
     const struct ostore* s, const struct ostore_node* n, uint32_t level, int table, uint8_t* out) {
     uint32_t form =
@@ -692,7 +717,7 @@ static uint32_t node_encode(
         count += !zero_at(s, &n->child[i], level - 1);
     }
     if (count > max) {
-        need(s, !table || level > 1, "store: object 0's or 1's node not one page");
+        need(s, !table, "store: a node of object 0 or 1 not one page");
         form = level > 1 ? OSTORE_FORM_UPPER_DENSE : OSTORE_FORM_DENSE1;
     } else {
         memset(out, 0, PAGE);
@@ -754,16 +779,18 @@ static uint64_t node_sums(
 }
 
 /* A copy of the node x names, its bytes b: 1, with it in n, when they
- * decode as x's form and give x's check and x's hash. */
+ * decode as x's form and give x's check and x's hash. own for a node of
+ * object 0 or 1. */
 static int copy_ok(
     struct ostore*           s,
     const uint8_t*           b,
     const struct ostore_ptr* x,
     uint32_t                 level,
+    int                      own,
     struct ostore_node*      n) {
     uint32_t form = form_of(x->place[0]);
     uint8_t  h[HASH];
-    return node_decode(s, b, form, level, n) && node_sums(s, b, form, n, h) == x->check
+    return node_decode(s, b, form, level, own, n) && node_sums(s, b, form, n, h) == x->check
         && hash_eq(h, x->hash);
 }
 
@@ -795,13 +822,14 @@ static int node_read_from(
     struct ostore*           s,
     const struct ostore_ptr* x,
     uint32_t                 level,
+    int                      own,
     struct ostore_node*      n,
     uint32_t                 from) {
     node_need(s, x);
     uint32_t len = form_pages(form_of(x->place[0]));
     for (uint32_t c = from; c < 2; c++) {
         dev_read(s, pg(x->place[c]), s->nbuf[0], len);
-        if (copy_ok(s, s->nbuf[0], x, level, n)) {
+        if (copy_ok(s, s->nbuf[0], x, level, own, n)) {
             return 1;
         }
         node_failed(s, x, c);
@@ -813,7 +841,7 @@ static int node_read_from(
  * fails; 0 when both fail and the node is lost. */
 static int node_read(
     struct ostore* s, const struct ostore_ptr* x, uint32_t level, struct ostore_node* n) {
-    return node_read_from(s, x, level, n, 0);
+    return node_read_from(s, x, level, 0, n, 0);
 }
 
 /* A node of level level written now: no write when it is zeros, else two
@@ -871,6 +899,59 @@ static void sort_places(struct ostore_sort* a, uint32_t n) {
     }
 }
 
+/* ---- Objects 0 and 1 in memory ---------------------------------------- */
+
+/* Object 0's pages, or object 1's (w). */
+static uint8_t (*own_pages(struct ostore* s, int w)) [PAGE] {
+    return w ? s->index.page : s->table.page;
+}
+
+/* The children a node of level l of object 0 or 1 has: only so many of
+ * its 512 are used, so that it is one sparse page (lib/ostore.h). */
+static uint32_t own_fan(uint32_t l) {
+    return l == 1 ? OSTORE_OWN_FAN1 : OSTORE_OWN_FAN;
+}
+
+/* The nodes at level l of object 0 or 1 at pages pages; at level 0 its
+ * pages. */
+static uint64_t own_count(uint64_t pages, uint32_t l) {
+    uint64_t n = pages;
+    for (uint32_t k = 1; k <= l; k++) {
+        n = (n + own_fan(k) - 1) / own_fan(k);
+    }
+    return n;
+}
+
+/* Its height: the lowest level that is one node. */
+static uint32_t own_height_for(uint64_t pages) {
+    uint32_t h = 1;
+    while (h < OSTORE_LEVELS && own_count(pages, h) > 1) {
+        h++;
+    }
+    return h;
+}
+
+/* Object 0 or 1 grown by a page, to pages pages: the page zeros, its
+ * pointer the zero one, and the same for each node it is the first child
+ * of, which is new with it. */
+static void own_grow(struct ostore* s, int w, uint64_t pages) {
+    struct ostore_own* o = &s->own[w];
+    need(
+        s,
+        pages >= 1 && pages <= (w ? OSTORE_BUCKETS_MAX : OSTORE_TABLE_PAGES),
+        "store: object 0 or 1 grown past its pages");
+    uint64_t i = pages - 1;
+    memset(own_pages(s, w)[i], 0, PAGE);
+    o->dirty[i] = 0;
+    for (uint32_t l = 0; l < OSTORE_LEVELS; l++) {
+        set_zero(s, &o->ptr[l][i], l);
+        if (l + 1 == OSTORE_LEVELS || i % own_fan(l + 1) != 0) {
+            break;
+        }
+        i /= own_fan(l + 1);
+    }
+}
+
 /* ---- Records and the index -------------------------------------------- */
 
 const struct ostore_record* ostore_record(const struct ostore* s, uint64_t rec) {
@@ -881,7 +962,7 @@ const struct ostore_record* ostore_record(const struct ostore* s, uint64_t rec) 
 }
 
 static void rec_dirty(struct ostore* s, uint64_t rec) {
-    s->table_dirty[rec / 16] = 1;
+    s->own[0].dirty[rec / 16] = 1;
     s->changed = 1;
 }
 
@@ -933,11 +1014,14 @@ int64_t ostore_find(const struct ostore* s, const uint64_t id[2]) {
 }
 
 int ostore_room(const struct ostore* s, const uint64_t* ids, uint32_t n) {
-    if (n > OSTORE_RECORDS_MAX - s->table.head.count) {
+    if (n == 0) {
+        return 1; /* nothing made, no record changed: the reserve is no matter */
+    }
+    if (n > OSTORE_RECORDS_MAX - s->table.head.count || s->free_pages < s->reserve) {
         return 0;
     }
     uint64_t buckets = s->table.rec[1].size;
-    for (uint32_t i = 0; i < n; i++) { /* Bound: n <= OSTORE_RECORDS_MAX, two in sv */
+    for (uint32_t i = 0; i < n; i++) { /* Bound: n squared, n two in sv */
         uint64_t b = bucket_of(id_hash(s, ids + 2 * i), buckets);
         uint64_t k = s->index.bucket[b].count;
         for (uint32_t j = 0; j < n; j++) {
@@ -967,7 +1051,7 @@ static void index_split(struct ostore* s) {
     uint64_t              from = n - m;
     struct ostore_bucket* a = &s->index.bucket[from];
     struct ostore_bucket* b = &s->index.bucket[n];
-    need(s, b->count == 0, "store: a new bucket not empty");
+    own_grow(s, 1, n + 1);
     uint64_t keep = 0;
     for (uint64_t k = 0; k < a->count && k < OSTORE_BUCKET_SLOTS; k++) {
         struct ostore_slot x = a->slot[k];
@@ -980,8 +1064,8 @@ static void index_split(struct ostore* s) {
     memset(&a->slot[keep], 0, (a->count - keep) * sizeof a->slot[0]);
     a->count = keep;
     s->table.rec[1].size = n + 1;
-    s->index_dirty[from] = 1;
-    s->index_dirty[n] = 1;
+    s->own[1].dirty[from] = 1;
+    s->own[1].dirty[n] = 1;
     rec_dirty(s, 1);
 }
 
@@ -995,19 +1079,24 @@ static int64_t record_new(struct ostore* s, const uint64_t id[2]) {
         return OSTORE_E_EXISTS;
     }
     struct ostore_bucket* b = bucket_for(s, id);
-    if (s->table.head.count == OSTORE_RECORDS_MAX || b->count == OSTORE_BUCKET_SLOTS) {
-        return OSTORE_E_FULL;
+    if (s->table.head.count == OSTORE_RECORDS_MAX || b->count == OSTORE_BUCKET_SLOTS
+        || s->free_pages < s->reserve)
+    {
+        return OSTORE_E_FULL; /* the last: the flush that writes the record needs its pages */
     }
     uint64_t rec = s->table.head.count++;
     s->table.head.used++;
-    s->table_size = (s->table.head.count + 15) / 16;
+    if (rec / 16 == s->table_size) { /* the first record of a page */
+        s->table_size++;
+        own_grow(s, 0, s->table_size);
+    }
     struct ostore_record* r = &s->table.rec[rec];
     memset(r, 0, sizeof *r);
     r->id[0] = id[0];
     r->id[1] = id[1];
     b->slot[b->count] = (struct ostore_slot){ { id[0], id[1] }, rec, 0 };
     b->count++;
-    s->index_dirty[b - s->index.bucket] = 1;
+    s->own[1].dirty[b - s->index.bucket] = 1;
     rec_dirty(s, 0);
     rec_dirty(s, rec);
     index_split(s);
@@ -1070,7 +1159,7 @@ int64_t ostore_grow(struct ostore* s, uint64_t rec, uint64_t pages) {
     if (r == NULL || pages == 0) {
         return OSTORE_E_INVALID;
     }
-    if (pages > OSTORE_SIZE_MAX - r->size) {
+    if (pages > OSTORE_SIZE_MAX - r->size || s->free_pages < s->reserve) {
         return OSTORE_E_FULL;
     }
     uint32_t h = (uint32_t)r->height;
@@ -1123,15 +1212,20 @@ static int64_t path_to(
     return 0;
 }
 
-/* A level-1 node's pages into dst, a read a run of consecutive places but
- * for the part of a run that s->pre holds already, the wn pages from place
- * wfirst, each checked against its hash: s->page_state[i] is 1 for each
- * that fails, and their count is returned. */
+/* The first pages pages of a level-1 node into dst, a read a run of
+ * consecutive places but for the part of a run that s->pre holds already,
+ * the wn pages from place wfirst, each checked against its hash:
+ * s->page_state[i] is 1 for each that fails, and their count is returned. */
 static uint32_t pages_gather(
-    struct ostore* s, const struct ostore_node* n, uint8_t* dst, uint64_t wfirst, uint32_t wn) {
+    struct ostore*            s,
+    const struct ostore_node* n,
+    uint32_t                  pages,
+    uint8_t*                  dst,
+    uint64_t                  wfirst,
+    uint32_t                  wn) {
     uint32_t count = 0;
     uint32_t bad = 0;
-    for (uint32_t i = 0; i < BLOCK; i++) {
+    for (uint32_t i = 0; i < pages; i++) {
         const struct ostore_ptr* c = &n->child[i];
         s->page_state[i] = 0;
         if (zero_at(s, c, 0)) {
@@ -1206,18 +1300,18 @@ static int64_t block_nodes(
     if (pre) {
         dev_read(s, at, s->pre, wn);
     }
-    if (!pre || !copy_ok(s, s->pre[0], x, 1, n)) {
+    if (!pre || !copy_ok(s, s->pre[0], x, 1, 0, n)) {
         uint32_t from = 0;
         if (pre) {
             node_failed(s, x, 0);
             from = 1;
         }
         wn = 0; /* the window is no node's: none of its pages is taken */
-        if (!node_read_from(s, x, 1, n, from)) {
+        if (!node_read_from(s, x, 1, 0, n, from)) {
             return OSTORE_E_IO;
         }
     }
-    if (pages_gather(s, n, dst, at, wn) > 0) {
+    if (pages_gather(s, n, BLOCK, dst, at, wn) > 0) {
         for (uint32_t i = 0; i < BLOCK; i++) {
             if (s->page_state[i]) {
                 report(s, OSTORE_R_PAGE, pg(n->child[i].place[0]), "a page fails its hash");
@@ -1941,26 +2035,26 @@ static uint64_t item_page(const struct ostore* s, uint32_t i, uint32_t h, uint32
     return (c == 0 ? 2 : s->end_area) + 2 * (uint64_t)i + h;
 }
 
-/* An item's current version into buf from the copy that hashes right, the
- * front first, taken from front, the front copy of the area as read in
- * one read, when it is given: 1, or 0 when neither does; a copy that
+/* An item's current version: front, its page of the area's front copy as
+ * read with its neighbours, or, when that does not hash right, its page of
+ * the second copy, read into buf. NULL when neither does; a copy that
  * fails is reported. */
-static int item_read(struct ostore* s, uint32_t i, uint8_t* buf, const uint8_t* front) {
-    for (uint32_t c = 0; c < 2; c++) {
-        uint64_t at = item_page(s, i, s->item_home[i], c);
-        uint8_t  h[HASH];
-        if (c == 0 && front != NULL) {
-            memcpy(buf, front + (at - 2) * PAGE, PAGE);
-        } else {
-            dev_read(s, at, buf, 1);
-        }
-        sha256(buf, PAGE, h);
-        if (hash_eq(h, s->item_hash[i])) {
-            return 1;
-        }
-        report(s, OSTORE_R_FREE, at, "a free-space page fails its hash");
+static const uint8_t* item_take(struct ostore* s, uint32_t i, const uint8_t* front, uint8_t* buf) {
+    uint8_t h[HASH];
+    sha256(front, PAGE, h);
+    if (hash_eq(h, s->item_hash[i])) {
+        return front;
     }
-    return 0;
+    report(
+        s, OSTORE_R_FREE, item_page(s, i, s->item_home[i], 0), "a free-space page fails its hash");
+    uint64_t at = item_page(s, i, s->item_home[i], 1);
+    dev_read(s, at, buf, 1);
+    sha256(buf, PAGE, h);
+    if (hash_eq(h, s->item_hash[i])) {
+        return buf;
+    }
+    report(s, OSTORE_R_FREE, at, "a free-space page fails its hash");
+    return NULL;
 }
 
 /* A hash page's entries, j of level k: each child's hash and home, the
@@ -2018,38 +2112,39 @@ static void free_counts(struct ostore* s) {
     }
 }
 
-/* The bitmap from the items read, and what follows from it. */
-static int bitmap_load(struct ostore* s) {
-    for (uint32_t b = 0; b < s->bitmap_pages; b++) {
-        memcpy(&s->live[(uint64_t)b * (PAGE / 8)], s->fl_item[b], PAGE);
+/* The free-space area from the superblock's top entry down, a level at a
+ * time: each item from its current home, each hash page's entries naming
+ * the next level's, the bitmap's pages into the bitmap. The front copy is
+ * read 256 items a read, both homes of each, where an item a read was
+ * 12 ms of an open at 16 GiB. 0 when an item fails in both copies, or is
+ * not what it must be. */
+static int free_load(struct ostore* s, const struct super* sb) {
+    uint32_t top = s->items - 1;
+    memcpy(s->item_hash[top], sb->free_hash, HASH);
+    s->item_home[top] = (uint8_t)sb->free_home;
+    for (uint32_t k = s->free_levels; k-- > 0;) {
+        uint32_t first = s->level_first[k];
+        uint32_t count = s->level_count[k];
+        for (uint32_t j = 0; j < count; j += BLOCK / 2) { /* Bound: a read a turn */
+            uint32_t n = count - j < BLOCK / 2 ? count - j : BLOCK / 2;
+            dev_read(s, 2 + 2 * (uint64_t)(first + j), s->run, 2 * (uint64_t)n);
+            for (uint32_t e = 0; e < n; e++) {
+                uint32_t       i = first + j + e;
+                const uint8_t* page = item_take(s, i, s->run[2 * e + s->item_home[i]], s->hbuf);
+                if (page == NULL || (k > 0 && !entries_load(s, k, j + e, page))) {
+                    return 0;
+                }
+                if (k == 0) {
+                    memcpy(&s->live[(uint64_t)i * (PAGE / 8)], page, PAGE);
+                }
+            }
+        }
     }
     if (!fixed_bits(s, 0)) {
         return 0;
     }
     free_counts(s);
     return 1;
-}
-
-/* The free-space area from the superblock's top entry down: each item
- * from its current home, each hash page's entries naming the next level's.
- * The area's front copy is read first in one read, 262 pages at 16 GiB,
- * where an item a read was 12 ms of an open. 0 when an item fails in both
- * copies, or is not what it must be. */
-static int free_load(struct ostore* s, const struct super* sb) {
-    uint32_t top = s->items - 1;
-    memcpy(s->item_hash[top], sb->free_hash, HASH);
-    s->item_home[top] = (uint8_t)sb->free_home;
-    dev_read(s, 2, s->run, 2 * (uint64_t)s->items);
-    for (uint32_t k = s->free_levels; k-- > 0;) {
-        for (uint32_t j = 0; j < s->level_count[k]; j++) {
-            uint32_t i = s->level_first[k] + j;
-            uint8_t* page = (uint8_t*)s->fl_item[i];
-            if (!item_read(s, i, page, s->run[0]) || (k > 0 && !entries_load(s, k, j, page))) {
-                return 0;
-            }
-        }
-    }
-    return bitmap_load(s);
 }
 
 /* ---- The flush -------------------------------------------------------- */
@@ -2070,63 +2165,89 @@ static uint8_t* flush_page(struct ostore* s) {
     return s->fl_data[s->fl_data_used++];
 }
 
-/* The node and the places of an object 0 or 1 whose pages changed: the
- * node first and the pages after it in one run of first copies, the
- * second copies in another, each page's two in different extents. */
-static void object_place(
-    struct ostore*      s,
-    struct ostore_node* node,
-    uint8_t (*page)[PAGE],
-    const uint32_t*    idx,
-    uint32_t           n,
-    struct ostore_ptr* nw) {
-    uint64_t first[1 + OSTORE_TABLE_PAGES];
-    uint64_t second[1 + OSTORE_TABLE_PAGES];
-    place_pages(s, &s->run_cursor, 1 + n, NULL, first);
-    place_pages(s, &s->copy_cursor, 1 + n, first, second);
-    for (uint32_t k = 0; k < n; k++) {
-        struct ostore_ptr* c = &node->child[idx[k]];
-        uint8_t*           buf = flush_page(s);
-        memcpy(buf, page[idx[k]], PAGE);
-        c->place[0] = mk(OSTORE_FORM_PAGE, first[1 + k]);
-        c->place[1] = mk(OSTORE_FORM_PAGE, second[1 + k]);
-        flush_add(s, first[1 + k], buf);
-        flush_add(s, second[1 + k], buf);
+/* Node i of level l of object 0 or 1 (w) made again from its children's
+ * pointers, of which the level below has below, for the flush's writer:
+ * at two new places, a page each, in different extents; at level 1 with
+ * the n changed pages idx names, their first copies in the run after the
+ * node's, so that the node and its pages are read together, their second
+ * copies in another. A node whose children are all zero is not stored.
+ * What it replaces is released, free at this flush's end. */
+static void own_write(
+    struct ostore*  s,
+    int             w,
+    uint32_t        l,
+    uint64_t        i,
+    uint64_t        below,
+    const uint32_t* idx,
+    uint32_t        n) {
+    struct ostore_own*  o = &s->own[w];
+    struct ostore_node* node = &s->l1;
+    uint64_t            c0 = i * own_fan(l);
+    uint32_t            cn = below - c0 < own_fan(l) ? (uint32_t)(below - c0) : own_fan(l);
+    int                 any = 0;
+    for (uint32_t c = 0; c < cn; c++) {
+        any |= !zero_at(s, &o->ptr[l - 1][c0 + c], l - 1);
     }
-    uint8_t* buf = flush_page(s);
-    uint32_t form = node_encode(s, node, 1, 1, buf);
-    flush_add(s, first[0], buf);
-    flush_add(s, second[0], buf);
-    nw->check = node_sums(s, buf, form, node, nw->hash);
-    nw->place[0] = mk(form, first[0]);
-    nw->place[1] = mk(form, second[0]);
+    struct ostore_ptr nw;
+    set_zero(s, &nw, l);
+    if (any) {
+        uint64_t first[1 + OSTORE_OWN_FAN1];
+        uint64_t second[1 + OSTORE_OWN_FAN1];
+        place_pages(s, &s->run_cursor, 1 + n, NULL, first);
+        place_pages(s, &s->copy_cursor, 1 + n, first, second);
+        for (uint32_t k = 0; k < n; k++) {
+            struct ostore_ptr* c = &o->ptr[0][idx[k]];
+            uint8_t*           buf = flush_page(s);
+            memcpy(buf, own_pages(s, w)[idx[k]], PAGE);
+            c->place[0] = mk(OSTORE_FORM_PAGE, first[1 + k]);
+            c->place[1] = mk(OSTORE_FORM_PAGE, second[1 + k]);
+            flush_add(s, first[1 + k], buf);
+            flush_add(s, second[1 + k], buf);
+        }
+        for (uint32_t c = 0; c < BLOCK; c++) {
+            if (c < cn) {
+                node->child[c] = o->ptr[l - 1][c0 + c];
+            } else {
+                set_zero(s, &node->child[c], l - 1);
+            }
+        }
+        uint8_t* buf = flush_page(s);
+        uint32_t form = node_encode(s, node, l, 1, buf);
+        flush_add(s, first[0], buf);
+        flush_add(s, second[0], buf);
+        nw.check = node_sums(s, buf, form, node, nw.hash);
+        nw.place[0] = mk(form, first[0]);
+        nw.place[1] = mk(form, second[0]);
+    }
+    if (o->ptr[l][i].place[0] != 0) {
+        release_ptr(s, &o->ptr[l][i], 1);
+    }
+    o->ptr[l][i] = nw;
 }
 
-/* Object 0's or 1's changed pages at a flush's begin: copied for the
- * writer to two new places each and their node made again, what they
- * replace released to be free at this flush's end. 1 when its top moved. */
-static int object_flush(
-    struct ostore*      s,
-    struct ostore_node* node,
-    uint8_t (*page)[PAGE],
-    uint8_t*           dirty,
-    uint64_t           pages,
-    struct ostore_ptr* top) {
-    uint32_t idx[OSTORE_TABLE_PAGES];
-    uint32_t n = 0;
-    int      moved = 0;
-    for (uint32_t i = 0; i < pages; i++) {
-        if (!dirty[i]) {
+/* The changed pages of a level-1 node of object 0 or 1, node i, at a
+ * flush's begin: each hashed, and one that is not what the drive has given
+ * the new hash and no place, what it replaces released to be free at this
+ * flush's end. Those to write into idx, their count into *n; 1 when any
+ * changed. */
+static int own_changed(
+    struct ostore* s, int w, uint64_t i, uint64_t pages, uint32_t* idx, uint32_t* n) {
+    struct ostore_own* o = &s->own[w];
+    uint64_t           end = (i + 1) * OSTORE_OWN_FAN1 < pages ? (i + 1) * OSTORE_OWN_FAN1 : pages;
+    int                changed = 0;
+    *n = 0;
+    for (uint64_t q = i * OSTORE_OWN_FAN1; q < end; q++) {
+        if (!o->dirty[q]) {
             continue;
         }
-        dirty[i] = 0;
-        struct ostore_ptr* c = &node->child[i];
+        o->dirty[q] = 0;
+        struct ostore_ptr* c = &o->ptr[0][q];
         uint8_t            h[HASH];
-        sha256(page[i], PAGE, h);
+        sha256(own_pages(s, w)[q], PAGE, h);
         if (hash_eq(h, c->hash)) {
             continue; /* written back as it was */
         }
-        moved = 1;
+        changed = 1;
         if (c->place[0] != 0) {
             release_ptr(s, c, 1);
         }
@@ -2134,24 +2255,49 @@ static int object_flush(
         c->place[0] = 0;
         c->place[1] = 0;
         if (!hash_eq(h, s->zero_hash[0])) {
-            idx[n++] = i;
+            idx[(*n)++] = (uint32_t)q;
         }
     }
-    if (!moved) {
-        return 0;
+    return changed;
+}
+
+/* Object 0's or 1's changed pages at a flush's begin, of its pages pages:
+ * copied for the writer to two new places each, and every node above one
+ * made again, up to the top, whose new pointer goes into *top. A tree that
+ * gained a level since the last flush gets its new top the same way: it
+ * grew by a record or a split, which changed a page under that top. 1
+ * when the top moved. */
+static int own_flush(struct ostore* s, int w, uint64_t pages, struct ostore_ptr* top) {
+    struct ostore_own* o = &s->own[w];
+    uint32_t           h = own_height_for(pages);
+    int                moved = 0;
+    memset(s->own_touch, 0, sizeof s->own_touch);
+    uint64_t n1 = own_count(pages, 1);
+    for (uint64_t i = 0; i < n1; i++) {
+        uint32_t idx[OSTORE_OWN_FAN1];
+        uint32_t n = 0;
+        if (own_changed(s, w, i, pages, idx, &n)) {
+            own_write(s, w, 1, i, pages, idx, n);
+            s->own_touch[2][i / OSTORE_OWN_FAN] = 1;
+            moved = 1;
+        }
     }
-    struct ostore_ptr nw;
-    node_hash(s, node, nw.hash);
-    if (hash_eq(nw.hash, s->zero_hash[1])) {
-        set_zero(s, &nw, 1);
-    } else {
-        object_place(s, node, page, idx, n, &nw);
+    for (uint32_t l = 2; l <= h; l++) {
+        uint64_t nl = own_count(pages, l);
+        for (uint64_t i = 0; i < nl; i++) {
+            if (s->own_touch[l][i]) {
+                own_write(s, w, l, i, own_count(pages, l - 1), NULL, 0);
+                if (l + 1 < OSTORE_LEVELS) {
+                    s->own_touch[l + 1][i / OSTORE_OWN_FAN] = 1;
+                }
+                moved = 1;
+            }
+        }
     }
-    if (top->place[0] != 0) {
-        release_ptr(s, top, 1);
+    if (moved) {
+        *top = o->ptr[h][0];
     }
-    *top = nw;
-    return 1;
+    return moved;
 }
 
 /* A hash page of the free-space area made again when a child of it is
@@ -2227,7 +2373,7 @@ static void super_build(struct ostore* s) {
     sb->identity[1] = s->identity[1];
     sb->pages = s->pages;
     sb->objects = s->table_top;
-    sb->objects_height = 1;
+    sb->objects_height = own_height_for(s->table_size);
     sb->objects_size = s->table_size;
     memcpy(sb->free_hash, w ? s->fl_item_hash[top] : s->item_hash[top], HASH);
     sb->free_home = w ? 1u - s->item_home[top] : s->item_home[top];
@@ -2249,28 +2395,30 @@ uint64_t ostore_flush_begin(struct ostore* s) {
     }
     s->fl_gen = s->generation;
     s->flush_gen = s->generation;
-    uint64_t words = (s->pages + 63) / 64;
-    for (uint64_t w = 0; w < words; w++) {
-        need(s, s->prior[w] == 0, "store: a flush's releases left from the last");
-        s->prior[w] = s->next[w];
-        s->next[w] = 0;
+    /* What was released since the last begin is this flush's to free: by
+     * the bitmap's page, only those that have any. */
+    for (uint32_t b = 0; b < s->bitmap_pages; b++) {
+        need(s, (s->released[b] & REL_PRIOR) == 0, "store: a flush's releases left from the last");
+        if ((s->released[b] & REL_NEXT) == 0) {
+            continue;
+        }
+        s->released[b] = REL_PRIOR;
+        uint64_t w0 = (uint64_t)b * (PAGE / 8);
+        for (uint32_t w = 0; w < PAGE / 8; w++) {
+            s->prior[w0 + w] = s->next[w0 + w];
+            s->next[w0 + w] = 0;
+        }
     }
     s->prior_pages = s->next_pages;
     s->next_pages = 0;
     s->fl_writes = 0;
     s->fl_data_used = 0;
-    if (object_flush(
-            s,
-            &s->index_node,
-            s->index.page,
-            s->index_dirty,
-            s->table.rec[1].size,
-            &s->table.rec[1].top))
-    {
+    struct ostore_record* r1 = &s->table.rec[1];
+    if (own_flush(s, 1, r1->size, &r1->top)) {
+        r1->height = own_height_for(r1->size);
         rec_dirty(s, 1);
     }
-    (void)object_flush(
-        s, &s->table_node, s->table.page, s->table_dirty, s->table_size, &s->table_top);
+    (void)own_flush(s, 0, s->table_size, &s->table_top);
     free_flush(s);
     super_build(s);
     s->changed = 0;
@@ -2302,15 +2450,21 @@ uint64_t ostore_flush_end(struct ostore* s) {
             s->fl_item_written[i] = 0;
         }
     }
-    uint64_t words = (s->pages + 63) / 64;
-    for (uint64_t w = 0; w < words; w++) {
-        uint64_t freed = s->prior[w];
-        if (freed != 0) {
-            uint32_t n = popcount(freed);
-            s->live[w] &= ~freed;
-            s->prior[w] = 0;
-            s->efree[w / (BLOCK / 64)] = (uint16_t)(s->efree[w / (BLOCK / 64)] + n);
-            s->free_pages += n;
+    for (uint32_t b = 0; b < s->bitmap_pages; b++) {
+        if ((s->released[b] & REL_PRIOR) == 0) {
+            continue;
+        }
+        s->released[b] &= (uint8_t)~REL_PRIOR;
+        uint64_t w0 = (uint64_t)b * (PAGE / 8);
+        for (uint64_t w = w0; w < w0 + PAGE / 8; w++) {
+            uint64_t freed = s->prior[w];
+            if (freed != 0) {
+                uint32_t n = popcount(freed);
+                s->live[w] &= ~freed;
+                s->prior[w] = 0;
+                s->efree[w / (BLOCK / 64)] = (uint16_t)(s->efree[w / (BLOCK / 64)] + n);
+                s->free_pages += n;
+            }
         }
     }
     s->prior_pages = 0;
@@ -2346,15 +2500,34 @@ void ostore_stats(const struct ostore* s, struct ostore_stats* out) {
 
 /* ---- Format and open -------------------------------------------------- */
 
-int64_t ostore_format(struct ostore* s, void* dev, uint64_t pages, const uint64_t identity[2]) {
-    memset(s, 0, sizeof *s);
+/* The store's memory for a device of pages pages: everything before the
+ * tables zeros, and of the tables the released bits of every page of the
+ * bitmap the device has, and the changed flags; the rest of them is
+ * written before it is read (lib/ostore.h). 0 when the size is not one
+ * the core takes. */
+static int reset(struct ostore* s, void* dev, uint64_t pages) {
+    memset(s, 0, offsetof(struct ostore, live));
     s->dev = dev;
-    if (!layout(s, pages) || (identity[0] == 0 && identity[1] == 0)) {
-        return OSTORE_E_INVALID;
+    if (!layout(s, pages)) {
+        return 0;
     }
     zero_hashes(s);
+    /* Whole pages of the bitmap, past the device's end in the last: a
+     * flush moves and frees the released a bitmap page at a time. */
+    memset(s->next, 0, (uint64_t)s->bitmap_pages * PAGE);
+    memset(s->prior, 0, (uint64_t)s->bitmap_pages * PAGE);
+    memset(s->own[0].dirty, 0, sizeof s->own[0].dirty);
+    memset(s->own[1].dirty, 0, sizeof s->own[1].dirty);
+    return 1;
+}
+
+int64_t ostore_format(struct ostore* s, void* dev, uint64_t pages, const uint64_t identity[2]) {
+    if (!reset(s, dev, pages) || (identity[0] == 0 && identity[1] == 0)) {
+        return OSTORE_E_INVALID;
+    }
     s->identity[0] = identity[0];
     s->identity[1] = identity[1];
+    memset(s->live, 0, (uint64_t)s->bitmap_pages * PAGE);
     (void)fixed_bits(s, 1);
     free_counts(s);
     for (uint32_t b = 0; b < s->bitmap_pages; b++) {
@@ -2364,19 +2537,17 @@ int64_t ostore_format(struct ostore* s, void* dev, uint64_t pages, const uint64_
         s->item_home[i] = 1; /* so that the first flush writes home 0 */
         memset(s->item_hash[i], 0xff, HASH);
     }
-    for (uint32_t i = 0; i < BLOCK; i++) {
-        set_zero(s, &s->table_node.child[i], 0);
-        set_zero(s, &s->index_node.child[i], 0);
-    }
-    s->table.head.count = 2;
     s->table_size = 1;
+    own_grow(s, 0, 1);
+    own_grow(s, 1, 1);
+    s->table.head.count = 2;
     set_zero(s, &s->table_top, 1);
     struct ostore_record* r1 = &s->table.rec[1];
     r1->flags = OSTORE_REC_USED;
     r1->size = 1;
     r1->height = 1;
     set_zero(s, &r1->top, 1);
-    s->table_dirty[0] = 1;
+    s->own[0].dirty[0] = 1;
     s->changed = 1;
     s->letter = 1; /* so that the first flush writes A */
     s->copy_cursor = s->extents / 2;
@@ -2395,9 +2566,9 @@ static int super_ok(const struct ostore* s, const uint8_t* page, struct super* s
     memcpy(sb, page, sizeof *sb);
     if (sb->magic != SB_MAGIC || sb->version != OSTORE_VERSION || sb->generation == 0
         || (sb->identity[0] == 0 && sb->identity[1] == 0) || sb->pages != s->pages
-        || sb->objects_height != 1 || sb->objects_size == 0 || sb->objects_size > OSTORE_TABLE_PAGES
-        || sb->free_home > 1 || sb->free_pages > s->pages || sb->deleting != 0
-        || !is_zero(sb->zero, sizeof sb->zero))
+        || sb->objects_size == 0 || sb->objects_size > OSTORE_TABLE_PAGES
+        || sb->objects_height != own_height_for(sb->objects_size) || sb->free_home > 1
+        || sb->free_pages > s->pages || sb->deleting != 0 || !is_zero(sb->zero, sizeof sb->zero))
     {
         return 0;
     }
@@ -2457,33 +2628,65 @@ static int rec_page_read(struct ostore* s, const struct ostore_ptr* x, uint8_t* 
     return 0;
 }
 
-/* Object 0 or 1 into memory: its node and its pages, none
- * past its size. */
-static int object_load(
-    struct ostore*           s,
-    const struct ostore_ptr* top,
-    uint64_t                 pages,
-    struct ostore_node*      node,
-    uint8_t (*dst)[PAGE]) {
-    if (!ptr_ok(s, top, 1, CTX_TABLE) || (!zero_at(s, top, 1) && top->place[0] == 0)) {
-        return 0;
-    }
-    if (zero_at(s, top, 1)) {
-        for (uint32_t i = 0; i < BLOCK; i++) {
-            set_zero(s, &node->child[i], 0);
-        }
+/* The pages of a level-1 node of object 0 or 1, its first pages children,
+ * into dst: each from its first place, a run of consecutive places a read,
+ * and one that does not hash right, reported, from its second. 0 when a
+ * page fails at both. */
+static int own_pages_read(
+    struct ostore* s, const struct ostore_node* n, uint32_t pages, uint8_t* dst) {
+    if (pages_gather(s, n, pages, dst, 0, 0) == 0) {
         return 1;
     }
-    if (!node_read(s, top, 1, node)) {
+    for (uint32_t i = 0; i < pages; i++) {
+        if (s->page_state[i] && !rec_page_read(s, &n->child[i], dst + (uint64_t)i * PAGE)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Object 0 or 1 (w) into memory from its top, at pages pages: every node,
+ * top down, and every page. A node is sparse and may have only the
+ * children the tree's shape gives it (lib/ostore.h), and no child known
+ * and not here. 0 when a node or a page fails in both copies or breaks
+ * that. */
+static int own_load(struct ostore* s, int w, const struct ostore_ptr* top, uint64_t pages) {
+    struct ostore_own* o = &s->own[w];
+    uint32_t           h = own_height_for(pages);
+    if (!ptr_ok(s, top, h, h == 1 ? CTX_TABLE : CTX_UPPER)) {
         return 0;
     }
-    for (uint32_t i = 0; i < BLOCK; i++) {
-        if (i >= pages) {
-            if (!zero_at(s, &node->child[i], 0)) {
+    for (uint32_t l = h; l < OSTORE_LEVELS; l++) {
+        set_zero(s, &o->ptr[l][0], l); /* a level it may grow to */
+    }
+    o->ptr[h][0] = *top;
+    for (uint32_t l = h; l >= 1; l--) {
+        uint64_t nl = own_count(pages, l);
+        uint64_t below = own_count(pages, l - 1);
+        for (uint64_t i = 0; i < nl; i++) {
+            const struct ostore_ptr* x = &o->ptr[l][i];
+            struct ostore_node*      n = &s->walk[l];
+            uint64_t                 c0 = i * own_fan(l);
+            uint32_t cn = below - c0 < own_fan(l) ? (uint32_t)(below - c0) : own_fan(l);
+            uint32_t form = l == 1 ? OSTORE_FORM_SPARSE2 : OSTORE_FORM_UPPER_SPARSE;
+            if (zero_at(s, x, l)) {
+                for (uint32_t c = 0; c < BLOCK; c++) {
+                    set_zero(s, &n->child[c], l - 1);
+                }
+            } else if (form_of(x->place[0]) != form || !node_read_from(s, x, l, 1, n, 0)) {
+                return 0; /* known and not here, or dense: no node of theirs is */
+            }
+            for (uint32_t c = cn; c < BLOCK; c++) {
+                if (!zero_at(s, &n->child[c], l - 1)) {
+                    return 0;
+                }
+            }
+            for (uint32_t c = 0; c < cn; c++) {
+                o->ptr[l - 1][c0 + c] = n->child[c];
+            }
+            if (l == 1 && !own_pages_read(s, n, cn, own_pages(s, w)[c0])) {
                 return 0;
             }
-        } else if (!rec_page_read(s, &node->child[i], dst[i])) {
-            return 0;
         }
     }
     return 1;
@@ -2510,10 +2713,10 @@ static int record_ok(const struct ostore* s, uint64_t n, uint64_t generation) {
 /* Every family a ring: each member's relative is another member, the
  * walk from it comes back within OSTORE_FAMILY_MAX, and no record is the
  * relative of two. */
-static int rings_ok(const struct ostore* s) {
-    uint8_t  pred[OSTORE_RECORDS_MAX];
+static int rings_ok(struct ostore* s) {
+    uint8_t* pred = s->mark;
     uint64_t count = s->table.head.count;
-    memset(pred, 0, sizeof pred);
+    memset(pred, 0, count);
     for (uint64_t n = 2; n < count; n++) {
         uint64_t q = s->table.rec[n].relative;
         if (q == 0) {
@@ -2534,8 +2737,8 @@ static int rings_ok(const struct ostore* s) {
 }
 
 /* The table: its head, record 1 the index's, every record before count
- * an object's and every one after it zero. */
-static int records_ok(const struct ostore* s, uint64_t generation) {
+ * an object's and every one after it in the table's last page zero. */
+static int records_ok(struct ostore* s, uint64_t generation) {
     const struct ostore_head*   h = &s->table.head;
     const struct ostore_record* i1 = &s->table.rec[1];
     if (h->free != 0 || h->count < 2 || h->count > OSTORE_RECORDS_MAX
@@ -2545,13 +2748,13 @@ static int records_ok(const struct ostore* s, uint64_t generation) {
         return 0;
     }
     if (i1->id[0] != 0 || i1->id[1] != 0 || i1->flags != OSTORE_REC_USED || i1->size == 0
-        || i1->size > OSTORE_BUCKETS_MAX || i1->height != 1 || i1->generation != 0 || i1->owner != 0
-        || i1->first != 0 || i1->next != 0 || i1->prev != 0 || i1->relative != 0
-        || i1->progress != 0 || !is_zero(i1->zero, sizeof i1->zero))
+        || i1->size > OSTORE_BUCKETS_MAX || i1->height != own_height_for(i1->size)
+        || i1->generation != 0 || i1->owner != 0 || i1->first != 0 || i1->next != 0 || i1->prev != 0
+        || i1->relative != 0 || i1->progress != 0 || !is_zero(i1->zero, sizeof i1->zero))
     {
         return 0;
     }
-    for (uint64_t n = 2; n < OSTORE_RECORDS_MAX; n++) {
+    for (uint64_t n = 2; n < s->table_size * 16; n++) {
         if (n < h->count ? !record_ok(s, n, generation)
                          : !is_zero(&s->table.rec[n], sizeof s->table.rec[n]))
         {
@@ -2563,18 +2766,15 @@ static int records_ok(const struct ostore* s, uint64_t generation) {
 
 /* The index: each bucket's slots packed, each id where linear hashing puts
  * it and naming its record, every record of an object in it once. */
-static int index_ok(const struct ostore* s) {
-    uint8_t  seen[OSTORE_RECORDS_MAX];
+static int index_ok(struct ostore* s) {
+    uint8_t* seen = s->mark;
     uint64_t n = s->table.rec[1].size;
     uint64_t total = 0;
-    memset(seen, 0, sizeof seen);
-    for (uint64_t b = 0; b < OSTORE_BUCKETS_MAX; b++) {
+    memset(seen, 0, s->table.head.count);
+    for (uint64_t b = 0; b < n; b++) {
         const struct ostore_bucket* k = &s->index.bucket[b];
-        if (b >= n || k->count > OSTORE_BUCKET_SLOTS || k->zero[0] || k->zero[1] || k->zero[2]) {
-            if (b < n || !is_zero(k, sizeof *k)) {
-                return 0;
-            }
-            continue;
+        if (k->count > OSTORE_BUCKET_SLOTS || k->zero[0] || k->zero[1] || k->zero[2]) {
+            return 0;
         }
         for (uint64_t j = 0; j < OSTORE_BUCKET_SLOTS; j++) {
             const struct ostore_slot* x = &k->slot[j];
@@ -2598,12 +2798,9 @@ static int index_ok(const struct ostore* s) {
 }
 
 int64_t ostore_open(struct ostore* s, void* dev, uint64_t pages) {
-    memset(s, 0, sizeof *s);
-    s->dev = dev;
-    if (!layout(s, pages)) {
+    if (!reset(s, dev, pages)) {
         return OSTORE_E_INVALID;
     }
-    zero_hashes(s);
     struct super sb;
     int64_t      e = super_pick(s, &sb);
     if (e < 0) {
@@ -2616,13 +2813,11 @@ int64_t ostore_open(struct ostore* s, void* dev, uint64_t pages) {
     }
     s->table_top = sb.objects;
     s->table_size = sb.objects_size;
-    if (!object_load(s, &s->table_top, s->table_size, &s->table_node, s->table.page)
-        || !records_ok(s, sb.generation))
-    {
+    if (!own_load(s, 0, &s->table_top, s->table_size) || !records_ok(s, sb.generation)) {
         return OSTORE_E_CORRUPT;
     }
     const struct ostore_record* r1 = &s->table.rec[1];
-    if (!object_load(s, &r1->top, r1->size, &s->index_node, s->index.page) || !index_ok(s)) {
+    if (!own_load(s, 1, &r1->top, r1->size) || !index_ok(s)) {
         return OSTORE_E_CORRUPT;
     }
     s->generation = sb.generation;
@@ -2694,9 +2889,9 @@ static int holds(struct ostore* s, uint64_t place, const uint8_t hash[HASH], uin
 
 /* Both copies of the node x names, each checked as a read checks it and
  * a failure reported, and the two equal: 1, with a good one in n, or 0
- * when both fail. */
+ * when both fail. own for a node of object 0 or 1. */
 static int verify_node(
-    struct ostore* s, const struct ostore_ptr* x, uint32_t level, struct ostore_node* n) {
+    struct ostore* s, const struct ostore_ptr* x, uint32_t level, int own, struct ostore_node* n) {
     uint32_t form = form_of(x->place[0]);
     uint32_t len = form_pages(form);
     need(
@@ -2705,8 +2900,8 @@ static int verify_node(
         "store: a node verified that is no node");
     dev_read(s, pg(x->place[0]), s->nbuf[0], len);
     dev_read(s, pg(x->place[1]), s->nbuf[1], len);
-    int ok0 = copy_ok(s, s->nbuf[0], x, level, n);
-    int ok1 = copy_ok(s, s->nbuf[1], x, level, &s->alt);
+    int ok0 = copy_ok(s, s->nbuf[0], x, level, own, n);
+    int ok1 = copy_ok(s, s->nbuf[1], x, level, own, &s->alt);
     for (uint32_t c = 0; c < 2; c++) {
         if (!(c == 0 ? ok0 : ok1)) {
             report(
@@ -2763,47 +2958,75 @@ static void verify_fixed(struct ostore* s) {
     }
 }
 
-/* Object 0 or 1: its node's copies and its pages', each against its hash
- * and the page in memory. */
-static void verify_table(
-    struct ostore*           s,
-    uint64_t                 rec,
-    const struct ostore_ptr* top,
-    uint64_t                 pages,
-    uint8_t (*mem)[PAGE]) {
-    if (zero_at(s, top, 1)) {
-        for (uint64_t i = 0; i < pages; i++) {
-            if (!is_zero(mem[i], PAGE)) {
-                report(s, OSTORE_R_CHECK, 0, "records in memory the drive does not have");
-            }
+/* A page of object 0 or 1, q, against memory: its pointer the one memory
+ * holds, its bytes at both places its hash's and the page's in memory. */
+static void verify_own_page(struct ostore* s, int w, uint64_t q) {
+    const struct ostore_ptr* x = &s->own[w].ptr[0][q];
+    const uint8_t*           mem = own_pages(s, w)[q];
+    uint8_t                  h[HASH];
+    if (zero_at(s, x, 0)) {
+        if (!is_zero(mem, PAGE)) {
+            report(s, OSTORE_R_CHECK, 0, "a page of records the drive has as zeros");
         }
         return;
+    }
+    sha256(mem, PAGE, h);
+    if (!hash_eq(h, x->hash)) {
+        report(s, OSTORE_R_CHECK, pg(x->place[0]), "a page of records not the one in memory");
     }
     for (uint32_t c = 0; c < 2; c++) {
-        (void)reach_mark(s, pg(top->place[c]), OSTORE_AT_NODE, rec, 1, c, 0);
+        (void)reach_mark(s, pg(x->place[c]), OSTORE_AT_RECORD, (uint64_t)w, 0, c, q);
+        if (!holds(s, x->place[c], x->hash, 0)) {
+            report(s, OSTORE_R_RECORD, pg(x->place[c]), "a page of the store's records fails");
+        }
     }
-    if (!verify_node(s, top, 1, &s->ver[1])) {
-        return;
+}
+
+/* Object 0 or 1 (w), at pages pages under top: every node's two copies,
+ * each child the pointer memory holds for it and none where the tree's
+ * shape has none, and every page. */
+static void verify_own(struct ostore* s, int w, const struct ostore_ptr* top, uint64_t pages) {
+    const struct ostore_own* o = &s->own[w];
+    uint32_t                 h = own_height_for(pages);
+    if (memcmp(top, &o->ptr[h][0], sizeof *top) != 0) {
+        report(s, OSTORE_R_CHECK, 0, "the top of the records not the one in memory");
     }
-    for (uint32_t i = 0; i < BLOCK; i++) {
-        const struct ostore_ptr* x = &s->ver[1].child[i];
-        uint8_t                  h[HASH];
-        if (zero_at(s, x, 0)) {
-            if (i < pages && !is_zero(mem[i], PAGE)) {
-                report(s, OSTORE_R_CHECK, 0, "a page of records the drive has as zeros");
+    for (uint32_t l = h; l >= 1; l--) {
+        uint64_t nl = own_count(pages, l);
+        uint64_t below = own_count(pages, l - 1);
+        for (uint64_t i = 0; i < nl; i++) {
+            const struct ostore_ptr* x = &o->ptr[l][i];
+            struct ostore_node*      n = &s->ver[l];
+            uint64_t                 c0 = i * own_fan(l);
+            uint32_t cn = below - c0 < own_fan(l) ? (uint32_t)(below - c0) : own_fan(l);
+            if (zero_at(s, x, l)) {
+                for (uint32_t c = 0; c < BLOCK; c++) {
+                    set_zero(s, &n->child[c], l - 1);
+                }
+            } else {
+                for (uint32_t c = 0; c < 2; c++) {
+                    (void)reach_mark(s, pg(x->place[c]), OSTORE_AT_NODE, (uint64_t)w, l, c, i);
+                }
+                if (!verify_node(s, x, l, 1, n)) {
+                    continue;
+                }
             }
-            continue;
-        }
-        sha256(mem[i < pages ? i : 0], PAGE, h);
-        if (i >= pages || !hash_eq(h, x->hash)) {
-            report(s, OSTORE_R_CHECK, pg(x->place[0]), "a page of records not the one in memory");
-        }
-        for (uint32_t c = 0; c < 2; c++) {
-            (void)reach_mark(s, pg(x->place[c]), OSTORE_AT_RECORD, rec, 0, c, i);
-            if (!holds(s, x->place[c], x->hash, 0)) {
-                report(s, OSTORE_R_RECORD, pg(x->place[c]), "a page of the store's records fails");
+            for (uint32_t c = 0; c < BLOCK; c++) {
+                struct ostore_ptr zero;
+                set_zero(s, &zero, l - 1);
+                const struct ostore_ptr* m = c < cn ? &o->ptr[l - 1][c0 + c] : &zero;
+                if (memcmp(&n->child[c], m, sizeof *m) != 0) {
+                    report(
+                        s,
+                        OSTORE_R_CHECK,
+                        pg(x->place[0]),
+                        "a node of the records not as memory has it");
+                }
             }
         }
+    }
+    for (uint64_t q = 0; q < pages; q++) {
+        verify_own_page(s, w, q);
     }
 }
 
@@ -2850,7 +3073,7 @@ static int verify_ptr(
             fresh |= reach_mark(s, pg(x->place[c]) + j, OSTORE_AT_NODE, rec, level, c, pos);
         }
     }
-    return fresh && verify_node(s, x, level, &s->ver[level]);
+    return fresh && verify_node(s, x, level, 0, &s->ver[level]);
 }
 
 /* An object's tree, depth first without recursion: a frame a level. */
@@ -2925,8 +3148,8 @@ uint64_t ostore_verify(struct ostore* s, struct ostore_reach* reach, int pages) 
         report(s, OSTORE_R_CHECK, 0, "the records or the index break a rule");
     }
     verify_fixed(s);
-    verify_table(s, 0, &s->table_top, s->table_size, s->table.page);
-    verify_table(s, 1, &s->table.rec[1].top, s->table.rec[1].size, s->index.page);
+    verify_own(s, 0, &s->table_top, s->table_size);
+    verify_own(s, 1, &s->table.rec[1].top, s->table.rec[1].size);
     for (uint64_t n = 2; n < s->table.head.count; n++) {
         verify_object(s, n, pages);
     }
