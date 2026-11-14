@@ -854,14 +854,15 @@ _Static_assert(SV_LINE_IMAGES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in the 
  * (sv/cell.c, CELL_HUGE_SLOTS; docs/measurements/cell-ram-small-pages.md).
  *
  * SV_CELL_RAM, 1 MiB, in a slot from the eighth on, where the two ends of
- * the RAM are on the host's small pages: 0.55 MiB measured for each of
- * 250 cells that wait, tests/cells' leaves, and 1.2 for a small program in
- * the app language that ran. Of the 0.55: its slot's part of a chunk,
- * 142 KiB; and the rest the kernel's, for the VM, the vCPU, the thread
- * and the stage-2 tables, and the pages of its RAM that it touched, some
- * forty, its image among them. The megabyte stands between the cell that
- * waits and the small program, and SV_CELL_IMAGE of an image, half of it,
- * is in it.
+ * the RAM are on the host's small pages: 0.40 to 0.44 MiB measured for
+ * each of 200 cells that wait, tests/cells' leaves
+ * (docs/measurements/gc-sections.md), and 1.2 for a small program in the
+ * app language that ran, its image linked whole then. Of a cell that
+ * waits: its slot's part of a chunk, 142 KiB; and the rest the kernel's,
+ * for the VM, the vCPU, the thread and the stage-2 tables, and the pages
+ * of its RAM that it touched, its image among them. The megabyte stands
+ * between the cell that waits and the small program, and SV_CELL_IMAGE of
+ * an image, half of it, is in it.
  *
  * SV_CELL_RAM_HUGE, 7 MiB, in the first eight slots, on huge pages
  * throughout, where a touch is a whole 2 MiB: two huge pages for a cell
@@ -967,9 +968,9 @@ static uint64_t descriptors_raise(void) {
  * above); and no more than the limit of slots, nor than the descriptors
  * sv may open (fds, descriptors_raise's). On 2,048 MiB that is about
  * 14,300 slots and a table of 32,768, 256 KiB, on a machine whose room
- * is 3,300 cells that wait, by its size over 0.55 MiB. A run that came
- * past it all the same would have its table grown by the kernel as
- * before, with the wait: slower once, and nothing else.
+ * is 4,100 to 4,500 cells that wait, by its size over 0.40 to 0.44 MiB.
+ * A run that came past it all the same would have its table grown by the
+ * kernel as before, with the wait: slower once, and nothing else.
  *
  * At every startup, a restart's too: an execve keeps the table or makes
  * one that fits the descriptors open across it (kernel/fork.c,

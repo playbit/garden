@@ -85,7 +85,11 @@ COMMON := -std=c11 -ffreestanding -nostdlib -nostdlibinc -fno-builtin -fno-stack
 # multiply-add the compiler did not write, for the same result everywhere.
 CELL_TARGET := --target=aarch64-unknown-none-elf -march=armv8.2-a+fp16+dotprod+rcpc+crypto -ffp-contract=off
 SV_TARGET := --target=aarch64-linux-gnu
-CELL_FLAGS := $(CELL_TARGET) $(COMMON)
+# A function or a variable of a cell's object in a section of its own, so
+# that the link (APP_LD, --gc-sections) drops each one nothing reached from
+# _start refers to: an image holds the part of the runtime it uses, not
+# every object whole (docs/measurements/gc-sections.md).
+CELL_FLAGS := $(CELL_TARGET) $(COMMON) -ffunction-sections -fdata-sections
 SV_FLAGS := $(SV_TARGET) $(COMMON)
 # The Mac tools and tests: the host's compiler and libc, ASan and UBSan on.
 HOST_FLAGS := -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I.
@@ -249,13 +253,13 @@ APP_BINS := $(APPS:%=_build/%.bin)
 # two build one image: the compiler of the app language and the root of the
 # source tree it is given; the C compiler with an app's flags, which is
 # `compile` with CELL_FLAGS; the link up to the objects, the runtime's
-# first and the app's last; the two tools after the link; and where _start
-# must be, the first byte of the image (docs/project.md: entry =
-# CELL_RAM_IPA).
+# first and the app's last, which keeps what _start reaches and drops the
+# rest; the two tools after the link; and where _start must be, the first
+# byte of the image (docs/project.md: entry = CELL_RAM_IPA).
 APP_LANG := _build/lang
 APP_SRC := src
 APP_CC := $(CC) $(CELL_FLAGS)
-APP_LD := $(CC) $(CELL_TARGET) -nostdlib -fuse-ld=lld -T cell/cell.ld
+APP_LD := $(CC) $(CELL_TARGET) -nostdlib -fuse-ld=lld -Wl,--gc-sections -T cell/cell.ld
 APP_OBJS := $(CELL_OBJS)
 APP_NM := $(NM)
 APP_OBJCOPY := $(OBJCOPY)
@@ -337,9 +341,13 @@ $(APP_BINS): _build/%.bin: _build/elf_app/%.elf
 # Every program the compiler's tests compiled (lang/test.sh), linked with the
 # runtime as an app is: C that needs what the runtime lacks, such as the
 # memmove clang calls on its own for a copy it cannot prove apart, fails
-# here and not in the first app to meet it. A target of its own, so that a
-# change of the runtime relinks these, a second or two, without running the
-# tests again. Here, after the variables its prerequisites name.
+# here and not in the first app to meet it. Then the runtime whole, with
+# the first of them and without --gc-sections: lld names nothing missing
+# that only a section it dropped needs, so a part of the runtime no app
+# uses yet fails here and not in the first app to use it. A target of its
+# own, so that a change of the runtime relinks these, a second or two,
+# without running the tests again. Here, after the variables its
+# prerequisites name.
 _build/lang-link.ok: _build/lang.ok $(APP_OBJS) cell/cell.ld
 	@echo "link the programs of lang/test.sh"
 	@while read -r o; do \
@@ -348,6 +356,11 @@ _build/lang-link.ok: _build/lang.ok $(APP_OBJS) cell/cell.ld
 	    exit 1; \
 	  }; \
 	done < _build/lang-test/objects
+	@o="$$(head -n 1 _build/lang-test/objects)"; \
+	$(APP_LD) -Wl,--no-gc-sections $(APP_OBJS) "$$o" -o _build/lang-test/runtime-whole.elf || { \
+	  echo "Makefile: the runtime, linked whole, does not link: lld names what is missing and who needs it" >&2; \
+	  exit 1; \
+	}
 	@touch $@
 
 # The record tools/build-app.sh builds one app with: the variables above as

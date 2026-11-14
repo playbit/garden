@@ -464,8 +464,8 @@ anywhere: no packages, no init system, no shell inside the image.
   more are several trees: the image three times is 369 cells and eight
   times some 960, with 1.3 GiB of the 2,048 MiB still free and nothing
   refused for the memory, a cell that waits in a slot after the eighth
-  being 0.55 MiB of the host's
-  (docs/measurements/cell-ram-small-pages.md). With
+  being 0.40 to 0.44 MiB of the host's
+  (docs/measurements/gc-sections.md). With
   `cells=250 first=3`, the image three times and
   `_build/apps/init.bin` after them, the burst is more ends
   than init's queues hold, and `sv`'s "exits owed to init" line says
@@ -984,7 +984,9 @@ anywhere: no packages, no init system, no shell inside the image.
   compiled with the cell flags; a compiler that fails them builds no app.
   Each of those programs is then linked with the runtime as an app is,
   `_build/lang-link.ok`, a target of its own that a change of the
-  runtime reruns without the tests.
+  runtime reruns without the tests; and the runtime once whole, without
+  `--gc-sections`, since lld names nothing missing that only a section it
+  dropped needs.
   It builds and runs `_build/graphtest` too, the source graph's model
   test (`lang/test/graph_test.c`), its writes and then its merges, under
   ASan and UBSan, and

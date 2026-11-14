@@ -5,6 +5,12 @@
  * 0x7FED0000 is SYS_STACK_BOTTOM, the bottom of the 1 MiB native stack, and
  * 0x100000 is SYS_POOL_MIN, the least the page pool between the end of .bss
  * and the native stack may hold (docs/stacks.md 3).
+ *
+ * The link drops every section nothing reached from _start refers to
+ * (--gc-sections, Makefile: APP_LD). The vectors, the translation tables
+ * and the fault stack are reached through the relocations of cell/start.S,
+ * cell/mmu.S and cell/vectors.S; a section found by no relocation, by
+ * address or by a symbol the linker makes, would need a KEEP here.
  */
 ENTRY(_start)
 SECTIONS {

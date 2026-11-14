@@ -96,9 +96,9 @@
  * run at once is no constant: sv's table of slots grows as cells start, and
  * sv asks the machine's memory at each start whether it holds one more
  * (sv/main.c, "The cells' limit"); this bounds the table's directory.
- * 131,072: a small cell is 0.55 MiB of the host's memory
- * (docs/measurements/cell-ram-small-pages.md), so the index space is
- * 70 GiB of them, more than a host this runs on has; its two
+ * 131,072: a small cell is 0.40 to 0.44 MiB of the host's memory
+ * (docs/measurements/gc-sections.md), so the index space is 51 to
+ * 56 GiB of them, more than a host this runs on has; its two
  * descriptors a cell are a quarter of the kernel's default ceiling for a
  * process, 1,048,576 (fs.nr_open); and the directory, a pointer for every
  * 64 slots, is 16 KiB of sv. Not more, since nothing could use it, and a

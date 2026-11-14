@@ -771,11 +771,11 @@ sequenceDiagram
   | `stage root`, `activate root` | a root into the trial slot; a root made current and the instance restarted |
 
 - **An image is stored in its entry.** A key-value entry holds 1 MiB
-  (docs/kv.md 2); today's largest image is 136,600 bytes. A larger
-  image is refused with an error that names its size. The design for it
-  is the store's own rule, a space named by the entry, and it waits for
-  two things the store lacks: dropping a space, and more than 1,022
-  objects (docs/store.md, "Object 0: the records").
+  (docs/kv.md 2); today's largest image is `tests.wgputest`'s, 600,440
+  bytes. A larger image is refused with an error that names its size.
+  The design for it is the store's own rule, a space named by the
+  entry, and it waits for two things the store lacks: dropping a space,
+  and more than 1,022 objects (docs/store.md, "Object 0: the records").
 - **What runs is what was named.** Init hashes an entry's bytes when it
   fills an image object from them and refuses an entry whose bytes are
   not its key's, whoever wrote the store; a push of the true bytes

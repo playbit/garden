@@ -363,12 +363,16 @@ prints the same lines and measures the same, lang_plan.md A4):
 
 ### Build
 
-- `sv`: `clang --target=aarch64-linux-gnu -ffreestanding -nostdlib -static
-  -fno-stack-protector -fno-builtin -fno-pic -no-pie -O2 -Wall -Wextra -Werror
-  -fuse-ld=lld`.
-- `cell` + app: `clang --target=aarch64-unknown-none-elf -ffreestanding
-  -nostdlib -fno-builtin -fno-stack-protector -mgeneral-regs-only -O2 -Wall
-  -Wextra -Werror -fuse-ld=lld -T cell/cell.ld`, then `llvm-objcopy -O binary`.
+- `sv`: `clang --target=aarch64-linux-gnu -std=c11 -ffreestanding -nostdlib
+  -nostdlibinc -fno-builtin -fno-stack-protector -fno-pic -O2 -Wall -Wextra
+  -Werror`, linked with `-nostdlib -static -fuse-ld=lld -Wl,--no-pie`.
+- `cell` + app: `clang --target=aarch64-unknown-none-elf
+  -march=armv8.2-a+fp16+dotprod+rcpc+crypto -ffp-contract=off -std=c11
+  -ffreestanding -nostdlib -nostdlibinc -fno-builtin -fno-stack-protector
+  -fno-pic -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections`,
+  `cell/`'s objects with `-mgeneral-regs-only` too, linked with `-nostdlib
+  -fuse-ld=lld -Wl,--gc-sections -T cell/cell.ld`, which keeps what
+  `_start` reaches, then `llvm-objcopy -O binary`.
 - The `Makefile` builds everything (AGENTS.md section 4). No cmake, no cargo.
 
 Everything builds on macOS directly with Homebrew LLVM (`clang`, `lld`,

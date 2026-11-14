@@ -245,9 +245,9 @@ static enum start_cause cause_of(enum vm_part part) {
  * and the ring (cell/sys.h), of which a cell that waits has touched a
  * few pages.
  *
- * A cell that waits in such a slot costs the host 0.55 MiB, and one that
- * fills its RAM pays the small pages' faults for these 6 MiB at the most,
- * 45 ms of them, once. */
+ * A cell that waits in such a slot costs the host 0.40 to 0.44 MiB
+ * (docs/measurements/gc-sections.md), and one that fills its RAM pays the
+ * small pages' faults for these 6 MiB at the most, 45 ms of them, once. */
 #define CELL_RAM_SMALL_HEAD (2 * SYS_BLOCK_SIZE)
 #define CELL_RAM_SMALL_TAIL SYS_BLOCK_SIZE
 _Static_assert(
