@@ -241,7 +241,8 @@ fn turn c ref Caps = {
 -- queue, one more for a CLIENT's second end, and a message in each
 -- forwarder's hand and one asked for by each, since a forwarder parked
 -- in recv asks for one at a time (docs/lang.md 4): 192 + 21 + 10 + 17 +
--- 14 = 254, below the table's 256.
+-- 14 = 254, of the 255 slots a table has for capabilities, slot 0 of
+-- its SYS_CAP_SLOTS being never used.
 
 -- Every coroutine that is ready runs before this returns: the forwarders
 -- woken by what the completion queue brought put it into the one channel
