@@ -3,14 +3,17 @@
  * script moves over them and clicks; every pointer message's delay from
  * the record's time to the cell's reading of it is measured, and every
  * click's delay from the record to the frame that shows the rect turned,
- * which the cell presents at once. A key ends a phase. With tests/hello
- * beside it, the same under load.
+ * which the cell presents at once, or after the frame it waits for. A key
+ * ends a phase. With tests/hello beside it, the same under load.
  *   ./run.sh compositor=0 gpu=2 input=tests/inputbench.input _build/apps/compositor.g.bin
  * _build/tests/inputbench.bin _build/apps/gpu.bin */
 #include "cell/cell.h"
 
 #define SAY(s)   cell_write(s, sizeof s - 1)
 #define RECT_MAX 1000
+/* More than a frame's wait holds: an INPUT_WRITE of 64 records makes 192
+ * messages at most. */
+#define HELD_MAX 256
 
 struct stat {
     uint64_t min, max, sum, n;
@@ -18,6 +21,21 @@ struct stat {
 
 static struct scene_msg_info info;
 static uint8_t               on[RECT_MAX];
+
+/* The messages read while the cell waits for a frame, each with when it
+ * was read, handled after the frame in the order they came, so that input
+ * is not lost to a wait. A click can come before the first present's
+ * frame message, which comes at the vblank that shows the frame, after
+ * garden load ended at its composite; and a second click before the frame
+ * that shows the first. A wait is a frame long, unless the display sleeps
+ * (a window minimized or covered), when no frame comes until it wakes
+ * and input still does: then the oldest held message goes when another
+ * comes, as sv drops an old input record, and a line says how many. */
+static struct {
+    union scene_reply r;
+    uint64_t          read_ns;
+} held[HELD_MAX];
+static uint32_t held_first, held_count;
 
 static void put_u64(uint64_t v) {
     char     buf[20];
@@ -117,18 +135,50 @@ static void resized(uint32_t w, uint32_t h) {
     SAY("\n");
 }
 
+/* Until the frame of the present: an INFO is followed at once, anything
+ * else held for the phase's loop. */
 static void wait_frame(uint64_t* shown_ns) {
+    uint64_t dropped = 0;
     for (;;) { /* Bound: the compositor answers every present */
         union scene_reply r;
         uint32_t          kind = cell_scene_event(&r);
         if (kind == SCENE_MSG_FRAME) {
             *shown_ns = r.frame.shown_ns;
+            if (dropped != 0) {
+                SAY("inputbench: dropped the oldest ");
+                put_u64(dropped);
+                SAY(" held messages while it waited for a frame\n");
+            }
             return;
         }
         if (kind == SCENE_MSG_INFO) {
             resized(r.info.w, r.info.h);
+            continue;
         }
+        if (held_count == HELD_MAX) {
+            held_first = (held_first + 1) % HELD_MAX;
+            held_count--;
+            dropped++;
+        }
+        uint32_t at = (held_first + held_count) % HELD_MAX;
+        held[at].r = r;
+        held[at].read_ns = clock_ns();
+        held_count++;
     }
+}
+
+/* The next message and when it was read: a held one first. */
+static uint32_t next_event(union scene_reply* r, uint64_t* read_ns) {
+    if (held_count != 0) {
+        *r = held[held_first].r;
+        *read_ns = held[held_first].read_ns;
+        held_first = (held_first + 1) % HELD_MAX;
+        held_count--;
+        return r->kind;
+    }
+    uint32_t kind = cell_scene_event(r);
+    *read_ns = clock_ns();
+    return kind;
 }
 
 /* count rects shown, then the script's moves and clicks until a key. */
@@ -151,7 +201,8 @@ static void phase(uint32_t count, uint32_t previous) {
     uint32_t    moves = 0;
     for (;;) { /* Bound: the script ends the phase with a key */
         union scene_reply r;
-        uint32_t          kind = cell_scene_event(&r);
+        uint64_t          now;
+        uint32_t          kind = next_event(&r, &now);
         if (kind == SCENE_MSG_KEY) {
             if (r.key.value == 1) {
                 break;
@@ -168,7 +219,6 @@ static void phase(uint32_t count, uint32_t previous) {
             }
             continue;
         }
-        uint64_t now = clock_ns();
         stat_add(&to_message, now > r.pointer.time_ns ? (now - r.pointer.time_ns) / 1000 : 0);
         if (r.pointer.what == SCENE_POINTER_MOVE) {
             moves++;

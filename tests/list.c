@@ -14,10 +14,24 @@
 #define LIST_H  600
 #define PUT_AT  22 /* SCROLLED messages before the cell puts the group itself */
 #define EXIT_AT 25
+/* More than a frame's wait holds: an INPUT_WRITE of 64 wheel steps makes
+ * 64 SCROLLED. */
+#define HELD_MAX 256
 
 static const uint8_t* font;
 static uint32_t       list_w;
 static uint32_t       scrolled;
+
+/* The messages read while the cell waits for a frame, handled after it in
+ * the order they came, so that a SCROLLED is not lost to a wait. Wheel
+ * steps can come before the first present's frame message, which comes
+ * at the vblank that shows the frame, after garden load ended at its
+ * composite; and after the 22nd, while the cell waits for its own put to
+ * be shown. While the display sleeps no frame comes and the wheel still
+ * scrolls: then the oldest held message goes when another comes, as sv
+ * drops an old input record, and a line says how many. */
+static union scene_reply held[HELD_MAX];
+static uint32_t          held_first, held_count;
 
 static void put_u64(uint64_t v) {
     char     buf[20];
@@ -76,12 +90,36 @@ static void present_and_wait(void) {
     if (cell_present() != 0) {
         fail("PRESENT");
     }
+    uint64_t dropped = 0;
     for (;;) { /* Bound: the compositor answers every present */
         union scene_reply r;
         if (cell_scene_event(&r) == SCENE_MSG_FRAME) {
+            if (dropped != 0) {
+                SAY("list: dropped the oldest ");
+                put_u64(dropped);
+                SAY(" held messages while it waited for a frame\n");
+            }
             return;
         }
+        if (held_count == HELD_MAX) {
+            held_first = (held_first + 1) % HELD_MAX;
+            held_count--;
+            dropped++;
+        }
+        held[(held_first + held_count) % HELD_MAX] = r;
+        held_count++;
     }
+}
+
+/* The next message: a held one first. */
+static uint32_t next_event(union scene_reply* r) {
+    if (held_count != 0) {
+        *r = held[held_first];
+        held_first = (held_first + 1) % HELD_MAX;
+        held_count--;
+        return r->kind;
+    }
+    return cell_scene_event(r);
 }
 
 void cell_main(const struct sys_boot_info* boot) {
@@ -125,7 +163,7 @@ void cell_main(const struct sys_boot_info* boot) {
     SAY("list: shown; the wheel scrolls it now\n");
     for (;;) { /* Bound: the script's wheel steps */
         union scene_reply r;
-        uint32_t          kind = cell_scene_event(&r);
+        uint32_t          kind = next_event(&r);
         if (kind == SCENE_MSG_SCROLLED) {
             scrolled++;
             SAY("list: scrolled to ");
