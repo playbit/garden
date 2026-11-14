@@ -117,11 +117,14 @@ is over boots. The entry has the method and the spread.
 | a commit on one Garden to the program's notice on the other | 38.3 ms | 2026-11-13 | [store-v3](store-v3.md) |
 | a commit on each of two linked Gardens to one head on both, their source cells' meets, at the first look; the other's `main` after an import | within 32 ms of the commits; within 73 ms | 2026-11-13 | [g1-source-cell](g1-source-cell.md) |
 | **The display and input** | | | |
-| the composite of 1,000 rects, budget 4 ms | 1.6 to 2.6 ms idle, 1.0 to 1.1 ms busy | 2026-11-07 | [m4-step-8-numbers](m4-step-8-numbers.md) |
+| the compositor's turn for 1,000 rects, drawn with the GPU on the window's surface, budget 4 ms | 175 to 296 µs, 376 at most | 2026-11-14 | [m7-b3-numbers](m7-b3-numbers.md) |
+| the same frame from its tick to Dawn's present, drawn at the tick, and its bytes on the GPU ring | 0.36 to 1.03 ms, 1.5 at most; 48,640 bytes | 2026-11-14 | [m7-b3-numbers](m7-b3-numbers.md) |
+| a client's present to the frame message that says it is shown, on the window's surface at 120 Hz | 8.0 to 9.1 ms | 2026-11-14 | [m7-b3-numbers](m7-b3-numbers.md) |
 | `NODE_PUT`, per node | 1,584 ns idle, 1,078 busy | 2026-11-07 | [m4-step-8-numbers](m4-step-8-numbers.md) |
 | presents on the screen, 120 Hz | 300 of 324 ticks, 119.3 a second | 2026-11-08 | [vzrun-step-3-presents](vzrun-step-3-presents.md) |
-| an input record to the cell's message, 12 rects, mean | 392 µs idle, 149 busy | 2026-11-07 | [m5-step-5-numbers](m5-step-5-numbers.md) |
-| input to screen, a record to the vblank of its frame, mean | 10.9 ms idle, 9.7 busy | 2026-11-07 | [m5-step-5-numbers](m5-step-5-numbers.md) |
+| an input record to the cell's message, 12 rects, mean, beside the compositor on the window's surface | 622 to 744 µs | 2026-11-14 | [m7-b3-numbers](m7-b3-numbers.md) |
+| an input record to the present of the frame that shows it, mean, and with Dawn's present to the glass | 0.87 to 1.06 ms; about 22 ms | 2026-11-14 | [m7-b3-numbers](m7-b3-numbers.md) |
+| the compositor's first present on the window's surface, after its cell's start, Metal having its pipeline | 34 to 45 ms | 2026-11-14 | [m7-b3-numbers](m7-b3-numbers.md) |
 | **The GPU ring** | | | |
 | a round trip, both sides awake | 273 to 278 ns, no exit | 2026-11-10 | [m7-b1-surface-size](m7-b1-surface-size.md) |
 | a client's request and its answer through the `gpu` cell | 131 to 138 µs | 2026-11-10 | [m7-a1-gpu-cell](m7-a1-gpu-cell.md) |
