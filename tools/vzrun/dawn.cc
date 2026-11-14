@@ -166,6 +166,70 @@ DawnProcTable gProcs; // Dawn native's, with the surface's four calls replaced
 // none there, which Dawn refused.
 uint64_t gHanded, gDrawn, gRefused;
 
+// Two numbers of that stream's frames, said with the rest (docs/m7.md 8,
+// acceptance 10). How long after the tick that said its drawable a frame
+// was presented by Dawn: the tick's way to the client, whatever the
+// client waited for before it drew (the compositor draws when something
+// changes, which for a client of its own that draws a frame for each it
+// hears of is that client's turn, and for input is when the input came),
+// its drawing, the frame's way here and Dawn's work on it. So it says
+// whether what a refresh is spent on fits in one, and is a frame's own
+// cost only for a frame drawn at its tick. And how many bytes of the
+// ring the stream's frames were since the frame before, each GPU_WIRE
+// frame with its header: the frame's commands, and with them whatever
+// else the stream sent, a texture's bytes or, before the first frame,
+// what set the device up. Both are of the stream's whole life: a run of
+// several workloads has them in one line. gTickAt is when the last tick
+// that said a drawable was told, and 0 once a frame was presented after
+// it: a frame presented with no such tick before it, as a client's that
+// draws without asking for one, counts its bytes and no time. A frame
+// presented more than a refresh after its tick is counted, gLater, and
+// not timed: its drawable waited that long for something to draw, as on
+// a desktop at rest, or the frame took that long, as the first does
+// while Metal compiles its pipeline. All on the ring's thread.
+struct Stat {
+    uint64_t min, max, sum, n;
+};
+Stat     gToPresent; // ns
+Stat     gFrameBytes;
+uint64_t gToPresentUnder[4]; // frames presented under 1, 2 and 4 ms after their tick, and from 4
+uint64_t gLater;
+uint64_t gTickAt; // ns
+uint64_t gBytes;
+
+uint64_t now_ns() {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                     std::chrono::steady_clock::now().time_since_epoch())
+                                     .count());
+}
+
+void stat_add(Stat* s, uint64_t v) {
+    if (s->n == 0 || v < s->min) {
+        s->min = v;
+    }
+    if (v > s->max) {
+        s->max = v;
+    }
+    s->sum += v;
+    s->n++;
+}
+
+// Dawn presented a frame of the stream that has the surface.
+void frame_presented() {
+    if (gTickAt != 0) {
+        uint64_t took = now_ns() - gTickAt;
+        if (took <= gSaid.period_ns) { // the period is written once, before the ring is served
+            stat_add(&gToPresent, took);
+            gToPresentUnder[took < 1000000 ? 0 : took < 2000000 ? 1 : took < 4000000 ? 2 : 3]++;
+        } else {
+            gLater++;
+        }
+        gTickAt = 0;
+    }
+    stat_add(&gFrameBytes, gBytes);
+    gBytes = 0;
+}
+
 // Says that a drawable may be wanted, whenever that may have become so:
 // the thread that asks the layer looks at garden_gpu_drawable_state.
 void want_drawable() {
@@ -222,8 +286,11 @@ void surface_texture(WGPUSurface surface, WGPUSurfaceTexture* out) {
 WGPUStatus surface_present(WGPUSurface surface) {
     WGPUStatus status = dawn::native::GetProcs().surfacePresent(surface);
     if (surface == gSurface) {
-        if (gCurrent != nullptr && gWanted != nullptr) {
-            garden_drawable_presented(gCurrent);
+        if (gCurrent != nullptr) {
+            frame_presented();
+            if (gWanted != nullptr) {
+                garden_drawable_presented(gCurrent);
+            }
         }
         release(&gCurrent);
         // Asked for at the texture's making already, unless the layer had
@@ -281,6 +348,27 @@ void drop(Stream* s) {
                 (unsigned long long)gDrawn,
                 (unsigned long long)__atomic_load_n(&gHanded, __ATOMIC_SEQ_CST),
                 (unsigned long long)gRefused);
+        if (gFrameBytes.n != 0) {
+            uint64_t ticked = gToPresent.n != 0 ? gToPresent.n : 1;
+            fprintf(stderr,
+                    "vzrun: gpu: the surface: a tick to its frame's present: min %llu, mean %llu, "
+                    "max %llu us over the %llu frames presented within a refresh of it (under 1, "
+                    "2, 4 ms and from 4: %llu, %llu, %llu, %llu), %llu later; a frame's bytes on "
+                    "the ring: min %llu, mean %llu, max %llu over %llu\n",
+                    (unsigned long long)(gToPresent.min / 1000),
+                    (unsigned long long)(gToPresent.sum / ticked / 1000),
+                    (unsigned long long)(gToPresent.max / 1000),
+                    (unsigned long long)gToPresent.n,
+                    (unsigned long long)gToPresentUnder[0],
+                    (unsigned long long)gToPresentUnder[1],
+                    (unsigned long long)gToPresentUnder[2],
+                    (unsigned long long)gToPresentUnder[3],
+                    (unsigned long long)gLater,
+                    (unsigned long long)gFrameBytes.min,
+                    (unsigned long long)(gFrameBytes.sum / gFrameBytes.n),
+                    (unsigned long long)gFrameBytes.max,
+                    (unsigned long long)gFrameBytes.n);
+        }
         gSurfaceOwner = 0;
         gShown(0);
     }
@@ -388,6 +476,7 @@ int garden_gpu_drawable_ready(uint32_t stream) {
     // The frame under way has its drawable, and its texture asked for
     // again is the same one; else the next frame's is the one that waits.
     if (gCurrent != nullptr || next_fits()) {
+        gTickAt = now_ns(); // the tick is told now (gpuring.c, serve_tick)
         return 1;
     }
     // None: the layer is asked again. It may have answered the last ask
@@ -475,6 +564,9 @@ int garden_gpu_open(uint32_t stream,
         }
         gSurfaceOwner = stream;
         gDrawn = gRefused = 0;
+        gToPresent = gFrameBytes = {};
+        memset(gToPresentUnder, 0, sizeof gToPresentUnder);
+        gTickAt = gBytes = gLater = 0;
         __atomic_store_n(&gHanded, 0, __ATOMIC_SEQ_CST); // the stream's own, from here
         (void)garden_gpu_surface_now(surface);
         gShown(1);
@@ -527,6 +619,9 @@ int garden_gpu_wire(uint32_t stream, const void* bytes, uint32_t size) {
     Stream* s = stream_at(stream);
     if (s == nullptr || s->server == nullptr) {
         return GPU_GONE_NO_STREAM;
+    }
+    if (stream == gSurfaceOwner) {
+        gBytes += gpu_frame_bytes(size); // before its commands: a present among them ends a frame
     }
     if (s->server->HandleCommands(static_cast<const volatile char*>(bytes), size) == nullptr) {
         drop(s);

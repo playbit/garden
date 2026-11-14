@@ -58,7 +58,9 @@ int garden_gpu_drawable_state(void);
 // there for the texture it next asks the surface for, else 0
 // (cell/gpu.h, GPU_VSYNC_DRAWABLE). A drawable of another configuration
 // that waited is released here, and with the answer 0 a drawable is said
-// to be wanted.
+// to be wanted. Asked as the tick is told and at no other time: with the
+// answer 1 the time is kept, for how long the stream's frame then takes
+// to its present, which is said when the stream ends.
 int garden_gpu_drawable_ready(uint32_t stream);
 // On the ring's thread: the stream that has the surface, or 0.
 uint32_t garden_gpu_surface_stream(void);

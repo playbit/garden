@@ -932,7 +932,8 @@ anywhere: no packages, no init system, no shell inside the image.
   client's tree into a tile and answers each present with a frame
   message; `_build/apps/compositor.g.bin` in its place is its twin in
   the language, `apps.compositor` (docs/m7.md 9, B0), which prints the
-  same lines and draws the same frames, and on a line with a `gpu` cell
+  same lines, its last with a number more, and draws the same frames,
+  and on a line with a `gpu` cell
   draws them with the GPU (docs/m7.md 7; `src/apps/compositor/gpu.g`):
   `./run.sh compositor=0 gpu=2 frames=11 _build/apps/compositor.g.bin
   _build/tests/rects.bin _build/apps/gpu.bin` has init make the
@@ -970,7 +971,11 @@ anywhere: no packages, no init system, no shell inside the image.
   `tests/hello` as busy cells, prints what an empty frame, 100 and 1,000
   rects, a full-tile image and 50 lines of text cost to composite, how
   long a present takes to be shown, and the time of a put; the
-  compositor's last line has its turns after a vblank. The budget is
+  compositor's last line has its turns after a vblank, and the one in
+  the language how long input took to its frame's present; in a window
+  `vzrun` says at the surface stream's end how long after its tick a
+  frame was presented and how many bytes of the ring it was
+  (docs/m7.md 7). The budget is
   1,000 rects within 4 ms (docs/m4.md 7, acceptance 11; the numbers in
   docs/measurements/m4-step-8-numbers.md). `tests/badring` beside them corrupts
   its ring's header and is dropped, the others untouched. The compositor

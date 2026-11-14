@@ -1,7 +1,10 @@
 -- apps.compositor: the compositor (docs/m4.md 4, docs/m5.md 4, docs/m7.md 7)
 -- in the app language, the twin of apps/compositor.c, which B4 deletes: it
 -- prints what the C one prints and its frames hash the same (docs/m7.md 8,
--- acceptance 6). It holds the Display, the Input and every client's
+-- acceptance 6), but for a number more in its last line, how long input
+-- took to the present of the frame that shows it, and with a window a
+-- line that says when its first frame was presented (docs/m7.md 8,
+-- acceptance 10). It holds the Display, the Input and every client's
 -- Channel and nothing else. Each client's tree is a table indexed by node
 -- id, its children in lists ordered by (order, id). On a PRESENT the
 -- client's ring is read to its head and every record applied, the bad ones
@@ -79,13 +82,29 @@ fn run c ref Caps = {
 -- frame drawn by the GPU (apps.compositor.gpu, docs/m7.md 7).
 --
 -- With a window, s is its surface, and the screen is the clock: while
--- there is a frame to draw, or one presented that is not known to be
--- shown, the compositor asks for the screen's next tick. At the tick
--- the clients whose present the last frame holds hear that it is on
--- screen, and the next frame is drawn and presented if the tick says a
--- drawable is there for it; at one that says none nothing is drawn and
--- the next tick asked for. The Display is held and nothing is presented
--- on it.
+-- a frame is presented that is not known to be shown, or there is one
+-- to draw and no drawable known to be there for it, the compositor asks
+-- for the screen's next tick. At the tick the clients whose present the
+-- last frame holds hear that it is on screen, and the tick says whether
+-- a drawable is there for the next frame, which holds until that frame
+-- is drawn or the surface configured (cell/gpu.h, struct gpu_vsync):
+-- ready. A frame is drawn and presented as soon as there is one to draw
+-- and its drawable is there, at the tick or whenever something changes
+-- after it, so one frame a tick at most: a client that presents when it
+-- hears of its frame is drawn in the refresh it heard in, and input on a
+-- desktop at rest is drawn when it comes, not at the next tick. Of two
+-- such clients the one whose present comes first is drawn alone, and
+-- the other at the next tick: each is then drawn every other refresh,
+-- as both were when frames were drawn only at a tick, and as two are
+-- on the Display's path (docs/m7.md 7). The Display is held and nothing
+-- is presented on it. The first frame says how long after the cell's
+-- start it was presented: a cell's counter starts when sv makes its
+-- vCPU (KVM sets the virtual counter's offset then: Linux,
+-- arch/arm64/kvm/arch_timer.c, kvm_timer_vcpu_init), so ticks () is the
+-- time since. It is drawn at the first tick that says a drawable, with
+-- whatever a client has presented by then, which on a desktop booted
+-- with no client is nothing; in a window that opens covered, that tick
+-- comes at the wake.
 --
 -- The window's size is the desktop's (docs/m7.md 7): when the surface
 -- was fitted to a new one (gpu.fit), the display the compositor lays its
@@ -116,19 +135,22 @@ fn rungpu c ref Caps, g ref wgpu.Gpu, s opt wgpu.Surface = {
     onwindow g;
     if g.window.asleep then print "compositor: the display sleeps\n";
   } else print "compositor: drawing with the GPU, into a texture read back to the Display\n";
+  var ready = false;
   loop {
     if gpu.fit g && window then {
       let was = mode;
       onwindow g;
       dirty = true;
+      ready = false;
       print "compositor: the surface is " g.window.width "x" g.window.height " pixels, " g.window.scale " to a unit, a tick every " g.window.periodns " ns: the display is " mode.w "x" mode.h "\n";
       if mode.w != was.w || mode.h != was.h || mode.period != was.period then retile c;
     };
-    if window && (dirty || inflight) then wgpu.asktick g;
+    if window && (inflight || dirty && !ready) then wgpu.asktick g;
     let slept = g.window.asleep;
     waitgpu c g;
     turn c;
     if window && slept != g.window.asleep then {
+      ready = false;
       if slept then {
         dirty = true;
         print "compositor: the display is awake\n";
@@ -138,8 +160,9 @@ fn rungpu c ref Caps, g ref wgpu.Gpu, s opt wgpu.Surface = {
     if window then {
       if let t = wgpu.ticked g then {
         if inflight then onframe c Shown { u64 composited, u64 (clock ()), mode.period };
-        draw = dirty && t.drawable;
+        ready = t.drawable;
       };
+      draw = dirty && ready && !inflight && !g.window.asleep;
     };
     if draw then {
       let k = composited % BUFFERS;
@@ -149,7 +172,9 @@ fn rungpu c ref Caps, g ref wgpu.Gpu, s opt wgpu.Surface = {
       let t1 = ticks ();
       if !window then { let presented = try displaypresent c.display k; };
       composited = composited + 1;
+      ready = false;
       composite c t0 t1;
+      if window && composited == 1 then print "compositor: frame 1 presented " (us t1) " us after the cell's start\n";
     };
     gpu.said g;
     if seen != 0 && live () == 0 && !stay && (!dirty && !inflight || window && g.window.asleep) then {
@@ -636,6 +661,7 @@ global turnus Stat = Stat { };
 global compositeus Stat = Stat { };
 global hitus Stat = Stat { };
 global inputscreenus Stat = Stat { };
+global inputpresentus Stat = Stat { };
 global treeus Stat = Stat { };
 
 -- Two buffers; the first REPORTED frames are reported one by one, the
@@ -1668,10 +1694,14 @@ fn onframe c ref Caps, f Shown = {
   };
 };
 
--- What follows a present of frame composited: the tree for the inspector,
--- the frame in flight and the clients whose present it holds; t0 to t1
--- is what it took to draw.
+-- What follows a present of frame composited: how long the input it
+-- shows took to it, the tree for the inspector, the frame in flight and
+-- the clients whose present it holds; t0 to t1 is what it took to draw.
 fn composite c ref Caps, t0 int, t1 int = {
+  if inputdirtyns != 0 then {
+    let now = u64 (clock ());
+    add inputpresentus (if now > inputdirtyns then int ((now - inputdirtyns) / 1000) else 0);
+  };
   if let t = c.tree then { if let v = map t then treewrite v (u64 composited); c.tree = Some t; };
   inflight = true;
   frameinputns = inputdirtyns;
@@ -1754,10 +1784,16 @@ fn treewrite v view byte, frame u64 = {
 
 fn cellof h Hit -> u32 = if h.slot >= 0 then clients[h.slot].cell else 0;
 
+-- The run's numbers, in one line. Input to screen ends where the frame
+-- is known to be shown: at the Display's frame event, and on the
+-- window's surface at the tick after the frame's present, which is not
+-- the glass (docs/m7.md 7). Input to its frame's present ends where the
+-- frame left this cell, on either path: from there to the glass is
+-- vzrun's to say.
 fn summary = {
   print "compositor: " composited " frames from " seen " clients, all gone; composites: min " compositeus.min ", mean " (mean compositeus) ", max " compositeus.max " us; turns after a vblank: min " turnus.min ", mean " (mean turnus) ", max " turnus.max " us (under 0.5, 1, 2, 4 ms and from 4: ";
   print turnbins[0] ", " turnbins[1] ", " turnbins[2] ", " turnbins[3] ", " turnbins[4] "); " refusals " refusals, " resourcesheld " resources, " inputrecords " input records, " inputsent " pointer and key messages, " inputlost " lost to full queues; ";
-  print "hit tests: min " hitus.min ", mean " (mean hitus) ", max " hitus.max " us over " hitus.n "; input to screen: min " inputscreenus.min ", mean " (mean inputscreenus) ", max " inputscreenus.max " us over " inputscreenus.n;
+  print "hit tests: min " hitus.min ", mean " (mean hitus) ", max " hitus.max " us over " hitus.n "; input to screen: min " inputscreenus.min ", mean " (mean inputscreenus) ", max " inputscreenus.max " us over " inputscreenus.n "; input to its frame's present: min " inputpresentus.min ", mean " (mean inputpresentus) ", max " inputpresentus.max " us over " inputpresentus.n;
   if treeus.n != 0 then print "; tree: min " treeus.min ", mean " (mean treeus) ", max " treeus.max " us over " treeus.n " writes";
   print "\n";
 };
