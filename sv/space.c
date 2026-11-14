@@ -447,12 +447,23 @@ static int page_zero(const uint8_t* p) {
     return any == 0;
 }
 
-/* The pages of small unit u that the host has a page for (room_present),
- * a bit each, or'ed into pages: the ones that may hold other than zeros.
- * A page it has none for is zero, given back or never written. */
-static void unit_present(uint32_t u, uint64_t pages[PAGE_WORDS]) {
+/* Whether a block's bitmap of pages has no bit set. */
+static int pages_none(const uint64_t pages[PAGE_WORDS]) {
+    uint64_t any = 0;
+    for (uint32_t k = 0; k < PAGE_WORDS; k++) {
+        any |= pages[k];
+    }
+    return any == 0;
+}
+
+/* The pages of the block at at, a host address on a block's boundary,
+ * that the host has a page for (room_present), a bit each, or'ed into
+ * pages: the ones that may hold other than zeros. A page it has none for
+ * is zero, given back or never written. A small unit's, and a cell's RAM
+ * for its snapshot. */
+static void pages_present(const uint8_t* at, uint64_t pages[PAGE_WORDS]) {
     uint64_t present[PAGE_WORDS];
-    room_present(unit_pages(u), SYS_BLOCK_SIZE, present);
+    room_present(at, SYS_BLOCK_SIZE, present);
     uint32_t per = (uint32_t)(room_page() / SYS_PAGE_SIZE);
     for (uint32_t i = 0; i < STORE_PAGES; i++) {
         uint32_t h = i / per;
@@ -465,7 +476,7 @@ static void unit_present(uint32_t u, uint64_t pages[PAGE_WORDS]) {
  * only read is the host's zero page. */
 static void unit_pages_held(uint32_t u, uint64_t pages[PAGE_WORDS]) {
     memset(pages, 0, PAGE_WORDS * sizeof pages[0]);
-    unit_present(u, pages);
+    pages_present(unit_pages(u), pages);
     for (uint32_t i = 0; i < STORE_PAGES; i++) {
         if (((pages[i / 64] >> (i % 64)) & 1) != 0
             && page_zero(unit_pages(u) + (uint64_t)i * SYS_PAGE_SIZE))
@@ -480,11 +491,9 @@ static void unit_pages_held(uint32_t u, uint64_t pages[PAGE_WORDS]) {
  * zero and the host gives it no page. */
 static void unit_fill(uint32_t s, const uint8_t* src, const uint64_t pages[PAGE_WORDS]) {
     uint64_t had[PAGE_WORDS] = { 0 };
-    unit_present(s, had);
-    for (uint32_t k = 0; k < PAGE_WORDS; k++) {
-        if (had[k] != 0) {
-            sv_die("bug: a small unit taken with pages of the host's in it");
-        }
+    pages_present(unit_pages(s), had);
+    if (!pages_none(had)) {
+        sv_die("bug: a small unit taken with pages of the host's in it");
     }
     for (uint32_t i = 0; i < STORE_PAGES; i++) {
         if (((pages[i / 64] >> (i % 64)) & 1) != 0) {
@@ -1486,9 +1495,9 @@ static void commit_write(uint32_t count) {
         uint64_t     held[PAGE_WORDS]; /* a small unit's: what it or its shadow may hold */
         if (unit_small(u)) {
             memset(held, 0, sizeof held);
-            unit_present(u, held);
+            pages_present(unit_pages(u), held);
             if (s != NONE) {
-                unit_present(s, held);
+                pages_present(unit_pages(s), held);
             }
         }
         store_tx_write(
@@ -1801,6 +1810,7 @@ void space_report(void) {
 /* ---- The snapshot (docs/m2.md 1, 5) ----------------------------------- */
 
 #define RAM_BLOCKS (SYS_CELL_RAM_SIZE / SYS_BLOCK_SIZE)
+_Static_assert(RAM_BLOCKS % 64 == 0, "a bit per block of RAM fills whole words (space_snapshot)");
 
 /* The id of the space a cell's RAM is: from the image path and the cell's
  * index, so that the next boot with snapshot= finds it. */
@@ -1841,15 +1851,26 @@ void space_snapshot_check(struct cell* c) {
         print_str(SV_STDERR, ", not read\n");
         return;
     }
+    /* The blocks the drive holds a page of: the rest are zeros, which
+     * space_snapshot left unwritten and a read would only memset. */
+    uint32_t held = 0;
     uint32_t verified = 0;
     for (uint32_t i = 0; i < RAM_BLOCKS; i++) { /* failures are reported by the store */
+        uint64_t pages[PAGE_WORDS];
+        store_block_pages((uint32_t)space, i, pages);
+        if (pages_none(pages)) {
+            continue;
+        }
+        held++;
         verified += store_block_read((uint32_t)space, i, block, &ram_node) == 0;
     }
     print_str(SV_STDERR, ": ");
     print_u64(SV_STDERR, verified);
-    print_str(SV_STDERR, " of ");
-    print_u64(SV_STDERR, RAM_BLOCKS);
-    print_str(SV_STDERR, " blocks verify, from generation ");
+    print_str(SV_STDERR, " of the ");
+    print_u64(SV_STDERR, held);
+    print_str(SV_STDERR, " blocks that hold pages verify, the other ");
+    print_u64(SV_STDERR, RAM_BLOCKS - held);
+    print_str(SV_STDERR, " are zeros, from generation ");
     print_u64(SV_STDERR, generation);
     print_str(SV_STDERR, "\n");
 }
@@ -1863,6 +1884,57 @@ static int space_held(uint32_t space) {
         }
     }
     return 0;
+}
+
+/* The pages of block i of c's RAM that the snapshot writes, a bit each,
+ * into held: those the host has a page for in the RAM, and those the
+ * drive holds of an earlier snapshot, which a write must turn to zeros
+ * where the RAM has none. Whether there is any: a block with neither is
+ * zero in both and is left as it is, unread, so that a snapshot costs
+ * what the cell touched and not the size of its RAM. */
+static int snapshot_held(
+    const struct cell* c, uint32_t space, uint32_t i, uint64_t held[PAGE_WORDS]) {
+    store_block_pages(space, i, held);
+    pages_present(c->ram + (uint64_t)i * SYS_BLOCK_SIZE, held);
+    return !pages_none(held);
+}
+
+/* Whether space, found or made for c's snapshot, has RAM's blocks: one a
+ * cell grew by its id, or one written when RAM was smaller, whose blocks
+ * end before RAM's, is not taken, as the check does not read it. */
+static int snapshot_sized(const struct cell* c, const uint64_t id[2], uint32_t space) {
+    uint64_t sid[2];
+    uint64_t blocks;
+    uint64_t generation;
+    uint64_t flags;
+    store_space_info(space, sid, &blocks, &generation, &flags);
+    if (blocks == RAM_BLOCKS) {
+        return 1;
+    }
+    say_snapshot(c, id);
+    print_str(SV_STDERR, ": ");
+    print_u64(SV_STDERR, blocks);
+    print_str(SV_STDERR, " blocks where a snapshot has ");
+    print_u64(SV_STDERR, RAM_BLOCKS);
+    print_str(SV_STDERR, ", not taken\n");
+    return 0;
+}
+
+/* The blocks of c's RAM the snapshot writes, a bit each in write, and
+ * their count: at least the image's first block and the boot state's. */
+static uint32_t snapshot_blocks(const struct cell* c, uint32_t space, uint64_t write[]) {
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < RAM_BLOCKS; i++) {
+        uint64_t held[PAGE_WORDS];
+        if (snapshot_held(c, space, i, held)) {
+            write[i / 64] |= SYS_U64(1) << (i % 64);
+            count++;
+        }
+    }
+    if (count == 0) {
+        sv_die("bug: a cell's RAM with no page of its image or its boot state");
+    }
+    return count;
 }
 
 void space_snapshot(struct cell* c) {
@@ -1883,33 +1955,45 @@ void space_snapshot(struct cell* c) {
     if (space < 0) {
         space = store_space_create(id, RAM_BLOCKS, 0);
     }
-    if (space < 0 || store_tx_begin(RAM_BLOCKS) < 0) {
+    if (space >= 0 && !snapshot_sized(c, id, (uint32_t)space)) {
+        return;
+    }
+    uint64_t write[RAM_BLOCKS / 64] = { 0 }; /* a bit per block that has pages */
+    uint32_t count = space < 0 ? 0 : snapshot_blocks(c, (uint32_t)space, write);
+    if (space < 0 || store_tx_begin(count) < 0) {
         say_snapshot(c, id);
         print_str(SV_STDERR, ": no room in the store, not taken\n");
         return;
     }
-    /* Every block, through the transaction a COMMIT takes: the pages are
-     * the cell's RAM, the host's view of it, written against the block's
-     * node as the drive has it, which a read of the block gives; the read
-     * of a block of this object between the transaction's writes of the
-     * blocks before it sees the tree before the transaction, which is the
-     * block's (lib/ostore.h). A block that cannot be read is not written,
-     * the store having said why. */
+    /* Each such block, through the transaction a COMMIT takes: the pages
+     * are the cell's RAM, the host's view of it, written against the
+     * block's node as the drive has it, which a read of the block gives;
+     * the read of a block of this object between the transaction's writes
+     * of the blocks before it sees the tree before the transaction, which
+     * is the block's (lib/ostore.h). A block that cannot be read is not
+     * written, the store having said why. */
     uint32_t unread = 0;
     for (uint32_t i = 0; i < RAM_BLOCKS; i++) {
+        if (((write[i / 64] >> (i % 64)) & 1) == 0) {
+            continue;
+        }
+        uint64_t held[PAGE_WORDS];
+        (void)snapshot_held(c, (uint32_t)space, i, held);
         if (store_block_read((uint32_t)space, i, staged, &ram_node) < 0) {
             unread++;
             continue;
         }
         store_tx_write(
-            (uint32_t)space, i, c->ram + (uint64_t)i * SYS_BLOCK_SIZE, &ram_node, NULL, NULL);
+            (uint32_t)space, i, c->ram + (uint64_t)i * SYS_BLOCK_SIZE, &ram_node, NULL, held);
     }
     (void)store_tx_end();
     uint64_t generation = sv_flush();
     say_snapshot(c, id);
     print_str(SV_STDERR, ": ");
-    print_u64(SV_STDERR, RAM_BLOCKS - unread);
-    print_str(SV_STDERR, " blocks on the drive at generation ");
+    print_u64(SV_STDERR, count - unread);
+    print_str(SV_STDERR, " blocks written, the other ");
+    print_u64(SV_STDERR, RAM_BLOCKS - count);
+    print_str(SV_STDERR, " zeros in RAM and on the drive, at generation ");
     print_u64(SV_STDERR, generation);
     print_str(SV_STDERR, ", in ");
     print_u64(SV_STDERR, (sv_now_ns() - start_ns) / 1000000u);

@@ -934,10 +934,12 @@ anywhere: no packages, no init system, no shell inside the image.
   `tests/bench` (the M2 numbers of docs/m2.md 7, acceptance 9; each run
   adds 576 MiB to the store image, which deleting `_build/store.img`
   wipes). `snapshot=<cell>` before the images commits that cell's RAM as
-  a space of 32 blocks when it exits, unless a cell holds blocks of that
-  space, which `sv` then says, and, on the next boot with the flag,
-  reads the previous run's back and says how many verify (acceptance
-  10), or that a cell grew it and it is not read; nothing restores it.
+  a space of 512 blocks when it exits, writing the blocks that hold
+  pages in the RAM or on the drive, unless a cell holds blocks of that
+  space or it is of another size than RAM's, which `sv` then says, and,
+  on the next boot with the flag, reads the blocks that hold pages back
+  and says how many verify (acceptance 10), or that it is of another
+  size and not read; nothing restores it.
 - **Measure:** `tests/hello` prints the synchronous and batched round-trip
   numbers. Record them per section 2.5, naming the Garden image as the host
   and the kernel's page size (4 KiB on the Mac; the Pi uses 16 KiB).

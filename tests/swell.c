@@ -1,7 +1,7 @@
 /* tests/swell: what sv does not refuse yet (sv/room.h; docs/m6.md 5, "How
  * many cells"): cells that touch more of their RAM after their start
  * than the start was counted as. A start asks the machine for a megabyte,
- * 7 in the first eight slots, and a cell has 64 MiB of RAM, which the host
+ * 7 in the first eight slots, and a cell has 1 GiB of RAM, which the host
  * backs in the kernel when a page is touched, with no question to sv. The
  * root spawns cells that take 6 MiB of their RAM and wait, entry 1, each
  * heard before the next, until a SPAWN is refused, which is the machine's

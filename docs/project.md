@@ -183,7 +183,7 @@ garden/
 ### Guest memory map (IPA)
 
 ```
-CELL_RAM_IPA    0x4000_0000          RAM memslot, CELL_RAM_SIZE = 64 MiB
+CELL_RAM_IPA    0x4000_0000          RAM memslot, CELL_RAM_SIZE = 1 GiB, to the window region
 DOORBELL_IPA    0x0900_0000          no memslot, any write exits to sv (KVM_EXIT_MMIO)
 RING_IPA        RAM end - 0x10000    64 KiB: 64-byte header + 1023 slots
 BOOT_INFO_IPA   RAM end - 0x20000    written by sv before boot

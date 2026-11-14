@@ -19,7 +19,7 @@ exception vectors and the stage-1 tables under every app.
 flowchart TB
   subgraph low["TTBR0, the low half: 48-bit VA, level-1 entries of 1 GiB"]
     DEV["entry 0: 0x0900_0000 the doorbell page, Device"]
-    RAM["entry 1: 0x4000_0000 RAM, 64 MiB, identity-mapped as 2 MiB blocks#59; image, .bss, the page pool, the native stack (1 MiB), the CQ, boot info, ring"]
+    RAM["entry 1: 0x4000_0000 RAM, 1 GiB, the whole entry, identity-mapped as 2 MiB blocks#59; image, .bss, the page pool, the native stack (1 MiB), the CQ, boot info, ring"]
     WIN["entry 2: 0x8000_0000 the window region#59; Memory objects as 4 KiB pages"]
     E3["entry 3: invalid"]
     S0["entry 4: stack 0 at 0x1_0000_0000, 1 GiB usable, 4 KiB pages mapped on first touch"]
@@ -86,9 +86,11 @@ fewer thing `cell_init` does. The per-stack level-2 tables are the
 window's and the heap's pattern (`cell_l2_window`, `cell_l2_heap`).
 Level-3 tables are pool pages, taken at the first touch of each 2 MiB of
 a stack, zeroed when taken since a page from the pool may hold what its
-last user left, and returned when a trim empties them: at most 64 + 32
-of them live at once, one per stack for its first 2 MiB and at most 32
-more because 64 MiB of RAM is 32 blocks of 2 MiB.
+last user left, and returned when a trim empties them: at most 512 a
+stack live at once, one for each 2 MiB of its GiB that holds a page,
+32,768 in all, every entry of the 64 level-2 tables. A program that
+touches one page in each 2 MiB has a table for each of those pages,
+which a pool of 1 GiB holds: 65,536 pages, a table and a page each.
 
 The Arm ARM sections the tables depend on: "VMSAv8-64 translation table
 descriptor formats" (a table descriptor is bits[1:0] = 0b11 with the
@@ -107,24 +109,38 @@ the bottom of the native stack, `SYS_STACK_BOTTOM`, 1 MiB below
 
 ```
 0x4000_0000  the image: .text (the vectors), .rodata (the constant tables), .data
-             .bss, with the 64 level-2 tables and the pool array in it: zero
+             .bss, with the 64 level-2 tables in it: zero
              as sv gave it, zeroed by no one, backed where it is touched
 __bss_end    the pool: free pages, handed out upward
-0x43ED_0000  SYS_STACK_BOTTOM: the native stack, 1 MiB
-0x43FD_0000  SYS_STACK_TOP = the CQ, then the boot info, then the ring
-0x4400_0000  SYS_CELL_RAM_END
+0x7FED_0000  SYS_STACK_BOTTOM: the native stack, 1 MiB
+0x7FFD_0000  SYS_STACK_TOP = the CQ, then the boot info, then the ring
+0x8000_0000  SYS_CELL_RAM_END, the window region's start
 ```
 
-- **A fixed array of page numbers**, `uint16_t pool[SYS_POOL_PAGES_MAX]`,
-  filled once by `cell_stack_init` from `cell_init`. A page number is the
-  page's index in RAM, IPA minus `SYS_CELL_RAM_IPA` over 4 KiB, below
-  16,384 since RAM is 64 MiB, so it fits 16 bits; `SYS_POOL_PAGES_MAX`
-  is 16,384 and the array is 32 KiB. The array is a stack: a page comes
-  off the top and goes back on top, so a page trimmed is the next page
-  handed out. It is filled with the highest page first, so that the
-  first pages handed out are the lowest, right after `.bss`, and a
+- **A bump and a stack.** A page number is the page's index in RAM,
+  IPA minus `SYS_CELL_RAM_IPA` over 4 KiB. The pages never handed out
+  are `[pool_next, pool_end)`, handed out from the lowest up, so that a
   growing stack walks RAM upward through blocks the cell has not touched
-  yet, which is what the first-touch measurement wants to see.
+  yet, which is what the first-touch measurement wants to see. The
+  pages a trim gives back are a stack, taken from first, the last given
+  back the next out. The stack is kept in pages given back: a chunk is
+  one such page, its first word the address of the chunk under it and
+  the next 511 the addresses of pages given back; a page given back
+  when the top chunk is full becomes the top chunk, and a chunk whose
+  entries are all taken is the next page out itself. Every word a chunk
+  holds is a page's address or 0, an invalid descriptor, which matters
+  for a level-3 table a trim gives back while a walker may still hold
+  it. `cell_stack_init` sets `pool_next` and nothing else: no cell's
+  start writes anything here, and a program that never trims touches
+  nothing of it. Decision: not an array of every free page, filled at
+  the start, as it was: 32 KiB for 64 MiB of 16-bit numbers that every
+  cell wrote, eight of the host's faults where a slot's pages are small,
+  and numbers that no longer fit 16 bits past 256 MiB. Not an array of
+  the pages given back, four bytes a page of RAM, which starts the pool
+  that much later; not a list through every page given back, which
+  stores into each and made a trim three times as slow; and not a
+  bitmap, lowest first, which grew a stack after a trim a third more
+  slowly than last in, first out (cell/stack.c says the numbers).
 - **Every page in RAM is zero until the cell writes it** (sv's RAM is
   zero-filled), so a page handed out for the first time is zero. A page
   handed out again holds what its last user left. A data page is not
@@ -216,8 +232,8 @@ flowchart TB
   takes the last-resort path: the ring may be the problem, so
   the cell rings an empty doorbell and sv terminates it with a register
   dump.
-- **Nothing on this path allocates or calls sv.** The pool array, the
-  tables and the stack data are RAM; the only `WRITE` is the one before
+- **Nothing on this path allocates or calls sv.** The pool's chunks,
+  the tables and the stack data are RAM; the only `WRITE` is the one before
   the cell ends.
 
 ## 5) The API
@@ -251,24 +267,25 @@ In `cell/cell.h`, implemented in `cell/stack.c`:
 - **The fixed limits** in `cell/sys.h`, each with its reason:
   `SYS_DATA_STACKS_MAX` 64, `SYS_DATA_STACK_SIZE` 1 GiB,
   `SYS_DATA_STACK_STRIDE` 2 GiB, `SYS_DATA_STACK_PAGES_PER_FAULT` 1,
-  `SYS_POOL_PAGES_MAX` 16,384, `SYS_POOL_MIN` 1 MiB, `SYS_STACK_SIZE`
-  1 MiB; the 64 level-2 tables in `.bss.pgtable`; at most 64 + 32 live
-  level-3 tables, which `cell/stack.c` counts and asserts.
+  `SYS_POOL_MIN` 1 MiB, `SYS_STACK_SIZE` 1 MiB; 511 pages given back
+  to a chunk; the 64 level-2 tables in `.bss.pgtable`; at most 512 live
+  level-3 tables a stack, which `cell/stack.c` counts and asserts.
 - **The assertions across the boundary.** `cell_init` guarantees: the
   count is at most 64; `.bss` ended inside RAM and the pool holds at
-  least `SYS_POOL_MIN`; the pool array lists every free page once; the
+  least `SYS_POOL_MIN`; no page is handed out or given back yet; the
   64 level-2 tables are zero (`.bss`). The handler checks: the index it
   computed is below the count (assembly) and below 64 (C); the level-2
   entry is zero or a table descriptor; the level-3 entry is zero; the
   page it takes is inside RAM and not a page the image, `.bss` or the
   native stack occupy; the live level-3 table count is within its bound.
-  Trim checks the same about every entry it clears.
+  Trim checks the same about every entry it clears, and a page taken
+  from a chunk is checked to be one the pool handed out.
 
 ## 6) What the invariants mean here
 
 - **docs/concurrency.md 2 and 8 (M2): a cell's RAM is a space.** The
-  stack pages, the level-3 tables, the level-2 tables and the pool array
-  are all RAM pages, so the snapshot of a cell's 32 blocks carries them
+  stack pages, the level-3 tables, the level-2 tables and the pool's
+  chunks are all RAM pages, so the snapshot of a cell's RAM carries them
   as it carries everything else, and a cell resumed from it has its
   stacks mapped as they were: the stage-1 tables are the cell's own and
   the handler needs nothing from the host. Nothing here holds host state
@@ -314,7 +331,7 @@ many pages). `tests/stack` takes the numbers; the full table is
 | the same on RAM the cell had never touched: the host's first touch too | 2,435, 2,427 and 2,361 ns per page; 9, 11 and 9 pages, one per 2 MiB block, at about 750 µs; about every second page at 1 to 10 µs |
 | growing by 1 MiB, 256 page-ins, warm RAM | 23.0, 23.1 and 22.0 µs; the same pages touched once mapped, 1.9 µs |
 | trim of 4,096 pages and 8 level-3 tables | 525, 507 and 503 µs: 124 ns per page, the TLBI mostly |
-| the pool with `tests/stack`'s image | 15,949 pages, 62.3 MiB |
+| the pool with `tests/stack`'s image | 15,562 pages, 60.8 MiB, when RAM was 64 MiB; 261,330 pages, 1,020.8 MiB, at 1 GiB (docs/measurements/cell-ram-1g.md) |
 
 - **The page-in** is about 108 ns, 2.6 ticks, from the exception to the
   retry. Growing by 1 MiB on warm RAM costs 23 µs in page-ins, against
@@ -349,6 +366,6 @@ Each is a `Decision:` comment at the place in the code.
    level (sections 4 and 5).
 7. Trim takes a byte offset and keeps the page holding the last byte
    below it (section 5).
-8. An empty level-3 table goes back to the pool at trim, so that the
-   64 + 32 bound holds whatever a program does (section 2).
+8. An empty level-3 table goes back to the pool at trim, so that a
+   stack holds the tables its pages need and no more (section 2).
 9. `SYS_DATA_STACK_PAGES_PER_FAULT` is 1, by the numbers of section 7.

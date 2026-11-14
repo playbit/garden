@@ -40,19 +40,51 @@ __attribute__((weak)) const uint32_t cell_stack_count = 0;
 #define DESC_ADDR \
     SYS_U64(0x0000FFFFFFFFF000) /* bits[47:12]: the next table's or the page's address */
 #define PAGES_PER_STACK (SYS_DATA_STACK_SIZE / SYS_PAGE_SIZE)
-/* Live level-3 tables at most: one per stack for its first 2 MiB, and one
- * more per block of RAM, since every further table maps 2 MiB of pool. */
-#define L3_TABLES_MAX (SYS_DATA_STACKS_MAX + SYS_CELL_RAM_SIZE / SYS_BLOCK_SIZE)
+/* Live level-3 tables at most: one per entry of every stack's level-2
+ * table, 512 a stack, a table for each 2 MiB of the stack that holds a
+ * page, which is the most there can be. Not fewer: a program that
+ * touches a page in each 2 MiB of a stack makes a table for each, which
+ * maps one page, and a pool of 1 GiB holds a table and a page for every
+ * 2 MiB of all 64 stacks. */
+#define L3_TABLES_MAX (SYS_DATA_STACKS_MAX * (SYS_DATA_STACK_SIZE / SYS_BLOCK_SIZE))
 
-/* The pool as a stack of page numbers: pool[pool_free - 1] is the next page
- * out, and a page given back is the next page out. Page numbers are the
- * page's index in RAM, in [pool_first, pool_end). */
-static uint16_t pool[SYS_POOL_PAGES_MAX];
-static uint32_t pool_free;
+/* The pool: the pages never handed out, [pool_next, pool_end), handed
+ * out upward; and the pages given back, a stack, the last given back the
+ * next out. Page numbers are the page's index in RAM, in
+ * [pool_first, pool_end).
+ *
+ * The stack is kept in pages given back. A chunk is one such page: its
+ * first word the address of the chunk under it, 0 for none, and the
+ * next CHUNK_ENTRIES the addresses of pages given back. A page given back
+ * when the top chunk is full, or when there is none, becomes the top
+ * chunk, and a chunk whose entries are all taken is the next page out
+ * itself; so every chunk under the top one is full. Every word a chunk
+ * is given is a page's address or 0, whose low twelve bits are zero: an
+ * invalid descriptor (bit 0 clear), for the level-3 table a trim gives
+ * back, which a walker may hold until the trim's TLB maintenance
+ * completes.
+ *
+ * Decision: a stack of the pages given back, kept in those pages, in
+ * place of an array of every free page, which the start filled: 32 KiB
+ * of 16-bit numbers for 64 MiB written by every cell, eight faults of the
+ * host's at 29 us each where a slot's pages are small (sv/cell.c,
+ * CELL_RAM_SMALL_HEAD), and 32-bit numbers past 256 MiB. Nothing here is
+ * written before a trim, and no .bss but these words. Last in, first
+ * out, as the array was: tests/stack grows a stack by 1 MiB after a trim
+ * of 4,096 pages in 24 to 27 us this way, as with the array, and in 33
+ * to 42 when the pool gave the lowest page back first. Not an array of
+ * the pages given back, four bytes a page of RAM, which starts the pool
+ * that much later, out of the small pages at the start of RAM; and not a
+ * list through every page given back, which stores into each, a cache
+ * miss each, and made a trim of 4,096 pages 1.5 to 1.9 ms where it is
+ * 0.5: a chunk takes a store into a new page for 511 given back. */
+#define CHUNK_ENTRIES (SYS_PAGE_SIZE / 8 - 1)
+static uint64_t pool_chunk;      /* the top chunk's address, 0 for none */
+static uint32_t pool_chunk_used; /* the entries of the top chunk, 0 to CHUNK_ENTRIES */
+static uint32_t pool_backs;      /* the pages given back and not taken, chunks among them */
+static uint32_t pool_next;
 static uint32_t pool_first; /* the first page after .bss */
 static uint32_t pool_end;   /* the native stack's bottom */
-_Static_assert(
-    sizeof pool == 2 * SYS_POOL_PAGES_MAX, "the pool array is 32 KiB of 16-bit page numbers");
 
 /* Per stack, one past the highest page mapped since its last trim: the
  * bound of trim's scan. And the live level-3 tables of every stack. */
@@ -67,41 +99,73 @@ static uint32_t page_of(uint64_t desc) {
     return (uint32_t)(((desc & DESC_ADDR) - SYS_CELL_RAM_IPA) / SYS_PAGE_SIZE);
 }
 
+/* The pages the pool has left. */
+static uint32_t pool_left(void) {
+    return pool_end - pool_next + pool_backs;
+}
+
+/* Whether ipa is a page the pool has handed out: what a chunk may hold. */
+static int pool_handed(uint64_t ipa) {
+    return ipa % SYS_PAGE_SIZE == 0 && ipa >= page_ipa(pool_first) && ipa < page_ipa(pool_next);
+}
+
 static uint32_t pool_take(void) {
-    cell_assert(pool_free > 0); /* the caller checked */
-    uint32_t page = pool[--pool_free];
-    cell_assert(page >= pool_first && page < pool_end);
-    return page;
+    cell_assert(pool_left() > 0); /* the caller checked */
+    if (pool_backs == 0) {
+        cell_assert(pool_chunk == 0 && pool_next < pool_end);
+        return pool_next++;
+    }
+    cell_assert(pool_handed(pool_chunk));
+    uint64_t* chunk = (uint64_t*)(uintptr_t)pool_chunk;
+    uint64_t  ipa = pool_chunk; /* the chunk itself, when its entries are taken */
+    if (pool_chunk_used > 0) {
+        ipa = chunk[pool_chunk_used];
+        pool_chunk_used--;
+    } else {
+        pool_chunk = chunk[0];
+        pool_chunk_used = pool_chunk == 0 ? 0 : CHUNK_ENTRIES; /* every chunk under is full */
+        cell_assert(pool_chunk == 0 || pool_handed(pool_chunk));
+    }
+    pool_backs--;
+    cell_assert(pool_handed(ipa) && (pool_backs == 0) == (pool_chunk == 0));
+    return page_of(ipa);
 }
 
 static void pool_give(uint32_t page) {
-    cell_assert(page >= pool_first && page < pool_end);
-    cell_assert(pool_free < pool_end - pool_first);
-    pool[pool_free++] = (uint16_t)page;
+    cell_assert(page >= pool_first && page < pool_next);
+    cell_assert(pool_backs < pool_next - pool_first);
+    if (pool_chunk == 0 || pool_chunk_used == CHUNK_ENTRIES) {
+        uint64_t* chunk = (uint64_t*)(uintptr_t)page_ipa(page);
+        chunk[0] = pool_chunk;
+        pool_chunk = page_ipa(page);
+        pool_chunk_used = 0;
+    } else {
+        uint64_t* chunk = (uint64_t*)(uintptr_t)pool_chunk;
+        pool_chunk_used++;
+        chunk[pool_chunk_used] = page_ipa(page);
+    }
+    pool_backs++;
 }
 
 /* Called from cell_init: what the handler relies on. The count is within
  * the tables, .bss ended inside RAM with room for the pool, and the pool
- * lists every free page once. The level-2 tables are zero because .bss is. */
+ * is every page between them, none handed out. The level-2 tables are
+ * zero because .bss is. */
 void cell_stack_init(void) {
     cell_assert(cell_stack_count <= SYS_DATA_STACKS_MAX);
     uint64_t bss_end = (uint64_t)(uintptr_t)__bss_end;
     cell_assert(bss_end > SYS_CELL_RAM_IPA && bss_end + SYS_POOL_MIN <= SYS_STACK_BOTTOM);
-    pool_first = (uint32_t)((bss_end - SYS_CELL_RAM_IPA + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE);
-    pool_end = (uint32_t)((SYS_STACK_BOTTOM - SYS_CELL_RAM_IPA) / SYS_PAGE_SIZE);
-    cell_assert(pool_end <= SYS_POOL_PAGES_MAX);
-    cell_assert(pool_end - pool_first >= SYS_POOL_MIN / SYS_PAGE_SIZE);
     /* Zero as .bss is, which no code here made it: sv's RAM for a cell is
      * zero outside the image (cell/sys.h). RAM that held a last cell's
      * runtime would have its counts here. */
-    cell_assert(pool_free == 0 && l3_tables == 0);
-    /* Decision: the highest page goes in first, so that pages come out
-     * lowest first and a growing stack walks RAM upward through blocks the
-     * cell has not touched, which is what the first-touch number measures.
-     * Bound: pool_end - pool_first, at most SYS_POOL_PAGES_MAX. */
-    for (uint32_t page = pool_end; page > pool_first; page--) {
-        pool[pool_free++] = (uint16_t)(page - 1);
-    }
+    cell_assert(pool_next == 0 && pool_backs == 0 && pool_chunk == 0 && l3_tables == 0);
+    pool_first = (uint32_t)((bss_end - SYS_CELL_RAM_IPA + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE);
+    pool_end = (uint32_t)((SYS_STACK_BOTTOM - SYS_CELL_RAM_IPA) / SYS_PAGE_SIZE);
+    cell_assert(pool_end - pool_first >= SYS_POOL_MIN / SYS_PAGE_SIZE);
+    /* Decision: handed out from the lowest page up, so that a growing
+     * stack walks RAM upward through blocks the cell has not touched,
+     * which is what the first-touch number measures. */
+    pool_next = pool_first;
 }
 
 /* Page p of stack k from the pool, with its level-3 table first when the
@@ -112,7 +176,7 @@ static int map_page(uint32_t k, uint32_t p, int faulting) {
     uint64_t* l2 = &cell_l2_stack[k][p / 512];
     cell_assert(*l2 == 0 || (*l2 & 0x3) == PT_TABLE);
     uint32_t need = *l2 == 0 ? 2 : 1;
-    if (pool_free < need) {
+    if (pool_left() < need) {
         return 0;
     }
     if (*l2 == 0) {
@@ -207,7 +271,7 @@ void* cell_stack_base(uint32_t k) {
 }
 
 uint64_t cell_pool_free(void) {
-    return pool_free;
+    return pool_left();
 }
 
 static int table_empty(const uint64_t* table) {
@@ -222,8 +286,8 @@ static int table_empty(const uint64_t* table) {
 /* Decision: top is a byte offset and the page holding byte top - 1 stays,
  * so that a program trims to its stack's top and keeps what it holds. The
  * scan runs to the high-water mark, not the GiB. A level-3 table left with
- * no page goes back to the pool, so that the live tables stay within
- * L3_TABLES_MAX whatever a program does. */
+ * no page goes back to the pool, so that a stack holds the tables its
+ * pages need and no more pool than that. */
 void cell_stack_trim(uint32_t k, uint64_t top) {
     cell_assert(k < cell_stack_count && top <= SYS_DATA_STACK_SIZE);
     uint32_t first = (uint32_t)((top + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE);
@@ -243,12 +307,14 @@ void cell_stack_trim(uint32_t k, uint64_t top) {
         uint64_t* e = &l3[p % 512];
         if (*e != 0) {
             cell_assert((*e & 0x3) == PT_PAGE);
-            pool_give(page_of(*e));
+            uint32_t page = page_of(*e);
             *e = 0;
+            pool_give(page);
         }
         if ((p % 512 == 511 || p + 1 == high) && table_empty(l3)) {
-            pool_give(page_of(*l2));
+            uint32_t table = page_of(*l2);
             *l2 = 0;
+            pool_give(table);
             cell_assert(l3_tables > 0);
             l3_tables--;
         }

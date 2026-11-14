@@ -2,7 +2,7 @@
  *
  * The low half, TTBR0, has exactly four things in it and nothing else:
  *   0x09000000..0x09000FFF  the doorbell page, Device-nGnRnE, no execute
- *   0x40000000..0x43FFFFFF  RAM, Normal write-back, RWX at EL1
+ *   0x40000000..0x7FFFFFFF  RAM, Normal write-back, RWX at EL1
  *   0x80000000..0x83FFFFFF  the window region: Memory objects, installed as
  *                           4 KiB Normal pages at run time by cell/mmu_window.c
  *   4 GiB + 2k GiB          data stack k, k < SYS_DATA_STACKS_MAX, 1 GiB of
@@ -53,8 +53,8 @@
 .if SYS_DOORBELL_SIZE != 0x1000
   .error "doorbell is not one 4 KiB page"
 .endif
-.if SYS_CELL_RAM_IPA != 0x40000000 || SYS_CELL_RAM_SIZE != 32 * 0x200000
-  .error "RAM is not 32 x 2 MiB at 1 GiB"
+.if SYS_CELL_RAM_IPA != 0x40000000 || SYS_CELL_RAM_SIZE != 512 * 0x200000
+  .error "RAM is not 512 x 2 MiB at 1 GiB"
 .endif
 .if SYS_WINDOW_IPA != 2 * 0x40000000 || SYS_WINDOW_SIZE != SYS_WINDOW_TABLES * 0x200000
   .error "window is not SYS_WINDOW_TABLES x 2 MiB at 2 GiB"
@@ -110,11 +110,10 @@ cell_l3_dev:                         // level 3 for region 72, 4 KiB per entry
   .balign 4096
 cell_l2_ram:                         // level 2 for 1..2 GiB, 2 MiB per entry
   .set block, SYS_CELL_RAM_IPA
-  .rept 32                           // [0..31]: 32 x 2 MiB = SYS_CELL_RAM_SIZE
+  .rept 512                          // [0..511]: 512 x 2 MiB = SYS_CELL_RAM_SIZE
   .quad block + RAM_BLOCK
   .set block, block + 0x200000
   .endr
-  .fill 480, 8, 0                    // [32..511]: invalid, nothing above RAM
 
   // The high half. Level 0 entry 0 is the heap's 512 GiB, of which the first
   // GiB is mapped; entry 2 is the space slots' 512 GiB, 1 TiB up, of which

@@ -266,14 +266,15 @@ _Static_assert(
  *
  * A slot whose last cell left a VM: that VM goes and a new one takes the
  * slot's RAM, as a first boot does (sv/vm.h, vm_destroy). The RAM's pages
- * go first: the next cell's touches fault in zero pages, and a memset of
- * 64 MiB would take 30 ms. They went where the last cell ended
- * (cell_ended), for the machine's memory; this call is what a new cell's
- * zero RAM rests on, whatever was written there since, and finds nothing
- * to drop when nothing was. A refusal of the madvise leaves the last
- * cell's VM and pages for the next start to try again; one after it
- * leaves the slot with clean RAM and no VM, which vm_made says. The end
- * of the old VM is not a thing the host gives: when it fails, sv ends.
+ * go first: the next cell's touches fault in zero pages, where a memset
+ * would back every page of the 1 GiB, and of 64 MiB took 30 ms. They
+ * went where the last cell ended (cell_ended), for the machine's memory;
+ * this call is what a new cell's zero RAM rests on, whatever was written
+ * there since, and finds nothing to drop when nothing was. A refusal of
+ * the madvise leaves the last cell's VM and pages for the next start to
+ * try again; one after it leaves the slot with clean RAM and no VM, which
+ * vm_made says. The end of the old VM is not a thing the host gives: when
+ * it fails, sv ends.
  *
  * Either way the RAM a cell is written into is zero, every byte: new from
  * the host, or dropped here. The cell counts on it for all that its image

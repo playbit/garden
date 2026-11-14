@@ -63,7 +63,7 @@ Each is an afternoon, and each can overturn part of the design.
   (`sv/main.c`).
 - **Before G1:** `lang` built freestanding and run in a cell on
   `tests.clicker`'s source held in memory. Whether its arenas fit a
-  cell's 64 MiB and what the shim for its C library comes to.
+  cell's RAM and what the shim for its C library comes to.
 - **Before G2:** 200 KiB each way over a console port. Whether the port's
   rate makes a build through it slower than a person will wait.
 

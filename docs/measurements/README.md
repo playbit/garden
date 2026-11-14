@@ -59,8 +59,8 @@ is over boots. The entry has the method and the spread.
 | Quantity | Value | Measured | Entry |
 |---|---|---|---|
 | **The ring** | | | |
-| a synchronous round trip, `tests/hello` | 32.9 and 34.6 µs, a boot each | 2026-11-10 | [virtio-probe](virtio-probe.md) |
-| a batched op | 34 and 41 ns | 2026-11-10 | [virtio-probe](virtio-probe.md) |
+| a synchronous round trip, `tests/hello` | 31.3 to 31.7 µs, three boots | 2026-11-13 | [cell-ram-1g](cell-ram-1g.md) |
+| a batched op | 34 to 35 ns | 2026-11-13 | [cell-ram-1g](cell-ram-1g.md) |
 | a message round trip between two cells, the send and the `WAIT` in two doorbells a side | 100.9 µs, median of 30 boots (99.6 to 115.7) | 2026-11-10 | [hand-off](hand-off.md) |
 | the same in one doorbell a side, handed off | 61.4 µs (60.8 to 68.5) | 2026-11-10 | [hand-off](hand-off.md) |
 | a first store to a closed space window, per block, `tests/bench`'s 32 after a commit | 325 to 341 µs | 2026-11-12 | [memslot-wait](memslot-wait.md) |
@@ -68,7 +68,8 @@ is over boots. The entry has the method and the spread.
 | a Memory object of 1 MiB made and dropped, two doorbells | 65.0 to 65.5 µs | 2026-11-11 | [pool-share](pool-share.md) |
 | a Channel made and both ends dropped, three doorbells | 87.1 to 87.7 µs | 2026-11-11 | [pool-share](pool-share.md) |
 | **Cells** | | | |
-| a cell that waits, of the host's memory: in a slot after the eighth, and in the first eight | 0.50 to 0.55 MiB, and 4.0 | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
+| a cell that waits, of the host's memory, in a slot after the eighth | 0.51 to 0.52 MiB | 2026-11-13 | [cell-ram-1g](cell-ram-1g.md) |
+| the same in the first eight slots | 4.0 MiB | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | cells that wait at once with 2,048 MiB and the pools empty: what the memory holds by `sv`'s count at startup | about 1,783 | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
 | the most a line's eight trees of `tests/cells` make | 958 to 967 with 1.3 GiB free, none refused for the memory | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | `sv`'s question to the machine's memory at a start, the answer yes | 0.7 µs | 2026-11-12 | [memory-room](memory-room.md) |

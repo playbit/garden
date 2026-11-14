@@ -1029,7 +1029,7 @@ the budget:
 flowchart TB
   subgraph low["TTBR0, volatile: rebuilt on every boot and every hot reload"]
     DEV["0x0900_0000 doorbell, Device memory"]
-    RAM["0x4000_0000 cell RAM, 64 MiB, identity-mapped#59; image, native stack, ring, boot info, free page pool"]
+    RAM["0x4000_0000 cell RAM, 1 GiB, identity-mapped#59; image, native stack, ring, boot info, free page pool"]
     WIN["0x8000_0000 window#59; Memory objects mapped by capability"]
     S0["stack 0 at 4 GiB#59; 1 GiB of VA, one page mapped per first touch#59; the GiB above it is never mapped and is the guard"]
     S1["stack 1 at 6 GiB ..."]
@@ -1079,13 +1079,14 @@ flowchart TB
 - **The pool.** Free RAM is the pages from the end of `.bss` up to 1 MiB
   below `SYS_STACK_TOP`, which makes the native stack's size a fixed
   constant; the ring and boot info sit
-  above that. A fixed array of page numbers, filled once at start, hands
-  pages out one at a time and takes them back on `trim`. One page per
+  above that. The pages never handed out go upward from `.bss`, and the
+  pages `trim` gives back are a stack kept in those pages, taken from
+  first, the last given back the next out (docs/stacks.md 3). One page per
   fault, `SYS_DATA_STACK_PAGES_PER_FAULT`, set by the measurement.
 - **Fixed limits.** At most 64 stacks per cell: the static need is checked
   at compile time and a coroutine's need is taken at `go` (below); 1 GiB
-  per stack; one level-2 table per stack, 64 of them in `.bss`; at most 64 + 32 level-3 table pages, since 64 MiB of RAM is
-  32 x 2 MiB, which trim keeps by giving an emptied table back. Running
+  per stack; one level-2 table per stack, 64 of them in `.bss`; at most 512 level-3 table pages a stack, one for each 2 MiB
+  that holds a page, which trim keeps by giving an emptied table back. Running
   out of pool ends the cell with the stack's index and depth in the
   message. `trim xs` is the one explicit way to give pages back: it
   empties `xs` and calls `cell_stack_trim(k, top)`, which unmaps every

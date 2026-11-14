@@ -2,7 +2,7 @@
  *
  * The three numbers below mirror cell/sys.h: 0x40000000 is SYS_CELL_RAM_IPA
  * (cell_init checks at boot that the link address and the boot info agree),
- * 0x43ED0000 is SYS_STACK_BOTTOM, the bottom of the 1 MiB native stack, and
+ * 0x7FED0000 is SYS_STACK_BOTTOM, the bottom of the 1 MiB native stack, and
  * 0x100000 is SYS_POOL_MIN, the least the page pool between the end of .bss
  * and the native stack may hold (docs/stacks.md 3).
  */
@@ -35,5 +35,5 @@ SECTIONS {
   /DISCARD/ : { *(.eh_frame) *(.note.*) *(.comment) }
   ASSERT(SIZEOF(.got) == 0, "the image must not need a GOT (-fno-pic)")
   /* The pool: at least SYS_POOL_MIN between the end of .bss and the native stack. */
-  ASSERT(__bss_end <= 0x43ED0000 - 0x100000, "image + .bss leave less than 1 MiB of page pool")
+  ASSERT(__bss_end <= 0x7FED0000 - 0x100000, "image + .bss leave less than 1 MiB of page pool")
 }

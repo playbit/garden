@@ -10,4 +10,4 @@
 global placed int align 8;
 fn declared -> int;
 raw fn flush = asm "dsb ishst";
-fn main = { let x = declared (); flush (); let r = at 0x43FF0000 int; exit x; };
+fn main = { let x = declared (); flush (); let r = at 0x7FFF0000 int; exit x; };

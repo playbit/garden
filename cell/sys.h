@@ -25,17 +25,27 @@
  * (the doorbell); the same split as the common arm64 "virt" layout. */
 #define SYS_CELL_RAM_IPA SYS_U64(0x40000000)
 
-/* 64 MiB: an M0 cell holds code, data and a stack, nothing else. A multiple
- * of 64 KiB so the memslot works unchanged on 4 KiB, 16 KiB and 64 KiB host
- * kernels (Raspberry Pi OS uses 16 KiB pages).
+/* 1 GiB: the whole level-1 entry of the cell's map below the window
+ * region (cell/mmu.S), so that a program's tables can be .bss as large as
+ * a compiler's, which the language's are, 114 MiB of them for the source
+ * cell (docs/source_plan.md G1), with the data stacks' page pool beside
+ * them. RAM is address space before it is memory: the host backs a page
+ * at its first touch, sv counts a start as what a cell that does little
+ * touches (sv/main.c, SV_CELL_RAM), and the size costs a slot nothing it
+ * does not touch but the host's address space, 1 GiB and a block a slot,
+ * 128 TiB for every index there is (SYS_CELL_INDEX_LIMIT), half of what a
+ * process has on a host of 48-bit addresses. Not more without moving the
+ * window region, the data stacks and the space windows above it. A
+ * multiple of 64 KiB so the memslot works unchanged on 4 KiB, 16 KiB and
+ * 64 KiB host kernels (Raspberry Pi OS uses 16 KiB pages).
  *
  * What sv guarantees of it when a cell starts: the image at its base, the
  * boot state at its end (the completion queue's pages, the boot info and
  * the ring, below), and every other byte zero. The cell's runtime relies
  * on it: it does not zero .bss (cell/start.S), so that RAM a program never
  * touches is RAM the host never backs. */
-#define SYS_CELL_RAM_SIZE SYS_U64(0x4000000)
-#define SYS_CELL_RAM_END  (SYS_CELL_RAM_IPA + SYS_CELL_RAM_SIZE) /* 0x44000000 */
+#define SYS_CELL_RAM_SIZE SYS_U64(0x40000000)
+#define SYS_CELL_RAM_END  (SYS_CELL_RAM_IPA + SYS_CELL_RAM_SIZE) /* 0x80000000 */
 
 /* The image is loaded at RAM base and _start is its first byte. */
 #define SYS_CELL_ENTRY_IPA SYS_CELL_RAM_IPA
@@ -50,19 +60,19 @@
 
 /* Ring: the last 64 KiB of RAM. 64 KiB is one host page on 64 KiB kernels and
  * a whole number of pages on 4 KiB and 16 KiB kernels. */
-#define SYS_RING_IPA  (SYS_CELL_RAM_END - SYS_U64(0x10000)) /* 0x43FF0000 */
+#define SYS_RING_IPA  (SYS_CELL_RAM_END - SYS_U64(0x10000)) /* 0x7FFF0000 */
 #define SYS_RING_SIZE SYS_U64(0x10000)
 
 /* Boot info: the 64 KiB below the ring, written by sv before boot. Only the
  * first 104 bytes carry data; a whole 64 KiB keeps it on host pages distinct
  * from the ring on any host page size. */
-#define SYS_BOOT_INFO_IPA (SYS_CELL_RAM_END - SYS_U64(0x20000)) /* 0x43FE0000 */
+#define SYS_BOOT_INFO_IPA (SYS_CELL_RAM_END - SYS_U64(0x20000)) /* 0x7FFE0000 */
 
 /* The completion queue (CQ): the 64 KiB below the boot info, SYS_CQ_ENTRIES
  * events of one page each (struct sys_event), written by sv as messages
  * arrive for the cell and read by the cell in place. The counters are in
  * the ring header. */
-#define SYS_CQ_IPA     (SYS_CELL_RAM_END - SYS_U64(0x30000)) /* 0x43FD0000 */
+#define SYS_CQ_IPA     (SYS_CELL_RAM_END - SYS_U64(0x30000)) /* 0x7FFD0000 */
 #define SYS_CQ_SIZE    SYS_U64(0x10000)
 #define SYS_CQ_ENTRIES 16
 
@@ -73,7 +83,7 @@
  * image and .bss leave at least SYS_POOL_MIN of pool below it. */
 #define SYS_STACK_TOP    SYS_CQ_IPA
 #define SYS_STACK_SIZE   SYS_U64(0x100000)
-#define SYS_STACK_BOTTOM (SYS_STACK_TOP - SYS_STACK_SIZE) /* 0x43ED0000 */
+#define SYS_STACK_BOTTOM (SYS_STACK_TOP - SYS_STACK_SIZE) /* 0x7FED0000 */
 
 /* sv aligns the host address of every memslot to this, so one binary works on
  * 4 KiB, 16 KiB and 64 KiB host kernels. */
@@ -331,15 +341,10 @@
 #define SYS_DATA_STACK_PAGES_PER_FAULT 1
 
 /* The pool: every page of RAM from the end of .bss (rounded up) to
- * SYS_STACK_BOTTOM, as an array of 16-bit page numbers, a page's index in
- * RAM, handed out one at a time by the handler and taken back by trim.
- * 16,384 is every page of 64 MiB, so the array, 32 KiB of .bss, holds the
- * pool whatever the image's size, and a page number is below 16,384,
- * which fits 16 bits. */
-#define SYS_POOL_PAGES_MAX (SYS_CELL_RAM_SIZE / SYS_PAGE_SIZE) /* 16384 */
-/* The least the image and .bss must leave for the pool (cell/cell.ld):
- * 256 pages, twice what 64 stacks need for a level-3 table and a page
- * each. */
+ * SYS_STACK_BOTTOM, handed out one at a time by the handler and taken
+ * back by trim (cell/stack.c). The least the image and .bss must leave
+ * for it (cell/cell.ld): 256 pages, twice what 64 stacks need for a
+ * level-3 table and a page each. */
 #define SYS_POOL_MIN SYS_U64(0x100000)
 
 /* ---- The ISA baseline (docs/m1.md 2.6, docs/concurrency.md 7) --------- */
@@ -1337,6 +1342,9 @@ _Static_assert(
     "pool is whole blocks: an object's start rounded up to a block is not past its end");
 _Static_assert(SYS_WINDOW_IPA >= SYS_CELL_RAM_END, "window is above RAM");
 _Static_assert(
+    SYS_CELL_RAM_IPA == SYS_U64(0x40000000) && SYS_CELL_RAM_SIZE <= SYS_U64(0x40000000),
+    "RAM is inside level-1 entry 1 of the cell's map");
+_Static_assert(
     SYS_WINDOW_IPA % SYS_U64(0x40000000) == 0 && SYS_WINDOW_SIZE <= SYS_U64(0x40000000),
     "window is inside one level-1 entry of the cell's map");
 _Static_assert(
@@ -1361,7 +1369,6 @@ _Static_assert(
     SYS_DATA_STACK_PAGES_PER_FAULT >= 1
         && SYS_DATA_STACK_PAGES_PER_FAULT <= SYS_DATA_STACK_SIZE / SYS_PAGE_SIZE,
     "pages per fault is at least one and at most a stack");
-_Static_assert(SYS_POOL_PAGES_MAX <= 65536, "a pool page number fits 16 bits");
 _Static_assert(
     SYS_POOL_MIN % SYS_PAGE_SIZE == 0 && SYS_POOL_MIN <= SYS_STACK_BOTTOM - SYS_CELL_RAM_IPA,
     "the pool's minimum is whole pages below the native stack");

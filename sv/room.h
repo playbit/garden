@@ -22,11 +22,14 @@
  * It is a check before the use, not a reservation: the memory is taken
  * when a page is touched, and for a cell's own RAM nothing is promised
  * by the byte. A start is counted as what a cell that does little takes
- * (sv/main.c, SV_CELL_RAM), and what a cell touches of its 64 MiB past
+ * (sv/main.c, SV_CELL_RAM), and what a cell touches of its 1 GiB past
  * that is in no sum here until it is touched: what sv keeps free is what
  * there is for it, and cells that together touch more end the run as
- * before (tests/swell). Closing that is a cell's RAM promised by the
- * page and charged like a share of a pool; not built. The same holds for
+ * before (tests/swell); one cell whose data stacks run away takes up to
+ * its 1 GiB before its pool is empty, half of the usual 2 GiB machine,
+ * and two of them end it. Closing that is a cell's RAM committed and
+ * grown by an op that sv refuses when the machine has no room, the
+ * change after the one that made RAM 1 GiB; not built. The same holds for
  * a small unit of the block pool, block 0 of a space: it is asked for
  * the pages of its block that are not zero, and a page a cell writes
  * into it later the host backs at the fault (sv/space.c, unit_free).
