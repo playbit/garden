@@ -124,6 +124,7 @@ is over boots. The entry has the method and the spread.
 | an input record to the cell's message, 12 rects, mean, beside the compositor on the window's surface | 622 to 744 µs | 2026-11-14 | [m7-b3-numbers](m7-b3-numbers.md) |
 | an input record to the present of the frame that shows it, mean, and with Dawn's present to the glass | 0.87 to 1.06 ms; about 22 ms | 2026-11-14 | [m7-b3-numbers](m7-b3-numbers.md) |
 | the compositor's first present on the window's surface, after its cell's start, Metal having its pipeline | 34 to 45 ms | 2026-11-14 | [m7-b3-numbers](m7-b3-numbers.md) |
+| the same where Metal compiles the pipeline: the first run of a shader text from a path; of it, the fragment stage's library and the pipeline state | 230 ms more; 199 to 211 ms and 17 to 23 ms | 2026-11-14 | [m7-cold-start](m7-cold-start.md) |
 | **The GPU ring** | | | |
 | a round trip, both sides awake | 273 to 278 ns, no exit | 2026-11-10 | [m7-b1-surface-size](m7-b1-surface-size.md) |
 | a client's request and its answer through the `gpu` cell | 131 to 138 µs | 2026-11-10 | [m7-a1-gpu-cell](m7-a1-gpu-cell.md) |
