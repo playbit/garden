@@ -10,8 +10,9 @@
  * the state of the flush whose superblock it holds, and ostore_verify must
  * find nothing. A page of each kind broken in turn must be survived and
  * reported, and a broken data page fail its block alone; a node broken in
- * both its copies must fail the blocks under it by name. The refusals and
- * the limits come last. */
+ * both its copies must fail the blocks under it by name. A node of object
+ * 0 or 1 forged well formed in every way but one must be refused. The
+ * refusals and the limits come last. */
 #include "lib/ostore.h"
 
 #include <inttypes.h>
@@ -1951,6 +1952,598 @@ static void limits(void) {
     reports_allowed = 0;
 }
 
+/* ---- Nodes of objects 0 and 1 forged ---------------------------------- */
+
+/* A store whose object 0 or 1 holds a node that is well formed in every
+ * way but one, which the open must refuse as corrupt (docs/store.md, "The
+ * trees of objects 0 and 1" and "Reading", 3): a child past the children
+ * the tree's shape uses or past the object's size, a node above level 1
+ * stored dense, a child named by its hash with no place, or the top's two
+ * copies in one extent. A bit flipped
+ * in a node never reaches these rules, since the node's check fails first
+ * and its other copy serves, so the store is forged in the view by the
+ * test's own reading and writing of the format, not the core's: the node,
+ * changed, at two places taken from pages the last verify found free, its
+ * old places released; each node above it encoded again in place with
+ * the child's new pointer, its hash and check computed again, up to the
+ * top, which the superblock holds, or for object 1 record 1, in object
+ * 0's table page 0, which is carried up object 0's tree in turn; the
+ * bitmap's pages with what was taken and released, the hash pages above
+ * them, and the superblock's free-space fields and its own hash, at both
+ * copies of the current one. Every node the forge reads must encode again
+ * to the bytes the core wrote and give the hash and check its pointer
+ * holds. Nothing may be reported, so that no case is refused for a copy
+ * that fails its check; which check refuses each case shows only when
+ * that check is taken out of the core and the case is no longer refused.
+ * The control, the same forge with nothing wrong, opens, verifies and
+ * finds every object. */
+#define FORGE_FAN1  73    /* the children a level-1 node of object 0 or 1 uses */
+#define FORGE_FAN   64    /* and a node above level 1 */
+#define FORGE_PAGES 64    /* the most pages a forge writes in the view */
+#define FORGE_BITS  32768 /* a bitmap page's bits (docs/store.md, "Free space") */
+#define FORGE_ITEMS 102   /* a hash page's entries, 40 bytes each: hash, home */
+#define SB_GEN      16    /* the superblock's fields (docs/store.md) */
+#define SB_OBJECTS  48    /* object 0's top: a pointer, 56 bytes */
+#define SB_HEIGHT   104
+#define SB_SIZE     112
+#define SB_FREE     120 /* free_hash, then free_home at 152 and free_pages at 160 */
+#define SB_HASH     176
+#define REC1        256 /* record 1 in table page 0: size at 24, height 40, top 48 */
+#define F_SAME      0   /* nothing wrong: the control */
+#define F_CHILD     1   /* a child the shape does not allow, at an index */
+#define F_DENSE     2   /* stored dense, form 3, with the same children */
+#define F_NOWHERE   3   /* a child named by its hash with no place */
+#define F_EXTENT    4   /* the top's two copies in one extent */
+
+struct fnode {
+    struct ostore_ptr c[BLOCK];
+};
+
+static uint8_t*     forge_buf; /* the view's forged pages */
+static uint64_t     forge_at[FORGE_PAGES];
+static uint32_t     forge_n;
+static uint8_t      forge_bytes[OSTORE_NODE_PAGES * PAGE];
+static struct fnode forge_walk; /* forge_find's */
+static struct fnode forge_up;   /* forge_set's */
+static struct fnode forge_node; /* the case's */
+static struct fnode forge_aux;  /* a child made or dropped */
+static uint32_t     forge_levels;
+static uint32_t     forge_first[8];
+static uint32_t     forge_items;
+static char         forge_what[160];
+
+static void forge_clear(void) {
+    view_clear();
+    forge_n = 0;
+}
+
+static uint64_t forge_pg(uint64_t place) {
+    return place & OSTORE_PLACE_PAGE;
+}
+
+static uint32_t forge_form(uint64_t place) {
+    return (uint32_t)(place >> 60);
+}
+
+/* Page p as the view has it. */
+static const uint8_t* forge_rd(uint64_t p) {
+    check(p < dev_pages, "a forged read on the device");
+    return over[p] != NULL ? over[p] : dmain.mem + p * PAGE;
+}
+
+/* Page p of the view to write: a copy of the device's, made at the
+ * first write. */
+static uint8_t* forge_wr(uint64_t p) {
+    for (uint32_t i = 0; i < forge_n; i++) {
+        if (forge_at[i] == p) {
+            return forge_buf + (uint64_t)i * PAGE;
+        }
+    }
+    check(p < dev_pages && over[p] == NULL && forge_n < FORGE_PAGES, "a page the forge may write");
+    uint8_t* b = forge_buf + (uint64_t)forge_n * PAGE;
+    forge_at[forge_n++] = p;
+    memcpy(b, dmain.mem + p * PAGE, PAGE);
+    over[p] = b;
+    over_list[over_n++] = (uint32_t)p;
+    return b;
+}
+
+/* The current superblock's front page: of A and B the one of the higher
+ * generation, A when they are equal. */
+static uint64_t forge_sb(void) {
+    uint64_t a = 0;
+    uint64_t b = 0;
+    memcpy(&a, forge_rd(0) + SB_GEN, 8);
+    memcpy(&b, forge_rd(1) + SB_GEN, 8);
+    return b > a ? 1 : 0;
+}
+
+static uint64_t forge_sb_get(uint32_t off) {
+    uint64_t v = 0;
+    memcpy(&v, forge_rd(forge_sb()) + off, 8);
+    return v;
+}
+
+/* The current superblock with len bytes at off from src, its hash that of
+ * its page with the hash zero, at its front and end pages. */
+static void forge_sb_put(uint32_t off, const void* src, uint32_t len) {
+    uint64_t f = forge_sb();
+    uint8_t* b = forge_wr(f);
+    uint8_t  h[HASH];
+    memcpy(b + off, src, len);
+    memset(b + SB_HASH, 0, HASH);
+    sha256(b, PAGE, h);
+    memcpy(b + SB_HASH, h, HASH);
+    memcpy(forge_wr(dev_pages - 2 + f), b, PAGE);
+}
+
+/* The free-space area's items by level, from P: the bitmap's pages, then
+ * levels of hash pages, each a hundred-and-second of the one below
+ * rounded up, until a level is one page. */
+static void forge_layout(void) {
+    uint32_t count = (uint32_t)((dev_pages + FORGE_BITS - 1) / FORGE_BITS);
+    uint32_t first = 0;
+    forge_levels = 0;
+    for (;;) {
+        check(forge_levels < 8, "the free space's levels");
+        forge_first[forge_levels++] = first;
+        first += count;
+        if (forge_levels > 1 && count == 1) {
+            break;
+        }
+        count = (count + FORGE_ITEMS - 1) / FORGE_ITEMS;
+    }
+    forge_items = first;
+}
+
+/* Home h of item i, at the area's first copy or its second. */
+static uint64_t forge_item(uint32_t i, uint32_t h, uint32_t copy) {
+    uint64_t base = copy == 0 ? 2 : dev_pages - 2 - 2 * (uint64_t)forge_items;
+    return base + 2 * (uint64_t)i + h;
+}
+
+/* The home of item i, of level k: the superblock's for the top, else its
+ * entry's in the hash page above it, read from the top down. */
+static uint32_t forge_home(uint32_t i, uint32_t k) {
+    uint32_t home = (uint32_t)forge_sb_get(SB_FREE + 32);
+    uint32_t x = forge_items - 1;
+    for (uint32_t l = forge_levels - 1; l > k; l--) {
+        uint32_t j = i - forge_first[k]; /* i's ancestor at level l − 1, its index there */
+        for (uint32_t m = k; m + 1 < l; m++) {
+            j /= FORGE_ITEMS;
+        }
+        uint64_t h = 0;
+        memcpy(&h, forge_rd(forge_item(x, home, 0)) + 40 * (j % FORGE_ITEMS) + 32, 8);
+        check(h <= 1, "a free-space entry's home");
+        home = (uint32_t)h;
+        x = forge_first[l - 1] + j;
+    }
+    check(x == i, "an item's home found from the top");
+    return home;
+}
+
+static int forge_bit(uint64_t p) {
+    uint32_t i = (uint32_t)(p / FORGE_BITS);
+    uint64_t w = 0;
+    memcpy(&w, forge_rd(forge_item(i, forge_home(i, 0), 0)) + (p % FORGE_BITS) / 64 * 8, 8);
+    return (int)(w >> (p % 64) & 1);
+}
+
+/* Page p marked in use, or free, in the view's bitmap: its bitmap page at
+ * both copies of its home, each hash page above it in turn, and the
+ * superblock's free_hash and free_pages. */
+static void forge_mark(uint64_t p, int used) {
+    check(forge_bit(p) != used, "a page forged in use was free, or free in use");
+    uint32_t x = (uint32_t)(p / FORGE_BITS);
+    uint32_t home = forge_home(x, 0);
+    uint8_t* b = forge_wr(forge_item(x, home, 0));
+    uint64_t w = 0;
+    memcpy(&w, b + (p % FORGE_BITS) / 64 * 8, 8);
+    w ^= 1ull << (p % 64);
+    memcpy(b + (p % FORGE_BITS) / 64 * 8, &w, 8);
+    memcpy(forge_wr(forge_item(x, home, 1)), b, PAGE);
+    for (uint32_t k = 0; k + 1 < forge_levels; k++) {
+        uint32_t j = x - forge_first[k];
+        uint32_t up = forge_first[k + 1] + j / FORGE_ITEMS;
+        uint32_t uh = forge_home(up, k + 1);
+        uint8_t* u = forge_wr(forge_item(up, uh, 0));
+        sha256(forge_rd(forge_item(x, home, 0)), PAGE, u + 40 * (j % FORGE_ITEMS));
+        memcpy(forge_wr(forge_item(up, uh, 1)), u, PAGE);
+        x = up;
+        home = uh;
+    }
+    uint8_t  h[HASH];
+    uint64_t zeros = forge_sb_get(SB_FREE + 40) + (used ? (uint64_t)-1 : 1);
+    sha256(forge_rd(forge_item(x, home, 0)), PAGE, h);
+    forge_sb_put(SB_FREE, h, HASH);
+    forge_sb_put(SB_FREE + 40, &zeros, 8);
+}
+
+/* A run of n pages in one extent, that of page other when same and
+ * another when not (other dev_pages for any), that the last verify found
+ * nothing at and the view's bitmap has free: marked in use, its first
+ * page. */
+static uint64_t forge_take(uint32_t n, uint64_t other, int same) {
+    uint64_t end = dev_pages - 2 - 2 * (uint64_t)forge_items;
+    for (uint64_t p = 2 + 2 * (uint64_t)forge_items; p + n <= end; p++) {
+        if ((p / BLOCK == other / BLOCK) != same || p % BLOCK + n > BLOCK) {
+            continue;
+        }
+        uint32_t k = 0;
+        while (k < n && reach[p + k].kind == 0 && !forge_bit(p + k)) {
+            k++;
+        }
+        if (k == n) {
+            for (k = 0; k < n; k++) {
+                forge_mark(p + k, 1);
+            }
+            return p;
+        }
+    }
+    check(0, "free pages to forge into");
+    return 0;
+}
+
+static int forge_zero_at(const struct ostore_ptr* x, uint32_t level) {
+    return memcmp(x->hash, zero_hash[level], HASH) == 0;
+}
+
+static void forge_zero(struct ostore_ptr* x, uint32_t level) {
+    memset(x, 0, sizeof *x);
+    memcpy(x->hash, zero_hash[level], HASH);
+}
+
+/* A sparse entry's size: 56 bytes in form 5, 64 in form 6. */
+static uint32_t forge_es(uint32_t form) {
+    return form == OSTORE_FORM_SPARSE2 ? 56 : 64;
+}
+
+/* A node of level level in form 5, 6 or 3 into out (docs/store.md, "A
+ * node as stored"): its length in bytes. */
+static uint32_t forge_encode(const struct fnode* n, uint32_t level, uint32_t form, uint8_t* out) {
+    if (form == OSTORE_FORM_UPPER_DENSE) {
+        for (uint32_t i = 0; i < BLOCK; i++) {
+            const struct ostore_ptr* c = &n->c[i];
+            memcpy(out + 32 * i, c->hash, HASH);
+            memcpy(out + 16384 + 8 * i, &c->place[0], 8);
+            memcpy(out + 20480 + 8 * i, &c->place[1], 8);
+            memcpy(out + 24576 + 8 * i, &c->check, 8);
+        }
+        return OSTORE_NODE_PAGES * PAGE;
+    }
+    uint32_t es = forge_es(form);
+    uint32_t k = 0;
+    memset(out, 0, PAGE);
+    for (uint32_t i = 0; i < BLOCK; i++) {
+        const struct ostore_ptr* c = &n->c[i];
+        if (forge_zero_at(c, level - 1)) {
+            continue;
+        }
+        check(k < PAGE / es, "a sparse node's entries fit its page");
+        uint8_t* e = out + k++ * es;
+        uint16_t idx = (uint16_t)i;
+        memcpy(e, &idx, 2);
+        memcpy(e + 8, &c->place[0], 8);
+        memcpy(e + 16, &c->place[1], 8);
+        if (form == OSTORE_FORM_UPPER_SPARSE) {
+            memcpy(e + 24, &c->check, 8);
+        }
+        memcpy(e + es - HASH, c->hash, HASH);
+    }
+    return PAGE;
+}
+
+static void forge_decode(const uint8_t* b, uint32_t level, uint32_t form, struct fnode* n) {
+    uint32_t es = forge_es(form);
+    for (uint32_t i = 0; i < BLOCK; i++) {
+        forge_zero(&n->c[i], level - 1);
+    }
+    for (uint32_t k = 0; k < PAGE / es && !all_zero(b + k * es, es); k++) {
+        const uint8_t* e = b + k * es;
+        uint16_t       idx = 0;
+        memcpy(&idx, e, 2);
+        check(idx < BLOCK, "a sparse entry's index");
+        struct ostore_ptr* c = &n->c[idx];
+        memcpy(&c->place[0], e + 8, 8);
+        memcpy(&c->place[1], e + 16, 8);
+        if (form == OSTORE_FORM_UPPER_SPARSE) {
+            memcpy(&c->check, e + 24, 8);
+        }
+        memcpy(c->hash, e + es - HASH, HASH);
+    }
+}
+
+/* A node's hash, of its 512 children's hashes, and its check, the first 8
+ * bytes of the hash of its len bytes as stored, into x. */
+static void forge_sums(
+    const struct fnode* n, const uint8_t* b, uint32_t len, struct ostore_ptr* x) {
+    struct sha256 st2;
+    uint8_t       d[HASH];
+    sha256_init(&st2);
+    for (uint32_t i = 0; i < BLOCK; i++) {
+        sha256_update(&st2, n->c[i].hash, HASH);
+    }
+    sha256_final(&st2, x->hash);
+    sha256(b, len, d);
+    memcpy(&x->check, d, 8);
+}
+
+/* The node x names, of level level, into n through the view: one sparse
+ * page of its level's form, its two copies the same bytes, which decode
+ * and encode again to themselves and give x's hash and check. */
+static void forge_load(const struct ostore_ptr* x, uint32_t level, struct fnode* n) {
+    uint32_t form = forge_form(x->place[0]);
+    check(
+        form == (level == 1 ? OSTORE_FORM_SPARSE2 : OSTORE_FORM_UPPER_SPARSE)
+            && forge_form(x->place[1]) == form,
+        "a node of object 0 or 1 one page of its level's form");
+    const uint8_t*    b = forge_rd(forge_pg(x->place[0]));
+    struct ostore_ptr y = *x;
+    check(memcmp(b, forge_rd(forge_pg(x->place[1])), PAGE) == 0, "a node's copies the same bytes");
+    forge_decode(b, level, form, n);
+    forge_encode(n, level, form, forge_bytes);
+    check(memcmp(forge_bytes, b, PAGE) == 0, "a node encoded again to the bytes stored");
+    forge_sums(n, b, PAGE, &y);
+    check(
+        memcmp(y.hash, x->hash, HASH) == 0 && y.check == x->check,
+        "a node's hash and check the ones its pointer holds");
+}
+
+/* n, of level level, in form at pages at[0] and at[1] of the view: x
+ * its pointer. */
+static void forge_put(
+    const struct fnode* n,
+    uint32_t            level,
+    uint32_t            form,
+    const uint64_t      at[2],
+    struct ostore_ptr*  x) {
+    uint32_t len = forge_encode(n, level, form, forge_bytes);
+    for (uint32_t c = 0; c < 2; c++) {
+        for (uint32_t k = 0; k < len / PAGE; k++) {
+            memcpy(forge_wr(at[c] + k), forge_bytes + (uint64_t)k * PAGE, PAGE);
+        }
+        x->place[c] = (uint64_t)form << 60 | at[c];
+    }
+    forge_sums(n, forge_bytes, len, x);
+}
+
+/* n at two places taken, in different extents, or in one when same. */
+static void forge_store(
+    const struct fnode* n, uint32_t level, uint32_t form, int same, struct ostore_ptr* x) {
+    uint32_t len = form == OSTORE_FORM_UPPER_DENSE ? OSTORE_NODE_PAGES : 1;
+    uint64_t at[2];
+    at[0] = forge_take(len, dev_pages, 0);
+    at[1] = forge_take(len, at[0], same);
+    forge_put(n, level, form, at, x);
+}
+
+/* A page of bytes b at two places taken: x its pointer. */
+static void forge_page(const uint8_t* b, struct ostore_ptr* x) {
+    memset(x, 0, sizeof *x);
+    x->place[0] = forge_take(1, dev_pages, 0);
+    x->place[1] = forge_take(1, x->place[0], 0);
+    memcpy(forge_wr(x->place[0]), b, PAGE);
+    memcpy(forge_wr(x->place[1]), b, PAGE);
+    sha256(b, PAGE, x->hash);
+}
+
+static uint32_t forge_fan(uint32_t l) {
+    return l == 1 ? FORGE_FAN1 : FORGE_FAN;
+}
+
+/* Of an object 0 or 1 of size table pages, its nodes at level l; its
+ * pages at level 0. */
+static uint64_t forge_count(uint64_t size, uint32_t l) {
+    for (uint32_t k = 1; k <= l; k++) {
+        size = (size + forge_fan(k) - 1) / forge_fan(k);
+    }
+    return size;
+}
+
+/* The pointer at level l, position pos, of the tree under top, of height
+ * h, read through the view. */
+static void forge_find(
+    const struct ostore_ptr* top, uint64_t h, uint32_t l, uint64_t pos, struct ostore_ptr* out) {
+    uint64_t          at[OSTORE_LEVELS + 1];
+    struct ostore_ptr x = *top;
+    check(l <= h && h <= OSTORE_LEVELS, "a level of the tree");
+    at[l] = pos;
+    for (uint32_t k = l + 1; k <= h; k++) {
+        at[k] = at[k - 1] / forge_fan(k);
+    }
+    check(at[h] == 0, "a position under the top");
+    for (uint32_t k = (uint32_t)h; k > l; k--) {
+        forge_load(&x, k, &forge_walk);
+        x = forge_walk.c[at[k - 1] % forge_fan(k)];
+    }
+    *out = x;
+}
+
+/* Object w's top, height and size through the view: the superblock's, or
+ * record 1's in object 0's table page 0. */
+static void forge_top(int w, struct ostore_ptr* top, uint64_t* h, uint64_t* size) {
+    const uint8_t* sb = forge_rd(forge_sb());
+    memcpy(top, sb + SB_OBJECTS, sizeof *top);
+    memcpy(h, sb + SB_HEIGHT, 8);
+    memcpy(size, sb + SB_SIZE, 8);
+    if (w == 1) {
+        struct ostore_ptr p;
+        uint8_t           x[HASH];
+        forge_find(top, *h, 0, 0, &p);
+        const uint8_t* r = forge_rd(forge_pg(p.place[0]));
+        sha256(r, PAGE, x);
+        check(memcmp(x, p.hash, HASH) == 0, "table page 0 its hash's");
+        memcpy(size, r + REC1 + 24, 8);
+        memcpy(h, r + REC1 + 40, 8);
+        memcpy(top, r + REC1 + 48, sizeof *top);
+    }
+}
+
+/* The pointer at level l, position pos, of object w, made x: each node
+ * above it encoded again in place with its child's new pointer, up to the
+ * top, which the superblock takes, or for object 1 record 1, whose page
+ * is then set in object 0 the same way. */
+static void forge_set(int w, uint32_t l, uint64_t pos, const struct ostore_ptr* x) {
+    struct ostore_ptr top;
+    struct ostore_ptr cur = *x;
+    uint64_t          h = 0;
+    uint64_t          size = 0;
+    forge_top(w, &top, &h, &size);
+    for (uint32_t k = l + 1; k <= h; k++) {
+        struct ostore_ptr px;
+        forge_find(&top, h, k, pos / forge_fan(k), &px);
+        forge_load(&px, k, &forge_up);
+        forge_up.c[pos % forge_fan(k)] = cur;
+        uint64_t at[2] = { forge_pg(px.place[0]), forge_pg(px.place[1]) };
+        forge_put(&forge_up, k, forge_form(px.place[0]), at, &cur);
+        pos /= forge_fan(k);
+    }
+    if (w == 0) {
+        forge_sb_put(SB_OBJECTS, &cur, sizeof cur);
+        return;
+    }
+    struct ostore_ptr p0;
+    forge_top(0, &top, &h, &size);
+    forge_find(&top, h, 0, 0, &p0);
+    uint8_t* b = forge_wr(forge_pg(p0.place[0]));
+    memcpy(b + REC1 + 48, &cur, sizeof cur);
+    memcpy(forge_wr(forge_pg(p0.place[1])), b, PAGE);
+    sha256(b, PAGE, p0.hash);
+    forge_set(0, 0, 0, &p0);
+}
+
+/* The two places of a page or a sparse node released. */
+static void forge_free(const struct ostore_ptr* x) {
+    forge_mark(forge_pg(x->place[0]), 0);
+    forge_mark(forge_pg(x->place[1]), 0);
+}
+
+/* What x, of level level, holds released: its places, and a level-1
+ * node's pages. */
+static void forge_drop(const struct ostore_ptr* x, uint32_t level) {
+    check(level <= 1, "a child dropped of level 0 or 1");
+    if (level == 1) {
+        forge_load(x, 1, &forge_aux);
+        for (uint32_t i = 0; i < BLOCK; i++) {
+            if (!forge_zero_at(&forge_aux.c[i], 0)) {
+                forge_free(&forge_aux.c[i]);
+            }
+        }
+    }
+    forge_free(x);
+}
+
+/* A child of a node of level l of object 0 or 1 that its tree would hold
+ * at a position it uses: a page of bytes, or a level-1 node of one. */
+static void forge_child(uint32_t l, struct ostore_ptr* x) {
+    uint8_t b[PAGE];
+    page_fill(b, 0xF00D + l);
+    if (l == 1) {
+        forge_page(b, x);
+        return;
+    }
+    check(l == 2, "a child forged under level 2 at most");
+    for (uint32_t i = 0; i < BLOCK; i++) {
+        forge_zero(&forge_aux.c[i], 0);
+    }
+    forge_page(b, &forge_aux.c[0]);
+    forge_store(&forge_aux, 1, OSTORE_FORM_SPARSE2, 0, x);
+}
+
+static uint32_t forge_first_child(const struct fnode* n, uint32_t l) {
+    for (uint32_t i = 0; i < BLOCK; i++) {
+        if (!forge_zero_at(&n->c[i], l - 1)) {
+            return i;
+        }
+    }
+    check(0, "a node with a child");
+    return 0;
+}
+
+/* The last node of level l of object w forged as how says, idx the child
+ * of F_CHILD; then the view opened: refused as corrupt, or for F_SAME
+ * opened, verified and every object found. Nothing may be reported. */
+static void forge_case(int w, uint32_t l, uint32_t how, uint32_t idx, const char* what) {
+    snprintf(forge_what, sizeof forge_what, "forge: object %d, level %u: %s", w, l, what);
+    phase = forge_what;
+    forge_clear();
+    struct ostore_ptr top;
+    struct ostore_ptr x;
+    struct ostore_ptr nw;
+    uint64_t          h = 0;
+    uint64_t          size = 0;
+    forge_top(w, &top, &h, &size);
+    uint64_t pos = forge_count(size, l) - 1;
+    forge_find(&top, h, l, pos, &x);
+    forge_load(&x, l, &forge_node);
+    uint32_t form = l == 1 ? OSTORE_FORM_SPARSE2 : OSTORE_FORM_UPPER_SPARSE;
+    uint32_t c = forge_first_child(&forge_node, l);
+    if (how == F_CHILD) {
+        check(forge_zero_at(&forge_node.c[idx], l - 1), "a child forged where there is none");
+        forge_child(l, &forge_node.c[idx]);
+    } else if (how == F_NOWHERE) {
+        forge_drop(&forge_node.c[c], l - 1);
+        forge_node.c[c].place[0] = 0;
+        forge_node.c[c].place[1] = 0;
+        forge_node.c[c].check = 0;
+    } else if (how == F_DENSE) {
+        form = OSTORE_FORM_UPPER_DENSE;
+    } else if (l == 1) { /* the control moves a page too, as a child forged is made */
+        struct ostore_ptr moved;
+        forge_page(forge_rd(forge_pg(forge_node.c[c].place[0])), &moved);
+        forge_free(&forge_node.c[c]);
+        forge_node.c[c] = moved;
+    }
+    forge_store(&forge_node, l, form, how == F_EXTENT, &nw);
+    forge_free(&x);
+    forge_set(w, l, pos, &nw);
+    reports_allowed = 0;
+    int64_t e = ostore_open(&vst, &dview, dev_pages);
+    if (how == F_SAME) {
+        check(e == 0, "the control opens");
+        check(ostore_verify(&vst, vreach, 1) == 0, "the control verifies");
+        index_check(&vst, index_made);
+        check(
+            memcmp(&vst.table_top, &st.table_top, sizeof st.table_top) != 0,
+            "the control is a store forged");
+    } else {
+        check(e == OSTORE_E_CORRUPT, "the forged node refused as corrupt");
+    }
+    forge_clear();
+}
+
+/* Objects 0 and 1 of two levels each, the last level-1 node of each
+ * holding fewer than 73 table pages, forged, the controls first. */
+static void forge(void) {
+    index_grow(114, 2400, 0, 0);
+    phase = "forge";
+    check(ostore_verify(&st, reach, 0) == 0, "the store to forge verifies");
+    forge_layout();
+    forge_buf = malloc((uint64_t)FORGE_PAGES * PAGE);
+    check(forge_buf != NULL, "the forge's pages");
+    for (int w = 0; w < 2; w++) {
+        uint64_t size = w ? st.table.rec[1].size : st.table_size;
+        uint32_t last = (uint32_t)(size % FORGE_FAN1); /* the last level-1 node's pages */
+        uint32_t nodes = (uint32_t)forge_count(size, 1);
+        check(
+            forge_count(size, 2) == 1 && nodes > 1 && last != 0,
+            "objects 0 and 1 of two levels, the last level-1 node not full");
+        forge_case(w, 1, F_SAME, 0, "the control, a level-1 node and a page moved");
+        forge_case(w, 2, F_SAME, 0, "the control, the top moved");
+        forge_case(w, 1, F_CHILD, last, "a child past the last table page");
+        forge_case(w, 1, F_CHILD, FORGE_FAN1, "a child at index 73");
+        forge_case(w, 1, F_CHILD, BLOCK - 1, "a child at index 511");
+        forge_case(w, 2, F_CHILD, nodes, "a child past the last level-1 node");
+        forge_case(w, 2, F_CHILD, FORGE_FAN, "a child at index 64");
+        forge_case(w, 2, F_CHILD, BLOCK - 1, "a child at index 511");
+        forge_case(w, 2, F_DENSE, 0, "the top stored dense, form 3");
+        forge_case(w, 1, F_NOWHERE, 0, "a page named by its hash with no place");
+        forge_case(w, 2, F_NOWHERE, 0, "a level-1 node named by its hash with no place");
+        forge_case(w, 2, F_EXTENT, 0, "the top's two copies in one extent");
+    }
+    free(forge_buf);
+}
+
 int main(void) {
     j_old = malloc((uint64_t)JOURNAL_MAX * PAGE);
     srcbuf = malloc(BLOCK_BYTES);
@@ -1979,6 +2572,7 @@ int main(void) {
     records();
     index_grown();
     raise();
+    forge();
     bucket();
     family();
     dense();
