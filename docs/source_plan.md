@@ -59,8 +59,8 @@ Each is an afternoon, and each can overturn part of the design.
   next life's first line comes 28 to 39 ms after the decision, its
   compositor's first frame 72 to 84 ms
   (docs/measurements/s3-boot-space.md). `display=1` is not tried, and a
-  run that made a GPU ring powers off where it would restart
-  (`sv/main.c`).
+  run that made a GPU ring has `vzrun` give it back first (docs/m7.md
+  4).
 - **Before G1:** `lang` built freestanding and run in a cell on
   `tests.clicker`'s source held in memory. Whether its arenas fit a
   cell's RAM and what the shim for its C library comes to. Tried on the

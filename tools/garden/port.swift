@@ -996,28 +996,12 @@ func activate(_ c: Connection, root: String) throws -> ActivateResult {
     var conn: Connection? = c
     var made = false // conn is one made here, c closed: a descriptor's number says nothing, being reused
     while DispatchTime.now().uptimeNanoseconds - start < 60_000_000_000 {
-        // vzrun ended: a VM that powered off where it would restart, as a run
-        // that made the GPU ring does (docs/m7.md 4), comes up from nothing.
-        // sv's line says which restart it was (sv/main.c, restart): the halt
-        // of the life before, for this activation, or the end of the
-        // activated root's init, a root that failed at its start.
+        // vzrun ended: a VM that powered off where it would restart, as sv
+        // does when vzrun did not give the GPU ring back in time (docs/m7.md
+        // 4), comes up from nothing; sv's lines say why.
         if conn == nil, let pid = readPid(c.instance), !alive(pid) {
-            let tail = consoleTail(c.instance, 20)
-            let why = tail.last(where: { $0.contains("this run made a GPU ring") }) ?? ""
-            // An incognito instance's store was a clone that went with vzrun,
-            // and the activation with it: garden keeps no record of a boot's
-            // words, so the advice says so.
-            let incognito = "; on an instance booted incognito=1 the store went with vzrun, and the activation with it"
-            let next = why.contains("sv: halt:")
-                ? "the life before made a GPU ring, so sv powered off where it would restart into the root: garden boot "
-                    + "boots it, counting an attempt, and garden good declares it once it runs" + incognito
-                : why.contains("the root's init ended")
-                ? "the root's init ended in its first life, which made a GPU ring, so sv powered off where it would restart: "
-                    + "the root failed at its start; the next garden boot is its second attempt, which garden good declares "
-                    + "if it runs, and the boot after a second failure boots good" + incognito
-                : "the console says why"
-            throw Failure("\(c.instance.name)'s vzrun ended before it came up from the root \(want): \(next). The console:\n  "
-                + tail.joined(separator: "\n  "), lost: true)
+            throw Failure("\(c.instance.name)'s vzrun ended before it came up from the root \(want); the console:\n  "
+                + consoleTail(c.instance, 20).joined(separator: "\n  "), lost: true)
         }
         if conn == nil, let fd = try connectSocket(c.instance) {
             conn = Connection(instance: c.instance, fd: fd)

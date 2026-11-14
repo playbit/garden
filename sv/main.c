@@ -620,8 +620,8 @@ static void give_init(
         give_port(PORT_PEER, SYS_BOOT_PEER);
     }
     if (gpu) {
-        /* The GPU (docs/m7.md 3): the ring, then the port's Channel, whose
-         * first bytes out say where the ring is. */
+        /* The GPU (docs/m7.md 3): the ring, then the port's Channel, and
+         * where the ring is to vzrun on the ring port. */
         uint32_t ring = gpu_ring_create(auxv_get(envp, LINUX_AT_PAGESZ));
         m.kind = SYS_BOOT_GPU_RING;
         sv_send(b1, &m, ring, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
@@ -1470,15 +1470,16 @@ static _Noreturn void restart(const char* why) {
         sv_die("bug: a restart of sv that is not PID 1");
     }
     reports();
+    /* vzrun maps the ring's memory and writes there until it lets go of
+     * it (sv/gpu.h): the next life's pool is on the same memory. */
+    bool held = gpu_ring_made() && !gpu_ring_release();
     print_str(SV_STDERR, "sv: ");
     print_str(SV_STDERR, why);
-    if (gpu_ring_made()) {
-        /* vzrun maps the ring's memory for the VM's life and may write
-         * there (sv/gpu.h): the next life's pool must not lie under it. */
+    if (held) {
         print_str(
             SV_STDERR,
-            ": this run made a GPU ring, which vzrun maps for the VM's life: no restart, "
-            "powering off; the next boot boots the boot space\n");
+            ": the GPU ring may still be vzrun's: no restart, powering off; the next boot "
+            "boots the boot space\n");
         (void)store_flush();
         sv_exit(0);
     }
@@ -2141,8 +2142,7 @@ static void boot_root_cells(const char** envp) {
     int agent = port_open(PORT_AGENT); /* init refuses a gateway without it */
     int peer = port_open(PORT_PEER);   /* and a replicator without this */
     /* and a GPU cell without the ring and its port, which are made for a
-     * root that names one and for no other: a run that made the ring
-     * powers off where it would restart (restart). */
+     * root that names one and for no other. */
     int gpu = boot_root_gpu() && port_open(PORT_GPU);
     sv_cell_count = SV_INIT_SLOT + 1;
     for (uint32_t i = 0; i <= SV_INIT_SLOT; i++) {

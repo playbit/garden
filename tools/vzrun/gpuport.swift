@@ -1,11 +1,14 @@
-// tools/vzrun/gpuport.swift: the GPU port and the ring behind it
-// (docs/m7.md 3; cell/gpu.h). With gpu=1, vzrun attaches port 3 of the
-// console device and a virtio device of its own that the guest has no
-// driver for. The device is there for one call, guestMemoryMapping: sv
-// writes where the ring's three pieces are in the guest's physical memory
-// as the port's first bytes, vzrun maps them, and from then on the cell
-// that holds the ring and tools/vzrun/gpuring.c pass frames through that
-// memory, the port carrying only the bytes that wake a sleeping side.
+// tools/vzrun/gpuport.swift: the GPU port, the ring port and the ring
+// behind them (docs/m7.md 3; cell/gpu.h). With gpu=1, vzrun attaches ports
+// 3 and 5 of the console device and a virtio device of its own that the
+// guest has no driver for. The device is there for one call,
+// guestMemoryMapping: sv writes where the ring's three pieces are in the
+// guest's physical memory on the ring port, which only sv holds, vzrun maps
+// them, and from then on the cell that holds the ring and
+// tools/vzrun/gpuring.c pass frames through that memory, the GPU port
+// carrying only the bytes that wake a sleeping side. Before sv executes
+// itself it asks for the ring back on the ring port, and its next life
+// makes a ring of its own.
 
 import Foundation
 import Virtualization
@@ -13,8 +16,10 @@ import Virtualization
 final class GPUPort: NSObject, VZCustomVirtioDeviceConfigurationDelegate, VZCustomVirtioDeviceDelegate {
     let queue = DispatchQueue(label: "garden.vzrun.gpuport")
     var device: VZCustomVirtioDevice?
-    let toGuest = Pipe()
+    let toGuest = Pipe() // the GPU port: knocks, the cell's and vzrun's
     let fromGuest = Pipe()
+    let ringToGuest = Pipe() // the ring port: sv's records and vzrun's answer
+    let ringFromGuest = Pipe()
     var mappings: [VZGuestMemoryMapping] = [] // kept: a mapping lives as long as it is held
 
     // A device no driver in Linux claims: the guest's virtio core lists it
@@ -50,29 +55,76 @@ final class GPUPort: NSObject, VZCustomVirtioDeviceConfigurationDelegate, VZCust
         return port
     }
 
-    // The thread that waits for sv's setup record, maps the pieces and
-    // serves the ring. A guest that never names gpu=<cell> writes no record
-    // and the thread waits in its read until vzrun ends.
+    func ringPort() -> VZVirtioConsolePortConfiguration {
+        let port = VZVirtioConsolePortConfiguration()
+        port.name = "garden-gpu-ring"
+        port.attachment = VZFileHandleSerialPortAttachment(
+            fileHandleForReading: ringToGuest.fileHandleForReading,
+            fileHandleForWriting: ringFromGuest.fileHandleForWriting)
+        return port
+    }
+
+    // The pieces at sv's addresses, mapped through the device and kept in
+    // mappings until sv takes the ring back.
+    func map(_ address: [UInt64]) -> [UnsafeMutablePointer<UInt8>?] {
+        var pieces: [UnsafeMutablePointer<UInt8>?] = []
+        queue.sync {
+            guard let dev = device else { fail("gpu: no device to map guest memory through") }
+            for a in address {
+                guard let m = dev.guestMemoryMapping(atPhysicalAddress: a, length: Int(GPURING_PIECE_BYTES)) else {
+                    fail("gpu: cannot map the guest's memory at 0x\(String(a, radix: 16))")
+                }
+                mappings.append(m)
+                pieces.append(m.mutableBytes.assumingMemoryBound(to: UInt8.self))
+            }
+        }
+        return pieces
+    }
+
+    // The thread that reads sv's records on the ring port. A setup maps the
+    // pieces and starts a thread that serves the ring. A release has that
+    // thread end every stream and return, unmaps the pieces and answers:
+    // the next life of sv, whose pool is on the memory this one gives back,
+    // comes once vzrun touches none of it (docs/m7.md 4). The two come in
+    // that order, a release only for a ring set up; anything else is a
+    // bug of sv's, and vzrun ends. A guest that never names gpu=<cell>
+    // writes no record and the thread waits in its read until vzrun ends.
     func start() {
         let t = Thread { [self] in
+            let ringIn = ringFromGuest.fileHandleForReading.fileDescriptor
+            let ringOut = ringToGuest.fileHandleForWriting.fileDescriptor
             let inFd = fromGuest.fileHandleForReading.fileDescriptor
             let outFd = toGuest.fileHandleForWriting.fileDescriptor
-            var address = [UInt64](repeating: 0, count: Int(GPURING_PIECES))
-            if gpuring_read_setup(inFd, &address) != 0 {
-                fail("gpu: the GPU port's first bytes are not sv's setup record")
-            }
-            var pieces: [UnsafeMutablePointer<UInt8>?] = []
-            queue.sync {
-                guard let dev = device else { fail("gpu: no device to map guest memory through") }
-                for a in address {
-                    guard let m = dev.guestMemoryMapping(atPhysicalAddress: a, length: Int(GPURING_PIECE_BYTES)) else {
-                        fail("gpu: cannot map the guest's memory at 0x\(String(a, radix: 16))")
+            var served: DispatchSemaphore? = nil // the ring's thread, once it has returned
+            while true {
+                var address = [UInt64](repeating: 0, count: Int(GPURING_PIECES))
+                let kind = gpuring_read_control(ringIn, &address)
+                if kind == GPURING_SETUP && served == nil {
+                    let pieces = map(address)
+                    let done = DispatchSemaphore(value: 0)
+                    served = done
+                    let ring = Thread {
+                        var p = pieces
+                        gpuring_serve(&p, inFd, outFd)
+                        done.signal()
                     }
-                    mappings.append(m)
-                    pieces.append(m.mutableBytes.assumingMemoryBound(to: UInt8.self))
+                    ring.qualityOfService = .userInteractive
+                    ring.start()
+                } else if kind == GPURING_RELEASE, let done = served {
+                    let t0 = DispatchTime.now().uptimeNanoseconds
+                    gpuring_release()
+                    done.wait()
+                    queue.sync { mappings.removeAll() }
+                    served = nil
+                    let ms = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
+                    FileHandle.standardError.write(
+                        String(format: "vzrun: gpu: the ring given back for sv's restart in %.1f ms\n", ms)
+                            .data(using: .utf8)!)
+                    if gpuring_released(ringOut) != 0 { fail("gpu: the ring port's pipe failed") }
+                } else {
+                    fail("gpu: the ring port's bytes are not sv's setup and release, in that order")
                 }
             }
-            gpuring_serve(&pieces, inFd, outFd)
         }
         t.qualityOfService = .userInteractive
         t.start()

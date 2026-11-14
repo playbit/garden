@@ -25,12 +25,20 @@
  * destroyed (sv/cap.h), so sv keeps one of its own to the ring for the
  * run: the pages are the ring's whoever drops its handle. What the pool
  * gives back to the host is whole blocks of other objects, never part of
- * the ring's. A restart of sv would have to keep the ring's pages out
- * too, since its next life has a pool of its own on the same memory: a
- * run that made the ring powers off where it would restart (sv/main.c,
- * restart). */
+ * the ring's. A restart of sv gives every page back, and its next life
+ * has a pool of its own on the same memory, so before it sv asks vzrun
+ * on the ring port to let go of the ring, and executes itself only once
+ * vzrun has said that it did (sv/main.c, restart).
+ *
+ * The ring port is sv's own, as the time port is (sv/time.c): no cell
+ * holds it, and what comes on it is vzrun's. The GPU port's bytes are
+ * the cell's to write too, and vzrun parses none of them: a setup record
+ * a cell could write would have vzrun map memory of the cell's choosing
+ * and write into it. The port is read only here, by the thread that
+ * restarts, and is in no wait of the main thread's. */
 #include "sv/gpu.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 
 #include "cell/gpu.h"
@@ -50,8 +58,67 @@ _Static_assert(GPU_PIECE == SYS_BLOCK_SIZE, "a piece of the ring is a block of t
 #define KPF_TAIL         (UINT64_C(1) << 16) /* KPF_COMPOUND_TAIL */
 #define KPF_THP          (UINT64_C(1) << 22)
 
+#define RING_PORT         5           /* /dev/vport<n>p5, "garden-gpu-ring" in vzrun */
+#define RING_PORT_WAIT_NS 1000000000u /* for the port's node and the setup's write, as the time */
+                                      /* port's: both take under a millisecond once there      */
+/* For vzrun's GPU_RING_RELEASED: its ring thread ends at its next look
+ * and drops the streams' servers, about a millisecond with the
+ * compositor's stream open (docs/m7.md 4), but a frame may be inside
+ * Dawn for a new shader's first compile, a tenth of a second for A1's
+ * (docs/measurements/m7-a1-dawn.md) and more for a larger one. Then the
+ * power-off. */
+#define RELEASE_WAIT_NS 2000000000u
+
 static uint64_t address[GPU_PIECES]; /* guest-physical, of each piece */
 static int      created;
+static int64_t  ring_port = -1;
+
+/* Sleeps a millisecond, or less when fd, unless it is -1, is readable. */
+static void pause_ms(int64_t fd) {
+    struct linux_pollfd   p = { .fd = (int32_t)fd, .events = LINUX_POLLIN, .revents = 0 };
+    struct linux_timespec ms = { .sec = 0, .nsec = 1000000 };
+    int64_t               r = linux_ppoll(fd >= 0 ? &p : NULL, fd >= 0 ? 1 : 0, &ms);
+    if (r < 0 && r != -LINUX_EINTR) {
+        sv_die("gpu: ppoll failed");
+    }
+}
+
+/* The ring port, whose node is made when vzrun announces the port, after
+ * the console driver's probe, as the time port's is. */
+static void ring_port_open(void) {
+    char     path[PORT_NODE_SIZE];
+    uint64_t deadline = sv_now_ns() + RING_PORT_WAIT_NS;
+    while (
+        (ring_port = port_node_open(RING_PORT, LINUX_O_RDWR, path)) < 0) { /* Bound: the deadline */
+        if (sv_now_ns() >= deadline) {
+            sv_die("gpu: no ring port: vzrun attaches it with gpu=1");
+        }
+        pause_ms(-1);
+    }
+    print_str(SV_STDERR, "sv: port: ");
+    print_str(SV_STDERR, path + 5);
+    print_str(SV_STDERR, ": the ring port\n");
+}
+
+/* A record on the ring port by deadline: whether the port took it whole.
+ * The console driver refuses a write with EAGAIN until vzrun has
+ * connected its end. */
+static bool control_write(const struct gpu_control* c, uint64_t deadline) {
+    const uint8_t* b = (const uint8_t*)c;
+    uint64_t       done = 0;
+    while (done < sizeof *c) { /* Bound: the deadline */
+        int64_t w = linux_write(ring_port, b + done, sizeof *c - done);
+        if (w > 0) {
+            done += (uint64_t)w;
+            continue;
+        }
+        if (w != -LINUX_EAGAIN || sv_now_ns() >= deadline) {
+            return false;
+        }
+        pause_ms(-1);
+    }
+    return true;
+}
 
 /* The frame number behind a page of ours. */
 static uint64_t frame_of(int64_t pagemap, const uint8_t* va, uint64_t host_page) {
@@ -108,6 +175,7 @@ uint32_t gpu_ring_create(uint64_t host_page) {
     if (host_page != SYS_PAGE_SIZE) {
         sv_die("gpu: the ring needs a host of 4 KiB pages");
     }
+    ring_port_open();
     int64_t object = object_create_memory(GPU_RING_SIZE, OBJECT_OWNER_SV, NULL);
     if (object < 0) {
         sv_die("gpu: no room for the ring");
@@ -149,15 +217,15 @@ void gpu_ring_announce(void) {
     if (!created) {
         sv_die("bug: the GPU ring announced before it was made");
     }
-    struct gpu_setup s;
-    memset(&s, 0, sizeof s);
-    s.magic = GPU_MAGIC;
-    s.pieces = GPU_PIECES;
+    struct gpu_control c;
+    memset(&c, 0, sizeof c);
+    c.magic = GPU_MAGIC;
+    c.kind = GPU_RING_SETUP;
     for (uint32_t i = 0; i < GPU_PIECES; i++) {
-        s.address[i] = address[i];
+        c.address[i] = address[i];
     }
-    if (port_send(PORT_GPU, (const uint8_t*)&s, sizeof s) != 0) {
-        sv_die("gpu: the GPU port did not take the setup record");
+    if (!control_write(&c, sv_now_ns() + RING_PORT_WAIT_NS)) {
+        sv_die("gpu: the ring port did not take the setup record");
     }
 }
 
@@ -165,4 +233,49 @@ _Static_assert(GPU_PIECES == 3, "the line gpu_ring_create prints names three pie
 
 int gpu_ring_made(void) {
     return created;
+}
+
+bool gpu_ring_release(void) {
+    if (!created || ring_port < 0) {
+        sv_die("bug: the GPU ring released before it was made");
+    }
+    struct gpu_control c;
+    memset(&c, 0, sizeof c);
+    c.magic = GPU_MAGIC;
+    c.kind = GPU_RING_RELEASE;
+    uint64_t start = sv_now_ns();
+    uint64_t deadline = start + RELEASE_WAIT_NS;
+    if (!control_write(&c, deadline)) {
+        print_str(SV_STDERR, "sv: gpu: the ring port did not take the release\n");
+        return false;
+    }
+    struct gpu_control answer;
+    uint8_t*           b = (uint8_t*)&answer;
+    uint64_t           got = 0;
+    while (got < sizeof answer) { /* Bound: the deadline */
+        int64_t n = linux_read(ring_port, b + got, sizeof answer - got);
+        if (n > 0) {
+            got += (uint64_t)n;
+            continue;
+        }
+        if (n < 0 && n != -LINUX_EAGAIN) {
+            print_str(SV_STDERR, "sv: gpu: the ring port could not be read\n");
+            return false;
+        }
+        if (sv_now_ns() >= deadline) {
+            print_str(SV_STDERR, "sv: gpu: vzrun did not let go of the ring within 2 s\n");
+            return false;
+        }
+        /* 0 bytes: vzrun's end is not connected, and the driver calls the
+         * port readable until it is, so the wait is a millisecond's. */
+        pause_ms(n == 0 ? -1 : ring_port);
+    }
+    if (answer.magic != GPU_MAGIC || answer.kind != GPU_RING_RELEASED) {
+        print_str(SV_STDERR, "sv: gpu: the ring port's answer is not GPU_RING_RELEASED\n");
+        return false;
+    }
+    print_str(SV_STDERR, "sv: gpu: vzrun let go of the ring in ");
+    print_u64(SV_STDERR, (sv_now_ns() - start) / 1000);
+    print_str(SV_STDERR, " us\n");
+    return true;
 }

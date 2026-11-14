@@ -29,6 +29,9 @@
 
 _Static_assert(GPURING_PIECES == GPU_PIECES, "the bridging header's count is cell/gpu.h's");
 _Static_assert(GPURING_PIECE_BYTES == GPU_PIECE, "the bridging header's size is cell/gpu.h's");
+_Static_assert(
+    GPURING_SETUP == GPU_RING_SETUP && GPURING_RELEASE == GPU_RING_RELEASE,
+    "the bridging header's kinds are cell/gpu.h's");
 
 static uint64_t now_ns(void) {
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
@@ -51,15 +54,17 @@ static int read_all(int fd, void* p, size_t n) {
     return 0;
 }
 
-int gpuring_read_setup(int in_fd, uint64_t address[GPURING_PIECES]) {
-    struct gpu_setup s;
-    if (read_all(in_fd, &s, sizeof s) < 0 || s.magic != GPU_MAGIC || s.pieces != GPU_PIECES) {
+int gpuring_read_control(int fd, uint64_t address[GPURING_PIECES]) {
+    struct gpu_control c;
+    if (read_all(fd, &c, sizeof c) < 0 || c.magic != GPU_MAGIC
+        || (c.kind != GPU_RING_SETUP && c.kind != GPU_RING_RELEASE))
+    {
         return -1;
     }
     for (uint32_t i = 0; i < GPU_PIECES; i++) {
-        address[i] = s.address[i];
+        address[i] = c.address[i];
     }
-    return 0;
+    return (int)c.kind;
 }
 
 #define PIPE_FAILED (-2) // beside GPU_BAD: the port's pipe, not the cell
@@ -91,6 +96,12 @@ static int knock(int out_fd) {
 #define FINISH_NS     1000000000ull
 static uint32_t ending;
 static uint32_t serving;
+// sv's restart (gpuring_release): set by the thread that reads the ring
+// port, and the ring's thread ends every stream at its next look, frames
+// left in the queue or not, since the cell may still run; a frame toward
+// the cell that finds no room is dropped, as at the run's end. Cleared by
+// gpuring_released, while no thread serves.
+static uint32_t releasing;
 
 // Puts a frame toward the cell and knocks when the cell sleeps: 0, or
 // GPU_BAD when the cell's index is not one or when there is no room and
@@ -117,8 +128,10 @@ static int put_frame(
         if (r == 1) {
             break;
         }
-        if (__atomic_load_n(&ending, __ATOMIC_SEQ_CST) != 0) {
-            return 0; // the run is over: the cell is gone, and its room would never come
+        if (__atomic_load_n(&ending, __ATOMIC_SEQ_CST) != 0
+            || __atomic_load_n(&releasing, __ATOMIC_SEQ_CST) != 0)
+        {
+            return 0; // the run or the ring is over: the cell's room may never come
         }
         usleep(pause);
         pause = pause * 2 > PAUSE_MAX_US ? PAUSE_MAX_US : pause * 2;
@@ -262,7 +275,8 @@ static int tick_due(const struct serve* s) {
 // with the frame, GPU_BAD when the cell's index or frame is not one,
 // PIPE_FAILED, or TICK. vzrun holds both ends of the pipe, so no end of
 // file comes: the thread that waits here ends when vzrun does, or with
-// ENDED at the run's end, once the queue is empty. SIZE when the
+// ENDED at the run's end, once the queue is empty, and at sv's release
+// at once. SIZE when the
 // surface's size or the screen's scale changed, or the display went to
 // sleep or woke. LOOK when Metal said work is done, or when nothing came
 // for LOOK_MS while Dawn had work under way: work no wake-up announces.
@@ -281,6 +295,9 @@ static int take_frame(
     struct gpu_ring* ring = s->ring;
     uint64_t         start = now_ns();
     for (;;) {
+        if (__atomic_load_n(&releasing, __ATOMIC_SEQ_CST) != 0) {
+            return ENDED;
+        }
         int r = gpu_get(q, &ring->to_host, f, payload, max);
         if (r != 0) {
             return r;
@@ -552,17 +569,21 @@ static void serve_frames(struct serve* s, const uint8_t* to_host, int in_fd) {
 
 void gpuring_serve(uint8_t* piece[GPURING_PIECES], int in_fd, int out_fd) {
     struct gpu_ring*    ring = (struct gpu_ring*)piece[0];
-    static struct serve s; // zeroed: no stream waits for a tick
-    int                 made[2];
+    static struct serve s;
+    memset(&s, 0, sizeof s); // no stream waits for a tick: a ring of sv's life before had its own
     s.ring = ring;
     s.to_cell = piece[2];
     s.out_fd = out_fd;
-    if (pipe(made) != 0 || fcntl(made[1], F_SETFL, O_NONBLOCK) != 0) {
-        fprintf(stderr, "vzrun: gpu: no pipe for the ticks: the ring is not served\n");
-        return;
+    __atomic_store_n(&tick_wake, 0, __ATOMIC_SEQ_CST);
+    if (wake_pipe[0] < 0) { // the first ring's: the pipe serves every ring after it
+        int made[2];
+        if (pipe(made) != 0 || fcntl(made[1], F_SETFL, O_NONBLOCK) != 0) {
+            fprintf(stderr, "vzrun: gpu: no pipe for the ticks: the ring is not served\n");
+            return;
+        }
+        wake_pipe[0] = made[0];
+        __atomic_store_n(&wake_pipe[1], made[1], __ATOMIC_SEQ_CST);
     }
-    wake_pipe[0] = made[0];
-    __atomic_store_n(&wake_pipe[1], made[1], __ATOMIC_SEQ_CST);
 
     // The hello, its magic last, then the knock that says it is there.
     ring->hello.version = GPU_VERSION;
@@ -580,4 +601,36 @@ void gpuring_serve(uint8_t* piece[GPURING_PIECES], int in_fd, int out_fd) {
         garden_gpu_close(k);
     }
     __atomic_store_n(&serving, SERVE_OVER, __ATOMIC_SEQ_CST);
+}
+
+void gpuring_release(void) {
+    uint8_t one = 1;
+    __atomic_store_n(&releasing, 1, __ATOMIC_SEQ_CST);
+    int fd = __atomic_load_n(&wake_pipe[1], __ATOMIC_SEQ_CST);
+    if (fd >= 0) { // the thread may sleep on its pipes: a byte, as a tick's
+        (void)write(fd, &one, 1);
+    }
+}
+
+int gpuring_released(int out_fd) {
+    struct gpu_control c;
+    memset(&c, 0, sizeof c);
+    c.magic = GPU_MAGIC;
+    c.kind = GPU_RING_RELEASED;
+    __atomic_store_n(
+        &releasing, 0, __ATOMIC_SEQ_CST); // for the next ring, which comes after the answer
+    const uint8_t* b = (const uint8_t*)&c;
+    size_t         n = sizeof c;
+    while (n > 0) {
+        ssize_t w = write(out_fd, b, n);
+        if (w < 0 && errno == EINTR) {
+            continue;
+        }
+        if (w <= 0) {
+            return -1;
+        }
+        b += w;
+        n -= (size_t)w;
+    }
+    return 0;
 }

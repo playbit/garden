@@ -895,9 +895,8 @@ sequenceDiagram
   serves a new root, a new `sv` and the way back. A restart gives the
   new `sv` no images, so an instance booted from a line installs its
   first root this way. A run that made a GPU ring (`gpu=`, or a root
-  whose line names a GPU cell) powers off where it would restart, saying
-  so, and the next boot boots the root: `vzrun` maps the ring's memory
-  for the VM's life (docs/m7.md 3, 4). A
+  whose line names a GPU cell) has `vzrun` give the ring back first,
+  and powers off instead, saying so, when it does not (docs/m7.md 4). A
   root older than good is staged again from its
   parts; keeping the last few activated waits for a use.
 - **A changed app is not a changed root.** An app is started from a

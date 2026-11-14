@@ -7,15 +7,30 @@
 
 #define GPURING_PIECES      3
 #define GPURING_PIECE_BYTES 0x200000
+#define GPURING_SETUP       1 // cell/gpu.h's GPU_RING_SETUP
+#define GPURING_RELEASE     2 // and GPU_RING_RELEASE
 
-// Reads sv's setup record, the first bytes on the GPU port: the pieces'
-// guest-physical addresses into address. 0, or -1 when the bytes are not
-// a setup record or the port closed.
-int gpuring_read_setup(int in_fd, uint64_t address[GPURING_PIECES]);
+// Reads one of sv's records on the ring port (cell/gpu.h, struct
+// gpu_control): GPURING_SETUP, with the pieces' guest-physical addresses
+// in address, or GPURING_RELEASE; -1 when the bytes are not one of sv's
+// records or the port's pipe failed.
+int gpuring_read_control(int fd, uint64_t address[GPURING_PIECES]);
 // Serves the ring whose pieces are mapped at piece[0..2]: writes the hello,
-// knocks, and answers frames until the port closes or the ring's use ends.
-// in_fd and out_fd are the GPU port's pipes.
+// knocks, and answers frames until the port's pipe fails, the ring's use
+// ends, the run does, or sv takes the ring back (gpuring_release); then
+// ends every stream and returns. in_fd and out_fd are the GPU port's
+// pipes. Once a GPURING_SETUP, one ring at a time.
 void gpuring_serve(uint8_t* piece[GPURING_PIECES], int in_fd, int out_fd);
+// sv takes the ring back, before it executes itself (docs/m7.md 4): the
+// thread in gpuring_serve ends every stream at its next look and returns,
+// whether the cell has left frames or not, since the cell may still run.
+// The caller waits for gpuring_serve to return, unmaps the pieces and
+// calls gpuring_released.
+void gpuring_release(void);
+// gpuring_serve has returned and the pieces are unmapped: GPU_RING_RELEASED
+// on the ring port, out_fd its pipe toward the guest. 0, or -1 when the
+// pipe failed. The next GPURING_SETUP is served anew.
+int gpuring_released(int out_fd);
 // A tick of the screen, on vzrun's main thread: count is the screen's
 // refreshes so far, which grows by more than one when the window's
 // display link skipped some, and surface the one of them last said for

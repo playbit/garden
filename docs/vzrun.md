@@ -278,16 +278,26 @@ The steps it was built in, which docs/measurements/ names by number.
 The design and the numbers are in docs/m7.md section 3 and in
 cell/gpu.h.
 
-- **`gpu=1`** attaches two things. Port 3 of the console device,
-  `garden-gpu`, which `vzrun` serves itself where the agent's and the
-  peer's are bridged to sockets. And a custom virtio device,
+- **`gpu=1`** attaches three things. Port 3 of the console device,
+  `garden-gpu`, the GPU port, which `vzrun` serves itself where the
+  agent's and the peer's are bridged to sockets: the ring's knocks,
+  the `gpu` cell's and `vzrun`'s. Port 5, `garden-gpu-ring`, the ring
+  port, which only `sv` holds: its records about the ring and `vzrun`'s
+  answer (`struct gpu_control`). And a custom virtio device,
   device id 62, which no driver in Linux claims: the guest's virtio
   core lists it and nothing binds. It exists for one call,
   `guestMemoryMapping(atPhysicalAddress:length:)`.
-- **The ring.** `sv` writes a `struct gpu_setup` as the port's first
-  bytes: the guest-physical addresses of three 2 MiB pieces of its own
-  memory. `vzrun` maps each through the device and keeps the mappings,
-  writes its hello into the first, and knocks.
+- **The ring.** `sv` writes `GPU_RING_SETUP` on the ring port: the
+  guest-physical addresses of three 2 MiB pieces of its own memory.
+  `vzrun` maps each through the device and keeps the mappings, writes
+  its hello into the first, and knocks. The GPU port's bytes it never
+  parses: the cell writes there too, and a setup record of the cell's
+  would have `vzrun` map memory of the cell's choosing.
+- **A release.** Before it executes itself `sv` writes
+  `GPU_RING_RELEASE`: the ring's thread ends every stream at its next
+  look and returns, `vzrun` drops the mappings, prints how long that
+  took and answers `GPU_RING_RELEASED`. The next life's
+  `GPU_RING_SETUP` starts a new ring's thread (docs/m7.md 4).
 - **In C.** tools/vzrun/gpuring.c serves the ring, with a bridging
   header for Swift: the ring's indices are read and written with the
   same atomic operations on both sides, from the same header. It is
@@ -308,11 +318,11 @@ cell/gpu.h.
   `GPU_GONE_NO_STREAM`.
 - **A guest that never asks.** With `gpu=1` and no GPU cell, neither
   `gpu=<cell>` on `sv`'s line nor `gpu=<hash>` on a root's (docs/m7.md
-  4), no setup record comes, and the thread waits in its read until
-  `vzrun` ends. `garden boot` gives `gpu=1` always, for a root that may
-  name one; with a window the surface stays hidden until a stream takes
-  it, and the window is black meanwhile. Its display link runs at the
-  screen's rate all the same.
+  4), no setup record comes, and the ring port's thread waits in its
+  read until `vzrun` ends. `garden boot` gives `gpu=1` always, for a
+  root that may name one; with a window the surface stays hidden until
+  a stream takes it, and the window is black meanwhile. Its display
+  link runs at the screen's rate all the same.
 
 ## 7) Dawn (M7)
 

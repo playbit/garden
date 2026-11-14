@@ -1052,9 +1052,9 @@ its hash; the root's hash equal to the hash of the three. A slot that
 fails any is not a root, and nothing of it runs. `sv` reads no other
 field of a slot, and of the line only whether a word begins `gpu=`: for
 such a root it opens the GPU port and makes the GPU ring, which it
-gives init (docs/m7.md 4), and for no other, since a run that made the
-ring does not restart (below). Init parses the line, reading it from
-the slot that `sv`'s `WORDS` names.
+gives init (docs/m7.md 4), and for no other, since only a GPU cell
+uses the ring. Init parses the line, reading it from the slot that
+`sv`'s `WORDS` names.
 
 Version 2 replaced version 1, whose line was at most 231 bytes, before
 anyone kept a root that could not be staged again from the image cache.
@@ -1085,10 +1085,12 @@ only if good held another root to reach when the slot was chosen, and
 powers off otherwise: a life in which the root was declared good
 restarts once more at its init's end, into a boot that is not counted.
 A life that made the GPU ring, a test run's with `gpu=` or a root's
-whose line names a GPU cell, powers off where it would restart, saying
-so, since `vzrun` maps the ring's memory for the VM's life (docs/m7.md
-3): the next boot boots the boot space as a restart would have, and an
-activation from such a life is completed by that boot and a `GOOD`.
+whose line names a GPU cell, first has `vzrun` give the ring back,
+since the next life's pool is on the memory `vzrun` maps (docs/m7.md
+4), and powers off where it would restart when `vzrun` does not within
+two seconds, saying so: the next boot boots the boot space as a restart
+would have, and an activation from such a life is completed by that
+boot and a `GOOD`.
 `system=<root>` boots
 whichever slot holds the root, current, good, trial in that order, and
 counts nothing.

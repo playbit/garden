@@ -40,10 +40,12 @@
 // With peer=<path>, a third port carries another Garden's bytes both ways
 // (docs/kvts.md 5), bridged to a Unix socket at that path the same way;
 // its bytes from the guest wait for a connection instead of being dropped.
-// With gpu=1, a fourth port and a virtio device no driver in the guest
-// claims (gpuport.swift): sv writes on the port where the GPU ring is in
-// the guest's memory, vzrun maps it through the device and serves it
-// (docs/m7.md 3); with display= as well, the window has a WebGPU surface
+// With gpu=1, a fourth port, the GPU port, for the GPU ring's knocks, a
+// sixth, the ring port, which only sv holds, and a virtio device no driver
+// in the guest claims (gpuport.swift): sv writes on the ring port where
+// the ring is in the guest's memory, vzrun maps it through the device and
+// serves it, and gives it back when sv asks, before sv executes itself
+// (docs/m7.md 3, 4); with display= as well, the window has a WebGPU surface
 // that a stream of the ring may take, a layer Dawn owns
 // (SurfaceView below; docs/m7.md 6); with wgpu=null as well, every
 // stream's adapter is Dawn's Null backend's, whatever the stream asks
@@ -272,8 +274,9 @@ do {
     // which sv reads as /dev/vport<n>p0 (docs/vzrun.md 1). Port 1, with
     // agent=: the agent's records both ways, /dev/vport<n>p1 (docs/m6.md 2).
     // Port 2, with peer=: another Garden's bytes both ways, /dev/vport<n>p2
-    // (docs/kvts.md 5). Port 4, always: the time port, /dev/vport<n>p4
-    // (docs/time.md).
+    // (docs/kvts.md 5). Ports 3 and 5, with gpu=1: the GPU port and the
+    // ring port (docs/m7.md 3). Port 4, always: the time port,
+    // /dev/vport<n>p4 (docs/time.md).
     let consoleDevice = VZVirtioConsoleDeviceConfiguration()
     if displaySize != nil {
         let pipe = Pipe()
@@ -306,6 +309,7 @@ do {
     }
     if let g = gpuPort {
         consoleDevice.ports[3] = g.port() // /dev/vport<n>p3 (docs/m7.md 3)
+        consoleDevice.ports[5] = g.ringPort() // /dev/vport<n>p5, sv's alone
     }
     consoleDevice.ports[4] = timePort.port()
     config.consoleDevices = [consoleDevice]

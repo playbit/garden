@@ -1,10 +1,10 @@
 /* cell/gpu.h: the GPU ring (docs/m7.md 3): the memory through which the
  * cell that holds the GPU and vzrun, on the Mac, pass frames to each other
- * without sv in between, and the record with which sv tells vzrun where
- * that memory is; and, at the end, what that cell and a client of it say
- * to each other (docs/m7.md 4). Included by the cell that holds the ring,
- * by its clients, by sv/gpu.c and by tools/vzrun/gpuring.c: plain C,
- * nothing of a host or of a cell.
+ * without sv in between, and the records with which sv tells vzrun where
+ * that memory is and when to let go of it; and, at the end, what that
+ * cell and a client of it say to each other (docs/m7.md 4). Included by
+ * the cell that holds the ring, by its clients, by sv/gpu.c and by
+ * tools/vzrun/gpuring.c: plain C, nothing of a host or of a cell.
  *
  * The ring is a Memory object of GPU_PIECES pieces of 2 MiB, each one huge
  * page of the guest, which is why a piece is contiguous on the Mac's side
@@ -265,12 +265,21 @@ struct gpu_gone {
  * of what a slot's cells may hold of sv's Memory pool (SYS_MEMORY_SHARE). */
 #define GPU_STREAMS_MAX 8u
 
-/* What sv writes on the GPU port before any other byte: where the ring's
- * pieces are in the guest's physical memory. */
-struct gpu_setup {
-    uint32_t magic;  /* GPU_MAGIC */
-    uint32_t pieces; /* GPU_PIECES */
-    uint64_t address[GPU_PIECES];
+/* What sv and vzrun say to each other about the ring, on the ring port,
+ * which sv holds and no cell does (docs/m7.md 3): the GPU port's bytes
+ * are the cell's to write too, so vzrun parses none of them. sv's
+ * GPU_RING_SETUP, once it has made the ring: where the ring's pieces are
+ * in the guest's physical memory. sv's GPU_RING_RELEASE, before it
+ * executes itself, and vzrun's GPU_RING_RELEASED in answer, once it has
+ * ended the ring's streams and touches its pages no more: the next life's
+ * pool is on the same memory, and makes a ring of its own. */
+#define GPU_RING_SETUP    1u
+#define GPU_RING_RELEASE  2u
+#define GPU_RING_RELEASED 3u
+struct gpu_control {
+    uint32_t magic;               /* GPU_MAGIC */
+    uint32_t kind;                /* GPU_RING_SETUP, GPU_RING_RELEASE, GPU_RING_RELEASED */
+    uint64_t address[GPU_PIECES]; /* GPU_RING_SETUP's: each piece's, guest-physical; else 0 */
 };
 
 #define GPU_BAD (-1)
@@ -518,7 +527,7 @@ _Static_assert(
     "a writer without room for the largest frame has GPU_NOTE_TAIL bytes untold");
 _Static_assert(sizeof(struct gpu_ring) == 448, "the hello and two queues' indices");
 _Static_assert(sizeof(struct gpu_gone) == 8, "a reason and its padding");
-_Static_assert(sizeof(struct gpu_setup) == 32, "a magic, a count and three addresses");
+_Static_assert(sizeof(struct gpu_control) == 32, "a magic, a kind and three addresses");
 _Static_assert(sizeof(struct gpu_hello) == 64, "one cache line");
 _Static_assert(sizeof(struct gpu_frame) == 8, "a frame's header is 8 bytes");
 _Static_assert((GPU_QUEUE & (GPU_QUEUE - 1)) == 0, "a queue's size is a power of two");

@@ -289,10 +289,7 @@ let tools: [Tool] = [
          description: "Make a root current and restart the instance into it, without a reboot of the VM: its cells end, the store is "
              + "flushed, sv executes the root's sv, which starts the root's init. The result comes once the restarted instance "
              + "answers: the root then declared good, or, when it failed twice and the instance fell back to good's root, an "
-             + "error naming both. A run that made the GPU ring, a root with a gpu cell, powers the VM off where it would "
-             + "restart: then the result is an error at once that says whether garden_boot with no images and garden_good finish "
-             + "the activation, or the root failed at its start; on an incognito instance the store, and the activation with it, "
-             + "went with the VM.",
+             + "error naming both.",
          properties: ["root": prop("string", "the root's hash, from garden_stage or garden_roots")], required: ["root"], readOnly: false),
     Tool(name: "garden_good",
          description: "Declare the root the instance was booted from, current, good: the root a failed root falls back to.",
@@ -942,8 +939,7 @@ let instructions = "Garden is an operating system in which every app is a hardwa
     + "garden_console, and end the instance with garden_halt. garden_boot with no images boots the root its boot space "
     + "holds as current. A root is an sv, an init and the compositor, gateway, replicator, source and GPU cell it starts: garden_stage puts "
     + "one in the trial slot, garden_try boots it beside the instance, garden_activate restarts the instance into it and "
-    + "declares it good once it is up (from a root with a GPU cell it powers the VM off instead, and its error says what "
-    + "finishes the activation), and a root that fails twice falls back to good's; garden_roots lists the slots. "
+    + "declares it good once it is up, and a root that fails twice falls back to good's; garden_roots lists the slots. "
     + "A load is a garden_push of the image into the instance's "
     + "image cache, which outlives a boot and names an image by the SHA-256 of its bytes, and a garden_start of that hash "
     + "under a label; garden_images lists the cache and its pins, and garden_collect deletes what no pin or running cell "

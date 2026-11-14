@@ -325,11 +325,11 @@ anywhere: no packages, no init system, no shell inside the image.
     the end of the init of a current not yet declared good while good
     holds another root, end the run and have
     `sv` execute itself with no image instead of powering off: a restart
-    without a reboot of the VM, but for a run that made a GPU ring
-    (`gpu=`, or a root's `gpu=<hash>`), which powers off instead, saying
-    so; `garden activate` then fails at once, saying whether `garden
-    boot` and `garden good` finish what it began or the root failed at
-    its start. `sv` refuses with a message and powers
+    without a reboot of the VM. A run that made a GPU ring (`gpu=`, or a
+    root's `gpu=<hash>`) first has `vzrun` give the ring back, on a port
+    of the console device that only `sv` holds, and powers off instead,
+    saying so, when `vzrun` does not within two seconds (docs/m7.md 4).
+    `sv` refuses with a message and powers
     off when there is no root to boot, when no slot holds the root
     `system=` names, when a slot fails a check, saying which, and when
     a word means nothing on its line: `first=`, a role word, `fork=`,

@@ -3,13 +3,13 @@
  * per purpose. The agent port, port 1, carries the agent's records to the
  * gateway; the peer port, port 2, carries another Garden's bytes to the
  * cell peer= names; the GPU port, port 3, which vzrun serves itself,
- * carries where the GPU ring is and then the knocks that wake a side of
- * it (cell/gpu.h). sv copies bytes and parses none: what comes in is
- * messages queued at the port's cell-side endpoint for whoever holds
- * RECV on it, what is sent on that endpoint goes out. The port lives as
- * long as a capability with RECV on its endpoint does, in a table or in
- * transit (docs/mailbox.md 13, decision 18). The main thread reads and
- * writes a port; a cell's thread queues bytes to write, under the lock. */
+ * carries the knocks that wake a side of the GPU ring (cell/gpu.h). sv
+ * copies bytes and parses none: what comes in is messages queued at the
+ * port's cell-side endpoint for whoever holds RECV on it, what is sent on
+ * that endpoint goes out. The port lives as long as a capability with
+ * RECV on its endpoint does, in a table or in transit (docs/mailbox.md
+ * 13, decision 18). The main thread reads and writes a port; a cell's
+ * thread queues bytes to write, under the lock. */
 #ifndef SV_PORT_H
 #define SV_PORT_H
 
@@ -17,9 +17,7 @@
 
 #define PORT_AGENT 0 /* /dev/vport<n>p1: the agent's records (docs/m6.md 2) */
 #define PORT_PEER  1 /* /dev/vport<n>p2: the other Garden's bytes (docs/kvts.md 5) */
-#define PORT_GPU                                                                    \
-    2 /* /dev/vport<n>p3: the GPU ring's setup record and its knocks (docs/m7.md 3) \
-       */
+#define PORT_GPU   2 /* /dev/vport<n>p3: the GPU ring's knocks (docs/m7.md 3) */
 #define PORT_COUNT 3
 #define PORT_OUT_MAX                                                         \
     0x400000 /* bytes kept for a port while it is not writable: a whole tree \
@@ -32,8 +30,8 @@
  * so the first ten are tried. access is LINUX_O_RDONLY or LINUX_O_RDWR;
  * the descriptor is nonblocking. The descriptor, with the node's path in
  * path, or -1 when no device has the port. Ends sv when a node is there
- * and cannot be opened. For sv/input.c (port 0) and sv/time.c (port 4)
- * too, whose ports sv reads itself. */
+ * and cannot be opened. For sv/input.c (port 0), sv/time.c (port 4)
+ * and sv/gpu.c (port 5, the ring port) too, whose ports sv reads itself. */
 int64_t port_node_open(uint32_t k, int64_t access, char path[PORT_NODE_SIZE]);
 /* Opens port which and joins the main thread's wait with it. 1 when there
  * is one, 0 when not. */
