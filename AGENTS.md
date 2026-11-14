@@ -939,8 +939,13 @@ anywhere: no packages, no init system, no shell inside the image.
   compositor that cell's client, and the compositor draw each frame
   into a texture whose bytes arrive in the Display's frame buffer,
   which it presents: the frames of `frames=<n>` hash as the software
-  renderer's do. `apps/compositor.c` on such a line drops the Channel
-  and draws in software;
+  renderer's do. With `display=1` on such a line, or `garden boot
+  compositor=0 gateway=1 gpu=2 _build/apps/compositor.g.bin
+  _build/apps/gateway.bin _build/apps/gpu.bin`, the compositor draws on
+  the window's WebGPU surface at the screen's ticks and presents
+  nothing on the Display, so that `frames=<n>` and `garden shot` show
+  nothing of it; `garden tree` reads the same tree. `apps/compositor.c`
+  on such a line drops the Channel and draws in software;
   `tests/rects` draws a background, three rects, a clipped group, a disc
   image at its size and three times it and a megabyte of gradient at
   half its side, then earns every refusal a record or a resource can

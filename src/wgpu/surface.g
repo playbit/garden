@@ -6,11 +6,12 @@
 -- surface's textures from here on, as config says. A configure takes
 -- away the drawable a tick said was there, so a program asks for a tick
 -- after it and draws at one that says a drawable (wgpu.tick), which
--- lets go of one asked for before.
+-- lets go of one asked for before: one that has not come yet, and one
+-- that came and the program has not read (wgpu.ticked).
 fn configure g ref Gpu, surface Surface, config SurfaceConfiguration = {
   room 64;
   g.surfacedevice = config.device.id;
-  g.stale = g.asked;
+  g.stale = g.asked || g.ticked;
   let usage = if config.usage == 0 then TEXTURE_RENDER_ATTACHMENT else config.usage;
   put Head { 64, CMD_SURFACE_CONFIGURE, surface.id } 16;
   put SurfaceConfigDesc { device = config.device.id, format = config.format, usage = usage, width = config.width, height = config.height, alphamode = config.alphamode, presentmode = config.presentmode } 48;

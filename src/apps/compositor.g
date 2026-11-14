@@ -42,8 +42,8 @@ fn main = {
     var second = try recv caps.boot;
     while second.kind != BOOT_GPU_CELL { bootmsg caps second; second = try recv caps.boot; };
     if let tx = second.gpusend then {
-      if let rx = second.gpurecv then wgpu.runon tx rx { g =>
-        rungpu caps g;
+      if let rx = second.gpurecv then wgpu.runsurfaceon tx rx { g s =>
+        rungpu caps g s;
       } else fail "the Channel to the GPU's cell";
     } else fail "the Channel to the GPU's cell";
   } else fail "the Display";
@@ -74,33 +74,67 @@ fn run c ref Caps = {
 };
 
 -- The same on a line with a GPU's cell, g the connection to it: each
--- frame drawn by the GPU (apps.compositor.gpu, docs/m7.md 7) into a
--- texture of the Display's size, whose bytes arrive in the Display's
--- frame buffer, which is presented as one drawn here is. The Display's
--- frame event is the clock, as it is in software.
-fn rungpu c ref Caps, g ref wgpu.Gpu = {
+-- frame drawn by the GPU (apps.compositor.gpu, docs/m7.md 7).
+--
+-- With a window, s is its surface, and the screen is the clock: while
+-- there is a frame to draw, or one presented that is not known to be
+-- shown, the compositor asks for the screen's next tick. At the tick
+-- the clients whose present the last frame holds hear that it is on
+-- screen, and the next frame is drawn and presented if the tick says a
+-- drawable is there for it; at one that says none nothing is drawn and
+-- the next tick asked for. The Display is held and nothing is presented
+-- on it.
+--
+-- Without one each frame is drawn into a texture of the Display's size,
+-- whose bytes arrive in the Display's frame buffer, which is presented
+-- as one drawn here is; the Display's frame event is the clock, as it
+-- is in software.
+fn rungpu c ref Caps, g ref wgpu.Gpu, s opt wgpu.Surface = {
   mode = try displayinfo Mode c.display;
   let b0 = try displaymap c.display 0;
   let b1 = try displaymap c.display 1;
   print "compositor: the display is " mode.w "x" mode.h "\n";
-  if int mode.pitch != int mode.w * 4 || mode.pitch % 256 != 0 then fail "a Display whose rows are not a multiple of 256 bytes, which a copy of a texture to a buffer wants";
-  gpu.start g;
-  print "compositor: drawing with the GPU, into a texture read back to the Display\n";
+  let window = g.window.width != 0;
+  if !window && (int mode.pitch != int mode.w * 4 || mode.pitch % 256 != 0) then fail "a Display whose rows are not a multiple of 256 bytes, which a copy of a texture to a buffer wants";
+  gpu.start g s;
+  if window then {
+    mode.period = u64 g.window.periodns;
+    print "compositor: drawing with the GPU, on the window's surface, " (mode.w * g.window.scale) "x" (mode.h * g.window.scale) " pixels of the window's " g.window.width "x" g.window.height ", a tick every " g.window.periodns " ns\n";
+  } else print "compositor: drawing with the GPU, into a texture read back to the Display\n";
   loop {
-    wait c;
+    if window && (dirty || inflight) then wgpu.asktick g;
+    waitgpu c g;
     turn c;
-    if dirty && !inflight then {
+    var draw = !window && dirty && !inflight;
+    if window then {
+      if let t = wgpu.ticked g then {
+        if inflight then onframe c Shown { u64 composited, u64 (clock ()), mode.period };
+        draw = dirty && t.drawable;
+      };
+    };
+    if draw then {
       let k = composited % BUFFERS;
       let t0 = ticks ();
-      gpu.frame g c gpu.scene.targetview (composited + 1);
-      if k == 0 then gpu.capture g b0 else gpu.capture g b1;
+      gpu.frame g c (composited + 1);
+      if !window then gpu.capture g (if k == 0 then b0 else b1);
       let t1 = ticks ();
-      let presented = try displaypresent c.display k;
+      if !window then { let presented = try displaypresent c.display k; };
       composited = composited + 1;
       composite c t0 t1;
     };
+    gpu.said g;
     if seen != 0 && live () == 0 && !dirty && !inflight && !stay then { summary (); return; };
   };
+};
+
+-- The next event, waited for, the gpu cell's notes among them and first,
+-- so that a tick is not kept waiting by whatever else comes.
+fn waitgpu c ref Caps, g ref wgpu.Gpu = select {
+  recv g.rx n => wgpu.heard g n;
+  recv c.shown f => onframe c f;
+  recv c.records r => oninput c r;
+  recv c.boot b => { var m = b; bootmsg c m; };
+  recv c.fwd w => { var x = w; clientmsg c x; };
 };
 
 -- The next event, waited for.

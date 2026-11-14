@@ -29,7 +29,10 @@
 -- screen's next tick, which says whether a drawable is there for the
 -- frame, wake for the display to wake from its sleep, and g.window says
 -- what the surface is as vzrun last said it, its size and whether the
--- display sleeps.
+-- display sleeps. A program that has more to wait for than the tick, as
+-- the compositor has its clients, asks with asktick, takes the gpu
+-- cell's notes from g.rx in a select of its own, hands each to heard and
+-- reads the tick with ticked.
 --
 -- The layouts are those of Dawn at chromium/7895, GPU_DAWN in cell/gpu.h,
 -- from the package's generated WireCmd_autogen.cpp: a command is its
@@ -128,12 +131,14 @@ fn runsurface body (fn ref Gpu, opt Surface) = {
   };
 };
 
--- run, for a program whose Channel to the gpu cell is not its boot
--- channel: one it was given in a message, as the compositor is by init
--- (cell/sys.h, SYS_BOOT_GPU_CELL), its two handles tx and rx.
-fn runon tx wchan Note, rx rchan Note, body (fn ref Gpu) = connect tx rx false { g => body g; };
+-- runsurface, for a program whose Channel to the gpu cell is not its
+-- boot channel: one it was given in a message, as the compositor is by
+-- init (cell/sys.h, SYS_BOOT_GPU_CELL), its two handles tx and rx.
+fn runsurfaceon tx wchan Note, rx rchan Note, body (fn ref Gpu, opt Surface) = connect tx rx true { g =>
+  body g (if g.window.width == 0 then None else Some Surface { SURFACE });
+};
 
--- What run, runsurface and runon do, on the Channel to the gpu cell whose
+-- What run, runsurface and runsurfaceon do, on the Channel to the gpu cell whose
 -- handles are tx and rx, the stream opened with the surface's id when
 -- surface is true.
 fn connect tx wchan Note, rx rchan Note, surface bool, body (fn ref Gpu) = {
@@ -219,6 +224,41 @@ fn tick g ref Gpu -> opt Tick = {
   };
   while !g.ticked && !g.window.asleep { if g.gone != 0 then gone g; if !take g "" then idle g; };
   if g.ticked then Some g.lasttick else None;
+};
+
+-- tick, for a program that waits for more than the gpu cell, in a select
+-- of its own, and so cannot wait inside a call of this library: three
+-- calls that wait for nothing. asktick asks for the screen's next tick,
+-- unless one is asked for and has not come, or the display sleeps, when
+-- none would come; the batch goes first, as in tick. The program then
+-- waits with g.rx among the cases of its select and gives heard the note
+-- that came, and ticked says whether that brought the tick.
+fn asktick g ref Gpu = {
+  if g.asked || g.window.asleep then return;
+  flush g;
+  g.ticked = false;
+  g.stale = false;
+  g.asked = true;
+  frame g GPU_VSYNC "" "" "";
+};
+
+-- A note of the gpu cell's that the program took from g.rx itself: what
+-- it says is applied and every frame the gpu cell has sent is taken, so
+-- that g.window, what ticked gives and g.events are as the gpu cell last
+-- said them.
+fn heard g ref Gpu, n Note = { note g n; while take g "" { }; if g.gone != 0 then gone g; };
+
+-- The tick that came since asktick, given once: None when none has come;
+-- for one that was asked for before the surface was last configured,
+-- which says nothing of the surface as it is now; and for one that came
+-- while the display sleeps, said before the sleep was, at which nothing
+-- is drawn (tick). The program asks again in each case, and while the
+-- display sleeps asktick asks nothing, so the next ask is at the wake.
+fn ticked g ref Gpu -> opt Tick = {
+  if !g.ticked then return None;
+  g.ticked = false;
+  if g.stale || g.window.asleep then { g.stale = false; return None; };
+  Some g.lasttick;
 };
 
 -- Returns once the display is awake, at once when it is: what a program
