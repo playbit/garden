@@ -24,8 +24,9 @@
 -- part a submit of its own, so that a frame of any size is drawn from a
 -- buffer of one size: the walk stops where the buffer has no room for
 -- the next node and goes on from there after the part is drawn (fill).
--- So only frame's one call of part sends anything while a frame is
--- drawn, and the walk and what it calls are plain functions.
+-- So only frame sends anything while a frame is drawn, the uniform when
+-- the target is another and its one call of part, and the walk and what
+-- it calls are plain functions.
 --
 -- With a window the target is the window's surface (docs/m7.md 6),
 -- configured at the size the window has in the screen's pixels, whatever
@@ -37,7 +38,11 @@
 -- the target is a texture of the Display's size: capture copies it to a
 -- buffer, maps that and has the bytes arrive in the Display's own frame
 -- buffer, which the compositor then presents as it presents a frame it
--- drew itself.
+-- drew itself. On the surface such a texture, of the display's size in
+-- units, is where the compositor draws the scene once more when it
+-- comes to rest, a pixel a unit, for the picture capture reads back
+-- into the tree object (cell/scene.h, "The picture"): the picture the
+-- path without a window draws.
 --
 -- An error of the device's is this renderer's own, since it sends
 -- nothing a client chose but numbers it has checked: it is printed, and
@@ -104,15 +109,20 @@ type Image = rec
   group wgpu.BindGroup;
 
 -- What a frame is drawn with, made once: ids, which name the objects on
--- the wire, and no handles. On the window's surface, onsurface, there is
--- no target of the renderer's own and no buffer to read one back into.
--- width, height and scale are what the target was last fitted to (fit).
+-- the wire, and no handles. On the window's surface, onsurface, the
+-- target of the renderer's own and the buffer it is read back through
+-- are made at the first picture and anew at another size (maketarget).
+-- width, height and scale are what the surface was last fitted to (fit);
+-- tw and th the target's size, pitch the bytes of a row read back.
 type Scene = rec
   onsurface bool,
   fitted bool,
   width u32,
   height u32,
   scale u32,
+  tw u32,
+  th u32,
+  pitch u32,
   surface wgpu.Surface,
   device wgpu.Device,
   queue wgpu.Queue,
@@ -126,6 +136,10 @@ type Scene = rec
   cursor Image;
 
 global scene Scene = Scene { };
+
+-- The uniform as it was written last: a frame onto another target
+-- writes it anew.
+global written Screen = Screen { };
 
 -- The resources' textures, one for each client that sent the resource,
 -- at resource * CLIENTS + slot, as the compositor holds their objects.
@@ -178,11 +192,7 @@ fn start g ref wgpu.Gpu, s opt wgpu.Surface = {
   if let surface = s then {
     scene.onsurface = true;
     scene.surface = surface;
-  } else {
-    scene.target = wgpu.device.createtexture g device wgpu.TextureDescriptor { wgpu.Extent3D { mode.w, mode.h, 1 }, wgpu.FORMAT_BGRA8UNORM, wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC };
-    scene.targetview = wgpu.texture.createview g scene.target;
-    scene.readback = wgpu.device.createbuffer g device wgpu.BufferDescriptor { u64 mode.pitch * u64 mode.h, wgpu.BUFFER_MAP_READ + wgpu.BUFFER_COPY_DST };
-  };
+  } else maketarget g mode.w mode.h;
   var arrow = fix 836 byte;
   let shape = CURSOR;
   for i in 0..209 {
@@ -198,28 +208,49 @@ fn start g ref wgpu.Gpu, s opt wgpu.Surface = {
   wgpu.shadermodule.release g module;
 };
 
--- The target fitted to what it is to show: without a surface the
--- Display's size, a pixel a unit, once; on the surface the window's size
--- in pixels and the screen's pixels to a point as vzrun last said them
--- (g.window), the surface configured anew at that size when it is
--- another, as after a window was resized or moved to another screen.
--- Nothing while the display sleeps: a size said then is the wake's
--- (cell/gpu.h). True when the target was fitted: the scene's size in
--- units is then width and height divided by scale.
+-- The surface fitted to the window: its size in pixels and the screen's
+-- pixels to a point as vzrun last said them (g.window), the surface
+-- configured anew at that size when it is another, as after a window was
+-- resized or moved to another screen. Nothing without a surface, whose
+-- target start made, and nothing while the display sleeps: a size said
+-- then is the wake's (cell/gpu.h). True when the surface was fitted: the
+-- scene's size in units is then width and height divided by scale.
 fn fit g ref wgpu.Gpu -> bool = {
-  if scene.onsurface && g.window.asleep then return false;
-  let w = if scene.onsurface then g.window.width else mode.w;
-  let h = if scene.onsurface then g.window.height else mode.h;
-  let scale = if scene.onsurface then g.window.scale else 1;
+  if !scene.onsurface || g.window.asleep then return false;
+  let w = g.window.width;
+  let h = g.window.height;
+  let scale = g.window.scale;
   if scene.fitted && w == scene.width && h == scene.height && scale == scene.scale then return false;
-  if scene.onsurface then wgpu.surface.configure g scene.surface wgpu.SurfaceConfiguration { scene.device, wgpu.FORMAT_BGRA8UNORM, wgpu.TEXTURE_RENDER_ATTACHMENT, w, h, wgpu.ALPHA_OPAQUE, wgpu.PRESENT_FIFO };
-  wgpu.queue.writebuffer g scene.queue scene.screen 0 (encode Screen { w = w, h = h, scale = scale });
+  wgpu.surface.configure g scene.surface wgpu.SurfaceConfiguration { scene.device, wgpu.FORMAT_BGRA8UNORM, wgpu.TEXTURE_RENDER_ATTACHMENT, w, h, wgpu.ALPHA_OPAQUE, wgpu.PRESENT_FIFO };
   scene.fitted = true;
   scene.width = w;
   scene.height = h;
   scene.scale = scale;
   true;
 };
+
+-- The renderer's own target, w by h pixels, and the buffer it is read
+-- back through, rows of pitch bytes, the multiple of 256 a copy of a
+-- texture to a buffer wants: made when there is none of that size, the
+-- ones before released.
+fn maketarget g ref wgpu.Gpu, w u32, h u32 = {
+  if scene.tw == w && scene.th == h then return;
+  if scene.tw != 0 then {
+    wgpu.buffer.release g scene.readback;
+    wgpu.textureview.release g scene.targetview;
+    wgpu.texture.release g scene.target;
+  };
+  scene.tw = w;
+  scene.th = h;
+  scene.pitch = pitchof w;
+  scene.target = wgpu.device.createtexture g scene.device wgpu.TextureDescriptor { wgpu.Extent3D { w, h, 1 }, wgpu.FORMAT_BGRA8UNORM, wgpu.TEXTURE_RENDER_ATTACHMENT + wgpu.TEXTURE_COPY_SRC };
+  scene.targetview = wgpu.texture.createview g scene.target;
+  scene.readback = wgpu.device.createbuffer g scene.device wgpu.BufferDescriptor { u64 scene.pitch * u64 h, wgpu.BUFFER_MAP_READ + wgpu.BUFFER_COPY_DST };
+};
+
+-- The bytes of a row of w pixels read back: w * 4 up to a multiple of
+-- 256.
+fn pitchof w u32 -> u32 = (w * 4 + 255) / 256 * 256;
 
 -- A texture of w by h from its bytes, RGBA, rows top down, and its bind
 -- group.
@@ -263,26 +294,32 @@ fn sync g ref wgpu.Gpu, c ref Caps = {
 
 -- Frame f onto the target: black, then every client's root in its tile,
 -- its motions advanced to f first, then the cursor, as render has it: a
--- part for as much of it as the buffer holds, until it is whole. On the
--- surface the target is the texture of this tick's drawable, which the
+-- part for as much of it as the buffer holds, until it is whole. With
+-- tosurface the target is the texture of this tick's drawable, which the
 -- compositor draws at a tick that says one is there (docs/m7.md 6), and
--- the frame is presented.
-fn frame g ref wgpu.Gpu, c ref Caps, f int = {
+-- the frame is presented; else it is the renderer's own, a pixel a unit,
+-- for capture. The uniform says which.
+fn frame g ref wgpu.Gpu, c ref Caps, f int, tosurface bool = {
   sync g c;
   count = 0;
   cleared = false;
   client = 0;
   begun = false;
   stillmoving = 0;
+  let s = if tosurface then Screen { w = scene.width, h = scene.height, scale = scene.scale } else Screen { w = scene.tw, h = scene.th, scale = 1 };
+  if s.w != written.w || s.h != written.h || s.scale != written.scale then {
+    wgpu.queue.writebuffer g scene.queue scene.screen 0 (encode s);
+    written = s;
+  };
   var texture = wgpu.Texture { };
   var view = scene.targetview;
-  if scene.onsurface then {
+  if tosurface then {
     texture = wgpu.surface.getcurrenttexture g scene.surface;
     view = wgpu.texture.createview g texture;
   };
   var whole = false;
   while !whole { whole = fill f; part g view; };
-  if scene.onsurface then {
+  if tosurface then {
     wgpu.textureview.release g view;
     wgpu.surface.present g scene.surface;
     wgpu.texture.release g texture;
@@ -429,17 +466,18 @@ fn part g ref wgpu.Gpu, view wgpu.TextureView = {
   count = 0;
 };
 
--- The target as the frame drawn left it into px, a frame buffer of the
--- Display: copied to a buffer whose mapped range is px, where the bytes
+-- The renderer's own target as the frame drawn left it into px, rows of
+-- pitch bytes, a frame buffer of the Display or the tree object's
+-- picture: copied to a buffer whose mapped range is px, where the bytes
 -- arrive (wgpu.buffer.mapasync). Returns once they have.
 fn capture g ref wgpu.Gpu, px view byte = {
   let encoder = wgpu.device.createcommandencoder g scene.device;
-  wgpu.commandencoder.copytexturetobuffer g encoder wgpu.TexelCopyTextureInfo { texture = scene.target } wgpu.TexelCopyBufferInfo { scene.readback, 0, mode.pitch, mode.h } wgpu.Extent3D { mode.w, mode.h, 1 };
+  wgpu.commandencoder.copytexturetobuffer g encoder wgpu.TexelCopyTextureInfo { texture = scene.target } wgpu.TexelCopyBufferInfo { scene.readback, 0, scene.pitch, scene.th } wgpu.Extent3D { scene.tw, scene.th, 1 };
   let commands = wgpu.commandencoder.finish g encoder;
   wgpu.queue.submit g scene.queue commands;
   wgpu.commandbuffer.release g commands;
   wgpu.commandencoder.release g encoder;
-  let size = int mode.pitch * int mode.h;
+  let size = int scene.pitch * int scene.th;
   if !wgpu.buffer.mapasync g scene.readback wgpu.MAP_READ 0 (u64 size) px[0..size] then fail "the frame was not read back";
   wgpu.buffer.unmap g scene.readback;
 };

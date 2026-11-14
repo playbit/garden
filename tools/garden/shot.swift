@@ -5,7 +5,10 @@
 // read through the gateway: sv copies the rows out of the Display's
 // buffer in one INSPECT, so every row is of one frame, and the gateway
 // hands them over a record at a time (cell/agent.h, AGENT_SHOT and
-// AGENT_ROWS). The bytes are the buffer's own, XRGB8888.
+// AGENT_ROWS). The bytes are the buffer's own, XRGB8888. On a window's
+// WebGPU surface the compositor presents nothing on the Display, and the
+// shot is of the picture it keeps instead, taken when the scene comes to
+// rest (cell/scene.h, "The picture"), with the same bytes.
 //
 // As a picture it is a PNG of those values and nothing else: 8 bits a
 // channel, no gamma, no colour profile, no rendering intent, written here
@@ -27,6 +30,7 @@ let shotMax = 0x1000000 // AGENT_SHOT_MAX: a shot's bytes at most
 struct Shot {
     let displayW: Int, displayH: Int
     let frame: UInt64 // the frame it is of, from 1
+    let latest: UInt64 // the frame the desktop is at: frame, or later for a picture of the last rest
     let x: Int, y: Int, w: Int, h: Int
     let pixels: [UInt8] // w * h * 4, rows from the top: B, G, R, X
     let us: UInt64
@@ -36,11 +40,17 @@ struct Shot {
         let i = (py * w + px) * 4
         return UInt32(pixels[i + 2]) << 16 | UInt32(pixels[i + 1]) << 8 | UInt32(pixels[i])
     }
+    // What a picture behind the desktop is: of the last rest. The desktop
+    // was in motion while it was waited for, or its display sleeps, when
+    // nothing is drawn and no picture taken.
+    var behind: String {
+        latest == frame ? "" : "; the desktop has drawn frame \(latest == 0 ? "?" : String(latest)) since, and no picture of it came in the half second waited: it is in motion, or its display sleeps"
+    }
     var line: String {
-        "garden: frame \(frame), \(w)x\(h) at \(x),\(y) of the display's \(displayW)x\(displayH), read in \(us) us"
+        "garden: frame \(frame), \(w)x\(h) at \(x),\(y) of the display's \(displayW)x\(displayH), read in \(us) us" + behind
     }
     var json: [String: Any] {
-        ["frame": Int(frame), "x": x, "y": y, "w": w, "h": h, "display_w": displayW, "display_h": displayH]
+        ["frame": Int(frame), "latest": Int(latest), "x": x, "y": y, "w": w, "h": h, "display_w": displayW, "display_h": displayH]
     }
 }
 
@@ -56,12 +66,25 @@ func shot(_ c: Connection, _ rect: (x: Int, y: Int, w: Int, h: Int)?) throws -> 
         }
         payload += [UInt8(v & 0xff), UInt8(v >> 8)]
     }
-    let (records, result) = try request(c, AGENT_SHOT, payload)
-    if result == -1 { throw Failure("the rectangle \(r.w)x\(r.h) at \(r.x),\(r.y) is not within the display") }
+    // A picture is taken some 60 ms after the frame it is of, so one that
+    // is behind the desktop, or that was being written (SYS_E_BUSY), is
+    // asked for again, for half a second at most: a picture still behind
+    // then is of the last rest of a desktop in motion, and says so.
+    let deadline = start + 500_000_000
+    var (records, result) = try request(c, AGENT_SHOT, payload)
+    while DispatchTime.now().uptimeNanoseconds < deadline { // Bound: half a second
+        let t = records.first(where: { $0.type == AGENT_SHOT_TAKEN })?.payload
+        let behind = result > 0 && (t.map { $0.count == 48 && (u64($0[40..<48]) == 0 || u64($0[40..<48]) > u64($0[8..<16])) } ?? false)
+        if result != -7 && !behind { break }
+        usleep(10_000)
+        (records, result) = try request(c, AGENT_SHOT, payload)
+    }
+    if result == -1 { throw Failure("the rectangle \(r.w)x\(r.h) at \(r.x),\(r.y) is not within the display, or the picture is not cell/scene.h's") }
     if result == -5 { throw Failure("the rectangle is more than a shot holds, 16 MiB of pixels: take a part of it") }
+    if result == -7 { throw Failure("the picture was being written, or did not hold the rectangle and was behind the desktop, whenever it was asked for, for half a second") }
     if result < 0 { throw Failure("sv refused: \(result)") }
-    guard let t = records.first(where: { $0.type == AGENT_SHOT_TAKEN })?.payload, t.count == 40 else { throw Failure("no SHOT_TAKEN", lost: true) }
-    let frame = u64(t[8..<16])
+    guard let t = records.first(where: { $0.type == AGENT_SHOT_TAKEN })?.payload, t.count == 48 else { throw Failure("no SHOT_TAKEN", lost: true) }
+    let frame = u64(t[8..<16]), latest = u64(t[40..<48])
     if result == 0 || frame == 0 { throw Failure("nothing was presented on the display yet: no cell holds it, or its holder has not drawn") }
     let x = Int(t[32]) | Int(t[33]) << 8, y = Int(t[34]) | Int(t[35]) << 8
     let w = Int(t[36]) | Int(t[37]) << 8, h = Int(t[38]) | Int(t[39]) << 8
@@ -86,7 +109,7 @@ func shot(_ c: Connection, _ rect: (x: Int, y: Int, w: Int, h: Int)?) throws -> 
         pixels += p
         first += rows
     }
-    return Shot(displayW: displayW, displayH: displayH, frame: frame, x: x, y: y, w: w, h: h, pixels: pixels,
+    return Shot(displayW: displayW, displayH: displayH, frame: frame, latest: latest, x: x, y: y, w: w, h: h, pixels: pixels,
                 us: (DispatchTime.now().uptimeNanoseconds - start) / 1000)
 }
 
@@ -221,7 +244,7 @@ func textShot(_ s: Shot, picture: String) throws -> [String] {
             free = col + digits.count + 1
         }
     }
-    var lines = ["frame \(s.frame); \(s.w) by \(s.h) at x \(s.x), y \(s.y); a \"|\" is over each x that is a multiple of ten",
+    var lines = ["frame \(s.frame)\(s.behind); \(s.w) by \(s.h) at x \(s.x), y \(s.y); a \"|\" is over each x that is a multiple of ten",
                  "    x " + String(numbers), "      " + String(ticks)]
     for y in 0..<s.h {
         var row = ""

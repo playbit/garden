@@ -54,17 +54,22 @@ struct agent_header {
                           /* booted from current */
 #define AGENT_ROOTS 19    /* no payload: a ROOT per slot, then DONE with their count */
 /* The display's pixels (docs/m6.md 6). A shot is taken whole, in one
- * INSPECT, and kept by the gateway until the next SHOT, whichever
- * connection asks; its rows are asked for after, a record at a time, so
- * that what the port holds waiting stays one record for an agent that
- * reads each DONE before it asks again, as garden does. One that asks and
- * does not read fills the port's buffer, which ends the gateway, as with
- * any reply (apps/gateway.c, flush). */
+ * INSPECT, or from the picture the compositor keeps in the tree object
+ * when it draws on a window's surface (cell/scene.h, "The picture"), and
+ * kept by the gateway until the next SHOT, whichever connection asks;
+ * its rows are asked for after, a record at a time, so that what the
+ * port holds waiting stays one record for an agent that reads each DONE
+ * before it asks again, as garden does. One that asks and does not read
+ * fills the port's buffer, which ends the gateway, as with any reply
+ * (apps/gateway.c, flush). */
 #define AGENT_SHOT 20 /* a struct agent_rect, zeros for the whole display: the rectangle of */
-                      /* the frame presented last, taken and kept: a SHOT_TAKEN, then DONE  */
-                      /* with its rows, 0 when nothing was presented yet; SYS_E_INVALID for */
-                      /* a rectangle not within the display, SYS_E_FULL for one of more     */
-                      /* than AGENT_SHOT_MAX bytes                                          */
+                      /* the picture, or of the frame presented last, taken and kept: a    */
+                      /* SHOT_TAKEN, then DONE with its rows, 0 when nothing was presented  */
+                      /* yet; SYS_E_INVALID for a rectangle not within the display or a     */
+                      /* picture that is not cell/scene.h's, SYS_E_FULL for a rectangle of  */
+                      /* more than AGENT_SHOT_MAX bytes, SYS_E_BUSY for a picture that was  */
+                      /* being written, or that does not hold the rectangle and is behind   */
+                      /* the tree: ask again                                                */
 #define AGENT_ROWS 21 /* a struct agent_rows: those rows of the shot kept, as one PIXELS,   */
                       /* then DONE with their count; SYS_E_INVALID for rows the shot has    */
                       /* not, SYS_E_FULL for more than a record holds                       */
@@ -90,7 +95,8 @@ struct agent_header {
 #define AGENT_ROOT        112 /* a struct agent_root */
 #define AGENT_SHOT_TAKEN  113 /* a struct agent_shot */
 #define AGENT_PIXELS      114 /* rows of a shot, its width * 4 bytes each: the bytes of the */
-                              /* Display's buffer, XRGB8888, which is B, G, R, X in memory  */
+                              /* Display's buffer or the picture, XRGB8888, which is B, G,  */
+                              /* R, X in memory                                             */
 #define AGENT_SOURCE_OUT  115 /* bytes a source operation said as its output */
 #define AGENT_SOURCE_ERR  116 /* bytes it said as what is wrong: diagnostics, refusals */
 #define AGENT_SOURCE_FILE 117 /* an export's file: a struct source_file, the path, the bytes; */
@@ -108,6 +114,9 @@ struct agent_rect {
 struct agent_shot {
     struct sys_inspect_display display; /* its mode, and the frame the shot is of */
     struct agent_rect          rect;    /* the rectangle taken: the request's, or the display */
+    uint64_t latest; /* the frame the desktop is at: the tree's, 0 while it is written, for */
+                     /* a picture, which is behind while it is another; for the Display's */
+                     /* frame, that frame */
 };
 
 struct agent_rows {
@@ -175,6 +184,6 @@ _Static_assert(sizeof(struct agent_pin) == 280, "a pin is 280 bytes");
 _Static_assert(sizeof(struct agent_image) == 48, "an IMAGE is 48 bytes");
 _Static_assert(sizeof(struct agent_stage) == 1088, "a STAGE is 1,088 bytes");
 _Static_assert(sizeof(struct agent_root) == 1288, "a ROOT is 1,288 bytes");
-_Static_assert(sizeof(struct agent_shot) == 40, "a SHOT_TAKEN is 40 bytes");
+_Static_assert(sizeof(struct agent_shot) == 48, "a SHOT_TAKEN is 48 bytes");
 
 #endif /* CELL_AGENT_H */

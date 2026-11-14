@@ -116,6 +116,15 @@ fn run c ref Caps = {
 -- is drawn anew. A compositor whose last client went while the display
 -- sleeps ends without the frame that would show the empty tile.
 --
+-- On the surface the compositor keeps the desktop's picture for the
+-- inspector in the tree object (takepicture), since the Display shows
+-- nothing of it: when the scene comes to rest after a frame, at a tick
+-- REST after the last at which a frame was in flight or one was to
+-- draw, or as the display falls asleep, the scene is drawn once more
+-- into a texture of the display's size, a pixel a unit, and read back.
+-- Never while frames flow, so a picture taken in motion is of the last
+-- rest.
+--
 -- Without a window each frame is drawn into a texture of the Display's
 -- size, whose bytes arrive in the Display's frame buffer, which is
 -- presented as one drawn here is; the Display's frame event is the
@@ -144,37 +153,52 @@ fn rungpu c ref Caps, g ref wgpu.Gpu, s opt wgpu.Surface = {
       ready = false;
       print "compositor: the surface is " g.window.width "x" g.window.height " pixels, " g.window.scale " to a unit, a tick every " g.window.periodns " ns: the display is " mode.w "x" mode.h "\n";
       if mode.w != was.w || mode.h != was.h || mode.period != was.period then retile c;
+      if treeheld && !fits () then {
+        print "compositor: a display of " mode.w "x" mode.h " is more than a picture holds: no picture of it\n";
+        nopicture c;
+      };
     };
-    if window && (inflight || dirty && !ready) then wgpu.asktick g;
+    let owed = window && treeheld && fits () && captured != composited;
+    if window && (inflight || dirty && !ready || owed) then wgpu.asktick g;
     let slept = g.window.asleep;
     waitgpu c g;
     turn c;
+    var rest = false;
     if window && slept != g.window.asleep then {
       ready = false;
       if slept then {
         dirty = true;
         print "compositor: the display is awake\n";
-      } else print "compositor: the display sleeps\n";
+      } else {
+        print "compositor: the display sleeps\n";
+        rest = true;
+      };
     };
     var draw = !window && dirty && !inflight;
     if window then {
       if let t = wgpu.ticked g then {
+        quiet = if dirty || inflight then 0 else quiet + 1;
         if inflight then onframe c Shown { u64 composited, u64 (clock ()), mode.period };
         ready = t.drawable;
+        if u64 quiet * mode.period >= REST then rest = true;
       };
       draw = dirty && ready && !inflight && !g.window.asleep;
     };
-    if draw then {
+    let capturing = owed && rest && !dirty;
+    if draw || capturing then {
       let k = composited % BUFFERS;
       let t0 = ticks ();
-      gpu.frame g c (composited + 1);
-      if !window then gpu.capture g (if k == 0 then b0 else b1);
+      if capturing then gpu.maketarget g mode.w mode.h;
+      gpu.frame g c (if capturing then composited else composited + 1) (window && !capturing);
+      if capturing then takepicture c g else if !window then gpu.capture g (if k == 0 then b0 else b1);
       let t1 = ticks ();
-      if !window then { let presented = try displaypresent c.display k; };
-      composited = composited + 1;
-      ready = false;
-      composite c t0 t1;
-      if window && composited == 1 then print "compositor: frame 1 presented " (us t1) " us after the cell's start\n";
+      if capturing then pictured t0 t1 else {
+        if !window then { let presented = try displaypresent c.display k; };
+        composited = composited + 1;
+        ready = false;
+        composite c t0 t1;
+        if window && composited == 1 then print "compositor: frame 1 presented " (us t1) " us after the cell's start\n";
+      };
     };
     gpu.said g;
     if seen != 0 && live () == 0 && !stay && (!dirty && !inflight || window && g.window.asleep) then {
@@ -664,6 +688,21 @@ global inputscreenus Stat = Stat { };
 global inputpresentus Stat = Stat { };
 global treeus Stat = Stat { };
 
+-- The picture (rungpu): whether there is a tree object to keep it in,
+-- the frame it is of, the ticks in a row that drew no frame and showed
+-- none, and what each took.
+global treeheld bool = false;
+
+global captured int = 0;
+global quiet int = 0;
+global captureus Stat = Stat { };
+
+-- How long the scene stays as it is before its picture is taken: longer
+-- than a client that draws a frame each time it hears of one takes
+-- between two, so that no frame of it is read back, and short beside
+-- what a person takes to look.
+const REST u64 = 50000000;
+
 -- Two buffers; the first REPORTED frames are reported one by one, the
 -- rest in the summary.
 const BUFFERS int = 2;
@@ -735,6 +774,7 @@ fn bootmsg c ref Caps, m ref Boot = {
       if let v = map t then ok = v.len >= TREE_SIZE;
       if !ok then fail "the tree object";
       c.tree = Some t;
+      treeheld = true;
     } else fail "the tree object";
     return;
   };
@@ -773,7 +813,21 @@ fn bootmsg c ref Caps, m ref Boot = {
   fail "a boot message of an unknown kind";
 };
 
-const TREE_SIZE int = 4194304;
+const TREE_SIZE int = 20971520;
+
+-- The picture in the tree object (cell/scene.h, "The picture"): its
+-- header, where its rows start and how many bytes of them it holds.
+type Picture = rec
+  frame u64,
+  w u32,
+  h u32,
+  pitch u32,
+  reserved u32,
+  pad u64;
+
+const PICTURE int = 4194304;
+const PICTURE_ROWS int = 4198400;
+const PICTURE_MAX int = 16773120;
 
 -- A client's messages into the one channel main takes them from, tagged
 -- with its slot and the slot's generation, until main says the client is
@@ -1720,6 +1774,40 @@ fn composite c ref Caps, t0 int, t1 int = {
   if composited <= REPORTED then print "compositor: frame " composited " composited in " took " us\n";
 };
 
+-- The scene, drawn as frame composited showed it into the renderer's own
+-- target, read back into the tree object's picture (cell/scene.h, "The
+-- picture"): its frame zero while the rows arrive, then the header, then
+-- the frame, each store a barrier before it, since the reader is another
+-- cell.
+fn takepicture c ref Caps, g ref wgpu.Gpu = {
+  if let t = c.tree then {
+    if let v = map t then {
+      store v PICTURE (u64 0);
+      gpu.capture g v[PICTURE_ROWS..PICTURE_ROWS + int gpu.scene.pitch * int mode.h];
+      store v PICTURE Picture { w = mode.w, h = mode.h, pitch = gpu.scene.pitch };
+      store v PICTURE (u64 composited);
+    };
+    c.tree = Some t;
+  };
+};
+
+-- What follows a picture: it is of frame composited, and t0 to t1 is
+-- what it took to draw and read back.
+fn pictured t0 int, t1 int = {
+  captured = composited;
+  let took = us (t1 - t0);
+  add captureus took;
+  if captureus.n <= REPORTED then print "compositor: frame " composited " pictured in " took " us\n";
+};
+
+-- Whether the picture of the display fits the tree object.
+fn fits -> bool = int (gpu.pitchof mode.w) * int mode.h <= PICTURE_MAX;
+
+-- No picture: the inspector's shot is the Display's again.
+fn nopicture c ref Caps = {
+  if let t = c.tree then { if let v = map t then store v PICTURE Picture { }; c.tree = Some t; };
+};
+
 -- ---- The tree for the inspector (docs/m6.md 6) ----
 
 -- The scene into the tree object (cell/scene.h, the tree): the frame
@@ -1795,5 +1883,6 @@ fn summary = {
   print turnbins[0] ", " turnbins[1] ", " turnbins[2] ", " turnbins[3] ", " turnbins[4] "); " refusals " refusals, " resourcesheld " resources, " inputrecords " input records, " inputsent " pointer and key messages, " inputlost " lost to full queues; ";
   print "hit tests: min " hitus.min ", mean " (mean hitus) ", max " hitus.max " us over " hitus.n "; input to screen: min " inputscreenus.min ", mean " (mean inputscreenus) ", max " inputscreenus.max " us over " inputscreenus.n "; input to its frame's present: min " inputpresentus.min ", mean " (mean inputpresentus) ", max " inputpresentus.max " us over " inputpresentus.n;
   if treeus.n != 0 then print "; tree: min " treeus.min ", mean " (mean treeus) ", max " treeus.max " us over " treeus.n " writes";
+  if captureus.n != 0 then print "; pictures: min " captureus.min ", mean " (mean captureus) ", max " captureus.max " us over " captureus.n;
   print "\n";
 };

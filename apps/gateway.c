@@ -43,7 +43,7 @@ static uint8_t inspect_buf[16384];
 _Static_assert(
     sizeof inspect_buf >= (SYS_CAP_SLOTS - 1) * sizeof(struct sys_inspect_cap),
     "a cell's every capability in one INSPECT");
-static uint8_t tree_copy[SYS_TREE_SIZE] __attribute__((aligned(8)));
+static uint8_t tree_copy[SCENE_PICTURE] __attribute__((aligned(8))); /* the tree, not the picture */
 /* The shot kept: INSPECT's header and the rows, and the rectangle they
  * are. 16 MiB that most runs never use, and that the host backs only
  * where a SHOT wrote it: nothing touches .bss at the start
@@ -341,22 +341,19 @@ static void done(uint32_t type, int64_t result) {
     send(AGENT_DONE, &d, sizeof d);
 }
 
-/* SHOT: the rectangle of the frame presented last, or all of it, into the
- * shot in one INSPECT, so that every row is of one frame. A shot that
- * failed leaves none kept. */
-static void shot_take(struct agent_rect r) {
-    struct agent_shot t;
-    memset(&t, 0, sizeof t);
-    shot_rect.h = 0;
+/* The frame presented last on the Display, the rectangle of it r names
+ * or all of it, into the shot in one INSPECT, so that every row is of one
+ * frame: the rows, or what INSPECT returned. */
+static int64_t shot_display(struct agent_rect* r, struct agent_shot* t) {
     int64_t n = hcall(
         SYS_OP_INSPECT, (uint64_t)system_, (uint64_t)shot, sizeof shot, SYS_INSPECT_DISPLAY, 0, 0);
-    memcpy(&t.display, shot, sizeof t.display);
-    if (n == 0 && r.x == 0 && r.y == 0 && r.w == 0 && r.h == 0) {
-        if (t.display.w > UINT16_MAX || t.display.h > UINT16_MAX) {
+    memcpy(&t->display, shot, sizeof t->display);
+    if (n == 0 && r->x == 0 && r->y == 0 && r->w == 0 && r->h == 0) {
+        if (t->display.w > UINT16_MAX || t->display.h > UINT16_MAX) {
             n = SYS_E_FULL;
         }
-        r.w = (uint16_t)t.display.w;
-        r.h = (uint16_t)t.display.h;
+        r->w = (uint16_t)t->display.w;
+        r->h = (uint16_t)t->display.h;
     }
     if (n == 0) {
         n = hcall(
@@ -365,14 +362,89 @@ static void shot_take(struct agent_rect r) {
             (uint64_t)shot,
             sizeof shot,
             SYS_INSPECT_DISPLAY,
-            r.x | (uint64_t)r.y << 16 | (uint64_t)r.w << 32 | (uint64_t)r.h << 48,
+            r->x | (uint64_t)r->y << 16 | (uint64_t)r->w << 32 | (uint64_t)r->h << 48,
             0);
     }
+    memcpy(&t->display, shot, sizeof t->display);
+    t->latest = t->display.frame;
+    return n;
+}
+
+/* The picture the compositor keeps in the tree object (cell/scene.h, "The
+ * picture"), the rectangle of it r names or all of it, into the shot:
+ * the rows, once the same frame before them and after says they are of
+ * one picture; three tries, then SYS_E_BUSY. A rectangle the picture
+ * does not hold and the tree's display does, while the tree is at a
+ * later frame or being written, is SYS_E_BUSY too: the desktop grew, and
+ * its picture is not taken yet. The compositor is another cell, so what
+ * its header says is checked before a row is read. */
+static int64_t shot_picture(struct agent_rect* r, struct agent_shot* t) {
+    const uint8_t*              base = (const uint8_t*)tree;
+    const struct scene_picture* p = (const struct scene_picture*)(base + SCENE_PICTURE);
+    struct agent_rect           asked = *r;
+    for (uint32_t try = 0; try < 3; try++) { /* Bound: three */
+        struct scene_picture h;
+        memcpy(&h, p, sizeof h);
+        __asm__ volatile("dmb ish" ::: "memory");
+        if (h.frame == 0) {
+            continue;
+        }
+        if (h.w == 0 || h.h == 0 || h.w > UINT16_MAX || h.h > UINT16_MAX
+            || h.pitch < (uint64_t)h.w * 4 || (uint64_t)h.pitch * h.h > SCENE_PICTURE_MAX)
+        {
+            return SYS_E_INVALID;
+        }
+        *r = asked;
+        if (r->x == 0 && r->y == 0 && r->w == 0 && r->h == 0) {
+            r->w = (uint16_t)h.w;
+            r->h = (uint16_t)h.h;
+        }
+        if (r->w == 0 || r->h == 0 || (uint32_t)r->x + r->w > h.w || (uint32_t)r->y + r->h > h.h) {
+            const struct scene_tree_header* d = tree;
+            uint64_t                        latest = d->frame;
+            int grown = (uint32_t)r->x + r->w <= d->w && (uint32_t)r->y + r->h <= d->h;
+            return r->w != 0 && r->h != 0 && grown && (latest == 0 || latest > h.frame)
+                     ? SYS_E_BUSY
+                     : SYS_E_INVALID;
+        }
+        uint64_t row = (uint64_t)r->w * 4;
+        if (row * r->h > AGENT_SHOT_MAX) {
+            return SYS_E_FULL;
+        }
+        uint8_t*       to = shot + sizeof(struct sys_inspect_display);
+        const uint8_t* from =
+            base + SCENE_PICTURE_ROWS + (uint64_t)r->y * h.pitch + (uint64_t)r->x * 4;
+        for (uint32_t k = 0; k < r->h; k++) { /* Bound: the rectangle's rows */
+            memcpy(to + k * row, from + (uint64_t)k * h.pitch, row);
+        }
+        __asm__ volatile("dmb ish" ::: "memory");
+        if (p->frame == h.frame) {
+            memset(&t->display, 0, sizeof t->display);
+            t->display.w = h.w;
+            t->display.h = h.h;
+            t->display.frame = h.frame;
+            memcpy(shot, &t->display, sizeof t->display);
+            t->latest = ((const struct scene_tree_header*)tree)->frame;
+            return r->h;
+        }
+    }
+    return SYS_E_BUSY;
+}
+
+/* SHOT: the rectangle of the desktop's picture when the compositor keeps
+ * one, else of the frame presented last on the Display, or all of it. A
+ * shot that failed leaves none kept. */
+static void shot_take(struct agent_rect r) {
+    struct agent_shot t;
+    memset(&t, 0, sizeof t);
+    shot_rect.h = 0;
+    const struct scene_picture* p =
+        tree != NULL ? (const struct scene_picture*)((const uint8_t*)tree + SCENE_PICTURE) : NULL;
+    int64_t n = p != NULL && p->w != 0 ? shot_picture(&r, &t) : shot_display(&r, &t);
     if (n < 0) {
         done(AGENT_SHOT, n);
         return;
     }
-    memcpy(&t.display, shot, sizeof t.display);
     t.rect = r;
     t.rect.h = (uint16_t)n;
     shot_rect = t.rect;
@@ -987,12 +1059,14 @@ static void boot_message(const struct sys_event* e) {
             source = (int64_t)e->caps[0];
             source_index = m.cell;
             return;
-        case SYS_BOOT_TREE:
-            tree = cell_mem_map((int64_t)e->caps[0], NULL);
-            if (tree == NULL) {
-                fail("MEM_MAP of the tree object");
+        case SYS_BOOT_TREE: {
+            struct sys_mem_info info;
+            tree = cell_mem_map((int64_t)e->caps[0], &info);
+            if (tree == NULL || info.size < SYS_TREE_SIZE) {
+                fail("MEM_MAP of the tree object, of SYS_TREE_SIZE");
             }
             return;
+        }
         case SYS_BOOT_EXITED: {
             struct agent_exited x;
             memset(&x, 0, sizeof x);

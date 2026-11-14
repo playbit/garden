@@ -820,9 +820,12 @@
 /* TREE, to the compositor with READ and WRITE and to the gateway with
  * READ: the Memory object of SYS_TREE_SIZE the compositor writes its
  * scene into after every composite and the inspector reads (docs/m6.md
- * 6); the records are cell/scene.h's. */
+ * 6); the records are cell/scene.h's. After them, on a window's WebGPU
+ * surface, the desktop's picture, which the compositor takes when the
+ * scene comes to rest (cell/scene.h, "The picture"). */
 #define SYS_BOOT_TREE 8
-#define SYS_TREE_SIZE SYS_U64(0x400000) /* 4 MiB: SCENE_TREE_NODES_MAX records with room */
+#define SYS_TREE_SIZE \
+    SYS_U64(0x1400000) /* 20 MiB: the tree's 4, then a picture of 2560 by 1600 and its header */
 /* PEER, to the replicator (docs/kvr.md 3), with its index as the cell:
  * its end of the Channel whose peer is the peer port, SEND and RECV; its
  * SYSTEM message carries the System with READ. EXITED follows for every
@@ -1203,7 +1206,8 @@ struct sys_input { /* 32 bytes */
     /* What INSPECT writes (docs/m6.md 6). */
     #define SYS_E_BUSY (-7)             /* a space the replicator maps with WRITE, or one */
                                         /* another live cell holds when the replicator   */
-                                        /* maps it with WRITE (docs/kvr.md 2)            */
+                                        /* maps it with WRITE (docs/kvr.md 2); and the   */
+                                        /* gateway's SHOT: ask again (cell/agent.h)      */
     #define SYS_CELL_STATE_FREE       0 /* no cell in the slot */
     #define SYS_CELL_STATE_RUNNABLE   1
     #define SYS_CELL_STATE_WAITING    2

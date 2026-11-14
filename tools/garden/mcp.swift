@@ -319,12 +319,14 @@ let tools: [Tool] = [
              + "and its flags (animate, input, scroll). A node is as its client put it; the positions are the compositor's.",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_screenshot",
-         description: "The display as a picture, to look at: the frame the Display's holder presented last, or a rectangle of it. "
+         description: "The display as a picture, to look at: the frame the Display's holder presented last, or a rectangle of it; when the "
+             + "compositor draws on the window's WebGPU surface, the picture of the desktop it takes when the scene comes to rest, "
+             + "waited for half a second at most, so a desktop in motion, or whose window is minimized or covered, is the picture "
+             + "of its last rest, which latest past frame says. What another cell draws on that surface is in no picture. "
              + "Use it when how something looks is the question, which garden_tree cannot say: layout by eye, a drawing, an "
              + "image's content, whether text is cut off. It is not for what garden_tree answers (what is there, where, a "
              + "text's string, a rect's colour and size), and a picture cannot be read to the pixel: for the exact colours and "
-             + "sizes of a small part, find the part here and then take garden_pixels of it. What a cell draws on the "
-             + "window's WebGPU surface is not the Display's and is not in the picture. With save, the picture is also "
+             + "sizes of a small part, find the part here and then take garden_pixels of it. With save, the picture is also "
              + "written to _build/shots/<save>.png at scale 1, for a tool that compares two pictures: a PNG of the display's "
              + "own values, 8 bits a channel, with no colour profile, so such a tool reads its bytes as they are.",
          properties: ["x": prop("integer", "the rectangle's left, in the display's pixels; with y, w and h, or none of the four for the whole display"),

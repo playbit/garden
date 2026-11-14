@@ -87,14 +87,14 @@ struct scene_node {              /* 112 bytes, then text_size bytes of UTF-8 for
 };
 
 /* ---- The tree for the inspector (docs/m6.md 6) ----------------------------
- * The compositor writes its whole scene into the tree object sv gave it,
- * SYS_TREE_SIZE, after every composite: the header, count records, and the
- * frame number once more right after the last record. A reader takes the
- * header, the records and that trailer; the same frame at both ends is a
- * whole snapshot, else it reads again. Positions are on the display, as
- * the frame drew them: a node's origin after its tile, its ancestors and
- * their scrolls, and its motion. */
-#define SCENE_TREE_NODES_MAX 8192 /* records that fit SYS_TREE_SIZE with the header and trailer */
+ * The compositor writes its whole scene into the first SCENE_PICTURE bytes
+ * of the tree object init gave it, after every composite: the header,
+ * count records, and the frame number once more right after the last
+ * record. A reader takes the header, the records and that trailer; the
+ * same frame at both ends is a whole snapshot, else it reads again.
+ * Positions are on the display, as the frame drew them: a node's origin
+ * after its tile, its ancestors and their scrolls, and its motion. */
+#define SCENE_TREE_NODES_MAX 8192 /* records that fit SCENE_PICTURE with the header and trailer */
 
 struct scene_tree_header { /* 128 bytes */
     uint64_t frame;        /* the frame these records drew; 0 while they are being written */
@@ -126,6 +126,31 @@ struct scene_tree_node {   /* 416 bytes */
     uint32_t          reserved;
     struct scene_node node; /* as the client put it; TEXT: text_size bytes in text */
     uint8_t           text[SCENE_TEXT_MAX];
+};
+
+/* ---- The picture (docs/m7.md 7) ------------------------------------------
+ * On a window's WebGPU surface the compositor presents nothing on the
+ * Display, so the inspector's shot finds the desktop here, in the tree
+ * object after the tree: when the scene comes to rest after a frame, the
+ * compositor draws it once more, a pixel a unit of the display, and
+ * reads it back into the rows, h of them, pitch bytes apart, w * 4 of
+ * each the pixels, XRGB8888 as the Display's buffer holds them. Its
+ * frame is the frame it is a picture of, the tree's numbering, and is 0
+ * while the rows are written; w is 0 until the first is. A reader takes
+ * the header, the rows it wants and the frame once more: the same frame
+ * both times is a whole picture. Without a window nothing writes it, and
+ * the shot is the Display's (docs/m6.md 6); nor while the display is
+ * more than SCENE_PICTURE_MAX holds, when w is 0 again. */
+#define SCENE_PICTURE      SYS_U64(0x400000) /* the header: after the tree's 4 MiB */
+#define SCENE_PICTURE_ROWS (SCENE_PICTURE + SYS_PAGE_SIZE)
+#define SCENE_PICTURE_MAX  (SYS_TREE_SIZE - SCENE_PICTURE_ROWS) /* the rows' bytes at most */
+
+struct scene_picture { /* 32 bytes */
+    uint64_t frame;    /* the frame it is a picture of; 0 while the rows are written */
+    uint32_t w, h;     /* the display: w is 0 while there is no picture */
+    uint32_t pitch;    /* bytes from a row to the next: w * 4 up to a multiple of 256 */
+    uint32_t reserved;
+    uint64_t pad;
 };
 
 /* ---- The ring and its records -------------------------------------------- */
@@ -347,7 +372,10 @@ _Static_assert(sizeof(struct scene_tree_node) == 416, "a tree record is 416 byte
 _Static_assert(
     sizeof(struct scene_tree_header)
             + (uint64_t)SCENE_TREE_NODES_MAX * sizeof(struct scene_tree_node) + 8
-        <= SYS_TREE_SIZE,
-    "the tree's records fit its object");
+        <= SCENE_PICTURE,
+    "the tree's records fit before the picture");
+_Static_assert(sizeof(struct scene_picture) == 32, "the picture's header is 32 bytes");
+_Static_assert(
+    SCENE_PICTURE_MAX >= (uint64_t)2560 * 4 * 1600, "a picture of 2560 by 1600, as much as a shot");
 
 #endif /* CELL_SCENE_H */

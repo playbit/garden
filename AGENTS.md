@@ -951,8 +951,15 @@ anywhere: no packages, no init system, no shell inside the image.
   compositor=0 gateway=1 gpu=2 _build/apps/compositor.g.bin
   _build/apps/gateway.bin _build/apps/gpu.bin`, the compositor draws on
   the window's WebGPU surface at the screen's ticks and presents
-  nothing on the Display, so that `frames=<n>` and `garden shot` show
-  nothing of it; `garden tree` reads the same tree. The window's size
+  nothing on the Display, so that `frames=<n>` writes no frame of it;
+  `garden tree` reads the same tree, and `garden shot`, `garden pixels`
+  and `garden_screenshot` read the picture the compositor keeps in the
+  tree object, the desktop drawn a pixel a unit when the scene comes to
+  rest, 50 ms after its last frame, or as the display falls asleep:
+  the PNG of a desktop at rest is byte for byte the one of the same
+  scene without a window, and a shot taken while frames flow waits
+  half a second and is the picture of the last rest, which it says
+  (docs/m7.md 7; cell/scene.h, "The picture"). The window's size
   is then the desktop's: resize it, and the compositor says the
   surface's size and the display it lays its tiles out on, in units of
   as many pixels as the screen has to a point, and tells its clients
