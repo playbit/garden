@@ -850,12 +850,72 @@ static void op_read(void) {
 
 static void random_op(int any);
 
+/* What the next flush is owed (lib/ostore.c, "What the next flush owes"),
+ * counted again from the marks: two pages for each marked page of objects
+ * 0 and 1 and for each node above one, at levels 1 to 3. Into *unwritten
+ * the marked pages a flush does not write: those that hash as what the
+ * drive has, and those of zeros. */
+static uint64_t owed_by_marks(uint64_t* unwritten) {
+    static uint8_t seen[OSTORE_LEVELS][OSTORE_TABLE_PAGES];
+    uint64_t       owed = 0;
+    *unwritten = 0;
+    for (int w = 0; w < 2; w++) {
+        uint64_t pages = w ? st.table.rec[1].size : st.table_size;
+        memset(seen, 0, sizeof seen);
+        for (uint64_t q = 0; q < pages; q++) {
+            if (!st.own[w].dirty[q]) {
+                continue;
+            }
+            uint8_t h[HASH];
+            sha256(w ? st.index.page[q] : st.table.page[q], PAGE, h);
+            *unwritten += memcmp(h, st.own[w].ptr[0][q].hash, HASH) == 0
+                       || memcmp(h, zero_hash[0], HASH) == 0;
+            owed += 2;
+            uint64_t i = q;
+            for (uint32_t l = 1; l < OSTORE_LEVELS; l++) {
+                i /= l == 1 ? OSTORE_OWN_FAN1 : OSTORE_OWN_FAN;
+                owed += seen[l][i] ? 0 : 2;
+                seen[l][i] = 1;
+            }
+        }
+    }
+    return owed;
+}
+
+/* A flush's begin, every one of the test's, with the count checked from
+ * both sides. The core's count, kept as pages are marked, is the marks'
+ * counted here. The flush takes no more pages than it, which is why it
+ * finds them: an operation was let in only with them free above the
+ * reserve. And it takes not much less, so little room is held back for
+ * nothing: all of it but 8 pages, two for each node counted above level
+ * 1, which a tree of one node does not have, and 4 for each marked page
+ * the flush does not write, the page's and those of a level-1 node that
+ * then may not be written either. The seeds' flushes take 4 pages of 8
+ * after a commit or a grow and 8 of 16 after a create, objects 0 and 1
+ * being a page and a node each; the flush of a device filled to what it
+ * is owed (room, below) takes 1,274 of 1,278, and the one of every record
+ * and bucket the core holds (records) 3,130 of 3,134. An unwritten page
+ * is a bucket of a split that moved none of its ids, or all of them. */
+static uint64_t flush_begin(void) {
+    uint64_t unwritten = 0;
+    uint64_t owed = owed_by_marks(&unwritten);
+    uint64_t free = st.free_pages;
+    check(st.owed == owed, "what a flush is owed is counted as its marks are");
+    check(owed == 0 || free >= st.reserve + owed, "what a flush is owed is free above the reserve");
+    uint64_t g = ostore_flush_begin(&st);
+    uint64_t took = free - st.free_pages;
+    check(took <= owed, "a flush takes no more pages than were counted for it");
+    check(owed <= took + 8 + 4 * unwritten, "a flush takes what was counted but for what it skips");
+    check(st.owed == 0, "nothing is owed after a flush's begin");
+    return g;
+}
+
 /* A flush, with operations between its begin and its end when split: the
  * window's journal cut every way crash_tests takes, then the store
  * checked as the drive holds it when nothing came after the begin. */
 static void op_flush(int split) {
     memcpy(&flushing, &live, sizeof live);
-    uint64_t g = ostore_flush_begin(&st);
+    uint64_t g = flush_begin();
     if (g == 0) {
         return;
     }
@@ -1251,8 +1311,8 @@ static void run_seed(uint64_t seed, uint64_t pages, uint32_t ops) {
 }
 
 /* The device filled by blocks written again and again with no flush,
- * until a begin is refused for the reserve; then the flush, which may use
- * the reserve, makes the room again. */
+ * until a begin is refused for the reserve; then the flush, whose end
+ * frees what the commits replaced, makes the room again. */
 static void fill(void) {
     fresh(101);
     phase = "fill";
@@ -1277,7 +1337,8 @@ static void fill(void) {
         if (stat_full != before) {
             full++;
             check(
-                st.free_pages < st.reserve + n * OSTORE_TX_BLOCK_PAGES + BLOCK,
+                st.free_pages
+                    < st.reserve + st.owed + OSTORE_OWED(n) + n * OSTORE_TX_BLOCK_PAGES + BLOCK,
                 "a begin refused with room");
             op_flush(0);
         }
@@ -1298,7 +1359,7 @@ static void records(void) {
     uint64_t id[2] = { OSTORE_RECORDS_MAX, 7 };
     check(ostore_room(&st, id, 1) == 0, "no room past the table");
     check(ostore_create(&st, id, 1, 0) == OSTORE_E_FULL, "a create past the table refused");
-    check(ostore_flush_begin(&st) != 0, "the table flushed");
+    check(flush_begin() != 0, "the table flushed");
     ostore_flush_write(&st);
     (void)ostore_flush_end(&st);
     check(ostore_open(&st, &dmain, dev_pages) == 0, "the full table opens");
@@ -1405,7 +1466,7 @@ static void index_grow(uint64_t seed, uint64_t start, uint32_t rounds, uint32_t 
         index_create();
     }
     if (start > 0) {
-        index_gen_before = ostore_flush_begin(&st);
+        index_gen_before = flush_begin();
         check(index_gen_before != 0, "the first objects flushed");
         ostore_flush_write(&st);
         (void)ostore_flush_end(&st);
@@ -1416,7 +1477,7 @@ static void index_grow(uint64_t seed, uint64_t start, uint32_t rounds, uint32_t 
         for (uint64_t t = 40 + below(60); t > 0; t--) {
             index_create();
         }
-        index_gen = ostore_flush_begin(&st);
+        index_gen = flush_begin();
         check(index_gen != 0, "the index flushed");
         ostore_flush_write(&st);
         (void)ostore_flush_end(&st);
@@ -1477,14 +1538,14 @@ static void raise(void) {
             made++;
         }
         if (st.table.rec[1].size == OSTORE_OWN_FAN1 && st.changed) { /* 73 buckets on the drive */
-            check(ostore_flush_begin(&st) != 0, "the index of one level flushed");
+            check(flush_begin() != 0, "the index of one level flushed");
             ostore_flush_write(&st);
             (void)ostore_flush_end(&st);
             check(st.table.rec[1].height == 1, "object 1 of one level");
         }
     }
     check(made == 2400 && st.index.bucket[OSTORE_OWN_FAN1].count == 0, "the 74th bucket empty");
-    check(ostore_flush_begin(&st) != 0, "the index of two levels flushed");
+    check(flush_begin() != 0, "the index of two levels flushed");
     ostore_flush_write(&st);
     (void)ostore_flush_end(&st);
     check(
@@ -1495,24 +1556,70 @@ static void raise(void) {
         "object 1 of two levels");
 }
 
-/* The reserve (lib/ostore.c, layout): 8,000 objects, then the device
- * filled by blocks written again and again with no flush until a begin is
- * refused, then every record changed: the flush writes 500 pages of
- * records and their nodes and goes into the reserve for them. Between its
- * begin and its end a create, a grow and a begin are refused; the flush
- * finds its pages; at its end what was released is free and a create is
- * taken again. */
+/* The second copy of every page and node of objects 0 and 1 in another
+ * extent than the first, as memory holds their pointers. */
+static void own_copies_apart(void) {
+    for (int w = 0; w < 2; w++) {
+        uint64_t n = w ? st.table.rec[1].size : st.table_size; /* its pages, then a level's nodes */
+        for (uint32_t l = 0; l < OSTORE_LEVELS; l++) {
+            for (uint64_t i = 0; i < n; i++) {
+                const struct ostore_ptr* x = &st.own[w].ptr[l][i];
+                check(
+                    x->place[0] == 0
+                        || (x->place[1] != 0
+                            && (x->place[0] & OSTORE_PLACE_PAGE) / BLOCK
+                                   != (x->place[1] & OSTORE_PLACE_PAGE) / BLOCK),
+                    "the two copies of a page or a node of the records in two extents");
+            }
+            if (l > 0 && n == 1) {
+                break; /* the top */
+            }
+            uint32_t fan = l == 0 ? OSTORE_OWN_FAN1 : OSTORE_OWN_FAN;
+            n = (n + fan - 1) / fan;
+        }
+    }
+}
+
+/* The room a flush is owed (lib/ostore.c, "What the next flush owes"), on
+ * a device filled to it. 8,000 objects, flushed, and 2,000 of them grown,
+ * which marks 126 pages of records. Blocks written again and again with
+ * no flush while two more would fit; then objects grown, each on a record
+ * page not marked yet, until the free pages cover a block's transaction
+ * and not the record page its flush would owe: a begin is refused there,
+ * by fewer than 8 pages. Objects made until a create is refused,
+ * ostore_room saying before each what the create answers; objects grown
+ * as before until a grow is refused. Each is refused for the pages the
+ * flush would owe after it, with the reserve whole and fewer than that
+ * free above it and what is owed, and then a clone is refused too. The
+ * flush finds its pages, hundreds, above the reserve, every second copy in
+ * another extent than its first. Between its begin and its end a begin is
+ * still refused, since what the commits replaced is free at its end;
+ * after it a commit, a create and a grow are taken again. */
+static uint64_t room_gap(void) {
+    check(st.free_pages >= st.reserve + st.owed, "what is owed is free above the reserve");
+    return st.free_pages - st.reserve - st.owed;
+}
+
 static void room(void) {
+    const uint64_t begin1 = OSTORE_TX_BLOCK_PAGES + OSTORE_OWED(1); /* a begin of one block */
     fresh(111);
     phase = "room";
     journaling = 0;
     check(m_create(MODEL_BLOCKS * BLOCK, 0) == 2, "the object that fills the device");
-    for (uint64_t i = 0; i < 8000; i++) {
-        uint64_t id[2] = { i + 1, 0x99 };
-        check(ostore_create(&st, id, 1, 0) == (int64_t)(3 + i), "a create before the device fills");
+    uint64_t made = 0;
+    for (; made < 8000; made++) {
+        uint64_t id[2] = { made + 1, 0x99 };
+        check(ostore_create(&st, id, 1, 0) == (int64_t)(3 + made), "a create on an empty device");
     }
+    check(flush_begin() != 0, "the objects flushed");
+    ostore_flush_write(&st);
+    (void)ostore_flush_end(&st);
+    for (uint64_t i = 0; i < 2000; i++) {
+        check(ostore_grow(&st, 3 + i, 1) == 2, "a grow on an empty device");
+    }
+    check(st.owed > 250, "126 pages of records owed to the flush");
     uint64_t refused = stat_full;
-    for (uint32_t round = 0; round < 2000 && stat_full == refused; round++) {
+    for (uint32_t round = 0; round < 2000 && room_gap() >= 2 * begin1; round++) {
         picks[0].obj = 0;
         picks[0].slot = slot_at(&live.o[0], below(MODEL_BLOCKS));
         for (uint32_t i = 0; i < BLOCK; i++) {
@@ -1520,28 +1627,52 @@ static void room(void) {
         }
         m_commit(1);
     }
-    check(
-        st.free_pages >= st.reserve && st.free_pages - st.reserve < OSTORE_TX_BLOCK_PAGES + BLOCK,
-        "the device full to its reserve");
-    uint64_t id[2] = { 9000, 0x99 };
-    check(ostore_room(&st, id, 1) == 1, "room for a record at the reserve");
-    for (uint64_t i = 0; i < 8000; i++) {
-        check(ostore_grow(&st, 3 + i, 1) == 2, "a grow at the reserve");
+    check(stat_full == refused && room_gap() >= begin1, "the device filled but for a block or two");
+    uint64_t grown = 0; /* each grow's record page a new one: 2 pages owed, or 4 with a node */
+    for (; grown < 350 && room_gap() >= begin1; grown++) {
+        check(ostore_grow(&st, 3 + 2000 + 16 * (grown + 1), 1) == 2, "a grow on a page of its own");
     }
-    check(ostore_flush_begin(&st) != 0, "the changed records' flush begins");
     check(
-        st.free_pages < st.reserve && st.free_pages > BLOCK,
-        "the flush took its pages from the reserve and left an extent");
-    check(ostore_room(&st, id, 1) == 0, "no room for a record inside the reserve");
-    check(ostore_room(&st, id, 0) == 1, "room for no record, inside the reserve too");
-    check(ostore_create(&st, id, 1, 0) == OSTORE_E_FULL, "a create inside the reserve refused");
-    check(ostore_grow(&st, 3, 1) == OSTORE_E_FULL, "a grow inside the reserve refused");
-    check(ostore_tx_begin(&st, 1) == OSTORE_E_FULL, "a begin inside the reserve refused");
+        room_gap() >= OSTORE_TX_BLOCK_PAGES && room_gap() < begin1,
+        "room for a block and not for its record's page at the flush");
+    check(ostore_tx_begin(&st, 1) == OSTORE_E_FULL, "a begin refused for what its flush would owe");
+    uint64_t id[2] = { 0, 0x99 };
+    int64_t  e = 0;
+    for (; e >= 0 && made < 8600; made += e >= 0) {
+        id[0] = made + 1;
+        int yes = ostore_room(&st, id, 1);
+        e = ostore_create(&st, id, 1, 0);
+        check(e == (yes ? (int64_t)(3 + made) : OSTORE_E_FULL), "room answers as the create does");
+    }
+    check(
+        e == OSTORE_E_FULL && made > 8000 && room_gap() < OSTORE_OWED_CREATE,
+        "a create refused for what the flush would owe after it");
+    for (e = 0; e >= 0 && grown < 350; grown += e >= 0) {
+        e = ostore_grow(&st, 3 + 2000 + 16 * (grown + 1), 1);
+        check(e == 2 || e == OSTORE_E_FULL, "a grow or its refusal");
+    }
+    check(
+        e == OSTORE_E_FULL && room_gap() < OSTORE_OWED(1),
+        "a grow refused for what the flush would owe after it");
+    uint64_t cid[2] = { 9000, 0x99 };
+    check(ostore_clone(&st, 3, cid) == OSTORE_E_FULL, "a clone refused with the grow");
+    check(ostore_room(&st, id, 1) == 0, "no room for a record");
+    check(ostore_room(&st, id, 0) == 1, "room for no record, whatever is free");
+    uint64_t free = st.free_pages;
+    check(flush_begin() != 0, "the changed records' flush begins");
+    check(
+        free - st.free_pages > 500 && st.free_pages >= st.reserve,
+        "the flush found its pages, and above the reserve");
+    check(ostore_tx_begin(&st, 1) == OSTORE_E_FULL, "a begin before the flush's end refused");
+    check(ostore_room(&st, id, 0) == 1, "room for no record, during a flush too");
     ostore_flush_write(&st);
     (void)ostore_flush_end(&st);
-    check(st.free_pages >= st.reserve, "the flush's end frees what it replaced");
-    check(ostore_create(&st, id, 1, 0) == 8003, "a create taken again");
-    check(ostore_flush_begin(&st) != 0, "the last record flushed");
+    own_copies_apart();
+    m_commit(1);
+    check(stat_full == refused, "a commit taken again after the flush's end");
+    check(ostore_create(&st, id, 1, 0) == (int64_t)(3 + made), "a create taken again");
+    check(ostore_grow(&st, 3, 1) == 3, "a grow taken again");
+    check(flush_begin() != 0, "the last record flushed");
     ostore_flush_write(&st);
     (void)ostore_flush_end(&st);
     check(
@@ -1617,7 +1748,7 @@ static void largest(void) {
         }
     }
     m_commit(MODEL_BLOCKS);
-    check(ostore_flush_begin(&st) != 0, "the largest device flushed");
+    check(flush_begin() != 0, "the largest device flushed");
     ostore_flush_write(&st);
     (void)ostore_flush_end(&st);
     check(ostore_open(&st, &dmain, dev_pages) == 0, "the largest device opens");
@@ -1676,7 +1807,7 @@ static void bucket(void) {
             break;
         }
     }
-    check(ostore_flush_begin(&st) != 0, "the index flushed");
+    check(flush_begin() != 0, "the index flushed");
     ostore_flush_write(&st);
     (void)ostore_flush_end(&st);
     check(
@@ -1857,7 +1988,7 @@ static void dense(void) {
     dense_write(3, 0, DENSE_BLOCKS, 2);
     dense_second = 1;
     dense_write(2, 0, 10, 1);
-    dense_gen = ostore_flush_begin(&st);
+    dense_gen = flush_begin();
     check(dense_gen != 0, "the dense objects flushed");
     ostore_flush_write(&st);
     (void)ostore_flush_end(&st);

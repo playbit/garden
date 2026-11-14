@@ -450,7 +450,7 @@ int64_t store_space_grow(uint32_t space, uint64_t blocks) {
     }
     int64_t size = ostore_grow(&st, rec_of(space), blocks * STORE_PAGES);
     if (size == OSTORE_E_FULL) {
-        return SYS_E_FULL; /* inside the reserve, or no room for a taller tree's nodes */
+        return SYS_E_FULL; /* no room above the reserve: the flush's pages, a taller tree's nodes */
     }
     if (size < 0) {
         sv_die("store: a grow the core refused");

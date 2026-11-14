@@ -745,13 +745,13 @@ static int cell_live(const struct cell* c) {
  * and for the store where the image's has none now (a parent under fork=
  * runs on forks, and an object nothing holds is freed), and the store's
  * records and index slots for the two where the store has none, which it
- * gives only with its reserve free (store_space_room). What a start wires
- * beyond that, a client's Channel or an owner's, its starter made before
- * it asked. */
+ * gives only with their flush's pages free above its reserve
+ * (store_space_room). What a start wires beyond that, a client's Channel
+ * or an owner's, its starter made before it asked. */
 static int64_t start_room(const char* name, const struct share* share, uint32_t own) {
     if (!space_boot_room(name)) {
-        return SYS_E_FULL; /* the store's records, index or reserve: boot_space dies where it
-                              cannot create */
+        return SYS_E_FULL; /* the store's records, index or free pages: boot_space dies where
+                              it cannot create */
     }
     if (objects_room(share) < own) {
         return SYS_E_FULL; /* the caller's share of the table, or the table */

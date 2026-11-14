@@ -33,13 +33,15 @@ void store_random_id(uint64_t id[2]);
 int64_t store_space_find(const uint64_t id[2]);
 /* A new space of blocks blocks with this id (nonzero, the caller's) and
  * flags (SYS_SPACE_*): its index, or SYS_E_FULL: the store's records or
- * the id's bucket of the index full, or less than the store's reserve
- * free (lib/ostore.h, ostore_create). Its blocks read as zero. */
+ * the id's bucket of the index full, or fewer pages free than the store's
+ * reserve and what its next flush is owed, this record's pages among
+ * them (lib/ostore.h, ostore_create). Its blocks read as zero. */
 int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags);
 /* Whether store_space_create of n spaces under ids, two words an id, none
- * of them the store's, has room for every one: the store's reserve free,
- * the records, and the slots of the index's buckets the ids fall in
- * (ostore_room). Of no spaces, yes. */
+ * of them the store's, has room for every one: the pages its next flush
+ * would owe for them free above the store's reserve, the records, and
+ * the slots of the index's buckets the ids fall in (ostore_room). Of no
+ * spaces, yes. */
 int store_space_room(const uint64_t* ids, uint32_t n);
 /* A clone of space parent under a new id (docs/store_plan.md 6): its
  * index, or SYS_E_FULL: the family full, or what refuses a create. The

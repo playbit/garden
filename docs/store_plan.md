@@ -311,17 +311,26 @@ One bit a page, 1 for in use, and no count on the drive (decision 4).
   today (`extent_pending`, sv/store.c). Two more bitmaps in RAM say
   which: those released for the next flush, and those released before
   the flush in flight began, 1 MiB together for 16 GiB.
-- **A reserve** of one sixty-fourth of the device (decision 7), and at
-  least the largest flush, an extent and a page (decision 18): 3,649
-  pages, 14 MiB, which is the larger of the two on a device under
-  912 MiB. The largest flush is every page of objects 0 and 1 and
-  every node of theirs, each twice, 3,136 pages. A cell's operation
-  that changes a record, a create, a clone, a grow or a transaction's
-  begin, is refused with `SYS_E_FULL` while less than the reserve is
-  free; a delete and `sv`'s own flush may use it. A flush has no way to
-  refuse, since what it writes was changed in memory already: every
-  operation it writes for began with the reserve free, so it finds its
-  pages, and their second copies in another extent.
+- **A reserve** of one sixty-fourth of the device (decision 7), which
+  no cell's operation and no flush takes from: it is a delete's.
+- **What the next flush owes is counted** (decision 18). A flush has no
+  way to refuse, since what it writes was changed in memory already,
+  so its pages are left free when the change is let in. The core counts
+  the pages the next flush takes at the most: two for each page of
+  objects 0 and 1 changed since the last flush began, and two for each
+  node above one. A cell's operation that changes a record, a create, a
+  clone, a grow or a transaction's begin, is refused with `SYS_E_FULL`
+  unless the free pages cover the reserve, the operation's own pages,
+  what is owed, and what the operation may add to that: 28 pages for a
+  create, 32 for a clone, 8 for a grow, 4 n + 4 for a transaction of n
+  blocks beside the 573 n of its blocks. So a flush finds its pages
+  above the reserve, and since the reserve is more than an extent, a
+  free page outside any one extent for each second copy. The count is
+  what the flush takes but for a page that turns out unchanged and the
+  levels a small tree does not have, 8 pages at the most
+  (lib/ostore.c, "What the next flush owes"). Step 3 has to say what a
+  delete, which may go into the reserve, leaves for the flush that
+  writes its record.
 - **Room is taken when a transaction begins**, for the blocks it may
   write: each block's pages and its node's first copy in their run,
   checked as a count, and four pairs of seven-page ranges for the two
@@ -490,8 +499,8 @@ Nothing is released, so a step may change the format again.
   Its model test grows the table and the index through the counts at
   which each gains a level, with the cuts and the breaks of the other
   phases, loses a node of theirs in both copies, fills a device to its
-  reserve, and runs a seed on a device of 32 GiB and a format of
-  64 GiB.
+  reserve and what its flush is owed, and runs a seed on a device of
+  32 GiB and a format of 64 GiB.
 
 With docs/project.md item 10 and not before: holding what a pinned
 reader alone reaches, dropping a closed object's local copy, and
@@ -577,11 +586,13 @@ Rasmus's, taken on 2026-11-13 for the step that lifted the limits.
     child: their pages at their natural offsets, and a flush that
     needs runs of six and seven pages at two places, which a count of
     free pages does not promise.)
-18. **The reserve is at least the largest flush and an extent.** One
-    constant and one compare an operation. (Counting what the next
-    flush owes, page by page as records change, and refusing an
-    operation it could not cover: 4 MiB held back on the smallest
-    device where this holds 14, for a count kept at every change.)
+18. **What the next flush owes is counted, page by page as records
+    change, and an operation it could not cover is refused**, so that
+    the reserve is a sixty-fourth and a flush never takes from it:
+    4 MiB held back on the smallest device. (A reserve of at least the
+    largest flush and an extent, 3,649 pages: one constant and one
+    compare an operation, and 14 MiB held back on the smallest device.
+    The limits' step built that; the count is the step after it.)
 19. **Objects 0 and 1 stay in RAM whole.** The pools of section 7 wait
     for a store that needs more objects than the core holds: they save
     nothing below that, and bring a record page that fails in the

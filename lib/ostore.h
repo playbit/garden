@@ -115,6 +115,18 @@
     (2                                                                                 \
      * (OSTORE_TABLE_PAGES + OSTORE_OWN_NODES(OSTORE_TABLE_PAGES) + OSTORE_BUCKETS_MAX \
         + OSTORE_OWN_NODES(OSTORE_BUCKETS_MAX)))
+/* What the next flush is owed for an operation that changes n pages of
+ * object 0, or of object 1, at the most: two places for each page and for
+ * a level-1 node of its own, and for one node at each level above, which
+ * is all the nodes they have there (lib/ostore.c asserts it).
+ * Operations are refused by it (lib/ostore.c, "What the next flush
+ * owes"): a create by OSTORE_OWED_CREATE, 28 pages (record 0's page and
+ * the new record's; the id's bucket and the two a split changes), a clone
+ * by 32 (its original's record too), a grow by OSTORE_OWED(1), 8, and a
+ * transaction of n blocks by OSTORE_OWED(n), a record an object. */
+#define OSTORE_OWED(n)     (2 * (2 * (uint64_t)(n) + OSTORE_LEVELS - 2))
+#define OSTORE_OWED_CREATE (OSTORE_OWED(2) + OSTORE_OWED(3))
+#define OSTORE_OWED_CLONE  (OSTORE_OWED(3) + OSTORE_OWED(3))
 
 /* A block's node is read in one read with the pages in use after it, up to
  * this many pages in all where the extent has them: a small object's last
@@ -161,9 +173,10 @@
 #define OSTORE_E_INVALID                                                    \
     (-1) /* arguments out of range: no such object, a block past it, a size \
           */
-#define OSTORE_E_FULL \
-    (-2) /* no room: the device below its reserve, the records, a bucket, a family */
-#define OSTORE_E_IO (-3) /* a block that cannot be read here: a page failed, a node's copies */
+/* No room: the device's free pages, above its reserve and what the next
+ * flush is owed; the records, a bucket, a family. */
+#define OSTORE_E_FULL (-2)
+#define OSTORE_E_IO   (-3) /* a block that cannot be read here: a page failed, a node's copies */
 #define OSTORE_E_NOTFOUND (-4) /* no object with that id; no block after the one asked */
 #define OSTORE_E_EXISTS   (-5) /* an object with that id exists */
 #define OSTORE_E_EMPTY    (-6) /* open: every superblock page is zero; format the device */
@@ -356,6 +369,7 @@ struct ostore {
     uint64_t next_pages; /* bits set in next, and in prior */
     uint64_t prior_pages;
     uint64_t reserve;    /* what a cell's operation leaves free (layout) */
+    uint64_t owed;       /* the pages the next flush takes at the most (own_mark) */
     uint64_t run_cursor; /* extents: where a run, and a second copy, are looked for */
     uint64_t copy_cursor;
     uint8_t  bitmap_dirty[OSTORE_BITMAP_MAX];
@@ -373,6 +387,7 @@ struct ostore {
     uint32_t            tx_obj; /* a block of the object being written changed */
     uint32_t            tx_nranges;
     uint32_t            tx_pair; /* the next pair of tx_range a node takes */
+    uint64_t            tx_owed; /* what owed may be at its end: the begin's, and its records */
     uint64_t            tx_gen;
     uint64_t            tx_blocks; /* the begin's */
     uint64_t            tx_written;
@@ -395,6 +410,10 @@ struct ostore {
     /* The nodes above level 1 of object 0 or 1 that a flush writes again,
      * a child of each having changed: [l][i], levels 2 and 3. */
     uint8_t own_touch[OSTORE_LEVELS][OSTORE_OWN_L1(OSTORE_TABLE_PAGES)];
+    /* The nodes of object 0 and of object 1 counted in owed, a page under
+     * each marked changed since the last flush began: [w][l][i], levels 1
+     * to 3. */
+    uint8_t own_due[2][OSTORE_LEVELS][OSTORE_OWN_L1(OSTORE_TABLE_PAGES)];
 
     /* Scratch, a buffer each for what uses it. */
     uint8_t  run[OSTORE_BLOCK_PAGES][OSTORE_PAGE_SIZE]; /* a run, a block at most with its node */
@@ -477,20 +496,23 @@ int64_t ostore_find(const struct ostore* s, const uint64_t id[2]);
 const struct ostore_record* ostore_record(const struct ostore* s, uint64_t rec);
 /* A new object of pages pages of zeros: its record, or OSTORE_E_EXISTS,
  * OSTORE_E_FULL (the table at OSTORE_RECORDS_MAX, the id's bucket full,
- * or less than the reserve free: the flush that writes the record takes
- * its pages there) or OSTORE_E_INVALID. flags: OSTORE_REC_SYNCED or 0.
- * Its record is written at the flush. */
+ * or fewer pages free than the reserve, what the next flush is owed
+ * already and OSTORE_OWED_CREATE for this record) or OSTORE_E_INVALID.
+ * flags: OSTORE_REC_SYNCED or 0. Its record is written at the flush. */
 int64_t ostore_create(struct ostore* s, const uint64_t id[2], uint64_t pages, uint64_t flags);
 /* Whether ostore_create of n objects under ids, two words an id, none of
- * them the store's, has room for each in turn: the reserve free, the
- * table, and each id's bucket of the index with the others that fall in
- * it. A split moves a bucket's ids out of it and none in, so a yes holds
- * through the creates' splits; a no may be one a create would have taken.
- * Of no objects, yes. */
+ * them the store's, has room for each in turn: the free pages a create
+ * asks for, n times what one may owe the flush, the table, and each id's
+ * bucket of the index with the others that fall in it. A split moves a
+ * bucket's ids out of it and none in, so a yes holds through the creates'
+ * splits, and through a flush's begin and end, while no other operation
+ * comes between; a no may be one a create would have taken. Of no
+ * objects, yes, whatever is free. */
 int ostore_room(const struct ostore* s, const uint64_t* ids, uint32_t n);
 /* pages more pages of zeros at the object's end: its new size, or
- * OSTORE_E_FULL (past OSTORE_SIZE_MAX, less than the reserve free, or no
- * room for the nodes a taller tree needs, which are written now). */
+ * OSTORE_E_FULL (past OSTORE_SIZE_MAX, or fewer pages free than the
+ * reserve, what the next flush is owed already, OSTORE_OWED(1) for this
+ * record and the nodes a taller tree needs, which are written now). */
 int64_t ostore_grow(struct ostore* s, uint64_t rec, uint64_t pages);
 /* A clone of an object under a new id: the same pages, sharing every node,
  * a relative of it. Its record, or OSTORE_E_FULL (the family has
@@ -514,8 +536,10 @@ int64_t ostore_block_pages(
     struct ostore* s, uint64_t rec, uint64_t block, uint64_t pages[OSTORE_BLOCK_PAGES / 64]);
 
 /* A transaction of up to blocks blocks: 0, or OSTORE_E_FULL when the
- * device has not the room for it above its reserve, which is checked here
- * and taken for its nodes, so that no write of it fails. */
+ * device has not the room for it, OSTORE_TX_BLOCK_PAGES a block, above
+ * its reserve and what the next flush is owed, with OSTORE_OWED(blocks)
+ * for the records it changes: checked here and taken for its nodes, so
+ * that no write of it fails. */
 int64_t ostore_tx_begin(struct ostore* s, uint64_t blocks);
 /* Block block of an object from src, against node, its level-1 node as
  * read: the pages that changed are written, as one run with the node's

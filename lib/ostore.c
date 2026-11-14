@@ -95,8 +95,11 @@ _Static_assert(
         && OSTORE_BUCKETS_MAX <= OSTORE_TABLE_PAGES,
     "objects 0 and 1 are of three levels at the most, and object 1 fits object 0's tables");
 _Static_assert(
-    OSTORE_DEVICE_MIN > 2 * (OSTORE_FLUSH_PAGES_MAX + BLOCK),
-    "the smallest device holds the reserve and as much again");
+    OSTORE_OWN_UP(OSTORE_OWN_L1(OSTORE_TABLE_PAGES)) == 1,
+    "objects 0 and 1 have one node a level above level 1, which is what OSTORE_OWED counts");
+_Static_assert(
+    OSTORE_DEVICE_MIN > 2 * (OSTORE_DEVICE_MIN / 64 + OSTORE_FLUSH_PAGES_MAX),
+    "the smallest device holds its reserve and the largest flush, and as much again");
 _Static_assert(
     OSTORE_ITEMS_MAX >= OSTORE_BITMAP_MAX + (OSTORE_BITMAP_MAX + FANOUT - 1) / FANOUT + 1
         && OSTORE_BITMAP_MAX <= FANOUT * FANOUT,
@@ -300,13 +303,12 @@ static int layout(struct ostore* s, uint64_t pages) {
     s->area_first = 2 + 2 * (uint64_t)first;
     s->end_area = pages - 2 - 2 * (uint64_t)first;
     s->area_end = s->end_area;
-    /* What a cell's operation leaves free: a sixty-fourth, and at least the
-     * largest flush and an extent, so that a flush after any of them finds
-     * its pages, and their second copies in another extent. */
+    /* What a cell's operation leaves free beside what the next flush is
+     * owed: a sixty-fourth, which no flush takes from (room_for), and at
+     * the smallest device more than an extent, which is what puts a
+     * flush's second copies in another extent than the first. */
+    _Static_assert(OSTORE_DEVICE_MIN / 64 > BLOCK, "the reserve is more than an extent");
     s->reserve = pages / 64;
-    if (s->reserve < OSTORE_FLUSH_PAGES_MAX + BLOCK + 1) {
-        s->reserve = OSTORE_FLUSH_PAGES_MAX + BLOCK + 1;
-    }
     return 1;
 }
 
@@ -542,8 +544,9 @@ static void node_places(struct ostore* s, uint32_t len, uint64_t first, uint64_t
 }
 
 /* Places for n single pages in runs from the cursor, page i not in the
- * extent of avoid[i] when avoid is given: a flush's pages, of which the
- * reserve always has enough in two extents (lib/ostore.h). */
+ * extent of avoid[i] when avoid is given: a flush's pages, which were
+ * counted and left free above the reserve, so that each is found, outside
+ * any one extent too ("What the next flush owes", below). */
 static void place_pages(
     struct ostore* s, uint64_t* cursor, uint32_t n, const uint64_t* avoid, uint64_t* out) {
     uint32_t i = 0;
@@ -952,6 +955,86 @@ static void own_grow(struct ostore* s, int w, uint64_t pages) {
     }
 }
 
+/* ---- What the next flush owes ----------------------------------------- */
+
+/* A flush writes the changed pages of objects 0 and 1 and every node above
+ * one, each at two new places, and cannot refuse: what it writes was
+ * changed in memory by operations that have returned. So its pages are
+ * counted when those operations are admitted, and left free.
+ *
+ * The count. s->owed is the pages the next flush to begin takes at the
+ * most: two for each page of object 0 or 1 marked changed since the last
+ * begin, and two for each node above such a page, at levels 1 to 3,
+ * counted when the first page under it is marked (own_due). own_mark is
+ * the one place that marks a page. A flush takes no more: it writes a
+ * level-1 node only where own_changed finds a marked page, a node above
+ * only over a node it wrote, and takes two places for each (own_flush,
+ * own_write); a page and a node are one page each (lib/ostore.h,
+ * OSTORE_OWN_FAN1), so a count of free pages is all it asks of the free
+ * space. It takes less where a marked page hashes as before or is zeros,
+ * and for a level the tree does not have. The begin resets the count; the
+ * one page a begin marks itself, record 1's when the index's top moves,
+ * is marked already, by the operation that changed a bucket.
+ *
+ * The admission. A cell's operation, a create, a clone, a grow or a
+ * transaction, is refused as full unless the free pages cover the
+ * reserve, the pages it takes itself, what is owed, and what it may add
+ * to that (room_for, OSTORE_OWED). So when it ends
+ *
+ *     free pages >= reserve + owed                       (op_done)
+ *
+ * and that holds whenever pages are owed: between operations the free
+ * pages change only at a flush, whose begin takes at most what is owed
+ * and sets it to zero, and whose end frees.
+ *
+ * So a flush finds its pages. At its begin the inequality holds or nothing
+ * is owed, and then nothing is taken. Before each page it places, the free
+ * pages are the reserve and what it has yet to take, so there is one. A
+ * second copy must lie in another extent than its first: an extent holds
+ * at most 512 free pages and the reserve is more than that (layout), so
+ * there is a free page outside any one extent as well. The reserve itself
+ * is never taken from: it is what docs/store_plan.md 5 keeps for deletes. */
+
+/* Page q of object 0 or 1 (w) changed: the next flush writes it, and the
+ * nodes above it, which is counted the first time for each. */
+static void own_mark(struct ostore* s, int w, uint64_t q) {
+    struct ostore_own* o = &s->own[w];
+    s->changed = 1;
+    if (o->dirty[q]) {
+        return;
+    }
+    o->dirty[q] = 1;
+    s->owed += 2;
+    uint64_t i = q;
+    for (uint32_t l = 1; l < OSTORE_LEVELS; l++) {
+        i /= own_fan(l);
+        need(s, i < sizeof s->own_due[w][l], "store: a node of object 0 or 1 past its level");
+        if (s->own_due[w][l][i]) {
+            break; /* and so every node above it */
+        }
+        s->own_due[w][l][i] = 1;
+        s->owed += 2;
+    }
+    need(
+        s, s->owed <= OSTORE_FLUSH_PAGES_MAX, "store: more owed to a flush than the largest takes");
+}
+
+/* Whether a cell's operation may go ahead: one that takes at most pages
+ * pages itself and adds at most marks to what the next flush is owed. */
+static int room_for(const struct ostore* s, uint64_t pages, uint64_t marks) {
+    return s->free_pages >= s->reserve + pages + s->owed + marks;
+}
+
+/* An admitted operation's end: it marked no more than it was admitted
+ * for, limit being what was owed at its begin and its marks, and left the
+ * flush's pages free above the reserve. */
+static void op_done(const struct ostore* s, uint64_t limit) {
+    need(
+        s,
+        s->owed <= limit && s->free_pages >= s->reserve + s->owed,
+        "store: an operation left the next flush less than it is owed");
+}
+
 /* ---- Records and the index -------------------------------------------- */
 
 const struct ostore_record* ostore_record(const struct ostore* s, uint64_t rec) {
@@ -962,8 +1045,7 @@ const struct ostore_record* ostore_record(const struct ostore* s, uint64_t rec) 
 }
 
 static void rec_dirty(struct ostore* s, uint64_t rec) {
-    s->own[0].dirty[rec / 16] = 1;
-    s->changed = 1;
+    own_mark(s, 0, rec / 16);
 }
 
 /* An id's place in the index: SHA-256 of the store's identity and the id,
@@ -1015,9 +1097,9 @@ int64_t ostore_find(const struct ostore* s, const uint64_t id[2]) {
 
 int ostore_room(const struct ostore* s, const uint64_t* ids, uint32_t n) {
     if (n == 0) {
-        return 1; /* nothing made, no record changed: the reserve is no matter */
+        return 1; /* nothing made, no record changed: what is free is no matter */
     }
-    if (n > OSTORE_RECORDS_MAX - s->table.head.count || s->free_pages < s->reserve) {
+    if (n > OSTORE_RECORDS_MAX - s->table.head.count || !room_for(s, 0, n * OSTORE_OWED_CREATE)) {
         return 0;
     }
     uint64_t buckets = s->table.rec[1].size;
@@ -1064,13 +1146,16 @@ static void index_split(struct ostore* s) {
     memset(&a->slot[keep], 0, (a->count - keep) * sizeof a->slot[0]);
     a->count = keep;
     s->table.rec[1].size = n + 1;
-    s->own[1].dirty[from] = 1;
-    s->own[1].dirty[n] = 1;
+    own_mark(s, 1, from);
+    own_mark(s, 1, n);
     rec_dirty(s, 1);
 }
 
-/* A new record under id, in the index: its number, or an error. */
-static int64_t record_new(struct ostore* s, const uint64_t id[2]) {
+/* A new record under id, in the index: its number, or an error. marks is
+ * what the caller's operation may add to what the flush is owed, all of
+ * it: here record 0's page and the new record's, the id's bucket and the
+ * two a split changes. */
+static int64_t record_new(struct ostore* s, const uint64_t id[2], uint64_t marks) {
     need(s, !s->tx_open, "store: an object made inside a transaction");
     if (id[0] == 0 && id[1] == 0) {
         return OSTORE_E_INVALID;
@@ -1080,7 +1165,7 @@ static int64_t record_new(struct ostore* s, const uint64_t id[2]) {
     }
     struct ostore_bucket* b = bucket_for(s, id);
     if (s->table.head.count == OSTORE_RECORDS_MAX || b->count == OSTORE_BUCKET_SLOTS
-        || s->free_pages < s->reserve)
+        || !room_for(s, 0, marks))
     {
         return OSTORE_E_FULL; /* the last: the flush that writes the record needs its pages */
     }
@@ -1096,7 +1181,7 @@ static int64_t record_new(struct ostore* s, const uint64_t id[2]) {
     r->id[1] = id[1];
     b->slot[b->count] = (struct ostore_slot){ { id[0], id[1] }, rec, 0 };
     b->count++;
-    s->own[1].dirty[b - s->index.bucket] = 1;
+    own_mark(s, 1, (uint64_t)(b - s->index.bucket));
     rec_dirty(s, 0);
     rec_dirty(s, rec);
     index_split(s);
@@ -1107,7 +1192,8 @@ int64_t ostore_create(struct ostore* s, const uint64_t id[2], uint64_t pages, ui
     if (pages == 0 || pages > OSTORE_SIZE_MAX || (flags & ~(uint64_t)OSTORE_REC_SYNCED) != 0) {
         return OSTORE_E_INVALID;
     }
-    int64_t rec = record_new(s, id);
+    uint64_t limit = s->owed + OSTORE_OWED_CREATE;
+    int64_t  rec = record_new(s, id, OSTORE_OWED_CREATE);
     if (rec < 0) {
         return rec;
     }
@@ -1116,6 +1202,7 @@ int64_t ostore_create(struct ostore* s, const uint64_t id[2], uint64_t pages, ui
     r->size = pages;
     r->height = height_for(pages);
     set_zero(s, &r->top, (uint32_t)r->height);
+    op_done(s, limit);
     return rec;
 }
 
@@ -1136,7 +1223,8 @@ int64_t ostore_clone(struct ostore* s, uint64_t rec, const uint64_t id[2]) {
     if (family_size(s, rec) >= OSTORE_FAMILY_MAX) {
         return OSTORE_E_FULL;
     }
-    int64_t c = record_new(s, id);
+    uint64_t limit = s->owed + OSTORE_OWED_CLONE;
+    int64_t  c = record_new(s, id, OSTORE_OWED_CLONE); /* and the original's record, below */
     if (c < 0) {
         return c;
     }
@@ -1150,6 +1238,7 @@ int64_t ostore_clone(struct ostore* s, uint64_t rec, const uint64_t id[2]) {
     r->relative = o->relative != 0 ? o->relative : rec;
     o->relative = (uint64_t)c;
     rec_dirty(s, rec);
+    op_done(s, limit);
     return c;
 }
 
@@ -1159,14 +1248,19 @@ int64_t ostore_grow(struct ostore* s, uint64_t rec, uint64_t pages) {
     if (r == NULL || pages == 0) {
         return OSTORE_E_INVALID;
     }
-    if (pages > OSTORE_SIZE_MAX - r->size || s->free_pages < s->reserve) {
+    if (pages > OSTORE_SIZE_MAX - r->size) {
         return OSTORE_E_FULL;
     }
     uint32_t h = (uint32_t)r->height;
     uint32_t to = height_for(r->size + pages);
-    if (to > h && !zero_at(s, &r->top, h)) {
+    int      taller = to > h && !zero_at(s, &r->top, h);
+    uint64_t limit = s->owed + OSTORE_OWED(1);
+    if (!room_for(s, taller ? 2 * (to - h) : 0, OSTORE_OWED(1))) {
+        return OSTORE_E_FULL;
+    }
+    if (taller) {
         /* A taller tree: each new top a node whose child 0 is the old one. */
-        if (s->free_pages < s->reserve + 2 * (to - h) || !ranges_take(s, to - h, 1)) {
+        if (!ranges_take(s, to - h, 1)) {
             return OSTORE_E_FULL;
         }
         for (uint32_t l = h + 1; l <= to; l++) {
@@ -1184,6 +1278,7 @@ int64_t ostore_grow(struct ostore* s, uint64_t rec, uint64_t pages) {
     r->size += pages;
     r->height = to;
     rec_dirty(s, rec);
+    op_done(s, limit);
     return (int64_t)r->size;
 }
 
@@ -1583,12 +1678,15 @@ int64_t ostore_tx_begin(struct ostore* s, uint64_t blocks) {
     if (blocks == 0 || blocks > OSTORE_TX_BLOCKS_MAX) {
         return OSTORE_E_INVALID;
     }
-    if (s->free_pages < s->reserve || s->free_pages - s->reserve < blocks * OSTORE_TX_BLOCK_PAGES) {
+    /* Its blocks' pages and nodes; for the flush, a record an object, and
+     * its objects are no more than its blocks. */
+    if (!room_for(s, blocks * OSTORE_TX_BLOCK_PAGES, OSTORE_OWED(blocks))) {
         return OSTORE_E_FULL;
     }
     if (!ranges_take(s, (uint32_t)blocks * 4, OSTORE_NODE_PAGES)) { /* a node a level, twice */
         return OSTORE_E_FULL;
     }
+    s->tx_owed = s->owed + OSTORE_OWED(blocks);
     s->tx_open = 1;
     s->tx_gen = s->generation + 1;
     s->tx_blocks = blocks;
@@ -2018,6 +2116,7 @@ int64_t ostore_tx_end(struct ostore* s) {
     need(s, s->tx_open, "store: a transaction ended that was not begun");
     object_finish(s);
     ranges_free(s);
+    op_done(s, s->tx_owed);
     s->tx_open = 0;
     if (s->tx_written > 0) {
         s->generation = s->tx_gen;
@@ -2413,12 +2512,26 @@ uint64_t ostore_flush_begin(struct ostore* s) {
     s->next_pages = 0;
     s->fl_writes = 0;
     s->fl_data_used = 0;
+    /* The pages of objects 0 and 1: counted, and free above the reserve
+     * ("What the next flush owes"). */
+    uint64_t owed = s->owed;
+    uint64_t free = s->free_pages;
+    need(
+        s,
+        owed == 0 || free >= s->reserve + owed,
+        "store: a flush begun with less free than it is owed above the reserve");
     struct ostore_record* r1 = &s->table.rec[1];
     if (own_flush(s, 1, r1->size, &r1->top)) {
         r1->height = own_height_for(r1->size);
-        rec_dirty(s, 1);
+        rec_dirty(s, 1); /* marked already: a bucket changed with record 0 or record 1 */
     }
     (void)own_flush(s, 0, s->table_size, &s->table_top);
+    need(
+        s,
+        s->owed == owed && free - s->free_pages <= owed,
+        "store: a flush took pages that were not counted");
+    s->owed = 0;
+    memset(s->own_due, 0, sizeof s->own_due);
     free_flush(s);
     super_build(s);
     s->changed = 0;
@@ -2547,8 +2660,7 @@ int64_t ostore_format(struct ostore* s, void* dev, uint64_t pages, const uint64_
     r1->size = 1;
     r1->height = 1;
     set_zero(s, &r1->top, 1);
-    s->own[0].dirty[0] = 1;
-    s->changed = 1;
+    own_mark(s, 0, 0);
     s->letter = 1; /* so that the first flush writes A */
     s->copy_cursor = s->extents / 2;
     need(s, ostore_flush_begin(s) == 1, "store: the format's flush");
