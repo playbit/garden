@@ -961,18 +961,18 @@ it:
 | offset | size | field | contents |
 |---|---|---|---|
 | 0 | 8 | magic | the bytes `GRDNSLOT`, the integer `0x544F4C534E445247` |
-| 8 | 4 | version | 1 |
+| 8 | 4 | version | 2 |
 | 12 | 4 | state | 0 empty, 1 a root |
 | 16 | 4 | attempts | the boots of this slot as current that `sv` counted since it was written: 0 to 2, see below |
-| 20 | 4 | line_len | the line's bytes, 0 to 231 |
+| 20 | 4 | line_len | the line's bytes, 0 to 1,023 |
 | 24 | 8 | sv_size | the `sv` image's bytes, 1 to 1,044,480 |
 | 32 | 8 | init_size | init's image's bytes, 1 to 1,048,576 |
 | 40 | 32 | root | the root's hash, below |
 | 72 | 32 | sv_hash | SHA-256 of the `sv` image |
 | 104 | 32 | init_hash | SHA-256 of init's image |
 | 136 | 120 | | zero |
-| 256 | 232 | line | the line, its bytes then NUL to the end of the field |
-| 488 | 3,608 | | zero |
+| 256 | 1,024 | line | the line, its bytes then NUL to the end of the field |
+| 1,280 | 2,816 | | zero |
 | 4,096 | 1,044,480 | | the `sv` image, zero after its size |
 | 1,048,576 | 1,048,576 | | init's image, zero after its size |
 
@@ -983,17 +983,26 @@ without the padding. **The line** is words one space apart, each a role
 and the SHA-256 of the image init starts for it, 64 lowercase hexadecimal
 digits: `compositor=`, `gateway=`, `replicator=`, `source=`, each at
 most once, the gateway required; the four with their hashes are 296
-bytes, more than the field holds (docs/source.md 12). The images the
-line names live in the image cache, above, whose collection keeps every
-hash a slot names.
+bytes. The images the line names live in the image cache, above, whose
+collection keeps every hash a slot names.
 
 **What `sv` checks** before it trusts a slot, each a refusal that says
 which: the magic, the version, the state; both sizes at least 1 and
-within their regions; the line's length below 232 and its bytes,
+within their regions; the line's length below 1,024 and its bytes,
 before it no NUL and after it all NUL; SHA-256 of each image equal to
 its hash; the root's hash equal to the hash of the three. A slot that
 fails any is not a root, and nothing of it runs. `sv` reads no other
-field of a slot and parses none of the line's words: init does.
+field of a slot and parses none of the line's words: init does, reading
+the line from the slot that `sv`'s `WORDS` names.
+
+Version 2 replaced version 1, whose line was at most 231 bytes, before
+anyone kept a root that could not be staged again from the image cache.
+A slot of version 1 fails the version's check: it is no root, so a boot
+with no image that finds one in current powers off, and a collection
+no longer keeps what only it names. `garden stage` and `activate` write
+the root again as version 2, with the hash it had, since the root's
+hash does not cover the slot's version. Version 1's shape is in this
+file's history, not here.
 
 **Who writes what.** Init writes a slot whole: `STAGE` the trial from
 images in the cache, after hashing them; `ACTIVATE` a copy of trial,

@@ -1261,12 +1261,6 @@ Open:
 - Restarting only the cells a new root changes needs a cell replaced in
   place with its capabilities kept, which is also what a reload of the
   compositor waits for (docs/m6.md 5).
-- A root's line naming the four roles is 296 bytes, and a boot slot's
-  line holds 231 (docs/store.md, "The boot space"): until the slot's
-  format changes, a root names the source cell beside the compositor
-  and the gateway but not the replicator too, and `garden stage`
-  refuses the longer line with its length. PR 172 proposes the slot's
-  version 2, with a line of 1,024 bytes.
 - A cell made by `SPAWN` under a replicator gets no owner Channel since
   init, which never hears of a spawn. Its image's store is filled
   through its parent's while the parent lives.

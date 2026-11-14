@@ -792,8 +792,9 @@
 #define SYS_BOOT_DISPLAY 1
 #define SYS_BOOT_CLIENT  2
 #define SYS_BOOT_GONE    3
-/* The image path in a CLIENT, EXITED, OWNER or IMAGE message, the words
- * in WORDS, and a CELL_START's name, with its NUL: sv refuses a longer one. */
+/* The image path in a CLIENT, EXITED, OWNER or IMAGE message, a test
+ * run's words in WORDS, and a CELL_START's name, with its NUL: sv refuses
+ * a longer one. */
 #define SYS_BOOT_PATH_MAX 232
 /* INPUT: the Input as its capability, with READ for the compositor
  * (docs/m5.md 3), with WRITE for the gateway: the agent's records through
@@ -828,12 +829,13 @@
 /* WORDS, to init: in a test run path holds the role words of sv's line
  * (compositor=, gateway=, peer=, replicator=, gpu=), each followed by one
  * space, NUL-terminated, and code is how many IMAGE messages follow; in a
- * boot from the boot space path holds the root's line, flags is
- * SYS_BOOT_WORDS_ROOT, cell the slot booted (SYS_BOOT_SLOT_*) and code 0.
- * Its capability is the boot space, READ and WRITE (docs/store.md, "The
- * boot space"), in a test run too, where the first root is staged: what
- * init boots and what it may boot next in one message, since sv's queue
- * of boot messages has no slot for another kind. */
+ * boot from the boot space flags is SYS_BOOT_WORDS_ROOT, cell the slot
+ * booted (SYS_BOOT_SLOT_*), code 0 and path empty: init reads the root's
+ * line from that slot. Its capability is the boot space, READ and WRITE
+ * (docs/store.md, "The boot space"), in a test run too, where the first
+ * root is staged: what init boots and what it may boot next in one
+ * message, since sv's queue of boot messages has no slot for another
+ * kind. */
 #define SYS_BOOT_WORDS 11
 /* IMAGE, to init, one per other image of sv's line in line order: cell
  * its place on the line, code its size in bytes, path its path, and a
@@ -869,7 +871,7 @@
     1 /* DISPLAY: stay when the last client is gone, a gateway loads more */
 #define SYS_BOOT_EXITED_FAULT 1 /* EXITED: the cell faulted; its code is SYS_EXIT_FAULTED */
 #define SYS_BOOT_INPUT_WRITE  1 /* INPUT: the capability has WRITE, not READ */
-#define SYS_BOOT_WORDS_ROOT   1 /* WORDS: a boot from the boot space; path is the root's line */
+#define SYS_BOOT_WORDS_ROOT   1 /* WORDS: a boot from the boot space; cell is the slot */
 
 /* ---- The boot space (docs/store.md, "The boot space") -------------------
  *
@@ -889,7 +891,7 @@
 #define SYS_BOOT_SLOT_GOOD     1 /* what it falls back to after two attempts */
 #define SYS_BOOT_SLOT_TRIAL    2 /* what STAGE writes */
 #define SYS_BOOT_SLOT_MAGIC    SYS_U64(0x544F4C534E445247) /* "GRDNSLOT" little-endian */
-#define SYS_BOOT_SLOT_VERSION  1
+#define SYS_BOOT_SLOT_VERSION  2
 #define SYS_BOOT_SLOT_EMPTY    0                 /* state: no root */
 #define SYS_BOOT_SLOT_ROOT     1                 /* state: a root */
 #define SYS_BOOT_SLOT_SV       SYS_U64(0x1000)   /* the sv image's offset in a slot */
@@ -898,6 +900,11 @@
 #define SYS_BOOT_SLOT_INIT_MAX SYS_U64(0x100000) /* its region: 1 MiB, the rest of the block */
 #define SYS_ROOT_MAGIC         SYS_U64(0x544F4F524E445247) /* "GRDNROOT" little-endian */
 #define SYS_ROOT_VERSION       1
+/* A root's line with its NUL, the slot's field: 13 words of the longest
+ * role, 11 bytes, a hash in 64 hex digits and a space each, where four
+ * roles take 296 bytes, so that the line holds every role init gains
+ * while a root is init and a line (docs/source.md 8). */
+#define SYS_BOOT_LINE_MAX 1024
 /* How many boots of current without a GOOD sv makes before it boots good. */
 #define SYS_BOOT_ATTEMPTS_MAX 2
 /* The code in an EXITED message when the cell did not choose it. */
@@ -1063,7 +1070,7 @@ struct sys_boot_message {
     uint32_t incarnation;         /* EXITED: the low 32 bits of the ended cell's incarnation, */
                                   /* which tells it from a later cell in the same slot */
     char path[SYS_BOOT_PATH_MAX]; /* CLIENT, EXITED, OWNER, IMAGE: its image; WORDS: */
-                                  /* the role words, or the root's line; NUL-terminated */
+                                  /* a test run's role words; NUL-terminated */
     /* The capability, in the slot of its kind (sys_boot_slots): the
      * Display's, the Input's, a Memory object's, and for CLIENT two, the
      * compositor's end of the Channel with SEND and the same end with
@@ -1109,22 +1116,23 @@ static inline int sys_boot_slots(struct sys_boot_message* m, uint32_t n) {
     return 1;
 }
 
-/* The first 488 bytes of a slot of the boot space (docs/store.md, "The
+/* The first 1,280 bytes of a slot of the boot space (docs/store.md, "The
  * boot space"), little-endian; zero from there to SYS_BOOT_SLOT_SV. */
 struct sys_boot_slot {
     uint64_t magic;                   /* SYS_BOOT_SLOT_MAGIC */
     uint32_t version;                 /* SYS_BOOT_SLOT_VERSION */
     uint32_t state;                   /* SYS_BOOT_SLOT_EMPTY or SYS_BOOT_SLOT_ROOT */
     uint32_t attempts;                /* boots as current while good held another root */
-    uint32_t line_len;                /* the line's bytes, below SYS_BOOT_PATH_MAX */
+    uint32_t line_len;                /* the line's bytes, below SYS_BOOT_LINE_MAX */
     uint64_t sv_size;                 /* the sv image's bytes, 1 to SYS_BOOT_SLOT_SV_MAX */
     uint64_t init_size;               /* init's image's bytes, 1 to SYS_BOOT_SLOT_INIT_MAX */
     uint8_t  root[32];                /* the root's hash, over the three below */
     uint8_t  sv_hash[32];             /* SHA-256 of the sv image */
     uint8_t  init_hash[32];           /* SHA-256 of init's image */
     uint8_t  zero[120];               /* zero */
-    char     line[SYS_BOOT_PATH_MAX]; /* the line: compositor=, gateway=, replicator= */
-                                      /* and a hash each, one space apart; NUL-padded */
+    char     line[SYS_BOOT_LINE_MAX]; /* the line: compositor=, gateway=, replicator=, */
+                                      /* source= and a hash each, one space apart; */
+                                      /* NUL-padded */
 };
 
     /* What CELL_START reads at its b (docs/m6.md 5). boot and sync are checked
@@ -1274,9 +1282,10 @@ _Static_assert(
     offsetof(struct sys_boot_message, display) == 256
         && offsetof(struct sys_boot_message, recv) == 256 + 4 * sizeof(struct sys_cap_slot),
     "the slots where the language lays out five opt handles after the 256 bytes");
-_Static_assert(sizeof(struct sys_boot_slot) == 488, "a slot's header and line are 488 bytes");
+_Static_assert(sizeof(struct sys_boot_slot) == 1280, "a slot's header and line are 1,280 bytes");
 _Static_assert(offsetof(struct sys_boot_slot, root) == 40, "the root's hash at 40");
 _Static_assert(offsetof(struct sys_boot_slot, line) == 256, "the line at 256");
+_Static_assert(sizeof(struct sys_boot_slot) <= SYS_BOOT_SLOT_SV, "a slot's header before its sv");
 _Static_assert(
     SYS_BOOT_SLOT_SV + SYS_BOOT_SLOT_SV_MAX == SYS_BOOT_SLOT_INIT
         && SYS_BOOT_SLOT_INIT + SYS_BOOT_SLOT_INIT_MAX == SYS_BLOCK_SIZE,

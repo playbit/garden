@@ -14,10 +14,11 @@
  * its pushes, starts by hash, pins, listing and collection, and the boot
  * space of docs/store.md, from sv's WORDS message, which it stages a root
  * into, activates one from, declares one good in and lists. In a boot
- * from the boot space its words are the root's line, and it starts the
- * roles from the image cache by hash, under the labels compositor,
- * gateway, replicator and source, in slots 0 to 3. The source cell runs
- * under the label source in a test run too (start_source). It exits when
+ * from the boot space its words are the line of the slot WORDS names,
+ * read from the boot space, and it starts the roles from the image cache
+ * by hash, under the labels compositor, gateway, replicator and source,
+ * in slots 0 to 3. The source cell runs under the label source in a test
+ * run too (start_source). It exits when
  * every cell it started has ended and there is no gateway, with the first
  * nonzero code it heard; a role cell that ends badly ends the run. A
  * message goes on a Channel only after the end that receives it has moved
@@ -416,7 +417,7 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
             images_wanted = m->code;
             root_boot = (m->flags & SYS_BOOT_WORDS_ROOT) != 0;
             root_slot = m->cell;
-            if (root_boot && (root_slot >= SYS_BOOT_SLOTS || images_wanted != 0)) {
+            if (root_boot && (root_slot >= SYS_BOOT_SLOTS || images_wanted != 0 || words[0] != 0)) {
                 fail("a WORDS message of a root");
             }
             return;
@@ -574,11 +575,13 @@ static void read_boot(void) {
         }
         cell_event_done();
     }
-    SAY("init: ");
-    put_u64(image_count);
-    SAY(" images; the words: ");
-    put_str(words);
-    SAY("\n");
+    if (!root_boot) { /* a root's words are made from its line (root_images) */
+        SAY("init: ");
+        put_u64(image_count);
+        SAY(" images; the words: ");
+        put_str(words);
+        SAY("\n");
+    }
 }
 
 /* ---- The wiring -------------------------------------------------------- */
@@ -1524,7 +1527,8 @@ struct root_line {
     uint8_t hash[ROOT_ROLES][SHA256_SIZE];
 };
 
-static uint8_t* slots; /* the boot space's blocks, mapped at the first request that needs them */
+static uint8_t* slots; /* the boot space's blocks, mapped at a boot from it (root_images), */
+                       /* or else at the first request that needs them */
 static uint8_t  slot_save[SYS_BLOCK_SIZE]; /* a slot as it was, until the commit that changed it */
 static uint8_t  slot_hashes[SYS_BOOT_SLOTS * (2 + ROOT_ROLES)][SHA256_SIZE];
 static uint32_t slot_hash_count; /* the hashes the slots name, for a collection */
@@ -1567,14 +1571,40 @@ static int64_t line_parse(const char* line, uint64_t len, struct root_line* r) {
     return i == len && r->has[ROLE_GATEWAY] ? 0 : SYS_E_INVALID;
 }
 
-/* A boot from the boot space: the line's images from the cache, each in an
- * object of its own, the words rewritten to their slots, so that the roles
- * are wired as a test run's are. The pool is fresh, so each object is a
- * new one, and the image keeps it for its cell's record (start_image). */
+/* The boot space's slots, mapped: NULL when the map is refused. */
+static uint8_t* slots_map(void) {
+    if (slots == NULL) {
+        slots = cell_space_map(boot_space, 0, SYS_BOOT_SLOTS);
+    }
+    return slots;
+}
+
+static struct sys_boot_slot* slot_at(uint32_t k) {
+    return (struct sys_boot_slot*)(slots + (uint64_t)k * SYS_BLOCK_SIZE);
+}
+
+/* Whether slot k's header says it holds a root; sv checks the rest. */
+static int slot_root(uint32_t k) {
+    const struct sys_boot_slot* s = slot_at(k);
+    return s->magic == SYS_BOOT_SLOT_MAGIC && s->version == SYS_BOOT_SLOT_VERSION
+        && s->state == SYS_BOOT_SLOT_ROOT && s->line_len < SYS_BOOT_LINE_MAX;
+}
+
+/* A boot from the boot space: the line of the slot sv booted, read from
+ * the boot space, which nothing has written since sv checked the slot and
+ * counted its attempt; the line's images from the cache, each in an object
+ * of its own; the words of a test run made from it, a role and a slot
+ * each, so that the roles are wired as a test run's are. The pool is
+ * fresh, so each object is a new one, and the image keeps it for its
+ * cell's record (start_image). */
 _Static_assert(ROOT_ROLES <= SYS_BOOT_IMAGES_MAX, "a root's roles are images of a line");
 static void root_images(void) {
-    struct root_line r;
-    if (line_parse(words, length(words, sizeof words), &r) < 0) {
+    if (slots_map() == NULL || !slot_root(root_slot)) {
+        fail("the slot sv booted is not a root in the boot space");
+    }
+    const struct sys_boot_slot* s = slot_at(root_slot);
+    struct root_line            r;
+    if (line_parse(s->line, s->line_len, &r) < 0) {
         fail("the root's line");
     }
     memset(words, 0, sizeof words);
@@ -1603,26 +1633,9 @@ static void root_images(void) {
     }
     SAY("init: a root from slot ");
     put_u64(root_slot);
-    SAY(": its images from the cache\n");
-}
-
-/* The boot space's slots, mapped: NULL when the map is refused. */
-static uint8_t* slots_map(void) {
-    if (slots == NULL) {
-        slots = cell_space_map(boot_space, 0, SYS_BOOT_SLOTS);
-    }
-    return slots;
-}
-
-static struct sys_boot_slot* slot_at(uint32_t k) {
-    return (struct sys_boot_slot*)(slots + (uint64_t)k * SYS_BLOCK_SIZE);
-}
-
-/* Whether slot k's header says it holds a root; sv checks the rest. */
-static int slot_root(uint32_t k) {
-    const struct sys_boot_slot* s = slot_at(k);
-    return s->magic == SYS_BOOT_SLOT_MAGIC && s->version == SYS_BOOT_SLOT_VERSION
-        && s->state == SYS_BOOT_SLOT_ROOT && s->line_len < SYS_BOOT_PATH_MAX;
+    SAY(": its images from the cache; the words: ");
+    put_str(words);
+    SAY("\n");
 }
 
 /* The boot space and the cache, committed with SYNC: 0, or the error. */
@@ -1759,7 +1772,7 @@ static int64_t stage_write(
     h.magic = SYS_BOOT_SLOT_MAGIC;
     h.version = SYS_BOOT_SLOT_VERSION;
     h.state = SYS_BOOT_SLOT_ROOT;
-    h.line_len = (uint32_t)length(q->name, SYS_BOOT_PATH_MAX - 1);
+    h.line_len = (uint32_t)length(q->name, SYS_BOOT_LINE_MAX - 1);
     h.sv_size = (uint64_t)sv_size;
     h.init_size = (uint64_t)init_size;
     memcpy(h.sv_hash, q->hash, SHA256_SIZE);
@@ -1778,7 +1791,7 @@ static int64_t stage_write(
 static int64_t stage(const struct init_request* q, uint8_t root[SHA256_SIZE]) {
     struct root_line r;
     uint64_t         len = length(q->name, sizeof q->name);
-    if (len >= SYS_BOOT_PATH_MAX || line_parse(q->name, len, &r) < 0) {
+    if (len >= SYS_BOOT_LINE_MAX || line_parse(q->name, len, &r) < 0) {
         return SYS_E_INVALID;
     }
     int64_t made = listing_make(); /* the reply's listing: made before anything changes */

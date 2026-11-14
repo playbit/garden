@@ -178,6 +178,9 @@ static void root_hash(const struct sys_boot_slot* s, uint8_t out[SHA256_SIZE]) {
 }
 
 static const char slot_empty[] = "empty";
+_Static_assert(
+    SYS_BOOT_SLOT_VERSION == 2 && SYS_BOOT_LINE_MAX == 1024,
+    "slot_check's refusals say 2 and 1,024");
 
 /* NULL when slot_buf holds a root, slot_empty for a slot never written or
  * emptied, else the check it failed (docs/store.md, "The boot space"). */
@@ -191,7 +194,7 @@ static const char* slot_check(void) {
         return "its magic is not GRDNSLOT";
     }
     if (s.version != SYS_BOOT_SLOT_VERSION) {
-        return "its version is not 1";
+        return "its version is not 2";
     }
     if (s.state == SYS_BOOT_SLOT_EMPTY) {
         return slot_empty;
@@ -205,10 +208,10 @@ static const char* slot_check(void) {
     if (s.init_size == 0 || s.init_size > SYS_BOOT_SLOT_INIT_MAX) {
         return "init's image's size is not within its region";
     }
-    if (s.line_len >= SYS_BOOT_PATH_MAX) {
-        return "the line's length is not below 232";
+    if (s.line_len >= SYS_BOOT_LINE_MAX) {
+        return "the line's length is not below 1,024";
     }
-    for (uint32_t i = 0; i < SYS_BOOT_PATH_MAX; i++) { /* Bound: the line's field */
+    for (uint32_t i = 0; i < SYS_BOOT_LINE_MAX; i++) { /* Bound: the line's field */
         if ((s.line[i] == 0) != (i >= s.line_len)) {
             return "the line's bytes do not end in NUL padding at its length";
         }
@@ -495,10 +498,6 @@ uint32_t boot_root_init(uint64_t* size) {
     memcpy(object_at((uint32_t)object)->host, slot_buf + SYS_BOOT_SLOT_INIT, s->init_size);
     *size = s->init_size;
     return (uint32_t)object;
-}
-
-const char* boot_root_line(void) {
-    return ((const struct sys_boot_slot*)slot_buf)->line; /* NUL-padded: checked */
 }
 
 /* ---- The execve --------------------------------------------------------- */

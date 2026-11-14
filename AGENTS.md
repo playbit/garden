@@ -775,8 +775,7 @@ anywhere: no packages, no init system, no shell inside the image.
   name a test run's has, `/garden/_build/apps/init.bin`, so that the
   image cache is the one a test run filled, and starts the roles from
   the cache under the labels `compositor`, `gateway`, `replicator` and
-  `source`, in slots 0 to 3; a slot's line holds 231 bytes, so a root
-  names three of them, not four (docs/source.md 12). `garden mcp` serves the same to an
+  `source`, in slots 0 to 3. `garden mcp` serves the same to an
   agent as the Model Context Protocol over stdio (docs/m6.md 7):
   `claude mcp add garden -- <repo>/_build/garden mcp`, then the tools
   `garden_boot` (the images, none for the boot space, `system`, `sv`'s

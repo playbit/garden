@@ -146,6 +146,8 @@ is over boots. The entry has the method and the spread.
 | the kernel to `Run /init`, four virtio devices | 22.5 to 27.9 ms, mean 25.2 of 20 | 2026-11-10 | [virtio-probe](virtio-probe.md) |
 | `sv`'s first instruction; every cell made | mean 23.0 ms; 35.1 ms | 2026-11-10 | [virtio-probe](virtio-probe.md) |
 | `garden boot` with a window, to the gateway's pong | 313 to 391 ms, mean 353 | 2026-11-10 | [virtio-probe](virtio-probe.md) |
+| a boot from the boot space, offscreen, to the gateway's pong; a restart, `ACTIVATE` to the restarted gateway's pong | 251 to 279 ms, mean 268.0; 102.5 to 122.2 ms, median 113.9 | 2026-11-13 | [boot-slot-v2](boot-slot-v2.md) |
+| init's map of the boot space and its read of a root's line, at a boot from it | 420 to 532 µs | 2026-11-13 | [boot-slot-v2](boot-slot-v2.md) |
 | the build of one app in C, `tools/build-app.sh tests/hello.c` | 129 to 139 ms | 2026-11-11 | [build-app](build-app.md) |
 | the build of one app in the app language, `tests.hello.main`; `tests.clicker.main`, 63 definitions | 143 to 155 ms; 260 to 278 ms | 2026-11-11 | [build-app](build-app.md) |
 | the compiler's tests, `lang/test.sh`, 433 runs of the compiler | 9.9 to 10.2 s | 2026-11-10 | [host-asan-start](host-asan-start.md) |

@@ -480,6 +480,7 @@ func treeHeaderJSON(_ h: TreeHeader) -> [String: Any] {
 
 func rootJSON(_ r: RootInfo) -> [String: Any] {
     var out: [String: Any] = ["slot": r.name, "booted": r.booted, "root": r.isRoot]
+    if let v = r.otherVersion { out["version"] = Int(v) } // a slot this sv does not boot
     if r.isRoot {
         out["hash"] = r.root
         out["attempts"] = Int(r.attempts)
@@ -924,7 +925,7 @@ let instructions = "Garden is an operating system in which every app is a hardwa
     + "garden_screenshot only when how it looks is the question, and take garden_pixels, a small rectangle as text, only for "
     + "exact pixels that neither the tree nor a picture gives; what runs with garden_cells, its printed lines with "
     + "garden_console, and end the instance with garden_halt. garden_boot with no images boots the root its boot space "
-    + "holds as current. A root is an sv, an init and the compositor, gateway and replicator it starts: garden_stage puts "
+    + "holds as current. A root is an sv, an init and the compositor, gateway, replicator and source cell it starts: garden_stage puts "
     + "one in the trial slot, garden_try boots it beside the instance, garden_activate restarts the instance into it and "
     + "declares it good once it is up, and a root that fails twice falls back to good's; garden_roots lists the slots. "
     + "A load is a garden_push of the image into the instance's "

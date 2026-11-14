@@ -23,6 +23,7 @@ let AGENT_NODE: UInt32 = 105, AGENT_EXITED: UInt32 = 106, AGENT_DONE: UInt32 = 1
 let AGENT_SPACE: UInt32 = 109, AGENT_IMAGE: UInt32 = 110, AGENT_PINNED: UInt32 = 111, AGENT_ROOT: UInt32 = 112
 let AGENT_RECORD_MAX = 0x100000
 let BOOT_PATH_MAX = 232 // SYS_BOOT_PATH_MAX: a name with its NUL
+let BOOT_LINE_MAX = 1024 // SYS_BOOT_LINE_MAX: a root's line with its NUL
 let IMAGE_MAX = 1_048_576 - 16 // INIT_IMAGE_MAX (cell/init.h): a store's value less the entry's header
 let PIN_NAME_MAX = 240 // INIT_PIN_NAME_MAX
 let INIT_E_NOIMAGE: Int64 = -32, INIT_E_TOOBIG: Int64 = -33, SYS_E_FULL: Int64 = -5, KV_E_CORRUPT: Int64 = -71
@@ -842,6 +843,7 @@ struct RootInfo { // struct agent_root: a slot without its images
     let slot: Int
     let booted: Bool // this run was booted from it
     let isRoot: Bool // its header says it holds a root
+    let otherVersion: UInt32? // a slot of another version than this sv's, which it does not boot
     let attempts: UInt32
     let root: String, sv: String, initImage: String // hashes
     let svSize: UInt64, initSize: UInt64
@@ -849,6 +851,7 @@ struct RootInfo { // struct agent_root: a slot without its images
     var name: String { slot < slotNames.count ? slotNames[slot] : "slot \(slot)" }
     var lines: [String] {
         let mark = booted ? " (booted from it)" : ""
+        if let v = otherVersion { return ["\(name): version \(v), not a root" + mark] }
         if !isRoot { return ["\(name): empty" + mark] }
         return ["\(name): root \(root), attempts \(attempts)" + mark,
                 "  sv \(sv), \(svSize) bytes; init \(initImage), \(initSize) bytes",
@@ -857,12 +860,15 @@ struct RootInfo { // struct agent_root: a slot without its images
 }
 
 func parseRoot(_ p: [UInt8]) throws -> RootInfo {
-    if p.count != 496 { throw Failure("a ROOT of \(p.count) bytes") }
+    if p.count != 1288 { throw Failure("a ROOT of \(p.count) bytes") }
     let h = p[8...] // the slot's header, struct sys_boot_slot
     let magic = u64(h[8..<16]), version = u32(h[16..<20]), state = u32(h[20..<24])
-    let lineLen = min(Int(u32(h[28..<32])), 231)
+    let slotMagic: UInt64 = 0x544F4C534E445247, slotVersion: UInt32 = 2 // GRDNSLOT, SYS_BOOT_SLOT_VERSION
+    let lineLen = min(Int(u32(h[28..<32])), BOOT_LINE_MAX - 1)
     return RootInfo(slot: Int(u32(p[0..<4])), booted: u32(p[4..<8]) != 0,
-                    isRoot: magic == 0x544F4C534E445247 && version == 1 && state == 1, attempts: u32(h[24..<28]),
+                    isRoot: magic == slotMagic && version == slotVersion && state == 1,
+                    otherVersion: magic == slotMagic && version != slotVersion ? version : nil,
+                    attempts: u32(h[24..<28]),
                     root: hashHex(h[48..<80]), sv: hashHex(h[80..<112]), initImage: hashHex(h[112..<144]),
                     svSize: u64(h[32..<40]), initSize: u64(h[40..<48]),
                     words: String(decoding: h[264..<(264 + lineLen)], as: UTF8.self))
@@ -889,9 +895,9 @@ func stage(_ c: Connection, sv: String, initImage: String, roles: [(key: String,
     var words: [String] = []
     for r in roles { words.append("\(r.key)=" + (try hashOrPush(c, r.image))) }
     let line = Array(words.joined(separator: " ").utf8)
-    if line.count >= BOOT_PATH_MAX { throw Failure("the line is \(line.count) bytes, more than \(BOOT_PATH_MAX - 1)") }
+    if line.count >= BOOT_LINE_MAX { throw Failure("the line is \(line.count) bytes, more than \(BOOT_LINE_MAX - 1)") }
     let start = DispatchTime.now().uptimeNanoseconds
-    let (records, result) = try request(c, AGENT_STAGE, svHash + initHash + line + [UInt8](repeating: 0, count: BOOT_PATH_MAX - line.count))
+    let (records, result) = try request(c, AGENT_STAGE, svHash + initHash + line + [UInt8](repeating: 0, count: BOOT_LINE_MAX - line.count))
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
     switch result {
     case INIT_E_NOIMAGE: throw Failure("the image cache lacks an image the root names: push it first")

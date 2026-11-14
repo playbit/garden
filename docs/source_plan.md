@@ -356,11 +356,6 @@ ms.
 From here the graph is canonical: AGENTS.md 4 says how a change to
 `src/` reaches it and back.
 
-Not done: a root's line naming the four roles is 296 bytes and a boot
-slot's line holds 231 (docs/store.md, "The boot space"), so a root names
-the source cell beside the compositor and the gateway but not the
-replicator too; PR 172 proposes the slot's version 2 for it.
-
 - **The note settled** (PR 148): one request struct of 1,376 bytes on
   the agent port and on the Channel, which the gateway forwards and the
   cell checks; a text in the gateway's transfer object, and the answers

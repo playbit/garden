@@ -138,7 +138,7 @@ struct agent_image {
 struct agent_stage {
     uint8_t sv[32];                  /* the sv image's hash */
     uint8_t init[32];                /* init's image's hash */
-    char    line[SYS_BOOT_PATH_MAX]; /* the root's line (cell/init.h), NUL-terminated */
+    char    line[SYS_BOOT_LINE_MAX]; /* the root's line (cell/init.h), NUL-terminated */
 };
 
 /* A slot of the boot space without its images. */
@@ -173,8 +173,8 @@ struct agent_error {
 _Static_assert(sizeof(struct agent_start) == 272, "a START is 272 bytes");
 _Static_assert(sizeof(struct agent_pin) == 280, "a pin is 280 bytes");
 _Static_assert(sizeof(struct agent_image) == 48, "an IMAGE is 48 bytes");
-_Static_assert(sizeof(struct agent_stage) == 296, "a STAGE is 296 bytes");
-_Static_assert(sizeof(struct agent_root) == 496, "a ROOT is 496 bytes");
+_Static_assert(sizeof(struct agent_stage) == 1088, "a STAGE is 1,088 bytes");
+_Static_assert(sizeof(struct agent_root) == 1288, "a ROOT is 1,288 bytes");
 _Static_assert(sizeof(struct agent_shot) == 40, "a SHOT_TAKEN is 40 bytes");
 
 #endif /* CELL_AGENT_H */

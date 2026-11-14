@@ -561,17 +561,14 @@ static void give_images(uint64_t argc, const char** argv, uint32_t first) {
     }
 }
 
-/* WORDS of a boot from the boot space: the root's line, and the slot. */
+/* WORDS of a boot from the boot space: the slot alone, whose line init
+ * reads from the boot space the message carries. */
 static void give_line(void) {
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_WORDS;
     m.flags = SYS_BOOT_WORDS_ROOT;
     m.cell = (uint32_t)boot_root_slot();
-    const char* line = boot_root_line();
-    for (uint64_t n = 0; n < SYS_BOOT_PATH_MAX - 1 && line[n] != 0; n++) { /* Bound: checked */
-        m.path[n] = line[n];
-    }
     sv_send(init_endpoint, &m, boot_space_object(), SYS_RIGHT_READ | SYS_RIGHT_WRITE);
 }
 
@@ -2129,7 +2126,7 @@ static const char root_init_name[] = "/garden/_build/apps/init.bin";
 
 /* A boot from the boot space: init from the slot's image in its slot,
  * every slot below it free, and on its boot endpoint the root capabilities,
- * the ports that are open, the boot space and the root's line, which init
+ * the ports that are open, and the boot space and the slot, whose line init
  * wires the roles from (docs/source.md 9). */
 static void boot_root_cells(const char** envp) {
     int agent = port_open(PORT_AGENT); /* init refuses a gateway without it */

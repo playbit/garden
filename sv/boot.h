@@ -44,8 +44,6 @@ int64_t boot_root_slot(void);
 /* The chosen slot's init image in a new Memory object, READ for whoever
  * gets it: the object, its bytes at *size. */
 uint32_t boot_root_init(uint64_t* size);
-/* The chosen slot's line, NUL-terminated, below SYS_BOOT_PATH_MAX. */
-const char* boot_root_line(void);
 /* "the root <hash> in slot <name>", for sv's lines, after the choice. */
 void boot_root_say(void);
 /* Whether the end of init restarts the run: a boot from current that

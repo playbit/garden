@@ -18,12 +18,12 @@
  *
  * STAGE, ACTIVATE, GOOD and ROOTS are the boot space's (docs/store.md,
  * "The boot space"): init holds it from sv's WORDS message, maps it at
- * the first of them, and commits it with SYNC, with its own store, at
- * every change. A root's line is words one space apart, each a role and
- * an image's hash, 64 lowercase hexadecimal digits: compositor=,
- * gateway=, replicator=, source=, each at most once, the gateway required.
- * A line is below SYS_BOOT_PATH_MAX bytes, which holds three of the four
- * roles (docs/store.md, "The boot space"). */
+ * the first of them, or at a boot from it, whose line it reads there,
+ * and commits it with SYNC, with its own store, at every change. A
+ * root's line is words one space apart, each a role and an image's hash,
+ * 64 lowercase hexadecimal digits: compositor=, gateway=, replicator=,
+ * source=, each at most once, the gateway required, below
+ * SYS_BOOT_LINE_MAX bytes (docs/store.md, "The boot space"). */
 #ifndef CELL_INIT_H
 #define CELL_INIT_H
 
@@ -90,15 +90,16 @@
 #define INIT_PIN_NAME_MAX 240
 
 struct init_request {
-    uint32_t kind;                        /* INIT_* */
-    uint32_t flags;                       /* START: SYS_CELL_CLIENT or 0 */
-    uint64_t cell;                        /* STOP: the cell's index */
-    uint64_t size;                        /* PUSH: the image's bytes */
-    uint8_t  hash[SHA256_SIZE];           /* START, PIN; STAGE: the sv's; ACTIVATE: the root's */
-    uint8_t  init_hash[SHA256_SIZE];      /* STAGE: init's image's */
-    char     name[INIT_PIN_NAME_MAX + 8]; /* START: the cell's name, below SYS_BOOT_PATH_MAX */
-                                          /* bytes; PIN, UNPIN: the pin's; STAGE: the line, */
-                                          /* below SYS_BOOT_PATH_MAX; NUL-terminated */
+    uint32_t kind;                    /* INIT_* */
+    uint32_t flags;                   /* START: SYS_CELL_CLIENT or 0 */
+    uint64_t cell;                    /* STOP: the cell's index */
+    uint64_t size;                    /* PUSH: the image's bytes */
+    uint8_t  hash[SHA256_SIZE];       /* START, PIN; STAGE: the sv's; ACTIVATE: the root's */
+    uint8_t  init_hash[SHA256_SIZE];  /* STAGE: init's image's */
+    char     name[SYS_BOOT_LINE_MAX]; /* START: the cell's name, below SYS_BOOT_PATH_MAX */
+                                      /* bytes; PIN, UNPIN: the pin's, INIT_PIN_NAME_MAX */
+                                      /* at most; STAGE: the line, below SYS_BOOT_LINE_MAX; */
+                                      /* NUL-terminated */
 };
 
 struct init_reply {
@@ -134,7 +135,9 @@ struct init_pin {
     char    name[INIT_PIN_NAME_MAX + 8]; /* NUL-terminated */
 };
 
-_Static_assert(sizeof(struct init_request) == 336, "a request to init is 336 bytes");
+_Static_assert(sizeof(struct init_request) == 1112, "a request to init is 1,112 bytes");
+_Static_assert(sizeof(struct init_request) <= SYS_MSG_MAX, "a request to init is one message");
+_Static_assert(INIT_PIN_NAME_MAX < SYS_BOOT_LINE_MAX, "a pin's name fits a request's name");
 _Static_assert(sizeof(struct init_roots) <= INIT_TRANSFER_SIZE, "the roots fit the listing");
 _Static_assert(sizeof(struct init_reply) == 48, "init's reply is 48 bytes");
 _Static_assert(sizeof(struct init_image) == 48, "a listed image is 48 bytes");
