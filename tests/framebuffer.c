@@ -257,11 +257,24 @@ void cell_main(const struct sys_boot_info* boot) {
             fail("DISPLAY_PRESENT");
         }
         e = cell_event_wait();
-        while (e->kind == SYS_EVENT_INPUT) { /* Bound: the records queued before the frame */
-            struct sys_input in;
-            memcpy(&in, e->payload, sizeof in);
-            cell_event_done();
-            say_input(&in);
+        /* Bound: the records queued before the frame, and what init sends a
+         * compositor after the Input, which this cell is not: on a line with
+         * a GPU's cell the Channel to it (cell/sys.h, SYS_BOOT_GPU_CELL),
+         * dropped. */
+        while (e->kind == SYS_EVENT_INPUT || e->kind == SYS_EVENT_MESSAGE) {
+            if (e->kind == SYS_EVENT_INPUT) {
+                struct sys_input in;
+                memcpy(&in, e->payload, sizeof in);
+                cell_event_done();
+                say_input(&in);
+            } else {
+                for (uint32_t i = 0; i < e->ncaps; i++) {
+                    if (cell_cap_drop((int64_t)e->caps[i]) != 0) {
+                        fail("CAP_DROP");
+                    }
+                }
+                cell_event_done();
+            }
             e = cell_event_wait();
         }
         if (e->kind != SYS_EVENT_FRAME) {

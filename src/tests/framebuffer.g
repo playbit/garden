@@ -84,7 +84,9 @@ type Boot = rec
   input opt cap Input,
   memory opt cap Memory,
   send opt wchan arr byte,
-  recv opt rchan arr byte;
+  recv opt rchan arr byte,
+  gpusend opt wchan arr byte,
+  gpurecv opt rchan arr byte;
 
 const BOOT_DISPLAY u32 = 1;
 const BOOT_INPUT u32 = 4;

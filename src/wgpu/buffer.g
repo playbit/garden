@@ -9,13 +9,13 @@
 fn mapasync g ref Gpu, buffer Buffer, mode u64, offset u64, size u64, into view byte -> bool = {
   if mode != MAP_READ then fail "mapasync: a mode other than MAP_READ";
   if size > u64 into.len then fail "mapasync: a range larger than where it goes";
-  room g 56;
+  room 56;
   let future = newfuture g;
   put MapAsync { 56, CMD_BUFFER_MAP_ASYNC, buffer.id, Handle { INSTANCE, 0 }, future, mode, offset, size } 56;
   wait g future into == STATUS_SUCCESS;
 };
 
 -- BufferUnmapTransfer.
-fn unmap g ref Gpu, buffer Buffer = { room g 16; put Head { 16, CMD_BUFFER_UNMAP, buffer.id } 16; };
+fn unmap g ref Gpu, buffer Buffer = { room 16; put Head { 16, CMD_BUFFER_UNMAP, buffer.id } 16; };
 
 fn release g ref Gpu, buffer Buffer = unregister g OBJ_BUFFER buffer.id;

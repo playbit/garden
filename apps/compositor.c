@@ -57,6 +57,7 @@ struct client {
     uint8_t  in_frame;  /* its present is in the frame in flight */
     uint8_t  moved;     /* a node of its moved in the frame composited */
     uint32_t cell;
+    uint64_t held;        /* the bytes of the resources it sent (SCENE_RESOURCE_SIZE_MAX) */
     int64_t  send;        /* the Channel's end, SEND; 0 once the client is gone: dropped */
     int64_t  recv;        /* the same end, RECV, which its messages name */
     int64_t  ring_handle; /* the capability to its ring; 0 before the ring and once gone */
@@ -346,7 +347,8 @@ static uint32_t resource_message(struct client* c, const struct sys_event* e) {
         SAY(": already held\n");
         return 0;
     }
-    if (resource_caps == SCENE_RESOURCE_MAX) {
+    if (resource_caps == SCENE_RESOURCE_MAX || c->held + m.resource.size > SCENE_RESOURCE_SIZE_MAX)
+    {
         SAY(": no room, refused\n");
         refuse(c, SCENE_REFUSED_RESOURCE, 0, SCENE_REASON_FULL);
         return 0;
@@ -356,6 +358,7 @@ static uint32_t resource_message(struct client* c, const struct sys_event* e) {
         held->handle[c - clients] = (int64_t)e->caps[0];
         held->mapped[c - clients] = bytes;
         resource_caps++;
+        c->held += m.resource.size;
         return 1;
     }
     uint32_t at = 0; /* a slot a gone client's resource left, else the next */
@@ -376,6 +379,7 @@ static uint32_t resource_message(struct client* c, const struct sys_event* e) {
     r->mapped[c - clients] = bytes;
     resource_caps++;
     resources_held++;
+    c->held += m.resource.size;
     if (m.resource.kind == SCENE_RESOURCE_IMAGE) {
         SAY(": an image ");
     } else {
@@ -1602,6 +1606,13 @@ static void boot_message(const struct sys_event* e) {
             SAY("\n");
             return;
         }
+        case SYS_BOOT_GPU_CELL:
+            /* The line has a GPU's cell: this compositor draws in software
+             * and is no client of it (docs/m7.md 7), so its end goes, which
+             * that cell sees as a client gone. */
+            SAY("compositor: the Channel to the GPU's cell dropped: this one draws in software\n");
+            drop_caps(e, 0);
+            return;
         case SYS_BOOT_GONE:
             for (uint32_t i = 0; i < SCENE_CLIENTS_MAX; i++) {
                 if (clients[i].used && !clients[i].gone && clients[i].cell == m.cell) {

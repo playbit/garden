@@ -41,8 +41,14 @@
 #define SCENE_RESOURCE_MAX 192 /* the compositor's capabilities to resources at once, */
                                /* one for each client that sent a resource, of its    */
                                /* table of 255 (apps/compositor.c, resource_caps)     */
-#define SCENE_RESOURCE_SIZE_MAX SYS_U64(0x4000000) /* 64 MiB: a 4096 x 4096 image */
-#define SCENE_RING_MAGIC        0x474E4952         /* "RING" */
+/* A resource's bytes at most, 64 MiB, a 4096 x 4096 image, and what the
+ * resources one client sent may hold in all: what its own Memory objects
+ * can (SYS_MEMORY_SHARE), so a client that sends each object once never
+ * meets it. The compositor on the GPU keeps a texture of each resource a
+ * client sent, and one object sent under 192 names, a byte changed
+ * between, would else be 192 textures of its size (docs/m7.md 7). */
+#define SCENE_RESOURCE_SIZE_MAX SYS_U64(0x4000000)
+#define SCENE_RING_MAGIC        0x474E4952 /* "RING" */
 
 /* ---- Nodes ---------------------------------------------------------------- */
 
@@ -143,9 +149,12 @@ struct scene_record { /* 16 bytes, then the body, the whole padded to 16 */
 
 /* ---- Resources ------------------------------------------------------------- */
 
-#define SCENE_RESOURCE_IMAGE 1     /* w * h * 4 bytes of RGBA8, premultiplied, rows top down */
-#define SCENE_RESOURCE_FONT  2     /* an image of count cells of cell_w x cell_h, in a row */
-#define SCENE_IMAGE_SIDE_MAX 16384 /* a side of an image or an atlas; the size caps the area */
+#define SCENE_RESOURCE_IMAGE 1 /* w * h * 4 bytes of RGBA8, premultiplied, rows top down */
+#define SCENE_RESOURCE_FONT  2 /* an image of count cells of cell_w x cell_h, in a row */
+/* A side of an image or an atlas, at most; the size caps the area. 8192
+ * is the largest side of a texture a WebGPU device has by default, and
+ * the compositor makes a texture of each resource (docs/m7.md 7). */
+#define SCENE_IMAGE_SIDE_MAX 8192
 
 struct scene_resource {      /* in the RESOURCE message; the bytes are in the object */
     uint32_t kind;           /* SCENE_RESOURCE_* */
@@ -264,7 +273,7 @@ struct scene_msg_refused {
 #define SCENE_REASON_RESOURCE 4 /* a hash this client did not send, or of the wrong kind */
 #define SCENE_REASON_TEXT   5 /* text past SCENE_TEXT_MAX, or a size that does not fit the record */
 #define SCENE_REASON_HASH   6 /* the resource's bytes do not hash to its name */
-#define SCENE_REASON_FULL   7 /* the compositor has no room for one more resource */
+#define SCENE_REASON_FULL   7 /* no room for one more resource, or for its bytes (SIZE_MAX) */
 #define SCENE_REASON_SOURCE 8 /* an image node's source rectangle is empty or outside the image */
 
 /* ---- The client library (cell/scene.c) ------------------------------------- */

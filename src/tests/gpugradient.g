@@ -76,13 +76,13 @@ fn gradient g ref wgpu.Gpu, it wgpu.Surface = {
   var buffers = fix 1 wgpu.VertexBufferLayout;
   var attributes = fix 1 wgpu.VertexAttribute;
   var targets = fix 1 wgpu.ColorTargetState;
-  targets[0] = wgpu.ColorTargetState { wgpu.FORMAT_BGRA8UNORM, wgpu.COLOR_WRITE_ALL };
+  targets[0] = wgpu.ColorTargetState { format = wgpu.FORMAT_BGRA8UNORM, writemask = wgpu.COLOR_WRITE_ALL };
   let desc = wgpu.RenderPipelineDescriptor { vertex = module, fragment = module };
   let pipeline = wgpu.device.createrenderpipeline g dev desc "vs" buffers[0..0] attributes[0..0] "fs" targets[0..1];
   let uniform = wgpu.device.createbuffer g dev wgpu.BufferDescriptor { 16, wgpu.BUFFER_UNIFORM + wgpu.BUFFER_COPY_DST };
   let layout = wgpu.renderpipeline.getbindgrouplayout g pipeline 0;
   var entries = fix 1 wgpu.BindGroupEntry;
-  entries[0] = wgpu.BindGroupEntry { 0, uniform, 0, 16 };
+  entries[0] = wgpu.BindGroupEntry { binding = 0, buffer = uniform, size = 16 };
   let group = wgpu.device.createbindgroup g dev layout entries[0..1];
   let queue = wgpu.device.getqueue g dev;
   let scene = Scene { it, dev, queue, pipeline, group, uniform };

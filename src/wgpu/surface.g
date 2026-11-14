@@ -8,7 +8,7 @@
 -- after it and draws at one that says a drawable (wgpu.tick), which
 -- lets go of one asked for before.
 fn configure g ref Gpu, surface Surface, config SurfaceConfiguration = {
-  room g 64;
+  room 64;
   g.surfacedevice = config.device.id;
   g.stale = g.asked;
   let usage = if config.usage == 0 then TEXTURE_RENDER_ATTACHMENT else config.usage;
@@ -24,16 +24,16 @@ fn configure g ref Gpu, surface Surface, config SurfaceConfiguration = {
 -- with.
 fn getcurrenttexture g ref Gpu, surface Surface -> Texture = {
   if g.surfacedevice == 0 then fail "getcurrenttexture of a surface not configured";
-  room g 32;
-  let id = newid g OBJ_TEXTURE;
-  put GetCurrentTexture { 32, CMD_SURFACE_GET_CURRENT_TEXTURE, surface.id, g.surfacedevice, Handle { id, 0 } } 28;
-  Texture { id };
+  room 32;
+  let h = newid g OBJ_TEXTURE;
+  put GetCurrentTexture { 32, CMD_SURFACE_GET_CURRENT_TEXTURE, surface.id, g.surfacedevice, h } 28;
+  Texture { h.id };
 };
 
 -- SurfacePresentTransfer: the frame drawn on the texture
 -- getcurrenttexture gave goes to the screen, and the batch with it.
 fn present g ref Gpu, surface Surface = {
-  room g 16;
+  room 16;
   put Head { 16, CMD_SURFACE_PRESENT, surface.id } 16;
   flush g;
 };

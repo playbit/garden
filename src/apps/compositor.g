@@ -13,9 +13,15 @@
 -- changed and the previous frame is on screen, and when it is on screen
 -- every client whose present it holds gets a frame message.
 --
--- Its handles are main's: the Display and its two buffers, the Input, the
--- tree object, and in a Caps the tables of the clients' Channels, rings
--- and resource objects, found by index (docs/lang.md 4, a take). Each
+-- On a line with a GPU's cell, init makes the compositor that cell's
+-- client (cell/sys.h, SYS_BOOT_GPU_CELL) and the frames are drawn by the
+-- GPU, through wgpu (apps.compositor.gpu); on a line without one they
+-- are drawn here, in software, which B4 deletes with the C one.
+--
+-- Its handles are main's, in a Caps: the Display, the Input, the tree
+-- object, what its events come on, and the tables of the clients'
+-- Channels, rings and resource objects, found by index (docs/lang.md 4,
+-- a take). Each
 -- client's messages come through a coroutine of its own that forwards
 -- them into one channel; main lets those run and takes what has come
 -- until a turn brings nothing, as the C one takes every event that is
@@ -26,55 +32,102 @@
 
 fn main = {
   let out, boot = endpoint Boot;
-  let shown = frames Shown;
-  let records = inputs Record;
   var first = try recv boot;
   if first.kind != BOOT_DISPLAY then fail "the first boot message is not the Display: run with compositor=<this cell>";
   stay = first.flags & BOOT_DISPLAY_STAY != 0;
-  if let d = first.display then run d boot shown records else fail "the Display";
+  let fwdtx, fwdrx = channel Fwd FORWARDED;
+  if let d = first.display then {
+    var caps = Caps { display = d, boot = boot, shown = frames Shown, records = inputs Record, fwd = fwdrx, fwdtx = fwdtx };
+    if first.flags & BOOT_DISPLAY_GPU == 0 then { run caps; return; };
+    var second = try recv caps.boot;
+    while second.kind != BOOT_GPU_CELL { bootmsg caps second; second = try recv caps.boot; };
+    if let tx = second.gpusend then {
+      if let rx = second.gpurecv then wgpu.runon tx rx { g =>
+        rungpu caps g;
+      } else fail "the Channel to the GPU's cell";
+    } else fail "the Channel to the GPU's cell";
+  } else fail "the Display";
 };
 
--- What the compositor does once it holds the Display: its buffers mapped,
--- then every event until the last client is gone.
-fn run d cap Display, boot rchan Boot, shown rchan Shown, records rchan Record = {
-  mode = try displayinfo Mode d;
-  let b0 = try displaymap d 0;
-  let b1 = try displaymap d 1;
+-- What the compositor does once it holds the Display, on a line with no
+-- GPU's cell: its buffers mapped, then every event until the last client
+-- is gone, each frame drawn here, in software.
+fn run c ref Caps = {
+  mode = try displayinfo Mode c.display;
+  let b0 = try displaymap c.display 0;
+  let b1 = try displaymap c.display 1;
   print "compositor: the display is " mode.w "x" mode.h "\n";
-  let fwdtx, fwdrx = channel Fwd FORWARDED;
-  var caps = Caps { fwd = fwdrx };
   loop {
-    select {
-      recv shown f => onframe caps f;
-      recv records r => oninput caps r;
-      recv boot b => { var m = b; bootmsg caps m (clone fwdtx); };
-      recv caps.fwd w => { var x = w; clientmsg caps x; };
-    };
-    var more = true;
-    while more {
-      yield ();
-      more = false;
-      var any = true;
-      while any {
-        select {
-          recv shown f => onframe caps f;
-          recv records r => oninput caps r;
-          recv boot b => { var m = b; bootmsg caps m (clone fwdtx); more = true; };
-          recv caps.fwd w => { var x = w; clientmsg caps x; more = true; };
-          default => any = false;
-        };
-      };
-    };
+    wait c;
+    turn c;
     if dirty && !inflight then {
       let k = composited % BUFFERS;
       let t0 = ticks ();
-      if k == 0 then render b0 caps (composited + 1) else render b1 caps (composited + 1);
+      if k == 0 then render b0 c (composited + 1) else render b1 c (composited + 1);
       let t1 = ticks ();
-      let presented = try displaypresent d k;
+      let presented = try displaypresent c.display k;
       composited = composited + 1;
-      composite caps t0 t1;
+      composite c t0 t1;
     };
     if seen != 0 && live () == 0 && !dirty && !inflight && !stay then { summary (); return; };
+  };
+};
+
+-- The same on a line with a GPU's cell, g the connection to it: each
+-- frame drawn by the GPU (apps.compositor.gpu, docs/m7.md 7) into a
+-- texture of the Display's size, whose bytes arrive in the Display's
+-- frame buffer, which is presented as one drawn here is. The Display's
+-- frame event is the clock, as it is in software.
+fn rungpu c ref Caps, g ref wgpu.Gpu = {
+  mode = try displayinfo Mode c.display;
+  let b0 = try displaymap c.display 0;
+  let b1 = try displaymap c.display 1;
+  print "compositor: the display is " mode.w "x" mode.h "\n";
+  if int mode.pitch != int mode.w * 4 || mode.pitch % 256 != 0 then fail "a Display whose rows are not a multiple of 256 bytes, which a copy of a texture to a buffer wants";
+  gpu.start g;
+  print "compositor: drawing with the GPU, into a texture read back to the Display\n";
+  loop {
+    wait c;
+    turn c;
+    if dirty && !inflight then {
+      let k = composited % BUFFERS;
+      let t0 = ticks ();
+      gpu.frame g c gpu.scene.targetview (composited + 1);
+      if k == 0 then gpu.capture g b0 else gpu.capture g b1;
+      let t1 = ticks ();
+      let presented = try displaypresent c.display k;
+      composited = composited + 1;
+      composite c t0 t1;
+    };
+    if seen != 0 && live () == 0 && !dirty && !inflight && !stay then { summary (); return; };
+  };
+};
+
+-- The next event, waited for.
+fn wait c ref Caps = select {
+  recv c.shown f => onframe c f;
+  recv c.records r => oninput c r;
+  recv c.boot b => { var m = b; bootmsg c m; };
+  recv c.fwd w => { var x = w; clientmsg c x; };
+};
+
+-- Every event that is there, taken, the forwarders let run first, until
+-- a turn brings no message of init's or a client's.
+fn turn c ref Caps = {
+  var more = true;
+  while more {
+    yield ();
+    more = false;
+    var any = true;
+    while any {
+      select {
+        recv c.shown f => onframe c f;
+        recv c.records r => oninput c r;
+        recv c.boot b => { var m = b; bootmsg c m; more = true; };
+        recv c.fwd w => { var x = w; clientmsg c x; more = true; };
+        default => any = false;
+      };
+    };
   };
 };
 
@@ -113,14 +166,18 @@ type Boot = rec
   input opt cap Input,
   memory opt cap Memory,
   send opt wchan arr byte,
-  recv opt rchan Up;
+  recv opt rchan Up,
+  gpusend opt wchan wgpu.Note,
+  gpurecv opt rchan wgpu.Note;
 
 const BOOT_DISPLAY u32 = 1;
 const BOOT_CLIENT u32 = 2;
 const BOOT_GONE u32 = 3;
 const BOOT_INPUT u32 = 4;
 const BOOT_TREE u32 = 8;
+const BOOT_GPU_CELL u32 = 17;
 const BOOT_DISPLAY_STAY u32 = 1;
+const BOOT_DISPLAY_GPU u32 = 2;
 
 -- What DISPLAY_INFO says, struct sys_display_info.
 type Mode = rec
@@ -177,7 +234,7 @@ const RECORD_NODE_DELETE u32 = 2;
 const RECORD_PAD u32 = 3;
 const RESOURCE_IMAGE u32 = 1;
 const RESOURCE_FONT u32 = 2;
-const IMAGE_SIDE_MAX u32 = 16384;
+const IMAGE_SIDE_MAX u32 = 8192;
 const MSG_RING u32 = 1;
 const MSG_RESOURCE u32 = 2;
 const MSG_PRESENT u32 = 3;
@@ -365,8 +422,10 @@ type TreeNode = rec
 -- The handles of the clients and of what they sent, by slot: the end
 -- that sends to each, the task that forwards its messages, its ring; the
 -- object of each resource each client sent, at resource * CLIENTS +
--- slot; the Input, held so that its records come; the tree object; and
--- the channel the forwarders put the clients' messages into.
+-- slot; the Input, held so that its records come; the tree object; the
+-- Display; what the events come on, init's messages, the frames shown
+-- and the Input's records; and the channel the forwarders put the
+-- clients' messages into, with the end a new forwarder gets a clone of.
 type Caps = rec
   txs fix 7 opt wchan arr byte,
   fw fix 7 opt task int,
@@ -375,7 +434,12 @@ type Caps = rec
   res fix 1344 opt cap Memory,
   input opt cap Input,
   tree opt cap Memory,
-  fwd rchan Fwd;
+  display cap Display,
+  boot rchan Boot,
+  shown rchan Shown,
+  records rchan Record,
+  fwd rchan Fwd,
+  fwdtx wchan Fwd;
 
 -- A node of a client's tree: the record as the client put it, its place
 -- among its siblings, the resource it draws from, and where a motion has
@@ -399,7 +463,8 @@ type Node = rec
   frames u32,
   text fix 256 byte;
 
--- A client: its slot is its tile, for the rest of the run.
+-- A client: its slot is its tile, for the rest of the run; held is the
+-- bytes of the resources it sent.
 type Client = rec
   used bool,
   gone bool,
@@ -413,11 +478,18 @@ type Client = rec
   cell u32,
   gen int,
   tail u64,
+  held u64,
   rootfirst u16;
 
 -- A resource, one however many clients sent it, held while one of them
--- is there; sent says which.
-type Res = rec used bool, r Resource, sent fix 7 bool;
+-- is there; sent says which. serial tells it from every other resource
+-- its place in the table held or will hold, which is how the GPU's
+-- renderer knows whose texture it has (apps.compositor.gpu.sync).
+type Res = rec
+  used bool,
+  r Resource,
+  sent fix 7 bool,
+  serial int;
 
 type Stat = rec
   min int,
@@ -442,6 +514,7 @@ global resources fix 192 Res = fix 192 Res;
 global resourcecount int = 0;
 global resourcesheld int = 0;
 global resourcecaps int = 0;
+global resourceserial int = 0;
 global composited int = 0;
 global inflight bool = false;
 global dirty bool = false;
@@ -528,7 +601,7 @@ fn tellinput c ref Caps, k int, bytes arr byte = {
 -- its end; at the end the client is gone, after its last message, which
 -- is the order the C one takes them in. Nothing waits for the end, and
 -- the forwarder's drain is bounded (forward).
-fn bootmsg c ref Caps, m ref Boot, fwd wchan Fwd = {
+fn bootmsg c ref Caps, m ref Boot = {
   if m.kind == BOOT_INPUT then {
     if let i = m.input then c.input = Some i else fail "the Input";
     return;
@@ -554,7 +627,7 @@ fn bootmsg c ref Caps, m ref Boot, fwd wchan Fwd = {
     clients[k] = Client { used = true, cell = m.cell, gen = clients[k].gen + 1 };
     let stx, srx = channel bool 1;
     c.stops[k] = Some stx;
-    if let r = m.recv then c.fw[k] = Some (go forward k clients[k].gen r srx fwd) else fail "a client without its Channel's end, as a SEND and a RECV handle";
+    if let r = m.recv then c.fw[k] = Some (go forward k clients[k].gen r srx (clone c.fwdtx)) else fail "a client without its Channel's end, as a SEND and a RECV handle";
     var n = 0;
     while n < 232 && m.path[n] != 0 { n = n + 1; };
     print "compositor: client cell " m.cell ", " m.path[0..n] "\n";
@@ -947,7 +1020,8 @@ fn resourcecheck r Resource -> u32 = {
 -- A RESOURCE message: the object mapped, its bytes hashed and the hash
 -- checked against the name before any node may use it, then one resource
 -- however many clients send it, each sender's object held, for as long as
--- one of them is there (gone).
+-- one of them is there (gone). A client's resources hold RESOURCE_SIZE_MAX
+-- bytes in all, at most (cell/scene.h): one more is refused as no room.
 fn resource c ref Caps, k int, w ref Fwd = {
   let r = w.m.resource;
   if let h = w.m.object then {
@@ -973,7 +1047,7 @@ fn resource c ref Caps, k int, w ref Fwd = {
     };
     let held = resourceof hash;
     if held >= 0 && resources[held].sent[k] then { print ": already held\n"; return; };
-    if resourcecaps == RESOURCES then {
+    if resourcecaps == RESOURCES || clients[k].held + r.size > RESOURCE_SIZE_MAX then {
       print ": no room, refused\n";
       refuse c k REFUSED_RESOURCE 0 REASON_FULL;
       return;
@@ -983,16 +1057,19 @@ fn resource c ref Caps, k int, w ref Fwd = {
       c.res[held * CLIENTS + k] = Some h;
       resources[held].sent[k] = true;
       resourcecaps = resourcecaps + 1;
+      clients[k].held = clients[k].held + r.size;
     } else {
       var i = 0;
       while i < resourcecount && resources[i].used { i = i + 1; };
       if i == RESOURCES then fail "more resources than capabilities to them";
       if i == resourcecount then resourcecount = resourcecount + 1;
-      resources[i] = Res { used = true, r = r };
+      resourceserial = resourceserial + 1;
+      resources[i] = Res { used = true, r = r, serial = resourceserial };
       resources[i].sent[k] = true;
       c.res[i * CLIENTS + k] = Some h;
       resourcecaps = resourcecaps + 1;
       resourcesheld = resourcesheld + 1;
+      clients[k].held = clients[k].held + r.size;
       if r.kind == RESOURCE_IMAGE then print ": an image " else print ": a font ";
       print r.w "x" r.h ", hashed in " took " us\n";
     };

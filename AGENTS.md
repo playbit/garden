@@ -828,7 +828,9 @@ anywhere: no packages, no init system, no shell inside the image.
   others (docs/m7.md 4): without a compositor every other image of a
   `gpu=` line is its client, with a Channel to it as its boot
   capability, and it relays each client's frames to `vzrun` under a
-  stream number and `vzrun`'s back. `./run.sh gpu=0 _build/apps/gpu.bin
+  stream number and `vzrun`'s back; with a compositor on the line the
+  compositor is its one client, sent its end of the Channel by init
+  (below). `./run.sh gpu=0 _build/apps/gpu.bin
   _build/tests/gpuclient.bin _build/tests/gpuclient.bin
   _build/tests/gpuclient.bin` is its test: each client asks Dawn for an
   adapter and is given one; the first then sends bytes that are no
@@ -847,7 +849,9 @@ anywhere: no packages, no init system, no shell inside the image.
   checked; and a triangle drawn through a render pipeline into a
   texture of 64 by 64, copied to a buffer and read back, every pixel
   checked and the SHA-256 of them printed, the same on every run on one
-  machine; a shader that does not compile, whose error the program
+  machine; two quads, an instance each, in the colors of a texture
+  written in the cell, the second blended over the first, read back and
+  every pixel checked; a shader that does not compile, whose error the program
   reads on the device's events, a channel of the connection; and the
   device destroyed, whose loss comes there too. With `wgpu=null` before
   the images, a word of `vzrun`'s that `run.sh` and `garden boot` pass
@@ -928,7 +932,15 @@ anywhere: no packages, no init system, no shell inside the image.
   client's tree into a tile and answers each present with a frame
   message; `_build/apps/compositor.g.bin` in its place is its twin in
   the language, `apps.compositor` (docs/m7.md 9, B0), which prints the
-  same lines and draws the same frames;
+  same lines and draws the same frames, and on a line with a `gpu` cell
+  draws them with the GPU (docs/m7.md 7; `src/apps/compositor/gpu.g`):
+  `./run.sh compositor=0 gpu=2 frames=11 _build/apps/compositor.g.bin
+  _build/tests/rects.bin _build/apps/gpu.bin` has init make the
+  compositor that cell's client, and the compositor draw each frame
+  into a texture whose bytes arrive in the Display's frame buffer,
+  which it presents: the frames of `frames=<n>` hash as the software
+  renderer's do. `apps/compositor.c` on such a line drops the Channel
+  and draws in software;
   `tests/rects` draws a background, three rects, a clipped group, a disc
   image at its size and three times it and a megabyte of gradient at
   half its side, then earns every refusal a record or a resource can

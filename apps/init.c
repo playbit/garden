@@ -6,7 +6,8 @@
  * compositor, the source cell, the gateway, the GPU's cell, the peer cell and then the rest, each
  * in the slot of its place on the line, and moves to each what its role needs; under a compositor
  * the rest are its
- * clients, with a GPU's cell and no compositor they are that cell's, and under a replicator
+ * clients, with a GPU's cell and no compositor they are that cell's, with both the compositor is
+ * the GPU's cell's one client (docs/m7.md 7), and under a replicator
  * every cell is an owner. Then it hears every cell's end from sv and tells the compositor, the
  * gateway, the replicator and the GPU's cell, and serves the gateway's requests
  * (cell/init.h): stops, halts, and the image cache of docs/source.md 9,
@@ -86,9 +87,12 @@ static int64_t      gpu_cell = NONE;
 static int64_t      source_cell = NONE; /* the source cell (docs/source.md 6) */
 static int64_t      source_end;         /* the gateway's end of the source cell's Channel */
 #define ROLES 6                         /* compositor, gateway, peer, replicator, gpu, source */
-static int64_t     to_compositor, to_gateway, to_replicator; /* init's ends, SEND */
-static int64_t     to_gpu;                                   /* the same, to the GPU's cell */
-static int64_t     requests;                                 /* init's end of INIT, SEND and RECV */
+static int64_t to_compositor, to_gateway, to_replicator; /* init's ends, SEND */
+static int64_t to_gpu;                                   /* the same, to the GPU's cell */
+/* With a compositor and a GPU's cell: the two ends of the Channel between
+ * them, each until it is sent (gpu_clients, start_compositor, start_gpu). */
+static int64_t     compositor_gpu, gpu_compositor;
+static int64_t     requests; /* init's end of INIT, SEND and RECV */
 static int64_t     tree, tree_read;
 static int64_t     boot_space; /* with WORDS: the boot space, READ and WRITE */
 static int         root_boot;  /* WORDS said SYS_BOOT_WORDS_ROOT: a boot from the boot space */
@@ -201,9 +205,10 @@ static struct cell* cell_add(int64_t k, uint32_t inc) {
 /* A boot message of kind on endpoint, with the capability when it is not 0,
  * which moves when the send succeeds: 0, a seq, or the send's error. The
  * capability goes in its kind's slot (cell/sys.h, sys_boot_slots); a
- * CLIENT's, an end of a Channel with SEND and RECV, goes as two, a clone
- * with SEND and one with RECV, which a compositor in the language holds as
- * a wchan and an rchan, and the end itself is dropped once they went. */
+ * CLIENT's and a GPU_CELL's, an end of a Channel with SEND and RECV, goes
+ * as two, a clone with SEND and one with RECV, which a compositor in the
+ * language holds as a wchan and an rchan, and the end itself is dropped
+ * once they went. */
 static int64_t tell(
     int64_t endpoint, uint32_t kind, int64_t cell, uint32_t flags, const char* path, int64_t cap) {
     struct sys_boot_message m;
@@ -216,12 +221,12 @@ static int64_t tell(
     }
     int64_t  caps[2] = { cap, 0 };
     uint32_t n = cap == 0 ? 0 : 1;
-    int      split = kind == SYS_BOOT_CLIENT && cap != 0;
+    int      split = (kind == SYS_BOOT_CLIENT || kind == SYS_BOOT_GPU_CELL) && cap != 0;
     if (split) {
         caps[0] = cell_cap_clone(cap, SYS_RIGHT_SEND);
         caps[1] = cell_cap_clone(cap, SYS_RIGHT_RECV);
         if (caps[0] < 0 || caps[1] < 0) {
-            fail("CAP_CLONE of a client's Channel");
+            fail("CAP_CLONE of a Channel's end");
         }
         n = 2;
     }
@@ -605,7 +610,12 @@ static int plain(int64_t k) {
 }
 
 /* The compositor, and every plain image as its client: the CLIENT
- * messages before the clients start, so that it knows them all at once. */
+ * messages before the clients start, so that it knows them all at once.
+ * On a line with a GPU's cell its DISPLAY says so and its end of the
+ * Channel to that cell follows the Input and the tree, before the first
+ * client, so before anything it could draw for: it is that cell's
+ * client (gpu_clients). A holder of the Display that reads its first two
+ * messages and no more, as tests/framebuffer does, never meets it. */
 static void start_compositor(void) {
     int64_t child;
     to_compositor = boot_channel(&child);
@@ -614,12 +624,17 @@ static void start_compositor(void) {
         to_compositor,
         SYS_BOOT_DISPLAY,
         compositor,
-        gateway != NONE ? SYS_BOOT_DISPLAY_STAY : 0,
+        (gateway != NONE ? SYS_BOOT_DISPLAY_STAY : 0)
+            | (compositor_gpu != 0 ? SYS_BOOT_DISPLAY_GPU : 0),
         NULL,
         display);
     tell_or_fail(to_compositor, SYS_BOOT_INPUT, compositor, 0, NULL, input_read);
     if (tree != 0) {
         tell_or_fail(to_compositor, SYS_BOOT_TREE, compositor, 0, NULL, tree);
+    }
+    if (compositor_gpu != 0) {
+        tell_or_fail(to_compositor, SYS_BOOT_GPU_CELL, compositor, 0, NULL, compositor_gpu);
+        compositor_gpu = 0;
     }
     display = input_read = tree = 0;
     say_cell(compositor, "is the compositor: the Display and the Input");
@@ -679,13 +694,26 @@ static void start_gateway(void) {
     say_cell(gateway, "is the gateway: the agent port, the System and the Input");
 }
 
-/* The GPU's cell (docs/m7.md 3, 4): the ring first, then the port's
- * Channel, after which vzrun's knock may arrive, with the number of its
- * clients, then a CLIENT message for each: without a compositor, every
- * plain image, which holds the other end as its boot capability. That
+/* The clients of the GPU's cell (docs/m7.md 4, 7), before any image
+ * starts, since a cell's record says whether the GPU's cell hears its
+ * end: without a compositor every plain image, which holds its end of the
+ * Channel to it as its boot capability; with one the compositor alone,
+ * which is sent its end after its DISPLAY (start_compositor). That
  * Channel has depth 0, so that a note of cell/gpu.h's that the other side
  * cannot take yet is a pending send, which a TAKEN ends, and never one
  * more message in a buffer that fills. */
+static void gpu_clients(void) {
+    for (int64_t k = 0; k < SYS_BOOT_IMAGES_MAX; k++) {
+        images[k].gpu_client = compositor == NONE ? plain(k) : k == compositor;
+    }
+    if (compositor != NONE && pair_of(0, &gpu_compositor, &compositor_gpu) < 0) {
+        fail("CHANNEL_CREATE");
+    }
+}
+
+/* The GPU's cell (docs/m7.md 3, 4): the ring first, then the port's
+ * Channel, after which vzrun's knock may arrive, with the number of its
+ * clients, then a CLIENT message for each (gpu_clients). */
 static void start_gpu(void) {
     int64_t child;
     to_gpu = boot_channel(&child);
@@ -695,7 +723,6 @@ static void start_gpu(void) {
     m.kind = SYS_BOOT_GPU;
     m.cell = (uint32_t)gpu_cell;
     for (int64_t k = 0; k < SYS_BOOT_IMAGES_MAX; k++) {
-        images[k].gpu_client = compositor == NONE && plain(k);
         m.code += images[k].gpu_client;
     }
     tell_or_fail(to_gpu, SYS_BOOT_GPU_RING, gpu_cell, 0, NULL, gpu_ring);
@@ -706,14 +733,15 @@ static void start_gpu(void) {
     say_cell(gpu_cell, "holds the GPU: the ring and the GPU port");
     for (int64_t k = 0; k < SYS_BOOT_IMAGES_MAX; k++) {
         if (images[k].gpu_client) {
-            int64_t e0;
-            if (pair_of(0, &e0, &client_boot[k]) < 0) {
+            int64_t e0 = gpu_compositor;
+            if (k != compositor && pair_of(0, &e0, &client_boot[k]) < 0) {
                 fail("CHANNEL_CREATE");
             }
             tell_or_fail(to_gpu, SYS_BOOT_CLIENT, k, 0, images[k].path, e0);
             say_cell(k, "is a client of the GPU's cell");
         }
     }
+    gpu_compositor = 0;
 }
 
 static void wire(void) {
@@ -724,6 +752,9 @@ static void wire(void) {
             fail("the tree object");
         }
         SAY("init: the tree object: the compositor writes it, the gateway reads it\n");
+    }
+    if (gpu_cell != NONE) {
+        gpu_clients();
     }
     if (replicator != NONE) {
         start_replicator();

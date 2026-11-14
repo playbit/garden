@@ -12,7 +12,8 @@
 -- every call takes first. A call that makes an object appends its wire
 -- command to a batch and returns at once: the object is named by an id
 -- this side chooses (Dawn's ObjectHandle). The batch goes to the gpu cell
--- when a call needs an answer, or when it is full. The calls that wait,
+-- when a call needs an answer, when one writes data or presents, and at
+-- flush; it holds a frame of commands (room). The calls that wait,
 -- requestadapter, wgpu.adapter.requestdevice,
 -- wgpu.queue.onsubmittedworkdone and wgpu.buffer.mapasync, park the
 -- program's coroutine until their answer has come, and say whether it
@@ -41,8 +42,10 @@
 -- own client doing the same job (docs/m7.md 5 says how).
 --
 -- Ids: a type of object's ids start at 1 and grow by one, which is what
--- Dawn's server takes; none is used twice here, so every generation is 0.
--- A future's id, which the answer brings back, counts the same way.
+-- Dawn's server takes, and the id of an object that was released is the
+-- next object's of its type, at a higher generation (newid), as Dawn's
+-- own client has it. A future's id, which the answer brings back, starts
+-- at 1 and grows by one, and none is used twice.
 
 -- The connection to the gpu cell, which run makes: the boot channel's
 -- two handles, the two queues and where each stands (cell/gpu.h, "A
@@ -112,20 +115,28 @@ type Gpu = rec
 -- batch still holds: a body that ends the cell with exit sends none of
 -- it. The program's own boot endpoint is this one: a program that runs
 -- this has no other.
-fn run body (fn ref Gpu) = connect false { g => body g; };
+fn run body (fn ref Gpu) = { let tx, rx = endpoint Note; connect tx rx false { g => body g; }; };
 
 -- run, with the window's surface: the stream is opened asking for it, and
 -- body is given it beside the connection, or None when there is no
 -- window or another stream has the surface, which one stream has at a
 -- time (docs/m7.md 6). g.window says what it is.
-fn runsurface body (fn ref Gpu, opt Surface) = connect true { g =>
-  body g (if g.window.width == 0 then None else Some Surface { SURFACE });
+fn runsurface body (fn ref Gpu, opt Surface) = {
+  let tx, rx = endpoint Note;
+  connect tx rx true { g =>
+    body g (if g.window.width == 0 then None else Some Surface { SURFACE });
+  };
 };
 
--- What run and runsurface do, the stream opened with the surface's id
--- when surface is true.
-fn connect surface bool, body (fn ref Gpu) = {
-  let tx, rx = endpoint Note;
+-- run, for a program whose Channel to the gpu cell is not its boot
+-- channel: one it was given in a message, as the compositor is by init
+-- (cell/sys.h, SYS_BOOT_GPU_CELL), its two handles tx and rx.
+fn runon tx wchan Note, rx rchan Note, body (fn ref Gpu) = connect tx rx false { g => body g; };
+
+-- What run, runsurface and runon do, on the Channel to the gpu cell whose
+-- handles are tx and rx, the stream opened with the surface's id when
+-- surface is true.
+fn connect tx wchan Note, rx rchan Note, surface bool, body (fn ref Gpu) = {
   if !send tx Note { kind = NOTE_QUEUE } then fail "the GPU's cell closed this cell's Channel: it refused the client, or there is none (run beside apps/gpu, with gpu=<its cell>)";
   let q = try recv rx;
   if q.kind == NOTE_REFUSED then {
@@ -144,7 +155,7 @@ fn connect surface bool, body (fn ref Gpu) = {
   if ours.len != QUEUE || theirs.len != QUEUE then fail "queues of another size than GPU_QUEUE";
   let post, events = channel Event EVENTS;
   var g = Gpu { tx = tx, rx = rx, ours = ours, theirs = theirs, events = events, post = post, stream = q.stream };
-  frame g GPU_OPEN (encode Open { instance = INSTANCE, surface = (if surface then SURFACE else 0) }) "";
+  frame g GPU_OPEN (encode Open { instance = INSTANCE, surface = (if surface then SURFACE else 0) }) "" "";
   while !g.opened { if g.gone != 0 then gone g; if !take g "" then idle g; };
   body g;
   flush g;
@@ -200,7 +211,12 @@ fn tick g ref Gpu -> opt Tick = {
     while !g.ticked && !g.window.asleep { if g.gone != 0 then gone g; if !take g "" then idle g; };
     if !g.ticked then return None;
   };
-  if !g.asked then { g.ticked = false; g.stale = false; g.asked = true; frame g GPU_VSYNC "" ""; };
+  if !g.asked then {
+    g.ticked = false;
+    g.stale = false;
+    g.asked = true;
+    frame g GPU_VSYNC "" "" "";
+  };
   while !g.ticked && !g.window.asleep { if g.gone != 0 then gone g; if !take g "" then idle g; };
   if g.ticked then Some g.lasttick else None;
 };
@@ -240,15 +256,15 @@ fn deliver g ref Gpu, e Event = select {
 -- gives the Null backend's whatever is asked (docs/m7.md 6), which
 -- Adapter.backend says. None when Dawn has none to give.
 fn requestadapter g ref Gpu -> opt Adapter = {
-  room g 72;
+  room 72;
   let start = len;
   let future = newfuture g;
-  let id = newid g OBJ_ADAPTER;
-  put RequestAdapter { cmd = CMD_INSTANCE_REQUEST_ADAPTER, instance = INSTANCE, manager = Handle { INSTANCE, 0 }, future = future, adapter = Handle { id, 0 }, hasoptions = 1 } 48;
+  let h = newid g OBJ_ADAPTER;
+  put RequestAdapter { cmd = CMD_INSTANCE_REQUEST_ADAPTER, instance = INSTANCE, manager = Handle { INSTANCE, 0 }, future = future, adapter = h, hasoptions = 1 } 48;
   put AdapterOptions { backend = BACKEND_METAL } 24;
   done start;
   if wait g future "" != STATUS_SUCCESS then return None;
-  Some Adapter { id, g.backend };
+  Some Adapter { h.id, g.backend };
 };
 
 -- The objects, each named by the id this side gave it.
@@ -284,13 +300,15 @@ type Surface = rec id u32;
 -- added together. Not mapped at creation.
 type BufferDescriptor = rec size u64, usage u64;
 
--- GPUBindGroupEntry with a GPUBufferBinding: size bytes of buffer from
--- offset, at binding.
+-- GPUBindGroupEntry, the resource at binding: a GPUBufferBinding, size
+-- bytes of buffer from offset, or a texture's view, textureview, the
+-- other left as its zero value.
 type BindGroupEntry = rec
   binding u32,
   buffer Buffer,
   offset u64,
-  size u64;
+  size u64,
+  textureview TextureView;
 
 -- GPUBufferUsage.
 const BUFFER_MAP_READ u64 = 1;
@@ -327,9 +345,11 @@ const TEXTURE_STORAGE_BINDING u64 = 8;
 const TEXTURE_RENDER_ATTACHMENT u64 = 16;
 
 -- GPUTextureFormat: the two this library has drawn into so far, a
--- texture's and the surface's.
+-- texture's and the surface's, and one a shader reads whole numbers
+-- from, each texel four of 0 to 255.
 const FORMAT_RGBA8UNORM u32 = 22;
 
+const FORMAT_RGBA8UINT u32 = 25;
 const FORMAT_BGRA8UNORM u32 = 27;
 
 -- GPUBindGroupLayoutEntry with a GPUBufferBindingLayout: binding holds a
@@ -370,10 +390,28 @@ type VertexBufferLayout = rec arraystride u64, stepmode u32, attributecount u32;
 -- GPUVertexAttribute, of the GPUVertexFormat that is VERTEX_.
 type VertexAttribute = rec format u32, offset u64, shaderlocation u32;
 
--- GPUColorTargetState with no blending: a fragment stage's output at its
--- location, written into a target of format through writemask, the
--- COLOR_WRITE_ flags added together.
-type ColorTargetState = rec format u32, writemask u64;
+-- GPUColorTargetState: a fragment stage's output at its location,
+-- written into a target of format through writemask, the COLOR_WRITE_
+-- flags added together, blended with what the target holds as blend
+-- says, whose zero value is no blending.
+type ColorTargetState = rec format u32, writemask u64, blend BlendState;
+
+-- GPUBlendState: how a fragment's color and its alpha are each put
+-- together with the target's.
+type BlendState = rec color BlendComponent, alpha BlendComponent;
+
+-- GPUBlendComponent: the fragment's value times srcfactor and the
+-- target's times dstfactor, the GPUBlendFactors that are BLEND_, put
+-- together by the GPUBlendOperation that is BLENDOP_.
+type BlendComponent = rec operation u32, srcfactor u32, dstfactor u32;
+
+-- GPUBlendOperation and GPUBlendFactor: what blending a color whose
+-- channels are already multiplied by its alpha takes.
+const BLENDOP_ADD u32 = 1;
+
+const BLEND_ZERO u32 = 1;
+const BLEND_ONE u32 = 2;
+const BLEND_ONE_MINUS_SRC_ALPHA u32 = 6;
 
 -- GPUPrimitiveTopology.
 const TOPOLOGY_TRIANGLE_LIST u32 = 4;
@@ -383,8 +421,12 @@ const STEP_VERTEX u32 = 1;
 
 const STEP_INSTANCE u32 = 2;
 
--- GPUVertexFormat: the one this library has drawn with so far.
+-- GPUVertexFormat: those this library has drawn with so far.
 const VERTEX_FLOAT32X2 u32 = 29;
+
+const VERTEX_UINT32X2 u32 = 33;
+const VERTEX_UINT32X4 u32 = 35;
+const VERTEX_SINT32X4 u32 = 39;
 
 -- GPUColorWrite.ALL.
 const COLOR_WRITE_ALL u64 = 15;
@@ -423,6 +465,10 @@ type TexelCopyBufferInfo = rec
   offset u64,
   bytesperrow u32,
   rowsperimage u32;
+
+-- GPUTexelCopyBufferLayout: texels in bytes the program holds, from
+-- offset, bytesperrow a row; 0 is WebGPU's undefined, for one row.
+type TexelCopyBufferLayout = rec offset u64, bytesperrow u32;
 
 -- GPUCanvasConfiguration, webgpu.h's WGPUSurfaceConfiguration: the
 -- surface's textures made by device, of format, width by height pixels,
@@ -531,15 +577,18 @@ const INSTANCE u32 = 1;
 -- The surface's id, which runsurface opens the stream with.
 const SURFACE u32 = 1;
 
--- A frame into this cell's queue, its payload a and then b, the two
--- bytes at a time as they are, and zeros to a multiple of 8: waits for
+-- A frame into this cell's queue, its payload a, then b, then c, the
+-- bytes as they are, and zeros to a multiple of 8; when there is a c, a
+-- piece of a command that follows its data, zeros to a multiple of 8
+-- before it too, which is where the wire has the next piece: waits for
 -- room, taking what the gpu cell sends meanwhile (cell/gpu.h asks it of a
 -- writer), and says so in a note. A GPU_WIRE frame is whole commands,
 -- each a multiple of 8 with its padding, so its size counts the zeros
 -- that end the last one: a write command whose data is 4 bytes past a
 -- multiple of 8 says it is that much longer than its data.
-fn frame g ref Gpu, kind u16, a view byte, b view byte = {
-  let n = a.len + b.len;
+fn frame g ref Gpu, kind u16, a view byte, b view byte, c view byte = {
+  let ab = if c.len == 0 then a.len + b.len else pad8 (a.len + b.len);
+  let n = ab + c.len;
   if n > FRAME_MAX then fail "a frame larger than GPU_FRAME_MAX";
   let size = 8 + pad8 n;
   let payload = if kind == GPU_WIRE then pad8 n else n;
@@ -550,6 +599,8 @@ fn frame g ref Gpu, kind u16, a view byte, b view byte = {
   store g.ours (g.ourhead % QUEUE) Frame { size = u32 payload, kind = kind };
   into g.ours (g.ourhead + 8) a 0 a.len;
   into g.ours (g.ourhead + 8 + a.len) b 0 b.len;
+  for k in 8 + a.len + b.len..8 + ab { g.ours[(g.ourhead + k) % QUEUE] = 0; };
+  into g.ours (g.ourhead + 8 + ab) c 0 c.len;
   for k in 8 + n..size { g.ours[(g.ourhead + k) % QUEUE] = 0; };
   g.ourhead = g.ourhead + size;
   tell g;
@@ -654,8 +705,10 @@ fn gone g ref Gpu = {
   exit 1;
 };
 
--- What the batch holds goes to the gpu cell, as one GPU_WIRE frame.
-fn flush g ref Gpu = { if len == 0 then return; frame g GPU_WIRE batch[0..len] ""; len = 0; };
+-- What the batch holds goes to the gpu cell, as one GPU_WIRE frame: what
+-- every call that waits, writes data or presents does first, and a
+-- program's to call before its batch is full (room).
+fn flush g ref Gpu = { if len == 0 then return; frame g GPU_WIRE batch[0..len] "" ""; len = 0; };
 
 -- The commands not yet sent, whole, back to back, and how many bytes
 -- they take.
@@ -663,11 +716,16 @@ global batch fix FRAME_MAX byte;
 
 global len int;
 
--- Room for a command of n bytes in the batch: what is there goes first
--- when it would not fit, so that no command is cut.
-fn room g ref Gpu, n int = {
-  if n > FRAME_MAX then fail "a command larger than a frame";
-  if FRAME_MAX - len < n then flush g;
+-- Room for a command of n bytes in the batch, or the program ends with
+-- a message. A call that appends a command sends nothing and waits for
+-- nothing, so that it is no suspension point: the batch goes where a
+-- call waits, writes data or presents, and where a program calls flush,
+-- which one that appends more than a frame of commands between two such
+-- calls does. (A call that may suspend is a coroutine, which the
+-- compiler inlines where it is called, docs/lang.md 4: when every call
+-- that makes or encodes was one, each cost a program some 100 KB of C.)
+fn room n int = {
+  if FRAME_MAX - len < n then fail "more than a frame of commands in the batch: a program that appends that many between two calls that send them calls wgpu.flush between";
 };
 
 -- A Transfer struct of n bytes into the batch, and zeros to the next
@@ -692,8 +750,35 @@ fn done start int = store batch[0..FRAME_MAX] start (u64 (len - start));
 
 fn pad8 n int -> int = (n + 7) / 8 * 8;
 
--- A new id for an object of the kind OBJ_.
-fn newid g ref Gpu, kind u32 -> u32 = { let k = int kind; g.ids[k] = g.ids[k] + 1; g.ids[k]; };
+-- The handle of a new object of the kind OBJ_: an id released before,
+-- the last released first, at a generation no object of the kind had
+-- yet, which is what Dawn's server asks of an id used again; or the
+-- kind's next id, at generation 0.
+fn newid g ref Gpu, kind u32 -> Handle = {
+  let k = int kind;
+  if spares[k] != 0 && generations[k] != UNDEFINED then {
+    spares[k] = spares[k] - 1;
+    generations[k] = generations[k] + 1;
+    return Handle { spare[k * SPARES + spares[k]], generations[k] };
+  };
+  g.ids[k] = g.ids[k] + 1;
+  Handle { g.ids[k], 0 };
+};
+
+-- The ids released and not yet used again, SPARES a kind at most, kind
+-- after kind, how many of each, and the last generation an id of each
+-- kind was used again at. A program that makes and releases objects
+-- every frame so uses the same few ids, and the server's tables, which
+-- an id is an index into, stay as they are. An id released when its
+-- kind has SPARES is not used again, nor any once a kind's generations
+-- are used up, after 2^32 of them: the table then grows by each object
+-- made, as it did for every object before ids were used again.
+global spare fix 2048 u32;
+
+global spares fix 32 int;
+global generations fix 32 u32;
+
+const SPARES int = 64;
 
 fn newfuture g ref Gpu -> u64 = { g.future = g.future + 1; g.future; };
 
@@ -706,10 +791,13 @@ fn wait g ref Gpu, future u64, into view byte -> u32 = {
 };
 
 -- UnregisterObjectTransfer: this side's reference to the object of the
--- kind OBJ_ is gone. The wire names the id alone.
+-- kind OBJ_ is gone. The wire names the id alone, which the next object
+-- of the kind is then made under (newid).
 fn unregister g ref Gpu, kind u32, id u32 = {
-  room g 24;
+  room 24;
   put Unregister { 24, CMD_UNREGISTER_OBJECT, kind, id, 0 } 24;
+  let k = int kind;
+  if spares[k] < SPARES then { spare[k * SPARES + spares[k]] = id; spares[k] = spares[k] + 1; };
 };
 
 -- The return commands of a GPU_WIRE frame, whole, back to back.
@@ -1216,7 +1304,9 @@ type VertexAttributeDesc = rec
   shaderlocation u32,
   pad u32;
 
--- WGPUColorTargetStateTransfer, with no blend after it.
+-- WGPUColorTargetStateTransfer. The targets' WGPUBlendStateTransfers,
+-- which a BlendState is, follow the last target's, one for each that
+-- has a blend.
 type ColorTargetDesc = rec
   next u32,
   format u32,
@@ -1282,6 +1372,24 @@ type CopyBufferDesc = rec
   buffer u32,
   pad u32;
 
+-- QueueWriteTextureTransfer and the WGPUTexelCopyTextureInfoTransfer
+-- that follows it; the data comes next.
+type WriteTexture = rec
+  size u64,
+  cmd u32,
+  queue u32,
+  datasize u64,
+  destination CopyTextureDesc;
+
+-- What follows a writetexture's data: the
+-- WGPUTexelCopyBufferLayoutTransfer and the WGPUExtent3DTransfer.
+type WriteTextureEnd = rec
+  offset u64,
+  bytesperrow u32,
+  rowsperimage u32,
+  writesize Extent3D,
+  pad u32;
+
 -- WGPUSurfaceConfigurationTransfer, with no view formats after it.
 type SurfaceConfigDesc = rec
   next u32,
@@ -1335,6 +1443,7 @@ const CMD_INSTANCE_REQUEST_ADAPTER u32 = 75;
 const CMD_QUEUE_ON_SUBMITTED_WORK_DONE u32 = 81;
 const CMD_QUEUE_SUBMIT u32 = 83;
 const CMD_QUEUE_WRITE_BUFFER u32 = 84;
+const CMD_QUEUE_WRITE_TEXTURE u32 = 86;
 const CMD_RENDER_PASS_ENCODER_DRAW u32 = 105;
 const CMD_RENDER_PASS_ENCODER_END u32 = 109;
 const CMD_RENDER_PASS_ENCODER_SET_BIND_GROUP u32 = 118;

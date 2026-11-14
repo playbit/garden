@@ -778,8 +778,8 @@
  * bytes per pixel, in memory B, G, R and a byte nothing reads. */
 #define SYS_DISPLAY_XRGB8888 1
 /* The boot messages (docs/source.md 8): a struct sys_boot_message each,
- * with one capability at most, but for CLIENT's two, each in the slot of
- * its kind (struct sys_cap_slot). sv sends them on the boot endpoint of init,
+ * with one capability at most, but for CLIENT's and GPU_CELL's two, each
+ * in the slot of its kind (struct sys_cap_slot). sv sends them on the boot endpoint of init,
  * the cell first=<cell> names or the root's init: DISPLAY, INPUT twice,
  * SYSTEM, AGENT when the line has gateway= (a root's init: when the agent
  * port is open), PEER when it has peer= or replicator= (a root's init:
@@ -872,9 +872,21 @@
  * other end is gone. The source cell holds that end as its boot
  * capability. */
 #define SYS_BOOT_SOURCE 16
+/* GPU_CELL, to the compositor on a line that has a GPU's cell too, after
+ * its DISPLAY, whose flags say that it comes, its INPUT and its TREE, and
+ * before its first CLIENT (docs/m7.md 7): the
+ * compositor's end of a Channel to that cell, of which it is then a
+ * client as any other (docs/m7.md 4; cell/gpu.h), as CLIENT's two
+ * capabilities, a clone with SEND and one with RECV, in slots of their
+ * own, since their messages are of another type than a client's. The
+ * GPU's cell holds the other end, from a CLIENT message that names the
+ * compositor's cell. A compositor that does not draw with the GPU drops
+ * both. */
+#define SYS_BOOT_GPU_CELL 17
 /* The flags of a boot message, by kind. */
 #define SYS_BOOT_DISPLAY_STAY \
     1 /* DISPLAY: stay when the last client is gone, a gateway loads more */
+#define SYS_BOOT_DISPLAY_GPU  2 /* DISPLAY: a GPU_CELL message comes before the first CLIENT */
 #define SYS_BOOT_EXITED_FAULT 1 /* EXITED: the cell faulted; its code is SYS_EXIT_FAULTED */
 #define SYS_BOOT_INPUT_WRITE  1 /* INPUT: the capability has WRITE, not READ */
 #define SYS_BOOT_WORDS_ROOT   1 /* WORDS: a boot from the boot space; cell is the slot */
@@ -1083,14 +1095,19 @@ struct sys_boot_message {
      * Display's, the Input's, a Memory object's, and for CLIENT two, the
      * compositor's end of the Channel with SEND and the same end with
      * RECV, which a program in the language holds as a wchan and an
-     * rchan. The System, a space and a Channel with both rights have no
-     * slot, since no program in the language receives one yet: they go
-     * beside the payload with no tag set. */
-    struct sys_cap_slot display; /* DISPLAY */
-    struct sys_cap_slot input;   /* INPUT */
-    struct sys_cap_slot memory;  /* TREE, GPU_RING, IMAGE */
-    struct sys_cap_slot send;    /* CLIENT */
-    struct sys_cap_slot recv;    /* CLIENT */
+     * rchan; GPU_CELL's two likewise, in slots of their own, since a
+     * slot's handle has one type in the language and the notes of
+     * cell/gpu.h are not a client's messages. The System, a space and a
+     * Channel with both rights have no slot, since no program in the
+     * language receives one yet: they go beside the payload with no tag
+     * set. */
+    struct sys_cap_slot display;  /* DISPLAY */
+    struct sys_cap_slot input;    /* INPUT */
+    struct sys_cap_slot memory;   /* TREE, GPU_RING, IMAGE */
+    struct sys_cap_slot send;     /* CLIENT */
+    struct sys_cap_slot recv;     /* CLIENT */
+    struct sys_cap_slot gpu_send; /* GPU_CELL */
+    struct sys_cap_slot gpu_recv; /* GPU_CELL */
 };
 
 /* The slots of the n capabilities that go with a boot message tagged, by
@@ -1106,12 +1123,17 @@ static inline int sys_boot_slots(struct sys_boot_message* m, uint32_t n) {
     if (n == 0) {
         return 0;
     }
-    if (m->kind == SYS_BOOT_CLIENT) {
+    if (m->kind == SYS_BOOT_CLIENT || m->kind == SYS_BOOT_GPU_CELL) {
         if (n != 2) {
             return -1;
         }
-        m->send.tag = 1;
-        m->recv.tag = 1;
+        if (m->kind == SYS_BOOT_CLIENT) {
+            m->send.tag = 1;
+            m->recv.tag = 1;
+        } else {
+            m->gpu_send.tag = 1;
+            m->gpu_recv.tag = 1;
+        }
         return 2;
     }
     if (slot == NULL) {
@@ -1284,12 +1306,12 @@ _Static_assert(sizeof(struct sys_boot_info) == 112, "boot info is 112 bytes");
 _Static_assert(offsetof(struct sys_event, payload) == 96, "the event's header is 96 bytes");
 _Static_assert(sizeof(struct sys_cap_slot) == 16, "a tag, its padding and a handle's word");
 _Static_assert(
-    sizeof(struct sys_boot_message) == 256 + 5 * sizeof(struct sys_cap_slot),
-    "a boot message is 256 bytes and five slots");
+    sizeof(struct sys_boot_message) == 256 + 7 * sizeof(struct sys_cap_slot),
+    "a boot message is 256 bytes and seven slots");
 _Static_assert(
     offsetof(struct sys_boot_message, display) == 256
-        && offsetof(struct sys_boot_message, recv) == 256 + 4 * sizeof(struct sys_cap_slot),
-    "the slots where the language lays out five opt handles after the 256 bytes");
+        && offsetof(struct sys_boot_message, gpu_recv) == 256 + 6 * sizeof(struct sys_cap_slot),
+    "the slots where the language lays out seven opt handles after the 256 bytes");
 _Static_assert(sizeof(struct sys_boot_slot) == 1280, "a slot's header and line are 1,280 bytes");
 _Static_assert(offsetof(struct sys_boot_slot, root) == 40, "the root's hash at 40");
 _Static_assert(offsetof(struct sys_boot_slot, line) == 256, "the line at 256");
