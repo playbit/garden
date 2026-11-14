@@ -519,9 +519,14 @@ The design and the numbers are in docs/m7.md section 2.
   frames were drawn and how many were asked for with no drawable
   there, and how long the frames took from Dawn's present to the
   glass, by the drawables' presented times, of the drawables that have
-  reported by then: the last two or three of a run have not. When
-  none of those that reported was shown, it says that none was and how
-  many were presented.
+  reported by then: the last two or three of a run have not. A
+  drawable with no presented time is counted apart, as one with no
+  time, which does not say that it was not shown. Core Animation gives
+  none with no glass, to a frame presented while the display sleeps
+  or dropped at a configure, and on the MacBook's display to every
+  frame after a pause of 1.5 s or more, which captures of the window
+  saw on the screen, and to one frame near the start of a run of
+  frames after a pause of a third of a second (docs/m7.md 6).
 
 ## 9) The time port
 

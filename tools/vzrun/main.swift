@@ -604,12 +604,13 @@ final class SurfaceView: NSView {
     // more slowly than this is said each time, ten times a second at most.
     static let settle = 0.1
     // The way to the glass of the frames of the stream that has the
-    // surface, said when it ends: how many were shown and how long after
-    // Dawn presented them. Written by Dawn's present, on the ring's
-    // thread, and by the drawables' presented handlers, on any.
+    // surface, said when it ends: how many Core Animation gave a time on
+    // the glass and how long after Dawn presented them, and how many it
+    // gave none (glass). Written by Dawn's present, on the ring's thread,
+    // and by the drawables' presented handlers, on any.
     let glassLock = NSLock()
     var presentedAt: [UnsafeMutableRawPointer: Double] = [:]
-    var shown = 0, unshown = 0
+    var timed = 0, untimed = 0
     var toGlass = 0.0, toGlassLeast = Double.infinity, toGlassMost = 0.0
 
     init(frame: NSRect, layer: CAMetalLayer) {
@@ -742,18 +743,18 @@ final class SurfaceView: NSView {
         }
         (superview as? ContentView)?.place() // the events' view is over what is shown
         glassLock.lock()
-        if !by && shown + unshown != 0 {
-            // Said when a drawable of the stream's has reported, shown or
-            // not: the times only when one was shown.
-            let times = shown == 0 ? "" : String(
+        if !by && timed + untimed != 0 {
+            // Said when a drawable of the stream's has reported, with a
+            // time or without: the times only when one had a time.
+            let times = timed == 0 ? "" : String(
                 format: ", %.1f ms after Dawn presented them (%.1f to %.1f)",
-                toGlass / Double(shown) * 1000, toGlassLeast * 1000, toGlassMost * 1000)
+                toGlass / Double(timed) * 1000, toGlassLeast * 1000, toGlassMost * 1000)
             FileHandle.standardError.write(
-                "vzrun: surface: \(shown) frames on the glass\(times); \(unshown) presented and not shown\n"
+                "vzrun: surface: \(timed) frames on the glass at a time\(times); \(untimed) with no time\n"
                     .data(using: .utf8)!)
         }
         presentedAt.removeAll()
-        shown = 0; unshown = 0
+        timed = 0; untimed = 0
         toGlass = 0; toGlassLeast = .infinity; toGlassMost = 0
         glassLock.unlock()
     }
@@ -812,16 +813,22 @@ final class SurfaceView: NSView {
         presentedAt[drawable] = CACurrentMediaTime()
         glassLock.unlock()
     }
-    // A drawable's end: on the glass at a time, or released without having
-    // been shown, a time of 0.
+    // A drawable's end, with the time Core Animation says it reached the
+    // glass, or 0, which says nothing of whether it was shown: Core
+    // Animation gives no time with no glass, to a frame presented while
+    // the display sleeps or dropped at a configure, and on the MacBook's
+    // display under macOS 27 to every frame after a pause of 1.5 s or
+    // more, which captures of the window saw on the screen, and to one
+    // frame near the start of a run of frames after a pause of a third of
+    // a second (docs/measurements/m7-glass-count.md).
     func glass(_ d: any MTLDrawable) {
         let key = Unmanaged<AnyObject>.passUnretained(d as AnyObject).toOpaque()
         glassLock.lock()
         if let at = presentedAt.removeValue(forKey: key) {
             if d.presentedTime == 0 {
-                unshown += 1
+                untimed += 1
             } else {
-                shown += 1
+                timed += 1
                 toGlass += d.presentedTime - at
                 toGlassLeast = min(toGlassLeast, d.presentedTime - at)
                 toGlassMost = max(toGlassMost, d.presentedTime - at)
