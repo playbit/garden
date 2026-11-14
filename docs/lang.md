@@ -758,6 +758,7 @@ let x = e;              binding, not written through its name (section "Binding 
 var x = e;              mutable binding
 x = e;  x.f = e;        assignment through a place or a reference
 f a b;  f (g a) b;      application by juxtaposition, tighter than operators
+f a, b;                 refused where nothing takes two values (E013): the comma ends the call
 clock ()                a zero-argument call; a bare name is never a call
 xs[i]  s.w  0..n  xs[i..n]   index, field, range, slice
 Item { 1, 0 }           construction, positional: every field; Item { id = 1, w = 0 } named
@@ -1292,7 +1293,9 @@ flowchart TB
   - **`commit a b;`** writes back the roots it names and makes them
     durable: a statement, and a builtin as `push` is, of one or more
     roots each by its name and whole (`E019`), since an entry is a
-    root's whole value. Built (A8a): one write transaction of the
+    root's whole value; `commit a, b;` is `E013`, `commit a, b: the
+    comma ends the call; write commit a b`, where it would commit `a`
+    alone. Built (A8a): one write transaction of the
     table, every root named put at the transaction's clock, then
     `COMMIT` of the store's space alone with `SYNC`, so that the
     statement ends with them on the drive, and a store with no room
@@ -2234,7 +2237,8 @@ string longer than its `bound`
 in a constant of a record: `field name holds at most 8 bytes, got 12`),
 `E011 Generic` (among them a `prog` of a template, or of a program whose
 boot type names a type variable), `E012
-NonExhaustive`, `E013 Discarded`, `E014 Immutable`, `E015 Escape`, `E016
+NonExhaustive`, `E013 Discarded` (among them values after a comma where
+nothing takes two, `commit a, b`), `E014 Immutable`, `E015 Escape`, `E016
 ReturnFrom`, `E017 Recursion` (a cycle of calls, and a constant defined
 through itself: `A -> B -> A`), `E019 Place`, `E020 Flow`; the memory
 model's `E021 RootEscapes` (a reference returned, bound or stored past

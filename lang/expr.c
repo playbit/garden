@@ -1091,19 +1091,117 @@ static uint32_t check_unary(struct checker* ck, uint32_t n, uint32_t expected) {
 
 /* ---- the walk ------------------------------------------------------------ */
 
+/* Whether n is one token as written: a name of one word, or a literal. */
+static int one_token(const struct checker* ck, uint32_t n) {
+    const struct node* e = at(ck, n);
+    switch (e->kind) {
+        case N_NAME: return e->a == 0 && !ck->u->toks[e->tok].full;
+        case N_INT:
+        case N_DEC:
+        case N_STR:
+        case N_BOOL: return 1;
+        default:     return 0;
+    }
+}
+
+#define COMMA_TEXT_MAX 128u
+
+/* Appends sep and n's token to buf, NUL-terminated; 0 when they do not fit. */
+static int comma_put(
+    const struct checker* ck, char* buf, uint32_t* len, const char* sep, uint32_t n) {
+    const struct tok* t = &ck->u->toks[at(ck, n)->tok];
+    uint32_t          s = (uint32_t)strlen(sep);
+    if (*len + s + t->len + 1 > COMMA_TEXT_MAX) {
+        return 0;
+    }
+    memcpy(buf + *len, sep, s);
+    memcpy(buf + *len + s, ck->u->src + t->off, t->len);
+    *len += s + t->len;
+    buf[*len] = 0;
+    return 1;
+}
+
+/* Values "a, b" where a statement is and nothing takes them, which only a
+ * fn's two results may be (lang/parse.c parse_values). Decision: refused
+ * (E013), since a comma there reads as one between arguments and is none:
+ * "commit a, b" is "commit a" and b thrown away, which lost every root
+ * after the first. Where the first value is a call of commit or print,
+ * which take any number of arguments, and the call's words and the values
+ * after the comma are a token each, the line gives the call the words
+ * spell without the commas, which is then held to the builtin's own
+ * rules as any call is: "commit a x" with x no root is E019, and a print
+ * of more arguments than it takes E009. Elsewhere it gives the rule,
+ * since one argument more may be no fix ("drop tx, rx") and a value of
+ * more than a token may need parentheses as an argument ("n + 1"). */
+static void comma_refused(struct checker* ck, uint32_t n) {
+    char     said[COMMA_TEXT_MAX];
+    char     meant[COMMA_TEXT_MAX];
+    uint32_t said_len = 0;
+    uint32_t meant_len = 0;
+    uint32_t first = at(ck, n)->a;
+    uint32_t s = at(ck, first)->kind == N_CALL ? builtin_of(ck, first) : 0;
+    int      fits = s != 0 && (sys_at(s)->special == SB_COMMIT || sys_at(s)->special == SB_PRINT)
+                 && at(ck, first)->b != 0 && comma_put(ck, said, &said_len, "", at(ck, first)->a)
+                 && comma_put(ck, meant, &meant_len, "", at(ck, first)->a);
+    for (uint32_t a = fits ? at(ck, first)->b : 0; a != 0 && fits; a = at(ck, a)->next) {
+        fits = one_token(ck, a) && comma_put(ck, said, &said_len, " ", a)
+            && comma_put(ck, meant, &meant_len, " ", a);
+    }
+    for (uint32_t a = fits ? at(ck, first)->next : 0; a != 0 && fits; a = at(ck, a)->next) {
+        fits = one_token(ck, a) && comma_put(ck, said, &said_len, ", ", a)
+            && comma_put(ck, meant, &meant_len, " ", a);
+    }
+    if (fits) {
+        check_error(ck, 13, "Discarded", "%s: the comma ends the call; write %s", said, meant);
+    } else {
+        check_error(
+            ck,
+            13,
+            "Discarded",
+            "the values after a comma: a call's arguments are separated by spaces, "
+            "statements by \";\"");
+    }
+}
+
 static uint32_t check_multi(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags) {
     uint32_t items[FN_PARAMS_MAX];
     uint32_t count = 0;
     uint32_t l = ck->types[expected].kind == TY_TUPLE ? ck->types[expected].a : 0;
+    if (flags & X_STMT) {
+        comma_refused(ck, n);
+    }
     for (uint32_t a = at(ck, n)->a; a != 0; a = at(ck, a)->next) {
         if (count == FN_PARAMS_MAX) {
             check_error(ck, 4, "Limit", "more than %u values", FN_PARAMS_MAX);
             return TY_ERR;
         }
         uint32_t want = l != 0 ? ck->types[l].a : 0;
-        items[count++] = check_expr(ck, a, want, flags & X_STMT, NULL);
+        /* the first value is the statement's, a call of commit or print
+         * among them; the others' discard is the line above */
+        items[count] = check_expr(ck, a, want, count == 0 ? flags & X_STMT : 0, NULL);
+        count++;
         if (l != 0) {
             l = ck->types[l].b;
+        }
+    }
+    /* Values that are taken hold a value each, as a let's binding does:
+     * in "let p, q = if c then { note a, b; } ...", note a is a call of
+     * no value, written for note a b, and the C of such a pair has a
+     * member of type void; a value that never arrives, a block that
+     * panics, has no C value to assign either. The line gives the rule of
+     * the comma where the value is a call, which is where it misleads. */
+    uint32_t a = at(ck, n)->a;
+    for (uint32_t i = 0; i < count && !(flags & X_STMT); i++, a = at(ck, a)->next) {
+        if (items[i] == TY_UNIT || items[i] == TY_NEVER) {
+            check_error(
+                ck,
+                8,
+                "Type",
+                "value %u of %u has no value%s",
+                i + 1,
+                count,
+                at(ck, a)->kind == N_CALL ? ": a call's arguments are separated by spaces" : "");
+            return TY_ERR;
         }
     }
     return type_new(ck, TY_TUPLE, type_list(ck, items, count), 0);
