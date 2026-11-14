@@ -5,8 +5,8 @@
  * is printed. It presents once per frame for four seconds of the
  * display's period, 240 frames at 60 Hz, 480 at 120, then exits saying
  * what the field holds.
- *   ./run.sh compositor=0 input=tests/typer.input frames=250 _build/apps/compositor.bin
- * _build/tests/typer.bin */
+ *   ./run.sh compositor=0 gpu=2 input=tests/typer.input frames=250 _build/apps/compositor.g.bin
+ * _build/tests/typer.bin _build/apps/gpu.bin */
 #include "cell/cell.h"
 
 #define SAY(s)  cell_write(s, sizeof s - 1)

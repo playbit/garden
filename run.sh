@@ -9,8 +9,9 @@ if [ $# -eq 0 ]; then
 fi
 
 # name=value words are sv's options (fork=<cell>, docs/m2.md 5) and go
-# before the --, except display=, which is vzrun's: a virtio-gpu device of
-# that size shown in a window (docs/m4.md 2), and agent=1, also vzrun's: the
+# before the --, except display=, which is vzrun's: a window of that size
+# in points, which shows what a cell draws on its WebGPU surface and so
+# needs gpu=<cell> (docs/vzrun.md 2), and agent=1, also vzrun's: the
 # agent port on the socket _build/garden.sock (docs/m6.md 2); peer=<cell> is
 # both: sv's, naming the cell that holds the peer Channel, and vzrun's peer
 # port on the socket _build/garden.peer.sock (docs/kvts.md 5), as is
@@ -25,7 +26,7 @@ fi
 # stops the guest's clocks as the Mac's sleep does (docs/time.md 7); and
 # fullscreen=1, vzrun's: the window fullscreen before the VM starts, and
 # background=1, vzrun's: the window shown behind the application that has
-# the keyboard (docs/vzrun.md 3). Everything else
+# the keyboard (docs/vzrun.md 2). Everything else
 # is an image to run as a cell. A line with a role word (compositor=,
 # gateway=, peer=, replicator=, gpu=, source=) gets init last, _build/apps/init.bin, and
 # first=<its index>: init holds every root capability and wires the roles

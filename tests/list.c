@@ -4,8 +4,8 @@
  * prints each SCROLLED. After the 22nd it puts the group at -400 itself,
  * which moves the list where the put says, and after three more it
  * exits.
- *   ./run.sh compositor=0 input=tests/list.input frames=60 _build/apps/compositor.bin
- * _build/tests/list.bin */
+ *   ./run.sh compositor=0 gpu=2 input=tests/list.input frames=60 _build/apps/compositor.g.bin
+ * _build/tests/list.bin _build/apps/gpu.bin */
 #include "cell/cell.h"
 
 #define SAY(s)  cell_write(s, sizeof s - 1)

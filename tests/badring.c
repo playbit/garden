@@ -4,8 +4,8 @@
  * the library, since the library never shows its ring. One rect, a
  * present and its frame first, so that the drop is of a client that was
  * fine; then the magic overwritten and a present. Run beside tests/rects:
- *   ./run.sh compositor=0 frames=3 _build/apps/compositor.bin _build/tests/rects.bin
- * _build/tests/badring.bin */
+ *   ./run.sh compositor=0 gpu=3 frames=3 _build/apps/compositor.g.bin _build/tests/rects.bin
+ * _build/tests/badring.bin _build/apps/gpu.bin */
 #include "cell/cell.h"
 
 #define SAY(s) cell_write(s, sizeof s - 1)

@@ -388,7 +388,7 @@ struct BootResult {
 // the name=value options, sv's but for the two vzrun's that boot sends to
 // vzrun, and the window: in the foreground by default,
 // shown without the keyboard with background, none with offscreen, where
-// sv runs the memory display as the headless tests do.
+// the compositor's frames go to sv's Display, in memory, as in the tests.
 struct BootSpec {
     var images: [String] = [] // paths, relative to the repository or absolute inside it; none boots the boot space
     var options: [String] = [] // sv's name=value words, and vzrun's wgpu=null and pause=<seconds>
@@ -913,7 +913,8 @@ func stage(_ c: Connection, sv: String, initImage: String, roles: [(key: String,
     case INIT_E_NOIMAGE: throw Failure("the image cache lacks an image the root names: push it first")
     case INIT_E_TOOBIG: throw Failure("an image is larger than its region of a slot: 1,044,480 bytes for the sv, 1 MiB for init")
     case KV_E_CORRUPT: throw Failure("the image cache's entry for an image the root names is not that image, and was deleted: push it again")
-    case SYS_E_INVALID: throw Failure("the stage was refused (-1): a bad line, or no gateway")
+    case SYS_E_INVALID:
+        throw Failure("the stage was refused (-1): a bad line, no gateway, or a compositor without gpu=<x>, which it draws with")
     case ..<0: throw Failure("the stage was refused: \(result)")
     default: break
     }

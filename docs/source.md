@@ -914,7 +914,7 @@ sequenceDiagram
 - **Trying a change** uses what exists. The root is staged, which
   writes the trial slot; an instance booted `incognito=1` with
   `system=<hash>` then runs it on a clone of the store image and throws
-  the clone away (docs/vzrun.md 3); `garden try <hash>` is the two
+  the clone away (docs/vzrun.md 2); `garden try <hash>` is the two
   together. The real instance activates a root that was tried.
 
 ## 10) Building
@@ -1019,9 +1019,9 @@ flowchart LR
   `tests.clicker`, which names `endpoint scene.Msg`, is the image it was
   with `endpoint arr byte`, byte for byte. It keeps its own copy of the
   protocol's constants and records, which move into `scene` with a
-  second client in the language; once the compositor is in the
-  language, `scene.Msg` can become an enum of the messages, which
-  changes `cell/scene.h` and every C client.
+  second client in the language; with the compositor in the
+  language, as it is, `scene.Msg` can become an enum of the messages,
+  which changes `cell/scene.h` and every C client.
 - **An app is a constant** of the type `App`, a record in the root
   namespace, that names a program:
 
@@ -1269,8 +1269,8 @@ Open:
 - What an app's icon is: pixels in the record, which every scan of the
   index then reads, or the hash of a constant that holds them, which
   the language cannot yet write.
-- Whether `sv`'s display device reopens cleanly after it executes
-  itself. The console ports and the memory display do
+- Whether a run with a window restarts cleanly after `sv` executes
+  itself. The console ports and the Display, which is in memory, reopen
   (docs/measurements/s3-boot-space.md); `display=1` is not tried.
 
 ## 13) Decisions

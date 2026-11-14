@@ -440,7 +440,7 @@ flowchart LR
   fills more than its ring between two frames sees `SYS_E_FULL` from
   `cell_node_put` and presents and waits, which is what the protocol says
   a full ring is. cell/scene.c keeps the tail from the last frame;
-  `tests.clicker` reads it from its `Frame` record; `apps/compositor.c`
+  `tests.clicker` reads it from its `Frame` record; the compositor
   maps the ring READ and writes its `tail` into the frame message;
   `tests/badring` sends a READ clone and corrupts its own header (decision
   7).
@@ -724,7 +724,7 @@ docs/measurements/lang-b2-mailbox.md:
 | ping and pong, standing | the 1,000 round trips, both cells standing on the boot Channel |
 | ping and pong, counted | the same with `cell_msg_recv(ep, 1)` pushed before each `cell_wait` in both: the pull costs no exit, which the exit counts show |
 | hello | sync and batched, three boots, against the before numbers: `deliver`'s scan at every doorbell is the path |
-| the clicker | `./run.sh compositor=0 input=tests/clicker.input frames=250 _build/apps/compositor.bin _build/tests/clicker.g.bin`, the transcript word for word and frame 200's hash against the C clicker on the same image |
+| the clicker | `./run.sh compositor=0 gpu=2 input=tests/clicker.input frames=250 _build/apps/compositor.g.bin _build/tests/clicker.g.bin _build/apps/gpu.bin`, the transcript word for word and frame 200's hash against the C clicker on the same image |
 | `tests/spawn` | the time from `SPAWN` to the spawned cell's first line, for the record |
 
 ## 11) Acceptance
@@ -788,7 +788,7 @@ The steps it was built in.
    the image objects, `SPAWN`, the Cell object and its drop.
 4. **`cell/hcall.c`, `cell/cell.h`, `cell/scene.c`, `cell/scene.h`** and
    every app for the signatures and `caps[0]`; the ring's tail into the
-   frame message; `apps/compositor.c` on a READ ring.
+   frame message; the compositor on a READ ring.
 5. **`lang/crt.c`, `lang/cmsg.c`, `tests.clicker`:** the layout, the
    clone in `sendraw`, the tail from the frame; the clicker against the
    C clicker.

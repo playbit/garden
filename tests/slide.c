@@ -7,8 +7,10 @@
  * motion and presents, so that the frame's hash can be held against the
  * motion's last. With frames=<n> the dumps make every present late, so
  * the times are checked in a run without them:
- *   ./run.sh compositor=0 _build/apps/compositor.bin _build/tests/slide.bin
- *   ./run.sh compositor=0 frames=125 _build/apps/compositor.bin _build/tests/slide.bin */
+ *   ./run.sh compositor=0 gpu=2 _build/apps/compositor.g.bin _build/tests/slide.bin
+ * _build/apps/gpu.bin
+ *   ./run.sh compositor=0 gpu=2 frames=125 _build/apps/compositor.g.bin _build/tests/slide.bin
+ * _build/apps/gpu.bin */
 #include "cell/cell.h"
 
 #define SAY(s)   cell_write(s, sizeof s - 1)

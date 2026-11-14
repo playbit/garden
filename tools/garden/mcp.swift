@@ -135,8 +135,10 @@ let tools: [Tool] = [
     Tool(name: "garden_boot",
          description: "Boot an instance of Garden through vzrun and wait for its gateway's first pong. images are the cells, "
              + "by index from 0, as paths relative to the repository (_build/apps/<name>.bin or _build/tests/<name>.bin, built by make); gateway is "
-             + "the index of the cell that serves this port, compositor the index of the one that holds the Display. The "
-             + "desktop: images [\"_build/apps/compositor.bin\",\"_build/apps/gateway.bin\"], compositor 0, gateway 1; garden "
+             + "the index of the cell that serves this port, compositor the index of the one that holds the Display, gpu the "
+             + "index of the GPU's cell, with which the compositor draws. The desktop: images "
+             + "[\"_build/apps/compositor.g.bin\",\"_build/apps/gateway.bin\",\"_build/apps/gpu.bin\"], compositor 0, gateway 1, "
+             + "gpu 2; garden "
              + "adds init, _build/apps/init.bin, as the last cell, which holds every root capability and wires the roles. The VM "
              + "is shown in a window on the Mac, in the foreground, for the person watching: background true leaves the "
              + "keyboard where it is, offscreen true runs without a window, for a run nobody watches. The result has the pid, "
@@ -144,14 +146,15 @@ let tools: [Tool] = [
              + "then the instance runs on a copy-on-write clone of the image that is thrown away with it, nothing it commits "
              + "reaches the image, and instances can run side by side; pair it with offscreen for a test. With no images "
              + "the instance boots the root that its boot space holds as current (garden_stage, garden_activate), or the one "
-             + "system names; without gateway and compositor, which then come from the root.",
+             + "system names; without gateway, compositor and gpu, which then come from the root.",
          properties: ["images": strings("the images, in cell order; none boots the boot space"),
                       "system": prop("string", "with no images: the root to boot, 64 hexadecimal digits, from whichever slot holds it"),
                       "gateway": prop("integer", "the cell that serves this port"),
                       "compositor": prop("integer", "the cell that holds the Display"),
+                      "gpu": prop("integer", "the GPU's cell, _build/apps/gpu.bin, which a line with a compositor needs"),
                       "frames": prop("integer", "write the first n presented frames to _build/frames/<n>.png"),
                       "input": prop("string", "an input script, replayed from sv's start at its times"),
-                      "offscreen": prop("boolean", "no window: sv's memory display; false by default"),
+                      "offscreen": prop("boolean", "no window: the compositor's frames go to sv's Display, in memory; false by default"),
                       "background": prop("boolean", "the window without the keyboard: vzrun is not activated; false by default"),
                       "incognito": prop("boolean", "the store on a clone of _build/store.img that the run throws away; false by default")],
          required: [], readOnly: false),
@@ -247,8 +250,9 @@ let tools: [Tool] = [
     Tool(name: "garden_stage",
          description: "Stage a root in the instance's boot space, its trial slot: the sv it requires, the init that wires it, and "
              + "the compositor, the gateway (required), the replicator, the source cell and the GPU cell it starts, each a hash in "
-             + "the image cache or an image path, pushed first; with a GPU cell, _build/apps/gpu.bin, the compositor "
-             + "_build/apps/compositor.g.bin draws with the GPU. The result is the root's hash; the staged root runs only once "
+             + "the image cache or an image path, pushed first; the compositor, _build/apps/compositor.g.bin, draws with the "
+             + "GPU cell, _build/apps/gpu.bin, so a root with a compositor names both and one without the GPU cell is "
+             + "refused. The result is the root's hash; the staged root runs only once "
              + "garden_try or garden_activate boots it.",
          properties: ["sv": prop("string", "the sv: _build/sv, or a hash"), "init": prop("string", "init: _build/apps/init.bin, or a hash"),
                       "compositor": prop("string", "the compositor's image or hash"), "gateway": prop("string", "the gateway's image or hash"),
@@ -637,7 +641,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let gateway = try a.int("gateway")
         if !images.isEmpty && gateway == nil { throw RPCError(-32602, "gateway: the cell that serves this port") }
         if let root = try a.string("system") { spec.options.append("system=" + root) }
-        for key in ["gateway", "compositor", "frames"] {
+        for key in ["gateway", "compositor", "gpu", "frames"] {
             guard let n = try a.int(key) else { continue }
             if n < 0 { throw RPCError(-32602, "\(key) is not negative") }
             spec.options.append("\(key)=\(n)")
@@ -914,8 +918,8 @@ func readResource(_ params: [String: Any]) throws -> [String: Any] {
 // ---- The server --------------------------------------------------------------
 
 let instructions = "Garden is an operating system in which every app is a hardware virtual machine, a cell. An instance is a Garden "
-    + "VM on this Mac, booted through vzrun by garden_boot: the desktop is images [\"_build/apps/compositor.bin\","
-    + "\"_build/apps/gateway.bin\"] with compositor 0 and gateway 1, in a window the person sees unless they ask for "
+    + "VM on this Mac, booted through vzrun by garden_boot: the desktop is images [\"_build/apps/compositor.g.bin\","
+    + "\"_build/apps/gateway.bin\",\"_build/apps/gpu.bin\"] with compositor 0, gateway 1 and gpu 2, in a window the person sees unless they ask for "
     + "offscreen or background. garden_apps lists the apps that exist, what each is and whether its image is built; one "
     + "that calls itself a client of the compositor has a GUI. A new app is written in the app language, never in C: a "
     + "namespace of the source tree in one file, src/apps/<name>.g, which holds every definition of apps.<name> in the "

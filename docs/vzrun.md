@@ -1,117 +1,50 @@
-# vzrun's own devices: the display and input through custom virtio
+# vzrun: the runner, its window and its ports
 
-Status: built; acceptance 1, 3 and 4 of section 4 are met, 2 waits for a
-hand on the window and 5 for a 60 Hz screen. Sections 7 and 8 are M7's,
-which is being built (docs/m7.md). The problem it solves is docs/m4.md
-decision 17: the window of a Linux guest under Virtualization.framework
-shows 30 frames a second whatever the guest does, on a screen that does
-120. The way past it is the framework's `VZCustomVirtioDevice` of macOS
-27: `vzrun` implements the virtio-gpu device the guest already drives,
-and shows the frames itself on a Metal layer at the screen's rate. Since
-the framework's view is then gone, `vzrun` carries the input too, over a
-port of the console device the guest already has, which is lighter than
-the USB stack of docs/m5.md and the same records to `sv`.
+Status: built; acceptance 2 and 3 of section 3 are met, 1 waits for a
+hand on the window. Sections 6 and 7 are M7's, which is being built
+(docs/m7.md). `vzrun` boots the Garden image under
+Virtualization.framework (docs/m1.md 1.3) and is the Mac's half of what
+the guest has beyond the framework's own devices: a window that shows
+what a cell draws on its WebGPU surface, the Mac's keyboard and pointer
+over a port of the console device, the GPU port and the ring behind it,
+which Dawn serves, and the time port. The guest has no display device:
+`sv`'s Display is in memory (docs/m4.md 2), and what a window shows
+goes from a cell to Dawn over the ring and never through the guest's
+kernel.
 
 ## Goal
 
-The guest's frames reach the Mac's screen at the screen's rate, 120 on
-a ProMotion display, 60 elsewhere, and the keyboard and pointer reach
-the guest as before. Nothing in `sv` or a cell changes: the kernel's
-virtio-gpu driver talks to a device that answers the same commands, and
-`sv` reads the same records from a console port instead of USB devices.
-`vzrun` grows from a runner into the Mac's half of two devices, in the
-same Swift file, with no new dependency.
+A cell's frames reach the Mac's screen at the screen's rate, 120 on a
+ProMotion display, 60 elsewhere, drawn on a WebGPU surface that is the
+window's Metal layer, and the keyboard and pointer reach the guest as
+records on a console port. No graphics, keyboard or pointing device of
+the framework's is attached, and the kernel has no driver for a display
+or for USB.
 
 ## Scope
 
 - **Mac only, macOS 27 and later.** `vzrun` refuses with a message on
-  an older macOS, where the custom device API does not exist; the
-  framework's own graphics device and view are not kept as a fallback,
-  since nothing is released and the development machine runs 27.
-- **virtio-gpu, 2D only**: the commands the kernel's driver sends for
-  dumb buffers. No virgl, no blobs, no capsets. One scanout, one mode,
-  with an EDID that names the window's refresh rate, so that the
-  driver's vblank timer runs at the screen's rate.
+  an older macOS, where the framework's custom device API does not
+  exist, with which the ring's device is made (section 6); nothing is
+  kept for an older one, since nothing is released and the development
+  machine runs 27.
+- **The window's picture is a WebGPU surface**: a `CAMetalLayer` that
+  Dawn owns, on which the stream of the GPU ring that has the surface
+  draws (sections 2 and 7; docs/m7.md 6). `vzrun` draws nothing on it,
+  and the window is black while no stream has it.
 - **Input over a console port**: the Mac's events as evdev-shaped
   records on a port of a virtio console device, the same records
   docs/m5.md 2 made from USB; the Mac's key codes map to the kernel's
-  `KEY_*` in a table in `vzrun`. Section 2 says why not virtio-input.
-- **The window** is `vzrun`'s: an `NSWindow` with a view that owns a
-  `CAMetalLayer` and presents on a `CAMetalDisplayLink`, and one over it
-  that takes the events.
-- **Out:** several scanouts, resizing the guest's display with the
-  window, a hardware cursor plane (the compositor draws its cursor), the
-  clipboard, audio, the Pi (whose display and USB are real), the
-  framework's save and restore of the VM.
+  `KEY_*` in a table in `vzrun`. Section 1 says why not virtio-input.
+- **The window** is `vzrun`'s: an `NSWindow` with a view whose layer is
+  the surface's `CAMetalLayer`, and one over it that takes the events.
+- **Out:** several displays, resizing `sv`'s Display with the window
+  (the surface follows the window, section 2), a hardware cursor plane
+  (the compositor draws its cursor), the clipboard, audio, the Pi
+  (whose display and USB are real), the framework's save and restore of
+  the VM.
 
-## 1) The display device
-
-```mermaid
-sequenceDiagram
-  participant K as kernel: virtio_gpu
-  participant D as vzrun: the device, on its queue
-  participant V as vzrun: the view, on the main thread
-  K->>D: GET_DISPLAY_INFO
-  D-->>K: 1280 x 800, enabled
-  K->>D: GET_EDID
-  D-->>K: an EDID with one detailed timing at the screen's rate
-  K->>D: RESOURCE_CREATE_2D, RESOURCE_ATTACH_BACKING (the dumb buffer's pages)
-  K->>D: SET_SCANOUT
-  loop every frame
-    K->>D: TRANSFER_TO_HOST_2D (the damage), RESOURCE_FLUSH, fenced
-    D->>D: copy the pages into the resource's pixels, respond at once
-    D->>V: the flush copied into a frame slot
-    V->>V: at the display link's next tick: blit the slot into the drawable, present
-  end
-```
-
-- **What the driver expects.** The virtio-gpu driver of Linux 7.3 with
-  dumb buffers: `GET_DISPLAY_INFO` for the scanout's rectangle,
-  `GET_EDID` when the device offers `VIRTIO_GPU_F_EDID`,
-  `RESOURCE_CREATE_2D` with a format of `B8G8R8X8` and the mode's size,
-  `RESOURCE_ATTACH_BACKING` with the buffer's pages as guest physical
-  entries, `SET_SCANOUT` once per flip to a new resource,
-  `TRANSFER_TO_HOST_2D` of the damaged rectangle and `RESOURCE_FLUSH`
-  of it, the flush fenced; `RESOURCE_UNREF` and `RESOURCE_DETACH_BACKING`
-  when a buffer goes; `UPDATE_CURSOR` and `MOVE_CURSOR` on the cursor
-  queue, which the device takes and ignores. Every command gets a
-  response with its fence when it asked for one; an unknown command gets
-  `ERR_UNSPEC`, which the driver reports and lives with. The structs are
-  the kernel's `virtio_gpu.h`, mirrored in `vzrun` as `drm_abi.h` mirrors
-  DRM in `sv`.
-- **The device** is a `VZCustomVirtioDeviceConfiguration` with device
-  id 16, PCI class 3 and subclass 0x80, two queues, the EDID feature
-  offered, and a device-specific configuration of 20 bytes, the kernel's
-  `struct virtio_gpu_config` with one scanout and no capsets. Its delegate runs on a serial queue of its own: on
-  `DRIVER_OK` it takes the two queues; on a control-queue notification
-  it reads elements until there are none, each a command header peeked
-  for its type, the rest read once into a struct, and a response written
-  into the element's write buffers before it goes back.
-- **Resources** are a table of `VZGPU_RESOURCES_MAX` entries: id,
-  width, height, the backing entries (at most `VZGPU_BACKING_MAX`,
-  guest physical address and length each), and a host buffer of the
-  resource's pixels. A transfer copies the rectangle from the backing
-  pages, each found through `guestMemoryMappingAtPhysicalAddress`, into
-  the host buffer; a flush of the scanout resource copies the host
-  buffer into a frame slot, a Metal buffer the CPU and the GPU share.
-  Nothing else copies on the CPU.
-- **Presentation.** The view's `CAMetalDisplayLink` ticks at the
-  screen's rate on the main thread; at each tick, if a flush came since
-  the last, the view takes its slot and a command buffer blits it into
-  the tick's drawable and presents it; the slot is free again when the
-  blit is done. There are `VZGPU_FRAME_SLOTS`, four: three can be in
-  flight behind the layer's three drawables, and the fourth takes the
-  next flush; a flush before the view's tick replaces the one waiting,
-  so the view shows the newest. A tick with nothing new presents
-  nothing. The device's queue and the main thread share the slots'
-  states under one lock, held for the copy.
-- **The rate.** The EDID's one detailed timing is the display's size at
-  the screen's `maximumFramesPerSecond`, so that the driver's vblank
-  timer, and so the cell's frame events, run at 120 Hz on a ProMotion
-  screen; `vzrun` tells `sv` nothing, since `sv` reads the mode from the
-  driver. A machine whose screen does 60 gets 60.
-
-## 2) The input port
+## 1) The input port
 
 - **Not virtio-input.** The virtio-input driver asks its device
   questions by writing a selector into the configuration space and
@@ -121,6 +54,11 @@ sequenceDiagram
   the Mac's events travel on what the guest already has: a port of a
   virtio console device, which `vzrun` writes and `sv` reads as
   `/dev/vport<device>p<port>`, no driver of ours on either side.
+- **The word.** The port is there when the window is. `vzrun` puts
+  `window=1` on the kernel's line when it shows a window, as it puts
+  `time=host` (docs/time.md), and `sv` looks for the port with that word
+  and not without it (sv/main.c, `devices_open`): a run without a
+  window has a script's input or none (docs/m5.md 2).
 - **The records** are evdev's shape without its time, 8 bytes each,
   `type`, `code`, `value` as `<linux/input.h>` numbers it: `EV_ABS`
   `ABS_X` and `ABS_Y` in 0 to 32767, `EV_KEY` for `BTN_LEFT`, `_RIGHT`,
@@ -166,13 +104,18 @@ sequenceDiagram
   which only USB needs; the console device and evdev stay. The boot
   sheds what docs/measurements/m5-step-1-input-devices.md measured.
 
-## 3) The window and the runner
+## 2) The window and the runner
 
-- `vzrun display=<W>x<H>` makes the window, the view, the display link,
-  the display device and the input port, and attaches no framework
-  graphics, keyboard or pointing device; without `display=` nothing of
-  this exists and `sv` runs the memory display. The VM's configuration
-  keeps everything else.
+- `vzrun display=<W>x<H>`, the window's size in points, 1280 by 800
+  for `display=1`, makes the window, the surface's view with its layer,
+  the events' view and the input port, and attaches no framework
+  graphics, keyboard or pointing device. The window shows what a stream
+  of the GPU ring draws on its WebGPU surface and nothing else, so
+  `display=` needs `gpu=1` (section 6), and `vzrun` refuses without it:
+  `vzrun: display= needs gpu=1: a window shows what is drawn on its
+  WebGPU surface`. Without `display=` nothing of this exists. `sv`'s
+  Display is in memory either way (docs/m4.md 2), and what a window
+  shows is not on it. The VM's configuration keeps everything else.
 - `vzrun` is built as an app bundle, `_build/vzrun.app`, with
   `_build/vzrun` a link to its binary, so that `garden boot` can launch
   it through LaunchServices with `open`: since macOS 14 a process may
@@ -207,11 +150,12 @@ sequenceDiagram
   while it waits for the window to be fullscreen, leaves
   `<image>.<pid>` behind, to remove by hand. `garden boot incognito=1` and `run.sh
   incognito=1` pass it (docs/m6.md 7).
-- The window's content is a `ContentView` with two `NSView`
-  subclasses in it: `FrameView`, which owns the `CAMetalLayer` and its
-  display link, and over it `EventView`, first responder, with a
-  tracking area over itself, which draws nothing. The window is titled
-  "Garden" and placed at 40, 40.
+- The window's content is two `NSView` subclasses, each over all of
+  the window whatever its size: `SurfaceView`, whose layer is the
+  surface's `CAMetalLayer`, hidden while no stream has the surface,
+  when the window is its own black, and over it `EventView`, first
+  responder, with a tracking area over itself, which draws nothing. The
+  window is titled "Garden" and placed at 40, 40.
 - **Fullscreen.** The window can be made fullscreen
   (`.fullScreenPrimary`): by its green button, and by the one item of
   the application's menu, "Enter Full Screen", which is there so that
@@ -219,24 +163,11 @@ sequenceDiagram
   item's. Without it they are keys for the guest, as every other key
   is. The fullscreen window is the screen's size, less a MacBook's
   strip beside its camera, and leaving fullscreen gives the window its
-  size and place back. For that the window is resizable: one that
-  cannot be resized is fullscreen at its own size in the middle of a
-  black screen, its frames composited as a window's are, and one whose
-  delegate answers the screen's size instead keeps that size when
-  fullscreen is left. Resized by hand, to no less than 64 points a
-  side, the window scales the picture as fullscreen does.
-- **The guest's display is scaled and the guest is told nothing.**
-  The display and its drawables keep their size. `ContentView` keeps
-  the frames' view over the largest rectangle of the display's shape
-  that fits in the window, in its middle, and the
-  window's black shows beside it: nothing in the window as it is
-  made, the display's size in points, and fullscreen on a 14-inch
-  MacBook 2 points above and below, the window 1512 by 949 points for
-  a display of 1280 by 800. The frames' layer scales its
-  drawables to its view with Core Animation's filter, as it does in
-  a window on a screen of two pixels a point.
+  size and place back. The window is resizable, by hand to no less
+  than 64 points a side, and the surface is its size, whatever that
+  becomes, fullscreen as well.
 - **The surface is the window's size and its stream is told.** The
-  surface's view (section 8) is over all of the window, whatever its
+  surface's view (section 7) is over all of the window, whatever its
   shape, and the surface is that view's size in the pixels of the
   screen the window is on (`SurfaceView.pixels`): its size in points
   times the window's backing scale, which is also told, as the
@@ -269,17 +200,14 @@ sequenceDiagram
   when the window loses the keyboard and when the stream gives the
   surface up; and only while the window has the keyboard, so that a
   drag that goes on after the window lost it, or a right click in a
-  window that is not in front, hides nothing. Over the guest's
-  display, which has no stream, the Mac's pointer stays.
-- **The events' view is over the picture that is shown**: the surface
-  while a stream has it, and the guest's display otherwise. Its bounds
-  are that picture's, so a pointer's record names the same place of the
-  picture at any size; over the black beside the display the pointer's
-  moves are not reported, and a drag that leaves the picture stays at
-  its edge. `sv` scales the records to the Display's mode either way
-  (section 2): for a stream on a surface of another size, they are
-  that mode's pixels and not the surface's, which are the screen's
-  (docs/m7.md 6).
+  window that is not in front, hides nothing. While no stream has the
+  surface, the Mac's pointer stays.
+- **The events' view is over all of the window**, as the surface's
+  is, so a pointer's record names the same place of the picture at any
+  size, and a drag that leaves the window stays at its edge. `sv`
+  scales the records to the Display's mode, 1280 by 800 (section 1):
+  for a stream on a surface of another size, they are that mode's
+  pixels and not the surface's, which are the screen's (docs/m7.md 6).
 - `fullscreen=1`, which `run.sh` passes, asks for fullscreen when the
   application's run loop first turns and starts the VM when the window
   is fullscreen, so that all of a run is shown so. Not before the run
@@ -294,29 +222,19 @@ sequenceDiagram
   `background=1`, and `garden boot` refuses it, having no caller for
   it. What fullscreen does to the surface's frames, one refresh to the
   glass in place of three and a tick in 50 to 600 without a frame, is
-  docs/m7.md 6; the 2D display's frames were not measured fullscreen.
-- The device queues are serial dispatch queues of their own, so that a
-  flush's copy never waits for the main thread and the main thread's
-  present never waits for a command.
+  docs/m7.md 6.
 
-## 4) Acceptance
+## 3) Acceptance
 
-1. `./run.sh compositor=0 display=1 _build/tests/framebuffer.bin`: the
-   window shows the discs, the cell's frame interval is the screen's
-   period (8,333 µs on a 120 Hz screen), and `vzrun`'s last line counts
-   as many presents as the cell's frames, at that rate.
-2. `sv`'s boot lines name the input port; moving
+1. `sv`'s boot lines name the input port; moving
    the mouse, clicking, scrolling and typing over the window do in
    `tests/clicker`, `tests/typer` and `tests/list` what their scripts do.
-3. The kernel's image is smaller than M5 step 1's by what USB cost, and
+2. The kernel's image is smaller than M5 step 1's by what USB cost, and
    `Run /init` is earlier; the numbers in docs/measurements/.
-4. Every headless run is as it was: the memory display, the scripts,
-   the hashes.
-5. The frames of `tests/slide` on the device hash as on the memory
-   display, which they did not in M4 step 2 either when the mode
-   differed; with `display=1280x800` and a 60 Hz screen they do.
+3. Every headless run is as it was: the Display in memory, the
+   scripts, the hashes.
 
-## 5) Order of work
+## 4) Order of work
 
 The steps it was built in, which docs/measurements/ names by number.
 
@@ -324,60 +242,45 @@ The steps it was built in, which docs/measurements/ names by number.
    records; `sv` reading the port; USB out of the kernel. `vzrun` makes
    a second virtio console device with one port, "garden-input", on a
    pipe it writes; `EventView` turns the Mac's events into the records
-   of section 2, a US table of 86 keys among them; `sv/input.c` looks
+   of section 1, a US table of 86 keys among them; `sv/input.c` looks
    for the port at `/dev/vport<n>p0`, where n is the virtio device's
    index among every virtio device, skipping the serial console's own
    port, which the kernel refuses to open that way. A Swift `var` at
    the top level is initialized where it is written, so one declared
    after its first assignment is nil again.
-2. The display device: the two queues, the commands, the resources, the
-   copy; the frames shown through the Metal layer at the display link's
-   rate, the EDID at the screen's rate; the framework's graphics device
-   and view gone. `tools/vzrun/gpu.swift` is the device,
-   `tools/vzrun/main.swift` the runner, the window and the view (the
-   Makefile compiles the directory). While the Mac's screen is locked
-   the window server shows no window, the presented drawables are never
-   displayed, and the display link ticks at 60 and stops once the
-   layer's three drawables are out; the device keeps replacing the
-   waiting slot, nothing piles up, and the run ends as it should.
+2. A display device of `vzrun`'s own: a 2D virtio-gpu device that the
+   kernel's driver drove, its frames shown through a Metal layer at
+   the screen's rate, in place of the framework's graphics device and
+   view, which show a Linux guest at 30 frames a second
+   (docs/measurements/m4-step-3-mac-window.md). M7 deleted it
+   (docs/m7.md 9, B4): the window shows the WebGPU surface of section
+   7, and the guest has no display device.
 3. The measurements and the docs: the probe's count, the boot, the
-   numbers of docs/measurements/; AGENTS.md section 4. Acceptance 1,
-   3 and 4.
+   numbers of docs/measurements/; AGENTS.md section 4. Acceptance 2
+   and 3.
 
-The device code reads what the guest wrote: every length is checked
-against the element's and the table's, every address goes through the
-framework's mapping, and a command that does not fit is an error
-response, not a crash of the runner.
-
-## 6) Decisions
+## 5) Decisions
 
 1. **`vzrun` is the device model**, not `sv`: the Mac's side of the
    devices lives on the Mac. `sv` keeps driving the kernel's drivers and
    does not know whose device it is.
-2. **One device of our own, and a port, and no framework view.** Input
-   had to move once the view went; virtio-input would have been the
-   natural device, but the custom device API cannot answer a
+2. **A port for the input, and no framework view.** The window and its
+   events are `vzrun`'s own; virtio-input would have been the natural
+   device, but the custom device API cannot answer a
    configuration-space write, so the records ride a console port, which
    is smaller than USB and the same records to `sv`.
-3. **A copy per frame**, from the guest's pages into the resource and
-   from there into a buffer the GPU reads, which a blit puts in the
-   drawable: under a millisecond of CPU at 1280 × 800, and what the
-   driver's dumb buffers imply. Blobs and a shared region come if a 4K
-   display asks.
-4. **The screen's rate in the EDID.** The guest's vblank timer is the
-   only clock the cells have, so it should be the screen's.
-5. **macOS 27 only.** The API is new and the project is unreleased; a
-   fallback to the framework's view would be code for a machine nobody
-   has.
+3. **macOS 27 only.** The custom device API is new and the project is
+   unreleased; code for an older macOS would be code for a machine
+   nobody has.
 
-## 7) The GPU port and the ring's device (M7)
+## 6) The GPU port and the ring's device (M7)
 
 The design and the numbers are in docs/m7.md section 3 and in
 cell/gpu.h.
 
 - **`gpu=1`** attaches two things. Port 3 of the console device,
   `garden-gpu`, which `vzrun` serves itself where the agent's and the
-  peer's are bridged to sockets. And a second custom virtio device,
+  peer's are bridged to sockets. And a custom virtio device,
   device id 62, which no driver in Linux claims: the guest's virtio
   core lists it and nothing binds. It exists for one call,
   `guestMemoryMapping(atPhysicalAddress:length:)`.
@@ -397,7 +300,7 @@ cell/gpu.h.
   on.
 - **Streams.** `GPU_OPEN`, `GPU_WIRE` and `GPU_CLOSE` name a stream, 1
   to 8, the `gpu` cell's number for a client. Each open stream has a
-  wire server of Dawn's (section 8). What a `GPU_WIRE` frame holds is
+  wire server of Dawn's (section 7). What a `GPU_WIRE` frame holds is
   that server's to judge; when it refuses the bytes, `vzrun` prints a
   line, drops the server with every object it held and answers
   `GPU_GONE` with `GPU_GONE_WIRE`, and the other streams go on. A
@@ -408,12 +311,10 @@ cell/gpu.h.
   4), no setup record comes, and the thread waits in its read until
   `vzrun` ends. `garden boot` gives `gpu=1` always, for a root that may
   name one; with a window the surface stays hidden until a stream takes
-  it, so a desktop drawn in software shows as without the word. Its
-  display link runs at the screen's rate all the same, which a desktop
-  drawn in software pays for until docs/m7.md's B4 deletes that
-  renderer, after which every desktop has the link's use.
+  it, and the window is black meanwhile. Its display link runs at the
+  screen's rate all the same.
 
-## 8) Dawn (M7)
+## 7) Dawn (M7)
 
 The design and the numbers are in docs/m7.md section 2.
 
@@ -423,12 +324,12 @@ The design and the numbers are in docs/m7.md section 2.
   frameworks Metal, QuartzCore, IOSurface, IOKit, Foundation and Cocoa.
   It is the one third-party code in the repository's programs
   (docs/project.md decision 10), and it is here because the Mac's GPU
-  is: Dawn will own the Metal layer of the window.
+  is: Dawn owns the Metal layer of the window.
 - **One C++ file**, tools/vzrun/dawn.cc, since Dawn's wire server is a
   C++ class. Swift imports it, and gpuring.c, through
   tools/vzrun/bridge.h.
 - **The streams' servers.** A wire server per open stream of the ring
-  (section 7), over one native instance that is made when the first
+  (section 6), over one native instance that is made when the first
   stream opens, on whatever backend the client's adapter request names;
   with `wgpu=null` beside `gpu=1`, on Dawn's Null backend whatever it
   names, which runs nothing and answers everything (docs/m7.md 6).
@@ -460,12 +361,12 @@ The design and the numbers are in docs/m7.md section 2.
   since the block that says it is put on the main queue by the ring's
   thread, behind the exit. A run that ends another way, by the timeout
   or a failure, says none of this.
-- **The window's surface.** With `display=` and `gpu=1` the window has
-  a third view, between the frame view and the event view: a
+- **The window's surface.** A window has the surface's view, under
+  the event view (section 2): a
   `CAMetalLayer` that Dawn owns, hidden until a stream of the ring
   takes the surface (docs/m7.md 6) and again when that stream ends.
   `vzrun` draws nothing on it. The surface is the view's size in the
-  screen's pixels, which is the window's (section 3). The view's layer is made before the ring
+  screen's pixels, which is the window's (section 2). The view's layer is made before the ring
   is served and the view with the window; Dawn says on the ring's
   thread when the surface is taken or free, and the view is shown or
   hidden on the main queue.
@@ -528,7 +429,7 @@ The design and the numbers are in docs/m7.md section 2.
   saw on the screen, and to one frame near the start of a run of
   frames after a pause of a third of a second (docs/m7.md 6).
 
-## 9) The time port
+## 8) The time port
 
 Port 4 of the console device, `garden-time`, which `vzrun` attaches
 always, so the console device is there with or without a window: `sv`

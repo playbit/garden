@@ -416,8 +416,9 @@ written in the language. Nothing under `cell/` or `sv/` changed.
   `u32 e`, `float e`, checked, which a C ABI's widths made unavoidable;
   `arr E` as a message whose length is the message's size, so a C peer's
   payload is an `arr byte`.
-- **Observable:** `./run.sh compositor=0 input=tests/clicker.input
-  frames=250 _build/apps/compositor.bin _build/tests/clicker.g.bin` prints
+- **Observable:** `./run.sh compositor=0 gpu=2 input=tests/clicker.input
+  frames=250 _build/apps/compositor.g.bin _build/tests/clicker.g.bin
+  _build/apps/gpu.bin` prints
   the C clicker's transcript on the same script and its frames hash the
   same; `lang/test/build_bytes.g`, `build_bytes_later.g`, `err_bytes.g`
   and `err_bytes_flat.g`; lang.md 2's answering cell builds.

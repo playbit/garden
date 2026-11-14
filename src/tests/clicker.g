@@ -6,8 +6,8 @@
 -- that a scripted run's console is a transcript and its frames are the
 -- state; it presents once per frame for four seconds of the display's
 -- period, 240 frames at 60 Hz, 480 at 120, then exits.
--- ./run.sh compositor=0 input=tests/clicker.input frames=250
--- _build/apps/compositor.bin _build/tests/clicker.g.bin
+-- ./run.sh compositor=0 gpu=2 input=tests/clicker.input frames=250
+-- _build/apps/compositor.g.bin _build/tests/clicker.g.bin _build/apps/gpu.bin
 -- The protocol is cell/scene.h's, spoken here in the language: its numbers
 -- are constants under the header's names, the messages are recs whose
 -- layout is the C structs', built by naming the fields that matter (the

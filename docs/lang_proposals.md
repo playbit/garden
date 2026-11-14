@@ -38,8 +38,8 @@ docs/time.md), is not in the sys surface; C has `cell_time` and
 `cell_time_zone` (`cell/cell.h`).
 
 **Needed.** A builtin for the time, and one for the time with the zone
-as a `rec` that mirrors `struct sys_zone`. `apps/compositor.c` does not
-read the wall clock, so the twin does not need it; the trial's desktop
+as a `rec` that mirrors `struct sys_zone`. The compositor does not
+read the wall clock, and so does not need it; the trial's desktop
 did.
 
 **Layer.** Runtime.
@@ -55,8 +55,8 @@ no other cell brings about.
 **Needed.** An answer to whether a cell can be made to fill its own
 table by the cells it serves: each resource a client sends the
 compositor is a capability the compositor holds. If it can, `clone`
-returns `opt` as `map` does. `apps/compositor.c` clones nothing, so the
-twin does not need it; the trial's review found the refusal reachable
+returns `opt` as `map` does. The compositor clones no `cap Memory`,
+and so does not need it; the trial's review found the refusal reachable
 (docs/glang-feedback-1.md 3, item 2).
 
 **Layer.** Runtime.

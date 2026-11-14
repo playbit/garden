@@ -2186,15 +2186,21 @@ static void devices_open(const char** envp) {
         }
         time_open();
     }
-    /* The display (docs/m4.md 2): the device when there is one, memory
-     * otherwise; frames=<n> dumps the first n presented frames. */
+    /* The display (docs/m4.md 2), in memory; frames=<n> dumps the first n
+     * presented frames. */
     const char* frames_word = env_value(envp, "frames=");
     display_open(frames_word == NULL ? 0 : parse_u64(frames_word, "frames="));
     watch(display_fd());
-    /* The input devices (docs/m5.md 2) come with the window, as the
-     * display device does; the kernel enumerates USB after init starts,
-     * so the layer keeps looking for a while. */
-    if (display_is_device()) {
+    /* window=1, which vzrun puts on the line when it shows a window: the
+     * window's keyboard and pointer come on the input port (docs/m5.md 2,
+     * docs/vzrun.md 1). The port's node is made after init starts, so the
+     * layer keeps looking for a while. Without the word there is no
+     * window and nothing is looked for. */
+    const char* window_word = env_value(envp, "window=");
+    if (window_word != NULL) {
+        if (window_word[0] != '1' || window_word[1] != 0) {
+            sv_die("window=: 1, or no word for a run without a window");
+        }
         input_open(display_mode());
     }
     /* input=<file>: scripted records through the same path (docs/m5.md 2). */

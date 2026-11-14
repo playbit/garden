@@ -29,14 +29,14 @@ people who are both the users and the developers.
 ```mermaid
 flowchart TB
   subgraph host["Host: today Linux + KVM at EL2. Later: own EL2 hypervisor or seL4 with Linux caged as a driver domain"]
-    SV["sv — supervisor, no libc<br/>capability tables, memory objects, channels, spaces, the display and input devices, the inspector's tables"]
+    SV["sv — supervisor, no libc<br/>capability tables, memory objects, channels, spaces, the Display, the input devices, the inspector's tables"]
     STORE["the store: persistent spaces on a block device"]
     GPU["GPU service: Dawn, behind its wire<br/>in vzrun on the Mac, a process beside sv on the Pi (M7)"]
   end
   subgraph cells["Cells — one hardware VM each, EL1, own stage-1 page tables"]
     A["app A<br/>cell runtime + app code"]
     B["app B"]
-    C["compositor<br/>holds the Display and the Input, keeps the scene graph"]
+    C["compositor<br/>holds the Display and the Input, keeps the scene graph, draws it with the GPU"]
     G["gpu cell (M7)"]
     T["toolchain cell (later)"]
   end
@@ -47,6 +47,7 @@ flowchart TB
   A -- "scene records: a ring in a Memory object" --> C
   B -- "scene records" --> C
   A -. "WebGPU's wire" .-> G
+  C -- "WebGPU's wire" --> G
   G -- "the GPU ring" --> GPU
   SV --> STORE
   A <-. "shared Memory object (capability)" .-> B
@@ -99,7 +100,7 @@ flowchart TB
 2. **Linux + KVM as the host now; Linux caged later.** seL4 has Pi 5 support
    (kernel, Microkit, hyp mode) but no SMMU support and no display/GPU drivers,
    so Linux would run as a driver VM anyway. Make Linux the host today and keep
-   every KVM/DRM/input call behind a thin layer (`vm_make`, `vm_map`,
+   every KVM, display and input call behind a thin layer (`vm_make`, `vm_map`,
    `vm_run`, `present`, `input_poll`) so that moving to seL4 or an own EL2
    hypervisor with Linux as a caged driver domain is a port of that layer.
    Android's AVF/pKVM is the production precedent for the end state. The
@@ -120,7 +121,12 @@ flowchart TB
    boundary toward an untrusted cell, and it compiles WGSL at run time. On
    the Mac it runs on Metal inside `vzrun`, since the Linux host there has
    no Vulkan; on the Pi 5 it will run on V3DV (Vulkan 1.3, Mesa 24.3+) in
-   a process beside `sv`. Dawn and Mesa are the third-party code that
+   a process beside `sv`. A cell reaches it through the `gpu` cell, which
+   holds the ring to it and relays (docs/m7.md decisions 2 and 7). The
+   compositor is such a cell, and draws everything that is on screen this
+   way: there is no software renderer, and on the Mac no display device
+   in the guest, the window showing what the compositor draws on its
+   WebGPU surface. Dawn and Mesa are the third-party code that
    cannot be avoided; they stay behind the wire, outside `sv` and outside
    every cell, and do not shape the system. The plan is
    [docs/m7.md](m7.md).
@@ -493,8 +499,8 @@ what follows them are not started.
 3. **M3** Cells on host threads: one thread per cell, scheduled by the
    kernel across the cores, one lock in `sv`. The specification is in
    [docs/m3.md](m3.md).
-4. **M4** Scene graph compositor as a cell holding the display, on DRM/KMS;
-   apps submit nodes over rings. The specification is in
+4. **M4** Scene graph compositor as a cell holding the Display; apps
+   submit nodes over rings. The specification is in
    [docs/m4.md](m4.md).
 5. **M5** Input routing by capability. The specification is in
    [docs/m5.md](m5.md).
@@ -529,9 +535,13 @@ what follows them are not started.
    in [docs/mailbox.md](mailbox.md).
 9. **M7** WebGPU for cells, and the compositor on the GPU: Dawn in
    `vzrun`, a ring in guest memory to it, a `gpu` cell, a client of
-   Dawn's wire in the app language, and the compositor rewritten in the
-   language and drawing with it. The plan, and what of it is built, is
-   in [docs/m7.md](m7.md).
+   Dawn's wire in the app language, and the compositor written in the
+   language and drawing with it and with nothing else: the software
+   renderer and the 2D display path, a virtio-gpu device with DRM in
+   `sv`, are gone, and `sv`'s Display is in memory. The display on
+   hardware will want that DRM code again: [docs/m4.md](m4.md) 2 names
+   the commit that has it. The plan, and what of it is built, is in
+   [docs/m7.md](m7.md).
 10. **Persistent memory bounded by storage.** A block of a space takes
     a unit of `sv`'s block pool from the first access through a window
     that maps it, and gives it back when a load finds the pool short

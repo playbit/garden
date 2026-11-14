@@ -500,7 +500,7 @@ _build/initramfs.cpio: _build/sv $(APP_BINS) _build/linux/gen_init_cpio Makefile
 
 # Rebuilt only when its source changed: swiftc takes seconds. An app
 # bundle, so that garden boot can launch it through LaunchServices, the one
-# way a window may take the front since macOS 14 (docs/vzrun.md 3);
+# way a window may take the front since macOS 14 (docs/vzrun.md 2);
 # _build/vzrun is a link to its binary, for run.sh and a boot by hand, and
 # its time is the binary's. Ad-hoc signed with the virtualization
 # entitlement, without which the framework refuses.

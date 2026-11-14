@@ -22,7 +22,7 @@
 struct device {
     int64_t              fd;
     int                  has_abs; /* a pointer: ABS_X and ABS_Y */
-    int                  port; /* vzrun's input port: 8-byte records, no time (docs/vzrun.md 2) */
+    int                  port; /* vzrun's input port: 8-byte records, no time (docs/vzrun.md 1) */
     struct input_absinfo x, y;
 };
 

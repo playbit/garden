@@ -1,11 +1,6 @@
--- apps.compositor: the compositor (docs/m4.md 4, docs/m5.md 4, docs/m7.md 7)
--- in the app language, the twin of apps/compositor.c, which B4 deletes: it
--- prints what the C one prints and its frames hash the same (docs/m7.md 8,
--- acceptance 6), but for a number more in its last line, how long input
--- took to the present of the frame that shows it, and with a window a
--- line that says when its first frame was presented (docs/m7.md 8,
--- acceptance 10). It holds the Display, the Input and every client's
--- Channel and nothing else. Each client's tree is a table indexed by node
+-- apps.compositor: the compositor (docs/m4.md 4, docs/m5.md 4, docs/m7.md 7).
+-- It holds the Display, the Input, every client's Channel and its own to
+-- the GPU's cell, and nothing else. Each client's tree is a table indexed by node
 -- id, its children in lists ordered by (order, id). On a PRESENT the
 -- client's ring is read to its head and every record applied, the bad ones
 -- refused with a message and the tree left as it was; a ring whose header
@@ -16,10 +11,10 @@
 -- changed and the previous frame is on screen, and when it is on screen
 -- every client whose present it holds gets a frame message.
 --
--- On a line with a GPU's cell, init makes the compositor that cell's
--- client (cell/sys.h, SYS_BOOT_GPU_CELL) and the frames are drawn by the
--- GPU, through wgpu (apps.compositor.gpu); on a line without one they
--- are drawn here, in software, which B4 deletes with the C one.
+-- The frames are drawn by the GPU, through wgpu (apps.compositor.gpu):
+-- init makes the compositor a client of the GPU's cell (cell/sys.h,
+-- SYS_BOOT_GPU_CELL), and on a line without one the compositor says so
+-- and ends.
 --
 -- Its handles are main's, in a Caps: the Display, the Input, the tree
 -- object, what its events come on, and the tables of the clients'
@@ -27,21 +22,21 @@
 -- a take). Each
 -- client's messages come through a coroutine of its own that forwards
 -- them into one channel; main lets those run and takes what has come
--- until a turn brings nothing, as the C one takes every event that is
--- there before a composite: its own events first, then init's, then the
+-- until a turn brings nothing, so that every event that is there is
+-- taken before a composite: its own events first, then init's, then the
 -- clients'.
 -- The rest of the state is globals.
--- ./run.sh compositor=0 frames=2 _build/apps/compositor.g.bin _build/tests/rects.bin
+-- ./run.sh compositor=0 gpu=2 frames=2 _build/apps/compositor.g.bin _build/tests/rects.bin _build/apps/gpu.bin
 
 fn main = {
   let out, boot = endpoint Boot;
   var first = try recv boot;
   if first.kind != BOOT_DISPLAY then fail "the first boot message is not the Display: run with compositor=<this cell>";
   stay = first.flags & BOOT_DISPLAY_STAY != 0;
-  let fwdtx, fwdrx = channel Fwd FORWARDED;
+  let fwdtx, fwdrx = channel Fwd;
   if let d = first.display then {
     var caps = Caps { display = d, boot = boot, shown = frames Shown, records = inputs Record, fwd = fwdrx, fwdtx = fwdtx };
-    if first.flags & BOOT_DISPLAY_GPU == 0 then { run caps; return; };
+    if first.flags & BOOT_DISPLAY_GPU == 0 then fail "no GPU's cell on the line, and the compositor draws with it: run with gpu=<its cell> and _build/apps/gpu.bin";
     var second = try recv caps.boot;
     while second.kind != BOOT_GPU_CELL { bootmsg caps second; second = try recv caps.boot; };
     if let tx = second.gpusend then {
@@ -52,34 +47,10 @@ fn main = {
   } else fail "the Display";
 };
 
--- What the compositor does once it holds the Display, on a line with no
--- GPU's cell: its buffers mapped, then every event until the last client
--- is gone, each frame drawn here, in software.
-fn run c ref Caps = {
-  mode = try displayinfo Mode c.display;
-  displayw = int mode.w;
-  displayh = int mode.h;
-  let b0 = try displaymap c.display 0;
-  let b1 = try displaymap c.display 1;
-  print "compositor: the display is " mode.w "x" mode.h "\n";
-  loop {
-    wait c;
-    turn c;
-    if dirty && !inflight then {
-      let k = composited % BUFFERS;
-      let t0 = ticks ();
-      if k == 0 then render b0 c (composited + 1) else render b1 c (composited + 1);
-      let t1 = ticks ();
-      let presented = try displaypresent c.display k;
-      composited = composited + 1;
-      composite c t0 t1;
-    };
-    if seen != 0 && live () == 0 && !dirty && !inflight && !stay then { summary (); return; };
-  };
-};
-
--- The same on a line with a GPU's cell, g the connection to it: each
--- frame drawn by the GPU (apps.compositor.gpu, docs/m7.md 7).
+-- What the compositor does once it holds the Display and g, the
+-- connection to the GPU's cell: its buffers mapped, then every event
+-- until the last client is gone, each frame drawn by the GPU
+-- (apps.compositor.gpu, docs/m7.md 7).
 --
 -- With a window, s is its surface, and the screen is the clock: while
 -- a frame is presented that is not known to be shown, or there is one
@@ -127,8 +98,7 @@ fn run c ref Caps = {
 --
 -- Without a window each frame is drawn into a texture of the Display's
 -- size, whose bytes arrive in the Display's frame buffer, which is
--- presented as one drawn here is; the Display's frame event is the
--- clock, as it is in software.
+-- presented; the Display's frame event is the clock.
 fn rungpu c ref Caps, g ref wgpu.Gpu, s opt wgpu.Surface = {
   mode = try displayinfo Mode c.display;
   displayw = int mode.w;
@@ -240,14 +210,6 @@ fn waitgpu c ref Caps, g ref wgpu.Gpu = select {
   recv c.fwd w => { var x = w; clientmsg c x; };
 };
 
--- The next event, waited for.
-fn wait c ref Caps = select {
-  recv c.shown f => onframe c f;
-  recv c.records r => oninput c r;
-  recv c.boot b => { var m = b; bootmsg c m; };
-  recv c.fwd w => { var x = w; clientmsg c x; };
-};
-
 -- Every event that is there, taken, the forwarders let run first, until
 -- a turn brings no message of init's or a client's.
 fn turn c ref Caps = {
@@ -268,18 +230,18 @@ fn turn c ref Caps = {
   };
 };
 
--- The messages forwarded and not taken, held in the channel: few, since
--- each holds a capability until it is taken, and the compositor's table
--- has SYS_CAP_SLOTS. At most RESOURCES of the resources' objects, three a
--- client (its two ends and its ring) and its own six (the boot endpoint,
--- the heap's and the store's spaces, the Display, the Input, the tree)
--- are held; what is on its way is these, the 16 entries of the
--- completion queue, one more for a CLIENT's second end, and a message in
--- each forwarder's hand and one asked for by each, since a forwarder
--- parked in recv asks for one at a time (docs/lang.md 4): 192 + 21 + 6 +
--- 4 + 17 + 14 = 254, below the table's 256, as the C one's are
--- (apps/compositor.c).
-const FORWARDED int = 4;
+-- The forwarders' channel is unbuffered: a message forwarded and not
+-- taken holds a capability until it is taken, in its forwarder's hand,
+-- and the compositor's table has SYS_CAP_SLOTS. At most RESOURCES of the
+-- resources' objects, three a client (its two ends and its ring) and its
+-- own ten (the boot endpoint, the heap's and the store's spaces, the
+-- Display, the Input, the tree, the two ends of its Channel to the GPU's
+-- cell and the two queues it shares with that cell, wgpu.connect) are
+-- held; what is on its way is these, the 16 entries of the completion
+-- queue, one more for a CLIENT's second end, and a message in each
+-- forwarder's hand and one asked for by each, since a forwarder parked
+-- in recv asks for one at a time (docs/lang.md 4): 192 + 21 + 10 + 17 +
+-- 14 = 254, below the table's 256.
 
 -- Every coroutine that is ready runs before this returns: the forwarders
 -- woken by what the completion queue brought put it into the one channel
@@ -760,9 +722,9 @@ fn tellinput c ref Caps, k int, bytes arr byte = {
 -- RECV, and the slot's generation tells its messages from a successor's.
 -- A GONE makes each of the cell's clients leaving and stops its
 -- forwarder, which hands on what sv still holds of the client and then
--- its end; at the end the client is gone, after its last message, which
--- is the order the C one takes them in. Nothing waits for the end, and
--- the forwarder's drain is bounded (forward).
+-- its end; at the end the client is gone, after its last message.
+-- Nothing waits for the end, and the forwarder's drain is bounded
+-- (forward).
 fn bootmsg c ref Caps, m ref Boot = {
   if m.kind == BOOT_INPUT then {
     if let i = m.input then c.input = Some i else fail "the Input";
@@ -903,7 +865,7 @@ fn unsent c ref Caps, i int, k int = {
 -- or its forwarder's end, which makes a leaving client gone, and says so
 -- with the last of the clients one GONE made leaving.
 -- One whose type is not struct scene_msg_client the runtime drops and
--- counts before it is a value (docs/lang.md 3); the C twin says a line.
+-- counts before it is a value (docs/lang.md 3).
 fn clientmsg c ref Caps, w ref Fwd = {
   let k = w.slot;
   if w.end then {
@@ -1287,8 +1249,8 @@ global walks fix 68 Walk = fix 68 Walk;
 fn max a int, b int -> int = if a > b then a else b;
 
 -- v as C's int32_t conversion has it, its low 32 bits: a position a
--- client's nodes can carry past an i32, where the C twin wraps, must not
--- end the compositor (a checked conversion would).
+-- client's nodes can carry past an i32 must not end the compositor (a
+-- checked conversion would).
 fn wrap v int -> i32 = {
   var r = v % 4294967296;
   if r < 0 then r = r + 4294967296;
@@ -1298,148 +1260,6 @@ fn wrap v int -> i32 = {
 
 fn min a int, b int -> int = if a < b then a else b;
 fn clipto k Clip, x int, y int, w int, h int -> Clip = Clip { max k.x0 x, max k.y0 y, min k.x1 (x + w), min k.y1 (y + h) };
-
--- The whole frame f: black, then every client's root in its tile, the
--- tiles side by side in the order the clients appeared, its motions
--- advanced to f first, then the cursor.
-fn render px view byte, c ref Caps, f int = {
-  let size = int mode.pitch * int mode.h;
-  for i in 0..size { px[i] = 0; };
-  let tiles = if seen == 0 then 1 else seen;
-  let tilew = int mode.w / tiles;
-  stillmoving = 0;
-  for k in 0..CLIENTS {
-    if clients[k].used && !clients[k].gone && !clients[k].dropped then {
-      advance k f;
-      walk px c k Clip { k * tilew, 0, (k + 1) * tilew, int mode.h };
-    };
-  };
-  if cursorshown then drawcursor px;
-};
-
--- One client's tree into its tile: depth first, a node before its
--- children, the children in order, then the next sibling; a group moves
--- and scrolls its children and clips them when it has a size.
-fn walk px view byte, c ref Caps, k int, tile Clip = {
-  var sp = 1;
-  walks[0] = Walk { id = clients[k].rootfirst, ox = tile.x0, oy = tile.y0, k = tile };
-  while sp != 0 {
-    sp = sp - 1;
-    let e = walks[sp];
-    if e.id == 0 then continue;
-    let i = node k (u32 e.id);
-    let x = e.ox + int nodes[i].curx;
-    let y = e.oy + int nodes[i].cury;
-    let kind = nodes[i].n.kind;
-    if kind == NODE_RECT then fill px e.k x y (int nodes[i].n.w) (int nodes[i].n.h) nodes[i].n.color else if kind == NODE_IMAGE then image px c k e.k x y i else if kind == NODE_TEXT then text px c k e.k x y i;
-    walks[sp] = Walk { id = nodes[i].nextsibling, ox = e.ox, oy = e.oy, k = e.k };
-    sp = sp + 1;
-    if kind == NODE_GROUP then {
-      var cl = e.k;
-      if nodes[i].n.w != 0 && nodes[i].n.h != 0 then cl = clipto cl x y (int nodes[i].n.w) (int nodes[i].n.h);
-      walks[sp] = Walk { id = nodes[i].firstchild, ox = x + int nodes[i].cursx, oy = y + int nodes[i].cursy, k = cl };
-      sp = sp + 1;
-    };
-  };
-};
-
--- A pixel of the frame, XRGB8888: blue, green, red, then a byte nothing
--- reads, written 255 as the C twin's 0xFF000000 does.
-fn pixel px view byte, o int, r u32, g u32, b u32 = {
-  px[o] = byte b;
-  px[o + 1] = byte g;
-  px[o + 2] = byte r;
-  px[o + 3] = 0xFF;
-};
-
--- d's channel at shift under coverage ia, added to what is drawn over it,
--- as premultiplied alpha does.
-fn under d u32, shift u32, ia u32 -> u32 = ((d >> shift & 0xFF) * ia + 127) / 255;
-
-fn cap255 v u32 -> u32 = if v > 255 then 255 else v;
-
--- A rect of premultiplied color over what is there, within the clip.
-fn fill px view byte, k Clip, x int, y int, w int, h int, color u32 = {
-  let x0 = max x k.x0;
-  let y0 = max y k.y0;
-  let x1 = min (x + w) k.x1;
-  let y1 = min (y + h) k.y1;
-  let a = color >> 24;
-  if x0 >= x1 || y0 >= y1 || a == 0 then return;
-  let pitch = int mode.pitch;
-  let cr = color >> 16 & 0xFF;
-  let cg = color >> 8 & 0xFF;
-  let cb = color & 0xFF;
-  let ia = 255 - a;
-  for yy in y0..y1 {
-    let row = yy * pitch;
-    if a == 255 then {
-      for xx in x0..x1 {
-        let o = row + xx * 4;
-        px[o] = byte cb;
-        px[o + 1] = byte cg;
-        px[o + 2] = byte cr;
-        px[o + 3] = byte a;
-      };
-    } else {
-      for xx in x0..x1 {
-        let o = row + xx * 4;
-        let d = load u32 px o;
-        pixel px o (cap255 (cr + under d 16 ia)) (cap255 (cg + under d 8 ia)) (cap255 (cb + under d 0 ia));
-      };
-    };
-  };
-};
-
--- The node's image: its client's own object of the resource, which holds
--- the same bytes as every other sender's, by the hash.
-fn image px view byte, c ref Caps, k int, cl Clip, x int, y int, i int = {
-  let ri = int nodes[i].resource - 1;
-  if let h = c.res[ri * CLIENTS + k] then {
-    if let v = map h then blit px cl x y nodes[i].n resources[ri].r v;
-    c.res[ri * CLIENTS + k] = Some h;
-  };
-};
-
--- The node's source rectangle of the image, scaled to the node's size by
--- nearest neighbour, over what is there, within the clip. The image is
--- RGBA8 premultiplied, rows top down.
-fn blit px view byte, k Clip, x int, y int, n SNode, r Resource, src view byte = {
-  if n.w == 0 || n.h == 0 then return;
-  let x0 = max x k.x0;
-  let y0 = max y k.y0;
-  let x1 = min (x + int n.w) k.x1;
-  let y1 = min (y + int n.h) k.y1;
-  if x0 >= x1 || y0 >= y1 then return;
-  let pitch = int mode.pitch;
-  let stepx = int n.srcw * 65536 / int n.w;
-  let stepy = int n.srch * 65536 / int n.h;
-  for yy in y0..y1 {
-    let sy = int n.srcy + (yy - y) * stepy / 65536;
-    let srow = sy * int r.w * 4;
-    let row = yy * pitch;
-    for xx in x0..x1 {
-      let sx = int n.srcx + (xx - x) * stepx / 65536;
-      let p = srow + sx * 4;
-      let a = u32 src[p + 3];
-      if a == 0 then continue;
-      let o = row + xx * 4;
-      if a == 255 then { pixel px o (u32 src[p]) (u32 src[p + 1]) (u32 src[p + 2]); continue; };
-      let ia = 255 - a;
-      let d = load u32 px o;
-      pixel px o (cap255 (u32 src[p] + under d 16 ia)) (cap255 (u32 src[p + 1] + under d 8 ia)) (cap255 (u32 src[p + 2] + under d 0 ia));
-    };
-  };
-};
-
--- The node's text in its font: its client's own object of the resource.
-fn text px view byte, c ref Caps, k int, cl Clip, x int, y int, i int = {
-  let ri = int nodes[i].resource - 1;
-  if let h = c.res[ri * CLIENTS + k] then {
-    if let v = map h then drawtext px cl x y i resources[ri].r v;
-    c.res[ri * CLIENTS + k] = Some h;
-  };
-};
 
 -- The code point at byte b of node i's text, UTF-8, and how many bytes it
 -- took; a byte that starts no sequence, or a sequence cut short, is one
@@ -1458,65 +1278,9 @@ fn codepoint i int, b int -> u32, int = {
   cp, n;
 };
 
--- Node i's text, one glyph per code point from the font's atlas, cell
--- after cell from (x, y), each tinted by the node's color: the glyph's
--- alpha is the color's coverage. A code point the font lacks is its last
--- glyph.
-fn drawtext px view byte, k Clip, x int, y int, i int, f Resource, atlas view byte = {
-  let pitch = int mode.pitch;
-  let color = nodes[i].n.color;
-  let ca = color >> 24;
-  let cr = color >> 16 & 0xFF;
-  let cg = color >> 8 & 0xFF;
-  let cb = color & 0xFF;
-  var gx = x;
-  var b = 0;
-  while b < int nodes[i].n.textsize {
-    let cp, len = codepoint i b;
-    b = b + len;
-    let g = if cp >= f.first && cp - f.first < f.count then cp - f.first else f.count - 1;
-    let x0 = max gx k.x0;
-    let y0 = max y k.y0;
-    let x1 = min (gx + int f.cellw) k.x1;
-    let y1 = min (y + int f.cellh) k.y1;
-    for yy in y0..y1 {
-      let srow = ((yy - y) * int f.w + int g * int f.cellw) * 4;
-      let row = yy * pitch;
-      for xx in x0..x1 {
-        let ga = u32 atlas[srow + (xx - gx) * 4 + 3];
-        if ga == 0 then continue;
-        let a = ca * ga / 255;
-        let ia = 255 - a;
-        let o = row + xx * 4;
-        let d = load u32 px o;
-        pixel px o (cap255 (cr * ga / 255 + under d 16 ia)) (cap255 (cg * ga / 255 + under d 8 ia)) (cap255 (cb * ga / 255 + under d 0 ia));
-      };
-    };
-    gx = gx + int f.cellw;
-  };
-};
-
 -- The cursor: an arrow of 11 x 19, '#' black, '.' white, drawn last over
 -- every tile at the pointer, so that a scripted frame has it too.
 const CURSOR arr byte = "#          ##         #.#        #..#       #...#      #....#     #.....#    #......#   #.......#  #........# #.....######..#..#    #.# #..#   ##  #..#   #    #..#       #..#        ##                                ";
-
-fn drawcursor px view byte = {
-  let shape = CURSOR;
-  let pitch = int mode.pitch;
-  for r in 0..19 {
-    let y = pointery + r;
-    if y >= 0 && y < int mode.h then {
-      for cc in 0..11 {
-        let x = pointerx + cc;
-        let ch = shape[r * 11 + cc];
-        if ch != 32 && x >= 0 && x < int mode.w then {
-          let v = if ch == 35 then u32 0 else u32 255;
-          pixel px (y * pitch + x * 4) v v v;
-        };
-      };
-    };
-  };
-};
 
 -- Where t of the motion is, in 16.16: linear, or ease-out, 1 - (1 - t)^2.
 fn eased easing u32, t int -> int = if easing == EASE_OUT then 65536 - (65536 - t) * (65536 - t) / 65536 else t;

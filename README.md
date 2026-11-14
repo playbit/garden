@@ -14,8 +14,8 @@ gmake
 ```
 
 - Build one app after that, in a fraction of a second, with `tools/build-app.sh tests/hello.c` or, for a program in the app language, `tools/build-app.sh tests.hello.main`; `gmake` is for Garden itself
-- Run work-in-progress GUI compositor with `./run.sh compositor=0 display=800x600 _build/apps/compositor.bin _build/tests/rects.bin` (`compositor=0` means "give cell #0 the capability to control displays")
-- Run display framebuffer test with `./run.sh compositor=0 display=800x600 _build/tests/framebuffer.bin`
+- Run work-in-progress GUI compositor with `./run.sh compositor=0 gpu=2 display=800x600 _build/apps/compositor.g.bin _build/tests/rects.bin _build/apps/gpu.bin` (`compositor=0` means "give cell #0 the capability to control displays", `gpu=2` "cell #2 is the GPU's cell, which the compositor draws with")
+- Run display framebuffer test with `./run.sh compositor=0 frames=3 _build/tests/framebuffer.bin`, which writes its first frames to `_build/frames/`
 
 Note: [AGENTS.md section 4](AGENTS.md#4-building-and-running) has the details and the build dependencies):
 

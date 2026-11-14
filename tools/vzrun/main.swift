@@ -1,12 +1,12 @@
 // tools/vzrun/main.swift: boots the Garden kernel and initramfs in a VM made
 // by Virtualization.framework, with nested virtualization on so that the
-// kernel's KVM can run cells. docs/m1.md section 1.3; the display device in
-// gpu.swift is docs/vzrun.md.
+// kernel's KVM can run cells. docs/m1.md section 1.3; the window, its
+// input and the GPU's side are docs/vzrun.md.
 //
 //   vzrun <Image> <initramfs.cpio> <command line> <memory MiB> <cpus>
 //         [share=<dir>] [disk=<image>] [incognito=1] [display=<W>x<H>|display=1] [background=1]
 //         [fullscreen=1]
-//         [agent=<socket>] [peer=<socket>] [pid=<file>] [pause=<seconds>]
+//         [agent=<socket>] [peer=<socket>] [gpu=1] [wgpu=null] [pid=<file>] [pause=<seconds>]
 //
 // The virtio console is the terminal: the guest's hvc0 reads stdin and writes
 // stdout. With share=<dir>, that directory is shared as virtio-fs tag
@@ -16,25 +16,27 @@
 // made with clonefile and unlinked once the VM has started and holds it
 // open: the run's writes never reach the image, the clone is gone with
 // vzrun however it ends, and two runs can share one image (docs/m6.md 7).
-// With display=, vzrun's own virtio-gpu device (gpu.swift) with one
-// scanout of that size (1280x800 for display=1) is attached, its frames
-// shown in a window on the Mac at the screen's rate, and the Mac's keyboard
-// and pointer go to the guest over a console port (docs/vzrun.md); vzrun is
+// With display=, which needs gpu=1, a window of that size in points
+// (1280x800 for display=1) is shown on the Mac, whose picture is what a
+// stream of the GPU ring draws on its WebGPU surface (below), black while
+// none has it, and the Mac's keyboard and pointer go to the guest over a
+// console port (docs/vzrun.md), which window=1 on the kernel's line tells
+// sv to read; vzrun is
 // then an application with a window instead of a tool on a queue, and the
 // run still ends when the guest powers off. The window comes to the front
 // with the keyboard; with background=1 it is shown without activating the
 // application, so the keyboard stays where it was and the window is behind
 // the application that has it, in the Dock to bring forward. The window can
 // be made fullscreen, by its green button or the system's shortcut, and
-// with fullscreen=1 it is before the VM starts: the picture is scaled to
-// the screen and the guest's display keeps its size (docs/vzrun.md 3). A virtio entropy device is
+// with fullscreen=1 it is before the VM starts: the surface is then the
+// screen's size (docs/vzrun.md 2). A virtio entropy device is
 // always attached: sv's ids are random. Nothing else: no network, no
 // balloon. With agent=<path>, a second port of the console device carries
 // the agent's records (docs/m6.md 2), bridged to a Unix socket at that path
 // which the Mac's garden connects to; the run then has no timeout, since
 // the agent ends it with HALT. With pid=<file>, the process id is written
 // there first thing, for a garden that launched vzrun through LaunchServices
-// and is not its parent (docs/vzrun.md 3).
+// and is not its parent (docs/vzrun.md 2).
 // With peer=<path>, a third port carries another Garden's bytes both ways
 // (docs/kvts.md 5), bridged to a Unix socket at that path the same way;
 // its bytes from the guest wait for a connection instead of being dropped.
@@ -42,7 +44,7 @@
 // claims (gpuport.swift): sv writes on the port where the GPU ring is in
 // the guest's memory, vzrun maps it through the device and serves it
 // (docs/m7.md 3); with display= as well, the window has a WebGPU surface
-// that a stream of the ring may take, a layer Dawn owns over the display's
+// that a stream of the ring may take, a layer Dawn owns
 // (SurfaceView below; docs/m7.md 6); with wgpu=null as well, every
 // stream's adapter is Dawn's Null backend's, whatever the stream asks
 // for (dawn.cc; docs/m7.md 6). Always, a fifth port: the time port (time.swift; docs/time.md), on
@@ -85,16 +87,6 @@ if args.count < 6 || args.count > 18 {
 }
 let kernelURL = URL(fileURLWithPath: args[1])
 let initrdURL = URL(fileURLWithPath: args[2])
-// The guest has no clock that knows the time: time=host, which the kernel
-// passes to sv's environment as it does every name=value word before "--",
-// has sv take the time from the time port (docs/time.md).
-let timeWord = "time=host"
-let commandLine: String
-if let dashes = args[3].range(of: " -- ") {
-    commandLine = args[3].replacingCharacters(in: dashes, with: " \(timeWord) -- ")
-} else {
-    commandLine = args[3] + " " + timeWord
-}
 guard let memoryMiB = UInt64(args[4]), memoryMiB > 0 else { fail("memory: not a positive number of MiB") }
 guard let cpus = Int(args[5]), cpus > 0 else { fail("cpus: not a positive number") }
 var shareDir: String? = nil
@@ -103,8 +95,7 @@ var incognito = false // the disk on a clone of the image that the run throws aw
 var displaySize: (width: Int, height: Int)? = nil
 var background = false // the window without activation: the keyboard stays where it was
 var fullscreen = false // the window fullscreen before the VM starts
-var inputPipe: Pipe? = nil // the input port's pipe, made with the window (docs/vzrun.md 2)
-var frameView: FrameView? = nil
+var inputPipe: Pipe? = nil // the input port's pipe, made with the window (docs/vzrun.md 1)
 var eventView: EventView? = nil // the window's events, for the run's numbers
 var surfaceView: SurfaceView? = nil // the window's WebGPU surface, with display= and gpu=1 (docs/m7.md 6)
 var agentPath: String? = nil // the agent port's socket (docs/m6.md 2)
@@ -161,6 +152,9 @@ for arg in args.dropFirst(6) {
         fail(usage)
     }
 }
+// The window shows what a stream of the GPU ring draws on its surface,
+// and nothing else.
+if displaySize != nil && gpuPort == nil { fail("display= needs gpu=1: a window shows what is drawn on its WebGPU surface") }
 if background && displaySize == nil { fail("background=1 needs display=") }
 if wgpuNull && gpuPort == nil { fail("wgpu=null needs gpu=1") }
 // The window's surface is a Metal layer, which a device of the Null
@@ -177,6 +171,18 @@ if !VZGenericPlatformConfiguration.isNestedVirtualizationSupported {
     fail("nested virtualization is not supported on this machine (needs an M3 or later and macOS 15 or later)")
 }
 
+// Two words of sv's that are vzrun's to say, which the kernel passes to
+// sv's environment as it does every name=value word before "--". The
+// guest has no clock that knows the time: time=host has sv take the time
+// from the time port (docs/time.md). And with a window, window=1: its
+// keyboard and pointer are on the input port (docs/vzrun.md 1).
+let ourWords = "time=host" + (displaySize != nil ? " window=1" : "")
+let commandLine: String
+if let dashes = args[3].range(of: " -- ") {
+    commandLine = args[3].replacingCharacters(in: dashes, with: " \(ourWords) -- ")
+} else {
+    commandLine = args[3] + " " + ourWords
+}
 let bootLoader = VZLinuxBootLoader(kernelURL: kernelURL)
 bootLoader.initialRamdiskURL = initrdURL
 bootLoader.commandLine = commandLine
@@ -196,8 +202,8 @@ final class Application: NSApplication {
     }
 }
 
-// The application first: the window's screen says the rate the display
-// device offers (docs/vzrun.md 1), and the run loop is the application's.
+// The application first: the window's screen says the rate of its ticks,
+// and the run loop is the application's.
 // The first call of shared makes the one application, of this class.
 let app = Application.shared
 // In the Dock only with a window. With background=1 the application may
@@ -208,7 +214,6 @@ let app = Application.shared
 // that is prohibited is not, and it becomes a regular application once
 // the launch is over (below).
 app.setActivationPolicy(displaySize == nil ? .accessory : background ? .prohibited : .regular)
-var gpu: GPUDevice? = nil
 
 let platform = VZGenericPlatformConfiguration()
 platform.isNestedVirtualizationEnabled = true
@@ -258,22 +263,13 @@ if let image = diskPath {
     config.storageDevices = [VZVirtioBlockDeviceConfiguration(attachment: attachment)]
 }
 config.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
-if let size = displaySize {
-    // The display device is ours (docs/vzrun.md 1): the guest's virtio-gpu
-    // driver sees one connector with this mode at the screen's rate, and
-    // the frames go to the window's Metal layer.
-    let hz = NSScreen.main?.maximumFramesPerSecond ?? 60
-    let device = GPUDevice(width: size.width, height: size.height, hz: hz)
-    gpu = device
-    config.customVirtioDevices = [device.configuration()]
-}
 if let g = gpuPort {
-    config.customVirtioDevices = config.customVirtioDevices + [g.configuration()]
+    config.customVirtioDevices = [g.configuration()]
 }
 do {
     // One console device for our ports. Port 0, with the window: the
     // Mac's keyboard and pointer as evdev-shaped records from the view,
-    // which sv reads as /dev/vport<n>p0 (docs/vzrun.md 2). Port 1, with
+    // which sv reads as /dev/vport<n>p0 (docs/vzrun.md 1). Port 1, with
     // agent=: the agent's records both ways, /dev/vport<n>p1 (docs/m6.md 2).
     // Port 2, with peer=: another Garden's bytes both ways, /dev/vport<n>p2
     // (docs/kvts.md 5). Port 4, always: the time port, /dev/vport<n>p4
@@ -321,7 +317,7 @@ do {
 }
 
 // The input port's records: evdev's shape without its time, 8 bytes each
-// (docs/vzrun.md 2); a report is some of them and an EV_SYN.
+// (docs/vzrun.md 1); a report is some of them and an EV_SYN.
 let EV_SYN: UInt16 = 0, EV_KEY: UInt16 = 1, EV_REL: UInt16 = 2, EV_ABS: UInt16 = 3
 let BTN_LEFT: UInt16 = 0x110, BTN_RIGHT: UInt16 = 0x111, BTN_MIDDLE: UInt16 = 0x112
 let REL_HWHEEL: UInt16 = 6, REL_WHEEL: UInt16 = 8
@@ -488,73 +484,10 @@ final class PortBridge {
     }
 }
 
-// The frames: a Metal layer the size of the guest's display, fed at each
-// tick of a display link at the screen's rate (docs/vzrun.md 1): the
-// device's latest flush, blitted into the tick's drawable by a command
-// buffer that presents it; a tick with nothing new presents nothing.
-final class FrameView: NSView, CAMetalDisplayLinkDelegate {
-    let gpu: GPUDevice
-    let metal = CAMetalLayer()
-    let commands: MTLCommandQueue
-    var link: CAMetalDisplayLink!
-    var ticks = 0
-    var presented = 0
-    var firstPresent: Date? = nil
-    var lastPresent = Date()
-
-    init(frame: NSRect, gpu: GPUDevice) {
-        self.gpu = gpu
-        guard let q = gpu.metal.makeCommandQueue() else { fail("no Metal command queue for the display") }
-        commands = q
-        super.init(frame: frame)
-        metal.device = gpu.metal
-        metal.pixelFormat = .bgra8Unorm
-        metal.framebufferOnly = false // a blit's destination
-        metal.isOpaque = true
-        metal.drawableSize = CGSize(width: gpu.width, height: gpu.height)
-        wantsLayer = true // layer-backed, with the Metal layer from makeBackingLayer
-        layerContentsRedrawPolicy = .never
-        link = CAMetalDisplayLink(metalLayer: metal)
-        link.delegate = self
-        let hz = Float(gpu.hz)
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: hz, maximum: hz, preferred: hz)
-        link.add(to: .main, forMode: .common)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    override func makeBackingLayer() -> CALayer { metal }
-
-    func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
-        ticks += 1
-        let slot = gpu.take()
-        if slot < 0 {
-            return
-        }
-        guard let buffer = commands.makeCommandBuffer(), let blit = buffer.makeBlitCommandEncoder() else {
-            gpu.release(slot)
-            return
-        }
-        blit.copy(
-            from: gpu.slots[slot], sourceOffset: 0, sourceBytesPerRow: gpu.width * 4,
-            sourceBytesPerImage: gpu.width * gpu.height * 4,
-            sourceSize: MTLSize(width: gpu.width, height: gpu.height, depth: 1),
-            to: update.drawable.texture, destinationSlice: 0, destinationLevel: 0,
-            destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
-        blit.endEncoding()
-        buffer.present(update.drawable)
-        let gpu = self.gpu
-        buffer.addCompletedHandler { _ in gpu.release(slot) }
-        buffer.commit()
-        presented += 1
-        lastPresent = Date()
-        if firstPresent == nil {
-            firstPresent = lastPresent
-        }
-    }
-}
-
-// The surface: a Metal layer that Dawn owns (dawn.cc), over the frame view
-// and under the event view, hidden until a stream of the GPU ring takes
-// the surface and again when that stream ends. vzrun draws nothing on it:
+// The surface: a Metal layer that Dawn owns (dawn.cc), under the event
+// view, hidden until a stream of the GPU ring takes the surface and again
+// when that stream ends, when the window is its own black. vzrun draws
+// nothing on it:
 // the stream's wire server configures it and presents on it, on the
 // ring's thread.
 //
@@ -741,7 +674,6 @@ final class SurfaceView: NSView {
         for case let v as EventView in superview?.subviews ?? [] {
             v.pointerHidden = by // the stream draws its own pointer
         }
-        (superview as? ContentView)?.place() // the events' view is over what is shown
         glassLock.lock()
         if !by && timed + untimed != 0 {
             // Said when a drawable of the stream's has reported, with a
@@ -1071,47 +1003,6 @@ final class EventView: NSView {
     }
 }
 
-// The window's content: the frames' view, the surface's and the events'.
-//
-// The frames' view, the guest's display, is over the largest rectangle
-// of the display's shape that fits in the window, in its middle. That is
-// all of the window as it is made, the display's size in points; in a
-// window the person resized and in a fullscreen one, all of it that has
-// the display's shape, with the window's black beside the picture. Its
-// layer scales its drawables to it, as it does in a window on a screen of
-// two pixels a point: the guest's display keeps its size and the guest is
-// told nothing.
-//
-// The surface's view is over all of the window, whatever its shape: the
-// surface is the window's size, and the stream that has it is told when
-// that has changed and settled (SurfaceView.measured).
-//
-// The events' view is over the picture that is shown, the surface while
-// a stream has it and the display otherwise: its bounds are the
-// picture's, so the pointer is where the guest draws it at any size.
-final class ContentView: NSView {
-    let shape: NSSize
-    override init(frame: NSRect) {
-        shape = frame.size
-        super.init(frame: frame)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    override func resizeSubviews(withOldSize old: NSSize) { place() }
-    func place() {
-        let scale = min(bounds.width / shape.width, bounds.height / shape.height)
-        let size = NSSize(width: shape.width * scale, height: shape.height * scale)
-        let fit = backingAlignedRect(
-            NSRect(
-                x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
-                width: size.width, height: size.height),
-            options: .alignAllEdgesNearest)
-        let surfaceShown = subviews.contains { $0 is SurfaceView && !$0.isHidden }
-        for v in subviews {
-            v.frame = v is SurfaceView || (v is EventView && surfaceShown) ? bounds : fit
-        }
-    }
-}
-
 // With fullscreen=1 the VM starts when the window is fullscreen, once: the
 // person may leave fullscreen and enter it again.
 final class WindowDelegate: NSObject, NSWindowDelegate {
@@ -1167,16 +1058,6 @@ final class Delegate: NSObject, VZVirtualMachineDelegate {
                     .data(using: .utf8)!)
         }
         surfaceView?.taken(false)
-        if let g = gpu, let v = frameView {
-            // The run's display numbers (docs/vzrun.md 4): what the guest sent,
-            // what the screen got, and the rate of the presents over the time
-            // between the first and the last.
-            let seconds = v.lastPresent.timeIntervalSince(v.firstPresent ?? v.lastPresent)
-            let rate = v.presented > 1 && seconds > 0 ? Double(v.presented - 1) / seconds : 0
-            FileHandle.standardError.write(
-                "vzrun: display: \(g.transfers) transfers, \(g.flushes) flushes, \(g.dropped) dropped; \(v.presented) presented of \(v.ticks) ticks at \(g.hz) Hz, \(String(format: "%.1f", rate)) a second over \(String(format: "%.1f", seconds)) s; \(g.errors) bad commands\n"
-                    .data(using: .utf8)!)
-        }
         if let e = eventView, e.pointerReports != 0 {
             FileHandle.standardError.write(
                 "vzrun: input: \(e.pointerReports) reports of the pointer, \(e.pointerMost) in their busiest second; \(e.dragReports) of them with a button held, \(e.dragMost) in their busiest second; the Mac's pointer hidden \(e.hides) times\n"
@@ -1198,12 +1079,13 @@ final class Delegate: NSObject, VZVirtualMachineDelegate {
 }
 let delegate = Delegate()
 let vm = VZVirtualMachine(configuration: config)
-// The window's surface, when there is a window and a GPU port: the layer
+// The window's surface, when there is a window: the layer
 // and the view that shows it are made here, before the ring is served,
 // since Dawn speaks to the view from the ring's thread: when a stream
 // took the surface and when it is free again, when a drawable is wanted
 // and when one was presented. The view is put in the window below.
-if let size = displaySize, gpuPort != nil {
+let screenHz = NSScreen.main?.maximumFramesPerSecond ?? 60
+if let size = displaySize {
     let layer = CAMetalLayer()
     // Two drawables and not the layer's three: a frame that is presented
     // waits behind fewer, 23 ms to the glass where three give 32
@@ -1213,10 +1095,9 @@ if let size = displaySize, gpuPort != nil {
     layer.maximumDrawableCount = 2
     surfaceView = SurfaceView(
         frame: NSRect(x: 0, y: 0, width: size.width, height: size.height), layer: layer)
-    let hz = NSScreen.main?.maximumFramesPerSecond ?? 60
     garden_gpu_display(
         Unmanaged.passUnretained(layer).toOpaque(), surfaceView!.size.0, surfaceView!.size.1, surfaceView!.scale,
-        UInt32(1_000_000_000 / hz),
+        UInt32(1_000_000_000 / screenHz),
         { taken in DispatchQueue.main.async { surfaceView?.taken(taken != 0) } },
         { surfaceView?.wanted.signal() })
 }
@@ -1266,20 +1147,22 @@ DispatchQueue.main.asyncAfter(deadline: .now() + timeoutSeconds) {
     }
 }
 if let size = displaySize {
-    // A window with our frame view and, over it, the event view; the
-    // application's run loop in place of the plain queue: the main queue
-    // is served either way, so the delegate and the timeout above still fire.
+    // A window with the surface's view and, over it, the event view,
+    // each over all of the window whatever its size: the surface is the
+    // window's size, and the stream that has it is told when that has
+    // changed and settled (SurfaceView.measured), and the pointer is where
+    // that stream draws it. The application's run loop in place of the
+    // plain queue: the main queue is served either way, so the delegate
+    // and the timeout above still fire.
     let frame = NSRect(x: 0, y: 0, width: size.width, height: size.height)
-    let container = ContentView(frame: frame)
-    let view = FrameView(frame: frame, gpu: gpu!)
-    frameView = view
-    container.addSubview(view)
-    if let surface = surfaceView {
-        container.addSubview(surface)
-    }
-    // The events are ours: a view over the framework's that draws nothing
-    // and turns what the hand does into records on the input port.
+    let container = NSView(frame: frame)
+    let surface = surfaceView!
+    surface.autoresizingMask = [.width, .height]
+    container.addSubview(surface)
+    // The events are ours: a view that draws nothing and turns what the
+    // hand does into records on the input port.
     let events = EventView(frame: frame, writer: inputPipe!.fileHandleForWriting.fileDescriptor)
+    events.autoresizingMask = [.width, .height]
     container.addSubview(events)
     eventView = events
     // AppKit puts moves of the pointer that wait together, as when the
@@ -1288,11 +1171,8 @@ if let size = displaySize {
     // came at the screen's rate, 117 to 120 a second; what it would be
     // with it on was not counted.
     NSEvent.isMouseCoalescingEnabled = false
-    // Resizable, for fullscreen's sake: a window that cannot be resized
-    // is fullscreen at its own size in the middle of a black screen, and
-    // one whose delegate says the screen's size instead keeps that size
-    // when fullscreen is left. Resized by hand it scales the picture as
-    // fullscreen does (ContentView).
+    // Resizable: the surface is the window's size, whatever that becomes,
+    // fullscreen as well.
     let window = NSWindow(
         contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
         backing: .buffered, defer: false)
@@ -1300,7 +1180,7 @@ if let size = displaySize {
     window.contentView = container
     // Fullscreen by the window's green button and by the menu's item,
     // which has the system's shortcuts. The window's black is what shows
-    // beside the picture where the window's shape is not the display's.
+    // while no stream has the surface.
     window.collectionBehavior = [.fullScreenPrimary]
     window.backgroundColor = .black
     // Never resized to nothing, where a pointer's place in the picture is
@@ -1338,7 +1218,7 @@ if let size = displaySize {
         app.activate(ignoringOtherApps: true)
     }
     window.makeFirstResponder(events)
-    surfaceView?.startTicks(of: window, hz: gpu!.hz)
+    surface.startTicks(of: window, hz: screenHz)
     if fullscreen {
         // Asked for once the application's run loop turns, and the VM
         // starts when the window is fullscreen (WindowDelegate). Not asked

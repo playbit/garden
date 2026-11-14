@@ -1,25 +1,27 @@
 -- apps.compositor.gpu: the compositor's renderer on the GPU (docs/m7.md
 -- 7), through wgpu. One pipeline draws everything: a rect, an image, a
 -- glyph of a text and the cursor are each a quad, an instance of 48 bytes
--- in one vertex buffer, in the order the software renderer paints them,
+-- in one vertex buffer, back to front in the order of the tree's walk,
 -- blended over what is there as a color already multiplied by its alpha
 -- is. The walk clips each quad to its clip as it writes it, so a clip
 -- never ends a draw: the draws of a frame are split only where the
 -- texture changes.
 --
--- The arithmetic is the software renderer's, so that a frame is its
--- frame: the shader reads an image's and an atlas's texels as the whole
--- numbers they are, with no sampler, at the pixel the software renderer
--- computes, the source's origin and a step in 16.16 a pixel of the node;
--- a glyph's color is the node's times the glyph's coverage in whole
--- numbers; and the target is BGRA8Unorm, which holds what it is given.
+-- The arithmetic is in whole numbers, so that a frame is the same
+-- bytes wherever it is drawn, and the hashes of the tests' frames are
+-- those of the software renderer this one replaced, which computed the
+-- same (docs/m7.md 7): the shader reads an image's and an atlas's texels
+-- as the whole numbers they are, with no sampler, at the source's origin
+-- and a step in 16.16 a pixel of the node; a glyph's color is the node's
+-- times the glyph's coverage in whole numbers; and the target is
+-- BGRA8Unorm, which holds what it is given.
 --
 -- A resource becomes a texture once for each client that sent it, from
 -- that client's own object, before the first frame after its hash was
 -- checked (sync), and the texture goes with the client or the resource.
--- A client's nodes read its own texture, as the software renderer reads
--- its own object: what a client writes into its object after the hash
--- was checked changes its own tile and no other. The
+-- A client's nodes read its own texture: what a client writes into its
+-- object after the hash was checked changes no other client's tile, and
+-- its own not at all, the texture having the bytes as they were. The
 -- instances of a frame go to the buffer INSTANCES at a time, each such
 -- part a submit of its own, so that a frame of any size is drawn from a
 -- buffer of one size: the walk stops where the buffer has no room for
@@ -37,12 +39,11 @@
 -- Without a surface
 -- the target is a texture of the Display's size: capture copies it to a
 -- buffer, maps that and has the bytes arrive in the Display's own frame
--- buffer, which the compositor then presents as it presents a frame it
--- drew itself. On the surface such a texture, of the display's size in
--- units, is where the compositor draws the scene once more when it
--- comes to rest, a pixel a unit, for the picture capture reads back
--- into the tree object (cell/scene.h, "The picture"): the picture the
--- path without a window draws.
+-- buffer, which the compositor then presents. On the surface such a
+-- texture, of the display's size in units, is where the compositor
+-- draws the scene once more when it comes to rest, a pixel a unit, for
+-- the picture capture reads back into the tree object (cell/scene.h,
+-- "The picture"): the picture the path without a window draws.
 --
 -- An error of the device's is this renderer's own, since it sends
 -- nothing a client chose but numbers it has checked: it is printed, and
@@ -293,7 +294,7 @@ fn sync g ref wgpu.Gpu, c ref Caps = {
 };
 
 -- Frame f onto the target: black, then every client's root in its tile,
--- its motions advanced to f first, then the cursor, as render has it: a
+-- its motions advanced to f first, then the cursor: a
 -- part for as much of it as the buffer holds, until it is whole. With
 -- tosurface the target is the texture of this tick's drawable, which the
 -- compositor draws at a tick that says one is there (docs/m7.md 6), and
@@ -354,8 +355,10 @@ fn fill f int -> bool = {
   true;
 };
 
--- Client k's tree from where its walk stands, in the software
--- renderer's order (apps.compositor.walk), a quad per rect and image and
+-- Client k's tree from where its walk stands, depth first, a node
+-- before its children, the children in order, then the next sibling, a
+-- group moving and scrolling its children and clipping them when it has
+-- a size; a quad per rect and image and
 -- one per glyph: true when the tree is walked, false when the buffer has
 -- no room for the next node's instances, a text's being one a byte at
 -- most, with the cursor's kept free. The node stays on the stack then.
@@ -382,7 +385,7 @@ fn walk k int -> bool = {
 };
 
 -- Node i, a rect at (x, y), within the clip: nothing for a color of no
--- alpha, as fill has it.
+-- alpha.
 fn rect k Clip, x int, y int, i int = {
   let color = nodes[i].n.color;
   let b = clipto k x y (int nodes[i].n.w) (int nodes[i].n.h);
@@ -391,8 +394,9 @@ fn rect k Clip, x int, y int, i int = {
 };
 
 -- Node i of client slot, an image at (x, y): its source rectangle
--- scaled to its size by the steps blit takes, read from where the clip
--- leaves the box, out of the client's own texture of the resource.
+-- scaled to its size by nearest neighbour, a step in 16.16 a pixel, read
+-- from where the clip leaves the box, out of the client's own texture of
+-- the resource, RGBA8 premultiplied, rows top down.
 fn image slot int, k Clip, x int, y int, i int = {
   let n = nodes[i].n;
   if n.w == 0 || n.h == 0 then return;
@@ -402,9 +406,10 @@ fn image slot int, k Clip, x int, y int, i int = {
 };
 
 -- Node i of client slot, text at (x, y): a quad a code point, cell after
--- cell, each the glyph's cell of the font's atlas, as drawtext has it;
--- nothing of a line the clip leaves none of, or of what is to the clip's
--- right.
+-- cell, each the glyph's cell of the font's atlas, tinted by the node's
+-- color, the glyph's alpha its coverage, a code point the font lacks its
+-- last glyph; nothing of a line the clip leaves none of, or of what is
+-- to the clip's right.
 fn text slot int, k Clip, x int, y int, i int = {
   let ri = int nodes[i].resource - 1;
   let f = resources[ri].r;

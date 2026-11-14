@@ -1,5 +1,5 @@
-/* sv/display.c: see sv/display.h. The frames and their numbers, the memory
- * display with its synthetic vblank, and the dump of presented frames as
+/* sv/display.c: see sv/display.h. The frames and their numbers, the
+ * vblank, a timer on a grid of 60 Hz, and the dump of presented frames as
  * PNG files with their hashes (docs/m4.md 2). */
 #include "sv/display.h"
 
@@ -14,13 +14,12 @@
 #include "sv/vm.h"
 
 #define BUFFERS 2
-/* The memory display: the mode vzrun's window has by default, at 60 Hz. */
+/* The mode: the size vzrun's window has by default, at 60 Hz. */
 #define MEMORY_W      1280
 #define MEMORY_H      800
 #define MEMORY_PERIOD 16666667
 
 static struct display_mode mode;
-static int                 has_device;
 static uint8_t*            buffers[BUFFERS];
 static uint64_t            buffer_size;
 static uint64_t            presented;        /* frames presented so far: the last one's number */
@@ -32,8 +31,8 @@ static uint64_t            late_min_ns; /* how late after the vblank its event w
 static uint64_t            late_max_ns;
 static uint64_t            late_sum_ns;
 static uint64_t            late_count;
-static int64_t             vblank_fd;     /* the memory display's timerfd */
-static uint64_t            vblank_epoch;  /* the memory display's grid starts here */
+static int64_t             vblank_fd;     /* the vblank's timerfd */
+static uint64_t            vblank_epoch;  /* the vblanks' grid starts here */
 static uint64_t            vblank_due_ns; /* when the frame in flight is shown */
 static uint64_t            frames_left;   /* presented frames still to dump */
 static uint8_t*            scanlines;     /* the dump's image: a filter byte and RGB per row */
@@ -43,7 +42,7 @@ static uint64_t round_up(uint64_t n, uint64_t to) {
     return (n + to - 1) / to * to;
 }
 
-static void memory_display_open(void) {
+void display_open(uint64_t frames) {
     mode.w = MEMORY_W;
     mode.h = MEMORY_H;
     mode.pitch = MEMORY_W * 4;
@@ -54,17 +53,9 @@ static void memory_display_open(void) {
     }
     vblank_epoch = sv_now_ns();
     print_str(SV_STDERR, "sv: display: memory, 1280x800 at 60 Hz\n");
-}
-
-void display_open(uint64_t frames) {
-    if (drm_display_open(&mode)) {
-        has_device = 1;
-    } else {
-        memory_display_open();
-    }
-    /* The holder's buffers: sv's own memory either way (sv/display.h on
-     * why not the device's), a memslot like a Memory object's pages, in
-     * whole blocks so that the host backs every 2 MiB of it with one
+    /* The holder's buffers: sv's own memory, a memslot like a Memory
+     * object's pages, in whole blocks so that the host backs every 2 MiB
+     * of it with one
      * stage-2 entry (docs/measurements/m2-step-8-huge-pages.md): a memslot
      * that ends inside a block gets that block in pages, a nested fault
      * each. */
@@ -87,10 +78,6 @@ void display_open(uint64_t frames) {
 
 const struct display_mode* display_mode(void) {
     return &mode;
-}
-
-int display_is_device(void) {
-    return has_device;
 }
 
 uint8_t* display_buffer(uint32_t i) {
@@ -185,20 +172,16 @@ uint64_t display_present(uint32_t i) {
     presented++;
     presented_buffer = i;
     in_flight = presented;
-    if (has_device) {
-        drm_display_present(i, presented, buffers[i]);
-    } else {
-        /* Shown at the next vblank of the grid, like a real display. */
-        uint64_t now = sv_now_ns();
-        uint64_t k = (now - vblank_epoch) / MEMORY_PERIOD + 1;
-        vblank_due_ns = vblank_epoch + k * MEMORY_PERIOD;
-        struct linux_itimerspec its = {
-            .interval = { .sec = 0, .nsec = 0 },
-            .value = { .sec = 0, .nsec = (int64_t)(vblank_due_ns - now) },
-        };
-        if (linux_timerfd_settime(vblank_fd, &its) < 0) {
-            sv_die("display: timerfd_settime failed");
-        }
+    /* Shown at the next vblank of the grid, like a real display. */
+    uint64_t now = sv_now_ns();
+    uint64_t k = (now - vblank_epoch) / MEMORY_PERIOD + 1;
+    vblank_due_ns = vblank_epoch + k * MEMORY_PERIOD;
+    struct linux_itimerspec its = {
+        .interval = { .sec = 0, .nsec = 0 },
+        .value = { .sec = 0, .nsec = (int64_t)(vblank_due_ns - now) },
+    };
+    if (linux_timerfd_settime(vblank_fd, &its) < 0) {
+        sv_die("display: timerfd_settime failed");
     }
     if (frames_left != 0) {
         frames_left--;
@@ -208,21 +191,16 @@ uint64_t display_present(uint32_t i) {
 }
 
 int64_t display_fd(void) {
-    return has_device ? drm_display_fd() : vblank_fd;
+    return vblank_fd;
 }
 
 uint64_t display_shown(uint64_t* when_ns) {
-    uint64_t n;
-    if (has_device) {
-        n = drm_display_shown(when_ns);
-    } else {
-        uint64_t expiries;
-        if (linux_read(vblank_fd, &expiries, sizeof expiries) != sizeof expiries) {
-            sv_die("display: the vblank could not be read");
-        }
-        n = in_flight;
-        *when_ns = vblank_due_ns;
+    uint64_t expiries;
+    if (linux_read(vblank_fd, &expiries, sizeof expiries) != sizeof expiries) {
+        sv_die("display: the vblank could not be read");
     }
+    uint64_t n = in_flight;
+    *when_ns = vblank_due_ns;
     if (n == 0) {
         return 0;
     }

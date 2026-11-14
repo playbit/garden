@@ -61,7 +61,8 @@
                        /* listing then ROOTS's; INIT_E_NOIMAGE for an image the cache does */
                        /* not hold, INIT_E_TOOBIG for an image larger than its region of the */
                        /* slot, KV_E_CORRUPT for an entry that is not its image (deleted), */
-                       /* SYS_E_INVALID for a bad line */
+                       /* SYS_E_INVALID for a bad line, and for one with a compositor */
+                       /* and no gpu, the cell it draws with */
 #define INIT_ACTIVATE                                                                          \
     10                /* the slot holding root hash, trial, good or current, copied to current \
                        */

@@ -121,7 +121,6 @@ is over boots. The entry has the method and the spread.
 | the same frame from its tick to Dawn's present, drawn at the tick, and its bytes on the GPU ring | 0.36 to 1.03 ms, 1.5 at most; 48,640 bytes | 2026-11-14 | [m7-b3-numbers](m7-b3-numbers.md) |
 | a client's present to the frame message that says it is shown, on the window's surface at 120 Hz | 8.0 to 9.1 ms | 2026-11-14 | [m7-b3-numbers](m7-b3-numbers.md) |
 | `NODE_PUT`, per node | 1,584 ns idle, 1,078 busy | 2026-11-07 | [m4-step-8-numbers](m4-step-8-numbers.md) |
-| presents on the screen, 120 Hz | 300 of 324 ticks, 119.3 a second | 2026-11-08 | [vzrun-step-3-presents](vzrun-step-3-presents.md) |
 | an input record to the cell's message, 12 rects, mean, beside the compositor on the window's surface | 622 to 744 µs | 2026-11-14 | [m7-b3-numbers](m7-b3-numbers.md) |
 | an input record to the present of the frame that shows it, mean, and with Dawn's present to the glass | 0.87 to 1.06 ms; about 22 ms | 2026-11-14 | [m7-b3-numbers](m7-b3-numbers.md) |
 | the compositor's first present on the window's surface, after its cell's start, Metal having its pipeline | 34 to 45 ms | 2026-11-14 | [m7-b3-numbers](m7-b3-numbers.md) |
@@ -151,7 +150,7 @@ is over boots. The entry has the method and the spread.
 | **Boot and build** | | | |
 | the kernel to `Run /init`, four virtio devices | 22.5 to 27.9 ms, mean 25.2 of 20 | 2026-11-10 | [virtio-probe](virtio-probe.md) |
 | `sv`'s first instruction; every cell made | mean 23.0 ms; 35.1 ms | 2026-11-10 | [virtio-probe](virtio-probe.md) |
-| `garden boot` with a window, to the gateway's pong | 313 to 391 ms, mean 353 | 2026-11-10 | [virtio-probe](virtio-probe.md) |
+| `garden boot` with a window, the desktop of the compositor, the gateway and the `gpu` cell, to the gateway's pong | 299 to 397 ms, mean 318 | 2026-11-14 | [m7-b4-deletion](m7-b4-deletion.md) |
 | a boot from the boot space, offscreen, to the gateway's pong; a restart, `ACTIVATE` to the restarted gateway's pong | 251 to 279 ms, mean 268.0; 102.5 to 122.2 ms, median 113.9 | 2026-11-13 | [boot-slot-v2](boot-slot-v2.md) |
 | init's map of the boot space and its read of a root's line, at a boot from it | 420 to 532 µs | 2026-11-13 | [boot-slot-v2](boot-slot-v2.md) |
 | the build of one app in C, `tools/build-app.sh tests/hello.c` | 129 to 139 ms | 2026-11-11 | [build-app](build-app.md) |

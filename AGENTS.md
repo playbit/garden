@@ -49,10 +49,10 @@ sv/                   host supervisor (Linux/KVM); sv/linux.h is its syscall lay
 cell/                 cell runtime linked into every app; cell/sys.h is the
                       interface between sv and cells, single source of truth
 apps/<name>.c         the cells the system runs, one source file each, each
-                      a flat binary image: init, the compositor, the
-                      gateway, the GPU's cell, the replicator and the
-                      source cell, the graph and lang's compiler in a
-                      cell, its records cell/source.h
+                      a flat binary image: init, the gateway, the GPU's
+                      cell, the replicator and the source cell, the
+                      graph and lang's compiler in a cell, its records
+                      cell/source.h
 tests/<name>.c        the tests, benchmarks and acceptance demos, the same:
                       the image is _build/tests/<name>.bin
 src/                  the source tree of the app language (docs/lang.md 2): a
@@ -62,7 +62,7 @@ src/                  the source tree of the app language (docs/lang.md 2): a
 src/apps/<name>.g     apps in the app language: the program apps.<name>.main,
                       compiled to C by lang build; the image is
                       _build/apps/<name>.g.bin: apps.compositor, the
-                      compositor's twin (docs/m7.md 9, B0)
+                      compositor, which draws with the GPU (docs/m7.md 7)
 src/tests/<name>.g    the tests and examples in the app language, the same:
                       the program tests.<name>.main, the image
                       _build/tests/<name>.g.bin
@@ -277,9 +277,10 @@ anywhere: no packages, no init system, no shell inside the image.
     a minute; after that the kernel is a no-op unless its configuration
     changes.
   - Boot by hand: `_build/vzrun <Image> <initramfs.cpio> "<command line>"
-    <MiB> <CPUs> [share=<directory>] [disk=<image>] [display=<W>x<H>]`.
-    `display=` attaches `vzrun`'s own virtio-gpu device of that size, at
-    the screen's rate, and shows the VM in a window (docs/vzrun.md 1).
+    <MiB> <CPUs> [share=<directory>] [disk=<image>] [gpu=1] [display=<W>x<H>]`.
+    `display=` shows a window of that size in points, whose picture is
+    what a cell draws on the window's WebGPU surface, and needs `gpu=1`,
+    the GPU port and the ring (docs/vzrun.md 2).
     The shipped form, with no share:
     `_build/vzrun _build/linux/Image _build/initramfs.cpio "console=hvc0 thp_anon=2M:always driver_async_probe=virtio-pci srcutree.convert_to_big=1 -- /tests/hello.bin" 2048 4 disk=_build/store.img`.
     `thp_anon=2M:always` gives `sv`'s pools huge pages, so that a cell's
@@ -347,7 +348,11 @@ anywhere: no packages, no init system, no shell inside the image.
 - **Raspberry Pi 5.** Raspberry Pi OS 64-bit; the default kernel uses 16 KiB
   pages and has KVM. `sv` ran there as a normal process in M0; since M2
   step 4 it refuses to run cells without a store, because every cell gets
-  a heap. The Pi gets a device path with its own milestone.
+  a heap. The Pi gets a device path with its own milestone. Its display
+  will want the kernel's DRM, which `sv` drove until rsms/garden#190
+  removed that code with the last device it had: docs/m4.md 2 names the
+  commit that holds it and what it holds, to read before writing it
+  anew.
 - **Build:** `make`, anywhere clang, lld and GNU make 4 are installed
   (`gmake` from Homebrew on a Mac whose `make` is the system's 3.81,
   which the `Makefile` refuses, section 5). It produces
@@ -689,25 +694,31 @@ anywhere: no packages, no init system, no shell inside the image.
   on `run.sh`'s line are `sv`'s options and go before the images, except
   `incognito=1`, which is `vzrun`'s: the store on a copy-on-write clone
   of `_build/store.img` that the run throws away, so that a test leaves
-  the image as it found it (docs/vzrun.md 3), `pause=<seconds>`, the
+  the image as it found it (docs/vzrun.md 2), `pause=<seconds>`, the
   test of `tests/time` above, and `display=1` (or
-  `display=<W>x<H>`), also `vzrun`'s: the VM gets a
-  display and a window on the Mac, and `sv` puts its first frame up
-  (docs/m4.md 2); the window is `vzrun`'s own virtio-gpu device, and the
-  cell's frames are on it at the screen's rate, 120 Hz on a ProMotion
-  screen (docs/vzrun.md 1, measured in
-  docs/measurements/vzrun-step-2-display-device.md and
-  vzrun-step-3-presents.md). The window can be made fullscreen, by its
+  `display=<W>x<H>`, the size in points), also `vzrun`'s: a window on
+  the Mac that shows what the stream of the GPU ring that has the
+  window's WebGPU surface draws on it, at the screen's ticks, 120 Hz
+  on a ProMotion screen, and is black while no stream has it
+  (docs/vzrun.md 2, docs/m7.md 6). It needs `gpu=<cell>` on the line,
+  for which `run.sh` adds `vzrun`'s `gpu=1`: without that `vzrun`
+  refuses, `vzrun: display= needs gpu=1: a window shows what is drawn
+  on its WebGPU surface`. The guest has no display device. `sv`'s
+  Display is in memory, 1280 by 800 at 60 Hz, with a window and
+  without one, and `sv` says so at every boot, `sv: display: memory,
+  1280x800 at 60 Hz` (docs/m4.md 2). The window can be made
+  fullscreen, by its
   green button or Control-Command-F, and `fullscreen=1` beside
   `display=1`, `vzrun`'s as well, has it fullscreen before the VM
-  starts: the picture scaled to the screen, the guest's display the
-  size it was; `background=1` beside it shows the window behind the
-  application that has the keyboard (docs/vzrun.md 3). With the window
+  starts, the surface the screen's size; `background=1` beside it
+  shows the window behind the
+  application that has the keyboard (docs/vzrun.md 2). With the window
   come the Mac's
   keyboard and pointer, as records on a port of a virtio console
-  device that `vzrun`'s own view writes (docs/vzrun.md 2), which `sv`
-  finds at boot and gives to the compositor as the Input with the
-  Display; `tests/framebuffer` prints every record it gets as the holder
+  device that `vzrun`'s own view writes (docs/vzrun.md 1): `vzrun` puts
+  `window=1` on the kernel's line when it shows a window, `sv` looks
+  for the port with that word and gives it to the compositor as the
+  Input with the Display, the pointer scaled to the Display's mode
   (docs/m5.md 2 and 3).
   `input=<file>` before the images replays a text file on the share,
   one event per line with its time in milliseconds from `sv`'s start
@@ -747,7 +758,7 @@ anywhere: no packages, no init system, no shell inside the image.
   _build/apps/gateway.bin` boots an instance through `vzrun` and waits
   for its pong, in a window in the front, launched through `open` as the
   person would launch it (macOS lets nothing else take the front;
-  docs/vzrun.md 3); `background=1` before the images shows the window
+  docs/vzrun.md 2); `background=1` before the images shows the window
   without taking the keyboard, `offscreen=1` runs without one, on the
   memory display as `run.sh` does, and `incognito=1` runs on a clone of
   the store image that the run throws away, so that instances can run
@@ -777,7 +788,8 @@ anywhere: no packages, no init system, no shell inside the image.
   sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>]
   [source=<x>] [gpu=<x>]` (each a
   hash or an image pushed first; a root into the trial slot, its hash
-  printed), `roots` (the three slots and which one booted), `try <root>`
+  printed; a root with a compositor names a `gpu` cell, and one
+  without is refused), `roots` (the three slots and which one booted), `try <root>`
   (a second instance, `<name>-try`, incognito on a clone of this one's
   store with `system=<root>`), `activate <root>` (the root made current,
   the instance restarted into it, then declared good, or the failure
@@ -793,8 +805,12 @@ anywhere: no packages, no init system, no shell inside the image.
   agent as the Model Context Protocol over stdio (docs/m6.md 7):
   `claude mcp add garden -- <repo>/_build/garden mcp`, then the tools
   `garden_boot` (the images, none for the boot space, `system`, `sv`'s
-  options and `offscreen`, `background` and `incognito` as parameters of
-  their own), `garden_stage`, `garden_roots`, `garden_try`,
+  options, `gpu`, the GPU's cell, among them, and `offscreen`,
+  `background` and `incognito` as parameters of their own; the desktop
+  is the images `_build/apps/compositor.g.bin`,
+  `_build/apps/gateway.bin` and `_build/apps/gpu.bin` with `compositor`
+  0, `gateway` 1 and `gpu` 2), `garden_stage`, `garden_roots`,
+  `garden_try`,
   `garden_activate`, `garden_good`, `garden_src` (`garden src`, the
   operation, its words and a put's or a replace's text as parameters), `garden_apps`
   (every app's source, its header's first sentence and its image),
@@ -874,8 +890,8 @@ anywhere: no packages, no init system, no shell inside the image.
   end says how long `vzrun`'s next frame for the stream came after a
   frame of the client's went onto the ring, on average over the stream.
   With `display=1`
-  beside `gpu=<cell>` the window has a WebGPU surface (docs/m7.md 6),
-  which the first stream that asks is given: `./run.sh display=1 gpu=0
+  beside `gpu=<cell>` there is a window, whose WebGPU surface (docs/m7.md 6)
+  the first stream that asks is given: `./run.sh display=1 gpu=0
   _build/apps/gpu.bin _build/tests/gpugradient.g.bin` has
   `tests.gpugradient` draw a moving gradient on it through `wgpu`'s
   surface calls for 1,200 frames, one at every tick of the screen that
@@ -929,25 +945,27 @@ anywhere: no packages, no init system, no shell inside the image.
   Display, which it finds in the first message on its boot endpoint, and `frames=<n>`
   writes the first n presented frames to `_build/frames/<n>.png` with
   their hashes on the console. `tests/framebuffer` with `compositor=0` presents
-  sixty frames of a moving gradient and prints when each was shown, with
-  `display=1` in the window, without it on the memory display.
-  `tests/deadline` with `compositor=0 display=1` presents 120 frames at
-  each of nine delays after the vblank and counts how many made the next
-  one: how late a present can be on this host. `apps/compositor` with
-  `compositor=0` and `tests/rects` beside it: the compositor (docs/m4.md
-  4, in C until B4 deletes it) holds the Display, composites every
+  300 frames of a moving gradient on the Display and prints when the
+  first three were shown, then what their intervals were. `apps.compositor` (`src/apps/compositor.g`, the image
+  `_build/apps/compositor.g.bin`) with `compositor=0` and `tests/rects`
+  beside it: the compositor (docs/m4.md 4) holds the Display,
+  composites every
   client's tree into a tile and answers each present with a frame
-  message; `_build/apps/compositor.g.bin` in its place is its twin in
-  the language, `apps.compositor` (docs/m7.md 9, B0), which prints the
-  same lines, its last with a number more, and draws the same frames,
-  and on a line with a `gpu` cell
-  draws them with the GPU (docs/m7.md 7; `src/apps/compositor/gpu.g`):
-  `./run.sh compositor=0 gpu=2 frames=11 _build/apps/compositor.g.bin
+  message. It draws with the GPU and with nothing else (docs/m7.md 7;
+  `src/apps/compositor/gpu.g`), so a line with a compositor names a
+  `gpu` cell, last so that the clients keep their indices:
+  `./run.sh compositor=0 gpu=2 frames=2 _build/apps/compositor.g.bin
   _build/tests/rects.bin _build/apps/gpu.bin` has init make the
   compositor that cell's client, and the compositor draw each frame
   into a texture whose bytes arrive in the Display's frame buffer,
-  which it presents: the frames of `frames=<n>` hash as the software
-  renderer's do. With `display=1` on such a line, or `garden boot
+  which it presents: the frames of `frames=<n>` hash as those of the
+  software renderer it replaced did, frame 1 of `tests/rects`
+  `a595d1d4f6dd2afa`. With two clients the `gpu` cell is `gpu=3`, and
+  an input script goes among the words, `input=tests/clicker.input`.
+  On a line without a `gpu` cell the compositor prints `compositor:
+  FAILED: no GPU's cell on the line, and the compositor draws with it:
+  run with gpu=<its cell> and _build/apps/gpu.bin` and exits 1.
+  With `display=1` on a line with both, or `garden boot
   compositor=0 gateway=1 gpu=2 _build/apps/compositor.g.bin
   _build/apps/gateway.bin _build/apps/gpu.bin`, the compositor draws on
   the window's WebGPU surface at the screen's ticks and presents
@@ -965,8 +983,6 @@ anywhere: no packages, no init system, no shell inside the image.
   as many pixels as the screen has to a point, and tells its clients
   their tiles'; minimize or cover it, and it says that the display
   sleeps and draws nothing until it says that it is awake.
-  `apps/compositor.c` on such a line drops the Channel and draws in
-  software;
   `tests/rects` draws a background, three rects, a clipped group, a disc
   image at its size and three times it and a megabyte of gradient at
   half its side, then earns every refusal a record or a resource can
@@ -985,8 +1001,8 @@ anywhere: no packages, no init system, no shell inside the image.
   `tests/hello` as busy cells, prints what an empty frame, 100 and 1,000
   rects, a full-tile image and 50 lines of text cost to composite, how
   long a present takes to be shown, and the time of a put; the
-  compositor's last line has its turns after a vblank, and the one in
-  the language how long input took to its frame's present; in a window
+  compositor's last line has its turns after a vblank and how long
+  input took to its frame's present; in a window
   `vzrun` says at the surface stream's end how long after its tick a
   frame was presented and how many bytes of the ring it was
   (docs/m7.md 7). The budget is
@@ -1134,7 +1150,8 @@ anywhere: no packages, no init system, no shell inside the image.
   through `_build/obj/apps/<name>.g.c` and linked as a C app is, to
   `_build/apps/<name>.g.bin`; a test is the same under `tests`, from
   `src/tests/<name>.g` to `_build/tests/<name>.g.bin`, and every
-  program in the language so far is one. `tests.hello` is the twin of `tests/hello.c`
+  program in the language so far is one, but the compositor,
+  `apps.compositor`. `tests.hello` is the twin of `tests/hello.c`
   and prints the same lines (`./run.sh _build/tests/hello.g.bin`);
   `tests.panic` ends with a fault record whose ELR is the `panic`;
   `tests.tree` (the binary tree of docs/lang.md in one grow-only array,
@@ -1254,7 +1271,8 @@ anywhere: no packages, no init system, no shell inside the image.
   docs/measurements/lang-a8b-growable-roots.md). Under `fork=` a
   program whose forked table names an object ends at its start, since
   the fork does not copy the object. The C apps stay beside their twins
-  until the language is stable, so that nothing in the OS waits on it.
+  until the language is stable; the compositor is in the language alone
+  (docs/m7.md decisions 5 and 16).
 
 Keep the codebase small, direct and easy to audit. Prefer a hundred lines you
 can read in one sitting to a dependency.

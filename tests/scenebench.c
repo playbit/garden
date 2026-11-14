@@ -6,9 +6,10 @@
  * time says how long a present takes to reach the screen. It also times
  * 1,000 puts into the ring. With tests/hello beside it as a busy cell, or
  * two of them, the same numbers under load:
- *   ./run.sh compositor=0 _build/apps/compositor.bin _build/tests/scenebench.bin
- *   ./run.sh compositor=0 _build/apps/compositor.bin _build/tests/scenebench.bin
- * _build/tests/hello.bin */
+ *   ./run.sh compositor=0 gpu=2 _build/apps/compositor.g.bin _build/tests/scenebench.bin
+ * _build/apps/gpu.bin
+ *   ./run.sh compositor=0 gpu=3 _build/apps/compositor.g.bin _build/tests/scenebench.bin
+ * _build/tests/hello.bin _build/apps/gpu.bin */
 #include "cell/cell.h"
 
 #define SAY(s)   cell_write(s, sizeof s - 1)

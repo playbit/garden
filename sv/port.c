@@ -1,6 +1,6 @@
 /* sv/port.c: the console ports (docs/m6.md 2, docs/kvts.md 5). A port is a
  * character device of the console driver, /dev/vport<n>p<k>, on the device
- * whose port 0 is the Mac's input (docs/vzrun.md 2): port 1 is the
+ * whose port 0 is the Mac's input (docs/vzrun.md 1): port 1 is the
  * agent's, port 2 the peer's, which vzrun bridges each to a Unix socket on
  * the Mac, and port 3 the GPU's, which vzrun serves itself (docs/m7.md 3). Reads are the main
  * thread's: each read of up to SYS_MSG_MAX bytes is one message queued at the port's cell-side

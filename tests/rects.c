@@ -6,7 +6,8 @@
  * every refusal of docs/m4.md 7 acceptance 7 that a record or a resource
  * can earn, each answered and the client alive after it. Run beside the
  * compositor:
- *   ./run.sh compositor=0 frames=2 _build/apps/compositor.bin _build/tests/rects.bin
+ *   ./run.sh compositor=0 gpu=2 frames=2 _build/apps/compositor.g.bin _build/tests/rects.bin
+ * _build/apps/gpu.bin
  * Two of them side by side are the tiling, and the second's images are
  * the first's: the compositor says it holds them already. */
 #include "cell/cell.h"

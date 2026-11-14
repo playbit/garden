@@ -34,8 +34,9 @@
  * which is a key and no place, INIT_CELLS_MAX of them. While wiring the
  * line a failure ends the run, as sv's did; while serving the gateway,
  * every failure is the request's answer, with what was made undone.
- *   ./run.sh compositor=0 _build/apps/compositor.bin _build/tests/rects.bin
- * appends this image and first=2 to the line. */
+ *   ./run.sh compositor=0 gpu=2 _build/apps/compositor.g.bin _build/tests/rects.bin
+ * _build/apps/gpu.bin
+ * appends this image and first=3 to the line. */
 #include "cell/cell.h"
 #include "cell/init.h"
 
@@ -1551,7 +1552,9 @@ static const char* const root_keys[ROOT_ROLES] = {
 static const char* const root_labels[ROOT_ROLES] = {
     "compositor", "gateway", "replicator", "source", "gpu"
 };
-#define ROLE_GATEWAY 1
+#define ROLE_COMPOSITOR 0
+#define ROLE_GATEWAY    1
+#define ROLE_GPU        4
 
 struct root_line {
     uint8_t has[ROOT_ROLES];
@@ -1818,11 +1821,17 @@ static int64_t stage_write(
 /* STAGE: the line checked, every image it names, the sv and init in the
  * cache, the two images within their regions, the trial slot written and
  * committed with the cache, SYNC. 0 and the root's hash, or the refusal
- * with the slot as it was. */
+ * with the slot as it was. A line with a compositor and no GPU's cell is
+ * refused here, where a root is made: the compositor draws with that cell
+ * and with nothing else (docs/m7.md 7), so such a root would come up with
+ * nothing on screen. */
 static int64_t stage(const struct init_request* q, uint8_t root[SHA256_SIZE]) {
     struct root_line r;
     uint64_t         len = length(q->name, sizeof q->name);
     if (len >= SYS_BOOT_LINE_MAX || line_parse(q->name, len, &r) < 0) {
+        return SYS_E_INVALID;
+    }
+    if (r.has[ROLE_COMPOSITOR] && !r.has[ROLE_GPU]) {
         return SYS_E_INVALID;
     }
     int64_t made = listing_make(); /* the reply's listing: made before anything changes */

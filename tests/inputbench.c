@@ -5,8 +5,8 @@
  * click's delay from the record to the frame that shows the rect turned,
  * which the cell presents at once. A key ends a phase. With tests/hello
  * beside it, the same under load.
- *   ./run.sh compositor=0 input=tests/inputbench.input _build/apps/compositor.bin
- * _build/tests/inputbench.bin */
+ *   ./run.sh compositor=0 gpu=2 input=tests/inputbench.input _build/apps/compositor.g.bin
+ * _build/tests/inputbench.bin _build/apps/gpu.bin */
 #include "cell/cell.h"
 
 #define SAY(s)   cell_write(s, sizeof s - 1)

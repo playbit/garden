@@ -1,6 +1,6 @@
 /* sv/input_abi.h: what sv needs of the kernel's event interface, evdev,
  * mirrored from <linux/input.h> and <linux/input-event-codes.h> as
- * sv/drm_abi.h mirrors DRM (docs/m5.md 2). A device is /dev/input/eventN;
+ * sv/kvm_abi.h mirrors KVM (docs/m5.md 2). A device is /dev/input/eventN;
  * reading it gives struct input_event records, and three ioctls say what
  * it is. Nothing else in sv names evdev. */
 #ifndef SV_INPUT_ABI_H
@@ -8,7 +8,7 @@
 
 #include <stdint.h>
 
-/* <asm-generic/ioctl.h>, as sv/drm_abi.h lays it out: nr in bits 0..7, the
+/* <asm-generic/ioctl.h>: an ioctl's number is nr in bits 0..7, the
  * type in 8..15, the size in 16..29, the direction in 30..31. evdev's type
  * is 'E', 0x45, and its ioctls read into the argument: direction 2. */
 #define EVIOC_READ(nr, size) \
