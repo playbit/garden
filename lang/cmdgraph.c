@@ -113,7 +113,7 @@ static int operation(struct graph* g, int argc, char** argv) {
     } else if (strcmp(op, "merge") == 0 && (argc == 3 || argc == 4)) {
         return graph_merge(g, argv[1], argv[2], argc == 4 ? argv[3] : NULL);
     } else if (strcmp(op, "conflicts") == 0 && argc == 2) {
-        return graph_conflicts(g, argv[1], stdout);
+        return graph_conflicts(g, argv[1]);
     } else if (strcmp(op, "show") == 0 && argc == 3) {
         return graph_show(g, argv[1], argv[2]);
     } else if (strcmp(op, "list") == 0 && (argc == 2 || argc == 3)) {
@@ -131,7 +131,7 @@ static int operation(struct graph* g, int argc, char** argv) {
     } else if (strcmp(op, "export") == 0 && argc == 3) {
         return mirror_export(g, argv[1], argv[2]);
     } else if (strcmp(op, "apps") == 0 && argc == 2) {
-        return graph_apps(g, argv[1], stdout);
+        return graph_apps(g, argv[1]);
     }
     return usage();
 }
@@ -249,7 +249,7 @@ static int store_compact(struct kv* s, const struct kv_stat* before) {
     return 1;
 }
 
-int graph_main(int argc, char** argv) {
+int graph_main(int argc, char** argv, struct out* out, struct out* err) {
     if (argc < 4) {
         return usage();
     }
@@ -282,7 +282,12 @@ int graph_main(int argc, char** argv) {
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
     graph_attach(
-        &graph, &store, work, kvt_now_ms((uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec));
+        &graph,
+        &store,
+        work,
+        kvt_now_ms((uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec),
+        out,
+        err);
     struct kv_stat before;
     kv_stat(&store, &before);
     int status = blocks == 0 ? store_make(&graph) : graph_valid(&graph);

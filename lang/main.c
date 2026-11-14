@@ -76,7 +76,10 @@
  * A syntax or check error is one line on stderr in the format of lang.md
  * section 5 and the exit status is 1; a problem with a file, the tree or
  * the command is a message on stderr and status 2. Everything a compile
- * needs is one allocation, released at exit. */
+ * needs is one allocation, released at exit. This file and
+ * lang/cmdgraph.c are the only ones of lang that name the process's
+ * streams: the library says things through the two sinks main binds to
+ * stdout and stderr (lang/out.h). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -106,6 +109,22 @@ static void beside(const char* argv0, char* path, size_t max) {
         return;
     }
     snprintf(path, max, "%.*s/../src", (int)(slash - argv0), argv0);
+}
+
+/* A sink of lang's library (lang/out.h) on a stream of the process. A
+ * write that fails leaves the stream's error set, which written says. */
+static void stream_write(void* arg, const char* bytes, uint32_t len) {
+    fwrite(bytes, 1, len, (FILE*)arg);
+}
+
+/* The command's status, or 2, said, when stdout did not take all that
+ * was written to it. */
+static int written(int status) {
+    if (fflush(stdout) != 0 || ferror(stdout)) {
+        fputs("lang: cannot write stdout\n", stderr);
+        return 2;
+    }
+    return status;
 }
 
 static int write_out(const struct unit* u, const char* what) {
@@ -194,8 +213,10 @@ static int read_out(struct checker* ck, struct unit* u, enum command cmd, const 
 int main(int argc, char** argv) {
     enum command cmd = C_FMT;
     struct stat  sb;
+    struct out   answer = { stream_write, stdout };
+    struct out   wrong = { stream_write, stderr };
     if (argc >= 2 && strcmp(argv[1], "graph") == 0) {
-        return graph_main(argc, argv);
+        return written(graph_main(argc, argv, &answer, &wrong));
     }
     if (argc < 3 || argc > 4) {
         return usage();
@@ -257,7 +278,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     struct unit u;
-    run_unit(&u, arena, !plain);
+    run_unit(&u, arena, !plain, &wrong);
     char src_dir[4096];
     beside(argv[0], src_dir, sizeof src_dir);
     int status = 0;
@@ -274,17 +295,17 @@ int main(int argc, char** argv) {
         struct checker* ck = (struct checker*)(void*)(arena + unit);
         uint32_t        errors = check_begin(ck, &u);
         if (whole) {
-            status = run_tree(ck, (char*)(ck + 1), stdout, NULL);
+            status = run_tree(ck, (char*)(ck + 1), &answer, NULL);
         } else if (cmd == C_APPS) {
             struct apps* apps = (struct apps*)(void*)(arena + unit + run);
             status = run_apps(ck, (char*)(ck + 1), apps);
             if (status == 0) {
-                status = apps_print(apps, stdout);
+                status = apps_print(apps, &answer, &wrong);
             }
         } else if (cmd == C_CHECK || cmd == C_BUILD) {
-            status = run_program(ck, (char*)(ck + 1), name, cmd == C_BUILD);
+            status = run_program(ck, (char*)(ck + 1), name, cmd == C_BUILD, &answer);
         } else if (cmd == C_HASH) {
-            status = run_hash(ck, (char*)(ck + 1), name);
+            status = run_hash(ck, (char*)(ck + 1), name, &answer);
         } else if (errors != 0) {
             status = 1; /* a name defined twice: what a reference means is not known */
         } else {
@@ -295,5 +316,5 @@ int main(int argc, char** argv) {
         }
     }
     free(arena);
-    return status;
+    return written(status);
 }

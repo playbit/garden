@@ -3,7 +3,8 @@
 // everything garden does over it as data: boot, ping, halt, input, the
 // image cache (push, start, pin, unpin, images, collect) and load, stop,
 // the boot space (stage, roots, try, activate, good), cells, caps, spaces,
-// tree, the console's tail and the instances.
+// tree, an operation on the source graph, the console's tail and the
+// instances.
 // main.swift prints the results and mcp.swift puts them in JSON. Nothing
 // here writes to stdout but say(), which is MCP's channel while garden
 // serves it; a cell's end, which comes unasked, goes to exitedHandler, which
@@ -402,7 +403,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     if let pid = readPid(instance), alive(pid) { throw Failure("\(instance.name) is running as pid \(pid): garden halt first") }
     if spec.offscreen && spec.background { throw Failure("background needs a window: not with offscreen") }
     // No image boots the boot space (docs/store.md, "The boot space"); system=<root> is for that alone.
-    let roleWords = ["compositor=", "gateway=", "peer=", "replicator=", "gpu="]
+    let roleWords = ["compositor=", "gateway=", "peer=", "replicator=", "gpu=", "source="]
     if spec.images.isEmpty && spec.options.contains(where: { a in roleWords.contains { a.hasPrefix($0) } }) {
         throw Failure("a role names a cell of the line, and there is no image: give the images, or none and no role")
     }
@@ -879,8 +880,9 @@ struct StageResult {
 }
 
 // A root into the trial slot: the sv's and init's images and the roles'
-// (compositor, gateway, replicator; the gateway required), each a hash in
-// the cache or a file pushed first. The line is the roles in that order.
+// (compositor, gateway, replicator, source; the gateway required), each a
+// hash in the cache or a file pushed first. The line is the roles in that
+// order, apps/init.c's root_keys.
 func stage(_ c: Connection, sv: String, initImage: String, roles: [(key: String, image: String)]) throws -> StageResult {
     let svHash = try parseHash(try hashOrPush(c, sv))
     let initHash = try parseHash(try hashOrPush(c, initImage))
@@ -1221,7 +1223,147 @@ func firstFrame(_ c: Connection, seconds: Double, cell: UInt32) throws -> FirstF
 func stop(_ c: Connection, cell: UInt32) throws {
     try sendRecord(c, AGENT_STOP, le32(cell))
     guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for the stop within 5 s", lost: true) }
-    if result < 0 { throw Failure("the stop was refused: \(result) (not a running cell, or the compositor, the gateway, the replicator or init)") }
+    if result < 0 { throw Failure("the stop was refused: \(result) (not a running cell, or init or a cell that holds a role: the compositor, the gateway, the replicator, the GPU's cell or the source cell)") }
+}
+
+// ---- The source graph (docs/source.md 6, cell/source.h) -----------------------
+
+let AGENT_SOURCE: UInt32 = 22
+let AGENT_SOURCE_OUT: UInt32 = 115, AGENT_SOURCE_ERR: UInt32 = 116, AGENT_SOURCE_FILE: UInt32 = 117, AGENT_SOURCE_BASE: UInt32 = 118
+let SOURCE_OPEN: UInt32 = 1, SOURCE_SESSIONS: UInt32 = 2, SOURCE_ABORT: UInt32 = 3, SOURCE_PUT: UInt32 = 4, SOURCE_REPLACE: UInt32 = 5
+let SOURCE_DELETE: UInt32 = 6, SOURCE_MOVE: UInt32 = 7, SOURCE_PLACE: UInt32 = 8, SOURCE_IMPORT: UInt32 = 9, SOURCE_COMMIT: UInt32 = 10
+let SOURCE_MERGE: UInt32 = 11, SOURCE_CONFLICTS: UInt32 = 12, SOURCE_SHOW: UInt32 = 13, SOURCE_LIST: UInt32 = 14, SOURCE_FIND: UInt32 = 15
+let SOURCE_CHECK: UInt32 = 16, SOURCE_HASH: UInt32 = 17, SOURCE_LOG: UInt32 = 18, SOURCE_DIFF: UInt32 = 19, SOURCE_EXPORT: UInt32 = 20
+let SOURCE_AFTER: UInt32 = 0x1, SOURCE_BASE: UInt32 = 0x2, SOURCE_SESSION: UInt32 = 0x4
+let SOURCE_REQUEST_SIZE = 1376 // struct source_request
+let SOURCE_WORD_SIZE = 72 // its session and where: a name of 64 bytes at most, its NUL, rounded to 8
+let SOURCE_NAME_SIZE = 592 // its name and other: 584 bytes at most, its NUL, rounded to 8
+let SOURCE_TEXT_MAX = AGENT_RECORD_MAX - SOURCE_REQUEST_SIZE // what a record holds after the request
+let SOURCE_PATH_MAX = 1024 // a file's path under the tree's root
+let SOURCE_AUTHOR_MAX = 255 // GRAPH_AUTHOR_MAX (lang/graph.h): a commit's author, in other
+
+// A request, struct source_request: the kind, its flags and the fields it
+// uses, as cell/source.h says by kind; every other field is zero, which
+// the source cell holds the request to. at is the C field where, a word
+// of Swift's.
+struct SourceRequest {
+    var kind: UInt32
+    var flags: UInt32 = 0
+    var base: [UInt8] = [] // IMPORT with SOURCE_BASE: a commit's 32 bytes
+    var session = ""
+    var at = "" // a session, a ref or a commit; MERGE's and OPEN's ref
+    var name = ""
+    var other = ""
+    var text: [UInt8] = [] // a put's or a replace's definitions, a commit's message, an import's files
+}
+
+// What each name of a request is to its kind, for a refusal that says which.
+func sourceFieldNames(_ kind: UInt32) -> (at: String, name: String, other: String) {
+    switch kind {
+    case SOURCE_OPEN: return ("the ref", "", "")
+    case SOURCE_MERGE: return ("the ref", "", "the where merged in")
+    case SOURCE_PUT, SOURCE_REPLACE, SOURCE_LIST: return ("where", "the namespace", "the name after")
+    case SOURCE_MOVE: return ("where", "the name", "the new name")
+    case SOURCE_PLACE: return ("where", "the name", "the name after")
+    case SOURCE_COMMIT: return ("where", "the name", "the author")
+    case SOURCE_DIFF: return ("the first where", "the name", "the second where")
+    default: return ("where", "the name", "the second name")
+    }
+}
+
+// The record's payload: the request's 1,376 bytes, little-endian, each name
+// NUL-terminated and zero-padded to its field, then the text. A name too
+// long for its field, or one with a NUL in it, and a text past
+// SOURCE_TEXT_MAX are refused here, before anything is sent.
+func sourcePayload(_ q: SourceRequest) throws -> [UInt8] {
+    let names = sourceFieldNames(q.kind)
+    func field(_ s: String, _ what: String, _ size: Int, _ max: Int) throws -> [UInt8] {
+        let b = Array(s.utf8)
+        if b.contains(0) { throw Failure("\(what) has a NUL in it") }
+        if b.count > max { throw Failure("\(what) is \(b.count) bytes, more than its field holds, \(max)") }
+        return b + [UInt8](repeating: 0, count: size - b.count)
+    }
+    if q.text.count > SOURCE_TEXT_MAX {
+        throw Failure("the text is \(q.text.count) bytes, more than \(SOURCE_TEXT_MAX), what a record holds after the request")
+    }
+    if !q.base.isEmpty && q.base.count != 32 { throw Failure("a base of \(q.base.count) bytes, not a commit's 32") }
+    var p = le32(q.kind) + le32(q.flags) + le32(UInt32(q.text.count)) + le32(0)
+    p += q.base.isEmpty ? [UInt8](repeating: 0, count: 32) : q.base
+    p += try field(q.session, "the session", SOURCE_WORD_SIZE, SOURCE_WORD_SIZE - 8)
+    p += try field(q.at, names.at, SOURCE_WORD_SIZE, SOURCE_WORD_SIZE - 8)
+    p += try field(q.name, names.name, SOURCE_NAME_SIZE, SOURCE_NAME_SIZE - 8)
+    p += try field(q.other, names.other, SOURCE_NAME_SIZE, q.kind == SOURCE_COMMIT ? SOURCE_AUTHOR_MAX : SOURCE_NAME_SIZE - 8)
+    precondition(p.count == SOURCE_REQUEST_SIZE, "a source request of \(p.count) bytes")
+    return p + q.text
+}
+
+// A FILE record's path, checked before anything on the Mac uses it as one:
+// relative, UTF-8 with no NUL, no component empty or beginning with "."
+// (so neither "." nor ".."), ending in ".g"; nil for one that is not.
+func sourceFilePath(_ b: ArraySlice<UInt8>) -> String? {
+    guard !b.contains(0), let path = String(bytes: b, encoding: .utf8), b.count >= 3, b.suffix(2).elementsEqual(".g".utf8) else { return nil }
+    let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+    if parts.contains(where: { $0.isEmpty || $0.hasPrefix(".") }) { return nil }
+    return path
+}
+
+// One operation on the instance's source graph (cell/agent.h, AGENT_SOURCE):
+// the request, then its answers as they come: OUT's bytes to out and ERR's
+// to err, each FILE's path and bytes to file (a file longer than a record
+// holds comes in several of one path, in order, to be appended), the
+// BASE's 32 bytes to base, every EXITED to the handler, until the DONE:
+// the status, 0, 1, 2 or 3 (lang/graph.h), or SYS_E_INVALID for no source
+// cell or a request the cell refused. A record that is not one of these
+// is refused once the DONE came, so that the stream stays in step; a
+// caller applies an export's files only after a DONE of 0.
+func sourceRequest(_ c: Connection, _ q: SourceRequest, out: ([UInt8]) -> Void, err: ([UInt8]) -> Void,
+                   file: (String, ArraySlice<UInt8>) -> Void = { _, _ in }, base: ([UInt8]) -> Void = { _ in }) throws -> Int64 {
+    try sendRecord(c, AGENT_SOURCE, try sourcePayload(q))
+    var bad: String? = nil
+    while true {
+        // An operation may take seconds, an import or a check of a large
+        // tree, and its records come as the cell says them: 120 s between two.
+        guard let r = try recvRecord(c, timeoutMs: 120_000) else {
+            throw Failure("no answer from the source cell of \(c.instance.name): the connection ended, or nothing came within 120 s", lost: true)
+        }
+        let p = r.payload
+        switch r.type {
+        case AGENT_SOURCE_OUT: out(p)
+        case AGENT_SOURCE_ERR: err(p)
+        case AGENT_SOURCE_FILE:
+            let pathLen = p.count >= 8 ? Int(u32(p[0..<4])) : 0, len = p.count >= 8 ? Int(u32(p[4..<8])) : 0
+            if pathLen < 1 || pathLen > SOURCE_PATH_MAX || 8 + pathLen + len != p.count {
+                bad = bad ?? "a FILE record of \(p.count) bytes whose struct source_file does not add up to them"
+            } else if let path = sourceFilePath(p[8..<(8 + pathLen)]) {
+                file(path, p[(8 + pathLen)...])
+            } else {
+                bad = bad ?? "a FILE record whose path is not a relative path of the tree's to a .g file: \(cstring(p[8..<(8 + pathLen)]))"
+            }
+        case AGENT_SOURCE_BASE:
+            if p.count == 32 { base(p) } else { bad = bad ?? "a BASE record of \(p.count) bytes" }
+        case AGENT_EXITED: exitedHandler(c.instance, try parseExited(p))
+        case AGENT_DONE:
+            if p.count != 16 || u32(p[0..<4]) != AGENT_SOURCE {
+                throw Failure("a DONE of \(p.count) bytes for type \(p.count >= 4 ? u32(p[0..<4]) : 0) in a source answer", lost: true)
+            }
+            if let why = bad { throw Failure("the source cell of \(c.instance.name) answered with \(why)") }
+            return Int64(bitPattern: u64(p[8..<16]))
+        case AGENT_ERROR: throw refused(c, p)
+        default: bad = bad ?? "a record of type \(r.type)"
+        }
+    }
+}
+
+// What a status below 0 means, said by garden src and garden_src.
+func sourceRefusal(_ c: Connection, _ status: Int64) -> String {
+    if status == SYS_E_INVALID {
+        return "the source operation was refused (-1): \(c.instance.name) has no source cell (a line of images names one with "
+            + "source=<cell>, a root with garden stage source=), or the cell refused the request"
+    }
+    if status == -8 { // SYS_E_CLOSED
+        return "the source operation ended with the source cell of \(c.instance.name) (-8): its console says why"
+    }
+    return "the source operation was refused: \(status)"
 }
 
 // The port's error paths (docs/m6.md 8, acceptance 1): a record of a type

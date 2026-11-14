@@ -11,7 +11,8 @@ int mirror_export(struct graph* g, const char* where, const char* dir);
 int mirror_import(struct graph* g, const char* session, const char* dir);
 
 /* lang graph store operation [arguments], argv as lang/main.c has it
- * (lang/cmdgraph.c): a status. */
-int graph_main(int argc, char** argv);
+ * (lang/cmdgraph.c), the graph's sinks out and err lang/main.c's: a
+ * status. */
+int graph_main(int argc, char** argv, struct out* out, struct out* err);
 
 #endif

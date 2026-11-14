@@ -18,8 +18,8 @@
  * comment of a text and an occurrence, one identity in all three.
  * kept[id] says the merged list holds the entry; every kept identity is in
  * at least one list. The kept entries in their merged order into out,
- * which has room for ids: their count, or ORDER_NONE said for a call that
- * breaks these rules. */
+ * which has room for ids: their count, or ORDER_NONE said on err for a
+ * call that breaks these rules. */
 uint32_t order_merge(
     const uint32_t* base,
     uint32_t        base_n,
@@ -29,6 +29,7 @@ uint32_t order_merge(
     uint32_t        hi_n,
     const uint8_t*  kept,
     uint32_t        ids,
-    uint32_t*       out);
+    uint32_t*       out,
+    struct out*     err);
 
 #endif

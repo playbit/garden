@@ -9,7 +9,6 @@
  *
  * Every array is static and sized for ORDER_IDS identities; a call is at
  * most two O(n^2) passes of n <= NS_ENTRIES_MAX, one a side. */
-#include <stdio.h>
 #include <string.h>
 #include "lang/order.h"
 
@@ -118,14 +117,15 @@ uint32_t order_merge(
     uint32_t        hi_n,
     const uint8_t*  kept,
     uint32_t        ids,
-    uint32_t*       out) {
+    uint32_t*       out,
+    struct out*     err) {
     static uint32_t skeleton[NS_ENTRIES_MAX];
     static uint32_t lo_id[NS_ENTRIES_MAX];
     static uint32_t lo_gap[NS_ENTRIES_MAX];
     static uint32_t hi_id[NS_ENTRIES_MAX];
     static uint32_t hi_gap[NS_ENTRIES_MAX];
     if (ids > ORDER_IDS) {
-        fprintf(stderr, "lang: internal: an order merge of %u identities\n", ids);
+        out_printf(err, "lang: internal: an order merge of %u identities\n", ids);
         return ORDER_NONE;
     }
     memset(flags, 0, ids);
@@ -133,7 +133,7 @@ uint32_t order_merge(
     if (!list_ok(base, base_n, ids, HELD_LO) || !list_ok(lo, lo_n, ids, HELD_HI)
         || !list_ok(hi, hi_n, ids, MOVED_LO))
     {
-        fputs("lang: internal: an order merge of lists that are not ones\n", stderr);
+        out_put(err, "lang: internal: an order merge of lists that are not ones\n");
         return ORDER_NONE;
     }
     memset(flags, 0, ids);
@@ -176,7 +176,7 @@ uint32_t order_merge(
         want += kept[i] != 0;
     }
     if (a != lo_count || b != hi_count || n != want) {
-        fprintf(stderr, "lang: internal: an order merge placed %u of %u entries\n", n, want);
+        out_printf(err, "lang: internal: an order merge placed %u of %u entries\n", n, want);
         return ORDER_NONE;
     }
     return n;

@@ -14,11 +14,10 @@
  * types e as it types any expression (lang/expr.c), so a literal in it
  * takes the constant's type, and the fold reads the types it left on the
  * nodes. Decisions where lang.md leaves a rule open are marked "Decision:". */
-#include <math.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include "lang/check.h"
+#include "lang/num.h"
 
 static const struct node* at(const struct checker* ck, uint32_t n) {
     return &ck->u->nodes[n];
@@ -84,7 +83,8 @@ static int fold_literal(struct checker* ck, uint32_t n, uint32_t t, struct cval*
     memset(out, 0, sizeof *out);
     out->type = t;
     if (at(ck, inner)->kind == N_DEC) {
-        out->f = strtod(ck->u->src + ck->u->toks[at(ck, inner)->tok].off, NULL);
+        const struct tok* tk = &ck->u->toks[at(ck, inner)->tok];
+        out->f = num_parse(ck->u->src + tk->off, tk->len);
         out->f = negative ? -out->f : out->f;
         return 1;
     }
@@ -168,8 +168,8 @@ static int fold_arith(
             : op == T_STAR  ? a.f * b.f
             : op == T_SLASH
                 ? a.f / b.f
-                : fmod(a.f, b.f);
-        return !isinf(out->f) || overflow(ck, a.type);
+                : num_fmod(a.f, b.f);
+        return !__builtin_isinf(out->f) || overflow(ck, a.type);
     }
     if (op == T_SLASH || op == T_PERCENT) {
         if (is_signed(a.type) ? b.i == 0 : b.u == 0) {

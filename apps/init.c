@@ -3,8 +3,9 @@
  * read and to write, the System, the ports' Channels and the GPU ring,
  * then the role words of the line and the line's other images, and it
  * does the wiring with ordinary ops: it starts the replicator, the
- * compositor, the gateway, the GPU's cell, the peer cell and then the rest, each in the slot of its
- * place on the line, and moves to each what its role needs; under a compositor the rest are its
+ * compositor, the source cell, the gateway, the GPU's cell, the peer cell and then the rest, each
+ * in the slot of its place on the line, and moves to each what its role needs; under a compositor
+ * the rest are its
  * clients, with a GPU's cell and no compositor they are that cell's, and under a replicator
  * every cell is an owner. Then it hears every cell's end from sv and tells the compositor, the
  * gateway, the replicator and the GPU's cell, and serves the gateway's requests
@@ -15,7 +16,8 @@
  * into, activates one from, declares one good in and lists. In a boot
  * from the boot space its words are the root's line, and it starts the
  * roles from the image cache by hash, under the labels compositor,
- * gateway and replicator, in slots 0, 1 and 2. It exits when
+ * gateway, replicator and source, in slots 0 to 3. The source cell runs
+ * under the label source in a test run too (start_source). It exits when
  * every cell it started has ended and there is no gateway, with the first
  * nonzero code it heard; a role cell that ends badly ends the run. A
  * message goes on a Channel only after the end that receives it has moved
@@ -80,7 +82,9 @@ static int64_t      display, input_read, input_write, system_, agent, peer;
 static int64_t      gpu, gpu_ring; /* the GPU port's Channel and the ring (docs/m7.md 3) */
 static int64_t      compositor = NONE, gateway = NONE, replicator = NONE, peer_cell = NONE;
 static int64_t      gpu_cell = NONE;
-#define ROLES 5 /* compositor, gateway, peer, replicator, gpu */
+static int64_t      source_cell = NONE; /* the source cell (docs/source.md 6) */
+static int64_t      source_end;         /* the gateway's end of the source cell's Channel */
+#define ROLES 6                         /* compositor, gateway, peer, replicator, gpu, source */
 static int64_t     to_compositor, to_gateway, to_replicator; /* init's ends, SEND */
 static int64_t     to_gpu;                                   /* the same, to the GPU's cell */
 static int64_t     requests;                                 /* init's end of INIT, SEND and RECV */
@@ -461,7 +465,12 @@ static void roles(void) {
     peer_cell = role("peer=");
     replicator = role("replicator=");
     gpu_cell = role("gpu=");
-    int64_t r[ROLES] = { compositor, gateway, peer_cell, replicator, gpu_cell };
+    source_cell = role("source=");
+    if (source_cell != NONE) { /* its label, before system_labels takes the names (start_source) */
+        memset(images[source_cell].path, 0, sizeof images[source_cell].path);
+        memcpy(images[source_cell].path, "source", 6);
+    }
+    int64_t r[ROLES] = { compositor, gateway, peer_cell, replicator, gpu_cell, source_cell };
     for (uint32_t i = 0; i < ROLES; i++) {
         for (uint32_t j = i + 1; j < ROLES; j++) {
             if (r[i] != NONE && r[i] == r[j]) {
@@ -471,6 +480,9 @@ static void roles(void) {
     }
     if (peer_cell != NONE && replicator != NONE) {
         fail("peer= and replicator=: one peer port");
+    }
+    if (source_cell != NONE && gateway == NONE) {
+        fail("source= without gateway=: nothing would ask the source cell anything");
     }
     if ((gateway != NONE && agent == 0) || ((peer_cell != NONE || replicator != NONE) && peer == 0)
         || (gpu_cell != NONE && (gpu == 0 || gpu_ring == 0)))
@@ -515,7 +527,7 @@ static void system_labels(void) {
     if (!self_known) {
         fail("bug: the system's names before init's own");
     }
-    int64_t r[ROLES] = { compositor, gateway, peer_cell, replicator, gpu_cell };
+    int64_t r[ROLES] = { compositor, gateway, peer_cell, replicator, gpu_cell, source_cell };
     for (uint32_t i = 0; i < ROLES; i++) {
         if (r[i] != NONE) {
             memcpy(system_names[1 + i], images[r[i]].path, SYS_BOOT_PATH_MAX);
@@ -586,7 +598,7 @@ static void start_replicator(void) {
 /* Is k an image without a role? */
 static int plain(int64_t k) {
     return images[k].present && k != compositor && k != gateway && k != peer_cell && k != replicator
-        && k != gpu_cell;
+        && k != gpu_cell && k != source_cell;
 }
 
 /* The compositor, and every plain image as its client: the CLIENT
@@ -617,6 +629,22 @@ static void start_compositor(void) {
     }
 }
 
+/* The source cell (docs/source.md 6): its boot capability is its end of a
+ * Channel whose other end the gateway gets in SOURCE, SEND and RECV each.
+ * It runs under the label source whatever its image's path, in a test
+ * run as in a root's boot: the graph is its default store, whose id sv
+ * derives from the cell's name (sv/space.c, boot_space_id), so that one
+ * name keeps one graph from boot to boot and makes it the same tree in
+ * every Garden, which is what the replicator pairs (cell_store_tree_key).
+ * Under a replicator it is an owner, as every cell is: its sync Channel is
+ * where the replicator's notice arrives (docs/kvr.md 5). */
+static void start_source(void) {
+    int64_t child;
+    pair_or_fail(&source_end, &child);
+    start_image(source_cell, 0, child); /* under source, which roles() made its path */
+    say_cell(source_cell, "is the source cell: the source graph, its default store");
+}
+
 static void start_gateway(void) {
     int64_t child;
     to_gateway = boot_channel(&child);
@@ -639,6 +667,10 @@ static void start_gateway(void) {
         tell_or_fail(to_gateway, SYS_BOOT_TREE, gateway, 0, NULL, tree_read);
     }
     tell_or_fail(to_gateway, SYS_BOOT_INIT, gateway, 0, NULL, theirs);
+    if (source_end != 0) {
+        tell_or_fail(to_gateway, SYS_BOOT_SOURCE, source_cell, 0, NULL, source_end);
+        source_end = 0;
+    }
     tell_or_fail(to_gateway, SYS_BOOT_AGENT, gateway, 0, NULL, agent);
     agent = input_write = tree_read = 0;
     say_cell(gateway, "is the gateway: the agent port, the System and the Input");
@@ -695,6 +727,9 @@ static void wire(void) {
     }
     if (compositor != NONE) {
         start_compositor();
+    }
+    if (source_cell != NONE) {
+        start_source();
     }
     if (gateway != NONE) {
         start_gateway();
@@ -1475,9 +1510,13 @@ static int64_t pin_request(const struct init_request* q) {
 
 /* A root's line names these roles; in a boot from the boot space each runs
  * under its label in the slot of its index. */
-#define ROOT_ROLES 3
-static const char* const root_keys[ROOT_ROLES] = { "compositor=", "gateway=", "replicator=" };
-static const char* const root_labels[ROOT_ROLES] = { "compositor", "gateway", "replicator" };
+#define ROOT_ROLES 4
+static const char* const root_keys[ROOT_ROLES] = {
+    "compositor=", "gateway=", "replicator=", "source="
+};
+static const char* const root_labels[ROOT_ROLES] = {
+    "compositor", "gateway", "replicator", "source"
+};
 #define ROLE_GATEWAY 1
 
 struct root_line {
@@ -1896,7 +1935,9 @@ static void role_ended(int64_t k, int64_t code) {
             k == compositor ? "was the compositor: it ended badly, and the run ends"
             : k == gateway  ? "was the gateway: it ended badly, and the run ends"
             : k == gpu_cell ? "held the GPU: it ended badly, and the run ends"
-                            : "was the replicator: it ended badly, and the run ends");
+            : k == source_cell
+                ? "was the source cell: it ended badly, and the run ends"
+                : "was the replicator: it ended badly, and the run ends");
         leave(1);
     }
     if (k == compositor) {
@@ -1912,6 +1953,8 @@ static void role_ended(int64_t k, int64_t code) {
         drop(to_gpu);
         to_gpu = 0;
         gpu_cell = NONE;
+    } else if (k == source_cell) {
+        source_cell = NONE; /* the gateway hears its EXITED and drops the Channel */
     } else {
         drop(to_replicator);
         to_replicator = 0;
@@ -1989,7 +2032,7 @@ static void exited(const struct sys_boot_message* m) {
     if (to_replicator != 0 && k != replicator) {
         tell_or_say(to_replicator, 0, k, m);
     }
-    if (k == compositor || k == gateway || k == replicator || k == gpu_cell) {
+    if (k == compositor || k == gateway || k == replicator || k == gpu_cell || k == source_cell) {
         role_ended(k, m->code);
     }
     struct pending* p = pending_behind(k, m->incarnation);
@@ -2145,7 +2188,8 @@ static void request(const struct sys_event* e) {
         case INIT_START: result = start_request(&q, &later); break;
         case INIT_STOP:
             if ((int64_t)q.cell != compositor && (int64_t)q.cell != gateway
-                && (int64_t)q.cell != replicator && (int64_t)q.cell != gpu_cell)
+                && (int64_t)q.cell != replicator && (int64_t)q.cell != gpu_cell
+                && (int64_t)q.cell != source_cell)
             {
                 result = hcall(SYS_OP_CELL_STOP, (uint64_t)system_, q.cell, 0, 0, 0, 0);
             }

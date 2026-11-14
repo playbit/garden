@@ -164,8 +164,10 @@ static int fold_one(
     uint32_t name_len = (uint32_t)strlen(name);
     uint64_t len = APP_HEAD + (uint64_t)l->size + name_len;
     if (a->count == APPS_MAX || len > KV_VALUE_MAX || a->used + len > APPS_BYTES_MAX) {
-        fprintf(
-            stderr, "lang: internal: the app %s passes a limit the tree's check passed\n", name);
+        out_printf(
+            ck->u->err,
+            "lang: internal: the app %s passes a limit the tree's check passed\n",
+            name);
         return 2;
     }
     uint8_t* at = a->bytes + a->used;
@@ -198,11 +200,11 @@ int apps_fold(struct checker* ck, struct hasher* h, struct apps* a) {
     }
     check_structural(ck);
     if (!rec_layout(ck, ck->defs[first].type, &l)) {
-        fputs("lang: internal: an App the tree's check passed has no layout\n", stderr);
+        out_put(ck->u->err, "lang: internal: an App the tree's check passed has no layout\n");
         return 2;
     }
     if (hash_code(h, ck, app, schema) != HASH_OK) {
-        fputs("lang: App has no code hash\n", stderr);
+        out_put(ck->u->err, "lang: App has no code hash\n");
         return 2;
     }
     /* Bound: one turn per definition of the unit. */
@@ -241,22 +243,22 @@ static int by_name(const void* x, const void* y) {
  * would break the line, written \x and two digits.
  * Decision: the list is lines, one an app, and a string's escapes may put
  * a line feed into a bound byte; nothing else is changed. */
-static void put_text(FILE* out, const uint8_t* s, uint64_t len) {
+static void put_text(struct out* out, const uint8_t* s, uint64_t len) {
     for (uint64_t i = 0; i < len; i++) {
         if (s[i] < 0x20 || s[i] == 0x7F) {
-            fprintf(out, "\\x%02x", s[i]);
+            out_printf(out, "\\x%02x", s[i]);
         } else {
-            fputc(s[i], out);
+            out_char(out, (char)s[i]);
         }
     }
 }
 
-int apps_print(struct apps* a, FILE* out) {
+int apps_print(struct apps* a, struct out* out, struct out* err) {
     struct app_entry e;
     /* Bound, both loops: the apps. */
     for (uint32_t i = 0; i < a->count; i++) {
         if (!apps_entry(a->slot[i].v, a->slot[i].len, &e)) {
-            fputs("lang: the app index holds an entry that is not one of version 1\n", stderr);
+            out_put(err, "lang: the app index holds an entry that is not one of version 1\n");
             return 2;
         }
         a->slot[i].name = e.name;
@@ -269,27 +271,25 @@ int apps_print(struct apps* a, FILE* out) {
         hex(e.schema, schema);
         if (e.size != APP_SIZE || strcmp(schema, APP_SCHEMA) != 0) {
             put_text(out, e.name, e.name_len);
-            fprintf(out, " - schema %s\n", schema);
+            out_printf(out, " - schema %s\n", schema);
             continue;
         }
         uint64_t name_len = get64(e.record);
         uint64_t about_len = get64(e.record + APP_ABOUT_AT);
         if (name_len > APP_NAME_MAX || about_len > APP_ABOUT_MAX) {
-            fprintf(
-                stderr,
-                "lang: the app %.*s holds a name or an about longer than its bound\n",
-                (int)e.name_len,
-                (const char*)e.name);
+            out_put(err, "lang: the app ");
+            put_text(err, e.name, e.name_len);
+            out_put(err, " holds a name or an about longer than its bound\n");
             return 2;
         }
         char prog[65];
         hex(e.record + APP_MAIN_AT, prog);
         put_text(out, e.name, e.name_len);
-        fprintf(out, " %s ", prog);
+        out_printf(out, " %s ", prog);
         put_text(out, e.record + 8, name_len);
-        fputs(" -- ", out);
+        out_put(out, " -- ");
         put_text(out, e.record + APP_ABOUT_AT + 8, about_len);
-        fputc('\n', out);
+        out_char(out, '\n');
     }
     return 0;
 }

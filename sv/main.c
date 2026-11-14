@@ -491,7 +491,7 @@ static void give_port(uint32_t which, uint32_t kind) {
 
 /* The role words, which sv checks and init reads (docs/source.md 8). */
 static const char* const role_words[] = {
-    "compositor=", "gateway=", "peer=", "replicator=", "gpu="
+    "compositor=", "gateway=", "peer=", "replicator=", "gpu=", "source="
 };
 #define ROLE_WORDS (sizeof role_words / sizeof role_words[0])
 

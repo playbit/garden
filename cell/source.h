@@ -1,0 +1,127 @@
+/* cell/source.h: the records on the Channel between the gateway and the
+ * source cell (docs/source.md 6): an operation on the source graph, and
+ * the source cell's answers. A request is a struct source_request in one
+ * message, the same bytes the agent sent in AGENT_SOURCE (cell/agent.h),
+ * which the gateway forwards having checked its size, its text's length
+ * and that its kind is an operation's. The source cell checks every field: a field the request's
+ * kind does not use is zero, a name is NUL-terminated with zeros after it, a flag is one the kind
+ * takes, else SYS_E_INVALID and nothing runs. Both ends are ours; the gateway is the only cell that
+ * holds the Channel.
+ *
+ * A text, a put's or a replace's, a commit's message or an import's files,
+ * is in the gateway's transfer object (cell/init.h, INIT_TRANSFER_SIZE),
+ * which also carries a PUSH's image to init: its READ clone moves with
+ * the gateway's first request, and the source cell reads it only while
+ * it serves a request whose text is not zero, while the gateway waits.
+ *
+ * What the source cell answers is agent records, AGENT_SOURCE_OUT, _ERR,
+ * _FILE and _BASE (cell/agent.h): the operation's output and its
+ * diagnostics, through lang's sinks (lang/out.h), and an export's files.
+ * It writes them into its reply object, of SOURCE_REPLY_SIZE, whose READ
+ * clone moves with its first answer. When the next record does not fit it
+ * sends PART with the bytes written and waits for the gateway's TAKEN
+ * before it writes the object again; DONE ends the request with the last
+ * bytes and the status. The gateway reads the object only between a PART
+ * or a DONE and its own next message, and checks every record's header
+ * before it copies the record to the port. */
+#ifndef CELL_SOURCE_H
+#define CELL_SOURCE_H
+
+#include <stdint.h>
+
+#include "cell/agent.h"
+#include "cell/init.h"
+
+/* The operations (docs/source.md 6), a request's kind. The fields each
+ * uses: session, where, name, other and the text, as below. */
+#define SOURCE_OPEN      1  /* session; where: the ref */
+#define SOURCE_SESSIONS  2  /* nothing */
+#define SOURCE_ABORT     3  /* session */
+#define SOURCE_PUT       4  /* session; name: the namespace; other: the entry after (AFTER); text */
+#define SOURCE_REPLACE   5  /* session; name: the namespace; text */
+#define SOURCE_DELETE    6  /* session; name */
+#define SOURCE_MOVE      7  /* session; name; other: the new name */
+#define SOURCE_PLACE     8  /* session; name; other: the entry after (AFTER) */
+#define SOURCE_IMPORT    9  /* session; base (BASE); text: the files, each a struct source_file */
+#define SOURCE_COMMIT    10 /* session; other: the author, at most 255 bytes; text: the message */
+#define SOURCE_MERGE     11 /* where: the ref; other: where merged in; session (SESSION) */
+#define SOURCE_CONFLICTS 12 /* session */
+#define SOURCE_SHOW      13 /* where; name */
+#define SOURCE_LIST      14 /* where; name: the namespace, empty for the root */
+#define SOURCE_FIND      15 /* where; name */
+#define SOURCE_CHECK     16 /* where */
+#define SOURCE_HASH      17 /* where; name */
+#define SOURCE_LOG       18 /* where */
+#define SOURCE_DIFF      19 /* where; other: the second where */
+#define SOURCE_EXPORT    20 /* where: AGENT_SOURCE_FILE per file, then AGENT_SOURCE_BASE */
+#define SOURCE_KINDS     20
+
+/* The other messages, outside the kinds: the gateway's answer to a PART,
+ * a struct source_request with every other field zero; the source cell's
+ * answers, a struct source_reply. */
+#define SOURCE_TAKEN 99
+#define SOURCE_PART  100
+#define SOURCE_DONE  101
+
+/* A request's flags. */
+#define SOURCE_AFTER \
+    0x1 /* PUT, PLACE: other names the entry after which; else at the end, or the top */
+#define SOURCE_BASE    0x2 /* IMPORT: base holds the commit the files were exported from */
+#define SOURCE_SESSION 0x4 /* MERGE: session names the merge session to make if it is not clean */
+
+/* A session's name, 1 to 64 bytes of a to z, 0 to 9 and '-' (lang/graph.h,
+ * GRAPH_NAME_MAX), a ref's, the same in 1 to 58 (GRAPH_REF_MAX), or a
+ * commit's 64 hexadecimal digits, and its NUL, rounded to 8. */
+#define SOURCE_WORD_SIZE 72
+/* A full name or a namespace's: at most 9 words of 64 bytes and 8 dots,
+ * 584 bytes, which lang's names hold (lang/ast.h, NS_DEPTH_MAX and
+ * NAME_MAX_BYTES), and its NUL, rounded to 8. */
+#define SOURCE_NAME_SIZE 592
+/* An import's or an export's path under the tree's root, "tests/clicker.g". */
+#define SOURCE_PATH_MAX 1024
+/* The source cell's reply object. A record in it, its header included,
+ * is at most this, so a record is never split across two PARTs, and its
+ * payload is within AGENT_RECORD_MAX, which garden reads. */
+#define SOURCE_REPLY_SIZE AGENT_RECORD_MAX
+
+struct source_request {
+    uint32_t kind;  /* SOURCE_* */
+    uint32_t flags; /* SOURCE_AFTER, SOURCE_BASE, SOURCE_SESSION, as the kind takes */
+    uint32_t text;  /* bytes of the text in the gateway's transfer object, 0 for none */
+    uint32_t reserved;
+    uint8_t  base[32];                  /* IMPORT with BASE: a commit's hash */
+    char     session[SOURCE_WORD_SIZE]; /* a session's name */
+    char     where[SOURCE_WORD_SIZE];   /* a session, a ref or a commit; MERGE: the ref */
+    char     name[SOURCE_NAME_SIZE];    /* a full name, or a namespace's */
+    char     other[SOURCE_NAME_SIZE];   /* the operation's second name, as the kind says */
+};
+
+/* The longest text: what an AGENT_SOURCE record holds after the request,
+ * 1,047,200 bytes. A tree that fits the graph fits one import: its files
+ * are shorter than their full forms, which lang's SRC_MAX, a mebibyte,
+ * bounds (docs/source.md 12). */
+#define SOURCE_TEXT_MAX (AGENT_RECORD_MAX - sizeof(struct source_request))
+
+struct source_reply {
+    uint32_t kind;   /* SOURCE_PART, SOURCE_DONE */
+    uint32_t bytes;  /* of records in the reply object, from its first byte */
+    int64_t  status; /* DONE: the operation's, 0, 1 for a diagnostic of the language, 2, 3 */
+                     /* for a merge session made (lang/graph.h); or SYS_E_INVALID for a */
+                     /* request refused before it ran */
+};
+
+/* A file of an import's text, then its path, its bytes and zeros to 8;
+ * and of an AGENT_SOURCE_FILE record, then its path and the bytes of the
+ * record, a file longer than a record holds coming in several of one
+ * path, in order. */
+struct source_file {
+    uint32_t path_len; /* 1 to SOURCE_PATH_MAX */
+    uint32_t len;      /* the bytes that follow the path */
+};
+
+_Static_assert(sizeof(struct source_request) == 1376, "a source request is 1,376 bytes");
+_Static_assert(sizeof(struct source_request) <= SYS_MSG_MAX, "a source request is one message");
+_Static_assert(sizeof(struct source_reply) == 16, "a source reply is 16 bytes");
+_Static_assert(SOURCE_TEXT_MAX <= INIT_TRANSFER_SIZE, "a text fits the gateway's transfer object");
+
+#endif /* CELL_SOURCE_H */

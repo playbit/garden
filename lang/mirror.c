@@ -26,6 +26,7 @@
 #define DIRS_MAX   (NS_MAX + 1u) /* the directories an export walks */
 
 struct export {
+    struct out* err; /* the graph's */
     const char* dir;
     uint32_t    count;
     char        kept[FILES_MAX][PATH_BYTES]; /* the files written, under dir */
@@ -33,8 +34,8 @@ struct export {
 
 static struct export ex;
 
-/* Every directory above path made: 1, or 0 said. */
-static int parents(char* path) {
+/* Every directory above path made: 1, or 0 said on err. */
+static int parents(struct out* err, char* path) {
     /* Bound: the bytes of the path, each "/" once. */
     for (char* c = path + 1; *c != 0; c++) {
         if (*c != '/') {
@@ -44,7 +45,7 @@ static int parents(char* path) {
         int ok = mkdir(path, 0777) == 0 || errno == EEXIST;
         *c = '/';
         if (!ok) {
-            fprintf(stderr, "lang: cannot make the directory of %s\n", path);
+            out_printf(err, "lang: cannot make the directory of %s\n", path);
             return 0;
         }
     }
@@ -67,19 +68,20 @@ static int export_file(void* arg, const char* path, const char* bytes, uint32_t 
     struct export* e = arg;
     char*          full = e->kept[e->count];
     if ((uint32_t)snprintf(full, PATH_BYTES, "%s/%s", e->dir, path) >= PATH_BYTES) {
-        fprintf(stderr, "lang: %s/%s: a path longer than %u bytes\n", e->dir, path, PATH_BYTES);
+        out_put3(e->err, "lang: ", e->dir, "/");
+        out_printf(e->err, "%s: a path longer than %u bytes\n", path, PATH_BYTES);
         return 1;
     }
     e->count++;
     if (same(full, bytes, len)) {
         return 0;
     }
-    if (!parents(full)) {
+    if (!parents(e->err, full)) {
         return 1;
     }
     FILE* fp = fopen(full, "wb");
     if (fp == NULL || fwrite(bytes, 1, len, fp) != len || fclose(fp) != 0) {
-        fprintf(stderr, "lang: cannot write %s\n", full);
+        out_printf(e->err, "lang: cannot write %s\n", full);
         return 1;
     }
     return 0;
@@ -104,7 +106,7 @@ static int sweep(const struct export* e) {
     for (uint32_t i = 0; i < count; i++) {
         DIR* d = opendir(dirs[i]);
         if (d == NULL) {
-            fprintf(stderr, "lang: cannot open the directory %s\n", dirs[i]);
+            out_printf(e->err, "lang: cannot open the directory %s\n", dirs[i]);
             return 0;
         }
         for (struct dirent* de = readdir(d); de != NULL; de = readdir(d)) {
@@ -123,7 +125,7 @@ static int sweep(const struct export* e) {
                 S_ISREG(sb.st_mode) && len > 2 && strcmp(de->d_name + len - 2, ".g") == 0
                 && !kept(e, path) && unlink(path) != 0)
             {
-                fprintf(stderr, "lang: cannot remove %s\n", path);
+                out_printf(e->err, "lang: cannot remove %s\n", path);
                 closedir(d);
                 return 0;
             }
@@ -140,10 +142,11 @@ static int sweep(const struct export* e) {
 int mirror_export(struct graph* g, const char* where, const char* dir) {
     uint8_t base[32];
     char    path[PATH_BYTES];
+    ex.err = g->err;
     ex.dir = dir;
     ex.count = 0;
     if (mkdir(dir, 0777) != 0 && errno != EEXIST) {
-        fprintf(stderr, "lang: cannot make the directory %s\n", dir);
+        out_put3(g->err, "lang: cannot make the directory ", dir, "\n");
         return 2;
     }
     int status = graph_export(g, where, export_file, &ex, base);
@@ -165,7 +168,7 @@ int mirror_export(struct graph* g, const char* where, const char* dir) {
     if (!same(path, line, 65)) {
         FILE* fp = fopen(path, "wb");
         if (fp == NULL || fwrite(line, 1, 65, fp) != 65 || fclose(fp) != 0) {
-            fprintf(stderr, "lang: cannot write %s\n", path);
+            out_printf(g->err, "lang: cannot write %s\n", path);
             return 2;
         }
     }
@@ -176,9 +179,9 @@ static int load_dir(struct unit* u, void* arg) {
     return tree_load(u, arg, 0);
 }
 
-/* <dir>/.base: 1 and the commit, 0 for none, -1 said for one that is not
- * 64 hexadecimal digits and a line feed. */
-static int read_base(const char* dir, uint8_t base[32]) {
+/* <dir>/.base: 1 and the commit, 0 for none, -1 said on err for one that
+ * is not 64 hexadecimal digits and a line feed. */
+static int read_base(struct out* err, const char* dir, uint8_t base[32]) {
     char  path[PATH_BYTES];
     char  line[80];
     FILE* fp;
@@ -200,7 +203,7 @@ static int read_base(const char* dir, uint8_t base[32]) {
         base[i] = (uint8_t)(digit[0] << 4 | (digit[1] & 15));
     }
     if (!ok) {
-        fprintf(stderr, "lang: %s is not a commit's 64 digits and a line feed\n", path);
+        out_printf(err, "lang: %s is not a commit's 64 digits and a line feed\n", path);
         return -1;
     }
     return 1;
@@ -209,7 +212,7 @@ static int read_base(const char* dir, uint8_t base[32]) {
 int mirror_import(struct graph* g, const char* session, const char* dir) {
     static const uint8_t none[32];
     uint8_t              base[32];
-    int                  has = read_base(dir, base);
+    int                  has = read_base(g->err, dir, base);
     if (has < 0) {
         return 2;
     }

@@ -43,12 +43,12 @@ static int by_key(const void* x, const void* y) {
 
 /* Each app's key, SHA-256 of its full name, and the apps in the order of
  * their keys, none marked same: 1, or 0 said for an entry that is not one. */
-static int index_keys(struct apps* a) {
+static int index_keys(struct graph* g, struct apps* a) {
     /* Bound: the apps. */
     for (uint32_t i = 0; i < a->count; i++) {
         struct app_entry e;
         if (!apps_entry(a->slot[i].v, a->slot[i].len, &e)) {
-            fputs("lang: an app's entry is not one of version 1\n", stderr);
+            out_put(g->err, "lang: an app's entry is not one of version 1\n");
             return 0;
         }
         sha256(e.name, e.name_len, a->slot[i].key);
@@ -84,12 +84,13 @@ int graph_index_put(struct graph* g, const char* ref, const uint8_t commit[32], 
     uint8_t          head[INDEX_HEAD];
     struct kv_cursor c;
     uint32_t         plen = index_prefix(key, ref);
-    if (!index_keys(a)) {
+    if (!index_keys(g, a)) {
         return 0;
     }
     int64_t w = kv_begin_write(g->s, 1);
     if (w < 0) {
-        fprintf(stderr, "lang: the store has no writer for its app index (%lld)\n", (long long)w);
+        out_printf(
+            g->err, "lang: the store has no writer for its app index (%lld)\n", (long long)w);
         return 0;
     }
     int     ok = 1;
@@ -125,7 +126,7 @@ int graph_index_put(struct graph* g, const char* ref, const uint8_t commit[32], 
     memcpy(head + 8, commit, 32);
     ok = ok && kv_put(g->s, w, key, plen, head, INDEX_HEAD) == 0;
     if (!ok || kv_commit(g->s, w) < 0) {
-        fprintf(stderr, "lang: the store refused the app index of %s\n", ref);
+        out_printf(g->err, "lang: the store refused the app index of %s\n", ref);
         if (!ok) {
             kv_abort(g->s, w);
         }
@@ -141,12 +142,12 @@ int graph_index_put(struct graph* g, const char* ref, const uint8_t commit[32], 
  * said for no ref's name and for a ref with no commit. */
 static int ref_head(struct graph* g, const char* ref, uint8_t head[32]) {
     if (!graph_handle_word(ref) || graph_unhex(ref, head)) {
-        fprintf(stderr, "lang: %s is no ref's name\n", ref);
+        out_put3(g->err, "lang: ", ref, " is no ref's name\n");
         return 0;
     }
     int r = graph_ref_get(g, g->r0, ref, head);
     if (r == 0) {
-        fprintf(stderr, "lang: no ref is named %s\n", ref);
+        out_put3(g->err, "lang: no ref is named ", ref, "\n");
     }
     return r > 0;
 }
@@ -202,7 +203,7 @@ static int index_current(struct graph* g, const char* ref, const uint8_t head[32
     return a->count == count;
 }
 
-int graph_apps(struct graph* g, const char* ref, FILE* out) {
+int graph_apps(struct graph* g, const char* ref) {
     uint8_t head[32];
     if (!graph_begin(g) || !ref_head(g, ref, head)) {
         return graph_end(g, 2);
@@ -216,13 +217,14 @@ int graph_apps(struct graph* g, const char* ref, FILE* out) {
             return graph_end(g, 2);
         }
     }
-    return graph_end(g, apps_print(g->apps, out));
+    return graph_end(g, apps_print(g->apps, g->out, g->err));
 }
 
 /* ---- for the model test ------------------------------------------------------- */
 
 /* A key and a value at the end of the image: 1, or 0 said past max. */
 static int image_add(
+    struct graph*  g,
     uint8_t*       out,
     uint32_t       max,
     uint32_t*      len,
@@ -231,7 +233,7 @@ static int image_add(
     const uint8_t* v,
     uint32_t       v_len) {
     if ((uint64_t)*len + 6 + key_len + v_len > max) {
-        fprintf(stderr, "lang: the app index's image is more than %u bytes\n", max);
+        out_printf(g->err, "lang: the app index's image is more than %u bytes\n", max);
         return 0;
     }
     out[*len] = (uint8_t)key_len;
@@ -259,28 +261,28 @@ int graph_index_image(
              r == 0 && c.key_len >= plen && memcmp(c.key, key, plen) == 0;
              r = kv_next(g->s, &c))
         {
-            if (!image_add(out, max, len, c.key, c.key_len, c.value, c.value_len)) {
+            if (!image_add(g, out, max, len, c.key, c.key_len, c.value, c.value_len)) {
                 return graph_end(g, 2);
             }
         }
         return graph_end(g, 0);
     }
     int status = index_scan(g, head);
-    if (status != 0 || !index_keys(g->apps)) {
+    if (status != 0 || !index_keys(g, g->apps)) {
         return graph_end(g, status != 0 ? status : 2);
     }
     uint8_t v[INDEX_HEAD];
     put32(v, INDEX_VERSION);
     put32(v + 4, g->apps->count);
     memcpy(v + 8, head, 32);
-    if (!image_add(out, max, len, key, plen, v, INDEX_HEAD)) {
+    if (!image_add(g, out, max, len, key, plen, v, INDEX_HEAD)) {
         return graph_end(g, 2);
     }
     /* Bound: the apps, in the order of their keys. */
     for (uint32_t i = 0; i < g->apps->count; i++) {
         const struct app_slot* s = &g->apps->slot[i];
         memcpy(key + plen, s->key, 32);
-        if (!image_add(out, max, len, key, plen + 32, s->v, s->len)) {
+        if (!image_add(g, out, max, len, key, plen + 32, s->v, s->len)) {
             return graph_end(g, 2);
         }
     }
@@ -290,19 +292,20 @@ int graph_index_image(
 int graph_index_drop(struct graph* g, const char* ref) {
     uint8_t key[INDEX_KEY_MAX];
     if (!graph_handle_word(ref)) {
-        fprintf(stderr, "lang: %s is no ref's name\n", ref);
+        out_put3(g->err, "lang: ", ref, " is no ref's name\n");
         return 2;
     }
     uint32_t plen = index_prefix(key, ref);
     int64_t  w = kv_begin_write(g->s, 1);
     if (w < 0) {
-        fprintf(stderr, "lang: the store has no writer for its app index (%lld)\n", (long long)w);
+        out_printf(
+            g->err, "lang: the store has no writer for its app index (%lld)\n", (long long)w);
         return 2;
     }
     int64_t r = kv_del(g->s, w, key, plen);
     if (r != 0 || kv_commit(g->s, w) < 0) {
-        fprintf(
-            stderr,
+        out_printf(
+            g->err,
             "lang: the store refused the deletion of %s's header (%lld)\n",
             ref,
             (long long)r);

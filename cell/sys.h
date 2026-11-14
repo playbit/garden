@@ -858,6 +858,12 @@
  * messages cell/gpu.h's notes, and a GONE when one has ended. */
 #define SYS_BOOT_GPU_RING 14
 #define SYS_BOOT_GPU      15
+/* SOURCE, to the gateway: its end of the Channel to the source cell
+ * (docs/source.md 6), SEND and RECV, whose records are cell/source.h's,
+ * and as its cell the source cell's index, whose EXITED says that the
+ * other end is gone. The source cell holds that end as its boot
+ * capability. */
+#define SYS_BOOT_SOURCE 16
 /* The flags of a boot message, by kind. */
 #define SYS_BOOT_DISPLAY_STAY \
     1 /* DISPLAY: stay when the last client is gone, a gateway loads more */

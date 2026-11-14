@@ -70,6 +70,7 @@ is over boots. The entry has the method and the spread.
 | **Cells** | | | |
 | a cell that waits, of the host's memory, in a slot after the eighth, `tests/cells` | 408 to 448 KiB, median 438, seven boots | 2026-11-13 | [gc-sections](gc-sections.md) |
 | the same in the first eight slots | 4.0 MiB | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
+| the source cell, of the guest's memory, in a line's slot: idle, and after an import of `src/`, five puts and checks and a commit | 4 to 9 MiB, and 71 to 87 | 2026-11-13 | [g1-source-cell](g1-source-cell.md) |
 | cells that wait at once with 2,048 MiB and the pools empty: what the memory holds by `sv`'s count at startup | about 1,783 | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
 | the most a line's eight trees of `tests/cells` make | 958 to 967 with 1.3 GiB free, none refused for the memory | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | `sv`'s question to the machine's memory at a start, the answer yes | 0.7 µs | 2026-11-12 | [memory-room](memory-room.md) |
@@ -112,6 +113,7 @@ is over boots. The entry has the method and the spread.
 | a pull over the boot Channel, 10 and 1,000 entries apart | 0.88 to 1.21 and 19.6 to 23.9 ms | 2026-11-13 | [store-v3](store-v3.md) |
 | the replicator's direct pull, 1,000 apart | 25.5 to 47.3 ms | 2026-11-13 | [store-v3](store-v3.md) |
 | a commit on one Garden to the program's notice on the other | 38.3 ms | 2026-11-13 | [store-v3](store-v3.md) |
+| a commit on each of two linked Gardens to one head on both, their source cells' meets, at the first look; the other's `main` after an import | within 32 ms of the commits; within 73 ms | 2026-11-13 | [g1-source-cell](g1-source-cell.md) |
 | **The display and input** | | | |
 | the composite of 1,000 rects, budget 4 ms | 1.6 to 2.6 ms idle, 1.0 to 1.1 ms busy | 2026-11-07 | [m4-step-8-numbers](m4-step-8-numbers.md) |
 | `NODE_PUT`, per node | 1,584 ns idle, 1,078 busy | 2026-11-07 | [m4-step-8-numbers](m4-step-8-numbers.md) |
@@ -151,4 +153,5 @@ is over boots. The entry has the method and the spread.
 | the tree's check of `src/`, 803 definitions and 30 programs, `lang check src`; a commit of `src/` through the source graph, which is that check and its writes, as `-O2` and with the build's compiler | 56.5 and 163.5 ms; 57.7 and 172.9 ms | 2026-11-13 | [lang-frame-fields](lang-frame-fields.md) |
 | the source graph's merge of two commits of a tree of 2,000 definitions, `lang graph ... merge`: 10 and 1,000 definitions apart, clean, which is a check of the tree and 2.6 and 3.8 ms; 500 conflicts into a merge session, as `-O2` | 62.5 and 63.9 ms; 7.5 ms | 2026-11-12 | [l4-merge](l4-merge.md) |
 | the source graph's app index, as `-O2`: what it adds to a commit of one definition of a tree of 1,000 apps, of 134.8 ms; `apps` of the 1,000 from the index and by the scan | 4.4 ms; 4.1 and 8.9 ms | 2026-11-13 | [l5-app-index](l5-app-index.md) |
+| the source graph in the source cell, from `garden src` on the Mac, its process and the port included: a read; a put of one definition; the tree's check of `src/`, 808 definitions; a commit; the import of `src/`, open to export | 10 to 13 ms; 30 to 36; 48 to 55; 61; 163 to 168 | 2026-11-13 | [g1-source-cell](g1-source-cell.md) |
 | the two hashes of a program, `lang hash`, of which the hashing itself | 12.7 to 21.6 ms, median 13.9; 20 to 143 µs | 2026-11-10 | [host-asan-start](host-asan-start.md); the hashing, [l2-hashes](l2-hashes.md) |

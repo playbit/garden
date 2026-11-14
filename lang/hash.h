@@ -6,7 +6,6 @@
 #ifndef LANG_HASH_H
 #define LANG_HASH_H
 
-#include <stdio.h>
 #include "lang/check.h"
 #include "lib/sha256.h"
 
@@ -71,8 +70,9 @@ void hash_text(struct unit* u, uint32_t def, uint8_t out[SHA256_SIZE]);
  * none of its own, and for a declaration; HASH_FAILED, said, past a limit. */
 int hash_code(struct hasher* h, struct checker* ck, uint32_t d, uint8_t out[SHA256_SIZE]);
 
-/* lang hash: one line, the text hash, the code hash or "-", and the name.
- * Returns 0, or UINT32_MAX, said, past a limit. */
-uint32_t hash_print(struct hasher* h, struct checker* ck, uint32_t d, const char* name, FILE* out);
+/* lang hash: one line on out, the text hash, the code hash or "-", and the
+ * name. Returns 0, or UINT32_MAX, said, past a limit. */
+uint32_t hash_print(
+    struct hasher* h, struct checker* ck, uint32_t d, const char* name, struct out* out);
 
 #endif

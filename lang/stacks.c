@@ -804,23 +804,23 @@ static void graph_bases(struct stacks* st) {
 
 /* ---- the report -------------------------------------------------------------------- */
 
-void report_name(struct stacks* st, FILE* out, uint32_t g) {
+void report_name(struct stacks* st, struct out* out, uint32_t g) {
     struct checker*     ck = st->ck;
     const struct gnode* gn = &ck->gnodes[g];
     const struct ginfo* gi = &st->ginfo[g];
     char                buf[TYPE_STR_MAX];
     char                name[DEF_STR_MAX];
     if (gn->kind == G_BLOCK) {
-        fprintf(out, "block %s:%u", def_str(ck, gi->bdef, name), gi->bstmt);
+        out_printf(out, "block %s:%u", def_str(ck, gi->bdef, name), gi->bstmt);
         if (gi->bord > 1) {
-            fprintf(out, ".%u", gi->bord);
+            out_printf(out, ".%u", gi->bord);
         }
         return;
     }
     const struct def* def = &ck->defs[gn->def];
-    fprintf(out, "fn %s", def_str(ck, gn->def, name));
+    out_printf(out, "fn %s", def_str(ck, gn->def, name));
     for (uint32_t k = 0; k < def->nvars; k++) {
-        fprintf(
+        out_printf(
             out,
             " %.*s=%s",
             tok_len(ck, def->vars[k]),
@@ -829,11 +829,11 @@ void report_name(struct stacks* st, FILE* out, uint32_t g) {
     }
     for (uint32_t k = 0; k < gn->nblocks; k++) {
         const struct ginfo* bi = &st->ginfo[block_gnode(ck, gn->blocks[k])];
-        fprintf(out, " {%s:%u", def_str(ck, bi->bdef, name), bi->bstmt);
+        out_printf(out, " {%s:%u", def_str(ck, bi->bdef, name), bi->bstmt);
         if (bi->bord > 1) {
-            fprintf(out, ".%u", bi->bord);
+            out_printf(out, ".%u", bi->bord);
         }
-        fputs("}", out);
+        out_put(out, "}");
     }
 }
 
@@ -842,14 +842,14 @@ void report_name(struct stacks* st, FILE* out, uint32_t g) {
  * Decision: an instance is named by its function, each type variable's
  * binding and the definition and statement each of its blocks is written
  * in; a block by that place; the items in the order the walk met them. */
-static void report(struct stacks* st, FILE* out) {
+static void report(struct stacks* st, struct out* out) {
     struct checker* ck = st->ck;
-    fprintf(out, "stacks %u\n", st->count);
+    out_printf(out, "stacks %u\n", st->count);
     for (uint32_t i = 0; i < ck->prog_count; i++) {
         uint32_t d = ck->prog[i];
         if (st->global_stack[d] != NO_STACK && !def_is_prelude(ck, d)) {
             char name[DEF_STR_MAX];
-            fprintf(out, "global %s %u\n", def_str(ck, d, name), st->global_stack[d]);
+            out_printf(out, "global %s %u\n", def_str(ck, d, name), st->global_stack[d]);
         }
     }
     for (uint32_t g = 1; g < ck->gnode_count; g++) {
@@ -863,33 +863,33 @@ static void report(struct stacks* st, FILE* out) {
         }
         report_name(st, out, g);
         if (gi->need == 0) {
-            fputs(" none\n", out);
+            out_put(out, " none\n");
             continue;
         }
-        fprintf(out, " %u..%u", gi->base, gi->base + gi->need - 1);
+        out_printf(out, " %u..%u", gi->base, gi->base + gi->need - 1);
         for (uint32_t i = gi->items; i != 0; i = st->items[i].next) {
             const struct item* it = &st->items[i];
             if (it->stack == NO_STACK) {
                 continue;
             }
             if (it->tok != 0) {
-                fprintf(
+                out_printf(
                     out,
                     " %.*s=%u",
                     tok_len(ck, it->tok),
                     tok_text(ck, it->tok),
                     gi->base + it->stack);
             } else {
-                fprintf(out, " tmp=%u", gi->base + it->stack);
+                out_printf(out, " tmp=%u", gi->base + it->stack);
             }
         }
-        fputc('\n', out);
+        out_char(out, '\n');
     }
 }
 
 /* ---- the driver -------------------------------------------------------------------- */
 
-uint32_t stacks(struct stacks* st, struct checker* ck, FILE* out) {
+uint32_t stacks(struct stacks* st, struct checker* ck, struct out* out) {
     uint32_t errors = ck->errors;
     st->ck = ck;
     memset(st->tinfo, 0, sizeof(struct tinfo) * ck->type_count);

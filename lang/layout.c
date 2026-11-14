@@ -126,11 +126,12 @@ uint32_t const_bytes(struct hasher* h, struct checker* ck, uint32_t d, uint8_t* 
     if (def->kind != D_CONST || def->state != DS_DONE || def->type == TY_ERR
         || !rec_layout(ck, def->type, &l))
     {
-        fprintf(stderr, "lang: %s is no constant of a rec\n", def_str(ck, d, name));
+        out_printf(ck->u->err, "lang: %s is no constant of a rec\n", def_str(ck, d, name));
         return 0;
     }
     if (l.size > max) {
-        fprintf(stderr, "lang: %s is %u bytes, more than %u\n", def_str(ck, d, name), l.size, max);
+        out_printf(
+            ck->u->err, "lang: %s is %u bytes, more than %u\n", def_str(ck, d, name), l.size, max);
         return 0;
     }
     memset(out, 0, l.size);
@@ -149,8 +150,8 @@ uint32_t const_bytes(struct hasher* h, struct checker* ck, uint32_t d, uint8_t* 
                  * makes room for */
                 uint32_t len = v[i] != 0 ? str_decode(ck, (uint32_t)v[i], NULL, 0) : 0;
                 if (len > ck->types[ft].b || (uint64_t)l.offset[i] + 8 + len > l.size) {
-                    fprintf(
-                        stderr,
+                    out_printf(
+                        ck->u->err,
                         "lang: %s: field %u's string passes its room in the record\n",
                         def_str(ck, d, name),
                         i);
@@ -167,8 +168,8 @@ uint32_t const_bytes(struct hasher* h, struct checker* ck, uint32_t d, uint8_t* 
                  * 32 bytes are zero */
                 int r = v[i] != 0 ? hash_code(h, ck, ck->gnodes[v[i]].def, at) : HASH_OK;
                 if (r == HASH_NONE) {
-                    fprintf(
-                        stderr,
+                    out_printf(
+                        ck->u->err,
                         "lang: %s: a prog of a function with no code hash\n",
                         def_str(ck, d, name));
                 }

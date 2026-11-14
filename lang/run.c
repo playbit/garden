@@ -8,10 +8,9 @@
  * A run's memory is two pieces, which lang/main.c takes as one allocation:
  * the unit's tables with its text, and after the checker what the passes
  * of the run's kind use. Each function here returns a status as the
- * commands do: 0, 1 for a diagnostic of the language, said on stderr in
- * the format of lang.md 5, 2 for anything else, said. What a run prints
- * when clean goes to stdout. */
-#include <stdio.h>
+ * commands do: 0, 1 for a diagnostic of the language, said on the unit's
+ * err in the format of lang.md 5, 2 for anything else, said there too.
+ * What a run prints when clean goes to its out. */
 #include <string.h>
 #include "lang/run.h"
 
@@ -44,9 +43,10 @@ size_t run_unit_bytes(void) {
     return layout().end;
 }
 
-void run_unit(struct unit* u, char* mem, int names) {
+void run_unit(struct unit* u, char* mem, int names, struct out* err) {
     struct layout l = layout();
     memset(u, 0, sizeof *u);
+    u->err = err;
     u->toks = (struct tok*)(void*)mem;
     u->nodes = (struct node*)(void*)(mem + l.nodes);
     u->files = (struct file*)(void*)(mem + l.files);
@@ -91,7 +91,7 @@ static int roots(struct checker* ck, const char* name) {
     if (name != NULL) {
         uint32_t d = names_full(ck, name);
         if (d == 0) {
-            fprintf(stderr, "lang: no definition named %s\n", name);
+            out_put3(u->err, "lang: no definition named ", name, "\n");
             return 0;
         }
         program_add(ck, d);
@@ -110,7 +110,7 @@ static int roots(struct checker* ck, const char* name) {
 /* The definition and what it reaches checked, then its two hashes.
  * The stacks and coroutine passes are not run: a hash does not say that
  * the program builds. */
-int run_hash(struct checker* ck, char* after, const char* name) {
+int run_hash(struct checker* ck, char* after, const char* name, struct out* out) {
     if (!roots(ck, name)) {
         return 2;
     }
@@ -118,11 +118,11 @@ int run_hash(struct checker* ck, char* after, const char* name) {
         return 1;
     }
     check_structural(ck);
-    return hash_print((struct hasher*)(void*)after, ck, ck->root, name, stdout) != 0 ? 2 : 0;
+    return hash_print((struct hasher*)(void*)after, ck, ck->root, name, out) != 0 ? 2 : 0;
 }
 
 /* The program's checks, then its reports or, with bld, its C. */
-int run_program(struct checker* ck, char* after, const char* name, int bld) {
+int run_program(struct checker* ck, char* after, const char* name, int bld, struct out* out) {
     const struct unit* u = ck->u;
     struct stacks*     st = (struct stacks*)(void*)after;
     struct co*         co = (struct co*)(void*)(st + 1);
@@ -135,10 +135,10 @@ int run_program(struct checker* ck, char* after, const char* name, int bld) {
     uint32_t errors = check(ck);
     if (errors == 0) {
         check_structural(ck);
-        errors = stacks(st, ck, bld ? NULL : stdout);
+        errors = stacks(st, ck, bld ? NULL : out);
     }
     if (errors == 0) {
-        errors = coroutines(co, ck, st, bld ? NULL : stdout);
+        errors = coroutines(co, ck, st, bld ? NULL : out);
     }
     if (errors == 0 && bld) {
         struct emitter* em = (struct emitter*)(void*)(co + 1);
@@ -149,7 +149,7 @@ int run_program(struct checker* ck, char* after, const char* name, int bld) {
             co,
             emit_hasher(em),
             name != NULL ? name : u->paths + u->files[0].path,
-            stdout);
+            out);
     }
     return errors == UINT32_MAX ? 2 : errors != 0 ? 1 : 0;
 }
@@ -167,7 +167,7 @@ static uint32_t root_checks(
     struct emitter* em = (struct emitter*)(void*)(co + 1);
     char            name[DEF_STR_MAX];
     if (check_begin(ck, ck->u) != 0 || ck->def_count != count) {
-        fputs("lang: internal: the definitions changed between two checks\n", stderr);
+        out_put(ck->u->err, "lang: internal: the definitions changed between two checks\n");
         return UINT32_MAX;
     }
     program_add(ck, d);
@@ -257,7 +257,7 @@ static uint32_t every_definition(struct checker* ck, uint32_t* defs) {
  * them would count their stacks together, which is no program's count.
  * The reports of a program are not printed: one line on out says what
  * was checked, nothing for none, which is how a commit checks a tree. */
-int run_tree(struct checker* ck, char* after, FILE* out, struct apps* apps) {
+int run_tree(struct checker* ck, char* after, struct out* out, struct apps* apps) {
     static uint8_t covered[DEFS_MAX];
     static uint8_t named[DEFS_MAX];
     uint32_t       count = ck->def_count;
@@ -302,7 +302,7 @@ int run_tree(struct checker* ck, char* after, FILE* out, struct apps* apps) {
         }
     }
     if (out != NULL) {
-        fprintf(out, "%u definitions, %u programs\n", defs, programs);
+        out_printf(out, "%u definitions, %u programs\n", defs, programs);
     }
     return 0;
 }

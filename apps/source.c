@@ -1,0 +1,640 @@
+/* apps/source: the source cell (docs/source.md 1 and 6). It holds the
+ * source graph in its default store, lang/graph.c with the compiler beside
+ * it, serves the operations the gateway forwards from the agent port
+ * (cell/source.h), and meets the refs of another Garden when the
+ * replicator fills its store (docs/source.md 5). Its boot capability is
+ * its end of the Channel to the gateway; init starts it under the label
+ * source in every kind of run (apps/init.c, start_source), so that its
+ * default store, the graph, is one store from boot to boot and the same
+ * tree in every Garden.
+ *
+ * An operation's output and its diagnostics go through lang's sinks
+ * (lang/out.h) into records in the reply object, which go to the gateway
+ * in PARTs and a DONE; the cell's own lines, and what a meet says with no
+ * one asking, go to its log. After an operation that changed the store,
+ * the store is compacted by the Mac's rule (docs/source.md 4: when the
+ * operation made it take a block and it holds four or more) and its space
+ * committed alone with SYNC, before the DONE: a DONE is the word that the
+ * write is kept. lang's C library here is lang/cell/libc.c's.
+ *   ./run.sh agent=1 incognito=1 gateway=0 source=1 _build/apps/gateway.bin
+ *       _build/apps/source.bin, then _build/garden src import src */
+#include <string.h>
+
+#include "cell/cell.h"
+#include "cell/source.h"
+#include "lang/graph.h"
+#include "lang/out.h"
+
+#define SAY(s) cell_write(s, sizeof s - 1)
+
+/* The compaction rule's floor, as lang/cmdgraph.c's: a compaction for
+ * every 2 MiB written past four blocks. */
+#define COMPACT_AT 4u
+/* The graph's work memory (lang/graph.c, graph_work_bytes), in .bss, which
+ * the host backs where it is touched, so that what a run never touches
+ * costs nothing: 123,793,808 bytes at G1, a quarter of a cell's GiB of RAM
+ * (cell/sys.h) with room for the compiler's tables to grow. The start says
+ * both numbers and ends when the work is more than this. */
+#define WORK_BYTES (256u << 20)
+
+static char         work[WORK_BYTES] __attribute__((aligned(16)));
+static struct graph graph;
+static int64_t      gateway;  /* the Channel to the gateway, the boot capability */
+static int64_t      store;    /* the default store's space, for its commits */
+static const char*  transfer; /* the gateway's transfer object, READ, from its first text */
+static uint8_t*     answers;  /* the reply object, WRITE */
+static int64_t      answers_mem;
+static int          answers_sent; /* its READ clone went with an answer */
+static uint32_t     answered;     /* bytes of records in it */
+static uint32_t     open_at;      /* the record being extended: its header's offset */
+static uint32_t     open_type;    /* its type, 0 for none */
+static int          serving;      /* a request is being served: the sinks are its answer's */
+static int          notice;       /* the replicator filled the store since the last meet */
+
+static void fail(const char* what) {
+    SAY("source: FAILED: ");
+    cell_write(what, strlen(what));
+    SAY("\n");
+    cell_exit(1);
+}
+
+static void put_u64(uint64_t v) {
+    char     out[20];
+    uint64_t i = sizeof out;
+    do {
+        out[--i] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v != 0);
+    cell_write(out + i, sizeof out - i);
+}
+
+/* ---- the answer --------------------------------------------------------- */
+
+static void wait_taken(void);
+
+/* The records so far to the gateway: a PART, or the DONE with the status;
+ * the reply object's READ clone with the first. */
+static void answer_send(uint32_t kind, int64_t status) {
+    struct source_reply a = { .kind = kind, .bytes = answered, .status = status };
+    int64_t             clone = 0;
+    if (!answers_sent) {
+        clone = cell_cap_clone(answers_mem, SYS_RIGHT_READ);
+        if (clone < 0) {
+            fail("CAP_CLONE of the reply object");
+        }
+        answers_sent = 1;
+    }
+    if (cell_msg_send(gateway, &a, sizeof a, clone != 0 ? &clone : NULL, clone != 0 ? 1 : 0, 0) < 0)
+    {
+        fail("an answer to the gateway");
+    }
+    answered = 0;
+    open_type = 0;
+}
+
+/* Room for a record's header and at least need bytes of its payload,
+ * made by a PART when there is not; need is at most what an empty object
+ * holds after a header. */
+static void answer_room(uint32_t need) {
+    if (SOURCE_REPLY_SIZE - answered < sizeof(struct agent_header) + need) {
+        answer_send(SOURCE_PART, 0);
+        wait_taken();
+    }
+}
+
+/* A new record of type at the end of the object, with room for need
+ * bytes of its payload: its header's offset. */
+static uint32_t record_open(uint32_t type, uint32_t need) {
+    answer_room(need);
+    struct agent_header h = { .type = type, .size = 0 };
+    uint32_t            at = answered;
+    memcpy(answers + at, &h, sizeof h);
+    answered += sizeof h;
+    open_at = at;
+    open_type = type;
+    return at;
+}
+
+static void record_grow(const void* bytes, uint32_t n) {
+    struct agent_header h;
+    memcpy(&h, answers + open_at, sizeof h);
+    memcpy(answers + answered, bytes, n);
+    answered += n;
+    h.size += n;
+    memcpy(answers + open_at, &h, sizeof h);
+}
+
+/* An answer's OUT or ERR bytes, a stream's run of them one record as far
+ * as the object holds it. */
+static void answer_bytes(uint32_t type, const char* bytes, uint32_t len) {
+    while (len != 0) { /* Bound: every turn takes at least a byte */
+        if (open_type != type || answered == SOURCE_REPLY_SIZE) {
+            record_open(type, 1);
+        }
+        uint32_t room = SOURCE_REPLY_SIZE - answered;
+        uint32_t n = len < room ? len : room;
+        record_grow(bytes, n);
+        bytes += n;
+        len -= n;
+    }
+}
+
+/* ---- the log ------------------------------------------------------------ */
+
+/* What lang says with no one asking, a meet's lines, to the log after
+ * "source: ", a line at a time. */
+static char     line[4096];
+static uint32_t line_len;
+
+static void log_bytes(const char* bytes, uint32_t len) {
+    for (uint32_t i = 0; i < len; i++) {
+        if (line_len == sizeof line - 1 || bytes[i] == '\n') {
+            SAY("source: ");
+            cell_write(line, line_len);
+            SAY("\n");
+            line_len = 0;
+            if (bytes[i] == '\n') {
+                continue;
+            }
+        }
+        line[line_len++] = bytes[i];
+    }
+}
+
+/* lang/cell/libc.c's abort and exit call this before the cell ends, on an
+ * internal fault of lang's: the answer's OUT and ERR records not yet sent,
+ * what lang said last among them, to the log, where they are then said and
+ * not lost with the reply object. */
+void lang_cell_last_words(void);
+void lang_cell_last_words(void) {
+    uint32_t at = 0;
+    /* Bound: every turn moves at past a record of the object */
+    while (serving && answered - at >= sizeof(struct agent_header)) {
+        struct agent_header h;
+        memcpy(&h, answers + at, sizeof h);
+        if (h.size > answered - at - (uint32_t)sizeof h) {
+            break;
+        }
+        if (h.type == AGENT_SOURCE_OUT || h.type == AGENT_SOURCE_ERR) {
+            log_bytes((const char*)answers + at + sizeof h, h.size);
+        }
+        at += (uint32_t)sizeof h + h.size;
+    }
+    if (line_len != 0) {
+        log_bytes("\n", 1);
+    }
+}
+
+/* lang's two sinks: a request's answer while one is served, else the log. */
+static void sink_write(void* arg, const char* bytes, uint32_t len) {
+    uint32_t type = (uint32_t)(uintptr_t)arg;
+    if (serving) {
+        answer_bytes(type, bytes, len);
+    } else {
+        log_bytes(bytes, len);
+    }
+}
+
+static struct out sink_out = { sink_write, (void*)(uintptr_t)AGENT_SOURCE_OUT };
+static struct out sink_err = { sink_write, (void*)(uintptr_t)AGENT_SOURCE_ERR };
+
+/* ---- the store ---------------------------------------------------------- */
+
+/* After an operation that changed the store: the compaction rule, then
+ * the space committed with SYNC. 0, or 2 said. */
+static int store_settle(const struct kv_stat* before) {
+    if (!graph.changed) {
+        return 0;
+    }
+    graph.changed = 0;
+    struct kv_stat after;
+    kv_stat(graph.s, &after);
+    int took = after.blocks > before->blocks || after.free_blocks < before->free_blocks;
+    if (took && after.blocks >= COMPACT_AT) {
+        int64_t r = kv_compact(graph.s);
+        if (r < 0) {
+            out_printf(&sink_err, "source: the store's compaction failed (%lld)\n", (long long)r);
+            return 2;
+        }
+    }
+    int64_t c = cell_commit(&store, 1, SYS_COMMIT_SYNC);
+    if (c < 0) {
+        out_printf(&sink_err, "source: the store's commit failed (%lld)\n", (long long)c);
+        return 2;
+    }
+    return 0;
+}
+
+/* The store made a graph's when it is new, else checked as one: before the
+ * first wait, in which the runtime may apply a batch of the replicator's,
+ * which into an empty root 0 would leave no way to fork root 1 from it. */
+static void store_open(void) {
+    struct kv* s = cell_store();
+    store = cell_store_handle();
+    graph_attach(&graph, s, work, kvt_now_ms(cell_time()), &sink_out, &sink_err);
+    int64_t one = kv_begin_read(s, 1);
+    int     fresh = one == KV_E_INVALID;
+    if (one >= 0) {
+        kv_end_read(s, one);
+    }
+    if (fresh) {
+        int64_t          zero = kv_begin_read(s, 0);
+        struct kv_cursor c;
+        int              empty = zero >= 0 && kv_seek(s, zero, &c, NULL, 0) == KV_E_NOTFOUND;
+        if (zero >= 0) {
+            kv_end_read(s, zero);
+        }
+        if (!empty) {
+            fail("the default store holds a root 0 and no root 1: it is no source graph's");
+        }
+        uint8_t  key[SHA256_SIZE];
+        uint64_t replica = 0;
+        cell_store_tree_key(key, &replica);
+        struct kv_stat before;
+        kv_stat(s, &before);
+        if (graph_make(&graph, key, replica) != 0 || store_settle(&before) != 0) {
+            fail("the new source graph");
+        }
+        SAY("source: a new source graph in the default store\n");
+    } else if (graph_valid(&graph) != 0) {
+        fail("the default store is no source graph's");
+    }
+}
+
+/* ---- the requests ------------------------------------------------------- */
+
+/* Whether the field of size bytes is a NUL-terminated name, of 1 to max
+ * bytes or, when not required, none, with zeros after its NUL. */
+static int field(const char* f, uint32_t size, uint32_t max, int required) {
+    uint32_t n = 0;
+    while (n < size && f[n] != 0) {
+        n++;
+    }
+    if (n == size || n > max || (required && n == 0)) {
+        return 0;
+    }
+    for (uint32_t i = n; i < size; i++) {
+        if (f[i] != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* What each kind uses (cell/source.h): bits of the fields and its flags. */
+#define F_SESSION 0x01u
+#define F_WHERE   0x02u
+#define F_NAME    0x04u /* required */
+#define F_NAME0   0x08u /* may be empty */
+#define F_OTHER   0x10u /* required */
+#define F_OTHERF  0x20u /* with the kind's flag */
+#define F_AUTHOR  0x40u /* may be empty, 255 bytes */
+#define F_TEXT    0x80u
+
+static const uint16_t uses[SOURCE_KINDS + 1] = {
+    [SOURCE_OPEN] = F_SESSION | F_WHERE,
+    [SOURCE_SESSIONS] = 0,
+    [SOURCE_ABORT] = F_SESSION,
+    [SOURCE_PUT] = F_SESSION | F_NAME0 | F_OTHERF | F_TEXT,
+    [SOURCE_REPLACE] = F_SESSION | F_NAME0 | F_TEXT,
+    [SOURCE_DELETE] = F_SESSION | F_NAME,
+    [SOURCE_MOVE] = F_SESSION | F_NAME | F_OTHER,
+    [SOURCE_PLACE] = F_SESSION | F_NAME | F_OTHERF,
+    [SOURCE_IMPORT] = F_SESSION | F_TEXT,
+    [SOURCE_COMMIT] = F_SESSION | F_AUTHOR | F_TEXT,
+    [SOURCE_MERGE] = F_WHERE | F_OTHER,
+    [SOURCE_CONFLICTS] = F_SESSION,
+    [SOURCE_SHOW] = F_WHERE | F_NAME,
+    [SOURCE_LIST] = F_WHERE | F_NAME0,
+    [SOURCE_FIND] = F_WHERE | F_NAME,
+    [SOURCE_CHECK] = F_WHERE,
+    [SOURCE_HASH] = F_WHERE | F_NAME,
+    [SOURCE_LOG] = F_WHERE,
+    [SOURCE_DIFF] = F_WHERE | F_OTHER,
+    [SOURCE_EXPORT] = F_WHERE,
+};
+
+static int zero(const void* p, uint32_t n) {
+    const uint8_t* b = p;
+    for (uint32_t i = 0; i < n; i++) {
+        if (b[i] != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Every field of q as its kind says (cell/source.h): 1, or 0. */
+static int request_fields(const struct source_request* q) {
+    if (q->kind == 0 || q->kind > SOURCE_KINDS || q->reserved != 0) {
+        return 0;
+    }
+    uint16_t u = uses[q->kind];
+    uint32_t flags =
+        q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE ? SOURCE_AFTER
+        : q->kind == SOURCE_IMPORT                       ? SOURCE_BASE
+        : q->kind == SOURCE_MERGE
+            ? SOURCE_SESSION
+            : 0;
+    int has_other = (u & F_OTHER) != 0 || ((u & F_OTHERF) != 0 && (q->flags & SOURCE_AFTER) != 0);
+    int has_session =
+        (u & F_SESSION) != 0 || (q->kind == SOURCE_MERGE && (q->flags & SOURCE_SESSION) != 0);
+    return (q->flags & ~flags) == 0 && ((u & F_TEXT) != 0 || q->text == 0)
+        && q->text <= SOURCE_TEXT_MAX
+        && (q->flags & SOURCE_BASE ? !zero(q->base, sizeof q->base) : zero(q->base, sizeof q->base))
+        && field(q->session, sizeof q->session, GRAPH_NAME_MAX, has_session)
+        && (has_session || q->session[0] == 0)
+        && field(q->where, sizeof q->where, 64, (u & F_WHERE) != 0)
+        && ((u & F_WHERE) != 0 || q->where[0] == 0)
+        && field(q->name, sizeof q->name, SOURCE_NAME_SIZE - 8, (u & F_NAME) != 0)
+        && ((u & (F_NAME | F_NAME0)) != 0 || q->name[0] == 0)
+        && field(
+               q->other,
+               sizeof q->other,
+               (u & F_AUTHOR) ? GRAPH_AUTHOR_MAX : SOURCE_NAME_SIZE - 8,
+               has_other)
+        && (has_other || (u & F_AUTHOR) != 0 || q->other[0] == 0);
+}
+
+/* IMPORT's loader: the files of the text (struct source_file each, then
+ * the path, the bytes and zeros to 8) made a unit's, each namespace by
+ * its path as lang/dir.c makes one of a directory's: a directory is a
+ * namespace that holds namespaces, a.g the file of namespace a, and the
+ * root's prelude.g the root's own. 1, or 0 said. */
+struct files {
+    const uint8_t* at;
+    uint32_t       len;
+};
+
+static int files_load(struct unit* u, void* arg) {
+    const struct files* f = arg;
+    uint32_t            off = 0;
+    tree_begin(u);
+    while (off < f->len) { /* Bound: every file moves off past its bytes */
+        struct source_file h;
+        if (f->len - off < sizeof h) {
+            out_put(u->err, "lang: the import's files end inside a header\n");
+            return 0;
+        }
+        memcpy(&h, f->at + off, sizeof h);
+        off += sizeof h;
+        if (h.path_len == 0 || h.path_len > SOURCE_PATH_MAX || h.path_len > f->len - off
+            || h.len > f->len - off - h.path_len)
+        {
+            out_put(u->err, "lang: the import's files are not a struct source_file each\n");
+            return 0;
+        }
+        char path[SOURCE_PATH_MAX + 1];
+        memcpy(path, f->at + off, h.path_len);
+        path[h.path_len] = 0;
+        const char* bytes = (const char*)f->at + off + h.path_len;
+        off += (h.path_len + h.len + 7u) & ~7u;
+        if (off > f->len) {
+            off = f->len;
+        }
+        uint32_t ns = NS_ROOT;
+        uint32_t start = 0;
+        for (uint32_t i = 0; i <= h.path_len; i++) {
+            if (i < h.path_len && path[i] != '/') {
+                continue;
+            }
+            uint32_t n = i - start;
+            int      last = i == h.path_len;
+            if (n == 0 || path[start] == '.'
+                || (last && (n < 3 || memcmp(path + i - 2, ".g", 2) != 0)))
+            {
+                out_printf(u->err, "lang: %s: not a path of a tree's file\n", path);
+                return 0;
+            }
+            if (!last) {
+                ns = tree_ns(u, ns, path + start, n, path);
+                if (ns == 0) {
+                    return 0;
+                }
+                u->nss[ns].dir = 1;
+            } else if (!(ns == NS_ROOT && n == 9 && memcmp(path + start, "prelude.g", 9) == 0)) {
+                ns = tree_ns(u, ns, path + start, n - 2, path);
+                if (ns == 0) {
+                    return 0;
+                }
+            }
+            start = i + 1;
+        }
+        /* a directory holds one file a namespace, and so does a text */
+        for (uint32_t i = 0; i < u->file_count; i++) {
+            if (u->files[i].ns == ns) {
+                out_printf(u->err, "lang: %s: a second file of one namespace\n", path);
+                return 0;
+            }
+        }
+        uint32_t room = 0;
+        char*    at = tree_room(u, &room);
+        if (at == NULL || h.len > room) {
+            out_printf(u->err, "lang: %s: more than the unit's text holds\n", path);
+            return 0;
+        }
+        memcpy(at, bytes, h.len);
+        if (tree_file(u, ns, path, h.len) == NULL) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* EXPORT's files: FILE records, a file longer than one in several of its
+ * path. */
+static int export_file(void* arg, const char* path, const char* bytes, uint32_t len) {
+    (void)arg;
+    uint32_t path_len = (uint32_t)strlen(path);
+    uint32_t head = (uint32_t)sizeof(struct source_file) + path_len;
+    uint32_t done = 0;
+    do { /* Bound: every turn takes some of the bytes, or the last none */
+        record_open(AGENT_SOURCE_FILE, head + (len - done != 0 ? 1u : 0u));
+        uint32_t           room = SOURCE_REPLY_SIZE - answered - head;
+        uint32_t           n = len - done < room ? len - done : room;
+        struct source_file h = { .path_len = path_len, .len = n };
+        record_grow(&h, sizeof h);
+        record_grow(path, path_len);
+        record_grow(bytes + done, n);
+        open_type = 0; /* a file's record is never extended */
+        done += n;
+    } while (done < len);
+    return 0;
+}
+
+static int64_t run(const struct source_request* q) {
+    struct graph* g = &graph;
+    const char*   after = (q->flags & SOURCE_AFTER) != 0 ? q->other : NULL;
+    if (q->text != 0 && transfer == NULL) {
+        out_put(&sink_err, "source: a text, and no transfer object from the gateway\n");
+        return SYS_E_INVALID;
+    }
+    switch (q->kind) {
+        case SOURCE_OPEN:     return graph_open(g, q->where, q->session);
+        case SOURCE_SESSIONS: return graph_sessions(g);
+        case SOURCE_ABORT:    return graph_abort(g, q->session);
+        case SOURCE_PUT:      return graph_put(g, q->session, q->name, transfer, q->text, after);
+        case SOURCE_REPLACE:  return graph_replace(g, q->session, q->name, transfer, q->text);
+        case SOURCE_DELETE:   return graph_delete(g, q->session, q->name);
+        case SOURCE_MOVE:     return graph_move(g, q->session, q->name, q->other);
+        case SOURCE_PLACE:    return graph_place(g, q->session, q->name, after);
+        case SOURCE_IMPORT:   {
+            struct files f = { (const uint8_t*)transfer, q->text };
+            return graph_import(
+                g, q->session, (q->flags & SOURCE_BASE) != 0 ? q->base : NULL, files_load, &f);
+        }
+        case SOURCE_COMMIT: {
+            static char message[GRAPH_MESSAGE_MAX + 1];
+            if (q->text > GRAPH_MESSAGE_MAX || memchr(transfer, 0, q->text) != NULL) {
+                out_printf(
+                    &sink_err,
+                    "lang: a message is at most %u bytes, with no NUL\n",
+                    GRAPH_MESSAGE_MAX);
+                return 2;
+            }
+            memcpy(message, transfer, q->text);
+            message[q->text] = 0;
+            return graph_commit(g, q->session, message, q->other);
+        }
+        case SOURCE_MERGE:
+            return graph_merge(
+                g, q->where, q->other, (q->flags & SOURCE_SESSION) != 0 ? q->session : NULL);
+        case SOURCE_CONFLICTS: return graph_conflicts(g, q->session);
+        case SOURCE_SHOW:      return graph_show(g, q->where, q->name);
+        case SOURCE_LIST:      return graph_list(g, q->where, q->name[0] != 0 ? q->name : NULL);
+        case SOURCE_FIND:      return graph_find(g, q->where, q->name);
+        case SOURCE_CHECK:     return graph_check(g, q->where);
+        case SOURCE_HASH:      return graph_hash(g, q->where, q->name);
+        case SOURCE_LOG:       return graph_log(g, q->where);
+        case SOURCE_DIFF:      return graph_diff(g, q->where, q->other);
+        case SOURCE_EXPORT:    {
+            uint8_t base[32];
+            int     status = graph_export(g, q->where, export_file, NULL, base);
+            if (status == 0) {
+                record_open(AGENT_SOURCE_BASE, sizeof base);
+                record_grow(base, sizeof base);
+                open_type = 0;
+            }
+            return status;
+        }
+    }
+    return SYS_E_INVALID;
+}
+
+static void serve(const struct source_request* q) {
+    serving = 1;
+    graph.now_ms = kvt_now_ms(cell_time());
+    struct kv_stat before;
+    kv_stat(graph.s, &before);
+    int64_t status = request_fields(q) ? run(q) : SYS_E_INVALID;
+    int     settled = store_settle(&before);
+    if (status >= 0 && settled != 0 && status != 2) {
+        status = settled;
+    }
+    serving = 0;
+    answer_send(SOURCE_DONE, status);
+}
+
+/* ---- the refs meeting --------------------------------------------------- */
+
+static void meet(void) {
+    notice = 0;
+    graph.now_ms = kvt_now_ms(cell_time());
+    struct kv_stat before;
+    kv_stat(graph.s, &before);
+    (void)graph_meet(&graph); /* what it says, said to the log */
+    (void)store_settle(&before);
+}
+
+/* ---- the loop ----------------------------------------------------------- */
+
+/* A message from the gateway: a request, its capability the transfer
+ * object's READ clone the first time. Copied out before the event is done. */
+static void from_gateway(const struct sys_event* e, struct source_request* q) {
+    if (e->size != sizeof *q || e->ncaps > 1) {
+        fail("a message from the gateway that is not cell/source.h's");
+    }
+    memcpy(q, e->payload, sizeof *q);
+    if (e->ncaps == 1) {
+        struct sys_mem_info info;
+        const char*         p = transfer == NULL ? cell_mem_map((int64_t)e->caps[0], &info) : NULL;
+        if (p == NULL || info.size < INIT_TRANSFER_SIZE) {
+            fail("the gateway's transfer object, which does not map whole or came twice");
+        }
+        transfer = p;
+    }
+}
+
+/* The gateway's TAKEN after a PART, every other event meanwhile kept or
+ * refused: a notice for after the request. */
+static void wait_taken(void) {
+    for (;;) { /* Bound: the gateway answers every PART */
+        const struct sys_event* e = cell_event_wait();
+        if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)cell_sync_endpoint()) {
+            notice = 1;
+            cell_event_done();
+            continue;
+        }
+        if (e->kind == SYS_EVENT_COMMITTED || e->kind == SYS_EVENT_REVISION) {
+            cell_event_done();
+            continue;
+        }
+        if (e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)gateway) {
+            fail("an event that is no TAKEN while the gateway reads a PART");
+        }
+        struct source_request q;
+        from_gateway(e, &q);
+        cell_event_done();
+        if (q.kind != SOURCE_TAKEN) {
+            fail("a request while the gateway reads a PART");
+        }
+        return;
+    }
+}
+
+void cell_main(const struct sys_boot_info* boot) {
+    gateway = (int64_t)boot->boot_cap;
+    if (gateway == 0) {
+        fail("no boot endpoint: run with source=<this cell> and gateway=");
+    }
+    if (graph_work_bytes() > sizeof work) {
+        SAY("source: the graph's work is ");
+        put_u64(graph_work_bytes());
+        SAY(" bytes, more than the ");
+        put_u64(sizeof work);
+        SAY(" this cell holds\n");
+        cell_exit(1);
+    }
+    answers_mem = cell_mem_create(SOURCE_REPLY_SIZE);
+    answers = answers_mem < 0 ? NULL : cell_mem_map(answers_mem, NULL);
+    if (answers == NULL) {
+        fail("the reply object");
+    }
+    store_open();
+    SAY("source: the source graph, for the gateway\n");
+    for (;;) { /* Bound: the run's end ends the cell */
+        if (notice) {
+            meet();
+        }
+        const struct sys_event* e = cell_event_wait();
+        if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)cell_sync_endpoint()) {
+            notice = 1;
+            cell_event_done();
+            continue;
+        }
+        if (e->kind == SYS_EVENT_COMMITTED || e->kind == SYS_EVENT_REVISION) {
+            cell_event_done();
+            continue;
+        }
+        if (e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)gateway) {
+            fail("an event the source cell does not expect");
+        }
+        struct source_request q;
+        from_gateway(e, &q);
+        cell_event_done();
+        if (q.kind == SOURCE_TAKEN) {
+            fail("a TAKEN with no PART");
+        }
+        serve(&q);
+    }
+}

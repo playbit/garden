@@ -22,6 +22,7 @@
 
 #include <stdint.h>
 #include "lang/lex.h"
+#include "lang/out.h"
 
 enum node_kind {
     N_NONE,
@@ -163,8 +164,11 @@ struct fmt_rename {
 };
 
 /* One compile: the source, its tokens, its nodes and the rendering, all in
- * one allocation made at start and released at exit. */
+ * one allocation made at start and released at exit. err is where every
+ * pass says what is wrong: the diagnostics of lang.md 5, and a problem
+ * with a file, the tree or a limit. */
 struct unit {
+    struct out*  err;
     char*        src;
     uint32_t     src_len;
     struct tok*  toks;
@@ -205,8 +209,8 @@ struct unit {
 };
 
 /* Builds the tree of every file's tokens into u->nodes, each file's
- * definitions in its files[] entry. Prints one line per syntax error to
- * stderr in the format of lang.md section 5 and returns the error count;
+ * definitions in its files[] entry. Says one line per syntax error on
+ * u->err in the format of lang.md section 5 and returns the error count;
  * after an error inside a definition it resumes at the next one. */
 uint32_t parse(struct unit* u);
 

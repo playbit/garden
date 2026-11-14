@@ -148,10 +148,10 @@ enum {
 
 /* ---- the hasher's tables ------------------------------------------------ */
 
-static void internal(const char* what) {
+static void internal(const struct hasher* h, const char* what) {
     /* A bug in the compiler: the checker passed what this pass cannot hash.
      * Never print a hash of a guess. */
-    fprintf(stderr, "lang: internal: hash: %s\n", what);
+    out_printf(h->ck->u->err, "lang: internal: hash: %s\n", what);
     exit(2);
 }
 
@@ -251,7 +251,7 @@ static void put_type(struct hasher* h, uint32_t t) {
     const struct type* x = &h->ck->types[t];
     uint8_t            byte = x->kind < TY_KIND_COUNT ? type_byte[x->kind] : 0;
     if (byte == 0) {
-        internal("a value of no type");
+        internal(h, "a value of no type");
     }
     put_u8(h, byte);
     switch (x->kind) {
@@ -294,7 +294,7 @@ static uint32_t position(struct hasher* h, uint32_t first, uint32_t tok) {
             return i;
         }
     }
-    internal("a field or variant its type does not have");
+    internal(h, "a field or variant its type does not have");
     return 0;
 }
 
@@ -317,7 +317,7 @@ static void put_variant(struct hasher* h, uint32_t d) {
 static uint32_t named_def(const struct hasher* h, uint32_t tok) {
     const struct unit* u = h->ck->u;
     if (u->tok_def[tok] == UINT32_MAX) {
-        internal("a name the resolver did not walk");
+        internal(h, "a name the resolver did not walk");
     }
     return u->tok_local[tok] != 0 ? 0 : u->tok_def[tok];
 }
@@ -334,7 +334,7 @@ static void put_name(struct hasher* h, uint32_t tok) {
     }
     if (d != 0) {
         if (type_def_named(ck, d)) {
-            internal("a named type where no type is written"); /* put_list writes one */
+            internal(h, "a named type where no type is written"); /* put_list writes one */
             return;
         }
         switch (ck->defs[d].kind) {
@@ -342,7 +342,7 @@ static void put_name(struct hasher* h, uint32_t tok) {
                 put_u8(h, X_VARIANT);
                 put_variant(h, d);
                 return;
-            case D_FN: internal("a function named where it is not called"); return;
+            case D_FN: internal(h, "a function named where it is not called"); return;
             default:
                 put_u8(h, X_REF);
                 put_ref(h, def_node(d));
@@ -392,7 +392,7 @@ static uint32_t put_words(struct hasher* h, uint32_t t, int write) {
             return 1;
         case TY_CAP:
             if (cap_word(x->a) == NULL) {
-                internal("a capability of no kind's word");
+                internal(h, "a capability of no kind's word");
                 return 2;
             }
             if (write) {
@@ -425,7 +425,7 @@ static uint32_t put_words(struct hasher* h, uint32_t t, int write) {
             return n;
         default:
             if (type_word(x->kind) == NULL) {
-                internal("a named type of no type word");
+                internal(h, "a named type of no type word");
             }
             if (write) {
                 put_word(h, type_word(x->kind));
@@ -466,7 +466,7 @@ static void put_list(struct hasher* h, uint32_t n) {
 static void put_instance(struct hasher* h, uint32_t n) {
     uint32_t g = h->ck->ninst[n];
     if (g == 0) {
-        internal("a call with no instance");
+        internal(h, "a call with no instance");
     }
     put_ref(h, inst_node(g));
 }
@@ -529,7 +529,7 @@ static void put_cons(struct hasher* h, uint32_t n) {
     const struct node* e = at(h, n);
     uint32_t           d = named_def(h, e->tok);
     if (d == 0 || (h->ck->defs[d].kind != D_TYPE && h->ck->defs[d].kind != D_VARIANT)) {
-        internal("a construction of no type");
+        internal(h, "a construction of no type");
     }
     put_u8(h, X_CONS);
     if (h->ck->defs[d].kind == D_VARIANT) {
@@ -565,7 +565,7 @@ static void put_field(struct hasher* h, uint32_t n) {
         return;
     }
     if (through == 0 || ck->types[through].kind != TY_REC) {
-        internal("a field of no rec");
+        internal(h, "a field of no rec");
     }
     put_u8(h, X_FIELD);
     put_expr(h, e->a);
@@ -647,7 +647,7 @@ static int put_leaf(struct hasher* h, uint32_t n) {
     switch (e->kind) {
         case N_INT:
             if (!tok_u64(ck, e->tok, &v)) {
-                internal("an integer literal past 64 bits");
+                internal(h, "an integer literal past 64 bits");
             }
             put_u8(h, X_INT);
             put_u64(h, v);
@@ -745,7 +745,7 @@ static void put_expr(struct hasher* h, uint32_t n) {
             put_expr(h, e->a);
             put_u8(h, e->b != 0);
             break;
-        default: internal("a node that is no expression"); break;
+        default: internal(h, "a node that is no expression"); break;
     }
 }
 
@@ -820,7 +820,7 @@ static void put_const_rec(struct hasher* h, uint32_t d) {
                 put_u8(h, X_PROG);
                 put_ref(h, inst_node((uint32_t)v[i]));
                 break;
-            default: internal("a field of a constant the checker did not fold"); break;
+            default: internal(h, "a field of a constant the checker did not fold"); break;
         }
     }
 }
@@ -832,7 +832,7 @@ static void body_def(struct hasher* h, uint32_t d) {
     /* a type's own type is made where it is named (lang/types.c), so its
      * definition holds none */
     if (def->state != DS_DONE || def->type == TY_ERR || (def->type == 0 && def->kind != D_TYPE)) {
-        internal("a definition the checker did not pass");
+        internal(h, "a definition the checker did not pass");
     }
     h->def = 0;
     switch (def->kind) {
@@ -872,7 +872,7 @@ static void body_def(struct hasher* h, uint32_t d) {
             put(h, sh, len != 0 ? SHA256_SIZE : 0);
             break;
         }
-        default: internal("a definition that is no node"); break;
+        default: internal(h, "a definition that is no node"); break;
     }
 }
 
@@ -888,7 +888,7 @@ static void body_instance(struct hasher* h, uint32_t g) {
     const struct node*  fn = at(h, def->node);
     uint32_t            sig = def->type;
     if (gn->kind != G_FN || sig == 0 || sig == TY_ERR) {
-        internal("an instance the checker did not pass");
+        internal(h, "an instance the checker did not pass");
     }
     if (def->nvars != 0) {
         uint32_t errors = ck->errors;
@@ -896,7 +896,7 @@ static void body_instance(struct hasher* h, uint32_t g) {
         ck->def = 0;
         ck->stmt = 0;
         if (ck->errors != errors) {
-            internal("an instance that checks differently the second time");
+            internal(h, "an instance that checks differently the second time");
         }
     }
     h->def = d;
@@ -999,8 +999,8 @@ static int hash_unit(struct hasher* h, const uint32_t* members, uint32_t k, uint
     static uint32_t  klass[HASH_UNIT_MAX];
     struct unit_view view = { REF_CLASS, unit, NULL, NULL };
     if (k > HASH_UNIT_MAX) {
-        fprintf(
-            stderr,
+        out_printf(
+            h->ck->u->err,
             "lang: hash: more than %u definitions reach each other in one cycle\n",
             HASH_UNIT_MAX);
         return 0;
@@ -1125,10 +1125,14 @@ static int hash_components(struct hasher* h, uint32_t root) {
 
 /* ---- the command -------------------------------------------------------- */
 
-static void print_hex(const uint8_t* hash, FILE* out) {
+static void print_hex(const uint8_t* hash, struct out* out) {
+    static const char digits[] = "0123456789abcdef";
+    char              s[2 * SHA256_SIZE];
     for (uint32_t i = 0; i < SHA256_SIZE; i++) {
-        fprintf(out, "%02x", hash[i]);
+        s[2 * i] = digits[hash[i] >> 4];
+        s[2 * i + 1] = digits[hash[i] & 15];
     }
+    out_bytes(out, s, sizeof s);
 }
 
 void hash_text(struct unit* u, uint32_t def, uint8_t out[SHA256_SIZE]) {
@@ -1166,8 +1170,8 @@ int hash_code(struct hasher* h, struct checker* ck, uint32_t d, uint8_t out[SHA2
     memset(h->nodes + DEFS_MAX, 0, sizeof h->nodes[0] * ck->gnode_count);
     write_bodies(h, root);
     if (h->overflow) {
-        fprintf(
-            stderr,
+        out_printf(
+            ck->u->err,
             "lang: hash: what %.*s reaches does not fit %u bytes and %u references\n",
             tok_len(ck, def->tok),
             tok_text(ck, def->tok),
@@ -1182,12 +1186,13 @@ int hash_code(struct hasher* h, struct checker* ck, uint32_t d, uint8_t out[SHA2
     return HASH_OK;
 }
 
-uint32_t hash_print(struct hasher* h, struct checker* ck, uint32_t d, const char* name, FILE* out) {
+uint32_t hash_print(
+    struct hasher* h, struct checker* ck, uint32_t d, const char* name, struct out* out) {
     uint8_t text[SHA256_SIZE];
     uint8_t code[SHA256_SIZE];
     hash_text(ck->u, ck->defs[d].node, text);
     if (ck->u->out_overflow) {
-        fprintf(stderr, "lang: the full form of %s does not fit %u bytes\n", name, OUT_MAX);
+        out_printf(ck->u->err, "lang: the full form of %s does not fit %u bytes\n", name, OUT_MAX);
         return UINT32_MAX;
     }
     int r = hash_code(h, ck, d, code);
@@ -1195,12 +1200,12 @@ uint32_t hash_print(struct hasher* h, struct checker* ck, uint32_t d, const char
         return UINT32_MAX;
     }
     print_hex(text, out);
-    fputc(' ', out);
+    out_char(out, ' ');
     if (r == HASH_OK) {
         print_hex(code, out);
     } else {
-        fputc('-', out);
+        out_char(out, '-');
     }
-    fprintf(out, " %s\n", name);
+    out_printf(out, " %s\n", name);
     return 0;
 }

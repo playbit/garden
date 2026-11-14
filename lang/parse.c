@@ -71,9 +71,11 @@ static void append(struct parser* p, uint32_t* head, uint32_t* tail, uint32_t n)
 
 /* ---- errors ----------------------------------------------------------- */
 
-static void report(struct parser* p, int code, const char* what, const char* fmt, ...) {
+/* The start of a report's line, up to its details: 0 when the definition
+ * has one already, since a failed definition says one line. */
+static int report_begin(struct parser* p, int code, const char* what) {
     if (p->failed) {
-        return; /* one line per failed definition */
+        return 0;
     }
     p->failed = 1;
     p->errors++;
@@ -84,27 +86,64 @@ static void report(struct parser* p, int code, const char* what, const char* fmt
      * file its reader named. */
     char               ns[NS_DEPTH_MAX * (NAME_MAX_BYTES + 1)];
     const struct file* file = &p->u->files[p->file];
-    fprintf(stderr, "E%03d ", code);
+    struct out*        err = p->u->err;
+    out_printf(err, "E%03d ", code);
     ns_str(p->u, file->ns, ns, sizeof ns);
     if (ns[0] != 0) {
-        fprintf(stderr, "%s.", ns);
+        out_printf(err, "%s.", ns);
     }
     const struct node* d = p->def != 0 ? &p->u->nodes[p->def] : NULL;
     if (d != NULL && d->tok != 0) {
         const struct tok* t = tok_at(p, d->tok);
-        fprintf(stderr, "%.*s", (int)t->len, p->u->src + t->off);
+        out_bytes(err, p->u->src + t->off, t->len);
     } else {
-        fputs("?", stderr);
+        out_put(err, "?");
     }
-    fprintf(stderr, ":%u %s ", p->stmt, what);
+    out_printf(err, ":%u %s ", p->stmt, what);
+    return 1;
+}
+
+/* The end of a report's line: its place, for a definition with no name. */
+static void report_end(struct parser* p) {
+    const struct file* file = &p->u->files[p->file];
+    const struct node* d = p->def != 0 ? &p->u->nodes[p->def] : NULL;
+    struct out*        err = p->u->err;
+    if ((d == NULL || d->tok == 0) && !(p->u->has_text && p->file == 0)) {
+        out_printf(err, ", line %u of ", tok_at(p, p->pos)->line);
+        out_put(err, p->u->paths + file->path);
+    }
+    out_char(err, '\n');
+}
+
+static void report(struct parser* p, int code, const char* what, const char* fmt, ...) {
+    if (!report_begin(p, code, what)) {
+        return;
+    }
     va_list ap;
     va_start(ap, fmt);
-    vfprintf(stderr, fmt, ap);
+    out_vprintf(p->u->err, fmt, ap);
     va_end(ap);
-    if ((d == NULL || d->tok == 0) && !(p->u->has_text && p->file == 0)) {
-        fprintf(stderr, ", line %u of %s", tok_at(p, p->pos)->line, p->u->paths + file->path);
+    report_end(p);
+}
+
+/* A report whose details are the text of token t, which nothing bounds,
+ * between before and after: up to a NUL in it, as "%.*s" writes one. */
+static void report_token(
+    struct parser* p,
+    int            code,
+    const char*    what,
+    const char*    before,
+    uint32_t       t,
+    const char*    after) {
+    const char* s = p->u->src + tok_at(p, t)->off;
+    const char* nul = memchr(s, 0, tok_at(p, t)->len);
+    if (!report_begin(p, code, what)) {
+        return;
     }
-    fputc('\n', stderr);
+    out_put(p->u->err, before);
+    out_bytes(p->u->err, s, nul != NULL ? (uint32_t)(nul - s) : tok_at(p, t)->len);
+    out_put(p->u->err, after);
+    report_end(p);
 }
 
 /* "expected X, got Y", where Y is the current token. */
@@ -118,11 +157,11 @@ static void unexpected(struct parser* p, const char* expected) {
             if (s[0] == '"') {
                 report(p, 2, "Lexical", "unterminated string");
             } else if (s[0] >= '0' && s[0] <= '9') {
-                report(p, 2, "Lexical", "bad number \"%.*s\"", (int)t->len, s);
+                report_token(p, 2, "Lexical", "bad number \"", p->pos, "\"");
             } else if (s[0] >= 'a' && s[0] <= 'z') {
-                report(p, 2, "Lexical", "bad word \"%.*s\"", (int)t->len, s);
+                report_token(p, 2, "Lexical", "bad word \"", p->pos, "\"");
             } else {
-                report(p, 2, "Lexical", "bad character \"%.*s\"", (int)t->len, s);
+                report_token(p, 2, "Lexical", "bad character \"", p->pos, "\"");
             }
             break;
         }
@@ -433,9 +472,7 @@ static uint32_t parse_type(struct parser* p) {
                     p->u->nodes[n].b = elem;
                 }
             } else {
-                const struct tok* t = tok_at(p, p->pos);
-                report(
-                    p, 5, "UnknownType", "\"%.*s\" is not a type", (int)t->len, p->u->src + t->off);
+                report_token(p, 5, "UnknownType", "\"", p->pos, "\" is not a type");
             }
             break;
         case T_LPAREN: {

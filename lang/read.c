@@ -67,7 +67,7 @@ int read_show(struct checker* ck, const char* name) {
     struct reach r = { ck, names_full(ck, name), 0 };
     char         full[DEF_STR_MAX];
     if (r.self == 0) {
-        fprintf(stderr, "lang: no definition named %s\n", name);
+        out_put3(ck->u->err, "lang: no definition named ", name, "\n");
         return 2;
     }
     memset(reach_seen, 0, sizeof reach_seen);
@@ -202,7 +202,7 @@ int read_find(struct checker* ck, const char* name) {
         find_refs(ck, d);
     }
     if (!any) {
-        fprintf(stderr, "lang: no definition named %s\n", name);
+        out_put3(ck->u->err, "lang: no definition named ", name, "\n");
         return 2;
     }
     return 0;

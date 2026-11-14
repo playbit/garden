@@ -32,6 +32,9 @@ die() {
 usage="apps/<name>.c, tests/<name>.c or a program, apps.<name>.main or tests.<name>.main"
 [ $# -eq 1 ] || die "usage: $0 <$usage>"
 case "$1" in
+apps/source.c)
+  die "apps/source.c links lang's library besides the runtime, which make builds it with: run make"
+  ;;
 apps/*.c | tests/*.c)
   dir=${1%%/*}
   name=${1#*/}

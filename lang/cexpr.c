@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "lang/emit.h"
+#include "lang/num.h"
 
 static const struct node* at(const struct emitter* em, uint32_t n) {
     return &em->ck->u->nodes[n];
@@ -256,9 +257,11 @@ static void xconst(struct emitter* em, uint32_t d, char* out) {
     ctype(em, t, cb);
     if (type_is_float(t)) {
         double f;
+        char   g[NUM_G17_MAX];
         memcpy(&f, &def->value, sizeof f);
-        snprintf(out, CX_MAX, "(%s)%.17g", cb, f);
-        if (strpbrk(out + strlen(cb) + 2, ".en") == NULL) {
+        num_g17(f, g); /* "%.17g", by lang's own code (lang/num.h) */
+        snprintf(out, CX_MAX, "(%s)%s", cb, g);
+        if (strpbrk(g, ".en") == NULL) {
             strcat(out, ".0"); /* an integral double stays a floating literal */
         }
         return;

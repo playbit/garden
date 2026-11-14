@@ -656,8 +656,17 @@ The tree can be held in a graph as well as in a directory
 "The source graph"): definitions, namespaces and commits as objects
 named by their content, in root 0 of a key-value store that is a tree
 (docs/kvt.md), refs beside them, and sessions, uncommitted work, and
-the app index in root 1. On the Mac `src/` stays the source; the graph
-is a tool and the test of the mirror between the two.
+the app index in root 1. A Garden's graph is held by its source cell,
+`apps/source.c`, the graph and the compiler on the cell's default
+store, which `garden src` speaks to with the words of `lang graph`
+below (docs/source.md 6), and which meets another Garden's refs when
+the replicator brings them (`graph_meet`, docs/source.md 5). That
+graph is canonical; on the Mac `make` builds from `src/`, its export,
+and `lang graph` is a tool and the test of the mirror between the two.
+lang's library says what it says through two sinks its embedder gives
+(`lang/out.h`), an operation's answer and what is wrong: `lang` binds
+them to its standard output and standard error, and the source cell
+to records on its Channel.
 
 - **`lang graph <store> <operation> [arguments]`.** The store is a file
   holding a key-value store's bytes, made when it does not exist with a
@@ -688,8 +697,9 @@ is a tool and the test of the mirror between the two.
   commit's to refuse. A write prints the session's new root.
 - **Where an operation reads**, `<where>` below, is a session's name, a
   ref's name, which is its head, or 64 hexadecimal digits of a commit.
-  A name of a session or a ref is 1 to 64 bytes of `a` to `z`, `0` to
-  `9` and `-`, and not 64 such digits. A namespace is named by its full
+  A name of a session is 1 to 64 bytes of `a` to `z`, `0` to `9` and
+  `-`, and of a ref 1 to 58, so that `merge-` and it name a session;
+  neither is 64 such digits. A namespace is named by its full
   name, the root by `""`; a definition by its full name, but after
   `after`, which names an entry of the same namespace by its own name.
 - **The operations.** Sessions, writes and history:
@@ -2332,10 +2342,10 @@ memory without a copy), a variable-size message across cells other than
 an `arr`, a `select` that waits on a send to another cell, modules beyond one program, traits or interfaces (ADTs are the
 only dispatch), operator overloading, threads and closures (never).
 
-The compiler is C11 on the Mac, emitting C11 against `cell/`, so it is
-clang and lld to the end and nothing on the OS changes. A compiler in the
-language itself, running in a toolchain cell, is a later bet, not a
-first-version goal.
+The compiler is C11, on the Mac and in the source cell (docs/source.md
+10), emitting C11 against `cell/`, so it is clang and lld on the Mac to
+the end. A compiler in the language itself, running in a toolchain
+cell, is a later bet, not a first-version goal.
 
 ## 8) Open questions
 

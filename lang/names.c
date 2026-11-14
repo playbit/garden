@@ -83,8 +83,8 @@ uint32_t names_lookup(struct checker* ck, uint32_t tok) {
     if (d == UINT32_MAX) {
         /* A bug in the compiler: a pass asked for a name the resolver did
          * not walk. Never continue with a guess. */
-        fprintf(
-            stderr,
+        out_printf(
+            ck->u->err,
             "lang: internal: the name %.*s was not resolved\n",
             tok_len(ck, tok),
             tok_text(ck, tok));

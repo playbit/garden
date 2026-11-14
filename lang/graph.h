@@ -6,15 +6,16 @@
  * unit of files in memory, and every write is that tree edited and read
  * again (docs/source.md 4, "A write is an import").
  *
- * The embedder gives the store, open, the work memory, the time and, for
- * a new store, the hash key and the replica id; the graph reads no file
- * system and never exits the process. A directory is read and written by
- * the embedder's functions (lang/mirror.c on the Mac). Each operation
- * prints what it says on stdout and what is wrong on stderr, and returns
- * a status as lang's commands do: 0, 1 for a diagnostic of the language,
- * 2 for anything else; and 3 for a merge that is done and waits for a
- * person, its conflicts in a session, which the embedder keeps as it keeps
- * what 0 leaves. */
+ * The embedder gives the store, open, the work memory, the time, the two
+ * sinks the graph says things through (lang/out.h) and, for a new store,
+ * the hash key and the replica id; the graph reads no file system and
+ * never exits the process. A directory is read and written by the
+ * embedder's functions (lang/mirror.c on the Mac). Each operation says
+ * what it answers on the sink out and what is wrong on the sink err, and
+ * returns a status as lang's commands do: 0, 1 for a diagnostic of the
+ * language, 2 for anything else; and 3 for a merge that is done and waits
+ * for a person, its conflicts in a session, which the embedder keeps as it
+ * keeps what 0 leaves. */
 #ifndef LANG_GRAPH_H
 #define LANG_GRAPH_H
 
@@ -24,6 +25,7 @@
 /* docs/source.md 4, the limits. */
 #define GRAPH_SESSIONS_MAX 16u
 #define GRAPH_NAME_MAX     64u /* a session's or a ref's name */
+#define GRAPH_REF_MAX      58u /* a ref's: "merge-" and it is a session's name (graph_meet) */
 #define GRAPH_AUTHOR_MAX   255u
 #define GRAPH_MESSAGE_MAX  65536u
 #define GRAPH_LOG_MAX      65536u
@@ -79,7 +81,9 @@ typedef int (*graph_loader)(struct unit* u, void* arg);
 typedef int (*graph_file_fn)(void* arg, const char* path, const char* bytes, uint32_t len);
 
 struct graph {
-    struct kv*          s; /* the embedder's, open */
+    struct kv*          s;   /* the embedder's, open */
+    struct out*         out; /* the embedder's: what an operation answers */
+    struct out*         err; /* and what is wrong, the compiler's diagnostics among it */
     struct kvt          t;
     uint64_t            now_ms;   /* the embedder's time, for a write's clock */
     int                 changed;  /* an operation committed a transaction */
@@ -92,7 +96,7 @@ struct graph {
     struct checker*     ck;
     char*               passes;
     struct graph_model* m;    /* the tree */
-    struct graph_model* text; /* a text a put or a replace brings */
+    struct graph_model* text; /* a put's or a replace's text, in the passes, which neither runs */
     uint8_t*            def;  /* a definition object being written: its kind byte, then its bytes */
     uint8_t*            obj;  /* a namespace or commit object being assembled, the same */
     struct apps*        apps; /* the apps a ref's advance folds, outside the passes, or read */
@@ -104,8 +108,9 @@ struct graph {
 /* The bytes of the work memory graph_attach takes. */
 size_t graph_work_bytes(void);
 /* Readies g on the store s, open and writable, with work: graph_work_bytes
- * of it, aligned as malloc aligns. */
-void graph_attach(struct graph* g, struct kv* s, char* work, uint64_t now_ms);
+ * of it, aligned as malloc aligns, and the sinks out and err. */
+void graph_attach(
+    struct graph* g, struct kv* s, char* work, uint64_t now_ms, struct out* out, struct out* err);
 /* An empty store made the source graph's: root 1 forked from root 0, then
  * root 0 a tree of the hash key and the replica id. 0, or 2 said. */
 int graph_make(struct graph* g, const uint8_t hash_key[32], uint64_t replica_id);
@@ -139,10 +144,23 @@ int graph_commit(struct graph* g, const char* session, const char* message, cons
  * (docs/source.md 5): session, when not NULL, names the merge session to
  * make if the merge is not clean. 0, 3 when it made one, or the status. */
 int graph_merge(struct graph* g, const char* ref, const char* where, const char* session);
-/* A merge session's conflicts on out, a line each in the order of their
- * names: the kind, "comment" for a namespace's, the full name, and base,
- * ours and theirs as 64 digits or "none". */
-int graph_conflicts(struct graph* g, const char* session, FILE* out);
+/* The refs meeting, when the replicator has filled the store with another
+ * Garden's entries (docs/source.md 5): each ref another replica holds is
+ * merged into this replica's ref of its name as merge does, nothing to do,
+ * a fast-forward, which is how a ref this replica has not is made, or the
+ * automatic commit, which both Gardens make alike; a merge that is not
+ * clean makes the merge session merge-<ref> when a session is free, and is
+ * left for the next meet when none is. A ref whose merge-<ref> holds a merge
+ * waits for the person resolving it; a merge-<ref> that holds no merge and
+ * no work, which its commit left, is dropped before the next merge. 0, 3
+ * when a merge session was made, or 2 when a ref's merge failed, said: a
+ * commit the store does not hold yet among them, which the next meet takes
+ * again. */
+int graph_meet(struct graph* g);
+/* A merge session's conflicts on g->out, a line each in the order of
+ * their names: the kind, "comment" for a namespace's, the full name, and
+ * base, ours and theirs as 64 digits or "none". */
+int graph_conflicts(struct graph* g, const char* session);
 int graph_show(struct graph* g, const char* where, const char* name);
 int graph_list(struct graph* g, const char* where, const char* ns);
 int graph_find(struct graph* g, const char* where, const char* name);
@@ -154,7 +172,7 @@ int graph_diff(struct graph* g, const char* a, const char* b);
  * full names (lang/apps.c, apps_print), from the ref's app index, which a
  * scan of the head's tree writes first when it is not current
  * (docs/source.md 11; lang/index.c). */
-int graph_apps(struct graph* g, const char* ref, FILE* out);
+int graph_apps(struct graph* g, const char* ref);
 /* Every namespace's file of the tree at where through file, and in base
  * the commit it is: a commit's own hash, a session's base, zero for none. */
 int graph_export(

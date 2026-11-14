@@ -50,7 +50,9 @@ cell/                 cell runtime linked into every app; cell/sys.h is the
                       interface between sv and cells, single source of truth
 apps/<name>.c         the cells the system runs, one source file each, each
                       a flat binary image: init, the compositor, the
-                      gateway, the GPU's cell and the replicator
+                      gateway, the GPU's cell, the replicator and the
+                      source cell, the graph and lang's compiler in a
+                      cell, its records cell/source.h
 tests/<name>.c        the tests, benchmarks and acceptance demos, the same:
                       the image is _build/tests/<name>.bin
 src/                  the source tree of the app language (docs/lang.md 2): a
@@ -65,8 +67,9 @@ src/tests/<name>.g    the tests and examples in the app language, the same:
                       the program tests.<name>.main, the image
                       _build/tests/<name>.g.bin
 lang/                 the app language's compiler, a Mac tool (docs/lang.md),
-                      and the source graph on the Mac (lang/graph.c,
-                      docs/source.md 4)
+                      and the source graph (lang/graph.c, docs/source.md
+                      4); the source cell links both, with lang/cell/,
+                      the few functions of a C library they call there
 lib/                  code built into more than one program: lib/sha256.c,
                       the content address, into sv and the apps' side of
                       the cell runtime; lib/kv.c, the key-value store
@@ -359,7 +362,8 @@ anywhere: no packages, no init system, no shell inside the image.
   `_build/apps` or `_build/tests` by the same word:
   `tools/build-app.sh tests/hello.c` writes
   `_build/tests/hello.bin`, `tools/build-app.sh tests.hello.main` writes
-  `_build/tests/hello.g.bin`, and each prints the image's path. It runs
+  `_build/tests/hello.g.bin`, and each prints the image's path; only
+  `make` builds `apps/source.c`, which links lang's library. It runs
   that image's steps of the whole build and nothing else: for a program
   `_build/lang build src tests.<name>.main`, then the C compiler, the
   link with the runtime's objects and `cell/cell.ld`, and
@@ -720,7 +724,7 @@ anywhere: no packages, no init system, no shell inside the image.
   click's to its frame over 12 and 1,000 rects, and the compositor's
   last line its hit tests and its input-to-screen times (docs/m5.md 7,
   acceptance 6). The role words `compositor=<cell>`, `gateway=<cell>`,
-  `peer=<cell>`, `replicator=<cell>` and `gpu=<cell>` are init's (docs/source.md 8):
+  `peer=<cell>`, `replicator=<cell>`, `gpu=<cell>` and `source=<cell>` are init's (docs/source.md 8):
   `run.sh` and `garden boot` add `_build/apps/init.bin` as the last image
   and `first=<its index>` to a line that has one, `sv` gives init every
   root capability and the other images, and init starts each image in
@@ -756,9 +760,11 @@ anywhere: no packages, no init system, no shell inside the image.
   as a PNG of the display's own values, no colour profile and no
   conversion, under `_build/shots/` or at `-f <file>`) and `pixels x y w h` (a small
   rectangle as text, a character a pixel with a legend of the
-  colours), `test`, `console` and `halt` speak to it, and
+  colours), `src <operation> [words]` (the instance's source graph,
+  below), `test`, `console` and `halt` speak to it, and
   `instances` lists the instances. The boot space's: `garden stage
-  sv=<x> init=<x> compositor=<x> gateway=<x> [replicator=<x>]` (each a
+  sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>]
+  [source=<x>]` (each a
   hash or an image pushed first; a root into the trial slot, its hash
   printed), `roots` (the three slots and which one booted), `try <root>`
   (a second instance, `<name>-try`, incognito on a clone of this one's
@@ -768,14 +774,16 @@ anywhere: no packages, no init system, no shell inside the image.
   image boots current, or `system=<root>`. A root's init runs under the
   name a test run's has, `/garden/_build/apps/init.bin`, so that the
   image cache is the one a test run filled, and starts the roles from
-  the cache under the labels `compositor`, `gateway` and `replicator`,
-  in slots 0, 1 and 2. `garden mcp` serves the same to an
+  the cache under the labels `compositor`, `gateway`, `replicator` and
+  `source`, in slots 0 to 3; a slot's line holds 231 bytes, so a root
+  names three of them, not four (docs/source.md 12). `garden mcp` serves the same to an
   agent as the Model Context Protocol over stdio (docs/m6.md 7):
   `claude mcp add garden -- <repo>/_build/garden mcp`, then the tools
   `garden_boot` (the images, none for the boot space, `system`, `sv`'s
   options and `offscreen`, `background` and `incognito` as parameters of
   their own), `garden_stage`, `garden_roots`, `garden_try`,
-  `garden_activate`, `garden_good`, `garden_apps`
+  `garden_activate`, `garden_good`, `garden_src` (`garden src`, the
+  operation, its words and a put's or a replace's text as parameters), `garden_apps`
   (every app's source, its header's first sentence and its image),
   `garden_build` (`tools/build-app.sh` above, `app` the C source or the
   program, `apps.<name>.main` or `tests.<name>.main`, the image's name and size as the result,
@@ -880,7 +888,26 @@ anywhere: no packages, no init system, no shell inside the image.
   store, while the journals run or after they exit; `garden link` with
   `-w` lasts that long and leaves the agent sockets alone, so that a
   `garden load` runs beside it, and without `-w` holds them to end when
-  a cell of each side has exited. `compositor=<cell>` has init give that cell the
+  a cell of each side has exited.
+  `source=<cell>` has init make that cell the source cell (docs/source.md
+  6), which holds the instance's source graph in its default store,
+  under the label `source` in every run, and which only the gateway
+  speaks to: `source=` without `gateway=` is refused.
+  `_build/garden boot gateway=0 source=1 _build/apps/gateway.bin
+  _build/apps/source.bin` boots an instance with one, `_build/garden
+  src import src` puts `src/` into its graph, and `garden src
+  <operation> [words]` is `lang graph`'s operations and words (below)
+  on it, a text on the standard input, the status the exit status;
+  `garden src export [<where>] <directory>` writes a tree out. With a
+  replicator beside the source cell on each of two instances `garden
+  link`ed, the refs of both meet: a commit on each ends on one head
+  (docs/source.md 5). The graph is canonical and
+  `src/` its export, which `make` builds from and a pull request shows:
+  a change made in `src/` reaches an instance's graph by `garden src
+  import src`, and one made in the graph reaches `src/` by `garden src
+  export src`, then git. `src/.base`, which git ignores, names the
+  commit the directory is, so an import after the graph moved on is a
+  merge. `compositor=<cell>` has init give that cell the
   Display, which it finds in the first message on its boot endpoint, and `frames=<n>`
   writes the first n presented frames to `_build/frames/<n>.png` with
   their hashes on the console. `tests/framebuffer` with `compositor=0` presents
@@ -989,10 +1016,13 @@ anywhere: no packages, no init system, no shell inside the image.
   dropped needs.
   It builds and runs `_build/graphtest` too, the source graph's model
   test (`lang/test/graph_test.c`), its writes and then its merges, under
-  ASan and UBSan, and
+  ASan and UBSan; `_build/numtest`, the same way, `lang/num.c`, which
+  reads a decimal literal and writes a float constant's C by its own
+  code rather than the C library's, against the host's `strtod`,
+  `%.17g` and `fmod` (`lang/test/num_test.c`); and
   `lang/roundtrip.sh src`, the mirror's round trip: `src/` imported
   into an empty graph, exported byte for byte and imported again for
-  the same root; either failing fails the build. `lang graph <store>
+  the same root; any of them failing fails the build. `lang graph <store>
   <operation>` holds a tree in a graph in a file (docs/lang.md 2, "The
   source graph"): `open`, `put`, `replace`, `delete`, `move`, `place`,
   `import`, `commit`, `merge`, `conflicts`, `export`, `apps` (the apps

@@ -68,6 +68,12 @@ struct agent_header {
 #define AGENT_ROWS 21 /* a struct agent_rows: those rows of the shot kept, as one PIXELS,   */
                       /* then DONE with their count; SYS_E_INVALID for rows the shot has    */
                       /* not, SYS_E_FULL for more than a record holds                       */
+/* The source graph (docs/source.md 6), asked of the source cell. */
+#define AGENT_SOURCE 22 /* a struct source_request and its text's bytes (cell/source.h): */
+                        /* SOURCE_OUT, _ERR, _FILE and _BASE records as the operation says */
+                        /* them, then DONE with its status, 0, 1, 2 or 3 (lang/graph.h); */
+                        /* SYS_E_INVALID for a request that is not one, or no source cell; */
+                        /* SYS_E_CLOSED when the source cell ended during the request */
 
 /* From the gateway. */
 #define AGENT_PONG        101 /* the ping's 8 bytes */
@@ -85,6 +91,12 @@ struct agent_header {
 #define AGENT_SHOT_TAKEN  113 /* a struct agent_shot */
 #define AGENT_PIXELS      114 /* rows of a shot, its width * 4 bytes each: the bytes of the */
                               /* Display's buffer, XRGB8888, which is B, G, R, X in memory  */
+#define AGENT_SOURCE_OUT  115 /* bytes a source operation said as its output */
+#define AGENT_SOURCE_ERR  116 /* bytes it said as what is wrong: diagnostics, refusals */
+#define AGENT_SOURCE_FILE 117 /* an export's file: a struct source_file, the path, the bytes; */
+                              /* a file longer than a record holds comes in several, in order */
+#define AGENT_SOURCE_BASE 118 /* an export's 32 bytes: the commit its tree is, zero for a */
+                              /* session on nothing */
 
 /* A shot's pixels at most: a display of 2560 by 1600. */
 #define AGENT_SHOT_MAX 0x1000000

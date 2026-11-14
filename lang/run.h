@@ -4,7 +4,6 @@
 #define LANG_RUN_H
 
 #include <stddef.h>
-#include <stdio.h>
 #include "lang/emit.h"
 #include "lang/hash.h"
 
@@ -18,9 +17,10 @@ enum run_kind {
 /* The bytes of a unit's tables and text, and the unit laid out in that
  * many bytes at mem, empty: mem is aligned as malloc aligns. names: with
  * the tables lang/resolve.c fills, which a text that is only rendered as
- * written does without. */
+ * written does without. err: where every pass over the unit says what is
+ * wrong. */
 size_t run_unit_bytes(void);
-void   run_unit(struct unit* u, char* mem, int names);
+void   run_unit(struct unit* u, char* mem, int names, struct out* err);
 /* The bytes a run of the kind uses after its struct checker, as the
  * passes argument of the runs below. */
 size_t run_pass_bytes(enum run_kind kind);
@@ -90,24 +90,25 @@ int apps_entry(const uint8_t* v, uint32_t len, struct app_entry* e);
  * and the about of an entry of the App this reader knows, and of any other
  * the full name, "-" and "schema" with its schema. 0, or 2 said for an
  * entry that is not one, or whose name or about is longer than its bound. */
-int apps_print(struct apps* a, FILE* out);
+int apps_print(struct apps* a, struct out* out, struct out* err);
 
 /* Each run is made on a checker that check_begin readied for a parsed
- * unit, once, and returns the command's status.
+ * unit, once, and returns the command's status, having said what is wrong
+ * on the unit's err.
  * run_program: the program rooted at the definition named, or for no name
  * every definition of the unit's text with its main as the root, checked
- * (RUN_CHECK), its stack and suspension reports on stdout; with build
- * (RUN_BUILD) its C on stdout in their place.
+ * (RUN_CHECK), its stack and suspension reports on out; with build
+ * (RUN_BUILD) its C on out in their place.
  * run_tree: the tree's check (RUN_BUILD), one line on out when clean, or
  * none for out NULL; with apps not NULL, the apps folded into it after
  * step 1 (apps_fold), for a ref's index (lang/index.c).
  * run_apps: step 1 of the tree's check, its apps_check among it, and the
  * fold alone (RUN_HASH), the scan of a tree's apps, which needs no
  * program built.
- * run_hash: a definition's two hashes (RUN_HASH), one line on stdout. */
-int run_program(struct checker* ck, char* passes, const char* name, int build);
-int run_tree(struct checker* ck, char* passes, FILE* out, struct apps* apps);
+ * run_hash: a definition's two hashes (RUN_HASH), one line on out. */
+int run_program(struct checker* ck, char* passes, const char* name, int build, struct out* out);
+int run_tree(struct checker* ck, char* passes, struct out* out, struct apps* apps);
 int run_apps(struct checker* ck, char* passes, struct apps* apps);
-int run_hash(struct checker* ck, char* passes, const char* name);
+int run_hash(struct checker* ck, char* passes, const char* name, struct out* out);
 
 #endif

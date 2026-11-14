@@ -33,54 +33,66 @@ struct walk_slot {
     uint8_t  used;
 };
 
-static struct walk_slot slots[WALK_SLOTS];
-static uint32_t         heap[GRAPH_LOG_MAX]; /* slots, the next to pop first */
-static uint32_t         heap_n;
-static uint32_t         walked;
+/* The walk's tables, and the tree merge's after them (struct
+ * merge_tables), lie in the graph's passes, which only the compiler's runs
+ * use: a merge runs one only after its walk and its tree merge, the check
+ * of a fast-forward or of a clean merge's tree, and with no conflict to
+ * keep reads none of the tables after it. Each entry to the merge finds
+ * them in the graph it is given, one of the several a process may hold. */
+struct walk_tables {
+    struct walk_slot slots[WALK_SLOTS];
+    uint32_t         heap[GRAPH_LOG_MAX]; /* slots, the next to pop first */
+};
+
+#define WALK_BYTES ((sizeof(struct walk_tables) + 15u) & ~(size_t)15u)
+
+static struct walk_tables* wt;
+static uint32_t            heap_n;
+static uint32_t            walked;
 
 /* Whether slot a pops before slot b: the larger generation, then the lower
  * hash, so that the walk's order is fixed. */
 static int pops_before(uint32_t a, uint32_t b) {
-    if (slots[a].generation != slots[b].generation) {
-        return slots[a].generation > slots[b].generation;
+    if (wt->slots[a].generation != wt->slots[b].generation) {
+        return wt->slots[a].generation > wt->slots[b].generation;
     }
-    return memcmp(slots[a].hash, slots[b].hash, 32) < 0;
+    return memcmp(wt->slots[a].hash, wt->slots[b].hash, 32) < 0;
 }
 
 static void heap_push(uint32_t x) {
     uint32_t i = heap_n++;
-    heap[i] = x;
+    wt->heap[i] = x;
     /* Bound: the heap's depth. */
-    while (i > 0 && pops_before(heap[i], heap[(i - 1) / 2])) {
+    while (i > 0 && pops_before(wt->heap[i], wt->heap[(i - 1) / 2])) {
         uint32_t up = (i - 1) / 2;
-        uint32_t t = heap[up];
-        heap[up] = heap[i];
-        heap[i] = t;
+        uint32_t t = wt->heap[up];
+        wt->heap[up] = wt->heap[i];
+        wt->heap[i] = t;
         i = up;
     }
 }
 
 static uint32_t heap_pop(void) {
-    uint32_t top = heap[0];
+    uint32_t top = wt->heap[0];
     uint32_t i = 0;
-    heap[0] = heap[--heap_n];
+    wt->heap[0] = wt->heap[--heap_n];
     /* Bound: the heap's depth. */
     for (;;) {
         uint32_t l = 2 * i + 1;
         uint32_t r = l + 1;
         uint32_t m = i;
-        if (l < heap_n && pops_before(heap[l], heap[m])) {
+        if (l < heap_n && pops_before(wt->heap[l], wt->heap[m])) {
             m = l;
         }
-        if (r < heap_n && pops_before(heap[r], heap[m])) {
+        if (r < heap_n && pops_before(wt->heap[r], wt->heap[m])) {
             m = r;
         }
         if (m == i) {
             return top;
         }
-        uint32_t t = heap[m];
-        heap[m] = heap[i];
-        heap[i] = t;
+        uint32_t t = wt->heap[m];
+        wt->heap[m] = wt->heap[i];
+        wt->heap[i] = t;
         i = m;
     }
 }
@@ -91,14 +103,14 @@ static uint32_t slot_of(const uint8_t hash[32], int* fresh) {
     /* Bound: the table is never more than half full, so a free slot is
      * found within WALK_SLOTS probes. */
     for (uint32_t probe = 0; probe < WALK_SLOTS; probe++, i = (i + 1) & (WALK_SLOTS - 1u)) {
-        if (!slots[i].used) {
-            memset(&slots[i], 0, sizeof slots[i]);
-            memcpy(slots[i].hash, hash, 32);
-            slots[i].used = 1;
+        if (!wt->slots[i].used) {
+            memset(&wt->slots[i], 0, sizeof wt->slots[i]);
+            memcpy(wt->slots[i].hash, hash, 32);
+            wt->slots[i].used = 1;
             *fresh = 1;
             return i;
         }
-        if (memcmp(slots[i].hash, hash, 32) == 0) {
+        if (memcmp(wt->slots[i].hash, hash, 32) == 0) {
             *fresh = 0;
             return i;
         }
@@ -116,8 +128,8 @@ static int walk_add(struct graph* g, const uint8_t hash[32], uint8_t marks, uint
     if (fresh) {
         struct commit c;
         if (++walked > GRAPH_LOG_MAX) {
-            fprintf(
-                stderr,
+            out_printf(
+                g->err,
                 "lang: the merge's walk passed %u commits without finding the heads' base\n",
                 GRAPH_LOG_MAX);
             return 0;
@@ -125,25 +137,25 @@ static int walk_add(struct graph* g, const uint8_t hash[32], uint8_t marks, uint
         if (!graph_commit_get(g, g->r0, hash, &c)) {
             return 0;
         }
-        slots[x].generation = c.generation;
-        slots[x].marks = marks;
+        wt->slots[x].generation = c.generation;
+        wt->slots[x].marks = marks;
         heap_push(x);
         *active += (marks & STALE) == 0;
         return 1;
     }
-    if (slots[x].marks & POPPED) {
+    if (wt->slots[x].marks & POPPED) {
         char s[65];
         graph_hex(hash, s);
-        fprintf(
-            stderr,
+        out_printf(
+            g->err,
             "lang: the commit %s is reached after its children: its generation is wrong\n",
             s);
         return 0;
     }
-    if ((slots[x].marks & STALE) == 0 && (marks & STALE) != 0) {
+    if ((wt->slots[x].marks & STALE) == 0 && (marks & STALE) != 0) {
         (*active)--;
     }
-    slots[x].marks |= marks;
+    wt->slots[x].marks |= marks;
     return 1;
 }
 
@@ -152,21 +164,21 @@ static int walk_add(struct graph* g, const uint8_t hash[32], uint8_t marks, uint
 static int walk_parents(struct graph* g, uint32_t x, uint32_t* active) {
     struct commit c;
     uint64_t      largest = 0;
-    if (!graph_commit_get(g, g->r0, slots[x].hash, &c)) {
+    if (!graph_commit_get(g, g->r0, wt->slots[x].hash, &c)) {
         return 0;
     }
     for (uint32_t i = 0; i < c.parents; i++) {
-        if (!walk_add(g, c.parent + 32 * i, slots[x].marks & INHERITED, active)) {
+        if (!walk_add(g, c.parent + 32 * i, wt->slots[x].marks & INHERITED, active)) {
             return 0;
         }
         int      fresh = 0;
         uint32_t p = slot_of(c.parent + 32 * i, &fresh);
-        largest = slots[p].generation > largest ? slots[p].generation : largest;
+        largest = wt->slots[p].generation > largest ? wt->slots[p].generation : largest;
     }
     if (c.generation != largest + 1) {
         char s[65];
-        graph_hex(slots[x].hash, s);
-        fprintf(stderr, "lang: the commit %s has a generation that is not its parents'\n", s);
+        graph_hex(wt->slots[x].hash, s);
+        out_printf(g->err, "lang: the commit %s has a generation that is not its parents'\n", s);
         return 0;
     }
     return 1;
@@ -176,13 +188,14 @@ int graph_merge_base(
     struct graph* g, const uint8_t h[32], const uint8_t o[32], int* rel, uint8_t base[32]) {
     uint32_t active = 0;
     int      found = 0;
+    wt = (struct walk_tables*)(void*)g->passes;
     memset(base, 0, 32);
     *rel = MERGE_APART;
     if (memcmp(h, o, 32) == 0) {
         *rel = MERGE_NOTHING;
         return 1;
     }
-    memset(slots, 0, sizeof slots);
+    memset(wt->slots, 0, sizeof wt->slots);
     heap_n = 0;
     walked = 0;
     if (!walk_add(g, h, FROM_H, &active) || !walk_add(g, o, FROM_O, &active)) {
@@ -191,7 +204,7 @@ int graph_merge_base(
     /* Bound: each commit is pushed once and walked stops at GRAPH_LOG_MAX. */
     while (heap_n > 0 && active > 0) {
         uint32_t          x = heap_pop();
-        struct walk_slot* s = &slots[x];
+        struct walk_slot* s = &wt->slots[x];
         if ((s->marks & STALE) == 0) {
             active--;
         }
@@ -242,19 +255,15 @@ struct conflict {
     uint8_t  hash[3][32]; /* base, ours, theirs; zero for none */
 };
 
-static struct conflict conflicts[CONFLICTS_MAX];
-static uint32_t        conflict_count;
-static char            conflict_names[CONFLICT_NAMES];
-static uint32_t        conflict_names_len;
-static int             ours_side; /* SIDE_LO or SIDE_HI: the side a conflict holds */
+static uint32_t conflict_count;
+static uint32_t conflict_names_len;
+static int      ours_side; /* SIDE_LO or SIDE_HI: the side a conflict holds */
 
 /* One namespace object of a side, its entries found. */
 struct side_ns {
     struct ns_object o;
     struct ns_item   item[NS_ENTRIES_MAX];
 };
-
-static struct side_ns sides[3];
 
 /* An entry of one of the three sides, for its identity. */
 struct ident {
@@ -266,25 +275,44 @@ struct ident {
     uint8_t        side;
 };
 
-static struct ident idents[ORDER_IDS];
-static uint32_t     id_of[3][NS_ENTRIES_MAX];
-static uint32_t     side_ids[3][NS_ENTRIES_MAX];
-static uint32_t     id_first[ORDER_IDS]; /* an ident of the identity */
-static uint8_t      id_held[ORDER_IDS];  /* a bit a side */
-static uint8_t      id_hash[ORDER_IDS][3][32];
-static uint8_t      kept[ORDER_IDS];
-static uint32_t     merged[ORDER_IDS];
-
 /* A namespace both heads changed: the model's, and the three objects. */
 struct triple {
     uint32_t n;
     uint8_t  h[3][32];
 };
 
-static struct triple triples[NS_MAX + 1];
-static uint8_t       vanish[NS_MAX + 1]; /* one head does not hold it: gone if it ends empty */
+/* The tree merge's tables, after the walk's in the graph's passes (struct
+ * walk_tables). */
+struct merge_tables {
+    struct conflict conflicts[CONFLICTS_MAX];
+    char            conflict_names[CONFLICT_NAMES];
+    struct side_ns  sides[3];
+    struct ident    idents[ORDER_IDS];
+    uint32_t        id_of[3][NS_ENTRIES_MAX];
+    uint32_t        side_ids[3][NS_ENTRIES_MAX];
+    uint32_t        id_first[ORDER_IDS]; /* an ident of the identity */
+    uint8_t         id_held[ORDER_IDS];  /* a bit a side */
+    uint8_t         id_hash[ORDER_IDS][3][32];
+    uint8_t         kept[ORDER_IDS];
+    uint32_t        merged[ORDER_IDS];
+    uint8_t         result[ORDER_IDS][32]; /* the text hash a merged definition takes */
+    struct triple   triples[NS_MAX + 1];
+    uint8_t         vanish[NS_MAX + 1]; /* one head does not hold it: gone if it ends empty */
+};
+
+static struct merge_tables* mt;
+
+/* The tree merge's tables found in g's passes. */
+static void merge_tables_at(struct graph* g) {
+    mt = (struct merge_tables*)(void*)(g->passes + WALK_BYTES);
+}
+
+size_t graph_merge_bytes(void) {
+    return WALK_BYTES + sizeof(struct merge_tables);
+}
 
 static int conflict_add(
+    struct graph* g,
     uint8_t       kind,
     uint8_t       subject,
     const char*   full,
@@ -293,19 +321,19 @@ static int conflict_add(
     const uint8_t theirs[32]) {
     uint32_t len = (uint32_t)strlen(full);
     if (conflict_count == CONFLICTS_MAX || len > CONFLICT_NAMES - conflict_names_len) {
-        fprintf(
-            stderr,
+        out_printf(
+            g->err,
             "lang: the merge has more than %u conflicts, or their names more than %u bytes\n",
             CONFLICTS_MAX,
             CONFLICT_NAMES);
         return 0;
     }
-    struct conflict* c = &conflicts[conflict_count++];
+    struct conflict* c = &mt->conflicts[conflict_count++];
     c->kind = kind;
     c->subject = subject;
     c->name_len = (uint16_t)len;
     c->name = conflict_names_len;
-    memcpy(conflict_names + conflict_names_len, full, len);
+    memcpy(mt->conflict_names + conflict_names_len, full, len);
     conflict_names_len += len;
     memcpy(c->hash[0], base, 32);
     memcpy(c->hash[1], ours, 32);
@@ -316,9 +344,9 @@ static int conflict_add(
 static int conflict_named(uint8_t subject, const char* full) {
     size_t len = strlen(full);
     for (uint32_t i = 0; i < conflict_count; i++) {
-        const struct conflict* c = &conflicts[i];
+        const struct conflict* c = &mt->conflicts[i];
         if (c->subject == subject && c->name_len == len
-            && memcmp(conflict_names + c->name, full, len) == 0)
+            && memcmp(mt->conflict_names + c->name, full, len) == 0)
         {
             return 1;
         }
@@ -359,13 +387,13 @@ static int side_load(struct graph* g, int k, const uint8_t hash[32], const char*
     static const uint8_t empty[NS_HEAD];
     const uint8_t*       b = empty;
     uint32_t             len = NS_HEAD;
-    struct side_ns*      s = &sides[k];
+    struct side_ns*      s = &mt->sides[k];
     if (memcmp(hash, graph_zero_hash, 32) != 0
         && !graph_object_get(g, g->r0, hash, KIND_NS, &b, &len))
     {
         return 0;
     }
-    if (!graph_ns_parse(b, len, &s->o, what)) {
+    if (!graph_ns_parse(g, b, len, &s->o, what)) {
         return 0;
     }
     uint32_t off = s->o.entries_off;
@@ -424,9 +452,9 @@ static int same_identity(const struct ident* x, const struct ident* y) {
 static uint32_t identities(void) {
     uint32_t n = 0;
     for (int k = 0; k < 3; k++) {
-        for (uint32_t i = 0; i < sides[k].o.entries; i++) {
-            const struct ns_item* it = &sides[k].item[i];
-            struct ident*         x = &idents[n++];
+        for (uint32_t i = 0; i < mt->sides[k].o.entries; i++) {
+            const struct ns_item* it = &mt->sides[k].item[i];
+            struct ident*         x = &mt->idents[n++];
             x->tag = it->tag;
             x->key = it->tag == TAG_DEF ? it->name : it->text;
             x->len = it->tag == TAG_DEF ? it->name_len : it->text_len;
@@ -435,32 +463,34 @@ static uint32_t identities(void) {
             x->occurrence = 0;
         }
     }
-    qsort(idents, n, sizeof idents[0], ident_by_place);
+    qsort(mt->idents, n, sizeof mt->idents[0], ident_by_place);
     for (uint32_t i = 1; i < n; i++) {
-        if (ident_bytes(&idents[i - 1], &idents[i]) == 0 && idents[i - 1].side == idents[i].side) {
-            idents[i].occurrence = idents[i - 1].occurrence + 1;
+        if (ident_bytes(&mt->idents[i - 1], &mt->idents[i]) == 0
+            && mt->idents[i - 1].side == mt->idents[i].side)
+        {
+            mt->idents[i].occurrence = mt->idents[i - 1].occurrence + 1;
         }
     }
-    qsort(idents, n, sizeof idents[0], ident_by_identity);
+    qsort(mt->idents, n, sizeof mt->idents[0], ident_by_identity);
     uint32_t count = 0;
     for (uint32_t i = 0; i < n; i++) {
-        if (i == 0 || !same_identity(&idents[i - 1], &idents[i])) {
-            id_first[count] = i;
-            id_held[count] = 0;
-            memset(id_hash[count], 0, sizeof id_hash[0]);
+        if (i == 0 || !same_identity(&mt->idents[i - 1], &mt->idents[i])) {
+            mt->id_first[count] = i;
+            mt->id_held[count] = 0;
+            memset(mt->id_hash[count], 0, sizeof mt->id_hash[0]);
             count++;
         }
         uint32_t            id = count - 1;
-        const struct ident* x = &idents[i];
-        id_of[x->side][x->index] = id;
-        id_held[id] |= (uint8_t)(1u << x->side);
+        const struct ident* x = &mt->idents[i];
+        mt->id_of[x->side][x->index] = id;
+        mt->id_held[id] |= (uint8_t)(1u << x->side);
         if (x->tag == TAG_DEF) {
-            memcpy(id_hash[id][x->side], sides[x->side].item[x->index].hash, 32);
+            memcpy(mt->id_hash[id][x->side], mt->sides[x->side].item[x->index].hash, 32);
         }
     }
     for (int k = 0; k < 3; k++) {
-        for (uint32_t i = 0; i < sides[k].o.entries; i++) {
-            side_ids[k][i] = id_of[k][i];
+        for (uint32_t i = 0; i < mt->sides[k].o.entries; i++) {
+            mt->side_ids[k][i] = mt->id_of[k][i];
         }
     }
     return count;
@@ -487,10 +517,10 @@ static void lines_hash(const struct ns_object* o, uint8_t out[32]) {
 }
 
 /* The namespace's comment, merged into model namespace n. 1, or 0 said. */
-static int merge_comment(struct graph_model* m, uint32_t n, const char* path) {
+static int merge_comment(struct graph* g, struct graph_model* m, uint32_t n, const char* path) {
     uint8_t h[3][32];
     for (int k = 0; k < 3; k++) {
-        lines_hash(&sides[k].o, h[k]);
+        lines_hash(&mt->sides[k].o, h[k]);
     }
     int side = three_way(h[SIDE_BASE], h[SIDE_LO], h[SIDE_HI]);
     if (side < 0) {
@@ -500,13 +530,13 @@ static int merge_comment(struct graph_model* m, uint32_t n, const char* path) {
                     || memcmp(h[SIDE_HI], graph_zero_hash, 32) == 0
                 ? CONFLICT_DELETED
                 : CONFLICT_BOTH;
-        if (!conflict_add(kind, SUBJECT_COMMENT, path, h[SIDE_BASE], h[ours_side], h[other])) {
+        if (!conflict_add(g, kind, SUBJECT_COMMENT, path, h[SIDE_BASE], h[ours_side], h[other])) {
             return 0;
         }
         side = ours_side;
     }
-    const struct ns_object* o = &sides[side].o;
-    m->ns[n].comment = graph_pool_add(m, o->b + NS_HEAD, o->comment_len);
+    const struct ns_object* o = &mt->sides[side].o;
+    m->ns[n].comment = graph_pool_add(g, m, o->b + NS_HEAD, o->comment_len);
     m->ns[n].comment_len = o->comment_len;
     return m->ns[n].comment != UINT32_MAX;
 }
@@ -517,14 +547,13 @@ static int merge_entries(struct graph* g, uint32_t n, const char* path) {
     struct graph_model* m = g->m;
     uint32_t            ids = identities();
     int                 other = ours_side == SIDE_LO ? SIDE_HI : SIDE_LO;
-    static uint8_t      result[ORDER_IDS][32];
     for (uint32_t id = 0; id < ids; id++) {
-        const struct ident* x = &idents[id_first[id]];
+        const struct ident* x = &mt->idents[mt->id_first[id]];
         if (x->tag == TAG_FREE) {
-            kept[id] = id_held[id] & (1u << SIDE_BASE) ? (id_held[id] & 6u) == 6u : 1;
+            mt->kept[id] = mt->id_held[id] & (1u << SIDE_BASE) ? (mt->id_held[id] & 6u) == 6u : 1;
             continue;
         }
-        uint8_t (*h)[32] = id_hash[id];
+        uint8_t (*h)[32] = mt->id_hash[id];
         int side = three_way(h[SIDE_BASE], h[SIDE_LO], h[SIDE_HI]);
         if (side < 0) {
             char    full[FULL_BYTES];
@@ -534,39 +563,40 @@ static int merge_entries(struct graph* g, uint32_t n, const char* path) {
                     ? CONFLICT_DELETED
                     : CONFLICT_BOTH;
             full_name(full, path, x->key, x->len);
-            if (!conflict_add(kind, SUBJECT_DEF, full, h[SIDE_BASE], h[ours_side], h[other])) {
+            if (!conflict_add(g, kind, SUBJECT_DEF, full, h[SIDE_BASE], h[ours_side], h[other])) {
                 return 0;
             }
             side = ours_side;
         }
-        memcpy(result[id], h[side], 32);
-        kept[id] = memcmp(result[id], graph_zero_hash, 32) != 0;
+        memcpy(mt->result[id], h[side], 32);
+        mt->kept[id] = memcmp(mt->result[id], graph_zero_hash, 32) != 0;
     }
     uint32_t count = order_merge(
-        side_ids[SIDE_BASE],
-        sides[SIDE_BASE].o.entries,
-        side_ids[SIDE_LO],
-        sides[SIDE_LO].o.entries,
-        side_ids[SIDE_HI],
-        sides[SIDE_HI].o.entries,
-        kept,
+        mt->side_ids[SIDE_BASE],
+        mt->sides[SIDE_BASE].o.entries,
+        mt->side_ids[SIDE_LO],
+        mt->sides[SIDE_LO].o.entries,
+        mt->side_ids[SIDE_HI],
+        mt->sides[SIDE_HI].o.entries,
+        mt->kept,
         ids,
-        merged);
+        mt->merged,
+        g->err);
     if (count == ORDER_NONE) {
         return 0;
     }
     for (uint32_t i = 0; i < count; i++) {
-        const struct ident* x = &idents[id_first[merged[i]]];
+        const struct ident* x = &mt->idents[mt->id_first[mt->merged[i]]];
         const uint8_t*      text = x->key;
         uint32_t            len = x->len;
         uint32_t            e = 0;
         if (x->tag == TAG_DEF) {
-            if (!graph_def_get(g, result[merged[i]], &text, &len)) {
+            if (!graph_def_get(g, mt->result[mt->merged[i]], &text, &len)) {
                 return 0;
             }
-            e = graph_model_entry_new(m, GE_DEF, x->key, x->len, text, len);
+            e = graph_model_entry_new(g, m, GE_DEF, x->key, x->len, text, len);
         } else {
-            e = graph_model_entry_new(m, GE_FREE, "", 0, text, len);
+            e = graph_model_entry_new(g, m, GE_FREE, "", 0, text, len);
         }
         if (e == 0) {
             return 0;
@@ -580,7 +610,7 @@ static int merge_entries(struct graph* g, uint32_t n, const char* path) {
  * hash names: 1, or 0 said. */
 static int take(
     struct graph* g, uint32_t parent, const uint8_t* name, uint32_t len, const uint8_t hash[32]) {
-    uint32_t c = graph_model_ns_new(g->m, parent, name, len);
+    uint32_t c = graph_model_ns_new(g, g->m, parent, name, len);
     return c != 0 && graph_model_load(g, c, hash);
 }
 
@@ -590,17 +620,18 @@ static int merge_children(struct graph* g, uint32_t n, uint32_t* count) {
     uint32_t       next[3];
     struct ns_item it[3];
     for (int k = 0; k < 3; k++) {
-        next[k] = sides[k].o.children_off;
+        next[k] = mt->sides[k].o.children_off;
     }
     /* Bound: the three lists' children, at least one consumed a turn. */
     for (;;) {
         const struct ns_item* least = NULL;
         int                   has[3] = { 0, 0, 0 };
         for (int k = 0; k < 3; k++) {
-            const struct ns_object* o = &sides[k].o;
+            const struct ns_object* o = &mt->sides[k].o;
             has[k] = next[k] < o->len && graph_item_at(o->b, o->len, next[k], 1, &it[k]);
             if (has[k] && it[k].tag == TAG_IMAGE) {
-                fputs("lang: a namespace holds an image, which nothing reads before G2\n", stderr);
+                out_put(
+                    g->err, "lang: a namespace holds an image, which nothing reads before G2\n");
                 return 0;
             }
             if (has[k]) {
@@ -633,14 +664,14 @@ static int merge_children(struct graph* g, uint32_t n, uint32_t* count) {
             }
             continue;
         }
-        uint32_t c = graph_model_ns_new(g->m, n, name, len);
+        uint32_t c = graph_model_ns_new(g, g->m, n, name, len);
         if (c == 0) {
             return 0;
         }
-        triples[*count].n = c;
-        memcpy(triples[*count].h, h, sizeof h);
-        vanish[c] = memcmp(h[SIDE_LO], graph_zero_hash, 32) == 0
-                 || memcmp(h[SIDE_HI], graph_zero_hash, 32) == 0;
+        mt->triples[*count].n = c;
+        memcpy(mt->triples[*count].h, h, sizeof h);
+        mt->vanish[c] = memcmp(h[SIDE_LO], graph_zero_hash, 32) == 0
+                     || memcmp(h[SIDE_HI], graph_zero_hash, 32) == 0;
         (*count)++;
     }
 }
@@ -656,7 +687,7 @@ static void vanish_empty(struct graph_model* m) {
         if (ns->gone) {
             continue;
         }
-        if (vanish[n] && ns->comment_len == 0 && ns->count == 0 && staying[n] == 0) {
+        if (mt->vanish[n] && ns->comment_len == 0 && ns->count == 0 && staying[n] == 0) {
             ns->gone = 1;
         } else {
             staying[ns->parent]++;
@@ -687,7 +718,7 @@ static int def_hash_at(
             return 1;
         }
         if (!graph_object_get(g, g->r0, at, KIND_NS, &b, &blen)
-            || !graph_ns_parse(b, blen, &o, path))
+            || !graph_ns_parse(g, b, blen, &o, path))
         {
             return 0;
         }
@@ -743,7 +774,8 @@ static int rebound(struct graph* g, const uint8_t roots[3][32]) {
             }
             fmt_one(u, e, FMT_FULL);
             if (u->out_overflow) {
-                fprintf(stderr, "lang: a definition's rendering is more than %u bytes\n", OUT_MAX);
+                out_printf(
+                    g->err, "lang: a definition's rendering is more than %u bytes\n", OUT_MAX);
                 return 0;
             }
             if (u->out_len == me->len && memcmp(u->out, m->text + me->text, me->len) == 0) {
@@ -762,7 +794,7 @@ static int rebound(struct graph* g, const uint8_t roots[3][32]) {
                 }
             }
             if (!conflict_add(
-                    CONFLICT_REBOUND, SUBJECT_DEF, full, h[SIDE_BASE], h[ours_side], h[other]))
+                    g, CONFLICT_REBOUND, SUBJECT_DEF, full, h[SIDE_BASE], h[ours_side], h[other]))
             {
                 return 0;
             }
@@ -774,25 +806,26 @@ static int rebound(struct graph* g, const uint8_t roots[3][32]) {
 int graph_merge_tree(struct graph* g, const uint8_t roots[3][32], int ours) {
     struct graph_model* m = g->m;
     uint32_t            count = 0;
+    merge_tables_at(g);
     conflict_count = 0;
     conflict_names_len = 0;
     ours_side = ours;
     graph_model_clear(m);
-    memset(vanish, 0, sizeof vanish);
+    memset(mt->vanish, 0, sizeof mt->vanish);
     int side = three_way(roots[SIDE_BASE], roots[SIDE_LO], roots[SIDE_HI]);
     if (side >= 0) {
         if (!graph_model_load(g, 1, roots[side])) {
             return 2;
         }
     } else {
-        triples[count].n = 1;
-        memcpy(triples[count].h, roots, sizeof triples[0].h);
+        mt->triples[count].n = 1;
+        memcpy(mt->triples[count].h, roots, sizeof mt->triples[0].h);
         count++;
     }
     /* Bound: a triple a namespace of the model, which graph_model_ns_new
      * stops at NS_MAX. */
     for (uint32_t i = 0; i < count; i++) {
-        const struct triple* t = &triples[i];
+        const struct triple* t = &mt->triples[i];
         char                 path[PATH_BYTES];
         model_path(m, t->n, path);
         for (int k = 0; k < 3; k++) {
@@ -800,7 +833,7 @@ int graph_merge_tree(struct graph* g, const uint8_t roots[3][32], int ours) {
                 return 2;
             }
         }
-        if (!merge_comment(m, t->n, path) || !merge_entries(g, t->n, path)
+        if (!merge_comment(g, m, t->n, path) || !merge_entries(g, t->n, path)
             || !merge_children(g, t->n, &count))
         {
             return 2;
@@ -851,7 +884,7 @@ static int conflict_order(const void* a, const void* b) {
     const struct conflict* x = a;
     const struct conflict* y = b;
     uint32_t               n = x->name_len < y->name_len ? x->name_len : y->name_len;
-    int                    c = memcmp(conflict_names + x->name, conflict_names + y->name, n);
+    int c = memcmp(mt->conflict_names + x->name, mt->conflict_names + y->name, n);
     if (c != 0 || x->name_len != y->name_len) {
         return c != 0 ? c : x->name_len < y->name_len ? -1 : 1;
     }
@@ -875,7 +908,7 @@ int graph_conflicts_delete(struct graph* g, int64_t w, const char* session) {
             break;
         }
     }
-    fprintf(stderr, "lang: the store refused the deletion of %s's conflicts\n", session);
+    out_printf(g->err, "lang: the store refused the deletion of %s's conflicts\n", session);
     return 0;
 }
 
@@ -884,7 +917,7 @@ int graph_conflicts_delete(struct graph* g, int64_t w, const char* session) {
 static int conflicts_store(struct graph* g, const char* session) {
     int64_t w = kv_begin_write(g->s, 1);
     if (w < 0) {
-        fprintf(stderr, "lang: the store has no writer for its sessions (%lld)\n", (long long)w);
+        out_printf(g->err, "lang: the store has no writer for its sessions (%lld)\n", (long long)w);
         return 0;
     }
     if (!graph_conflicts_delete(g, w, session)) {
@@ -892,26 +925,26 @@ static int conflicts_store(struct graph* g, const char* session) {
         return 0;
     }
     for (uint32_t i = 0; i < conflict_count; i++) {
-        const struct conflict* c = &conflicts[i];
+        const struct conflict* c = &mt->conflicts[i];
         uint8_t                key[CONFLICT_KEY_MAX];
         uint8_t                v[CONFLICT_VALUE_MAX];
         uint32_t               key_len = conflict_key(
-            key, session, c->subject, conflict_names + c->name, c->name_len);
+            key, session, c->subject, mt->conflict_names + c->name, c->name_len);
         memset(v, 0, CONFLICT_HEAD);
         v[0] = c->kind;
         v[1] = c->subject;
         v[2] = (uint8_t)c->name_len;
         v[3] = (uint8_t)(c->name_len >> 8);
         memcpy(v + 4, c->hash, sizeof c->hash);
-        memcpy(v + CONFLICT_HEAD, conflict_names + c->name, c->name_len);
+        memcpy(v + CONFLICT_HEAD, mt->conflict_names + c->name, c->name_len);
         if (kv_put(g->s, w, key, key_len, v, CONFLICT_HEAD + c->name_len) < 0) {
             kv_abort(g->s, w);
-            fprintf(stderr, "lang: the store refused a conflict of %s\n", session);
+            out_printf(g->err, "lang: the store refused a conflict of %s\n", session);
             return 0;
         }
     }
     if (kv_commit(g->s, w) < 0) {
-        fprintf(stderr, "lang: the store refused %s's conflicts\n", session);
+        out_printf(g->err, "lang: the store refused %s's conflicts\n", session);
         return 0;
     }
     g->changed = 1;
@@ -923,7 +956,7 @@ static const char* const kind_word[] = { "", "both", "deleted", "rebound" };
 /* One conflict as a line: its kind, "comment" for a namespace's comment,
  * the full name, and base, ours and theirs as digits or "none". */
 static void conflict_line(
-    FILE*       out,
+    struct out* out,
     uint8_t     kind,
     uint8_t     subject,
     const char* name,
@@ -937,7 +970,7 @@ static void conflict_line(
             graph_hex(h[k], s[k]);
         }
     }
-    fprintf(
+    out_printf(
         out,
         "%s%s %.*s %s %s %s\n",
         kind_word[kind <= CONFLICT_REBOUND ? kind : 0],
@@ -987,7 +1020,7 @@ static int forward(
         if (w >= 0) {
             kvt_abort(&g->t, w);
         }
-        fputs("lang: the store refused the fast-forward\n", stderr);
+        out_put(g->err, "lang: the store refused the fast-forward\n");
         return 2;
     }
     g->changed = 1;
@@ -1014,7 +1047,7 @@ static int merged_store(
     uint8_t        commit[32]) {
     int64_t w = kvt_begin_write(&g->t, 0, g->now_ms);
     if (w < 0) {
-        fprintf(stderr, "lang: the store has no writer (%lld)\n", (long long)w);
+        out_printf(g->err, "lang: the store has no writer (%lld)\n", (long long)w);
         return 0;
     }
     g->puts = 0;
@@ -1031,18 +1064,18 @@ static int merged_store(
         return 1;
     }
     if (kvt_commit(&g->t, w) < 0) {
-        fputs("lang: the store refused the merge\n", stderr);
+        out_put(g->err, "lang: the store refused the merge\n");
         return 0;
     }
     g->changed = 1;
     return !clean || graph_index_put(g, ref, commit, g->apps);
 }
 
-static void conflicts_print(FILE* out) {
-    qsort(conflicts, conflict_count, sizeof conflicts[0], conflict_order);
+static void conflicts_print(struct out* out) {
+    qsort(mt->conflicts, conflict_count, sizeof mt->conflicts[0], conflict_order);
     for (uint32_t i = 0; i < conflict_count; i++) {
-        const struct conflict* c = &conflicts[i];
-        conflict_line(out, c->kind, c->subject, conflict_names + c->name, c->name_len, c->hash);
+        const struct conflict* c = &mt->conflicts[i];
+        conflict_line(out, c->kind, c->subject, mt->conflict_names + c->name, c->name_len, c->hash);
     }
 }
 
@@ -1058,6 +1091,7 @@ int graph_merge_into(
     uint8_t base[32];
     uint8_t parents[64];
     uint8_t roots[3][32];
+    merge_tables_at(g);
     memset(base, 0, 32);
     if (memcmp(head, graph_zero_hash, 32) != 0 && !graph_merge_base(g, head, o, &rel, base)) {
         return 2;
@@ -1070,7 +1104,7 @@ int graph_merge_into(
         if (s != NULL && !fresh && !session_on(g, s, head, c.root)) {
             return 2;
         }
-        fputs("lang: nothing to merge: the ref holds the commit already\n", stderr);
+        out_put(g->err, "lang: nothing to merge: the ref holds the commit already\n");
         graph_print_hash(g, head);
         return 0;
     }
@@ -1119,9 +1153,9 @@ int graph_merge_into(
         clean = checked == 0;
     }
     if (!clean && s == NULL) {
-        conflicts_print(stdout);
-        fprintf(
-            stderr,
+        conflicts_print(g->out);
+        out_printf(
+            g->err,
             "lang: the merge is not clean (%u conflicts, or a tree that does not check): name a "
             "session to make for it\n",
             conflict_count);
@@ -1146,7 +1180,7 @@ int graph_merge_into(
         return 2;
     }
     graph_print_hash(g, root);
-    conflicts_print(stdout);
+    conflicts_print(g->out);
     return 3;
 }
 
@@ -1195,8 +1229,8 @@ int graph_conflicts_count(struct graph* g, const char* session, uint32_t* count)
          r = kv_next(g->s, &c))
     {
         if (++*count > CONFLICTS_MAX) {
-            fprintf(
-                stderr,
+            out_printf(
+                g->err,
                 "lang: the session %s holds more than %u conflicts\n",
                 session,
                 CONFLICTS_MAX);
@@ -1219,7 +1253,7 @@ int graph_conflicts_clear(
     }
     int64_t w = kv_begin_write(g->s, 1);
     if (w < 0) {
-        fprintf(stderr, "lang: the store has no writer for its sessions (%lld)\n", (long long)w);
+        out_printf(g->err, "lang: the store has no writer for its sessions (%lld)\n", (long long)w);
         return 0;
     }
     int ok = 1;
@@ -1239,8 +1273,8 @@ int graph_conflicts_clear(
             struct conflict x;
             const char*     name = NULL;
             if (!conflict_parse(c.value, c.value_len, &x, &name)) {
-                fprintf(
-                    stderr, "lang: the store holds a conflict of %s that is not one\n", s->name);
+                out_printf(
+                    g->err, "lang: the store holds a conflict of %s that is not one\n", s->name);
                 ok = 0;
                 break;
             }
@@ -1259,17 +1293,18 @@ int graph_conflicts_clear(
         if (!ok) {
             kv_abort(g->s, w);
         }
-        fprintf(stderr, "lang: the store refused the clearing of %s's conflicts\n", s->name);
+        out_printf(g->err, "lang: the store refused the clearing of %s's conflicts\n", s->name);
         return 0;
     }
     g->changed = 1;
     return 1;
 }
 
-int graph_conflicts(struct graph* g, const char* session, FILE* out) {
+int graph_conflicts(struct graph* g, const char* session) {
     struct session   s;
     uint8_t          key[CONFLICT_KEY_MAX];
     struct kv_cursor c;
+    merge_tables_at(g);
     if (!graph_begin(g) || !graph_session_named(g, session, &s)) {
         return graph_end(g, 2);
     }
@@ -1285,15 +1320,15 @@ int graph_conflicts(struct graph* g, const char* session, FILE* out) {
         const char*     name = NULL;
         char            full[FULL_BYTES];
         if (!conflict_parse(c.value, c.value_len, &x, &name)) {
-            fprintf(stderr, "lang: the store holds a conflict of %s that is not one\n", session);
+            out_printf(g->err, "lang: the store holds a conflict of %s that is not one\n", session);
             return graph_end(g, 2);
         }
         snprintf(full, sizeof full, "%.*s", (int)x.name_len, name);
-        if (!conflict_add(x.kind, x.subject, full, x.hash[0], x.hash[1], x.hash[2])) {
+        if (!conflict_add(g, x.kind, x.subject, full, x.hash[0], x.hash[1], x.hash[2])) {
             return graph_end(g, 2);
         }
     }
-    conflicts_print(out);
+    conflicts_print(g->out);
     return graph_end(g, 0);
 }
 
@@ -1313,4 +1348,142 @@ int graph_conflict_held(
     full_name(full, path, name, len);
     uint32_t key_len = conflict_key(key, s->name, subject, full, (uint32_t)strlen(full));
     return kv_get(g->s, g->r1, key, key_len, &v) >= 0;
+}
+
+/* ---- the refs meeting (docs/source.md 5) ------------------------------------------------- */
+
+/* The other replicas' refs one meet takes: more are taken at the next. */
+#define MEET_MAX 256u
+
+struct meet_ref {
+    char    name[GRAPH_REF_MAX + 1];
+    uint8_t commit[32];
+};
+
+/* A merge session that a meet made and its commit left behind: on the ref,
+ * holding no merge, its root its base's. */
+static int meet_idle(struct graph* g, const struct session* s, const char* ref) {
+    struct commit c;
+    return strcmp(s->ref, ref) == 0 && memcmp(s->other, graph_zero_hash, 32) == 0
+        && memcmp(s->base, graph_zero_hash, 32) != 0 && graph_commit_get(g, g->r0, s->base, &c)
+        && memcmp(c.root, s->root, 32) == 0;
+}
+
+/* This replica's ref of t's name met by t: 0, 3 for a merge session made,
+ * or 2 said. */
+static int meet_one(struct graph* g, const struct meet_ref* t) {
+    char           session[GRAPH_NAME_MAX + 1];
+    uint8_t        head[32];
+    struct session s;
+    snprintf(session, sizeof session, "merge-%s", t->name);
+    if (!graph_begin(g)) {
+        return graph_end(g, 2);
+    }
+    int r = graph_ref_get(g, g->r0, t->name, head);
+    if (r < 0) {
+        return graph_end(g, 2);
+    }
+    if (r > 0 && memcmp(head, t->commit, 32) == 0) {
+        return graph_end(g, 0);
+    }
+    int named = graph_session_get(g, session, &s);
+    if (named < 0) {
+        return graph_end(g, 2);
+    }
+    if (named > 0 && memcmp(s.other, graph_zero_hash, 32) != 0) {
+        out_put3(
+            g->err, "lang: the meet leaves ", t->name, ": its merge session waits for a person\n");
+        return graph_end(g, 0);
+    }
+    if (named > 0 && !meet_idle(g, &s, t->name)) {
+        out_put3(g->err, "lang: the meet leaves ", session, ": a session with work in it\n");
+        return graph_end(g, 0);
+    }
+    graph_end(g, 0);
+    if (named > 0 && graph_abort(g, session) != 0) {
+        return 2;
+    }
+    if (!graph_begin(g)) {
+        return graph_end(g, 2);
+    }
+    if (r == 0) {
+        memset(head, 0, 32);
+    }
+    /* a session only when one is free, so that a fast-forward or a clean
+     * merge never waits on the sessions a person keeps open */
+    struct session m;
+    memset(&m, 0, sizeof m);
+    int free = graph_session_free(g, t->name, session);
+    if (free) {
+        snprintf(m.name, sizeof m.name, "%s", session);
+        snprintf(m.ref, sizeof m.ref, "%s", t->name);
+    }
+    int status = graph_merge_into(g, t->name, head, t->commit, 0, free ? &m : NULL, 1);
+    if (!free && status == 1) {
+        out_put3(
+            g->err,
+            "lang: the meet leaves ",
+            t->name,
+            " apart: its merge is not clean, and no session is free for it\n");
+        status = 0;
+    }
+    return graph_end(g, status);
+}
+
+int graph_meet(struct graph* g) {
+    static struct meet_ref refs[MEET_MAX];
+    struct kvt_cursor      c;
+    uint8_t                start = KEY_REF;
+    uint32_t               n = 0;
+    if (!graph_begin(g)) {
+        return graph_end(g, 2);
+    }
+    uint64_t own = graph_replica_id(g);
+    /* Bound: the refs of the store, the keys from "r" on. */
+    for (int64_t r = kvt_seek(&g->t, g->r0, &c, &start, 1); r == 0 && c.key[0] == KEY_REF;
+         r = kvt_next(&g->t, &c))
+    {
+        uint64_t replica = 0;
+        uint32_t len = c.key_len - 9;
+        for (uint32_t i = 1; i < 9 && c.key_len >= 9; i++) {
+            replica = replica << 8 | c.key[i];
+        }
+        if (c.e.tombstone || c.key_len < 9 || replica == own) {
+            continue;
+        }
+        char name[GRAPH_REF_MAX + 1];
+        int  word = len != 0 && len <= GRAPH_REF_MAX;
+        if (word) {
+            memcpy(name, c.key + 9, len);
+            name[len] = 0;
+            /* a name with a NUL in it, or any byte no word has, is no ref's:
+             * every name this replica writes passes the same check */
+            word = strlen(name) == len && graph_handle_word(name);
+        }
+        if (!word || c.e.value_len != 32) {
+            out_printf(
+                g->err,
+                "lang: the meet passes over a ref of replica %016llx that is not one\n",
+                (unsigned long long)replica);
+            continue;
+        }
+        if (n == MEET_MAX) {
+            out_printf(
+                g->err,
+                "lang: more than %u refs of other Gardens: the rest at the next meet\n",
+                MEET_MAX);
+            break;
+        }
+        memcpy(refs[n].name, name, len + 1);
+        memcpy(refs[n].commit, c.e.value, 32);
+        n++;
+    }
+    graph_end(g, 0);
+    int status = 0;
+    /* Bound: the refs taken, MEET_MAX at most. */
+    for (uint32_t i = 0; i < n; i++) {
+        int s = meet_one(g, &refs[i]);
+        status = s == 2 || status == 2 ? 2 : s == 3 ? 3 : status;
+    }
+    return status;
 }

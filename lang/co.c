@@ -379,7 +379,7 @@ static void root_needs(struct co* co) {
  * 2", or "go fn square need 0" for a root that never suspends, whose
  * need the free list still pays ("root" names a persistent root in the
  * stack report). */
-static void report(struct co* co, FILE* out) {
+static void report(struct co* co, struct out* out) {
     struct checker* ck = co->ck;
     for (uint32_t g = 1; g < ck->gnode_count; g++) {
         if (!co->suspends[g] && !co->root[g]) {
@@ -389,16 +389,16 @@ static void report(struct co* co, FILE* out) {
         if (d == 0 || def_is_prelude(ck, d)) { /* the prelude's are left out */
             continue;
         }
-        fputs(co->suspends[g] ? "suspends " : "go ", out);
+        out_put(out, co->suspends[g] ? "suspends " : "go ");
         report_name(co->st, out, g);
         if (co->root[g]) {
-            fprintf(out, " need %u", co->rneed[g]);
+            out_printf(out, " need %u", co->rneed[g]);
         }
-        fputc('\n', out);
+        out_char(out, '\n');
     }
 }
 
-uint32_t coroutines(struct co* co, struct checker* ck, struct stacks* st, FILE* out) {
+uint32_t coroutines(struct co* co, struct checker* ck, struct stacks* st, struct out* out) {
     uint32_t errors = ck->errors;
     co->ck = ck;
     co->st = st;

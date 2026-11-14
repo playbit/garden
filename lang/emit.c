@@ -1364,7 +1364,7 @@ uint32_t emit(
     struct co*      co,
     struct hasher*  hs,
     const char*     path,
-    FILE*           out) {
+    struct out*     out) {
     uint32_t errors = ck->errors;
     char*    mem = (char*)(em + 1);
     memset(em, 0, sizeof *em);
@@ -1424,8 +1424,8 @@ uint32_t emit(
         return ck->errors - errors;
     }
     if (em->types.overflow || em->decls.overflow || em->code.overflow || em->frame.overflow) {
-        fprintf(
-            stderr,
+        out_printf(
+            ck->u->err,
             "lang: the C of %s does not fit %u bytes\n",
             path,
             EMIT_TYPES_MAX + EMIT_DECLS_MAX + EMIT_CODE_MAX);
@@ -1434,13 +1434,10 @@ uint32_t emit(
     if (out == NULL) {
         return 0; /* the refusals alone were asked for */
     }
-    if (fwrite(em->types.s, 1, em->types.len, out) != em->types.len || fwrite("\n", 1, 1, out) != 1
-        || fwrite(em->decls.s, 1, em->decls.len, out) != em->decls.len
-        || fwrite(em->code.s, 1, em->code.len, out) != em->code.len)
-    {
-        fputs("lang: cannot write the C\n", stderr);
-        return UINT32_MAX;
-    }
+    out_bytes(out, em->types.s, em->types.len);
+    out_char(out, '\n');
+    out_bytes(out, em->decls.s, em->decls.len);
+    out_bytes(out, em->code.s, em->code.len);
     return 0;
 }
 

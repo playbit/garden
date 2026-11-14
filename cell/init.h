@@ -21,7 +21,9 @@
  * the first of them, and commits it with SYNC, with its own store, at
  * every change. A root's line is words one space apart, each a role and
  * an image's hash, 64 lowercase hexadecimal digits: compositor=,
- * gateway=, replicator=, each at most once, the gateway required. */
+ * gateway=, replicator=, source=, each at most once, the gateway required.
+ * A line is below SYS_BOOT_PATH_MAX bytes, which holds three of the four
+ * roles (docs/store.md, "The boot space"). */
 #ifndef CELL_INIT_H
 #define CELL_INIT_H
 
@@ -38,8 +40,9 @@
                        /* entry whose bytes are not the hash's (deleted), SYS_E_FULL with */
                        /* no slot, every image object in use, or as many cells of init's */
                        /* running as its table holds (apps/init.c, INIT_CELLS_MAX) */
-#define INIT_STOP 2    /* CELL_STOP of cell, unless it is the compositor, the gateway or */
-                       /* the replicator: SYS_E_INVALID */
+#define INIT_STOP 2    /* CELL_STOP of cell, unless it holds a role: the compositor, the */
+                       /* gateway, the replicator, the GPU's cell or the source cell: */
+                       /* SYS_E_INVALID */
 #define INIT_HALT 3    /* HALT: the run ends */
 #define INIT_PUSH 4    /* the size bytes in the gateway's object into the cache, the hash */
                        /* in the reply: 0 stored, 1 held already, byte for byte; SYS_E_FULL */

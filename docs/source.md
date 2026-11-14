@@ -1,6 +1,6 @@
 # The source graph, and a Garden that runs its own source
 
-Status: specification; steps S1 to S3 and L1 to L5 of its plan are built: init
+Status: specification; steps S1 to S3, L1 to L5 and G1 of its plan are built: init
 (section 8, but for the root function in the language), the image cache
 with start by hash, the boot space, restart and the way back
 (section 9, with a root that is an `sv`, an init and a line of hashes
@@ -16,7 +16,10 @@ also read a directory (docs/lang.md 2, "The tree's check" and
 "Reading"), and programs as values and the app index on the Mac
 (section 11 and the `apps` of section 6, but what an instance does with
 them, which is G3's; docs/lang.md 2 states `prog`, named types and
-constants of a record). Nothing else is. It replaces
+constants of a record), and the source cell: section 6's operations but
+`apps` and `build` in a cell of an instance, through the gateway and
+`garden src`, with the refs' meeting of section 5 and the mirror of
+section 7. Nothing else is. It replaces
 [docs/lang.md](lang.md) section 6 and step A10 of
 [docs/lang_plan.md](lang_plan.md), brings forward half of the "toolchain
 cell" of [docs/project.md](project.md) section 6, and moved out of `sv`
@@ -315,7 +318,10 @@ flowchart LR
 
 The graph is root 0 of the source cell's default store, a tree
 (docs/kvt.md), so the replicator keeps it in step with the other
-Garden's without knowing what it is.
+Garden's without knowing what it is. The source cell runs under the
+label `source` in every run, and `sv` derives a default store's id from
+the cell's name (sv/space.c, `boot_space_id`), so the graph is one
+store from boot to boot and the same tree in every Garden.
 
 - **Objects** are immutable and named by content: key `o` and the
   hash, value a kind byte and the bytes, the hash SHA-256 over both.
@@ -375,7 +381,8 @@ Garden's without knowing what it is.
   | a tree's text, as full forms | 1 MiB | `SRC_MAX`: the unit's text. The full form is longer than the files, so a tree meets this before its files do: section 12 has by how much |
   | an object | 1,048,534 bytes | `KVT_VALUE_MAX` less the kind byte: an object is one value of the tree |
   | sessions | 16 | a table read whole at every open |
-  | a session's and a ref's name | 1 to 64 bytes of `a` to `z`, `0` to `9` and `-` | a key, and a word on a command line |
+  | a session's name | 1 to 64 bytes of `a` to `z`, `0` to `9` and `-` | a key, and a word on a command line |
+  | a ref's name | 1 to 58 bytes of the same | `GRAPH_REF_MAX`: `merge-` and it name a session (section 5) |
   | an author | 255 bytes | one length byte |
   | a message | 65,536 bytes | |
   | a history walk | 65,536 commits | the bound of `log`, and of the commits a merge walks from the two heads to their base |
@@ -433,7 +440,12 @@ flowchart LR
   none (docs/kv.md), so the store grows with every operation whatever
   the objects are. On the Mac `lang` compacts at the end of a command
   that made the store take a new block, once it holds four: a
-  compaction for every 2 MiB written. The source cell's policy is G1's.
+  compaction for every 2 MiB written. The source cell has the same rule
+  after every operation that changed the store, and then commits the
+  store's space alone with `SYNC` before its answer ends, since the
+  answer is the asker's word that the write is kept. A compaction moves
+  pages and no entry, so the tree's root hash, all the replicator
+  compares, stays.
 
 ## 5) History, sync and merge
 
@@ -520,19 +532,46 @@ flowchart LR
   none is left, and that commit may keep the base's root whole. There are no conflict markers
   and no merging inside a definition.
 - **When the replicator fills the store** the source cell hears the
-  notice (docs/kvr.md 5) and compares each of its refs with the other
-  replicas' ref of the same name: equal, nothing; theirs a descendant of
-  ours, ours moves to it after a check; ours a descendant of theirs,
-  nothing; otherwise the merge above.
+  notice, a message on its sync endpoint once the runtime has applied a
+  batch (docs/kvr.md 5), and when no request is in hand it meets the
+  refs (`graph_meet`, lang/merge.c): each ref another replica holds is
+  merged into this Garden's ref of its name as `merge` does. Equal, or
+  ours a descendant of theirs, nothing; theirs a descendant of ours, or
+  no ref of ours, ours moves to it after a check, which is how a new
+  Garden gets `main`; otherwise the merge above, whose automatic commit
+  both Gardens make alike. A merge that is not clean makes the session
+  `merge-<ref>` when one of the 16 is free, and is left for the next
+  notice when none is; a fast-forward or a clean merge never waits for a
+  session. While `merge-<ref>` holds a merge, its other commit not zero,
+  or work not committed, the meet leaves that ref to the person; a
+  `merge-<ref>` that its commit left with no merge and no work is
+  dropped before the next merge. A ref that names a commit the store
+  does not hold yet is refused as any merge refuses it, and taken again
+  at the next notice. What the meet says goes to the cell's log after
+  `source: `. The store is made a graph's before the cell first waits,
+  since the runtime applies a batch in a wait, and one applied into an
+  empty root 0 would make it a tree before root 1 could be forked from
+  it.
 
 ## 6) The operations
 
-The source cell serves these over a Channel. The gateway forwards them
-from the agent port, `garden src <operation>` speaks them from a shell
-and `garden mcp` offers each as a tool. An editor in Garden will speak
-the same. The records are a header in `cell/`, settled in the step's
-note; a text too long for one message travels in several, as an image
-does to the gateway today.
+The source cell serves these over a Channel from the gateway, which
+forwards them from the agent port; `garden src <operation>` speaks them
+from a shell and `garden mcp` offers them as one tool, `garden_src`. An
+editor in Garden will speak the same. A request is one `struct
+source_request` of 1,376 bytes (`cell/source.h`), the same bytes in the
+agent port's `AGENT_SOURCE` record and on the Channel: the gateway
+checks its size, its text's length and that its kind is an
+operation's and forwards it, and the source cell checks every field. A text, a put's or a replace's, a commit's
+message or an import's files, travels in the gateway's transfer object,
+which carries a push's image to init too: at most `SOURCE_TEXT_MAX`,
+1,047,200 bytes. The answer is agent records, `AGENT_SOURCE_OUT` and
+`_ERR`, what the operation says and what is wrong, through lang's sinks
+(`lang/out.h`), and `_FILE` and `_BASE`, an export's, written into the
+cell's reply object and handed to the gateway a `PART` at a time, each
+taken before the object is written again, and a `DONE` with the status;
+the gateway checks every record's header before it copies the record
+to the port.
 
 | operation | what it does |
 |---|---|
@@ -584,16 +623,29 @@ does to the gateway today.
   of a directory, the same lines with nothing written.
   A merge that made a merge session ends with status 3, done and
   waiting for a person, on which the store is written as on 0.
+- **In a Garden** they are `garden src <operation>` with `lang graph`'s
+  words, on the instance's graph: a text on the standard input, the
+  output on the standard output, the diagnostics on the standard error
+  as they come, and the status as the exit status. Every operation but
+  `apps` and `build` is served (G3 and G2), and `import` and `export`
+  are the mirror's (section 7).
 
 ## 7) The mirror
 
-- **`garden src export <directory>`** writes a commit as the tree of
-  section 2 and records the commit's hash in `<directory>/.base`, which
-  git ignores. **`garden src import <directory>`** makes a session on
-  that base whose namespace is the directory's, and commits it, so an
-  import is an ordinary commit and a directory edited while the graph
-  moved on is an ordinary merge. The mirror needs no mechanism of its
-  own.
+- **`garden src export [<where>] <directory>`** writes a commit,
+  `main`'s head unless `<where>` names another or a session, as the
+  tree of section 2 and records the commit's hash in
+  `<directory>/.base`, which git ignores. **`garden src import
+  <directory>`** opens the session `mirror` on `main` unless it is open,
+  imports the directory's files into it on the base `.base` names, and
+  commits it, so an import is an ordinary commit and a directory edited
+  while the graph moved on is an ordinary merge. On success it exports
+  the session's ref, `main`, into the directory, so that the directory is the ref's head and
+  `.base` names it; a merge session, status 3, leaves the session and
+  the directory as they are for a person to resolve. The mirror needs
+  no mechanism of its own: both are loops over section 6's operations,
+  the directory read and written by `garden` (tools/garden/source.swift)
+  by the rules `lang/dir.c` and `lang/mirror.c` follow on the Mac.
 - **What each touches.** A file that does not end in `.g` is not the
   graph's until G2 brings the `image` kind: an import skips it, as the
   compiler does, and an export leaves it where it is. An export writes
@@ -625,9 +677,10 @@ does to the gateway today.
 - **Which side is canonical is then a policy.** While the round trip
   holds, a graph lost to a store format change is rebuilt by one import,
   short of its history, which git kept. So the graph is canonical from
-  the step that brings the source cell, and `src/` in git is its
+  G1, which brought the source cell, and `src/` in git is its
   export: the backstop, what a pull request shows, and what today's
-  file tools edit.
+  file tools edit. AGENTS.md 4 says how a change reaches one from the
+  other.
 - **`make` keeps building from `src/`** with the host `lang`, for
   the test recipes and for the first images of an empty Garden. The same
   definitions give the same code hashes on both sides, which is tested.
@@ -728,8 +781,8 @@ sequenceDiagram
   `cap Channel`, stays in its cell (docs/lang.md 3).
 - **The first init is C**, `apps/init.c`, because of that last need. It
   wires from **words**: which program is the compositor, which the
-  gateway, which the replicator, which hold the peer, which are
-  clients. In a test run the words are `sv`'s
+  gateway, which the replicator, which the source cell, which hold the
+  peer, which are clients. In a test run the words are `sv`'s
   line and name images by their place on it. In a boot from the boot
   space they are a line stored with init's image and name programs by
   hash. Until the root function exists in the language, **a root is
@@ -780,8 +833,9 @@ sequenceDiagram
   fills an image object from them and refuses an entry whose bytes are
   not its key's, whoever wrote the store; a push of the true bytes
   replaces it. And a label that a system cell runs under (init, the
-  compositor, the gateway, the replicator) is not an app's: a label
-  names a heap and a default store, and init's is the cache.
+  compositor, the gateway, the replicator, the source cell) is not an
+  app's: a label names a heap and a default store, and init's is the
+  cache.
 - **Starting a hash:** a hit starts the image. A miss asks the source
   cell to build it and starts what comes back. A miss with no source
   cell, no build port, or a build that fails is an error that names the
@@ -879,7 +933,8 @@ sequenceDiagram
 ```
 
 - **The compiler runs in the source cell.** `lang/` is C with a small
-  need of a C library, which a freestanding shim gives it; its input is
+  need of a C library, which a freestanding shim gives it
+  (`lang/cell/libc.c`, formatting and strings, no streams); its input is
   the graph in place of a file. It is the whole front end: parse,
   resolve, check, the memory model, the coroutines, C emission. The
   language's diagnostics all come from here.
@@ -1124,7 +1179,12 @@ step:
    cases (`_build/graphtest`, lang/test/graph_test.c;
    docs/measurements/l4-merge.md has the costs).
 4. Two Gardens linked by `garden link` that each commit to `main`
-   end on one commit, the same on both.
+   end on one commit, the same on both. Met in G1: two instances with a
+   gateway, a replicator and a source cell, a commit on each at once,
+   and each source cell's meet made the same automatic merge commit,
+   both heads on it 32 ms after the commits returned
+   (docs/measurements/g1-source-cell.md); `_build/graphtest` has the
+   same without a Garden.
 5. Every test recipe of AGENTS.md 4 that names a role runs through init
    as it is typed today: each cell prints the lines it prints today and
    `frames=` gives the same hashes. `sv`'s own lines change only where
@@ -1201,8 +1261,12 @@ Open:
 - Restarting only the cells a new root changes needs a cell replaced in
   place with its capabilities kept, which is also what a reload of the
   compositor waits for (docs/m6.md 5).
-- A line has seven images beside init (`SYS_BOOT_IMAGES_MAX`), and the
-  source cell is one of them.
+- A root's line naming the four roles is 296 bytes, and a boot slot's
+  line holds 231 (docs/store.md, "The boot space"): until the slot's
+  format changes, a root names the source cell beside the compositor
+  and the gateway but not the replicator too, and `garden stage`
+  refuses the longer line with its length. PR 172 proposes the slot's
+  version 2, with a line of 1,024 bytes.
 - A cell made by `SPAWN` under a replicator gets no owner Channel since
   init, which never hears of a spawn. Its image's store is filled
   through its parent's while the parent lives.
@@ -1397,3 +1461,36 @@ Each of these is open to being overruled:
     is 32 flat bytes like any value, and the word would be a second way
     to say what `decode` says, told from `prog f` by its arguments
     alone.
+48. **The source cell runs under the label `source` in every run**, a
+    test run's as a root's, over its image's path: a default store's id
+    derives from the cell's name, so one name keeps one graph from boot
+    to boot and is the same tree in every Garden, which is what the
+    replicator pairs. The other roles' stores hold nothing that must
+    outlive a change of path.
+49. **What an operation says goes through lang's sinks onto the
+    Channel**, over the streams of a C library in the cell, which would
+    carry stdio's model into a cell. A cell has one log (Rasmus):
+    `print` writes to it, temporary C-library code in Garden writes its
+    standard output and error there, and a cell with more outputs than
+    that uses Channels.
+50. **One request struct for every operation, the same bytes on the
+    agent port and on the Channel**, which the gateway forwards having
+    checked its size and its kind and the source cell checks field by
+    field, over a
+    record per operation that the gateway translates into another, twice
+    the code for the same checks, and over the operation's words, which
+    the cell would parse where it can check. A text travels in the
+    transfer object the gateway has for init's push, over several
+    messages of a doorbell each.
+51. **A merge the meet cannot make clean is the session
+    `merge-<ref>`**, over the two heads left apart with a line on a
+    console that nobody looks for, and over a session for each incoming
+    head, which 16 notices of one diverged ref would fill. A ref's name
+    is at most 58 bytes, so that `merge-` and it name a session.
+52. **lang reads a decimal literal and writes a float constant's C by
+    its own code, on the Mac too** (`lang/num.c`), over the cell's C
+    library alone doing it: what `0.5` means is then one rule wherever
+    the compiler runs, and a definition's code hash with it.
+53. **`garden_src` is one tool, the operation an argument**, over a tool
+    for each operation, which would put twenty schemas in every agent's
+    context for one verb's worth of difference.

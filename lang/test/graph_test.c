@@ -37,14 +37,16 @@
  * and the note's list merge written again from PR 134's note, is the
  * truth for the merged tree and its conflicts, and a clean merge that
  * checks must be one commit both ways. Then the directed cases of
- * acceptance 3 and the note's worked examples. The graph's own lines on
- * stdout and its refusals on stderr go to _build/graphtest.log. */
+ * acceptance 3 and the note's worked examples. The graph's own lines and
+ * its refusals, its two sinks, go to stdout and stderr, which are
+ * _build/graphtest.log. */
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include "lang/graph_in.h"
 #include "lang/mirror.h"
 
 #define CAPACITY  64u /* blocks of each store: 128 MiB */
@@ -119,7 +121,9 @@ static uint64_t        seed_now;
 static uint32_t        op_now;
 static uint32_t        heading;
 static uint64_t        now_ms = 1000000;
-static int             err_fd; /* the real stderr */
+static int             err_fd;  /* the real stderr */
+static struct out      log_out; /* the graph's sinks: stdout and stderr */
+static struct out      log_err;
 static char            text[8192];
 static char            serial_a[SERIAL];
 static char            serial_b[SERIAL];
@@ -143,6 +147,11 @@ _Noreturn void kv_host_fail(const char* what) {
     dprintf(
         err_fd, "graphtest: kv_host_fail: %s (seed %" PRIu64 ", op %u)\n", what, seed_now, op_now);
     abort();
+}
+
+/* A sink of the graph's on a stream. */
+static void log_write(void* arg, const char* bytes, uint32_t len) {
+    fwrite(bytes, 1, len, (FILE*)arg);
 }
 
 static void need(int ok, const char* fmt, ...) {
@@ -411,7 +420,7 @@ static void store_new(struct kv* s, uint8_t* buf, struct graph* g, uint64_t repl
     for (uint32_t i = 0; i < 32; i++) {
         key[i] = (uint8_t)rnd();
     }
-    graph_attach(g, s, work, now_ms);
+    graph_attach(g, s, work, now_ms, &log_out, &log_err);
     need(graph_make(g, key, replica) == 0, "a store is made a graph's");
     need(graph_valid(g) == 0, "a new graph is valid");
 }
@@ -456,12 +465,28 @@ static void root_now(uint8_t root[32]) {
 }
 
 /* The lines apps prints of the ref, into out. */
+struct into {
+    char*    at;
+    uint32_t len;
+};
+
+/* A sink into a buffer of SERIAL bytes, kept NUL-terminated. */
+static void into_write(void* arg, const char* bytes, uint32_t len) {
+    struct into* i = arg;
+    need(len < SERIAL - i->len, "the lines fit %u bytes", SERIAL);
+    memcpy(i->at + i->len, bytes, len);
+    i->len += len;
+    i->at[i->len] = 0;
+}
+
 static void apps_lines(const char* ref, char* out) {
-    FILE* f = fmemopen(out, SERIAL, "w");
-    need(f != NULL, "a stream in memory");
-    int status = graph_apps(&ga, ref, f);
-    fputc(0, f);
-    fclose(f);
+    struct into buf = { out, 0 };
+    struct out  sink = { into_write, &buf };
+    struct out* was = ga.out;
+    out[0] = 0;
+    ga.out = &sink;
+    int status = graph_apps(&ga, ref);
+    ga.out = was;
     need(status == 0, "apps of %s: status %d", ref, status);
 }
 
@@ -946,6 +971,7 @@ static struct model mm;
 static char         want[WANT_MAX][80]; /* the conflicts, as "both a.f3" */
 static uint32_t     want_n;
 static char         got_lines[SERIAL];
+static uint32_t     got_len;
 static uint32_t merges[4]; /* clean commits, merge sessions resolved, refused as not checking, moved
                               commits merged */
 
@@ -1283,16 +1309,25 @@ static int line_order(const void* a, const void* b) {
     return strcmp(*(const char* const*)a, *(const char* const*)b);
 }
 
+/* The sink the conflicts are read from: got_lines. */
+static void got_write(void* arg, const char* bytes, uint32_t len) {
+    (void)arg;
+    need(len < sizeof got_lines - got_len, "the conflicts fit %zu bytes", sizeof got_lines);
+    memcpy(got_lines + got_len, bytes, len);
+    got_len += len;
+}
+
 /* The session's conflicts are the model's. */
 static void conflicts_are(const char* session) {
     static char* got[WANT_MAX];
     static char* exp[WANT_MAX];
     uint32_t     n = 0;
-    FILE*        f = fmemopen(got_lines, sizeof got_lines, "w");
-    need(f != NULL, "a stream in memory");
-    expect(graph_conflicts(&ga, session, f), 0, "the conflicts");
-    fputc(0, f);
-    fclose(f);
+    struct out   lines = { got_write, NULL };
+    got_len = 0;
+    ga.out = &lines;
+    expect(graph_conflicts(&ga, session), 0, "the conflicts");
+    ga.out = &log_out;
+    got_lines[got_len] = 0;
     for (char* line = strtok(got_lines, "\n"); line != NULL && n < WANT_MAX;
          line = strtok(NULL, "\n"))
     {
@@ -1785,9 +1820,164 @@ static void directed(void) {
     conflicts_are("mg");
 }
 
+/* ---- the refs meeting (docs/source.md 5, acceptance 4) --------------------------------- */
+
+/* A store made a graph's with the hash key given: two Gardens' graphs are
+ * one tree when their keys are one (docs/kvts.md 1, "Identity"). */
+static void garden_new(
+    struct kv* s, uint8_t* buf, struct graph* g, const uint8_t key[32], uint64_t replica) {
+    memset(buf, 0, (size_t)CAPACITY * KV_BLOCK_SIZE);
+    need(kv_open(s, buf, 1, CAPACITY, 1, 0) == 0, "a Garden's store opens");
+    graph_attach(g, s, work, now_ms, &log_out, &log_err);
+    need(graph_make(g, key, replica) == 0, "a Garden's store is made a graph's");
+}
+
+/* src's tree pulled into dst's as the replicator lands a pull (docs/kvr.md
+ * 5): every entry src has that dst has not, or has with a lower clock, or
+ * the lower hash at an equal one, written with src's clock. */
+static void pull(struct graph* dst, struct graph* src) {
+    struct kvt_info   info;
+    struct kvt_cursor c;
+    int64_t           r = kv_begin_read(src->s, 0);
+    need(r >= 0 && kvt_info(&src->t, r, &info) == 0, "a pull reads its source");
+    int64_t w = kvt_begin_merge(&dst->t, 0, now_ms, info.meta.clock);
+    need(w >= 0, "a pull begins its merge");
+    uint32_t taken = 0;
+    for (int64_t k = kvt_seek(&src->t, r, &c, NULL, 0); k == 0; k = kvt_next(&src->t, &c)) {
+        struct kvt_entry e;
+        int              has = kvt_get(&dst->t, w, c.key, c.key_len, &e) >= 0;
+        if (has
+            && (e.clock > c.e.clock || (e.clock == c.e.clock && memcmp(e.hash, c.e.hash, 32) >= 0)))
+        {
+            continue;
+        }
+        need(
+            kvt_put_clocked(
+                &dst->t, w, c.key, c.key_len, c.e.value, c.e.value_len, c.e.clock, c.e.tombstone)
+                >= 0,
+            "a pull writes an entry");
+        taken++;
+    }
+    need(kvt_commit(&dst->t, w) >= 0, "a pull commits");
+    kv_end_read(src->s, r);
+    dst->changed = 1;
+    (void)taken;
+}
+
+/* The replica's own ref of main, zero for none. */
+static void main_of(struct graph* g, uint8_t out[32]) {
+    need(graph_begin(g), "a reader of the refs");
+    int r = graph_ref_get(g, g->r0, "main", out);
+    need(r >= 0, "main reads");
+    if (r == 0) {
+        memset(out, 0, 32);
+    }
+    graph_end(g, 0);
+}
+
+static int heads_one(void) {
+    uint8_t a[32];
+    uint8_t b[32];
+    main_of(&ga, a);
+    main_of(&gb, b);
+    return memcmp(a, b, 32) == 0 && memcmp(a, graph_zero_hash, 32) != 0;
+}
+
+/* Both ways and a meet on each side, as two linked Gardens do. */
+static void link_meet(int want_a, int want_b, const char* what) {
+    pull(&gb, &ga);
+    pull(&ga, &gb);
+    expect(graph_meet(&ga), want_a, what);
+    expect(graph_meet(&gb), want_b, what);
+}
+
+static void put_on(struct graph* g, const char* session, const char* t) {
+    expect(graph_put(g, session, "x", t, (uint32_t)strlen(t), NULL), 0, "a Garden's put");
+}
+
+static void meet_case(void) {
+    uint8_t        key[32];
+    uint8_t        ha[32];
+    uint8_t        hb[32];
+    struct session s;
+    for (uint32_t i = 0; i < 32; i++) {
+        key[i] = (uint8_t)(7 * i + 1);
+    }
+    garden_new(&kv_a, buf_a, &ga, key, 1);
+    garden_new(&kv_b, buf_b, &gb, key, 2);
+    /* a's main, which b has not: b's is made by a fast-forward */
+    expect(graph_open(&ga, "main", "w"), 0, "a's session");
+    {
+        const char* t = "fn a -> int = 1;\n\nfn b -> int = 2;\n";
+        expect(graph_replace(&ga, "w", "x", t, (uint32_t)strlen(t)), 0, "a's text");
+    }
+    expect(graph_commit(&ga, "w", "base", "graphtest"), 0, "a's first commit");
+    pull(&gb, &ga);
+    expect(graph_meet(&gb), 0, "b meets a's main");
+    need(heads_one(), "b's main is a's after a fast-forward");
+    /* a commit on each, of different definitions: one head on both, the
+     * automatic commit, which both make alike (acceptance 4) */
+    expect(graph_open(&gb, "main", "w"), 0, "b's session");
+    put_on(&ga, "w", "fn a -> int = 10;\n");
+    put_on(&gb, "w", "fn b -> int = 20;\n");
+    expect(graph_commit(&ga, "w", "a's", "graphtest"), 0, "a's commit");
+    expect(graph_commit(&gb, "w", "b's", "graphtest"), 0, "b's commit");
+    link_meet(0, 0, "a clean meet");
+    need(heads_one(), "one head on both after a commit on each");
+    order_is("main", "a10 b20", "the merge holds both commits");
+    link_meet(0, 0, "a meet of one head");
+    need(heads_one(), "one head stays one");
+    /* both change a: each side's merge session merge-main, the heads apart */
+    expect(graph_abort(&ga, "w"), 0, "a's session dropped");
+    expect(graph_abort(&gb, "w"), 0, "b's session dropped");
+    expect(graph_open(&ga, "main", "w"), 0, "a's session again");
+    expect(graph_open(&gb, "main", "w"), 0, "b's session again");
+    put_on(&ga, "w", "fn a -> int = 100;\n");
+    put_on(&gb, "w", "fn a -> int = 200;\n");
+    expect(graph_commit(&ga, "w", "a's", "graphtest"), 0, "a's conflicting commit");
+    expect(graph_commit(&gb, "w", "b's", "graphtest"), 0, "b's conflicting commit");
+    link_meet(3, 3, "a meet that conflicts");
+    need(!heads_one(), "a conflict leaves the heads apart");
+    need(graph_begin(&ga) && graph_session_get(&ga, "merge-main", &s) == 1, "a's merge-main");
+    need(memcmp(s.other, graph_zero_hash, 32) != 0, "a's merge-main holds a merge");
+    graph_end(&ga, 0);
+    main_of(&ga, ha);
+    link_meet(0, 0, "a meet while merge-main waits");
+    main_of(&ga, hb);
+    need(memcmp(ha, hb, 32) == 0, "a waiting merge session keeps its ref as it was");
+    /* each side resolves alike: one head again */
+    put_on(&ga, "merge-main", "fn a -> int = 300;\n");
+    put_on(&gb, "merge-main", "fn a -> int = 300;\n");
+    expect(graph_commit(&ga, "merge-main", "resolved", "graphtest"), 0, "a's resolution");
+    expect(graph_commit(&gb, "merge-main", "resolved", "graphtest"), 0, "b's resolution");
+    link_meet(0, 0, "a meet of two resolutions");
+    need(heads_one(), "one head after both resolve");
+    order_is("main", "a300 b20", "the resolution");
+    /* a meet after that drops the merge session the commit left */
+    put_on(&ga, "w", "fn b -> int = 21;\n");
+    expect(graph_commit(&ga, "w", "a's again", "graphtest"), 0, "a's commit after the resolution");
+    link_meet(0, 0, "a meet after the resolution");
+    need(heads_one(), "one head after a merge-main's commit");
+    need(
+        graph_begin(&gb) && graph_session_get(&gb, "merge-main", &s) == 0,
+        "b's idle merge-main was dropped");
+    graph_end(&gb, 0);
+    /* a ref's name of 59 bytes is refused: merge- and it would name no session */
+    expect(
+        graph_open(&ga, "abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghi", "v"),
+        2,
+        "a 59-byte ref");
+    dprintf(
+        err_fd,
+        "graphtest: the refs meeting: a fast-forward, a commit on each side to one head, a "
+        "conflict on both sides, its resolution, the cap on a ref's name\n");
+}
+
 int main(void) {
     err_fd = dup(2);
     need(freopen(LOG, "w", stdout) != NULL && dup2(fileno(stdout), 2) == 2, "the log opens");
+    log_out = (struct out){ log_write, stdout };
+    log_err = (struct out){ log_write, stderr };
     buf_a = aligned_alloc(KV_PAGE_SIZE, (size_t)CAPACITY * KV_BLOCK_SIZE);
     buf_b = aligned_alloc(KV_PAGE_SIZE, (size_t)CAPACITY * KV_BLOCK_SIZE);
     work = malloc(graph_work_bytes());
@@ -1801,6 +1991,7 @@ int main(void) {
         phase_two();
     }
     directed();
+    meet_case();
     dprintf(
         err_fd,
         "graphtest: %u seeds of %u operations: %u writes read back, exported and imported "

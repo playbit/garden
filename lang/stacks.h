@@ -9,7 +9,6 @@
 #ifndef LANG_STACKS_H
 #define LANG_STACKS_H
 
-#include <stdio.h>
 #include "lang/check.h"
 #include "lib/kvt.h"
 
@@ -195,12 +194,12 @@ void          msg_check(struct stacks* st, uint32_t t);      /* a message type: 
 void          handle_check(struct stacks* st, uint32_t t);   /* a wchan T or rchan T met anywhere */
 void          walk_instance(struct stacks* st, uint32_t g);
 /* The report's name of a graph node: "fn f T=int {main:4}", "block main:4.2". */
-void report_name(struct stacks* st, FILE* out, uint32_t g);
+void report_name(struct stacks* st, struct out* out, uint32_t g);
 
 /* Runs the pass over a checked, clean unit: reports every violation of
  * lang.md section 3 as a diagnostic in the format of lang.md section 5 and
  * returns the error count; when it is zero and out is not NULL, prints the
  * stack report to out (lang.md 5, "The stack report"). */
-uint32_t stacks(struct stacks* st, struct checker* ck, FILE* out);
+uint32_t stacks(struct stacks* st, struct checker* ck, struct out* out);
 
 #endif

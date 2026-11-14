@@ -731,16 +731,21 @@ root 0 a tree (above) of objects and refs, and root 1 a plain map of
 sessions, their conflicts and the app index. On the Mac the store is a file that `lang graph` reads whole
 (docs/lang.md 2, "The source graph"): the store's pages from its first
 byte, a whole number of blocks, at most `KV_BLOCKS_MAX`. In a Garden it
-will be the source cell's default store (docs/source.md 1), which no
-step has made yet. `lang/graph.c` writes everything here, the app index
-through `lang/index.c`.
+is the source cell's default store (`apps/source.c`; docs/source.md 4),
+under the label `source` in every run, so that its id is one from boot
+to boot and in every Garden. `lang/graph.c` writes everything here, the
+app index through `lang/index.c`.
 
 A new store is made in this order: root 1 forked from root 0 while
 root 0 is empty, which a fork of an empty root allows and which makes
 root 1 a plain map; then root 0 made a tree (`kvt_init`) of branch
 factor 32 with a hash key and a replica id that the embedder gives: on
 the Mac random at the store's making, since that store syncs with
-nothing.
+nothing; in the source cell the runtime's (`cell_store_tree_key`), the
+key from the store's space id, so the same in every Garden, and the
+replica id from the id and the store's identity. The source cell makes
+the store before it first waits, in which the runtime may apply a batch
+of the replicator's.
 
 Root 0, the tree, holds two kinds of entry, told apart by the user key's
 first byte:
@@ -759,9 +764,11 @@ Root 1, a plain map:
 | `0x61` (`a`), a ref's name and a zero byte | the ref's app index header below |
 | `0x61` (`a`), a ref's name, a zero byte, and SHA-256 of a constant's full name, 32 bytes | the app entry below |
 
-A ref's and a session's name is 1 to 64 bytes of `a` to `z`, `0` to `9`
-and `-`. A Garden writes only its own refs. A store whose root 0 is not
-a tree or whose root 1 is one is not a source graph's, and is refused.
+A session's name is 1 to 64 bytes of `a` to `z`, `0` to `9` and `-`,
+and a ref's 1 to 58 of them, so that `merge-` and a ref's name are a
+session's name (docs/source.md 5). A Garden writes only its own refs. A
+store whose root 0 is not a tree or whose root 1 is one is not a source
+graph's, and is refused.
 A write puts its objects and refs in one transaction of root 0 and the
 session's entry in one of root 1. A write that advances a ref, a
 commit, a fast-forward or an automatic merge commit, puts the ref's app
@@ -769,8 +776,9 @@ index in a transaction of root 1 right after the one of root 0 that
 moved the ref, and before the session's entry, and a failed write of
 the index fails the operation. They are made durable together by
 whatever writes the store's space, on the Mac the file written whole
-once a command has succeeded, so that a ref never advances without its
-index.
+once a command has succeeded and in the source cell the space committed
+with `SYNC` after the operation, so that a ref never advances without
+its index.
 
 An object is read by its hash and hashed when it is read: one that is
 not its key's is refused, with the operation that read it. So is one
@@ -973,9 +981,11 @@ SHA-256 over the 8 bytes `GRDNROOT`, a 4-byte version 1, the `sv`
 image's hash, init's, the line's length as 4 bytes and the line's bytes
 without the padding. **The line** is words one space apart, each a role
 and the SHA-256 of the image init starts for it, 64 lowercase hexadecimal
-digits: `compositor=`, `gateway=`, `replicator=`, each at most once, the
-gateway required. The images the line names live in the image cache,
-above, whose collection keeps every hash a slot names.
+digits: `compositor=`, `gateway=`, `replicator=`, `source=`, each at
+most once, the gateway required; the four with their hashes are 296
+bytes, more than the field holds (docs/source.md 12). The images the
+line names live in the image cache, above, whose collection keeps every
+hash a slot names.
 
 **What `sv` checks** before it trusts a slot, each a refusal that says
 which: the magic, the version, the state; both sizes at least 1 and

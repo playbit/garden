@@ -15,8 +15,10 @@
 //   garden pin [-n <name>] <name> <hash>
 //   garden unpin [-n <name>] <name>
 //   garden stop [-n <name>] [-w <seconds>] <cell>
-//   garden stage [-n <name>] sv=<x> init=<x> compositor=<x> gateway=<x> [replicator=<x>]
+//   garden stage [-n <name>] sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>] [source=<x>]
 //   garden roots|good [-n <name>]
+//   garden src [-n <name>] <operation> [words]
+//   garden src [-n <name>] import <directory> | export [<where>] <directory>
 //   garden try [-n <name>] [offscreen=1|background=1] <root>
 //   garden activate [-n <name>] <root>
 //   garden cells|spaces|tree [-n <name>]
@@ -36,10 +38,14 @@
 // instance's (docs/kvts.md 5). The repository is the one this binary was
 // built into, as _build/garden. A boot with no image boots a root out of
 // the instance's boot space (docs/store.md, "The boot space"), which
-// stage, roots, try, activate and good work on.
+// stage, roots, try, activate and good work on. src is an operation on
+// the instance's source graph, which its source cell holds: the
+// operations of lang graph <store> (lang/cmdgraph.c), its words, its
+// output and its exit status, and the mirror's import and export of a
+// directory (docs/source.md 6 and 7; source.swift).
 import Foundation
 
-let usage = "usage: garden boot|ping|input|load|push|start|images|pin|unpin|collect|stop|stage|roots|try|activate|good|cells|caps|spaces|tree|shot|pixels|instances|halt|console|test|link|mcp [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [args...]"
+let usage = "usage: garden boot|ping|input|load|push|start|images|pin|unpin|collect|stop|stage|roots|try|activate|good|src|cells|caps|spaces|tree|shot|pixels|instances|halt|console|test|link|mcp [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [args...]"
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(("garden: " + message + "\n").data(using: .utf8)!)
@@ -212,21 +218,23 @@ func withConnection(_ instance: Instance, _ body: (Connection) throws -> Void) t
 
 // ---- The boot space (docs/store.md, "The boot space") ------------------------
 
-// garden stage sv=<x> init=<x> compositor=<x> gateway=<x> [replicator=<x>]:
-// each <x> a hash in the cache or an image file, pushed first; the root's
-// hash.
+// garden stage sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>]
+// [source=<x>]: each <x> a hash in the cache or an image file, pushed
+// first; the root's hash. The line names the roles in apps/init.c's order,
+// root_keys.
 func stageCommand(_ instance: Instance) throws {
+    let roleKeys = ["compositor", "gateway", "replicator", "source"]
     var parts: [String: String] = [:]
     for a in rest {
-        guard let eq = a.firstIndex(of: "="), ["sv", "init", "compositor", "gateway", "replicator"].contains(String(a[..<eq])),
+        guard let eq = a.firstIndex(of: "="), (["sv", "init"] + roleKeys).contains(String(a[..<eq])),
             parts[String(a[..<eq])] == nil
-        else { throw Failure("\(a): garden stage sv=<x> init=<x> compositor=<x> gateway=<x> [replicator=<x>], each once") }
+        else { throw Failure("\(a): garden stage sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>] [source=<x>], each once") }
         parts[String(a[..<eq])] = String(a[a.index(after: eq)...])
     }
     guard let sv = parts["sv"], let initImage = parts["init"], parts["gateway"] != nil else {
         throw Failure("garden stage needs sv=, init= and gateway=")
     }
-    let roles = ["compositor", "gateway", "replicator"].compactMap { k in parts[k].map { (key: k, image: $0) } }
+    let roles = roleKeys.compactMap { k in parts[k].map { (key: k, image: $0) } }
     try withConnection(instance) { c in
         let r = try stage(c, sv: sv, initImage: initImage, roles: roles)
         for line in r.trial.lines { say(line) }
@@ -267,6 +275,38 @@ func activateCommand(_ instance: Instance) throws {
         throw Failure(r.fellBackLine(name, rest[0]))
     }
     say("garden: \(name) restarted from the root \(rest[0]) after \(r.ms) ms; it is current and good")
+}
+
+// ---- The source graph (docs/source.md 6 and 7) -----------------------------
+
+// garden src <operation> [words]: lang graph <store> with the instance's
+// graph in place of a file (lang/cmdgraph.c): the operation's output on
+// stdout and its diagnostics on stderr as they come, a put's or a
+// replace's text on stdin, and its status as the exit status, 0, 1, 2 or 3.
+// What is refused before the operation runs, and a status below 0, which
+// says the instance has no source cell or the cell refused the request,
+// is said on stderr and exits 2, as lang graph's refusals do.
+func srcCommand(_ instance: Instance) -> Never {
+    func refuse(_ message: String) -> Never {
+        FileHandle.standardError.write(("garden: " + message + "\n").data(using: .utf8)!)
+        exit(2)
+    }
+    guard let op = rest.first, sourceForms.contains(where: { $0.op == op }) else { refuse(sourceUsage) }
+    do {
+        guard let plan = try sourcePlan(op, Array(rest.dropFirst()), text: { [UInt8](FileHandle.standardInput.readDataToEndOfFile()) }) else {
+            refuse("usage: " + sourceForm(op))
+        }
+        let c = try connect(instance)
+        let status = try sourceRun(c, plan, out: { FileHandle.standardOutput.write(Data($0)) }, err: { FileHandle.standardError.write(Data($0)) })
+        close(c.fd)
+        if status < 0 { refuse(sourceRefusal(c, status)) }
+        if status > 3 { refuse("a status that is not lang graph's: \(status)") }
+        exit(Int32(status))
+    } catch let e as Failure {
+        refuse(e.message)
+    } catch {
+        refuse("\(error)")
+    }
 }
 
 // ---- The link (docs/kvts.md 1, 5) ------------------------------------------
@@ -370,6 +410,7 @@ do {
         }
     case "stop": try stopCommand(instance)
     case "stage": try stageCommand(instance)
+    case "src": srcCommand(instance)
     case "roots":
         try withConnection(instance) { c in
             let list = try roots(c)

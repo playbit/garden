@@ -1,7 +1,7 @@
 # Implementing the source graph and boot by hash
 
-Status: plan; S1, S2, S3, L1, L2, L3, L4 and L5 are built, the G
-steps are not. The design is [docs/source.md](source.md); this file is
+Status: plan; S1, S2, S3, L1, L2, L3, L4, L5 and G1 are built, G2,
+G3 and G4 are not. The design is [docs/source.md](source.md); this file is
 the order it gets built in and where each step stands. A step is one pull request. A step
 that changes `cell/sys.h`, `sv` or a stored format settles its shapes
 and numbers in a note in its pull request before any code, as docs/m1.md
@@ -20,7 +20,7 @@ land and goes with the last step, G4.
 | L3 | the graph on the Mac | L2 | done |
 | L4 | merge | L3 | done |
 | L5 | programs as values and the app index | L3 | done |
-| G1 | the source cell | L3, S1 | not started |
+| G1 | the source cell | L3, S1 | done |
 | G2 | building through the host | G1, S2 | not started |
 | G3 | the loop, end to end | G2, S3, L4, L5 | not started |
 | G4 | the root function in the language | G3 (lang_plan.md A7 is done) | not started |
@@ -63,7 +63,10 @@ Each is an afternoon, and each can overturn part of the design.
   (`sv/main.c`).
 - **Before G1:** `lang` built freestanding and run in a cell on
   `tests.clicker`'s source held in memory. Whether its arenas fit a
-  cell's RAM and what the shim for its C library comes to.
+  cell's RAM and what the shim for its C library comes to. Tried on the
+  branch `spike/lang-in-cell`: the compiler ran in a cell about as fast
+  as on the Mac; G1 keeps the graph's work in a cell's RAM of 1 GiB, and
+  the shim is `lang/cell/libc.c`.
 - **Before G2:** 200 KiB each way over a console port. Whether the port's
   rate makes a build through it slower than a person will wait.
 
@@ -221,7 +224,8 @@ Three pull requests, each a concern of its own, in this order:
   tree's check and a hash, which `lang/main.c` calls. No behaviour
   changed: the tests are the ones there were. The graph is the second
   caller of both, and the source cell of G1 the third. Diagnostics
-  through a sink, which a cell needs and `lang` does not, wait for G1.
+  through a sink, which a cell needs and `lang` does not, came with G1
+  (`lang/out.h`).
 - **L3c, the graph.** Built (docs/lang.md 2, "The source graph"; the
   bytes are docs/store.md's, "The source graph"). `lang/graph.c` over
   `lib/kvt.c` holds the objects, namespaces, commits, refs and sessions
@@ -321,22 +325,54 @@ takes 4.1 ms with a thousand.
 
 ### G1 The source cell
 
-- **Builds:** `apps/source.c`: `lang` freestanding with `lang/graph.c`
-  on the cell's default store. The operations' records in a header in
-  `cell/`; the gateway forwarding them; `garden src <operation>` and a
-  tool for each. Init starts the cell. The refs meet on the replicator's
-  notice (docs/source.md 5). `garden src import` and `export` as loops
-  over the operations.
-- **Observable:** `garden src import src` into an empty Garden, then
-  `show`, `put`, `check`, `commit` and `export` back to the same bytes.
-  Acceptance 4: two instances linked by `garden link`, a commit on each,
-  one head on both.
-- **Measured:** a put and check of one definition in the cell; the
-  import of the tree through the port; the cell's memory at its peak.
-- **From here** the graph is canonical. AGENTS.md says how a change to
-  `src/` reaches it and back.
-- **The note settles:** the records; how a text longer than a message
-  travels.
+Built (docs/source.md 4 to 7; the records are `cell/source.h`).
+`apps/source.c` holds the graph in its default store, `lang/graph.c`
+and the compiler linked with `lang/cell/libc.c`, the few functions of a
+C library lang calls, and none of the Mac's command line. Init starts
+it under the label `source` in every run, from `source=<cell>` beside a
+gateway on a test line or `source=<hash>` on a root's, in slot 3. The
+gateway forwards the agent port's `AGENT_SOURCE` to it on a Channel of
+their own and its answers back as records. `garden src <operation>` is
+`lang graph`'s operations and words on an instance's graph, `garden src
+import` and `export` the mirror as loops over them, and `garden_src`
+the one tool. lang's library says everything through sinks its embedder
+gives (`lang/out.h`), and reads a decimal literal and writes a float
+constant's C by its own code (`lang/num.c`, tested by `_build/numtest`
+against the host's C library), so that what `0.5` means does not
+depend on which C library read it. The refs meet on the replicator's
+notice (`graph_meet`, lang/merge.c), and `_build/graphtest` has a case
+of it: two stores of one tree pulled both ways, a commit on each, one
+head. The observable passes: `src/` imported into an empty Garden has
+the root `lang graph` gives it on the Mac, and after a put, a check, a
+commit, a delete and its commit the export is `src/` byte for byte. So
+does acceptance 4. The numbers are in
+docs/measurements/g1-source-cell.md: through the port, `garden`'s start
+included, a put of one definition takes 30 to 36 ms, the tree's check of
+`src/` 48 to 55 and the import of `src/` 163 to 168; the cell holds 71
+to 87 MiB after that work, most of it its RAM backed in blocks of 2
+MiB; and two linked Gardens that each commit are on one head within 32
+ms.
+
+From here the graph is canonical: AGENTS.md 4 says how a change to
+`src/` reaches it and back.
+
+Not done: a root's line naming the four roles is 296 bytes and a boot
+slot's line holds 231 (docs/store.md, "The boot space"), so a root names
+the source cell beside the compositor and the gateway but not the
+replicator too; PR 172 proposes the slot's version 2 for it.
+
+- **The note settled** (PR 148): one request struct of 1,376 bytes on
+  the agent port and on the Channel, which the gateway forwards and the
+  cell checks; a text in the gateway's transfer object, and the answers
+  in the cell's reply object, a PART at a time; output and diagnostics
+  through lang's sinks, and a cell's one log (Rasmus); the label
+  `source` in every run and slot 3 of a root; the graph's work in the
+  cell's `.bss`, on a cell's RAM of 1 GiB (PR 159); `lang/cell/` for
+  the C library and lang's own decimal conversions; the Mac's
+  compaction rule and a commit with `SYNC` before the answer ends; the
+  meet's session `merge-<ref>` and a ref's name of 1 to 58 bytes; the
+  mirror as loops over the operations, and one tool: docs/source.md 4
+  to 7 and 12, decisions 48 to 53.
 
 ### G2 Building through the host
 

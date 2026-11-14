@@ -264,7 +264,8 @@ uint32_t check(struct checker* ck);
  * type is its structure to the code). */
 void check_structural(struct checker* ck);
 
-/* One diagnostic line: E<code> <definition>:<statement> <kind> <details>. */
+/* One diagnostic line on the unit's err: E<code> <definition>:<statement>
+ * <kind> <details>. */
 void check_error(struct checker* ck, int code, const char* kind, const char* fmt, ...);
 
 /* The text of a token, for messages: at most 32 characters. */

@@ -1,0 +1,324 @@
+// tools/garden/source.swift: garden src and garden_src, the source graph of
+// an instance from the Mac (docs/source.md 6 and 7). An operation's words
+// are lang graph <store>'s (lang/cmdgraph.c), made a request that
+// port.swift's sourceRequest sends and the gateway forwards to the source
+// cell. The mirror's two, import and export of a directory, are loops over
+// the operations, the directory read and written here by the rules that
+// lang/dir.c and lang/mirror.c follow for lang graph, so that a tree
+// imports and exports alike through either.
+import Foundation
+
+// Each operation and its words after it, in lang graph's order: the usage,
+// garden_src's enum and what sourcePlan takes.
+let sourceForms: [(op: String, words: String)] = [
+    ("open", "<ref> <session>"), ("sessions", ""), ("abort", "<session>"),
+    ("put", "<session> <namespace> [after <name>]"), ("replace", "<session> <namespace>"),
+    ("delete", "<session> <name>"), ("move", "<session> <name> <name>"), ("place", "<session> <name> [after <name>]"),
+    ("commit", "<session> <message> [<author>]"), ("merge", "<ref> <where> [<session>]"), ("conflicts", "<session>"),
+    ("show", "<where> <name>"), ("list", "<where> [<namespace>]"), ("find", "<where> <name>"), ("check", "<where>"),
+    ("hash", "<where> <name>"), ("log", "<where>"), ("diff", "<where> <where>"),
+    ("import", "<directory>"), ("export", "[<where>] <directory>"),
+]
+
+func sourceForm(_ op: String) -> String {
+    let words = sourceForms.first(where: { $0.op == op })?.words ?? ""
+    return "garden src \(op)" + (words.isEmpty ? "" : " " + words) + (op == "put" || op == "replace" ? " < text" : "")
+}
+
+let sourceUsage = "usage: garden src [-n <name>] <operation> [words], one of:\n"
+    + sourceForms.map { "  " + sourceForm($0.op) }.joined(separator: "\n")
+
+enum SourcePlan {
+    case request(SourceRequest)
+    case mirrorImport(dir: String, base: [UInt8]?, text: [UInt8], files: Int)
+    case mirrorExport(at: String, dir: String)
+}
+
+// The operation's words made a plan, before the instance is asked: nil for
+// words that are not the operation's (lang/cmdgraph.c, operation), which
+// the caller refuses with its form. text is asked for a put's or a
+// replace's definitions once the words are right. An import's directory is
+// read here, so that what it refuses it refuses without the instance.
+func sourcePlan(_ op: String, _ w: [String], text: () -> [UInt8]) throws -> SourcePlan? {
+    let after = w.count == 4 && w[2] == "after"
+    switch op {
+    case "open" where w.count == 2: return .request(SourceRequest(kind: SOURCE_OPEN, session: w[1], at: w[0]))
+    case "sessions" where w.isEmpty: return .request(SourceRequest(kind: SOURCE_SESSIONS))
+    case "abort" where w.count == 1: return .request(SourceRequest(kind: SOURCE_ABORT, session: w[0]))
+    case "put" where w.count == 2 || after:
+        return .request(SourceRequest(kind: SOURCE_PUT, flags: after ? SOURCE_AFTER : 0, session: w[0], name: w[1],
+                                      other: after ? w[3] : "", text: text()))
+    case "replace" where w.count == 2: return .request(SourceRequest(kind: SOURCE_REPLACE, session: w[0], name: w[1], text: text()))
+    case "delete" where w.count == 2: return .request(SourceRequest(kind: SOURCE_DELETE, session: w[0], name: w[1]))
+    case "move" where w.count == 3: return .request(SourceRequest(kind: SOURCE_MOVE, session: w[0], name: w[1], other: w[2]))
+    case "place" where w.count == 2 || after:
+        return .request(SourceRequest(kind: SOURCE_PLACE, flags: after ? SOURCE_AFTER : 0, session: w[0], name: w[1], other: after ? w[3] : ""))
+    case "commit" where w.count == 2 || w.count == 3:
+        return .request(SourceRequest(kind: SOURCE_COMMIT, session: w[0], other: w.count == 3 ? w[2] : "", text: Array(w[1].utf8)))
+    case "merge" where w.count == 2 || w.count == 3:
+        return .request(SourceRequest(kind: SOURCE_MERGE, flags: w.count == 3 ? SOURCE_SESSION : 0, session: w.count == 3 ? w[2] : "",
+                                      at: w[0], other: w[1]))
+    case "conflicts" where w.count == 1: return .request(SourceRequest(kind: SOURCE_CONFLICTS, session: w[0]))
+    case "show" where w.count == 2: return .request(SourceRequest(kind: SOURCE_SHOW, at: w[0], name: w[1]))
+    case "list" where w.count == 1 || w.count == 2: return .request(SourceRequest(kind: SOURCE_LIST, at: w[0], name: w.count == 2 ? w[1] : ""))
+    case "find" where w.count == 2: return .request(SourceRequest(kind: SOURCE_FIND, at: w[0], name: w[1]))
+    case "check" where w.count == 1: return .request(SourceRequest(kind: SOURCE_CHECK, at: w[0]))
+    case "hash" where w.count == 2: return .request(SourceRequest(kind: SOURCE_HASH, at: w[0], name: w[1]))
+    case "log" where w.count == 1: return .request(SourceRequest(kind: SOURCE_LOG, at: w[0]))
+    case "diff" where w.count == 2: return .request(SourceRequest(kind: SOURCE_DIFF, at: w[0], other: w[1]))
+    case "import" where w.count == 1:
+        let base = try mirrorBase(w[0])
+        let files = try mirrorFiles(w[0])
+        return .mirrorImport(dir: w[0], base: base, text: files.text, files: files.count)
+    case "export" where w.count == 1 || w.count == 2: return .mirrorExport(at: w.count == 2 ? w[0] : "main", dir: w[w.count - 1])
+    default: return nil
+    }
+}
+
+// The plan carried out: the operation, or the mirror's loop: the status of
+// the last operation run, the first that did not end in 0 or the import's
+// own. out and err are given the operations' bytes as they come, and out
+// the loop's own lines, each "garden: " and a line feed.
+func sourceRun(_ c: Connection, _ plan: SourcePlan, out: ([UInt8]) -> Void, err: ([UInt8]) -> Void) throws -> Int64 {
+    switch plan {
+    case .request(let q): return try sourceRequest(c, q, out: out, err: err)
+    case .mirrorImport(let dir, let base, let text, let files):
+        return try mirrorImport(c, dir: dir, base: base, text: text, files: files, out: out, err: err)
+    case .mirrorExport(let at, let dir): return try mirrorExport(c, at: at, dir: dir, out: out, err: err)
+    }
+}
+
+// ---- The mirror (docs/source.md 7) -----------------------------------------------
+
+// What lang/graph.c's commit says when it refuses a session whose root is
+// its base's: there was nothing to commit.
+let nothingToCommit = "nothing to commit: the session's root is its base's"
+
+// garden src import <directory>: the session mirror opened on main unless
+// one is open, the directory's files imported into it, on .base's commit
+// when .base names one, the session committed, and its ref exported back
+// into the directory, so that the directory is the ref's head and .base
+// names it. The ref is the open session's own, main unless mirror was
+// opened on another. A commit with nothing to commit leaves the directory
+// as it is, and so does a merge session made by a commit whose ref moved
+// on (status 3), which a person resolves with conflicts and the writes.
+func mirrorImport(_ c: Connection, dir: String, base: [UInt8]?, text: [UInt8], files: Int,
+                  out: ([UInt8]) -> Void, err: ([UInt8]) -> Void) throws -> Int64 {
+    func note(_ s: String) { out(Array(("garden: " + s + "\n").utf8)) }
+    // the sessions, a line each: "<name> <ref> <base>[ <other>]" (lang/graph.c, session_print)
+    var listing: [UInt8] = []
+    var status = try sourceRequest(c, SourceRequest(kind: SOURCE_SESSIONS), out: { listing += $0 }, err: err)
+    if status != 0 { return status }
+    var ref = "main"
+    let open = String(decoding: listing, as: UTF8.self).split(separator: "\n")
+        .map { $0.split(separator: " ").map(String.init) }.first(where: { $0.first == "mirror" })
+    if let words = open, words.count >= 2 {
+        ref = words[1]
+    } else {
+        status = try sourceRequest(c, SourceRequest(kind: SOURCE_OPEN, session: "mirror", at: "main"), out: out, err: err)
+        if status != 0 { return status }
+    }
+    // a .base of zeros is an export of a session on nothing (lang/mirror.c, mirror_import)
+    let on = base.flatMap { b in b.contains { $0 != 0 } ? b : nil }
+    var root: [UInt8] = []
+    status = try sourceRequest(c, SourceRequest(kind: SOURCE_IMPORT, flags: on != nil ? SOURCE_BASE : 0, base: on ?? [], session: "mirror", text: text),
+                               out: { root += $0; out($0) }, err: err)
+    if status != 0 { return status }
+    var said: [UInt8] = []
+    status = try sourceRequest(c, SourceRequest(kind: SOURCE_COMMIT, session: "mirror", text: Array("the import of \(dir)".utf8)),
+                               out: out, err: { said += $0; err($0) })
+    switch status {
+    case 0:
+        return try mirrorExport(c, at: ref, dir: dir, out: out, err: err)
+    case 2 where String(decoding: said, as: UTF8.self).contains(nothingToCommit):
+        let hash = String(decoding: root, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        note("nothing changed: the \(files) files of \(dir) are the root \(hash), the session mirror's base's; \(dir) is left as it is")
+        return 0
+    case 3:
+        note("the merge session mirror holds conflicts (garden src conflicts mirror); \(dir) is left as it is")
+        return 3
+    default:
+        return status
+    }
+}
+
+// garden src export [<where>] <directory>: the tree at where, a session, a
+// ref or a commit, written to the directory once the DONE says 0, as
+// lang/mirror.c writes it: the directory made, every file whose bytes are
+// not there already written, so that one that did not change keeps its
+// time, with the directories above it; then every ".g" file under the
+// directory the export did not write removed, and every directory left
+// empty, names that begin with "." left alone; then <directory>/.base, the
+// commit, 64 hexadecimal digits and a line feed, zeros for a session on
+// nothing. An export that fails writes nothing.
+func mirrorExport(_ c: Connection, at: String, dir: String, out: ([UInt8]) -> Void, err: ([UInt8]) -> Void) throws -> Int64 {
+    var files: [(path: String, bytes: [UInt8])] = []
+    var seen = Set<String>()
+    var again: String? = nil
+    var commit: [UInt8]? = nil
+    let status = try sourceRequest(c, SourceRequest(kind: SOURCE_EXPORT, at: at), out: out, err: err,
+                                   file: { path, bytes in
+                                       if files.last?.path == path { // the next piece of a long file
+                                           files[files.count - 1].bytes += bytes
+                                           return
+                                       }
+                                       if !seen.insert(path).inserted { again = again ?? path }
+                                       files.append((path, Array(bytes)))
+                                   },
+                                   base: { commit = $0 })
+    if status != 0 { return status }
+    if let path = again { throw Failure("the export of \(at) sent \(path) twice, apart") }
+    guard let b = commit else { throw Failure("the export of \(at) ended without its BASE") }
+    let r = try mirrorWrite(dir, files, b)
+    let hash = hashHex(b[0..<32])
+    out(Array(("garden: \(dir) is the tree of \(at), " + (b.contains { $0 != 0 } ? "the commit \(hash)" : "a session on nothing")
+        + ": \(files.count) files, \(r.written) written, \(r.removed) removed\n").utf8))
+    return 0
+}
+
+// The files and .base into the directory, as mirrorExport says: how many
+// files were written and how many removed.
+func mirrorWrite(_ dir: String, _ files: [(path: String, bytes: [UInt8])], _ base: [UInt8]) throws -> (written: Int, removed: Int) {
+    func same(_ path: String, _ bytes: [UInt8]) -> Bool {
+        guard let data = FileManager.default.contents(atPath: path) else { return false }
+        return data.count == bytes.count && [UInt8](data) == bytes
+    }
+    func write(_ path: String, _ bytes: [UInt8]) throws {
+        let fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0o666)
+        if fd < 0 { throw Failure("cannot write \(path)") }
+        let ok = writeAll(fd, bytes, bytes.count)
+        if close(fd) != 0 || !ok { throw Failure("cannot write \(path)") }
+    }
+    if mkdir(dir, 0o777) != 0 && errno != EEXIST { throw Failure("cannot make the directory \(dir)") }
+    var kept = Set<String>()
+    var written = 0
+    for f in files {
+        let full = dir + "/" + f.path
+        kept.insert(full)
+        if same(full, f.bytes) { continue }
+        // the directories above it, each path up to a "/" after the first byte (lang/mirror.c, parents)
+        let bytes = Array(full.utf8)
+        for (k, b) in bytes.enumerated() where k > 0 && b == 47 {
+            if mkdir(String(decoding: bytes[0..<k], as: UTF8.self), 0o777) != 0 && errno != EEXIST {
+                throw Failure("cannot make the directory of \(full)")
+            }
+        }
+        try write(full, f.bytes)
+        written += 1
+    }
+    // the sweep (lang/mirror.c, sweep): every directory under dir, breadth
+    // first, links not followed; a ".g" file not written removed
+    var dirs = [dir]
+    var removed = 0
+    var i = 0
+    while i < dirs.count {
+        let d = dirs[i]
+        i += 1
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: d) else { throw Failure("cannot open the directory \(d)") }
+        for name in names where !name.hasPrefix(".") {
+            let path = d + "/" + name
+            var sb = stat()
+            if lstat(path, &sb) != 0 { continue }
+            if sb.st_mode & S_IFMT == S_IFDIR {
+                dirs.append(path)
+            } else if sb.st_mode & S_IFMT == S_IFREG && name.utf8.count > 2 && name.utf8.suffix(2).elementsEqual(".g".utf8) && !kept.contains(path) {
+                if unlink(path) != 0 { throw Failure("cannot remove \(path)") }
+                removed += 1
+            }
+        }
+    }
+    // a directory that is empty now, the deepest first: rmdir refuses one that is not
+    for d in dirs.dropFirst().reversed() { rmdir(d) }
+    let line = Array(hashHex(base[0..<32]).utf8) + [10]
+    if !same(dir + "/.base", line) { try write(dir + "/.base", line) }
+    return (written, removed)
+}
+
+// <directory>/.base, as lang/mirror.c's read_base reads it: nil when there
+// is none, else the commit, which is 64 lowercase hexadecimal digits and a
+// line feed or is refused.
+func mirrorBase(_ dir: String) throws -> [UInt8]? {
+    let path = dir + "/.base"
+    guard let data = FileManager.default.contents(atPath: path) else { return nil }
+    let b = [UInt8](data)
+    func digit(_ c: UInt8) -> UInt8? { c >= 48 && c <= 57 ? c - 48 : c >= 97 && c <= 102 ? c - 87 : nil } // 0-9, a-f
+    var out: [UInt8] = []
+    if b.count == 65 && b[64] == 10 {
+        for i in stride(from: 0, to: 64, by: 2) {
+            guard let hi = digit(b[i]), let lo = digit(b[i + 1]) else { break }
+            out.append(hi << 4 | lo)
+        }
+    }
+    if out.count != 32 { throw Failure("\(path) is not a commit's 64 digits and a line feed") }
+    return out
+}
+
+// The directory's files as lang/dir.c reads a tree (tree_load and
+// tree_entry): breadth first, a directory's entries in the order of their
+// bytes; a name that begins with "." skipped, file or directory; links
+// followed; more than 4,096 entries in one directory refused; a directory
+// a namespace, which lang/tree.c's tree_ns holds to a lower word of at
+// most 64 bytes, at most 8 deep and, in the root, not prelude, refused
+// when it is not, files or no files; a name that does not end in ".g"
+// skipped, and one that does refused when it is a link to nothing or not
+// a regular file. The source cell holds each file's namespace to the same
+// as it reads the text. The text (cell/source.h): each file a struct
+// source_file, its path relative to the directory with "/", its bytes and
+// zeros to 8, the paths in the order of their bytes; refused past
+// SOURCE_TEXT_MAX, with its size.
+func mirrorFiles(_ dir: String) throws -> (text: [UInt8], count: Int) {
+    func lowerWord(_ s: String) -> Bool {
+        let b = Array(s.utf8)
+        return !b.isEmpty && b.count <= 64 && b[0] >= 97 && b[0] <= 122 && b.allSatisfy { ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) }
+    }
+    var found: [(path: String, size: Int)] = []
+    var queue: [(rel: String, depth: Int)] = [("", 0)] // depth: of the namespace the directory is, the root's 0
+    var i = 0
+    while i < queue.count { // bounded: every directory is at most 8 deep
+        let (rel, depth) = queue[i]
+        i += 1
+        let full = rel.isEmpty ? dir : dir + "/" + rel
+        guard let all = try? FileManager.default.contentsOfDirectory(atPath: full) else { throw Failure("cannot open the directory \(full)") }
+        let names = all.filter { !$0.hasPrefix(".") }.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+        if names.count > 4096 { throw Failure("\(full): more than 4096 entries") }
+        for name in names {
+            let path = full + "/" + name
+            let relPath = rel.isEmpty ? name : rel + "/" + name
+            let named = name.utf8.count >= 3 && name.utf8.suffix(2).elementsEqual(".g".utf8)
+            var sb = stat()
+            if stat(path, &sb) != 0 {
+                if !named { continue } // a link to nothing that is no namespace's
+                throw Failure("cannot stat \(path)")
+            }
+            if sb.st_mode & S_IFMT == S_IFDIR {
+                if !lowerWord(name) { throw Failure("\(path): a namespace is a lower word of at most 64 bytes") }
+                if depth == 0 && name == "prelude" {
+                    throw Failure("\(path): prelude.g is the root namespace's file, so no namespace of the root is named prelude")
+                }
+                if depth == 8 { throw Failure("\(path): namespaces nest deeper than 8") }
+                queue.append((relPath, depth + 1))
+                continue
+            }
+            if !named { continue }
+            if sb.st_mode & S_IFMT != S_IFREG { throw Failure("\(path): not a file") } // a pipe could wait for ever
+            if relPath.utf8.count > SOURCE_PATH_MAX { throw Failure("\(path): a path under \(dir) longer than \(SOURCE_PATH_MAX) bytes") }
+            found.append((relPath, Int(sb.st_size)))
+        }
+    }
+    found.sort { $0.path.utf8.lexicographicallyPrecedes($1.path.utf8) }
+    func entry(_ pathLen: Int, _ len: Int) -> Int { 8 + (pathLen + len + 7) / 8 * 8 }
+    let size = found.reduce(0) { $0 + entry($1.path.utf8.count, $1.size) }
+    func tooLarge(_ n: Int) -> Failure {
+        Failure("the import of \(dir) is \(n) bytes of files, more than \(SOURCE_TEXT_MAX), what a record holds after the request")
+    }
+    if size > SOURCE_TEXT_MAX { throw tooLarge(size) }
+    var text: [UInt8] = []
+    for f in found {
+        guard let data = FileManager.default.contents(atPath: dir + "/" + f.path) else { throw Failure("cannot read \(dir)/\(f.path)") }
+        let p = Array(f.path.utf8)
+        text += le32(UInt32(p.count)) + le32(UInt32(data.count)) + p + [UInt8](data)
+        text += [UInt8](repeating: 0, count: (8 - (p.count + data.count) % 8) % 8)
+        if text.count > SOURCE_TEXT_MAX { throw tooLarge(text.count) } // a file that grew since its stat
+    }
+    return (text, found.count)
+}

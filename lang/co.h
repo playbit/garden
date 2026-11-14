@@ -57,6 +57,6 @@ struct co {
  * block on out in the stack report's style, "suspends fn fetch", with a
  * root's need after it, "suspends fn fetch need 2", and one per root that
  * never suspends, "go fn square need 0". Returns the error count. */
-uint32_t coroutines(struct co* co, struct checker* ck, struct stacks* st, FILE* out);
+uint32_t coroutines(struct co* co, struct checker* ck, struct stacks* st, struct out* out);
 
 #endif

@@ -242,13 +242,28 @@ let tools: [Tool] = [
          properties: ["cell": prop("integer", "the cell's index")], required: ["cell"], readOnly: false),
     Tool(name: "garden_stage",
          description: "Stage a root in the instance's boot space, its trial slot: the sv it requires, the init that wires it, and "
-             + "the compositor, the gateway (required) and the replicator it starts, each a hash in the image cache or an image "
-             + "path, pushed first. The result is the root's hash; the staged root runs only once garden_try or "
+             + "the compositor, the gateway (required), the replicator and the source cell it starts, each a hash in the image "
+             + "cache or an image path, pushed first. The result is the root's hash; the staged root runs only once garden_try or "
              + "garden_activate boots it.",
          properties: ["sv": prop("string", "the sv: _build/sv, or a hash"), "init": prop("string", "init: _build/apps/init.bin, or a hash"),
                       "compositor": prop("string", "the compositor's image or hash"), "gateway": prop("string", "the gateway's image or hash"),
-                      "replicator": prop("string", "the replicator's image or hash")],
+                      "replicator": prop("string", "the replicator's image or hash"),
+                      "source": prop("string", "the source cell's image or hash")],
          required: ["sv", "init", "gateway"], readOnly: false),
+    Tool(name: "garden_src",
+         description: "An operation on the instance's source graph, which its source cell holds (docs/source.md 6): lang graph's, "
+             + "with the instance's graph in place of a store file. args are the words after the operation, as garden src "
+             + "takes them: " + sourceForms.map { ($0.op + " " + $0.words).trimmingCharacters(in: .whitespaces) }.joined(separator: "; ")
+             + ". A where is a session, a ref or a commit's 64 digits. text is the definitions a put or a replace brings. "
+             + "import and export are the mirror (docs/source.md 7): import commits a directory's .g files to main through the "
+             + "session mirror and exports main back into it; export writes the tree at where, main by default, into a "
+             + "directory, with its commit in .base. The result is the output, then the diagnostics, then the status: 0, 1 "
+             + "when the language reports what is wrong, 2 for a refusal, which is an error result, and 3 for a merge "
+             + "session made, whose conflicts wait to be resolved.",
+         properties: ["operation": ["type": "string", "enum": sourceForms.map { $0.op }, "description": "the operation"],
+                      "args": strings("the operation's words after it; a directory relative to the repository"),
+                      "text": prop("string", "a put's or a replace's definitions, as a file of the namespace holds them")],
+         required: ["operation"], readOnly: false),
     Tool(name: "garden_roots",
          description: "The instance's boot space: the roots in current, good and trial, each with its sv, init, line and attempts, and "
              + "which one the instance was booted from (none: a test run, booted from images).",
@@ -374,6 +389,7 @@ struct ToolResult {
     var lines: [String]
     var structured: [String: Any]? = nil
     var png: [UInt8]? = nil // a picture, after the text
+    var isError = false // a result that is an error with its output, garden_src's status 2
 }
 
 // ---- The one-app build -------------------------------------------------------
@@ -703,9 +719,32 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
             throw RPCError(-32602, "sv, init and gateway")
         }
         var roles: [(key: String, image: String)] = []
-        for k in ["compositor", "gateway", "replicator"] { if let x = try a.string(k) { roles.append((key: k, image: x)) } }
+        for k in ["compositor", "gateway", "replicator", "source"] { if let x = try a.string(k) { roles.append((key: k, image: x)) } }
         let r = try stage(try connection(try a.instance), sv: sv, initImage: initImage, roles: roles)
         return ToolResult(lines: r.trial.lines + ["staged the root \(r.trial.root) in \(r.us) us"], structured: ["root": r.trial.root])
+    case "garden_src":
+        // garden src's words, its output and its diagnostics, which come back
+        // whole; the status, an error for 2 or a refusal below 0.
+        guard let op = try a.string("operation"), sourceForms.contains(where: { $0.op == op }) else {
+            throw RPCError(-32602, "operation: one of " + sourceForms.map { $0.op }.joined(separator: ", "))
+        }
+        let text = try a.string("text")
+        if text != nil && op != "put" && op != "replace" { throw RPCError(-32602, "text is a put's or a replace's") }
+        guard let plan = try sourcePlan(op, try a.strings("args") ?? [], text: { Array((text ?? "").utf8) }) else {
+            throw RPCError(-32602, "args: \(op)'s words, " + (sourceForms.first { $0.op == op }?.words ?? "none"))
+        }
+        let c = try connection(try a.instance)
+        var out: [UInt8] = []
+        var err: [UInt8] = []
+        let status = try sourceRun(c, plan, out: { out += $0 }, err: { err += $0 })
+        var lines: [String] = []
+        for b in [out, err] where !b.isEmpty {
+            var s = String(decoding: b, as: UTF8.self)
+            while s.hasSuffix("\n") { s.removeLast() }
+            lines.append(s)
+        }
+        lines.append(status < 0 ? "status \(status): " + sourceRefusal(c, status) : "status \(status)")
+        return ToolResult(lines: lines, structured: ["status": Int(status)], isError: status == 2 || status < 0)
     case "garden_roots":
         let list = try roots(try connection(try a.instance))
         return ToolResult(lines: list.flatMap { $0.lines } + (list.contains { $0.booted } ? [] : ["booted from images: a test run"]),
@@ -811,7 +850,7 @@ func callTool(_ params: [String: Any]) throws -> [String: Any] {
         let r = try runTool(name, arguments)
         var content: [[String: Any]] = [["type": "text", "text": r.lines.joined(separator: "\n")]]
         if let p = r.png { content.append(["type": "image", "data": Data(p).base64EncodedString(), "mimeType": "image/png"]) }
-        var out: [String: Any] = ["content": content, "isError": false]
+        var out: [String: Any] = ["content": content, "isError": r.isError]
         if let s = r.structured { out["structuredContent"] = s }
         return out
     } catch let e as Failure {

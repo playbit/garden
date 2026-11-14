@@ -78,16 +78,21 @@ int tok_u64(const struct checker* ck, uint32_t tok, uint64_t* v) {
 }
 
 void check_error(struct checker* ck, int code, const char* kind, const char* fmt, ...) {
+    struct out* err = ck->u->err;
+    char        name[DEF_STR_MAX];
     ck->errors++;
-    char name[DEF_STR_MAX];
-    fprintf(stderr, "E%03d ", code);
-    fputs(ck->def != 0 ? def_str(ck, ck->def, name) : "?", stderr);
-    fprintf(stderr, ":%u %s ", ck->stmt, kind);
+    out_printf(
+        err,
+        "E%03d %s:%u %s ",
+        code,
+        ck->def != 0 ? def_str(ck, ck->def, name) : "?",
+        ck->stmt,
+        kind);
     va_list ap;
     va_start(ap, fmt);
-    vfprintf(stderr, fmt, ap);
+    out_vprintf(err, fmt, ap);
     va_end(ap);
-    fputc('\n', stderr);
+    out_char(err, '\n');
 }
 
 /* ---- definitions ------------------------------------------------------ */

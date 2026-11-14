@@ -8,8 +8,9 @@
  *
  * Decisions: a namespace's name is a lower word, as a function's is, and
  * no namespace of the root is named prelude, since prelude.g there is the
- * root's own file. A problem with the tree is a message on stderr, never a
- * diagnostic of the language, since no definition is at fault. */
+ * root's own file. A problem with the tree is a message on the unit's
+ * err, never a diagnostic of the language, since no definition is at
+ * fault. */
 #include <stdio.h>
 #include <string.h>
 #include "lang/ast.h"
@@ -41,7 +42,7 @@ static int is_lower_word(const char* s, uint32_t len) {
  * the paths are full, said. */
 static uint32_t path_keep(struct unit* u, const char* s, uint32_t len) {
     if (u->paths_len + len + 1 > PATHS_MAX) {
-        fprintf(stderr, "lang: the tree's paths are longer than %u bytes\n", PATHS_MAX);
+        out_printf(u->err, "lang: the tree's paths are longer than %u bytes\n", PATHS_MAX);
         return UINT32_MAX;
     }
     uint32_t off = u->paths_len;
@@ -98,8 +99,8 @@ void tree_begin(struct unit* u) {
 
 uint32_t tree_ns(struct unit* u, uint32_t ns, const char* s, uint32_t len, const char* path) {
     if (!is_lower_word(s, len) || len > NAME_MAX_BYTES) {
-        fprintf(
-            stderr,
+        out_printf(
+            u->err,
             "lang: %s: a namespace is a lower word of at most %u bytes\n",
             path,
             NAME_MAX_BYTES);
@@ -110,19 +111,19 @@ uint32_t tree_ns(struct unit* u, uint32_t ns, const char* s, uint32_t len, const
         return child;
     }
     if (ns == NS_ROOT && len == 7 && memcmp(s, "prelude", 7) == 0) {
-        fprintf(
-            stderr,
+        out_printf(
+            u->err,
             "lang: %s: prelude.g is the root namespace's file, so no namespace of the root "
             "is named prelude\n",
             path);
         return 0;
     }
     if (u->nss[ns].depth == NS_DEPTH_MAX) {
-        fprintf(stderr, "lang: %s: namespaces nest deeper than %u\n", path, NS_DEPTH_MAX);
+        out_printf(u->err, "lang: %s: namespaces nest deeper than %u\n", path, NS_DEPTH_MAX);
         return 0;
     }
     if (u->ns_count == NS_MAX) {
-        fprintf(stderr, "lang: more than %u namespaces\n", NS_MAX);
+        out_printf(u->err, "lang: more than %u namespaces\n", NS_MAX);
         return 0;
     }
     child = u->ns_count;
@@ -139,7 +140,7 @@ uint32_t tree_ns(struct unit* u, uint32_t ns, const char* s, uint32_t len, const
 
 char* tree_room(struct unit* u, uint32_t* room) {
     if (u->file_count == FILES_MAX) {
-        fprintf(stderr, "lang: more than %u files\n", FILES_MAX);
+        out_printf(u->err, "lang: more than %u files\n", FILES_MAX);
         return NULL;
     }
     *room = SRC_MAX - u->src_len;
@@ -148,7 +149,7 @@ char* tree_room(struct unit* u, uint32_t* room) {
 
 struct file* tree_file(struct unit* u, uint32_t ns, const char* path, uint32_t len) {
     if (u->file_count == FILES_MAX || len > SRC_MAX - u->src_len) {
-        fprintf(stderr, "lang: internal: %s: a file with no room asked for it\n", path);
+        out_printf(u->err, "lang: internal: %s: a file with no room asked for it\n", path);
         return NULL;
     }
     struct file* file = &u->files[u->file_count];
@@ -168,7 +169,7 @@ struct file* tree_file(struct unit* u, uint32_t ns, const char* path, uint32_t l
         u->toks + u->tok_count,
         LEX_TOKENS_MAX - u->tok_count);
     if (count == 0) {
-        fprintf(stderr, "lang: %s: the source has more than %u tokens\n", path, LEX_TOKENS_MAX);
+        out_printf(u->err, "lang: %s: the source has more than %u tokens\n", path, LEX_TOKENS_MAX);
         return NULL;
     }
     u->src_len += file->src_len;

@@ -27,7 +27,7 @@ fi
 # background=1, vzrun's: the window shown behind the application that has
 # the keyboard (docs/vzrun.md 3). Everything else
 # is an image to run as a cell. A line with a role word (compositor=,
-# gateway=, peer=, replicator=, gpu=) gets init last, _build/apps/init.bin, and
+# gateway=, peer=, replicator=, gpu=, source=) gets init last, _build/apps/init.bin, and
 # first=<its index>: init holds every root capability and wires the roles
 # (docs/source.md 8), and every index typed is the cell's.
 options=""
@@ -40,7 +40,7 @@ for arg; do
   case "$arg" in
   display=*) display="$arg" ;;
   agent=1) vzrun_opts="$vzrun_opts agent=$PWD/_build/garden.sock" ;;
-  compositor=* | gateway=*)
+  compositor=* | gateway=* | source=*)
     roles=1
     options="$options $arg" ;;
   peer=* | replicator=*)

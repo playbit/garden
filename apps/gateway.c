@@ -5,11 +5,14 @@
  * is answered with a PONG, INPUT records go to the Input, the image
  * cache's records (PUSH, START by hash, PIN, UNPIN, IMAGES, COLLECT), the
  * boot space's (STAGE, ACTIVATE, GOOD, ROOTS) and a STOP are asked of
- * init, a HALT asks init to end the run (cell/init.h),
+ * init, a HALT asks init to end the run (cell/init.h), a SOURCE is an
+ * operation on the source graph, asked of the source cell (cell/source.h),
  * anything else is an ERROR; a cell's end comes back unasked as EXITED. A
- * PUSH's image goes to init in the gateway's transfer object, and an
- * IMAGES or ROOTS listing comes back in init's, each made once and mapped once per
- * side for the run (cell/init.h). The gateway takes the port's
+ * PUSH's image goes to init in the gateway's transfer object, and so does a
+ * SOURCE's text to the source cell; an IMAGES or ROOTS listing comes back
+ * in init's object, and a SOURCE's answers in the source cell's, each made
+ * once and mapped once per side for the run (cell/init.h, cell/source.h).
+ * The gateway takes the port's
  * messages by pull (docs/mailbox.md 4), one credit at a time and only
  * from its main loop, so that while a request waits for init's reply the
  * port's bytes wait in the port's queue, under sv's pause, as they did
@@ -23,6 +26,7 @@
 #include "cell/cell.h"
 #include "cell/init.h"
 #include "cell/scene.h"
+#include "cell/source.h"
 
 #define SAY(s) cell_write(s, sizeof s - 1)
 
@@ -49,10 +53,17 @@ static uint8_t shot[sizeof(struct sys_inspect_display) + AGENT_SHOT_MAX]
 static struct agent_rect shot_rect; /* h is the rows taken: 0 for none */
 static uint8_t           buf[sizeof(struct agent_header) + AGENT_RECORD_MAX];
 static uint8_t           message[SYS_MSG_MAX]; /* the port's message being fed */
-static uint8_t*          transfer;     /* the gateway's object for PUSH, WRITE, made at the first */
-static int64_t           transfer_mem; /* its handle */
-static int               transfer_sent; /* its READ clone went with a PUSH */
-static const uint8_t*    listing;       /* init's object for IMAGES, READ, from the first reply */
+static uint8_t*          transfer;    /* the gateway's object for a PUSH's image and a SOURCE's */
+                                      /* text, WRITE, made at the first */
+static int64_t        transfer_mem;   /* its handle */
+static int            transfer_sent;  /* its READ clone went with a PUSH */
+static const uint8_t* listing;        /* init's object for IMAGES, READ, from the first reply */
+static int64_t        source;         /* the Channel to the source cell, from SOURCE; 0 for none */
+static uint32_t       source_index;   /* the source cell's, from SOURCE */
+static int            source_ended;   /* its EXITED came: the Channel is dropped */
+static int source_transfer;           /* the transfer object's READ clone went to the source cell */
+static const uint8_t* source_answers; /* the source cell's reply object, READ, from its first */
+                                      /* answer */
 _Static_assert(AGENT_RECORD_MAX <= INIT_TRANSFER_SIZE, "a PUSH's image fits the transfer object");
 /* The port's messages sv delivered between AGENT's arrival and the pull
  * that counts the gateway there, while it stood (docs/mailbox.md 4): all
@@ -387,17 +398,32 @@ static void shot_rows(struct agent_rows r) {
     done(AGENT_ROWS, r.rows);
 }
 
+/* The transfer object, made and mapped at its first use: 0, or the error
+ * of a make or a map that failed, after which it is made again at the
+ * next use. */
+static int64_t transfer_make(void) {
+    if (transfer != NULL) {
+        return 0;
+    }
+    int64_t m = cell_mem_create(INIT_TRANSFER_SIZE);
+    transfer = m < 0 ? NULL : cell_mem_map(m, NULL);
+    if (transfer == NULL) {
+        if (m >= 0 && cell_cap_drop(m) != 0) {
+            fail("CAP_DROP");
+        }
+        return m < 0 ? m : SYS_E_FULL;
+    }
+    transfer_mem = m;
+    return 0;
+}
+
 /* PUSH: the bytes into the transfer object, made at the first with its
  * READ clone for init; an IMAGE with the hash init answers, then DONE. */
 static void push(const uint8_t* payload, uint32_t size) {
-    if (transfer == NULL) {
-        int64_t m = cell_mem_create(INIT_TRANSFER_SIZE);
-        transfer = m < 0 ? NULL : cell_mem_map(m, NULL);
-        if (transfer == NULL) {
-            done(AGENT_PUSH, m < 0 ? m : SYS_E_FULL);
-            return;
-        }
-        transfer_mem = m;
+    int64_t made = transfer_make();
+    if (made < 0) {
+        done(AGENT_PUSH, made);
+        return;
     }
     memcpy(transfer, payload, size);
     int64_t clone = 0;
@@ -423,6 +449,164 @@ static void push(const uint8_t* payload, uint32_t size) {
         send(AGENT_IMAGE, &m, sizeof m);
     }
     done(AGENT_PUSH, result);
+}
+
+/* The records of a source answer, bytes of them from the start of the
+ * source cell's reply object, onto the port: 1, or 0 for bytes that are
+ * not such records, after which nothing more of them goes. Each header is
+ * checked and the copy checked is what goes out, so that what the source
+ * cell writes into its object meanwhile changes no header; a payload is
+ * the cell's bytes, which no one here reads. */
+static int relay(uint32_t bytes) {
+    if (bytes > SOURCE_REPLY_SIZE || (bytes != 0 && source_answers == NULL)) {
+        return 0;
+    }
+    uint32_t at = 0;
+    while (at < bytes) { /* Bound: every turn moves at past a header and its payload */
+        struct agent_header h;
+        if (bytes - at < sizeof h) {
+            return 0;
+        }
+        memcpy(&h, source_answers + at, sizeof h);
+        uint32_t left = bytes - at - (uint32_t)sizeof h;
+        int      ok = h.size <= left
+                   && (h.type == AGENT_SOURCE_OUT || h.type == AGENT_SOURCE_ERR
+                       || (h.type == AGENT_SOURCE_FILE && h.size > sizeof(struct source_file))
+                       || (h.type == AGENT_SOURCE_BASE && h.size == SHA256_SIZE));
+        if (!ok) {
+            return 0;
+        }
+        put(&h, sizeof h);
+        put(source_answers + at + sizeof h, h.size);
+        at += (uint32_t)sizeof h + h.size;
+    }
+    return 1;
+}
+
+/* The source cell's reply object, the first answer's capability: kept when
+ * it maps whole, else dropped, and the answers then refused. */
+static void adopt_answers(int64_t cap) {
+    struct sys_mem_info info;
+    const uint8_t*      p = cell_mem_map(cap, &info);
+    if (p == NULL || info.size < SOURCE_REPLY_SIZE) {
+        SAY("gateway: the source cell's reply object does not map whole, refused\n");
+        if (cell_cap_drop(cap) != 0) {
+            fail("CAP_DROP");
+        }
+        return;
+    }
+    source_answers = p;
+}
+
+/* A send to the source cell that the Channel refused: closed, its cell
+ * gone, which the request is answered with, and the Channel dropped, so
+ * that every SOURCE after it is answered as with no source cell; any other
+ * refusal is a bug of the gateway's. */
+static void source_gone(int64_t r) {
+    if (r != SYS_E_CLOSED) {
+        fail("a send to the source cell");
+    }
+    if (cell_cap_drop(source) != 0) {
+        fail("CAP_DROP");
+    }
+    source = 0;
+    done(AGENT_SOURCE, r);
+}
+
+/* SOURCE: the request to the source cell, its text in the transfer object
+ * with the object's READ clone the first time, then its answers to the
+ * port as they come: a PART's records and a TAKEN back, until the DONE,
+ * whose status ends the request. Every event meanwhile is handled as
+ * ask_init handles it. Answers that are not records are said on the
+ * console and refused, the rest of them dropped, the PARTs still taken, so
+ * that the two stay in step. */
+static void source_ask(const struct source_request* q, const uint8_t* text) {
+    source_ended = 0;
+    if (source == 0 || q->kind == 0 || q->kind > SOURCE_KINDS) {
+        done(AGENT_SOURCE, SYS_E_INVALID); /* no source cell, or no operation's kind */
+        return;
+    }
+    int64_t clone = 0;
+    if (q->text != 0) {
+        int64_t made = transfer_make();
+        if (made < 0) {
+            done(AGENT_SOURCE, made);
+            return;
+        }
+        memcpy(transfer, text, q->text);
+        if (!source_transfer) {
+            clone = cell_cap_clone(transfer_mem, SYS_RIGHT_READ);
+            if (clone < 0) {
+                done(AGENT_SOURCE, clone);
+                return;
+            }
+            source_transfer = 1; /* the source cell keeps it, or refuses every text */
+        }
+    }
+    int64_t sent = cell_msg_send(
+        source, q, sizeof *q, clone != 0 ? &clone : NULL, clone != 0 ? 1 : 0, 0);
+    if (sent < 0) {
+        if (clone != 0 && cell_cap_drop(clone) != 0) { /* a refused send moves no handle */
+            fail("CAP_DROP");
+        }
+        source_gone(sent);
+        return;
+    }
+    int good = 1;
+    for (;;) { /* Bound: the source cell answers every request with a DONE */
+        const struct sys_event* e = cell_event_wait();
+        if (e->kind != SYS_EVENT_MESSAGE) {
+            fail("an event that is not a message");
+        }
+        if (e->endpoint == (uint64_t)boot_cap) {
+            boot_message(e);
+            cell_event_done();
+            if (source_ended) {
+                flush();
+                done(AGENT_SOURCE, SYS_E_CLOSED); /* the source cell ended in the request */
+                return;
+            }
+            continue;
+        }
+        if (e->endpoint != (uint64_t)source) {
+            fail(
+                e->endpoint == (uint64_t)port
+                    ? "a message from the port while the source cell answers: no credit was given "
+                      "for it"
+                    : "a message on an endpoint the gateway does not hold");
+        }
+        struct source_reply a;
+        if (e->size != sizeof a || e->ncaps > 1) {
+            fail("an answer from the source cell that is not cell/source.h's");
+        }
+        memcpy(&a, e->payload, sizeof a);
+        if (e->ncaps == 1 && source_answers == NULL) {
+            adopt_answers((int64_t)e->caps[0]);
+        } else if (e->ncaps == 1 && cell_cap_drop((int64_t)e->caps[0]) != 0) {
+            fail("CAP_DROP");
+        }
+        cell_event_done();
+        if (a.kind != SOURCE_PART && a.kind != SOURCE_DONE) {
+            fail("an answer from the source cell of a kind cell/source.h has not");
+        }
+        if (good && !relay(a.bytes)) {
+            SAY("gateway: the source cell's answer is not records of cell/source.h, refused\n");
+            good = 0;
+        }
+        flush();
+        if (a.kind == SOURCE_DONE) {
+            done(AGENT_SOURCE, good ? a.status : SYS_E_INVALID);
+            return;
+        }
+        struct source_request taken;
+        memset(&taken, 0, sizeof taken);
+        taken.kind = SOURCE_TAKEN;
+        int64_t r = cell_msg_send(source, &taken, sizeof taken, NULL, 0, 0);
+        if (r < 0) {
+            source_gone(r);
+            return;
+        }
+    }
 }
 
 /* IMAGES: init's listing, checked against its object, as records. */
@@ -723,6 +907,21 @@ static void record(const struct agent_header* h, const uint8_t* payload) {
             (void)ask(INIT_HALT, 0);
             fail("init answered a HALT");
         }
+        case AGENT_SOURCE: {
+            struct source_request q;
+            if (h->size < sizeof q) {
+                error(h, AGENT_E_SIZE);
+                return;
+            }
+            memcpy(&q, payload, sizeof q);
+            if (q.text > SOURCE_TEXT_MAX || h->size != sizeof q + q.text) {
+                error(h, AGENT_E_SIZE);
+                return;
+            }
+            records_taken++;
+            source_ask(&q, payload + sizeof q);
+            return;
+        }
         default:
             if (!cache_record(h, payload)) {
                 error(h, AGENT_E_TYPE);
@@ -784,6 +983,10 @@ static void boot_message(const struct sys_event* e) {
         case SYS_BOOT_SYSTEM: system_ = (int64_t)e->caps[0]; break;
         case SYS_BOOT_INPUT:  input = (int64_t)e->caps[0]; break;
         case SYS_BOOT_INIT:   init = (int64_t)e->caps[0]; return;
+        case SYS_BOOT_SOURCE:
+            source = (int64_t)e->caps[0];
+            source_index = m.cell;
+            return;
         case SYS_BOOT_TREE:
             tree = cell_mem_map((int64_t)e->caps[0], NULL);
             if (tree == NULL) {
@@ -799,6 +1002,16 @@ static void boot_message(const struct sys_event* e) {
             memcpy(x.name, m.path, sizeof x.name);
             send(AGENT_EXITED, &x, sizeof x);
             flush();
+            /* The source cell's end: a standing receiver hears no CLOSED
+             * (docs/mailbox.md 2), so this is how a request waiting for
+             * its answers learns that none will come. */
+            if (source != 0 && m.cell == source_index) {
+                if (cell_cap_drop(source) != 0) {
+                    fail("CAP_DROP");
+                }
+                source = 0;
+                source_ended = 1;
+            }
             return;
         }
         default: fail("a boot message the gateway does not expect");

@@ -7,8 +7,8 @@
  * gives lang/graph.c back.
  *
  * Every function's name has the prefix graph_, since lang is one link of
- * every C file under lang/. A function that says what is wrong prints it on
- * stderr and returns 0 (or the status, where it says so), as in
+ * every C file under lang/. A function that says what is wrong says it on
+ * g->err and returns 0 (or the status, where it says so), as in
  * lang/graph.c. */
 #ifndef LANG_GRAPH_IN_H
 #define LANG_GRAPH_IN_H
@@ -66,7 +66,7 @@ int graph_handle_word(const char* s);
 void graph_hex(const uint8_t h[32], char out[65]);
 /* 64 lowercase hexadecimal digits and nothing else: 1 and the hash. */
 int graph_unhex(const char* s, uint8_t h[32]);
-/* The hash on stdout, and as g->last. */
+/* The hash on g->out, and as g->last. */
 void graph_print_hash(struct graph* g, const uint8_t h[32]);
 
 /* ---- objects ------------------------------------------------------------------ */
@@ -127,7 +127,8 @@ struct ns_object {
 
 /* The len bytes at b as a namespace object, every part checked; what names
  * it in a message. 1, or 0 said. */
-int graph_ns_parse(const uint8_t* b, uint32_t len, struct ns_object* o, const char* what);
+int graph_ns_parse(
+    struct graph* g, const uint8_t* b, uint32_t len, struct ns_object* o, const char* what);
 
 struct commit {
     const uint8_t* root;
@@ -180,6 +181,9 @@ struct session {
         other[32]; /* the commit a merge session merges in; zero for a session that is not one */
 };
 
+/* Whether a new session of the name can be opened on the ref (lang/graph.c):
+ * 1, or 0 said. */
+int graph_session_free(struct graph* g, const char* ref, const char* session);
 /* The session of the name: 1, 0 for none, -1 said. */
 int graph_session_get(struct graph* g, const char* name, struct session* s);
 /* graph_session_get, with "no session is named" said for none: 1, or 0. */
@@ -212,15 +216,17 @@ int graph_end(struct graph* g, int status);
 
 /* The len bytes at s into the model's pool: their offset, or UINT32_MAX
  * said. */
-uint32_t graph_pool_add(struct graph_model* m, const void* s, uint32_t len);
+uint32_t graph_pool_add(struct graph* g, struct graph_model* m, const void* s, uint32_t len);
 /* The model emptied: the root alone, holding nothing. */
 void graph_model_clear(struct graph_model* m);
 /* A new namespace of the model under parent, holding nothing: its index,
  * or 0 said. */
-uint32_t graph_model_ns_new(struct graph_model* m, uint32_t parent, const void* name, uint32_t len);
+uint32_t graph_model_ns_new(
+    struct graph* g, struct graph_model* m, uint32_t parent, const void* name, uint32_t len);
 /* A new entry, its name and text copied into the pool: its index, or 0
  * said. It is in no namespace's list yet. */
 uint32_t graph_model_entry_new(
+    struct graph*       g,
     struct graph_model* m,
     uint8_t             kind,
     const void*         name,
@@ -268,6 +274,9 @@ int graph_session_store(struct graph* g, struct session* s);
 int graph_index_put(struct graph* g, const char* ref, const uint8_t commit[32], struct apps* a);
 
 /* ---- the merge: lang/merge.c ------------------------------------------------------- */
+
+/* The bytes of the merge's tables, which lie in the graph's passes. */
+size_t graph_merge_bytes(void);
 
 /* How the commit merged in, o, stands to the ref's head, h. */
 enum merge_relation {

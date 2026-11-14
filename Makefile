@@ -166,6 +166,20 @@ _build/graphtest.ok: _build/graphtest
 	@$<
 	@touch $@
 
+# The decimal numbers' test (lang/test/num_test.c): lang/num.c, which reads
+# a decimal literal and writes a float constant's C by its own code,
+# against the host's strtod, "%.17g" and fmod, under ASan and UBSan.
+_build/numtest: lang/num.c lang/test/num_test.c lang/num.h Makefile
+	@echo "build $@"
+	@$(HOST_CC_CHECK)
+	@mkdir -p $(@D)
+	@$(HOST_CC) $(HOST_FLAGS) $(filter %.c,$^) -o $@
+
+_build/numtest.ok: _build/numtest
+	@echo "test $<"
+	@$<
+	@touch $@
+
 # ---- the key-value store's tests -----------------------------------------
 # lib/ is freestanding and compiles for the host too: the model tests of the
 # store (docs/kv.md 6), the tree over it (docs/kvt.md 6), the sync
@@ -326,12 +340,32 @@ $(G_APPS:%=_build/obj/%.o): _build/obj/%.o: _build/obj/%.c Makefile
 $(APPS:%=_build/elf_app/%.elf): _build/elf_app/%.elf: _build/obj/%.o $(APP_OBJS) cell/cell.ld | $(LIB_TESTS_OK)
 	@echo "link $@"
 	@mkdir -p $(@D)
-	@$(APP_LD) $(APP_OBJS) $< -o $@
+	@$(APP_LD) $(APP_OBJS) $< $(APP_MORE) -o $@
 	@start="$$($(APP_NM) $@ | awk '$$3 == "_start" { print $$1 }')"; \
 	if [ "$$start" != "$(APP_START)" ]; then \
 	  echo "Makefile: $@: _start is at 0x$$start, not 0x$(APP_START)" >&2; \
 	  exit 1; \
 	fi
+
+# ---- the source cell ------------------------------------------------------
+# apps/source (docs/source.md 6) is the one app linked with more than the
+# runtime: lang's library, the compiler and the source graph, built for a
+# cell with an app's flags, and lang/cell/libc.c, the few functions of a C
+# library they call, whose headers stand in for a system's. lang/main.c,
+# lang/cmdgraph.c, lang/dir.c and lang/mirror.c are the Mac's command line
+# and file system, and are not among them. tools/build-app.sh does not
+# build it: make does, as it builds init.
+SOURCE_LANG := $(filter-out lang/main.c lang/cmdgraph.c lang/dir.c lang/mirror.c,$(sort $(wildcard lang/*.c)))
+SOURCE_OBJS := $(SOURCE_LANG:lang/%.c=_build/obj/cell-lang/%.o) _build/obj/cell-lang/libc.o
+SOURCE_INCLUDE := -Ilang/cell/libc
+
+$(SOURCE_LANG:lang/%.c=_build/obj/cell-lang/%.o): _build/obj/cell-lang/%.o: lang/%.c Makefile
+	$(call compile,$(CELL_FLAGS) $(SOURCE_INCLUDE))
+_build/obj/cell-lang/libc.o: lang/cell/libc.c Makefile
+	$(call compile,$(CELL_FLAGS) $(SOURCE_INCLUDE))
+_build/obj/apps/source.o: CELL_FLAGS += $(SOURCE_INCLUDE)
+_build/elf_app/apps/source.elf: $(SOURCE_OBJS)
+_build/elf_app/apps/source.elf: APP_MORE := $(SOURCE_OBJS)
 
 $(APP_BINS): _build/%.bin: _build/elf_app/%.elf
 	@echo "objcopy $@"
@@ -414,9 +448,9 @@ _build/sv: $(SV_OBJS) _build/ostoretest.ok
 	  exit 1; \
 	fi
 
--include $(patsubst %.o,%.d,$(CELL_OBJS) $(SV_OBJS) $(APPS:%=_build/obj/%.o))
+-include $(patsubst %.o,%.d,$(CELL_OBJS) $(SV_OBJS) $(APPS:%=_build/obj/%.o) $(SOURCE_OBJS))
 
-build: _build/lang.ok _build/lang-link.ok $(LIB_TESTS_OK) _build/app.env $(APP_BINS) _build/src.ok _build/graphtest.ok _build/roundtrip.ok _build/sv \
+build: _build/lang.ok _build/lang-link.ok $(LIB_TESTS_OK) _build/app.env $(APP_BINS) _build/src.ok _build/graphtest.ok _build/numtest.ok _build/roundtrip.ok _build/sv \
     _build/ostoretest.ok
 
 # ---- the Garden image: initramfs and the VZ runner (macOS only) ------------
