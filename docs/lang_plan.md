@@ -1,8 +1,7 @@
 # Implementing the Garden app language
 
-Status: A1 to A7, A8a, A8b, B1 and B2 are built, and A8c but for the
-development start; that, A8e to A8g, A9, A10, A11 and A12 to A12c are
-not.
+Status: A1 to A7, A8a to A8c, B1 and B2 are built; A8e to A8g, A9, A10,
+A11 and A12 to A12c are not.
 [docs/lang.md](lang.md) states the language; this file is the order in
 which it gets built and what each step proves. docs/project.md section 7
 makes it the app language: new apps are written in it, and the C apps
@@ -859,8 +858,8 @@ Done.
 The rules are docs/lang.md 3, "A type that changed": a stored type gains
 fields and variants at an end and changes in no other way, and a program
 reads what an earlier form wrote and what a later one wrote. There is no
-`migrate`. Three changes, in this order: entries, objects, the
-development start.
+`migrate`. Done, in three changes: entries, objects, the development
+start.
 
 - **Built (entries):** the schema's bytes (docs/store.md, "A persistent
   root's schema"), written by `lang/shape.c`, its hash SHA-256 of them
@@ -887,6 +886,15 @@ development start.
   `tests.chainwide`, `tests.chain`'s later form, run under one image
   path, shows the rewrite, the links walked back after it, and the
   earlier form's refusal. Measured: docs/measurements/lang-a8c-objects.md.
+- **Built (the development start):** `SYS_CELL_DISCARD` in `CELL_START`
+  and in the boot info's new `flags` word (cell/sys.h), set by `sv` for
+  `discard=<cell>` on its line and for a start that asks, which init
+  passes on from the gateway's `garden load ... discard` and `garden
+  start ... discard`; under it the start's read of an entry or an object
+  of another form it cannot read gives the root its zero value or a new
+  object, with the line of docs/lang.md 3, "A development start".
+  `tests.userbad` and `tests.chain` show it; nothing on the cell-to-`sv`
+  path changed.
 
 - **Builds:** the root's schema in every entry, the entry's next
   version (docs/store.md, "A persistent root's entry"): the names and

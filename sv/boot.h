@@ -24,8 +24,8 @@ uint32_t boot_space_index(void);
  * opens it with READ alone, and no other cell has it. */
 int boot_space_is(const uint64_t id[2]);
 /* Then: a word that means nothing on the line sv got ends sv with a
- * message, never a silent no-op: with no image first=, a role word, fork=
- * and snapshot=; with images system= and slot=. */
+ * message, never a silent no-op: with no image first=, a role word, fork=,
+ * snapshot=, refuse= and discard=; with images system= and slot=. */
 void boot_words_check(int images);
 /* A boot with no image, first of all: this sv's hash, of the file it was
  * executed from, printed as the life's first line (hwcap: AT_HWCAP, for

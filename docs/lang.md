@@ -645,7 +645,12 @@ hashed.
   two types of one structure given to one generic function or two
   functions of one name and one body in two namespaces: the compiler
   still emits a copy for each, where a program that uses one of them
-  twice has one copy. Different hashes promise nothing: a function
+  twice has one copy; and for a program with persistent roots, whose
+  image holds each root's place in the tree, its file's path from the
+  tree's root and its line, and its type's name, which a development
+  start's warning names and no hash covers (section 3, "A type that
+  changed"): a comment that moves a root's line, or a type renamed,
+  changes the image and not the hash. Different hashes promise nothing: a function
   renamed where no check can fail builds the same image under another
   hash. The hash does not cover the toolchain (docs/source.md 10).
 
@@ -1352,9 +1357,7 @@ flowchart TB
     share of those units is a limit of its own, which is being built: a
     program that grows a root that far commits on the way, which makes
     the units clean and `sv` free to evict them.
-  - **A type that changed (A8c): built for a root that is an entry
-    and one that is an object; the development start decided and not
-    built.** A stored
+  - **A type that changed (A8c), built.** A stored
     root's type changes by three rules, and under them a program reads
     a value an earlier form of the type wrote and one a later form
     wrote, with no version number and no function that converts:
@@ -1422,12 +1425,40 @@ flowchart TB
       default, since of two machines running the two forms each would
       drop the other's.
     - **A development start.** Whoever starts a cell may say that data
-      it cannot read is dropped: the root is then its zero value, as at
-      a first start, and the log says so, `<time>: <source>: warning:
-      dropping incompatible data of type User for persist user (dev
-      mode)`. It is an option of the start and not of the source or the
-      image, so that no program is shipped with it; its form is A8c's
-      to settle, and it is not built.
+      of another form it cannot read is dropped: the root is then its
+      zero value, as at a first start, and the log says so, `<time>:
+      <source>: warning: dropping incompatible data of type User for
+      persist user (dev mode): <why>`. It is an option of the start and
+      not of the source or the image, so that no program is shipped
+      with it. Built (A8c): the
+      word `discard=<cell>` on `sv`'s line for a cell of a test run, the
+      word `discard` after `garden load`'s or `garden start`'s others
+      and `discard` in `garden_load` and `garden_start` for a load; the
+      starter's `SYS_CELL_DISCARD` in `CELL_START`, which `sv` sets in
+      the cell's boot info (cell/sys.h), and which a spawned cell does
+      not have. Under it a root whose entry or object is of another form
+      the start cannot read is its zero value, or for an object a new,
+      empty one beside the old: an entry or an object of version 1, an
+      entry of the other kind, a change the rules refuse, a value holding
+      a variant, a field or a link the program cannot hold (an object's
+      bare link that a trim left on no value among them, which no form
+      can), a slice, a later object, an object of another form not on
+      this machine, and a limit only the two forms together overrun:
+      the fields the program does not know past what an entry holds or
+      a schema of 4,096 bytes, an object's rewrite past the slots or the
+      root's run. The log has, before `main`, `2026-11-14T00:52:12Z:
+      tests/userbad.g:12: warning: dropping incompatible data of type
+      User for persist user (dev mode): user has age in its entry where
+      the program has born`, the wall clock in UTC, the root's place in
+      the tree, its type's name and why. The entry stays as it was until
+      the root's next commit, which writes the program's own form; for a
+      root that is an object, the new object is named by that commit,
+      and one that no commit names stays a block that nothing names.
+      Damage still ends the cell: a table that cannot be read, an entry
+      or an object of a version or a kind no program writes, or whose
+      bytes are not what its header or schema says, an object of the
+      program's own form that does not open. The start drops data of
+      another form and does not hide a broken one.
     - **Why the schema is in the entry.** The size and the hash an
       entry has today (A8a) cannot tell a type that gained a field from
       another type. A hash does not say that one shape begins another.

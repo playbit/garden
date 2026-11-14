@@ -308,6 +308,7 @@ void cell_init(const struct sys_boot_info* boot) {
     cell_assert(boot->ring_ipa == SYS_RING_IPA);
     cell_assert(boot->ring_size == SYS_RING_SIZE);
     cell_assert(boot->doorbell_ipa == SYS_DOORBELL_IPA);
+    cell_assert((boot->flags & ~(uint64_t)SYS_CELL_DISCARD) == 0); /* sv's write_boot_state */
     cell_assert(ring->magic == SYS_RING_MAGIC);
     cell_assert(ring->slot_count == SYS_RING_SLOT_COUNT);
     cell_assert(ring->head == 0);

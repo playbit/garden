@@ -501,7 +501,7 @@ sequenceDiagram
   shared heap is the language's business (A8; a program of the language
   touches none of it until then), as it is for two cells of one image
   now.
-- **The boot info** has `uint64_t entry`, 104 bytes with `sync`: 0 for a
+- **The boot info** has `uint64_t entry` after `sync`: 0 for a
   booted or loaded cell, the index `SPAWN` was given for a spawned one,
   which `cell_main` reads to choose what to run; `boot_cap` is 0 for a
   spawned cell. Its first message is event 0 of its CQ before it runs, a
@@ -602,8 +602,9 @@ flowchart TB
   H1 --> H2 --> H3 --> H4 --> H5 --> P
 ```
 
-- `struct sys_boot_info` has `uint64_t entry` after `sync`: 104 bytes,
-  which the static assertion and `cell_init`'s checks hold to.
+- `struct sys_boot_info` has `uint64_t entry` after `sync`, and since
+  A8c `uint64_t flags` after it (docs/lang.md 3, "A type that changed"):
+  112 bytes, which the static assertion and `cell_init`'s checks hold to.
 - `SYS_RIGHT_RECV`'s comment: "messages sent to it reach the cell:
   standing, or by MSG_RECV".
 - `struct sys_inspect_cap`: a Cell's `size` is the cell's

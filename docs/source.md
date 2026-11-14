@@ -727,8 +727,9 @@ sequenceDiagram
   read the messages they read before init. The gateway reads one more,
   a Channel to init, and asks init to start a cell, stop one or halt,
   in place of calling `sv` itself with the System's WRITE: only init
-  can wire what it starts. `fork=` and `snapshot=` stay `sv`'s, for the
-  bare form, and are refused beside an init until a run needs both.
+  can wire what it starts. `fork=`, `snapshot=` and `discard=` stay
+  `sv`'s, for the bare form, and are refused beside an init until a run
+  needs both; a load's development start is the gateway's `discard`.
 - **Events follow the capability.** A frame goes to the cell that
   holds the Display, an input record to the one that holds the Input to
   read, and a port's bytes wake whoever holds RECV on its Channel.

@@ -200,8 +200,11 @@ let tools: [Tool] = [
              + "first frame that drew it, so that garden_input and garden_tree after it see the cell. The result is the cell's index. "
              + "wait is seconds to wait for the cell's end, which is then in the result; otherwise the end comes later as a "
              + "notification. A loaded cell runs until it exits or garden_stop ends it; the test apps that end on their own are "
-             + "named in the instructions.",
+             + "named in the instructions. discard true is a development start, for a program whose persistent roots' types "
+             + "changed in a way their stored values cannot be read by: each such root starts as its zero value. Damage still "
+             + "ends the cell.",
          properties: ["image": prop("string", "the image, relative to the repository"), "client": prop("boolean", "a client of the compositor; false by default"),
+                      "discard": prop("boolean", "a development start: a persistent root whose stored value is of another form it cannot read is its zero value, with a warning in the log, where damage still ends the cell (docs/lang.md 3); false by default"),
                       "wait": prop("number", "seconds to wait for the cell's end; 0 by default")],
          required: ["image"], readOnly: false),
     Tool(name: "garden_push",
@@ -218,6 +221,7 @@ let tools: [Tool] = [
          properties: ["hash": prop("string", "64 hexadecimal digits, from garden_push or garden_images"),
                       "label": prop("string", "the cell's name, 1 to 231 bytes"),
                       "client": prop("boolean", "a client of the compositor; false by default"),
+                      "discard": prop("boolean", "a development start: a persistent root whose stored value is of another form it cannot read is its zero value, with a warning in the log, where damage still ends the cell (docs/lang.md 3); false by default"),
                       "wait": prop("number", "seconds to wait for the cell's end; 0 by default")],
          required: ["hash", "label"], readOnly: false),
     Tool(name: "garden_images",
@@ -675,7 +679,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let c = try connection(try a.instance)
         guard let image = try a.string("image") else { throw RPCError(-32602, "image: the path") }
         let client = try a.bool("client") ?? false
-        let r = try load(c, image: image, client: client)
+        let r = try load(c, image: image, client: client, discard: try a.bool("discard") ?? false)
         return try followStart(c, cell: r.cell, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
                                structured: ["cell": Int(r.cell), "name": r.name, "bytes": r.bytes, "us": Int(r.us)])
     case "garden_push":
@@ -687,7 +691,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         guard let hash = try a.string("hash") else { throw RPCError(-32602, "hash: 64 hexadecimal digits") }
         guard let label = try a.string("label") else { throw RPCError(-32602, "label: the cell's name") }
         let client = try a.bool("client") ?? false
-        let r = try start(c, hash: hash, label: label, client: client)
+        let r = try start(c, hash: hash, label: label, client: client, discard: try a.bool("discard") ?? false)
         return try followStart(c, cell: r.cell, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
                                structured: ["cell": Int(r.cell), "label": r.label, "us": Int(r.us)])
     case "garden_images":

@@ -95,7 +95,8 @@ capability. A note first.
   System's WRITE. Init exits when what it started has exited and no
   gateway can ask for more. `run.sh` and `garden boot` add init to a
   line that has a role word, so every recipe is typed as before.
-  `fork=` and `snapshot=` stay `sv`'s and are refused beside `first=`.
+  `fork=`, `snapshot=` and `discard=` stay `sv`'s and are refused beside
+  `first=`.
 - **Observable:** acceptance 5 of docs/source.md: every recipe of
   AGENTS.md 4 that names a role, each cell's lines and the `frames=`
   hashes as today, and the list of `sv`'s lines that changed. The bare

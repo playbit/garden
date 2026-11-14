@@ -602,13 +602,17 @@ cell then. No entry, or a tombstone, is the root's zero value, its
 all-zero bytes, for a root of a fixed-size type; for any other, the
 start makes its object (below) and puts its entry. An entry whose
 version is not 2, whose schema runs past it, or whose kind is not the
-type's ends the cell with a line that names the root. Version 1, which
-held no schema and the code hash of the root's type where the hash is,
-is not read: nothing was released (docs/lang_plan.md A8c). An entry
-whose schema hash is the program's is read as one of the program's own
-type: its size the type's and, of kind 0, its value one of the type,
-every `bool` 0 or 1, every enum's tag one of its variants, every
-`bound`'s length within its capacity, every link on a value of its
+type's ends the cell with a line that names the root, but for a
+development start (`SYS_CELL_DISCARD`; docs/lang.md 3, "A development
+start"): under it an entry of version 1 or of the other kind, or of a
+schema the start cannot read the program's type from, gives the root its
+zero value, and the entry stays as it was until the root's next commit.
+Version 1, which held no schema and the code hash of the root's type
+where the hash is, is not read: nothing was released (docs/lang_plan.md
+A8c). An entry whose schema hash is the program's is read as one of the
+program's own type: its size the type's and, of kind 0, its value one of
+the type, every `bool` 0 or 1, every enum's tag one of its variants,
+every `bound`'s length within its capacity, every link on a value of its
 type. Of kind 0 and another schema hash, the schema is checked to be
 what the hash says, parsed, compared with the program's and the value
 checked by it and converted into the program's type by the rules of
@@ -616,10 +620,10 @@ docs/lang.md 3, "A type that changed", or the cell ends with a line that
 names the root and what differs; bytes written as one type are never
 read as another. `commit` puts the roots it names in one write
 transaction, each entry at the transaction's clock with the root's own
-schema, or, for a root whose entry had fields its program does not
-know, with the union of the two schemas and those fields as the entry
-had them, an object's id again with it, and commits the store's space
-with every named object's space in one transaction with `SYNC`.
+schema, or, for a root whose entry had fields its program does not know,
+with the union of the two schemas and those fields as the entry had
+them, an object's id again with it, and commits the store's space with
+every named object's space in one transaction with `SYNC`.
 
 ## A persistent root's schema
 
@@ -688,7 +692,8 @@ that at the header's offset:
 | offset | | value | the root's value, laid out as the schema's type is (above), a variable-size value as docs/lang.md 3, "What the emitter settled", says: an `arr` or `vec` its length, 8 bytes, then its elements; a rec its fixed fields, then its one variable-size field; a `packed` value the enum's layout cut at the end of the live variant. A `link` is 4 bytes, the offset from its own field to its target, 0 for `None` |
 
 Version 1, with no schema and the value at 64, is not read: nothing was
-released (docs/lang_plan.md A8c). The space has as many blocks as the
+released (docs/lang_plan.md A8c); a development start gives the root a
+new object in its place, as below. The space has as many blocks as the
 value has grown into, and may have more: a block the value grew into and
 no commit wrote reads as zero, and the space keeps its count, since `sv`
 has no op that shrinks a space. All-zero bytes after the schema are the
@@ -713,16 +718,19 @@ trusted with").
 A start that finds an entry of another schema hash rewrites the object
 before any root is mapped (docs/lang.md 3, "A root that is an object"):
 it maps the object whole, checks its header and that its schema is what
-its hash and the entry's say, and compares the schema with the program's.
-An object of a later form, or of one the rules refuse, ends the cell and
-is left. One of an earlier form is converted into a new space in the
-program's form, its header and schema written, every length of the old
-value checked against the old space's blocks, an `opt link` that lands
-on no value written as `None` and a bare one the end of the cell; the
-entry is put again naming the new space,
-and the two are committed in one transaction without `SYNC` with the
-start's other objects, so that a start that ends before it finds the old
-object whole. The old space stays in the store: no op deletes one yet.
+its hash and the entry's say, and compares the schema with the
+program's. An object of a later form, or of one the rules refuse, ends
+the cell and is left; a development start gives the root a new, empty
+object instead, which the root's next commit names, and until then the
+old entry and the old object stay as they were. One of an earlier form
+is converted into a new space in the program's form, its header and
+schema written, every length of the old value checked against the old
+space's blocks, an `opt link` that lands on no value written as `None`
+and a bare one the end of the cell; the entry is put again naming the
+new space, and the two are committed in one transaction without `SYNC`
+with the start's other objects, so that a start that ends before it
+finds the old object whole. The old space stays in the store: no op
+deletes one yet.
 
 ## The source graph
 

@@ -81,7 +81,9 @@ lib/                  code built into more than one program: lib/sha256.c,
                       the Mac test lib/test/ostore_test.c; lib/schema.c,
                       a persistent root's schema and the walk over two
                       (docs/store.md), into the cell runtime, lang and
-                      the Mac test lib/test/schema_test.c
+                      the Mac test lib/test/schema_test.c; and
+                      lib/civil.c, a day as a date, into the cell
+                      runtime and lang
 Makefile              builds everything; nothing else builds Garden itself
 docs/                 maintained documentation and measurements
 tools/                scripts and procedures; tools/agent-code-review.md is how a
@@ -327,8 +329,8 @@ anywhere: no packages, no init system, no shell inside the image.
     off when there is no root to boot, when no slot holds the root
     `system=` names, when a slot fails a check, saying which, and when
     a word means nothing on its line: `first=`, a role word, `fork=`,
-    `snapshot=` or `refuse=` with no image, `system=` or `slot=` with
-    images.
+    `snapshot=`, `refuse=` or `discard=` with no image, `system=` or
+    `slot=` with images.
   - Nested virtualization must be available to Virtualization.framework;
     `vzrun` refuses with a message when it is not. That is a machine
     problem, not a code problem.
@@ -729,7 +731,13 @@ anywhere: no packages, no init system, no shell inside the image.
   and `first=<its index>` to a line that has one, `sv` gives init every
   root capability and the other images, and init starts each image in
   the slot of its place on the line and wires its role; `sv` refuses a
-  role word without `first=`, and `first=` with `fork=` or `snapshot=`.
+  role word without `first=`, and `first=` with `fork=`, `snapshot=` or
+  `discard=`. `discard=<cell>` before the images makes that cell's start
+  a development start (docs/lang.md 3, "A type that changed"): a
+  persistent root whose stored value is of another form it cannot read
+  is its zero value, or a new empty object, with a warning in the log,
+  where damage still ends the cell; `garden load` and
+  `garden start` take the word `discard` after their others for the same.
   `agent=1 gateway=<cell>` opens the agent port and has init make that cell
   the gateway (docs/m6.md 2, 3), which asks init to load, stop and halt
   over a Channel (cell/init.h): `_build/garden boot gateway=0
@@ -747,13 +755,13 @@ anywhere: no packages, no init system, no shell inside the image.
   words, or `-f <file>` at the file's times), `push <image>` (the image
   into init's image cache, kept in init's store from boot to boot and
   named by the SHA-256 of its bytes, which it prints; docs/source.md 9,
-  docs/store.md), `start <hash> <label> [client]` (a cell from the
+  docs/store.md), `start <hash> <label> [client] [discard]` (a cell from the
   cache under the label, without a reboot, pinning nothing;
   `stop <cell>` ends it, a fault ends only its cell), `images` (the
   cache and its pins), `pin <name> <hash>`, `unpin <name>`, `collect`
   (every image no pin, no running cell and no root of the boot space
   keeps, deleted), `load
-  <image> [client]` (a push and a start under `/garden/<path>`, the name
+  <image> [client] [discard]` (a push and a start under `/garden/<path>`, the name
   a boot gives the image), `cells`, `caps <cell>`, `spaces` and `tree`
   (the inspector: sv's tables and the compositor's scene as records,
   docs/m6.md 6), `shot [x y w h]` (the display, or a rectangle of it,
@@ -1167,7 +1175,12 @@ anywhere: no packages, no init system, no shell inside the image.
   table only a count of its starts, so that a replicator syncs the
   table) and `tests.userbad` (the age renamed `born`: the start ends,
   `persist user: user has age in its entry where the program has
-  born`, and the entry is left for the earlier form); `garden boot -n
+  born`, and the entry is left for the earlier form; with `discard=0`
+  before the image, a development start, the log has `<time>:
+  src/tests/userbad.g:12: warning: dropping incompatible data of type
+  User for persist user (dev mode): user has age in its entry where the
+  program has born` and the user is empty; `tests.chain` with
+  `discard=0` on `tests.chainwide`'s object gets a new, empty one); `garden boot -n
   a gateway=0 replicator=1 _build/apps/gateway.bin
   _build/apps/replicator.bin`, the same as `b`, `garden link -w <s> a
   b`, `tests.userold` loaded on `a` and `tests.user` on `b`, whose

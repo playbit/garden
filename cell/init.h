@@ -34,7 +34,8 @@
 #include "lib/sha256.h"
 
 #define INIT_START 1   /* CELL_START of the cached image hash under name, a client of */
-                       /* the compositor with SYS_CELL_CLIENT, an owner under a replicator, */
+                       /* the compositor with SYS_CELL_CLIENT, a development start with */
+                       /* SYS_CELL_DISCARD, an owner under a replicator, */
                        /* as at boot; it pins nothing. The cell's index; SYS_E_INVALID */
                        /* for a system cell's name or one with '#', KV_E_CORRUPT for an */
                        /* entry whose bytes are not the hash's (deleted), SYS_E_FULL with */
@@ -91,7 +92,7 @@
 
 struct init_request {
     uint32_t kind;                    /* INIT_* */
-    uint32_t flags;                   /* START: SYS_CELL_CLIENT or 0 */
+    uint32_t flags;                   /* START: SYS_CELL_CLIENT, SYS_CELL_DISCARD or 0 */
     uint64_t cell;                    /* STOP: the cell's index */
     uint64_t size;                    /* PUSH: the image's bytes */
     uint8_t  hash[SHA256_SIZE];       /* START, PIN; STAGE: the sv's; ACTIVATE: the root's */

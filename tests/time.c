@@ -8,6 +8,7 @@
  * them when the VM runs again and steps forward by them within the second.
  */
 #include "cell/cell.h"
+#include "lib/civil.h"
 
 #define SAY(s) cell_write(s, sizeof(s) - 1)
 
@@ -35,20 +36,14 @@ static void put_clock(uint64_t s) {
     put_u2(s % 60);
 }
 
-/* Seconds since 1970 as a civil date (Howard Hinnant's days_to_civil). */
+/* Seconds since 1970 as a civil date (lib/civil.h). */
 static void put_date(uint64_t s) {
-    uint64_t z = s / 86400 + 719468;
-    uint64_t era = z / 146097;
-    uint64_t doe = z - era * 146097;
-    uint64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    uint64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    uint64_t mp = (5 * doy + 2) / 153;
-    uint64_t m = mp < 10 ? mp + 3 : mp - 9;
-    put_u64(yoe + era * 400 + (m <= 2 ? 1 : 0));
+    struct civil c = civil_from_days((int64_t)(s / 86400));
+    put_u64((uint64_t)c.year);
     SAY("-");
-    put_u2(m);
+    put_u2(c.month);
     SAY("-");
-    put_u2(doy - (153 * mp + 2) / 5 + 1);
+    put_u2(c.day);
 }
 
 static void put_line(uint64_t wall_ns, const struct sys_zone* zone) {

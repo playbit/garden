@@ -192,6 +192,7 @@ static void emit_roots_runtime(struct emitter* em) {
     ebuf_put(
         &em->decls,
         "\n"
+        "#include \"lib/civil.h\"\n"
         "#include \"lib/schema.h\"\n"
         "\n"
         "/* The instance's table: root 0 of the default store as a tree (lang/croot.c,\n"
@@ -238,25 +239,103 @@ static void emit_roots_runtime(struct emitter* em) {
         "    __builtin_unreachable();\n"
         "}\n"
         "\n"
-        "/* An entry's header: of this version and of kind, its schema inside it;\n"
-        " * the schema's length. */\n"
-        "static __attribute__((unused)) uint32_t g_entry_head(\n"
-        "    const char* key, uint32_t len, const struct kvt_entry* e, uint8_t kind) {\n"
-        "    if (e->value_len < G_ROOT_HEAD || e->value[0] != G_ROOT_VERSION) {\n"
-        "        G_ROOT_FAIL(key, len, \"its entry is of a version this program does not read\");\n"
+        "/* A development start (SYS_CELL_DISCARD in the boot info; docs/lang.md 3,\n"
+        " * \"A type that changed\"): a root whose stored value is of another form the\n"
+        " * start cannot read is its zero value, or for an object a new empty one,\n"
+        " * and the log says so with g_root_warn, where any other start ends the\n"
+        " * cell. Set before the entries are read. g_form says that the reason the\n"
+        " * read gave last is such a form, through g_other_form: the value is of\n"
+        " * another version, kind or schema, or only its other form overruns a limit\n"
+        " * (the kept fields' schema or entry, the slots or the run of a rewrite).\n"
+        " * Any other reason, damage, ends the cell under a development start too. */\n"
+        "static _Bool g_discard;\n"
+        "static _Bool g_form;\n"
+        "\n"
+        "static const char* g_other_form(const char* why) {\n"
+        "    g_form = 1;\n"
+        "    return why;\n"
+        "}\n"
+        "\n"
+        "/* The wall clock as 2026-11-13T23:59:59Z into out, 20 bytes (lib/civil.h). */\n"
+        "static void g_date(char* out) {\n"
+        "    int64_t      t = (int64_t)(cell_time() / 1000000000u);\n"
+        "    int64_t      sec = t % 86400;\n"
+        "    struct civil c = civil_from_days(t / 86400);\n"
+        "    int64_t      v[6] = { c.year, c.month, c.day, sec / 3600, sec / 60 % 60, sec % 60 };\n"
+        "    char     sep[6] = { '-', '-', 'T', ':', ':', 'Z' };\n"
+        "    uint32_t n = 0;\n"
+        "    for (uint32_t i = 0; i < 6; i++) { /* Bound: six numbers */\n"
+        "        int64_t  x = v[i];\n"
+        "        uint32_t w = i == 0 ? 4 : 2;\n"
+        "        for (uint32_t k = 0; k < w; k++) { /* Bound: four digits */\n"
+        "            out[n + w - 1 - k] = (char)('0' + x % 10);\n"
+        "            x /= 10;\n"
+        "        }\n"
+        "        n += w;\n"
+        "        out[n++] = sep[i];\n"
         "    }\n"
-        "    uint32_t s = (uint32_t)e->value[2] | (uint32_t)e->value[3] << 8;\n"
-        "    if (s == 0 || s > SCHEMA_BYTES_MAX || G_PAD8(s) > e->value_len - G_ROOT_HEAD) {\n"
-        "        G_ROOT_FAIL(key, len, \"its entry's schema runs past it\");\n"
+        "}\n"
+        "\n"
+        "/* A root the start could not read, under a development start: the line\n"
+        " * the log gets in place of the end of the cell, which names the time, the\n"
+        " * root's definition, its type and why. */\n"
+        "static void g_root_warn(const char* key, uint32_t len, const char* type, const char* "
+        "source,\n"
+        "    const char* why) {\n"
+        "    char    date[20];\n"
+        "    int64_t n = 0;\n"
+        "    while (n < SCHEMA_WHY_MAX && why[n] != 0) { /* Bound: a line */\n"
+        "        n++;\n"
+        "    }\n"
+        "    int64_t ns = 0;\n"
+        "    int64_t nt = 0;\n"
+        "    while (ns < SCHEMA_WHY_MAX && source[ns] != 0) { /* Bound: a path and a line */\n"
+        "        ns++;\n"
+        "    }\n"
+        "    while (nt < SCHEMA_WHY_MAX && type[nt] != 0) { /* Bound: a type as written */\n"
+        "        nt++;\n"
+        "    }\n"
+        "    g_date(date);\n"
+        "    g_write(date, sizeof date);\n"
+        "    g_write(\": \", 2);\n"
+        "    g_write(source, ns);\n"
+        "    g_write(\": warning: dropping incompatible data of type \", 46);\n"
+        "    g_write(type, nt);\n"
+        "    g_write(\" for persist \", 13);\n"
+        "    g_write(key, len);\n"
+        "    g_write(\" (dev mode): \", 13);\n"
+        "    g_write(why, n);\n"
+        "    g_write(\"\\n\", 1);\n"
+        "}\n"
+        "\n"
+        "/* An entry's header: of this version and of kind, its schema inside it,\n"
+        " * its length at *s; else why not. */\n"
+        "static __attribute__((unused)) const char* g_entry_head(\n"
+        "    const struct kvt_entry* e, uint8_t kind, uint32_t* s) {\n"
+        "    if (e->value_len < G_ROOT_HEAD) {\n"
+        "        return \"its entry is shorter than its header\";\n"
+        "    }\n"
+        "    if (e->value[0] == 1) { /* before the schema (docs/store.md) */\n"
+        "        return g_other_form(\"its entry is of version 1, which this program does not "
+        "read\");\n"
+        "    }\n"
+        "    if (e->value[0] != G_ROOT_VERSION) {\n"
+        "        return \"its entry's version is none a program writes\";\n"
+        "    }\n"
+        "    *s = (uint32_t)e->value[2] | (uint32_t)e->value[3] << 8;\n"
+        "    if (*s == 0 || *s > SCHEMA_BYTES_MAX || G_PAD8(*s) > e->value_len - G_ROOT_HEAD) {\n"
+        "        return \"its entry's schema runs past it\";\n"
+        "    }\n"
+        "    if (e->value[1] != G_ROOT_VALUE && e->value[1] != G_ROOT_OBJECT) {\n"
+        "        return \"its entry's kind is none a program writes\";\n"
         "    }\n"
         "    if (e->value[1] != kind && kind == G_ROOT_OBJECT) {\n"
-        "        G_ROOT_FAIL(key, len, \"its entry names no object\");\n"
+        "        return g_other_form(\"its entry names no object\");\n"
         "    }\n"
         "    if (e->value[1] != kind) {\n"
-        "        G_ROOT_FAIL(key, len, \"its entry names an object, and the root is "
-        "fixed-size\");\n"
+        "        return g_other_form(\"its entry names an object, and the root is fixed-size\");\n"
         "    }\n"
-        "    return s;\n"
+        "    return 0;\n"
         "}\n"
         "\n"
         "/* An entry's header and schema at b; where its value goes. */\n"
@@ -356,14 +435,15 @@ static void emit_entries_runtime(struct emitter* em) {
         "\n"
         "/* The entry's value v, of from, which has what the program's to lacks:\n"
         " * the entry its next commit puts made in kept, of the union of the two\n"
-        " * schemas, v converted into the union's shape. */\n"
-        "static void g_kept_make(const char* key, uint32_t len, const struct schema* from,\n"
-        "    const uint8_t* v, const struct schema* to, struct g_kept* kept) {\n"
+        " * schemas, v converted into the union's shape; else why not. */\n"
+        "static const char* g_kept_make(const char* key, const struct schema* from, const uint8_t* "
+        "v,\n"
+        "    const struct schema* to, struct g_kept* kept) {\n"
         "    uint8_t h[SHA256_SIZE];\n"
         "    int64_t ul = schema_union(from, to, g_union, sizeof g_union);\n"
         "    if (ul < 0) {\n"
-        "        G_ROOT_FAIL(key, len, \"its entry's form and the program's need a schema past \"\n"
-        "            \"4096 bytes\");\n"
+        "        return g_other_form(\"its entry's form and the program's need a schema past 4096 "
+        "bytes\");\n"
         "    }\n"
         "    if (schema_parse(&g_sch_c, g_union, (uint32_t)ul) != 0 || g_sch_c.nodes[1].var) {\n"
         "        G_FAIL(\"persist: the union of two schemas is no schema\\n\");\n"
@@ -371,17 +451,17 @@ static void emit_entries_runtime(struct emitter* em) {
         "    uint64_t size = g_sch_c.nodes[1].size;\n"
         "    uint64_t total = G_ROOT_HEAD + G_PAD8((uint64_t)ul) + size;\n"
         "    if (total > KVT_VALUE_MAX) {\n"
-        "        G_ROOT_FAIL(key, len, \"its entry's form and the program's together are larger "
-        "\"\n"
-        "            \"than an entry\");\n"
+        "        return g_other_form(\n"
+        "            \"its entry's form and the program's together are larger than an entry\");\n"
         "    }\n"
         "    int64_t  m = cell_mem_create((total + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE * "
         "SYS_PAGE_SIZE);\n"
         "    uint8_t* p = m < 0 ? (uint8_t*)0 : (uint8_t*)cell_mem_map(m, (void*)0);\n"
         "    if (p == 0) {\n"
-        "        G_ROOT_FAIL(key, len, \"no Memory is left to keep the fields this program does "
-        "\"\n"
-        "            \"not know\");\n"
+        "        if (m >= 0) {\n"
+        "            (void)cell_cap_drop(m); /* nothing kept holds it */\n"
+        "        }\n"
+        "        return \"no Memory is left to keep the fields this program does not know\";\n"
         "    }\n"
         "    sha256(g_union, (uint64_t)ul, h);\n"
         "    uint32_t at = g_entry_write(p, G_ROOT_VALUE, (uint32_t)size, h, g_union, "
@@ -394,14 +474,15 @@ static void emit_entries_runtime(struct emitter* em) {
         "    kept->p = p;\n"
         "    kept->len = (uint32_t)total;\n"
         "    kept->slen = (uint32_t)ul;\n"
+        "    return 0;\n"
         "}\n"
         "\n"
         "/* An entry of another schema than the program's: the one walk of\n"
         " * lib/schema.c. Its schema parsed and compared with the program's, the\n"
         " * value checked by its own, converted into place and checked by the\n"
-        " * program's; what the program lacks kept. Anything else ends the cell\n"
-        " * with a line that names the root, and the entry is as it was. */\n"
-        "static void g_root_walk(const char* key, uint32_t len, void* place, uint32_t size,\n"
+        " * program's; what the program lacks kept. Else why not, and the entry is\n"
+        " * as it was. */\n"
+        "static const char* g_root_walk(const char* key, void* place, uint32_t size,\n"
         "    const uint8_t* schema, uint32_t slen, const struct kvt_entry* e, uint32_t s,\n"
         "    int (*check)(const uint8_t*, int64_t), struct g_kept* kept) {\n"
         "    const uint8_t* es = e->value + G_ROOT_HEAD;\n"
@@ -410,75 +491,102 @@ static void emit_entries_runtime(struct emitter* em) {
         "    uint32_t       stored;\n"
         "    sha256(es, s, h);\n"
         "    if (memcmp(h, e->value + 8, SHA256_SIZE) != 0) {\n"
-        "        G_ROOT_FAIL(key, len, \"its entry's schema hash is not its schema's\");\n"
+        "        return \"its entry's schema hash is not its schema's\";\n"
         "    }\n"
         "    int64_t r = schema_parse(&g_sch_a, es, s);\n"
         "    if (r == SCHEMA_E_SLICE) {\n"
-        "        G_ROOT_FAIL(key, len, \"its entry holds a slice, which this program does not \"\n"
-        "            \"read\");\n"
+        "        return g_other_form(\"its entry holds a slice, which this program does not "
+        "read\");\n"
         "    }\n"
         "    if (r != 0) {\n"
-        "        G_ROOT_FAIL(key, len, \"its entry's schema cannot be read\");\n"
+        "        return \"its entry's schema cannot be read\";\n"
         "    }\n"
         "    if (schema_parse(&g_sch_b, schema, slen) != 0 || g_sch_b.nodes[1].size != size) {\n"
         "        G_FAIL(\"persist: the program's own schema is not its root's\\n\");\n"
         "    }\n"
         "    if (schema_compare(&g_sch_a, &g_sch_b, key, \"entry\", g_why, &more) != 0) {\n"
-        "        g_root_fail_why(key, len, g_why);\n"
+        "        return g_other_form(g_why);\n"
         "    }\n"
         "    memcpy(&stored, e->value + 4, 4);\n"
         "    if (g_sch_a.nodes[1].var || stored != g_sch_a.nodes[1].size\n"
         "        || e->value_len != G_ROOT_HEAD + G_PAD8(s) + stored) {\n"
-        "        G_ROOT_FAIL(key, len, \"its entry holds another size than its schema says\");\n"
+        "        return \"its entry holds another size than its schema says\";\n"
         "    }\n"
         "    const uint8_t* v = es + G_PAD8(s);\n"
         "    if (schema_check(&g_sch_a, v, stored) != 0) {\n"
-        "        G_ROOT_FAIL(key, len, \"its entry is not a value of its type\");\n"
+        "        return \"its entry is not a value of its type\";\n"
         "    }\n"
         "    memset(place, 0, size);\n"
         "    r = schema_convert(&g_sch_a, v, stored, &g_sch_b, place, size, 0, key, g_why,\n"
         "        (struct schema_conv*)0);\n"
         "    if (r == SCHEMA_E_UNKNOWN) {\n"
-        "        g_root_fail_why(key, len, g_why);\n"
+        "        return g_other_form(g_why);\n"
         "    }\n"
         "    if (r != 0 || !check(place, size)) {\n"
-        "        G_ROOT_FAIL(key, len, \"its entry is not a value of its type\");\n"
+        "        return \"its entry is not a value of its type\";\n"
         "    }\n"
         "    if (more & SCHEMA_MORE_FROM) {\n"
-        "        g_kept_make(key, len, &g_sch_a, v, &g_sch_b, kept);\n"
+        "        return g_kept_make(key, &g_sch_a, v, &g_sch_b, kept);\n"
         "    }\n"
+        "    return 0;\n"
         "}\n"
         "\n"
         "/* One root's entry into place: none is the root's zero value, which place\n"
         " * holds already; one of this version and kind, and of the program's\n"
         " * schema, is read as it is, its size the type's and its bytes a value of\n"
-        " * it; one of another schema is walked. */\n"
-        "static void g_root_read(int64_t r, const char* key, uint32_t len, void* place,\n"
+        " * it; one of another schema is walked. Else why not. */\n"
+        "static const char* g_root_try(int64_t r, const char* key, uint32_t len, void* place,\n"
         "    uint32_t size, const uint8_t* type, const uint8_t* schema, uint32_t slen,\n"
         "    int (*check)(const uint8_t*, int64_t), struct g_kept* kept) {\n"
         "    struct kvt_entry e;\n"
+        "    uint32_t         s;\n"
         "    int64_t          got = kvt_get(&g_table, r, (const uint8_t*)key, len, &e);\n"
         "    if (got == KV_E_NOTFOUND) {\n"
-        "        return;\n"
+        "        return 0;\n"
         "    }\n"
         "    if (got < 0) {\n"
-        "        G_ROOT_FAIL(key, len, \"its entry cannot be read\");\n"
+        "        return \"its entry cannot be read\";\n"
         "    }\n"
-        "    uint32_t s = g_entry_head(key, len, &e, G_ROOT_VALUE);\n"
+        "    const char* why = g_entry_head(&e, G_ROOT_VALUE, &s);\n"
+        "    if (why != 0) {\n"
+        "        return why;\n"
+        "    }\n"
         "    if (memcmp(e.value + 8, type, 32) != 0) {\n"
-        "        g_root_walk(key, len, place, size, schema, slen, &e, s, check, kept);\n"
-        "        return;\n"
+        "        return g_root_walk(key, place, size, schema, slen, &e, s, check, kept);\n"
         "    }\n"
         "    uint32_t       stored;\n"
         "    const uint8_t* v = e.value + G_ROOT_HEAD + G_PAD8(s);\n"
         "    memcpy(&stored, e.value + 4, 4);\n"
         "    if (stored != size || e.value_len != G_ROOT_HEAD + G_PAD8(s) + size) {\n"
-        "        G_ROOT_FAIL(key, len, \"its entry holds another size\");\n"
+        "        return \"its entry holds another size\";\n"
         "    }\n"
         "    if (!check(v, size)) {\n"
-        "        G_ROOT_FAIL(key, len, \"its entry is not a value of its type\");\n"
+        "        return \"its entry is not a value of its type\";\n"
         "    }\n"
         "    memcpy(place, v, size);\n"
+        "    return 0;\n"
+        "}\n"
+        "\n"
+        "/* g_root_try, and where it says why not, the end of the cell with a line\n"
+        " * that names the root; under a development start, for a reason that the\n"
+        " * value is of another form, the root's zero value and g_root_warn's line.\n"
+        " * tname is the root's type and source its definition, for that line. */\n"
+        "static void g_root_read(int64_t r, const char* key, uint32_t len, void* place,\n"
+        "    uint32_t size, const uint8_t* type, const uint8_t* schema, uint32_t slen,\n"
+        "    int (*check)(const uint8_t*, int64_t), struct g_kept* kept, const char* tname,\n"
+        "    const char* source) {\n"
+        "    g_form = 0;\n"
+        "    const char* why = g_root_try(r, key, len, place, size, type, schema, slen, check, "
+        "kept);\n"
+        "    if (why == 0) {\n"
+        "        return;\n"
+        "    }\n"
+        "    if (!g_discard || !g_form) {\n"
+        "        g_root_fail_why(key, len, why);\n"
+        "    }\n"
+        "    memset(place, 0, size);\n"
+        "    kept->p = 0;\n"
+        "    g_root_warn(key, len, tname, source, why);\n"
         "}\n"
         "\n"
         "/* A root about to be committed: a value its read takes back, else the\n"
@@ -563,6 +671,8 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "    uint32_t off;      /* where its value begins */\n"
         "    uint8_t  found;    /* the table names one */\n"
         "    uint8_t  other;    /* of another schema hash than the program's */\n"
+        "    uint8_t  dropped;  /* a development start's: a new object, its entry put at a commit "
+        "*/\n"
         "    uint8_t  hash[32]; /* its entry's schema hash */\n"
         "};\n"
         "static struct g_obj  g_objs[G_OBJECTS];\n"
@@ -573,50 +683,84 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "static char          g_owhy[SCHEMA_WHY_MAX];\n"
         "\n"
         "/* Object i's entry, read before main: its id, when the table names one,\n"
-        " * and whether its schema is another than the program's. */\n"
-        "static void g_obj_read(\n"
+        " * and whether its schema is another than the program's; else why not. */\n"
+        "static const char* g_obj_try_read(\n"
         "    int64_t r, uint32_t i, const char* key, uint32_t len, const uint8_t* type) {\n"
         "    struct kvt_entry e;\n"
+        "    uint32_t         s;\n"
+        "    uint32_t         size;\n"
         "    int64_t          got = kvt_get(&g_table, r, (const uint8_t*)key, len, &e);\n"
         "    if (got == KV_E_NOTFOUND) {\n"
-        "        return;\n"
+        "        return 0;\n"
         "    }\n"
         "    if (got < 0) {\n"
-        "        G_ROOT_FAIL(key, len, \"its entry cannot be read\");\n"
+        "        return \"its entry cannot be read\";\n"
         "    }\n"
-        "    uint32_t s = g_entry_head(key, len, &e, G_ROOT_OBJECT);\n"
-        "    uint32_t size;\n"
+        "    const char* why = g_entry_head(&e, G_ROOT_OBJECT, &s);\n"
+        "    if (why != 0) {\n"
+        "        return why;\n"
+        "    }\n"
         "    memcpy(&size, e.value + 4, 4);\n"
         "    if (size != 16 || e.value_len != G_ROOT_HEAD + G_PAD8(s) + 16) {\n"
-        "        G_ROOT_FAIL(key, len, \"its entry names no object\");\n"
+        "        return \"its entry's object id is not 16 bytes\";\n"
         "    }\n"
         "    memcpy(g_objs[i].id, e.value + G_ROOT_HEAD + G_PAD8(s), 16);\n"
         "    memcpy(g_objs[i].hash, e.value + 8, 32);\n"
         "    g_objs[i].found = 1;\n"
         "    g_objs[i].other = memcmp(e.value + 8, type, 32) != 0;\n"
+        "    return 0;\n"
+        "}\n"
+        "\n"
+        "/* A root whose object the start cannot read, why: the end of the cell, or\n"
+        " * under a development start, for a reason that it is of another form, a\n"
+        " * new, empty object for it, whose entry the root's next commit puts, so\n"
+        " * that the entry stays as it was until then, and g_root_warn's line. */\n"
+        "static void g_obj_drop_root(uint32_t i, const char* key, uint32_t len, const char* why,\n"
+        "    const char* tname, const char* source) {\n"
+        "    if (!g_discard || !g_form) {\n"
+        "        g_root_fail_why(key, len, why);\n"
+        "    }\n"
+        "    g_objs[i].found = 0;\n"
+        "    g_objs[i].other = 0;\n"
+        "    g_objs[i].dropped = 1;\n"
+        "    g_objs[i].handle = 0;\n"
+        "    g_root_warn(key, len, tname, source, why);\n"
+        "}\n"
+        "\n"
+        "static void g_obj_read(int64_t r, uint32_t i, const char* key, uint32_t len,\n"
+        "    const uint8_t* type, const char* tname, const char* source) {\n"
+        "    g_form = 0;\n"
+        "    const char* why = g_obj_try_read(r, i, key, len, type);\n"
+        "    if (why != 0) {\n"
+        "        g_obj_drop_root(i, key, len, why, tname, source);\n"
+        "    }\n"
         "}\n"
         "\n"
         "/* An object's header at b, of this version and this table, its schema\n"
-        " * inside its block 0; the schema's length. */\n"
-        "static uint32_t g_obj_head(const char* key, uint32_t len, const uint8_t* b) {\n"
+        " * inside its block 0, its length at *s; else why not. */\n"
+        "static const char* g_obj_head(const uint8_t* b, uint32_t* s) {\n"
         "    uint64_t store[2];\n"
         "    uint64_t zero;\n"
         "    uint32_t off;\n"
-        "    uint32_t s = (uint32_t)b[2] | (uint32_t)b[3] << 8;\n"
+        "    *s = (uint32_t)b[2] | (uint32_t)b[3] << 8;\n"
         "    memcpy(&off, b + 4, 4);\n"
         "    memcpy(&zero, b + 56, 8);\n"
-        "    if (b[0] != G_OBJ_VERSION || b[1] != 0 || zero != 0 || s == 0 || s > "
-        "SCHEMA_BYTES_MAX\n"
-        "        || off != G_OBJ_OFF(s)) {\n"
-        "        G_ROOT_FAIL(key, len, \"its object is of a version this program does not "
+        "    if (b[0] == 1) { /* before the schema (docs/store.md) */\n"
+        "        return g_other_form(\"its object is of version 1, which this program does not "
         "read\");\n"
+        "    }\n"
+        "    if (b[0] != G_OBJ_VERSION) {\n"
+        "        return \"its object's version is none a program writes\";\n"
+        "    }\n"
+        "    if (b[1] != 0 || zero != 0 || *s == 0 || *s > SCHEMA_BYTES_MAX || off != "
+        "G_OBJ_OFF(*s)) {\n"
+        "        return \"its object's header is not one of this version\";\n"
         "    }\n"
         "    cell_store_id(store);\n"
         "    if (memcmp(b + 40, store, 16) != 0) {\n"
-        "        G_ROOT_FAIL(key, len, \"its object is another table's, a fork's or another "
-        "Garden's\");\n"
+        "        return \"its object is another table's, a fork's or another Garden's\";\n"
         "    }\n"
-        "    return s;\n"
+        "    return 0;\n"
         "}\n"
         "\n"
         "/* An object's header and schema at b, the root's own. */\n"
@@ -675,7 +819,12 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "        G_ROOT_FAIL(key, len, \"its object cannot be opened\");\n"
         "    }\n"
         "    g_obj_map(i, key, len, name, name_len, guard, &info);\n"
-        "    if (g_obj_head(key, len, o->base) != slen || memcmp(o->base + 8, type, 32) != 0) {\n"
+        "    uint32_t    s;\n"
+        "    const char* why = g_obj_head(o->base, &s);\n"
+        "    if (why != 0) {\n"
+        "        g_root_fail_why(key, len, why);\n"
+        "    }\n"
+        "    if (s != slen || memcmp(o->base + 8, type, 32) != 0) {\n"
         "        G_ROOT_FAIL(key, len, \"its object holds another type than its entry says\");\n"
         "    }\n"
         "    o->off = G_OBJ_OFF(slen);\n"
@@ -742,34 +891,40 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "/* An object for a root the table names none for: made, mapped, its header\n"
         " * written and its entry put in w, whose commit holds the object too, so\n"
         " * that the two reach the drive in one flush. Its value is zero bytes, its\n"
-        " * type's empty value (docs/lang.md 3, \"Zero values\"). */\n"
+        " * type's empty value (docs/lang.md 3, \"Zero values\"). A root a development\n"
+        " * start dropped gets its object with put 0: its old entry stays until the\n"
+        " * root's commit puts the new one, and an object no commit names is one\n"
+        " * zero block that nothing names, as a start's that ends before its commit. */\n"
         "static void g_obj_make(int64_t w, uint32_t i, const char* key, uint32_t len, const char* "
         "name,\n"
         "    uint32_t name_len, const uint8_t* type, const uint8_t* schema, uint32_t slen,\n"
-        "    uint64_t guard) {\n"
+        "    uint64_t guard, _Bool put) {\n"
         "    struct sys_space_info info;\n"
         "    g_obj_create(i, key, len, 1);\n"
         "    g_obj_map(i, key, len, name, name_len, guard, &info);\n"
         "    g_obj_header(g_objs[i].base, type, schema, slen);\n"
         "    g_objs[i].off = G_OBJ_OFF(slen);\n"
-        "    g_obj_put(w, i, key, len, type, schema, slen);\n"
+        "    if (put) {\n"
+        "        g_obj_put(w, i, key, len, type, schema, slen);\n"
+        "    }\n"
         "}\n"
         "\n"
         "/* Blocks [0, blocks) of the space of handle at slots of their own, which\n"
         " * are not a run. sv keeps a handle's windows until the handle is dropped\n"
         " * and maps a block once per handle, so a mapping of these is the handle's\n"
-        " * only one and ends with it (cell_space_close). */\n"
+        " * only one and ends with it (cell_space_close). 0 and why when the slots\n"
+        " * or sv refuse. */\n"
         "static uint8_t* g_obj_window(\n"
-        "    int64_t handle, const char* key, uint32_t len, uint64_t blocks, struct "
-        "sys_space_info* info) {\n"
+        "    int64_t handle, uint64_t blocks, struct sys_space_info* info, const char** why) {\n"
         "    uint64_t va = cell_space_reserve(handle, blocks);\n"
         "    if (va == 0) {\n"
-        "        G_ROOT_FAIL(key, len, \"its object and its rewrite need more of the space slots "
-        "than are \"\n"
-        "                              \"free\");\n"
+        "        *why = g_other_form(\n"
+        "            \"its object and its rewrite need more of the space slots than are free\");\n"
+        "        return (uint8_t*)0;\n"
         "    }\n"
         "    if (cell_space_map_at(handle, 0, blocks, va, info) < 0) {\n"
-        "        G_ROOT_FAIL(key, len, \"sv refused the map of its object\");\n"
+        "        *why = \"sv refused the map of its object\";\n"
+        "        return (uint8_t*)0;\n"
         "    }\n"
         "    return (uint8_t*)(uintptr_t)va;\n"
         "}\n"
@@ -786,15 +941,14 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "    }\n"
         "}\n"
         "\n"
-        "/* The space with id opened, or the end of the cell. */\n"
-        "static int64_t g_obj_open_id(const char* key, uint32_t len, const uint64_t id[2]) {\n"
+        "/* The space with id opened, or why not, a negative handle. */\n"
+        "static int64_t g_obj_open_id(const uint64_t id[2], const char** why) {\n"
         "    int64_t h = cell_space_open(id);\n"
-        "    if (h == SYS_E_INVALID) {\n"
-        "        G_ROOT_FAIL(key, len, \"its object is not on this machine\");\n"
-        "    }\n"
-        "    if (h < 0) {\n"
-        "        G_ROOT_FAIL(key, len, \"its object cannot be opened\");\n"
-        "    }\n"
+        "    /* Decision: a development start drops an object of another form that is\n"
+        "     * not on this machine, as it does one it cannot convert */\n"
+        "    *why = h == SYS_E_INVALID ? g_other_form(\"its object is not on this machine\")\n"
+        "         : h < 0              ? \"its object cannot be opened\"\n"
+        "                              : (const char*)0;\n"
         "    return h;\n"
         "}\n"
         "\n"
@@ -802,6 +956,13 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "    if (cell_space_close(h) != 0) {\n"
         "        G_ROOT_FAIL(key, len, \"a handle of its object does not close\");\n"
         "    }\n"
+        "}\n"
+        "\n"
+        "/* The old object's handle closed, and why the rewrite gave up. */\n"
+        "static const char* g_obj_give_up(const char* key, uint32_t len, int64_t old, const char* "
+        "why) {\n"
+        "    g_obj_drop(key, len, old);\n"
+        "    return why;\n"
         "}\n"
         "\n"
         "/* An object of another schema than the program's (docs/lang.md 3, \"A root\n"
@@ -816,8 +977,9 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         " * shape would drop what the program does not know. The old object stays in\n"
         " * the store; nothing deletes one yet. The mappings go with their handles,\n"
         " * the new space's after a second handle of it is open, which keeps its\n"
-        " * writes and which the run of the start maps. */\n"
-        "static void g_obj_rewrite(int64_t w, uint32_t i, const char* key, uint32_t len,\n"
+        " * writes and which the run of the start maps. Where the old object cannot\n"
+        " * be read as one of the program's form, why not, its handle closed. */\n"
+        "static const char* g_obj_rewrite(int64_t w, uint32_t i, const char* key, uint32_t len,\n"
         "    const uint8_t* type, const uint8_t* schema, uint32_t slen) {\n"
         "    struct g_obj*         o = &g_objs[i];\n"
         "    struct sys_space_info info;\n"
@@ -825,37 +987,58 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "    uint8_t               h[SHA256_SIZE];\n"
         "    uint32_t              more;\n"
         "    uint64_t              t0 = cell_ticks();\n"
-        "    int64_t               old = g_obj_open_id(key, len, o->id);\n"
-        "    (void)g_obj_window(old, key, len, 1, &info); /* block 0: the count of blocks */\n"
+        "    const char*           why;\n"
+        "    int64_t               old = g_obj_open_id(o->id, &why);\n"
+        "    if (why != 0) {\n"
+        "        return why;\n"
+        "    }\n"
+        "    if (g_obj_window(old, 1, &info, &why) == 0) { /* block 0: the count of blocks */\n"
+        "        return g_obj_give_up(key, len, old, why);\n"
+        "    }\n"
         "    g_obj_drop(key, len, old);\n"
-        "    uint64_t       blocks = info.blocks;\n"
-        "    old = g_obj_open_id(key, len, o->id);\n"
-        "    const uint8_t* ob = g_obj_window(old, key, len, blocks, &info);\n"
-        "    uint32_t       s = g_obj_head(key, len, ob);\n"
-        "    uint32_t       ooff = G_OBJ_OFF(s);\n"
+        "    uint64_t blocks = info.blocks;\n"
+        "    old = g_obj_open_id(o->id, &why);\n"
+        "    if (why != 0) {\n"
+        "        return why;\n"
+        "    }\n"
+        "    const uint8_t* ob = g_obj_window(old, blocks, &info, &why);\n"
+        "    if (ob == 0) {\n"
+        "        return g_obj_give_up(key, len, old, why);\n"
+        "    }\n"
+        "    uint32_t s;\n"
+        "    why = g_obj_head(ob, &s);\n"
+        "    if (why != 0) {\n"
+        "        return g_obj_give_up(key, len, old, why);\n"
+        "    }\n"
+        "    uint32_t ooff = G_OBJ_OFF(s);\n"
         "    sha256(ob + G_OBJ_HEAD, s, h);\n"
         "    if (memcmp(h, ob + 8, SHA256_SIZE) != 0) {\n"
-        "        G_ROOT_FAIL(key, len, \"its object's schema hash is not its schema's\");\n"
+        "        return g_obj_give_up(key, len, old, \"its object's schema hash is not its "
+        "schema's\");\n"
         "    }\n"
         "    if (memcmp(ob + 8, o->hash, SHA256_SIZE) != 0) {\n"
-        "        G_ROOT_FAIL(key, len, \"its entry and its object hold two schemas\");\n"
+        "        return g_obj_give_up(key, len, old, \"its entry and its object hold two "
+        "schemas\");\n"
         "    }\n"
         "    int64_t r = schema_parse(&g_sch_o, ob + G_OBJ_HEAD, s);\n"
         "    if (r == SCHEMA_E_SLICE) {\n"
-        "        G_ROOT_FAIL(key, len, \"its object holds a slice, which this program does not "
-        "read\");\n"
+        "        return g_obj_give_up(key, len, old,\n"
+        "            g_other_form(\"its object holds a slice, which this program does not "
+        "read\"));\n"
         "    }\n"
         "    if (r != 0) {\n"
-        "        G_ROOT_FAIL(key, len, \"its object's schema cannot be read\");\n"
+        "        return g_obj_give_up(key, len, old, \"its object's schema cannot be read\");\n"
         "    }\n"
         "    if (schema_parse(&g_sch_p, schema, slen) != 0) {\n"
         "        G_FAIL(\"persist: the program's own schema cannot be read\\n\");\n"
         "    }\n"
         "    if (schema_compare(&g_sch_o, &g_sch_p, key, \"object\", g_owhy, &more) != 0) {\n"
-        "        g_root_fail_why(key, len, g_owhy);\n"
+        "        return g_obj_give_up(key, len, old, g_other_form(g_owhy));\n"
         "    }\n"
         "    if (more & SCHEMA_MORE_FROM) {\n"
-        "        G_ROOT_FAIL(key, len, \"its object is of a later form than this program's\");\n"
+        "        return g_obj_give_up(\n"
+        "            key, len, old, g_other_form(\"its object is of a later form than this "
+        "program's\"));\n"
         "    }\n"
         "    /* the measure, bounded by the root's run, where the new object is\n"
         "     * mapped at the start: no value larger is read at all */\n"
@@ -863,22 +1046,35 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "    uint32_t noff = G_OBJ_OFF(slen);\n"
         "    r = schema_convert(&g_sch_o, ob + ooff, n, &g_sch_p, (uint8_t*)0,\n"
         "        (uint64_t)G_OBJ_SLOTS * SYS_BLOCK_SIZE - noff, SCHEMA_LOOSE, key, g_owhy, &m);\n"
+        "    /* Decision: a value the program's form cannot hold, a variant or a\n"
+        "     * field it lacks or a bare link on no value, which an earlier program\n"
+        "     * left after a trim and which no form can hold, is of another form to\n"
+        "     * a development start, as an unknown variant is: the program has no\n"
+        "     * other way past it. */\n"
         "    if (r == SCHEMA_E_UNKNOWN) {\n"
-        "        g_root_fail_why(key, len, g_owhy);\n"
+        "        return g_obj_give_up(key, len, old, g_other_form(g_owhy));\n"
         "    }\n"
         "    if (r == SCHEMA_E_LIMIT) {\n"
-        "        G_ROOT_FAIL(key, len, \"its object in this program's form is larger than its run "
-        "\"\n"
-        "                              \"of the space slots\");\n"
+        "        return g_obj_give_up(key, len, old,\n"
+        "            g_other_form(\n"
+        "                \"its object in this program's form is larger than its run of the space "
+        "slots\"));\n"
         "    }\n"
         "    if (r != 0) {\n"
-        "        G_ROOT_FAIL(key, len, \"its object is not a value of its schema: a length, a tag "
-        "\"\n"
-        "                              \"or a link in it is none, or runs past its blocks\");\n"
+        "        return g_obj_give_up(key, len, old,\n"
+        "            \"its object is not a value of its schema: a length, a tag or a link in it is "
+        "none, \"\n"
+        "            \"or runs past its blocks\");\n"
         "    }\n"
         "    uint64_t nblocks = (noff + m.end + SYS_BLOCK_SIZE - 1) / SYS_BLOCK_SIZE;\n"
         "    g_obj_create(i, key, len, nblocks);\n"
-        "    uint8_t* nb = g_obj_window(o->handle, key, len, nblocks, &info);\n"
+        "    uint8_t* nb = g_obj_window(o->handle, nblocks, &info, &why);\n"
+        "    if (nb == 0) {\n"
+        "        g_obj_drop(key, len, o->handle); /* the new space stays empty, as a start's can "
+        "*/\n"
+        "        o->handle = 0;\n"
+        "        return g_obj_give_up(key, len, old, why);\n"
+        "    }\n"
         "    g_obj_header(nb, type, schema, slen);\n"
         "    r = schema_convert(&g_sch_o, ob + ooff, n, &g_sch_p, nb + noff,\n"
         "        nblocks * SYS_BLOCK_SIZE - noff, SCHEMA_LOOSE, key, g_owhy, &m);\n"
@@ -886,7 +1082,10 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "        G_FAIL(\"persist: a value that was measured does not convert\\n\");\n"
         "    }\n"
         "    int64_t writer = o->handle;\n"
-        "    o->handle = g_obj_open_id(key, len, o->id);\n"
+        "    o->handle = g_obj_open_id(o->id, &why);\n"
+        "    if (why != 0) {\n"
+        "        G_ROOT_FAIL(key, len, \"its new object cannot be opened\");\n"
+        "    }\n"
         "    g_obj_drop(key, len, writer);\n"
         "    g_obj_drop(key, len, old);\n"
         "    g_obj_put(w, i, key, len, type, schema, slen);\n"
@@ -909,6 +1108,41 @@ static void emit_objects_runtime(struct emitter* em, uint32_t count) {
         "        g_write(\" links that landed on no value written as none\", 46);\n"
         "    }\n"
         "    g_write(\"\\n\", 1);\n"
+        "    return 0;\n"
+        "}\n"
+        "\n"
+        "/* Under a development start, an object the table names of the program's\n"
+        " * schema hash: its header read before any run takes the slots, so that one\n"
+        " * of version 1 is dropped as a rewrite drops one, where the open would end\n"
+        " * the cell (docs/lang.md 3, \"A development start\"). Anything else, an\n"
+        " * object not on this machine or damaged, is the open's to say. */\n"
+        "static void g_obj_peek_root(\n"
+        "    uint32_t i, const char* key, uint32_t len, const char* tname, const char* source) {\n"
+        "    struct sys_space_info info;\n"
+        "    const char*           why;\n"
+        "    uint32_t              s;\n"
+        "    int64_t               h = g_obj_open_id(g_objs[i].id, &why);\n"
+        "    if (why != 0) {\n"
+        "        return;\n"
+        "    }\n"
+        "    const uint8_t* b = g_obj_window(h, 1, &info, &why);\n"
+        "    g_form = 0;\n"
+        "    why = b != 0 ? g_obj_head(b, &s) : (const char*)0;\n"
+        "    g_obj_drop(key, len, h);\n"
+        "    if (why != 0 && g_form) {\n"
+        "        g_obj_drop_root(i, key, len, why, tname, source);\n"
+        "    }\n"
+        "}\n"
+        "\n"
+        "/* g_obj_rewrite, and where it says why not, g_obj_drop_root. */\n"
+        "static void g_obj_rewrite_root(int64_t w, uint32_t i, const char* key, uint32_t len,\n"
+        "    const uint8_t* type, const uint8_t* schema, uint32_t slen, const char* tname,\n"
+        "    const char* source) {\n"
+        "    g_form = 0;\n"
+        "    const char* why = g_obj_rewrite(w, i, key, len, type, schema, slen);\n"
+        "    if (why != 0) {\n"
+        "        g_obj_drop_root(i, key, len, why, tname, source);\n"
+        "    }\n"
         "}\n");
 }
 
@@ -956,6 +1190,46 @@ static const char* schema_cname(struct emitter* em, uint32_t d, char* buf) {
     def_cstr(em, d, name);
     snprintf(buf, CX_MAX, "gs_%s", name);
     return buf;
+}
+
+/* Root d's definition as a development start's warning names it, the path
+ * of its file in the tree and its line, "tests/user.g:22" (lang.md 3, "A
+ * type that changed"): the namespace's path, the tree's own whatever its
+ * root is called on lang's command line, or a text's name as given. Its
+ * place and its type's name are in the image and in no hash (lang.md 2,
+ * "The two hashes"). A C string literal's contents. */
+static void root_source(struct emitter* em, uint32_t d, char* buf, size_t max) {
+    const struct unit* u = em->ck->u;
+    const struct tok*  t = &u->toks[em->ck->defs[d].tok];
+    const struct file* fi = NULL;
+    const char*        parts[NS_DEPTH_MAX + 1]; /* a namespace's words, the nearest first */
+    uint32_t           n = 0;
+    size_t             at = 0;
+    for (uint32_t f = 0; f < u->file_count; f++) {
+        if (t->off >= u->files[f].src_off && t->off < u->files[f].src_off + u->files[f].src_len) {
+            fi = &u->files[f];
+        }
+    }
+    if (fi == NULL || (u->has_text && fi == &u->files[0])) {
+        snprintf(buf, max, "%s:%u", fi != NULL ? u->paths + fi->path : "?", t->line);
+    } else {
+        for (uint32_t ns = fi->ns; ns > NS_ROOT && n <= NS_DEPTH_MAX; ns = u->nss[ns].parent) {
+            parts[n++] = u->paths + u->nss[ns].name;
+        }
+        buf[0] = 0;
+        while (n > 0 && at < max) { /* Bound: the depth */
+            n--;
+            at += (size_t)snprintf(buf + at, max - at, "%s%s", parts[n], n > 0 ? "/" : "");
+        }
+        if (at < max) {
+            snprintf(buf + at, max - at, "%s.g:%u", fi->ns == NS_ROOT ? "prelude" : "", t->line);
+        }
+    }
+    for (char* c = buf; *c != 0; c++) {
+        if (*c == '"' || *c == '\\' || (unsigned char)*c < ' ') {
+            *c = '_';
+        }
+    }
 }
 
 /* The layout lib/schema.c gives node x of schema s, held to C's for t, the
@@ -1276,6 +1550,8 @@ static void elem_sizes(struct emitter* em, uint32_t t, char* out, size_t max) {
 static void load_entries(struct emitter* em) {
     struct checker* ck = em->ck;
     char            sname[CX_MAX];
+    char            tn[TYPE_STR_MAX];
+    char            source[CX_MAX];
     char            key[DEF_STR_MAX];
     char            place[CX_MAX];
     char            hash[CX_MAX];
@@ -1286,6 +1562,7 @@ static void load_entries(struct emitter* em) {
         "/* Every root's entry, before the globals' initializers and main, then\n"
         " * every object opened, or made with its entry in one commit. */\n"
         "static void g_roots_load(void) {\n"
+        "    g_discard = (g_boot->flags & SYS_CELL_DISCARD) != 0;\n"
         "    kvt_attach(&g_table, cell_store());\n"
         "    int64_t r = kv_begin_read(g_table.s, 0);\n"
         "    if (r < 0) {\n"
@@ -1308,14 +1585,17 @@ static void load_entries(struct emitter* em) {
         }
         root_cnames(em, d, place, hash);
         root_key(ck, d, key);
+        root_source(em, d, source, sizeof source);
         if (root_object(em, d)) {
             ebuf_printf(
                 &em->decls,
-                "        g_obj_read(r, %u, \"%s\", %u, %s);\n",
+                "        g_obj_read(r, %u, \"%s\", %u, %s, \"%s\", \"%s\");\n",
                 object_index(em, d),
                 key,
                 (uint32_t)strlen(key),
-                hash);
+                hash,
+                type_str(ck, ck->defs[d].type, tn),
+                source);
             continue;
         }
         check_fn(em, ck->defs[d].type, check);
@@ -1323,7 +1603,7 @@ static void load_entries(struct emitter* em) {
         ebuf_printf(
             &em->decls,
             "        g_root_read(r, \"%s\", %u, &%s, (uint32_t)sizeof %s, %s, %s, (uint32_t)sizeof "
-            "%s,\n            %s, &g_kepts[%u]);\n",
+            "%s,\n            %s, &g_kepts[%u], \"%s\", \"%s\");\n",
             key,
             (uint32_t)strlen(key),
             place,
@@ -1332,7 +1612,9 @@ static void load_entries(struct emitter* em) {
             sname,
             sname,
             check,
-            entry_index(em, d));
+            entry_index(em, d),
+            type_str(ck, ck->defs[d].type, tn),
+            source);
     }
     ebuf_put(
         &em->decls,
@@ -1348,6 +1630,8 @@ static void load_entries(struct emitter* em) {
 static void load_objects(struct emitter* em) {
     struct checker* ck = em->ck;
     char            sname[CX_MAX];
+    char            tn[TYPE_STR_MAX];
+    char            source[CX_MAX];
     char            key[DEF_STR_MAX];
     char            cb[CX_MAX];
     char            place[CX_MAX];
@@ -1366,6 +1650,7 @@ static void load_objects(struct emitter* em) {
         root_cnames(em, d, place, hash);
         root_key(ck, d, key);
         schema_cname(em, d, sname);
+        root_source(em, d, source, sizeof source);
         ebuf_printf(
             &em->decls,
             "    if (g_objs[%u].found && g_objs[%u].other) {\n"
@@ -1373,7 +1658,10 @@ static void load_objects(struct emitter* em) {
             "            w = g_obj_begin(\"%s\", %u);\n"
             "            made = 1;\n"
             "        }\n"
-            "        g_obj_rewrite(w, %u, \"%s\", %u, %s, %s, (uint32_t)sizeof %s);\n"
+            "        g_obj_rewrite_root(w, %u, \"%s\", %u, %s, %s, (uint32_t)sizeof %s, \"%s\",\n"
+            "            \"%s\");\n"
+            "    } else if (g_discard && g_objs[%u].found) {\n"
+            "        g_obj_peek_root(%u, \"%s\", %u, \"%s\", \"%s\");\n"
             "    }\n",
             k,
             k,
@@ -1384,7 +1672,15 @@ static void load_objects(struct emitter* em) {
             (uint32_t)strlen(key),
             hash,
             sname,
-            sname);
+            sname,
+            type_str(ck, ck->defs[d].type, tn),
+            source,
+            k,
+            k,
+            key,
+            (uint32_t)strlen(key),
+            tn,
+            source);
     }
     for (uint32_t i = 0; i < ck->prog_count; i++) {
         uint32_t d = ck->prog[i];
@@ -1406,6 +1702,10 @@ static void load_objects(struct emitter* em) {
             "        g_obj_open(%u, \"%s\", %u, \"persist %s\", %u, %s, (uint32_t)sizeof %s, "
             "guard%u,\n"
             "            %s);\n"
+            "    } else if (g_objs[%u].dropped) { /* its entry waits for its commit */\n"
+            "        g_obj_make(0, %u, \"%s\", %u, \"persist %s\", %u, %s, %s, (uint32_t)sizeof "
+            "%s,\n"
+            "            guard%u, 0);\n"
             "    } else {\n"
             "        if (!made) {\n"
             "            w = g_obj_begin(\"%s\", %u);\n"
@@ -1413,7 +1713,7 @@ static void load_objects(struct emitter* em) {
             "        }\n"
             "        g_obj_make(w, %u, \"%s\", %u, \"persist %s\", %u, %s, %s, (uint32_t)sizeof "
             "%s,\n"
-            "            guard%u);\n"
+            "            guard%u, 1);\n"
             "    }\n"
             "    %s = (%s*)(g_objs[%u].base + g_objs[%u].off);\n",
             k,
@@ -1428,6 +1728,16 @@ static void load_objects(struct emitter* em) {
             sname,
             k,
             fits_fn(em, ck->defs[d].type, check),
+            k,
+            k,
+            key,
+            len,
+            key,
+            len + 8,
+            hash,
+            sname,
+            sname,
+            k,
             key,
             len,
             k,
@@ -1448,8 +1758,18 @@ static void load_objects(struct emitter* em) {
      * and its entry reach the drive in one flush, which one COMMIT gives;
      * that they are on the drive before main runs would be a wait for
      * nothing the program can see, since an object no commit filled is
-     * its type's empty value either way. */
-    ebuf_put(&em->decls, "    if (made) {\n        g_commit_end(w, 0);\n    }\n");
+     * its type's empty value either way. A writer that put no entry, every
+     * root it was begun for dropped by a development start, is aborted: the
+     * table is as it was until the program commits, and the new object's
+     * space, which the store keeps as it keeps a rewrite's old one, is named
+     * by nothing until then. */
+    ebuf_put(
+        &em->decls,
+        "    if (made && g_tx_n > 1) { /* an entry put, its object among the commit's */\n"
+        "        g_commit_end(w, 0);\n"
+        "    } else if (made && kvt_abort(&g_table, w) != 0) {\n"
+        "        G_FAIL(\"persist: the table's writer does not end\\n\");\n"
+        "    }\n");
 }
 
 uint32_t emit_roots(struct emitter* em) {

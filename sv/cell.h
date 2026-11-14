@@ -200,6 +200,11 @@ int64_t cell_prepare(
  * as event 0 of its CQ, the capabilities into its table (docs/mailbox.md
  * 6). Before the cell runs. */
 void cell_set_entry(struct cell* c, uint64_t entry);
+/* A development start (SYS_CELL_DISCARD) into its boot info, before the
+ * cell runs: its runtime reads a persistent root whose stored value is of
+ * another form as its zero value and says so (docs/lang.md 3, "A type
+ * that changed"). */
+void cell_set_discard(struct cell* c);
 void cell_first_message(
     struct cell*          c,
     const uint8_t*        payload,

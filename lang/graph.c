@@ -37,6 +37,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "lang/graph_in.h"
+#include "lib/civil.h"
 
 #define SESSION_HEAD    105u /* version, flags, base, root, other, the ref's length */
 #define SESSION_MAX     (SESSION_HEAD + GRAPH_NAME_MAX)
@@ -2492,28 +2493,18 @@ int graph_export(
 
 /* ---- log ------------------------------------------------------------------------ */
 
-/* The clock's physical part as a date and time in UTC, from days since
- * 1970 by the civil calendar (Howard Hinnant's days_from_civil, inverted). */
+/* The clock's physical part as a date and time in UTC (lib/civil.h). */
 static void clock_str(uint64_t clock, char* out, size_t max) {
-    uint64_t ms = (clock >> 16) + KVT_EPOCH_MS;
-    int64_t  days = (int64_t)(ms / 86400000u);
-    uint64_t in_day = ms % 86400000u;
-    int64_t  z = days + 719468;
-    int64_t  era = z / 146097;
-    int64_t  doe = z - era * 146097;
-    int64_t  yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    int64_t  doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    int64_t  mp = (5 * doy + 2) / 153;
-    int64_t  day = doy - (153 * mp + 2) / 5 + 1;
-    int64_t  month = mp < 10 ? mp + 3 : mp - 9;
-    int64_t  year = yoe + era * 400 + (month <= 2);
+    uint64_t     ms = (clock >> 16) + KVT_EPOCH_MS;
+    uint64_t     in_day = ms % 86400000u;
+    struct civil c = civil_from_days((int64_t)(ms / 86400000u));
     snprintf(
         out,
         max,
-        "%04lld-%02lld-%02lldT%02u:%02u:%02uZ",
-        (long long)year,
-        (long long)month,
-        (long long)day,
+        "%04lld-%02u-%02uT%02u:%02u:%02uZ",
+        (long long)c.year,
+        c.month,
+        c.day,
         (unsigned)(in_day / 3600000u),
         (unsigned)(in_day / 60000u % 60u),
         (unsigned)(in_day / 1000u % 60u));

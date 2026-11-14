@@ -29,6 +29,7 @@ let PIN_NAME_MAX = 240 // INIT_PIN_NAME_MAX
 let INIT_E_NOIMAGE: Int64 = -32, INIT_E_TOOBIG: Int64 = -33, SYS_E_FULL: Int64 = -5, KV_E_CORRUPT: Int64 = -71
 let SYS_E_INVALID: Int64 = -1
 let CELL_CLIENT: UInt32 = 1
+let CELL_DISCARD: UInt32 = 4 // SYS_CELL_DISCARD: a development start (docs/lang.md 3)
 let INPUT_MOVE: UInt32 = 1, INPUT_BUTTON: UInt32 = 2, INPUT_WHEEL: UInt32 = 3, INPUT_KEY: UInt32 = 4
 let EXIT_STOPPED: Int64 = -1, EXIT_FAULTED: Int64 = -2
 
@@ -1092,13 +1093,14 @@ struct StartResult {
 
 // A cell from the cached image under the label, which names its heap and
 // its default store; the cell's index comes back. A start pins nothing.
-func start(_ c: Connection, hash: String, label: String, client: Bool) throws -> StartResult {
+func start(_ c: Connection, hash: String, label: String, client: Bool, discard: Bool) throws -> StartResult {
     let h = try parseHash(hash)
     let labelBytes = Array(label.utf8)
     if labelBytes.isEmpty || labelBytes.count >= BOOT_PATH_MAX || labelBytes.contains(0) {
         throw Failure("\(label): a label is 1 to \(BOOT_PATH_MAX - 1) bytes")
     }
-    let payload = h + le32(client ? CELL_CLIENT : 0) + le32(0) + labelBytes + [UInt8](repeating: 0, count: BOOT_PATH_MAX - labelBytes.count)
+    let flags = (client ? CELL_CLIENT : 0) | (discard ? CELL_DISCARD : 0)
+    let payload = h + le32(flags) + le32(0) + labelBytes + [UInt8](repeating: 0, count: BOOT_PATH_MAX - labelBytes.count)
     let start = DispatchTime.now().uptimeNanoseconds
     try sendRecord(c, AGENT_START, payload)
     guard let result = try recvDone(c, timeoutMs: 10000) else { throw Failure("no DONE for the start within 10 s", lost: true) }
@@ -1193,12 +1195,12 @@ struct LoadResult {
 // A push and a start under the name a boot would give the image,
 // /garden/<path>, so that it finds the heap a boot-time run of the same
 // image made; the cell's index comes back.
-func load(_ c: Connection, image: String, client: Bool) throws -> LoadResult {
+func load(_ c: Connection, image: String, client: Bool, discard: Bool) throws -> LoadResult {
     let cellName = "/garden/" + (try repoPath(image))
     if Array(cellName.utf8).count >= BOOT_PATH_MAX { throw Failure("\(cellName): longer than a name may be") }
     let start0 = DispatchTime.now().uptimeNanoseconds
     let p = try push(c, image: image)
-    let s = try start(c, hash: p.hash, label: cellName, client: client)
+    let s = try start(c, hash: p.hash, label: cellName, client: client, discard: discard)
     return LoadResult(cell: s.cell, name: cellName, bytes: p.bytes, us: (DispatchTime.now().uptimeNanoseconds - start0) / 1000)
 }
 

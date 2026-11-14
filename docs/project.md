@@ -209,6 +209,7 @@ struct sys_boot_info {
   uint64_t identity[2];        // the store's identity (docs/kvt.md 5)
   uint64_t sync;               // the Channel to the replicator, 0 without one (docs/kvr.md 5)
   uint64_t entry;              // 0, or the index SPAWN was given (docs/mailbox.md 6)
+  uint64_t flags;              // SYS_CELL_DISCARD: a development start (docs/lang.md 3)
 };
 
 struct sys_slot {              // 64 bytes

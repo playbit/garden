@@ -8,9 +8,9 @@
 //   garden boot [-n <name>] [offscreen=1|background=1] [incognito=1] [display=<W>x<H>] [name=value]... [<image.bin>...]
 //   garden ping [-n <name>] [-c <count>]
 //   garden input [-n <name>] "<event>"... | -f <file>
-//   garden load [-n <name>] [-w <seconds>] <image.bin> [client]
+//   garden load [-n <name>] [-w <seconds>] <image.bin> [client] [discard]
 //   garden push [-n <name>] <image.bin>
-//   garden start [-n <name>] [-w <seconds>] <hash> <label> [client]
+//   garden start [-n <name>] [-w <seconds>] <hash> <label> [client] [discard]
 //   garden images|collect [-n <name>]
 //   garden pin [-n <name>] <name> <hash>
 //   garden unpin [-n <name>] <name>
@@ -150,13 +150,16 @@ func inputCommand(_ instance: Instance) throws {
     }
 }
 
-// "client" after a load's or a start's other words, or nothing.
-func clientWord(_ words: ArraySlice<String>) throws -> Bool {
+// "client" and "discard" after a load's or a start's other words, or
+// nothing: a client of the compositor, a development start (docs/lang.md 3,
+// "A type that changed").
+func startWords(_ words: ArraySlice<String>) throws -> (client: Bool, discard: Bool) {
     var client = false
+    var discard = false
     for a in words {
-        if a == "client" { client = true } else { throw Failure("\(a): not client") }
+        if a == "client" { client = true } else if a == "discard" { discard = true } else { throw Failure("\(a): not client or discard") }
     }
-    return client
+    return (client, discard)
 }
 
 // A started cell, for a client its first frame, and with -w its end if it
@@ -168,27 +171,27 @@ func followStart(_ c: Connection, cell: UInt32, client: Bool) throws {
     if watchSeconds > 0, let x = try watchExited(c, seconds: watchSeconds, cell: cell) { say("garden: " + x.line) }
 }
 
-// garden load <image> [client]: a push and a start under /garden/<path>:
-// the cell's index and, for a client, its first frame.
+// garden load <image> [client] [discard]: a push and a start under
+// /garden/<path>: the cell's index and, for a client, its first frame.
 func loadCommand(_ instance: Instance) throws {
-    guard let path = rest.first else { throw Failure("garden load <image.bin> [client]") }
-    let client = try clientWord(rest.dropFirst())
+    guard let path = rest.first else { throw Failure("garden load <image.bin> [client] [discard]") }
+    let w = try startWords(rest.dropFirst())
     let c = try connect(instance)
     defer { close(c.fd) }
-    let r = try load(c, image: path, client: client)
+    let r = try load(c, image: path, client: w.client, discard: w.discard)
     say("garden: " + r.line)
-    try followStart(c, cell: r.cell, client: client)
+    try followStart(c, cell: r.cell, client: w.client)
 }
 
-// garden start <hash> <label> [client]: a cell from the cache.
+// garden start <hash> <label> [client] [discard]: a cell from the cache.
 func startCommand(_ instance: Instance) throws {
-    guard rest.count >= 2 else { throw Failure("garden start <hash> <label> [client]") }
-    let client = try clientWord(rest.dropFirst(2))
+    guard rest.count >= 2 else { throw Failure("garden start <hash> <label> [client] [discard]") }
+    let w = try startWords(rest.dropFirst(2))
     let c = try connect(instance)
     defer { close(c.fd) }
-    let r = try start(c, hash: rest[0], label: rest[1], client: client)
+    let r = try start(c, hash: rest[0], label: rest[1], client: w.client, discard: w.discard)
     say("garden: " + r.line)
-    try followStart(c, cell: r.cell, client: client)
+    try followStart(c, cell: r.cell, client: w.client)
 }
 
 // garden stop <cell>: the cell ends as if it had exited; its EXITED is

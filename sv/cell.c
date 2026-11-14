@@ -165,6 +165,7 @@ static void write_boot_state(struct cell* c) {
     boot->store = 0;    /* cell_set_store, likewise */
     boot->sync = 0;     /* cell_set_sync, with a replicator */
     boot->entry = 0;    /* cell_set_entry, for a spawned cell */
+    boot->flags = 0;    /* cell_set_discard, for a development start */
     store_identity(boot->identity);
     c->ring = (volatile struct sys_ring*)cell_ram_at(c, SYS_RING_IPA);
     c->ring->magic = SYS_RING_MAGIC;
@@ -439,6 +440,11 @@ int64_t cell_prepare(
 void cell_set_entry(struct cell* c, uint64_t entry) {
     struct sys_boot_info* boot = (struct sys_boot_info*)cell_ram_at(c, SYS_BOOT_INFO_IPA);
     boot->entry = entry;
+}
+
+void cell_set_discard(struct cell* c) {
+    struct sys_boot_info* boot = (struct sys_boot_info*)cell_ram_at(c, SYS_BOOT_INFO_IPA);
+    boot->flags |= SYS_CELL_DISCARD;
 }
 
 void cell_set_heap(struct cell* c, int64_t handle) {
@@ -2200,7 +2206,7 @@ static int64_t op_cell_start(struct cell* c, const struct sys_slot* s) {
     if (n == 0 || n == sizeof a.name) {
         return SYS_E_INVALID; /* an empty name, or no NUL within the limit */
     }
-    if ((a.flags & ~(uint64_t)(SYS_CELL_CLIENT | SYS_CELL_REPLICATOR)) != 0
+    if ((a.flags & ~(uint64_t)(SYS_CELL_CLIENT | SYS_CELL_REPLICATOR | SYS_CELL_DISCARD)) != 0
         || (a.slot != SYS_CELL_ANY && a.slot >= SYS_CELL_INDEX_LIMIT) || a.incarnation != 0)
     {
         return SYS_E_INVALID;

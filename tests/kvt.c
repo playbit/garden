@@ -6,6 +6,7 @@
  * one hash again and the host's time as a date, and commits the store with
  * SYNC. The next boot verifies the tree and finds the merged entries. */
 #include "cell/cell.h"
+#include "lib/civil.h"
 
 #define ENTRIES 1000
 #define SAY(s)  cell_write(s, sizeof s - 1)
@@ -72,25 +73,15 @@ static void put_hex(const uint8_t* b, uint32_t n) {
     }
 }
 
-/* The wall clock as a date: days since 1970 to a civil date (Howard
- * Hinnant's algorithm), then the time of day. */
+/* The wall clock as a date (lib/civil.h), then the time of day. */
 static void put_date(uint64_t unix_ns) {
-    uint64_t s = unix_ns / 1000000000u;
-    uint64_t days = s / 86400;
-    uint64_t z = days + 719468;
-    uint64_t era = z / 146097;
-    uint64_t doe = z - era * 146097;
-    uint64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    uint64_t y = yoe + era * 400;
-    uint64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    uint64_t mp = (5 * doy + 2) / 153;
-    uint64_t d = doy - (153 * mp + 2) / 5 + 1;
-    uint64_t m = mp < 10 ? mp + 3 : mp - 9;
-    put_u64(m <= 2 ? y + 1 : y);
+    uint64_t     s = unix_ns / 1000000000u;
+    struct civil c = civil_from_days((int64_t)(s / 86400));
+    put_u64((uint64_t)c.year);
     SAY("-");
-    put_u2(m);
+    put_u2(c.month);
     SAY("-");
-    put_u2(d);
+    put_u2(c.day);
     SAY(" ");
     put_u2(s / 3600 % 24);
     SAY(":");

@@ -64,7 +64,7 @@
 #define SYS_RING_SIZE SYS_U64(0x10000)
 
 /* Boot info: the 64 KiB below the ring, written by sv before boot. Only the
- * first 104 bytes carry data; a whole 64 KiB keeps it on host pages distinct
+ * first 112 bytes carry data; a whole 64 KiB keeps it on host pages distinct
  * from the ring on any host page size. */
 #define SYS_BOOT_INFO_IPA (SYS_CELL_RAM_END - SYS_U64(0x20000)) /* 0x7FFE0000 */
 
@@ -695,6 +695,12 @@
 #define SYS_CELL_CLIENT     1     /* CELL_START: a client of the compositor, for the inspector */
 #define SYS_CELL_REPLICATOR 2     /* CELL_START: the replicator, whom the exclusion rule of   */
                                   /* docs/kvr.md 2 exempts                                   */
+#define SYS_CELL_DISCARD 4        /* CELL_START, and the boot info's flags: a development     */
+                                  /* start, whose runtime reads a persistent root whose      */
+                                  /* stored value is of another form as its zero value and   */
+                                  /* says so in the log; damage still ends the cell          */
+                                  /* (docs/lang.md 3, "A type that changed"); sv's           */
+                                  /* discard=<cell> for a cell of the line                   */
 #define SYS_OP_INSPECT 23         /* a = System handle (READ), b = IPA of a     */
                                   /* buffer, c = its bytes, d = SYS_INSPECT_*,  */
                                   /* e = for CELLS and SPACES the index to      */
@@ -981,6 +987,8 @@ struct sys_boot_info {
     uint64_t entry;       /* 0 for a booted or loaded cell; the index SPAWN was     */
                           /* given for a spawned one, whose first event is its     */
                           /* first message (docs/mailbox.md 6)                     */
+    uint64_t flags;       /* SYS_CELL_DISCARD or 0: how the starter started it; a   */
+                          /* spawned cell's 0                                      */
 };
 
 struct sys_slot { /* 64 bytes */
@@ -1151,7 +1159,7 @@ struct sys_cell_start {   /* 288 bytes */
     uint64_t boot;        /* a Channel endpoint handle that becomes the cell's boot_cap, moved */
                           /* with its rights, or 0 */
     uint64_t sync;        /* one that becomes its sync word, moved, or 0 */
-    uint64_t flags;       /* SYS_CELL_CLIENT, SYS_CELL_REPLICATOR */
+    uint64_t flags;       /* SYS_CELL_CLIENT, SYS_CELL_REPLICATOR, SYS_CELL_DISCARD */
     uint64_t slot;        /* the slot to run in, which must be free, or SYS_CELL_ANY */
     uint64_t incarnation; /* out: 0 on entry; on success sv writes the new cell's */
                           /* incarnation, which its EXITED carries (low 32 bits) */
@@ -1272,7 +1280,7 @@ struct sys_event {
                                   /* empty: endpoint its last pull's handle, the        */
                                   /* payload 0, its credits cleared (docs/mailbox.md 2) */
 
-_Static_assert(sizeof(struct sys_boot_info) == 104, "boot info is 104 bytes");
+_Static_assert(sizeof(struct sys_boot_info) == 112, "boot info is 112 bytes");
 _Static_assert(offsetof(struct sys_event, payload) == 96, "the event's header is 96 bytes");
 _Static_assert(sizeof(struct sys_cap_slot) == 16, "a tag, its padding and a handle's word");
 _Static_assert(

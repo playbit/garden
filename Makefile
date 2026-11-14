@@ -134,9 +134,10 @@ clean:
 # lib/sha256.c, the two hashes' (lang/hash.c), is on the SHA-256
 # instructions, as in the store's tests below; lib/kv.c and lib/kvt.c are
 # the source graph's store (lang/graph.c); lib/schema.c is a persistent
-# root's schema, whose layout the emitter holds to C's (lang/croot.c).
-LANG_LIB := lib/sha256.c lib/kv.c lib/kvt.c lib/schema.c
-LANG_LIB_H := lib/sha256.h lib/kv.h lib/kvt.h lib/schema.h
+# root's schema, whose layout the emitter holds to C's (lang/croot.c);
+# lib/civil.c is a day as a date, for the source graph's log.
+LANG_LIB := lib/sha256.c lib/kv.c lib/kvt.c lib/schema.c lib/civil.c
+LANG_LIB_H := lib/sha256.h lib/kv.h lib/kvt.h lib/schema.h lib/civil.h
 _build/lang: $(sort $(wildcard lang/*.c)) $(LANG_LIB) $(wildcard lang/*.h) $(LANG_LIB_H) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
@@ -231,7 +232,7 @@ _build/ostoretest.ok: _build/ostoretest
 # never calls; cell/kv.c is the store's embedder (docs/kv.md 5).
 CELL_C_OBJS := $(patsubst cell/%.c,_build/obj/cell/%.o,$(sort $(wildcard cell/*.c)))
 CELL_S_OBJS := $(patsubst cell/%.S,_build/obj/cell/%.o,$(sort $(wildcard cell/*.S)))
-CELL_LIB_OBJS := $(patsubst %,_build/obj/cell-lib/%.o,sha256 kv kvt kvts schema)
+CELL_LIB_OBJS := $(patsubst %,_build/obj/cell-lib/%.o,sha256 kv kvt kvts schema civil)
 CELL_OBJS := $(CELL_C_OBJS) $(CELL_S_OBJS) $(CELL_LIB_OBJS)
 
 $(CELL_C_OBJS): _build/obj/cell/%.o: cell/%.c Makefile

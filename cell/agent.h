@@ -117,7 +117,7 @@ struct agent_rows {
 
 struct agent_start {
     uint8_t  hash[32];
-    uint32_t flags;                    /* SYS_CELL_CLIENT or 0 */
+    uint32_t flags;                    /* SYS_CELL_CLIENT, SYS_CELL_DISCARD, or 0 */
     uint32_t reserved;                 /* 0 */
     char     label[SYS_BOOT_PATH_MAX]; /* the cell's name, its heap's and default store's */
                                        /* too; NUL-terminated, no '#' */

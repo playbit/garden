@@ -1306,6 +1306,9 @@ int64_t sv_cell_start(
         reserved[c->index] = 0; /* named or not: the slot is a cell's now */
     }
     c->client = (a->flags & SYS_CELL_CLIENT) != 0;
+    if ((a->flags & SYS_CELL_DISCARD) != 0) {
+        cell_set_discard(c);
+    }
     if ((a->flags & SYS_CELL_REPLICATOR) != 0) {
         sv_replicator_cell = c;
     }
@@ -2056,7 +2059,8 @@ static void boot_memory(uint32_t index, const char* path, uint64_t image_size) {
 /* The bare form: a cell per image, and the boot Channel (docs/m1.md 2.1,
  * section 3) between cells 0 and 1, each holding its endpoint with SEND
  * and RECV. */
-static void boot_bare(const char** argv, uint64_t fork_cell, uint64_t snapshot_cell) {
+static void boot_bare(
+    const char** argv, uint64_t fork_cell, uint64_t snapshot_cell, uint64_t discard_cell) {
     for (uint32_t i = 0; i < sv_cell_count; i++) {
         struct cell* c = slot_make(i);
         uint64_t     size;
@@ -2068,6 +2072,9 @@ static void boot_bare(const char** argv, uint64_t fork_cell, uint64_t snapshot_c
         if (snapshot_cell == i) {
             c->snapshot = 1;
             space_snapshot_check(c);
+        }
+        if (discard_cell == i) {
+            cell_set_discard(c);
         }
     }
     if (sv_cell_count < 2) {
@@ -2191,8 +2198,8 @@ static void devices_open(const char** envp) {
     }
 }
 
-/* The line's cells: the bare form's, each with what fork= and snapshot=
- * say of it, or init with everything (first=). */
+/* The line's cells: the bare form's, each with what fork=, snapshot= and
+ * discard= say of it, or init with everything (first=). */
 static void boot_cells(const char** envp, uint64_t argc, const char** argv) {
     /* fork=<cell>: that cell runs on copy-on-write forks of its image's heap
      * and default store instead of the spaces themselves (docs/m2.md 1,
@@ -2210,13 +2217,21 @@ static void boot_cells(const char** envp, uint64_t argc, const char** argv) {
     if (snapshot_word != NULL && snapshot_cell >= argc - 1) {
         sv_die("snapshot=: no such cell");
     }
+    /* discard=<cell>: a development start of that cell (docs/lang.md 3, "A
+     * type that changed"); a load's is garden load's word discard. */
+    const char* discard_word = env_value(envp, "discard=");
+    uint64_t discard_cell = discard_word == NULL ? UINT64_MAX : parse_u64(discard_word, "discard=");
+    if (discard_word != NULL && discard_cell >= argc - 1) {
+        sv_die("discard=: no such cell");
+    }
     uint64_t first = first_cell(envp, argc);
-    if (first != UINT64_MAX && (fork_word != NULL || snapshot_word != NULL)) {
-        sv_die("first=: not with fork= or snapshot=, which name a cell of the bare form");
+    if (first != UINT64_MAX && (fork_word != NULL || snapshot_word != NULL || discard_word != NULL))
+    {
+        sv_die("first=: not with fork=, snapshot= or discard=, which name a cell of the bare form");
     }
     sv_cell_count = (uint32_t)(argc - 1);
     if (first == UINT64_MAX) {
-        boot_bare(argv, fork_cell, snapshot_cell);
+        boot_bare(argv, fork_cell, snapshot_cell, discard_cell);
     } else {
         boot_first(envp, argc, argv, (uint32_t)first);
     }

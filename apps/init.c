@@ -2106,8 +2106,9 @@ static int64_t start_prepare(const struct init_request* q) {
     for (uint64_t i = 0; i < n; i++) {
         hash_sign |= q->name[i] == '#';
     }
-    if (n == 0 || n >= SYS_BOOT_PATH_MAX || (q->flags & ~(uint32_t)SYS_CELL_CLIENT) != 0
-        || hash_sign || system_label(q->name))
+    if (n == 0 || n >= SYS_BOOT_PATH_MAX
+        || (q->flags & ~(uint32_t)(SYS_CELL_CLIENT | SYS_CELL_DISCARD)) != 0 || hash_sign
+        || system_label(q->name))
     {
         return SYS_E_INVALID;
     }
