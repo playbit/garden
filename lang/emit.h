@@ -147,6 +147,7 @@ struct emitter {
     uint32_t at_count;
     uint8_t  checkfn[TYPES_MAX]; /* its g_check function */
     uint8_t  fitsfn[TYPES_MAX];  /* its g_fits function (lang/croot.c) */
+    uint8_t  shaped[TYPES_MAX];  /* its layout held to its schema's (lang/croot.c) */
     uint8_t  prog_decl;          /* struct g_prog was emitted */
     uint8_t  rt_protos;          /* the runtime's drop prototypes were emitted */
     uint8_t  rt_map;             /* g_map and its table of views (lang/cstack.c) */

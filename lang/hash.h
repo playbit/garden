@@ -71,11 +71,6 @@ void hash_text(struct unit* u, uint32_t def, uint8_t out[SHA256_SIZE]);
  * none of its own, and for a declaration; HASH_FAILED, said, past a limit. */
 int hash_code(struct hasher* h, struct checker* ck, uint32_t d, uint8_t out[SHA256_SIZE]);
 
-/* The schema hash of a persistent root's type t (docs/source.md 3): the
- * code hash of a rec or an enum, and of any other type the hash of a node
- * alone with the type as its body. HASH_OK, or HASH_FAILED, said. */
-int hash_type(struct hasher* h, struct checker* ck, uint32_t t, uint8_t out[SHA256_SIZE]);
-
 /* lang hash: one line, the text hash, the code hash or "-", and the name.
  * Returns 0, or UINT32_MAX, said, past a limit. */
 uint32_t hash_print(struct hasher* h, struct checker* ck, uint32_t d, const char* name, FILE* out);

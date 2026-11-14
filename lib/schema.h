@@ -1,0 +1,142 @@
+/* lib/schema.h: a persistent root's schema, the shape of its type kept
+ * with its value (docs/lang.md 3, "A type that changed"; docs/store.md, "A
+ * persistent root's schema"): the bytes, their parse with C's layout of
+ * the type, and the one walk over two schemas that reads a value of one
+ * as the other. The compiler writes a root's schema (lang/croot.c) and
+ * holds the layout here to the C compiler's; the runtime it emits parses
+ * an entry's at a start and converts the entry's value into the program's
+ * shape, and the program's into the shape a commit writes. Freestanding,
+ * no I/O, no allocation: the caller owns every struct schema. Tier A. */
+#ifndef LIB_SCHEMA_H
+#define LIB_SCHEMA_H
+
+#include <stdint.h>
+
+/* A schema is at most SCHEMA_BYTES_MAX bytes, so at most as many nodes,
+ * every node being one byte at least, and at most SCHEMA_DEPTH_MAX nodes
+ * deep; a name is 1 to 255 bytes. */
+#define SCHEMA_BYTES_MAX 4096u
+#define SCHEMA_NODES_MAX 4096u
+#define SCHEMA_DEPTH_MAX 64u
+#define SCHEMA_WHY_MAX   256u /* a line that says what differs, NUL included */
+
+/* A node's kind byte (docs/store.md, "A persistent root's schema"), named
+ * in the words of docs/lang.md 2's second table: ARRN is `arr n T`, today
+ * `fix n T`; BUFN `buffer n T`, today `bound n T`; BUF `buffer T`, today
+ * `vec T`. SLICE is reserved: no program writes one yet and this library
+ * reads none. VARIANT is no byte: the parse's node for an enum's variant. */
+enum {
+    SCHEMA_INT = 1,
+    SCHEMA_BYTE = 2,
+    SCHEMA_FLOAT = 3,
+    SCHEMA_BOOL = 4,
+    SCHEMA_I8 = 5,
+    SCHEMA_I16 = 6,
+    SCHEMA_I32 = 7,
+    SCHEMA_U16 = 8,
+    SCHEMA_U32 = 9,
+    SCHEMA_U64 = 10,
+    SCHEMA_F32 = 11,
+    SCHEMA_PROG = 12,
+    SCHEMA_REC = 16,
+    SCHEMA_ENUM = 17,
+    SCHEMA_ARRN = 18,
+    SCHEMA_BUFN = 19,
+    SCHEMA_ARR = 20,
+    SCHEMA_BUF = 21,
+    SCHEMA_OPT = 22,
+    SCHEMA_LINK = 23,
+    SCHEMA_PACKED = 24,
+    SCHEMA_SLICE = 25,
+    SCHEMA_BACK = 26,
+    SCHEMA_VARIANT = 64,
+};
+
+#define SCHEMA_E_FORM    (-1) /* the bytes are no schema */
+#define SCHEMA_E_SLICE   (-2) /* a slice, which this library does not read yet */
+#define SCHEMA_E_SHAPE   (-3) /* two schemas neither of which reads as the other */
+#define SCHEMA_E_VALUE   (-4) /* bytes that are no value of the schema */
+#define SCHEMA_E_UNKNOWN (-5) /* a value the other shape cannot hold */
+#define SCHEMA_E_LIMIT   (-6) /* a union past SCHEMA_BYTES_MAX, a size past 32 bits */
+
+/* A node of a parsed schema; node 0 is none and node 1 the root. A field
+ * is the node of its type with the field's name; so is a variant, of kind
+ * VARIANT, whose children are its fields. The layout is C's on aarch64
+ * with natural alignment (docs/lang.md 3, "What the compiler settles"):
+ * size is sizeof, for a variable-size value its fixed part; off is a
+ * field's offset in its rec, a variant field's in its enum, a variant's
+ * its union's. */
+struct schema_node {
+    uint8_t  kind;
+    uint8_t  name_len; /* the field's or the variant's name; 0 for none */
+    uint8_t  var;      /* its value is variable-size */
+    uint8_t  check;    /* it holds a bool, a tag, a length or a link */
+    uint8_t  link;     /* it holds a link */
+    uint8_t  depth;    /* the root's is 0 */
+    uint16_t count;    /* a rec's fields, an enum's variants, a variant's fields */
+    uint32_t name;     /* where the name's bytes begin in the schema */
+    uint32_t n;        /* the count of ARRN and BUFN */
+    uint32_t child;    /* the first field or variant, the element, the value;
+                          a back reference's: the rec or enum it names */
+    uint32_t next;     /* the next field or variant of the parent */
+    uint32_t start;    /* the node's bytes in the schema, its name not among them */
+    uint32_t end;
+    uint32_t size;
+    uint32_t align;
+    uint32_t off;
+};
+
+struct schema {
+    const uint8_t*     bytes;
+    uint32_t           len;
+    uint32_t           count; /* nodes, from 1 */
+    struct schema_node nodes[SCHEMA_NODES_MAX + 1];
+};
+
+/* The schema in len bytes, which may be another Garden's: every count,
+ * name, depth, back reference and size checked. 0, or SCHEMA_E_FORM,
+ * SCHEMA_E_SLICE or SCHEMA_E_LIMIT. s keeps the bytes' address. */
+int64_t schema_parse(struct schema* s, const uint8_t* bytes, uint32_t len);
+
+/* Whether a value of from reads as one of to by the rules of docs/lang.md
+ * 3: the same kinds, counts and names at every node, either side's recs
+ * and enums with more fields or variants at their end. 0 with *more the
+ * SCHEMA_MORE bits, or SCHEMA_E_SHAPE with why, a line naming the path
+ * from key and what differs, where from is in "its <what>" and to in the
+ * program. */
+#define SCHEMA_MORE_FROM 1u /* from has fields or variants to lacks */
+#define SCHEMA_MORE_TO   2u /* to has fields or variants from lacks */
+int64_t schema_compare(
+    const struct schema* from,
+    const struct schema* to,
+    const char*          key,
+    const char*          what,
+    char                 why[SCHEMA_WHY_MAX],
+    uint32_t*            more);
+
+/* The schema both read as, at every rec and enum the longer list, into
+ * out; a and b compare with 0. Its length, or SCHEMA_E_LIMIT. */
+int64_t schema_union(const struct schema* a, const struct schema* b, uint8_t* out, uint32_t max);
+
+/* Whether the n bytes at v are a value of s: every bool 0 or 1, every tag
+ * a variant's, an opt's tag 0 or 1, a bound's length within its count, a
+ * link landing on a value of its type, not inside a variant, an element
+ * past a length or an opt with none. 0 or SCHEMA_E_VALUE. */
+int64_t schema_check(const struct schema* s, const uint8_t* v, uint64_t n);
+
+/* The value of from at v, which schema_check passed, written over out as
+ * a value of to, from and to comparing with 0: each field both have
+ * converted; a field only out's shape has kept as out holds it, zeroed
+ * where the value around it changed (an element past a bound's length, a
+ * variant or an opt whose tag changed); a link put at its target's place
+ * in to's layout. 0, or SCHEMA_E_UNKNOWN with why: an enum value of a
+ * variant to lacks, a link into a field to lacks. */
+int64_t schema_convert(
+    const struct schema* from,
+    const uint8_t*       v,
+    const struct schema* to,
+    uint8_t*             out,
+    const char*          key,
+    char                 why[SCHEMA_WHY_MAX]);
+
+#endif /* LIB_SCHEMA_H */

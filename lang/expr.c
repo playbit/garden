@@ -45,6 +45,27 @@ void immutable_error(struct checker* ck, const struct place* pl) {
     check_error(ck, 14, "Immutable", "%.*s is %s", tok_len(ck, b->tok), tok_text(ck, b->tok), what);
 }
 
+/* A deprecated field is read and never written (lang.md 3, "A type that
+ * changed"): an assignment to it or into it, a ref of it, an argument at a
+ * ref parameter, a push or a trim of it. E037. */
+int deprecated_write(struct checker* ck, const struct place* pl) {
+    if (pl->dep == 0) {
+        return 0;
+    }
+    uint32_t rec = ck->defs[pl->dep_rec].tok;
+    uint32_t f = at(ck, pl->dep)->tok;
+    check_error(
+        ck,
+        37,
+        "Deprecated",
+        "%.*s.%.*s is read and never written",
+        tok_len(ck, rec),
+        tok_text(ck, rec),
+        tok_len(ck, f),
+        tok_text(ck, f));
+    return 1;
+}
+
 /* ---- literals ---------------------------------------------------------- */
 
 /* An integer or decimal literal, with or without a minus (lang.md 2,
@@ -272,6 +293,10 @@ static uint32_t check_field(struct checker* ck, uint32_t n, struct place* pl) {
     *pl = bp;
     pl->is_place = 1;
     pl->writable = bp.writable || via_ref;
+    if (pl->dep == 0 && (at(ck, f)->flags & NF_DEPRECATED)) {
+        pl->dep = f;
+        pl->dep_rec = d;
+    }
     uint32_t narrowed = scope_field_type(ck, n); /* check_cond */
     return narrowed != 0 ? narrowed : read_type(ck, field_type(ck, f));
 }
@@ -752,6 +777,7 @@ static uint32_t check_assign(struct checker* ck, uint32_t n) {
         check_expr(ck, e->b, 0, 0, NULL);
         return TY_UNIT;
     }
+    deprecated_write(ck, &pl);
     if (at(ck, e->a)->kind == N_NAME && pl.bind != 0
         && type_is_reference(ck, ck->scope[pl.bind].type))
     {
@@ -914,6 +940,7 @@ static uint32_t check_prefix(struct checker* ck, uint32_t n, struct place* pl) {
             if (!vp.writable) {
                 immutable_error(ck, &vp);
             }
+            deprecated_write(ck, &vp);
             return type_new(ck, TY_REF, v, 0);
         }
         case T_COPY: {

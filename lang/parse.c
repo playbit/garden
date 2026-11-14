@@ -473,7 +473,9 @@ static uint32_t parse_type(struct parser* p) {
 
 /* name [type] (, name [type])*: fn parameters, record fields, variant
  * fields. A type is absent when the next token ends the parameter; only
- * fn parameters may lack one (a generic parameter, lang.md 2). */
+ * fn parameters may lack one (a generic parameter, lang.md 2). A field's
+ * type may be followed by the word deprecated, which is no reserved word:
+ * nothing else follows a type there (lang.md 3, "A type that changed"). */
 static int parse_params(struct parser* p, uint32_t* head, int typed) {
     uint32_t tail = 0;
     *head = 0;
@@ -488,6 +490,10 @@ static int parse_params(struct parser* p, uint32_t* head, int typed) {
                 return 0;
             }
             p->u->nodes[n].a = t;
+            if (typed && tok_is_word(p, p->pos, "deprecated")) {
+                p->u->nodes[n].flags |= NF_DEPRECATED;
+                advance(p);
+            }
         }
         append(p, head, &tail, n);
         if (!accept(p, T_COMMA)) {

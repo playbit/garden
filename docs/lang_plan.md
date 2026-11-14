@@ -1,7 +1,8 @@
 # Implementing the Garden app language
 
-Status: A1 to A7, A8a, A8b, B1 and B2 are built; A8c, A8e to A8g, A9, A10,
-A11 and A12 to A12c are not.
+Status: A1 to A7, A8a, A8b, B1 and B2 are built, and A8c for a root that
+is an entry; A8c for an object and the development start, A8e to A8g,
+A9, A10, A11 and A12 to A12c are not.
 [docs/lang.md](lang.md) states the language; this file is the order in
 which it gets built and what each step proves. docs/project.md section 7
 makes it the app language: new apps are written in it, and the C apps
@@ -858,7 +859,22 @@ Done.
 The rules are docs/lang.md 3, "A type that changed": a stored type gains
 fields and variants at an end and changes in no other way, and a program
 reads what an earlier form wrote and what a later one wrote. There is no
-`migrate`.
+`migrate`. Three changes, in this order: entries, objects, the
+development start.
+
+- **Built (entries):** the schema's bytes (docs/store.md, "A persistent
+  root's schema"), written by `lang/shape.c`, its hash SHA-256 of them
+  and in the root's code hash; the entry's version 2 with the schema,
+  version 1 not read; the walk of `lib/schema.c` at a start, its host
+  test `_build/schematest` under ASan and UBSan, and the layout it
+  computes held to C's by the emitter's static assertions; the fields a
+  program does not know kept in a Memory object while it runs and
+  written back by `commit`; `deprecated` and `E037`. What the note
+  settled is docs/lang.md 3, "Built (A8c, entries)". `tests.userold`,
+  `tests.user` and `tests.userbad`, run under one image path, show both
+  directions and the refusal; through `garden link` with a replicator
+  each of two instances reads the other's form. Measured:
+  docs/measurements/lang-a8c-schema.md.
 
 - **Builds:** the root's schema in every entry, the entry's next
   version (docs/store.md, "A persistent root's entry"): the names and

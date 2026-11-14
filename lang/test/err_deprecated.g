@@ -1,0 +1,26 @@
+-- expect: E037 assign:2 Deprecated User.age is read and never written
+-- expect: E037 reference:2 Deprecated User.age is read and never written
+-- expect: E037 argument:2 Deprecated User.age is read and never written
+-- expect: E037 through:3 Deprecated User.age is read and never written
+-- expect: E037 grow:2 Deprecated Bag.old is read and never written
+-- expect: E037 grow:3 Deprecated Bag.old is read and never written
+-- expect: E037 named:1 Deprecated User.age is read and never written
+-- expect: E037 positional:1 Deprecated User has the deprecated field age: construct it by name
+-- expect: E037 variant:1 Deprecated Circle has the deprecated field r: construct it by name
+-- A deprecated field is read and never written (lang.md 3, "A type that
+-- changed"): an assignment to it or into it, a ref of it, an argument at
+-- a ref parameter, a push and a trim of it, and a construction that names
+-- it are refused, and a positional construction of a record or a variant
+-- with one, which would write it.
+type User = rec name bound 16 byte, age int deprecated, born int;
+type Bag = rec n int, old vec int deprecated;
+type Shape = enum Dot | Circle r float deprecated, d float;
+fn bump x ref int = { x = 2; };
+fn assign = { var u = User { born = 1990 }; u.age = 3; };
+fn reference = { var u = User { born = 1990 }; let r = ref u.age; };
+fn argument = { var u = User { born = 1990 }; bump u.age; };
+fn through = { var u = User { born = 1990 }; var r = ref u; r.age = 1; };
+fn grow = { var b = Bag { n = 1 }; push b.old 3; trim b.old; };
+fn named = { let u = User { age = 4, born = 1 }; };
+fn positional = { let u = User { bound 16 byte, 4, 1 }; };
+fn variant = { let s = Circle { 1, 2 }; };

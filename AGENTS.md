@@ -75,7 +75,10 @@ lib/                  code built into more than one program: lib/sha256.c,
                       which the Makefile runs; lib/ostore.c, the store of
                       format version 3 (lib/ostore.h, docs/store.md), into
                       sv, which keeps its store with it (sv/store.c), and
-                      the Mac test lib/test/ostore_test.c
+                      the Mac test lib/test/ostore_test.c; lib/schema.c,
+                      a persistent root's schema and the walk over two
+                      (docs/store.md), into the cell runtime, lang and
+                      the Mac test lib/test/schema_test.c
 Makefile              builds everything; nothing else builds Garden itself
 docs/                 maintained documentation and measurements
 tools/                scripts and procedures; tools/agent-code-review.md is how a
@@ -965,7 +968,13 @@ anywhere: no packages, no init system, no shell inside the image.
   free-space page, a page of the records or a data page broken, and a
   node in both its copies, whose blocks then fail by name; then the
   index grown and objects with dense nodes, each cut and broken, and
-  the limits and refusals; a core that fails it builds no `sv`.
+  the limits and refusals; a core that fails it builds no `sv`. And
+  `_build/schematest` from `lib/schema.c` and `lib/test/schema_test.c`,
+  the same way: every truncation of valid schemas, many mutations and
+  random bytes into the parse, then values converted between two forms
+  of a type both ways, laid out as the host's C lays out the same
+  structs, links whose targets move, an enum that gained a variant and
+  a commit's conversion over the fields a program does not know.
 - **The app language:** `make` also builds `_build/lang` from `lang/`
   with the host clang and runs `lang/test.sh`, whose programs in
   `lang/test/`, texts and small source trees, and the examples in
@@ -1115,7 +1124,24 @@ anywhere: no packages, no init system, no shell inside the image.
   `tests.settings.brush` kept as `brush.size`, its name relative to the
   program's namespace, committed in one statement with a root of the
   program's own; `garden link` with a replicator carries such a root
-  to another instance's next start), and five whose roots are not
+  to another instance's next start), three forms of one root whose type
+  changed (docs/lang.md 3, "A type that changed"), each run under one
+  image path so that they share the table, `cp
+  _build/tests/userold.g.bin _build/user.bin` then `./run.sh
+  _build/user.bin`: `tests.userold` (a `User` of a name and an age:
+  Ann, 30 on an empty table, a year older on every later start, the
+  fields of the later form kept), `tests.user` (the later form, the age
+  `deprecated` and the year of birth and an email added: reads the
+  earlier's entry with them zero, sets them and commits; on an empty
+  table only a count of its starts, so that a replicator syncs the
+  table) and `tests.userbad` (the age renamed `born`: the start ends,
+  `persist user: user has age in its entry where the program has
+  born`, and the entry is left for the earlier form); `garden boot -n
+  a gateway=0 replicator=1 _build/apps/gateway.bin
+  _build/apps/replicator.bin`, the same as `b`, `garden link -w <s> a
+  b`, `tests.userold` loaded on `a` and `tests.user` on `b`, whose
+  first start makes its table a tree, then the two in turn: each reads
+  the other's entry; and five whose roots are not
   fixed-size, each an object of its own, a space mapped in the high
   half that grows as the root does (docs/lang.md 3; docs/store.md, "A
   persistent root's object"): `tests.chain` (a list of 100,000 more

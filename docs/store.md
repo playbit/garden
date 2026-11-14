@@ -9,9 +9,9 @@ heap header, which the cell runtime writes, the key-value store's pages,
 which `lib/kv.c` writes, the image cache's entries, which `apps/init.c`
 writes, the boot space's slots, which `apps/init.c` writes and `sv`
 reads and counts the attempts of, the source graph's entries, which
-`lang/graph.c` writes, and a program's persistent roots, their entries
-and their objects, which the code `lang/croot.c` emits into the program
-writes.
+`lang/graph.c` writes, and a program's persistent roots, their entries,
+schemas and objects, which the code `lang/croot.c` emits into the
+program writes with `lib/schema.c`.
 
 Version 3 replaced version 2 before anyone kept data in a store: a
 version 2 superblock is refused at open with a message naming the image,
@@ -587,34 +587,83 @@ value:
 
 | offset | size | field | contents |
 |---|---|---|---|
-| 0 | 1 | version | 1 |
+| 0 | 1 | version | 2 |
 | 1 | 1 | kind | 0: the root's bytes follow; 1: its object's id follows |
-| 2 | 2 | | zero |
-| 4 | 4 | size | the bytes after the header, `n`: the root's, 0 to 1,048,495, for kind 0; 16 for kind 1 |
-| 8 | 32 | schema | the root's schema hash: the code hash of its type (docs/source.md 3), a rec's or an enum's its definition's; of any other type, `fix`, `bound`, `opt`, `link`, `vec`, `arr` and `packed` around a scalar or one rec or enum, SHA-256 of the byte 0x10 and the type's bytes as a code hash writes a definition's (`lang/hash.c`, `hash_type`), its reference the byte 0 and that rec's or enum's code hash |
-| 40 | n | value | kind 0: the root's bytes, laid out as C lays out its type with natural alignment on aarch64 (docs/lang.md 3, "What the compiler settles"); a `link` in it is 4 bytes, the offset from the link's own field to its target, 0 for `None`, and lands on a value of its type in these bytes, which the read checks (docs/lang.md 3, "Messages are flat"). Kind 1: the object's space id, 16 bytes |
+| 2 | 2 | schema length | `s`, the length of the schema, 1 to 4,096 |
+| 4 | 4 | size | the bytes after the schema and its padding, `n`: the root's for kind 0, at most 1,048,495 less the schema and its padding; 16 for kind 1 |
+| 8 | 32 | schema hash | SHA-256 of the schema |
+| 40 | s | schema | the root's schema (below) |
+| 40 + s | | padding | zero bytes to a multiple of 8 |
+| 40 + s', `s'` that multiple | n | value | kind 0: the root's bytes, laid out as the schema's type is (below); a `link` in it is 4 bytes, the offset from the link's own field to its target, 0 for `None`, and lands on a value of its type in these bytes, which the read checks (docs/lang.md 3, "Messages are flat"). Kind 1: the object's space id, 16 bytes |
 
 A start reads every root's entry before the program runs. A root 0 that
 holds entries and is no tree, a store some other program wrote, ends the
 cell then. No entry, or a tombstone, is the root's zero value, its
 all-zero bytes, for a root of a fixed-size type; for any other, the
 start makes its object (below) and puts its entry. An entry whose
-version or zero bytes are not as the table says, whose schema is not the
-root's, whose kind or size is not the type's, or, of kind 0, whose value
-is not one of the type, a `bool` neither 0 nor 1, an enum's tag past its
-variants, or a `bound`'s length past its capacity, ends the cell with a
-line that names the root: bytes written as one type are never read as
-another. `commit` puts the roots it names in one write transaction, each
-entry at the transaction's clock, an object's id again with it, and
-commits the store's space with every named object's space in one
-transaction with `SYNC`. A later version of the entry, with the schema
-itself (docs/lang_plan.md A8c), takes the next version number. The size and the hash this one has
-do not tell a record that gained fields at its end from another type: a
-hash does not say that one shape begins another, and `rec a int, b
-byte` and `rec a int, b byte, c byte` are both 16 bytes. So A8c's entry
-holds the schema, the names and types of the type's fields and variants,
-and its start reads an entry of an earlier form of the type and of a
-later one (docs/lang.md 3, "A type that changed").
+version is not 2, whose schema runs past it, or whose kind is not the
+type's ends the cell with a line that names the root. Version 1, which
+held no schema and the code hash of the root's type where the hash is,
+is not read: nothing was released (docs/lang_plan.md A8c). An entry
+whose schema hash is the program's is read as one of the program's own
+type: its size the type's and, of kind 0, its value one of the type,
+every `bool` 0 or 1, every enum's tag one of its variants, every
+`bound`'s length within its capacity, every link on a value of its
+type. Of kind 0 and another schema hash, the schema is checked to be
+what the hash says, parsed, compared with the program's and the value
+checked by it and converted into the program's type by the rules of
+docs/lang.md 3, "A type that changed", or the cell ends with a line that
+names the root and what differs; bytes written as one type are never
+read as another. `commit` puts the roots it names in one write
+transaction, each entry at the transaction's clock with the root's own
+schema, or, for a root whose entry had fields its program does not
+know, with the union of the two schemas and those fields as the entry
+had them, an object's id again with it, and commits the store's space
+with every named object's space in one transaction with `SYNC`.
+
+## A persistent root's schema
+
+The shape of a root's type (docs/lang.md 3, "A type that changed"): a
+node per type, in pre-order, its first byte its kind; integers are
+little-endian, and a name is its length, 1 to 255, and its bytes,
+letters, digits and `_`. The kinds are named in the words of
+docs/lang.md 2's second table, to be built in A11, the program's words
+today in brackets:
+
+| kind | node | after the kind byte |
+|---|---|---|
+| 1 to 11 | `int`, `byte`, `float`, `bool`, `i8`, `i16`, `i32`, `u16`, `u32`, `u64`, `f32` | nothing |
+| 12 | `prog T`, 32 bytes | nothing: `T` is not stored, as no code depends on it |
+| 16 | `rec` | a count of fields, 2 bytes, then each field's name and its type's node |
+| 17 | `enum` | a count of variants, 2 bytes, at least 1, then each variant's name, its count of fields, 2 bytes, and the fields as a rec's |
+| 18 | `arr n T` (`fix n T`) | `n`, 4 bytes, at least 1, then `T`'s node |
+| 19 | `buffer n T` (`bound n T`) | `n`, 4 bytes, at least 1, then `T`'s node |
+| 20 | `arr T` | `T`'s node |
+| 21 | `buffer T` (`vec T`) | `T`'s node |
+| 22 | `opt T` | `T`'s node |
+| 23 | `link T` | `T`'s node |
+| 24 | `packed T` | `T`'s node, an enum |
+| 25 | `slice T` | `T`'s node; reserved for docs/lang_plan.md A12b: no program writes one yet, and a start that finds one ends the cell |
+| 26 | a back reference | `k`, 2 bytes: the `k`-th rec or enum around this node, 0 the nearest; only under a `link`, which is how a type that reaches itself is written |
+
+A type's own name is in no node, so renaming or moving a type changes no
+byte, and neither does `deprecated`. A rec or enum met again where the
+walk is not inside it is written again in full, so that two programs
+with one structure write one schema. A schema is at most 4,096 bytes and
+64 nodes deep. The value of a schema is laid out as C lays out the type
+on aarch64 with natural alignment (docs/lang.md 3, "What the compiler
+settles"): a scalar its C type, a `bool` a byte, a `prog` 32 bytes of
+alignment 1, a rec a struct of its fields, a rec of no fields one byte;
+an enum a byte tag, then at the alignment of its widest variant a union
+of the variants that have fields, each a struct of them, an enum whose
+variants have none one byte; an `opt` of a `link` the link, 0 its
+`None`, an `opt` of any other a byte tag, 1 for a value, then the value
+at its alignment; a `link` 4 bytes; `fix n T` `n` of `T`; `bound n T` its
+length, 8 bytes, then `n` of `T`; `arr T` and `vec T` their length, 8
+bytes, then the elements; `packed T` the enum cut at the end of its live
+variant (docs/lang.md 3, "What the emitter settled"). `lib/schema.c`
+lays it out, and the compiler holds that layout to C's by a static
+assertion per type and field of every root.
 
 ## A persistent root's object
 

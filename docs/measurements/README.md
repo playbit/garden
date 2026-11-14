@@ -134,6 +134,7 @@ is over boots. The entry has the method and the spread.
 | a `push` on a `vec byte`, the pages mapped | 1.13 to 1.20 ns | 2026-11-07 | [lang-a5-growable-values](lang-a5-growable-values.md) |
 | a `push` on a persistent root's `vec byte`, its blocks written since the last commit; clean since it | 1.08 to 1.15 ns; 1.50 to 1.53 ns | 2026-11-13 | [lang-a8b-growable-roots](lang-a8b-growable-roots.md) |
 | a megabyte of `push` into a block a persistent root's space did not have, its grow, map and first load | 3.37 to 3.58 ms | 2026-11-13 | [lang-a8b-growable-roots](lang-a8b-growable-roots.md) |
+| a start's read of a persistent root's entry, warm: of the program's schema; of an earlier form, walked; of a later form, its fields kept | 31.2 to 43.2 ns; 308 to 326 ns; 128 to 129 µs | 2026-11-13 | [lang-a8c-schema](lang-a8c-schema.md) |
 | a round trip between two coroutines in one cell | 16.7 to 18.0 ns | 2026-11-09 | [lang-a7-actors](lang-a7-actors.md) |
 | a round trip between two cells, `src/tests/ping.g` | 99.6 to 101.5 µs | 2026-11-09 | [lang-a7-actors](lang-a7-actors.md) |
 | the check of a value's links at `decode` and `send`, a link; the most a root's entry holds, 65,000, at `commit`, by that cost | 1.63 to 1.74 ns; about 0.11 ms, about 1% of a commit, which the commits do not resolve | 2026-11-13 | [lang-link-check](lang-link-check.md) |

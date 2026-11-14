@@ -142,6 +142,9 @@ static void check_arg(struct checker* ck, uint32_t arg, uint32_t pat, uint32_t* 
     {
         immutable_error(ck, &pl);
     }
+    if (ck->types[ps].kind == TY_REF && ck->types[t].kind != TY_REF && t != TY_ERR) {
+        deprecated_write(ck, &pl);
+    }
 }
 
 /* A block filling a fn-typed parameter (lang.md 2: a trailing block is a
@@ -875,6 +878,7 @@ static uint32_t call_builtin(
             if (through == xs && !pl.writable) {
                 immutable_error(ck, &pl);
             }
+            deprecated_write(ck, &pl);
             if (bi->special == SB_TRIM) {
                 return TY_UNIT;
             }
@@ -1226,6 +1230,23 @@ uint32_t check_cons(struct checker* ck, uint32_t n, uint32_t flags) {
             check_error(ck, 9, "Arity", "%.*s takes %u fields, got %u", len, text, nf, na);
             return TY_ERR;
         }
+        /* Decision: a positional construction would write a deprecated
+         * field, so a record with one is constructed by name, the field
+         * left out and so its zero (lang.md 3, "A type that changed"). */
+        for (uint32_t f = fields; f != 0; f = at(ck, f)->next) {
+            if (at(ck, f)->flags & NF_DEPRECATED) {
+                check_error(
+                    ck,
+                    37,
+                    "Deprecated",
+                    "%.*s has the deprecated field %.*s: construct it by name",
+                    len,
+                    text,
+                    tok_len(ck, at(ck, f)->tok),
+                    tok_text(ck, at(ck, f)->tok));
+                return TY_ERR;
+            }
+        }
         uint32_t f = fields;
         for (uint32_t a = e->a; a != 0; a = at(ck, a)->next, f = at(ck, f)->next) {
             uint32_t     ft = field_type(ck, f);
@@ -1269,6 +1290,17 @@ uint32_t check_cons(struct checker* ck, uint32_t n, uint32_t flags) {
             continue;
         }
         given[i] = 1;
+        if (at(ck, f)->flags & NF_DEPRECATED) {
+            check_error(
+                ck,
+                37,
+                "Deprecated",
+                "%.*s.%.*s is read and never written",
+                len,
+                text,
+                tok_len(ck, tok),
+                tok_text(ck, tok));
+        }
         uint32_t     ft = field_type(ck, f);
         struct place pl;
         uint32_t     t = check_expr(ck, at(ck, a)->a, ft, 0, &pl);

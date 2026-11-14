@@ -93,7 +93,8 @@ enum node_kind {
     N_KIND_COUNT
 };
 
-#define NF_RAW 1u /* N_FN: a raw fn */
+#define NF_RAW        1u /* N_FN: a raw fn */
+#define NF_DEPRECATED 2u /* N_PARAM of a rec or variant: a field read and never written */
 
 struct node {
     uint8_t  kind;

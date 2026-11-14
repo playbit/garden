@@ -287,6 +287,13 @@ uint32_t instance_get(
     uint32_t        nblocks);
 uint32_t block_gnode(struct checker* ck, uint32_t block);
 void     persist_named(struct checker* ck, uint32_t d);
+
+/* ---- lang/shape.c ----------------------------------------------------- */
+
+/* A persistent root's schema, the stored shape of its type t (lib/schema.h),
+ * into out, SCHEMA_BYTES_MAX bytes; its length, or 0 when it is longer or
+ * deeper than a schema may be, or holds a type no root may have. */
+uint32_t shape_write(struct checker* ck, uint32_t t, uint8_t* out);
 void     edge_add(struct checker* ck, uint32_t from, uint32_t to, int go);
 void     check_instance(struct checker* ck, uint32_t g);
 
@@ -299,6 +306,8 @@ struct place {
     uint32_t def;      /* the global or persist at its root, or 0 */
     uint8_t  is_place; /* a name, a field, an index, an at */
     uint8_t  writable; /* a var, a global, or reached through a reference */
+    uint32_t dep;      /* a deprecated field on its path, its node, or 0 */
+    uint32_t dep_rec;  /* that field's rec */
 };
 
 #define X_STMT  1u /* the value is unused: a bool or opt here is an error */
@@ -312,6 +321,8 @@ uint32_t join_types(struct checker* ck, uint32_t a, uint32_t b);
 uint32_t read_type(struct checker* ck, uint32_t t);
 void     type_error(struct checker* ck, uint32_t expected, uint32_t got);
 void     immutable_error(struct checker* ck, const struct place* pl);
+/* A write of a place through a deprecated field, said: 1, or 0 for none. */
+int deprecated_write(struct checker* ck, const struct place* pl);
 
 /* ---- lang/call.c ------------------------------------------------------ */
 

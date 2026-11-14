@@ -30,6 +30,7 @@
  * marked "Decision:". */
 #include <string.h>
 #include "lang/stacks.h"
+#include "lib/schema.h"
 
 static const struct node* at(const struct stacks* st, uint32_t n) {
     return &st->ck->u->nodes[n];
@@ -555,6 +556,19 @@ static void persist_check(struct stacks* st, uint32_t d) {
         check_error(ck, E_PERSIST, "Persist", "%s has no zero value", type_str(ck, t, x));
         return;
     }
+    uint8_t  schema[SCHEMA_BYTES_MAX];
+    uint32_t schema_len = shape_write(ck, t, schema);
+    if (schema_len == 0) {
+        check_error(
+            ck,
+            E_PERSIST,
+            "Persist",
+            "%s has a schema past %u bytes or %u levels",
+            type_str(ck, t, x),
+            SCHEMA_BYTES_MAX,
+            SCHEMA_DEPTH_MAX);
+        return;
+    }
     if (is_varsize(st, t)) {
         if (++st->objects > ROOT_OBJECTS_MAX) {
             check_error(
@@ -568,15 +582,16 @@ static void persist_check(struct stacks* st, uint32_t d) {
         return;
     }
     uint32_t size = tinfo_get(st, t, 0)->size;
-    if (size > ROOT_VALUE_MAX) {
+    uint32_t room = ROOT_VALUE_MAX - (schema_len + 7) / 8 * 8;
+    if (size > room) {
         check_error(
             ck,
             E_PERSIST,
             "Persist",
-            "%s is %u bytes, more than an entry holds, %u",
+            "%s is %u bytes, more than an entry holds beside its schema, %u",
             type_str(ck, t, x),
             size,
-            (uint32_t)ROOT_VALUE_MAX);
+            room);
     }
 }
 

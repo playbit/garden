@@ -129,9 +129,10 @@ clean:
 # flags, which they take from CELL_CC, against the runtime's headers.
 # lib/sha256.c, the two hashes' (lang/hash.c), is on the SHA-256
 # instructions, as in the store's tests below; lib/kv.c and lib/kvt.c are
-# the source graph's store (lang/graph.c).
-LANG_LIB := lib/sha256.c lib/kv.c lib/kvt.c
-LANG_LIB_H := lib/sha256.h lib/kv.h lib/kvt.h
+# the source graph's store (lang/graph.c); lib/schema.c is a persistent
+# root's schema, whose layout the emitter holds to C's (lang/croot.c).
+LANG_LIB := lib/sha256.c lib/kv.c lib/kvt.c lib/schema.c
+LANG_LIB_H := lib/sha256.h lib/kv.h lib/kvt.h lib/schema.h
 _build/lang: $(sort $(wildcard lang/*.c)) $(LANG_LIB) $(wildcard lang/*.h) $(LANG_LIB_H) Makefile
 	@echo "build $@"
 	@$(HOST_CC_CHECK)
@@ -163,17 +164,19 @@ _build/graphtest.ok: _build/graphtest
 
 # ---- the key-value store's tests -----------------------------------------
 # lib/ is freestanding and compiles for the host too: the model tests of the
-# store (docs/kv.md 6), the tree over it (docs/kvt.md 6) and the sync
-# between two trees (docs/kvts.md 6) run under ASan and UBSan and gate every
+# store (docs/kv.md 6), the tree over it (docs/kvt.md 6), the sync
+# between two trees (docs/kvts.md 6) and the walk over a persistent root's
+# schema (docs/store.md) run under ASan and UBSan and gate every
 # app: a library that fails one builds none. The tests are under lib/test/,
 # out of what is built into the cell runtime. The tree's hash is built for
 # the host's own SHA-2 instructions.
-LIB_TESTS := _build/kvtest _build/kvttest _build/kvtstest
+LIB_TESTS := _build/kvtest _build/kvttest _build/kvtstest _build/schematest
 LIB_TESTS_OK := $(LIB_TESTS:%=%.ok)
 
 _build/kvtest: lib/kv.c lib/test/kv_test.c
 _build/kvttest: lib/kv.c lib/kvt.c lib/sha256.c lib/test/kvt_test.c
 _build/kvtstest: lib/kv.c lib/kvt.c lib/kvts.c lib/sha256.c lib/test/kvts_test.c
+_build/schematest: lib/schema.c lib/test/schema_test.c
 _build/kvttest _build/kvtstest: HOST_FLAGS += -march=armv8.2-a+crypto
 $(LIB_TESTS): $(wildcard lib/*.h) Makefile
 	@echo "build $@"
@@ -210,7 +213,7 @@ _build/ostoretest.ok: _build/ostoretest
 # never calls; cell/kv.c is the store's embedder (docs/kv.md 5).
 CELL_C_OBJS := $(patsubst cell/%.c,_build/obj/cell/%.o,$(sort $(wildcard cell/*.c)))
 CELL_S_OBJS := $(patsubst cell/%.S,_build/obj/cell/%.o,$(sort $(wildcard cell/*.S)))
-CELL_LIB_OBJS := $(patsubst %,_build/obj/cell-lib/%.o,sha256 kv kvt kvts)
+CELL_LIB_OBJS := $(patsubst %,_build/obj/cell-lib/%.o,sha256 kv kvt kvts schema)
 CELL_OBJS := $(CELL_C_OBJS) $(CELL_S_OBJS) $(CELL_LIB_OBJS)
 
 $(CELL_C_OBJS): _build/obj/cell/%.o: cell/%.c Makefile
