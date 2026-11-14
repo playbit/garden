@@ -5,7 +5,9 @@ stream's end how many of its frames reached the glass and how long
 after Dawn presented them, from each drawable's `presentedTime`, read in
 its presented handler. In B2's window run that line counted 6 of the 13
 frames of six clicks 0.7 s apart on the glass, where captures of the
-screen showed every click. Measured to find out what a `presentedTime`
+screen showed every click, and docs/measurements/m7-b3-numbers.md,
+under "What was not measured", reads the frames with no time as frames
+missing from the glass. Measured to find out what a `presentedTime`
 of 0 means, and whether frames that come one at a time are late. For
 the change that makes the line say what it knows:
 `vzrun: surface: N frames on the glass at a time, T ms after Dawn
@@ -49,7 +51,7 @@ and 75 ms apart:
 | A frame | Frames | With no time | Dawn's present to `presentedTime` |
 |---|---|---|---|
 | the first of the run, after the first pause of 2 s | 4 | 4 | |
-| alone, after a pause of 0.34 s | 64 | 0 | 23.9 to 24.1 ms |
+| after a pause of 0.34 s, none a refresh after it: alone, or the first of a run every third or ninth tick | 64 | 0 | 23.9 to 24.1 ms |
 | after a pause of 0.34 s, the next a refresh after it | 100 | 100 | |
 | that next frame, the second of two or three | 100 | 1 | 15.2 to 24.0 ms, 15.7 or 15.8 for most |
 | the third of three | 40 | 2 | 15.6 to 23.9 ms |
@@ -71,26 +73,30 @@ here: every run had the same counts.
 | the second of those two | 9 | 9 | |
 | the first of the run, after 2 s | 3 | 3 | |
 
-The presented handler of a frame with no time ran 0.7 to 25.9 ms after
-Dawn's present, and up to 32.6 with the capture running; of one with a
+The presented handler of a frame with no time ran 0.7 to 25.5 ms after
+Dawn's present in the runs without the capture, and 0.7 to 32.6 in
+those with it; of one with a
 time, 0.2 to 3.2 ms after the time, under 0.5 for most. The window's display link kept its period of 8.33 ms all
 through.
 
 So a `presentedTime` of 0 does not say that a frame was not shown, and
 what the runs show of it is this:
 
-- **After a pause of 1.5 s or more no frame has a time**: 51 of 51
-  after pauses of 1.5 to 6 s, and the 9 a refresh after the first of
-  them, where 18 of 18 after pauses of 0.5 and 1.0 s had theirs; no
-  pause between 1.0 and 1.5 s was tried. About 1.02 to 1.04 s after the stream's last
-  present, with nothing presented, the window server composited the
-  window once more by itself, which the capture saw as a picture one
-  step of color off the one before: at 12 of the 17 pauses longer than
+- **After a pause of 1.5 s or more the first frame has no time**: 51
+  of 51 after pauses of 1.5 to 6 s, and the 9 a refresh after the first
+  of them, where 18 of 18 after pauses of 0.5 and 1.0 s had theirs; no
+  pause between 1.0 and 1.5 s was tried. About 1.02 to 1.04 s after
+  the stream's last present, with nothing presented, the window server
+  composited the window by itself, which the capture saw as a picture
+  one step of color off the one before: at 12 of the 17 pauses longer than
   that in each of the two runs with the capture, the other five with no
   change of color to see, and at none of the pauses of 1.0 s, whose
   next frame came before it, which puts the change a little over a
-  second after the last frame. The frames after it have no time, and
-  the capture saw them shown: each of the 11 it could tell apart
+  second after the last frame; in the desktop's run it did so again
+  about 3.2 s after the last frame. The first frame after such a pause has
+  no time, and the next when it comes a refresh later; a frame 0.34 to
+  0.7 s after that first had its time. The capture saw those first
+  frames shown: each of the 11 it could tell apart
   by color, the first frame of each of the cell's phases that came
   alone after such a pause, whose green differs from the phase before,
   and the desktop's first click below. The cell's other frames differ
@@ -102,13 +108,15 @@ what the runs show of it is this:
   0.34 s the first, 100 of 100, while the second is on the glass 15.7
   or 15.8 ms after its own present, the refresh the first would have
   had; and of frames 25 or 75 ms apart after such a pause the second,
-  8 of 8, while the first has its time. A frame alone after 0.34 s
-  has its time, 64 of 64, and of every other frame of those runs 3 of
+  8 of 8, while the first has its time. A frame after 0.34 s with
+  none a refresh after it has its time, 64 of 64, and of every other frame of those runs 3 of
   684 have none. Whether these frames are shown is not known. That a second
   frame takes the first's refresh suggests that the first was replaced
-  before the glass, but with the capture running the capture saw both
-  of one such pair, a picture each, 13.9 and 22.4 ms after the first's
-  present; and it saw a picture of the second of the frames 75 ms
+  before the glass, but with the capture running the capture saw a
+  picture of each frame of two such pairs, 13.9 and 22.4 ms after the
+  first's present in one, and the like for some of the runs of three,
+  though a change of one step of color may be the capture's own; and
+  it saw a picture of the second of the frames 75 ms
   apart, 11.5 and 13.2 ms after its present, in both runs with the
   capture.
 

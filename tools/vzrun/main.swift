@@ -749,10 +749,11 @@ final class SurfaceView: NSView {
     // glass, or 0, which says nothing of whether it was shown: Core
     // Animation gives no time with no glass, to a frame presented while
     // the display sleeps or dropped at a configure, and on the MacBook's
-    // display under macOS 27 to every frame after a pause of 1.5 s or
-    // more, which captures of the window saw on the screen, and to one
-    // frame near the start of a run of frames after a pause of a third of
-    // a second (docs/measurements/m7-glass-count.md).
+    // display under macOS 27 to the first frame after a pause of 1.5 s
+    // or more and the next a refresh after it, which captures of the
+    // window saw on the screen, and to one frame near the start of a run
+    // of frames after a pause of a third of a second
+    // (docs/measurements/m7-glass-count.md).
     func glass(_ d: any MTLDrawable) {
         let key = Unmanaged<AnyObject>.passUnretained(d as AnyObject).toOpaque()
         glassLock.lock()

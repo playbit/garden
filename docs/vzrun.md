@@ -424,10 +424,11 @@ The design and the numbers are in docs/m7.md section 2.
   drawable with no presented time is counted apart, as one with no
   time, which does not say that it was not shown. Core Animation gives
   none with no glass, to a frame presented while the display sleeps
-  or dropped at a configure, and on the MacBook's display to every
-  frame after a pause of 1.5 s or more, which captures of the window
-  saw on the screen, and to one frame near the start of a run of
-  frames after a pause of a third of a second (docs/m7.md 6).
+  or dropped at a configure, and on the MacBook's display to the first
+  frame after a pause of 1.5 s or more and the next a refresh after
+  it, which captures of the window saw on the screen, and to one frame
+  near the start of a run of frames after a pause of a third of a
+  second (docs/m7.md 6).
 
 ## 8) The time port
 

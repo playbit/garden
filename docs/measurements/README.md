@@ -133,7 +133,7 @@ is over boots. The entry has the method and the spread.
 | Dawn's present to the glass on the window's surface, the MacBook's display at 120 Hz, the surface at the screen's pixels | 23.3 to 23.5 ms in a window | 2026-11-11 | [m7-b1-tick-drawable](m7-b1-tick-drawable.md) |
 | the same fullscreen, the surface at its size in points, nobody at the Mac | 6.9 to 7.1 ms | 2026-11-11 | [m7-b1-surface-size](m7-b1-surface-size.md) |
 | the same in a window with presents that do not wait for the screen | 8.1 to 8.2 ms | 2026-11-10 | [m7-b1-latency](m7-b1-latency.md) |
-| Dawn's present to the glass for a frame alone after a pause, in a window: of 0.34 to 1 s; of 1.5 s or more | 23.0 to 24.1 ms, but for one of 82 at 15.4; no time from Core Animation, the frame seen on the screen by a capture | 2026-11-14 | [m7-glass-count](m7-glass-count.md) |
+| Dawn's present to the glass for a frame after a pause with none a refresh after it, in a window: of 0.34 to 1 s; of 1.5 s or more | 23.0 to 24.1 ms, but for one of 82 at 15.4; no time from Core Animation, and 11 such frames seen on the screen by a capture | 2026-11-14 | [m7-glass-count](m7-glass-count.md) |
 | a tick of the screen to its `GPU_VSYNC` on the ring | 12 to 13 µs | 2026-11-10 | [m7-b1-surface](m7-b1-surface.md) |
 | an empty submit and its work-done answer, from a client in the language through the `gpu` cell | 152 to 169 µs; from the `gpu` cell's frame onto the ring to `vzrun`'s next, mean of the run, 88 to 99 | 2026-11-13 | [m7-work-done-wake](m7-work-done-wake.md) |
 | 16 MiB written into a buffer from a client in the language, after the first | 2,102 to 2,707 MiB/s | 2026-11-12 | [m7-a2-wgpu](m7-a2-wgpu.md) |
