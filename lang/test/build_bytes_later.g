@@ -1,10 +1,10 @@
 -- expect: ok
+-- build: E025 m:2 Schema task int stays in its cell
+-- build: E029 p:2 Actor a variable-size message across cells, Doc
 -- build: E029 f:1 Actor a variable-size message across cells, Doc
 -- build: E025 g:1 Schema Held holds task int, which stays in its cell
 -- build: E029 h:1 Actor decode of a variable-size type, Doc
 -- build: E025 k:1 Schema Gift holds a handle, which bytes cannot carry
--- build: E025 m:2 Schema task int stays in its cell
--- build: E029 p:2 Actor a variable-size message across cells, Doc
 -- build: E008 r:1 Type endpoint bool: the boot channel's messages are int in this program
 -- What check accepts and build refuses (lang.md 5): a message type on the
 -- boot channel is fixed-size or an arr of fixed-size elements, since a
@@ -12,7 +12,9 @@
 -- stays in its cell, a task or a capability of no known kind; decode
 -- likewise, and of no handle at all, since bytes carry none; and spawn's
 -- arguments as the boot channel's messages, a channel's handle crossing
--- when its values do. A program's boot channel has one message type.
+-- when its values do. A program's boot channel has one message type. m
+-- and p spawn, so they suspend and are inlined into main, whose refusals
+-- come before those of the functions it calls.
 type Doc = rec items vec int;
 type Gift = rec m cap Memory;
 type Held = rec t task int;

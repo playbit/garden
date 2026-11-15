@@ -71,7 +71,7 @@ func log(_ level: String, _ data: [String: Any]) {
 func noteExited(_ instance: Instance, _ x: Exited) {
     let level = x.fault ? "error" : x.code == 0 || x.code == EXIT_STOPPED ? "info" : "warning"
     log(level, ["instance": instance.name, "cell": Int(x.cell), "name": x.name, "how": x.how, "code": Int(x.code),
-                "fault": x.fault, "text": "\(instance.name): " + x.line])
+                "fault": x.fault, "start": x.start, "text": "\(instance.name): " + x.line])
 }
 
 // ---- The connections ---------------------------------------------------------
@@ -621,6 +621,7 @@ func followStart(_ c: Connection, cell: UInt32, client: Bool, wait: Double, line
             lines.append(x.line)
             structured["how"] = x.how
             structured["code"] = Int(x.code)
+            structured["start"] = x.start
         } else {
             lines.append("cell \(cell) is still running after \(wait) s")
         }
@@ -723,7 +724,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         guard let cell = try a.int("cell"), cell >= 0 else { throw RPCError(-32602, "cell: the index") }
         try stop(c, cell: UInt32(cell))
         if let x = try watchExited(c, seconds: 2, cell: UInt32(cell)) {
-            return ToolResult(lines: [x.line], structured: ["cell": cell, "how": x.how, "code": Int(x.code)])
+            return ToolResult(lines: [x.line], structured: ["cell": cell, "how": x.how, "code": Int(x.code), "start": x.start])
         }
         return ToolResult(lines: ["cell \(cell) was told to stop; its end did not come within 2 s"])
     case "garden_stage":

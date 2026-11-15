@@ -435,8 +435,12 @@
 #define SYS_FAULT_SP_OFFSET     280
 #define SYS_FAULT_SIZE          288
 
-/* "CELLBOOT" and "RING" read as little-endian integers. */
-#define SYS_BOOT_MAGIC SYS_U64(0x544F4F424C4C4543)
+/* "CELLBOT2" and "RING" read as little-endian integers. The boot magic
+ * changes when a cell built against an older cell/sys.h would be misread
+ * rather than refused: "CELLBOOT" is from before SYS_OP_STARTED, and a cell
+ * that never rings it would have every end read as an end in its start, so
+ * cell_init refuses it instead (cell/hcall.c). */
+#define SYS_BOOT_MAGIC SYS_U64(0x32544F424C4C4543)
 #define SYS_RING_MAGIC 0x474E4952
 
 /* Protocol.
@@ -480,11 +484,16 @@
  * the flush that made the cell's transactions durable is done, a later
  * flush before it is read replacing its generation; a FRAME event
  * (docs/m4.md 2) after it, when a present of the cell's is on screen, a
- * later frame before it is read replacing it; REVISION and INPUT events;
- * then the cell's TAKEN and CLOSED events in the order they arose; then
- * messages, oldest first. WAIT completes once the CQ is not empty, with
- * the number of unread events; the cell reads them in place and releases
- * each by advancing cq_tail, oldest first.
+ * later frame before it is read replacing it; REVISION events; the
+ * STARTED and ENDED events of the cells whose Cell capabilities it holds
+ * (docs/mailbox.md 6); INPUT events; then the cell's TAKEN and CLOSED
+ * events in the order they arose; then messages, oldest first. WAIT
+ * completes once the CQ is not empty, with the number of unread events;
+ * the cell reads them in place and releases each by advancing cq_tail,
+ * oldest first. The unread entries are the cell's, which sv does not
+ * write: to release one behind the oldest, the cell moves those before
+ * it one entry toward the newest, in their order, and then advances
+ * cq_tail (cell/hcall.c, cell_event_remove).
  *
  * sv may append while the cell runs (docs/m3.md 2): it writes the entries,
  * executes "dmb ish", then writes cq_head; the cell executes "dmb ishld"
@@ -770,7 +779,19 @@
                                   /* SYS_E_INVALID, SYS_E_BOUNDS as MSG_SEND, or  */
                                   /* a name past SYS_BOOT_PATH_MAX; SYS_E_BUSY    */
                                   /* when the replicator writes the image's heap  */
-                                  /* or store (docs/kvr.md 2).                    */
+                                  /* or store (docs/kvr.md 2). The holder of the  */
+                                  /* Cell capability, wherever it moves, gets     */
+                                  /* SYS_EVENT_STARTED when the cell rings        */
+                                  /* STARTED and SYS_EVENT_ENDED when it ends.    */
+#define SYS_OP_STARTED 28         /* a .. f = 0: the cell's start is done and its */
+                                  /* program's entry runs next; the runtime rings */
+                                  /* it alone, so that it reaches sv before the   */
+                                  /* program runs (docs/mailbox.md 6). The holder */
+                                  /* of its Cell capability gets                  */
+                                  /* SYS_EVENT_STARTED, and its EXITED does not   */
+                                  /* carry SYS_BOOT_EXITED_START. result = 0;     */
+                                  /* SYS_E_INVALID for a nonzero argument or      */
+                                  /* flag, or the second time.                    */
 
 /* ---- The display (docs/m4.md 2) ---------------------------------------- */
 
@@ -809,8 +830,10 @@
  * SYS_BOOT_INPUT_WRITE. */
 #define SYS_BOOT_INPUT 4
 /* EXITED: a cell ended (docs/m6.md 5), the message's cell, code and path
- * saying which, how and what it ran; init hears every cell's from sv and
- * tells the gateway and the replicator. */
+ * saying which, how and what it ran, and its flags whether it faulted and
+ * whether it ended in its start, before it rang STARTED (SYS_OP_STARTED),
+ * as a CELL_START whose image is refused at its start does; init hears
+ * every cell's from sv and tells the gateway and the replicator. */
 #define SYS_BOOT_EXITED 5
 /* To the gateway (docs/m6.md 3): AGENT, its end of the Channel whose peer
  * is the agent port, with SEND and RECV; SYSTEM, the System with READ.
@@ -892,6 +915,7 @@
     1 /* DISPLAY: stay when the last client is gone, a gateway loads more */
 #define SYS_BOOT_DISPLAY_GPU  2 /* DISPLAY: a GPU_CELL message comes before the first CLIENT */
 #define SYS_BOOT_EXITED_FAULT 1 /* EXITED: the cell faulted; its code is SYS_EXIT_FAULTED */
+#define SYS_BOOT_EXITED_START 2 /* EXITED: the cell ended in its start: it never rang STARTED */
 #define SYS_BOOT_INPUT_WRITE  1 /* INPUT: the capability has WRITE, not READ */
 #define SYS_BOOT_WORDS_ROOT   1 /* WORDS: a boot from the boot space; cell is the slot */
 
@@ -1265,11 +1289,13 @@ struct sys_inspect_space { /* 64 bytes */
 
 /* One CQ entry: a message that arrived for the cell, or an event of the
  * cell's own, written by sv at SYS_CQ_IPA + (i % SYS_CQ_ENTRIES) *
- * SYS_PAGE_SIZE for event number i. The cell reads it in place and must not
- * write it. The header is 96 bytes (docs/mailbox.md 7). */
+ * SYS_PAGE_SIZE for event number i. The cell reads it in place, and writes
+ * it only to move an unread entry one place toward the newest ("Protocol").
+ * The header is 96 bytes (docs/mailbox.md 7). */
 struct sys_event {
     uint64_t endpoint; /* the cell's handle of the endpoint a message arrived */
-                       /* on, the sender's for TAKEN and CLOSED, else 0       */
+                       /* on, the sender's for TAKEN and CLOSED, the Cell     */
+                       /* capability for STARTED and ENDED, else 0            */
     uint32_t size;     /* payload bytes, 0..SYS_MSG_MAX */
     uint32_t kind;     /* SYS_EVENT_*: what the entry is */
     uint64_t seq;      /* send order across every endpoint of every cell; 0 */
@@ -1307,9 +1333,24 @@ struct sys_event {
                                   /* receiver, no sender is left and the queue is       */
                                   /* empty: endpoint its last pull's handle, the        */
                                   /* payload 0, its credits cleared (docs/mailbox.md 2) */
+    #define SYS_EVENT_STARTED 8   /* a cell whose Cell capability this cell holds rang   */
+                                  /* STARTED: endpoint that handle, size 0              */
+    #define SYS_EVENT_ENDED 9     /* that cell ended: endpoint the handle, size 16, a    */
+                                  /* struct sys_ended; the handle is inert from here. A */
+                                  /* STARTED not yet on the CQ is folded into it, and   */
+                                  /* one not yet on the CQ when the handle moves goes   */
+                                  /* with it to its next holder (docs/mailbox.md 6)     */
+
+/* SYS_EVENT_ENDED's payload. */
+struct sys_ended {
+    int64_t  code;  /* its exit code, or SYS_EXIT_STOPPED, SYS_EXIT_FAULTED */
+    uint64_t flags; /* SYS_ENDED_STARTED */
+};
+    #define SYS_ENDED_STARTED 1 /* it rang STARTED: it ended in its program, not its start */
 
 _Static_assert(sizeof(struct sys_boot_info) == 112, "boot info is 112 bytes");
 _Static_assert(offsetof(struct sys_event, payload) == 96, "the event's header is 96 bytes");
+_Static_assert(sizeof(struct sys_ended) == 16, "ENDED's payload is 16 bytes");
 _Static_assert(sizeof(struct sys_cap_slot) == 16, "a tag, its padding and a handle's word");
 _Static_assert(
     sizeof(struct sys_boot_message) == 256 + 7 * sizeof(struct sys_cap_slot),

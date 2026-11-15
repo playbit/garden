@@ -227,11 +227,13 @@ static void verify(uint8_t* p, int backwards, const char* what, uint64_t what_si
 #define VERIFY(p, backwards, s) verify(p, backwards, s, sizeof s - 1)
 
 /* The next event that is not a COMMITTED, which the commits without SYNC
- * send. */
+ * send, nor the second cell's STARTED or ENDED, on its Cell handle. */
 static const struct sys_event* next_event(void) {
-    for (;;) { /* Bound: the commits made, each one COMMITTED at most */
+    for (;;) { /* Bound: the commits made, each one COMMITTED at most, and two more */
         const struct sys_event* e = cell_event_wait();
-        if (e->kind != SYS_EVENT_COMMITTED) {
+        if (e->kind != SYS_EVENT_COMMITTED && e->kind != SYS_EVENT_STARTED
+            && e->kind != SYS_EVENT_ENDED)
+        {
             return e;
         }
         cell_event_done();

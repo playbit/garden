@@ -129,11 +129,20 @@ int64_t cell_spawn(
  * until at least one unread event exists and returns how many there are;
  * 0, without stopping, when the latest MSG_SEND the program pushed into
  * the same doorbell was refused (cell/sys.h, SYS_OP_WAIT).
- * cell_event_wait: the oldest unread event, waiting for one if needed. */
+ * cell_event_wait: the oldest unread event, waiting for one if needed.
+ * cell_event_peek: the unread event k places behind the oldest, 0 being
+ * the oldest, or NULL past the newest; nothing is released and the sync
+ * Channel's batches are not applied, so it is for a reader that must see
+ * an event behind one it cannot take yet (the language's spawn,
+ * lang/crtsv.c). cell_event_remove: releases the unread event k places
+ * behind the oldest, which must be there, the others keeping their order;
+ * the pointers from cell_event_next and cell_event_peek are dead after it. */
 const struct sys_event* cell_event_next(void);
 void                    cell_event_done(void);
 int64_t                 cell_wait(void);
 const struct sys_event* cell_event_wait(void);
+const struct sys_event* cell_event_peek(uint32_t k);
+void                    cell_event_remove(uint32_t k);
 
 /* The heap (docs/m2.md 1, 4; cell/heap.c): the cell's persistent space,
  * mapped at SYS_HEAP_VA before cell_main, block i at SYS_HEAP_VA + i *
@@ -147,12 +156,12 @@ const struct sys_event* cell_event_wait(void);
  * 16-byte aligned, growing the space by a block when it is full; nothing
  * is freed. Cells that share a heap may start, allocate and record a root
  * at once, as long as none grows the heap: a cell has the blocks mapped
- * that the heap had when it started and those it grew the heap by itself.
- * When another has allocated past them, the cell ends: at an assertion
- * when it starts, allocates or asks for a root that starts there, at a data
- * abort when it follows a record's pointer there. What the cells do to
- * the records is theirs to order. A commit of the heap's handle makes
- * what was written durable (cell_commit). */
+ * that the heap had when it started, every block it had by the end of
+ * the start when another cell allocated past them while it was starting,
+ * and those it grew the heap by itself. When another has allocated past them since, the cell ends:
+ * at an assertion when it allocates or asks for a root that starts there, at a data abort when it
+ * follows a record's pointer there. What the cells do to the records is theirs to order. A commit
+ * of the heap's handle makes what was written durable (cell_commit). */
 void* cell_root(void);
 void* cell_set_root(void* p);
 void* cell_palloc(uint64_t size);
@@ -288,6 +297,15 @@ uint64_t              cell_pool_free(void);
  * the cell exits with code 0. */
 void cell_main(const struct sys_boot_info* boot);
 
+/* Where a cell's start ends (cell/sys.h, SYS_OP_STARTED). With
+ * cell_starts_itself 0, the runtime's weak definition, cell/start.S calls
+ * cell_started once cell_init is done, before cell_main. A program whose
+ * start goes on in its cell_main defines it 1 and calls cell_started
+ * itself before its entry runs: the C the compiler emits does, after its
+ * persistent roots and its globals' initializers (lang/emit.c). */
+extern const uint32_t cell_starts_itself;
+void                  cell_started(void);
+
 /* Internal, called from cell/start.S and cell/vectors.S. cell_fault_depth
  * is nonzero while the fault path or the page-in runs, so that a fault in
  * either takes the last resort of cell/vectors.S. */
@@ -314,12 +332,12 @@ extern int64_t cell_heap;
 void           cell_heap_init(int64_t handle);
 void           cell_store_init(int64_t handle, const uint64_t identity[2]);
 /* Internal, between cell/hcall.c and cell/kv.c (docs/kvr.md 5): the sync
- * endpoint from the boot info; the oldest event at tail, when it is the
+ * endpoint from the boot info; the oldest event, when it is the
  * runtime's: 0 for an event that is the program's, 1 for one the runtime
  * handled and the program sees too, 2 for one the runtime took; and the
  * batch deferred while the writer was open, applied when it is not. */
 void cell_sync_init(int64_t handle);
-int  cell_sync_event(const struct sys_event* e, uint32_t tail);
+int  cell_sync_event(const struct sys_event* e);
 void cell_sync_idle(void);
 void cell_space_install(uint64_t va, uint64_t ipa, uint64_t count, uint64_t rights);
 

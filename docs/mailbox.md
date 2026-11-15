@@ -391,9 +391,13 @@ flowchart LR
   R1 -- "next#59; prev back" --> R4
 ```
 - **The event order on a CQ** is the cell's own events first (COMMITTED,
-  FRAME, REVISION, INPUT), then its TAKEN and CLOSED events in the order
-  they arose, then messages, oldest first. A reply from a receiver
-  therefore never comes before the TAKEN for the send it answers.
+  FRAME, REVISION, the STARTED and ENDED of section 6, INPUT), then its
+  TAKEN and CLOSED events in the order they arose, then messages, oldest
+  first. A reply from a receiver therefore never comes before the TAKEN
+  for the send it answers. The unread entries are the cell's: it may
+  release one behind the oldest by moving those before it one entry
+  toward the newest, which keeps their order (cell/sys.h, "Protocol";
+  the language's spawn does, lang/crtsv.c).
 
 ## 5) Handles move; `CAP_CLONE` copies; WRITE is exclusive
 
@@ -468,10 +472,17 @@ sequenceDiagram
   S->>S: a free slot or SYS_E_FULL#59; the handles validated#59; RAM from the image object#59; entry 1 in the boot info, boot_cap 0#59; the heap and the store by the image's name
   S->>K: event 0: SYS_EVENT_MESSAGE, endpoint 0, the payload, the two handles in K's table
   S-->>P: a Cell capability, WRITE
-  Note over K: runs cell_main with boot->entry = 1
-  P->>S: CAP_DROP of the Cell capability (or P ends, or the message holding it is discarded)
-  S->>K: stopped, as CELL_STOP: SYS_EXIT_STOPPED
-  S->>I: EXITED, the cell's name "parent#1"
+  Note over K: its start: cell_init, in the language the globals' initializers and the first message checked too
+  K->>S: STARTED, a doorbell of its own
+  S-->>P: SYS_EVENT_STARTED on the Cell handle
+  Note over K: runs its entry, boot->entry = 1
+  alt K ends: EXIT, a fault, or sv ends it
+    S-->>P: SYS_EVENT_ENDED on the Cell handle: its code, and whether it had started
+    S->>I: EXITED, the cell's name "parent#1"
+  else P drops the Cell capability (or P ends, or the message holding it is discarded)
+    S->>K: stopped, as CELL_STOP: SYS_EXIT_STOPPED
+    S->>I: EXITED, the cell's name "parent#1"
+  end
 ```
 
 - **`SPAWN`** 27: a = the entry index, b = the payload's IPA, c = its
@@ -534,6 +545,26 @@ sequenceDiagram
   cells ends without recursion. A spawned cell that has exited leaves its
   capability valid and inert; the gateway's `STOP` ends a spawned cell as
   any other.
+- **The holder hears the start and the end.** The cell's runtime rings
+  `STARTED` 28 alone once its start is done: a C program's just before
+  `cell_main` (cell/start.S), one in the language just before its entry,
+  after its persistent roots and its globals' initializers (lang/emit.c,
+  `cell_starts_itself`). The cell whose table then holds the Cell capability
+  gets `SYS_EVENT_STARTED` 8 on it. When the cell ends, by `EXIT`, a fault
+  or a stop, the holder gets `SYS_EVENT_ENDED` 9 with a `struct
+  sys_ended`: the code, and `SYS_ENDED_STARTED` when it had rung
+  `STARTED`. Without that flag the cell ended in its start, which is how a
+  spawner learns that a cell it was given never ran its program. One
+  event waits per Cell object at most: an `ENDED` folds a `STARTED` its
+  holder has not taken yet. The object keeps the event and its holder's
+  slot: a capability in transit takes a waiting event to the table it
+  enters, and a dropped one hears nothing, its drop having ended the cell
+  or found it ended. The events are delivered as the cell's own are,
+  when its CQ has room, so they need no table of their own: the holder
+  counts the Cell objects in its table with one waiting, and the delivery
+  finds them there. Init hears the same of every cell in its `EXITED`,
+  whose `SYS_BOOT_EXITED_START` says the cell never rang `STARTED`
+  (docs/m6.md 5).
 - **The name** of a spawned cell, in `sv`'s lines, in `EXITED` and in the
   inspector, is its parent's name, `#` and the entry index:
   `/garden/_build/tests/spawn.bin#1`. Its heap and store are its image's,
@@ -577,6 +608,7 @@ and CLOSED.
 | `SYS_OP_MSG_RECV` | 25 | after `TIME` 24 |
 | `SYS_OP_CAP_CLONE` | 26 | |
 | `SYS_OP_SPAWN` | 27 | |
+| `SYS_OP_STARTED` | 28 | section 6 |
 | `SYS_MSG_NOW` | 1 | `MSG_SEND`'s slot flag, as `SYS_COMMIT_SYNC` is `COMMIT`'s |
 | `SYS_RECV_CANCEL` | 1 | `MSG_RECV`'s slot flag |
 | `SYS_MSG_CAPS` | 8 | section 5 |
@@ -584,6 +616,8 @@ and CLOSED.
 | `SYS_SENDS_PENDING_MAX` | 128 | section 3 |
 | `SYS_EVENT_TAKEN` | 6 | after `SYS_EVENT_REVISION` 5 |
 | `SYS_EVENT_CLOSED` | 7 | |
+| `SYS_EVENT_STARTED` | 8 | section 6 |
+| `SYS_EVENT_ENDED` | 9 | section 6; its payload a `struct sys_ended`, 16 bytes |
 | `SYS_OBJ_CELL` | 7 | after `SYSTEM` 6 |
 | `SYS_E_CLOSED` | -8 | after `SYS_E_BUSY` -7 |
 
@@ -592,12 +626,12 @@ The event, one page, read in place:
 ```mermaid
 flowchart TB
   subgraph page["struct sys_event: 4096 bytes, one CQ entry"]
-    H1["0: endpoint, uint64_t#59; the cell's handle the message arrived on, or the sender's for TAKEN and CLOSED, 0 for the rest"]
+    H1["0: endpoint, uint64_t#59; the cell's handle the message arrived on, the sender's for TAKEN and CLOSED, the Cell handle for STARTED and ENDED, 0 for the rest"]
     H2["8: size, uint32_t#59; 12: kind, uint32_t"]
     H3["16: seq, uint64_t#59; send order across every endpoint, 0 for an event that is not a message"]
     H4["24: ncaps, uint32_t#59; 28: reserved, 0"]
     H5["32: caps[8], uint64_t#59; the handles the receiver now holds, in the sender's order"]
-    P["96: payload[4000]#59; the sender's bytes#59; for TAKEN and CLOSED a uint64_t, the seq or 0"]
+    P["96: payload[4000]#59; the sender's bytes#59; for TAKEN and CLOSED a uint64_t, the seq or 0#59; for ENDED a struct sys_ended"]
   end
   H1 --> H2 --> H3 --> H4 --> H5 --> P
 ```

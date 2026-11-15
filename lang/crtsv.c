@@ -57,6 +57,15 @@
  *    has it (docs/mailbox.md decision 4), so what a cell stashed and never
  *    received is dropped, and counted, when its last rchan drops or
  *    leaves; the sender was told it was taken.
+ *  - Spawning. spawn parks its coroutine on the Cell capability SPAWN gave
+ *    until the cell's STARTED or ENDED (docs/mailbox.md 6), and ends this
+ *    cell, as a refused SPAWN does, when the cell ended in its start. The
+ *    start is looked for between every two turns of the scheduler while a
+ *    spawn waits, and behind a message the cell cannot take yet, and each
+ *    STARTED and ENDED so read is taken out of the queue (g_sv_starts). The
+ *    program rings STARTED itself (cell_starts_itself, lang/emit.c), so a
+ *    start is all that runs before the entry: the roots, the globals'
+ *    initializers and, in a spawned cell, the check of its first message.
  *  - Kinds. No op says what a capability is, so one that arrived is what the
  *    sender's field said (the record's foreign bit): a wrong one reads as a
  *    closed channel where it is used, and goes on whole, as it came, where
@@ -67,8 +76,12 @@
  * full queue is a false send; a cell that waits on other cells while a
  * message it has no room for heads its queue ends with a message, which a
  * peer that sends it large or handle-laden messages unasked can bring
- * about; two rchans of one Channel that reached a cell by different ways
- * are two records, and sv names one of them in every event, so a receiver
+ * about, but for a spawn, whose start is read from behind that message
+ * (g_sv_starts) in a loop of WAITs that return at once, for want of an op
+ * that sleeps until a new event, unless what came unasked fills the whole
+ * queue, which leaves no room for the start; two rchans of one Channel
+ * that reached a cell by different ways are two records, and sv names
+ * one of them in every event, so a receiver
  * on the other may sleep while its value sits in the first.
  * Decisions are marked "Decision:". */
 #include <stdio.h>
@@ -897,6 +910,68 @@ static void rt_events(struct emitter* em) {
         "    }\n"
         "}\n"
         "\n"
+        "/* STARTED and ENDED (docs/mailbox.md 6), on a Cell capability this cell\n"
+        " * holds: to the coroutine parked in the spawn that made it (g_spawn), as\n"
+        " * its outcome, then woken. An end in the start is a failed spawn, but for\n"
+        " * a stop, which is somebody's act and no failed start (lang.md 4,\n"
+        " * \"Actors\"). An event no spawn waits for is the start or the end of a\n"
+        " * cell whose spawn returned, which nothing in the language reads yet:\n"
+        " * released, the handle inert from the end on. */\n"
+        "static void g_sv_cell(const struct sys_event* e) {\n"
+        "    for (uint32_t i = 1; i <= g_co_count; i++) { /* Bound: the frames */\n"
+        "        struct g_co* co = &g_cos[i];\n"
+        "        if (co->status != G_WAIT_CELL || (uint64_t)co->task != e->endpoint) {\n"
+        "            continue;\n"
+        "        }\n"
+        "        co->fired = 0;\n"
+        "        g_spawns--;\n"
+        "        if (e->kind == SYS_EVENT_ENDED) {\n"
+        "            struct sys_ended end;\n"
+        "            if (e->size != sizeof end) {\n"
+        "                G_FAIL(\"spawn: an ENDED without its record\\n\");\n"
+        "            }\n"
+        "            memcpy(&end, e->payload, sizeof end);\n"
+        "            if ((end.flags & SYS_ENDED_STARTED) == 0 && end.code != SYS_EXIT_STOPPED) {\n"
+        "                co->fired = 1;\n"
+        "                co->task = end.code;\n"
+        "            }\n"
+        "        }\n"
+        "        g_wake((int32_t)i);\n"
+        "        return;\n"
+        "    }\n"
+        "}\n"
+        "\n"
+        "/* The STARTED and ENDED events where they stand in the queue, each handed\n"
+        " * to its spawn (g_sv_cell) and removed (cell_event_remove), the events\n"
+        " * around them left in their order. While a spawn waits: from the\n"
+        " * scheduler between two coroutines' turns, so that a cell whose others\n"
+        " * run on gets its spawn back once the start is done, and when nothing is\n"
+        " * ready and a message heads the queue that nothing here can take yet\n"
+        " * (g_sv_dispatch returned 1), whose receiver may be the spawner. What is\n"
+        " * handed so takes no entry of the queue, which sv needs for what it owes\n"
+        " * this cell next. 1 when the queue has room after it, which sv fills with\n"
+        " * the cell's own events before any message (sv/cell.c deliver_one), at\n"
+        " * the next doorbell, a WAIT that returns at once behind the message; 0\n"
+        " * when it is full of others, messages that came unasked and have no\n"
+        " * room, where no start can come. Bound: the queue's entries, and four\n"
+        " * queues' worth of what sv appends meanwhile. */\n"
+        "G_COLD int g_sv_starts(void) {\n"
+        "    uint32_t k = 0;\n"
+        "    for (uint32_t turn = 0; turn < 4 * SYS_CQ_ENTRIES; turn++) {\n"
+        "        const struct sys_event* e = cell_event_peek(k);\n"
+        "        if (e == (const struct sys_event*)0) {\n"
+        "            return k < SYS_CQ_ENTRIES;\n"
+        "        }\n"
+        "        if (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {\n"
+        "            g_sv_cell(e);\n"
+        "            cell_event_remove(k);\n"
+        "        } else {\n"
+        "            k++;\n"
+        "        }\n"
+        "    }\n"
+        "    return 1;\n"
+        "}\n"
+        "\n"
         "/* The queue read out, each event to its record, in order. 0 the queue is\n"
         " * empty: every settling record has seen what came unasked and pulls for\n"
         " * its receivers from here; 1 a message waits at the head (g_sv_message);\n"
@@ -922,6 +997,8 @@ static void rt_events(struct emitter* em) {
         "            }\n"
         "        } else if (e->kind == SYS_EVENT_TAKEN || e->kind == SYS_EVENT_CLOSED) {\n"
         "            g_sv_note(e);\n"
+        "        } else if (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {\n"
+        "            g_sv_cell(e);\n"
         "        } else if (e->kind == SYS_EVENT_FRAME && g_frames_chan != 0) {\n"
         "            if (!g_sv_deliver(&g_chans[g_frames_chan], e)) {\n"
         "                return 1;\n"
@@ -970,8 +1047,12 @@ static void rt_events(struct emitter* em) {
         "}\n"
         "\n"
         "/* Whether a coroutine waits on something only sv can bring: a receive on\n"
-        " * a record that crosses and is not closed, or a send sv holds pending. */\n"
+        " * a record that crosses and is not closed, a send sv holds pending, or a\n"
+        " * spawn's cell's start, which comes whatever this cell does. */\n"
         "G_COLD int g_sv_waiting(void) {\n"
+        "    if (g_spawns != 0) {\n"
+        "        return 1;\n"
+        "    }\n"
         "    for (uint32_t i = 1; i <= g_co_count; i++) { /* Bound: the frames */\n"
         "        const struct g_co* co = &g_cos[i];\n"
         "        if (co->status != G_WAIT_CHAN && co->status != G_WAIT_SELECT) {\n"
@@ -998,8 +1079,14 @@ static void rt_spawn(struct emitter* em) {
         "/* spawn f args (lang.md 4): SPAWN of the entry, the root's tag, with the\n"
         " * n bytes at p, the arguments' record, as the first message and their\n"
         " * handles, prepared in x, as its capabilities; the Cell capability, whose\n"
-        " * drop ends the cell. Decision: a refusal ends the cell with what sv's\n"
-        " * limits are, since spawn gives a cell and has no None. */\n"
+        " * drop ends the cell, with the running coroutine parked on it until the\n"
+        " * cell's STARTED or ENDED (g_sv_cell), which g_spawn_resume reads after\n"
+        " * the suspension point. Decision: a refusal ends the cell with what sv's\n"
+        " * limits are, since spawn gives a cell and has no None. Decision: a\n"
+        " * coroutine whose task was dropped waits for the start too, and\n"
+        " * g_task_drop wakes none parked here: spawn has no None to give it, and\n"
+        " * a start needs nothing from this cell, its first message on its queue\n"
+        " * before it runs and its initializers unable to suspend. */\n"
         "G_RT int64_t g_spawn(uint64_t entry, void* p, int64_t n, struct g_xfer* x) {\n"
         "    if (n > (int64_t)SYS_MSG_MAX) {\n"
         "        G_FAIL(\"spawn: arguments larger than SYS_MSG_MAX\\n\");\n"
@@ -1020,12 +1107,44 @@ static void rt_spawn(struct emitter* em) {
         "        0);\n"
         "    if (r > 0) {\n"
         "        g_out_sent(x);\n"
+        "        struct g_co* me = &g_cos[g_current];\n"
+        "        me->task = r;\n"
+        "        me->fired = -1;\n"
+        "        me->status = G_WAIT_CELL;\n"
+        "        g_spawns++;\n"
         "        return r;\n"
         "    }\n"
         "    g_out_refused(x);\n"
         "    G_FAIL(\"spawn: refused by sv (no free cell slot, SYS_OBJECTS_SHARE objects a "
         "program, \"\n"
         "           \"or the replicator holds the image's store)\\n\");\n"
+        "}\n"
+        "\n"
+        "/* After a spawn's park: the cell started, or was stopped before it did,\n"
+        " * and spawn gives it; else it ended in its start, which ends this cell\n"
+        " * as a refused SPAWN does, naming the entry's root and how the cell\n"
+        " * ended, since a parent of a cell that never ran cannot go on as if it\n"
+        " * had (lang.md 4, \"Actors\"). sv's lines above say why it ended. */\n"
+        "G_RT void g_spawn_resume(struct g_co* co, uint32_t entry) {\n"
+        "    if (co->fired == 0) {\n"
+        "        return;\n"
+        "    }\n"
+        "    if (co->fired != 1) {\n"
+        "        G_FAIL(\"spawn: resumed before the cell's start\\n\");\n"
+        "    }\n"
+        "    int64_t code = co->task;\n"
+        "    g_put_s(\"spawn \");\n"
+        "    g_put_s(g_co_names[entry]);\n"
+        "    g_put_s(\": the cell ended in its start (\");\n"
+        "    if (code == SYS_EXIT_FAULTED) {\n"
+        "        g_put_s(\"faulted\");\n"
+        "    } else {\n"
+        "        g_put_s(code < 0 ? \"exit -\" : \"exit \");\n"
+        "        g_put_u64(code < 0 ? (uint64_t)0 - (uint64_t)code : (uint64_t)code);\n"
+        "    }\n"
+        "    g_put_s(\"); sv's lines above say how\\n\");\n"
+        "    __asm__ volatile(\"brk #0\");\n"
+        "    __builtin_unreachable();\n"
         "}\n"
         "\n");
 }
@@ -1045,8 +1164,9 @@ void emit_runtime_cells(struct emitter* em) {
  * capabilities made their handles. Decision: the parent is this image, so a
  * first message that is not the entry's arguments is a bug and ends the
  * cell with a message. The root runs as the cell's first coroutine on
- * stacks from the free list, as a root go starts does, and its return ends
- * the cell with 0. */
+ * stacks from the free list, as a root go starts does, once STARTED has
+ * told the spawner that the start is done, and its return ends the cell
+ * with 0. */
 void emit_runtime_enter(struct emitter* em) {
     struct checker* ck = em->ck;
     struct ebuf*    b = &em->decls;
@@ -1173,6 +1293,7 @@ void emit_runtime_enter(struct emitter* em) {
         "    default: G_FAIL(\"spawn: an entry the image does not have\\n\");\n"
         "    }\n"
         "    cell_event_done();\n"
+        "    cell_started(); /* the start is done: the root runs next */\n"
         "    g_sched(slot);\n"
         "}\n");
 }

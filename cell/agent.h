@@ -159,10 +159,12 @@ struct agent_root {
 
 struct agent_exited {
     uint32_t cell;
-    uint32_t fault; /* 1: a fault record ended it; code is SYS_EXIT_FAULTED */
+    uint32_t flags; /* AGENT_EXITED_* */
     int64_t  code;  /* its exit code, or SYS_EXIT_STOPPED, SYS_EXIT_FAULTED */
     char     name[SYS_BOOT_PATH_MAX];
 };
+#define AGENT_EXITED_FAULT 1 /* a fault record ended it; code is SYS_EXIT_FAULTED */
+#define AGENT_EXITED_START 2 /* it ended in its start, before it rang STARTED */
 
 struct agent_done {
     uint32_t type;     /* the request's */

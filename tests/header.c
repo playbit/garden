@@ -2,17 +2,19 @@
  * (cell/heap.c, cell_heap_init; docs/store.md, "The heap header"). A table
  * of headers, each written by this cell into its own heap, then a child
  * of this image is spawned onto it: it shares the heap, and the runtime
- * checks and completes the header before the child's cell_main. The child
- * is given the SEND end of a Channel: one that runs sends a byte, and the
- * Channel closes when the child is gone, however it went. The parent then
- * reads the header back. A header that is a heap's, whole or still being
- * written, must be completed and the child run; one that is not must be
+ * checks and completes the header before the child's cell_main. The parent
+ * learns what became of the child on the child's Cell handle: STARTED when
+ * its start accepted the header and its cell_main is next, and ENDED, with
+ * its exit code and whether it had rung STARTED, when it is gone, however
+ * it went (cell/sys.h, SYS_EVENT_STARTED). The parent then reads the
+ * header back. A header that is a heap's, whole or still being written,
+ * must be completed and the child run and exit 0; one that is not must be
  * as it was written and the child not run, ended by the runtime's
- * assertion with a fault record on the console, 20 of them in a run.
- * Nothing is committed, so the store never sees these headers. It runs
- * as the one cell of its image and without fork=: a child is spawned onto
- * the image's heap, which then has to be the parent's own and no other
- * parent's. */
+ * assertion with a fault record on the console, 20 of them in a run, and
+ * its code SYS_EXIT_FAULTED. Nothing is committed, so the store never
+ * sees these headers. It runs as the one cell of its image and without
+ * fork=: a child is spawned onto the image's heap, which then has to be
+ * the parent's own and no other parent's. */
 #include "cell/cell.h"
 
 #define SAY(s) cell_write(s, sizeof s - 1)
@@ -24,7 +26,7 @@ static volatile uint64_t* const hdr = (volatile uint64_t*)SYS_HEAP_VA;
 struct test {
     const char* name;
     uint64_t    w[8];
-    uint64_t    entry; /* 1: the child says it ran; 2: first allocates 16 bytes and records them */
+    uint64_t    entry; /* 1: the child exits 0; 2: it first allocates 16 bytes and records them */
     uint64_t
         after[4]; /* for an accepted header: magic, version, used, root when the child is done */
     int accept;
@@ -94,42 +96,40 @@ static void put_str(const char* s) {
 }
 
 /* Entries 1 and 2, the children: the runtime's init accepted the header
- * before this ran. The first message brought the SEND end; entry 2 also
- * allocates and records a root. */
+ * before this ran. Entry 2 allocates and records a root. */
 static void child(uint64_t entry) {
-    const struct sys_event* e = cell_event_wait();
-    cell_assert(e->kind == SYS_EVENT_MESSAGE && e->ncaps == 1);
-    int64_t out = (int64_t)e->caps[0];
-    cell_event_done();
     if (entry == 2) {
         void* p = cell_palloc(8);
         cell_assert(cell_set_root(p) == p && cell_root() == p);
     }
-    cell_assert(cell_msg_send(out, "", 1, NULL, 0, 0) == 0);
     cell_exit(0);
 }
 
-/* Spawns a child of that entry onto the heap as it is and waits until it
- * is gone. Returns 1 when its cell_main ran. */
-static int spawn(uint64_t entry) {
-    int64_t s;
-    int64_t r = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &s);
-    cell_assert(r > 0 && s > 0);
-    int64_t cell = cell_spawn(entry, NULL, 0, &s, 1); /* the SEND end goes with the first message */
+/* Spawns a child of that entry onto the heap as it is and reads its
+ * events until it is gone: STARTED if it ran, then ENDED, or one ENDED
+ * that says it had rung STARTED. Returns 1 when its cell_main ran, with
+ * its exit code at *code. */
+static int spawn(uint64_t entry, int64_t* code) {
+    int64_t cell = cell_spawn(entry, NULL, 0, NULL, 0);
     cell_assert(cell > 0);
-    cell_msg_recv(r, 2);
     int ran = 0;
-    for (;;) { /* a byte if the child ran, then CLOSED when its SEND end went with it */
+    for (;;) { /* STARTED if the child ran, then its ENDED */
         const struct sys_event* e = cell_event_wait();
-        int                     closed = e->kind == SYS_EVENT_CLOSED;
-        cell_assert(e->endpoint == (uint64_t)r && (closed || e->kind == SYS_EVENT_MESSAGE));
-        ran |= !closed;
-        cell_event_done();
-        if (closed) {
-            break;
+        cell_assert(e->endpoint == (uint64_t)cell);
+        if (e->kind == SYS_EVENT_STARTED) {
+            ran = 1;
+            cell_event_done();
+            continue;
         }
+        cell_assert(e->kind == SYS_EVENT_ENDED && e->size == sizeof(struct sys_ended));
+        struct sys_ended end;
+        memcpy(&end, e->payload, sizeof end);
+        cell_event_done();
+        ran |= (end.flags & SYS_ENDED_STARTED) != 0;
+        *code = end.code;
+        break;
     }
-    cell_assert(cell_cap_drop(cell) == 0 && cell_cap_drop(r) == 0);
+    cell_assert(cell_cap_drop(cell) == 0); /* inert since its ENDED: the Cell object goes */
     return ran;
 }
 
@@ -148,7 +148,8 @@ void cell_main(const struct sys_boot_info* boot) {
         SAY(" (");
         put_str(c->name);
         put_str(c->accept ? "): a child must run\n" : "): a child must be refused\n");
-        int      ran = spawn(c->entry);
+        int64_t  code;
+        int      ran = spawn(c->entry, &code);
         uint64_t got[8];
         int      same = 1;
         for (uint32_t i = 0; i < 8; i++) {
@@ -162,7 +163,7 @@ void cell_main(const struct sys_boot_info* boot) {
         } else {
             ok = same;
         }
-        ok &= ran == c->accept;
+        ok &= ran == c->accept && code == (c->accept ? 0 : SYS_EXIT_FAULTED);
         SAY("header: case ");
         put_u64(t);
         put_str(ok ? ": ok, the child " : ": WRONG, the child ");

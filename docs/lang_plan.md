@@ -537,9 +537,10 @@ each. Nothing under `cell/` or `sv/` changed.
 - **Findings:** a fixed-size global the program never names is an
   unused C static under `-Werror`, a clang error on generated C rather
   than a diagnostic of the language's own; the prelude's are marked, a
-  program's own are not. Every cell's start costs two doorbells before
-  its first op, which an empty `main` shows (3 exits), so a program's
-  count is its ops plus two.
+  program's own are not. Every cell's start costs four doorbells before
+  its first op, `STARTED` the last of them (rsms/garden#181), which an
+  empty `main` shows (5 exits), so a program's count is its ops plus
+  four.
 - **Deletes:** the per-argument writes of `lang/ccall.c` (`print_arg`),
   the prelude's `write`s of a sign, a dot, digits and the bools, and the
   two private copies of the prelude test.

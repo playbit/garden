@@ -349,9 +349,11 @@ static void args_struct(struct emitter* em, uint32_t g, const char* rn) {
  * each parameter's message type), then SPAWN of the entry, which is the
  * root's tag in the frames enum: the child is this image, so its g_enter
  * reads the same number (lang/crtsv.c). The handles moved into the cell;
- * the result is the Cell capability, whose drop ends it. Decision: every
- * parameter is fixed-size (lang/roots.c spawn_params) and the function has
- * no result (lang/call.c). */
+ * the result is the Cell capability, whose drop ends it. Then a suspension
+ * point, where the coroutine waits for the cell's start, and the resume,
+ * which ends this cell when the start failed. Decision: every parameter is
+ * fixed-size (lang/roots.c spawn_params) and the function has no result
+ * (lang/call.c). */
 void xspawn(struct emitter* em, uint32_t n, char* out) {
     struct checker*    ck = em->ck;
     const struct node* e = at(em, n);
@@ -401,6 +403,8 @@ void xspawn(struct emitter* em, uint32_t n, char* out) {
     if (k == 0) {
         snprintf(init, sizeof init, "g_spawn(%u, (void*)0, 0, &%s)", tag, x);
         temp_init(em, TY_CELL, init, out);
+        suspend_point(em);
+        eline(em, "g_spawn_resume(co, %u);", tag);
         return;
     }
     args_struct(em, g, rn);
@@ -423,6 +427,8 @@ void xspawn(struct emitter* em, uint32_t n, char* out) {
     }
     snprintf(init, sizeof init, "g_spawn(%u, &%s, (int64_t)sizeof %s, &%s)", tag, rec, rec, x);
     temp_init(em, TY_CELL, init, out);
+    suspend_point(em);
+    eline(em, "g_spawn_resume(co, %u);", tag);
 }
 
 /* await t: opt T, or bool for a task without a result (lang/expr.c). A

@@ -20,11 +20,14 @@ static void put_str(const char* s) {
 }
 
 /* The oldest unread event that is not a COMMITTED: the rounds commit
- * without SYNC, and each flush that makes one durable says so. */
+ * without SYNC, and each flush that makes one durable says so; nor the
+ * STARTED or ENDED of the cell it spawns, on its Cell handle. */
 static const struct sys_event* event(void) {
     for (;;) {
         const struct sys_event* e = cell_event_wait();
-        if (e->kind != SYS_EVENT_COMMITTED) {
+        if (e->kind != SYS_EVENT_COMMITTED && e->kind != SYS_EVENT_STARTED
+            && e->kind != SYS_EVENT_ENDED)
+        {
             return e;
         }
         cell_event_done();

@@ -220,19 +220,29 @@ func recvRecord(_ c: Connection, timeoutMs: Int) throws -> (type: UInt32, payloa
     return (type, p)
 }
 
-// A cell's end, as the gateway reports it unasked (docs/m6.md 5).
+// A cell's end, as the gateway reports it unasked (docs/m6.md 5), and
+// whether it came in the cell's start, before its program's entry ran
+// (cell/agent.h, AGENT_EXITED_START).
 struct Exited {
     let cell: UInt32
     let fault: Bool
+    let start: Bool
     let code: Int64
     let name: String
-    var how: String { fault ? "faulted" : code == EXIT_STOPPED ? "stopped" : "exited with \(code)" }
+    var how: String {
+        let end = fault ? "faulted" : code == EXIT_STOPPED ? "stopped" : "exited with \(code)"
+        return start ? end + " in its start" : end
+    }
     var line: String { "cell \(cell) (\(name)) \(how)" }
 }
 
+let AGENT_EXITED_FAULT: UInt32 = 1, AGENT_EXITED_START: UInt32 = 2
+
 func parseExited(_ p: [UInt8]) throws -> Exited {
     if p.count != 248 { throw Failure("an EXITED record of \(p.count) bytes") }
-    return Exited(cell: u32(p[0..<4]), fault: u32(p[4..<8]) != 0, code: Int64(bitPattern: u64(p[8..<16])), name: cstring(p[16...]))
+    let flags = u32(p[4..<8])
+    return Exited(cell: u32(p[0..<4]), fault: flags & AGENT_EXITED_FAULT != 0, start: flags & AGENT_EXITED_START != 0,
+                  code: Int64(bitPattern: u64(p[8..<16])), name: cstring(p[16...]))
 }
 
 // Where an EXITED goes: said on stdout by the subcommands, sent as a

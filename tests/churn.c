@@ -131,6 +131,11 @@ static void spawned(uint64_t entry, uint64_t rounds) {
             fail("SPAWN refused", i);
         }
         const struct sys_event* e = cell_event_wait();
+        /* A child's STARTED and ENDED, on its Cell handle, let go. */
+        while (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+            cell_event_done();
+            e = cell_event_wait();
+        }
         if (e->kind != SYS_EVENT_MESSAGE || e->size != 1 || e->payload[0] != 'c') {
             fail("the child could not do its part", i);
         }

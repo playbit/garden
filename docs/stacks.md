@@ -246,9 +246,9 @@ In `cell/cell.h`, implemented in `cell/stack.c`:
   **Decision:**
   `cell/stack.c` defines it weak with the value 0, so that a C app that
   declares no stacks needs nothing; an app that defines the symbol
-  overrides the weak definition at link time, which is the one use of a
-  weak symbol in the runtime. The alternative, every C app defining the
-  symbol, is a line in every app.
+  overrides the weak definition at link time, one of the runtime's two
+  weak symbols, with `cell_starts_itself` (cell/hcall.c). The
+  alternative, every C app defining the symbol, is a line in every app.
 - **`cell_stack_base(k)`**: the base address of stack k, asserting k
   below the count. The emitter may compute `SYS_DATA_STACK_VA + k *
   SYS_DATA_STACK_STRIDE` itself; the function is for C apps.

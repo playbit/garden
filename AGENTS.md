@@ -446,8 +446,10 @@ anywhere: no packages, no init system, no shell inside the image.
   1 from a clone of a SEND end each, their lines back on the parent's
   RECV end, then an entry 2 that only waits, ended by the drop of its
   Cell handle, which closes the Channel, one whose Cell handle a
-  discarded message held, and one more ended by the parent's exit with
-  its handle held), `tests/refuse` (a start the host refuses is a result,
+  discarded message held, then the Cell handle's `STARTED` and `ENDED`
+  with an entry 3's code, on a handle the parent sent to itself and on
+  one it took from a message after the cell ended, and one more ended by
+  the parent's exit with its handle held), `tests/refuse` (a start the host refuses is a result,
   docs/m6.md 5: two spawns, one into a slot never used and one into the
   slot it left, then 63 cells that wait, which fill the first chunk of
   `sv`'s table of cells, and a spawn into slot 64, the first of a chunk
@@ -1198,7 +1200,15 @@ anywhere: no packages, no init system, no shell inside the image.
   numbers of docs/measurements/lang-a6-coroutines.md and
   lang-a6b-handles.md),
   `tests.stacksout` (a `go` loop that runs out of data stacks: the
-  cell ends with the root's name and need, then a fault record) and
+  cell ends with the root's name and need, then a fault record),
+  `tests.startfail` (a spawn waits for its cell's start: a reader
+  spawns twenty cells before it reads sixteen values of 1,000 bytes that
+  came unasked, reading each one's `STARTED` from behind them, then reads
+  all 16,000 bytes; then a spawn whose cell ends in its start: main
+  holds 40 MiB of the program's 64 and spawns a worker whose global's
+  initializer makes 40 more, `probe:1 memcreate failed` and the worker's
+  fault record, then main's `spawn worker: the cell ended in its start
+  (faulted); sv's lines above say how` and its own) and
   `tests.cogrow` (`tests.grow`'s 1 MiB fill inside a coroutine `go`
   started, on stacks of its own; the numbers of
   docs/measurements/lang-a6b-handles.md) and `tests.clicker` (the twin of `tests/clicker.c`, the

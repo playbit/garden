@@ -59,7 +59,7 @@ int64_t cell_store_handle(void) {
 static int64_t             sync_endpoint;
 static uint8_t*            sync_batch; /* the Memory object HELLO brought, mapped */
 static uint64_t            sync_batch_size;
-static uint32_t            sync_seen;    /* tail + 1 of the last sync event handled */
+static uint64_t            sync_seen;    /* the seq of the last sync message handled */
 static int                 sync_pending; /* an APPLY waits for the writer to close */
 static struct sync_message sync_pending_msg;
 static struct kvt          sync_tree;
@@ -216,15 +216,15 @@ static int sync_take(const struct sync_message* m) {
     return 1;
 }
 
-int cell_sync_event(const struct sys_event* e, uint32_t tail) {
+int cell_sync_event(const struct sys_event* e) {
     if (sync_endpoint == 0 || e->kind != SYS_EVENT_MESSAGE || (int64_t)e->endpoint != sync_endpoint)
     {
         return 0;
     }
-    if (sync_seen == tail + 1) {
+    if (sync_seen == e->seq) {
         return 1; /* handled when it was first seen: the program's notice */
     }
-    sync_seen = tail + 1;
+    sync_seen = e->seq; /* not its place: cell_event_remove may move it */
     struct sync_message m;
     cell_assert(e->size == sizeof m); /* the replicator's: a bug on one side otherwise */
     memcpy(&m, e->payload, sizeof m);

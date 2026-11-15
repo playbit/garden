@@ -906,8 +906,9 @@ function per op, with the ring behind it:
 | `MSG_SEND` | behind `send` on a channel that crosses cells: the value's bytes as the payload, an `arr`'s elements alone, and its handles as the message's capabilities, placed by the type's descriptor (section 3); true at once, or the sender parks until `TAKEN`; false when no receiver is left, when every slot of the queue is used, or when `sv` will not carry the value's handles on that channel (section 4). The raw form is `fn sendraw ch cap Channel, msg view byte, gift opt cap Memory -> bool;`, the bytes with a READ clone of the gift as the message's one handle (`CAP_CLONE`, docs/mailbox.md 5), the giver's handle and mapping kept; false when the peer's queue is full or its direction is closed |
 | `MSG_RECV` | the scheduler's: one credit per coroutine parked in `recv` on a channel that crosses, pushed, so that the `WAIT` carries it (docs/mailbox.md 4) |
 | `CAP_CLONE` | `clone m` of a `cap Memory`, with READ: a second handle that reads and never writes, so a `store` through its mapping ends the cell with a fault record (`tests.readonly`); and behind a channel's handle that leaves the cell while another holder of the same side stays. `clone` of a `wchan` or `rchan` counts in the cell and is no op |
-| `SPAWN` | `spawn f args -> cell` (section 4): the entry is `f`, the arguments' record the first message, their handles its capabilities |
-| `WAIT` | the scheduler's (section 4), when every coroutine is suspended and one waits on a channel that crosses: the events of the completion queue go to their channels, a message verified as the channel's `T` (a malformed one is dropped and counted) |
+| `SPAWN` | `spawn f args -> cell` (section 4): the entry is `f`, the arguments' record the first message, their handles its capabilities; `spawn` returns once the cell's `STARTED` or `ENDED` is on the Cell handle, and ends the cell when the cell ended in its start |
+| `STARTED` | the runtime's, rung in every program just before its entry, after its persistent roots and its globals' initializers (lang/emit.c, `cell_starts_itself`): what a spawner's `spawn` waits for (section 4) |
+| `WAIT` | the scheduler's (section 4), when every coroutine is suspended and one waits on a channel that crosses or in a `spawn`: the events of the completion queue go to their channels and their spawns, a message verified as the channel's `T` (a malformed one is dropped and counted) |
 | the boot endpoint | `endpoint T -> wchan T, rchan T`, the Channel `sv` gave the cell at boot (section 4); `T` is a message type that crosses cells (section 3), one for the program (`E008` for a second), and a C peer's payload is an `arr byte`; its record is made before `main` runs, so that what the peer sent first is kept for the first `recv`; a cell with no boot channel ends with a message |
 | `DISPLAY_INFO` | `displayinfo T d -> opt T`, `d` a `cap Display`: the mode and the last frame shown, `struct sys_display_info`, read as a `T` the way `decode` reads bytes, so a program names its fields (`type Mode = rec w u32, h u32, pitch u32, format u32, period u64, frame u64, shown u64;`); `T` is fixed-size, flat and holds no handle, and the C compiler holds it to the report's 40 bytes. `None` when `sv` refuses, which a capability the sender called a Display and is none brings about (section 3, "Messages are flat"); `try` ends the cell with `displayinfo failed` |
 | `DISPLAY_MAP` | `fn displaymap d cap Display, k int -> opt view byte;` frame buffer `k`, 0 or 1, mapped and rooted at the handle as `map`'s view is; the same view again for a buffer mapped before. `None` for another `k` and when `sv` refuses: a Display without WRITE, or none |
@@ -1913,9 +1914,9 @@ fn worker work rchan int, done wchan int = {
   inlined there; `go` is what makes it concurrent, and `go` of a function
   that never suspends is allowed: it runs whole when its turn comes. A
   task is awaited once; a second `await` of it is `None`.
-- **Suspension points are words.** Only `await`, `recv`, `send`, a
-  `select` without `default`, `for` over a channel and calls to functions
-  that contain them suspend. Everything else runs to completion, so a
+- **Suspension points are words.** Only `await`, `recv`, `send`,
+  `spawn`, a `select` without `default`, `for` over a channel and calls
+  to functions that contain them suspend. Everything else runs to completion, so a
   reader sees every point where another coroutine may have run in
   between. `sleep` is the one word of this list without a runtime: `sv`
   has no timer op, so `sleep` is refused (`E035`) until it has one.
@@ -2105,7 +2106,14 @@ fn worker work rchan int, done wchan int = {
   completion queue when the record's stash, or the channel table for
   the records of its handles, has no room; a cell that then waits on
   other cells alone ends with a message, which a peer can bring about
-  by sending it large or handle-laden messages it did not ask for. Two
+  by sending it large or handle-laden messages it did not ask for. A
+  `spawn` is the exception: the start it waits for is read from behind
+  that message and taken out of the queue, so that spawns before the
+  first receive of what came unasked do not end the cell, however many,
+  by `WAIT`s that return at once while the message is there, since `sv`
+  has no op that sleeps until a new event. A queue full of what came
+  unasked has no room for a start, and a spawn behind it ends the cell
+  as any wait on other cells does. Two
   `rchan`s of one channel that reached a cell by different ways, one of
   them back in a message, are two channels to the runtime and one to
   `sv`, which names one of them in every event: a receiver on the other
@@ -2115,7 +2123,7 @@ fn worker work rchan int, done wchan int = {
   and one branch on the record is all that crossing added to it.
 - **Actors.** `spawn f args` starts a new cell from the same image with
   `f` as its `main` and the arguments as its first message, and returns
-  a `cell` handle. `f` has no result, which nobody could await, and no
+  a `cell` handle once the new cell's start is done. `f` has no result, which nobody could await, and no
   block parameter; each parameter is a fixed-size message type that
   crosses cells (section 3), and the arguments are one record of them.
   A `wchan` or `rchan` argument moves into the new cell, as
@@ -2150,9 +2158,24 @@ fn worker work rchan int, done wchan int = {
   it moves in a message like any handle, and its drop, at its binding's
   scope exit or by `drop`, ends the cell if it still runs, which `sv`
   reports as `stopped`. A cell that has returned leaves the handle
-  inert. Nothing tells a parent that a cell ended but what the cell
-  held: a channel whose last `wchan` was the cell's closes with it, which
-  ends the parent's `for` over it. A `spawn` that `sv` refuses ends the
+  inert. The start of a cell is what runs before its entry: the
+  runtime's, its globals' initializers and the check of its first
+  message. It rings `STARTED` at its end, and `sv` tells the holder of
+  the `cell` handle that, and later how the cell ended (docs/mailbox.md
+  6). So `spawn` is a suspension point: the coroutine that spawns waits
+  for the start while the cell's others run, and gets it once the start
+  is done whether or not they ever all wait, since the scheduler looks
+  for the start between every two of their turns, which it does not for
+  a receive across cells; and a cell that ended in
+  its start ends the spawner too, `spawn worker: the cell ended in its start
+  (faulted); sv's lines above say how`, since a spawn that gives a cell
+  that never ran has nothing to give and `spawn` has no `None`; a cell
+  stopped in its start is somebody's act, not a failed start, and its
+  `spawn` returns it, ended. The end of a cell after its start is the
+  holder's to hear, which nothing in the language reads yet: what tells
+  a parent that a cell ended is what the cell held, a channel whose last
+  `wchan` was the cell's closing with it, which ends the parent's `for`
+  over it. A `spawn` that `sv` refuses ends the
   cell with a message naming `sv`'s limits, no free cell slot and
   `SYS_OBJECTS_SHARE` objects a program, since `spawn` gives a cell and
   has no `None`. A spawned cell has no share of `sv`'s pool and table of
@@ -2168,13 +2191,16 @@ fn worker work rchan int, done wchan int = {
   at a suspension point or at its end; `go` takes the root's data stacks
   from the free list and a coroutine's end returns them (section 3).
   When every coroutine is suspended:
-  if one waits on a channel that crosses cells, each event on the
-  completion queue goes to its channel, read in place and released: a
+  if one waits on a channel that crosses cells, or in a `spawn`, each
+  event on the completion queue goes to its channel or its `cell`, read
+  in place and released: a
   message to the first coroutine parked in `recv` there, or into the
   record until one comes (a message that fits nowhere waits at the head
   of the queue, and a cell with nothing else to run then ends with a
-  message), a `TAKEN` or `CLOSED` to the sender or the receivers it
-  names; with nothing to hand out, one `WAIT`, which carries the
+  message, unless a `spawn` waits for an event behind it, section 4),
+  a `TAKEN` or `CLOSED` to the sender or the receivers it
+  names, a `STARTED` or `ENDED` to the `spawn` that waits for it; with
+  nothing to hand out, one `WAIT`, which carries the
   requests for messages made since. If none does, the program is deadlocked, so
   the cell ends with a report naming every sleeping coroutine and what
   it waits on (`main: await of sink`, `sink: recv on channel 1`,

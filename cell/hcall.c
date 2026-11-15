@@ -236,11 +236,22 @@ const struct sys_event* cell_event_next(void) {
         }
         __asm__ volatile("dmb ishld" ::: "memory");
         const struct sys_event* e = (const struct sys_event*)&cq[tail % SYS_CQ_ENTRIES];
-        if (cell_sync_event(e, tail) != 2) {
+        if (cell_sync_event(e) != 2) {
             return e;
         }
         cell_event_done(); /* the runtime's alone: the program never sees it */
     }
+}
+
+const struct sys_event* cell_event_peek(uint32_t k) {
+    uint32_t head = ring->cq_head;
+    uint32_t tail = ring->cq_tail;
+    cell_assert(head - tail <= SYS_CQ_ENTRIES);
+    if (k >= head - tail) {
+        return NULL;
+    }
+    __asm__ volatile("dmb ishld" ::: "memory"); /* the entry is read after the head said so */
+    return (const struct sys_event*)&cq[(tail + k) % SYS_CQ_ENTRIES];
 }
 
 /* The reads of the entry are done before sv may write its page again. */
@@ -248,6 +259,29 @@ void cell_event_done(void) {
     cell_assert(ring->cq_head != ring->cq_tail);
     __asm__ volatile("dmb ish" ::: "memory");
     ring->cq_tail = ring->cq_tail + 1;
+}
+
+/* The k entries before the k-th each move one page toward the newest,
+ * newest first, so that each is read before it is written over, and the
+ * oldest page is released: the k-th is gone, the rest in their order.
+ * The pages moved between are the unread ones, [cq_tail, cq_head), which
+ * are the cell's and which sv writes only once released (cell/sys.h,
+ * "Protocol"); cell_event_done's barrier puts the moves before the
+ * release. Only the header and the payload's size are copied. */
+void cell_event_remove(uint32_t k) {
+    uint32_t head = ring->cq_head;
+    uint32_t tail = ring->cq_tail;
+    cell_assert(head - tail <= SYS_CQ_ENTRIES && k < head - tail);
+    __asm__ volatile("dmb ishld" ::: "memory"); /* the entries are read after the head said so */
+    for (uint32_t j = k; j > 0; j--) {          /* Bound: k < SYS_CQ_ENTRIES */
+        struct sys_event*       to = (struct sys_event*)&cq[(tail + j) % SYS_CQ_ENTRIES];
+        const struct sys_event* from =
+            (const struct sys_event*)&cq[(tail + j - 1) % SYS_CQ_ENTRIES];
+        uint32_t size = from->size;
+        cell_assert(size <= SYS_MSG_MAX);
+        memcpy(to, from, offsetof(struct sys_event, payload) + size);
+    }
+    cell_event_done();
 }
 
 /* sv completes a WAIT with an event to show, or with 0 when the program
@@ -323,6 +357,21 @@ void cell_init(const struct sys_boot_info* boot) {
     cell_store_init(
         (int64_t)boot->store, boot->identity); /* the handle only: mapped at the first cell_store */
     cell_sync_init((int64_t)boot->sync);
+}
+
+/* Decision: weak and 0, as cell_stack_count is (cell/stack.c), so that a C
+ * app defines nothing and its start ends at cell_init; the C the compiler
+ * emits defines it 1 and rings STARTED itself. */
+__attribute__((weak)) const uint32_t cell_starts_itself = 0;
+
+/* Called from cell/start.S once cell_init is done, or from the program's
+ * cell_main once its own start is (cell_starts_itself): STARTED with a
+ * doorbell of its own, so that sv hears it before the program's entry
+ * runs, and the holder of the cell's Cell handle with it (cell/sys.h,
+ * SYS_OP_STARTED). What ends the cell before this ends it in its start. */
+void cell_started(void) {
+    int64_t r = hcall(SYS_OP_STARTED, 0, 0, 0, 0, 0, 0);
+    cell_assert(r == 0);
 }
 
 /* Called from cell/vectors.S with the record filled in. */

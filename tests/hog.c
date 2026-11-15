@@ -101,6 +101,17 @@ static void spawned(void) {
     cell_exit(1); /* nothing can wake it: it holds the only SEND end */
 }
 
+/* The next event that is not the STARTED or ENDED of a cell this one
+ * spawned, which come on its Cell handle and are let go. */
+static const struct sys_event* event_wait(void) {
+    const struct sys_event* e = cell_event_wait();
+    while (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+        cell_event_done();
+        e = cell_event_wait();
+    }
+    return e;
+}
+
 /* A cell of that entry, and what it says was got, in KiB, on a Channel made
  * for it; the Cell handle at *cell, the RECV end at *recv, pulled from
  * with two credits, the answer's and the one that becomes CLOSED when the
@@ -116,7 +127,7 @@ static int spawn_one(uint64_t entry, int64_t* cell, int64_t* recv, uint64_t* kib
     if (*cell <= 0) {
         return 0;
     }
-    const struct sys_event* e = cell_event_wait();
+    const struct sys_event* e = event_wait();
     int                     said = e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)*recv
                                 && e->size == sizeof *kib;
     if (said) {
@@ -157,7 +168,7 @@ static int end_one(int64_t cell, int64_t recv) {
     if (cell_cap_drop(cell) != 0) {
         return 0;
     }
-    const struct sys_event* e = cell_event_wait();
+    const struct sys_event* e = event_wait();
     int                     closed = e->kind == SYS_EVENT_CLOSED && e->endpoint == (uint64_t)recv;
     cell_event_done();
     return closed && cell_cap_drop(recv) == 0;

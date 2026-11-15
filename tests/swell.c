@@ -100,6 +100,11 @@ void cell_main(const struct sys_boot_info* boot) {
             break;
         }
         const struct sys_event* e = cell_event_wait();
+        /* A leaf's STARTED and ENDED, on its Cell handle, let go. */
+        while (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+            cell_event_done();
+            e = cell_event_wait();
+        }
         if (e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)r || e->size != 1) {
             fail("a leaf's byte at the root");
         }

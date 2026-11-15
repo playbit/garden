@@ -1071,7 +1071,8 @@ static void boot_message(const struct sys_event* e) {
             struct agent_exited x;
             memset(&x, 0, sizeof x);
             x.cell = m.cell;
-            x.fault = (m.flags & SYS_BOOT_EXITED_FAULT) != 0;
+            x.flags = ((m.flags & SYS_BOOT_EXITED_FAULT) != 0 ? AGENT_EXITED_FAULT : 0)
+                    | ((m.flags & SYS_BOOT_EXITED_START) != 0 ? AGENT_EXITED_START : 0);
             x.code = m.code;
             memcpy(x.name, m.path, sizeof x.name);
             send(AGENT_EXITED, &x, sizeof x);

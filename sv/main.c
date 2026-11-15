@@ -1411,6 +1411,7 @@ int64_t sv_cell_spawn(
     if (object < 0) {
         sv_die("bug: an object counted free was not");
     }
+    c->cell_object = (uint32_t)object; /* its STARTED and its end are told there (sv/cell.c) */
     slot_run(c);
     return object;
 }
@@ -1611,14 +1612,16 @@ static int init_hears(void) {
 
 /* c's EXITED into init's boot queue, from what the slot keeps of its cell
  * until the next one starts: 1, or 0 when the queue is full. The fault
- * flag is the code's, as cell/sys.h says and sv_cell_exited checks. */
+ * flag is the code's, as cell/sys.h says and sv_cell_exited checks; the
+ * start flag is a cell that never rang STARTED (op_started). */
 static int exit_tell(const struct cell* c) {
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_EXITED;
     m.cell = c->index;
     m.code = c->exit_code;
-    m.flags = c->exit_code == SYS_EXIT_FAULTED ? SYS_BOOT_EXITED_FAULT : 0;
+    m.flags = (c->exit_code == SYS_EXIT_FAULTED ? SYS_BOOT_EXITED_FAULT : 0)
+            | (c->started ? 0 : SYS_BOOT_EXITED_START);
     m.incarnation = (uint32_t)c->incarnation; /* the low 32 bits, as cell/sys.h says */
     uint64_t n = 0;
     while (c->path[n] != 0 && n < SYS_BOOT_PATH_MAX - 1) { /* Bound: the buffer */

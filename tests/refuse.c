@@ -142,6 +142,12 @@ static uint32_t spawn_one(int64_t r, int64_t s, const char* which, int* limited)
     EXPECT(cell > 0, "SPAWN of entry 1");
     EXPECT(cell_cap_drop(clone) == SYS_E_INVALID, "the clone moved with the spawn");
     const struct sys_event* e = cell_event_wait();
+    /* The STARTED and ENDED of the cells spawned so far, on their Cell
+     * handles, let go. */
+    while (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+        cell_event_done();
+        e = cell_event_wait();
+    }
     EXPECT(e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)r, "the child's message");
     EXPECT(e->size == sizeof hello && e->ncaps == 0, "its shape");
     SAY("refuse: the ");

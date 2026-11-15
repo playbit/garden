@@ -3,6 +3,7 @@
 #ifndef SV_CELL_H
 #define SV_CELL_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "cell/sys.h"
@@ -44,6 +45,9 @@ struct cell_note {
 #define CELL_TX_NEXT  1u /* one since the last flush began: the next flush's */
 #define CELL_TX_FLUSH 2u /* one the flush in flight took: COMMITTED at its end */
 
+/* struct cell's cell_object when no Cell object names the cell. */
+#define CELL_NO_OBJECT UINT32_MAX
+
 struct cell {
     uint32_t    index;
     const char* path;                         /* the image, for messages: argv's, or name below */
@@ -53,12 +57,17 @@ struct cell {
     uint32_t    image_object; /* the Memory object holding the image, a spawn's source */
     uint64_t    image_size;   /* its bytes */
     enum cell_state state;
-    uint32_t        stopping;   /* 1: CELL_STOP asked; the thread ends the cell */
-    uint32_t        client;     /* 1: started a client of the compositor (inspector) */
-    uint32_t        vm_made;    /* 1: the slot has a VM, its cell's or the last one's */
-    uint32_t        has_thread; /* 1: the slot's thread exists */
-    struct vm       vm;
-    uint8_t*        ram; /* host view of the cell's RAM; NULL until the slot's first start */
+    uint32_t        stopping;    /* 1: CELL_STOP asked; the thread ends the cell */
+    uint32_t        client;      /* 1: started a client of the compositor (inspector) */
+    uint32_t        vm_made;     /* 1: the slot has a VM, its cell's or the last one's */
+    uint32_t        has_thread;  /* 1: the slot's thread exists */
+    bool            started;     /* it rang STARTED: its start is done (cell/sys.h) */
+    uint32_t        cell_object; /* the Cell object SPAWN made for it, CELL_NO_OBJECT for */
+                                 /* a cell CELL_START or sv started, and once it is freed */
+    uint32_t cell_tells;         /* Cell objects in its table whose holder an event waits */
+                                 /* for (struct object, tell) */
+    struct vm vm;
+    uint8_t*  ram; /* host view of the cell's RAM; NULL until the slot's first start */
     volatile struct sys_ring* ring;       /* inside ram, at SYS_RING_IPA */
     uint32_t                  ring_tail;  /* sv's own tail; the cell may not write it */
     uint32_t                  cq_head;    /* sv's own CQ head; the cell may not write it */

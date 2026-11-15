@@ -48,6 +48,14 @@ _start:
 
   mov x0, x19
   bl cell_init                       // cell/hcall.c: boot info and ring header checks
+  // STARTED, the start is done (cell/hcall.c), unless the program rings it
+  // itself once its own start is done: the language's cell_main does, after
+  // the roots and the globals' initializers (cell/cell.h, cell_starts_itself).
+  adrp x1, cell_starts_itself
+  ldr w1, [x1, :lo12:cell_starts_itself]
+  cbnz w1, 1f
+  bl cell_started
+1:
   mov x0, x19
   bl cell_main                       // the app
   mov x0, #0

@@ -17,6 +17,7 @@
 #ifndef SV_CAP_H
 #define SV_CAP_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "cell/sys.h"
@@ -70,6 +71,9 @@ struct share {
 
 /* The owner of an object sv made for itself: charged to no slot. */
 #define OBJECT_OWNER_SV UINT32_MAX
+/* A Cell object's holder while its capability is in no table: in transit
+ * inside a message. */
+#define OBJECT_NO_HOLDER UINT32_MAX
 
 struct object {
     uint32_t kind;  /* SYS_OBJ_*; 0: the entry is free */
@@ -102,6 +106,19 @@ struct object {
      * reused is a no-op. */
     uint32_t cell;
     uint64_t incarnation;
+    /* What the holder of its capability is told (cell/sys.h,
+     * SYS_EVENT_STARTED and SYS_EVENT_ENDED; sv/cell.c, cell_tell): the
+     * slot of the cell whose table holds the capability, OBJECT_NO_HOLDER
+     * while it is in transit, and its handle there, which the events name;
+     * whether the cell rang STARTED, whether it has ended, and its code;
+     * and whether an event waits for the holder, which goes with the
+     * capability to its next table. */
+    uint32_t holder;
+    uint64_t holder_handle;
+    bool     started;
+    bool     ended;
+    bool     tell;
+    int64_t  code;
 };
 
 /* A capability inside a message: in transit between tables. */

@@ -310,7 +310,7 @@ static char next(int polled) {
             continue;
         }
         if (e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)in) {
-            cell_event_done(); /* init's word to the holder, not a note */
+            cell_event_done(); /* init's word to the holder, or a spawned cell's STARTED or ENDED */
             continue;
         }
         struct note n;
@@ -527,6 +527,10 @@ static void report(const char* how, uint64_t ns) {
 
 static void reply_done(void) {
     const struct sys_event* e = cell_event_next();
+    while (e != NULL && (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED)) {
+        cell_event_done(); /* an echo's, on its Cell handle */
+        e = cell_event_wait();
+    }
     if (e == NULL || e->kind != SYS_EVENT_MESSAGE || e->size != 1) {
         fail("the echo's reply");
     }
@@ -558,8 +562,13 @@ static int64_t echo_start(void) {
     if (ep <= 0 || cell_spawn(1, "-", 1, &far, 1) <= 0) {
         fail("SPAWN of the echo");
     }
+    /* Bound: the echo's 'r', said in the doorbell of its WAIT, after its
+     * STARTED and an earlier echo's ENDED, which are let go. */
     const struct sys_event* e = cell_event_next();
-    while (e == NULL) { /* Bound: the echo's 'r', said in the doorbell of its WAIT */
+    while (e == NULL || e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+        if (e != NULL) {
+            cell_event_done();
+        }
         e = cell_event_next();
     }
     if (e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)ep

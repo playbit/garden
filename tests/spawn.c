@@ -10,7 +10,13 @@
  * two of entry 1 had exited. Then it spawns an entry 2 whose Cell handle
  * it sends into a Channel whose last RECV it drops: the discard releases
  * the handle and ends the child, which the parent hears as CLOSED again.
- * Last it spawns one more entry 2 and exits holding its Cell handle: the
+ * Then what a Cell handle's holder hears (cell/sys.h, SYS_EVENT_STARTED):
+ * an entry 3 that exits with the code its message names, heard as its
+ * STARTED and its ENDED with the code; one whose handle the parent sends to
+ * itself before the child ends, heard on the handle the message brought;
+ * and one that ends while its handle waits in a message nobody has taken,
+ * heard when the parent takes it. Last it spawns one more entry 2 and
+ * exits holding its Cell handle: the
  * parent's end releases it, and sv's lines show the child stopped after
  * the parent's exit, then every cell gone.
  *   ./run.sh _build/tests/spawn.bin */
@@ -60,6 +66,18 @@ static void settle(void) {
     }
 }
 
+/* The next event that is not a child's STARTED or ENDED, which come on
+ * the Cell handles the parent holds and are let go: the lines it checks
+ * are what the children send and the Channels' CLOSED. */
+static const struct sys_event* event_wait(void) {
+    const struct sys_event* e = cell_event_wait();
+    while (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+        cell_event_done();
+        e = cell_event_wait();
+    }
+    return e;
+}
+
 /* Entry 1: the first message carries the parent's clock at the SPAWN and
  * the SEND end; back go the time since and the line. */
 static void child(void) {
@@ -89,6 +107,115 @@ static void waiter(void) {
     fail("entry 2 woke up");
 }
 
+/* Entry 3: the first message brings the RECV end of a Channel, and may
+ * bring a SEND end it only holds, whose Channel closes when the cell is
+ * gone; the cell exits with the byte that arrives on the first. */
+static void exiter(void) {
+    const struct sys_event* e = cell_event_wait();
+    EXPECT(e->kind == SYS_EVENT_MESSAGE && e->endpoint == 0, "the first message");
+    EXPECT(e->ncaps == 1 || e->ncaps == 2, "its capabilities");
+    int64_t in = (int64_t)e->caps[0];
+    cell_event_done();
+    e = cell_event_wait();
+    EXPECT(e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)in && e->size == 1, "its code");
+    uint8_t code = e->payload[0];
+    cell_event_done();
+    cell_exit(code);
+}
+
+/* An entry 3, and the SEND end of the Channel its code comes on at *go.
+ * With watch, the RECV end of a Channel whose only SEND end the cell
+ * holds, pulled on, at *watch: its CLOSED says the cell is gone. */
+static int64_t spawn_exiter(int64_t* go, int64_t* watch) {
+    int64_t caps[2];
+    *go = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &caps[0]);
+    EXPECT(*go > 0 && caps[0] > 0, "a Channel for an entry 3's code");
+    if (watch != NULL) {
+        *watch = cell_channel_create(1, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &caps[1]);
+        EXPECT(*watch > 0 && caps[1] > 0, "a Channel that closes with entry 3");
+        EXPECT(hcall(SYS_OP_MSG_RECV, (uint64_t)*watch, 1, 0, 0, 0, 0) == 1, "a credit for it");
+    }
+    int64_t cell = cell_spawn(3, NULL, 0, caps, watch != NULL ? 2 : 1);
+    EXPECT(cell > 0, "SPAWN of entry 3");
+    return cell;
+}
+
+/* The next event, which must be a STARTED on cell. */
+static void expect_started(int64_t cell) {
+    const struct sys_event* e = cell_event_wait();
+    EXPECT(e->kind == SYS_EVENT_STARTED && e->endpoint == (uint64_t)cell, "its STARTED");
+    cell_event_done();
+}
+
+/* The next event, which must be an ENDED on cell with code, after its
+ * STARTED. */
+static void expect_ended(int64_t cell, int64_t code) {
+    const struct sys_event* e = cell_event_wait();
+    EXPECT(e->kind == SYS_EVENT_ENDED && e->endpoint == (uint64_t)cell, "its ENDED");
+    struct sys_ended end;
+    EXPECT(e->size == sizeof end, "ENDED's size");
+    memcpy(&end, e->payload, sizeof end);
+    EXPECT(end.code == code && end.flags == SYS_ENDED_STARTED, "ENDED's code and flags");
+    cell_event_done();
+}
+
+/* The Cell handle's events, after the cases above have let go of every
+ * handle they held. */
+static void events(void) {
+    int64_t go;
+    int64_t cell = spawn_exiter(&go, NULL);
+    expect_started(cell);
+    EXPECT(cell_msg_send(go, "\x07", 1, NULL, 0, 0) == 0, "the code 7");
+    expect_ended(cell, 7);
+    EXPECT(cell_cap_drop(cell) == 0 && cell_cap_drop(go) == 0, "an ended cell's handle goes");
+    SAY("spawn: an entry 3's STARTED, then its ENDED with code 7\n");
+    /* The handle sent to this cell's own endpoint: the message comes back
+     * in the send, the new handle in its table before the old one leaves. */
+    cell = spawn_exiter(&go, NULL);
+    expect_started(cell);
+    int64_t self_in;
+    int64_t self = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &self_in);
+    EXPECT(self > 0 && self_in > 0, "a Channel to itself");
+    EXPECT(cell_msg_send(self, NULL, 0, &cell, 1, 0) == 0, "the Cell handle to itself");
+    const struct sys_event* e = cell_event_wait();
+    EXPECT(e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)self_in, "it comes back");
+    EXPECT(e->ncaps == 1 && e->caps[0] != (uint64_t)cell, "as a new handle");
+    int64_t moved = (int64_t)e->caps[0];
+    cell_event_done();
+    EXPECT(cell_cap_drop(cell) == SYS_E_INVALID, "the old handle is gone");
+    EXPECT(cell_msg_send(go, "\x08", 1, NULL, 0, 0) == 0, "the code 8");
+    expect_ended(moved, 8);
+    EXPECT(cell_cap_drop(moved) == 0 && cell_cap_drop(go) == 0, "its handle goes");
+    EXPECT(cell_cap_drop(self) == 0 && cell_cap_drop(self_in) == 0, "the Channel goes");
+    SAY("spawn: a handle sent to itself hears its cell's ENDED, code 8\n");
+    /* The handle in a message nobody takes yet when its cell ends: the
+     * ENDED comes with it into the table that takes the message. */
+    int64_t watch;
+    cell = spawn_exiter(&go, &watch);
+    expect_started(cell);
+    int64_t q1;
+    int64_t q0 = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &q1);
+    EXPECT(q0 > 0, "a Channel to hold the Cell handle");
+    EXPECT(
+        hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, (uint64_t)q1, 0, 0, 0, 0, 0) == 0,
+        "no credit");
+    EXPECT(cell_msg_send(q0, NULL, 0, &cell, 1, 0) == 0, "the Cell handle into the buffer");
+    EXPECT(cell_msg_send(go, "\x09", 1, NULL, 0, 0) == 0, "the code 9");
+    e = cell_event_wait(); /* the cell is gone while its handle is in the buffer */
+    EXPECT(e->kind == SYS_EVENT_CLOSED && e->endpoint == (uint64_t)watch, "its Channel closes");
+    cell_event_done();
+    EXPECT(cell_cap_drop(watch) == 0, "that Channel goes");
+    EXPECT(hcall(SYS_OP_MSG_RECV, (uint64_t)q1, 1, 0, 0, 0, 0) >= 0, "a credit for it");
+    e = cell_event_wait();
+    EXPECT(e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)q1 && e->ncaps == 1, "it");
+    int64_t taken = (int64_t)e->caps[0];
+    cell_event_done();
+    expect_ended(taken, 9);
+    EXPECT(cell_cap_drop(taken) == 0 && cell_cap_drop(go) == 0, "its handle goes");
+    EXPECT(cell_cap_drop(q0) == 0 && cell_cap_drop(q1) == 0, "the Channel goes");
+    SAY("spawn: a handle taken from a message hears the ENDED it missed, code 9\n");
+}
+
 /* Entry 0: the parent. */
 static void parent(void) {
     int64_t s;
@@ -107,7 +234,7 @@ static void parent(void) {
     EXPECT(last > 0 && cell_cap_drop(s) == 0, "the last clone, and the parent's SEND dropped");
     EXPECT(hcall(SYS_OP_MSG_RECV, (uint64_t)r, 3, 0, 0, 0, 0) == 3, "three credits");
     for (uint32_t i = 0; i < 2; i++) {
-        const struct sys_event* e = cell_event_wait();
+        const struct sys_event* e = event_wait();
         EXPECT(e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)r, "a child's message");
         EXPECT(e->size == sizeof(uint64_t) + sizeof hello && e->ncaps == 0, "its shape");
         uint64_t since;
@@ -124,7 +251,7 @@ static void parent(void) {
     EXPECT(waiting > 0, "SPAWN of entry 2");
     settle(); /* the child is in WAIT: the drop reaches a sleeping cell */
     EXPECT(cell_cap_drop(waiting) == 0, "dropping the Cell handle");
-    const struct sys_event* e = cell_event_wait();
+    const struct sys_event* e = event_wait();
     EXPECT(e->kind == SYS_EVENT_CLOSED && e->endpoint == (uint64_t)r, "CLOSED after the drop");
     cell_event_done();
     SAY("spawn: the waiting child is gone, and so is the last SEND: closed\n");
@@ -149,11 +276,12 @@ static void parent(void) {
     EXPECT(cell_msg_send(q0, NULL, 0, &discarded, 1, 0) == 0, "the Cell handle into the buffer");
     settle();
     EXPECT(cell_cap_drop(q1) == 0, "the last RECV dropped: the message is discarded");
-    e = cell_event_wait();
+    e = event_wait();
     EXPECT(e->kind == SYS_EVENT_CLOSED && e->endpoint == (uint64_t)x0, "CLOSED after the discard");
     cell_event_done();
     EXPECT(cell_cap_drop(q0) == 0 && cell_cap_drop(x0) == 0, "the Channels go");
     SAY("spawn: a child whose Cell handle a discarded message held is gone: closed\n");
+    events();
     /* One more, held to the end: the parent's exit releases the Cell
      * capability and ends the child (docs/mailbox.md 6). */
     EXPECT(cell_spawn(2, NULL, 0, NULL, 0) > 0, "SPAWN of another entry 2");
@@ -167,6 +295,7 @@ void cell_main(const struct sys_boot_info* boot) {
         case 0:  parent(); break;
         case 1:  child(); break;
         case 2:  waiter(); break;
+        case 3:  exiter(); break;
         default: fail("an entry the image does not have");
     }
 }

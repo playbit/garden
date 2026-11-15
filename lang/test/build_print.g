@@ -8,7 +8,7 @@
 -- run: long: 0123456789 (the ten digits 420 times, 4,200 bytes, then the newline: 4,207 bytes in two WRITEs of 4,096 and 111)
 -- run: print: ok
 -- run: print: end
--- run: sv: cell 0: exit 0: exits=12 wall=<ms> ms
+-- run: sv: cell 0: exit 0: exits=14 wall=<ms> ms
 -- print builds one buffer and writes it once (lang.md 2 and 4;
 -- docs/lang_plan.md A6e): every printer's type, an int through a ref, a
 -- string literal, a string constant, a view and an arr; a print whose
@@ -16,9 +16,9 @@
 -- the producer's line lands before it, whole; a line longer than the page,
 -- written in two pieces; and two prints of literals alone in a row, two
 -- writes of one literal each, pushed with one doorbell. Every other print
--- is one WRITE: sv counts 12 exits, the nine doorbells of the writes, the
--- EXIT and the two of every cell's start (an empty main costs 3); the
--- same program cost 80 when print wrote each argument.
+-- is one WRITE: sv counts 14 exits, the nine doorbells of the writes, the
+-- EXIT and the four of every cell's start, STARTED the last (an empty
+-- main costs 5); the same program cost 80 when print wrote each argument.
 const HELLO arr byte = "hello";
 global long fix 4200 byte;
 fn producer tx wchan int = {

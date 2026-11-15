@@ -44,6 +44,7 @@ struct co {
     uint8_t         root[GNODES_MAX];     /* an instance started by go: a coroutine root */
     uint32_t        rneed[GNODES_MAX];    /* a root's stacks: its own and its inlined callees' */
     uint32_t        rel[GNODES_MAX];      /* the walk of one root: each node's base in it */
+    uint32_t        called[GNODES_MAX];   /* the global whose initializer calls it, the first */
     uint8_t         conc; /* the program uses a channel, a task or a coroutine: it needs
                              the scheduler, and main runs as its first coroutine */
     uint32_t select_max;  /* the most cases of one select, at least 1 */

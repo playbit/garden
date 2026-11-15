@@ -31,7 +31,8 @@ extern uint8_t  __bss_end[];                             /* cell/cell.ld */
 
 /* Decision: weak, so that a C app that declares no stacks defines nothing
  * and runs as before; an app, or the C the compiler emits, defines it
- * strong and the linker takes that one. The runtime's one weak symbol. */
+ * strong and the linker takes that one. One of the runtime's two weak
+ * symbols, with cell_starts_itself (cell/hcall.c). */
 __attribute__((weak)) const uint32_t cell_stack_count = 0;
 
 /* A stack page: RAM's attributes (cell/mmu.S, RAM_BLOCK) as a page

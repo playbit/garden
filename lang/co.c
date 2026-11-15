@@ -3,11 +3,11 @@
  * checker made, mirroring check_expr's shape (lang/expr.c) and bounded by
  * the tree the parser bounded.
  *
- * It finds the suspension points: await, recv, send, a select without
- * default and for over an rchan are the words that suspend (lang.md 4,
- * "Suspension points are words"); a call suspends when its callee does,
- * which the call graph says, so suspension is propagated over the edges to
- * a fixed point. It also finds the instances go starts, the roots, whose
+ * It finds the suspension points: await, recv, send, spawn, a select
+ * without default and for over an rchan are the words that suspend
+ * (lang.md 4, "Suspension points are words"); a call suspends when its
+ * callee does, which the call graph says, so suspension is propagated over
+ * the edges to a fixed point. It also finds the instances go starts, the roots, whose
  * frames the emitter generates, and whether the program uses concurrency
  * at all, in which case main runs as the first coroutine.
  *
@@ -68,7 +68,8 @@ static void walk_args(struct co* co, uint32_t a) {
 
 /* go f args and spawn f args: f's instance is a root. A root spawn starts
  * is the first coroutine of another cell of this image, with stacks from
- * that cell's free list, as a root go starts has here. */
+ * that cell's free list, as a root go starts has here. spawn suspends: the
+ * spawner waits for the cell's start (lang/crtsv.c g_spawn). */
 static void walk_go(struct co* co, uint32_t n) {
     const struct node* e = at(co, n);
     uint32_t           call = e->a;
@@ -79,6 +80,9 @@ static void walk_go(struct co* co, uint32_t n) {
     }
     co->root[g] = 1;
     co->conc = 1;
+    if (tok_kind(co, e->tok) == T_SPAWN) {
+        co->direct[co->gnode] = 1;
+    }
 }
 
 /* The block bound to the fn-typed parameter named tok of the instance being
@@ -111,7 +115,11 @@ static void walk_call(struct co* co, uint32_t n) {
     const struct node* e = at(co, n);
     uint32_t           tok = at(co, e->a)->tok;
     walk_args(co, e->b);
-    if (ck->ninst[n] != 0 || tok_kind(co, tok) == T_UPPER || param_block(co, tok) != 0
+    uint32_t g = ck->ninst[n];
+    if (g != 0 && co->gnode == 0 && co->called[g] == 0) {
+        co->called[g] = ck->def; /* a global's initializer: globals_calls */
+    }
+    if (g != 0 || tok_kind(co, tok) == T_UPPER || param_block(co, tok) != 0
         || names_lookup(ck, tok) != 0)
     {
         return; /* a function of the program, Some, a block, or a type */
@@ -304,8 +312,35 @@ static void walk_globals(struct co* co) {
     ck->stmt = 0;
 }
 
-/* Suspension over the call graph to a fixed point. Bound: each round marks
- * at least one more node or is the last. */
+/* A global's initializer that calls a function that suspends suspends
+ * too, which walk_globals cannot see before propagate: E020 at the global,
+ * naming the function, once for each function an initializer calls first.
+ * Without it the build met the suspension point outside every coroutine. */
+static void globals_calls(struct co* co) {
+    struct checker* ck = co->ck;
+    char            name[DEF_STR_MAX];
+    for (uint32_t g = 1; g < ck->gnode_count; g++) {
+        uint32_t d = co->called[g];
+        if (d == 0 || !co->suspends[g]) {
+            continue;
+        }
+        ck->def = d;
+        ck->stmt = 1;
+        check_error(
+            ck,
+            20,
+            "Flow",
+            "a global's initializer calls %s, which suspends",
+            def_str(ck, ck->gnodes[g].def, name));
+    }
+    ck->def = 0;
+    ck->stmt = 0;
+}
+
+/* Suspension over the call graph to a fixed point, over its calls: a go
+ * start is no call, its root suspending on stacks of its own while the
+ * starter runs on. Bound: each round marks at least one more node or is
+ * the last. */
 static void propagate(struct co* co) {
     struct checker* ck = co->ck;
     int             changed = 1;
@@ -319,7 +354,7 @@ static void propagate(struct co* co) {
                 continue;
             }
             for (uint32_t e = ck->gnodes[g].edges; e != 0; e = ck->edges[e].next) {
-                if (co->suspends[ck->edges[e].to]) {
+                if (!ck->edges[e].go && co->suspends[ck->edges[e].to]) {
                     co->suspends[g] = 1;
                     changed = 1;
                     break;
@@ -406,6 +441,7 @@ uint32_t coroutines(struct co* co, struct checker* ck, struct stacks* st, struct
     memset(co->suspends, 0, sizeof(uint8_t) * ck->gnode_count);
     memset(co->root, 0, sizeof(uint8_t) * ck->gnode_count);
     memset(co->rneed, 0, sizeof(uint32_t) * ck->gnode_count);
+    memset(co->called, 0, sizeof(uint32_t) * ck->gnode_count);
     co->conc = 0;
     co->select_max = 1;
     /* A handle type anywhere needs the runtime that counts its holders,
@@ -424,6 +460,7 @@ uint32_t coroutines(struct co* co, struct checker* ck, struct stacks* st, struct
         }
     }
     propagate(co);
+    globals_calls(co);
     root_needs(co);
     if (ck->errors == errors && out != NULL) {
         report(co, out);

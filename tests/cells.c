@@ -96,6 +96,17 @@ static void stay(void) {
     }
 }
 
+/* The next event that is not the STARTED or ENDED of a cell this one
+ * spawned, which come on its Cell handles and are let go. */
+static const struct sys_event* event_wait(void) {
+    const struct sys_event* e = cell_event_wait();
+    while (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+        cell_event_done();
+        e = cell_event_wait();
+    }
+    return e;
+}
+
 /* Entry 2, a leaf: a byte to its branch, on the first of the two SEND
  * ends its first message carries; the second is the root's, which it
  * holds until it ends. */
@@ -140,7 +151,7 @@ static void branch(void) {
             rep.refused = cell; /* the clones stay here, and go with this cell */
             break;
         }
-        e = cell_event_wait();
+        e = event_wait();
         if (e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)r || e->size != 1) {
             fail("a leaf's byte at its branch");
         }
@@ -207,7 +218,7 @@ static void root(void) {
             break;
         }
         handles[branches] = cell;
-        const struct sys_event* e = cell_event_wait();
+        const struct sys_event* e = event_wait();
         if (e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)r
             || e->size != sizeof(struct report))
         {
@@ -259,7 +270,7 @@ static void root(void) {
             fail("a branch's Cell handle");
         }
     }
-    const struct sys_event* e = cell_event_wait();
+    const struct sys_event* e = event_wait();
     if (e->kind != SYS_EVENT_CLOSED || e->endpoint != (uint64_t)r) {
         fail("the close of the root's Channel");
     }

@@ -67,6 +67,17 @@ static void litter(void) {
     cell_exit(0);
 }
 
+/* The next event that is not the STARTED or ENDED of the cell it
+ * spawned, which come on its Cell handle and are let go. */
+static const struct sys_event* event_wait(void) {
+    const struct sys_event* e = cell_event_wait();
+    while (e->kind == SYS_EVENT_STARTED || e->kind == SYS_EVENT_ENDED) {
+        cell_event_done();
+        e = cell_event_wait();
+    }
+    return e;
+}
+
 /* The cell of entry 1, to its end: a Channel's SEND end is its first
  * message, and the CLOSED on the RECV end says it has gone, by when sv
  * has released all it held. */
@@ -79,7 +90,7 @@ static void litter_ended(void) {
     if (cell_spawn(1, NULL, 0, &send, 1) <= 0) {
         fail("the spawn");
     }
-    const struct sys_event* e = cell_event_wait();
+    const struct sys_event* e = event_wait();
     int                     closed = e->kind == SYS_EVENT_CLOSED && e->endpoint == (uint64_t)recv;
     cell_event_done();
     if (!closed) {
@@ -104,7 +115,7 @@ void cell_main(const struct sys_boot_info* boot) {
     if (cell_msg_send(boot_cap, "go", 2, NULL, 0, 0) != 0) {
         fail("a knock on the boot Channel");
     }
-    const struct sys_event* e = cell_event_wait();
+    const struct sys_event* e = event_wait();
     int served = e->kind == SYS_EVENT_MESSAGE && e->size == 1 && e->payload[0] == 'y';
     cell_event_done();
     if (!served) {
@@ -120,6 +131,6 @@ void cell_main(const struct sys_boot_info* boot) {
     (void)cell_msg_send(boot_cap, "full", 4, NULL, 0, 0);
     /* Until tidy has gone: a pull with a credit hears the close. */
     (void)hcall(SYS_OP_MSG_RECV, (uint64_t)boot_cap, 1, 0, 0, 0, 0);
-    (void)cell_event_wait();
+    (void)event_wait();
     cell_exit(1);
 }

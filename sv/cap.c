@@ -423,6 +423,7 @@ int64_t object_create_cell(
     struct object* o = object_new(SYS_OBJ_CELL, owner, share);
     o->cell = cell;
     o->incarnation = incarnation;
+    o->holder = OBJECT_NO_HOLDER; /* until cap_enter puts it in the spawner's table */
     return object_index(o);
 }
 

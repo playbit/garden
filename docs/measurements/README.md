@@ -148,6 +148,7 @@ is over boots. The entry has the method and the spread.
 | a start's rewrite of a persistent root's object of an earlier form, 200,000 elements of 24 bytes into 32 | 60.3 to 63.7 ms | 2026-11-13 | [lang-a8c-objects](lang-a8c-objects.md) |
 | a round trip between two coroutines in one cell | 16.7 to 18.0 ns | 2026-11-09 | [lang-a7-actors](lang-a7-actors.md) |
 | a round trip between two cells, `src/tests/ping.g` | 99.6 to 101.5 µs | 2026-11-09 | [lang-a7-actors](lang-a7-actors.md) |
+| a spawn in the language, which waits for the cell's start: into a slot never used, and on average into one used before | 3.4 to 3.9 ms, and 2.6 to 2.8 | 2026-11-14 | [lang-spawn-start](lang-spawn-start.md) |
 | the check of a value's links at `decode` and `send`, a link; the most a root's entry holds, 65,000, at `commit`, by that cost | 1.63 to 1.74 ns; about 0.11 ms, about 1% of a commit, which the commits do not resolve | 2026-11-13 | [lang-link-check](lang-link-check.md) |
 | **Boot and build** | | | |
 | the kernel to `Run /init`, four virtio devices | 22.5 to 27.9 ms, mean 25.2 of 20 | 2026-11-10 | [virtio-probe](virtio-probe.md) |
