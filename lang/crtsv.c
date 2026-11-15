@@ -150,7 +150,8 @@ static void rt_xfer(struct emitter* em) {
         " * unasked, in at most a page of bytes, which is one message of the largest\n"
         " * size; it is taken from the arena at its first value, so a record that\n"
         " * never holds one costs none, and an arena with no room for it is no room\n"
-        " * for the value. */\n"
+        " * for the value. The input events' record has its own from the start,\n"
+        " * SYS_INPUT_QUEUE values (g_events_open). */\n"
         "static uint8_t* g_stash_alloc(struct g_chan* ch, int64_t size) {\n"
         "    if (ch->room == 0) {\n"
         "        int64_t  all = (int64_t)SYS_CQ_ENTRIES * g_entry(ch->elem);\n"
@@ -242,8 +243,10 @@ static void rt_xfer(struct emitter* em) {
         " * lang.md 2), made before main runs when the program has one: a record\n"
         " * of sv's with no capability, fed by the FRAME or INPUT events of the\n"
         " * queue as an endpoint's is by its messages, and the cell's for its life,\n"
-        " * as the boot channel's. */\n"
-        "G_RT int64_t g_events_open(uint32_t tag) {\n"
+        " * as the boot channel's. With stash, its stash of that many values is\n"
+        " * taken here, before main makes a buffer, else at its first value as\n"
+        " * another record's is (g_stash_alloc). */\n"
+        "G_RT int64_t g_events_open(uint32_t tag, int64_t stash) {\n"
         "    int64_t        i = g_chan_slot();\n"
         "    struct g_chan* ch = &g_chans[i];\n"
         "    ch->elem = g_msgs[tag].size;\n"
@@ -253,6 +256,11 @@ static void rt_xfer(struct emitter* em) {
         "    ch->writers = G_HELD_FOR_LIFE;\n"
         "    ch->readers = G_HELD_FOR_LIFE;\n"
         "    ch->events = 1;\n"
+        "    if (stash != 0) {\n"
+        "        ch->cap = stash;\n"
+        "        ch->room = (uint32_t)(stash * g_entry(ch->elem));\n"
+        "        ch->off = g_arena_take(ch->room);\n"
+        "    }\n"
         "    return i;\n"
         "}\n"
         "\n");
@@ -1056,10 +1064,22 @@ void emit_runtime_enter(struct emitter* em) {
             em->boot_tag);
     }
     if (em->frames_tag != 0) {
-        ebuf_printf(b, "    g_frames_chan = g_events_open(%u);\n", em->frames_tag);
+        ebuf_printf(b, "    g_frames_chan = g_events_open(%u, 0);\n", em->frames_tag);
     }
+    /* Decision: the input events' stash is SYS_INPUT_QUEUE records, what sv
+     * holds for a slow holder, so that a burst sv would hold for a C cell is
+     * held here too. Moves count among them, where sv keeps only the latest
+     * beside its others, so a program that leaves a long run of moves
+     * unread loses an older record sooner than sv would. sv refills the
+     * completion queue while the scheduler reads it, and the scheduler reads
+     * it out before a coroutine runs, so the records of one INPUT_WRITE
+     * reach the record together, not one at a time as a C cell takes them
+     * from sv's queue: with another record's SYS_CQ_ENTRIES, a move and 25
+     * wheel steps in one write left the compositor the move and the last
+     * 16. 10 KiB of the arena, before main makes a buffer, in a program
+     * with inputs T. */
     if (em->inputs_tag != 0) {
-        ebuf_printf(b, "    g_inputs_chan = g_events_open(%u);\n", em->inputs_tag);
+        ebuf_printf(b, "    g_inputs_chan = g_events_open(%u, SYS_INPUT_QUEUE);\n", em->inputs_tag);
     }
     ebuf_put(b, "}\n\n");
     ebuf_put(
