@@ -130,6 +130,7 @@ is over boots. The entry has the method and the spread.
 | a client's request and its answer through the `gpu` cell | 131 to 138 µs | 2026-11-10 | [m7-a1-gpu-cell](m7-a1-gpu-cell.md) |
 | frames a second on the window's WebGPU surface, the MacBook's display at 120 Hz, the surface at the screen's pixels | 119 to 120 in a window, with 0 to 8 refreshes in 1,200 without a frame | 2026-11-14 | [m7-fullscreen-hand](m7-fullscreen-hand.md) |
 | the same fullscreen, nobody at the Mac; with a hand at it | 118 to 119, with 1 to 10 refreshes in 1,200 without a frame; 110 to 113, with 74 to 98 in about 1,280 | 2026-11-14 | [m7-fullscreen-hand](m7-fullscreen-hand.md) |
+| the same: lost in a run's first 0.5 s; after it, with nothing over the window; after it, in a run where the menu bar came down | 2 to 5; 0 in 7 runs of 9, 8 or 9 in the others; 29 to 187 | 2026-11-14 | [m7-fullscreen-chrome](m7-fullscreen-chrome.md) |
 | a client's request and its answer beside a client that presents as fast as it can | 108 to 113 µs, 109 to 143 alone | 2026-11-10 | [m7-b1-latency](m7-b1-latency.md) |
 | Dawn's present to the glass on the window's surface, the MacBook's display at 120 Hz, the surface at the screen's pixels | 23.5 to 23.9 ms in a window | 2026-11-14 | [m7-fullscreen-hand](m7-fullscreen-hand.md) |
 | the same fullscreen, nobody at the Mac; with a hand at it | 6.9 to 7.7 ms; 10.3 to 12.6 | 2026-11-14 | [m7-fullscreen-hand](m7-fullscreen-hand.md) |

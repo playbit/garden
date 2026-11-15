@@ -222,8 +222,8 @@ or for USB.
   `background=1`, and `garden boot` refuses it, having no caller for
   it. What fullscreen does to the surface's frames, one refresh to the
   glass in place of three, and a tick in 120 to 1,200 without a frame
-  with nobody at the Mac and one in about 15 with a hand at it, is
-  docs/m7.md 6.
+  with nobody at the Mac and many more while macOS draws over the
+  window, as its menu bar does at the top edge, is docs/m7.md 6.
 
 ## 3) Acceptance
 
