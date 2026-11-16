@@ -29,8 +29,20 @@ static uint32_t ntype(const struct stacks* st, uint32_t n) {
 static struct root root_of(uint8_t kind, uint32_t id) {
     struct root r;
     r.kind = kind;
+    r.field = 0;
     r.id = id;
     return r;
+}
+
+/* Whether a and b reach the same storage: one root, unless they are two
+ * fields of one binding. Decision: a root knows the first-level field of
+ * its binding it was reached through and nothing deeper, x.two of x.two.a,
+ * and a part reached through a var reference is its root's whole, since
+ * the reference may be retargeted within it: enough to tell a record's
+ * handle from its tables, which is what a program that passes its state
+ * by ref holds views across (apps.compositor.rungpu). */
+static int root_overlap(struct root a, struct root b) {
+    return a.kind == b.kind && a.id == b.id && (a.field == 0 || b.field == 0 || a.field == b.field);
 }
 
 static int root_eq(struct root a, struct root b) {
@@ -71,6 +83,9 @@ struct xr {
     uint32_t    type;
     uint32_t    decl;     /* the declared type of a place: a link field reads as a ref */
     uint8_t     is_place; /* a name, a field, an index, an at */
+    uint8_t     top;      /* the place is its root's whole value: a field of it is one of its */
+    uint8_t     rtop;     /* the reference is to its root's whole value, as top for a place */
+    uint8_t     wide;     /* the reference may reach another root than root (join_into) */
     uint8_t     pinned;   /* a copy of a value with links, or a part of one */
     struct root root;     /* the root a reference, or a value holding references, carries */
     struct root place;    /* the root of the storage the expression denotes */
@@ -87,12 +102,17 @@ static uint32_t rank_of(const struct stacks* st, struct root r) {
     }
 }
 
-/* The shorter-lived of two roots: what a value holding both is bounded by. */
+/* The shorter-lived of two roots: what a value holding both is bounded by;
+ * two fields of one binding are the binding. */
 static struct root root_join(const struct stacks* st, struct root a, struct root b) {
     if (a.kind == R_NONE) {
         return b;
     }
     if (b.kind == R_NONE) {
+        return a;
+    }
+    if (a.kind == b.kind && a.id == b.id && a.field != b.field) {
+        a.field = 0;
         return a;
     }
     return rank_of(st, b) > rank_of(st, a) ? b : a;
@@ -180,20 +200,54 @@ static void moved_set(struct stacks* st, uint32_t b, int moved) {
     }
 }
 
-/* A reference rooted in binding b went where the walk loses it: an
- * argument of a call or of go, a field of a construction, a store into a
- * place. A move that takes the views rooted in b along into an in field
- * kills the bindings that hold them (shrunk_check), and cannot kill
- * these: such a move is refused once one went. Decision: the mark stays
- * until b's scope ends, whether the holder outlives the move or not,
- * since a callee may have stored the view where its caller can reach it. */
+/* A reference rooted in binding b went where no binding shows it: a
+ * store into another root's storage, or into b's own but as a link
+ * (store_check), or a wide reference given to a call or a construction. A shrink of b
+ * (shrunk_check) finds the bindings that hold a reference rooted in it and cannot find these, so it
+ * is refused once one went, and a move that takes the views rooted in b along into an in field
+ * likewise. Decision: the mark stays until b's scope ends, whether the holder outlives the shrink
+ * or not, since the walk does not follow the value it went into. */
 static int lent_get(const struct stacks* st, uint32_t b) {
     return (int)((st->lent[b / 64] >> (b % 64)) & 1);
 }
 
+static uint32_t rank_of(const struct stacks* st, struct root r);
+
+/* Root r, and with wide every binding a reference that kept r may reach:
+ * each no shorter-lived than r (join_into). */
+static void lent_root(struct stacks* st, struct root r, int wide) {
+    if (r.kind == R_BIND) {
+        st->lent[r.id / 64] |= 1ull << (r.id % 64);
+    }
+    for (uint32_t b = 1; wide && b < st->bind_count; b++) {
+        if (st->binds[b].depth <= rank_of(st, r)) {
+            st->lent[b / 64] |= 1ull << (b % 64);
+        }
+    }
+}
+
 static void lent_mark(struct stacks* st, const struct xr* v) {
-    if (v->root.kind == R_BIND) {
-        st->lent[v->root.id / 64] |= 1ull << (v->root.id % 64);
+    lent_root(st, v->root, v->wide);
+}
+
+/* A reference rooted in binding b is an argument of a call being walked,
+ * or a field of a construction being built (walk_cons): a shrink of b in
+ * a later argument or field, or in a call one of those makes, is refused
+ * until the call returns. Decision: that is as long as a call
+ * holds its arguments, since it stores none where it outlives the call:
+ * not in a global (the rank), not in what another parameter reaches
+ * (escape_check), not in a coroutine (walk_prefix); its result carries
+ * the roots it may hold (call_root). The call's own shrinks are checked
+ * against its other arguments one by one (call_shrinks). */
+static int held_get(const struct stacks* st, uint32_t b) {
+    return (int)((st->held[b / 64] >> (b % 64)) & 1);
+}
+
+static void held_set(struct stacks* st, uint32_t b, int held) {
+    if (held) {
+        st->held[b / 64] |= 1ull << (b % 64);
+    } else {
+        st->held[b / 64] &= ~(1ull << (b % 64));
     }
 }
 
@@ -265,11 +319,14 @@ int is_taken(const struct stacks* st, uint32_t n) {
  * handle, so their moves are checked for nothing. Two moves keep the view
  * alive and are let through (P_KEPT): the gift of sendraw, since a clone
  * goes and the giver's capability and mapping stay, and a function's
- * result, since every reference of the function is gone at its return.
+ * result, since every reference of the function is gone at its return:
+ * neither a call it made nor a coroutine it started holds one
+ * (held_get, walk_prefix).
  * A third takes the views along (P_ALONG): a construction's move into
  * the handle field an in field names, whose view goes with it into the
  * record (walk_cons), and every view rooted in the binding is dead after. */
 static void shrunk_check(struct stacks* st, const struct xr* xs, uint32_t n, int along);
+static void shrink_note(struct stacks* st, struct root r);
 
 static void move_check(struct stacks* st, uint32_t n, uint32_t pos, const struct xr* out) {
     char buf[TYPE_STR_MAX];
@@ -313,8 +370,12 @@ static void move_check(struct stacks* st, uint32_t n, uint32_t pos, const struct
          * whatever binding holds it (lang.md 2, "References are
          * read-write") */
         if (opt && b != 0 && (st->binds[b].mut || is_ref_type(st, st->binds[b].type))) {
-            if (!(pos & P_KEPT) && tinfo_get(st, out->type, 0)->has_mem) {
-                shrunk_check(st, out, m, 0);
+            if (tinfo_get(st, out->type, 0)->has_mem) {
+                if (!(pos & P_KEPT) || out->wide) {
+                    shrunk_check(st, out, m, 0);
+                } else {
+                    shrink_note(st, out->place); /* kept here, gone from the caller's place */
+                }
             }
             st->take[m / 8] |= (uint8_t)(1u << (m % 8));
             return;
@@ -335,6 +396,7 @@ static void wscope_pop(struct stacks* st, uint32_t mark) {
         }
         moved_set(st, b, 0);
         st->lent[b / 64] &= ~(1ull << (b % 64));
+        held_set(st, b, 0);
     }
     st->bind_count = mark;
     st->depth--;
@@ -450,8 +512,11 @@ static uint32_t bind_new(
     wb->stack = NO_STACK;
     moved_set(st, b, 0);
     st->lent[b / 64] &= ~(1ull << (b % 64));
+    held_set(st, b, 0);
     if (is_ref_type(st, type)) {
         wb->root = v != NULL ? v->root : root_of(R_BIND, b);
+        wb->rtop = v != NULL ? v->rtop : 1;
+        wb->wide = v != NULL ? v->wide : 0;
         return b;
     }
     if (v != NULL) {
@@ -470,10 +535,25 @@ static uint32_t bind_new(
 /* ---- the root rules --------------------------------------------------------- */
 
 /* A reference (or a value holding one) bound or stored at a destination
- * whose root outlives the reference's: the reference escapes. */
+ * whose root outlives the reference's: the reference escapes. Decision:
+ * the caller's storage, what a parameter reaches, a ref's or a value's
+ * through a reference it holds, a block's parameter or a block's result,
+ * is stored no reference rooted in a binding, though the parameters rank
+ * alike, but as a link (store_check): one rooted in another argument, or
+ * in a part of this one, may dangle when the caller drops that argument
+ * or shrinks that part, and the caller is not told, since a call holds
+ * its arguments only until it returns (held_get). A reference within a
+ * pool is a link. */
 static void escape_check(
     struct stacks* st, struct root dest, const struct xr* v, const char* where) {
     if (v->root.kind == R_NONE || v->root.kind == R_STATIC || v->root.kind == R_DEF) {
+        return;
+    }
+    if (dest.kind == R_BIND && v->root.kind == R_BIND
+        && (st->binds[dest.id].kind != WB_LOCAL || st->binds[dest.id].bparam))
+    {
+        char buf[TYPE_STR_MAX];
+        check_error(st->ck, E_ROOT, "RootEscapes", "%s -> %s", root_name(st, v->root, buf), where);
         return;
     }
     if (rank_of(st, dest) < rank_of(st, v->root)) {
@@ -485,17 +565,30 @@ static void escape_check(
 /* A value stored where "where" is, whose storage is rooted at dest and
  * declared as decl: a pinned copy goes nowhere; a reference into a link
  * field, and a construction holding one, must share the destination's
- * root; anything else must not outlive the destination. */
+ * root; anything else must not outlive the destination, and a reference
+ * goes through no wide destination (join_into), which may be another
+ * root. A reference stored anywhere but a binding is lent, since no
+ * binding shows it: into another root's storage, and into its own root's
+ * but as a link, an offset whose target lies in the same array, which
+ * goes with it. A reference made from the storage, ref x.f or map x.m,
+ * stored into it would dangle once that part shrinks. */
 static void store_check(
     struct stacks*   st,
     struct root      dest,
+    int              wide,
     uint32_t         decl,
     const struct xr* v,
     const char*      what,
     const char*      where) {
     char x[TYPE_STR_MAX];
     char y[TYPE_STR_MAX];
-    lent_mark(st, v);
+    if (!root_eq(dest, v->root) || !is_link_type(st, decl) || v->wide) {
+        lent_mark(st, v);
+    }
+    if (wide && (v->root.kind == R_BIND || v->root.kind == R_TEMP)) {
+        check_error(st->ck, E_ROOT, "RootEscapes", "%s -> %s", root_name(st, v->root, x), where);
+        return;
+    }
     if (v->pinned) {
         check_error(
             st->ck,
@@ -517,6 +610,10 @@ static void store_check(
         return;
     }
     if (is_link_type(st, decl) && is_ref_type(st, v->type) && v->root.kind != R_NONE) {
+        if (v->wide) {
+            check_error(st->ck, E_LINK, "Link", "%s may be in another root than %s", what, where);
+            return;
+        }
         if (!root_eq(v->root, dest)) {
             check_error(
                 st->ck,
@@ -538,7 +635,9 @@ static void store_check(
  * own bindings start at, 0 for a function. Decision: a block's result may
  * be rooted in what encloses the block but not in the block's own
  * parameters, and no result carries a link, since the caller would have
- * to resolve it against a storage the callee cannot name. */
+ * to resolve it against a storage the callee cannot name. A result that
+ * may reach more than one root (join_into) kept only one of them: it may
+ * be rooted in any ref parameter, and a call's result is wide (call_root). */
 static void return_check(struct stacks* st, const struct xr* v, uint32_t floor, const char* what) {
     char x[TYPE_STR_MAX];
     if (v->pinned) {
@@ -557,6 +656,9 @@ static void return_check(struct stacks* st, const struct xr* v, uint32_t floor, 
         return;
     }
     struct ginfo* gi = &st->ginfo[st->gnode];
+    if (floor == 0 && v->wide) {
+        gi->res_wide = 1;
+    }
     switch (v->root.kind) {
         case R_NONE: return;
         case R_STATIC:
@@ -573,6 +675,12 @@ static void return_check(struct stacks* st, const struct xr* v, uint32_t floor, 
             const struct wbind* wb = &st->binds[v->root.id];
             if (floor == 0 && wb->kind == WB_PARAM_REF) {
                 gi->res_mask |= 1u << wb->param;
+                /* a join kept one root: the result may be any parameter's */
+                for (uint32_t b = 1; v->wide && b < st->bind_count; b++) {
+                    if (st->binds[b].kind == WB_PARAM_REF && st->binds[b].param < 32) {
+                        gi->res_mask |= 1u << st->binds[b].param;
+                    }
+                }
                 return;
             }
             if (floor != 0 && wb->depth < floor) {
@@ -585,14 +693,69 @@ static void return_check(struct stacks* st, const struct xr* v, uint32_t floor, 
     check_error(st->ck, E_ROOT, "RootEscapes", "%s -> %s", root_name(st, v->root, x), what);
 }
 
+/* What instance st->inst shrinks of what its ref parameter reaches, the
+ * place r: noted in its summary, which a call of it makes at its
+ * arguments (call_shrinks), as if the caller had written it. Bit 0 is the
+ * whole, bit 1 + i field i of a record. Decision: the summary is per
+ * first-level field, the precision of a root (root_overlap). */
+static void shrink_note(struct stacks* st, struct root r) {
+    if (r.kind != R_BIND || st->binds[r.id].kind != WB_PARAM_REF) {
+        return;
+    }
+    const struct wbind* wb = &st->binds[r.id];
+    struct ginfo*       gi = &st->ginfo[st->inst];
+    if (gi->shrinks == 0) {
+        if (st->inst_params > SHRINK_SLOTS - st->shrink_count) {
+            check_error(
+                st->ck,
+                4,
+                "Limit",
+                "more than %u parameters of functions that shrink",
+                SHRINK_SLOTS);
+            return;
+        }
+        gi->shrinks = st->shrink_count + 1;
+        memset(&st->shrinks[st->shrink_count], 0, st->inst_params * sizeof(uint64_t));
+        st->shrink_count += st->inst_params;
+    }
+    st->shrinks[gi->shrinks - 1 + wb->param] |= r.field == 0 ? 1ull : 1ull << r.field;
+}
+
+/* What instance g shrinks of what its parameter k reaches: bit 0 the
+ * whole, bit 1 + i field i; 0 when it shrinks nothing of it. */
+static uint64_t shrink_of(const struct stacks* st, uint32_t g, uint32_t k) {
+    const struct ginfo* gi = &st->ginfo[g];
+    return gi->shrinks == 0 ? 0 : st->shrinks[gi->shrinks - 1 + k];
+}
+
+/* What a shrink names in its message: its place as written, or the root
+ * it reaches for a value that is no place, such as Some (ref b). */
+static void shrunk_text(const struct stacks* st, uint32_t n, struct root r, char* buf) {
+    if (place_root(st, n) == 0 && r.kind != R_NONE) {
+        const char* name = root_name(st, r, buf);
+        if (name != buf) {
+            strcpy(buf, name);
+        }
+        return;
+    }
+    place_text(st, n, buf, 0);
+}
+
 /* trim xs, drop c: what is rooted in it dangles after. Every binding made
  * after the root that is a reference rooted there, or a value that holds
- * references, is refused. Decision: the value is refused without looking
- * inside, since what was stored into it is not tracked through loops;
- * the rule is lang.md 2's "as it treats a scope's exit" for a scope that
- * ends at the trim. With along, a reference rooted there goes with the
- * capability instead, into an in field (move_check): it is dead from here,
- * as a moved binding is, and a use of it is E027. */
+ * references, is refused, and so is the shrink of a root a reference went
+ * from where no binding shows it (lent_get) or that an argument of a call
+ * being walked holds (held_get). A part of a binding, xs.f, is checked
+ * against the references rooted in that field or in the whole. Decision:
+ * the value is refused without looking inside, since what was stored into
+ * it is not tracked through loops; the rule is lang.md 2's "as it treats
+ * a scope's exit" for a scope that ends at the trim. With along, a
+ * reference rooted there goes with the capability instead, into an in
+ * field (move_check): it is dead from here, as a moved binding is, and a
+ * use of it is E027. A shrink of what a parameter reaches goes into the
+ * instance's summary (shrink_note). A shrink through a reference that may
+ * reach more than one root (join_into) is refused: the walk does not know
+ * which it shrinks. */
 static void shrunk_check(struct stacks* st, const struct xr* xs, uint32_t n, int along) {
     struct root r = xs->place;
     char        x[TYPE_STR_MAX];
@@ -605,9 +768,15 @@ static void shrunk_check(struct stacks* st, const struct xr* xs, uint32_t n, int
      * itself is no reference into what it writes */
     uint32_t pr = place_root(st, n);
     uint32_t self = pr != 0 ? find_bind(st, at(st, pr)->tok) : 0;
-    if (along && r.kind == R_BIND && lent_get(st, r.id)) {
+    if (xs->wide) {
         place_text(st, n, x, 0);
-        check_error(st->ck, E_SHRUNK, "Shrunk", "%s under a view of it held elsewhere", x);
+        check_error(st->ck, E_SHRUNK, "Shrunk", "%s reaches more than one root", x);
+        return;
+    }
+    shrink_note(st, r);
+    if (r.kind == R_BIND && (lent_get(st, r.id) || held_get(st, r.id))) {
+        shrunk_text(st, n, r, x);
+        check_error(st->ck, E_SHRUNK, "Shrunk", "%s under a reference into it held elsewhere", x);
         return;
     }
     for (uint32_t b = from; b < st->bind_count; b++) {
@@ -615,15 +784,19 @@ static void shrunk_check(struct stacks* st, const struct xr* xs, uint32_t n, int
         if (wb->kind == WB_BLOCK || moved_get(st, b) || b == self) {
             continue; /* a dead binding is no live reference */
         }
-        if (along && is_ref_type(st, wb->type) && root_eq(wb->root, r)) {
+        /* a wide reference kept the shortest-lived of the roots it may
+         * reach: the others live at least as long (join_into) */
+        int reach =
+            root_overlap(wb->root, r) || (wb->wide && rank_of(st, r) <= rank_of(st, wb->root));
+        if (along && is_ref_type(st, wb->type) && reach) {
             moved_set(st, b, 1);
             wb->moved_at = st->ck->stmt;
             wb->dropped = 0;
             continue;
         }
-        int refs = is_ref_type(st, wb->type) ? root_eq(wb->root, r) : has_root(st, wb->type);
+        int refs = is_ref_type(st, wb->type) ? reach : has_root(st, wb->type);
         if (refs) {
-            place_text(st, n, x, 0);
+            shrunk_text(st, n, r, x);
             check_error(st->ck, E_SHRUNK, "Shrunk", "%s under %s", x, bind_name(st, b, y));
             return;
         }
@@ -663,8 +836,10 @@ static void part_read(
         place_text(st, n, buf, 0);
         check_error(st->ck, E_LINK, "Link", "%s is read from a copy", buf);
     }
+    out->wide = base->wide;
     if (is_ref_type(st, out->type) || has_root(st, out->type)) {
         out->root = base->place;
+        out->root.field = 0; /* it may point into any part of the container */
     }
 }
 
@@ -710,6 +885,9 @@ static void walk_name(struct stacks* st, uint32_t n, struct xr* out) {
         out->pinned = wb->pinned;
         out->root = wb->root;
         out->place = is_ref_type(st, wb->type) ? wb->root : root_of(R_BIND, b);
+        out->top = is_ref_type(st, wb->type) ? wb->rtop : 1; /* a value is its own whole */
+        out->rtop = wb->rtop;
+        out->wide = wb->wide;
         return;
     }
     uint32_t d = names_lookup(st->ck, tok);
@@ -738,11 +916,37 @@ static uint32_t field_decl(struct stacks* st, uint32_t t, uint32_t tok) {
     return TY_ERR;
 }
 
+/* 1 + the index of field tok of the record t, or of the record a ref t
+ * reaches, for a root (struct root, field): 0 when t is no record or the
+ * field is past the 63rd, which then counts as the whole. */
+static uint32_t field_index(struct stacks* st, uint32_t t, uint32_t tok) {
+    uint32_t through = type_through(st->ck, t);
+    if (ty(st, through)->kind != TY_REC) {
+        return 0;
+    }
+    uint32_t fields = at(st, at(st, st->ck->defs[ty(st, through)->a].node)->a)->a;
+    uint32_t i = 1;
+    for (uint32_t p = fields; p != 0 && i < 64; p = at(st, p)->next, i++) {
+        if (tok_eq(st->ck, at(st, p)->tok, tok)) {
+            return i;
+        }
+    }
+    return 0;
+}
+
+/* x.f: a part of x's storage. Reached from x's whole, a binding or a
+ * reference to one's whole, it is in field f of that binding, and so is
+ * a reference made from it, ref x.f or map x.f (root_overlap); x.f.g is
+ * in field f too. A reference read out of it is the binding's whole's
+ * (part_read): it may point into another field. */
 static void walk_field(struct stacks* st, uint32_t n, struct xr* out) {
     const struct node* e = at(st, n);
     struct xr          base;
     xwalk(st, e->a, P_VALUE, &base);
     part_read(st, &base, field_decl(st, base.type, e->tok), n, out);
+    if (base.top && base.place.kind == R_BIND) {
+        out->place.field = (uint8_t)field_index(st, base.type, e->tok);
+    }
 }
 
 static void walk_index(struct stacks* st, uint32_t n, struct xr* out) {
@@ -816,10 +1020,12 @@ static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struc
     st->repeat_node = block;
     uint32_t l = ty(st, fn)->a;
     if (b->a == 0 && l != 0) {
-        bind_new(st, WB_LOCAL, 0, "it", block, ty(st, l)->a, NULL);
+        uint32_t pb = bind_new(st, WB_LOCAL, 0, "it", block, ty(st, l)->a, NULL);
+        st->binds[pb].bparam = pb != 0;
     } else {
         for (uint32_t p = b->a; p != 0 && l != 0; p = at(st, p)->next, l = ty(st, l)->b) {
-            bind_new(st, WB_LOCAL, at(st, p)->tok, NULL, p, ty(st, l)->a, NULL);
+            uint32_t pb = bind_new(st, WB_LOCAL, at(st, p)->tok, NULL, p, ty(st, l)->a, NULL);
+            st->binds[pb].bparam = pb != 0; /* the caller's storage (escape_check) */
         }
     }
     int has_result = type_results(st->ck, ty(st, fn)->b) != TY_UNIT;
@@ -840,45 +1046,86 @@ static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struc
     out->pinned = 0;
 }
 
+/* What an argument for a parameter of type pt holds a reference rooted
+ * in: for a reference parameter, what the argument reaches, a place
+ * passed by an implicit ref too; for a value, the references it holds. */
+static struct root arg_root(const struct stacks* st, uint32_t pt, const struct xr* v) {
+    return pt != 0 && is_ref_type(st, pt) ? ref_root(st, v) : v->root;
+}
+
 /* The arguments of a call against the parameter types in list, each into
  * args; a block argument against its fn type. With move, an argument
  * copied into a value parameter is taken by the callee (lang.md 4: a
- * handle passed moves); a builtin's argument is used in place. */
-static uint32_t walk_args(struct stacks* st, uint32_t a, uint32_t list, struct xr* args, int move) {
+ * handle passed moves), and the binding each argument holds a reference
+ * rooted in is held, its id in held, 0 for none or one held already, for
+ * the caller to end (call_shrinks); a builtin's argument is used in
+ * place, and held is NULL. */
+static uint32_t walk_args(
+    struct stacks* st, uint32_t first, uint32_t list, struct xr* args, int move, uint32_t* held) {
     uint32_t count = 0;
     char     buf[TYPE_STR_MAX];
-    for (; a != 0 && count < FN_PARAMS_MAX; a = at(st, a)->next, count++) {
-        uint32_t pt = list != 0 ? ty(st, list)->a : 0;
-        if (at(st, a)->kind == N_BLOCK) {
-            walk_block_arg(st, a, pt, &args[count]);
-        } else {
+    /* Decision: the blocks after the other arguments, as they run: inside
+     * the call, every argument evaluated, so that what a block moves or
+     * shrinks of its outside meets the arguments moved and held. */
+    for (uint32_t pass = 0; pass < 2; pass++) {
+        uint32_t l = list;
+        count = 0;
+        for (uint32_t a = first; a != 0 && count < FN_PARAMS_MAX; a = at(st, a)->next, count++) {
+            uint32_t pt = l != 0 ? ty(st, l)->a : 0;
+            int      block = at(st, a)->kind == N_BLOCK;
+            if (l != 0) {
+                l = ty(st, l)->b;
+            }
+            if (block != (int)pass) {
+                continue;
+            }
+            if (held != NULL) {
+                held[count] = 0;
+            }
+            if (block) {
+                walk_block_arg(st, a, pt, &args[count]);
+                continue;
+            }
             uint32_t pos = move && pt != 0 && !is_ref_type(st, pt) ? P_VALUE | P_MOVE : P_VALUE;
             xwalk(st, a, pos, &args[count]);
-            if (move) {
-                lent_mark(st, &args[count]); /* a call's or a coroutine's to keep */
+            struct root r = arg_root(st, pt, &args[count]);
+            if (held != NULL && move && args[count].wide) {
+                lent_root(st, r, 1); /* every root it may reach, for the scope */
+            } else if (held != NULL && move && r.kind == R_BIND && !held_get(st, r.id)) {
+                held[count] = r.id; /* the call's until it returns (call_shrinks) */
+                held_set(st, r.id, 1);
             }
             if (pt != 0 && !is_ref_type(st, pt)) {
                 place_text(st, a, buf, 0);
                 copied_check(st, &args[count], buf);
             }
         }
-        if (list != 0) {
-            list = ty(st, list)->b;
-        }
     }
     return count;
 }
 
 /* The root of a call's result from the callee's summary: the shortest-lived
- * of the arguments the result may be rooted in. */
-static struct root call_root(struct stacks* st, uint32_t g, const struct xr* args, uint32_t nargs) {
+ * of the arguments the result may be rooted in, and wide set when it may
+ * be rooted in more than one (join_into). */
+static struct root call_root(
+    struct stacks* st, uint32_t g, const struct xr* args, uint32_t nargs, uint8_t* wide) {
     const struct ginfo* gi = &st->ginfo[g];
     struct root         r = root_of(R_NONE, 0);
+    uint32_t            sources = (gi->res_def != 0) + gi->res_static + gi->res_wide;
     for (uint32_t k = 0; k < nargs && k < 32; k++) {
         if ((gi->res_mask >> k) & 1) {
-            r = root_join(st, r, ref_root(st, &args[k]));
+            struct root a = ref_root(st, &args[k]);
+            if (r.kind != R_NONE && !root_eq(r, a)) {
+                sources++;
+            }
+            *wide |= args[k].wide;
+            r = root_join(st, r, a);
         }
     }
+    if (r.kind != R_NONE) {
+        sources++;
+    }
+    *wide |= sources > 1; /* the result is any of them (join_into) */
     if (r.kind == R_NONE && gi->res_def != 0) {
         r = root_of(R_DEF, gi->res_def);
     }
@@ -886,6 +1133,98 @@ static struct root call_root(struct stacks* st, uint32_t g, const struct xr* arg
         r = root_of(R_STATIC, 0);
     }
     return r;
+}
+
+/* A shrink a callee makes of what argument k reaches, made at the call:
+ * of field f of the place the argument reaches, or with f 0 of the place
+ * as its root has it. Another argument that holds a reference into it,
+ * ar its roots (arg_root), is refused, and the caller's bindings as at
+ * any shrink (shrunk_check). */
+static void shrink_arg(
+    struct stacks*     st,
+    uint32_t           a,
+    const struct xr*   xa,
+    const struct root* ar,
+    uint32_t           na,
+    uint32_t           k,
+    uint32_t           f) {
+    struct xr s = xa[k];
+    s.place = ar[k];
+    if (f != 0) {
+        s.place.field = (uint8_t)f;
+    }
+    for (uint32_t j = 0; j < na; j++) {
+        if (j != k && s.place.kind == R_BIND && root_overlap(ar[j], s.place)) {
+            char x[TYPE_STR_MAX];
+            shrunk_text(st, a, s.place, x);
+            check_error(st->ck, E_SHRUNK, "Shrunk", "%s under argument %u", x, j + 1);
+            return;
+        }
+    }
+    shrunk_check(st, &s, a, 0);
+}
+
+/* What a reference parameter of type t reaches: of ref T and opt ref T,
+ * T; of view T, an element. */
+static uint32_t ref_target(const struct stacks* st, uint32_t t) {
+    if (ty(st, t)->kind == TY_OPT) {
+        t = ty(st, t)->a;
+    }
+    return ty(st, t)->kind == TY_REF || ty(st, t)->kind == TY_VIEW ? ty(st, t)->a : t;
+}
+
+/* The shrinks a call makes through its reference parameters, at the
+ * arguments' places (lang.md 2, "Binding and references"): what instance
+ * g's summary says of each (shrink_note), per field when the argument is
+ * its root's whole. A callee with no summary, a block or a declaration
+ * (g 0), shrinks the whole of what each reaches that holds a Memory
+ * capability or grows. First the arguments held for the call are let go
+ * (walk_args): each shrink is checked against the other arguments
+ * instead, and nothing after the call. */
+static void call_shrinks(
+    struct stacks*   st,
+    uint32_t         args,
+    uint32_t         list,
+    const struct xr* xa,
+    uint32_t         na,
+    uint32_t         g,
+    const uint32_t*  held) {
+    struct root ar[FN_PARAMS_MAX];
+    uint32_t    pts[FN_PARAMS_MAX];
+    for (uint32_t k = 0; k < na; k++) {
+        if (held[k] != 0) {
+            held_set(st, held[k], 0);
+        }
+        pts[k] = list != 0 ? ty(st, list)->a : 0;
+        if (list != 0) {
+            list = ty(st, list)->b;
+        }
+        ar[k] = arg_root(st, pts[k], &xa[k]);
+    }
+    uint32_t a = args;
+    for (uint32_t k = 0; k < na && a != 0; k++, a = at(st, a)->next) {
+        uint32_t pt = pts[k];
+        uint64_t m = 0;
+        if (g != 0) {
+            m = shrink_of(st, g, k);
+        } else if (pt != 0 && is_ref_type(st, pt)) {
+            uint32_t t = ref_target(st, pt);
+            m = tinfo_get(st, t, 0)->has_mem || is_varsize(st, t) ? 1 : 0;
+        }
+        if (m == 0) {
+            continue;
+        }
+        int whole = is_ref_type(st, xa[k].type) ? xa[k].rtop : xa[k].top;
+        if ((m & 1) || !whole) {
+            shrink_arg(st, a, xa, ar, na, k, 0);
+            continue;
+        }
+        for (uint32_t f = 1; f < 64; f++) {
+            if ((m >> f) & 1) {
+                shrink_arg(st, a, xa, ar, na, k, f);
+            }
+        }
+    }
 }
 
 /* A call of a function of the program, through the instance check left on
@@ -896,7 +1235,11 @@ static void walk_call_fn(struct stacks* st, uint32_t n, uint32_t d, uint32_t arg
     uint32_t  sig = fn_sig(st->ck, d);
     uint32_t  g = st->ck->ninst[n];
     struct xr xa[FN_PARAMS_MAX];
-    uint32_t  na = walk_args(st, args, sig != TY_ERR ? ty(st, sig)->a : 0, xa, 1);
+    uint32_t  held[FN_PARAMS_MAX];
+    uint32_t  list = sig != TY_ERR ? ty(st, sig)->a : 0;
+    uint32_t  na = walk_args(st, args, list, xa, 1, held);
+    int       body = g != 0 && at(st, st->ck->defs[d].node)->c != 0;
+    call_shrinks(st, args, list, xa, na, body ? g : 0, held);
     xr_none(out, ntype(st, n));
     if (!is_ref_type(st, out->type) && !has_root(st, out->type)) {
         return;
@@ -904,7 +1247,7 @@ static void walk_call_fn(struct stacks* st, uint32_t n, uint32_t d, uint32_t arg
     if (g == 0 || at(st, st->ck->defs[d].node)->c == 0) {
         out->root = root_of(R_STATIC, 0);
     } else {
-        out->root = call_root(st, g, xa, na);
+        out->root = call_root(st, g, xa, na, &out->wide);
     }
     out->place = out->root;
 }
@@ -916,7 +1259,10 @@ static void walk_call_fn(struct stacks* st, uint32_t n, uint32_t d, uint32_t arg
 static void walk_call_block(
     struct stacks* st, uint32_t n, uint32_t b, uint32_t args, struct xr* out) {
     struct xr xa[FN_PARAMS_MAX];
-    walk_args(st, args, ty(st, st->binds[b].type)->a, xa, 1);
+    uint32_t  held[FN_PARAMS_MAX];
+    uint32_t  list = ty(st, st->binds[b].type)->a;
+    uint32_t  na = walk_args(st, args, list, xa, 1, held);
+    call_shrinks(st, args, list, xa, na, 0, held);
     xr_none(out, ntype(st, n));
     if (is_ref_type(st, out->type) || has_root(st, out->type)) {
         out->root = root_of(R_BIND, b);
@@ -939,7 +1285,7 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
             char     where[TYPE_STR_MAX];
             place_text(st, at(st, args)->next, buf, 0);
             place_text(st, args, where, 0);
-            store_check(st, xa[0].place, elem, &xa[1], buf, where);
+            store_check(st, xa[0].place, xa[0].wide, elem, &xa[1], buf, where);
             out->root = xa[0].place;
             out->place = out->root;
             return;
@@ -1026,7 +1372,7 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
          * handle, which is a right rather than bytes; store takes a
          * fixed-size value, since a variable-size one is decoded back from
          * bytes nowhere yet (Decision) */
-        uint32_t na = walk_args(st, args, ty(st, sig)->a, xa, 0);
+        uint32_t na = walk_args(st, args, ty(st, sig)->a, xa, 0, NULL);
         if (na == 0 || xa[na - 1].type == TY_ERR) {
             return;
         }
@@ -1059,16 +1405,19 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         copied_check(st, &xa[1], "the message");
         return;
     }
-    uint32_t na = walk_args(st, args, ty(st, sig)->a, xa, 0);
+    uint32_t na = walk_args(st, args, ty(st, sig)->a, xa, 0, NULL);
     if ((strcmp(bi->name, "map") == 0 && na == 1)
         || (strcmp(bi->name, "displaymap") == 0 && na == 2))
     {
         /* Decision: a view of a mapped object is rooted at the handle it
-         * was mapped through, and a handle that is not a place is never
-         * dropped, so the view lives for the program. A frame buffer of
-         * the Display is mapped the same way and rooted the same way. */
-        out->root = xa[0].is_place ? xa[0].place : root_of(R_STATIC, 0);
+         * was mapped through, a place or one a returned reference reaches,
+         * and a handle in no storage is never dropped, so the view lives
+         * for the program. A frame buffer of the Display is mapped the
+         * same way and rooted the same way. */
+        int stored = xa[0].place.kind == R_BIND || xa[0].place.kind == R_DEF;
+        out->root = xa[0].is_place || stored ? xa[0].place : root_of(R_STATIC, 0);
         out->place = out->root;
+        out->wide = xa[0].wide;
     }
 }
 
@@ -1149,12 +1498,19 @@ static uint32_t cons_binding(
  * so it carries no root (lang.md 2, "Binding and references"). Decision:
  * the handle fields in fields name are walked after the rest, so that the
  * views given to them are read before the handles' moves take every view
- * rooted in them along (P_ALONG). */
+ * rooted in them along (P_ALONG). A field's reference holds its root while
+ * the value is built (held_get), so that a later field's shrink of it is
+ * refused; after, the value carries the root wherever it goes, a binding,
+ * an argument, a store, each of which holds it. */
+#define CONS_HELD_MAX 64u /* the roots one construction holds while it is built */
+
 static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
     const struct node* e = at(st, n);
     uint32_t           d = names_lookup(st->ck, e->tok);
     uint32_t           fields = 0;
     char               buf[TYPE_STR_MAX];
+    uint32_t           held[CONS_HELD_MAX];
+    uint32_t           nheld = 0;
     xr_none(out, ntype(st, n));
     if (d != 0 && st->ck->defs[d].kind == D_VARIANT) {
         fields = at(st, st->ck->defs[d].node)->a;
@@ -1177,8 +1533,17 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
             xwalk(st, value, P_SINK | P_MOVE | (pos & P_KEPT) | (handle ? P_ALONG : 0), &v);
             place_text(st, value, buf, 0);
             copied_check(st, &v, buf);
-            if (p == 0 || at(st, p)->b == 0) {
-                lent_mark(st, &v); /* the value's to keep */
+            if ((p == 0 || at(st, p)->b == 0) && v.wide) {
+                lent_mark(st, &v); /* every root it may reach, for the scope */
+            } else if (
+                (p == 0 || at(st, p)->b == 0) && v.root.kind == R_BIND && !held_get(st, v.root.id))
+            {
+                if (nheld < CONS_HELD_MAX) {
+                    held[nheld++] = v.root.id; /* the value's while it is built */
+                    held_set(st, v.root.id, 1);
+                } else {
+                    lent_mark(st, &v); /* past the bound: until the root's scope ends */
+                }
             }
             if (p != 0 && at(st, p)->b != 0) {
                 uint32_t b = cons_binding(st, e->a, fields, at(st, p)->b);
@@ -1199,14 +1564,23 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
                 continue;
             }
             if (is_link_type(st, ft) && is_ref_type(st, v.type) && v.root.kind != R_NONE) {
-                if (out->link.kind != R_NONE && !root_eq(out->link, v.root)) {
+                if (v.wide || (out->link.kind != R_NONE && !root_eq(out->link, v.root))) {
                     check_error(st->ck, E_LINK, "Link", "links into two roots in one value");
                 }
                 out->link = v.root;
             } else {
+                if (v.wide
+                    || (out->root.kind != R_NONE && v.root.kind != R_NONE
+                        && !root_eq(out->root, v.root)))
+                {
+                    out->wide = 1; /* references into two roots: bounded by both (return_check) */
+                }
                 out->root = root_join(st, out->root, v.root);
             }
         }
+    }
+    for (uint32_t i = 0; i < nheld; i++) {
+        held_set(st, held[i], 0);
     }
 }
 
@@ -1256,6 +1630,9 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
             out->root = ref_root(st, &v);
             out->place = out->root;
             out->pinned = v.pinned;
+            out->rtop = is_ref_type(st, v.type) ? v.rtop : v.top;
+            out->top = out->rtop;
+            out->wide = v.wide;
             return;
         case T_COPY:
             xwalk(st, e->a, P_VALUE, &v);
@@ -1278,8 +1655,41 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
             uint32_t  d = names_lookup(st->ck, at(st, head)->tok);
             uint32_t  sig = d != 0 ? fn_sig(st->ck, d) : TY_ERR;
             struct xr xa[FN_PARAMS_MAX];
-            walk_args(st, args, sig != TY_ERR ? ty(st, sig)->a : 0, xa, 1);
+            uint32_t  held[FN_PARAMS_MAX];
+            uint32_t  list = sig != TY_ERR ? ty(st, sig)->a : 0;
+            uint32_t  na = walk_args(st, args, list, xa, 1, held);
+            int       go = st->ck->u->toks[e->tok].kind == T_GO;
             xr_none(out, ntype(st, n));
+            /* Decision: a coroutine borrows nothing. Its frame lasts until
+             * it returns, which nothing where it was started bounds:
+             * dropping its task cancels it, and a canceled coroutine still
+             * runs to its return (lang.md 4, "Structured"). So no argument
+             * of go holds a reference rooted in a binding, a parameter or a
+             * temporary, nor is a block, which reads the starter's frame,
+             * and a function's result keeps what it mapped (P_KEPT); a
+             * coroutine reads what it was given as a value, a handle moved
+             * or cloned in, which it maps itself. A spawn's arguments are
+             * copied into another cell (spawn_params). */
+            uint32_t a = args;
+            for (uint32_t k = 0; k < na && a != 0; k++, a = at(st, a)->next) {
+                uint32_t pt = list != 0 ? ty(st, list)->a : 0;
+                if (list != 0) {
+                    list = ty(st, list)->b;
+                }
+                if (held[k] != 0) {
+                    held_set(st, held[k], 0);
+                }
+                struct root r = arg_root(st, pt, &xa[k]);
+                int         refs = (pt != 0 && is_ref_type(st, pt)) || is_ref_type(st, xa[k].type)
+                                || has_root(st, xa[k].type);
+                if (go && at(st, a)->kind == N_BLOCK) {
+                    check_error(st->ck, E_ROOT, "RootEscapes", "a block -> the coroutine");
+                } else if (go && refs && (r.kind == R_BIND || r.kind == R_TEMP)) {
+                    char x[TYPE_STR_MAX];
+                    check_error(
+                        st->ck, E_ROOT, "RootEscapes", "%s -> the coroutine", root_name(st, r, x));
+                }
+            }
             if (st->ck->u->toks[e->tok].kind == T_SPAWN && sig != TY_ERR) {
                 spawn_params(st, n, sig);
             }
@@ -1293,6 +1703,11 @@ static void walk_prefix(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
 /* The arms of a match or the cases of a select: each in a scope of its own,
  * the value the shortest-lived of all. */
 static void join_into(struct stacks* st, struct xr* out, const struct xr* v) {
+    if (v->wide
+        || (out->root.kind != R_NONE && v->root.kind != R_NONE && !root_eq(out->root, v->root)))
+    {
+        out->wide = 1; /* a reference of either branch: shrunk_check and stores refuse it */
+    }
     out->root = root_join(st, out->root, v->root);
     out->pinned |= v->pinned;
     if (v->link.kind != R_NONE) {
@@ -1371,6 +1786,13 @@ static int bind_arm(struct stacks* st, uint32_t arm, const struct xr* s) {
         if (opt_elem != 0) {
             v.root = s->root;
             v.place = s->place;
+        } else if (is_ref_type(st, v.type) || has_root(st, v.type)) {
+            /* read out of the scrutinee as a field is (part_read, which saw
+             * the pattern's type): rooted in its storage, or, for a
+             * construction's or a call's value, where its references are */
+            int stored = s->place.kind == R_BIND || s->place.kind == R_DEF;
+            v.root = stored ? s->place : s->root;
+            v.root.field = 0;
         }
         handles |= has_handle(st, v.type);
         bind_new(st, WB_LOCAL, at(st, p)->tok, NULL, p, v.type, &v);
@@ -1502,6 +1924,12 @@ static void walk_let(struct stacks* st, uint32_t n, struct xr* out) {
             continue;
         }
         st->binds[b].mut = st->ck->u->toks[e->tok].kind == T_VAR;
+        if (st->binds[b].mut && is_ref_type(st, t)) {
+            /* a var reference may be retargeted within its root: to the
+             * walk it reaches the root's whole (root_overlap) */
+            st->binds[b].root.field = 0;
+            st->binds[b].rtop = 0;
+        }
         bind_name(st, b, buf);
         if (v.link.kind != R_NONE) {
             char x[TYPE_STR_MAX];
@@ -1520,10 +1948,10 @@ static void walk_let(struct stacks* st, uint32_t n, struct xr* out) {
 }
 
 /* x = e, x.f = e, xs[i] = e. A var of reference type retargets to a
- * reference whose root lives at least as long as its own; a value written
- * through it goes to its root's storage. Decision: a var reference's root
- * is the one it was bound with, for the whole of its scope, so that a
- * retarget inside a loop cannot shorten what a use before it relied on. */
+ * reference into the same root; a value written through it goes to its
+ * root's storage. Decision: a var reference's root is the one it was
+ * bound with, for the whole of its scope, so that a retarget inside a
+ * loop cannot change what a use before it relied on. */
 static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
     const struct node* e = at(st, n);
     struct xr          pl;
@@ -1550,7 +1978,10 @@ static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
     if (b != 0 && is_ref_type(st, st->binds[b].type)) {
         const struct wbind* wb = &st->binds[b];
         if (is_ref_type(st, v.type)) {
-            if (rank_of(st, v.root) > rank_of(st, wb->root)) {
+            /* Decision: within its root, as a cursor over a pool moves:
+             * a write through the reference, at any point of a loop, is
+             * then a write into that root */
+            if (!root_eq(v.root, wb->root) || v.wide) {
                 char x[TYPE_STR_MAX];
                 check_error(
                     st->ck, E_ROOT, "RootEscapes", "%s -> %s", root_name(st, v.root, x), buf);
@@ -1558,11 +1989,13 @@ static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
             return;
         }
         /* a whole value written through the reference: what the target
-         * held is dropped where it lands, as below */
-        if (tinfo_get(st, type_through(st->ck, wb->type), 0)->has_mem) {
+         * held is dropped where it lands, and a growable one is rebuilt,
+         * as below */
+        uint32_t through = type_through(st->ck, wb->type);
+        if (tinfo_get(st, through, 0)->has_mem || is_varsize(st, through)) {
             shrunk_check(st, &pl, e->a, 0);
         }
-        store_check(st, wb->root, type_through(st->ck, wb->type), &v, what, buf);
+        store_check(st, wb->root, wb->wide, type_through(st->ck, wb->type), &v, what, buf);
         return;
     }
     /* A variable-size place given a whole new value is reset and rebuilt
@@ -1573,7 +2006,7 @@ static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
     if (is_varsize(st, pl.decl) || tinfo_get(st, pl.decl, 0)->has_mem) {
         shrunk_check(st, &pl, e->a, 0);
     }
-    store_check(st, pl.place, pl.decl, &v, what, buf);
+    store_check(st, pl.place, pl.wide, pl.decl, &v, what, buf);
 }
 
 static void walk_return(struct stacks* st, uint32_t n, struct xr* out) {
@@ -1743,6 +2176,11 @@ void walk_instance(struct stacks* st, uint32_t g) {
     ck->def = d;
     ck->stmt = 0;
     st->gnode = g;
+    st->inst = g;
+    st->inst_params = 0;
+    for (uint32_t p = fn->a; p != 0; p = at(st, p)->next) {
+        st->inst_params++;
+    }
     st->bind_count = 1;
     st->depth = 1;
     st->used = 0;
@@ -1753,6 +2191,7 @@ void walk_instance(struct stacks* st, uint32_t g) {
     st->repeat_node = 0;
     memset(st->moved, 0, sizeof st->moved);
     memset(st->lent, 0, sizeof st->lent);
+    memset(st->held, 0, sizeof st->held);
     uint32_t l = ty(st, sig)->a;
     uint32_t k = 0;
     for (uint32_t p = fn->a; p != 0; p = at(st, p)->next, l = ty(st, l)->b, k++) {

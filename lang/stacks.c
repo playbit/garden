@@ -908,6 +908,7 @@ uint32_t stacks(struct stacks* st, struct checker* ck, struct out* out) {
     memset(st->msg_seen, 0, sizeof(uint8_t) * ck->type_count);
     st->item_count = 1; /* index 0 ends a list */
     st->msg_count = 0;
+    st->shrink_count = 0;
     st->globals = 0;
     st->objects = 0;
     walk_defs(st);

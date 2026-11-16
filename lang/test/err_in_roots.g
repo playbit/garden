@@ -4,11 +4,11 @@
 -- expect: E027 k:4 Moved v moved at k:3
 -- expect: E022 p:1 Shrunk r under v
 -- expect: E027 q:5 Moved w moved at q:4
--- expect: E022 a1:3 Shrunk m under a view of it held elsewhere
--- expect: E022 b1:4 Shrunk m under a view of it held elsewhere
--- expect: E022 c1:3 Shrunk m under a view of it held elsewhere
+-- expect: E022 a1:3 Shrunk m under a reference into it held elsewhere
+-- expect: E021 b1:3 RootEscapes m -> the coroutine
+-- expect: E022 c1:3 Shrunk m under a reference into it held elsewhere
 -- expect: E027 c2:3 Moved v moved at c2:3
--- expect: E022 x1:3 Shrunk m under a view of it held elsewhere
+-- expect: E022 x1:3 Shrunk m under a reference into it held elsewhere
 -- expect: E022 g1:2 Shrunk p under v
 -- expect: E022 g2:4 Shrunk r under v
 -- An in field's view (lang.md 2, "Binding and references"): rooted in the
@@ -17,10 +17,11 @@
 -- is no binding; the views rooted in the moved binding go with it into
 -- the record, so a use of one after is E027, a slice of it too; and a
 -- view read out of the record dies with the record's move. A view that
--- went elsewhere before, an argument of a call (a1) or of go (b1), an
--- earlier field of an enclosing construction (c1) or another field of the
--- record (x1), is not taken along, so the move is E022; after the move a
--- use is E027 (c2). A whole record written through a ref, a parameter's
+-- went elsewhere before, an argument of the call (a1), an earlier field
+-- of an enclosing construction (c1) or another field of the record (x1),
+-- is not taken along, so the move is E022, and one given to go is E021
+-- at the go, since a coroutine borrows nothing (b1); after the move a use
+-- is E027 (c2). A whole record written through a ref, a parameter's
 -- or a binding's, drops the handle under a view read out of it (g1, g2).
 -- keep, put,
 -- use and wrap are fine: the record's view is its own, so the record is

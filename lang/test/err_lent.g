@@ -1,0 +1,91 @@
+-- expect: E021 keep:1 RootEscapes v -> h.v
+-- expect: E021 point:1 RootEscapes x -> p.a
+-- expect: E021 own:1 RootEscapes p -> p.v
+-- expect: E021 deep:1 RootEscapes p -> p.a.v
+-- expect: E021 swap:2 RootEscapes p -> p[].a
+-- expect: E021 swap:3 RootEscapes p -> p[].a
+-- expect: E021 retarget:3 RootEscapes p -> p.q
+-- expect: E021 through:1 RootEscapes x -> h.inner.r
+-- expect: E021 viablock:2 RootEscapes x -> q.r
+-- expect: E021 blockparams:1 RootEscapes v -> h.v
+-- expect: E022 a:5 Shrunk m under a reference into it held elsewhere
+-- expect: E021 b:6 RootEscapes xs -> r
+-- expect: E022 c:2 Shrunk m under a reference into it held elsewhere
+-- expect: E022 d:3 Shrunk xs under a reference into it held elsewhere
+-- expect: E022 e:3 Shrunk xs under argument 1
+-- expect: E022 f:8 Shrunk xs under a reference into it held elsewhere
+-- expect: E022 g:3 Shrunk xs under a reference into it held elsewhere
+-- expect: E022 h:4 Shrunk s.items under a reference into it held elsewhere
+-- expect: E021 j:6 RootEscapes m -> r.v
+-- expect: E022 o:4 Shrunk u.x.items under a reference into it held elsewhere
+-- expect: E022 q:9 Shrunk ys under a reference into it held elsewhere
+-- expect: E022 t:5 Shrunk ys under a reference into it held elsewhere
+-- expect: E023 u:6 Link the value may be in another root than xs[].next
+-- A reference that went where no binding shows it holds its root
+-- (lang.md 2, "Binding and references"): a store into the storage of a
+-- binding made before the root (a), into its own root's, a field of it
+-- (h) or a part of that field (o), and inside a block argument (f), each
+-- until the root's scope ends; an argument of a call, until the call
+-- returns: a later argument that moves the handle (c) or whose call
+-- shrinks the root (d), the call's own shrink of another argument (e),
+-- and a block argument's, which runs once every argument is evaluated
+-- (g). The call's hold ends at its return (k), and a construction's
+-- while it is built, the value holding the root wherever it goes (l, n).
+-- A reference that may reach either of two roots holds both, stored (q)
+-- or as an argument (t), and is stored into by no reference (j). So a
+-- function stores into what a parameter reaches no reference rooted in a
+-- parameter, another's (keep, point) or its own, made from a part of it
+-- (own, deep, retarget) or copied within it (swap), which the caller
+-- would not see; a link it may store (link), the way to point within a
+-- pool. The caller's storage is also what a reference held in a value
+-- parameter reaches (through), what a block's call returns (viablock)
+-- and a block's parameters (blockparams). A reference that may reach
+-- either of two roots is no link (u). A var reference is retargeted
+-- within its root alone (b).
+type Item = rec id int, w float;
+type H = rec v view byte;
+type M = rec v opt view byte, m cap Memory;
+type Pair = rec a ref Item;
+type R = rec r ref Item;
+type S = rec r opt ref Item, items vec Item;
+type U = rec k int, x S;
+type V = rec v view byte, m cap Memory;
+type W = rec a V, k int;
+type Node = rec id int, next opt link Node;
+type S3 = rec r ref Item, q ref Item, items vec Item;
+fn take2 x view byte, m cap Memory -> u32 = { drop m; load u32 x 0; };
+fn use2 a ref Item, k u32 -> u32 = k;
+fn usep p Pair -> float = p.a.w;
+fn shrunk p ref vec Item -> u32 = { trim p; u32 1; };
+fn twice a ref Item, p ref vec Item = { trim p; a.w = 1; };
+fn first f (fn -> bool), r ref Item = { let k = f (); r.w = 1; };
+fn each p ref vec Item, f (fn ref Item -> bool) = { let k = f (ref p[0]); };
+fn keep h ref H, v view byte = { h.v = v; };
+fn point p ref Pair, x ref Item = { p.a = x; };
+fn own p ref M = { p.v = Some (try map p.m); };
+fn deep p ref W = { p.a.v = try map p.a.m; };
+fn link p ref vec Node, k int = { p[k].next = Some (ref p[0]); };
+fn swap p ref vec Pair = { let t = p[0].a; p[0].a = p[1].a; p[1].a = t; };
+fn retarget p ref S3 = { var q = p.r; q = ref p.items[0]; p.q = q; };
+type RR = rec inner ref R;
+fn through h RR, x ref Item = { h.inner.r = x; };
+fn viablock h ref R, x ref Item, f (fn ref R -> ref R) = { let q = f h; q.r = x; };
+fn callsvia = { var zs = vec Item; push zs Item { 0, 0 }; var r = R { ref zs[0] }; var r2 = R { ref zs[0] }; var xs = vec Item; push xs Item { 1, 0 }; viablock r xs[0] { p => ref r2; }; };
+fn run f (fn ref H, view byte -> bool) -> u32 = { let m = try memcreate 4096; var h = H { try map m }; let m2 = try memcreate 4096; let k = f h (try map m2); drop m2; load u32 h.v 0; };
+fn blockparams -> u32 = run { h v => h.v = v; true; };
+fn a = { let m0 = try memcreate 4096; var h = H { try map m0 }; let m = try memcreate 4096; h.v = try map m; drop m; let x = load u32 h.v 0; };
+fn b = { var ys = vec Item; push ys Item { 1, 0 }; var r = ref ys[0]; var xs = vec Item; push xs Item { 2, 0 }; r = ref xs[0]; trim xs; r.w = 2; };
+fn c = { let m = try memcreate 4096; let x = take2 (try map m) m; };
+fn d = { var xs = vec Item; push xs Item { 1, 0 }; let k = use2 xs[0] (shrunk xs); };
+fn e = { var xs = vec Item; push xs Item { 1, 0 }; twice xs[0] xs; };
+fn f = { var ys = vec Item; push ys Item { 3, 0 }; var h = R { ref ys[0] }; var xs = vec Item; push xs Item { 1, 0 }; push xs Item { 2, 0 }; each xs { x => h.r = ref xs[1]; true; }; trim xs; h.r.w = 2; };
+fn g = { var xs = vec Item; push xs Item { 1, 0 }; first { trim xs; true; } xs[0]; };
+fn h = { var s = S { None, vec Item }; push s.items Item { 1, 0 }; s.r = Some (ref s.items[0]); trim s.items; };
+fn j c bool = { let m0 = try memcreate 4096; var h1 = H { try map m0 }; var h2 = H { try map m0 }; let m = try memcreate 4096; let r = if c then ref h1 else ref h2; r.v = try map m; };
+fn k = { var xs = vec Item; push xs Item { 1, 0 }; let x = use2 xs[0] 1; trim xs; };
+fn l = { var xs = vec Item; push xs Item { 1, 0 }; let s = usep Pair { ref xs[0] }; trim xs; };
+fn n = { var xs = vec Item; push xs Item { 1, 0 }; if xs.len > 0 then { let p = Pair { ref xs[0] }; let s = usep p; }; trim xs; };
+fn o = { var u = U { 1, S { None, vec Item } }; push u.x.items Item { 1, 0 }; u.x.r = Some (ref u.x.items[0]); trim u.x.items; };
+fn q c bool = { var zs = vec Item; push zs Item { 0, 0 }; var h = R { ref zs[0] }; var xs = vec Item; push xs Item { 1, 0 }; var ys = vec Item; push ys Item { 2, 0 }; h.r = if c then ref xs[0] else ref ys[0]; trim ys; };
+fn t c bool = { var xs = vec Item; push xs Item { 1, 0 }; var ys = vec Item; push ys Item { 2, 0 }; let k = use2 (if c then ref xs[0] else ref ys[0]) (shrunk ys); };
+fn u c bool = { var xs = vec Node; push xs Node { 2, None }; push xs Node { 3, None }; var ys = vec Node; push ys Node { 1, None }; xs[1].next = if c then Some (ref xs[0]) else Some (ref ys[0]); };

@@ -822,7 +822,10 @@ Integer arithmetic is checked in debug builds; wrapping is explicit.
   copy a whole value out through a reference.
 - Assigning to a `var` of reference type retargets it when the right side
   is a reference and writes through it when the right side is a value. A
-  `let` reference is never retargeted.
+  `let` reference is never retargeted. A retarget stays within the
+  reference's root, as a cursor moves over a pool, `cur = ref pool[k]`,
+  and never to another binding (`E021`), so a write through the
+  reference, anywhere in a loop, is a write into that root.
 - A `let` and a parameter are not written through their own name: an
   assignment to one, to a field or an element of it, and `ref` of it are
   refused (`E014 Immutable`), as are passing it to a `ref T` parameter
@@ -841,6 +844,45 @@ Integer arithmetic is checked in debug builds; wrapping is explicit.
   shrink: `trim xs`, which empties `xs` and gives the pages of its stack
   back, and assigning a whole new value to a growable `var`, which resets
   its stack and builds the value there.
+- A shrink through a `ref` is the caller's too. A function that shrinks
+  what a `ref` parameter reaches, by `trim`, by a whole new value written
+  over it or over a growable part of it, by dropping, replacing or taking
+  a Memory capability in it (section 4), or by passing it to a function
+  that does, shrinks its argument at every call, and the call is refused
+  under a live reference into what it shrinks, as the shrink would be in
+  the caller (`E022`). The check is per field of a binding: a function
+  that replaces `c.rings[k]` leaves a view rooted in `c.display` alive,
+  so a program holds the views of one part of its state while it passes
+  the whole by `ref`; a field of a field counts as its field, a part
+  reached through a `var` reference as the whole, and so does a
+  reference read out of a part, which may point into another part. A
+  call through a `fn`-typed parameter, or of a function without a body,
+  shrinks the whole of what each `ref` argument reaches that holds a
+  Memory capability or grows.
+- A reference that went where no binding shows it keeps its root from
+  shrinking (`E022`, `m under a reference into it held elsewhere`): one
+  stored into the storage of another binding, made before the root too,
+  or into its root's own, but as a `link`, until the root's scope ends;
+  one in a field of a construction, while the value is built, which then
+  holds it wherever it goes; an argument, until its call returns, so that
+  a later argument of the call that shrinks the root is refused, and the
+  call's own shrink of what another argument reaches (`xs under argument
+  1`) and a block argument's, which runs once every argument is
+  evaluated. A call holds its arguments no longer, since a function
+  keeps none past its return but in its result: into its caller's
+  storage, what a `ref` parameter reaches, what a reference read out of
+  a value parameter reaches, a block's parameters and what a block's
+  call returns, it stores no reference rooted in a binding (`E021`, `v -> h.v`, `p ->
+  p.v`), but as a `link`, which is how a pool points within itself, and
+  starts no coroutine with one (section 4, "Structured").
+- A reference that may be either of two, `if c then ref x else ref y` or
+  the result of a function that returns either of two parameters,
+  reaches both: a shrink of either is refused while it lives, and once
+  it is stored, passed or built into a value, until the scope ends; it
+  is no `link` (`E023`), nothing is shrunk through it (`E022`, `r
+  reaches more than one root`), no reference is stored through it
+  (`E021`), and a function's result, a record of references into two
+  parameters too, is bounded by every parameter it may be.
 - A record keeps a mapped object with its view. A field `f view T in g`
   of a `rec` is a view rooted in the record's own field `g`, a `cap
   Memory` declared before it, where `map`'s view is otherwise rooted in
@@ -849,9 +891,9 @@ Integer arithmetic is checked in debug builds; wrapping is explicit.
   binding into `g`: the view goes into the record with its handle, and
   every binding rooted in the moved one is dead after, as the moved one
   is (`E027`); a view rooted anywhere else is `E021`. A view of the
-  handle that went anywhere but a binding first, an argument of a call
-  or of `go`, a field of another value, a store, may still be held
-  there, so that move is `E022`. The record's view
+  handle that went anywhere but a binding first, an argument of the
+  call, a field of another value, a store, may still be held there, so
+  that move is `E022`. The record's view
   is its own, so it does not bound where the record goes: the record is
   returned, kept in a table, put back through a `ref`, as any value
   holding a handle is; a view read out of it, `r.f`, is rooted in `r`
@@ -2069,6 +2111,15 @@ fn worker work rchan int, done wchan int = {
   returns like any other; its own tasks drop as it returns, and a
   coroutine it starts is born canceled. A `select` is not interrupted,
   since it has no `None` to return. There are no asynchronous exceptions.
+  A canceled coroutine still runs to its return, and nothing where it
+  was started bounds when that is, so a coroutine borrows nothing: an
+  argument of `go` that holds a reference rooted in a binding, a
+  parameter or a temporary, a place given to a `ref` parameter among
+  them, is `E021` (`m -> the coroutine`), and so is a block, which reads
+  the frame of the function that wrote it (`a block -> the coroutine`).
+  A coroutine is given what it reads as a value, a copy or a handle
+  moved or cloned in, which it maps itself; and a function's result
+  keeps what the function mapped, since nothing it started holds it.
   A task passed on, returned or stored moves, as every handle does, and
   its coroutine is canceled where the new holder's scope ends.
 - **Failure is explicit.** `recv rx` is `opt T`; `send tx v` is `bool`,
@@ -2351,16 +2402,25 @@ is set where Mapped is made`), `E015 Escape`, `E016
 ReturnFrom`, `E017 Recursion` (a cycle of calls, and a constant defined
 through itself: `A -> B -> A`), `E019 Place`, `E020 Flow`; the memory
 model's `E021 RootEscapes` (a reference returned, bound or stored past
-its root, or a `var` reference retargeted to a shorter-lived one, and a
-view given to an `in` field that is not rooted in the binding the
-construction moves into the handle's field: `root -> where`), `E022 Shrunk` (a `trim`, a `drop`, a move of a Memory
+its root, or through a reference that reaches two, a `var` reference
+retargeted to another root, and a view given to an `in` field that is
+not rooted in the binding the construction moves into the handle's
+field, a reference rooted in a binding stored into the caller's
+storage but as a link: `root -> where`; and an
+argument of `go` that holds a reference, or a block: `m -> the
+coroutine`), `E022 Shrunk` (a `trim`, a `drop`, a move of a Memory
 capability or a whole new value written over one, through a `ref` too,
-under a live reference rooted in it: `what under binding`; and a
-capability moved into the field an `in` field names after a view of it
-went into an argument, a coroutine or another value: `m under a view of
-it held elsewhere`),
-`E023 Link` (a link target in another array or pool, a link read from a
-copy, a copy that holds links stored, a construction holding a link kept
+and a call of a function that makes one through a `ref` parameter,
+under a live reference rooted in it: `what under binding`, or held by
+another argument of the call: `xs under argument 1`, or through a
+reference that reaches two roots: `r reaches more than one root`; and
+any of those,
+a capability moved into the field an `in` field names among them, after
+a reference into it went into another value, a store or an argument of
+a call not yet returned, or, one that reaches two roots, any of those
+for the scope: `m under a reference into it held elsewhere`),
+`E023 Link` (a link target in another array or pool, or in either of
+two, a link read from a copy, a copy that holds links stored, a construction holding a link kept
 elsewhere), `E024 NotFlat` (a message or persistent root type holding a
 `ref` or `view`, and a persistent root's holding a handle), `E025
 Schema` (a type with no layout: one that holds itself, a named type

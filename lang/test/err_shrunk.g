@@ -9,6 +9,9 @@
 -- expect: E022 y:4 Shrunk r under bytes
 -- expect: E022 z:2 Shrunk p under bytes
 -- expect: E022 fr:4 Shrunk r.m under bytes
+-- expect: E022 ma:3 Shrunk xs under r
+-- expect: E022 mb:3 Shrunk xs under r
+-- expect: E022 mc:4 Shrunk h under r
 -- A growable value shrunk under a live reference (lang.md 2): trim
 -- invalidates references into the value, as a scope's exit does, so a
 -- reference rooted in it may not be live at the trim; dropping a Memory
@@ -23,7 +26,13 @@
 -- sendraw's gift goes as a clone, the giver's mapping kept; r: nothing is
 -- rooted in a channel's handle, so its move is checked for nothing; and
 -- s and t: a function's result leaves with every reference of the function
--- gone, alone or inside the value the function builds.
+-- gone, alone or inside the value the function builds. A name a match
+-- arm binds to a variant's reference is rooted where the reference is,
+-- whether the scrutinee is a construction (ma) or a call's result (mb);
+-- from a binding it is rooted in the binding, which the arm moves when it
+-- takes a Memory capability too, so that is refused, though r points
+-- into xs (mc): the walk does not know where the binding's references
+-- point once it moved.
 type Item = rec id int, w float;
 fn f = { var xs = vec Item; push xs Item { 1, 0 }; let r = ref xs[0]; trim xs; r.w = 2; };
 fn g = { var xs = vec Item; let r = push xs Item { 1, 0 }; trim xs; };
@@ -43,3 +52,9 @@ fn y = { var m = try memcreate 4096; let r = ref m; let bytes = try map m; r = t
 fn z p ref Both = { let bytes = try map p.m; p = Both { try memcreate 8192, 2 }; store bytes 0 (u32 1); };
 fn fr = { var b = Both { try memcreate 4096, 1 }; let r = ref b; let bytes = try map b.m; r.m = try memcreate 8192; store bytes 0 (u32 1); };
 fn fs = { var b = Both { try memcreate 4096, 1 }; let r = ref b; r.m = try memcreate 8192; };
+type One = enum Has r ref Item | Nil;
+fn has p ref Item -> One = Has { p };
+fn ma = { var xs = vec Item; push xs Item { 1, 0 }; match (Has { ref xs[0] }) { Has r => { trim xs; r.w = 1; }; Nil => {}; }; };
+fn mb = { var xs = vec Item; push xs Item { 1, 0 }; match has xs[0] { Has r => { trim xs; r.w = 1; }; Nil => {}; }; };
+type Two = enum Carry r ref Item, m cap Memory | Zero;
+fn mc = { var xs = vec Item; push xs Item { 1, 0 }; let h = Carry { ref xs[0], try memcreate 4096 }; match h { Carry r m => { drop m; trim xs; r.w = 1; }; Zero => {}; }; };

@@ -19,6 +19,10 @@
 #define MSGS_MAX        256u       /* message types of one program */
 #define CAPS_MAX        16u        /* capability fields of one message type */
 #define TINFO_DEPTH_MAX 64u        /* types nested through definitions */
+/* The parameters of the instances that shrink through one, a slot each
+ * (struct ginfo, shrinks): what each may shrink of what it reaches. The
+ * compositor's instances take 36. */
+#define SHRINK_SLOTS (1u << 14)
 
 /* A fixed-size persistent root is an entry of the instance's table, the
  * tree of the cell's default store (docs/lang.md 3, "Persistent roots";
@@ -73,6 +77,7 @@ enum root_kind {
 
 struct root {
     uint8_t  kind;
+    uint8_t  field; /* R_BIND: 1 + the binding's field it is in, 0 the whole binding */
     uint32_t id;
 };
 
@@ -92,6 +97,9 @@ struct wbind {
     uint8_t     param;    /* WB_PARAM_*: the index in the parameter list */
     uint8_t     dropped;  /* moved (st->moved) by drop rather than by a move */
     uint8_t     mut;      /* a var: an opt part of it gives its handles up (lang.md 4) */
+    uint8_t     rtop;     /* a reference to its root's whole value, not to a part */
+    uint8_t     wide;     /* a reference that may reach another root than root */
+    uint8_t     bparam;   /* a block's parameter: its target is the block's caller's */
     uint32_t    moved_at; /* the statement that moved or dropped it, for the message */
     uint32_t    tok;      /* the name, or 0 when word names it */
     const char* word;
@@ -115,7 +123,9 @@ struct ginfo {
     uint8_t  state;  /* the post-order search: 0 white, 1 gray, 2 black */
     uint8_t  walked; /* items are recorded once per graph node */
     uint8_t  res_static;
+    uint8_t  res_wide; /* a returned reference may reach more than one root (join_into) */
     uint32_t res_mask; /* the ref parameters a returned reference may be rooted in */
+    uint32_t shrinks;  /* 1 + its first slot of st->shrinks, a slot a parameter; 0 for none */
     uint32_t res_def;  /* the global or persistent root one may be rooted in */
     uint32_t base;     /* the first stack of the instance */
     uint32_t need;     /* how many it uses at once */
@@ -142,6 +152,8 @@ struct stacks {
     struct ginfo    ginfo[GNODES_MAX];
     struct item     items[ITEMS_MAX];
     uint32_t        item_count;
+    uint64_t        shrinks[SHRINK_SLOTS]; /* per parameter: bit 0 the whole, 1 + i field i */
+    uint32_t        shrink_count;
     struct msg      msgs[MSGS_MAX];
     uint32_t        msg_count;
     uint8_t         msg_seen[TYPES_MAX]; /* each message type is checked once */
@@ -156,6 +168,8 @@ struct stacks {
     uint32_t     bind_count;
     uint32_t     depth;                 /* the scope depth: 1 for parameters, 2 for the body */
     uint32_t     gnode;                 /* the graph node whose stacks are being assigned */
+    uint32_t     inst;                  /* the instance being walked */
+    uint32_t     inst_params;           /* its parameter count */
     uint64_t     used;                  /* its stacks holding a live value, one bit each */
     uint64_t     temps;                 /* those holding a temporary of the current statement */
     uint32_t     need;                  /* the highest stack it used, plus one */
@@ -164,6 +178,8 @@ struct stacks {
     uint64_t     moved[SCOPE_MAX / 64]; /* the bindings whose handles moved, one bit each */
     uint64_t     lent[SCOPE_MAX / 64];  /* the bindings a reference rooted in went where the walk
                                            loses it, one bit each (lang/roots.c lent_mark) */
+    uint64_t held[SCOPE_MAX / 64];      /* those a reference rooted in is an argument of a call
+                                           being walked, until it returns (lang/roots.c held_get) */
     uint32_t repeat_floor;              /* the scope depth of the innermost loop or block argument,
                                            0 outside both: a binding below it is their outside */
     uint32_t repeat_node;               /* that loop's or block's node, for E027's word */
