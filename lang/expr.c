@@ -47,23 +47,54 @@ void immutable_error(struct checker* ck, const struct place* pl) {
 
 /* A deprecated field is read and never written (lang.md 3, "A type that
  * changed"): an assignment to it or into it, a ref of it, an argument at a
- * ref parameter, a push or a trim of it. E037. */
-int deprecated_write(struct checker* ck, const struct place* pl) {
-    if (pl->dep == 0) {
-        return 0;
+ * ref parameter, a push or a trim of it. E037. An in field and the handle
+ * one names are written by their record's construction alone (lang.md 2,
+ * "Binding and references"), so that the view stays the handle's: the
+ * same writes are E014. */
+void field_write(struct checker* ck, const struct place* pl) {
+    if (pl->dep != 0) {
+        uint32_t rec = ck->defs[pl->dep_rec].tok;
+        uint32_t f = at(ck, pl->dep)->tok;
+        check_error(
+            ck,
+            37,
+            "Deprecated",
+            "%.*s.%.*s is read and never written",
+            tok_len(ck, rec),
+            tok_text(ck, rec),
+            tok_len(ck, f),
+            tok_text(ck, f));
+        return;
     }
-    uint32_t rec = ck->defs[pl->dep_rec].tok;
-    uint32_t f = at(ck, pl->dep)->tok;
-    check_error(
-        ck,
-        37,
-        "Deprecated",
-        "%.*s.%.*s is read and never written",
-        tok_len(ck, rec),
-        tok_text(ck, rec),
-        tok_len(ck, f),
-        tok_text(ck, f));
-    return 1;
+    if (pl->made != 0) {
+        uint32_t rec = ck->defs[pl->made_rec].tok;
+        uint32_t f = at(ck, pl->made)->tok;
+        check_error(
+            ck,
+            14,
+            "Immutable",
+            "%.*s.%.*s is set where %.*s is made",
+            tok_len(ck, rec),
+            tok_text(ck, rec),
+            tok_len(ck, f),
+            tok_text(ck, f),
+            tok_len(ck, rec),
+            tok_text(ck, rec));
+    }
+}
+
+/* Whether field f of a rec's fields is written by its construction alone:
+ * an in field, or the handle one names. */
+static int made_field(const struct checker* ck, uint32_t fields, uint32_t f) {
+    if (at(ck, f)->b != 0) {
+        return 1;
+    }
+    for (uint32_t p = fields; p != 0; p = at(ck, p)->next) {
+        if (at(ck, p)->b != 0 && tok_eq(ck, at(ck, p)->b, at(ck, f)->tok)) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /* ---- literals ---------------------------------------------------------- */
@@ -278,7 +309,8 @@ static uint32_t check_field(struct checker* ck, uint32_t n, struct place* pl) {
         return TY_ERR;
     }
     uint32_t d = ck->types[through].a;
-    uint32_t f = find_field(ck, at(ck, at(ck, ck->defs[d].node)->a)->a, e->tok);
+    uint32_t fields = at(ck, at(ck, ck->defs[d].node)->a)->a;
+    uint32_t f = find_field(ck, fields, e->tok);
     if (f == 0) {
         check_error(
             ck,
@@ -296,6 +328,13 @@ static uint32_t check_field(struct checker* ck, uint32_t n, struct place* pl) {
     if (pl->dep == 0 && (at(ck, f)->flags & NF_DEPRECATED)) {
         pl->dep = f;
         pl->dep_rec = d;
+    }
+    if (via_ref) {
+        pl->made = 0; /* a write through the reference is the referenced record's */
+    }
+    if (pl->made == 0 && made_field(ck, fields, f)) {
+        pl->made = f;
+        pl->made_rec = d;
     }
     uint32_t narrowed = scope_field_type(ck, n); /* check_cond */
     return narrowed != 0 ? narrowed : read_type(ck, field_type(ck, f));
@@ -324,9 +363,16 @@ static uint32_t check_index(struct checker* ck, uint32_t n, struct place* pl) {
     if (!type_fits(ck, i, TY_INT, 0)) {
         type_error(ck, TY_INT, i);
     }
+    /* Decision: an element reached through a reference, a ref or a view,
+     * is written whatever holds the reference (lang.md 2, "References are
+     * read-write"), and is no part of the record that holds it. */
+    int via = through != base || ck->types[base].kind == TY_VIEW;
     *pl = bp;
     pl->is_place = 1;
-    pl->writable = bp.writable || through != base;
+    pl->writable = bp.writable || via;
+    if (via) {
+        pl->made = 0;
+    }
     return read_type(ck, elem);
 }
 
@@ -777,7 +823,7 @@ static uint32_t check_assign(struct checker* ck, uint32_t n) {
         check_expr(ck, e->b, 0, 0, NULL);
         return TY_UNIT;
     }
-    deprecated_write(ck, &pl);
+    field_write(ck, &pl);
     if (at(ck, e->a)->kind == N_NAME && pl.bind != 0
         && type_is_reference(ck, ck->scope[pl.bind].type))
     {
@@ -940,7 +986,7 @@ static uint32_t check_prefix(struct checker* ck, uint32_t n, struct place* pl) {
             if (!vp.writable) {
                 immutable_error(ck, &vp);
             }
-            deprecated_write(ck, &vp);
+            field_write(ck, &vp);
             return type_new(ck, TY_REF, v, 0);
         }
         case T_COPY: {

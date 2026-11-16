@@ -309,6 +309,8 @@ struct place {
     uint8_t  writable; /* a var, a global, or reached through a reference */
     uint32_t dep;      /* a deprecated field on its path, its node, or 0 */
     uint32_t dep_rec;  /* that field's rec */
+    uint32_t made;     /* an in field or the handle one names on its path, or 0 */
+    uint32_t made_rec; /* that field's rec */
 };
 
 #define X_STMT  1u /* the value is unused: a bool or opt here is an error */
@@ -322,8 +324,9 @@ uint32_t join_types(struct checker* ck, uint32_t a, uint32_t b);
 uint32_t read_type(struct checker* ck, uint32_t t);
 void     type_error(struct checker* ck, uint32_t expected, uint32_t got);
 void     immutable_error(struct checker* ck, const struct place* pl);
-/* A write of a place through a deprecated field, said: 1, or 0 for none. */
-int deprecated_write(struct checker* ck, const struct place* pl);
+/* A write of a place through a field that is not written, said: a
+ * deprecated one (E037), or an in field or the handle one names (E014). */
+void field_write(struct checker* ck, const struct place* pl);
 
 /* ---- lang/call.c ------------------------------------------------------ */
 

@@ -43,7 +43,8 @@ enum node_kind {
     N_REC,     /* a = fields (N_PARAM, each with a type) */
     N_ENUM,    /* a = variants */
     N_VARIANT, /* tok = constructor, a = fields (N_PARAM, each with a type) */
-    N_PARAM,   /* tok = name, a = type, or 0 for a generic fn parameter */
+    N_PARAM,   /* tok = name, a = type, or 0 for a generic fn parameter;
+                  b = a field's "in" name, a token, or 0 */
     N_ALIGN,   /* a = N_INT */
     N_SECTION, /* a = N_STR */
     /* Types: prefix words of fixed arity (lang.md 2, "Types"). */

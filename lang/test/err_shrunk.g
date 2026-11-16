@@ -6,6 +6,9 @@
 -- expect: E022 u:3 Shrunk m under bytes
 -- expect: E022 w:3 Shrunk o under bytes
 -- expect: E022 x:3 Shrunk b.m under bytes
+-- expect: E022 y:4 Shrunk r under bytes
+-- expect: E022 z:2 Shrunk p under bytes
+-- expect: E022 fr:4 Shrunk r.m under bytes
 -- A growable value shrunk under a live reference (lang.md 2): trim
 -- invalidates references into the value, as a scope's exit does, so a
 -- reference rooted in it may not be live at the trim; dropping a Memory
@@ -14,7 +17,9 @@
 -- cell; a growable var given a whole new value is reset, so that is a
 -- shrink too, and so is a var holding a Memory capability given a new
 -- one, whole, inside an opt or in a record's field (u, w, x), since the one it held is dropped
--- there. k is fine: the reference's block ended before the trim; q:
+-- there, and a whole new value written through a ref to one, a ref
+-- binding's or a ref parameter's (y, z), or into its field (fr), where
+-- the ref binding itself is no view (fs is fine). k is fine: the reference's block ended before the trim; q:
 -- sendraw's gift goes as a clone, the giver's mapping kept; r: nothing is
 -- rooted in a channel's handle, so its move is checked for nothing; and
 -- s and t: a function's result leaves with every reference of the function
@@ -34,3 +39,7 @@ fn t -> Both = { let m = try memcreate 4096; let bytes = try map m; store bytes 
 fn u = { var m = try memcreate 4096; let bytes = try map m; m = try memcreate 8192; };
 fn w = { var o = memcreate 4096; let bytes = try map (try o); o = memcreate 8192; };
 fn x = { var b = Both { try memcreate 4096, 1 }; let bytes = try map b.m; b.m = try memcreate 8192; };
+fn y = { var m = try memcreate 4096; let r = ref m; let bytes = try map m; r = try memcreate 8192; store bytes 0 (u32 1); };
+fn z p ref Both = { let bytes = try map p.m; p = Both { try memcreate 8192, 2 }; store bytes 0 (u32 1); };
+fn fr = { var b = Both { try memcreate 4096, 1 }; let r = ref b; let bytes = try map b.m; r.m = try memcreate 8192; store bytes 0 (u32 1); };
+fn fs = { var b = Both { try memcreate 4096, 1 }; let r = ref b; r.m = try memcreate 8192; };

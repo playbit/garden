@@ -69,6 +69,9 @@ static uint32_t tinfo_fields(
         uint32_t            ft = field_type(st->ck, p);
         const struct tinfo* fi = tinfo_get(st, ft, depth + 1);
         info->has_ref |= fi->has_ref;
+        if (at(st, p)->b == 0) {
+            info->has_root |= fi->has_root; /* an in field's view is the record's own */
+        }
         info->has_link |= fi->has_link;
         info->has_cap |= fi->has_cap;
         info->has_chan |= fi->has_chan;
@@ -121,6 +124,7 @@ static void tinfo_def(struct stacks* st, struct tinfo* info, uint32_t t, uint32_
             tinfo_error(st, E_STACKS, "Stacks", t, "has two growable parts");
         }
         info->has_ref |= vi.has_ref;
+        info->has_root |= vi.has_root;
         info->has_link |= vi.has_link;
         info->has_cap |= vi.has_cap;
         info->has_chan |= vi.has_chan;
@@ -194,11 +198,13 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
         case TY_REF:
             tinfo_scalar(info, 8);
             info->has_ref = 1;
+            info->has_root = 1;
             break;
         case TY_VIEW:
             tinfo_scalar(info, 8);
             info->size = 16;
             info->has_ref = 1;
+            info->has_root = 1;
             break;
         case TY_LINK:
             tinfo_scalar(info, 4);
@@ -248,6 +254,7 @@ static void tinfo_compute(struct stacks* st, struct tinfo* info, uint32_t t, uin
         case TY_VEC:
             in = tinfo_get(st, ty_->a, depth + 1);
             info->has_ref = in->has_ref;
+            info->has_root = in->has_root;
             info->has_cap = in->has_cap;
             info->has_chan = in->has_chan;
             info->has_handle = in->has_handle;
@@ -315,6 +322,10 @@ int is_varsize(struct stacks* st, uint32_t t) {
 
 int has_ref(struct stacks* st, uint32_t t) {
     return tinfo_get(st, t, 0)->has_ref;
+}
+
+int has_root(struct stacks* st, uint32_t t) {
+    return tinfo_get(st, t, 0)->has_root;
 }
 
 int has_link(struct stacks* st, uint32_t t) {

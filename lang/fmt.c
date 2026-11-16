@@ -234,6 +234,10 @@ static void fmt_params(struct fmt* f, uint32_t n) {
             put_s(f, " ");
             fmt_type(f, at(f, n)->a);
         }
+        if (at(f, n)->b != 0) {
+            put_s(f, " in ");
+            put_tok(f, at(f, n)->b);
+        }
         if (at(f, n)->flags & NF_DEPRECATED) {
             put_s(f, " deprecated");
         }
@@ -661,6 +665,10 @@ static void fmt_fields(struct fmt* f, uint32_t fields, int broken) {
         put_tok(f, at(f, p)->tok);
         put_s(f, " ");
         fmt_type(f, at(f, p)->a);
+        if (at(f, p)->b != 0) {
+            put_s(f, " in ");
+            put_tok(f, at(f, p)->b);
+        }
         if (at(f, p)->flags & NF_DEPRECATED) {
             put_s(f, " deprecated");
         }

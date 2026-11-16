@@ -282,9 +282,9 @@ fn sync g ref wgpu.Gpu, c ref Caps = {
       images[p] = Image { };
     };
     if sent && !images[p].made then {
-      if let h = c.res[p] then {
-        if let v = map h then images[p] = picture g resources[i].r.w resources[i].r.h v[0..int resources[i].r.size];
-        c.res[p] = Some h;
+      if let o = c.res[p] then {
+        images[p] = picture g resources[i].r.w resources[i].r.h o.bytes[0..int resources[i].r.size];
+        c.res[p] = Some o;
       };
       if !images[p].made then fail "a resource with no object to make its texture of";
       images[p].serial = resources[i].serial;

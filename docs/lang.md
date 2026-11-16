@@ -841,6 +841,50 @@ Integer arithmetic is checked in debug builds; wrapping is explicit.
   shrink: `trim xs`, which empties `xs` and gives the pages of its stack
   back, and assigning a whole new value to a growable `var`, which resets
   its stack and builds the value there.
+- A record keeps a mapped object with its view. A field `f view T in g`
+  of a `rec` is a view rooted in the record's own field `g`, a `cap
+  Memory` declared before it, where `map`'s view is otherwise rooted in
+  the binding of its handle and dies with the handle's move (section 4).
+  A construction gives `f` a view rooted in a binding and moves that
+  binding into `g`: the view goes into the record with its handle, and
+  every binding rooted in the moved one is dead after, as the moved one
+  is (`E027`); a view rooted anywhere else is `E021`. A view of the
+  handle that went anywhere but a binding first, an argument of a call
+  or of `go`, a field of another value, a store, may still be held
+  there, so that move is `E022`. The record's view
+  is its own, so it does not bound where the record goes: the record is
+  returned, kept in a table, put back through a `ref`, as any value
+  holding a handle is; a view read out of it, `r.f`, is rooted in `r`
+  and dies with `r`'s move or drop, and with a whole new value written
+  over `r`, through a `ref` too (`E022`). Neither field is written
+  after the construction, by an assignment, a `ref` or a `ref` argument
+  (`E014`), so the handle leaves the record only with the record, and
+  dropping the record drops the handle, where `sv` unmaps it. The
+  record holds a view, so it is no message and no persistent value
+  (`E024`). Each `map` asks `sv` (section 2, "The ABI, generated"): a
+  program that uses an object again keeps its view, this way or in a
+  local beside the handle.
+
+```
+-- A Memory object kept mapped: its handle and its view, which go
+-- together wherever the record goes.
+type Mapped = rec mem cap Memory, bytes view byte in mem;
+
+fn keep m cap Memory -> opt Mapped = if let v = map m then Some Mapped { mem = m, bytes = v } else None;
+
+fn main = {
+  var kept = fix 2 opt Mapped;
+  kept[0] = keep (try memcreate 4096);
+  for i in 0..3 {
+    if let k = kept[0] then { k.bytes[i] = byte (i + 1); kept[0] = Some k; };
+  };
+  if let k = kept[0] then print "kept: " k.bytes[0] " " k.bytes[1] " " k.bytes[2] "\n";
+};
+```
+
+`keep` maps once and returns the handle with its view; `main` keeps
+the record in a table, takes it out at each use and puts it back, and
+maps nothing again.
 - A `link T` field reads as `ref T`, resolved from the field's own
   address. Assigning a `ref T` to it stores the offset; the target must
   lie in the same array or pool, which is checked. A target that begins
@@ -901,7 +945,7 @@ function per op, with the ring behind it:
 | `EXIT` | `fn exit code int;` |
 | `CLOCK` | `fn clock -> int;` |
 | `MEM_CREATE` | `fn memcreate size int -> opt cap Memory;` `None` when `sv` refuses: no room in its pool or its table, or a size that is not a positive number of whole pages. How much room there is depends on what other cells hold, so the refusal is the program's to meet; `try memcreate n` ends the cell with `memcreate failed` |
-| `MEM_MAP` | `fn map m cap Memory -> opt view byte;` `None` when `sv` refuses the mapping: the cell's window region has no room for the object, whose size was its maker's choice and may be another cell's, or the cell holds as many mappings as it may at once; `try map m` ends the cell with `map failed`. A handle mapped before is the same view again, from the program's own table and without asking `sv`, which would answer with the same address (lang/cstack.c `need_map`). The view is rooted at the handle: the view dies with the handle's drop and with its move (`E022`), since the next holder may drop it and `sv` unmaps it where it leaves the cell; a function that returns the handle may have mapped it, since its references are gone at the return |
+| `MEM_MAP` | `fn map m cap Memory -> opt view byte;` `None` when `sv` refuses the mapping: the cell's window region has no room for the object, whose size was its maker's choice and may be another cell's, or the cell holds as many mappings as it may at once; `try map m` ends the cell with `map failed`. Each map asks `sv`, and the runtime installs the object's pages again, so a program that uses an object again keeps the view it got: in a local beside the handle, or with the handle in a record (section 2, "Binding and references", `in`). The view is rooted at the handle: the view dies with the handle's drop and with its move (`E022`), since the next holder may drop it and `sv` unmaps it where it leaves the cell; a function that returns the handle may have mapped it, since its references are gone at the return, and a construction that moves the handle into the field an `in` field names takes the view along |
 | `CHANNEL_CREATE` | behind `channel T` and `channel T n` once a handle of the channel leaves the cell (section 4): the depth `n`, at most `SYS_CHANNEL_DEPTH`, SEND on one endpoint and RECV on the other; until then a channel is the cell's own and no op is involved |
 | `MSG_SEND` | behind `send` on a channel that crosses cells: the value's bytes as the payload, an `arr`'s elements alone, and its handles as the message's capabilities, placed by the type's descriptor (section 3); true at once, or the sender parks until `TAKEN`; false when no receiver is left, when every slot of the queue is used, or when `sv` will not carry the value's handles on that channel (section 4). The raw form is `fn sendraw ch cap Channel, msg view byte, gift opt cap Memory -> bool;`, the bytes with a READ clone of the gift as the message's one handle (`CAP_CLONE`, docs/mailbox.md 5), the giver's handle and mapping kept; false when the peer's queue is full or its direction is closed |
 | `MSG_RECV` | the scheduler's: one credit per coroutine parked in `recv` on a channel that crosses, pushed, so that the `WAIT` carries it (docs/mailbox.md 4) |
@@ -1714,7 +1758,10 @@ flowchart TB
   long, returned only when rooted in a `ref` or `view` parameter, static
   data or a definition, and a `var` reference keeps the root it was
   bound with. A value that holds references is a root of its own; a
-  reference read out of a container is rooted in the container. A value
+  reference read out of a container is rooted in the container. A
+  record's `in` field does not count among them: its view is rooted in
+  the record's own handle (section 2, "Binding and references"), so it
+  bounds nothing. A value
   that holds links is read and written in place: a copy of it, by `let`,
   `for`, an arm or a parameter, is pinned, so its links are not read and
   it is not stored, pushed, sent or returned. A persistent root's type
@@ -1982,7 +2029,9 @@ fn worker work rchan int, done wchan int = {
   by name; a binding that holds a Memory capability and moves takes the
   references rooted in it along, as its drop does (`E022`), so the view
   of a mapped Memory capability does not outlive the move, a function's
-  result and `sendraw`'s gift excepted, where the mapping stays good. The emitted C keeps a flag
+  result and `sendraw`'s gift excepted, where the mapping stays good, and
+  a construction that moves it into the field a record's `in` field
+  names, where its view goes into the record with it (section 2). The emitted C keeps a flag
   per binding that a move sets, so a scope's exit drops what is still
   held with explicit decrements: there are no destructors, and a value
   holding handles drops through a function generated for its type.
@@ -2255,8 +2304,10 @@ or `more than 4294967295 bytes` for an `App` past the layout's 32 bits;
 `E008 Type` (among them a named type of a rec, an enum or another named
 type: `a named type is no second name for the rec Point`; a `prog` of
 what is no function of the tree, or of a program whose boot channel has
-two types; and a field of a constant of a record that is no scalar,
-`bound n byte` or `prog T`), `E009 Arity` (an argument or field count, a
+two types; a field of a constant of a record that is no scalar,
+`bound n byte` or `prog T`; and an `in` after what is no view, on a
+variant's field, or naming no `cap Memory` field before it: `bytes in
+mem names no cap Memory field before it`), `E009 Arity` (an argument or field count, a
 named construction that leaves out a field whose type has no zero value:
 `Node needs field r: ref int has no zero value`, and a `prog` of a
 function with parameters), `E010 Literal` (a literal that fits no
@@ -2268,13 +2319,20 @@ in a constant of a record: `field name holds at most 8 bytes, got 12`),
 `E011 Generic` (among them a `prog` of a template, or of a program whose
 boot type names a type variable), `E012
 NonExhaustive`, `E013 Discarded` (among them values after a comma where
-nothing takes two, `commit a, b`), `E014 Immutable`, `E015 Escape`, `E016
+nothing takes two, `commit a, b`), `E014 Immutable` (among them a
+write of a record's `in` field or of the handle one names: `Mapped.bytes
+is set where Mapped is made`), `E015 Escape`, `E016
 ReturnFrom`, `E017 Recursion` (a cycle of calls, and a constant defined
 through itself: `A -> B -> A`), `E019 Place`, `E020 Flow`; the memory
 model's `E021 RootEscapes` (a reference returned, bound or stored past
-its root, or a `var` reference retargeted to a shorter-lived one: `root
--> where`), `E022 Shrunk` (a `trim`, a `drop` or a move of a Memory
-capability under a live reference rooted in it: `what under binding`),
+its root, or a `var` reference retargeted to a shorter-lived one, and a
+view given to an `in` field that is not rooted in the binding the
+construction moves into the handle's field: `root -> where`), `E022 Shrunk` (a `trim`, a `drop`, a move of a Memory
+capability or a whole new value written over one, through a `ref` too,
+under a live reference rooted in it: `what under binding`; and a
+capability moved into the field an `in` field names after a view of it
+went into an argument, a coroutine or another value: `m under a view of
+it held elsewhere`),
 `E023 Link` (a link target in another array or pool, a link read from a
 copy, a copy that holds links stored, a construction holding a link kept
 elsewhere), `E024 NotFlat` (a message or persistent root type holding a
@@ -2290,7 +2348,8 @@ than 64 stacks, a value with two growable parts, a growable or sized
 element, a value converted to a variable-size `opt` or `packed` outside
 a binding, a variable-size argument of `spawn`), `E027 Moved` (a handle
 used after it moved or was dropped: `jobs moved at actors:3`, `jobs
-dropped at actors:5`, the place being where it happened; and the moves
+dropped at actors:5`, the place being where it happened, and a view
+whose handle a construction moved into a record with it; and the moves
 section 4 refuses: `r.reply is part of r`, `m.tx is part of m, which is
 no var`, `q is a global`, `copy r
 holds a handle`, `for over hs copies a handle`, `tx moved in a loop`);

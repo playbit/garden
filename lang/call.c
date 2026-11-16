@@ -143,7 +143,7 @@ static void check_arg(struct checker* ck, uint32_t arg, uint32_t pat, uint32_t* 
         immutable_error(ck, &pl);
     }
     if (ck->types[ps].kind == TY_REF && ck->types[t].kind != TY_REF && t != TY_ERR) {
-        deprecated_write(ck, &pl);
+        field_write(ck, &pl);
     }
 }
 
@@ -878,7 +878,7 @@ static uint32_t call_builtin(
             if (through == xs && !pl.writable) {
                 immutable_error(ck, &pl);
             }
-            deprecated_write(ck, &pl);
+            field_write(ck, &pl);
             if (bi->special == SB_TRIM) {
                 return TY_UNIT;
             }

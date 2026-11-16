@@ -47,6 +47,7 @@ struct tinfo {
     uint8_t  state;      /* 0 new, 1 being computed, 2 done */
     uint8_t  shape;      /* enum shape */
     uint8_t  has_ref;    /* a ref or view at any depth: not flat */
+    uint8_t  has_root;   /* has_ref, an in field's view aside: rooted outside the value */
     uint8_t  has_link;   /* a link not under a vec or arr: only valid in place */
     uint8_t  has_cap;    /* a cap, wchan or rchan at any depth: what sv moves in a message */
     uint8_t  has_chan;   /* a wchan or rchan at any depth: the channel runtime is needed */
@@ -161,7 +162,9 @@ struct stacks {
     uint32_t     blocks_in_stmt;        /* blocks met in the current statement, for their names */
     uint32_t     fn_result;             /* the result type of the instance being walked */
     uint64_t     moved[SCOPE_MAX / 64]; /* the bindings whose handles moved, one bit each */
-    uint32_t     loop_floor;            /* the scope depth of the innermost loop, 0 outside loops: a
+    uint64_t     lent[SCOPE_MAX / 64];  /* the bindings a reference rooted in went where the walk
+                                           loses it, one bit each (lang/roots.c lent_mark) */
+    uint32_t loop_floor;                /* the scope depth of the innermost loop, 0 outside loops: a
                                            binding below it is the loop's outside */
     uint8_t take[AST_NODES_MAX / 8];    /* the fields and elements a move takes, leaving None,
                                            one bit a node (lang/roots.c move_check) */
@@ -187,6 +190,7 @@ struct stacks {
 struct tinfo* tinfo_get(struct stacks* st, uint32_t t, uint32_t depth);
 int           is_varsize(struct stacks* st, uint32_t t);
 int           has_ref(struct stacks* st, uint32_t t);
+int           has_root(struct stacks* st, uint32_t t);
 int           has_link(struct stacks* st, uint32_t t);
 int           has_handle(struct stacks* st, uint32_t t);
 int           is_taken(const struct stacks* st, uint32_t n); /* a part a move takes */

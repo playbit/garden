@@ -117,10 +117,66 @@ uint32_t field_type(struct checker* ck, uint32_t param) {
     return ck->ntype[tn];
 }
 
+/* A field's "in g": f is a view of a rec, rooted in the field g, a cap
+ * Memory before it (lang.md 2, "Binding and references"). Decision: g is
+ * no opt, so that it leaves the record only with the record, and comes
+ * before f, as a name is defined before it is used. */
+static void check_in(struct checker* ck, uint32_t fields, uint32_t p, int rec) {
+    const struct node* f = &ck->u->nodes[p];
+    uint32_t           g = 0;
+    if (!rec) {
+        check_error(
+            ck,
+            8,
+            "Type",
+            "%.*s in %.*s: in is for a rec's field, not a variant's",
+            tok_len(ck, f->tok),
+            tok_text(ck, f->tok),
+            tok_len(ck, f->b),
+            tok_text(ck, f->b));
+        return;
+    }
+    uint32_t ft = field_type(ck, p);
+    if (ft != TY_ERR && ck->types[ft].kind != TY_VIEW) {
+        char buf[TYPE_STR_MAX];
+        check_error(
+            ck,
+            8,
+            "Type",
+            "%.*s in %.*s: in follows a view, got %s",
+            tok_len(ck, f->tok),
+            tok_text(ck, f->tok),
+            tok_len(ck, f->b),
+            tok_text(ck, f->b),
+            type_str(ck, ft, buf));
+        return;
+    }
+    for (uint32_t q = fields; q != p; q = ck->u->nodes[q].next) {
+        if (tok_eq(ck, ck->u->nodes[q].tok, f->b)) {
+            g = q;
+        }
+    }
+    uint32_t gt = g != 0 ? field_type(ck, g) : TY_ERR;
+    if (g == 0 || gt == TY_ERR || ck->types[gt].kind != TY_CAP || ck->types[gt].a != CAP_MEMORY) {
+        check_error(
+            ck,
+            8,
+            "Type",
+            "%.*s in %.*s names no cap Memory field before it",
+            tok_len(ck, f->tok),
+            tok_text(ck, f->tok),
+            tok_len(ck, f->b),
+            tok_text(ck, f->b));
+    }
+}
+
 /* The fields of a rec or a variant: each type resolved, each name once. */
-static void check_fields(struct checker* ck, uint32_t fields) {
+static void check_fields(struct checker* ck, uint32_t fields, int rec) {
     for (uint32_t p = fields; p != 0; p = ck->u->nodes[p].next) {
         field_type(ck, p);
+        if (ck->u->nodes[p].b != 0) {
+            check_in(ck, fields, p, rec);
+        }
         for (uint32_t q = fields; q != p; q = ck->u->nodes[q].next) {
             if (tok_eq(ck, ck->u->nodes[q].tok, ck->u->nodes[p].tok)) {
                 uint32_t tok = ck->u->nodes[p].tok;
@@ -169,7 +225,7 @@ static void check_type_def(struct checker* ck, uint32_t d) {
         return;
     }
     if (body->kind == N_REC) {
-        check_fields(ck, body->a);
+        check_fields(ck, body->a, 1);
         return;
     }
     uint32_t count = 0;
@@ -178,7 +234,7 @@ static void check_type_def(struct checker* ck, uint32_t d) {
             check_error(ck, 4, "Limit", "more than %u variants", VARIANTS_MAX);
             return;
         }
-        check_fields(ck, ck->u->nodes[v].a);
+        check_fields(ck, ck->u->nodes[v].a, 0);
     }
 }
 

@@ -1184,9 +1184,8 @@ anywhere: no packages, no init system, no shell inside the image.
   bounds check; the numbers of
   docs/measurements/lang-a5-growable-values.md), `tests.mapbench` (a
   `map` timed, the first of a handle and 10,000 again, for objects of
-  4 KiB to 4 MiB, and a dropped handle's slot given to a new object
-  whose map is its own; the numbers of
-  docs/measurements/lang-map-cache.md) and `tests.linkbench`
+  4 KiB to 4 MiB, each a call to `sv`; the numbers of
+  docs/measurements/lang-map-syscall.md) and `tests.linkbench`
   (the check of a value's links timed against twins of the same bytes
   with numbers where the links are: three persistent roots of 65,000
   items committed in turn, 16,000 items decoded, 240 sent and received

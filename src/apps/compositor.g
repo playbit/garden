@@ -19,7 +19,7 @@
 -- Its handles are main's, in a Caps: the Display, the Input, the tree
 -- object, what its events come on, and the tables of the clients'
 -- Channels, rings and resource objects, found by index (docs/lang.md 4,
--- a take). Each
+-- a take); each object mapped once, kept with its view (Mapped). Each
 -- client's messages come through a coroutine of its own that forwards
 -- them into one channel; main lets those run and takes what has come
 -- until a turn brings nothing, so that every event that is there is
@@ -530,16 +530,24 @@ type Caps = rec
   txs fix 7 opt wchan arr byte,
   fw fix 7 opt task int,
   stops fix 7 opt wchan bool,
-  rings fix 7 opt cap Memory,
-  res fix 1344 opt cap Memory,
+  rings fix 7 opt Mapped,
+  res fix 1344 opt Mapped,
   input opt cap Input,
-  tree opt cap Memory,
+  tree opt Mapped,
   display cap Display,
   boot rchan Boot,
   shown rchan Shown,
   records rchan Record,
   fwd rchan Fwd,
   fwdtx wchan Fwd;
+
+-- A Memory object kept mapped: its handle and its view, which go
+-- together (docs/lang.md 2, "Binding and references"). A map asks sv
+-- and installs the object's pages, so what the compositor reads again
+-- it maps once and keeps so: a client's ring, read at every present; the
+-- tree object, written at every frame; a resource's object, hashed when
+-- it comes and made a texture after.
+type Mapped = rec mem cap Memory, bytes view byte in mem;
 
 -- A node of a client's tree: the record as the client put it, its place
 -- among its siblings, the resource it draws from, and where a motion has
@@ -733,13 +741,15 @@ fn bootmsg c ref Caps, m ref Boot = {
   };
   if m.kind == BOOT_TREE then {
     if let t = m.memory then {
-      var ok = false;
-      if let v = map t then ok = v.len >= TREE_SIZE;
-      if !ok then fail "the tree object";
-      c.tree = Some t;
-      treeheld = true;
-    } else fail "the tree object";
-    return;
+      if let v = map t then {
+        if v.len >= TREE_SIZE then {
+          c.tree = Some Mapped { mem = t, bytes = v };
+          treeheld = true;
+          return;
+        };
+      };
+    };
+    fail "the tree object";
   };
   if m.kind == BOOT_CLIENT then {
     var k = -1;
@@ -888,12 +898,15 @@ fn clientmsg c ref Caps, w ref Fwd = {
   if kind == MSG_RING then {
     if clients[k].hasring then { refuse c k REFUSED_RING 0 0; return; };
     if let h = w.m.object then {
-      var ok = false;
-      if let v = map h then ok = v.len >= RING_SIZE;
-      if !ok then { refuse c k REFUSED_RING 0 0; return; };
-      c.rings[k] = Some h;
-      clients[k].hasring = true;
-    } else refuse c k REFUSED_RING 0 0;
+      if let v = map h then {
+        if v.len >= RING_SIZE then {
+          c.rings[k] = Some Mapped { mem = h, bytes = v };
+          clients[k].hasring = true;
+          return;
+        };
+      };
+    };
+    refuse c k REFUSED_RING 0 0;
     return;
   };
   if kind == MSG_PRESENT then {
@@ -916,7 +929,7 @@ fn clientmsg c ref Caps, w ref Fwd = {
 
 -- The client's ring read to its head.
 fn drain c ref Caps, k int = {
-  if let h = c.rings[k] then { if let v = map h then drainring c k v; c.rings[k] = Some h; };
+  if let o = c.rings[k] then { drainring c k o.bytes; c.rings[k] = Some o; };
 };
 
 fn drainring c ref Caps, k int, v view byte = {
@@ -1158,63 +1171,63 @@ fn resourcecheck r Resource -> u32 = {
   REASON_KIND;
 };
 
--- A RESOURCE message: the object mapped, its bytes hashed and the hash
--- checked against the name before any node may use it, then one resource
--- however many clients send it, each sender's object held, for as long as
--- one of them is there (gone). A client's resources hold RESOURCE_SIZE_MAX
--- bytes in all, at most (cell/scene.h): one more is refused as no room.
+-- A RESOURCE message: the object mapped, and refused unless it holds the
+-- bytes its header describes (hold).
 fn resource c ref Caps, k int, w ref Fwd = {
   let r = w.m.resource;
   if let h = w.m.object then {
     let reason = resourcecheck r;
     if reason != 0 then { refuse c k REFUSED_RESOURCE 0 reason; return; };
-    var ok = false;
-    var hash = fix 32 byte;
-    var took = 0;
     if let v = map h then {
-      if u64 v.len >= r.size then {
-        ok = true;
-        let t0 = ticks ();
-        hash = sha256 v[0..int r.size];
-        took = us (ticks () - t0);
-      };
+      if u64 v.len >= r.size then { hold c k r Mapped { mem = h, bytes = v }; return; };
     };
-    if !ok then { refuse c k REFUSED_RESOURCE 0 REASON_KIND; return; };
-    print "compositor: cell " clients[k].cell " resource " (hex16 r.hash);
-    if !same hash r.hash then {
-      print ": the bytes do not hash to the name, refused\n";
-      refuse c k REFUSED_RESOURCE 0 REASON_HASH;
-      return;
-    };
-    let held = resourceof hash;
-    if held >= 0 && resources[held].sent[k] then { print ": already held\n"; return; };
-    if resourcecaps == RESOURCES || clients[k].held + r.size > RESOURCE_SIZE_MAX then {
-      print ": no room, refused\n";
-      refuse c k REFUSED_RESOURCE 0 REASON_FULL;
-      return;
-    };
-    if held >= 0 then {
-      print ": already held\n";
-      c.res[held * CLIENTS + k] = Some h;
-      resources[held].sent[k] = true;
-      resourcecaps = resourcecaps + 1;
-      clients[k].held = clients[k].held + r.size;
-    } else {
-      var i = 0;
-      while i < resourcecount && resources[i].used { i = i + 1; };
-      if i == RESOURCES then fail "more resources than capabilities to them";
-      if i == resourcecount then resourcecount = resourcecount + 1;
-      resourceserial = resourceserial + 1;
-      resources[i] = Res { used = true, r = r, serial = resourceserial };
-      resources[i].sent[k] = true;
-      c.res[i * CLIENTS + k] = Some h;
-      resourcecaps = resourcecaps + 1;
-      resourcesheld = resourcesheld + 1;
-      clients[k].held = clients[k].held + r.size;
-      if r.kind == RESOURCE_IMAGE then print ": an image " else print ": a font ";
-      print r.w "x" r.h ", hashed in " took " us\n";
-    };
-  } else refuse c k REFUSED_RESOURCE 0 REASON_KIND;
+  };
+  refuse c k REFUSED_RESOURCE 0 REASON_KIND;
+};
+
+-- A resource's object o, mapped: its bytes hashed and the hash checked
+-- against the name before any node may use it, then one resource however
+-- many clients send it, each sender's object held, for as long as one of
+-- them is there (gone). A client's resources hold RESOURCE_SIZE_MAX bytes
+-- in all, at most (cell/scene.h): one more is refused as no room.
+fn hold c ref Caps, k int, r Resource, o Mapped = {
+  let t0 = ticks ();
+  let hash = sha256 o.bytes[0..int r.size];
+  let took = us (ticks () - t0);
+  print "compositor: cell " clients[k].cell " resource " (hex16 r.hash);
+  if !same hash r.hash then {
+    print ": the bytes do not hash to the name, refused\n";
+    refuse c k REFUSED_RESOURCE 0 REASON_HASH;
+    return;
+  };
+  let held = resourceof hash;
+  if held >= 0 && resources[held].sent[k] then { print ": already held\n"; return; };
+  if resourcecaps == RESOURCES || clients[k].held + r.size > RESOURCE_SIZE_MAX then {
+    print ": no room, refused\n";
+    refuse c k REFUSED_RESOURCE 0 REASON_FULL;
+    return;
+  };
+  if held >= 0 then {
+    print ": already held\n";
+    c.res[held * CLIENTS + k] = Some o;
+    resources[held].sent[k] = true;
+    resourcecaps = resourcecaps + 1;
+    clients[k].held = clients[k].held + r.size;
+  } else {
+    var i = 0;
+    while i < resourcecount && resources[i].used { i = i + 1; };
+    if i == RESOURCES then fail "more resources than capabilities to them";
+    if i == resourcecount then resourcecount = resourcecount + 1;
+    resourceserial = resourceserial + 1;
+    resources[i] = Res { used = true, r = r, serial = resourceserial };
+    resources[i].sent[k] = true;
+    c.res[i * CLIENTS + k] = Some o;
+    resourcecaps = resourcecaps + 1;
+    resourcesheld = resourcesheld + 1;
+    clients[k].held = clients[k].held + r.size;
+    if r.kind == RESOURCE_IMAGE then print ": an image " else print ": a font ";
+    print r.w "x" r.h ", hashed in " took " us\n";
+  };
 };
 
 -- The first 8 bytes of a hash in hexadecimal.
@@ -1521,7 +1534,7 @@ fn composite c ref Caps, t0 int, t1 int = {
     let now = u64 (clock ());
     add inputpresentus (if now > inputdirtyns then int ((now - inputdirtyns) / 1000) else 0);
   };
-  if let t = c.tree then { if let v = map t then treewrite v (u64 composited); c.tree = Some t; };
+  if let t = c.tree then { treewrite t.bytes (u64 composited); c.tree = Some t; };
   inflight = true;
   frameinputns = inputdirtyns;
   inputdirtyns = 0;
@@ -1546,12 +1559,10 @@ fn composite c ref Caps, t0 int, t1 int = {
 -- cell.
 fn takepicture c ref Caps, g ref wgpu.Gpu = {
   if let t = c.tree then {
-    if let v = map t then {
-      store v PICTURE (u64 0);
-      gpu.capture g v[PICTURE_ROWS..PICTURE_ROWS + int gpu.scene.pitch * int mode.h];
-      store v PICTURE Picture { w = mode.w, h = mode.h, pitch = gpu.scene.pitch };
-      store v PICTURE (u64 composited);
-    };
+    store t.bytes PICTURE (u64 0);
+    gpu.capture g t.bytes[PICTURE_ROWS..PICTURE_ROWS + int gpu.scene.pitch * int mode.h];
+    store t.bytes PICTURE Picture { w = mode.w, h = mode.h, pitch = gpu.scene.pitch };
+    store t.bytes PICTURE (u64 composited);
     c.tree = Some t;
   };
 };
@@ -1570,7 +1581,7 @@ fn fits -> bool = int (gpu.pitchof mode.w) * int mode.h <= PICTURE_MAX;
 
 -- No picture: the inspector's shot is the Display's again.
 fn nopicture c ref Caps = {
-  if let t = c.tree then { if let v = map t then store v PICTURE Picture { }; c.tree = Some t; };
+  if let t = c.tree then { store t.bytes PICTURE Picture { }; c.tree = Some t; };
 };
 
 -- ---- The tree for the inspector (docs/m6.md 6) ----
