@@ -208,18 +208,23 @@ static const char* def_name(const struct stacks* st, char* buf) {
 /* Binding b's handles move out of it, or it is dropped: it is dead from
  * here to the end of its scope, and a use of it is E027. Decision: a
  * binding of the loop's outside moved inside the loop's body is refused,
- * since the next iteration would find it dead; the body binds its own. */
+ * since the next iteration would find it dead; the body binds its own.
+ * Decision: so is one of a block argument's outside moved inside the
+ * block, whose callee may call it any number of times (walk_block_arg).
+ * Decision: a move by return, which leaves the body for good, is refused
+ * there too: the walk does not tell it from a move that stays. */
 static void consume(struct stacks* st, uint32_t b, int dropped) {
     struct wbind* wb = &st->binds[b];
     char          name[TYPE_STR_MAX];
-    if (st->loop_floor != 0 && wb->depth < st->loop_floor) {
+    if (st->repeat_floor != 0 && wb->depth < st->repeat_floor) {
         check_error(
             st->ck,
             E_MOVED,
             "Moved",
-            "%s %s in a loop",
+            "%s %s in %s",
             bind_name(st, b, name),
-            dropped ? "dropped" : "moved");
+            dropped ? "dropped" : "moved",
+            at(st, st->repeat_node)->kind == N_BLOCK ? "a block" : "a loop");
     }
     moved_set(st, b, 1);
     wb->moved_at = st->ck->stmt;
@@ -782,7 +787,10 @@ static void copied_check(struct stacks* st, const struct xr* v, const char* wher
 /* A block filling a fn-typed parameter, walked where it is written: its
  * parameters are bindings one scope in, its locals go on the block's own
  * stacks (its graph node's base is above the callee's), and its result may
- * be rooted in what encloses it but not in its own bindings. */
+ * be rooted in what encloses it but not in its own bindings. It is walked
+ * once, and its callee may call it any number of times: like a loop's
+ * body, it may not move a binding of its outside, by a statement or as its
+ * result (consume). */
 static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struct xr* out) {
     const struct node* b = at(st, block);
     uint32_t           g = block_gnode(st->ck, block);
@@ -791,6 +799,8 @@ static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struc
     uint64_t           saved_used = st->used;
     uint64_t           saved_temps = st->temps;
     uint32_t           saved_need = st->need;
+    uint32_t           saved_floor = st->repeat_floor;
+    uint32_t           saved_node = st->repeat_node;
     if (gi->bdef == 0) {
         gi->bdef = st->ck->def;
         gi->bstmt = st->ck->stmt;
@@ -802,6 +812,8 @@ static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struc
     st->need = gi->need;
     uint32_t mark = wscope_push(st);
     uint32_t floor = st->depth;
+    st->repeat_floor = floor;
+    st->repeat_node = block;
     uint32_t l = ty(st, fn)->a;
     if (b->a == 0 && l != 0) {
         bind_new(st, WB_LOCAL, 0, "it", block, ty(st, l)->a, NULL);
@@ -816,6 +828,8 @@ static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struc
         return_check(st, out, floor, "the block's result");
     }
     wscope_pop(st, mark);
+    st->repeat_floor = saved_floor;
+    st->repeat_node = saved_node;
     gi->need = st->need;
     gi->walked = 1;
     st->need = saved_need;
@@ -1436,9 +1450,11 @@ static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* 
 static void walk_loop(struct stacks* st, uint32_t n, struct xr* out) {
     const struct node* e = at(st, n);
     uint32_t           mark = wscope_push(st);
-    uint32_t           saved_floor = st->loop_floor;
+    uint32_t           saved_floor = st->repeat_floor;
+    uint32_t           saved_node = st->repeat_node;
     struct xr          v;
-    st->loop_floor = st->depth;
+    st->repeat_floor = st->depth;
+    st->repeat_node = n;
     if (e->kind == N_WHILE) {
         xwalk(st, e->a, P_VALUE, &v);
     } else if (e->kind == N_FOR) {
@@ -1464,7 +1480,8 @@ static void walk_loop(struct stacks* st, uint32_t n, struct xr* out) {
     }
     walk_branch(st, e->kind == N_LOOP ? e->a : e->b, P_VALUE, &v);
     wscope_pop(st, mark);
-    st->loop_floor = saved_floor;
+    st->repeat_floor = saved_floor;
+    st->repeat_node = saved_node;
     xr_none(out, ntype(st, n));
 }
 
@@ -1732,7 +1749,8 @@ void walk_instance(struct stacks* st, uint32_t g) {
     st->temps = 0;
     st->need = 0;
     st->blocks_in_stmt = 0;
-    st->loop_floor = 0;
+    st->repeat_floor = 0;
+    st->repeat_node = 0;
     memset(st->moved, 0, sizeof st->moved);
     memset(st->lent, 0, sizeof st->lent);
     uint32_t l = ty(st, sig)->a;

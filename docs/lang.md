@@ -2036,7 +2036,9 @@ fn worker work rchan int, done wchan int = {
   last `rchan` drops, and a finished
   task's result's when the task is dropped unawaited; a binding of a
   loop's outside may not move inside the loop, since the next iteration
-  would find it dead, and a move in one branch of an `if`, `match` or
+  would find it dead, nor one of a block's outside inside the block, by a
+  statement or as its result, since its callee may call it again, and a
+  move in one branch of an `if`, `match` or
   `select` is a move after it; a value holding a handle cannot be
   discarded in statement position (`E013`), as a `bool` or `opt` cannot;
   `clone` takes a `wchan` or an `rchan`, or a `cap Memory`, whose clone
@@ -2370,7 +2372,8 @@ dropped at actors:5`, the place being where it happened, and a view
 whose handle a construction moved into a record with it; and the moves
 section 4 refuses: `r.reply is part of r`, `m.tx is part of m, which is
 no var`, `q is a global`, `copy r
-holds a handle`, `for over hs copies a handle`, `tx moved in a loop`);
+holds a handle`, `for over hs copies a handle`, `tx moved in a loop`,
+`tx moved in a block`);
 the stacks pass's `E033 Persist` (a persistent root whose type has no
 zero value, a schema past 4,096 bytes or 64 levels, or a value larger
 than an entry holds beside its schema, a key longer than a tree's, two

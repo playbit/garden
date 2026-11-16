@@ -386,9 +386,11 @@ nothing under `cell/` or `sv/` moves.
 - **Deletes:** `close`, `chan T`, `E033` and the fixed-size rule for
   in-cell channels, with their tests.
 - **Done.** The checker's move analysis is in `lang/roots.c` beside the
-  roots; a binding of a loop's outside may not move inside the loop,
-  since a dataflow fixpoint is not worth its code yet. A root's need is
-  computed in `lang/co.c`, and `main`'s stacks are static. Both handles
+  roots; a binding of a loop's outside may not move inside the loop, nor
+  one of a block argument's outside inside the block, which its callee
+  may call again, since a dataflow fixpoint is not worth its code yet. A
+  root's need is computed in `lang/co.c`, and `main`'s stacks are
+  static. Both handles
   of a channel are its index in `lang/crt.c`'s table, which counts
   senders and receivers, frees a channel when both reach zero and reuses
   its record and its room in the arena, first fit.

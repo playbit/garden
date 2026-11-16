@@ -11,14 +11,20 @@
 -- expect: E027 each:1 Moved for over hs copies a handle
 -- expect: E027 looped:2 Moved tx moved in a loop
 -- expect: E027 branched:3 Moved tx moved at branched:2
+-- expect: E027 blocked:2 Moved tx moved in a block
+-- expect: E027 blockdrop:2 Moved tx dropped in a block
+-- expect: E027 blockres:2 Moved tx moved in a block
 -- Handles are single-owner (lang.md 4): a handle bound to another name,
 -- passed to a function, sent, stored in a construction or given to go
 -- moves, and the name it came from is dead; so is a dropped one. A handle
 -- inside a value moves with the whole value: a field, a narrowed opt field
 -- among them, a global and a copy are refused, as is for over elements
 -- that hold one. A binding of a
--- loop's outside may not move inside the loop. A move in one branch is a
--- move after the if; the other branch may still use the handle.
+-- loop's outside may not move inside the loop, nor one of a block's outside
+-- inside the block, by a statement or as its result, since its callee may
+-- call it again; the block's own bindings and parameters move, and the
+-- outside's after the call. A move in one branch is a move after the if;
+-- the other branch may still use the handle.
 type Holder = rec h wchan int;
 type Maybe = rec o opt wchan int;
 fn take t wchan int;
@@ -37,3 +43,10 @@ fn copied r ref Holder = { let c = copy r; };
 fn each hs vec Holder = { for h in hs { try send h.h 1; }; };
 fn looped = { let tx, rx = channel int; for i in 0..2 { let t = tx; }; };
 fn branched c bool = { let tx, rx = channel int; if c then { let t = tx; } else { try send tx 1; }; try send tx 2; };
+fn times n int, f (fn int -> bool) = { for i in 0..n { let k = f i; }; };
+fn apply f (fn -> wchan int) -> wchan int = f ();
+fn lend f (fn wchan int) = { let tx, rx = channel int; f tx; };
+fn blocked = { let tx, rx = channel int; times 3 { i => let t = tx; true; }; };
+fn blockdrop = { let tx, rx = channel int; times 3 { i => drop tx; true; }; };
+fn blockres = { let tx, rx = channel int; let t = apply { tx; }; };
+fn blockown = { let tx, rx = channel int; times 3 { i => let otx, orx = channel int; let t = otx; true; }; lend { h => let u = h; }; let t = tx; };

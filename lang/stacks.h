@@ -164,9 +164,10 @@ struct stacks {
     uint64_t     moved[SCOPE_MAX / 64]; /* the bindings whose handles moved, one bit each */
     uint64_t     lent[SCOPE_MAX / 64];  /* the bindings a reference rooted in went where the walk
                                            loses it, one bit each (lang/roots.c lent_mark) */
-    uint32_t loop_floor;                /* the scope depth of the innermost loop, 0 outside loops: a
-                                           binding below it is the loop's outside */
-    uint8_t take[AST_NODES_MAX / 8];    /* the fields and elements a move takes, leaving None,
+    uint32_t repeat_floor;              /* the scope depth of the innermost loop or block argument,
+                                           0 outside both: a binding below it is their outside */
+    uint32_t repeat_node;               /* that loop's or block's node, for E027's word */
+    uint8_t  take[AST_NODES_MAX / 8];   /* the fields and elements a move takes, leaving None,
                                            one bit a node (lang/roots.c move_check) */
     /* results */
     uint32_t globals;  /* stacks taken by variable-size globals */
