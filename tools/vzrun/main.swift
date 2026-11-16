@@ -1040,6 +1040,18 @@ final class EventView: NSView {
 final class WindowDelegate: NSObject, NSWindowDelegate {
     var started = !fullscreen
     var refusals = 0
+    // No menu bar and no Dock over the fullscreen window, which would
+    // come down at the pointer's touch of the screen's edge: while macOS
+    // draws anything over the window, the window server composites it,
+    // 23 ms to the glass where it hands a drawable to the display in 7,
+    // and the change between the two loses most ticks for a while
+    // (docs/measurements/m7-fullscreen-chrome.md). Control-Command-F and
+    // Globe-F, the menu's item's keys, still leave fullscreen.
+    func window(
+        _ window: NSWindow, willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions = []
+    ) -> NSApplication.PresentationOptions {
+        [.fullScreen, .hideDock, .hideMenuBar]
+    }
     func windowDidEnterFullScreen(_ notification: Notification) {
         if !started {
             started = true

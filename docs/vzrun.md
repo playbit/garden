@@ -163,7 +163,13 @@ or for USB.
   item's. Without it they are keys for the guest, as every other key
   is. The fullscreen window is the screen's size, less a MacBook's
   strip beside its camera, and leaving fullscreen gives the window its
-  size and place back. The window is resizable, by hand to no less
+  size and place back. Over a fullscreen window the Mac's menu bar and
+  Dock are hidden and do not come down at the screen's edge: while
+  macOS draws over the window, the window server composites it and
+  frames are lost (docs/m7.md 6), and the menu bar is what the pointer
+  at the top edge would bring. The shortcuts leave fullscreen, since
+  the green button is in the title bar that would come down with the
+  menu bar. The window is resizable, by hand to no less
   than 64 points a side, and the surface is its size, whatever that
   becomes, fullscreen as well.
 - **The surface is the window's size and its stream is told.** The
