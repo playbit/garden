@@ -52,7 +52,7 @@ enum cell_state {
  * 3), waiting for room on its CQ. */
 struct cell_note {
     uint32_t kind;   /* SYS_EVENT_TAKEN or SYS_EVENT_CLOSED */
-    uint64_t handle; /* the handle the send named */
+    uint64_t handle; /* the handle the send named, 0 once it left the table */
     uint64_t seq;    /* the message's */
 };
 

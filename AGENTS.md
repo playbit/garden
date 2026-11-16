@@ -437,8 +437,9 @@ anywhere: no packages, no init system, no shell inside the image.
   from one WAIT, CAP_CLONE and its refusals, a READ clone moved with a
   message, MSG_SEND's and MSG_RECV's refusals, closing by drop both ways
   with CLOSED, the queue drained after the close and a pull after it
-  answered with CLOSED, a rendezvous, a send and its WAIT in one
-  doorbell, which a refused send does not wait in, 128 sends pending and
+  answered with CLOSED, a pending send's TAKEN and CLOSED naming 0 once
+  the handle it went through was dropped, a rendezvous, a send and its
+  WAIT in one doorbell, which a refused send does not wait in, 128 sends pending and
   the 129th refused, twenty capabilities with RECV on one endpoint, each
   pulled on, and a message arriving once when all but one are dropped;
   beside `tests/wait` its knock on the boot

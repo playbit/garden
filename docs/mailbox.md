@@ -193,7 +193,8 @@ sequenceDiagram
   when it lands at a position in E's queue below E's depth, the buffer.
   Otherwise the send is **pending**: result = the message's seq,
   positive, and the sender gets `SYS_EVENT_TAKEN` (endpoint = the handle
-  it sent on, size 8, the payload the seq) when the send completes. With
+  it sent on, or 0 once that handle has left its table, "Who is told"
+  below; size 8, the payload the seq) when the send completes. With
   depth 0 a send completes when a receiver has the message, during the
   send or later: the rendezvous. With depth d > 0 a pending message's
   send completes when the message enters the buffer, the first d
@@ -268,7 +269,14 @@ sequenceDiagram
   program of the language can reach it.
 - **Who is told.** TAKEN and CLOSED for a sender name the sender's handle
   and the message's seq, so a runtime that parks a coroutine on a pending
-  send finds it by the seq. `sv` records the sender's slot and its
+  send finds it by the seq. The handle is the one the send named while it
+  is in the sender's table; once it has left, by a drop, a move or the
+  cell's end, the event names 0 (`sv/cell.c`, `sends_forget`), since a
+  later capability of the table may have its value after the table has
+  gone round its generations (cell/sys.h, `SYS_HANDLE`), and the seq alone
+  says which send it was. An event already on the CQ when the handle
+  leaves keeps the handle it was written with, as a message's and a
+  REVISION's do. `sv` records the sender's slot and its
   incarnation (section 6) in the message; a sender that has ended, or
   whose slot runs another cell by then, is told nothing. A message `sv`
   itself queues, a boot message, has no sender and never pends.
@@ -626,7 +634,7 @@ The event, one page, read in place:
 ```mermaid
 flowchart TB
   subgraph page["struct sys_event: 4096 bytes, one CQ entry"]
-    H1["0: endpoint, uint64_t#59; the cell's handle the message arrived on, the sender's for TAKEN and CLOSED, the Cell handle for STARTED and ENDED, 0 for the rest"]
+    H1["0: endpoint, uint64_t#59; the cell's handle the message arrived on, the sender's for TAKEN and CLOSED or 0 once it has left the table, the Cell handle for STARTED and ENDED, 0 for the rest"]
     H2["8: size, uint32_t#59; 12: kind, uint32_t"]
     H3["16: seq, uint64_t#59; send order across every endpoint, 0 for an event that is not a message"]
     H4["24: ncaps, uint32_t#59; 28: reserved, 0"]
@@ -778,7 +786,9 @@ docs/measurements/lang-b2-mailbox.md:
    events from one `WAIT` in send order; closing by drop: the last SEND
    dropped, the queue drained, then the pull's `SYS_E_CLOSED` and the
    CLOSED event for the credit left; the last RECV dropped, the pending
-   sender's CLOSED with the seq; a send and its `WAIT` in one doorbell,
+   sender's CLOSED with the seq; a pending send's TAKEN and CLOSED naming
+   0 once the handle it went through was dropped; a send and its `WAIT`
+   in one doorbell,
    and three refused sends whose `WAIT` does not park (section 3), nor
    does it behind a refused send or a refused pull
    pushed ahead of an exit that is no doorbell, a load from the doorbell

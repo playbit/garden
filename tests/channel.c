@@ -9,7 +9,10 @@
  * slot, mapped and read; the refusals of MSG_SEND and MSG_RECV; closing
  * by drop both ways, the queue drained after the close and then CLOSED, a
  * pull on the closed direction answered with CLOSED, and a pending
- * sender's CLOSED with its seq; a rendezvous with a taker waiting; a send
+ * sender's CLOSED with its seq; a pending send's TAKEN and CLOSED naming
+ * no handle once the handle it went through was dropped, and a CLOSED
+ * already owed, waiting for room on the CQ, the same; a rendezvous
+ * with a taker waiting; a send
  * and its WAIT in one doorbell, which a refused send does not wait in,
  * nor a refused pull, an exit that is no doorbell between the two or not;
  * the bound on pending sends and the 129 CLOSED events their discard
@@ -223,6 +226,42 @@ static void pending_bound(void) {
     SAY("channel: 128 sends pending, the 129th refused; 129 CLOSED events in order\n");
 }
 
+/* dropped_sender's CLOSED once it is owed and waits for room on the CQ:
+ * two rendezvous Channels with 16 sends pending on each, half of the
+ * second's through a clone; the first's RECV end dropped, whose 16 CLOSED
+ * fill the CQ, then the second's, whose 16 wait in the cell's notes, then
+ * the clone. The clone's 8 name 0, the other 8 the SEND end still held. */
+static void dropped_sender_owed(void) {
+    EXPECT(SYS_CHANNEL_DEPTH >= SYS_CQ_ENTRIES, "a rendezvous queue's discard fills the CQ");
+    int64_t r0;
+    int64_t r1;
+    int64_t s0 = cell_channel_create(0, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &r0);
+    int64_t s1 = cell_channel_create(0, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &r1);
+    EXPECT(s0 > 0 && s1 > 0, "two rendezvous Channels");
+    EXPECT(cancel(r0) == 0 && cancel(r1) == 0, "counted with no credit");
+    int64_t t = cell_cap_clone(s1, SYS_RIGHT_SEND);
+    EXPECT(t > 0, "a clone of the second's SEND end");
+    int64_t seq[SYS_CQ_ENTRIES];
+    for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
+        EXPECT(send(s0, "a", 0) > 0, "a pending send on the first");
+        seq[i] = send(i < SYS_CQ_ENTRIES / 2 ? t : s1, "b", 0);
+        EXPECT(seq[i] > 0, "a pending send on the second");
+    }
+    EXPECT(cell_cap_drop(r0) == 0 && cell_cap_drop(r1) == 0, "both RECV ends dropped");
+    EXPECT(cell_cap_drop(t) == 0, "the clone dropped with its CLOSED owed");
+    for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
+        EXPECT(word(SYS_EVENT_CLOSED, s0, "the first's CLOSED") != 0, "its seq");
+    }
+    for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
+        int64_t    named = i < SYS_CQ_ENTRIES / 2 ? 0 : s1;
+        const char what[] = "an owed CLOSED naming 0 once its handle was dropped";
+        EXPECT(word(SYS_EVENT_CLOSED, named, what) == (uint64_t)seq[i], "the owed CLOSED's seq");
+    }
+    EXPECT(cell_cap_drop(s0) == 0 && cell_cap_drop(s1) == 0, "the SEND ends dropped");
+    EXPECT(cell_event_next() == NULL, "an event too many after the owed CLOSED");
+    SAY("channel: an owed CLOSED names no handle once its handle was dropped\n");
+}
+
 /* Twenty capabilities with RECV on one endpoint, clones, in one cell: one
  * taker with one count of credits, whichever handle it pulls on. A message
  * arrives once, named by the first handle while the cell stands and by the
@@ -379,6 +418,42 @@ static void send_and_wait(void) {
     SAY("channel: a send and its WAIT in one doorbell; a refused send does not wait\n");
 }
 
+/* A pending send through a handle the cell drops before its TAKEN, and
+ * one before its CLOSED: each event names 0, not the dropped handle,
+ * which a later capability may have once the table has gone round its
+ * generations, and its seq says which send (docs/mailbox.md 3, "Who is
+ * told"). */
+static void dropped_sender(void) {
+    int64_t r;
+    int64_t s = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &r);
+    EXPECT(s > 0 && r > 0, "CHANNEL_CREATE for the dropped sender");
+    EXPECT(pull(r, 1) == 1, "a credit");
+    EXPECT(send(s, "1", 0) == 0, "a send the credit takes");
+    byte(r, '1', "message 1");
+    EXPECT(send(s, "2", 0) == 0, "a send into the buffer");
+    int64_t t = cell_cap_clone(s, SYS_RIGHT_SEND);
+    EXPECT(t > 0, "a clone of the SEND end");
+    int64_t seq3 = send(t, "3", 0);
+    EXPECT(seq3 > 0, "a send through the clone past the buffer is pending");
+    EXPECT(cell_cap_drop(t) == 0, "the clone dropped with its send pending");
+    cell_msg_recv(r, 1); /* pushed: the WAIT's doorbell serves both */
+    EXPECT(cell_wait() == 2, "one WAIT: message 2 and the TAKEN");
+    byte(r, '2', "message 2");
+    EXPECT(word(SYS_EVENT_TAKEN, 0, "TAKEN naming no handle") == (uint64_t)seq3, "TAKEN's seq");
+    EXPECT(pull(r, 1) == 0, "the pull for 3, taken by the pull itself");
+    byte(r, '3', "message 3");
+    EXPECT(send(s, "4", 0) == 0, "a send into the buffer again");
+    t = cell_cap_clone(s, SYS_RIGHT_SEND);
+    int64_t seq5 = t > 0 ? send(t, "5", 0) : 0;
+    EXPECT(seq5 > 0, "a pending send through a second clone");
+    EXPECT(cell_cap_drop(t) == 0 && cell_cap_drop(r) == 0, "the clone dropped, then the RECV end");
+    EXPECT(word(SYS_EVENT_CLOSED, 0, "CLOSED naming no handle") == (uint64_t)seq5, "CLOSED's seq");
+    EXPECT(send(s, "6", 0) == SYS_E_CLOSED, "a send with no receiver left");
+    EXPECT(cell_cap_drop(s) == 0, "the SEND end dropped");
+    EXPECT(cell_event_next() == NULL, "an event too many after the dropped sender");
+    SAY("channel: a pending send's TAKEN and CLOSED name no handle once it was dropped\n");
+}
+
 void cell_main(const struct sys_boot_info* boot) {
     int64_t b;
     int64_t a = cell_channel_create(1, SYS_RIGHT_SEND, SYS_RIGHT_RECV, &b);
@@ -399,8 +474,10 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     int64_t got = clone_moves(a, b, mem, p);
     closing();
+    dropped_sender();
     send_and_wait();
     pending_bound();
+    dropped_sender_owed();
     many_receivers();
 
     /* CAP_DROP retires the slot: the handle is dead for every later use. */

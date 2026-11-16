@@ -76,8 +76,8 @@ int64_t cap_alloc(struct cap_table* t, uint32_t object, uint32_t rights) {
     if (rights == 0) {
         bug("cap_alloc with no rights");
     }
-    if (t->next_generation >= SYS_U64(1) << 31) {
-        bug("capability generations exhausted"); /* 2^31 allocations: not in M1 */
+    if (t->next_generation == 0 || t->next_generation > SYS_HANDLE_GENERATION_MAX) {
+        bug("a table's next generation is none a handle has");
     }
     /* Index 0 is invalid by the encoding, so the search starts at 1. */
     for (uint32_t i = 1; i < SYS_CAP_SLOTS; i++) {
@@ -85,7 +85,10 @@ int64_t cap_alloc(struct cap_table* t, uint32_t object, uint32_t rights) {
         if (c->generation != 0) {
             continue;
         }
-        c->generation = t->next_generation++;
+        /* The table's generations go round, 0 being none (cell/sys.h, SYS_HANDLE). */
+        c->generation = t->next_generation;
+        t->next_generation =
+            t->next_generation == SYS_HANDLE_GENERATION_MAX ? 1 : t->next_generation + 1;
         c->object = object;
         c->rights = rights;
         c->mapped_ipa = 0;
@@ -132,7 +135,7 @@ void cap_drop(struct cap* c) {
     if (c->receiver != 0) {
         bug("cap_drop of a slot whose record was not left"); /* endpoint_leave first */
     }
-    c->generation = 0; /* the next allocation of this slot gets a new generation */
+    c->generation = 0; /* the next allocation of this slot gets the table's next generation */
 }
 
 int64_t objects_init(void) {

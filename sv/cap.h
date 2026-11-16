@@ -173,7 +173,7 @@ struct cap {
 
 struct cap_table {
     struct cap       slots[SYS_CAP_SLOTS]; /* slot 0 is never used: index 0 is invalid */
-    uint64_t         next_generation;      /* starts at 1, never goes back */
+    uint64_t         next_generation;      /* 1..SYS_HANDLE_GENERATION_MAX, then 1 again */
     struct receiver  receivers[CAP_RECEIVERS];
     struct receiver* receiver_free; /* the free records, through next; NULL for none */
     uint32_t         ahead;         /* records in use that no slot names yet, 0..CAP_AHEAD_MAX */
@@ -197,7 +197,8 @@ int64_t cap_alloc(struct cap_table* t, uint32_t object, uint32_t rights);
 struct cap* cap_lookup(struct cap_table* t, uint64_t handle, uint32_t kind);
 /* The handle of a slot of t. */
 int64_t cap_handle(const struct cap_table* t, const struct cap* c);
-/* Retires the slot: its generation is never used again. */
+/* Retires the slot: its handle is refused until the table has gone round
+ * and filled the slot at its generation again (cell/sys.h, SYS_HANDLE). */
 void cap_drop(struct cap* c);
 
 /* Maps the Memory pool. -1 after printing why, if the host refuses. */

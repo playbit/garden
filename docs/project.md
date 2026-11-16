@@ -66,13 +66,15 @@ flowchart TB
   drives KVM. It parses memory written by cells, so everything it reads from a
   cell is untrusted input.
 - **Capability**: a slot in a cell's handle table that names an object with a
-  rights mask. Handle encoding is Playbit's: opaque positive 63-bit integer,
-  slot index in bits 0..31, reuse generation in bits 32..62, bit 63 zero, index
-  zero and generation zero invalid. Generations never wrap. Object kinds
-  (`cell/sys.h`): Memory (mappable region with rights), Channel (messages
-  that carry capabilities), Space (persistent blocks, section 5), Display,
-  Input, System (READ is the inspector, WRITE changes what runs) and Cell
-  (a cell `SPAWN` started).
+  rights mask. A handle is an opaque positive 63-bit integer: slot index in
+  bits 0..15, reuse generation in bits 16..62, bit 63 zero, index zero and
+  generation zero invalid. A table's generations go round: the generation
+  catches a use after a drop, which no correct program makes, so a table is
+  never out of them, whatever other cells send it (`cell/sys.h`,
+  `SYS_HANDLE`). Object kinds (`cell/sys.h`): Memory (mappable region with
+  rights), Channel (messages that carry capabilities), Space (persistent
+  blocks, section 5), Display, Input, System (READ is the inspector, WRITE
+  changes what runs) and Cell (a cell `SPAWN` started).
 - **Memory object**: host-owned pages that a cell maps into its guest-physical
   (IPA) space via a capability. Sharing a Memory object between two cells is
   the interop primitive: `sv` maps the same host pages into both stage-2

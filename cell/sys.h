@@ -161,9 +161,10 @@
 /* ---- Capabilities (docs/m1.md 2.1) ------------------------------------ */
 
 /* Slots per cell, and objects in all of sv; both tables are allocated at
- * startup. A slot is retired by CAP_DROP and never reused under the same
- * generation; an object lives while a capability names it, in a table or
- * in a queued message, and its entry is the next object's after that.
+ * startup. A slot is retired by CAP_DROP and filled again under another
+ * generation (SYS_HANDLE); an object lives while a capability names it, in
+ * a table or in a queued message, and its entry is the next object's after
+ * that.
  * 256 and 1024: spaces are few even when blocks are many (docs/m2.md 5),
  * every cell may hold a handle to each, and a slot's share below is an
  * eighth of the table. */
@@ -186,14 +187,27 @@
  * no slot. */
 #define SYS_OBJECTS_SHARE (SYS_OBJECTS_MAX / 8)
 
-/* A handle names a slot of the cell's table: the index in bits 0..31, the
- * slot's generation in bits 32..62, bit 63 zero so that a handle is a
- * positive int64_t result. Index 0 and generation 0 are invalid. A slot's
- * generation changes every time it is allocated and is never reused, so a
- * handle to a retired slot stays invalid forever. */
-#define SYS_HANDLE(generation, index) (((generation) << 32) | (index))
-#define SYS_HANDLE_INDEX(h)           ((h) & SYS_U64(0xffffffff))
-#define SYS_HANDLE_GENERATION(h)      ((h) >> 32)
+/* A handle names a slot of the cell's table: the index in bits 0..15, the
+ * slot's generation in bits 16..62, bit 63 zero so that a handle is a
+ * positive int64_t result. Index 0 and generation 0 are invalid. A slot
+ * that is filled takes its table's next generation, 1 to
+ * SYS_HANDLE_GENERATION_MAX and then 1 again: a generation for every
+ * capability that ever enters the table, by an op of the cell's own or in
+ * a message, and none given back by a drop. So a handle to a retired slot
+ * is refused until the table has gone round and filled that slot at that
+ * generation again. The generation catches a use after a drop, which no
+ * correct program makes, and nothing ends for its going round: a table is
+ * never out of generations, whatever another cell sends it. 16 bits of
+ * index: tables of up to 65,535 capabilities, where SYS_CAP_SLOTS is 256
+ * today. 47 bits of generation: a cell that does nothing but CAP_CLONE and
+ * CAP_DROP, 86 ns a pair (docs/measurements/handle-wrap.md), goes round in
+ * 140 days; a program that keeps a handle's value after the handle left
+ * the cell may take a later capability for it then. */
+#define SYS_HANDLE_INDEX_BITS         16
+#define SYS_HANDLE_GENERATION_MAX     ((SYS_U64(1) << 47) - 1)
+#define SYS_HANDLE(generation, index) (((generation) << SYS_HANDLE_INDEX_BITS) | (index))
+#define SYS_HANDLE_INDEX(h)           ((h) & ((SYS_U64(1) << SYS_HANDLE_INDEX_BITS) - 1))
+#define SYS_HANDLE_GENERATION(h)      ((h) >> SYS_HANDLE_INDEX_BITS)
 
 #define SYS_OBJ_MEMORY  1 /* host pages a cell maps (docs/m1.md 2.2)            */
 #define SYS_OBJ_CHANNEL 2 /* one endpoint of a Channel: a mailbox where the     */
@@ -632,7 +646,8 @@
                                   /* cell did between pushing them.            */
 #define SYS_OP_CAP_DROP 10        /* a = handle. result = 0; the slot's        */
                                   /* generation is retired and the handle is   */
-                                  /* invalid from now on. Every mapping made   */
+                                  /* refused from now on, until the table goes */
+                                  /* round (SYS_HANDLE). Every mapping made    */
                                   /* from it is removed: an access to it after */
                                   /* that is a fault that ends the cell. An    */
                                   /* object no capability names any more is    */
@@ -1371,13 +1386,15 @@ struct sys_event {
     #define SYS_EVENT_TAKEN 6     /* a pending send of the cell's completed (6 and 7:    */
                                   /* Decision 12 of docs/mailbox.md 13, K4 took 5)      */
                                   /* (docs/mailbox.md 3): endpoint the handle it sent   */
-                                  /* on, size 8, the payload a uint64_t, the seq        */
+                                  /* on, or 0 once that handle has left the table,      */
+                                  /* size 8, the payload a uint64_t, the seq            */
     #define SYS_EVENT_CLOSED 7    /* for a sender, a pending message of its was          */
                                   /* discarded with its direction: endpoint the handle  */
-                                  /* it sent on, the payload the seq; for a counted     */
-                                  /* receiver, no sender is left and the queue is       */
-                                  /* empty: endpoint its last pull's handle, the        */
-                                  /* payload 0, its credits cleared (docs/mailbox.md 2) */
+                                  /* it sent on, or 0 as for TAKEN, the payload the     */
+                                  /* seq; for a counted receiver, no sender is left and */
+                                  /* the queue is empty: endpoint its last pull's       */
+                                  /* handle, the payload 0, its credits cleared         */
+                                  /* (docs/mailbox.md 2)                                */
     #define SYS_EVENT_STARTED 8   /* a cell whose Cell capability this cell holds rang   */
                                   /* STARTED: endpoint that handle, size 0              */
     #define SYS_EVENT_ENDED 9     /* that cell ended: endpoint the handle, size 16, a    */
@@ -1393,6 +1410,8 @@ struct sys_ended {
 };
     #define SYS_ENDED_STARTED 1 /* it rang STARTED: it ended in its program, not its start */
 
+_Static_assert(
+    SYS_CAP_SLOTS <= SYS_U64(1) << SYS_HANDLE_INDEX_BITS, "a slot's index fits a handle's");
 _Static_assert(sizeof(struct sys_boot_info) == 112, "boot info is 112 bytes");
 _Static_assert(offsetof(struct sys_event, payload) == 96, "the event's header is 96 bytes");
 _Static_assert(sizeof(struct sys_ended) == 16, "ENDED's payload is 16 bytes");

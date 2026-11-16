@@ -1088,6 +1088,32 @@ static void pull_handle_move(struct cell* c, const struct cap* k) {
     }
 }
 
+/* A Channel capability with SEND leaves c's table as handle: the TAKEN
+ * and CLOSED c is owed for its sends through it, those in its notes and
+ * those its pending messages queued at the endpoint's peer will bring,
+ * name no handle from now on (0), so that no event names a handle the
+ * cell no longer holds, which a later capability may have once the table
+ * has gone round its generations (cell/sys.h, SYS_HANDLE). They are still
+ * owed, and their seqs say which send (docs/mailbox.md 3). Bound: the
+ * notes, then the peer's queue. */
+static void sends_forget(struct cell* c, uint64_t handle, uint32_t endpoint) {
+    for (uint32_t i = 0; i < c->note_count; i++) { /* Bound: SYS_SENDS_PENDING_MAX */
+        struct cell_note* n = &c->notes[(c->note_head + i) % SYS_SENDS_PENDING_MAX];
+        if (n->handle == handle) {
+            n->handle = 0;
+        }
+    }
+    struct queue* q = object_queue(object_at(endpoint)->peer);
+    for (uint32_t i = 0; i < q->count; i++) { /* Bound: SYS_CHANNEL_DEPTH */
+        struct message* m = queue_at(q, i);
+        if (m->pending && m->sender == c->index && m->sender_incarnation == c->incarnation
+            && m->sender_handle == handle)
+        {
+            m->sender_handle = 0;
+        }
+    }
+}
+
 /* The slot leaves the table: its mappings go, as cell/sys.h says of
  * CAP_DROP, the cell's record of its endpoint with the cell's last slot
  * for it, and the holders. The capability itself goes on inside a message
@@ -1098,6 +1124,8 @@ static void cap_leave(struct cell* c, struct cap* k) {
     if (object_at(k->object)->kind == SYS_OBJ_SPACE) {
         revision_forget(c, (uint64_t)cap_handle(&c->caps, k)); /* its event goes with it */
         space_release_cap(c, (uint32_t)(k - c->caps.slots));
+    } else if (object_at(k->object)->kind == SYS_OBJ_CHANNEL && (k->rights & SYS_RIGHT_SEND) != 0) {
+        sends_forget(c, (uint64_t)cap_handle(&c->caps, k), k->object);
     } else if (k->mapped_ipa != 0) {
         if (vm_unmap(&c->vm, k->memslot) < 0) {
             sv_die("cannot unmap a Memory object");
@@ -2203,9 +2231,10 @@ static int64_t op_wait(struct cell* c, const struct sys_slot* s, volatile struct
     return 1;
 }
 
-/* CAP_DROP: the slot is retired and its mappings go; the handle is invalid
- * from now on. The capability is released under the close rule
- * (docs/mailbox.md 2), and a Cell's drop ends its cell (docs/mailbox.md 6). */
+/* CAP_DROP: the slot is retired and its mappings go; the handle is refused
+ * from now on, until the table goes round (cell/sys.h, SYS_HANDLE). The
+ * capability is released under the close rule (docs/mailbox.md 2), and a
+ * Cell's drop ends its cell (docs/mailbox.md 6). */
 static int64_t op_cap_drop(struct cell* c, const struct sys_slot* s) {
     if ((s->b | s->c | s->d | s->e | s->f) != 0) {
         return SYS_E_INVALID;

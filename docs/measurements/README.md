@@ -67,6 +67,7 @@ is over boots. The entry has the method and the spread.
 | a cell's round trips beside another cell's commits with `SYNC`, mean | 41 to 73 µs | 2026-11-10 | [flush-off-lock](flush-off-lock.md) |
 | a Memory object of 1 MiB made and dropped, two doorbells | 65.0 to 65.5 µs | 2026-11-11 | [pool-share](pool-share.md) |
 | a Channel made and both ends dropped, three doorbells | 87.1 to 87.7 µs | 2026-11-11 | [pool-share](pool-share.md) |
+| a `CAP_CLONE` and the `CAP_DROP` of the clone, pushed 500 pairs to a doorbell | 84.8 to 88.3 ns, five boots | 2026-11-15 | [handle-wrap](handle-wrap.md) |
 | **Cells** | | | |
 | a cell that waits, of the host's memory, in a slot after the eighth, `tests/cells` | 408 to 448 KiB, median 438, seven boots | 2026-11-13 | [gc-sections](gc-sections.md) |
 | the same in the first eight slots | 4.0 MiB | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |

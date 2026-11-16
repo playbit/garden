@@ -89,7 +89,9 @@ void cell_main(const struct sys_boot_info* boot) {
     if (cell_mem_create(SYS_MEMORY_POOL_SIZE) != SYS_E_FULL) {
         fail("MEM_CREATE took more than the pool has left");
     }
-    if (cell_mem_map(h + (1ll << 32), NULL) != NULL) {
+    uint64_t later = SYS_HANDLE(
+        SYS_HANDLE_GENERATION((uint64_t)h) + 1, SYS_HANDLE_INDEX((uint64_t)h));
+    if (cell_mem_map((int64_t)later, NULL) != NULL) {
         fail("MEM_MAP took a handle with a generation that never was");
     }
     if (cell_mem_map(0, NULL) != NULL) {
