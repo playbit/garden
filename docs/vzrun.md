@@ -195,10 +195,12 @@ or for USB.
   cell that draws on the surface draws its own pointer, in the frame of
   what it drags; the Mac's, which is some frames ahead, would show the
   lag beside it. It is hidden for the application (`NSCursor.hide`)
-  whenever the pointer is reported from inside the view, and shown
-  again when it leaves the view, when a button comes up outside it,
-  when the window loses the keyboard and when the stream gives the
-  surface up; and only while the window has the keyboard, so that a
+  whenever the pointer is reported from inside the view, and when a
+  stream takes the surface or the window gets the keyboard back with
+  the pointer standing inside the view, over this window and not the
+  Dock or a menu, which reports nothing until it moves; it is shown again when it leaves the view, when a button
+  comes up outside it, when the window loses the keyboard and when the
+  stream gives the surface up; and only while the window has the keyboard, so that a
   drag that goes on after the window lost it, or a right click in a
   window that is not in front, hides nothing. While no stream has the
   surface, the Mac's pointer stays.

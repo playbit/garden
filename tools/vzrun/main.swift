@@ -828,16 +828,36 @@ final class EventView: NSView {
     // beside it would be some frames ahead of both. It is hidden for the
     // application (NSCursor.hide), which one unhide undoes, and the Mac
     // itself while another application is in front: whenever the pointer
-    // is reported from inside the view it is hidden, and it is shown
-    // again when it leaves the view, when a button comes up outside it,
-    // when the window loses the keyboard and when the stream gives the
-    // surface up. Only while the window has the keyboard: a drag goes on
+    // is reported from inside the view it is hidden, and when a stream
+    // takes the surface or the window gets the keyboard back with the
+    // pointer standing inside the view and over this window, which
+    // reports nothing until it moves (hideIfInside); it is shown again when it
+    // leaves the view, when a button comes up outside it, when the
+    // window loses the keyboard and when the stream gives the surface
+    // up. Only while the window has the keyboard: a drag goes on
     // reporting after the window lost it, and a right click reaches a
     // window of an application that is not in front, and a hide made
     // then would have nothing to undo it, since every way back above
     // comes to the key window alone.
     var pointerHidden = false {
-        didSet { if !pointerHidden { hide(false) } }
+        didSet {
+            if pointerHidden {
+                hideIfInside()
+            } else {
+                hide(false)
+            }
+        }
+    }
+    // Inside the view, and over this window and not another that covers
+    // it there, as the Dock may: a pointer hidden over another window
+    // would be nobody's, since the cell is told nothing of where it is.
+    func hideIfInside() {
+        guard pointerHidden, let w = window else { return }
+        let inside = bounds.contains(convert(w.mouseLocationOutsideOfEventStream, from: nil))
+        let over = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == w.windowNumber
+        if inside && over {
+            hide(true)
+        }
     }
     var hiddenNow = false
     var hides = 0 // said at the run's end, with the pointer's reports
@@ -991,10 +1011,17 @@ final class EventView: NSView {
     // or a key is pressed, and is then said down first, since it is.
     override func viewDidMoveToWindow() {
         NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
         if let w = window {
             NotificationCenter.default.addObserver(
                 self, selector: #selector(released(_:)), name: NSWindow.didResignKeyNotification, object: w)
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(regained(_:)), name: NSWindow.didBecomeKeyNotification, object: w)
         }
+    }
+    // The keyboard back, with the pointer perhaps standing over the view.
+    @objc func regained(_ notification: Notification) {
+        hideIfInside()
     }
     @objc func released(_ notification: Notification) {
         hide(false) // the Mac's pointer is the person's again
@@ -1063,7 +1090,7 @@ final class Delegate: NSObject, VZVirtualMachineDelegate {
                     .data(using: .utf8)!)
         }
         surfaceView?.taken(false)
-        if let e = eventView, e.pointerReports != 0 {
+        if let e = eventView, e.pointerReports != 0 || e.hides != 0 {
             FileHandle.standardError.write(
                 "vzrun: input: \(e.pointerReports) reports of the pointer, \(e.pointerMost) in their busiest second; \(e.dragReports) of them with a button held, \(e.dragMost) in their busiest second; the Mac's pointer hidden \(e.hides) times\n"
                     .data(using: .utf8)!)
