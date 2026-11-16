@@ -1624,14 +1624,31 @@ flowchart TB
   - **A namespace the starter gives (A8e).** `persist palette Palette in
     shared;` is a root in a namespace that is not the cell's own.
     `shared` is the program's name for it, as a parameter's name is,
-    and whoever starts the cell binds it to a handle of a namespace, a
-    clone of one it holds with the rights it chooses. A start that
-    leaves one unbound is refused with a message that names the
-    program and the namespace, `chess needs shared`. No name written in
-    a program is authority over another cell's state. A namespace is a
-    key-value table of its own, so a handle of one is a capability to
-    that table, and a clone with fewer rights shares it for reading
-    alone.
+    and whoever starts the cell binds it to a handle of a namespace it
+    holds. A start that leaves one unbound is refused with a message
+    that names the program and the namespace, `chess needs shared`. No
+    name written in a program is authority over another cell's state.
+    A namespace is a key-value table of its own, so a handle of one is
+    a capability to that table.
+    - **One writer.** A namespace has one writer, as every object has
+      (docs/mailbox.md 5): its handle with WRITE moves, and a clone
+      reads and never writes. Cells that all change one state do it as
+      the language has it elsewhere (section 4): one holds the
+      namespace and the others send to it on a channel. On another
+      machine the table is that machine's copy with a writer of its
+      own, and the replicator merges the two by record
+      (docs/concurrency.md 5.1), as it does a cell's own table.
+    - **Read or written.** The compiler knows which namespaces a
+      program commits a root in, so the image's list says of each
+      whether the program reads it or writes it, and a start that
+      binds a clone where the program writes is refused as an unbound
+      one is, `chess writes shared`.
+    - **What a reader sees.** A cell reads a namespace it was given as
+      it was committed when the cell started. What the writer commits
+      after that the cell finds at its next start; nothing tells a
+      running reader, until a program needs it.
+    - **The binding is made at a `spawn`** (section 4), the first
+      start that binds one, a clone of a namespace the spawner holds.
   - **A field that owns another object (A8f).** `obj T` in a persistent
     type holds another object's id and owns that object: it moves and is
     never copied, as a handle, so an object has one owner, and
@@ -2195,7 +2212,8 @@ fn worker work rchan int, done wchan int = {
   a live cell holds is refused. A function that reaches no persistent
   root needs no name, which the compiler knows, so any number of cells
   run from one. A spawn of a function that reaches a root `in` a
-  namespace binds that namespace as a start does (section 3). And
+  namespace binds that namespace to a clone of one the spawner holds,
+  which reads (section 3). And
   `spawn` takes a `prog` where it takes a function (docs/source.md 11):
   another program, named by its hash, whose one argument is an end of a
   channel the spawner made, the program's boot endpoint. So the language

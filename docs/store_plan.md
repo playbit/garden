@@ -609,9 +609,12 @@ Rasmus's, taken on 2026-11-13 for the step that lifted the limits.
     static data as promised memory, and those limits took 228 MiB from
     the cells of a machine of 2 GiB.)
 
-Open: several cells writing one shared namespace, where the key-value
-store allows one writer a table (docs/kv.md decision 8), which is the
-names layer's; when a closed object's local copy may go and how `sv`
+Several cells do not write one namespace: a namespace has one writer,
+as the key-value store has one a table (docs/kv.md decision 8), its
+handle with WRITE moves and a clone reads (docs/lang.md 3; Rasmus's,
+taken on 2026-11-15).
+
+Open: when a closed object's local copy may go and how `sv`
 learns that another machine holds it; the wait of about 2 ms when
 every run is asked for before it is read
 (docs/measurements/store-plan-reads-and-flush.md).

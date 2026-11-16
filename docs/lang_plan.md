@@ -137,9 +137,9 @@ flowchart LR
   A5 --> A8a
   A8a --> A8b["A8b roots not fixed-size, objects of their own"] --> A8f["A8f obj T"]
   A8a --> A8c["A8c the schema kept, a type that changed"]
-  A8a --> A8e["A8e persist in a namespace the starter gives"] --> A8g["A8g the spawn side#59; a name and a table per cell"]
+  A8a --> A8g["A8g the spawn side#59; a name and a table per cell"] --> A8e["A8e persist in a namespace the starter gives"] --> A8gp["A8g, its second change#59; spawn of a prog"]
   A7 --> A8g
-  L5["L5 spawn of a prog, docs/source_plan.md"] -.-> A8g
+  L5["L5 spawn of a prog, docs/source_plan.md"] -.-> A8gp
   A2 --> A10["A10 the store's operations"]
   A5 --> A11["A11 the array words#59; buffer, and a count in arr and buffer"] --> A12["A12 slice T and str"]
   A12 --> A12b["A12b slices in persistent roots"]
@@ -751,9 +751,11 @@ checker and the emitter.
 The design is docs/lang.md 3, "Persistent roots", with docs/project.md
 item 10 and docs/concurrency.md 5.1; M2's spaces and the key-value
 store's tree (docs/kvt.md) are the runtime below it. Six steps, each a
-change of its own, with no A8d, since a root's name does not change
-(lang.md 3); the refusals of a step not yet built name it (lang.md
-5, `E030`).
+change of its own but A8g, which is two, with no A8d, since a root's
+name does not change (lang.md 3); the refusals of a step not yet built
+name it (lang.md 5, `E030`). Of the three not built that the spawn
+needs, the order is A8g's first change, A8e, A8g's second: a namespace
+is bound at a `spawn`, so the spawn names cells before it binds.
 
 #### A8a Fixed-size roots, entries of the instance's table
 
@@ -944,12 +946,30 @@ start.
 
 #### A8e Roots in a namespace the starter gives
 
-- **Builds:** `persist name T in namespace;`, the image's list of the
-  namespaces it needs, and the refusal of a start that leaves one
-  unbound, `chess needs shared`.
-- **Observable:** two programs that share a namespace handle read each
-  other's entries; a start without the binding is refused with that
-  line.
+After A8g's first change, since the binding is made at a `spawn`. A
+namespace has one writer, and a reader sees it as it was committed at
+its start (lang.md 3).
+
+- **Builds:** `persist name T in namespace;`; the image's list of the
+  namespaces it needs, each as read or as written, by whether the
+  program commits a root in it; the binding at a `spawn`, a clone of
+  the spawner's own table, which reads; the read of such a root at the
+  start, from the table as it was committed; and the refusals of a
+  spawn, one that leaves a namespace unbound, `chess needs shared`, and
+  one that binds a clone where the program writes, `chess writes
+  shared`. The first namespaces are the cells' own tables, and a cell's
+  own handle with WRITE does not leave it: so until a namespace that is
+  no cell's table exists, which waits for a program that needs one,
+  every spawn of a program that commits a root in a given namespace is
+  refused.
+- **The step's note settles:** how a `spawn` writes a binding; the key
+  of a root in a given namespace; how the cell reads the table, where a
+  mapping of a space at its committed revision is built (docs/kvr.md
+  2); and what that costs a start.
+- **Observable:** a spawned cell reads what its spawner committed, and
+  a cell spawned later what the spawner committed since; a spawn
+  without the binding is refused with its line, and so is a spawn of a
+  program that commits a root in the namespace.
 
 #### A8f `obj T`
 
@@ -961,13 +981,20 @@ start.
 
 #### A8g The spawn side
 
-- **Builds:** `spawn` naming the new cell, the spawner's name and the
-  function's or a name given, with a table of its own; a spawn under a
-  name a live cell holds refused; namespace bindings at the spawn; and
-  `spawn` of a `prog`, which waits for step L5 of docs/source_plan.md.
-  Lifts A8a's refusal of a spawn and an initializer that reach a root.
+Two changes: the first before A8e, the second after it.
+
+- **Builds, first:** `spawn` naming the new cell, the spawner's name
+  and the function's or a name given, with a table of its own; a spawn
+  under a name a live cell holds refused. Lifts A8a's refusal of a
+  spawn and an initializer that reach a root.
 - **Observable:** a spawned cell that keeps its own count across boots
-  beside its spawner's.
+  beside its spawner's; a second spawn under the name while the first
+  cell lives refused, and one after it ended finding its count.
+- **Builds, second:** `spawn` of a `prog`, which step L5 of
+  docs/source_plan.md built the Mac's side of, with the namespaces its
+  image lists bound as A8e binds a function's.
+- **Observable:** a program that spawns another by its hash, and the
+  refusal `E036` gone for it.
 
 ### A9 The raw subset and the runtime in the language
 
