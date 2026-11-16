@@ -2,8 +2,9 @@
 -- drawn through the wgpu library (docs/m7.md 6, acceptance 7): a client
 -- of the gpu cell that asks for the surface, makes a render pipeline from
 -- WGSL and then draws a frame at every tick of the screen that says a
--- drawable is there, FRAMES of them, ten seconds at 120 Hz. Without
--- display= there is no surface, and it says so.
+-- drawable is there, half a second of them that it does not count
+-- and then FRAMES, ten seconds at 120 Hz. Without display= there is no
+-- surface, and it says so.
 --
 -- A tick that says no drawable is counted, nothing is drawn at it, and
 -- the next is asked for: a frame drawn then is one Dawn refuses. The
@@ -28,6 +29,12 @@
 -- Ten seconds at 120 Hz.
 const FRAMES int = 1200;
 
+-- Half a second, in ns, of frames drawn first and not counted, 60 at
+-- 120 Hz: a run's first eight frames lose 2 to 5 ticks as the window
+-- server brings the layer to the glass, which acceptance 7 leaves out
+-- (docs/m7.md 8; docs/measurements/m7-fullscreen-chrome.md).
+const STARTNS int = 500000000;
+
 -- One triangle that covers the target, colored by where a pixel is and
 -- by the frame's number, the one thing that changes from frame to frame.
 const GRADIENT arr byte = "\n@group(0) @binding(0) var<uniform> frame: vec4<u32>;\n@vertex\nfn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {\n    return vec4<f32>(f32(i32(i & 1u) * 4 - 1), f32(i32(i >> 1u) * 4 - 1), 0.0, 1.0);\n}\n@fragment\nfn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {\n    let t = f32(frame.x);\n    let r = abs(fract((p.x + 4.0 * t) / 640.0) * 2.0 - 1.0);\n    let g = abs(fract((p.y + 2.0 * t) / 400.0) * 2.0 - 1.0);\n    let b = abs(fract(t / 240.0) * 2.0 - 1.0);\n    return vec4<f32>(r, g, b, 1.0);\n}\n";
@@ -50,7 +57,8 @@ type Scene = rec
 
 -- The window as the surface was last configured for it, and what the run
 -- counts: the configures after the first, the display's sleeps, the
--- ticks that said no drawable and the device's errors.
+-- ticks that said no drawable and the device's errors, the first three
+-- of the counted frames alone.
 global surface wgpu.Window;
 
 global resizes int;
@@ -90,6 +98,8 @@ fn gradient g ref wgpu.Gpu, it wgpu.Surface = {
   configure g scene;
   print "gpugradient: an adapter, a device, a shader from WGSL, a pipeline, the surface configured\n";
   ticktodraw g scene;
+  let start = if surface.periodns == 0 then 0 else STARTNS / int surface.periodns;
+  for k in 0..start { draw g scene k; ticktodraw g scene; };
   var first = 0;
   var last = 0;
   var gaps = 0;
@@ -97,9 +107,9 @@ fn gradient g ref wgpu.Gpu, it wgpu.Surface = {
   var where = fix 8 int;
   let t0 = ticks ();
   for k in 0..FRAMES {
-    draw g scene k;
+    draw g scene (start + k);
     let tick = ticktodraw g scene;
-    if k == 0 then first = tick;
+    if k == 0 then { first = tick; resizes = 0; sleeps = 0; without = 0; };
     if k != 0 && tick - last > 1 then {
       if gaps < 8 then where[gaps] = k;
       gaps = gaps + 1;
@@ -108,8 +118,8 @@ fn gradient g ref wgpu.Gpu, it wgpu.Surface = {
     last = tick;
   };
   let ms = (ticks () - t0) * 1000 / freq;
-  print "gpugradient: " FRAMES " frames in " ms " ms, " (if ms == 0 then 0 else FRAMES * 1000 / ms) " a second; the screen ticked " (last - first + 1) " times meanwhile, " (last - first + 1 - FRAMES) " of them without a frame; the surface configured anew " resizes " times; the display slept " sleeps " times\n";
-  print "gpugradient: " gaps " gaps, the longest of " longest " ticks; the first before frames";
+  print "gpugradient: " start " frames first, not counted; then " FRAMES " frames in " ms " ms, " (if ms == 0 then 0 else FRAMES * 1000 / ms) " a second; the screen ticked " (last - first + 1) " times meanwhile, " (last - first + 1 - FRAMES) " of them without a frame; the surface configured anew " resizes " times; the display slept " sleeps " times\n";
+  print "gpugradient: " gaps " gaps, the longest of " longest " ticks; the first before counted frames";
   for i in 0..gaps { if i < 8 then print " " where[i]; };
   print "; " without " ticks said no drawable, and nothing was drawn at them\n";
   if errors != 0 then {

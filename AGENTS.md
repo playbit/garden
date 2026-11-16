@@ -913,8 +913,9 @@ anywhere: no packages, no init system, no shell inside the image.
   the first stream that asks is given: `./run.sh display=1 gpu=0
   _build/apps/gpu.bin _build/tests/gpugradient.g.bin` has
   `tests.gpugradient` draw a moving gradient on it through `wgpu`'s
-  surface calls for 1,200 frames, one at every tick of the screen that
-  says a drawable is there (`wgpu.runsurface`, `wgpu.tick`,
+  surface calls for 1,200 frames after half a second it does not
+  count, 60 frames at 120 Hz, one at every tick of the screen that says a
+  drawable is there (`wgpu.runsurface`, `wgpu.tick`,
   `wgpu.surface.configure`, `getcurrenttexture` and `present`), and
   print the frames a second, the ticks that went by without a frame
   and those that said no drawable, an error of the device's failing

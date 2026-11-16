@@ -229,9 +229,10 @@ or for USB.
   not fullscreen by the time a run may take. `vzrun` refuses it with
   `background=1`, and `garden boot` refuses it, having no caller for
   it. What fullscreen does to the surface's frames, one refresh to the
-  glass in place of three, and a tick in 120 to 1,200 without a frame
+  glass in place of three, and up to a tick in 200 without a frame
   with nobody at the Mac and many more while macOS draws over the
-  window, as its menu bar does at the top edge, is docs/m7.md 6.
+  window or the pointer crosses into the strip beside the camera, is
+  docs/m7.md 6.
 
 ## 3) Acceptance
 
