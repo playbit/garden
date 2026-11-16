@@ -1,12 +1,13 @@
 /* cell/stack.c: the data stacks (docs/lang.md 3, docs/stacks.md). The page
- * pool, every free page of RAM from the end of .bss to RAM's last block,
- * whose blocks past the image's word sv commits at their first touch
+ * pool, every free page of RAM from the end of .bss to RAM's end but the
+ * boot state's block, whose units past the image's word sv commits at
+ * their first touch, in the order the pool hands them out
  * (cell/sys.h, SYS_CELL_RAM_SIZE); the page-in that cell/vectors.S calls for a translation
  * fault inside a declared stack, which maps a page from the pool at the
  * touched address, with a level-3 table first when its 2 MiB has none;
  * trim, which unmaps a stack above a byte and gives the pages back; and the
  * declaration symbol. The stacks' level-2 tables are in .bss (cell/mmu.S),
- * one per possible stack, and the constant level-1 table points at them.
+ * two per possible stack, and a constant level-1 table points at them.
  * Everything here runs with the MMU on; the page-in runs with exceptions
  * masked, on the native stack, and calls sv only to say the pool is empty.
  *
@@ -27,8 +28,11 @@
 #include "cell/cell.h"
 #include "cell/pgtable.h"
 
-extern uint64_t cell_l2_stack[SYS_DATA_STACKS_MAX][512]; /* cell/mmu.S */
-extern uint8_t  __bss_end[];                             /* cell/cell.ld */
+/* A stack's level-2 entries, one for each 2 MiB of it: two tables, side by
+ * side (cell/mmu.S). */
+#define STACK_L2_ENTRIES (SYS_DATA_STACK_SIZE / SYS_BLOCK_SIZE)
+extern uint64_t cell_l2_stack[SYS_DATA_STACKS_MAX][STACK_L2_ENTRIES];
+extern uint8_t  __bss_end[]; /* cell/cell.ld */
 
 /* Decision: weak, so that a C app that declares no stacks defines nothing
  * and runs as before; an app, or the C the compiler emits, defines it
@@ -43,17 +47,24 @@ __attribute__((weak)) const uint32_t cell_stack_count = 0;
     SYS_U64(0x0000FFFFFFFFF000) /* bits[47:12]: the next table's or the page's address */
 #define PAGES_PER_STACK (SYS_DATA_STACK_SIZE / SYS_PAGE_SIZE)
 /* Live level-3 tables at most: one per entry of every stack's level-2
- * table, 512 a stack, a table for each 2 MiB of the stack that holds a
+ * tables, 1,024 a stack, a table for each 2 MiB of the stack that holds a
  * page, which is the most there can be. Not fewer: a program that
  * touches a page in each 2 MiB of a stack makes a table for each, which
- * maps one page, and a pool of 1 GiB holds a table and a page for every
+ * maps one page: 512 MiB of the pool for a table and a page for every
  * 2 MiB of all 64 stacks. */
-#define L3_TABLES_MAX (SYS_DATA_STACKS_MAX * (SYS_DATA_STACK_SIZE / SYS_BLOCK_SIZE))
+#define L3_TABLES_MAX (SYS_DATA_STACKS_MAX * STACK_L2_ENTRIES)
+_Static_assert(
+    STACK_L2_ENTRIES % 64 == 0, "a bit a level-2 entry fills whole words (cell_stack_trim)");
 
 /* The pool: the pages never handed out, [pool_next, pool_end), handed
  * out upward; and the pages given back, a stack, the last given back the
  * next out. Page numbers are the page's index in RAM, in
- * [pool_first, pool_end).
+ * [pool_first, pool_end), and never one of the boot state's block,
+ * [POOL_BOOT_FIRST, POOL_BOOT_END), which the bump steps over (cell/sys.h,
+ * SYS_BOOT_END). Upward, and no other way: sv commits RAM past the
+ * image's word a unit at its first touch and only the next unit, so a
+ * page handed out of order would be refused as a stray store (cell/sys.h,
+ * SYS_CELL_RAM_SIZE).
  *
  * The stack is kept in pages given back. A chunk is one such page: its
  * first word the address of the chunk under it, 0 for none, and the
@@ -86,7 +97,9 @@ static uint32_t pool_chunk_used; /* the entries of the top chunk, 0 to CHUNK_ENT
 static uint32_t pool_backs;      /* the pages given back and not taken, chunks among them */
 static uint32_t pool_next;
 static uint32_t pool_first; /* the first page after .bss */
-static uint32_t pool_end;   /* RAM's last block, SYS_BOOT_BLOCK_IPA */
+static uint32_t pool_end;   /* RAM's end */
+#define POOL_BOOT_FIRST ((uint32_t)((SYS_BOOT_BLOCK_IPA - SYS_CELL_RAM_IPA) / SYS_PAGE_SIZE))
+#define POOL_BOOT_END   ((uint32_t)((SYS_BOOT_END - SYS_CELL_RAM_IPA) / SYS_PAGE_SIZE))
 
 /* Per stack, one past the highest page mapped since its last trim: the
  * bound of trim's scan. And the live level-3 tables of every stack. */
@@ -101,19 +114,24 @@ static uint32_t page_of(uint64_t desc) {
     return (uint32_t)(((desc & DESC_ADDR) - SYS_CELL_RAM_IPA) / SYS_PAGE_SIZE);
 }
 
-/* The pages the pool has left. */
+/* The pages the pool has left: the boot state's block is none of them. */
 static uint32_t pool_left(void) {
-    return pool_end - pool_next + pool_backs;
+    uint32_t boot = pool_next <= POOL_BOOT_FIRST ? POOL_BOOT_END - POOL_BOOT_FIRST : 0;
+    return pool_end - pool_next - boot + pool_backs;
 }
 
 /* Whether ipa is a page the pool has handed out: what a chunk may hold. */
 static int pool_handed(uint64_t ipa) {
-    return ipa % SYS_PAGE_SIZE == 0 && ipa >= page_ipa(pool_first) && ipa < page_ipa(pool_next);
+    return ipa % SYS_PAGE_SIZE == 0 && ipa >= page_ipa(pool_first) && ipa < page_ipa(pool_next)
+        && (ipa < SYS_BOOT_BLOCK_IPA || ipa >= SYS_BOOT_END);
 }
 
 static uint32_t pool_take(void) {
     cell_assert(pool_left() > 0); /* the caller checked */
     if (pool_backs == 0) {
+        if (pool_next == POOL_BOOT_FIRST) {
+            pool_next = POOL_BOOT_END; /* over the boot state's block */
+        }
         cell_assert(pool_chunk == 0 && pool_next < pool_end);
         return pool_next++;
     }
@@ -135,6 +153,7 @@ static uint32_t pool_take(void) {
 
 static void pool_give(uint32_t page) {
     cell_assert(page >= pool_first && page < pool_next);
+    cell_assert(page < POOL_BOOT_FIRST || page >= POOL_BOOT_END);
     cell_assert(pool_backs < pool_next - pool_first);
     if (pool_chunk == 0 || pool_chunk_used == CHUNK_ENTRIES) {
         uint64_t* chunk = (uint64_t*)(uintptr_t)page_ipa(page);
@@ -171,8 +190,8 @@ void cell_stack_init(void) {
      * runtime would have its counts here. */
     cell_assert(pool_next == 0 && pool_backs == 0 && pool_chunk == 0 && l3_tables == 0);
     pool_first = (uint32_t)((bss_end - SYS_CELL_RAM_IPA + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE);
-    pool_end = (uint32_t)((SYS_BOOT_BLOCK_IPA - SYS_CELL_RAM_IPA) / SYS_PAGE_SIZE);
-    cell_assert(pool_end - pool_first >= SYS_POOL_MIN / SYS_PAGE_SIZE);
+    pool_end = (uint32_t)(SYS_CELL_RAM_SIZE / SYS_PAGE_SIZE);
+    cell_assert(pool_first + SYS_POOL_MIN / SYS_PAGE_SIZE <= POOL_BOOT_FIRST);
     /* Decision: handed out from the lowest page up, so that a growing
      * stack walks RAM upward through blocks the cell has not touched,
      * which is what the first-touch number measures. */
@@ -248,17 +267,17 @@ static void say_empty(uint32_t k, uint64_t byte) {
 }
 
 /* Called from cell/vectors.S for a translation fault at level 2 or 3 at far,
- * inside the usable GiB of a declared stack (the assembly checked the
+ * inside the usable 2 GiB of a declared stack (the assembly checked the
  * syndrome, the guard bit and the count). Maps the touched page and up to
  * SYS_DATA_STACK_PAGES_PER_FAULT - 1 after it that are unmapped and inside
  * the stack. Returns 0 with the page mapped; or 1, with the message
  * written, when the pool is empty, and the caller takes the record path. */
 /* The address the page-in is paging in, 0 when it runs not: read by the
- * vectors and cell_stack_refused when sv refuses a block of RAM the
+ * vectors and cell_stack_refused when sv refuses a unit of RAM the
  * page-in's own store reaches, a level-3 table's (cell/vectors.S). */
 uint64_t cell_paging_far;
 
-/* A block of RAM sv refused a stack, said before the fault record
+/* A unit of RAM sv refused a stack, said before the fault record
  * (cell/sys.h, SYS_CELL_RAM_SIZE): sv handed the store back as a
  * synchronous external abort, Arm ARM "ISS encoding for an exception from
  * a Data Abort", EC 0b100101 with DFSC 0b010000, whose FAR_EL1 is the
@@ -276,14 +295,14 @@ void cell_stack_refused(const struct sys_fault* fault) {
     }
     uint64_t at = cell_paging_far != 0 ? cell_paging_far : fault->far;
     uint64_t off = at - SYS_DATA_STACK_VA;
-    if (at < SYS_DATA_STACK_VA || (off >> 31) >= cell_stack_count
-        || (off & (SYS_U64(1) << 30)) != 0)
+    if (at < SYS_DATA_STACK_VA || off / SYS_DATA_STACK_STRIDE >= cell_stack_count
+        || off % SYS_DATA_STACK_STRIDE >= SYS_DATA_STACK_SIZE)
     {
         return;
     }
     char     line[96];
     uint64_t n = put_str(line, "cell: stack ");
-    n += put_u64(line + n, off >> 31);
+    n += put_u64(line + n, off / SYS_DATA_STACK_STRIDE);
     n += put_str(line + n, ": sv has no RAM for byte ");
     n += put_u64(line + n, off % SYS_DATA_STACK_STRIDE);
     n += put_str(line + n, "\n");
@@ -336,9 +355,16 @@ static int table_empty(const uint64_t* table) {
 
 /* Decision: top is a byte offset and the page holding byte top - 1 stays,
  * so that a program trims to its stack's top and keeps what it holds. The
- * scan runs to the high-water mark, not the GiB. A level-3 table left with
+ * scan runs to the high-water mark, not the stack's end. A level-3 table left with
  * no page goes back to the pool, so that a stack holds the tables its
- * pages need and no more pool than that. */
+ * pages need and no more pool than that.
+ *
+ * Decision: the TLB is invalidated only in the 2 MiB of the stack that had
+ * a level-3 table when the trim came (had, a bit each), since a TLB holds
+ * an entry only of a page that was mapped. By every page of the span
+ * instead, a stack with its first page and its last mapped took 62 ms to
+ * trim, as long as one with every page of its 2 GiB
+ * (docs/measurements/trim-span.md). */
 void cell_stack_trim(uint32_t k, uint64_t top) {
     cell_assert(k < cell_stack_count && top <= SYS_DATA_STACK_SIZE);
     uint32_t first = (uint32_t)((top + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE);
@@ -346,6 +372,8 @@ void cell_stack_trim(uint32_t k, uint64_t top) {
     if (first >= high) {
         return;
     }
+    uint64_t had[STACK_L2_ENTRIES / 64];
+    memset(had, 0, sizeof had);
     /* Bound: high - first pages, at most PAGES_PER_STACK. */
     for (uint32_t p = first; p < high; p++) {
         uint64_t* l2 = &cell_l2_stack[k][p / 512];
@@ -353,6 +381,7 @@ void cell_stack_trim(uint32_t k, uint64_t top) {
             p |= 511; /* no table: on to the next 2 MiB */
             continue;
         }
+        had[p / 512 / 64] |= UINT64_C(1) << (p / 512 % 64);
         cell_assert((*l2 & 0x3) == PT_TABLE);
         uint64_t* l3 = (uint64_t*)(uintptr_t)(*l2 & DESC_ADDR);
         uint64_t* e = &l3[p % 512];
@@ -375,7 +404,11 @@ void cell_stack_trim(uint32_t k, uint64_t top) {
      * holds the pages or the freed tables' entries. */
     __asm__ volatile("dsb ishst" ::: "memory");
     uint64_t base = SYS_DATA_STACK_VA + k * SYS_DATA_STACK_STRIDE;
-    for (uint32_t p = first; p < high; p++) {
+    for (uint32_t p = first; p < high; p++) { /* Bound: as the scan's */
+        if (((had[p / 512 / 64] >> (p / 512 % 64)) & 1) == 0) {
+            p |= 511; /* it had no table, so no page: no entry to invalidate */
+            continue;
+        }
         uint64_t arg = ((base + (uint64_t)p * SYS_PAGE_SIZE) >> 12) & ((SYS_U64(1) << 44) - 1);
         __asm__ volatile("tlbi vaae1is, %0" : : "r"(arg) : "memory");
     }

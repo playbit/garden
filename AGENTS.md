@@ -496,8 +496,8 @@ anywhere: no packages, no init system, no shell inside the image.
   `tests/swell` (what `sv` refuses of the RAM cells take, the same
   section, with `incognito=1`: each root makes 32 MiB of Memory objects
   and touches none, spawns cells whose `.bss` is promised at their
-  SPAWN until one is refused, then grows data stack 0 by 48 MiB, 2 MiB
-  at a time, until a block is refused, its stack's line and fault
+  SPAWN until one is refused, then grows data stack 0 by 48 MiB, saying
+  each megabyte, until a block is refused, its stack's line and fault
   record ending it and its cells; the image four times, every refusal
   is for a slot's share, `sv`'s "RAM refused" line at the end says
   which; eight times, their 256 MiB of objects leave the room less
@@ -566,23 +566,34 @@ anywhere: no packages, no init system, no shell inside the image.
   only the second, the two blocks mapped as neighbours and then apart in
   IPA, and the runtime's `memcpy` across it right after a commit, every
   byte read back as stored, docs/m3.md 4; with `incognito=1`, since each
-  run leaves three spaces in the store), `tests/guard` (a write into the
-  guard GiB above
-  stack 0: a fault record, the run ends), `tests/ramtouch` (a cell's
+  run leaves three spaces in the store), `tests/guard` (the first byte of
+  data stack 0 and its last, 2 GiB up, written and read back, then a
+  write into the guard above it: a fault record, the run ends), `tests/ramtouch` (a cell's
   RAM past the blocks the image's word names committed at its first
-  touch, cell/sys.h `SYS_CELL_RAM_SIZE`: five blocks far past `.bss`
-  stored into, one after a load, and read back, and five more first
+  touch, and only the unit after the last one committed, cell/sys.h
+  `SYS_CELL_RAM_SIZE`: the three blocks after the start's stored into in
+  order, one after a load, and read back, and four more first
   touched by a `stp` with a pre-index, an `ldp`, a load into its own
-  base and a store across two blocks; a WRITE from a block
+  base and a store across a block's end; a WRITE from a block
   never touched and into one, each `SYS_E_BOUNDS`, and from a touched
   one written; then a child that stores into the guard below its native
   stack, which `sv` refuses and hands back as an external abort, and one
   that jumps into RAM it never touched, which the host does the same
-  for; and two that grow a data stack until `sv` refuses a block of the
+  for; two that grow a data stack until `sv` refuses a block of the
   pool past the slot's share, one in the page-in's zeroing of a table
   and one at the program's store, each `cell: stack 0: sv has no RAM
-  for byte <n>` before its record: four fault records, the run goes on,
-  `ramtouch: ok`; with `incognito=1`), `tests/kv` (the key-value
+  for byte <n>` before its record; and one that stores 64 MiB past the
+  last block its RAM has, `a stray access`: five fault records, the run
+  goes on, `ramtouch: ok`; with `incognito=1`), `tests/grown` (a cell's
+  RAM past its first GiB, with `incognito=1 mem=49152`, a machine whose
+  eighth holds it: a cell spawned twice into one slot, each filling
+  three data stacks to 5 GiB, stack 0 to its whole 2 GiB, the pool
+  walking over the boot state's block and past 2 and 4 GiB, where the
+  unit `sv` commits becomes 4 and 8 MiB, every page read back, then 2 GiB
+  trimmed and 1 GiB filled again from the pages given back; the second
+  runs because the first one's end gave its RAM back; `sv`'s last line
+  says 1,663 units at first touches in 3 extents; on the usual 2,048 MiB
+  it is refused at its share and exits 1), `tests/kv` (the key-value
   store of docs/kv.md in a cell: its first boot fills 1,000 entries,
   pins a reader across a write, aborts, rolls back to a savepoint, forks
   and lands, opens the same space READ-only, earns every refusal,
@@ -714,7 +725,9 @@ anywhere: no packages, no init system, no shell inside the image.
   on `run.sh`'s line are `sv`'s options and go before the images, except
   `incognito=1`, which is `vzrun`'s: the store on a copy-on-write clone
   of `_build/store.img` that the run throws away, so that a test leaves
-  the image as it found it (docs/vzrun.md 2), `pause=<seconds>`, the
+  the image as it found it (docs/vzrun.md 2), `mem=<MiB>`, `run.sh`'s:
+  the VM's memory, 2048 without it, for a test that wants a larger
+  machine (`tests/grown`), `pause=<seconds>`, the
   test of `tests/time` above, and `display=1` (or
   `display=<W>x<H>`, the size in points), also `vzrun`'s: a window on
   the Mac that shows what the stream of the GPU ring that has the
@@ -789,14 +802,26 @@ anywhere: no packages, no init system, no shell inside the image.
   words, or `-f <file>` at the file's times), `push <image>` (the image
   into init's image cache, kept in init's store from boot to boot and
   named by the SHA-256 of its bytes, which it prints; docs/source.md 9,
-  docs/store.md), `start <hash> <label> [client] [discard]` (a cell from the
-  cache under the label, without a reboot, pinning nothing;
+  docs/store.md), `start <hash> <label> [client] [discard] [ram=<MiB>]` (a cell from the
+  cache under the label, without a reboot, pinning nothing; `ram=` names
+  the share of RAM of the cell's slot, for it and the cells spawned
+  under it, where the default is an eighth of the machine, cell/sys.h
+  `struct sys_cell_start`;
   `stop <cell>` ends it, a fault ends only its cell), `images` (the
   cache and its pins), `pin <name> <hash>`, `unpin <name>`, `collect`
   (every image no pin, no running cell and no root of the boot space
   keeps, deleted), `load
-  <image> [client] [discard]` (a push and a start under `/garden/<path>`, the name
-  a boot gives the image), `cells`, `caps <cell>`, `spaces` and `tree`
+  <image> [client] [discard] [ram=<MiB>]` (a push and a start under `/garden/<path>`, the name
+  a boot gives the image; `tests/runaway`, a program whose data stack
+  grows for ever, loaded so into an instance booted with `offscreen=1
+  incognito=1 gateway=0 _build/apps/gateway.bin`, ends 222 MiB
+  into its stack, `past its slot's share of 220 MiB`, and with `ram=512`
+  513 MiB in, `of 512 MiB`, each with the stack's line and its
+  fault record, which `garden console` shows; such an instance has
+  2,048 MiB, so a share past the machine's room ends at `the machine
+  has no room for a unit more`, and a larger cell wants `./run.sh
+  incognito=1 agent=1 gateway=0 mem=<MiB> _build/apps/gateway.bin`
+  under the same `garden load`), `cells`, `caps <cell>`, `spaces` and `tree`
   (the inspector: sv's tables and the compositor's scene as records,
   docs/m6.md 6), `shot [x y w h]` (the display, or a rectangle of it,
   as a PNG of the display's own values, no colour profile and no
@@ -1049,10 +1074,11 @@ anywhere: no packages, no init system, no shell inside the image.
   superblock copy the other serves and every post is there),
   `tests/bench` (the M2 numbers of docs/m2.md 7, acceptance 9; each run
   adds 576 MiB to the store image, which deleting `_build/store.img`
-  wipes). `snapshot=<cell>` before the images commits that cell's RAM as
-  a space of 512 blocks when it exits, writing the blocks that hold
-  pages in the RAM or on the drive, unless a cell holds blocks of that
-  space or it is of another size than RAM's, which `sv` then says, and,
+  wipes). `snapshot=<cell>` before the images commits the first GiB of
+  that cell's RAM as a space of 512 blocks when it exits, writing the
+  blocks that hold pages in the RAM or on the drive, unless a cell holds
+  blocks of that space, it is of another size, or the cell's RAM went
+  past its first GiB, which `sv` then says, and,
   on the next boot with the flag, reads the blocks that hold pages back
   and says how many verify (acceptance 10), or that it is of another
   size and not read; nothing restores it.

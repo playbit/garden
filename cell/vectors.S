@@ -37,7 +37,7 @@
  * doorbell, which sv treats as a protocol error and answers with a register
  * dump and termination. The first record is left intact. The page-in sets
  * cell_fault_depth while it runs, so a fault inside it ends here too, but
- * for an access sv refused, a block of RAM or the guard below the native
+ * for an access sv refused, a unit of RAM or the guard below the native
  * stack handed back as an external abort (cell/sys.h, SYS_CELL_RAM_SIZE),
  * which takes the record path: the ring is not what failed, and sv ends
  * the cell at its next touch of RAM not committed, so it cannot loop.
@@ -118,18 +118,18 @@ cell_fault_entry:
   and x1, x0, #0x3e                  // DFSC[5:1] = 0b00011: level 2 or 3
   cmp x1, #0x6
   b.ne 3f
-  // "FAR_EL1": the faulting VA. Stack k is at 4 GiB + 2k GiB and its guard
-  // is the odd GiB after it, so with x0 = FAR - 4 GiB, bit 30 set is a
-  // guard and x0 >> 31 is k. An address below 4 GiB wraps to a huge k and
-  // one above the last stack is k >= 64, so one unsigned compare against
-  // cell_stack_count, at most 64 (cell_init asserts it), refuses both and
-  // every undeclared stack.
+  // "FAR_EL1": the faulting VA. Stack k is at 1 TiB + 4k GiB and its guard
+  // is the 2 GiB after its own 2, so with x0 = FAR - 1 TiB, bit 31 set is
+  // a guard and x0 >> 32 is k (cell/sys.h asserts the three numbers). An
+  // address below 1 TiB wraps to a huge k and one above the last stack is
+  // k >= 64, so one unsigned compare against cell_stack_count, at most 64
+  // (cell_init asserts it), refuses both and every undeclared stack.
   mrs x0, far_el1
   tbnz x0, #63, 5f                   // the high half: the space slots, below
   mov x1, #SYS_DATA_STACK_VA
   sub x0, x0, x1
-  tbnz x0, #30, 3f
-  lsr x0, x0, #31
+  tbnz x0, #31, 3f
+  lsr x0, x0, #32
   adrp x1, cell_stack_count
   ldr w1, [x1, :lo12:cell_stack_count]
   cmp x0, x1
@@ -201,7 +201,7 @@ cell_fault_entry:
 
 1:
   // An access of a page-in's that sv refused (cell/sys.h,
-  // SYS_CELL_RAM_SIZE): the zeroing of a level-3 table from a block of RAM
+  // SYS_CELL_RAM_SIZE): the zeroing of a level-3 table from a unit of RAM
   // it would not commit, or a frame of the page-in's C below the native
   // stack, in the guard; handed back as a synchronous external abort, EC
   // 0b100101 with DFSC 0b010000 (Arm ARM, "ISS encoding for an exception

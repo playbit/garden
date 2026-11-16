@@ -1052,6 +1052,7 @@ static void cells_limit_set(const char** envp, uint32_t line_slots) {
         sv_die("bug: a limit of cells below the line's slots, or past every index");
     }
     descriptors_table(fds);
+    cell_ram_check();
     /* A slot's share of RAM past its cells' first blocks (sv/cell.h,
      * cell_ram_share): an eighth of what the machine holds now, before any
      * cell, so that one program whose RAM runs away leaves the rest to the
@@ -1091,7 +1092,8 @@ static int64_t start_memory(
     const char*         name,
     uint64_t            image_size,
     uint32_t            blocks,
-    const struct share* share) {
+    const struct share* share,
+    uint32_t            limit) {
     int      huge = index < CELL_HUGE_SLOTS;
     uint64_t cell = huge ? SV_CELL_RAM_HUGE : SV_CELL_RAM;
     uint64_t held = huge ? SYS_BLOCK_SIZE : SV_CELL_IMAGE; /* of the image, in cell */
@@ -1102,7 +1104,7 @@ static int64_t start_memory(
         more = (in_head - held + SYS_BLOCK_SIZE - 1) & ~(SYS_BLOCK_SIZE - 1);
     }
     uint64_t promised;
-    int64_t  r = cell_ram_start_room(blocks, share, &promised);
+    int64_t  r = cell_ram_start_room(blocks, share, limit, &promised);
     if (r < 0) {
         return r;
     }
@@ -1310,7 +1312,11 @@ int64_t sv_cell_start(
      * the slot was made before; a cell started in it begins there. */
     const struct share* held =
         (uint32_t)index < sv_cell_count ? &sv_cell((uint32_t)index)->share : NULL;
-    r = start_memory((uint32_t)index, a->name, a->size, blocks, held);
+    /* Its share of RAM: what the start names, for the cell and every cell
+     * spawned under it, or the default (cell/sys.h, struct sys_cell_start). */
+    uint32_t named = (uint32_t)(a->ram_share / SYS_BLOCK_SIZE);
+    r = start_memory(
+        (uint32_t)index, a->name, a->size, blocks, held, named != 0 ? named : cell_ram_share);
     if (r < 0) {
         return r;
     }
@@ -1329,6 +1335,14 @@ int64_t sv_cell_start(
     if (r < 0) {
         return r; /* the host refused: the slot is free, and nothing has moved */
     }
+    /* This start's, whatever one before it in the slot named, and this
+     * cell's and its spawned cells' alone: a start passes over a slot
+     * whose share a live cell is still charged to (slot_share_held). Set
+     * past the last call the host can refuse, so that a start that came to
+     * nothing leaves the slot as it found it. Nothing reads the limit
+     * between start_memory, which was given this start's, and the cell's
+     * first touch (cell_ram_limit). */
+    c->share.ram_named = named;
     memcpy(c->heap_name, c->name, sizeof c->heap_name);
     space_heap(c, c->heap_name, 0);
     space_default_store(c, c->heap_name, 0);
@@ -1407,7 +1421,12 @@ int64_t sv_cell_spawn(
      * now, which a cell holding the image with WRITE may have changed. */
     uint32_t blocks = parent->ram_start;
     r = start_memory(
-        (uint32_t)index, parent->heap_name, parent->image_size, blocks, cell_share(parent));
+        (uint32_t)index,
+        parent->heap_name,
+        parent->image_size,
+        blocks,
+        cell_share(parent),
+        cell_ram_limit(cell_share(parent)));
     if (r < 0) {
         return r;
     }
@@ -2095,7 +2114,7 @@ static uint64_t first_cell(const char** envp, uint64_t argc) {
  * whose blocks past the first two are more than a share is refused by it
  * (sv/cell.c, cell_ram_start_room). */
 static void boot_memory(uint32_t index, const char* path, uint64_t image_size, uint32_t blocks) {
-    if (start_memory(index, path, image_size, blocks, NULL) == 0) {
+    if (start_memory(index, path, image_size, blocks, NULL, cell_ram_share) == 0) {
         return;
     }
     uint32_t past = blocks > CELL_RAM_START_LEAST ? blocks - CELL_RAM_START_LEAST : 0;

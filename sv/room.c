@@ -238,8 +238,9 @@ static int holds(uint64_t have, uint64_t owe, uint64_t bytes) {
 /* The RAM's part of what sv has promised (sv/room.h): the blocks of
  * cells' RAM past their first CELL_RAM_START_LEAST, promised whole when
  * committed, at a start or a first touch, as a sum that a commit raises
- * and a cell's end lowers by what its blocks lacked then, and that
- * cell_ram_recount sets when the sum alone would say no. */
+ * and a cell's end lowers by that cell's part of it (sv/cell.h,
+ * ram_owed), and that cell_ram_recount sets, with every cell's part, when
+ * the sum alone would say no. */
 static uint64_t ram_owed;
 
 void room_ram_promise(uint64_t bytes) {
@@ -319,7 +320,7 @@ void room_report(void) {
         [ROOM_CELL] = "a cell's start",
         [ROOM_MEMORY] = "a Memory object",
         [ROOM_UNIT] = "a unit of the block pool",
-        [ROOM_RAM] = "a block of a cell's RAM",
+        [ROOM_RAM] = "a unit of a cell's RAM",
     };
     for (uint32_t use = 0; use < ROOM_USES; use++) {
         if (refused[use].count == 0) {

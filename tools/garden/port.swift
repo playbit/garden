@@ -1119,25 +1119,32 @@ struct StartResult {
     var line: String { "cell \(cell) runs \(label), in \(us) us" }
 }
 
+// A slot's share of RAM as a start names it: whole blocks of 2 MiB, up to
+// RAM's 511 GiB (cell/sys.h, SYS_CELL_RAM_SIZE), which sv checks too.
+let ramShareRule = "a share of RAM is a number of MiB, a multiple of 2 from 2 to 523264"
+func ramShareValid(_ mib: UInt32) -> Bool { mib >= 2 && mib % 2 == 0 && mib <= 523264 }
+
 // A cell from the cached image under the label, which names its heap and
 // its default store; the cell's index comes back. A start pins nothing.
-func start(_ c: Connection, hash: String, label: String, client: Bool, discard: Bool) throws -> StartResult {
+// ramMiB is its slot's share of RAM, 0 for the default (cell/agent.h,
+// struct agent_start).
+func start(_ c: Connection, hash: String, label: String, client: Bool, discard: Bool, ramMiB: UInt32 = 0) throws -> StartResult {
     let h = try parseHash(hash)
     let labelBytes = Array(label.utf8)
     if labelBytes.isEmpty || labelBytes.count >= BOOT_PATH_MAX || labelBytes.contains(0) {
         throw Failure("\(label): a label is 1 to \(BOOT_PATH_MAX - 1) bytes")
     }
     let flags = (client ? CELL_CLIENT : 0) | (discard ? CELL_DISCARD : 0)
-    let payload = h + le32(flags) + le32(0) + labelBytes + [UInt8](repeating: 0, count: BOOT_PATH_MAX - labelBytes.count)
+    let payload = h + le32(flags) + le32(ramMiB) + labelBytes + [UInt8](repeating: 0, count: BOOT_PATH_MAX - labelBytes.count)
     let start = DispatchTime.now().uptimeNanoseconds
     try sendRecord(c, AGENT_START, payload)
     guard let result = try recvDone(c, timeoutMs: 10000) else { throw Failure("no DONE for the start within 10 s", lost: true) }
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
     switch result {
     case INIT_E_NOIMAGE: throw Failure("the image cache holds no image \(hash): garden push it first")
-    case SYS_E_FULL: throw Failure("the start was refused (-5): no free cell slot, the starts waiting for a slot at their limit, or all 16 image objects in use by live cells and cells they spawned")
+    case SYS_E_FULL: throw Failure("the start was refused (-5): no free cell slot, the starts waiting for a slot at their limit, all 16 image objects in use by live cells and cells they spawned, or an image whose static data the machine's memory or the slot's share of RAM does not hold")
     case KV_E_CORRUPT: throw Failure("the image cache's entry for \(hash) is not that image, and was deleted: garden push it again")
-    case ..<0: throw Failure("the start was refused: \(result) (a client without a compositor, a bad label, a label with #, or a label a system cell runs under, is -1)")
+    case ..<0: throw Failure("the start was refused: \(result) (a client without a compositor, a bad label, a label with #, a label a system cell runs under, or a share of RAM that is not whole blocks of 2 MiB or more than 523,264 MiB, is -1)")
     default: return StartResult(cell: UInt32(result), label: label, us: us)
     }
 }
@@ -1223,12 +1230,12 @@ struct LoadResult {
 // A push and a start under the name a boot would give the image,
 // /garden/<path>, so that it finds the heap a boot-time run of the same
 // image made; the cell's index comes back.
-func load(_ c: Connection, image: String, client: Bool, discard: Bool) throws -> LoadResult {
+func load(_ c: Connection, image: String, client: Bool, discard: Bool, ramMiB: UInt32 = 0) throws -> LoadResult {
     let cellName = "/garden/" + (try repoPath(image))
     if Array(cellName.utf8).count >= BOOT_PATH_MAX { throw Failure("\(cellName): longer than a name may be") }
     let start0 = DispatchTime.now().uptimeNanoseconds
     let p = try push(c, image: image)
-    let s = try start(c, hash: p.hash, label: cellName, client: client, discard: discard)
+    let s = try start(c, hash: p.hash, label: cellName, client: client, discard: discard, ramMiB: ramMiB)
     return LoadResult(cell: s.cell, name: cellName, bytes: p.bytes, us: (DispatchTime.now().uptimeNanoseconds - start0) / 1000)
 }
 

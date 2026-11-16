@@ -259,10 +259,10 @@ static enum start_cause cause_of(enum vm_part part) {
 #define CELL_RAM_SMALL_HEAD (2 * SYS_BLOCK_SIZE)
 #define CELL_RAM_SMALL_TAIL SYS_BLOCK_SIZE
 _Static_assert(
-    SYS_STACK_BOTTOM >= SYS_CELL_RAM_END - CELL_RAM_SMALL_TAIL,
-    "the native stack and the boot state are in the RAM's last block");
+    SYS_STACK_BOTTOM >= SYS_BOOT_END - CELL_RAM_SMALL_TAIL,
+    "the native stack and the boot state are in the last block of RAM's first GiB");
 _Static_assert(
-    CELL_RAM_SMALL_HEAD + CELL_RAM_SMALL_TAIL < SYS_CELL_RAM_SIZE,
+    CELL_RAM_SMALL_HEAD + CELL_RAM_SMALL_TAIL < CELL_RAM_OWN,
     "a cell's RAM has blocks between its small-page ends");
 
 /* The slot's RAM, once, and a VM made afresh on it with its vCPU at the
@@ -275,7 +275,7 @@ _Static_assert(
  * A slot whose last cell left a VM: that VM goes and a new one takes the
  * slot's RAM, as a first boot does (sv/vm.h, vm_destroy). The RAM's pages
  * go first: the next cell's touches fault in zero pages, where a memset
- * would back every page of the 1 GiB, and of 64 MiB took 30 ms. They
+ * would back every page of the first GiB, and of 64 MiB took 30 ms. They
  * went where the last cell ended (cell_ended), for the machine's memory;
  * this call is what a new cell's zero RAM rests on, whatever was written
  * there since, and finds nothing to drop when nothing was. A refusal of
@@ -284,10 +284,19 @@ _Static_assert(
  * vm_made says. The end of the old VM is not a thing the host gives: when
  * it fails, sv ends.
  *
+ * A slot whose last cell's RAM went past its first GiB has no VM either:
+ * that cell's VM ended with it, before its pages went (cell_ended). Its
+ * first GiB's pages were dropped there and its extents unmapped, and no
+ * call here drops them again, so that slot's zero RAM rests on the end's
+ * madvise and on nothing writing a slot's RAM between a cell's end and
+ * the next start: sv writes a cell's RAM for a cell that runs or waits
+ * and at its preparing, and for no other.
+ *
  * Either way the RAM a cell is written into is zero, every byte: new from
- * the host, or dropped here. The cell counts on it for all that its image
- * and its boot state do not cover, its .bss first (cell/sys.h,
- * SYS_CELL_RAM_SIZE), so no path may hand a slot's RAM on as it was. */
+ * the host, dropped here, or dropped at the last cell's end. The cell
+ * counts on it for all that its image and its boot state do not cover,
+ * its .bss first (cell/sys.h, SYS_CELL_RAM_SIZE), so no path may hand a
+ * slot's RAM on as it was. */
 static int64_t slot_vm(struct cell* c, uint32_t blocks, struct vm_refusal* why) {
     if (c->ram == NULL) {
         if (c->vm_made) {
@@ -296,13 +305,13 @@ static int64_t slot_vm(struct cell* c, uint32_t blocks, struct vm_refusal* why) 
         int      huge = c->index < CELL_HUGE_SLOTS; /* a line's slot: the host's policy */
         uint64_t head = huge ? 0 : CELL_RAM_SMALL_HEAD;
         uint64_t tail = huge ? 0 : CELL_RAM_SMALL_TAIL;
-        if (vm_ram_alloc(SYS_CELL_RAM_SIZE, head, tail, &c->ram, why) < 0) {
+        if (vm_ram_alloc(CELL_RAM_OWN, head, tail, &c->ram, why) < 0) {
             return -1;
         }
     }
     if (c->vm_made) {
-        int64_t r = vm_refuse() ? -LINUX_ENOMEM
-                                : linux_madvise(c->ram, SYS_CELL_RAM_SIZE, LINUX_MADV_DONTNEED);
+        int64_t r =
+            vm_refuse() ? -LINUX_ENOMEM : linux_madvise(c->ram, CELL_RAM_OWN, LINUX_MADV_DONTNEED);
         if (r < 0) {
             why->part = VM_PART_RAM;
             why->call = "madvise of a slot's RAM (CONFIG_ADVISE_SYSCALLS?)";
@@ -331,7 +340,7 @@ static int64_t slot_vm(struct cell* c, uint32_t blocks, struct vm_refusal* why) 
         {
             .slot = 0,
             .ipa = SYS_STACK_BOTTOM,
-            .size = SYS_CELL_RAM_END - SYS_STACK_BOTTOM,
+            .size = SYS_BOOT_END - SYS_STACK_BOTTOM,
             .host = c->ram + (SYS_STACK_BOTTOM - SYS_CELL_RAM_IPA),
         },
     };
@@ -381,9 +390,17 @@ static void fresh_state(struct cell* c, uint32_t index) {
     if (c->ram_blocks != 0) {
         sv_die("bug: a cell made in a slot whose last cell's RAM is charged still");
     }
+    if (c->ram_owed != 0) {
+        sv_die("bug: a cell made in a slot whose last cell's RAM is owed still");
+    }
     c->ram_start = 0; /* the start's, after its VM: cell_create and cell_prepare */
-    memset(c->ram_touched, 0, sizeof c->ram_touched);
+    c->ram_next = 0;
     memset(c->ram_whole, 0, sizeof c->ram_whole);
+    for (uint32_t e = 0; e < CELL_RAM_EXTENTS; e++) {
+        if (c->ram_extent[e] != NULL) {
+            sv_die("bug: a cell made in a slot whose last cell's RAM has an extent still");
+        }
+    }
     c->ram_refused = false;
     memset(c->memslot_used, 0, sizeof c->memslot_used);
     c->window_next = SYS_WINDOW_IPA;
@@ -2440,7 +2457,8 @@ static int64_t op_cell_start(struct cell* c, const struct sys_slot* s) {
         return SYS_E_INVALID; /* an empty name, or no NUL within the limit */
     }
     if ((a.flags & ~(uint64_t)(SYS_CELL_CLIENT | SYS_CELL_REPLICATOR | SYS_CELL_DISCARD)) != 0
-        || (a.slot != SYS_CELL_ANY && a.slot >= SYS_CELL_INDEX_LIMIT) || a.incarnation != 0)
+        || (a.slot != SYS_CELL_ANY && a.slot >= SYS_CELL_INDEX_LIMIT) || a.incarnation != 0
+        || a.ram_share % SYS_BLOCK_SIZE != 0 || a.ram_share > SYS_CELL_RAM_SIZE)
     {
         return SYS_E_INVALID;
     }
@@ -2745,40 +2763,142 @@ static void cell_drain(struct cell* c) {
     serve(c);
 }
 
-/* ---- A cell's RAM, committed a block at a time (cell/sys.h, SYS_CELL_RAM_SIZE) */
+/* ---- A cell's RAM, committed a unit at a time (cell/sys.h, SYS_CELL_RAM_SIZE) */
 
 /* What a cell's RAM costs the machine, past the start's count of its first
  * CELL_RAM_START_LEAST blocks (sv/main.c, start_memory): every block it
- * holds after them, its start's and those committed at a first touch,
- * is charged to its slot's share, cell_ram_share blocks, and promised
- * to the machine's room whole when committed, owed until the host backs
- * it (sv/room.h). A start the share or the room cannot hold is SYS_E_FULL
- * to whoever asked; a first touch is refused to the cell (ram_refuse).
- * Its end gives them back. */
+ * holds after them, its start's and those of the units committed at a
+ * first touch, is charged to its slot's share, cell_ram_share blocks, and
+ * promised to the machine's room whole when committed, owed until the
+ * host backs it (sv/room.h). A start the share or the room cannot hold is
+ * SYS_E_FULL to whoever asked; a first touch is refused to the cell
+ * (ram_refuse). Its end gives them back. */
 uint32_t cell_ram_share;
 
 static struct {
     uint64_t starts; /* starts whose blocks would pass their slot's share */
     uint64_t share;  /* first touches past their slot's share */
     uint64_t room;   /* first touches the machine had no room for */
-    uint64_t host;   /* first touches whose memslot the host refused */
+    uint64_t host;   /* first touches whose mapping or memslot the host refused */
     uint64_t guard;  /* touches of the guard below a native stack */
+    uint64_t stray;  /* first touches of a unit that is not the next */
 } ram_refusals;
 
-/* Whether block b of c's RAM has its memslot: the start's, or one a first
- * touch committed. */
-static bool ram_committed(const struct cell* c, uint64_t b) {
-    return b < c->ram_start || ((c->ram_touched[b / 64] >> (b % 64)) & 1) != 0;
+/* How far a cell's RAM went past its first GiB, the most of the run, for
+ * its last lines: the units committed at first touches, their bytes, and
+ * the extents of sv's memory beyond the slot's own. */
+static struct {
+    uint32_t units;
+    uint64_t bytes;
+    uint32_t extents;
+} ram_most;
+
+/* The units of a cell's RAM are committed in order (cell/sys.h,
+ * SYS_CELL_RAM_SIZE): the start's blocks, units 0 to ram_start, then one
+ * at a time, each the unit after the last, the boot state's block stepped
+ * over. So what is committed is every unit below ram_next but that block,
+ * and no table says it. */
+/* bytes of c's RAM promised whole: owed by sv until the host backs them
+ * (sv/room.h), and c's part of that sum until its end (ram_release). */
+static void ram_promise(struct cell* c, uint64_t bytes) {
+    c->ram_owed += bytes;
+    room_ram_promise(bytes);
 }
 
-static bool ram_is_whole(const struct cell* c, uint64_t b) {
-    return ((c->ram_whole[b / 64] >> (b % 64)) & 1) != 0;
+static uint32_t ram_unit_after(uint32_t u) {
+    const uint32_t boot = SYS_RAM_BLOCKS_MAX; /* the boot state's block is unit 511 */
+    return u + 1 == boot ? boot + 1 : u + 1;
 }
 
-int64_t cell_ram_start_room(uint32_t blocks, const struct share* share, uint64_t* bytes) {
+static bool ram_is_whole(const struct cell* c, uint32_t u) {
+    return ((c->ram_whole[u / 64] >> (u % 64)) & 1) != 0;
+}
+
+/* The extent of RAM that holds the byte at offset from its base: 0 is the
+ * first GiB, the slot's own mapping, which it keeps from cell to cell; e
+ * from 1 on is the offsets from 2^(e-1) GiB to 2^e GiB, the last ending
+ * with RAM, a mapping of its own each, made at the cell's first commit in
+ * it and unmapped at its end. A slot cannot keep the whole range mapped:
+ * 511 GiB a slot is 500 slots of a process's 256 TiB. A unit lies in one
+ * extent, the units' doublings being the extents' from 2 GiB on, and a
+ * cell that holds n bytes has less than 2n of sv's addresses in extents. */
+static uint32_t ram_extent_of(uint64_t offset) {
+    uint64_t gib = offset >> 30;
+    return gib == 0 ? 0 : 64 - (uint32_t)__builtin_clzll(gib);
+}
+
+static uint64_t ram_extent_base(uint32_t e) {
+    return e == 0 ? 0 : SYS_U64(0x40000000) << (e - 1);
+}
+
+static uint64_t ram_extent_size(uint32_t e) {
+    uint64_t size = e == 0 ? CELL_RAM_OWN : SYS_U64(0x40000000) << (e - 1);
+    uint64_t left = SYS_CELL_RAM_SIZE - ram_extent_base(e);
+    return size < left ? size : left;
+}
+_Static_assert(
+    (SYS_U64(0x40000000) << (CELL_RAM_EXTENTS - 2)) < SYS_CELL_RAM_SIZE
+        && (SYS_U64(0x40000000) << (CELL_RAM_EXTENTS - 1)) >= SYS_CELL_RAM_SIZE,
+    "the extents are RAM's first GiB and its doublings to RAM's end");
+
+/* sv's address of unit u of c's RAM, which is committed, or whose extent
+ * ram_access has just mapped. */
+static uint8_t* ram_unit_host(const struct cell* c, uint32_t u) {
+    uint64_t off = sys_ram_unit_offset(u);
+    uint32_t e = ram_extent_of(off);
+    if (e == 0) {
+        return c->ram + off;
+    }
+    if (e >= CELL_RAM_EXTENTS || c->ram_extent[e] == NULL) {
+        sv_die("bug: a unit of a cell's RAM in an extent that is not mapped");
+    }
+    return c->ram_extent[e] + (off - ram_extent_base(e));
+}
+
+/* Once, at sv's start: the unit table as sv uses it (cell/sys.h,
+ * SYS_RAM_UNITS), which a unit's number indexes ram_whole and a memslot's
+ * id by. Every unit begins where the one before it ended, at a multiple
+ * of its size, and is found again from its first byte and its last; the
+ * last ends RAM; and each lies in one extent of sv's memory, the extents
+ * being RAM, end to end. The constants' own assertions are static; these
+ * are of the three functions. Bound: SYS_RAM_UNITS. */
+void cell_ram_check(void) {
+    uint64_t end = 0;
+    for (uint32_t u = 0; u < SYS_RAM_UNITS; u++) {
+        uint64_t off = sys_ram_unit_offset(u);
+        uint64_t size = sys_ram_unit_size(u);
+        if (off != end || size == 0 || off % size != 0 || size % SYS_BLOCK_SIZE != 0
+            || sys_ram_unit_of(off) != u || sys_ram_unit_of(off + size - 1) != u
+            || ram_extent_of(off) != ram_extent_of(off + size - 1)
+            || ram_extent_of(off) >= CELL_RAM_EXTENTS)
+        {
+            sv_die("bug: the units of a cell's RAM are not its range, end to end");
+        }
+        end = off + size;
+    }
+    uint64_t extents = 0;
+    for (uint32_t e = 0; e < CELL_RAM_EXTENTS; e++) {
+        if (ram_extent_base(e) != extents || ram_extent_of(extents) != e) {
+            sv_die("bug: the extents of a cell's RAM are not its range, end to end");
+        }
+        extents += ram_extent_size(e);
+    }
+    if (end != SYS_CELL_RAM_SIZE || extents != SYS_CELL_RAM_SIZE
+        || sys_ram_unit_of(SYS_CELL_RAM_SIZE - 1) != SYS_RAM_UNITS - 1)
+    {
+        sv_die("bug: the units or the extents of a cell's RAM do not end where it does");
+    }
+}
+
+uint32_t cell_ram_limit(const struct share* share) {
+    return share->ram_named != 0 ? share->ram_named : cell_ram_share;
+}
+
+int64_t cell_ram_start_room(
+    uint32_t blocks, const struct share* share, uint32_t limit, uint64_t* bytes) {
     uint32_t past = blocks > CELL_RAM_START_LEAST ? blocks - CELL_RAM_START_LEAST : 0;
     uint32_t held = share == NULL ? 0 : share->ram;
-    if (past > cell_ram_share || held > cell_ram_share - past) {
+    if (past > limit || held > limit - past) {
         ram_refusals.starts++;
         return SYS_E_FULL;
     }
@@ -2788,11 +2908,16 @@ int64_t cell_ram_start_room(uint32_t blocks, const struct share* share, uint64_t
 
 /* A start's blocks past the first two, charged to the slot's share, its
  * own until a spawn moves them (cell_ram_recharge), and promised: what
- * start_memory asked the room for. */
+ * start_memory asked the room for. And where the units committed at a
+ * first touch begin: after the start's. */
 static void ram_charge_start(struct cell* c) {
-    c->ram_blocks = c->ram_start > CELL_RAM_START_LEAST ? c->ram_start - CELL_RAM_START_LEAST : 0;
+    if (c->ram_start < CELL_RAM_START_LEAST || c->ram_start > SYS_RAM_BLOCKS_MAX) {
+        sv_die("bug: a start's blocks of RAM out of their range");
+    }
+    c->ram_next = ram_unit_after(c->ram_start - 1);
+    c->ram_blocks = c->ram_start - CELL_RAM_START_LEAST;
     cell_share(c)->ram += c->ram_blocks;
-    room_ram_promise((uint64_t)c->ram_blocks * SYS_BLOCK_SIZE);
+    ram_promise(c, (uint64_t)c->ram_blocks * SYS_BLOCK_SIZE);
 }
 
 void cell_ram_recharge(struct cell* c, struct share* from, struct share* to) {
@@ -2803,18 +2928,50 @@ void cell_ram_recharge(struct cell* c, struct share* from, struct share* to) {
     to->ram += c->ram_blocks;
 }
 
+/* What the units of c past its first two blocks lack of the host's pages,
+ * a unit found whole marked so and not read again: it loses no page while
+ * the cell lives (sv/cell.h, ram_whole). Bound: SYS_RAM_UNITS, and the
+ * pagemap read of every unit not yet whole, 1.2 us for each 2 MiB of it.
+ * A pool that fills the pages it takes leaves its last unit or two, and
+ * the image's .bss its untouched blocks. A program that touches a page
+ * here and there in each large unit leaves them all, and a recount then
+ * reads all of its RAM: 3 ms for a cell of 5 GiB and 25 to 41 for one of
+ * 64, under sv's lock, where a cell of 1 GiB was 0.6 at the most. Debt,
+ * named in docs/measurements/ram-end.md: a recount runs only where the
+ * sums say no, at the machine's room's edge. For the recount alone: a
+ * cell's end reads nothing (ram_release). */
+static uint64_t ram_absent(struct cell* c) {
+    uint64_t absent = 0;
+    for (uint32_t u = CELL_RAM_START_LEAST; u < c->ram_next; u = ram_unit_after(u)) {
+        if (ram_is_whole(c, u)) {
+            continue;
+        }
+        uint64_t lacks = room_absent(ram_unit_host(c, u), sys_ram_unit_size(u));
+        if (lacks == 0) {
+            c->ram_whole[u / 64] |= UINT64_C(1) << (u % 64);
+        }
+        absent += lacks;
+    }
+    return absent;
+}
+
 /* At c's end, before its pages go: its blocks off its slot's share, and
- * what they lacked off what sv owes, read from the host now, which is no
- * more than what was promised of them. Bound: SYS_RAM_BLOCKS_MAX. */
+ * off what sv owes the part of that sum which is this cell's (ram_owed):
+ * every unit's promise since the last recount, and before it what the
+ * recount found its units to lack. Decision: kept with the cell, and not
+ * read from the host here, as it was: the read is of every unit not found
+ * whole, which at the end of a cell that touched its RAM here and there
+ * is all of its range, 0.6 ms a GiB under sv's lock, 39 to 40 ms of the
+ * 45 a cell of 64 GiB of range took to end
+ * (docs/measurements/ram-end.md). It is also the whole of the cell's
+ * part, where the read left in the sum what the cell had been promised
+ * and had since touched, until the next recount. Then the extents it had
+ * go back to the host, pages and addresses: the slot keeps the first
+ * GiB's alone. */
 static void ram_release(struct cell* c) {
     if (c->ram_blocks != 0) {
-        uint64_t absent = 0;
-        for (uint32_t b = CELL_RAM_START_LEAST; b < SYS_RAM_BLOCKS_MAX; b++) {
-            if (ram_committed(c, b) && !ram_is_whole(c, b)) {
-                absent += room_absent(c->ram + (uint64_t)b * SYS_BLOCK_SIZE, SYS_BLOCK_SIZE);
-            }
-        }
-        room_ram_release(absent);
+        room_ram_release(c->ram_owed);
+        c->ram_owed = 0;
         struct share* share = cell_share(c);
         if (share->ram < c->ram_blocks) {
             sv_die("bug: a cell's RAM given back to a share that does not hold it");
@@ -2822,50 +2979,50 @@ static void ram_release(struct cell* c) {
         share->ram -= c->ram_blocks;
         c->ram_blocks = 0;
     }
+    for (uint32_t e = 1; e < CELL_RAM_EXTENTS; e++) {
+        if (c->ram_extent[e] != NULL) {
+            vm_extent_free(c->ram_extent_map[e], ram_extent_size(e));
+            c->ram_extent[e] = NULL;
+            c->ram_extent_map[e] = NULL;
+        }
+    }
     c->ram_start = 0;
+    c->ram_next = 0;
 }
 
 uint64_t cell_ram_recount(void) {
     uint64_t owed = 0;
     for (uint32_t i = 0; i < sv_cell_count; i++) { /* Bound: the slots */
         struct cell* c = sv_cell_slot(i);
-        if (c->ram_blocks == 0) {
-            continue;
-        }
-        for (uint32_t b = CELL_RAM_START_LEAST; b < SYS_RAM_BLOCKS_MAX; b++) {
-            if (!ram_committed(c, b) || ram_is_whole(c, b)) {
-                continue;
-            }
-            uint64_t absent = room_absent(c->ram + (uint64_t)b * SYS_BLOCK_SIZE, SYS_BLOCK_SIZE);
-            if (absent == 0) {
-                c->ram_whole[b / 64] |= UINT64_C(1) << (b % 64);
-            }
-            owed += absent;
+        if (c->ram_blocks != 0) {
+            c->ram_owed = ram_absent(c); /* its part of the sum the caller sets */
+            owed += c->ram_owed;
+        } else if (c->ram_owed != 0) {
+            sv_die("bug: a cell that holds no block of RAM is owed some");
         }
     }
     return owed;
 }
 
+/* An op's buffer is in RAM's first GiB: static data, which ends below the
+ * boot state's block (cell/sys.h, SYS_BOOT_END), or the native stack. RAM
+ * past it is the page pool's, whose pages a program holds by a data
+ * stack's address, never by RAM's. */
 int cell_in_ram(const struct cell* c, uint64_t ipa, uint64_t len) {
-    if (ipa < SYS_CELL_RAM_IPA || ipa - SYS_CELL_RAM_IPA > SYS_CELL_RAM_SIZE
-        || len > SYS_CELL_RAM_SIZE - (ipa - SYS_CELL_RAM_IPA))
+    if (ipa < SYS_CELL_RAM_IPA || ipa - SYS_CELL_RAM_IPA > CELL_RAM_OWN
+        || len > CELL_RAM_OWN - (ipa - SYS_CELL_RAM_IPA))
     {
         return 0;
     }
     if (len == 0 || ipa >= SYS_STACK_BOTTOM) {
-        return 1; /* nothing, or inside the boot state, which runs to RAM's end */
+        return 1; /* nothing, or inside the boot state, which runs to the first GiB's end */
     }
     if (ipa + len > SYS_BOOT_BLOCK_IPA) {
         return 0; /* it reaches the guard below the native stack */
     }
-    uint64_t first = (ipa - SYS_CELL_RAM_IPA) / SYS_BLOCK_SIZE;
-    uint64_t last = (ipa + len - 1 - SYS_CELL_RAM_IPA) / SYS_BLOCK_SIZE;
-    for (uint64_t b = first; b <= last; b++) { /* Bound: SYS_RAM_BLOCKS_MAX */
-        if (!ram_committed(c, b)) {
-            return 0;
-        }
-    }
-    return 1;
+    /* Blocks below the boot state's, units of their own numbers: every
+     * one below ram_next is committed. */
+    return (ipa + len - 1 - SYS_CELL_RAM_IPA) / SYS_BLOCK_SIZE < c->ram_next;
 }
 
 /* The end of c at an access to its RAM, with the reason and the
@@ -2895,7 +3052,7 @@ static void ram_refuse(struct cell* c, const struct vm_exit* e, const char* why)
     print_str(SV_STDERR, ": ");
     print_str(SV_STDERR, why);
     if (why == ram_past_share) {
-        print_u64(SV_STDERR, (uint64_t)cell_ram_share * (SYS_BLOCK_SIZE >> 20));
+        print_u64(SV_STDERR, (uint64_t)cell_ram_limit(cell_share(c)) * (SYS_BLOCK_SIZE >> 20));
         print_str(SV_STDERR, " MiB past its first 4 MiB");
     }
     print_str(SV_STDERR, "\n");
@@ -2905,58 +3062,101 @@ static void ram_refuse(struct cell* c, const struct vm_exit* e, const char* why)
     }
 }
 
-/* A load or store in RAM's GiB that left the cell: a block below
- * SYS_BOOT_BLOCK_IPA that no memslot covers yet, committed here at the
- * cell's first touch of it, its memslot set and the access run again; or
- * the guard below the native stack, which never is. The start's blocks and
- * the boot state have memslots and never leave. */
+/* The host memory of unit u, which is not committed yet: the slot's own
+ * for the first GiB, else its extent's, mapped here when u is the first
+ * unit the cell commits in it. NULL when the host refuses the mapping. */
+static uint8_t* ram_unit_memory(struct cell* c, uint32_t u) {
+    uint32_t e = ram_extent_of(sys_ram_unit_offset(u));
+    if (e != 0 && c->ram_extent[e] == NULL) {
+        uint8_t* host;
+        uint8_t* map;
+        if (vm_extent_alloc(ram_extent_size(e), &host, &map) < 0) {
+            return NULL;
+        }
+        c->ram_extent[e] = host;
+        c->ram_extent_map[e] = map;
+    }
+    return ram_unit_host(c, u);
+}
+
+/* A load or store in RAM's range that left the cell: the first touch of
+ * the unit after the last one committed, which is committed here, its
+ * memslot set and the access run again; or the guard below the native
+ * stack, which never is; or a stray access, to a unit that is not the
+ * next. The start's blocks and the boot state have memslots and never
+ * leave. */
 static void ram_access(struct cell* c, const struct vm_exit* e) {
-    if (e->addr >= SYS_STACK_BOTTOM) {
+    if (e->addr >= SYS_STACK_BOTTOM && e->addr < SYS_BOOT_END) {
         sv_die("bug: an access to a cell's boot state left the cell");
     }
     if (c->ram_refused) {
         ram_end(c, e, "a touch of RAM after one refused");
         return;
     }
-    if (e->addr >= SYS_BOOT_BLOCK_IPA) {
+    if (e->addr >= SYS_BOOT_BLOCK_IPA && e->addr < SYS_STACK_BOTTOM) {
         ram_refusals.guard++;
         ram_refuse(c, e, "the guard below the native stack");
         return;
     }
-    uint64_t b = (e->addr - SYS_CELL_RAM_IPA) / SYS_BLOCK_SIZE;
-    if (ram_committed(c, b)) {
-        sv_die("bug: an access to a committed block of a cell's RAM left the cell");
+    uint32_t u = sys_ram_unit_of(e->addr - SYS_CELL_RAM_IPA);
+    if (u < c->ram_next) {
+        sv_die("bug: an access to a committed unit of a cell's RAM left the cell");
     }
+    if (u != c->ram_next) {
+        ram_refusals.stray++;
+        ram_refuse(c, e, "not the unit after the last its RAM has: a stray access");
+        return;
+    }
+    uint64_t      size = sys_ram_unit_size(u);
+    uint32_t      blocks = (uint32_t)(size / SYS_BLOCK_SIZE);
     struct share* share = cell_share(c);
-    if (share->ram >= cell_ram_share) {
+    uint32_t      limit = cell_ram_limit(share);
+    if (blocks > limit || share->ram > limit - blocks) {
         ram_refusals.share++;
         ram_refuse(c, e, ram_past_share);
         return;
     }
-    if (!room_has(SYS_BLOCK_SIZE, ROOM_RAM)) {
+    if (!room_has(size, ROOM_RAM)) {
         ram_refusals.room++;
-        ram_refuse(c, e, "the machine has no room for a block more");
+        ram_refuse(c, e, "the machine has no room for a unit more");
         return;
     }
-    uint64_t off = b * SYS_BLOCK_SIZE;
-    uint32_t slot = CELL_RAM_MEMSLOT + (uint32_t)b;
-    if (vm_map(&c->vm, slot, SYS_CELL_RAM_IPA + off, SYS_BLOCK_SIZE, c->ram + off, 1) < 0) {
+    uint8_t* host = ram_unit_memory(c, u);
+    if (host == NULL) {
         ram_refusals.host++;
-        ram_refuse(c, e, "the host refused the block a memslot");
+        ram_refuse(c, e, "the host refused the extent a mapping");
         return;
     }
-    c->ram_touched[b / 64] |= UINT64_C(1) << (b % 64);
-    c->ram_blocks++;
-    share->ram++;
-    room_ram_promise(SYS_BLOCK_SIZE);
+    uint64_t ipa = SYS_CELL_RAM_IPA + sys_ram_unit_offset(u);
+    if (vm_map(&c->vm, CELL_RAM_MEMSLOT + u, ipa, size, host, 1) < 0) {
+        ram_refusals.host++;
+        ram_refuse(c, e, "the host refused the unit a memslot");
+        return;
+    }
+    c->ram_next = ram_unit_after(u);
+    c->ram_blocks += blocks;
+    share->ram += blocks;
+    ram_promise(c, size);
+    if (ipa >= SYS_BOOT_END) {
+        /* The units since the start's: those below ram_next but its
+         * blocks' and the boot state's, which this unit is past. */
+        uint32_t units = c->ram_next - c->ram_start - 1;
+        uint64_t bytes =
+            (uint64_t)(c->ram_blocks - (c->ram_start - CELL_RAM_START_LEAST)) * SYS_BLOCK_SIZE;
+        if (bytes > ram_most.bytes) {
+            ram_most.units = units;
+            ram_most.bytes = bytes;
+            ram_most.extents = ram_extent_of(ipa - SYS_CELL_RAM_IPA);
+        }
+    }
     if (e->kind == VM_EXIT_MMIO && vm_access_again(&c->vm) < 0) {
         cell_dead(c, "the vCPU could not be run");
     }
 }
 
 /* An access, outside the doorbell, to an IPA with no memory the cell may
- * access that way: in RAM's GiB, a block's first touch or the guard
- * (ram_access); the first to a space window, whose block is loaded
+ * access that way: in RAM's range, a unit's first touch, the guard or a
+ * stray access (ram_access); the first to a space window, whose block is loaded
  * (docs/project.md 10); a store to a space window closed by sv
  * (docs/m2.md 3), which opens; a load from a window of its own that
  * another cell's commit was remapping at that moment (docs/m3.md 4),
@@ -3075,9 +3275,38 @@ static void cell_ended(struct cell* c) {
      * KVM_RUN, and the snapshot of a cell's RAM was cell_finish's. The
      * VM's stage-2 entries for it go with the pages
      * (LINUX_MADV_DONTNEED, sv/linux.h). Its blocks' charge goes first,
-     * with what they lacked read before the pages go (ram_release). */
+     * and what sv owed for them (ram_release).
+     *
+     * A cell whose RAM went past its first GiB: its VM goes before its
+     * pages. With the VM there the host takes its stage-2 entries away a
+     * block at a time as the pages under them go, 45 to 50 ms a GiB, all
+     * in this hold of sv's lock, in which no other cell's doorbell is
+     * answered: 250 ms for a cell of 5 GiB. Without the VM the cell's
+     * end is the unmapping of its extents, 0.67 ms for each GiB the host
+     * backed and next to nothing for its range, and the VM's own end,
+     * 0.2 to 0.4 ms and 14 the first of a boot: 4 ms of the hold for a
+     * cell that filled 5 GiB, 12 for one that filled 16, and 5 to 7 for
+     * one that touched a byte a unit to 64, 7 GiB backed
+     * (docs/measurements/ram-511g.md, ram-end.md). Debt, named in the
+     * second: the unmapping is in the hold, so a cell that filled 64 GiB
+     * would end in 40 ms of it by that rate. Nothing reads the VM of a
+     * cell that has ended: a lend of it ended in cell_finish, a kick is
+     * for a cell that runs or waits, and its mappings went with its
+     * capabilities. The slot's next start makes a VM as a first start
+     * does, and drops no page: the RAM it finds zero is the RAM dropped
+     * below (slot_vm). A cell that stayed in its first GiB keeps its VM
+     * until then, as before. */
+    if (c->ram_next > CELL_RAM_OWN / SYS_BLOCK_SIZE) {
+        if (!c->vm_made) {
+            sv_die("bug: a cell ended with RAM past its first GiB and no VM");
+        }
+        if (vm_destroy(&c->vm) < 0) {
+            sv_exit(SV_EXIT_SV_ERROR);
+        }
+        c->vm_made = 0;
+    }
     ram_release(c);
-    if (linux_madvise(c->ram, SYS_CELL_RAM_SIZE, LINUX_MADV_DONTNEED) < 0) {
+    if (linux_madvise(c->ram, CELL_RAM_OWN, LINUX_MADV_DONTNEED) < 0) {
         sv_die("madvise of an ended cell's RAM failed (CONFIG_ADVISE_SYSCALLS?)");
     }
     if (!c->exit_owed) {
@@ -3337,22 +3566,33 @@ static void refusals_report(void) {
 void cell_report(void) {
     refusals_report();
     if ((ram_refusals.starts | ram_refusals.share | ram_refusals.room | ram_refusals.host
-         | ram_refusals.guard)
+         | ram_refusals.guard | ram_refusals.stray)
         != 0)
     {
         print_str(SV_STDERR, "sv: RAM refused: ");
         print_u64(SV_STDERR, ram_refusals.starts);
         print_str(SV_STDERR, " starts and ");
         print_u64(SV_STDERR, ram_refusals.share);
-        print_str(SV_STDERR, " blocks past a slot's share of ");
+        print_str(SV_STDERR, " units past their slot's share, ");
         print_u64(SV_STDERR, (uint64_t)cell_ram_share * (SYS_BLOCK_SIZE >> 20));
-        print_str(SV_STDERR, " MiB, ");
+        print_str(SV_STDERR, " MiB where its start named none, ");
         print_u64(SV_STDERR, ram_refusals.room);
-        print_str(SV_STDERR, " blocks the machine had no room for, ");
+        print_str(SV_STDERR, " units the machine had no room for, ");
         print_u64(SV_STDERR, ram_refusals.host);
-        print_str(SV_STDERR, " memslots the host refused, ");
+        print_str(SV_STDERR, " the host refused a mapping or a memslot, ");
         print_u64(SV_STDERR, ram_refusals.guard);
-        print_str(SV_STDERR, " touches of a guard below a native stack\n");
+        print_str(SV_STDERR, " touches of a guard below a native stack, ");
+        print_u64(SV_STDERR, ram_refusals.stray);
+        print_str(SV_STDERR, " stray accesses\n");
+    }
+    if (ram_most.bytes != 0) {
+        print_str(SV_STDERR, "sv: RAM past a cell's first GiB: at the most ");
+        print_u64(SV_STDERR, ram_most.units);
+        print_str(SV_STDERR, " units committed at a cell's first touches, ");
+        print_u64(SV_STDERR, ram_most.bytes >> 20);
+        print_str(SV_STDERR, " MiB, in ");
+        print_u64(SV_STDERR, ram_most.extents);
+        print_str(SV_STDERR, " extents of sv's memory beyond its slot's\n");
     }
     if (handoffs.lent == 0 && handoffs.holder_refused == 0) {
         return;

@@ -796,10 +796,7 @@ static void cache_ask(const struct agent_header* h, const uint8_t* payload) {
         while (n < sizeof a.label && a.label[n] != 0) { /* Bound: the label */
             n++;
         }
-        if (a.reserved != 0) {
-            done(h->type, SYS_E_INVALID);
-            return;
-        }
+        q.size = (uint64_t)a.ram_mib << 20; /* its slot's share of RAM, or 0: sv checks it */
         q.flags = a.flags;
         memcpy(q.hash, a.hash, sizeof q.hash);
         memcpy(q.name, a.label, n < sizeof a.label ? n : 0);

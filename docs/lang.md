@@ -1090,11 +1090,11 @@ the budget:
 flowchart TB
   subgraph low["TTBR0, volatile: rebuilt on every boot and every hot reload"]
     DEV["0x0900_0000 doorbell, Device memory"]
-    RAM["0x4000_0000 cell RAM, 1 GiB, identity-mapped#59; image, native stack, ring, boot info, free page pool"]
-    WIN["0x8000_0000 window#59; Memory objects mapped by capability"]
-    S0["stack 0 at 4 GiB#59; 1 GiB of VA, one page mapped per first touch#59; the GiB above it is never mapped and is the guard"]
-    S1["stack 1 at 6 GiB ..."]
-    SN["stack k at 4 + 2k GiB, k < 64"]
+    RAM["0x4000_0000 cell RAM, 511 GiB of address range, identity-mapped#59; image, native stack, ring, boot info, free page pool"]
+    WIN["0x80_0000_0000 window, 512 GiB#59; Memory objects mapped by capability"]
+    S0["stack 0 at 1 TiB#59; 2 GiB of VA, one page mapped per first touch#59; the 2 GiB above it are never mapped and are the guard"]
+    S1["stack 1 at 1 TiB + 4 GiB ..."]
+    SN["stack k at 1 TiB + 4k GiB, k < 64"]
   end
   subgraph high["TTBR1, persistent: 2 MiB blocks mapped where the runtime chooses (docs/m2.md)"]
     P0["persist doc, a root whose type is not fixed-size (A8b)#59; a run of the space slots whose blocks are a space of its own"]
@@ -1106,11 +1106,14 @@ flowchart TB
 ```
 
 - **Reservation is a page-table entry, not a syscall.** Stack k lives at
-  VA 4 GiB + 2k GiB: entry 4 + 2k of the cell's one level-1 table, with
-  entry 5 + 2k left invalid as a 1 GiB guard. The RAM identity map keeps
+  VA 1 TiB + 4k GiB, past every guest-physical address: entries 4k and
+  4k + 1 of a level-1 table of the stacks' own, with entries 4k + 2 and
+  4k + 3 left invalid as a 2 GiB guard, as wide as the stack, so that a
+  store to any byte of an element that begins in the stack cannot land
+  in the next one. The RAM identity map keeps
   its 2 MiB blocks; a stack's pages are RAM pages mapped a second time
-  with RAM's attributes and execute never, through one level-2 table per
-  stack, a constant of the level-1 table pointing at a zero table in
+  with RAM's attributes and execute never, through two level-2 tables per
+  stack, constants of the level-1 table pointing at zero tables in
   `.bss`, and level-3 tables taken from the pool as needed, the pattern
   `cell/mmu_window.c` already uses to install 4 KiB pages at run time. The
   reasons are in [docs/stacks.md](stacks.md); the constants are
@@ -1120,11 +1123,11 @@ flowchart TB
   with no check. The first touch of an unmapped page takes the
   synchronous exception from the current EL to `cell/vectors.S`. When
   `ESR_EL1` says Data Abort from the current EL with a translation fault
-  at level 2 or 3 and `FAR_EL1` is in a declared stack's usable GiB, it
+  at level 2 or 3 and `FAR_EL1` is in a declared stack's usable 2 GiB, it
   takes a page from the pool (and a level-3 table
   page if the level-2 entry is invalid), writes the descriptor, `dsb`,
   and `eret` so the instruction retries; the entry goes from invalid to
-  valid, so no break-before-make. Anything else, a touch in a guard GiB
+  valid, so no break-before-make. Anything else, a touch in a guard
   or in an undeclared stack included, takes the existing path: fault
   record, `PANIC`, `sv` prints it. The classification is assembly with
   two registers stashed in `TPIDR_EL1` and `TPIDR_EL0`; the page-in is C
@@ -1138,17 +1141,20 @@ flowchart TB
   (docs/stacks.md 7), that costs twenty times the page-in and would only
   move to startup if `sv` pre-populated the memslot, so it does not.
 - **The pool.** Free RAM is the pages from the end of `.bss` up to RAM's
-  last block, which holds the native stack's guard and then the native
+  end at 512 GiB, but the last block of RAM's first GiB, which holds the
+  native stack's guard and then the native
   stack, 1 MiB below `SYS_STACK_TOP`, which makes the native stack's
   size a fixed constant; the ring and boot info sit
-  above that. `sv` commits the pool's blocks past the image's word at
-  the cell's first touch of each (docs/stacks.md 6). The pages never handed out go upward from `.bss`, and the
+  above that, and the pool steps over the block. `sv` commits the pool's
+  units past the image's word at the cell's first touch of each, in
+  order (docs/stacks.md 6), so what a program's stacks may hold is the
+  machine's memory and its slot's share to say, and no constant's. The pages never handed out go upward from `.bss`, and the
   pages `trim` gives back are a stack kept in those pages, taken from
   first, the last given back the next out (docs/stacks.md 3). One page per
   fault, `SYS_DATA_STACK_PAGES_PER_FAULT`, set by the measurement.
 - **Fixed limits.** At most 64 stacks per cell: the static need is checked
-  at compile time and a coroutine's need is taken at `go` (below); 1 GiB
-  per stack; one level-2 table per stack, 64 of them in `.bss`; at most 512 level-3 table pages a stack, one for each 2 MiB
+  at compile time and a coroutine's need is taken at `go` (below); 2 GiB
+  per stack, which is the most one value on a stack can grow to; two level-2 tables per stack, 128 of them in `.bss`; at most 1,024 level-3 table pages a stack, one for each 2 MiB
   that holds a page, which trim keeps by giving an emptied table back. Running
   out of pool ends the cell with the stack's index and depth in the
   message, and so does a block of the pool that `sv` refuses at its first
@@ -1192,8 +1198,8 @@ flowchart TB
   it. A program with coroutines declares every stack to the runtime
   (`cell_stack_count` is 64), since the handler refuses a touch of an
   undeclared one (docs/stacks.md 4); the static count is the report's.
-  Raising 64 is a page-table constant once the stacks' base
-  moves above the IPA space (docs/stacks.md).
+  Raising 64 is a page-table constant, to 128 with the level-1 table
+  the stacks have: their base is above the IPA space (docs/stacks.md 1).
 - **Persistent roots (lang_plan.md A8).** `persist name T;` declares
   state that outlives the cell. A root of a fixed-size type is built
   (A8a), and so is one whose type is not fixed-size, a `vec`, an `arr`

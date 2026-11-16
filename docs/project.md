@@ -191,21 +191,29 @@ garden/
 ### Guest memory map (IPA)
 
 ```
-CELL_RAM_IPA    0x4000_0000          RAM, CELL_RAM_SIZE = 1 GiB, to the window region: a memslot over
+CELL_RAM_IPA    0x4000_0000          RAM, CELL_RAM_SIZE = 511 GiB, to 512 GiB: a memslot over
                                      the blocks the image's word names (IMAGE_RAM) and one over the
-                                     boot state at the start, one a block at the cell's first touch
-BOOT_BLOCK_IPA  RAM end - 0x200000   RAM's last block: 832 KiB that no memslot covers, the native
-                                     stack's guard, then the boot state's memslot from STACK_BOTTOM
+                                     boot state at the start, then one a unit at the cell's first
+                                     touch, in order: 2 MiB, and more from 2 GiB on (RAM_UNITS)
+BOOT_END        0x8000_0000          the end of RAM's first GiB, where the boot state ends
+BOOT_BLOCK_IPA  BOOT_END - 0x200000  the first GiB's last block: 832 KiB that no memslot covers,
+                                     the native stack's guard, then the boot state's memslot from
+                                     STACK_BOTTOM; the page pool steps over the block
 DOORBELL_IPA    0x0900_0000          no memslot, any write exits to sv (KVM_EXIT_MMIO)
-RING_IPA        RAM end - 0x10000    64 KiB: 64-byte header + 1023 slots
-BOOT_INFO_IPA   RAM end - 0x20000    written by sv before boot
-CQ_IPA          RAM end - 0x30000    the completion queue: 16 events of one page, written by sv
+RING_IPA        BOOT_END - 0x10000   64 KiB: 64-byte header + 1023 slots
+BOOT_INFO_IPA   BOOT_END - 0x20000   written by sv before boot
+CQ_IPA          BOOT_END - 0x30000   the completion queue: 16 events of one page, written by sv
 STACK_TOP       CQ_IPA               the native stack, 1 MiB, grows down, set by cell _start
 entry           CELL_RAM_IPA         image loaded at RAM base, _start is the first byte
+WINDOW_IPA      0x80_0000_0000       the window region, 512 MiB from 512 GiB: Memory objects
+SPACE_WINDOW_IPA 0x81_0000_0000      the space windows, 2048 of 2 MiB from 516 GiB
 ```
 
-Above RAM are the window region for Memory objects (docs/m1.md 2.5), the
-data stacks (docs/stacks.md 1) and the windows of spaces (docs/m2.md 4).
+The first 512 GiB above the doorbell's GiB are RAM's to grow into. The
+second 512 GiB of the 40 bits hold the window region for Memory objects
+(docs/m1.md 2.5) and the windows of spaces (docs/m2.md 4). The data
+stacks are virtual addresses from 1 TiB, past every guest-physical one
+(docs/stacks.md 1).
 
 At entry: EL1h, MMU off, caches off, x0 = BOOT_INFO_IPA, DAIF masked.
 

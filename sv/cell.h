@@ -13,17 +13,27 @@
 #define CELL_MEMSLOTS_MAX 2048
 
 /* The memslots of a cell's RAM (cell/sys.h, SYS_CELL_RAM_SIZE): 0 is the
- * boot state's, from SYS_STACK_BOTTOM to RAM's end; CELL_RAM_MEMSLOT the
- * start's blocks from RAM's base; CELL_RAM_MEMSLOT + b block b past them,
- * committed at the cell's first touch of it (sv/cell.c, ram_access). Above
- * the Memory mappings' ids and the space windows' (sv/space.c,
- * MEMSLOT_BASE), and far below the host's 32,767 a VM (Linux 7.3.3,
- * include/linux/kvm_host.h, KVM_USER_MEM_SLOTS). */
+ * boot state's, from SYS_STACK_BOTTOM to SYS_BOOT_END; CELL_RAM_MEMSLOT
+ * the start's blocks from RAM's base; CELL_RAM_MEMSLOT + u unit u past
+ * them (cell/sys.h, SYS_RAM_UNITS), committed at the cell's first touch
+ * of it (sv/cell.c, ram_access). Above the Memory mappings' ids and the
+ * space windows' (sv/space.c, MEMSLOT_BASE), and below the host's 32,767
+ * a VM (Linux 7.3.3, include/linux/kvm_host.h:710, KVM_MEM_SLOTS_NUM),
+ * which is why a unit grows with its address: a memslot is at most
+ * 2^31 - 1 pages (the same file, KVM_MEM_MAX_NR_PAGES), far more than
+ * the largest unit. */
 #define CELL_RAM_MEMSLOT 4096
 _Static_assert(
     CELL_MEMSLOTS_MAX + SYS_SPACE_WINDOWS <= CELL_RAM_MEMSLOT
-        && CELL_RAM_MEMSLOT + SYS_RAM_BLOCKS_MAX < 32767,
+        && CELL_RAM_MEMSLOT + SYS_RAM_UNITS < 32767,
     "the RAM's memslots are their own ids");
+/* The first GiB of a cell's RAM, to the boot state's end: the part the
+ * slot keeps mapped from cell to cell (sv/cell.c, slot_vm), and the part
+ * an op's buffer may be in (cell_in_ram). */
+#define CELL_RAM_OWN (SYS_BOOT_END - SYS_CELL_RAM_IPA)
+/* The extents of sv's memory for a cell's RAM (sv/cell.c, ram_extent_of):
+ * the first GiB, and nine doublings to RAM's end at 511 GiB. */
+#define CELL_RAM_EXTENTS 10
 /* The least a start commits from RAM's base, two blocks, the first 4 MiB:
  * the part a start is counted as (sv/main.c, start_memory) and the part
  * a slot after the eighth keeps on small pages (sv/cell.c,
@@ -75,35 +85,53 @@ struct cell {
     uint32_t    image_object; /* the Memory object holding the image, a spawn's source */
     uint64_t    image_size;   /* its bytes */
     enum cell_state state;
-    uint32_t        stopping;    /* 1: CELL_STOP asked; the thread ends the cell */
-    uint32_t        client;      /* 1: started a client of the compositor (inspector) */
-    uint32_t        vm_made;     /* 1: the slot has a VM, its cell's or the last one's */
-    uint32_t        has_thread;  /* 1: the slot's thread exists */
-    bool            started;     /* it rang STARTED: its start is done (cell/sys.h) */
-    uint32_t        cell_object; /* the Cell object SPAWN made for it, CELL_NO_OBJECT for */
-                                 /* a cell CELL_START or sv started, and once it is freed */
-    uint32_t cell_tells;         /* Cell objects in its table whose holder an event waits */
-                                 /* for (struct object, tell) */
+    uint32_t        stopping; /* 1: CELL_STOP asked; the thread ends the cell */
+    uint32_t        client;   /* 1: started a client of the compositor (inspector) */
+    uint32_t        vm_made;  /* 1: the slot has a VM, its cell's or the last one's; 0 */
+                              /* after a cell whose RAM went past its first GiB too, */
+                              /* whose VM ends with it (sv/cell.c, cell_ended) */
+    uint32_t has_thread;      /* 1: the slot's thread exists */
+    bool     started;         /* it rang STARTED: its start is done (cell/sys.h) */
+    uint32_t cell_object;     /* the Cell object SPAWN made for it, CELL_NO_OBJECT for */
+                              /* a cell CELL_START or sv started, and once it is freed */
+    uint32_t cell_tells;      /* Cell objects in its table whose holder an event waits */
+                              /* for (struct object, tell) */
     struct vm vm;
-    uint8_t*  ram; /* host view of the cell's RAM; NULL until the slot's first start */
+    uint8_t*  ram; /* host view of the first GiB of the cell's RAM, CELL_RAM_OWN; NULL until */
+                   /* the slot's first start */
     /* What of the RAM is committed, a memslot a part (CELL_RAM_MEMSLOT):
      * the blocks from its base that the start committed, the image's word
-     * and at least CELL_RAM_START_LEAST; a bit a block for those committed
-     * at a first touch since; and whether sv refused the cell a block,
-     * after which its next touch of one ends it. The boot state's memslot
-     * is the cell's for its life. */
+     * and at least CELL_RAM_START_LEAST; the units committed at a first
+     * touch since, in order, so that every unit below ram_next is
+     * committed but the boot state's block (sv/cell.c, ram_unit_after);
+     * and whether sv refused the cell a unit, after which its next touch
+     * of one ends it. The boot state's memslot is the cell's for its
+     * life. */
     uint32_t ram_start;
-    uint64_t ram_touched[(SYS_RAM_BLOCKS_MAX + 63) / 64];
+    uint32_t ram_next;
     bool     ram_refused;
+    /* sv's memory for the RAM past its first GiB, an extent a mapping
+     * (sv/cell.c, ram_extent_of): where the extent's first byte is, and
+     * where the mapping it is in begins, for its unmapping; NULL until the
+     * cell commits a unit in the extent, and after its end. [0] is not
+     * used: the first GiB is ram. */
+    uint8_t* ram_extent[CELL_RAM_EXTENTS];
+    uint8_t* ram_extent_map[CELL_RAM_EXTENTS];
     /* The blocks past the first CELL_RAM_START_LEAST it holds, charged to
      * its slot's share and promised to the machine's room (sv/room.h), 0
-     * once its end gave them back; and a bit a block for those a recount
+     * once its end gave them back; and a bit a unit for those a recount
      * found whole, which lose no page while the cell lives: sv drops none
      * before its end, there is no swap, and the host splits no huge page
      * to free its zero pages at the default max_ptes_none (Linux 7.3.3,
      * mm/huge_memory.c, thp_underused). */
-    uint32_t                  ram_blocks;
-    uint64_t                  ram_whole[(SYS_RAM_BLOCKS_MAX + 63) / 64];
+    uint32_t ram_blocks;
+    uint64_t ram_whole[(SYS_RAM_UNITS + 63) / 64];
+    /* The cell's part of what sv owes for cells' RAM (sv/room.c,
+     * ram_owed): the bytes promised of its blocks since the last recount,
+     * and what that recount found them to lack; so that its end takes its
+     * part off the sum with no read of the host. The sum is these, of
+     * every cell. */
+    uint64_t                  ram_owed;
     volatile struct sys_ring* ring;       /* inside ram, at SYS_RING_IPA */
     uint32_t                  ring_tail;  /* sv's own tail; the cell may not write it */
     uint32_t                  cq_head;    /* sv's own CQ head; the cell may not write it */
@@ -319,7 +347,13 @@ extern uint32_t cell_ram_share;
  * charged with what share already holds (NULL: a slot that holds none),
  * and what it asks the machine's room for past its first two blocks,
  * promised whole: 0 and *bytes, or SYS_E_FULL, counted. */
-int64_t cell_ram_start_room(uint32_t blocks, const struct share* share, uint64_t* bytes);
+int64_t cell_ram_start_room(
+    uint32_t blocks, const struct share* share, uint32_t limit, uint64_t* bytes);
+/* A slot's share of RAM in blocks: what the CELL_START that began in the
+ * slot named, or the default, cell_ram_share. */
+uint32_t cell_ram_limit(const struct share* share);
+/* The unit table and the extents, checked once at sv's start. */
+void cell_ram_check(void);
 /* The RAM's term of what sv owes the machine (sv/room.h), counted from
  * the host: the bytes the host has no page for in every live cell's
  * blocks past its first two that a recount has not found whole. */
@@ -328,14 +362,16 @@ uint64_t cell_ram_recount(void);
  * spawner's (sv/main.c, sv_cell_spawn). */
 void cell_ram_recharge(struct cell* c, struct share* from, struct share* to);
 
-/* Is [ipa, ipa + len) inside the RAM c has committed: the start's blocks,
- * the blocks committed at a first touch, the boot state? sv reads and
- * writes a cell's RAM through its own mapping, which no memslot guards, so
- * a range that reaches a block not committed is refused here rather than
- * backed by sv's touch without the cell's asking. Overflow-safe. */
+/* Is [ipa, ipa + len) inside the first GiB of c's RAM as committed: the
+ * start's blocks, the blocks committed at a first touch, the boot state?
+ * sv reads and writes a cell's RAM through its own mapping, which no
+ * memslot guards, so a range that reaches a block not committed is
+ * refused here rather than backed by sv's touch without the cell's
+ * asking. RAM past the first GiB is the page pool's and no op's buffer:
+ * never in. Overflow-safe. */
 int cell_in_ram(const struct cell* c, uint64_t ipa, uint64_t len);
 
-/* The host address of an IPA cell_in_ram accepted. */
+/* The host address of an IPA cell_in_ram accepted: in the first GiB. */
 static inline uint8_t* cell_ram_at(struct cell* c, uint64_t ipa) {
     return c->ram + (ipa - SYS_CELL_RAM_IPA);
 }

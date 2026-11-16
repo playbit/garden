@@ -1809,7 +1809,11 @@ void space_report(void) {
 
 /* ---- The snapshot (docs/m2.md 1, 5) ----------------------------------- */
 
-#define RAM_BLOCKS (SYS_CELL_RAM_SIZE / SYS_BLOCK_SIZE)
+/* A snapshot is the first GiB of a cell's RAM, what sv keeps mapped for
+ * its slot (sv/cell.h, CELL_RAM_OWN), a space of its 512 blocks. A cell
+ * whose RAM went past it is not written: a space holds 4 GiB at the most,
+ * and nothing restores a snapshot yet. */
+#define RAM_BLOCKS (CELL_RAM_OWN / SYS_BLOCK_SIZE)
 _Static_assert(RAM_BLOCKS % 64 == 0, "a bit per block of RAM fills whole words (space_snapshot)");
 
 /* The id of the space a cell's RAM is: from the image path and the cell's
@@ -1942,6 +1946,11 @@ void space_snapshot(struct cell* c) {
     uint64_t start_ns = sv_now_ns();
     uint64_t id[2];
     snapshot_id(c, id);
+    if (c->ram_next > RAM_BLOCKS) {
+        say_snapshot(c, id);
+        print_str(SV_STDERR, ": its RAM went past its first GiB, not taken\n");
+        return;
+    }
     int64_t space = store_space_find(id);
     /* The snapshot is written behind the pool: a unit of the space, which
      * any cell may hold by opening the id, would keep the node it was

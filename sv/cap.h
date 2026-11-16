@@ -59,17 +59,20 @@ struct receiver {
  * stays charged to the slot, so that a cell cannot shed its charge by
  * handing what it made to another and ending. */
 struct share {
-    uint64_t bytes;    /* of the Memory pool, in whole units */
-    uint32_t objects;  /* entries of the object table */
-    uint32_t dirty[2]; /* units of the block pool with writes not yet committed, huge and */
-                       /* small, the slot's cells' stores having found them clean; kept by */
-                       /* sv/space.c (cell/sys.h, SYS_DIRTY_SHARE) */
-    uint32_t cells;    /* the live cells charged to the slot, runnable or waiting: the */
-                       /* slot's own and those spawned under it (sv/main.c, */
-                       /* sv_cell_state_set) */
-    uint32_t ram;      /* blocks of RAM its cells hold past their first */
-                       /* CELL_RAM_START_LEAST, their starts' and those committed at a */
-                       /* first touch, until each cell ends (sv/cell.c, "A cell's RAM") */
+    uint64_t bytes;     /* of the Memory pool, in whole units */
+    uint32_t objects;   /* entries of the object table */
+    uint32_t dirty[2];  /* units of the block pool with writes not yet committed, huge and */
+                        /* small, the slot's cells' stores having found them clean; kept by */
+                        /* sv/space.c (cell/sys.h, SYS_DIRTY_SHARE) */
+    uint32_t cells;     /* the live cells charged to the slot, runnable or waiting: the */
+                        /* slot's own and those spawned under it (sv/main.c, */
+                        /* sv_cell_state_set) */
+    uint32_t ram;       /* blocks of RAM its cells hold past their first */
+                        /* CELL_RAM_START_LEAST, their starts' and those committed at a */
+                        /* first touch, until each cell ends (sv/cell.c, "A cell's RAM") */
+    uint32_t ram_named; /* the most ram may be, in blocks, when the CELL_START that began */
+                        /* in the slot named one; 0 for the default (sv/cell.c, */
+                        /* cell_ram_limit) */
 };
 
 /* The owner of an object sv made for itself: charged to no slot. */

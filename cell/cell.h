@@ -280,8 +280,8 @@ void cell_space_tree_key(const uint64_t id[2], uint8_t hash_key[SHA256_SIZE], ui
  * SYS_DATA_STACKS_MAX; the runtime's own definition is weak and 0. Stack k
  * is SYS_DATA_STACK_SIZE of address space at cell_stack_base(k), whose
  * pages the runtime maps from the page pool at the first touch, inside the
- * cell, so a program writes anywhere in it with no call; the GiB above it
- * is never mapped, and a touch there ends the cell with a fault record, as
+ * cell, so a program writes anywhere in it with no call; the 2 GiB above it
+ * are never mapped, and a touch there ends the cell with a fault record, as
  * does a touch in an undeclared stack. cell_stack_trim: unmaps every page
  * of stack k above top, a byte offset from the base (the page holding byte
  * top - 1 stays; 0 unmaps all), and gives the pages back to the pool.
@@ -315,13 +315,13 @@ extern uint32_t cell_fault_depth;
 
 /* Internal, between cell/hcall.c, cell/vectors.S and cell/stack.c: the
  * pool filled at init, and the page-in for a translation fault at far
- * inside a declared stack's usable GiB, which returns 0 with the page
+ * inside a declared stack's usable 2 GiB, which returns 0 with the page
  * mapped or 1 when the pool is empty, the message written. */
 void    cell_stack_init(void);
 int64_t cell_stack_fault(uint64_t far);
 /* Internal, between cell/stack.c, cell/vectors.S and cell/hcall.c: the
  * stack's address the page-in is paging in, 0 while it is not; and the
- * line a refused block of RAM gives a stack before its fault record
+ * line a refused unit of RAM gives a stack before its fault record
  * (cell/stack.c). */
 extern uint64_t cell_paging_far;
 void            cell_stack_refused(const struct sys_fault* fault);

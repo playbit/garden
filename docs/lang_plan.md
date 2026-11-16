@@ -270,7 +270,7 @@ sections cited in the code.
   `cell/sys.h`; `cell/cell.ld`'s stack assertion becomes the pool's.
 - **Observable:** `tests/stack` in C declares two stacks, writes 1 MiB on
   one and a page on the other, trims, and reads back. `tests/guard`
-  touches the guard GiB and ends with a fault record; the run ends.
+  touches the guard and ends with a fault record; the run ends.
 - **Measured:** one page-in fault inside the cell, in ticks; a first touch
   of a RAM page never touched before, which also faults at stage 2, with
   and without `sv` pre-populating the memslot; growing by 1 MiB. The
@@ -283,7 +283,12 @@ sections cited in the code.
   4 + 2k point at 64 level-2 tables in `.bss.pgtable`, 256 KiB, one per
   possible stack, and the handler refuses an undeclared stack by the
   count. The declaration symbol is `const uint32_t cell_stack_count`,
-  weak and 0 in `cell/stack.c`, so that a C app declares none.
+  weak and 0 in `cell/stack.c`, so that a C app declares none. Since
+  rsms/garden#203 a stack is 2 GiB with a guard of 2 GiB, at 1 TiB + 4k
+  GiB: the stacks have a level-1 table of their own, whose entries 4k
+  and 4k + 1 point at two level-2 tables a stack, 128 in all, 512 KiB,
+  and `tests/guard` writes the stack's last byte before the guard
+  (docs/stacks.md 1).
 
 ### A5 Growable values
 

@@ -259,7 +259,7 @@ device the account is signed in to.
 |---|---|
 | M0 | None. Reading `CNTVCT_EL0` in the benchmark is fine. |
 | M1 | ID-register masking to the baseline. Cell state is only named objects: Channels and Signals are objects with ids, not host handles. |
-| M2 | A cell's RAM is a space. Snapshot and commit are one code path. Spaces are raw bytes; the structured flag comes with the schema. |
+| M2 | A cell's RAM is a space. Snapshot and commit are one code path. Spaces are raw bytes; the structured flag comes with the schema. Open since a cell's RAM may pass 1 GiB (cell/sys.h, `SYS_CELL_RAM_SIZE`): the snapshot is of RAM's first GiB and does not take a cell that went past it, and a space holds 4 GiB at the most, so a larger cell is not a space until a space can be as large ([m2.md](m2.md) 5). |
 | M3 | One host thread per cell and one lock in `sv`; the completion queue is written under a running cell with release and acquire, and the ring protocol is otherwise unchanged. A waiting cell's thread may run the vCPU of the cell it woke (docs/m3.md 2, the hand-off): which thread runs a vCPU is no part of a cell's state. |
 | M4 | Scene-graph protocol is self-contained messages with content-addressed resources. Compositor-side animation and scroll. The compositor is a cell. |
 | K3 | The sync engine for structured objects is app-level code in the owning cell, a pair of state machines over a Channel; `sv` copies bytes and parses no frame ([kvts.md](kvts.md) decision 3). |

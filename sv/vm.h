@@ -84,11 +84,20 @@ struct vm_region {
     uint64_t size;
     uint8_t* host;
 };
+/* Host memory for an extent of a cell's RAM past its first GiB (sv/cell.c,
+ * ram_extent_of): size bytes, a multiple of SYS_BLOCK_SIZE, at *host,
+ * block-aligned so that the host maps its blocks as stage-2 blocks, in a
+ * mapping that begins at *mapping, which vm_extent_free takes with the
+ * same size and gives back, pages and addresses. No page of it is backed
+ * until a cell touches it. 0, or the negative errno when the host refuses
+ * the mapping; a refused unmapping is no result: sv ends. */
+int64_t vm_extent_alloc(uint64_t size, uint8_t** host, uint8_t** mapping);
+void    vm_extent_free(uint8_t* mapping, uint64_t size);
 /* A VM, whole: the VM, with a data abort the host cannot decode reported
  * as VM_EXIT_FAULT; the count regions of its memory, each a memslot; and
  * its vCPU, with the ISA baseline (cell/sys.h), at pc with x0. 0; or -1
  * with *why, and nothing of it left: every descriptor it opened closed,
- * the exit record unmapped, *vm zero. The memory is the caller's either
+ * the exit record unmapped, *vm with no record and no descriptor. The memory is the caller's either
  * way. */
 int64_t vm_make(
     struct vm*              vm,
@@ -118,7 +127,10 @@ int64_t vm_map(
 /* Removes memslot slot: the guest faults on its IPAs from now on. */
 int64_t vm_unmap(struct vm* vm, uint32_t slot);
 /* Ends the VM: its vCPU, its memslots, its descriptors. The host memory
- * behind the memslots is the caller's and stays. The next cell in a slot
+ * behind the memslots is the caller's and stays. *vm is left with no
+ * record and no descriptor, and every other function here but vm_make
+ * ends sv when handed it: a slot keeps such a VM for as long as it is
+ * free after a cell whose VM ended with it (sv/cell.c, cell_ended). The next cell in a slot
  * gets a VM made afresh (docs/m6.md 5): a vCPU re-initialized in place
  * came up with x0 zero on this host, and a new VM costs a few
  * milliseconds. */

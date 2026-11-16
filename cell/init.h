@@ -92,16 +92,18 @@
 #define INIT_PIN_NAME_MAX 240
 
 struct init_request {
-    uint32_t kind;                    /* INIT_* */
-    uint32_t flags;                   /* START: SYS_CELL_CLIENT, SYS_CELL_DISCARD or 0 */
-    uint64_t cell;                    /* STOP: the cell's index */
-    uint64_t size;                    /* PUSH: the image's bytes */
-    uint8_t  hash[SHA256_SIZE];       /* START, PIN; STAGE: the sv's; ACTIVATE: the root's */
-    uint8_t  init_hash[SHA256_SIZE];  /* STAGE: init's image's */
-    char     name[SYS_BOOT_LINE_MAX]; /* START: the cell's name, below SYS_BOOT_PATH_MAX */
-                                      /* bytes; PIN, UNPIN: the pin's, INIT_PIN_NAME_MAX */
-                                      /* at most; STAGE: the line, below SYS_BOOT_LINE_MAX; */
-                                      /* NUL-terminated */
+    uint32_t kind;                   /* INIT_* */
+    uint32_t flags;                  /* START: SYS_CELL_CLIENT, SYS_CELL_DISCARD or 0 */
+    uint64_t cell;                   /* STOP: the cell's index */
+    uint64_t size;                   /* PUSH: the image's bytes; START: its slot's share */
+                                     /* of RAM in bytes, 0 for the default (cell/sys.h, */
+                                     /* struct sys_cell_start) */
+    uint8_t hash[SHA256_SIZE];       /* START, PIN; STAGE: the sv's; ACTIVATE: the root's */
+    uint8_t init_hash[SHA256_SIZE];  /* STAGE: init's image's */
+    char    name[SYS_BOOT_LINE_MAX]; /* START: the cell's name, below SYS_BOOT_PATH_MAX */
+                                     /* bytes; PIN, UNPIN: the pin's, INIT_PIN_NAME_MAX */
+                                     /* at most; STAGE: the line, below SYS_BOOT_LINE_MAX; */
+                                     /* NUL-terminated */
 };
 
 struct init_reply {

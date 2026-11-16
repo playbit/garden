@@ -17,39 +17,53 @@ exception vectors and the stage-1 tables under every app.
 
 ```mermaid
 flowchart TB
-  subgraph low["TTBR0, the low half: 48-bit VA, level-1 entries of 1 GiB"]
-    DEV["entry 0: 0x0900_0000 the doorbell page, Device"]
-    RAM["entry 1: 0x4000_0000 RAM, 1 GiB, the whole entry, identity-mapped as 2 MiB blocks#59; image, .bss, the page pool, the native stack (1 MiB), the CQ, boot info, ring"]
-    WIN["entry 2: 0x8000_0000 the window region#59; Memory objects as 4 KiB pages"]
-    E3["entry 3: invalid"]
-    S0["entry 4: stack 0 at 0x1_0000_0000, 1 GiB usable, 4 KiB pages mapped on first touch"]
-    G0["entry 5: the guard GiB above stack 0, never mapped"]
-    S1["entry 6: stack 1 at 0x1_8000_0000"]
-    G1["entry 7: its guard"]
-    SK["entry 4 + 2k: stack k at 4 GiB + 2k GiB, k &lt; 64#59; entry 131 is the last guard"]
-    E["entries 132..511: invalid"]
+  subgraph low["TTBR0, the low half: 48-bit VA#59; a level-0 entry is 512 GiB, a level-1 entry 1 GiB"]
+    subgraph e0["level-0 entry 0: its level-1 table"]
+      DEV["entry 0: 0x0900_0000 the doorbell page, Device"]
+      RAM["entries 1 to 511: 0x4000_0000 RAM, 511 GiB, identity-mapped: the first GiB as 2 MiB blocks, each GiB after it a block of 1 GiB#59; image, .bss, the page pool, and at the first GiB's end the native stack (1 MiB), the CQ, boot info, ring"]
+    end
+    subgraph e1["level-0 entry 1, from 512 GiB: its level-1 table"]
+      WIN["entry 0: 0x80_0000_0000 the window region#59; Memory objects as 4 KiB pages"]
+      E1["entries 1..511: invalid"]
+    end
+    subgraph e2["level-0 entry 2, from 1 TiB: the stacks' level-1 table"]
+      S0["entries 0 and 1: stack 0 at 0x100_0000_0000, 2 GiB usable, 4 KiB pages mapped on first touch"]
+      G0["entries 2 and 3: the guard above stack 0, 2 GiB never mapped"]
+      S1["entries 4 and 5: stack 1 at 0x101_0000_0000"]
+      G1["entries 6 and 7: its guard"]
+      SK["entries 4k and 4k + 1: stack k at 1 TiB + 4k GiB, k &lt; 64#59; entries 254 and 255 are the last guard"]
+      E["entries 256..511: invalid"]
+    end
   end
-  POOL["the page pool: RAM pages from the end of .bss to RAM's last block, handed out one at a time, taken back by trim"]
+  POOL["the page pool: RAM pages from the end of .bss to RAM's end, but the boot state's block, handed out one at a time from the lowest up, taken back by trim"]
   POOL -- "a page mapped a second time, with RAM's attributes" --> S0
   POOL --> S1
   POOL --> SK
 ```
 
-- **Stack k is 1 GiB of VA at `SYS_DATA_STACK_VA + k *
-  SYS_DATA_STACK_STRIDE`**, 4 GiB + 2k GiB, level-1 entry 4 + 2k of the
-  low half, with entry 5 + 2k left invalid as a 1 GiB guard; k < 64, so
-  the stacks and their guards are entries 4 to 131 of the 512. 4 GiB is
-  the first whole level-1 entry above the window region's GiB (entry 2)
-  and the unused GiB after it (entry 3), and a stack whose base is a
-  level-1 entry makes the fault handler's lookup three shifts.
+- **Stack k is 2 GiB of VA at `SYS_DATA_STACK_VA + k *
+  SYS_DATA_STACK_STRIDE`**, 1 TiB + 4k GiB: entries 4k and 4k + 1 of the
+  level-1 table that level-0 entry 2 of the low half points at, with
+  entries 4k + 2 and 4k + 3 left invalid as a 2 GiB guard; k < 64, so
+  the stacks and their guards are entries 0 to 255 of the 512. 2 GiB, so
+  that one value can grow that large. 1 TiB is past every guest-physical
+  address a cell has, 40 bits of them, so no identity mapping of the low
+  half is ever in the stacks' way, whatever RAM and the window regions
+  come to be; and a stack whose base is a multiple of its stride, a power
+  of two, makes the fault handler's lookup three shifts.
+- **The guard is as wide as the stack.** Generated code stores past a
+  value's length with no check, and an element can be as large as a
+  stack holds, so a store to any byte of an element that begins inside
+  the stack lands in the stack or in its guard, never in the next stack.
+  A guard is two invalid entries and costs nothing.
 - **These are virtual addresses through TTBR0 that map RAM pages a second
   time.** The identity convention of the low half, VA equals IPA, holds
   for RAM, the doorbell and the window region only; a stack page's IPA is
   a RAM page's, somewhere in the pool, and the address a program holds is
   the stack address. M2's `SYS_SPACE_WINDOW_IPA`, 2048 windows at IPA
-  4 GiB, is a different thing: an IPA that the high half's block entries
+  516 GiB, is a different thing: an IPA that the high half's block entries
   point at, which sv backs with memslots, and which no low-half entry
-  names. The two share a number and nothing else, so no collision exists.
+  names.
 - **The attributes are RAM's** (`cell/mmu.S`, `RAM_BLOCK`), as page
   descriptors: Normal write-back, inner shareable, access flag set, read
   and write at EL1, with execute never, since a data stack holds data.
@@ -68,29 +82,35 @@ the cacheable attributes of `TCR_EL1`); switching `TTBR0_EL1` to a
 second table after the MMU is on would add a table switch to the boot
 for no gain. Two shapes remain:
 
-| | constant level-1, 64 level-2 tables in `.bss.pgtable` | constant level-1 whose stack entries `cell_init` writes at run time, level-2 pages from the pool |
+| | constant level-1, 128 level-2 tables in `.bss.pgtable` | constant level-1 whose stack entries `cell_init` writes at run time, level-2 pages from the pool |
 |---|---|---|
-| `.bss` | 256 KiB of address space, zero as `sv` gave it like the rest and backed by the host only where a stack is used; 0.4% of RAM | nothing |
+| `.bss` | 512 KiB of address space, zero as `sv` gave it like the rest and backed by the host only where a stack is used | nothing |
 | pool pages | none | one per declared stack |
 | startup work | none | one store per declared stack, a `dsb` |
 | the promise in `cell/mmu.S` | unchanged: every table down to a level-2 table filled at run time is a constant in the image, and nothing in `.bss.pgtable` is read before the runtime fills it | the level-1 table becomes a constant with holes the cell fills, written by the cell after boot |
 | the handler's lookup | the level-2 table of stack k is `cell_l2_stack[k]`, an address the assembler knows | a load of the level-1 entry, or a side table |
 | an undeclared stack's range | faults at level 2 (its level-2 table is zero); the handler refuses it by the count | faults at level 1, no count check |
 
-**Decision: the first.** The level-1 table stays a constant in
-`.rodata.pgtable` with its three fixed entries and, for every k < 64,
-entry 4 + 2k pointing at `cell_l2_stack[k]`, a zero level-2 table in
-`.bss.pgtable`, and entry 5 + 2k zero. 256 KiB of RAM buys a handler
-with no run-time level-1 state, a promise that stays what it is, and one
-fewer thing `cell_init` does. The per-stack level-2 tables are the
-window's and the heap's pattern (`cell_l2_window`, `cell_l2_heap`).
+**Decision: the first.** The level-0 table, with its three entries, and
+the three level-1 tables under them stay constants in `.rodata.pgtable`:
+the first, with the doorbell's table, the table of RAM's first GiB and a
+block entry for each GiB of RAM after it; the window region's, with its
+one entry; and the stacks' own, which for every k < 64 has entries 4k
+and 4k + 1 pointing
+at `cell_l2_stack[k]`, two zero level-2 tables side by side in
+`.bss.pgtable`, one for each GiB of the stack, and entries 4k + 2 and
+4k + 3 zero. 512 KiB of RAM's address space, backed where a stack is
+used, buys a handler with no run-time level-1 state, a promise that
+stays what it is, and one fewer thing `cell_init` does. The per-stack
+level-2 tables are the window's and the heap's pattern
+(`cell_l2_window`, `cell_l2_heap`).
 Level-3 tables are pool pages, taken at the first touch of each 2 MiB of
 a stack, zeroed when taken since a page from the pool may hold what its
-last user left, and returned when a trim empties them: at most 512 a
-stack live at once, one for each 2 MiB of its GiB that holds a page,
-32,768 in all, every entry of the 64 level-2 tables. A program that
+last user left, and returned when a trim empties them: at most 1,024 a
+stack live at once, one for each 2 MiB of its 2 GiB that holds a page,
+65,536 in all, every entry of the 128 level-2 tables. A program that
 touches one page in each 2 MiB has a table for each of those pages,
-which a pool of 1 GiB holds: 65,536 pages, a table and a page each.
+which is 131,072 pages of the pool, a table and a page each, 512 MiB.
 
 The Arm ARM sections the tables depend on: "VMSAv8-64 translation table
 descriptor formats" (a table descriptor is bits[1:0] = 0b11 with the
@@ -102,24 +122,28 @@ store to a descriptor reaches the walker after a `DSB`).
 ## 3) The pool
 
 Free RAM is every page from the end of `.bss`, rounded up to a page, to
-RAM's last block, `SYS_BOOT_BLOCK_IPA`, whose first 832 KiB guard the
-native stack below `SYS_STACK_BOTTOM`. The native stack is exactly 1 MiB
-(`SYS_STACK_SIZE`): `cell/cell.ld` asserts that the image and `.bss`
-leave at least `SYS_POOL_MIN`, 1 MiB, of pool below that block, and the
-image's word (`SYS_IMAGE_RAM`) names the blocks the image, `.bss` and
-that megabyte of pool take, which `sv` commits at the start; the pool's
-blocks past them `sv` commits at the cell's first touch of each
-(section 6).
+RAM's end at 512 GiB, but one block: the last of RAM's first GiB,
+`SYS_BOOT_BLOCK_IPA`, whose first 832 KiB guard the native stack below
+`SYS_STACK_BOTTOM` and whose rest is the boot state. The pool steps over
+it. The native stack is exactly 1 MiB (`SYS_STACK_SIZE`): `cell/cell.ld`
+asserts that the image and `.bss` leave at least `SYS_POOL_MIN`, 1 MiB,
+of pool below that block, and the image's word (`SYS_IMAGE_RAM`) names
+the blocks the image, `.bss` and that megabyte of pool take, which `sv`
+commits at the start; the pool's units past them `sv` commits at the
+cell's first touch of each, and only the next one (section 6). So what
+ends a growing stack is `sv`'s refusal, for the slot's share or the
+machine's room, and not the pool's end, which no machine reaches.
 
 ```
 0x4000_0000  the image: .text (the vectors), .rodata (the constant tables), .data
-             .bss, with the 64 level-2 tables in it: zero
+             .bss, with the 128 level-2 tables in it: zero
              as sv gave it, zeroed by no one, backed where it is touched
 __bss_end    the pool: free pages, handed out upward
 0x7FE0_0000  SYS_BOOT_BLOCK_IPA: the native stack's guard, no memslot
 0x7FED_0000  SYS_STACK_BOTTOM: the native stack, 1 MiB
 0x7FFD_0000  SYS_STACK_TOP = the CQ, then the boot info, then the ring
-0x8000_0000  SYS_CELL_RAM_END, the window region's start
+0x8000_0000  SYS_BOOT_END: the pool again, to
+0x80_0000_0000  SYS_CELL_RAM_END, 512 GiB
 ```
 
 - **A bump and a stack.** A page number is the page's index in RAM,
@@ -188,7 +212,7 @@ flowchart TB
   SV -- yes --> REC
   D -- no --> EC{"ESR_EL1.EC = 0x25, Data Abort from the current EL#59; and DFSC a translation fault at level 2 or 3?"}
   EC -- no --> REC["the record path: every register, ESR, ELR, FAR, SPSR into cell_fault_record#59; cell_fault on its own stack#59; PANIC"]
-  EC -- yes --> FAR{"FAR_EL1 - 4 GiB: bit 30 clear (not a guard)#59; and (offset &gt;&gt; 31) &lt; cell_stack_count?"}
+  EC -- yes --> FAR{"FAR_EL1 - 1 TiB: bit 31 clear (not a guard)#59; and (offset &gt;&gt; 32) &lt; cell_stack_count?"}
   FAR -- no --> REC
   FAR -- yes --> SAVE["x0..x18 and x30 on the native stack, 160 bytes#59; depth = 1"]
   SAVE --> C["cell_stack_fault(far) in cell/stack.c: a level-3 table page from the pool when the level-2 entry is invalid, then one page per fault, dsb ishst"]
@@ -210,16 +234,16 @@ flowchart TB
   Register (EL1)": `EC`, bits[31:26], is 0b100101 for a Data Abort taken
   without a change in Exception level; "ISS encoding for an exception
   from a Data Abort": `DFSC`, bits[5:0], is 0b000100 to 0b000111 for a
-  Translation fault at level 0 to 3. A touch in a declared stack's GiB
+  Translation fault at level 0 to 3. A touch in a declared stack's 2 GiB
   whose 2 MiB has no level-3 table yet is level 2, and one whose page is
   not mapped is level 3, so the test is `DFSC & 0b111110 == 0b000110`.
-  A touch in a guard GiB is a translation fault at level 1 (the level-1
+  A touch in a guard is a translation fault at level 1 (the level-1
   entry is invalid) and takes the record path on the `DFSC` test alone;
-  a touch in an undeclared stack's GiB is level 2, and the count test
+  a touch in an undeclared stack's 2 GiB is level 2, and the count test
   refuses it. "FAR_EL1, Fault Address Register (EL1)" holds the faulting
   virtual address of a synchronous Data Abort taken to EL1. The stack
-  index is (`FAR` - 4 GiB) >> 31 and the guard bit is bit 30 of the
-  same difference; an address below 4 GiB wraps to a huge index, and an
+  index is (`FAR` - 1 TiB) >> 32 and the guard bit is bit 31 of the
+  same difference; an address below 1 TiB wraps to a huge index, and an
   address above the last stack is an index of 64 or more, so one
   unsigned compare against `cell_stack_count`, which `cell_init`
   asserted is at most 64, refuses both.
@@ -294,17 +318,22 @@ In `cell/cell.h`, implemented in `cell/stack.c`:
   form `vaale1is` would leave it), then `dsb ish` and `isb` ("Ordering
   and completion of TLB maintenance instructions"). The scan is bounded
   by the stack's high-water mark, one past the highest page it ever had
-  mapped since its last trim, not by the GiB.
+  mapped since its last trim, not by the stack's size, and the TLB is
+  invalidated only in the 2 MiB of that span that had a level-3 table,
+  every page of each, 512 invalidations and about 58 µs: a trim costs by
+  the 2 MiB of the stack that held a page and not by how far apart they
+  lay, and 124 ns a page for a stack filled page after page
+  (docs/measurements/trim-span.md).
 - **The fixed limits** in `cell/sys.h`, each with its reason:
-  `SYS_DATA_STACKS_MAX` 64, `SYS_DATA_STACK_SIZE` 1 GiB,
-  `SYS_DATA_STACK_STRIDE` 2 GiB, `SYS_DATA_STACK_PAGES_PER_FAULT` 1,
+  `SYS_DATA_STACKS_MAX` 64, `SYS_DATA_STACK_SIZE` 2 GiB,
+  `SYS_DATA_STACK_STRIDE` 4 GiB, `SYS_DATA_STACK_PAGES_PER_FAULT` 1,
   `SYS_POOL_MIN` 1 MiB, `SYS_STACK_SIZE` 1 MiB; 511 pages given back
-  to a chunk; the 64 level-2 tables in `.bss.pgtable`; at most 512 live
+  to a chunk; the 128 level-2 tables in `.bss.pgtable`; at most 1,024 live
   level-3 tables a stack, which `cell/stack.c` counts and asserts.
 - **The assertions across the boundary.** `cell_init` guarantees: the
   count is at most 64; `.bss` ended inside RAM and the pool holds at
   least `SYS_POOL_MIN`; no page is handed out or given back yet; the
-  64 level-2 tables are zero (`.bss`). The handler checks: the index it
+  128 level-2 tables are zero (`.bss`). The handler checks: the index it
   computed is below the count (assembly) and below 64 (C); the level-2
   entry is zero or a table descriptor; the level-3 entry is zero; the
   page it takes is inside RAM and not a page the image, `.bss` or the
@@ -322,7 +351,11 @@ In `cell/cell.h`, implemented in `cell/stack.c`:
   the handler needs nothing from the host. Nothing here holds host state
   (invariant, section 2), and nothing here is nondeterministic (section
   5.2): the same program takes the same faults in the same order and
-  hands out the same pages.
+  hands out the same pages. What `snapshot=` writes today is RAM's first
+  GiB, and it does not take a cell whose RAM went past it: a space holds
+  4 GiB at the most (sv/space.c, `RAM_BLOCKS`). A larger cell is a space
+  once a space can be as large as it is, which is the store's limit to
+  lift.
 - **docs/m2.md 4: the high half is the persistent half.** The stacks are
   in the low half, volatile, rebuilt by every boot from a zero `.bss`;
   a persistent root that is not fixed-size (lang.md 3) is a run of the
@@ -331,16 +364,24 @@ In `cell/cell.h`, implemented in `cell/stack.c`:
   the slots, and `cell_space_fault` (cell/mmu_space.c; lang_plan.md
   A8b), a block and one to four hcalls where a stack takes a page from
   the pool and none.
-- **The stage-2 side is sv's.** RAM is committed a block at a time,
+- **The stage-2 side is sv's.** RAM is committed a part at a time,
   a writable memslot each (cell/sys.h, `SYS_CELL_RAM_SIZE`): the
   blocks the image's word names, the pool's first megabyte among them,
-  at the start, and every block of the pool past them at the cell's
-  first load or store in it, an exit to `sv`, which sets the block's
-  memslot and runs the access again (sv/cell.c, `ram_access`): about
-  one exit a 2 MiB of stack grown for the first time, 45 µs more on the
-  Mac (docs/measurements/cell-ram-first-touch.md). `sv` asks the slot's
-  share of RAM and the machine's room first, and a block they do not
-  hold is refused (section 3). A stack page's
+  at the start, and every unit of the pool past them at the cell's
+  first load or store in it, an exit to `sv`, which sets the unit's
+  memslot and runs the access again (sv/cell.c, `ram_access`). A unit
+  is a block, 2 MiB, in RAM's first 2 GiB, and doubles from there each
+  time the address does, 512 units to a doubling (cell/sys.h,
+  `SYS_RAM_UNITS`): about one exit a 2 MiB of stack grown for the first
+  time, 45 µs more on the Mac
+  (docs/measurements/cell-ram-first-touch.md), and fewer as a cell
+  grows, 1,663 for its first 5 GiB (docs/measurements/ram-511g.md).
+  **Only the next unit**: the pool hands its pages out from the lowest
+  up, so the pool's first touches arrive one unit after another, and
+  `sv` takes a first touch anywhere else for a stray store and refuses
+  it. That is why the pool has no other order (section 3). `sv` asks
+  the slot's share of RAM and the machine's room first, and a unit they
+  do not hold is refused (section 3). A stack page's
   first touch in a committed block is a stage-2
   fault KVM resolves without sv, and that is the first-touch cost
   section 7 measures: one a 2 MiB block, since the host's pages are
@@ -371,7 +412,7 @@ many pages). `tests/stack` takes the numbers; the full table is
 | the same on RAM the cell had never touched: the host's first touch too | 2,435, 2,427 and 2,361 ns per page; 9, 11 and 9 pages, one per 2 MiB block, at about 750 µs; about every second page at 1 to 10 µs |
 | growing by 1 MiB, 256 page-ins, warm RAM | 23.0, 23.1 and 22.0 µs; the same pages touched once mapped, 1.9 µs |
 | trim of 4,096 pages and 8 level-3 tables | 525, 507 and 503 µs: 124 ns per page, the TLBI mostly |
-| the pool with `tests/stack`'s image | 15,562 pages, 60.8 MiB, when RAM was 64 MiB; 261,330 pages, 1,020.8 MiB, at 1 GiB (docs/measurements/cell-ram-1g.md) |
+| the pool with `tests/stack`'s image | 15,562 pages, 60.8 MiB, when RAM was 64 MiB; 261,330 pages, 1,020.8 MiB, at 1 GiB (docs/measurements/cell-ram-1g.md); 133,954,659 pages, 511 GiB less the image, `.bss` and the boot state's block, with RAM's range to 512 GiB (docs/measurements/ram-511g.md) |
 
 - **The page-in** is about 108 ns, 2.6 ticks, from the exception to the
   retry. Growing by 1 MiB on warm RAM costs 23 µs in page-ins, against
@@ -393,8 +434,8 @@ many pages). `tests/stack` takes the numbers; the full table is
 
 Each is a `Decision:` comment at the place in the code.
 
-1. The level-1 table stays a constant and points at 64 level-2 tables in
-   `.bss.pgtable` (section 2).
+1. The stacks' level-1 table is a constant and points at 128 level-2
+   tables in `.bss.pgtable`, two a stack (section 2).
 2. `cell_stack_count` is weak with the value 0 in `cell/stack.c`
    (section 5).
 3. Data pages are not zeroed when handed out; table pages are (section 3).

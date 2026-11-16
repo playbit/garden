@@ -10,11 +10,11 @@
  * room_has asks the kernel what is available now, takes off what sv has
  * promised already and the host has not backed yet, and what it keeps
  * free (sv/room.c, ROOM_KEPT), and says whether the rest holds what is
- * asked. A cell's start, a block of a cell's RAM at its first touch, a
+ * asked. A cell's start, a unit of a cell's RAM at its first touch, a
  * Memory object's creation and a unit of the block pool ask (sv/main.c,
  * start_memory; sv/cell.c, ram_access; sv/cap.c, object_create_memory;
  * sv/space.c, unit_free), and the answer no is SYS_E_FULL to the cell,
- * for a block of RAM its refusal (sv/cell.c, ram_refuse), or for a unit
+ * for a unit of RAM its refusal (sv/cell.c, ram_refuse), or for a unit
  * the eviction of a clean block's (sv/space.c, unit_take).
  *
  * What is promised and not backed is three sums, each no less than what
@@ -56,7 +56,7 @@ enum room_use {
     ROOM_CELL,   /* a cell's start */
     ROOM_MEMORY, /* a Memory object */
     ROOM_UNIT,   /* a unit of the block pool, for a block or a shadow */
-    ROOM_RAM,    /* a block of a cell's RAM at its first touch (sv/cell.c, ram_access) */
+    ROOM_RAM,    /* a unit of a cell's RAM at its first touch (sv/cell.c, ram_access) */
     ROOM_USES,
 };
 

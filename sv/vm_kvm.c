@@ -164,6 +164,26 @@ int64_t vm_alloc_host(uint64_t size, uint8_t** host) {
     return 0;
 }
 
+int64_t vm_extent_alloc(uint64_t size, uint8_t** host, uint8_t** mapping) {
+    if (size == 0 || size % SYS_BLOCK_SIZE != 0) {
+        sv_die("bug: an extent of a cell's RAM that is not whole blocks");
+    }
+    int64_t p = host_alloc(size, mapping);
+    if (p < 0) {
+        return p;
+    }
+    *host = (uint8_t*)(uintptr_t)p;
+    return 0;
+}
+
+void vm_extent_free(uint8_t* mapping, uint64_t size) {
+    int64_t r = linux_munmap(mapping, size + SYS_BLOCK_SIZE);
+    if (r < 0) {
+        fail("munmap of an extent of a cell's RAM", r);
+        sv_exit(SV_EXIT_SV_ERROR);
+    }
+}
+
 /* vm_ram_alloc's host calls in order, each one a test can have refused:
  * the mapping, and the two madvises of a RAM with small-page ends. The
  * advice is on whole blocks from a block's boundary, so no huge page
@@ -281,8 +301,25 @@ static int64_t memslot_set(int64_t vm_fd, struct kvm_userspace_memory_region* re
     return linux_ioctl(vm_fd, KVM_SET_USER_MEMORY_REGION, region);
 }
 
+/* A VM that is made: its exit record and its two descriptors, which are
+ * never the console's three. One never made is all zero, and one that
+ * ended is left with no record and no descriptor (unmake), for as long as
+ * its slot is free when it ended with its cell (sv/cell.c, cell_ended).
+ * Nothing may use such a VM: a kick would store through no record, and a
+ * memslot call would be an ioctl on a descriptor that is not a VM's. Every
+ * use of a VM outside its making and its end checks here. */
+static void vm_whole(const struct vm* vm, const char* what) {
+    if (vm->run == NULL || vm->vm_fd <= 2 || vm->vcpu_fd <= 2) {
+        print_str(SV_STDERR, "sv: bug: ");
+        print_str(SV_STDERR, what);
+        print_str(SV_STDERR, " of a VM that is not made, or has ended\n");
+        linux_exit_group(2);
+    }
+}
+
 int64_t vm_map(
     struct vm* vm, uint32_t slot, uint64_t ipa, uint64_t size, uint8_t* host, int writable) {
+    vm_whole(vm, "a memslot");
     if (ipa % SYS_MEMSLOT_ALIGN != 0 || size % SYS_MEMSLOT_ALIGN != 0 || size == 0
         || (uint64_t)(uintptr_t)host % SYS_MEMSLOT_ALIGN != 0)
     {
@@ -305,6 +342,7 @@ int64_t vm_map(
 }
 
 int64_t vm_unmap(struct vm* vm, uint32_t slot) {
+    vm_whole(vm, "a memslot's end");
     /* api.rst 4.35: a region of size 0 deletes the slot. */
     struct kvm_userspace_memory_region region = {
         .slot = slot,
@@ -328,7 +366,8 @@ static int64_t make_vcpu(struct vm* vm, uint64_t pc, uint64_t x0, struct vm_refu
  * (make_ioctl, vm_refuse); what was made before the one that fails is
  * vm_make's to give back, by the three fields: vm_fd and vcpu_fd are -1
  * and run NULL until each exists. Machine type 0: the default 40-bit IPA
- * space; the cell map ends at 2 GiB. KVM_CAP_ARM_NISV_TO_USER (api.rst
+ * space, all of which the cell map uses: RAM to 512 GiB, the window
+ * regions from there to 520 GiB (cell/sys.h). KVM_CAP_ARM_NISV_TO_USER (api.rst
  * 4.37 and 5, KVM_EXIT_ARM_NISV): a data abort the host cannot decode,
  * every store that is not a single register's, reaches sv as VM_EXIT_FAULT
  * instead of ending KVM_RUN with ENOSYS; a cell's first store to a space
@@ -422,6 +461,8 @@ static int64_t unmake(struct vm* vm) {
         bad |= linux_close(vm->vm_fd) < 0;
     }
     memset(vm, 0, sizeof *vm);
+    vm->vm_fd = -1; /* no descriptor, as before vm_make's steps: 0 is the console's */
+    vm->vcpu_fd = -1;
     return bad ? -1 : 0;
 }
 
@@ -462,7 +503,7 @@ int64_t vm_make(
 }
 
 int64_t vm_destroy(struct vm* vm) {
-    if (vm->run == NULL || vm->vcpu_fd < 0 || vm->vm_fd < 0) {
+    if (vm->run == NULL || vm->vcpu_fd <= 2 || vm->vm_fd <= 2) {
         print_str(SV_STDERR, "sv: bug: the end of a VM that is not whole\n");
         return -1;
     }
@@ -477,11 +518,13 @@ int64_t vm_destroy(struct vm* vm) {
  * it is for may take the signal outside KVM_RUN and then enter, on another
  * CPU, where only this field stops it (api.rst, "The kvm_run structure"). */
 void vm_kick(struct vm* vm) {
+    vm_whole(vm, "a kick");
     ((struct kvm_run*)vm->run)->immediate_exit = 1;
     __asm__ volatile("dmb ish" ::: "memory");
 }
 
 void vm_unkick(struct vm* vm) {
+    vm_whole(vm, "a kick taken back");
     ((struct kvm_run*)vm->run)->immediate_exit = 0;
 }
 
@@ -582,6 +625,7 @@ static void print_run_error(int64_t err) {
 }
 
 void vm_run(struct vm* vm, struct vm_exit* exit) {
+    vm_whole(vm, "a run");
     struct kvm_run* run = vm->run;
     memset(exit, 0, sizeof *exit);
     int64_t r = linux_ioctl(vm->vcpu_fd, KVM_RUN, 0);
@@ -673,6 +717,7 @@ static uint64_t again_reg_id(uint32_t i) {
  * read after is checked against the one read before, so that a host that
  * stepped it earlier is refused and not run from the wrong instruction. */
 int64_t vm_access_again(struct vm* vm) {
+    vm_whole(vm, "an access run again");
     struct kvm_run* run = vm->run;
     if (run->exit_reason != KVM_EXIT_MMIO) {
         print_str(SV_STDERR, "sv: bug: an access to run again after an exit that was none\n");
@@ -716,6 +761,7 @@ int64_t vm_access_again(struct vm* vm) {
 }
 
 int64_t vm_inject_abort(struct vm* vm) {
+    vm_whole(vm, "an abort");
     struct kvm_run* run = vm->run;
     if (run->exit_reason != KVM_EXIT_MMIO && run->exit_reason != KVM_EXIT_ARM_NISV) {
         print_str(SV_STDERR, "sv: bug: an abort injected after an exit that was no access\n");
@@ -744,6 +790,7 @@ static void dump_one(struct vm* vm, const char* name, uint64_t id) {
 }
 
 void vm_dump_regs(struct vm* vm) {
+    vm_whole(vm, "a dump of the registers");
     static const char* const names[31] = {
         "x0",  "x1",  "x2",  "x3",  "x4",  "x5",  "x6",  "x7",  "x8",  "x9",  "x10",
         "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x19", "x20", "x21",

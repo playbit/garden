@@ -303,7 +303,8 @@ static int64_t boot_channel(int64_t* child) {
 }
 
 /* CELL_START of an image in slot (or SYS_CELL_ANY), boot and sync moved
- * on success: the index and *inc the cell's incarnation, or sv's error. */
+ * on success, its slot's share of RAM ram_share bytes or 0 for the
+ * default: the index and *inc the cell's incarnation, or sv's error. */
 static int64_t cell_start(
     uint64_t    slot,
     uint32_t    flags,
@@ -312,6 +313,7 @@ static int64_t cell_start(
     const char* name,
     int64_t     boot,
     int64_t     sync,
+    uint64_t    ram_share,
     uint32_t*   inc) {
     struct sys_cell_start a;
     memset(&a, 0, sizeof a);
@@ -321,6 +323,7 @@ static int64_t cell_start(
     a.sync = (uint64_t)sync;
     a.flags = flags;
     a.slot = slot;
+    a.ram_share = ram_share;
     memcpy(a.name, name, length(name, sizeof a.name - 1));
     int64_t r = hcall(SYS_OP_CELL_START, (uint64_t)system_, (uint64_t)&a, 0, 0, 0, 0);
     *inc = (uint32_t)a.incarnation;
@@ -375,7 +378,7 @@ static void start_image(int64_t k, uint32_t flags, int64_t boot) {
     }
     uint32_t inc;
     if (cell_start(
-            (uint64_t)k, flags, images[k].mem, images[k].size, images[k].path, boot, o0, &inc)
+            (uint64_t)k, flags, images[k].mem, images[k].size, images[k].path, boot, o0, 0, &inc)
         != k)
     {
         fail("CELL_START of an image of the line");
@@ -2178,7 +2181,15 @@ static int64_t start_request(const struct init_request* q, int* later) {
     uint32_t inc = 0;
     if (r == 0) {
         r = cell_start(
-            SYS_CELL_ANY, q->flags, objects[o].mem, objects[o].size, q->name, e1, o0, &inc);
+            SYS_CELL_ANY,
+            q->flags,
+            objects[o].mem,
+            objects[o].size,
+            q->name,
+            e1,
+            o0,
+            q->size,
+            &inc);
     }
     if (r < 0) {
         drop(e0);
@@ -2209,7 +2220,7 @@ static int request_fields(const struct init_request* q) {
     int      uses_hash = k == INIT_START || k == INIT_PIN || k == INIT_STAGE || k == INIT_ACTIVATE;
     uint64_t n = uses_name ? length(q->name, sizeof q->name) : 0;
     return (k == INIT_START || q->flags == 0) && (k == INIT_STOP || q->cell == 0)
-        && (k == INIT_PUSH || q->size == 0)
+        && (k == INIT_PUSH || k == INIT_START || q->size == 0)
         && (uses_hash || memcmp(q->hash, zero, sizeof q->hash) == 0)
         && (k == INIT_STAGE || memcmp(q->init_hash, zero, sizeof q->init_hash) == 0)
         && (n == sizeof q->name || memcmp(q->name + n, zero, sizeof q->name - n) == 0);

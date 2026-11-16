@@ -2,13 +2,15 @@
  *
  * The low half, TTBR0, has exactly four things in it and nothing else:
  *   0x09000000..0x09000FFF  the doorbell page, Device-nGnRnE, no execute
- *   0x40000000..0x7FFFFFFF  RAM, Normal write-back, RWX at EL1
- *   0x80000000..0x83FFFFFF  the window region: Memory objects, installed as
+ *   1 GiB..512 GiB          RAM, Normal write-back, RWX at EL1: its first
+ *                           GiB in blocks of 2 MiB, each GiB after it a
+ *                           level-1 block entry
+ *   512 GiB..512.5 GiB      the window region: Memory objects, installed as
  *                           4 KiB Normal pages at run time by cell/mmu_window.c
- *   4 GiB + 2k GiB          data stack k, k < SYS_DATA_STACKS_MAX, 1 GiB of
+ *   1 TiB + 4k GiB          data stack k, k < SYS_DATA_STACKS_MAX, 2 GiB of
  *                           RAM pages mapped a second time, 4 KiB at a time
  *                           on first touch by cell/stack.c (docs/stacks.md);
- *                           the GiB above each is its guard, never mapped
+ *                           the 2 GiB above each is its guard, never mapped
  * The high half, TTBR1, is the persistent half (docs/project.md 5, docs/m2.md 4):
  *   SYS_HEAP_VA   the heap, SYS_HEAP_BLOCKS_MAX blocks of 2 MiB, one
  *                 level-2 block entry each, installed by cell/heap.c
@@ -20,7 +22,7 @@
  * The tables down to each level-2 table that is filled at run time are
  * constants in the image, written by sv's image copy, never by the cell.
  * The window's level-2 table and its pool of level-3 tables, the heap's
- * level-2 table, the four of the space slots and the 64 of the data stacks
+ * level-2 table, the four of the space slots and the 128 of the data stacks
  * are zero in .bss (sv's RAM is zero-filled and nothing in those regions is
  * touched before the runtime fills them). KVM cleans and invalidates each page to the point of
  * coherency when it first maps it at stage 2, so the walker (which uses the
@@ -30,7 +32,8 @@
  * Arm Architecture Reference Manual (DDI 0487) references:
  *   "VMSAv8-64 translation table descriptor formats": table descriptor
  *     bits[1:0] = 0b11 with the next-level address in bits[47:12]; block
- *     descriptor bits[1:0] = 0b01 (2 MiB at level 2 with a 4 KiB granule);
+ *     descriptor bits[1:0] = 0b01 (1 GiB at level 1 and 2 MiB at level 2
+ *     with a 4 KiB granule);
  *     page descriptor bits[1:0] = 0b11 at level 3.
  *   "Translation table walks" and "VMSAv8-64 address translation": with a
  *     4 KiB granule and T1SZ = 16, TTBR1 covers 0xFFFF_0000_0000_0000 up
@@ -53,11 +56,12 @@
 .if SYS_DOORBELL_SIZE != 0x1000
   .error "doorbell is not one 4 KiB page"
 .endif
-.if SYS_CELL_RAM_IPA != 0x40000000 || SYS_CELL_RAM_SIZE != 512 * 0x200000
-  .error "RAM is not 512 x 2 MiB at 1 GiB"
+.if SYS_CELL_RAM_IPA != 0x40000000 || SYS_CELL_RAM_SIZE != 511 * 0x40000000 \
+    || SYS_BOOT_END != 0x80000000
+  .error "RAM is not 511 x 1 GiB at 1 GiB, its first GiB ending at SYS_BOOT_END"
 .endif
-.if SYS_WINDOW_IPA != 2 * 0x40000000 || SYS_WINDOW_SIZE != SYS_WINDOW_TABLES * 0x200000
-  .error "window is not SYS_WINDOW_TABLES x 2 MiB at 2 GiB"
+.if SYS_WINDOW_IPA != 0x8000000000 || SYS_WINDOW_SIZE != SYS_WINDOW_TABLES * 0x200000
+  .error "window is not SYS_WINDOW_TABLES x 2 MiB at 512 GiB"
 .endif
 .if SYS_HEAP_VA != 0xFFFF000000000000 || SYS_HEAP_BLOCKS_MAX != 512
   .error "the heap is not 512 x 2 MiB at the start of the high half"
@@ -65,9 +69,9 @@
 .if SYS_SPACE_VA != 0xFFFF010000000000 || SYS_SPACE_SLOTS != 4 * 512
   .error "the space slots are not 4 x 512 x 2 MiB at 1 TiB above the heap"
 .endif
-.if SYS_DATA_STACK_VA != 4 * 0x40000000 || SYS_DATA_STACK_STRIDE != 2 * 0x40000000 \
-    || SYS_DATA_STACK_SIZE != 0x40000000 || SYS_DATA_STACKS_MAX != 64
-  .error "the data stacks are not 64 x (1 GiB + a 1 GiB guard) from 4 GiB"
+.if SYS_DATA_STACK_VA != 2 * 0x8000000000 || SYS_DATA_STACK_STRIDE != 4 * 0x40000000 \
+    || SYS_DATA_STACK_SIZE != 2 * 0x40000000 || SYS_DATA_STACKS_MAX != 64
+  .error "the data stacks are not 64 x (2 GiB + a 2 GiB guard) from 1 TiB"
 .endif
 
   .section .rodata.pgtable, "a"
@@ -75,26 +79,58 @@
   .balign 4096
 cell_l0:                             // level 0, 512 GiB per entry
   .quad cell_l1 + PT_TABLE            // [0]: 0..512 GiB
-  .fill 511, 8, 0
+  .quad cell_l1_window + PT_TABLE    // [1]: 512 GiB..1 TiB, holds the window region
+  .quad cell_l1_stack + PT_TABLE     // [2]: 1 TiB..1.5 TiB, the data stacks
+  .fill 509, 8, 0
 
   .balign 4096
 cell_l1:                             // level 1, 1 GiB per entry
   .quad cell_l2_dev + PT_TABLE       // [0]: 0..1 GiB, holds the doorbell
-  .quad cell_l2_ram + PT_TABLE       // [1]: 1..2 GiB, holds RAM
-  .quad cell_l2_window + PT_TABLE    // [2]: 2..3 GiB, the window region (below, in .bss)
-  .fill 1, 8, 0                      // [3]: invalid, 3..4 GiB
-  // Decision: the data stacks' level-2 tables are in .bss (below), one per
+  // RAM. What of it a cell may touch is not these tables' to say: sv
+  // commits it a part at a time at stage 2, and an access to a part not
+  // committed leaves the cell (cell/sys.h, SYS_CELL_RAM_SIZE).
+  //
+  // Decision: the first GiB, where the image, its static data and the
+  // native stack are, in blocks of 2 MiB, as when it was all of RAM, so
+  // that the map of everything a cell under 1 GiB touches is the one it
+  // was; and every GiB after it a block entry of its own (Arm ARM,
+  // "VMSAv8-64 translation table descriptor formats": with a 4 KiB
+  // granule a block descriptor at level 1 maps 1 GiB, its output address
+  // in bits[47:30]). Past the first GiB RAM is the page pool, whose pages
+  // a program reaches by a data stack's 4 KiB mappings: these entries are
+  // read for the pool's own tables and chunks. The first GiB as a level-1
+  // block too was built and measured, and showed no difference that the
+  // machine's load did not (docs/measurements/ram-511g.md); it would save
+  // one table.
+  .quad cell_l2_ram + PT_TABLE       // [1]: 1..2 GiB, RAM's first GiB
+  .set gib, SYS_CELL_RAM_IPA + 0x40000000
+  .rept 510                          // [2..511]: 510 x 1 GiB, to SYS_CELL_RAM_END
+  .quad gib + RAM_BLOCK
+  .set gib, gib + 0x40000000
+  .endr
+
+  .balign 4096
+cell_l1_window:                      // level 1 for 512 GiB..1 TiB, 1 GiB per entry
+  .quad cell_l2_window + PT_TABLE    // [0]: 512..513 GiB, the window region (below, in .bss)
+  .fill 511, 8, 0                    // [1..511]: invalid: the space windows, at 516 GiB,
+                                     // are guest-physical only, the high half's to map
+
+  .balign 4096
+cell_l1_stack:                       // level 1 for 1 TiB..1.5 TiB, 1 GiB per entry
+  // Decision: the data stacks' level-2 tables are in .bss (below), two per
   // possible stack, so that this table stays a constant and the page-in
-  // handler knows the table of stack k by address (docs/stacks.md 2). A
+  // handler knows the tables of stack k by address (docs/stacks.md 2). A
   // touch in an undeclared stack faults at level 2 and the handler refuses
   // it by the count; a touch in a guard faults at level 1 here.
   .set stack, 0
   .rept SYS_DATA_STACKS_MAX
-  .quad cell_l2_stack + stack * 4096 + PT_TABLE  // [4 + 2k]: stack k (below, in .bss)
-  .quad 0                                        // [5 + 2k]: its guard, never mapped
+  .quad cell_l2_stack + (2 * stack) * 4096 + PT_TABLE      // [4k]: stack k's first GiB (below, in .bss)
+  .quad cell_l2_stack + (2 * stack + 1) * 4096 + PT_TABLE  // [4k + 1]: its second
+  .quad 0                                                  // [4k + 2]: its guard, never mapped
+  .quad 0                                                  // [4k + 3]: the guard's second GiB
   .set stack, stack + 1
   .endr
-  .fill 508 - 2 * SYS_DATA_STACKS_MAX, 8, 0      // [132..511]: invalid
+  .fill 512 - 4 * SYS_DATA_STACKS_MAX, 8, 0      // [256..511]: invalid
 
   .balign 4096
 cell_l2_dev:                         // level 2 for 0..1 GiB, 2 MiB per entry
@@ -110,7 +146,7 @@ cell_l3_dev:                         // level 3 for region 72, 4 KiB per entry
   .balign 4096
 cell_l2_ram:                         // level 2 for 1..2 GiB, 2 MiB per entry
   .set block, SYS_CELL_RAM_IPA
-  .rept 512                          // [0..511]: 512 x 2 MiB = SYS_CELL_RAM_SIZE
+  .rept 512                          // [0..511]: 512 x 2 MiB, RAM's first GiB
   .quad block + RAM_BLOCK
   .set block, block + 0x200000
   .endr
@@ -139,11 +175,11 @@ cell_l1_space:                       // level 1, 1 GiB per entry
   .fill 508, 8, 0
 
   // The tables filled at run time, zero until then. The window's level 2
-  // covers 2..3 GiB; entries [0..SYS_WINDOW_TABLES) each get one table from
+  // covers 512..513 GiB; entries [0..SYS_WINDOW_TABLES) each get one table from
   // the level-3 pool, the rest stay invalid. The heap's level 2 and the four
   // of the space slots take one block entry per mapped block. The data
-  // stacks' level-2 tables, one per stack, get a level-3 table from the page
-  // pool per 2 MiB touched (cell/stack.c).
+  // stacks' level-2 tables, two per stack, one for each GiB of it, get a
+  // level-3 table from the page pool per 2 MiB touched (cell/stack.c).
   .section .bss.pgtable, "aw", %nobits
   .balign 4096
   .globl cell_l2_window
@@ -160,7 +196,7 @@ cell_l2_space:
   .skip 4 * 4096
   .globl cell_l2_stack
 cell_l2_stack:
-  .skip SYS_DATA_STACKS_MAX * 4096
+  .skip SYS_DATA_STACKS_MAX * 2 * 4096
 
   .text
   .globl cell_mmu_enable

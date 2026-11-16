@@ -10,7 +10,10 @@
  * promises them. Then it spawns cells of entry 1, each heard before the
  * next, whose .bss of 10 MiB is promised at their SPAWN and of which they
  * touch 6, until a SPAWN is refused. Then it grows data stack 0 by 48 MiB,
- * 2 MiB at a time, saying how far it is, and exits when it has them all.
+ * saying each megabyte, and exits when it has them all. With the image
+ * four times a root's share is spent on its cells, and its stack has what
+ * is left of the pool in the blocks its start committed: it says 1 MiB
+ * and is refused in its second.
  * The root and its cells are one share, an eighth of what the machine
  * held at startup (sv's "cells" line). Four of this image on a line are
  * four shares, half the machine's room, so each SPAWN refused and each
@@ -23,6 +26,7 @@
 
 #define STEP  (2 * 1024 * 1024)
 #define SWELL (48 * 1024 * 1024)
+#define SAID  (1024 * 1024) /* the root says how far its stack is, each megabyte */
 /* What a leaf takes, and where in the buffer below: past RAM's first 4 MiB
  * wherever the buffer lies. */
 #define LEAF      (3 * STEP)
@@ -129,12 +133,12 @@ void cell_main(const struct sys_boot_info* boot) {
         SAY("another error\n");
     }
     volatile uint8_t* stack = cell_stack_base(0);
-    for (uint64_t done = 0; done < SWELL; done += STEP) {
-        for (uint64_t i = 0; i < STEP; i += SYS_PAGE_SIZE) {
+    for (uint64_t done = 0; done < SWELL; done += SAID) {
+        for (uint64_t i = 0; i < SAID; i += SYS_PAGE_SIZE) {
             stack[done + i] = 1;
         }
         SAY("swell: ");
-        put_u64((done + STEP) >> 20);
+        put_u64((done + SAID) >> 20);
         SAY(" MiB of the root's data stack touched\n");
     }
     SAY("swell: all of it: ok\n");

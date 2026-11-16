@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 _err() { echo "$0: $@ (did you run make?)" >&2; exit 1; }
 
 if [ $# -eq 0 ]; then
-  echo "usage: $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>|replicator=<cell>] [gpu=<cell> [wgpu=null]] [incognito=1] [pause=<seconds>] [name=value]... <image.bin>..." >&2
+  echo "usage: $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>|replicator=<cell>] [gpu=<cell> [wgpu=null]] [incognito=1] [pause=<seconds>] [mem=<MiB>] [name=value]... <image.bin>..." >&2
   exit 1
 fi
 
@@ -26,7 +26,10 @@ fi
 # stops the guest's clocks as the Mac's sleep does (docs/time.md 7); and
 # fullscreen=1, vzrun's: the window fullscreen before the VM starts, and
 # background=1, vzrun's: the window shown behind the application that has
-# the keyboard (docs/vzrun.md 2). Everything else
+# the keyboard (docs/vzrun.md 2); and mem=<MiB>, the VM's memory, 2048
+# without it: what a cell may hold of RAM is the machine's to say and an
+# eighth of it a slot's share, so a test that grows a cell past a GiB
+# asks for a larger machine (tests/grown.c). Everything else
 # is an image to run as a cell. A line with a role word (compositor=,
 # gateway=, peer=, replicator=, gpu=, source=) gets init last, _build/apps/init.bin, and
 # first=<its index>: init holds every root capability and wires the roles
@@ -37,6 +40,7 @@ count=0
 roles=""
 display=""
 vzrun_opts=""
+mem=2048
 for arg; do
   case "$arg" in
   display=*) display="$arg" ;;
@@ -54,6 +58,9 @@ for arg; do
     options="$options $arg" ;;
   wgpu=null) vzrun_opts="$vzrun_opts wgpu=null" ;;
   incognito=1) vzrun_opts="$vzrun_opts incognito=1" ;;
+  mem=*)
+    mem="${arg#mem=}"
+    case "$mem" in '' | *[!0-9]*) _err "$arg: the VM's memory is a number of MiB" ;; esac ;;
   pause=* | fullscreen=* | background=*) vzrun_opts="$vzrun_opts $arg" ;;
   frames=*) # sv writes the first frames here (docs/m4.md 2)
     mkdir -p _build/frames && rm -f _build/frames/*.png
@@ -96,4 +103,4 @@ done
 
 # 2 GiB: sv's block pool is 1 GiB (docs/m2.md 5). The repository is the share
 # and _build/store.img the store.
-exec $args "$cmdline" 2048 4 "share=$PWD" disk=_build/store.img $display $vzrun_opts
+exec $args "$cmdline" "$mem" 4 "share=$PWD" disk=_build/store.img $display $vzrun_opts
