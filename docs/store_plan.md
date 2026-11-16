@@ -9,8 +9,7 @@ Rasmus's and which are this plan's own, which a step that finds a
 reason changes here, in its pull request; section 11 says what step 2
 changed of the mechanism and why; section 12 is a debt the limits' step
 took on, and the way out of it; section 13 is step 3's note, its shapes
-and numbers proposed before any code, with decisions 22 to 30, which
-wait for Rasmus's word.
+and numbers settled before any code, with decisions 22 to 30.
 
 This file is a plan, in the tree while version 3 is being built: each
 step lifts what it ships into the permanent documents, and the last
@@ -519,7 +518,7 @@ fetching by hash.
 What else was considered is in parentheses. Decisions 1 to 10 are
 Rasmus's, taken on 2026-11-12; 11 to 16 are this plan's; 17 to 21 are
 Rasmus's, taken on 2026-11-13 for the step that lifted the limits; 22
-to 30 are step 3's, in section 13, proposed and not yet his.
+to 30 are step 3's, in section 13, and Rasmus's, taken on 2026-11-16.
 
 1. **`sv`'s store ends at objects; names live above it in tables.**
    The merge between machines exists only in the tree store in cells
@@ -754,8 +753,8 @@ trees of pages.
 ## 13) Step 3: an owner, a birth and a deletion
 
 Status: the step's note, written before any code. Nothing here is
-built. Decisions 22 to 30, at the section's end, are proposed and wait
-for Rasmus's word; the rest follows from them.
+built. Decisions 22 to 30, at the section's end, are Rasmus's, taken on
+2026-11-16 as the note proposed them; the rest follows from them.
 
 What is wrong today, each with where it is said:
 
@@ -1065,8 +1064,9 @@ gains the record's fields and the list.
 
 ### Decisions
 
-They go on from section 10's. What else was considered is in
-parentheses, the least code said where it is not the choice.
+They go on from section 10's, and are Rasmus's, taken on 2026-11-16.
+What else was considered is in parentheses, the least code said where
+it is not the choice.
 
 22. **An object a cell makes has an owner, named at its create by a
     handle with WRITE; only `sv` makes one without.** (An owner left
