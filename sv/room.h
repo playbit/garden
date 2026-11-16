@@ -10,34 +10,42 @@
  * room_has asks the kernel what is available now, takes off what sv has
  * promised already and the host has not backed yet, and what it keeps
  * free (sv/room.c, ROOM_KEPT), and says whether the rest holds what is
- * asked. A cell's start, a Memory object's creation and a unit of the
- * block pool ask (sv/main.c, start_memory; sv/cap.c, object_create_memory;
- * sv/space.c, unit_free), and the answer no is SYS_E_FULL to the cell, or
- * for a unit the eviction of a clean block's (sv/space.c, unit_take).
+ * asked. A cell's start, a block of a cell's RAM at its first touch, a
+ * Memory object's creation and a unit of the block pool ask (sv/main.c,
+ * start_memory; sv/cell.c, ram_access; sv/cap.c, object_create_memory;
+ * sv/space.c, unit_free), and the answer no is SYS_E_FULL to the cell,
+ * for a block of RAM its refusal (sv/cell.c, ram_refuse), or for a unit
+ * the eviction of a clean block's (sv/space.c, unit_take).
  *
- * What is promised and not backed sv does not keep a count of: it asks
- * the host which pages it has given (/proc/self/pagemap, room_absent),
- * since the pages come when a cell touches them, which sv is not told of.
+ * What is promised and not backed is three sums, each no less than what
+ * is owed, since pages only come while a thing is held: sv's own
+ * mappings (room_own), the Memory pool's blocks that hold an object
+ * (sv/cap.h, memory_owed) and the blocks of cells' RAM past their first
+ * two (room_ram_promise). A sum rises by what a new thing lacks and falls
+ * by what a thing that goes lacked; and where the sums would say no, sv
+ * asks the host which pages it has given (/proc/self/pagemap,
+ * room_absent) and counts each again, skipping what an earlier count
+ * found whole, since the pages come when a cell touches them, which sv is
+ * not told of.
  *
- * It is a check before the use, not a reservation: the memory is taken
- * when a page is touched, and for a cell's own RAM nothing is promised
- * by the byte. A start is counted as what a cell that does little takes
- * (sv/main.c, SV_CELL_RAM), and what a cell touches of its 1 GiB past
- * that is in no sum here until it is touched: what sv keeps free is what
- * there is for it, and cells that together touch more end the run as
- * before (tests/swell); one cell whose data stacks run away takes up to
- * its 1 GiB before its pool is empty, half of the usual 2 GiB machine,
- * and two of them end it. Closing that is a cell's RAM committed and
- * grown by an op that sv refuses when the machine has no room, the
- * change after the one that made RAM 1 GiB; not built. The same holds for
- * a small unit of the block pool, block 0 of a space: it is asked for
- * the pages of its block that are not zero, and a page a cell writes
- * into it later the host backs at the fault (sv/space.c, unit_free).
- * Only a space's own unit for its block 0 is written to; its shadows and
- * old revisions are copies whose pages were asked for. So that is up to
- * 2 MiB a space beside what was asked, 1 GiB over the pool's 512 small
- * units, whichever cells write them. Promising a small unit's pages as
- * they would be for a cell's RAM closes it too; not built. */
+ * What is promised by the block is promised whole: a cell's RAM past its
+ * first two blocks, at its start for .bss and at its first touch for the
+ * rest (cell/sys.h, SYS_CELL_RAM_SIZE), and charged to its slot's share
+ * besides (sv/cell.h, cell_ram_share), so that a cell whose stacks run
+ * away is refused at its share and the run goes on (tests/swell). Two
+ * things a cell touches are asked for once and not by the page. A start
+ * is counted as what a cell that does little takes (sv/main.c,
+ * SV_CELL_RAM), and its first two blocks and its boot state are not
+ * promised: in a slot from the eighth on they are on small pages, and a
+ * cell may touch up to about 4.2 MiB there past its count; in the first
+ * eight their three huge pages are within it. And a small unit of the
+ * block pool, block 0 of a space, is asked for the pages of its block
+ * that are not zero, and a page a cell writes into it later the host
+ * backs at the fault (sv/space.c, unit_free); only a space's own unit for
+ * its block 0 is written to, its shadows and old revisions being copies
+ * whose pages were asked for, so that is up to 2 MiB a space beside what
+ * was asked, 1 GiB over the pool's 512 small units, whichever cells write
+ * them. What sv keeps free is what there is for those two. */
 #ifndef SV_ROOM_H
 #define SV_ROOM_H
 
@@ -48,6 +56,7 @@ enum room_use {
     ROOM_CELL,   /* a cell's start */
     ROOM_MEMORY, /* a Memory object */
     ROOM_UNIT,   /* a unit of the block pool, for a block or a shadow */
+    ROOM_RAM,    /* a block of a cell's RAM at its first touch (sv/cell.c, ram_access) */
     ROOM_USES,
 };
 
@@ -86,6 +95,12 @@ int room_has(uint64_t bytes, enum room_use use);
 /* What the machine holds now beside the promised and the kept, in bytes:
  * what room_has compares with, for the line at startup. */
 uint64_t room_now(void);
+
+/* Blocks of a cell's RAM past its first two, promised whole when committed
+ * (sv/cell.c, "A cell's RAM"); and at its end what they lacked then, read
+ * before its pages go. Under sv's lock. */
+void room_ram_promise(uint64_t bytes);
+void room_ram_release(uint64_t bytes);
 
 /* Among the reports at the end of a run, when anything was refused. */
 void room_report(void);

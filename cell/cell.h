@@ -319,6 +319,12 @@ extern uint32_t cell_fault_depth;
  * mapped or 1 when the pool is empty, the message written. */
 void    cell_stack_init(void);
 int64_t cell_stack_fault(uint64_t far);
+/* Internal, between cell/stack.c, cell/vectors.S and cell/hcall.c: the
+ * stack's address the page-in is paging in, 0 while it is not; and the
+ * line a refused block of RAM gives a stack before its fault record
+ * (cell/stack.c). */
+extern uint64_t cell_paging_far;
+void            cell_stack_refused(const struct sys_fault* fault);
 /* Internal, between cell/vectors.S and cell/mmu_space.c: the map, after a
  * grow when it is past the space's end, of the block a translation fault
  * at far found unmapped in the slots; 0 with the block mapped, 1 when far

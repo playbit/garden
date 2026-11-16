@@ -12,6 +12,24 @@
 
 #define CELL_MEMSLOTS_MAX 2048
 
+/* The memslots of a cell's RAM (cell/sys.h, SYS_CELL_RAM_SIZE): 0 is the
+ * boot state's, from SYS_STACK_BOTTOM to RAM's end; CELL_RAM_MEMSLOT the
+ * start's blocks from RAM's base; CELL_RAM_MEMSLOT + b block b past them,
+ * committed at the cell's first touch of it (sv/cell.c, ram_access). Above
+ * the Memory mappings' ids and the space windows' (sv/space.c,
+ * MEMSLOT_BASE), and far below the host's 32,767 a VM (Linux 7.3.3,
+ * include/linux/kvm_host.h, KVM_USER_MEM_SLOTS). */
+#define CELL_RAM_MEMSLOT 4096
+_Static_assert(
+    CELL_MEMSLOTS_MAX + SYS_SPACE_WINDOWS <= CELL_RAM_MEMSLOT
+        && CELL_RAM_MEMSLOT + SYS_RAM_BLOCKS_MAX < 32767,
+    "the RAM's memslots are their own ids");
+/* The least a start commits from RAM's base, two blocks, the first 4 MiB:
+ * the part a start is counted as (sv/main.c, start_memory) and the part
+ * a slot after the eighth keeps on small pages (sv/cell.c,
+ * CELL_RAM_SMALL_HEAD). */
+#define CELL_RAM_START_LEAST 2
+
 /* The stack of a slot's thread, 64 KiB: sv keeps its big buffers static,
  * and its deepest path, a commit through the store, uses a few KiB of
  * stack. */
@@ -68,6 +86,24 @@ struct cell {
                                  /* for (struct object, tell) */
     struct vm vm;
     uint8_t*  ram; /* host view of the cell's RAM; NULL until the slot's first start */
+    /* What of the RAM is committed, a memslot a part (CELL_RAM_MEMSLOT):
+     * the blocks from its base that the start committed, the image's word
+     * and at least CELL_RAM_START_LEAST; a bit a block for those committed
+     * at a first touch since; and whether sv refused the cell a block,
+     * after which its next touch of one ends it. The boot state's memslot
+     * is the cell's for its life. */
+    uint32_t ram_start;
+    uint64_t ram_touched[(SYS_RAM_BLOCKS_MAX + 63) / 64];
+    bool     ram_refused;
+    /* The blocks past the first CELL_RAM_START_LEAST it holds, charged to
+     * its slot's share and promised to the machine's room (sv/room.h), 0
+     * once its end gave them back; and a bit a block for those a recount
+     * found whole, which lose no page while the cell lives: sv drops none
+     * before its end, there is no swap, and the host splits no huge page
+     * to free its zero pages at the default max_ptes_none (Linux 7.3.3,
+     * mm/huge_memory.c, thp_underused). */
+    uint32_t                  ram_blocks;
+    uint64_t                  ram_whole[(SYS_RAM_BLOCKS_MAX + 63) / 64];
     volatile struct sys_ring* ring;       /* inside ram, at SYS_RING_IPA */
     uint32_t                  ring_tail;  /* sv's own tail; the cell may not write it */
     uint32_t                  cq_head;    /* sv's own CQ head; the cell may not write it */
@@ -177,14 +213,25 @@ struct cell {
 /* Creates the VM, copies the image in, writes the boot state and readies
  * the vCPU at the entry point, in a slot that was made with that index and
  * is free. The image is the Memory object cell_image_load made of the file
- * at path, loaded by the caller, which asks the machine's memory for a
- * cell of that size first (sv/main.c, boot_memory). Terminates sv with a
- * message when it cannot. */
+ * at path, loaded by the caller, which read its blocks (cell_image_blocks)
+ * and asked the machine's memory for a cell of that size first (sv/main.c,
+ * boot_memory). Terminates sv with a message when it cannot. */
 void cell_create(
-    struct cell* c, uint32_t index, const char* path, uint32_t image_object, uint64_t image_size);
-/* Whether image_size bytes of the Memory object are an image a cell can
- * be made of: not empty, within the object, below the boot info page. */
-int cell_image_fits(uint32_t image_object, uint64_t image_size);
+    struct cell* c,
+    uint32_t     index,
+    const char*  path,
+    uint32_t     image_object,
+    uint64_t     image_size,
+    uint32_t     blocks);
+/* The blocks of RAM from its base a start of the image commits: its word
+ * at SYS_IMAGE_RAM, and at least CELL_RAM_START_LEAST; 0 for an image that
+ * does not fit a cell: not within the Memory object, or a word that does
+ * not hold the image or is past SYS_RAM_BLOCKS_MAX. A start reads it once
+ * and passes it on to what it asks and what it commits (sv/main.c,
+ * start_memory; cell_prepare), since a cell that holds the object with
+ * WRITE may change the word between two reads; a spawn takes its parent's
+ * ram_start, read at the parent's start. */
+uint32_t cell_image_blocks(uint32_t image_object, uint64_t image_size);
 /* The slots whose RAM the host backs with huge pages throughout, the
  * first eight, those a line may boot; a later slot's has its two ends on
  * small pages (sv/cell.c, "What backs a slot's RAM"). What a start asks
@@ -193,16 +240,18 @@ int cell_image_fits(uint32_t image_object, uint64_t image_size);
 /* The same for a slot at run time (docs/m6.md 5, docs/mailbox.md 6), with
  * the image in a Memory object: the slot's RAM made if it has none, its
  * pages dropped and its last VM ended if it has, a VM made on it, the
- * image copied in, the cell's state fresh. The name is kept in the cell;
- * by says who started it, for the console. 0; SYS_E_INVALID for an image
- * that does not fit (cell_image_fits); or SYS_E_FULL when the host
- * refuses the RAM, the VM or the vCPU, counted for cell_report: either
- * way the slot is free as it was, and nothing of the cell is written. */
+ * image copied in, the cell's state fresh, blocks of its RAM committed
+ * from the base, which the caller read (cell_image_blocks). The name is
+ * kept in the cell; by says who started it, for the console. 0; or
+ * SYS_E_FULL when the host refuses the RAM, the VM or the vCPU, counted
+ * for cell_report: the slot is then free as it was, and nothing of the
+ * cell is written. */
 int64_t cell_prepare(
     struct cell* c,
     uint32_t     index,
     uint32_t     image_object,
     uint64_t     image_size,
+    uint32_t     blocks,
     const char*  name,
     const char*  by);
 /* A spawned cell's entry index into its boot info, and its first message
@@ -261,17 +310,30 @@ void cell_set_heap(struct cell* c, int64_t handle);
 void cell_set_store(struct cell* c, int64_t handle);
 void cell_set_sync(struct cell* c, int64_t handle); /* docs/kvr.md 5 */
 
-/* Is [ipa, ipa + len) inside a cell's RAM? Overflow-safe. */
-static inline int cell_in_ram(uint64_t ipa, uint64_t len) {
-    if (ipa < SYS_CELL_RAM_IPA) {
-        return 0;
-    }
-    uint64_t off = ipa - SYS_CELL_RAM_IPA;
-    if (off > SYS_CELL_RAM_SIZE) {
-        return 0;
-    }
-    return len <= SYS_CELL_RAM_SIZE - off;
-}
+/* A slot's share of RAM past its cells' first CELL_RAM_START_LEAST blocks,
+ * in blocks: an eighth of what the machine held at startup, set then
+ * (sv/main.c, cells_limit_set), as the Memory pool and the object table
+ * are shared (cell/sys.h, SYS_MEMORY_SHARE). */
+extern uint32_t cell_ram_share;
+/* Whether a start of an image of that many blocks of RAM fits the share,
+ * charged with what share already holds (NULL: a slot that holds none),
+ * and what it asks the machine's room for past its first two blocks,
+ * promised whole: 0 and *bytes, or SYS_E_FULL, counted. */
+int64_t cell_ram_start_room(uint32_t blocks, const struct share* share, uint64_t* bytes);
+/* The RAM's term of what sv owes the machine (sv/room.h), counted from
+ * the host: the bytes the host has no page for in every live cell's
+ * blocks past its first two that a recount has not found whole. */
+uint64_t cell_ram_recount(void);
+/* At a spawn, c's charge moved from its own slot's share to the
+ * spawner's (sv/main.c, sv_cell_spawn). */
+void cell_ram_recharge(struct cell* c, struct share* from, struct share* to);
+
+/* Is [ipa, ipa + len) inside the RAM c has committed: the start's blocks,
+ * the blocks committed at a first touch, the boot state? sv reads and
+ * writes a cell's RAM through its own mapping, which no memslot guards, so
+ * a range that reaches a block not committed is refused here rather than
+ * backed by sv's touch without the cell's asking. Overflow-safe. */
+int cell_in_ram(const struct cell* c, uint64_t ipa, uint64_t len);
 
 /* The host address of an IPA cell_in_ram accepted. */
 static inline uint8_t* cell_ram_at(struct cell* c, uint64_t ipa) {

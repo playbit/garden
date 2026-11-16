@@ -454,8 +454,8 @@ anywhere: no packages, no init system, no shell inside the image.
   slot it left, then 63 cells that wait, which fill the first chunk of
   `sv`'s table of cells, and a spawn into slot 64, the first of a chunk
   never made; with `refuse=<n>` before the image `sv` refuses the n-th
-  host call those starts make in place of making it, 1 to 21 for the
-  first two, 100 for a madvise of a later slot's RAM and 826 for the
+  host call those starts make in place of making it, 1 to 23 for the
+  first two, 109 for a madvise of a later slot's RAM and 891 for the
   chunk's mapping: the spawn
   it falls in returns `SYS_E_FULL` with its handle left, is made again
   and succeeds, and `sv`'s "starts the host refused" line names the
@@ -471,7 +471,7 @@ anywhere: no packages, no init system, no shell inside the image.
   ends every cell of the tree in one burst, and says how long that
   took. `sv` asks the machine's memory at every start and refuses the
   one it has no room for with `SYS_E_FULL`: its "cells" line at startup
-  says about how many more the memory holds then, 1,783 with 2,048 MiB
+  says about how many more the memory holds then, about 1,765 with 2,048 MiB
   at the megabyte a start asks for, and the limit of slots beside it,
   and its lines at the end the most cells that lived at once and how
   often the memory had no room. `cells=<n>` before the image caps the
@@ -488,17 +488,20 @@ anywhere: no packages, no init system, no shell inside the image.
   how many waited and that none was never told), `tests/promise` (memory
   `sv` promised is memory the cells after it do not get, docs/m6.md 5,
   with `incognito=1` and the image three times: each root makes 64 MiB
-  of Memory objects and touches none, spawns cells that take 6 MiB of
-  their RAM and wait until a SPAWN is `SYS_E_FULL` for the memory,
-  some 245 cells between the three, then writes and reads back every
-  page of its 64 MiB beside them), `tests/swell` (what `sv` does not
-  refuse yet, the same section, with `incognito=1` and the image four
-  times: cells that take 6 MiB each until a SPAWN is refused, then
-  each root touches 48 MiB of its own
-  RAM, which no start was counted as; the lines say how far they came
-  before the kernel's panic, and `vzrun` gives up on the guest after
-  two minutes; alone, a root has room for its 48 MiB and the run
-  ends), `tests/readonly` (a write
+  of Memory objects and touches none, spawns cells whose 10 MiB of
+  `.bss` is promised at their SPAWN and of which they take 6, and wait,
+  until a SPAWN is `SYS_E_FULL`, 21 a tree at the tree's share of RAM,
+  then writes and reads back every page of its 64 MiB beside them),
+  `tests/swell` (what `sv` refuses of the RAM cells take, the same
+  section, with `incognito=1`: each root makes 32 MiB of Memory objects
+  and touches none, spawns cells whose `.bss` is promised at their
+  SPAWN until one is refused, then grows data stack 0 by 48 MiB, 2 MiB
+  at a time, until a block is refused, its stack's line and fault
+  record ending it and its cells; the image four times, every refusal
+  is for a slot's share, `sv`'s "RAM refused" line at the end says
+  which; eight times, their 256 MiB of objects leave the room less
+  than the eight shares, and later refusals are the machine's room's,
+  `sv`'s "memory" lines; never the kernel's panic), `tests/readonly` (a write
   through a READ-only clone: a permission fault, the run ends),
   `tests/ping` with `tests/pong` (a READ clone and 64 KiB cross between two
   cells, then 1,000 message round trips timed three times: standing,
@@ -564,7 +567,21 @@ anywhere: no packages, no init system, no shell inside the image.
   byte read back as stored, docs/m3.md 4; with `incognito=1`, since each
   run leaves three spaces in the store), `tests/guard` (a write into the
   guard GiB above
-  stack 0: a fault record, the run ends), `tests/kv` (the key-value
+  stack 0: a fault record, the run ends), `tests/ramtouch` (a cell's
+  RAM past the blocks the image's word names committed at its first
+  touch, cell/sys.h `SYS_CELL_RAM_SIZE`: five blocks far past `.bss`
+  stored into, one after a load, and read back, and five more first
+  touched by a `stp` with a pre-index, an `ldp`, a load into its own
+  base and a store across two blocks; a WRITE from a block
+  never touched and into one, each `SYS_E_BOUNDS`, and from a touched
+  one written; then a child that stores into the guard below its native
+  stack, which `sv` refuses and hands back as an external abort, and one
+  that jumps into RAM it never touched, which the host does the same
+  for; and two that grow a data stack until `sv` refuses a block of the
+  pool past the slot's share, one in the page-in's zeroing of a table
+  and one at the program's store, each `cell: stack 0: sv has no RAM
+  for byte <n>` before its record: four fault records, the run goes on,
+  `ramtouch: ok`; with `incognito=1`), `tests/kv` (the key-value
   store of docs/kv.md in a cell: its first boot fills 1,000 entries,
   pins a reader across a write, aborts, rolls back to a savepoint, forks
   and lands, opens the same space READ-only, earns every refusal,

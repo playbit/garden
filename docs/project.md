@@ -189,7 +189,11 @@ garden/
 ### Guest memory map (IPA)
 
 ```
-CELL_RAM_IPA    0x4000_0000          RAM memslot, CELL_RAM_SIZE = 1 GiB, to the window region
+CELL_RAM_IPA    0x4000_0000          RAM, CELL_RAM_SIZE = 1 GiB, to the window region: a memslot over
+                                     the blocks the image's word names (IMAGE_RAM) and one over the
+                                     boot state at the start, one a block at the cell's first touch
+BOOT_BLOCK_IPA  RAM end - 0x200000   RAM's last block: 832 KiB that no memslot covers, the native
+                                     stack's guard, then the boot state's memslot from STACK_BOTTOM
 DOORBELL_IPA    0x0900_0000          no memslot, any write exits to sv (KVM_EXIT_MMIO)
 RING_IPA        RAM end - 0x10000    64 KiB: 64-byte header + 1023 slots
 BOOT_INFO_IPA   RAM end - 0x20000    written by sv before boot
@@ -254,7 +258,7 @@ document that specifies it:
 | 3 | CLOCK | — | host CLOCK_MONOTONIC in nanoseconds |
 | 4 | PANIC | a = IPA of `sys_fault` | sv prints the record and terminates the cell |
 
-Every IPA argument is bounds-checked by `sv` against the RAM memslot before use.
+Every IPA argument is bounds-checked by `sv` against the cell's committed RAM before use.
 Unknown ops return a negative `Unsupported` error. Unused slots must be zero.
 
 ### Protocol
@@ -292,8 +296,11 @@ What it does for one cell:
 1. `sv <image.bin>`; read the image.
 2. `open("/dev/kvm")` once for every cell, `KVM_GET_API_VERSION` must be
    12; then a cell's `KVM_CREATE_VM(0)`.
-3. `mmap` RAM (anonymous, private), `KVM_SET_USER_MEMORY_REGION` slot 0 at
-   `CELL_RAM_IPA`. Align every memslot to 64 KiB so it works on 4K, 16K and
+3. `mmap` RAM (anonymous, private) and commit it in parts, a memslot each
+   with `KVM_SET_USER_MEMORY_REGION`: slot 0 for the boot state at RAM's
+   end, and `CELL_RAM_MEMSLOT` for the blocks from `CELL_RAM_IPA` that the
+   image's word names (cell/sys.h, `SYS_CELL_RAM_SIZE` and `SYS_IMAGE_RAM`;
+   sv/cell.h). Align every memslot to 64 KiB so it works on 4K, 16K and
    64K host kernels (Raspberry Pi OS's default `kernel_2712.img` uses 16 KiB
    pages).
 4. `KVM_CREATE_VCPU(0)`, `mmap` the `kvm_run` area (`KVM_GET_VCPU_MMAP_SIZE`),
@@ -305,7 +312,12 @@ What it does for one cell:
 7. Loop on `KVM_RUN`, switch on `exit_reason`:
    - `KVM_EXIT_MMIO` write inside the doorbell page: drain the ring. Reads
      return zero. A store to a space's window that is closed opens it
-     (docs/m2.md 3). Anything else: print and terminate.
+     (docs/m2.md 3). A load or store in RAM's GiB that no memslot covers,
+     here or as `KVM_EXIT_ARM_NISV`, is a block's first touch, which gets
+     its own memslot and runs again, or the guard below the native stack
+     or a block past what the slot may have, handed back to the cell as an
+     external abort (`KVM_SET_VCPU_EVENTS`; sv/cell.c, `ram_access`).
+     Anything else: print and terminate.
    - `KVM_EXIT_SYSTEM_EVENT`: terminate.
    - `KVM_EXIT_INTR` / `EINTR`: continue.
    - `KVM_EXIT_FAIL_ENTRY`, `KVM_EXIT_INTERNAL_ERROR`, unknown: dump

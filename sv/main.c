@@ -877,15 +877,18 @@ _Static_assert(SV_LINE_IMAGES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in the 
  * (cell/heap.c); the heap's later blocks are loaded at their first
  * access, which evicts a clean block when the machine is short.
  *
- * A cell that touches more of its 1 GiB takes more, when it does, and
- * sv is not asked: the host backs a cell's RAM in the kernel, at the
- * fault. That memory is counted from then on, in what the kernel says is
- * available, so the starts after it are refused sooner; but the touch
- * itself nothing refuses, and cells that together touch more than the
- * machine has left end the run in the kernel's panic ("Out of memory and
- * no killable processes": init is the one process). What sv keeps free
- * (sv/room.c, ROOM_KEPT) is what there is for that
- * (docs/measurements/memory-room.md).
+ * What a cell's RAM takes past its first two blocks sv is asked for and
+ * promises whole (sv/room.h): at its start, the blocks the image's word
+ * names, .bss and the pool's first megabyte (cell/sys.h, SYS_IMAGE_RAM),
+ * and each block of its data stacks' pool after that at its first touch
+ * (sv/cell.c, ram_access). Both are charged to its slot's share,
+ * cell_ram_share blocks, an eighth of what the machine held at startup.
+ * A start that the share or the room does not hold is SYS_E_FULL; a block
+ * is refused to the cell, which ends with its stack's line and its fault
+ * record, and the run goes on. What a cell touches of its first two
+ * blocks and its boot state past its count is not asked: up to about
+ * 4.2 MiB a cell from the eighth slot on, and what sv keeps free
+ * (sv/room.c, ROOM_KEPT) is what there is for it.
  *
  * Beside the memory, a limit of slots, decided once, at startup
  * (cells_limit_set): what the descriptors allow, and never more than
@@ -1024,8 +1027,9 @@ static uint32_t cells_limit_machine(uint64_t fds, const char** from) {
 
 /* The limit, once, before any cell: cells=<n>, or the machine's; and the
  * line that says it, with what the machine's memory holds now, before any
- * cell: "sv: cells: the machine's memory holds about 1783 more at 1 MiB a
- * cell; at most 131072 at once, every index there is". About: the number
+ * cell: "sv: cells: the machine's memory holds about 1765 more at 1 MiB a
+ * cell; at most 131072 at once, every index there is; a slot's share of
+ * RAM past its cells' first 4 MiB 220 MiB". About: the number
  * is the room there is now over SV_CELL_RAM, what a start past the first
  * eight slots asks for, and each start asks again.
  * line_slots are the slots the boot makes whatever the limit. */
@@ -1048,37 +1052,61 @@ static void cells_limit_set(const char** envp, uint32_t line_slots) {
         sv_die("bug: a limit of cells below the line's slots, or past every index");
     }
     descriptors_table(fds);
+    /* A slot's share of RAM past its cells' first blocks (sv/cell.h,
+     * cell_ram_share): an eighth of what the machine holds now, before any
+     * cell, so that one program whose RAM runs away leaves the rest to the
+     * cells beside it, as the Memory pool's share does. */
+    uint64_t room = room_now();
+    cell_ram_share = (uint32_t)(room / 8 / SYS_BLOCK_SIZE);
     print_str(SV_STDERR, "sv: cells: the machine's memory holds about ");
-    print_u64(SV_STDERR, room_now() / SV_CELL_RAM);
+    print_u64(SV_STDERR, room / SV_CELL_RAM);
     print_str(SV_STDERR, " more at ");
     print_u64(SV_STDERR, SV_CELL_RAM >> 20);
     print_str(SV_STDERR, " MiB a cell; at most ");
     print_u64(SV_STDERR, cells_limit);
     print_str(SV_STDERR, " at once, ");
     print_str(SV_STDERR, from);
-    print_str(SV_STDERR, "\n");
+    print_str(SV_STDERR, "; a slot's share of RAM past its cells' first 4 MiB ");
+    print_u64(SV_STDERR, (uint64_t)cell_ram_share * (SYS_BLOCK_SIZE >> 20));
+    print_str(SV_STDERR, " MiB\n");
 }
 
 /* Does the machine hold one more cell of the image named, image_size
- * bytes, in slot index, now? 0, or SYS_E_FULL, counted (sv/room.h): asked
+ * bytes, in slot index, now, and does share, the slot's that will be
+ * charged for it (NULL: one that holds none yet), hold the image's blocks
+ * of RAM past the first two? 0, or SYS_E_FULL, counted (sv/room.h): asked
  * at every start once its slot is chosen, before anything is made for it.
  * What a cell that does little costs there, SV_CELL_RAM_HUGE in a slot on
  * huge pages, with an image's first block in it, and SV_CELL_RAM in the
  * others, with SV_CELL_IMAGE of an image. What a larger image has past
- * that is asked for with it, by the block, since huge pages back a later
- * slot's RAM too from its third block on: sv writes the whole image into
- * the cell's RAM right after (sv/cell.c, cell_prepare), as much as the
- * Memory pool holds of it. And the heap's block 0, which the runtime reads before the cell's
- * main (sv/space.h, space_boot_fresh). */
-static int64_t start_memory(uint32_t index, const char* name, uint64_t image_size) {
+ * that in its first two blocks is asked for with it, by the block, since
+ * sv writes the whole image into the cell's RAM right after (sv/cell.c,
+ * cell_prepare). The blocks past those two that the image's word names,
+ * its .bss and the rest of the image, as the caller read it once
+ * (sv/cell.h, cell_image_blocks), promised whole (sv/cell.c,
+ * cell_ram_start_room). And the heap's block 0, which the runtime reads
+ * before the cell's main (sv/space.h, space_boot_fresh). */
+static int64_t start_memory(
+    uint32_t            index,
+    const char*         name,
+    uint64_t            image_size,
+    uint32_t            blocks,
+    const struct share* share) {
     int      huge = index < CELL_HUGE_SLOTS;
     uint64_t cell = huge ? SV_CELL_RAM_HUGE : SV_CELL_RAM;
     uint64_t held = huge ? SYS_BLOCK_SIZE : SV_CELL_IMAGE; /* of the image, in cell */
+    uint64_t head = (uint64_t)CELL_RAM_START_LEAST * SYS_BLOCK_SIZE;
+    uint64_t in_head = image_size < head ? image_size : head; /* past it, promised below */
     uint64_t more = 0;
-    if (image_size > held) {
-        more = (image_size - held + SYS_BLOCK_SIZE - 1) & ~(SYS_BLOCK_SIZE - 1);
+    if (in_head > held) {
+        more = (in_head - held + SYS_BLOCK_SIZE - 1) & ~(SYS_BLOCK_SIZE - 1);
     }
-    return room_has(cell + more + space_boot_fresh(name), ROOM_CELL) ? 0 : SYS_E_FULL;
+    uint64_t promised;
+    int64_t  r = cell_ram_start_room(blocks, share, &promised);
+    if (r < 0) {
+        return r;
+    }
+    return room_has(cell + more + promised + space_boot_fresh(name), ROOM_CELL) ? 0 : SYS_E_FULL;
 }
 
 /* Among the reports at the end of a run, when it says something: more
@@ -1272,10 +1300,17 @@ int64_t sv_cell_start(
     if (index < 0) {
         return index;
     }
-    if (!cell_image_fits(image_object, a->size)) {
+    /* The image's word, read once: the cell that holds the object may write
+     * it, and what is asked must be what is committed (cell_image_blocks). */
+    uint32_t blocks = cell_image_blocks(image_object, a->size);
+    if (blocks == 0) {
         return SYS_E_INVALID; /* before the host is asked for anything */
     }
-    r = start_memory((uint32_t)index, a->name, a->size);
+    /* The slot's share: what cells it started or spawned still hold, if
+     * the slot was made before; a cell started in it begins there. */
+    const struct share* held =
+        (uint32_t)index < sv_cell_count ? &sv_cell((uint32_t)index)->share : NULL;
+    r = start_memory((uint32_t)index, a->name, a->size, blocks, held);
     if (r < 0) {
         return r;
     }
@@ -1290,7 +1325,7 @@ int64_t sv_cell_start(
     }
     char by[32];
     by_cell(by, "started by cell ", parent->index);
-    r = cell_prepare(c, c->index, image_object, a->size, a->name, by);
+    r = cell_prepare(c, c->index, image_object, a->size, blocks, a->name, by);
     if (r < 0) {
         return r; /* the host refused: the slot is free, and nothing has moved */
     }
@@ -1368,7 +1403,11 @@ int64_t sv_cell_spawn(
     if (index < 0) {
         return index;
     }
-    r = start_memory((uint32_t)index, parent->heap_name, parent->image_size);
+    /* The blocks the parent's start read of the image's word, not the word
+     * now, which a cell holding the image with WRITE may have changed. */
+    uint32_t blocks = parent->ram_start;
+    r = start_memory(
+        (uint32_t)index, parent->heap_name, parent->image_size, blocks, cell_share(parent));
     if (r < 0) {
         return r;
     }
@@ -1385,10 +1424,7 @@ int64_t sv_cell_spawn(
     by_cell(by, "spawned by cell ", parent->index);
     /* Decision 10 of docs/mailbox.md 13: the RAM is a copy of the image's
      * Memory object, kept per cell; no file is read twice. */
-    r = cell_prepare(c, c->index, parent->image_object, parent->image_size, name, by);
-    if (r == SYS_E_INVALID) {
-        sv_die("bug: a parent's image does not fit the slot it came from");
-    }
+    r = cell_prepare(c, c->index, parent->image_object, parent->image_size, blocks, name, by);
     if (r < 0) {
         return r; /* the host refused: the slot is free, and nothing has moved */
     }
@@ -1403,6 +1439,7 @@ int64_t sv_cell_spawn(
         sv_die("bug: a prepared cell that is not charged to its own slot, or not live");
     }
     charged_share(c)->cells--; /* live since cell_prepare: counted on its slot's */
+    cell_ram_recharge(c, charged_share(c), cell_share(parent));
     c->charged = parent->charged;
     charged_share(c)->cells++;
     cell_first_message(c, payload, size, caps, ncaps);
@@ -2052,13 +2089,28 @@ static uint64_t first_cell(const char** envp, uint64_t argc) {
     return first;
 }
 
-/* A boot's cell is a start as any other to the machine's memory, and one
- * the machine does not hold is the end of the boot. */
-static void boot_memory(uint32_t index, const char* path, uint64_t image_size) {
-    if (start_memory(index, path, image_size) < 0) {
-        room_report();
-        sv_die("the machine's memory does not hold the cells of the boot");
+/* A boot's cell is a start as any other to the machine's memory and to a
+ * slot's share of RAM, and one that either refuses is the end of the
+ * boot, said as which: a boot's cell holds no share yet, so only an image
+ * whose blocks past the first two are more than a share is refused by it
+ * (sv/cell.c, cell_ram_start_room). */
+static void boot_memory(uint32_t index, const char* path, uint64_t image_size, uint32_t blocks) {
+    if (start_memory(index, path, image_size, blocks, NULL) == 0) {
+        return;
     }
+    uint32_t past = blocks > CELL_RAM_START_LEAST ? blocks - CELL_RAM_START_LEAST : 0;
+    if (past > cell_ram_share) {
+        print_str(SV_STDERR, "sv: ");
+        print_str(SV_STDERR, path);
+        print_str(SV_STDERR, ": its image and .bss are ");
+        print_u64(SV_STDERR, (uint64_t)past * (SYS_BLOCK_SIZE >> 20));
+        print_str(SV_STDERR, " MiB of RAM past its first 4 MiB, more than a slot's share of ");
+        print_u64(SV_STDERR, (uint64_t)cell_ram_share * (SYS_BLOCK_SIZE >> 20));
+        print_str(SV_STDERR, " MiB\n");
+        sv_die("a slot's share of RAM does not hold a cell of the boot");
+    }
+    room_report();
+    sv_die("the machine's memory does not hold the cells of the boot");
 }
 
 /* The bare form: a cell per image, and the boot Channel (docs/m1.md 2.1,
@@ -2070,8 +2122,9 @@ static void boot_bare(
         struct cell* c = slot_make(i);
         uint64_t     size;
         uint32_t     image = cell_image_load(argv[1 + i], &size);
-        boot_memory(i, argv[1 + i], size);
-        cell_create(c, i, argv[1 + i], image, size);
+        uint32_t     blocks = cell_image_blocks(image, size); /* checked by the load */
+        boot_memory(i, argv[1 + i], size, blocks);
+        cell_create(c, i, argv[1 + i], image, size, blocks);
         space_heap(c, argv[1 + i], fork_cell == i);
         space_default_store(c, argv[1 + i], fork_cell == i);
         if (snapshot_cell == i) {
@@ -2116,8 +2169,9 @@ static void boot_first(const char** envp, uint64_t argc, const char** argv, uint
     struct cell* init = slot_make(SV_INIT_SLOT);
     uint64_t     size;
     uint32_t     image = cell_image_load(argv[1 + first], &size);
-    boot_memory(SV_INIT_SLOT, argv[1 + first], size);
-    cell_create(init, SV_INIT_SLOT, argv[1 + first], image, size);
+    uint32_t     blocks = cell_image_blocks(image, size); /* checked by the load */
+    boot_memory(SV_INIT_SLOT, argv[1 + first], size, blocks);
+    cell_create(init, SV_INIT_SLOT, argv[1 + first], image, size, blocks);
     space_heap(init, argv[1 + first], 0);
     space_default_store(init, argv[1 + first], 0);
     give_init(
@@ -2160,14 +2214,17 @@ static void boot_root_cells(const char** envp) {
     }
     uint64_t size;
     uint32_t image = boot_root_init(&size);
-    boot_memory(SV_INIT_SLOT, root_init_name, size);
-    int64_t r = cell_prepare(init, SV_INIT_SLOT, image, size, root_init_name, by);
-    if (r == SYS_E_FULL) {
+    uint32_t blocks = cell_image_blocks(image, size);
+    if (blocks == 0) {
+        sv_die(
+            "the root's init does not fit a cell: an image linked before the word at byte 8 "
+            "(cell/sys.h, SYS_IMAGE_RAM) is not one; stage a root from a build that has it");
+    }
+    boot_memory(SV_INIT_SLOT, root_init_name, size, blocks);
+    int64_t r = cell_prepare(init, SV_INIT_SLOT, image, size, blocks, root_init_name, by);
+    if (r < 0) {
         cell_report(); /* what the host refused, and by which call */
         sv_die("the host refused the root's init a cell");
-    }
-    if (r < 0) {
-        sv_die("the root's init does not fit a cell");
     }
     memcpy(init->heap_name, init->name, sizeof init->heap_name);
     space_heap(init, init->heap_name, 0);

@@ -67,6 +67,9 @@ struct share {
     uint32_t cells;    /* the live cells charged to the slot, runnable or waiting: the */
                        /* slot's own and those spawned under it (sv/main.c, */
                        /* sv_cell_state_set) */
+    uint32_t ram;      /* blocks of RAM its cells hold past their first */
+                       /* CELL_RAM_START_LEAST, their starts' and those committed at a */
+                       /* first touch, until each cell ends (sv/cell.c, "A cell's RAM") */
 };
 
 /* The owner of an object sv made for itself: charged to no slot. */
@@ -212,10 +215,16 @@ int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share)
  * backed (sv/room.h): the bytes the host has no page for in the blocks of
  * the pool that hold an object. An object's bytes are promised whole
  * when it is made, and taken from the host when a cell or sv touches
- * them, which sv is not told of: so the host is asked, for each block
- * that holds an object (room_absent), 1.2 us each on the Mac
- * (docs/measurements/memory-room.md). */
+ * them, which sv is not told of. memory_owed is a sum kept as they come
+ * and go, never below what is owed, since a block's pages only come
+ * while it holds an object: it rises by what a new object's blocks lack
+ * and falls by what a freed block lacked when it went. memory_recount
+ * asks the host, for each block that holds an object and was not found
+ * whole before (room_absent, 1.2 us a block on the Mac,
+ * docs/measurements/memory-room.md), and is the sum from then on: for
+ * room_has, when the sum alone would say no. */
 uint64_t memory_owed(void);
+uint64_t memory_recount(void);
 /* How many objects the owner may still make: the table's free entries,
  * and no more than its share has left. */
 uint32_t objects_room(const struct share* share);

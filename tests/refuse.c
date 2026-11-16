@@ -7,23 +7,23 @@
  * this cell's table, and must then succeed. Alone the host refuses nothing
  * and every spawn succeeds at once; with refuse=<n> before the image sv
  * refuses the n-th of those host calls in place of making it (sv/vm.h), so
- * that a run for each n from 1 to 21 has every call refused once, and what
- * sv had made before it given back: the first spawn's are 1 to 11, the
- * thread, the RAM and the nine of a VM, and the second's 12 to 21, the
- * madvise that drops the slot's RAM and the nine.
+ * that a run for each n from 1 to 23 has every call refused once, and what
+ * sv had made before it given back: the first spawn's are 1 to 12, the
+ * thread, the RAM and the ten of a VM, two memslots among them, and the
+ * second's 13 to 23, the madvise that drops the slot's RAM and the ten.
  *
  * The one more is the mapping of a chunk of sv's table of cells (sv/sv.h),
  * which a start makes when its slot is the first of a chunk: 64 slots, and
  * the first chunk is made before any cell. So entry 0 goes on: 63 cells of
  * entry 2, which wait, into the slots 1 to 63, the first into the slot the
- * second spawn left, 10 host calls, and 62 into slots never used: the six
- * below slot 8, 11 each, and 56 from slot 8 on, 13 each, since a slot
+ * second spawn left, 11 host calls, and 62 into slots never used: the six
+ * below slot 8, 12 each, and 56 from slot 8 on, 14 each, since a slot
  * there has the two ends of its RAM put on small pages, a madvise each
  * after the RAM's mapping (sv/cell.c, "What backs a slot's RAM"): the
- * calls 22 to 825, slot 8's from 98, its madvises 100 and 101. Then an
- * entry 1 into slot 64, whose calls are the chunk's, 826, and the thirteen
- * of a first start, 827 to 839. refuse=826 has the chunk refused, with
- * nothing made, and the spawn made again maps it; refuse=100 has a RAM
+ * calls 24 to 890, slot 8's from 107, its madvises 109 and 110. Then an
+ * entry 1 into slot 64, whose calls are the chunk's, 891, and the fourteen
+ * of a first start, 892 to 905. refuse=891 has the chunk refused, with
+ * nothing made, and the spawn made again maps it; refuse=109 has a RAM
  * refused its advice, which goes back to the host whole, and the filling
  * spawn made again maps another. The 63 end with entry 0, by their Cell
  * handles. That is 65 cells at once, which a machine of 2 GiB holds
@@ -35,8 +35,8 @@
  * and "all cells exited" that its counts held.
  *   ./run.sh _build/tests/refuse.bin
  *   ./run.sh refuse=4 _build/tests/refuse.bin
- *   ./run.sh refuse=100 _build/tests/refuse.bin
- *   ./run.sh refuse=826 _build/tests/refuse.bin
+ *   ./run.sh refuse=109 _build/tests/refuse.bin
+ *   ./run.sh refuse=891 _build/tests/refuse.bin
  *   ./run.sh cells=64 _build/tests/refuse.bin */
 #include "cell/cell.h"
 

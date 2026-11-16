@@ -65,10 +65,29 @@ struct kvm_enable_cap {
     uint8_t  pad[64];
 };
 #define KVM_CAP_ARM_NISV_TO_USER 177
+/* api.rst 4.32 KVM_SET_VCPU_EVENTS, arm64: with ext_dabt_pending set after
+ * a KVM_EXIT_MMIO or KVM_EXIT_ARM_NISV, the host gives the guest a
+ * synchronous external abort in the access's place, FAR_EL1 the faulting
+ * VA, and does not complete the access (Linux 7.3.3, arch/arm64/kvm/
+ * guest.c, __kvm_arm_vcpu_set_events; mmio.c, kvm_handle_mmio_return).
+ * Every other field zero. The host has it when KVM_CHECK_EXTENSION (api.rst
+ * 4.4, on /dev/kvm) says KVM_CAP_ARM_INJECT_EXT_DABT. */
+struct kvm_vcpu_events {
+    struct {
+        uint8_t  serror_pending;
+        uint8_t  serror_has_esr;
+        uint8_t  ext_dabt_pending;
+        uint8_t  pad[5];
+        uint64_t serror_esr;
+    } exception;
+    uint32_t reserved[12];
+};
+#define KVM_CAP_ARM_INJECT_EXT_DABT 178
 
 /* System ioctls, on the /dev/kvm descriptor. */
 #define KVM_GET_API_VERSION    KVM_IO(0x00)
 #define KVM_CREATE_VM          KVM_IO(0x01)
+#define KVM_CHECK_EXTENSION    KVM_IO(0x03)
 #define KVM_GET_VCPU_MMAP_SIZE KVM_IO(0x04)
 /* VM ioctls. */
 #define KVM_CREATE_VCPU            KVM_IO(0x41)
@@ -76,13 +95,15 @@ struct kvm_enable_cap {
 #define KVM_ENABLE_CAP             KVM_IOW(0xa3, struct kvm_enable_cap)
 #define KVM_ARM_PREFERRED_TARGET   KVM_IOR(0xaf, struct kvm_vcpu_init)
 /* vCPU ioctls. */
-#define KVM_RUN           KVM_IO(0x80)
-#define KVM_GET_ONE_REG   KVM_IOW(0xab, struct kvm_one_reg) /* _IOW in the kernel too */
-#define KVM_SET_ONE_REG   KVM_IOW(0xac, struct kvm_one_reg)
-#define KVM_ARM_VCPU_INIT KVM_IOW(0xae, struct kvm_vcpu_init)
+#define KVM_RUN             KVM_IO(0x80)
+#define KVM_GET_ONE_REG     KVM_IOW(0xab, struct kvm_one_reg) /* _IOW in the kernel too */
+#define KVM_SET_ONE_REG     KVM_IOW(0xac, struct kvm_one_reg)
+#define KVM_ARM_VCPU_INIT   KVM_IOW(0xae, struct kvm_vcpu_init)
+#define KVM_SET_VCPU_EVENTS KVM_IOW(0xa0, struct kvm_vcpu_events)
 
 _Static_assert(KVM_GET_API_VERSION == 0xAE00, "KVM_GET_API_VERSION");
 _Static_assert(KVM_CREATE_VM == 0xAE01, "KVM_CREATE_VM");
+_Static_assert(KVM_CHECK_EXTENSION == 0xAE03, "KVM_CHECK_EXTENSION");
 _Static_assert(KVM_GET_VCPU_MMAP_SIZE == 0xAE04, "KVM_GET_VCPU_MMAP_SIZE");
 _Static_assert(KVM_CREATE_VCPU == 0xAE41, "KVM_CREATE_VCPU");
 _Static_assert(KVM_SET_USER_MEMORY_REGION == 0x4020AE46, "KVM_SET_USER_MEMORY_REGION");
@@ -92,6 +113,11 @@ _Static_assert(KVM_RUN == 0xAE80, "KVM_RUN");
 _Static_assert(KVM_GET_ONE_REG == 0x4010AEAB, "KVM_GET_ONE_REG");
 _Static_assert(KVM_SET_ONE_REG == 0x4010AEAC, "KVM_SET_ONE_REG");
 _Static_assert(KVM_ARM_VCPU_INIT == 0x4020AEAE, "KVM_ARM_VCPU_INIT");
+_Static_assert(KVM_SET_VCPU_EVENTS == 0x4040AEA0, "KVM_SET_VCPU_EVENTS");
+_Static_assert(
+    sizeof(struct kvm_vcpu_events) == 64
+        && offsetof(struct kvm_vcpu_events, exception.ext_dabt_pending) == 2,
+    "kvm_vcpu_events");
 
 /* api.rst 5, "The kvm_run structure": exit reasons sv handles by name. */
 #define KVM_EXIT_MMIO           6

@@ -30,12 +30,16 @@
 /* The compaction rule's floor, as lang/cmdgraph.c's: a compaction for
  * every 2 MiB written past four blocks. */
 #define COMPACT_AT 4u
-/* The graph's work memory (lang/graph.c, graph_work_bytes), in .bss, which
- * the host backs where it is touched, so that what a run never touches
- * costs nothing: 123,793,808 bytes at G1, a quarter of a cell's GiB of RAM
- * (cell/sys.h) with room for the compiler's tables to grow. The start says
- * both numbers and ends when the work is more than this. */
-#define WORK_BYTES (256u << 20)
+/* The graph's work memory (lang/graph.c, graph_work_bytes), in .bss: the
+ * host backs it where it is touched, but sv promises the start every block
+ * of .bss whole and charges it to the slot's share of RAM, an eighth of
+ * the machine (cell/sys.h, SYS_CELL_RAM_SIZE), so its size is what this
+ * cell costs. 123,859,344 bytes now, 118 MiB, in 160 MiB with room for the
+ * compiler's tables to grow: the image's word is then 84 blocks, 82 past
+ * the first two, which the share of 110 on a machine of 2,048 MiB holds
+ * with room for the stacks. The start says both numbers and ends when the
+ * work is more than this. */
+#define WORK_BYTES (160u << 20)
 
 static char         work[WORK_BYTES] __attribute__((aligned(16)));
 static struct graph graph;

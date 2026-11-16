@@ -6,8 +6,9 @@
  * the structs are C only.
  *
  * Pointers that cross the cell boundary are IPAs carried as uint64_t, never
- * as C pointers. sv bounds-checks every one against the RAM memslot before
- * use and treats every byte it reads from a cell as untrusted input.
+ * as C pointers. sv bounds-checks every one against the cell's committed
+ * RAM before use (SYS_CELL_RAM_SIZE) and treats every byte it reads from a
+ * cell as untrusted input.
  */
 #ifndef CELL_SYS_H
 #define CELL_SYS_H
@@ -27,14 +28,14 @@
 
 /* 1 GiB: the whole level-1 entry of the cell's map below the window
  * region (cell/mmu.S), so that a program's tables can be .bss as large as
- * a compiler's, which the language's are, 114 MiB of them for the source
- * cell (docs/source_plan.md G1), with the data stacks' page pool beside
+ * a compiler's, which the language's are, 118 MiB of them for the source
+ * cell (apps/source.c, WORK_BYTES), with the data stacks' page pool beside
  * them. RAM is address space before it is memory: the host backs a page
- * at its first touch, sv counts a start as what a cell that does little
- * touches (sv/main.c, SV_CELL_RAM), and the size costs a slot nothing it
- * does not touch but the host's address space, 1 GiB and a block a slot,
- * 128 TiB for every index there is (SYS_CELL_INDEX_LIMIT), half of what a
- * process has on a host of 48-bit addresses. Not more without moving the
+ * at its first touch, and sv asks the machine for the blocks a cell
+ * commits (below), so the rest of the GiB costs a slot only the host's
+ * address space, 1 GiB and a block a slot, 128 TiB for every index there
+ * is (SYS_CELL_INDEX_LIMIT), half of what a process has on a host of
+ * 48-bit addresses. Not more without moving the
  * window region, the data stacks and the space windows above it. A
  * multiple of 64 KiB so the memslot works unchanged on 4 KiB, 16 KiB and
  * 64 KiB host kernels (Raspberry Pi OS uses 16 KiB pages).
@@ -43,7 +44,29 @@
  * boot state at its end (the completion queue's pages, the boot info and
  * the ring, below), and every other byte zero. The cell's runtime relies
  * on it: it does not zero .bss (cell/start.S), so that RAM a program never
- * touches is RAM the host never backs. */
+ * touches is RAM the host never backs.
+ *
+ * What sv commits of it, a memslot over each part, block by block: at the
+ * start the blocks from its base that the image's word names
+ * (SYS_IMAGE_RAM), and the boot state from SYS_STACK_BOTTOM to its end;
+ * every other block below SYS_BOOT_BLOCK_IPA at the cell's first load or
+ * store in it, which leaves the cell for sv (sv/cell.c, ram_access). A
+ * block is the unit because the cell's stage 1 maps RAM in blocks
+ * (cell/mmu.S) and the host maps a block as one stage-2 entry only where a
+ * memslot covers all of it. The 832 KiB below the native stack is never
+ * committed: a touch there, an overflow of the native stack, is handed
+ * back to the cell as an external abort, which its vectors take to the
+ * fault record.
+ *
+ * What the machine is asked for (sv/room.h): every block past the first
+ * two, the start's and those committed at a first touch, is promised
+ * whole and charged to the slot's share of RAM, an eighth of what the
+ * machine held at sv's startup, as SYS_MEMORY_SHARE is charged. A start
+ * the share or the machine cannot hold is SYS_E_FULL to SPAWN and
+ * CELL_START; a block at a first touch is refused like the guard, the
+ * external abort in the store's place, and the cell's vectors write the
+ * stack's line before its fault record (cell/stack.c, cell_stack_refused).
+ * There is no op: a program sees a refusal as its cell's end. */
 #define SYS_CELL_RAM_SIZE SYS_U64(0x40000000)
 #define SYS_CELL_RAM_END  (SYS_CELL_RAM_IPA + SYS_CELL_RAM_SIZE) /* 0x80000000 */
 
@@ -84,6 +107,25 @@
 #define SYS_STACK_TOP    SYS_CQ_IPA
 #define SYS_STACK_SIZE   SYS_U64(0x100000)
 #define SYS_STACK_BOTTOM (SYS_STACK_TOP - SYS_STACK_SIZE) /* 0x7FED0000 */
+
+/* RAM's last block: the native stack's guard, 832 KiB that no memslot ever
+ * covers, then the boot state from SYS_STACK_BOTTOM, committed at the
+ * start as a memslot of its own. The blocks below it are the ones a cell
+ * commits, SYS_RAM_BLOCKS_MAX of them, and the page pool ends here. */
+#define SYS_BOOT_BLOCK_IPA (SYS_CELL_RAM_END - SYS_BLOCK_SIZE) /* 0x7FE00000 */
+#define SYS_RAM_BLOCKS_MAX 511
+
+/* The image's word at this byte, which cell/start.S branches over: the
+ * blocks of RAM from its base that its runtime touches before main, the
+ * image, .bss and SYS_POOL_MIN of the page pool, rounded up to a block
+ * (cell/cell.ld computes it). sv reads it from the image at every start,
+ * refuses an image whose word is below its own blocks or past
+ * SYS_RAM_BLOCKS_MAX, and commits those blocks, at least two, before the
+ * cell runs, so that no access the host cannot hand to sv happens there:
+ * a fetch of an instruction and a walk of a translation table outside
+ * every memslot the host turns into an external abort in the cell, with
+ * no exit (Linux 7.3.3, arch/arm64/kvm/mmu.c, kvm_handle_guest_abort). */
+#define SYS_IMAGE_RAM 8
 
 /* sv aligns the host address of every memslot to this, so one binary works on
  * 4 KiB, 16 KiB and 64 KiB host kernels. */
@@ -341,8 +383,9 @@
 #define SYS_DATA_STACK_PAGES_PER_FAULT 1
 
 /* The pool: every page of RAM from the end of .bss (rounded up) to
- * SYS_STACK_BOTTOM, handed out one at a time by the handler and taken
- * back by trim (cell/stack.c). The least the image and .bss must leave
+ * SYS_BOOT_BLOCK_IPA, handed out one at a time by the handler and taken
+ * back by trim (cell/stack.c); sv commits a block of it at the cell's
+ * first touch (SYS_CELL_RAM_SIZE). The least the image and .bss must leave
  * for it (cell/cell.ld): 256 pages, twice what 64 stacks need for a
  * level-3 table and a page each. */
 #define SYS_POOL_MIN SYS_U64(0x100000)
@@ -985,15 +1028,17 @@
                                /* size, or a handle that is not valid, current */
                                /* and of the kind the op wants                 */
 #define SYS_E_UNSUPPORTED (-2) /* unknown op                                   */
-#define SYS_E_BOUNDS      (-3) /* an IPA range is not inside the cell's RAM    */
-#define SYS_E_IO          (-4) /* the host write failed, or a block cannot be  */
+#define SYS_E_BOUNDS      (-3) /* an IPA range is not inside the cell's RAM as */
+                               /* committed (SYS_CELL_RAM_SIZE)               */
+#define SYS_E_IO (-4)          /* the host write failed, or a block cannot be  */
                                /* read: a page fails its hash, or both copies  */
                                /* of a node do                                 */
 #define SYS_E_FULL (-5)        /* no free slot, object, pool space, window or  */
                                /* queue room, the slot's share of the pool or  */
                                /* the table is spent, the host refused a new   */
                                /* cell, or the machine has not the memory for  */
-                               /* a cell, a Memory object or a block to map    */
+                               /* a cell, a Memory object or a block to map,   */
+                               /* or a start's RAM passes its slot's share     */
                                /* (docs/m6.md 5); sv never waits for one       */
 #define SYS_E_RIGHTS (-6)      /* the handle lacks the right the op needs, or  */
                                /* a clone asks for rights its handle lacks or  */
@@ -1399,6 +1444,14 @@ _Static_assert(SYS_CQ_ENTRIES* SYS_PAGE_SIZE == SYS_CQ_SIZE, "the CQ is SYS_CQ_E
 _Static_assert(
     SYS_CELL_RAM_IPA % SYS_MEMSLOT_ALIGN == 0 && SYS_CELL_RAM_SIZE % SYS_MEMSLOT_ALIGN == 0,
     "RAM memslot is 64 KiB aligned");
+_Static_assert(
+    SYS_BOOT_BLOCK_IPA + SYS_BLOCK_SIZE == SYS_CELL_RAM_END
+        && SYS_STACK_BOTTOM >= SYS_BOOT_BLOCK_IPA && SYS_STACK_BOTTOM % SYS_MEMSLOT_ALIGN == 0,
+    "the boot state is a memslot of 64 KiB units inside RAM's last block");
+_Static_assert(
+    SYS_RAM_BLOCKS_MAX* SYS_BLOCK_SIZE == SYS_BOOT_BLOCK_IPA - SYS_CELL_RAM_IPA,
+    "the blocks a cell commits are RAM's but the last");
+_Static_assert(SYS_IMAGE_RAM % 8 == 0, "the image's word is aligned");
 _Static_assert(SYS_DOORBELL_IPA + SYS_DOORBELL_SIZE <= SYS_CELL_RAM_IPA, "doorbell is below RAM");
 _Static_assert(sizeof(struct sys_mem_info) == 16, "mem info is 16 bytes");
 _Static_assert(sizeof(struct sys_zone) == 48, "a zone is 48 bytes");

@@ -29,7 +29,7 @@ flowchart TB
     SK["entry 4 + 2k: stack k at 4 GiB + 2k GiB, k &lt; 64#59; entry 131 is the last guard"]
     E["entries 132..511: invalid"]
   end
-  POOL["the page pool: RAM pages from the end of .bss to the native stack's bottom, handed out one at a time, taken back by trim"]
+  POOL["the page pool: RAM pages from the end of .bss to RAM's last block, handed out one at a time, taken back by trim"]
   POOL -- "a page mapped a second time, with RAM's attributes" --> S0
   POOL --> S1
   POOL --> SK
@@ -102,16 +102,21 @@ store to a descriptor reaches the walker after a `DSB`).
 ## 3) The pool
 
 Free RAM is every page from the end of `.bss`, rounded up to a page, to
-the bottom of the native stack, `SYS_STACK_BOTTOM`, 1 MiB below
-`SYS_STACK_TOP`. The native stack is exactly 1 MiB (`SYS_STACK_SIZE`):
-`cell/cell.ld` asserts that the image and `.bss` leave at least
-`SYS_POOL_MIN`, 1 MiB, of pool below it.
+RAM's last block, `SYS_BOOT_BLOCK_IPA`, whose first 832 KiB guard the
+native stack below `SYS_STACK_BOTTOM`. The native stack is exactly 1 MiB
+(`SYS_STACK_SIZE`): `cell/cell.ld` asserts that the image and `.bss`
+leave at least `SYS_POOL_MIN`, 1 MiB, of pool below that block, and the
+image's word (`SYS_IMAGE_RAM`) names the blocks the image, `.bss` and
+that megabyte of pool take, which `sv` commits at the start; the pool's
+blocks past them `sv` commits at the cell's first touch of each
+(section 6).
 
 ```
 0x4000_0000  the image: .text (the vectors), .rodata (the constant tables), .data
              .bss, with the 64 level-2 tables in it: zero
              as sv gave it, zeroed by no one, backed where it is touched
 __bss_end    the pool: free pages, handed out upward
+0x7FE0_0000  SYS_BOOT_BLOCK_IPA: the native stack's guard, no memslot
 0x7FED_0000  SYS_STACK_BOTTOM: the native stack, 1 MiB
 0x7FFD_0000  SYS_STACK_TOP = the CQ, then the boot info, then the ring
 0x8000_0000  SYS_CELL_RAM_END, the window region's start
@@ -156,13 +161,31 @@ __bss_end    the pool: free pages, handed out upward
   (the ring and the doorbell are RAM and a device page, both mapped),
   before the record path: the fault record that follows carries the
   touch's address and instruction.
+- **So does a block `sv` refuses.** A page of the pool in a block not
+  yet committed is committed at its first touch, the program's store
+  into the stack or the handler's zeroing of a level-3 table, after
+  `sv` has asked the slot's share and the machine's room (section 6).
+  When either says no, `sv` hands the store back as a synchronous
+  external abort, ESR_EL1's DFSC 0b010000, and the record path's
+  `cell_stack_refused` writes `cell: stack k: sv has no RAM for byte
+  n` before the fault record: k and n from `FAR_EL1`, the stack's
+  address, or, when the abort came inside the page-in, where `FAR_EL1`
+  is the table page's RAM address, from `cell_paging_far`, the address
+  the page-in was paging in. The vectors take such an abort at that
+  depth to the record path, not the last resort, since the ring is not
+  what failed (cell/vectors.S, section 4). The record is then the
+  page-in's: its ELR and registers are those of the handler's store,
+  since the page-in saves neither `ELR_EL1` nor `SPSR_EL1` of the touch,
+  and the instruction that grew the stack is in no record.
 
 ## 4) The fault path
 
 ```mermaid
 flowchart TB
   E["any exception: cell_fault_entry#59; x0 and x1 stashed in TPIDR_EL1 and TPIDR_EL0"] --> D{"cell_fault_depth nonzero?"}
-  D -- yes --> LAST["head = tail, empty doorbell#59; sv dumps the registers and ends the cell"]
+  D -- yes --> SV{"EC = 0x25 and DFSC = 0x10, an external abort: an access sv refused?"}
+  SV -- no --> LAST["head = tail, empty doorbell#59; sv dumps the registers and ends the cell"]
+  SV -- yes --> REC
   D -- no --> EC{"ESR_EL1.EC = 0x25, Data Abort from the current EL#59; and DFSC a translation fault at level 2 or 3?"}
   EC -- no --> REC["the record path: every register, ESR, ELR, FAR, SPSR into cell_fault_record#59; cell_fault on its own stack#59; PANIC"]
   EC -- yes --> FAR{"FAR_EL1 - 4 GiB: bit 30 clear (not a guard)#59; and (offset &gt;&gt; 31) &lt; cell_stack_count?"}
@@ -231,10 +254,18 @@ flowchart TB
 - **A fault inside the handler** sees `cell_fault_depth` nonzero and
   takes the last-resort path: the ring may be the problem, so
   the cell rings an empty doorbell and sv terminates it with a register
-  dump.
+  dump. An access of the handler's that `sv` refused is not such a
+  fault: a block of RAM it would not commit, or a frame of the
+  handler's C below the native stack, in the guard (cell/sys.h,
+  `SYS_BOOT_BLOCK_IPA`), comes back as a synchronous external abort,
+  `DFSC` 0b010000, and takes the record path at either depth, in a
+  stack's page-in and in a space slot's (cell/mmu_space.c). It cannot
+  loop: `sv` ends the cell at its next touch of RAM not committed.
 - **Nothing on this path allocates or calls sv.** The pool's chunks,
   the tables and the stack data are RAM; the only `WRITE` is the one before
-  the cell ends.
+  the cell ends. A page's first touch in a block not yet committed leaves
+  the cell for `sv` at stage 2, below the handler and unseen by it
+  (section 6).
 
 ## 5) The API
 
@@ -300,8 +331,17 @@ In `cell/cell.h`, implemented in `cell/stack.c`:
   the slots, and `cell_space_fault` (cell/mmu_space.c; lang_plan.md
   A8b), a block and one to four hcalls where a stack takes a page from
   the pool and none.
-- **The stage-2 side is sv's.** RAM is one writable
-  memslot; a stack page's first touch in the cell's life is a stage-2
+- **The stage-2 side is sv's.** RAM is committed a block at a time,
+  a writable memslot each (cell/sys.h, `SYS_CELL_RAM_SIZE`): the
+  blocks the image's word names, the pool's first megabyte among them,
+  at the start, and every block of the pool past them at the cell's
+  first load or store in it, an exit to `sv`, which sets the block's
+  memslot and runs the access again (sv/cell.c, `ram_access`): about
+  one exit a 2 MiB of stack grown for the first time, 45 µs more on the
+  Mac (docs/measurements/cell-ram-first-touch.md). `sv` asks the slot's
+  share of RAM and the machine's room first, and a block they do not
+  hold is refused (section 3). A stack page's
+  first touch in a committed block is a stage-2
   fault KVM resolves without sv, and that is the first-touch cost
   section 7 measures: one a 2 MiB block, since the host's pages are
   huge (M2 step 9), in the first eight slots, where section 7's

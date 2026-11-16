@@ -1,19 +1,22 @@
-/* tests/swell: what sv does not refuse yet (sv/room.h; docs/m6.md 5, "How
- * many cells"): cells that touch more of their RAM after their start
- * than the start was counted as. A start asks the machine for a megabyte,
- * 7 in the first eight slots, and a cell has 1 GiB of RAM, which the host
- * backs in the kernel when a page is touched, with no question to sv. The
- * root spawns cells that take 6 MiB of their RAM and wait, entry 1, each
- * heard before the next, until a SPAWN is refused, which is the machine's
- * memory when four of this image are on a line.
- * Then it writes a byte to each page of 48 MiB of its own RAM that it has
- * not touched, 2 MiB at a time, saying how far it is after each,
- * and exits when it has them all. One root has room for that in what sv
- * keeps free; four of them together want 192 MiB, which no machine has
- * left when its starts were refused, and the run ends in the kernel's
- * panic ("Out of memory and no killable processes") at the page that
- * finds none: the last lines before it say how much the roots had
- * touched. vzrun gives up on the guest two minutes later.
+/* tests/swell: what sv refuses of the RAM cells take (cell/sys.h,
+ * SYS_CELL_RAM_SIZE; docs/m6.md 5, "How many cells"). A cell's .bss is
+ * promised to the machine's room and charged to its slot's share at its
+ * start, and every block of its data stacks' pool past that at its first
+ * touch; a start the share or the room cannot hold is a SPAWN's
+ * SYS_E_FULL, and a block they cannot hold is handed back to the cell,
+ * which ends with its stack's line and its fault record, the run going on.
+ *
+ * The root first makes 32 MiB of Memory objects and touches none: sv
+ * promises them. Then it spawns cells of entry 1, each heard before the
+ * next, whose .bss of 10 MiB is promised at their SPAWN and of which they
+ * touch 6, until a SPAWN is refused. Then it grows data stack 0 by 48 MiB,
+ * 2 MiB at a time, saying how far it is, and exits when it has them all.
+ * The root and its cells are one share, an eighth of what the machine
+ * held at startup (sv's "cells" line). Four of this image on a line are
+ * four shares, half the machine's room, so each SPAWN refused and each
+ * root's stack ended is refused for its share. Eight of them are more
+ * shares than the room holds beside their 256 MiB of objects, so the
+ * later refusals are the room's.
  *   ./run.sh incognito=1 _build/tests/swell.bin _build/tests/swell.bin \
  *       _build/tests/swell.bin _build/tests/swell.bin */
 #include "cell/cell.h"
@@ -24,12 +27,17 @@
  * wherever the buffer lies. */
 #define LEAF      (3 * STEP)
 #define LEAF_FROM (2 * STEP)
+/* The root's Memory objects, untouched. */
+#define PIECE  (4 * 1024 * 1024)
+#define PIECES 8
 
 #define SAY(s) cell_write(s, sizeof s - 1)
 
-/* .bss, which nothing touches at the start (cell/start.S): no page of it
- * is the host's before the loop below. */
-static volatile uint8_t more[SWELL];
+const uint32_t cell_stack_count = 1;
+
+/* .bss, which nothing touches at the start (cell/start.S): promised to the
+ * room at the start of every cell of this image, touched only by a leaf. */
+static volatile uint8_t more[LEAF_FROM + LEAF];
 
 static void put_u64(uint64_t v) {
     char     buf[20];
@@ -52,13 +60,9 @@ static void fail(const char* what) {
     cell_exit(1);
 }
 
-/* Entry 1: LEAF of its RAM touched, a byte in each of three blocks past
- * the first 4 MiB, where a huge page backs a block in every slot
- * (sv/cell.c, "What backs a slot's RAM"); then a byte to the root on the
- * SEND end its first message carries, and it waits until the root's exit
- * ends it. A cell that only waits is half a megabyte, and a line's trees
- * of those end at their shares of the object table with the machine far
- * from full. */
+/* Entry 1: LEAF of its .bss touched, a byte in each of three blocks past
+ * the first 4 MiB; then a byte to the root on the SEND end its first
+ * message carries, and it waits until the root's exit ends it. */
 static void leaf(void) {
     const struct sys_event* e = cell_event_wait();
     if (e->kind != SYS_EVENT_MESSAGE || e->ncaps != 1) {
@@ -82,6 +86,11 @@ void cell_main(const struct sys_boot_info* boot) {
     if (boot->entry == 1) {
         leaf();
     }
+    for (uint64_t i = 0; i < PIECES; i++) {
+        if (cell_mem_create(PIECE) <= 0) {
+            fail("the root's Memory objects");
+        }
+    }
     int64_t s;
     int64_t r = cell_channel_create(SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND, &s);
     if (r <= 0) {
@@ -89,7 +98,7 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     uint64_t cells = 0;
     int64_t  refusal = 0;
-    while (refusal == 0) { /* Bound: the root's share of the object table, a Cell object each */
+    while (refusal == 0) { /* Bound: the share, the room or the object table */
         int64_t clone = cell_cap_clone(s, SYS_RIGHT_SEND);
         if (clone <= 0) {
             fail("a SEND clone for a leaf");
@@ -119,13 +128,14 @@ void cell_main(const struct sys_boot_info* boot) {
     } else {
         SAY("another error\n");
     }
+    volatile uint8_t* stack = cell_stack_base(0);
     for (uint64_t done = 0; done < SWELL; done += STEP) {
         for (uint64_t i = 0; i < STEP; i += SYS_PAGE_SIZE) {
-            more[done + i] = 1;
+            stack[done + i] = 1;
         }
         SAY("swell: ");
         put_u64((done + STEP) >> 20);
-        SAY(" MiB of the root's RAM touched since its start\n");
+        SAY(" MiB of the root's data stack touched\n");
     }
     SAY("swell: all of it: ok\n");
     cell_exit(0);

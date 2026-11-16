@@ -1,6 +1,7 @@
 /* cell/stack.c: the data stacks (docs/lang.md 3, docs/stacks.md). The page
- * pool, every free page of RAM from the end of .bss to the bottom of the
- * native stack; the page-in that cell/vectors.S calls for a translation
+ * pool, every free page of RAM from the end of .bss to RAM's last block,
+ * whose blocks past the image's word sv commits at their first touch
+ * (cell/sys.h, SYS_CELL_RAM_SIZE); the page-in that cell/vectors.S calls for a translation
  * fault inside a declared stack, which maps a page from the pool at the
  * touched address, with a level-3 table first when its 2 MiB has none;
  * trim, which unmaps a stack above a byte and gives the pages back; and the
@@ -85,7 +86,7 @@ static uint32_t pool_chunk_used; /* the entries of the top chunk, 0 to CHUNK_ENT
 static uint32_t pool_backs;      /* the pages given back and not taken, chunks among them */
 static uint32_t pool_next;
 static uint32_t pool_first; /* the first page after .bss */
-static uint32_t pool_end;   /* the native stack's bottom */
+static uint32_t pool_end;   /* RAM's last block, SYS_BOOT_BLOCK_IPA */
 
 /* Per stack, one past the highest page mapped since its last trim: the
  * bound of trim's scan. And the live level-3 tables of every stack. */
@@ -155,13 +156,22 @@ static void pool_give(uint32_t page) {
 void cell_stack_init(void) {
     cell_assert(cell_stack_count <= SYS_DATA_STACKS_MAX);
     uint64_t bss_end = (uint64_t)(uintptr_t)__bss_end;
-    cell_assert(bss_end > SYS_CELL_RAM_IPA && bss_end + SYS_POOL_MIN <= SYS_STACK_BOTTOM);
+    cell_assert(bss_end > SYS_CELL_RAM_IPA && bss_end + SYS_POOL_MIN <= SYS_BOOT_BLOCK_IPA);
+    /* The image's word, the blocks sv committed at the start (cell/sys.h,
+     * SYS_IMAGE_RAM), which cell/cell.ld computes from numbers it mirrors:
+     * the blocks the image, .bss and SYS_POOL_MIN of the pool take. One
+     * too small would leave tables in .bss outside every memslot, where
+     * the walker's read of one is an abort the host makes with no exit. */
+    uint64_t word = *(const volatile uint64_t*)(uintptr_t)(SYS_CELL_RAM_IPA + SYS_IMAGE_RAM);
+    uint64_t taken =
+        (bss_end + SYS_POOL_MIN - SYS_CELL_RAM_IPA + SYS_BLOCK_SIZE - 1) / SYS_BLOCK_SIZE;
+    cell_assert(word == taken && word <= SYS_RAM_BLOCKS_MAX);
     /* Zero as .bss is, which no code here made it: sv's RAM for a cell is
      * zero outside the image (cell/sys.h). RAM that held a last cell's
      * runtime would have its counts here. */
     cell_assert(pool_next == 0 && pool_backs == 0 && pool_chunk == 0 && l3_tables == 0);
     pool_first = (uint32_t)((bss_end - SYS_CELL_RAM_IPA + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE);
-    pool_end = (uint32_t)((SYS_STACK_BOTTOM - SYS_CELL_RAM_IPA) / SYS_PAGE_SIZE);
+    pool_end = (uint32_t)((SYS_BOOT_BLOCK_IPA - SYS_CELL_RAM_IPA) / SYS_PAGE_SIZE);
     cell_assert(pool_end - pool_first >= SYS_POOL_MIN / SYS_PAGE_SIZE);
     /* Decision: handed out from the lowest page up, so that a growing
      * stack walks RAM upward through blocks the cell has not touched,
@@ -243,8 +253,46 @@ static void say_empty(uint32_t k, uint64_t byte) {
  * SYS_DATA_STACK_PAGES_PER_FAULT - 1 after it that are unmapped and inside
  * the stack. Returns 0 with the page mapped; or 1, with the message
  * written, when the pool is empty, and the caller takes the record path. */
+/* The address the page-in is paging in, 0 when it runs not: read by the
+ * vectors and cell_stack_refused when sv refuses a block of RAM the
+ * page-in's own store reaches, a level-3 table's (cell/vectors.S). */
+uint64_t cell_paging_far;
+
+/* A block of RAM sv refused a stack, said before the fault record
+ * (cell/sys.h, SYS_CELL_RAM_SIZE): sv handed the store back as a
+ * synchronous external abort, Arm ARM "ISS encoding for an exception from
+ * a Data Abort", EC 0b100101 with DFSC 0b010000, whose FAR_EL1 is the
+ * stack's address the program touched, or a level-3 table's when the
+ * page-in was storing it, whose stack's address is cell_paging_far. Any
+ * other fault, one outside every declared stack, and one in the guard
+ * below the native stack, a frame of the page-in's that overflowed it,
+ * which sv's line names, say nothing here. */
+void cell_stack_refused(const struct sys_fault* fault) {
+    if ((fault->esr >> 26) != 0x25 || (fault->esr & 0x3f) != 0x10) {
+        return;
+    }
+    if (fault->far >= SYS_BOOT_BLOCK_IPA && fault->far < SYS_STACK_BOTTOM) {
+        return;
+    }
+    uint64_t at = cell_paging_far != 0 ? cell_paging_far : fault->far;
+    uint64_t off = at - SYS_DATA_STACK_VA;
+    if (at < SYS_DATA_STACK_VA || (off >> 31) >= cell_stack_count
+        || (off & (SYS_U64(1) << 30)) != 0)
+    {
+        return;
+    }
+    char     line[96];
+    uint64_t n = put_str(line, "cell: stack ");
+    n += put_u64(line + n, off >> 31);
+    n += put_str(line + n, ": sv has no RAM for byte ");
+    n += put_u64(line + n, off % SYS_DATA_STACK_STRIDE);
+    n += put_str(line + n, "\n");
+    cell_write(line, n);
+}
+
 int64_t cell_stack_fault(uint64_t far) {
     cell_fault_depth = 1; /* a fault in here takes the last-resort path */
+    cell_paging_far = far;
     uint64_t off = far - SYS_DATA_STACK_VA;
     uint32_t k = (uint32_t)(off / SYS_DATA_STACK_STRIDE);
     uint64_t in = off % SYS_DATA_STACK_STRIDE;
@@ -252,6 +300,7 @@ int64_t cell_stack_fault(uint64_t far) {
     uint32_t page = (uint32_t)(in / SYS_PAGE_SIZE);
     if (!map_page(k, page, 1)) {
         say_empty(k, in);
+        cell_paging_far = 0;
         cell_fault_depth = 0;
         return 1;
     }
@@ -262,6 +311,7 @@ int64_t cell_stack_fault(uint64_t far) {
         }
     }
     __asm__ volatile("dsb ishst" ::: "memory"); /* the descriptors reach the walker */
+    cell_paging_far = 0;
     cell_fault_depth = 0;
     return 0;
 }

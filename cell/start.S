@@ -25,6 +25,17 @@
   .globl _start
   .type _start, %function
 _start:
+  b 1f                               // over the image's word
+  .word 0
+  // The image's word at byte SYS_IMAGE_RAM (cell/sys.h): the blocks of RAM
+  // from its base that this image and its .bss and the pool's first
+  // SYS_POOL_MIN take, which sv reads and commits before the cell runs.
+  // cell/cell.ld computes it. Nothing here touches it.
+  .if (. - _start) != SYS_IMAGE_RAM
+  .error "the image's word is not at SYS_IMAGE_RAM"
+  .endif
+  .quad __ram_blocks
+1:
   mov x19, x0                        // boot info, kept for cell_init and cell_main
 
   // Stack top as an immediate (one movz), not a literal-pool load.

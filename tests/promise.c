@@ -3,10 +3,11 @@
  * its whole share of the Memory pool, 16 objects of 4 MiB, and touches
  * none of it: the host has given nothing yet. Then it spawns cells that
  * take 6 MiB of their RAM and wait, entry 1, each heard before the next,
- * until a SPAWN is refused, which is the machine's memory when three of
- * this image are on a line, some 245 cells between them (one tree stops
- * at its share of the object table first): sv counts the 64 MiB as
- * promised and stops the cells that much sooner. Then the
+ * until a SPAWN is refused. Each cell's 10 MiB of .bss is promised at its
+ * SPAWN and charged to the tree's share of RAM (cell/sys.h,
+ * SYS_CELL_RAM_SIZE), which with three of this image on a line refuses
+ * first, at 21 cells a tree; the 64 MiB counts against the machine for
+ * every tree all the same, which eight trees would reach. Then the
  * root maps every object and writes and reads back every page of it,
  * with the machine as full as sv lets it be. Before sv counted what it
  * had promised, that was the kernel's panic; now every byte is there,

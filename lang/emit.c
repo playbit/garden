@@ -1086,6 +1086,22 @@ static void emit_function(struct emitter* em, uint32_t g) {
 
 /* ---- definitions --------------------------------------------------------- */
 
+/* Whether n is a call of a builtin that writes a type as its empty value,
+ * fix N T, bound N T or vec T, and no local or definition of that name:
+ * the test vemit_call makes (lang/cstack.c). */
+static int empty_call(struct emitter* em, uint32_t n) {
+    const struct node* e = at(em, n);
+    if (e->kind != N_CALL) {
+        return 0;
+    }
+    uint32_t tok = at(em, e->a)->tok;
+    if (bind_find(em, tok) != 0 || names_lookup(em->ck, tok) != 0) {
+        return 0;
+    }
+    uint32_t s = sys_lookup(tok_text(em->ck, tok), (uint32_t)tok_len(em->ck, tok));
+    return s != 0 && sys_at(s)->special == SB_EMPTY;
+}
+
 /* Every global as static data, zero at start and initialized at the top of
  * cell_main in definition order (Decision: an initializer is any
  * expression, so it runs before main rather than being a C constant). A
@@ -1144,6 +1160,20 @@ static void emit_globals(struct emitter* em) {
             "static %s gv_%s __attribute__((unused));\n",
             ctype(em, def->type, cb),
             def_cstr(em, d, name));
+        /* Decision: a global whose initializer is the empty value of its
+         * own type, "fix N T" or "bound N T", is cleared in place where the
+         * initializer runs, not built in a temporary and copied: the
+         * temporary is a C local of its whole size on the native stack,
+         * 11 MiB for apps.compositor's nodes, past the stack's 1 MiB and
+         * into the page pool, where the guard below the native stack ends
+         * the cell (cell/sys.h, SYS_BOOT_BLOCK_IPA). In place, since a
+         * function an earlier global's initializer called may have written
+         * it; and only of its own type, since a coercion (to an opt of it)
+         * builds another value. */
+        if (g->b != 0 && empty_call(em, g->b) && ck->ntype[g->b] == def->type) {
+            eline(em, "memset(&gv_%s, 0, sizeof gv_%s);", name, name);
+            continue;
+        }
         if (g->b != 0) {
             ck->stmt = 1;
             xemit(em, g->b, v);

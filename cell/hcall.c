@@ -377,6 +377,7 @@ void cell_started(void) {
 /* Called from cell/vectors.S with the record filled in. */
 _Noreturn void cell_fault(const struct sys_fault* fault) {
     cell_fault_depth = 1;
+    cell_stack_refused(fault); /* a block of RAM sv refused a stack: which, and where */
     (void)hcall(
         SYS_OP_PANIC, (uint64_t)(uintptr_t)fault, 0, 0, 0, 0, 0); /* sv terminates the cell */
     for (;;) {

@@ -886,7 +886,7 @@ int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     {
         return SYS_E_INVALID;
     }
-    if (!cell_in_ram(s->c, 2 * sizeof(uint64_t))) {
+    if (!cell_in_ram(c, s->c, 2 * sizeof(uint64_t))) {
         return SYS_E_BOUNDS;
     }
     if (cap_free_count(&c->caps) == 0 || objects_room(cell_share(c)) == 0) {
@@ -1048,7 +1048,7 @@ int64_t space_op_map(struct cell* c, const struct sys_slot* s) {
     if (cap == NULL) {
         return SYS_E_INVALID;
     }
-    if (!cell_in_ram(s->d, sizeof(struct sys_space_info))) {
+    if (!cell_in_ram(c, s->d, sizeof(struct sys_space_info))) {
         return SYS_E_BOUNDS;
     }
     uint32_t space = object_at(cap->object)->space;
@@ -1129,7 +1129,7 @@ static int64_t commit_spaces(
     if (count == 0 || count > SYS_TX_SPACES_MAX) {
         return SYS_E_INVALID;
     }
-    if (!cell_in_ram(s->a, count * sizeof(int64_t))) {
+    if (!cell_in_ram(c, s->a, count * sizeof(int64_t))) {
         return SYS_E_BOUNDS;
     }
     *n = 0;

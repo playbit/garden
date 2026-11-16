@@ -36,7 +36,11 @@
  * ring may be unusable: the handler sets head = tail and rings an empty
  * doorbell, which sv treats as a protocol error and answers with a register
  * dump and termination. The first record is left intact. The page-in sets
- * cell_fault_depth while it runs, so a fault inside it ends here too.
+ * cell_fault_depth while it runs, so a fault inside it ends here too, but
+ * for an access sv refused, a block of RAM or the guard below the native
+ * stack handed back as an external abort (cell/sys.h, SYS_CELL_RAM_SIZE),
+ * which takes the record path: the ring is not what failed, and sv ends
+ * the cell at its next touch of RAM not committed, so it cannot loop.
  */
 #include "cell/sys.h"
 
@@ -196,6 +200,24 @@ cell_fault_entry:
   bl cell_fault                      // cell/hcall.c, never returns
 
 1:
+  // An access of a page-in's that sv refused (cell/sys.h,
+  // SYS_CELL_RAM_SIZE): the zeroing of a level-3 table from a block of RAM
+  // it would not commit, or a frame of the page-in's C below the native
+  // stack, in the guard; handed back as a synchronous external abort, EC
+  // 0b100101 with DFSC 0b010000 (Arm ARM, "ISS encoding for an exception
+  // from a Data Abort"), while the page-in runs. The ring is not what
+  // failed, so the record path, where cell_stack_refused says the stack
+  // and the byte from cell_paging_far for a stack's page-in (cell/stack.c).
+  // The fault path's own code, the other that runs at depth 1, touches
+  // only RAM the start committed.
+  mrs x0, esr_el1
+  lsr x1, x0, #26
+  cmp x1, #0x25
+  b.ne 6f
+  and x1, x0, #0x3f
+  cmp x1, #0x10
+  b.eq 3b
+6:
   mov x0, #SYS_RING_IPA
   ldr w1, [x0, #SYS_RING_TAIL_OFFSET]
   str w1, [x0, #SYS_RING_HEAD_OFFSET]   // nothing pending

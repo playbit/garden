@@ -1093,10 +1093,12 @@ flowchart TB
   hypervisor resolves for about every second 4 KiB page. Measured
   (docs/stacks.md 7), that costs twenty times the page-in and would only
   move to startup if `sv` pre-populated the memslot, so it does not.
-- **The pool.** Free RAM is the pages from the end of `.bss` up to 1 MiB
-  below `SYS_STACK_TOP`, which makes the native stack's size a fixed
-  constant; the ring and boot info sit
-  above that. The pages never handed out go upward from `.bss`, and the
+- **The pool.** Free RAM is the pages from the end of `.bss` up to RAM's
+  last block, which holds the native stack's guard and then the native
+  stack, 1 MiB below `SYS_STACK_TOP`, which makes the native stack's
+  size a fixed constant; the ring and boot info sit
+  above that. `sv` commits the pool's blocks past the image's word at
+  the cell's first touch of each (docs/stacks.md 6). The pages never handed out go upward from `.bss`, and the
   pages `trim` gives back are a stack kept in those pages, taken from
   first, the last given back the next out (docs/stacks.md 3). One page per
   fault, `SYS_DATA_STACK_PAGES_PER_FAULT`, set by the measurement.
@@ -1105,7 +1107,9 @@ flowchart TB
   per stack; one level-2 table per stack, 64 of them in `.bss`; at most 512 level-3 table pages a stack, one for each 2 MiB
   that holds a page, which trim keeps by giving an emptied table back. Running
   out of pool ends the cell with the stack's index and depth in the
-  message. `trim xs` is the one explicit way to give pages back: it
+  message, and so does a block of the pool that `sv` refuses at its first
+  touch, past the slot's share of RAM or the machine's room (cell/sys.h,
+  `SYS_CELL_RAM_SIZE`): a program sees it as its cell's end. `trim xs` is the one explicit way to give pages back: it
   empties `xs` and calls `cell_stack_trim(k, top)`, which unmaps every
   page above the value's header and returns it (valid to invalid, so with
   TLB invalidation by VA), with `k` and `top` computed from the value's
@@ -2410,9 +2414,6 @@ cell, is a later bet, not a first-version goal.
 
 ## 8) Open questions
 
-- A guard page under the native stack needs the RAM identity map split
-  into 4 KiB pages around the stack's bottom. It is independent of the
-  data stacks and worth doing when that map is next touched.
 - Persistent roots (section 3) leave to the rest of A8: how a spawn
   writes the new cell's name; the words that make and open an `obj T`;
   a check at build of a root's type against the forms it had in earlier

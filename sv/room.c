@@ -2,6 +2,7 @@
 #include "sv/room.h"
 
 #include "sv/cap.h"
+#include "sv/cell.h"
 #include "sv/linux.h"
 #include "sv/mem.h"
 #include "sv/print.h"
@@ -20,12 +21,12 @@
  * as. 29 MiB together, and 32 kept. Under it the kernel has 11 MiB of
  * its own on a machine of 2 GiB: MemAvailable is 0 where the free pages
  * are the zone's high watermark, 33 MiB, and an allocation finds none at
- * its min, 22 MiB. No bound on what cells may touch: sv/room.h.
- * Those were measured when every start was counted as 7 MiB and a cell
- * zeroed its .bss. A start from the eighth slot on is counted as 1 MiB
- * now and takes half of it (sv/main.c, SV_CELL_RAM), so less is in
- * flight; what the compositor and tests/stack touch past their count was
- * not measured again. */
+ * its min, 22 MiB. Those were measured when every start was counted as
+ * 7 MiB, a cell zeroed its .bss and nothing it touched past its count was
+ * asked. A start from the eighth slot on is counted as 1 MiB now and takes
+ * half of it (sv/main.c, SV_CELL_RAM), and a cell's .bss and stacks past
+ * its first two blocks are promised (sv/room.h), so less is in flight;
+ * what is left unasked is sv/room.h's to say. */
 #define ROOM_KEPT (SYS_U64(32) << 20)
 
 static uint64_t page;            /* the host's page size */
@@ -34,7 +35,8 @@ static int64_t  pagemap_fd = -1; /* /proc/self/pagemap, likewise */
 
 /* An entry of /proc/self/pagemap, 8 bytes a page of ours
  * (Documentation/admin-guide/mm/pagemap.rst): bit 63, the page is
- * present; bit 56, it is mapped exclusively, here and nowhere else. */
+ * present; bit 62, the entry is a swap entry; bit 56, the page is mapped
+ * exclusively, here and nowhere else. */
 #define PAGEMAP_PRESENT   (UINT64_C(1) << 63)
 #define PAGEMAP_SWAP      (UINT64_C(1) << 62)
 #define PAGEMAP_EXCLUSIVE (UINT64_C(1) << 56)
@@ -112,7 +114,14 @@ static uint64_t own_owed(void) {
  * thp_anon=2M:always, which is present, shared, and no memory of the
  * machine's until the first write takes a page for it. One read of an
  * untouched block had mincore say 2 MiB in memory and this say none
- * (docs/measurements/memory-room.md). 1.2 us a block of 2 MiB on the Mac. */
+ * (docs/measurements/memory-room.md). 1.2 us a block of 2 MiB on the Mac.
+ * A page the host is moving, by compaction (CONFIG_MIGRATION), reads as a
+ * swap entry and not present while it moves, and is given all the same:
+ * on this kernel nothing else reads so in sv's memory, which has no swap
+ * (CONFIG_SWAP is off), no userfaultfd and no guard regions, the other
+ * entries that do (fs/proc/task_mmu.c, pte_to_pagemap_entry, Linux 7.3.3).
+ * Counted absent, it would lower a sum by more than it holds at the end
+ * of what held the page (sv/cell.c, ram_release; sv/cap.c, pool_give). */
 uint64_t room_absent(const uint8_t* at, uint64_t size) {
     static uint64_t entries[512]; /* a block a read on a host of 4 KiB pages */
     if (!sv_locked()) {
@@ -135,7 +144,9 @@ uint64_t room_absent(const uint8_t* at, uint64_t size) {
             sv_die("cannot read /proc/self/pagemap for a mapping of sv's own");
         }
         for (uint64_t i = 0; i < n; i++) {
-            absent += (entries[i] & given) == given ? 0 : page;
+            uint64_t e = entries[i];
+            int      moving = (e & (PAGEMAP_PRESENT | PAGEMAP_SWAP)) == PAGEMAP_SWAP;
+            absent += (e & given) == given || moving ? 0 : page;
         }
         done += n;
     }
@@ -224,15 +235,46 @@ static int holds(uint64_t have, uint64_t owe, uint64_t bytes) {
     return have >= owe && have - owe >= ROOM_KEPT && have - owe - ROOM_KEPT >= bytes;
 }
 
-/* What sv has promised and the host has not backed, in two parts. Its
+/* The RAM's part of what sv has promised (sv/room.h): the blocks of
+ * cells' RAM past their first CELL_RAM_START_LEAST, promised whole when
+ * committed, at a start or a first touch, as a sum that a commit raises
+ * and a cell's end lowers by what its blocks lacked then, and that
+ * cell_ram_recount sets when the sum alone would say no. */
+static uint64_t ram_owed;
+
+void room_ram_promise(uint64_t bytes) {
+    if (!sv_locked()) {
+        sv_die("bug: a cell's RAM promised without the lock");
+    }
+    ram_owed += bytes;
+}
+
+void room_ram_release(uint64_t bytes) {
+    if (!sv_locked()) {
+        sv_die("bug: a cell's RAM released without the lock");
+    }
+    if (bytes > ram_owed) {
+        sv_die("bug: a cell's RAM released past what was promised of it");
+    }
+    ram_owed -= bytes;
+}
+
+/* What sv has promised and the host has not backed, in three parts. Its
  * own mappings: its static data and the display's buffers (room_own),
- * promised whole. And the blocks of the Memory pool that hold an object
- * (sv/cap.h, memory_owed). The block pool owes nothing: a unit's pages
- * are written where it is taken (sv/space.c, unit_free). And a cell's RAM
- * is in neither, nor what a cell writes into a small unit's pages that
- * were zero: sv/room.h says what that leaves. */
+ * promised whole. The blocks of the Memory pool that hold an object
+ * (sv/cap.h, memory_owed). And the blocks of cells' RAM past their first
+ * two (ram_owed). The block pool owes nothing: a unit's pages are written
+ * where it is taken (sv/space.c, unit_free). What a cell writes into a
+ * small unit's pages that were zero, or into its first two blocks and its
+ * boot state, is in none: sv/room.h says what that leaves. Each part is
+ * counted from the host here. */
+static uint64_t owed_recount(void) {
+    ram_owed = cell_ram_recount();
+    return own_owed() + memory_recount() + ram_owed;
+}
+
 uint64_t room_now(void) {
-    uint64_t owe = own_owed() + memory_owed();
+    uint64_t owe = owed_recount();
     uint64_t have = available();
     return holds(have, owe, 0) ? have - owe - ROOM_KEPT : 0;
 }
@@ -248,15 +290,14 @@ int room_has(uint64_t bytes, enum room_use use) {
         return 1;
     }
     /* The owed before the available: a page touched between the two is
-     * then counted in both, which errs to the safe side. */
-    uint64_t pool = memory_owed();
+     * then counted in both, which errs to the safe side. The three sums
+     * first, none below what is owed; and only where they say no, each
+     * counted again from the host, less if anything was touched since. */
     uint64_t have = available();
-    if (holds(have, own_absent + pool, bytes)) {
+    if (holds(have, own_absent + memory_owed() + ram_owed, bytes)) {
         return 1;
     }
-    /* sv's own counted again: less, if any of it was touched since. And
-     * the available read again after it, by the rule above. */
-    uint64_t owe = own_owed() + pool;
+    uint64_t owe = owed_recount();
     have = available();
     if (holds(have, owe, bytes)) {
         return 1;
@@ -278,6 +319,7 @@ void room_report(void) {
         [ROOM_CELL] = "a cell's start",
         [ROOM_MEMORY] = "a Memory object",
         [ROOM_UNIT] = "a unit of the block pool",
+        [ROOM_RAM] = "a block of a cell's RAM",
     };
     for (uint32_t use = 0; use < ROOM_USES; use++) {
         if (refused[use].count == 0) {

@@ -75,20 +75,28 @@ int64_t vm_ram_alloc(
     uint64_t           small_tail,
     uint8_t**          host,
     struct vm_refusal* why);
+/* A part of a VM's memory, a memslot: host, size bytes of memory from
+ * vm_ram_alloc or a SYS_MEMSLOT_ALIGN aligned part of it, at ipa,
+ * writable, as memslot number slot. */
+struct vm_region {
+    uint32_t slot;
+    uint64_t ipa;
+    uint64_t size;
+    uint8_t* host;
+};
 /* A VM, whole: the VM, with a data abort the host cannot decode reported
- * as VM_EXIT_FAULT; ram, size bytes from vm_ram_alloc, as its memslot 0 at
- * ipa, writable; and its vCPU, with the ISA baseline (cell/sys.h), at pc
- * with x0. 0; or -1 with *why, and nothing of it left: every descriptor it
- * opened closed, the exit record unmapped, *vm zero. ram is the caller's
- * either way. */
+ * as VM_EXIT_FAULT; the count regions of its memory, each a memslot; and
+ * its vCPU, with the ISA baseline (cell/sys.h), at pc with x0. 0; or -1
+ * with *why, and nothing of it left: every descriptor it opened closed,
+ * the exit record unmapped, *vm zero. The memory is the caller's either
+ * way. */
 int64_t vm_make(
-    struct vm*         vm,
-    uint64_t           ipa,
-    uint64_t           size,
-    uint8_t*           ram,
-    uint64_t           pc,
-    uint64_t           x0,
-    struct vm_refusal* why);
+    struct vm*              vm,
+    const struct vm_region* regions,
+    uint32_t                count,
+    uint64_t                pc,
+    uint64_t                x0,
+    struct vm_refusal*      why);
 /* refuse=<n>, a test's word (sv/main.c): the n-th host call that the
  * starts of cells make from here on is refused with ENOMEM in place of
  * being made, once; n is not 0. vm_refuse says whether the call about to
@@ -134,6 +142,13 @@ void vm_run(struct vm* vm, struct vm_exit* exit);
  * which runs again when the vCPU is run next, as after a VM_EXIT_FAULT:
  * for the caller that gave the IPA memory meanwhile (docs/m3.md 4). */
 int64_t vm_access_again(struct vm* vm);
+/* After a VM_EXIT_MMIO or a VM_EXIT_FAULT, before the vCPU is run again:
+ * the access is not completed, and the guest takes a synchronous external
+ * abort in its place when it runs next, FAR_EL1 the address it touched
+ * (sv/kvm_abi.h, KVM_SET_VCPU_EVENTS): how sv refuses a cell an access it
+ * may not have, for the cell's own vectors to report. 0, or -1 when the
+ * host refused it, said. */
+int64_t vm_inject_abort(struct vm* vm);
 /* pc, x0..x30, sp_el1 and pstate to stderr. */
 void vm_dump_regs(struct vm* vm);
 

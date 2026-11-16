@@ -1,10 +1,16 @@
 /* cell/cell.ld: one flat image, _start at its first byte.
  *
- * The three numbers below mirror cell/sys.h: 0x40000000 is SYS_CELL_RAM_IPA
+ * The numbers below mirror cell/sys.h: 0x40000000 is SYS_CELL_RAM_IPA
  * (cell_init checks at boot that the link address and the boot info agree),
- * 0x7FED0000 is SYS_STACK_BOTTOM, the bottom of the 1 MiB native stack, and
- * 0x100000 is SYS_POOL_MIN, the least the page pool between the end of .bss
- * and the native stack may hold (docs/stacks.md 3).
+ * 0x7FE00000 is SYS_BOOT_BLOCK_IPA, where the page pool ends, 0x100000 is
+ * SYS_POOL_MIN, the least the page pool between the end of .bss and there
+ * may hold (docs/stacks.md 3), 0x200000 is SYS_BLOCK_SIZE and 511 is
+ * SYS_RAM_BLOCKS_MAX.
+ *
+ * __ram_blocks is the image's word, at byte SYS_IMAGE_RAM (cell/start.S):
+ * the blocks from RAM's base that the image, .bss and SYS_POOL_MIN of the
+ * pool take, which sv commits at the start, and which cell_stack_init
+ * checks against the same sum made from cell/sys.h.
  *
  * The link drops every section nothing reached from _start refers to
  * (--gc-sections, Makefile: APP_LD). The vectors, the translation tables
@@ -40,6 +46,8 @@ SECTIONS {
   }
   /DISCARD/ : { *(.eh_frame) *(.note.*) *(.comment) }
   ASSERT(SIZEOF(.got) == 0, "the image must not need a GOT (-fno-pic)")
-  /* The pool: at least SYS_POOL_MIN between the end of .bss and the native stack. */
-  ASSERT(__bss_end <= 0x7FED0000 - 0x100000, "image + .bss leave less than 1 MiB of page pool")
+  /* The pool: at least SYS_POOL_MIN between the end of .bss and RAM's last block. */
+  ASSERT(__bss_end <= 0x7FE00000 - 0x100000, "image + .bss leave less than 1 MiB of page pool")
+  __ram_blocks = (ALIGN(__bss_end + 0x100000, 0x200000) - 0x40000000) / 0x200000;
+  ASSERT(__ram_blocks >= 1 && __ram_blocks <= 511, "the image's word is not a count of RAM's blocks")
 }

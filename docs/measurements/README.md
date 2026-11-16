@@ -71,13 +71,15 @@ is over boots. The entry has the method and the spread.
 | a cell that waits, of the host's memory, in a slot after the eighth, `tests/cells` | 408 to 448 KiB, median 438, seven boots | 2026-11-13 | [gc-sections](gc-sections.md) |
 | the same in the first eight slots | 4.0 MiB | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | the source cell, of the guest's memory, in a line's slot: idle, and after an import of `src/`, five puts and checks and a commit | 4 to 9 MiB, and 71 to 87 | 2026-11-13 | [g1-source-cell](g1-source-cell.md) |
-| cells that wait at once with 2,048 MiB and the pools empty: what the memory holds by `sv`'s count at startup | about 1,783 | 2026-11-12 | [pool-small-block-zero](pool-small-block-zero.md) |
+| cells that wait at once with 2,048 MiB and the pools empty: what the memory holds by `sv`'s count at startup | 1,759 to 1,767 | 2026-11-13 | [store-limits](store-limits.md) |
 | the most a line's eight trees of `tests/cells` make | 958 to 967 with 1.3 GiB free, none refused for the memory | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | `sv`'s question to the machine's memory at a start, the answer yes | 0.7 µs | 2026-11-12 | [memory-room](memory-room.md) |
-| what the cells may touch past their count before the kernel's panic, four trees of `tests/swell` | 120 MiB | 2026-11-12 | [memory-room](memory-room.md) |
+| what a slot's cells may hold of RAM past their first two blocks before `sv` refuses, with 2,048 MiB; a data stack that runs away, refused at | 220 MiB, an eighth of the room at startup; byte 233,009,152, and no panic | 2026-11-14 | [cell-ram-room](cell-ram-room.md) |
 | a SPAWN to the new cell's first message, into a slot never used, beside 10 to 121 cells | 1.8 to 2.1 ms in four boots; 2.6 to 11.5 in a fifth, the Mac busy | 2026-11-12 | [descriptor-table](descriptor-table.md) |
 | the same beside two other trees of `tests/cells` growing, at a tree's 10th cell and its 100th, the median of 30 boots | 2.86 and 3.48 ms | 2026-11-12 | [sched-mc](sched-mc.md) |
 | a memslot call under `sv`'s lock while three trees of `tests/cells` grow, about three to a start: the step up to real time and the ioctl | 18.6 µs at the median, 106 at the 99th of a hundred; 0.5 ms or more in 2 of 4,438 calls; the step back to the default policy, after the lock, 3 µs at the median, 0.3 ms or more in one hold of 34, at most 5.5 ms | 2026-11-12 | [hold-realtime](hold-realtime.md) |
+| a block of RAM's first store past the blocks the image's word names: the exit that commits it and the host's huge page, median of 64 | 670 to 710 µs, about 45 more than without the exit | 2026-11-14 | [cell-ram-first-touch](cell-ram-first-touch.md) |
+| a `SPAWN` into a slot whose last cell committed 100 blocks at first touches, 102 memslots, against one whose last held 2: the median | 313 to 347 µs, 55 to 61 more | 2026-11-15 | [cell-ram-first-touch](cell-ram-first-touch.md) |
 | a megabyte of data stack touched for the first time: on huge pages, and in the small-page start of a later slot's RAM | 1.3 to 1.4 ms, and 8.0 to 8.2 | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | a cell's end in a burst of 122 | 0.4 to 0.7 ms | 2026-11-12 | [memory-room](memory-room.md) |
 | **The cell runtime** | | | |

@@ -81,6 +81,16 @@ int64_t vm_init(void) {
         return -1;
     }
     run_size = (uint64_t)size;
+    /* A cell refused an access is given an external abort in its place
+     * (vm_inject_abort); a host that cannot is one sv does not run on. */
+    int64_t inject = linux_ioctl(
+        kvm_fd, KVM_CHECK_EXTENSION, (void*)(uintptr_t)KVM_CAP_ARM_INJECT_EXT_DABT);
+    if (inject <= 0) {
+        print_str(
+            SV_STDERR,
+            "sv: the host cannot inject an external abort (KVM_CAP_ARM_INJECT_EXT_DABT)\n");
+        return -1;
+    }
     return 0;
 }
 
@@ -328,13 +338,12 @@ static int64_t make_vcpu(struct vm* vm, uint64_t pc, uint64_t x0, struct vm_refu
  * with DAIF masked, all general registers zero, SCTLR_EL1 with the MMU
  * and caches off. */
 static int64_t make_steps(
-    struct vm*         vm,
-    uint64_t           ipa,
-    uint64_t           size,
-    uint8_t*           ram,
-    uint64_t           pc,
-    uint64_t           x0,
-    struct vm_refusal* why) {
+    struct vm*              vm,
+    const struct vm_region* regions,
+    uint32_t                count,
+    uint64_t                pc,
+    uint64_t                x0,
+    struct vm_refusal*      why) {
     vm->vm_fd = make_ioctl(kvm_fd, KVM_CREATE_VM, 0);
     if (vm->vm_fd < 0) {
         return refused(why, VM_PART_VM, "KVM_CREATE_VM", vm->vm_fd);
@@ -346,16 +355,18 @@ static int64_t make_steps(
     if (r < 0) {
         return refused(why, VM_PART_VM, "KVM_ENABLE_CAP KVM_CAP_ARM_NISV_TO_USER", r);
     }
-    struct kvm_userspace_memory_region region = {
-        .slot = 0,
-        .flags = 0,
-        .guest_phys_addr = ipa,
-        .memory_size = size,
-        .userspace_addr = (uint64_t)(uintptr_t)ram,
-    };
-    r = vm_refuse() ? -LINUX_ENOMEM : memslot_set(vm->vm_fd, &region);
-    if (r < 0) {
-        return refused(why, VM_PART_RAM, "KVM_SET_USER_MEMORY_REGION of a cell's RAM", r);
+    for (uint32_t i = 0; i < count; i++) { /* Bound: the caller's regions */
+        struct kvm_userspace_memory_region region = {
+            .slot = regions[i].slot,
+            .flags = 0,
+            .guest_phys_addr = regions[i].ipa,
+            .memory_size = regions[i].size,
+            .userspace_addr = (uint64_t)(uintptr_t)regions[i].host,
+        };
+        r = vm_refuse() ? -LINUX_ENOMEM : memslot_set(vm->vm_fd, &region);
+        if (r < 0) {
+            return refused(why, VM_PART_RAM, "KVM_SET_USER_MEMORY_REGION of a cell's RAM", r);
+        }
     }
     return make_vcpu(vm, pc, x0, why);
 }
@@ -415,24 +426,30 @@ static int64_t unmake(struct vm* vm) {
 }
 
 int64_t vm_make(
-    struct vm*         vm,
-    uint64_t           ipa,
-    uint64_t           size,
-    uint8_t*           ram,
-    uint64_t           pc,
-    uint64_t           x0,
-    struct vm_refusal* why) {
-    if (kvm_fd < 0 || ipa % SYS_MEMSLOT_ALIGN != 0 || size % SYS_MEMSLOT_ALIGN != 0 || size == 0
-        || ram == NULL || (uint64_t)(uintptr_t)ram % SYS_MEMSLOT_ALIGN != 0)
-    {
-        print_str(SV_STDERR, "sv: bug: a VM made before vm_init, or on RAM that is not aligned\n");
+    struct vm*              vm,
+    const struct vm_region* regions,
+    uint32_t                count,
+    uint64_t                pc,
+    uint64_t                x0,
+    struct vm_refusal*      why) {
+    if (kvm_fd < 0 || count == 0) {
+        print_str(SV_STDERR, "sv: bug: a VM made before vm_init, or with no memory\n");
         linux_exit_group(2);
+    }
+    for (uint32_t i = 0; i < count; i++) { /* Bound: the caller's regions */
+        const struct vm_region* g = &regions[i];
+        if (g->ipa % SYS_MEMSLOT_ALIGN != 0 || g->size % SYS_MEMSLOT_ALIGN != 0 || g->size == 0
+            || g->host == NULL || (uint64_t)(uintptr_t)g->host % SYS_MEMSLOT_ALIGN != 0)
+        {
+            print_str(SV_STDERR, "sv: bug: a VM made on memory that is not aligned\n");
+            linux_exit_group(2);
+        }
     }
     vm->vm_fd = -1;
     vm->vcpu_fd = -1;
     vm->run = NULL;
     vm->run_size = 0;
-    if (make_steps(vm, ipa, size, ram, pc, x0, why) == 0) {
+    if (make_steps(vm, regions, count, pc, x0, why) == 0) {
         return 0;
     }
     if (unmake(vm) < 0) {
@@ -694,6 +711,23 @@ int64_t vm_access_again(struct vm* vm) {
             fail("KVM_SET_ONE_REG before an access runs again", r);
             return -1;
         }
+    }
+    return 0;
+}
+
+int64_t vm_inject_abort(struct vm* vm) {
+    struct kvm_run* run = vm->run;
+    if (run->exit_reason != KVM_EXIT_MMIO && run->exit_reason != KVM_EXIT_ARM_NISV) {
+        print_str(SV_STDERR, "sv: bug: an abort injected after an exit that was no access\n");
+        linux_exit_group(2);
+    }
+    struct kvm_vcpu_events events;
+    memset(&events, 0, sizeof events);
+    events.exception.ext_dabt_pending = 1;
+    int64_t r = linux_ioctl(vm->vcpu_fd, KVM_SET_VCPU_EVENTS, &events);
+    if (r < 0) {
+        fail("KVM_SET_VCPU_EVENTS ext_dabt_pending", r);
+        return -1;
     }
     return 0;
 }

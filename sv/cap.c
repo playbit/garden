@@ -218,14 +218,37 @@ static uint64_t pool_fresh(uint64_t first, uint64_t units) {
     return fresh;
 }
 
+/* The Memory pool's owed bytes as a sum (memory_owed), and the blocks
+ * holding an object that a recount found whole: those lose no page while
+ * they hold one (pool_give drops a block's pages only once it holds
+ * none, and sv/cell.h says why the host does not), so no recount asks
+ * again until the block is free. */
+static uint64_t pool_owed;
+static uint64_t pool_whole[POOL_UNITS / BLOCK_UNITS / 64 + 1];
+
+static int block_whole(uint64_t b) {
+    return (pool_whole[b / 64] >> (b % 64) & 1) != 0;
+}
+
 uint64_t memory_owed(void) {
+    locked();
+    return pool_owed;
+}
+
+uint64_t memory_recount(void) {
     locked();
     uint64_t owed = 0;
     for (uint64_t b = 0; b < POOL_UNITS / BLOCK_UNITS; b++) { /* Bound: the pool's blocks */
-        if (block_held(b)) {
-            owed += room_absent(pool + b * SYS_BLOCK_SIZE, SYS_BLOCK_SIZE);
+        if (!block_held(b) || block_whole(b)) {
+            continue;
         }
+        uint64_t absent = room_absent(pool + b * SYS_BLOCK_SIZE, SYS_BLOCK_SIZE);
+        if (absent == 0) {
+            pool_whole[b / 64] |= (uint64_t)1 << (b % 64);
+        }
+        owed += absent;
     }
+    pool_owed = owed;
     return owed;
 }
 
@@ -246,17 +269,31 @@ static void pool_give(uint64_t first, uint64_t units) {
     if (span >= SYS_BLOCK_SIZE && whole == 0) {
         bug("an object of a block or more that does not start on a block");
     }
-    if (whole != 0 && linux_madvise(host, whole, LINUX_MADV_DONTNEED) < 0) {
-        bug("madvise of a freed Memory object failed");
-    }
-    if (span != whole) {
-        memset(host + whole, 0, span - whole);
-    }
     for (uint64_t k = first; k < first + units; k++) { /* Bound: the pool's units */
         if (!unit_taken(k)) {
             bug("pool_give of a unit that was free");
         }
         pool_taken[k / 64] &= ~((uint64_t)1 << (k % 64));
+    }
+    /* A block that holds no object now leaves the sum with what it lacks,
+     * read before its pages go: the sum stays no less than what is owed. */
+    for (uint64_t b = first / BLOCK_UNITS; b <= (first + units - 1) / BLOCK_UNITS; b++) {
+        if (block_held(b)) {
+            continue; /* Bound: the run's blocks */
+        }
+        uint64_t absent =
+            block_whole(b) ? 0 : room_absent(pool + b * SYS_BLOCK_SIZE, SYS_BLOCK_SIZE);
+        if (absent > pool_owed) {
+            bug("the Memory pool's owed sum below a block it held");
+        }
+        pool_owed -= absent;
+        pool_whole[b / 64] &= ~((uint64_t)1 << (b % 64));
+    }
+    if (whole != 0 && linux_madvise(host, whole, LINUX_MADV_DONTNEED) < 0) {
+        bug("madvise of a freed Memory object failed");
+    }
+    if (span != whole) {
+        memset(host + whole, 0, span - whole);
     }
 }
 
@@ -355,10 +392,12 @@ int64_t object_create_memory(uint64_t size, uint32_t owner, struct share* share)
     /* The pool's units are address space, and the host's pages come when
      * the object is touched, which sv does not see: no object where the
      * machine has no room for all of it now (sv/room.h). */
-    if (!room_has(pool_fresh((uint64_t)first, span / SYS_MEMSLOT_ALIGN), ROOM_MEMORY)) {
+    uint64_t fresh = pool_fresh((uint64_t)first, span / SYS_MEMSLOT_ALIGN);
+    if (!room_has(fresh, ROOM_MEMORY)) {
         return SYS_E_FULL;
     }
     pool_take((uint64_t)first, span / SYS_MEMSLOT_ALIGN);
+    pool_owed += fresh; /* the blocks it is the first in, as they are */
     struct object* o = object_new(SYS_OBJ_MEMORY, owner, share);
     o->size = size;
     o->host = pool + (uint64_t)first * SYS_MEMSLOT_ALIGN;
