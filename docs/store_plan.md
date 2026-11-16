@@ -8,7 +8,9 @@ version 3's contract. Section 10 lists the decisions and says which are
 Rasmus's and which are this plan's own, which a step that finds a
 reason changes here, in its pull request; section 11 says what step 2
 changed of the mechanism and why; section 12 is a debt the limits' step
-took on, and the way out of it.
+took on, and the way out of it; section 13 is step 3's note, its shapes
+and numbers proposed before any code, with decisions 22 to 30, which
+wait for Rasmus's word.
 
 This file is a plan, in the tree while version 3 is being built: each
 step lifts what it ships into the permanent documents, and the last
@@ -328,9 +330,9 @@ One bit a page, 1 for in use, and no count on the drive (decision 4).
   free page outside any one extent for each second copy. The count is
   what the flush takes but for a page that turns out unchanged and the
   levels a small tree does not have, 8 pages at the most
-  (lib/ostore.c, "What the next flush owes"). Step 3 has to say what a
-  delete, which may go into the reserve, leaves for the flush that
-  writes its record.
+  (lib/ostore.c, "What the next flush owes"). A delete goes into the
+  reserve, down to a floor that keeps the flush's pages and the extent
+  its second copies need (section 13, decision 27).
 - **Room is taken when a transaction begins**, for the blocks it may
   write: each block's pages and its node's first copy in their run,
   checked as a count, and four pairs of seven-page ranges for the two
@@ -447,13 +449,16 @@ sequenceDiagram
   has come, so that a restart goes on from there. What it owns is
   deleted the same way, found through the records' links. The record
   is free when the walk ends. 1 TB of blocks written whole is about a
-  thousand node reads.
+  thousand node reads. Section 13 has the step's shapes: the delete is
+  a part of a commit, and an object a capability still names is left
+  whole until the capability goes.
 
 ## 8) What the rest of the system sees
 
 - **`cell/sys.h`** does not change before step 3, which adds an owner
-  to the create, a delete and a move of an object to another owner,
-  with the program that first needs them.
+  to the create and to the open, and a list of objects to delete to the
+  commit (section 13). A move of an object to another owner waits for
+  the program that first needs one.
 - **`lib/kv.c`** does not change its pages. Its dead pages are live
   bytes to `sv`, and a compaction does not zero the blocks it frees
   (docs/kv.md 4), so a table holds on the drive every page it ever
@@ -476,7 +481,10 @@ Nothing is released, so a step may change the format again.
 | 1 | the core and its model test on the Mac, run by every `make`; `sv` unchanged | done (rsms/garden#139) |
 | 2 | `sv` on version 3 at what version 2 does; version 2 and its tests removed; docs/store.md version 3's contract | done (docs/measurements/store-v3.md) |
 | | the limits step 2 kept, lifted: objects 0 and 1 trees, 16,382 objects for 1,022, a device of 64 GiB for 16 | done (docs/measurements/store-limits.md) |
-| 3 | delete, the owner, a move, in `cell/sys.h`, with the names layer of docs/lang.md 3 | not started |
+| 3a | the core: an owner, a birth, a delete and its walk, with the model test; `sv` unchanged | not started (section 13) |
+| 3b | `sv` and `cell/sys.h`: an object made under an owner, opened through it and born at a commit | not started |
+| 3c | `cell/sys.h`: a commit deletes; the rewrite of a root's object and `fork=` delete what they leave | not started |
+| | a move to another owner, with `obj T` (docs/lang_plan.md, A8f) | waits for its caller |
 | 4 | the key-value library gives pages back | not started |
 
 - **Step 1** is the superblock, the free-space area, nodes, objects 0
@@ -510,7 +518,8 @@ fetching by hash.
 
 What else was considered is in parentheses. Decisions 1 to 10 are
 Rasmus's, taken on 2026-11-12; 11 to 16 are this plan's; 17 to 21 are
-Rasmus's, taken on 2026-11-13 for the step that lifted the limits.
+Rasmus's, taken on 2026-11-13 for the step that lifted the limits; 22
+to 30 are step 3's, in section 13, proposed and not yet his.
 
 1. **`sv`'s store ends at objects; names live above it in tables.**
    The merge between machines exists only in the tree store in cells
@@ -741,3 +750,372 @@ trees of pages.
    not store.
 4. **Pools of record pages** (section 7, decision 19), for more
    objects than memory should hold records of.
+
+## 13) Step 3: an owner, a birth and a deletion
+
+Status: the step's note, written before any code. Nothing here is
+built. Decisions 22 to 30, at the section's end, are proposed and wait
+for Rasmus's word; the rest follows from them.
+
+What is wrong today, each with where it is said:
+
+- Any cell that learns or derives an object's id opens it with WRITE
+  (`SYS_OP_SPACE_OPEN`; docs/lang.md 3, "What an object is trusted
+  with").
+- The object a start makes for a root exists before the commit that
+  names it. A start that ends between the two leaves an object nothing
+  names, and so does every development start that drops a root and
+  commits nothing (`lang/croot.c`, `g_obj_make`).
+- A rewrite of a root's object leaves the old one (docs/store.md, "A
+  persistent root's object").
+- `fork=` leaves two forks a boot, and the sixteenth boot ends `sv`
+  (sv/space.c, `boot_space`).
+- A record is never given back, and the core holds 16,382 (section 12).
+- `obj T` needs a field's object deleted with the commit that
+  overwrites the field (docs/lang.md 3; docs/lang_plan.md, A8f).
+
+**The rule.**
+
+1. An object a cell makes has an owner, another object, named at its
+   create.
+2. It exists from the first commit that names it to the commit that
+   deletes it.
+3. Deleting an object deletes what it owns.
+4. A capability keeps an object whole: one that is new or being deleted
+   is let go of when no capability names it any more.
+
+```mermaid
+stateDiagram-v2
+  [*] --> new: SPACE_CREATE under an owner
+  new --> live: a commit names it
+  new --> deleting: no capability names it, the store is opened, or its owner is let go of
+  live --> deleting: a commit deletes it, or its owner is let go of
+  deleting --> [*]: no capability names it#59; what it owns shed, its tree let go of, its record free
+```
+
+### The names above it
+
+The names are the language's, built beside this step: a namespace is a
+key-value table in one object with one writer (docs/lang.md 3;
+rsms/garden#207), and a cell spawned by a name has a table of its own
+(rsms/garden#209). `sv` parses none of it (decision 1). To `sv` a table
+is an object that owns others, and an arrow below is "owns":
+
+```mermaid
+flowchart TB
+  P["a started program, by its label"] -. "sv derives the id" .-> H["its heap#59; no owner"]
+  P -. "sv derives the id" .-> S["its default store, the table#59; no owner"]
+  S --> R["a root's object (A8b)"]
+  S --> T["the table of a cell it spawned by a name (A8g)"]
+  T --> R2["that cell's roots' objects"]
+  T --> T2["the tables of the cells that one spawned by a name"]
+  R --> O["a field's object (obj T): under the root's object or under the table, A8f's to say"]
+```
+
+### `cell/sys.h`
+
+High blast radius: the ABI, and what a cell may open.
+
+| | today | with step 3 |
+|---|---|---|
+| `SYS_OP_SPACE_CREATE` | a = blocks, b = flags, c = IPA of the id `sv` fills | d = a handle of the owner, a space, with WRITE. The object is new. `SYS_E_INVALID` for no handle or one that is no space's, `SYS_E_RIGHTS` without WRITE |
+| `SYS_OP_SPACE_OPEN` | a, b = the id; READ and WRITE, to any cell | a = a handle of the owner, b, c = the id. The new handle has the owner handle's rights. `SYS_E_INVALID` when no object has the id and when its owner is another, one answer for both, so that an id tells nothing. a = 0 is the replicator's alone, by today's rules (docs/kvr.md 2) |
+| `SYS_OP_COMMIT` | a = IPA of the handles, b = their count, 1 to 64 | b = 0 to 64; c = IPA of the handles to delete, d = their count, 0 to `SYS_TX_DELETES_MAX`, 16; b + d at least 1 |
+| `struct sys_inspect_space` | `reserved[2]` | `owner[2]`, the owner's id or zero; `flags` gains `SYS_SPACE_NEW` 0x2 and `SYS_SPACE_DELETING` 0x4, which a create refuses |
+
+A commit's deletes:
+
+- Each is a handle with WRITE (`SYS_E_RIGHTS`) of an object that has an
+  owner (`SYS_E_INVALID`: what `sv` made, a heap, a default store, a
+  table, is `sv`'s to delete), not among the commit's other handles and
+  not twice (`SYS_E_INVALID`). Both lists are checked before anything
+  is written, as today.
+- Under one hold of `sv`'s lock: the blocks are written as today, each
+  new object among the handles is born, each object of the second list
+  is marked and its handle dropped as `CAP_DROP` drops one. A flush
+  begins under that lock, so no flush has one of these without the
+  others.
+- A commit that only deletes, or only gives birth, is followed by a
+  flush and its `SYS_EVENT_COMMITTED`, as one that wrote a block is.
+- `SYS_E_FULL` for the transaction is as today, and nothing is deleted
+  then. The deletes need room only above the floor (decision 27). On a
+  device of 2 GiB or more it is always there: a flush being written
+  and the one after it owe at most 6,272 pages between them, twice the
+  largest flush, and the reserve is 8,192 pages or more. On a smaller
+  device, when the room is not there `sv` waits for one flush's end
+  before the commit begins, as a commit with `SYNC` waits after it,
+  and answers `SYS_E_FULL` when it is still not there.
+- Deleting makes no room for the same commit's blocks. A store full to
+  its reserve is emptied by a commit that only deletes.
+
+Two cells write one object only when both hold its owner with WRITE,
+which cells of one image do through the image's heap. A second image
+is given a handle: a clone, which reads (docs/mailbox.md 5).
+
+### On the drive
+
+The record's fields that were zero, and one more than section 4 lists:
+
+| field | contents |
+|---|---|
+| flags | bit 2: being deleted; bit 3: new |
+| owner | the owner's record, 0 for none and for a record being deleted |
+| first | the first record it owns, 0 for none |
+| next, previous | its neighbours among its owner's; in a free record, `next` is the next free one |
+| progress | of a record being deleted: the blocks let go of so far |
+| dying, at offset 152 | the next record of the dying list, 0 at its end |
+
+- **The dying list** is the records that are new or being deleted, each
+  on it once, through `dying`. The superblock's `deleting` is its
+  first. A record born since may still be on it; the walk takes it off
+  in passing, so a birth changes one record.
+- A new record is in the index and among its owner's, as a live one is.
+- A record being deleted is in neither: its id finds nothing, so the id
+  can be made again at once. What it owns stays linked under it until
+  shed.
+- A free record has flags 0 and every field zero but `next`. Record 0's
+  `free` is the first, and a create takes a free record before a fresh
+  one. The index gives a slot back and merges no bucket.
+- An open checks, beside what it checks today: the dying list is a
+  chain that ends and holds every new and every deleting record; every
+  owner is a record in use that lists what names it, both ways; no
+  chain of owners comes back to itself; the free list holds every
+  record below `count` that is not in use.
+
+### The core
+
+```
+ostore_create(s, id, pages, flags, owner)   owner 0 for none, and flags may say new
+ostore_born(s, rec)                         new no longer
+ostore_delete(s, rec)                       being deleted: off the index and its owner's list, on the dying list
+ostore_step(s)                              one bounded piece of the walk, and whether more is left
+ostore_host_held(dev, rec)                  the embedder's: a capability names it
+```
+
+What each may add to what the next flush is owed (section 5):
+
+| | pages of object 0 it may change | of object 1 | owed, at most |
+|---|---|---|---|
+| a create under an owner | record 0's, the record's, the owner's, the owner's former first's | the bucket, two of a split | 36, where it is 28 without an owner |
+| a birth | the record's | | in its transaction's count; 8 alone |
+| a delete | the record's, the owner's, its two neighbours' | its bucket | 28 |
+| a step that sheds an owned record | that record's, the owner's, the next owned one's | its bucket | 24 |
+| a step that lets go of nodes | the record's | | 8 |
+| a step that frees the record | the record's, record 0's, the one before it in its family's ring, the one before it on the list | | 20 |
+
+- **The floor.** A cell's other operations leave the reserve and what
+  is owed free (decision 18). A delete and a step leave a floor and
+  what is owed: 513 pages, an extent and a page, which is what puts a
+  flush's second copies in another extent than its first. Between the
+  reserve and the floor the smallest device has 511 pages.
+- **Relatives.** A record being deleted stays in its family's ring
+  until it is free. Asked by a relative's commit whether it still has a
+  place at a position (section 6), it has nothing that lies wholly
+  below its `progress`, and everything else as before.
+- **`ostore_verify`** holds the bitmap to what is reached, a record
+  being deleted reaching only what lies at or after its `progress`.
+
+### The walk
+
+`ostore_step` looks at up to 16 records of the dying list from where it
+last stopped, a place it keeps in memory, and does one thing to the
+first that no capability names:
+
+1. A record born since: off the list.
+2. A new record: marked as a delete marks it.
+3. A record being deleted that owns something: the first it owns is
+   shed, marked and put on the list, whether a capability names that
+   one or not.
+4. One whose tree is not yet let go of: from `progress` on, in block
+   order, each block's pages and node, then each node above once its
+   last block is past, each let go of unless a relative has it at that
+   position. A child that is zeros, or that a relative has whole, is
+   passed in one move whatever it covers. Up to 8 node reads, the
+   object's and its relatives' together.
+5. One with nothing left: out of its family's ring, off the list, free.
+
+- A step is admitted against the floor as a delete is. One that is not
+  waits for a flush's end.
+- What a step lets go of is free at the end of the next flush to begin,
+  and that flush makes `progress` durable with it. After a crash the
+  walk goes on from the `progress` the drive has, and the bitmap the
+  drive has holds what lies at or after it.
+- `sv` runs a step when the last capability of a record on the list
+  goes, and up to 64 after each flush's end, each under a hold of its
+  lock of its own. A step that changed a record asks for a flush as a
+  commit does, so a long walk goes on flush by flush with no cell
+  running.
+- 16, 8 and 64 are numbers to start from. A read is 70 to 90 µs
+  (docs/measurements/store-v3.md and
+  store-plan-reads-and-flush.md), so 8 are about 0.6 ms of one hold by
+  those numbers; a step is not measured, and 3c measures it and sets
+  them.
+
+```mermaid
+sequenceDiagram
+  participant C as cell
+  participant S as sv, under its lock
+  participant W as the flush's thread, no lock
+  C->>S: SPACE_CREATE under the table
+  S->>S: a record: new, in the index, among the table's, on the dying list
+  C->>S: COMMIT of the table and the new object, deleting the old one
+  S->>S: room for the delete above the floor, or one flush waited for
+  S->>S: the transaction's blocks, as today
+  S->>S: the new object born#59; the old one off the index and the table's list, on the dying list, its handle dropped
+  S-->>C: the generation
+  W->>W: a flush: the records and the bitmap, then the superblock, whose list begins with the old object
+  S-->>C: SYS_EVENT_COMMITTED
+  S->>S: steps: what it owns shed, its nodes let go of from progress on, its record free
+  W->>W: the next flush: the places let go of are free at its end
+```
+
+### What `sv` does
+
+- **What `sv` makes has the owner `sv` gives it.** A started program's
+  heap and default store, and the boot space: none, as today. A named
+  spawn's table: its spawner's store, the default store of a started
+  spawner or the table of a named one, set by whichever of
+  rsms/garden#209 and 3b lands second. None of these is ever new, and
+  no cell deletes one.
+- **Held** is `sv` having an object for the space: a capability in a
+  cell's table or in a message in transit (docs/mailbox.md 2).
+- **A watcher holds.** The replicator's watch of a store is a
+  capability. Its scan skips a space whose inspection says new or
+  being deleted and closes its watch of one. Nothing it watches can be
+  deleted until a table can (below).
+- **A person reads it**: `garden spaces` shows each object's owner and
+  whether it is new or being deleted, and `sv`'s store line at a run's
+  end counts the records on the dying list.
+
+### In three changes
+
+**3a, the core.** `lib/ostore.c`, `lib/ostore.h` and
+`lib/test/ostore_test.c`. `sv` gives no owner and no flag and answers
+"held" to every question, so nothing on a drive changes.
+
+- **Observable:** every `make` runs the model test, whose model gains
+  owners, births, deletes and a set of held records: random operations
+  with steps between them, the device cut after any write and writes
+  lost, as today. Directed: a clone deleted while its original commits
+  the same blocks, in both orders; an owner of 1,000 deleted; a held
+  record passed over and then let go of; a device filled to its
+  reserve and emptied by deletes, its free pages a fresh store's
+  again; deletes at the floor; an open with the list in every state.
+- **Measured:** `sv`'s static data and its "cells" line before and
+  after: the step adds no table sized for a limit (section 12).
+
+**3b, an owner and a birth.** High blast radius. `sv/space.c`,
+`sv/store.c`, `cell/sys.h`, the runtime's `cell_space_create` and
+`cell_space_open`, `lang/croot.c`, `apps/replicator.c`, `garden
+spaces`, and every test that makes or opens a space. docs/store.md
+gains the record's fields and the list.
+
+- **Builds:** the create's owner and the open's; a new object born at
+  its first commit; the step's driver. A root's object is made under
+  the cell's table and opened through it. `tests/race`'s writer becomes
+  a cell it spawns, which holds the image's heap as the race does and
+  opens the space through it; `tests/revision` sends `tests/revreader`
+  a clone.
+- **Observable:** `tests/owner`, new, in C: an object made under its
+  store, opened through it and not through its heap; one made and
+  dropped, gone from the next inspection; one committed, there at the
+  next boot; a second image that knows the id and holds no owner,
+  refused. Three development starts of `tests.chain` leave the store's
+  count of objects where it was. Every recipe of AGENTS.md 4 that
+  keeps data, on a fresh store image.
+- **Measured:** `tests/objbench`, whose creates link under an owner: a
+  commit's bytes and time, and the open; `tests/hello` before and
+  after; a start of `tests.chain` that makes its object.
+
+**3c, the delete.** High blast radius: `cell/sys.h`.
+
+- **Builds:** the commit's second list and `sv`'s wait for room; the
+  runtime's commit with deletes; the old object of a rewritten root,
+  and of a root a development start dropped, deleted by the commit
+  that names the new one; `fork=` (decision 28).
+- **Observable:** `tests/owner` deletes: an object gone at the next
+  boot and its pages free two flushes later, by `sv`'s store line; an
+  owner deleted with what it owns; one deleted while a second handle
+  maps it, read until that handle is dropped. `tests.chain` and then
+  `tests.chainwide` leave one object, not two. Twenty boots with
+  `fork=` on one store image. The check of step 2's review, `vzrun`
+  killed and the image verified on the Mac, with a walk in flight.
+- **Measured**, in an entry of its own: a delete to its free pages
+  back, of an object of one page, of 1 GiB written whole and of 1 GiB
+  written as pages; a step's time under `sv`'s lock; `tests/stall`'s
+  round trips beside a walk; an open with 1,000 records on the list.
+- **Deletes:** the sentences that say nothing deletes, in
+  docs/lang.md 3, docs/store.md and AGENTS.md 4, and `sv`'s message at
+  the sixteenth fork.
+
+### What waits, each for its caller
+
+- **A move to another owner**: decision 29.
+- **Deleting a named spawn's table.** Its spawner holds no handle of
+  it and its id is `sv`'s to derive, so it is an op that names the
+  word, with the program that first lets go of a name
+  (rsms/garden#209, "Left for later").
+- **Deleting a started program's heap and store**: a person's act,
+  through init, with the tool that first offers it.
+- **One capability with WRITE an object.** An open gives WRITE to
+  whoever holds the owner with WRITE, each time it is asked, and `sv`
+  gives one heap to every cell of an image. A namespace's one writer
+  is the language's rule (docs/lang.md 3), not this step's.
+- **An object made smaller**, and the index's buckets merged.
+
+### Decisions
+
+They go on from section 10's. What else was considered is in
+parentheses, the least code said where it is not the choice.
+
+22. **An object a cell makes has an owner, named at its create by a
+    handle with WRITE; only `sv` makes one without.** (An owner left
+    out: once its handle is dropped, nobody but the replicator could
+    open such an object again.)
+23. **An object is opened through a handle of its owner and gets that
+    handle's rights.** The id still names it; the owner's handle is
+    the authority. (By id alone, as today, the least code: any cell
+    that learns or derives an id writes the object. Capabilities kept
+    by name in a table of `sv`'s: decision 1 taken the other way.)
+24. **An object exists from the first commit that names it.** Before
+    that it is new, and the drop of its last capability, or the
+    store's next open, ends it. (From its create, as today, the least
+    code, with no flag and no birth: a start that ends before its
+    first commit, and every development start that drops a root, then
+    leaves a record that only its table's deletion gives back, one of
+    the 16,382 each.)
+25. **A delete is a part of a commit.** (An op of its own that acts at
+    once, the least ABI: a rewrite then deletes after its commit, and
+    a crash between the two leaves the old object owned and unnamed;
+    in the other order an entry names an object that is gone.)
+26. **A delete goes down through what is owned, by the dying list and
+    no recursion, and leaves whole whatever a capability still names
+    until the capability goes**, as a file unlinked while it is open.
+    (Refusing a delete while anything under it is held: a walk up the
+    owners from each of up to 1,024 held objects at every delete, and
+    a limit on the depth to bound it. Taking the capabilities away:
+    `sv` removing one cell's windows in another cell's op.)
+27. **A delete and a step take from the reserve, down to a floor of
+    513 pages, and a commit deletes at most 16**: 28 pages each at
+    the most, 448 of the 511 the smallest device has there. This is
+    what decision 18 left to step 3. (The whole reserve: a flush loses
+    the free page outside one extent that its second copies need. A
+    delete refused as full: decision 7.)
+28. **A fork that `fork=` makes is deleted as it is made**, and lives
+    while its cell holds it: it is the run's, gone at the cell's end
+    or at the next open, and the sixteenth boot with `fork=` no longer
+    ends `sv`. (Deleted by `sv` at the run's end: a run that is killed
+    leaves its forks.)
+29. **A move to another owner is not built until `obj T` needs one.**
+    Section 9 had it in this step. A8f's note says whether a field's
+    object is owned by the cell's table, and then nothing moves
+    between owners inside a cell, or by the object that holds the
+    field. (Now: six records relinked, and a refusal of a move under
+    what the object itself owns, which walks a chain of owners, for
+    no caller.)
+30. **The version stays 3.** A store from before has no owner anywhere
+    and reads as it is. A root's object made before has none either,
+    and is not opened through its table: its program's start ends,
+    `its object is not on this machine`, or makes a new one under a
+    development start. So a store image from before is deleted,
+    nothing being released. (Objects adopted at a start: a converter.)
