@@ -433,19 +433,12 @@ anywhere: no packages, no init system, no shell inside the image.
   `~/.garden`, or the directory `GARDEN_PROFILE` names, which is how to
   try it beside a person's own, `GARDEN_PROFILE=/tmp/g
   _build/release/Garden.app/Contents/MacOS/garden boot`. The first start
-  unpacks the disk there. A disk of another version than the app's,
-  `<host/macos/disk.version>.<the store's format>.<the boot slot's>`,
-  is not booted: a dialog offers to quit or to set it aside and unpack
-  the app's. Raise `host/macos/disk.version` when a disk an earlier
-  app made no longer works with this one for a reason the other two
-  numbers do not say: through the files by which what the app brings
-  speaks to what the disk's root holds (`cell/`, `lib/`, `sv/`, the
-  kernel's build and configuration and the language; docs/vzrun.md 9
-  says why each). `package.sh` refuses to package while
-  they differ from `host/macos/disk.interfaces`, their hashes when the
-  number was last weighed, and names them: raise the number or judge
-  the change one an earlier disk works with, then `cp
-  _build/disk.interfaces host/macos/disk.interfaces`. The `garden` in
+  unpacks the disk there. A disk of another version than the app's is
+  not booted: a dialog offers to quit or to set it aside and unpack
+  the app's. The version is the hash of the root the app's disk holds,
+  which `package.sh` writes into the bundle, so it is another whenever
+  `sv`, init or a role's binary is, and nothing in the repository is
+  raised or kept for it (docs/vzrun.md 9). The `garden` in
   that bundle works on the profile, with one instance, and refuses what needs a repository; its
   `garden mcp` builds a program of the instance's source graph,
   `garden_build apps.<name>.main`, from `main`'s head written into

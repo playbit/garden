@@ -25,14 +25,16 @@
 // the person at a dialog has not come to its arguments, where pid= is
 // written.
 //
-// A disk is the app's to boot when its version is the bundle's: the store's
-// format, the boot slot's, what sv, the kernel and vzrun say to each other,
-// the cell ABI a program the app's SDK builds speaks, what garden says to
-// the root's gateway and source cell and the language its lang and the
-// root's source cell read may each change from one app to the next, and a
-// disk an earlier app made holds an sv and cells of that app. A disk of another version is not
-// touched without the person's word: a dialog offers to quit, or to set it
-// aside under another name and unpack the bundle's.
+// A disk is the app's to boot when its version is the bundle's. The
+// version is the hash of the root the bundle's disk holds (package.sh):
+// its sv, its init and the binaries of its roles. A disk an earlier app
+// unpacked holds that app's, and nothing brings a disk's root to a newer
+// one yet, so what an app brings, its kernel, its loader, vzrun, garden,
+// lang and the SDK, is only known to go with the root it was made beside,
+// and a person has the app's system only on the app's disk. A disk of
+// another version is not touched without the person's word: a dialog
+// offers to quit, or to set it aside under another name and unpack the
+// bundle's.
 import AppKit
 import Foundation
 
@@ -165,6 +167,12 @@ func diskVersion(_ path: String) -> String? {
     return text.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
+// A version as a person is told it: a root's hash by its first twelve
+// digits, which is the whole of a version from before it was a hash.
+func shortVersion(_ version: String?) -> String {
+    version.map { String($0.prefix(12)) } ?? "unknown"
+}
+
 // The profile's directory: GARDEN_PROFILE's, made whole from where this
 // process was started, or ~/.garden. host/macos/cli/port.swift has the same.
 func profileDirectory() -> String {
@@ -210,7 +218,7 @@ func replaceDisk(home: String, have: String?, want: String) {
     alert.alertStyle = .warning
     alert.messageText = "This disk is from another version of Garden"
     alert.informativeText =
-        "\(home)/disk.img is of version \(have ?? "unknown"), and this Garden runs version \(want). "
+        "\(home)/disk.img is of version \(shortVersion(have)), and this Garden runs version \(shortVersion(want)). "
         + "Quit to leave it as it is, or back it up under another name beside it and start with a new disk."
     alert.addButton(withTitle: "Quit")
     alert.addButton(withTitle: "Backup & Replace")

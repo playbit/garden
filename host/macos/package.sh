@@ -37,31 +37,6 @@ done
 [ -f $bundle/Contents/Resources/Assets.car ] \
   || _err "$bundle has no icon: make builds it with actool, which is Xcode's"
 
-# The disk's version: what the app compares with the version of the disk a
-# person has (standalone.swift). The store's format and the boot slot's are
-# read from their headers; host/macos/disk.version is the part a hand
-# raises, when a disk an earlier app made no longer works with this one
-# for another reason. The files through which what the app brings speaks
-# to what the disk's root holds are cell/, lib/, sv/, the kernel's and
-# the language's (docs/vzrun.md 9 says why each). host/macos/disk.interfaces
-# is their hashes as of the last time a person weighed the number against
-# them, and nothing is packaged while they differ: a change there is a
-# reason to raise the number or one an earlier disk works with, which
-# only a person can say. Before any work.
-# In the C locale's order, the one the file is in, whatever the caller's.
-interfaces=$(ls cell/*.h cell/*.c cell/*.S cell/cell.ld lib/*.c lib/*.h sv/*.c sv/*.h sv/*.S \
-  linux/build.sh linux/garden.config lang/*.c lang/*.h src/prelude.g | LC_ALL=C sort)
-shasum -a 256 $interfaces > _build/disk.interfaces
-if ! cmp -s _build/disk.interfaces host/macos/disk.interfaces; then
-  changed=$(diff host/macos/disk.interfaces _build/disk.interfaces | sed -n 's/^[<>] [0-9a-f]*  //p' | sort -u | tr '\n' ' ' | sed 's/ $//')
-  _err "changed since host/macos/disk.version was last weighed against them: ${changed}. Raise the number when a disk an earlier app made no longer works with this one through them, then, either way, cp _build/disk.interfaces host/macos/disk.interfaces, commit, and package again (docs/vzrun.md 9)"
-fi
-store=$(sed -n 's/^#define OSTORE_VERSION  *\([0-9][0-9]*\).*/\1/p' lib/ostore.h)
-slot=$(sed -n 's/^#define SYS_BOOT_SLOT_VERSION  *\([0-9][0-9]*\).*/\1/p' cell/sys.h)
-[ -n "$store" ] || _err "lib/ostore.h names no OSTORE_VERSION"
-[ -n "$slot" ] || _err "cell/sys.h names no SYS_BOOT_SLOT_VERSION"
-version="$(cat host/macos/disk.version).$store.$slot"
-
 part=$out/part
 app=$out/Garden.app
 res=$part/Garden.app/Contents/Resources
@@ -70,7 +45,6 @@ trap 'rm -rf "$part"' EXIT
 ditto $bundle "$part/Garden.app"
 cp _build/linux/Image "$res/Image"
 cp _build/loader.cpio "$res/initramfs.cpio"
-echo "$version" > "$res/disk.version"
 
 # The disk. src/ is imported from a copy, since an import writes the
 # commit it made into the directory, .base, which is the repository's own
@@ -87,6 +61,14 @@ staged=$($garden stage -n package sv=_build/sv init=_build/apps/init.bin \
   source=_build/apps/source.bin gpu=_build/apps/gpu.bin home=_build/apps/home.g.bin)
 root=$(printf '%s\n' "$staged" | sed -n 's/^garden: staged the root \([0-9a-f]*\) .*/\1/p')
 [ -n "$root" ] || _err "garden stage named no root: $staged"
+# The disk's version is its root's hash: what the app compares with the
+# version of the disk a person has (standalone.swift). The root is the sv,
+# the init and the roles' binaries this build made, and its hash is another
+# when any of them is. No app replaces the root of a disk a person has, so
+# an app's own disk is the only way its system reaches them, and a disk
+# another root's app unpacked is the one to offer a new disk for. Nobody
+# raises a number, and nothing is weighed.
+echo "$root" > "$res/disk.version"
 $garden activate -n package "$root" >/dev/null
 # The root is good when its gateway answers. That its home drew is looked
 # at here: a home that ends badly ends the run (apps/init.c), and one that
@@ -143,4 +125,4 @@ codesign --force --sign - --entitlements host/macos/Garden.entitlements "$part/G
 codesign --verify --strict --deep "$part/Garden.app"
 mv "$part/Garden.app" "$app"
 rm -rf "$part"
-echo "$app: disk version $version, root $root"
+echo "$app: root $root, which is its disk's version"

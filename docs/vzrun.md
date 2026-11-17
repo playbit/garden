@@ -637,37 +637,32 @@ however early, leaves no app for `notarize.sh` to take.
   this start's from there: what is said before there is a disk, `tar`'s
   lines and that the start waits at its dialog among it, is what a
   `garden boot` that waits for the start reads.
-- **The disk's version** is `<n>.<store>.<slot>`: the store's format
-  version and the boot slot's, which `package.sh` reads from
-  `lib/ostore.h` and `cell/sys.h`, after the number in
-  `host/macos/disk.version`. That number is raised by hand when a disk
-  an earlier app made no longer works with this one for a reason the
-  other two do not say. What an app brings speaks to what a disk's root
-  holds, which no app replaces, the `sv` a disk boots being its root's:
-  the kernel, the loader and `vzrun` to that `sv` (`linux/build.sh` and
-  `linux/garden.config`; every file of `sv/`, since the loader is the
-  app's `sv`, which hands the boot to the root's, and the words of the
-  kernel's line and the ports are read across it; `cell/agent.h`,
-  `cell/gpu.h`); a program the app's SDK builds to that `sv` and to
-  the root's cells and stores, through the headers of `cell/` and the
-  runtime the SDK holds, `cell/` and `lib/`, which reads and writes
-  what earlier programs stored; the app's
-  `garden` to the root's gateway and source cell (`cell/agent.h`,
-  `cell/source.h`); and the app's `lang` to the tree the disk's graph
-  holds, whose commits the root's source cell checks with its own
-  (`lang/*.c`, `lang/*.h`, `src/prelude.g`). `package.sh` holds the one
-  who packages to it: `host/macos/disk.interfaces` is those files'
-  SHA-256 as of the last time a person weighed the number against them,
-  and an app is not packaged while they differ, the changed files named.
-  The person raises the number, or judges that a disk an earlier app
-  made works with the change, and writes the file anew, `cp
-  _build/disk.interfaces host/macos/disk.interfaces`. A profile's
-  `disk.version` is the version of the app that unpacked its disk. With
-  no disk, the bundle's is unpacked. With a disk of the bundle's
-  version, it is booted. With a disk of another version, or of none, a
-  dialog says both versions and
-  offers **Quit**, the default, which leaves the disk as it is, and
-  **Backup & Replace**, which renames the disk and its version to
+- **The disk's version** is the hash of the root the app's disk holds,
+  which `package.sh` writes beside the disk when it has staged that
+  root. A root is named by its `sv`, its init and the binaries of its
+  roles (docs/store.md, "The boot space"), so the version is another
+  exactly when the system an app brings is. What an app brings speaks
+  to what a disk's root holds: the kernel, the loader and `vzrun` to
+  the root's `sv`; a program the app's SDK builds to that `sv` and to
+  the root's cells and stores; the app's `garden` to the root's gateway
+  and source cell; the app's `lang` to the tree the disk's graph holds.
+  Nothing brings a disk's root to a newer one yet, so an app is known
+  to go only with the root it was made beside, and a person has an
+  app's system only on that app's disk: a disk that an app of another
+  root unpacked is offered a new one. Nobody raises a number for this
+  and no file in the repository records it. It asks more often than a
+  disk needs replacing: at every app whose root is another, also where
+  the earlier disk would have gone on working. And it does not see a
+  change to what an app brings that leaves the root as it was, the
+  kernel's configuration for one: such an app boots the disk an
+  earlier one unpacked. A profile's `disk.version` is the version of
+  the app that unpacked its disk, not the root the disk boots now,
+  which a person may have changed (`garden activate`). With no disk,
+  the bundle's is unpacked. With a disk of the bundle's version, it is
+  booted. With a disk of another version, or of none, a dialog says
+  both versions, a hash by its first twelve digits, and offers
+  **Quit**, the default, which leaves the disk as it is, and **Backup
+  & Replace**, which renames the disk and its version to
   `disk-backup-<date>-<time>.img` and `.version` beside them and
   unpacks the bundle's. Nothing converts a disk: those who have the app
   now are asked to replace theirs when the version changes.
