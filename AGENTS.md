@@ -1111,12 +1111,18 @@ anywhere: no packages, no init system, no shell inside the image.
   from `lib/ostore.c` and `lib/test/ostore_test.c` the same way, beside
   the rest, the model test of the object store of format version 3:
   eight seeds of 250 operations against a model of each object's pages,
-  the device opened again at cuts after a single write, with the writes
+  its owner and whether it is new, being deleted or held, steps of the
+  walk that lets go of what is deleted among them, the device opened
+  again at cuts after a single write, with the writes
   since the last sync lost at random, and with a superblock, a node, a
   free-space page, a page of the records or a data page broken, and a
   node in both its copies, whose blocks then fail by name; then the
-  index grown and objects with dense nodes, each cut and broken, and
-  the limits and refusals; a core that fails it builds no `sv`. And
+  index grown and objects with dense nodes, each cut and broken, the
+  limits and refusals, and deleting's own cases: a clone deleted while
+  its original commits, an owner of a thousand, a device filled and
+  emptied, the walk a step and a flush at a time, a step's bounds, and
+  records forged; at every flush, every page of the records that
+  changed marked for it; a core that fails it builds no `sv`. And
   `_build/schematest` from `lib/schema.c` and `lib/test/schema_test.c`,
   the same way: every truncation of valid schemas, many mutations and
   random bytes into the parse, then values converted between two forms

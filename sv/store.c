@@ -163,6 +163,16 @@ _Noreturn void ostore_host_fail(void* dev, const char* what) {
     sv_die(what);
 }
 
+/* Whether sv holds an object: asked by ostore_step, which sv does not run
+ * yet, of a record that is new or being deleted, which sv makes none of
+ * yet: every object has no owner and is made to stay (docs/store_plan.md
+ * 13, "In three changes"). So always. */
+int ostore_host_held(void* dev, uint64_t rec) {
+    (void)dev;
+    (void)rec;
+    return 1;
+}
+
 /* ---- The flush -------------------------------------------------------- */
 
 uint64_t store_flush_begin(void) {
@@ -290,6 +300,38 @@ static _Noreturn void refuse(void) {
         "formatting");
 }
 
+/* What this sv runs of a store: spaces that are the records in order, none
+ * given back, none under an owner, nothing on the dying list. It makes
+ * none of those and runs no step (docs/store_plan.md 13, "3a, the core"),
+ * and would end at a free record and keep a new one for good, so a store
+ * that a later sv wrote with them, which the core opens, it refuses here,
+ * as the format's rules before 3a refused it, and docs/store.md stays true
+ * of it. 3b runs them, and removes this. */
+static void store_runnable(const struct ostore_stats* s) {
+    const char* what =
+        s->dying != 0 ? "objects new or being deleted"
+        : s->records - 2 != s->objects
+            ? "records given back"
+            : NULL;
+    for (uint64_t r = 2; what == NULL && r < s->records; r++) { /* Bound: the table's records */
+        if (ostore_record(&st, r)->owner != 0) {
+            what = "objects under an owner";
+        }
+    }
+    if (what == NULL) {
+        return;
+    }
+    print_str(SV_STDERR, "sv: store: ");
+    print_str(SV_STDERR, device);
+    print_str(SV_STDERR, " holds ");
+    print_str(SV_STDERR, what);
+    print_str(
+        SV_STDERR,
+        ", which a later sv wrote and this one does not run (docs/store_plan.md 13): boot that "
+        "sv, or delete the image, which wipes the store\n");
+    sv_exit(SV_EXIT_SV_ERROR);
+}
+
 void store_open(const char* path, uint64_t hwcap) {
     if (!sha256_supported(hwcap)) {
         sv_die("store: this CPU has no SHA-256 instructions (HWCAP_SHA2)");
@@ -359,6 +401,7 @@ void store_open(const char* path, uint64_t hwcap) {
     print_str(SV_STDERR, " pages free, opened in ");
     print_u64(SV_STDERR, (sv_now_ns() - start_ns) / 1000u);
     print_str(SV_STDERR, " us\n");
+    store_runnable(&s);
 }
 
 void store_identity(uint64_t id[2]) {
@@ -399,7 +442,7 @@ int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags
         sv_die("store: space_create arguments not checked by the caller");
     }
     int64_t rec = ostore_create(
-        &st, id, blocks * STORE_PAGES, (flags & SYS_SPACE_SYNCED) != 0 ? OSTORE_REC_SYNCED : 0);
+        &st, id, blocks * STORE_PAGES, (flags & SYS_SPACE_SYNCED) != 0 ? OSTORE_REC_SYNCED : 0, 0);
     if (rec == OSTORE_E_FULL) {
         return SYS_E_FULL;
     }

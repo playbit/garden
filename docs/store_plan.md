@@ -9,7 +9,9 @@ Rasmus's and which are this plan's own, which a step that finds a
 reason changes here, in its pull request; section 11 says what step 2
 changed of the mechanism and why; section 12 is a debt the limits' step
 took on, and the way out of it; section 13 is step 3's note, its shapes
-and numbers settled before any code, with decisions 22 to 30.
+and numbers settled before any code, with decisions 22 to 30. Of step
+3's three changes the first, 3a, is built: the core deletes, and `sv`
+does not ask it to yet.
 
 This file is a plan, in the tree while version 3 is being built: each
 step lifts what it ships into the permanent documents, and the last
@@ -480,7 +482,7 @@ Nothing is released, so a step may change the format again.
 | 1 | the core and its model test on the Mac, run by every `make`; `sv` unchanged | done (rsms/garden#139) |
 | 2 | `sv` on version 3 at what version 2 does; version 2 and its tests removed; docs/store.md version 3's contract | done (docs/measurements/store-v3.md) |
 | | the limits step 2 kept, lifted: objects 0 and 1 trees, 16,382 objects for 1,022, a device of 64 GiB for 16 | done (docs/measurements/store-limits.md) |
-| 3a | the core: an owner, a birth, a delete and its walk, with the model test; `sv` unchanged | not started (section 13) |
+| 3a | the core: an owner, a birth, a delete and its walk, with the model test; `sv` unchanged | done (section 13) |
 | 3b | `sv` and `cell/sys.h`: an object made under an owner, opened through it and born at a commit | not started |
 | 3c | `cell/sys.h`: a commit deletes; the rewrite of a root's object and `fork=` delete what they leave | not started |
 | | a move to another owner, with `obj T` (docs/lang_plan.md, A8f) | waits for its caller |
@@ -752,9 +754,11 @@ trees of pages.
 
 ## 13) Step 3: an owner, a birth and a deletion
 
-Status: the step's note, written before any code. Nothing here is
-built. Decisions 22 to 30, at the section's end, are Rasmus's, taken on
-2026-11-16 as the note proposed them; the rest follows from them.
+Status: the step's note, written before any code, and brought in line
+with the core where building 3a found a reason, each said where it is.
+3a is built; 3b and 3c are not. Decisions 22 to 30, at the section's
+end, are Rasmus's, taken on 2026-11-16 as the note proposed them; the
+rest follows from them.
 
 What is wrong today, each with where it is said:
 
@@ -857,7 +861,7 @@ The record's fields that were zero, and one more than section 4 lists:
 
 | field | contents |
 |---|---|
-| flags | bit 2: being deleted; bit 3: new |
+| flags | bit 2: being deleted; bit 3: new; bit 4: on the dying list |
 | owner | the owner's record, 0 for none and for a record being deleted |
 | first | the first record it owns, 0 for none |
 | next, previous | its neighbours among its owner's; in a free record, `next` is the next free one |
@@ -866,8 +870,11 @@ The record's fields that were zero, and one more than section 4 lists:
 
 - **The dying list** is the records that are new or being deleted, each
   on it once, through `dying`. The superblock's `deleting` is its
-  first. A record born since may still be on it; the walk takes it off
-  in passing, so a birth changes one record.
+  first. A record born since is on it still; the walk takes it off in
+  passing, so a birth changes one record. Bit 4 says a record is on the
+  list, which a delete of one born and not yet passed has to know: the
+  note had no such bit, and the list's last record has no `dying` to
+  tell by.
 - A new record is in the index and among its owner's, as a live one is.
 - A record being deleted is in neither: its id finds nothing, so the id
   can be made again at once. What it owns stays linked under it until
@@ -875,11 +882,16 @@ The record's fields that were zero, and one more than section 4 lists:
 - A free record has flags 0 and every field zero but `next`. Record 0's
   `free` is the first, and a create takes a free record before a fresh
   one. The index gives a slot back and merges no bucket.
+- Record 0's `used` is the records in use, those being deleted among
+  them: the index's entries and they. So a delete changes no page for
+  the head, and the index still splits by `used`, a little early.
 - An open checks, beside what it checks today: the dying list is a
   chain that ends and holds every new and every deleting record; every
   owner is a record in use that lists what names it, both ways; no
   chain of owners comes back to itself; the free list holds every
-  record below `count` that is not in use.
+  record below `count` that is not in use; no two slots of the index
+  hold one id, which no create makes and of which a find would take
+  the first (3a; docs/store.md says it with 3b).
 
 ### The core
 
@@ -887,20 +899,35 @@ The record's fields that were zero, and one more than section 4 lists:
 ostore_create(s, id, pages, flags, owner)   owner 0 for none, and flags may say new
 ostore_born(s, rec)                         new no longer
 ostore_delete(s, rec)                       being deleted: off the index and its owner's list, on the dying list
-ostore_step(s)                              one bounded piece of the walk, and whether more is left
+ostore_step(s)                              one bounded piece of the walk: it did something, could do nothing, or has no room
 ostore_host_held(dev, rec)                  the embedder's: a capability names it
 ```
+
+`ostore_stats` counts the records on the dying list. A step says
+whether it did something, not whether more is left, which it cannot
+know without the whole list: the embedder steps until as many steps as
+look through the list did nothing. A step that came to a record and
+found no room above the floor says full, so that the embedder waits for
+a flush's end and takes that for nothing else.
 
 What each may add to what the next flush is owed (section 5):
 
 | | pages of object 0 it may change | of object 1 | owed, at most |
 |---|---|---|---|
 | a create under an owner | record 0's, the record's, the owner's, the owner's former first's | the bucket, two of a split | 36, where it is 28 without an owner |
-| a birth | the record's | | in its transaction's count; 8 alone |
-| a delete | the record's, the owner's, its two neighbours' | its bucket | 28 |
-| a step that sheds an owned record | that record's, the owner's, the next owned one's | its bucket | 24 |
+| a birth | the record's | | 8 |
+| a delete | the record's, record 1's, the owner's or that of the one before it among the owner's, that of the one after it | its bucket | 28 |
+| a step that marks a new record, or sheds an owned one | as a delete | its bucket | 28 |
+| a step that takes a born record off the list | the record's, the one before it on the list | | 12 |
 | a step that lets go of nodes | the record's | | 8 |
 | a step that frees the record | the record's, record 0's, the one before it in its family's ring, the one before it on the list | | 20 |
+
+A delete is 28 as the note counted it, by other pages: of the owner's
+and the one before it among the owner's it changes one, and it changes
+record 1's, which holds the index's top and so changes at the next
+flush whenever a bucket did. A birth is admitted against the floor as a
+delete is, on its own count: it comes after its transaction's end,
+under the same hold of the lock.
 
 - **The floor.** A cell's other operations leave the reserve and what
   is owed free (decision 18). A delete and a step leave a floor and
@@ -910,7 +937,13 @@ What each may add to what the next flush is owed (section 5):
 - **Relatives.** A record being deleted stays in its family's ring
   until it is free. Asked by a relative's commit whether it still has a
   place at a position (section 6), it has nothing that lies wholly
-  below its `progress`, and everything else as before.
+  below its `progress`, and everything else as before. Until it is
+  free it is one of the family's 16, held or not, so a clone at the
+  limit is refused until the walk has freed it, two steps at the least
+  after its delete (lib/ostore.h, `ostore_clone`). Whether the clone's
+  caller then waits for the walk, steps it or answers full is 3c's to
+  decide, with `fork=`, whose fork is deleted as it is made (decision
+  28).
 - **`ostore_verify`** holds the bitmap to what is reached, a record
   being deleted reaching only what lies at or after its `progress`.
 
@@ -918,9 +951,9 @@ What each may add to what the next flush is owed (section 5):
 
 `ostore_step` looks at up to 16 records of the dying list from where it
 last stopped, a place it keeps in memory, and does one thing to the
-first that no capability names:
+first that is born since, or that no capability names:
 
-1. A record born since: off the list.
+1. A record born since: off the list, held or not.
 2. A new record: marked as a delete marks it.
 3. A record being deleted that owns something: the first it owns is
    shed, marked and put on the list, whether a capability names that
@@ -929,9 +962,26 @@ first that no capability names:
    order, each block's pages and node, then each node above once its
    last block is past, each let go of unless a relative has it at that
    position. A child that is zeros, or that a relative has whole, is
-   passed in one move whatever it covers. Up to 8 node reads, the
-   object's and its relatives' together.
+   passed in one move whatever it covers, with the children of zeros
+   after it. Until 8 nodes were read, the object's and its relatives'
+   together, or 64 positions passed. A child of zeros is passed from
+   wherever the walk stands in it: no step of the core leaves a
+   `progress` inside one, but the open takes any `progress` within the
+   tree, which it cannot hold to more without reading the tree, so the
+   walk goes on from any it is given and never reads as a node what is
+   none (3a).
 5. One with nothing left: out of its family's ring, off the list, free.
+
+- A step moves one position at the least and finishes the one in
+  hand, so it reads 8 nodes and what one position takes: the object's
+  four on its path, and each relative's path once for each level the
+  position is asked at, since no relative's node is kept from one
+  question to the next. A debt: 3c measures it against a family of 16.
+- A node that cannot be read, both its copies, is reported as any read
+  reports it. Its own pages are let go of and the walk passes it: what
+  it named stays in use, lost with it.
+- An object the walk has let go of in part is read and written no
+  more: the core refuses its record.
 
 - A step is admitted against the floor as a delete is. One that is not
   waits for a flush's end.
@@ -988,20 +1038,40 @@ sequenceDiagram
 
 ### In three changes
 
-**3a, the core.** `lib/ostore.c`, `lib/ostore.h` and
-`lib/test/ostore_test.c`. `sv` gives no owner and no flag and answers
-"held" to every question, so nothing on a drive changes.
+**3a, the core.** Built. `lib/ostore.c`, `lib/ostore.h` and
+`lib/test/ostore_test.c`. `sv` gives no owner and no flag, runs no step
+and answers "held" to every question, so nothing on a drive changes,
+and docs/store.md is as it was until 3b. The core opens a store with an
+owner, a record that is new, being deleted or given back, which a later
+`sv` writes and this one would end at or keep for good, so `sv` refuses
+such a store at its open (sv/store.c, `store_runnable`), as the open
+before 3a refused it, and docs/store.md stays true of it.
 
-- **Observable:** every `make` runs the model test, whose model gains
+- **Observable:** every `make` runs the model test, whose model gained
   owners, births, deletes and a set of held records: random operations
   with steps between them, the device cut after any write and writes
-  lost, as today. Directed: a clone deleted while its original commits
-  the same blocks, in both orders; an owner of 1,000 deleted; a held
-  record passed over and then let go of; a device filled to its
-  reserve and emptied by deletes, its free pages a fresh store's
-  again; deletes at the floor; an open with the list in every state.
-- **Measured:** `sv`'s static data and its "cells" line before and
-  after: the step adds no table sized for a limit (section 12).
+  lost. An object the walk may have reached is held to nothing until
+  the walk has run out, and then to being gone. Directed: a clone
+  deleted while its original commits the same blocks, in four orders;
+  an owner of 1,000 deleted, the held among them passed over and then
+  let go of; a device filled to its reserve and emptied by deletes,
+  its free pages a fresh store's again but for the records' own; a
+  delete refused at the floor and not before; the walk a step and a
+  flush at a time, so that every state of the list is on the drive
+  once, and opened again part way; a node lost under the walk; a
+  `progress` inside zeros, which no step leaves, walked out; a step
+  held to its bounds, by its reads where a relative commits the block
+  that ends at the clone's `progress`, and by its moves; each record an
+  operation changes beside its own on a table page of its own; records
+  forged, one rule of the open's broken in each. Every flush holds
+  every page of the records and the index that no operation marked to
+  what the last flush that took it left, and the seeds' records lie one
+  a table page, so that a mark an operation leaves out shows.
+- **Measured:** `sv`'s static data is 48 bytes more, 132,762,824
+  against 132,762,776 at main's 7b363710: the store's 32 and two counts
+  of `ostore_stats`, which `sv` keeps for a transaction's line; its
+  "cells" line and `tests/hello` are as before: the step adds no table
+  sized for a limit (section 12).
 
 **3b, an owner and a birth.** High blast radius. `sv/space.c`,
 `sv/store.c`, `cell/sys.h`, the runtime's `cell_space_create` and
@@ -1010,7 +1080,13 @@ spaces`, and every test that makes or opens a space. docs/store.md
 gains the record's fields and the list.
 
 - **Builds:** the create's owner and the open's; a new object born at
-  its first commit; the step's driver. A root's object is made under
+  its first commit; the step's driver, which steps until as many steps
+  as look through the dying list did nothing. `sv` takes a space's
+  number for its record's and counts its spaces by the records in use
+  (sv/store.c, `store_space_count`), which holds only while no record
+  is free: the inspector and `sv`'s store line go by the table's count
+  and pass a record that is free, and `sv`'s open no longer refuses
+  what 3a's `sv` does not run (`store_runnable`). A root's object is made under
   the cell's table and opened through it. `tests/race`'s writer becomes
   a cell it spawns, which holds the binary's heap as the race does and
   opens the space through it; `tests/revision` sends `tests/revreader`

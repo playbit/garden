@@ -1,18 +1,23 @@
 /* lib/test/ostore_test.c: the object store's model test (lib/ostore.h),
  * built with the host clang under ASan and UBSan and run by the Makefile
  * on every build. A buffer of 256 MiB is the device; the model is each
- * object's size, flags, family and the seeds of the pages of a few of its
- * blocks, from which an object's hash follows. Random operations from a
- * seed go to both and must agree. Every write to the device between two
+ * object's size, flags, family, owner, whether it is new or being deleted
+ * and whether the embedder holds it, and the seeds of the pages of a few
+ * of its blocks, from which an object's hash follows. Random operations
+ * from a seed go to both and must agree, steps of the walk among them; an
+ * object the walk may have reached is held to nothing until the walk has
+ * run out, and then to being gone. Every write to the device between two
  * flushes is journaled with what the page held before, so that the device
  * as it was after any one write, the writes since the last sync before it
  * kept or lost at random, can be opened beside the store: it must open to
  * the state of the flush whose superblock it holds, and ostore_verify must
- * find nothing. A page of each kind broken in turn must be survived and
- * reported, and a broken data page fail its block alone; a node broken in
- * both its copies must fail the blocks under it by name. A node of object
- * 0 or 1 forged well formed in every way but one must be refused. The
- * refusals and the limits come last. */
+ * find nothing; and every flush finds marked each page of objects 0 and 1
+ * that changed since a flush took it. A page of each kind broken in turn
+ * must be survived and reported, and a broken data page fail its block
+ * alone; a node broken in both its copies must fail the blocks under it
+ * by name. A node of object 0 or 1 forged well formed in every way but one
+ * must be refused. The refusals and the limits come after, and deleting's
+ * own cases last. */
 #include "lib/ostore.h"
 
 #include <inttypes.h>
@@ -31,7 +36,7 @@
 #define BIG_PAGES     (1u << 23)        /* 32 GiB: a seed past what 16 GiB of tables held */
 #define SEEDS         8
 #define OPS           250 /* per seed */
-#define MODEL_OBJECTS 16
+#define MODEL_OBJECTS 24
 #define MODEL_BLOCKS  3 /* blocks of an object whose pages the model holds */
 #define JOURNAL_MAX   8192
 #define SYNCS_MAX     64
@@ -44,17 +49,27 @@ struct mblock {
     uint8_t  hash[BLOCK][HASH];
 };
 
+#define M_GONE 0 /* no object: the slot is free */
+#define M_LIVE 1
+#define M_NEW  2 /* made and not yet born */
+#define M_DEL  3 /* being deleted */
+
 struct mobj {
     uint64_t      id[2];
     uint64_t      size;
     uint64_t      flags;
-    uint32_t      family; /* the index of its family's first member */
+    uint64_t      rec;    /* its record */
+    uint32_t      state;  /* M_* */
+    uint32_t      held;   /* the embedder holds it: what ostore_host_held says */
+    int32_t       owner;  /* its owner's slot, -1 for none */
+    uint32_t      family; /* a number its relatives share */
     uint32_t      nb;
     struct mblock b[MODEL_BLOCKS];
 };
 
 struct model {
-    uint32_t    n; /* object k is record 2 + k: records are never freed yet */
+    uint32_t    n; /* the slots used so far: o[k] is an object unless it is gone */
+    uint32_t    families;
     uint64_t    gen;
     struct mobj o[MODEL_OBJECTS];
 };
@@ -121,6 +136,19 @@ static uint64_t    stat_cuts;
 static uint64_t    stat_drops;
 static uint64_t    stat_breaks;
 static uint64_t    stat_reopens;
+static uint64_t    stat_deletes;
+static uint64_t    stat_steps;
+static uint64_t    stat_freed;
+
+static int (*held_other)(uint64_t rec); /* a phase without the model says what is held */
+static int m_by_rec(const struct model* m, uint64_t rec);
+
+/* What a phase without the model holds, by record. */
+static uint8_t held_set[OSTORE_RECORDS_MAX];
+
+static int held_by_set(uint64_t rec) {
+    return held_set[rec];
+}
 
 static void check(int ok, const char* what) {
     if (!ok) {
@@ -205,6 +233,17 @@ void ostore_host_report(void* dev, uint32_t kind, uint64_t place, const char* wh
         report_place[reports_n] = place;
     }
     reports_n++;
+}
+
+int ostore_host_held(void* dev, uint64_t rec) {
+    const struct device* d = dev;
+    check(!d->view, "a view asked what is held: nothing steps it");
+    if (held_other != NULL) {
+        return held_other(rec);
+    }
+    int k = m_by_rec(&live, rec);
+    check(k >= 0, "the walk asks of a record the model has");
+    return (int)live.o[k].held;
 }
 
 _Noreturn void ostore_host_fail(void* dev, const char* what) {
@@ -330,10 +369,48 @@ static void model_top(const struct mobj* o, uint8_t out[HASH]) {
     memcpy(out, hs[0], HASH);
 }
 
-static uint32_t family_count(const struct model* m, uint32_t family) {
+static int m_by_rec(const struct model* m, uint64_t rec) {
+    for (uint32_t k = 0; k < m->n; k++) {
+        if (m->o[k].state != M_GONE && m->o[k].rec == rec) {
+            return (int)k;
+        }
+    }
+    return -1;
+}
+
+/* Whether the walk marks object k as being deleted, now or once it comes
+ * to it: it is being deleted, new and not held, or owned by one that the
+ * walk marks and that is not held, which then sheds what it owns. */
+static int doomed(const struct model* m, uint32_t k) {
+    const struct mobj* o = &m->o[k];
+    if (o->state == M_DEL || (o->state == M_NEW && !o->held)) {
+        return 1;
+    }
+    return o->owner >= 0 && !m->o[o->owner].held && doomed(m, (uint32_t)o->owner);
+}
+
+/* Whether the walk may have let go of object k, in part or all of it:
+ * nothing holds the walk off it. Its record is held to nothing. */
+static int maybe_gone(const struct model* m, uint32_t k) {
+    return !m->o[k].held && doomed(m, k);
+}
+
+/* Whether the walk may have marked object k and may not have: its record
+ * is in use and its pages whole, held as it is, and no more is known. */
+static int limbo(const struct model* m, uint32_t k) {
+    return doomed(m, k) && !(m->o[k].state == M_DEL && m->o[k].held);
+}
+
+/* Whether object k can be read and written by its record. */
+static int usable(const struct model* m, uint32_t k) {
+    return m->o[k].state != M_GONE && !maybe_gone(m, k);
+}
+
+/* The members of a family: those the walk cannot have freed, or all. */
+static uint32_t family_count(const struct model* m, uint32_t family, int all) {
     uint32_t n = 0;
     for (uint32_t k = 0; k < m->n; k++) {
-        n += m->o[k].family == family;
+        n += m->o[k].state != M_GONE && m->o[k].family == family && (all || !maybe_gone(m, k));
     }
     return n;
 }
@@ -370,34 +447,65 @@ static void compare_blocks(struct ostore* s, const struct mobj* o, uint64_t rec)
     check(at == OSTORE_E_NOTFOUND, "block_next lists nothing more");
 }
 
-/* The store against a model: every object by its id, its record, its hash
- * and its family; with read, every block the model holds read back. */
+/* The store against a model: every object the walk cannot have reached by
+ * its record, its hash and its family, and unless the walk may have marked
+ * it, by its id, its state and its owner; with read, every block the
+ * model holds read back. The records in use are the model's objects, less
+ * at the most those the walk may have freed. */
 static void compare(struct ostore* s, const struct model* m, int read) {
+    uint32_t sure = 0;
+    uint32_t all = 0;
     for (uint32_t k = 0; k < m->n; k++) {
-        const struct mobj*          o = &m->o[k];
-        uint64_t                    rec = 2 + k;
+        const struct mobj* o = &m->o[k];
+        if (o->state == M_GONE) {
+            continue;
+        }
+        all++;
+        if (maybe_gone(m, k)) {
+            continue;
+        }
+        sure++;
+        uint64_t                    rec = o->rec;
         const struct ostore_record* r = ostore_record(s, rec);
         uint8_t                     top[HASH];
-        check(ostore_find(s, o->id) == (int64_t)rec && r != NULL, "an object found by its id");
+        check(
+            r != NULL && r->id[0] == o->id[0] && r->id[1] == o->id[1],
+            "an object's record is in use");
         check(
             r->size == o->size && (r->flags & OSTORE_REC_SYNCED) == o->flags
                 && r->height == height_for(o->size),
             "an object's record is the model's");
         model_top(o, top);
         check(memcmp(top, r->top.hash, HASH) == 0, "an object's hash is the model's");
+        if (!limbo(m, k)) {
+            int del = o->state == M_DEL;
+            check(
+                ((r->flags & OSTORE_REC_DELETING) != 0) == del
+                    && ((r->flags & OSTORE_REC_NEW) != 0) == (o->state == M_NEW),
+                "an object is new or being deleted as the model says");
+            check(
+                ostore_find(s, o->id) == (del ? OSTORE_E_NOTFOUND : (int64_t)rec),
+                "an object found by its id until it is deleted");
+            check(
+                r->owner == (o->owner >= 0 ? m->o[o->owner].rec : 0),
+                "an object's owner is the model's");
+        }
         uint32_t ring = 1;
         for (uint64_t q = r->relative; q != 0 && q != rec && ring <= OSTORE_FAMILY_MAX; ring++) {
-            check(
-                q >= 2 && q < 2 + m->n && m->o[q - 2].family == o->family,
-                "a relative in its family");
+            int j = m_by_rec(m, q);
+            check(j >= 0 && m->o[j].family == o->family, "a relative in its family");
             q = ostore_record(s, q)->relative;
         }
-        check(ring == family_count(m, o->family), "a family's ring is the model's");
+        check(
+            ring >= family_count(m, o->family, 0) && ring <= family_count(m, o->family, 1),
+            "a family's ring is the model's");
         if (read) {
             compare_blocks(s, o, rec);
         }
     }
-    check(ostore_record(s, 2 + m->n) == NULL, "no object past the model's");
+    struct ostore_stats now;
+    ostore_stats(s, &now);
+    check(now.objects >= sure && now.objects <= all, "the records in use are the model's objects");
 }
 
 /* ---- Crashes ---------------------------------------------------------- */
@@ -472,8 +580,9 @@ static void window_pages(const struct model* m) {
         if (r->kind != OSTORE_AT_PAGE) {
             continue;
         }
-        check(r->record >= 2 && r->record < 2 + m->n, "a page reached from an object");
-        const struct mobj* o = &m->o[r->record - 2];
+        int j = m_by_rec(m, r->record);
+        check(j >= 0, "a page reached from an object");
+        const struct mobj* o = &m->o[j];
         uint32_t           k = 0;
         while (k < o->nb && o->b[k].block != r->pos / BLOCK) {
             k++;
@@ -574,37 +683,126 @@ static uint32_t slot_at(struct mobj* o, uint64_t block) {
     return o->nb++;
 }
 
-static int64_t m_create(uint64_t size, uint64_t flags) {
-    if (live.n == MODEL_OBJECTS) {
+/* Object k of the model gone: the walk freed its record, which it does
+ * after it marked what the object owned. */
+static void m_gone(uint32_t k) {
+    for (uint32_t c = 0; c < live.n; c++) {
+        if (live.o[c].state != M_GONE && live.o[c].owner == (int32_t)k) {
+            live.o[c].state = M_DEL;
+            live.o[c].owner = -1;
+        }
+    }
+    live.o[k].state = M_GONE;
+    stat_freed++;
+}
+
+/* A slot for one more object, or MODEL_OBJECTS. */
+static uint32_t m_slot(void) {
+    uint32_t k = 0;
+    while (k < live.n && live.o[k].state != M_GONE) {
+        k++;
+    }
+    return k;
+}
+
+/* A record a create or a clone returned: one the model has as an object's
+ * that the walk may have freed says that it did. */
+static void m_record(int64_t rec) {
+    check(rec >= 2, "a record made");
+    int j = m_by_rec(&live, (uint64_t)rec);
+    if (j >= 0) {
+        check(maybe_gone(&live, (uint32_t)j), "a record given out that an object has");
+        m_gone((uint32_t)j);
+    }
+}
+
+/* An object made under owner, a slot or -1 for none, new with fresh, and
+ * held by its maker: its record, or -1 when the model has no slot. */
+static int64_t m_make(uint64_t size, uint64_t flags, int32_t owner, int fresh) {
+    if (m_slot() == MODEL_OBJECTS) {
         return -1;
     }
-    struct mobj* o = &live.o[live.n];
+    uint64_t id[2] = { rnd() | 1, rnd() };
+    int64_t  rec = ostore_create(
+        &st, id, size, flags | (fresh ? OSTORE_REC_NEW : 0), owner >= 0 ? live.o[owner].rec : 0);
+    m_record(rec);
+    uint32_t     k = m_slot();
+    struct mobj* o = &live.o[k];
     memset(o, 0, sizeof *o);
-    o->id[0] = rnd() | 1;
-    o->id[1] = rnd();
+    o->id[0] = id[0];
+    o->id[1] = id[1];
     o->size = size;
     o->flags = flags;
-    o->family = live.n;
-    int64_t rec = ostore_create(&st, o->id, size, flags);
-    check(rec == 2 + (int64_t)live.n, "a create");
-    live.n++;
+    o->rec = (uint64_t)rec;
+    o->state = fresh ? M_NEW : M_LIVE;
+    o->held = 1;
+    o->owner = owner;
+    o->family = ++live.families;
+    live.n += k == live.n;
     return rec;
 }
 
+static int64_t m_create(uint64_t size, uint64_t flags) {
+    return m_make(size, flags, -1, 0);
+}
+
+/* A clone of object k, which has no owner, is not new and is held: its
+ * record, or -1 when its family is full. */
 static int64_t m_clone(uint32_t k) {
     struct mobj* o = &live.o[k];
     uint64_t     id[2] = { rnd() | 1, rnd() };
-    int64_t      c = ostore_clone(&st, 2 + k, id);
-    if (family_count(&live, o->family) == OSTORE_FAMILY_MAX) {
-        check(c == OSTORE_E_FULL, "a clone past the family's limit refused");
+    int64_t      c = ostore_clone(&st, o->rec, id);
+    if (c == OSTORE_E_FULL) {
+        check(
+            family_count(&live, o->family, 1) >= OSTORE_FAMILY_MAX,
+            "a clone refused short of the family's limit");
         return -1;
     }
-    check(c == 2 + (int64_t)live.n && live.n < MODEL_OBJECTS, "a clone");
-    struct mobj* n = &live.o[live.n++];
+    check(family_count(&live, o->family, 0) < OSTORE_FAMILY_MAX, "a clone past the family's limit");
+    m_record(c);
+    uint32_t to = m_slot();
+    check(to < MODEL_OBJECTS, "a slot for a clone");
+    struct mobj* n = &live.o[to];
     memcpy(n, o, sizeof *n);
     n->id[0] = id[0];
     n->id[1] = id[1];
+    n->rec = (uint64_t)c;
+    n->state = M_LIVE;
+    n->held = 1;
+    n->owner = -1;
+    live.n += to == live.n;
     return c;
+}
+
+/* A random object of the model of one kind, its slot, or -1 for none. */
+#define P_USABLE 0 /* read and written by its record */
+#define P_SURE   1 /* found by its id: not being deleted and not on the walk's way */
+#define P_HELD   2
+#define P_BORN   3 /* new, held and sure: to be born */
+#define P_DYING  4 /* being deleted and held */
+#define P_LOOSE  5 /* sure and not held: to be opened again */
+static int m_pick(uint32_t what) {
+    uint32_t c[MODEL_OBJECTS];
+    uint32_t n = 0;
+    for (uint32_t k = 0; k < live.n; k++) {
+        const struct mobj* o = &live.o[k];
+        if (o->state == M_GONE) {
+            continue;
+        }
+        int sure = !doomed(&live, k);
+        int ok =
+            what == P_USABLE ? usable(&live, k)
+            : what == P_SURE ? sure
+            : what == P_HELD ? (int)o->held
+            : what == P_BORN ? o->state == M_NEW && sure
+            : what == P_DYING
+                ? o->state == M_DEL && o->held
+                : sure && !o->held;
+        if (ok) {
+            c[n++] = k;
+        }
+    }
+    return n == 0 ? -1 : (int)c[below(n)];
 }
 
 /* The picks committed in one transaction: each block read first, against
@@ -614,7 +812,7 @@ static void m_commit(uint32_t np) {
         struct mobj*   o = &live.o[picks[p].obj];
         struct mblock* b = &o->b[picks[p].slot];
         check(
-            ostore_block_read(&st, 2 + picks[p].obj, b->block, readbuf, &nodes[p]) == 0,
+            ostore_block_read(&st, o->rec, b->block, readbuf, &nodes[p]) == 0,
             "a block read before its write");
         check(memcmp(nodes[p].hash, b->hash, sizeof b->hash) == 0, "a block as the model has it");
     }
@@ -646,8 +844,7 @@ static void m_commit(uint32_t np) {
             }
         }
         check(
-            ostore_tx_write(&st, 2 + picks[p].obj, b->block, srcbuf, say ? chg : NULL, &nodes[p])
-                == 0,
+            ostore_tx_write(&st, o->rec, b->block, srcbuf, say ? chg : NULL, &nodes[p]) == 0,
             "a write");
         block_set(b, picks[p].seed);
         check(memcmp(nodes[p].hash, b->hash, sizeof b->hash) == 0, "the node a write leaves");
@@ -730,32 +927,136 @@ static void op_create(void) {
         1, 3, 512, 700, 1536, 5000, 1ull << 18, (1ull << 18) + 1, 1ull << 27, OSTORE_SIZE_MAX
     };
     uint64_t size = below(2) ? 1 + below(2048) : sizes[below(sizeof sizes / sizeof sizes[0])];
-    if (live.n > 0 && below(10) == 0) {
+    int      sure = m_pick(P_SURE);
+    int      dying = m_pick(P_DYING);
+    if (sure >= 0 && below(10) == 0) {
         check(
-            ostore_create(&st, live.o[below(live.n)].id, 1, 0) == OSTORE_E_EXISTS,
+            ostore_create(&st, live.o[sure].id, 1, 0, 0) == OSTORE_E_EXISTS,
             "a create of an id in use refused");
         return;
     }
-    (void)m_create(size, below(2) ? OSTORE_REC_SYNCED : 0);
+    if (dying >= 0 && below(10) == 0) {
+        uint64_t id[2] = { rnd() | 1, rnd() };
+        check(
+            ostore_create(&st, id, 1, 0, live.o[dying].rec) == OSTORE_E_INVALID,
+            "a create under an owner being deleted refused");
+        return;
+    }
+    /* Half under an owner, a third new: held by its maker either way. */
+    (void)m_make(
+        size, below(2) ? OSTORE_REC_SYNCED : 0, below(2) ? m_pick(P_SURE) : -1, below(3) == 0);
 }
 
 static void op_clone(void) {
-    if (live.n > 0 && live.n < MODEL_OBJECTS) {
-        (void)m_clone((uint32_t)below(live.n));
+    int k = m_pick(P_USABLE);
+    if (k >= 0 && m_slot() < MODEL_OBJECTS) {
+        (void)m_clone((uint32_t)k);
+    }
+}
+
+/* A new object born; one that is not new refused. */
+static void op_born(void) {
+    int k = m_pick(P_BORN);
+    int sure = m_pick(P_SURE);
+    if (sure >= 0 && live.o[sure].state == M_LIVE) {
+        check(
+            ostore_born(&st, live.o[sure].rec) == OSTORE_E_INVALID, "a birth of one born refused");
+    }
+    if (k >= 0) {
+        check(ostore_born(&st, live.o[k].rec) == 0, "a birth");
+        live.o[k].state = M_LIVE;
+    }
+}
+
+/* An object deleted, held or not: found by no id from now, and whole
+ * while it is held. One being deleted already is refused. */
+static void op_delete(void) {
+    int k = m_pick(P_SURE);
+    int dying = m_pick(P_DYING);
+    if (dying >= 0) {
+        check(
+            ostore_delete(&st, live.o[dying].rec) == OSTORE_E_INVALID,
+            "a delete of one being deleted refused");
+    }
+    if (k < 0) {
+        return;
+    }
+    struct mobj* o = &live.o[k];
+    int64_t      e = ostore_delete(&st, o->rec);
+    if (e == OSTORE_E_FULL) { /* the floor: a flush's end makes the room */
+        check(
+            st.free_pages < OSTORE_FLOOR + st.owed + OSTORE_OWED_DELETE,
+            "a delete refused with room above the floor");
+        stat_full++;
+        return;
+    }
+    check(e == 0 && ostore_find(&st, o->id) == OSTORE_E_NOTFOUND, "a delete");
+    o->state = M_DEL;
+    o->owner = -1;
+    stat_deletes++;
+}
+
+/* The embedder lets go of an object it holds, or opens one again by its
+ * id: one found, which a new one the walk has not come to yet still is. */
+static void op_hold(int drop) {
+    int k = m_pick(drop ? P_HELD : P_LOOSE);
+    if (drop && k >= 0) {
+        live.o[k].held = 0;
+        return;
+    }
+    for (uint32_t j = 0; j < live.n && below(2); j++) {
+        struct mobj* o = &live.o[j];
+        if (o->state == M_NEW && !o->held && ostore_find(&st, o->id) == (int64_t)o->rec) {
+            check(
+                (ostore_record(&st, o->rec)->flags & OSTORE_REC_NEW) != 0,
+                "a new object found by its id is new still");
+            o->held = 1;
+            return;
+        }
+    }
+    if (k >= 0) {
+        live.o[k].held = 1;
+    }
+}
+
+static uint64_t walk_left(void);
+
+/* One step of the walk, and what it says: 1, 0 or full, and full only
+ * with a record to do something to and no room above the floor for what
+ * a step may mark. Whatever it did, the next flush's pages stay free
+ * above the floor. */
+static int step(void) {
+    int did = ostore_step(&st);
+    check(did == 1 || did == 0 || did == OSTORE_E_FULL, "a step says what it did");
+    check(
+        did != OSTORE_E_FULL || st.free_pages < OSTORE_FLOOR + st.owed + OSTORE_OWED_STEP,
+        "a step says full only with no room above the floor");
+    check(did != OSTORE_E_FULL || walk_left() > 0, "a step says full only at a record to act on");
+    check(
+        st.owed == 0 || st.free_pages >= OSTORE_FLOOR + st.owed,
+        "a step leaves what the flush is owed above the floor");
+    stat_steps += did == 1;
+    return did;
+}
+
+static void op_step(uint32_t n) {
+    for (uint32_t t = 0; t < n; t++) {
+        (void)step();
     }
 }
 
 static void op_grow(void) {
-    if (live.n == 0) {
+    int pick = m_pick(P_USABLE);
+    if (pick < 0) {
         return;
     }
-    uint32_t     k = (uint32_t)below(live.n);
+    uint32_t     k = (uint32_t)pick;
     struct mobj* o = &live.o[k];
     uint64_t     add = below(3) == 0 ? (1ull << (9 * (1 + below(3)))) : 1 + below(1000);
     if (below(20) == 0) {
         add = OSTORE_SIZE_MAX - o->size + 1;
     }
-    int64_t e = ostore_grow(&st, 2 + k, add);
+    int64_t e = ostore_grow(&st, o->rec, add);
     if (add > OSTORE_SIZE_MAX - o->size) {
         check(e == OSTORE_E_FULL, "a grow past the largest size refused");
         return;
@@ -765,13 +1066,14 @@ static void op_grow(void) {
 }
 
 static void op_commit(void) {
-    if (live.n == 0) {
-        return;
-    }
     uint32_t np = 0;
     uint32_t objs = 1 + (uint32_t)below(3);
     for (uint32_t a = 0; a < objs; a++) {
-        uint32_t k = (uint32_t)below(live.n);
+        int pick = m_pick(P_USABLE);
+        if (pick < 0) {
+            return;
+        }
+        uint32_t k = (uint32_t)pick;
         int      dup = 0;
         for (uint32_t p = 0; p < np; p++) {
             dup |= picks[p].obj == k;
@@ -804,21 +1106,21 @@ static void op_commit(void) {
 }
 
 static void op_read(void) {
-    if (live.n == 0) {
+    int pick = m_pick(P_USABLE);
+    if (pick < 0) {
         return;
     }
-    uint32_t     k = (uint32_t)below(live.n);
-    struct mobj* o = &live.o[k];
+    struct mobj* o = &live.o[pick];
     if (o->nb > 0 && below(4) != 0) {
         const struct mblock* b = &o->b[below(o->nb)];
-        check(ostore_block_read(&st, 2 + k, b->block, readbuf, &nodes[0]) == 0, "a read");
+        check(ostore_block_read(&st, o->rec, b->block, readbuf, &nodes[0]) == 0, "a read");
         check(memcmp(nodes[0].hash, b->hash, sizeof b->hash) == 0, "a read is the model's");
         /* Its pages that are not zeros by its node alone: those, or every
          * page of a block written whole. */
         uint64_t pages[BLOCK / 64];
         int      all = 1;
         int      over = 0;
-        check(ostore_block_pages(&st, 2 + k, b->block, pages) == 0, "a block's pages");
+        check(ostore_block_pages(&st, o->rec, b->block, pages) == 0, "a block's pages");
         for (uint32_t i = 0; i < BLOCK; i++) {
             int set = (int)(pages[i / 64] >> (i % 64) & 1);
             all &= set;
@@ -834,9 +1136,9 @@ static void op_read(void) {
             return;
         }
     }
-    check(ostore_block_read(&st, 2 + k, block, readbuf, &nodes[0]) == 0, "a read of zeros");
+    check(ostore_block_read(&st, o->rec, block, readbuf, &nodes[0]) == 0, "a read of zeros");
     uint64_t pages[BLOCK / 64];
-    check(ostore_block_pages(&st, 2 + k, block, pages) == 0, "a block of zeros' pages");
+    check(ostore_block_pages(&st, o->rec, block, pages) == 0, "a block of zeros' pages");
     for (uint32_t w = 0; w < BLOCK / 64; w++) {
         check(pages[w] == 0, "a block of zeros has no page");
     }
@@ -844,7 +1146,7 @@ static void op_read(void) {
         check(memcmp(nodes[0].hash[i], zero_hash[0], HASH) == 0, "a block never written is zeros");
     }
     check(
-        ostore_block_read(&st, 2 + k, blocks_of(o->size), readbuf, &nodes[0]) == OSTORE_E_INVALID,
+        ostore_block_read(&st, o->rec, blocks_of(o->size), readbuf, &nodes[0]) == OSTORE_E_INVALID,
         "a read past the object refused");
 }
 
@@ -854,7 +1156,10 @@ static void random_op(int any);
  * counted again from the marks: two pages for each marked page of objects
  * 0 and 1 and for each node above one, at levels 1 to 3. Into *unwritten
  * the marked pages a flush does not write: those that hash as what the
- * drive has, and those of zeros. */
+ * drive has, and those of zeros. And every page not marked is as the
+ * last flush that took it left it, its pointer's hash its bytes': a page
+ * an operation changed and did not mark is one the flush would not
+ * write, and the drive would have the record or the bucket as it was. */
 static uint64_t owed_by_marks(uint64_t* unwritten) {
     static uint8_t seen[OSTORE_LEVELS][OSTORE_TABLE_PAGES];
     uint64_t       owed = 0;
@@ -863,13 +1168,14 @@ static uint64_t owed_by_marks(uint64_t* unwritten) {
         uint64_t pages = w ? st.table.rec[1].size : st.table_size;
         memset(seen, 0, sizeof seen);
         for (uint64_t q = 0; q < pages; q++) {
-            if (!st.own[w].dirty[q]) {
-                continue;
-            }
             uint8_t h[HASH];
             sha256(w ? st.index.page[q] : st.table.page[q], PAGE, h);
-            *unwritten += memcmp(h, st.own[w].ptr[0][q].hash, HASH) == 0
-                       || memcmp(h, zero_hash[0], HASH) == 0;
+            int same = memcmp(h, st.own[w].ptr[0][q].hash, HASH) == 0;
+            if (!st.own[w].dirty[q]) {
+                check(same, "a page of objects 0 and 1 that changed since its flush is marked");
+                continue;
+            }
+            *unwritten += same || memcmp(h, zero_hash[0], HASH) == 0;
             owed += 2;
             uint64_t i = q;
             for (uint32_t l = 1; l < OSTORE_LEVELS; l++) {
@@ -901,7 +1207,7 @@ static uint64_t flush_begin(void) {
     uint64_t owed = owed_by_marks(&unwritten);
     uint64_t free = st.free_pages;
     check(st.owed == owed, "what a flush is owed is counted as its marks are");
-    check(owed == 0 || free >= st.reserve + owed, "what a flush is owed is free above the reserve");
+    check(owed == 0 || free >= OSTORE_FLOOR + owed, "what a flush is owed is free above the floor");
     uint64_t g = ostore_flush_begin(&st);
     uint64_t took = free - st.free_pages;
     check(took <= owed, "a flush takes no more pages than were counted for it");
@@ -945,6 +1251,91 @@ static void op_flush(int split) {
     }
 }
 
+/* The records on the dying list that a step would do something to: born
+ * since, or new or being deleted with nothing holding them. */
+static uint64_t walk_left(void) {
+    uint64_t n = 0;
+    for (uint64_t q = st.dying; q != 0; q = st.table.rec[q].dying) {
+        uint64_t f = st.table.rec[q].flags;
+        n += (f & (OSTORE_REC_NEW | OSTORE_REC_DELETING)) == 0 || !ostore_host_held(&dmain, q);
+    }
+    return n;
+}
+
+/* A flush from its begin to its end with no cut, for a phase that keeps
+ * no model. */
+static void flush_now(void) {
+    if (flush_begin() != 0) {
+        ostore_flush_write(&st);
+        (void)ostore_flush_end(&st);
+        stat_flushes++;
+    }
+    journal_reset();
+}
+
+/* Steps until the walk can do nothing more: as many in a row as look
+ * through the list said so, by the count lib/ostore.h gives, and then
+ * every record left on it is held. A step that says full waits for a
+ * flush's end: one cut every way with cuts, which needs the model. */
+static void walk_out(int cuts) {
+    for (uint32_t round = 0; walk_left() > 0; round++) {
+        check(round < 100000, "the walk runs out");
+        uint64_t idle = 0;
+        uint32_t t = 0;
+        int      did = 0;
+        for (; t < 200000 && did != OSTORE_E_FULL && idle <= st.dying_count / OSTORE_STEP_RECORDS;
+             t++)
+        {
+            did = step();
+            idle = did == 1 ? 0 : idle + 1;
+        }
+        check(t < 200000, "steps that say they did something come to an end");
+        if (walk_left() > 0) {
+            check(
+                did == OSTORE_E_FULL,
+                "the walk said nothing was left to do with a record to do something to");
+            if (cuts) {
+                op_flush(0);
+            } else {
+                flush_now();
+            }
+        }
+    }
+}
+
+/* The walk run out, and the model with it: what the walk could mark it
+ * marked, and what nothing held is gone. The store is then the model's
+ * exactly: its objects, and on the dying list those that are held. */
+static void op_settle(void) {
+    phase = "settle";
+    walk_out(1);
+    uint8_t  marked[MODEL_OBJECTS];
+    uint8_t  freed[MODEL_OBJECTS];
+    uint32_t objects = 0;
+    uint32_t listed = 0;
+    for (uint32_t k = 0; k < live.n; k++) {
+        marked[k] = live.o[k].state != M_GONE && doomed(&live, k);
+        freed[k] = live.o[k].state != M_GONE && maybe_gone(&live, k);
+    }
+    for (uint32_t k = 0; k < live.n; k++) {
+        struct mobj* o = &live.o[k];
+        if (freed[k]) {
+            o->state = M_GONE;
+            stat_freed++;
+        } else if (marked[k]) {
+            o->state = M_DEL;
+            o->owner = -1;
+        }
+        objects += o->state != M_GONE;
+        listed += o->state == M_NEW || o->state == M_DEL;
+    }
+    struct ostore_stats now;
+    ostore_stats(&st, &now);
+    check(now.objects == objects, "with the walk run out, the records in use are the model's");
+    check(now.dying == listed, "with the walk run out, the dying list is what is held");
+    compare(&st, &live, 1);
+}
+
 /* The store opened again from the device, as after a power cut once the
  * last flush ended: what came after it is gone. */
 static void op_reopen(void) {
@@ -952,6 +1343,9 @@ static void op_reopen(void) {
     reports_allowed = 0;
     check(ostore_open(&st, &dmain, dev_pages) == 0, "the store opens again");
     memcpy(&live, &durable, sizeof live);
+    for (uint32_t k = 0; k < live.n; k++) {
+        live.o[k].held = 0; /* nothing holds an object across a power cut */
+    }
     check(st.flushed == durable.gen, "the store opens at the last flush's generation");
     check(ostore_verify(&st, reach, 1) == 0, "the store verifies when opened again");
     compare(&st, &live, 1);
@@ -979,12 +1373,13 @@ static uint64_t thing_start(const struct ostore_reach* r, uint64_t p) {
  * lost a node, may fail, the first that reached it must; every other one
  * is the model's. */
 static void reads_after_break(const struct ostore_reach* at, int lost) {
-    uint32_t fam = at->record >= 2 ? live.o[at->record - 2].family : MODEL_OBJECTS;
+    int      owner = m_by_rec(&live, at->record);
+    uint32_t fam = owner >= 0 ? live.o[owner].family : 0;
     for (uint32_t k = 0; k < live.n; k++) {
         const struct mobj* o = &live.o[k];
-        for (uint32_t j = 0; j < o->nb; j++) {
+        for (uint32_t j = 0; j < o->nb && usable(&live, k); j++) {
             const struct mblock* b = &o->b[j];
-            int64_t              e = ostore_block_read(&vst, 2 + k, b->block, readbuf, &nodes[0]);
+            int64_t              e = ostore_block_read(&vst, o->rec, b->block, readbuf, &nodes[0]);
             int                  under = at->kind == OSTORE_AT_PAGE
                                            ? b->block == at->pos / BLOCK
                                            : lost && b->block >> (9 * (at->level - 1)) == at->pos;
@@ -993,7 +1388,7 @@ static void reads_after_break(const struct ostore_reach* at, int lost) {
                 check(may, "a block failed that was not under what was broken");
                 continue;
             }
-            check(e == 0 && (!may || 2 + k != at->record), "the block under what was lost read");
+            check(e == 0 && (!may || o->rec != at->record), "the block under what was lost read");
             check(memcmp(nodes[0].hash, b->hash, sizeof b->hash) == 0, "a block after a break");
         }
     }
@@ -1144,6 +1539,7 @@ static void break_done(void) {
  * reported, and every block but a broken data page's reads as the model
  * says. */
 static void op_break(void) {
+    op_settle(); /* so that every object is read, and a break of one is found */
     if (st.changed) {
         op_flush(0);
     }
@@ -1173,6 +1569,7 @@ static void op_break(void) {
  * object that reached it first and may in its relatives; every other
  * block reads, both copies of the node are reported, and nothing else. */
 static void op_break_both(void) {
+    op_settle();
     if (st.changed) {
         op_flush(0);
     }
@@ -1228,31 +1625,50 @@ static void op_break_both(void) {
     break_done();
 }
 
+/* One operation at random; without any, one of those that go between a
+ * flush's begin and its end. */
 static void random_op(int any) {
-    uint32_t r = (uint32_t)below(100);
+    uint32_t r = (uint32_t)below(any ? 100 : 82);
     phase = "op";
-    if (r < 8) {
+    if (r < 7) {
         phase = "create";
         op_create();
-    } else if (r < 12) {
+    } else if (r < 10) {
         phase = "clone";
         op_clone();
-    } else if (r < 16) {
+    } else if (r < 13) {
         phase = "grow";
         op_grow();
-    } else if (r < 60 || !any) {
+    } else if (r < 44) {
         phase = "commit";
         op_commit();
-    } else if (r < 70) {
+    } else if (r < 52) {
         phase = "read";
         op_read();
+    } else if (r < 58) {
+        phase = "delete";
+        op_delete();
+    } else if (r < 62) {
+        phase = "born";
+        op_born();
+    } else if (r < 68) {
+        phase = "drop";
+        op_hold(1);
+    } else if (r < 70) {
+        phase = "hold";
+        op_hold(0);
+    } else if (r < 82) {
+        phase = "step";
+        op_step(1 + (uint32_t)below(12));
     } else if (r < 84) {
+        op_settle();
+    } else if (r < 90) {
         op_flush(0);
-    } else if (r < 92) {
-        op_flush(1);
     } else if (r < 94) {
+        op_flush(1);
+    } else if (r < 96) {
         op_reopen();
-    } else if (r < 98) {
+    } else if (r < 99) {
         op_break();
     } else {
         phase = "compare";
@@ -1291,14 +1707,45 @@ static void fresh_on(uint64_t seed, uint64_t pages) {
     live.gen = 1;
     memcpy(&durable, &live, sizeof live);
     reports_allowed = 0;
+    held_other = NULL;
 }
 
 static void fresh(uint64_t seed) {
     fresh_on(seed, SMALL_PAGES);
 }
 
+/* A seed's store begins with a free list whose first records lie each on
+ * a table page of its own, from page 1 on, so that the model's records,
+ * which a create takes from it and the walk gives back to it, are not on
+ * the page every create marks: a mark an operation leaves out shows at
+ * the next flush (owed_by_marks) unless the same interval marked the page
+ * for another record. Records 2 to 399 made, deleted in the order the
+ * creates are to take them, and the walk run out. */
+#define SCATTER_PAGES 25
+static void scatter(void) {
+    phase = "scatter";
+    held_other = held_by_set;
+    memset(held_set, 0, sizeof held_set);
+    for (uint64_t n = 2; n < 16 * SCATTER_PAGES; n++) {
+        uint64_t id[2] = { n, 0x5CA7 };
+        check(ostore_create(&st, id, 1, 0, 0) == (int64_t)n, "a record to scatter");
+    }
+    for (uint64_t j = 0; j < 16; j++) {
+        for (uint64_t q = 0; q < SCATTER_PAGES; q++) {
+            check(16 * q + j < 2 || ostore_delete(&st, 16 * q + j) == 0, "a record let go of");
+        }
+    }
+    walk_out(0);
+    flush_now();
+    check(st.table.head.used == 0 && st.table.head.free == 16, "the free list, one a page");
+    held_other = NULL;
+    live.gen = st.flushed;
+    memcpy(&durable, &live, sizeof live);
+}
+
 static void run_seed(uint64_t seed, uint64_t pages, uint32_t ops) {
     fresh_on(seed, pages);
+    scatter();
     for (op_now = 0; op_now < ops; op_now++) {
         random_op(1);
         stat_ops++;
@@ -1308,6 +1755,13 @@ static void run_seed(uint64_t seed, uint64_t pages, uint32_t ops) {
         op_break_both();
     }
     op_reopen();
+    op_settle(); /* nothing is held after a power cut: what was new or being deleted goes */
+    op_flush(0);
+    op_flush(0); /* and what the walk let go of is free at this one's end */
+    phase = "verify";
+    check(
+        st.changed || ostore_verify(&st, reach, 1) == 0,
+        "the store verifies with the walk run out");
 }
 
 /* The device filled by blocks written again and again with no flush,
@@ -1354,11 +1808,12 @@ static void records(void) {
     phase = "records";
     for (uint64_t i = 0; i < OSTORE_RECORDS_MAX - 2; i++) {
         uint64_t id[2] = { i + 1, 7 };
-        check(ostore_create(&st, id, 1 + i % 600, 0) == (int64_t)(2 + i), "a create of the table");
+        check(
+            ostore_create(&st, id, 1 + i % 600, 0, 0) == (int64_t)(2 + i), "a create of the table");
     }
     uint64_t id[2] = { OSTORE_RECORDS_MAX, 7 };
     check(ostore_room(&st, id, 1) == 0, "no room past the table");
-    check(ostore_create(&st, id, 1, 0) == OSTORE_E_FULL, "a create past the table refused");
+    check(ostore_create(&st, id, 1, 0, 0) == OSTORE_E_FULL, "a create past the table refused");
     check(flush_begin() != 0, "the table flushed");
     ostore_flush_write(&st);
     (void)ostore_flush_end(&st);
@@ -1409,7 +1864,7 @@ static void index_view(uint32_t k, int drops) {
 
 static void index_create(void) {
     uint64_t id[2] = { index_made + 1, 0x77 };
-    check(ostore_create(&st, id, 1 + below(2048), 0) == (int64_t)(2 + index_made), "a create");
+    check(ostore_create(&st, id, 1 + below(2048), 0, 0) == (int64_t)(2 + index_made), "a create");
     index_made++;
 }
 
@@ -1534,7 +1989,8 @@ static void raise(void) {
         sha256(in, sizeof in, h);
         memcpy(&v, h, 8);
         if ((v & 63) != 9) {
-            check(ostore_create(&st, id, 1, 0) == (int64_t)(2 + made), "a create beside bucket 9");
+            check(
+                ostore_create(&st, id, 1, 0, 0) == (int64_t)(2 + made), "a create beside bucket 9");
             made++;
         }
         if (st.table.rec[1].size == OSTORE_OWN_FAN1 && st.changed) { /* 73 buckets on the drive */
@@ -1609,7 +2065,8 @@ static void room(void) {
     uint64_t made = 0;
     for (; made < 8000; made++) {
         uint64_t id[2] = { made + 1, 0x99 };
-        check(ostore_create(&st, id, 1, 0) == (int64_t)(3 + made), "a create on an empty device");
+        check(
+            ostore_create(&st, id, 1, 0, 0) == (int64_t)(3 + made), "a create on an empty device");
     }
     check(flush_begin() != 0, "the objects flushed");
     ostore_flush_write(&st);
@@ -1641,7 +2098,7 @@ static void room(void) {
     for (; e >= 0 && made < 8600; made += e >= 0) {
         id[0] = made + 1;
         int yes = ostore_room(&st, id, 1);
-        e = ostore_create(&st, id, 1, 0);
+        e = ostore_create(&st, id, 1, 0, 0);
         check(e == (yes ? (int64_t)(3 + made) : OSTORE_E_FULL), "room answers as the create does");
     }
     check(
@@ -1670,7 +2127,7 @@ static void room(void) {
     own_copies_apart();
     m_commit(1);
     check(stat_full == refused, "a commit taken again after the flush's end");
-    check(ostore_create(&st, id, 1, 0) == (int64_t)(3 + made), "a create taken again");
+    check(ostore_create(&st, id, 1, 0, 0) == (int64_t)(3 + made), "a create taken again");
     check(ostore_grow(&st, 3, 1) == 3, "a grow taken again");
     check(flush_begin() != 0, "the last record flushed");
     ostore_flush_write(&st);
@@ -1787,7 +2244,7 @@ static void bucket(void) {
         check(ostore_room(&st, ids[m], 2) == (int)two, "room for two as two creates find it");
         check(
             ostore_room(&st, ids[m], 1) == (m < OSTORE_BUCKET_SLOTS), "room as a create finds it");
-        int64_t e = ostore_create(&st, ids[m], 1, 0);
+        int64_t e = ostore_create(&st, ids[m], 1, 0, 0);
         check(
             m < OSTORE_BUCKET_SLOTS ? e == (int64_t)(2 + m) : e == OSTORE_E_FULL,
             "a bucket fills and refuses");
@@ -1803,7 +2260,7 @@ static void bucket(void) {
         memcpy(&v, h, 8);
         if ((v & 1) != 0) {
             check(ostore_room(&st, id, 1) == 1, "room in another bucket");
-            check(ostore_create(&st, id, 1, 0) >= 0, "another bucket takes a create");
+            check(ostore_create(&st, id, 1, 0, 0) >= 0, "another bucket takes a create");
             break;
         }
     }
@@ -1982,7 +2439,7 @@ static void dense(void) {
     phase = "dense";
     uint64_t a[2] = { 11, 1 };
     uint64_t b[2] = { 12, 1 };
-    check(ostore_create(&st, a, DENSE_BLOCKS * BLOCK, 0) == 2, "the dense object");
+    check(ostore_create(&st, a, DENSE_BLOCKS * BLOCK, 0, 0) == 2, "the dense object");
     dense_write(2, 0, DENSE_BLOCKS, 1);
     check(ostore_clone(&st, 2, b) == 3, "its clone");
     dense_write(3, 0, DENSE_BLOCKS, 2);
@@ -2036,9 +2493,18 @@ static void limits(void) {
     fresh(105);
     phase = "limits";
     uint64_t id[2] = { 9, 9 };
-    check(ostore_create(&st, id, 0, 0) == OSTORE_E_INVALID, "a size of 0 refused");
-    check(ostore_create(&st, id, OSTORE_SIZE_MAX + 1, 0) == OSTORE_E_INVALID, "too large refused");
-    check(ostore_create(&st, id, 1, 8) == OSTORE_E_INVALID, "a flag of no meaning refused");
+    check(ostore_create(&st, id, 0, 0, 0) == OSTORE_E_INVALID, "a size of 0 refused");
+    check(
+        ostore_create(&st, id, OSTORE_SIZE_MAX + 1, 0, 0) == OSTORE_E_INVALID, "too large refused");
+    check(ostore_create(&st, id, 1, 32, 0) == OSTORE_E_INVALID, "a flag of no meaning refused");
+    check(
+        ostore_create(&st, id, 1, OSTORE_REC_DELETING, 0) == OSTORE_E_INVALID
+            && ostore_create(&st, id, 1, OSTORE_REC_LISTED, 0) == OSTORE_E_INVALID,
+        "a flag that is the walk's refused");
+    check(
+        ostore_create(&st, id, 1, 0, 1) == OSTORE_E_INVALID
+            && ostore_create(&st, id, 1, 0, 2) == OSTORE_E_INVALID,
+        "an owner that is no object refused");
     check(ostore_find(&st, id) == OSTORE_E_NOTFOUND, "an id not there");
     check(m_create(5, 0) == 2, "an object of five pages");
     check(ostore_grow(&st, 2, 0) == OSTORE_E_INVALID, "a grow of 0 refused");
@@ -2675,6 +3141,860 @@ static void forge(void) {
     free(forge_buf);
 }
 
+/* ---- Deleting --------------------------------------------------------- */
+
+/* The store verified, with nothing changed since a flush; the pages of
+ * objects 0 and 1 and of their nodes counted; with none, no page and no
+ * node of any other object is reached. */
+static uint64_t own_pages(int none) {
+    phase = "verify";
+    check(!st.changed && ostore_verify(&st, reach, 0) == 0, "the store verifies");
+    uint64_t own = 0;
+    for (uint64_t p = 0; p < dev_pages; p++) {
+        const struct ostore_reach* r = &reach[p];
+        int theirs = r->kind == OSTORE_AT_PAGE || (r->kind == OSTORE_AT_NODE && r->record >= 2);
+        check(!none || !theirs, "a page of an object left when every object is gone");
+        own += r->kind == OSTORE_AT_RECORD || (r->kind == OSTORE_AT_NODE && r->record < 2);
+    }
+    return own;
+}
+
+/* Block block of the model's object k committed: every every-th of its
+ * pages new, the others as they were. 7 leaves a sparse node, 3 a dense
+ * one, and 1 a block written whole. */
+static void m_write(uint32_t k, uint64_t block, uint32_t every) {
+    struct mobj* o = &live.o[k];
+    picks[0].obj = k;
+    picks[0].slot = slot_at(o, block);
+    check(picks[0].slot < MODEL_BLOCKS, "a block the model holds");
+    const struct mblock* b = &o->b[picks[0].slot];
+    for (uint32_t i = 0; i < BLOCK; i++) {
+        int fresh = i % every == 0 && block * BLOCK + i < o->size;
+        picks[0].seed[i] = fresh ? rnd() | 1 : b->seed[i];
+    }
+    uint64_t before = stat_full;
+    m_commit(1);
+    check(stat_full == before, "a directed commit has room");
+}
+
+/* The model's object k deleted, and let go of by whoever held it. */
+static void m_delete(uint32_t k) {
+    check(ostore_delete(&st, live.o[k].rec) == 0, "a delete");
+    live.o[k].state = M_DEL;
+    live.o[k].owner = -1;
+    live.o[k].held = 0;
+    stat_deletes++;
+}
+
+/* The refusals, and an object's life: deleted while held it is found by
+ * no id, read and written as before, and what it owns is as it was; let
+ * go of, what it owns goes with it and the records are free, taken again
+ * before a fresh one. An owner deleted leaves what is held under it
+ * whole, by its record, until that is let go of or the store is opened. */
+static void deleting(void) {
+    fresh(201);
+    phase = "deleting";
+    check(m_make(4 * BLOCK, 0, -1, 0) == 2, "a table");
+    check(m_make(MODEL_BLOCKS * BLOCK, 0, 0, 0) == 3, "an object under it");
+    check(m_make(5, 0, 0, 1) == 4, "a new one under it");
+    check(m_make(1, 0, 1, 0) == 5, "one under the second");
+    m_write(1, 0, 7);
+    m_write(1, 2, 1);
+    m_write(3, 0, 1);
+    op_flush(0);
+    check(
+        ostore_delete(&st, 0) == OSTORE_E_INVALID && ostore_delete(&st, 1) == OSTORE_E_INVALID
+            && ostore_delete(&st, 6) == OSTORE_E_INVALID,
+        "a delete of no object refused");
+    check(
+        ostore_born(&st, 3) == OSTORE_E_INVALID && ostore_born(&st, 6) == OSTORE_E_INVALID,
+        "a birth of none that is new refused");
+    check(ostore_born(&st, 4) == 0 && ostore_born(&st, 4) == OSTORE_E_INVALID, "a birth, once");
+    live.o[2].state = M_LIVE;
+    check(
+        ostore_delete(&st, 3) == 0 && ostore_delete(&st, 3) == OSTORE_E_INVALID, "a delete, once");
+    live.o[1].state = M_DEL;
+    live.o[1].owner = -1;
+    check(ostore_find(&st, live.o[1].id) == OSTORE_E_NOTFOUND, "one being deleted found by no id");
+    m_write(1, 1, 3);
+    op_step(64);
+    compare(&st, &live, 1);
+    check(ostore_record(&st, 5)->owner == 3, "what it owns is under it while it is held");
+    op_flush(0);
+    live.o[1].held = 0;
+    live.o[3].held = 0;
+    op_settle();
+    check(ostore_record(&st, 3) == NULL && ostore_record(&st, 5) == NULL, "both records are free");
+    int64_t a = m_create(1, 0);
+    int64_t b = m_create(1, 0);
+    check((a == 3 && b == 5) || (a == 5 && b == 3), "a free record is taken before a fresh one");
+    check(m_create(1, 0) == 6, "and then a fresh one");
+    op_flush(0);
+    for (uint32_t k = 0; k < live.n; k++) {
+        live.o[k].held = k == 2;
+    }
+    m_delete(0);
+    op_settle();
+    check(
+        ostore_record(&st, 2) == NULL && (ostore_record(&st, 4)->flags & OSTORE_REC_DELETING) != 0,
+        "an owner gone, and what was held under it being deleted and whole");
+    op_flush(0);
+    op_reopen();
+    op_settle();
+    check(
+        ostore_record(&st, 4) == NULL && st.table.head.used == 3, "gone once the store is opened");
+    op_flush(0);
+    (void)own_pages(0);
+}
+
+/* A clone deleted while its original commits the blocks they share: the
+ * walk before the commits (0), after them (1), a step and a commit in turn
+ * with a flush between (2), and the original deleted too while the clone's
+ * walk is under way (3). Each page of the two is let go of once, by the
+ * one that has it last, and with both gone nothing of them is left. */
+static void delete_clone(uint32_t order) {
+    fresh(210 + order);
+    phase = "a clone deleted";
+    check(m_create(MODEL_BLOCKS * BLOCK, 0) == 2, "an original");
+    m_write(0, 0, 7);
+    m_write(0, 1, 1);
+    m_write(0, 2, 3);
+    op_flush(0);
+    check(m_clone(0) == 3, "its clone");
+    m_write(1, 0, 11); /* pages of its own in a block they share */
+    op_flush(0);
+    m_delete(1);
+    if (order == 0) {
+        op_settle();
+    }
+    for (uint64_t b = 0; b < MODEL_BLOCKS && live.o[0].state == M_LIVE; b++) {
+        if (order >= 2) {
+            op_step(1);
+            op_flush(0);
+        }
+        if (order == 3 && b == 1) {
+            m_delete(0);
+        } else {
+            m_write(0, b, 5);
+        }
+    }
+    op_settle();
+    op_flush(0);
+    if (live.o[0].state == M_LIVE) {
+        (void)own_pages(0);
+        compare(&st, &live, 1);
+        m_delete(0);
+        op_settle();
+        op_flush(0);
+    }
+    (void)own_pages(1);
+}
+
+/* A tree of four levels let go of beside a relative, a step and a flush
+ * at a time: blocks at the first position, at the last under the first
+ * node of level 3 and at the first under the second, so that nodes of two
+ * levels end at one block and a run of zero children is passed at each
+ * level; the clone has pages of its own in the middle one. The original
+ * first (0) or the clone first (1); with both gone nothing of them is
+ * left. */
+static void delete_tall(uint32_t order) {
+    static const uint64_t at[MODEL_BLOCKS] = { 0, (1ull << 18) - 1, 1ull << 18 };
+    fresh(215 + order);
+    phase = "a tall tree deleted";
+    check(m_create(OSTORE_SIZE_MAX, 0) == 2, "an object of four levels");
+    for (uint32_t b = 0; b < MODEL_BLOCKS; b++) {
+        m_write(0, at[b], b == 0 ? 1 : 3);
+    }
+    op_flush(0);
+    check(m_clone(0) == 3, "its clone");
+    m_write(1, at[1], 5);
+    op_flush(0);
+    for (uint32_t turn = 0; turn < 2; turn++) {
+        m_delete(turn == 0 ? order : 1 - order);
+        for (uint32_t steps = 0; walk_left() > 0; steps++) {
+            check(steps < 400, "a tall tree's walk runs out");
+            phase = "a tall tree deleted";
+            op_step(1);
+            op_flush(0);
+        }
+        op_settle();
+        op_flush(0);
+        (void)own_pages(turn);
+    }
+}
+
+/* An object of one block deleted beside four clones that grew to four
+ * levels and wrote the block: asking them of the object's top reads three
+ * nodes of each, more than a step reads before it stops, and the step
+ * lets go of the block all the same: the next frees the record. */
+static void delete_short(void) {
+    fresh(217);
+    phase = "a short tree beside tall relatives";
+    check(m_create(BLOCK, 0) == 2, "an object of one block");
+    m_write(0, 0, 3);
+    for (uint32_t c = 1; c <= 4; c++) {
+        check(m_clone(0) == 2 + (int64_t)c, "a clone");
+        check(
+            ostore_grow(&st, 2 + c, OSTORE_SIZE_MAX - BLOCK) == (int64_t)OSTORE_SIZE_MAX,
+            "grown to four levels");
+        live.o[c].size = OSTORE_SIZE_MAX;
+        m_write(c, 0, 5);
+    }
+    op_flush(0);
+    m_delete(0);
+    op_step(2);
+    check(ostore_record(&st, 2) == NULL, "let go of in one step and freed in the next");
+    op_settle();
+    op_flush(0);
+    (void)own_pages(0);
+}
+
+/* The walk a step at a time with a flush after each, cut every way: every
+ * state the dying list and a progress take is on the drive once, and
+ * opens. The object deleted owns others, one of them new and one born
+ * since, and has three clones; each of the four wrote pages of its own in
+ * blocks they share, so that no block is another's whole, a block reads
+ * every relative's path, and the tree takes a step a block: a progress
+ * part way is on the drive too. Part way the store is opened again and the
+ * walk goes on from what the drive has. */
+static void walk_states(void) {
+    fresh(220);
+    phase = "the walk's states";
+    check(m_create(MODEL_BLOCKS * BLOCK, 0) == 2, "an owner");
+    for (uint64_t b = 0; b < MODEL_BLOCKS; b++) {
+        m_write(0, b, 3);
+    }
+    for (uint32_t c = 0; c < 3; c++) {
+        check(m_clone(0) == 3 + c, "a clone");
+        m_write(1 + c, c, 5);
+    }
+    for (uint64_t b = 0; b < MODEL_BLOCKS; b++) {
+        m_write(0, b, 2);
+    }
+    check(m_make(MODEL_BLOCKS * BLOCK, 0, 0, 0) == 6, "one it owns");
+    m_write(4, 0, 1);
+    m_write(4, 1, 7);
+    check(m_make(3, 0, 4, 1) == 7, "a new one under that");
+    check(m_make(1, 0, 0, 1) == 8, "a new one it owns, to be born");
+    op_flush(0);
+    check(ostore_born(&st, 8) == 0, "born, and on the dying list still");
+    live.o[6].state = M_LIVE;
+    for (uint32_t k = 0; k < live.n; k++) {
+        live.o[k].held = k == 5;
+    }
+    m_delete(0);
+    uint32_t steps = 0;
+    uint32_t part = 0; /* flushes with the deleted object's tree let go of in part */
+    for (; walk_left() > 0; steps++) {
+        check(steps < 400, "the walk runs out a step at a time");
+        phase = "the walk's states";
+        op_step(1);
+        const struct ostore_record* r = ostore_record(&st, 2);
+        part += r != NULL && r->progress > 0 && r->progress < BLOCK;
+        check(
+            r == NULL || r->progress == 0
+                || ostore_block_read(&st, 2, 0, readbuf, &nodes[0]) == OSTORE_E_INVALID,
+            "an object the walk let go of in part is read no more");
+        op_flush(0);
+        if (steps == 6) {
+            op_reopen();
+        }
+    }
+    check(steps >= 10 && part >= 2, "the walk took its steps one at a time, the tree in parts");
+    op_settle();
+    op_flush(0);
+    check(st.table.head.used == 3, "the clones are left");
+    (void)own_pages(0);
+    for (uint32_t c = 0; c < 3; c++) {
+        m_delete(1 + c);
+    }
+    op_settle();
+    op_flush(0);
+    (void)own_pages(1);
+}
+
+/* An id made again while the object that had it is held and being
+ * deleted. Then an owner of a thousand, every tenth of them under the one
+ * before it and every fourth new, deleted: those held are marked and stay
+ * whole, passed over by the walk time after time, and go when they are
+ * let go of. Every record given back is taken again before a fresh one. */
+#define MANY 1000
+static void many_owned(void) {
+    fresh(230);
+    phase = "an owner of a thousand";
+    held_other = held_by_set;
+    memset(held_set, 0, sizeof held_set);
+    journaling = 0;
+    uint64_t id[2] = { 7, 7 };
+    check(ostore_create(&st, id, 1, 0, 0) == 2, "an object");
+    held_set[2] = 1;
+    check(ostore_delete(&st, 2) == 0 && ostore_find(&st, id) == OSTORE_E_NOTFOUND, "deleted, held");
+    check(ostore_create(&st, id, 1, 0, 0) == 3 && ostore_find(&st, id) == 3, "its id made again");
+    flush_now();
+    check(ostore_verify(&st, reach, 0) == 0, "two records of one id, one being deleted");
+    check(ostore_step(&st) == 0, "the walk does nothing to what is held");
+    held_set[2] = 0;
+    walk_out(0);
+    check(
+        ostore_record(&st, 2) == NULL && ostore_find(&st, id) == 3, "the first gone, the id found");
+    uint64_t last = 3;
+    uint32_t held = 0;
+    for (uint64_t i = 0; i < MANY; i++) {
+        uint64_t cid[2] = { i + 1, 9 };
+        int64_t  rec = ostore_create(
+            &st, cid, 1 + i % 600, i % 4 == 0 ? OSTORE_REC_NEW : 0, i % 10 == 9 ? last : 3);
+        check(
+            i == 0 ? rec == 2 : rec == (int64_t)(3 + i),
+            "one of the thousand: the free record first");
+        last = (uint64_t)rec;
+        if (i % 50 == 25) {
+            held_set[rec] = 1;
+            held++;
+        }
+    }
+    flush_now();
+    check(ostore_delete(&st, 3) == 0, "the owner deleted");
+    walk_out(0);
+    struct ostore_stats now;
+    ostore_stats(&st, &now);
+    check(now.objects == held && now.dying == held, "what is held is left, being deleted");
+    flush_now();
+    check(ostore_verify(&st, reach, 0) == 0, "the store verifies with the held left");
+    memset(held_set, 0, sizeof held_set);
+    walk_out(0);
+    flush_now();
+    ostore_stats(&st, &now);
+    check(now.objects == 0 && now.dying == 0, "every object gone");
+    (void)own_pages(1);
+    uint64_t count = st.table.head.count;
+    check(
+        count == 3 + MANY && ostore_room(&st, id, 1) == 1, "the table as it grew, and room in it");
+    for (uint64_t i = 0; i + 2 < count; i++) {
+        uint64_t cid[2] = { i + 1, 21 };
+        int64_t  rec = ostore_create(&st, cid, 1, 0, 0);
+        check(rec >= 2 && rec < (int64_t)count, "a record given back is taken again");
+    }
+    id[0] = 8;
+    check(ostore_create(&st, id, 1, 0, 0) == (int64_t)count, "and then a fresh one");
+    flush_now();
+    check(ostore_open(&st, &dmain, dev_pages) == 0, "the table opens again");
+    check(ostore_verify(&st, reach, 1) == 0, "and verifies");
+}
+
+/* A block of the object of record rec written in a transaction of its
+ * own, every every-th page of it new, the others as they were: 0, or what
+ * the begin said. */
+static int64_t write_fresh(uint64_t rec, uint64_t block, uint32_t every) {
+    check(ostore_block_read(&st, rec, block, srcbuf, &nodes[0]) == 0, "a block read to write");
+    int64_t e = ostore_tx_begin(&st, 1);
+    if (e != 0) {
+        return e;
+    }
+    for (uint32_t i = 0; i < BLOCK; i += every) {
+        page_fill(srcbuf + (uint64_t)i * PAGE, rnd() | 1);
+    }
+    check(ostore_tx_write(&st, rec, block, srcbuf, NULL, &nodes[0]) == 0, "a block written");
+    (void)ostore_tx_end(&st);
+    return 0;
+}
+
+/* A device filled to its reserve and emptied by deletes. Eight thousand
+ * objects of no pages, then blocks until a begin is refused. Deletes go
+ * into the reserve with no flush between, until what they would owe the
+ * next flush reaches the floor: one is refused there and not before, a
+ * step waits, the flush finds its pages, and its end makes the room. With
+ * every object deleted and the walk run out, the store verified as it
+ * goes, the free pages are a fresh store's but for the records' own. */
+#define SMALL 8000
+static void fill_delete(void) {
+    fresh(231);
+    phase = "filled and emptied";
+    held_other = held_by_set;
+    memset(held_set, 0, sizeof held_set);
+    journaling = 0;
+    uint64_t free0 = st.free_pages;
+    uint64_t own0 = own_pages(1);
+    for (uint64_t i = 0; i < SMALL; i++) {
+        uint64_t id[2] = { i + 1, 31 };
+        check(ostore_create(&st, id, 1, 0, 0) == (int64_t)(2 + i), "a small object");
+    }
+    flush_now();
+    uint64_t big = 0;
+    int64_t  e = 0;
+    for (; e == 0 && big < 64; big++) {
+        uint64_t id[2] = { big + 1, 32 };
+        check(
+            ostore_create(&st, id, 24 * BLOCK, 0, 0) == (int64_t)(2 + SMALL + big), "a large one");
+        for (uint64_t b = 0; b < 24 && e == 0; b++) {
+            e = write_fresh(2 + SMALL + big, b, b % 4 == 3 ? 1 : 3);
+        }
+        flush_now();
+    }
+    check(e == OSTORE_E_FULL && big > 4, "a begin refused: the device is full to its reserve");
+    check(st.free_pages >= st.reserve, "a cell's operations leave the reserve");
+    uint64_t done = 0;
+    for (e = 0; done < SMALL && e == 0; done += e == 0) {
+        e = ostore_delete(&st, 2 + done);
+        check(
+            st.free_pages >= OSTORE_FLOOR + st.owed,
+            "a delete leaves what is owed above the floor");
+    }
+    check(e == OSTORE_E_FULL && done > 100, "a delete refused at the floor");
+    check(
+        st.free_pages < OSTORE_FLOOR + st.owed + OSTORE_OWED_DELETE
+            && st.free_pages < st.reserve + st.owed,
+        "refused at the floor and not before, inside the reserve");
+    memset(held_set, 1, sizeof held_set);
+    check(ostore_step(&st) == 0, "there too a step says 0 of records that are held, not full");
+    memset(held_set, 0, sizeof held_set);
+    check(ostore_step(&st) == OSTORE_E_FULL, "a step says full there, at a record to act on");
+    uint64_t cid[2] = { 1, 33 };
+    check(
+        ostore_create(&st, cid, 1, 0, 0) == OSTORE_E_FULL && ostore_room(&st, cid, 1) == 0,
+        "no create there");
+    check(flush_begin() != 0 && st.free_pages >= OSTORE_FLOOR, "the flush finds its pages");
+    ostore_flush_write(&st);
+    (void)ostore_flush_end(&st);
+    for (; done < SMALL + big; done++) {
+        e = ostore_delete(&st, 2 + done);
+        if (e == OSTORE_E_FULL) {
+            flush_now();
+            e = ostore_delete(&st, 2 + done);
+        }
+        check(e == 0, "a delete taken after a flush's end");
+    }
+    for (uint32_t round = 0; walk_left() > 0; round++) {
+        check(round < 2000, "the walk empties the device");
+        for (uint32_t t = 0; t < 400 && step() != OSTORE_E_FULL; t++) {}
+        flush_now();
+        check(ostore_verify(&st, reach, 0) == 0, "the store verifies with the walk under way");
+    }
+    flush_now();
+    uint64_t            own1 = own_pages(1);
+    struct ostore_stats now;
+    ostore_stats(&st, &now);
+    check(now.objects == 0 && now.dying == 0, "every object gone");
+    check(
+        st.free_pages + own1 == free0 + own0,
+        "the free pages are a fresh store's but for the records' own");
+    check(ostore_tx_begin(&st, 1) == 0, "and a transaction begins");
+    (void)ostore_tx_end(&st);
+}
+
+/* What a delete may owe the flush is what it is admitted for, and no
+ * less: of an owner and three records it owns, each in a table page
+ * under a level-1 node of its own, the second it owns is deleted with
+ * nothing else changed since a flush. Its page changes, those of the one
+ * before it and the one
+ * after it among the owner's, record 1's for the index's top, and its
+ * bucket, each with the nodes above it. The flush then takes no page it
+ * was not owed. */
+static void delete_owed(void) {
+    fresh(232);
+    phase = "what a delete owes";
+    held_other = held_by_set;
+    memset(held_set, 0, sizeof held_set);
+    journaling = 0;
+    uint64_t made = 0;
+    uint64_t at[4]; /* the owner, and three it owns, 1,200 records apart */
+    for (uint32_t k = 0; k < 4; k++) {
+        for (; made < 2 + 1200ull * k; made++) {
+            uint64_t id[2] = { made + 1, 61 };
+            check(ostore_create(&st, id, 1, 0, 0) == (int64_t)(2 + made), "a record between");
+        }
+        uint64_t id[2] = { made + 1, 62 };
+        at[k] = 2 + made++;
+        check(
+            ostore_create(&st, id, 1, 0, k == 0 ? 0 : at[0]) == (int64_t)at[k], "one of the four");
+        flush_now();
+    }
+    check(
+        at[1] / 16 / 73 == 1 && at[2] / 16 / 73 == 2 && at[3] / 16 / 73 == 3,
+        "each under a level-1 node of its own");
+    check(st.owed == 0 && ostore_delete(&st, at[2]) == 0, "the third deleted");
+    check(st.owed == OSTORE_OWED_DELETE, "a delete owes the flush what it is admitted for");
+    flush_now();
+    check(ostore_verify(&st, reach, 0) == 0, "the store verifies with it being deleted");
+    held_set[at[2]] = 0;
+    walk_out(0);
+    flush_now();
+    check(ostore_record(&st, at[2]) == NULL && st.table.rec[at[3]].next == at[1], "it is gone");
+}
+
+/* A node lost under the walk, both its copies, a block's or with upper
+ * the one above the blocks: it is reported, its own pages are let go of,
+ * and what it named stays in use, lost with it; everything else of the
+ * object is free. */
+static void walk_lost(int upper) {
+    fresh(240 + (uint64_t)upper);
+    phase = "a node lost under the walk";
+    held_other = held_by_set;
+    memset(held_set, 0, sizeof held_set);
+    journaling = 0;
+    uint64_t id[2] = { 1, 41 };
+    check(ostore_create(&st, id, 3 * BLOCK, 0, 0) == 2, "an object");
+    check(write_fresh(2, 0, 3) == 0 && write_fresh(2, 1, 3) == 0, "two blocks of it");
+    flush_now();
+    check(ostore_verify(&st, reach, 0) == 0, "the store verifies before the break");
+    uint64_t under = 0;
+    for (uint64_t p = 0; p < dev_pages; p++) {
+        const struct ostore_reach* r = &reach[p];
+        int                        node = r->record == 2 && r->kind == OSTORE_AT_NODE;
+        if (node && (upper ? r->level == 2 : r->level == 1 && r->pos == 1)) {
+            dmain.mem[p * PAGE + 9] ^= 0x40;
+        }
+        under += r->record == 2 && (r->kind == OSTORE_AT_PAGE || node)
+              && (upper ? r->level < 2 : r->kind == OSTORE_AT_PAGE && r->pos / BLOCK == 1);
+    }
+    check(under == (upper ? 2 * (171 + 2 * 5) : 171), "what the node names");
+    check(ostore_delete(&st, 2) == 0, "the object deleted");
+    reports_allowed = 1;
+    reports_n = 0;
+    walk_out(0);
+    reports_allowed = 0;
+    check(reports_n == 2, "the lost node's two copies reported");
+    flush_now();
+    check(st.table.head.used == 0, "the record is free");
+    for (uint64_t p = 0; p < dev_pages; p++) {
+        const struct ostore_reach* r = &reach[p];
+        if (r->record != 2 || (r->kind != OSTORE_AT_PAGE && r->kind != OSTORE_AT_NODE)) {
+            continue;
+        }
+        int used = (int)(st.live[p >> 6] >> (p & 63) & 1);
+        int lost = upper ? r->level < 2 : r->kind == OSTORE_AT_PAGE && r->pos / BLOCK == 1;
+        check(
+            used == lost, "what the lost node named stays in use, and nothing else of the object");
+    }
+}
+
+/* A progress no step of this core leaves, which a table another writer
+ * made may have: inside a top of zeros, and inside a child of zeros below
+ * a node. The open takes any progress within the tree, and the walk passes
+ * the zeros from wherever it stands in them, so that such a drive is
+ * walked out and does not end its embedder at every open. Forged in
+ * memory and flushed, so that every hash on the drive is right: an object
+ * of two levels never written, its progress 1; one of three levels with
+ * block 1,100 alone written, its progress 600, inside the child of zeros
+ * that covers blocks 512 to 1,023. Nothing lies below either progress, so
+ * nothing is left of them. Then a top known with no place, which a step
+ * passes as it passes zeros. */
+static void walk_forged(void) {
+    fresh(242);
+    phase = "a progress no step leaves";
+    held_other = held_by_set;
+    memset(held_set, 0, sizeof held_set);
+    journaling = 0;
+    uint64_t a[2] = { 1, 43 };
+    uint64_t b[2] = { 2, 43 };
+    uint64_t c[2] = { 3, 43 };
+    check(
+        ostore_create(&st, a, 600, 0, 0) == 2 && ostore_create(&st, b, 1200 * BLOCK, 0, 0) == 3,
+        "an object of two levels and one of three");
+    check(write_fresh(3, 1100, 3) == 0, "block 1,100 of the second");
+    held_set[2] = 1;
+    held_set[3] = 1;
+    check(ostore_delete(&st, 2) == 0 && ostore_delete(&st, 3) == 0, "both deleted, held");
+    st.table.rec[2].progress = 1;
+    st.table.rec[3].progress = 600;
+    check(ostore_create(&st, c, 1, 0, 0) == 4, "a create, which marks their table page");
+    flush_now();
+    check(ostore_open(&st, &dmain, dev_pages) == 0, "the store with them opens");
+    check(ostore_verify(&st, reach, 1) == 0, "and verifies");
+    held_set[2] = 0;
+    held_set[3] = 0;
+    walk_out(0);
+    flush_now();
+    check(ostore_record(&st, 2) == NULL && ostore_record(&st, 3) == NULL, "both walked out");
+    (void)own_pages(1);
+    /* A top known and with no place, which the format can say, the open
+     * takes and verify reports: the walk passes it from its progress. */
+    phase = "a top of no place";
+    uint64_t d[2] = { 4, 43 };
+    uint64_t e[2] = { 5, 43 };
+    int64_t  rec = ostore_create(&st, d, 600, 0, 0);
+    check(rec >= 2, "an object of two levels");
+    held_set[rec] = 1;
+    check(ostore_delete(&st, (uint64_t)rec) == 0, "deleted, held");
+    memset(st.table.rec[rec].top.hash, 0x5a, HASH);
+    st.table.rec[rec].progress = 1;
+    check(ostore_create(&st, e, 1, 0, 0) >= 2, "a create, which marks its table page");
+    flush_now();
+    check(ostore_open(&st, &dmain, dev_pages) == 0, "the store with a top of no place opens");
+    held_set[rec] = 0;
+    walk_out(0);
+    flush_now();
+    check(ostore_record(&st, (uint64_t)rec) == NULL, "walked out");
+    (void)own_pages(1);
+}
+
+/* The bounds of a step, and of what a relative is asked. An original of
+ * ten blocks, nine written whole, and its clone, their tops apart by a
+ * block of the clone's own: the clone deleted, one step reads the clone's
+ * top and the original's for each block it passes as the original's,
+ * eight reads, and stands at block 7. The original then commits block 6,
+ * which ends where the clone's walk stands, and lets go of what it
+ * replaced: the clone has nothing that lies wholly below its progress
+ * (rel_walk). With both gone nothing of them is left. Then an object
+ * alone of 65 blocks written whole, which the walk lets go of without
+ * reading a node of a block: one step passes OSTORE_STEP_MOVES of them and
+ * no more. */
+static void walk_bounds(void) {
+    fresh(243);
+    phase = "a step's bounds";
+    held_other = held_by_set;
+    memset(held_set, 0, sizeof held_set);
+    journaling = 0;
+    uint64_t id[2] = { 1, 44 };
+    check(ostore_create(&st, id, 10 * BLOCK, 0, 0) == 2, "an original of ten blocks");
+    for (uint64_t b = 0; b < 9; b++) {
+        check(write_fresh(2, b, 1) == 0, "a block written whole");
+    }
+    id[0] = 2;
+    check(ostore_clone(&st, 2, id) == 3, "its clone");
+    check(write_fresh(3, 9, 3) == 0, "a block of the clone's own");
+    flush_now();
+    check(ostore_delete(&st, 3) == 0 && ostore_step(&st) == 1, "the clone deleted, a step");
+    check(st.table.rec[3].progress == 7, "a step stands where its reads stop it");
+    check(write_fresh(2, 6, 5) == 0, "the original's block 6, at the clone's progress");
+    walk_out(0);
+    flush_now();
+    check(ostore_delete(&st, 2) == 0, "the original deleted");
+    walk_out(0);
+    flush_now();
+    (void)own_pages(1);
+    phase = "a step's bounds";
+    id[0] = 3;
+    int64_t rec = ostore_create(&st, id, 65 * BLOCK, 0, 0);
+    check(rec >= 2, "an object alone of 65 blocks");
+    for (uint64_t b = 0; b < 65; b++) {
+        check(write_fresh((uint64_t)rec, b, 1) == 0, "a block written whole");
+    }
+    flush_now();
+    check(ostore_delete(&st, (uint64_t)rec) == 0 && ostore_step(&st) == 1, "deleted, a step");
+    check(
+        st.table.rec[rec].progress == OSTORE_STEP_MOVES,
+        "a step that reads no node passes OSTORE_STEP_MOVES blocks");
+    walk_out(0);
+    flush_now();
+    (void)own_pages(1);
+}
+
+/* Records made up to rec, objects of one page that stay; and then one at
+ * rec, of flags under owner, which a multiple of 16 puts on a table page
+ * of its own. */
+static void made_to(uint64_t rec) {
+    for (uint64_t n = st.table.head.count; n < rec; n++) {
+        uint64_t id[2] = { n, 71 };
+        check(ostore_create(&st, id, 1, 0, 0) == (int64_t)n, "a record between");
+    }
+}
+
+static uint64_t made_at(uint64_t rec, uint64_t flags, uint64_t owner) {
+    made_to(rec);
+    uint64_t id[2] = { rec, 72 };
+    check(ostore_create(&st, id, 1, flags, owner) == (int64_t)rec, "a record of a page of its own");
+    held_set[rec] = 1;
+    return rec;
+}
+
+/* What an operation changes of records other than its own, each record on
+ * a table page of its own and a flush before and after each operation, so
+ * that a page it changes and does not mark shows at the flush's begin
+ * (owed_by_marks): a create under an owner changes the owner's former
+ * first; a birth its record; a step that passes a born record the one the
+ * walk stands after; a clone its original; and a step that frees the
+ * clone the one before it in its family's ring. */
+static void marks(void) {
+    fresh(233);
+    phase = "the pages an operation marks";
+    held_other = held_by_set;
+    memset(held_set, 0, sizeof held_set);
+    journaling = 0;
+    uint64_t owner = made_at(16, 0, 0);
+    uint64_t first = made_at(32, 0, owner);
+    uint64_t original = made_at(48, 0, 0);
+    uint64_t born = made_at(64, OSTORE_REC_NEW, 0);
+    uint64_t after = made_at(80, OSTORE_REC_NEW, 0); /* held, before the born on the list */
+    flush_now();
+    check(
+        made_at(96, 0, owner) == 96 && st.table.rec[first].prev == 96,
+        "one made under the owner, before its former first");
+    flush_now();
+    check(ostore_born(&st, born) == 0, "a birth");
+    flush_now();
+    check(
+        ostore_step(&st) == 1 && st.dying == after && st.table.rec[after].dying == 0,
+        "the born passed, after one held");
+    flush_now();
+    made_to(112);
+    flush_now();
+    uint64_t id[2] = { 112, 72 };
+    check(ostore_clone(&st, original, id) == 112, "a clone");
+    flush_now();
+    check(ostore_delete(&st, 112) == 0, "the clone deleted");
+    flush_now();
+    check(ostore_step(&st) == 1 && ostore_record(&st, 112) != NULL, "its tree let go of");
+    flush_now();
+    check(
+        ostore_step(&st) == 1 && ostore_record(&st, 112) == NULL
+            && st.table.rec[original].relative == 0,
+        "its record freed, out of the ring");
+    flush_now();
+    check(ostore_verify(&st, reach, 0) == 0, "the store verifies");
+    check(ostore_open(&st, &dmain, dev_pages) == 0, "and opens again");
+}
+
+/* Records forged: a store whose table holds a record that is well formed
+ * in every way but one, which the open must refuse as corrupt
+ * (docs/store_plan.md 13, "On the drive"): a state no record has, a link
+ * to a record that does not name it back, a list that misses a record or
+ * comes back to itself, an owner owned by what it owns, an id under two
+ * records. Forged in the view as the nodes above are: the record's bytes
+ * changed in its table page at both its places, or a slot's in its
+ * bucket, the page's hash carried up to the superblock. The control, a
+ * field written again as it is, opens and verifies. */
+#define R_ID        0 /* a record's fields (lib/ostore.h, struct ostore_record) */
+#define R_FLAGS     16
+#define R_SIZE      24
+#define R_OWNER     104
+#define R_FIRST     112
+#define R_NEXT      120
+#define R_PREV      128
+#define R_RELATIVE  136
+#define R_PROGRESS  144
+#define R_DYING     152
+#define SB_DELETING 168
+#define B_SLOT      32 /* a bucket's first slot, of 32 bytes: an id, its record */
+
+/* Eight bytes at off of page q of object w made v, at both its places,
+ * the page's hash carried up. */
+static void forge_word(int w, uint64_t q, uint32_t off, uint64_t v) {
+    struct ostore_ptr top;
+    struct ostore_ptr x;
+    uint64_t          h = 0;
+    uint64_t          size = 0;
+    forge_top(w, &top, &h, &size);
+    forge_find(&top, h, 0, q, &x);
+    uint8_t* b = forge_wr(forge_pg(x.place[0]));
+    memcpy(b + off, &v, 8);
+    memcpy(forge_wr(forge_pg(x.place[1])), b, PAGE);
+    sha256(b, PAGE, x.hash);
+    forge_set(w, 0, q, &x);
+}
+
+static void forge_rec(uint64_t rec, uint32_t off, uint64_t v) {
+    forge_word(0, rec / 16, (uint32_t)(rec % 16) * 256 + off, v);
+}
+
+/* The view as forged opened: refused as corrupt, or with ok opened and
+ * verified. Nothing may be reported. */
+static void forged(int ok, const char* what) {
+    snprintf(forge_what, sizeof forge_what, "records forged: %s", what);
+    phase = forge_what;
+    reports_allowed = 0;
+    int64_t e = ostore_open(&vst, &dview, dev_pages);
+    if (ok) {
+        check(e == 0 && ostore_verify(&vst, vreach, 1) == 0, "the control opens and verifies");
+    } else {
+        check(e == OSTORE_E_CORRUPT, "the forged record refused as corrupt");
+    }
+    forge_clear();
+}
+
+/* Record 2 owns 5, 4 and 3, in that order; 6 is new and held; 7 is being
+ * deleted and held, the dying list's first, before 6; 8 was deleted and is
+ * free; 9 is an object alone. */
+static void forge_records(void) {
+    fresh(250);
+    phase = "records forged";
+    held_other = held_by_set;
+    memset(held_set, 0, sizeof held_set);
+    journaling = 0;
+    for (uint64_t r = 2; r <= 9; r++) {
+        uint64_t id[2] = { r, 51 };
+        int64_t  e = ostore_create(
+            &st, id, 1, r == 6 ? OSTORE_REC_NEW : 0, r >= 3 && r <= 5 ? 2 : 0);
+        check(e == (int64_t)r, "a record to forge");
+    }
+    held_set[6] = 1;
+    held_set[7] = 1;
+    check(ostore_delete(&st, 7) == 0 && ostore_delete(&st, 8) == 0, "two of them deleted");
+    walk_out(0);
+    flush_now();
+    check(ostore_verify(&st, reach, 0) == 0, "the store to forge verifies");
+    check(
+        st.dying == 7 && st.table.rec[7].dying == 6 && st.table.head.free == 8
+            && st.table.head.used == 7 && st.table.rec[2].first == 5,
+        "the records as the cases take them");
+    forge_layout();
+    forge_buf = malloc((uint64_t)FORGE_PAGES * PAGE);
+    check(forge_buf != NULL, "the forge's pages");
+    forge_clear();
+    forge_rec(3, R_NEXT, 0);
+    forged(1, "the control, a field written as it is");
+    forge_rec(9, R_FLAGS, OSTORE_REC_USED | 32);
+    forged(0, "a flag of no meaning");
+    forge_rec(9, R_FLAGS, OSTORE_REC_USED | OSTORE_REC_NEW);
+    forged(0, "new and not on the dying list");
+    forge_rec(9, R_FLAGS, OSTORE_REC_USED | OSTORE_REC_LISTED);
+    forged(0, "on the dying list by its flag, and not on it");
+    forge_rec(
+        7, R_FLAGS, OSTORE_REC_USED | OSTORE_REC_NEW | OSTORE_REC_DELETING | OSTORE_REC_LISTED);
+    forged(0, "new and being deleted, out of the index as one being deleted is");
+    forge_rec(7, R_OWNER, 2);
+    forge_rec(7, R_NEXT, 5);
+    forge_rec(5, R_PREV, 7);
+    forge_rec(2, R_FIRST, 7);
+    forged(0, "being deleted and among an owner's, linked both ways");
+    forge_rec(9, R_DYING, 6);
+    forged(0, "a dying link in a record not on the list");
+    forge_rec(9, R_PROGRESS, 1);
+    forged(0, "a progress in one that is not being deleted");
+    forge_rec(7, R_PROGRESS, 2);
+    forged(0, "a progress past its tree");
+    forge_rec(9, R_OWNER, 8);
+    forged(0, "an owner that is a free record");
+    forge_rec(9, R_OWNER, 2);
+    forged(0, "an owner that does not list it");
+    forge_rec(4, R_NEXT, 0);
+    forged(0, "an owner's list cut short");
+    forge_rec(2, R_FIRST, 4);
+    forged(0, "an owner's first that has one before it");
+    forge_rec(3, R_PREV, 5);
+    forged(0, "a neighbour that does not name it back");
+    forge_rec(5, R_NEXT, 0);
+    forge_rec(4, R_PREV, 3);
+    forge_rec(3, R_NEXT, 4);
+    forged(0, "two owned that name each other, a ring no owner's first reaches");
+    uint64_t k9 = 0;
+    while (k9 < st.index.bucket[0].count && st.index.bucket[0].slot[k9].record != 9) {
+        k9++;
+    }
+    check(st.table.rec[1].size == 1 && k9 < st.index.bucket[0].count, "one bucket, record 9 in it");
+    forge_rec(9, R_ID, 3);
+    forge_word(1, 0, B_SLOT + 32 * (uint32_t)k9, 3);
+    forged(0, "two records under one id, each in the index");
+    forge_rec(2, R_OWNER, 3);
+    forge_rec(3, R_FIRST, 2);
+    forged(0, "an owner owned by what it owns");
+    uint64_t zero = 0;
+    forge_sb_put(SB_DELETING, &zero, 8);
+    forged(0, "the dying list lost");
+    forge_rec(6, R_DYING, 7);
+    forged(0, "the dying list come back to itself");
+    forge_rec(0, 0, 0);
+    forged(0, "a free record on no list");
+    forge_rec(8, R_NEXT, 8);
+    forged(0, "the free list come back to itself");
+    forge_rec(8, R_SIZE, 1);
+    forged(0, "a free record with a field");
+    forge_rec(0, 16, 8);
+    forged(0, "more records in use than there are");
+    forge_rec(9, R_RELATIVE, 8);
+    forged(0, "a relative that is a free record");
+    free(forge_buf);
+}
+
 int main(void) {
     j_old = malloc((uint64_t)JOURNAL_MAX * PAGE);
     srcbuf = malloc(BLOCK_BYTES);
@@ -2708,14 +4028,36 @@ int main(void) {
     family();
     dense();
     limits();
+    deleting();
+    for (uint32_t order = 0; order < 4; order++) {
+        delete_clone(order);
+    }
+    delete_tall(0);
+    delete_tall(1);
+    delete_short();
+    walk_states();
+    many_owned();
+    fill_delete();
+    delete_owed();
+    walk_lost(0);
+    walk_lost(1);
+    walk_forged();
+    walk_bounds();
+    marks();
+    forge_records();
     printf(
         "ostoretest: %d seeds and one on 32 GiB, %" PRIu64 " operations, %" PRIu64
-        " commits (%" PRIu64 " refused for room), %" PRIu64 " flushes, %" PRIu64 " cuts (%" PRIu64
-        " losing writes since a sync), %" PRIu64 " pages broken, %" PRIu64 " opens again: ok\n",
+        " commits (%" PRIu64 " refused for room), %" PRIu64 " deletes, %" PRIu64
+        " steps of the walk, %" PRIu64 " objects it freed, %" PRIu64 " flushes, %" PRIu64
+        " cuts (%" PRIu64 " losing writes since a sync), %" PRIu64 " pages broken, %" PRIu64
+        " opens again: ok\n",
         SEEDS,
         stat_ops,
         stat_commits,
         stat_full,
+        stat_deletes,
+        stat_steps,
+        stat_freed,
         stat_flushes,
         stat_cuts,
         stat_drops,

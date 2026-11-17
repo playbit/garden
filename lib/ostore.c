@@ -68,7 +68,7 @@ struct super { /* a superblock, 4,096 bytes */
     uint8_t           free_hash[HASH]; /* the free-space area's top entry */
     uint64_t          free_home;
     uint64_t          free_pages; /* zeros in the bitmap it names */
-    uint64_t          deleting;   /* the first object being deleted: 0, nothing deletes yet */
+    uint64_t          deleting;   /* the dying list's first record, 0 for none */
     uint8_t           hash[HASH]; /* of the superblock with this field zero */
     uint8_t           zero[PAGE - 208];
 };
@@ -77,6 +77,10 @@ _Static_assert(sizeof(struct super) == PAGE, "a superblock is a page");
 _Static_assert(offsetof(struct super, hash) == 176, "the superblock's hash is at 176");
 _Static_assert(sizeof(struct ostore_ptr) == 56, "a pointer is 56 bytes");
 _Static_assert(sizeof(struct ostore_record) == 256, "a record is 256 bytes");
+_Static_assert(offsetof(struct ostore_record, dying) == 152, "a record's dying link is at 152");
+_Static_assert(
+    OSTORE_OWED_STEP >= OSTORE_OWED(4) && OSTORE_OWED_STEP >= OSTORE_OWED_DELETE,
+    "a step is admitted for the most it marks: a record freed, a record marked");
 _Static_assert(sizeof(struct ostore_head) == 256, "record 0 is a record's size");
 _Static_assert(sizeof(struct ostore_bucket) == PAGE, "a bucket is a page");
 _Static_assert(sizeof(struct ostore_entry) == 40, "a free-space entry is 40 bytes");
@@ -304,10 +308,10 @@ static int layout(struct ostore* s, uint64_t pages) {
     s->end_area = pages - 2 - 2 * (uint64_t)first;
     s->area_end = s->end_area;
     /* What a cell's operation leaves free beside what the next flush is
-     * owed: a sixty-fourth, which no flush takes from (room_for), and at
-     * the smallest device more than an extent, which is what puts a
-     * flush's second copies in another extent than the first. */
-    _Static_assert(OSTORE_DEVICE_MIN / 64 > BLOCK, "the reserve is more than an extent");
+     * owed: a sixty-fourth, which no flush takes from (room_for) and which
+     * a delete, a birth and a step go into, down to OSTORE_FLOOR
+     * (room_floor). */
+    _Static_assert(OSTORE_DEVICE_MIN / 64 > OSTORE_FLOOR, "the reserve is more than the floor");
     s->reserve = pages / 64;
     return 1;
 }
@@ -545,7 +549,7 @@ static void node_places(struct ostore* s, uint32_t len, uint64_t first, uint64_t
 
 /* Places for n single pages in runs from the cursor, page i not in the
  * extent of avoid[i] when avoid is given: a flush's pages, which were
- * counted and left free above the reserve, so that each is found, outside
+ * counted and left free above the floor, so that each is found, outside
  * any one extent too ("What the next flush owes", below). */
 static void place_pages(
     struct ostore* s, uint64_t* cursor, uint32_t n, const uint64_t* avoid, uint64_t* out) {
@@ -832,6 +836,7 @@ static int node_read_from(
     uint32_t len = form_pages(form_of(x->place[0]));
     for (uint32_t c = from; c < 2; c++) {
         dev_read(s, pg(x->place[c]), s->nbuf[0], len);
+        s->reads++;
         if (copy_ok(s, s->nbuf[0], x, level, own, n)) {
             return 1;
         }
@@ -979,21 +984,25 @@ static void own_grow(struct ostore* s, int w, uint64_t pages) {
  * The admission. A cell's operation, a create, a clone, a grow or a
  * transaction, is refused as full unless the free pages cover the
  * reserve, the pages it takes itself, what is owed, and what it may add
- * to that (room_for, OSTORE_OWED). So when it ends
+ * to that (room_for, OSTORE_OWED). A birth, a delete and a step of the
+ * walk take no page, and are refused unless the free pages cover the
+ * floor, what is owed and what they may add (room_floor): they go into
+ * the reserve, which is what docs/store_plan.md 5 keeps it for. So when
+ * any of them ends
  *
- *     free pages >= reserve + owed                       (op_done)
+ *     free pages >= floor + owed                         (op_done)
  *
- * and that holds whenever pages are owed: between operations the free
- * pages change only at a flush, whose begin takes at most what is owed
- * and sets it to zero, and whose end frees.
+ * with the reserve for the floor after a cell's operation, and that holds
+ * whenever pages are owed: between operations the free pages change only
+ * at a flush, whose begin takes at most what is owed and sets it to zero,
+ * and whose end frees.
  *
  * So a flush finds its pages. At its begin the inequality holds or nothing
  * is owed, and then nothing is taken. Before each page it places, the free
- * pages are the reserve and what it has yet to take, so there is one. A
+ * pages are the floor and what it has yet to take, so there is one. A
  * second copy must lie in another extent than its first: an extent holds
- * at most 512 free pages and the reserve is more than that (layout), so
- * there is a free page outside any one extent as well. The reserve itself
- * is never taken from: it is what docs/store_plan.md 5 keeps for deletes. */
+ * at most 512 free pages and the floor is one more (OSTORE_FLOOR), so
+ * there is a free page outside any one extent as well. */
 
 /* Page q of object 0 or 1 (w) changed: the next flush writes it, and the
  * nodes above it, which is counted the first time for each. */
@@ -1025,13 +1034,21 @@ static int room_for(const struct ostore* s, uint64_t pages, uint64_t marks) {
     return s->free_pages >= s->reserve + pages + s->owed + marks;
 }
 
+/* Whether a birth, a delete or a step may go ahead: one that takes no
+ * page itself and adds at most marks to what the next flush is owed. It
+ * leaves the floor where a cell's other operations leave the reserve. */
+static int room_floor(const struct ostore* s, uint64_t marks) {
+    return s->free_pages >= OSTORE_FLOOR + s->owed + marks;
+}
+
 /* An admitted operation's end: it marked no more than it was admitted
  * for, limit being what was owed at its begin and its marks, and left the
- * flush's pages free above the reserve. */
-static void op_done(const struct ostore* s, uint64_t limit) {
+ * flush's pages free above keep, the reserve or the floor it was admitted
+ * against. */
+static void op_done(const struct ostore* s, uint64_t limit, uint64_t keep) {
     need(
         s,
-        s->owed <= limit && s->free_pages >= s->reserve + s->owed,
+        s->owed <= limit && s->free_pages >= keep + s->owed,
         "store: an operation left the next flush less than it is owed");
 }
 
@@ -1042,6 +1059,17 @@ const struct ostore_record* ostore_record(const struct ostore* s, uint64_t rec) 
         return NULL;
     }
     return &s->table.rec[rec];
+}
+
+/* A record in use that an operation may read or write: one being deleted
+ * only while the walk has let go of nothing of it, which it does once the
+ * embedder no longer holds it (ostore_host_held). */
+static struct ostore_record* object_at(struct ostore* s, uint64_t rec) {
+    struct ostore_record* r = (struct ostore_record*)ostore_record(s, rec);
+    if (r != NULL && (r->flags & OSTORE_REC_DELETING) != 0 && r->progress != 0) {
+        return NULL;
+    }
+    return r;
 }
 
 static void rec_dirty(struct ostore* s, uint64_t rec) {
@@ -1099,7 +1127,8 @@ int ostore_room(const struct ostore* s, const uint64_t* ids, uint32_t n) {
     if (n == 0) {
         return 1; /* nothing made, no record changed: what is free is no matter */
     }
-    if (n > OSTORE_RECORDS_MAX - s->table.head.count || !room_for(s, 0, n * OSTORE_OWED_CREATE)) {
+    if (n > OSTORE_RECORDS_MAX - 2 - s->table.head.used || !room_for(s, 0, n * OSTORE_OWED_CREATE))
+    {
         return 0;
     }
     uint64_t buckets = s->table.rec[1].size;
@@ -1151,10 +1180,35 @@ static void index_split(struct ostore* s) {
     rec_dirty(s, 1);
 }
 
-/* A new record under id, in the index: its number, or an error. marks is
- * what the caller's operation may add to what the flush is owed, all of
- * it: here record 0's page and the new record's, the id's bucket and the
- * two a split changes. */
+/* Record rec out of the index: the slot that names it in its id's bucket,
+ * its bucket's last slot moved into its place. The index keeps its
+ * buckets; none is merged. The bucket's page changes, and with it the
+ * index's top at the next flush, which is in record 1: its page is marked
+ * here, as a create and a split mark it, so that the flush marks nothing
+ * that was not counted. */
+static void index_remove(struct ostore* s, uint64_t rec) {
+    const uint64_t*       id = s->table.rec[rec].id;
+    struct ostore_bucket* b = bucket_for(s, id);
+    uint64_t              k = 0;
+    need(s, b->count <= OSTORE_BUCKET_SLOTS, "store: a bucket of more slots than it has");
+    while (k < b->count && b->slot[k].record != rec) {
+        k++;
+    }
+    need(
+        s,
+        k < b->count && b->slot[k].id[0] == id[0] && b->slot[k].id[1] == id[1],
+        "store: a record taken out of the index that is not in it");
+    b->count--;
+    b->slot[k] = b->slot[b->count];
+    memset(&b->slot[b->count], 0, sizeof b->slot[0]);
+    own_mark(s, 1, (uint64_t)(b - s->index.bucket));
+    rec_dirty(s, 1);
+}
+
+/* A new record under id, in the index: its number, or an error. A free
+ * record before a fresh one. marks is what the caller's operation may add
+ * to what the flush is owed, all of it: here record 0's page and the new
+ * record's, the id's bucket and the two a split changes. */
 static int64_t record_new(struct ostore* s, const uint64_t id[2], uint64_t marks) {
     need(s, !s->tx_open, "store: an object made inside a transaction");
     if (id[0] == 0 && id[1] == 0) {
@@ -1164,17 +1218,27 @@ static int64_t record_new(struct ostore* s, const uint64_t id[2], uint64_t marks
         return OSTORE_E_EXISTS;
     }
     struct ostore_bucket* b = bucket_for(s, id);
-    if (s->table.head.count == OSTORE_RECORDS_MAX || b->count == OSTORE_BUCKET_SLOTS
+    struct ostore_head*   h = &s->table.head;
+    if ((h->free == 0 && h->count == OSTORE_RECORDS_MAX) || b->count == OSTORE_BUCKET_SLOTS
         || !room_for(s, 0, marks))
     {
         return OSTORE_E_FULL; /* the last: the flush that writes the record needs its pages */
     }
-    uint64_t rec = s->table.head.count++;
-    s->table.head.used++;
-    if (rec / 16 == s->table_size) { /* the first record of a page */
-        s->table_size++;
-        own_grow(s, 0, s->table_size);
+    uint64_t rec = h->free;
+    if (rec != 0) {
+        need(
+            s,
+            rec >= 2 && rec < h->count && s->table.rec[rec].flags == 0,
+            "store: the free list names a record that is not free");
+        h->free = s->table.rec[rec].next;
+    } else {
+        rec = h->count++;
+        if (rec / 16 == s->table_size) { /* the first record of a page */
+            s->table_size++;
+            own_grow(s, 0, s->table_size);
+        }
     }
+    h->used++;
     struct ostore_record* r = &s->table.rec[rec];
     memset(r, 0, sizeof *r);
     r->id[0] = id[0];
@@ -1188,12 +1252,84 @@ static int64_t record_new(struct ostore* s, const uint64_t id[2], uint64_t marks
     return (int64_t)rec;
 }
 
-int64_t ostore_create(struct ostore* s, const uint64_t id[2], uint64_t pages, uint64_t flags) {
-    if (pages == 0 || pages > OSTORE_SIZE_MAX || (flags & ~(uint64_t)OSTORE_REC_SYNCED) != 0) {
+/* A record onto the dying list, at its front: its page changes, and the
+ * superblock's first. The walk's place holds: it looks after a record
+ * still on the list, or from the new front. */
+static void dying_push(struct ostore* s, uint64_t rec) {
+    struct ostore_record* r = &s->table.rec[rec];
+    need(s, (r->flags & OSTORE_REC_LISTED) == 0, "store: a record put on the dying list twice");
+    r->flags |= OSTORE_REC_LISTED;
+    r->dying = s->dying;
+    s->dying = rec;
+    s->dying_count++;
+    rec_dirty(s, rec);
+}
+
+/* The record the walk stands at, the one after s->step_after, off the
+ * dying list: the one before it there, or the superblock, names the
+ * next. */
+static void dying_pass(struct ostore* s, uint64_t rec) {
+    struct ostore_record* r = &s->table.rec[rec];
+    need(
+        s,
+        (r->flags & OSTORE_REC_LISTED) != 0 && s->dying_count > 0,
+        "store: a record taken off the dying list that is not on it");
+    if (s->step_after != 0) {
+        s->table.rec[s->step_after].dying = r->dying;
+        rec_dirty(s, s->step_after);
+    } else {
+        s->dying = r->dying;
+    }
+    r->dying = 0;
+    r->flags &= ~(uint64_t)OSTORE_REC_LISTED;
+    s->dying_count--;
+    rec_dirty(s, rec);
+}
+
+/* A record marked as being deleted: out of the index, off its owner's
+ * list, onto the dying list unless it is there. Its record changes, record
+ * 1's for the index, its owner's or that of the one before it among its
+ * owner's, that of the one after it, and its id's bucket:
+ * OSTORE_OWED_DELETE at the most. What it owns stays under it and its
+ * tree whole, for the walk. */
+static void record_doom(struct ostore* s, uint64_t rec) {
+    struct ostore_record* r = &s->table.rec[rec];
+    index_remove(s, rec);
+    if (r->owner != 0 && r->prev != 0) {
+        s->table.rec[r->prev].next = r->next;
+        rec_dirty(s, r->prev);
+    } else if (r->owner != 0) {
+        s->table.rec[r->owner].first = r->next;
+        rec_dirty(s, r->owner);
+    }
+    if (r->next != 0) {
+        s->table.rec[r->next].prev = r->prev;
+        rec_dirty(s, r->next);
+    }
+    r->owner = 0;
+    r->next = 0;
+    r->prev = 0;
+    r->flags = (r->flags & ~(uint64_t)OSTORE_REC_NEW) | OSTORE_REC_DELETING;
+    if ((r->flags & OSTORE_REC_LISTED) == 0) {
+        dying_push(s, rec);
+    }
+    rec_dirty(s, rec);
+}
+
+int64_t ostore_create(
+    struct ostore* s, const uint64_t id[2], uint64_t pages, uint64_t flags, uint64_t owner) {
+    if (pages == 0 || pages > OSTORE_SIZE_MAX
+        || (flags & ~(uint64_t)(OSTORE_REC_SYNCED | OSTORE_REC_NEW)) != 0)
+    {
         return OSTORE_E_INVALID;
     }
-    uint64_t limit = s->owed + OSTORE_OWED_CREATE;
-    int64_t  rec = record_new(s, id, OSTORE_OWED_CREATE);
+    const struct ostore_record* o = ostore_record(s, owner);
+    if (owner != 0 && (o == NULL || (o->flags & OSTORE_REC_DELETING) != 0)) {
+        return OSTORE_E_INVALID;
+    }
+    uint64_t marks = owner != 0 ? OSTORE_OWED_OWNED : OSTORE_OWED_CREATE;
+    uint64_t limit = s->owed + marks;
+    int64_t  rec = record_new(s, id, marks);
     if (rec < 0) {
         return rec;
     }
@@ -1202,8 +1338,53 @@ int64_t ostore_create(struct ostore* s, const uint64_t id[2], uint64_t pages, ui
     r->size = pages;
     r->height = height_for(pages);
     set_zero(s, &r->top, (uint32_t)r->height);
-    op_done(s, limit);
+    if (owner != 0) { /* the first of its owner's: the owner's record, and the first before */
+        struct ostore_record* w = &s->table.rec[owner];
+        r->owner = owner;
+        r->next = w->first;
+        if (w->first != 0) {
+            s->table.rec[w->first].prev = (uint64_t)rec;
+            rec_dirty(s, w->first);
+        }
+        w->first = (uint64_t)rec;
+        rec_dirty(s, owner);
+    }
+    if ((flags & OSTORE_REC_NEW) != 0) {
+        dying_push(s, (uint64_t)rec);
+    }
+    op_done(s, limit, s->reserve);
     return rec;
+}
+
+int64_t ostore_born(struct ostore* s, uint64_t rec) {
+    need(s, !s->tx_open, "store: a birth inside a transaction");
+    struct ostore_record* r = (struct ostore_record*)ostore_record(s, rec);
+    if (r == NULL || (r->flags & OSTORE_REC_NEW) == 0) {
+        return OSTORE_E_INVALID;
+    }
+    if (!room_floor(s, OSTORE_OWED(1))) {
+        return OSTORE_E_FULL;
+    }
+    uint64_t limit = s->owed + OSTORE_OWED(1);
+    r->flags &= ~(uint64_t)OSTORE_REC_NEW; /* on the dying list still: the walk passes it */
+    rec_dirty(s, rec);
+    op_done(s, limit, OSTORE_FLOOR);
+    return 0;
+}
+
+int64_t ostore_delete(struct ostore* s, uint64_t rec) {
+    need(s, !s->tx_open, "store: a delete inside a transaction");
+    const struct ostore_record* r = ostore_record(s, rec);
+    if (r == NULL || (r->flags & OSTORE_REC_DELETING) != 0) {
+        return OSTORE_E_INVALID;
+    }
+    if (!room_floor(s, OSTORE_OWED_DELETE)) {
+        return OSTORE_E_FULL;
+    }
+    uint64_t limit = s->owed + OSTORE_OWED_DELETE;
+    record_doom(s, rec);
+    op_done(s, limit, OSTORE_FLOOR);
+    return 0;
 }
 
 /* The number of objects in rec's family, itself among them. */
@@ -1217,7 +1398,7 @@ static uint32_t family_size(const struct ostore* s, uint64_t rec) {
 }
 
 int64_t ostore_clone(struct ostore* s, uint64_t rec, const uint64_t id[2]) {
-    if (ostore_record(s, rec) == NULL) {
+    if (object_at(s, rec) == NULL) {
         return OSTORE_E_INVALID;
     }
     if (family_size(s, rec) >= OSTORE_FAMILY_MAX) {
@@ -1230,7 +1411,7 @@ int64_t ostore_clone(struct ostore* s, uint64_t rec, const uint64_t id[2]) {
     }
     struct ostore_record* o = &s->table.rec[rec];
     struct ostore_record* r = &s->table.rec[c];
-    r->flags = o->flags;
+    r->flags = o->flags & (OSTORE_REC_USED | OSTORE_REC_SYNCED);
     r->size = o->size;
     r->height = o->height;
     r->generation = o->generation;
@@ -1238,13 +1419,13 @@ int64_t ostore_clone(struct ostore* s, uint64_t rec, const uint64_t id[2]) {
     r->relative = o->relative != 0 ? o->relative : rec;
     o->relative = (uint64_t)c;
     rec_dirty(s, rec);
-    op_done(s, limit);
+    op_done(s, limit, s->reserve);
     return c;
 }
 
 int64_t ostore_grow(struct ostore* s, uint64_t rec, uint64_t pages) {
     need(s, !s->tx_open, "store: a grow inside a transaction");
-    struct ostore_record* r = (struct ostore_record*)ostore_record(s, rec);
+    struct ostore_record* r = object_at(s, rec);
     if (r == NULL || pages == 0) {
         return OSTORE_E_INVALID;
     }
@@ -1278,7 +1459,7 @@ int64_t ostore_grow(struct ostore* s, uint64_t rec, uint64_t pages) {
     r->size += pages;
     r->height = to;
     rec_dirty(s, rec);
-    op_done(s, limit);
+    op_done(s, limit, s->reserve);
     return (int64_t)r->size;
 }
 
@@ -1438,7 +1619,7 @@ static int64_t block_whole(
 
 int64_t ostore_block_read(
     struct ostore* s, uint64_t rec, uint64_t block, uint8_t* dst, struct ostore_block* out) {
-    const struct ostore_record* r = ostore_record(s, rec);
+    const struct ostore_record* r = object_at(s, rec);
     if (r == NULL || block >= blocks_of(r)) {
         return OSTORE_E_INVALID;
     }
@@ -1466,7 +1647,7 @@ int64_t ostore_block_read(
 }
 
 int64_t ostore_block_next(struct ostore* s, uint64_t rec, uint64_t from) {
-    const struct ostore_record* r = ostore_record(s, rec);
+    const struct ostore_record* r = object_at(s, rec);
     if (r == NULL) {
         return OSTORE_E_INVALID;
     }
@@ -1520,7 +1701,7 @@ int64_t ostore_block_next(struct ostore* s, uint64_t rec, uint64_t from) {
 
 int64_t ostore_block_pages(
     struct ostore* s, uint64_t rec, uint64_t block, uint64_t pages[OSTORE_BLOCK_PAGES / 64]) {
-    const struct ostore_record* r = ostore_record(s, rec);
+    const struct ostore_record* r = object_at(s, rec);
     if (r == NULL || block >= blocks_of(r)) {
         return OSTORE_E_INVALID;
     }
@@ -1559,8 +1740,9 @@ int64_t ostore_block_pages(
  * transaction (old[l] for the object's levels up to height h): ALL when
  * q's pointer at a level has old's places there, so that everything below
  * is shared, and when a node of q's cannot be read, so that nothing is
- * released; NONE when q has nothing at the position; else SOME with q's
- * pointer at level stop in *x. */
+ * released; NONE when q has nothing at the position, which one being
+ * deleted has not of what lies wholly below its progress; else SOME with
+ * q's pointer at level stop in *x. */
 static uint32_t rel_walk(
     struct ostore*           s,
     uint64_t                 q,
@@ -1573,6 +1755,11 @@ static uint32_t rel_walk(
     uint32_t                    hq = (uint32_t)r->height;
     if (hq < stop || pos_at(block, hq) != 0) {
         return HOLDS_NONE;
+    }
+    if ((r->flags & OSTORE_REC_DELETING) != 0
+        && block_at(pos_at(block, stop) + 1, stop) <= r->progress)
+    {
+        return HOLDS_NONE; /* the walk let go of it, or passed it as another's */
     }
     struct ostore_ptr cur = r->top;
     for (uint32_t l = hq; l >= stop; l--) {
@@ -1652,21 +1839,28 @@ static void release_block(
     }
 }
 
-/* A node above level 1 that a write replaced, old[l], released unless a
- * relative holds it at its position. */
-static void release_upper(
-    struct ostore* s, uint64_t rec, uint32_t l, uint64_t pos, const struct ostore_ptr* old) {
-    if (old[l].place[0] == 0) {
-        return;
-    }
+/* Whether a relative of rec holds all of what old[l] names at block's
+ * position of level l. */
+static int held_whole(
+    struct ostore* s, uint64_t rec, uint64_t block, uint32_t l, const struct ostore_ptr* old) {
     const struct ostore_record* r = &s->table.rec[rec];
     uint64_t                    q = r->relative;
     for (uint32_t k = 0; q != 0 && q != rec && k < OSTORE_FAMILY_MAX; k++) {
         struct ostore_ptr x;
-        if (rel_walk(s, q, block_at(pos, l), l, old, (uint32_t)r->height, &x) == HOLDS_ALL) {
-            return;
+        if (rel_walk(s, q, block, l, old, (uint32_t)r->height, &x) == HOLDS_ALL) {
+            return 1;
         }
         q = s->table.rec[q].relative;
+    }
+    return 0;
+}
+
+/* A node above level 1 that a write replaced or the walk passed, old[l],
+ * released unless a relative holds it at its position. */
+static void release_upper(
+    struct ostore* s, uint64_t rec, uint32_t l, uint64_t pos, const struct ostore_ptr* old) {
+    if (old[l].place[0] == 0 || held_whole(s, rec, block_at(pos, l), l, old)) {
+        return;
     }
     release_ptr(s, &old[l], 0);
 }
@@ -2059,7 +2253,7 @@ int64_t ostore_tx_write(
     const uint64_t*      changed,
     struct ostore_block* node) {
     need(s, s->tx_open, "store: a write outside a transaction");
-    const struct ostore_record* r = ostore_record(s, rec);
+    const struct ostore_record* r = object_at(s, rec);
     if (r == NULL || block >= blocks_of(r)) {
         return OSTORE_E_INVALID;
     }
@@ -2116,7 +2310,7 @@ int64_t ostore_tx_end(struct ostore* s) {
     need(s, s->tx_open, "store: a transaction ended that was not begun");
     object_finish(s);
     ranges_free(s);
-    op_done(s, s->tx_owed);
+    op_done(s, s->tx_owed, s->reserve);
     s->tx_open = 0;
     if (s->tx_written > 0) {
         s->generation = s->tx_gen;
@@ -2124,6 +2318,210 @@ int64_t ostore_tx_end(struct ostore* s) {
         s->changed = 1;
     }
     return (int64_t)s->generation;
+}
+
+/* ---- Deleting --------------------------------------------------------- */
+
+/* An object is deleted in pieces, each under one hold of the embedder's
+ * lock (ostore_step). Its record says how far it is: what it owns is
+ * marked one record a step, each put on the dying list in its turn, so
+ * nothing recurses; then its tree is let go of in block order, progress
+ * the blocks passed; then the record is free. A block's pages and node are
+ * let go of unless a relative has them at their position, and a node above
+ * once the walk has passed its last block, by the rule a transaction
+ * releases what it replaced by (release_block, release_upper). A relative
+ * asked in its turn has nothing that lies wholly below this progress
+ * (rel_walk), so of two that share a page the one that passes it second
+ * lets go of it.
+ *
+ * What a step lets go of is free at the end of the next flush to begin,
+ * and that flush writes the record with its progress and the bitmap
+ * without those pages, so the drive never has one without the other.
+ * After a power cut the walk goes on from the progress the drive has. */
+
+/* Whether the walk, standing at block, passes what old[level] names at
+ * block's position, to its end: zeros or nothing on this machine,
+ * wherever the walk stands in it, and what a relative has all of, where
+ * it begins. A progress inside a child of zeros is none that a step of
+ * this core leaves, but one the open takes, which a table another writer
+ * made may have: so the walk goes on from any progress within the tree,
+ * and reads no node that is not one. */
+static int walk_passes(
+    struct ostore* s, uint64_t rec, uint64_t block, uint32_t level, const struct ostore_ptr* old) {
+    if (zero_at(s, &old[level], level) || old[level].place[0] == 0) {
+        return 1;
+    }
+    return block % block_at(1, level) == 0 && held_whole(s, rec, block, level, old);
+}
+
+/* Block b of a tree being let go of, old[1] its pointer: its pages' places
+ * into s->cand, from its node or its extent, and they and the node let go
+ * of unless a relative has them there. Of a node that cannot be read,
+ * which was reported, the node alone: its pages stay in use, lost with
+ * it. */
+static void walk_block(struct ostore* s, uint64_t rec, uint64_t b, const struct ostore_ptr* old) {
+    const struct ostore_ptr* x = &old[1];
+    memset(s->cand, 0, sizeof s->cand);
+    if (form_of(x->place[0]) == OSTORE_FORM_WHOLE) {
+        for (uint32_t i = 0; i < BLOCK; i++) {
+            s->cand[i] = pg(x->place[0]) + i;
+        }
+    } else if (node_read(s, x, 1, &s->walk[1])) {
+        for (uint32_t i = 0; i < BLOCK; i++) {
+            s->cand[i] = s->walk[1].child[i].place[0];
+        }
+    }
+    release_block(s, rec, b, old);
+}
+
+/* The nodes of level from and above that end where the walk now stands,
+ * old[l] each: let go of unless a relative has one at its position. */
+static void walk_ended(
+    struct ostore* s, uint64_t rec, uint32_t from, const struct ostore_ptr* old) {
+    const struct ostore_record* r = &s->table.rec[rec];
+    for (uint32_t l = from; l <= r->height && r->progress % block_at(1, l) == 0; l++) {
+        release_upper(s, rec, l, pos_at(r->progress - 1, l), old);
+    }
+}
+
+/* A piece of the walk of record rec's tree, from its progress on:
+ * positions in block order until OSTORE_STEP_READS nodes were read or
+ * OSTORE_STEP_MOVES positions passed. From the top down the path to the
+ * block the walk stands at, a child that is passed (walk_passes) is one
+ * move whatever it covers, to its end and past the children of zeros
+ * after it; else the block is let go of (walk_block). A node on the path
+ * that cannot be read, reported, is passed with all it named, which stays
+ * in use. The record's progress is further on when it returns. */
+static void tree_step(struct ostore* s, uint64_t rec) {
+    struct ostore_record* r = &s->table.rec[rec];
+    uint32_t              h = (uint32_t)r->height;
+    uint64_t              span = block_at(1, h);
+    uint64_t              reads = s->reads;
+    uint64_t              at[OSTORE_LEVELS + 1]; /* the position s->walk holds at each level */
+    uint32_t              have = 0;
+    struct ostore_ptr     old[OSTORE_LEVELS + 1];
+    for (uint32_t l = 1; l <= OSTORE_LEVELS; l++) {
+        set_zero(s, &old[l], l);
+    }
+    old[h] = r->top;
+    if (walk_passes(s, rec, r->progress, h, old)) {
+        r->progress = span;
+    }
+    /* One position at the least, whatever asking the relatives of the top
+     * read: a step that moved nothing would be run again and move nothing
+     * again. */
+    for (uint32_t move = 0;
+         r->progress < span
+         && (move == 0 || (move < OSTORE_STEP_MOVES && s->reads - reads < OSTORE_STEP_READS));
+         move++)
+    {
+        uint64_t b = r->progress;
+        uint32_t l = h;
+        int      lost = 0;
+        int      pass = 0;
+        while (l >= 2 && !lost && !pass) { /* Bound: a level a turn */
+            if ((have >> l & 1) == 0 || at[l] != pos_at(b, l)) {
+                have &= ~(1u << l);
+                lost = !node_read(s, &old[l], l, &s->walk[l]);
+                if (lost) {
+                    break;
+                }
+                have |= 1u << l;
+                at[l] = pos_at(b, l);
+            }
+            old[l - 1] = s->walk[l].child[child_of(b, l)];
+            pass = walk_passes(s, rec, b, l - 1, old);
+            l -= !pass;
+        }
+        if (lost) { /* the node of level l on the path */
+            release_upper(s, rec, l, pos_at(b, l), old);
+            r->progress = block_at(pos_at(b, l) + 1, l);
+            walk_ended(s, rec, l + 1, old);
+        } else if (pass) { /* the child of level l - 1 that begins at b */
+            uint32_t k = child_of(b, l) + 1;
+            while (k < BLOCK && zero_at(s, &s->walk[l].child[k], l - 1)) {
+                k++;
+            }
+            r->progress = block_at(pos_at(b, l), l) + k * block_at(1, l - 1);
+            walk_ended(s, rec, l, old);
+        } else {
+            walk_block(s, rec, b, old);
+            r->progress = b + 1;
+            walk_ended(s, rec, 2, old);
+        }
+    }
+    rec_dirty(s, rec);
+}
+
+/* A record being deleted with nothing left: out of its family's ring, off
+ * the dying list, where the walk stands at it, and free. Its page changes,
+ * record 0's, that of the one before it in the ring and that of the one
+ * before it on the list. */
+static void record_free(struct ostore* s, uint64_t rec) {
+    struct ostore_record* r = &s->table.rec[rec];
+    uint64_t              p = r->relative;
+    for (uint32_t k = 0; p != 0 && s->table.rec[p].relative != rec && k < OSTORE_FAMILY_MAX; k++) {
+        p = s->table.rec[p].relative;
+    }
+    need(
+        s,
+        r->relative == 0 || (p != 0 && s->table.rec[p].relative == rec),
+        "store: a family's ring that does not close");
+    if (p != 0) {
+        s->table.rec[p].relative = r->relative == p ? 0 : r->relative;
+        rec_dirty(s, p);
+    }
+    dying_pass(s, rec);
+    memset(r, 0, sizeof *r);
+    r->next = s->table.head.free;
+    s->table.head.free = rec;
+    s->table.head.used--;
+    rec_dirty(s, 0);
+    rec_dirty(s, rec);
+}
+
+int ostore_step(struct ostore* s) {
+    need(s, !s->tx_open, "store: a step inside a transaction");
+    for (uint32_t k = 0; k < OSTORE_STEP_RECORDS; k++) {
+        uint64_t rec = s->step_after != 0 ? s->table.rec[s->step_after].dying : s->dying;
+        if (rec == 0 && s->step_after == 0) {
+            return 0; /* nothing is on the list */
+        }
+        if (rec == 0) {
+            s->step_after = 0; /* the list's end: from its first again */
+            continue;
+        }
+        need(s, rec >= 2 && rec < s->table.head.count, "store: the dying list names no record");
+        struct ostore_record* r = &s->table.rec[rec];
+        need(
+            s,
+            (r->flags & (OSTORE_REC_USED | OSTORE_REC_LISTED))
+                == (OSTORE_REC_USED | OSTORE_REC_LISTED),
+            "store: the dying list names a record that is not on it");
+        int born = (r->flags & (OSTORE_REC_NEW | OSTORE_REC_DELETING)) == 0;
+        if (!born && ostore_host_held(s->dev, rec)) {
+            s->step_after = rec;
+            continue;
+        }
+        if (!room_floor(s, OSTORE_OWED_STEP)) {
+            return OSTORE_E_FULL; /* until a flush's end: the caller is told, not left to guess */
+        }
+        uint64_t limit = s->owed + OSTORE_OWED_STEP;
+        if (born) {
+            dying_pass(s, rec);
+        } else if ((r->flags & OSTORE_REC_NEW) != 0) {
+            record_doom(s, rec);
+        } else if (r->first != 0) {
+            record_doom(s, r->first); /* held or not: it is whole while it is held */
+        } else if (r->progress < block_at(1, (uint32_t)r->height)) {
+            tree_step(s, rec);
+        } else {
+            record_free(s, rec);
+        }
+        op_done(s, limit, OSTORE_FLOOR);
+        return 1;
+    }
+    return 0;
 }
 
 /* ---- The free-space area ---------------------------------------------- */
@@ -2477,6 +2875,7 @@ static void super_build(struct ostore* s) {
     memcpy(sb->free_hash, w ? s->fl_item_hash[top] : s->item_hash[top], HASH);
     sb->free_home = w ? 1u - s->item_home[top] : s->item_home[top];
     sb->free_pages = s->free_pages + s->prior_pages;
+    sb->deleting = s->dying;
     sha256(sb, sizeof *sb, sb->hash);
     s->fl_letter = 1u - s->letter;
 }
@@ -2512,14 +2911,14 @@ uint64_t ostore_flush_begin(struct ostore* s) {
     s->next_pages = 0;
     s->fl_writes = 0;
     s->fl_data_used = 0;
-    /* The pages of objects 0 and 1: counted, and free above the reserve
+    /* The pages of objects 0 and 1: counted, and free above the floor
      * ("What the next flush owes"). */
     uint64_t owed = s->owed;
     uint64_t free = s->free_pages;
     need(
         s,
-        owed == 0 || free >= s->reserve + owed,
-        "store: a flush begun with less free than it is owed above the reserve");
+        owed == 0 || free >= OSTORE_FLOOR + owed,
+        "store: a flush begun with less free than it is owed above the floor");
     struct ostore_record* r1 = &s->table.rec[1];
     if (own_flush(s, 1, r1->size, &r1->top)) {
         r1->height = own_height_for(r1->size);
@@ -2602,6 +3001,8 @@ void ostore_stats(const struct ostore* s, struct ostore_stats* out) {
     out->pages = s->pages;
     out->free_pages = s->free_pages;
     out->objects = s->table.head.used;
+    out->records = s->table.head.count;
+    out->dying = s->dying_count;
     out->commits = s->st_commits;
     out->whole = s->st_whole;
     out->nodes = s->st_nodes;
@@ -2680,7 +3081,7 @@ static int super_ok(const struct ostore* s, const uint8_t* page, struct super* s
         || (sb->identity[0] == 0 && sb->identity[1] == 0) || sb->pages != s->pages
         || sb->objects_size == 0 || sb->objects_size > OSTORE_TABLE_PAGES
         || sb->objects_height != own_height_for(sb->objects_size) || sb->free_home > 1
-        || sb->free_pages > s->pages || sb->deleting != 0 || !is_zero(sb->zero, sizeof sb->zero))
+        || sb->free_pages > s->pages || !is_zero(sb->zero, sizeof sb->zero))
     {
         return 0;
     }
@@ -2804,22 +3205,132 @@ static int own_load(struct ostore* s, int w, const struct ostore_ptr* top, uint6
     return 1;
 }
 
-/* A record of an object, n of count: every field in range, the deleting
- * and owning ones zero, its top a pointer its height may have. */
+/* A record of an object, n: every field in range, its top a pointer its
+ * height may have, and its state one a record has: new or being deleted,
+ * not both, and then on the dying list; one being deleted without an
+ * owner and its progress within its tree, any other with none; neighbours
+ * only under an owner. What it names of other records is links_ok's. */
 static int record_ok(const struct ostore* s, uint64_t n, uint64_t generation) {
     const struct ostore_record* r = &s->table.rec[n];
-    uint64_t                    count = s->table.head.count;
-    if ((r->id[0] == 0 && r->id[1] == 0) || (r->flags & OSTORE_REC_USED) == 0
-        || (r->flags & ~(uint64_t)(OSTORE_REC_USED | OSTORE_REC_SYNCED)) != 0 || r->size == 0
+    uint64_t                    f = r->flags;
+    uint64_t all = OSTORE_REC_USED | OSTORE_REC_SYNCED | OSTORE_REC_DELETING | OSTORE_REC_NEW
+                 | OSTORE_REC_LISTED;
+    if ((r->id[0] == 0 && r->id[1] == 0) || (f & ~all) != 0 || r->size == 0
         || r->size > OSTORE_SIZE_MAX || r->height != height_for(r->size)
-        || r->generation > generation || r->owner != 0 || r->first != 0 || r->next != 0
-        || r->prev != 0 || r->progress != 0 || r->relative == n || r->relative == 1
-        || r->relative >= count || !is_zero(r->zero, sizeof r->zero))
+        || r->generation > generation || !is_zero(r->zero, sizeof r->zero))
     {
         return 0;
     }
     uint32_t h = (uint32_t)r->height;
+    int      del = (f & OSTORE_REC_DELETING) != 0;
+    int      fresh = (f & OSTORE_REC_NEW) != 0;
+    int      listed = (f & OSTORE_REC_LISTED) != 0;
+    if ((del && fresh) || ((del || fresh) && !listed) || (!listed && r->dying != 0)
+        || (del && r->owner != 0) || (r->owner == 0 && (r->next != 0 || r->prev != 0))
+        || r->progress > (del ? block_at(1, h) : 0))
+    {
+        return 0;
+    }
     return ptr_ok(s, &r->top, h, h == 1 ? CTX_L1 : CTX_UPPER);
+}
+
+/* A record number that names a record in use, or none. */
+static int names_used(const struct ostore* s, uint64_t q) {
+    return q == 0
+        || (q >= 2 && q < s->table.head.count && (s->table.rec[q].flags & OSTORE_REC_USED) != 0);
+}
+
+/* What record n names of other records: each a record in use and not
+ * itself; the first it owns and its neighbours among its owner's name it
+ * back, and its owner's first is it when none is before it; the next on
+ * the dying list is on that list. */
+static int links_ok(const struct ostore* s, uint64_t n) {
+    const struct ostore_record* t = s->table.rec;
+    const struct ostore_record* r = &t[n];
+    if (!names_used(s, r->owner) || !names_used(s, r->first) || !names_used(s, r->next)
+        || !names_used(s, r->prev) || !names_used(s, r->dying) || !names_used(s, r->relative)
+        || r->owner == n || r->relative == n)
+    {
+        return 0;
+    }
+    if ((r->first != 0 && (t[r->first].owner != n || t[r->first].prev != 0))
+        || (r->next != 0 && (t[r->next].owner != r->owner || t[r->next].prev != n))
+        || (r->prev != 0 && t[r->prev].next != n)
+        || (r->prev == 0 && r->owner != 0 && t[r->owner].first != n))
+    {
+        return 0;
+    }
+    return r->dying == 0 || (t[r->dying].flags & OSTORE_REC_LISTED) != 0;
+}
+
+/* A free record, n: zeros but for next. */
+static int free_ok(const struct ostore* s, uint64_t n) {
+    struct ostore_record r = s->table.rec[n];
+    r.next = 0;
+    return is_zero(&r, sizeof r);
+}
+
+/* The lists, each walked to its end and the records met counted against
+ * those it must hold, so that one that misses a record or comes back to
+ * itself fails the count: the free list from record 0, every record below
+ * count that is not among the used in use; the dying list from the
+ * superblock's first, the listed that say so by their flag; and each
+ * record's list of what it owns, the owned in all. */
+static int lists_ok(struct ostore* s, uint64_t used, uint64_t listed, uint64_t owned) {
+    const struct ostore_record* t = s->table.rec;
+    uint64_t                    count = s->table.head.count;
+    uint64_t                    n = 0;
+    uint64_t                    q = s->table.head.free;
+    for (; q != 0 && n <= count; q = t[q].next) {
+        if (q < 2 || q >= count || t[q].flags != 0) {
+            return 0;
+        }
+        n++;
+    }
+    if (q != 0 || n != count - 2 - used) {
+        return 0;
+    }
+    n = 0;
+    for (q = s->dying; q != 0 && n <= count; q = t[q].dying) {
+        if (q < 2 || q >= count || (t[q].flags & OSTORE_REC_LISTED) == 0) {
+            return 0;
+        }
+        n++;
+    }
+    if (q != 0 || n != listed) {
+        return 0;
+    }
+    s->dying_count = listed;
+    n = 0;
+    for (uint64_t o = 2; o < count; o++) { /* links_ok held each first and next to a record */
+        for (q = t[o].flags != 0 ? t[o].first : 0; q != 0 && n <= count; q = t[q].next) {
+            n++;
+        }
+    }
+    return n == owned;
+}
+
+/* No chain of owners comes back to itself: from each record up its owners,
+ * marking the way, to one marked before; a mark of this walk's own there
+ * is a ring. A record is walked from once and marked twice. */
+static int owners_ok(struct ostore* s) {
+    const struct ostore_record* t = s->table.rec;
+    uint8_t*                    mark = s->mark;
+    uint64_t                    count = s->table.head.count;
+    memset(mark, 0, count);
+    for (uint64_t n = 2; n < count; n++) {
+        uint64_t q = n;
+        for (; q != 0 && mark[q] == 0; q = t[q].owner) {
+            mark[q] = 1;
+        }
+        if (q != 0 && mark[q] == 1) {
+            return 0;
+        }
+        for (q = n; q != 0 && mark[q] == 1; q = t[q].owner) {
+            mark[q] = 2;
+        }
+    }
+    return 1;
 }
 
 /* Every family a ring: each member's relative is another member, the
@@ -2849,62 +3360,90 @@ static int rings_ok(struct ostore* s) {
 }
 
 /* The table: its head, record 1 the index's, every record before count
- * an object's and every one after it in the table's last page zero. */
+ * an object's or free and every one after it in the table's last page
+ * zero; then what the records name of each other, and the lists. */
 static int records_ok(struct ostore* s, uint64_t generation) {
     const struct ostore_head*   h = &s->table.head;
     const struct ostore_record* i1 = &s->table.rec[1];
-    if (h->free != 0 || h->count < 2 || h->count > OSTORE_RECORDS_MAX
-        || (h->count + 15) / 16 != s->table_size || h->used != h->count - 2
-        || !is_zero(h->zero, sizeof h->zero))
+    if (h->count < 2 || h->count > OSTORE_RECORDS_MAX || (h->count + 15) / 16 != s->table_size
+        || h->used > h->count - 2 || !is_zero(h->zero, sizeof h->zero))
     {
         return 0;
     }
     if (i1->id[0] != 0 || i1->id[1] != 0 || i1->flags != OSTORE_REC_USED || i1->size == 0
         || i1->size > OSTORE_BUCKETS_MAX || i1->height != own_height_for(i1->size)
         || i1->generation != 0 || i1->owner != 0 || i1->first != 0 || i1->next != 0 || i1->prev != 0
-        || i1->relative != 0 || i1->progress != 0 || !is_zero(i1->zero, sizeof i1->zero))
+        || i1->relative != 0 || i1->progress != 0 || i1->dying != 0
+        || !is_zero(i1->zero, sizeof i1->zero))
     {
         return 0;
     }
+    uint64_t used = 0;
+    uint64_t listed = 0;
+    uint64_t owned = 0;
     for (uint64_t n = 2; n < s->table_size * 16; n++) {
-        if (n < h->count ? !record_ok(s, n, generation)
-                         : !is_zero(&s->table.rec[n], sizeof s->table.rec[n]))
-        {
+        const struct ostore_record* r = &s->table.rec[n];
+        if (n >= h->count || (r->flags & OSTORE_REC_USED) == 0) {
+            if (n >= h->count ? !is_zero(r, sizeof *r) : !free_ok(s, n)) {
+                return 0;
+            }
+            continue;
+        }
+        if (!record_ok(s, n, generation) || !links_ok(s, n)) {
+            return 0;
+        }
+        used++;
+        listed += (r->flags & OSTORE_REC_LISTED) != 0;
+        owned += r->owner != 0;
+    }
+    return used == h->used && lists_ok(s, used, listed, owned) && owners_ok(s) && rings_ok(s);
+}
+
+/* Slot j of bucket b, in use, of an index of n buckets: its record an
+ * object's that is not being deleted and that no slot named before, under
+ * the record's id, where linear hashing puts it, and an id no slot before
+ * it in the bucket has: of two, ostore_find would take the first and the
+ * second would be found by no id, which no create makes. */
+static int slot_ok(struct ostore* s, const struct ostore_bucket* k, uint64_t j, uint64_t b) {
+    const struct ostore_slot* x = &k->slot[j];
+    if (x->record < 2 || x->record >= s->table.head.count || s->mark[x->record]++ != 0
+        || x->zero != 0
+        || (s->table.rec[x->record].flags & (OSTORE_REC_USED | OSTORE_REC_DELETING))
+               != OSTORE_REC_USED
+        || s->table.rec[x->record].id[0] != x->id[0] || s->table.rec[x->record].id[1] != x->id[1]
+        || bucket_of(id_hash(s, x->id), s->table.rec[1].size) != b)
+    {
+        return 0;
+    }
+    for (uint64_t i = 0; i < j; i++) { /* Bound: the slots before, 126 at most */
+        if (k->slot[i].id[0] == x->id[0] && k->slot[i].id[1] == x->id[1]) {
             return 0;
         }
     }
-    return rings_ok(s);
+    return 1;
 }
 
 /* The index: each bucket's slots packed, each id where linear hashing puts
- * it and naming its record, every record of an object in it once. */
+ * it, once, and naming its record, every record of an object in it once
+ * but those being deleted, which are in it no more. */
 static int index_ok(struct ostore* s) {
-    uint8_t* seen = s->mark;
     uint64_t n = s->table.rec[1].size;
     uint64_t total = 0;
-    memset(seen, 0, s->table.head.count);
+    memset(s->mark, 0, s->table.head.count);
     for (uint64_t b = 0; b < n; b++) {
         const struct ostore_bucket* k = &s->index.bucket[b];
         if (k->count > OSTORE_BUCKET_SLOTS || k->zero[0] || k->zero[1] || k->zero[2]) {
             return 0;
         }
         for (uint64_t j = 0; j < OSTORE_BUCKET_SLOTS; j++) {
-            const struct ostore_slot* x = &k->slot[j];
-            if (j >= k->count) {
-                if (!is_zero(x, sizeof *x)) {
-                    return 0;
-                }
-                continue;
-            }
-            if (x->record < 2 || x->record >= s->table.head.count || seen[x->record]++ != 0
-                || x->zero != 0 || s->table.rec[x->record].id[0] != x->id[0]
-                || s->table.rec[x->record].id[1] != x->id[1]
-                || bucket_of(id_hash(s, x->id), n) != b)
-            {
+            if (j >= k->count ? !is_zero(&k->slot[j], sizeof k->slot[j]) : !slot_ok(s, k, j, b)) {
                 return 0;
             }
         }
         total += k->count;
+    }
+    for (uint64_t r = 2; r < s->table.head.count; r++) {
+        total += (s->table.rec[r].flags & OSTORE_REC_DELETING) != 0;
     }
     return total == s->table.head.used;
 }
@@ -2925,6 +3464,7 @@ int64_t ostore_open(struct ostore* s, void* dev, uint64_t pages) {
     }
     s->table_top = sb.objects;
     s->table_size = sb.objects_size;
+    s->dying = sb.deleting;
     if (!own_load(s, 0, &s->table_top, s->table_size) || !records_ok(s, sb.generation)) {
         return OSTORE_E_CORRUPT;
     }
@@ -3188,13 +3728,16 @@ static int verify_ptr(
     return fresh && verify_node(s, x, level, 0, &s->ver[level]);
 }
 
-/* An object's tree, depth first without recursion: a frame a level. */
+/* An object's tree, depth first without recursion: a frame a level. Of
+ * one being deleted, what lies at or after its progress: the walk let go
+ * of the rest, or passed it as a relative's. */
 static void verify_object(struct ostore* s, uint64_t rec, int pages) {
     const struct ostore_record* r = &s->table.rec[rec];
     uint32_t                    h = (uint32_t)r->height;
     uint64_t                    pos[OSTORE_LEVELS + 1];
     uint32_t                    next[OSTORE_LEVELS + 1];
-    if (!verify_ptr(s, rec, &r->top, h, 0, pages)) {
+    uint64_t                    gone = (r->flags & OSTORE_REC_DELETING) != 0 ? r->progress : 0;
+    if (gone >= block_at(1, h) || !verify_ptr(s, rec, &r->top, h, 0, pages)) {
         return;
     }
     uint32_t l = h;
@@ -3209,7 +3752,7 @@ static void verify_object(struct ostore* s, uint64_t rec, int pages) {
         uint32_t                 k = next[l]++;
         const struct ostore_ptr* c = &s->ver[l].child[k];
         uint64_t                 cpos = pos[l] * BLOCK + k;
-        if (zero_at(s, c, l - 1)) {
+        if (zero_at(s, c, l - 1) || (l >= 2 && block_at(cpos + 1, l - 1) <= gone)) {
             continue;
         }
         if ((cpos << (9 * (l - 1))) >= r->size) {
@@ -3263,7 +3806,9 @@ uint64_t ostore_verify(struct ostore* s, struct ostore_reach* reach, int pages) 
     verify_own(s, 0, &s->table_top, s->table_size);
     verify_own(s, 1, &s->table.rec[1].top, s->table.rec[1].size);
     for (uint64_t n = 2; n < s->table.head.count; n++) {
-        verify_object(s, n, pages);
+        if ((s->table.rec[n].flags & OSTORE_REC_USED) != 0) {
+            verify_object(s, n, pages);
+        }
     }
     verify_bitmap(s);
     s->reach = NULL;
