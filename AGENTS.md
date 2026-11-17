@@ -238,14 +238,37 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
     comment, nothing approved and nothing fixed by the reviewer. A change you
     wrote yourself you do not review: the procedure has an independent agent
     review it and you address what it finds, and that loop runs after you
-    open any PR with code changes. When the loop has finished with nothing
-    actionable left, add the `READY` label to the PR (`gh pr edit <number>
-    --add-label READY`). A PR that needs no review, one without code
-    changes or one whose review the procedure lets you skip, gets the
-    label when you open it. `READY` tells the person that your part is
-    done and the PR is theirs to look at. Do not add it while a review is
-    incomplete or a finding waits on a decision, and remove it when you
-    push a code change that reopens the review.
+    open any PR with code changes.
+
+    Findings also reach you as a GitHub review on the PR, a person's or
+    an agent's, each comment a thread. When you have addressed one, the
+    fix pushed or the finding rejected with evidence, reply on its thread
+    with what became of it and mark the thread resolved, in the same
+    round (the procedure's section 3, "Findings posted on the PR", has
+    the commands). A commit message that names the finding is not enough:
+    the person reads an open thread as not addressed and a resolved one
+    as done. So every thread you addressed is resolved, and one that
+    still waits, on the rest of a fix or on a decision, stays open with a
+    reply that says what remains.
+
+    Two labels say where a PR stands, and a PR never has both. While a
+    review of it runs, yours of someone else's PR or the loop on your
+    own, the PR has `IN REVIEW` in place of `READY`
+    (`gh pr edit <number> --remove-label READY --add-label "IN REVIEW"`).
+    When the loop has finished with nothing actionable left and no thread
+    on the PR open, the review is complete: take `IN REVIEW` off and add
+    `READY`
+    (`gh pr edit <number> --remove-label "IN REVIEW" --add-label READY`).
+    A reviewer of someone else's PR takes `IN REVIEW` off when its review
+    is posted, and puts `READY` back when the PR had it before and the
+    review posted no finding. A PR that needs no review, one without code
+    changes or one whose review the procedure lets you skip, never has
+    `IN REVIEW` and gets `READY` when you open it. `IN REVIEW` tells the
+    person that a review is running and the PR may still change; `READY`
+    that your part is done and the PR is theirs to look at. A review that
+    stops incomplete, or with a finding that waits on a decision, leaves
+    the PR with neither label, and a code change you push after `READY`
+    reopens the review and puts `IN REVIEW` back in its place.
 12. **Remove what the work no longer needs.** When a step is complete,
     delete what you created only to do it: notes, spike write-ups, the
     plan of a finished milestone. First lift the facts that still hold

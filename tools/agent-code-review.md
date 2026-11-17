@@ -37,6 +37,18 @@ the author.
   `_build/linux/gen_init_cpio` in from a built checkout, or the first
   `make` rebuilds the kernel (about a minute and a 160 MB download).
   Remove the worktree when the review is posted.
+- A PR you review as its reviewer (section 1): before anything else, label
+  it, so that the person sees a review is running. Note whether it has the
+  `READY` label, then take that off and put `IN REVIEW` on:
+
+  ```sh
+  gh pr view <N> --json labels
+  gh pr edit <N> --remove-label READY --add-label "IN REVIEW"
+  ```
+
+  A PR never has both labels. `IN REVIEW` stays until the last review of
+  the PR is posted (Report, below). An agent that an author launched
+  (section 3) changes no label: the author does.
 - A branch: the change is everything since its merge base with `origin/main`
   (`git fetch origin` first), committed or not. Review it where it is; change
   nothing in it.
@@ -174,6 +186,21 @@ review's body ends with the chat's URI as inline code, as AGENTS.md 3.6
 asks of PR descriptions. A branch's review goes to the person who asked, in
 the reply, and on the branch's PR too when it has one.
 
+When the review is posted, the last area's for a large PR, the review is
+complete: take `IN REVIEW` off. Put `READY` back only when the PR had it
+before the review began and the review posted no finding: a finding posted
+is a thread open on the PR, and `READY` waits until the PR's author has
+addressed and resolved it (section 3, "Findings posted on the PR").
+
+```sh
+gh pr edit <N> --remove-label "IN REVIEW" --add-label READY   # it had READY, nothing found
+gh pr edit <N> --remove-label "IN REVIEW"                     # otherwise
+```
+
+Putting `READY` back approves nothing: the label was the author's. A review
+that stops before it is complete takes `IN REVIEW` off too, puts `READY`
+back by the same rule and says what is pending under "not checked".
+
 ## 3) Reviewing a change you made
 
 Apply this loop after you open a PR with code changes, a draft included, and
@@ -185,14 +212,16 @@ trigger it; the human review that AGENTS.md 3.9 asks for still applies.
 flowchart TD
   A[PR with code changes] --> B{Every change trivial?}
   B -- yes --> C[Say the review was skipped, and why]
-  B -- no --> D[Commit everything, launch an independent reviewer on the head]
+  B -- no --> L[Take the READY label off, put IN REVIEW on]
+  L --> D[Commit everything, launch an independent reviewer on the head]
   D --> E[Findings and coverage, returned to you]
   E --> F{Anything actionable?}
   F -- no --> G[Report in the PR description: head, reviewer, findings, gaps]
-  F -- yes --> H[Fix in scope, build, run, push]
+  F -- yes --> H[Fix in scope, build, run, push, resolve the threads addressed]
   H --> D
-  C --> R[Add the READY label]
-  G --> R
+  G --> S[Take the IN REVIEW label off]
+  S --> R[Put the READY label on]
+  C --> R
 ```
 
 ### Decide whether review can be skipped
@@ -210,6 +239,12 @@ exception never waives a review the person or another procedure asked for.
 
 ### Launch the reviewer
 
+When the change has a PR, label it before the reviewer starts, so that the
+person sees a review is running and the PR may still change:
+`gh pr edit <number> --remove-label READY --add-label "IN REVIEW"`. The
+label stays through every round of the loop, the fixes and the reviews of
+them included.
+
 Commit everything first; the reviewer reads a head, not a working tree, and
 you change nothing on the branch until it has reported. Launch an agent that
 did not write the change and has none of this conversation: a fresh agent,
@@ -220,8 +255,8 @@ may use or the instruction to make one, the intended behaviour, the
 milestone and acceptance criterion the change serves, and the scope. Ask for
 section 2, local only: findings and coverage returned to you, each with the
 reviewed head, `file:line`, the failure scenario, the evidence and the
-verdict; nothing posted, nothing edited, nothing approved. Let it form its
-own conclusions from the code.
+verdict; nothing posted, nothing edited, nothing approved, no label
+changed. Let it form its own conclusions from the code.
 
 Wait for it to finish; launching it is not completion. If no independent
 agent can be launched, report the missing review as a blocker. Do not call a
@@ -251,12 +286,69 @@ reviewer (tool, model, effort), each finding and what became of it, the
 validation that ran, and what remained unchecked; the chat URI stays, as
 AGENTS.md 3.6 asks.
 
+### Findings posted on the PR
+
+Findings also reach you as a GitHub review on the PR: a reviewer's under
+section 2, whose comments begin `[review-bot] `, or a person's. Each inline
+comment is a thread, and the threads are how the person sees what has been
+addressed and what has not: an open thread reads as not addressed, a
+resolved one as done. A review can be posted at any time, so list the
+threads before the first reviewer is launched, after every push and before
+`READY` goes on:
+
+```sh
+gh api graphql -F n=<number> -f query='
+query($n: Int!) {
+  repository(owner: "rsms", name: "garden") {
+    pullRequest(number: $n) {
+      reviewThreads(first: 100) {
+        nodes {
+          id isResolved path line
+          comments(first: 1) { nodes { databaseId body } }
+        }
+      }
+    }
+  }
+}'
+```
+
+Each open thread is a finding of the loop above: fixed in scope or rejected
+with evidence, and a fix is a code change like any other, whose head a
+reviewer checks. When the finding is addressed, the fix pushed or the
+rejection written, reply on its thread with what became of it, the commit
+that fixed it and what ran or the evidence against it, and mark the thread
+resolved, in the same round:
+
+```sh
+gh api repos/rsms/garden/pulls/<number>/comments/<databaseId>/replies \
+  --method POST -f body='[review-bot-reply] <what became of it>'
+gh api graphql -f id=<thread id> -f query='
+mutation($id: ID!) {
+  resolveReviewThread(input: {threadId: $id}) { thread { isResolved } }
+}'
+```
+
+The reply starts with `[review-bot-reply] `, for the reason a review's
+comments start with `[review-bot] ` (section 2, Report). A commit message
+that names the finding is not a reply, and a reply does not resolve the
+thread: do both, for every thread addressed. Leave a thread open only when
+its finding is not done, the fix partial or a person's decision awaited,
+with a reply that says what remains.
+
 ### Mark the PR ready
 
-When nothing actionable remains and the "Review" section is written, add the
-`READY` label to the PR: `gh pr edit <number> --add-label READY`. A PR whose
-review was skipped as trivial, and one without code changes, gets the label
-when it is opened. A review that is incomplete, or that has a finding waiting
-on a person's decision, does not get it. A code change pushed after the label
-reopens the review: remove the label (`--remove-label READY`) until the new
-head is reviewed.
+Two labels say where a PR stands, and a PR never has both: `IN REVIEW` while
+a review of it runs, `READY` when the author's part is done and the PR is
+the person's to look at.
+
+When nothing actionable remains, no thread on the PR is open and the
+"Review" section is written, the review is complete: take `IN REVIEW` off
+and put `READY` on:
+`gh pr edit <number> --remove-label "IN REVIEW" --add-label READY`. A PR
+whose review was skipped as trivial, and one without code changes, never
+has `IN REVIEW` and gets `READY` when it is opened. A review that stops
+incomplete, or with a finding waiting on a person's decision, gets neither:
+take `IN REVIEW` off (`--remove-label "IN REVIEW"`), since no review is
+running, and report the blocker. A code change pushed after `READY` reopens
+the review: the labels go back to `IN REVIEW` without `READY`, as at the
+launch above, until the new head is reviewed.
