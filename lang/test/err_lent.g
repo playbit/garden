@@ -28,6 +28,7 @@
 -- expect: E022 lh:3 Shrunk ps under a reference into it held elsewhere
 -- expect: E022 lq:3 Shrunk ps under a reference into it held elsewhere
 -- expect: E022 lc:3 Shrunk ps under a reference into it held elsewhere
+-- expect: E022 ln:3 Shrunk ps under a reference into it held elsewhere
 -- expect: E022 lv:7 Shrunk as under a reference into it held elsewhere
 -- expect: E022 ls:4 Shrunk qs under a reference into it held elsewhere
 -- expect: E022 lsel:4 Shrunk qs under a reference into it held elsewhere
@@ -59,6 +60,8 @@
 -- evaluated, which is after the value (la, lp). An element holding
 -- slices is built where it lies, after its place or slot, and its value
 -- may not shrink the buffer (lh, lq), a construction's fields too (lc).
+-- A string a construction's field borrows holds what it lies in until
+-- the construction is built, which copies its bytes (ln).
 -- A string that may be either of two holds both while the place runs
 -- (lv), and nothing after, since it was copied (lw). A send's channel,
 -- read before its value, holds what it was read from (ls), a select's
@@ -124,6 +127,7 @@ fn trp xs ref buffer Pn -> int = { trim xs; 5; };
 fn lh = { var ps = buffer Pn; push ps Pn { "a", 1 }; ps[0] = mkp (trp ps); };
 fn lq = { var ps = buffer Pn; push ps Pn { "a", 1 }; push ps (mkp (trp ps)); };
 fn lc = { var ps = buffer Pn; push ps Pn { "a", 1 }; push ps Pn { "x", trp ps }; };
+fn ln = { var ps = buffer Pn; push ps Pn { "a name past fifteen bytes", 1 }; let p = Pn { ps[0].name, trp ps }; };
 fn trs xs ref buffer str -> int = { trim xs; 0; };
 fn lv c bool = { var as = buffer str; var bs = buffer str; push as "alpha"; push bs "b"; var hs = buffer Pn; push hs Pn { "x", 1 }; hs[trs as].name = if c then as[0] else bs[0]; };
 fn lw c bool = { var as = buffer str; var bs = buffer str; push as "alpha"; push bs "b"; var ss = buffer str; push ss (if c then as[0] else bs[0]); trim as; };

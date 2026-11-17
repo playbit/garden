@@ -33,6 +33,8 @@
 -- expect: E023 armref:3 Link x.left is read from a copy
 -- expect: E023 copies:2 Link y[].left is read from a copy
 -- expect: E023 copyjoin:3 Link y.nodes[].left is read from a copy
+-- expect: E023 g:3 Link a link into gns in the value built aside for gns[], which its copy would break
+-- expect: E023 g:8 Link a link into other is stored in gns[]
 -- A link target must be in the same array or pool as the link (lang.md
 -- 2): a reference into another buffer is refused. Decision: a link is an
 -- offset from its own field, so a value that holds links is read and
@@ -53,6 +55,10 @@
 -- (tworefs). A copy's links under a buffer are its own too, through a
 -- reference that may reach a part (copies), or either of two roots
 -- (copyjoin), and a copy of a whole binding keeps them (copywhole).
+-- Over a global holding handles a construction takes no link into the
+-- global, since its value is built aside and copied (lang.md 2, "The
+-- order of evaluation"): the link is assigned after (g:3); one into
+-- another pool is refused as anywhere (g:8).
 type Node = rec key int, left opt link Node, right opt link Node;
 fn f = {
   var pool = buffer Node;
@@ -161,4 +167,16 @@ fn copyjoin c bool, w ref Outer -> int = {
   var t = Holder { 1, buffer Node };
   let y = copy (if c then ref t else ref w.t);
   if let l = y.nodes[0].left then l.key else 0;
+};
+type Hn = rec key int, nx opt link Hn, name str, m opt cap Memory;
+global gns buffer Hn;
+fn g = {
+  push gns Hn { 1, None, "one", None };
+  push gns Hn { 2, None, "two", None };
+  gns[0] = Hn { 3, Some (ref gns[1]), "three", try memcreate 4096 };
+  gns[0] = Hn { 3, None, "three", try memcreate 4096 };
+  gns[0].nx = Some (ref gns[1]);
+  var other = buffer Hn;
+  push other Hn { 4, None, "four", None };
+  gns[1] = Hn { 5, Some (ref other[0]), "five", None };
 };

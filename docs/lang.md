@@ -864,7 +864,20 @@ that nothing runs between:
   an `opt` or made `packed` too, and a construction's variable-size
   field, are built after the drop and may not use the place at all
   (`E027`, `h used in the value its assignment builds after dropping its
-  old handles`).
+  old handles`). A place reached from a global is the exception, since a
+  function the value calls may use the global and no rule sees that
+  through the call: its value is built aside, on a temporary, then the
+  place is evaluated, its old handles dropped and the value copied in,
+  with nothing run between the drop and the copy. So `g = f ()`,
+  `g.h = f ()` and `gs[i] = f ()` may use the old handles in `f`, and
+  `i` is checked after `f` ran, as for a value of fixed size; the cost
+  is a copy of the value (`lang/test/build_global_handles.g`). A
+  construction in such a value takes no link into the place's root,
+  since a link is an offset from its own field and the copy moves it
+  (`E023`, `a link into gs in the value built aside for gs[], which its
+  copy would break`): the link field is assigned after, `gs[0].next =
+  Some (ref gs[1])`. A whole value's links point into itself and move
+  with it.
 - **`push xs v`** builds `v` before it evaluates `xs`, takes the new
   element's slot and checks a counted buffer's room, so a `v` that trims
   `xs` or pushes onto it runs first. An element holding slices is built
@@ -1011,7 +1024,9 @@ that nothing runs between:
   stored into the storage of another binding, made before the root too,
   or into its root's own, but as a `link`, until the root's scope ends;
   one in a field of a construction, while the value is built, which then
-  holds it wherever it goes; one in a value whose binding gave it up, by
+  holds it wherever it goes, and so a string a field borrows and a link
+  a field takes into a global, whose bytes and target are read when the
+  construction is stored; one in a value whose binding gave it up, by
   a move into a call, a store or another value, or by a drop, until the
   binding's scope ends, since the walk does not follow where it went
   (`b under w`); one in an assignment's or a push's value,
@@ -2074,7 +2089,9 @@ flowchart TB
   with its fixed-size field values read into temporaries before its
   place is taken and the first store made (section 2, "The order of
   evaluation"), since a link in it is an offset from the field's final
-  address and the value may be assigned over the place it reads from. A
+  address and the value may be assigned over the place it reads from;
+  one assigned over a global holding handles is built aside and copied,
+  and takes no link into the global (the same section). A
   variable-size `opt` or `packed` value is built only where it goes (a
   binding, a field, a pushed element, an assignment); converting a value
   to one in a value position, such as an argument, needs a binding first

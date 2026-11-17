@@ -1432,6 +1432,42 @@ static void rebuild_cons(
     cons_store(em, n, vals, lv);
 }
 
+/* gx = e, gx.f = e, gxs[i] = e over a variable-size place holding
+ * handles reached from a global, given a temporary by lang/roots.c
+ * walk_assign: the value built there first, then the place, its old
+ * handles dropped and the value copied in, with nothing run between the
+ * drop and the copy, since a function the value calls may read the
+ * global and no rule sees it there (lang.md 2, "The order of
+ * evaluation"). 0 for any other assignment. */
+static int assign_aside(struct emitter* em, uint32_t n) {
+    const struct node* e = at(em, n);
+    uint32_t           want = type_through(em->ck, ntype(em, e->a));
+    uint32_t           decl = want;
+    char               k[CX_MAX];
+    char               cb[CX_MAX];
+    char               init[CX_MAX * 2];
+    char               tmp[CX_MAX];
+    char               p[CX_MAX];
+    if (!stack_expr(em, n, k)) {
+        return 0;
+    }
+    ctype(em, want, cb);
+    strcat(cb, "*");
+    stack_ptr(em, want, k, init);
+    temp_c(em, cb, init, tmp);
+    held_init(em, want, tmp);
+    vemit(em, e->b, tmp, want);
+    assign_place(em, e->a, p, &decl);
+    if (at(em, e->a)->kind != N_NAME) {
+        char lv[CX_MAX];
+        snprintf(lv, sizeof lv, "(&%s)", p);
+        strcpy(p, lv);
+    }
+    drop_old(em, 0, p, want, 1);
+    copy_line(em, want, p, tmp);
+    return 1;
+}
+
 /* x = e, x.f = e, xs[i] = e: a var of reference type retargets to a
  * reference and writes through to a value (lang.md 2). The right side is
  * evaluated before the place (lang.md 2, "The order of evaluation"), so
@@ -1441,7 +1477,8 @@ static void rebuild_cons(
  * or an element holding slices, whose value lang/roots.c refuses to
  * shrink the buffer (walk_assign); its old handles are dropped before the
  * value is built, but a construction's values are evaluated before the
- * drop (rebuild_cons). */
+ * drop (rebuild_cons), and one reached from a global is built aside
+ * (assign_aside). */
 static void emit_assign(struct emitter* em, uint32_t n) {
     const struct node* e = at(em, n);
     uint32_t           b = at(em, e->a)->kind == N_NAME ? bind_find(em, at(em, e->a)->tok) : 0;
@@ -1472,6 +1509,9 @@ static void emit_assign(struct emitter* em, uint32_t n) {
         drop_old(em, 0, p, target, 0);
         eline(em, "*%s = %s;", eb->cname, v);
         consume(em, e->b);
+        return;
+    }
+    if (assign_aside(em, n)) {
         return;
     }
     if (at(em, e->a)->kind == N_FIELD || at(em, e->a)->kind == N_INDEX) {

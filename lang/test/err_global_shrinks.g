@@ -19,6 +19,8 @@
 -- expect: E022 la:2 Shrunk gns under a reference into it held elsewhere
 -- expect: E022 lg:2 Shrunk gpn under a reference into it held elsewhere
 -- expect: E022 sq:3 Shrunk gqs under a reference into it held elsewhere
+-- expect: E022 cs:2 Shrunk gpn under a reference into it held elsewhere
+-- expect: E022 cl:2 Shrunk gn2 under a reference into it held elsewhere
 -- A function that shrinks a global shrinks it at every call (lang.md 2,
 -- "Binding and references"): a global lives for the program, so the
 -- function that shrinks it cannot see a reference into it that its caller
@@ -38,7 +40,10 @@
 -- link an assignment's value takes before its place's call shrinks the
 -- global (la), and a push of an element holding slices, built after its
 -- slot, whose value shrinks the global (lg), and a send's channel read
--- from the global before a value that shrinks it (sq). A result
+-- from the global before a value that shrinks it (sq), and a string a
+-- construction's field borrows from the global (cs) or a link it takes
+-- into it (cl), read when the construction is stored, before a later
+-- field that shrinks it. A result
 -- of a function that returns either a reference into the global or one
 -- into a global that cannot shrink is rooted in the first (x), and one
 -- among a call's two results in the global, its root (tq). The
@@ -112,3 +117,8 @@ type Qs = rec tx wchan int, n int;
 global gqs buffer Qs;
 fn trgq -> int = { trim gqs; 1; };
 fn sq = { let w, r = channel int 1; push gqs Qs { w, 0 }; let ok = send gqs[0].tx (trgq ()); };
+fn cs = { push gpn Pn { "a name past fifteen bytes", 1 }; let p = Pn { gpn[0].name, trpn () }; };
+type Node2 = rec next opt link Node2, n int;
+global gn2 buffer Node2;
+fn shn2 -> int = { trim gn2; push gn2 Node2 { None, 9 }; 0; };
+fn cl = { push gn2 Node2 { None, 1 }; push gn2 Node2 { Some (ref gn2[0]), shn2 () }; };

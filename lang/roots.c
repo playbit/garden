@@ -427,6 +427,13 @@ static uint32_t place_root(const struct stacks* st, uint32_t n) {
     return 0;
 }
 
+/* Whether the name r, a place's innermost, is a global rather than a
+ * binding (walk_assign); a persistent root holds no handle. */
+static int place_global(const struct stacks* st, uint32_t r) {
+    uint32_t d = find_bind(st, at(st, r)->tok) == 0 ? names_lookup(st->ck, at(st, r)->tok) : 0;
+    return d != 0 && st->ck->defs[d].kind == D_GLOBAL;
+}
+
 int is_taken(const struct stacks* st, uint32_t n) {
     return (st->take[n / 8] >> (n % 8)) & 1;
 }
@@ -2372,19 +2379,19 @@ static uint32_t cons_binding(
  * walked after the rest, so that the
  * views given to them are read before the handles' moves take every view
  * rooted in them along (P_ALONG). A field's reference holds its root while
- * the value is built (held_get), so that a later field's shrink of it is
- * refused; after, the value carries the root wherever it goes, a binding,
- * an argument, a store, each of which holds it. */
-#define CONS_HELD_MAX 64u /* the roots one construction holds while it is built */
-
+ * the value is built (held_get, global_hold), so that a later field's
+ * shrink of it is refused: a slice's elements and a link's target are read
+ * at the store, after every field's value; after, the value carries the
+ * root wherever it goes, a binding, an argument, a store, each of which
+ * holds it. */
 static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
     const struct node* e = at(st, n);
     uint32_t           d = names_lookup(st->ck, e->tok);
     uint32_t           fields = 0;
     char               buf[TYPE_STR_MAX];
-    uint32_t           held[CONS_HELD_MAX];
-    uint32_t           nheld = 0;
+    struct hold_save   hs;
     xr_none(out, ntype(st, n));
+    hold_begin(st, &hs);
     if (d != 0 && st->ck->defs[d].kind == D_VARIANT) {
         fields = at(st, st->ck->defs[d].node)->a;
     } else if (d != 0) {
@@ -2422,20 +2429,18 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
             place_text(st, value, buf, 0);
             copied_check(st, &v, !is_ref_type(st, ft), buf); /* a view field takes no copy */
             if (ty(st, ft)->kind == TY_SLICE) {
-                continue; /* its elements copied behind the holder: no reference kept */
+                /* its elements copied behind the holder at the store, after
+                 * every field's value (lang/cexpr.c cons_store): what they
+                 * lie in held until then, and no reference kept after */
+                hold_before_place(st, &v);
+                continue;
             }
             as_borrow(st, ft, &v); /* an arr given to a view field is a view of it */
+            hold_value(st, &v, 0); /* a link's target, a global's, taken at the store */
             if ((p == 0 || at(st, p)->b == 0) && v.wide) {
                 lent_mark(st, &v); /* every root it may reach, for the scope */
-            } else if (
-                (p == 0 || at(st, p)->b == 0) && v.root.kind == R_BIND && !held_get(st, v.root.id))
-            {
-                if (nheld < CONS_HELD_MAX) {
-                    held[nheld++] = v.root.id; /* the value's while it is built */
-                    held_set(st, v.root.id, 1);
-                } else {
-                    lent_mark(st, &v); /* past the bound: until the root's scope ends */
-                }
+            } else if ((p == 0 || at(st, p)->b == 0) && v.root.kind == R_BIND) {
+                held_set(st, v.root.id, 1); /* the value's while it is built (hold_end) */
             }
             if (p != 0 && at(st, p)->b != 0) {
                 uint32_t b = cons_binding(st, e->a, fields, at(st, p)->b);
@@ -2488,9 +2493,7 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
             }
         }
     }
-    for (uint32_t i = 0; i < nheld; i++) {
-        held_set(st, held[i], 0);
-    }
+    hold_end(st, &hs);
 }
 
 /* spawn f args: the arguments are the new cell's first message (lang.md 4,
@@ -3117,14 +3120,22 @@ static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
     uint32_t         vpos = ty(st, ntype(st, e->a))->kind == TY_SLICE ? P_VALUE : P_SINK;
     uint32_t         pt = type_through(st->ck, ntype(st, e->a));
     uint32_t         pr = place_root(st, e->a);
+    int              handles = is_varsize(st, pt) && has_handle(st, pt) && pr != 0;
     /* a variable-size place holding handles, whose old handles the
      * emitter drops before it builds the value there (lang/cexpr.c
      * emit_assign, rebuild_cons): what of the value is built after the
      * drop may not use the binding the place is reached from */
-    uint32_t rb =
-        is_varsize(st, pt) && has_handle(st, pt) && pr != 0 ? find_bind(st, at(st, pr)->tok) : 0;
+    uint32_t rb = handles ? find_bind(st, at(st, pr)->tok) : 0;
+    /* one reached from a global, which a function the value calls may
+     * read and no rule here sees: the value is built aside, on a
+     * temporary of the assignment's, taken before the value is walked
+     * as a construction's is (written_first), and copied in after the
+     * drop (lang/cexpr.c assign_aside); the place last, as for a value
+     * of fixed size */
+    int      aside = handles && place_global(st, pr);
+    uint32_t s = aside ? stack_take(st, 1) : NO_STACK;
     hold_begin(st, &hs);
-    if (place_indexed(st, e->a) && is_varsize(st, ntype(st, e->a))) {
+    if (!aside && place_indexed(st, e->a) && is_varsize(st, ntype(st, e->a))) {
         /* an element holding slices, built where it lies after its place
          * (lang/cexpr.c emit_assign): the place, then the value, the
          * buffer held while the value is walked */
@@ -3133,6 +3144,9 @@ static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
         walk_rebuilt(st, e->b, rb, pt, vpos | P_MOVE, &v);
     } else {
         walk_rebuilt(st, e->b, rb, pt, vpos | P_MOVE, &v);
+        if (aside) {
+            item_add(st, 0, n, s);
+        }
         if (at(st, e->a)->kind == N_NAME) {
             uint32_t b = find_bind(st, at(st, e->a)->tok);
             if (b != 0) {
@@ -3147,6 +3161,22 @@ static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
     place_text(st, e->b, what, 0);
     xr_none(out, TY_UNIT);
     if (pl.type == TY_ERR) {
+        return;
+    }
+    if (aside && v.link.kind != R_NONE && root_eq(v.link, pl.place)) {
+        /* a construction's link into the place's root, an offset from its
+         * own field, built on the temporary and copied as bytes: the
+         * place's link field is assigned after; a link into another root
+         * is store_check's to refuse, and a whole value's links point into
+         * itself and move with it */
+        char x[TYPE_STR_MAX];
+        check_error(
+            st->ck,
+            E_LINK,
+            "Link",
+            "a link into %s in the value built aside for %s, which its copy would break",
+            root_name(st, v.link, x),
+            buf);
         return;
     }
     uint32_t b = at(st, e->a)->kind == N_NAME ? find_bind(st, at(st, e->a)->tok) : 0;
