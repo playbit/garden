@@ -63,7 +63,12 @@ fn main = {
 -- and its drawable is there, at the tick or whenever something changes
 -- after it, so one frame a tick at most: a client that presents when it
 -- hears of its frame is drawn in the refresh it heard in, and input on a
--- desktop at rest is drawn when it comes, not at the next tick. Of two
+-- desktop at rest is drawn when it comes, not at the next tick. Such a
+-- frame may be drawn while a tick is asked for, the one a picture that
+-- is owed counts the rest by, and that tick may be said before vzrun
+-- has the frame: its drawable is the frame's own, and it says nothing
+-- of the screen with the frame on it. wgpu.ticked gives no tick then,
+-- the frame stays in flight, and the tick asked for next is of it. Of two
 -- such clients the one whose present comes first is drawn alone, and
 -- the other at the next tick: each is then drawn every other refresh,
 -- as both were when frames were drawn only at a tick, and as two are

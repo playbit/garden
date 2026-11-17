@@ -43,7 +43,7 @@
 #include <stdint.h>
 
 #define GPU_MAGIC   0x55504747u /* "GGPU" */
-#define GPU_VERSION 7u          /* of this file's layout and frames */
+#define GPU_VERSION 8u          /* of this file's layout and frames */
 /* The Dawn that vzrun links, chromium/<this>: the layouts of the wire's
  * commands are that version's, so a client written against another has to
  * refuse (docs/m7.md 2, 5). deps/dawn/build.sh pins the same number, and
@@ -114,8 +114,9 @@ struct gpu_frame {
  * vzrun may have ended it while the frame was on its way. */
 #define GPU_CLOSE 3
 /* To vzrun, no payload: tell this stream at the screen's next tick. To
- * the cell, at that tick, with a struct gpu_vsync: the tick's count, and
- * whether a drawable is there for the frame the stream draws next. One
+ * the cell, at that tick, with a struct gpu_vsync: the tick's count,
+ * whether a drawable is there for the frame the stream draws next, and
+ * how many presents of the stream's vzrun had served by then. One
  * answer however often it was asked before the tick, so that a screen
  * nobody draws on wakes nobody. Without a screen there is no tick: the
  * stream ends, GPU_GONE with GPU_GONE_NO_SERVICE. */
@@ -238,12 +239,31 @@ struct gpu_surface {
  * configure a client asks for a tick: one it had asked for before may
  * have been said before the configure was served, and says nothing of
  * the surface as it is configured now. The other bits of flags are 0,
- * and a client ignores them. */
+ * and a client ignores them.
+ *
+ * presents is how many presents of the surface vzrun had served for the
+ * stream as it said the tick, counted from the stream's open, modulo
+ * 2^32, and 0 for a stream that has no surface. Every present command
+ * the stream sent counts, whatever became of its frame: one drawn on no
+ * drawable, which Dawn refuses, as one that reached the screen. A client
+ * may draw a
+ * frame after it asked for a tick and before the tick has come, as one
+ * that draws when input comes does. The tick may then have been said
+ * before vzrun had that frame, or between its texture and its present,
+ * and the flag is of the drawable that frame is drawn on: nothing says
+ * that another is there for the frame after it. So a client counts the
+ * presents it sends, every one, and a tick whose presents is not that
+ * count says
+ * nothing of a drawable: the client draws nothing at it and asks for a
+ * tick again, which is said after the frame. A tick asked for after a
+ * present is said after vzrun served that present, so it says the
+ * client's count: a client told another then does not count what vzrun
+ * counts, and has no tick to wait for. */
 #define GPU_VSYNC_DRAWABLE 1u /* a drawable is there for the stream's next frame */
 struct gpu_vsync {
     uint64_t tick;
-    uint32_t flags; /* GPU_VSYNC_* */
-    uint32_t pad;
+    uint32_t flags;    /* GPU_VSYNC_* */
+    uint32_t presents; /* the stream's presents of the surface served so far */
 };
 
 struct gpu_gone {
@@ -516,7 +536,7 @@ static inline int gpu_note_slots(const struct gpu_note* n) {
 _Static_assert(sizeof(struct gpu_queue) == 192, "three cache lines");
 _Static_assert(sizeof(struct gpu_open) == 16, "two handles");
 _Static_assert(sizeof(struct gpu_surface) == 20, "a size, a period, flags and a scale");
-_Static_assert(sizeof(struct gpu_vsync) == 16, "a count, flags and padding");
+_Static_assert(sizeof(struct gpu_vsync) == 16, "a count, flags and the presents");
 _Static_assert(sizeof(struct gpu_slot) == 16, "a tag, its padding and a handle's word");
 _Static_assert(sizeof(struct gpu_note) == 48, "four words and two slots");
 _Static_assert(

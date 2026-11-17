@@ -464,9 +464,12 @@ static int serve_frame(struct serve* s, const struct gpu_frame* f, const uint8_t
 // A tick came: every stream that asked before it is told its count, and
 // whether a drawable is there for its next frame. That is looked at here
 // and not where the tick was counted, on vzrun's main thread: this thread
-// has served every frame the cell had sent by now, a configure among
-// them, and what it finds holds until the stream's next frame or
-// configure, which it serves as well.
+// has served every frame of the cell's that has reached it, a configure
+// among them, and what it finds holds until the stream's next frame or
+// configure, which it serves as well. That frame may be one the client
+// drew before it heard this tick, and was on its way: the count of the
+// stream's presents is said with the flag, by which the client sees it
+// (cell/gpu.h, struct gpu_vsync).
 static void serve_tick(struct serve* s) {
     for (uint32_t k = 0; k < GPU_STREAMS_MAX; k++) {
         struct gpu_vsync v = { .tick = ticks_of(k + 1) };
@@ -475,6 +478,7 @@ static void serve_tick(struct serve* s) {
                 .size = sizeof v, .kind = GPU_VSYNC, .stream = (uint16_t)(k + 1)
             };
             v.flags = garden_gpu_drawable_ready(k + 1) ? GPU_VSYNC_DRAWABLE : 0;
+            v.presents = garden_gpu_presents(k + 1);
             vsync_clear(s, k + 1);
             (void)emit_frame(s, &f, &v);
         }

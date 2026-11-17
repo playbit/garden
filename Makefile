@@ -639,12 +639,23 @@ $(GARDEN_APP)/Contents/Resources/Assets.car: host/macos/Garden.icon/icon.json $(
 # which is enough on the Mac that built it; host/macos/notarize.sh signs a
 # copy for other Macs. Signing rewrites the programs, so the rule's target
 # is a file of its own, made last.
+#
+# The bundle's directory is then given this moment as its modification
+# date. It would otherwise keep the date of its making for good, since a
+# build changes files below it and never its own entries, and ditto and
+# a zip carry that date on. macOS keeps the icon it draws for a running
+# application, in the Dock and the application switcher, by the bundle's
+# path and that date: a bundle put where an earlier build was, with the
+# same date, is drawn with that build's icon, or with the placeholder
+# when that build had none (docs/vzrun.md 9). The date is no part of
+# what the signature seals.
 _build/Garden.app.ok: $(GARDEN_BIN)/GardenVM $(GARDEN_BIN)/garden $(GARDEN_BIN)/lang host/macos/Info.plist host/macos/Garden.entitlements $(GARDEN_ICON)
 	@echo "sign $(GARDEN_APP)$(if $(GARDEN_ICON),, (no actool, which is Xcode's: without its icon))"
 	@cp host/macos/Info.plist $(GARDEN_APP)/Contents/Info.plist
 	@codesign --force --sign - $(GARDEN_BIN)/garden
 	@codesign --force --sign - $(GARDEN_BIN)/lang
 	@codesign --force --sign - --entitlements host/macos/Garden.entitlements $(GARDEN_APP)
+	@touch $(GARDEN_APP)
 	@ln -sfn Garden.app/Contents/MacOS/GardenVM _build/vzrun
 	@ln -sfn Garden.app/Contents/MacOS/garden _build/garden
 	@touch $@

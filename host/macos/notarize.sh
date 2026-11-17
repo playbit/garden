@@ -63,8 +63,12 @@ if ! grep -q 'status: Accepted' "$log"; then
   _err "notarytool did not report $zip accepted: its lines are above and in $log"
 fi
 
-# The ticket is stapled into the bundle, so the zip is made again from it.
+# The ticket is stapled into the bundle, so the zip is made again from it,
+# with the bundle's modification date this moment: a zip carries it to
+# where the app is unpacked, and it is what tells macOS that an app put
+# where an earlier one was is another (host/macos/package.sh).
 xcrun stapler staple "$app"
+touch "$app"
 rm "$zip"
 zipped
 spctl --assess --type execute --verbose=2 "$app"

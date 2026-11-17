@@ -62,6 +62,11 @@ int garden_gpu_drawable_state(void);
 // answer 1 the time is kept, for how long the stream's frame then takes
 // to its present, which is said when the stream ends.
 int garden_gpu_drawable_ready(uint32_t stream);
+// A tick's count of presents for a stream, on the ring's thread: how many
+// presents of the surface were served for it, whatever became of each
+// frame, modulo 2^32, and 0 for a stream that does not have the surface
+// (cell/gpu.h, struct gpu_vsync).
+uint32_t garden_gpu_presents(uint32_t stream);
 // On the ring's thread: the stream that has the surface, or 0.
 uint32_t garden_gpu_surface_stream(void);
 // The surface's size, in the screen's pixels, and the screen's pixels to

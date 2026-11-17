@@ -32,9 +32,12 @@ fn getcurrenttexture g ref Gpu, surface Surface -> Texture = {
 };
 
 -- SurfacePresentTransfer: the frame drawn on the texture
--- getcurrenttexture gave goes to the screen, and the batch with it.
+-- getcurrenttexture gave goes to the screen, and the batch with it. The
+-- frame is counted, as vzrun counts the presents it serves: a tick is of
+-- the frame after this one only when it says this count (wgpu.ticked).
 fn present g ref Gpu, surface Surface = {
   room 16;
   put Head { 16, CMD_SURFACE_PRESENT, surface.id } 16;
+  g.presents = if g.presents == 0xffffffff then 0 else g.presents + 1;
   flush g;
 };

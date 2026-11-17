@@ -60,23 +60,81 @@ func standaloneAlert(_ title: String, _ message: String) {
     if Thread.isMainThread { show() } else { DispatchQueue.main.sync(execute: show) }
 }
 
+// What the alert for a run the guest ended quotes of its console: its
+// last thirteen lines, without what stands in the way of reading them.
+//
+// A run that sv ends in order, at a halt, at init's end or when its cells
+// have all ended, ends in sv's counts of the run, a dozen lines or more,
+// and then sv's last word. The counts end with the count of objects,
+// always (sv/main.c, reports), and are sv's and of no cell: the lines
+// that are so and end at the last line of that count are taken out. A
+// line of sv's own directly before its counts, as a commit's, goes with
+// them. Only the last counts in the console are taken out: after a
+// restart those are the last life's, with an earlier life's far above
+// unless the last life was a few lines, or the earlier life's when the
+// last printed none. A line that is not sv's among the counts keeps
+// those above it. A console with no count of objects, as of a run that
+// sv ends in words of its own for why, has no counts taken out. The
+// registers of a fault record, indented lines of names and their values,
+// are left out of any.
+//
+// What is left ends in sv's last word, with before it what the cells and
+// sv said as the run ended, in their order and whatever their form: the
+// failure that ended the run with what followed from it, and what was
+// printed before it when that is less. The lines are quoted, not judged:
+// nothing here knows which of them is the cause, and when more followed
+// from it than fit, the cause is further up in the file.
+let consoleQuoted = 13
+func consoleEnd(_ lines: [Substring]) -> [Substring] {
+    var end = lines
+    if let objects = lines.lastIndex(where: { $0.hasPrefix("sv: objects: ") }) {
+        var counts = objects // where sv's counts begin
+        while counts > 0 && lines[counts - 1].hasPrefix("sv: ") && !lines[counts - 1].hasPrefix("sv: cell ") {
+            counts -= 1
+        }
+        end.removeSubrange(counts...objects)
+    }
+    return Array(end.filter { !($0.hasPrefix(" ") && ($0.contains("=0x") || $0.contains("=?"))) }.suffix(consoleQuoted))
+}
+
 // A run the guest ended that nobody asked to end (main.swift, Delegate):
-// said with the console's last lines, where sv says that it ended the run
-// and why; what led there, a cell's fault record, is further up in the
-// file, which the next start replaces. The bytes are read as they are: a
-// cell may have printed what is no UTF-8. The run is over, so the profile
-// is given up before the alert waits for the person: a garden that asks
-// sees no Garden running, and can start one. Said whoever gave the profile
-// up: a thread that failed as the guest stopped may have been first.
+// the system does that when something in it fails, and the alert says so,
+// with the end of the console (consoleEnd), or that it has no line to
+// quote. Either names the file, which holds the whole console and
+// vzrun's own lines until the next start replaces it. The bytes are read
+// as they are: a cell may have printed what is no UTF-8.
+//
+// vzrun's lines are taken out first, each from its "vzrun: " to the end
+// of its line, wherever it begins. The file has two writers: vzrun, a
+// whole line at a write, and the framework, which writes the guest's
+// bytes in the pieces sv printed them in. As a run ends both have much
+// to say, the one of the stream that closed and the other its counts, so
+// a line of vzrun's lands inside a line of sv's, and taken out by where
+// it begins and ends, it leaves sv's line whole. No cell and no sv
+// prints "vzrun: ".
+//
+// A line is quoted to its 120th character: thirteen lines of 200 made an
+// alert taller than a laptop's screen.
+//
+// The run is over, so the profile is given up before the alert waits for
+// the person: a garden that asks sees no Garden running, and can start
+// one. Said whoever gave the profile up: a thread that failed as the
+// guest stopped may have been first.
 func standaloneStopped() {
     guard let home = standaloneHome else { return }
-    let bytes = FileManager.default.contents(atPath: home + "/garden.console") ?? Data()
-    let lines = String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: "\r", with: "").split(separator: "\n")
-        .filter { !$0.hasPrefix("vzrun: ") }
-    let last = lines.suffix(6).map { String($0.prefix(200)) }.joined(separator: "\n")
+    let file = home + "/garden.console"
+    let bytes = FileManager.default.contents(atPath: file) ?? Data()
+    let guest = String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: "\r", with: "")
+        .replacingOccurrences(of: "vzrun: [^\n]*(\n|$)", with: "", options: .regularExpression)
+    let end = consoleEnd(guest.split(separator: "\n")).map { String($0.prefix(120)) }.joined(separator: "\n")
+    let says = end.isEmpty
+        ? "Its console, \(file), has no line of the system's to quote, and is kept until Garden is started again."
+        : "Its console ends:\n\n\(end)\n\nThe whole console is \(file), until Garden is started again."
     FileHandle.standardError.write("vzrun: the guest ended the run and nobody asked it to\n".data(using: .utf8)!)
     standaloneRelease()
-    standaloneAlert("Garden stopped", "Its system ended the run by itself. The console, \(home)/garden.console, ends:\n\n\(last)")
+    standaloneAlert(
+        "Garden stopped unexpectedly",
+        "Garden's system ended its run without being asked to, which it does when something in it fails. " + says)
 }
 
 // The same before vzrun has its arguments, and in the console's file when

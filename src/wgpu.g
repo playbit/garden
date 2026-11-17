@@ -75,7 +75,14 @@
 -- the surface was last configured with, which the frame's texture names;
 -- lasttick the tick that came last, ticked once it has, asked while a
 -- tick asked for has not, and stale when the surface was configured
--- since that tick was asked for.
+-- since that tick was asked for. presents counts every present the
+-- program sent for the surface, whatever became of the frame, as vzrun
+-- counts those it served, modulo 2^32, and tickpresents is vzrun's
+-- count as it said lasttick: while the
+-- two differ, a frame of the program's was on its way when the tick was
+-- said, and the tick says nothing of a drawable for the frame after it
+-- (cell/gpu.h, struct gpu_vsync). askedafter is presents as the tick was
+-- asked for (early).
 type Gpu = rec
   tx wchan Note,
   rx rchan Note,
@@ -111,7 +118,10 @@ type Gpu = rec
   lasttick Tick,
   ticked bool,
   asked bool,
-  stale bool;
+  stale bool,
+  presents u32,
+  tickpresents u32,
+  askedafter u32;
 
 -- Connects to the gpu cell, whose Channel is this cell's boot capability,
 -- opens the stream and runs body with the connection, then sends what the
@@ -208,7 +218,12 @@ type Tick = rec count u64, drawable bool;
 -- answer, said before the frame drawn at the first had taken its
 -- drawable. One that came while the display slept is not drawn at, and
 -- nor is one asked for before a configure, as after a wake with a new
--- size: it is waited for and let go, and the next asked for.
+-- size: it is waited for and let go, and the next asked for. So is one
+-- that vzrun said before it had every frame the program presented, as
+-- one asked for before the program drew a frame can be: its drawable
+-- was that frame's (cell/gpu.h, struct gpu_vsync), and the one asked
+-- for next is said after the frame. A tick whose count cannot be that
+-- of a frame on its way ends the program with a message (early).
 fn tick g ref Gpu -> opt Tick = {
   flush g;
   if g.window.asleep then return None;
@@ -219,17 +234,39 @@ fn tick g ref Gpu -> opt Tick = {
     };
     if !g.ticked then return None;
   };
-  if !g.asked then {
-    g.ticked = false;
-    g.stale = false;
-    g.asked = true;
-    frame g GPU_VSYNC "" "" "";
-  };
-  while !g.ticked && !g.window.asleep {
-    if g.gone != 0 then gone g;
-    if !take g (nowhere ()) then idle g;
+  var again = true;
+  while again {
+    if !g.asked then {
+      g.ticked = false;
+      g.stale = false;
+      g.asked = true;
+      g.askedafter = g.presents;
+      frame g GPU_VSYNC "" "" "";
+    };
+    while !g.ticked && !g.window.asleep {
+      if g.gone != 0 then gone g;
+      if !take g (nowhere ()) then idle g;
+    };
+    again = g.ticked && early g;
   };
   if g.ticked then Some g.lasttick else None;
+};
+
+-- Whether the tick that came was said before vzrun had every frame the
+-- program has presented, and so says nothing of a drawable for the frame
+-- after them. That can be so only of a tick asked for before the last of
+-- those frames. One asked for after it goes to vzrun after it and is said
+-- with the program's count (cell/gpu.h, struct gpu_vsync): another count
+-- then is vzrun's and this library's apart, as with a vzrun whose ticks
+-- say none, of a ring before version 8, and a program that asked again
+-- at each such tick would wait for ever with nothing said. It ends here.
+fn early g ref Gpu -> bool = {
+  if g.tickpresents == g.presents then return false;
+  if g.askedafter == g.presents then {
+    print "wgpu: FAILED: a tick asked for after " g.presents " presents says " g.tickpresents ": vzrun counts the stream's presents otherwise than this library, as one of another version of the ring does\n";
+    exit 1;
+  };
+  true;
 };
 
 -- tick, for a program that waits for more than the gpu cell, in a select
@@ -245,6 +282,7 @@ fn asktick g ref Gpu = {
   g.ticked = false;
   g.stale = false;
   g.asked = true;
+  g.askedafter = g.presents;
   frame g GPU_VSYNC "" "" "";
 };
 
@@ -260,14 +298,19 @@ fn heard g ref Gpu, n Note = {
 
 -- The tick that came since asktick, given once: None when none has come;
 -- for one that was asked for before the surface was last configured,
--- which says nothing of the surface as it is now; and for one that came
+-- which says nothing of the surface as it is now; for one that came
 -- while the display sleeps, said before the sleep was, at which nothing
--- is drawn (tick). The program asks again in each case, and while the
--- display sleeps asktick asks nothing, so the next ask is at the wake.
+-- is drawn (tick); and for one that vzrun said before it had every frame
+-- the program has presented, which a program that draws a frame while a
+-- tick is asked for can be given: the drawable it says was that frame's,
+-- and the frame is not yet on the screen. The program asks again in each
+-- case, and while the display sleeps asktick asks nothing, so the next
+-- ask is at the wake. A tick whose count cannot be that of a frame on
+-- its way ends the program with a message (early).
 fn ticked g ref Gpu -> opt Tick = {
   if !g.ticked then return None;
   g.ticked = false;
-  if g.stale || g.window.asleep then { g.stale = false; return None; };
+  if early g || g.stale || g.window.asleep then { g.stale = false; return None; };
   Some g.lasttick;
 };
 
@@ -730,6 +773,7 @@ fn arrived g ref Gpu, kind u16, p view byte, into view byte = {
   if kind == GPU_GONE && p.len == 8 && load u32 p 0 != 0 then { g.gone = load u32 p 0; return; };
   if kind == GPU_VSYNC && p.len == 16 then {
     g.lasttick = Tick { load u64 p 0, load u32 p 8 % 2 == 1 };
+    g.tickpresents = load u32 p 12;
     g.ticked = true;
     g.asked = false;
     return;

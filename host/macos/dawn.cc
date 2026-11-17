@@ -165,6 +165,12 @@ DawnProcTable gProcs; // Dawn native's, with the surface's four calls replaced
 // drawables handed over, frames begun on one, and frames asked for with
 // none there, which Dawn refused.
 uint64_t gHanded, gDrawn, gRefused;
+// The presents of that stream that were served, which a tick says
+// (cell/gpu.h, struct gpu_vsync): a client that has presented more has a
+// frame on its way that the tick's flag is not after. Every present of
+// the surface counts, a refused frame's too, as the client counts its
+// own. On the ring's thread, and modulo 2^32 as the frame says it.
+uint32_t gPresents;
 
 // Two numbers of that stream's frames, said with the rest (docs/m7.md 8,
 // acceptance 10). How long after the tick that said its drawable a frame
@@ -286,6 +292,7 @@ void surface_texture(WGPUSurface surface, WGPUSurfaceTexture* out) {
 WGPUStatus surface_present(WGPUSurface surface) {
     WGPUStatus status = dawn::native::GetProcs().surfacePresent(surface);
     if (surface == gSurface) {
+        gPresents++;
         if (gCurrent != nullptr) {
             frame_presented();
             if (gWanted != nullptr) {
@@ -488,6 +495,10 @@ int garden_gpu_drawable_ready(uint32_t stream) {
     return 0;
 }
 
+uint32_t garden_gpu_presents(uint32_t stream) {
+    return stream != 0 && stream == gSurfaceOwner ? gPresents : 0;
+}
+
 void garden_gpu_display(void* layer,
                         uint32_t width,
                         uint32_t height,
@@ -564,6 +575,7 @@ int garden_gpu_open(uint32_t stream,
         }
         gSurfaceOwner = stream;
         gDrawn = gRefused = 0;
+        gPresents = 0;
         gToPresent = gFrameBytes = {};
         memset(gToPresentUnder, 0, sizeof gToPresentUnder);
         gTickAt = gBytes = gLater = 0;

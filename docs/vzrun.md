@@ -437,7 +437,11 @@ The design and the numbers are in docs/m7.md section 2.
   (`GPU_VSYNC_DRAWABLE`), and looked at by the ring's thread as it
   tells the stream (`garden_gpu_drawable_ready`), after every frame of
   the cell's it has served: the main thread's look decides only when
-  a tick is said. The ring's thread is woken through a pipe of its own whose
+  a tick is said. A frame the client drew after it asked for the tick
+  may still be on its way then, and the drawable the flag is of is that
+  frame's: the tick says how many presents of the stream's were served
+  (`garden_gpu_presents`), and a client that has presented more takes
+  nothing from it (cell/gpu.h, `struct gpu_vsync`). The ring's thread is woken through a pipe of its own whose
   write never blocks. A window on no display is documented to get no
   calls, and a minimized window is that case: a stream that waits for
   a tick waits with it.
@@ -557,6 +561,18 @@ and what it hands the build of a program. It removes the last run's
 app first, makes this one in `_build/release/part` and moves it into
 place when every step and check has passed, so that a run that fails,
 however early, leaves no app for `notarize.sh` to take.
+
+The bundle's directory has the date of its build as its modification
+date: `make` sets it when it signs the bundle, `package.sh` when it has
+made the package and `notarize.sh` before it makes the zip that is
+handed over. A build changes files below that directory and none of
+its own entries, so the date would otherwise stay that of the day
+`_build/Garden.app` was first made, through every copy and zip. macOS
+keeps the icon it draws for a running application, in the Dock and the
+application switcher, by the bundle's path and that date: an app
+unpacked where an earlier build was, with that build's date, is drawn
+with that build's icon, or with the placeholder when that build had
+none, whatever the Finder shows for it.
 
 | file | what |
 |---|---|
@@ -712,9 +728,23 @@ however early, leaves no app for `notarize.sh` to take.
   cannot be unpacked, whatever `vzrun` fails on after that, on whichever
   of its threads, and a run the guest ended that nobody asked to end,
   `sv` refusing a disk with no root to boot or init gone. That one
-  quotes the console's last six lines, where `sv` says that it ended
-  the run and why; what led there, a cell's fault record, is further up
-  in the console, which the next start replaces. A failure with no
+  says that the system ended its run unasked, as it does when
+  something in it fails, and quotes the console's last thirteen lines
+  without what stands in the way of reading them: `vzrun`'s own lines,
+  each from its `vzrun: ` to the end of its line wherever it begins,
+  since `vzrun` and the guest both write to the file and a line of
+  `vzrun`'s lands inside one of `sv`'s as a run ends; `sv`'s counts of
+  the run, which are its lines of no cell that end with its count of
+  objects; and the registers of a fault record. What is left ends in
+  `sv`'s last word, with before it what the cells and `sv` said as
+  the run ended, in their order. A run that `sv` ends without counts,
+  in its own words, as when it refuses a disk, has only `vzrun`'s
+  lines and registers left out. The lines are quoted, not judged:
+  where more followed from the failure that ended the run than fit,
+  it is further up in the file, which the alert names, also when it
+  finds no line in it to quote.
+  The whole console is the file, which the next start replaces. A
+  failure with no
   guest running, before the call that starts the VM, when that call
   fails, or after the VM's stop, and a run the guest ended give the
   profile up before their alert waits for the person: the pid file and

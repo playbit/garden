@@ -123,6 +123,12 @@ done
 codesign --force --sign - --entitlements host/macos/Garden.entitlements "$part/Garden.app" 2> "$part/codesign.err" \
   || { cat "$part/codesign.err" >&2; _err "codesign could not sign $part/Garden.app"; }
 codesign --verify --strict --deep "$part/Garden.app"
+# The bundle's own modification date is this package's: the copy has the
+# date of make's bundle, which a package of the same programs with another
+# disk would share, and macOS keeps the icon it draws for a running
+# application by the bundle's path and that date (Makefile, the bundle's
+# signing; docs/vzrun.md 9).
+touch "$part/Garden.app"
 mv "$part/Garden.app" "$app"
 rm -rf "$part"
 echo "$app: root $root, which is its disk's version"
