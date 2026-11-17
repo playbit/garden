@@ -309,6 +309,14 @@ void need_drop_protos(struct emitter* em);
  * value into out, which has no side effects and may be read more than
  * once; for a place it is the place. */
 void xemit(struct emitter* em, uint32_t n, char* out);
+/* Whether evaluating n, or any of the list n.., may run code that writes
+ * what an operand evaluated before it names (lang.md 2, "The order of
+ * evaluation"). */
+int may_run(struct emitter* em, uint32_t n);
+int may_run_list(struct emitter* em, uint32_t n);
+/* xemit of an operand evaluated before others: with later_runs, when one
+ * of them may run code, its value read into a temporary there. */
+void xoperand(struct emitter* em, uint32_t n, int later_runs, char* out);
 /* Emits n as a statement whose value, when dest is not NULL, is assigned to
  * dest, a C lvalue of type want, with the conversion want needs. */
 void semit(struct emitter* em, uint32_t n, const char* dest, uint32_t want);
@@ -341,6 +349,11 @@ const char* lvalue(struct emitter* em, const char* s, uint32_t t, char* buf);
 /* Item { 1, 0 }, Circle { r }: into dst, an lvalue, when given, else into a
  * temporary named by out. */
 void xcons(struct emitter* em, uint32_t n, const char* dst, char* out);
+/* xcons in two steps, for a place taken after the values ran: every
+ * fixed-size field's value into vals, then the stores into dst; 0 from the
+ * first when the checker reported the construction. */
+int  cons_values(struct emitter* em, uint32_t n, char vals[][CX_MAX]);
+void cons_store(struct emitter* em, uint32_t n, char vals[][CX_MAX], const char* dst);
 /* The lvalue of a field or index to assign to, with the field's declared
  * type: a link field as its int32_t. */
 void xplace(struct emitter* em, uint32_t n, char* out, uint32_t* decl);

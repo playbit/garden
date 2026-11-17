@@ -4,7 +4,12 @@
  * xemit emits the statements that compute an expression and names its
  * value as a C expression with no side effects, so that the value can be
  * read more than once and the order of evaluation is the order of the
- * statements; semit emits an expression as a statement whose value goes
+ * statements. A place's expression is read where it is used, so an
+ * operand evaluated before one that may run code is read into a
+ * temporary first (xoperand), and a place that is checked, an index's
+ * base, an assignment's place and a push's slot, is emitted after the
+ * parts that may change it (lang.md 2, "The order of evaluation"); semit
+ * emits an expression as a statement whose value goes
  * to a destination, which is how a block, an if or a match becomes a
  * value without C's statement expressions. The calls are in lang/ccall.c;
  * the variable-size values, built on their data stacks where they go, in
@@ -62,6 +67,77 @@ static void ref_test(struct emitter* em, uint32_t inner, const char* v, int some
 
 void emit_fail(struct emitter* em, const char* what) {
     fail_line(em, what);
+}
+
+/* ---- the order of evaluation -------------------------------------------- */
+
+static int is_literal(const struct emitter* em, uint32_t n);
+
+/* Whether evaluating n may run code that writes what an operand before it
+ * names (lang.md 2, "The order of evaluation"): a call, a block, a branch,
+ * an assignment, a push or trim, a suspension, a move out of a field. A
+ * literal, a name, a field, an index, an operator, a conversion, Some and
+ * a construction of such operands only read, or end the cell. */
+int may_run(struct emitter* em, uint32_t n) {
+    const struct node* e = at(em, n);
+    /* Bound: the walk descends the operands, which the parser bounded in
+     * depth. */
+    switch (e->kind) {
+        case N_INT:
+        case N_DEC:
+        case N_STR:
+        case N_BOOL:
+        case N_NAME:   return 0;
+        case N_FIELD:  return is_taken(em->st, n) || may_run(em, e->a);
+        case N_INDEX:  return is_taken(em->st, n) || may_run(em, e->a) || may_run(em, e->b);
+        case N_RANGE:
+        case N_BINARY: return may_run(em, e->a) || may_run(em, e->b);
+        case N_UNARY:
+        case N_NAMED:  return may_run(em, e->a);
+        case N_CONS:   return may_run_list(em, e->a); /* its fields */
+        case N_CALL:   {
+            uint32_t tok = at(em, e->a)->tok;
+            if (em->ck->u->toks[tok].kind != T_UPPER) {
+                if (bind_find(em, tok) != 0 || names_lookup(em->ck, tok) != 0) {
+                    return 1;
+                }
+                uint32_t s = sys_lookup(tok_text(em->ck, tok), (uint32_t)tok_len(em->ck, tok));
+                if (s == 0 || sys_at(s)->special != SB_CONV) {
+                    return 1;
+                }
+            }
+            return may_run_list(em, e->b); /* Some v, or a conversion */
+        }
+        default: return 1;
+    }
+}
+
+/* may_run of any of the operands n.. of a list. */
+int may_run_list(struct emitter* em, uint32_t n) {
+    /* Bound: a list is as long as the parser bounded it. */
+    for (; n != 0; n = at(em, n)->next) {
+        if (may_run(em, n)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* An operand evaluated before others, later_runs when one of them may run
+ * code (may_run): its value read into a temporary there, so that the
+ * value is the one it had when it was evaluated. A literal is its value,
+ * and a variable-size value is its pointer, read in place. */
+void xoperand(struct emitter* em, uint32_t n, int later_runs, char* out) {
+    xemit(em, n, out);
+    uint32_t t = ntype(em, n);
+    if (!later_runs || out[0] == 0 || is_unit(t) || is_literal(em, n) || at(em, n)->kind == N_BOOL
+        || varsize(em, t))
+    {
+        return;
+    }
+    char tmp[CX_MAX];
+    temp_init(em, t, out, tmp);
+    strcpy(out, tmp);
 }
 
 /* ---- literals ---------------------------------------------------------- */
@@ -503,19 +579,18 @@ static void xfield(struct emitter* em, uint32_t n, char* out) {
  * of checks a linear fact proves waits for a measurement that finds one
  * worth removing, docs/measurements/lang-a5-growable-values.md). The base
  * is an arr, a buffer or a view, through a reference or not;
- * every element is fixed-size (lang/stacks.c), so an element is an lvalue. */
+ * every element is fixed-size (lang/stacks.c), so an element is an lvalue.
+ * The index is evaluated before the base (lang.md 2, "The order of
+ * evaluation"): the base, a slice or an element of a buffer, is checked
+ * against the length it has after whatever the index ran, as it is read. */
 static void xindex_at(struct emitter* em, uint32_t n, char* out, int raw, uint32_t* decl) {
     const struct node* e = at(em, n);
     uint32_t           bt;
     char               base[CX_MAX];
     char               data[CX_MAX];
     char               len[CX_MAX];
+    char               i[CX_MAX];
     *decl = TY_ERR;
-    through(em, e->a, base, &bt);
-    if (!view_parts(em, base, bt, data, len)) {
-        strcpy(out, "0");
-        return;
-    }
     if (at(em, e->b)->kind == N_RANGE) {
         char lo[CX_MAX];
         char hi[CX_MAX];
@@ -523,11 +598,16 @@ static void xindex_at(struct emitter* em, uint32_t n, char* out, int raw, uint32
         char a[CX_MAX];
         char b[CX_MAX];
         char n_[CX_MAX];
-        xemit(em, at(em, e->b)->a, a);
+        xoperand(em, at(em, e->b)->a, may_run(em, at(em, e->b)->b), a);
         xemit(em, at(em, e->b)->b, b);
         /* the bounds in temporaries: xs[0..xs.len] compares len with itself */
         temp_init(em, TY_INT, a, lo);
         temp_init(em, TY_INT, b, hi);
+        through(em, e->a, base, &bt);
+        if (!view_parts(em, base, bt, data, len)) {
+            strcpy(out, "0");
+            return;
+        }
         temp_init(em, TY_INT, len, n_);
         eline(em, "if (!(%s >= 0 && %s <= %s && %s <= %s)) {", lo, lo, hi, hi, n_);
         em->indent++;
@@ -553,8 +633,12 @@ static void xindex_at(struct emitter* em, uint32_t n, char* out, int raw, uint32
         eline(em, "%s.len = %s - %s;", out, hi, lo);
         return;
     }
-    char i[CX_MAX];
-    xemit(em, e->b, i);
+    xoperand(em, e->b, may_run(em, e->a), i);
+    through(em, e->a, base, &bt);
+    if (!view_parts(em, base, bt, data, len)) {
+        strcpy(out, "0");
+        return;
+    }
     eline(em, "if (!(%s >= 0 && %s < %s)) {", i, i, len);
     em->indent++;
     emit_fail(em, "index out of bounds");
@@ -762,7 +846,7 @@ static void xarith(struct emitter* em, uint32_t n, char* out) {
     uint8_t            op = tok_kind(em, e->tok);
     char               a[CX_MAX];
     char               b[CX_MAX];
-    xemit(em, e->a, a);
+    xoperand(em, e->a, may_run(em, e->b), a);
     xemit(em, e->b, b);
     const char* sym =
         op == T_PLUS    ? "+"
@@ -813,7 +897,7 @@ static void xbits(struct emitter* em, uint32_t n, char* out) {
     char               b[CX_MAX];
     char               ct[CX_MAX];
     char               init[CX_MAX * 3 + 16];
-    xemit(em, e->a, a);
+    xoperand(em, e->a, may_run(em, e->b), a);
     xemit(em, e->b, b);
     if (op == T_SHL || op == T_SHR) {
         unsigned width = t == TY_BYTE ? 8 : t == TY_U16 ? 16 : t == TY_U32 ? 32 : 64;
@@ -857,7 +941,7 @@ static void xbinary(struct emitter* em, uint32_t n, char* out) {
         xbits(em, n, out);
         return;
     }
-    xemit(em, e->a, a);
+    xoperand(em, e->a, may_run(em, e->b), a);
     xemit(em, e->b, b);
     const char* sym =
         op == T_EQEQ ? "=="
@@ -951,48 +1035,65 @@ static void cons_zero(
     }
 }
 
+/* The definition the construction n builds, its fields and, for a
+ * variant, its tag; 0 when the checker reported it. */
+static uint32_t cons_def(struct emitter* em, uint32_t n, uint32_t* fields, uint32_t* tag) {
+    const struct node* e = at(em, n);
+    uint32_t           d = names_lookup(em->ck, e->tok);
+    *fields = 0;
+    *tag = 0;
+    if (d == 0 || ntype(em, n) == TY_ERR) {
+        return 0;
+    }
+    if (em->ck->defs[d].kind == D_VARIANT) {
+        uint32_t body = at(em, at(em, em->ck->defs[em->ck->defs[d].owner].node)->a)->a;
+        for (uint32_t v = body; v != 0 && v != em->ck->defs[d].node; v = at(em, v)->next) {
+            (*tag)++;
+        }
+        *fields = at(em, em->ck->defs[d].node)->a;
+    } else {
+        *fields = at(em, at(em, em->ck->defs[d].node)->a)->a;
+    }
+    return d;
+}
+
 /* Item { 1, 0 }, Circle { r }: every field assigned, a variant with its
  * tag, into dst when given (the value pushed or assigned: in place, since
  * a link in it is an offset from the field's final address) and into a
  * temporary otherwise; an enum is cleared first so no byte is
  * indeterminate; a field a named construction leaves out is zero
  * (cons_zero). Decision: every fixed-size field value is read into a
- * temporary before the first store, so that a construction assigned over
- * the place it reads from sees the old value throughout; a variable-size
- * field is the last and is built where it lies. */
+ * temporary before the first store (cons_values), so that a construction
+ * assigned over the place it reads from sees the old value throughout; a
+ * variable-size field is the last and is built where it lies
+ * (cons_store). A place reached by an index is taken between the two
+ * (emit_assign, xpush), after the values ran. */
 void xcons(struct emitter* em, uint32_t n, const char* dst, char* out) {
-    const struct node* e = at(em, n);
-    uint32_t           d = names_lookup(em->ck, e->tok);
-    uint32_t           t = ntype(em, n);
-    uint32_t           fields = 0;
-    uint32_t           tag = 0;
-    uint32_t           next;
-    uint32_t           count = 0;
-    char               prefix[CX_MAX];
-    char               name[40];
-    char               vals[FN_PARAMS_MAX][CX_MAX];
-    if (d == 0 || t == TY_ERR) {
+    uint32_t fields;
+    uint32_t tag;
+    char     vals[FN_PARAMS_MAX][CX_MAX];
+    if (cons_def(em, n, &fields, &tag) == 0) {
         strcpy(out, "0");
         return;
     }
     if (dst != NULL) {
         snprintf(out, CX_MAX, "%s", dst);
     } else {
-        temp_new(em, t, out);
+        temp_new(em, ntype(em, n), out);
     }
-    if (em->ck->defs[d].kind == D_VARIANT) {
-        uint32_t body = at(em, at(em, em->ck->defs[em->ck->defs[d].owner].node)->a)->a;
-        for (uint32_t v = body; v != 0 && v != em->ck->defs[d].node; v = at(em, v)->next) {
-            tag++;
-        }
-        fields = at(em, em->ck->defs[d].node)->a;
-        snprintf(prefix, sizeof prefix, "%s.u.%s.", out, tok_cstr(em, e->tok, name));
-    } else {
-        fields = at(em, at(em, em->ck->defs[d].node)->a)->a;
-        snprintf(prefix, sizeof prefix, "%s.", out);
+    cons_values(em, n, vals);
+    cons_store(em, n, vals, out);
+}
+
+int cons_values(struct emitter* em, uint32_t n, char vals[][CX_MAX]) {
+    const struct node* e = at(em, n);
+    uint32_t           fields;
+    uint32_t           tag;
+    uint32_t           count = 0;
+    if (cons_def(em, n, &fields, &tag) == 0) {
+        return 0;
     }
-    /* The fixed-size values first, each into a temporary. */
-    next = fields;
+    uint32_t next = fields;
     for (uint32_t a = e->a; a != 0 && count < FN_PARAMS_MAX; a = at(em, a)->next, count++) {
         uint32_t value = at(em, a)->kind == N_NAMED ? at(em, a)->a : a;
         uint32_t field = cons_field(em, fields, a, &next);
@@ -1020,13 +1121,29 @@ void xcons(struct emitter* em, uint32_t n, const char* dst, char* out) {
         coerce(em, v, ntype(em, value), ft, v);
         temp_init(em, ft, v, vals[count]);
     }
+    return 1;
+}
+
+void cons_store(struct emitter* em, uint32_t n, char vals[][CX_MAX], const char* dst) {
+    const struct node* e = at(em, n);
+    uint32_t           fields;
+    uint32_t           tag;
+    uint32_t           d = cons_def(em, n, &fields, &tag);
+    uint32_t           count = 0;
+    char               prefix[CX_MAX];
+    char               name[40];
+    if (d == 0) {
+        return;
+    }
     if (em->ck->defs[d].kind == D_VARIANT) {
-        eline(em, "memset(&%s, 0, sizeof %s);", out, out);
-        eline(em, "%s.tag = %u;", out, tag);
+        snprintf(prefix, sizeof prefix, "%s.u.%s.", dst, tok_cstr(em, e->tok, name));
+        eline(em, "memset(&%s, 0, sizeof %s);", dst, dst);
+        eline(em, "%s.tag = %u;", dst, tag);
+    } else {
+        snprintf(prefix, sizeof prefix, "%s.", dst);
     }
     cons_zero(em, n, fields, prefix, em->ck->defs[d].kind == D_VARIANT);
-    next = fields;
-    count = 0;
+    uint32_t next = fields;
     for (uint32_t a = e->a; a != 0 && count < FN_PARAMS_MAX; a = at(em, a)->next, count++) {
         uint32_t value = at(em, a)->kind == N_NAMED ? at(em, a)->a : a;
         uint32_t field = cons_field(em, fields, a, &next);
@@ -1105,7 +1222,9 @@ static void xprefix(struct emitter* em, uint32_t n, char* out) {
         case T_TRY: xtry(em, n, out); return;
         case T_REF:
             xemit(em, e->a, v);
-            if (ty(em, ntype(em, e->a))->kind == TY_REF) {
+            /* a reference is its own, and a variable-size value is its
+             * pointer already (coerce) */
+            if (ty(em, ntype(em, e->a))->kind == TY_REF || varsize(em, ntype(em, e->a))) {
                 strcpy(out, v);
             } else {
                 snprintf(out, CX_MAX, "&%s", v);
@@ -1256,8 +1375,73 @@ static void drop_old(struct emitter* em, uint32_t b, const char* p, uint32_t dec
     handle_drop(em, decl, p, ptr);
 }
 
+/* The declared type of a field or an element as a place, which xplace
+ * gives, read from the types without emitting the place. */
+static uint32_t place_decl(struct emitter* em, uint32_t n) {
+    const struct node* e = at(em, n);
+    uint32_t           bt = type_through(em->ck, ntype(em, e->a));
+    if (e->kind == N_FIELD) {
+        return field_decl(em, bt, e->tok);
+    }
+    if (at(em, e->b)->kind == N_RANGE || !type_is_sized(em->ck, bt)) {
+        return TY_ERR;
+    }
+    return ty(em, bt)->a;
+}
+
+/* The place an assignment writes: a field or an element as its lvalue,
+ * checked here, a name as itself. */
+static void assign_place(struct emitter* em, uint32_t n, char* p, uint32_t* decl) {
+    if (at(em, n)->kind == N_FIELD || at(em, n)->kind == N_INDEX) {
+        xplace(em, n, p, decl);
+    } else {
+        xemit(em, n, p);
+    }
+}
+
+/* x = Item { ... }, xs[i] = Item { ... }: the values, then the place, then
+ * the stores into it, in place, since a link in the value is an offset
+ * from the field's final address. */
+static void assign_cons(struct emitter* em, uint32_t n, uint32_t b, uint32_t decl) {
+    const struct node* e = at(em, n);
+    char               vals[FN_PARAMS_MAX][CX_MAX];
+    char               p[CX_MAX];
+    if (!cons_values(em, e->b, vals)) {
+        return;
+    }
+    assign_place(em, e->a, p, &decl);
+    drop_old(em, b, p, decl, 0);
+    cons_store(em, e->b, vals, p);
+}
+
+/* A construction assigned over a variable-size place that holds handles,
+ * at ptr, built there: its values first, then the old handles dropped,
+ * then its stores, so that a value that takes or reads a handle of the
+ * old one finds it alive; its variable-size fields are built in the
+ * stores, after the drop, and lang/roots.c refuses a use of the place in
+ * them (lang.md 2, "The order of evaluation"). */
+static void rebuild_cons(
+    struct emitter* em, uint32_t n, const char* ptr, uint32_t want, uint32_t b) {
+    char vals[FN_PARAMS_MAX][CX_MAX];
+    char lv[CX_MAX];
+    if (!cons_values(em, n, vals)) {
+        return;
+    }
+    drop_old(em, b, ptr, want, 1);
+    lvalue(em, ptr, want, lv);
+    cons_store(em, n, vals, lv);
+}
+
 /* x = e, x.f = e, xs[i] = e: a var of reference type retargets to a
- * reference and writes through to a value (lang.md 2). */
+ * reference and writes through to a value (lang.md 2). The right side is
+ * evaluated before the place (lang.md 2, "The order of evaluation"), so
+ * that an element is checked against the length its buffer has after
+ * whatever the right side ran, as it is written. A variable-size value is
+ * built where its place is, after the place: a binding, a field of one,
+ * or an element holding slices, whose value lang/roots.c refuses to
+ * shrink the buffer (walk_assign); its old handles are dropped before the
+ * value is built, but a construction's values are evaluated before the
+ * drop (rebuild_cons). */
 static void emit_assign(struct emitter* em, uint32_t n) {
     const struct node* e = at(em, n);
     uint32_t           b = at(em, e->a)->kind == N_NAME ? bind_find(em, at(em, e->a)->tok) : 0;
@@ -1269,6 +1453,10 @@ static void emit_assign(struct emitter* em, uint32_t n) {
         uint32_t            vt = ntype(em, e->b);
         uint32_t target = ty(em, eb->type)->kind == TY_REF ? ty(em, eb->type)->a : TY_ERR;
         if (!is_ref_type(em, vt) && varsize(em, target)) {
+            if (at(em, e->b)->kind == N_CONS && vt == target) {
+                rebuild_cons(em, e->b, eb->cname, target, 0);
+                return;
+            }
             drop_old(em, 0, eb->cname, target, 1);
             vemit(em, e->b, eb->cname, target); /* a value written through */
             return;
@@ -1287,21 +1475,13 @@ static void emit_assign(struct emitter* em, uint32_t n) {
         return;
     }
     if (at(em, e->a)->kind == N_FIELD || at(em, e->a)->kind == N_INDEX) {
-        xplace(em, e->a, p, &decl);
-    } else {
-        xemit(em, e->a, p);
+        decl = place_decl(em, e->a);
     }
-    if (decl == TY_ERR) {
-        return;
-    }
-    if (ty(em, decl)->kind == TY_LINK
-        || (ty(em, decl)->kind == TY_OPT && ty(em, ty(em, decl)->a)->kind == TY_LINK))
-    {
-        xemit(em, e->b, v);
-        link_write(em, p, v, ntype(em, e->b));
-        return;
-    }
-    if (varsize(em, decl)) {
+    if (decl == TY_ERR || varsize(em, decl)) {
+        assign_place(em, e->a, p, &decl);
+        if (decl == TY_ERR) {
+            return;
+        }
         /* a whole new value: the stack's top is reset and the value rebuilt
          * where it was (lang.md 3), a pointer when the place is a local */
         if (at(em, e->a)->kind != N_NAME) {
@@ -1309,23 +1489,42 @@ static void emit_assign(struct emitter* em, uint32_t n) {
             snprintf(tmp, sizeof tmp, "(&%s)", p);
             strcpy(p, tmp);
         }
+        if (at(em, e->b)->kind == N_CONS && ntype(em, e->b) == decl) {
+            rebuild_cons(em, e->b, p, decl, at(em, e->a)->kind == N_NAME ? b : 0);
+            return;
+        }
         drop_old(em, at(em, e->a)->kind == N_NAME ? b : 0, p, decl, 1); /* p is the pointer */
         vemit(em, e->b, p, decl);
         return;
     }
-    if (at(em, e->b)->kind == N_CONS) {
-        drop_old(em, b, p, decl, 0);
-        xcons(em, e->b, p, v); /* in place: a link in it is from the field's address */
+    if (ty(em, decl)->kind == TY_LINK
+        || (ty(em, decl)->kind == TY_OPT && ty(em, ty(em, decl)->a)->kind == TY_LINK))
+    {
+        xoperand(em, e->b, may_run(em, e->a), v);
+        assign_place(em, e->a, p, &decl);
+        link_write(em, p, v, ntype(em, e->b));
         return;
     }
-    xemit(em, e->b, v);
+    if (at(em, e->b)->kind == N_CONS) {
+        assign_cons(em, n, b, decl);
+        return;
+    }
     if (ty(em, decl)->kind == TY_SLICE) {
         /* a slice field or element: the new elements behind the holder's
          * top, the old ones left dead (lang.md 3, "Slices") */
+        xoperand(em, e->b, may_run(em, e->a), v);
+        assign_place(em, e->a, p, &decl);
         slice_store(em, p, v, ntype(em, e->b), decl);
         return;
     }
+    xemit(em, e->b, v);
     coerce(em, v, ntype(em, e->b), decl, v);
+    if (may_run(em, e->a) && !is_literal(em, e->b)) {
+        char tmp[CX_MAX];
+        temp_init(em, decl, v, tmp); /* the value before the place's index runs */
+        strcpy(v, tmp);
+    }
+    assign_place(em, e->a, p, &decl);
     drop_old(em, b, p, decl, 0); /* what it held is its no more */
     eline(em, "%s = %s;", p, v);
     consume(em, e->b);
@@ -1577,7 +1776,7 @@ void emit_loop(struct emitter* em, uint32_t n, int pushed) {
         char lo[CX_MAX];
         char hi[CX_MAX];
         char i[CX_MAX];
-        xemit(em, at(em, e->a)->a, lo);
+        xoperand(em, at(em, e->a)->a, may_run(em, at(em, e->a)->b), lo);
         xemit(em, at(em, e->a)->b, hi);
         temp_init(em, TY_INT, lo, a);
         temp_init(em, TY_INT, hi, b);
@@ -1599,6 +1798,16 @@ void emit_loop(struct emitter* em, uint32_t n, int pushed) {
         snprintf(name, sizeof name, "t%u", ++em->temps);
         for_head(em, name, "0", b, i);
         em->indent++;
+        if (ty(em, it)->kind != TY_VIEW && ty(em, it)->kind != TY_FIX) {
+            /* the elements it had when the loop began, each checked as it
+             * is read against the length the body left it: a trim, or a
+             * smaller whole new value, ends the loop (lang.md 2, "The
+             * order of evaluation") */
+            eline(em, "if (%s >= %s) {", i, len);
+            em->indent++;
+            eline(em, "break;");
+            eclose(em);
+        }
         snprintf(
             elem,
             sizeof elem,

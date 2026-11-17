@@ -23,6 +23,16 @@
 -- expect: E022 q:9 Shrunk ys under a reference into it held elsewhere
 -- expect: E022 t:5 Shrunk ys under a reference into it held elsewhere
 -- expect: E023 u:6 Link the value may be in another root than xs[].next
+-- expect: E022 la:3 Shrunk xs under a reference into it held elsewhere
+-- expect: E022 lp:4 Shrunk xs under a reference into it held elsewhere
+-- expect: E022 lh:3 Shrunk ps under a reference into it held elsewhere
+-- expect: E022 lq:3 Shrunk ps under a reference into it held elsewhere
+-- expect: E022 lc:3 Shrunk ps under a reference into it held elsewhere
+-- expect: E022 lv:7 Shrunk as under a reference into it held elsewhere
+-- expect: E022 ls:4 Shrunk qs under a reference into it held elsewhere
+-- expect: E022 lsel:4 Shrunk qs under a reference into it held elsewhere
+-- expect: E022 lraw:6 Shrunk rqs under a reference into it held elsewhere
+-- expect: E027 lmv:2 Moved w, which its form uses as a channel after this
 -- A reference that went where no binding shows it holds its root
 -- (lang.md 2, "Binding and references"): a store into the storage of a
 -- binding made before the root (a), into its own root's, a field of it
@@ -44,7 +54,16 @@
 -- (each2), of a match's too (each3), what a block's call returns (viablock)
 -- and a block's parameters (blockparams). A reference that may reach
 -- either of two roots is no link (u). A var reference is retargeted
--- within its root alone (b).
+-- within its root alone (b). An assignment's value, and a push's, holds
+-- what it points into while the place, or the buffer pushed onto, is
+-- evaluated, which is after the value (la, lp). An element holding
+-- slices is built where it lies, after its place or slot, and its value
+-- may not shrink the buffer (lh, lq), a construction's fields too (lc).
+-- A string that may be either of two holds both while the place runs
+-- (lv), and nothing after, since it was copied (lw). A send's channel,
+-- read before its value, holds what it was read from (ls), a select's
+-- send case's (lsel) and sendraw's (lraw) too, and its binding may not
+-- be moved in the value (lmv).
 type Item = rec id int, w float;
 type H = rec v view byte;
 type M = rec v opt view byte, m cap Memory;
@@ -95,3 +114,26 @@ fn o = { var u = U { 1, S { None, buffer Item } }; push u.x.items Item { 1, 0 };
 fn q c bool = { var zs = buffer Item; push zs Item { 0, 0 }; var h = R { ref zs[0] }; var xs = buffer Item; push xs Item { 1, 0 }; var ys = buffer Item; push ys Item { 2, 0 }; h.r = if c then ref xs[0] else ref ys[0]; trim ys; };
 fn t c bool = { var xs = buffer Item; push xs Item { 1, 0 }; var ys = buffer Item; push ys Item { 2, 0 }; let k = use2 (if c then ref xs[0] else ref ys[0]) (shrunk ys); };
 fn u c bool = { var xs = buffer Node; push xs Node { 2, None }; push xs Node { 3, None }; var ys = buffer Node; push ys Node { 1, None }; xs[1].next = if c then Some (ref xs[0]) else Some (ref ys[0]); };
+fn shrunkn p ref buffer Node -> int = { trim p; push p Node { 9, None }; 0; };
+fn pickn p ref buffer Node -> ref buffer Node = { trim p; push p Node { 9, None }; p; };
+fn la = { var xs = buffer Node; push xs Node { 1, None }; xs[shrunkn xs].next = Some (ref xs[0]); };
+fn lp = { var xs = buffer Node; push xs Node { 1, None }; push xs Node { 2, None }; push (pickn xs) Node { 3, Some (ref xs[1]) }; };
+type Pn = rec name str, age int;
+fn mkp n int -> Pn = Pn { "x", n };
+fn trp xs ref buffer Pn -> int = { trim xs; 5; };
+fn lh = { var ps = buffer Pn; push ps Pn { "a", 1 }; ps[0] = mkp (trp ps); };
+fn lq = { var ps = buffer Pn; push ps Pn { "a", 1 }; push ps (mkp (trp ps)); };
+fn lc = { var ps = buffer Pn; push ps Pn { "a", 1 }; push ps Pn { "x", trp ps }; };
+fn trs xs ref buffer str -> int = { trim xs; 0; };
+fn lv c bool = { var as = buffer str; var bs = buffer str; push as "alpha"; push bs "b"; var hs = buffer Pn; push hs Pn { "x", 1 }; hs[trs as].name = if c then as[0] else bs[0]; };
+fn lw c bool = { var as = buffer str; var bs = buffer str; push as "alpha"; push bs "b"; var ss = buffer str; push ss (if c then as[0] else bs[0]); trim as; };
+type Qs = rec tx wchan int, n int;
+fn trq xs ref buffer Qs -> int = { trim xs; 1; };
+fn ls = { var qs = buffer Qs; let w, r = channel int 1; push qs Qs { w, 0 }; let ok = send qs[0].tx (trq qs); };
+type Msgb = arr byte;
+type RQs = rec o wchan Msgb, n int;
+fn trrq xs ref buffer RQs -> opt cap Memory = { trim xs; None; };
+fn consumew w wchan int -> int = { drop w; 7; };
+fn lsel = { var qs = buffer Qs; let w, r = channel int 1; push qs Qs { w, 0 }; select { send qs[0].tx (trq qs) => { }; default => { }; }; };
+fn lraw = { var rqs = buffer RQs; let out, inbox = endpoint Msgb; push rqs RQs { out, 0 }; var bs = buffer byte; push bs 1; let ok = sendraw rqs[0].o bs[0..1] (trrq rqs); };
+fn lmv = { let w, r = channel int 1; let ok = send w (consumew w); };

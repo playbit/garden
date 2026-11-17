@@ -295,6 +295,20 @@ static void held_set(struct stacks* st, uint32_t b, int held) {
     }
 }
 
+/* A binding's bit in one of the sets of binding bits, borrowed and
+ * rebuilt (lang/stacks.h). */
+static int bit_get(const uint64_t* set, uint32_t b) {
+    return (int)((set[b / 64] >> (b % 64)) & 1);
+}
+
+static void bit_set(uint64_t* set, uint32_t b, int on) {
+    if (on) {
+        set[b / 64] |= 1ull << (b % 64);
+    } else {
+        set[b / 64] &= ~(1ull << (b % 64));
+    }
+}
+
 static const char* def_name(const struct stacks* st, char* buf) {
     uint32_t tok = st->ck->defs[st->ck->def].tok;
     int      n = tok_len(st->ck, tok);
@@ -311,9 +325,14 @@ static const char* def_name(const struct stacks* st, char* buf) {
  * block, whose callee may call it any number of times (walk_block_arg).
  * Decision: a move by return, which leaves the body for good, is refused
  * there too: the walk does not tell it from a move that stays. */
+static void borrowed_check(struct stacks* st, uint32_t b, uint32_t n);
+
 static void consume(struct stacks* st, uint32_t b, int dropped) {
     struct wbind* wb = &st->binds[b];
     char          name[TYPE_STR_MAX];
+    if (!dropped) {
+        borrowed_check(st, b, 0); /* a drop is a shrink, which held refuses */
+    }
     if (st->repeat_floor != 0 && wb->depth < st->repeat_floor) {
         check_error(
             st->ck,
@@ -373,6 +392,34 @@ static void shrunk_check(struct stacks* st, const struct xr* xs, uint32_t n, int
 static void shrink_note(struct stacks* st, struct root r);
 static void as_borrow(struct stacks* st, uint32_t want, struct xr* v);
 
+/* A move out of binding b, of its part n or of the whole when n is 0,
+ * while an earlier operand of the form borrows a handle out of b, a
+ * send's channel read before its value (lang.md 2, "The order of
+ * evaluation"): the operand would use the handle moved. Decision:
+ * refused for any part of b, an element of a buffer too, which an index
+ * alone would tell apart. */
+static void borrowed_check(struct stacks* st, uint32_t b, uint32_t n) {
+    char buf[TYPE_STR_MAX];
+    char name[TYPE_STR_MAX];
+    if (!bit_get(st->borrowed, b)) {
+        return;
+    }
+    bind_name(st, b, name);
+    if (n == 0) {
+        check_error(
+            st->ck, E_MOVED, "Moved", "%s, which its form uses as a channel after this", name);
+        return;
+    }
+    place_text(st, n, buf, 0);
+    check_error(
+        st->ck,
+        E_MOVED,
+        "Moved",
+        "%s out of %s, whose channel its form uses after this",
+        buf,
+        name);
+}
+
 static void move_check(struct stacks* st, uint32_t n, uint32_t pos, const struct xr* out) {
     char buf[TYPE_STR_MAX];
     char root[TYPE_STR_MAX];
@@ -415,6 +462,7 @@ static void move_check(struct stacks* st, uint32_t n, uint32_t pos, const struct
          * whatever binding holds it (lang.md 2, "References are
          * read-write") */
         if (opt && b != 0 && (st->binds[b].mut || is_ref_type(st, st->binds[b].type))) {
+            borrowed_check(st, b, m);
             if (tinfo_get(st, out->type, 0)->has_mem) {
                 if (!(pos & P_KEPT) || out->wide || out->far) {
                     shrunk_check(st, out, m, 0);
@@ -442,6 +490,8 @@ static void wscope_pop(struct stacks* st, uint32_t mark) {
         moved_set(st, b, 0);
         st->lent[b / 64] &= ~(1ull << (b % 64));
         held_set(st, b, 0);
+        bit_set(st->borrowed, b, 0);
+        bit_set(st->rebuilt, b, 0);
     }
     st->bind_count = mark;
     st->depth--;
@@ -558,6 +608,8 @@ static uint32_t bind_new(
     moved_set(st, b, 0);
     st->lent[b / 64] &= ~(1ull << (b % 64));
     held_set(st, b, 0);
+    bit_set(st->borrowed, b, 0);
+    bit_set(st->rebuilt, b, 0);
     if (is_ref_type(st, type)) {
         tinfo_get(st, type, 0); /* a slice's element is held to its rules (lang/stacks.c) */
         wb->root = v != NULL ? v->root : root_of(R_BIND, b);
@@ -867,6 +919,79 @@ static void hold_value(struct stacks* st, const struct xr* v, int in_place) {
     } else if (in_place && is_varsize(st, v->type)) {
         global_hold(st, v->place);
     }
+}
+
+/* The holds of a form while a later part of it is walked, as they were
+ * before: hold_end puts the held marks and the globals' bits back. */
+struct hold_save {
+    uint64_t held[SCOPE_MAX / 64];
+    uint64_t borrowed[SCOPE_MAX / 64];
+    uint64_t gheld;
+};
+
+static void hold_begin(const struct stacks* st, struct hold_save* s) {
+    memcpy(s->held, st->held, sizeof s->held);
+    memcpy(s->borrowed, st->borrowed, sizeof s->borrowed);
+    s->gheld = st->gheld;
+}
+
+static void hold_end(struct stacks* st, const struct hold_save* s) {
+    memcpy(st->held, s->held, sizeof st->held);
+    memcpy(st->borrowed, s->borrowed, sizeof st->borrowed);
+    st->gheld = s->gheld;
+}
+
+/* r held while what comes after it in a form is walked: a binding's
+ * held mark, or a global's bit in st->gheld, until hold_end. */
+static void hold_root(struct stacks* st, struct root r) {
+    if (r.kind == R_BIND) {
+        held_set(st, r.id, 1);
+    }
+    global_hold(st, r);
+}
+
+/* A channel read before the operands after it, a handle borrowed from
+ * where it lies: that held, so that a shrink there is refused, and its
+ * binding borrowed, so that a move out of it is, until hold_end. */
+static void hold_channel(struct stacks* st, const struct xr* ch) {
+    hold_root(st, ch->place);
+    if (ch->place.kind == R_BIND) {
+        bit_set(st->borrowed, ch->place.id, 1);
+    }
+}
+
+/* A value the emitter evaluates before its place, an assignment's or a
+ * push's (lang.md 2, "The order of evaluation"): the roots of its
+ * references and its links held while the place, or the buffer pushed
+ * onto, is walked, as a construction holds its fields' (walk_cons), so
+ * that a shrink there of what the value points into is refused; a wide
+ * value, which may be in any binding no shorter-lived than its root
+ * (join_into), holds every such binding, as lent_root marks them, but
+ * only until hold_end, since what is stored is copied or kept as a link
+ * whose root store_check bounds. */
+static void hold_before_place(struct stacks* st, const struct xr* v) {
+    hold_root(st, v->root);
+    hold_root(st, v->link);
+    /* Bound: the bindings visible, at most SCOPE_MAX. */
+    for (uint32_t b = 1; v->wide && b < st->bind_count; b++) {
+        if (st->binds[b].depth <= rank_of(st, v->root)) {
+            held_set(st, b, 1);
+        }
+    }
+}
+
+/* Whether the place n, a field or an element, is reached through an
+ * index: an element of a buffer, which a shrink of the buffer leaves
+ * past its length. */
+static int place_indexed(const struct stacks* st, uint32_t n) {
+    /* Bound: the chain of fields and indexes the parser bounded in depth. */
+    while (at(st, n)->kind == N_FIELD || at(st, n)->kind == N_INDEX) {
+        if (at(st, n)->kind == N_INDEX) {
+            return 1;
+        }
+        n = at(st, n)->a;
+    }
+    return 0;
 }
 
 /* Instance st->inst shrinks global d, itself or by a call: noted in its
@@ -1185,6 +1310,15 @@ static void walk_name(struct stacks* st, uint32_t n, struct xr* out) {
                 wb->dropped ? "dropped" : "moved",
                 def_name(st, dn),
                 wb->moved_at);
+        }
+        if (bit_get(st->rebuilt, b)) {
+            char name[TYPE_STR_MAX];
+            check_error(
+                st->ck,
+                E_MOVED,
+                "Moved",
+                "%s used in the value its assignment builds after dropping its old handles",
+                bind_name(st, b, name));
         }
         out->decl = wb->type;
         out->is_place = 1;
@@ -1795,17 +1929,26 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
     xr_none(out, ntype(st, n));
     switch (bi->special) {
         case SB_PUSH: {
-            /* the new element's slot is taken before its value is built
-             * (lang/emit.c): the buffer is held while the value is evaluated */
-            uint64_t gheld = st->gheld;
-            xwalk(st, args, P_VALUE, &xa[0]);
-            global_hold(st, ref_root(st, &xa[0]));
-            xwalk(
-                st,
-                at(st, args)->next,
-                push_slice(st, xa[0].type) ? P_VALUE | P_MOVE : P_SINK | P_MOVE,
-                &xa[1]);
-            st->gheld = gheld;
+            /* the value, then the buffer, as the emitter evaluates them,
+             * the value's references held; but an element holding slices,
+             * a construction too, which is built where it goes, after the
+             * slot (lang/cstack.c push_holder): the buffer, then the
+             * value, the buffer held */
+            struct hold_save hs;
+            uint32_t         v = at(st, args)->next;
+            uint32_t pos = push_slice(st, ntype(st, args)) ? P_VALUE | P_MOVE : P_SINK | P_MOVE;
+            uint32_t xt = type_through(st->ck, ntype(st, args));
+            hold_begin(st, &hs);
+            if (type_is_sized(st->ck, xt) && is_varsize(st, ty(st, xt)->a)) {
+                xwalk(st, args, P_VALUE, &xa[0]);
+                hold_root(st, xa[0].place);
+                xwalk(st, v, pos, &xa[1]);
+            } else {
+                xwalk(st, v, pos, &xa[1]);
+                hold_before_place(st, &xa[1]);
+                xwalk(st, args, P_VALUE, &xa[0]);
+            }
+            hold_end(st, &hs);
             uint32_t through = type_through(st->ck, xa[0].type);
             uint32_t elem = type_is_sized(st->ck, through) ? ty(st, through)->a : TY_ERR;
             char     where[TYPE_STR_MAX];
@@ -1896,13 +2039,17 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
     if (strcmp(bi->name, "sendraw") == 0) {
         /* the channel and the bytes are used in place; the gift's binding
          * is dead after, and its capability and mapping stay (P_KEPT) */
-        uint32_t a = args;
-        uint64_t gheld = st->gheld;
+        uint32_t         a = args;
+        struct hold_save hs;
+        hold_begin(st, &hs);
         for (uint32_t i = 0; a != 0 && i < 3; a = at(st, a)->next, i++) {
             xwalk(st, a, i == 2 ? P_VALUE | P_MOVE | P_KEPT : P_VALUE, &xa[i]);
             hold_value(st, &xa[i], 0); /* the bytes, while the gift is evaluated */
+            if (i == 0) {
+                hold_channel(st, &xa[0]); /* read first (lang/cmsg.c xsendraw) */
+            }
         }
-        st->gheld = gheld;
+        hold_end(st, &hs);
         return;
     }
     if (strcmp(bi->name, "encode") == 0 || strcmp(bi->name, "store") == 0) {
@@ -1937,8 +2084,15 @@ static void walk_builtin(struct stacks* st, uint32_t n, uint32_t s, struct xr* o
         /* a new value sent lives on a temporary stack of the sender's until
          * the receiver has copied it (Decision: the channel copies, so the
          * value is built where a value is, not where it goes) */
+        struct hold_save hs;
         xwalk(st, args, P_VALUE, &xa[0]);
+        /* the channel is read before the value (lang/cco.c xsend), a
+         * handle borrowed from where it lies, which a shrink would drop
+         * and a move would take: held while the value is walked */
+        hold_begin(st, &hs);
+        hold_channel(st, &xa[0]);
         xwalk(st, at(st, args)->next, P_VALUE | P_MOVE, &xa[1]);
+        hold_end(st, &hs);
         place_text(st, at(st, args)->next, buf, 0);
         copied_check(st, &xa[1], "the message");
         wait_check(st, 0, NULL, 0);
@@ -2081,7 +2235,19 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
             /* a slice field reads its value, which is built nowhere: a new
              * one is a temporary (lang/cstack.c slice_store) */
             uint32_t vpos = ty(st, ft)->kind == TY_SLICE ? P_VALUE : P_SINK;
+            /* a variable-size field of a construction rebuilt over its
+             * place is built after the place's old handles are dropped
+             * (walk_rebuilt) */
+            uint32_t rb =
+                n == st->rebuilt_cons && p != 0 && is_varsize(st, ft) ? st->rebuilt_bind : 0;
+            int was = rb != 0 && bit_get(st->rebuilt, rb);
+            if (rb != 0) {
+                bit_set(st->rebuilt, rb, 1);
+            }
             xwalk(st, value, vpos | P_MOVE | (pos & P_KEPT) | (handle ? P_ALONG : 0), &v);
+            if (rb != 0) {
+                bit_set(st->rebuilt, rb, was);
+            }
             place_text(st, value, buf, 0);
             copied_check(st, &v, buf);
             if (ty(st, ft)->kind == TY_SLICE) {
@@ -2494,22 +2660,28 @@ static void walk_match(struct stacks* st, uint32_t n, uint32_t pos, struct xr* o
 /* The channels and the values sent are evaluated before any case runs,
  * then one body; the sent values are taken by their send. */
 static void walk_select(struct stacks* st, uint32_t n, uint32_t pos, struct xr* out) {
-    int      first = 1;
-    uint64_t snap[SCOPE_MAX / 64];
-    uint64_t acc[SCOPE_MAX / 64];
+    int              first = 1;
+    uint64_t         snap[SCOPE_MAX / 64];
+    uint64_t         acc[SCOPE_MAX / 64];
+    struct hold_save hs;
     xr_none(out, ntype(st, n));
+    /* every case's channel and value in order (lang/cco.c emit_select), a
+     * channel held from its read until the last case's value is walked */
+    hold_begin(st, &hs);
     for (uint32_t c = at(st, n)->a; c != 0; c = at(st, c)->next) {
         const struct node* cs = at(st, c);
         struct xr          v;
         if (cs->a != 0) {
             struct xr ch;
             xwalk(st, cs->a, P_VALUE, &ch);
+            hold_channel(st, &ch);
             if (!tok_is(st->ck, cs->tok, "recv")) {
                 xwalk(st, cs->b, P_VALUE | P_MOVE, &v);
                 copied_check(st, &v, "the message");
             }
         }
     }
+    hold_end(st, &hs);
     int waits = 1; /* a select without default suspends */
     for (uint32_t c = at(st, n)->a; c != 0; c = at(st, c)->next) {
         waits &= at(st, c)->a != 0;
@@ -2657,25 +2829,74 @@ static void walk_let(struct stacks* st, uint32_t n, struct xr* out) {
  * root's storage. Decision: a var reference's root is the one it was
  * bound with, for the whole of its scope, so that a retarget inside a
  * loop cannot change what a use before it relied on. */
+/* The value n of an assignment to a variable-size place of type pt
+ * holding handles reached from binding rb, 0 for any other place: walked
+ * with what the emitter builds after the old handles are dropped marked,
+ * a construction of pt's variable-size fields (walk_cons, lang/cexpr.c
+ * rebuild_cons) and the whole of any other value, a construction of
+ * another type too, an opt's or a packed form's, which the emitter
+ * builds after the drop, so that a use there of rb is refused
+ * (walk_name). */
+static void walk_rebuilt(
+    struct stacks* st, uint32_t n, uint32_t rb, uint32_t pt, uint32_t pos, struct xr* v) {
+    uint32_t cons = st->rebuilt_cons;
+    uint32_t bind = st->rebuilt_bind;
+    int      was = rb != 0 && bit_get(st->rebuilt, rb);
+    if (rb != 0 && at(st, n)->kind == N_CONS && ntype(st, n) == pt) {
+        st->rebuilt_cons = n;
+        st->rebuilt_bind = rb;
+    } else if (rb != 0) {
+        bit_set(st->rebuilt, rb, 1);
+    }
+    xwalk(st, n, pos, v);
+    st->rebuilt_cons = cons;
+    st->rebuilt_bind = bind;
+    if (rb != 0) {
+        bit_set(st->rebuilt, rb, was);
+    }
+}
+
 static void walk_assign(struct stacks* st, uint32_t n, struct xr* out) {
     const struct node* e = at(st, n);
     struct xr          pl;
     struct xr          v;
     char               buf[TYPE_STR_MAX];
     char               what[TYPE_STR_MAX];
-    /* The value first, then the place: a var assigned over holds a value
-     * again, moved or not before (lang.md 4). A slice place reads its
-     * value, which is built nowhere: a new one is a temporary
-     * (lang/cstack.c slice_store). */
-    uint32_t vpos = ty(st, ntype(st, e->a))->kind == TY_SLICE ? P_VALUE : P_SINK;
-    xwalk(st, e->b, vpos | P_MOVE, &v);
-    if (at(st, e->a)->kind == N_NAME) {
-        uint32_t b = find_bind(st, at(st, e->a)->tok);
-        if (b != 0) {
-            moved_set(st, b, 0);
+    /* The value first, then the place, as the emitter evaluates them: a
+     * var assigned over holds a value again, moved or not before (lang.md
+     * 4), and the value's references are held while the place is walked
+     * (hold_before_place). A slice place reads its value, which is built
+     * nowhere: a new one is a temporary (lang/cstack.c slice_store). */
+    struct hold_save hs;
+    uint32_t         vpos = ty(st, ntype(st, e->a))->kind == TY_SLICE ? P_VALUE : P_SINK;
+    uint32_t         pt = type_through(st->ck, ntype(st, e->a));
+    uint32_t         pr = place_root(st, e->a);
+    /* a variable-size place holding handles, whose old handles the
+     * emitter drops before it builds the value there (lang/cexpr.c
+     * emit_assign, rebuild_cons): what of the value is built after the
+     * drop may not use the binding the place is reached from */
+    uint32_t rb =
+        is_varsize(st, pt) && has_handle(st, pt) && pr != 0 ? find_bind(st, at(st, pr)->tok) : 0;
+    hold_begin(st, &hs);
+    if (place_indexed(st, e->a) && is_varsize(st, ntype(st, e->a))) {
+        /* an element holding slices, built where it lies after its place
+         * (lang/cexpr.c emit_assign): the place, then the value, the
+         * buffer held while the value is walked */
+        xwalk(st, e->a, P_VALUE, &pl);
+        hold_root(st, pl.place);
+        walk_rebuilt(st, e->b, rb, pt, vpos | P_MOVE, &v);
+    } else {
+        walk_rebuilt(st, e->b, rb, pt, vpos | P_MOVE, &v);
+        if (at(st, e->a)->kind == N_NAME) {
+            uint32_t b = find_bind(st, at(st, e->a)->tok);
+            if (b != 0) {
+                moved_set(st, b, 0);
+            }
         }
+        hold_before_place(st, &v);
+        xwalk(st, e->a, P_VALUE, &pl);
     }
-    xwalk(st, e->a, P_VALUE, &pl);
+    hold_end(st, &hs);
     place_text(st, e->a, buf, 0);
     place_text(st, e->b, what, 0);
     xr_none(out, TY_UNIT);

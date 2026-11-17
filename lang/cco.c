@@ -695,7 +695,7 @@ void xsend(struct emitter* em, uint32_t n, char* out) {
     if (elem == TY_ERR) {
         return;
     }
-    xemit(em, ch, c);
+    xoperand(em, ch, may_run(em, v), c);
     xemit(em, v, val);
     if (varsize(em, elem)) {
         snprintf(slot, sizeof slot, "%s", val); /* the pointer: its value stays put while parked */

@@ -14,9 +14,11 @@
 -- expect: E022 v:1 Shrunk gm under a reference into it held elsewhere
 -- expect: E022 pv:2 Shrunk gbytes under a reference into it held elsewhere
 -- expect: E022 sr:3 Shrunk gbytes under a reference into it held elsewhere
--- expect: E022 y:2 Shrunk gxs under a reference into it held elsewhere
 -- expect: E022 x:3 Shrunk gxs under r, by tg
 -- expect: E022 tq:2 Shrunk gxs under r, by tg
+-- expect: E022 la:2 Shrunk gns under a reference into it held elsewhere
+-- expect: E022 lg:2 Shrunk gpn under a reference into it held elsewhere
+-- expect: E022 sq:3 Shrunk gqs under a reference into it held elsewhere
 -- A function that shrinks a global shrinks it at every call (lang.md 2,
 -- "Binding and references"): a global lives for the program, so the
 -- function that shrinks it cannot see a reference into it that its caller
@@ -31,9 +33,12 @@
 -- too: an earlier argument of the call a later argument shrinks it in
 -- (q), another argument of the call that shrinks it through a ref (s), a
 -- value printed before a later one (t), a whole buffer printed, which is
--- read in place (pv), the first of two results (u), the bytes a load
--- reads before its offset (v) or sendraw before its gift (sr), and the
--- buffer a push takes the slot of before its value is built (y). A result
+-- read in place (pv), the first of two results (u), and the bytes a load
+-- reads before its offset (v) or sendraw before its gift (sr), and a
+-- link an assignment's value takes before its place's call shrinks the
+-- global (la), and a push of an element holding slices, built after its
+-- slot, whose value shrinks the global (lg), and a send's channel read
+-- from the global before a value that shrinks it (sq). A result
 -- of a function that returns either a reference into the global or one
 -- into a global that cannot shrink is rooted in the first (x), and one
 -- among a call's two results in the global, its root (tq). The
@@ -85,14 +90,25 @@ fn u -> ref Item, int = { push gxs Item { 1, 0 }; ref gxs[0], tgn (); };
 fn v -> u32 = load u32 (try map gm) (mgn ());
 fn w c bool = { var xs = buffer Item; var ys = buffer Item; push xs Item { 1, 0 }; push ys Item { 1, 0 }; let r = if c then ref xs[0] else ref ys[0]; trim gxs; r.w = 2; };
 type Msg = arr byte;
-fn tgi -> Item = { trim gxs; Item { 7, 0 }; };
 fn tbc -> opt cap Memory = { trim gbytes; None; };
 fn pk c bool -> ref Item = { if c then return ref gxs[0]; ref gfix[0]; };
 fn pv = { push gbytes 1; print gbytes " " (tbn ()) "\n"; };
 fn sr = { push gbytes 1; let out, inbox = endpoint Msg; let ok = sendraw out gbytes[0..1] (tbc ()); };
-fn y = { push gxs Item { 1, 0 }; push gxs (tgi ()); };
 fn x c bool = { push gxs Item { 1, 0 }; let r = pk c; tg (); r.w = 2; };
 fn k1 = { push gxs Item { 1, 0 }; print gxs[0].id " " (tgn ()) "\n"; };
 fn k2 -> Item, int = { push gxs Item { 1, 0 }; gxs[0], tgn (); };
 fn gr2 -> ref Item, int = { push gxs Item { 1, 0 }; ref gxs[0], 1; };
 fn tq = { let r, k = gr2 (); tg (); r.w = 2; };
+type Node = rec id int, next opt link Node;
+global gns buffer Node;
+fn shn -> int = { trim gns; push gns Node { 9, None }; 0; };
+fn la = { push gns Node { 1, None }; gns[shn ()].next = Some (ref gns[0]); };
+type Pn = rec name str, age int;
+global gpn buffer Pn;
+fn mkpn n int -> Pn = Pn { "x", n };
+fn trpn -> int = { trim gpn; 6; };
+fn lg = { push gpn Pn { "a", 1 }; push gpn (mkpn (trpn ())); };
+type Qs = rec tx wchan int, n int;
+global gqs buffer Qs;
+fn trgq -> int = { trim gqs; 1; };
+fn sq = { let w, r = channel int 1; push gqs Qs { w, 0 }; let ok = send gqs[0].tx (trgq ()); };

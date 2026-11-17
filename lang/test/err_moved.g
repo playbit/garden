@@ -14,6 +14,9 @@
 -- expect: E027 blocked:2 Moved tx moved in a block
 -- expect: E027 blockdrop:2 Moved tx dropped in a block
 -- expect: E027 blockres:2 Moved tx moved in a block
+-- expect: E027 rebuildall:2 Moved h used in the value its assignment builds after dropping its old handles
+-- expect: E027 rebuildif:2 Moved h used in the value its assignment builds after dropping its old handles
+-- expect: E027 rebuildopt:2 Moved x used in the value its assignment builds after dropping its old handles
 -- Handles are single-owner (lang.md 4): a handle bound to another name,
 -- passed to a function, sent, stored in a construction or given to go
 -- moves, and the name it came from is dead; so is a dropped one. A handle
@@ -24,7 +27,15 @@
 -- inside the block, by a statement or as its result, since its callee may
 -- call it again; the block's own bindings and parameters move, and the
 -- outside's after the call. A move in one branch is a move after the if;
--- the other branch may still use the handle.
+-- the other branch may still use the handle. A variable-size place that
+-- holds handles, a record holding a string or an element of one, has its
+-- old handles dropped before its new value is built: a construction's
+-- values are evaluated before the drop, so one takes a handle of the old
+-- value along (rebuild, rebuildel), but a value that is no construction
+-- of the place's type, an opt's too, may not use the place at all
+-- (rebuildall, rebuildif, rebuildopt); taken into a
+-- binding first, or out of a fixed-size record, a handle goes on too
+-- (rebuildok, rebuildfix).
 type Holder = rec h wchan int;
 type Maybe = rec o opt wchan int;
 fn take t wchan int;
@@ -50,3 +61,17 @@ fn blocked = { let tx, rx = channel int; times 3 { i => let t = tx; true; }; };
 fn blockdrop = { let tx, rx = channel int; times 3 { i => drop tx; true; }; };
 fn blockres = { let tx, rx = channel int; let t = apply { tx; }; };
 fn blockown = { let tx, rx = channel int; times 3 { i => let otx, orx = channel int; let t = otx; true; }; lend { h => let u = h; }; let t = tx; };
+type HC = rec name str, c opt cap Memory;
+type FC = rec n int, c opt cap Memory;
+type QC = rec name str, tx opt wchan int;
+fn keepall h HC -> HC = h;
+fn rebuild = { var h = HC { "gamma", memcreate 4096 }; h = HC { "delta", h.c }; };
+fn rebuildall = { var h = HC { "gamma", memcreate 4096 }; h = keepall h; };
+fn rebuildel = { var qs = buffer QC; let w, r = channel int 1; push qs QC { "q", Some w }; qs[0] = QC { "x", qs[0].tx }; };
+fn rebuildif c bool = { var h = HC { "gamma", memcreate 4096 }; h = if c then HC { "delta", h.c } else HC { "e", None }; };
+fn rebuildok = { var h = HC { "gamma", memcreate 4096 }; let c = h.c; h = HC { "delta", c }; };
+fn rebuildfix = { var f = FC { 1, memcreate 4096 }; f = FC { 2, f.c }; };
+type HA = rec c opt cap Memory, name arr byte;
+fn tailx s str -> arr byte = copy s[1..s.len];
+fn takex x opt HA -> opt cap Memory = { if let v = x then { var g = v; let c = g.c; c; } else None; };
+fn rebuildopt = { var x = Some HA { memcreate 4096, tailx "xa" }; x = HA { takex x, tailx "xb" }; };

@@ -350,27 +350,16 @@ void vemit(struct emitter* em, uint32_t n, const char* dst, uint32_t want) {
 
 /* ---- push, trim, map ------------------------------------------------------- */
 
-/* push xs v -> ref T (lang.md 2): the element written past the end, into a
- * buffer on its stack, where the runtime maps the page, or into a counted
- * buffer with room; then the length. The reference is to the new element. */
-void xpush(struct emitter* em, uint32_t n, char* out) {
-    uint32_t xs = at(em, n)->b;
-    uint32_t v = at(em, xs)->next;
+/* The slot of push xs: past the end of a buffer on its stack, where the
+ * runtime maps the page, or of a counted buffer with room, checked; out
+ * names a pointer to it, p and b the buffer for push_len. */
+static void push_slot(struct emitter* em, uint32_t xs, char* out, char* p, char* b) {
     uint32_t xt;
-    char     p[CX_MAX];
-    char     b[CX_MAX];
     char     cb[CX_MAX];
-    char     slot[CX_MAX];
-    char     val[CX_MAX];
-    out[0] = 0;
-    through(em, xs, p, &xt);
-    if (xt == TY_ERR) {
-        return;
-    }
-    uint32_t elem = ty(em, xt)->a;
     char     pt[CX_MAX];
     char     init[CX_MAX * 2 + 32];
-    ctype(em, elem, cb);
+    through(em, xs, p, &xt);
+    ctype(em, ty(em, xt)->a, cb);
     snprintf(pt, sizeof pt, "%s*", cb);
     if (ty(em, xt)->kind == TY_VEC) {
         if (is_holder(em->st, xt)) {
@@ -383,44 +372,127 @@ void xpush(struct emitter* em, uint32_t n, char* out) {
         }
         snprintf(init, sizeof init, "((%s*)(%s + 1)) + %s->len", cb, p, p);
         temp_c(em, pt, init, out);
-    } else {
-        lvalue(em, p, xt, b);
-        eline(em, "if (!(%s.len < %u)) {", b, ty(em, xt)->b);
-        em->indent++;
-        emit_fail(em, "buffer full");
-        eclose(em);
-        snprintf(init, sizeof init, "&%s.b[%s.len]", b, b);
-        temp_c(em, pt, init, out);
-    }
-    snprintf(slot, sizeof slot, "(*%s)", out);
-    if (at(em, v)->kind == N_CONS) {
-        xcons(em, v, slot, val); /* in place: a link in it is from here */
-    } else if (varsize(em, elem)) {
-        vemit(em, v, out, elem); /* a holder, its slices' elements behind the buffer's top */
-    } else if (ty(em, elem)->kind == TY_SLICE) {
-        char init[CX_MAX + 24];
-        xemit(em, v, val);
-        slice_store(em, slot, val, ntype(em, v), elem);
-        /* the result: the new element borrowed, as push of a slice has it */
-        if (ty(em, xt)->kind == TY_VEC) {
-            eline(em, "%s->len += 1;", p);
-        } else {
-            eline(em, "%s.len += 1;", b);
-        }
-        snprintf(init, sizeof init, "g_slice_borrow(%s)", out);
-        temp_init(em, elem, init, out);
         return;
-    } else {
-        xemit(em, v, val);
-        coerce(em, val, ntype(em, v), elem, val);
-        eline(em, "%s = %s;", slot, val);
-        consume(em, v); /* the buffer holds the handles now */
     }
+    lvalue(em, p, xt, b);
+    eline(em, "if (!(%s.len < %u)) {", b, ty(em, xt)->b);
+    em->indent++;
+    emit_fail(em, "buffer full");
+    eclose(em);
+    snprintf(init, sizeof init, "&%s.b[%s.len]", b, b);
+    temp_c(em, pt, init, out);
+}
+
+static void push_len(struct emitter* em, uint32_t xt, const char* p, const char* b) {
     if (ty(em, xt)->kind == TY_VEC) {
         eline(em, "%s->len += 1;", p);
     } else {
         eline(em, "%s.len += 1;", b);
     }
+}
+
+/* push xs Item { ... }: the values, then the slot, then the stores into
+ * it, in place, since a link in it is an offset from its final address. */
+static void push_cons(struct emitter* em, uint32_t n, uint32_t xt, char* out) {
+    uint32_t xs = at(em, n)->b;
+    uint32_t v = at(em, xs)->next;
+    char     vals[FN_PARAMS_MAX][CX_MAX];
+    char     p[CX_MAX];
+    char     b[CX_MAX];
+    char     slot[CX_MAX];
+    if (!cons_values(em, v, vals)) {
+        return;
+    }
+    push_slot(em, xs, out, p, b);
+    snprintf(slot, sizeof slot, "(*%s)", out);
+    cons_store(em, v, vals, slot);
+    push_len(em, xt, p, b);
+}
+
+/* push xs v of a holder, an element whose slices' elements go behind the
+ * buffer's top: built where it goes, after the slot, a construction in
+ * place as any other value is (lang/roots.c holds the buffer while the
+ * value is walked, so the value shrinks nothing). A value that pushes
+ * onto the buffer, which no rule sees through a call, took the slot, and
+ * the cell ends where the length says so, rather than lose the element. */
+static void push_holder(struct emitter* em, uint32_t n, uint32_t xt, char* out) {
+    uint32_t xs = at(em, n)->b;
+    uint32_t v = at(em, xs)->next;
+    char     p[CX_MAX];
+    char     b[CX_MAX];
+    char     len[CX_MAX];
+    char     before[CX_MAX];
+    char     slot[CX_MAX];
+    char     val[CX_MAX];
+    push_slot(em, xs, out, p, b);
+    if (ty(em, xt)->kind == TY_VEC) {
+        snprintf(len, sizeof len, "(int64_t)%s->len", p);
+    } else {
+        snprintf(len, sizeof len, "(int64_t)%s.len", b);
+    }
+    temp_init(em, TY_INT, len, before);
+    if (at(em, v)->kind == N_CONS) {
+        snprintf(slot, sizeof slot, "(*%s)", out);
+        xcons(em, v, slot, val); /* in place: a link in it is from here */
+    } else {
+        vemit(em, v, out, ty(em, xt)->a);
+    }
+    eline(em, "if (%s != %s) {", len, before);
+    em->indent++;
+    emit_fail(em, "buffer grown while its element was built");
+    eclose(em);
+    push_len(em, xt, p, b);
+}
+
+/* push xs v -> ref T (lang.md 2): the element written past the end, then
+ * the length. The value is built before the slot is taken (lang.md 2,
+ * "The order of evaluation"), so that a value that trims xs, or pushes
+ * onto it, runs before the end is read and a counted buffer's room is
+ * checked; but a holder's (push_holder). The reference is to the new
+ * element, and a slice's is the new element borrowed. */
+void xpush(struct emitter* em, uint32_t n, char* out) {
+    uint32_t xs = at(em, n)->b;
+    uint32_t v = at(em, xs)->next;
+    uint32_t xt = type_through(em->ck, ntype(em, xs));
+    char     p[CX_MAX];
+    char     b[CX_MAX];
+    char     val[CX_MAX];
+    char     slot[CX_MAX];
+    out[0] = 0;
+    if (xt == TY_ERR) {
+        return;
+    }
+    uint32_t elem = ty(em, xt)->a;
+    if (varsize(em, elem)) {
+        push_holder(em, n, xt, out);
+        return;
+    }
+    if (at(em, v)->kind == N_CONS) {
+        push_cons(em, n, xt, out);
+        return;
+    }
+    if (ty(em, elem)->kind == TY_SLICE) {
+        char init[CX_MAX + 24];
+        xoperand(em, v, may_run(em, xs), val);
+        push_slot(em, xs, out, p, b);
+        snprintf(slot, sizeof slot, "(*%s)", out);
+        slice_store(em, slot, val, ntype(em, v), elem);
+        push_len(em, xt, p, b);
+        snprintf(init, sizeof init, "g_slice_borrow(%s)", out);
+        temp_init(em, elem, init, out);
+        return;
+    }
+    xemit(em, v, val);
+    coerce(em, val, ntype(em, v), elem, val);
+    if (may_run(em, xs)) {
+        char tmp[CX_MAX];
+        temp_init(em, elem, val, tmp); /* the value before the buffer's expression runs */
+        strcpy(val, tmp);
+    }
+    push_slot(em, xs, out, p, b);
+    eline(em, "(*%s) = %s;", out, val);
+    consume(em, v); /* the buffer holds the handles now */
+    push_len(em, xt, p, b);
 }
 
 /* trim xs: the value is empty again and the pages of its stack above its
@@ -482,7 +554,7 @@ void xdisplaymap(struct emitter* em, uint32_t n, char* out) {
     char     info[CX_MAX];
     char     p[CX_MAX];
     char     init[CX_MAX * 3 + 48];
-    xemit(em, h, v);
+    xoperand(em, h, may_run(em, at(em, h)->next), v);
     xemit(em, at(em, h)->next, k);
     temp_c(em, "struct sys_mem_info", NULL, info);
     snprintf(
@@ -510,7 +582,7 @@ void xdisplaypresent(struct emitter* em, uint32_t n, char* out) {
     char     k[CX_MAX];
     char     r[CX_MAX];
     char     init[CX_MAX * 3 + 48];
-    xemit(em, h, v);
+    xoperand(em, h, may_run(em, at(em, h)->next), v);
     xemit(em, at(em, h)->next, k);
     snprintf(
         init,

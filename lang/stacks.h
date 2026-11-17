@@ -210,6 +210,16 @@ struct stacks {
                                        being walked, until it returns (lang/roots.c held_get) */
     uint64_t gheld;                 /* the globals that can shrink a value evaluated before the rest
                                        of its form reaches, a bit each (lang/roots.c global_hold) */
+    uint64_t borrowed[SCOPE_MAX / 64]; /* those an earlier operand of a form borrows a handle out
+                                          of, a channel, while the later ones are walked: a move
+                                          out of one is refused (lang/roots.c borrowed_check) */
+    uint64_t rebuilt[SCOPE_MAX / 64]; /* those a variable-size place holding handles is reached from
+                                         while the part of its assignment's value built after the
+                                         old handles are dropped is walked: a use is refused
+                                         (lang/roots.c walk_name) */
+    uint32_t rebuilt_cons; /* the construction such a value is, whose variable-size fields
+                              are that part (walk_cons), or 0 */
+    uint32_t rebuilt_bind; /* and the binding its place is reached from */
     uint32_t block_floor;  /* the scope depth of the innermost block argument, 0 outside one:
                               a binding below it is checked at the call that runs the block */
     uint32_t repeat_floor; /* the scope depth of the innermost loop or block argument,

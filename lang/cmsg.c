@@ -1322,7 +1322,7 @@ void xsendraw(struct emitter* em, uint32_t n, char* out) {
     if (gift == 0) {
         return; /* reported by the checker */
     }
-    xemit(em, ch, c);
+    xoperand(em, ch, may_run_list(em, msg), c);
     view_arg(em, msg, v);
     xemit(em, gift, g);
     coerce(em, g, ntype(em, gift), any, g);
@@ -1369,7 +1369,7 @@ void xstore(struct emitter* em, uint32_t n) {
         return; /* a variable-size value was refused by lang/roots.c */
     }
     view_arg(em, b, v);
-    xemit(em, off, o);
+    xoperand(em, off, may_run(em, val), o);
     xemit(em, val, x);
     temp_init(em, t, x, tmp);
     snprintf(size, sizeof size, "sizeof %s", tmp);

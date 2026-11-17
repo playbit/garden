@@ -830,6 +830,54 @@ Integer arithmetic is checked in debug builds; wrapping is explicit.
 - There is no `~`: `x ^ M`, with `M` the type's every bit, flips them,
   and `x & (M ^ f)` clears the bits of `f`.
 
+### The order of evaluation
+
+The parts of a form are evaluated left to right, each before the next
+begins, and each part's value is the one it had when it was evaluated:
+the operands of an operator, the arguments of a call and of `print`, the
+fields of a construction, a function's results, the channel and the
+value of a `send`. A construction's field that holds slices, or is
+variable-size, is built where it lies once the others are evaluated.
+So `xs[0].w + f ()` reads `xs[0].w`, checked against
+the length `xs` has then, before `f` runs, whatever `f` does to `xs`. A
+reference, a view or a variable-size value is taken as its place, which
+a later part may change; what it may not is section "Binding and
+references".
+
+Four forms are the exception. Each takes a place, an element whose index
+is checked or the end of a buffer, and evaluates it last, after the
+parts that may change it, so that the check and the use are one step
+that nothing runs between:
+
+- **An index** evaluates its index before what it indexes:
+  `xs[0..2][f ()]` calls `f` and then takes the slice of `xs` as `f`
+  left it.
+- **An assignment** evaluates its right side before its place:
+  `xs[i].w = f ()` calls `f`, then checks `i` against the length `xs` has
+  and writes. A variable-size value is built where its place is, after
+  the place: a binding, a field of one, or an element holding slices
+  (section 3, "Slices"), whose value may not shrink the buffer it is
+  built in (`E022`). The place's old handles are dropped before the
+  value is built, but after the values of a construction of the place's
+  type are evaluated, so one may take a handle of the old value along,
+  `h = HC { "delta", h.c }`; any other value, a construction wrapped in
+  an `opt` or made `packed` too, and a construction's variable-size
+  field, are built after the drop and may not use the place at all
+  (`E027`, `h used in the value its assignment builds after dropping its
+  old handles`).
+- **`push xs v`** builds `v` before it evaluates `xs`, takes the new
+  element's slot and checks a counted buffer's room, so a `v` that trims
+  `xs` or pushes onto it runs first. An element holding slices is built
+  where it goes, after the slot: its value may not shrink `xs` (`E022`),
+  and one that pushes onto `xs` ends the cell where the element is stored
+  (`buffer grown while its element was built`).
+- **`for x in xs`** over a buffer or an `arr` runs once for each element
+  `xs` has when the loop begins, reads each element when it reaches it,
+  and ends at the first one `xs` no longer has: a `trim xs` in the body,
+  or a smaller whole new value, by a call too, ends the loop, and an
+  element pushed in the body is not visited. A view's length is its
+  own, and the loop runs once for each of its elements.
+
 ### Binding and references
 
 - `let x = e;` and `var x = e;` copy the value of `e`, unless `e` has a
@@ -920,9 +968,8 @@ Integer arithmetic is checked in debug builds; wrapping is explicit.
   the shrink in the same form holds the global too: an earlier argument
   of the call a later argument shrinks it in, a reference printed or
   returned beside a later one, a growable value printed, which is read
-  in place, the bytes a `load` or `sendraw` reads before its last
-  argument, and the buffer `push` takes the new element's slot of before
-  its value is built (`gxs under a reference into it held elsewhere`); a
+  in place, and the bytes a `load` or `sendraw` reads before its last
+  argument (`gxs under a reference into it held elsewhere`); a
   value copied out of the global holds nothing. A block may not shrink a
   global, since the function it is given to may hold a reference into
   it across the block's call, and neither sees the other (`gxs in a
@@ -953,8 +1000,18 @@ Integer arithmetic is checked in debug builds; wrapping is explicit.
   holds it wherever it goes; one in a value whose binding gave it up, by
   a move into a call, a store or another value, or by a drop, until the
   binding's scope ends, since the walk does not follow where it went
-  (`b under w`); an argument,
-  until its call returns, so that
+  (`b under w`); one in an assignment's or a push's value,
+  while the place or the buffer is evaluated, which is after the value
+  (section "The order of evaluation"), so that the link stored by
+  `xs[f xs].next = ref xs[9]`, where `f` trims the buffer it is given,
+  is refused, and so is the one by `gxs[g ()].next = ref gxs[9]`, where
+  `g` trims the global `gxs`; the place a `send`'s channel is read from,
+  a `sendraw`'s and every channel of a `select`'s cases too, a handle a
+  shrink would drop, while what comes after it in the form is
+  evaluated, whose move of the channel's binding is refused as well
+  (`E027`, `w, which its form uses as a channel after this`); an
+  argument, until its call returns, so
+  that
   a later argument of the call that shrinks the root is refused, and the
   call's own shrink of what another argument reaches (`xs under argument
   1`) and a block argument's, which runs once every argument is
@@ -1989,9 +2046,10 @@ flowchart TB
   nothing. An `arr` or `buffer` without a count is laid out as its length then its elements;
   a `packed` value is the enum's layout cut at the end of the live
   variant. A construction that is pushed or assigned is built in place,
-  with its fixed-size field values read into temporaries before the first
-  store, since a link in it is an offset from the field's final address
-  and the value may be assigned over the place it reads from. A
+  with its fixed-size field values read into temporaries before its
+  place is taken and the first store made (section 2, "The order of
+  evaluation"), since a link in it is an offset from the field's final
+  address and the value may be assigned over the place it reads from. A
   variable-size `opt` or `packed` value is built only where it goes (a
   binding, a field, a pushed element, an assignment); converting a value
   to one in a value position, such as an argument, needs a binding first
