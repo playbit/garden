@@ -1506,29 +1506,25 @@ flowchart TB
     with no object would be, until a commit. Decision: made at the start
     that finds none and not at the first `commit`, since the root's
     address may not move while the cell runs and nothing but a space
-    could hold its growth until then: a space made earlier and not named
-    by the table at once would stay in the store when the boot ends
-    without a commit, and nothing deletes one. That costs every such
-    root one of the store's 16,382 objects from the program's first start,
-    whether the program ever commits it or not, and the first start
-    0.2 ms of `sv`'s commit for one root, 1 ms for 32, with no wait for
-    the drive. A start
-    that ends between the object's creation and that commit, or a flush
-    of another cell's that falls between the two, still leaves a space
-    of one zero block that no entry names: no op of today's `sv` closes
-    that, and the store's format version 3, where an object has an
-    owner, does. Waiting for an object that is not on this machine is
-    not built, since nothing carries objects between machines yet: the
-    start ends the cell, `persist doc: its object is not on this
-    machine`. A store mapped without `WRITE`, which `sv` gives no cell
+    could hold its growth until then. The object is made under the
+    table, which owns it, and is new until the commit that names it
+    (docs/store_plan.md 13): a start that ends before that commit leaves
+    nothing, the object going with its last handle or at the store's next
+    open. The first start costs 0.2 ms of `sv`'s commit for one root,
+    1 ms for 32, with no wait for the drive. Waiting for an object that
+    is not on this machine is not built, since nothing carries objects
+    between machines yet: the start ends the cell, `persist doc: its
+    object is not on this machine`, and so does one whose object no open
+    through its table finds, one made before objects had owners or a
+    fork's original's. A store mapped without `WRITE`, which `sv` gives no cell
     today, ends the start that has an object to make, `persist doc: the
     store is mapped without WRITE, so its object cannot be made`. A cell
     on a fork of its store (`fork=`, docs/m2.md 5) finds the forked
     table naming the object of the store it was forked from, which the
-    fork does not copy, and ends at its start, `persist doc: its object
-    is another table's, a fork's or another Garden's`, before it writes
-    anything; one whose forked table names none makes its own, which the
-    fork's table keeps.
+    fork does not copy and does not own, and ends at its start, `persist
+    doc: its object is not on this machine`, before it writes anything;
+    one whose forked table names none makes its own, which the fork's
+    table keeps.
   - **What an object is trusted with.** An entry may come from another
     Garden, so A8a checks every byte of it. An object never does: the
     replicator carries the entry and not the space, the space is made
@@ -1550,9 +1546,10 @@ flowchart TB
     every length it reads is checked against the old object's blocks
     before it is used, an `opt link` that lands on no value, such a
     dangling one, is written as `None`, and a bare `link` on none, which
-    has no `None`, ends the cell at the rewrite. What remains is another writer: today any cell
-    that learns the space's id may open it with `WRITE`, which the
-    store's format version 3, where an object has an owner, ends.
+    has no `None`, ends the cell at the rewrite. What remains is another writer: the object is
+    made under the program's table, its default store, and opened by its id through it
+    (docs/store_plan.md 13), so a cell that learns the id opens it only with a handle of the
+    table, which the cells of the binary share, and the replicator, which opens any space.
   - **What may persist.** A type with no `ref`, `view` or handle at any
     depth (`E024 held:0 NotFlat Held holds wchan int`), since a
     capability is this cell's and this run's, with a zero value, which
@@ -1746,11 +1743,13 @@ flowchart TB
       the tree, its type's name and why. The entry stays as it was until
       the root's next commit, which writes the program's own form; for a
       root that is an object, the new object is named by that commit,
-      and one that no commit names stays a block that nothing names.
+      and one that no commit names goes with the cell. An object of the
+      program's own form that is not on this machine, which no open
+      through the table finds, is dropped the same way.
       Damage still ends the cell: a table that cannot be read, an entry
       or an object of a version or a kind no program writes, or whose
       bytes are not what its header or schema says, an object of the
-      program's own form that does not open. The start drops data of
+      program's own form that is on this machine and does not open. The start drops data of
       another form and does not hide a broken one.
     - **Why the schema is in the entry.** The size and the hash an
       entry has today (A8a) cannot tell a type that gained a field from

@@ -153,6 +153,11 @@ void sv_init_dead(void);
 uint64_t sv_flush(void);
 uint64_t sv_flush_wait(void);
 void     sv_flush_later(struct cell* c);
+/* A record of the store changed outside a cell's transaction, by a step
+ * of its walk or a commit's births it refused (docs/store_plan.md 13): the
+ * flush is due as sv_flush_later makes it, with no cell's event at its
+ * end. Under the lock. */
+void sv_flush_due(void);
 /* The one lock (docs/m3.md 1): held by whichever thread serves a cell, by
  * a flush's begin and its end, and around every print. sv_locked is for
  * assertions. */

@@ -168,8 +168,12 @@ void* cell_palloc(uint64_t size);
 
 /* Spaces (docs/m2.md 4, 5; cell/mmu_space.c), each one hcall unless said;
  * results as cell/sys.h says. cell_space_create: a space of blocks blocks
- * with flags, its id written at id; its handle, READ and WRITE.
- * cell_space_open: the handle of the space with that id. cell_space_map:
+ * with flags, owned by the space of the handle owner, which has WRITE,
+ * its id written at id; its handle, READ and WRITE; new until a commit
+ * names it, and gone if none does before its last handle is dropped
+ * (docs/store_plan.md 13). cell_space_open: the handle of the space with
+ * that id, through a handle of its owner, with that handle's rights; 0
+ * for the owner is the replicator's alone. cell_space_map:
  * blocks [first, first + count) of the space at a run of slots the runtime
  * picks, with the handle's rights; the address, or NULL when no run is
  * free or sv refused; the address is this cell's and this run's, so
@@ -178,8 +182,8 @@ void* cell_palloc(uint64_t size);
  * the handle dropped. cell_commit: count handles, each with WRITE, in one
  * transaction, with SYS_COMMIT_SYNC or 0; the generation now current. The
  * arrays cross to sv, so they are in RAM, not in the heap. */
-int64_t cell_space_create(uint64_t blocks, uint64_t flags, uint64_t id[2]);
-int64_t cell_space_open(const uint64_t id[2]);
+int64_t cell_space_create(int64_t owner, uint64_t blocks, uint64_t flags, uint64_t id[2]);
+int64_t cell_space_open(int64_t owner, const uint64_t id[2]);
 void*   cell_space_map(int64_t handle, uint64_t first, uint64_t count);
 int64_t cell_space_grow(int64_t handle, uint64_t blocks);
 int64_t cell_space_close(int64_t handle);
@@ -242,8 +246,8 @@ int64_t cell_kv_close(struct kv* s);
  * space mapped as a snapshot and opened read-only; cell_kv_open's errors,
  * KV_E_READONLY for a store never committed, and KV_E_BUSY when a commit
  * landed between the snapshot's two maps, after which the caller closes
- * the handle, opens the space by id again and calls again. cell_kv_close
- * closes it. */
+ * the handle, takes another, by its id through the owner or as a clone
+ * of one it keeps, and calls again. cell_kv_close closes it. */
 int64_t cell_kv_open_snapshot(int64_t handle, struct kv* s);
 
 /* The cell's default store (docs/kv.md 5): the space sv names by the binary
@@ -255,7 +259,7 @@ int64_t cell_kv_open_snapshot(int64_t handle, struct kv* s);
  * under the same single-writer convention (docs/m2.md 1). */
 struct kv* cell_store(void);
 int64_t    cell_store_handle(void);
-void       cell_store_id(uint64_t id[2]); /* its space's id: another cell may open it */
+void       cell_store_id(uint64_t id[2]); /* its space's id, which names the store */
 /* The sync Channel (docs/kvr.md 5, cell/sync.h): with a replicator in the
  * Garden, batches of another Garden's entries arrive on it, and the
  * runtime applies each between the program's turns, in cell_event_next

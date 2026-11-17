@@ -108,7 +108,7 @@ static void text_line(
  * bytes give the same hash on every boot. */
 static void thumbnail(const struct message* m, struct scene_resource* r) {
     static uint8_t  pixels[THUMB * THUMB * 4];
-    int64_t         p = cell_space_open(m->photo);
+    int64_t         p = cell_space_open(cell_store_handle(), m->photo);
     const uint16_t* words = cell_space_map(p, 0, 1);
     cell_assert(p > 0 && words != NULL);
     uint8_t tint = (uint8_t)(80 + (words[0] * 53) % 128); /* words[0] is the post's number */
@@ -215,7 +215,7 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     /* A photo: a space of its own, mapped where the runtime likes. */
     uint64_t id[2];
-    int64_t  photo = cell_space_create(PHOTO_BLOCKS, 0, id);
+    int64_t  photo = cell_space_create(cell_store_handle(), PHOTO_BLOCKS, 0, id);
     cell_assert(photo > 0);
     uint16_t* raw = cell_space_map(photo, 0, PHOTO_BLOCKS);
     cell_assert(raw != NULL);
@@ -246,7 +246,7 @@ void cell_main(const struct sys_boot_info* boot) {
     uint64_t        photos = 0;
     struct message* oldest = NULL;
     for (m = b->newest; m != NULL; m = m->next) {
-        int64_t         p = cell_space_open(m->photo);
+        int64_t         p = cell_space_open(cell_store_handle(), m->photo);
         const uint16_t* bytes = cell_space_map(p, 0, 1); /* the first block is enough to check */
         cell_assert(p > 0 && bytes != NULL && bytes[0] == (uint16_t)(bytes[1] - 7));
         SAY("board: ");
@@ -274,7 +274,7 @@ void cell_main(const struct sys_boot_info* boot) {
     /* With three messages: one byte of the oldest photo, in a word the
      * walk does not check, and that photo alone with SYNC: one block. */
     if (b->messages == 3) {
-        int64_t   p = cell_space_open(oldest->photo);
+        int64_t   p = cell_space_open(cell_store_handle(), oldest->photo);
         uint16_t* edit = cell_space_map(p, 0, 1);
         cell_assert(p > 0 && edit != NULL);
         edit[100] ^= 1;

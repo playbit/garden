@@ -609,15 +609,18 @@ int64_t ostore_delete(struct ostore* s, uint64_t rec);
  * OSTORE_STEP_RECORDS a step and one more, returned 0. */
 int ostore_step(struct ostore* s);
 /* Whether ostore_create of n objects under ids, two words an id, none of
- * them the store's and none under an owner, has room for each in turn:
- * the free pages a create asks for, n times what one may owe the flush,
- * the table, and each id's bucket of the index with the others that fall
- * in it. A split moves a
+ * them the store's, owned of them under an owner, has room for each in
+ * turn: the free pages a create asks for, what each may owe the flush,
+ * OSTORE_OWED_CREATE or under an owner OSTORE_OWED_OWNED, the table, and
+ * each id's bucket of the index with the others that fall in it. A
+ * birth's room after such a create is there: the create leaves the
+ * reserve free, which is more than the floor by more than OSTORE_OWED(1).
+ * A split moves a
  * bucket's ids out of it and none in, so a yes holds through the creates'
  * splits, and through a flush's begin and end, while no other operation
  * comes between; a no may be one a create would have taken. Of no
  * objects, yes, whatever is free. */
-int ostore_room(const struct ostore* s, const uint64_t* ids, uint32_t n);
+int ostore_room(const struct ostore* s, const uint64_t* ids, uint32_t n, uint32_t owned);
 /* pages more pages of zeros at the object's end: its new size, or
  * OSTORE_E_FULL (past OSTORE_SIZE_MAX, or fewer pages free than the
  * reserve, what the next flush is owed already, OSTORE_OWED(1) for this

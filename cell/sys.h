@@ -361,8 +361,13 @@
 
 /* A space is an array of blocks with an id sv assigns (docs/m2.md 1). The
  * one flag at SPACE_CREATE: stored for sync (docs/store.md); nothing reads
- * it in M2. */
-#define SYS_SPACE_SYNCED 0x1
+ * it in M2. An inspection says two more of a space (SYS_INSPECT_SPACES),
+ * which SPACE_CREATE refuses: new, made by SPACE_CREATE and not yet named
+ * by a COMMIT, and being deleted, found by no id and let go of once no
+ * capability names it (docs/store_plan.md 13). */
+#define SYS_SPACE_SYNCED   0x1
+#define SYS_SPACE_NEW      0x2
+#define SYS_SPACE_DELETING 0x4
 /* SPACE_MAP's e (docs/kvr.md 2): the blocks at their committed revision,
  * read-only whatever the handle's rights and pinned there, each in a pool
  * unit of its own; 0 maps the live blocks. SYS_EVENT_REVISION says when
@@ -716,16 +721,35 @@
                                   /* object no capability names any more is    */
                                   /* freed, its slot's share charged no longer. */
 #define SYS_OP_SPACE_CREATE 11    /* a = blocks, 1..SYS_SPACE_BLOCKS_MAX; b =   */
-                                  /* SYS_SPACE_* flags; c = IPA of a uint64_t   */
-                                  /* id[2] that sv fills. result = a handle    */
+                                  /* SYS_SPACE_SYNCED or 0; c = IPA of a       */
+                                  /* uint64_t id[2] that sv fills; d = a handle */
+                                  /* of the owner, a space, with WRITE         */
+                                  /* (docs/store_plan.md 13). result = a handle */
                                   /* with READ and WRITE to a new space, every */
-                                  /* block zero, at generation 0.              */
-#define SYS_OP_SPACE_OPEN 12      /* a = id low, b = id high. result = a handle */
-                                  /* with READ and WRITE, or SYS_E_INVALID     */
-                                  /* when no space has that id, or it is the   */
-                                  /* boot space, which init has by its SPACE   */
-                                  /* message; the replicator gets it with READ */
-                                  /* alone, since it watches every space.      */
+                                  /* block zero, at generation 0, owned by the */
+                                  /* owner's and new: it exists from the first */
+                                  /* COMMIT that names it, and is deleted when */
+                                  /* no capability names it before, or at the  */
+                                  /* store's next open. SYS_E_INVALID for no   */
+                                  /* such handle, one that is no space's, or   */
+                                  /* an owner being deleted; SYS_E_RIGHTS      */
+                                  /* without WRITE.                            */
+#define SYS_OP_SPACE_OPEN 12      /* a = a handle of the owner, a space; b = id */
+                                  /* low, c = id high. result = a handle with  */
+                                  /* the owner handle's rights, or             */
+                                  /* SYS_E_INVALID when no space has that id   */
+                                  /* and when its owner is another, one answer */
+                                  /* for both, so that an id tells nothing. A  */
+                                  /* space sv made, a heap, a default store,   */
+                                  /* the boot space, has no owner and is       */
+                                  /* opened by nobody: its holders have it     */
+                                  /* from sv; a named spawn's table is owned   */
+                                  /* by its spawner's store (docs/mailbox.md   */
+                                  /* 6). a = 0 is the replicator's alone,      */
+                                  /* by id, READ and WRITE, the boot space     */
+                                  /* READ, since it watches every space        */
+                                  /* (docs/kvr.md 2); SYS_E_INVALID for anyone */
+                                  /* else.                                     */
 #define SYS_OP_SPACE_MAP 13       /* a = handle, b = first block, c = count,   */
                                   /* d = IPA of a struct sys_space_info that   */
                                   /* sv fills, e = SYS_SPACE_MAP_SNAPSHOT or 0. */
@@ -756,14 +780,29 @@
                                   /* b = count, 1..SYS_TX_SPACES_MAX; flags =  */
                                   /* SYS_COMMIT_SYNC or 0. Every dirty block of */
                                   /* each space becomes a revision, all in one */
-                                  /* transaction. result = the generation now  */
-                                  /* current (unchanged when nothing was       */
-                                  /* dirty); SYS_E_RIGHTS when a handle lacks  */
-                                  /* WRITE, before anything is written;        */
-                                  /* SYS_E_FULL when the store has no room for */
-                                  /* the transaction's pages and nodes,        */
-                                  /* likewise before. With SYNC the            */
-                                  /* transaction is on the drive when the      */
+                                  /* transaction, and each new space among     */
+                                  /* them exists from now on, in the same      */
+                                  /* flush (SPACE_CREATE), its owner born      */
+                                  /* already or new among them: SYS_E_INVALID  */
+                                  /* for one whose owner is new and not among  */
+                                  /* them, or being deleted, and for a space   */
+                                  /* being deleted, before anything is written */
+                                  /* (docs/store_plan.md 13, decision 31).     */
+                                  /* result = the generation now current       */
+                                  /* (unchanged when nothing was dirty), or,   */
+                                  /* when it wrote no block and gave birth,    */
+                                  /* the generation of the flush to come that  */
+                                  /* makes the births durable, which a         */
+                                  /* COMMITTED at or past says;                */
+                                  /* SYS_E_RIGHTS when a                       */
+                                  /* handle lacks WRITE, before anything is    */
+                                  /* written; SYS_E_FULL when the store has no */
+                                  /* room for the transaction's pages and      */
+                                  /* nodes, likewise before, or, in a commit   */
+                                  /* that writes no block, for its new spaces' */
+                                  /* records, those that had room made to      */
+                                  /* exist (docs/store_plan.md 13). With SYNC  */
+                                  /* the transaction is on the drive when the  */
                                   /* doorbell returns; without, it is written  */
                                   /* and the flush begins within SYS_FLUSH_NS, */
                                   /* after a flush being written then, or as   */
@@ -851,9 +890,10 @@
 #define SYS_INSPECT_CAPS 2        /* a struct sys_inspect_cap per capability     */
                                   /* in a slot of f or above: the next page      */
                                   /* starts at the last record's slot + 1        */
-#define SYS_INSPECT_SPACES 3      /* a struct sys_inspect_space per space, from  */
-                                  /* the store's e-th: the next page starts at   */
-                                  /* e + the count                               */
+#define SYS_INSPECT_SPACES 3      /* a struct sys_inspect_space per space with   */
+                                  /* an index of e or above, 512 at the most, a  */
+                                  /* record given back passed: the next page     */
+                                  /* starts at the last record's index + 1       */
 #define SYS_INSPECT_DISPLAY 4     /* the frame presented last, as the Display's  */
                                   /* buffer holds it: a struct                   */
                                   /* sys_inspect_display, then the rows of the   */
@@ -1471,12 +1511,13 @@ struct sys_inspect_space { /* 64 bytes */
     uint64_t id[2];
     uint64_t blocks;
     uint64_t generation; /* the transaction that last changed it; 0 for none */
-    uint64_t flags;      /* SYS_SPACE_* */
+    uint32_t flags;      /* SYS_SPACE_*: SYNCED, NEW, DELETING */
+    uint32_t index;      /* the store's number of the space, which sv's lines name it by */
     uint32_t object;     /* sv's index of its object, which a capability to the space has as */
                          /* its object; SYS_INSPECT_NO_OBJECT while no capability names it */
     uint32_t holds;      /* the capabilities naming it: in every cell's table and in transit */
                          /* inside messages; 0 with no object */
-    uint64_t reserved[2];
+    uint64_t owner[2];   /* the owner's id; zero for none: what sv made, and one being deleted */
 };
 
 /* One CQ entry: a message that arrived for the cell, or an event of the

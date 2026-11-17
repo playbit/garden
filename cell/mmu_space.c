@@ -86,12 +86,12 @@ void cell_space_install(uint64_t va, uint64_t ipa, uint64_t count, uint64_t righ
     tlb_invalidate(va, count);
 }
 
-int64_t cell_space_create(uint64_t blocks, uint64_t flags, uint64_t id[2]) {
-    return hcall(SYS_OP_SPACE_CREATE, blocks, flags, IPA(id), 0, 0, 0);
+int64_t cell_space_create(int64_t owner, uint64_t blocks, uint64_t flags, uint64_t id[2]) {
+    return hcall(SYS_OP_SPACE_CREATE, blocks, flags, IPA(id), (uint64_t)owner, 0, 0);
 }
 
-int64_t cell_space_open(const uint64_t id[2]) {
-    return hcall(SYS_OP_SPACE_OPEN, id[0], id[1], 0, 0, 0, 0);
+int64_t cell_space_open(int64_t owner, const uint64_t id[2]) {
+    return hcall(SYS_OP_SPACE_OPEN, (uint64_t)owner, id[0], id[1], 0, 0, 0);
 }
 
 int64_t cell_space_grow(int64_t handle, uint64_t blocks) {

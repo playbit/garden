@@ -526,7 +526,9 @@ sequenceDiagram
   path or a label may hold a `.` and so equal that string, a started
   `P.m` spawning `x` and the `m` of a started `P` spawning `x` both
   `P.m.x`, and reach no table but their own; a started cell's store is
-  never a table. A cell holds its
+  never a table. The table is made owned by its spawner's store, the
+  default store of a started spawner or the table of a named one, and is
+  never new (docs/store_plan.md 13). A cell holds its
   name until it ends: `cell_finish` marks it done before it drops its
   capabilities, so a Channel it held closes after its name is free,
   which is how a spawner learns that it may spawn the name again.

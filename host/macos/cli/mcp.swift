@@ -336,9 +336,10 @@ let tools: [Tool] = [
              + "from a binary's Memory object.",
          properties: ["cell": prop("integer", "the cell's index")], required: ["cell"], readOnly: true),
     Tool(name: "garden_spaces",
-         description: "The store's spaces: id, blocks, generation and, while a capability names the space, its object and how "
-             + "many capabilities name it, in every cell's table and inside messages. A cell holds the space when a slot of "
-             + "its table has that object (garden_caps).",
+         description: "The store's spaces: index, id, blocks, generation, the owner's id (none for a space sv made: a heap, a "
+             + "default store, the boot space), whether it is new (made and not yet named by a commit) or being deleted, and, "
+             + "while a capability names the space, its object and how many capabilities name it, in every cell's table and "
+             + "inside messages. A cell holds the space when a slot of its table has that object (garden_caps).",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_tree",
          description: "What is on screen, as the compositor's scene of its last frame: the first thing to read, since it says what "
@@ -561,8 +562,10 @@ func capJSON(_ c: CapInfo) -> [String: Any] {
 }
 
 func spaceJSON(_ s: SpaceInfo) -> [String: Any] {
-    var out: [String: Any] = ["index": s.index, "id": s.id, "blocks": Int(s.blocks), "generation": Int(s.generation), "flags": Int(s.flags), "holds": Int(s.holds)]
+    var out: [String: Any] = ["index": s.index, "id": s.id, "blocks": Int(s.blocks), "generation": Int(s.generation), "flags": Int(s.flags),
+                              "new": s.new, "deleting": s.deleting, "holds": Int(s.holds)]
     if let object = s.object { out["object"] = Int(object) }
+    if let owner = s.owner { out["owner"] = owner }
     return out
 }
 

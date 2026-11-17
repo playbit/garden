@@ -100,7 +100,7 @@ static uint64_t now_ms(void) {
 /* A store of its own, open: its handle. */
 static int64_t fresh_store(struct kv* s) {
     uint64_t id[2];
-    int64_t  handle = cell_space_create(1, 0, id);
+    int64_t  handle = cell_space_create(cell_store_handle(), 1, 0, id);
     EXPECT(handle > 0 && cell_kv_open(handle, s) == 0, "a store");
     return handle;
 }

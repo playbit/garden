@@ -261,8 +261,7 @@ read; every page of a block written whole; none for a block of zeros.
   block 0 and the fresh space's; and a snapshot under a read-only window
   after the writer closed, which maps the shadow, so that a writable map
   after it splits nothing (docs/snapshots.md 6).
-- The apps of M2 to K4 unchanged: `tests/counter`, `tests/race` with
-  `tests/writer`, `tests/bench`, `tests/notes`, `tests/board`,
+- The apps of M2 to K4 unchanged: `tests/counter`, `tests/race`, `tests/bench`, `tests/notes`, `tests/board`,
   `tests/kv`, `tests/kvt`, `tests/kvsync`, `tests/revision` with
   `tests/revreader`, `apps/replicator` with `tests/journal`; their numbers
   taken again.

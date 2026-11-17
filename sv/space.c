@@ -812,6 +812,16 @@ void space_release_cell(struct cell* c) {
     c->space_keep = 0;
 }
 
+/* A space's flags (SYS_SPACE_*). */
+static uint64_t space_flags(uint32_t space) {
+    uint64_t id[2];
+    uint64_t blocks;
+    uint64_t generation;
+    uint64_t flags;
+    store_space_info(space, id, &blocks, &generation, &flags);
+    return flags;
+}
+
 /* Nothing can map the space now, so what holds it is dirt and the dirty
  * units' shadows: a clean unit goes with its last window (window_release),
  * an old revision with its last snapshot window, and a window needs a
@@ -835,6 +845,22 @@ void space_discard(uint32_t space) {
         if (units[u].space == space) {
             sv_die("bug: a unit left of a space without a capability");
         }
+    }
+}
+
+/* A new space ends at once, so that its id finds nothing from the drop on
+ * (docs/store_plan.md 13, decision 24), whatever the walk's place in the
+ * list; one being deleted, or one the store has no room to end now, gets
+ * a step, which may be its own or another's of the list; the rest after
+ * the next flush's end (sv/main.c, walk). */
+void space_unheld(uint32_t space) {
+    locked();
+    if ((space_flags(space) & SYS_SPACE_NEW) != 0 && store_space_end_new(space) == 0) {
+        sv_flush_due(); /* the record it changed */
+        return;
+    }
+    if (store_space_listed(space) && store_step() > 0) {
+        sv_flush_due();
     }
 }
 
@@ -883,11 +909,34 @@ static void print_id(const uint64_t id[2]) {
 
 /* ---- The ops ---------------------------------------------------------- */
 
+/* Whether the space is being deleted: found by no id, what it owns being
+ * shed, so that nothing is made or opened under it. */
+static int space_deleting(uint32_t space) {
+    return (space_flags(space) & SYS_SPACE_DELETING) != 0;
+}
+
+/* The space of an owner's handle: a capability of c's to a space, or NULL
+ * (docs/store_plan.md 13, "cell/sys.h"). */
+static struct cap* owner_cap(struct cell* c, uint64_t handle) {
+    return handle == 0 ? NULL : cap_lookup(&c->caps, handle, SYS_OBJ_SPACE);
+}
+
 int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     locked();
-    if ((s->d | s->e | s->f) != 0 || s->a == 0 || s->a > SYS_SPACE_BLOCKS_MAX
+    if ((s->e | s->f) != 0 || s->a == 0 || s->a > SYS_SPACE_BLOCKS_MAX
         || (s->b & ~(uint64_t)SYS_SPACE_SYNCED) != 0)
     {
+        return SYS_E_INVALID;
+    }
+    struct cap* owner = owner_cap(c, s->d);
+    if (owner == NULL) {
+        return SYS_E_INVALID;
+    }
+    if ((owner->rights & SYS_RIGHT_WRITE) == 0) {
+        return SYS_E_RIGHTS;
+    }
+    uint32_t under = object_at(owner->object)->space;
+    if (space_deleting(under)) {
         return SYS_E_INVALID;
     }
     if (!cell_in_ram(c, s->c, 2 * sizeof(uint64_t))) {
@@ -898,7 +947,7 @@ int64_t space_op_create(struct cell* c, const struct sys_slot* s) {
     }
     uint64_t id[2];
     store_random_id(id);
-    int64_t space = store_space_create(id, s->a, s->b);
+    int64_t space = store_space_create(id, s->a, s->b, under); /* new: born at a commit */
     if (space < 0) {
         return space;
     }
@@ -946,25 +995,49 @@ static int held_by_other(const struct cell* c, uint32_t space) {
     return object_at((uint32_t)obj)->holds > own;
 }
 
-int64_t space_op_open(struct cell* c, const struct sys_slot* s) {
-    locked();
-    if ((s->c | s->d | s->e | s->f) != 0) {
+/* SPACE_OPEN by the id alone, the replicator's, which watches every space
+ * and writes those no live cell holds (docs/kvr.md 2): READ and WRITE, the
+ * boot space READ, since whoever writes it chooses PID 1's sv
+ * (sv/boot.h). */
+static int64_t replicator_open(struct cell* c, const uint64_t id[2]) {
+    if (c != sv_replicator_cell) {
         return SYS_E_INVALID;
     }
-    uint64_t id[2] = { s->a, s->b };
-    int64_t  space = store_space_find(id);
+    int64_t space = store_space_find(id);
     if (space < 0) {
         return SYS_E_INVALID;
     }
-    if (boot_space_is(id)) { /* whoever writes it chooses PID 1's sv (sv/boot.h) */
-        return c == sv_replicator_cell
-                 ? new_handle(c, (uint32_t)space, SYS_RIGHT_READ, 1) /* it watches every space */
-                 : SYS_E_INVALID;
+    uint32_t rights = boot_space_is(id) ? SYS_RIGHT_READ : SYS_RIGHT_READ | SYS_RIGHT_WRITE;
+    return new_handle(c, (uint32_t)space, rights, 1);
+}
+
+/* Through a handle of the owner, with its rights: no such space and
+ * another's are one answer, so that an id tells nothing (docs/store_plan.md
+ * 13, decision 23). A space sv made has no owner and is opened by nobody;
+ * one under an owner being deleted is as if gone. */
+int64_t space_op_open(struct cell* c, const struct sys_slot* s) {
+    locked();
+    if ((s->d | s->e | s->f) != 0) {
+        return SYS_E_INVALID;
+    }
+    uint64_t id[2] = { s->b, s->c };
+    if (s->a == 0) {
+        return replicator_open(c, id);
+    }
+    struct cap* owner = owner_cap(c, s->a);
+    if (owner == NULL) {
+        return SYS_E_INVALID;
+    }
+    uint32_t under = object_at(owner->object)->space;
+    int64_t  space = store_space_find(id);
+    if (space < 0 || store_space_owner((uint32_t)space) != (int64_t)under || space_deleting(under))
+    {
+        return SYS_E_INVALID;
     }
     if (c != sv_replicator_cell && replicator_writes((uint32_t)space)) {
         return SYS_E_BUSY; /* the replicator writes it: no capability meanwhile (docs/kvr.md 2) */
     }
-    return new_handle(c, (uint32_t)space, SYS_RIGHT_READ | SYS_RIGHT_WRITE, 1);
+    return new_handle(c, (uint32_t)space, owner->rights & (SYS_RIGHT_READ | SYS_RIGHT_WRITE), 1);
 }
 
 /* Does the capability in slot cap_index map any of blocks [first, first + count)? */
@@ -1539,6 +1612,106 @@ static void revision_notify(const uint32_t* spaces, uint32_t n, uint64_t generat
     }
 }
 
+/* Each new space among the commit's is born with it, so its owner must
+ * exist by then: born already, or new and born by the same commit, whose
+ * own owner is held to the same rule. One under an owner that would never
+ * be born would go with that owner (docs/store_plan.md 13, decision 31):
+ * SYS_E_INVALID before anything is written. So is one whose owner is
+ * being deleted, which sheds it, and a space being deleted itself, which
+ * a cell holds in 3b only when it was shed so, still new: its commit
+ * would return a generation for an object that is gone once let go of.
+ * Bound: the commit's spaces, squared. */
+static int64_t commit_owners(const uint32_t* spaces, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) {
+        uint64_t own = space_flags(spaces[i]);
+        if ((own & SYS_SPACE_DELETING) != 0) {
+            return SYS_E_INVALID;
+        }
+        if ((own & SYS_SPACE_NEW) == 0) {
+            continue;
+        }
+        int64_t owner = store_space_owner(spaces[i]);
+        if (owner < 0) {
+            sv_die("bug: a new space with no owner");
+        }
+        uint64_t flags = space_flags((uint32_t)owner);
+        if ((flags & SYS_SPACE_DELETING) != 0) {
+            return SYS_E_INVALID;
+        }
+        if ((flags & SYS_SPACE_NEW) == 0) {
+            continue;
+        }
+        uint32_t k = 0;
+        while (k < n && spaces[k] != (uint32_t)owner) {
+            k++;
+        }
+        if (k == n) {
+            return SYS_E_INVALID;
+        }
+    }
+    return 0;
+}
+
+/* Whether the space is new and its owner is born, which commit_owners
+ * made true of every new space of a commit or of its owner among them. */
+static int birth_due(uint32_t space) {
+    if ((space_flags(space) & SYS_SPACE_NEW) == 0) {
+        return 0;
+    }
+    int64_t owner = store_space_owner(space);
+    return owner < 0 || (space_flags((uint32_t)owner) & SYS_SPACE_NEW) == 0;
+}
+
+/* Pass 3: each new space among the commit's exists from now on, under the
+ * hold of the lock its transaction had, so that one flush makes both
+ * durable (docs/store_plan.md 13), an owner before what it owns, in turns
+ * of the commit's spaces until a turn births none: an owner chain among
+ * them is at most n long. The births: their count, or SYS_E_FULL. A birth
+ * is admitted against the store's floor, below the reserve a transaction
+ * left free at its end, by more than the records of every space a commit
+ * names can be owed (lib/ostore.c, "What the next flush owes"), so after a
+ * transaction it has room. In a commit that wrote no block it may not, on
+ * a device under 2 GiB filled to the floor: those that had room are born,
+ * owners first, so that none is born under one that is not, and the
+ * commit is refused as full, which the next flush's end cures; one made
+ * again is born once. */
+static int64_t commit_births(const uint32_t* spaces, uint32_t n, int wrote) {
+    int64_t born = 0;
+    int     full = 0;
+    for (uint32_t turn = 0; turn < n && !full; turn++) {
+        int64_t before = born;
+        for (uint32_t i = 0; i < n && !full; i++) {
+            if (!birth_due(spaces[i])) {
+                continue;
+            }
+            if (store_space_born(spaces[i]) < 0) {
+                if (wrote) {
+                    sv_die(
+                        "bug: a birth after a transaction found no room above the store's floor");
+                }
+                full = 1;
+                continue;
+            }
+            born++;
+        }
+        if (born == before) {
+            break;
+        }
+    }
+    for (uint32_t i = 0; i < n && !full; i++) {
+        if ((space_flags(spaces[i]) & SYS_SPACE_NEW) != 0) {
+            sv_die("bug: a new space of a commit left unborn"); /* commit_owners admitted it */
+        }
+    }
+    if (full) {
+        if (born != 0) {
+            sv_flush_due(); /* the records that changed; the refused commit has no event */
+        }
+        return SYS_E_FULL;
+    }
+    return born;
+}
+
 int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
     locked();
     if ((s->c | s->d | s->e | s->f) != 0 || (s->flags & ~(uint32_t)SYS_COMMIT_SYNC) != 0) {
@@ -1547,6 +1720,9 @@ int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
     uint32_t spaces[SYS_TX_SPACES_MAX];
     uint32_t n;
     int64_t  r = commit_spaces(c, s, spaces, &n);
+    if (r == 0) {
+        r = commit_owners(spaces, n);
+    }
     if (r < 0) {
         return r;
     }
@@ -1557,12 +1733,22 @@ int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
     }
     commit_write(revisions);
     int64_t generation = store_tx_end();
+    int64_t born = commit_births(spaces, n, revisions != 0);
+    if (born < 0) {
+        return born; /* no block was written */
+    }
+    if (revisions == 0 && born != 0) {
+        /* No transaction: the births are durable with the next flush to
+         * begin, whose generation a COMMITTED at or past is what the cell
+         * goes by, where the current one may be a flush's already. */
+        generation = (int64_t)store_flush_target();
+    }
     revision_notify(spaces, n, (uint64_t)generation);
     if ((s->flags & SYS_COMMIT_SYNC) != 0) {
         /* On the drive before the doorbell returns. Last: the wait lets
          * go of the lock, and nothing of this commit is looked at after. */
         generation = (int64_t)sv_flush_wait();
-    } else if (revisions != 0) {
+    } else if (revisions != 0 || born != 0) {
         sv_flush_later(c); /* written; the flush and the event follow */
     }
     return generation;
@@ -1572,8 +1758,9 @@ int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
 
 /* An id the next boot derives again: the first 16 bytes of the SHA-256 of
  * salt (with its NUL), the binary path and extra_size bytes of extra.
- * Guessable, which is M2's open-by-id authority and nothing more
- * (docs/m2.md 1). */
+ * Guessable, which gives nothing since the store's step 3: the space has
+ * no owner, and no cell but the replicator opens it by its id
+ * (docs/store_plan.md 13). */
 static void derived_id(
     const char* salt,
     uint64_t    salt_size,
@@ -1658,18 +1845,25 @@ static int64_t boot_store_find(const char* path, const uint64_t table[2]) {
 
 /* A space a cell gets at its start under the id: the heap, the default
  * store or a spawned cell's table, created with one block when the store
- * does not have it; with fork, a copy-on-write fork under a new id,
+ * does not have it, under owner, STORE_NO_OWNER for the heap and the
+ * default store, and born at once, since sv makes it and no cell's commit
+ * names it (docs/store_plan.md 13): the room for both was asked
+ * (space_boot_room), and a create leaves the reserve free, which is more
+ * than a birth needs; with fork, a copy-on-write fork under a new id,
  * printed. The handle, READ and WRITE. With own, its Space object, when
  * the handle is its first, is charged to the cell's share, as a
  * SPACE_CREATE's is (cell/sys.h, SYS_OBJECTS_SHARE); else it is sv's. */
 static int64_t boot_space_at(
-    struct cell* c, const uint64_t id[2], const char* what, int fork, int own) {
+    struct cell* c, const uint64_t id[2], const char* what, int fork, int own, int64_t owner) {
     locked();
     int64_t space = store_space_find(id);
     if (space < 0) {
-        space = store_space_create(id, 1, 0);
+        space = store_space_create(id, 1, 0, owner);
         if (space < 0) {
             sv_die("no room in the store for a cell's heap, default store or table");
+        }
+        if (owner != STORE_NO_OWNER && store_space_born((uint32_t)space) < 0) {
+            sv_die("bug: no room for the birth of a table the store had room for");
         }
     }
     if (fork) {
@@ -1706,7 +1900,7 @@ static int64_t boot_space_at(
 static int64_t boot_space(struct cell* c, const char* path, int kind, int fork) {
     uint64_t id[2];
     boot_space_id(path, kind, id);
-    return boot_space_at(c, id, kind == BOOT_HEAP ? "heap" : "store", fork, 0);
+    return boot_space_at(c, id, kind == BOOT_HEAP ? "heap" : "store", fork, 0, STORE_NO_OWNER);
 }
 
 /* Whether the space at index space, -1 for one not in the store yet,
@@ -1745,8 +1939,9 @@ int space_boot_room(const char* path, const uint64_t table[2]) {
     } else {
         boot_space_id(path, BOOT_STORE, ids + 2 * n);
     }
-    n += store_space_find(ids + 2 * n) < 0;
-    return store_space_room(ids, n);
+    uint32_t last = store_space_find(ids + 2 * n) < 0;
+    n += last;
+    return store_space_room(ids, n, table != NULL ? last : 0); /* a table is made under an owner */
 }
 
 /* What the heap of the binary at path takes of the machine before the
@@ -1786,8 +1981,12 @@ void space_default_store(struct cell* c, const char* path, int fork) {
     cell_set_store(c, boot_space(c, path, BOOT_STORE, fork));
 }
 
-void space_table(struct cell* c, const uint64_t table[2]) {
-    cell_set_store(c, boot_space_at(c, table, "table", 0, 1));
+void space_table(struct cell* c, const struct cell* parent, const uint64_t table[2]) {
+    int64_t owner = boot_store_find(parent->heap_name, parent->named ? parent->table : NULL);
+    if (owner < 0) {
+        sv_die("bug: a spawner with no store for its spawn's table to be made under");
+    }
+    cell_set_store(c, boot_space_at(c, table, "table", 0, 1, owner));
 }
 
 void space_report(void) {
@@ -1900,7 +2099,7 @@ void space_snapshot_check(struct cell* c) {
     uint64_t generation;
     uint64_t flags;
     store_space_info((uint32_t)space, sid, &blocks, &generation, &flags);
-    if (blocks != RAM_BLOCKS) { /* grown by a cell that opened it by its id */
+    if (blocks != RAM_BLOCKS) { /* grown by the replicator, the one cell that opens it by id */
         print_str(SV_STDERR, ": ");
         print_u64(SV_STDERR, blocks);
         print_str(SV_STDERR, " blocks where a snapshot has ");
@@ -1956,8 +2155,8 @@ static int snapshot_held(
     return !pages_none(held);
 }
 
-/* Whether space, found or made for c's snapshot, has RAM's blocks: one a
- * cell grew by its id, or one written when RAM was smaller, whose blocks
+/* Whether space, found or made for c's snapshot, has RAM's blocks: one the
+ * replicator grew by its id, or one written when RAM was smaller, whose blocks
  * end before RAM's, is not taken, as the check does not read it. */
 static int snapshot_sized(const struct cell* c, const uint64_t id[2], uint32_t space) {
     uint64_t sid[2];
@@ -2006,7 +2205,7 @@ void space_snapshot(struct cell* c) {
     }
     int64_t space = store_space_find(id);
     /* The snapshot is written behind the pool: a unit of the space, which
-     * any cell may hold by opening the id, would keep the node it was
+     * the replicator may hold, opening it by its id, would keep the node it was
      * loaded with, show what the block held before and, at its cell's
      * next COMMIT, be written against a node the block no longer has. */
     if (space >= 0 && space_held((uint32_t)space)) {
@@ -2015,7 +2214,7 @@ void space_snapshot(struct cell* c) {
         return;
     }
     if (space < 0) {
-        space = store_space_create(id, RAM_BLOCKS, 0);
+        space = store_space_create(id, RAM_BLOCKS, 0, STORE_NO_OWNER);
     }
     if (space >= 0 && !snapshot_sized(c, id, (uint32_t)space)) {
         return;

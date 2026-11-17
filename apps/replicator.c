@@ -226,10 +226,12 @@ static struct store* store_by_watch(int64_t handle) {
 
 /* The store at its committed revision, opened for reading into kv: the
  * handle; a commit between the snapshot's maps is tried again. 0, or kv's
- * error for a space that is no store or not committed yet. */
+ * error for a space that is no store or not committed yet. Its open by id
+ * finds it: a store of the table was born, and a born space is never
+ * deleted in step 3b (docs/store_plan.md 13, decision 31). */
 static int64_t open_snapshot(const uint64_t id[2], int64_t* handle, struct kv* kv) {
     for (uint32_t tries = 0; tries < 8; tries++) {
-        *handle = cell_space_open(id);
+        *handle = cell_space_open(0, id); /* by the id alone: the replicator's (cell/sys.h) */
         EXPECT(*handle > 0, "a store's space by id");
         int64_t r = cell_kv_open_snapshot(*handle, kv);
         if (r != KV_E_BUSY) {
@@ -250,8 +252,8 @@ static int64_t open_snapshot(const uint64_t id[2], int64_t* handle, struct kv* k
  * with no unit for the committed content, or a block that fails to
  * verify, which the store reports. */
 static int64_t watch_map(struct store* s) {
-    int64_t handle = cell_space_open(s->id);
-    EXPECT(handle > 0, "the watch's handle");
+    int64_t handle = cell_space_open(0, s->id);
+    EXPECT(handle > 0, "the watch's handle"); /* born, as open_snapshot's */
     uint64_t page = cell_space_reserve(handle, 1);
     EXPECT(page != 0, "slots for the watch");
     int64_t r = cell_space_snapshot_at(handle, 0, 1, page, NULL);
@@ -327,8 +329,18 @@ static int64_t inspect(uint64_t what, uint64_t which, uint64_t from) {
     return n;
 }
 
+/* The index of the space after the last of a page of n records: where
+ * the next page starts (cell/sys.h, SYS_INSPECT_SPACES). */
+static uint64_t page_end(int64_t n) {
+    struct sys_inspect_space r;
+    memcpy(&r, inspect_buf + (uint64_t)(n - 1) * sizeof r, sizeof r);
+    return (uint64_t)r.index + 1;
+}
+
 /* Every space of the Garden looked at, a page at a time until a page is
- * empty (docs/m6.md 6): one not in the table joins it. */
+ * empty (docs/m6.md 6): one not in the table joins it, unless it is new,
+ * which may never exist, or being deleted, which is found by no id
+ * (docs/store_plan.md 13): a watch would hold it whole. */
 static void scan(void) {
     uint64_t start = 0;
     while (start <= UINT32_MAX) { /* Bound: a page starts past the one before */
@@ -339,11 +351,12 @@ static void scan(void) {
         for (int64_t i = 0; i < n; i++) { /* Bound: the page */
             struct sys_inspect_space r;
             memcpy(&r, inspect_buf + (uint64_t)i * sizeof r, sizeof r);
-            if (store_by_id(r.id) == NULL) {
+            if ((r.flags & (SYS_SPACE_NEW | SYS_SPACE_DELETING)) == 0 && store_by_id(r.id) == NULL)
+            {
                 store_add(r.id);
             }
         }
-        start += (uint64_t)n;
+        start = page_end(n);
     }
 }
 
@@ -428,7 +441,7 @@ static void holders_look(void) {
                 s->others = r.holds;
             }
         }
-        start += (uint64_t)n;
+        start = page_end(n);
     }
     uint64_t from = 0;
     while (from <= UINT16_MAX) { /* Bound: a page starts past the one before */
@@ -707,8 +720,9 @@ static void pull_start(void) {
         flush_engine();
         return;
     }
-    session_handle = cell_space_open(s->id);
-    EXPECT(session_handle > 0, "the store's space by id for the pull");
+    session_handle = cell_space_open(0, s->id);
+    EXPECT(
+        session_handle > 0, "the store's space by id for the pull"); /* born, as open_snapshot's */
     int64_t r = cell_kv_open(session_handle, &skv);
     if (r < 0) {
         EXPECT(cell_space_close(session_handle) == 0, "the handle closes after a refused open");

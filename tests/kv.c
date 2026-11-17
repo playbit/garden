@@ -227,7 +227,7 @@ static void refusals(void) {
     EXPECT(kv_get(&store, r, key, 2, &v) == KV_E_INVALID, "a get through a closed reader");
     /* A space larger than a store may be. */
     uint64_t id[2];
-    int64_t  big = cell_space_create(KV_BLOCKS_MAX + 1, 0, id);
+    int64_t  big = cell_space_create(cell_store_handle(), KV_BLOCKS_MAX + 1, 0, id);
     EXPECT(big > 0, "a space of 257 blocks");
     EXPECT(cell_kv_open(big, &ro_store) == SYS_E_INVALID, "a store of more than KV_BLOCKS_MAX");
     EXPECT(cell_cap_drop(big) == 0, "the big space's handle drops");
@@ -272,11 +272,11 @@ void cell_main(const struct sys_boot_info* boot) {
     if (first) { /* the id crosses to sv, so it lands in RAM first, then in the heap */
         uint64_t id[2];
         rec = cell_palloc(sizeof *rec);
-        handle = cell_space_create(1, 0, id);
+        handle = cell_space_create(cell_store_handle(), 1, 0, id);
         memcpy(rec->id, id, sizeof id);
         cell_set_root(rec);
     } else {
-        handle = cell_space_open(rec->id);
+        handle = cell_space_open(cell_store_handle(), rec->id);
     }
     EXPECT(handle > 0, "the store's space");
     rec->boots++;

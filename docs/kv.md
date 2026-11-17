@@ -468,7 +468,9 @@ flowchart LR
   the heap, under the heap's single-writer convention; two cells of one
   spawned name cannot live at once, since `sv` refuses a `SPAWN` under a
   live named cell's name with `SYS_E_BUSY`. A program that wants several
-  stores, or one shared on purpose, still creates and opens spaces by id.
+  stores creates them under one it holds, the default store or the heap,
+  and opens them by id through it (cell/sys.h, `SPACE_CREATE`); one
+  shared with another binary is given to it, a clone that reads.
 - **The `Makefile`** compiles `lib/kv.c` into the cell runtime's objects beside
   `lib/sha256.c`, leaves it out of `sv`'s, since `sv` never reads a store
   (the `Makefile` names the files it takes from `lib/` per program), and

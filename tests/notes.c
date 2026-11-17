@@ -87,7 +87,7 @@ static void wait_durable(int64_t tx) {
 /* A photo of this note: a space of its own, filled, its id into note. */
 static int64_t take_photo(uint64_t n, struct note* note) {
     uint64_t id[2];
-    int64_t  photo = cell_space_create(PHOTO_BLOCKS, 0, id);
+    int64_t  photo = cell_space_create(cell_store_handle(), PHOTO_BLOCKS, 0, id);
     EXPECT(photo > 0, "the photo's space");
     uint16_t* raw = cell_space_map(photo, 0, PHOTO_BLOCKS);
     EXPECT(raw != NULL, "the photo mapped");
@@ -118,7 +118,7 @@ static uint64_t list(void) {
         for (uint32_t i = 5; i < c.key_len; i++) {
             n = n * 10 + (uint64_t)(c.key[i] - '0');
         }
-        int64_t         p = cell_space_open(note.photo);
+        int64_t         p = cell_space_open(cell_store_handle(), note.photo);
         const uint16_t* words = cell_space_map(p, 0, 1);
         EXPECT(p > 0 && words != NULL, "a note's photo opens");
         EXPECT(words[0] == (uint16_t)n && words[1] == (uint16_t)(7 + n), "a photo's first words");

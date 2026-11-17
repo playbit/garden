@@ -120,7 +120,7 @@ void cell_main(const struct sys_boot_info* boot) {
     uint64_t id[2];
 
     /* Neighbours: two blocks of one space by one SPACE_MAP. */
-    int64_t  near = cell_space_create(2, 0, id);
+    int64_t  near = cell_space_create(cell_store_handle(), 2, 0, id);
     uint8_t* n = near <= 0 ? NULL : cell_space_map(near, 0, 2);
     if (n == NULL) {
         fail("SPACE_CREATE or SPACE_MAP");
@@ -151,8 +151,8 @@ void cell_main(const struct sys_boot_info* boot) {
     /* Apart: the two blocks of space one at neighbouring addresses, mapped
      * by two calls with space two's blocks mapped between them, so that
      * the next window in IPA after one's first block is two's. */
-    int64_t one = cell_space_create(2, 0, id);
-    int64_t two = cell_space_create(2, 0, id);
+    int64_t one = cell_space_create(cell_store_handle(), 2, 0, id);
+    int64_t two = cell_space_create(cell_store_handle(), 2, 0, id);
     if (one <= 0 || two <= 0) {
         fail("SPACE_CREATE");
     }

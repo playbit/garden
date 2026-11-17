@@ -134,10 +134,33 @@ int64_t inspect_caps(uint64_t index, uint64_t start, uint8_t* dst, uint64_t size
     return (int64_t)n;
 }
 
-/* The records from the store's table, each with no object, then one walk
- * of the object table for the Space objects, which says of each record in
- * the page whose object it is and how many capabilities name it: a page
- * costs its records and that walk, and no cell is looked at. */
+/* A page of spaces holds at most this many records, 32 KiB of them, so
+ * that sv keeps the page's indices for the walk of the object table: the
+ * cell's buffer is never read back. */
+#define SPACES_PAGE 512
+static uint32_t page_space[SPACES_PAGE]; /* under the lock */
+
+/* The position of space in the page's indices, which increase, or -1. */
+static int64_t page_find(uint32_t space, uint64_t n) {
+    uint64_t lo = 0;
+    uint64_t hi = n;
+    while (lo < hi) { /* Bound: log2(SPACES_PAGE) + 1 halvings */
+        uint64_t mid = lo + (hi - lo) / 2;
+        if (page_space[mid] < space) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo < n && page_space[lo] == space ? (int64_t)lo : -1;
+}
+
+/* The store's records in use from index start on, each with its owner's id
+ * and no object, then one walk of the object table for the Space objects,
+ * which says of each record in the page whose object it is and how many
+ * capabilities name it: a page costs its records and that walk, and no
+ * cell is looked at. A record given back (docs/store_plan.md 13) is
+ * passed, so the next page starts past the last record's index. */
 int64_t inspect_spaces(uint64_t start, uint8_t* dst, uint64_t size) {
     if (!sv_locked()) {
         sv_die("bug: an inspection without the lock");
@@ -146,27 +169,40 @@ int64_t inspect_spaces(uint64_t start, uint8_t* dst, uint64_t size) {
     if (size < sizeof r) {
         return SYS_E_INVALID;
     }
-    uint32_t count = store_space_count();
+    uint32_t end = store_space_end();
     uint64_t n = 0;
-    for (uint64_t s = start; s < count && (n + 1) * sizeof r <= size;
-         s++) { /* Bound: the store's spaces */
+    for (uint64_t s = start; s < end && n < SPACES_PAGE && (n + 1) * sizeof r <= size;
+         s++) { /* Bound: the store's records */
+        if (!store_space_used((uint32_t)s)) {
+            continue;
+        }
+        uint64_t flags;
         memset(&r, 0, sizeof r);
-        store_space_info((uint32_t)s, r.id, &r.blocks, &r.generation, &r.flags);
+        store_space_info((uint32_t)s, r.id, &r.blocks, &r.generation, &flags);
+        r.flags = (uint32_t)flags;
+        r.index = (uint32_t)s;
         r.object = SYS_INSPECT_NO_OBJECT;
+        int64_t owner = store_space_owner((uint32_t)s);
+        if (owner >= 0) {
+            uint64_t blocks;
+            uint64_t generation;
+            store_space_info((uint32_t)owner, r.owner, &blocks, &generation, &flags);
+        }
         memcpy(dst + n * sizeof r, &r, sizeof r);
-        n++;
+        page_space[n++] = (uint32_t)s;
     }
     for (int64_t o = object_next_space(0); n != 0 && o >= 0;
          o = object_next_space((uint32_t)o + 1)) { /* Bound: the object table */
         const struct object* b = object_at((uint32_t)o);
-        if (b->space < start || b->space - start >= n) {
+        int64_t              at = page_find(b->space, n);
+        if (at < 0) {
             continue; /* a space of another page */
         }
         /* The two words written over, never read back: the buffer is the cell's. */
-        uint8_t* at = dst + (b->space - start) * sizeof r;
+        uint8_t* p = dst + (uint64_t)at * sizeof r;
         uint32_t object = (uint32_t)o;
-        memcpy(at + offsetof(struct sys_inspect_space, object), &object, sizeof object);
-        memcpy(at + offsetof(struct sys_inspect_space, holds), &b->holds, sizeof b->holds);
+        memcpy(p + offsetof(struct sys_inspect_space, object), &object, sizeof object);
+        memcpy(p + offsetof(struct sys_inspect_space, holds), &b->holds, sizeof b->holds);
     }
     return (int64_t)n;
 }

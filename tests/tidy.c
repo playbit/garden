@@ -52,7 +52,7 @@ static void pull(int64_t boot_cap) {
  * and closed. Every access is served or sv ends the cell. */
 static int round(void) {
     uint64_t id[2];
-    int64_t  h = cell_space_create(BLOCKS, 0, id);
+    int64_t  h = cell_space_create(cell_store_handle(), BLOCKS, 0, id);
     uint8_t* p = h > 0 ? cell_space_map(h, 0, BLOCKS) : NULL;
     if (p == NULL) {
         return 0;

@@ -91,8 +91,8 @@ void cell_main(const struct sys_boot_info* boot) {
     (void)boot;
     uint64_t id_small[2];
     uint64_t id_large[2];
-    int64_t  small = cell_space_create(SMALL, 0, id_small);
-    int64_t  large = cell_space_create(LARGE, 0, id_large);
+    int64_t  small = cell_space_create(cell_store_handle(), SMALL, 0, id_small);
+    int64_t  large = cell_space_create(cell_store_handle(), LARGE, 0, id_large);
     if (small <= 0 || large <= 0) {
         fail("SPACE_CREATE");
     }
@@ -152,8 +152,8 @@ void cell_main(const struct sys_boot_info* boot) {
     if (cell_space_close(small) != 0 || cell_space_close(large) != 0) {
         fail("SPACE_CLOSE");
     }
-    small = cell_space_open(id_small);
-    large = cell_space_open(id_large);
+    small = cell_space_open(cell_store_handle(), id_small);
+    large = cell_space_open(cell_store_handle(), id_large);
     t0 = cell_ticks();
     s = cell_space_map(small, 0, SMALL);
     uint64_t t1 = cell_ticks();

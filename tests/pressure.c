@@ -64,7 +64,7 @@ static void fail(const char* what) {
 /* Block index of the space with id, through a snapshot of its own: the
  * byte the commit wrote, and a zero beside it. */
 static void read_back(const uint64_t id[2], uint64_t index, const char* what) {
-    int64_t h = cell_space_open(id);
+    int64_t h = cell_space_open(cell_store_handle(), id);
     EXPECT(h > 0, "the space by id for the read-back");
     uint64_t va = cell_space_reserve(h, 1);
     EXPECT(va != 0 && cell_space_snapshot_at(h, index, 1, va, NULL) == 0, "the read-back maps");
@@ -83,7 +83,7 @@ static void read_back(const uint64_t id[2], uint64_t index, const char* what) {
 void cell_main(const struct sys_boot_info* boot) {
     (void)boot;
     uint64_t id[2];
-    int64_t  big = cell_space_create(BLOCKS, 0, id);
+    int64_t  big = cell_space_create(cell_store_handle(), BLOCKS, 0, id);
     EXPECT(big > 0, "a space of 326 blocks");
     uint8_t* p = cell_space_map(big, 0, BLOCKS);
     EXPECT(p != NULL, "the space maps");
@@ -95,7 +95,8 @@ void cell_main(const struct sys_boot_info* boot) {
     }
     SAY("pressure: 122 blocks loaded, then a byte in each of 204: blocks and their shadows fill "
         "the huge units\n");
-    int64_t again = cell_space_open(id); /* a handle of its own for the snapshots */
+    int64_t again = cell_space_open(
+        cell_store_handle(), id); /* a handle of its own for the snapshots */
     EXPECT(again > 0, "the space by id");
     uint64_t va0 = cell_space_reserve(again, 1);
     EXPECT(
@@ -114,7 +115,7 @@ void cell_main(const struct sys_boot_info* boot) {
     SAY("pressure: a snapshot of the last block mapped: its revision read into a unit that is its"
         " shadow now\n");
     uint64_t id2[2];
-    int64_t  fresh = cell_space_create(2, 0, id2);
+    int64_t  fresh = cell_space_create(cell_store_handle(), 2, 0, id2);
     EXPECT(fresh > 0, "a fresh space");
     uint8_t* q = cell_space_map(fresh, 1, 1); /* block 1: a huge unit */
     EXPECT(q != NULL, "the fresh space maps under the shadows");
@@ -137,14 +138,14 @@ void cell_main(const struct sys_boot_info* boot) {
      * map after it has no snapshot windows to split off. */
     int64_t ro = cell_cap_clone(fresh, SYS_RIGHT_READ);
     EXPECT(ro > 0 && cell_space_map(ro, 1, 1) != NULL, "a read-only window beside the writer's");
-    int64_t  s1 = cell_space_open(id2);
+    int64_t  s1 = cell_space_open(cell_store_handle(), id2);
     uint64_t v1 = s1 > 0 ? cell_space_reserve(s1, 1) : 0;
     EXPECT(v1 != 0 && cell_space_snapshot_at(s1, 1, 1, v1, NULL) == 0, "a snapshot, the copy");
     EXPECT(cell_space_close(fresh) == 0, "the writer's handle closes");
-    int64_t  s2 = cell_space_open(id2);
+    int64_t  s2 = cell_space_open(cell_store_handle(), id2);
     uint64_t v2 = s2 > 0 ? cell_space_reserve(s2, 1) : 0;
     EXPECT(v2 != 0 && cell_space_snapshot_at(s2, 1, 1, v2, NULL) == 0, "a snapshot after");
-    int64_t w2 = cell_space_open(id2);
+    int64_t w2 = cell_space_open(cell_store_handle(), id2);
     EXPECT(w2 > 0 && cell_space_map(w2, 1, 1) != NULL, "a writable map after both snapshots");
     EXPECT(
         ((const uint8_t*)(uintptr_t)v1)[0] == 1 && ((const uint8_t*)(uintptr_t)v2)[0] == 1,

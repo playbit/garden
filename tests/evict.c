@@ -110,7 +110,7 @@ static uint64_t* word(uint8_t* base, uint64_t b, uint64_t p) {
  * own that is closed after the commit, so that no batch's blocks stay. */
 static void write_space(const uint64_t id[2]) {
     for (uint64_t first = 0; first < BLOCKS; first += BATCH) {
-        int64_t h = cell_space_open(id);
+        int64_t h = cell_space_open(cell_store_handle(), id);
         EXPECT(h > 0, "the space by id for a batch");
         uint8_t* p = cell_space_map(h, first, BATCH);
         EXPECT(p != NULL, "a batch maps");
@@ -135,7 +135,7 @@ static void write_space(const uint64_t id[2]) {
  * to it. Added to *map and *first, in ticks. */
 static void time_one(
     const uint64_t id[2], uint64_t b, int store, uint64_t expect, uint64_t* map, uint64_t* first) {
-    int64_t h = cell_space_open(id);
+    int64_t h = cell_space_open(cell_store_handle(), id);
     EXPECT(h > 0, "the space by id for a timed block");
     uint64_t va = cell_space_reserve(h, 1);
     EXPECT(va != 0, "a slot for a timed block");
@@ -246,8 +246,8 @@ static void time_mapped(const uint64_t id[2]) {
     uint64_t total = 0;
     for (uint64_t i = 0; i < TIMED; i++) {
         uint64_t b = 1 + WHOLE + TIMED + i;
-        int64_t  a = cell_space_open(id);
-        int64_t  c = cell_space_open(id);
+        int64_t  a = cell_space_open(cell_store_handle(), id);
+        int64_t  c = cell_space_open(cell_store_handle(), id);
         EXPECT(a > 0 && c > 0, "two handles for a loaded block");
         const volatile uint64_t* wa = cell_space_map(a, b, 1);
         const volatile uint64_t* wc = cell_space_map(c, b, 1);
@@ -273,7 +273,7 @@ static void second(void) {
     int64_t out = (int64_t)e->caps[0];
     cell_event_done();
     uint64_t id[2];
-    int64_t  h = cell_space_create(MINE, 0, id);
+    int64_t  h = cell_space_create(cell_store_handle(), MINE, 0, id);
     EXPECT(h > 0, "the second cell's space");
     uint8_t* p = cell_space_map(h, 0, MINE);
     EXPECT(p != NULL, "the second cell's space maps");
@@ -303,7 +303,7 @@ static void reader(void) {
     uint64_t id[2];
     memcpy(id, e->payload, sizeof id);
     cell_event_done();
-    int64_t h = cell_space_open(id);
+    int64_t h = cell_space_open(cell_store_handle(), id);
     EXPECT(h > 0, "the reader's handle");
     uint8_t* p = cell_space_map(h, 0, BLOCKS);
     EXPECT(p != NULL, "the reader's mapping");
@@ -370,21 +370,24 @@ void cell_main(const struct sys_boot_info* boot) {
         reader();
     }
     uint64_t id[2];
-    int64_t  made = cell_space_create(BLOCKS, 0, id);
+    int64_t  made = cell_space_create(cell_store_handle(), BLOCKS, 0, id);
     EXPECT(made > 0, "a space of 640 blocks");
-    EXPECT(cell_cap_drop(made) == 0, "the creating handle goes");
+    /* A commit names it, so that it outlives the handle (docs/store_plan.md 13). */
+    EXPECT(cell_commit(&made, 1, 0) > 0 && cell_cap_drop(made) == 0, "the creating handle goes");
     write_space(id);
     SAY("evict: 640 blocks written and committed in batches of 64\n");
     uint64_t fresh[2];
-    int64_t  f = cell_space_create(2 * TIMED + 1, 0, fresh);
-    EXPECT(f > 0 && cell_cap_drop(f) == 0, "a fresh space for the timings");
+    int64_t  f = cell_space_create(cell_store_handle(), 2 * TIMED + 1, 0, fresh);
+    EXPECT(
+        f > 0 && cell_commit(&f, 1, 0) > 0 && cell_cap_drop(f) == 0,
+        "a fresh space for the timings");
     TIME_KIND("block 0 of two pages, small", id, 0, 0, 0);
     TIME_KIND("a block of a whole revision", id, 1, 0, 0);
     TIME_KIND("a block of a revision of two pages", id, 1 + WHOLE, 0, 0);
     TIME_KIND("a block never written", fresh, 1, 0, 1);
     TIME_KIND("a block never written, stored to", fresh, 1 + TIMED, 1, 1);
     time_mapped(id);
-    int64_t h = cell_space_open(id);
+    int64_t h = cell_space_open(cell_store_handle(), id);
     EXPECT(h > 0, "the space by id");
     uint64_t t0 = cell_ticks();
     uint8_t* p = cell_space_map(h, 0, BLOCKS);

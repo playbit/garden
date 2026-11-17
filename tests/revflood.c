@@ -42,7 +42,7 @@ static void put_u64(uint64_t v) {
 void cell_main(const struct sys_boot_info* boot) {
     (void)boot;
     uint64_t id[2];
-    int64_t  h = cell_space_create(1, 0, id);
+    int64_t  h = cell_space_create(cell_store_handle(), 1, 0, id);
     EXPECT(h > 0, "a space of its own");
     uint8_t* p = cell_space_map(h, 0, 1);
     EXPECT(p != NULL, "the space maps");
@@ -51,7 +51,7 @@ void cell_main(const struct sys_boot_info* boot) {
     for (uint64_t round = 0; round < ROUNDS; round++) {
         int64_t handles[HANDLES];
         for (uint64_t i = 0; i < HANDLES; i++) {
-            handles[i] = cell_space_open(id);
+            handles[i] = cell_space_open(cell_store_handle(), id);
             EXPECT(handles[i] > 0, "a handle to the space");
             uint64_t va = cell_space_reserve(handles[i], 1);
             EXPECT(

@@ -10,6 +10,7 @@
 #include <stdbool.h>
 
 #include "cell/sys.h"
+#include "sv/cap.h"
 #include "sv/linux.h"
 #include "sv/mem.h"
 #include "sv/print.h"
@@ -67,6 +68,8 @@ static struct ostore_ptr   tx_first_ptr;              /* where its node or its e
 static uint64_t            tx_first_page;             /* its lowest page written, 0 for none */
 static uint64_t            tx_old_place[STORE_PAGES]; /* a block's places before its write */
 static uint64_t            st_shadowed;               /* the run's blocks a shadow told apart */
+static uint64_t            st_steps;                  /* steps of the walk that did something */
+static uint64_t            st_births;                 /* new spaces a commit named */
 
 static void require_store(void) {
     if (fd < 0) {
@@ -163,14 +166,19 @@ _Noreturn void ostore_host_fail(void* dev, const char* what) {
     sv_die(what);
 }
 
-/* Whether sv holds an object: asked by ostore_step, which sv does not run
- * yet, of a record that is new or being deleted, which sv makes none of
- * yet: every object has no owner and is made to stay (docs/store_plan.md
- * 13, "In three changes"). So always. */
+/* Whether sv holds the object of record rec, asked by ostore_step of a
+ * record that is new or being deleted: sv has an object for its space, a
+ * capability in a cell's table or in a message in transit, which is what
+ * the object is while one does (docs/store_plan.md 13, "What sv does").
+ * Once it has none, nothing of sv names the space's number: its units and
+ * windows went with its last capability (space_discard). A walk of the
+ * object table, for each record the step looks at that is not born. */
 int ostore_host_held(void* dev, uint64_t rec) {
     (void)dev;
-    (void)rec;
-    return 1;
+    if (rec < 2 || rec - 2 > UINT32_MAX) {
+        sv_die("store: held asked of a record that is no space's");
+    }
+    return object_find_space((uint32_t)(rec - 2)) >= 0;
 }
 
 /* ---- The flush -------------------------------------------------------- */
@@ -300,38 +308,6 @@ static _Noreturn void refuse(void) {
         "formatting");
 }
 
-/* What this sv runs of a store: spaces that are the records in order, none
- * given back, none under an owner, nothing on the dying list. It makes
- * none of those and runs no step (docs/store_plan.md 13, "3a, the core"),
- * and would end at a free record and keep a new one for good, so a store
- * that a later sv wrote with them, which the core opens, it refuses here,
- * as the format's rules before 3a refused it, and docs/store.md stays true
- * of it. 3b runs them, and removes this. */
-static void store_runnable(const struct ostore_stats* s) {
-    const char* what =
-        s->dying != 0 ? "objects new or being deleted"
-        : s->records - 2 != s->objects
-            ? "records given back"
-            : NULL;
-    for (uint64_t r = 2; what == NULL && r < s->records; r++) { /* Bound: the table's records */
-        if (ostore_record(&st, r)->owner != 0) {
-            what = "objects under an owner";
-        }
-    }
-    if (what == NULL) {
-        return;
-    }
-    print_str(SV_STDERR, "sv: store: ");
-    print_str(SV_STDERR, device);
-    print_str(SV_STDERR, " holds ");
-    print_str(SV_STDERR, what);
-    print_str(
-        SV_STDERR,
-        ", which a later sv wrote and this one does not run (docs/store_plan.md 13): boot that "
-        "sv, or delete the image, which wipes the store\n");
-    sv_exit(SV_EXIT_SV_ERROR);
-}
-
 void store_open(const char* path, uint64_t hwcap) {
     if (!sha256_supported(hwcap)) {
         sv_die("store: this CPU has no SHA-256 instructions (HWCAP_SHA2)");
@@ -401,7 +377,6 @@ void store_open(const char* path, uint64_t hwcap) {
     print_str(SV_STDERR, " pages free, opened in ");
     print_u64(SV_STDERR, (sv_now_ns() - start_ns) / 1000u);
     print_str(SV_STDERR, " us\n");
-    store_runnable(&s);
 }
 
 void store_identity(uint64_t id[2]) {
@@ -433,18 +408,28 @@ int64_t store_space_find(const uint64_t id[2]) {
     return rec < 0 ? -1 : rec - 2;
 }
 
-int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags) {
+int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags, int64_t owner) {
     locked();
     require_store();
     if ((id[0] == 0 && id[1] == 0) || blocks == 0 || blocks > SYS_SPACE_BLOCKS_MAX
-        || (flags & ~(uint64_t)SYS_SPACE_SYNCED) != 0)
+        || (flags & ~(uint64_t)SYS_SPACE_SYNCED) != 0 || owner < STORE_NO_OWNER
+        || owner > UINT32_MAX)
     {
         sv_die("store: space_create arguments not checked by the caller");
     }
-    int64_t rec = ostore_create(
-        &st, id, blocks * STORE_PAGES, (flags & SYS_SPACE_SYNCED) != 0 ? OSTORE_REC_SYNCED : 0, 0);
+    uint64_t oflags = (flags & SYS_SPACE_SYNCED) != 0 ? OSTORE_REC_SYNCED : 0;
+    uint64_t orec = 0;
+    if (owner != STORE_NO_OWNER) { /* a cell's: new until a commit names it */
+        (void)space_record((uint32_t)owner, "store: space_create under no space");
+        oflags |= OSTORE_REC_NEW;
+        orec = rec_of((uint32_t)owner);
+    }
+    int64_t rec = ostore_create(&st, id, blocks * STORE_PAGES, oflags, orec);
     if (rec == OSTORE_E_FULL) {
         return SYS_E_FULL;
+    }
+    if (rec == OSTORE_E_INVALID && owner != STORE_NO_OWNER) {
+        return SYS_E_INVALID; /* the owner is being deleted */
     }
     if (rec < 0) {
         sv_die("store: space_create of an id the store has");
@@ -452,7 +437,99 @@ int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags
     return rec - 2;
 }
 
-int store_space_room(const uint64_t* ids, uint32_t n) {
+int64_t store_space_owner(uint32_t space) {
+    require_store();
+    const struct ostore_record* r = space_record(space, "store: space_owner of no such space");
+    return r->owner == 0 ? STORE_NO_OWNER : (int64_t)r->owner - 2;
+}
+
+int store_space_used(uint32_t space) {
+    require_store();
+    return ostore_record(&st, rec_of(space)) != NULL;
+}
+
+uint64_t store_space_count(void) {
+    require_store();
+    struct ostore_stats s;
+    ostore_stats(&st, &s);
+    return s.objects;
+}
+
+uint32_t store_space_end(void) {
+    require_store();
+    struct ostore_stats s;
+    ostore_stats(&st, &s);
+    return (uint32_t)(s.records - 2);
+}
+
+int store_space_listed(uint32_t space) {
+    require_store();
+    const struct ostore_record* r = space_record(space, "store: space_listed of no such space");
+    return (r->flags & OSTORE_REC_LISTED) != 0;
+}
+
+int64_t store_space_born(uint32_t space) {
+    locked();
+    require_store();
+    if (tx_open) {
+        sv_die("store: a birth inside a transaction");
+    }
+    int64_t e = ostore_born(&st, rec_of(space));
+    if (e == OSTORE_E_FULL) {
+        return SYS_E_FULL;
+    }
+    if (e < 0) {
+        sv_die("store: space_born of a space that is not new");
+    }
+    st_births++;
+    return 0;
+}
+
+int64_t store_space_end_new(uint32_t space) {
+    locked();
+    require_store();
+    if (tx_open) {
+        sv_die("store: a new space ended inside a transaction");
+    }
+    const struct ostore_record* r = space_record(space, "store: space_end_new of no space");
+    if ((r->flags & OSTORE_REC_NEW) == 0) {
+        sv_die("store: space_end_new of a space that is not new");
+    }
+    int64_t e = ostore_delete(&st, rec_of(space));
+    if (e == OSTORE_E_FULL) {
+        return SYS_E_FULL;
+    }
+    if (e < 0) {
+        sv_die("store: a delete the core refused");
+    }
+    return 0;
+}
+
+int64_t store_step(void) {
+    locked();
+    require_store();
+    if (tx_open) {
+        sv_die("store: a step inside a transaction");
+    }
+    int r = ostore_step(&st);
+    if (r == OSTORE_E_FULL) {
+        return SYS_E_FULL;
+    }
+    if (r < 0) {
+        sv_die("store: a step the core refused");
+    }
+    st_steps += (uint64_t)r;
+    return r;
+}
+
+uint64_t store_dying(void) {
+    require_store();
+    struct ostore_stats s;
+    ostore_stats(&st, &s);
+    return s.dying;
+}
+
+int store_space_room(const uint64_t* ids, uint32_t n, uint32_t owned) {
     locked();
     require_store();
     for (uint32_t i = 0; i < n; i++) {
@@ -460,7 +537,10 @@ int store_space_room(const uint64_t* ids, uint32_t n) {
             sv_die("store: space_room arguments not checked by the caller");
         }
     }
-    return ostore_room(&st, ids, n);
+    if (owned > n) {
+        sv_die("store: space_room arguments not checked by the caller");
+    }
+    return ostore_room(&st, ids, n, owned);
 }
 
 int64_t store_space_fork(uint32_t parent, const uint64_t id[2]) {
@@ -501,13 +581,6 @@ int64_t store_space_grow(uint32_t space, uint64_t blocks) {
     return size / STORE_PAGES;
 }
 
-uint32_t store_space_count(void) {
-    require_store();
-    struct ostore_stats s;
-    ostore_stats(&st, &s);
-    return (uint32_t)s.objects;
-}
-
 void store_space_info(
     uint32_t space, uint64_t id[2], uint64_t* blocks, uint64_t* generation, uint64_t* flags) {
     require_store();
@@ -516,7 +589,9 @@ void store_space_info(
     id[1] = r->id[1];
     *blocks = r->size / STORE_PAGES;
     *generation = r->generation;
-    *flags = (r->flags & OSTORE_REC_SYNCED) != 0 ? SYS_SPACE_SYNCED : 0;
+    *flags = ((r->flags & OSTORE_REC_SYNCED) != 0 ? SYS_SPACE_SYNCED : 0)
+           | ((r->flags & OSTORE_REC_NEW) != 0 ? SYS_SPACE_NEW : 0)
+           | ((r->flags & OSTORE_REC_DELETING) != 0 ? SYS_SPACE_DELETING : 0);
 }
 
 /* ---- Blocks ----------------------------------------------------------- */
@@ -779,7 +854,7 @@ void store_report(void) {
     }
     struct ostore_stats s;
     ostore_stats(&st, &s);
-    if (s.commits == 0) {
+    if (s.commits == 0 && st_births == 0 && st_steps == 0 && s.dying == 0) {
         return;
     }
     print_str(SV_STDERR, "sv: store: ");
@@ -800,5 +875,12 @@ void store_report(void) {
     print_u64(SV_STDERR, s.flushes);
     print_str(SV_STDERR, " flushes, ");
     print_u64(SV_STDERR, s.free_pages);
-    print_str(SV_STDERR, " pages free\n");
+    print_str(SV_STDERR, " pages free; ");
+    print_u64(SV_STDERR, st_births);
+    print_str(SV_STDERR, " new spaces born, ");
+    print_u64(SV_STDERR, st_steps);
+    print_str(SV_STDERR, " steps of the walk, ");
+    print_u64(SV_STDERR, s.dying);
+    print_str(
+        SV_STDERR, s.dying == 1 ? " record on the dying list\n" : " records on the dying list\n");
 }

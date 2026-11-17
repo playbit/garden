@@ -1,6 +1,7 @@
 /* tests/revreader: the reader of docs/kvr.md 7 (acceptance 1), beside
- * tests/revision. It opens the writer's store by the id the writer sends,
- * maps it as a snapshot and opens it read-only; at every CHECK it has
+ * tests/revision. It opens the writer's store through the READ clone the
+ * writer sends, a clone of that for each snapshot, maps it as a snapshot
+ * and opens it read-only; at every CHECK it has
  * heard one REVISION per commit, maps the snapshot anew and reads the
  * committed round, never the one the writer has in its live store; at
  * DONE it writes through the snapshot window, which is a fault record and
@@ -20,7 +21,7 @@
 static struct kv s;
 static int64_t   peer;
 static int64_t   handle;
-static uint64_t  id[2];
+static int64_t   store; /* the writer's store, READ: what each snapshot's handle is a clone of */
 static uint64_t  revisions;  /* REVISION events heard */
 static uint64_t  generation; /* the last one's */
 static uint64_t  heard_at;   /* the host's monotonic clock at the last one, ns */
@@ -78,8 +79,8 @@ static void send_ok(uint64_t v) {
  * open, closed and tried again. */
 static void open_snapshot(void) {
     for (uint32_t tries = 0; tries < 8; tries++) {
-        handle = cell_space_open(id);
-        EXPECT(handle > 0, "the writer's store by id");
+        handle = cell_cap_clone(store, SYS_RIGHT_READ);
+        EXPECT(handle > 0, "a handle of the writer's store");
         int64_t r = cell_kv_open_snapshot(handle, &s);
         if (r == 0) {
             return;
@@ -107,7 +108,7 @@ static uint64_t us_of(uint64_t ticks) {
 /* A snapshot of the space with id through a handle of its own, timed,
  * its bytes checked: the handle, for the caller to close. */
 static int64_t snapshot_timed(const uint64_t id[2], uint64_t blocks, uint64_t* us) {
-    int64_t h = cell_space_open(id);
+    int64_t h = cell_space_open(cell_store_handle(), id);
     EXPECT(h > 0, "a handle for a snapshot");
     uint64_t va = cell_space_reserve(h, blocks);
     EXPECT(va != 0, "slots for the snapshot");
@@ -129,7 +130,7 @@ static int64_t snapshot_timed(const uint64_t id[2], uint64_t blocks, uint64_t* u
  * drive. The costs in microseconds. */
 static void snapshot_cost(uint64_t blocks, uint64_t us[3]) {
     uint64_t id[2];
-    int64_t  h = cell_space_create(blocks, 0, id);
+    int64_t  h = cell_space_create(cell_store_handle(), blocks, 0, id);
     EXPECT(h > 0, "a space of its own");
     uint8_t* p = cell_space_map(h, 0, blocks);
     EXPECT(p != NULL, "the space maps");
@@ -194,10 +195,9 @@ void cell_main(const struct sys_boot_info* boot) {
             revisions++;
         } else if (e->kind == SYS_EVENT_MESSAGE && (int64_t)e->endpoint == peer) {
             EXPECT(e->size >= 24, "a message of the protocol");
-            if (memcmp(e->payload, "revisnID", 8) == 0) {
-                EXPECT(e->size == 24, "the id");
-                id[0] = get64(e->payload + 8);
-                id[1] = get64(e->payload + 16);
+            if (memcmp(e->payload, "revisnST", 8) == 0) {
+                EXPECT(e->ncaps == 1, "a READ clone of the store");
+                store = (int64_t)e->caps[0];
                 open_snapshot();
             } else if (memcmp(e->payload, "revisnCK", 8) == 0) {
                 check(get64(e->payload + 8), get64(e->payload + 16));

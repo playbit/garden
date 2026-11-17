@@ -47,7 +47,7 @@ static void fail(const char* what) {
  * none committed: block 0 is a small unit, every later one a huge unit. */
 static uint8_t* dirty(uint64_t blocks, uint64_t last) {
     uint64_t id[2];
-    int64_t  h = cell_space_create(blocks, 0, id);
+    int64_t  h = cell_space_create(cell_store_handle(), blocks, 0, id);
     uint8_t* p = h > 0 ? cell_space_map(h, 0, blocks) : NULL;
     if (p == NULL) {
         fail("a space created and mapped");

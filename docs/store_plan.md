@@ -483,7 +483,7 @@ Nothing is released, so a step may change the format again.
 | 2 | `sv` on version 3 at what version 2 does; version 2 and its tests removed; docs/store.md version 3's contract | done (docs/measurements/store-v3.md) |
 | | the limits step 2 kept, lifted: objects 0 and 1 trees, 16,382 objects for 1,022, a device of 64 GiB for 16 | done (docs/measurements/store-limits.md) |
 | 3a | the core: an owner, a birth, a delete and its walk, with the model test; `sv` unchanged | done (section 13) |
-| 3b | `sv` and `cell/sys.h`: an object made under an owner, opened through it and born at a commit | not started |
+| 3b | `sv` and `cell/sys.h`: an object made under an owner, opened through it and born at a commit | done (section 13; docs/measurements/store-owner.md) |
 | 3c | `cell/sys.h`: a commit deletes; the rewrite of a root's object and `fork=` delete what they leave | not started |
 | | a move to another owner, with `obj T` (docs/lang_plan.md, A8f) | waits for its caller |
 | 4 | the key-value library gives pages back | not started |
@@ -755,10 +755,11 @@ trees of pages.
 ## 13) Step 3: an owner, a birth and a deletion
 
 Status: the step's note, written before any code, and brought in line
-with the core where building 3a found a reason, each said where it is.
-3a is built; 3b and 3c are not. Decisions 22 to 30, at the section's
-end, are Rasmus's, taken on 2026-11-16 as the note proposed them; the
-rest follows from them.
+with the core and `sv` where building 3a and 3b found a reason, each
+said where it is. 3a and 3b are built; 3c is not. Decisions 22 to 31,
+at the section's end, are Rasmus's, taken on 2026-11-16, 22 to 30 as
+the note proposed them and 31 after 3b's review; the rest follows from
+them.
 
 What is wrong today, each with where it is said:
 
@@ -782,7 +783,8 @@ What is wrong today, each with where it is said:
 1. An object a cell makes has an owner, another object, named at its
    create.
 2. It exists from the first commit that names it to the commit that
-   deletes it.
+   deletes it; that commit names its owner too unless the owner exists
+   already (decision 31).
 3. Deleting an object deletes what it owns.
 4. A capability keeps an object whole: one that is new or being deleted
    is let go of when no capability names it any more.
@@ -824,7 +826,7 @@ High blast radius: the ABI, and what a cell may open.
 | `SYS_OP_SPACE_CREATE` | a = blocks, b = flags, c = IPA of the id `sv` fills | d = a handle of the owner, a space, with WRITE. The object is new. `SYS_E_INVALID` for no handle or one that is no space's, `SYS_E_RIGHTS` without WRITE |
 | `SYS_OP_SPACE_OPEN` | a, b = the id; READ and WRITE, to any cell | a = a handle of the owner, b, c = the id. The new handle has the owner handle's rights. `SYS_E_INVALID` when no object has the id and when its owner is another, one answer for both, so that an id tells nothing. a = 0 is the replicator's alone, by today's rules (docs/kvr.md 2) |
 | `SYS_OP_COMMIT` | a = IPA of the handles, b = their count, 1 to 64 | b = 0 to 64; c = IPA of the handles to delete, d = their count, 0 to `SYS_TX_DELETES_MAX`, 16; b + d at least 1 |
-| `struct sys_inspect_space` | `reserved[2]` | `owner[2]`, the owner's id or zero; `flags` gains `SYS_SPACE_NEW` 0x2 and `SYS_SPACE_DELETING` 0x4, which a create refuses |
+| `struct sys_inspect_space` | `reserved[2]` | `owner[2]`, the owner's id or zero; `flags` gains `SYS_SPACE_NEW` 0x2 and `SYS_SPACE_DELETING` 0x4, which a create refuses; `flags` 32 bits and `index`, the space's number, in the other 32; a listing passes a record given back and pages by the last record's index, as the cells' does |
 
 A commit's deletes:
 
@@ -838,6 +840,11 @@ A commit's deletes:
   is marked and its handle dropped as `CAP_DROP` drops one. A flush
   begins under that lock, so no flush has one of these without the
   others.
+- A new object among the handles is born only when its owner exists by
+  then, born already or new among the same handles, owners first; else
+  `SYS_E_INVALID` before anything is written, as for an object being
+  deleted (decision 31). 3c, whose deletes are commits, says what a
+  commit of an object another commit deleted is.
 - A commit that only deletes, or only gives birth, is followed by a
   flush and its `SYS_EVENT_COMMITTED`, as one that wrote a block is.
 - `SYS_E_FULL` for the transaction is as today, and nothing is deleted
@@ -1023,18 +1030,86 @@ sequenceDiagram
 - **What `sv` makes has the owner `sv` gives it.** A started program's
   heap and default store, and the boot space: none, as today. A named
   spawn's table: its spawner's store, the default store of a started
-  spawner or the table of a named one, set by whichever of
-  rsms/garden#209 and 3b lands second. None of these is ever new, and
-  no cell deletes one.
+  spawner or the table of a named one, which 3b set, landing after
+  rsms/garden#209; under `fork=` the store whose id the table's is
+  chained from, not the fork. None of these is ever new: a table is born
+  as it is made, and the start's check of the store's room counts its
+  create as one under an owner (`ostore_room`'s count of those). No cell
+  deletes one.
 - **Held** is `sv` having an object for the space: a capability in a
   cell's table or in a message in transit (docs/mailbox.md 2).
 - **A watcher holds.** The replicator's watch of a store is a
   capability. Its scan skips a space whose inspection says new or
-  being deleted and closes its watch of one. Nothing it watches can be
-  deleted until a table can (below).
+  being deleted. It closes its watch of one being deleted with 3c, the
+  first step that deletes a born space (decision 31). Nothing it watches
+  can be deleted until a table can (below).
 - **A person reads it**: `garden spaces` shows each object's owner and
   whether it is new or being deleted, and `sv`'s store line at a run's
   end counts the records on the dying list.
+
+Where building 3b changed the note:
+
+- **The inspection's index.** A record the walk frees leaves a hole in
+  the numbers `sv` names spaces by, which a listing that started each
+  page at the start plus the count would read wrong. `struct
+  sys_inspect_space` carries the space's number, in 32 bits that
+  `flags` gave up, and a page starts past the last record's index, as
+  the cells' does; a page holds at most 512 records, whose numbers `sv`
+  keeps for the walk of the object table.
+- **The walk at the open.** Decision 24's "the store's next open ends
+  it" is a walk run to its end at the open, before any cell holds a
+  capability, so that nothing is held and each step does something
+  until the list is empty: a new record left by a run that ended is
+  found by no id before any cell runs, and every born record is passed.
+  A line says what it did and how long its steps took. Its length is the
+  list's; 3b's records have trees of zeros, let go of in one step each,
+  and 3c measures it with trees to let go of (below).
+- **The drop of a new space's last capability ends it at once.**
+  Decision 24's other half, "the drop of its last capability ends it",
+  is not a step: a step starts where the walk stands and looks at 16
+  records, so behind 16 held ones the dropped space stayed new and was
+  found by its id, and could even be born. `sv` marks it as the walk
+  would (`ostore_delete`, admitted against the floor; a step when there
+  is no room), so its id finds nothing from the drop on; the rest of
+  its deletion is the walk's. 3b's review found the gap.
+- **Decision 30's development start** makes a new object for a root
+  whose object is not on this machine, as the decision says: an object
+  made before objects had owners, a fork's original's or another
+  Garden's, which no open through the table finds, is dropped as one of
+  another form is (lang/croot.c, `g_obj_peek_root`); without a
+  development start the start ends. 3b's review found the code ended it
+  in both.
+- **A birth's generation.** A commit that writes no block and gives
+  birth returns the generation of the flush to come, which makes the
+  births durable (`store_flush_target`), not the current one, which a
+  flush may have taken already: the cell's rule, durable once a
+  COMMITTED at or past the result arrives, then holds. 3b's review
+  found it.
+- **A birth's room.** A birth after a transaction cannot be refused:
+  the transaction's end leaves the reserve free, and the reserve is
+  more than the floor by more than what the births of 64 spaces can
+  add to what is owed, so `sv` ends with a message where it would be. A
+  commit that writes no block has no transaction to stand on: on a
+  device under 2 GiB filled to the floor its births can be refused,
+  and then those that had room are born and the commit is `SYS_E_FULL`,
+  which a flush's end cures; one named again is born once.
+- **A clone has no WRITE**, so `tests/revision`, whose writer opened its
+  default store again by its id each round, makes a store of its own
+  under the default store, which it opens again through it.
+- **A born space under a new owner.** Rule 3 sheds what a new owner owns
+  when the owner is let go of, born or not, as the diagram's `live -->
+  deleting` has it, so a cell that made P, then C under P, and committed
+  C alone would lose C once P's last capability went, its commits having
+  returned a generation. The review of 3b found it, and Rasmus took
+  decision 31: a commit refuses a new space whose owner is new and not
+  among its handles, or being deleted, with `SYS_E_INVALID` before
+  anything is written (sv/space.c, `commit_owners`). It refuses a space
+  being deleted too, which a cell holds in 3b only when it was shed so,
+  still new, once its owner's deletion reached it. A commit's births go
+  owners first, so that a commit refused as full part way has born no
+  space under one that is not. So in 3b a born space is never deleted,
+  and the replicator, which watches born spaces alone, never sees one
+  being deleted: closing its watch of one is 3c's.
 
 ### In three changes
 
@@ -1045,7 +1120,8 @@ and docs/store.md is as it was until 3b. The core opens a store with an
 owner, a record that is new, being deleted or given back, which a later
 `sv` writes and this one would end at or keep for good, so `sv` refuses
 such a store at its open (sv/store.c, `store_runnable`), as the open
-before 3a refused it, and docs/store.md stays true of it.
+before 3a refused it, and docs/store.md stays true of it. 3b runs such a
+store and took the refusal out.
 
 - **Observable:** every `make` runs the model test, whose model gained
   owners, births, deletes and a set of held records: random operations
@@ -1073,41 +1149,81 @@ before 3a refused it, and docs/store.md stays true of it.
   "cells" line and `tests/hello` are as before: the step adds no table
   sized for a limit (section 12).
 
-**3b, an owner and a birth.** High blast radius. `sv/space.c`,
-`sv/store.c`, `cell/sys.h`, the runtime's `cell_space_create` and
-`cell_space_open`, `lang/croot.c`, `apps/replicator.c`, `garden
-spaces`, and every test that makes or opens a space. docs/store.md
-gains the record's fields and the list.
+**3b, an owner and a birth.** Built. High blast radius. `sv/space.c`,
+`sv/store.c`, `sv/main.c`, `sv/inspect.c`, `cell/sys.h`, the runtime's
+`cell_space_create` and `cell_space_open`, `lang/croot.c`,
+`apps/replicator.c`, `apps/gateway.c`, `garden spaces`, and every test
+that makes or opens a space. docs/store.md gained the record's fields
+and the lists. The core gained a count in `ostore_room`, of the
+creates it asks about that are under an owner, which the model test
+checks as it checks those that are not; the table's count in
+`ostore_stats`, which the inspector goes by, came with 3a.
 
 - **Builds:** the create's owner and the open's; a new object born at
-  its first commit; the step's driver, which steps until as many steps
-  as look through the dying list did nothing. `sv` takes a space's
-  number for its record's and counts its spaces by the records in use
-  (sv/store.c, `store_space_count`), which holds only while no record
-  is free: the inspector and `sv`'s store line go by the table's count
-  and pass a record that is free, and `sv`'s open no longer refuses
-  what 3a's `sv` does not run (`store_runnable`). A root's object is made under
-  the cell's table and opened through it. `tests/race`'s writer becomes
-  a cell it spawns, which holds the binary's heap as the race does and
-  opens the space through it; `tests/revision` sends `tests/revreader`
-  a clone.
+  its first commit, after the transaction under the same hold of the
+  lock; the step's driver: a new space ended when its last capability
+  goes and a step for one being deleted (`space_unheld`), up to 64 after each flush's
+  end, each under a hold of its own, until as many in a row as look
+  through the list did nothing (sv/main.c, `walk`), and the walk run to
+  its end at the open, before any cell (above, "Where building 3b
+  changed the note"). `sv` takes a space's number for its record's: the
+  inspector goes by the table's count and passes a record that is free,
+  and `sv`'s store line at a run's end counts the births, the steps and
+  the dying list; `sv`'s open no longer refuses what 3a's `sv` did not
+  run (`store_runnable`, removed). A named spawn's table is made under its spawner's
+  store and born as it is made (rsms/garden#209 landed first). A root's
+  object is made under the cell's table and opened through it.
+  `tests/race`'s writer is a cell it spawns, which holds the binary's
+  heap as the race does and opens the space through it;
+  `tests/revision` sends `tests/revreader` a clone. A test that made a
+  space, dropped its handle and opened it by its id again commits it
+  first (`tests/evict`).
 - **Observable:** `tests/owner`, new, in C: an object made under its
   store, opened through it and not through its heap; one made and
-  dropped, gone from the next inspection; one committed, there at the
-  next boot; a second binary that knows the id and holds no owner,
-  refused. Three development starts of `tests.chain` leave the store's
-  count of objects where it was. Every recipe of AGENTS.md 4 that
-  keeps data, on a fresh store image.
-- **Measured:** `tests/objbench`, whose creates link under an owner: a
-  commit's bytes and time, and the open; `tests/hello` before and
-  after; a start of `tests.chain` that makes its object.
+  dropped, found by no id at once; one left new at the end of the
+  first boot, walked away at the next open; one committed, there at
+  the next boot; one under a new space, refused a commit without its
+  owner and born with it (decision 31), opened through its owner at the
+  next boot; a second binary, a copy of `tests/owner` under another
+  name, that knows the id and holds no owner, refused through its
+  store, its heap, a space of its own and by the id alone, its READ
+  clone reading and refused a commit. `garden spaces` shows the owner,
+  new and being deleted, and passes the records given back. Three
+  development starts of `tests.chain` leave the store's count of
+  objects where it was. Every recipe of AGENTS.md 4 that keeps data ran
+  on a fresh store image.
+- **Measured** (docs/measurements/store-owner.md): `tests/objbench`,
+  whose creates link under the default store, writes the same bytes in
+  every commit, 12,288, 45,056 and 102,400 for its three single-page
+  commits, in the same times within the spread, and its 16,380 births
+  are passed by the walk in as many steps over the run's flushes; the
+  open of 16,382 objects and a first read by id are as before;
+  `tests/hello` did not move; a start of `tests.chain` that makes its
+  object commits the same bytes in the same time; `sv`'s static data is
+  2,072 bytes more.
+- **Debt.** `ostore_host_held` walks `sv`'s object table, 1,024 objects,
+  for each record a step looks at that is not born: a space's object by
+  its number is a table of its own, when the object table grows. The
+  walk at the open is as long as the list, which 3b's trees of zeros
+  keep short; 3c measures it with trees to let go of. The walk's pace is
+  a step at each drop of a listed space's last capability and 64 after
+  each flush's end: a cell that makes and drops spaces faster leaves
+  records on the list, charged to no share, until the walk catches up,
+  and another cell's create or start may meet `SYS_E_FULL` for the
+  records meanwhile, where before 3b the same loop kept them for good:
+  3b's review had one cell's loop of 6,000 a second refuse another's
+  create 2.4 s in, the walk giving back about 1,150 records a second.
 
 **3c, the delete.** High blast radius: `cell/sys.h`.
 
 - **Builds:** the commit's second list and `sv`'s wait for room; the
   runtime's commit with deletes; the old object of a rewritten root,
   and of a root a development start dropped, deleted by the commit
-  that names the new one; `fork=` (decision 28).
+  that names the new one; `fork=` (decision 28); the replicator closing
+  its watch of a store being deleted, and a pull or a serve of one
+  ending, where 3b's opens of it by id expect to find it, and how a
+  watcher learns of a deletion, which in 3b is only its next list of the
+  spaces.
 - **Observable:** `tests/owner` deletes: an object gone at the next
   boot and its pages free two flushes later, by `sv`'s store line; an
   owner deleted with what it owns; one deleted while a second handle
@@ -1195,3 +1311,11 @@ it is not the choice.
     `its object is not on this machine`, or makes a new one under a
     development start. So a store image from before is deleted,
     nothing being released. (Objects adopted at a start: a converter.)
+31. **A commit gives birth to a new object only when its owner exists
+    by then: born already, or new and born by the same commit.** Else
+    the commit is `SYS_E_INVALID` before anything is written, and so is
+    one naming a new object whose owner is being deleted, or an object
+    being deleted, which 3b's review found the first becomes. Taken on
+    2026-11-16, after 3b's review. (Rule 3 as it stood: an object born
+    under an owner that is never born goes with that owner, its commits
+    having returned a generation and nothing telling the cell.)

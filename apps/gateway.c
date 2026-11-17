@@ -178,9 +178,9 @@ static int64_t inspect_call(uint64_t what, uint64_t which, uint64_t from) {
 /* The cells, the spaces or a cell's capabilities to the port, every one:
  * a page of INSPECT at a time until a page is empty (docs/m6.md 6), a
  * record of size bytes each, then DONE with the count of all, or with
- * sv's error. The cells' next page starts past the last record's index,
- * the capabilities' past the last record's slot, the spaces' past the
- * last space. cell is the table's for CAPS. */
+ * sv's error. The next page starts past the last record's index, or its
+ * slot for the capabilities: a slot not in use, or a record of the store
+ * given back, is passed. cell is the table's for CAPS. */
 static void inspect_list(
     uint32_t request, uint64_t what, uint32_t reply, uint64_t size, uint32_t cell) {
     uint64_t start = 0;
@@ -206,7 +206,9 @@ static void inspect_list(
             memcpy(&last, inspect_buf + (uint64_t)(n - 1) * size, sizeof last);
             start = (uint64_t)last.slot + 1;
         } else {
-            start += (uint64_t)n;
+            struct sys_inspect_space last; /* a record given back is passed */
+            memcpy(&last, inspect_buf + (uint64_t)(n - 1) * size, sizeof last);
+            start = (uint64_t)last.index + 1;
         }
     }
     struct agent_done d = { .type = request, .reserved = 0, .result = total };

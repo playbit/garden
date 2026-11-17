@@ -27,7 +27,7 @@ static void put_u64(uint64_t v) {
 void cell_main(const struct sys_boot_info* boot) {
     (void)boot;
     uint64_t id[2];
-    int64_t  h = cell_space_create(BLOCKS, 0, id);
+    int64_t  h = cell_space_create(cell_store_handle(), BLOCKS, 0, id);
     uint8_t* p = h > 0 ? cell_space_map(h, 0, BLOCKS) : NULL;
     if (p == NULL) {
         SAY("dirty: FAILED: a space of 600 blocks maps\n");

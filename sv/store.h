@@ -3,7 +3,10 @@
  * sv/store.c embeds with the device, sv's lock and sv's lines.
  * docs/store_plan.md and docs/revisions.md are the reasons. A space is an
  * object of the store, named here by its index, its record's number less
- * the two of the store's own, stable while sv runs. Every function here
+ * the two of the store's own, stable while sv holds the space: a record
+ * given back by the walk (docs/store_plan.md 13) is one sv holds nothing
+ * of, and its index is a new space's once a create takes the record
+ * again, so an index below store_space_end may be no space's. Every function here
  * terminates sv on a device error: a store sv cannot read or write is not
  * one it can keep consistent. */
 #ifndef SV_STORE_H
@@ -32,17 +35,27 @@ void store_random_id(uint64_t id[2]);
 /* The space with this id: its index, or -1. */
 int64_t store_space_find(const uint64_t id[2]);
 /* A new space of blocks blocks with this id (nonzero, the caller's) and
- * flags (SYS_SPACE_*): its index, or SYS_E_FULL: the store's records or
- * the id's bucket of the index full, or fewer pages free than the store's
- * reserve and what its next flush is owed, this record's pages among
- * them (lib/ostore.h, ostore_create). Its blocks read as zero. */
-int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags);
+ * flags (SYS_SPACE_SYNCED or 0), owned by the space owner, or by none for
+ * STORE_NO_OWNER: its index, or SYS_E_FULL: the store's records or the
+ * id's bucket of the index full, or fewer pages free than the store's
+ * reserve and what its next flush is owed, this record's pages among them
+ * (lib/ostore.h, ostore_create); SYS_E_INVALID for an owner being deleted.
+ * Its blocks read as zero. One with an owner is a cell's, and new: it
+ * exists from its birth (store_space_born), and the walk deletes it
+ * once sv holds nothing of it before (store_step). One without is sv's,
+ * a heap, a default store, the boot space, a snapshot, and stays. */
+#define STORE_NO_OWNER (-1)
+int64_t store_space_create(const uint64_t id[2], uint64_t blocks, uint64_t flags, int64_t owner);
+/* The space's owner's index, or STORE_NO_OWNER: for a space sv made and
+ * for one being deleted. */
+int64_t store_space_owner(uint32_t space);
 /* Whether store_space_create of n spaces under ids, two words an id, none
- * of them the store's, has room for every one: the pages its next flush
- * would owe for them free above the store's reserve, the records, and
- * the slots of the index's buckets the ids fall in (ostore_room). Of no
+ * of them the store's, owned of them under an owner, has room for every
+ * one: the pages its next flush would owe for them free above the store's
+ * reserve, the records, and the slots of the index's buckets the ids fall
+ * in (ostore_room), and for one under an owner its birth after. Of no
  * spaces, yes. */
-int store_space_room(const uint64_t* ids, uint32_t n);
+int store_space_room(const uint64_t* ids, uint32_t n, uint32_t owned);
 /* A clone of space parent under a new id (docs/store_plan.md 6): its
  * index, or SYS_E_FULL: the family full, or what refuses a create. The
  * clone shares every node and page of the parent until one of them
@@ -52,11 +65,45 @@ int64_t store_space_fork(uint32_t parent, const uint64_t id[2]);
  * SYS_SPACE_BLOCKS_MAX or without room for the nodes a taller tree
  * needs. */
 int64_t store_space_grow(uint32_t space, uint64_t blocks);
-/* How many spaces the store has: the indices below it are spaces. */
-uint32_t store_space_count(void);
-/* A space's record: id, size in blocks, generation and flags. */
+/* How many spaces the store has, those being deleted among them. */
+uint64_t store_space_count(void);
+/* Past the store's last record: every space's index is below it, and an
+ * index below it is a space, or a record given back, which
+ * store_space_used says. */
+uint32_t store_space_end(void);
+int      store_space_used(uint32_t space);
+/* A space's record: id, size in blocks, generation and flags
+ * (SYS_SPACE_SYNCED, NEW, DELETING). */
 void store_space_info(
     uint32_t space, uint64_t id[2], uint64_t* blocks, uint64_t* generation, uint64_t* flags);
+
+/* ---- The walk (docs/store_plan.md 13) ---------------------------------- */
+
+/* Whether the space is on the store's dying list: new, being deleted, or
+ * born and not yet passed by the walk. */
+int store_space_listed(uint32_t space);
+/* A new space exists from now on, outside a transaction, under the lock:
+ * the record changes, which the next flush makes durable. 0, or
+ * SYS_E_FULL when the free pages do not cover the store's floor, what its
+ * next flush is owed and the record's pages (ostore_born). A space that
+ * is not new ends sv: the caller asks. */
+int64_t store_space_born(uint32_t space);
+/* A new space that sv holds nothing of any more ends now, as the walk
+ * would end it (ostore_delete): found by no id from here on, off its
+ * owner's list, what it owns shed and its record freed by the walk later.
+ * 0, or SYS_E_FULL when the free pages do not cover the store's floor and
+ * what its next flush is owed, the walk's to do then. A space that is not
+ * new ends sv. */
+int64_t store_space_end_new(uint32_t space);
+/* One step of the walk (ostore_step), under the lock and outside a
+ * transaction: 1 when it did something, which changed a record for the
+ * next flush; 0 when it could do nothing to the records it looked at;
+ * SYS_E_FULL when it had no room, which a flush's end cures. */
+int64_t store_step(void);
+/* The records on the dying list: the walk has run out when as many steps
+ * in a row as look through them, store_dying() / OSTORE_STEP_RECORDS + 1,
+ * did nothing. */
+uint64_t store_dying(void);
 
 /* ---- Blocks ----------------------------------------------------------- */
 
@@ -130,7 +177,8 @@ uint64_t store_flushed(void);
  * the lock. */
 uint64_t store_flush_target(void);
 /* At the end of a run: the commits, the blocks written whole, the nodes,
- * the pages written, the folds, the blocks a shadow told apart. */
+ * the pages written, the folds, the blocks a shadow told apart, the new
+ * spaces born, the steps of the walk and the records on its list. */
 void store_report(void);
 
 #endif /* SV_STORE_H */

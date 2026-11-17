@@ -88,6 +88,11 @@ void space_release_cell(struct cell* c);
  * it, by id or by a binary's name, reads what was committed, as the next
  * boot would (docs/m2.md 1: uncommitted writes are lost with the cell). */
 void space_discard(uint32_t space);
+/* After space_discard, once the space's object is freed: sv holds nothing
+ * of the space, and when it is on the store's dying list, new or being
+ * deleted, one step of the walk runs, which may let go of it; the rest
+ * after the next flush's end (docs/store_plan.md 13, "The walk"). */
+void space_unheld(uint32_t space);
 
 /* The heap of the binary at path: the space whose id sv derives from the
  * path, created with one block the first time; with fork, a copy-on-write
@@ -106,12 +111,14 @@ void space_default_store(struct cell* c, const char* path, int fork);
  * chained from its spawner's key and the word, the spawner's key its own
  * table's id when it was spawned with a word, else derived from start,
  * the name it was started under; and the table, the space of that id,
- * created with one block the first time and never forked, its handle in
- * the boot info's store as a default store's is (docs/kv.md 5), its Space
- * object charged to the cell's share, which is its spawner's, when the
- * handle is its first. */
+ * created with one block the first time, owned by the spawner's store,
+ * the default store of a started one or the table of a named one, and
+ * born at once, since no commit of a cell's names it (docs/store_plan.md
+ * 13), and never forked, its handle in the boot info's store as a
+ * default store's is (docs/kv.md 5), its Space object charged to the
+ * cell's share, which is its spawner's, when the handle is its first. */
 void space_table_id(const char* start, const uint64_t parent[2], const char* word, uint64_t id[2]);
-void space_table(struct cell* c, const uint64_t table[2]);
+void space_table(struct cell* c, const struct cell* parent, const uint64_t table[2]);
 /* The bytes of the machine's memory that the heap of the binary at path
  * takes before the cell's main: the pages of its block 0 that are not
  * zero, when no unit holds the block, since the runtime reads the heap's
@@ -134,7 +141,7 @@ uint32_t space_boot_objects(const char* path, const uint64_t table[2]);
 uint32_t space_table_objects(const uint64_t table[2]);
 /* Whether the store has room for the spaces they would create, those of
  * the two the store does not have yet: its records and its index's slots
- * (store_space_room). */
+ * (store_space_room), the table's under an owner. */
 int space_boot_room(const char* path, const uint64_t table[2]);
 
 /* snapshot=<cell> (docs/m2.md 1, 5): the cell's RAM is a space of 32

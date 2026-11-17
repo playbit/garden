@@ -1289,7 +1289,8 @@ static struct share* share_of(uint32_t owner) {
  * An object nothing holds any more is freed, its slot's share charged no
  * longer: here, or for an endpoint in the discard_run that every caller
  * runs after its releases; a space's writes not yet committed go with it
- * (space_discard). */
+ * (space_discard), and once its object is freed the store's walk may let
+ * a new space go (space_unheld). */
 static void cap_release(uint32_t object, uint32_t rights) {
     struct object* o = object_at(object);
     if (o->kind == SYS_OBJ_CELL && sv_cell(o->cell)->incarnation == o->incarnation) {
@@ -1315,16 +1316,21 @@ static void cap_release(uint32_t object, uint32_t rights) {
         }
         unheld_list[unheld_count++] = object;
     } else {
-        if (o->kind == SYS_OBJ_SPACE) {
-            space_discard(o->space);
+        uint32_t kind = o->kind;
+        uint32_t space = o->space;
+        if (kind == SYS_OBJ_SPACE) {
+            space_discard(space);
         }
-        if (o->kind == SYS_OBJ_CELL && sv_cell(o->cell)->incarnation == o->incarnation) {
+        if (kind == SYS_OBJ_CELL && sv_cell(o->cell)->incarnation == o->incarnation) {
             if (sv_cell(o->cell)->cell_object != object) {
                 sv_die("bug: a spawned cell that does not name its Cell object");
             }
             sv_cell(o->cell)->cell_object = CELL_NO_OBJECT; /* freed before its cell ended */
         }
         object_free(object, share_of(o->owner));
+        if (kind == SYS_OBJ_SPACE) {
+            space_unheld(space); /* no object names the space now: the walk may let it go */
+        }
     }
 }
 

@@ -640,7 +640,26 @@ anywhere: no packages, no init system, no shell inside the image.
   boot; the space ops through the raw ring and their refusals; a space
   mapped in the high half, written, committed, closed and read back by
   id; every boot adds two spaces to the store, which the next boot's
-  store line shows), `tests/counter` (the heap's record counts the boots:
+  store line shows), `tests/owner` (a space's owner and its birth,
+  docs/store_plan.md 13: on the first boot of a store a space made under
+  the default store and dropped before a commit named it, found by no id
+  at once, and one dropped behind 40 new spaces held, the same; one
+  opened through the store by its id and refused through the heap, one
+  committed with the heap's record of the ids, one under a new space,
+  refused a commit without its owner and born with it, one born by a
+  commit of it alone, whose generation is the flush's to come and a
+  COMMITTED reaches, and one whose new owner was let go of, shed by the
+  walk and refused a commit; on the boot after it the records the first
+  left on the dying list walked away at the open, which `sv`'s line
+  says, and on every later boot the committed one opened through the
+  store, its byte read back, the other two found by no id, and the one
+  under a space opened through its owner and refused through the store;
+  and beside a copy of itself
+  under another name, `cp _build/tests/owner.bin _build/owner2.bin` then
+  `./run.sh incognito=1 _build/tests/owner.bin _build/owner2.bin`, each
+  given the other's id and a READ clone: the id refused through its
+  store, its heap, a space of its own and alone, the clone reading and
+  refused a commit), `tests/counter` (the heap's record counts the boots:
   1, then 2; two of them in one boot share the heap and count on; with
   `fork=1` before the binaries the second runs on a copy-on-write fork and
   both print the same; every boot with `fork=`, this test's or another's,
@@ -660,10 +679,11 @@ anywhere: no packages, no init system, no shell inside the image.
   its commits are real: the cells look for the root together, one records
   it and the others get it back; each allocates 3,000 tagged pieces while
   the others do and commit, and finds every tag intact, the root the
-  one it was given and recorded by no two cells), `tests/race` with
-  `tests/writer` (20 commits of 32 blocks with `SYNC` while the other
-  cell fills them on another core; `tests/race` alone on the next boot
-  verifies every revision, docs/m3.md 6), `tests/stack` (two data stacks:
+  one it was given and recorded by no two cells), `tests/race` (20
+  commits of 32 blocks with `SYNC` while a cell it spawns, which holds
+  the binary's heap and opens the space through it, fills them on another
+  core; the next boot verifies every revision, and the one after races
+  again, docs/m3.md 6), `tests/stack` (two data stacks:
   1 MiB written on one and a page on the other and read back, the first
   trimmed to a page and grown again, then the page-in numbers of
   docs/stacks.md 7), `tests/membench` (the runtime's `memset`,
@@ -741,8 +761,10 @@ anywhere: no packages, no init system, no shell inside the image.
   and the handles closed, the queue never drained between; sv lives and
   the queue's events are counted at the end), `tests/revision`
   with `tests/revreader` (the reader in another cell, docs/kvr.md 2: the
-  writer commits ten rounds with its live store a round ahead, closing
-  its store between rounds so that the reader's snapshots take every
+  writer commits ten rounds of a store of its own, made under its
+  default store, with its live store a round ahead, closing the store
+  between rounds and opening it again through the default store, and
+  sends the reader a READ clone of it, so that the reader's snapshots take every
   path of the pool (docs/snapshots.md 6), the reader reads each
   committed round through a snapshot mapping and hears a REVISION per
   commit, then prints the REVISION's cost and a snapshot's under the
@@ -933,7 +955,8 @@ anywhere: no packages, no init system, no shell inside the image.
   incognito=1 agent=1 gateway=0 mem=<MiB> _build/apps/gateway.bin`
   under the same `garden load`), `cells`, `caps <cell>`, `spaces` and `tree`
   (the inspector: sv's tables and the compositor's scene as records,
-  docs/m6.md 6), `shot [x y w h]` (the display, or a rectangle of it,
+  docs/m6.md 6; a space with its owner and whether it is new or being
+  deleted, docs/store_plan.md 13), `shot [x y w h]` (the display, or a rectangle of it,
   as a PNG of the display's own values, no colour profile and no
   conversion, under `_build/shots/` or at `-f <file>`) and `pixels x y w h` (a small
   rectangle as text, a character a pixel with a legend of the
@@ -1466,8 +1489,10 @@ anywhere: no packages, no init system, no shell inside the image.
   _build/apps/replicator.bin`, the same as `b`, and `garden link -w <s>
   a b` carry a spawned cell's table to the other Garden, whose program
   under the same path names it alike. Under `fork=` a
-  program whose forked table names an object ends at its start, since
-  the fork does not copy the object; a spawned cell is never forked, so
+  program whose forked table names an object ends at its start, `its
+  object is not on this machine`, since the fork does not copy the
+  object nor own it, and a development start, `discard=`, gives the root
+  a new one in the fork; a spawned cell is never forked, so
   under `fork=` a named cell's table changes for good where its
   spawner's fork does not. The C apps stay beside their twins
   until the language is stable; the compositor is in the language alone

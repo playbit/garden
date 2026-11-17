@@ -815,15 +815,19 @@ func caps(_ c: Connection, _ cell: UInt32) throws -> [CapInfo] {
 }
 
 struct SpaceInfo { // struct sys_inspect_space
-    let index: Int
+    let index: Int // the store's number of the space, which sv's lines name it by
     let id: String // 32 hex digits
     let blocks: UInt64
     let generation: UInt64
-    let flags: UInt64
+    let flags: UInt32 // SYS_SPACE_*: 1 synced, 2 new, 4 being deleted
     let object: UInt32? // sv's object of it, which a capability to it has as its object; nil while none names it
     let holds: UInt32 // the capabilities naming it, in every cell's table and inside messages
+    let owner: String? // the owner's id; nil for none: what sv made, and one being deleted
+    var new: Bool { flags & 2 != 0 }
+    var deleting: Bool { flags & 4 != 0 }
     var line: String {
-        "space \(index): \(id), \(blocks) blocks, generation \(generation)" + (flags != 0 ? ", flags \(flags)" : "")
+        "space \(index): \(id), \(blocks) blocks, generation \(generation)" + (flags & 1 != 0 ? ", synced" : "")
+            + (new ? ", new" : "") + (deleting ? ", being deleted" : "") + (owner.map { ", owned by \($0)" } ?? "")
             + (object.map { ", object \($0), \(holds) " + (holds == 1 ? "capability" : "capabilities") } ?? "")
     }
 }
@@ -832,12 +836,14 @@ func spaces(_ c: Connection) throws -> [SpaceInfo] {
     let (records, result) = try request(c, AGENT_SPACES, [])
     if result < 0 { throw Failure("sv refused: \(result)") }
     var out: [SpaceInfo] = []
-    for (i, r) in records.enumerated() where r.type == AGENT_SPACE && r.payload.count == 64 {
+    for r in records where r.type == AGENT_SPACE && r.payload.count == 64 {
         let p = r.payload
         let object = u32(p[40..<44])
-        out.append(SpaceInfo(index: i, id: String(format: "%016llx%016llx", u64(p[0..<8]), u64(p[8..<16])), blocks: u64(p[16..<24]),
-                             generation: u64(p[24..<32]), flags: u64(p[32..<40]),
-                             object: object == UInt32.max ? nil : object, holds: u32(p[44..<48])))
+        let owner = (u64(p[48..<56]), u64(p[56..<64]))
+        out.append(SpaceInfo(index: Int(u32(p[36..<40])), id: String(format: "%016llx%016llx", u64(p[0..<8]), u64(p[8..<16])),
+                             blocks: u64(p[16..<24]), generation: u64(p[24..<32]), flags: u32(p[32..<36]),
+                             object: object == UInt32.max ? nil : object, holds: u32(p[44..<48]),
+                             owner: owner == (0, 0) ? nil : String(format: "%016llx%016llx", owner.0, owner.1)))
     }
     return out
 }

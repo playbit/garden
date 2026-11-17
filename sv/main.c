@@ -1483,7 +1483,7 @@ static void spawn_spaces(
     if (table != NULL) {
         c->table[0] = table[0];
         c->table[1] = table[1];
-        space_table(c, table);
+        space_table(c, parent, table);
     } else {
         space_default_store(c, c->heap_name, 0);
     }
@@ -1988,13 +1988,80 @@ static void on_tick(void) {
     sv_unlock();
 }
 
+/* The walk of the store's dying list (docs/store_plan.md 13, "The walk"):
+ * steps, each under a hold of the lock of its own, until as many in a row
+ * as look through the list did nothing, WALK_STEPS at the most, or one
+ * has no room, which the next flush's end cures. A step that did
+ * something changed a record, which a flush makes durable: one is due, so
+ * a long walk goes on flush by flush with no cell running. With the lock,
+ * which it lets go of between steps. */
+#define WALK_STEPS 64
+static void walk(void) {
+    uint64_t idle = 0;
+    for (uint32_t k = 0; k < WALK_STEPS; k++) {
+        if (k != 0) {
+            sv_unlock();
+            sv_lock();
+        }
+        int64_t r = store_step();
+        if (r < 0) {
+            return;
+        }
+        if (r == 0) {
+            if (++idle > store_dying() / OSTORE_STEP_RECORDS) {
+                return; /* every record looked at is held, or none is left */
+            }
+            continue;
+        }
+        idle = 0;
+        sv_flush_due();
+    }
+}
+
+/* The walk at the store's open, before any cell has a capability: nothing
+ * holds a space, so each step does something until the list is empty, and
+ * what is new or being deleted goes (docs/store_plan.md 13, decision 24),
+ * before a cell could find a new one by its id. A record of the list takes
+ * a few steps, its tree's let go of in one when it is zeros, as a new
+ * space's is; a walk longer than WALK_OPEN_STEPS, or one with no room,
+ * goes on at the flush ends. Under the setup's lock. */
+#define WALK_OPEN_STEPS (4 * OSTORE_RECORDS_MAX)
+static void walk_open(void) {
+    uint64_t listed = store_dying();
+    if (listed == 0) {
+        return;
+    }
+    uint64_t t0 = sv_now_ns();
+    uint64_t steps = 0;
+    while (steps < WALK_OPEN_STEPS && store_step() > 0) {
+        steps++;
+    }
+    uint64_t us = (sv_now_ns() - t0) / 1000u; /* the steps', not the line's */
+    if (steps != 0) {
+        sv_flush_due(); /* the records the steps changed; none changed, nothing to write */
+    }
+    print_str(SV_STDERR, "sv: store: the dying list's ");
+    print_u64(SV_STDERR, listed);
+    print_str(
+        SV_STDERR,
+        listed == 1 ? " record walked at the open in " : " records walked at the open in ");
+    print_u64(SV_STDERR, steps);
+    print_str(SV_STDERR, steps == 1 ? " step, " : " steps, ");
+    print_u64(SV_STDERR, us);
+    print_str(SV_STDERR, " us: ");
+    print_u64(SV_STDERR, store_dying());
+    print_str(SV_STDERR, " left on it, ");
+    print_u64(SV_STDERR, store_space_count());
+    print_str(SV_STDERR, " spaces\n");
+}
+
 /* The flush thread (docs/m3.md 3): asleep until a flush is wanted, then
  * one flush, of which only the begin and the end are under the lock. The
  * two syncs between them, nine tenths of a flush and more on a drive that
  * is slow to sync, are waited for with the lock free: cells are served,
  * transactions commit into the next flush, and the main thread answers the
  * display and the input. One flush at a time; a request that comes during
- * one is the next one's. */
+ * one is the next one's. After each flush's end, the walk. */
 static _Noreturn void flush_thread(void) {
     sv_lock();
     for (;;) { /* Bound: each turn is one sleep or one flush */
@@ -2025,6 +2092,7 @@ static _Noreturn void flush_thread(void) {
         if (store_flushed() < generation) {
             flush_ended(store_flush_end(), CELL_TX_FLUSH);
         }
+        walk();
         sv_cell_stopped(); /* no cell may be able to run: the events were what could wake one */
     }
 }
@@ -2086,6 +2154,16 @@ void sv_flush_later(struct cell* c) {
     c->tx_unflushed |= CELL_TX_NEXT;
     if (!flush_due) {
         timer_arm(); /* the main thread asks for the flush at the tick */
+    }
+    flush_due = 1;
+}
+
+void sv_flush_due(void) {
+    if (!sv_locked()) {
+        sv_die("bug: a record changed without the lock");
+    }
+    if (!flush_due) {
+        timer_arm();
     }
     flush_due = 1;
 }
@@ -2530,6 +2608,7 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
     resources_init();
     kick_init();
     devices_open(envp);
+    walk_open();
     boot(envp, argc, argv);
     sv_start_ns = sv_now_ns();
 

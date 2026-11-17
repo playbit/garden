@@ -101,7 +101,7 @@ static void block_fill(uint64_t* block, uint64_t salt) {
 
 static void commits(void) {
     uint64_t id[2];
-    int64_t  h = cell_space_create(1, 0, id);
+    int64_t  h = cell_space_create(cell_store_handle(), 1, 0, id);
     expect(h > 0, "an object of one page");
     uint64_t* p = cell_space_map(h, 0, 1);
     expect(p != 0, "it maps");
@@ -109,7 +109,7 @@ static void commits(void) {
     expect(cell_commit(&h, 1, 0) > 0, "its first commit");
     rounds(h, &p[0], "an object of one page");
 
-    h = cell_space_create(1, 0, id);
+    h = cell_space_create(cell_store_handle(), 1, 0, id);
     expect(h > 0, "an object of one block");
     p = cell_space_map(h, 0, 1);
     expect(p != 0, "it maps");
@@ -117,7 +117,7 @@ static void commits(void) {
     expect(cell_commit(&h, 1, 0) > 0, "its first commit");
     rounds(h, &p[7 * WORDS], "an object of one full block");
 
-    h = cell_space_create(LARGE, 0, id);
+    h = cell_space_create(cell_store_handle(), LARGE, 0, id);
     expect(h > 0, "an object of 1 GiB");
     p = cell_space_map(h, 0, LARGE);
     expect(p != 0, "it maps");
@@ -145,7 +145,7 @@ static void objects(struct record* rec, int64_t heap) {
         uint64_t n = 0;
         for (; n < BATCH && rec->count < OBJECTS_MAX; n++) {
             uint64_t id[2]; /* in RAM, where sv writes it, then into the heap */
-            int64_t  r = cell_space_create(1, 0, id);
+            int64_t  r = cell_space_create(cell_store_handle(), 1, 0, id);
             if (r < 0) {
                 refused = r;
                 break;
@@ -189,7 +189,7 @@ static void loads(const struct record* rec) {
     uint64_t step = rec->count % 1021 == 0 ? 1019 : 1021; /* primes: a permutation */
     for (uint64_t j = 0; j < rec->count; j++) {
         uint64_t k = j * step % rec->count;
-        int64_t  h = cell_space_open(rec->id[k]);
+        int64_t  h = cell_space_open(cell_store_handle(), rec->id[k]);
         expect(h > 0, "an object opens by id");
         volatile uint64_t* p = cell_space_map(h, 0, 1);
         expect(p != 0, "an object maps");

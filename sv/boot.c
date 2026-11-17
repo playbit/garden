@@ -125,7 +125,7 @@ uint32_t boot_space_index(void) {
     boot_id(id);
     int64_t space = store_space_find(id);
     if (space < 0) {
-        space = store_space_create(id, SYS_BOOT_SLOTS, 0);
+        space = store_space_create(id, SYS_BOOT_SLOTS, 0, STORE_NO_OWNER);
         if (space < 0) {
             sv_die("boot: no room in the store for the boot space");
         }

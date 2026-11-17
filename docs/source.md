@@ -1269,8 +1269,10 @@ Open:
   either binary is the program; the step that keys the cache by the
   code hash (docs/source_plan.md G2) is where it would matter first.
 - What a logical Garden is, and with it who may advance a ref. Today
-  any cell opens any space by id (docs/m2.md), so nothing enforces that
-  only init writes the cache or only the source cell the graph.
+  the cells of one binary share its default store and heap, and the
+  replicator opens any space by id (docs/store_plan.md 13), so nothing
+  but that enforces that only init writes the cache or only the source
+  cell the graph.
 - Restarting only the cells a new root changes needs a cell replaced in
   place with its capabilities kept, which is also what a reload of the
   compositor waits for (docs/m6.md 5).

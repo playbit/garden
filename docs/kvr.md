@@ -128,9 +128,10 @@ flowchart LR
   pending event per live handle whatever it does with its queue, and
   cannot fill `sv`'s table. To see the new revision
   the holder
-  closes the handle, which releases its windows and units, opens the
-  space by id again and maps a snapshot again. No new op: `CAP_DROP` and
-  `SPACE_OPEN` do it.
+  closes the handle, which releases its windows and units, takes a new
+  handle of the space, opened by its id through its owner or a clone of
+  one it keeps, and maps a snapshot again. No new op: `CAP_DROP` and
+  `SPACE_OPEN` or `CAP_CLONE` do it.
 - **Exclusion.** A WRITE mapping by the replicator of a space any other
   live cell holds a capability to is refused with `SYS_E_BUSY` (-7); a
   `SPACE_OPEN` by any other cell of a space the replicator maps with
@@ -156,8 +157,9 @@ flowchart LR
   run ends by HALT or when `sv` has nothing else, as with the gateway.
 - **Finding the trees.** `INSPECT` with `SYS_INSPECT_SPACES` lists every
   space with its id, size and generation, a page at a time (docs/m6.md
-  6). For each the
-  replicator opens the space by id, maps block 0 as a snapshot and reads
+  6). For each that is not new or being deleted (docs/store_plan.md 13)
+  the replicator opens the space by id, which `SPACE_OPEN` with no
+  owner lets it alone do, maps block 0 as a snapshot and reads
   the meta page's root entry (`kv_root_hash`): a store with the magic of
   docs/store.md whose root 0 carries the tree flag is a tree store, and
   the entry's hash is its root. The table is `KVR_STORES_MAX` (64)
@@ -165,7 +167,10 @@ flowchart LR
   root hash, the root hash last pulled from the other side and the root
   hash last hinted to it. Block 0 stays mapped for the `REVISION`
   events; a `REVISION` remaps it and reads the new root from the page,
-  with no store opened. The list is read again at every OWNER, since a
+  with no store opened. A store of the table was born, and in step 3b
+  no born space is deleted (docs/store_plan.md 13, decision 31), so a
+  watched store is never one being deleted; closing the watch of one is
+  3c's. The list is read again at every OWNER, since a
   new cell may have a new store; an OWNER and a tree found after HELLO
   start a round when a store is wanted, since a holder is how a kept
   store pulls.
@@ -305,9 +310,9 @@ normal mode stays as it is, one transaction, for stores no cell holds.
 ## 7) Programs
 
 - **`tests/revision`** and **`tests/revreader`**, two cells: the writer
-  sends its default store's id over the boot Channel, then writes a
-  record and commits, ten times, waiting for the reader's word between;
-  the reader opens the space by id, maps it as a snapshot, reads the
+  sends a READ clone of a store of its own over the boot Channel, then
+  writes a record and commits, ten times, waiting for the reader's word
+  between; the reader maps a clone of it as a snapshot, reads the
   committed record and never a torn one, gets `REVISION` after each
   commit, remaps and reads the next; after the tenth it writes through
   its snapshot window and ends with a fault record, the run with it.

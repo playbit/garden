@@ -1,11 +1,12 @@
 /* tests/space: the M2 test of spaces (docs/m2.md 4, 5). The heap through the
  * runtime: a record that spans three blocks, grown on the first boot and
  * found on the next. The five ops and their refusals through the raw ring,
- * below the runtime's calls: the heap's windows, a space created and
- * opened by its id, windows back to back, a grow, a READ-only capability
- * refused for GROW and COMMIT, a COMMIT with nothing dirty, and CAP_DROP
- * freeing windows. Then another space through the runtime: mapped at a
- * slot in the high half, written across two blocks, committed without
+ * below the runtime's calls: the heap's windows, a space created under the
+ * default store and opened through it by its id, and through no other,
+ * windows back to back, a grow, a READ-only capability
+ * refused for GROW and COMMIT, a COMMIT with nothing dirty, a COMMIT of a
+ * new space whose owner is new refused, and CAP_DROP freeing windows. Then another space through
+ * the runtime: mapped at a slot in the high half, written across two blocks, committed without
  * SYNC, closed, opened by id and read back; the COMMITTED event comes at
  * once when the cell waits, and within SYS_FLUSH_NS when it stays busy.
  * Every boot adds two spaces to the store. */
@@ -107,7 +108,7 @@ static uint64_t committed_event(int64_t tx) {
  * cell stays busy. */
 static void runtime_space(int64_t gen) {
     uint64_t  id[2];
-    int64_t   sp = cell_space_create(2, 0, id);
+    int64_t   sp = cell_space_create(cell_store_handle(), 2, 0, id);
     uint64_t* w = cell_space_map(sp, 0, 2);
     EXPECT(sp > 0 && w == (uint64_t*)SYS_SPACE_VA, "two blocks at the first slots");
     EXPECT(cell_space_map(sp, 0, 1) == NULL, "a block mapped twice through one handle");
@@ -129,7 +130,7 @@ static void runtime_space(int64_t gen) {
     SAY(" later, at the wait\n");
     EXPECT(cell_space_close(sp) == 0, "closing the mapping");
     EXPECT(cell_space_map(sp, 0, 1) == NULL, "a closed handle");
-    sp = cell_space_open(id);
+    sp = cell_space_open(cell_store_handle(), id);
     w = cell_space_map(sp, 0, 2);
     EXPECT(sp > 0 && w == (uint64_t*)SYS_SPACE_VA, "the slots free again, the blocks read back");
     EXPECT(w[0] == 11 && w[BLOCK_WORDS] == 22 && w[2 * BLOCK_WORDS - 1] == 33, "as committed");
@@ -198,24 +199,47 @@ void cell_main(const struct sys_boot_info* boot) {
     EXPECT(map(heap, 3, 1, &info) == SYS_E_INVALID, "a block past the end");
     EXPECT(map(heap, 0, 0, &info) == SYS_E_INVALID, "no blocks");
 
-    /* The heap holds windows 0 to 2. */
+    /* The heap holds windows 0 to 2. A space is made under an owner, the
+     * default store, and opened through it (docs/store_plan.md 13). */
+    uint64_t store = (uint64_t)cell_store_handle();
     uint64_t id[2] = { 0, 0 };
-    int64_t  h = hcall(SYS_OP_SPACE_CREATE, 4, 0, IPA(id), 0, 0, 0);
+    int64_t  h = hcall(SYS_OP_SPACE_CREATE, 4, 0, IPA(id), store, 0, 0);
     EXPECT(h > 0 && (id[0] | id[1]) != 0, "SPACE_CREATE");
     EXPECT(
-        hcall(SYS_OP_SPACE_CREATE, 0, 0, IPA(id), 0, 0, 0) == SYS_E_INVALID,
+        hcall(SYS_OP_SPACE_CREATE, 0, 0, IPA(id), store, 0, 0) == SYS_E_INVALID,
         "a space of no blocks");
     EXPECT(
-        hcall(SYS_OP_SPACE_CREATE, SYS_SPACE_BLOCKS_MAX + 1, 0, IPA(id), 0, 0, 0) == SYS_E_INVALID,
+        hcall(SYS_OP_SPACE_CREATE, SYS_SPACE_BLOCKS_MAX + 1, 0, IPA(id), store, 0, 0)
+            == SYS_E_INVALID,
         "a space too large");
-    EXPECT(hcall(SYS_OP_SPACE_CREATE, 1, 2, IPA(id), 0, 0, 0) == SYS_E_INVALID, "an unknown flag");
     EXPECT(
-        hcall(SYS_OP_SPACE_CREATE, 1, 0, 0, 0, 0, 0) == SYS_E_BOUNDS, "an id pointer outside RAM");
-    int64_t h2 = hcall(SYS_OP_SPACE_OPEN, id[0], id[1], 0, 0, 0, 0);
-    EXPECT(h2 > 0 && h2 != h, "SPACE_OPEN by id");
+        hcall(SYS_OP_SPACE_CREATE, 1, 2, IPA(id), store, 0, 0) == SYS_E_INVALID, "an unknown flag");
     EXPECT(
-        hcall(SYS_OP_SPACE_OPEN, id[0] ^ 1, id[1], 0, 0, 0, 0) == SYS_E_INVALID,
+        hcall(SYS_OP_SPACE_CREATE, 1, 0, 0, store, 0, 0) == SYS_E_BOUNDS,
+        "an id pointer outside RAM");
+    EXPECT(
+        hcall(SYS_OP_SPACE_CREATE, 1, 0, IPA(id), 0, 0, 0) == SYS_E_INVALID, "a space of no owner");
+    int64_t store_ro = cell_cap_clone((int64_t)store, SYS_RIGHT_READ);
+    EXPECT(store_ro > 0, "a READ-only clone of the default store");
+    EXPECT(
+        hcall(SYS_OP_SPACE_CREATE, 1, 0, IPA(id), (uint64_t)store_ro, 0, 0) == SYS_E_RIGHTS,
+        "a space under an owner without WRITE");
+    int64_t h2 = hcall(SYS_OP_SPACE_OPEN, store, id[0], id[1], 0, 0, 0);
+    EXPECT(h2 > 0 && h2 != h, "SPACE_OPEN by id through its owner");
+    EXPECT(
+        hcall(SYS_OP_SPACE_OPEN, store, id[0] ^ 1, id[1], 0, 0, 0) == SYS_E_INVALID,
         "an id no space has");
+    EXPECT(
+        hcall(SYS_OP_SPACE_OPEN, (uint64_t)heap, id[0], id[1], 0, 0, 0) == SYS_E_INVALID,
+        "an id through another owner, the same answer");
+    EXPECT(
+        hcall(SYS_OP_SPACE_OPEN, 0, id[0], id[1], 0, 0, 0) == SYS_E_INVALID,
+        "an id alone, the replicator's");
+    int64_t h3 = hcall(SYS_OP_SPACE_OPEN, (uint64_t)store_ro, id[0], id[1], 0, 0, 0);
+    EXPECT(
+        h3 > 0 && map(h3, 0, 1, &info) == WINDOW(3) && info.rights == SYS_RIGHT_READ,
+        "through a READ-only owner, READ alone");
+    EXPECT(cell_cap_drop(h3) == 0 && cell_cap_drop(store_ro) == 0, "the READ-only handles drop");
     EXPECT(map(h, 0, 4, &info) == WINDOW(3), "four blocks right after the heap's windows");
     EXPECT(
         info.blocks == 4 && info.generation == 0 && info.id[0] == id[0] && info.id[1] == id[1],
@@ -264,6 +288,13 @@ void cell_main(const struct sys_boot_info* boot) {
     EXPECT(a > 0, "a Channel");
     list[0] = a;
     EXPECT(commit(0, list, 1) == SYS_E_INVALID, "COMMIT of a Channel");
+    uint64_t pid[2];
+    int64_t  p = hcall(SYS_OP_SPACE_CREATE, 1, 0, IPA(pid), store, 0, 0);
+    int64_t  q = hcall(SYS_OP_SPACE_CREATE, 1, 0, IPA(pid), (uint64_t)p, 0, 0);
+    EXPECT(p > 0 && q > 0, "a space under a new space");
+    list[0] = q;
+    EXPECT(commit(0, list, 1) == SYS_E_INVALID, "COMMIT of a new space whose owner is new");
+    EXPECT(cell_cap_drop(q) == 0 && cell_cap_drop(p) == 0, "the two new spaces dropped");
     SAY("space: COMMIT with nothing dirty keeps the generation\n");
 
     EXPECT(cell_cap_drop(h) == 0, "CAP_DROP");

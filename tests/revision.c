@@ -1,12 +1,15 @@
 /* tests/revision: the writer of docs/kvr.md 7 (acceptance 1), beside
- * tests/revreader. Its default store is the subject: it commits round 0,
- * tells the reader the store's id, and then, ten times, writes the next
- * round into the live store without committing it and asks the reader to
- * check that a snapshot shows the committed round, not the live one; the
+ * tests/revreader. A store of its own is the subject, made under its
+ * default store at its first boot and kept by id in the heap's root
+ * record, so that it opens again through the default store by its id
+ * (docs/store_plan.md 13): it commits round 0, sends the reader a READ
+ * clone of the store, and then, ten times, writes the next round into
+ * the live store without committing it and asks the reader to check
+ * that a snapshot shows the committed round, not the live one; the
  * reader's OK lets it commit, which is a REVISION to the reader. After
- * every commit it closes the store and opens it again before the next
- * round (docs/snapshots.md 6), so that the reader's snapshots take every
- * path of the pool in turn: the block's unit shared while nothing can
+ * every commit it closes the store and opens it again by its id before
+ * the next round (docs/snapshots.md 6), so that the reader's snapshots
+ * take every path of the pool in turn: the block's unit shared while nothing can
  * write it, the copy when the writer maps it again, the shadow while a
  * round is in the live store, and the old revision pinned across a
  * commit. DONE at the end, after which the reader ends the run with a
@@ -95,11 +98,17 @@ static void put_round(uint64_t r) {
     EXPECT(kv_commit(s, w) > 0, "the round commits in memory");
 }
 
-static struct kv own; /* the store through a handle of its own, closed between rounds */
+static struct kv own;      /* the store through a handle of its own, closed between rounds */
+static uint64_t  store[2]; /* its id, in RAM, where sv reads it */
 
-/* The store opened anew, by id, for a round. */
-static int64_t reopen(const uint64_t id[2]) {
-    int64_t handle = cell_space_open(id);
+struct record {
+    uint64_t id[2]; /* the store's */
+};
+
+/* The store opened anew, by its id through the default store, for a
+ * round. */
+static int64_t reopen(void) {
+    int64_t handle = cell_space_open(cell_store_handle(), store);
     EXPECT(handle > 0 && cell_kv_open(handle, &own) == 0, "the store opens again");
     s = &own;
     return handle;
@@ -108,22 +117,35 @@ static int64_t reopen(const uint64_t id[2]) {
 void cell_main(const struct sys_boot_info* boot) {
     peer = (int64_t)boot->boot_cap;
     EXPECT(peer > 0, "the boot Channel to tests/revreader");
-    uint64_t id[2];
-    cell_store_id(id); /* opens the runtime's mapping */
-    EXPECT(cell_kv_close(cell_store()) == 0, "the runtime's mapping closes"); /* ours from here */
-    int64_t handle = reopen(id);
+    int64_t        heap = (int64_t)boot->heap;
+    struct record* r = cell_root();
+    int64_t        handle;
+    if (r == NULL) {
+        handle = cell_space_create(cell_store_handle(), 1, 0, store);
+        EXPECT(handle > 0 && cell_kv_open(handle, &own) == 0, "a store of its own");
+        s = &own;
+        r = cell_palloc(sizeof *r);
+        memcpy(r->id, store, sizeof store);
+        cell_set_root(r);
+    } else {
+        memcpy(store, r->id, sizeof store);
+        handle = reopen();
+    }
     put_round(0);
     committed_at = (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
-    EXPECT(cell_commit(&handle, 1, 0) > 0, "round 0 commits");
+    int64_t both[2] = { heap, handle };
+    EXPECT(cell_commit(both, 2, 0) > 0, "round 0 commits, with the record that names the store");
+    int64_t ro = cell_cap_clone(handle, SYS_RIGHT_READ);
+    EXPECT(ro > 0, "a READ clone of the store");
     EXPECT(cell_kv_close(s) == 0, "the store closes after round 0");
     uint8_t msg[24];
-    memcpy(msg, "revisnID", 8);
-    le64(msg + 8, id[0]);
-    le64(msg + 16, id[1]);
-    EXPECT(cell_msg_send(peer, msg, sizeof msg, NULL, 0, 0) == 0, "the id to the reader");
+    memcpy(msg, "revisnST", 8);
+    le64(msg + 8, 0);
+    le64(msg + 16, committed_at);
+    EXPECT(cell_msg_send(peer, msg, sizeof msg, &ro, 1, 0) == 0, "the store to the reader");
     for (uint64_t i = 0; i < ROUNDS; i++) {
-        handle = reopen(id); /* a writable map under the reader's snapshot: the split */
-        put_round(i + 1);    /* the live store is a round ahead of the drive */
+        handle = reopen(); /* a writable map under the reader's snapshot: the split */
+        put_round(i + 1);  /* the live store is a round ahead of the drive */
         send_word("revisnCK", i);
         const struct sys_event* e = next_message();
         EXPECT(e->size == 16 && memcmp(e->payload, "revisnOK", 8) == 0, "the reader's OK");

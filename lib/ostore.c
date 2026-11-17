@@ -1123,12 +1123,14 @@ int64_t ostore_find(const struct ostore* s, const uint64_t id[2]) {
     return OSTORE_E_NOTFOUND;
 }
 
-int ostore_room(const struct ostore* s, const uint64_t* ids, uint32_t n) {
+int ostore_room(const struct ostore* s, const uint64_t* ids, uint32_t n, uint32_t owned) {
+    need(s, owned <= n, "store: more creates under an owner than creates");
     if (n == 0) {
         return 1; /* nothing made, no record changed: what is free is no matter */
     }
-    if (n > OSTORE_RECORDS_MAX - 2 - s->table.head.used || !room_for(s, 0, n * OSTORE_OWED_CREATE))
-    {
+    uint64_t marks =
+        (uint64_t)(n - owned) * OSTORE_OWED_CREATE + (uint64_t)owned * OSTORE_OWED_OWNED;
+    if (n > OSTORE_RECORDS_MAX - 2 - s->table.head.used || !room_for(s, 0, marks)) {
         return 0;
     }
     uint64_t buckets = s->table.rec[1].size;

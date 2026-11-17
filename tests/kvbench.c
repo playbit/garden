@@ -109,7 +109,7 @@ static int64_t commit_store(int64_t handle, uint32_t flags) {
 void cell_main(const struct sys_boot_info* boot) {
     (void)boot;
     uint64_t id[2];
-    int64_t  handle = cell_space_create(1, 0, id);
+    int64_t  handle = cell_space_create(cell_store_handle(), 1, 0, id);
     EXPECT(handle > 0 && cell_kv_open(handle, &store) == 0, "the store");
     uint8_t        key[16];
     uint64_t       t0;
@@ -249,7 +249,7 @@ void cell_main(const struct sys_boot_info* boot) {
     /* The store closed and opened again, and verified. */
     EXPECT(cell_kv_close(&store) == 0, "the store closes");
     t0 = cell_ticks();
-    handle = cell_space_open(id);
+    handle = cell_space_open(cell_store_handle(), id);
     EXPECT(handle > 0 && cell_kv_open(handle, &store) == 0, "the store opens again");
     t1 = cell_ticks();
     report("cell_space_open and cell_kv_open of the store", t1 - t0, "ms");

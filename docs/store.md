@@ -20,6 +20,11 @@ not here. Version 3 first held at most 1,022 objects, objects 0 and 1
 one node each. A store written then is a store by this file as it is.
 An `sv` built then takes a store that has since grown past that for one
 whose superblocks do not verify, and refuses it without writing to it.
+Version 3 then gained an owner for an object, a new object born at a
+commit and the lists of records below, in fields that were zero, and
+kept its number (docs/store_plan.md 13, decision 30): a store written
+before has no owner and no list anywhere and is a store by this file as
+it is.
 
 All integers are little-endian. Sizes are bytes unless the name says
 otherwise. A hash is SHA-256, 32 bytes. A **page** is 4,096 bytes. A
@@ -69,7 +74,7 @@ I is the count of the free-space area's **items**, which follows from P
 | 120 | 32 | free_hash | the hash of the free-space area's top item |
 | 152 | 8 | free_home | 0 or 1: the home that holds that item's current version |
 | 160 | 8 | free_pages | the bits that are 0 in the bitmap this superblock names |
-| 168 | 8 | deleting | zero |
+| 168 | 8 | deleting | the first record of the dying list (below), 0 when it is empty |
 | 176 | 32 | hash | the hash of this superblock's 4,096 bytes with these 32 zero |
 | 208 | 3,888 | | zero |
 
@@ -262,29 +267,66 @@ refuses. That bound is `sv`'s, as the device's is: the format holds
 
 | offset | size | field | contents |
 |---|---|---|---|
-| 0 | 8 | free | zero |
+| 0 | 8 | free | the first record of the free list (below), 0 when it is empty |
 | 8 | 8 | count | the records in the table, 2 and up; object 0 is count / 16 table pages, rounded up |
-| 16 | 8 | used | the records of objects: count − 2 |
+| 16 | 8 | used | the records in use: those the index holds and those being deleted |
 | 24 | 232 | | zero |
 
-Record n, 2 ≤ n < count, is an object's. Records from count on are
-zero.
+Record n, 2 ≤ n < count, is an object's or free. Records from count on
+are zero.
 
 | offset | size | field | contents |
 |---|---|---|---|
 | 0 | 16 | id | the object's id, never zero |
-| 16 | 8 | flags | bit 0: in use, always set; bit 1: synced, which the store keeps as given; other bits zero |
+| 16 | 8 | flags | bit 0: in use; bit 1: synced, which the store keeps as given; bit 2: being deleted; bit 3: new; bit 4: on the dying list; other bits zero |
 | 24 | 8 | size | the object's size in pages, 1 to 2^36 |
 | 32 | 8 | generation | the transaction that last changed any of its pages, 0 for none; a clone's is its original's when it was made |
 | 40 | 8 | height | 1 to 4: the lowest that covers size |
 | 48 | 56 | top | a pointer to its top node: at height 1 a level-1 node or a block written whole, above that a node of form 3 or 6 |
-| 104 | 8 | owner | zero |
-| 112 | 8 | first | zero |
-| 120 | 8 | next | zero |
-| 128 | 8 | previous | zero |
+| 104 | 8 | owner | the record of the object that owns it, 0 for none and in a record being deleted |
+| 112 | 8 | first | the first record it owns, 0 for none |
+| 120 | 8 | next | the next record among its owner's, 0 at their end; in a free record, the next free one |
+| 128 | 8 | previous | the one before it among its owner's, 0 for the first |
 | 136 | 8 | relative | the next record of its family, or 0 |
-| 144 | 8 | progress | zero |
-| 152 | 104 | | zero |
+| 144 | 8 | progress | of a record being deleted: the blocks of its tree let go of so far, from block 0; 0 otherwise |
+| 152 | 8 | dying | the next record of the dying list, 0 at its end and off it |
+| 160 | 96 | | zero |
+
+A **free** record has flags 0 and every field zero but `next`; the free
+list is record 0's `free` and the `next` of each, and holds every
+record below `count` that is not in use. A create takes the first free
+record before a record past `count`.
+
+An object may have an **owner**, another object, named at its creation:
+what a cell makes is owned by an object it holds (`cell/sys.h`,
+`SPACE_CREATE`), a named spawn's table by its spawner's store
+(docs/mailbox.md 6), and what else `sv` makes, a heap, a default store,
+the boot space, a snapshot, has none. An owner's `first` and the `next` and `previous` of
+what it owns are a list both ways, in which each record whose `owner`
+names it appears once; no chain of owners comes back to where it
+began.
+
+The **dying list** is the superblock's `deleting` and the `dying` of
+each record on it, a chain that ends: every record that is new or being
+deleted is on it once, with bit 4, and a record born since may be on it
+still until the walk passes it.
+
+- A **new** record, bit 3, is an object a cell made that no commit has
+  named yet. It is in the index and among its owner's, as one in use
+  is. A commit that names it makes it **born**: bit 3 cleared, its owner
+  born already or by the same commit, so that no born record is owned by
+  a new one. One that nothing holds before, `sv`'s capabilities in a
+  cell's table or in a message (docs/mailbox.md 2), or that a store's
+  open finds, is deleted.
+- A record **being deleted**, bit 2, is in neither the index nor its
+  owner's list, its `owner` zero, so its id names nothing and can be made
+  again. What it owns stays linked under it until it is shed: marked as
+  being deleted and put on the list, one record at a time. Then its tree
+  is let go of in block order from `progress`, each page and node
+  unless a relative has it at its position, and the record is free. It
+  stays in its family's ring until then; asked by a relative's commit,
+  it has nothing that lies wholly below its `progress`. It is whole while
+  something holds it.
 
 A **family** is an object and the objects cloned from a member of it.
 Its members' `relative` fields make one ring, of 2 to 16 records; an
@@ -311,8 +353,10 @@ Object 1's table pages are **buckets**, one a page, 1 and up:
 An id's bucket among n: h is the first 8 bytes, as an integer, of the
 hash of the store's identity followed by the id; m is the largest power
 of two not above n; the bucket is h mod m, or h mod 2 m when h mod m is
-below n − m. Every record of an object is in the index once, in that
-bucket.
+below n − m. Every record in use but those being deleted is in the
+index once, in that bucket. A record's deletion gives its slot back,
+and no bucket is merged, so the buckets go by `used`, which counts the
+records being deleted too.
 
 ## Reading
 
@@ -330,7 +374,8 @@ bucket.
    object 1's, each from its second place when its first fails,
    reported. A node of theirs may have only the children their trees
    use, and none past the size. Every record, the head, the rings of
-   families and the index must be as above.
+   families, the owners' lists, the dying list, the free list and the
+   index must be as above.
 4. When any item, node or page of steps 2 and 3 fails at both its
    places, or a rule of this file is broken, refuse the store as
    corrupt. An older superblock is not tried in its place: once a flush
@@ -744,16 +789,19 @@ new object in its place, as below. The space has as many blocks as the
 value has grown into, and may have more: a block the value grew into and
 no commit wrote reads as zero, and the space keeps its count, since `sv`
 has no op that shrinks a space. All-zero bytes after the schema are the
-type's empty value. A start that finds no entry makes the space, writes
-the header and the schema and puts the entry, and commits the space and
-the store in one transaction without `SYNC`, so that the two reach the
-drive in one flush: the drive holds no entry naming no object, and no
-object no entry names, but for a start that ends between the space's
-creation and its commit, or a flush that falls between the two, which
-leaves a space of one zero block that nothing names (docs/lang.md 3,
-"Where it is kept"). A start that finds an entry of the program's schema
-hash opens the space by its id and ends the cell with a line that names
-the root when the space is not on this machine, or its header's version,
+type's empty value. A start that finds no entry makes the space under
+the table, the default store, which owns it, writes the header and the
+schema and puts the entry, and commits the space and the store in one
+transaction without `SYNC`, so that the two reach the drive in one
+flush and the space is born with it: the drive holds no entry naming no
+object, and no object no entry names but a new one, which a start that
+ends before its commit leaves and which goes with its handle or at the
+store's next open ("Object 0", above; docs/lang.md 3, "Where it is
+kept"). A start that finds an entry of the program's schema hash opens
+the space by its id through the table and ends the cell with a line
+that names the root when the space is not on this machine, which a
+space made before objects had owners is too, since it has none to be
+opened through, or its header's version,
 offset, schema or table is not as above, or the value's lengths and tags
 reach past the space's blocks, or past the root's run, the space slots
 its blocks may be mapped at: a space larger than the run, which two cells

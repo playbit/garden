@@ -44,7 +44,7 @@ static void committer(uint32_t flags) {
     }
     cell_event_done();
     uint64_t  id[2];
-    int64_t   space = cell_space_create(1, 0, id);
+    int64_t   space = cell_space_create(cell_store_handle(), 1, 0, id);
     uint64_t* p = space > 0 ? cell_space_map(space, 0, 1) : NULL;
     if (p == NULL) {
         fail("a space of one block");
