@@ -67,7 +67,7 @@ static void walk_args(struct co* co, uint32_t a) {
 }
 
 /* go f args and spawn f args: f's instance is a root. A root spawn starts
- * is the first coroutine of another cell of this image, with stacks from
+ * is the first coroutine of another cell of this binary, with stacks from
  * that cell's free list, as a root go starts has here. spawn suspends: the
  * spawner waits for the cell's start (lang/crtsv.c g_spawn). */
 static void walk_go(struct co* co, uint32_t n) {

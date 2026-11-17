@@ -1,6 +1,6 @@
 /* tests/handoff: the hand-off (docs/m3.md 2; sv/cell.c, "The hand-off"):
  * a cell that sends and waits in one doorbell lends its thread to the
- * cell it woke. One image, its cells spawned from it; what a cell cannot
+ * cell it woke. One binary, its cells spawned from it; what a cell cannot
  * see, which thread runs it, sv's "hand-offs" line at the end says.
  *
  *   ./run.sh incognito=1 _build/tests/handoff.bin
@@ -689,6 +689,6 @@ void cell_main(const struct sys_boot_info* boot) {
         case 1:  echo(); break;
         case 2:  lender(boot); break;
         case 3:  borrowed(); break;
-        default: fail("an entry the image does not have");
+        default: fail("an entry the binary does not have");
     }
 }

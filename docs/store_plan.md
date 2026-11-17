@@ -545,7 +545,7 @@ to 30 are step 3's, in section 13, and Rasmus's, taken on 2026-11-16.
    object updates. A count an extent and a cleaner. No clones.)
 5. **No deduplication.** Clones share; an object that never changes
    can be stored once through a table above `sv` from its hash to its
-   id, the image cache's shape (docs/blobs.md). (An index from hash to
+   id, the binary cache's shape (docs/blobs.md). (An index from hash to
    place: about 10 GB a TiB by the page, 20 MB by the block, and the
    counts of decision 4.)
 6. **A place is 64 bits.** (32: a node above level 1 five pages for
@@ -848,7 +848,7 @@ A commit's deletes:
   its reserve is emptied by a commit that only deletes.
 
 Two cells write one object only when both hold its owner with WRITE,
-which cells of one image do through the image's heap. A second image
+which cells of one binary do through the binary's heap. A second binary
 is given a handle: a clone, which reads (docs/mailbox.md 5).
 
 ### On the drive
@@ -1012,13 +1012,13 @@ gains the record's fields and the list.
 - **Builds:** the create's owner and the open's; a new object born at
   its first commit; the step's driver. A root's object is made under
   the cell's table and opened through it. `tests/race`'s writer becomes
-  a cell it spawns, which holds the image's heap as the race does and
+  a cell it spawns, which holds the binary's heap as the race does and
   opens the space through it; `tests/revision` sends `tests/revreader`
   a clone.
 - **Observable:** `tests/owner`, new, in C: an object made under its
   store, opened through it and not through its heap; one made and
   dropped, gone from the next inspection; one committed, there at the
-  next boot; a second image that knows the id and holds no owner,
+  next boot; a second binary that knows the id and holds no owner,
   refused. Three development starts of `tests.chain` leave the store's
   count of objects where it was. Every recipe of AGENTS.md 4 that
   keeps data, on a fresh store image.
@@ -1058,7 +1058,7 @@ gains the record's fields and the list.
   through init, with the tool that first offers it.
 - **One capability with WRITE an object.** An open gives WRITE to
   whoever holds the owner with WRITE, each time it is asked, and `sv`
-  gives one heap to every cell of an image. A namespace's one writer
+  gives one heap to every cell of a binary. A namespace's one writer
   is the language's rule (docs/lang.md 3), not this step's.
 - **An object made smaller**, and the index's buckets merged.
 

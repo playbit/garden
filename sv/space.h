@@ -85,11 +85,11 @@ void space_release_cell(struct cell* c);
 /* The last capability to the space went, from a table or a message
  * (sv/cell.c, cap_release): its writes not yet committed go with it, its
  * units free and no longer charged to any share, so that the next to open
- * it, by id or by an image's name, reads what was committed, as the next
+ * it, by id or by a binary's name, reads what was committed, as the next
  * boot would (docs/m2.md 1: uncommitted writes are lost with the cell). */
 void space_discard(uint32_t space);
 
-/* The heap of the image at path: the space whose id sv derives from the
+/* The heap of the binary at path: the space whose id sv derives from the
  * path, created with one block the first time; with fork, a copy-on-write
  * fork of it under a new id instead (docs/m2.md 1). Its handle, READ and
  * WRITE, goes into the cell's boot info. Terminates sv when the store has
@@ -101,17 +101,17 @@ void space_heap(struct cell* c, const char* path, int fork);
  * READ and WRITE, goes into the cell's boot info; the runtime maps it when
  * the app first asks for it. */
 void space_default_store(struct cell* c, const char* path, int fork);
-/* The bytes of the machine's memory that the heap of the image at path
+/* The bytes of the machine's memory that the heap of the binary at path
  * takes before the cell's main: the pages of its block 0 that are not
  * zero, when no unit holds the block, since the runtime reads the heap's
  * header there at start. Its later blocks are loaded at their first
  * access, which evicts a clean block's unit when the machine is short. */
 uint64_t space_boot_fresh(const char* path);
-/* Whether the replicator maps the heap or the default store of the image
+/* Whether the replicator maps the heap or the default store of the binary
  * at path with WRITE (docs/kvr.md 2): a cell of it cannot start now. */
 int space_boot_busy(const char* path);
 /* How many objects space_heap and space_default_store would create for a
- * cell of the image at path without fork: one for each of the two spaces
+ * cell of the binary at path without fork: one for each of the two spaces
  * that has no object yet (docs/mailbox.md 6: a spawn is refused up front). */
 uint32_t space_boot_objects(const char* path);
 /* Whether the store has room for the spaces they would create, the two
@@ -120,7 +120,7 @@ uint32_t space_boot_objects(const char* path);
 int space_boot_room(const char* path);
 
 /* snapshot=<cell> (docs/m2.md 1, 5): the cell's RAM is a space of 32
- * blocks under an id derived from the image path and the cell's index.
+ * blocks under an id derived from the binary path and the cell's index.
  * space_snapshot_check, at boot: the space from the previous run, if any,
  * every block read and verified, reported; a space a cell grew past 32
  * blocks is reported and not read. space_snapshot, at the cell's exit:

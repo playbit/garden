@@ -5,13 +5,13 @@
 // has them and every operation as data, this file is the subcommands that
 // print, mcp.swift the server that answers in JSON.
 //
-//   garden boot [-n <name>] [offscreen=1|background=1] [incognito=1] [display=<W>x<H>] [name=value]... [<image.bin>...]
+//   garden boot [-n <name>] [offscreen=1|background=1] [incognito=1] [display=<W>x<H>] [name=value]... [<binary>...]
 //   garden ping [-n <name>] [-c <count>]
 //   garden input [-n <name>] "<event>"... | -f <file>
-//   garden load [-n <name>] [-w <seconds>] <image.bin> [client] [discard] [ram=<MiB>]
-//   garden push [-n <name>] <image.bin>
+//   garden load [-n <name>] [-w <seconds>] <binary> [client] [discard] [ram=<MiB>]
+//   garden push [-n <name>] <binary>
 //   garden start [-n <name>] [-w <seconds>] <hash> <label> [client] [discard] [ram=<MiB>]
-//   garden images|collect [-n <name>]
+//   garden binaries|collect [-n <name>]
 //   garden pin [-n <name>] <name> <hash>
 //   garden unpin [-n <name>] <name>
 //   garden stop [-n <name>] [-w <seconds>] <cell>
@@ -36,7 +36,7 @@
 // run.sh's _build/store.img) and its peer
 // socket at _build/<name>.peer.sock, which garden link joins to another
 // instance's (docs/kvts.md 5). The repository is the one this binary was
-// built into, as _build/garden. A boot with no image boots a root out of
+// built into, as _build/garden. A boot with no binary boots a root out of
 // the instance's boot space (docs/store.md, "The boot space"), which
 // stage, roots, try, activate and good work on. src is an operation on
 // the instance's source graph, which its source cell holds: the
@@ -45,7 +45,7 @@
 // directory (docs/source.md 6 and 7; source.swift).
 import Foundation
 
-let usage = "usage: garden boot|ping|input|load|push|start|images|pin|unpin|collect|stop|stage|roots|try|activate|good|src|cells|caps|spaces|tree|shot|pixels|instances|halt|console|test|link|mcp [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [args...]"
+let usage = "usage: garden boot|ping|input|load|push|start|binaries|pin|unpin|collect|stop|stage|roots|try|activate|good|src|cells|caps|spaces|tree|shot|pixels|instances|halt|console|test|link|mcp [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [args...]"
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(("garden: " + message + "\n").data(using: .utf8)!)
@@ -88,7 +88,7 @@ func showConsole(_ instance: Instance, _ n: Int) {
 // without the keyboard); display=<W>x<H> sizes it; incognito=1 runs on a
 // clone of the store image that the run throws away; every other name=value
 // word is sv's, but wgpu=null and pause=<seconds>, which are vzrun's, and
-// the rest are the images; with none, the instance boots a root of its
+// the rest are the binaries; with none, the instance boots a root of its
 // boot space, current's or system=<root>'s.
 func bootSpec(_ words: [String]) throws -> BootSpec {
     var spec = BootSpec()
@@ -107,7 +107,7 @@ func bootSpec(_ words: [String]) throws -> BootSpec {
             } else if a.contains("=") {
                 spec.options.append(a)
             } else {
-                spec.images.append(a)
+                spec.binaries.append(a)
             }
         }
     }
@@ -183,14 +183,14 @@ func followStart(_ c: Connection, cell: UInt32, client: Bool) throws {
     if watchSeconds > 0, let x = try watchExited(c, seconds: watchSeconds, cell: cell) { say("garden: " + x.line) }
 }
 
-// garden load <image> [client] [discard] [ram=<MiB>]: a push and a start under
+// garden load <binary> [client] [discard] [ram=<MiB>]: a push and a start under
 // /garden/<path>: the cell's index and, for a client, its first frame.
 func loadCommand(_ instance: Instance) throws {
-    guard let path = rest.first else { throw Failure("garden load <image.bin> [client] [discard] [ram=<MiB>]") }
+    guard let path = rest.first else { throw Failure("garden load <binary> [client] [discard] [ram=<MiB>]") }
     let w = try startWords(rest.dropFirst())
     let c = try connect(instance)
     defer { close(c.fd) }
-    let r = try load(c, image: path, client: w.client, discard: w.discard, ramMiB: w.ramMiB)
+    let r = try load(c, binary: path, client: w.client, discard: w.discard, ramMiB: w.ramMiB)
     say("garden: " + r.line)
     try followStart(c, cell: r.cell, client: w.client)
 }
@@ -234,7 +234,7 @@ func withConnection(_ instance: Instance, _ body: (Connection) throws -> Void) t
 // ---- The boot space (docs/store.md, "The boot space") ------------------------
 
 // garden stage sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>]
-// [source=<x>] [gpu=<x>]: each <x> a hash in the cache or an image file, pushed
+// [source=<x>] [gpu=<x>]: each <x> a hash in the cache or a binary file, pushed
 // first; the root's hash. The line names the roles in apps/init.c's order,
 // root_keys.
 func stageCommand(_ instance: Instance) throws {
@@ -246,12 +246,12 @@ func stageCommand(_ instance: Instance) throws {
         else { throw Failure("\(a): garden stage sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>] [source=<x>] [gpu=<x>], each once") }
         parts[String(a[..<eq])] = String(a[a.index(after: eq)...])
     }
-    guard let sv = parts["sv"], let initImage = parts["init"], parts["gateway"] != nil else {
+    guard let sv = parts["sv"], let initBinary = parts["init"], parts["gateway"] != nil else {
         throw Failure("garden stage needs sv=, init= and gateway=")
     }
-    let roles = roleKeys.compactMap { k in parts[k].map { (key: k, image: $0) } }
+    let roles = roleKeys.compactMap { k in parts[k].map { (key: k, binary: $0) } }
     try withConnection(instance) { c in
-        let r = try stage(c, sv: sv, initImage: initImage, roles: roles)
+        let r = try stage(c, sv: sv, initBinary: initBinary, roles: roles)
         for line in r.trial.lines { say(line) }
         say("garden: staged the root \(r.trial.root) in \(r.us) us")
     }
@@ -268,7 +268,7 @@ func tryCommand(_ instance: Instance) throws {
     guard let r = root else { throw Failure("garden try <root>") }
     let trial = try Instance(instance.name + "-try")
     var spec = try bootSpec(words)
-    if !spec.images.isEmpty { throw Failure("garden try boots no image") }
+    if !spec.binaries.isEmpty { throw Failure("garden try boots no binary") }
     spec.options.append("system=" + (try hashHex(parseHash(r)[0..<32])))
     spec.incognito = true
     spec.store = instance.storePath
@@ -401,14 +401,14 @@ do {
     case "input": try inputCommand(instance)
     case "load": try loadCommand(instance)
     case "push":
-        guard rest.count == 1 else { throw Failure("garden push <image.bin>") }
-        try withConnection(instance) { c in say("garden: " + (try push(c, image: rest[0])).line) }
+        guard rest.count == 1 else { throw Failure("garden push <binary>") }
+        try withConnection(instance) { c in say("garden: " + (try push(c, binary: rest[0])).line) }
     case "start": try startCommand(instance)
-    case "images":
+    case "binaries":
         try withConnection(instance) { c in
-            let l = try images(c)
+            let l = try binaries(c)
             for line in l.lines { say(line) }
-            say("garden: \(l.images.count) images, \(l.pins.count) pins")
+            say("garden: \(l.binaries.count) binaries, \(l.pins.count) pins")
         }
     case "pin":
         guard rest.count == 2 else { throw Failure("garden pin <name> <hash>") }
@@ -421,7 +421,7 @@ do {
     case "collect":
         try withConnection(instance) { c in
             let r = try collect(c)
-            say("garden: \(r.deleted) images deleted in \(r.us) us")
+            say("garden: \(r.deleted) binaries deleted in \(r.us) us")
         }
     case "stop": try stopCommand(instance)
     case "stage": try stageCommand(instance)
@@ -430,7 +430,7 @@ do {
         try withConnection(instance) { c in
             let list = try roots(c)
             for r in list { for line in r.lines { say(line) } }
-            if !list.contains(where: { $0.booted }) { say("garden: \(name) was booted from a line of images, a test run") }
+            if !list.contains(where: { $0.booted }) { say("garden: \(name) was booted from a line of binaries, a test run") }
         }
     case "try": try tryCommand(instance)
     case "activate": try activateCommand(instance)

@@ -340,7 +340,7 @@ int64_t cell_space_fault(uint64_t far) {
     }
     if (b >= g->blocks) {
         /* Past the count this cell last saw, which another cell that maps
-         * the space, one of the same image whose table names the same
+         * the space, one of the same binary whose table names the same
          * object, may have grown since: sv's map says whether the block is
          * in the space now, and the space is grown only when it is not,
          * to the touched block: a cell that reads what another grew grows

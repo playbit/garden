@@ -1116,9 +1116,9 @@ static void rt_spawn(struct emitter* em) {
         "    }\n"
         "    g_out_refused(x);\n"
         "    G_FAIL(\"spawn: refused by sv (no free cell slot, no room in the machine's \"\n"
-        "           \"memory or in the program's share of RAM for the image's .bss, \"\n"
+        "           \"memory or in the program's share of RAM for the binary's .bss, \"\n"
         "           \"SYS_OBJECTS_SHARE objects a program, or the replicator holds the \"\n"
-        "           \"image's store)\\n\");\n"
+        "           \"binary's store)\\n\");\n"
         "}\n"
         "\n"
         "/* After a spawn's park: the cell started, or was stopped before it did,\n"
@@ -1162,7 +1162,7 @@ void emit_runtime_cells(struct emitter* em) {
  * tag (lang/cco.c xspawn). The first message is the arguments' record:
  * verified field by field as a message of each parameter's type, its
  * capabilities counted, then the fields into the root's frame and the
- * capabilities made their handles. Decision: the parent is this image, so a
+ * capabilities made their handles. Decision: the parent is this binary, so a
  * first message that is not the entry's arguments is a bug and ends the
  * cell with a message. The root runs as the cell's first coroutine on
  * stacks from the free list, as a root go starts does, once STARTED has
@@ -1291,7 +1291,7 @@ void emit_runtime_enter(struct emitter* em) {
     }
     ebuf_put(
         b,
-        "    default: G_FAIL(\"spawn: an entry the image does not have\\n\");\n"
+        "    default: G_FAIL(\"spawn: an entry the binary does not have\\n\");\n"
         "    }\n"
         "    cell_event_done();\n"
         "    cell_started(); /* the start is done: the root runs next */\n"

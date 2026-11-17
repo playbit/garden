@@ -242,7 +242,7 @@ end, since one session at a time is the rule.
   peer Channel, or, beside a second `tests/kvsync` in one Garden, the boot
   Channel between the two cells, which carries the same bytes. Each side
   says HELLO with the replica id its store's id and the store's identity
-  give it (docs/kvt.md 5: one image in two Gardens is one tree key and
+  give it (docs/kvt.md 5: one binary in two Gardens is one tree key and
   two replica ids); the lower id
   makes its root a tree when it is none, writes a few entries of its own
   and serves the higher's pull, which adopts the tree, writes its own
@@ -319,7 +319,7 @@ The steps it was built in, which docs/measurements/ names by number.
    lookups, not a merge-join: a pull never removes what only the puller
    has.
 2. `tests/kvsync` over the boot Channel between two cells; acceptance 2.
-   The two cells are one image with `fork=1`, so the second runs on forks
+   The two cells are one binary with `fork=1`, so the second runs on forks
    of the heap and the store and the two stores are two, under the same
    key once the higher side has adopted it. The root hash is over 6
    entries on the first boot and more on each after, since the heap's
@@ -397,7 +397,7 @@ What else was considered is in parentheses.
     client of the compositor or the gateway could then hold a peer too;
     none does, and `sv` refuses the combination.)
 11. **The store has an identity, and the replica id mixes it in.** Two
-    Gardens running one image derive one tree key from one store id,
+    Gardens running one binary derive one tree key from one store id,
     which is right, and would derive one replica id, which is not; the
     identity, 16 random bytes in the superblock, tells them apart and is
     born with the store, as a replica is. (A replica id the program

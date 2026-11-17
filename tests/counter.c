@@ -2,7 +2,7 @@
  * 2 and 7). The heap holds one record, the count of the boots that ran on
  * it: 1 on the first boot, 2 on the next, each committed with SYNC so that
  * it is on disk before the line is printed. Two counters in one boot share
- * the image's heap, run at once and print consecutive values, in either
+ * the binary's heap, run at once and print consecutive values, in either
  * order; with fork=1 the second runs on a copy and both print the same. */
 #include "cell/cell.h"
 

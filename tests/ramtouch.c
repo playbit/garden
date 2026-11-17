@@ -52,10 +52,10 @@ static uint64_t pool_next_in_block(void) {
     return (block - cell_pool_free() % block) % block;
 }
 
-/* The first block of RAM the start did not commit: the image's word
- * (cell/sys.h, SYS_IMAGE_RAM), the unit a first touch may commit next. */
+/* The first block of RAM the start did not commit: the binary's word
+ * (cell/sys.h, SYS_BINARY_RAM), the unit a first touch may commit next. */
 static uint64_t next_block(void) {
-    return *(const volatile uint64_t*)(uintptr_t)(SYS_CELL_RAM_IPA + SYS_IMAGE_RAM);
+    return *(const volatile uint64_t*)(uintptr_t)(SYS_CELL_RAM_IPA + SYS_BINARY_RAM);
 }
 
 static uint64_t block_ipa(uint64_t block) {

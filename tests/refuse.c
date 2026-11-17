@@ -5,7 +5,7 @@
  * every host call a start makes but one. A SPAWN that returns SYS_E_FULL
  * is said and made again with the same handle, which the refusal left in
  * this cell's table, and must then succeed. Alone the host refuses nothing
- * and every spawn succeeds at once; with refuse=<n> before the image sv
+ * and every spawn succeeds at once; with refuse=<n> before the binary sv
  * refuses the n-th of those host calls in place of making it (sv/vm.h), so
  * that a run for each n from 1 to 23 has every call refused once, and what
  * sv had made before it given back: the first spawn's are 1 to 12, the
@@ -190,6 +190,6 @@ void cell_main(const struct sys_boot_info* boot) {
         case 0:  parent(); break;
         case 1:  child(); break;
         case 2:  filler(); break;
-        default: fail("an entry the image does not have");
+        default: fail("an entry the binary does not have");
     }
 }

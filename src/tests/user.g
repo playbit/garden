@@ -5,7 +5,7 @@
 -- fields zero, and turns the age into the year in plain code; it makes no
 -- user of its own, and on an empty table commits only the count of its
 -- starts, which makes the table a tree that a replicator syncs. Run under
--- the earlier form's image path, `cp _build/tests/user.g.bin
+-- the earlier form's binary path, `cp _build/tests/user.g.bin
 -- _build/user.bin`, after it: the earlier form, run again, keeps born and
 -- email as this one left them, which this one then reads back.
 -- run: user: read Ann, age 30, born 0, email

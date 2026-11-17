@@ -1,5 +1,5 @@
 /* sv/boot.h: the boot space and the restart (docs/store.md, "The boot
- * space"; docs/source.md 9). A line with images is a test run and never
+ * space"; docs/source.md 9). A line with binaries is a test run and never
  * boots the boot space; a line with none boots a root out of it: the slot
  * chosen, checked, its attempts counted, its sv executed when it is not
  * this one, its init and its line handed to sv/main.c. Everything here
@@ -24,10 +24,10 @@ uint32_t boot_space_index(void);
  * opens it with READ alone, and no other cell has it. */
 int boot_space_is(const uint64_t id[2]);
 /* Then: a word that means nothing on the line sv got ends sv with a
- * message, never a silent no-op: with no image first=, a role word, fork=,
- * snapshot=, refuse= and discard=; with images system= and slot=. */
-void boot_words_check(int images);
-/* A boot with no image, first of all: this sv's hash, of the file it was
+ * message, never a silent no-op: with no binary first=, a role word, fork=,
+ * snapshot=, refuse= and discard=; with binaries system= and slot=. */
+void boot_words_check(int binaries);
+/* A boot with no binary, first of all: this sv's hash, of the file it was
  * executed from, printed as the life's first line (hwcap: AT_HWCAP, for
  * the SHA-256 instructions). */
 void boot_self(uint64_t hwcap);
@@ -41,7 +41,7 @@ void boot_self(uint64_t hwcap);
 void boot_root_choose(void);
 /* The slot booted, SYS_BOOT_SLOT_*, or -1 for a test run. */
 int64_t boot_root_slot(void);
-/* The chosen slot's init image in a new Memory object, READ for whoever
+/* The chosen slot's init binary in a new Memory object, READ for whoever
  * gets it: the object, its bytes at *size. */
 uint32_t boot_root_init(uint64_t* size);
 /* "the root <hash> in slot <name>", for sv's lines, after the choice. */
@@ -57,7 +57,7 @@ int boot_root_restarts(void);
  * it. */
 int boot_root_gpu(void);
 /* The run is over and the store flushed: sv executes its own file with no
- * image and the environment less the words of a test run, on the default
+ * binary and the environment less the words of a test run, on the default
  * scheduling policy, and the next life boots the boot space. Powers off
  * with a message when the execve fails. */
 _Noreturn void boot_restart(void);

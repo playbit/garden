@@ -1,6 +1,6 @@
 -- tests.userold: the earlier form of tests.user's root, a User of a name
 -- and an age (docs/lang.md 3, "A type that changed"; docs/lang_plan.md
--- A8c). Each form is run under one image path, so that they share the
+-- A8c). Each form is run under one binary path, so that they share the
 -- table: `cp _build/tests/userold.g.bin _build/user.bin`, then `./run.sh
 -- _build/user.bin`. On an empty table it makes Ann, 30; on what it or the
 -- later form committed it adds a year to the age and commits, and keeps

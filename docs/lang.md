@@ -176,7 +176,7 @@ or a full name, with no parameters (`E009`) and no type variables or
 block parameters (`E011`); anything else after `prog` is `E008`. Its
 type is `prog T`, `T` the type of the `endpoint T` calls in what `f`
 reaches by reference, not through another `prog`, read before any body
-is checked: `arr byte` when there is none, which is what a C image is to
+is checked: `arr byte` when there is none, which is what a C binary is to
 the checker; two types are `E008` and one that names a type variable
 `E011`. Two `prog`s fit when their `T` is one type, so a `prog scene.Msg`
 is no `prog arr byte`. A hash that arrived as data becomes one by
@@ -236,7 +236,7 @@ is no other number: `Count + int` is `E008`. A named type has no fields,
 and a generic function given a `Msg` and an `arr byte` makes two
 instances. To the code it is its structure: the emitted C and the code
 hash are the structure's ("The two hashes"), so a program written with
-`endpoint Msg` builds its twin's image, written with `endpoint arr
+`endpoint Msg` builds its twin's binary, written with `endpoint arr
 byte`, byte for byte.
 
 ```
@@ -402,10 +402,10 @@ namespace it is in; where it is stored says so.
   program, since what a name means depends on every definition between
   it and the root, and a definition that cannot be read may be the one
   meant. The order
-  reached decides the order of the image's globals, stacks and
+  reached decides the order of the binary's globals, stacks and
   functions, and the emitted C and a failed check's line name a
   definition by its bare name, so a definition moved to another
-  namespace and referred to by its new name builds the same image, byte
+  namespace and referred to by its new name builds the same binary, byte
   for byte. The compiler's own diagnostics and reports name a definition
   outside the root by its full name: `E008 tests.clicker.main:3`. A
   syntax error where a definition has no name yet has only its
@@ -616,10 +616,10 @@ hashed.
 - **A persistent root's schema hash** is SHA-256 of its schema, the
   shape of its type with the names of its fields and variants and no
   type's own name (`lang/shape.c`; docs/store.md, "A persistent root's
-  schema"), kept in every entry of the root and in the image (section 3,
+  schema"), kept in every entry of the root and in the binary (section 3,
   "A type that changed"). A persistent root's own code hash is its full
   name, its type and its schema hash: the code hash has no field's name,
-  and the image holds them, which a start compares with an entry's, so
+  and the binary holds them, which a start compares with an entry's, so
   that `rec x int, y int` and `rec y int, x int` are one type to the
   code and two schemas to a root.
 - **So** renaming a type, a field, a variant, a constant, a parameter
@@ -655,20 +655,20 @@ hashed.
   program named by its root: `lang build src tests.hello.main`. `lang
   build file.g` is not one: every definition of the text is a root
   there, so each is checked and a global `main` never names is in the
-  image with its initializer, and `lang hash file.g main` is the hash
+  binary with its initializer, and `lang hash file.g main` is the hash
   of what `main` reaches and not of that build. Two
-  programs with one hash behave the same, and their images are the
+  programs with one hash behave the same, and their binaries are the
   same bytes unless the program holds two definitions of one code hash,
   two types of one structure given to one generic function or two
   functions of one name and one body in two namespaces: the compiler
   still emits a copy for each, where a program that uses one of them
   twice has one copy; and for a program with persistent roots, whose
-  image holds each root's place in the tree, its file's path from the
+  binary holds each root's place in the tree, its file's path from the
   tree's root and its line, and its type's name, which a development
   start's warning names and no hash covers (section 3, "A type that
   changed"): a comment that moves a root's line, or a type renamed,
-  changes the image and not the hash. Different hashes promise nothing: a function
-  renamed where no check can fail builds the same image under another
+  changes the binary and not the hash. Different hashes promise nothing: a function
+  renamed where no check can fail builds the same binary under another
   hash. The hash does not cover the toolchain (docs/source.md 10).
 
 ### The source graph
@@ -785,7 +785,7 @@ if c then e1 else e2;   branches are expressions and a block is one; else is opt
 if let x = e then e1 else e2;   e is opt T; x is T in e1
 try e;                  e is opt T or bool: its value, or panic on None or false
 go f a b;  await t;     start a coroutine, a task T; wait for it: opt T, or bool for a task of no value (section 4)
-spawn f a b;            start a cell of this image at f, the arguments its first message: a cell (section 4)
+spawn f a b;            start a cell of this binary at f, the arguments its first message: a cell (section 4)
 send tx v;  recv rx;    bool, and opt T; clone tx;  drop tx;  for v in rx { };  select { ... }; (section 4)
 for x in xs { };  for i in 0..n { };  loop { break; };  while c { };
 match e { Pat a b => e; ... };
@@ -1149,7 +1149,7 @@ the budget:
 flowchart TB
   subgraph low["TTBR0, volatile: rebuilt on every boot and every hot reload"]
     DEV["0x0900_0000 doorbell, Device memory"]
-    RAM["0x4000_0000 cell RAM, 511 GiB of address range, identity-mapped#59; image, native stack, ring, boot info, free page pool"]
+    RAM["0x4000_0000 cell RAM, 511 GiB of address range, identity-mapped#59; binary, native stack, ring, boot info, free page pool"]
     WIN["0x80_0000_0000 window, 512 GiB#59; Memory objects mapped by capability"]
     S0["stack 0 at 1 TiB#59; 2 GiB of VA, one page mapped per first touch#59; the 2 GiB above it are never mapped and are the guard"]
     S1["stack 1 at 1 TiB + 4 GiB ..."]
@@ -1205,7 +1205,7 @@ flowchart TB
   stack, 1 MiB below `SYS_STACK_TOP`, which makes the native stack's
   size a fixed constant; the ring and boot info sit
   above that, and the pool steps over the block. `sv` commits the pool's
-  units past the image's word at the cell's first touch of each, in
+  units past the binary's word at the cell's first touch of each, in
   order (docs/stacks.md 6), so what a program's stacks may hold is the
   machine's memory and its slot's share to say, and no constant's. The pages never handed out go upward from `.bss`, and the
   pages `trim` gives back are a stack kept in those pages, taken from
@@ -1279,8 +1279,8 @@ flowchart TB
     `root_key`); two roots of one key are `E033 lib.k:0 Persist a.lib.k
     and lib.k are both kept as lib.k`, and so is a key longer than a
     tree's, 510 bytes. Until the spawn side of A8 names cells, the table
-    is the cell's default store, which `sv` names by the image path the
-    cell was started under (docs/kv.md 5), so two cells of one image
+    is the cell's default store, which `sv` names by the binary path the
+    cell was started under (docs/kv.md 5), so two cells of one binary
     share it, as they share the heap, under its single-writer
     convention (docs/m2.md 1): two of them that both commit break the
     store, which has one writer, and a table per cell ends that. A root
@@ -1546,7 +1546,7 @@ flowchart TB
       zero value, as at a first start, and the log says so, `<time>:
       <source>: warning: dropping incompatible data of type User for
       persist user (dev mode): <why>`. It is an option of the start and
-      not of the source or the image, so that no program is shipped
+      not of the source or the binary, so that no program is shipped
       with it. Built (A8c): the
       word `discard=<cell>` on `sv`'s line for a cell of a test run, the
       word `discard` after `garden load`'s or `garden start`'s others
@@ -1704,7 +1704,7 @@ flowchart TB
       own, and the replicator merges the two by record
       (docs/concurrency.md 5.1), as it does a cell's own table.
     - **Read or written.** The compiler knows which namespaces a
-      program commits a root in, so the image's list says of each
+      program commits a root in, so the binary's list says of each
       whether the program reads it or writes it, and a start that
       binds a clone where the program writes is refused as an unbound
       one is, `chess writes shared`.
@@ -1803,11 +1803,11 @@ flowchart TB
   word, since no op says them: a wrong one reads as a closed channel
   where it is used and never ends the cell there.
 - **Hot reload is free.** State is the persistent stacks, code is the
-  image, and no code pointer can exist in state. A root's schema is
-  kept with its data, and a hash of it in the image; there is no version
+  binary, and no code pointer can exist in state. A root's schema is
+  kept with its data, and a hash of it in the binary; there is no version
   number. Built (A8c, entries): the schema itself in every entry and in
-  the image, its hash beside it, and a new image that reads what an
-  earlier one wrote, and an earlier image what a new one wrote, by the
+  the binary, its hash beside it, and a new binary that reads what an
+  earlier one wrote, and an earlier binary what a new one wrote, by the
   rules of "A type that changed" above; an object of an earlier form is
   rewritten once at a start. There is no `migrate`: a type
   that only gained fields needs no code, a change of what the data
@@ -2027,7 +2027,7 @@ fn open id int -> rchan arr byte;        -- declared here, defined elsewhere (te
 fn actors = {
   let jobs, work = channel int;          -- unbuffered, a wchan int and an rchan int: a send completes when a recv takes it
   let done, results = channel int 16;    -- buffered: a send completes while there is room
-  let w = spawn worker (clone work) (clone done);  -- a new cell from this image; a second holder is a clone
+  let w = spawn worker (clone work) (clone done);  -- a new cell from this binary; a second holder is a clone
   let w2 = spawn worker work done;       -- the last holders move into the second worker
   try send jobs 3;                       -- try: panic if no receiver is left
   let r = try recv results;              -- try: panic if no value is there and no sender is left
@@ -2270,7 +2270,7 @@ fn worker work rchan int, done wchan int = {
   in-cell path is the measured fast one, 17 ns a round trip against
   some 105,000 across two cells (docs/measurements/lang-a7-actors.md),
   and one branch on the record is all that crossing added to it.
-- **Actors.** `spawn f args` starts a new cell from the same image with
+- **Actors.** `spawn f args` starts a new cell from the same binary with
   `f` as its `main` and the arguments as its first message, and returns
   a `cell` handle once the new cell's start is done. `f` has no result, which nobody could await, and no
   block parameter; each parameter is a fixed-size message type that
@@ -2299,10 +2299,10 @@ fn worker work rchan int, done wchan int = {
   has two words for starting something: `go` for a coroutine in this
   cell's memory and `spawn` for a cell with its own. What it costs is
   that every spawn's result can be a refusal: a name a live cell holds,
-  a namespace left unbound, and for a `prog` an image that is not on
+  a namespace left unbound, and for a `prog` a binary that is not on
   this machine. `spawn` is `SPAWN` (docs/mailbox.md 6):
   the entry index is the root's tag in the frames enum, which parent and
-  child, one image, agree on; the child verifies the first message as
+  child, one binary, agree on; the child verifies the first message as
   its entry's arguments and runs the root as its first coroutine, whose
   return ends the cell with 0. The `cell` handle is the Cell capability:
   it moves in a message like any handle, and its drop, at its binding's
@@ -2478,7 +2478,7 @@ spawn whose function reaches a root, and in a program that spawns a
 global whose initializer does: A8g), `E031 Raw` (`raw fn`, `asm`, `at`, `align`, `section`: A9),
 `E036 Prog` (`prog f` in a program, until spawn of a `prog`, A8g, and
 `start`, docs/source_plan.md G4: `prog worker: a program's hash in
-another's image waits for ...`; and a constant of a record in one, until
+another's binary waits for ...`; and a constant of a record in one, until
 a program reads one: `CARD: a constant of a record, which no program
 reads yet`), and `E032 Undefined` (a function declared without a body
 is called); the checker's `E034 Select` (a `select` with no cases) and `E035 Timer` (`sleep`, until `sv` has a

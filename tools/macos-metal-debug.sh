@@ -37,17 +37,17 @@ cat <<END > _build/vzrun.app/Contents/Info.plist
 </plist>
 END
 
-images=""
+binaries=""
 for arg; do
     [ -f "$arg" ] || _err "$arg: no such file"
-    images="$images /garden/$arg"
+    binaries="$binaries /garden/$arg"
 done
-[ -n "$images" ] || _err "no image to run"
+[ -n "$binaries" ] || _err "no binary to run"
 
 mem=2048
 ncpu=4
 display=${display:-800x600}
-cmdline="console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci srcutree.convert_to_big=1 compositor=0 --$images"
+cmdline="console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci srcutree.convert_to_big=1 compositor=0 --$binaries"
 
 set -x
 exec _build/vzrun.app/Contents/MacOS/vzrun \

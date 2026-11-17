@@ -13,7 +13,7 @@ land and goes with the last step, G4.
 | step | what | needs | state |
 |---|---|---|---|
 | S1 | init holds the roles | | done |
-| S2 | the image cache and start by hash | S1 | done |
+| S2 | the binary cache and start by hash | S1 | done |
 | S3 | the boot space, restart and the way back | S2 | done |
 | L1 | namespaces and files | | done |
 | L2 | the two hashes | L1 | done |
@@ -27,7 +27,7 @@ land and goes with the last step, G4.
 
 ```mermaid
 flowchart LR
-  S1["S1 init"] --> S2["S2 image cache"] --> S3["S3 boot space, restart"]
+  S1["S1 init"] --> S2["S2 binary cache"] --> S3["S3 boot space, restart"]
   L1["L1 namespaces"] --> L2["L2 hashes"] --> L3["L3 graph on the Mac"] --> L4["L4 merge"]
   L3 --> L5["L5 prog, apps"]
   L3 --> G1["G1 source cell"]
@@ -47,7 +47,7 @@ Two tracks run side by side. **S** is the system: `sv/`, `cell/sys.h`,
 `lang/`, `src/`, the `Makefile`'s language part, and in L1 the one tool of
 `tools/garden/mcp.swift` that names an app's source. They meet in
 **G**. G3 is the edit loop of docs/source.md's goal, with a root that
-is still an image and a line; G4 makes the root a function, which is
+is still a binary and a line; G4 makes the root a function, which is
 the goal's second statement, and is the last step.
 
 ## Three things to try before the step that needs them
@@ -78,10 +78,10 @@ Tier A, high blast radius: `cell/sys.h`, and one cell given every
 capability. A note first.
 
 - **Builds:** `first=<cell>` in `sv`. `sv` sends init every root
-  capability as boot messages, loads the other images into Memory
+  capability as boot messages, loads the other binaries into Memory
   objects and sends those with the words of its line that name a role
   (`compositor=`, `gateway=`, `replicator=`, `peer=`).
-  `SYS_OP_CELL_START` takes a struct: the image, its size, the label,
+  `SYS_OP_CELL_START` takes a struct: the binary, its size, the label,
   the boot endpoint, the sync endpoint, the slot, and flags for a
   client and the replicator. Frames, input records and the holder's
   priority follow the capability (`sv/input.c`, `sv/cell.c`,
@@ -107,39 +107,39 @@ capability. A note first.
   `sv_compositor_endpoint` and the wiring behind them in `sv/main.c`.
   `sv_display_holder` stays, set by the Display's moves and by no
   option.
-- **The note settles:** the struct; the boot message kinds for an image
+- **The note settles:** the struct; the boot message kinds for a binary
   and for the words; the slot init runs in; who may stop init (nobody);
   every line of `sv`'s that changes.
 
-### S2 The image cache and start by hash
+### S2 The binary cache and start by hash
 
 - **Builds:** the cache in init's default store (docs/source.md 9):
   the entry, the pins, mark and sweep with `kv_compact`. Records on the
-  agent port for `push`, `start` by hash, `pin`, `unpin`, `images` and
+  agent port for `push`, `start` by hash, `pin`, `unpin`, `binaries` and
   `collect`, which the gateway forwards to init as it forwards a load,
-  a stop and a halt since S1. `garden push`, `start`, `images`,
+  a stop and a halt since S1. `garden push`, `start`, `binaries`,
   `collect` and their tools; `garden load` becomes push and start under
-  a label. An image past the entry's size is refused with its size.
-  The entry holds the image alone: the toolchain id and the list of
+  a label. A binary past the entry's size is refused with its size.
+  The entry holds the binary alone: the toolchain id and the list of
   programs it starts come with G2, the `sv` it requires with S3.
-- **Observable:** ten rounds of load, stop and load; 100 distinct images
+- **Observable:** ten rounds of load, stop and load; 100 distinct binaries
   pushed, then a collection that leaves the pinned and the running;
-  `tests/counter` loaded under one label counts on across two images;
+  `tests/counter` loaded under one label counts on across two binaries;
   `garden stop` and `garden halt` as today.
 - **Measured:** a start on a hit against a load today; a collection;
   the cache's open at its cap.
-- **Deletes:** the start of an image by its bytes in init's requests,
+- **Deletes:** the start of a binary by its bytes in init's requests,
   once a load is a push and a start by hash.
 - **The note settles:** the cap in blocks; the key and entry bytes, into
   docs/store.md, since a person's Garden keeps this store; the records.
 
 ### S3 The boot space, restart and the way back
 
-Tier A, high blast radius: `sv` executes an image out of the store, and
+Tier A, high blast radius: `sv` executes a binary out of the store, and
 parses a space a cell wrote. A note first, after the trial above.
 
 - **Builds:** the boot space and its three slots; `sv` booting it when
-  its line names no image; `system=<hash>`; the attempts and the fall
+  its line names no binary; `system=<hash>`; the attempts and the fall
   back to good; the restart of `SYS_OP_HALT`, which is `sv` executing
   the slot's `sv` or itself, and the same restart when init ends; the
   line of words in a slot, with programs named by hash, which
@@ -148,7 +148,7 @@ parses a space a cell wrote. A note first, after the trial above.
   after the restart's pong;
   `garden stage`, `activate` and `try`, and `garden boot system=<hash>`.
 - **Observable:** a second root (the same init, a line naming another
-  compositor image) staged, tried in an incognito instance, activated:
+  compositor binary) staged, tried in an incognito instance, activated:
   the instance restarts under it and `tests/counter` counts on. Acceptance
   6: an init that faults at start, tried twice, then the good root, with
   a line saying so and nobody's hand. Acceptance 9: a slot naming
@@ -170,12 +170,12 @@ parses a space a cell wrote. A note first, after the trial above.
   refusal (a namespace and a definition of one name); the short and
   the full renderers. `apps/*.g` move to `src/apps/<name>.g`, the
   prelude to `src/prelude.g`. The whole build and the one-app build make the
-  image names they have today from there. `garden_build` and the server's
+  binary names they have today from there. `garden_build` and the server's
   instructions name programs.
 - **Observable:** every `.g` app of AGENTS.md 4 prints what it prints
   today; `tests/clicker`'s frames hash the same; `lang fmt` of the tree
   changes nothing; a definition moved to another namespace and referred
-  to qualified builds the same image.
+  to qualified builds the same binary.
 - **Measured:** the one-app build of a `.g` app against the 208 to
   255 ms of docs/measurements/m6-step-5-one-app-build.md.
 - **Deletes:** `apps/*.g`; `lang/lib/prelude.g`;
@@ -192,7 +192,7 @@ parses a space a cell wrote. A note first, after the trial above.
   `lang/test.sh`: a type renamed across a tree, locals renamed, two
   types of one structure, a function changed under two programs of
   which one reaches it. Programs with equal hashes give byte-equal
-  images.
+  binaries.
 - **Measured:** the hashes of every program in `src/`, in milliseconds.
 - **Built** as docs/lang.md 2, "The two hashes", states it, the bytes
   in `lang/hash.c`; the numbers are in docs/measurements/l2-hashes.md.
@@ -201,7 +201,7 @@ parses a space a cell wrote. A note first, after the trial above.
   1, since the text hash is over that byte and the full form; reading a
   full form back is one token in the lexer and one case where a name
   begins. For G2: a program that holds two definitions of one code hash
-  has a copy of each in its image, so the image of a hash is one of
+  has a copy of each in its binary, so the binary of a hash is one of
   several that behave the same until the emitter emits by code hash
   (docs/source.md 12).
 
@@ -291,7 +291,7 @@ language's part, and the index's bytes are docs/store.md's, "The source
 graph"); G3 brings it to an instance. Named types, `type Msg = arr
 byte;`, whose values fit across the name at the top only and which the
 code sees as their structure; `scene.Msg` in `src/scene.g`, which
-`tests.clicker` names, its image the same bytes. `prog T` and `prog f`
+`tests.clicker` names, its binary the same bytes. `prog T` and `prog f`
 (`lang/call.c`): `T` read from the endpoint calls of what `f` reaches
 before any body is checked, `arr byte` for none, a function a `prog`
 names a program of the tree's check, and `prog f` in a program refused
@@ -379,9 +379,9 @@ note first, after the trial above.
   C compiler with what `make` wrote for it, `_build/app.env`, the record
   `tools/build-app.sh` builds one app with on the Mac; `sv` finding the port
   and init handing its Channel to the source cell alone; `build` in the
-  source cell; the toolchain id; the image and its list of started
+  source cell; the toolchain id; the binary and its list of started
   programs into the cache; init asking for a build on a miss.
-  `make` writes the `image` entries of `src/c/`.
+  `make` writes the `binary` entries of `src/c/`.
 - **Observable:** `garden src build tests.hello.main`, then a start by
   the hash it printed, prints `tests.hello`'s lines. A definition put
   and committed gives a new hash, a miss, a build and the changed
@@ -417,7 +417,7 @@ After actors across cells (lang_plan.md A7), which lets the language
 receive a capability.
 
 - **Builds:** `start` and `supervisor` (docs/source.md 8), over the
-  `prog` of L5, and `prog` of an entry of the kind `image`, which a
+  `prog` of L5, and `prog` of an entry of the kind `binary`, which a
   root names its C programs by; the desktop's root as a function in
   `src/`; the words root of the tests as its twin; a slot without a
   line.
@@ -431,7 +431,7 @@ receive a capability.
 ## Not in this plan
 
 What docs/source.md's scope leaves out. Of those, three are the next
-steps the design already leans toward: dropping a space, which lets an
-image outgrow its entry; a cell replaced in place with its capabilities
+steps the design already leans toward: dropping a space, which lets a
+binary outgrow its entry; a cell replaced in place with its capabilities
 kept, which lets a new root restart only what changed; and a code
 generator of our own, which ends the build port.

@@ -33,7 +33,7 @@ static void say(const char* s) {
 
 /* What the embedder says before the cell ends: the source cell's answer
  * not yet sent, which holds what lang said last (apps/source.c), the one
- * image this library is linked into. */
+ * binary this library is linked into. */
 void lang_cell_last_words(void);
 
 void abort(void) {

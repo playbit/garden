@@ -94,7 +94,7 @@ flowchart LR
   other side as CHANGED with the space id and the new root hash; a side
   pulls a tree in its turn when the root the other side named is not the
   root it has.
-- **Identity.** Stores pair by space id: the default store of one image
+- **Identity.** Stores pair by space id: the default store of one binary
   has the same id in every Garden (docs/kv.md 5), so the same program's
   store on two Gardens is one tree, under the same key by derivation and
   two replica ids by the stores' identities (docs/kvts.md decision 11).
@@ -138,7 +138,7 @@ flowchart LR
   heap or default store the replicator so maps, which `garden load`
   reports. The replicator's direct pulls are short, a few ms, and a cell
   that meets BUSY tries again; the rule is what makes "no live cell holds
-  it" a fact rather than a race. Two cells of one image sharing a store
+  it" a fact rather than a race. Two cells of one binary sharing a store
   under the single-writer convention (docs/m2.md 1) are untouched: the
   rule is about the replicator only.
 
@@ -150,7 +150,7 @@ flowchart LR
 `SYS_CELL_REPLICATOR`, and its boot endpoint carries PEER
   (`SYS_BOOT_PEER`, 9: its end of the Channel to the peer port, SEND and
   RECV), SYSTEM (7, READ), and OWNER (`SYS_BOOT_OWNER`, 10) per other
-  cell with the cell's index, its image path and its end of a Channel to
+  cell with the cell's index, its binary path and its end of a Channel to
   that cell (section 5), at boot and at every later `CELL_START`; EXITED
   (5) when such a cell ends. The replicator never exits on its own; the
   run ends by HALT or when `sv` has nothing else, as with the gateway.
@@ -464,7 +464,7 @@ What else was considered is in parentheses.
    than this needs. Abort on a late holder: a race the holder's first
    write could win.)
 7. **Stores pair by space id; a store one side alone has is skipped.**
-   The same image's default store is one tree by derivation. (Creating a
+   The same binary's default store is one tree by derivation. (Creating a
    space with a given id on the other side: the directory's question,
    and `sv` makes ids, docs/m2.md 1.)
 8. **The replicator reassembles frames and hands the engine whole

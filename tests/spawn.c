@@ -1,5 +1,5 @@
 /* tests/spawn: SPAWN and the Cell capability (docs/mailbox.md 6 and 11,
- * acceptance 4). Entry 0, the cell booted from the image, makes a Channel
+ * acceptance 4). Entry 0, the cell booted from the binary, makes a Channel
  * with a RECV-only endpoint for itself and a SEND-only one to hand out,
  * spawns two cells of entry 1 with a clone of the SEND end each, and
  * prints the line each sends back, with the time from the SPAWN to the
@@ -296,6 +296,6 @@ void cell_main(const struct sys_boot_info* boot) {
         case 1:  child(); break;
         case 2:  waiter(); break;
         case 3:  exiter(); break;
-        default: fail("an entry the image does not have");
+        default: fail("an entry the binary does not have");
     }
 }

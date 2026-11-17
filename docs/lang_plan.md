@@ -36,7 +36,7 @@ Settled here unless marked as open.
   program prints on the Garden image. `lang/test.sh` runs the check tests
   on the Mac, fast enough to run on every build, and the `Makefile` runs it
   after building the compiler, so a compiler that fails them builds no app; the run tests
-  are images, booted together in one `run.sh` since several images run as
+  are binaries, booted together in one `run.sh` since several binaries run as
   several cells.
 - **Channels inside a cell come before the mailbox ABI.** lang.md 4 says
   one channel kind everywhere, through `sv`, with an in-cell path as an
@@ -255,7 +255,7 @@ Tier A, C and assembly, high blast radius: the MMU setup and the exception
 vectors. Its design note settles the table layout, with the Arm ARM
 sections cited in the code.
 
-- **Builds:** the level-1 table moves from the image's constants to
+- **Builds:** the level-1 table moves from the binary's constants to
   `.bss.pgtable` beside the window's tables and `cell_init` fills it: the
   three entries of today plus, for each of the stacks the program declares
   through one symbol, a level-2 table page from the pool at entry
@@ -278,7 +278,7 @@ sections cited in the code.
   the vectors and the MMU setup changed.
 - **Done**, with [docs/stacks.md](stacks.md) as the note and these
   changes to the shape above. The level-1 table stays a constant in the
-  image: it is on the walk of every address from the moment the MMU is
+  binary: it is on the walk of every address from the moment the MMU is
   on, before `.bss` exists, so it cannot live there; instead its entries
   4 + 2k point at 64 level-2 tables in `.bss.pgtable`, 256 KiB, one per
   possible stack, and the handler refuses an undeclared stack by the
@@ -530,7 +530,7 @@ each. Nothing under `cell/` or `sv/` changed.
 - **Measured:** docs/measurements/lang-a6e-print.md: the exit counts,
   the clicker's transcript and hashes unchanged on two boots, hello's
   sync and batched numbers before and after with the C hello on the same
-  image, since the ring code is unchanged.
+  binary, since the ring code is unchanged.
 - **Decisions, in brief** (each marked in the code): the buffer is a
   page, `SYS_PAGE_SIZE`, since one `WRITE` carries up to a page from RAM
   and `cell_write` bounces more through a page anyway, and a fixed-size
@@ -575,8 +575,8 @@ Done, as the note says.
   the notes they owe. `MSG_SEND` moves up to `SYS_MSG_CAPS` 8 handles,
   validated whole before one leaves; `CAP_CLONE` copies a handle with a
   subset of its rights, never WRITE, so an object has one writer;
-  `SPAWN` starts a cell of the parent's image, kept per cell in a Memory
-  object since boot, named `<parent>#<entry>`, on the image's heap and
+  `SPAWN` starts a cell of the parent's binary, kept per cell in a Memory
+  object since boot, named `<parent>#<entry>`, on the binary's heap and
   store, with the payload and the handles as event 0 before it runs,
   and gives a Cell capability, WRITE, whose drop ends it, inert once the
   slot runs another cell (an incarnation per slot). The event's header
@@ -641,7 +641,7 @@ Done, as the note says.
   table entries it would create; a
   spawn is refused up front with
   `SYS_E_FULL` for everything it makes (the Cell object, the heap's and
-  the store's Space objects where the image's has none, the owner
+  the store's Space objects where the binary's has none, the owner
   Channel's objects, slot and queue room under a replicator), since the
   makers die where they cannot make and any cell may `SPAWN`; a slot the
   compositor, the gateway or the replicator left is never reused, since
@@ -692,10 +692,10 @@ checker and the emitter.
   of its `cell` handle, which `sv` reports as `stopped`, the results
   channel closing with its last sender. `tests.ping`, ping and pong
   across two cells, a READ clone of a 64 KiB Memory object as an
-  argument of `spawn`. `tests.ask` with `tests.answer`, two images on
+  argument of `spawn`. `tests.ask` with `tests.answer`, two binaries on
   the boot Channel, a `wchan int` in each request. `tests.readonly`,
   the twin of `tests/readonly.c` through `clone`. `lang/test/build_cells.g`
-  on the image: a channel that crosses with values buffered and a sender
+  on the binary: a channel that crosses with values buffered and a sender
   parked, a Memory capability and a `cell` handle in messages, a select
   over a channel of the cell and one across cells, two receivers of one
   channel, a canceled receiver and the value its credit took, a send to
@@ -738,7 +738,7 @@ checker and the emitter.
   unmapped under its view, a function's result excepted; the generated
   runtime is compiled without FP and SIMD registers.
 - **Findings:** an optional handle in a record cannot be used in place
-  (lang.md 8), so `tests.ping` is one image that spawns pong, where a
+  (lang.md 8), so `tests.ping` is one binary that spawns pong, where a
   twin on the boot Channel would need a message that sometimes carries
   the Memory capability.
 - **Left for the program that needs it:** a variable-size message across
@@ -881,7 +881,7 @@ start.
   program does not know kept in a Memory object while it runs and
   written back by `commit`; `deprecated` and `E037`. What the note
   settled is docs/lang.md 3, "Built (A8c, entries)". `tests.userold`,
-  `tests.user` and `tests.userbad`, run under one image path, show both
+  `tests.user` and `tests.userbad`, run under one binary path, show both
   directions and the refusal; through `garden link` with a replicator
   each of two instances reads the other's form. Measured:
   docs/measurements/lang-a8c-schema.md.
@@ -894,7 +894,7 @@ start.
   appended before its growing one, every length of the old value checked
   against its blocks, an `opt link` that lands on no value written as
   `None` and a bare one the end of the cell.
-  `tests.chainwide`, `tests.chain`'s later form, run under one image
+  `tests.chainwide`, `tests.chain`'s later form, run under one binary
   path, shows the rewrite, the links walked back after it, and the
   earlier form's refusal. Measured: docs/measurements/lang-a8c-objects.md.
 - **Built (the development start):** `SYS_CELL_DISCARD` in `CELL_START`
@@ -957,7 +957,7 @@ After A8g's first change, since the binding is made at a `spawn`. A
 namespace has one writer, and a reader sees it as it was committed at
 its start (lang.md 3).
 
-- **Builds:** `persist name T in namespace;`; the image's list of the
+- **Builds:** `persist name T in namespace;`; the binary's list of the
   namespaces it needs, each as read or as written, by whether the
   program commits a root in it; the binding at a `spawn`, a clone of
   the spawner's own table, which reads; the read of such a root at the
@@ -999,7 +999,7 @@ Two changes: the first before A8e, the second after it.
   cell lives refused, and one after it ended finding its count.
 - **Builds, second:** `spawn` of a `prog`, which step L5 of
   docs/source_plan.md built the Mac's side of, with the namespaces its
-  image lists bound as A8e binds a function's.
+  binary lists bound as A8e binds a function's.
 - **Observable:** a program that spawns another by its hash, and the
   refusal `E036` gone for it.
 

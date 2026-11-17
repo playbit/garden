@@ -1,11 +1,11 @@
 # The source graph, and a Garden that runs its own source
 
 Status: specification; steps S1 to S3, L1 to L5 and G1 of its plan are built: init
-(section 8, but for the root function in the language), the image cache
+(section 8, but for the root function in the language), the binary cache
 with start by hash, the boot space, restart and the way back
 (section 9, with a root that is an `sv`, an init and a line of hashes
 until the root is a function), namespaces and files (section 2, but
-for the `image` kind; docs/lang.md 2, "Namespaces and files", states
+for the `binary` kind; docs/lang.md 2, "Namespaces and files", states
 what is built), the two hashes (section 3, but for the programs a
 program starts; docs/lang.md 2, "The two hashes"), the full name with
 its `@` as the language's (section 2; L3a), the graph on the Mac
@@ -38,7 +38,7 @@ the change, in that Garden, with a way back when the change breaks it.
 Three statements carry the design:
 
 - **What a Garden runs is Garden code, named by a hash.** A compiled
-  image is a cache entry, made when a hash is first started and thrown
+  binary is a cache entry, made when a hash is first started and thrown
   away when nothing names it.
 - **An instance boots from one hash**, the hash of a function in the app
   language. That **root function** is the configuration: which cells
@@ -63,7 +63,7 @@ replaces itself with that one when it is not it.
 - **The mirror:** export to and import from a directory, tested to
   round-trip on every build (section 7).
 - **Init:** a cell that holds every root capability and runs the root
-  function; the image cache; boot, restart and the way back (sections 8
+  function; the binary cache; boot, restart and the way back (sections 8
   and 9).
 - **Building:** the compiler in a cell, with the host's C compiler as a
   service behind a port, as a stopgap (section 10).
@@ -74,7 +74,7 @@ replaces itself with that one when it is not it.
   inside Garden, which will speak section 6's operations; a launcher
   inside Garden, which will read section 11's index; the cell
   runtime and `sv` in the language (lang_plan.md A9, project.md decision
-  9); syncing images between Gardens; an image larger than a key-value
+  9); syncing binaries between Gardens; a binary larger than a key-value
   entry holds; debug information; reclaiming unreferenced source objects;
   more than one logical Garden and any authority over who may write
   source; restarting only the cells a new root changes; line-level merge
@@ -90,7 +90,7 @@ flowchart TB
   end
   subgraph garden["Garden"]
     SV["sv: reads the boot space,<br/>starts init, gives it every root capability"]
-    I["init: the root function<br/>the image cache, start by hash"]
+    I["init: the root function<br/>the binary cache, start by hash"]
     S["source cell: the graph,<br/>the compiler's front end, C emission"]
     C["compositor"]
     W["gateway"]
@@ -102,27 +102,27 @@ flowchart TB
     I --> W
     I --> R
     I --> A
-    S -- "an image for a hash" --> I
+    S -- "a binary for a hash" --> I
     W -- "the source operations" --> S
     R -- "the graph's store, like every tree store" --> S
   end
   G -- "agent port" --> W
-  S -- "build port: C out, an image back" --> VZ
+  S -- "build port: C out, a binary back" --> VZ
 ```
 
 - **`sv`** keeps mechanism and loses policy. It reads one small space,
-  starts one cell from the image in it, and gives that cell every root
+  starts one cell from the binary in it, and gives that cell every root
   capability. It decides nothing about roles.
 - **Init** is the first cell `sv` starts. Its program is the root
   function. It owns the
-  image cache, starts every other cell by hash, and tells `sv` which
+  binary cache, starts every other cell by hash, and tells `sv` which
   root to boot next time.
 - **The source cell** holds the graph and is the compiler: it parses
   and checks what is put, computes the hashes, and turns a program's
   hash into C. It alone holds the build port.
 - **Everything else** is a program started by hash, the compositor, the
   gateway and the replicator among them. Until they are written in the
-  language they are images named by their content hash (section 8).
+  language they are binaries named by their content hash (section 8).
 
 ## 2) The language: namespaces and files
 
@@ -139,8 +139,8 @@ flowchart TB
   definitions are in `src/prelude.g`, and no namespace of the root is
   named `prelude`. A type's
   variant constructors are names of its namespace, as they are
-  top-level names today. An entry of the kind `image` is not a
-  definition: a file `<name>.image` in a namespace's directory holds
+  top-level names today. An entry of the kind `binary` is not a
+  definition: a file `<name>.binary` in a namespace's directory holds
   the content hash of a program that is not written in the language
   (section 8).
 - **A file's order is the namespace's.** A namespace is a list of
@@ -165,7 +165,7 @@ flowchart TB
   none writes a lone `--` and an empty line first. An app's header is
   its namespace's comment. A definition has one comment, its text
   Markdown by convention.
-- **Child namespaces and images have no place in the order.** Each is
+- **Child namespaces and binaries have no place in the order.** Each is
   a file of its own, which the parent's file does not mention, so the
   graph keeps them by name, after the definitions. Section 12 asks
   what would give them a place.
@@ -234,7 +234,7 @@ hashes", which states what is built; `lang/hash.c` holds the bytes).
 | References | full names | the code hashes of what they refer to |
 | Names of types, fields, variants, constants, parameters, locals | as written | erased, replaced by positions |
 | Changes when | someone edits this definition, or renames something it refers to | this definition or anything it reaches changes what is emitted |
-| Used by | the namespace, commits, diff and merge | the image cache, boot, a persistent root's schema |
+| Used by | the namespace, commits, diff and merge | the binary cache, boot, a persistent root's schema |
 
 - **The checker is nominal, and works on names.** Two types are the
   same type when they have the same full name. `type Foo = rec n int`
@@ -290,16 +290,16 @@ hashes", which states what is built; `lang/hash.c` holds the bytes).
   persistent root's schema, the shape of its type with the names of its
   fields and variants, which a code hash erases (docs/store.md, "A
   persistent root's schema"; docs/lang.md 3, "A type that changed"). A
-  persistent root's code hash takes it in, since the image holds those
+  persistent root's code hash takes it in, since the binary holds those
   names and a start compares them with an entry's.
 
-Equal code hashes mean the same behaviour, and the same image from one
+Equal code hashes mean the same behaviour, and the same binary from one
 toolchain: the emitted C may differ in its identifiers, which a flat
-image does not carry. One case is not built: a program that holds two
+binary does not carry. One case is not built: a program that holds two
 definitions of one code hash, two types of one structure given to one
 generic function or two functions of one name and one body in two
-namespaces, has a copy of each in its image, where a program that uses
-one of them twice has one copy, so the two images behave the same and
+namespaces, has a copy of each in its binary, where a program that uses
+one of them twice has one copy, so the two binaries behave the same and
 differ by the copy (section 12). Different code hashes promise nothing.
 
 ## 4) The graph
@@ -331,8 +331,8 @@ store from boot to boot and the same tree in every Garden.
   - A **namespace**: its comment; then its definitions and free
     comments in their order, a definition as its name and its text
     hash, a free comment as its text; then its child namespaces and
-    images sorted by name, each a kind, a name and a hash, a child
-    namespace's or for the kind `image` the content hash of an image
+    binaries sorted by name, each a kind, a name and a hash, a child
+    namespace's or for the kind `binary` the content hash of a binary
     (section 8). The order is the list itself: no entry carries a
     position, so two Gardens that hold the same source hold the same
     object. One object per namespace, so an edit writes one
@@ -564,7 +564,7 @@ agent port's `AGENT_SOURCE` record and on the Channel: the gateway
 checks its size, its text's length and that its kind is an
 operation's and forwards it, and the source cell checks every field. A text, a put's or a replace's, a commit's
 message or an import's files, travels in the gateway's transfer object,
-which carries a push's image to init too: at most `SOURCE_TEXT_MAX`,
+which carries a push's binary to init too: at most `SOURCE_TEXT_MAX`,
 1,047,200 bytes. The answer is agent records, `AGENT_SOURCE_OUT` and
 `_ERR`, what the operation says and what is wrong, through lang's sinks
 (`lang/out.h`), and `_FILE` and `_BASE`, an export's, written into the
@@ -590,9 +590,9 @@ to the port.
 | `conflicts session` | a merge session's conflicts, each its kind, its name and its three text hashes |
 | `abort` | the session dropped |
 | `log`, `diff a b` | the history of a ref; the names that differ between two commits |
-| `hash name` | a definition's code hash; for an entry of the kind `image`, the content hash it holds |
+| `hash name` | a definition's code hash; for an entry of the kind `binary`, the content hash it holds |
 | `apps ref` | the apps at the ref's head, from the index: each constant's full name, its program's hash and what the record says, in the order of the full names (section 11) |
-| `build name` | the program's image made and cached (section 10), or the diagnostics |
+| `build name` | the program's binary made and cached (section 10), or the diagnostics |
 
 - **A namespace checks** when every definition in it resolves and
   types, its apps fit the app index (section 4's limits), and every
@@ -647,7 +647,7 @@ to the port.
   the directory read and written by `garden` (tools/garden/source.swift)
   by the rules `lang/dir.c` and `lang/mirror.c` follow on the Mac.
 - **What each touches.** A file that does not end in `.g` is not the
-  graph's until G2 brings the `image` kind: an import skips it, as the
+  graph's until G2 brings the `binary` kind: an import skips it, as the
   compiler does, and an export leaves it where it is. An export writes
   every namespace's file, removes a `.g` file and a directory left
   empty that the tree has no namespace for, and takes a session too,
@@ -682,7 +682,7 @@ to the port.
   export into a second empty graph for the same root hash. The compiler and
   the graph's code build for the Mac as the key-value store's do
   (`lang` and a test beside `_build/kvtest`), on a store in a buffer, so
-  the test needs no running Garden. The `image` files `make`
+  the test needs no running Garden. The `binary` files `make`
   wrote are part of the tree it tests. Nothing on the Mac reads a space
   out of a Garden's store image, and nothing here adds that: the Mac's
   copy of the source is the export.
@@ -694,7 +694,7 @@ to the port.
   file tools edit. AGENTS.md 4 says how a change reaches one from the
   other.
 - **`make` keeps building from `src/`** with the host `lang`, for
-  the test recipes and for the first images of an empty Garden. The same
+  the test recipes and for the first binaries of an empty Garden. The same
   definitions give the same code hashes on both sides, which is tested.
 
 ## 8) Init and the root function
@@ -705,13 +705,13 @@ sequenceDiagram
   participant S as sv
   participant B as the boot space
   participant I as init
-  participant K as the image cache
+  participant K as the binary cache
   V->>S: the kernel's line, system=<hash> or nothing
-  S->>B: the slot to boot: the root's hash, sv's hash and image, init's image
-  S->>S: not that sv: exec it#59; the image's SHA-256 checked
-  S->>I: init from the image#59; every root capability on its boot endpoint
-  I->>K: the image for each program the root starts
-  I->>S: CELL_START with a label, an image and the child's boot endpoint
+  S->>B: the slot to boot: the root's hash, sv's hash and binary, init's binary
+  S->>S: not that sv: exec it#59; the binary's SHA-256 checked
+  S->>I: init from the binary#59; every root capability on its boot endpoint
+  I->>K: the binary for each program the root starts
+  I->>S: CELL_START with a label, a binary and the child's boot endpoint
   I->>S: the child's capabilities as messages on that endpoint
   Note over I: runs for the life of the instance: starts on request, hears every exit
 ```
@@ -730,7 +730,7 @@ sequenceDiagram
   which is why the Input comes twice. The language needs no capability
   type that it does not get from `cell/sys.h`.
 - **Starting a cell.** `SYS_OP_CELL_START` takes a struct in place of
-  its arguments: the image, the label, the Channel endpoint that
+  its arguments: the binary, the label, the Channel endpoint that
   becomes the child's boot capability, the one that becomes its `sync`
   word, the slot to run in, and flags. The **label** names the child's
   heap and default store as the name does today, so state belongs to a
@@ -758,16 +758,16 @@ sequenceDiagram
 - **Not `sv`'s:** the roles that `compositor=`, `gateway=`,
   `replicator=` and `peer=` name, and the wiring behind them; those are
   init's words. The ports stay `vzrun`'s to offer and `sv`'s to find.
-- **The bare form stays:** `sv <image>...` with no init runs each image
+- **The bare form stays:** `sv <binary>...` with no init runs each binary
   as a cell with no role, which is what the tests of M0 to M3 and most
   of the store's need. A run that names a role or the peer names an
-  init with `first=<cell>`: `sv` loads the other images into Memory
+  init with `first=<cell>`: `sv` loads the other binaries into Memory
   objects and gives them to init with the words of its line that name
-  cells, and init starts them. Init is the line's last image and runs
-  in the last slot, so the other images run in the slots of their
+  cells, and init starts them. Init is the line's last binary and runs
+  in the last slot, so the other binaries run in the slots of their
   places and a load at run time takes the slot it took before: an index
   typed or printed today is the same index with init. A
-  line that names images is a test run and never reads the boot space
+  line that names binaries is a test run and never reads the boot space
   (section 9). The kernel keeps `init=` and `root=` for itself and
   hands neither to its init, so the words here are `first=` and, in
   section 9, `system=`.
@@ -775,18 +775,18 @@ sequenceDiagram
   small one whose shape its step settles; the first is built:
   - `prog f`: the hash of a program, a constant the compiler computes.
     `f` is a function, giving its code hash, or, from G4, an entry of
-    kind `image`, giving the content hash. Because the hash is in the
+    kind `binary`, giving the content hash. Because the hash is in the
     root's code, the root's own hash covers every program it names. Its
     type is `prog T`, `T` what the program speaks on its boot endpoint
     (section 11). Built in L5 (docs/lang.md 2, "Types"), but that a
     program may not hold one yet (`E036`): G4 settles how a starter's
-    image holds another program's hash without its code.
+    binary holds another program's hash without its code.
   - `start`: a cell from a `prog T`, a label and a boot endpoint of
     `T`, over `CELL_START` and the cache. The hash is a `prog` the root
     names or a value that arrived as data, which is how an app the root
     never knew is started.
   - `supervisor p`: the `sv` this root requires, recorded with the
-    root's image.
+    root's binary.
   It also needs to receive every root capability from a message. `sv`
   moves them (lang_plan.md B2), and the language receives a Memory
   capability, a channel's handles and a `cell` handle (lang_plan.md
@@ -796,21 +796,21 @@ sequenceDiagram
   wires from **words**: which program is the compositor, which the
   gateway, which the replicator, which the source cell, which hold the
   peer, which are clients. In a test run the words are `sv`'s
-  line and name images by their place on it. In a boot from the boot
-  space they are a line stored with init's image and name programs by
+  line and name binaries by their place on it. In a boot from the boot
+  space they are a line stored with init's binary and name programs by
   hash. Until the root function exists in the language, **a root is
-  that pair**, init's image and its line, and a root's hash is over
+  that pair**, init's binary and its line, and a root's hash is over
   both. The line is the list of options this design sets out to end;
   it ends when the language can say the root, and from then a root's
   hash is a function's hash.
 - **C programs are leaves.** `make` writes an entry of kind
-  `image` per C program into `src/c/`, which git ignores, since the
+  `binary` per C program into `src/c/`, which git ignores, since the
   bytes depend on the machine that built them:
-  `src/c/compositor.image` holds the image's content hash. A root names
+  `src/c/compositor.binary` holds the binary's content hash. A root names
   `c.compositor` as it names a function, and the entry becomes a
   function when the program is ported.
 
-## 9) The image cache, boot and the way back
+## 9) The binary cache, boot and the way back
 
 - **The cache is init's default store**, a plain map, not a tree, so
   the replicator leaves it alone. It is derived data, so init commits
@@ -820,36 +820,36 @@ sequenceDiagram
 
   | key | value |
   |---|---|
-  | `i`, a hash, a toolchain id | the count and list of program hashes this image starts, the `sv` hash it requires or zero, the image |
+  | `i`, a hash, a toolchain id | the count and list of program hashes this binary starts, the `sv` hash it requires or zero, the binary |
   | `p`, a name | a pinned hash, by `pin`; from G3 also `app/<label>`. What the boot space's three slots name needs no pin: a collection reads the slots |
 
   The hash is a program's code hash with the toolchain id of section
-  10, or an image's content hash with a zero id.
+  10, or a binary's content hash with a zero id.
 - **What init serves**, to the gateway for the agent and to the source
   cell, as records the step's note settles:
 
   | operation | what it does |
   |---|---|
-  | `push` | an image into the cache, named by its content hash |
+  | `push` | a binary into the cache, named by its content hash |
   | `start hash label` | a cell from the cache, a compositor's client when asked |
   | `stop`, `halt` | a cell ended; the instance halted |
-  | `pin`, `unpin`, `images`, `collect` | the pins, the entries, a collection |
+  | `pin`, `unpin`, `binaries`, `collect` | the pins, the entries, a collection |
   | `stage root`, `activate root` | a root into the trial slot; a root made current and the instance restarted |
 
-- **An image is stored in its entry.** A key-value entry holds 1 MiB
-  (docs/kv.md 2); today's largest image is `tests.wgputest`'s, 600,440
-  bytes. A larger image is refused with an error that names its size.
+- **A binary is stored in its entry.** A key-value entry holds 1 MiB
+  (docs/kv.md 2); today's largest binary is `tests.wgputest`'s, 600,440
+  bytes. A larger binary is refused with an error that names its size.
   The design for it is the store's own rule, a space named by the
   entry, and it waits for two things the store lacks: dropping a space,
   and more than 16,382 objects (docs/store.md, "Object 0: the records").
 - **What runs is what was named.** Init hashes an entry's bytes when it
-  fills an image object from them and refuses an entry whose bytes are
+  fills a binary object from them and refuses an entry whose bytes are
   not its key's, whoever wrote the store; a push of the true bytes
   replaces it. And a label that a system cell runs under (init, the
   compositor, the gateway, the replicator, the source cell) is not an
   app's: a label names a heap and a default store, and init's is the
   cache.
-- **Starting a hash:** a hit starts the image. A miss asks the source
+- **Starting a hash:** a hit starts the binary. A miss asks the source
   cell to build it and starts what comes back. A miss with no source
   cell, no build port, or a build that fails is an error that names the
   hash and the reason; nothing starts in its place.
@@ -864,7 +864,7 @@ sequenceDiagram
   last block cannot be compacted again.
 - **The boot space** is a raw space of three blocks whose id `sv`
   derives as it derives a heap's. Each block is a slot: the root's
-  hash, the required `sv`'s hash and image, init's image and its
+  hash, the required `sv`'s hash and binary, init's binary and its
   SHA-256, init's line of words while the root is a pair (section 8),
   and a count of attempts. The slots are **current**, **good** and
   **trial**. `sv` reads the space with the store code it has, checks
@@ -873,13 +873,13 @@ sequenceDiagram
   alone: a cell that could write a slot would choose the `sv` that runs
   as PID 1, so no cell may open the boot space by its id. The slot's
   bytes are docs/store.md's, "The boot space".
-- **Boot.** With no image on its line `sv` boots the boot space. While
+- **Boot.** With no binary on its line `sv` boots the boot space. While
   current's root is not the one good holds, it adds one to current's
   attempts and commits; if the count was already 2 it boots good
   instead and says so, or current still when good holds no root, since
   the count only chooses between the two. A current that was declared
-  good is not counted. It checks the image's hash,
-  replaces itself when the slot names another `sv` (the slot's image
+  good is not counted. It checks the binary's hash,
+  replaces itself when the slot names another `sv` (the slot's binary
   written to the root file system, which is the initramfs's and
   writable, and executed from there; a life that was executed for a
   slot and is still not its `sv` powers off), and starts init. With `system=<hash>` on
@@ -905,7 +905,7 @@ sequenceDiagram
   cell, flushes the store and executes itself, which boots as above.
   Cells come back from their committed heaps and stores. One mechanism
   serves a new root, a new `sv` and the way back. A restart gives the
-  new `sv` no images, so an instance booted from a line installs its
+  new `sv` no binaries, so an instance booted from a line installs its
   first root this way. A run that made a GPU ring (`gpu=`, or a root
   whose line names a GPU cell) has `vzrun` give the ring back first,
   and powers off instead, saying so, when it does not (docs/m7.md 4). A
@@ -919,7 +919,7 @@ sequenceDiagram
   build, no longer pinned, is what a collection deletes. Until then
   nothing reads such a pin, so a start pins nothing, a second start
   under a label is a second cell on the same heap as two cells of one
-  image are, and an image that no pin names and no cell runs is deleted
+  binary are, and a binary that no pin names and no cell runs is deleted
   by the next collection and pushed again by the next load. Only a
   change to what the root itself names restarts the instance.
 - **Trying a change** uses what exists. The root is staged, which
@@ -940,9 +940,9 @@ sequenceDiagram
   S->>S: the program's definitions from the graph#59; check#59; emit C
   S->>V: BUILD, the C (build port)
   V->>C: the cell flags, the runtime's headers and objects
-  C-->>V: an image, or diagnostics
-  V-->>S: IMAGE or ERROR
-  S-->>I: the image and what it starts, into the cache
+  C-->>V: a binary, or diagnostics
+  V-->>S: BINARY or ERROR
+  S-->>I: the binary and what it starts, into the cache
 ```
 
 - **The compiler runs in the source cell.** `lang/` is C with a small
@@ -955,11 +955,11 @@ sequenceDiagram
   console device, after the input, the agent and the peer: the
   **build port**. It serves it itself, so that an instance started by
   hand can build. A request is the C of one program; the answer is the
-  image or the compiler's output. The flags, the linker script and the
+  binary or the compiler's output. The flags, the linker script and the
   runtime's objects are the ones `make` uses, read from one place
   that `make` writes. An error from the C compiler on a program
   that passed the checker is a bug of ours, and is reported as one.
-- **The toolchain id** is a hash over the source cell's own image, which
+- **The toolchain id** is a hash over the source cell's own binary, which
   is the compiler, and what `vzrun` says of its side: the C compiler's
   version, the flags, the runtime's objects. It is part of every cache
   key, so a new compiler or runtime misses and rebuilds.
@@ -997,10 +997,10 @@ flowchart LR
   speaks on that endpoint.
 - **A `prog` is typed by the boot endpoint.** `prog f` has the type
   `prog T`, `T` the type of the `endpoint T` that `f`'s program names,
-  of which a program has at most one (docs/lang.md 2). An entry of the kind `image`
+  of which a program has at most one (docs/lang.md 2). An entry of the kind `binary`
   is a `prog arr byte`, which is what a C peer's payload is to the
   language, and so is a program that names no `endpoint`: the checker
-  cannot tell a C image that never reads its boot Channel from one that
+  cannot tell a C binary that never reads its boot Channel from one that
   reads bytes on it, so `prog arr byte` says "bytes, or nothing", and a
   program ported from C keeps its type. Its starter gives it a Channel
   that it never opens, as `sv` does today. The value is the program's
@@ -1019,7 +1019,7 @@ flowchart LR
 - **The compositor's clients get a type of their own.** A client
   encodes the records of `cell/scene.h` by hand, and a client that
   named `endpoint arr byte` would be a `prog arr byte`, as every C
-  image is. `scene.Msg`, in `src/scene.g`, the namespace of the
+  binary is. `scene.Msg`, in `src/scene.g`, the namespace of the
   compositor's protocol in the language, is `arr byte` under a name of
   its own: a named type (docs/lang.md 2, "Definitions"), whose values
   fit across the name at the top and only there, Go's rule for a
@@ -1027,7 +1027,7 @@ flowchart LR
   and reads a `scene.Msg` with `load` and `decode` as it read bytes,
   and a `prog scene.Msg` is no `prog arr byte`: a compositor's client
   to the checker. To the code a named type is its structure, so
-  `tests.clicker`, which names `endpoint scene.Msg`, is the image it was
+  `tests.clicker`, which names `endpoint scene.Msg`, is the binary it was
   with `endpoint arr byte`, byte for byte. It keeps its own copy of the
   protocol's constants and records, which move into `scene` with a
   second client in the language; with the compositor in the
@@ -1062,7 +1062,7 @@ flowchart LR
   reader. A function is an app because such a constant names it:
   - What the list shows is not in the program's hash. A new name or
     description changes the constant's code hash and leaves the
-    program's, so its cached image and every root that names it stand.
+    program's, so its cached binary and every root that names it stand.
   - The record grows by a field without a change to the grammar, and a
     field arrives with what reads it: an icon with the launcher that
     draws one.
@@ -1139,7 +1139,7 @@ flowchart LR
   holds clients alone. A program with no record is started by its hash,
   or by its full name: `hash name` (section 6) and then the same
   start, which `garden start` and `garden_start` do when given a name
-  where they take a hash. An `image` entry's `hash` is the image's
+  where they take a hash. A `binary` entry's `hash` is the binary's
   content hash, so a C program is started by name the same way.
   Whoever starts by hash or by name says whether the cell is a client,
   as `garden start` has it today: no record says it for them.
@@ -1157,7 +1157,7 @@ flowchart LR
   what it can, among it the namespaces the program's persistent roots
   need (docs/lang.md 3). A start by a hash or a name that arrived as
   data, a launcher's, is checked when it runs, and that check is the
-  guard in both cases: the image lists the namespaces it needs, and a
+  guard in both cases: the binary lists the namespaces it needs, and a
   start that binds too few is refused with a message that names the
   program and the namespace, `chess needs shared`. Until spawn of a
   `prog` (lang_plan.md A8g) and `start` (G4) the emitter refuses `prog
@@ -1208,7 +1208,7 @@ step:
    built, runs in the instance without a reboot of the VM. A root that
    names a rebuilt compositor is tried, activated, and the root before
    it staged and activated again by its hash.
-8. The cache after 100 edits and a collection holds the images the pins
+8. The cache after 100 edits and a collection holds the binaries the pins
    reach and no other.
 9. A root that names another `sv` boots under that `sv`.
 10. The numbers of AGENTS.md 2.5, in docs/measurements/: `tests/hello`
@@ -1265,8 +1265,8 @@ Open:
   that renaming a function rebuilds nothing either.
 - Whether the emitter should emit by code hash, one copy for two
   definitions of one code hash, so that equal code hashes mean equal
-  bytes with no exception. The image cache is right either way, since
-  either image is the program; the step that keys the cache by the
+  bytes with no exception. The binary cache is right either way, since
+  either binary is the program; the step that keys the cache by the
   code hash (docs/source_plan.md G2) is where it would matter first.
 - What a logical Garden is, and with it who may advance a ref. Today
   any cell opens any space by id (docs/m2.md), so nothing enforces that
@@ -1275,7 +1275,7 @@ Open:
   place with its capabilities kept, which is also what a reload of the
   compositor waits for (docs/m6.md 5).
 - A cell made by `SPAWN` under a replicator gets no owner Channel since
-  init, which never hears of a spawn. Its image's store is filled
+  init, which never hears of a spawn. Its binary's store is filled
   through its parent's while the parent lives.
 - What an app's icon is: pixels in the record, which every scan of the
   index then reads, or the hash of a constant that holds them, which
@@ -1317,9 +1317,9 @@ Open:
    it chooses; the language has no capability types of its own.
 6. **A running Garden runs Garden code;** compiled code is a cache that
    a start fills on a miss, and that can be collected.
-7. **An image is stored in its entry when it fits and as a space
+7. **A binary is stored in its entry when it fits and as a space
    otherwise**, as file systems store small files inline.
-8. **All persistent data syncs; caches do not.** Images may sync between
+8. **All persistent data syncs; caches do not.** Binaries may sync between
    compatible Gardens later.
 9. **The host's C compiler is a service `vzrun` offers** until there is
    a code generator, reachable by the compiler's cell alone. The risk is
@@ -1341,7 +1341,7 @@ Each of these is open to being overruled:
 14. **Refs are per replica, and an automatic merge commit is a function
     of its parents**, so that last-writer-wins never drops a commit and
     two Gardens converge without a coordinator.
-15. **Init owns the image cache**, in place of an image service cell.
+15. **Init owns the binary cache**, in place of a binary service cell.
     A cell is a VM, a thread and megabytes of the host's memory, and
     init reads the cache on every start anyway.
 16. **The source cell is the compiler.** A put must parse and check, so
@@ -1349,11 +1349,11 @@ Each of these is open to being overruled:
     build port.
 17. **The first init is C**, since the language cannot yet receive the
     root capabilities, whose kinds its types do not say, and until it can
-    a root is init's image and a line of words. The root function in the
+    a root is init's binary and a line of words. The root function in the
     language follows lang_plan.md A7.
 18. **A function's own name is in its code hash** while the emitted code
     prints it.
-19. **C programs are `image` entries**, so that a root's hash covers the
+19. **C programs are `binary` entries**, so that a root's hash covers the
     compositor it starts and the way back brings the old one with it.
 20. **A new root restarts the instance; a changed app restarts the
     app.** Replacing only the changed cells waits for replacement in
@@ -1363,7 +1363,7 @@ Each of these is open to being overruled:
 22. **An allow-list for `asm`**, over a deny-list (section 10).
 23. **The source tree's root is `src/`**, and `.base` is not in git, so
     that two branches never conflict over it.
-24. **Images larger than an entry are refused in the first version.**
+24. **Binaries larger than an entry are refused in the first version.**
     Decision 7 is the design; it waits for the store to drop a space.
 25. **Events follow the capability; the replicator alone is named by a
     flag.** `sv` stops knowing who the compositor and the gateway are.
@@ -1444,8 +1444,8 @@ Each of these is open to being overruled:
     commit that found its ref moved, so that the work in hand is the
     tree being resolved and the other side's text is the one listed.
 43. **A program that names no `endpoint` is a `prog arr byte`**, as a C
-    image is, over a type of its own for a program that speaks nothing:
-    the checker cannot tell a C image that never reads its boot Channel
+    binary is, over a type of its own for a program that speaks nothing:
+    the checker cannot tell a C binary that never reads its boot Channel
     from one that reads bytes, a program ported from C keeps its type,
     and no type word is needed that no value has.
 44. **`scene.Msg` is `arr byte` under a name, a named type with Go's
@@ -1469,7 +1469,7 @@ Each of these is open to being overruled:
     to say what `decode` says, told from `prog f` by its arguments
     alone.
 48. **The source cell runs under the label `source` in every run**, a
-    test run's as a root's, over its image's path: a default store's id
+    test run's as a root's, over its binary's path: a default store's id
     derives from the cell's name, so one name keeps one graph from boot
     to boot and is the same tree in every Garden, which is what the
     replicator pairs. The other roles' stores hold nothing that must

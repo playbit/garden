@@ -10,7 +10,7 @@
  *
  * A text, a put's or a replace's, a commit's message or an import's files,
  * is in the gateway's transfer object (cell/init.h, INIT_TRANSFER_SIZE),
- * which also carries a PUSH's image to init: its READ clone moves with
+ * which also carries a PUSH's binary to init: its READ clone moves with
  * the gateway's first request, and the source cell reads it only while
  * it serves a request whose text is not zero, while the gateway waits.
  *

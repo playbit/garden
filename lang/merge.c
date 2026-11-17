@@ -629,9 +629,9 @@ static int merge_children(struct graph* g, uint32_t n, uint32_t* count) {
         for (int k = 0; k < 3; k++) {
             const struct ns_object* o = &mt->sides[k].o;
             has[k] = next[k] < o->len && graph_item_at(o->b, o->len, next[k], 1, &it[k]);
-            if (has[k] && it[k].tag == TAG_IMAGE) {
+            if (has[k] && it[k].tag == TAG_BINARY) {
                 out_put(
-                    g->err, "lang: a namespace holds an image, which nothing reads before G2\n");
+                    g->err, "lang: a namespace holds a binary, which nothing reads before G2\n");
                 return 0;
             }
             if (has[k]) {

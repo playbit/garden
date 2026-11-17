@@ -47,7 +47,7 @@
  * A function's own bare name is in its body, since a failed check prints
  * it (lang/emit.c fail_line), and a global's and a persistent root's full
  * name, since two globals of one type are two pieces of state; a root's
- * body has its schema hash too (lang/shape.c), since the image holds the
+ * body has its schema hash too (lang/shape.c), since the binary holds the
  * names of its fields and variants and a start compares them. A comment
  * is in no body.
  *
@@ -860,7 +860,7 @@ static void body_def(struct hasher* h, uint32_t d) {
             }
             break;
         case D_PERSIST: {
-            /* the schema hash too: the image holds the schema, its fields'
+            /* the schema hash too: the binary holds the schema, its fields'
              * and variants' names, which a start compares with an entry's */
             uint8_t  schema[SCHEMA_BYTES_MAX];
             uint8_t  sh[SHA256_SIZE];

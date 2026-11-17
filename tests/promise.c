@@ -5,7 +5,7 @@
  * take 6 MiB of their RAM and wait, entry 1, each heard before the next,
  * until a SPAWN is refused. Each cell's 10 MiB of .bss is promised at its
  * SPAWN and charged to the tree's share of RAM (cell/sys.h,
- * SYS_CELL_RAM_SIZE), which with three of this image on a line refuses
+ * SYS_CELL_RAM_SIZE), which with three of this binary on a line refuses
  * first, at 21 cells a tree; the 64 MiB counts against the machine for
  * every tree all the same, which eight trees would reach. Then the
  * root maps every object and writes and reads back every page of it,

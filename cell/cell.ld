@@ -1,4 +1,4 @@
-/* cell/cell.ld: one flat image, _start at its first byte.
+/* cell/cell.ld: one flat binary, _start at its first byte.
  *
  * The numbers below mirror cell/sys.h: 0x40000000 is SYS_CELL_RAM_IPA
  * (cell_init checks at boot that the link address and the boot info agree),
@@ -7,8 +7,8 @@
  * between the end of .bss and there may hold (docs/stacks.md 3), 0x200000
  * is SYS_BLOCK_SIZE and 511 is SYS_RAM_BLOCKS_MAX.
  *
- * __ram_blocks is the image's word, at byte SYS_IMAGE_RAM (cell/start.S):
- * the blocks from RAM's base that the image, .bss and SYS_POOL_MIN of the
+ * __ram_blocks is the binary's word, at byte SYS_BINARY_RAM (cell/start.S):
+ * the blocks from RAM's base that the binary, .bss and SYS_POOL_MIN of the
  * pool take, which sv commits at the start, and which cell_stack_init
  * checks against the same sum made from cell/sys.h.
  *
@@ -21,9 +21,9 @@
 ENTRY(_start)
 SECTIONS {
   . = 0x40000000;
-  __image_start = .;
+  __binary_start = .;
   .text : {
-    KEEP(*(.text._start))   /* first byte of the image */
+    KEEP(*(.text._start))   /* first byte of the binary */
     *(.text.vectors)        /* 2 KiB aligned by its own .balign */
     *(.text .text.*)
   }
@@ -33,8 +33,8 @@ SECTIONS {
   }
   .got : { *(.got .got.plt) }
   .data : { *(.data .data.*) }
-  __image_end = .;
-  /* In no image and zeroed by no one: zero because sv's RAM is
+  __binary_end = .;
+  /* In no binary and zeroed by no one: zero because sv's RAM is
    * (cell/sys.h, SYS_CELL_RAM_SIZE), and so not backed by the host until
    * it is touched, however large. */
   .bss (NOLOAD) : {
@@ -45,9 +45,9 @@ SECTIONS {
     __bss_end = .;
   }
   /DISCARD/ : { *(.eh_frame) *(.note.*) *(.comment) }
-  ASSERT(SIZEOF(.got) == 0, "the image must not need a GOT (-fno-pic)")
+  ASSERT(SIZEOF(.got) == 0, "the binary must not need a GOT (-fno-pic)")
   /* The pool: at least SYS_POOL_MIN between the end of .bss and the boot state's block. */
-  ASSERT(__bss_end <= 0x7FE00000 - 0x100000, "image + .bss leave less than 1 MiB of page pool")
+  ASSERT(__bss_end <= 0x7FE00000 - 0x100000, "binary + .bss leave less than 1 MiB of page pool")
   __ram_blocks = (ALIGN(__bss_end + 0x100000, 0x200000) - 0x40000000) / 0x200000;
-  ASSERT(__ram_blocks >= 1 && __ram_blocks <= 511, "the image's word is not a count of RAM's blocks")
+  ASSERT(__ram_blocks >= 1 && __ram_blocks <= 511, "the binary's word is not a count of RAM's blocks")
 }

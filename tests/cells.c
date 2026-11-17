@@ -1,6 +1,6 @@
 /* tests/cells: as many cells as the machine is given, and all of them ended
  * at once (docs/m6.md 5, "How many cells"). A tree of cells from this one
- * image: entry 0, the root, spawns branches, entry 1, one after another; a
+ * binary: entry 0, the root, spawns branches, entry 1, one after another; a
  * branch spawns up to FANOUT leaves, entry 2, each of which says a byte to
  * its branch and waits, and then tells the root how many it has, what a
  * SPAWN that was refused returned and how long its spawns took, and waits
@@ -21,7 +21,7 @@
  * machine's memory, which sv asks at every start (sv/room.h; its "memory"
  * line at the end counts what it refused); or sv's limit of slots,
  * cells=<n>. More cells than one share holds are several trees, this
- * image several times on the line: each root has a share, and three of
+ * binary several times on the line: each root has a share, and three of
  * them are 369 cells, eight some 960, which a machine of 2,048 MiB holds
  * with most of it free, a cell that waits being half a megabyte; or they
  * reach a limit of 250.
@@ -286,6 +286,6 @@ void cell_main(const struct sys_boot_info* boot) {
         case 0:  root(); break;
         case 1:  branch(); break;
         case 2:  leaf(); break;
-        default: fail("an entry the image does not have");
+        default: fail("an entry the binary does not have");
     }
 }

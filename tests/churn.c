@@ -9,7 +9,7 @@
  *   2. 16 of 4 MiB the same way, whose whole blocks go back to the host;
  *   3. 2,000 of 1 MiB, 2 GiB through a share of 64 MiB, timed;
  *   4. 2,000 Channels, 4,000 endpoints through a share of 128, timed;
- *   5. 150 cells spawned from this image at entry 1, each saying a byte
+ *   5. 150 cells spawned from this binary at entry 1, each saying a byte
  *      and ending, its Cell handle dropped: 150 Cell objects;
  *   6. 20 cells at entry 2, each of which makes two Channels, parks the
  *      RECV end of each in the other's queue with an object of 4 MiB

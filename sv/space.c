@@ -1577,7 +1577,7 @@ int64_t space_op_commit(struct cell* c, const struct sys_slot* s) {
 /* ---- The heap --------------------------------------------------------- */
 
 /* An id the next boot derives again: the first 16 bytes of the SHA-256 of
- * salt (with its NUL), the image path and extra_size bytes of extra.
+ * salt (with its NUL), the binary path and extra_size bytes of extra.
  * Guessable, which is M2's open-by-id authority and nothing more
  * (docs/m2.md 1). */
 static void derived_id(
@@ -1595,7 +1595,7 @@ static void derived_id(
         in[n++] = (uint8_t)path[i++];
     }
     if (path[i] != 0) {
-        sv_die("an image path too long for a derived id");
+        sv_die("a binary path too long for a derived id");
     }
     if (extra_size != 0) {
         memcpy(in + n, extra, extra_size);
@@ -1606,7 +1606,7 @@ static void derived_id(
     memcpy(id, h, 2 * sizeof(uint64_t));
 }
 
-/* The id of the heap (store 0) or the default store (1) of the image at
+/* The id of the heap (store 0) or the default store (1) of the binary at
  * path: the one derivation every boot and every check share. */
 static void boot_space_id(const char* path, int store, uint64_t id[2]) {
     static const char heap_salt[] = "garden heap";
@@ -1626,7 +1626,7 @@ static int64_t boot_space_find(const char* path, int store) {
     return store_space_find(id);
 }
 
-/* A space a cell gets at spawn under the image's name: the heap (store 0)
+/* A space a cell gets at spawn under the binary's name: the heap (store 0)
  * or the default store (1), its id derived from the path, created with
  * one block when the store does not have it; with fork, a copy-on-write
  * fork under a new id, printed. The handle, READ and WRITE. */
@@ -1673,7 +1673,7 @@ static int64_t boot_space(struct cell* c, const char* path, int store, int fork)
     return handle;
 }
 
-/* The objects the heap and the default store of the image at path still
+/* The objects the heap and the default store of the binary at path still
  * need: a space not in the store yet, or one without an object, as under
  * fork= where only the forks have objects (docs/mailbox.md 6). */
 uint32_t space_boot_objects(const char* path) {
@@ -1699,7 +1699,7 @@ int space_boot_room(const char* path) {
     return store_space_room(ids, n);
 }
 
-/* What the heap of the image at path takes of the machine before the
+/* What the heap of the binary at path takes of the machine before the
  * cell's main: its block 0, whose header the runtime reads at start
  * (cell/heap.c), when no unit holds it: the pages of it that are not zero,
  * by its node on the drive (store_block_pages), nothing for a heap not
@@ -1720,7 +1720,7 @@ uint64_t space_boot_fresh(const char* path) {
 }
 
 /* sv_cell_start's check: the replicator writes the heap or the default
- * store of the image at path (docs/kvr.md 2). */
+ * store of the binary at path (docs/kvr.md 2). */
 int space_boot_busy(const char* path) {
     locked();
     int64_t heap = boot_space_find(path, 0);
@@ -1816,7 +1816,7 @@ void space_report(void) {
 #define RAM_BLOCKS (CELL_RAM_OWN / SYS_BLOCK_SIZE)
 _Static_assert(RAM_BLOCKS % 64 == 0, "a bit per block of RAM fills whole words (space_snapshot)");
 
-/* The id of the space a cell's RAM is: from the image path and the cell's
+/* The id of the space a cell's RAM is: from the binary path and the cell's
  * index, so that the next boot with snapshot= finds it. */
 static void snapshot_id(const struct cell* c, uint64_t id[2]) {
     static const char salt[] = "garden snapshot";
@@ -1925,7 +1925,7 @@ static int snapshot_sized(const struct cell* c, const uint64_t id[2], uint32_t s
 }
 
 /* The blocks of c's RAM the snapshot writes, a bit each in write, and
- * their count: at least the image's first block and the boot state's. */
+ * their count: at least the binary's first block and the boot state's. */
 static uint32_t snapshot_blocks(const struct cell* c, uint32_t space, uint64_t write[]) {
     uint32_t count = 0;
     for (uint32_t i = 0; i < RAM_BLOCKS; i++) {
@@ -1936,7 +1936,7 @@ static uint32_t snapshot_blocks(const struct cell* c, uint32_t space, uint64_t w
         }
     }
     if (count == 0) {
-        sv_die("bug: a cell's RAM with no page of its image or its boot state");
+        sv_die("bug: a cell's RAM with no page of its binary or its boot state");
     }
     return count;
 }

@@ -13,7 +13,7 @@ static volatile struct sys_event* const cq = (volatile struct sys_event*)SYS_CQ_
 uint32_t cell_fault_depth;                       /* read by cell/vectors.S */
 _Alignas(16) struct sys_fault cell_fault_record; /* written by cell/vectors.S */
 
-extern uint8_t __image_start[]; /* cell/cell.ld */
+extern uint8_t __binary_start[]; /* cell/cell.ld */
 
 static uint32_t ring_next(uint32_t pos) {
     return (pos + 1 == SYS_RING_SLOT_COUNT) ? 0 : pos + 1;
@@ -351,7 +351,7 @@ void cell_init(const struct sys_boot_info* boot) {
      * first instruction. Nothing has been released yet. */
     cell_assert(ring->cq_tail == 0);
     cell_assert(ring->cq_head <= SYS_CQ_ENTRIES);
-    cell_assert((uint64_t)(uintptr_t)__image_start == SYS_CELL_RAM_IPA); /* link address */
+    cell_assert((uint64_t)(uintptr_t)__binary_start == SYS_CELL_RAM_IPA); /* link address */
     cell_stack_init();                   /* the page pool, before any stack is touched */
     cell_heap_init((int64_t)boot->heap); /* the heap at SYS_HEAP_VA before cell_main */
     cell_store_init(

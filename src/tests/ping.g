@@ -1,6 +1,6 @@
 -- tests.ping: ping and pong across two cells (docs/lang_plan.md A7,
 -- docs/measurements/lang-a7-actors.md), the twin of tests/ping.c and tests/pong.c
--- in one image: main creates a 64 KiB Memory object, fills it with a
+-- in one binary: main creates a 64 KiB Memory object, fills it with a
 -- pattern, and spawns pong with a clone of its capability, which reads,
 -- and the receiving and sending handles of two unbuffered channels; pong
 -- maps the object, verifies the pattern and answers every value with the

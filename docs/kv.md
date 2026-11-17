@@ -47,7 +47,7 @@ in one store transaction; `_build/kvtest` passes under the sanitizers;
   every page. Names are the app's business.
 - **One cell maps a store, with WRITE** (decision 8). A store is named
   from the heap by its space id, as a photo is (docs/m2.md 6), or is the
-  cell's **default store**, which `sv` names by the image as it names the
+  cell's **default store**, which `sv` names by the binary as it names the
   heap and gives in the boot info (section 5, decision 13).
 - **Compaction copies every root** into fresh blocks and frees the rest:
   no free list, no reference counts (decision 3). It runs when the app
@@ -436,14 +436,14 @@ flowchart LR
   (docs/measurements/demand-loading.md); that is `sv`'s, not the
   store's.
 - **The default store.** Every cell gets a store beside its heap: `sv`
-  derives its id from the image path under its own salt, creates the
+  derives its id from the binary path under its own salt, creates the
   space with one block the first time, forks it with the heap under
   `fork=`, and puts its handle, READ and WRITE, in the boot info's `store`
   word, at boot and when the gateway starts a cell (docs/m6.md 5). The
   runtime keeps the handle at init and maps the store at the first
   `cell_store()`, so a cell that never stores anything pays nothing but
   `sv`'s table entry; `cell_store_handle()` is the space's handle for
-  `cell_commit`. Two cells of one image share it as they share the heap,
+  `cell_commit`. Two cells of one binary share it as they share the heap,
   under the heap's single-writer convention. A program that wants several
   stores, or one shared on purpose, still creates and opens spaces by id.
 - **The `Makefile`** compiles `lib/kv.c` into the cell runtime's objects beside
@@ -629,7 +629,7 @@ What else was considered is in parentheses.
     Without it, a program spends a dozen lines keeping a 16-byte id in
     the heap and has to know that an id `sv` fills crosses through RAM,
     not the heap, which every program would repeat; the heap is given by
-    the image already, so the store is too, and it forks with the heap.
+    the binary already, so the store is too, and it forks with the heap.
     (The runtime creating the store on first
     use and keeping its id in the heap header: no `sv` change, but a fork
     of the heap would then name the parent's store, not a fork of it. A

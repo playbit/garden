@@ -259,7 +259,7 @@ void cell_store_id(uint64_t id[2]) {
 
 /* The tree's hash key and replica id (docs/kvt.md 5, decision 12): the
  * key is SHA-256 of the store's space id, which sv made random and
- * unguessable, under a salt, so that the same image's store is one tree
+ * unguessable, under a salt, so that the same binary's store is one tree
  * in every Garden; the replica id is the first word of SHA-256 of the id,
  * another salt and the store's identity, so that two Gardens holding that
  * tree are two replicas of it. */

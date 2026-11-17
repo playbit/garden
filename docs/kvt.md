@@ -448,7 +448,7 @@ What else was considered is in parentheses.
     and unguessable, there is no randomness op yet, and a fork copies the
     key with the meta entry, so forks agree without one. (A randomness
     op: docs/concurrency.md 5.2 wants one eventually; not for this.) Two
-    Gardens running one image share the store id, so the replica id mixes
+    Gardens running one binary share the store id, so the replica id mixes
     in the store's identity as well (docs/kvts.md decision 11); the key
     stays the id's alone, which is what makes their two stores one tree.
 13. **`kv_put2` in K1**, a two-part value, so that a leaf of any size is

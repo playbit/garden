@@ -77,16 +77,16 @@ void sv_thread_policy(struct cell* c);
  * for a thread that may be about to enter KVM_RUN (sv/cell.c, cell_kick). */
 void sv_thread_kick(int64_t tid);
 /* Cells at run time (docs/m6.md 5), under the lock. sv_cell_start: a cell
- * from the image in a Memory object, as CELL_START's a says, in the slot
+ * from the binary in a Memory object, as CELL_START's a says, in the slot
  * it names or the lowest free one, its heap by the name; boot and sync,
  * which op_cell_start checked, move from parent's table into the cell's
  * as its boot_cap and sync. Its index, SYS_E_FULL with no slot or without
  * room for its spaces (docs/mailbox.md 6), SYS_E_BUSY when the replicator
  * writes its heap or store, SYS_E_INVALID for a named slot that is not
- * free, a second live replicator or an image that does not fit; nothing
+ * free, a second live replicator or a binary that does not fit; nothing
  * moved on an error. sv_cell_spawn (docs/mailbox.md 6): a cell in a free
- * slot from the parent's image, named by the parent's name and the entry,
- * on the image's heap and store, with the payload and the capabilities as
+ * slot from the parent's binary, named by the parent's name and the entry,
+ * on the binary's heap and store, with the payload and the capabilities as
  * its first message; the index of its Cell object, or SYS_E_FULL and
  * SYS_E_BUSY as a start's, SYS_E_INVALID for a name that does not fit.
  * sv_cell_stop: the cell ends as if it had exited, by its own thread, a
@@ -99,7 +99,7 @@ void sv_thread_kick(int64_t tid);
  * init and another cell lives. */
 int64_t sv_cell_start(
     struct cell*                 parent,
-    uint32_t                     image_object,
+    uint32_t                     binary_object,
     const struct sys_cell_start* a,
     struct cap*                  boot,
     struct cap*                  sync);

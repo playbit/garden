@@ -20,7 +20,7 @@
  * access produces a fault record rather than an MMIO exit (acceptance 3).
  *
  * The tables down to each level-2 table that is filled at run time are
- * constants in the image, written by sv's image copy, never by the cell.
+ * constants in the binary, written by sv's copy of it, never by the cell.
  * The window's level-2 table and its pool of level-3 tables, the heap's
  * level-2 table, the four of the space slots and the 128 of the data stacks
  * are zero in .bss (sv's RAM is zero-filled and nothing in those regions is
@@ -90,7 +90,7 @@ cell_l1:                             // level 1, 1 GiB per entry
   // commits it a part at a time at stage 2, and an access to a part not
   // committed leaves the cell (cell/sys.h, SYS_CELL_RAM_SIZE).
   //
-  // Decision: the first GiB, where the image, its static data and the
+  // Decision: the first GiB, where the binary, its static data and the
   // native stack are, in blocks of 2 MiB, as when it was all of RAM, so
   // that the map of everything a cell under 1 GiB touches is the one it
   // was; and every GiB after it a block entry of its own (Arm ARM,

@@ -10,12 +10,12 @@
  * promises them. Then it spawns cells of entry 1, each heard before the
  * next, whose .bss of 10 MiB is promised at their SPAWN and of which they
  * touch 6, until a SPAWN is refused. Then it grows data stack 0 by 48 MiB,
- * saying each megabyte, and exits when it has them all. With the image
+ * saying each megabyte, and exits when it has them all. With the binary
  * four times a root's share is spent on its cells, and its stack has what
  * is left of the pool in the blocks its start committed: it says 1 MiB
  * and is refused in its second.
  * The root and its cells are one share, an eighth of what the machine
- * held at startup (sv's "cells" line). Four of this image on a line are
+ * held at startup (sv's "cells" line). Four of this binary on a line are
  * four shares, half the machine's room, so each SPAWN refused and each
  * root's stack ended is refused for its share. Eight of them are more
  * shares than the room holds beside their 256 MiB of objects, so the
@@ -40,7 +40,7 @@
 const uint32_t cell_stack_count = 1;
 
 /* .bss, which nothing touches at the start (cell/start.S): promised to the
- * room at the start of every cell of this image, touched only by a leaf. */
+ * room at the start of every cell of this binary, touched only by a leaf. */
 static volatile uint8_t more[LEAF_FROM + LEAF];
 
 static void put_u64(uint64_t v) {

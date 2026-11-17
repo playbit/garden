@@ -1,7 +1,7 @@
 -- tests.actors: the actors example of lang.md 4, across cells
 -- (docs/lang_plan.md A7): an unbuffered jobs channel and a buffered results
 -- channel, each as its two handles; two workers, each a cell spawned from
--- this image, the first given clones of the receiving and sending handles
+-- this binary, the first given clones of the receiving and sending handles
 -- and the second the last rchan int, which moves into it; a third cell that
 -- only waits, holding the last wchan int of the results. Three jobs sent
 -- and three results received, in whatever order two cells make them, so

@@ -69,9 +69,9 @@ static _Noreturn void cell_dead(struct cell* c, const char* why) {
     sv_exit(SV_EXIT_CELL_DEAD);
 }
 
-/* "sv: <path>: " and what follows, then the end: an image sv cannot load
+/* "sv: <path>: " and what follows, then the end: a binary sv cannot load
  * is a problem of the line it was given. */
-static _Noreturn void image_dead(const char* path, const char* what) {
+static _Noreturn void binary_dead(const char* path, const char* what) {
     print_str(SV_STDERR, "sv: ");
     print_str(SV_STDERR, path);
     print_str(SV_STDERR, ": ");
@@ -80,29 +80,29 @@ static _Noreturn void image_dead(const char* path, const char* what) {
     sv_exit(SV_EXIT_SV_ERROR);
 }
 
-uint32_t cell_image_load(const char* path, uint64_t* size) {
+uint32_t cell_binary_load(const char* path, uint64_t* size) {
     int64_t fd = linux_openat(LINUX_AT_FDCWD, path, LINUX_O_RDONLY | LINUX_O_CLOEXEC);
     if (fd < 0) {
-        image_dead(path, "cannot open the image");
+        binary_dead(path, "cannot open the binary");
     }
-    /* The image must stay below the boot info page; .bss and the stack live
-     * above the image and are the linker script's problem (cell/cell.ld). */
+    /* The binary must stay below the boot info page; .bss and the stack live
+     * above the binary and are the linker script's problem (cell/cell.ld). */
     const uint64_t max = SYS_BOOT_INFO_IPA - SYS_CELL_RAM_IPA;
     int64_t        end = linux_lseek(fd, 0, LINUX_SEEK_END);
     if (end < 0 || linux_lseek(fd, 0, LINUX_SEEK_SET) != 0) {
-        image_dead(path, "cannot seek in the image");
+        binary_dead(path, "cannot seek in the binary");
     }
     if (end == 0) {
-        image_dead(path, "the image is empty");
+        binary_dead(path, "the binary is empty");
     }
     if ((uint64_t)end > max) {
-        image_dead(path, "the image does not fit below the boot info page");
+        binary_dead(path, "the binary does not fit below the boot info page");
     }
     uint64_t n = (uint64_t)end;
     int64_t  object = object_create_memory(
         (n + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1), OBJECT_OWNER_SV, NULL);
     if (object < 0) {
-        sv_die("no room in the pool for an image");
+        sv_die("no room in the pool for a binary");
     }
     uint8_t* dst = object_at((uint32_t)object)->host;
     uint64_t got = 0;
@@ -112,34 +112,34 @@ uint32_t cell_image_load(const char* path, uint64_t* size) {
             continue;
         }
         if (r <= 0) {
-            image_dead(path, "cannot read the image");
+            binary_dead(path, "cannot read the binary");
         }
         got += (uint64_t)r;
     }
     if (linux_close(fd) < 0) {
-        image_dead(path, "cannot close the image");
+        binary_dead(path, "cannot close the binary");
     }
-    if (cell_image_blocks((uint32_t)object, n) == 0) {
-        image_dead(
+    if (cell_binary_blocks((uint32_t)object, n) == 0) {
+        binary_dead(
             path,
-            "byte 8 is not the blocks of RAM the image needs before main (cell/sys.h, "
-            "SYS_IMAGE_RAM): linked before that word, or not by cell/cell.ld");
+            "byte 8 is not the blocks of RAM the binary needs before main (cell/sys.h, "
+            "SYS_BINARY_RAM): linked before that word, or not by cell/cell.ld");
     }
     *size = n;
     return (uint32_t)object;
 }
 
-/* The image, a Memory object of the pool that a spawn copies too
- * (docs/mailbox.md 6; cell_image_load), into the slot's RAM. */
-static void load_image(struct cell* c, uint32_t image_object, uint64_t image_size) {
-    c->image_object = image_object;
-    c->image_size = image_size;
-    object_hold(c->image_object, SYS_RIGHT_READ); /* the cell's own, until it ends (cell_finish) */
-    memcpy(c->ram, object_at(c->image_object)->host, c->image_size);
+/* The binary, a Memory object of the pool that a spawn copies too
+ * (docs/mailbox.md 6; cell_binary_load), into the slot's RAM. */
+static void load_binary(struct cell* c, uint32_t binary_object, uint64_t binary_size) {
+    c->binary_object = binary_object;
+    c->binary_size = binary_size;
+    object_hold(c->binary_object, SYS_RIGHT_READ); /* the cell's own, until it ends (cell_finish) */
+    memcpy(c->ram, object_at(c->binary_object)->host, c->binary_size);
     say(c, "");
     print_str(SV_STDERR, c->path);
     print_str(SV_STDERR, ", ");
-    print_u64(SV_STDERR, c->image_size);
+    print_u64(SV_STDERR, c->binary_size);
     print_str(SV_STDERR, " bytes at ");
     print_hex(SV_STDERR, SYS_CELL_RAM_IPA);
     print_str(SV_STDERR, "\n");
@@ -243,7 +243,7 @@ static enum start_cause cause_of(enum vm_part part) {
  * huge ones between: small where every cell touches a little and most
  * touch no more, huge where a cell that uses its RAM goes on to.
  *
- * The first two blocks, 4 MiB: the image; .bss, 2 MiB of it the
+ * The first two blocks, 4 MiB: the binary; .bss, 2 MiB of it the
  * runtime's, most of that tables it fills as the program maps things; and
  * the start of the page pool, which the runtime hands out lowest page
  * first (cell/stack.c), so that the first 2 MiB or so of a program's data
@@ -294,7 +294,7 @@ _Static_assert(
  *
  * Either way the RAM a cell is written into is zero, every byte: new from
  * the host, dropped here, or dropped at the last cell's end. The cell
- * counts on it for all that its image and its boot state do not cover,
+ * counts on it for all that its binary and its boot state do not cover,
  * its .bss first (cell/sys.h, SYS_CELL_RAM_SIZE), so no path may hand a
  * slot's RAM on as it was. */
 static int64_t slot_vm(struct cell* c, uint32_t blocks, struct vm_refusal* why) {
@@ -327,7 +327,7 @@ static int64_t slot_vm(struct cell* c, uint32_t blocks, struct vm_refusal* why) 
         sv_die("bug: a start's blocks of RAM out of their range");
     }
     /* The start's blocks and the boot state, the two parts of RAM a cell
-     * has from its start (cell/sys.h, SYS_CELL_RAM_SIZE): the image, .bss
+     * has from its start (cell/sys.h, SYS_CELL_RAM_SIZE): the binary, .bss
      * and the pool's first SYS_POOL_MIN, which the cell touches before its
      * main, and the native stack, the CQ, the boot info and the ring. */
     const struct vm_region regions[2] = {
@@ -419,15 +419,16 @@ static void fresh_state(struct cell* c, uint32_t index) {
     memset(c->display_memslot, 0, sizeof c->display_memslot);
 }
 
-/* What a start's caller read of the image (cell_image_blocks) and passes
- * on, checked where it is used: a Memory object that holds the image, and
+/* What a start's caller read of the binary (cell_binary_blocks) and passes
+ * on, checked where it is used: a Memory object that holds the binary, and
  * blocks that hold it too. */
-static void start_check(uint32_t image_object, uint64_t image_size, uint32_t blocks) {
-    const struct object* image = object_at(image_object);
-    if (image->kind != SYS_OBJ_MEMORY || image_size > image->size || blocks < CELL_RAM_START_LEAST
-        || blocks > SYS_RAM_BLOCKS_MAX || image_size > (uint64_t)blocks * SYS_BLOCK_SIZE)
+static void start_check(uint32_t binary_object, uint64_t binary_size, uint32_t blocks) {
+    const struct object* binary = object_at(binary_object);
+    if (binary->kind != SYS_OBJ_MEMORY || binary_size > binary->size
+        || blocks < CELL_RAM_START_LEAST || blocks > SYS_RAM_BLOCKS_MAX
+        || binary_size > (uint64_t)blocks * SYS_BLOCK_SIZE)
     {
-        sv_die("bug: a start of an image that is no Memory object, or not within its blocks");
+        sv_die("bug: a start of a binary that is no Memory object, or not within its blocks");
     }
 }
 
@@ -435,13 +436,13 @@ void cell_create(
     struct cell* c,
     uint32_t     index,
     const char*  path,
-    uint32_t     image_object,
-    uint64_t     image_size,
+    uint32_t     binary_object,
+    uint64_t     binary_size,
     uint32_t     blocks) {
     if (c->state != CELL_FREE) {
         sv_die("bug: a cell made in a slot that is not free");
     }
-    start_check(image_object, image_size, blocks);
+    start_check(binary_object, binary_size, blocks);
     c->path = path;
     copy_name(c->heap_name, path);
     struct vm_refusal why;
@@ -452,20 +453,20 @@ void cell_create(
     fresh_state(c, index);
     c->ram_start = blocks;
     ram_charge_start(c);
-    load_image(c, image_object, image_size);
+    load_binary(c, binary_object, binary_size);
     write_boot_state(c);
 }
 
-uint32_t cell_image_blocks(uint32_t image_object, uint64_t image_size) {
-    const struct object* image = object_at(image_object);
-    if (image->kind != SYS_OBJ_MEMORY || image_size < SYS_IMAGE_RAM + sizeof(uint64_t)
-        || image_size > image->size)
+uint32_t cell_binary_blocks(uint32_t binary_object, uint64_t binary_size) {
+    const struct object* binary = object_at(binary_object);
+    if (binary->kind != SYS_OBJ_MEMORY || binary_size < SYS_BINARY_RAM + sizeof(uint64_t)
+        || binary_size > binary->size)
     {
         return 0;
     }
-    uint64_t word; /* sv's own copy of the image, not the cell's RAM: read once, here */
-    memcpy(&word, image->host + SYS_IMAGE_RAM, sizeof word);
-    uint64_t own = (image_size + SYS_BLOCK_SIZE - 1) / SYS_BLOCK_SIZE;
+    uint64_t word; /* sv's own copy of the binary, not the cell's RAM: read once, here */
+    memcpy(&word, binary->host + SYS_BINARY_RAM, sizeof word);
+    uint64_t own = (binary_size + SYS_BLOCK_SIZE - 1) / SYS_BLOCK_SIZE;
     if (word < own || word > SYS_RAM_BLOCKS_MAX) {
         return 0;
     }
@@ -475,38 +476,38 @@ uint32_t cell_image_blocks(uint32_t image_object, uint64_t image_size) {
 int64_t cell_prepare(
     struct cell* c,
     uint32_t     index,
-    uint32_t     image_object,
-    uint64_t     image_size,
+    uint32_t     binary_object,
+    uint64_t     binary_size,
     uint32_t     blocks,
     const char*  name,
     const char*  by) {
     if (c->state != CELL_FREE) {
         sv_die("bug: a cell prepared in a slot that is not free");
     }
-    start_check(image_object, image_size, blocks);
+    start_check(binary_object, binary_size, blocks);
     struct vm_refusal why;
     if (slot_vm(c, blocks, &why) < 0) {
         return start_refused(cause_of(why.part), why.call, why.err);
     }
     /* From here nothing fails, and the cell is written. */
-    const struct object* image = object_at(image_object);
+    const struct object* binary = object_at(binary_object);
     copy_name(c->name, name);
     c->path = c->name;
     fresh_state(c, index);
     c->ram_start = blocks;
     ram_charge_start(c);
-    c->image_object = image_object;
-    c->image_size = image_size;
-    /* sv's own capability to the image while the cell lives, released
+    c->binary_object = binary_object;
+    c->binary_size = binary_size;
+    /* sv's own capability to the binary while the cell lives, released
      * where it ends (cell_finish): a spawn copies from it, whatever the
      * cell that started this one does with its handle. Taken here, after
      * everything the host could refuse. */
-    object_hold(image_object, SYS_RIGHT_READ);
-    memcpy(c->ram, image->host, image_size);
+    object_hold(binary_object, SYS_RIGHT_READ);
+    memcpy(c->ram, binary->host, binary_size);
     say(c, "");
     print_str(SV_STDERR, c->path);
     print_str(SV_STDERR, ", ");
-    print_u64(SV_STDERR, image_size);
+    print_u64(SV_STDERR, binary_size);
     print_str(SV_STDERR, " bytes at ");
     print_hex(SV_STDERR, SYS_CELL_RAM_IPA);
     print_str(SV_STDERR, ", ");
@@ -687,7 +688,7 @@ static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
      * never drops its own end (sv/main.c, give_port): so the order is a
      * precaution today, and endpoint_pair_free checks what it is for. */
     cap_table_end(&c->caps);
-    cap_release(c->image_object, SYS_RIGHT_READ); /* sv's own, taken where the cell was made */
+    cap_release(c->binary_object, SYS_RIGHT_READ); /* sv's own, taken where the cell was made */
     untakeable_discard();
     discard_run();
     untakeable_check();
@@ -2056,7 +2057,7 @@ static int64_t op_cap_clone(struct cell* c, const struct sys_slot* s) {
 
 /* SPAWN (docs/mailbox.md 6; Decision 9 of docs/mailbox.md 13: no System
  * handle, an entry index, a Cell capability with WRITE alone whose drop
- * ends the cell): a cell from this cell's image with the entry a, its
+ * ends the cell): a cell from this cell's binary with the entry a, its
  * first message the payload and the handles as MSG_SEND takes them; the
  * handles leave this table for the new cell's, and the Cell capability
  * comes back. */
@@ -2431,7 +2432,7 @@ static int64_t start_handle(struct cell* c, uint64_t handle, struct cap** k) {
 
 /* CELL_START (docs/m6.md 5): by the System's holder of WRITE, the struct
  * sys_cell_start at b copied out of the cell's RAM and checked whole, its
- * image a Memory object the cell holds with READ, its boot and sync
+ * binary a Memory object the cell holds with READ, its boot and sync
  * handles before anything moves; sv_cell_start does the rest. */
 static int64_t op_cell_start(struct cell* c, const struct sys_slot* s) {
     if ((s->c | s->d | s->e | s->f) != 0) {
@@ -2462,7 +2463,7 @@ static int64_t op_cell_start(struct cell* c, const struct sys_slot* s) {
     {
         return SYS_E_INVALID;
     }
-    struct cap* mem = cap_lookup(&c->caps, a.image, SYS_OBJ_MEMORY);
+    struct cap* mem = cap_lookup(&c->caps, a.binary, SYS_OBJ_MEMORY);
     if (mem == NULL) {
         return SYS_E_INVALID;
     }
@@ -2933,7 +2934,7 @@ void cell_ram_recharge(struct cell* c, struct share* from, struct share* to) {
  * the cell lives (sv/cell.h, ram_whole). Bound: SYS_RAM_UNITS, and the
  * pagemap read of every unit not yet whole, 1.2 us for each 2 MiB of it.
  * A pool that fills the pages it takes leaves its last unit or two, and
- * the image's .bss its untouched blocks. A program that touches a page
+ * the binary's .bss its untouched blocks. A program that touches a page
  * here and there in each large unit leaves them all, and a recount then
  * reads all of its RAM: 3 ms for a cell of 5 GiB and 25 to 41 for one of
  * 64, under sv's lock, where a cell of 1 GiB was 0.6 at the most. Debt,

@@ -115,7 +115,7 @@ int64_t cell_msg_send_wait(
     uint32_t       flags);
 int64_t cell_cap_clone(int64_t handle, uint32_t rights);
 int64_t cell_cap_drop(int64_t handle);
-/* SPAWN (docs/mailbox.md 6): a cell from this image running cell_main
+/* SPAWN (docs/mailbox.md 6): a cell from this binary running cell_main
  * with boot->entry = entry, the payload and the handles its first message,
  * as cell_msg_send takes them; its Cell handle, WRITE, or an error. */
 int64_t cell_spawn(
@@ -246,12 +246,12 @@ int64_t cell_kv_close(struct kv* s);
  * closes it. */
 int64_t cell_kv_open_snapshot(int64_t handle, struct kv* s);
 
-/* The cell's default store (docs/kv.md 5): the space sv names by the image
+/* The cell's default store (docs/kv.md 5): the space sv names by the binary
  * as it names the heap, forked with it under fork=, given in the boot
  * info and mapped at the first call, which a cell that never stores
  * nothing never pays for. cell_store: the store, open; cell_store_handle:
  * its space's handle, for cell_commit with whatever belongs in the same
- * transaction. Two cells of one image share it, as they share the heap,
+ * transaction. Two cells of one binary share it, as they share the heap,
  * under the same single-writer convention (docs/m2.md 1). */
 struct kv* cell_store(void);
 int64_t    cell_store_handle(void);
@@ -269,7 +269,7 @@ int64_t cell_sync_endpoint(void);
 
 /* The default store as a tree (docs/kvt.md 5): the hash key and replica
  * id kvt_init takes, the key from the store's space id, which names the
- * same image's tree in every Garden, the replica id from the id and the
+ * same binary's tree in every Garden, the replica id from the id and the
  * store's identity, which tells the Gardens apart. */
 void cell_store_tree_key(uint8_t hash_key[SHA256_SIZE], uint64_t* replica_id);
 /* The same for any space by id: what its owner would derive (docs/kvr.md 3). */

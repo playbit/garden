@@ -9,10 +9,10 @@
  * of instruction fetches and data accesses when stage 1 address translation
  * is disabled"), so a location written then could be shadowed by a stale
  * cache line once caching is on ("Mismatched memory attributes"). The
- * translation tables are therefore constants in the image (cell/mmu.S).
+ * translation tables are therefore constants in the binary (cell/mmu.S).
  *
  * Nothing here zeroes .bss: it is zero when the cell starts, because sv
- * gives a cell RAM whose every byte outside the image and the boot state
+ * gives a cell RAM whose every byte outside the binary and the boot state
  * is zero (cell/sys.h, SYS_CELL_RAM_SIZE). A loop over it would touch
  * every page of it, 2 MiB of tables and state in the smallest program,
  * which the host would then have to back for a cell that uses a few of
@@ -25,14 +25,14 @@
   .globl _start
   .type _start, %function
 _start:
-  b 1f                               // over the image's word
+  b 1f                               // over the binary's word
   .word 0
-  // The image's word at byte SYS_IMAGE_RAM (cell/sys.h): the blocks of RAM
-  // from its base that this image and its .bss and the pool's first
+  // The binary's word at byte SYS_BINARY_RAM (cell/sys.h): the blocks of RAM
+  // from its base that this binary and its .bss and the pool's first
   // SYS_POOL_MIN take, which sv reads and commits before the cell runs.
   // cell/cell.ld computes it. Nothing here touches it.
-  .if (. - _start) != SYS_IMAGE_RAM
-  .error "the image's word is not at SYS_IMAGE_RAM"
+  .if (. - _start) != SYS_BINARY_RAM
+  .error "the binary's word is not at SYS_BINARY_RAM"
   .endif
   .quad __ram_blocks
 1:

@@ -133,10 +133,10 @@ let instanceProperty = prop("string", "the instance, \"garden\" by default; anot
 
 let tools: [Tool] = [
     Tool(name: "garden_boot",
-         description: "Boot an instance of Garden through vzrun and wait for its gateway's first pong. images are the cells, "
+         description: "Boot an instance of Garden through vzrun and wait for its gateway's first pong. binaries are the cells, "
              + "by index from 0, as paths relative to the repository (_build/apps/<name>.bin or _build/tests/<name>.bin, built by make); gateway is "
              + "the index of the cell that serves this port, compositor the index of the one that holds the Display, gpu the "
-             + "index of the GPU's cell, with which the compositor draws. The desktop: images "
+             + "index of the GPU's cell, with which the compositor draws. The desktop: binaries "
              + "[\"_build/apps/compositor.g.bin\",\"_build/apps/gateway.bin\",\"_build/apps/gpu.bin\"], compositor 0, gateway 1, "
              + "gpu 2; garden "
              + "adds init, _build/apps/init.bin, as the last cell, which holds every root capability and wires the roles. The VM "
@@ -144,11 +144,11 @@ let tools: [Tool] = [
              + "keyboard where it is, offscreen true runs without a window, for a run nobody watches. The result has the pid, "
              + "the boot's time and the console's tail. Instances share the store image, so run one at a time, unless incognito: "
              + "then the instance runs on a copy-on-write clone of the image that is thrown away with it, nothing it commits "
-             + "reaches the image, and instances can run side by side; pair it with offscreen for a test. With no images "
+             + "reaches the image, and instances can run side by side; pair it with offscreen for a test. With no binaries "
              + "the instance boots the root that its boot space holds as current (garden_stage, garden_activate), or the one "
              + "system names; without gateway, compositor and gpu, which then come from the root.",
-         properties: ["images": strings("the images, in cell order; none boots the boot space"),
-                      "system": prop("string", "with no images: the root to boot, 64 hexadecimal digits, from whichever slot holds it"),
+         properties: ["binaries": strings("the binaries, in cell order; none boots the boot space"),
+                      "system": prop("string", "with no binaries: the root to boot, 64 hexadecimal digits, from whichever slot holds it"),
                       "gateway": prop("integer", "the cell that serves this port"),
                       "compositor": prop("integer", "the cell that holds the Display"),
                       "gpu": prop("integer", "the GPU's cell, _build/apps/gpu.bin, which a line with a compositor needs"),
@@ -164,7 +164,7 @@ let tools: [Tool] = [
     Tool(name: "garden_apps",
          description: "The apps in the repository, one line each: the source (a program of the source tree src/ in the app "
              + "language, apps.<name>.main or tests.<name>.main, whose file is src/apps/<name>.g or src/tests/<name>.g; "
-             + "apps/<name>.c or tests/<name>.c in C), what its header says it is, and its image under _build/apps or "
+             + "apps/<name>.c or tests/<name>.c in C), what its header says it is, and its binary under _build/apps or "
              + "_build/tests with its size when it is built. Under apps are the cells the system runs and the apps people use, "
              + "under tests the tests, benchmarks and demos. An app whose "
              + "line calls it a client of the compositor has a GUI: garden_load it with client true. Read this before writing "
@@ -188,16 +188,16 @@ let tools: [Tool] = [
              + "main of src/apps/<name>.g and what it reaches in src/, and a test's under _build/tests from tests/<name>.c "
              + "or tests.<name>.main the same way, with the whole build's flags and link, in a tenth "
              + "to a third of a second, touching no instance, nor sv, the initramfs, vzrun or garden: safe while instances "
-             + "run and beside other builds of an app, of this one too. The result text names the image; a build that failed is an error result "
-             + "with the compiler's and the linker's lines. Then garden_load the image, which is read from _build on "
-             + "the Mac: no reboot. It builds nothing but the image: not the compiler, not the cell runtime. When the "
+             + "run and beside other builds of an app, of this one too. The result text names the binary; a build that failed is an error result "
+             + "with the compiler's and the linker's lines. Then garden_load the binary, which is read from _build on "
+             + "the Mac: no reboot. It builds nothing but the binary: not the compiler, not the cell runtime. When the "
              + "Makefile or a source under cell/, lib/ or lang/ changed since the whole build, make, it refuses and says "
-             + "to run make, which is for work on Garden itself and builds every image.",
+             + "to run make, which is for work on Garden itself and builds every binary.",
          properties: ["app": prop("string", "apps/<name>.c or tests/<name>.c, a C source relative to the repository, or "
                                   + "apps.<name>.main or tests.<name>.main, a program of src/")],
          required: ["app"], readOnly: false),
     Tool(name: "garden_load",
-         description: "Start a cell from an image without a reboot: a garden_push of the image into the instance's image cache and a "
+         description: "Start a cell from a binary without a reboot: a garden_push of the binary into the instance's binary cache and a "
              + "garden_start of its hash under the label /garden/<path>, so that a reloaded program finds the heap its earlier runs "
              + "made. client true makes it a client of the compositor, with a tile to draw in, and the result then also names the "
              + "first frame that drew it, so that garden_input and garden_tree after it see the cell. The result is the cell's index. "
@@ -206,43 +206,43 @@ let tools: [Tool] = [
              + "named in the instructions. discard true is a development start, for a program whose persistent roots' types "
              + "changed in a way their stored values cannot be read by: each such root starts as its zero value. Damage still "
              + "ends the cell.",
-         properties: ["image": prop("string", "the image, relative to the repository"), "client": prop("boolean", "a client of the compositor; false by default"),
+         properties: ["binary": prop("string", "the binary, relative to the repository"), "client": prop("boolean", "a client of the compositor; false by default"),
                       "discard": prop("boolean", "a development start: a persistent root whose stored value is of another form it cannot read is its zero value, with a warning in the log, where damage still ends the cell (docs/lang.md 3); false by default"),
                       "ram": prop("number", "the share of RAM of the cell's slot in MiB, for the cell and the cells spawned under it, a multiple of 2; the default, without it, is an eighth of the machine's memory, at which a program that runs away is ended; the machine's memory is asked all the same"),
                       "wait": prop("number", "seconds to wait for the cell's end; 0 by default")],
-         required: ["image"], readOnly: false),
+         required: ["binary"], readOnly: false),
     Tool(name: "garden_push",
-         description: "Put an image into the instance's image cache, which init keeps in its store across boots, named by the "
+         description: "Put a binary into the instance's binary cache, which init keeps in its store across boots, named by the "
              + "SHA-256 of its bytes: the result is the hash, 64 hexadecimal digits, and whether it was stored or the cache held it "
-             + "already. An image of more than 1,048,560 bytes is refused.",
-         properties: ["image": prop("string", "the image, relative to the repository")], required: ["image"], readOnly: false),
+             + "already. A binary of more than 1,048,560 bytes is refused.",
+         properties: ["binary": prop("string", "the binary, relative to the repository")], required: ["binary"], readOnly: false),
     Tool(name: "garden_start",
-         description: "Start a cell from an image in the cache by its hash, under a label: the label names the cell, its heap and its "
-             + "default store, so that two starts under one label share them; it pins nothing, and a running cell keeps its image. "
+         description: "Start a cell from a binary in the cache by its hash, under a label: the label names the cell, its heap and its "
+             + "default store, so that two starts under one label share them; it pins nothing, and a running cell keeps its binary. "
              + "client true makes it a client of the compositor and the result names its first frame. A hash the cache does not hold "
              + "is refused, and so is a label with # or one a system cell runs under (init, the compositor, the gateway, the "
              + "replicator, the peer cell).",
-         properties: ["hash": prop("string", "64 hexadecimal digits, from garden_push or garden_images"),
+         properties: ["hash": prop("string", "64 hexadecimal digits, from garden_push or garden_binaries"),
                       "label": prop("string", "the cell's name, 1 to 231 bytes"),
                       "client": prop("boolean", "a client of the compositor; false by default"),
                       "discard": prop("boolean", "a development start: a persistent root whose stored value is of another form it cannot read is its zero value, with a warning in the log, where damage still ends the cell (docs/lang.md 3); false by default"),
                       "ram": prop("number", "the share of RAM of the cell's slot in MiB, for the cell and the cells spawned under it, a multiple of 2; the default, without it, is an eighth of the machine's memory, at which a program that runs away is ended; the machine's memory is asked all the same"),
                       "wait": prop("number", "seconds to wait for the cell's end; 0 by default")],
          required: ["hash", "label"], readOnly: false),
-    Tool(name: "garden_images",
-         description: "The image cache: each image's hash, size, the pins that name it and how many running cells were started from "
+    Tool(name: "garden_binaries",
+         description: "The binary cache: each binary's hash, size, the pins that name it and how many running cells were started from "
              + "it, then each pin's name and hash.",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_pin",
-         description: "Pin a hash under a name, 1 to 240 bytes, so that a collection keeps the image; the hash need not be cached. "
-             + "Pins are made only here, 64 at most; an image no pin names and no cell runs is what a collection deletes.",
+         description: "Pin a hash under a name, 1 to 240 bytes, so that a collection keeps the binary; the hash need not be cached. "
+             + "Pins are made only here, 64 at most; a binary no pin names and no cell runs is what a collection deletes.",
          properties: ["name": prop("string", "the pin's name"), "hash": prop("string", "64 hexadecimal digits")],
          required: ["name", "hash"], readOnly: false),
     Tool(name: "garden_unpin",
-         description: "Delete a pin by its name; the image stays until a collection finds nothing else keeps it.",
+         description: "Delete a pin by its name; the binary stays until a collection finds nothing else keeps it.",
          properties: ["name": prop("string", "the pin's name")], required: ["name"], readOnly: false),
     Tool(name: "garden_collect",
-         description: "Collect the image cache: every image that no pin names, no running cell was started from and no root of the boot space names is deleted and "
+         description: "Collect the binary cache: every binary that no pin names, no running cell was started from and no root of the boot space names is deleted and "
              + "the store compacted. The result is how many were deleted.",
          properties: [:], required: [], readOnly: false),
     Tool(name: "garden_stop",
@@ -252,15 +252,15 @@ let tools: [Tool] = [
     Tool(name: "garden_stage",
          description: "Stage a root in the instance's boot space, its trial slot: the sv it requires, the init that wires it, and "
              + "the compositor, the gateway (required), the replicator, the source cell and the GPU cell it starts, each a hash in "
-             + "the image cache or an image path, pushed first; the compositor, _build/apps/compositor.g.bin, draws with the "
+             + "the binary cache or a binary path, pushed first; the compositor, _build/apps/compositor.g.bin, draws with the "
              + "GPU cell, _build/apps/gpu.bin, so a root with a compositor names both and one without the GPU cell is "
              + "refused. The result is the root's hash; the staged root runs only once "
              + "garden_try or garden_activate boots it.",
          properties: ["sv": prop("string", "the sv: _build/sv, or a hash"), "init": prop("string", "init: _build/apps/init.bin, or a hash"),
-                      "compositor": prop("string", "the compositor's image or hash"), "gateway": prop("string", "the gateway's image or hash"),
-                      "replicator": prop("string", "the replicator's image or hash"),
-                      "source": prop("string", "the source cell's image or hash"),
-                      "gpu": prop("string", "the GPU cell's image or hash")],
+                      "compositor": prop("string", "the compositor's binary or hash"), "gateway": prop("string", "the gateway's binary or hash"),
+                      "replicator": prop("string", "the replicator's binary or hash"),
+                      "source": prop("string", "the source cell's binary or hash"),
+                      "gpu": prop("string", "the GPU cell's binary or hash")],
          required: ["sv", "init", "gateway"], readOnly: false),
     Tool(name: "garden_src",
          description: "An operation on the instance's source graph, which its source cell holds (docs/source.md 6): lang graph's, "
@@ -278,7 +278,7 @@ let tools: [Tool] = [
          required: ["operation"], readOnly: false),
     Tool(name: "garden_roots",
          description: "The instance's boot space: the roots in current, good and trial, each with its sv, init, line and attempts, and "
-             + "which one the instance was booted from (none: a test run, booted from images).",
+             + "which one the instance was booted from (none: a test run, booted from binaries).",
          properties: [:], required: [], readOnly: true),
     Tool(name: "garden_try",
          description: "Boot a staged root beside the instance without changing it: a second instance, <instance>-try, incognito on a "
@@ -306,7 +306,7 @@ let tools: [Tool] = [
              + "one, in whichever cell's table, is to the other end; for a Cell, the cell it ends when dropped. Two "
              + "capabilities with one object, in any two tables, are to one thing, and holds is how many capabilities "
              + "name the object in all: every table's, those inside messages, and sv's own, one for every cell that runs "
-             + "from an image's Memory object.",
+             + "from a binary's Memory object.",
          properties: ["cell": prop("integer", "the cell's index")], required: ["cell"], readOnly: true),
     Tool(name: "garden_spaces",
          description: "The store's spaces: id, blocks, generation and, while a capability names the space, its object and how "
@@ -420,19 +420,19 @@ struct ToolResult {
 // order. An app is its C source, apps/<name>.c or tests/<name>.c, or a
 // program of the source tree, apps.<name>.main or tests.<name>.main: the
 // script's words, and it is the script that
-// says what is neither. It prints the path of the image it wrote and, when
+// says what is neither. It prints the path of the binary it wrote and, when
 // it wrote none, why: what it has to say itself, or the compilers' and the
 // linker's lines. A build that failed is a Failure whose message is those
 // lines, so that they are the tool's error text; one that passed names the
-// image and its size.
+// binary and its size.
 let buildApp = "tools/build-app.sh"
 
 struct BuildResult {
     let lines: [String]
-    let image: String
+    let binary: String
     let bytes: Int
     let ms: UInt64
-    var line: String { "built \(image), \(bytes) bytes, in \(ms) ms" }
+    var line: String { "built \(binary), \(bytes) bytes, in \(ms) ms" }
 }
 
 func build(app: String) throws -> BuildResult {
@@ -458,11 +458,11 @@ func build(app: String) throws -> BuildResult {
     if p.terminationStatus != 0 {
         throw Failure((["\(buildApp) \(app) exited \(p.terminationStatus):"] + lines).joined(separator: "\n"))
     }
-    guard let image = lines.last,
-          let bytes = (try? FileManager.default.attributesOfItem(atPath: repo + "/" + image))?[.size] as? Int else {
-        throw Failure((["\(buildApp) \(app) exited 0 and its last line names no image:"] + lines).joined(separator: "\n"))
+    guard let binary = lines.last,
+          let bytes = (try? FileManager.default.attributesOfItem(atPath: repo + "/" + binary))?[.size] as? Int else {
+        throw Failure((["\(buildApp) \(app) exited 0 and its last line names no binary:"] + lines).joined(separator: "\n"))
     }
-    return BuildResult(lines: Array(lines.dropLast()), image: image, bytes: bytes, ms: ms)
+    return BuildResult(lines: Array(lines.dropLast()), binary: binary, bytes: bytes, ms: ms)
 }
 
 func cellJSON(_ c: CellInfo) -> [String: Any] {
@@ -506,7 +506,7 @@ func rootJSON(_ r: RootInfo) -> [String: Any] {
         out["hash"] = r.root
         out["attempts"] = Int(r.attempts)
         out["sv"] = r.sv
-        out["init"] = r.initImage
+        out["init"] = r.initBinary
         out["line"] = r.words
     }
     return out
@@ -524,12 +524,12 @@ func instanceJSON(_ i: InstanceInfo) -> [String: Any] {
 // of the source tree, whose namespace is the file src/apps/<name>.g, and a
 // test the same under tests; what the comment at its top says it is (the
 // first sentence, the "apps/<name>.c:" or "tests.<name>:" opener dropped),
-// which in a namespace's file is the namespace's comment; and its image,
+// which in a namespace's file is the namespace's comment; and its binary,
 // _build/apps/<name>.bin or <name>.g.bin, or the same under _build/tests.
 struct AppInfo {
     let source: String
-    let image: String
-    let bytes: Int? // nil when the image is not built
+    let binary: String
+    let bytes: Int? // nil when the binary is not built
     let description: String
 }
 
@@ -590,21 +590,21 @@ func appDescription(text: String) -> String {
 // The apps first, then the tests.
 func apps() -> [AppInfo] {
     var list: [AppInfo] = []
-    func size(_ image: String) -> Int? {
-        (try? FileManager.default.attributesOfItem(atPath: repo + "/" + image))?[.size] as? Int
+    func size(_ binary: String) -> Int? {
+        (try? FileManager.default.attributesOfItem(atPath: repo + "/" + binary))?[.size] as? Int
     }
     for top in ["apps", "tests"] {
         let dir = repo + "/" + top
         for n in ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).sorted() where n.hasSuffix(".c") {
-            let image = "_build/\(top)/" + String(n.dropLast(2)) + ".bin"
-            list.append(AppInfo(source: top + "/" + n, image: image, bytes: size(image), description: appDescription(dir + "/" + n)))
+            let binary = "_build/\(top)/" + String(n.dropLast(2)) + ".bin"
+            list.append(AppInfo(source: top + "/" + n, binary: binary, bytes: size(binary), description: appDescription(dir + "/" + n)))
         }
         let tree = repo + "/src/" + top
         for file in ((try? FileManager.default.contentsOfDirectory(atPath: tree)) ?? []).sorted() where file.hasSuffix(".g") {
             if !hasMain(tree + "/" + file) { continue }
             let n = String(file.dropLast(2))
-            let image = "_build/\(top)/" + n + ".g.bin"
-            list.append(AppInfo(source: "\(top).\(n).main", image: image, bytes: size(image),
+            let binary = "_build/\(top)/" + n + ".g.bin"
+            list.append(AppInfo(source: "\(top).\(n).main", binary: binary, bytes: size(binary),
                                 description: appDescription(text: namespaceComment(tree + "/" + file))))
         }
     }
@@ -642,11 +642,11 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
     switch name {
     case "garden_boot":
         let instance = try Instance(try a.instance)
-        let images = try a.strings("images") ?? []
+        let binaries = try a.strings("binaries") ?? []
         var spec = BootSpec()
-        spec.images = images
+        spec.binaries = binaries
         let gateway = try a.int("gateway")
-        if !images.isEmpty && gateway == nil { throw RPCError(-32602, "gateway: the cell that serves this port") }
+        if !binaries.isEmpty && gateway == nil { throw RPCError(-32602, "gateway: the cell that serves this port") }
         if let root = try a.string("system") { spec.options.append("system=" + root) }
         for key in ["gateway", "compositor", "gpu", "frames"] {
             guard let n = try a.int(key) else { continue }
@@ -674,8 +674,8 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         return ToolResult(lines: ["\(name) halted", "console:"] + consoleTail(c.instance, 20).map { "  " + $0 })
     case "garden_apps":
         let list = apps()
-        return ToolResult(lines: list.map { "\($0.source): \($0.description) Image \($0.image), " + ($0.bytes.map { "\($0) bytes." } ?? "not built.") },
-                          structured: ["apps": list.map { ["source": $0.source, "image": $0.image, "built": $0.bytes != nil,
+        return ToolResult(lines: list.map { "\($0.source): \($0.description) Binary \($0.binary), " + ($0.bytes.map { "\($0) bytes." } ?? "not built.") },
+                          structured: ["apps": list.map { ["source": $0.source, "binary": $0.binary, "built": $0.bytes != nil,
                                                            "bytes": $0.bytes ?? 0, "description": $0.description] }])
     case "garden_instances":
         let list = try instances(held: held)
@@ -692,17 +692,17 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
     case "garden_build":
         guard let app = try a.string("app") else { throw RPCError(-32602, "app: apps/<name>.c, tests/<name>.c, apps.<name>.main or tests.<name>.main") }
         let r = try build(app: app)
-        return ToolResult(lines: r.lines + [r.line], structured: ["image": r.image, "bytes": r.bytes, "ms": Int(r.ms)])
+        return ToolResult(lines: r.lines + [r.line], structured: ["binary": r.binary, "bytes": r.bytes, "ms": Int(r.ms)])
     case "garden_load":
         let c = try connection(try a.instance)
-        guard let image = try a.string("image") else { throw RPCError(-32602, "image: the path") }
+        guard let binary = try a.string("binary") else { throw RPCError(-32602, "binary: the path") }
         let client = try a.bool("client") ?? false
-        let r = try load(c, image: image, client: client, discard: try a.bool("discard") ?? false, ramMiB: try ramMiB(a))
+        let r = try load(c, binary: binary, client: client, discard: try a.bool("discard") ?? false, ramMiB: try ramMiB(a))
         return try followStart(c, cell: r.cell, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
                                structured: ["cell": Int(r.cell), "name": r.name, "bytes": r.bytes, "us": Int(r.us)])
     case "garden_push":
-        guard let image = try a.string("image") else { throw RPCError(-32602, "image: the path") }
-        let r = try push(try connection(try a.instance), image: image)
+        guard let binary = try a.string("binary") else { throw RPCError(-32602, "binary: the path") }
+        let r = try push(try connection(try a.instance), binary: binary)
         return ToolResult(lines: [r.line], structured: ["hash": r.hash, "bytes": r.bytes, "stored": r.stored, "us": Int(r.us)])
     case "garden_start":
         let c = try connection(try a.instance)
@@ -712,10 +712,10 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let r = try start(c, hash: hash, label: label, client: client, discard: try a.bool("discard") ?? false, ramMiB: try ramMiB(a))
         return try followStart(c, cell: r.cell, client: client, wait: try a.double("wait") ?? 0, lines: [r.line],
                                structured: ["cell": Int(r.cell), "label": r.label, "us": Int(r.us)])
-    case "garden_images":
-        let l = try images(try connection(try a.instance))
-        return ToolResult(lines: l.lines + ["\(l.images.count) images, \(l.pins.count) pins"],
-                          structured: ["images": l.images.map { ["hash": $0.hash, "bytes": Int($0.size), "pins": Int($0.pins), "cells": Int($0.cells)] },
+    case "garden_binaries":
+        let l = try binaries(try connection(try a.instance))
+        return ToolResult(lines: l.lines + ["\(l.binaries.count) binaries, \(l.pins.count) pins"],
+                          structured: ["binaries": l.binaries.map { ["hash": $0.hash, "bytes": Int($0.size), "pins": Int($0.pins), "cells": Int($0.cells)] },
                                        "pins": l.pins.map { ["name": $0.name, "hash": $0.hash] }])
     case "garden_pin":
         guard let name = try a.string("name"), let hash = try a.string("hash") else { throw RPCError(-32602, "name and hash") }
@@ -727,7 +727,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         return ToolResult(lines: ["\(name) unpinned"])
     case "garden_collect":
         let r = try collect(try connection(try a.instance))
-        return ToolResult(lines: ["\(r.deleted) images deleted in \(r.us) us"], structured: ["deleted": Int(r.deleted), "us": Int(r.us)])
+        return ToolResult(lines: ["\(r.deleted) binaries deleted in \(r.us) us"], structured: ["deleted": Int(r.deleted), "us": Int(r.us)])
     case "garden_stop":
         let c = try connection(try a.instance)
         guard let cell = try a.int("cell"), cell >= 0 else { throw RPCError(-32602, "cell: the index") }
@@ -738,12 +738,12 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         return ToolResult(lines: ["cell \(cell) was told to stop; its end did not come within 2 s"])
     case "garden_stage":
         let gateway = try a.string("gateway")
-        guard let sv = try a.string("sv"), let initImage = try a.string("init"), gateway != nil else {
+        guard let sv = try a.string("sv"), let initBinary = try a.string("init"), gateway != nil else {
             throw RPCError(-32602, "sv, init and gateway")
         }
-        var roles: [(key: String, image: String)] = []
-        for k in ["compositor", "gateway", "replicator", "source", "gpu"] { if let x = try a.string(k) { roles.append((key: k, image: x)) } }
-        let r = try stage(try connection(try a.instance), sv: sv, initImage: initImage, roles: roles)
+        var roles: [(key: String, binary: String)] = []
+        for k in ["compositor", "gateway", "replicator", "source", "gpu"] { if let x = try a.string(k) { roles.append((key: k, binary: x)) } }
+        let r = try stage(try connection(try a.instance), sv: sv, initBinary: initBinary, roles: roles)
         return ToolResult(lines: r.trial.lines + ["staged the root \(r.trial.root) in \(r.us) us"], structured: ["root": r.trial.root])
     case "garden_src":
         // garden src's words, its output and its diagnostics, which come back
@@ -770,7 +770,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         return ToolResult(lines: lines, structured: ["status": Int(status)], isError: status == 2 || status < 0)
     case "garden_roots":
         let list = try roots(try connection(try a.instance))
-        return ToolResult(lines: list.flatMap { $0.lines } + (list.contains { $0.booted } ? [] : ["booted from images: a test run"]),
+        return ToolResult(lines: list.flatMap { $0.lines } + (list.contains { $0.booted } ? [] : ["booted from binaries: a test run"]),
                           structured: ["slots": list.map { rootJSON($0) }])
     case "garden_try":
         let instance = try Instance(try a.instance)
@@ -925,9 +925,9 @@ func readResource(_ params: [String: Any]) throws -> [String: Any] {
 // ---- The server --------------------------------------------------------------
 
 let instructions = "Garden is an operating system in which every app is a hardware virtual machine, a cell. An instance is a Garden "
-    + "VM on this Mac, booted through vzrun by garden_boot: the desktop is images [\"_build/apps/compositor.g.bin\","
+    + "VM on this Mac, booted through vzrun by garden_boot: the desktop is binaries [\"_build/apps/compositor.g.bin\","
     + "\"_build/apps/gateway.bin\",\"_build/apps/gpu.bin\"] with compositor 0, gateway 1 and gpu 2, in a window the person sees unless they ask for "
-    + "offscreen or background. garden_apps lists the apps that exist, what each is and whether its image is built; one "
+    + "offscreen or background. garden_apps lists the apps that exist, what each is and whether its binary is built; one "
     + "that calls itself a client of the compositor has a GUI. A new app is written in the app language, never in C: a "
     + "namespace of the source tree in one file, src/apps/<name>.g, which holds every definition of apps.<name> in the "
     + "order written (put a definition next to what it works with; make's formatter keeps the order; a definition's "
@@ -940,19 +940,19 @@ let instructions = "Garden is an operating system in which every app is a hardwa
     + "line a definition, its signature and the first sentence of its comment, _build/lang show src apps.<name>.<definition> "
     + "a definition and the comment and signature of everything it refers to, and _build/lang find src <name> the "
     + "definitions of that name and the places that refer to each. Then garden_build that program ("
-    + "tools/build-app.sh for that one image, a tenth to a third of a second, safe while instances run and beside "
+    + "tools/build-app.sh for that one binary, a tenth to a third of a second, safe while instances run and beside "
     + "other builds of an app; the whole build, make, is for a change to Garden itself, outside src/, apps/ and tests/, and never for "
-    + "one app), garden_load its image, _build/apps/<name>.g.bin, as a client, drive it with garden_input, read what "
+    + "one app), garden_load its binary, _build/apps/<name>.g.bin, as a client, drive it with garden_input, read what "
     + "is on screen with garden_tree, which says what is there and where and is the first thing to read; look at it with "
     + "garden_screenshot only when how it looks is the question, and take garden_pixels, a small rectangle as text, only for "
     + "exact pixels that neither the tree nor a picture gives; what runs with garden_cells, its printed lines with "
-    + "garden_console, and end the instance with garden_halt. garden_boot with no images boots the root its boot space "
+    + "garden_console, and end the instance with garden_halt. garden_boot with no binaries boots the root its boot space "
     + "holds as current. A root is an sv, an init and the compositor, gateway, replicator, source and GPU cell it starts: garden_stage puts "
     + "one in the trial slot, garden_try boots it beside the instance, garden_activate restarts the instance into it and "
     + "declares it good once it is up, and a root that fails twice falls back to good's; garden_roots lists the slots. "
-    + "A load is a garden_push of the image into the instance's "
-    + "image cache, which outlives a boot and names an image by the SHA-256 of its bytes, and a garden_start of that hash "
-    + "under a label; garden_images lists the cache and its pins, and garden_collect deletes what no pin or running cell "
+    + "A load is a garden_push of the binary into the instance's "
+    + "binary cache, which outlives a boot and names a binary by the SHA-256 of its bytes, and a garden_start of that hash "
+    + "under a label; garden_binaries lists the cache and its pins, and garden_collect deletes what no pin or running cell "
     + "keeps. A "
     + "cell's end arrives as a log notification. Paths are relative to the repository. Instances share the store image: one at "
     + "a time, unless booted incognito, on a clone of it that the instance throws away, as a test should be. "

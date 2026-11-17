@@ -4,7 +4,7 @@ Status: built, the B2 step of [docs/lang_plan.md](lang_plan.md). The
 design it serves is [docs/lang.md](lang.md) section 4: one kind of
 channel everywhere, Go's semantics with values copied, two single-owner
 handles per channel, closed by the count of holders, and `spawn`
-starting a cell from the same image. This note says what `sv`'s Channel
+starting a cell from the same binary. This note says what `sv`'s Channel
 is, how a send completes, how a cell receives, how a capability moves,
 what `SPAWN` makes, and every number. A7 built the language's side on it
 (section 9).
@@ -24,7 +24,7 @@ capabilities with SEND and with RECV on each endpoint, a send can be
 pending until a receiver has its message, a cell can ask for the next
 message instead of having every message pushed at it, a capability in a
 message moves out of the sender's table, and a cell can start another
-cell of its image with a first message.
+cell of its binary with a first message.
 
 ## Scope
 
@@ -43,7 +43,7 @@ cell of its image with a first message.
   9); `move` on a send; a ROOM event for a sender that wants to know
   when a full queue has room (with the app that needs it); a close op;
 a spawned cell's choice
-  of heap (it shares its image's, as a second cell of the image does);
+  of heap (it shares its binary's, as a second cell of the binary does);
   what a spawned entry may touch, which is the language's (A8);
   the Pi.
 
@@ -439,7 +439,7 @@ flowchart LR
   gives at boot), a clone never has it, and a send moves it. Among what
   cells can do, an object has one writer at a time, which is what lang.md
   4 says a writable Memory capability is and lang.md 8 asked `sv` to
-  enforce. What `sv` hands out at boot is `sv`'s: two cells of one image
+  enforce. What `sv` hands out at boot is `sv`'s: two cells of one binary
   hold WRITE on one heap and one default store (docs/m2.md 1, the
   single-writer convention).
 - **The scene ring's tail.** The client writes the ring of cell/scene.h,
@@ -462,7 +462,7 @@ flowchart LR
   capabilities the same way, as object and rights each, plus the sender's
   slot, incarnation and handle for TAKEN. The capabilities `sv` itself
   puts in messages to init (DISPLAY, INPUT, SYSTEM, AGENT, PEER, GPU_RING,
-  GPU, WORDS, IMAGE) use the array, one each.
+  GPU, WORDS, BINARY) use the array, one each.
 - **`SYS_MSG_CAPS` is 8.** A message of the language carries a few
   handles, a request with its reply channel and a Memory object; eight
   keep the event's header at 96 bytes and the payload at 4,000. The
@@ -477,7 +477,7 @@ sequenceDiagram
   participant K as the new cell
   participant I as init
   P->>S: SPAWN entry 1, a payload, two handles
-  S->>S: a free slot or SYS_E_FULL#59; the handles validated#59; RAM from the image object#59; entry 1 in the boot info, boot_cap 0#59; the heap and the store by the image's name
+  S->>S: a free slot or SYS_E_FULL#59; the handles validated#59; RAM from the binary object#59; entry 1 in the boot info, boot_cap 0#59; the heap and the store by the binary's name
   S->>K: event 0: SYS_EVENT_MESSAGE, endpoint 0, the payload, the two handles in K's table
   S-->>P: a Cell capability, WRITE
   Note over K: its start: cell_init, in the language the globals' initializers and the first message checked too
@@ -496,29 +496,29 @@ sequenceDiagram
 - **`SPAWN`** 27: a = the entry index, b = the payload's IPA, c = its
   size, d = the IPA of `uint64_t handles[e]` or 0, e = their count, as
   `MSG_SEND`'s message; f = 0. Any cell may call it: no System handle,
-  since a cell starting a cell of its own image is the language's
+  since a cell starting a cell of its own binary is the language's
   `spawn`, not the agent's `START`. Result = a handle to a new Cell object
   with WRITE, or `SYS_E_FULL` with no free slot or object, or when the
   host refuses the cell a thread, its RAM or a VM, the handles then
   still in the caller's table (docs/m6.md 5), `SYS_E_BUSY`
-  when the replicator writes the image's heap or store (docs/kvr.md 2,
+  when the replicator writes the binary's heap or store (docs/kvr.md 2,
   as `CELL_START` refuses), `SYS_E_INVALID`
   or `SYS_E_BOUNDS` as `MSG_SEND` refuses, and `SYS_E_INVALID` when the
   spawned name would not fit `SYS_BOOT_PATH_MAX`.
-- **A pristine copy of the image.** Every cell's image lives in a Memory
+- **A pristine copy of the binary.** Every cell's binary lives in a Memory
   object from the pool, kept in `struct cell` with its size: `cell_create`
   loads the file into one at boot, and `CELL_START` has one already (its
-  caller's). A spawned cell shares its parent's image object and its RAM
+  caller's). A spawned cell shares its parent's binary object and its RAM
   is a copy of it, through `sv_cell_spawn` and `cell_prepare`: a
-  free slot, its RAM dropped and zero, the image copied in, the heap and
-  the default store found by the image's name with no fork, which is how
-  a second cell of one image gets them (sv/space.c `boot_space`
+  free slot, its RAM dropped and zero, the binary copied in, the heap and
+  the default store found by the binary's name with no fork, which is how
+  a second cell of one binary gets them (sv/space.c `boot_space`
   derives the id from the path and gives each cell a handle; two
   `tests/counter` in one boot share one heap,
   docs/measurements/m6-step-3-cells-at-run-time.md). The spawned cell is
   not a client of the compositor. What a spawned entry may touch in the
   shared heap is the language's business (A8; a program of the language
-  touches none of it until then), as it is for two cells of one image
+  touches none of it until then), as it is for two cells of one binary
   now.
 - **The boot info** has `uint64_t entry` after `sync`: 0 for a
   booted or loaded cell, the index `SPAWN` was given for a spawned one,
@@ -575,7 +575,7 @@ sequenceDiagram
   (docs/m6.md 5).
 - **The name** of a spawned cell, in `sv`'s lines, in `EXITED` and in the
   inspector, is its parent's name, `#` and the entry index:
-  `/garden/_build/tests/spawn.bin#1`. Its heap and store are its image's,
+  `/garden/_build/tests/spawn.bin#1`. Its heap and store are its binary's,
   named by the path alone.
 - **The limit.** Live cells are bounded by the machine's memory, which
   `sv` asks at each start, and by `cells=<n>` (docs/m6.md 5, "How
@@ -589,7 +589,7 @@ sequenceDiagram
   any of it is missing: the Cell object, charged to the spawner's share, which
   is also what everything the spawned cell makes is charged to for its
   life (docs/m6.md decision 5), a
-  Space object for the heap or the store when the image's has none now (a parent under `fork=` runs on
+  Space object for the heap or the store when the binary's has none now (a parent under `fork=` runs on
   forks), and the store's table entries for the two; the makers of those
   die when they cannot, and any cell may `SPAWN`. `CELL_START` is refused
   the same way. What a start wires beyond that, a client's Channel to the
@@ -601,7 +601,7 @@ sequenceDiagram
   the Display's and the Input's holders follow their capabilities, the
   replicator's mark goes with it, and init tells a later cell in the slot
   from the one that left by its incarnation. Under init the slots of the
-  line's images are kept for init's own starts until it has made them.
+  line's binaries are kept for init's own starts until it has made them.
 
 ## 7) The ABI
 
@@ -705,8 +705,8 @@ flowchart TB
 - **`sv/main.c`.** The boot Channel, init's boot endpoint and the ports
   on `object_create_channel`, `sv`'s boot messages on `queue_push`;
   `sv` counts as a holder of SEND, never RECV, on the ends it keeps. The
-  images into Memory objects at `cell_create`; `sv_cell_spawn` starts a
-  spawn: the image object, the entry, the first message, the
+  binaries into Memory objects at `cell_create`; `sv_cell_spawn` starts a
+  spawn: the binary object, the entry, the first message, the
   name, no client, no fork. `sv/inspect.c` names the Cell kind.
 - **Fixed limits, static allocation.** The counts, the lists' heads and
   the cursors are in the object table; the receivers' records, with the
@@ -714,7 +714,7 @@ flowchart TB
   its slots and three more, for the ports' ends that init is counted on
   before it holds them (`sv/main.c`, `give_port`); the notes in
   `struct cell`; the
-  image objects in the pool, one per booted image, which the pool's 512
+  binary objects in the pool, one per booted binary, which the pool's 512
   MiB holds many times over. Nothing allocates on the cell-to-`sv` path.
 
 ## 9) The runtime and the language
@@ -766,7 +766,7 @@ docs/measurements/lang-b2-mailbox.md:
 | ping and pong, standing | the 1,000 round trips, both cells standing on the boot Channel |
 | ping and pong, counted | the same with `cell_msg_recv(ep, 1)` pushed before each `cell_wait` in both: the pull costs no exit, which the exit counts show |
 | hello | sync and batched, three boots, against the before numbers: `deliver`'s scan at every doorbell is the path |
-| the clicker | `./run.sh compositor=0 gpu=2 input=tests/clicker.input frames=250 _build/apps/compositor.g.bin _build/tests/clicker.g.bin _build/apps/gpu.bin`, the transcript word for word and frame 200's hash against the C clicker on the same image |
+| the clicker | `./run.sh compositor=0 gpu=2 input=tests/clicker.input frames=250 _build/apps/compositor.g.bin _build/tests/clicker.g.bin _build/apps/gpu.bin`, the transcript word for word and frame 200's hash against the C clicker on the same binary |
 | `tests/spawn` | the time from `SPAWN` to the spawned cell's first line, for the record |
 
 ## 11) Acceptance
@@ -829,7 +829,7 @@ The steps it was built in.
 3. **`sv/cap.h`, `sv/cap.c`, `sv/cell.c`, `sv/main.c`, `sv/inspect.c`:**
    the counts and the close rule; the move and `CAP_CLONE`; depth,
    pending sends, TAKEN and NOW; `MSG_RECV`, credits and round robin;
-   the image objects, `SPAWN`, the Cell object and its drop.
+   the binary objects, `SPAWN`, the Cell object and its drop.
 4. **`cell/hcall.c`, `cell/cell.h`, `cell/scene.c`, `cell/scene.h`** and
    every app for the signatures and `caps[0]`; the ring's tail into the
    frame message; the compositor on a READ ring.
@@ -881,9 +881,9 @@ Each is a `Decision:` comment at the place in the code.
 8. **`SYS_MSG_CAPS` is 8**, in every event (section 5).
 9. **`SPAWN` needs no System handle**, takes an entry index, and gives a
    Cell capability with WRITE alone, whose drop ends the cell. The heap is
-   the image's, shared, as a second cell of the image gets it; what an
+   the binary's, shared, as a second cell of the binary gets it; what an
    entry may touch is the language's (section 6).
-10. **A spawned cell's RAM is a copy of its image's Memory object**, kept
+10. **A spawned cell's RAM is a copy of its binary's Memory object**, kept
     per cell; no file is read twice (section 6).
 11. **The cascade is a loop**: of endpoints to discard, of slots to drop;
     a stop is a flag and a kick, so no cell's end runs inside another's

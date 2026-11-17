@@ -347,7 +347,7 @@ static void args_struct(struct emitter* em, uint32_t g, const char* rn) {
 /* spawn f a b -> cell: the arguments into the record that is the new cell's
  * first message, their handles prepared as its capabilities (g_msg_out by
  * each parameter's message type), then SPAWN of the entry, which is the
- * root's tag in the frames enum: the child is this image, so its g_enter
+ * root's tag in the frames enum: the child is this binary, so its g_enter
  * reads the same number (lang/crtsv.c). The handles moved into the cell;
  * the result is the Cell capability, whose drop ends it. Then a suspension
  * point, where the coroutine waits for the cell's start, and the resume,

@@ -32,6 +32,15 @@ through shared-memory rings and a doorbell. Capabilities, memory objects,
 channels, the scene graph and persistence all live in `sv`. The host is Linux
 with KVM today; the design keeps that behind a thin layer so it can be replaced.
 
+Three words are kept apart. A **program** is what runs: in the app language a
+function and what it reaches, named by its code hash, and in C a source file.
+A **binary** is a program compiled. An app's is the flat file `sv` copies to a
+cell's RAM base, `_build/apps/<name>.bin`, named by the SHA-256 of its bytes;
+`sv`, the init of a boot slot and the Mac's tools (`vzrun`, `garden`, `lang`)
+have binaries too. A **cell** is an app's binary running. A binary is never
+called an image: the Garden image is the kernel and its initramfs, the store
+image is the disk, and an image in the scene graph is a picture.
+
 Everything at the foundation is ours: freestanding C and assembly, no libc, no
 third-party code. Interfaces are not code: Linux UAPI headers, the Arm
 Architecture Reference Manual and the KVM API document are fine to read and
@@ -49,22 +58,22 @@ sv/                   host supervisor (Linux/KVM); sv/linux.h is its syscall lay
 cell/                 cell runtime linked into every app; cell/sys.h is the
                       interface between sv and cells, single source of truth
 apps/<name>.c         the cells the system runs, one source file each, each
-                      a flat binary image: init, the gateway, the GPU's
+                      a flat binary: init, the gateway, the GPU's
                       cell, the replicator and the source cell, the
                       graph and lang's compiler in a cell, its records
                       cell/source.h
 tests/<name>.c        the tests, benchmarks and acceptance demos, the same:
-                      the image is _build/tests/<name>.bin
+                      the binary is _build/tests/<name>.bin
 src/                  the source tree of the app language (docs/lang.md 2): a
                       file is a namespace: its comment, then its definitions
                       in the order their author gave them; src/prelude.g,
                       the root's, is the prelude
 src/apps/<name>.g     apps in the app language: the program apps.<name>.main,
-                      compiled to C by lang build; the image is
+                      compiled to C by lang build; the binary is
                       _build/apps/<name>.g.bin: apps.compositor, the
                       compositor, which draws with the GPU (docs/m7.md 7)
 src/tests/<name>.g    the tests and examples in the app language, the same:
-                      the program tests.<name>.main, the image
+                      the program tests.<name>.main, the binary
                       _build/tests/<name>.g.bin
 lang/                 the app language's compiler, a Mac tool (docs/lang.md),
                       and the source graph (lang/graph.c, docs/source.md
@@ -241,7 +250,7 @@ which builds on NASA/JPL's "The Power of Ten". The rules, as they apply here:
 
 ## 4) Building and running
 
-Everything builds on macOS with Homebrew LLVM: the cell images for
+Everything builds on macOS with Homebrew LLVM: the cell binaries for
 `aarch64-unknown-none-elf`, `sv` as a static `aarch64-linux-gnu` binary
 that includes no host headers (`sv/kvm_abi.h` and `sv/linux.h` mirror what it
 needs from the Linux UAPI), and the Garden image they run on: a Linux kernel
@@ -255,7 +264,7 @@ anywhere: no packages, no init system, no shell inside the image.
 - **Mac (M3 or later, macOS 15 or later).** The dev loop is two commands:
   `make` builds everything, and `./run.sh _build/tests/hello.bin` boots
   the image with this repository shared over virtio-fs as `garden` and has
-  `sv` run the images from the share (`tools/run.sh` does both). A run ends
+  `sv` run the binaries from the share (`tools/run.sh` does both). A run ends
   when `sv` powers the VM off, and the result of a run is what was printed:
   `_build/vzrun` exits 0 whenever the guest powered off and does not parse
   the console.
@@ -263,7 +272,7 @@ anywhere: no packages, no init system, no shell inside the image.
     stable tarball with `linux/garden.config` on top of `tinyconfig`, on a
     case-sensitive volume it creates under `_build/`. `make` runs it
     when the kernel is missing or the configuration changed, writes
-    `_build/initramfs.cpio` (`sv` as `/init`, the images under `/apps` and `/tests`, the
+    `_build/initramfs.cpio` (`sv` as `/init`, the binaries under `/apps` and `/tests`, the
     `/garden` and `/proc` mount points, a static `/dev/console`; `sv` mounts
     devtmpfs on `/dev` for every other node, and proc on `/proc`, where
     it reads what memory the machine has left), creates the sparse store image
@@ -303,7 +312,7 @@ anywhere: no packages, no init system, no shell inside the image.
     waits after the lock, a memslot call holds it 0.5 ms or more in
     two of 4,438; a line without the word runs the same with the wait
     for CPU 0 (docs/measurements/memslot-wait.md and hold-realtime.md).
-    Image paths go after `--`, which the kernel passes to init verbatim;
+    Binary paths go after `--`, which the kernel passes to init verbatim;
     `share=garden` before it makes `sv` mount the share at `/garden` first.
     `sv` opens the store at `/dev/vda` and refuses to run without it.
     `vzrun` adds `time=host` to the line and always attaches the time
@@ -312,7 +321,7 @@ anywhere: no packages, no init system, no shell inside the image.
     answer before any cell runs, prints `sv: time: the host's, ...`, and
     asks again whenever `vzrun` says the Mac woke or its clock or zone
     changed, and each minute (docs/time.md).
-    A line with images is a test run. A line with none boots a **root**
+    A line with binaries is a test run. A line with none boots a **root**
     out of the store's boot space (docs/store.md, "The boot space"): an
     `sv`, an init and the line of hashes init starts the roles from, in
     three slots, current, good and trial. `sv` prints its own hash as
@@ -324,7 +333,7 @@ anywhere: no packages, no init system, no shell inside the image.
     HALT with restart, which init asks for when a root is activated, and
     the end of the init of a current not yet declared good while good
     holds another root, end the run and have
-    `sv` execute itself with no image instead of powering off: a restart
+    `sv` execute itself with no binary instead of powering off: a restart
     without a reboot of the VM. A run that made a GPU ring (`gpu=`, or a
     root's `gpu=<hash>`) first has `vzrun` give the ring back, on a port
     of the console device that only `sv` holds, and powers off instead,
@@ -333,8 +342,8 @@ anywhere: no packages, no init system, no shell inside the image.
     off when there is no root to boot, when no slot holds the root
     `system=` names, when a slot fails a check, saying which, and when
     a word means nothing on its line: `first=`, a role word, `fork=`,
-    `snapshot=`, `refuse=` or `discard=` with no image, `system=` or
-    `slot=` with images.
+    `snapshot=`, `refuse=` or `discard=` with no binary, `system=` or
+    `slot=` with binaries.
   - Nested virtualization must be available to Virtualization.framework;
     `vzrun` refuses with a message when it is not. That is a machine
     problem, not a code problem.
@@ -364,32 +373,32 @@ anywhere: no packages, no init system, no shell inside the image.
   build after no change runs the formatter and nothing else, and
   `make -j` is safe. `make build` is the same without the formatter.
   `make` is for Garden itself, for the people and agents who work on
-  it: an image is not a goal of it, and it refuses one, naming the
-  script.
+  it: an app's binary is not a goal of it, and it refuses one, naming
+  the script.
 - **Build one app:** `tools/build-app.sh <app>`, the app its C source,
   `apps/<name>.c` or `tests/<name>.c`, or its program as `lang` names
-  it, `apps.<name>.main` or `tests.<name>.main`, the image under
+  it, `apps.<name>.main` or `tests.<name>.main`, the binary under
   `_build/apps` or `_build/tests` by the same word:
   `tools/build-app.sh tests/hello.c` writes
   `_build/tests/hello.bin`, `tools/build-app.sh tests.hello.main` writes
-  `_build/tests/hello.g.bin`, and each prints the image's path; only
+  `_build/tests/hello.g.bin`, and each prints the binary's path; only
   `make` builds `apps/source.c`, which links lang's library. It runs
-  that image's steps of the whole build and nothing else: for a program
+  that binary's steps of the whole build and nothing else: for a program
   `_build/lang build src tests.<name>.main`, then the C compiler, the
   link with the runtime's objects and `cell/cell.ld`, and
   `llvm-objcopy`, in a tenth to a third of a second
   (docs/measurements/build-app.md) where the whole build takes tens.
-  The image is byte for byte the one `make` builds, because what it is
+  The binary is byte for byte the one `make` builds, because what it is
   built with, the two compilers, the root of the source tree, the flags,
   the runtime's objects and the link, is read from `_build/app.env`,
   which every `make` writes from the `Makefile`'s own variables: no flag
   is in the script. The steps write to a directory of the run's own and
-  the image is renamed into place, so any number of them run at once,
+  the binary is renamed into place, so any number of them run at once,
   for one app too, beside a running instance or a serving `garden
   mcp`. It builds neither `lang` nor the runtime nor `sv`, runs
   no test and no formatter, and keeps nothing between runs but this:
-  it removes the executable the whole build linked that image from, so
-  that the next `make` makes the image again and does not take the
+  it removes the executable the whole build linked that binary from, so
+  that the next `make` makes the binary again and does not take the
   script's for its own. It fails at once, saying what and to run
   `make`, when the record, `_build/lang` or an object of the runtime is
   missing, and when the `Makefile`, anything under `cell/`, `lib/` or
@@ -397,22 +406,22 @@ anywhere: no packages, no init system, no shell inside the image.
   language's two documents, whose examples are the compiler's tests,
   changed since the whole build that wrote the record began: a change
   there is a change to Garden, and needs `make`, whose tests gate
-  every app and which builds every other image too. `make
+  every app and which builds every other binary too. `make
   _build/app.env` is the least that cures a refusal: the compiler, the
   runtime, their tests and the record, and no app, for when another
   app's source keeps the whole build from finishing. A program is
   made from the whole of `src/`, since a file added anywhere between a
   name and the root can change what the name means, so a file under
-  `src/` that does not parse fails the build of every image in the
+  `src/` that does not parse fails the build of every binary in the
   language until it is mended; in the whole build a change under `src/`
   runs `lang` for every program, and the C compiler and the linker for
   those whose C changed. The
-  image is what a run reads: `garden load` and the boot of an image on
+  binary is what a run reads: `garden load` and the boot of a binary on
   the share both take `_build/tests/<name>.bin` from the Mac, so no
   reboot and no initramfs follow the build of one app; the initramfs
-  holds the images only for the shipped form without a share.
+  holds the binaries only for the shipped form without a share.
 - **Run:** `./run.sh _build/tests/hello.bin` on the Mac, after `make`.
-  Several images run as several cells: `./run.sh _build/tests/hello.bin
+  Several binaries run as several cells: `./run.sh _build/tests/hello.bin
   _build/tests/wait.bin`. The other tests: `tests/fault` (a fault record, the
   run ends), `tests/memory` (a Memory object created, mapped, written and
   read, and one of two blocks mapped on a block boundary), `tests/wait`
@@ -454,7 +463,7 @@ anywhere: no packages, no init system, no shell inside the image.
   docs/m6.md 5: two spawns, one into a slot never used and one into the
   slot it left, then 63 cells that wait, which fill the first chunk of
   `sv`'s table of cells, and a spawn into slot 64, the first of a chunk
-  never made; with `refuse=<n>` before the image `sv` refuses the n-th
+  never made; with `refuse=<n>` before the binary `sv` refuses the n-th
   host call those starts make in place of making it, 1 to 23 for the
   first two, 109 for a madvise of a later slot's RAM and 891 for the
   chunk's mapping: the spawn
@@ -464,7 +473,7 @@ anywhere: no packages, no init system, no shell inside the image.
   room for them, with `cells=` below 65 or less memory, it says so and
   ends as after the first two), `tests/cells` (as many cells as the
   machine's memory holds,
-  docs/m6.md 5: a tree from one image, a root, branches and a hundred
+  docs/m6.md 5: a tree from one binary, a root, branches and a hundred
   leaves a branch, each leaf heard before the next is spawned, until a
   SPAWN is refused; the root says how many live beside it, what the
   refused SPAWN returned and what a leaf's spawn took at the tree's
@@ -475,20 +484,20 @@ anywhere: no packages, no init system, no shell inside the image.
   says about how many more the memory holds then, about 1,765 with 2,048 MiB
   at the megabyte a start asks for, and the limit of slots beside it,
   and its lines at the end the most cells that lived at once and how
-  often the memory had no room. `cells=<n>` before the image caps the
+  often the memory had no room. `cells=<n>` before the binary caps the
   slots: `cells=20` for a small tree. A tree is charged to its root's
   share of the object table, which holds 122 cells beside the root, so
-  more are several trees: the image three times is 369 cells and eight
+  more are several trees: the binary three times is 369 cells and eight
   times some 960, with 1.3 GiB of the 2,048 MiB still free and nothing
   refused for the memory, a cell that waits in a slot after the eighth
   being 0.40 to 0.44 MiB of the host's
   (docs/measurements/gc-sections.md). With
-  `cells=250 first=3`, the image three times and
+  `cells=250 first=3`, the binary three times and
   `_build/apps/init.bin` after them, the burst is more ends
   than init's queues hold, and `sv`'s "exits owed to init" line says
   how many waited and that none was never told), `tests/promise` (memory
   `sv` promised is memory the cells after it do not get, docs/m6.md 5,
-  with `incognito=1` and the image three times: each root makes 64 MiB
+  with `incognito=1` and the binary three times: each root makes 64 MiB
   of Memory objects and touches none, spawns cells whose 10 MiB of
   `.bss` is promised at their SPAWN and of which they take 6, and wait,
   until a SPAWN is `SYS_E_FULL`, 21 a tree at the tree's share of RAM,
@@ -498,7 +507,7 @@ anywhere: no packages, no init system, no shell inside the image.
   and touches none, spawns cells whose `.bss` is promised at their
   SPAWN until one is refused, then grows data stack 0 by 48 MiB, saying
   each megabyte, until a block is refused, its stack's line and fault
-  record ending it and its cells; the image four times, every refusal
+  record ending it and its cells; the binary four times, every refusal
   is for a slot's share, `sv`'s "RAM refused" line at the end says
   which; eight times, their 256 MiB of objects leave the room less
   than the eight shares, and later refusals are the machine's room's,
@@ -532,11 +541,11 @@ anywhere: no packages, no init system, no shell inside the image.
   id; every boot adds two spaces to the store, which the next boot's
   store line shows), `tests/counter` (the heap's record counts the boots:
   1, then 2; two of them in one boot share the heap and count on; with
-  `fork=1` before the images the second runs on a copy-on-write fork and
+  `fork=1` before the binaries the second runs on a copy-on-write fork and
   both print the same; every boot with `fork=`, this test's or another's,
   forks a heap and a store for good, a space and its forks are at most
   16 and nothing deletes a fork yet, so the sixteenth boot with `fork=`
-  of one image on one store image ends `sv` with a message, and
+  of one binary on one store image ends `sv` with a message, and
   `incognito=1` forks on a clone the run throws away),
   `tests/uncommitted` (one increment committed, a
   second not: the next boot is one ahead, not two), `tests/header` (29
@@ -569,7 +578,7 @@ anywhere: no packages, no init system, no shell inside the image.
   run leaves three spaces in the store), `tests/guard` (the first byte of
   data stack 0 and its last, 2 GiB up, written and read back, then a
   write into the guard above it: a fault record, the run ends), `tests/ramtouch` (a cell's
-  RAM past the blocks the image's word names committed at its first
+  RAM past the blocks the binary's word names committed at its first
   touch, and only the unit after the last one committed, cell/sys.h
   `SYS_CELL_RAM_SIZE`: the three blocks after the start's stored into in
   order, one after a load, and read back, and four more first
@@ -711,7 +720,7 @@ anywhere: no packages, no init system, no shell inside the image.
   clock once a second for twelve seconds as a date in UTC and as the
   time of day in the Mac's zone, with its offset and name, and a line
   when the wall clock stepped against the monotonic clock; with
-  `pause=5` before the image `vzrun` pauses the VM three seconds in for
+  `pause=5` before the binary `vzrun` pauses the VM three seconds in for
   five, which stops the guest's clocks as the Mac's sleep does: `sv`
   says `stepped +5249.989 ms` and the lines go on at the Mac's time;
   `TZ=Asia/Kolkata ./run.sh ...` shows another zone),
@@ -722,7 +731,7 @@ anywhere: no packages, no init system, no shell inside the image.
   for each `COMMITTED`, and alone; each line has the round trips, their
   mean, the longest and how many took 1 ms and 5 ms or more).
   `name=value` words
-  on `run.sh`'s line are `sv`'s options and go before the images, except
+  on `run.sh`'s line are `sv`'s options and go before the binaries, except
   `incognito=1`, which is `vzrun`'s: the store on a copy-on-write clone
   of `_build/store.img` that the run throws away, so that a test leaves
   the image as it found it (docs/vzrun.md 2), `mem=<MiB>`, `run.sh`'s:
@@ -753,7 +762,7 @@ anywhere: no packages, no init system, no shell inside the image.
   for the port with that word and gives it to the compositor as the
   Input with the Display, the pointer scaled to the Display's mode
   (docs/m5.md 2 and 3).
-  `input=<file>` before the images replays a text file on the share,
+  `input=<file>` before the binaries replays a text file on the share,
   one event per line with its time in milliseconds from `sv`'s start
   (`300 move 100 80`, `900 down left`, `1200 wheel 0 -3`, `1500 key 30
   down`), through the same path as the devices: `./run.sh compositor=0
@@ -774,12 +783,12 @@ anywhere: no packages, no init system, no shell inside the image.
   last line its hit tests and its input-to-screen times (docs/m5.md 7,
   acceptance 6). The role words `compositor=<cell>`, `gateway=<cell>`,
   `peer=<cell>`, `replicator=<cell>`, `gpu=<cell>` and `source=<cell>` are init's (docs/source.md 8):
-  `run.sh` and `garden boot` add `_build/apps/init.bin` as the last image
+  `run.sh` and `garden boot` add `_build/apps/init.bin` as the last binary
   and `first=<its index>` to a line that has one, `sv` gives init every
-  root capability and the other images, and init starts each image in
+  root capability and the other binaries, and init starts each binary in
   the slot of its place on the line and wires its role; `sv` refuses a
   role word without `first=`, and `first=` with `fork=`, `snapshot=` or
-  `discard=`. `discard=<cell>` before the images makes that cell's start
+  `discard=`. `discard=<cell>` before the binaries makes that cell's start
   a development start (docs/lang.md 3, "A type that changed"): a
   persistent root whose stored value is of another form it cannot read
   is its zero value, or a new empty object, with a warning in the log,
@@ -791,7 +800,7 @@ anywhere: no packages, no init system, no shell inside the image.
   _build/apps/gateway.bin` boots an instance through `vzrun` and waits
   for its pong, in a window in the front, launched through `open` as the
   person would launch it (macOS lets nothing else take the front;
-  docs/vzrun.md 2); `background=1` before the images shows the window
+  docs/vzrun.md 2); `background=1` before the binaries shows the window
   without taking the keyboard, `offscreen=1` runs without one, on the
   memory display as `run.sh` does, and `incognito=1` runs on a clone of
   the store image that the run throws away, so that instances can run
@@ -799,20 +808,20 @@ anywhere: no packages, no init system, no shell inside the image.
   `pause=<seconds>` and `wgpu=null` go to `vzrun` as `run.sh` sends
   them; and `garden
   ping`, `input` (events in the script's
-  words, or `-f <file>` at the file's times), `push <image>` (the image
-  into init's image cache, kept in init's store from boot to boot and
+  words, or `-f <file>` at the file's times), `push <binary>` (the binary
+  into init's binary cache, kept in init's store from boot to boot and
   named by the SHA-256 of its bytes, which it prints; docs/source.md 9,
   docs/store.md), `start <hash> <label> [client] [discard] [ram=<MiB>]` (a cell from the
   cache under the label, without a reboot, pinning nothing; `ram=` names
   the share of RAM of the cell's slot, for it and the cells spawned
   under it, where the default is an eighth of the machine, cell/sys.h
   `struct sys_cell_start`;
-  `stop <cell>` ends it, a fault ends only its cell), `images` (the
+  `stop <cell>` ends it, a fault ends only its cell), `binaries` (the
   cache and its pins), `pin <name> <hash>`, `unpin <name>`, `collect`
-  (every image no pin, no running cell and no root of the boot space
+  (every binary no pin, no running cell and no root of the boot space
   keeps, deleted), `load
-  <image> [client] [discard] [ram=<MiB>]` (a push and a start under `/garden/<path>`, the name
-  a boot gives the image; `tests/runaway`, a program whose data stack
+  <binary> [client] [discard] [ram=<MiB>]` (a push and a start under `/garden/<path>`, the name
+  a boot gives the binary; `tests/runaway`, a program whose data stack
   grows for ever, loaded so into an instance booted with `offscreen=1
   incognito=1 gateway=0 _build/apps/gateway.bin`, ends 222 MiB
   into its stack, `past its slot's share of 220 MiB`, and with `ram=512`
@@ -832,16 +841,16 @@ anywhere: no packages, no init system, no shell inside the image.
   `instances` lists the instances. The boot space's: `garden stage
   sv=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x>]
   [source=<x>] [gpu=<x>]` (each a
-  hash or an image pushed first; a root into the trial slot, its hash
+  hash or a binary pushed first; a root into the trial slot, its hash
   printed; a root with a compositor names a `gpu` cell, and one
   without is refused), `roots` (the three slots and which one booted), `try <root>`
   (a second instance, `<name>-try`, incognito on a clone of this one's
   store with `system=<root>`), `activate <root>` (the root made current,
   the instance restarted into it, then declared good, or the failure
   said when it came up from good) and `good`; `garden boot` with no
-  image boots current, or `system=<root>`. A root's init runs under the
+  binary boots current, or `system=<root>`. A root's init runs under the
   name a test run's has, `/garden/_build/apps/init.bin`, so that the
-  image cache is the one a test run filled, and starts the roles from
+  binary cache is the one a test run filled, and starts the roles from
   the cache under the labels `compositor`, `gateway`, `replicator`,
   `source` and `gpu`, in slots 0 to 4: with `gpu=`, `sv` makes the GPU
   ring for the root and opens the GPU port, and the compositor,
@@ -849,22 +858,22 @@ anywhere: no packages, no init system, no shell inside the image.
   `garden mcp` serves the same to an
   agent as the Model Context Protocol over stdio (docs/m6.md 7):
   `claude mcp add garden -- <repo>/_build/garden mcp`, then the tools
-  `garden_boot` (the images, none for the boot space, `system`, `sv`'s
+  `garden_boot` (the binaries, none for the boot space, `system`, `sv`'s
   options, `gpu`, the GPU's cell, among them, and `offscreen`,
   `background` and `incognito` as parameters of their own; the desktop
-  is the images `_build/apps/compositor.g.bin`,
+  is the binaries `_build/apps/compositor.g.bin`,
   `_build/apps/gateway.bin` and `_build/apps/gpu.bin` with `compositor`
   0, `gateway` 1 and `gpu` 2), `garden_stage`, `garden_roots`,
   `garden_try`,
   `garden_activate`, `garden_good`, `garden_src` (`garden src`, the
   operation, its words and a put's or a replace's text as parameters), `garden_apps`
-  (every app's source, its header's first sentence and its image),
+  (every app's source, its header's first sentence and its binary),
   `garden_build` (`tools/build-app.sh` above, `app` the C source or the
-  program, `apps.<name>.main` or `tests.<name>.main`, the image's name and size as the result,
+  program, `apps.<name>.main` or `tests.<name>.main`, the binary's name and size as the result,
   and the script's or the compiler's lines with `isError` when it failed,
   so that an agent builds the app it wrote and loads it without the
   whole build),
-  `garden_load`, `garden_push`, `garden_start`, `garden_images`,
+  `garden_load`, `garden_push`, `garden_start`, `garden_binaries`,
   `garden_pin`, `garden_unpin`, `garden_collect`, `garden_input`,
   `garden_tree` (what is on screen as records, the first to read),
   `garden_screenshot` (the picture, for how it looks), `garden_pixels`
@@ -893,7 +902,7 @@ anywhere: no packages, no init system, no shell inside the image.
   memory is not on huge pages (the kernel's line needs `thp_anon=2M:always`).
   `vzrun` links Dawn (docs/m7.md 2) and serves the ring from it, a wire
   server per stream. `apps/gpu` is the cell that holds the ring for
-  others (docs/m7.md 4): without a compositor every other image of a
+  others (docs/m7.md 4): without a compositor every other binary of a
   `gpu=` line is its client, with a Channel to it as its boot
   capability, and it relays each client's frames to `vzrun` under a
   stream number and `vzrun`'s back; with a compositor on the line the
@@ -922,7 +931,7 @@ anywhere: no packages, no init system, no shell inside the image.
   every pixel checked; a shader that does not compile, whose error the program
   reads on the device's events, a channel of the connection; and the
   device destroyed, whose loss comes there too. With `wgpu=null` before
-  the images, a word of `vzrun`'s that `run.sh` and `garden boot` pass
+  the binaries, a word of `vzrun`'s that `run.sh` and `garden boot` pass
   on and `sv` never sees, and one for a run without a window, every
   stream's adapter is Dawn's Null backend's whatever it asks for, and
   the same test calls every function of the library once:
@@ -992,7 +1001,7 @@ anywhere: no packages, no init system, no shell inside the image.
   writes the first n presented frames to `_build/frames/<n>.png` with
   their hashes on the console. `tests/framebuffer` with `compositor=0` presents
   300 frames of a moving gradient on the Display and prints when the
-  first three were shown, then what their intervals were. `apps.compositor` (`src/apps/compositor.g`, the image
+  first three were shown, then what their intervals were. `apps.compositor` (`src/apps/compositor.g`, the binary
   `_build/apps/compositor.g.bin`) with `compositor=0` and `tests/rects`
   beside it: the compositor (docs/m4.md 4) holds the Display,
   composites every
@@ -1074,7 +1083,7 @@ anywhere: no packages, no init system, no shell inside the image.
   superblock copy the other serves and every post is there),
   `tests/bench` (the M2 numbers of docs/m2.md 7, acceptance 9; each run
   adds 576 MiB to the store image, which deleting `_build/store.img`
-  wipes). `snapshot=<cell>` before the images commits the first GiB of
+  wipes). `snapshot=<cell>` before the binaries commits the first GiB of
   that cell's RAM as a space of 512 blocks when it exits, writing the
   blocks that hold pages in the RAM or on the drive, unless a cell holds
   blocks of that space, it is of another size, or the cell's RAM went
@@ -1222,16 +1231,16 @@ anywhere: no packages, no init system, no shell inside the image.
   server and two fetches of an `arr byte` over a reply channel, joined
   by `await a, b`), `tests.actors` (the actors example across cells:
   two workers and a cell that only waits, each a cell `spawn` started
-  from this image with handles of two channels; three results summed,
+  from this binary with handles of two channels; three results summed,
   `drop jobs` ending both workers, the drop of the third's `cell` handle
   ending it, which `sv` reports as `stopped`, and the results channel's
   close ending main's loop; a worker's own line is `exit 0` or
   `stopped`, by whether it was done when main returned), `tests.ping`
-  (the twin of `tests/ping.c` and `tests/pong.c` in one image: pong
+  (the twin of `tests/ping.c` and `tests/pong.c` in one binary: pong
   spawned with a READ clone of a 64 KiB Memory object and two channels,
   the pattern verified, 1,000 round trips timed; the numbers of
   docs/measurements/lang-a7-actors.md), `tests.ask` with `tests.answer`
-  (two images on the boot Channel, `./run.sh _build/tests/ask.g.bin
+  (two binaries on the boot Channel, `./run.sh _build/tests/ask.g.bin
   _build/tests/answer.g.bin`: each request a number and the `wchan int`
   to answer on, a capability in a typed message, three squares back,
   the answering cell's loop ended by the asking cell's exit),
@@ -1278,7 +1287,7 @@ anywhere: no packages, no init system, no shell inside the image.
   program's own; `garden link` with a replicator carries such a root
   to another instance's next start), three forms of one root whose type
   changed (docs/lang.md 3, "A type that changed"), each run under one
-  image path so that they share the table, `cp
+  binary path so that they share the table, `cp
   _build/tests/userold.g.bin _build/user.bin` then `./run.sh
   _build/user.bin`: `tests.userold` (a `User` of a name and an age:
   Ann, 30 on an empty table, a year older on every later start, the
@@ -1289,7 +1298,7 @@ anywhere: no packages, no init system, no shell inside the image.
   table) and `tests.userbad` (the age renamed `born`: the start ends,
   `persist user: user has age in its entry where the program has
   born`, and the entry is left for the earlier form; with `discard=0`
-  before the image, a development start, the log has `<time>:
+  before the binary, a development start, the log has `<time>:
   src/tests/userbad.g:12: warning: dropping incompatible data of type
   User for persist user (dev mode): user has age in its entry where the
   program has born` and the user is empty; `tests.chain` with
@@ -1305,7 +1314,7 @@ anywhere: no packages, no init system, no shell inside the image.
   entries a boot, each linked to the one before, committed, then walked
   back by its links at the next start; the first start makes the
   object), `tests.chainwide` (its later form, each entry a weight and the
-  chain a count before the entries, run under one image path with it,
+  chain a count before the entries, run under one binary path with it,
   `cp _build/tests/chain.g.bin _build/chain.bin`, two starts, then the
   same with `chainwide`: the start rewrites the object, `persist chain:
   its object rewritten from an earlier form, 200000 elements, 6400024
@@ -1345,7 +1354,7 @@ can read in one sitting to a dependency.
     installs it as `gmake`, and as `make` under
     `/opt/homebrew/opt/make/libexec/gnubin`). macOS ships make 3.81, which
     compares file times in whole seconds: a source edited in the second
-    its image was built is not rebuilt, and nothing says so. The
+    its binary was built is not rebuilt, and nothing says so. The
     `Makefile` refuses it by version.
   - For the kernel (`linux/build.sh`): the same GNU make, which the
     kernel needs too, and GNU sed from Homebrew (`gnu-sed`; the kernel's

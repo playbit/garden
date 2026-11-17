@@ -1,7 +1,7 @@
 #!/bin/sh
-# tools/run.sh <image.bin>...: the dev loop (docs/m1.md 1.3). Builds
+# tools/run.sh <binary>...: the dev loop (docs/m1.md 1.3). Builds
 # everything, boots the Garden image with this repository shared over
-# virtio-fs as "garden", and has sv run the images from the share:
+# virtio-fs as "garden", and has sv run the binaries from the share:
 #
 #   tools/run.sh _build/tests/hello.bin
 #

@@ -1196,7 +1196,7 @@ static const char* schema_cname(struct emitter* em, uint32_t d, char* buf) {
  * of its file in the tree and its line, "tests/user.g:22" (lang.md 3, "A
  * type that changed"): the namespace's path, the tree's own whatever its
  * root is called on lang's command line, or a text's name as given. Its
- * place and its type's name are in the image and in no hash (lang.md 2,
+ * place and its type's name are in the binary and in no hash (lang.md 2,
  * "The two hashes"). A C string literal's contents. */
 static void root_source(struct emitter* em, uint32_t d, char* buf, size_t max) {
     const struct unit* u = em->ck->u;

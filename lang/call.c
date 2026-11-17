@@ -685,7 +685,7 @@ static void boot_def(struct checker* ck, struct boot* b, uint32_t d) {
  * endpoint T in what f reaches by reference (lang/resolve.c: calls, go,
  * spawn, globals and their initializers, constants, types), and not
  * through a prog, whose program is another's (docs/source.md 11). None is
- * arr byte, what a C image is to the checker; two different types are
+ * arr byte, what a C binary is to the checker; two different types are
  * refused, as the emitter refuses them in one program (lang/cmsg.c
  * xendpoint), and so is one that names a type variable, which no program
  * has. Once per function, before any body is checked: a prog's type is

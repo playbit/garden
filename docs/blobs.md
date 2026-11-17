@@ -25,7 +25,7 @@ an object, on one machine.
 
 ## What Garden has that is close
 
-- The image cache (docs/store.md; docs/source.md 9): images kept by the
+- The binary cache (docs/store.md; docs/source.md 9): binaries kept by the
   SHA-256 of their bytes in init's store, with pins and a collect.
 - A space's revisions: each block is named by a hash of its 512 page
   hashes (docs/revisions.md), so a block can be fetched and checked
@@ -35,14 +35,14 @@ an object, on one machine.
 
 ## Open questions
 
-1. **Is a blob a new kind of object?** The image cache is a store of
+1. **Is a blob a new kind of object?** The binary cache is a store of
    bytes by hash already. A blob store could be that, made general, or
    a space no one may write after it is sealed.
 2. **What is hashed?** A hash over the whole content means reading all
    of a terabyte to check any of it. A hash over the hashes of its
    blocks lets a range be fetched and checked alone.
 3. **What keeps a blob?** An entry that names it, which needs a field
-   type the store can find in a value, or pins as the image cache has.
+   type the store can find in a value, or pins as the binary cache has.
 4. **Whole or by range?** An opened persistent object is on the local
    drive whole. A 4 GB video on a machine with 8 GB of storage needs
    ranges.

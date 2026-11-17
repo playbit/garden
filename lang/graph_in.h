@@ -23,10 +23,10 @@
 #define KEY_CONFLICT 0x63u /* c, in root 1: a merge session's conflict */
 #define KEY_SESSION  0x73u /* s */
 /* The tags of a namespace object's entries and children. */
-#define TAG_DEF   0x64u /* d */
-#define TAG_FREE  0x63u /* c */
-#define TAG_NS    0x6Eu /* n */
-#define TAG_IMAGE 0x69u /* i */
+#define TAG_DEF    0x64u /* d */
+#define TAG_FREE   0x63u /* c */
+#define TAG_NS     0x6Eu /* n */
+#define TAG_BINARY 0x69u /* i, of its earlier name, image (docs/store.md) */
 
 enum object_kind { KIND_DEF = 1, KIND_NS = 2, KIND_COMMIT = 3 };
 

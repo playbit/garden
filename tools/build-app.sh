@@ -1,17 +1,17 @@
 #!/bin/sh
-# tools/build-app.sh <app>: one app's image from its source, and nothing
+# tools/build-app.sh <app>: one app's binary from its source, and nothing
 # else (AGENTS.md section 4). An app is a C source relative to the
 # repository, apps/<name>.c for a cell the system runs or tests/<name>.c
 # for a test, or a program of the app language's source tree named as lang
 # names it, apps.<name>.main or tests.<name>.main (docs/lang.md 2); its
-# image goes under _build/apps or _build/tests, by the same word:
+# binary goes under _build/apps or _build/tests, by the same word:
 #
 #   tools/build-app.sh tests/hello.c      writes _build/tests/hello.bin
 #   tools/build-app.sh tests.hello.main   writes _build/tests/hello.g.bin
 #
-# It runs what the whole build runs for that image: for a program the app
+# It runs what the whole build runs for that binary: for a program the app
 # language's compiler, then the C compiler, the link with the cell runtime
-# and llvm-objcopy; and prints the image's path. With what, it reads from
+# and llvm-objcopy; and prints the binary's path. With what, it reads from
 # _build/app.env, which make writes (Makefile, "the record"): no flag is
 # written here. It builds nothing else, not the compiler, not the runtime,
 # not sv, and refuses when one of them is missing, or when the Makefile, a
@@ -20,7 +20,7 @@
 # whole build that made them began: make is what builds Garden itself.
 #
 # Safe to run several at once, for one app too: the steps write to a
-# directory of the run's own and the image is renamed into place.
+# directory of the run's own and the binary is renamed into place.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -41,14 +41,14 @@ apps/*.c | tests/*.c)
   name=${name%.c}
   program=
   source=$1
-  image=_build/$dir/$name.bin
+  binary=_build/$dir/$name.bin
   ;;
 apps.*.main | tests.*.main)
   dir=${1%%.*}
   name=${1#*.}
   name=${name%.main}
   program=$1
-  image=_build/$dir/$name.g.bin
+  binary=_build/$dir/$name.g.bin
   ;;
 *) name= ;;
 esac
@@ -95,14 +95,14 @@ fi
 $APP_CC -c "$source" -o "$tmp/$name.o"
 $APP_LD $APP_OBJS "$tmp/$name.o" -o "$tmp/$name.elf"
 start="$("$APP_NM" "$tmp/$name.elf" | awk '$3 == "_start" { print $1 }')"
-[ "$start" = "$APP_START" ] || die "$image: _start is at 0x$start, not 0x$APP_START"
+[ "$start" = "$APP_START" ] || die "$binary: _start is at 0x$start, not 0x$APP_START"
 "$APP_OBJCOPY" -O binary "$tmp/$name.elf" "$tmp/$name.bin"
 mkdir -p "_build/$dir"
-mv -f "$tmp/$name.bin" "$image"
-# The whole build made this image from an executable it keeps, and takes
-# an image newer than that for done. This image is newer and may be of a
+mv -f "$tmp/$name.bin" "$binary"
+# The whole build made this binary from an executable it keeps, and takes
+# a binary newer than that for done. This binary is newer and may be of a
 # source that is put back later with the C it gives unchanged, which make
 # would not see: without the executable make links and copies again.
-elf=_build/elf_app/${image#_build/}
+elf=_build/elf_app/${binary#_build/}
 rm -f "${elf%.bin}.elf"
-echo "$image"
+echo "$binary"

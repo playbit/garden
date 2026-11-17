@@ -6,7 +6,7 @@
  * be the second. Three times: beside a cell that commits one page with
  * SYNC in a loop; beside one that commits without SYNC and waits for each
  * COMMITTED event; and alone. The two committers are entries 1 and 2 of
- * this image, spawned, and ended by the drop of their Cell handles. Each
+ * this binary, spawned, and ended by the drop of their Cell handles. Each
  * makes a space of one block that the run leaves in the store: run it
  * with incognito=1. */
 #include "cell/cell.h"

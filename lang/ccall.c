@@ -691,7 +691,7 @@ static void xconv(struct emitter* em, uint32_t n, char* out) {
 
 /* prog f, refused (lang.md 5). f is in this program to be checked and
  * hashed, and every function of a checked program is emitted, so f's code
- * would be in this image; how a starter holds another program's hash and
+ * would be in this binary; how a starter holds another program's hash and
  * not its code is for the steps that first start one. A prog T value is
  * emitted, as 32 bytes (ctype). */
 static void xprog(struct emitter* em, uint32_t n, char* out) {
@@ -702,7 +702,7 @@ static void xprog(struct emitter* em, uint32_t n, char* out) {
         em,
         E_PROG,
         "Prog",
-        "prog %s: a program's hash in another's image waits for spawn of a prog (lang_plan.md "
+        "prog %s: a program's hash in another's binary waits for spawn of a prog (lang_plan.md "
         "A8g) and start (source_plan.md G4)",
         def_str(em->ck, names_lookup(em->ck, at(em, a)->tok), name));
 }

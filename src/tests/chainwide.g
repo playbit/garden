@@ -2,7 +2,7 @@
 -- own whose type gained fields (docs/lang.md 3, "A type that changed";
 -- docs/lang_plan.md A8c): each entry a weight, and the chain a count of
 -- the starts of this form, which goes before the field that grows. Run
--- under the earlier form's image path, `cp _build/tests/chainwide.g.bin
+-- under the earlier form's binary path, `cp _build/tests/chainwide.g.bin
 -- _build/chain.bin`, after `cp _build/tests/chain.g.bin _build/chain.bin`
 -- and its runs: the start rewrites the object into one of this form,
 -- every element moved, and says so; this start walks the chain back by its

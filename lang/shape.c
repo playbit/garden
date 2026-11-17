@@ -6,7 +6,7 @@
  * stored, and a rec or enum the walk is inside of written as a back
  * reference, which is how a type that reaches itself through a link ends.
  * deprecated is the source's alone and in no node. The schema is in every
- * entry of the root, and its hash, SHA-256 of these bytes, in the image
+ * entry of the root, and its hash, SHA-256 of these bytes, in the binary
  * (lang/croot.c) and in the root's code hash (lang/hash.c).
  *
  * Bounded recursion (Tier B): as deep as a type nests, which the bytes

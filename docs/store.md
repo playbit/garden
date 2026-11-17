@@ -6,7 +6,7 @@ shapes are deleted stops at this file: once a person has kept data in a
 store, a change to anything below gets a new format version and a written
 way to read the old one. `lib/ostore.c` writes everything here but the
 heap header, which the cell runtime writes, the key-value store's pages,
-which `lib/kv.c` writes, the image cache's entries, which `apps/init.c`
+which `lib/kv.c` writes, the binary cache's entries, which `apps/init.c`
 writes, the boot space's slots, which `apps/init.c` writes and `sv`
 reads and counts the attempts of, the source graph's entries, which
 `lang/graph.c` writes, and a program's persistent roots, their entries,
@@ -547,19 +547,20 @@ first byte occurs in a tree root.
 1970; the low 16 a counter. A clock whose counter is 65,535 has no
 successor. The rules that advance it are docs/kvt.md 2.
 
-## The image cache
+## The binary cache
 
-Init's default store (docs/kv.md 5) holds the image cache of
+Init's default store (docs/kv.md 5) holds the binary cache of
 docs/source.md 9 in root 0, a plain map of the pages above and not a
 tree, so that the replicator leaves it alone (docs/kvr.md 3). Two kinds
 of entry, told apart by the key's first byte:
 
 | key | value |
 |---|---|
-| `0x69` (`i`) and the image's hash, 33 bytes | the entry below |
+| `0x69` (`i`) and the binary's hash, 33 bytes | the entry below |
 | `0x70` (`p`) and a name of 1 to 240 bytes, no NUL | a pinned hash, 32 bytes |
 
-The hash is SHA-256 of the image's bytes, unkeyed. Pins are written
+The `i` is the letter of a binary's earlier name, image; the byte is
+stored, so it stays. The hash is SHA-256 of the binary's bytes, unkeyed. Pins are written
 only by a person's or an agent's PIN and deleted by UNPIN; a start pins
 nothing. A store holds 64 pins at most: init refuses a 65th, and a store
 with more is not one init wrote, which init's collection and listing
@@ -569,12 +570,12 @@ refuse. A pin may name a hash the cache does not hold. The entry:
 |---|---|---|---|
 | 0 | 4 | version | 1 |
 | 4 | 4 | flags | zero |
-| 8 | 8 | size | the image's bytes, 1 to 1,048,560: `KV_VALUE_MAX` less this header |
-| 16 | size | image | the bytes whose hash is the key's |
+| 8 | 8 | size | the binary's bytes, 1 to 1,048,560: `KV_VALUE_MAX` less this header |
+| 16 | size | binary | the bytes whose hash is the key's |
 
 The last row is checked where it matters: init hashes the bytes it
 copies out of an entry to start a cell and refuses the start, deleting
-the entry, when they are not the key's image, and a push of the image
+the entry, when they are not the key's binary, and a push of the binary
 replaces an entry under its hash unless the entry holds those bytes. An
 entry whose version, flags or size is not as the table says is not one
 of this version: init does not list or start it, and a collection
@@ -582,7 +583,7 @@ deletes it whatever names its hash, with every entry no pin names, no
 running cell was started from and no slot of the boot space (below)
 names, the newest build of an app that has exited included; a load
 pushes it again. A later version of the entry,
-with the toolchain id and the programs an image starts of
+with the toolchain id and the programs a binary starts of
 docs/source.md 9, takes the next version number.
 
 The cache is capped at 32 blocks in use of the store, about 64 MiB. The
@@ -596,22 +597,22 @@ write when the store is still at the cap; the hash the request is about
 is kept by that collection. A delete, an unpin or the drop of a corrupt
 entry, is never refused: the store may grow to 256 blocks, a delete
 needs a page, and it is what makes room, so a cache full of pinned
-images is shrunk by unpinning and collecting. The cap counts blocks: an
-image of 1,048,545 bytes or more, with its two headers, takes an
+binaries is shrunk by unpinning and collecting. The cap counts blocks: a
+binary of 1,048,545 bytes or more, with its two headers, takes an
 overflow run of 257 pages, which leaves no room for a second in its
-block, where two of 256 pages share one. So about 60 images of up to
+block, where two of 256 pages share one. So about 60 binaries of up to
 1,048,544 bytes fit under the cap; of the 16 sizes above that, 32 on a
-store no collection has compacted and 31 after one. With images of the
+store no collection has compacted and 31 after one. With binaries of the
 largest size one unpin and a collection may leave the store still at
 the cap; a second unpin and a collection make room.
 
 A push, a pin and an unpin change the store in memory only; init commits
 the store's space, without `SYNC`, at the end of a collection and at a
 halt or its own exit when anything changed since. The cache is derived
-from images that exist elsewhere, so a crash or a killed VM loses what
+from binaries that exist elsewhere, so a crash or a killed VM loses what
 was pushed or pinned since the last halt or collection, and costs a push
 again. A stage, an activation and a `GOOD` commit it with the boot space
-in one transaction, with `SYNC`: a root's images are the first thing in
+in one transaction, with `SYNC`: a root's binaries are the first thing in
 this store that must not be lost.
 
 ## A persistent root's entry
@@ -755,7 +756,7 @@ the root when the space is not on this machine, or its header's version,
 offset, schema or table is not as above, or the value's lengths and tags
 reach past the space's blocks, or past the root's run, the space slots
 its blocks may be mapped at: a space larger than the run, which two cells
-of one image growing the root at once can make, opens while the value
+of one binary growing the root at once can make, opens while the value
 fits the run, since the blocks past it are never mapped. Nothing else in
 the value is checked at the start (docs/lang.md 3, "What an object is
 trusted with").
@@ -856,7 +857,7 @@ form, under other hashes.
 |---|---|---|---|
 | 0 | 4 | comment | the bytes of the namespace's comment, 0 for none |
 | 4 | 4 | entries | its definitions and free comments, 0 to 4,096 |
-| 8 | 4 | children | its child namespaces and images, 0 to 1,024 |
+| 8 | 4 | children | its child namespaces and binaries, 0 to 1,024 |
 | 12 | 4 | | zero |
 | 16 | comment | | the comment's lines as its file has them in its canonical form, each `--`, its text and a line feed; not every line a bare `--`, which is no comment |
 
@@ -868,10 +869,11 @@ then the entries in their order, each one of
 | `0x63` (`c`), a free comment | the length of its lines, 4 bytes, at least 3; the lines, as the comment's above |
 
 then the children in the order of their names' bytes, each a tag, `0x6E`
-(`n`) for a namespace or `0x69` (`i`) for an image, the length of its
+(`n`) for a namespace or `0x69` (`i`) for a binary (the letter of its
+earlier name, image), the length of its
 name in 1 byte, the name, a lower word of 1 to 64 bytes, and 32 bytes:
-the child namespace's hash, or for an image the content hash it holds
-(docs/source.md 8). Nothing writes an image before G2, and `lang`
+the child namespace's hash, or for a binary the content hash it holds
+(docs/source.md 8). Nothing writes a binary before G2, and `lang`
 refuses a namespace that holds one where it reads it. No two
 definitions of a namespace share a name, and no definition and child
 do. The mark a file has at its top when the namespace has no comment
@@ -1006,7 +1008,7 @@ run with an init, gives init a capability to it with READ and WRITE
 (the capability of `SYS_BOOT_WORDS`, cell/sys.h), and refuses `SPACE_OPEN` of its id to
 every cell but the replicator, which watches every space and gets READ
 alone, since whoever writes it chooses the `sv` that runs as PID 1.
-Block *k* is slot *k*: 0 **current**, the root a boot with no image
+Block *k* is slot *k*: 0 **current**, the root a boot with no binary
 boots; 1 **good**, the one it falls back to; 2 **trial**, the one a
 stage writes. A slot, `struct sys_boot_slot` and the two regions after
 it:
@@ -1018,25 +1020,25 @@ it:
 | 12 | 4 | state | 0 empty, 1 a root |
 | 16 | 4 | attempts | the boots of this slot as current that `sv` counted since it was written: 0 to 2, see below |
 | 20 | 4 | line_len | the line's bytes, 0 to 1,023 |
-| 24 | 8 | sv_size | the `sv` image's bytes, 1 to 1,044,480 |
-| 32 | 8 | init_size | init's image's bytes, 1 to 1,048,576 |
+| 24 | 8 | sv_size | the `sv` binary's bytes, 1 to 1,044,480 |
+| 32 | 8 | init_size | init's binary's bytes, 1 to 1,048,576 |
 | 40 | 32 | root | the root's hash, below |
-| 72 | 32 | sv_hash | SHA-256 of the `sv` image |
-| 104 | 32 | init_hash | SHA-256 of init's image |
+| 72 | 32 | sv_hash | SHA-256 of the `sv` binary |
+| 104 | 32 | init_hash | SHA-256 of init's binary |
 | 136 | 120 | | zero |
 | 256 | 1,024 | line | the line, its bytes then NUL to the end of the field |
 | 1,280 | 2,816 | | zero |
-| 4,096 | 1,044,480 | | the `sv` image, zero after its size |
-| 1,048,576 | 1,048,576 | | init's image, zero after its size |
+| 4,096 | 1,044,480 | | the `sv` binary, zero after its size |
+| 1,048,576 | 1,048,576 | | init's binary, zero after its size |
 
 A slot never written reads as zero, and is empty. **The root's hash** is
 SHA-256 over the 8 bytes `GRDNROOT`, a 4-byte version 1, the `sv`
-image's hash, init's, the line's length as 4 bytes and the line's bytes
+binary's hash, init's, the line's length as 4 bytes and the line's bytes
 without the padding. **The line** is words one space apart, each a role
-and the SHA-256 of the image init starts for it, 64 lowercase hexadecimal
+and the SHA-256 of the binary init starts for it, 64 lowercase hexadecimal
 digits: `compositor=`, `gateway=`, `replicator=`, `source=`, `gpu=`,
 each at most once, the gateway required; the five with their hashes are
-365 bytes. The images the line names live in the image cache, above, whose
+365 bytes. The binaries the line names live in the binary cache, above, whose
 collection keeps every hash a slot names. `gpu=` came after the other
 four, with no new version: a line without it is read as before, an init
 from before it refuses a line that has it and an `sv` from before it
@@ -1046,7 +1048,7 @@ at its init's start.
 **What `sv` checks** before it trusts a slot, each a refusal that says
 which: the magic, the version, the state; both sizes at least 1 and
 within their regions; the line's length below 1,024 and its bytes,
-before it no NUL and after it all NUL; SHA-256 of each image equal to
+before it no NUL and after it all NUL; SHA-256 of each binary equal to
 its hash; the root's hash equal to the hash of the three. A slot that
 fails any is not a root, and nothing of it runs. `sv` reads no other
 field of a slot, and of the line only whether a word begins `gpu=`: for
@@ -1056,16 +1058,16 @@ uses the ring. Init parses the line, reading it from the slot that
 `sv`'s `WORDS` names.
 
 Version 2 replaced version 1, whose line was at most 231 bytes, before
-anyone kept a root that could not be staged again from the image cache.
+anyone kept a root that could not be staged again from the binary cache.
 A slot of version 1 fails the version's check: it is no root, so a boot
-with no image that finds one in current powers off, and a collection
+with no binary that finds one in current powers off, and a collection
 no longer keeps what only it names. `garden stage` and `activate` write
 the root again as version 2, with the hash it had, since the root's
 hash does not cover the slot's version. Version 1's shape is in this
 file's history, not here.
 
 **Who writes what.** Init writes a slot whole: `STAGE` the trial from
-images in the cache, after hashing them; `ACTIVATE` a copy of trial,
+binaries in the cache, after hashing them; `ACTIVATE` a copy of trial,
 good or current into current with attempts 0; `GOOD` current into good,
 both with attempts 0 (cell/init.h). Each commits the boot space with its
 own store, with `SYNC`. `sv` writes one field, current's attempts, and

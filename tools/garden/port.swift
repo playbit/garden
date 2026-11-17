@@ -1,7 +1,7 @@
 // tools/garden/port.swift: the agent port's records (cell/agent.h, mirrored
 // here as vzrun mirrors virtio), the connection to an instance's socket, and
 // everything garden does over it as data: boot, ping, halt, input, the
-// image cache (push, start, pin, unpin, images, collect) and load, stop,
+// binary cache (push, start, pin, unpin, binaries, collect) and load, stop,
 // the boot space (stage, roots, try, activate, good), cells, caps, spaces,
 // tree, an operation on the source graph, the console's tail and the
 // instances.
@@ -16,17 +16,17 @@ import Foundation
 let AGENT_PING: UInt32 = 1, AGENT_INPUT: UInt32 = 2, AGENT_STOP: UInt32 = 4, AGENT_HALT: UInt32 = 8
 let AGENT_CELLS: UInt32 = 5, AGENT_CAPS: UInt32 = 6, AGENT_TREE: UInt32 = 7, AGENT_SPACES: UInt32 = 9
 let AGENT_PUSH: UInt32 = 10, AGENT_START: UInt32 = 11, AGENT_PIN: UInt32 = 12, AGENT_UNPIN: UInt32 = 13
-let AGENT_IMAGES: UInt32 = 14, AGENT_COLLECT: UInt32 = 15
+let AGENT_BINARIES: UInt32 = 14, AGENT_COLLECT: UInt32 = 15
 let AGENT_STAGE: UInt32 = 16, AGENT_ACTIVATE: UInt32 = 17, AGENT_GOOD: UInt32 = 18, AGENT_ROOTS: UInt32 = 19
 let AGENT_PONG: UInt32 = 101, AGENT_CELL: UInt32 = 102, AGENT_CAP: UInt32 = 103, AGENT_TREE_HEADER: UInt32 = 104
 let AGENT_NODE: UInt32 = 105, AGENT_EXITED: UInt32 = 106, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
-let AGENT_SPACE: UInt32 = 109, AGENT_IMAGE: UInt32 = 110, AGENT_PINNED: UInt32 = 111, AGENT_ROOT: UInt32 = 112
+let AGENT_SPACE: UInt32 = 109, AGENT_BINARY: UInt32 = 110, AGENT_PINNED: UInt32 = 111, AGENT_ROOT: UInt32 = 112
 let AGENT_RECORD_MAX = 0x100000
 let BOOT_PATH_MAX = 232 // SYS_BOOT_PATH_MAX: a name with its NUL
 let BOOT_LINE_MAX = 1024 // SYS_BOOT_LINE_MAX: a root's line with its NUL
-let IMAGE_MAX = 1_048_576 - 16 // INIT_IMAGE_MAX (cell/init.h): a store's value less the entry's header
+let BINARY_MAX = 1_048_576 - 16 // INIT_BINARY_MAX (cell/init.h): a store's value less the entry's header
 let PIN_NAME_MAX = 240 // INIT_PIN_NAME_MAX
-let INIT_E_NOIMAGE: Int64 = -32, INIT_E_TOOBIG: Int64 = -33, SYS_E_FULL: Int64 = -5, KV_E_CORRUPT: Int64 = -71
+let INIT_E_NOBINARY: Int64 = -32, INIT_E_TOOBIG: Int64 = -33, SYS_E_FULL: Int64 = -5, KV_E_CORRUPT: Int64 = -71
 let SYS_E_INVALID: Int64 = -1
 let CELL_CLIENT: UInt32 = 1
 let CELL_DISCARD: UInt32 = 4 // SYS_CELL_DISCARD: a development start (docs/lang.md 3)
@@ -54,7 +54,7 @@ let repo: String = {
 
 // A path as the share sees it, relative to the repository: an absolute path
 // inside the repository loses the prefix, one outside is refused, since the
-// repository is the share and a cell's name is its image's path on it.
+// repository is the share and a cell's name is its binary's path on it.
 func repoPath(_ path: String) throws -> String {
     if !path.hasPrefix("/") { return path }
     let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
@@ -394,13 +394,13 @@ struct BootResult {
     var created: String? = nil // a named instance's store, made for this boot (docs/kvts.md 5)
 }
 
-// What garden boot starts (docs/m6.md 7): the images as cells in order,
+// What garden boot starts (docs/m6.md 7): the binaries as cells in order,
 // the name=value options, sv's but for the two vzrun's that boot sends to
 // vzrun, and the window: in the foreground by default,
 // shown without the keyboard with background, none with offscreen, where
 // the compositor's frames go to sv's Display, in memory, as in the tests.
 struct BootSpec {
-    var images: [String] = [] // paths, relative to the repository or absolute inside it; none boots the boot space
+    var binaries: [String] = [] // paths, relative to the repository or absolute inside it; none boots the boot space
     var options: [String] = [] // sv's name=value words, and vzrun's wgpu=null and pause=<seconds>
     var size: String? = nil // the display's <W>x<H>; vzrun's 1280x800 without
     var offscreen = false
@@ -409,7 +409,7 @@ struct BootSpec {
     var store: String? = nil // another store image than the instance's own: garden try's, with incognito
 }
 
-// run.sh's job without the build: sv's options before the --, the images
+// run.sh's job without the build: sv's options before the --, the binaries
 // after it as paths on the share, display=, background=, incognito=,
 // wgpu=null and pause= as vzrun's own, and its gpu=1 always.
 // vzrun is launched through LaunchServices, by open, as the person would
@@ -423,13 +423,13 @@ struct BootSpec {
 func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
     if let pid = readPid(instance), alive(pid) { throw Failure("\(instance.name) is running as pid \(pid): garden halt first") }
     if spec.offscreen && spec.background { throw Failure("background needs a window: not with offscreen") }
-    // No image boots the boot space (docs/store.md, "The boot space"); system=<root> is for that alone.
+    // No binary boots the boot space (docs/store.md, "The boot space"); system=<root> is for that alone.
     let roleWords = ["compositor=", "gateway=", "peer=", "replicator=", "gpu=", "source="]
-    if spec.images.isEmpty && spec.options.contains(where: { a in roleWords.contains { a.hasPrefix($0) } }) {
-        throw Failure("a role names a cell of the line, and there is no image: give the images, or none and no role")
+    if spec.binaries.isEmpty && spec.options.contains(where: { a in roleWords.contains { a.hasPrefix($0) } }) {
+        throw Failure("a role names a cell of the line, and there is no binary: give the binaries, or none and no role")
     }
-    if !spec.images.isEmpty && spec.options.contains(where: { $0.hasPrefix("system=") }) {
-        throw Failure("system= chooses a root of the boot space, which a line of images never boots")
+    if !spec.binaries.isEmpty && spec.options.contains(where: { $0.hasPrefix("system=") }) {
+        throw Failure("system= chooses a root of the boot space, which a line of binaries never boots")
     }
     var options = ""
     // vzrun's words, which sv never sees: wgpu=null, every stream on a
@@ -455,19 +455,19 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
         }
         options += " " + a
     }
-    var images = ""
-    for a in spec.images {
+    var binaries = ""
+    for a in spec.binaries {
         let path = try repoPath(a)
         if !FileManager.default.isReadableFile(atPath: path) { throw Failure("\(a): no such file") }
-        images += " /garden/" + path
+        binaries += " /garden/" + path
     }
     // A role word asks for init, last, as run.sh adds it: it holds every root
     // capability and wires the roles (docs/source.md 8).
     if spec.options.contains(where: { a in roleWords.contains { a.hasPrefix($0) } }) {
-        let initImage = "_build/apps/init.bin"
-        if !FileManager.default.isReadableFile(atPath: initImage) { throw Failure("\(initImage): no such file (did you run make?)") }
-        images += " /garden/" + initImage
-        options += " first=\(spec.images.count)"
+        let initBinary = "_build/apps/init.bin"
+        if !FileManager.default.isReadableFile(atPath: initBinary) { throw Failure("\(initBinary): no such file (did you run make?)") }
+        binaries += " /garden/" + initBinary
+        options += " first=\(spec.binaries.count)"
     }
     for f in ["_build/vzrun.app", "_build/linux/Image", "_build/initramfs.cpio"]
     where !FileManager.default.isReadableFile(atPath: f) {
@@ -485,7 +485,7 @@ func boot(_ instance: Instance, _ spec: BootSpec) throws -> BootResult {
         created = instance.storePath
     }
     // The kernel's words are run.sh's, which says what each is for.
-    let cmdline = "console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci srcutree.convert_to_big=1" + options + (images.isEmpty ? "" : " --" + images)
+    let cmdline = "console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci srcutree.convert_to_big=1" + options + (binaries.isEmpty ? "" : " --" + binaries)
     var argv = ["/usr/bin/open", "-n", "--stdin", "/dev/null", "--stdout", instance.consolePath, "--stderr", instance.consolePath]
     if spec.background { argv.append("-g") }
     argv += ["-a", "\(repo)/_build/vzrun.app", "--args", "\(repo)/_build/linux/Image", "\(repo)/_build/initramfs.cpio", cmdline,
@@ -859,13 +859,13 @@ func tree(_ c: Connection) throws -> Tree {
 
 let slotNames = ["current", "good", "trial"]
 
-struct RootInfo { // struct agent_root: a slot without its images
+struct RootInfo { // struct agent_root: a slot without its binaries
     let slot: Int
     let booted: Bool // this run was booted from it
     let isRoot: Bool // its header says it holds a root
     let otherVersion: UInt32? // a slot of another version than this sv's, which it does not boot
     let attempts: UInt32
-    let root: String, sv: String, initImage: String // hashes
+    let root: String, sv: String, initBinary: String // hashes
     let svSize: UInt64, initSize: UInt64
     let words: String // the line
     var name: String { slot < slotNames.count ? slotNames[slot] : "slot \(slot)" }
@@ -874,7 +874,7 @@ struct RootInfo { // struct agent_root: a slot without its images
         if let v = otherVersion { return ["\(name): version \(v), not a root" + mark] }
         if !isRoot { return ["\(name): empty" + mark] }
         return ["\(name): root \(root), attempts \(attempts)" + mark,
-                "  sv \(sv), \(svSize) bytes; init \(initImage), \(initSize) bytes",
+                "  sv \(sv), \(svSize) bytes; init \(initBinary), \(initSize) bytes",
                 "  line: \(words)"]
     }
 }
@@ -889,15 +889,15 @@ func parseRoot(_ p: [UInt8]) throws -> RootInfo {
                     isRoot: magic == slotMagic && version == slotVersion && state == 1,
                     otherVersion: magic == slotMagic && version != slotVersion ? version : nil,
                     attempts: u32(h[24..<28]),
-                    root: hashHex(h[48..<80]), sv: hashHex(h[80..<112]), initImage: hashHex(h[112..<144]),
+                    root: hashHex(h[48..<80]), sv: hashHex(h[80..<112]), initBinary: hashHex(h[112..<144]),
                     svSize: u64(h[32..<40]), initSize: u64(h[40..<48]),
                     words: String(decoding: h[264..<(264 + lineLen)], as: UTF8.self))
 }
 
-// A hash, or a file whose image is pushed first: its hash.
+// A hash, or a file whose binary is pushed first: its hash.
 func hashOrPush(_ c: Connection, _ x: String) throws -> String {
     if x.utf8.count == 64, (try? parseHash(x)) != nil { return x.lowercased() }
-    return try push(c, image: x).hash
+    return try push(c, binary: x).hash
 }
 
 struct StageResult {
@@ -905,24 +905,24 @@ struct StageResult {
     let us: UInt64
 }
 
-// A root into the trial slot: the sv's and init's images and the roles'
+// A root into the trial slot: the sv's and init's binaries and the roles'
 // (compositor, gateway, replicator, source, gpu; the gateway required), each a
 // hash in the cache or a file pushed first. The line is the roles in that
 // order, apps/init.c's root_keys.
-func stage(_ c: Connection, sv: String, initImage: String, roles: [(key: String, image: String)]) throws -> StageResult {
+func stage(_ c: Connection, sv: String, initBinary: String, roles: [(key: String, binary: String)]) throws -> StageResult {
     let svHash = try parseHash(try hashOrPush(c, sv))
-    let initHash = try parseHash(try hashOrPush(c, initImage))
+    let initHash = try parseHash(try hashOrPush(c, initBinary))
     var words: [String] = []
-    for r in roles { words.append("\(r.key)=" + (try hashOrPush(c, r.image))) }
+    for r in roles { words.append("\(r.key)=" + (try hashOrPush(c, r.binary))) }
     let line = Array(words.joined(separator: " ").utf8)
     if line.count >= BOOT_LINE_MAX { throw Failure("the line is \(line.count) bytes, more than \(BOOT_LINE_MAX - 1)") }
     let start = DispatchTime.now().uptimeNanoseconds
     let (records, result) = try request(c, AGENT_STAGE, svHash + initHash + line + [UInt8](repeating: 0, count: BOOT_LINE_MAX - line.count))
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
     switch result {
-    case INIT_E_NOIMAGE: throw Failure("the image cache lacks an image the root names: push it first")
-    case INIT_E_TOOBIG: throw Failure("an image is larger than its region of a slot: 1,044,480 bytes for the sv, 1 MiB for init")
-    case KV_E_CORRUPT: throw Failure("the image cache's entry for an image the root names is not that image, and was deleted: push it again")
+    case INIT_E_NOBINARY: throw Failure("the binary cache lacks a binary the root names: push it first")
+    case INIT_E_TOOBIG: throw Failure("a binary is larger than its region of a slot: 1,044,480 bytes for the sv, 1 MiB for init")
+    case KV_E_CORRUPT: throw Failure("the binary cache's entry for a binary the root names is not that binary, and was deleted: push it again")
     case SYS_E_INVALID:
         throw Failure("the stage was refused (-1): a bad line, no gateway, or a compositor without gpu=<x>, which it draws with")
     case ..<0: throw Failure("the stage was refused: \(result)")
@@ -1000,7 +1000,7 @@ func activate(_ c: Connection, root: String) throws -> ActivateResult {
         throw e
     }
     if let result = try? recvDone(c, timeoutMs: 1000) { // the DONE, when the gateway sent it in time
-        if result == INIT_E_NOIMAGE { throw Failure("no slot holds the root \(want): garden stage it first") }
+        if result == INIT_E_NOBINARY { throw Failure("no slot holds the root \(want): garden stage it first") }
         if result < 0 { throw Failure("the activation was refused: \(result)") }
     }
     var conn: Connection? = c
@@ -1054,7 +1054,7 @@ func activate(_ c: Connection, root: String) throws -> ActivateResult {
 
 // ---- Cells at run time (docs/m6.md 5) -------------------------------------
 
-// ---- The image cache (docs/source.md 9, cell/init.h) ------------------------
+// ---- The binary cache (docs/source.md 9, cell/init.h) ------------------------
 
 // A hash as garden writes it: 64 hexadecimal digits, whole.
 func hashHex(_ h: ArraySlice<UInt8>) -> String { h.map { String(format: "%02x", $0) }.joined() }
@@ -1082,7 +1082,7 @@ func parseHash(_ s: String) throws -> [UInt8] {
 }
 
 func tooBig(_ what: String, _ bytes: Int) -> Failure {
-    Failure("\(what): \(bytes) bytes, more than the image cache's limit of \(IMAGE_MAX) bytes")
+    Failure("\(what): \(bytes) bytes, more than the binary cache's limit of \(BINARY_MAX) bytes")
 }
 
 struct PushResult {
@@ -1093,22 +1093,22 @@ struct PushResult {
     var line: String { "\(hash), \(bytes) bytes, " + (stored ? "stored" : "held already: nothing stored") + ", in \(us) us" }
 }
 
-// The image's bytes into the instance's cache, named by their SHA-256. The
+// The binary's bytes into the instance's cache, named by their SHA-256. The
 // file is read on the Mac, so it may be anywhere; a relative path is the
 // repository's.
-func push(_ c: Connection, image: String) throws -> PushResult {
-    guard let bytes = FileManager.default.contents(atPath: image), !bytes.isEmpty else { throw Failure("\(image): cannot read the image") }
-    if bytes.count > IMAGE_MAX { throw tooBig(image, bytes.count) }
+func push(_ c: Connection, binary: String) throws -> PushResult {
+    guard let bytes = FileManager.default.contents(atPath: binary), !bytes.isEmpty else { throw Failure("\(binary): cannot read the binary") }
+    if bytes.count > BINARY_MAX { throw tooBig(binary, bytes.count) }
     let start = DispatchTime.now().uptimeNanoseconds
     let (records, result) = try request(c, AGENT_PUSH, [UInt8](bytes))
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
     switch result {
-    case INIT_E_TOOBIG: throw tooBig(image, bytes.count)
-    case SYS_E_FULL: throw Failure("the image cache is at its cap with nothing to collect, so \(image) has no room: garden unpin images, then garden collect")
+    case INIT_E_TOOBIG: throw tooBig(binary, bytes.count)
+    case SYS_E_FULL: throw Failure("the binary cache is at its cap with nothing to collect, so \(binary) has no room: garden unpin binaries, then garden collect")
     case ..<0: throw Failure("the push was refused: \(result)")
     default: break
     }
-    guard let m = records.first(where: { $0.type == AGENT_IMAGE })?.payload, m.count == 48 else { throw Failure("no IMAGE for the push") }
+    guard let m = records.first(where: { $0.type == AGENT_BINARY })?.payload, m.count == 48 else { throw Failure("no BINARY for the push") }
     return PushResult(hash: hashHex(m[0..<32]), bytes: bytes.count, stored: result == 0, us: us)
 }
 
@@ -1124,7 +1124,7 @@ struct StartResult {
 let ramShareRule = "a share of RAM is a number of MiB, a multiple of 2 from 2 to 523264"
 func ramShareValid(_ mib: UInt32) -> Bool { mib >= 2 && mib % 2 == 0 && mib <= 523264 }
 
-// A cell from the cached image under the label, which names its heap and
+// A cell from the cached binary under the label, which names its heap and
 // its default store; the cell's index comes back. A start pins nothing.
 // ramMiB is its slot's share of RAM, 0 for the default (cell/agent.h,
 // struct agent_start).
@@ -1141,9 +1141,9 @@ func start(_ c: Connection, hash: String, label: String, client: Bool, discard: 
     guard let result = try recvDone(c, timeoutMs: 10000) else { throw Failure("no DONE for the start within 10 s", lost: true) }
     let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
     switch result {
-    case INIT_E_NOIMAGE: throw Failure("the image cache holds no image \(hash): garden push it first")
-    case SYS_E_FULL: throw Failure("the start was refused (-5): no free cell slot, the starts waiting for a slot at their limit, all 16 image objects in use by live cells and cells they spawned, or an image whose static data the machine's memory or the slot's share of RAM does not hold")
-    case KV_E_CORRUPT: throw Failure("the image cache's entry for \(hash) is not that image, and was deleted: garden push it again")
+    case INIT_E_NOBINARY: throw Failure("the binary cache holds no binary \(hash): garden push it first")
+    case SYS_E_FULL: throw Failure("the start was refused (-5): no free cell slot, the starts waiting for a slot at their limit, all 16 binary objects in use by live cells and cells they spawned, or a binary whose static data the machine's memory or the slot's share of RAM does not hold")
+    case KV_E_CORRUPT: throw Failure("the binary cache's entry for \(hash) is not that binary, and was deleted: garden push it again")
     case ..<0: throw Failure("the start was refused: \(result) (a client without a compositor, a bad label, a label with #, a label a system cell runs under, or a share of RAM that is not whole blocks of 2 MiB or more than 523,264 MiB, is -1)")
     default: return StartResult(cell: UInt32(result), label: label, us: us)
     }
@@ -1159,14 +1159,14 @@ func pin(_ c: Connection, name: String, hash: String) throws {
     let b = try pinPayloadName(name)
     try sendRecord(c, AGENT_PIN, try parseHash(hash) + b + [UInt8](repeating: 0, count: 248 - b.count))
     guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for the pin within 5 s", lost: true) }
-    if result == SYS_E_FULL { throw Failure("the pin was refused (-5): 64 pins already, or the image cache at its cap with nothing to collect: garden unpin images, then garden collect") }
+    if result == SYS_E_FULL { throw Failure("the pin was refused (-5): 64 pins already, or the binary cache at its cap with nothing to collect: garden unpin binaries, then garden collect") }
     if result < 0 { throw Failure("the pin was refused: \(result)") }
 }
 
 func unpin(_ c: Connection, name: String) throws {
     try sendRecord(c, AGENT_UNPIN, try pinPayloadName(name))
     guard let result = try recvDone(c, timeoutMs: 5000) else { throw Failure("no DONE for the unpin within 5 s", lost: true) }
-    if result == INIT_E_NOIMAGE { throw Failure("no pin named \(name)") }
+    if result == INIT_E_NOBINARY { throw Failure("no pin named \(name)") }
     if result < 0 { throw Failure("the unpin was refused: \(result)") }
 }
 
@@ -1179,7 +1179,7 @@ func collect(_ c: Connection) throws -> (deleted: Int64, us: UInt64) {
     return (result, (DispatchTime.now().uptimeNanoseconds - start) / 1000)
 }
 
-struct ImageInfo { // struct agent_image
+struct BinaryInfo { // struct agent_binary
     let hash: String
     let size: UInt64
     let pins: UInt32
@@ -1191,32 +1191,32 @@ struct PinInfo { // struct agent_pin
     let hash: String
 }
 
-struct Images {
-    let images: [ImageInfo]
+struct Binaries {
+    let binaries: [BinaryInfo]
     let pins: [PinInfo]
     var lines: [String] {
-        images.map { i in
+        binaries.map { i in
             let names = pins.filter { $0.hash == i.hash }.map { $0.name }
-            return "image \(i.hash): \(i.size) bytes; " + (names.isEmpty ? "not pinned" : "pinned as " + names.joined(separator: ", "))
+            return "binary \(i.hash): \(i.size) bytes; " + (names.isEmpty ? "not pinned" : "pinned as " + names.joined(separator: ", "))
                 + "; " + (i.cells == 0 ? "no cell runs it" : i.cells == 1 ? "1 cell runs it" : "\(i.cells) cells run it")
-        } + pins.map { p in "pin \(p.name): \(p.hash)" + (images.contains { $0.hash == p.hash } ? "" : ", not cached") }
+        } + pins.map { p in "pin \(p.name): \(p.hash)" + (binaries.contains { $0.hash == p.hash } ? "" : ", not cached") }
     }
 }
 
-func images(_ c: Connection) throws -> Images {
-    let (records, result) = try request(c, AGENT_IMAGES, [])
+func binaries(_ c: Connection) throws -> Binaries {
+    let (records, result) = try request(c, AGENT_BINARIES, [])
     if result < 0 { throw Failure("the listing was refused: \(result)") }
-    var list: [ImageInfo] = []
+    var list: [BinaryInfo] = []
     var pins: [PinInfo] = []
     for r in records {
         let p = r.payload
-        if r.type == AGENT_IMAGE && p.count == 48 {
-            list.append(ImageInfo(hash: hashHex(p[0..<32]), size: u64(p[32..<40]), pins: u32(p[40..<44]), cells: u32(p[44..<48])))
+        if r.type == AGENT_BINARY && p.count == 48 {
+            list.append(BinaryInfo(hash: hashHex(p[0..<32]), size: u64(p[32..<40]), pins: u32(p[40..<44]), cells: u32(p[44..<48])))
         } else if r.type == AGENT_PINNED && p.count == 280 {
             pins.append(PinInfo(name: cstring(p[32...]), hash: hashHex(p[0..<32])))
         }
     }
-    return Images(images: list, pins: pins)
+    return Binaries(binaries: list, pins: pins)
 }
 
 struct LoadResult {
@@ -1227,14 +1227,14 @@ struct LoadResult {
     var line: String { "cell \(cell) runs \(name), \(bytes) bytes, in \(us) us" }
 }
 
-// A push and a start under the name a boot would give the image,
+// A push and a start under the name a boot would give the binary,
 // /garden/<path>, so that it finds the heap a boot-time run of the same
-// image made; the cell's index comes back.
-func load(_ c: Connection, image: String, client: Bool, discard: Bool, ramMiB: UInt32 = 0) throws -> LoadResult {
-    let cellName = "/garden/" + (try repoPath(image))
+// binary made; the cell's index comes back.
+func load(_ c: Connection, binary: String, client: Bool, discard: Bool, ramMiB: UInt32 = 0) throws -> LoadResult {
+    let cellName = "/garden/" + (try repoPath(binary))
     if Array(cellName.utf8).count >= BOOT_PATH_MAX { throw Failure("\(cellName): longer than a name may be") }
     let start0 = DispatchTime.now().uptimeNanoseconds
-    let p = try push(c, image: image)
+    let p = try push(c, binary: binary)
     let s = try start(c, hash: p.hash, label: cellName, client: client, discard: discard, ramMiB: ramMiB)
     return LoadResult(cell: s.cell, name: cellName, bytes: p.bytes, us: (DispatchTime.now().uptimeNanoseconds - start0) / 1000)
 }
@@ -1400,7 +1400,7 @@ func sourceRequest(_ c: Connection, _ q: SourceRequest, out: ([UInt8]) -> Void, 
 // What a status below 0 means, said by garden src and garden_src.
 func sourceRefusal(_ c: Connection, _ status: Int64) -> String {
     if status == SYS_E_INVALID {
-        return "the source operation was refused (-1): \(c.instance.name) has no source cell (a line of images names one with "
+        return "the source operation was refused (-1): \(c.instance.name) has no source cell (a line of binaries names one with "
             + "source=<cell>, a root with garden stage source=), or the cell refused the request"
     }
     if status == -8 { // SYS_E_CLOSED

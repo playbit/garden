@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 _err() { echo "$0: $@ (did you run make?)" >&2; exit 1; }
 
 if [ $# -eq 0 ]; then
-  echo "usage: $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>|replicator=<cell>] [gpu=<cell> [wgpu=null]] [incognito=1] [pause=<seconds>] [mem=<MiB>] [name=value]... <image.bin>..." >&2
+  echo "usage: $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>|replicator=<cell>] [gpu=<cell> [wgpu=null]] [incognito=1] [pause=<seconds>] [mem=<MiB>] [name=value]... <binary>..." >&2
   exit 1
 fi
 
@@ -30,12 +30,12 @@ fi
 # without it: what a cell may hold of RAM is the machine's to say and an
 # eighth of it a slot's share, so a test that grows a cell past a GiB
 # asks for a larger machine (tests/grown.c). Everything else
-# is an image to run as a cell. A line with a role word (compositor=,
+# is a binary to run as a cell. A line with a role word (compositor=,
 # gateway=, peer=, replicator=, gpu=, source=) gets init last, _build/apps/init.bin, and
 # first=<its index>: init holds every root capability and wires the roles
 # (docs/source.md 8), and every index typed is the cell's.
 options=""
-images=""
+binaries=""
 count=0
 roles=""
 display=""
@@ -68,15 +68,15 @@ for arg; do
   *=*) options="$options $arg" ;;
   *)
     [ -f "$arg" ] || _err "$arg: no such file"
-    images="$images /garden/$arg"
+    binaries="$binaries /garden/$arg"
     count=$((count + 1))
     ;;
   esac
 done
-[ -n "$images" ] || _err "no image to run"
+[ -n "$binaries" ] || _err "no binary to run"
 if [ -n "$roles" ]; then
   [ -f _build/apps/init.bin ] || _err "_build/apps/init.bin: no such file"
-  images="$images /garden/_build/apps/init.bin"
+  binaries="$binaries /garden/_build/apps/init.bin"
   options="$options first=$count"
 fi
 # thp_anon=2M:always: anonymous huge pages for sv's pools, so that KVM maps
@@ -94,7 +94,7 @@ fi
 # what takes most of the wait away, the other half sv's (sv/vm_kvm.c,
 # memslot_set): the word without it costs more than it saves where one
 # cell maps much (docs/measurements/memslot-wait.md).
-cmdline="console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci srcutree.convert_to_big=1$options --$images"
+cmdline="console=hvc0 share=garden thp_anon=2M:always driver_async_probe=virtio-pci srcutree.convert_to_big=1$options --$binaries"
 
 args="_build/vzrun _build/linux/Image _build/initramfs.cpio"
 for f in $args _build/store.img; do

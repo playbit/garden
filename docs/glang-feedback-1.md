@@ -247,7 +247,7 @@ Three costs:
 - **Hashes.** A picture changed changes the text hash of its drawing
   function and the code hash of everything that reaches it, the whole
   desktop. Data as a definition of its own, reached by its hash,
-  keeps a change of art out of the code's identity, which the image
+  keeps a change of art out of the code's identity, which the binary
   cache (source.md 9) then does not rebuild for.
 
 ## 7) Recommendations, in order

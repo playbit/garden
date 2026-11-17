@@ -1,6 +1,6 @@
 /* cell/stack.c: the data stacks (docs/lang.md 3, docs/stacks.md). The page
  * pool, every free page of RAM from the end of .bss to RAM's end but the
- * boot state's block, whose units past the image's word sv commits at
+ * boot state's block, whose units past the binary's word sv commits at
  * their first touch, in the order the pool hands them out
  * (cell/sys.h, SYS_CELL_RAM_SIZE); the page-in that cell/vectors.S calls for a translation
  * fault inside a declared stack, which maps a page from the pool at the
@@ -62,7 +62,7 @@ _Static_assert(
  * [pool_first, pool_end), and never one of the boot state's block,
  * [POOL_BOOT_FIRST, POOL_BOOT_END), which the bump steps over (cell/sys.h,
  * SYS_BOOT_END). Upward, and no other way: sv commits RAM past the
- * image's word a unit at its first touch and only the next unit, so a
+ * binary's word a unit at its first touch and only the next unit, so a
  * page handed out of order would be refused as a stray store (cell/sys.h,
  * SYS_CELL_RAM_SIZE).
  *
@@ -176,17 +176,17 @@ void cell_stack_init(void) {
     cell_assert(cell_stack_count <= SYS_DATA_STACKS_MAX);
     uint64_t bss_end = (uint64_t)(uintptr_t)__bss_end;
     cell_assert(bss_end > SYS_CELL_RAM_IPA && bss_end + SYS_POOL_MIN <= SYS_BOOT_BLOCK_IPA);
-    /* The image's word, the blocks sv committed at the start (cell/sys.h,
-     * SYS_IMAGE_RAM), which cell/cell.ld computes from numbers it mirrors:
-     * the blocks the image, .bss and SYS_POOL_MIN of the pool take. One
+    /* The binary's word, the blocks sv committed at the start (cell/sys.h,
+     * SYS_BINARY_RAM), which cell/cell.ld computes from numbers it mirrors:
+     * the blocks the binary, .bss and SYS_POOL_MIN of the pool take. One
      * too small would leave tables in .bss outside every memslot, where
      * the walker's read of one is an abort the host makes with no exit. */
-    uint64_t word = *(const volatile uint64_t*)(uintptr_t)(SYS_CELL_RAM_IPA + SYS_IMAGE_RAM);
+    uint64_t word = *(const volatile uint64_t*)(uintptr_t)(SYS_CELL_RAM_IPA + SYS_BINARY_RAM);
     uint64_t taken =
         (bss_end + SYS_POOL_MIN - SYS_CELL_RAM_IPA + SYS_BLOCK_SIZE - 1) / SYS_BLOCK_SIZE;
     cell_assert(word == taken && word <= SYS_RAM_BLOCKS_MAX);
     /* Zero as .bss is, which no code here made it: sv's RAM for a cell is
-     * zero outside the image (cell/sys.h). RAM that held a last cell's
+     * zero outside the binary (cell/sys.h). RAM that held a last cell's
      * runtime would have its counts here. */
     cell_assert(pool_next == 0 && pool_backs == 0 && pool_chunk == 0 && l3_tables == 0);
     pool_first = (uint32_t)((bss_end - SYS_CELL_RAM_IPA + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE);

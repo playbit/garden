@@ -1,7 +1,7 @@
 /* apps/init: the cell first=<cell> names (docs/source.md 8). sv gives it
  * every root capability on its boot endpoint, the Display, the Input to
  * read and to write, the System, the ports' Channels and the GPU ring,
- * then the role words of the line and the line's other images, and it
+ * then the role words of the line and the line's other binaries, and it
  * does the wiring with ordinary ops: it starts the replicator, the
  * compositor, the source cell, the gateway, the GPU's cell, the peer cell and then the rest, each
  * in the slot of its place on the line, and moves to each what its role needs; under a compositor
@@ -10,13 +10,13 @@
  * the GPU's cell's one client (docs/m7.md 7), and under a replicator
  * every cell is an owner. Then it hears every cell's end from sv and tells the compositor, the
  * gateway, the replicator and the GPU's cell, and serves the gateway's requests
- * (cell/init.h): stops, halts, and the image cache of docs/source.md 9,
- * kept in init's default store (docs/store.md, "The image cache"), with
+ * (cell/init.h): stops, halts, and the binary cache of docs/source.md 9,
+ * kept in init's default store (docs/store.md, "The binary cache"), with
  * its pushes, starts by hash, pins, listing and collection, and the boot
  * space of docs/store.md, from sv's WORDS message, which it stages a root
  * into, activates one from, declares one good in and lists. In a boot
  * from the boot space its words are the line of the slot WORDS names,
- * read from the boot space, and it starts the roles from the image cache
+ * read from the boot space, and it starts the roles from the binary cache
  * by hash, under the labels compositor, gateway, replicator, source and
  * gpu, in slots 0 to 4. The source cell runs under the label source in a test
  * run too (start_source). It exits when
@@ -28,28 +28,28 @@
  * slot and incarnation, so that one that comes after the slot was reused
  * is not taken for the new cell's; a START that gets a slot whose last
  * cell init has not heard end yet is wired once it has. Two tables, and
- * neither is sv's count of cells: what belongs to an image of the line
- * is found by the image's place on it, SYS_BOOT_IMAGES_MAX at most; what
+ * neither is sv's count of cells: what belongs to a binary of the line
+ * is found by the binary's place on it, SYS_BOOT_BINARIES_MAX at most; what
  * belongs to a cell init started is a record found by the cell's index,
  * which is a key and no place, INIT_CELLS_MAX of them. While wiring the
  * line a failure ends the run, as sv's did; while serving the gateway,
  * every failure is the request's answer, with what was made undone.
  *   ./run.sh compositor=0 gpu=2 _build/apps/compositor.g.bin _build/tests/rects.bin
  * _build/apps/gpu.bin
- * appends this image and first=3 to the line. */
+ * appends this binary and first=3 to the line. */
 #include "cell/cell.h"
 #include "cell/init.h"
 
 #define SAY(s) cell_write(s, sizeof s - 1)
 #define NONE   (-1)
 
-/* An image of the line, by its place on it, which is also the slot init
+/* A binary of the line, by its place on it, which is also the slot init
  * starts it in. */
-struct image {
+struct binary {
     int      present;
     int64_t  mem; /* the Memory object holding it, READ */
     uint64_t size;
-    uint8_t  object;     /* a root's: 1 + the image object it is in, or 0 (root_images) */
+    uint8_t  object;     /* a root's: 1 + the binary object it is in, or 0 (root_binaries) */
     uint8_t  gpu_client; /* its cell will be a client of the GPU's cell (start_gpu) */
     char     path[SYS_BOOT_PATH_MAX];
 };
@@ -69,25 +69,25 @@ struct cell {
     uint8_t  live;        /* wired, and its EXITED not heard yet */
     uint8_t  client;      /* the compositor knows it: it hears GONE */
     uint8_t  gpu_client;  /* the GPU's cell hears its GONE (docs/m7.md 4) */
-    uint8_t  from;        /* 1 + the image object it was started from, or 0 */
+    uint8_t  from;        /* 1 + the binary object it was started from, or 0 */
     uint32_t index;       /* the key */
     uint32_t incarnation; /* of the live cell */
     uint32_t latest;      /* of the latest cell init started there, live or pending */
 };
-_Static_assert(SYS_BOOT_IMAGES_MAX <= INIT_CELLS_MAX, "a record for every image of the line");
+_Static_assert(SYS_BOOT_BINARIES_MAX <= INIT_CELLS_MAX, "a record for every binary of the line");
 
-static int64_t      boot_cap;
-static struct image images[SYS_BOOT_IMAGES_MAX];
-static uint32_t     image_count;
-static int64_t      images_wanted = -1; /* from WORDS */
-static char         words[SYS_BOOT_PATH_MAX];
-static int64_t      display, input_read, input_write, system_, agent, peer;
-static int64_t      gpu, gpu_ring; /* the GPU port's Channel and the ring (docs/m7.md 3) */
-static int64_t      compositor = NONE, gateway = NONE, replicator = NONE, peer_cell = NONE;
-static int64_t      gpu_cell = NONE;
-static int64_t      source_cell = NONE; /* the source cell (docs/source.md 6) */
-static int64_t      source_end;         /* the gateway's end of the source cell's Channel */
-#define ROLES 6                         /* compositor, gateway, peer, replicator, gpu, source */
+static int64_t       boot_cap;
+static struct binary binaries[SYS_BOOT_BINARIES_MAX];
+static uint32_t      binary_count;
+static int64_t       binaries_wanted = -1; /* from WORDS */
+static char          words[SYS_BOOT_PATH_MAX];
+static int64_t       display, input_read, input_write, system_, agent, peer;
+static int64_t       gpu, gpu_ring; /* the GPU port's Channel and the ring (docs/m7.md 3) */
+static int64_t       compositor = NONE, gateway = NONE, replicator = NONE, peer_cell = NONE;
+static int64_t       gpu_cell = NONE;
+static int64_t       source_cell = NONE; /* the source cell (docs/source.md 6) */
+static int64_t       source_end;         /* the gateway's end of the source cell's Channel */
+#define ROLES 6                          /* compositor, gateway, peer, replicator, gpu, source */
 static int64_t to_compositor, to_gateway, to_replicator; /* init's ends, SEND */
 static int64_t to_gpu;                                   /* the same, to the GPU's cell */
 /* With a compositor and a GPU's cell: the two ends of the Channel between
@@ -98,7 +98,7 @@ static int64_t     tree, tree_read;
 static int64_t     boot_space; /* with WORDS: the boot space, READ and WRITE */
 static int         root_boot;  /* WORDS said SYS_BOOT_WORDS_ROOT: a boot from the boot space */
 static uint32_t    root_slot;  /* the slot it booted, SYS_BOOT_SLOT_* */
-static int64_t     client_boot[SYS_BOOT_IMAGES_MAX]; /* a boot client's end, until it starts */
+static int64_t     client_boot[SYS_BOOT_BINARIES_MAX]; /* a boot client's end, until it starts */
 static struct cell cells[INIT_CELLS_MAX];
 
 /* A START that landed in a slot whose latest cell init has not heard end
@@ -112,7 +112,7 @@ struct pending {
     uint32_t incarnation; /* its own cell's */
     uint32_t waits;       /* the incarnation whose EXITED it waits for */
     uint32_t flags;
-    uint32_t object; /* 1 + the image object it was started from (below) */
+    uint32_t object; /* 1 + the binary object it was started from (below) */
     int64_t  e0;     /* the compositor's end of a client's Channel, or 0 */
     int64_t  o1;     /* the replicator's end of an owner's Channel, or 0 */
     char     name[SYS_BOOT_PATH_MAX];
@@ -302,7 +302,7 @@ static int64_t boot_channel(int64_t* child) {
     return mine;
 }
 
-/* CELL_START of an image in slot (or SYS_CELL_ANY), boot and sync moved
+/* CELL_START of a binary in slot (or SYS_CELL_ANY), boot and sync moved
  * on success, its slot's share of RAM ram_share bytes or 0 for the
  * default: the index and *inc the cell's incarnation, or sv's error. */
 static int64_t cell_start(
@@ -317,7 +317,7 @@ static int64_t cell_start(
     uint32_t*   inc) {
     struct sys_cell_start a;
     memset(&a, 0, sizeof a);
-    a.image = (uint64_t)mem;
+    a.binary = (uint64_t)mem;
     a.size = size;
     a.boot = (uint64_t)boot;
     a.sync = (uint64_t)sync;
@@ -369,8 +369,8 @@ static int64_t finish(
     return k;
 }
 
-/* An image of the line in its slot, at boot, an owner under a replicator. */
-static void start_image(int64_t k, uint32_t flags, int64_t boot) {
+/* A binary of the line in its slot, at boot, an owner under a replicator. */
+static void start_binary(int64_t k, uint32_t flags, int64_t boot) {
     int64_t o0 = 0;
     int64_t o1 = 0;
     if (to_replicator != 0) {
@@ -378,19 +378,27 @@ static void start_image(int64_t k, uint32_t flags, int64_t boot) {
     }
     uint32_t inc;
     if (cell_start(
-            (uint64_t)k, flags, images[k].mem, images[k].size, images[k].path, boot, o0, 0, &inc)
+            (uint64_t)k,
+            flags,
+            binaries[k].mem,
+            binaries[k].size,
+            binaries[k].path,
+            boot,
+            o0,
+            0,
+            &inc)
         != k)
     {
-        fail("CELL_START of an image of the line");
+        fail("CELL_START of a binary of the line");
     }
     struct cell* c = cell_add(k, inc);
     if (c == NULL) {
-        fail("bug: no record for an image of the line");
+        fail("bug: no record for a binary of the line");
     }
-    c->from = images[k].object;
-    c->gpu_client = images[k].gpu_client;
-    if (finish(c, flags, inc, 0, o1, images[k].path) != k) {
-        fail("an image of the line could not be wired");
+    c->from = binaries[k].object;
+    c->gpu_client = binaries[k].gpu_client;
+    if (finish(c, flags, inc, 0, o1, binaries[k].path) != k) {
+        fail("a binary of the line could not be wired");
     }
 }
 
@@ -423,23 +431,24 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m) 
                 fail("a WORDS message without the boot space: an sv older than this init");
             }
             boot_space = cap;
-            images_wanted = m->code;
+            binaries_wanted = m->code;
             root_boot = (m->flags & SYS_BOOT_WORDS_ROOT) != 0;
             root_slot = m->cell;
-            if (root_boot && (root_slot >= SYS_BOOT_SLOTS || images_wanted != 0 || words[0] != 0)) {
+            if (root_boot && (root_slot >= SYS_BOOT_SLOTS || binaries_wanted != 0 || words[0] != 0))
+            {
                 fail("a WORDS message of a root");
             }
             return;
-        case SYS_BOOT_IMAGE:
-            if (m->cell >= SYS_BOOT_IMAGES_MAX || cap == 0 || images[m->cell].present) {
-                fail("an IMAGE message");
+        case SYS_BOOT_BINARY:
+            if (m->cell >= SYS_BOOT_BINARIES_MAX || cap == 0 || binaries[m->cell].present) {
+                fail("a BINARY message");
             }
-            images[m->cell].present = 1;
-            images[m->cell].mem = cap;
-            images[m->cell].size = (uint64_t)m->code;
-            memcpy(images[m->cell].path, m->path, sizeof m->path);
-            images[m->cell].path[SYS_BOOT_PATH_MAX - 1] = 0;
-            image_count++;
+            binaries[m->cell].present = 1;
+            binaries[m->cell].mem = cap;
+            binaries[m->cell].size = (uint64_t)m->code;
+            memcpy(binaries[m->cell].path, m->path, sizeof m->path);
+            binaries[m->cell].path[SYS_BOOT_PATH_MAX - 1] = 0;
+            binary_count++;
             return;
         case SYS_BOOT_EXITED: return; /* the caller's */
         default:              fail("a boot message init does not expect");
@@ -458,10 +467,10 @@ static int64_t role(const char* key) {
         for (; words[j] >= '0' && words[j] <= '9'; j++) {
             v = v * 10 + (words[j] - '0');
         }
-        if (j == i + klen || v >= SYS_BOOT_IMAGES_MAX || !images[v].present) {
+        if (j == i + klen || v >= SYS_BOOT_BINARIES_MAX || !binaries[v].present) {
             SAY("init: ");
             put_str(key);
-            SAY(" names no image of the line\n");
+            SAY(" names no binary of the line\n");
             cell_exit(1);
         }
         return v;
@@ -477,8 +486,8 @@ static void roles(void) {
     gpu_cell = role("gpu=");
     source_cell = role("source=");
     if (source_cell != NONE) { /* its label, before system_labels takes the names (start_source) */
-        memset(images[source_cell].path, 0, sizeof images[source_cell].path);
-        memcpy(images[source_cell].path, "source", 6);
+        memset(binaries[source_cell].path, 0, sizeof binaries[source_cell].path);
+        memcpy(binaries[source_cell].path, "source", 6);
     }
     int64_t r[ROLES] = { compositor, gateway, peer_cell, replicator, gpu_cell, source_cell };
     for (uint32_t i = 0; i < ROLES; i++) {
@@ -502,9 +511,9 @@ static void roles(void) {
 }
 
 /* The names the system cells run under: init's own, from INSPECT while it
- * is the only cell, and the role cells' images'. A label names a heap and
+ * is the only cell, and the role cells' binaries'. A label names a heap and
  * a default store, and theirs hold what the system runs on, init's the
- * image cache itself: a START under one of them is refused (system_label). */
+ * binary cache itself: a START under one of them is refused (system_label). */
 #define SYSTEM_NAMES (1 + ROLES)
 static char system_names[SYSTEM_NAMES][SYS_BOOT_PATH_MAX];
 /* INSPECT's buffer at boot: init's own record, and room for a second
@@ -515,7 +524,7 @@ static int                     self_known; /* self_look ran: self_index is init'
 
 /* Init's own index and name, from INSPECT while it is the only cell:
  * before anything asks sv about init's own table (objects_held), which a
- * root's images do before the roles are known (root_images). */
+ * root's binaries do before the roles are known (root_binaries). */
 static void self_look(void) {
     int64_t n = hcall(
         SYS_OP_INSPECT,
@@ -540,7 +549,7 @@ static void system_labels(void) {
     int64_t r[ROLES] = { compositor, gateway, peer_cell, replicator, gpu_cell, source_cell };
     for (uint32_t i = 0; i < ROLES; i++) {
         if (r[i] != NONE) {
-            memcpy(system_names[1 + i], images[r[i]].path, SYS_BOOT_PATH_MAX);
+            memcpy(system_names[1 + i], binaries[r[i]].path, SYS_BOOT_PATH_MAX);
         }
     }
 }
@@ -567,9 +576,9 @@ static int system_label(const char* name) {
 }
 
 /* Every message sv queued before init ran: the root capabilities, the boot
- * space, the words, and as many images as the words say. */
+ * space, the words, and as many binaries as the words say. */
 static void read_boot(void) {
-    while (images_wanted < 0 || image_count < (uint64_t)images_wanted || system_ == 0
+    while (binaries_wanted < 0 || binary_count < (uint64_t)binaries_wanted || system_ == 0
            || boot_space == 0)
     {
         const struct sys_event* e = cell_event_wait();
@@ -584,10 +593,10 @@ static void read_boot(void) {
         }
         cell_event_done();
     }
-    if (!root_boot) { /* a root's words are made from its line (root_images) */
+    if (!root_boot) { /* a root's words are made from its line (root_binaries) */
         SAY("init: ");
-        put_u64(image_count);
-        SAY(" images; the words: ");
+        put_u64(binary_count);
+        SAY(" binaries; the words: ");
         put_str(words);
         SAY("\n");
     }
@@ -598,7 +607,7 @@ static void read_boot(void) {
 static void start_replicator(void) {
     int64_t child;
     int64_t mine = boot_channel(&child);
-    start_image(replicator, SYS_CELL_REPLICATOR, child);
+    start_binary(replicator, SYS_CELL_REPLICATOR, child);
     tell_or_fail(mine, SYS_BOOT_PEER, replicator, 0, NULL, peer);
     tell_or_fail(
         mine, SYS_BOOT_SYSTEM, replicator, 0, NULL, cell_cap_clone(system_, SYS_RIGHT_READ));
@@ -607,13 +616,13 @@ static void start_replicator(void) {
     say_cell(replicator, "is the replicator: the peer port and the System");
 }
 
-/* Is k an image without a role? */
+/* Is k a binary without a role? */
 static int plain(int64_t k) {
-    return images[k].present && k != compositor && k != gateway && k != peer_cell && k != replicator
-        && k != gpu_cell && k != source_cell;
+    return binaries[k].present && k != compositor && k != gateway && k != peer_cell
+        && k != replicator && k != gpu_cell && k != source_cell;
 }
 
-/* The compositor, and every plain image as its client: the CLIENT
+/* The compositor, and every plain binary as its client: the CLIENT
  * messages before the clients start, so that it knows them all at once.
  * On a line with a GPU's cell its DISPLAY says so and its end of the
  * Channel to that cell follows the Input and the tree, before the first
@@ -623,7 +632,7 @@ static int plain(int64_t k) {
 static void start_compositor(void) {
     int64_t child;
     to_compositor = boot_channel(&child);
-    start_image(compositor, 0, child);
+    start_binary(compositor, 0, child);
     tell_or_fail(
         to_compositor,
         SYS_BOOT_DISPLAY,
@@ -642,18 +651,18 @@ static void start_compositor(void) {
     }
     display = input_read = tree = 0;
     say_cell(compositor, "is the compositor: the Display and the Input");
-    for (int64_t k = 0; k < SYS_BOOT_IMAGES_MAX; k++) {
+    for (int64_t k = 0; k < SYS_BOOT_BINARIES_MAX; k++) {
         if (plain(k)) {
             int64_t e0;
             pair_or_fail(&e0, &client_boot[k]);
-            tell_or_fail(to_compositor, SYS_BOOT_CLIENT, k, 0, images[k].path, e0);
+            tell_or_fail(to_compositor, SYS_BOOT_CLIENT, k, 0, binaries[k].path, e0);
         }
     }
 }
 
 /* The source cell (docs/source.md 6): its boot capability is its end of a
  * Channel whose other end the gateway gets in SOURCE, SEND and RECV each.
- * It runs under the label source whatever its image's path, in a test
+ * It runs under the label source whatever its binary's path, in a test
  * run as in a root's boot: the graph is its default store, whose id sv
  * derives from the cell's name (sv/space.c, boot_space_id), so that one
  * name keeps one graph from boot to boot and makes it the same tree in
@@ -663,14 +672,14 @@ static void start_compositor(void) {
 static void start_source(void) {
     int64_t child;
     pair_or_fail(&source_end, &child);
-    start_image(source_cell, 0, child); /* under source, which roles() made its path */
+    start_binary(source_cell, 0, child); /* under source, which roles() made its path */
     say_cell(source_cell, "is the source cell: the source graph, its default store");
 }
 
 static void start_gateway(void) {
     int64_t child;
     to_gateway = boot_channel(&child);
-    start_image(gateway, 0, child);
+    start_binary(gateway, 0, child);
     int64_t theirs;
     requests = cell_channel_create(
         SYS_CHANNEL_DEPTH,
@@ -698,17 +707,17 @@ static void start_gateway(void) {
     say_cell(gateway, "is the gateway: the agent port, the System and the Input");
 }
 
-/* The clients of the GPU's cell (docs/m7.md 4, 7), before any image
+/* The clients of the GPU's cell (docs/m7.md 4, 7), before any binary
  * starts, since a cell's record says whether the GPU's cell hears its
- * end: without a compositor every plain image, which holds its end of the
+ * end: without a compositor every plain binary, which holds its end of the
  * Channel to it as its boot capability; with one the compositor alone,
  * which is sent its end after its DISPLAY (start_compositor). That
  * Channel has depth 0, so that a note of cell/gpu.h's that the other side
  * cannot take yet is a pending send, which a TAKEN ends, and never one
  * more message in a buffer that fills. */
 static void gpu_clients(void) {
-    for (int64_t k = 0; k < SYS_BOOT_IMAGES_MAX; k++) {
-        images[k].gpu_client = compositor == NONE ? plain(k) : k == compositor;
+    for (int64_t k = 0; k < SYS_BOOT_BINARIES_MAX; k++) {
+        binaries[k].gpu_client = compositor == NONE ? plain(k) : k == compositor;
     }
     if (compositor != NONE && pair_of(0, &gpu_compositor, &compositor_gpu) < 0) {
         fail("CHANNEL_CREATE");
@@ -721,13 +730,13 @@ static void gpu_clients(void) {
 static void start_gpu(void) {
     int64_t child;
     to_gpu = boot_channel(&child);
-    start_image(gpu_cell, 0, child);
+    start_binary(gpu_cell, 0, child);
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_GPU;
     m.cell = (uint32_t)gpu_cell;
-    for (int64_t k = 0; k < SYS_BOOT_IMAGES_MAX; k++) {
-        m.code += images[k].gpu_client;
+    for (int64_t k = 0; k < SYS_BOOT_BINARIES_MAX; k++) {
+        m.code += binaries[k].gpu_client;
     }
     tell_or_fail(to_gpu, SYS_BOOT_GPU_RING, gpu_cell, 0, NULL, gpu_ring);
     if (cell_msg_send(to_gpu, &m, sizeof m, &gpu, 1, 0) < 0) {
@@ -735,13 +744,13 @@ static void start_gpu(void) {
     }
     gpu = gpu_ring = 0;
     say_cell(gpu_cell, "holds the GPU: the ring and the GPU port");
-    for (int64_t k = 0; k < SYS_BOOT_IMAGES_MAX; k++) {
-        if (images[k].gpu_client) {
+    for (int64_t k = 0; k < SYS_BOOT_BINARIES_MAX; k++) {
+        if (binaries[k].gpu_client) {
             int64_t e0 = gpu_compositor;
             if (k != compositor && pair_of(0, &e0, &client_boot[k]) < 0) {
                 fail("CHANNEL_CREATE");
             }
-            tell_or_fail(to_gpu, SYS_BOOT_CLIENT, k, 0, images[k].path, e0);
+            tell_or_fail(to_gpu, SYS_BOOT_CLIENT, k, 0, binaries[k].path, e0);
             say_cell(k, "is a client of the GPU's cell");
         }
     }
@@ -776,21 +785,21 @@ static void wire(void) {
         start_gpu();
     }
     if (peer_cell != NONE) {
-        start_image(peer_cell, 0, peer);
+        start_binary(peer_cell, 0, peer);
         peer = 0;
         say_cell(peer_cell, "holds the peer Channel: the other Garden, through the peer port");
     }
     /* The boot Channel of docs/m1.md 2.1: without a compositor and without
-     * a GPU's cell, whose clients the plain images then are, images 0 and
+     * a GPU's cell, whose clients the plain binaries then are, binaries 0 and
      * 1, when neither has a role, each hold one end as their boot endpoint,
      * as sv gave them in the bare form. */
     if (compositor == NONE && gpu_cell == NONE && plain(0) && plain(1)) {
         pair_or_fail(&client_boot[0], &client_boot[1]);
         SAY("init: boot channel: cell 0 holds endpoint 0, cell 1 holds endpoint 1\n");
     }
-    for (int64_t k = 0; k < SYS_BOOT_IMAGES_MAX; k++) {
+    for (int64_t k = 0; k < SYS_BOOT_BINARIES_MAX; k++) {
         if (plain(k)) {
-            start_image(k, to_compositor != 0 ? SYS_CELL_CLIENT : 0, client_boot[k]);
+            start_binary(k, to_compositor != 0 ? SYS_CELL_CLIENT : 0, client_boot[k]);
             client_boot[k] = 0;
         }
     }
@@ -805,26 +814,26 @@ static void wire(void) {
     display = input_read = input_write = agent = peer = gpu = gpu_ring = 0;
 }
 
-/* ---- The image cache (docs/source.md 9) -------------------------------- */
+/* ---- The binary cache (docs/source.md 9) -------------------------------- */
 
 /* Init's default store, root 0, a plain map, so that the replicator leaves
  * it alone (docs/kvr.md 3). Its keys and values are docs/store.md, "The
- * image cache": 'i' and an image's SHA-256 to a struct image_entry and
- * the image's bytes; 'p' and a name to a pinned hash. Committed at a COLLECT
+ * binary cache": 'i' and a binary's SHA-256 to a struct binary_entry and
+ * the binary's bytes; 'p' and a name to a pinned hash. Committed at a COLLECT
  * and a HALT only (cache_commit). */
-struct image_entry {
+struct binary_entry {
     uint32_t version; /* ENTRY_VERSION */
     uint32_t flags;   /* 0 */
-    uint64_t size;    /* the image's bytes, which follow */
+    uint64_t size;    /* the binary's bytes, which follow */
 };
 #define ENTRY_VERSION 1
-#define IMAGE_KEY     (1 + SHA256_SIZE)
-_Static_assert(sizeof(struct image_entry) == 16, "an entry's header is 16 bytes");
+#define BINARY_KEY    (1 + SHA256_SIZE)
+_Static_assert(sizeof(struct binary_entry) == 16, "an entry's header is 16 bytes");
 _Static_assert(
-    INIT_IMAGE_MAX == KV_VALUE_MAX - sizeof(struct image_entry), "an entry fits a value");
-_Static_assert(INIT_IMAGE_MAX <= INIT_TRANSFER_SIZE, "an image fits the transfer object");
+    INIT_BINARY_MAX == KV_VALUE_MAX - sizeof(struct binary_entry), "an entry fits a value");
+_Static_assert(INIT_BINARY_MAX <= INIT_TRANSFER_SIZE, "a binary fits the transfer object");
 
-/* The cache's cap: 64 MiB of the store in use, about 500 images of today's
+/* The cache's cap: 64 MiB of the store in use, about 500 binaries of today's
  * size, well under the 512 MiB a store may grow to, since a store is mapped
  * whole. It bounds the writes that add, a push and a pin (room): with this
  * many blocks in use, init collects, which compacts, when something may
@@ -834,15 +843,15 @@ _Static_assert(INIT_IMAGE_MAX <= INIT_TRANSFER_SIZE, "an image fits the transfer
  * may grow to 256 blocks, and it is what makes room. A write takes at most
  * one block more (docs/kv.md 3, room), and the store may grow past the cap
  * for a compaction's copy, so a compaction always has room. */
-#define IMAGE_CACHE_BLOCKS 32
-/* Pins, which only PIN and UNPIN write: the images the person keeps; the
+#define BINARY_CACHE_BLOCKS 32
+/* Pins, which only PIN and UNPIN write: the binaries the person keeps; the
  * collection's roots with the running cells and the boot space's slots,
  * held in RAM. */
 #define PINS_MAX 64
-/* The image objects: a pool of Memory objects of INIT_TRANSFER_SIZE, so
- * that the largest image fits any, made at their first use and reused,
+/* The binary objects: a pool of Memory objects of INIT_TRANSFER_SIZE, so
+ * that the largest binary fits any, made at their first use and reused,
  * so that a reload makes no object (docs/m6.md decision 5). sv
- * copies an image out of its object when the cell starts and keeps naming
+ * copies a binary out of its object when the cell starts and keeps naming
  * the object for the cell's life, because a SPAWN copies from it again, and
  * gives a spawned cell its parent's object, which the spawned cell may
  * outlive. So an object is never refilled while a cell runs from it, and
@@ -856,10 +865,10 @@ _Static_assert(INIT_IMAGE_MAX <= INIT_TRANSFER_SIZE, "an image fits the transfer
 #define ENTRIES_MAX ((uint64_t)KV_PAGES_MAX * (KV_PAGE_SIZE / 64))
 
 struct object {
-    uint8_t  hash[SHA256_SIZE]; /* the image it holds, when filled */
+    uint8_t  hash[SHA256_SIZE]; /* the binary it holds, when filled */
     int64_t  mem;               /* READ and WRITE, mapped at bytes */
     uint8_t* bytes;
-    uint64_t size;     /* the image's bytes; 0 for an object not filled */
+    uint64_t size;     /* the binary's bytes; 0 for an object not filled */
     uint64_t last_use; /* the start that last took it */
 };
 static struct object objects[OBJECTS_MAX];
@@ -875,12 +884,12 @@ struct pin {
 static struct pin pins[PINS_MAX]; /* the store's, as pins_load last read them */
 static uint32_t   pin_count;
 
-static const uint8_t* transfer;                /* the gateway's object, READ, from the first PUSH */
-static uint8_t*       listing;                 /* init's object for IMAGES, mapped with WRITE */
-static int64_t        listing_clone;           /* its READ clone, until a reply carries it */
-static uint8_t image_copy[INIT_TRANSFER_SIZE]; /* a PUSH's bytes, out of the gateway's reach */
+static const uint8_t* transfer;      /* the gateway's object, READ, from the first PUSH */
+static uint8_t*       listing;       /* init's object for BINARIES, mapped with WRITE */
+static int64_t        listing_clone; /* its READ clone, until a reply carries it */
+static uint8_t binary_copy[INIT_TRANSFER_SIZE]; /* a PUSH's bytes, out of the gateway's reach */
 
-static void image_key(uint8_t key[IMAGE_KEY], const uint8_t hash[SHA256_SIZE]) {
+static void binary_key(uint8_t key[BINARY_KEY], const uint8_t hash[SHA256_SIZE]) {
     key[0] = 'i';
     memcpy(key + 1, hash, SHA256_SIZE);
 }
@@ -890,11 +899,11 @@ static void image_key(uint8_t key[IMAGE_KEY], const uint8_t hash[SHA256_SIZE]) {
  * commit meets sv's flush of the store under its one lock, which made a
  * load several times slower. The store's space is committed, without SYNC,
  * at two points only: at the end of a COLLECT (a push at the cap runs
- * one), and at a HALT when dirty, before sv is asked to halt. The cache is derived from images that
- * exist elsewhere, so a crash or a killed VM losing what was pushed or
+ * one), and at a HALT when dirty, before sv is asked to halt. The cache is derived from
+ * binaries that exist elsewhere, so a crash or a killed VM losing what was pushed or
  * pinned since the last halt or collection costs a push again. STAGE,
  * ACTIVATE and GOOD commit it with the boot space, with SYNC (slots_commit):
- * a root's images are the first thing that must not be lost. */
+ * a root's binaries are the first thing that must not be lost. */
 static int dirty;
 /* Something may have become garbage since the last collection: a push that
  * stored, a pin moved or removed, a cell init started from the cache that
@@ -924,7 +933,7 @@ static int64_t changed(void) {
 /* Before init's own end, a halt or an exit: the cache committed if dirty. */
 static void commit_if_dirty(void) {
     if (dirty && cache_commit() < 0) {
-        SAY("init: the image cache's commit at the end failed: its changes are lost\n");
+        SAY("init: the binary cache's commit at the end failed: its changes are lost\n");
     }
 }
 
@@ -938,10 +947,10 @@ static int64_t store_error(int64_t r) {
     return r == KV_E_FULL ? SYS_E_FULL : r;
 }
 
-/* An entry's value: its image's size, or KV_E_CORRUPT when the header is
+/* An entry's value: its binary's size, or KV_E_CORRUPT when the header is
  * not this version's or the bytes are not its size. */
 static int64_t entry_size(const uint8_t* value, int64_t len) {
-    struct image_entry h;
+    struct binary_entry h;
     if (len < (int64_t)sizeof h) {
         return KV_E_CORRUPT;
     }
@@ -1007,7 +1016,7 @@ static int64_t collect(void);
 static int cache_full(const struct kv* s) {
     struct kv_stat st;
     kv_stat(s, &st);
-    return st.blocks - st.free_blocks >= IMAGE_CACHE_BLOCKS;
+    return st.blocks - st.free_blocks >= BINARY_CACHE_BLOCKS;
 }
 
 /* Room under the cap for a write that adds: 0, or SYS_E_FULL at the cap
@@ -1068,14 +1077,14 @@ static int64_t pin_put(const char* name, uint32_t len, const uint8_t hash[SHA256
     return r;
 }
 
-/* The pin name deleted: 0, INIT_E_NOIMAGE for no such pin, or the error. */
+/* The pin name deleted: 0, INIT_E_NOBINARY for no such pin, or the error. */
 static int64_t pin_del(const char* name, uint32_t len) {
     uint8_t key[1 + INIT_PIN_NAME_MAX];
     key[0] = 'p';
     memcpy(key + 1, name, len);
     int64_t r = cache_write(key, 1 + len, NULL, 0);
     garbage |= r == 0;
-    return r == KV_E_NOTFOUND ? INIT_E_NOIMAGE : r;
+    return r == KV_E_NOTFOUND ? INIT_E_NOBINARY : r;
 }
 
 /* How many live or waiting cells init started from object o: counted
@@ -1092,7 +1101,7 @@ static uint32_t object_users(uint32_t o) {
     return n;
 }
 
-/* How many live or waiting cells init started from the image hash. */
+/* How many live or waiting cells init started from the binary hash. */
 static uint32_t cells_running(const uint8_t hash[SHA256_SIZE]) {
     for (uint32_t o = 0; o < object_count; o++) {
         if (objects[o].size != 0 && memcmp(objects[o].hash, hash, SHA256_SIZE) == 0) {
@@ -1124,7 +1133,7 @@ static int rooted(const uint8_t hash[SHA256_SIZE]) {
 /* Every 'i' entry whose hash is no root deleted, in one transaction: the
  * count, or the error with the store as it was. An entry whose key is not
  * a hash's, or that is not a valid entry of this version, is deleted
- * whatever names it (docs/store.md, "The image cache"). */
+ * whatever names it (docs/store.md, "The binary cache"). */
 static int64_t sweep(struct kv* s) {
     int64_t w = kv_begin_write(s, 0);
     if (w < 0) {
@@ -1141,7 +1150,7 @@ static int64_t sweep(struct kv* s) {
             break;
         }
         uint32_t n = c.key_len;
-        if (n == IMAGE_KEY && entry_size(c.value, c.value_len) > 0 && rooted(c.key + 1)) {
+        if (n == BINARY_KEY && entry_size(c.value, c.value_len) > 0 && rooted(c.key + 1)) {
             memcpy(at, c.key, n);
             at[n] = 0; /* the least key after it */
             at_len = n + 1;
@@ -1171,7 +1180,7 @@ static int collected_held; /* a collection ran inside the request being served, 
 
 static int64_t collect(void) {
     struct kv* s = cell_store();
-    int64_t    r = slot_hashes_load(); /* without them a root's images would be garbage */
+    int64_t    r = slot_hashes_load(); /* without them a root's binaries would be garbage */
     if (r == 0) {
         r = pins_read(s);
     }
@@ -1191,17 +1200,17 @@ static int64_t collect(void) {
 /* Whether the store holds key as a valid entry of this version whose
  * bytes are bytes, size of them: 1, 0, or an error. */
 static int64_t cache_holds(
-    struct kv* s, const uint8_t key[IMAGE_KEY], const uint8_t* bytes, uint64_t size) {
+    struct kv* s, const uint8_t key[BINARY_KEY], const uint8_t* bytes, uint64_t size) {
     int64_t t = kv_begin_read(s, 0);
     if (t < 0) {
         return t;
     }
     const uint8_t* value;
-    int64_t        n = kv_get(s, t, key, IMAGE_KEY, &value);
+    int64_t        n = kv_get(s, t, key, BINARY_KEY, &value);
     int64_t        r = n == KV_E_NOTFOUND ? 0 : n;
     if (n >= 0) {
         r = entry_size(value, n) == (int64_t)size
-         && memcmp(value + sizeof(struct image_entry), bytes, size) == 0;
+         && memcmp(value + sizeof(struct binary_entry), bytes, size) == 0;
     }
     (void)kv_end_read(s, t);
     return r;
@@ -1212,14 +1221,14 @@ static int64_t cache_holds(
  * collection could free something. */
 static int cache_keyed(const uint8_t hash[SHA256_SIZE]) {
     struct kv* s = cell_store();
-    uint8_t    key[IMAGE_KEY];
-    image_key(key, hash);
+    uint8_t    key[BINARY_KEY];
+    binary_key(key, hash);
     int64_t t = kv_begin_read(s, 0);
     if (t < 0) {
         return 0;
     }
     const uint8_t* value;
-    int64_t        n = kv_get(s, t, key, IMAGE_KEY, &value);
+    int64_t        n = kv_get(s, t, key, BINARY_KEY, &value);
     (void)kv_end_read(s, t);
     return n >= 0;
 }
@@ -1232,15 +1241,15 @@ static int64_t push(const struct init_request* q, uint8_t hash[SHA256_SIZE]) {
     if (transfer == NULL || q->size == 0 || q->size > INIT_TRANSFER_SIZE) {
         return SYS_E_INVALID;
     }
-    if (q->size > INIT_IMAGE_MAX) {
+    if (q->size > INIT_BINARY_MAX) {
         return INIT_E_TOOBIG;
     }
-    memcpy(image_copy, transfer, q->size);
-    sha256(image_copy, q->size, hash);
-    uint8_t    key[IMAGE_KEY];
+    memcpy(binary_copy, transfer, q->size);
+    sha256(binary_copy, q->size, hash);
+    uint8_t    key[BINARY_KEY];
     struct kv* s = cell_store();
-    image_key(key, hash);
-    int64_t r = cache_holds(s, key, image_copy, q->size);
+    binary_key(key, hash);
+    int64_t r = cache_holds(s, key, binary_copy, q->size);
     if (r != 0) {
         return r;
     }
@@ -1250,8 +1259,9 @@ static int64_t push(const struct init_request* q, uint8_t hash[SHA256_SIZE]) {
     if (w < 0) {
         return w;
     }
-    struct image_entry h = { .version = ENTRY_VERSION, .flags = 0, .size = q->size };
-    r = kv_put2(s, w, key, IMAGE_KEY, (const uint8_t*)&h, sizeof h, image_copy, (uint32_t)q->size);
+    struct binary_entry h = { .version = ENTRY_VERSION, .flags = 0, .size = q->size };
+    r = kv_put2(
+        s, w, key, BINARY_KEY, (const uint8_t*)&h, sizeof h, binary_copy, (uint32_t)q->size);
     if (r < 0) {
         (void)kv_abort(s, w);
         return store_error(r);
@@ -1304,7 +1314,7 @@ static int held_by_another(int64_t mem, int64_t n) {
         }
     }
     if (mine == NULL || mine->kind != SYS_OBJ_MEMORY) {
-        fail("bug: an image object's capability is not in init's table");
+        fail("bug: a binary object's capability is not in init's table");
     }
     uint32_t own = 0;
     for (int64_t i = 0; i < n; i++) { /* Bound: init's table */
@@ -1314,12 +1324,12 @@ static int held_by_another(int64_t mem, int64_t n) {
 }
 
 /* object_held filled, by one INSPECT of init's own table: 0, or sv's
- * error. An image object is held by another exactly while a cell runs
- * from it: sv's own capability to a cell's image, taken where the cell is
+ * error. A binary object is held by another exactly while a cell runs
+ * from it: sv's own capability to a cell's binary, taken where the cell is
  * made, by CELL_START or by SPAWN from its parent's, and released where it
  * ends (sv/cell.c, cell_prepare and cell_finish). One call under sv's
  * lock, so of one moment; a cell spawned after it has a parent that ran
- * then, from the same object. Init hands an image object's capability to
+ * then, from the same object. Init hands a binary object's capability to
  * nobody; were one in another table or inside a message, the object
  * would count as held, which is right: it would not be init's alone to
  * write. */
@@ -1348,13 +1358,13 @@ static int64_t objects_held(void) {
  * it, and none init started from it is live or waiting in init's own
  * tables (object_users). The second is init's, not sv's: a cell that has
  * ended and whose EXITED init has not handled yet still has its record,
- * which names the object for the image it ran (cells_running), so the
- * object keeps that image until the record is gone. */
+ * which names the object for the binary it ran (cells_running), so the
+ * object keeps that binary until the record is gone. */
 static int object_free(uint32_t o) {
     return object_users(o) == 0 && !object_held[o];
 }
 
-/* An object for a new image: a free one (object_free), preferring one
+/* An object for a new binary: a free one (object_free), preferring one
  * never filled, then a new one while the pool has room, then the one whose
  * last use is oldest. Its index, or SYS_E_FULL when a cell runs from every
  * object, or the error. */
@@ -1394,32 +1404,32 @@ static int64_t object_take(void) {
 /* The entry under hash deleted, after a start found it is not what its key
  * names; the pins stay, since a pin may name a hash the cache does not hold. */
 static void entry_drop(const uint8_t hash[SHA256_SIZE]) {
-    uint8_t key[IMAGE_KEY];
-    image_key(key, hash);
-    int64_t r = cache_write(key, IMAGE_KEY, NULL, 0);
+    uint8_t key[BINARY_KEY];
+    binary_key(key, hash);
+    int64_t r = cache_write(key, BINARY_KEY, NULL, 0);
     if (r < 0 && r != KV_E_NOTFOUND) {
-        SAY("init: a corrupt image entry could not be deleted\n");
+        SAY("init: a corrupt binary entry could not be deleted\n");
     }
     garbage |= r >= 0; /* its pages are a compaction's to free */
 }
 
-/* The object holding the cached image hash: one that holds it already, or
+/* The object holding the cached binary hash: one that holds it already, or
  * one taken and filled from the entry, whose bytes are hashed: what runs is
- * named by its hash, whoever wrote the store. Its index, or INIT_E_NOIMAGE
+ * named by its hash, whoever wrote the store. Its index, or INIT_E_NOBINARY
  * when the cache does not hold the hash, KV_E_CORRUPT for an entry that is
- * not this version's or not the image its key names (deleted), SYS_E_FULL,
+ * not this version's or not the binary its key names (deleted), SYS_E_FULL,
  * or the error. */
 static int64_t object_for(const uint8_t hash[SHA256_SIZE]) {
     struct kv*     s = cell_store();
-    uint8_t        key[IMAGE_KEY];
+    uint8_t        key[BINARY_KEY];
     const uint8_t* value;
-    image_key(key, hash);
+    binary_key(key, hash);
     int64_t t = kv_begin_read(s, 0);
     if (t < 0) {
         return t;
     }
-    int64_t n = kv_get(s, t, key, IMAGE_KEY, &value);
-    int64_t size = n == KV_E_NOTFOUND ? INIT_E_NOIMAGE : n < 0 ? n : entry_size(value, n);
+    int64_t n = kv_get(s, t, key, BINARY_KEY, &value);
+    int64_t size = n == KV_E_NOTFOUND ? INIT_E_NOBINARY : n < 0 ? n : entry_size(value, n);
     int64_t o = -1;
     for (uint32_t i = 0; size > 0 && o < 0 && i < object_count; i++) {
         if (objects[i].size != 0 && memcmp(objects[i].hash, hash, SHA256_SIZE) == 0) {
@@ -1431,7 +1441,7 @@ static int64_t object_for(const uint8_t hash[SHA256_SIZE]) {
         o = object_take();
     }
     if (fill && o >= 0) {
-        memcpy(objects[o].bytes, value + sizeof(struct image_entry), (uint64_t)size);
+        memcpy(objects[o].bytes, value + sizeof(struct binary_entry), (uint64_t)size);
         objects[o].size = 0; /* until the bytes are known to be the hash's */
     }
     (void)kv_end_read(s, t);
@@ -1455,10 +1465,10 @@ static int64_t object_for(const uint8_t hash[SHA256_SIZE]) {
     return o;
 }
 
-/* The listing into init's object, made at the first IMAGES with its READ
- * clone for the reply: the count of images, or SYS_E_FULL when they do not
+/* The listing into init's object, made at the first BINARIES with its READ
+ * clone for the reply: the count of binaries, or SYS_E_FULL when they do not
  * fit, or the error. An entry that is not this version's is not listed. */
-static int64_t list_images(struct kv* s, int64_t t, uint64_t* at) {
+static int64_t list_binaries(struct kv* s, int64_t t, uint64_t* at) {
     struct kv_cursor c;
     uint8_t          i = 'i';
     int64_t          n = 0;
@@ -1468,8 +1478,8 @@ static int64_t list_images(struct kv* s, int64_t t, uint64_t* at) {
             break;
         }
         int64_t size = entry_size(c.value, c.value_len);
-        if (c.key_len == IMAGE_KEY && size > 0) {
-            struct init_image m = { .size = (uint64_t)size };
+        if (c.key_len == BINARY_KEY && size > 0) {
+            struct init_binary m = { .size = (uint64_t)size };
             memcpy(m.hash, c.key + 1, SHA256_SIZE);
             m.pins = pins_naming(m.hash);
             m.cells = cells_running(m.hash);
@@ -1503,7 +1513,7 @@ static int64_t listing_make(void) {
     return 0;
 }
 
-static int64_t images_request(void) {
+static int64_t binaries_request(void) {
     int64_t made = listing_make();
     if (made < 0) {
         return made;
@@ -1515,12 +1525,12 @@ static int64_t images_request(void) {
     }
     uint64_t at = sizeof(struct init_list);
     int64_t  r = pins_load(s, t);
-    int64_t  n = r < 0 ? r : list_images(s, t, &at);
+    int64_t  n = r < 0 ? r : list_binaries(s, t, &at);
     (void)kv_end_read(s, t);
     if (n < 0) {
         return n;
     }
-    for (uint32_t i = 0; i < pin_count; i++) { /* room checked by list_images */
+    for (uint32_t i = 0; i < pin_count; i++) { /* room checked by list_binaries */
         struct init_pin p;
         memset(&p, 0, sizeof p);
         memcpy(p.hash, pins[i].hash, SHA256_SIZE);
@@ -1528,7 +1538,7 @@ static int64_t images_request(void) {
         memcpy(listing + at, &p, sizeof p);
         at += sizeof p;
     }
-    struct init_list l = { .images = (uint32_t)n, .pins = pin_count };
+    struct init_list l = { .binaries = (uint32_t)n, .pins = pin_count };
     memcpy(listing, &l, sizeof l);
     return n;
 }
@@ -1564,7 +1574,7 @@ struct root_line {
     uint8_t hash[ROOT_ROLES][SHA256_SIZE];
 };
 
-static uint8_t* slots; /* the boot space's blocks, mapped at a boot from it (root_images), */
+static uint8_t* slots; /* the boot space's blocks, mapped at a boot from it (root_binaries), */
                        /* or else at the first request that needs them */
 static uint8_t  slot_save[SYS_BLOCK_SIZE]; /* a slot as it was, until the commit that changed it */
 static uint8_t  slot_hashes[SYS_BOOT_SLOTS * (2 + ROOT_ROLES)][SHA256_SIZE];
@@ -1629,13 +1639,13 @@ static int slot_root(uint32_t k) {
 
 /* A boot from the boot space: the line of the slot sv booted, read from
  * the boot space, which nothing has written since sv checked the slot and
- * counted its attempt; the line's images from the cache, each in an object
+ * counted its attempt; the line's binaries from the cache, each in an object
  * of its own; the words of a test run made from it, a role and a slot
  * each, so that the roles are wired as a test run's are. The pool is
- * fresh, so each object is a new one, and the image keeps it for its
- * cell's record (start_image). */
-_Static_assert(ROOT_ROLES <= SYS_BOOT_IMAGES_MAX, "a root's roles are images of a line");
-static void root_images(void) {
+ * fresh, so each object is a new one, and the binary keeps it for its
+ * cell's record (start_binary). */
+_Static_assert(ROOT_ROLES <= SYS_BOOT_BINARIES_MAX, "a root's roles are binaries of a line");
+static void root_binaries(void) {
     if (slots_map() == NULL || !slot_root(root_slot)) {
         fail("the slot sv booted is not a root in the boot space");
     }
@@ -1652,17 +1662,17 @@ static void root_images(void) {
         }
         int64_t o = object_for(r.hash[k]);
         if (o < 0) {
-            SAY("init: the image of the root's ");
+            SAY("init: the binary of the root's ");
             put_str(root_keys[k]);
-            SAY(" is not in the image cache\n");
+            SAY(" is not in the binary cache\n");
             cell_exit(1);
         }
-        images[k].present = 1;
-        images[k].mem = objects[o].mem;
-        images[k].size = objects[o].size;
-        memcpy(images[k].path, root_labels[k], length(root_labels[k], 16) + 1);
-        images[k].object = (uint8_t)(o + 1);
-        image_count++;
+        binaries[k].present = 1;
+        binaries[k].mem = objects[o].mem;
+        binaries[k].size = objects[o].size;
+        memcpy(binaries[k].path, root_labels[k], length(root_labels[k], 16) + 1);
+        binaries[k].object = (uint8_t)(o + 1);
+        binary_count++;
         memcpy(words + n, root_keys[k], length(root_keys[k], 16));
         n += length(root_keys[k], 16);
         words[n++] = (char)('0' + k);
@@ -1670,7 +1680,7 @@ static void root_images(void) {
     }
     SAY("init: a root from slot ");
     put_u64(root_slot);
-    SAY(": its images from the cache; the words: ");
+    SAY(": its binaries from the cache; the words: ");
     put_str(words);
     SAY("\n");
 }
@@ -1685,7 +1695,7 @@ static int64_t slots_commit(void) {
     return g < 0 ? g : 0;
 }
 
-/* Every hash the slots name, their images' and their lines', for a
+/* Every hash the slots name, their binaries' and their lines', for a
  * collection: 0, or the map's refusal. */
 static int64_t slot_hashes_load(void) {
     slot_hash_count = 0;
@@ -1721,7 +1731,7 @@ static int slot_named(const uint8_t hash[SHA256_SIZE]) {
     return 0;
 }
 
-/* A root's hash (cell/sys.h): over GRDNROOT, the version, the two image
+/* A root's hash (cell/sys.h): over GRDNROOT, the version, the two binary
  * hashes and the line. */
 static void root_hash(const struct sys_boot_slot* s, uint8_t out[SHA256_SIZE]) {
     uint64_t      magic = SYS_ROOT_MAGIC;
@@ -1737,22 +1747,22 @@ static void root_hash(const struct sys_boot_slot* s, uint8_t out[SHA256_SIZE]) {
     sha256_final(&h, out);
 }
 
-/* An image of the cache in read transaction t: its bytes at *bytes, valid
+/* A binary of the cache in read transaction t: its bytes at *bytes, valid
  * until t ends, checked against hash and against max; the size, or
- * INIT_E_NOIMAGE, INIT_E_TOOBIG, KV_E_CORRUPT (with *corrupt the hash, an
+ * INIT_E_NOBINARY, INIT_E_TOOBIG, KV_E_CORRUPT (with *corrupt the hash, an
  * entry to drop), or the store's error. */
-static int64_t stage_image(
+static int64_t stage_binary(
     struct kv*      s,
     int64_t         t,
     const uint8_t   hash[SHA256_SIZE],
     uint64_t        max,
     const uint8_t** bytes,
     const uint8_t** corrupt) {
-    uint8_t        key[IMAGE_KEY];
+    uint8_t        key[BINARY_KEY];
     const uint8_t* value;
-    image_key(key, hash);
-    int64_t n = kv_get(s, t, key, IMAGE_KEY, &value);
-    int64_t size = n == KV_E_NOTFOUND ? INIT_E_NOIMAGE : n < 0 ? n : entry_size(value, n);
+    binary_key(key, hash);
+    int64_t n = kv_get(s, t, key, BINARY_KEY, &value);
+    int64_t size = n == KV_E_NOTFOUND ? INIT_E_NOBINARY : n < 0 ? n : entry_size(value, n);
     if (size == KV_E_CORRUPT) {
         *corrupt = hash;
     }
@@ -1763,7 +1773,7 @@ static int64_t stage_image(
         return INIT_E_TOOBIG;
     }
     uint8_t got[SHA256_SIZE];
-    *bytes = value + sizeof(struct image_entry);
+    *bytes = value + sizeof(struct binary_entry);
     sha256(*bytes, (uint64_t)size, got);
     if (memcmp(got, hash, SHA256_SIZE) != 0) {
         *corrupt = hash;
@@ -1782,20 +1792,20 @@ static int64_t stage_write(
     uint8_t                    root[SHA256_SIZE],
     const uint8_t**            corrupt) {
     for (uint32_t k = 0; k < ROOT_ROLES; k++) {
-        uint8_t        key[IMAGE_KEY];
+        uint8_t        key[BINARY_KEY];
         const uint8_t* value;
-        image_key(key, r->hash[k]);
-        int64_t n = r->has[k] ? kv_get(s, t, key, IMAGE_KEY, &value) : 0;
+        binary_key(key, r->hash[k]);
+        int64_t n = r->has[k] ? kv_get(s, t, key, BINARY_KEY, &value) : 0;
         if (n < 0) {
-            return n == KV_E_NOTFOUND ? INIT_E_NOIMAGE : n;
+            return n == KV_E_NOTFOUND ? INIT_E_NOBINARY : n;
         }
     }
     const uint8_t* sv;
     const uint8_t* in;
-    int64_t        sv_size = stage_image(s, t, q->hash, SYS_BOOT_SLOT_SV_MAX, &sv, corrupt);
+    int64_t        sv_size = stage_binary(s, t, q->hash, SYS_BOOT_SLOT_SV_MAX, &sv, corrupt);
     int64_t        init_size =
         sv_size < 0 ? sv_size
-                    : stage_image(s, t, q->init_hash, SYS_BOOT_SLOT_INIT_MAX, &in, corrupt);
+                    : stage_binary(s, t, q->init_hash, SYS_BOOT_SLOT_INIT_MAX, &in, corrupt);
     if (init_size < 0) {
         return init_size;
     }
@@ -1821,8 +1831,8 @@ static int64_t stage_write(
     return 0;
 }
 
-/* STAGE: the line checked, every image it names, the sv and init in the
- * cache, the two images within their regions, the trial slot written and
+/* STAGE: the line checked, every binary it names, the sv and init in the
+ * cache, the two binaries within their regions, the trial slot written and
  * committed with the cache, SYNC. 0 and the root's hash, or the refusal
  * with the slot as it was. A line with a compositor and no GPU's cell is
  * refused here, where a root is made: the compositor draws with that cell
@@ -1881,7 +1891,7 @@ static int64_t activate(const uint8_t root[SHA256_SIZE]) {
         }
     }
     if (k < 0) {
-        return INIT_E_NOIMAGE;
+        return INIT_E_NOBINARY;
     }
     uint8_t* current = (uint8_t*)slot_at(SYS_BOOT_SLOT_CURRENT);
     memcpy(slot_save, current, SYS_BLOCK_SIZE);
@@ -1944,7 +1954,7 @@ static int64_t roots_request(void) {
 /* ---- Running ----------------------------------------------------------- */
 
 /* The reply to a request of the gateway's, with the listing's READ clone
- * on the first IMAGES that succeeds. A gateway that ended hears none. */
+ * on the first BINARIES that succeeds. A gateway that ended hears none. */
 static void reply(uint32_t kind, int64_t result, const uint8_t* hash) {
     struct init_reply r;
     memset(&r, 0, sizeof r);
@@ -1953,7 +1963,7 @@ static void reply(uint32_t kind, int64_t result, const uint8_t* hash) {
     if (hash != NULL) {
         memcpy(r.hash, hash, SHA256_SIZE);
     }
-    int carry = (kind == INIT_IMAGES || kind == INIT_ROOTS || kind == INIT_STAGE) && result >= 0
+    int carry = (kind == INIT_BINARIES || kind == INIT_ROOTS || kind == INIT_STAGE) && result >= 0
              && listing_clone != 0;
     if (requests == 0) {
         return;
@@ -2071,7 +2081,7 @@ static void exited(const struct sys_boot_message* m) {
         return; /* a cell init did not start, or one whose slot was reused */
     }
     c->live = 0;
-    garbage |= c->from != 0; /* its image may be no root now */
+    garbage |= c->from != 0; /* its binary may be no root now */
     c->from = 0;
     live_count--;
     if (m->code != 0 && first_code == 0) {
@@ -2137,11 +2147,11 @@ static int64_t park(
     return SYS_E_FULL;
 }
 
-/* START's checks before anything is made, then its image object: its
+/* START's checks before anything is made, then its binary object: its
  * index, or the refusal. A label with '#' is refused, so that a name
  * with one is a spawned cell's alone, its parent's, '#' and the entry; a
  * system cell's label is refused, since its heap and store are the
- * system's. A start pins nothing: a running cell roots its image, and
+ * system's. A start pins nothing: a running cell roots its binary, and
  * pins are the person's. */
 static int64_t start_prepare(const struct init_request* q) {
     uint64_t n = length(q->name, sizeof q->name);
@@ -2164,7 +2174,7 @@ static int64_t start_prepare(const struct init_request* q) {
     return object_for(q->hash);
 }
 
-/* START: a cell from the cached image hash, wired as at boot. The result,
+/* START: a cell from the cached binary hash, wired as at boot. The result,
  * or 1 in *later when the slot's last cell has not been heard to end yet:
  * the reply comes once it has (exited). */
 static int64_t start_request(const struct init_request* q, int* later) {
@@ -2263,12 +2273,12 @@ static void request(const struct sys_event* e) {
             commit_if_dirty();
             hcall(SYS_OP_HALT, (uint64_t)system_, 0, 0, 0, 0, 0);
             fail("HALT returned");
-        case INIT_PUSH:    result = push(&q, hash); break;
+        case INIT_PUSH:     result = push(&q, hash); break;
         case INIT_PIN:
-        case INIT_UNPIN:   result = pin_request(&q); break;
-        case INIT_IMAGES:  result = images_request(); break;
-        case INIT_COLLECT: result = collect(); break;
-        case INIT_STAGE:   result = stage(&q, hash); break;
+        case INIT_UNPIN:    result = pin_request(&q); break;
+        case INIT_BINARIES: result = binaries_request(); break;
+        case INIT_COLLECT:  result = collect(); break;
+        case INIT_STAGE:    result = stage(&q, hash); break;
         case INIT_ACTIVATE:
             result = activate(q.hash);
             if (result == 0) { /* the reply, then the restart: the run's end by design */
@@ -2290,7 +2300,7 @@ static void request(const struct sys_event* e) {
         /* A collection ran inside this request and kept what is under the
          * request's hash as the request's own, and the request was then
          * refused. If the store holds an entry there that nothing else
-         * names (the image a refused pin named; an entry a refused push
+         * names (the binary a refused pin named; an entry a refused push
          * was to replace), it is garbage the collection did not count,
          * and the flag it cleared is set again. Only then: a refused
          * request that left none must not make the next one collect. */
@@ -2312,7 +2322,7 @@ void cell_main(const struct sys_boot_info* boot) {
     read_boot();
     self_look();
     if (root_boot) {
-        root_images();
+        root_binaries();
     }
     roles();
     system_labels();

@@ -45,7 +45,7 @@
  * so the memslots work unchanged on 4 KiB, 16 KiB and 64 KiB host kernels
  * (Raspberry Pi OS uses 16 KiB pages).
  *
- * What sv guarantees of it when a cell starts: the image at its base, the
+ * What sv guarantees of it when a cell starts: the binary at its base, the
  * boot state at the end of its first GiB (SYS_BOOT_END: the completion
  * queue's pages, the boot info and the ring, below), and every other byte
  * zero. The cell's runtime relies on it: it does not zero .bss
@@ -53,7 +53,7 @@
  * never backs.
  *
  * What sv commits of it, a memslot over each part: at the start the
- * blocks from its base that the image's word names (SYS_IMAGE_RAM), and
+ * blocks from its base that the binary's word names (SYS_BINARY_RAM), and
  * the boot state from SYS_STACK_BOTTOM to SYS_BOOT_END; every other unit
  * (SYS_RAM_UNITS, below) at the cell's first load or store in it, which
  * leaves the cell for sv (sv/cell.c, ram_access). Only in order: the
@@ -87,15 +87,15 @@
 /* The end of RAM's first GiB, where RAM ended while it was 1 GiB. The boot
  * state ends here and keeps its addresses: it is the last block of the
  * first GiB, which the page pool steps over (cell/stack.c). Decision: not
- * moved to RAM's end or to its base. At the end, 510 GiB from the image,
+ * moved to RAM's end or to its base. At the end, 510 GiB from the binary,
  * it would be in a GiB of its own, a stage-2 table more of the host's for
- * every cell; at the base it would move every image's address. Where it
+ * every cell; at the base it would move every binary's address. Where it
  * is, a cell that stays under 1 GiB has the memslots and the host's
- * mappings it had. The price: an image's static data ends below this
+ * mappings it had. The price: a binary's static data ends below this
  * block (SYS_RAM_BLOCKS_MAX). */
 #define SYS_BOOT_END SYS_U64(0x80000000)
 
-/* The image is loaded at RAM base and _start is its first byte. */
+/* The binary is loaded at RAM base and _start is its first byte. */
 #define SYS_CELL_ENTRY_IPA SYS_CELL_RAM_IPA
 
 /* Doorbell: one 4 KiB page inside the device GiB with no memslot behind it,
@@ -128,7 +128,7 @@
  * _start. 16-byte aligned, as AAPCS64 and SCTLR_EL1.SA require. Exactly
  * 1 MiB, not at least, so that the page pool is every page from the end of
  * .bss to its bottom (docs/stacks.md 3); cell/cell.ld asserts that the
- * image and .bss leave at least SYS_POOL_MIN of pool below it. */
+ * binary and .bss leave at least SYS_POOL_MIN of pool below it. */
 #define SYS_STACK_TOP    SYS_CQ_IPA
 #define SYS_STACK_SIZE   SYS_U64(0x100000)
 #define SYS_STACK_BOTTOM (SYS_STACK_TOP - SYS_STACK_SIZE) /* 0x7FED0000 */
@@ -167,17 +167,17 @@
     (SYS_RAM_UNIT_BLOCKS + (SYS_RAM_UNIT_DOUBLINGS - 1) * SYS_RAM_UNIT_STEP \
      + SYS_RAM_UNIT_LAST) /* 5,118 */
 
-/* The image's word at this byte, which cell/start.S branches over: the
+/* The binary's word at this byte, which cell/start.S branches over: the
  * blocks of RAM from its base that its runtime touches before main, the
- * image, .bss and SYS_POOL_MIN of the page pool, rounded up to a block
- * (cell/cell.ld computes it). sv reads it from the image at every start,
- * refuses an image whose word is below its own blocks or past
+ * binary, .bss and SYS_POOL_MIN of the page pool, rounded up to a block
+ * (cell/cell.ld computes it). sv reads it from the binary at every start,
+ * refuses a binary whose word is below its own blocks or past
  * SYS_RAM_BLOCKS_MAX, and commits those blocks, at least two, before the
  * cell runs, so that no access the host cannot hand to sv happens there:
  * a fetch of an instruction and a walk of a translation table outside
  * every memslot the host turns into an external abort in the cell, with
  * no exit (Linux 7.3.3, arch/arm64/kvm/mmu.c, kvm_handle_guest_abort). */
-#define SYS_IMAGE_RAM 8
+#define SYS_BINARY_RAM 8
 
 /* sv aligns the host address of every memslot to this, so one binary works on
  * 4 KiB, 16 KiB and 64 KiB host kernels. */
@@ -235,7 +235,7 @@
  * between them, and a program gains nothing by spawning into the slots
  * that are free. A quota and no reservation: the table can still be full
  * when eight slots are at theirs. What sv makes for itself (a cell's
- * image, its heap's and store's Space objects, the ports) is charged to
+ * binary, its heap's and store's Space objects, the ports) is charged to
  * no slot. */
 #define SYS_OBJECTS_SHARE (SYS_OBJECTS_MAX / 8)
 
@@ -460,7 +460,7 @@
  * end, but the boot state's block (SYS_BOOT_BLOCK_IPA), handed out one at
  * a time by the handler, from the lowest up, and taken back by trim
  * (cell/stack.c); sv commits a unit of it at the cell's first touch
- * (SYS_CELL_RAM_SIZE). The least the image and .bss must leave for it
+ * (SYS_CELL_RAM_SIZE). The least the binary and .bss must leave for it
  * below that block (cell/cell.ld): 256 pages, twice what 64 stacks need
  * for a level-3 table and a page each. */
 #define SYS_POOL_MIN SYS_U64(0x100000)
@@ -469,7 +469,7 @@
 
 /* What a cell sees in its ID registers: the Cortex-A76 feature set, ARMv8.2-A
  * with FP16, dot product, RCpc, CRC32, LSE and the AES, SHA1 and SHA2
- * extensions, so that the same images run unchanged on the Pi 5. sv writes
+ * extensions, so that the same binaries run unchanged on the Pi 5. sv writes
  * each register before the vCPU first runs as (host & ~MASK) | VALUE: the
  * fields in MASK are set to the baseline, every other field stays what the
  * host reports (KVM does not let a VM write them, or they describe the MMU
@@ -784,7 +784,7 @@
                                   /* SYS_HALT_RESTART. The run ends as when     */
                                   /* every cell has exited: the reports, a due  */
                                   /* flush, the power off (docs/m6.md 2); with  */
-                                  /* RESTART, sv executes itself with no image  */
+                                  /* RESTART, sv executes itself with no binary */
                                   /* instead and boots the boot space           */
                                   /* (docs/store.md, "The boot space"). Does    */
                                   /* not return.                                */
@@ -801,7 +801,7 @@
 #define SYS_OP_CELL_START 21      /* a = System handle (WRITE), b = IPA of a     */
                                   /* struct sys_cell_start. A cell in the slot  */
                                   /* it names, or the lowest free one, runs the */
-                                  /* image, its heap named by the name; its boot*/
+                                  /* binary, its heap named by the name; its boot*/
                                   /* and sync handles leave this cell's table   */
                                   /* for the new cell's, with their rights, and */
                                   /* are its boot_cap and sync (docs/m6.md 5).  */
@@ -812,7 +812,7 @@
                                   /* cell written; SYS_E_BUSY                   */
                                   /* when the replicator writes its heap or     */
                                   /* store; SYS_E_INVALID for a slot that runs  */
-                                  /* a cell, bad handles, a bad name, an image  */
+                                  /* a cell, bad handles, a bad name, a binary  */
                                   /* that does not fit, a share of RAM that is  */
                                   /* not whole blocks or is more than RAM, or   */
                                   /* REPLICATOR while a replicator lives.       */
@@ -887,9 +887,9 @@
 #define SYS_OP_SPAWN 27           /* a = the entry index, b = payload IPA, c =    */
                                   /* its size, d = IPA of a uint64_t handles[e]   */
                                   /* or 0, e = their count, as MSG_SEND's. A new  */
-                                  /* cell from a copy of this cell's image, with  */
+                                  /* cell from a copy of this cell's binary, with */
                                   /* boot_cap 0 and entry a, named by this cell's */
-                                  /* name, "#" and a, on this image's heap and    */
+                                  /* name, "#" and a, on this binary's heap and   */
                                   /* store; its first event the message          */
                                   /* (docs/mailbox.md 6). result = a Cell handle, */
                                   /* WRITE, whose drop ends the cell; SYS_E_FULL  */
@@ -898,7 +898,7 @@
                                   /* RAM or a VM, the handles left in this table; */
                                   /* SYS_E_INVALID, SYS_E_BOUNDS as MSG_SEND, or  */
                                   /* a name past SYS_BOOT_PATH_MAX; SYS_E_BUSY    */
-                                  /* when the replicator writes the image's heap  */
+                                  /* when the replicator writes the binary's heap */
                                   /* or store (docs/kvr.md 2). The holder of the  */
                                   /* Cell capability, wherever it moves, gets     */
                                   /* SYS_EVENT_STARTED when the cell rings        */
@@ -926,13 +926,13 @@
  * port is open), PEER when it has peer= or replicator= (a root's init:
  * when the peer port is open), GPU_RING and GPU when it has gpu= (a
  * root's init: when its line has gpu= and the GPU port is open), WORDS
- * with the boot space, an IMAGE per other image of a test run, and EXITED
+ * with the boot space, a BINARY per other binary of a test run, and EXITED
  * as cells end.
  * Init sends the rest, and the same kinds on, to the cells it wires: the
  * compositor, the gateway, the replicator and the GPU's cell.
  *
  * DISPLAY, the compositor's first: the Display as its capability, with
- * READ and WRITE. CLIENT, one per client: that cell's index and image
+ * READ and WRITE. CLIENT, one per client: that cell's index and binary
  * path, and the compositor's end of the Channel to it as two
  * capabilities, a clone with SEND and one with RECV, which init makes and
  * drops the end; the cell holds the other end as its boot capability.
@@ -940,7 +940,7 @@
 #define SYS_BOOT_DISPLAY 1
 #define SYS_BOOT_CLIENT  2
 #define SYS_BOOT_GONE    3
-/* The image path in a CLIENT, EXITED, OWNER or IMAGE message, a test
+/* The binary path in a CLIENT, EXITED, OWNER or BINARY message, a test
  * run's words in WORDS, and a CELL_START's name, with its NUL: sv refuses
  * a longer one. */
 #define SYS_BOOT_PATH_MAX 232
@@ -952,7 +952,7 @@
 /* EXITED: a cell ended (docs/m6.md 5), the message's cell, code and path
  * saying which, how and what it ran, and its flags whether it faulted and
  * whether it ended in its start, before it rang STARTED (SYS_OP_STARTED),
- * as a CELL_START whose image is refused at its start does; init hears
+ * as a CELL_START whose binary is refused at its start does; init hears
  * every cell's from sv and tells the gateway and the replicator. */
 #define SYS_BOOT_EXITED 5
 /* To the gateway (docs/m6.md 3): AGENT, its end of the Channel whose peer
@@ -975,13 +975,13 @@
  * other cell's end, as to the gateway. */
 #define SYS_BOOT_PEER 9
 /* OWNER, to the replicator (docs/kvr.md 5): the replicator's end of a
- * Channel to the cell the message names, with its image path, SEND and
+ * Channel to the cell the message names, with its binary path, SEND and
  * RECV; the cell holds the other end as its boot info's sync word. One
  * per other cell, at boot and at every start. */
 #define SYS_BOOT_OWNER 10
 /* WORDS, to init: in a test run path holds the role words of sv's line
  * (compositor=, gateway=, peer=, replicator=, gpu=), each followed by one
- * space, NUL-terminated, and code is how many IMAGE messages follow; in a
+ * space, NUL-terminated, and code is how many BINARY messages follow; in a
  * boot from the boot space flags is SYS_BOOT_WORDS_ROOT, cell the slot
  * booted (SYS_BOOT_SLOT_*), code 0 and path empty: init reads the root's
  * line from that slot. Its capability is the boot space, READ and WRITE
@@ -990,16 +990,16 @@
  * message, since sv's queue of boot messages has no slot for another
  * kind. */
 #define SYS_BOOT_WORDS 11
-/* IMAGE, to init, one per other image of sv's line in line order: cell
+/* BINARY, to init, one per other binary of sv's line in line order: cell
  * its place on the line, code its size in bytes, path its path, and a
  * Memory object holding it, READ, for CELL_START. */
-#define SYS_BOOT_IMAGE 12
-/* The most IMAGE messages a line gives init, which is the most images a
+#define SYS_BOOT_BINARY 12
+/* The most BINARY messages a line gives init, which is the most binaries a
  * line has beside init's: sv puts every boot message of init's into one
  * queue of SYS_CHANNEL_DEPTH, 16, before init runs, and at most nine are
  * of the other kinds (DISPLAY, INPUT twice, SYSTEM, AGENT, PEER, GPU_RING,
  * GPU and WORDS), which leaves seven. */
-#define SYS_BOOT_IMAGES_MAX 7
+#define SYS_BOOT_BINARIES_MAX 7
 /* INIT, to the gateway: its end of a Channel to init, SEND and RECV, whose
  * records are cell/init.h's: the starts, stops and halts the agent asks for. */
 #define SYS_BOOT_INIT 13
@@ -1046,24 +1046,24 @@
  * to init, and refuses SPACE_OPEN of its id but the replicator's, which is
  * READ alone. Block k
  * is slot k. A slot is a struct sys_boot_slot, zero to 4 KiB, the sv
- * image at SYS_BOOT_SLOT_SV, init's image at SYS_BOOT_SLOT_INIT, each zero
+ * binary at SYS_BOOT_SLOT_SV, init's binary at SYS_BOOT_SLOT_INIT, each zero
  * after its size. Init writes it (STAGE, ACTIVATE, GOOD of cell/init.h);
- * sv reads it at a boot with no image, checks every field, looks in the
+ * sv reads it at a boot with no binary, checks every field, looks in the
  * line for a word gpu= and no further, and writes the
  * attempts of current while its root is not the one good holds. A root's hash is SHA-256 over the 8
- * bytes "GRDNROOT", a uint32_t SYS_ROOT_VERSION, the sv image's hash, init's, the line's length as
+ * bytes "GRDNROOT", a uint32_t SYS_ROOT_VERSION, the sv binary's hash, init's, the line's length as
  * a uint32_t and the line, little-endian. */
 #define SYS_BOOT_SLOTS         3
-#define SYS_BOOT_SLOT_CURRENT  0 /* what a boot with no image boots */
+#define SYS_BOOT_SLOT_CURRENT  0 /* what a boot with no binary boots */
 #define SYS_BOOT_SLOT_GOOD     1 /* what it falls back to after two attempts */
 #define SYS_BOOT_SLOT_TRIAL    2 /* what STAGE writes */
 #define SYS_BOOT_SLOT_MAGIC    SYS_U64(0x544F4C534E445247) /* "GRDNSLOT" little-endian */
 #define SYS_BOOT_SLOT_VERSION  2
 #define SYS_BOOT_SLOT_EMPTY    0                 /* state: no root */
 #define SYS_BOOT_SLOT_ROOT     1                 /* state: a root */
-#define SYS_BOOT_SLOT_SV       SYS_U64(0x1000)   /* the sv image's offset in a slot */
+#define SYS_BOOT_SLOT_SV       SYS_U64(0x1000)   /* the sv binary's offset in a slot */
 #define SYS_BOOT_SLOT_SV_MAX   SYS_U64(0xFF000)  /* its region: 1,044,480 bytes */
-#define SYS_BOOT_SLOT_INIT     SYS_U64(0x100000) /* init's image's offset */
+#define SYS_BOOT_SLOT_INIT     SYS_U64(0x100000) /* init's binary's offset */
 #define SYS_BOOT_SLOT_INIT_MAX SYS_U64(0x100000) /* its region: 1 MiB, the rest of the block */
 #define SYS_ROOT_MAGIC         SYS_U64(0x544F4F524E445247) /* "GRDNROOT" little-endian */
 #define SYS_ROOT_VERSION       1
@@ -1168,7 +1168,7 @@ struct sys_boot_info {
     uint64_t boot_cap;    /* the Channel endpoint sv or the starter gave this cell, 0 if none */
     uint64_t heap;        /* the cell's heap space, READ and WRITE (docs/m2.md 1) */
     uint64_t store;       /* the cell's default store space, READ and WRITE, named by */
-                          /* the image as the heap is and forked with it; the runtime */
+                          /* the binary as the heap is and forked with it; the runtime */
                           /* maps it at the first cell_store() (docs/kv.md 5)         */
     uint64_t identity[2]; /* the store's identity (docs/store.md, the superblock),  */
                           /* the same for every cell of a run: what tells this     */
@@ -1262,15 +1262,15 @@ struct sys_cap_slot {
  * and init on the boot endpoints of the cells it wires. */
 struct sys_boot_message {
     uint32_t kind;                /* SYS_BOOT_* */
-    uint32_t cell;                /* CLIENT, GONE, EXITED, OWNER, PEER, IMAGE: the cell's index; */
+    uint32_t cell;                /* CLIENT, GONE, EXITED, OWNER, PEER, BINARY: the cell's index; */
                                   /* WORDS with SYS_BOOT_WORDS_ROOT: the slot booted */
-    int64_t code;                 /* EXITED: its exit code, or SYS_EXIT_*; IMAGE: its */
-                                  /* bytes; WORDS: the IMAGE messages that follow;    */
+    int64_t code;                 /* EXITED: its exit code, or SYS_EXIT_*; BINARY: its */
+                                  /* bytes; WORDS: the BINARY messages that follow;   */
                                   /* GPU, from init: the CLIENT messages that follow  */
     uint32_t flags;               /* SYS_BOOT_*_* of the kind, or 0 */
     uint32_t incarnation;         /* EXITED: the low 32 bits of the ended cell's incarnation, */
                                   /* which tells it from a later cell in the same slot */
-    char path[SYS_BOOT_PATH_MAX]; /* CLIENT, EXITED, OWNER, IMAGE: its image; WORDS: */
+    char path[SYS_BOOT_PATH_MAX]; /* CLIENT, EXITED, OWNER, BINARY: its binary; WORDS: */
                                   /* a test run's role words; NUL-terminated */
     /* The capability, in the slot of its kind (sys_boot_slots): the
      * Display's, the Input's, a Memory object's, and for CLIENT two, the
@@ -1284,7 +1284,7 @@ struct sys_boot_message {
      * set. */
     struct sys_cap_slot display;  /* DISPLAY */
     struct sys_cap_slot input;    /* INPUT */
-    struct sys_cap_slot memory;   /* TREE, GPU_RING, IMAGE */
+    struct sys_cap_slot memory;   /* TREE, GPU_RING, BINARY */
     struct sys_cap_slot send;     /* CLIENT */
     struct sys_cap_slot recv;     /* CLIENT */
     struct sys_cap_slot gpu_send; /* GPU_CELL */
@@ -1298,7 +1298,7 @@ static inline int sys_boot_slots(struct sys_boot_message* m, uint32_t n) {
     struct sys_cap_slot* slot =
         m->kind == SYS_BOOT_DISPLAY ? &m->display
         : m->kind == SYS_BOOT_INPUT ? &m->input
-        : m->kind == SYS_BOOT_TREE || m->kind == SYS_BOOT_GPU_RING || m->kind == SYS_BOOT_IMAGE
+        : m->kind == SYS_BOOT_TREE || m->kind == SYS_BOOT_GPU_RING || m->kind == SYS_BOOT_BINARY
             ? &m->memory
             : NULL;
     if (n == 0) {
@@ -1335,11 +1335,11 @@ struct sys_boot_slot {
     uint32_t state;                   /* SYS_BOOT_SLOT_EMPTY or SYS_BOOT_SLOT_ROOT */
     uint32_t attempts;                /* boots as current while good held another root */
     uint32_t line_len;                /* the line's bytes, below SYS_BOOT_LINE_MAX */
-    uint64_t sv_size;                 /* the sv image's bytes, 1 to SYS_BOOT_SLOT_SV_MAX */
-    uint64_t init_size;               /* init's image's bytes, 1 to SYS_BOOT_SLOT_INIT_MAX */
+    uint64_t sv_size;                 /* the sv binary's bytes, 1 to SYS_BOOT_SLOT_SV_MAX */
+    uint64_t init_size;               /* init's binary's bytes, 1 to SYS_BOOT_SLOT_INIT_MAX */
     uint8_t  root[32];                /* the root's hash, over the three below */
-    uint8_t  sv_hash[32];             /* SHA-256 of the sv image */
-    uint8_t  init_hash[32];           /* SHA-256 of init's image */
+    uint8_t  sv_hash[32];             /* SHA-256 of the sv binary */
+    uint8_t  init_hash[32];           /* SHA-256 of init's binary */
     uint8_t  zero[120];               /* zero */
     char     line[SYS_BOOT_LINE_MAX]; /* the line: compositor=, gateway=, replicator=, */
                                       /* source=, gpu= and a hash each, one space */
@@ -1349,7 +1349,7 @@ struct sys_boot_slot {
     /* What CELL_START reads at its b (docs/m6.md 5). boot and sync are checked
      * before anything moves: each 0 or a Channel endpoint handle, the two not
      * the same object. SYS_CELL_ANY as the slot is the lowest free one, which
-     * is what a load at run time asks for; init names the slot of an image's
+     * is what a load at run time asks for; init names the slot of a binary's
      * place on the line, so that a cell's index is the one typed. A slot is
      * free for a start when no cell runs in it and its share holds no unit
      * with writes not yet committed and no live cell spawned under it
@@ -1357,7 +1357,7 @@ struct sys_boot_slot {
      * with. */
     #define SYS_CELL_ANY (~SYS_U64(0))
 struct sys_cell_start {   /* 296 bytes */
-    uint64_t image;       /* a Memory handle, READ, holding the image */
+    uint64_t binary;      /* a Memory handle, READ, holding the binary */
     uint64_t size;        /* its bytes */
     uint64_t boot;        /* a Channel endpoint handle that becomes the cell's boot_cap, moved */
                           /* with its rights, or 0 */
@@ -1404,7 +1404,7 @@ struct sys_inspect_cell { /* 256 bytes */
     int64_t  code;      /* DONE, FREE: the last cell's exit code */
     uint64_t exits;     /* vCPU exits so far */
     uint64_t flags;     /* SYS_INSPECT_* */
-    char     name[224]; /* its image or its name, NUL-terminated; empty when free */
+    char     name[224]; /* its binary or its name, NUL-terminated; empty when free */
 };
 
 struct sys_inspect_cap { /* 48 bytes */
@@ -1420,7 +1420,7 @@ struct sys_inspect_cap { /* 48 bytes */
                          /* table; -1 for a capability that is not a Channel's */
     uint32_t holds;      /* the capabilities naming the object: in every cell's table, in */
                          /* transit inside messages, and sv's own, one of which is the  */
-                         /* image's for every cell that runs from a Memory object       */
+                         /* binary's for every cell that runs from a Memory object      */
     uint32_t reserved;   /* 0 */
 };
 
@@ -1566,7 +1566,7 @@ _Static_assert(
 _Static_assert(
     SYS_RAM_BLOCKS_MAX* SYS_BLOCK_SIZE == SYS_BOOT_BLOCK_IPA - SYS_CELL_RAM_IPA,
     "the blocks a start may commit are those of RAM's first GiB but the last");
-_Static_assert(SYS_IMAGE_RAM % 8 == 0, "the image's word is aligned");
+_Static_assert(SYS_BINARY_RAM % 8 == 0, "the binary's word is aligned");
 _Static_assert(SYS_DOORBELL_IPA + SYS_DOORBELL_SIZE <= SYS_CELL_RAM_IPA, "doorbell is below RAM");
 _Static_assert(sizeof(struct sys_mem_info) == 16, "mem info is 16 bytes");
 _Static_assert(sizeof(struct sys_zone) == 48, "a zone is 48 bytes");

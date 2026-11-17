@@ -4,20 +4,20 @@
 #                                sources, then `make build`
 #   make build                   whatever below is out of date
 #
-# For Garden itself. One app's image, from its source, is tools/build-app.sh's
+# For Garden itself. One app's binary, from its source, is tools/build-app.sh's
 # (AGENTS.md section 4), which runs none of this and builds with what the
 # whole build wrote for it in _build/app.env.
 #
 #   _build/sv                host supervisor, a static aarch64 Linux binary
 #                            (_build/ because sv/ is the source directory)
-#   _build/apps/<name>.bin   flat cell images: the cells the system runs
+#   _build/apps/<name>.bin   flat cell binaries: the cells the system runs
 #   _build/tests/<name>.bin  and the tests, benchmarks and demos
-#   _build/initramfs.cpio    sv as /init plus the images: the Garden image's
+#   _build/initramfs.cpio    sv as /init plus the binaries: the Garden image's
 #                            root file system (macOS only, see below)
 #   _build/vzrun.app         the Virtualization.framework runner (macOS only);
 #                            _build/vzrun is its binary
 #
-# sv and the images build anywhere with clang, lld and llvm-objcopy (Homebrew
+# sv and the binaries build anywhere with clang, lld and llvm-objcopy (Homebrew
 # LLVM on macOS): sv includes no host headers. The kernel they boot on comes
 # from linux/build.sh, which runs when the kernel is missing or
 # linux/garden.config changed. Intermediates go to _build/.
@@ -26,17 +26,17 @@
 # changed header or flag rebuilds what used it. `make -j` is safe.
 #
 # GNU make 4 or later (AGENTS.md section 5). macOS ships 3.81, which compares
-# file times in whole seconds: a source edited in the second its image was
+# file times in whole seconds: a source edited in the second its binary was
 # built is not rebuilt, and nothing says so. Refused, then.
 ifneq ($(filter 3.%,$(MAKE_VERSION)),)
 $(error Makefile: this is GNU make $(MAKE_VERSION), which misses an edit made in the second of a build: use GNU make 4 or later (brew install make, then gmake, or put /opt/homebrew/opt/make/libexec/gnubin first in PATH))
 endif
-# An image is not a goal. The rules that make one are the whole build's,
-# with the compiler's tests before them, and several makes of an image at
+# An app's binary is not a goal. The rules that make one are the whole build's,
+# with the compiler's tests before them, and several makes of one at
 # once run those tests in one directory, where they fail each other.
 # tools/build-app.sh is the one way to build one app. Refused, then.
 ifneq ($(filter _build/apps/% _build/tests/%,$(MAKECMDGOALS)),)
-$(error Makefile: an app's image is not a goal: tools/build-app.sh builds one app, from apps/<name>.c, tests/<name>.c, apps.<name>.main or tests.<name>.main, and make with no goal builds everything (AGENTS.md section 4))
+$(error Makefile: an app's binary is not a goal: tools/build-app.sh builds one app, from apps/<name>.c, tests/<name>.c, apps.<name>.main or tests.<name>.main, and make with no goal builds everything (AGENTS.md section 4))
 endif
 
 .DEFAULT_GOAL := all
@@ -75,19 +75,19 @@ READELF := llvm-readelf
 MACOS :=
 endif
 
-# Flags from docs/project.md section 4 "Build". -fno-pic: the images are linked at a
+# Flags from docs/project.md section 4 "Build". -fno-pic: the binaries are linked at a
 # fixed address and sv is a static non-PIE executable; no GOT anywhere.
 # -nostdlibinc: no host headers; only the compiler's own freestanding
 # <stdint.h> and <stddef.h> are reachable.
 COMMON := -std=c11 -ffreestanding -nostdlib -nostdlibinc -fno-builtin -fno-stack-protector -fno-pic -O2 -Wall -Wextra -Werror -I.
 # The ISA baseline every cell is compiled for (docs/m1.md 2.6): the
-# Cortex-A76 feature set, so the same images run on the Pi 5. No fused
+# Cortex-A76 feature set, so the same binaries run on the Pi 5. No fused
 # multiply-add the compiler did not write, for the same result everywhere.
 CELL_TARGET := --target=aarch64-unknown-none-elf -march=armv8.2-a+fp16+dotprod+rcpc+crypto -ffp-contract=off
 SV_TARGET := --target=aarch64-linux-gnu
 # A function or a variable of a cell's object in a section of its own, so
 # that the link (APP_LD, --gc-sections) drops each one nothing reached from
-# _start refers to: an image holds the part of the runtime it uses, not
+# _start refers to: a binary holds the part of the runtime it uses, not
 # every object whole (docs/measurements/gc-sections.md).
 CELL_FLAGS := $(CELL_TARGET) $(COMMON) -ffunction-sections -fdata-sections
 SV_FLAGS := $(SV_TARGET) $(COMMON)
@@ -243,7 +243,7 @@ $(CELL_LIB_OBJS): _build/obj/cell-lib/%.o: lib/%.c Makefile
 	$(call compile,$(CELL_FLAGS))
 
 # ---- apps ----------------------------------------------------------------
-# An image is an app, a cell the system runs, under apps, or a test, a
+# A binary is an app, a cell the system runs, under apps, or a test, a
 # benchmark or an acceptance's demo, under tests; each is named by its
 # directory and its name, tests/hello, the stem of every rule below. A C
 # app is one source file, linked with the runtime: apps/<name>.c to
@@ -252,7 +252,7 @@ $(CELL_LIB_OBJS): _build/obj/cell-lib/%.o: lib/%.c Makefile
 # tree with a main, in src/apps/<name>.g or src/tests/<name>.g: the
 # program apps.<name>.main or tests.<name>.main (docs/lang.md 2,
 # "Namespaces and files"), through its C in _build/obj/tests/<name>.g.c to
-# _build/tests/<name>.g.bin (docs/lang_plan.md A4). The image keeps the
+# _build/tests/<name>.g.bin (docs/lang_plan.md A4). The binary keeps the
 # .g, so that a C app and its twin in the language build side by side
 # until the language is stable.
 C_APPS := $(patsubst %.c,%,$(sort $(wildcard apps/*.c tests/*.c)))
@@ -263,14 +263,14 @@ G_APPS := $(patsubst src/%.g,%.g,$(sort $(shell grep -lE '^[[:space:]]*fn[[:spac
 APPS := $(C_APPS) $(G_APPS)
 APP_BINS := $(APPS:%=_build/%.bin)
 
-# What an image is made with, each a variable that the rules below use and
+# What a binary is made with, each a variable that the rules below use and
 # that tools/build-app.sh reads from the record further down, so that the
-# two build one image: the compiler of the app language and the root of the
+# two build one binary: the compiler of the app language and the root of the
 # source tree it is given; the C compiler with an app's flags, which is
 # `compile` with CELL_FLAGS; the link up to the objects, the runtime's
 # first and the app's last, which keeps what _start reaches and drops the
 # rest; the two tools after the link; and where _start must be, the first
-# byte of the image (docs/project.md: entry = CELL_RAM_IPA).
+# byte of the binary (docs/project.md: entry = CELL_RAM_IPA).
 APP_LANG := _build/lang
 APP_SRC := src
 APP_CC := $(CC) $(CELL_FLAGS)
@@ -320,7 +320,7 @@ $(G_APPS:%=_build/obj/%.c): %: %.stamp ;
 # function named main is one a build would not refuse, under src/apps,
 # src/tests or neither. It is what
 # docs/source.md 4 asks of the commit a ref points at, and until the graph
-# holds the source, src/ is that commit. After the images among build's
+# holds the source, src/ is that commit. After the binaries among build's
 # prerequisites: a program that does not check is said by its own build.
 _build/src.ok: $(SRC_TREE) $(APP_LANG) | _build/lang.ok $(FORMAT_G)
 	@echo "lang check $(APP_SRC)"
@@ -475,7 +475,7 @@ _build/linux/Image: linux/garden.config
 _build/linux/gen_init_cpio: _build/linux/Image
 	@[ -x $@ ] || { echo "Makefile: no $@: running linux/build.sh"; $(KERNEL); }
 
-# /init is sv; the images are under /apps and /tests, as under _build;
+# /init is sv; the binaries are under /apps and /tests, as under _build;
 # /garden is where sv mounts the virtio-fs share. /dev/console is static
 # because init's console is opened
 # before anything is mounted, by the kernel or, when it had none yet, by sv

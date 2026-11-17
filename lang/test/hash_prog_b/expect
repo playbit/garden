@@ -1,6 +1,6 @@
 $ check
 = 1
-E036 app.again:1 Prog prog app.again: a program's hash in another's image waits for spawn of a prog (lang_plan.md A8g) and start (source_plan.md G4)
+E036 app.again:1 Prog prog app.again: a program's hash in another's binary waits for spawn of a prog (lang_plan.md A8g) and start (source_plan.md G4)
 $ hash app.starter
 = 0
 4174de5ac488b990c424f17aa8b81f4887e79b011041f1dd8c92df91ea3c4043 5731f671b801108198e9113705abd3e7a25add3daf0434cf93d00c1055cf923a app.starter

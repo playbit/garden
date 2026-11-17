@@ -45,7 +45,7 @@
  * nothing about what is built (docs/lang.md 2, "The two hashes").
  * The order decides the order of the program's globals, stacks and
  * functions, and it does not depend on where a file is, so a definition
- * moved to another namespace builds the same image.
+ * moved to another namespace builds the same binary.
  *
  * A qualified name that names nothing is reported here (E007), with its
  * namespace, when a program is built: the checker would otherwise take

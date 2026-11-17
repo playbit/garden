@@ -1,9 +1,9 @@
 /* sv/main.c: the supervisor's entry and its scheduler. docs/project.md section 4,
  * "sv"; docs/m1.md 1.2 (init) and 2.4 (scheduling).
  *
- *   sv <image.bin>...
+ *   sv <binary>...
  *
- * One cell per image, each a hardware VM served through its ring by
+ * One cell per binary, each a hardware VM served through its ring by
  * sv/cell.c, on a host thread of its own that the kernel schedules
  * (docs/m3.md). One lock serializes everything sv does on a cell's behalf;
  * a cell in WAIT sleeps on a futex and costs nothing. When every cell has
@@ -15,14 +15,14 @@
  * flush thread, makes the store's transactions durable, so that the two
  * syncs of a flush are waited for with the lock free (docs/m3.md 3).
  *
- * As PID 1 of the Garden image it is init: the image paths come from the
+ * As PID 1 of the Garden image it is init: the binary paths come from the
  * kernel command line (the words after "--"), share=<tag> in the environment
  * makes it mount that virtio-fs share at /garden first, it mounts devtmpfs
  * on /dev and opens the store at /dev/vda, and every way out powers the
- * machine off: the result of a run is what was printed. With no image it
+ * machine off: the result of a run is what was printed. With no binary it
  * boots a root out of the boot space (sv/boot.h), and a HALT with
  * RESTART, or the end of a root's init booted from current, executes sv
- * again with no image instead of powering off. Run as a normal process it
+ * again with no binary instead of powering off. Run as a normal process it
  * exits with the first non-zero cell exit code, or 0.
  */
 #include <stdbool.h>
@@ -122,7 +122,7 @@ uint64_t sv_wall_ns(void) {
 }
 
 /* share=<tag>: mount that virtio-fs share at /garden (a directory the
- * initramfs carries) before any image is opened, so that images can come
+ * initramfs carries) before any binary is opened, so that binaries can come
  * from the shared repository (docs/m1.md 1.2, 1.3). A life an earlier one
  * executed (restart=1) finds it mounted: EBUSY then, and only then, is
  * the mount there already. */
@@ -437,10 +437,10 @@ static void sv_holds(uint32_t endpoint) {
  * makes for it, or none for object UINT32_MAX (docs/mailbox.md 5): no
  * sender, never pending. sv's Channels hold 16 and init's boot messages
  * are at most 16 (DISPLAY, INPUT twice, SYSTEM, AGENT, PEER, GPU_RING, GPU,
- * WORDS and an IMAGE for each of SYS_BOOT_IMAGES_MAX cells), so a full
+ * WORDS and a BINARY for each of SYS_BOOT_BINARIES_MAX cells), so a full
  * queue is a bug. */
 _Static_assert(
-    9 + SYS_BOOT_IMAGES_MAX <= SYS_CHANNEL_DEPTH, "init's boot messages fit its boot queue");
+    9 + SYS_BOOT_BINARIES_MAX <= SYS_CHANNEL_DEPTH, "init's boot messages fit its boot queue");
 static void sv_send(
     uint32_t endpoint, const struct sys_boot_message* m, uint32_t object, uint32_t rights) {
     struct msg_cap          cap = { .object = object, .rights = rights };
@@ -510,13 +510,13 @@ static uint32_t boot_space_object(void) {
 }
 
 /* WORDS: the role words of the line, each a key, a number and a space;
- * images, the IMAGE messages after it. Bound: five words of at most 11 +
+ * binaries, the BINARY messages after it. Bound: five words of at most 11 +
  * 6 + 1 bytes fit SYS_BOOT_PATH_MAX. */
-static void give_words(const char** envp, uint32_t images) {
+static void give_words(const char** envp, uint32_t binaries) {
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
     m.kind = SYS_BOOT_WORDS;
-    m.code = images;
+    m.code = binaries;
     uint64_t n = 0;
     for (uint32_t i = 0; i < ROLE_WORDS; i++) {
         const char* v = env_value(envp, role_words[i]);
@@ -535,24 +535,24 @@ static void give_words(const char** envp, uint32_t images) {
     sv_send(init_endpoint, &m, boot_space_object(), SYS_RIGHT_READ | SYS_RIGHT_WRITE);
 }
 
-/* IMAGE: every image of the line but init's, in line order, in a Memory
+/* BINARY: every binary of the line but init's, in line order, in a Memory
  * object of its own, READ, that init starts it from. */
-static void give_images(uint64_t argc, const char** argv, uint32_t first) {
+static void give_binaries(uint64_t argc, const char** argv, uint32_t first) {
     for (uint32_t i = 0; i < argc - 1; i++) {
         if (i == first) {
             continue;
         }
         uint64_t                size;
-        uint32_t                object = cell_image_load(argv[1 + i], &size);
+        uint32_t                object = cell_binary_load(argv[1 + i], &size);
         struct sys_boot_message m;
         memset(&m, 0, sizeof m);
-        m.kind = SYS_BOOT_IMAGE;
+        m.kind = SYS_BOOT_BINARY;
         m.cell = i;
         m.code = (int64_t)size;
         uint64_t n = 0;
         while (argv[1 + i][n] != 0) { /* Bound: the buffer, checked */
             if (n == SYS_BOOT_PATH_MAX - 1) {
-                sv_die("an image path too long for an IMAGE message");
+                sv_die("a binary path too long for a BINARY message");
             }
             m.path[n] = argv[1 + i][n];
             n++;
@@ -578,12 +578,12 @@ static void give_line(void) {
  * open; with gpu=, or a root's line that names a GPU cell, the GPU ring
  * and its port's Channel; then the words, the
  * line's of a test run or the root's, with the boot space as their
- * capability, and a test run's images. Init wires the rest with ordinary ops,
+ * capability, and a test run's binaries. Init wires the rest with ordinary ops,
  * and hears EXITED for every other cell on this endpoint. */
 static void give_init(
-    struct cell* c, const char** envp, uint32_t images, int agent, int peer, int gpu) {
+    struct cell* c, const char** envp, uint32_t binaries, int agent, int peer, int gpu) {
     /* The GPU's are three more: the ring and the port's two endpoints. */
-    if (objects_room(NULL) < 10 + images + (gpu ? 3u : 0u) || cap_free_count(&c->caps) < 1) {
+    if (objects_room(NULL) < 10 + binaries + (gpu ? 3u : 0u) || cap_free_count(&c->caps) < 1) {
         sv_die("no room for init's objects");
     }
     uint32_t b0;
@@ -629,7 +629,7 @@ static void give_init(
         gpu_ring_announce();
     }
     if (boot_root_slot() < 0) {
-        give_words(envp, images);
+        give_words(envp, binaries);
     } else {
         give_line();
     }
@@ -743,7 +743,7 @@ static int cell_live(const struct cell* c) {
  * die when they cannot make: own objects charged to the caller's share (a
  * spawn's Cell object, to the spawner's: cell_share), and those sv makes
  * for the new cell and charges to no slot, a Space object for the heap
- * and for the store where the image's has none now (a parent under fork=
+ * and for the store where the binary's has none now (a parent under fork=
  * runs on forks, and an object nothing holds is freed), and the store's
  * records and index slots for the two where the store has none, which it
  * gives only with their flush's pages free above its reserve
@@ -817,18 +817,18 @@ static struct cell* slot_make(uint32_t index) {
 }
 
 /* Init's slot, in a test run and in a boot from the boot space: the one
- * above the most images a line has beside init's, so that the line's other
- * images run in the slots of their places and a load at run time takes the
+ * above the most binaries a line has beside init's, so that the line's other
+ * binaries run in the slots of their places and a load at run time takes the
  * lowest free one after them, as both did when sv started the cells
  * itself: an index typed or printed before init is the same index with it.
  * A number of its own, not the table's last: the table grows, and init's
  * slot stays where every line and every transcript has it. */
-#define SV_INIT_SLOT SYS_BOOT_IMAGES_MAX
-/* The most images on a line: SYS_BOOT_IMAGES_MAX and init's, or without
+#define SV_INIT_SLOT SYS_BOOT_BINARIES_MAX
+/* The most binaries on a line: SYS_BOOT_BINARIES_MAX and init's, or without
  * init one for every slot up to the one init would have. A line's slots
  * are in the table's first chunk, which sv makes before any cell. */
-#define SV_LINE_IMAGES_MAX (SV_INIT_SLOT + 1)
-_Static_assert(SV_LINE_IMAGES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in the first chunk");
+#define SV_LINE_BINARIES_MAX (SV_INIT_SLOT + 1)
+_Static_assert(SV_LINE_BINARIES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in the first chunk");
 
 /* ---- The cells' limit --------------------------------------------------- */
 
@@ -855,22 +855,22 @@ _Static_assert(SV_LINE_IMAGES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in the 
  * the RAM are on the host's small pages: 0.40 to 0.44 MiB measured for
  * each of 200 cells that wait, tests/cells' leaves
  * (docs/measurements/gc-sections.md), and 1.2 for a small program in the
- * app language that ran, its image linked whole then. Of a cell that
+ * app language that ran, its binary linked whole then. Of a cell that
  * waits: its slot's part of a chunk, 142 KiB; and the rest the kernel's,
  * for the VM, the vCPU, the thread and the stage-2 tables, and the pages
- * of its RAM that it touched, its image among them. The megabyte stands
- * between the cell that waits and the small program, and SV_CELL_IMAGE of
- * an image, half of it, is in it.
+ * of its RAM that it touched, its binary among them. The megabyte stands
+ * between the cell that waits and the small program, and SV_CELL_BINARY of
+ * a binary, half of it, is in it.
  *
  * SV_CELL_RAM_HUGE, 7 MiB, in the first eight slots, on huge pages
  * throughout, where a touch is a whole 2 MiB: two huge pages for a cell
- * that waits, the image with .bss and the last block, which holds the
+ * that waits, the binary with .bss and the last block, which holds the
  * stack, the completion queue, the boot info and the ring, 4.0 MiB
  * measured; and a third, the block the page pool begins in, for a program
  * that takes a page for a data stack, 6.4 with the slot's part and the
- * kernel's. An image's first block is in it.
+ * kernel's. A binary's first block is in it.
  *
- * With either a start asks for what an image has past the part that is in
+ * With either a start asks for what a binary has past the part that is in
  * the number, by the block, which sv itself writes into the RAM, and for
  * the pages of the heap's block 0 the block pool will hold, which the
  * cell's runtime reads before its main and takes no refusal of
@@ -878,8 +878,8 @@ _Static_assert(SV_LINE_IMAGES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in the 
  * access, which evicts a clean block when the machine is short.
  *
  * What a cell's RAM takes past its first two blocks sv is asked for and
- * promises whole (sv/room.h): at its start, the blocks the image's word
- * names, .bss and the pool's first megabyte (cell/sys.h, SYS_IMAGE_RAM),
+ * promises whole (sv/room.h): at its start, the blocks the binary's word
+ * names, .bss and the pool's first megabyte (cell/sys.h, SYS_BINARY_RAM),
  * and each block of its data stacks' pool after that at its first touch
  * (sv/cell.c, ram_access). Both are charged to its slot's share,
  * cell_ram_share blocks, an eighth of what the machine held at startup.
@@ -899,16 +899,16 @@ _Static_assert(SV_LINE_IMAGES_MAX <= SV_CHUNK_SLOTS, "a line's slots are in the 
  * twice sv's own: the console's three, /dev/kvm, the store, the epoll and
  * its timers, the display, eight input devices, a script, three ports,
  * the time's, /proc/meminfo and /proc/self/pagemap, and the two or three
- * a file read holds for a moment. Never below SV_LINE_IMAGES_MAX, what a line may boot.
+ * a file read holds for a moment. Never below SV_LINE_BINARIES_MAX, what a line may boot.
  * The kernel's table of those descriptors sv has grown once, at startup
  * (descriptors_table), so that no start waits for it.
  * cells=<n> on sv's line sets the limit instead, from the slots the line
- * boots (its images, or init's and the seven below it) to
+ * boots (its binaries, or init's and the seven below it) to
  * SYS_CELL_INDEX_LIMIT: for a test that wants a tree to stop at a number.
  * It is a cap and nothing else: the memory is asked at every start
  * whatever the limit says. */
 #define SV_CELL_RAM      (SYS_U64(1) << 20)
-#define SV_CELL_IMAGE    (SYS_U64(512) << 10)
+#define SV_CELL_BINARY   (SYS_U64(512) << 10)
 #define SV_CELL_RAM_HUGE (SYS_U64(7) << 20)
 #define SV_FDS_OWN       64
 #define SV_FDS_CELL      2
@@ -1018,8 +1018,8 @@ static uint32_t cells_limit_machine(uint64_t fds, const char** from) {
         n = SYS_CELL_INDEX_LIMIT;
         *from = "every index there is";
     }
-    if (n < SV_LINE_IMAGES_MAX) {
-        n = SV_LINE_IMAGES_MAX;
+    if (n < SV_LINE_BINARIES_MAX) {
+        n = SV_LINE_BINARIES_MAX;
         *from = "a line's";
     }
     return (uint32_t)n;
@@ -1043,7 +1043,7 @@ static void cells_limit_set(const char** envp, uint32_t line_slots) {
         uint64_t n = parse_u64(word, "cells=");
         if (n == 0 || n < line_slots || n > SYS_CELL_INDEX_LIMIT) {
             sv_die(
-                "cells=: from the slots the line boots, its images or 8 with init, to "
+                "cells=: from the slots the line boots, its binaries or 8 with init, to "
                 "SYS_CELL_INDEX_LIMIT");
         }
         cells_limit = (uint32_t)n;
@@ -1072,33 +1072,33 @@ static void cells_limit_set(const char** envp, uint32_t line_slots) {
     print_str(SV_STDERR, " MiB\n");
 }
 
-/* Does the machine hold one more cell of the image named, image_size
+/* Does the machine hold one more cell of the binary named, binary_size
  * bytes, in slot index, now, and does share, the slot's that will be
- * charged for it (NULL: one that holds none yet), hold the image's blocks
+ * charged for it (NULL: one that holds none yet), hold the binary's blocks
  * of RAM past the first two? 0, or SYS_E_FULL, counted (sv/room.h): asked
  * at every start once its slot is chosen, before anything is made for it.
  * What a cell that does little costs there, SV_CELL_RAM_HUGE in a slot on
- * huge pages, with an image's first block in it, and SV_CELL_RAM in the
- * others, with SV_CELL_IMAGE of an image. What a larger image has past
+ * huge pages, with a binary's first block in it, and SV_CELL_RAM in the
+ * others, with SV_CELL_BINARY of a binary. What a larger binary has past
  * that in its first two blocks is asked for with it, by the block, since
- * sv writes the whole image into the cell's RAM right after (sv/cell.c,
- * cell_prepare). The blocks past those two that the image's word names,
- * its .bss and the rest of the image, as the caller read it once
- * (sv/cell.h, cell_image_blocks), promised whole (sv/cell.c,
+ * sv writes the whole binary into the cell's RAM right after (sv/cell.c,
+ * cell_prepare). The blocks past those two that the binary's word names,
+ * its .bss and the rest of the binary, as the caller read it once
+ * (sv/cell.h, cell_binary_blocks), promised whole (sv/cell.c,
  * cell_ram_start_room). And the heap's block 0, which the runtime reads
  * before the cell's main (sv/space.h, space_boot_fresh). */
 static int64_t start_memory(
     uint32_t            index,
     const char*         name,
-    uint64_t            image_size,
+    uint64_t            binary_size,
     uint32_t            blocks,
     const struct share* share,
     uint32_t            limit) {
     int      huge = index < CELL_HUGE_SLOTS;
     uint64_t cell = huge ? SV_CELL_RAM_HUGE : SV_CELL_RAM;
-    uint64_t held = huge ? SYS_BLOCK_SIZE : SV_CELL_IMAGE; /* of the image, in cell */
+    uint64_t held = huge ? SYS_BLOCK_SIZE : SV_CELL_BINARY; /* of the binary, in cell */
     uint64_t head = (uint64_t)CELL_RAM_START_LEAST * SYS_BLOCK_SIZE;
-    uint64_t in_head = image_size < head ? image_size : head; /* past it, promised below */
+    uint64_t in_head = binary_size < head ? binary_size : head; /* past it, promised below */
     uint64_t more = 0;
     if (in_head > held) {
         more = (in_head - held + SYS_BLOCK_SIZE - 1) & ~(SYS_BLOCK_SIZE - 1);
@@ -1115,7 +1115,7 @@ static int64_t start_memory(
  * cells lived at once than a line boots, or the limit refused a start.
  * The starts the machine's memory refused are room_report's. */
 static void cells_report(void) {
-    if (cells_limit_refused == 0 && cells_live_most <= SV_LINE_IMAGES_MAX) {
+    if (cells_limit_refused == 0 && cells_live_most <= SV_LINE_BINARIES_MAX) {
         return;
     }
     print_str(SV_STDERR, "sv: cells: ");
@@ -1127,9 +1127,9 @@ static void cells_report(void) {
     print_str(SV_STDERR, " starts refused for that limit\n");
 }
 
-/* The slots of the line's images under init (boot_first), each kept for
+/* The slots of the line's binaries under init (boot_first), each kept for
  * the CELL_START that names it: a load or a SPAWN while init wires the line
- * would otherwise take a slot whose image init has not started yet. They
+ * would otherwise take a slot whose binary init has not started yet. They
  * are below init's. */
 static uint8_t reserved[SV_INIT_SLOT];
 
@@ -1281,7 +1281,7 @@ static void by_cell(char by[32], const char* what, uint32_t index) {
 
 int64_t sv_cell_start(
     struct cell*                 parent,
-    uint32_t                     image_object,
+    uint32_t                     binary_object,
     const struct sys_cell_start* a,
     struct cap*                  boot,
     struct cap*                  sync) {
@@ -1302,9 +1302,9 @@ int64_t sv_cell_start(
     if (index < 0) {
         return index;
     }
-    /* The image's word, read once: the cell that holds the object may write
-     * it, and what is asked must be what is committed (cell_image_blocks). */
-    uint32_t blocks = cell_image_blocks(image_object, a->size);
+    /* The binary's word, read once: the cell that holds the object may write
+     * it, and what is asked must be what is committed (cell_binary_blocks). */
+    uint32_t blocks = cell_binary_blocks(binary_object, a->size);
     if (blocks == 0) {
         return SYS_E_INVALID; /* before the host is asked for anything */
     }
@@ -1331,7 +1331,7 @@ int64_t sv_cell_start(
     }
     char by[32];
     by_cell(by, "started by cell ", parent->index);
-    r = cell_prepare(c, c->index, image_object, a->size, blocks, a->name, by);
+    r = cell_prepare(c, c->index, binary_object, a->size, blocks, a->name, by);
     if (r < 0) {
         return r; /* the host refused: the slot is free, and nothing has moved */
     }
@@ -1407,7 +1407,7 @@ int64_t sv_cell_spawn(
         return r;
     }
     if (space_boot_busy(parent->heap_name)) {
-        return SYS_E_BUSY; /* the replicator writes the image's heap or store (docs/kvr.md 2) */
+        return SYS_E_BUSY; /* the replicator writes the binary's heap or store (docs/kvr.md 2) */
     }
     r = start_room(parent->heap_name, cell_share(parent), 1); /* the Cell object, and the rest */
     if (r < 0) {
@@ -1417,13 +1417,13 @@ int64_t sv_cell_spawn(
     if (index < 0) {
         return index;
     }
-    /* The blocks the parent's start read of the image's word, not the word
-     * now, which a cell holding the image with WRITE may have changed. */
+    /* The blocks the parent's start read of the binary's word, not the word
+     * now, which a cell holding the binary with WRITE may have changed. */
     uint32_t blocks = parent->ram_start;
     r = start_memory(
         (uint32_t)index,
         parent->heap_name,
-        parent->image_size,
+        parent->binary_size,
         blocks,
         cell_share(parent),
         cell_ram_limit(cell_share(parent)));
@@ -1441,13 +1441,13 @@ int64_t sv_cell_spawn(
     }
     char by[32];
     by_cell(by, "spawned by cell ", parent->index);
-    /* Decision 10 of docs/mailbox.md 13: the RAM is a copy of the image's
+    /* Decision 10 of docs/mailbox.md 13: the RAM is a copy of the binary's
      * Memory object, kept per cell; no file is read twice. */
-    r = cell_prepare(c, c->index, parent->image_object, parent->image_size, blocks, name, by);
+    r = cell_prepare(c, c->index, parent->binary_object, parent->binary_size, blocks, name, by);
     if (r < 0) {
         return r; /* the host refused: the slot is free, and nothing has moved */
     }
-    memcpy(c->heap_name, parent->heap_name, sizeof c->heap_name); /* the image's, shared */
+    memcpy(c->heap_name, parent->heap_name, sizeof c->heap_name); /* the binary's, shared */
     space_heap(c, c->heap_name, 0);
     space_default_store(c, c->heap_name, 0);
     cell_set_entry(c, entry);
@@ -2073,7 +2073,7 @@ void sv_cell_stopped(void) {
     sv_exit(SV_EXIT_CELL_DEAD);
 }
 
-/* first=<cell>: that image is init, which holds every root capability
+/* first=<cell>: that binary is init, which holds every root capability
  * and wires the roles (docs/source.md 8); UINT64_MAX for the bare form. A
  * role word needs it. sv checks the ports the roles need, and reads the
  * role words no further: init does. */
@@ -2092,7 +2092,7 @@ static uint64_t first_cell(const char** envp, uint64_t argc) {
     }
     uint64_t first = parse_u64(first_word, "first=");
     if (first != argc - 2) {
-        sv_die("first=: init is the last image of the line");
+        sv_die("first=: init is the last binary of the line");
     }
     if (env_value(envp, "gateway=") != NULL && !port_open(PORT_AGENT)) {
         sv_die("gateway=: no agent port: run with agent=1");
@@ -2110,18 +2110,18 @@ static uint64_t first_cell(const char** envp, uint64_t argc) {
 
 /* A boot's cell is a start as any other to the machine's memory and to a
  * slot's share of RAM, and one that either refuses is the end of the
- * boot, said as which: a boot's cell holds no share yet, so only an image
+ * boot, said as which: a boot's cell holds no share yet, so only a binary
  * whose blocks past the first two are more than a share is refused by it
  * (sv/cell.c, cell_ram_start_room). */
-static void boot_memory(uint32_t index, const char* path, uint64_t image_size, uint32_t blocks) {
-    if (start_memory(index, path, image_size, blocks, NULL, cell_ram_share) == 0) {
+static void boot_memory(uint32_t index, const char* path, uint64_t binary_size, uint32_t blocks) {
+    if (start_memory(index, path, binary_size, blocks, NULL, cell_ram_share) == 0) {
         return;
     }
     uint32_t past = blocks > CELL_RAM_START_LEAST ? blocks - CELL_RAM_START_LEAST : 0;
     if (past > cell_ram_share) {
         print_str(SV_STDERR, "sv: ");
         print_str(SV_STDERR, path);
-        print_str(SV_STDERR, ": its image and .bss are ");
+        print_str(SV_STDERR, ": its binary and .bss are ");
         print_u64(SV_STDERR, (uint64_t)past * (SYS_BLOCK_SIZE >> 20));
         print_str(SV_STDERR, " MiB of RAM past its first 4 MiB, more than a slot's share of ");
         print_u64(SV_STDERR, (uint64_t)cell_ram_share * (SYS_BLOCK_SIZE >> 20));
@@ -2132,7 +2132,7 @@ static void boot_memory(uint32_t index, const char* path, uint64_t image_size, u
     sv_die("the machine's memory does not hold the cells of the boot");
 }
 
-/* The bare form: a cell per image, and the boot Channel (docs/m1.md 2.1,
+/* The bare form: a cell per binary, and the boot Channel (docs/m1.md 2.1,
  * section 3) between cells 0 and 1, each holding its endpoint with SEND
  * and RECV. */
 static void boot_bare(
@@ -2140,10 +2140,10 @@ static void boot_bare(
     for (uint32_t i = 0; i < sv_cell_count; i++) {
         struct cell* c = slot_make(i);
         uint64_t     size;
-        uint32_t     image = cell_image_load(argv[1 + i], &size);
-        uint32_t     blocks = cell_image_blocks(image, size); /* checked by the load */
+        uint32_t     binary = cell_binary_load(argv[1 + i], &size);
+        uint32_t     blocks = cell_binary_blocks(binary, size); /* checked by the load */
         boot_memory(i, argv[1 + i], size, blocks);
-        cell_create(c, i, argv[1 + i], image, size, blocks);
+        cell_create(c, i, argv[1 + i], binary, size, blocks);
         space_heap(c, argv[1 + i], fork_cell == i);
         space_default_store(c, argv[1 + i], fork_cell == i);
         if (snapshot_cell == i) {
@@ -2176,40 +2176,40 @@ static void boot_bare(
 /* The form with init: init in its slot, every slot below it free, and
  * init's boot messages. */
 static void boot_first(const char** envp, uint64_t argc, const char** argv, uint32_t first) {
-    uint32_t images = sv_cell_count - 1; /* the line's, without init's */
-    if (images > SYS_BOOT_IMAGES_MAX) {
-        sv_die("bug: a line with more images than init is given");
+    uint32_t binaries = sv_cell_count - 1; /* the line's, without init's */
+    if (binaries > SYS_BOOT_BINARIES_MAX) {
+        sv_die("bug: a line with more binaries than init is given");
     }
     sv_cell_count = SV_INIT_SLOT + 1;
     for (uint32_t i = 0; i < SV_INIT_SLOT; i++) {
         (void)slot_make(i);
-        reserved[i] = i < images; /* the line's images are at places 0 to images - 1 */
+        reserved[i] = i < binaries; /* the line's binaries are at places 0 to binaries - 1 */
     }
     struct cell* init = slot_make(SV_INIT_SLOT);
     uint64_t     size;
-    uint32_t     image = cell_image_load(argv[1 + first], &size);
-    uint32_t     blocks = cell_image_blocks(image, size); /* checked by the load */
+    uint32_t     binary = cell_binary_load(argv[1 + first], &size);
+    uint32_t     blocks = cell_binary_blocks(binary, size); /* checked by the load */
     boot_memory(SV_INIT_SLOT, argv[1 + first], size, blocks);
-    cell_create(init, SV_INIT_SLOT, argv[1 + first], image, size, blocks);
+    cell_create(init, SV_INIT_SLOT, argv[1 + first], binary, size, blocks);
     space_heap(init, argv[1 + first], 0);
     space_default_store(init, argv[1 + first], 0);
     give_init(
         init,
         envp,
-        images,
+        binaries,
         env_value(envp, "gateway=") != NULL,
         env_value(envp, "peer=") != NULL || env_value(envp, "replicator=") != NULL,
         env_value(envp, "gpu=") != NULL);
-    give_images(argc, argv, first);
+    give_binaries(argc, argv, first);
 }
 
 /* The name the root's init runs under, which names its heap and its
- * default store, the image cache: the one a test run through run.sh or
+ * default store, the binary cache: the one a test run through run.sh or
  * garden gives init, so that a root staged from a test run finds the
  * cache that run filled. */
 static const char root_init_name[] = "/garden/_build/apps/init.bin";
 
-/* A boot from the boot space: init from the slot's image in its slot,
+/* A boot from the boot space: init from the slot's binary in its slot,
  * every slot below it free, and on its boot endpoint the root capabilities,
  * the ports that are open, the GPU ring and its port when the line names a
  * GPU cell, and the boot space and the slot, whose line init wires the
@@ -2232,15 +2232,15 @@ static void boot_root_cells(const char** envp) {
         by[10 + n] = name[n];
     }
     uint64_t size;
-    uint32_t image = boot_root_init(&size);
-    uint32_t blocks = cell_image_blocks(image, size);
+    uint32_t binary = boot_root_init(&size);
+    uint32_t blocks = cell_binary_blocks(binary, size);
     if (blocks == 0) {
         sv_die(
-            "the root's init does not fit a cell: an image linked before the word at byte 8 "
-            "(cell/sys.h, SYS_IMAGE_RAM) is not one; stage a root from a build that has it");
+            "the root's init does not fit a cell: a binary linked before the word at byte 8 "
+            "(cell/sys.h, SYS_BINARY_RAM) is not one; stage a root from a build that has it");
     }
     boot_memory(SV_INIT_SLOT, root_init_name, size, blocks);
-    int64_t r = cell_prepare(init, SV_INIT_SLOT, image, size, blocks, root_init_name, by);
+    int64_t r = cell_prepare(init, SV_INIT_SLOT, binary, size, blocks, root_init_name, by);
     if (r < 0) {
         cell_report(); /* what the host refused, and by which call */
         sv_die("the host refused the root's init a cell");
@@ -2292,7 +2292,7 @@ static void devices_open(const char** envp) {
 /* The line's cells: the bare form's, each with what fork=, snapshot= and
  * discard= say of it, or init with everything (first=). */
 static void boot_cells(const char** envp, uint64_t argc, const char** argv) {
-    /* fork=<cell>: that cell runs on copy-on-write forks of its image's heap
+    /* fork=<cell>: that cell runs on copy-on-write forks of its binary's heap
      * and default store instead of the spaces themselves (docs/m2.md 1,
      * "Spawn chooses the heap"; docs/kv.md 5). */
     const char* fork_word = env_value(envp, "fork=");
@@ -2368,8 +2368,8 @@ static void refuse_from_here(const char** envp) {
     vm_refuse_arm(n);
 }
 
-/* PID 1's start: the console, with no image this sv's hash first, the
- * mounts, the store, and with no image the root to boot (sv/boot.h). */
+/* PID 1's start: the console, with no binary this sv's hash first, the
+ * mounts, the store, and with no binary the root to boot (sv/boot.h). */
 static void init_start(uint64_t argc, const char** envp) {
     console_open();
     boot_start(envp, (const char*)(uintptr_t)auxv_get(envp, LINUX_AT_EXECFN));
@@ -2387,7 +2387,7 @@ static void init_start(uint64_t argc, const char** envp) {
 }
 
 /* The limit of cells, then the cells of the boot: a root's, or a line's.
- * The slots the boot makes whatever the limit are a line's images, or
+ * The slots the boot makes whatever the limit are a line's binaries, or
  * init's and those below it. */
 static void boot(const char** envp, uint64_t argc, const char** argv) {
     int with_init = argc == 1 || env_value(envp, "first=") != NULL;
@@ -2414,13 +2414,14 @@ _Noreturn void sv_main(uint64_t* initial_sp) {
         init_start(argc, envp);
     }
     if (argc == 1 && !is_init) {
-        sv_die("usage: sv <image.bin>...");
+        sv_die("usage: sv <binary>...");
     }
     if (!is_init) {
         sv_die("no store: a cell's heap needs the Garden image's disk (docs/m2.md 1)");
     }
-    if (argc - 1 > SV_LINE_IMAGES_MAX) {
-        sv_die("more images than a line has: SYS_BOOT_IMAGES_MAX and init, or one more without");
+    if (argc - 1 > SV_LINE_BINARIES_MAX) {
+        sv_die(
+            "more binaries than a line has: SYS_BOOT_BINARIES_MAX and init, or one more without");
     }
     if (vm_init() < 0 || objects_init() < 0) {
         sv_exit(SV_EXIT_SV_ERROR);

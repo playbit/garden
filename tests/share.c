@@ -1,4 +1,4 @@
-/* tests/share: cells of one image on one heap at once (docs/m2.md 4, "The
+/* tests/share: cells of one binary on one heap at once (docs/m2.md 4, "The
  * header under two cells"). Run two of it on a new heap:
  * ./run.sh incognito=1 _build/tests/share.bin _build/tests/share.bin. Up to
  * eight run too, but they start one after another, so that fewer of them

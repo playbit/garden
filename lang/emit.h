@@ -160,7 +160,7 @@ struct emitter {
     uint32_t rwork[GNODES_MAX];    /* roots whose coroutine function waits to be emitted */
     uint32_t rwork_head;
     uint32_t rwork_tail;
-    uint8_t  spawned[GNODES_MAX];  /* a root spawn starts: an entry of the image (lang/crtsv.c) */
+    uint8_t  spawned[GNODES_MAX];  /* a root spawn starts: an entry of the binary (lang/crtsv.c) */
     uint8_t  argsdone[GNODES_MAX]; /* its arguments' record was declared */
     uint32_t boot_tag;             /* the message type of the program's endpoint T, 0 for none */
     uint32_t boot_type;

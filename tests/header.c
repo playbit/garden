@@ -1,7 +1,7 @@
 /* tests/header: what the runtime does with a heap's header at start
  * (cell/heap.c, cell_heap_init; docs/store.md, "The heap header"). A table
  * of headers, each written by this cell into its own heap, then a child
- * of this image is spawned onto it: it shares the heap, and the runtime
+ * of this binary is spawned onto it: it shares the heap, and the runtime
  * checks and completes the header before the child's cell_main. The parent
  * learns what became of the child on the child's Cell handle: STARTED when
  * its start accepted the header and its cell_main is next, and ENDED, with
@@ -12,8 +12,8 @@
  * as it was written and the child not run, ended by the runtime's
  * assertion with a fault record on the console, 20 of them in a run, and
  * its code SYS_EXIT_FAULTED. Nothing is committed, so the store never
- * sees these headers. It runs as the one cell of its image and without
- * fork=: a child is spawned onto the image's heap, which then has to be
+ * sees these headers. It runs as the one cell of its binary and without
+ * fork=: a child is spawned onto the binary's heap, which then has to be
  * the parent's own and no other parent's. */
 #include "cell/cell.h"
 

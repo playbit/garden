@@ -29,7 +29,7 @@
  * a directory alone, as src/tests is; every other namespace has a file,
  * an empty one when it holds nothing. A namespace with no file and no
  * child that has one, an empty directory, is not stored. An entry of the
- * kind image is refused where it is read: nothing writes one before G2.
+ * kind binary is refused where it is read: nothing writes one before G2.
  * A free comment's and a namespace comment's lines are stored as the
  * canonical file writes them (lang/fmt.c), so a file that is its own
  * canonical form exports as itself. */
@@ -277,7 +277,7 @@ int graph_item_at(const uint8_t* b, uint32_t len, uint32_t off, int child, struc
         it->size = 5 + it->text_len;
         return lines_ok(it->text, it->text_len);
     }
-    if (child ? it->tag != TAG_NS && it->tag != TAG_IMAGE : it->tag != TAG_DEF) {
+    if (child ? it->tag != TAG_NS && it->tag != TAG_BINARY : it->tag != TAG_DEF) {
         return 0;
     }
     if (len - off < 2) {
@@ -927,10 +927,10 @@ static int model_ns_load(struct graph* g, uint32_t n, uint8_t (*queue)[32]) {
     }
     for (uint32_t i = 0; i < o.children; i++, off += it.size) {
         graph_item_at(b, len, off, 1, &it);
-        if (it.tag == TAG_IMAGE) {
+        if (it.tag == TAG_BINARY) {
             out_printf(
                 g->err,
-                "lang: the namespace %s holds an image, which nothing reads before G2\n",
+                "lang: the namespace %s holds a binary, which nothing reads before G2\n",
                 s);
             return 0;
         }
@@ -2699,7 +2699,7 @@ static int diff_ns(struct graph* g, struct diff_pair* p, struct diff_pair* stack
             offb += ib.size;
             j++;
         }
-        if ((c <= 0 && ia.tag == TAG_IMAGE) || (c >= 0 && ib.tag == TAG_IMAGE)) {
+        if ((c <= 0 && ia.tag == TAG_BINARY) || (c >= 0 && ib.tag == TAG_BINARY)) {
             if (c != 0 || memcmp(q->a, q->b, 32) != 0) {
                 out_printf(g->out, "%c %s\n", c < 0 ? '-' : c > 0 ? '+' : '~', q->path);
             }

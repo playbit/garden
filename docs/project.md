@@ -133,9 +133,9 @@ flowchart TB
    every cell, and do not shape the system. The plan is
    [docs/m7.md](m7.md).
 7. **Hot reload = state/code split.** A cell is a durable state Memory object
-   plus a transient code image. Reload tears the VM down, boots a new one and
+   plus a transient binary. Reload tears the VM down, boots a new one and
    maps the same state back. There is no schema migration: a stored type
-   changes only by gaining fields and variants at an end, so a new image
+   changes only by gaining fields and variants at an end, so a new binary
    reads what an earlier one wrote and an earlier one what a new one wrote.
    A change of what the data means is plain code in the program, and any
    other change of a stored type ends the cell at its start
@@ -161,7 +161,7 @@ flowchart TB
 ## 4) M0 — the smallest piece that proves the bet
 
 M0 proves that "every app is a hardware VM and the whole ABI is hypercalls" is
-viable, and measures the cost. It is one host program, one cell image, one
+viable, and measures the cost. It is one host program, one cell binary, one
 ring, five operations, and a number.
 
 Everything after it is built on it, and what this section fixes holds for
@@ -192,7 +192,7 @@ garden/
 
 ```
 CELL_RAM_IPA    0x4000_0000          RAM, CELL_RAM_SIZE = 511 GiB, to 512 GiB: a memslot over
-                                     the blocks the image's word names (IMAGE_RAM) and one over the
+                                     the blocks the binary's word names (BINARY_RAM) and one over the
                                      boot state at the start, then one a unit at the cell's first
                                      touch, in order: 2 MiB, and more from 2 GiB on (RAM_UNITS)
 BOOT_END        0x8000_0000          the end of RAM's first GiB, where the boot state ends
@@ -204,7 +204,7 @@ RING_IPA        BOOT_END - 0x10000   64 KiB: 64-byte header + 1023 slots
 BOOT_INFO_IPA   BOOT_END - 0x20000   written by sv before boot
 CQ_IPA          BOOT_END - 0x30000   the completion queue: 16 events of one page, written by sv
 STACK_TOP       CQ_IPA               the native stack, 1 MiB, grows down, set by cell _start
-entry           CELL_RAM_IPA         image loaded at RAM base, _start is the first byte
+entry           CELL_RAM_IPA         binary loaded at RAM base, _start is the first byte
 WINDOW_IPA      0x80_0000_0000       the window region, 512 MiB from 512 GiB: Memory objects
 SPACE_WINDOW_IPA 0x81_0000_0000      the space windows, 2048 of 2 MiB from 516 GiB
 ```
@@ -303,13 +303,13 @@ build uses `-nostdlibinc`.
 
 What it does for one cell:
 
-1. `sv <image.bin>`; read the image.
+1. `sv <binary>`; read the binary.
 2. `open("/dev/kvm")` once for every cell, `KVM_GET_API_VERSION` must be
    12; then a cell's `KVM_CREATE_VM(0)`.
 3. `mmap` RAM (anonymous, private) and commit it in parts, a memslot each
    with `KVM_SET_USER_MEMORY_REGION`: slot 0 for the boot state at RAM's
    end, and `CELL_RAM_MEMSLOT` for the blocks from `CELL_RAM_IPA` that the
-   image's word names (cell/sys.h, `SYS_CELL_RAM_SIZE` and `SYS_IMAGE_RAM`;
+   binary's word names (cell/sys.h, `SYS_CELL_RAM_SIZE` and `SYS_BINARY_RAM`;
    sv/cell.h). Align every memslot to 64 KiB so it works on 4K, 16K and
    64K host kernels (Raspberry Pi OS's default `kernel_2712.img` uses 16 KiB
    pages).
@@ -318,7 +318,7 @@ What it does for one cell:
    vCPU fd with that target and no features.
 5. `KVM_SET_ONE_REG`: `pc = CELL_RAM_IPA`, `x0 = BOOT_INFO_IPA`. The VM is
    whole from here, or nothing of it is left (`vm_make`).
-6. Copy the image to RAM base. Write `sys_boot_info` and the ring header.
+6. Copy the binary to RAM base. Write `sys_boot_info` and the ring header.
 7. Loop on `KVM_RUN`, switch on `exit_reason`:
    - `KVM_EXIT_MMIO` write inside the doorbell page: drain the ring. Reads
      return zero. A store to a space's window that is closed opens it
@@ -348,7 +348,7 @@ that puts `_start` at the first byte, then `llvm-objcopy -O binary`.
 `_start`:
 1. Keep x0 (boot info). Set `sp = STACK_TOP`. `.bss` is not zeroed: it
    is zero already, since `sv` gives a cell RAM that is zero outside the
-   image and the boot state (`cell/sys.h`, `SYS_CELL_RAM_SIZE`), and a
+   binary and the boot state (`cell/sys.h`, `SYS_CELL_RAM_SIZE`), and a
    page of it that the program never touches is one the host never backs.
 2. Install the exception vector table (`VBAR_EL1`, 2 KiB aligned, 16 entries of
    0x80 bytes). Every synchronous exception or SError from the current EL saves
@@ -365,7 +365,7 @@ that puts `_start` at the first byte, then `llvm-objcopy -O binary`.
    cell. `T0SZ = 16`, 4 KiB granule, `IPS` = 40 bits, `MAIR_EL1` with
    attr 0 = `0x00` (Device) and attr 1 = `0xFF` (Normal WB). `tlbi
    vmalle1`, `dsb sy`, `isb`, then `SCTLR_EL1 |= M | C | I`, `isb`. The
-   tables above those filled at run time are constants in the image, and
+   tables above those filled at run time are constants in the binary, and
    the enable sequence is assembly, since it runs before the MMU is on.
 4. Call `cell_main(boot_info)`. If it returns, submit `EXIT(0)`.
 
@@ -457,7 +457,7 @@ The design:
   graph of pointers, with no swizzling and no relocation. A cell maps exactly
   one heap and no pointer leaves it: other spaces hold bytes, are mapped
   where the runtime likes, and are named from the heap by id. There is no
-  global persistent address space: the heap is the document, the image is
+  global persistent address space: the heap is the document, the binary is
   the program, and two cells share a pointer graph by sharing a heap.
 - **Spawn chooses the heap**: new, shared with another cell, or a
   copy-on-write fork of one, which content-addressed revisions give for
@@ -551,7 +551,7 @@ what follows them are not started.
    TAKEN event that completes an unbuffered send, a pull that lets two
    cells receive from one queue, capabilities that move with a message
    and WRITE exclusive by construction, and `SPAWN`, a cell from the same
-   image with an entry index and a first message, ended by dropping its
+   binary with an entry index and a first message, ended by dropping its
    Cell capability. The app language's channels across cells
    ([docs/lang.md](lang.md) 4) are built on it. The specification is
    in [docs/mailbox.md](mailbox.md).
@@ -637,7 +637,7 @@ what follows them are not started.
     a trampoline instead of a doorbell) when CI or non-nesting Macs need it.
 12. **The source graph and boot by hash.** The app language's source as
     a graph in a store with its history, an init cell that holds the
-    root capabilities in place of `sv`'s role options, images cached by
+    root capabilities in place of `sv`'s role options, binaries cached by
     the hash of what they were compiled from, and the compiler's front
     end in a cell with the host's C compiler behind a port. The
     specification is in [docs/source.md](source.md), the steps in
@@ -647,7 +647,7 @@ what follows them are not started.
 
 ## 7) Open questions
 
-- **App language.** The OS fixes only the contract: a flat aarch64 image,
+- **App language.** The OS fixes only the contract: a flat aarch64 binary,
   the cell runtime's C API, and `cell/sys.h`. Any language that can emit
   freestanding aarch64 code against a C ABI qualifies, and apps are
   compiled on another computer (macOS) for now. New apps are written in

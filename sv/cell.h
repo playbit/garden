@@ -78,12 +78,12 @@ struct cell_note {
 
 struct cell {
     uint32_t    index;
-    const char* path;                         /* the image, for messages: argv's, or name below */
+    const char* path;                         /* the binary, for messages: argv's, or name below */
     char        name[SYS_BOOT_PATH_MAX];      /* a CELL_START's or a spawn's name */
-    char        heap_name[SYS_BOOT_PATH_MAX]; /* the image's name: what names its heap and store */
-    uint64_t    incarnation;  /* bumped every time a cell starts in the slot (docs/mailbox.md 6) */
-    uint32_t    image_object; /* the Memory object holding the image, a spawn's source */
-    uint64_t    image_size;   /* its bytes */
+    char        heap_name[SYS_BOOT_PATH_MAX]; /* the binary's name: what names its heap and store */
+    uint64_t    incarnation;   /* bumped every time a cell starts in the slot (docs/mailbox.md 6) */
+    uint32_t    binary_object; /* the Memory object holding the binary, a spawn's source */
+    uint64_t    binary_size;   /* its bytes */
     enum cell_state state;
     uint32_t        stopping; /* 1: CELL_STOP asked; the thread ends the cell */
     uint32_t        client;   /* 1: started a client of the compositor (inspector) */
@@ -100,7 +100,7 @@ struct cell {
     uint8_t*  ram; /* host view of the first GiB of the cell's RAM, CELL_RAM_OWN; NULL until */
                    /* the slot's first start */
     /* What of the RAM is committed, a memslot a part (CELL_RAM_MEMSLOT):
-     * the blocks from its base that the start committed, the image's word
+     * the blocks from its base that the start committed, the binary's word
      * and at least CELL_RAM_START_LEAST; the units committed at a first
      * touch since, in order, so that every unit below ram_next is
      * committed but the boot state's block (sv/cell.c, ram_unit_after);
@@ -238,38 +238,38 @@ struct cell {
     uint32_t space_keep;
 };
 
-/* Creates the VM, copies the image in, writes the boot state and readies
+/* Creates the VM, copies the binary in, writes the boot state and readies
  * the vCPU at the entry point, in a slot that was made with that index and
- * is free. The image is the Memory object cell_image_load made of the file
- * at path, loaded by the caller, which read its blocks (cell_image_blocks)
+ * is free. The binary is the Memory object cell_binary_load made of the file
+ * at path, loaded by the caller, which read its blocks (cell_binary_blocks)
  * and asked the machine's memory for a cell of that size first (sv/main.c,
  * boot_memory). Terminates sv with a message when it cannot. */
 void cell_create(
     struct cell* c,
     uint32_t     index,
     const char*  path,
-    uint32_t     image_object,
-    uint64_t     image_size,
+    uint32_t     binary_object,
+    uint64_t     binary_size,
     uint32_t     blocks);
-/* The blocks of RAM from its base a start of the image commits: its word
- * at SYS_IMAGE_RAM, and at least CELL_RAM_START_LEAST; 0 for an image that
+/* The blocks of RAM from its base a start of the binary commits: its word
+ * at SYS_BINARY_RAM, and at least CELL_RAM_START_LEAST; 0 for a binary that
  * does not fit a cell: not within the Memory object, or a word that does
- * not hold the image or is past SYS_RAM_BLOCKS_MAX. A start reads it once
+ * not hold the binary or is past SYS_RAM_BLOCKS_MAX. A start reads it once
  * and passes it on to what it asks and what it commits (sv/main.c,
  * start_memory; cell_prepare), since a cell that holds the object with
  * WRITE may change the word between two reads; a spawn takes its parent's
  * ram_start, read at the parent's start. */
-uint32_t cell_image_blocks(uint32_t image_object, uint64_t image_size);
+uint32_t cell_binary_blocks(uint32_t binary_object, uint64_t binary_size);
 /* The slots whose RAM the host backs with huge pages throughout, the
  * first eight, those a line may boot; a later slot's has its two ends on
  * small pages (sv/cell.c, "What backs a slot's RAM"). What a start asks
  * the machine's memory for differs with it (sv/main.c, start_memory). */
-#define CELL_HUGE_SLOTS (SYS_BOOT_IMAGES_MAX + 1)
+#define CELL_HUGE_SLOTS (SYS_BOOT_BINARIES_MAX + 1)
 /* The same for a slot at run time (docs/m6.md 5, docs/mailbox.md 6), with
- * the image in a Memory object: the slot's RAM made if it has none, its
+ * the binary in a Memory object: the slot's RAM made if it has none, its
  * pages dropped and its last VM ended if it has, a VM made on it, the
- * image copied in, the cell's state fresh, blocks of its RAM committed
- * from the base, which the caller read (cell_image_blocks). The name is
+ * binary copied in, the cell's state fresh, blocks of its RAM committed
+ * from the base, which the caller read (cell_binary_blocks). The name is
  * kept in the cell; by says who started it, for the console. 0; or
  * SYS_E_FULL when the host refuses the RAM, the VM or the vCPU, counted
  * for cell_report: the slot is then free as it was, and nothing of the
@@ -277,8 +277,8 @@ uint32_t cell_image_blocks(uint32_t image_object, uint64_t image_size);
 int64_t cell_prepare(
     struct cell* c,
     uint32_t     index,
-    uint32_t     image_object,
-    uint64_t     image_size,
+    uint32_t     binary_object,
+    uint64_t     binary_size,
     uint32_t     blocks,
     const char*  name,
     const char*  by);
@@ -304,10 +304,10 @@ int64_t cell_cap_give(struct cell* c, uint32_t object, uint32_t rights);
  * as a sent one does (docs/mailbox.md 5): its handle there. to has room:
  * a cell that is not running yet. */
 int64_t cell_cap_move(struct cell* from, struct cap* k, struct cell* to);
-/* The image at path in a Memory object of the pool, READ for whoever gets
+/* The binary at path in a Memory object of the pool, READ for whoever gets
  * it, its bytes at *size: the object's index. Terminates sv with a message
  * when the file cannot be read or does not fit below the boot info page. */
-uint32_t cell_image_load(const char* path, uint64_t* size);
+uint32_t cell_binary_load(const char* path, uint64_t* size);
 /* Wakes the slot's thread: a cell in WAIT or a free slot sees its state
  * again. A thread that is not asleep but in the vCPU of the cell it lends
  * itself to (the hand-off) is kicked out of that one. Under the lock. */
@@ -343,7 +343,7 @@ void cell_set_sync(struct cell* c, int64_t handle); /* docs/kvr.md 5 */
  * (sv/main.c, cells_limit_set), as the Memory pool and the object table
  * are shared (cell/sys.h, SYS_MEMORY_SHARE). */
 extern uint32_t cell_ram_share;
-/* Whether a start of an image of that many blocks of RAM fits the share,
+/* Whether a start of a binary of that many blocks of RAM fits the share,
  * charged with what share already holds (NULL: a slot that holds none),
  * and what it asks the machine's room for past its first two blocks,
  * promised whole: 0 and *bytes, or SYS_E_FULL, counted. */

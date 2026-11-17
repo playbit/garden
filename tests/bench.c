@@ -14,8 +14,8 @@
 #define SMALL       32  /* blocks: 64 MiB */
 #define LARGE       256 /* blocks: 512 MiB */
 /* The Memory object the small space is compared with: its size. Not the
- * whole pool, which no cell can have: its own image is in it (sv/cell.c,
- * cell_image_load). */
+ * whole pool, which no cell can have: its own binary is in it (sv/cell.c,
+ * cell_binary_load). */
 #define MEMORY_SIZE (SMALL * SYS_BLOCK_SIZE)
 
 static void put_u64(uint64_t v) {

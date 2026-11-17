@@ -1,4 +1,4 @@
--- tests.ask: a request with its reply channel across two images, with
+-- tests.ask: a request with its reply channel across two binaries, with
 -- tests.answer on the boot Channel (docs/lang_plan.md A7): the message
 -- type is a record with a wchan int, so each request carries a capability
 -- that the type's descriptor places (lang.md 3, "Messages are flat"). For

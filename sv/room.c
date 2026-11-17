@@ -14,7 +14,7 @@
  * (docs/measurements/memory-room.md): the starts in flight, cells whose
  * start was granted and whose first pages are not touched yet, 3.2 MiB
  * with eight trees spawning at once; a start that takes more than
- * SV_CELL_RAM, 8.5 MiB for a cell of tests/swell, whose image is laid out
+ * SV_CELL_RAM, 8.5 MiB for a cell of tests/swell, whose binary is laid out
  * over four huge pages; and cells that touch more of their RAM as they
  * run, of which the tree's largest are the compositor, 16 MiB at its
  * end, and tests/stack, 22: 9 and 15 more than their starts were counted

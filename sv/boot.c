@@ -57,7 +57,7 @@ void boot_start(const char** envp, const char* path) {
     }
 }
 
-/* The words that say something only about a line of images, and the two
+/* The words that say something only about a line of binaries, and the two
  * that say something only without one. cells=, the limit of cells
  * (sv/main.c), is of neither kind, and no test's: a restart keeps it. */
 static const char* const line_words[] = {
@@ -66,18 +66,19 @@ static const char* const line_words[] = {
 };
 static const char* const root_words[] = { "system=", "slot=" };
 
-void boot_words_check(int images) {
-    const char* const* words = images ? root_words : line_words;
-    uint64_t           n = images ? sizeof root_words / sizeof root_words[0]
-                                  : sizeof line_words / sizeof line_words[0];
+void boot_words_check(int binaries) {
+    const char* const* words = binaries ? root_words : line_words;
+    uint64_t           n = binaries ? sizeof root_words / sizeof root_words[0]
+                                    : sizeof line_words / sizeof line_words[0];
     for (uint64_t i = 0; i < n; i++) {
         if (word(words[i]) != NULL) {
             print_str(SV_STDERR, "sv: boot: ");
             print_str(SV_STDERR, words[i]);
             print_str(
                 SV_STDERR,
-                images ? " chooses a root of the boot space, which a line of images never boots\n"
-                       : " is a word of a line of images, and there is none\n");
+                binaries
+                    ? " chooses a root of the boot space, which a line of binaries never boots\n"
+                    : " is a word of a line of binaries, and there is none\n");
             sv_die("boot: a word that means nothing on this line");
         }
     }
@@ -203,10 +204,10 @@ static const char* slot_check(void) {
         return "its state is neither empty nor a root";
     }
     if (s.sv_size == 0 || s.sv_size > SYS_BOOT_SLOT_SV_MAX) {
-        return "the sv image's size is not within its region";
+        return "the sv binary's size is not within its region";
     }
     if (s.init_size == 0 || s.init_size > SYS_BOOT_SLOT_INIT_MAX) {
-        return "init's image's size is not within its region";
+        return "init's binary's size is not within its region";
     }
     if (s.line_len >= SYS_BOOT_LINE_MAX) {
         return "the line's length is not below 1,024";
@@ -219,11 +220,11 @@ static const char* slot_check(void) {
     uint8_t h[SHA256_SIZE];
     sha256(slot_buf + SYS_BOOT_SLOT_SV, s.sv_size, h);
     if (memcmp(h, s.sv_hash, SHA256_SIZE) != 0) {
-        return "the sv image does not hash to its hash";
+        return "the sv binary does not hash to its hash";
     }
     sha256(slot_buf + SYS_BOOT_SLOT_INIT, s.init_size, h);
     if (memcmp(h, s.init_hash, SHA256_SIZE) != 0) {
-        return "init's image does not hash to its hash";
+        return "init's binary does not hash to its hash";
     }
     root_hash(&s, h);
     if (memcmp(h, s.root, SHA256_SIZE) != 0) {

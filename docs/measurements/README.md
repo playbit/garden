@@ -29,6 +29,10 @@ the directory.
 - An entry is not edited once it is merged. A later measurement of the
   same thing is a new entry, and when it changes a row of "Current
   numbers" below, that row is replaced in the same change.
+- An entry keeps the words of its day. The entries from before
+  rsms/garden#219 call an app's binary an image: they say `SYS_IMAGE_RAM`
+  for `SYS_BINARY_RAM`, `cell_image_load` for `cell_binary_load` and the
+  image cache for the binary cache.
 - Code and documents cite an entry by its path,
   `docs/measurements/hand-off.md`.
 
@@ -79,14 +83,14 @@ is over boots. The entry has the method and the spread.
 | a SPAWN to the new cell's first message, into a slot never used, beside 10 to 121 cells | 1.8 to 2.1 ms in four boots; 2.6 to 11.5 in a fifth, the Mac busy | 2026-11-12 | [descriptor-table](descriptor-table.md) |
 | the same beside two other trees of `tests/cells` growing, at a tree's 10th cell and its 100th, the median of 30 boots | 2.86 and 3.48 ms | 2026-11-12 | [sched-mc](sched-mc.md) |
 | a memslot call under `sv`'s lock while three trees of `tests/cells` grow, about three to a start: the step up to real time and the ioctl | 18.6 µs at the median, 106 at the 99th of a hundred; 0.5 ms or more in 2 of 4,438 calls; the step back to the default policy, after the lock, 3 µs at the median, 0.3 ms or more in one hold of 34, at most 5.5 ms | 2026-11-12 | [hold-realtime](hold-realtime.md) |
-| a block of RAM's first store past the blocks the image's word names: the exit that commits it and the host's huge page, median of 64 | 670 to 710 µs, about 45 more than without the exit | 2026-11-14 | [cell-ram-first-touch](cell-ram-first-touch.md) |
+| a block of RAM's first store past the blocks the binary's word names: the exit that commits it and the host's huge page, median of 64 | 670 to 710 µs, about 45 more than without the exit | 2026-11-14 | [cell-ram-first-touch](cell-ram-first-touch.md) |
 | a `SPAWN` into a slot whose last cell committed 100 blocks at first touches, 102 memslots, against one whose last held 2: the median | 313 to 347 µs, 55 to 61 more | 2026-11-15 | [cell-ram-first-touch](cell-ram-first-touch.md) |
 | a GiB of data stack touched for the first time, a word a page, in a cell's RAM to 2 GiB, from 2 to 4 and from 4 to 5, where `sv` commits units of 2, 4 and 8 MiB; and the cell's memslots for 5 GiB | 599 to 612, 581 to 596 and 561 to 592 ms; 1,663 units, where blocks would be 2,565 | 2026-11-15 | [ram-511g](ram-511g.md) |
 | a megabyte of data stack touched for the first time: on huge pages, and in the small-page start of a later slot's RAM | 1.3 to 1.4 ms, and 8.0 to 8.2 | 2026-11-12 | [cell-ram-small-pages](cell-ram-small-pages.md) |
 | a cell's end in a burst of 122 | 0.4 to 0.7 ms | 2026-11-12 | [memory-room](memory-room.md) |
 | what another cell waits at the end of a cell past its first GiB: one that filled 5 GiB and 16; one that committed 64 GiB and touched a byte a unit, 7 GiB | 4.1 to 4.2 and 11.5 to 11.8 ms; 5.3 to 7.0 ms | 2026-11-16 | [ram-end](ram-end.md) |
 | **The cell runtime** | | | |
-| an image: `tests/hello`, `tests.user` with two persistent roots | 57,684 and 107,088 bytes | 2026-11-16 | [ram-end](ram-end.md) |
+| a binary: `tests/hello`, `tests.user` with two persistent roots | 57,684 and 107,088 bytes | 2026-11-16 | [ram-end](ram-end.md) |
 | `memset` of 4 KiB and of 4.6 MiB, `tests/membench` | 31.0 to 32.0 ns, and 61.4 to 65.6 µs | 2026-11-12 | [memset-memcpy](memset-memcpy.md) |
 | `memcpy` of 4 KiB, on 16 bytes and off them, and of 4.6 MiB | 31.5 to 31.7 and 43.6 to 43.9 ns, and 74.5 to 82.6 µs | 2026-11-12 | [memset-memcpy](memset-memcpy.md) |
 | a `map` in the language, a call to `sv` every time: of a handle mapped before, and the first of one: 4 KiB and 4 MiB | 30.1 to 30.4 and 152 to 156 µs; 47 to 64 and 168 to 181 µs | 2026-11-16 | [lang-map-syscall](lang-map-syscall.md) |
